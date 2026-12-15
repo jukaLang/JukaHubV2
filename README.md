@@ -235,8 +235,8 @@ so the labels can move.
   progress, speed, pause/resume and per-row retry, then plays it with Wi-Fi off.
 - **Podcasts, Live TV and IPTV** — a subscription library, IPTV playlists, and
   live channels that also work on a TV through Screen Share.
-- **Books, PDFs and photos** — the EPUB/PDF reader, the image viewer (PNG, JPG,
-  BMP, WebP, with folder browsing and zoom) and a text web browser.
+- **Books, PDFs and photos** — the EPUB/PDF reader, the image viewer (PNG, JPG, JPEG,
+  BMP and WebP, with folder browsing and zoom) and a text web browser.
 
 ### Play
 
@@ -401,9 +401,14 @@ install.
 - **Controllers** ask first: **Play** on the viewer page requests control, and
   **A** on the handheld's panel allows it. A phone paired with the companion PIN
   plays without asking. One viewer plays at a time; **X** takes control back.
-- **Internet** puts the same link on a public address through Tailscale Funnel
-  (Tools → Network tools → Tailscale must be on and signed in), so a viewer on
-  another network can open it. The public address closes when sharing stops.
+- Sharing opens a public link by itself, so the link works for anyone on the
+  internet, not only this Wi-Fi. The **Internet** row shows it and can switch
+  it off. It uses a Tailscale Funnel when Tailscale is on and signed in
+  (Tools → Network tools → Tailscale). Without Tailscale it tries
+  Cloudflare's free `cloudflared` program (downloaded once, no account) and
+  then the free localhost.run ssh relay, which needs no account either. The
+  app only hands out an address that already answers, and the public address
+  closes when sharing stops.
 - **Games too** streams the framebuffer while a game runs (through ffmpeg at
   about 12 fps, or JukaHub's own reader at up to 8 fps and 640 px).
 - On the viewer, **F** or a double-click toggles full screen and **M** cycles

@@ -618,6 +618,7 @@ static int runJavaActivity(ActivityRunner *runner) {
         fprintf(stderr, "[androidrt] lifecycle: the Java activity threw during onCreate\n");
     if (!failed && !apak_jniFinished()) {
         apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_START);
+        apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_POST_CREATE);
         apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
     }
     while (!failed && !apak_jniFinished() && (limit < 0 || ticks < limit)) {

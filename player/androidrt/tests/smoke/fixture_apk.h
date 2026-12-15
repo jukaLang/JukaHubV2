@@ -39,6 +39,7 @@
 #define FX_ID_APPCOMPAT   0x7f050005u /* a library widget tag, aliased to a framework one */
 #define FX_ID_FADED       0x7f050006u /* android:alpha=".5" over alphabg */
 #define FX_ID_PHOTO       0x7f050007u /* an ImageView with android:scaleType */
+#define FX_STYLE_THEME    0x7f060000u /* a style with a color ref and a framework color ref */
 
 /* Framework attribute ids the compiled layout carries (android:* attrs). */
 #define FX_ATTR_ID            0x010100d0u
@@ -417,8 +418,8 @@ static void fx_arsc(FxBuf *out) {
         "Layout Fixture",
         "res/layout/merged.xml",
     };
-    FxType types[5];
-    static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id"};
+    FxType types[6];
+    static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id", "style"};
     size_t start = out->n, pkgAt, pkgHdr, typeStrAt, keyStrAt;
     FxBuf typePool, keyPool;
     char keyNames[40][32];
@@ -511,8 +512,13 @@ static void fx_arsc(FxBuf *out) {
     types[4].data[4] = FX_ID_PHOTO;
     types[4].count = 5;
 
-    fx_stringPool(&typePool, typeNames, 5, 0); /* UTF-16 */
-    for (int t = 0; t < 5; t++)
+    types[5].type = "style";
+    types[5].names[0] = "Theme";
+    types[5].ids[0] = FX_STYLE_THEME;
+    types[5].count = 1;
+
+    fx_stringPool(&typePool, typeNames, 6, 0); /* UTF-16 */
+    for (int t = 0; t < 6; t++)
         for (int i = 0; i < types[t].count; i++) {
             snprintf(keyNames[keyCount], sizeof keyNames[keyCount], "%s", types[t].names[i]);
             keyCount++;
@@ -581,7 +587,7 @@ static void fx_arsc(FxBuf *out) {
     /* type specs and types */
     {
         int keyBase = 0;
-        for (int t = 0; t < 5; t++) {
+        for (int t = 0; t < 6; t++) {
             /* typeSpec */
             fx_u16(out, 0x0202);
             fx_u16(out, 16);
@@ -593,7 +599,7 @@ static void fx_arsc(FxBuf *out) {
             for (int i = 0; i < types[t].count; i++) fx_u32(out, 0);
         }
         keyBase = 0;
-        for (int t = 0; t < 5; t++) {
+        for (int t = 0; t < 6; t++) {
             size_t tAt = out->n;
             size_t entriesAt, entriesStart;
             /* type: header 20 + config 44 (size 44, rest zero), then offsets */
@@ -614,16 +620,32 @@ static void fx_arsc(FxBuf *out) {
              * table, exactly like aapt's Type chunk. */
             entriesStart = entriesAt - tAt + 4u * (uint32_t)types[t].count;
             fx_set32(out, tAt + 16, (uint32_t)entriesStart);
-            /* entries: 8-byte header + 8-byte Res_value */
+            /* entries: 8-byte header + 8-byte Res_value; the style type's
+             * single entry is a bag map (two attributes) so Theme/
+             * TypedArray resolution can be checked. */
             for (int i = 0; i < types[t].count; i++) {
                 size_t eAt = out->n;
-                fx_u16(out, 8 + 8);           /* entry size */
-                fx_u16(out, 0);               /* flags: not complex */
-                fx_u32(out, (uint32_t)(keyBase + i));
-                fx_u16(out, 8);               /* Res_value size */
-                fx_u8(out, 0);                /* res0 */
-                fx_u8(out, types[t].types[i]);
-                fx_u32(out, types[t].data[i]);
+                if (t == 5) {
+                    fx_u16(out, 16 + 2 * 12); /* map entry size: header + 2 maps */
+                    fx_u16(out, 1);           /* flags: complex */
+                    fx_u32(out, (uint32_t)(keyBase + i));
+                    fx_u32(out, 0);           /* parent style */
+                    fx_u32(out, 2);           /* map count */
+                    fx_u32(out, FX_ATTR_TEXTCOLOR);
+                    fx_u16(out, 8); fx_u8(out, 0); fx_u8(out, 0x01);
+                    fx_u32(out, FX_COLOR_INK);
+                    fx_u32(out, FX_ATTR_BACKGROUND);
+                    fx_u16(out, 8); fx_u8(out, 0); fx_u8(out, 0x01);
+                    fx_u32(out, 0x0106000bu); /* framework colorControlNormal */
+                } else {
+                    fx_u16(out, 8 + 8);       /* entry size */
+                    fx_u16(out, 0);           /* flags: not complex */
+                    fx_u32(out, (uint32_t)(keyBase + i));
+                    fx_u16(out, 8);           /* Res_value size */
+                    fx_u8(out, 0);            /* res0 */
+                    fx_u8(out, types[t].types[i]);
+                    fx_u32(out, types[t].data[i]);
+                }
                 /* entry offsets are relative to entriesStart, not to the
                  * offset table's own position */
                 fx_set32(out, entriesAt + 4u * (size_t)i, (uint32_t)(eAt - (tAt + entriesStart)));

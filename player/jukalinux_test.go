@@ -109,9 +109,10 @@ func jlxTestTextSize(t *testing.T, scale float64) {
 // buttons and the rig draws a frame after each, the way the main loop does,
 // so the controls on screen are the ones the next press acts on.
 type jlxTestRig struct {
-	t   *testing.T
-	r   *sdl.Renderer
-	cfg *Config
+	t       *testing.T
+	r       *sdl.Renderer
+	surface *sdl.Surface
+	cfg     *Config
 	// png writes the frame on screen to a file (real SDL only).
 	png func(path string)
 }
@@ -139,13 +140,13 @@ func newJlxTestRig(t *testing.T, w, h int32, inch float64, handheld, sticks bool
 		jlxNc.reset()
 		appConfig, jlx, vcursor = oldApp, oldUI, oldCursor
 	})
-	g := &jlxTestRig{t: t, r: surf.renderer, cfg: appConfig}
+	g := &jlxTestRig{t: t, r: surf.renderer, surface: surf.surface, cfg: appConfig}
 	g.png = func(path string) { jlxTestSavePNG(t, surf.surface, path) }
 	return g
 }
 
-// jlxTestSavePNG writes a software renderer's surface to a PNG file.
-func jlxTestSavePNG(t *testing.T, surface *sdl.Surface, path string) {
+// jlxTestSurfaceImage copies a software renderer's surface into an image.
+func jlxTestSurfaceImage(t *testing.T, surface *sdl.Surface) *image.NRGBA {
 	t.Helper()
 	conv, err := surface.ConvertFormat(sdl.PIXELFORMAT_ABGR8888, 0)
 	if err != nil || conv == nil {
@@ -162,6 +163,25 @@ func jlxTestSavePNG(t *testing.T, surface *sdl.Surface, path string) {
 	for i := 3; i < len(img.Pix); i += 4 {
 		img.Pix[i] = 255
 	}
+	return img
+}
+
+// pixel reads one rendered pixel from the software surface.
+func (g *jlxTestRig) pixel(x, y int32) sdl.Color {
+	g.t.Helper()
+	img := jlxTestSurfaceImage(g.t, g.surface)
+	b := img.Bounds()
+	if x < 0 || y < 0 || int(x) >= b.Dx() || int(y) >= b.Dy() {
+		g.t.Fatalf("pixel %d,%d is outside the %dx%d surface", x, y, b.Dx(), b.Dy())
+	}
+	i := img.PixOffset(int(x), int(y))
+	return sdl.Color{R: img.Pix[i], G: img.Pix[i+1], B: img.Pix[i+2], A: img.Pix[i+3]}
+}
+
+// jlxTestSavePNG writes a software renderer's surface to a PNG file.
+func jlxTestSavePNG(t *testing.T, surface *sdl.Surface, path string) {
+	t.Helper()
+	img := jlxTestSurfaceImage(t, surface)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1139,8 +1159,17 @@ func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
 							t.Errorf("Themes' first row is %+v, not tall enough for two description lines", row)
 						}
 					case "Camera":
-						if !jlxTestSawWhole(seen, "Live preview is not connected yet; the device list is live.") {
-							t.Error("Camera cut its note under the preview")
+						if !jlxTestSawWhole(seen, "No camera found") {
+							t.Error("Camera cut its empty-preview words")
+						}
+						hintEnd := false
+						for _, s := range seen {
+							if strings.Contains(s, "Rescan.") {
+								hintEnd = true
+							}
+						}
+						if !hintEnd {
+							t.Error("Camera cut the end of its empty-preview hint")
 						}
 					case "All apps":
 						if !jlxTestSawWhole(seen, uiT("Search every app")) {

@@ -2,11 +2,12 @@ package main
 
 // jukalinux_files.go — Files and the Text Editor.
 //
-// Files is a plain folder browser: it walks folders, opens text in the Text
-// Editor and starts app files. A toolbar button and a file's default action
-// open JukaHub's own Files manager, which has the multi-select, copy/cut,
-// paste, rename, trash with undo and progress for large files of the real
-// file manager.
+// Files is the desktop's folder browser: it walks folders, opens pictures in
+// JukaHub's picture viewer, opens text in the Text Editor and starts app files.
+// The focused row can be renamed, copied, cut, pasted, deleted to Trash and
+// restored from Trash; multi-select and copy progress stay in JukaHub's own
+// Files manager, which the toolbar button and a file's default action can
+// still open.
 // Every Files window and every editor is its own window, so two folders, or
 // a folder and the file being edited, sit side by side.
 //
@@ -16,13 +17,17 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -59,6 +64,21 @@ type jlxFiles struct {
 	// focusName is the entry to focus once the read completes; "" means the
 	// first row. Set by callers (jlxFilesUp) before the read.
 	focusName string
+	// Rename is an inline field in the path bar: renameName starts on the
+	// entry's current name, and the first keystroke replaces it, like a
+	// desktop rename field with its name selected. renameTouched is true once
+	// the user has started changing it.
+	renameActive  bool
+	renameFrom    string
+	renameName    string
+	renameTouched bool
+}
+
+// jlxFileClipboard is the one item copied or cut in Files. It lives on the
+// shell, so it survives going to another folder or closing the window.
+type jlxFileClipboard struct {
+	path string
+	cut  bool
 }
 
 // ── Files ────────────────────────────────────────────────────────────────
@@ -81,8 +101,16 @@ func jlxOpenFiles(config *Config, dir string) {
 // it was and says why.
 func jlxFilesGo(w *jlxWindow, dir string) bool {
 	f := w.files
+	if f == nil {
+		return false
+	}
 	dir = filepath.Clean(dir)
 	f.mu.Lock()
+	wasRenaming := f.renameActive
+	f.renameActive = false
+	f.renameFrom = ""
+	f.renameName = ""
+	f.renameTouched = false
 	f.gen++
 	gen := f.gen
 	f.pending = true
@@ -90,6 +118,9 @@ func jlxFilesGo(w *jlxWindow, dir string) bool {
 	f.dir = dir
 	f.err = ""
 	f.mu.Unlock()
+	if wasRenaming && jlx.kb.active && jlx.kb.target == "win" {
+		jlxKeyboardClose()
+	}
 	// Title can be set now: the folder name is known without reading it.
 	w.title = "Files · " + jlxFilesName(dir)
 	w.scroll = 0
@@ -277,9 +308,10 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	}
 	entry := f.entries[i]
 	path := filepath.Join(f.dir, entry.name)
-	// File associations: folders open in place, .jlx apps start, text opens
-	// in the editor, and .flatpak/.exe/.msi files are handed to the installer
-	// (flatpak or Wine). Anything else goes to JukaHub's Files manager.
+	// File associations: folders open in place, .jlx apps start, pictures show
+	// in JukaHub's picture viewer, text opens in the editor, and
+	// .flatpak/.exe/.msi files are handed to the installer (flatpak or Wine).
+	// Anything else goes to JukaHub's Files manager.
 	switch {
 	case entry.dir:
 		jlxFilesGo(w, path)
@@ -296,22 +328,28 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 		jlxRunWine(path)
 	case strings.EqualFold(filepath.Ext(entry.name), ".msi"):
 		jlxRunWineMSI(path)
+	case isImageExtension(filepath.Ext(entry.name)):
+		// A picture opens in JukaHub's picture viewer, not the Text Editor,
+		// so its 512 KB limit does not refuse a camera JPEG. The JukaHub
+		// window comes forward first, as it does for a dropped picture
+		// (jukalinux_drop.go), so the frame drawn next shows the picture.
+		jlxOpenView(config, "")
+		openImageViewer(config, path)
 	case entry.size > jlxEditMaxBytes:
 		jlxNotice(entry.name+" is "+formatBytes(uint64(entry.size))+", too large for the Text Editor.", true)
 	case jlxLooksLikeText(path):
 		jlxOpenEditor(config, path)
 	default:
-		// The JukaHub Files manager opens the file with its default handler
-		// (image, music, reader and more), so a picture, audio or book goes to
-		// JukaHub's viewer.
+		// The JukaHub Files manager has the other viewers and actions, so an
+		// audio file, video or document goes to its window.
 		jlxOpenView(config, "FileExplorer")
 	}
 }
 
 // jlxFilesNewFolder makes a folder in the window's folder and puts the focus
 // on it. The first is "New folder"; the next is "New folder 2", so a press
-// never fails only because the obvious name is taken. Renaming stays in
-// JukaHub's own Files, as it always was.
+// never fails only because the obvious name is taken. The new row can then
+// be renamed from its Actions menu or with F2 like any other.
 func jlxFilesNewFolder(w *jlxWindow) {
 	f := w.files
 	if f == nil || f.dir == "" {
@@ -377,6 +415,28 @@ func jlxFileIcon(entry jlxFileEntry) string {
 }
 
 func jlxFilesKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
+	if e == nil || w == nil || w.files == nil {
+		return false
+	}
+	f := w.files
+	f.mu.Lock()
+	renaming := f.renameActive
+	f.mu.Unlock()
+	ctrl := e.Keysym.Mod&sdl.KMOD_CTRL != 0
+	if renaming {
+		switch e.Keysym.Sym {
+		case sdl.K_ESCAPE:
+			jlxFilesCancelRename(w)
+			return true
+		case sdl.K_RETURN, sdl.K_KP_ENTER:
+			jlxFilesCommitRename(w)
+			return true
+		case sdl.K_BACKSPACE:
+			jlxFilesBackspace(w)
+			return true
+		}
+		return false
+	}
 	switch e.Keysym.Sym {
 	case sdl.K_UP:
 		return jlxListStep(w, -1)
@@ -389,11 +449,647 @@ func jlxFilesKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_BACKSPACE:
 		jlxFilesUp(w)
 		return true
+	case sdl.K_F2:
+		if entry, ok := jlxFilesFocusedEntry(w); ok {
+			jlxFilesBeginRename(w, entry)
+			return true
+		}
+	case sdl.K_DELETE:
+		if entry, ok := jlxFilesFocusedEntry(w); ok {
+			jlxFilesDeleteEntry(w, entry)
+			return true
+		}
+	case sdl.K_c, sdl.K_x, sdl.K_v:
+		if !ctrl {
+			return false
+		}
+		switch e.Keysym.Sym {
+		case sdl.K_c:
+			if entry, ok := jlxFilesFocusedEntry(w); ok {
+				jlxFilesCopyEntry(w, entry, false)
+			}
+		case sdl.K_x:
+			if entry, ok := jlxFilesFocusedEntry(w); ok {
+				jlxFilesCopyEntry(w, entry, true)
+			}
+		case sdl.K_v:
+			jlxFilesPaste(w)
+		}
+		return true
 	case sdl.K_F5:
-		jlxFilesGo(w, w.files.dir)
+		f.mu.Lock()
+		dir := f.dir
+		f.mu.Unlock()
+		jlxFilesGo(w, dir)
 		return true
 	}
 	return false
+}
+
+// ── Files: item actions ─────────────────────────────────────────────────
+
+// jlxFilesFocusedEntry is the row the focus is on in a Files window.
+func jlxFilesFocusedEntry(w *jlxWindow) (jlxFileEntry, bool) {
+	if w == nil || w.files == nil || !strings.HasPrefix(jlx.focusID, jlxWinPrefix(w)) {
+		return jlxFileEntry{}, false
+	}
+	name := jlxHitName(jlx.focusID)
+	if !strings.HasPrefix(name, "row:") {
+		return jlxFileEntry{}, false
+	}
+	idx, err := strconv.Atoi(strings.TrimPrefix(name, "row:"))
+	if err != nil {
+		return jlxFileEntry{}, false
+	}
+	f := w.files
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if idx < 0 || idx >= len(f.entries) {
+		return jlxFileEntry{}, false
+	}
+	return f.entries[idx], true
+}
+
+// jlxFilesFocusName puts the focus on a row and scrolls it into view without
+// a sound, for when an action has just finished.
+func jlxFilesFocusName(w *jlxWindow, name string) bool {
+	if w == nil || w.files == nil {
+		return false
+	}
+	f := w.files
+	f.mu.Lock()
+	idx := -1
+	for i, e := range f.entries {
+		if e.name == name {
+			idx = i
+			break
+		}
+	}
+	f.mu.Unlock()
+	if idx < 0 {
+		return false
+	}
+	if w.rows > 0 {
+		if idx < int(w.scroll) {
+			w.scroll = int32(idx)
+		} else if idx >= int(w.scroll)+w.rows {
+			w.scroll = int32(idx - w.rows + 1)
+		}
+	}
+	jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(idx))
+	jlx.navFocus = true
+	frameMarkDirty()
+	return true
+}
+
+// jlxFilesCopyEntry puts one entry on the desktop's file clipboard. A cut
+// entry moves on Paste; a copied one stays where it is.
+func jlxFilesCopyEntry(w *jlxWindow, entry jlxFileEntry, cut bool) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	path := filepath.Join(dir, entry.name)
+	if _, err := os.Lstat(path); err != nil {
+		jlxNotice("Cannot find "+entry.name+".", true)
+		return
+	}
+	jlx.fileClip = jlxFileClipboard{path: path, cut: cut}
+	if cut {
+		jlxNotice(uiT("Cut")+": "+entry.name, false)
+	} else {
+		jlxNotice(uiT("Copied to clipboard")+": "+entry.name, false)
+	}
+	frameMarkDirty()
+}
+
+// jlxUniqueName is a free name in dir: name itself while it is free, then
+// "name 2", "name 3", and so on, keeping a file's extension at the end.
+func jlxUniqueName(dir, name string, isDir bool) string {
+	if _, err := os.Lstat(filepath.Join(dir, name)); os.IsNotExist(err) {
+		return name
+	}
+	stem, ext := name, ""
+	if !isDir {
+		if e := filepath.Ext(name); e != "" && e != name {
+			ext = e
+			stem = strings.TrimSuffix(name, e)
+		}
+	}
+	for n := 2; n < 1000; n++ {
+		cand := fmt.Sprintf("%s %d%s", stem, n, ext)
+		if _, err := os.Lstat(filepath.Join(dir, cand)); os.IsNotExist(err) {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s %d%s", stem, time.Now().UnixNano(), ext)
+}
+
+// jlxPathWithin reports whether child is parent itself or inside it.
+func jlxPathWithin(parent, child string) bool {
+	p, err := filepath.Abs(parent)
+	if err != nil {
+		return false
+	}
+	c, err := filepath.Abs(child)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(p, c)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) && !filepath.IsAbs(rel))
+}
+
+// jlxCopyPath copies a file, a symlink or a whole folder to a destination
+// that does not exist yet.
+func jlxCopyPath(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	mode := info.Mode()
+	switch {
+	case mode&os.ModeSymlink != 0:
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	case mode.IsDir():
+		if err := os.Mkdir(dst, mode.Perm()|0o700); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := jlxCopyPath(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return os.Chmod(dst, mode.Perm()|0o700)
+	case mode.IsRegular():
+		in, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode.Perm())
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(out, in)
+		closeErr := out.Close()
+		if copyErr != nil {
+			_ = os.Remove(dst)
+			return copyErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(dst)
+			return closeErr
+		}
+		return os.Chmod(dst, mode.Perm())
+	default:
+		return fmt.Errorf("unsupported file type")
+	}
+}
+
+// jlxMovePath moves an item, falling back to copy and remove when a rename
+// crosses volumes.
+func jlxMovePath(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	if err := jlxCopyPath(src, dst); err != nil {
+		_ = os.RemoveAll(dst)
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+// jlxFilesPathsChanged keeps the clipboard and any open editor pointing at
+// the file's new path after a rename or move. An empty newPath means the item
+// was deleted, so only the clipboard is cleared.
+func jlxFilesPathsChanged(oldPath, newPath string, moveEditors bool) {
+	cleanOld := filepath.Clean(oldPath)
+	if jlx.fileClip.path != "" && filepath.Clean(jlx.fileClip.path) == cleanOld {
+		if newPath == "" {
+			jlx.fileClip = jlxFileClipboard{}
+		} else {
+			jlx.fileClip.path = newPath
+		}
+	}
+	if !moveEditors || newPath == "" {
+		return
+	}
+	for _, w := range jlx.wins {
+		if w.kind == jlxWinEdit && w.edit != nil && w.edit.path != "" && filepath.Clean(w.edit.path) == cleanOld {
+			w.edit.path = newPath
+			w.title = filepath.Base(newPath)
+		}
+	}
+}
+
+// jlxFilesPaste copies or moves the clipboard item into the window's folder.
+func jlxFilesPaste(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	clip := jlx.fileClip
+	if clip.path == "" {
+		jlxNotice("Nothing to paste.", false)
+		return
+	}
+	info, err := os.Lstat(clip.path)
+	if err != nil {
+		jlx.fileClip = jlxFileClipboard{}
+		jlxNotice("Cannot paste: the item is gone.", true)
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	if dir == "" {
+		return
+	}
+	srcName := filepath.Base(clip.path)
+	srcDir := filepath.Dir(clip.path)
+	if !clip.cut {
+		dstName := jlxUniqueName(dir, srcName, info.IsDir())
+		dst := filepath.Join(dir, dstName)
+		if info.IsDir() && jlxPathWithin(clip.path, dst) {
+			jlxNotice("Cannot copy a folder into itself.", true)
+			return
+		}
+		if err := jlxCopyPath(clip.path, dst); err != nil {
+			_ = os.RemoveAll(dst)
+			jlxNotice("Could not copy "+srcName+": "+err.Error(), true)
+			return
+		}
+		f.mu.Lock()
+		f.focusName = dstName
+		f.mu.Unlock()
+		jlxFilesRefresh(dir)
+		_ = jlxFilesGo(w, dir)
+		jlxNotice("Copied "+srcName+" to "+dstName, false)
+		PlaySuccessSound()
+		return
+	}
+	if filepath.Clean(srcDir) == filepath.Clean(dir) {
+		jlxNotice("That item is already in this folder.", false)
+		return
+	}
+	dst := filepath.Join(dir, srcName)
+	if _, err := os.Lstat(dst); err == nil {
+		jlxNotice(srcName+" already exists here.", true)
+		return
+	}
+	if info.IsDir() && jlxPathWithin(clip.path, dst) {
+		jlxNotice("Cannot move a folder into itself.", true)
+		return
+	}
+	if err := jlxMovePath(clip.path, dst); err != nil {
+		jlxNotice("Could not move "+srcName+": "+err.Error(), true)
+		return
+	}
+	jlxFilesPathsChanged(clip.path, dst, true)
+	jlx.fileClip = jlxFileClipboard{}
+	jlxFilesRefresh(srcDir)
+	f.mu.Lock()
+	f.focusName = srcName
+	f.mu.Unlock()
+	_ = jlxFilesGo(w, dir)
+	jlxNotice("Moved "+srcName, false)
+	PlaySuccessSound()
+}
+
+// jlxFilesTrash moves an item into the signed-in user's Trash folder and
+// writes its freedesktop .trashinfo record so a restore can find where it
+// came from.
+func jlxFilesTrash(path string) (string, error) {
+	home := jlxUserHome(jlx.paths, jlxCurrentID())
+	if home == "" {
+		return "", fmt.Errorf("no user folder")
+	}
+	root := filepath.Join(home, ".local", "share", "Trash")
+	filesDir := filepath.Join(root, "files")
+	infoDir := filepath.Join(root, "info")
+	if err := os.MkdirAll(filesDir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(infoDir, 0o755); err != nil {
+		return "", err
+	}
+	base := filepath.Base(path)
+	name := base
+	for n := 2; n < 1000; n++ {
+		collides := false
+		if _, err := os.Lstat(filepath.Join(filesDir, name)); err == nil {
+			collides = true
+		}
+		if _, err := os.Lstat(filepath.Join(infoDir, name+".trashinfo")); err == nil {
+			collides = true
+		}
+		if !collides {
+			break
+		}
+		name = fmt.Sprintf("%s.%d", base, n)
+	}
+	target := filepath.Join(filesDir, name)
+	infoPath := filepath.Join(infoDir, name+".trashinfo")
+	record := "[Trash Info]\nPath=" + url.PathEscape(path) + "\nDeletionDate=" + time.Now().Format("2006-01-02T15:04:05") + "\n"
+	if err := os.WriteFile(infoPath, []byte(record), 0o600); err != nil {
+		return "", err
+	}
+	if err := jlxMovePath(path, target); err != nil {
+		_ = os.Remove(infoPath)
+		return "", err
+	}
+	return target, nil
+}
+
+func jlxFilesDeleteEntry(w *jlxWindow, entry jlxFileEntry) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	path := filepath.Join(dir, entry.name)
+	if _, err := jlxFilesTrash(path); err != nil {
+		jlxNotice("Could not delete "+entry.name+": "+err.Error(), true)
+		return
+	}
+	jlxFilesPathsChanged(path, "", false)
+	f.mu.Lock()
+	f.focusName = ""
+	f.mu.Unlock()
+	_ = jlxFilesGo(w, dir)
+	jlxNotice("Moved "+entry.name+" to Trash", false)
+	PlaySuccessSound()
+}
+
+func jlxFilesValidName(name string) bool {
+	if name == "" || strings.TrimSpace(name) == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\\x00") {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		if strings.ContainsAny(name, `<>:"|?*`) || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			return false
+		}
+	}
+	return len(name) <= 255
+}
+
+func jlxFilesBeginRename(w *jlxWindow, entry jlxFileEntry) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	f.renameActive = true
+	f.renameFrom = entry.name
+	f.renameName = entry.name
+	f.renameTouched = false
+	f.mu.Unlock()
+	jlx.focusID = jlxWinID(w, "rename")
+	if !hintsUseKeyboard() {
+		jlxKeyboardOpen("win")
+	}
+	frameMarkDirty()
+}
+
+func jlxFilesText(w *jlxWindow, text string) {
+	if w == nil || w.files == nil || text == "" {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	if !f.renameActive {
+		f.mu.Unlock()
+		return
+	}
+	if !f.renameTouched {
+		f.renameName = ""
+		f.renameTouched = true
+	}
+	if len([]rune(f.renameName))+len([]rune(text)) <= 255 {
+		f.renameName += text
+	}
+	f.mu.Unlock()
+	jlx.focusID = jlxWinID(w, "rename")
+	frameMarkDirty()
+}
+
+func jlxFilesBackspace(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	if !f.renameActive {
+		f.mu.Unlock()
+		return
+	}
+	if !f.renameTouched {
+		f.renameName = ""
+		f.renameTouched = true
+	} else {
+		f.renameName = jlxDropLastRune(f.renameName)
+	}
+	f.mu.Unlock()
+	jlx.focusID = jlxWinID(w, "rename")
+	frameMarkDirty()
+}
+
+func jlxFilesCancelRename(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	was := f.renameActive
+	from := f.renameFrom
+	f.renameActive = false
+	f.renameFrom = ""
+	f.renameName = ""
+	f.renameTouched = false
+	f.mu.Unlock()
+	if !was {
+		return
+	}
+	if jlx.kb.active && jlx.kb.target == "win" {
+		jlxKeyboardClose()
+	}
+	if !jlxFilesFocusName(w, from) {
+		jlxSetFocusDefault()
+	}
+	frameMarkDirty()
+}
+
+func jlxFilesCommitRename(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	if !f.renameActive {
+		f.mu.Unlock()
+		return
+	}
+	from, name, dir := f.renameFrom, f.renameName, f.dir
+	f.mu.Unlock()
+	if name == from {
+		jlxFilesCancelRename(w)
+		return
+	}
+	if strings.TrimSpace(name) == "" {
+		jlxNotice("A name cannot be empty.", true)
+		jlx.focusID = jlxWinID(w, "rename")
+		return
+	}
+	if !jlxFilesValidName(name) {
+		jlxNotice("That name cannot be used.", true)
+		jlx.focusID = jlxWinID(w, "rename")
+		return
+	}
+	src := filepath.Join(dir, from)
+	dst := filepath.Join(dir, name)
+	oldInfo, err := os.Lstat(src)
+	if err != nil {
+		jlxFilesCancelRename(w)
+		jlxNotice("Cannot rename: the item is gone.", true)
+		return
+	}
+	if newInfo, err := os.Lstat(dst); err == nil && !os.SameFile(oldInfo, newInfo) {
+		jlxNotice(name+" already exists here.", true)
+		jlx.focusID = jlxWinID(w, "rename")
+		return
+	}
+	if err := os.Rename(src, dst); err != nil {
+		jlxNotice("Could not rename: "+err.Error(), true)
+		return
+	}
+	f.mu.Lock()
+	f.renameActive = false
+	f.renameFrom = ""
+	f.renameName = ""
+	f.renameTouched = false
+	f.focusName = name
+	f.mu.Unlock()
+	if jlx.kb.active && jlx.kb.target == "win" {
+		jlxKeyboardClose()
+	}
+	jlxFilesPathsChanged(src, dst, true)
+	_ = jlxFilesGo(w, dir)
+	jlxNotice("Renamed to "+name, false)
+	PlaySuccessSound()
+}
+
+// jlxFilesTrashRecord reads an item's freedesktop .trashinfo record in the
+// signed-in user's Trash and returns its original path.
+func jlxFilesTrashRecord(path string) (string, string, bool) {
+	home := jlxUserHome(jlx.paths, jlxCurrentID())
+	if home == "" {
+		return "", "", false
+	}
+	root := filepath.Join(home, ".local", "share", "Trash")
+	if filepath.Clean(filepath.Dir(path)) != filepath.Clean(filepath.Join(root, "files")) {
+		return "", "", false
+	}
+	infoPath := filepath.Join(root, "info", filepath.Base(path)+".trashinfo")
+	data, err := os.ReadFile(infoPath)
+	if err != nil {
+		return "", "", false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "Path=") {
+			continue
+		}
+		orig, err := url.PathUnescape(strings.TrimPrefix(line, "Path="))
+		if err != nil || orig == "" {
+			return "", "", false
+		}
+		return orig, infoPath, true
+	}
+	return "", "", false
+}
+
+// jlxFilesRestoreEntry puts an item from Trash back where it came from. A
+// file that is already at that path is never overwritten.
+func jlxFilesRestoreEntry(w *jlxWindow, entry jlxFileEntry) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	path := filepath.Join(dir, entry.name)
+	orig, infoPath, ok := jlxFilesTrashRecord(path)
+	if !ok {
+		jlxNotice("Cannot restore "+entry.name+": its Trash record is missing or unreadable.", true)
+		return
+	}
+	if _, err := os.Lstat(orig); err == nil {
+		jlxNotice(filepath.Base(orig)+" already exists there; move it first.", true)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(orig), 0o755); err != nil {
+		jlxNotice("Could not restore "+entry.name+": "+err.Error(), true)
+		return
+	}
+	if err := jlxMovePath(path, orig); err != nil {
+		jlxNotice("Could not restore "+entry.name+": "+err.Error(), true)
+		return
+	}
+	_ = os.Remove(infoPath)
+	jlxFilesPathsChanged(path, orig, true)
+	jlxFilesRefresh(filepath.Dir(orig))
+	f.mu.Lock()
+	f.focusName = ""
+	f.mu.Unlock()
+	_ = jlxFilesGo(w, dir)
+	jlxNotice("Restored "+entry.name, false)
+	PlaySuccessSound()
+}
+
+// jlxFilesMenu is the focused entry's own menu, opened from the window
+// menu's Actions row. The window menu stays short enough for a handheld.
+func jlxFilesMenu(w *jlxWindow, entry jlxFileEntry, x, y int32) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	var items []jlxMenuItem
+	if _, _, ok := jlxFilesTrashRecord(filepath.Join(dir, entry.name)); ok {
+		items = append(items, jlxMenuItem{label: "Restore", icon: "refresh", act: func(*Config) { jlxFilesRestoreEntry(w, entry) }})
+	}
+	items = append(items,
+		jlxMenuItem{label: "Rename", icon: "rename", act: func(*Config) { jlxFilesBeginRename(w, entry) }},
+		jlxMenuItem{label: "Copy", icon: "copy", act: func(*Config) { jlxFilesCopyEntry(w, entry, false) }},
+		jlxMenuItem{label: "Cut", icon: "minus", act: func(*Config) { jlxFilesCopyEntry(w, entry, true) }},
+	)
+	if jlx.fileClip.path != "" {
+		items = append(items, jlxMenuItem{label: "Paste", icon: "paste", act: func(*Config) { jlxFilesPaste(w) }})
+	}
+	items = append(items, jlxMenuItem{label: "Delete", icon: "trash", act: func(*Config) { jlxFilesDeleteEntry(w, entry) }})
+	jlxMenuOpen(entry.name, x, y, items)
 }
 
 // jlxTailRaw is jlxTruncateRaw from the other end: a path's last folders are
@@ -442,6 +1138,8 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	entries := append([]jlxFileEntry(nil), f.entries...)
 	errStr := f.err
 	more := f.more
+	renameActive := f.renameActive
+	renameName := f.renameName
 	f.mu.Unlock()
 	// Toolbar. Its buttons are as wide as their words, and take a second row
 	// when the window is too narrow for one.
@@ -463,16 +1161,34 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
 	button("full", "Open with JukaHub", func(c *Config) { jlxOpenView(c, "FileExplorer") })
 
-	// Where we are.
+	// Where we are, or the rename field while an entry is being renamed.
 	lhCap := m.lineH[jlxRoleCaption]
 	bar := sdl.Rect{X: body.X + m.pad, Y: by + m.btnH + m.gap, W: body.W - 2*m.pad, H: lhCap + m.pad}
-	jlxPanel(r, bar, jlxS(7), L.surface2, sdl.Color{})
-	where := dir
-	if more {
-		// A cut list says so: a missing file must not look deleted.
-		where += "   (" + uiT("the first") + " " + strconv.Itoa(jlxFilesMaxEntries) + ")"
+	if renameActive {
+		renameID := jlxWinID(w, "rename")
+		border := L.border
+		if jlx.focusID == renameID || (jlx.kb.active && jlx.kb.target == "win" && jlxActiveWindow() == w) {
+			border = L.accent
+		}
+		jlxPanel(r, bar, jlxS(7), L.surface2, border)
+		label, ink := renameName, L.ink
+		if label == "" {
+			label, ink = uiT("New name"), L.muted
+		}
+		jlxTextRaw(r, config, "body", jlxTailRaw(config, "body", label, bar.W-2*m.pad), ink, bar.X+m.pad, jlxMidY(bar.Y, bar.H, "body"))
+		jlxAddHit(renameID, bar, true, func(*Config) {
+			jlx.focusID = renameID
+			jlxKeyboardOpen("win")
+		})
+	} else {
+		jlxPanel(r, bar, jlxS(7), L.surface2, sdl.Color{})
+		where := dir
+		if more {
+			// A cut list says so: a missing file must not look deleted.
+			where += "   (" + uiT("the first") + " " + strconv.Itoa(jlxFilesMaxEntries) + ")"
+		}
+		jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", where, bar.W-2*m.pad), L.muted, bar.X+m.pad, jlxMidY(bar.Y, bar.H, "caption"))
 	}
-	jlxTextRaw(r, config, "caption", jlxTailRaw(config, "caption", where, bar.W-2*m.pad), L.muted, bar.X+m.pad, jlxMidY(bar.Y, bar.H, "caption"))
 
 	top := bar.Y + bar.H + m.gap
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}

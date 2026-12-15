@@ -106,8 +106,25 @@ they were, and Select still opens the menu. The choice is the
   code, soft shadows and
   inner shadows (the sunken well of a search field, an input's inner glow),
   `filter: drop-shadow()` shading cards, icons and buttons outside their box,
-  and round avatars, with every line set on one baseline.
-  [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists exactly what is drawn.
+  and round avatars, with every line set on one baseline. Inline SVG draws its
+  `<text>` and `<tspan>` labels as real glyphs (fill or stroke, alignment,
+  baselines and letter spacing), scales data-URI and remote `<image>` sources
+  into their boxes (relative remote URLs resolve against the page, SVG file or
+  sprite sheet), clips shapes with `<clipPath>` (including
+  `clipPathUnits="objectBoundingBox"`), draws HTML inside `<foreignObject>`
+  (text, blocks, inline CSS and data-URI pictures, clipped to its box and
+  painted through SVG masks and filters), masks
+  them with `<mask>` (luminance or
+  alpha, solid or gradient masks), filters them with `<filter>` effects
+  (Gaussian blur, offset, drop-shadow, flood, colour matrix, composite, blend
+  and merge; CSS `filter: url(#id)` uses the same filters on HTML elements)
+  and fills or strokes them with `<pattern>` tiles and `stroke-dasharray` dashes. Markers on paths, lines, polylines and polygons draw arrowheads and dots. External SVG sprite sheets
+  (`<use href="icons.svg#id">`) are fetched and their symbols drawn too. CSS masks (`mask-image`,
+  `-webkit-mask-image` and the `mask` shorthand) fade an element's background,
+  text and children through a linear, radial or conic gradient or a picture
+  mask, by alpha or luminance, so a hero's fade-out edge or a soft image mask
+  draws as the page asks. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
+  exactly what is drawn.
 * Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
   so a WebP hero picture or card photo draws even where SDL_image has no
   libwebp: a Windows `SDL2_image.dll` without `libwebpdemux-2.dll`, or stock
@@ -205,7 +222,7 @@ they were, and Select still opens the menu. The choice is the
   absolutely or relatively positioned badge, a translated card or badge — is
   painted inside the group's surface and fades with the group, instead of
   painting at full opacity over the page. A child that carries its own
-  rotation, scale or skew, blend mode, `filter` or `clip-path` keeps its own
+  rotation, scale or skew, blend mode, `filter`, `clip-path` or `mask` keeps its own
   paint pass, through its composed ancestor matrices, as before. A group too
   large for an offscreen surface collects no child, so its content is drawn
   element by element rather than disappearing.
@@ -818,7 +835,8 @@ answered `null`, so pages like that came out empty.
   engine lacks, that formats numbers and dates the US-English way.
 * `<canvas>` 2D drawing: `getContext('2d')` returns a real software 2D context
   (paths, rects, arcs, solid colours and linear/radial gradients, strokes with
-  caps and joins, `globalAlpha`, transforms, `clip`, `fillText`/`strokeText`/
+  caps and joins and line dashes through `setLineDash`/`lineDashOffset`,
+  `globalAlpha`, transforms, `clip`, `fillText`/`strokeText`/
   `measureText`, `drawImage` from images and other canvases, `clearRect` and
   `toDataURL`). Each canvas is an in-memory RGBA bitmap sized by its
   `width`/`height` attributes (default 300×150) or CSS, clipped to its box and
@@ -1697,8 +1715,30 @@ the bounding box of its cells. A page's own fonts (`@font-face`) are
 downloaded when they come as TrueType, OpenType, WOFF or WOFF2 (unpacked by the
 reader's own Brotli decoder), regular and bold only (Material Icons' ligature
 names and anything past the handheld's caps keep the app's face, a monospace
-one or a serif one); Font Awesome style icon fonts draw their icons. SVG text, embedded pictures, filters, masks and clip paths are not
-drawn (the rest of the drawing is). A cell's content moves within its row by
+one or a serif one); Font Awesome style icon fonts draw their icons. SVG text, embedded and remote pictures, clip paths, masks, filters, patterns and dashes are
+drawn; SVG markers draw on paths, lines, polylines and polygons (marker
+overflow, external marker files and `context-fill`/`context-stroke` are not
+modelled). Object-bounding-box clip paths scale to shapes, images and groups;
+clip paths on text or nested `<svg>`/`<symbol>` `<use>` targets are skipped.
+HTML inside `<foreignObject>` draws text, blocks, inline CSS and data-URI
+pictures, but remote pictures and web fonts in it are not fetched, linked
+stylesheets are not loaded, and overflow is clipped rather than scrollable.
+SVG masks and filters apply to the whole `<foreignObject>` composite, whether
+set on the object or on a surrounding `<g>`: a user-space luminance or alpha
+mask hides or fades the HTML (a black area hides it, partial alpha fades it),
+and the SVG renderer's supported filters run over it (the new pixel tests
+cover colour-matrix colour change, feFlood/feComposite and feGaussianBlur),
+with the filter applied before the mask. Inline SVG, SVG files loaded as `<img>`, CSS background SVGs
+and external sprite symbols all share this path. The existing mask and filter
+limits still apply inside this object: masks with
+`maskContentUnits="objectBoundingBox"` or a mask region, filters with
+`primitiveUnits="objectBoundingBox"`, filter regions or unsupported
+primitives, and definitions in another document leave the HTML unmasked or
+unfiltered; SVG mask/filter attributes on HTML children inside the object do
+not reach the outer SVG `<defs>`, and the effect applies to the whole object,
+not to each HTML child. Filter regions and object-bounding-box filter primitive units are not
+modelled, and filter primitives outside the supported set pass their input
+through. A cell's content moves within its row by
 whole text rows, so `vertical-align: middle` centres it to the nearest row.
 A fixed box too big to pin (taller than the screen, or most of it across the
 width) scrolls with the page, and one that covers the whole screen (a modal

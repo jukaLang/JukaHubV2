@@ -98,6 +98,12 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				jlxAdjustStep(-1, 0)
 			case sdl.K_RIGHT:
 				jlxAdjustStep(1, 0)
+			case sdl.K_TAB:
+				if shift {
+					jlxAdjustCornerStep(-1)
+				} else {
+					jlxAdjustCornerStep(1)
+				}
 			case sdl.K_RETURN, sdl.K_KP_ENTER:
 				jlxAdjustEnd(true)
 				PlayActivateSound()
@@ -164,8 +170,38 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				jlxWinClose(w, config)
 			}
 			return true
+		case alt && sym == sdl.K_F7:
+			if w != nil {
+				jlxAdjustBegin(w, false)
+			}
+			return true
+		case alt && sym == sdl.K_F8:
+			if w != nil {
+				jlxAdjustBegin(w, true)
+			}
+			return true
 		case gui && sym == sdl.K_d:
 			jlxShowDesktop()
+			return true
+		// Super+Shift+arrow is the quick resize: the lower-right corner
+		// follows the arrow, so Left and Up make the window smaller and
+		// Right and Down make it larger. A placed window returns to its
+		// normal rect first. Alt+arrows stay the focused app's own keys.
+		case gui && shift && !ctrl && !alt && (sym == sdl.K_LEFT || sym == sdl.K_RIGHT || sym == sdl.K_UP || sym == sdl.K_DOWN):
+			if w != nil {
+				dx, dy := int32(0), int32(0)
+				switch sym {
+				case sdl.K_LEFT:
+					dx = -1
+				case sdl.K_RIGHT:
+					dx = 1
+				case sdl.K_UP:
+					dy = -1
+				case sdl.K_DOWN:
+					dy = 1
+				}
+				jlxWinNudgeResize(w, dx, dy)
+			}
 			return true
 		case gui && sym == sdl.K_UP:
 			if w != nil {
@@ -263,6 +299,11 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxKeyboardKey(e, config)
 	}
 	if sym == sdl.K_F2 {
+		// In Files, F2 renames the focused item, the desktop's usual rename
+		// key; everywhere else it keeps the quick dark/light theme switch.
+		if w := jlxInputWindow(); w != nil && w.kind == jlxWinFiles && jlxWinKey(w, e, config) {
+			return true
+		}
 		jlxToggleTheme(config)
 		return true
 	}
@@ -514,6 +555,8 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 		switch {
 		case isDir:
 			jlxAdjustStep(dx, dy)
+		case button == sdl.CONTROLLER_BUTTON_Y && jlx.adjust.resize:
+			jlxAdjustCornerStep(1)
 		case button == sdl.CONTROLLER_BUTTON_A || button == sdl.CONTROLLER_BUTTON_START:
 			jlxAdjustEnd(true)
 			PlayActivateSound()
@@ -1006,7 +1049,9 @@ func jlxHoverAt(x, y int32) {
 		return
 	}
 	// A hand over what a click would press; the arrow over bare desktop, a
-	// window's frame and the dim behind a menu.
+	// window's frame and the dim behind a menu. The resize rim's arrow is set
+	// once after the frame is drawn (jlxNoteResizeHover), so the topmost hit
+	// decides it.
 	if h.act != nil && !strings.HasSuffix(h.id, ":bg") {
 		cursorNoteHover(cursorHand, h.rect)
 	}
@@ -1018,6 +1063,29 @@ func jlxHoverAt(x, y int32) {
 		jlx.focusID = h.id
 		jlx.navFocus = false
 		frameMarkDirty()
+	}
+}
+
+// jlxNoteResizeHover gives the pointer its resize shape from the topmost hit
+// after the frame is drawn. This is the one owner of the rim's pointer shape:
+// a title button or a menu over it must keep its own pointer, and a window
+// that moves under a still pointer must still show the edge it offers.
+func jlxNoteResizeHover() {
+	if !jlx.pointer.shown {
+		return
+	}
+	x, y := jlxPointer()
+	h := jlxHitAt(x, y)
+	if h == nil {
+		return
+	}
+	name := jlxHitName(h.id)
+	if name == "grip" {
+		cursorNoteHover(cursorSizeNWSE, h.rect)
+		return
+	}
+	if ex, ey, ok := jlxResizeEdge(name); ok {
+		cursorNoteHover(jlxResizeCursorShape(ex, ey), h.rect)
 	}
 }
 
@@ -1078,6 +1146,7 @@ func jlxTick(config *Config) {
 	// A sleep, or a game that had the screen: nothing is still held.
 	jlxWakeTick(gap)
 	jlxPointerTick(now)
+	jlxCameraTick()
 
 	// A held D-pad repeats (navrepeat.go). The main loop only runs that from
 	// a frame it draws, and a still desktop draws one frame a second, so the

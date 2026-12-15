@@ -977,6 +977,16 @@ func paintPictureDirs() [][2]string {
 	return dirs
 }
 
+// paintOpenPictureExt reports whether the Open list offers a file: the
+// picture types Paint can open (PNG, JPEG, BMP).
+func paintOpenPictureExt(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".bmp":
+		return true
+	}
+	return false
+}
+
 // paintOpenPicker lists the newest pictures in the background.
 func paintOpenPicker() {
 	paintOpenSheet(paintSheetOpen)
@@ -1002,9 +1012,7 @@ func paintOpenPicker() {
 				if e.IsDir() || strings.HasPrefix(name, ".") {
 					continue
 				}
-				switch strings.ToLower(filepath.Ext(name)) {
-				case ".png", ".jpg", ".jpeg", ".bmp":
-				default:
+				if !paintOpenPictureExt(name) {
 					continue
 				}
 				info, err := e.Info()

@@ -46,6 +46,8 @@ function cvResetStyle(st) {
   st.lineCap = 'butt';
   st.lineJoin = 'miter';
   st.miterLimit = 10;
+  st.lineDash = [];
+  st.dashOffset = 0;
   st.globalAlpha = 1;
   st.font = '10px sans-serif';
   st.textAlign = 'start';
@@ -247,6 +249,7 @@ mix(CanvasRenderingContext2D.prototype, {
     st.stack.push({
       fillStyle: st.fillStyle, strokeStyle: st.strokeStyle, lineWidth: st.lineWidth,
       lineCap: st.lineCap, lineJoin: st.lineJoin, miterLimit: st.miterLimit,
+      lineDash: st.lineDash.slice(), dashOffset: st.dashOffset,
       globalAlpha: st.globalAlpha, font: st.font, textAlign: st.textAlign,
       textBaseline: st.textBaseline, globalCompositeOperation: st.globalCompositeOperation,
       t: st.t.slice()
@@ -259,6 +262,7 @@ mix(CanvasRenderingContext2D.prototype, {
     if (!s) return;
     st.fillStyle = s.fillStyle; st.strokeStyle = s.strokeStyle; st.lineWidth = s.lineWidth;
     st.lineCap = s.lineCap; st.lineJoin = s.lineJoin; st.miterLimit = s.miterLimit;
+    st.lineDash = s.lineDash; st.dashOffset = s.dashOffset;
     st.globalAlpha = s.globalAlpha; st.font = s.font; st.textAlign = s.textAlign;
     st.textBaseline = s.textBaseline; st.globalCompositeOperation = s.globalCompositeOperation;
     st.t = s.t;
@@ -407,7 +411,8 @@ mix(CanvasRenderingContext2D.prototype, {
     cvSync(st);
     cvCall(st.id, 'stroke', JSON.stringify({
       t: st.t, paint: cvPaint(st.strokeStyle), alpha: st.globalAlpha,
-      lw: st.lineWidth, cap: st.lineCap, join: st.lineJoin, ml: st.miterLimit
+      lw: st.lineWidth, cap: st.lineCap, join: st.lineJoin, ml: st.miterLimit,
+      dash: st.lineDash, do: st.dashOffset
     }));
   },
   clip: function (rule) {
@@ -432,7 +437,8 @@ mix(CanvasRenderingContext2D.prototype, {
     cvSync(st);
     cvCall(st.id, 'strokeRect', JSON.stringify({
       t: st.t, a: [x, y, w, h], paint: cvPaint(st.strokeStyle), alpha: st.globalAlpha,
-      lw: st.lineWidth, cap: st.lineCap, join: st.lineJoin, ml: st.miterLimit
+      lw: st.lineWidth, cap: st.lineCap, join: st.lineJoin, ml: st.miterLimit,
+      dash: st.lineDash, do: st.dashOffset
     }));
   },
   clearRect: function (x, y, w, h) {
@@ -519,8 +525,28 @@ mix(CanvasRenderingContext2D.prototype, {
   },
 
   // ---- unsupported / stubbed surface: never throws, so page scripts keep going
-  setLineDash: function () {},
-  getLineDash: function () { return []; },
+  setLineDash: function (segments) {
+    var st = cvState(this);
+    if (segments === null || segments === undefined || typeof segments !== 'object') {
+      throw new TypeError("Failed to execute 'setLineDash': segments must be a sequence of numbers");
+    }
+    var n = +segments.length;
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n > 64) n = 64;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var v = cvNum(segments[i]);
+      if (isNaN(v) || v < 0) {
+        throw new TypeError("Failed to execute 'setLineDash': segments must be non-negative finite numbers");
+      }
+      out.push(v);
+    }
+    if (out.length % 2 === 1) out = out.concat(out);
+    st.lineDash = out;
+  },
+  getLineDash: function () {
+    return cvState(this).lineDash.slice();
+  },
   isPointInPath: function () { return false; },
   isPointInStroke: function () { return false; },
   getImageData: function (sx, sy, sw, sh) {

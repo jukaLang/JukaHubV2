@@ -439,6 +439,111 @@ expect "window attributes answer layoutInDisplayCutoutMode default 0" "$WORK/lay
     "PASS: Window attributes answer layoutInDisplayCutoutMode with Android's default 0"
 expect "and the cutout mode write is stored" "$WORK/layoutinflate.log" \
     "PASS: and the mode edge-to-edge writes back is the value a later read gets"
+# Round thirty-seven: reflection, boxing, thread-local, charset, animation and
+# Android service members that Flashlight and ffupdater needed during launch.
+expect "Field.get boxes a static int field" "$WORK/layoutinflate.log" \
+    "PASS: Field.get of a static int field answers a boxed Integer with its value"
+expect "Class.isAssignableFrom knows Button is a TextView" "$WORK/layoutinflate.log" \
+    "PASS: Class.isAssignableFrom says a Button is a TextView"
+expect "and rejects the reverse" "$WORK/layoutinflate.log" \
+    "PASS: and says a TextView is not a Button"
+expect "Class.getConstructors lists constructors with parameter types" "$WORK/layoutinflate.log" \
+    "PASS: Class.getConstructors lists StringBuilder's constructors with parameter types"
+expect "a constructor knows its declaring class and modifier" "$WORK/layoutinflate.log" \
+    "PASS: a constructor knows its declaring class and public modifier"
+expect "Class.getDeclaredConstructor finds the no-arg constructor" "$WORK/layoutinflate.log" \
+    "PASS: Class.getDeclaredConstructor with no parameter types finds the no-arg constructor"
+expect "Integer.numberOfLeadingZeros works" "$WORK/layoutinflate.log" \
+    "PASS: Integer.numberOfLeadingZeros answers 31 for 1"
+expect "Long.getLong returns its default" "$WORK/layoutinflate.log" \
+    "PASS: Long.getLong with a missing name answers the default Long"
+expect "ThreadLocal stores and reads a value" "$WORK/layoutinflate.log" \
+    "PASS: ThreadLocal.get reads back the object set on the same thread"
+expect "ValueAnimator.ofFloat holds its value" "$WORK/layoutinflate.log" \
+    "PASS: ValueAnimator.ofFloat holds the last value it was built from"
+expect "ValueAnimator.start marks it running" "$WORK/layoutinflate.log" \
+    "PASS: ValueAnimator.start marks it running with fraction 1"
+expect "Charset.forName names the charset" "$WORK/layoutinflate.log" \
+    "PASS: Charset.forName(\"UTF-8\") names its charset UTF-8"
+expect "Charset.isSupported knows UTF-8" "$WORK/layoutinflate.log" \
+    "PASS: Charset.isSupported knows UTF-8"
+expect "ServiceLoader.load answers an empty iterator" "$WORK/layoutinflate.log" \
+    "PASS: ServiceLoader.load answers a loader whose iterator has no providers"
+expect "PackageInfoFlags.of answers a flags object" "$WORK/layoutinflate.log" \
+    "PASS: PackageManager.PackageInfoFlags.of answers a real flags object"
+expect "ShapeDrawable.getPaint answers a Paint" "$WORK/layoutinflate.log" \
+    "PASS: ShapeDrawable.getPaint answers a Paint, not null"
+expect "getSystemService(\"alarm\") answers an AlarmManager" "$WORK/layoutinflate.log" \
+    "PASS: Context.getSystemService(\"alarm\") answers a real AlarmManager"
+expect "LayerDrawable is a Drawable" "$WORK/layoutinflate.log" \
+    "PASS: LayerDrawable is a Drawable with zero layers"
+expect "Thread.getUncaughtExceptionHandler answers the default handler" "$WORK/layoutinflate.log" \
+    "PASS: Thread.getUncaughtExceptionHandler answers the default handler"
+expect "CancellationException.initCause answers the exception" "$WORK/layoutinflate.log" \
+    "PASS: CancellationException.initCause answers the exception it was given"
+expect "LockSupport.parkNanos completes" "$WORK/layoutinflate.log" \
+    "PASS: LockSupport.parkNanos completes"
+expect "Activity.getApplication answers the Application" "$WORK/layoutinflate.log" \
+    "PASS: Activity.getApplication answers the runtime's real Application"
+# Round thirty-eight: the runtime members Material Files needed to launch.
+expect "System.loadLibrary(\"hiddenapi\") does not throw on the host" "$WORK/layoutinflate.log" \
+    "PASS: System.loadLibrary(\"hiddenapi\") is optional on the host and does not throw"
+expect "InternalError is a throwable class" "$WORK/layoutinflate.log" \
+    "PASS: java.lang.InternalError is a throwable class in the runtime table"
+expect "Resources.getString reads the APK string" "$WORK/layoutinflate.log" \
+    "PASS: Resources.getString reads the APK string instead of resource_<id>"
+expect "Resources.getResourceName answers package:type/entry" "$WORK/layoutinflate.log" \
+    "PASS: Resources.getResourceName answers package:type/entry"
+expect "Resources.getResourceEntryName answers the entry name" "$WORK/layoutinflate.log" \
+    "PASS: Resources.getResourceEntryName answers the entry name"
+expect "Resources.getResourceTypeName answers the type name" "$WORK/layoutinflate.log" \
+    "PASS: Resources.getResourceTypeName answers the type name"
+expect "getIdentifier reads the full package:type/entry form" "$WORK/layoutinflate.log" \
+    "PASS: Resources.getIdentifier reads the full package:type/entry form with null type and package"
+expect "Class.getModifiers answers PUBLIC|STATIC" "$WORK/layoutinflate.log" \
+    "PASS: Class.getModifiers answers PUBLIC|STATIC for an app class"
+expect "Class.getEnumConstants answers the enum's constants array" "$WORK/layoutinflate.log" \
+    "PASS: Class.getEnumConstants answers the enum's constants array"
+expect "Class.getEnumConstants gathers TruncateAt's constants" "$WORK/layoutinflate.log" \
+    "PASS: Class.getEnumConstants gathers a framework enum's static constants (TruncateAt)"
+expect "Unsafe.theUnsafe is a real Unsafe" "$WORK/layoutinflate.log" \
+    "PASS: sun.misc.Unsafe.theUnsafe is a real Unsafe"
+expect "Unsafe array object volatile read/write works" "$WORK/layoutinflate.log" \
+    "PASS: Unsafe array putObjectVolatile/getObjectVolatile stores an object element"
+expect "Unsafe.compareAndSwapObject swaps an array element" "$WORK/layoutinflate.log" \
+    "PASS: Unsafe.compareAndSwapObject swaps an array element"
+expect "Unsafe compares and swaps an int array element" "$WORK/layoutinflate.log" \
+    "PASS: Unsafe compares and swaps an int array element"
+expect "Unsafe compares and swaps a long array element" "$WORK/layoutinflate.log" \
+    "PASS: Unsafe compares and swaps a long array element"
+expect "java.net.URI.create builds a URI" "$WORK/layoutinflate.log" \
+    "PASS: java.net.URI.create builds a URI"
+expect "URI.getScheme answers file" "$WORK/layoutinflate.log" \
+    "PASS: URI.getScheme answers file"
+expect "URI.getPath answers the path" "$WORK/layoutinflate.log" \
+    "PASS: URI.getPath answers the path"
+expect "URI.getHost answers an empty host for file:///" "$WORK/layoutinflate.log" \
+    "PASS: URI.getHost answers an empty host for file:///"
+expect "java.util.UUID.randomUUID answers a UUID" "$WORK/layoutinflate.log" \
+    "PASS: java.util.UUID.randomUUID answers a UUID"
+expect "UUID.toString answers the canonical string" "$WORK/layoutinflate.log" \
+    "PASS: UUID.toString answers the canonical 36-character string"
+expect "UUID.fromString round-trips the same UUID" "$WORK/layoutinflate.log" \
+    "PASS: UUID.fromString round-trips the same UUID"
+expect "obtainStyledAttributes answers a TypedArray for the fixture style" "$WORK/layoutinflate.log" \
+    "PASS: obtainStyledAttributes(style, attrs) answers a TypedArray for the fixture style"
+expect "TypedArray.getColor resolves a style's color reference" "$WORK/layoutinflate.log" \
+    "PASS: TypedArray.getColor resolves a style's color reference"
+expect "TypedArray.getColorStateList answers a non-null ColorStateList" "$WORK/layoutinflate.log" \
+    "PASS: TypedArray.getColorStateList answers a non-null ColorStateList"
+expect "a framework color reference resolves to the fallback color" "$WORK/layoutinflate.log" \
+    "PASS: a framework color reference resolves to the fallback color"
+expect "framework color getColorStateList is non-null" "$WORK/layoutinflate.log" \
+    "PASS: and getColorStateList answers a non-null ColorStateList for it"
+expect "Theme.obtainStyledAttributes resolves the theme's color" "$WORK/layoutinflate.log" \
+    "PASS: Theme.obtainStyledAttributes resolves the theme's color to a ColorStateList"
+expect "addView(child, index) adds without a bad LayoutParams" "$WORK/layoutinflate.log" \
+    "PASS: ViewGroup.addView(child, index) adds without treating the index as LayoutParams"
 if grep -q '^FAIL: ' "$WORK/layoutinflate.log"; then grep '^FAIL: ' "$WORK/layoutinflate.log"; fi
 
 # ── 0a. the WAV decoder and mixer behind SoundPool ──────────────

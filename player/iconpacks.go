@@ -266,10 +266,36 @@ func iconPackRead(dir, folder string) (iconPackInfo, map[string]string) {
 			info.Author = xpackClip(strings.TrimSpace(m.Author), 60)
 		}
 	}
-	for _, name := range []string{"preview.png", "preview.jpg", "Preview.png"} {
-		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
-			info.Preview = filepath.Join(dir, name)
-			break
+	// Match the folder's real entry names, so a case-insensitive filesystem
+	// (Windows) reports Preview.jpeg rather than the probed preview.jpeg.
+	if entries, err := os.ReadDir(dir); err == nil {
+		names := make(map[string]string, len(entries))
+		folded := make(map[string]string, len(entries))
+		for _, entry := range entries {
+			fi, err := entry.Info()
+			if err != nil || !fi.Mode().IsRegular() {
+				continue
+			}
+			name := entry.Name()
+			names[name] = name
+			if _, ok := folded[strings.ToLower(name)]; !ok {
+				folded[strings.ToLower(name)] = name
+			}
+		}
+		wants := []string{"preview.png", "preview.jpg", "preview.jpeg", "Preview.png", "Preview.jpeg"}
+		for _, want := range wants {
+			if name, ok := names[want]; ok {
+				info.Preview = filepath.Join(dir, name)
+				break
+			}
+		}
+		if info.Preview == "" {
+			for _, want := range wants {
+				if name, ok := folded[strings.ToLower(want)]; ok {
+					info.Preview = filepath.Join(dir, name)
+					break
+				}
+			}
 		}
 	}
 	iconDir := iconPackIconDir(dir)

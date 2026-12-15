@@ -960,7 +960,7 @@ func godotEngineLike(name string) bool {
 // which is no engine whatever its name ("godot_4.2.2_notes.txt").
 func godotSideFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".sh", ".txt", ".md", ".json", ".png", ".jpg", ".gptk", ".cfg", ".ini", ".log", ".runtime":
+	case ".sh", ".txt", ".md", ".json", ".png", ".jpg", ".jpeg", ".gptk", ".cfg", ".ini", ".log", ".runtime":
 		return true
 	}
 	return false

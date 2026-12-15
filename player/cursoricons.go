@@ -27,10 +27,14 @@ import (
 type cursorShape int
 
 const (
-	cursorArrow cursorShape = iota // the idle default, and the hover default
-	cursorHand                     // over something a click would press
-	cursorCross                    // an idle icon: a crosshair
-	cursorDot                      // an idle icon: a dot
+	cursorArrow    cursorShape = iota // the idle default, and the hover default
+	cursorHand                        // over something a click would press
+	cursorCross                       // an idle icon: a crosshair
+	cursorDot                         // an idle icon: a dot
+	cursorSizeH                       // over a left or right edge
+	cursorSizeV                       // over a top or bottom edge
+	cursorSizeNWSE                    // over the top-left or bottom-right corner
+	cursorSizeNESW                    // over the top-right or bottom-left corner
 )
 
 // The Settings keys, stored like every other custom variable.
@@ -88,6 +92,77 @@ var cursorIcons = map[cursorShape]cursorIconSpec{
 		".BWWWB.",
 		"..BBB..",
 	}, hotX: 3, hotY: 3},
+	// The four resize arrows: two heads with a bar between them. They are
+	// drawn in the pointer's colour like the other bitmap icons, and a real
+	// mouse gets the operating system's own resize cursor.
+	cursorSizeH: {rows: []string{
+		"...............",
+		"...............",
+		"...............",
+		"...............",
+		"...............",
+		"..B.........B..",
+		".BWB.......BWB.",
+		"BWWWBBBBBBBWWWB",
+		".BWB.......BWB.",
+		"..B.........B..",
+		"...............",
+		"...............",
+		"...............",
+		"...............",
+		"...............",
+	}, hotX: 7, hotY: 7},
+	cursorSizeV: {rows: []string{
+		"...............",
+		".......B.......",
+		"......BWB......",
+		".....BWWWB.....",
+		"......BWB......",
+		"......BWB......",
+		"......BWB......",
+		"......BWB......",
+		"......BWB......",
+		"......BWB......",
+		".....BWWWB.....",
+		"......BWB......",
+		".......B.......",
+		"...............",
+		"...............",
+	}, hotX: 7, hotY: 7},
+	cursorSizeNWSE: {rows: []string{
+		"...............",
+		"..B............",
+		".BWB...........",
+		"BWWWB..........",
+		".BWWWB.........",
+		"..BWWWB........",
+		"...BWWWB.......",
+		"....BWWWB......",
+		".....BWWWB.....",
+		"......BWWWB....",
+		".......BWWWB...",
+		"........BWWWB..",
+		".........BWB...",
+		"..........B....",
+		"...............",
+	}, hotX: 7, hotY: 7},
+	cursorSizeNESW: {rows: []string{
+		"...............",
+		"............B..",
+		"...........BWB.",
+		"..........BWWWB",
+		".........BWWWB.",
+		"........BWWWB..",
+		".......BWWWB...",
+		"......BWWWB....",
+		".....BWWWB.....",
+		"....BWWWB......",
+		"...BWWWB.......",
+		"..BWWWB........",
+		"...BWB.........",
+		"....B..........",
+		"...............",
+	}, hotX: 7, hotY: 7},
 }
 
 // cursorRuns is the built bitmap of one icon, cached per shape.
@@ -177,9 +252,24 @@ func cursorHoverPoint() (int32, int32) {
 	return mouseX, mouseY
 }
 
+// cursorShapeRank orders the pointer's claims: a resize edge is the most
+// specific, then a hand, then the idle icons. A stronger claim replaces a
+// weaker one, so a rim drawn after a body still gets its resize arrow.
+func cursorShapeRank(shape cursorShape) int {
+	switch shape {
+	case cursorSizeH, cursorSizeV, cursorSizeNWSE, cursorSizeNESW:
+		return 3
+	case cursorHand:
+		return 2
+	case cursorArrow:
+		return 0
+	}
+	return 1
+}
+
 // cursorNoteHover marks the pointer as over a control when it lies inside r.
-// Text never wins over a hand and a hand never over text: the first control
-// with a stronger claim keeps it, and a plain hand is the common case.
+// A stronger claim replaces a weaker one; a later equal claim wins, so the
+// topmost control keeps the shape.
 func cursorNoteHover(shape cursorShape, r sdl.Rect) {
 	if r.W <= 0 || r.H <= 0 {
 		return
@@ -190,7 +280,7 @@ func cursorNoteHover(shape cursorShape, r sdl.Rect) {
 	if cursorHoverShape == shape {
 		return
 	}
-	if cursorHoverShape == cursorArrow {
+	if cursorShapeRank(shape) >= cursorShapeRank(cursorHoverShape) {
 		cursorHoverShape = shape
 	}
 }
@@ -278,19 +368,33 @@ var cursorSystemCache = map[sdl.SystemCursor]*sdl.Cursor{}
 var cursorSystemApplied sdl.SystemCursor
 var cursorSystemSet bool
 
+// cursorSystemID is the OS cursor for a shape. The resize arrows are the
+// system's own, so a real mouse shows the same edge it can drag.
+func cursorSystemID(shape cursorShape) sdl.SystemCursor {
+	switch shape {
+	case cursorHand:
+		return sdl.SystemCursor(sdl.SYSTEM_CURSOR_HAND)
+	case cursorSizeH:
+		return sdl.SystemCursor(sdl.SYSTEM_CURSOR_SIZEWE)
+	case cursorSizeV:
+		return sdl.SystemCursor(sdl.SYSTEM_CURSOR_SIZENS)
+	case cursorSizeNWSE:
+		return sdl.SystemCursor(sdl.SYSTEM_CURSOR_SIZENWSE)
+	case cursorSizeNESW:
+		return sdl.SystemCursor(sdl.SYSTEM_CURSOR_SIZENESW)
+	}
+	return sdl.SystemCursor(sdl.SYSTEM_CURSOR_ARROW)
+}
+
 // cursorApplySystemCursor hands the real mouse the same shape the drawn
-// pointer has: a hand over a control, an arrow otherwise. The OS draws its own
-// pointer, so this is how a desktop user gets the Windows behaviour. Nothing
-// is done while mousehide has the cursor away.
+// pointer has: a hand over a control, a resize arrow over an edge, an arrow
+// otherwise. The OS draws its own pointer, so this is how a desktop user gets
+// the Windows behaviour. Nothing is done while mousehide has the cursor away.
 func cursorApplySystemCursor(shape cursorShape, config *Config) {
 	if mouseHide.hidden {
 		return
 	}
-	id := sdl.SystemCursor(sdl.SYSTEM_CURSOR_ARROW)
-	switch shape {
-	case cursorHand:
-		id = sdl.SystemCursor(sdl.SYSTEM_CURSOR_HAND)
-	}
+	id := cursorSystemID(shape)
 	if cursorSystemSet && id == cursorSystemApplied {
 		return
 	}

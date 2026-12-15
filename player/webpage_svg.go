@@ -14,12 +14,16 @@ package main
 //     sheets elsewhere on the page too), presentation attributes, style="",
 //     simple <style> rules, currentColor, the opacities, and linear and
 //     radial gradients;
+//   - text (<text>/<tspan>) set in the reader's faces as glyph outlines under
+//     the current transform, data-URI <image> sources, <clipPath> clipping,
+//     <pattern> fills/strokes, stroke-dasharray dashes, markers, and HTML
+//     inside <foreignObject> laid out by the page painter;
 //   - an anti-aliased scanline rasteriser (nonzero and evenodd) with a stroker
 //     for caps and joins, writing a PNG the image path already knows how to
 //     draw.
 //
-// Text, embedded images, filters, masks, clip paths, patterns, markers and
-// dashes are skipped; the shapes around them still draw. Everything is
+// Filters, masks and non-data <image> sources are skipped; the shapes around
+// them still draw. Everything is
 // bounded — markup size, element count, nesting, <use> depth, edge count and
 // raster size — so a hostile document costs milliseconds, not the handheld.
 
@@ -31,6 +35,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/png"
 	"io"
 	"math"
@@ -40,6 +45,9 @@ import (
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
+	xfont "golang.org/x/image/font"
+	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/math/fixed"
 )
 
 const (
@@ -54,9 +62,13 @@ const (
 	webSVGMaxInlineBytes = 8 << 20
 	// webSVGMaxDefBytes bounds the sprite sheets kept for <use>.
 	webSVGMaxDefBytes = 2 << 20
-	webSVGMaxNodes    = 20000
-	webSVGMaxDepth    = 64
-	webSVGMaxUseDepth = 8
+	// webSVGMaxExternalSprites and webSVGMaxExternalBytes bound the external
+	// SVG sprite sheets a page may ask <use> to fetch.
+	webSVGMaxExternalSprites = 16
+	webSVGMaxExternalBytes   = 4 << 20
+	webSVGMaxNodes           = 20000
+	webSVGMaxDepth           = 64
+	webSVGMaxUseDepth        = 8
 	// webSVGMaxEdges bounds the flattened edges one document may produce.
 	webSVGMaxEdges = 200000
 	// webSVGMaxRaster is the longest side of the rasterised picture.
@@ -95,6 +107,16 @@ type webSVGOptions struct {
 	// Defs are the page's parsed sprite sheets, searched when a <use> names
 	// an id the document itself does not have.
 	Defs []*webSVGDoc
+	// Sprites are the parsed external SVG sprite sheets referenced by
+	// <use href="sprite.svg#id">, keyed by their resolved address in Doc.source.
+	Sprites []*webSVGDoc
+	// Base is the page's address, used to resolve a relative external <use>
+	// and remote <image>.
+	Base string
+	// Images holds fetched remote <image> bytes keyed by resolved URL.
+	Images map[string][]byte
+	// ImageDepth bounds nested SVG <image> rasterisation.
+	ImageDepth int
 }
 
 // --- Parser side: inline <svg> -------------------------------------------------
@@ -205,6 +227,8 @@ func (p *webParser) walkSVG(source string, tagStart, bodyStart int, attrs string
 		return next
 	}
 	p.registerSVGDefs(markup)
+	p.registerSVGExternalRefs(markup)
+
 	if p.inHead || p.topStyle().Hidden || p.textarea != nil || p.selectCtrl != nil {
 		return next
 	}
@@ -267,7 +291,7 @@ func (p *webParser) walkSVG(source string, tagStart, bodyStart int, attrs string
 // registerSVGDefs keeps an <svg> that defines symbols or other definitions, so
 // a <use href="#icon"> in a later <svg> finds them.
 func (p *webParser) registerSVGDefs(markup string) {
-	if !strings.Contains(markup, "<symbol") && !strings.Contains(markup, "<defs") {
+	if webIndexFold(markup, "<symbol") < 0 && webIndexFold(markup, "<defs") < 0 && webIndexFold(markup, "<filter") < 0 {
 		return
 	}
 	if p.doc.SVGDefBytes+len(markup) > webSVGMaxDefBytes {
@@ -275,6 +299,100 @@ func (p *webParser) registerSVGDefs(markup string) {
 	}
 	p.doc.SVGDefs = append(p.doc.SVGDefs, markup)
 	p.doc.SVGDefBytes += len(markup)
+}
+
+// registerSVGExternalRefs records the external sprite sheets an inline
+// <svg>'s <use href="sprite.svg#id"> points at, so the image pass fetches
+// them before it rasterises the icons that need them.
+func (p *webParser) registerSVGExternalRefs(markup string) {
+	if webIndexFold(markup, "<use") < 0 {
+		return
+	}
+	for _, ref := range webSVGExternalUseRefs(markup) {
+		resolved := webSVGResolveSpriteRef(p.doc.URL, ref)
+		if resolved == "" {
+			continue
+		}
+		if len(p.doc.SVGSprites) >= webSVGMaxExternalSprites {
+			return
+		}
+		dup := false
+		for _, have := range p.doc.SVGSprites {
+			if have == resolved {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			p.doc.SVGSprites = append(p.doc.SVGSprites, resolved)
+		}
+	}
+}
+
+// webSVGExternalUseRefs returns the file part of every <use href="file.svg#id">
+// in markup, skipping same-document "#id" references.
+func webSVGExternalUseRefs(markup string) []string {
+	var out []string
+	for i := 0; ; {
+		j := webIndexFold(markup[i:], "<use")
+		if j < 0 {
+			break
+		}
+		at := i + j + len("<use")
+		if at < len(markup) {
+			c := markup[at]
+			if c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\f' && c != '/' && c != '>' {
+				i = at
+				continue
+			}
+		}
+		gt := findTextBrowserTagEnd(markup, i+j+1)
+		if gt < 0 {
+			break
+		}
+		tag := markup[at:gt]
+		i = gt + 1
+		href := ""
+		for _, a := range webParseAttrs(tag) {
+			if a.name == "href" || a.name == "xlink:href" {
+				href = strings.TrimSpace(a.value)
+				break
+			}
+		}
+		if href == "" || strings.HasPrefix(href, "#") {
+			continue
+		}
+		if hash := strings.IndexByte(href, '#'); hash > 0 {
+			out = append(out, href[:hash])
+		}
+	}
+	return out
+}
+
+// webSVGResolveSpriteRef resolves an external <use> file reference against
+// base. Data URIs stay as written; other schemes are refused like images.
+func webSVGResolveSpriteRef(base, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(ref), "data:") {
+		return ref
+	}
+	b, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || b.Scheme == "" {
+		return ""
+	}
+	r, err := url.Parse(ref)
+	if err != nil {
+		return ""
+	}
+	a := b.ResolveReference(r)
+	if a.Scheme != "http" && a.Scheme != "https" {
+		return ""
+	}
+	a.Fragment = ""
+	return a.String()
 }
 
 // webSVGKey names one inline <svg> in the image maps. The colour and CSS paint
@@ -334,7 +452,7 @@ func webSVGHasDrawable(markup string) bool {
 			} else if !selfClose {
 				hidden++
 			}
-		case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use":
+		case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use", "text", "image", "foreignobject":
 			if !closing && hidden == 0 {
 				return true
 			}
@@ -503,8 +621,37 @@ func webSVGParseDefs(defs []string) []*webSVGDoc {
 	return out
 }
 
+// webSVGParseExternalDefs parses the fetched external sprite sheets once for a
+// whole image pass; each document keeps the resolved address <use> matches on.
+func webSVGParseExternalDefs(sheets map[string]string) []*webSVGDoc {
+	if len(sheets) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(sheets))
+	for key := range sheets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var out []*webSVGDoc
+	for _, key := range keys {
+		markup := sheets[key]
+		if markup == "" || len(markup) > webSVGMaxMarkup {
+			continue
+		}
+		doc := webSVGParseDoc([]byte(markup))
+		if doc == nil || doc.root == nil {
+			continue
+		}
+		doc.source = key
+		if len(doc.ids) > 0 {
+			out = append(out, doc)
+		}
+	}
+	return out
+}
+
 // rasterizeInlineSVG draws the inline <svg> the parser kept under key.
-func (d *webDocument) rasterizeInlineSVG(key string, defs []*webSVGDoc) ([]byte, webImageMeta, bool) {
+func (d *webDocument) rasterizeInlineSVG(key string, defs, sprites []*webSVGDoc, images map[string][]byte) ([]byte, webImageMeta, bool) {
 	if d == nil {
 		return nil, webImageMeta{}, false
 	}
@@ -514,7 +661,7 @@ func (d *webDocument) rasterizeInlineSVG(key string, defs []*webSVGDoc) ([]byte,
 	}
 	return webRasterizeSVG([]byte(src.Markup), webSVGOptions{
 		Color: src.Color, HasColor: true, Fill: src.Fill, Stroke: src.Stroke,
-		W: src.W, H: src.H, Defs: defs,
+		W: src.W, H: src.H, Defs: defs, Sprites: sprites, Base: d.URL, Images: images,
 	})
 }
 
@@ -526,14 +673,23 @@ type webSVGNode struct {
 	name     string
 	attrs    map[string]string
 	children []*webSVGNode
+	// text holds character data of a #text node inside <text>/<tspan>.
+	text string
+	// raw is the original inner markup of a <foreignObject>, which is HTML
+	// rather than SVG and is handed to the page parser unchanged.
+	raw      string
+	rawStart int
+	rawSet   bool
 	doc      *webSVGDoc
 }
 
 // webSVGDoc is one parsed SVG document: its root, its ids and its <style> rules.
+// source is the resolved URL of an externally fetched sprite sheet.
 type webSVGDoc struct {
-	root  *webSVGNode
-	ids   map[string]*webSVGNode
-	rules []webSVGRule
+	root   *webSVGNode
+	ids    map[string]*webSVGNode
+	rules  []webSVGRule
+	source string
 }
 
 // webSVGParseDoc reads markup into a tree, tolerant of HTML habits (unquoted
@@ -576,6 +732,10 @@ func webSVGParseDoc(data []byte) *webSVGDoc {
 			}
 			parent := stack[len(stack)-1]
 			parent.children = append(parent.children, n)
+			if n.name == "foreignobject" {
+				n.rawStart = int(dec.InputOffset())
+				n.rawSet = true
+			}
 			if id := strings.TrimSpace(n.attrs["id"]); id != "" {
 				if _, dup := doc.ids[id]; !dup {
 					doc.ids[id] = n
@@ -588,12 +748,29 @@ func webSVGParseDoc(data []byte) *webSVGDoc {
 				continue
 			}
 			if len(stack) > 1 {
+				n := stack[len(stack)-1]
+				if n.name == "foreignobject" && n.rawSet {
+					end := int(dec.InputOffset())
+					if end > n.rawStart && end <= len(data) {
+						inner := data[n.rawStart:end]
+						if closeAt := bytes.LastIndexByte(inner, '<'); closeAt >= 0 {
+							n.raw = string(inner[:closeAt])
+						}
+					}
+				}
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
-			if skip == 0 && len(stack) > 1 && stack[len(stack)-1].name == "style" && css.Len() < 256<<10 {
-				css.Write(t)
-				css.WriteByte('\n')
+			if skip == 0 && len(stack) > 1 {
+				parent := stack[len(stack)-1]
+				if parent.name == "style" {
+					if css.Len() < 256<<10 {
+						css.Write(t)
+						css.WriteByte('\n')
+					}
+				} else if len(t) > 0 && (parent.name == "text" || parent.name == "tspan" || parent.name == "textpath" || parent.name == "a") {
+					parent.children = append(parent.children, &webSVGNode{name: "#text", text: string(t), doc: doc})
+				}
 			}
 		}
 	}
@@ -733,8 +910,11 @@ func (sel webSVGSelector) matches(n *webSVGNode) bool {
 // webSVGPresentation lists the presentation attributes the renderer reads.
 var webSVGPresentation = [...]string{
 	"fill", "stroke", "stroke-width", "opacity", "fill-opacity", "stroke-opacity", "fill-rule",
-	"stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "display", "visibility", "color",
-	"stop-color", "stop-opacity",
+	"stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+	"display", "visibility", "color", "stop-color", "stop-opacity", "clip-path", "clip-rule",
+	"mask", "mask-type", "filter", "flood-color", "flood-opacity",
+	"marker", "marker-start", "marker-mid", "marker-end",
+	"font-size", "font-weight", "font-style", "text-anchor", "dominant-baseline", "letter-spacing",
 }
 
 // webSVGDeclared is an element's own declarations in cascade order:
@@ -808,10 +988,36 @@ type webSVGState struct {
 	visible     bool
 	// vw and vh are the current viewport in user units, for percentages.
 	vw, vh float64
+	// Text and dash state.
+	fontSize      float64
+	bold          bool
+	anchor        uint8 // 0 start, 1 middle, 2 end
+	baseline      uint8 // 0 alphabetic, 1 top, 2 middle, 3 hanging, 4 bottom
+	letterSpacing float64
+	dash          []float64
+	dashOffset    float64
+	clipEvenOdd   bool
 }
 
 func (st webSVGState) diag() float64 {
 	return math.Sqrt((st.vw*st.vw + st.vh*st.vh) / 2)
+}
+
+// webSVGInitialState is the root paint state: black fill, no stroke, full
+// opacity. Marker content starts from it too, as SVG says, rather than from
+// the referencing line's fill (which is often none).
+func webSVGInitialState() webSVGState {
+	return webSVGState{
+		fill:          webSVGPaint{kind: webSVGPaintColor, color: sdl.Color{A: 255}},
+		fillOpacity:   1,
+		strokeOpacity: 1,
+		opacity:       1,
+		strokeWidth:   1,
+		miterLimit:    4,
+		color:         sdl.Color{A: 255},
+		visible:       true,
+		fontSize:      16,
+	}
 }
 
 func webSVGParsePaint(value string, cur webSVGPaint) (webSVGPaint, bool) {
@@ -923,6 +1129,57 @@ func webSVGApply(st webSVGState, props map[string]string) webSVGState {
 			st.miterLimit = f
 		}
 	}
+	if v, ok := props["font-size"]; ok {
+		if f, valid := webSVGFontSize(v, st.fontSize); valid {
+			st.fontSize = f
+		}
+	}
+	if v, ok := props["font-weight"]; ok {
+		st.bold = webSVGFontWeight(v, st.bold)
+	}
+	if v, ok := props["text-anchor"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "middle":
+			st.anchor = 1
+		case "end":
+			st.anchor = 2
+		case "start":
+			st.anchor = 0
+		}
+	}
+	if v, ok := props["dominant-baseline"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "middle", "central":
+			st.baseline = 2
+		case "hanging":
+			st.baseline = 3
+		case "top", "text-before-edge":
+			st.baseline = 1
+		case "bottom", "text-after-edge", "ideographic":
+			st.baseline = 4
+		case "alphabetic", "auto":
+			st.baseline = 0
+		}
+	}
+	if v, ok := props["letter-spacing"]; ok {
+		t := strings.TrimSpace(strings.ToLower(v))
+		if t == "normal" {
+			st.letterSpacing = 0
+		} else if l, valid := webSVGLength(v, st.fontSize); valid {
+			st.letterSpacing = l
+		}
+	}
+	if v, ok := props["stroke-dasharray"]; ok {
+		st.dash = webSVGParseDash(v, st.diag())
+	}
+	if v, ok := props["stroke-dashoffset"]; ok {
+		if l, valid := webSVGLength(v, st.diag()); valid {
+			st.dashOffset = l
+		}
+	}
+	if v, ok := props["clip-rule"]; ok {
+		st.clipEvenOdd = strings.EqualFold(strings.TrimSpace(v), "evenodd")
+	}
 	if v, ok := props["visibility"]; ok {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "hidden", "collapse":
@@ -932,6 +1189,94 @@ func webSVGApply(st webSVGState, props map[string]string) webSVGState {
 		}
 	}
 	return st
+}
+
+// webSVGFontSize resolves a font-size value against the parent size.
+func webSVGFontSize(value string, parent float64) (float64, bool) {
+	if parent <= 0 {
+		parent = 16
+	}
+	v := strings.TrimSpace(strings.ToLower(value))
+	base := 0.0
+	switch v {
+	case "xx-small":
+		base = 9
+	case "x-small":
+		base = 10
+	case "small":
+		base = 13
+	case "medium":
+		base = 16
+	case "large":
+		base = 18
+	case "x-large":
+		base = 24
+	case "xx-large":
+		base = 32
+	}
+	if base > 0 {
+		return base * parent / 16, true
+	}
+	if strings.HasSuffix(v, "%") {
+		f, err := strconv.ParseFloat(strings.TrimSpace(v[:len(v)-1]), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+			return 0, false
+		}
+		f = parent * f / 100
+		if f > 1024 {
+			f = 1024
+		}
+		return f, true
+	}
+	f, ok := webSVGAttrLength(v, parent)
+	if !ok || f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	if f > 1024 {
+		f = 1024
+	}
+	return f, true
+}
+
+func webSVGFontWeight(value string, cur bool) bool {
+	s := strings.TrimSpace(strings.ToLower(value))
+	switch s {
+	case "bold", "bolder":
+		return true
+	case "normal", "lighter":
+		return false
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return f >= 600
+	}
+	return cur
+}
+
+func webSVGParseDash(value string, diag float64) []float64 {
+	v := strings.TrimSpace(strings.ToLower(value))
+	if v == "" || v == "none" || v == "inherit" {
+		return nil
+	}
+	fields := strings.FieldsFunc(v, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	var out []float64
+	total := 0.0
+	for _, f := range fields {
+		if len(out) >= 16 {
+			break
+		}
+		l, ok := webSVGLength(f, diag)
+		if !ok || l < 0 || math.IsNaN(l) || math.IsInf(l, 0) {
+			return nil
+		}
+		out = append(out, l)
+		total += l
+	}
+	if len(out) == 0 || total <= 0 {
+		return nil
+	}
+	return out
 }
 
 // webSVGLength resolves a coordinate or length in user units; a percentage is
@@ -1208,6 +1553,10 @@ type webSVGPathSink struct {
 	// included, which is a little generous on curves).
 	minX, minY, maxX, maxY float64
 	hasBox                 bool
+	// markerSubs keeps the command vertices of each subpath, in raster
+	// space, for marker-start/mid/end.
+	markerSubs []webSVGMarkerSub
+	markerCur  []webSVGPt
 }
 
 func (s *webSVGPathSink) note(x, y float64) {
@@ -1224,7 +1573,11 @@ func (s *webSVGPathSink) flush(closed bool) {
 		s.polys = append(s.polys, s.cur)
 		s.closed = append(s.closed, closed)
 	}
+	if len(s.markerCur) > 0 {
+		s.markerSubs = append(s.markerSubs, webSVGMarkerSub{pts: s.markerCur, closed: closed})
+	}
 	s.cur = nil
+	s.markerCur = nil
 }
 
 func (s *webSVGPathSink) device(px, py float64) {
@@ -1420,6 +1773,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 		}
 		if up != 'M' && up != 'Z' && needMove {
 			s.moveTo(cx, cy)
+			s.mark(cx, cy)
 			needMove = false
 		}
 		switch up {
@@ -1431,6 +1785,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			x, y = x+ox, y+oy
 			s.moveTo(x, y)
+			s.mark(x, y)
 			cx, cy, sx, sy = x, y, x, y
 			needMove = false
 			// Further pairs after a moveto are lineto commands.
@@ -1452,6 +1807,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			cx, cy = x+ox, y+oy
 			s.lineTo(cx, cy)
+			s.mark(cx, cy)
 		case 'H':
 			x, ok := sc.number()
 			if !ok {
@@ -1462,6 +1818,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			cx = x
 			s.lineTo(cx, cy)
+			s.mark(cx, cy)
 		case 'V':
 			y, ok := sc.number()
 			if !ok {
@@ -1472,6 +1829,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			cy = y
 			s.lineTo(cx, cy)
+			s.mark(cx, cy)
 		case 'C', 'S':
 			x1, y1 := 2*cx-lcx, 2*cy-lcy
 			if prev != 'C' && prev != 'S' {
@@ -1494,6 +1852,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			x2, y2, x, y = x2+ox, y2+oy, x+ox, y+oy
 			s.cubic(cx, cy, x1, y1, x2, y2, x, y)
+			s.mark(x, y)
 			lcx, lcy = x2, y2
 			cx, cy = x, y
 		case 'Q', 'T':
@@ -1516,6 +1875,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			x, y = x+ox, y+oy
 			s.quad(cx, cy, x1, y1, x, y)
+			s.mark(x, y)
 			lcx, lcy = x1, y1
 			cx, cy = x, y
 		case 'A':
@@ -1531,6 +1891,7 @@ func webSVGPathData(d string, s *webSVGPathSink) {
 			}
 			x, y = x+ox, y+oy
 			s.arc(cx, cy, rx, ry, rot, large, sweep, x, y)
+			s.mark(x, y)
 			cx, cy = x, y
 		default:
 			return
@@ -1601,9 +1962,48 @@ type webSVGPaintFn struct {
 	r, g, b, a float64
 	grad       *webSVGGradient
 	inv        webSVGMatrix
+	pat        *webSVGPattern
+	patInv     webSVGMatrix
+}
+
+// webSVGPattern is one rasterised <pattern> tile in pattern coordinates.
+type webSVGPattern struct {
+	tile   *image.RGBA
+	tw, th float64
+	ox, oy float64
 }
 
 func (p *webSVGPaintFn) at(x, y int) (float64, float64, float64, float64) {
+	if p.pat != nil {
+		gx, gy := p.patInv.apply(float64(x)+0.5, float64(y)+0.5)
+		pat := p.pat
+		rx := math.Mod(gx-pat.ox, pat.tw)
+		if rx < 0 {
+			rx += pat.tw
+		}
+		ry := math.Mod(gy-pat.oy, pat.th)
+		if ry < 0 {
+			ry += pat.th
+		}
+		sw, sh := pat.tile.Bounds().Dx(), pat.tile.Bounds().Dy()
+		if sw <= 0 || sh <= 0 {
+			return 0, 0, 0, 0
+		}
+		tx := int(rx / pat.tw * float64(sw))
+		if tx >= sw {
+			tx = sw - 1
+		}
+		ty := int(ry / pat.th * float64(sh))
+		if ty >= sh {
+			ty = sh - 1
+		}
+		pix := pat.tile.Pix[ty*pat.tile.Stride+tx*4:]
+		a := float64(pix[3]) / 255
+		if a <= 0 {
+			return 0, 0, 0, 0
+		}
+		return float64(pix[0]) / 255 / a, float64(pix[1]) / 255 / a, float64(pix[2]) / 255 / a, a * p.a
+	}
 	if p.grad == nil {
 		return p.r, p.g, p.b, p.a
 	}
@@ -1645,6 +2045,9 @@ type webSVGCanvas struct {
 	edges  []webSVGEdge
 	active []int
 	xs     []webSVGCross
+	// clip is a per-pixel alpha mask (0..255) from an SVG clip-path, nil
+	// when the canvas is unclipped.
+	clip []uint8
 }
 
 // fill paints the union of polys (each implicitly closed) under the winding
@@ -1774,6 +2177,12 @@ func (cv *webSVGCanvas) composite(py, x0, x1 int, paint *webSVGPaintFn) {
 			continue
 		}
 		cv.cov[x] = 0
+		if cv.clip != nil {
+			c *= float32(cv.clip[py*cv.w+x]) / 255
+			if c <= 0 {
+				continue
+			}
+		}
 		if c > 1 {
 			c = 1
 		}
@@ -1958,11 +2367,37 @@ func webSVGStroke(polys [][]webSVGPt, closed []bool, hw float64, lineCap, lineJo
 // --- Renderer ---------------------------------------------------------------------------
 
 type webSVGRenderer struct {
-	canvas   *webSVGCanvas
-	doc      *webSVGDoc
-	defs     []*webSVGDoc
-	budget   int
-	useDepth int
+	canvas      *webSVGCanvas
+	doc         *webSVGDoc
+	defs        []*webSVGDoc
+	sprites     []*webSVGDoc
+	base        string
+	images      map[string][]byte
+	budget      int
+	useDepth    int
+	patDepth    int
+	imageDepth  int
+	markerDepth int
+	clip        []uint8
+	// initial is the root paint state, which <mask> content inherits instead
+	// of the masked element's fill, stroke or colour.
+	initial webSVGState
+}
+
+// lookupExternal finds an id in the external sprite sheet fetched for url.
+func (r *webSVGRenderer) lookupExternal(url, id string) *webSVGNode {
+	id = strings.TrimSpace(id)
+	if url == "" || id == "" {
+		return nil
+	}
+	for _, d := range r.sprites {
+		if d.source == url {
+			if n := d.ids[id]; n != nil {
+				return n
+			}
+		}
+	}
+	return nil
 }
 
 // lookup finds an id in the element's own document, then the main document,
@@ -1993,9 +2428,9 @@ func (r *webSVGRenderer) render(n *webSVGNode, st webSVGState, m webSVGMatrix, d
 		return
 	}
 	switch n.name {
-	case "g", "a", "switch", "svg", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
+	case "g", "a", "switch", "svg", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "image", "foreignobject":
 	default:
-		// defs, symbol, gradients, text, image, filters…: not drawn here.
+		// defs, symbol, gradients, filters…: not drawn here.
 		return
 	}
 	props := webSVGDeclared(n)
@@ -2006,6 +2441,40 @@ func (r *webSVGRenderer) render(n *webSVGNode, st webSVGState, m webSVGMatrix, d
 	if t := n.attrs["transform"]; t != "" && n.name != "svg" {
 		m = m.mul(webSVGParseTransform(t))
 	}
+	savedClip := r.clip
+	clipChanged := false
+	if ref := strings.TrimSpace(props["clip-path"]); ref != "" {
+		if mask := r.clipMask(n, n.doc, ref, st, m, depth); mask != nil {
+			r.clip = webSVGIntersectMask(savedClip, mask)
+			r.canvas.clip = r.clip
+			clipChanged = true
+		}
+	}
+	var mask []uint8
+	hasMask := false
+	if ref := strings.TrimSpace(props["mask"]); ref != "" && !strings.EqualFold(ref, "none") {
+		if alpha, ok := r.maskAlpha(n.doc, ref, m, depth); ok {
+			mask, hasMask = alpha, true
+		}
+	}
+	filters := r.filterNodes(n.doc, props["filter"])
+	if len(filters) > 0 {
+		r.renderFilteredContent(n, st, m, depth, filters, mask, hasMask)
+	} else if hasMask {
+		r.renderMaskedContent(n, st, m, depth, mask)
+	} else {
+		r.renderContent(n, st, m, depth)
+	}
+	if clipChanged {
+		r.clip = savedClip
+		r.canvas.clip = savedClip
+	}
+}
+
+// renderContent draws the node itself without its own mask, so a masked
+// element can be painted into a temporary canvas and faded before it reaches
+// the page canvas.
+func (r *webSVGRenderer) renderContent(n *webSVGNode, st webSVGState, m webSVGMatrix, depth int) {
 	switch n.name {
 	case "g", "a":
 		for _, c := range n.children {
@@ -2019,6 +2488,8 @@ func (r *webSVGRenderer) render(n *webSVGNode, st webSVGState, m webSVGMatrix, d
 				break
 			}
 		}
+	case "foreignobject":
+		r.foreignObject(n, st, m, depth)
 	case "svg":
 		x, _ := webSVGLength(n.attrs["x"], st.vw)
 		y, _ := webSVGLength(n.attrs["y"], st.vh)
@@ -2033,8 +2504,142 @@ func (r *webSVGRenderer) render(n *webSVGNode, st webSVGState, m webSVGMatrix, d
 		r.viewport(n, st, m.mul(webSVGTranslate(x, y)), w, h, depth)
 	case "use":
 		r.use(n, st, m, depth)
+	case "text":
+		r.text(n, st, m, depth)
+	case "image":
+		r.image(n, st, m, depth)
 	default:
 		r.shape(n, st, m)
+	}
+}
+
+// webSVGURLRef reads the id out of `url(#id)` (or `url("file#id")`).
+func webSVGURLRef(value string) string {
+	v := strings.TrimSpace(value)
+	if len(v) < 5 || !strings.EqualFold(v[:4], "url(") {
+		return ""
+	}
+	end := strings.IndexByte(v, ')')
+	if end < 0 {
+		return ""
+	}
+	id := strings.Trim(strings.TrimSpace(v[4:end]), `"'`)
+	if i := strings.IndexByte(id, '#'); i >= 0 {
+		id = id[i+1:]
+	}
+	return strings.TrimSpace(id)
+}
+
+// maskAlpha renders an SVG <mask>'s content and turns it into a per-pixel
+// mask factor the size of the canvas. Luminance is the default (mask-type:
+// luminance), multiplying the rendered colour's luma by its alpha;
+// mask-type: alpha uses alpha alone. It reports false when the reference is
+// not a usable mask, so the element keeps drawing unmasked.
+func (r *webSVGRenderer) maskAlpha(doc *webSVGDoc, ref string, m webSVGMatrix, depth int) ([]uint8, bool) {
+	id := webSVGURLRef(ref)
+	if id == "" {
+		return nil, false
+	}
+	mask := r.lookup(doc, id)
+	if mask == nil || mask.name != "mask" {
+		return nil, false
+	}
+	if strings.EqualFold(strings.TrimSpace(mask.attrs["maskcontentunits"]), "objectBoundingBox") {
+		// maskContentUnits="objectBoundingBox" scales the mask content into
+		// the element's bounding box; not modelled yet.
+		return nil, false
+	}
+	mw, mh := r.canvas.w, r.canvas.h
+	if mw <= 0 || mh <= 0 {
+		return nil, false
+	}
+	mcv := &webSVGCanvas{w: mw, h: mh, img: image.NewRGBA(image.Rect(0, 0, mw, mh)), cov: make([]float32, mw+1)}
+	mr := &webSVGRenderer{canvas: mcv, doc: r.doc, defs: r.defs, sprites: r.sprites, base: r.base,
+		budget: r.budget, useDepth: r.useDepth, initial: r.initial}
+	props := webSVGDeclared(mask)
+	mstate := webSVGApply(r.initial, props)
+	maskM := m
+	if t := mask.attrs["transform"]; t != "" {
+		maskM = maskM.mul(webSVGParseTransform(t))
+	}
+	for _, c := range mask.children {
+		mr.render(c, mstate, maskM, depth+1)
+	}
+	r.budget = mr.budget
+	alphaOnly := false
+	if v, ok := props["mask-type"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "alpha":
+			alphaOnly = true
+		}
+	}
+	out := make([]uint8, mw*mh)
+	pix := mcv.img.Pix
+	for y := 0; y < mh; y++ {
+		base := y * mcv.img.Stride
+		for x := 0; x < mw; x++ {
+			i := base + x*4
+			a := float64(pix[i+3]) / 255
+			if a <= 0 {
+				continue
+			}
+			factor := a
+			if !alphaOnly {
+				rr := float64(pix[i]) / 255 / a
+				gg := float64(pix[i+1]) / 255 / a
+				bb := float64(pix[i+2]) / 255 / a
+				luma := 0.2126*rr + 0.7152*gg + 0.0722*bb
+				if luma < 0 {
+					luma = 0
+				} else if luma > 1 {
+					luma = 1
+				}
+				factor = luma * a
+			}
+			if factor <= 0 {
+				continue
+			}
+			if factor > 1 {
+				factor = 1
+			}
+			out[y*mw+x] = webSVGByte(factor * 255)
+		}
+	}
+	return out, true
+}
+
+// renderMaskedContent draws a masked element or group into a temporary
+// canvas, then composites it onto the page canvas through mask.
+func (r *webSVGRenderer) renderMaskedContent(n *webSVGNode, st webSVGState, m webSVGMatrix, depth int, mask []uint8) {
+	cw, ch := r.canvas.w, r.canvas.h
+	if cw <= 0 || ch <= 0 || len(mask) != cw*ch {
+		return
+	}
+	tmp := &webSVGCanvas{w: cw, h: ch, img: image.NewRGBA(image.Rect(0, 0, cw, ch)), cov: make([]float32, cw+1), clip: r.canvas.clip}
+	prev := r.canvas
+	r.canvas = tmp
+	r.renderContent(n, st, m, depth)
+	r.canvas = prev
+	src := tmp.img.Pix
+	dst := prev.img.Pix
+	for y := 0; y < ch; y++ {
+		for x := 0; x < cw; x++ {
+			f := float64(mask[y*cw+x]) / 255
+			if f <= 0 {
+				continue
+			}
+			si := y*tmp.img.Stride + x*4
+			sa := float64(src[si+3]) / 255 * f
+			if sa <= 0 {
+				continue
+			}
+			di := y*prev.img.Stride + x*4
+			keep := 1 - sa
+			dst[di] = webSVGByte(float64(src[si])*f + float64(dst[di])*keep)
+			dst[di+1] = webSVGByte(float64(src[si+1])*f + float64(dst[di+1])*keep)
+			dst[di+2] = webSVGByte(float64(src[si+2])*f + float64(dst[di+2])*keep)
+			dst[di+3] = webSVGByte(float64(src[si+3])*f + float64(dst[di+3])*keep)
+		}
 	}
 }
 
@@ -2061,12 +2666,21 @@ func (r *webSVGRenderer) use(n *webSVGNode, st webSVGState, m webSVGMatrix, dept
 	if r.useDepth >= webSVGMaxUseDepth {
 		return
 	}
-	href := n.attrs["href"]
+	href := strings.TrimSpace(n.attrs["href"])
 	hash := strings.IndexByte(href, '#')
 	if hash < 0 {
 		return
 	}
-	target := r.lookup(n.doc, href[hash+1:])
+	var target *webSVGNode
+	if ref := strings.TrimSpace(href[:hash]); ref != "" {
+		base := r.base
+		if n.doc != nil && n.doc.source != "" {
+			base = n.doc.source
+		}
+		target = r.lookupExternal(webSVGResolveSpriteRef(base, ref), href[hash+1:])
+	} else {
+		target = r.lookup(n.doc, href[hash+1:])
+	}
 	if target == nil || target == n {
 		return
 	}
@@ -2103,8 +2717,8 @@ func (r *webSVGRenderer) use(n *webSVGNode, st webSVGState, m webSVGMatrix, dept
 	r.viewport(target, st, m, w, h, depth)
 }
 
-// shape builds one basic shape or path and paints its fill, then its stroke.
-func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
+// shapeSink flattens one basic shape or path into raster-space polylines.
+func (r *webSVGRenderer) shapeSink(n *webSVGNode, st webSVGState, m webSVGMatrix) *webSVGPathSink {
 	sink := &webSVGPathSink{m: m, budget: &r.budget}
 	length := func(name string, ref float64) float64 {
 		v, _ := webSVGLength(n.attrs[name], ref)
@@ -2117,7 +2731,7 @@ func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
 		x, y := length("x", st.vw), length("y", st.vh)
 		w, h := length("width", st.vw), length("height", st.vh)
 		if w <= 0 || h <= 0 {
-			return
+			return sink
 		}
 		rx, okX := webSVGLength(n.attrs["rx"], st.vw)
 		ry, okY := webSVGLength(n.attrs["ry"], st.vh)
@@ -2135,8 +2749,12 @@ func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
 	case "ellipse":
 		sink.ellipse(length("cx", st.vw), length("cy", st.vh), length("rx", st.vw), length("ry", st.vh))
 	case "line":
-		sink.moveTo(length("x1", st.vw), length("y1", st.vh))
-		sink.lineTo(length("x2", st.vw), length("y2", st.vh))
+		x1, y1 := length("x1", st.vw), length("y1", st.vh)
+		x2, y2 := length("x2", st.vw), length("y2", st.vh)
+		sink.moveTo(x1, y1)
+		sink.mark(x1, y1)
+		sink.lineTo(x2, y2)
+		sink.mark(x2, y2)
 	case "polyline", "polygon":
 		nums := webSVGNumbers(n.attrs["points"])
 		for i := 0; i+1 < len(nums); i += 2 {
@@ -2145,12 +2763,19 @@ func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
 			} else {
 				sink.lineTo(nums[i], nums[i+1])
 			}
+			sink.mark(nums[i], nums[i+1])
 		}
 		if n.name == "polygon" {
 			sink.closePath()
 		}
 	}
 	sink.flush(false)
+	return sink
+}
+
+// shape builds one basic shape or path and paints its fill, then its stroke.
+func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
+	sink := r.shapeSink(n, st, m)
 	if len(sink.polys) == 0 || !st.visible {
 		return
 	}
@@ -2159,19 +2784,40 @@ func (r *webSVGRenderer) shape(n *webSVGNode, st webSVGState, m webSVGMatrix) {
 			r.canvas.fill(sink.polys, st.evenOdd, &paint)
 		}
 	}
-	if st.stroke.kind != webSVGPaintNone && st.strokeWidth > 0 {
-		hw := st.strokeWidth * m.scale() / 2
-		if hw < 0.35 {
-			// A hairline still shows: a 1-unit stroke on a 16px icon drawn
-			// from a 512-unit viewBox would otherwise vanish.
-			hw = 0.35
+	r.strokeSink(n, st, sink, m)
+	r.markers(n, st, sink, m)
+}
+
+// strokeSink outlines the current polylines with the stroke paint, dashing
+// them first when the page sets stroke-dasharray.
+func (r *webSVGRenderer) strokeSink(n *webSVGNode, st webSVGState, sink *webSVGPathSink, m webSVGMatrix) {
+	if st.stroke.kind == webSVGPaintNone || st.strokeWidth <= 0 {
+		return
+	}
+	hw := st.strokeWidth * m.scale() / 2
+	if hw < 0.35 {
+		// A hairline still shows: a 1-unit stroke on a 16px icon drawn
+		// from a 512-unit viewBox would otherwise vanish.
+		hw = 0.35
+	}
+	polys, closed := sink.polys, sink.closed
+	if len(st.dash) > 0 {
+		sc := m.scale()
+		if sc <= 0 {
+			return
 		}
-		polys := webSVGStroke(sink.polys, sink.closed, hw, st.lineCap, st.lineJoin, st.miterLimit, &r.budget)
-		if len(polys) > 0 {
-			if paint, ok := r.paint(n, st.stroke, st, st.strokeOpacity*st.opacity, sink, m); ok {
-				r.canvas.fill(polys, false, &paint)
-			}
+		dash := make([]float64, len(st.dash))
+		for i, d := range st.dash {
+			dash[i] = d * sc
 		}
+		polys, closed = webSVGDash(polys, closed, dash, st.dashOffset*sc, &r.budget)
+	}
+	out := webSVGStroke(polys, closed, hw, st.lineCap, st.lineJoin, st.miterLimit, &r.budget)
+	if len(out) == 0 {
+		return
+	}
+	if paint, ok := r.paint(n, st.stroke, st, st.strokeOpacity*st.opacity, sink, m); ok {
+		r.canvas.fill(out, false, &paint)
 	}
 }
 
@@ -2194,36 +2840,37 @@ func (r *webSVGRenderer) paint(n *webSVGNode, p webSVGPaint, st webSVGState, alp
 	case webSVGPaintCurrent:
 		return solid(st.color)
 	case webSVGPaintURL:
-		g := r.gradient(n.doc, p.ref, st)
-		if g == nil || len(g.stops) == 0 {
-			switch p.fbKind {
-			case webSVGPaintColor:
-				return solid(p.fbColor)
-			case webSVGPaintCurrent:
-				return solid(st.color)
-			}
-			return webSVGPaintFn{}, false
-		}
-		if len(g.stops) == 1 {
-			c := g.stops[0].c
-			return webSVGPaintFn{r: c[0], g: c[1], b: c[2], a: c[3] * alpha}, c[3]*alpha > 0
-		}
-		full := m
-		if !g.userSpace {
-			bw, bh := sink.maxX-sink.minX, sink.maxY-sink.minY
-			if !sink.hasBox || bw <= 0 || bh <= 0 {
-				// A bounding box with no area: the average of the ramp.
-				c := g.at(0.5)
+		if g := r.gradient(n.doc, p.ref, st); g != nil && len(g.stops) > 0 {
+			if len(g.stops) == 1 {
+				c := g.stops[0].c
 				return webSVGPaintFn{r: c[0], g: c[1], b: c[2], a: c[3] * alpha}, c[3]*alpha > 0
 			}
-			full = full.mul(webSVGTranslate(sink.minX, sink.minY)).mul(webSVGScale(bw, bh))
+			full := m
+			if !g.userSpace {
+				bw, bh := sink.maxX-sink.minX, sink.maxY-sink.minY
+				if !sink.hasBox || bw <= 0 || bh <= 0 {
+					// A bounding box with no area: the average of the ramp.
+					c := g.at(0.5)
+					return webSVGPaintFn{r: c[0], g: c[1], b: c[2], a: c[3] * alpha}, c[3]*alpha > 0
+				}
+				full = full.mul(webSVGTranslate(sink.minX, sink.minY)).mul(webSVGScale(bw, bh))
+			}
+			full = full.mul(g.transform)
+			inv, ok := full.invert()
+			if ok {
+				return webSVGPaintFn{a: alpha, grad: g, inv: inv}, true
+			}
 		}
-		full = full.mul(g.transform)
-		inv, ok := full.invert()
-		if !ok {
-			return webSVGPaintFn{}, false
+		if pat, ok := r.pattern(n.doc, p.ref, st, alpha, sink, m); ok {
+			return pat, true
 		}
-		return webSVGPaintFn{a: alpha, grad: g, inv: inv}, true
+		switch p.fbKind {
+		case webSVGPaintColor:
+			return solid(p.fbColor)
+		case webSVGPaintCurrent:
+			return solid(st.color)
+		}
+		return webSVGPaintFn{}, false
 	}
 	return webSVGPaintFn{}, false
 }
@@ -2340,6 +2987,823 @@ func (r *webSVGRenderer) gradient(doc *webSVGDoc, id string, st webSVGState) *we
 	return g
 }
 
+// --- Patterns, clip paths, text, images and dashes --------------------------------
+
+// pattern rasterises one <pattern> tile at the current device scale and
+// returns a paint that samples it, tiled in pattern coordinates.
+func (r *webSVGRenderer) pattern(doc *webSVGDoc, ref string, st webSVGState, alpha float64, sink *webSVGPathSink, m webSVGMatrix) (webSVGPaintFn, bool) {
+	if r.patDepth >= 4 || alpha <= 0 {
+		return webSVGPaintFn{}, false
+	}
+	target := r.lookup(doc, ref)
+	if target == nil || target.name != "pattern" {
+		return webSVGPaintFn{}, false
+	}
+	wAttr, hAttr := target.attrs["width"], target.attrs["height"]
+	if strings.TrimSpace(wAttr) == "" || strings.TrimSpace(hAttr) == "" {
+		return webSVGPaintFn{}, false
+	}
+	userSpace := strings.EqualFold(strings.TrimSpace(target.attrs["patternunits"]), "userSpaceOnUse")
+	bw, bh := 1.0, 1.0
+	if !userSpace {
+		bw, bh = sink.maxX-sink.minX, sink.maxY-sink.minY
+		if !sink.hasBox || bw <= 0 || bh <= 0 {
+			return webSVGPaintFn{}, false
+		}
+	}
+	var tw, th, ox, oy float64
+	if userSpace {
+		var okW, okH bool
+		tw, okW = webSVGLength(wAttr, st.vw)
+		th, okH = webSVGLength(hAttr, st.vh)
+		if !okW || !okH {
+			return webSVGPaintFn{}, false
+		}
+		ox, _ = webSVGLength(target.attrs["x"], st.vw)
+		oy, _ = webSVGLength(target.attrs["y"], st.vh)
+	} else {
+		var okW, okH bool
+		tw, okW = webSVGFraction(wAttr)
+		th, okH = webSVGFraction(hAttr)
+		if !okW || !okH {
+			return webSVGPaintFn{}, false
+		}
+		ox, _ = webSVGFraction(target.attrs["x"])
+		oy, _ = webSVGFraction(target.attrs["y"])
+	}
+	if tw <= 0 || th <= 0 || math.IsNaN(tw) || math.IsNaN(th) || math.IsInf(tw, 0) || math.IsInf(th, 0) || tw > 1e6 || th > 1e6 {
+		return webSVGPaintFn{}, false
+	}
+	patT := webSVGIdentity
+	if t := target.attrs["patterntransform"]; t != "" {
+		patT = webSVGParseTransform(t)
+	}
+	U := patT
+	if !userSpace {
+		B := webSVGTranslate(sink.minX, sink.minY).mul(webSVGScale(bw, bh))
+		U = B.mul(patT)
+	}
+	linU := U
+	linU.e, linU.f = 0, 0
+	linM := m
+	linM.e, linM.f = 0, 0
+	mtot := linM.mul(linU)
+	sc := math.Sqrt(math.Abs(mtot.a*mtot.d - mtot.b*mtot.c))
+	if sc <= 0 || math.IsNaN(sc) {
+		return webSVGPaintFn{}, false
+	}
+	sw := int(math.Ceil(tw * sc))
+	sh := int(math.Ceil(th * sc))
+	if sw < 1 {
+		sw = 1
+	}
+	if sh < 1 {
+		sh = 1
+	}
+	if sw > 512 {
+		sw = 512
+	}
+	if sh > 512 {
+		sh = 512
+	}
+	Cp := webSVGTranslate(-ox, -oy)
+	if vb, ok := webSVGViewBox(target.attrs["viewbox"]); ok {
+		Cp = webSVGViewBoxMatrix(vb, tw, th, target.attrs["preserveaspectratio"])
+	}
+	subMatrix := linM.mul(linU).mul(Cp)
+	subCv := &webSVGCanvas{w: sw, h: sh, img: image.NewRGBA(image.Rect(0, 0, sw, sh)), cov: make([]float32, sw+1)}
+	sub := &webSVGRenderer{canvas: subCv, doc: target.doc, defs: r.defs, sprites: r.sprites, base: r.base, budget: r.budget, patDepth: r.patDepth + 1, initial: r.initial}
+	base := st
+	base.opacity = 1
+	st2 := webSVGApply(base, webSVGDeclared(target))
+	for _, c := range target.children {
+		sub.render(c, st2, subMatrix, 1)
+	}
+	r.budget = sub.budget
+	fullPat := m.mul(U)
+	inv, ok := fullPat.invert()
+	if !ok {
+		return webSVGPaintFn{}, false
+	}
+	pat := &webSVGPattern{tile: subCv.img, tw: tw, th: th, ox: ox, oy: oy}
+	return webSVGPaintFn{a: alpha, pat: pat, patInv: inv}, true
+}
+
+// clipMask rasterises the <clipPath> a clip-path reference names into a
+// per-pixel alpha mask the size of the canvas.
+func (r *webSVGRenderer) clipMask(n *webSVGNode, doc *webSVGDoc, ref string, st webSVGState, m webSVGMatrix, depth int) []uint8 {
+	ref = strings.TrimSpace(ref)
+	if len(ref) < 5 || !strings.EqualFold(ref[:4], "url(") {
+		return nil
+	}
+	end := strings.IndexByte(ref, ')')
+	if end < 0 {
+		return nil
+	}
+	id := strings.Trim(strings.TrimSpace(ref[4:end]), `"'`)
+	if i := strings.IndexByte(id, '#'); i >= 0 {
+		id = id[i+1:]
+	}
+	cp := r.lookup(doc, id)
+	if cp == nil || cp.name != "clippath" {
+		return nil
+	}
+	cpM := m
+	if strings.EqualFold(strings.TrimSpace(cp.attrs["clippathunits"]), "objectBoundingBox") {
+		bx0, by0, bx1, by1, ok := r.elementLocalBox(n, st, depth)
+		if !ok || bx1 <= bx0 || by1 <= by0 {
+			return nil
+		}
+		cpM = m.mul(webSVGTranslate(bx0, by0)).mul(webSVGScale(bx1-bx0, by1-by0))
+		if t := cp.attrs["transform"]; t != "" {
+			cpM = cpM.mul(webSVGParseTransform(t))
+		}
+	} else if t := cp.attrs["transform"]; t != "" {
+		cpM = m.mul(webSVGParseTransform(t))
+	}
+	cw, ch := r.canvas.w, r.canvas.h
+	tmp := &webSVGCanvas{w: cw, h: ch, img: image.NewRGBA(image.Rect(0, 0, cw, ch)), cov: make([]float32, cw+1)}
+	white := webSVGPaintFn{r: 1, g: 1, b: 1, a: 1}
+	r.clipShapes(cp.children, st, cpM, tmp, &white, depth+1)
+	mask := make([]uint8, cw*ch)
+	for i := range mask {
+		mask[i] = tmp.img.Pix[i*4+3]
+	}
+	return mask
+}
+
+// clipShapes fills the shapes under a <clipPath> into cv in solid white.
+func (r *webSVGRenderer) clipShapes(nodes []*webSVGNode, st webSVGState, m webSVGMatrix, cv *webSVGCanvas, white *webSVGPaintFn, depth int) {
+	if depth > webSVGMaxDepth {
+		return
+	}
+	for _, n := range nodes {
+		if n == nil {
+			continue
+		}
+		switch n.name {
+		case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "g", "use":
+		default:
+			continue
+		}
+		props := webSVGDeclared(n)
+		if strings.EqualFold(strings.TrimSpace(props["display"]), "none") {
+			continue
+		}
+		st2 := webSVGApply(st, props)
+		if !st2.visible {
+			continue
+		}
+		m2 := m
+		if t := n.attrs["transform"]; t != "" {
+			m2 = m.mul(webSVGParseTransform(t))
+		}
+		switch n.name {
+		case "g":
+			r.clipShapes(n.children, st2, m2, cv, white, depth+1)
+		case "use":
+			href := n.attrs["href"]
+			hash := strings.IndexByte(href, '#')
+			if hash < 0 {
+				continue
+			}
+			target := r.lookup(n.doc, href[hash+1:])
+			if target == nil || target == n {
+				continue
+			}
+			x, _ := webSVGLength(n.attrs["x"], st2.vw)
+			y, _ := webSVGLength(n.attrs["y"], st2.vh)
+			mUse := m2.mul(webSVGTranslate(x, y))
+			tp := webSVGDeclared(target)
+			if strings.EqualFold(strings.TrimSpace(tp["display"]), "none") && target.name != "symbol" {
+				continue
+			}
+			st3 := webSVGApply(st2, tp)
+			if target.name == "symbol" || target.name == "svg" {
+				r.clipShapes(target.children, st3, mUse, cv, white, depth+1)
+			} else {
+				r.clipShapes([]*webSVGNode{target}, st3, mUse, cv, white, depth+1)
+			}
+		default:
+			sink := r.shapeSink(n, st2, m2)
+			if len(sink.polys) > 0 {
+				cv.fill(sink.polys, st2.clipEvenOdd, white)
+			}
+		}
+	}
+}
+
+// webSVGIntersectMask stacks a new clip mask under an existing one.
+func webSVGIntersectMask(old, mask []uint8) []uint8 {
+	if old == nil || len(old) != len(mask) {
+		return mask
+	}
+	out := make([]uint8, len(mask))
+	for i := range mask {
+		out[i] = uint8(int(old[i]) * int(mask[i]) / 255)
+	}
+	return out
+}
+
+// webSVGTextPiece collapses whitespace the way SVG's default xml:space does,
+// keeping one leading or trailing space where the source had whitespace.
+type webSVGTextGlyph struct {
+	gid      sfnt.GlyphIndex
+	x, y     float64
+	size     float64
+	bold     bool
+	baseline uint8
+}
+
+type webSVGTextPen struct {
+	x, y             float64
+	glyphs           []webSVGTextGlyph
+	first            bool
+	xs, ys, dxs, dys []float64
+	xi, yi, dxi, dyi int
+}
+
+func webSVGTextPiece(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' {
+			space = true
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			space = false
+		}
+		b.WriteRune(r)
+	}
+	if space {
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+func webSVGLengthList(value string, ref float64) []float64 {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(v, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	out := make([]float64, 0, len(fields))
+	for _, f := range fields {
+		l, ok := webSVGLength(f, ref)
+		if !ok {
+			return nil
+		}
+		out = append(out, l)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// webSVGLayoutText walks a <text> subtree in document order and records each
+// glyph's pen position. x/y lists position glyphs absolutely; dx/dy shift
+// them cumulatively.
+func webSVGLayoutText(n *webSVGNode, st webSVGState, pen *webSVGTextPen, depth int) {
+	if n == nil || depth > webSVGMaxDepth || len(pen.glyphs) >= 8192 {
+		return
+	}
+	if n.name == "#text" {
+		text := webSVGTextPiece(n.text)
+		if text == "" {
+			return
+		}
+		face, _ := webCanvasFaceInfo(st.bold)
+		if face == nil {
+			return
+		}
+		px := st.fontSize
+		if px <= 0 || px > 1024 || math.IsNaN(px) {
+			px = 16
+		}
+		ppem := fixed.Int26_6(math.Round(px * 64))
+		var buf sfnt.Buffer
+		var prev sfnt.GlyphIndex
+		havePrev := false
+		for _, ch := range text {
+			if len(pen.glyphs) >= 8192 {
+				return
+			}
+			if ch == ' ' && pen.first {
+				continue
+			}
+			gid, err := face.GlyphIndex(&buf, ch)
+			if err != nil {
+				gid = 0
+			}
+			adv := 0.0
+			if a, err := face.GlyphAdvance(&buf, gid, ppem, xfont.HintingNone); err == nil {
+				adv = float64(a) / 64
+			}
+			kern := 0.0
+			if havePrev {
+				if kv, err := face.Kern(&buf, prev, gid, ppem, xfont.HintingNone); err == nil {
+					kern = float64(kv) / 64
+				}
+			}
+			if pen.xi < len(pen.xs) {
+				pen.x = pen.xs[pen.xi]
+				pen.xi++
+			}
+			if pen.yi < len(pen.ys) {
+				pen.y = pen.ys[pen.yi]
+				pen.yi++
+			}
+			if pen.dxi < len(pen.dxs) {
+				pen.x += pen.dxs[pen.dxi]
+				pen.dxi++
+			}
+			if pen.dyi < len(pen.dys) {
+				pen.y += pen.dys[pen.dyi]
+				pen.dyi++
+			}
+			pen.x += kern
+			pen.glyphs = append(pen.glyphs, webSVGTextGlyph{gid: gid, x: pen.x, y: pen.y, size: px, bold: st.bold, baseline: st.baseline})
+			pen.first = false
+			pen.x += adv + st.letterSpacing
+			prev, havePrev = gid, true
+		}
+		return
+	}
+	if n.name != "text" && n.name != "tspan" && n.name != "a" && n.name != "textpath" {
+		return
+	}
+	st2 := st
+	if n.name != "text" {
+		st2 = webSVGApply(st, webSVGDeclared(n))
+	}
+	saveXs, saveYs, saveDxs, saveDys := pen.xs, pen.ys, pen.dxs, pen.dys
+	saveXi, saveYi, saveDxi, saveDyi := pen.xi, pen.yi, pen.dxi, pen.dyi
+	pen.xs = webSVGLengthList(n.attrs["x"], st2.vw)
+	pen.ys = webSVGLengthList(n.attrs["y"], st2.vh)
+	pen.dxs = webSVGLengthList(n.attrs["dx"], st2.vw)
+	pen.dys = webSVGLengthList(n.attrs["dy"], st2.vh)
+	pen.xi, pen.yi, pen.dxi, pen.dyi = 0, 0, 0, 0
+	for _, c := range n.children {
+		webSVGLayoutText(c, st2, pen, depth+1)
+	}
+	pen.xs, pen.ys, pen.dxs, pen.dys = saveXs, saveYs, saveDxs, saveDys
+	pen.xi, pen.yi, pen.dxi, pen.dyi = saveXi, saveYi, saveDxi, saveDyi
+}
+
+// textPolygons turns laid-out glyphs into device-space contours under m.
+func (r *webSVGRenderer) textPolygons(glyphs []webSVGTextGlyph, m webSVGMatrix) *webSVGPathSink {
+	sink := &webSVGPathSink{m: m, budget: &r.budget}
+	var buf sfnt.Buffer
+	emit := func(g webSVGTextGlyph, dx float64) {
+		face, synthetic := webCanvasFaceInfo(g.bold)
+		if face == nil {
+			return
+		}
+		px := g.size
+		if px <= 0 || px > 1024 || math.IsNaN(px) {
+			px = 16
+		}
+		ppem := fixed.Int26_6(math.Round(px * 64))
+		asc, desc := px*0.8, px*0.2
+		if mt, err := face.Metrics(&buf, ppem, xfont.HintingNone); err == nil {
+			asc = float64(mt.Ascent) / 64
+			desc = float64(mt.Descent) / 64
+		}
+		baseY := g.y
+		switch g.baseline {
+		case 1:
+			baseY = g.y + asc
+		case 2:
+			baseY = g.y + asc*0.55
+		case 3:
+			baseY = g.y + asc*0.8
+		case 4:
+			baseY = g.y - desc
+		}
+		segs, err := face.LoadGlyph(&buf, g.gid, ppem, nil)
+		if err != nil {
+			return
+		}
+		var cur []webSVGPt
+		flush := func() {
+			if len(cur) >= 2 {
+				sink.polys = append(sink.polys, cur)
+				sink.closed = append(sink.closed, true)
+			}
+			cur = nil
+		}
+		dev := func(ax, ay fixed.Int26_6) webSVGPt {
+			ux := g.x + dx + float64(ax)/64
+			uy := baseY + float64(ay)/64
+			sink.note(ux, uy)
+			px2, py2 := m.apply(ux, uy)
+			return webSVGPt{px2, py2}
+		}
+		addPoint := func(p webSVGPt) {
+			if *sink.budget <= 0 || math.IsNaN(p.x) || math.IsNaN(p.y) || math.IsInf(p.x, 0) || math.IsInf(p.y, 0) {
+				return
+			}
+			*sink.budget--
+			cur = append(cur, p)
+		}
+		for _, seg := range segs {
+			if *sink.budget <= 0 {
+				break
+			}
+			switch seg.Op {
+			case sfnt.SegmentOpMoveTo:
+				flush()
+				addPoint(dev(seg.Args[0].X, seg.Args[0].Y))
+			case sfnt.SegmentOpLineTo:
+				addPoint(dev(seg.Args[0].X, seg.Args[0].Y))
+			case sfnt.SegmentOpQuadTo:
+				ctrl := dev(seg.Args[0].X, seg.Args[0].Y)
+				end := dev(seg.Args[1].X, seg.Args[1].Y)
+				if len(cur) == 0 {
+					addPoint(end)
+					continue
+				}
+				p0 := cur[len(cur)-1]
+				steps := webSVGCurveSteps(math.Hypot(ctrl.x-p0.x, ctrl.y-p0.y) + math.Hypot(end.x-ctrl.x, end.y-ctrl.y))
+				if steps < 2 {
+					steps = 2
+				}
+				if steps > 24 {
+					steps = 24
+				}
+				for i := 1; i <= steps; i++ {
+					t := float64(i) / float64(steps)
+					mt := 1 - t
+					addPoint(webSVGPt{mt*mt*p0.x + 2*mt*t*ctrl.x + t*t*end.x, mt*mt*p0.y + 2*mt*t*ctrl.y + t*t*end.y})
+				}
+			case sfnt.SegmentOpCubeTo:
+				p1 := dev(seg.Args[0].X, seg.Args[0].Y)
+				p2 := dev(seg.Args[1].X, seg.Args[1].Y)
+				end := dev(seg.Args[2].X, seg.Args[2].Y)
+				if len(cur) == 0 {
+					addPoint(end)
+					continue
+				}
+				p0 := cur[len(cur)-1]
+				steps := webSVGCurveSteps(math.Hypot(p1.x-p0.x, p1.y-p0.y) + math.Hypot(p2.x-p1.x, p2.y-p1.y) + math.Hypot(end.x-p2.x, end.y-p2.y))
+				if steps < 2 {
+					steps = 2
+				}
+				if steps > 24 {
+					steps = 24
+				}
+				for i := 1; i <= steps; i++ {
+					t := float64(i) / float64(steps)
+					mt := 1 - t
+					k0, k1, k2, k3 := mt*mt*mt, 3*mt*mt*t, 3*mt*t*t, t*t*t
+					addPoint(webSVGPt{k0*p0.x + k1*p1.x + k2*p2.x + k3*end.x, k0*p0.y + k1*p1.y + k2*p2.y + k3*end.y})
+				}
+			}
+		}
+		flush()
+		if synthetic {
+			// No bold cut on disk: a second pass shifted sideways thickens the
+			// contours the way a browser synthesises bold. The caller loops
+			// again with the offset.
+			_ = synthetic
+		}
+	}
+	for _, g := range glyphs {
+		if *sink.budget <= 0 {
+			break
+		}
+		_, synthetic := webCanvasFaceInfo(g.bold)
+		emit(g, 0)
+		if synthetic {
+			emit(g, g.size*0.045)
+		}
+	}
+	return sink
+}
+
+// text draws a <text> element: layout, anchoring, glyph outlines, fill and
+// stroke.
+func (r *webSVGRenderer) text(n *webSVGNode, st webSVGState, m webSVGMatrix, depth int) {
+	if !st.visible {
+		return
+	}
+	pen := &webSVGTextPen{first: true}
+	x0 := 0.0
+	if xs := webSVGLengthList(n.attrs["x"], st.vw); len(xs) > 0 {
+		x0 = xs[0]
+	}
+	webSVGLayoutText(n, st, pen, depth+1)
+	if len(pen.glyphs) == 0 {
+		return
+	}
+	width := pen.x - x0
+	shift := 0.0
+	if st.anchor == 1 {
+		shift = -width / 2
+	} else if st.anchor == 2 {
+		shift = -width
+	}
+	if shift != 0 {
+		for i := range pen.glyphs {
+			pen.glyphs[i].x += shift
+		}
+	}
+	sink := r.textPolygons(pen.glyphs, m)
+	if len(sink.polys) == 0 {
+		return
+	}
+	if st.fill.kind != webSVGPaintNone {
+		if paint, ok := r.paint(n, st.fill, st, st.fillOpacity*st.opacity, sink, m); ok {
+			r.canvas.fill(sink.polys, st.evenOdd, &paint)
+		}
+	}
+	r.strokeSink(n, st, sink, m)
+}
+
+// image draws a data-URI or fetched remote <image> source scaled into its
+// x/y/width/height box.
+func (r *webSVGRenderer) image(n *webSVGNode, st webSVGState, m webSVGMatrix, depth int) {
+	if !st.visible || st.opacity <= 0 {
+		return
+	}
+	href := strings.TrimSpace(n.attrs["href"])
+	if href == "" {
+		return
+	}
+	var raw []byte
+	if strings.HasPrefix(strings.ToLower(href), "data:") {
+		var ok bool
+		raw, _, ok = decodeWebImageDataURI(href)
+		if !ok || len(raw) == 0 {
+			return
+		}
+	} else {
+		base := r.base
+		if n.doc != nil && n.doc.source != "" {
+			base = n.doc.source
+		}
+		resolved := webSVGResolveSpriteRef(base, href)
+		if resolved == "" {
+			return
+		}
+		raw = r.images[resolved]
+		if len(raw) == 0 {
+			return
+		}
+		if webSVGLooksLike(raw) {
+			if r.imageDepth >= webSVGMaxRemoteImageDepth {
+				return
+			}
+			raster, _, ok := webRasterizeSVG(raw, webSVGOptions{
+				Base: resolved, Images: r.images, ImageDepth: r.imageDepth + 1,
+			})
+			if !ok {
+				return
+			}
+			raw = raster
+		}
+	}
+	src, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	if sw <= 0 || sh <= 0 || int64(sw)*int64(sh) > 40_000_000 {
+		return
+	}
+	x, _ := webSVGLength(n.attrs["x"], st.vw)
+	y, _ := webSVGLength(n.attrs["y"], st.vh)
+	w, okW := webSVGLength(n.attrs["width"], st.vw)
+	h, okH := webSVGLength(n.attrs["height"], st.vh)
+	if !okW || !okH || w <= 0 || h <= 0 {
+		return
+	}
+	cw, ch := w, h
+	ox, oy := 0.0, 0.0
+	par := strings.ToLower(strings.TrimSpace(n.attrs["preserveaspectratio"]))
+	slice := false
+	clipViewport := false
+	if par != "none" {
+		slice = strings.Contains(par, "slice")
+		sc := math.Min(w/float64(sw), h/float64(sh))
+		if slice {
+			sc = math.Max(w/float64(sw), h/float64(sh))
+			clipViewport = true
+		}
+		cw, ch = float64(sw)*sc, float64(sh)*sc
+		offX, offY := w-cw, h-ch
+		ax, ay := 0.5, 0.5
+		if strings.Contains(par, "xmin") {
+			ax = 0
+		} else if strings.Contains(par, "xmax") {
+			ax = 1
+		}
+		if strings.Contains(par, "ymin") {
+			ay = 0
+		} else if strings.Contains(par, "ymax") {
+			ay = 1
+		}
+		ox, oy = offX*ax, offY*ay
+	}
+	full := m.mul(webSVGTranslate(x+ox, y+oy)).mul(webSVGScale(cw, ch))
+	inv, ok := full.invert()
+	if !ok {
+		return
+	}
+	nsrc := image.NewNRGBA(image.Rect(0, 0, sw, sh))
+	draw.Draw(nsrc, nsrc.Bounds(), src, src.Bounds().Min, draw.Src)
+	savedClip := r.clip
+	if clipViewport {
+		sink := &webSVGPathSink{m: m, budget: &r.budget}
+		sink.rect(x, y, w, h, 0, 0)
+		sink.flush(false)
+		if len(sink.polys) > 0 {
+			cwPx, chPx := r.canvas.w, r.canvas.h
+			tmp := &webSVGCanvas{w: cwPx, h: chPx, img: image.NewRGBA(image.Rect(0, 0, cwPx, chPx)), cov: make([]float32, cwPx+1)}
+			white := webSVGPaintFn{r: 1, g: 1, b: 1, a: 1}
+			tmp.fill(sink.polys, false, &white)
+			mask := make([]uint8, cwPx*chPx)
+			for i := range mask {
+				mask[i] = tmp.img.Pix[i*4+3]
+			}
+			r.clip = webSVGIntersectMask(r.clip, mask)
+		}
+	}
+	corners := [4]webSVGPt{{x + ox, y + oy}, {x + ox + cw, y + oy}, {x + ox, y + oy + ch}, {x + ox + cw, y + oy + ch}}
+	minX, minY := float64(r.canvas.w), float64(r.canvas.h)
+	maxX, maxY := 0.0, 0.0
+	for _, c := range corners {
+		dx, dy := m.apply(c.x, c.y)
+		minX, maxX = math.Min(minX, dx), math.Max(maxX, dx)
+		minY, maxY = math.Min(minY, dy), math.Max(maxY, dy)
+	}
+	px0, py0 := int(math.Floor(minX)), int(math.Floor(minY))
+	px1, py1 := int(math.Ceil(maxX)), int(math.Ceil(maxY))
+	if px0 < 0 {
+		px0 = 0
+	}
+	if py0 < 0 {
+		py0 = 0
+	}
+	if px1 > r.canvas.w {
+		px1 = r.canvas.w
+	}
+	if py1 > r.canvas.h {
+		py1 = r.canvas.h
+	}
+	for py := py0; py < py1; py++ {
+		row := r.canvas.img.Pix[py*r.canvas.img.Stride:]
+		for px := px0; px < px1; px++ {
+			u, v := inv.apply(float64(px)+0.5, float64(py)+0.5)
+			if u < 0 || u > 1 || v < 0 || v > 1 {
+				continue
+			}
+			sx := int(u * float64(sw))
+			if sx >= sw {
+				sx = sw - 1
+			}
+			sy := int(v * float64(sh))
+			if sy >= sh {
+				sy = sh - 1
+			}
+			c := nsrc.NRGBAAt(sx, sy)
+			a := float64(c.A) / 255 * st.opacity
+			if r.clip != nil {
+				a *= float64(r.clip[py*r.canvas.w+px]) / 255
+			}
+			if a <= 0 {
+				continue
+			}
+			if a > 1 {
+				a = 1
+			}
+			i := px * 4
+			keep := 1 - a
+			row[i] = webSVGByte(float64(c.R)*a + float64(row[i])*keep)
+			row[i+1] = webSVGByte(float64(c.G)*a + float64(row[i+1])*keep)
+			row[i+2] = webSVGByte(float64(c.B)*a + float64(row[i+2])*keep)
+			row[i+3] = webSVGByte(a*255 + float64(row[i+3])*keep)
+		}
+	}
+	if clipViewport {
+		r.clip = savedClip
+		r.canvas.clip = savedClip
+	}
+}
+
+// webSVGDash splits polylines into the "on" pieces of a dash pattern. Lengths
+// and offset are in the polylines' own units (raster pixels here).
+func webSVGDash(polys [][]webSVGPt, closed []bool, dash []float64, offset float64, budget *int) ([][]webSVGPt, []bool) {
+	period := 0.0
+	for _, d := range dash {
+		period += d
+	}
+	if period <= 0 {
+		return polys, closed
+	}
+	pattern := dash
+	if len(pattern)%2 == 1 {
+		pattern = append(append([]float64{}, dash...), dash...)
+	}
+	period = 0
+	for _, d := range pattern {
+		period += d
+	}
+	if period <= 0 {
+		return polys, closed
+	}
+	var out [][]webSVGPt
+	var outClosed []bool
+	for pi, poly := range polys {
+		if len(poly) < 2 || *budget <= 0 {
+			continue
+		}
+		pts := poly
+		if pi < len(closed) && closed[pi] {
+			pts = append(append([]webSVGPt{}, poly...), poly[0])
+		}
+		n := len(pts)
+		cum := make([]float64, n)
+		for i := 1; i < n; i++ {
+			cum[i] = cum[i-1] + math.Hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y)
+		}
+		total := cum[n-1]
+		if total <= 0 {
+			continue
+		}
+		off := math.Mod(offset, period)
+		if off < 0 {
+			off += period
+		}
+		pos := -off
+		idx := 0
+		for pos < total && *budget > 0 && idx < 100000 {
+			length := pattern[idx%len(pattern)]
+			start, end := pos, pos+length
+			if idx%2 == 0 && end > 0 && start < total {
+				a, b := math.Max(0, start), math.Min(total, end)
+				seg := webSVGSubPolyline(pts, cum, a, b)
+				if len(seg) > 0 {
+					out = append(out, seg)
+					outClosed = append(outClosed, false)
+					*budget -= len(seg)
+				}
+			}
+			pos = end
+			idx++
+		}
+	}
+	return out, outClosed
+}
+
+// webSVGSubPolyline returns the part of a polyline between distances a and b
+// along it, with interpolated end points.
+func webSVGSubPolyline(pts []webSVGPt, cum []float64, a, b float64) []webSVGPt {
+	n := len(pts)
+	if n < 2 || b < a {
+		return nil
+	}
+	at := func(d float64) webSVGPt {
+		if d <= 0 {
+			return pts[0]
+		}
+		if d >= cum[n-1] {
+			return pts[n-1]
+		}
+		i := sort.SearchFloat64s(cum, d)
+		if i <= 0 {
+			return pts[0]
+		}
+		if i >= n {
+			return pts[n-1]
+		}
+		seg := cum[i] - cum[i-1]
+		if seg <= 1e-12 {
+			return pts[i]
+		}
+		t := (d - cum[i-1]) / seg
+		return webSVGPt{pts[i-1].x + (pts[i].x-pts[i-1].x)*t, pts[i-1].y + (pts[i].y-pts[i-1].y)*t}
+	}
+	out := []webSVGPt{at(a)}
+	for i := 1; i < n-1; i++ {
+		if cum[i] > a && cum[i] < b {
+			out = append(out, pts[i])
+		}
+	}
+	if b > a {
+		out = append(out, at(b))
+	}
+	return out
+}
+
 // webSVGIntrinsic is a document's intrinsic size in CSS px: its width and
 // height, completed from the viewBox's ratio, or the viewBox itself, or the
 // 300×150 every replaced element without a size gets.
@@ -2408,17 +3872,8 @@ func webRasterizeSVG(data []byte, opt webSVGOptions) (out []byte, meta webImageM
 	pw := int(math.Max(1, math.Min(webSVGMaxRaster, math.Ceil(vw*scale))))
 	ph := int(math.Max(1, math.Min(webSVGMaxRaster, math.Ceil(vh*scale))))
 	canvas := &webSVGCanvas{w: pw, h: ph, img: image.NewRGBA(image.Rect(0, 0, pw, ph)), cov: make([]float32, pw+1)}
-	r := &webSVGRenderer{canvas: canvas, doc: doc, defs: opt.Defs, budget: webSVGMaxEdges}
-	st := webSVGState{
-		fill:          webSVGPaint{kind: webSVGPaintColor, color: sdl.Color{A: 255}},
-		fillOpacity:   1,
-		strokeOpacity: 1,
-		opacity:       1,
-		strokeWidth:   1,
-		miterLimit:    4,
-		color:         sdl.Color{A: 255},
-		visible:       true,
-	}
+	r := &webSVGRenderer{canvas: canvas, doc: doc, defs: opt.Defs, sprites: opt.Sprites, base: opt.Base, images: opt.Images, imageDepth: opt.ImageDepth, budget: webSVGMaxEdges}
+	st := webSVGInitialState()
 	if opt.HasColor {
 		st.color = opt.Color
 	}
@@ -2440,6 +3895,7 @@ func webRasterizeSVG(data []byte, opt webSVGOptions) (out []byte, meta webImageM
 		} else {
 			st.vw, st.vh = vw, vh
 		}
+		r.initial = st
 		for _, c := range root.children {
 			r.render(c, st, m, 1)
 		}

@@ -97,6 +97,9 @@ type jlxWindow struct {
 	term  *jlxTerm
 	edit  *jlxEdit
 	calc  *jlxCalc
+	// camera is the Camera window's device and newest picture
+	// (jukalinux_camera.go); nil on every other kind.
+	camera *jlxCamera
 	// library is the All apps window's list and its search
 	// (jukalinux_library.go); nil on every other kind.
 	library *jlxLibrary
@@ -107,6 +110,10 @@ type jlxDrag struct {
 	win    int
 	resize bool
 	moved  bool
+	// restore is the window's rect before this drag. A drag that ends on a
+	// snap edge puts it back, so restoring the window later returns it to
+	// where it was before the drag, not to the edge it was dropped on.
+	restore sdl.Rect
 	// edgeX/edgeY are the edges a resize pulls: -1 the left or top, +1 the
 	// right or bottom, 0 neither. The opposite edge stays where it is.
 	edgeX int32
@@ -466,6 +473,9 @@ func jlxWinRemove(w *jlxWindow) {
 	if jlx.adjust.win == w.id {
 		jlx.adjust = jlxAdjust{}
 	}
+	if w.kind == jlxWinCamera && w.camera != nil {
+		w.camera.close()
+	}
 	if jlx.activeWin == w.id {
 		jlxWinDropKeyboard()
 		jlx.activeWin = 0
@@ -517,6 +527,7 @@ func jlxWinCloseAll() {
 			jlxEditRescue(w, jlx.winUser)
 		}
 	}
+	jlxCameraReleaseAll()
 	jlxViewRelease()
 	jlxWinDropKeyboard()
 	jlx.wins = nil
@@ -563,6 +574,8 @@ func jlxWinToggleMax(w *jlxWindow) {
 	frameMarkDirty()
 }
 
+// jlxWinSetPlace places a window without touching its normal rect: that rect
+// is what a later restore gives back.
 func jlxWinSetPlace(w *jlxWindow, place int) {
 	if w == nil {
 		return
@@ -570,6 +583,23 @@ func jlxWinSetPlace(w *jlxWindow, place int) {
 	w.place = place
 	PlayToggleSound()
 	frameMarkDirty()
+}
+
+// jlxWindowPlaceWord names where a window sits for the shelf mark and the
+// window lists. It is empty for a normal window.
+func jlxWindowPlaceWord(w *jlxWindow) string {
+	if w == nil {
+		return ""
+	}
+	switch w.place {
+	case jlxPlaceMax:
+		return "Maximized"
+	case jlxPlaceLeft:
+		return "Left half"
+	case jlxPlaceRight:
+		return "Right half"
+	}
+	return ""
 }
 
 // jlxWinCycle gives the focus to the next window, the way Alt+Tab does:
@@ -634,10 +664,11 @@ func jlxWinBeginDrag(w *jlxWindow, x, y int32, resize bool) {
 		return
 	}
 	frame := jlxWinFrame(w)
-	jlx.drag = jlxDrag{win: w.id, fromX: x, fromY: y, offX: x - frame.X, offY: y - frame.Y}
+	jlx.drag = jlxDrag{win: w.id, restore: w.rect, fromX: x, fromY: y, offX: x - frame.X, offY: y - frame.Y}
 }
 
-// jlxWinBeginResize starts pulling one edge or corner of a normal window.
+// jlxWinBeginResize starts pulling one edge or corner of a window. A
+// maximized or snapped window becomes normal on the first real movement.
 func jlxWinBeginResize(w *jlxWindow, x, y int32, ex, ey int32) {
 	if w == nil {
 		return
@@ -658,6 +689,9 @@ func jlxWinBeginResize(w *jlxWindow, x, y int32, ex, ey int32) {
 	case ey < 0:
 		offY = frame.Y - y
 	}
+	// A resize press is not half of a title-bar double click; a fast title
+	// click, edge drag, title click must not maximize by accident.
+	jlx.titleWin = 0
 	jlx.drag = jlxDrag{win: w.id, resize: true, edgeX: ex, edgeY: ey, fromX: x, fromY: y, offX: offX, offY: offY}
 }
 
@@ -679,10 +713,58 @@ func jlxWinDragTo(x, y int32) {
 	}
 	area := jlxWorkArea()
 	if jlx.drag.resize {
-		if w.place != jlxPlaceNormal {
-			return
+		ex, ey := jlx.drag.edgeX, jlx.drag.edgeY
+		tx, ty := x+jlx.drag.offX, y+jlx.drag.offY
+		base := w.rect
+		placed := w.place != jlxPlaceNormal
+		outward := false
+		if placed {
+			// A maximized or snapped window is resized from its saved
+			// floating rect, not from the whole frame it fills: the grabbed
+			// edge stays under the pointer and the other side keeps its
+			// floating size. A click without movement never reaches here.
+			frame := jlxWinFrame(w)
+			base = jlxWinClamp(w.rect, w, area)
+			if ex > 0 {
+				base.X = frame.X + frame.W - base.W
+			} else if ex < 0 {
+				base.X = frame.X
+			}
+			if ey > 0 {
+				base.Y = frame.Y + frame.H - base.H
+			} else if ey < 0 {
+				base.Y = frame.Y
+			}
+			base = jlxWinClamp(base, w, area)
+			// Pulling a placed edge outward into the work area's edge
+			// changes nothing, so the window stays maximized or snapped.
+			outward = true
+			if ex > 0 && tx <= frame.X+frame.W {
+				outward = false
+			}
+			if ex < 0 && tx >= frame.X {
+				outward = false
+			}
+			if ey > 0 && ty <= frame.Y+frame.H {
+				outward = false
+			}
+			if ey < 0 && ty >= frame.Y {
+				outward = false
+			}
 		}
-		w.rect = jlxResizeRect(w.rect, x+jlx.drag.offX, y+jlx.drag.offY, jlx.drag.edgeX, jlx.drag.edgeY, jlxWinMinW(w, area), w.minH, area)
+		next := jlxResizeRect(base, tx, ty, ex, ey, jlxWinMinW(w, area), w.minH, area)
+		if placed {
+			// The saved rect can be wider than the snapped frame; keep the
+			// restored window inside the work area even when the drag pulls
+			// its edge past the frame.
+			next = jlxWinClamp(next, w, area)
+			if next == base && outward {
+				frameMarkDirty()
+				return
+			}
+			w.place = jlxPlaceNormal
+		}
+		w.rect = next
 		frameMarkDirty()
 		return
 	}
@@ -746,28 +828,218 @@ func jlxResizeRect(rect sdl.Rect, x, y, ex, ey, minW, minH int32, area sdl.Rect)
 	return r
 }
 
+// jlxResizeEdgeSpec is one edge or corner of a window's resize rim. The
+// table is the single source for its hit name, direction, pointer shape and
+// corner label; the rim and hint geometry helpers read the direction here.
+type jlxResizeEdgeSpec struct {
+	name   string
+	ex, ey int32
+	cursor cursorShape
+	corner string
+}
+
+// jlxResizeEdgeSpecs lists the four corners first, clockwise from the lower
+// right, then the four edges. The corner order is the order Y and Tab cycle.
+var jlxResizeEdgeSpecs = []jlxResizeEdgeSpec{
+	{name: "resize-se", ex: 1, ey: 1, cursor: cursorSizeNWSE, corner: "SE"},
+	{name: "resize-sw", ex: -1, ey: 1, cursor: cursorSizeNESW, corner: "SW"},
+	{name: "resize-nw", ex: -1, ey: -1, cursor: cursorSizeNWSE, corner: "NW"},
+	{name: "resize-ne", ex: 1, ey: -1, cursor: cursorSizeNESW, corner: "NE"},
+	{name: "resize-n", ex: 0, ey: -1, cursor: cursorSizeV},
+	{name: "resize-s", ex: 0, ey: 1, cursor: cursorSizeV},
+	{name: "resize-e", ex: 1, ey: 0, cursor: cursorSizeH},
+	{name: "resize-w", ex: -1, ey: 0, cursor: cursorSizeH},
+}
+
+func jlxResizeEdgeSpecForName(name string) (jlxResizeEdgeSpec, bool) {
+	for _, spec := range jlxResizeEdgeSpecs {
+		if spec.name == name {
+			return spec, true
+		}
+	}
+	return jlxResizeEdgeSpec{}, false
+}
+
+func jlxResizeEdgeSpecForDirection(ex, ey int32) (jlxResizeEdgeSpec, bool) {
+	for _, spec := range jlxResizeEdgeSpecs {
+		if spec.ex == ex && spec.ey == ey {
+			return spec, true
+		}
+	}
+	return jlxResizeEdgeSpec{}, false
+}
+
 // jlxResizeEdge reads a resize control's name: the edges the pointer pulls.
 // ok is false for every other name.
 func jlxResizeEdge(name string) (ex, ey int32, ok bool) {
-	switch name {
-	case "resize-n":
-		return 0, -1, true
-	case "resize-s":
-		return 0, 1, true
-	case "resize-e":
-		return 1, 0, true
-	case "resize-w":
-		return -1, 0, true
-	case "resize-ne":
-		return 1, -1, true
-	case "resize-nw":
-		return -1, -1, true
-	case "resize-se":
-		return 1, 1, true
-	case "resize-sw":
-		return -1, 1, true
+	if spec, ok := jlxResizeEdgeSpecForName(name); ok {
+		return spec.ex, spec.ey, true
 	}
 	return 0, 0, false
+}
+
+// jlxResizeCursorShape is the pointer's shape over an edge or corner.
+func jlxResizeCursorShape(ex, ey int32) cursorShape {
+	if spec, ok := jlxResizeEdgeSpecForDirection(ex, ey); ok {
+		return spec.cursor
+	}
+	return cursorArrow
+}
+
+// jlxResizeRimRect is the hit band for one edge or corner.
+func jlxResizeRimRect(frame sdl.Rect, ex, ey, edge, corner int32) sdl.Rect {
+	switch {
+	case ex == 0 && ey < 0:
+		return sdl.Rect{X: frame.X + corner, Y: frame.Y, W: frame.W - 2*corner, H: edge}
+	case ex == 0 && ey > 0:
+		return sdl.Rect{X: frame.X + corner, Y: frame.Y + frame.H - edge, W: frame.W - 2*corner, H: edge}
+	case ey == 0 && ex < 0:
+		return sdl.Rect{X: frame.X, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner}
+	case ey == 0 && ex > 0:
+		return sdl.Rect{X: frame.X + frame.W - edge, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner}
+	case ex < 0 && ey < 0:
+		return sdl.Rect{X: frame.X, Y: frame.Y, W: corner, H: corner}
+	case ex > 0 && ey < 0:
+		return sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y, W: corner, H: corner}
+	case ex < 0 && ey > 0:
+		return sdl.Rect{X: frame.X, Y: frame.Y + frame.H - corner, W: corner, H: corner}
+	case ex > 0 && ey > 0:
+		return sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y + frame.H - corner, W: corner, H: corner}
+	}
+	return sdl.Rect{}
+}
+
+// jlxGripDragActive reports a drag that pulls the lower-right corner, the
+// only drag that lights the grip.
+func jlxGripDragActive(w *jlxWindow) bool {
+	return w != nil && jlx.drag.win == w.id && jlx.drag.resize && jlx.drag.edgeX > 0 && jlx.drag.edgeY > 0
+}
+
+// jlxWinRestoreForAdjust gives a maximized or snapped window a normal rect to
+// move or resize in. A window that only ever was maximized has a size made for
+// a larger screen, so it starts from one that leaves room to work in.
+func jlxWinRestoreForAdjust(w *jlxWindow, area sdl.Rect) {
+	if w == nil || w.place == jlxPlaceNormal {
+		return
+	}
+	w.place = jlxPlaceNormal
+	if w.rect.W > area.W*4/5 {
+		w.rect.W = area.W * 4 / 5
+	}
+	if w.rect.H > area.H*4/5 {
+		w.rect.H = area.H * 4 / 5
+	}
+	w.rect.X = area.X + (area.W-w.rect.W)/2
+	w.rect.Y = area.Y + (area.H-w.rect.H)/2
+	w.rect = jlxWinClamp(w.rect, w, area)
+}
+
+// jlxWinResizeStep pulls the chosen edge or corner one step. dx and dy are the
+// D-pad's direction; with the lower-right corner, Right and Down grow the
+// window and Left and Up shrink it. The opposite edge stays put, and the
+// window stops at its app's smallest size and at the work area.
+func jlxWinResizeStep(w *jlxWindow, dx, dy, ex, ey int32) bool {
+	if w == nil || (dx == 0 && dy == 0) {
+		return false
+	}
+	area := jlxWorkArea()
+	step := jlxS(24)
+	rect := w.rect
+	x, y := rect.X, rect.Y
+	if ex > 0 {
+		x = rect.X + rect.W + dx*step
+	} else if ex < 0 {
+		x = rect.X + dx*step
+	}
+	if ey > 0 {
+		y = rect.Y + rect.H + dy*step
+	} else if ey < 0 {
+		y = rect.Y + dy*step
+	}
+	// A step on one axis must not snap the other edge to the middle.
+	mx, my := ex, ey
+	if dx == 0 {
+		mx = 0
+	}
+	if dy == 0 {
+		my = 0
+	}
+	rect = jlxResizeRect(rect, x, y, mx, my, jlxWinMinW(w, area), w.minH, area)
+	rect = jlxWinClamp(rect, w, area)
+	if rect == w.rect {
+		return false
+	}
+	w.rect = rect
+	return true
+}
+
+// jlxWinNudgeResize is the keyboard's direct resize: Super+Shift+arrow pulls
+// the lower-right corner one step. A placed window first takes a normal
+// rect, as the Resize menu row does.
+func jlxWinNudgeResize(w *jlxWindow, dx, dy int32) {
+	if w == nil {
+		return
+	}
+	area := jlxWorkArea()
+	restored := w.place != jlxPlaceNormal
+	jlxWinRestoreForAdjust(w, area)
+	if jlxWinResizeStep(w, dx, dy, 1, 1) {
+		PlayNavSound()
+	}
+	if restored || dx != 0 || dy != 0 {
+		frameMarkDirty()
+	}
+}
+
+// jlxDrawResizeHint lights the edge or corner under the pointer, so a
+// window's resize rim is visible before it is grabbed.
+func jlxDrawResizeHint(r *sdl.Renderer, L jlxPalette, frame sdl.Rect, ex, ey, corner int32) {
+	line := func(x, y, w, h int32) {
+		if w <= 0 || h <= 0 {
+			return
+		}
+		jlxSetColor(r, L.accent)
+		_ = r.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
+	}
+	thick := jlxS(2)
+	if ex < 0 {
+		y, h := frame.Y+corner, frame.H-2*corner
+		if ey != 0 {
+			y, h = frame.Y, corner
+			if ey > 0 {
+				y = frame.Y + frame.H - corner
+			}
+		}
+		line(frame.X, y, thick, h)
+	} else if ex > 0 {
+		y, h := frame.Y+corner, frame.H-2*corner
+		if ey != 0 {
+			y, h = frame.Y, corner
+			if ey > 0 {
+				y = frame.Y + frame.H - corner
+			}
+		}
+		line(frame.X+frame.W-thick, y, thick, h)
+	}
+	if ey < 0 {
+		x, w := frame.X+corner, frame.W-2*corner
+		if ex != 0 {
+			x, w = frame.X, corner
+			if ex > 0 {
+				x = frame.X + frame.W - corner
+			}
+		}
+		line(x, frame.Y, w, thick)
+	} else if ey > 0 {
+		x, w := frame.X+corner, frame.W-2*corner
+		if ex != 0 {
+			x, w = frame.X, corner
+			if ex > 0 {
+				x = frame.X + frame.W - corner
+			}
+		}
+		line(x, frame.Y+frame.H-thick, w, thick)
+	}
 }
 
 // jlxSnapZone is the placement a moved window takes when it is let go with
@@ -788,10 +1060,16 @@ func jlxSnapZone(x, y int32) int {
 func jlxWinEndDrag(x, y int32) {
 	d := jlx.drag
 	jlx.drag = jlxDrag{}
+	if d.resize {
+		// A resize press or release is not part of a title double click.
+		jlx.titleWin = 0
+	}
 	w := jlxWinByID(d.win)
 	if w == nil || d.resize || !d.moved {
 		return
 	}
+	// A drag that really moved is not half of a double click on the title.
+	jlx.titleWin = 0
 	area := jlxWorkArea()
 	if y >= area.Y+area.H-7 {
 		w.minimized = true
@@ -800,6 +1078,9 @@ func jlxWinEndDrag(x, y int32) {
 		return
 	}
 	if place := jlxSnapZone(x, y); place != jlxPlaceNormal {
+		// The pointer put the window on an edge; its pre-drag rect is what
+		// Restore size and Super+Down give back later.
+		w.rect = d.restore
 		w.place = place
 		PlayToggleSound()
 	}
@@ -851,14 +1132,19 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 	case w.kind == jlxWinEdit && w.edit != nil:
 		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
 	case w.kind == jlxWinFiles && w.files != nil:
-		// The file manager's own actions: making things and listing the
-		// folder again, which was keyboard only (F5) before.
+		// The file manager's own actions: making things, acting on the
+		// selected row, and listing the folder again.
 		dir := w.files.dir
 		items = append(items,
 			jlxMenuItem{label: "New folder", icon: "folder", act: func(*Config) { jlxFilesNewFolder(w) }},
 			jlxMenuItem{label: "New file", icon: "edit", act: func(c *Config) { jlxOpenEditorIn(c, dir) }},
-			jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(*Config) { jlxFilesGo(w, dir) }},
 		)
+		if entry, ok := jlxFilesFocusedEntry(w); ok {
+			items = append(items, jlxMenuItem{label: "Actions", icon: "files", act: func(*Config) {
+				jlxFilesMenu(w, entry, x, y)
+			}})
+		}
+		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(*Config) { jlxFilesGo(w, dir) }})
 	case w.kind == jlxWinLibrary && w.library != nil:
 		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(c *Config) {
 			jlxRefreshApps(c)
@@ -1131,30 +1417,42 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	title := jlxTruncateRaw(config, "label", w.title, room)
 	jlxTextRaw(r, config, "label", title, ink, titleX, jlxMidY(bar.Y, bar.H, "label"))
 
+	edge, corner := jlxS(12), jlxS(26)
+	px, py := jlxPointer()
+	pointerOn := jlx.pointer.shown && !jlxModalOpen()
+	overTitleButton := false
+	for _, b := range titleButtons {
+		if pointInRect(px, py, b.rect) {
+			overTitleButton = true
+			break
+		}
+	}
 	if w.place == jlxPlaceNormal {
 		grip := sdl.Rect{X: frame.X + frame.W - m.grip, Y: frame.Y + frame.H - m.grip, W: m.grip, H: m.grip}
-		jlxSetColor(r, L.muted)
+		gripColor := L.muted
+		if (pointerOn && !overTitleButton && pointInRect(px, py, grip)) || jlxGripDragActive(w) {
+			gripColor = L.accent
+		}
+		jlxSetColor(r, gripColor)
 		for i := int32(0); i < 3; i++ {
 			off := (m.grip - 8) * (i + 1) / 4
 			_ = r.DrawLine(grip.X+off, grip.Y+grip.H-5, grip.X+grip.W-5, grip.Y+off)
 		}
-		// Every edge and corner pulls its side. They come after the title bar
-		// and the body, so the rim resizes over them; the title buttons and
-		// the grip are added after the rim and keep their own area. The rim is
-		// wide enough to take with a pointer a stick moves, which no 9 pixels
-		// were.
-		edge, corner := jlxS(12), jlxS(26)
-		resize := func(name string, rect sdl.Rect) {
-			jlxAddHit(jlxWinID(w, name), rect, false, nil)
+	}
+	// Every edge and corner pulls its side, on a normal window and on a
+	// maximized or snapped one. They come after the title bar and the body,
+	// so the rim resizes over them; the title buttons and the grip are added
+	// after the rim and keep their own area. The rim is wide enough to take
+	// with a pointer a stick moves, which no 9 pixels were.
+	for _, spec := range jlxResizeEdgeSpecs {
+		rect := jlxResizeRimRect(frame, spec.ex, spec.ey, edge, corner)
+		jlxAddHit(jlxWinID(w, spec.name), rect, false, nil)
+		if pointerOn && !overTitleButton && pointInRect(px, py, rect) {
+			jlxDrawResizeHint(r, L, frame, spec.ex, spec.ey, corner)
 		}
-		resize("resize-n", sdl.Rect{X: frame.X + corner, Y: frame.Y, W: frame.W - 2*corner, H: edge})
-		resize("resize-s", sdl.Rect{X: frame.X + corner, Y: frame.Y + frame.H - edge, W: frame.W - 2*corner, H: edge})
-		resize("resize-w", sdl.Rect{X: frame.X, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner})
-		resize("resize-e", sdl.Rect{X: frame.X + frame.W - edge, Y: frame.Y + corner, W: edge, H: frame.H - 2*corner})
-		resize("resize-nw", sdl.Rect{X: frame.X, Y: frame.Y, W: corner, H: corner})
-		resize("resize-ne", sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y, W: corner, H: corner})
-		resize("resize-sw", sdl.Rect{X: frame.X, Y: frame.Y + frame.H - corner, W: corner, H: corner})
-		resize("resize-se", sdl.Rect{X: frame.X + frame.W - corner, Y: frame.Y + frame.H - corner, W: corner, H: corner})
+	}
+	if w.place == jlxPlaceNormal {
+		grip := sdl.Rect{X: frame.X + frame.W - m.grip, Y: frame.Y + frame.H - m.grip, W: m.grip, H: m.grip}
 		jlxAddHit(jlxWinID(w, "grip"), grip, false, nil)
 	}
 	for _, b := range titleButtons {
@@ -1272,6 +1570,8 @@ func jlxWinText(w *jlxWindow, text string) {
 		jlxCalcText(w, text)
 	case jlxWinLibrary:
 		jlxLibraryText(w, text)
+	case jlxWinFiles:
+		jlxFilesText(w, text)
 	}
 	frameMarkDirty()
 }
@@ -1286,6 +1586,8 @@ func jlxWinBackspace(w *jlxWindow) {
 		jlxCalcPress(w.calc, "Del")
 	case jlxWinLibrary:
 		jlxLibraryBackspace(w)
+	case jlxWinFiles:
+		jlxFilesBackspace(w)
 	}
 	frameMarkDirty()
 }
@@ -1301,6 +1603,8 @@ func jlxWinEnter(w *jlxWindow, config *Config) {
 		jlxCalcPress(w.calc, "=")
 	case jlxWinLibrary:
 		jlxLibraryEnter(w, config)
+	case jlxWinFiles:
+		jlxFilesCommitRename(w)
 	}
 	frameMarkDirty()
 }
@@ -1318,6 +1622,14 @@ func jlxWinTyping(w *jlxWindow) string {
 	case jlxWinLibrary:
 		if w.library != nil {
 			return w.library.query
+		}
+	case jlxWinFiles:
+		if w.files != nil {
+			w.files.mu.Lock()
+			defer w.files.mu.Unlock()
+			if w.files.renameActive {
+				return w.files.renameName
+			}
 		}
 	}
 	return ""
@@ -1341,6 +1653,15 @@ func jlxWinScroll(w *jlxWindow, rows int32) {
 func jlxWinBack(w *jlxWindow, config *Config) bool {
 	switch w.kind {
 	case jlxWinFiles:
+		if w.files != nil {
+			w.files.mu.Lock()
+			renaming := w.files.renameActive
+			w.files.mu.Unlock()
+			if renaming {
+				jlxFilesCancelRename(w)
+				return true
+			}
+		}
 		return jlxFilesUp(w)
 	case jlxWinTerm:
 		// From the scrollback, back to the line being typed.

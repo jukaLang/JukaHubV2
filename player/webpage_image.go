@@ -745,7 +745,7 @@ func (d *webDocument) fetchLazyImage(key string) {
 		body := webLoadImageBytes(ctx, d.URL, key, reserve)
 		var m webImageMeta
 		if len(body) > 0 && webSVGLooksLike(body) {
-			if raster, sm, ok := webRasterizeSVG(body, webSVGOptions{}); ok {
+			if raster, sm, ok := webRasterizeSVGWithRemoteImages(ctx, d.URL, webSVGResolveSpriteRef(d.URL, key), body); ok {
 				body, m = raster, sm
 			} else {
 				body = nil
@@ -1166,6 +1166,72 @@ func drawBrowserFavicon(r *sdl.Renderer, config *Config, doc *webDocument, rect 
 	r.DrawLine(rect.X+4, rect.Y+rect.H/2, rect.X+rect.W-4, rect.Y+rect.H/2)
 }
 
+// fetchWebSVGSprites fetches the external SVG sprite sheets referenced by
+// <use href="sprite.svg#id"> and returns their markup keyed by resolved URL.
+// A sheet already fetched by an earlier pass is reused; each request is bounded
+// by the image pass deadline and the per-page sprite byte cap.
+func fetchWebSVGSprites(ctx context.Context, doc *webDocument) map[string]string {
+	out := make(map[string]string)
+	if doc == nil || len(doc.SVGSprites) == 0 {
+		return out
+	}
+	doc.imageMu.Lock()
+	for url, markup := range doc.SVGSpritesMarkup {
+		out[url] = markup
+	}
+	doc.imageMu.Unlock()
+	var missing []string
+	for _, url := range doc.SVGSprites {
+		if out[url] == "" {
+			missing = append(missing, url)
+		}
+	}
+	if len(missing) == 0 {
+		return out
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, url := range missing {
+		wg.Add(1)
+		go func(url string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var body []byte
+			if strings.HasPrefix(strings.ToLower(url), "data:") {
+				body, _ = webSVGDataURIBytes(url)
+			} else {
+				body = webLoadImageBytes(ctx, doc.URL, url, int64(webSVGMaxMarkup))
+			}
+			if len(body) == 0 || len(body) > webSVGMaxMarkup || !webSVGLooksLike(body) {
+				return
+			}
+			mu.Lock()
+			total := 0
+			for _, have := range out {
+				total += len(have)
+			}
+			if total+len(body) <= webSVGMaxExternalBytes {
+				out[url] = string(body)
+			}
+			mu.Unlock()
+		}(url)
+	}
+	wg.Wait()
+	doc.imageMu.Lock()
+	if doc.SVGSpritesMarkup == nil {
+		doc.SVGSpritesMarkup = make(map[string]string)
+	}
+	for url, markup := range out {
+		if markup != "" && doc.SVGSpritesMarkup[url] == "" {
+			doc.SVGSpritesMarkup[url] = markup
+		}
+	}
+	doc.imageMu.Unlock()
+	return out
+}
+
 // fetchWebImages loads every <img> in a parsed document once, concurrently
 // and under the per-page/per-byte limits. It also records the natural sizes
 // the layout needs, and always stores an entry per key so the layout never
@@ -1243,6 +1309,9 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 		for i := 0; i < st.BackgroundLayerCount && i < webMaxBackgroundLayers; i++ {
 			add(st.BackgroundLayers[i].Image)
 		}
+		if st.HasMask {
+			add(st.MaskLayer.Image)
+		}
 	}
 	for _, b := range doc.Blocks {
 		addBackground(b.Style)
@@ -1313,18 +1382,25 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 	ctx, cancel := context.WithTimeout(parent, webImagePassTimeout)
 	defer cancel()
 
+	// External SVG sprite sheets must be on hand before an inline icon that
+	// <use>s them is rasterised below. Remote <image> pictures inside those
+	// sheets, the page's inline SVGs and its SVG definitions are fetched too.
+	sprites := fetchWebSVGSprites(ctx, doc)
+	svgImages := fetchWebSVGImages(ctx, doc, sprites)
 	var remote []string
 	// The page's sprite sheets are parsed once for all of its inline icons.
-	var svgDefs []*webSVGDoc
+	var svgDefs, svgSprites []*webSVGDoc
 	svgDefsParsed := false
 	for _, src := range srcs {
 		// An inline <svg> is drawn here from the markup the parser kept; its
 		// key is not an address and never goes to the network.
 		if strings.HasPrefix(src, webSVGInlinePrefix) {
 			if !svgDefsParsed {
-				svgDefs, svgDefsParsed = webSVGParseDefs(doc.SVGDefs), true
+				svgDefs = webSVGParseDefs(doc.SVGDefs)
+				svgSprites = webSVGParseExternalDefs(sprites)
+				svgDefsParsed = true
 			}
-			data, m, ok := doc.rasterizeInlineSVG(src, svgDefs)
+			data, m, ok := doc.rasterizeInlineSVG(src, svgDefs, svgSprites, svgImages)
 			if ok && int64(len(data)) <= budget {
 				budget -= int64(len(data))
 				images[src] = data
@@ -1427,7 +1503,7 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 				if len(body) > 0 && webSVGLooksLike(body) {
 					// SDL_image may not read SVG at all: the reader draws it
 					// and hands the picture on as a PNG.
-					if raster, sm, ok := webRasterizeSVG(body, webSVGOptions{}); ok {
+					if raster, sm, ok := webRasterizeSVGWithRemoteImages(ctx, doc.URL, webSVGResolveSpriteRef(doc.URL, src), body); ok {
 						body, m = raster, sm
 					} else {
 						body = nil
@@ -1664,8 +1740,12 @@ func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImage
 		return
 	}
 	key := webImageCacheKey(im.Key)
-	async := webDecodeAsync()
-	if tex := getThumbnailTextures().Get(key); tex != nil {
+	cache := getThumbnailTextures()
+	if doc != nil && doc.paintImageCache != nil {
+		cache = doc.paintImageCache
+	}
+	async := webDecodeAsync() && (doc == nil || !doc.paintSync)
+	if tex := cache.Get(key); tex != nil {
 		// A box larger than the texture was made for (the page zoomed in) asks
 		// for a sharper decode; this one draws until then, and a page tile
 		// painted with it is painted again when it lands (webPaintPartial).
@@ -1677,6 +1757,13 @@ func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImage
 	}
 	data := doc.imageBytes(im.Key)
 	if len(data) == 0 {
+		if doc.paintSync {
+			// A foreignObject's HTML paints on an offscreen renderer; it has
+			// no render-thread queue to wait on, so a missing picture is a
+			// placeholder rather than a lazy download.
+			drawWebImagePlaceholder(r, config, rect)
+			return
+		}
 		// A lazy image that has scrolled into view starts its download now,
 		// the first time it is painted; the placeholder shows until it lands.
 		if _, metaOk := doc.imageMeta(im.Key); !metaOk {
@@ -1725,7 +1812,7 @@ func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImage
 	if _, _, qw, qh, qerr := tex.Query(); qerr == nil {
 		tw, th = qw, qh
 	}
-	getThumbnailTextures().Put(key, tex, tw, th)
+	cache.Put(key, tex, tw, th)
 	if err := drawWebImagePicture(r, tex, rect, im); err != nil {
 		drawWebImagePlaceholder(r, config, rect)
 	}

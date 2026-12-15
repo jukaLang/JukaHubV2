@@ -325,6 +325,7 @@ func castPanelToggleInternet() {
 		return
 	}
 	if on {
+		castInternetUserOff.Store(true)
 		castInternetSet(false)
 		castPanel.url = ""
 		castPanel.refreshAt = time.Time{}
@@ -342,8 +343,9 @@ func castPanelToggleInternet() {
 		PlayErrorSound()
 		return
 	}
+	castInternetUserOff.Store(false)
 	castInternetSet(true)
-	ShowToast("Opening the internet link — Tailscale is setting it up", ToastKindInfo)
+	ShowToast("Opening the internet link — this can take up to a minute", ToastKindInfo)
 	PlayNavSound()
 }
 
@@ -654,8 +656,8 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 		netSub = "On — anyone anywhere with the link"
 	} else if netErr != "" {
 		netSub = "Off — " + netErr
-	} else if tailscaledSnapshotNow().DNSName == "" {
-		netSub = "Off — turn Tailscale on first"
+	} else if !castInternetPossible() {
+		netSub = "Off — no public link on this device"
 	}
 	castDrawToggleRow(renderer, l.rows[castFocusInternet], rowTitle, small, "Internet", netSub, netOn || netBusy, castPanel.focus == castFocusInternet)
 
@@ -726,7 +728,7 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 			note := "Anyone with this link can watch and listen while sharing is on; playing needs your yes here. " +
 				"Everything on screen is shown except the phone pairing code. Y makes a new link."
 			if netOn {
-				note = "This link works from any network through Tailscale. Anyone who has it can watch and listen while sharing is on; " +
+				note = "This link works from any network. Anyone who has it can watch and listen while sharing is on; " +
 					"playing needs your yes here. Y makes a new link."
 			}
 			drawCompanionParagraph(r, small, note, l.info.X, y, l.info.W, muted, line, bottom)

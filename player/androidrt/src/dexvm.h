@@ -42,6 +42,7 @@
 enum {
     APAK_DEX_LIFECYCLE_CREATE = 1,
     APAK_DEX_LIFECYCLE_START,
+    APAK_DEX_LIFECYCLE_POST_CREATE,
     APAK_DEX_LIFECYCLE_RESUME,
     APAK_DEX_LIFECYCLE_PAUSE,
     APAK_DEX_LIFECYCLE_STOP,
@@ -65,6 +66,10 @@ int apak_dexvmCanRun(const char *activity);
 /* 1 when the class defines name+sig with bytecode. */
 int apak_dexvmHasMethod(const char *className, const char *name, const char *sig);
 
+/* Run a class's <clinit> if it has not run yet (reflection reads its fields).
+ * 0 on success or when the class has no bytecode model. */
+int apak_dexvmEnsureClassInit(const char *className);
+
 /* Run the activity's <init>()V if it has one and deliver onCreate(Bundle).
  * Returns 0 when onCreate was invoked (or found in a superclass), -1 when the
  * activity class is not there. A Java exception left pending is reported and
@@ -77,6 +82,11 @@ int apak_dexvmStartActivityClass(const char *clsName);
 /* Run a class's own constructor on an object the runtime created (a decor view):
  * Android's field initialisers live there. 0 on success. */
 int apak_dexvmRunCtor(void *jobj, const char *clsName);
+/* Run one named constructor (descriptor `sig`) with reflection's arguments:
+ * Constructor.newInstance(Object[]) lands here when the Constructor names a
+ * signature the class really declares. 0 on success. */
+int apak_dexvmRunCtorSig(void *jobj, const char *clsName, const char *sig, const ApakJValue *args,
+                         int nargs);
 
 /* Deliver one further lifecycle callback (APAK_DEX_LIFECYCLE_*). Absent
  * methods are not a failure: an app that does not override onPause simply has
@@ -85,6 +95,7 @@ void apak_dexvmActivityEvent(int event);
 
 /* The run's counters, one line to stderr (called at exit). */
 void apak_dexvmReport(void);
+void apak_dexvmTraceDump(void);
 
 /* Classes read and methods with bytecode, for the runner's summary line. */
 size_t apak_dexvmClassCount(void);

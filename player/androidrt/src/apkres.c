@@ -188,6 +188,7 @@ static int poolString(const StrPool *p, uint32_t idx, char *out, size_t cap) {
 
 typedef struct {
     uint32_t id; /* package id, e.g. 0x7f */
+    char name[192];
     StrPool types;
     StrPool keys;
 } Pkg;
@@ -316,6 +317,25 @@ ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
                 continue;
             }
             p->id = rd32(chunk + 8);
+            {
+                /* The package name is a 128-character UTF-16LE string at
+                 * chunk+12; keep its ASCII/UTF-8 form for Resources names. */
+                int ci, co = 0;
+                for (ci = 0; ci < 128 && co + 1 < (int)sizeof p->name; ci++) {
+                    uint16_t ch = rd16(chunk + 12 + 2 * ci);
+                    if (!ch) break;
+                    if (ch < 0x80) p->name[co++] = (char)ch;
+                    else if (ch < 0x800 && co + 2 < (int)sizeof p->name) {
+                        p->name[co++] = (char)(0xc0 | (ch >> 6));
+                        p->name[co++] = (char)(0x80 | (ch & 0x3f));
+                    } else if (co + 3 < (int)sizeof p->name) {
+                        p->name[co++] = (char)(0xe0 | (ch >> 12));
+                        p->name[co++] = (char)(0x80 | ((ch >> 6) & 0x3f));
+                        p->name[co++] = (char)(0x80 | (ch & 0x3f));
+                    }
+                }
+                p->name[co] = 0;
+            }
             typeStr = rd32(chunk + 268);
             keyStr = rd32(chunk + 276);
             if (typeStr < csize && poolInit(&p->types, chunk + typeStr, csize - typeStr, NULL, 0) == 0 &&
@@ -449,7 +469,21 @@ static int decodeRaw(ApakRes *r, uint8_t type, uint32_t data, ApakResValue *out,
             return 0;
         }
         t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
-        if (!t) return -1;
+        if (!t) {
+            /* Frameworks resources are not in the APK table. Material's theme
+             * color selectors point at framework colors (e.g. 0x0106000b);
+             * answer a neutral color instead of making the whole theme attribute
+             * read as missing (which made TypedArray.getColorStateList return
+             * null and MaterialColors throw a NullPointerException). */
+            if ((id >> 24) == 0x01 && ((id >> 16) & 0xff) == 0x06) {
+                out->type = TYPE_INT_COLOR_ARGB8;
+                out->data = 0xff8a8a8au;
+                out->fromString = 0;
+                out->str[0] = '\0';
+                return 0;
+            }
+            return -1;
+        }
         if (entryValue(r, t, id & 0xffffu, &t2, &d2) != 0) return -1;
         return decodeRaw(r, t2, d2, out, hops, guard ? guard : id);
     }
@@ -829,6 +863,37 @@ const char *apak_resTypeOf(ApakRes *r, uint32_t id) {
     t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
     if (!t) return NULL;
     return r->typeNames[t - r->types];
+}
+
+int apak_resNameParts(ApakRes *r, uint32_t id, char *pkg, size_t pcap, char *type, size_t tcap,
+                      char *entry, size_t ecap) {
+    const TypeChunk *t;
+    const Pkg *p = NULL;
+    uint32_t entryIndex, rel, size, entriesStart;
+    const uint8_t *ep;
+    char key[256];
+    int i;
+    if (!r) return -1;
+    if (pkg && pcap) pkg[0] = 0;
+    if (type && tcap) type[0] = 0;
+    if (entry && ecap) entry[0] = 0;
+    entryIndex = id & 0xffffu;
+    t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), entryIndex);
+    if (!t) return -1;
+    for (i = 0; i < r->npkgs; i++)
+        if (r->pkgs[i].id == t->pkg) { p = &r->pkgs[i]; break; }
+    if (!p) return -1;
+    size = rd32(t->chunk + 4);
+    entriesStart = rd32(t->chunk + 16);
+    if (t->headerSize + 4u * entryIndex + 4u > size) return -1;
+    rel = rd32(t->chunk + t->headerSize + 4u * entryIndex);
+    if (rel == 0xffffffffu || entriesStart + rel + 8 > size) return -1;
+    ep = t->chunk + entriesStart + rel;
+    if (poolString(&p->keys, rd32(ep + 4), key, sizeof key) != 0) return -1;
+    if (pkg && pcap) snprintf(pkg, pcap, "%s", p->name);
+    if (type && tcap) snprintf(type, tcap, "%s", r->typeNames[t - r->types]);
+    if (entry && ecap) snprintf(entry, ecap, "%s", key);
+    return 0;
 }
 
 /* ── binary XML ───────────────────────────────────────────────────── */

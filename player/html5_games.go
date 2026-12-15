@@ -130,7 +130,7 @@ func html5EntryIn(dir string) string {
 func html5CoverPath(entry string) string {
 	dir := filepath.Dir(entry)
 	stem := strings.TrimSuffix(filepath.Base(entry), filepath.Ext(entry))
-	for _, base := range []string{"cover.png", "cover.jpg", "cover.jpeg", stem + ".png", stem + ".jpg"} {
+	for _, base := range []string{"cover.png", "cover.jpg", "cover.jpeg", stem + ".png", stem + ".jpg", stem + ".jpeg"} {
 		candidate := filepath.Join(dir, base)
 		if regularFile(candidate) {
 			return candidate

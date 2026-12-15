@@ -134,6 +134,10 @@ type jlxUI struct {
 
 	pendingApp *jlxApp
 
+	// The item copied or cut in Files. It survives going to another folder
+	// or closing the Files window.
+	fileClip jlxFileClipboard
+
 	// The windows, bottom of the stack first; activeWin is the id of the one
 	// with the focus (0: the desktop has it) and winUser whose they are.
 	wins      []*jlxWindow
@@ -1020,6 +1024,7 @@ func jlxClose(config *Config) {
 	jlx.pendingApp = nil
 	jlx.kb.active = false
 	jlxInputReset()
+	jlxCameraPauseAll()
 	jlxViewForget()
 	// SDL text input stays on: JukaHub keeps it on for its whole session
 	// (main.go), and its fields would go deaf to a keyboard without it.
@@ -2037,6 +2042,7 @@ func jlxShutdown(r *sdl.Renderer) {
 			jlxTermStop(w.term)
 		}
 	}
+	jlxCameraReleaseAll()
 	jlxViewEnd(r)
 	jlx.active = false
 }
@@ -2098,6 +2104,10 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		if jlx.pendingApp != nil {
 			jlxDrawConfirm(r, config, L)
 		}
+		// The rim's resize arrow follows the topmost hit, after every panel
+		// and menu has added its own. A still pointer over an edge, or an
+		// edge moving under it during a drag, keeps the right shape.
+		jlxNoteResizeHover()
 		// Privacy curtain: while screen sharing/streaming is on and the user
 		// asked for it, cover the desktop so the shared screen shows nothing
 		// private, with the streaming status on top.

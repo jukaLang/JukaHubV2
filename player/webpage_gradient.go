@@ -145,7 +145,7 @@ func webGradEmit(poly []webGPt) {
 // placed in px or repeat), a radial or a conic one. false when it cannot: no
 // geometry, an empty box or a degenerate shape. Render thread.
 func webPaintGradientShape(r *sdl.Renderer, rect sdl.Rect, radius int32, g webGradient) bool {
-	if webGeomFailed || r == nil || rect.W <= 0 || rect.H <= 0 || len(g.Stops) == 0 {
+	if webGeomFailed || webPaintOffscreen.Load() > 0 || r == nil || rect.W <= 0 || rect.H <= 0 || len(g.Stops) == 0 {
 		return false
 	}
 	x, y, w, h := float64(rect.X), float64(rect.Y), float64(rect.W), float64(rect.H)

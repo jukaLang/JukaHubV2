@@ -1204,7 +1204,16 @@ static void *newArrayFor(void *env, const char *desc, int32_t len) {
          * app then stored null into its field and read it back as a null array.
          * The outer level is an object array whose elements are arrays, which
          * is all length/get/put on it need. */
-        void *cls = jcFind(env, "java/lang/Object");
+        /* Keep the full component descriptor: a `new Rect[n][]` array must be
+         * an instance of `[[Landroid/graphics/Rect;` so clone() and
+         * check-cast back to its own type pass. Using Object as the component
+         * made every 2D array an Object[] and androidx's WindowInsetsCompat
+         * threw ClassCastException on Rect[][].clone(). */
+        void *cls = jcFind(env, desc + 1);
+        if (!cls || excCheck(env)) {
+            if (excCheck(env)) excClear(env);
+            cls = jcFind(env, "java/lang/Object");
+        }
         arr = JFF(env, J_NewObjectArray, FnNewObjArr, env, len, cls, NULL);
     } else {
         switch (elem) {
@@ -2456,17 +2465,17 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 NEXT(1);
                 break;
             case 0x01: /* move vA, vB */
-                R(A) = (uint32_t)R(B);
+                R(A) = R(B);
                 NEXT(1);
                 break;
             case 0x02: /* move/from16 (22x: the destination is 8 bits, the source 16) */
                 if (cu[pc0 + 1] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                R(u0 >> 8) = (uint32_t)R(cu[pc0 + 1]);
+                R(u0 >> 8) = R(cu[pc0 + 1]);
                 NEXT(2);
                 break;
             case 0x03: /* move/16 */
                 if (cu[pc0 + 1] >= m->registers || cu[pc0 + 2] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                R(cu[pc0 + 1]) = (uint32_t)R(cu[pc0 + 2]);
+                R(cu[pc0 + 1]) = R(cu[pc0 + 2]);
                 NEXT(3);
                 break;
             case 0x04: /* move-wide */
@@ -2494,9 +2503,9 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 R(A) = R(B);
                 NEXT(1);
                 break;
-            case 0x08: /* move-object/from16 */
+            case 0x08: /* move-object/from16 (22x: the destination is 8 bits) */
                 if (cu[pc0 + 1] >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                R(A) = R(cu[pc0 + 1]);
+                R(u0 >> 8) = R(cu[pc0 + 1]);
                 NEXT(2);
                 break;
             case 0x09: /* move-object/16 */
@@ -3490,8 +3499,8 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 break;
             }
             case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc: case 0xdd: case 0xde: case 0xdf: case 0xe0:
-            case 0xe1: case 0xe2: { /* lit8 */
-                uint32_t a = A;
+            case 0xe1: case 0xe2: { /* lit8 (22b: the destination is 8 bits) */
+                uint32_t a = u0 >> 8;
                 /* 22b's second unit is CC|BB: the literal is its high byte and
                  * the source register its low byte. Reading the source out of
                  * unit0's nibble (which holds the destination) and the literal
@@ -3719,6 +3728,19 @@ int apak_dexvmHasMethod(const char *className, const char *name, const char *sig
     return c && findMethodOwner(c, name, sig) != NULL;
 }
 
+int apak_dexvmEnsureClassInit(const char *className) {
+    char norm[512];
+    DexClass *c;
+    void *env = apak_jniMainEnv();
+    if (!className || !env) return -1;
+    normalizeName(className, norm, sizeof norm);
+    c = findClassModel(norm);
+    if (!c) return 0;
+    ensureInit(env, c);
+    if (excCheck(env)) return -1;
+    return 0;
+}
+
 int apak_dexvmStartActivity(void) {
     void *env = apak_jniMainEnv();
     const ApakJniConfig *cfg = apak_jniConfig();
@@ -3735,6 +3757,7 @@ int apak_dexvmStartActivity(void) {
         fprintf(stderr, DEX_TAG "the class index has no %s, so that screen cannot run\n", name);
         return -1;
     }
+    apak_jniApplicationStart();
     act = apak_jniActivity();
     if (!act) {
         fprintf(stderr, DEX_TAG "the activity object for %s could not be made\n", name);
@@ -3807,6 +3830,35 @@ int apak_dexvmRunCtor(void *jobj, const char *clsName) {
     return -1;
 }
 
+int apak_dexvmRunCtorSig(void *jobj, const char *clsName, const char *sig, const ApakJValue *args,
+                         int nargs) {
+    char name[512];
+    DexClass *c;
+    void *env = apak_jniMainEnv();
+    void *cls, *mid;
+    ApakJValue a[APAK_JNI_MAXARGS], r;
+    int i;
+    if (!jobj || !clsName || !sig || !env) return -1;
+    normalizeName(clsName, name, sizeof name);
+    c = findClassModel(name);
+    if (!c || !findMethodOwner(c, "<init>", sig)) return -1;
+    cls = jcFind(env, name);
+    if (!cls) return -1;
+    mid = jniMethod(env, cls, "<init>", sig, 0);
+    if (!mid) return -1;
+    if (nargs < 0) nargs = 0;
+    if (nargs > APAK_JNI_MAXARGS) nargs = APAK_JNI_MAXARGS;
+    memset(a, 0, sizeof a);
+    for (i = 0; args && i < nargs; i++) a[i] = args[i];
+    memset(&r, 0, sizeof r);
+    callJava(env, 1, jobj, cls, mid, 'V', nargs > 0 ? a : NULL, &r);
+    if (excCheck(env)) {
+        reportPending(env, "a constructor");
+        return -1;
+    }
+    return 0;
+}
+
 int apak_dexvmStartActivityClass(const char *clsName) {
     int r;
     if (!clsName || !*clsName) return -1;
@@ -3842,6 +3894,7 @@ void apak_dexvmActivityEvent(int event) {
     switch (event) {
         case APAK_DEX_LIFECYCLE_CREATE: name = "onCreate"; sig = "(Landroid/os/Bundle;)V"; break;
         case APAK_DEX_LIFECYCLE_START: name = "onStart"; break;
+        case APAK_DEX_LIFECYCLE_POST_CREATE: name = "onPostCreate"; sig = "(Landroid/os/Bundle;)V"; break;
         case APAK_DEX_LIFECYCLE_RESUME: name = "onResume"; break;
         case APAK_DEX_LIFECYCLE_PAUSE: name = "onPause"; break;
         case APAK_DEX_LIFECYCLE_STOP: name = "onStop"; break;
@@ -3862,6 +3915,15 @@ void apak_dexvmActivityEvent(int event) {
         return;
     }
     callActivityMethod(env, clsName, name, sig);
+}
+
+void apak_dexvmTraceDump(void) {
+    int first = g_traceN > DEX_TRACE_RING ? g_traceN - DEX_TRACE_RING : 0;
+    int i;
+    if (g_traceN <= 0) return;
+    fprintf(stderr, DEX_TAG "the calls that led here:\n");
+    for (i = first; i < g_traceN; i++)
+        fprintf(stderr, DEX_TAG "    %s\n", g_trace[i % DEX_TRACE_RING]);
 }
 
 void apak_dexvmReport(void) {

@@ -3,7 +3,7 @@ package main
 // ports_store_images.go — the Ports Store's screenshots.
 //
 // Every PortMaster port carries a screenshot in its folder of the
-// PortMaster-New repository (ports/<name>/screenshot.{jpg,png}, 640×480 by
+// PortMaster-New repository (ports/<name>/screenshot.{jpg,jpeg,png}, 640×480 by
 // their rules; attr.image may name it). The store fetches the ones on screen
 // — two at a time, the most recently wanted first, so scrolling fast does not
 // queue a whole catalogue ahead of what is visible — shrinks each to at most
@@ -222,6 +222,25 @@ func pstoreShotWorker() {
 	}
 }
 
+// pstoreShotNames lists the file names a port's screenshot may have: attr.image
+// first when it named one, then the repository's usual names. Pure.
+func pstoreShotNames(image string) []string {
+	names := []string{"screenshot.jpg", "screenshot.png", "screenshot.jpeg"}
+	if image != "" {
+		known := false
+		for _, name := range names {
+			if image == name {
+				known = true
+				break
+			}
+		}
+		if !known {
+			names = append([]string{image}, names...)
+		}
+	}
+	return names
+}
+
 // pstoreShotFetch makes w's cached JPEG. It reports Ready, Missing, or a
 // network failure (to be tried again later). A panic counts as Missing, so a
 // card does not ask for the same picture again every frame.
@@ -244,10 +263,7 @@ func pstoreShotFetch(w pstoreShotWant) (st pstoreShotStatus, netFail bool) {
 	if !IsOnline() {
 		return pstoreShotUnknown, true
 	}
-	names := []string{"screenshot.jpg", "screenshot.png"}
-	if w.image != "" && w.image != names[0] && w.image != names[1] {
-		names = append([]string{w.image}, names...)
-	}
+	names := pstoreShotNames(w.image)
 	client := &http.Client{Timeout: 20 * time.Second, Transport: ytTransport()}
 	for _, name := range names {
 		u := pstoreShotBase + url.PathEscape(w.dir) + "/" + url.PathEscape(name)

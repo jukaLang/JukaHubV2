@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,12 +33,13 @@ const castFunnelHTTPSPort = 443
 
 // castInternetState is the funnel as the panel reads it.
 var castInternet struct {
-	mu   sync.Mutex
-	on   bool
-	busy bool
-	url  string // "https://<name>.ts.net" while on
-	port int    // the companion port the funnel points at
-	err  string
+	mu       sync.Mutex
+	on       bool
+	busy     bool
+	url      string // "https://<name>.ts.net" or "https://<random>.trycloudflare.com" while on
+	port     int    // the companion port the link points at
+	provider string // "tailscale" (funnel) or "cloudflare" (quick tunnel)
+	err      string
 }
 
 // castInternetStatus copies the funnel's state for the panel and the tests.
@@ -45,6 +47,37 @@ func castInternetStatus() (on, busy bool, link, lastErr string) {
 	castInternet.mu.Lock()
 	defer castInternet.mu.Unlock()
 	return castInternet.on, castInternet.busy, castInternet.url, castInternet.err
+}
+
+// castInternetUserOff records that the user switched the public link off for
+// this share. Sharing switched off and on again then stays on the local link
+// instead of opening a public door nobody asked for twice.
+var castInternetUserOff atomic.Bool
+
+// castAutoInternetWanted is the decision to open the public link when sharing
+// starts. Pure, so the rule is pinned by a test.
+func castAutoInternetWanted(enabled, possible, userOff, on, busy bool) bool {
+	return enabled && possible && !userOff && !on && !busy
+}
+
+// castAutoInternetOpen opens the public link when a share starts, so the link
+// handed out works from the internet without pressing the Internet row.
+func castAutoInternetOpen() {
+	on, busy, _, _ := castInternetStatus()
+	if !castAutoInternetWanted(castIsEnabled(), castInternetPossible(), castInternetUserOff.Load(), on, busy) {
+		return
+	}
+	castInternetSet(true)
+	ShowToast("Opening a public link so anyone on the internet can watch…", ToastKindInfo)
+	logWarn("cast", "public link opening with the share")
+}
+
+// castInternetProvider is which service carries the public link ("tailscale",
+// "cloudflare", "localhostrun", or "" while off) for the panel and the log.
+func castInternetProvider() string {
+	castInternet.mu.Lock()
+	defer castInternet.mu.Unlock()
+	return castInternet.provider
 }
 
 // castInternetEnabled reports whether the public link is up.
@@ -59,11 +92,15 @@ func castInternetLink(token string) string {
 	return castWatchURLOn(base, token)
 }
 
-// castInternetPossible reports whether this device has the Tailscale command
-// line the funnel runs through, so the Share chip can try the public link.
+// castInternetPossible reports whether this device can offer a public link:
+// Tailscale's command line (the funnel), the Cloudflare quick tunnel (which
+// needs no account and is downloaded the first time it is used), or the free
+// ssh relay.
 func castInternetPossible() bool {
-	_, _, ok := tailscaleCLI()
-	return ok
+	if _, _, ok := tailscaleCLI(); ok {
+		return true
+	}
+	return castTunnelSupported() || castLHRSupported()
 }
 
 // castShareLinkIsPublic reports whether a watch link is the public address (the
@@ -160,13 +197,16 @@ func castFunnelAllowURL(msg string) string {
 	return rest
 }
 
-// castInternetUp publishes the companion server and records its address.
+// castInternetUp publishes the companion server and records its address. The
+// Tailscale funnel is tried first, because it keeps one stable name; when this
+// device has no Tailscale, or the funnel refuses, a Cloudflare quick tunnel
+// publishes the same server under a temporary public address instead.
 func castInternetUp(port int) {
 	finish := func(err error) {
 		castInternet.mu.Lock()
 		castInternet.busy = false
 		if err != nil {
-			castInternet.on, castInternet.url = false, ""
+			castInternet.on, castInternet.url, castInternet.provider = false, "", ""
 			castInternet.err = firstLine(err.Error())
 		}
 		castInternet.mu.Unlock()
@@ -185,9 +225,45 @@ func castInternetUp(port int) {
 		ShowToast("Internet link ready — "+link, ToastKindSuccess)
 	}
 
-	if _, err := tailscaledRunCLI(40*time.Second, castFunnelOnArgs(port)...); err != nil {
-		finish(err)
+	var problems []string
+	if _, _, ok := tailscaleCLI(); ok {
+		if err := castFunnelUp(port); err == nil {
+			finish(nil)
+			return
+		} else {
+			problems = append(problems, "Tailscale: "+firstLine(err.Error()))
+			logWarn("cast", "tailscale funnel: %v", err)
+		}
+	}
+	if castTunnelSupported() {
+		if err := castTunnelUp(port); err == nil {
+			finish(nil)
+			return
+		} else {
+			problems = append(problems, "Cloudflare: "+firstLine(err.Error()))
+			logWarn("cast", "cloudflare quick tunnel: %v", err)
+		}
+	}
+	if castLHRSupported() {
+		if err := castLHRUp(port); err == nil {
+			finish(nil)
+			return
+		} else {
+			problems = append(problems, "relay: "+firstLine(err.Error()))
+			logWarn("cast", "ssh relay: %v", err)
+		}
+	}
+	if len(problems) == 0 {
+		finish(errors.New("no public link is possible on this device: install Tailscale, or connect with internet access"))
 		return
+	}
+	finish(errors.New(strings.Join(problems, "; ")))
+}
+
+// castFunnelUp publishes the companion server with the Tailscale Funnel.
+func castFunnelUp(port int) error {
+	if _, err := tailscaledRunCLI(40*time.Second, castFunnelOnArgs(port)...); err != nil {
+		return err
 	}
 	name := ""
 	if out, err := tailscaledRunCLI(10*time.Second, "status", "--json"); err == nil {
@@ -199,20 +275,55 @@ func castInternetUp(port int) {
 	if name == "" {
 		// No public name means nothing to hand out: close the door again.
 		_, _ = tailscaledRunCLI(15*time.Second, castFunnelOffArgs()...)
-		finish(errors.New("Tailscale has no name for this device yet — turn Tailscale on and sign in first"))
-		return
+		return errors.New("Tailscale has no name for this device yet — turn Tailscale on and sign in first")
 	}
 	castInternet.mu.Lock()
 	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, "https://"+name, ""
+	castInternet.provider = "tailscale"
 	castInternet.mu.Unlock()
-	finish(nil)
+	return nil
 }
 
-// castInternetDown closes the funnel.
+// castTunnelUp publishes the companion server with a Cloudflare quick tunnel.
+func castTunnelUp(port int) error {
+	base, err := castTunnelOpen(port)
+	if err != nil {
+		return err
+	}
+	castInternet.mu.Lock()
+	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
+	castInternet.provider = "cloudflare"
+	castInternet.mu.Unlock()
+	return nil
+}
+
+// castLHRUp publishes the companion server with the free ssh relay.
+func castLHRUp(port int) error {
+	base, err := castLHROpen(port)
+	if err != nil {
+		return err
+	}
+	castInternet.mu.Lock()
+	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
+	castInternet.provider = "localhostrun"
+	castInternet.mu.Unlock()
+	return nil
+}
+
+// castInternetDown closes whichever public link is up.
 func castInternetDown() {
-	_, err := tailscaledRunCLI(20*time.Second, castFunnelOffArgs()...)
+	castInternet.mu.Lock()
+	provider := castInternet.provider
+	castInternet.mu.Unlock()
+	var err error
+	if provider == "cloudflare" || provider == "localhostrun" {
+		castTunnelClose()
+	} else {
+		_, err = tailscaledRunCLI(20*time.Second, castFunnelOffArgs()...)
+	}
 	castInternet.mu.Lock()
 	castInternet.busy = false
+	castInternet.provider = ""
 	if err != nil {
 		castInternet.err = firstLine(err.Error())
 	}
@@ -225,8 +336,14 @@ func castInternetDown() {
 func castInternetShareOff() {
 	castInternet.mu.Lock()
 	wasOn := castInternet.on || castInternet.busy
+	provider := castInternet.provider
 	castInternet.on, castInternet.busy, castInternet.url, castInternet.err = false, false, "", ""
+	castInternet.provider = ""
 	castInternet.mu.Unlock()
+	if provider == "cloudflare" || provider == "localhostrun" {
+		castTunnelClose()
+		return
+	}
 	if wasOn {
 		go castInternetDown()
 	}
@@ -238,9 +355,12 @@ func castInternetShareOff() {
 func castInternetStopForExit() {
 	castInternet.mu.Lock()
 	on := castInternet.on
+	provider := castInternet.provider
 	castInternet.on, castInternet.url, castInternet.busy = false, "", false
+	castInternet.provider = ""
 	castInternet.mu.Unlock()
-	if on {
+	castTunnelClose()
+	if on && provider != "cloudflare" && provider != "localhostrun" {
 		_, _ = tailscaledRunCLI(4*time.Second, castFunnelOffArgs()...)
 	}
 }

@@ -79,6 +79,11 @@ uint32_t apak_resIdOf(ApakRes *r, const char *type, const char *name);
  * when the table does not define that id. */
 const char *apak_resTypeOf(ApakRes *r, uint32_t id);
 
+/* Split a resource id into package, type and entry names ("me.app",
+ * "style", "Theme.Main"); returns 0 when the table defines the id. */
+int apak_resNameParts(ApakRes *r, uint32_t id, char *pkg, size_t pcap, char *type, size_t tcap,
+                      char *entry, size_t ecap);
+
 /* Is this raw value an @reference (dataType 0x01)? */
 int apak_resIsRef(uint32_t raw);
 

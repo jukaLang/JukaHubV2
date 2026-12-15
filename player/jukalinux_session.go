@@ -486,8 +486,8 @@ func jlxDraftSweep(user string, used map[string]bool) {
 // main loop sleeps until a press, an output line or the clock's next minute.
 // Things that move on their own keep it false: a drag, a held key, a notice
 // on its way out, a command printing or counting its seconds, JukaHub live in
-// its window, the lists that follow the system (Tasks, Camera), and text not
-// yet in its draft.
+// its window, the Tasks list, a camera that is live, opening, starting or
+// stopping, and text not yet in its draft.
 func jlxQuiet(now time.Time) bool {
 	if !jlx.active {
 		return true
@@ -503,7 +503,13 @@ func jlxQuiet(now time.Time) bool {
 		return false
 	}
 	for _, w := range jlx.wins {
-		live := w.kind == jlxWinView || w.kind == jlxWinTasks || w.kind == jlxWinCamera
+		live := w.kind == jlxWinView || w.kind == jlxWinTasks
+		if w.kind == jlxWinCamera && w.camera != nil {
+			// A streaming camera moves, and so does one that is opening,
+			// starting or stopping; one with no device or a failure is a
+			// still message.
+			live = w.camera.live() || w.camera.busy()
+		}
 		if live && w.workspace == jlx.workspace && !w.minimized && !jlxWinCovered(w) {
 			return false
 		}

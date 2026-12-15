@@ -1686,7 +1686,8 @@ token is replaced (the panel's **Y** replaces it).
 This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
 picture from the handheld: over the local network, or — through the panel's
 **Internet** row, which the Share chip opens by itself when it can — on a public
-Tailscale Funnel address that works from another network. A viewer opens the
+address (a Tailscale Funnel, or a Cloudflare quick tunnel where Tailscale is
+not set up) that works from another network. A viewer opens the
 link in any browser, or another JukaHub watches it full screen. Discord keeps a
 screenshare inside its voice channel and does not give bots a video stream; only
 a user-account self-bot can receive one, and those break Discord's rules.
@@ -3001,14 +3002,22 @@ describes what viewers get.
 | B / Esc | Close |
 | Click / tap | Runs the row (on **Quality** the left half steps down, the right half up); a click outside the card closes it |
 
-**Internet** puts the same watch link on a public address through Tailscale
-Funnel, so a viewer on another network can open it. It needs Tailscale
-switched on and signed in (Tools → Network tools → Tailscale). The first use
-also needs Funnel allowed for the tailnet: the app shows the admin page's
-address when Tailscale refuses it. The chat's **Share** chip turns this row on
-by itself when it can and posts the public link. The public address closes when
-**Share** is switched off, when the Phone Companion's server stops and when
-JukaHub exits.
+**Internet** shows the public address the share opens by itself when Screen
+Share starts, so a viewer on another network can open the link without anyone
+pressing this row. It uses a Tailscale Funnel when Tailscale is
+switched on and signed in (Tools → Network tools → Tailscale); the first use
+also needs Funnel allowed for the tailnet, and the app shows the admin page's
+address when Tailscale refuses it. Where Tailscale is not set up, the row
+fetches Cloudflare's free `cloudflared` program once and opens a temporary
+`https://…trycloudflare.com` address instead — no account, no settings, but the
+address changes each time the link is opened. If Cloudflare's address never
+resolves, the row falls back to the free localhost.run ssh relay
+(`https://…app.lhr.life`, also without an account). A public address is only
+handed out after it answers, and when none of the three can open, the message
+names the cause instead of quietly posting the Wi-Fi link. The chat's **Share** chip turns
+this row on by itself when it can and posts the public link. The public address
+closes when **Share** is switched off, when the Phone Companion's server stops
+and when JukaHub exits.
 
 A viewer's request to play turns the **Controllers** row into the request (the
 viewer's browser and address); with the panel closed, a toast and a buzz say a

@@ -292,7 +292,7 @@ column, Cover Flow and the Cube are unchanged.
 | **Art style** (`gameArtStyle`) | Thumbnail (default) / Background | Thumbnail is the picture beside the list. Background draws the focused game's picture full height behind the list, against the right edge and dimmed — darker on the left where the titles are — and the list takes the whole width. |
 | **Art width** (`gameArtWidth`) | Standard (default: 34 %, square, capped by the page height) / 30–60 % | The picture's share of the page. A frame wider than the page is tall becomes landscape, which gives a screenshot room. |
 | **Art corner radius** (`gameArtRadius`) | Square (default) / 4–24 px | How round the picture's own corners are. |
-| **Console backgrounds** (`consoleBackgrounds`) | On (default) / Off | A console's picture behind its game list, drawn to fill and dimmed with the theme's base colour: `data/backgrounds/<System>.png` (the console's name with spaces as `_`, like the game-art folder, or as written; `.png` or `.jpg`), else NextUI's `Roms/<console folder>/.media/bg.png`. The consoles grid keeps Home's backdrop. |
+| **Console backgrounds** (`consoleBackgrounds`) | On (default) / Off | A console's picture behind its game list, drawn to fill and dimmed with the theme's base colour: `data/backgrounds/<System>.png` (the console's name with spaces as `_`, like the game-art folder, or as written; `.png`, `.jpg` or `.jpeg`), else NextUI's `Roms/<console folder>/.media/bg.png`. The consoles grid keeps Home's backdrop. |
 | **Artwork Manager** | | Opens the screen below. |
 
 **Where the pictures live.** Box art stays where it was:

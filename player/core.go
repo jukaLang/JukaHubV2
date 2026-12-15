@@ -1011,13 +1011,22 @@ func renderText(renderer *sdl.Renderer, config *Config, font *ttf.Font, text str
 
 // drawTextRun renders one font/text pair through the shared texture cache.
 func drawTextRun(renderer *sdl.Renderer, config *Config, font *ttf.Font, processed string, color sdl.Color, x, y int32) (int32, int32) {
+	return drawTextRunCached(renderer, config, nil, font, processed, color, x, y)
+}
+
+// drawTextRunCached is drawTextRun with an explicit texture cache. A nil cache
+// means the process-wide one; a foreignObject's offscreen painter passes its
+// own so its textures are destroyed with its temporary renderer.
+func drawTextRunCached(renderer *sdl.Renderer, config *Config, cache *TextCache, font *ttf.Font, processed string, color sdl.Color, x, y int32) (int32, int32) {
 	processed = uiUnmarkTranslated(processed)
 	if processed == "" || font == nil {
 		return 0, 0
 	}
 
 	// Try the text cache first (major perf win on TSP ARM64)
-	cache := GetTextCache()
+	if cache == nil {
+		cache = GetTextCache()
+	}
 	if entry := cache.Get(font, processed, color); entry != nil {
 		// SDL rejects a zero-area destination and builds an error value for
 		// it; a blank or space-only label would otherwise allocate one of

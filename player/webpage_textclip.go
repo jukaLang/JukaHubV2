@@ -127,9 +127,9 @@ func drawWebPaintRunText(r *sdl.Renderer, config *Config, pr *webPaintRun, x, y 
 	}
 	if pr.clip != nil {
 		for _, span := range pr.clip.spans {
-			drawTextRun(r, config, pr.run.Font, span.Text, span.Color, x+span.X, y)
+			drawTextRunCached(r, config, pr.cache, pr.run.Font, span.Text, span.Color, x+span.X, y)
 		}
 		return
 	}
-	drawTextRun(r, config, pr.run.Font, pr.run.Text, pr.run.Color, x, y)
+	drawTextRunCached(r, config, pr.cache, pr.run.Font, pr.run.Text, pr.run.Color, x, y)
 }

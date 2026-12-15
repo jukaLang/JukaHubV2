@@ -213,8 +213,12 @@ func castSetEnabled(on bool) {
 			// is proven (castaudio_alsa.go).
 			castTapProbeKick()
 		}
+		// A share is meant for the internet, not only this Wi-Fi: open the
+		// public link by itself, so nobody has to find the Internet row first.
+		castAutoInternetOpen()
 		return
 	}
+	castInternetUserOff.Store(false)
 	castEnabled.Store(false)
 	// The public funnel serves this share; sharing off closes it too.
 	castInternetShareOff()

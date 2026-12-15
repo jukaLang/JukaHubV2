@@ -690,7 +690,7 @@ func ps2BIOSRomdir(p string) bool {
 // own folder is skipped through without a look at each of its discs.
 var ps2NotBIOSExts = map[string]bool{
 	".iso": true, ".chd": true, ".cso": true, ".zso": true, ".cue": true, ".m3u": true, ".elf": true,
-	".gz": true, ".zip": true, ".7z": true, ".png": true, ".jpg": true, ".txt": true, ".srm": true,
+	".gz": true, ".zip": true, ".7z": true, ".png": true, ".jpg": true, ".jpeg": true, ".txt": true, ".srm": true,
 }
 
 // ps2BIOSIn is the first valid image in dir, by name; "" when there is none.

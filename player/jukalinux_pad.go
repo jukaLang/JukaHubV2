@@ -49,6 +49,10 @@ type jlxAdjust struct {
 	win    int
 	resize bool
 	from   sdl.Rect
+	// edgeX/edgeY are the edges a resize pulls: -1 left/top, +1 right/bottom.
+	// They start at the lower-right corner; Y or Tab turns them round.
+	edgeX int32
+	edgeY int32
 }
 
 // jlxHold is a pad button held on the keyboard that repeats.
@@ -301,19 +305,30 @@ func jlxSwitcherCols(count int, width int32) int {
 	return cols
 }
 
-// jlxWindowState is one line about a window, for its switcher card.
+// jlxWindowState is one line about a window, for its switcher card. Where
+// the window sits comes after its running or focus state.
 func jlxWindowState(w *jlxWindow) string {
+	state := ""
 	switch {
 	case w.kind == jlxWinTerm && w.term != nil && w.term.running():
-		return "Running a command"
+		state = "Running a command"
 	case w.kind == jlxWinEdit && w.edit != nil && w.edit.dirty:
-		return "Unsaved changes"
+		state = "Unsaved changes"
 	case w.minimized:
-		return "Minimized"
+		state = "Minimized"
 	case jlx.activeWin == w.id:
-		return "In front"
+		state = "In front"
 	}
-	return ""
+	if w.minimized {
+		return state
+	}
+	if place := jlxWindowPlaceWord(w); place != "" {
+		if state != "" {
+			return state + " · " + place
+		}
+		return place
+	}
+	return state
 }
 
 func jlxDrawSwitcher(r *sdl.Renderer, config *Config, L jlxPalette) {
@@ -437,21 +452,13 @@ func jlxAdjustBegin(w *jlxWindow, resize bool) {
 	jlxWinDropKeyboard()
 	jlxWinActivate(w.id)
 	area := jlxWorkArea()
-	if w.place != jlxPlaceNormal {
-		w.place = jlxPlaceNormal
-		// A window that only ever was maximized has a size made for a larger
-		// screen: it starts from one that leaves room to move in.
-		if w.rect.W > area.W*4/5 {
-			w.rect.W = area.W * 4 / 5
-		}
-		if w.rect.H > area.H*4/5 {
-			w.rect.H = area.H * 4 / 5
-		}
-		w.rect.X = area.X + (area.W-w.rect.W)/2
-		w.rect.Y = area.Y + (area.H-w.rect.H)/2
-	}
+	jlxWinRestoreForAdjust(w, area)
 	w.rect = jlxWinClamp(w.rect, w, area)
-	jlx.adjust = jlxAdjust{win: w.id, resize: resize, from: w.rect}
+	a := jlxAdjust{win: w.id, resize: resize, from: w.rect}
+	if resize {
+		a.edgeX, a.edgeY = 1, 1
+	}
+	jlx.adjust = a
 	PlayToggleSound()
 	frameMarkDirty()
 }
@@ -465,29 +472,74 @@ func jlxAdjustStep(dx, dy int32) {
 	}
 	step := jlxS(24)
 	area := jlxWorkArea()
-	rect := w.rect
 	if jlx.adjust.resize {
-		rect.W += dx * step
-		rect.H += dy * step
-		// The corner stops at the work area's edge; the window does not slide.
-		if rect.X+rect.W > area.X+area.W {
-			rect.W = area.X + area.W - rect.X
+		ex, ey := jlxAdjustEdges(jlx.adjust)
+		if jlxWinResizeStep(w, dx, dy, ex, ey) {
+			PlayNavSound()
 		}
-		if rect.Y+rect.H > area.Y+area.H {
-			rect.H = area.Y + area.H - rect.Y
-		}
-	} else {
-		rect.X += dx * step
-		rect.Y += dy * step
-		rect.X = jlxClamp(rect.X, area.X, area.X+area.W-rect.W)
-		rect.Y = jlxClamp(rect.Y, area.Y, area.Y+area.H-rect.H)
+		frameMarkDirty()
+		return
 	}
+	rect := w.rect
+	rect.X += dx * step
+	rect.Y += dy * step
+	rect.X = jlxClamp(rect.X, area.X, area.X+area.W-rect.W)
+	rect.Y = jlxClamp(rect.Y, area.Y, area.Y+area.H-rect.H)
 	rect = jlxWinClamp(rect, w, area)
 	if rect != w.rect {
 		w.rect = rect
 		PlayNavSound()
 	}
 	frameMarkDirty()
+}
+
+// jlxAdjustEdges is the corner a Resize mode pulls. A zero pair is the
+// lower-right corner, so an old jlxAdjust value still resizes as it did.
+func jlxAdjustEdges(a jlxAdjust) (int32, int32) {
+	if a.edgeX == 0 && a.edgeY == 0 {
+		return 1, 1
+	}
+	return a.edgeX, a.edgeY
+}
+
+// jlxAdjustCornerStep turns the pulled corner clockwise (dir 1) or
+// anticlockwise (dir -1): lower right, lower left, upper left, upper right.
+func jlxAdjustCornerStep(dir int32) {
+	if jlx.adjust.win == 0 || !jlx.adjust.resize {
+		return
+	}
+	ex, ey := jlxAdjustEdges(jlx.adjust)
+	var corners [][2]int32
+	for _, spec := range jlxResizeEdgeSpecs {
+		if spec.corner != "" {
+			corners = append(corners, [2]int32{spec.ex, spec.ey})
+		}
+	}
+	if len(corners) == 0 {
+		return
+	}
+	idx := 0
+	for i, c := range corners {
+		if c[0] == ex && c[1] == ey {
+			idx = i
+			break
+		}
+	}
+	idx = (idx + int(dir)) % len(corners)
+	if idx < 0 {
+		idx += len(corners)
+	}
+	jlx.adjust.edgeX, jlx.adjust.edgeY = corners[idx][0], corners[idx][1]
+	PlayNavSound()
+	frameMarkDirty()
+}
+
+// jlxAdjustCornerName is the corner's two letters for the hint strip.
+func jlxAdjustCornerName(ex, ey int32) string {
+	if spec, ok := jlxResizeEdgeSpecForDirection(ex, ey); ok && spec.corner != "" {
+		return spec.corner
+	}
+	return "SE"
 }
 
 // jlxAdjustEnd leaves the mode: keep says whether the window stays where the
@@ -501,6 +553,22 @@ func jlxAdjustEnd(keep bool) {
 	}
 	jlx.adjust = jlxAdjust{}
 	frameMarkDirty()
+}
+
+// jlxAdjustHints is the Move/Resize strip in the keys the player is using:
+// mouse and keyboard players get arrows, Tab, Enter and Esc, and a pad gets
+// the D-pad, Y (Resize corner only), A and B.
+func jlxAdjustHints(resize bool, ex, ey int32) []FooterHint {
+	if hintsUseKeyboard() {
+		if resize {
+			return []FooterHint{{"Arrows", "Resize " + jlxAdjustCornerName(ex, ey)}, {"Tab", "Corner"}, {"Enter", "Done"}, {"Esc", "Cancel"}}
+		}
+		return []FooterHint{{"Arrows", "Move"}, {"Enter", "Done"}, {"Esc", "Cancel"}}
+	}
+	if resize {
+		return []FooterHint{{"D-pad", "Resize " + jlxAdjustCornerName(ex, ey)}, {"Y", "Corner"}, {"A", "Done"}, {"B", "Cancel"}}
+	}
+	return []FooterHint{{"D-pad", "Move"}, {"A", "Done"}, {"B", "Cancel"}}
 }
 
 // jlxDrawAdjust outlines the window being moved and says which buttons do
@@ -524,10 +592,8 @@ func jlxDrawAdjust(r *sdl.Renderer, config *Config, L jlxPalette) {
 		_ = r.FillRect(&side)
 	}
 	area := jlxWorkArea()
-	label := "Move"
-	if jlx.adjust.resize {
-		label = "Resize"
-	}
+	ex, ey := jlxAdjustEdges(jlx.adjust)
+	hints := jlxAdjustHints(jlx.adjust.resize, ex, ey)
 	// Along the bottom of the work area, or along its top while the window
 	// is over the bottom and clear of the top.
 	h := jlxHintPillH()
@@ -535,7 +601,7 @@ func jlxDrawAdjust(r *sdl.Renderer, config *Config, L jlxPalette) {
 	if frame.Y+frame.H > y && frame.Y > area.Y+h+2*m.pad {
 		y = area.Y + m.pad
 	}
-	jlxDrawHintPill(r, config, L, area.X+area.W/2, y, area.W-2*m.pad, FooterHint{"D-pad", label}, FooterHint{"A", "Done"}, FooterHint{"B", "Cancel"})
+	jlxDrawHintPill(r, config, L, area.X+area.W/2, y, area.W-2*m.pad, hints...)
 	// A click anywhere keeps the window where it is.
 	jlxAddHit("adjust:bg", sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}, false, func(*Config) { jlxAdjustEnd(true) })
 }

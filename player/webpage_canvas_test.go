@@ -528,6 +528,86 @@ setTimeout(function () {
 	}
 }
 
+// TestBrowserHeadlessCanvasLineDash checks that setLineDash draws real gaps,
+// that lineDashOffset moves the pattern, that strokeRect is dashed too, and
+// that an odd dash list repeats and survives save/restore.
+func TestBrowserHeadlessCanvasLineDash(t *testing.T) {
+	html := `<body style="margin:0">
+<canvas id="a" width="200" height="40"></canvas>
+<canvas id="b" width="200" height="40"></canvas>
+<canvas id="c" width="200" height="40"></canvas>
+<canvas id="d" width="200" height="40"></canvas>
+<script>
+function line(id, dash, offset, colour) {
+  var ctx = document.getElementById(id).getContext('2d');
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 6;
+  ctx.setLineDash(dash);
+  ctx.lineDashOffset = offset;
+  ctx.beginPath();
+  ctx.moveTo(0, 20);
+  ctx.lineTo(200, 20);
+  ctx.stroke();
+  return ctx;
+}
+line('a', [10, 10], 0, '#ff0000');
+var b = line('b', [10, 10], 10, '#0000ff');
+b.save();
+b.setLineDash([2, 2]);
+b.lineDashOffset = 5;
+b.restore();
+var c = document.getElementById('c').getContext('2d');
+c.strokeStyle = '#00ff00';
+c.lineWidth = 6;
+c.setLineDash([10, 10]);
+c.strokeRect(10, 5, 60, 30);
+var d = line('d', [10], 0, '#ffff00');
+if (b.getLineDash().join(',') !== '10,10' || b.lineDashOffset !== 10) {
+  d.fillStyle = '#ff00ff';
+  d.fillRect(0, 0, 20, 20);
+}
+</script>
+</body>`
+	serialized, raster := headlessCanvasRun(t, "canvasdash", html)
+	a := headlessCanvasPNG(t, serialized, 0)
+	if c := headlessColorAt(a, 5, 20); !headlessIsNear(c, 255, 0, 0, 255, 16) {
+		t.Fatalf("dash on-run at (5,20) is not red: %v", c)
+	}
+	if c := headlessColorAt(a, 15, 20); c.A > 8 {
+		t.Fatalf("dash gap at (15,20) is not empty: %v", c)
+	}
+	if c := headlessColorAt(a, 25, 20); !headlessIsNear(c, 255, 0, 0, 255, 16) {
+		t.Fatalf("second dash at (25,20) is not red: %v", c)
+	}
+	b := headlessCanvasPNG(t, serialized, 1)
+	if c := headlessColorAt(b, 5, 20); c.A > 8 {
+		t.Fatalf("offset 10 should start in a gap at (5,20): %v", c)
+	}
+	if c := headlessColorAt(b, 15, 20); !headlessIsNear(c, 0, 0, 255, 255, 16) {
+		t.Fatalf("offset 10 dash at (15,20) is not blue: %v", c)
+	}
+	cb := headlessCanvasPNG(t, serialized, 2)
+	if c := headlessColorAt(cb, 14, 5); !headlessIsNear(c, 0, 255, 0, 255, 16) {
+		t.Fatalf("dashed strokeRect top edge at (14,5) is not green: %v", c)
+	}
+	if c := headlessColorAt(cb, 25, 5); c.A > 8 {
+		t.Fatalf("dashed strokeRect gap at (25,5) is not empty: %v", c)
+	}
+	d := headlessCanvasPNG(t, serialized, 3)
+	if c := headlessColorAt(d, 5, 20); !headlessIsNear(c, 255, 255, 0, 255, 16) {
+		t.Fatalf("odd dash list [10] should dash, (5,20) is not yellow: %v", c)
+	}
+	if c := headlessColorAt(d, 15, 20); c.A > 8 {
+		t.Fatalf("odd dash list [10] should gap at (15,20): %v", c)
+	}
+	if n := canvasCountNear(d, 255, 0, 255, 16); n != 0 {
+		t.Fatalf("getLineDash or save/restore lost the dash pattern (%d marker pixels)", n)
+	}
+	if n := canvasCountNear(raster, 255, 0, 0, 16); n < 300 {
+		t.Fatalf("dashed line red pixels in rendered page: %d", n)
+	}
+}
+
 // TestBrowserHeadlessCanvasUnsupportedCallsGraceful calls methods and
 // properties the 2D surface does not implement and checks the rest of the
 // script still draws.

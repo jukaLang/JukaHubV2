@@ -59,7 +59,9 @@ available from Start → Tools even when auto-start is off.
 | Super+N | The notification center: open or close it |
 | Ctrl+Alt+Left / Right | Previous or next workspace |
 | Ctrl+Alt+T | A new terminal |
-| F2 | Quick switch dark/light |
+| F2 | Quick switch dark/light (on a Files row: Rename) |
+| Alt+F7 / Alt+F8 | Move / Resize the focused window from the keyboard |
+| Super+Shift+arrows | Resize the focused window from its lower-right corner: Left and Up smaller, Right and Down larger |
 
 The buttons are the ones Settings → Accessibility gives you: a remapped
 button does on the desktop what it does everywhere else in JukaHub, and a
@@ -99,9 +101,9 @@ gives it back.
 | --- | --- | --- | --- |
 | Switch windows | **L1** / **R1**, then **A** | Click the window or its shelf icon | **Alt+Tab** / **Shift+Alt+Tab** |
 | Window menu | **X** | Right-click the title bar | — |
-| Move a window | Window menu → **Move**, D-pad, **A** | Drag the title bar | In Move: arrows, **Enter** |
-| Resize | Window menu → **Resize**, D-pad, **A** | Drag any edge or corner | In Resize: arrows, **Enter** |
-| Maximize / restore | **Y** | Double-click the title bar | **Super+Up** / **Super+Down** |
+| Move a window | Window menu → **Move**, D-pad, **A** | Drag the title bar | **Alt+F7**, arrows, **Enter** |
+| Resize | Window menu → **Resize**, D-pad, **A**; **Y** changes the corner | Drag any edge or corner (also on a snapped or maximized window) | **Super+Shift+Left/Right/Up/Down** directly; or **Alt+F8**, arrows, **Tab** for the corner, **Enter** |
+| Maximize / restore | **Y**, or Window menu → **Maximize** / **Restore size** | Double-click the title bar, or drop on the top edge | **Super+Up** / **Super+Down** |
 | Snap to a half | Window menu → **Snap left** / **Snap right** | Drop it on the left or right edge | **Super+Left** / **Super+Right** |
 | Minimize | Window menu → **Minimize** | The **–** button, or its shelf icon | **Super+Down** |
 | Close | Window menu → **Close**, or **X** in the switcher | The **×** button | **Alt+F4** |
@@ -115,16 +117,30 @@ for the next, **B** leaves everything as it was. R1 opens it on the window
 used before this one, so R1 then A flips between two windows. A card says when
 its window is running a command or has unsaved changes.
 
-**Move and Resize.** Both are in the window menu. The window gets an outline
-and a strip that says what the buttons do; the D-pad moves it (or its lower
-right corner) a step at a time, **A** keeps the result, **B** puts it back. A
-maximized window first takes a size it can be moved in. A window never gets
-smaller than its app allows, and never leaves the screen.
+**Move and Resize.** Both are in the window menu, and **Alt+F7** / **Alt+F8**
+open them from the keyboard. The window gets an outline and a strip that says
+what the buttons do and which corner Resize pulls (SE, SW, NW or NE); the
+D-pad moves or resizes it a step at a time, **Y** (or **Tab** on a keyboard)
+turns the Resize corner, **A** keeps the result, **B** puts it back. The strip
+names the keys the player is using: arrows, Tab, Enter and Esc at a keyboard;
+the D-pad, Y, A and B on a pad. **Super+Shift+arrows** resize the front window
+directly from its lower-right corner: Left and Up make it smaller, Right and
+Down make it larger. A maximized window first takes a size it can be moved in.
+A window never gets smaller than its app allows, and never leaves the screen.
 
 With a pointer, dropping a window on the top edge maximizes it and an outline
-shows where it will land; pulling a maximized or snapped window off its edge
-gives it its own size back. Every edge and corner takes a drag 12 pixels wide
-(26 at a corner), so a pointer moved by a stick can grab one.
+shows where it will land; dropping it on the left or right edge snaps it to
+that half. Pulling a maximized or snapped window off its edge gives it its
+own size back, and dragging any edge or corner of a maximized or snapped
+window resizes it too: it returns to its saved floating rect at that edge on
+the first movement, unless the drag only pulls outward against the work area
+edge and changes nothing. Every edge
+and corner takes a drag 12 pixels wide (26 at a corner), so a pointer moved
+by a stick can grab one. The pointer changes to the matching resize arrow over
+an edge or corner and lights that edge, so the rim is easy to find. Restoring
+a window, whether by **Super+Down**, **Y**, **Restore size** or a
+double-click, returns it to the exact size and position it had before it was
+maximized or snapped, including after a pointer drag to an edge.
 
 **A file dragged onto the window** is the desktop's: a folder opens **Files** at
 that folder, a text file opens the **Text Editor**, and a song, video or picture
@@ -132,9 +148,12 @@ opens in the **JukaHub** window, which comes forward to show it. A file nothing
 here opens shows the folder that holds it.
 
 The shelf shows what is open. An app with a window has a mark under its icon,
-a longer one while its window is in front. Pressing the icon brings the window
+a longer one while its window is in front; the mark mirrors that window's
+geometry: full width when it is maximized, and under the left or right half of
+the icon when it is snapped there. Pressing the icon brings the window
 forward, or minimizes it when it is already in front. The Start menu lists the
-open windows under the app grid.
+open windows under the app grid, and the Tasks window and the switcher's cards
+name a window's placement (**Maximized**, **Left half**, **Right half**).
 
 **All apps** sits at the right of the Start menu's Apps heading, with the apps
 icon. It opens the All apps window: one searchable list of every app the
@@ -252,7 +271,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 
 | App | What it is |
 | --- | --- |
-| **Files** | A folder browser. Opens text files in the Text Editor and starts `.jlx` apps. **Terminal here** opens a terminal in the folder shown. Each Files window is its own. |
+| **Files** | A folder browser. Opens pictures in JukaHub's picture viewer, text files in the Text Editor and starts `.jlx` apps. **Terminal here** opens a terminal in the folder shown. Each Files window is its own. |
 | **Terminal** | Runs commands through the system shell (`sh`, or `cmd.exe` on Windows) and shows their output as it arrives. One command per window; open more terminals to run more at once. |
 | **Text Editor** | A plain text editor with a caret, line numbers and Save. Files up to 512 KB. |
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
@@ -261,9 +280,23 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ and OpenOffice through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
 | **Settings** | Theme and Accent (JukaLinux only), how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
-| **Camera** | Lists camera devices. Live preview is not connected. |
+| **Camera** | Shows a live picture from a camera on `/dev/video*`. **Next camera** switches, **Capture** saves a JPEG in `Pictures`. |
 | **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
+
+**Camera** finds the cameras on `/dev/video*` and shows the first one's live
+picture. **Next camera** switches when there is more than one, **Rescan** looks
+again, and **Capture** saves the newest picture as a JPEG in
+`home/<user>/Pictures/`. Opening a camera, choosing its format, starting and
+stopping its stream, and releasing the device run on worker goroutines, so a
+slow or hung camera never stops the desktop drawing. Until a real frame
+arrives the preview shows **Opening the camera…** or **Starting the camera…**;
+while an old device is being released it shows **Stopping the camera…**. The
+camera is live only after that first frame. The device is stopped while its
+window is minimized, on another workspace or behind a maximized window, so a
+camera that cannot be seen costs no frames. Closing the window or JukaLinux
+releases the device in the background. On Windows the device list is empty in
+this build.
 
 ### Themes
 
@@ -342,11 +375,30 @@ Files starts in your own folder, `data/jukalinux/home/<user>/`, which has a
 `Documents` folder. **Up** (or **B**) goes to the parent, **Device** to the SD
 card or drive. **New folder** (in the toolbar or the window menu) makes a
 folder — `New folder 2` when the first name is taken — lists it and puts the
-focus on it. Copying, moving and deleting, the multi-select and the rename
-stay in JukaHub's own Files, which also has a trash with undo and progress
-for large files; the **Open with JukaHub** toolbar button and a file's
-default action open it. A folder with more than 3 000 entries shows the first
+focus on it. A folder with more than 3 000 entries shows the first
 3 000 and says so.
+
+The focused row has its own actions: **X** opens the window menu, and its
+**Actions** row opens the entry menu with **Restore** (in Trash), **Rename**,
+**Copy**, **Cut**, **Paste** and **Delete**. The keyboard shortcuts are **F2**
+for Rename, **Ctrl+C**, **Ctrl+X** and **Ctrl+V**, and **Delete** for Delete.
+**Rename** puts a field in the path bar with the old name; the first letter
+replaces it, **Enter** or the keyboard's **Start** keeps the new name, and
+**B** or **Esc** puts it back. **Copy** and **Cut** put one item on the
+desktop's clipboard, so they work across Files windows and folders. A copy
+of a folder includes its subfolders; a name already in the folder gets
+` 2`, ` 3` and so on, and a copy into itself is refused. **Cut** then
+**Paste** moves the item and refuses to overwrite a name that is already
+there. **Delete** moves the item to the user's Trash
+(`home/<user>/.local/share/Trash/`) with its original path recorded; the
+shelf's **Trash** opens it, **Restore** puts it back where it came from
+without overwriting a file in the way, and **Empty Trash** clears it. Multi-
+select and progress for large copies stay in JukaHub's own Files; the
+**Open with JukaHub** toolbar button and the default action for files with no
+viewer of their own open it. A picture (`.png`, `.jpg`, `.jpeg`, `.bmp`,
+`.gif` or `.webp`) opens in JukaHub's picture viewer, in the JukaHub window,
+which comes forward to show it; the Text Editor's 512 KB limit does not apply
+to a picture.
 
 A new document is saved to `Documents` as `note-<date>-<time>.txt`, or into
 the folder Files was showing when **New file** made it. Saving writes beside
@@ -434,8 +486,9 @@ clock's minute. In between, JukaHub's still-frame gate (the one that keeps an
 idle Home cheap) puts the kept picture back on the panel once a second and
 lets the main loop sleep, whatever JukaHub screen is under the desktop. What
 keeps the frames coming is what moves by itself: a command printing or
-counting its seconds, a window being dragged, a held key, the Tasks and Camera
-lists, and JukaHub live in its window. A terminal that cannot be seen costs no
+counting its seconds, a window being dragged, a held key, the Tasks list, a
+live camera (or one still opening, starting or stopping), and JukaHub live in
+its window. A terminal that cannot be seen costs no
 frames. Whatever keeps an idle Home awake keeps the desktop awake too: music
 playing, a video, a screen being shared.
 
@@ -509,7 +562,9 @@ Everything is under the app's data folder, in `jukalinux/`:
 - `data/jukalinux/apps.txt` — installed app files, one path per line.
 - `data/jukalinux/apps/` — installed app files.
 - `data/jukalinux/store/` — app files the Store offers.
-- `data/jukalinux/home/<user>/` — each user's own folder.
+- `data/jukalinux/home/<user>/` — each user's own folder, with `Documents`,
+  `Pictures` (made when Camera saves a photo) and `.local/share/Trash/`
+  (where Files' Delete puts items).
 - `data/jukalinux/sounds/` — reserved for the user's own boot sound.
 
 On the handheld the data folder is beside the JukaHub binary (`Apps/JukaHub/data`);
@@ -630,15 +685,17 @@ would be the test machine's.
   it moves the JukaLinux pointer.
 - The JukaHub window needs a renderer that can draw to a texture. Where it
   cannot, the window says so and the full screen button still works.
-- Camera has no live preview.
+- Camera live preview reads Linux `/dev/video*` devices. Windows has no
+  camera list in this build, and a device that is busy, unsupported or stops
+  sending pictures shows its error instead of a picture. An open that never
+  finishes stays on **Opening the camera…**, and a stop that hangs stays on
+  **Stopping the camera…**; the desktop keeps drawing and closing the window
+  or JukaLinux does not wait for it.
 - A sound file in `data/jukalinux/sounds/` now plays as JukaLinux's startup sound; otherwise the JukaHub chime plays.
 - The Terminal has no tty: full-screen programs do not work in it.
-- First-run setup is five steps on every device. A shorter flow for handhelds
-  has been proposed and is not built.
 - JukaLinux's own words go through the translation layer like every other
   label: the interface language (Settings → General → Language) translates
   the Start menu, the window menus, setup and sign-in, Settings and the app
-  titles. Fifty of them are in all ten catalogues. A word the catalogues do
-  not hold shows in English: add the exact literal from `player/jukalinux*.go`
+  titles. A word the catalogues do not hold shows in English: add the exact literal from `player/jukalinux*.go`
   as a key to `player/i18n/<code>.json`. A terminal's commands and their
   output are content and stay as written.

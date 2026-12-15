@@ -167,6 +167,8 @@ void apak_jniDefineBase(void);                        /* jnibase.c       */
 void *apak_jniMainEnv(void);
 void *apak_jniThreadEnv(void);            /* this thread's env (attaches) */
 ApakJObject *apak_jniActivity(void);
+ApakJObject *apak_jniApplication(void);
+void apak_jniApplicationStart(void);
 
 /* New objects are "floating" (no reference yet): return them in ret.l,
  * store them in an array/field, or apak_jniRetain them. */
@@ -198,6 +200,7 @@ ApakJClass *apak_jniLoadDexClass(const char *name);
 /* The invocation API's JNI_GetCreatedJavaVMs, for libraries that ask it. */
 int32_t apak_jniGetCreatedJavaVMs(void **vms, int32_t cap, int32_t *count);
 ApakJObject *apak_jniRetain(ApakJObject *o);
+int apak_jniIsObject(const void *p);
 void apak_jniRelease(ApakJObject *o);
 
 int apak_jniFieldSet(ApakJObject *obj, const char *name, ApakJValue v);
@@ -215,6 +218,20 @@ ApakJClass *apak_jniSuperclass(ApakJClass *cls);
 const char *apak_jniClassName(const ApakJClass *cls);
 int apak_jniIsInstance(ApakJObject *obj, const char *className);
 const char *apak_jniObjectClassName(ApakJObject *obj);
+/* Class.isAssignableFrom's relation: sub is sup, or a subclass/subinterface of
+ * it (arrays included). */
+int apak_jniIsSubclass(ApakJClass *sub, ApakJClass *sup);
+/* The declared type letter of a field (Z B C S I J F D L), so reflection can
+ * box a primitive value. A null obj reads a static field of className. */
+int apak_jniFieldType(ApakJObject *obj, const char *className, const char *name, char *type);
+/* Declared fields of a class, for Class.getDeclaredFields()/getFields(). */
+int apak_jniDeclaredFieldCount(const char *className);
+int apak_jniDeclaredFieldAt(const char *className, int index, const char **name, const char **sig, int *isStatic);
+int apak_jniFieldSig(const char *className, const char *name, char *buf, size_t cap);
+/* The n-th method a class itself declares under this name (its own table, not
+ * its superclasses): count and descriptor, for reflection. */
+int apak_jniClassMethodCount(const char *className, const char *name);
+const char *apak_jniClassMethodSig(const char *className, const char *name, int index);
 /* Invoke a Java method of self by name (virtual dispatch, phantoms
  * included). 0 when a method was invoked. */
 /* One interface a class defined in the runtime's own tables implements
@@ -231,6 +248,8 @@ void apak_jniDefineBaseIfaces(const ApakJIfaceDef *defs);
 void apak_jniUnknownClassesBecomePhantoms(void);
 int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const char *sig, const ApakJValue *args,
                        ApakJValue *ret);
+int apak_jniCallStaticMethod(void *env, const char *className, const char *name, const char *sig,
+                             const ApakJValue *args, ApakJValue *ret);
 
 /* ── device facts shared by the class packs (jnibase.c) ─────────────── */
 int64_t apak_jniMemInfo(const char *key);  /* /proc/meminfo field in bytes, -1 unknown */

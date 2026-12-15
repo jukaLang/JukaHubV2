@@ -455,7 +455,7 @@ app) or `portmaster` (always the app).
 **Where the data comes from.** The catalogue is PortMaster's `ports.json`
 (saved in `data/ports-store/ports.json` for offline browsing), download counts
 are PortMaster-Info's `port_stats.json`, and screenshots come from each port's
-folder in PortMaster-New (`ports/<name>/screenshot.jpg|png`), shrunk to 320
+folder in PortMaster-New (`ports/<name>/screenshot.jpg|jpeg|png`), shrunk to 320
 pixels and kept in `data/ports-store/shots` (at most about 40 MB). On a PC the
 store is for browsing; ports install and run on the handheld.
 

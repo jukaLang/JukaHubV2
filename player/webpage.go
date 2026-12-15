@@ -901,6 +901,14 @@ type webStyle struct {
 	// -webkit-backdrop-filter). The layer compositor filters the pixels
 	// behind the element's box before painting the element.
 	BackdropFilter string
+	// MaskLayer is the first CSS mask layer (mask-image / -webkit-mask-image
+	// or the mask shorthand), resolved like a background layer, and MaskMode
+	// is "alpha" or "luminance". HasMask marks a mask the layer compositor
+	// applies to the element's whole group surface (webpage_mask.go). Not
+	// inherited.
+	MaskLayer webBackgroundLayerStyle
+	MaskMode  string
+	HasMask   bool
 	// ContainsBlock marks an element that is the containing block of the
 	// absolutely and fixed positioned boxes inside it through a containment
 	// property — a transform or the individual translate/rotate/scale, a
@@ -1405,6 +1413,15 @@ type webDocument struct {
 	// layout needs. Set imageMu (the field below) guards these two maps.
 	Images    map[string][]byte
 	ImageMeta map[string]webImageMeta
+	// paintImageCache and paintSync are set only on the synthetic document a
+	// <foreignObject> lays out: its HTML paints on an offscreen renderer, so
+	// its textures must not enter the page's shared caches and its pictures
+	// must decode now rather than through the render-thread queue.
+	paintImageCache *thumbnailTextureCache
+	paintSync       bool
+	// TransparentPaper leaves the page's paper unpainted, so a foreignObject
+	// shows the SVG behind it unless its own HTML sets a background.
+	TransparentPaper bool
 	// PreloadImages holds image addresses named by <link rel="preload"
 	// as="image">: the author asked for them up front, so the image pass
 	// fetches them even when they sit below the fold (browser_hints.go).
@@ -1480,6 +1497,16 @@ type webDocument struct {
 	SVGInlineBytes int
 	SVGDefs        []string
 	SVGDefBytes    int
+	// SVGSprites lists the resolved addresses of external SVG sprite sheets
+	// referenced by <use href="sprite.svg#id">; SVGSpritesMarkup keeps their
+	// fetched markup (guarded by imageMu) so a second image pass reuses it.
+	SVGSprites       []string
+	SVGSpritesMarkup map[string]string
+	// svgFilterMu guards svgFilterDocs, the parsed SVGDefs documents searched
+	// for a local CSS filter: url(#id) on an HTML element (webpage_svg_filter.go).
+	svgFilterMu     sync.Mutex
+	svgFilterDocs   []*webSVGDoc
+	svgFilterParsed bool
 
 	// FlexInlineRow marks the flex groups that are a parent's run of
 	// inline-block children (openInlineRow): their items are as wide as their
@@ -1855,6 +1882,10 @@ type webLayout struct {
 	// paint is the painter's cache of each row's text joined into stretches
 	// (webpage_paintfast.go), filled as rows are first drawn. Render thread.
 	paint []webPaintRow
+	// textCache is the texture cache the painter uses for this layout. nil
+	// means the process-wide cache; a foreignObject's offscreen layout gets
+	// its own cache so its textures die with its temporary renderer.
+	textCache *TextCache
 	// statics holds each layer's static position, keyed by webBlock.Layer:
 	// where its root would have started in the flow (webpage_layers.go).
 	statics map[int]webStaticPos
@@ -3887,6 +3918,12 @@ var webSupportedProperties = map[string]bool{
 	"min-block-size": true, "max-block-size": true,
 	"border-collapse": true, "border-spacing": true,
 	"line-clamp": true,
+	// CSS masking (webpage_mask.go): the first mask layer is painted and
+	// multiplied into the element's group surface.
+	"mask": true, "-webkit-mask": true, "mask-image": true, "-webkit-mask-image": true,
+	"mask-size": true, "-webkit-mask-size": true, "mask-position": true,
+	"-webkit-mask-position": true, "mask-repeat": true, "-webkit-mask-repeat": true,
+	"mask-mode": true,
 }
 
 // webSupportsApplies evaluates an @supports condition. It understands
@@ -9547,7 +9584,9 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	// contain, perspective, a clip path or a mask (webpage_layers.go).
 	for _, key := range [...]string{
 		"isolation", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "will-change",
-		"contain", "perspective", "clip-path", "-webkit-clip-path", "mask", "mask-image", "-webkit-mask-image",
+		"contain", "perspective", "clip-path", "-webkit-clip-path", "mask", "-webkit-mask",
+		"mask-image", "-webkit-mask-image", "mask-size", "-webkit-mask-size",
+		"mask-position", "-webkit-mask-position", "mask-repeat", "-webkit-mask-repeat", "mask-mode",
 		"content-visibility", "backface-visibility", "transform-style",
 	} {
 		if v, ok := decls[key]; ok && webStackingProperty(key, v) {
@@ -9928,6 +9967,7 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	if v, ok := decls["-webkit-backdrop-filter"]; ok && st.BackdropFilter == "" {
 		st.BackdropFilter = strings.TrimSpace(v)
 	}
+	webParseMaskDecls(st, decls)
 	if v, ok := decls["border-color"]; ok {
 		if c, valid := webColorInValue(v); valid {
 			st.BorderColor, st.HasBorderColor = c, true
@@ -14128,6 +14168,7 @@ func webResetElementStyle(st *webStyle) {
 	st.BackgroundLayers = [webMaxBackgroundLayers]webBackgroundLayerStyle{}
 	st.BackgroundLayerCount = 0
 	st.HasGradient, st.Gradient = false, nil
+	st.HasMask, st.MaskLayer, st.MaskMode = false, webBackgroundLayerStyle{}, ""
 	st.Indent, st.TextIndent, st.MarginTop, st.MarginBot = 0, 0, 0, 0
 	st.MarginLeftAuto, st.MarginRightAuto = false, false
 	st.MarginTopAuto, st.MarginBotAuto = false, false
@@ -14754,6 +14795,13 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	}
 	if st.BackgroundLayerCount > 0 {
 		st.BackgroundImage = st.BackgroundLayers[0].Image
+	}
+	if st.MaskLayer.Image != "" {
+		st.MaskLayer.Image = p.webImageURL(st.MaskLayer.Image)
+		if st.MaskLayer.Image == "" && (!st.MaskLayer.HasGradient || st.MaskLayer.Gradient == nil) {
+			st.HasMask = false
+			st.MaskLayer = webBackgroundLayerStyle{}
+		}
 	}
 	// Carry the surface down to the text. A translucent fill is composited
 	// over what is behind it (rgba(255,255,255,.06) on a dark page is dark,
@@ -16363,13 +16411,23 @@ func (d *webDocument) invalidateFormState() {
 }
 
 func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *webLayout {
-	if width < 80 {
-		return nil
-	}
 	// The reader's zoom scales the body size the whole page is measured from,
 	// so the wrap, row height and headings all move together. The default step
 	// is 1.0, leaving every other web view untouched until a reader zooms.
-	baseSize := webBaseFontSize(config, elem.Font) * browserZoomScale()
+	return d.computeLayoutAt(config, elem, width, webBaseFontSize(config, elem.Font)*browserZoomScale())
+}
+
+// computeLayoutAt is computeLayout with an explicit base size, in device
+// pixels per 16 CSS px. A <foreignObject> uses it to lay out its HTML at the
+// scale the SVG transform gives it, so glyphs and boxes land at the right
+// size instead of being stretched from a 1x layout.
+func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32, baseSize float64) *webLayout {
+	if width < 80 {
+		return nil
+	}
+	if baseSize <= 0 || math.IsNaN(baseSize) || math.IsInf(baseSize, 0) {
+		baseSize = webBaseFontSize(config, elem.Font) * browserZoomScale()
+	}
 	baseFont := getFontSized(config, elem.Font, int(baseSize))
 	if baseFont == nil {
 		return nil
@@ -16622,6 +16680,19 @@ func (d *webDocument) computeLayout(config *Config, elem Element, width int32) *
 		}
 		info, ok := d.Boxes[f.Root]
 		if !ok || info.style.ClipPath == "" || strings.EqualFold(strings.TrimSpace(info.style.ClipPath), "none") {
+			continue
+		}
+		f.HasGroupSurface = true
+	}
+	// A CSS mask fades the element's whole subtree, so a masked element gets
+	// the same group surface a clipped or filtered one does.
+	for i := range layout.Floats {
+		f := &layout.Floats[i]
+		if f.Root == 0 {
+			continue
+		}
+		info, ok := d.Boxes[f.Root]
+		if !ok || !info.style.HasMask {
 			continue
 		}
 		f.HasGroupSurface = true
@@ -20578,13 +20649,15 @@ func drawWebRectPaint(r *sdl.Renderer, doc *webDocument, bg *webRect, rect sdl.R
 // the page scrolled offset layout pixels down. The caller sets the clip.
 // Render thread.
 func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, offset int32, part uint8) {
-	if doc.HasPaperGradient {
-		// The page background is a ramp too, not the average of one: a
-		// body gradient is most of what a landing page looks like.
-		drawWebGradient(r, rect, 0, doc.PaperGradient)
-	} else {
-		r.SetDrawColor(doc.Paper.R, doc.Paper.G, doc.Paper.B, 255)
-		r.FillRect(&sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: rect.H})
+	if !doc.TransparentPaper {
+		if doc.HasPaperGradient {
+			// The page background is a ramp too, not the average of one: a
+			// body gradient is most of what a landing page looks like.
+			drawWebGradient(r, rect, 0, doc.PaperGradient)
+		} else {
+			r.SetDrawColor(doc.Paper.R, doc.Paper.G, doc.Paper.B, 255)
+			r.FillRect(&sdl.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: rect.H})
+		}
 	}
 
 	// The page paints as a browser stacks it (webpage_layers.go): layers

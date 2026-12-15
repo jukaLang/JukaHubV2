@@ -31,6 +31,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/veandco/go-sdl2/sdl"
 	"github.com/veandco/go-sdl2/ttf"
@@ -43,6 +44,9 @@ type webPaintRun struct {
 	run webRunPos
 	w   int32
 	h   int32
+	// cache is the text texture cache this run draws through; nil means the
+	// process-wide cache. A foreignObject's offscreen layout owns its cache.
+	cache *TextCache
 	// clip is a `background-clip: text` run split into ramp colours, built
 	// with the row so later frames draw it without measuring again
 	// (webpage_textclip.go).
@@ -67,6 +71,11 @@ func (l *webLayout) paintRuns(i int) []webPaintRun {
 	p := &l.paint[i]
 	if !p.built {
 		p.runs = webBuildPaintRuns(l.Rows[i].Runs)
+		if l.textCache != nil {
+			for j := range p.runs {
+				p.runs[j].cache = l.textCache
+			}
+		}
 		p.built = true
 	}
 	return p.runs
@@ -251,7 +260,7 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 			if !run.HasShadowColor {
 				shadow = run.Color
 			}
-			drawTextRun(r, config, run.Font, run.Text, shadow, x+run.ShadowX, textY+run.ShadowY)
+			drawTextRunCached(r, config, pr.cache, run.Font, run.Text, shadow, x+run.ShadowX, textY+run.ShadowY)
 		}
 		drawWebPaintRunText(r, config, pr, x, textY)
 		if run.Bold && !webFontIsBold(run.Font) {
@@ -291,6 +300,12 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 // than 2.0.18, or a renderer without it): page boxes go back to the shape
 // cache and gradients to bands from then on.
 var webGeomFailed bool
+
+// webPaintOffscreen counts the foreignObject HTML painters running on
+// temporary renderers. The geometry scratch below is process-wide, so while
+// any offscreen painter runs both it and the page take the shape-cache path
+// instead of racing each other.
+var webPaintOffscreen atomic.Int32
 
 // webGeom is the scratch the fans and strips are built in, reused from draw to
 // draw. Render thread.
@@ -367,7 +382,7 @@ func webPaintFill(r *sdl.Renderer, x, y, w, h, radius int32, c sdl.Color) {
 		_ = r.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
 		return
 	}
-	if !webGeomFailed {
+	if !webGeomFailed && webPaintOffscreen.Load() == 0 {
 		rad := float64(radius)
 		pts := webRoundedOutline(webGeom.pts[:0], float64(x), float64(y), float64(w), float64(h), rad, webCornerSegments(rad))
 		webGeom.pts = pts
@@ -461,7 +476,7 @@ func webPaintStroke(r *sdl.Renderer, x, y, w, h, radius, thickness int32, c sdl.
 		_ = r.FillRects(sides[:])
 		return
 	}
-	if !webGeomFailed {
+	if !webGeomFailed && webPaintOffscreen.Load() == 0 {
 		rad := float64(radius)
 		t := float64(thickness)
 		segs := webCornerSegments(rad)
@@ -495,7 +510,7 @@ func webPaintStroke(r *sdl.Renderer, x, y, w, h, radius, thickness int32, c sdl.
 // interpolates exactly the piecewise-linear ramp the stops describe. false
 // when geometry is not available. Render thread.
 func webPaintGradient(r *sdl.Renderer, rect sdl.Rect, radius int32, g webGradient) bool {
-	if webGeomFailed || r == nil || rect.W <= 0 || rect.H <= 0 || len(g.Stops) == 0 {
+	if webGeomFailed || webPaintOffscreen.Load() > 0 || r == nil || rect.W <= 0 || rect.H <= 0 || len(g.Stops) == 0 {
 		return false
 	}
 	if g.Radial || g.Angled || g.Conic || g.Repeating || len(g.Raw) > 0 {

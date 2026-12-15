@@ -7,11 +7,12 @@ package main
 // Watch action and a WATCH card, and a click on the link opens the full-screen
 // viewer (cast_watch.go) instead of the browser.
 //
-// A share is reachable over the internet too: the chip opens the same Tailscale
-// Funnel the Screen Share panel's Internet row uses (cast_internet.go) and posts
-// the public https link, which works from any network. Only when Tailscale
-// cannot open it does the message carry the local Wi-Fi link, and then it says
-// "same Wi-Fi" so nobody expects a viewer in another home to reach it.
+// A share is reachable over the internet too: the chip opens the public link
+// the Screen Share panel's Internet row uses (cast_internet.go) and posts it.
+// That link is a Tailscale Funnel where Tailscale is set up, or a Cloudflare
+// quick tunnel (cast_tunnel.go) where it is not. Only when neither can open
+// does the message carry the local Wi-Fi link, and then it says "same Wi-Fi" so
+// nobody expects a viewer in another home to reach it.
 //
 // This is JukaHub's Screen Share, not Discord's. Discord keeps a screenshare
 // inside its voice channel and does not give bots a video stream: only a
@@ -30,9 +31,25 @@ import (
 )
 
 // castChatShareWait bounds how long the Share chip waits for the public link
-// before it posts the local one instead. The funnel command itself gets forty
-// seconds, so this leaves it room to answer.
-const castChatShareWait = 50 * time.Second
+// before it posts the local one instead. The providers are tried in turn (a
+// funnel, a quick tunnel, the ssh relay), each with its own readiness wait, so
+// this covers the whole chain rather than one command.
+const castChatShareWait = 2 * time.Minute
+
+// castChatShareInstallWait is the longer wait for the press that has to fetch
+// the Cloudflare tunnel program, and for the provider chain (funnel, quick
+// tunnel, ssh relay) to be tried in turn.
+const castChatShareInstallWait = 4 * time.Minute
+
+// castChatShareDeadline is how long a press may wait for the public link: the
+// install wait while the tunnel program is still missing, the short wait
+// otherwise.
+func castChatShareDeadline(now time.Time) time.Time {
+	if castTunnelCLI() == "" {
+		return now.Add(castChatShareInstallWait)
+	}
+	return now.Add(castChatShareWait)
+}
 
 // castChatShare numbers the Share chip's presses. A press that has to wait for
 // the funnel posts only while it is still the newest press, so pressing Share
@@ -100,9 +117,9 @@ func chatShareScreen(config *Config) {
 		return
 	}
 	if !castInternetPossible() {
-		// No Tailscale here: the local link is the best this device has.
+		// No public link here: the local one is the best this device has.
 		chatPostScreenShare(link)
-		showToast("Posted a same Wi-Fi link — internet sharing needs Tailscale", ToastWarn())
+		showToast("Posted a same Wi-Fi link — this device can't open a public link", ToastWarn())
 		return
 	}
 	// The public link takes a moment to open. Post it when it answers; if it
@@ -117,7 +134,7 @@ func chatShareScreen(config *Config) {
 // funnel cannot open; Tailscale's own message has already said why. seq is the
 // press that started it: a newer press makes this one stand aside.
 func chatPostWhenInternetReady(lanLink string, seq int) {
-	deadline := time.Now().Add(castChatShareWait)
+	deadline := castChatShareDeadline(time.Now())
 	for time.Now().Before(deadline) {
 		on, busy, base, _ := castInternetStatus()
 		if on && base != "" {
@@ -140,6 +157,12 @@ func chatPostWhenInternetReady(lanLink string, seq int) {
 			return
 		}
 		chatPostScreenShare(lanLink)
+		// Say why the public link could not be opened. Without the cause the
+		// same-Wi-Fi link looks like a choice instead of a failed step.
+		if _, _, _, why := castInternetStatus(); why != "" {
+			showToast("The internet link didn't open — posted the same Wi-Fi link. "+why, ToastWarn())
+			return
+		}
 		showToast("The internet link didn't open — posted the same Wi-Fi link", ToastWarn())
 	})
 }

@@ -5,7 +5,11 @@ package main
 // The every-screen layout test draws each of them (jukalinux_test.go).
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -302,6 +306,347 @@ func TestJukaLinuxFilesAsyncStaleResult(t *testing.T) {
 	}
 }
 
+// jlxTestFileKey sends one keyboard event to the desktop.
+func jlxTestFileKey(cfg *Config, sym sdl.Keycode, mod uint16) bool {
+	return jlxKey(&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Sym: sym, Mod: mod}}, cfg)
+}
+
+// jlxTestOpenFolder puts a Files window on dir and waits for its list.
+func jlxTestOpenFolder(t *testing.T, g *jlxTestRig, w *jlxWindow, dir string) {
+	t.Helper()
+	jlxFilesGo(w, dir)
+	jlxFilesWait(w.files)
+	g.frame()
+}
+
+// jlxTestFocusFile puts the focus on a row by name in the open Files
+// window, the way the D-pad does, and draws the frame.
+func jlxTestFocusFile(t *testing.T, g *jlxTestRig, w *jlxWindow, name string) {
+	t.Helper()
+	if !jlxFilesFocusName(w, name) {
+		t.Fatalf("the Files list has no row %q", name)
+	}
+	g.frame()
+}
+
+// jlxTestFileAction opens a Files row's Actions submenu with the pad and
+// presses the named row in it.
+func jlxTestFileAction(t *testing.T, g *jlxTestRig, w *jlxWindow, name, label string) {
+	t.Helper()
+	jlxTestFocusFile(t, g, w, name)
+	g.press(sdl.CONTROLLER_BUTTON_X)
+	if !jlx.menu.open {
+		t.Fatal("X did not open the Files window menu")
+	}
+	actions := -1
+	for i, item := range jlx.menu.items {
+		if item.label == "Actions" {
+			actions = i
+			break
+		}
+	}
+	if actions < 0 {
+		t.Fatalf("the Files window menu has no Actions row: %+v", jlx.menu.items)
+	}
+	g.walk("menu:" + strconv.Itoa(actions))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlx.menu.open {
+		t.Fatal("Actions did not open the entry menu")
+	}
+	idx := -1
+	for i, item := range jlx.menu.items {
+		if item.label == label {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("the entry menu has no %q row: %+v", label, jlx.menu.items)
+	}
+	g.walk("menu:" + strconv.Itoa(idx))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	jlxFilesWait(w.files)
+	g.frame()
+}
+
+// TestJukaLinuxFilesCopiesPastesAndRenames drives the Files item actions:
+// Ctrl+C/Ctrl+V copies a file and a folder (with a second name on clash),
+// a folder cannot be copied into itself, Ctrl+X/Ctrl+V moves a file, the
+// window menu's Actions submenu renames through the on-screen keyboard, and
+// Delete moves a file and a folder to the user's Trash.
+func TestJukaLinuxFilesCopiesPastesAndRenames(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 4.96, true, true)
+	cfg := g.cfg
+	home := jlxTestUser(t, "u1", "Stepan")
+	os.WriteFile(filepath.Join(home, "alpha.txt"), []byte("one"), 0o644)
+	os.MkdirAll(filepath.Join(home, "Other"), 0o755)
+	os.MkdirAll(filepath.Join(home, "Docs", "Sub"), 0o755)
+	os.WriteFile(filepath.Join(home, "Docs", "Sub", "note.txt"), []byte("deep"), 0o644)
+
+	jlxOpenFiles(cfg, home)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinFiles {
+		t.Fatal("Files did not open")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+
+	// Ctrl+C copies alpha.txt; Ctrl+V in the same folder makes "alpha 2.txt".
+	jlxTestFocusFile(t, g, w, "alpha.txt")
+	if !jlxTestFileKey(cfg, sdl.K_c, sdl.KMOD_CTRL) {
+		t.Fatal("Ctrl+C was not taken in Files")
+	}
+	if got := filepath.Clean(jlx.fileClip.path); got != filepath.Join(home, "alpha.txt") || jlx.fileClip.cut {
+		t.Fatalf("Ctrl+C put %+v on the clipboard", jlx.fileClip)
+	}
+	if !jlxTestFileKey(cfg, sdl.K_v, sdl.KMOD_CTRL) {
+		t.Fatal("Ctrl+V was not taken in Files")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+	if data, err := os.ReadFile(filepath.Join(home, "alpha 2.txt")); err != nil || string(data) != "one" {
+		t.Fatalf("same-folder copy is %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "alpha.txt")); err != nil || string(data) != "one" {
+		t.Fatalf("the copied original changed: %q, %v", data, err)
+	}
+	if idx := jlxFilesRowOf(w, "alpha 2.txt"); idx < 0 || jlx.focusID != jlxWinID(w, "row:"+strconv.Itoa(idx)) {
+		t.Fatalf("the pasted copy is not focused: %q (row %d)", jlx.focusID, idx)
+	}
+
+	// Copy Docs into Other, including its subfolder.
+	jlxTestFocusFile(t, g, w, "Docs")
+	jlxTestFileKey(cfg, sdl.K_c, sdl.KMOD_CTRL)
+	jlxTestOpenFolder(t, g, w, filepath.Join(home, "Other"))
+	jlxTestFileKey(cfg, sdl.K_v, sdl.KMOD_CTRL)
+	jlxFilesWait(w.files)
+	g.frame()
+	if data, err := os.ReadFile(filepath.Join(home, "Other", "Docs", "Sub", "note.txt")); err != nil || string(data) != "deep" {
+		t.Fatalf("folder copy is %q, %v", data, err)
+	}
+
+	// A folder cannot be copied into itself.
+	jlxTestOpenFolder(t, g, w, filepath.Join(home, "Docs"))
+	jlxTestFileKey(cfg, sdl.K_v, sdl.KMOD_CTRL)
+	if !jlx.noticeBad || !strings.Contains(jlx.notice, "itself") {
+		t.Fatalf("copying a folder into itself said %q (bad %v)", jlx.notice, jlx.noticeBad)
+	}
+	if _, err := os.Stat(filepath.Join(home, "Docs", "Docs")); !os.IsNotExist(err) {
+		t.Fatalf("copying a folder into itself made something: %v", err)
+	}
+
+	// Ctrl+X then Ctrl+V moves a file and clears the clipboard.
+	jlxTestOpenFolder(t, g, w, home)
+	os.WriteFile(filepath.Join(home, "move.txt"), []byte("move"), 0o644)
+	jlxTestOpenFolder(t, g, w, home)
+	jlxTestFocusFile(t, g, w, "move.txt")
+	jlxTestFileKey(cfg, sdl.K_x, sdl.KMOD_CTRL)
+	if !jlx.fileClip.cut {
+		t.Fatal("Ctrl+X did not mark the clipboard as cut")
+	}
+	jlxTestOpenFolder(t, g, w, filepath.Join(home, "Other"))
+	jlxTestFileKey(cfg, sdl.K_v, sdl.KMOD_CTRL)
+	jlxFilesWait(w.files)
+	g.frame()
+	if data, err := os.ReadFile(filepath.Join(home, "Other", "move.txt")); err != nil || string(data) != "move" {
+		t.Fatalf("moved file is %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "move.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the moved file is still in its old folder: %v", err)
+	}
+	if jlx.fileClip.path != "" {
+		t.Fatalf("a finished cut left %q on the clipboard", jlx.fileClip.path)
+	}
+
+	// Rename through the pad's X menu: X opens the window menu, A opens
+	// Actions, and A on Rename opens the on-screen keyboard. Typing replaces
+	// the selected old name; Enter renames the file on disk.
+	jlxTestOpenFolder(t, g, w, home)
+	os.WriteFile(filepath.Join(home, "old.txt"), []byte("hello"), 0o644)
+	jlxTestOpenFolder(t, g, w, home)
+	jlxTestFocusFile(t, g, w, "old.txt")
+	g.press(sdl.CONTROLLER_BUTTON_X)
+	if !jlx.menu.open {
+		t.Fatal("X did not open the Files window menu")
+	}
+	actions := -1
+	for i, item := range jlx.menu.items {
+		if item.label == "Actions" {
+			actions = i
+			break
+		}
+	}
+	if actions < 0 {
+		t.Fatalf("the Files window menu has no Actions row: %+v", jlx.menu.items)
+	}
+	g.walk("menu:" + strconv.Itoa(actions))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlx.menu.open {
+		t.Fatal("Actions did not open the entry menu")
+	}
+	rename := -1
+	for i, item := range jlx.menu.items {
+		if item.label == "Rename" {
+			rename = i
+			break
+		}
+	}
+	if rename < 0 {
+		t.Fatalf("the entry menu has no Rename row: %+v", jlx.menu.items)
+	}
+	g.walk("menu:" + strconv.Itoa(rename))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	w = jlxWinTop()
+	if w == nil || w.kind != jlxWinFiles || w.files == nil {
+		t.Fatal("Files disappeared after Rename")
+	}
+	w.files.mu.Lock()
+	renaming, from, typed := w.files.renameActive, w.files.renameFrom, w.files.renameName
+	w.files.mu.Unlock()
+	if !renaming || from != "old.txt" || typed != "old.txt" {
+		t.Fatalf("Rename did not start on old.txt: active=%v from=%q name=%q", renaming, from, typed)
+	}
+	if !jlx.kb.active {
+		t.Fatal("Rename did not bring up the on-screen keyboard for the pad")
+	}
+	jlxWinText(w, "new.txt")
+	w.files.mu.Lock()
+	typed = w.files.renameName
+	w.files.mu.Unlock()
+	if typed != "new.txt" {
+		t.Fatalf("typing into Rename gave %q, want the old name replaced", typed)
+	}
+	jlxWinEnter(w, cfg)
+	jlxFilesWait(w.files)
+	g.frame()
+	if data, err := os.ReadFile(filepath.Join(home, "new.txt")); err != nil || string(data) != "hello" {
+		t.Fatalf("renamed file is %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "old.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the old name still exists: %v", err)
+	}
+	if idx := jlxFilesRowOf(w, "new.txt"); idx < 0 || jlx.focusID != jlxWinID(w, "row:"+strconv.Itoa(idx)) {
+		t.Fatalf("the renamed file is not focused: %q (row %d)", jlx.focusID, idx)
+	}
+	if jlx.kb.active {
+		t.Fatal("the keyboard stayed open after Rename")
+	}
+
+	// A name that is already taken is refused, and B cancels the field.
+	os.WriteFile(filepath.Join(home, "taken.txt"), []byte("t"), 0o644)
+	jlxTestOpenFolder(t, g, w, home)
+	jlxTestFocusFile(t, g, w, "new.txt")
+	if !jlxTestFileKey(cfg, sdl.K_F2, 0) {
+		t.Fatal("F2 did not start Rename")
+	}
+	jlxWinText(w, "taken.txt")
+	jlxWinEnter(w, cfg)
+	if !jlx.noticeBad || !strings.Contains(jlx.notice, "already") {
+		t.Fatalf("renaming onto an existing file said %q (bad %v)", jlx.notice, jlx.noticeBad)
+	}
+	w.files.mu.Lock()
+	still := w.files.renameActive
+	w.files.mu.Unlock()
+	if !still {
+		t.Fatal("a refused rename closed the field")
+	}
+	if !jlxWinBack(w, cfg) {
+		t.Fatal("B did not cancel Rename")
+	}
+	w.files.mu.Lock()
+	still = w.files.renameActive
+	w.files.mu.Unlock()
+	if still {
+		t.Fatal("B left Rename open")
+	}
+
+	// Delete moves a file and a folder to the user's Trash with a record.
+	os.WriteFile(filepath.Join(home, "victim.txt"), []byte("gone"), 0o644)
+	os.MkdirAll(filepath.Join(home, "Box", "Inner"), 0o755)
+	os.WriteFile(filepath.Join(home, "Box", "Inner", "child.txt"), []byte("kid"), 0o644)
+	jlxTestOpenFolder(t, g, w, home)
+	jlxTestFocusFile(t, g, w, "victim.txt")
+	if !jlxTestFileKey(cfg, sdl.K_DELETE, 0) {
+		t.Fatal("Delete did not act on the focused file")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+	if _, err := os.Stat(filepath.Join(home, "victim.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the deleted file is still there: %v", err)
+	}
+	trashDir := filepath.Join(home, ".local", "share", "Trash")
+	if data, err := os.ReadFile(filepath.Join(trashDir, "files", "victim.txt")); err != nil || string(data) != "gone" {
+		t.Fatalf("the file is not in Trash: %q, %v", data, err)
+	}
+	info, err := os.ReadFile(filepath.Join(trashDir, "info", "victim.txt.trashinfo"))
+	if err != nil || !strings.Contains(string(info), "victim.txt") || !strings.Contains(string(info), "[Trash Info]") {
+		t.Fatalf("the Trash record is %q, %v", info, err)
+	}
+	if jlx.noticeBad || !strings.Contains(jlx.notice, "Trash") {
+		t.Fatalf("Delete said %q (bad %v)", jlx.notice, jlx.noticeBad)
+	}
+
+	jlxTestFocusFile(t, g, w, "Box")
+	if !jlxTestFileKey(cfg, sdl.K_DELETE, 0) {
+		t.Fatal("Delete did not act on the focused folder")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+	if data, err := os.ReadFile(filepath.Join(trashDir, "files", "Box", "Inner", "child.txt")); err != nil || string(data) != "kid" {
+		t.Fatalf("the folder is not in Trash: %q, %v", data, err)
+	}
+
+	// Restore from Trash puts an item back where its record says it came
+	// from, through the same Actions submenu. A file in the way is never
+	// overwritten.
+	jlxTestOpenFolder(t, g, w, filepath.Join(trashDir, "files"))
+	jlxTestFileAction(t, g, w, "victim.txt", "Restore")
+	if data, err := os.ReadFile(filepath.Join(home, "victim.txt")); err != nil || string(data) != "gone" {
+		t.Fatalf("the restored file is %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(trashDir, "files", "victim.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the restored file is still in Trash: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(trashDir, "info", "victim.txt.trashinfo")); !os.IsNotExist(err) {
+		t.Fatalf("the restored file kept its Trash record: %v", err)
+	}
+	if !strings.Contains(jlx.notice, "Restored") || jlx.noticeBad {
+		t.Fatalf("Restore said %q (bad %v)", jlx.notice, jlx.noticeBad)
+	}
+	jlxTestFileAction(t, g, w, "Box", "Restore")
+	if data, err := os.ReadFile(filepath.Join(home, "Box", "Inner", "child.txt")); err != nil || string(data) != "kid" {
+		t.Fatalf("the restored folder is %q, %v", data, err)
+	}
+
+	// Delete again, put a new file in its place and try to restore: the file
+	// in the folder wins and the trashed one waits.
+	jlxTestOpenFolder(t, g, w, home)
+	jlxTestFocusFile(t, g, w, "victim.txt")
+	if !jlxTestFileKey(cfg, sdl.K_DELETE, 0) {
+		t.Fatal("Delete did not move victim.txt to Trash again")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+	os.WriteFile(filepath.Join(home, "victim.txt"), []byte("new"), 0o644)
+	jlxTestOpenFolder(t, g, w, filepath.Join(trashDir, "files"))
+	jlxTestFileAction(t, g, w, "victim.txt", "Restore")
+	if !jlx.noticeBad || !strings.Contains(jlx.notice, "already") {
+		t.Fatalf("restoring over a file said %q (bad %v)", jlx.notice, jlx.noticeBad)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "victim.txt")); err != nil || string(data) != "new" {
+		t.Fatalf("Restore overwrote the file in the way: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(trashDir, "files", "victim.txt")); err != nil {
+		t.Fatalf("the refused restore lost the trashed file: %v", err)
+	}
+
+	// Empty Trash, the shelf's own action, removes what Files put there.
+	jlxEmptyTrash()
+	if entries, err := os.ReadDir(filepath.Join(trashDir, "files")); err != nil || len(entries) != 0 {
+		t.Fatalf("Empty Trash left %d files, %v", len(entries), err)
+	}
+}
+
 func jlxFilesRowOf(w *jlxWindow, name string) int {
 	if w == nil || w.files == nil {
 		return -1
@@ -314,6 +659,204 @@ func jlxFilesRowOf(w *jlxWindow, name string) int {
 		}
 	}
 	return -1
+}
+
+// TestJukaLinuxWindowSnapGeometryAndWindowList drives maximize, half snaps and
+// restore from the keyboard, the pad and the pointer. Each state checks the
+// exact frame rectangle and the pre-snap geometry a restore gives back, and
+// checks that the shelf mark, Tasks window list and switcher card say where
+// the window sits.
+func TestJukaLinuxWindowSnapGeometryAndWindowList(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	cfg := g.cfg
+	jlxTestUser(t, "u1", "Stepan")
+	jlxOpenSettings(cfg)
+	w := jlxWinTop()
+	if w == nil {
+		t.Fatal("Settings did not open a window")
+	}
+	area := jlxWorkArea()
+	start := jlxWinFrame(w)
+	full := sdl.Rect{X: area.X, Y: area.Y, W: area.W, H: area.H}
+	left := sdl.Rect{X: area.X, Y: area.Y, W: area.W / 2, H: area.H}
+	right := sdl.Rect{X: area.X + area.W/2, Y: area.Y, W: area.W - area.W/2, H: area.H}
+
+	check := func(step string, wantPlace int, wantFrame sdl.Rect) {
+		t.Helper()
+		if w.place != wantPlace || jlxWinFrame(w) != wantFrame {
+			t.Fatalf("%s: place %d, frame %+v; want place %d, frame %+v", step, w.place, jlxWinFrame(w), wantPlace, wantFrame)
+		}
+		if wantPlace == jlxPlaceNormal && w.rect != start {
+			t.Fatalf("%s: restored rect %+v, want the pre-snap rect %+v", step, w.rect, start)
+		}
+		if jlx.activeWin != w.id {
+			t.Fatalf("%s: the window lost the focus", step)
+		}
+
+		// The shelf (taskbar) item follows the window's placement.
+		shelfFound := false
+		for _, it := range jlxShelfItems(cfg) {
+			if it.key != "settings" {
+				continue
+			}
+			shelfFound = true
+			if it.place != wantPlace {
+				t.Fatalf("%s: shelf item place %d, want %d", step, it.place, wantPlace)
+			}
+		}
+		if !shelfFound {
+			t.Fatalf("%s: no Settings item on the shelf", step)
+		}
+
+		// Tasks' window list names the geometry.
+		wantDetail := "Window"
+		switch wantPlace {
+		case jlxPlaceMax:
+			wantDetail = "Window, maximized"
+		case jlxPlaceLeft:
+			wantDetail = "Window, left half"
+		case jlxPlaceRight:
+			wantDetail = "Window, right half"
+		}
+		taskFound := false
+		for _, row := range jlxTaskRows() {
+			if row.label == w.title {
+				taskFound = true
+				if row.detail != wantDetail {
+					t.Fatalf("%s: Tasks detail %q, want %q", step, row.detail, wantDetail)
+				}
+				break
+			}
+		}
+		if !taskFound {
+			t.Fatalf("%s: Tasks has no %q row", step, w.title)
+		}
+
+		// The switcher's card names the geometry after its focus state.
+		wantState := "In front"
+		switch wantPlace {
+		case jlxPlaceMax:
+			wantState = "In front · Maximized"
+		case jlxPlaceLeft:
+			wantState = "In front · Left half"
+		case jlxPlaceRight:
+			wantState = "In front · Right half"
+		}
+		if got := jlxWindowState(w); got != wantState {
+			t.Fatalf("%s: switcher state %q, want %q", step, got, wantState)
+		}
+		g.frame()
+	}
+
+	key := func(sym sdl.Keycode) {
+		t.Helper()
+		if !jlxKey(&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Sym: sym, Mod: sdl.KMOD_GUI}}, cfg) {
+			t.Fatalf("Super+%v was not taken", sym)
+		}
+		g.frame()
+	}
+	check("initial", jlxPlaceNormal, start)
+
+	// Keyboard: maximize and restore, then both halves and restore, and a
+	// chain of snaps that still restores the original floating rect.
+	key(sdl.K_UP)
+	check("Super+Up maximize", jlxPlaceMax, full)
+	key(sdl.K_DOWN)
+	check("Super+Down restore from maximize", jlxPlaceNormal, start)
+	key(sdl.K_LEFT)
+	check("Super+Left snap", jlxPlaceLeft, left)
+	key(sdl.K_DOWN)
+	check("Super+Down restore from left half", jlxPlaceNormal, start)
+	key(sdl.K_RIGHT)
+	check("Super+Right snap", jlxPlaceRight, right)
+	key(sdl.K_DOWN)
+	check("Super+Down restore from right half", jlxPlaceNormal, start)
+	key(sdl.K_LEFT)
+	key(sdl.K_RIGHT)
+	key(sdl.K_UP)
+	check("Super chords chain to maximize", jlxPlaceMax, full)
+	key(sdl.K_DOWN)
+	check("Super+Down after chained snaps", jlxPlaceNormal, start)
+
+	// Pad: Y toggles maximize and restore.
+	g.press(sdl.CONTROLLER_BUTTON_Y)
+	check("pad Y maximize", jlxPlaceMax, full)
+	g.press(sdl.CONTROLLER_BUTTON_Y)
+	check("pad Y restore", jlxPlaceNormal, start)
+
+	// Pad window menu: Maximize, Snap left and Snap right, with Restore size
+	// after each. Choosing the menu walks it with the D-pad, as a pad does.
+	menuPick := func(label string) {
+		t.Helper()
+		g.press(sdl.CONTROLLER_BUTTON_X)
+		if !jlx.menu.open {
+			t.Fatalf("X did not open the window menu for %q", label)
+		}
+		g.walk(g.menuRow(label))
+		g.press(sdl.CONTROLLER_BUTTON_A)
+		g.frame()
+	}
+	menuPick("Snap left")
+	check("pad menu Snap left", jlxPlaceLeft, left)
+	menuPick("Restore size")
+	check("pad menu Restore size from left", jlxPlaceNormal, start)
+	menuPick("Snap right")
+	check("pad menu Snap right", jlxPlaceRight, right)
+	menuPick("Restore size")
+	check("pad menu Restore size from right", jlxPlaceNormal, start)
+	menuPick("Maximize")
+	check("pad menu Maximize", jlxPlaceMax, full)
+	menuPick("Restore size")
+	check("pad menu Restore size from maximize", jlxPlaceNormal, start)
+
+	// Pointer: double-clicking the title bar maximizes it and double-clicking
+	// again brings back the exact rect it had before.
+	doubleClickTitle := func() {
+		t.Helper()
+		g.frame()
+		frame := jlxWinFrame(w)
+		px, py := frame.X+frame.W/3, frame.Y+jlxM().titleH/2
+		for i := 0; i < 2; i++ {
+			jlxPointerDown(px, py, false, cfg)
+			jlxPointerUp(px, py)
+		}
+		g.frame()
+	}
+	doubleClickTitle()
+	check("pointer double-click maximize", jlxPlaceMax, full)
+	doubleClickTitle()
+	check("pointer double-click restore", jlxPlaceNormal, start)
+
+	// Pointer drag to an edge snaps; restoring with the keyboard returns to
+	// the rect from before the drag, not to the edge it was dropped on.
+	dragTitleTo := func(toX, toY int32) {
+		t.Helper()
+		g.frame()
+		frame := jlxWinFrame(w)
+		px, py := frame.X+frame.W/3, frame.Y+jlxM().titleH/2
+		jlxPointerDown(px, py, false, cfg)
+		jlxMouseMotion(toX, toY)
+		jlxPointerUp(toX, toY)
+		g.frame()
+	}
+	dragTitleTo(area.X+area.W-1, area.Y+area.H/2)
+	check("pointer drag right edge", jlxPlaceRight, right)
+	key(sdl.K_DOWN)
+	check("restore after pointer right snap", jlxPlaceNormal, start)
+
+	dragTitleTo(area.X, area.Y+area.H/2)
+	check("pointer drag left edge", jlxPlaceLeft, left)
+	// Drag the snapped window to the other edge: the restore rect stays the
+	// original floating rect.
+	dragTitleTo(area.X+area.W-1, area.Y+area.H/2)
+	check("pointer drag left snap to right edge", jlxPlaceRight, right)
+	key(sdl.K_DOWN)
+	check("restore after left-to-right pointer snap", jlxPlaceNormal, start)
+
+	dragTitleTo(area.X+area.W/2, area.Y)
+	check("pointer drag top edge maximize", jlxPlaceMax, full)
+	key(sdl.K_DOWN)
+	check("restore after pointer top snap", jlxPlaceNormal, start)
 }
 
 // TestJukaLinuxDesktopMenuRowsAreReachable keeps the menu honest for a pad:
@@ -331,5 +874,196 @@ func TestJukaLinuxDesktopMenuRowsAreReachable(t *testing.T) {
 			t.Fatalf("the desktop menu's row %d is not a control", i)
 		}
 		g.walk(id)
+	}
+}
+
+// jlxTestWriteJPEG writes a real JPEG at path. minSize pads bytes after the
+// end marker so the file can be larger than the Text Editor's limit without
+// changing the picture.
+func jlxTestWriteJPEG(t *testing.T, path string, minSize int) {
+	t.Helper()
+	pic := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			pic.SetRGBA(x, y, color.RGBA{R: uint8(x * 16), G: uint8(y * 16), B: 180, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, pic, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	for buf.Len() < minSize {
+		buf.WriteByte(0)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// jlxTestWaitPicture waits for the picture viewer to finish decoding the
+// picture at want, which must be the picture it is showing.
+func jlxTestWaitPicture(t *testing.T, name, want string) {
+	t.Helper()
+	if imageViewerPath != want {
+		t.Fatalf("%s opened the picture viewer on %q, want %q", name, imageViewerPath, want)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		imgvLoad.mu.Lock()
+		done := imgvLoad.done
+		gen := imgvLoad.gen
+		imgvLoad.mu.Unlock()
+		if done != nil && done.gen == gen {
+			if done.err != nil {
+				t.Fatalf("picture viewer could not decode %s: %v", name, done.err)
+			}
+			if done.full == nil || done.origW <= 0 || done.origH <= 0 {
+				t.Fatalf("picture viewer decoded %s to an empty picture", name)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("picture viewer did not finish decoding %s", name)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestJukaLinuxFilesOpensJPEGPictures presses A on a .jpg and on a .jpeg
+// larger than the Text Editor opens: the JukaHub window comes forward with the
+// file in its picture viewer, and the picture decodes.
+func TestJukaLinuxFilesOpensJPEGPictures(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	cfg := g.cfg
+	home := jlxTestUser(t, "u1", "Stepan")
+	dir := filepath.Join(home, "Pictures")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jlxTestWriteJPEG(t, filepath.Join(dir, "photo.jpg"), 0)
+	jlxTestWriteJPEG(t, filepath.Join(dir, "photo.jpeg"), jlxEditMaxBytes+1024)
+
+	closeImageViewer()
+	defer closeImageViewer()
+	jlxOpenFiles(cfg, dir)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinFiles || w.files == nil {
+		t.Fatal("Files did not open")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+
+	for _, name := range []string{"photo.jpg", "photo.jpeg"} {
+		want := filepath.Join(dir, name)
+		closeImageViewer()
+		for _, open := range append([]*jlxWindow(nil), jlx.wins...) {
+			if open.kind == jlxWinView {
+				jlxWinClose(open, cfg)
+			}
+		}
+		jlxWinActivate(w.id)
+		jlxTestFocusFile(t, g, w, name)
+		g.press(sdl.CONTROLLER_BUTTON_A)
+
+		v := jlxViewWindow()
+		if v == nil {
+			t.Fatalf("A on %s did not open the JukaHub window", name)
+		}
+		if jlx.activeWin != v.id {
+			t.Fatalf("A on %s left the JukaHub window behind", name)
+		}
+		if imageViewerPath != want {
+			t.Fatalf("A on %s opened the picture viewer on %q, want %q (notice %q)", name, imageViewerPath, want, jlx.notice)
+		}
+		jlxTestWaitPicture(t, name, want)
+	}
+}
+
+// TestJukaLinuxFileExplorerOpensJPEG presses the Files window's "Open with
+// JukaHub" button, lands on JukaHub's File Explorer, and opens a .jpeg row
+// there: the picture viewer shows it and decodes, as it does for .jpg.
+func TestJukaLinuxFileExplorerOpensJPEG(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	cfg := g.cfg
+	home := jlxTestUser(t, "u1", "Stepan")
+	dir := filepath.Join(home, "Pictures")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	jpegPath := filepath.Join(dir, "photo.jpeg")
+	jlxTestWriteJPEG(t, jpegPath, jlxEditMaxBytes+1024)
+
+	withFEGlobals(t)
+	prevScene, prevPending, prevPhase := currentSceneIndex, pendingSceneIndex, transitionPhase
+	prevNav := filesNav
+	prevHistory := append([]int(nil), sceneHistory...)
+	t.Cleanup(func() {
+		currentSceneIndex, pendingSceneIndex, transitionPhase = prevScene, prevPending, prevPhase
+		filesNav = prevNav
+		sceneHistory = prevHistory
+	})
+	filesNav = filesNavState{}
+	cfg.Variables.FileExplorerRoot = dir
+	if cfg.Variables.Custom == nil {
+		cfg.Variables.Custom = map[string]interface{}{}
+	}
+	cfg.Variables.Custom["fe_path"] = dir
+	cfg.Scenes = []SceneConfig{
+		{Name: "Main"},
+		{Name: "FileExplorer", Elements: []Element{{Type: "dynamiclist", Variable: "fe_entries"}}},
+	}
+	currentSceneIndex = 0
+	pendingSceneIndex = -1
+	transitionPhase = "none"
+	closeImageViewer()
+	defer closeImageViewer()
+
+	jlxOpenFiles(cfg, dir)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinFiles || w.files == nil {
+		t.Fatal("Files did not open")
+	}
+	jlxFilesWait(w.files)
+	g.frame()
+	btn, ok := jlxNavByID(jlxWinID(w, "full"))
+	if !ok {
+		t.Fatal("Files drew no Open with JukaHub button")
+	}
+	cx, cy := btn.center()
+	jlxMouseMotion(cx, cy)
+	jlxPointerDown(cx, cy, false, cfg)
+	jlxPointerUp(cx, cy)
+	v := jlxViewWindow()
+	if v == nil {
+		t.Fatal("Open with JukaHub did not open the JukaHub window")
+	}
+	if jlx.activeWin != v.id {
+		t.Fatal("Open with JukaHub did not bring the JukaHub window forward")
+	}
+	wantScene := sceneIndexExact(cfg, "FileExplorer")
+	if currentSceneIndex != wantScene && pendingSceneIndex != wantScene {
+		t.Fatalf("Open with JukaHub left JukaHub on scene %d (pending %d), want %d", currentSceneIndex, pendingSceneIndex, wantScene)
+	}
+	if pendingSceneIndex == wantScene {
+		completeSceneTransition(cfg)
+		transitionPhase = "none"
+	}
+	feListDirectory(cfg)
+	idx := -1
+	entries, _ := cfg.Variables.Custom["fe_entries"].([]FileEntry)
+	for i, entry := range entries {
+		if entry.Name == "photo.jpeg" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatalf("File Explorer did not list photo.jpeg: %+v", entries)
+	}
+	focusedFileIndex = idx
+	feEnterFocused(cfg)
+	jlxTestWaitPicture(t, "File Explorer .jpeg", jpegPath)
+	if imageViewerIndex < 0 || imageViewerIndex >= len(imageViewerFiles) || imageViewerFiles[imageViewerIndex] != jpegPath {
+		t.Fatalf("picture viewer list = %v at %d, want %q", imageViewerFiles, imageViewerIndex, jpegPath)
 	}
 }

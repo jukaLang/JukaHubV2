@@ -1,0 +1,1258 @@
+package main
+
+// jukalinux_camera_test.go — the Camera app's live preview: the V4L2 layout,
+// frame decoding, the picture a window shows, Capture, device switching and
+// the device being stopped while nobody can see it.
+
+import (
+	"bytes"
+	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
+)
+
+// jlxTestCameraSource is a camera a test feeds frames into. A source made by
+// newJlxTestCameraBlockingCloseSource holds Close until releaseClose is called,
+// to simulate a device whose stop blocks.
+type jlxTestCameraSource struct {
+	frames       chan jlxCameraRaw
+	closed       chan struct{}
+	once         sync.Once
+	err          error
+	closeEntered chan struct{}
+	closeRelease chan struct{}
+	releaseOnce  sync.Once
+}
+
+func newJlxTestCameraSource() *jlxTestCameraSource {
+	return &jlxTestCameraSource{frames: make(chan jlxCameraRaw, 4), closed: make(chan struct{})}
+}
+
+func newJlxTestCameraBlockingCloseSource() *jlxTestCameraSource {
+	s := newJlxTestCameraSource()
+	s.closeEntered = make(chan struct{})
+	s.closeRelease = make(chan struct{})
+	return s
+}
+
+func (s *jlxTestCameraSource) Frames() <-chan jlxCameraRaw { return s.frames }
+func (s *jlxTestCameraSource) Error() error                { return s.err }
+func (s *jlxTestCameraSource) Close() {
+	s.once.Do(func() {
+		if s.closeEntered != nil {
+			close(s.closeEntered)
+		}
+		if s.closeRelease != nil {
+			<-s.closeRelease
+		}
+		close(s.closed)
+		close(s.frames)
+	})
+}
+
+func (s *jlxTestCameraSource) send(raw jlxCameraRaw) { s.frames <- raw }
+
+func (s *jlxTestCameraSource) releaseClose() {
+	if s.closeRelease != nil {
+		s.releaseOnce.Do(func() { close(s.closeRelease) })
+	}
+}
+
+func jlxTestCameraClosed(s *jlxTestCameraSource) bool {
+	select {
+	case <-s.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func jlxTestCameraCloseEntered(s *jlxTestCameraSource) bool {
+	if s.closeEntered == nil {
+		return false
+	}
+	select {
+	case <-s.closeEntered:
+		return true
+	default:
+		return false
+	}
+}
+
+// jlxTestCameraWait polls ok until it is true or the test times out.
+func jlxTestCameraWait(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if ok() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func jlxTestCameraWaitClosed(t *testing.T, s *jlxTestCameraSource) {
+	t.Helper()
+	jlxTestCameraWait(t, "the device to close", func() bool { return jlxTestCameraClosed(s) })
+}
+
+func jlxTestCameraWaitPhase(t *testing.T, cam *jlxCamera, want jlxCameraPhase) {
+	t.Helper()
+	jlxTestCameraWait(t, "the camera to be "+want.String(), func() bool { return cam.phaseOf() == want })
+}
+
+func jlxTestCameraWaitLive(t *testing.T, cam *jlxCamera) {
+	t.Helper()
+	jlxTestCameraWait(t, "the camera to be live", cam.live)
+}
+
+// jlxTestCameraPrompt fails when fn takes long: device work must not hold the
+// render thread.
+func jlxTestCameraPrompt(t *testing.T, what string, fn func()) time.Duration {
+	t.Helper()
+	start := time.Now()
+	fn()
+	d := time.Since(start)
+	if d > 500*time.Millisecond {
+		t.Fatalf("%s took %v; the render path waited on device work", what, d)
+	}
+	return d
+}
+
+func jlxTestCameraText(t *testing.T, g *jlxTestRig) []string {
+	t.Helper()
+	var seen []string
+	old := jlxTextSeen
+	jlxTextSeen = func(text string, at sdl.Rect) { seen = append(seen, text) }
+	g.frame()
+	jlxTextSeen = old
+	return seen
+}
+
+// jlxTestCameraInstall presents cameras to the desktop until the test ends.
+// scan is called again on Rescan, so a test can take a camera away. Its
+// cleanup closes and settles camera windows before it puts the global seams
+// back, so no worker goroutine can read them while they change.
+func jlxTestCameraInstall(t *testing.T, scan func() []string, open func(string) (jlxCameraSource, error)) {
+	t.Helper()
+	oldScan, oldOpen := jlxCameraScan, jlxCameraOpen
+	jlxCameraScan = scan
+	jlxCameraOpen = open
+	t.Cleanup(func() {
+		var cams []*jlxCamera
+		for _, w := range jlx.wins {
+			if w.kind == jlxWinCamera && w.camera != nil {
+				cams = append(cams, w.camera)
+			}
+		}
+		jlxCameraReleaseAll()
+		deadline := time.Now().Add(3 * time.Second)
+		for _, c := range cams {
+			for {
+				c.mu.Lock()
+				ops := c.ops
+				c.mu.Unlock()
+				if ops == 0 || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
+		jlxCameraScan, jlxCameraOpen = oldScan, oldOpen
+	})
+}
+
+// jlxTestCameraWaitFrame waits for the reader goroutine to decode a frame.
+func jlxTestCameraWaitFrame(t *testing.T, cam *jlxCamera) *jlxCameraFrame {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, _, _, fr, _ := cam.state()
+		if fr != nil {
+			return fr
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the camera decoded no frame")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// jlxTestCameraRedYUYV is a solid red frame in packed YUYV.
+func jlxTestCameraRedYUYV(w, h int) []byte {
+	stride := w * 2
+	data := make([]byte, stride*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x += 2 {
+			off := y*stride + x*2
+			data[off], data[off+1], data[off+2], data[off+3] = 81, 90, 81, 240
+		}
+	}
+	return data
+}
+
+// jlxTestCameraWaitPhotos waits for n files in dir and returns their names.
+func jlxTestCameraWaitPhotos(t *testing.T, dir string, n int) []string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		entries, err := os.ReadDir(dir)
+		if err == nil && len(entries) == n {
+			names := make([]string, 0, n)
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			return names
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Pictures holds %v (err %v), want %d photo(s)", entries, err, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// jlxTestCameraPreview is the box the preview fills for a one-row footer.
+func jlxTestCameraPreview(w *jlxWindow) sdl.Rect {
+	m := jlxM()
+	body := jlxWinBody(jlxWinFrame(w))
+	return sdl.Rect{
+		X: body.X + m.pad,
+		Y: body.Y + m.pad,
+		W: body.W - 2*m.pad,
+		H: body.H - m.btnH - 3*m.pad,
+	}
+}
+
+func jlxTestCameraNear(t *testing.T, got sdl.Color, want color.RGBA, tol int) {
+	t.Helper()
+	diff := func(a, b uint8) int {
+		if a > b {
+			return int(a - b)
+		}
+		return int(b - a)
+	}
+	if diff(got.R, want.R) > tol || diff(got.G, want.G) > tol || diff(got.B, want.B) > tol {
+		t.Fatalf("pixel is rgb(%d,%d,%d), want rgb(%d,%d,%d) ±%d", got.R, got.G, got.B, want.R, want.G, want.B, tol)
+	}
+}
+
+func TestJukaLinuxCameraYUYVToRGBA(t *testing.T) {
+	// BT.601 limited-range red: Y=81, U=90, V=240.
+	red := jlxCameraYUYVToRGBA([]byte{81, 90, 81, 240, 81, 90, 81, 240}, 2, 2, 4)
+	if len(red) != 2*2*4 {
+		t.Fatalf("red frame has %d bytes, want %d", len(red), 2*2*4)
+	}
+	for i := 0; i < len(red); i += 4 {
+		if red[i] != 255 || red[i+1] != 0 || red[i+2] != 0 || red[i+3] != 255 {
+			t.Fatalf("pixel %d is %v, want opaque red", i/4, red[i:i+4])
+		}
+	}
+	// White: Y=235, U=V=128.
+	white := jlxCameraYUYVToRGBA([]byte{235, 128, 235, 128}, 2, 1, 4)
+	if white[0] != 255 || white[1] != 255 || white[2] != 255 || white[3] != 255 {
+		t.Fatalf("white pixel is %v", white[:4])
+	}
+	// A short frame is refused, and an odd width leaves its last pixel
+	// opaque black rather than reading past the frame.
+	if jlxCameraYUYVToRGBA([]byte{81, 90}, 2, 2, 4) != nil {
+		t.Fatal("a two-byte frame was accepted")
+	}
+	odd := jlxCameraYUYVToRGBA([]byte{81, 90, 81, 240, 81, 90}, 3, 1, 6)
+	if len(odd) != 3*4 || odd[3] != 255 || odd[7] != 255 || odd[11] != 255 {
+		t.Fatalf("odd-width frame is %v, want three opaque pixels", odd)
+	}
+}
+
+func TestJukaLinuxCameraDecodeJPEG(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 20, G: 200, B: 40, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	fr, err := jlxCameraDecode(jlxCameraRaw{data: buf.Bytes(), format: "mjpeg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fr.w != 8 || fr.h != 8 || len(fr.pix) != 8*8*4 {
+		t.Fatalf("decoded frame is %dx%d with %d bytes", fr.w, fr.h, len(fr.pix))
+	}
+	i := (4*fr.w + 4) * 4
+	jlxTestCameraNear(t, sdl.Color{R: fr.pix[i], G: fr.pix[i+1], B: fr.pix[i+2], A: fr.pix[i+3]}, color.RGBA{R: 20, G: 200, B: 40, A: 255}, 20)
+	if _, err := jlxCameraDecode(jlxCameraRaw{format: "rgb"}); err == nil {
+		t.Fatal("an unknown frame format was accepted")
+	}
+}
+
+func TestJukaLinuxCameraV4L2Layout(t *testing.T) {
+	if got := jlxV4L2ReqQueryCap(); got != 0x80685600 {
+		t.Errorf("VIDIOC_QUERYCAP = %#x", got)
+	}
+	if got := jlxV4L2ReqFmtSet(8); got != 0xc0d05605 {
+		t.Errorf("64-bit VIDIOC_S_FMT = %#x", got)
+	}
+	if got := jlxV4L2ReqFmtSet(4); got != 0xc0cc5605 {
+		t.Errorf("32-bit VIDIOC_S_FMT = %#x", got)
+	}
+	if got := jlxV4L2ReqReqBufs(); got != 0xc0145608 {
+		t.Errorf("VIDIOC_REQBUFS = %#x", got)
+	}
+	for _, tc := range []struct {
+		ws                      int
+		query, queue, dequeue   uint32
+		formatSize, bufferSize  int
+		formatPix, bufferMemory int
+		bufferUnion, bufferLen  int
+	}{
+		{4, 0xc0445609, 0xc044560f, 0xc0445611, 204, 68, 4, 48, 52, 56},
+		{8, 0xc0585609, 0xc058560f, 0xc0585611, 208, 88, 8, 60, 64, 72},
+	} {
+		if got := jlxV4L2ReqBuf(jlxV4L2BufQuery, tc.ws); got != tc.query {
+			t.Errorf("%d-bit VIDIOC_QUERYBUF = %#x, want %#x", tc.ws*8, got, tc.query)
+		}
+		if got := jlxV4L2ReqBuf(jlxV4L2BufQueue, tc.ws); got != tc.queue {
+			t.Errorf("%d-bit VIDIOC_QBUF = %#x, want %#x", tc.ws*8, got, tc.queue)
+		}
+		if got := jlxV4L2ReqBuf(jlxV4L2BufDequeue, tc.ws); got != tc.dequeue {
+			t.Errorf("%d-bit VIDIOC_DQBUF = %#x, want %#x", tc.ws*8, got, tc.dequeue)
+		}
+		if got := jlxV4L2FormatSize(tc.ws); got != tc.formatSize {
+			t.Errorf("%d-bit v4l2_format is %d bytes, want %d", tc.ws*8, got, tc.formatSize)
+		}
+		if got := jlxV4L2FormatPixOffset(tc.ws); got != tc.formatPix {
+			t.Errorf("%d-bit pix offset = %d, want %d", tc.ws*8, got, tc.formatPix)
+		}
+		if got := jlxV4L2BufferSize(tc.ws); got != tc.bufferSize {
+			t.Errorf("%d-bit v4l2_buffer is %d bytes, want %d", tc.ws*8, got, tc.bufferSize)
+		}
+		if got := jlxV4L2BufferMemoryOffset(tc.ws); got != tc.bufferMemory {
+			t.Errorf("%d-bit memory offset = %d, want %d", tc.ws*8, got, tc.bufferMemory)
+		}
+		if got := jlxV4L2BufferUnionOffset(tc.ws); got != tc.bufferUnion {
+			t.Errorf("%d-bit m offset = %d, want %d", tc.ws*8, got, tc.bufferUnion)
+		}
+		if got := jlxV4L2BufferLengthOffset(tc.ws); got != tc.bufferLen {
+			t.Errorf("%d-bit length offset = %d, want %d", tc.ws*8, got, tc.bufferLen)
+		}
+
+		fb := make([]byte, jlxV4L2FormatSize(tc.ws))
+		jlxV4L2SetFormat(fb, tc.ws, 640, 480, jlxV4L2PixMJPEG, jlxV4L2FieldAny)
+		jlxV4L2PutU32(fb, jlxV4L2FormatPixOffset(tc.ws)+16, 1280)
+		jlxV4L2PutU32(fb, jlxV4L2FormatPixOffset(tc.ws)+20, 614400)
+		w, h, pix, field, line, size := jlxV4L2FormatFields(fb, tc.ws)
+		if w != 640 || h != 480 || pix != jlxV4L2PixMJPEG || field != jlxV4L2FieldAny || line != 1280 || size != 614400 {
+			t.Errorf("%d-bit format round trip = %d,%d %#x field %d line %d size %d", tc.ws*8, w, h, pix, field, line, size)
+		}
+
+		bb := make([]byte, jlxV4L2BufferSize(tc.ws))
+		jlxV4L2SetBuf(bb, tc.ws, 3, jlxV4L2TypeVideoCapture, jlxV4L2MemMmap)
+		jlxV4L2PutU32(bb, 8, 1234)
+		jlxV4L2PutU32(bb, 12, jlxV4L2BufFlagError)
+		jlxV4L2PutU32(bb, jlxV4L2BufferLengthOffset(tc.ws), 4096)
+		jlxV4L2PutU32(bb, jlxV4L2BufferUnionOffset(tc.ws), 8192)
+		index, used, flags, memory, length, offset := jlxV4L2BufFields(bb, tc.ws)
+		if index != 3 || used != 1234 || flags != jlxV4L2BufFlagError || memory != jlxV4L2MemMmap || length != 4096 || offset != 8192 {
+			t.Errorf("%d-bit buffer round trip = %d %d %#x %d %d %d", tc.ws*8, index, used, flags, memory, length, offset)
+		}
+	}
+	if got := jlxV4L2ReqStream(true); got != 0x40045612 {
+		t.Errorf("VIDIOC_STREAMON = %#x", got)
+	}
+	if got := jlxV4L2ReqStream(false); got != 0x40045613 {
+		t.Errorf("VIDIOC_STREAMOFF = %#x", got)
+	}
+
+	capBuf := make([]byte, jlxV4L2CapSize)
+	jlxV4L2PutU32(capBuf, 84, jlxV4L2CapVideoCapture|jlxV4L2CapStreaming)
+	if got := jlxV4L2Capabilities(capBuf); got != jlxV4L2CapVideoCapture|jlxV4L2CapStreaming {
+		t.Errorf("driver capabilities = %#x", got)
+	}
+	jlxV4L2PutU32(capBuf, 84, jlxV4L2CapDeviceCaps|jlxV4L2CapVideoCapture)
+	jlxV4L2PutU32(capBuf, 88, jlxV4L2CapVideoCapture|jlxV4L2CapStreaming)
+	if got := jlxV4L2Capabilities(capBuf); got != jlxV4L2CapVideoCapture|jlxV4L2CapStreaming {
+		t.Errorf("device capabilities = %#x", got)
+	}
+
+	rb := make([]byte, jlxV4L2ReqBufsSize)
+	jlxV4L2SetReqBufs(rb, 4)
+	if jlxV4L2ReqBufsCount(rb) != 4 || jlxV4L2U32(rb, 4) != jlxV4L2TypeVideoCapture || jlxV4L2U32(rb, 8) != jlxV4L2MemMmap {
+		t.Errorf("request buffers = %v", rb)
+	}
+	if jlxV4L2FourCC(jlxV4L2PixMJPEG) != "MJPG" || jlxV4L2FourCC(jlxV4L2PixYUYV) != "YUYV" {
+		t.Errorf("fourcc names = %q, %q", jlxV4L2FourCC(jlxV4L2PixMJPEG), jlxV4L2FourCC(jlxV4L2PixYUYV))
+	}
+}
+
+func TestJukaLinuxCameraLivePreviewAndCapture(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	home := jlxTestUser(t, "u1", "Stepan")
+	src := newJlxTestCameraSource()
+	var mu sync.Mutex
+	var opened []string
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(path string) (jlxCameraSource, error) {
+		mu.Lock()
+		opened = append(opened, path)
+		mu.Unlock()
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinCamera {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	jlxTestCameraWait(t, "the device to open", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened) == 1 && opened[0] == "/dev/video0" && w.camera.phaseOf() == jlxCameraStarting
+	})
+
+	// Before the first frame the preview says it is starting and is not live.
+	if w.camera.live() {
+		t.Fatal("the camera claimed live before a frame arrived")
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Starting the camera…") {
+		t.Error("the preview did not say it was starting")
+	}
+
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+	if shots := os.Getenv("JLX_SHOTS"); shots != "" {
+		g.png(filepath.Join(shots, "camera-live.png"))
+	}
+
+	// Capture writes the picture to Pictures on its own goroutine; the main
+	// loop reports the finished save.
+	jlx.notice = ""
+	g.walk(jlxWinID(w, "capture"))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	names := jlxTestCameraWaitPhotos(t, filepath.Join(home, "Pictures"), 1)
+	saved := false
+	deadline := time.Now().Add(2 * time.Second)
+	for !saved {
+		jlxCameraTick()
+		if strings.Contains(jlx.notice, "Saved ") && strings.Contains(jlx.notice, "in Pictures.") {
+			saved = true
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no saved notice after Capture, got %q", jlx.notice)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	file, err := os.Open(filepath.Join(home, "Pictures", names[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(file)
+	_ = file.Close()
+	if err != nil {
+		t.Fatalf("the saved photo is not a JPEG: %v", err)
+	}
+	r, gc, b, _ := img.At(img.Bounds().Dx()/2, img.Bounds().Dy()/2).RGBA()
+	jlxTestCameraNear(t, sdl.Color{R: uint8(r >> 8), G: uint8(gc >> 8), B: uint8(b >> 8), A: 255}, color.RGBA{R: 255, G: 0, B: 0, A: 255}, 10)
+
+	// Closing the window gives the device back on its worker goroutine.
+	jlxTestCameraPrompt(t, "closing the Camera window", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWaitClosed(t, src)
+}
+
+func TestJukaLinuxCameraSwitchesAndPauses(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	devs := []string{"/dev/video0", "/dev/video1"}
+	var mu sync.Mutex
+	var opened []string
+	sources := map[string]*jlxTestCameraSource{}
+	jlxTestCameraInstall(t, func() []string { return devs }, func(path string) (jlxCameraSource, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		opened = append(opened, path)
+		src := newJlxTestCameraSource()
+		sources[path] = src
+		return src, nil
+	})
+	srcOf := func(path string) *jlxTestCameraSource {
+		mu.Lock()
+		defer mu.Unlock()
+		return sources[path]
+	}
+	openedCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened)
+	}
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	g.frame()
+	jlxTestCameraWait(t, "video0 to open", func() bool {
+		return openedCount() == 1 && w.camera.phaseOf() == jlxCameraStarting
+	})
+	if got := srcOf("/dev/video0"); got == nil {
+		t.Fatal("the first camera opened no source")
+	}
+
+	g.walk(jlxWinID(w, "next"))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	jlxTestCameraWait(t, "video1 to open", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened) >= 2 && opened[1] == "/dev/video1" && w.camera.phaseOf() == jlxCameraStarting
+	})
+	jlxTestCameraWaitClosed(t, srcOf("/dev/video0"))
+
+	// A minimized window stops its device; restoring it starts the device
+	// again.
+	jlxWinMinimize(w)
+	jlxTestCameraPrompt(t, "stopping a minimized camera", func() { jlxTick(g.cfg) })
+	jlxTestCameraWaitClosed(t, srcOf("/dev/video1"))
+	jlxWinActivate(w.id)
+	g.frame()
+	jlxTestCameraWait(t, "restoring to open video1", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened) == 3 && opened[2] == "/dev/video1" && w.camera.phaseOf() == jlxCameraStarting
+	})
+	restored := srcOf("/dev/video1")
+
+	// Rescan with no devices empties the preview.
+	mu.Lock()
+	devs = nil
+	mu.Unlock()
+	g.walk(jlxWinID(w, "rescan"))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	jlxTestCameraWaitClosed(t, restored)
+	if w.camera.live() {
+		t.Fatal("Rescan kept a device that is gone")
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "No camera found") {
+		t.Error("the empty preview did not say no camera was found")
+	}
+}
+
+func TestJukaLinuxCameraStreamKeepsDesktopAwake(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src := newJlxTestCameraSource()
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	g.frame()
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(8, 8), format: "yuyv", w: 8, h: 8, stride: 16})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	jlx.notice = ""
+	if jlxQuiet(time.Now()) {
+		t.Fatal("a streaming camera counts as a still desktop")
+	}
+	jlxWinMinimize(w)
+	jlxTick(g.cfg)
+	if !jlxQuiet(time.Now()) {
+		t.Fatal("a hidden camera keeps the desktop awake")
+	}
+	jlxTestCameraWaitClosed(t, src)
+}
+
+func TestJukaLinuxCameraFitsTheBrickHalf(t *testing.T) {
+	g := newJlxTestRig(t, 1024, 768, 3.2, true, false)
+	jlxTestTextSize(t, 1.45)
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0", "/dev/video1"} }, func(string) (jlxCameraSource, error) {
+		return newJlxTestCameraSource(), nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	area := jlxWorkArea()
+	want := sdl.Rect{X: area.X, Y: area.Y, W: area.W / 2, H: area.H}
+	frame := jlxWinFrame(w)
+	if frame != want {
+		t.Fatalf("Camera at the Brick's half = %+v, want %+v", frame, want)
+	}
+	jlxTestControlsInside(t, w, frame)
+	preview := jlxTestCameraPreview(w)
+	if preview.W <= 0 || preview.H <= 0 {
+		t.Fatalf("the preview is %+v", preview)
+	}
+	for _, name := range []string{"capture", "next", "rescan"} {
+		found := false
+		for _, h := range jlx.hits {
+			if h.id == jlxWinID(w, name) {
+				found = true
+				if !pointInRect(h.rect.X, h.rect.Y, frame) || !pointInRect(h.rect.X+h.rect.W-1, h.rect.Y+h.rect.H-1, frame) {
+					t.Errorf("%s button %+v is outside the window %+v", name, h.rect, frame)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("the Camera window has no %s button", name)
+		}
+	}
+}
+
+func TestJukaLinuxCameraStalledStreamFailsAndRescanRetries(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	var mu sync.Mutex
+	var opened []string
+	var sources []*jlxTestCameraSource
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(path string) (jlxCameraSource, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		opened = append(opened, path)
+		src := newJlxTestCameraSource()
+		sources = append(sources, src)
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	jlxTestCameraWait(t, "video0 to start", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened) == 1 && len(sources) == 1 && w.camera.phaseOf() == jlxCameraStarting
+	})
+	if w.camera.live() {
+		t.Fatal("a camera without a frame claimed live")
+	}
+
+	// No frame arrives: after the stall time the camera fails, stops its
+	// device and lets the desktop go still.
+	w.camera.tickAt(true, time.Now().Add(jlxCameraStall+time.Second))
+	if w.camera.live() {
+		t.Fatal("a stalled camera stayed live")
+	}
+	mu.Lock()
+	src0 := sources[0]
+	mu.Unlock()
+	jlxTestCameraWaitClosed(t, src0)
+	_, _, status, fr, _ := w.camera.state()
+	if !strings.Contains(status, "stopped sending pictures") || fr != nil {
+		t.Fatalf("stalled camera state: status %q, frame %v", status, fr != nil)
+	}
+	if want := jlxCameraFailed; w.camera.phaseOf() != want {
+		t.Fatalf("stalled camera phase = %v, want %v", w.camera.phaseOf(), want)
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Camera not available") || !jlxTestSawWhole(seen, "The camera stopped sending pictures.") {
+		t.Errorf("the stalled camera did not show its failure: %q", seen)
+	}
+	jlx.notice = ""
+	if !jlxQuiet(time.Now()) {
+		t.Fatal("the desktop stayed awake for a stalled camera")
+	}
+
+	// Rescan retries the device; a new frame makes it live again.
+	g.walk(jlxWinID(w, "rescan"))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	jlxTestCameraWait(t, "Rescan to reopen video0", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(opened) == 2 && opened[1] == "/dev/video0" && len(sources) == 2 && w.camera.phaseOf() == jlxCameraStarting
+	})
+	if w.camera.live() {
+		t.Fatal("the retried camera claimed live before a frame")
+	}
+	mu.Lock()
+	src := sources[1]
+	mu.Unlock()
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+}
+
+func TestJukaLinuxCameraShutdownReleasesDevice(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src := newJlxTestCameraSource()
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	g.frame()
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(8, 8), format: "yuyv", w: 8, h: 8, stride: 16})
+	jlxTestCameraWaitLive(t, w.camera)
+	jlxTestCameraPrompt(t, "shutting down JukaLinux", func() { jlxShutdown(g.r) })
+	jlxTestCameraWaitClosed(t, src)
+	if w.camera.live() {
+		t.Fatal("shutdown left the camera live")
+	}
+}
+
+func TestJukaLinuxCameraBlockedOpenKeepsDrawingAndGoesLive(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src := newJlxTestCameraSource()
+	openStarted := make(chan struct{})
+	releaseOpen := make(chan struct{})
+	var openOnce, releaseOnce sync.Once
+	var opened atomic.Int32
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		opened.Add(1)
+		openOnce.Do(func() { close(openStarted) })
+		<-releaseOpen
+		return src, nil
+	})
+	release := func() { releaseOnce.Do(func() { close(releaseOpen) }) }
+	t.Cleanup(release)
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+
+	// The draw that asks for the open returns at once; device work is on its
+	// own goroutine.
+	jlxTestCameraPrompt(t, "the first draw while the camera opens", func() { g.frame() })
+	select {
+	case <-openStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the camera open did not start off the render thread")
+	}
+	for i := 0; i < 3; i++ {
+		jlxTestCameraPrompt(t, "drawing while the camera is blocked opening", func() { g.frame() })
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Opening the camera…") {
+		t.Errorf("the blocked open did not show opening: %q", seen)
+	}
+	if w.camera.live() {
+		t.Fatal("the camera claimed live before it opened")
+	}
+	if got := w.camera.phaseOf(); got != jlxCameraOpening {
+		t.Fatalf("phase = %v, want opening", got)
+	}
+	if _, _, status, _, _ := w.camera.state(); status != "Opening the camera…" {
+		t.Fatalf("opening status = %q, want Opening the camera…", status)
+	}
+	if got := opened.Load(); got != 1 {
+		t.Fatalf("camera open was called %d times while blocked, want 1", got)
+	}
+	jlx.notice = ""
+	if jlxQuiet(time.Now()) {
+		t.Fatal("the desktop went still while the camera was opening")
+	}
+
+	// The slow open succeeds: the window is starting, still not live, until
+	// a real frame arrives.
+	release()
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	jlxTestCameraPrompt(t, "drawing after the slow open", func() { g.frame() })
+	seen = jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Starting the camera…") {
+		t.Errorf("the opened camera did not show starting: %q", seen)
+	}
+	if w.camera.live() {
+		t.Fatal("the opened camera claimed live before a frame arrived")
+	}
+	if _, _, status, _, _ := w.camera.state(); status != "Starting the camera…" {
+		t.Fatalf("starting status = %q, want Starting the camera…", status)
+	}
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+
+	jlxTestCameraPrompt(t, "closing the Camera window", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWaitClosed(t, src)
+}
+
+func TestJukaLinuxCameraCloseWhileOpeningReleasesLateDevice(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src := newJlxTestCameraSource()
+	openStarted := make(chan struct{})
+	releaseOpen := make(chan struct{})
+	var openOnce, releaseOnce sync.Once
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		openOnce.Do(func() { close(openStarted) })
+		<-releaseOpen
+		return src, nil
+	})
+	release := func() { releaseOnce.Do(func() { close(releaseOpen) }) }
+	t.Cleanup(release)
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw while the camera opens", func() { g.frame() })
+	select {
+	case <-openStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the camera open did not start off the render thread")
+	}
+	jlxTestCameraPrompt(t, "closing the Camera window while it opens", func() { jlxWinClose(w, g.cfg) })
+	if jlxTestCameraClosed(src) {
+		t.Fatal("the device closed before its slow open returned")
+	}
+	release()
+	jlxTestCameraWaitClosed(t, src)
+	jlxTestCameraWait(t, "the closed camera to settle", func() bool {
+		return w.camera.phaseOf() == jlxCameraIdle
+	})
+	if w.camera.live() {
+		t.Fatal("a closed Camera window attached the late device")
+	}
+}
+
+func TestJukaLinuxCameraBlockedStopKeepsDrawingAndReleasesOldDevice(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src0 := newJlxTestCameraBlockingCloseSource()
+	src1 := newJlxTestCameraSource()
+	open1Started := make(chan struct{})
+	releaseOpen1 := make(chan struct{})
+	var open1Once, release1Once sync.Once
+	t.Cleanup(src0.releaseClose)
+	t.Cleanup(func() { release1Once.Do(func() { close(releaseOpen1) }) })
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0", "/dev/video1"} }, func(path string) (jlxCameraSource, error) {
+		if path == "/dev/video0" {
+			return src0, nil
+		}
+		open1Once.Do(func() { close(open1Started) })
+		<-releaseOpen1
+		return src1, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw", func() { g.frame() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src0.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+
+	// Switch devices while the old device's close blocks. The new open and
+	// drawing must both go ahead.
+	jlxTestCameraPrompt(t, "Next camera while the old device stops", func() {
+		w.camera.nextDevice()
+		g.frame()
+	})
+	select {
+	case <-src0.closeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the old device was not asked to close")
+	}
+	select {
+	case <-open1Started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the new camera did not start opening while the old one was still closing")
+	}
+	for i := 0; i < 3; i++ {
+		jlxTestCameraPrompt(t, "drawing while the old device is still closing", func() { g.frame() })
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Opening the camera…") {
+		t.Errorf("the switched camera did not show opening: %q", seen)
+	}
+	if w.camera.live() {
+		t.Fatal("the new camera claimed live while it was still opening")
+	}
+	if jlxTestCameraClosed(src0) {
+		t.Fatal("the blocked old device closed before its stop was released")
+	}
+
+	// Releasing the old stop closes it cleanly; the new device then opens,
+	// starts and goes live from its own frame.
+	src0.releaseClose()
+	jlxTestCameraWaitClosed(t, src0)
+	release1Once.Do(func() { close(releaseOpen1) })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	if w.camera.live() {
+		t.Fatal("the new camera claimed live before a frame arrived")
+	}
+	src1.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+
+	jlxTestCameraPrompt(t, "closing the Camera window", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWaitClosed(t, src1)
+}
+
+func TestJukaLinuxCameraFailedSwitchStillReleasesOldDevice(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src0 := newJlxTestCameraBlockingCloseSource()
+	t.Cleanup(src0.releaseClose)
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0", "/dev/video1"} }, func(path string) (jlxCameraSource, error) {
+		if path == "/dev/video0" {
+			return src0, nil
+		}
+		return nil, errors.New("video1 busy")
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw", func() { g.frame() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src0.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitLive(t, w.camera)
+
+	jlxTestCameraPrompt(t, "Next camera while the old device stops and the new open fails", func() {
+		w.camera.nextDevice()
+		g.frame()
+	})
+	select {
+	case <-src0.closeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the old device was not asked to close")
+	}
+	jlxTestCameraWait(t, "the new camera to fail", func() bool {
+		_, _, status, fr, _ := w.camera.state()
+		return fr == nil && strings.Contains(status, "video1 busy") && w.camera.phaseOf() == jlxCameraFailed
+	})
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Camera not available") {
+		t.Errorf("the failed switch did not show the failure: %q", seen)
+	}
+	if jlxTestCameraClosed(src0) {
+		t.Fatal("the blocked old device closed before its stop was released")
+	}
+
+	// The failed new open does not stop the old device from being released.
+	src0.releaseClose()
+	jlxTestCameraWaitClosed(t, src0)
+	jlxTestCameraWait(t, "the failed camera to settle", func() bool {
+		w.camera.mu.Lock()
+		defer w.camera.mu.Unlock()
+		return w.camera.ops == 0 && w.camera.phase == jlxCameraFailed
+	})
+}
+
+func TestJukaLinuxCameraRestoreWhileStopBlocksShowsStopping(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src0 := newJlxTestCameraBlockingCloseSource()
+	src1 := newJlxTestCameraSource()
+	t.Cleanup(src0.releaseClose)
+	var opens atomic.Int32
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		if opens.Add(1) == 1 {
+			return src0, nil
+		}
+		return src1, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw", func() { g.frame() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src0.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+
+	// Minimize stops the device; its close blocks.
+	jlxWinMinimize(w)
+	jlxTestCameraPrompt(t, "stopping a minimized camera", func() { jlxTick(g.cfg) })
+	select {
+	case <-src0.closeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the minimized camera did not ask its device to close")
+	}
+	if w.camera.live() {
+		t.Fatal("a minimized camera stayed live")
+	}
+
+	// Restore before the stop finishes: the window says it is stopping and
+	// drawing keeps going. The same device file is not opened again until
+	// its old close finishes.
+	jlxWinActivate(w.id)
+	for i := 0; i < 3; i++ {
+		jlxTestCameraPrompt(t, "drawing while the old camera stops", func() { g.frame() })
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Stopping the camera…") {
+		t.Errorf("the restored window did not show stopping: %q", seen)
+	}
+	if w.camera.live() {
+		t.Fatal("the restored camera claimed live while its old device was still stopping")
+	}
+	if got := opens.Load(); got != 1 {
+		t.Fatalf("the device opened %d times while the old close blocked, want 1", got)
+	}
+
+	src0.releaseClose()
+	jlxTestCameraWaitClosed(t, src0)
+	jlxTestCameraWait(t, "the camera to reopen after the stop", func() bool {
+		return opens.Load() == 2 && w.camera.phaseOf() == jlxCameraStarting
+	})
+	if w.camera.live() {
+		t.Fatal("the reopened camera claimed live before a frame arrived")
+	}
+	src1.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+}
+
+func TestJukaLinuxCameraHungStopDoesNotWedgeShutdown(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src := newJlxTestCameraBlockingCloseSource()
+	t.Cleanup(src.releaseClose)
+	var opened atomic.Int32
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		opened.Add(1)
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw", func() { g.frame() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+
+	// Shutdown asks the device to close and returns without waiting for it.
+	jlxTestCameraPrompt(t, "shutting down JukaLinux while the device stop blocks", func() { jlxShutdown(g.r) })
+	select {
+	case <-src.closeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not ask the device to close off the render thread")
+	}
+	if jlxTestCameraClosed(src) {
+		t.Fatal("the fake device stop finished before it was released")
+	}
+	if w.camera.live() {
+		t.Fatal("shutdown left the camera live")
+	}
+	if got := opened.Load(); got != 1 {
+		t.Fatalf("shutdown opened the device again: %d opens", got)
+	}
+
+	// Releasing the blocked stop lets the close op finish, with no camera
+	// operation goroutine left behind.
+	src.releaseClose()
+	jlxTestCameraWaitClosed(t, src)
+	jlxTestCameraWait(t, "the closed camera to settle", func() bool {
+		w.camera.mu.Lock()
+		defer w.camera.mu.Unlock()
+		return w.camera.ops == 0 && w.camera.phase == jlxCameraIdle
+	})
+}
+
+func TestJukaLinuxCameraSwitchWhileOpenReleasesLateDevice(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	late := newJlxTestCameraSource()
+	src1 := newJlxTestCameraSource()
+	open0Started := make(chan struct{})
+	release0 := make(chan struct{})
+	var open0Once, release0Once sync.Once
+	var mu sync.Mutex
+	var opened []string
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0", "/dev/video1"} }, func(path string) (jlxCameraSource, error) {
+		mu.Lock()
+		opened = append(opened, path)
+		mu.Unlock()
+		if path == "/dev/video0" {
+			open0Once.Do(func() { close(open0Started) })
+			<-release0
+			return late, nil
+		}
+		return src1, nil
+	})
+	release := func() { release0Once.Do(func() { close(release0) }) }
+	t.Cleanup(release)
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw while video0 opens", func() { g.frame() })
+	select {
+	case <-open0Started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("video0 open did not start off the render thread")
+	}
+
+	// Switch to video1 while video0's open is still blocked. video1 opens at
+	// once; video0's late source must be closed when its open returns.
+	jlxTestCameraPrompt(t, "Next camera while the old open is blocked", func() {
+		w.camera.nextDevice()
+		g.frame()
+	})
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	_, device, _, _, _ := w.camera.state()
+	if device != "/dev/video1" {
+		t.Fatalf("the switched camera is %q, want /dev/video1", device)
+	}
+	if w.camera.live() {
+		t.Fatal("video1 claimed live before a frame arrived")
+	}
+	release()
+	jlxTestCameraWaitClosed(t, late)
+	if w.camera.live() {
+		t.Fatal("the late video0 source made the camera live")
+	}
+	_, device, _, fr, _ := w.camera.state()
+	if device != "/dev/video1" || fr != nil {
+		t.Fatalf("after the late open, device %q frame %v", device, fr != nil)
+	}
+	mu.Lock()
+	got := append([]string(nil), opened...)
+	mu.Unlock()
+	if len(got) != 2 || got[0] != "/dev/video0" || got[1] != "/dev/video1" {
+		t.Fatalf("opened %v, want video0 then video1 only", got)
+	}
+
+	src1.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+	preview := jlxTestCameraPreview(w)
+	jlxTestCameraNear(t, g.pixel(preview.X+preview.W/2, preview.Y+preview.H/2), color.RGBA{R: 255, G: 0, B: 0, A: 255}, 3)
+	jlxTestCameraPrompt(t, "closing the Camera window", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWaitClosed(t, src1)
+}
+
+func TestJukaLinuxCameraCloseWakesQueuedOpenBehindHungStop(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	src0 := newJlxTestCameraBlockingCloseSource()
+	src1 := newJlxTestCameraSource()
+	var opens atomic.Int32
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		if opens.Add(1) == 1 {
+			return src0, nil
+		}
+		return src1, nil
+	})
+	t.Cleanup(src0.releaseClose)
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.camera == nil {
+		t.Fatal("Camera opened no window")
+	}
+	jlxTestCameraPrompt(t, "the first draw", func() { g.frame() })
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	src0.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(16, 16), format: "yuyv", w: 16, h: 16, stride: 32})
+	jlxTestCameraWaitLive(t, w.camera)
+	g.frame()
+
+	// Minimize: the old stop blocks.
+	jlxWinMinimize(w)
+	jlxTestCameraPrompt(t, "minimizing the camera", func() { jlxTick(g.cfg) })
+	select {
+	case <-src0.closeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the minimized camera did not ask its device to close")
+	}
+
+	// Restore: a new open for the same device queues behind the blocked stop.
+	jlxWinActivate(w.id)
+	jlxTestCameraPrompt(t, "restoring while the old close blocks", func() { g.frame() })
+	jlxTestCameraWait(t, "the queued reopen", func() bool {
+		w.camera.mu.Lock()
+		defer w.camera.mu.Unlock()
+		return w.camera.ops == 2
+	})
+	if got := opens.Load(); got != 1 {
+		t.Fatalf("the device opened %d times while its close blocked, want 1", got)
+	}
+
+	// Closing the window wakes the queued open; it must not open the device.
+	jlxTestCameraPrompt(t, "closing the window with a queued open", func() { jlxWinClose(w, g.cfg) })
+	jlxTestCameraWait(t, "the queued open to wake", func() bool {
+		w.camera.mu.Lock()
+		defer w.camera.mu.Unlock()
+		return w.camera.ops == 1
+	})
+	if got := opens.Load(); got != 1 {
+		t.Fatalf("the queued open started after the window closed: %d opens", got)
+	}
+
+	src0.releaseClose()
+	jlxTestCameraWaitClosed(t, src0)
+	jlxTestCameraWait(t, "the closed camera to settle", func() bool {
+		w.camera.mu.Lock()
+		defer w.camera.mu.Unlock()
+		return w.camera.ops == 0 && w.camera.phase == jlxCameraIdle
+	})
+}
+
+func TestJukaLinuxCameraStartFailureAndRescan(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	var fail atomic.Bool
+	fail.Store(true)
+	src := newJlxTestCameraSource()
+	jlxTestCameraInstall(t, func() []string { return []string{"/dev/video0"} }, func(string) (jlxCameraSource, error) {
+		if fail.Load() {
+			return nil, errors.New("permission denied")
+		}
+		return src, nil
+	})
+	jlxOpenCamera(g.cfg)
+	w := jlxWinTop()
+	g.frame()
+	jlxTestCameraWait(t, "the open failure", func() bool {
+		_, _, status, fr, _ := w.camera.state()
+		return fr == nil && strings.Contains(status, "permission denied") && w.camera.phaseOf() == jlxCameraFailed
+	})
+	_, _, status, fr, _ := w.camera.state()
+	if fr != nil || !strings.Contains(status, "permission denied") {
+		t.Fatalf("a failed camera shows frame %v and status %q", fr != nil, status)
+	}
+	seen := jlxTestCameraText(t, g)
+	if !jlxTestSawWhole(seen, "Camera not available") {
+		t.Error("the failed preview did not say the camera was not available")
+	}
+
+	fail.Store(false)
+	g.walk(jlxWinID(w, "rescan"))
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	jlxTestCameraWaitPhase(t, w.camera, jlxCameraStarting)
+	if w.camera.live() {
+		t.Fatal("the retried camera claimed live before a frame")
+	}
+	src.send(jlxCameraRaw{data: jlxTestCameraRedYUYV(8, 8), format: "yuyv", w: 8, h: 8, stride: 16})
+	jlxTestCameraWaitFrame(t, w.camera)
+	jlxTestCameraWaitLive(t, w.camera)
+}

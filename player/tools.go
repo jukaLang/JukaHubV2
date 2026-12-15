@@ -67,6 +67,10 @@ var allowedToolRepos = map[string]bool{
 	// The built-in Syncthing for save files (syncthing.go). Installed only
 	// when the release's sha256sum.txt.asc lists the archive's hash.
 	"syncthing/syncthing": true,
+	// The Cloudflare quick tunnel behind Screen Share's public link when the
+	// device has no Tailscale (cast_tunnel.go): one static program, fetched
+	// only when a public link is first asked for.
+	"cloudflare/cloudflared": true,
 }
 
 // resolveToolAsset returns the first asset of a trusted repo's latest release

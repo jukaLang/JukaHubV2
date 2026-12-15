@@ -185,7 +185,7 @@ func webFilterDropShadowMargin(filter string, w, h int32, scale float64) (ml, mt
 // render target by reading its pixels, filtering them and writing them back.
 // `none` or an empty value leaves the target untouched. current is the
 // element's text colour, which a drop-shadow() with no colour of its own takes.
-func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filter string, current sdl.Color, scale float64) {
+func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filter string, current sdl.Color, scale float64, doc *webDocument) {
 	filter = strings.TrimSpace(filter)
 	if filter == "" || strings.EqualFold(filter, "none") || w <= 0 || h <= 0 {
 		return
@@ -194,7 +194,7 @@ func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filt
 	if err := r.ReadPixels(&sdl.Rect{X: 0, Y: 0, W: w, H: h}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&buf[0]), int(w*4)); err != nil {
 		return
 	}
-	webApplyCSSFilterColor(buf, w, h, filter, current, scale)
+	webApplyCSSFilterColorDoc(buf, w, h, filter, current, scale, doc)
 	_ = tex.Update(nil, unsafe.Pointer(&buf[0]), int(w*4))
 }
 
@@ -208,12 +208,29 @@ func webApplyCSSFilter(buf []byte, w, h int32, filter string) {
 // for a drop-shadow() that names none, and the page's CSS px scale (the
 // factor a CSS length is drawn with, as webCssPixelScale gives it).
 func webApplyCSSFilterColor(buf []byte, w, h int32, filter string, current sdl.Color, scale float64) {
+	webApplyCSSFilterColorDoc(buf, w, h, filter, current, scale, nil)
+}
+
+// webApplyCSSFilterColorDoc is webApplyCSSFilterColor with the page document,
+// so a filter: url(#id) entry can resolve an inline SVG <filter>.
+func webApplyCSSFilterColorDoc(buf []byte, w, h int32, filter string, current sdl.Color, scale float64, doc *webDocument) {
 	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
 		scale = 1
 	}
 	for _, call := range webFilterCalls(filter) {
 		name, args := call.name, call.args
 		switch name {
+		case "url":
+			if doc == nil {
+				continue
+			}
+			id := strings.Trim(strings.TrimSpace(args), `"'`)
+			if hash := strings.LastIndexByte(id, '#'); hash >= 0 {
+				id = id[hash+1:]
+			}
+			if f := webDocumentSVGFilter(doc, strings.TrimSpace(id)); f != nil {
+				webApplySVGFilterToBuffer(f, buf, w, h, scale)
+			}
 		case "grayscale":
 			amt := webFilterAmount(args, 1)
 			webFilterColorMatrix(buf, func(r, g, b float64) (float64, float64, float64) {

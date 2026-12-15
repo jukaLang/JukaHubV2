@@ -845,6 +845,594 @@ int main(int argc, char **argv) {
               "and the mode edge-to-edge writes back is the value a later read gets", NULL);
     }
 
+    /* 12. Round thirty-seven: the reflection, boxing, thread-local, charset,
+     * animation and Android service members that Flashlight and ffupdater
+     * asked for during launch. Each check drives the runtime member itself. */
+    {
+        ApakJObject *inst = NULL, *cls = NULL, *arr = NULL, *item = NULL, *sb = NULL;
+        ApakJObject *sbCls = NULL, *tvCls = NULL, *btnCls = NULL, *tv = NULL, *btn = NULL;
+        ApakJObject *va = NULL, *fa = NULL, *sl = NULL, *it = NULL, *tl = NULL, *val = NULL;
+        ApakJObject *o = NULL, *ce = NULL, *cause = NULL, *empty = NULL, *pt = NULL, *dc = NULL;
+        ApakJObject *charset = NULL, *app = NULL;
+        ApakJObject **items = NULL;
+        ApakJValue a[3], r, v;
+        const char *s = NULL;
+        int cnt = 0, len = 0, ok;
+
+        memset(&a, 0, sizeof a);
+        a[0].i = 7;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/lang/Integer", "valueOf",
+                                 "(I)Ljava/lang/Integer;", a, &r);
+        inst = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        if (call(inst, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) cls = (ApakJObject *)r.l;
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("MAX_VALUE");
+        memset(&r, 0, sizeof r);
+        call(cls, "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", a, &r);
+        item = (ApakJObject *)r.l;
+        memset(&a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        call(item, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", a, &r);
+        memset(&v, 0, sizeof v);
+        check(r.l && apak_jniIsInstance((ApakJObject *)r.l, "java/lang/Integer") &&
+                  call((ApakJObject *)r.l, "intValue", "()I", NULL, &v) == 0 && v.i == 2147483647,
+              "Field.get of a static int field answers a boxed Integer with its value", NULL);
+
+        tv = apak_jniNewInstance("android/widget/TextView");
+        btn = apak_jniNewInstance("android/widget/Button");
+        memset(&r, 0, sizeof r);
+        if (call(tv, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) tvCls = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        if (call(btn, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) btnCls = (ApakJObject *)r.l;
+        memset(&a, 0, sizeof a);
+        a[0].l = btnCls;
+        memset(&r, 0, sizeof r);
+        call(tvCls, "isAssignableFrom", "(Ljava/lang/Class;)Z", a, &r);
+        check(r.z == 1, "Class.isAssignableFrom says a Button is a TextView", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].l = tvCls;
+        memset(&r, 0, sizeof r);
+        call(btnCls, "isAssignableFrom", "(Ljava/lang/Class;)Z", a, &r);
+        check(r.z == 0, "and says a TextView is not a Button", NULL);
+
+        sb = apak_jniNewInstance("java/lang/StringBuilder");
+        memset(&r, 0, sizeof r);
+        if (call(sb, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) sbCls = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(sbCls, "getConstructors", "()[Ljava/lang/reflect/Constructor;", NULL, &r);
+        arr = (ApakJObject *)r.l;
+        items = arr ? (ApakJObject **)apak_jniArrayData(arr, &cnt, NULL) : NULL;
+        ok = arr && cnt > 0 && items && items[0];
+        if (ok) {
+            item = items[0];
+            memset(&r, 0, sizeof r);
+            call(item, "getParameterTypes", "()[Ljava/lang/Class;", NULL, &r);
+            pt = (ApakJObject *)r.l;
+            ok = pt != NULL;
+        }
+        check(ok, "Class.getConstructors lists StringBuilder's constructors with parameter types", NULL);
+        memset(&v, 0, sizeof v);
+        call(item, "getModifiers", "()I", NULL, &v);
+        memset(&r, 0, sizeof r);
+        call(item, "getDeclaringClass", "()Ljava/lang/Class;", NULL, &r);
+        dc = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(dc, "getName", "()Ljava/lang/String;", NULL, &r);
+        if (r.l) s = apak_jniStringUtf((ApakJObject *)r.l);
+        check(item && v.i == 1 && s && (strcmp(s, "java/lang/StringBuilder") == 0 ||
+                                       strcmp(s, "java.lang.StringBuilder") == 0),
+              "a constructor knows its declaring class and public modifier", NULL);
+        empty = apak_jniNewArray('L', 0, "java/lang/Class");
+        memset(&a, 0, sizeof a);
+        a[0].l = empty;
+        memset(&r, 0, sizeof r);
+        call(sbCls, "getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", a, &r);
+        check(r.l != NULL, "Class.getDeclaredConstructor with no parameter types finds the no-arg constructor", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].i = 1;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/lang/Integer", "numberOfLeadingZeros", "(I)I", a, &r);
+        check(r.i == 31, "Integer.numberOfLeadingZeros answers 31 for 1", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("juka.no.such.property");
+        a[1].j = 12345;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/lang/Long", "getLong",
+                                 "(Ljava/lang/String;J)Ljava/lang/Long;", a, &r);
+        memset(&v, 0, sizeof v);
+        check(r.l && apak_jniIsInstance((ApakJObject *)r.l, "java/lang/Long") &&
+                  call((ApakJObject *)r.l, "longValue", "()J", NULL, &v) == 0 && v.j == 12345,
+              "Long.getLong with a missing name answers the default Long", NULL);
+
+        tl = apak_jniNewInstance("java/lang/ThreadLocal");
+        val = apak_jniNewString("stored");
+        memset(&a, 0, sizeof a);
+        a[0].l = val;
+        call(tl, "set", "(Ljava/lang/Object;)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(tl, "get", "()Ljava/lang/Object;", NULL, &r);
+        check(tl && r.l == val, "ThreadLocal.get reads back the object set on the same thread", NULL);
+
+        fa = apak_jniNewArray('F', 2, NULL);
+        {
+            float *fp = fa ? (float *)apak_jniArrayData(fa, &len, NULL) : NULL;
+            if (fp && len >= 2) {
+                fp[0] = 0.0f;
+                fp[1] = 1.0f;
+            }
+        }
+        memset(&a, 0, sizeof a);
+        a[0].l = fa;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "android/animation/ValueAnimator", "ofFloat",
+                                 "([F)Landroid/animation/ValueAnimator;", a, &r);
+        va = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(va, "getAnimatedValue", "()Ljava/lang/Object;", NULL, &r);
+        memset(&v, 0, sizeof v);
+        check(va && r.l && apak_jniIsInstance((ApakJObject *)r.l, "java/lang/Float") &&
+                  call((ApakJObject *)r.l, "floatValue", "()F", NULL, &v) == 0 && nearf(v.f, 1.0f),
+              "ValueAnimator.ofFloat holds the last value it was built from", NULL);
+        call(va, "start", "()V", NULL, NULL);
+        memset(&r, 0, sizeof r);
+        call(va, "isRunning", "()Z", NULL, &r);
+        memset(&v, 0, sizeof v);
+        call(va, "getAnimatedFraction", "()F", NULL, &v);
+        check(r.z == 1 && nearf(v.f, 1.0f), "ValueAnimator.start marks it running with fraction 1", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("UTF-8");
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/nio/charset/Charset", "forName",
+                                 "(Ljava/lang/String;)Ljava/nio/charset/Charset;", a, &r);
+        charset = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(charset, "name", "()Ljava/lang/String;", NULL, &r);
+        s = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+        check(charset && s && strcmp(s, "UTF-8") == 0,
+              "Charset.forName(\"UTF-8\") names its charset UTF-8", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("UTF-8");
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/nio/charset/Charset", "isSupported",
+                                 "(Ljava/lang/String;)Z", a, &r);
+        check(r.z == 1, "Charset.isSupported knows UTF-8", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].l = sbCls;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/util/ServiceLoader", "load",
+                                 "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", a, &r);
+        sl = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(sl, "iterator", "()Ljava/util/Iterator;", NULL, &r);
+        it = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(it, "hasNext", "()Z", NULL, &r);
+        check(sl && it && r.z == 0,
+              "ServiceLoader.load answers a loader whose iterator has no providers", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].j = 0;
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "android/content/pm/PackageManager$PackageInfoFlags", "of",
+                                 "(J)Landroid/content/pm/PackageManager$PackageInfoFlags;", a, &r);
+        check(r.l && apak_jniIsInstance((ApakJObject *)r.l, "android/content/pm/PackageManager$PackageInfoFlags"),
+              "PackageManager.PackageInfoFlags.of answers a real flags object", NULL);
+
+        o = apak_jniNewInstance("android/graphics/drawable/ShapeDrawable");
+        memset(&r, 0, sizeof r);
+        call(o, "getPaint", "()Landroid/graphics/Paint;", NULL, &r);
+        check(o && r.l != NULL, "ShapeDrawable.getPaint answers a Paint, not null", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("alarm");
+        memset(&r, 0, sizeof r);
+        call(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", a, &r);
+        check(r.l && apak_jniIsInstance((ApakJObject *)r.l, "android/app/AlarmManager"),
+              "Context.getSystemService(\"alarm\") answers a real AlarmManager", NULL);
+
+        o = apak_jniNewInstance("android/graphics/drawable/LayerDrawable");
+        memset(&r, 0, sizeof r);
+        if (o) call(o, "getNumberOfLayers", "()I", NULL, &r);
+        check(o && apak_jniIsInstance(o, "android/graphics/drawable/Drawable") && r.i == 0,
+              "LayerDrawable is a Drawable with zero layers", NULL);
+
+        memset(&r, 0, sizeof r);
+        apak_jniCallStaticMethod(apak_jniMainEnv(), "java/lang/Thread", "currentThread",
+                                 "()Ljava/lang/Thread;", NULL, &r);
+        o = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        call(o, "getUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;", NULL, &r);
+        check(r.l && apak_jniIsInstance((ApakJObject *)r.l, "java/lang/Thread$UncaughtExceptionHandler"),
+              "Thread.getUncaughtExceptionHandler answers the default handler", NULL);
+
+        ce = apak_jniNewInstance("java/util/concurrent/CancellationException");
+        cause = apak_jniNewInstance("java/lang/Throwable");
+        memset(&a, 0, sizeof a);
+        a[0].l = cause;
+        memset(&r, 0, sizeof r);
+        call(ce, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", a, &r);
+        check(ce && apak_jniIsInstance(ce, "java/lang/Exception") && r.l == ce,
+              "CancellationException.initCause answers the exception it was given", NULL);
+
+        memset(&a, 0, sizeof a);
+        a[0].j = 1000000;
+        ok = apak_jniCallStaticMethod(apak_jniMainEnv(), "java/util/concurrent/locks/LockSupport", "parkNanos",
+                                      "(J)V", a, NULL);
+        check(ok == 0, "LockSupport.parkNanos completes", NULL);
+
+        memset(&r, 0, sizeof r);
+        call(activity, "getApplication", "()Landroid/app/Application;", NULL, &r);
+        app = (ApakJObject *)r.l;
+        check(app != NULL && apak_jniIsInstance(app, "android/app/Application"),
+              "Activity.getApplication answers the runtime's real Application", NULL);
+
+        /* The corpus fixes: each one was a launch-path gap a real APK hit. */
+        {
+            ApakJObject *cls = NULL, *tm, *key, *val, *cs, *str;
+            ApakJValue aa[2], sv, mv;
+            memset(&r, 0, sizeof r);
+            call(activity, "getClass", "()Ljava/lang/Class;", NULL, &r);
+            cls = (ApakJObject *)r.l;
+            memset(&aa, 0, sizeof aa);
+            aa[0].l = activity;
+            memset(&r, 0, sizeof r);
+            call(cls, "cast", "(Ljava/lang/Object;)Ljava/lang/Object;", aa, &r);
+            check(cls && r.l == activity, "Class.cast answers the object it was given", NULL);
+
+            memset(&sv, 0, sizeof sv);
+            memset(&mv, 0, sizeof mv);
+            check(apak_jniStaticGet("java/io/File", "separator", &sv) == 0 && sv.l &&
+                      apak_jniStaticGet("java/io/File", "pathSeparator", &mv) == 0 && mv.l,
+                  "File.separator and File.pathSeparator are real strings", NULL);
+            memset(&sv, 0, sizeof sv);
+            check(apak_jniStaticGet("java/io/File", "separatorChar", &sv) == 0 && sv.c == '/',
+                  "File.separatorChar is '/'", NULL);
+
+            memset(&sv, 0, sizeof sv);
+            check(apak_jniStaticGet("java/util/Locale", "ROOT", &sv) == 0 && sv.l,
+                  "Locale.ROOT is a real Locale", NULL);
+            str = apak_jniNewString("MiXeD");
+            memset(&aa, 0, sizeof aa);
+            aa[0].l = (ApakJObject *)sv.l;
+            memset(&r, 0, sizeof r);
+            call(str, "toLowerCase", "(Ljava/util/Locale;)Ljava/lang/String;", aa, &r);
+            check(r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "mixed") == 0,
+                  "String.toLowerCase(Locale) lowercases the text", NULL);
+
+            tm = apak_jniNewInstance("java/util/TreeMap");
+            key = apak_jniNewString("k");
+            val = apak_jniNewString("v");
+            memset(&aa, 0, sizeof aa);
+            aa[0].l = key;
+            aa[1].l = val;
+            memset(&r, 0, sizeof r);
+            call(tm, "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", aa, &r);
+            memset(&r, 0, sizeof r);
+            call(tm, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", aa, &r);
+            check(tm && r.l == val, "TreeMap.put/get keeps the value", NULL);
+
+            memset(&aa, 0, sizeof aa);
+            aa[0].i = 16;
+            check(call(apak_jniNewInstance("java/util/ArrayList"), "ensureCapacity", "(I)V", aa, NULL) == 0,
+                  "ArrayList.ensureCapacity completes", NULL);
+            memset(&aa, 0, sizeof aa);
+            aa[0].l = apak_jniNewString("tag");
+            aa[1].i = 3;
+            memset(&r, 0, sizeof r);
+            check(apak_jniCallStaticMethod(apak_jniMainEnv(), "android/util/Log", "isLoggable",
+                                           "(Ljava/lang/String;I)Z", aa, &r) == 0 && r.z == 1,
+                  "Log.isLoggable answers true", NULL);
+
+            memset(&sv, 0, sizeof sv);
+            check(apak_jniStaticGet("java/nio/charset/StandardCharsets", "UTF_8", &sv) == 0 && sv.l,
+                  "StandardCharsets.UTF_8 is a real Charset", NULL);
+            memset(&aa, 0, sizeof aa);
+            aa[0].l = NULL;
+            aa[1].j = 1000000;
+            check(apak_jniCallStaticMethod(apak_jniMainEnv(), "java/util/concurrent/locks/LockSupport",
+                                           "parkNanos", "(Ljava/lang/Object;J)V", aa, NULL) == 0,
+                  "LockSupport.parkNanos(Object,long) completes", NULL);
+
+            str = apak_jniNewString("abcd");
+            cs = apak_jniNewArray('C', 4, NULL);
+            memset(&aa, 0, sizeof aa);
+            aa[0].i = 1;
+            aa[1].i = 3;
+            aa[2].l = cs;
+            aa[3].i = 0;
+            check(call(str, "getChars", "(II[CI)V", aa, NULL) == 0 &&
+                      apak_jniArrayData(cs, NULL, NULL) && ((uint16_t *)apak_jniArrayData(cs, NULL, NULL))[0] == 'b',
+                  "String.getChars copies the requested range", NULL);
+
+            memset(&sv, 0, sizeof sv);
+            memset(&mv, 0, sizeof mv);
+            if (apak_jniStaticGet("java/util/concurrent/TimeUnit", "SECONDS", &sv) == 0 &&
+                apak_jniStaticGet("java/util/concurrent/TimeUnit", "MILLISECONDS", &mv) == 0) {
+                memset(&aa, 0, sizeof aa);
+                aa[0].j = 2;
+                aa[1].l = (ApakJObject *)mv.l;
+                memset(&r, 0, sizeof r);
+                call((ApakJObject *)sv.l, "convert", "(JLjava/util/concurrent/TimeUnit;)J", aa, &r);
+                check(r.j == 2000, "TimeUnit.convert reads the target unit from argument 1", NULL);
+            }
+        }
+    }
+
+    /* 13. Round thirty-eight: the runtime members Material Files needed to
+     * draw its first frame (optional native libraries, resource names and
+     * full-form getIdentifier, theme/style color state lists, Unsafe array
+     * operations, java.net.URI, UUID, Class.getEnumConstants/getModifiers and
+     * ViewGroup.addView(child, index)). */
+    {
+        ApakJObject *res = NULL, *cls = NULL, *unsafe = NULL, *oa = NULL, *ia = NULL, *la = NULL;
+        ApakJObject *ta = NULL, *parent = NULL, *child = NULL, *attrs = NULL, *th = NULL;
+        ApakJValue a[5], r, v;
+        const char *txt = NULL;
+        int mods = 0, ok = 0;
+
+        memset(&a, 0, sizeof a);
+        a[0].l = apak_jniNewString("hiddenapi");
+        memset(&r, 0, sizeof r);
+        check(apak_jniCallStaticMethod(apak_jniMainEnv(), "java/lang/System", "loadLibrary",
+                                       "(Ljava/lang/String;)V", a, &r) == 0 &&
+                  !apak_jniExceptionPending(apak_jniMainEnv()),
+              "System.loadLibrary(\"hiddenapi\") is optional on the host and does not throw", NULL);
+        check(apak_jniFindClass("java/lang/InternalError") != NULL,
+              "java.lang.InternalError is a throwable class in the runtime table", NULL);
+
+        memset(&r, 0, sizeof r);
+        if (call(activity, "getResources", "()Landroid/content/res/Resources;", NULL, &r) == 0)
+            res = (ApakJObject *)r.l;
+        check(res != NULL, "Activity.getResources answers a Resources object", NULL);
+        if (res) {
+            memset(&a, 0, sizeof a);
+            a[0].i = (int)FX_STRING_HELLO;
+            memset(&r, 0, sizeof r);
+            call(res, "getString", "(I)Ljava/lang/String;", a, &r);
+            txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+            check(txt && strcmp(txt, "Hello from a layout") == 0,
+                  "Resources.getString reads the APK string instead of resource_<id>", txt ? txt : "(null)");
+            memset(&a, 0, sizeof a);
+            a[0].i = (int)FX_STRING_HELLO;
+            memset(&r, 0, sizeof r);
+            call(res, "getResourceName", "(I)Ljava/lang/String;", a, &r);
+            txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+            check(txt && strcmp(txt, "com.example.layoutfixture:string/hello") == 0,
+                  "Resources.getResourceName answers package:type/entry", txt ? txt : "(null)");
+            memset(&a, 0, sizeof a);
+            a[0].i = (int)FX_STRING_HELLO;
+            memset(&r, 0, sizeof r);
+            call(res, "getResourceEntryName", "(I)Ljava/lang/String;", a, &r);
+            txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+            check(txt && strcmp(txt, "hello") == 0,
+                  "Resources.getResourceEntryName answers the entry name", txt ? txt : "(null)");
+            memset(&a, 0, sizeof a);
+            a[0].i = (int)FX_STRING_HELLO;
+            memset(&r, 0, sizeof r);
+            call(res, "getResourceTypeName", "(I)Ljava/lang/String;", a, &r);
+            txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+            check(txt && strcmp(txt, "string") == 0,
+                  "Resources.getResourceTypeName answers the type name", txt ? txt : "(null)");
+            memset(&a, 0, sizeof a);
+            a[0].l = apak_jniNewString("com.example.layoutfixture:string/hello");
+            a[1].l = NULL;
+            a[2].l = NULL;
+            memset(&r, 0, sizeof r);
+            call(res, "getIdentifier", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", a, &r);
+            check(r.i == (int32_t)FX_STRING_HELLO,
+                  "Resources.getIdentifier reads the full package:type/entry form with null type and package",
+                  NULL);
+        }
+
+        memset(&r, 0, sizeof r);
+        if (call(activity, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) cls = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        ok = cls && call(cls, "getModifiers", "()I", NULL, &r) == 0;
+        mods = ok ? r.i : 0;
+        check((mods & 0x1) && (mods & 0x8),
+              "Class.getModifiers answers PUBLIC|STATIC for an app class", NULL);
+
+        memset(&v, 0, sizeof v);
+        ok = apak_jniStaticGet("java/util/concurrent/TimeUnit", "SECONDS", &v) == 0 && v.l;
+        cls = NULL;
+        if (ok) {
+            memset(&r, 0, sizeof r);
+            if (call((ApakJObject *)v.l, "getClass", "()Ljava/lang/Class;", NULL, &r) == 0) cls = (ApakJObject *)r.l;
+        }
+        memset(&r, 0, sizeof r);
+        ok = cls && call(cls, "getEnumConstants", "()[Ljava/lang/Object;", NULL, &r) == 0 && r.l != NULL;
+        {
+            int32_t cnt = 0;
+            ApakJObject **items = ok ? (ApakJObject **)apak_jniArrayData((ApakJObject *)r.l, &cnt, NULL) : NULL;
+            ok = ok && cnt >= 2 && items && items[0] &&
+                 apak_jniIsInstance(items[0], "java/util/concurrent/TimeUnit");
+            check(ok, "Class.getEnumConstants answers the enum's constants array", NULL);
+        }
+        cls = (ApakJObject *)apak_jniFindClass("android/text/TextUtils$TruncateAt");
+        memset(&r, 0, sizeof r);
+        if (cls) call(cls, "getEnumConstants", "()[Ljava/lang/Object;", NULL, &r);
+        {
+            int32_t cnt = 0;
+            ApakJObject **items = r.l ? (ApakJObject **)apak_jniArrayData((ApakJObject *)r.l, &cnt, NULL) : NULL;
+            check(cls && r.l && cnt >= 3 && items && items[0] &&
+                      apak_jniIsInstance(items[0], "android/text/TextUtils$TruncateAt"),
+                  "Class.getEnumConstants gathers a framework enum's static constants (TruncateAt)", NULL);
+        }
+
+        memset(&v, 0, sizeof v);
+        ok = apak_jniStaticGet("sun/misc/Unsafe", "theUnsafe", &v) == 0 && v.l;
+        unsafe = ok ? (ApakJObject *)v.l : NULL;
+        check(unsafe != NULL, "sun.misc.Unsafe.theUnsafe is a real Unsafe", NULL);
+        if (unsafe) {
+            ApakJObject *s1 = apak_jniNewString("one"), *s2 = apak_jniNewString("two");
+            oa = apak_jniNewArray('L', 2, "java/lang/Object");
+            ia = apak_jniNewArray('I', 2, NULL);
+            la = apak_jniNewArray('J', 2, NULL);
+            memset(&a, 0, sizeof a); a[0].l = oa; a[1].j = 16; a[2].l = s1;
+            call(unsafe, "putObjectVolatile", "(Ljava/lang/Object;JLjava/lang/Object;)V", a, NULL);
+            memset(&a, 0, sizeof a); a[0].l = oa; a[1].j = 16;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "getObjectVolatile", "(Ljava/lang/Object;J)Ljava/lang/Object;", a, &r);
+            check(r.l == s1, "Unsafe array putObjectVolatile/getObjectVolatile stores an object element", NULL);
+            memset(&a, 0, sizeof a); a[0].l = oa; a[1].j = 16; a[2].l = s1; a[3].l = s2;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "compareAndSwapObject",
+                 "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z", a, &r);
+            ok = r.z == 1;
+            memset(&a, 0, sizeof a); a[0].l = oa; a[1].j = 16;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "getObjectVolatile", "(Ljava/lang/Object;J)Ljava/lang/Object;", a, &r);
+            check(ok && r.l == s2, "Unsafe.compareAndSwapObject swaps an array element", NULL);
+            memset(&a, 0, sizeof a); a[0].l = ia; a[1].j = 16; a[2].i = 7;
+            call(unsafe, "putIntVolatile", "(Ljava/lang/Object;JI)V", a, NULL);
+            memset(&a, 0, sizeof a); a[0].l = ia; a[1].j = 16; a[2].i = 7; a[3].i = 9;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "compareAndSwapInt", "(Ljava/lang/Object;JII)Z", a, &r);
+            ok = r.z == 1;
+            memset(&a, 0, sizeof a); a[0].l = ia; a[1].j = 16;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "getIntVolatile", "(Ljava/lang/Object;J)I", a, &r);
+            check(ok && r.i == 9, "Unsafe compares and swaps an int array element", NULL);
+            memset(&a, 0, sizeof a); a[0].l = la; a[1].j = 16; a[2].j = (int64_t)0x123456789LL;
+            call(unsafe, "putLongVolatile", "(Ljava/lang/Object;JJ)V", a, NULL);
+            memset(&a, 0, sizeof a); a[0].l = la; a[1].j = 16;
+            a[2].j = (int64_t)0x123456789LL; a[3].j = (int64_t)0x12345678aLL;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "compareAndSwapLong", "(Ljava/lang/Object;JJJ)Z", a, &r);
+            ok = r.z == 1;
+            memset(&a, 0, sizeof a); a[0].l = la; a[1].j = 16;
+            memset(&r, 0, sizeof r);
+            call(unsafe, "getLongVolatile", "(Ljava/lang/Object;J)J", a, &r);
+            check(ok && r.j == (int64_t)0x12345678aLL,
+                  "Unsafe compares and swaps a long array element", NULL);
+        }
+
+        {
+            ApakJObject *uri = NULL;
+            memset(&a, 0, sizeof a);
+            a[0].l = apak_jniNewString("file:///storage/emulated/0");
+            memset(&r, 0, sizeof r);
+            apak_jniCallStaticMethod(apak_jniMainEnv(), "java/net/URI", "create",
+                                     "(Ljava/lang/String;)Ljava/net/URI;", a, &r);
+            uri = (ApakJObject *)r.l;
+            check(uri != NULL, "java.net.URI.create builds a URI", NULL);
+            if (uri) {
+                memset(&r, 0, sizeof r);
+                call(uri, "getScheme", "()Ljava/lang/String;", NULL, &r);
+                txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+                check(txt && strcmp(txt, "file") == 0, "URI.getScheme answers file", txt ? txt : "(null)");
+                memset(&r, 0, sizeof r);
+                call(uri, "getPath", "()Ljava/lang/String;", NULL, &r);
+                txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+                check(txt && strcmp(txt, "/storage/emulated/0") == 0,
+                      "URI.getPath answers the path", txt ? txt : "(null)");
+                memset(&r, 0, sizeof r);
+                call(uri, "getHost", "()Ljava/lang/String;", NULL, &r);
+                txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+                check(txt && strcmp(txt, "") == 0,
+                      "URI.getHost answers an empty host for file:///", txt ? txt : "(null)");
+            }
+        }
+
+        {
+            ApakJObject *u = NULL, *u2 = NULL;
+            memset(&r, 0, sizeof r);
+            apak_jniCallStaticMethod(apak_jniMainEnv(), "java/util/UUID", "randomUUID",
+                                     "()Ljava/util/UUID;", NULL, &r);
+            u = (ApakJObject *)r.l;
+            check(u != NULL, "java.util.UUID.randomUUID answers a UUID", NULL);
+            if (u) {
+                memset(&r, 0, sizeof r);
+                call(u, "toString", "()Ljava/lang/String;", NULL, &r);
+                txt = r.l ? apak_jniStringUtf((ApakJObject *)r.l) : NULL;
+                check(txt && strlen(txt) == 36 && txt[8] == '-' && txt[13] == '-',
+                      "UUID.toString answers the canonical 36-character string", txt ? txt : "(null)");
+                if (txt && strlen(txt) == 36) {
+                    memset(&a, 0, sizeof a);
+                    a[0].l = apak_jniNewString(txt);
+                    memset(&r, 0, sizeof r);
+                    apak_jniCallStaticMethod(apak_jniMainEnv(), "java/util/UUID", "fromString",
+                                             "(Ljava/lang/String;)Ljava/util/UUID;", a, &r);
+                    u2 = (ApakJObject *)r.l;
+                    memset(&a, 0, sizeof a);
+                    a[0].l = u2;
+                    memset(&r, 0, sizeof r);
+                    ok = u2 && call(u, "equals", "(Ljava/lang/Object;)Z", a, &r) == 0 && r.z == 1;
+                    check(ok, "UUID.fromString round-trips the same UUID", NULL);
+                }
+            }
+        }
+
+        {
+            int32_t *vals;
+            attrs = apak_jniNewArray('I', 2, NULL);
+            vals = attrs ? (int32_t *)apak_jniArrayData(attrs, NULL, NULL) : NULL;
+            if (vals) {
+                vals[0] = (int32_t)FX_ATTR_TEXTCOLOR;
+                vals[1] = (int32_t)FX_ATTR_BACKGROUND;
+            }
+            memset(&a, 0, sizeof a);
+            a[0].i = (int32_t)FX_STYLE_THEME;
+            a[1].l = attrs;
+            memset(&r, 0, sizeof r);
+            ok = call(activity, "obtainStyledAttributes", "(I[I)Landroid/content/res/TypedArray;", a, &r) == 0 &&
+                 r.l != NULL;
+            ta = ok ? (ApakJObject *)r.l : NULL;
+            check(ta != NULL, "obtainStyledAttributes(style, attrs) answers a TypedArray for the fixture style",
+                  NULL);
+            if (ta) {
+                memset(&a, 0, sizeof a); a[0].i = 0; a[1].i = 0;
+                memset(&r, 0, sizeof r);
+                call(ta, "getColor", "(II)I", a, &r);
+                check(r.i == (int32_t)0xffffffffu, "TypedArray.getColor resolves a style's color reference", NULL);
+                memset(&a, 0, sizeof a); a[0].i = 0;
+                memset(&r, 0, sizeof r);
+                call(ta, "getColorStateList", "(I)Landroid/content/res/ColorStateList;", a, &r);
+                check(r.l != NULL, "TypedArray.getColorStateList answers a non-null ColorStateList", NULL);
+                memset(&a, 0, sizeof a); a[0].i = 1; a[1].i = 0;
+                memset(&r, 0, sizeof r);
+                call(ta, "getColor", "(II)I", a, &r);
+                check(r.i == (int32_t)0xff8a8a8au,
+                      "a framework color reference resolves to the fallback color", NULL);
+                memset(&a, 0, sizeof a); a[0].i = 1;
+                memset(&r, 0, sizeof r);
+                call(ta, "getColorStateList", "(I)Landroid/content/res/ColorStateList;", a, &r);
+                check(r.l != NULL,
+                      "and getColorStateList answers a non-null ColorStateList for it", NULL);
+            }
+            memset(&a, 0, sizeof a); a[0].i = (int32_t)FX_STYLE_THEME;
+            call(activity, "setTheme", "(I)V", a, NULL);
+            memset(&r, 0, sizeof r);
+            th = call(activity, "getTheme", "()Landroid/content/res/Resources$Theme;", NULL, &r) == 0 ?
+                 (ApakJObject *)r.l : NULL;
+            memset(&a, 0, sizeof a); a[0].l = attrs;
+            memset(&r, 0, sizeof r);
+            ok = th && call(th, "obtainStyledAttributes", "([I)Landroid/content/res/TypedArray;", a, &r) == 0 &&
+                 r.l != NULL;
+            ta = ok ? (ApakJObject *)r.l : NULL;
+            memset(&a, 0, sizeof a); a[0].i = 0;
+            memset(&r, 0, sizeof r);
+            ok = ta && call(ta, "getColorStateList", "(I)Landroid/content/res/ColorStateList;", a, &r) == 0 &&
+                 r.l != NULL;
+            check(ok, "Theme.obtainStyledAttributes resolves the theme's color to a ColorStateList", NULL);
+        }
+
+        parent = apak_jniNewInstance("android/widget/LinearLayout");
+        child = apak_jniNewInstance("android/widget/TextView");
+        memset(&a, 0, sizeof a);
+        a[0].l = child;
+        a[1].i = 0;
+        ok = parent && child && call(parent, "addView", "(Landroid/view/View;I)V", a, NULL) == 0 &&
+             getInt(parent, "getChildCount", &mods) && mods == 1;
+        check(ok, "ViewGroup.addView(child, index) adds without treating the index as LayoutParams", NULL);
+    }
+
     printf("%s: %d check%s failed\n", failures ? "FAILURE" : "SUCCESS", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

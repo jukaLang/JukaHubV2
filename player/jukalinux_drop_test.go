@@ -38,6 +38,22 @@ func TestJukaLinuxDropLandsOnTheDesktop(t *testing.T) {
 		t.Fatal("a dropped text file did not open in the editor")
 	}
 
+	// A .jpeg picture dropped on the desktop opens in the JukaHub window's
+	// picture viewer, even when it is larger than the Text Editor's limit.
+	closeImageViewer()
+	defer closeImageViewer()
+	jpeg := filepath.Join(dir, "photo.jpeg")
+	jlxTestWriteJPEG(t, jpeg, jlxEditMaxBytes+1024)
+	pollDropEvent(g.cfg, &sdl.DropEvent{Type: sdl.DROPFILE, File: jpeg})
+	v := jlxViewWindow()
+	if v == nil {
+		t.Fatal("a dropped .jpeg did not bring up the JukaHub window")
+	}
+	if jlx.activeWin != v.id {
+		t.Fatal("a dropped .jpeg left the JukaHub window behind")
+	}
+	jlxTestWaitPicture(t, "dropped .jpeg", jpeg)
+
 	// A file that does not exist says so instead of doing nothing.
 	jlxDropFile(g.cfg, filepath.Join(dir, "gone.txt"))
 	if !jlx.noticeBad {

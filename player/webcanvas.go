@@ -1131,6 +1131,133 @@ func webStrokeSubpaths(subs []webCanvasSubpath, halfW float64, capStyle, joinSty
 	return out
 }
 
+// webDashPattern normalizes a canvas line dash list into device units: an odd
+// list repeats to make pairs, non-finite and negative entries become zero, and
+// a list with no length at all is no dash (the line is solid).
+func webDashPattern(dash []float64, scale float64) []float64 {
+	if len(dash) == 0 {
+		return nil
+	}
+	if len(dash) > 64 {
+		dash = dash[:64]
+	}
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
+	}
+	out := make([]float64, 0, len(dash)+1)
+	total := 0.0
+	for _, v := range dash {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			v = 0
+		}
+		v *= scale
+		out = append(out, v)
+		total += v
+	}
+	if total <= 1e-9 {
+		return nil
+	}
+	if len(out)%2 == 1 {
+		out = append(out, out...)
+	}
+	return out
+}
+
+// webDashSubpaths cuts subpaths into the on-dash pieces of a dash pattern, as
+// canvas stroke() does: the pattern walks along the path from its start, the
+// offset picks the place in the pattern to start, and a closed subpath keeps
+// the pattern running round its loop.
+func webDashSubpaths(subs []webCanvasSubpath, dash []float64, offset float64) []webCanvasSubpath {
+	total := 0.0
+	for _, v := range dash {
+		total += v
+	}
+	if len(dash) < 2 || total <= 1e-9 {
+		return subs
+	}
+	phase := math.Mod(offset, total)
+	if phase < 0 {
+		phase += total
+	}
+	var out []webCanvasSubpath
+	for _, sp := range subs {
+		pts := sp.pts
+		if len(pts) < 2 {
+			continue
+		}
+		if sp.closed {
+			loop := make([]webCanvasPoint, len(pts)+1)
+			copy(loop, pts)
+			loop[len(pts)] = pts[0]
+			pts = loop
+		}
+		idx, remain := 0, dash[0]
+		for remain <= 1e-9 {
+			idx = (idx + 1) % len(dash)
+			remain = dash[idx]
+		}
+		for phase > 1e-9 {
+			if phase < remain {
+				remain -= phase
+				break
+			}
+			phase -= remain
+			idx = (idx + 1) % len(dash)
+			remain = dash[idx]
+			for remain <= 1e-9 {
+				idx = (idx + 1) % len(dash)
+				remain = dash[idx]
+			}
+		}
+		on := idx%2 == 0
+		var piece []webCanvasPoint
+		if on {
+			piece = []webCanvasPoint{pts[0]}
+		}
+		pieces := 0
+		for i := 1; i < len(pts) && pieces < 4096; i++ {
+			a, b := pts[i-1], pts[i]
+			dx, dy := b.X-a.X, b.Y-a.Y
+			seg := math.Hypot(dx, dy)
+			if seg <= 1e-9 {
+				continue
+			}
+			ux, uy := dx/seg, dy/seg
+			for pos := 0.0; pos < seg-1e-9 && pieces < 4096; {
+				step := math.Min(remain, seg-pos)
+				if on {
+					piece = append(piece, webCanvasPoint{a.X + ux*(pos+step), a.Y + uy*(pos+step)})
+				}
+				pos += step
+				remain -= step
+				if remain > 1e-9 {
+					continue
+				}
+				if on {
+					if len(piece) >= 2 {
+						out = append(out, webCanvasSubpath{pts: piece})
+						pieces++
+					}
+					piece = nil
+				} else {
+					piece = []webCanvasPoint{{a.X + ux*pos, a.Y + uy*pos}}
+				}
+				idx = (idx + 1) % len(dash)
+				remain = dash[idx]
+				for remain <= 1e-9 {
+					idx = (idx + 1) % len(dash)
+					remain = dash[idx]
+				}
+				on = idx%2 == 0
+			}
+		}
+		if on && len(piece) >= 2 {
+			out = append(out, webCanvasSubpath{pts: piece})
+		}
+	}
+	return out
+}
+
 func webCirclePoly(center webCanvasPoint, r float64) []webCanvasPoint {
 	steps := int(math.Ceil(2 * math.Pi * r / 2))
 	if steps < 8 {

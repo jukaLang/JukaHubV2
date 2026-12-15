@@ -936,6 +936,7 @@ static ApakJObject *obj(const void *p) {
     apak_jniLogOnce("bad-ref", "the game passed %p, which is not a JNI reference — treated as null", p);
     return NULL;
 }
+int apak_jniIsObject(const void *p) { return obj(p) != NULL; }
 
 static ApakJClass *cls(const void *p) {
     ApakJObject *o = obj(p);
@@ -3606,6 +3607,65 @@ int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v) {
     return 0;
 }
 
+int apak_jniFieldType(ApakJObject *o, const char *className, const char *name, char *type) {
+    ApakJClass *c = NULL;
+    ApakJField *f = NULL;
+    if (!name || !type) return -1;
+    lock();
+    if (o && o->magic == OBJ_MAGIC) {
+        c = o->cls;
+        if (c) computeLayoutLocked(c);
+        f = c ? findFieldLocked(c, name, NULL, 0) : NULL;
+    } else if (className) {
+        c = findClassLocked(className, 0);
+        if (c) {
+            computeLayoutLocked(c);
+            f = findFieldLocked(c, name, NULL, 1);
+        }
+    }
+    if (f) *type = f->type;
+    unlock();
+    return f ? 0 : -1;
+}
+
+int apak_jniDeclaredFieldCount(const char *className) {
+    ApakJClass *c;
+    int n = 0;
+    if (!className) return 0;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c) n = (int)c->nfields;
+    unlock();
+    return n;
+}
+int apak_jniFieldSig(const char *className, const char *name, char *buf, size_t cap) {
+    ApakJClass *c;
+    ApakJField *f = NULL;
+    if (!className || !name || !buf || !cap) return -1;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c) f = findFieldLocked(c, name, NULL, 0);
+    if (!f) f = c ? findFieldLocked(c, name, NULL, 1) : NULL;
+    if (f) snprintf(buf, cap, "%s", f->sig ? f->sig : "");
+    unlock();
+    return f ? 0 : -1;
+}
+int apak_jniDeclaredFieldAt(const char *className, int index, const char **name, const char **sig, int *isStatic) {
+    ApakJClass *c;
+    ApakJField *f = NULL;
+    if (!className || index < 0) return -1;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c && (size_t)index < c->nfields) f = c->fields[index];
+    if (f) {
+        if (name) *name = f->name;
+        if (sig) *sig = f->sig;
+        if (isStatic) *isStatic = f->isStatic;
+    }
+    unlock();
+    return f ? 0 : -1;
+}
+
 void apak_jniSetPayload(ApakJObject *o, void *payload, void (*freeFn)(void *)) {
     if (!o || o->magic != OBJ_MAGIC) return;
     lock();
@@ -3640,6 +3700,46 @@ ApakJClass *apak_jniSuperclass(ApakJClass *c) {
     return s;
 }
 
+/* The n-th method a class declares under this name (its own table, not its
+ * superclasses). Class.getConstructors() lists the <init> entries this way. */
+int apak_jniClassMethodCount(const char *className, const char *name) {
+    ApakJClass *c;
+    size_t i;
+    int n = 0;
+    if (!className || !name) return 0;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c)
+        for (i = 0; i < c->nmethods; i++) {
+            ApakJMethod *m = c->methods[i];
+            if (m && !m->phantom && m->name && strcmp(m->name, name) == 0) n++;
+        }
+    unlock();
+    return n;
+}
+const char *apak_jniClassMethodSig(const char *className, const char *name, int index) {
+    ApakJClass *c;
+    size_t i;
+    const char *sig = NULL;
+    int k = 0;
+    if (!className || !name || index < 0) return NULL;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c)
+        for (i = 0; i < c->nmethods; i++) {
+            ApakJMethod *m = c->methods[i];
+            if (m && !m->phantom && m->name && strcmp(m->name, name) == 0) {
+                if (k == index) {
+                    sig = m->sig;
+                    break;
+                }
+                k++;
+            }
+        }
+    unlock();
+    return sig;
+}
+
 int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const char *sig, const ApakJValue *args,
                        ApakJValue *ret) {
     ApakJValue local, conv[APAK_JNI_MAXARGS];
@@ -3657,6 +3757,25 @@ int apak_jniCallMethod(void *env, ApakJObject *self, const char *name, const cha
     return 0;
 }
 
+/* Call a static method of a named class (Method.invoke(null, ...)). */
+int apak_jniCallStaticMethod(void *env, const char *className, const char *name, const char *sig,
+                             const ApakJValue *args, ApakJValue *ret) {
+    ApakJValue local, conv[APAK_JNI_MAXARGS];
+    ApakJClass *c;
+    ApakJMethod *m;
+    if (!ret) ret = &local;
+    memset(ret, 0, sizeof *ret);
+    if (!className || !name || !sig) return -1;
+    lock();
+    c = findClassLocked(className, 1);
+    m = c ? lookupMethod(c, name, sig, 1) : NULL;
+    unlock();
+    if (!m) return -1;
+    argsFromA(m, args, conv);
+    invoke(E(env ? env : g_mainEnv), CALL_STATIC, NULL, c, m, conv, ret);
+    return 0;
+}
+
 const char *apak_jniObjectClassName(ApakJObject *o) {
     if (!o || o->magic != OBJ_MAGIC || o->kind != K_INSTANCE || !o->cls) return "?";
     return o->cls->name ? o->cls->name : "?";
@@ -3669,6 +3788,15 @@ int apak_jniIsInstance(ApakJObject *o, const char *className) {
     lock();
     c = findClassLocked(className, 0);
     r = c && isSubclassLocked(o->cls, c);
+    unlock();
+    return r;
+}
+
+int apak_jniIsSubclass(ApakJClass *sub, ApakJClass *sup) {
+    int r;
+    if (!sub || !sup) return 0;
+    lock();
+    r = isSubclassLocked(sub, sup);
     unlock();
     return r;
 }

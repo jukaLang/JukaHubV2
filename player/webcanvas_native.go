@@ -29,6 +29,8 @@ type webCanvasOpIn struct {
 	ML     float64           `json:"ml"`
 	Alpha  float64           `json:"alpha"`
 	Rule   string            `json:"rule"`
+	Dash   []float64         `json:"dash"` // setLineDash segments, in user units
+	DashAt float64           `json:"do"`   // lineDashOffset
 	Region int               `json:"region"`
 	URL    string            `json:"url"`
 	Src    int               `json:"src"`
@@ -188,7 +190,11 @@ func (c *webCanvas) applyOp(s *webJSSession, op string, in *webCanvasOpIn) {
 		c.fillWithPaint(c.currentPolys(), evenOdd, in.Alpha, paint, m)
 	case "stroke":
 		h := webStrokeHalfWidth(in.LW, m)
-		polys := webStrokeSubpaths(c.path, h, webCanvasCapName(in.Cap), webCanvasJoinName(in.Join), in.ML)
+		subs := c.path
+		if dash := webDashPattern(in.Dash, math.Sqrt(math.Abs(m.det()))); dash != nil {
+			subs = webDashSubpaths(subs, dash, in.DashAt*math.Sqrt(math.Abs(m.det())))
+		}
+		polys := webStrokeSubpaths(subs, h, webCanvasCapName(in.Cap), webCanvasJoinName(in.Join), in.ML)
 		paint := webCanvasResolvePaint(in.Paint)
 		c.fillWithPaint(polys, false, in.Alpha, paint, m)
 	case "clip":
@@ -210,6 +216,9 @@ func (c *webCanvas) applyOp(s *webJSSession, op string, in *webCanvasOpIn) {
 			poly := webCanvasRectPoly(m, in.A[0], in.A[1], in.A[2], in.A[3])
 			h := webStrokeHalfWidth(in.LW, m)
 			subs := []webCanvasSubpath{{pts: poly, closed: true}}
+			if dash := webDashPattern(in.Dash, math.Sqrt(math.Abs(m.det()))); dash != nil {
+				subs = webDashSubpaths(subs, dash, in.DashAt*math.Sqrt(math.Abs(m.det())))
+			}
 			polys := webStrokeSubpaths(subs, h, webCanvasCapName(in.Cap), webCanvasJoinName(in.Join), in.ML)
 			paint := webCanvasResolvePaint(in.Paint)
 			c.fillWithPaint(polys, false, in.Alpha, paint, m)

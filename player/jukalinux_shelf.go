@@ -48,6 +48,8 @@ type jlxShelfItem struct {
 	pinned  bool
 	running bool
 	active  bool
+	// place is where the app's front window sits, for the shelf's mark.
+	place int
 }
 
 type jlxShelfGeom struct {
@@ -145,6 +147,31 @@ func jlxAppState(config *Config, app jlxApp) (running, active bool) {
 	return running, active
 }
 
+// jlxAppPlace is where an app's front window sits: the focused one when it
+// has the focus, else the top one on this workspace. A program with no
+// window, or an empty shelf item, is normal.
+func jlxAppPlace(app jlxApp) int {
+	if jlxAppInView(app) {
+		if v := jlxViewWindow(); v != nil && v.workspace == jlx.workspace {
+			return v.place
+		}
+		return jlxPlaceNormal
+	}
+	key := jlxAppKey(app)
+	focused := jlxActiveWindow()
+	place := jlxPlaceNormal
+	for _, w := range jlx.wins {
+		if w.app != key || w.workspace != jlx.workspace {
+			continue
+		}
+		if w == focused {
+			return w.place
+		}
+		place = w.place
+	}
+	return place
+}
+
 // jlxPins is the shelf's pinned apps, in order.
 func jlxPins() []string {
 	raw := strings.TrimSpace(jlx.state.Pins)
@@ -218,7 +245,7 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 		if running && jlxAppInView(app) {
 			viewShown = true
 		}
-		items = append(items, jlxShelfItem{app: app, key: key, pinned: pinned, running: running, active: active})
+		items = append(items, jlxShelfItem{app: app, key: key, pinned: pinned, running: running, active: active, place: jlxAppPlace(app)})
 	}
 	for _, key := range jlxPins() {
 		add(key, true)
@@ -960,16 +987,40 @@ func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string,
 	pad := rect.W / 4
 	jlxDrawAppIcon(r, it.app, sdl.Rect{X: rect.X + pad, Y: rect.Y + pad, W: rect.W - 2*pad, H: rect.H - 2*pad}, jlxIconInk(L))
 	if it.running {
-		// The mark of an open app; longer under the one in front.
+		// The mark of an open app; longer under the one in front. On a
+		// horizontal shelf the mark also mirrors the front window's edge:
+		// full width for maximized, the left or right half for a snap.
 		n := rect.W / 4
-		if it.active {
-			n = rect.W / 2
+		start := rect.X + (rect.W-n)/2
+		if horizontal {
+			if it.active {
+				n = rect.W / 2
+				switch it.place {
+				case jlxPlaceMax:
+					n, start = rect.W-4, rect.X+2
+				case jlxPlaceLeft:
+					start = rect.X + 2
+				case jlxPlaceRight:
+					start = rect.X + rect.W - 2 - n
+				default:
+					start = rect.X + (rect.W-n)/2
+				}
+			}
+		} else if it.active {
+			n = rect.H / 2
+			if it.place == jlxPlaceMax {
+				n = rect.H - 4
+			}
 		}
 		jlxSetColor(r, L.accent)
 		if horizontal {
-			_ = r.FillRect(&sdl.Rect{X: rect.X + (rect.W-n)/2, Y: rect.Y + rect.H + 2, W: n, H: 3})
+			_ = r.FillRect(&sdl.Rect{X: start, Y: rect.Y + rect.H + 2, W: n, H: 3})
 		} else {
-			_ = r.FillRect(&sdl.Rect{X: rect.X - 5, Y: rect.Y + (rect.H-n)/2, W: 3, H: n})
+			start = rect.Y + (rect.H-n)/2
+			if it.active && it.place == jlxPlaceMax {
+				start = rect.Y + 2
+			}
+			_ = r.FillRect(&sdl.Rect{X: rect.X - 5, Y: start, W: 3, H: n})
 		}
 	}
 	jlxAddHit(id, rect, true, func(c *Config) {

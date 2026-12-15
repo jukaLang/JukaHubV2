@@ -347,61 +347,6 @@ func jlxDrawStore(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	jlxScrollMark(r, L, list, first, last-first, len(jlx.store))
 }
 
-// ── Camera ───────────────────────────────────────────────────────────────
-
-func jlxOpenCamera(config *Config) {
-	jlxWinOpenSingle(jlxWinCamera, "camera", "Camera", "camera", 600, 400, 380, 240)
-}
-
-func jlxCameraDevices() []string {
-	matches, _ := filepath.Glob("/dev/video*")
-	sort.Strings(matches)
-	return matches
-}
-
-func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
-	m := jlxM()
-	devices := jlxCameraDevices()
-	scanW := jlxWinButtonW(config, "Rescan")
-	const footNote = "Live preview is not connected yet; the device list is live."
-	noteX := body.X + 2*m.pad + scanW
-	stackNote := body.X+body.W-m.pad-noteX < jlxTextWidth(config, "caption", footNote)
-	footH := m.btnH + 2*m.pad
-	if stackNote {
-		footH += 2*m.lineH[jlxRoleCaption] + jlxS(4) + m.gap
-	}
-	preview := sdl.Rect{X: body.X + m.pad, Y: body.Y + m.pad, W: body.W - 2*m.pad, H: body.H - footH - m.pad}
-	jlxPanel(r, preview, jlxS(12), sdl.Color{R: 0, G: 0, B: 0, A: 255}, L.border)
-	cx := preview.X + preview.W/2
-	pale := L.muted
-	big := jlxS(56)
-	lhBody, lhCap := m.lineH[jlxRoleBody], m.lineH[jlxRoleCaption]
-	top := preview.Y + (preview.H-big-m.gap-lhBody-lhCap)/2
-	if top < preview.Y+m.gap {
-		top = preview.Y + m.gap
-	}
-	iconDraw(r, "camera", sdl.Rect{X: cx - big/2, Y: top, W: big, H: big}, pale)
-	room := preview.W - 4*m.pad
-	if len(devices) == 0 {
-		jlxCenterText(r, config, "body", jlxTruncate(config, "body", "No camera found", room), pale, cx, top+big+m.gap)
-		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", "Connect a USB camera or pair a Bluetooth one, then Rescan.", room), pale, cx, top+big+m.gap+lhBody)
-	} else {
-		jlxCenterText(r, config, "body", jlxTruncate(config, "body", pluralizeCount(len(devices), "camera device", "camera devices")+" found", room), pale, cx, top+big+m.gap)
-		list := jlxTruncateRaw(config, "caption", strings.Join(devices, "  ·  "), room)
-		jlxTextRaw(r, config, "caption", list, pale, cx-jlxTextWidthRaw(config, "caption", list)/2, top+big+m.gap+lhBody)
-	}
-	by := body.Y + body.H - m.pad - m.btnH
-	jlxWinButton(r, config, L, jlxWinID(w, "rescan"), sdl.Rect{X: body.X + m.pad, Y: by, W: scanW, H: m.btnH}, "Rescan", true, func(*Config) {
-		jlxNotice(pluralizeCount(len(jlxCameraDevices()), "camera device", "camera devices")+" found", false)
-	})
-	if stackNote {
-		// Above the button, on the two lines it has room for.
-		jlxWrappedText(r, config, "caption", footNote, L.muted, body.X+m.pad, by-m.gap-2*m.lineH[jlxRoleCaption]-jlxS(4), body.W-2*m.pad, 2)
-	} else {
-		jlxText(r, config, "caption", jlxTruncate(config, "caption", footNote, body.X+body.W-m.pad-noteX), L.muted, noteX, jlxMidY(by, m.btnH, "caption"))
-	}
-}
-
 // ── Calculator ───────────────────────────────────────────────────────────
 
 type jlxCalc struct {
@@ -715,6 +660,8 @@ func jlxTaskRows() []jlxTaskRow {
 		detail := "Window"
 		if w.minimized {
 			detail = "Window, minimized"
+		} else if place := jlxWindowPlaceWord(w); place != "" {
+			detail = "Window, " + strings.ToLower(place)
 		}
 		rows = append(rows, jlxTaskRow{label: w.title, detail: detail, icon: w.icon, button: "Close",
 			open: func(*Config) { jlxWinActivate(w.id) },

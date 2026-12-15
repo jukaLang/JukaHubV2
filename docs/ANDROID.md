@@ -5411,6 +5411,228 @@ absent (Meritous APK).
   content frame is protected by an instance check so far. A cast of some other
   unknown AppCompat/Material class to `View` or `ViewGroup` can still fail.
 
+## Round thirty-seven: Flashlight and ffupdater draw their windows cleanly (2026-12-15)
+
+Round thirty-seven closes the launch gaps that Flashlight and ffupdater hit on
+the host loader, so both now reach their UI and draw frames. The runtime grew
+real members in `player/androidrt/src/jnibase.c`, `jnienv.c`, `jni.h` and
+`dexvm.c`:
+
+* **Reflection and boxing.** `Field.get` on a static primitive field boxes its
+  value (an `int` field returns a real `Integer`), `Class.getConstructors` and
+  `Class.getDeclaredConstructors` list real `Constructor` objects with
+  parameter types, modifiers and declaring class, `Class.getDeclaredConstructor`
+  finds a constructor by parameter classes, `Class.getAnnotation` returns null,
+  and reflection `Method.invoke` on a static runtime method now resolves through
+  the new `apak_jniCallStaticMethod`. `Class.isAssignableFrom` follows the real
+  superclass chain.
+* **Threads, coroutines and timers.** `Thread.getUncaughtExceptionHandler`
+  answers the default handler object, `Thread.setUncaughtExceptionHandler` is a
+  real member, `ThreadLocal.get` calls `initialValue` on first read,
+  `LockSupport.parkNanos` sleeps (capped at 20 ms), `Throwable.initCause`
+  returns the receiver, and `java/util/concurrent/CancellationException` exists.
+  `ValueAnimator.ofFloat` builds a real animator with update listeners that
+  `start()` calls; `ValueAnimator` getters answer its value and fraction.
+* **Framework resources and services.** `ShapeDrawable` has a real `mPaint`
+  field and `getPaint`, `Resources.getInteger(int)` reads the table,
+  `ColorStateList` stores its colours (`valueOf`, `getDefaultColor`,
+  `getColorForState`, `TypedArray.getColorStateList`), interpolators exist
+  (`DecelerateInterpolator`, `AccelerateDecelerateInterpolator`,
+  `LinearInterpolator`, `AnimationUtils.loadInterpolator`), `Charset.forName`,
+  `defaultCharset`, `isSupported` and `String.getBytes(Charset)` work,
+  `ServiceLoader.load` parses `META-INF/services/<name>` from the APK and
+  instantiates provider classes, `PackageManager$PackageInfoFlags` exists,
+  `getPackageInfo(String, PackageInfoFlags)` accepts it, `getSystemService("alarm")`
+  answers a real `AlarmManager` whose schedule/cancel calls are no-ops, `getSystemService("notification")`
+  answers a real `NotificationManager` whose channel/notify calls are no-ops, and
+  `android/graphics/drawable/LayerDrawable` is registered as a `Drawable`.
+  `View` gained `setKeyboardNavigationCluster`, `bringToFront`, `offsetTopAndBottom`,
+  `offsetLeftAndRight` and `ViewGroup.setChildrenDrawingOrderEnabled`; `Unsafe`
+  answers `arrayBaseOffset` and `arrayIndexScale`; `AtomicLongFieldUpdater` and
+  `AtomicIntegerFieldUpdater` answer `incrementAndGet`/`decrementAndGet`/
+  `getAndSet`/`add`; `StrictMode` and its `VmPolicy.Builder` exist.
+* **Application start.** `apak_jniApplication` builds the manifest Application
+  class, and `apak_jniApplicationStart` runs its `onCreate` before the first
+  activity's `onCreate` (called from `apak_dexvmStartActivity`). This is what
+  lets ffupdater's `FFUpdater` set up its preferences before `MainActivity`
+  reads them.
+
+Host loader runs after this round (no `setarch`): Flashlight exits 0, draws 322
+frames at 1280x720, reports **0 unknown classes, 0 unimplemented members**; its
+remaining non-fatal log line is a `ClassCastException` naming `LayerDrawable`
+in one activity step, after which the view tree still draws. ffupdater exits 0,
+draws 322 frames, reports **0 unknown classes**; it still logs 3 unimplemented
+members (1 called: `Runtime.exec([Ljava/lang/String;)Ljava/lang/Process;` from
+its crash log reader) and non-fatal exceptions (its `Application.onCreate`
+`IndexOutOfBoundsException: Index -2 out of bounds for length 5` from okio
+`Options$Companion.of`, and a `NullPointerException` in `LogReader.readLogs`),
+but it reaches and draws `MainActivity`.
+
+Tests: `player/androidrt/tests/smoke/layoutinflate_test.c` adds section 12 with
+24 checks (reflection, boxing, constructors, `Long.getLong`, `ThreadLocal`,
+`ValueAnimator`, `Charset`, `ServiceLoader`, `PackageInfoFlags`, `ShapeDrawable`,
+`AlarmManager`, `LayerDrawable`, thread uncaught handler, `CancellationException`,
+`LockSupport`, `Activity.getApplication`); `run-smoke.sh` asserts all of them by
+name (24 new expectations).
+
+**Still open:**
+
+* No handheld run: the proof is the host loader, not a device.
+* ffupdater's application-`onCreate` okio `Options` exception and its crash log
+  reader's missing `Runtime.exec` are not fixed; they are non-fatal for launch.
+* Flashlight still logs one non-fatal `LayerDrawable` cast exception; its UI
+  draws and the process exits 0.
+* Unknown library classes still become phantom objects; casts to a missing
+  framework subclass can still fail as in Flashlight.
+
+## Round thirty-eight: a wider real-APK corpus draws its first frames (2026-12-15)
+
+This round widens the host-loader proof beyond Flashlight and ffupdater. Seven
+more real APKs reach a drawn first frame and exit 0 through the loader:
+
+| APK | Result | Notes |
+|---|---|---|
+| `com.github.muellerma.coffee` 47 | exit 0, 326 frames | 0 unknown classes; 23 unimplemented members (14 called), all non-fatal |
+| `org.billthefarmer.editor` 198 | exit 0, 339 frames | 0 unknown classes; 2 unimplemented members |
+| `com.termux` 1002 | exit 0, 334 frames | 0 unknown classes; 69 unimplemented members (18 called); one non-fatal `SoundPool.load` NPE |
+| `com.stoutner.privacybrowser.standard` 81 | exit 0, 337 frames | 0 unknown classes; 2 unimplemented members (1 called) |
+| `org.fdroid.fdroid` 2000053 | exit 0, 324 frames | 0 unknown classes; 39 unimplemented members (33 called); non-fatal Ktor plugin exception in `Application.onCreate` |
+| `org.billthefarmer.notes` | exit 0, frame drawn (smoke) | existing corpus app |
+| `sudoku` | exit 0, frame drawn (smoke) | existing corpus app |
+
+Round thirty-eight fixes, each driven by a real APK failure:
+
+* **Lifecycle and providers.** `APAK_DEX_LIFECYCLE_POST_CREATE` delivers
+  `onPostCreate(Bundle)` between `onStart` and `onResume`. AppCompat apps
+  (Privacy Browser) install their content view there; without it they drew
+  nothing. Manifest `<provider>` classes with app code now run `onCreate()Z`
+  before the first activity, via `startContentProviders`, so Material Files'
+  `AppProvider` initialises `AppGlobals`; framework and androidx providers are
+  skipped. `android/content/ContentProvider` now has `getContext()` and
+  `getCallingPackage()`.
+* **DEX interpreter correctness.** `move-object/from16` now writes its real
+  4-bit destination (`R(u0 >> 8)`), not `R(A)`; `move` keeps all 64 bits;
+  `lit8` destinations use 8 bits; 2-D array clone resolves the element class;
+  `Properties` keeps its C hash-map payload consistent; `Method.invoke` boxes
+  primitive returns; `Arrays.copyOf(Object[],int)` keeps the runtime component
+  class. These fixed crashes in Files, Termux and reflection paths.
+* **Java and framework members.** `Class.cast` returns its argument;
+  `File.separator`, `File.pathSeparator`, `separatorChar` and
+  `pathSeparatorChar` exist; `Locale.ROOT`/`ENGLISH`/`US` exist and
+  `String.toLowerCase(Locale)`/`toUpperCase(Locale)` work; `TreeMap` reuses the
+  map implementation; `ArrayList.ensureCapacity` and `Log.isLoggable` exist;
+  `StandardCharsets.UTF_8`/`ISO_8859_1`/`US_ASCII` exist;
+  `LockSupport.parkNanos(Object,long)` sleeps; `String.getChars` copies its
+  range; `TimeUnit.convert(long,TimeUnit)` reads the target unit from
+  argument 1 (it previously read the long as a pointer and crashed);
+  `Context.getThemeResId`/`Activity.getThemeResId` answer the theme resource;
+  `AccessibilityManager`, `PackageManager.query*` empty lists, `bindService`
+  returning true, `AlarmManager` and `NotificationManager` stubs exist.
+
+Known limitations at the end of round thirty-eight (the Tasks and Material
+Files failures below are resolved in round thirty-nine):
+
+* `org.tasks` and `me.zhanghai.android.files` then failed before the first
+  frame; round thirty-nine below records their fixes and exit-0 results.
+* Unimplemented members and unknown classes remain non-fatal on the launch
+  path: the runtime logs them and returns a safe default, so an app fails only
+  when its own code throws an exception.
+
+Tests: `layoutinflate_test.c` adds 12 checks in the corpus-fix section
+(`Class.cast`, `File` separators and `separatorChar`, `Locale.ROOT` and
+`String.toLowerCase(Locale)`, `TreeMap`, `ArrayList.ensureCapacity`,
+`Log.isLoggable`, `StandardCharsets.UTF_8`, `LockSupport.parkNanos(Object,long)`,
+`String.getChars`, `TimeUnit.convert` argument order). The full smoke suite
+passes with these checks included.
+
+**Still open:**
+
+* No handheld run: all results are from the host loader, not a device.
+* Tasks and Material Files did not draw a frame in round thirty-eight; both
+  draw frames and exit 0 in round thirty-nine below.
+* Non-fatal exceptions in Coffee's Material button theme, Termux's
+  `SoundPool.load`, F-Droid's Ktor plugin setup and Privacy Browser's
+  `modCount` field are logged, but each app still reaches its UI and exits 0.
+
+## Round thirty-nine: Tasks and Material Files draw their first frames (2026-12-15)
+
+Round thirty-nine closes the two remaining corpus failures: both
+`org.tasks_151414` and `me.zhanghai.android.files_40` now draw a first frame
+through the host loader and exit 0.
+
+### Final host-loader corpus
+
+Every corpus app recorded below drew a first frame and exited 0 on the host
+loader. No handheld run was made.
+
+| APK | Host-loader result | Remaining non-fatal limitations |
+|---|---|---|
+| Phony v2.7 (`com.upnp.fakeCall`) | exit 0, 343 frames at 1280x720 | 0 unknown classes; 0 unimplemented members; Compose renders through the Java View tree and software framebuffer |
+| Simple Mobile Tools Flashlight 5.10.1 | exit 0, 322 frames at 1280x720 | 0 unknown classes; 0 unimplemented members; one `ClassCastException` naming `LayerDrawable` in an activity step |
+| ffupdater | exit 0, 322 frames at 1280x720 | 0 unknown classes; 3 unimplemented members (1 called: `Runtime.exec(String[])`); okio `Options` index -2 exception in `Application.onCreate`; `LogReader.readLogs` NPE |
+| `com.github.muellerma.coffee` 47 | exit 0, 326 frames | 0 unknown classes; 23 unimplemented members (14 called); non-fatal Material button theme exception |
+| `org.billthefarmer.editor` 198 | exit 0, 339 frames | 0 unknown classes; 2 unimplemented members |
+| `com.termux` 1002 | exit 0, 334 frames | 0 unknown classes; 69 unimplemented members (18 called); non-fatal `SoundPool.load` NPE |
+| `com.stoutner.privacybrowser.standard` 81 | exit 0, 337 frames | 0 unknown classes; 2 unimplemented members (1 called); non-fatal `modCount` field log |
+| `org.fdroid.fdroid` 2000053 | exit 0, 324 frames | 0 unknown classes; 39 unimplemented members (33 called); non-fatal Ktor plugin exception in `Application.onCreate` |
+| `org.billthefarmer.notes` | exit 0, frame drawn in smoke | existing corpus app; no remaining non-fatal limitation recorded |
+| `sudoku` | exit 0, frame drawn in smoke | existing corpus app; no remaining non-fatal limitation recorded |
+| `org.tasks_151414` | exit 0, 452 frames at 1280x720 | 0 unknown classes; 19 unimplemented members (15 called); draws its view tree after the DataStore/Preferences fixes |
+| `me.zhanghai.android.files_40` | exit 0, 449 frames at 1280x720 | 0 unknown classes; 60 unimplemented members (52 called); non-fatal `ViewGroupOverlay.add` NPE in `rr0.<init>`; non-fatal BouncyCastle `EC$Mappings` setup error |
+
+Round thirty-nine fixes, each driven by a real APK failure:
+
+* **Resource table names and identifiers.** `apkres.c`/`apkres.h` gained
+  `apak_resNameParts` (package, type, entry) and `Resources` now implements
+  `getResourceName` (`package:type/entry`), `getResourceEntryName`,
+  `getResourceTypeName` and `getResourcePackageName`. `Resources.getIdentifier`
+  parses the full `package:type/entry` form when type/package arguments are
+  null, so Material Files resolves its theme style id instead of inventing one.
+  `Resources.getString`/`getText` early returns now actually return, so real
+  resource strings reach the app instead of `resource_<id>`.
+* **Theme colors and ColorStateList.** `apak_resValue` follows references to
+  framework colors (such as `0x0106000b`) to a neutral fallback color instead
+  of failing the whole style lookup; `TypedArray.getColor` and
+  `getColorStateList` return the resolved color/ColorStateList. This removed
+  the `MaterialColors` NullPointerException during `FileListActivity.onCreate`.
+* **Unsafe arrays and reflection.** `sun.misc.Unsafe` recognizes array element
+  offsets (`arrayBaseOffset` 16 plus `arrayIndexScale`) for object, int and
+  long arrays, with volatile reads/writes and CAS; this fixed the infinite loop
+  in `j$/util/concurrent/ConcurrentHashMap.putVal` during provider setup.
+  `Class.getEnumConstants` returns the enum's synthetic constants array or
+  gathers a framework enum's static constants (`TextUtils$TruncateAt`).
+  `Class.getModifiers` answers PUBLIC|STATIC so androidx `FragmentFactory` can
+  recreate `FileListFragment`. `java.lang.InternalError` is registered.
+* **Java and framework runtime members.** Added `java.net.URI` (create,
+  constructors, scheme/path/host/port/authority/query/fragment/scheme-specific
+  part, resolve, normalize, equals/hashCode), `java.util.UUID` (randomUUID,
+  fromString, constructors, toString, bits, equals/hashCode/compareTo),
+  `System.loadLibrary("hiddenapi")` as a host-optional no-op instead of an
+  `UnsatisfiedLinkError`, and `ViewGroup.addView(child,index)` /
+  `addView(child,width,height)` so an int argument is never read as a
+  LayoutParams pointer (that invalid pointer crashed Material Files after its
+  content view was set).
+
+Tests: `layoutinflate_test.c` adds section 13 (30 checks) covering optional
+`hiddenapi`, `InternalError`, resource `getString` and names, full-form
+`getIdentifier`, `Class.getModifiers`, `getEnumConstants` for `TimeUnit` and
+`TruncateAt`, Unsafe array object/int/long operations, `URI`, `UUID`,
+`TypedArray.getColor`/`getColorStateList` for a fixture style and a framework
+color reference, theme `obtainStyledAttributes`, and `addView(child,index)`.
+`fixture_apk.h` adds a `style/Theme` bag with a fixture color reference and a
+framework color reference, and `run-smoke.sh` asserts every new check by name.
+The full smoke suite passes: **1105 passed, 0 failed, 0 skipped, 1 optional
+fixture absent**.
+
+**Still open:**
+
+* No handheld run: all results are from the host loader, not a device.
+* Material Files still logs a non-fatal `ViewGroupOverlay.add` NPE in
+  `rr0.<init>` and a non-fatal BouncyCastle provider `EC$Mappings` setup error;
+  neither stops the first frame or exit 0.
+* Unimplemented members remain non-fatal: Material Files logs 60
+  unimplemented members (52 called) while still drawing and exiting 0.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.
