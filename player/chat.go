@@ -1700,6 +1700,11 @@ func discordConnectWith(tok, ch, tokenType string) error {
 			// A message that arrives while the panel is idle should be
 			// readable on the screensaver without waking the device.
 			noteScreensaverChat(entry.Sender, chatMessagePreview(entry))
+			// Someone else's message notifies the user: a toast (over the game
+			// too) and a row in the bell (chatnotify.go).
+			if !chatIsOwn(entry) {
+				chatNotifyIncoming(entry.Sender, chatMessagePreview(entry))
+			}
 		}
 	})
 	if err := dg.Open(); err != nil {
@@ -2181,6 +2186,9 @@ func postChatMessageFiles(sender, text string, files []ChatFile, mirror bool) st
 	if !msg.Own {
 		// Incoming messages (a relayed one, an app notice) go to the idle feed.
 		noteScreensaverChat(msg.Sender, chatMessagePreview(msg))
+		if !chatIsOwn(msg) && !chatIsSystem(msg) {
+			chatNotifyIncoming(msg.Sender, chatMessagePreview(msg))
+		}
 	}
 	if queued {
 		chatDiscordWanted.Store(true)

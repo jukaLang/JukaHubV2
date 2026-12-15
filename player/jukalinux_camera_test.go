@@ -28,6 +28,7 @@ type jlxTestCameraSource struct {
 	frames       chan jlxCameraRaw
 	closed       chan struct{}
 	once         sync.Once
+	framesOnce   sync.Once
 	err          error
 	closeEntered chan struct{}
 	closeRelease chan struct{}
@@ -56,11 +57,19 @@ func (s *jlxTestCameraSource) Close() {
 			<-s.closeRelease
 		}
 		close(s.closed)
-		close(s.frames)
+		s.framesOnce.Do(func() { close(s.frames) })
 	})
 }
 
 func (s *jlxTestCameraSource) send(raw jlxCameraRaw) { s.frames <- raw }
+
+// unplug ends the frame stream from outside, as an unplugged device or a
+// camera that dropped the stream does. err is what Error reports afterwards.
+// The source still closes normally through Close.
+func (s *jlxTestCameraSource) unplug(err error) {
+	s.err = err
+	s.framesOnce.Do(func() { close(s.frames) })
+}
 
 // jlxTestCameraGate holds a fake scan or open until open is called. wait can
 // be called again after open and returns at once.

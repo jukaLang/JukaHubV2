@@ -95,7 +95,7 @@ func castInternetLink(token string) string {
 // the Cloudflare quick tunnel (which needs no account and is downloaded the
 // first time it is used), or the free ssh relay.
 func castInternetPossible() bool {
-	return castTunnelSupported() || castLHRSupported()
+	return castTunnelSupported() || castLHRSupported() || castGoRelaySupported()
 }
 
 // castShareLinkIsPublic reports whether a watch link is the public address (the
@@ -236,6 +236,17 @@ func castInternetUp(port int) {
 		} else {
 			problems = append(problems, "relay: "+firstLine(err.Error()))
 			logWarn("cast", "ssh relay: %v", err)
+		}
+	}
+	// The built-in SSH relay needs no ssh program: handhelds without one (the
+	// TrimUI) still get a public link when cloudflared fails there.
+	if castGoRelaySupported() {
+		if err := castGoRelayUp(port); err == nil {
+			finish(nil)
+			return
+		} else {
+			problems = append(problems, "relay: "+firstLine(err.Error()))
+			logWarn("cast", "built-in relay: %v", err)
 		}
 	}
 	if len(problems) == 0 {

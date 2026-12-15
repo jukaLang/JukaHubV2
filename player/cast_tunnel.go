@@ -196,12 +196,23 @@ func castTunnelOpen(port int) (string, error) {
 	}
 	found := make(chan string, 1)
 	gone := make(chan struct{})
+	// lastLine is cloudflared's last word before it exits: "exit status 1"
+	// alone said nothing about why the program stopped on a handheld.
+	var lastMu sync.Mutex
+	lastLine := ""
 	go func() {
 		defer close(gone)
 		sc := bufio.NewScanner(stderr)
 		sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 		for sc.Scan() {
-			if u := castTunnelURL(sc.Text()); u != "" {
+			line := strings.TrimSpace(sc.Text())
+			if line != "" {
+				lastMu.Lock()
+				lastLine = line
+				lastMu.Unlock()
+				logWarn("cast", "cloudflared: %s", firstLine(line))
+			}
+			if u := castTunnelURL(line); u != "" {
 				select {
 				case found <- u:
 				default:
@@ -235,9 +246,25 @@ func castTunnelOpen(port int) (string, error) {
 		castTunnelProc.mu.Unlock()
 		return u, nil
 	case err := <-waited:
+		// The stderr reader may still be holding the last lines; give it a
+		// moment so the reason cloudflared printed is in the error.
+		select {
+		case <-gone:
+		case <-time.After(300 * time.Millisecond):
+		}
 		cancel()
+		lastMu.Lock()
+		reason := lastLine
+		lastMu.Unlock()
 		if err != nil {
-			return "", errors.New("the tunnel program stopped: " + firstLine(err.Error()))
+			msg := "the tunnel program stopped: " + firstLine(err.Error())
+			if reason != "" {
+				msg += " — " + firstLine(reason)
+			}
+			return "", errors.New(msg)
+		}
+		if reason != "" {
+			return "", errors.New("the tunnel program stopped before it had an address — " + firstLine(reason))
 		}
 		return "", errors.New("the tunnel program stopped before it had an address")
 	case <-timer.C:
