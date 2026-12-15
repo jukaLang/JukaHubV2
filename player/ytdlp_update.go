@@ -197,10 +197,40 @@ func ytdlpUpdateNeeded(latestTag string, published time.Time, installed string, 
 type ytdlpTrigger int
 
 const (
-	ytdlpTriggerRoutine ytdlpTrigger = iota // Media opened; update an old install
-	ytdlpTriggerFailure                     // a YouTube failure an update can fix
-	ytdlpTriggerManual                      // Patch's "Update yt-dlp now"
+	ytdlpTriggerRoutine   ytdlpTrigger = iota // Media opened; update an old install
+	ytdlpTriggerFailure                       // a YouTube failure an update can fix
+	ytdlpTriggerManual                        // Patch's "Update yt-dlp now"
+	ytdlpTriggerReinstall                     // Patch's "Reinstall yt-dlp": download the latest again
 )
+
+// asked reports whether a person pressed the row for this check: it skips the
+// age and interval gates and always answers with a toast.
+func (t ytdlpTrigger) asked() bool {
+	return t == ytdlpTriggerManual || t == ytdlpTriggerReinstall
+}
+
+// ytdlpTakeoverTarget is where a yt-dlp that JukaHub did not install is
+// replaced by its own copy: the tools folder, which helperExecutable looks in
+// before PATH. "" when a custom tools path holds the copy in use (that one is
+// the user's) or there is no tools folder.
+func ytdlpTakeoverTarget(config *Config) string {
+	dir := P().ToolsDir()
+	if dir == "" {
+		return ""
+	}
+	exe := "yt-dlp"
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	if config != nil {
+		if tp, err := cleanUserPath(config.Variables.ToolsPath); err == nil {
+			if info, err := os.Stat(filepath.Join(tp, exe)); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				return ""
+			}
+		}
+	}
+	return filepath.Join(dir, exe)
+}
 
 // ytdlpUpdateOutcome is how a check ended.
 type ytdlpUpdateOutcome int
@@ -302,7 +332,7 @@ func requestYtDlpUpdate(config *Config, trigger ytdlpTrigger, done func(ytdlpUpd
 		}
 		ytdlpUpdater.routineNext = now.Add(10 * time.Minute)
 	}
-	if trigger != ytdlpTriggerManual && now.Before(ytdlpUpdater.retryAt) {
+	if !trigger.asked() && now.Before(ytdlpUpdater.retryAt) {
 		ytdlpUpdater.mu.Unlock()
 		return ytUpdateNone
 	}
@@ -310,7 +340,7 @@ func requestYtDlpUpdate(config *Config, trigger ytdlpTrigger, done func(ytdlpUpd
 	if trigger == ytdlpTriggerFailure {
 		interval = ytdlpFailureCheckEvery
 	}
-	if trigger != ytdlpTriggerManual && !ytdlpUpdater.lastCheck.IsZero() && now.Sub(ytdlpUpdater.lastCheck) < interval {
+	if !trigger.asked() && !ytdlpUpdater.lastCheck.IsZero() && now.Sub(ytdlpUpdater.lastCheck) < interval {
 		current := ytdlpUpdater.current
 		ytdlpUpdater.mu.Unlock()
 		if current && trigger == ytdlpTriggerFailure {
@@ -321,11 +351,18 @@ func requestYtDlpUpdate(config *Config, trigger ytdlpTrigger, done func(ytdlpUpd
 	ytdlpUpdater.mu.Unlock()
 
 	target, managed := ytdlpManagedPath(config)
-	if target == "" {
+	if !managed && trigger.asked() {
+		// A yt-dlp from PATH (or none at all): install JukaHub's own copy into
+		// the tools folder, which is looked in first, so the update takes hold.
+		if t := ytdlpTakeoverTarget(config); t != "" {
+			target, managed = t, true
+		}
+	}
+	if target == "" && !trigger.asked() {
 		return ytUpdateNone
 	}
 	if !managed {
-		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
+		if trigger == ytdlpTriggerFailure || trigger.asked() {
 			return ytUpdateUnmanaged
 		}
 		return ytUpdateNone
@@ -397,13 +434,19 @@ func ytdlpNoteStreamFailure(config *Config, source, detail string) ytUpdateState
 // patchYtDlpUpdate starts a check from Patch's Update now row. The updater's
 // result is reported by a toast; this function only tells the user what was
 // decided immediately.
-func patchYtDlpUpdate(config *Config) {
-	state := requestYtDlpUpdate(config, ytdlpTriggerManual, nil)
+func patchYtDlpUpdate(config *Config) { patchYtDlpRun(config, ytdlpTriggerManual) }
+
+// patchYtDlpReinstall downloads the newest yt-dlp again even when the
+// installed one reads as current.
+func patchYtDlpReinstall(config *Config) { patchYtDlpRun(config, ytdlpTriggerReinstall) }
+
+func patchYtDlpRun(config *Config, trigger ytdlpTrigger) {
+	state := requestYtDlpUpdate(config, trigger, nil)
 	switch state {
 	case ytUpdateStarted:
 		ShowToast("Checking for a newer yt-dlp…", ToastKindInfo)
 	case ytUpdateUnmanaged:
-		ShowToast("This yt-dlp was not installed by JukaHub — update it where it came from", ToastKindWarning)
+		ShowToast("This yt-dlp comes from your custom tools folder — update it there", ToastKindWarning)
 	default:
 		if !IsOnline() {
 			ShowToast("Connect to Wi-Fi to update yt-dlp", ToastKindWarning)
@@ -439,21 +482,33 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 	rel, err := ytdlpLatestRelease(checkCtx)
 	if err != nil {
 		logWarn("tools", "yt-dlp update check failed: %v", err)
-		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
+		if trigger == ytdlpTriggerFailure || trigger.asked() {
 			ShowToast("Could not check for a newer yt-dlp — "+ytdlpToastReason(err), ToastKindWarning)
 		}
 		return
 	}
 	installed := ytdlpInstalledVersion(checkCtx, target)
-	if !ytdlpUpdateNeeded(rel.tag, rel.published, installed, ytdlpFileTime(target)) {
+	if _, known := parseYtDlpVersion(installed); !known {
+		logWarn("tools", "yt-dlp version unreadable (%q): treating it as outdated", installed)
+	}
+	needed := ytdlpUpdateNeeded(rel.tag, rel.published, installed, ytdlpFileTime(target))
+	if trigger.asked() {
+		// Pressed by hand: a copy that cannot report its version, or one the
+		// person asked to download again, is replaced rather than called
+		// current from a file date.
+		if _, known := parseYtDlpVersion(installed); !known || trigger == ytdlpTriggerReinstall {
+			needed = true
+		}
+	}
+	if !needed {
 		outcome = ytdlpOutcomeCurrent
 		ytdlpNoteChecked()
 		logInfo("tools", "yt-dlp %s is current (latest release %s)", ytdlpVersionLabel(installed), rel.tag)
 		ytdlpEnsureJSRuntimeAfterCheck(checkCtx, target)
-		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
+		if trigger == ytdlpTriggerFailure || trigger.asked() {
 			// The failure's message said a check had started; it says how
 			// that ended, or the user waits for an update that is not coming.
-			ShowToast("yt-dlp is already the newest version ("+ytdlpVersionLabel(installed)+")", ToastKindInfo)
+			ShowToast("yt-dlp is already the newest version ("+ytdlpVersionLabel(installed)+") — use Reinstall yt-dlp to download it again", ToastKindInfo)
 		}
 		return
 	}
@@ -464,7 +519,7 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		ytdlpNoteChecked()
 		logInfo("tools", "yt-dlp %s did not run on this device before; staying on %s", rel.tag, ytdlpVersionLabel(installed))
 		ytdlpEnsureJSRuntimeAfterCheck(checkCtx, target)
-		if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
+		if trigger == ytdlpTriggerFailure || trigger.asked() {
 			ShowToast("The newest yt-dlp ("+rel.tag+") does not run on this device — keeping the current one", ToastKindWarning)
 		}
 		return
@@ -478,7 +533,7 @@ func ytdlpRunUpdate(target string, trigger ytdlpTrigger) {
 		return
 	}
 	logInfo("tools", "updating yt-dlp %s to %s", ytdlpVersionLabel(installed), rel.tag)
-	if trigger == ytdlpTriggerFailure || trigger == ytdlpTriggerManual {
+	if trigger == ytdlpTriggerFailure || trigger.asked() {
 		ShowToast("Updating yt-dlp to "+rel.tag+"…", ToastKindInfo)
 	}
 	installCtx, cancelInstall := context.WithTimeout(context.Background(), ytdlpUpdateBudget)

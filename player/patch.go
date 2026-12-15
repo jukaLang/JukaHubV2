@@ -90,7 +90,9 @@ func patchActions() []patchAction {
 	// yt-dlp is the one helper YouTube changes force us to update between
 	// JukaHub releases. Only the copy in JukaHub's tools folder can be
 	// replaced here; one the user installed elsewhere is theirs.
-	if path, managed := ytdlpManagedPath(appConfig); managed && path != "" {
+	path, managed := ytdlpManagedPath(appConfig)
+	switch {
+	case managed && path != "":
 		sub := "Check GitHub for a newer release"
 		if v := helperToolVersion("yt-dlp"); v != "" {
 			sub = "Installed " + v
@@ -102,9 +104,17 @@ func patchActions() []patchAction {
 			sub += " · check now"
 		}
 		actions = append(actions, patchAction{ID: "ytdlp", Label: "Update yt-dlp now", Sub: sub})
+		actions = append(actions, patchAction{ID: "ytdlpreinstall", Label: "Reinstall yt-dlp", Sub: "Download the newest release again, even if this one reads as current"})
 		if label, runtimeSub, ok := ytdlpJSRuntimeOffer(path); ok {
 			actions = append(actions, patchAction{ID: "ytdlpjs", Label: label, Sub: runtimeSub})
 		}
+	case ytdlpTakeoverTarget(appConfig) != "":
+		// A yt-dlp from PATH, or none: JukaHub can install its own copy.
+		sub := "Download the newest release into JukaHub's tools folder"
+		if path != "" {
+			sub = "In use: " + path + " (not JukaHub's) · install JukaHub's own newest copy"
+		}
+		actions = append(actions, patchAction{ID: "ytdlp", Label: "Install latest yt-dlp", Sub: sub})
 	}
 	return actions
 }
@@ -1062,6 +1072,8 @@ func patchActivate(config *Config) {
 			RunPatchOp("Exporting diagnostics", func(ctx context.Context) error { return OpExportDiagnostics(ctx, config) })
 		case "ytdlp":
 			patchYtDlpUpdate(config)
+		case "ytdlpreinstall":
+			patchYtDlpReinstall(config)
 		case "ytdlpjs":
 			patchYtDlpJSRuntime(config)
 		case "apply":
