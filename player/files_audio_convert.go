@@ -28,12 +28,12 @@ import (
 const (
 	// Numbered past files_manager.go's kinds and the other Files extensions
 	// (ZIP 1010, DOS 1000, Open with 1100, checksums 1300).
-	feActAudioMP3 feActionKind = 1400
-	feActAudioOGG feActionKind = 1401
-	feActAudioWAV feActionKind = 1402
-	feActPitchUp  feActionKind = 1403
+	feActAudioMP3  feActionKind = 1400
+	feActAudioOGG  feActionKind = 1401
+	feActAudioWAV  feActionKind = 1402
+	feActPitchUp   feActionKind = 1403
 	feActPitchDown feActionKind = 1404
-	feActPmpRun   feActionKind = 1405
+	feActPmpRun    feActionKind = 1405
 
 	feAudioTempPattern = ".jukahub-audio-*.part"
 )

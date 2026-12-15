@@ -10,9 +10,9 @@ func TestRaMasteryBuildItemsSortingAndExclusion(t *testing.T) {
 	raState.loaded = true
 	raState.cache = raCache{
 		Progress: []raGameProgress{
-			{Title: "Zeta", MaxPossible: 10, NumAwarded: 9},  // 1 left
-			{Title: "Alpha", MaxPossible: 5, NumAwarded: 5},  // 0 left -> excluded
-			{Title: "Beta", MaxPossible: 4, NumAwarded: 1},   // 3 left
+			{Title: "Zeta", MaxPossible: 10, NumAwarded: 9},   // 1 left
+			{Title: "Alpha", MaxPossible: 5, NumAwarded: 5},   // 0 left -> excluded
+			{Title: "Beta", MaxPossible: 4, NumAwarded: 1},    // 3 left
 			{Title: "NoMatch", MaxPossible: 2, NumAwarded: 0}, // no local game -> excluded
 			{Title: "Gamma", MaxPossible: 0, NumAwarded: 0},   // no RA data -> excluded
 		},

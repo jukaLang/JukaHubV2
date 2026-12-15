@@ -60,7 +60,7 @@ func TestPluralFormEveryShippedLanguage(t *testing.T) {
 		// Arabic reads with English's rules for now: pluralForm has no
 		// "zero"/"two" categories (uiPluralCategory allows only one, few,
 		// many and other).
-		"ar":    {"other", "one", "other", "other", "other"},
+		"ar": {"other", "one", "other", "other", "other"},
 	}
 	if len(want) != len(uiLanguages) {
 		t.Fatalf("the expected table has %d languages, uiLanguages has %d", len(want), len(uiLanguages))

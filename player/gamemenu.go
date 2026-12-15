@@ -69,13 +69,13 @@ const (
 	gmSleep
 	gmRewind
 	gmFast
-	gmCloseBg // close background apps, keep the game (closeall.go)
-	gmMusic   // JukaHub's music: A play/pause, Left/Right previous/next (musicgame.go)
-	gmSwitch  // quit to the game switcher (gameswitcher.go)
-	gmCheats  // the game's cheats, switched on and off (gamemenu_cheats.go)
-	gmDisc    // a multi-disc game's disc: Left/Right pick, A puts it in (discpage.go)
-	gmManual       // the game's controls and text guides (gamemanual_ingame.go)
-	gmCustomMusic  // play your own custom music over the game (ingame_music.go)
+	gmCloseBg     // close background apps, keep the game (closeall.go)
+	gmMusic       // JukaHub's music: A play/pause, Left/Right previous/next (musicgame.go)
+	gmSwitch      // quit to the game switcher (gameswitcher.go)
+	gmCheats      // the game's cheats, switched on and off (gamemenu_cheats.go)
+	gmDisc        // a multi-disc game's disc: Left/Right pick, A puts it in (discpage.go)
+	gmManual      // the game's controls and text guides (gamemanual_ingame.go)
+	gmCustomMusic // play your own custom music over the game (ingame_music.go)
 )
 
 // gameMenuEnabled reports Settings → Controls → In-game menu.

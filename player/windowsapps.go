@@ -632,6 +632,7 @@ var wineLaunches struct {
 	busy          string
 	busyTitle     string
 	waiting       string
+	running       *exec.Cmd
 	failed        *windowsAppFailure
 	profileFailed *windowsAppFailure
 }
@@ -682,7 +683,7 @@ func wineLaunchEnded(key string) {
 	defer wineLaunches.mu.Unlock()
 	delete(wineLaunches.phase, key)
 	if wineLaunches.busy == key {
-		wineLaunches.busy, wineLaunches.busyTitle, wineLaunches.waiting = "", "", ""
+		wineLaunches.busy, wineLaunches.busyTitle, wineLaunches.waiting, wineLaunches.running = "", "", "", nil
 	}
 }
 
@@ -734,15 +735,45 @@ func wineStart(l wineLaunch) error {
 		return errors.New("another game or app is on screen; close it first")
 	}
 	wineLaunches.mu.Lock()
-	defer wineLaunches.mu.Unlock()
-	if wineLaunches.busy != "" {
+	if wineLaunches.busy != "" && wineLaunches.busy != l.Key {
 		if wineLaunches.waiting != "" {
-			return errors.New(wineLaunches.waiting)
+			hint := wineLaunches.waiting
+			wineLaunches.mu.Unlock()
+			return errors.New(hint)
 		}
-		if wineLaunches.busy == l.Key {
-			return fmt.Errorf("%s is already starting", l.Title)
-		}
-		return fmt.Errorf("%s is still running; one Windows program runs at a time", wineLaunches.busyTitle)
+		wineLaunches.mu.Unlock()
+		// Switch without blocking the caller: end the running program in
+		// the background, then start this one. Failures are reported through
+		// l.Failed.
+		go func() {
+			deadline := time.Now().Add(10 * time.Second)
+			for wineLaunchBusy() && time.Now().Before(deadline) {
+				wineLaunches.mu.Lock()
+				cmd := wineLaunches.running
+				wineLaunches.mu.Unlock()
+				if cmd != nil {
+					wineQuit(cmd, wineLog{})
+				}
+				time.Sleep(200 * time.Millisecond)
+			}
+			if wineLaunchBusy() {
+				wineLaunches.mu.Lock()
+				title := wineLaunches.busyTitle
+				wineLaunches.mu.Unlock()
+				if l.Failed != nil {
+					l.Failed(fmt.Errorf("%s is still running; one Windows program runs at a time", title), "")
+				}
+				return
+			}
+			if err := wineStart(l); err != nil && l.Failed != nil {
+				l.Failed(err, "")
+			}
+		}()
+		return nil
+	}
+	if wineLaunches.busy == l.Key {
+		wineLaunches.mu.Unlock()
+		return fmt.Errorf("%s is already starting", l.Title)
 	}
 	wineLaunches.busy, wineLaunches.busyTitle = l.Key, l.Title
 	if wineLaunches.phase == nil {
@@ -752,6 +783,7 @@ func wineStart(l wineLaunch) error {
 	if IsWindows() {
 		wineLaunches.phase[l.Key] = "Starting…"
 	}
+	wineLaunches.mu.Unlock()
 	go wineRun(l, wineLaunchSettingsNow())
 	return nil
 }
@@ -942,6 +974,9 @@ func wineRun(l wineLaunch, settings wineLaunchSettings) {
 		return
 	}
 	running.Store(cmd)
+	wineLaunches.mu.Lock()
+	wineLaunches.running = cmd
+	wineLaunches.mu.Unlock()
 	if watchR != nil {
 		go wineWatchOutput(watchR, log.f, func() { wineWaitStarted(l.Key, l.Title, log) })
 	}
