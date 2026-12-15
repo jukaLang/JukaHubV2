@@ -24,7 +24,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // castFunnelHTTPSPort is the public port a Tailscale Funnel can use; 443 is
@@ -93,13 +92,9 @@ func castInternetLink(token string) string {
 }
 
 // castInternetPossible reports whether this device can offer a public link:
-// Tailscale's command line (the funnel), the Cloudflare quick tunnel (which
-// needs no account and is downloaded the first time it is used), or the free
-// ssh relay.
+// the Cloudflare quick tunnel (which needs no account and is downloaded the
+// first time it is used), or the free ssh relay.
 func castInternetPossible() bool {
-	if _, _, ok := tailscaleCLI(); ok {
-		return true
-	}
 	return castTunnelSupported() || castLHRSupported()
 }
 
@@ -184,7 +179,9 @@ func castInternetSet(on bool) {
 }
 
 // castFunnelAllowURL is the admin-console link a "Funnel is not enabled"
-// message carries: the one switch the first use needs. Pure.
+// message carries: the one switch JukaLand's internet session needs. Screen
+// Share no longer uses Funnel, but jland_internet.go still shows this link.
+// Pure.
 func castFunnelAllowURL(msg string) string {
 	i := strings.Index(msg, "https://")
 	if i < 0 {
@@ -197,10 +194,13 @@ func castFunnelAllowURL(msg string) string {
 	return rest
 }
 
-// castInternetUp publishes the companion server and records its address. The
-// Tailscale funnel is tried first, because it keeps one stable name; when this
-// device has no Tailscale, or the funnel refuses, a Cloudflare quick tunnel
-// publishes the same server under a temporary public address instead.
+// castInternetUp publishes the companion server and records its address.
+//
+// Screen Share does not use Tailscale: its command line is absent on most PCs,
+// its installer needs administrator rights and a sign-in, and Funnel needs a
+// switch in the admin console. A Cloudflare quick tunnel or the free ssh relay
+// publishes the same server with no account, so those are the two providers.
+// (Tailscale stays part of JukaLand's own internet session, jland_internet.go.)
 func castInternetUp(port int) {
 	finish := func(err error) {
 		castInternet.mu.Lock()
@@ -211,13 +211,7 @@ func castInternetUp(port int) {
 		}
 		castInternet.mu.Unlock()
 		if err != nil {
-			// The whole message (the allow-list link is on its own line) goes
-			// to the log; the toast names the link when Tailscale sent one.
 			logWarn("cast", "internet link: %v", err)
-			if allow := castFunnelAllowURL(err.Error()); allow != "" {
-				ShowToast("Allow Tailscale Funnel here, then try again: "+allow, ToastKindWarning)
-				return
-			}
 			ShowToast("Internet link: "+firstLine(err.Error()), ToastKindError)
 			return
 		}
@@ -226,15 +220,6 @@ func castInternetUp(port int) {
 	}
 
 	var problems []string
-	if _, _, ok := tailscaleCLI(); ok {
-		if err := castFunnelUp(port); err == nil {
-			finish(nil)
-			return
-		} else {
-			problems = append(problems, "Tailscale: "+firstLine(err.Error()))
-			logWarn("cast", "tailscale funnel: %v", err)
-		}
-	}
 	if castTunnelSupported() {
 		if err := castTunnelUp(port); err == nil {
 			finish(nil)
@@ -254,34 +239,10 @@ func castInternetUp(port int) {
 		}
 	}
 	if len(problems) == 0 {
-		finish(errors.New("no public link is possible on this device: install Tailscale, or connect with internet access"))
+		finish(errors.New("no public link is possible on this device: connect to the internet and try again"))
 		return
 	}
 	finish(errors.New(strings.Join(problems, "; ")))
-}
-
-// castFunnelUp publishes the companion server with the Tailscale Funnel.
-func castFunnelUp(port int) error {
-	if _, err := tailscaledRunCLI(40*time.Second, castFunnelOnArgs(port)...); err != nil {
-		return err
-	}
-	name := ""
-	if out, err := tailscaledRunCLI(10*time.Second, "status", "--json"); err == nil {
-		name = castTailnetDNSName(out)
-	}
-	if name == "" {
-		name = strings.TrimSuffix(tailscaledSnapshotNow().DNSName, ".")
-	}
-	if name == "" {
-		// No public name means nothing to hand out: close the door again.
-		_, _ = tailscaledRunCLI(15*time.Second, castFunnelOffArgs()...)
-		return errors.New("Tailscale has no name for this device yet — turn Tailscale on and sign in first")
-	}
-	castInternet.mu.Lock()
-	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, "https://"+name, ""
-	castInternet.provider = "tailscale"
-	castInternet.mu.Unlock()
-	return nil
 }
 
 // castTunnelUp publishes the companion server with a Cloudflare quick tunnel.
@@ -312,15 +273,8 @@ func castLHRUp(port int) error {
 
 // castInternetDown closes whichever public link is up.
 func castInternetDown() {
-	castInternet.mu.Lock()
-	provider := castInternet.provider
-	castInternet.mu.Unlock()
 	var err error
-	if provider == "cloudflare" || provider == "localhostrun" {
-		castTunnelClose()
-	} else {
-		_, err = tailscaledRunCLI(20*time.Second, castFunnelOffArgs()...)
-	}
+	castTunnelClose()
 	castInternet.mu.Lock()
 	castInternet.busy = false
 	castInternet.provider = ""
@@ -330,39 +284,28 @@ func castInternetDown() {
 	castInternet.mu.Unlock()
 }
 
-// castInternetShareOff closes the funnel because what it serves is going away:
-// sharing switched off, or the companion server stopping. It clears the state
-// at once so the panel shows the local link again.
+// castInternetShareOff closes the public link because what it serves is going
+// away: sharing switched off, or the companion server stopping. It clears the
+// state at once so the panel shows the local link again.
 func castInternetShareOff() {
 	castInternet.mu.Lock()
 	wasOn := castInternet.on || castInternet.busy
-	provider := castInternet.provider
 	castInternet.on, castInternet.busy, castInternet.url, castInternet.err = false, false, "", ""
 	castInternet.provider = ""
 	castInternet.mu.Unlock()
-	if provider == "cloudflare" || provider == "localhostrun" {
-		castTunnelClose()
-		return
-	}
 	if wasOn {
 		go castInternetDown()
 	}
 }
 
-// castInternetStopForExit is the app-exit path: the funnel must not outlive the
-// app that switched it on. It gives the command a short deadline so quitting
-// is not held up.
+// castInternetStopForExit is the app-exit path: the tunnel must not outlive the
+// app that switched it on.
 func castInternetStopForExit() {
 	castInternet.mu.Lock()
-	on := castInternet.on
-	provider := castInternet.provider
 	castInternet.on, castInternet.url, castInternet.busy = false, "", false
 	castInternet.provider = ""
 	castInternet.mu.Unlock()
 	castTunnelClose()
-	if on && provider != "cloudflare" && provider != "localhostrun" {
-		_, _ = tailscaledRunCLI(4*time.Second, castFunnelOffArgs()...)
-	}
 }
 
 func init() {

@@ -1116,6 +1116,11 @@ func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
 					if got := jlxWinFrame(w); got != left {
 						t.Fatalf("%s at the Brick's half = %+v, want %+v", app.name, got, left)
 					}
+					if app.name == "Camera" {
+						// The first scan runs on a worker goroutine; wait for it to
+						// settle before checking the empty-preview text.
+						jlxTestCameraWaitScanIdle(t, w.camera)
+					}
 					var seen []string
 					jlxTextSeen = func(text string, at sdl.Rect) { seen = append(seen, text) }
 					g.frame()

@@ -147,6 +147,10 @@ var uiFontCatalog = []uiFontEntry{
 		Repo: uiFontRepoNotoCJK, Regular: "Sans/SubsetOTF/KR/NotoSansKR-Regular.otf", KB: 4600, Cyrillic: true},
 	{ID: "notosanssc", Name: "Noto Sans SC", Note: "Shows Simplified Chinese · large",
 		Repo: uiFontRepoNotoCJK, Regular: "Sans/SubsetOTF/SC/NotoSansSC-Regular.otf", KB: 8400, Cyrillic: true},
+	// The face the Arabic interface is drawn in (uilangface.go): Arabic
+	// letters with their joining forms, plus Latin so menus stay readable.
+	{ID: "notosansarabic", Name: "Noto Sans Arabic", Note: "Shows Arabic letters",
+		Repo: uiFontRepoGoogle, Regular: "ofl/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf", KB: 850},
 }
 
 // uiFontEntryFor is the catalogue face with id.

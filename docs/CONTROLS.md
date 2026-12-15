@@ -1674,9 +1674,9 @@ from a phone.
 The **Share** chip beside People in the community tab (or **S** on a keyboard)
 starts JukaHub's **Screen Share** if it is off, posts its watch link in the
 conversation, and opens the Screen Share panel so **Sound**, **Games too** and
-the stop switch are in reach. When Tailscale can open the public link, the chip
-posts that one and the message says **anywhere**; otherwise it posts the local
-link and says **same Wi-Fi**. A message with a JukaHub Screen Share link shows
+the stop switch are in reach. When a public link can open, the chip posts that
+one and the message says **anywhere**; otherwise it posts the local link and
+says **same Wi-Fi**. A message with a JukaHub Screen Share link shows
 **Watch** in its actions; a share link drawn as a card says **WATCH**, and a
 click on the link opens the full-screen viewer too. **B** closes the viewer.
 The link is the same secret the Screen Share panel shows: anyone who can read
@@ -1686,8 +1686,8 @@ token is replaced (the panel's **Y** replaces it).
 This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
 picture from the handheld: over the local network, or — through the panel's
 **Internet** row, which the Share chip opens by itself when it can — on a public
-address (a Tailscale Funnel, or a Cloudflare quick tunnel where Tailscale is
-not set up) that works from another network. A viewer opens the
+address (a Cloudflare quick tunnel, or the localhost.run ssh relay) that works
+from another network. Tailscale is not used for Screen Share. A viewer opens the
 link in any browser, or another JukaHub watches it full screen. Discord keeps a
 screenshare inside its voice channel and does not give bots a video stream; only
 a user-account self-bot can receive one, and those break Discord's rules.
@@ -2986,8 +2986,8 @@ the page's only control, so **A** enlarges it instead of going back.
 **Start → Tools → Screen Share** (search finds it as *screen share*, *cast*,
 *tv* or *hdmi*) shows the link that puts the handheld's screen, games included,
 in a browser on a TV, laptop, tablet or phone on the same Wi-Fi. The **Internet**
-row puts the same link on a public Tailscale Funnel address, so a viewer on
-another network can open it too. The card opens
+row puts the same link on a public address, so a viewer on another network can
+open it too. The card opens
 on **Share**; the README's
 [Screen Share](../README.md#share-the-screen-on-a-tv-screen-share) section
 describes what viewers get.
@@ -3004,13 +3004,10 @@ describes what viewers get.
 
 **Internet** shows the public address the share opens by itself when Screen
 Share starts, so a viewer on another network can open the link without anyone
-pressing this row. It uses a Tailscale Funnel when Tailscale is
-switched on and signed in (Tools → Network tools → Tailscale); the first use
-also needs Funnel allowed for the tailnet, and the app shows the admin page's
-address when Tailscale refuses it. Where Tailscale is not set up, the row
-fetches Cloudflare's free `cloudflared` program once and opens a temporary
-`https://…trycloudflare.com` address instead — no account, no settings, but the
-address changes each time the link is opened. If Cloudflare's address never
+pressing this row. It fetches Cloudflare's free `cloudflared` program once and
+opens a temporary `https://…trycloudflare.com` address — no account, no
+settings, but the address changes each time the link is opened. Tailscale is
+not used for Screen Share; its Tools page stays for other network features. If Cloudflare's address never
 resolves, the row falls back to the free localhost.run ssh relay
 (`https://…app.lhr.life`, also without an account). A public address is only
 handed out after it answers, and when none of the three can open, the message

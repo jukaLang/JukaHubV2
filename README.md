@@ -403,12 +403,11 @@ install.
   plays without asking. One viewer plays at a time; **X** takes control back.
 - Sharing opens a public link by itself, so the link works for anyone on the
   internet, not only this Wi-Fi. The **Internet** row shows it and can switch
-  it off. It uses a Tailscale Funnel when Tailscale is on and signed in
-  (Tools → Network tools → Tailscale). Without Tailscale it tries
-  Cloudflare's free `cloudflared` program (downloaded once, no account) and
-  then the free localhost.run ssh relay, which needs no account either. The
-  app only hands out an address that already answers, and the public address
-  closes when sharing stops.
+  it off. It tries Cloudflare's free `cloudflared` program (downloaded once,
+  no account) and then the free localhost.run ssh relay, which needs no
+  account either. Tailscale is not used for Screen Share. The app only hands
+  out an address that already answers, and the public address closes when
+  sharing stops.
 - **Games too** streams the framebuffer while a game runs (through ffmpeg at
   about 12 fps, or JukaHub's own reader at up to 8 fps and 640 px).
 - On the viewer, **F** or a double-click toggles full screen and **M** cycles

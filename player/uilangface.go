@@ -1,18 +1,18 @@
 package main
 
-// uilangface.go — Japanese, Korean and Chinese need a face that has their
-// characters.
+// uilangface.go — Japanese, Korean, Chinese and Arabic need a face that has
+// their characters.
 //
 // JukaHub draws in the bundled Inter, which has Latin, Greek and Cyrillic and
 // no CJK: a Japanese label in Inter would be a row of "…" (fonts.go). So each
-// of the three languages comes with a face it is drawn in — the subset Noto
-// Sans of that language from notofonts/noto-cjk (Japanese 4.5 MB, Korean
-// 4.6 MB, Simplified Chinese 8.4 MB; Latin and Cyrillic included), fetched by
-// Settings → Display → Font's downloader into the fonts folder, never bundled
-// in the binary.
+// of them comes with a face it is drawn in — the subset Noto Sans of that
+// language from notofonts/noto-cjk (Japanese 4.5 MB, Korean 4.6 MB, Simplified
+// Chinese 8.4 MB; Latin and Cyrillic included), or Noto Sans Arabic (0.85 MB)
+// from google/fonts, fetched by Settings → Display → Font's downloader into the
+// fonts folder, never bundled in the binary.
 //
 // How it behaves:
-//   - Picking 日本語, 한국어 or 简体中文 (Settings → General → Language, the
+//   - Picking 日本語, 한국어, 简体中文 or العربية (Settings → General → Language, the
 //     first-run tour, the iPod layout's language row) with the face already on
 //     the card switches at once.
 //   - Without it, the choice is kept, the face downloads (online), and the
@@ -37,6 +37,7 @@ var uiScriptFaces = map[string]string{
 	"ja":    "notosansjp",
 	"ko":    "notosanskr",
 	"zh-CN": "notosanssc",
+	"ar":    "notosansarabic",
 }
 
 // uiLanguageScriptFace is the catalogue face code needs, when it needs one.
@@ -219,12 +220,34 @@ func uiLanguageLabel(l uiLanguage) string {
 		return l.Native
 	}
 	face := homeUIFontForRole(homeUIFontFile)
-	for _, r := range l.Native {
+	name := uiLanguageNativeText(l.Code, l.Native)
+	for _, r := range name {
 		if r > 0x7f && !fontCoversRune(face, r) {
+			// The face on screen cannot draw the name: English reads better
+			// than a row of "…" (Arabic before its font is downloaded).
 			return l.English
 		}
 	}
-	return l.Native + " · " + l.English
+	return name + " · " + l.English
+}
+
+// uiLanguageNativeText is a language's name in itself, prepared for drawing.
+// Arabic is right to left and its letters join, so the name is shaped into its
+// presentation forms and reversed; a face without those forms makes the list
+// row fall back to the English name (uiLanguageLabel). Pure.
+func uiLanguageNativeText(code, native string) string {
+	if code != "ar" || native == "" {
+		return native
+	}
+	rs := []rune(native)
+	shaped := webShapeArabic(rs)
+	if len(shaped) != len(rs) {
+		return native
+	}
+	for i, j := 0, len(shaped)-1; i < j; i, j = i+1, j-1 {
+		shaped[i], shaped[j] = shaped[j], shaped[i]
+	}
+	return string(shaped)
 }
 
 // uiLanguageWordsDrawable keeps the words the interface's face can draw: the
@@ -257,6 +280,8 @@ func uiLanguageLocaleAlias(s string) string {
 		return "ja"
 	case "korean", "한국어":
 		return "ko"
+	case "arabic", "ar", "العربية":
+		return "ar"
 	}
 	return ""
 }

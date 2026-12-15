@@ -287,16 +287,20 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 **Camera** finds the cameras on `/dev/video*` and shows the first one's live
 picture. **Next camera** switches when there is more than one, **Rescan** looks
 again, and **Capture** saves the newest picture as a JPEG in
-`home/<user>/Pictures/`. Opening a camera, choosing its format, starting and
-stopping its stream, and releasing the device run on worker goroutines, so a
-slow or hung camera never stops the desktop drawing. Until a real frame
-arrives the preview shows **Opening the camera…** or **Starting the camera…**;
-while an old device is being released it shows **Stopping the camera…**. The
-camera is live only after that first frame. The device is stopped while its
-window is minimized, on another workspace or behind a maximized window, so a
-camera that cannot be seen costs no frames. Closing the window or JukaLinux
-releases the device in the background. On Windows the device list is empty in
-this build.
+`home/<user>/Pictures/`. Scanning for devices, opening a camera, choosing its
+format, starting and stopping its stream, and releasing the device all run on
+worker goroutines, so a slow or hung scan, open or stop never stops the
+desktop drawing. While a scan runs, the preview shows **Scanning for
+cameras…**; until a real frame arrives it shows **Opening the camera…** or
+**Starting the camera…**; while an old device is being released it shows
+**Stopping the camera…**. The camera is live only after that first frame. A
+scan result that arrives after the window closes, JukaLinux shuts down, or a
+newer Rescan or device switch is discarded without opening a device. The
+device is stopped while its window is minimized, on another workspace or
+behind a maximized window, so a camera that cannot be seen costs no frames.
+Closing the window or JukaLinux releases the device in the background without
+waiting for a hung scan or stop. On Windows the device list is empty in this
+build.
 
 ### Themes
 
@@ -687,10 +691,10 @@ would be the test machine's.
   cannot, the window says so and the full screen button still works.
 - Camera live preview reads Linux `/dev/video*` devices. Windows has no
   camera list in this build, and a device that is busy, unsupported or stops
-  sending pictures shows its error instead of a picture. An open that never
-  finishes stays on **Opening the camera…**, and a stop that hangs stays on
-  **Stopping the camera…**; the desktop keeps drawing and closing the window
-  or JukaLinux does not wait for it.
+  sending pictures shows its error instead of a picture. A scan, open or stop
+  that never finishes stays on **Scanning for cameras…**, **Opening the
+  camera…** or **Stopping the camera…**; the desktop keeps drawing and closing
+  the window or JukaLinux does not wait for it.
 - A sound file in `data/jukalinux/sounds/` now plays as JukaLinux's startup sound; otherwise the JukaHub chime plays.
 - The Terminal has no tty: full-screen programs do not work in it.
 - JukaLinux's own words go through the translation layer like every other

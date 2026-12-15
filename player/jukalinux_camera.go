@@ -69,6 +69,10 @@ var jlxCameraOpen = func(path string) (jlxCameraSource, error) {
 	return platformCameraOpen(path)
 }
 
+// jlxCameraCreated lets tests record every Camera instance, including ones
+// whose window is gone, so cleanup can drain them before restoring the seams.
+var jlxCameraCreated func(*jlxCamera)
+
 // errJlxCameraNoFrame is what Capture reports before the first frame.
 var errJlxCameraNoFrame = errors.New("no picture yet")
 
@@ -225,6 +229,7 @@ type jlxCameraPhase uint8
 
 const (
 	jlxCameraIdle jlxCameraPhase = iota
+	jlxCameraScanning
 	jlxCameraOpening
 	jlxCameraStarting
 	jlxCameraStreaming
@@ -234,6 +239,8 @@ const (
 
 func (p jlxCameraPhase) String() string {
 	switch p {
+	case jlxCameraScanning:
+		return "scanning"
 	case jlxCameraOpening:
 		return "opening"
 	case jlxCameraStarting:
@@ -250,6 +257,7 @@ func (p jlxCameraPhase) String() string {
 }
 
 const (
+	jlxCameraScanningText = "Scanning for cameras…"
 	jlxCameraOpeningText  = "Opening the camera…"
 	jlxCameraStartingText = "Starting the camera…"
 	jlxCameraStoppingText = "Stopping the camera…"
@@ -275,17 +283,22 @@ type jlxCamera struct {
 	// closedCh is closed on close, so a queued open waiting behind a slow
 	// device operation wakes and stops instead of staying wedged.
 	closedCh chan struct{}
-	// ops counts open and close operations in flight. gates queues
-	// operations on the same device file; closePending counts closes queued
-	// or in flight for a file.
+	// ops counts open and close operations in flight; scans counts device
+	// scans in flight. gates queues operations on the same device file;
+	// closePending counts closes queued or in flight for a file.
 	ops          int
+	scans        int
 	gates        map[string]chan struct{}
 	closePending map[string]int
-	frame        *jlxCameraFrame
-	seq          uint64
-	started      time.Time
-	lastSeen     time.Time
-	saving       bool
+	// scanKnown is true once a scan has completed without being cancelled;
+	// scanNotice is the result line waiting for the render thread.
+	scanKnown  bool
+	scanNotice string
+	frame      *jlxCameraFrame
+	seq        uint64
+	started    time.Time
+	lastSeen   time.Time
+	saving     bool
 	// captureDone carries a finished JPEG save back to the render thread.
 	captureDone chan jlxCameraCapture
 
@@ -303,10 +316,12 @@ func jlxCameraNew() *jlxCamera {
 		gates:        make(map[string]chan struct{}),
 		closePending: make(map[string]int),
 	}
-	c.devs = jlxCameraScan()
-	if len(c.devs) > 0 {
-		c.device = c.devs[0]
+	if jlxCameraCreated != nil {
+		jlxCameraCreated(c)
 	}
+	// The first scan runs on the background path too: making the window must
+	// never wait on the device directory.
+	c.beginScan(false)
 	return c
 }
 
@@ -341,21 +356,29 @@ func (c *jlxCamera) live() bool {
 	return c.phase == jlxCameraStreaming && c.src != nil
 }
 
-// busy reports whether the window is waiting on device work: opening,
-// starting or stopping. The desktop keeps drawing while it holds.
+// busy reports whether the window is waiting on device work: scanning,
+// opening, starting or stopping. The desktop keeps drawing while it holds.
 func (c *jlxCamera) busy() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.phase == jlxCameraOpening || c.phase == jlxCameraStarting || c.phase == jlxCameraStopping
+	return c.phase == jlxCameraScanning || c.phase == jlxCameraOpening || c.phase == jlxCameraStarting || c.phase == jlxCameraStopping
 }
 
 // ensureRunning starts the device when the window is drawn and there is no
-// failure to show. The open runs on a worker goroutine, so this returns at
-// once. A window that is not drawn is stopped by jlxCameraTick.
+// failure to show. Scanning and opening run on worker goroutines, so this
+// returns at once. A window that is not drawn is stopped by jlxCameraTick.
 func (c *jlxCamera) ensureRunning() {
 	c.mu.Lock()
-	if c.closed || c.device == "" || c.wantRunning || c.phase == jlxCameraFailed {
+	if c.closed || c.phase == jlxCameraFailed || c.phase == jlxCameraScanning || c.wantRunning {
 		c.mu.Unlock()
+		return
+	}
+	if c.device == "" {
+		needScan := !c.scanKnown
+		c.mu.Unlock()
+		if needScan {
+			c.beginScan(false)
+		}
 		return
 	}
 	path := c.device
@@ -431,7 +454,8 @@ func (c *jlxCamera) spawnCloseLocked(src jlxCameraSource, path string) {
 // same device file.
 func (c *jlxCamera) stopDevice() {
 	c.mu.Lock()
-	active := c.wantRunning || c.src != nil ||
+	wasScanning := c.phase == jlxCameraScanning
+	active := c.wantRunning || c.src != nil || wasScanning ||
 		c.phase == jlxCameraOpening || c.phase == jlxCameraStarting || c.phase == jlxCameraStreaming
 	if !active {
 		c.mu.Unlock()
@@ -439,6 +463,12 @@ func (c *jlxCamera) stopDevice() {
 	}
 	c.gen++
 	c.wantRunning = false
+	if wasScanning {
+		// Cancels the in-flight scan: its result will be discarded. A later
+		// draw starts a fresh scan when the window is visible again.
+		c.scanKnown = false
+		c.scanNotice = ""
+	}
 	c.phase = jlxCameraStopping
 	c.status = jlxCameraStoppingText
 	c.frame = nil
@@ -460,14 +490,30 @@ func (c *jlxCamera) stopDevice() {
 // other, so a slow close finishes before that file is opened again.
 func (c *jlxCamera) requestStart(path string) {
 	c.mu.Lock()
+	changed := c.startLocked(path)
+	c.mu.Unlock()
+	if changed {
+		jlxWakeFrame()
+	}
+}
+
+// startLocked makes path the wanted camera and queues its open. The caller
+// holds c.mu and runs on the render or input thread, so reading the open seam
+// here is safe.
+func (c *jlxCamera) startLocked(path string) bool {
+	return c.startLockedWith(path, jlxCameraOpen)
+}
+
+// startLockedWith queues the open with the open function captured when the
+// work was scheduled. A worker calling this passes its own captured value, so
+// it never reads a global seam.
+func (c *jlxCamera) startLockedWith(path string, openFn func(string) (jlxCameraSource, error)) bool {
 	if c.closed || path == "" {
-		c.mu.Unlock()
-		return
+		return false
 	}
 	if c.wantRunning && c.device == path &&
 		(c.phase == jlxCameraOpening || c.phase == jlxCameraStarting || c.phase == jlxCameraStreaming || c.phase == jlxCameraStopping) {
-		c.mu.Unlock()
-		return
+		return false
 	}
 	c.gen++
 	gen := c.gen
@@ -487,9 +533,8 @@ func (c *jlxCamera) requestStart(path string) {
 	}
 	c.ops++
 	wait, done := c.queueGateLocked(path)
-	go c.openSource(gen, path, wait, done)
-	c.mu.Unlock()
-	jlxWakeFrame()
+	go c.openSource(gen, path, openFn, wait, done)
+	return true
 }
 
 func (c *jlxCamera) queueGateLocked(path string) (wait <-chan struct{}, done chan struct{}) {
@@ -575,7 +620,7 @@ func (c *jlxCamera) closeSource(path string, src jlxCameraSource, wait <-chan st
 	c.finishDeviceOp(path, done, true)
 }
 
-func (c *jlxCamera) openSource(gen int, path string, wait <-chan struct{}, done chan struct{}) {
+func (c *jlxCamera) openSource(gen int, path string, openFn func(string) (jlxCameraSource, error), wait <-chan struct{}, done chan struct{}) {
 	if !c.waitForGate(wait, false) {
 		c.finishDeviceOp(path, done, false)
 		jlxWakeFrame()
@@ -595,7 +640,7 @@ func (c *jlxCamera) openSource(gen int, path string, wait <-chan struct{}, done 
 	c.mu.Unlock()
 	jlxWakeFrame()
 
-	src, err := jlxCameraOpen(path)
+	src, err := openFn(path)
 	if err == nil && src == nil {
 		err = errors.New("the device gave no camera")
 	}
@@ -677,14 +722,51 @@ func (c *jlxCamera) readLoop(gen int, path string, src jlxCameraSource) {
 	jlxWakeFrame()
 }
 
-// rescan lists the devices again and returns how many there are. The device
-// in use stays when it is still there; a failure or a stopped camera is
-// started again. Device work runs on the worker goroutines.
-func (c *jlxCamera) rescan() int {
-	devs := jlxCameraScan()
+// beginScan asks for a new device scan and returns at once. The old device
+// is detached for its own goroutine to close and the scan runs on another
+// goroutine. The generation makes earlier scans and opens stale, so their
+// results are discarded. Both function values are captured here on the
+// calling thread so a worker never reads a global seam.
+func (c *jlxCamera) beginScan(notify bool) {
 	c.mu.Lock()
-	was := c.device
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	scanFn := jlxCameraScan
+	openFn := jlxCameraOpen
+	c.gen++
+	gen := c.gen
+	c.wantRunning = false
+	c.phase = jlxCameraScanning
+	c.status = jlxCameraScanningText
+	c.frame = nil
+	c.lastSeen = time.Time{}
+	c.started = time.Time{}
+	c.scanNotice = ""
+	old, path := c.detachLocked()
+	c.spawnCloseLocked(old, path)
+	c.scans++
+	c.mu.Unlock()
+	go c.runScan(gen, scanFn, openFn, notify)
+	jlxWakeFrame()
+}
+
+// runScan lists the devices off the render thread. A result that arrives
+// after a close, shutdown, newer scan or device switch is discarded. A valid
+// result opens the kept or first device on the same worker path with the open
+// function captured by beginScan.
+func (c *jlxCamera) runScan(gen int, scanFn func() []string, openFn func(string) (jlxCameraSource, error), notify bool) {
+	devs := scanFn()
+	c.mu.Lock()
+	valid := !c.closed && c.gen == gen && c.phase == jlxCameraScanning
+	if !valid {
+		c.finishScanLocked()
+		c.mu.Unlock()
+		return
+	}
 	c.devs = devs
+	was := c.device
 	keep := ""
 	for _, d := range devs {
 		if d == was {
@@ -696,25 +778,49 @@ func (c *jlxCamera) rescan() int {
 		keep = devs[0]
 	}
 	c.device = keep
+	c.scanKnown = true
+	if notify {
+		c.scanNotice = pluralizeCount(len(devs), "camera device", "camera devices") + " found"
+	}
 	if keep == "" {
-		c.mu.Unlock()
-		c.stopDevice()
-		c.mu.Lock()
+		c.phase = jlxCameraIdle
+		c.status = ""
 		c.frame = nil
-		if c.phase == jlxCameraFailed || c.phase == jlxCameraIdle {
-			c.status = ""
-		}
-		c.mu.Unlock()
-		return len(devs)
+		c.lastSeen = time.Time{}
+		c.started = time.Time{}
+	} else {
+		c.startLockedWith(keep, openFn)
 	}
-	changing := keep != was
-	failed := c.phase == jlxCameraFailed
-	want := c.wantRunning
+	c.finishScanLocked()
 	c.mu.Unlock()
-	if changing || failed || !want {
-		c.requestStart(keep)
+	jlxWakeFrame()
+}
+
+func (c *jlxCamera) finishScanLocked() {
+	if c.scans > 0 {
+		c.scans--
 	}
-	return len(devs)
+}
+
+// drainScanNotice reports a finished Rescan on the render thread.
+func (c *jlxCamera) drainScanNotice() {
+	c.mu.Lock()
+	notice := c.scanNotice
+	c.scanNotice = ""
+	c.mu.Unlock()
+	if notice != "" {
+		jlxNotice(notice, false)
+	}
+}
+
+// rescan asks for a new device scan and returns at once. The returned count
+// is the last known list; the new count arrives with the scan result notice.
+func (c *jlxCamera) rescan() int {
+	c.mu.Lock()
+	n := len(c.devs)
+	c.mu.Unlock()
+	c.beginScan(true)
+	return n
 }
 
 // nextDevice switches to the next camera the last scan found. The old
@@ -799,6 +905,8 @@ func (c *jlxCamera) close() {
 	}
 	c.gen++
 	c.wantRunning = false
+	c.scanKnown = false
+	c.scanNotice = ""
 	c.frame = nil
 	c.lastSeen = time.Time{}
 	c.started = time.Time{}
@@ -872,6 +980,7 @@ func jlxCameraTick() {
 			continue
 		}
 		w.camera.drainCapture()
+		w.camera.drainScanNotice()
 		visible := desktop && w.workspace == jlx.workspace && !w.minimized && !jlxWinCovered(w)
 		w.camera.tick(visible)
 	}
@@ -944,8 +1053,7 @@ func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 		}})
 	}
 	buttons = append(buttons, camButton{id: "rescan", label: "Rescan", act: func(*Config) {
-		n := cam.rescan()
-		jlxNotice(pluralizeCount(n, "camera device", "camera devices")+" found", false)
+		cam.rescan()
 		frameMarkDirty()
 	}})
 
@@ -1035,7 +1143,7 @@ func jlxDrawCamera(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, 
 }
 
 // jlxDrawCameraEmpty draws what the preview shows when there is no picture:
-// no device, a failure, or a camera opening, starting or stopping.
+// scanning, no device, a failure, or a camera opening, starting or stopping.
 func jlxDrawCameraEmpty(r *sdl.Renderer, config *Config, L jlxPalette, preview sdl.Rect, phase jlxCameraPhase, devs []string, status string) {
 	m := jlxM()
 	cx := preview.X + preview.W/2
@@ -1045,6 +1153,8 @@ func jlxDrawCameraEmpty(r *sdl.Renderer, config *Config, L jlxPalette, preview s
 	room := preview.W - 4*m.pad
 	title, detail := "", ""
 	switch {
+	case phase == jlxCameraScanning:
+		title = jlxCameraScanningText
 	case len(devs) == 0:
 		title = "No camera found"
 		detail = "Connect a USB camera or pair a Bluetooth one, then Rescan."

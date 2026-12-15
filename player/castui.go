@@ -315,9 +315,9 @@ func castPanelToggle() bool {
 }
 
 // castPanelToggleInternet switches the public link on or off. It is the same
-// watch link on a Tailscale Funnel address, so a viewer anywhere can open it;
-// the Tailscale command runs in the background (cast_internet.go) and the row
-// says "Opening…" until it answers.
+// watch link on a public address (a Cloudflare quick tunnel or the ssh relay),
+// so a viewer anywhere can open it; the tunnel runs in the background
+// (cast_internet.go) and the row says "Opening…" until it answers.
 func castPanelToggleInternet() {
 	on, busy, _, _ := castInternetStatus()
 	if busy {
@@ -647,7 +647,7 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 	}
 	castDrawToggleRow(renderer, l.rows[castFocusShare], rowTitle, small, "Share this screen", shareSub, on, castPanel.focus == castFocusShare)
 
-	// Internet: the same link on a public address through Tailscale Funnel.
+	// Internet: the same link on a public address (cast_internet.go).
 	netOn, netBusy, _, netErr := castInternetStatus()
 	netSub := "Off — this Wi-Fi only"
 	if netBusy {
