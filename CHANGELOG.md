@@ -11,6 +11,8 @@ what the About screen and the updater read.
 
 ### Fixed
 
+- **Patch's yt-dlp row now updates a yt-dlp JukaHub did not install, replaces one that cannot report its version, and has a "Reinstall yt-dlp" row.** Andrey: "make sure that 'Update yt-dlp now' gives latest version if it exists… offer to redownload if needed… I think I am using old yt-dlp". The row used to be hidden whenever the yt-dlp in use was not JukaHub's own copy (one from PATH), so an old one was never replaced; pressing it now installs JukaHub's copy into the tools folder, which is searched before PATH (a copy in a custom tools path is still left alone, with a message). A copy whose `--version` could not be read was called current from its file date; pressed by hand it is now replaced. "Reinstall yt-dlp" downloads the newest release again even when the installed one is current, and the "already newest" toast points to it. Tests: `TestYtdlpTriggerAsked`, `TestYtdlpTakeoverTargetWithoutToolsDir`. **Not checked against GitHub or on a handheld.**
+
 - **YouTube plays no longer wait for `available_at` when the URL already opens, every extraction logs how long it took, and downloads fetch four fragments at a time.** `probePlayableStream` used to sleep up to 30 s before its first probe whenever yt-dlp reported `available_at`; it now probes first and waits only after a refusal, then asks once more. The `stream` log lines name each attempt's duration (`resolved … with … in 3.2s`, `… failed … after 20s`), so a slow play shows which attempt ate the time. `ytdlArgs` passes `--concurrent-fragments 4`. Test: `TestProbeWaitsOnlyAfterARefusal`. **Not checked against YouTube or on a handheld.**
 
 ### Added
