@@ -14,10 +14,13 @@ package main
 // that works for one video can return nothing for the next. A standalone
 // yt-dlp without a JavaScript runtime only sees a subset of formats; JukaHub
 // now installs a pinned QuickJS-NG beside its own helper (ytdlp_jsruntime.go),
-// and the attempts below lead with the default clients when one is there. A
+// and the default clients follow the first attempt when one is there. A
 // single attempt failed often enough that playback fell back to downloading the
-// whole file; the attempts below are tried in order until one yields a muxed
-// stream.
+// whole file; the attempts below are tried in order until one yields a stream.
+// The first one asks for YouTube's separate picture and sound, which is what
+// today's clients serve, and runs without the runtime because the challenge
+// makes it several times slower; the rest ask for the same pair with the
+// runtime, then for a muxed file a client or an older video may still have.
 
 import (
 	"bytes"
@@ -286,9 +289,9 @@ func streamRecentlyFailedAt(url string, now time.Time) bool {
 	return true
 }
 
-// streamFormatSelector is the yt-dlp selector used for streaming. It prefers a
-// single muxed file: two separate URLs (video + audio) would need a second
-// ffmpeg input, so those fall back to the download path instead.
+// streamFormatSelector is the yt-dlp selector of the muxed attempts. It prefers
+// a single file that carries picture and sound together; the pair attempt
+// (streamPairSelector) is what today's YouTube usually answers.
 func streamFormatSelector(maxHeight int) string {
 	if maxHeight <= 0 {
 		maxHeight = 720
@@ -300,20 +303,29 @@ func streamFormatSelector(maxHeight int) string {
 		maxHeight, maxHeight, maxHeight)
 }
 
-// streamAttempt is one extraction strategy. The order is deliberate: the
-// player needs one muxed stream (video and sound in one URL), and in November
-// 2026 the only client that serves one from a standalone yt-dlp without a
-// JavaScript runtime is android — format 18, the 360p MP4 (yt-dlp issues 17586
-// and 18005). yt-dlp's own defaults (tv_samsung, visionos, web) carry no muxed
-// format without a runtime, so they come second, where a runtime next to the
-// helper makes them useful. Each attempt is one helper process: a cold start
-// is most of an attempt (yt-dlp --version alone measured 2.8 s, because the
-// one-file binary unpacks itself on every run), so clients that belong
-// together share an invocation and yt-dlp falls through between them inside
-// it.
+// streamAttempt is one extraction strategy. The order is deliberate: today's
+// YouTube serves the picture and the sound as two files, and yt-dlp's own
+// default clients list them without a JavaScript runtime, so the pair leads —
+// bare, because running the challenge is several times slower (JH-BVK7BP). The
+// muxed attempts behind it are for a video or a client that still has one: the
+// runtime attempt asks for the pair again, then android alone serves format 18
+// (the 360p MP4 the CDN still accepts from some networks; yt-dlp issues 17586
+// and 18005), then the older ios/tv clients. Each attempt is one helper
+// process: a cold start is most of an attempt (yt-dlp --version alone measured
+// 2.8 s, because the one-file binary unpacks itself on every run), so clients
+// that belong together share an invocation and yt-dlp falls through between
+// them inside it.
 type streamAttempt struct {
 	name string
 	args []string
+	// bare runs the helper without the QuickJS runtime even when one sits
+	// beside it. The runtime makes yt-dlp run YouTube's JavaScript challenge
+	// for every extraction: one play's pair took 15 s with it and 3.5 s
+	// without on a desktop, and the handheld's slower CPU crossed the 20 s
+	// attempt bound, so the first attempt now skips it. The pair's formats
+	// do not need it; a video that really does still gets the runtime on the
+	// attempt behind it (JH-BVK7BP).
+	bare bool
 }
 
 func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
@@ -333,6 +345,10 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	pair := streamAttempt{
 		name: "separate picture and sound",
 		args: []string{"-f", streamPairSelector(maxHeight)},
+		// The pair is what makes today's YouTube play at all, so it must be
+		// fast: without the JavaScript runtime the same extraction is about
+		// four times quicker (JH-BVK7BP).
+		bare: true,
 	}
 	// android alone. It used to share this call with android_vr, but since
 	// 2026-08-17 the CDN refuses every android_vr format (yt-dlp issue 17456)
@@ -344,17 +360,23 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 			"--extractor-args", "youtube:player_client=android",
 			"-f", muxed,
 		},
+		// Format 18 is not behind the JavaScript challenge: a runtime here
+		// would only add its slow extraction to the attempt.
+		bare: true,
 	}
 	// yt-dlp's own default clients — maintained upstream and refreshed by
 	// every update (ytdlp_update.go) — plus web_embedded, the client yt-dlp
 	// itself falls back to for format 18. Both need the JavaScript runtime
 	// yt-dlp looks for on PATH (helperToolEnv puts the tools folder there, so
-	// a runtime next to the helper is found).
+	// a runtime next to the helper is found). This is the attempt behind the
+	// bare pair, so a video whose formats really need the runtime is still
+	// streamed; it asks for the pair again because today's YouTube serves no
+	// muxed file to these clients.
 	defaults := streamAttempt{
 		name: "default clients",
 		args: []string{
 			"--extractor-args", "youtube:player_client=default,web_embedded",
-			"-f", anyMuxed,
+			"-f", streamPairSelector(maxHeight),
 		},
 	}
 	// The clients that used to work, in one call: ios and tv, for helpers old
@@ -368,6 +390,7 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 			"--extractor-args", "youtube:player_client=ios,tv",
 			"-f", anyMuxed,
 		},
+		bare: true,
 	}
 	// The pair leads whatever the runtime: it is the only attempt that works
 	// on today's YouTube. Behind it the muxed attempts stand as they were —
@@ -486,6 +509,8 @@ func siteStreamAttempts(maxHeight int) []streamAttempt {
 	return []streamAttempt{{
 		name: "site extractor",
 		args: []string{"-f", siteStreamFormatSelector(maxHeight)},
+		// Another site has no YouTube challenge to run.
+		bare: true,
 	}}
 }
 
@@ -776,13 +801,15 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 		return "", false
 	}
 	// The default YouTube clients need a JavaScript runtime; a managed helper
-	// without one gets the pinned QuickJS-NG before the first attempt, so the
-	// order below can put those clients first (JH-5KHFBS).
+	// without one gets the pinned QuickJS-NG started in the background here,
+	// ready for a later attempt or play (JH-5KHFBS, JH-BVK7BP).
 	ytdlpJSRuntimePrepare(ctx, config, ytDlpPath, source)
-	// A QuickJS runtime next to the helper is named first (ytdownload.go);
-	// the user's own arguments still come last and win.
-	extra := append(ytDlpJSRuntimeArgs(ytDlpPath), ytDlpExtraArgsSlice(config)...)
-	direct, err := resolveWithRunner(ctx, source, maxHeight, extra, ytDlpJSRuntimePath(ytDlpPath) != "", run)
+	// A QuickJS runtime next to the helper is named on the attempts that want
+	// it (ytdownload.go); the first pair attempt runs without it because the
+	// runtime makes the same extraction several times slower (JH-BVK7BP).
+	// The user's own arguments come last and win over both.
+	direct, err := resolveWithRunner(ctx, source, maxHeight,
+		ytDlpExtraArgsSlice(config), ytDlpJSRuntimeArgs(ytDlpPath), run)
 	if err == nil {
 		// Remember the pair under the page too, so a forget of the page drops
 		// its sound as well (forgetDirectStream).
@@ -807,7 +834,10 @@ func resolveDirectStreamWithRunner(ctx context.Context, config *Config, ytDlpPat
 
 // resolveWithRunner tries each strategy in turn. It stops early when YouTube
 // says the video is unplayable, or when the caller's context expires.
-func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraArgs []string, jsRuntime bool, run ytDlpURLRunner) (string, error) {
+// runtimeArgs is the QuickJS pair the helper should be told about
+// ("--js-runtimes quickjs:…"), or nil when none is installed. An attempt marked
+// bare leaves it out even when it is there.
+func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraArgs, runtimeArgs []string, run ytDlpURLRunner) (string, error) {
 	base := []string{
 		"--print", "urls",
 		"--print", "available_at=%(requested_formats.:.available_at)s %(available_at)s",
@@ -817,7 +847,7 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		"--geo-bypass",
 		"--user-agent", streamUserAgent,
 	}
-	attempts := streamAttempts(maxHeight, jsRuntime)
+	attempts := streamAttempts(maxHeight, len(runtimeArgs) > 0)
 	if !sourceIsYouTube(source) {
 		attempts = siteStreamAttempts(maxHeight)
 	}
@@ -831,6 +861,9 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		args := make([]string, 0, len(base))
 		args = append(args, base...)
 		args = append(args, attempt.args...)
+		if !attempt.bare {
+			args = append(args, runtimeArgs...)
+		}
 		// Config-provided args come last so a user's cookies or API key win
 		// over the defaults above.
 		args = append(args, extraArgs...)

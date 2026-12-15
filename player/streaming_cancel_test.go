@@ -36,7 +36,7 @@ func TestCancelledStreamStopsClientsAndDoesNotRecordFailure(t *testing.T) {
 		cancel() // navigation or Play cancelled a background extraction
 		return "", errors.New("signal: killed")
 	}
-	_, err := resolveWithRunner(ctx, source, 720, nil, false, run)
+	_, err := resolveWithRunner(ctx, source, 720, nil, nil, run)
 	if !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("cancelled resolve: err=%v calls=%d, want one cancelled client", err, calls)
 	}

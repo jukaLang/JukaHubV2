@@ -119,6 +119,49 @@ func ingameMusicOpen() {
 	PlayActivateSound()
 }
 
+// ingameCustomMusicPlay loads the music chosen in Settings (bgmusic's selected
+// file or folder) and starts it over the game through the shared mix. It
+// returns whether playback started.
+func ingameCustomMusicPlay() bool {
+	if !audioRouteGameMixActive() {
+		PlayErrorSound()
+		showToast("Music plays under a game only when the shared mix is open", ToastInfo())
+		return false
+	}
+	path := bgmSelectedPathIn(appConfig)
+	if strings.TrimSpace(path) == "" {
+		PlayErrorSound()
+		showToast("Choose custom music in Settings → Sound & haptics → Background music → Selected music", ToastInfo())
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		PlayErrorSound()
+		showToast("Custom music is no longer available", ToastWarn())
+		return false
+	}
+	var dir, start string
+	if info.IsDir() {
+		dir = path
+	} else {
+		dir = filepath.Dir(path)
+		start = path
+	}
+	idx := musicLoadPlaylist(dir, start)
+	if len(music.tracks) == 0 {
+		PlayErrorSound()
+		showToast("No playable music in the chosen folder", ToastWarn())
+		return false
+	}
+	if idx < 0 || idx >= len(music.tracks) {
+		idx = 0
+	}
+	musicPlayTrack(idx)
+	// Quiet the game if that setting is on, as the panel does.
+	ingameMuteSync(true)
+	return true
+}
+
 // ingameMusicNow is what the panel shows: the song, its artist when the media
 // library knows the file, and whether it is paused. ok false with no track.
 func ingameMusicNow() (title, artist string, paused, ok bool) {

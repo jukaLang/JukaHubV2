@@ -74,7 +74,8 @@ const (
 	gmSwitch  // quit to the game switcher (gameswitcher.go)
 	gmCheats  // the game's cheats, switched on and off (gamemenu_cheats.go)
 	gmDisc    // a multi-disc game's disc: Left/Right pick, A puts it in (discpage.go)
-	gmManual  // the game's controls and text guides (gamemanual_ingame.go)
+	gmManual       // the game's controls and text guides (gamemanual_ingame.go)
+	gmCustomMusic  // play your own custom music over the game (ingame_music.go)
 )
 
 // gameMenuEnabled reports Settings → Controls → In-game menu.
@@ -109,6 +110,11 @@ func gmItems(config *Config) []gmItem {
 		// Music from JukaHub plays (or was paused for the game): its row comes
 		// right under Resume.
 		items = append(items, gmMusic)
+	}
+	// Custom music chosen in Settings: a file or folder played on top of the
+	// game through the shared mix.
+	if p := bgmSelectedPathIn(appConfig); p != "" && audioRouteGameMixActive() {
+		items = append(items, gmCustomMusic)
 	}
 	if stopwatchGameMenuShown() {
 		// A started stopwatch or countdown: live like Music, so beside it
@@ -211,6 +217,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmPerfLabel()
 	case gmControls:
 		return gmcLabel()
+	case gmCustomMusic:
+		return "Custom music", "Play your own track over the game"
 	}
 	return "Resume game", ""
 }
@@ -276,7 +284,7 @@ func gmPress(config *Config, b gaButton) {
 	case gaBtnLeft, gaBtnRight:
 		// The Music row's sideways meaning is the track, the Disc row's the
 		// disc. No shoulder or hotkey is needed for them.
-		if items[gaOverlay.sel] == gmMusic {
+		if items[gaOverlay.sel] == gmMusic || items[gaOverlay.sel] == gmCustomMusic {
 			if b == gaBtnLeft {
 				ingameMusicStep(-1)
 			} else {
@@ -343,6 +351,11 @@ func gmPress(config *Config, b gaButton) {
 			aiTranslateMenuPress()
 		case gmControls:
 			gmControlsOpen()
+		case gmCustomMusic:
+			// Load the chosen file or folder and start it over the game.
+			if ingameCustomMusicPlay() {
+				ingameMusicOpen()
+			}
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmPerf:

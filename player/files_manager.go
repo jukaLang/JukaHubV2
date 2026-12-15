@@ -1481,6 +1481,23 @@ func feActions(config *Config) []feAction {
 		merged = append(merged, actions[at:]...)
 		actions = merged
 	}
+	if pitch := feAudioPitchActions(targets); len(pitch) > 0 {
+		at := len(actions)
+		for i, a := range actions {
+			if a.Kind == feActZip {
+				at = i + 1
+				break
+			}
+		}
+		merged := make([]feAction, 0, len(actions)+len(pitch))
+		merged = append(merged, actions[:at]...)
+		merged = append(merged, pitch...)
+		merged = append(merged, actions[at:]...)
+		actions = merged
+	}
+	if pmp := fePmpActions(targets); len(pmp) > 0 {
+		actions = append(actions, pmp...)
+	}
 	// Two panes: Copy / Move to other pane after Paste, the switch after Show
 	// hidden files (files_dualpane.go).
 	actions = filesDualSheetRows(config, actions, targets)
@@ -1779,6 +1796,24 @@ func feSheetActivate(config *Config) {
 		}
 		closeFeSheet()
 		feAudioConvertStart(targets[0].Path, format)
+	case feActPitchUp, feActPitchDown:
+		targets := feSelectionTargets(config)
+		if len(targets) != 1 {
+			showToast("Pitch shift one audio file at a time", ToastInfo())
+			return
+		}
+		if !filesSystemConfirm(action.Label) {
+			return
+		}
+		closeFeSheet()
+		semitones := 1
+		if action.Kind == feActPitchDown {
+			semitones = -1
+		}
+		feAudioPitchStart(targets[0].Path, semitones)
+	case feActPmpRun:
+		closeFeSheet()
+		fePmpRun(config)
 	case feActShelfDOS:
 		targets := feSelectionTargets(config)
 		closeFeSheet()

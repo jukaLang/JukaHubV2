@@ -32,7 +32,7 @@ func TestYtDlpURLsFollowTheOptionTerminator(t *testing.T) {
 	}
 
 	var got []string
-	_, _ = resolveWithRunner(context.Background(), page, 720, nil, false,
+	_, _ = resolveWithRunner(context.Background(), page, 720, nil, nil,
 		func(_ context.Context, args []string) (string, error) {
 			if got == nil {
 				got = args

@@ -307,8 +307,51 @@ func TestYtDlpNetworkBackClearsRetryPause(t *testing.T) {
 	}
 }
 
-// The picture and the sound come as two files on today's YouTube, so that pair
-// is the first attempt; android_vr is refused by the CDN and is never asked.
+// TestStreamPairRunsWithoutTheJSRuntimeFirst is JH-BVK7BP: on a handheld the
+// QuickJS runtime made one pair extraction take over the 20 s attempt bound
+// (15 s against 3.5 s here), so the first attempt must run without it; the
+// user's own arguments still go on every attempt, and the attempt behind it
+// uses the runtime for a video that really needs it.
+func TestStreamPairRunsWithoutTheJSRuntimeFirst(t *testing.T) {
+	page := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	runtime := []string{"--js-runtimes", "quickjs:/tools/qjs"}
+	var calls [][]string
+	_, _ = resolveWithRunner(context.Background(), page, 720,
+		[]string{"--cookies", "/card/cookies.txt"}, runtime,
+		func(_ context.Context, args []string) (string, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return "", errors.New("stop after this attempt")
+		})
+	if len(calls) < 2 {
+		t.Fatalf("%d attempts, want the pair and the runtime one", len(calls))
+	}
+	first := strings.Join(calls[0], " ")
+	if strings.Contains(first, "--js-runtimes") {
+		t.Fatalf("the first attempt carries the slow runtime: %q", first)
+	}
+	if !strings.Contains(first, "vcodec^=avc1") || !strings.Contains(first, "+ba") {
+		t.Fatalf("the first attempt is not the H.264 pair: %q", first)
+	}
+	if !strings.Contains(first, "--cookies /card/cookies.txt") {
+		t.Fatalf("the user's arguments were dropped: %q", first)
+	}
+	second := strings.Join(calls[1], " ")
+	if !strings.Contains(second, "--js-runtimes quickjs:/tools/qjs") {
+		t.Fatalf("the attempt behind it lost the runtime: %q", second)
+	}
+	if !strings.Contains(second, "player_client=default") {
+		t.Fatalf("the runtime attempt is not the default clients: %q", second)
+	}
+	for i, args := range calls {
+		if !optionsEndBefore(args, page) {
+			t.Fatalf("attempt %d no longer ends with the page after \"--\": %v", i+1, args)
+		}
+	}
+}
+
+// TestStreamAttemptsOrder checks the attempt list itself: the pair leads, the
+// muxed clients stay behind it, and only the runtime attempt asks for the
+// runtime.
 func TestStreamAttemptsOrder(t *testing.T) {
 	attempts := streamAttempts(720, false)
 	if len(attempts) < 3 {
@@ -317,6 +360,9 @@ func TestStreamAttemptsOrder(t *testing.T) {
 	first := strings.Join(attempts[0].args, " ")
 	if !strings.Contains(first, "vcodec^=avc1") {
 		t.Errorf("first attempt %q, want separate picture and sound with H.264 first", first)
+	}
+	if !attempts[0].bare {
+		t.Errorf("the pair attempt does not run bare: %+v", attempts[0])
 	}
 	// The muxed attempts stay behind it, android first without a runtime.
 	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "player_client=android") {

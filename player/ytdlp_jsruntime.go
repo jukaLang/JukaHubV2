@@ -365,14 +365,15 @@ func ytdlpJSRuntimePrepareApplies(ytDlpPath, managed string, managedOK bool, sou
 	return ytdlpJSRuntimeNeeded(filepath.Dir(ytDlpPath))
 }
 
-// ytdlpJSRuntimePrepare installs the pinned runtime before a YouTube
-// resolution when the helper is the copy JukaHub manages and no qjs (or only
-// an old one) is beside it. The default clients need the runtime for the full
-// format list; without one the first attempt is the android client, which a
-// growing share of videos answers with "Requested format is not available"
-// (JH-5KHFBS). One small pinned download, bounded so a slow link still leaves
-// the attempts a chance; a failure is logged and the old order runs for ten
-// minutes before another try. An install already in flight is not waited for.
+// ytdlpJSRuntimePrepare starts installing the pinned runtime when the helper
+// is the copy JukaHub manages and no qjs (or only an old one) is beside it. The
+// default clients need the runtime for the full format list; without one the
+// android client answers a growing share of videos with "Requested format is
+// not available" (JH-5KHFBS). It runs in the background so a play does not
+// spend its resolution budget on the download: the first attempt runs without
+// the runtime on purpose (JH-BVK7BP), and the next play can use it. A failure
+// is logged and the old order runs for ten minutes before another try; an
+// install already in flight is not waited for.
 func ytdlpJSRuntimePrepare(ctx context.Context, config *Config, ytDlpPath, source string) {
 	if config == nil {
 		return
@@ -390,9 +391,22 @@ func ytdlpJSRuntimePrepare(ctx context.Context, config *Config, ytDlpPath, sourc
 	if videoPrepareActive() {
 		ShowToast("Getting the YouTube runtime…", ToastKindInfo)
 	}
-	installCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	// Install off the play path. The first attempt now runs without the
+	// runtime on purpose (it is several times faster that way), so a play
+	// must not spend part of its resolution budget downloading one: the
+	// runtime is ready for the next play, and the download fallback below
+	// uses it as soon as it lands.
+	go ytdlpJSRuntimePrepareInstall(ctx, filepath.Dir(ytDlpPath))
+}
+
+// ytdlpJSRuntimePrepareInstall is the background half of
+// ytdlpJSRuntimePrepare. It keeps the caller's values but not its cancel: a
+// play that ends normally cancels its context right after starting playback,
+// and that must not abort a runtime that is nearly installed.
+func ytdlpJSRuntimePrepareInstall(parent context.Context, dir string) {
+	installCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 20*time.Second)
 	defer cancel()
-	err := ytdlpJSRuntimeTryEnsure(installCtx, filepath.Dir(ytDlpPath))
+	err := ytdlpJSRuntimeTryEnsure(installCtx, dir)
 	switch {
 	case err == nil:
 		ytdlpJSRuntimeFailedAt.Store(0)

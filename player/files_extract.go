@@ -163,6 +163,7 @@ var feArchiveExts = []struct {
 	{".txz", feArchiveTarXz},
 	{".tar", feArchiveTar},
 	{".zip", feArchiveZip},
+	{".pmp", feArchiveZip},
 	{".bz2", feArchiveBz2},
 	{".gz", feArchiveGz},
 	{".xz", feArchiveXz},
