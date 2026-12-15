@@ -13,6 +13,24 @@ const windowRectKey = "windowrect"
 
 // desktopDisplayBounds reads the monitors from SDL once, at window creation
 // or on a window event — never on a frame.
+// Test hooks: the Settings rows call these variables so a headless test can
+// check the window action without an SDL window.
+var (
+	desktopDisplayBoundsFn func() []displayBounds
+	windowBorderlessNowFn  func() bool
+	setWindowBorderlessFn  func(bool)
+	windowDisplayIndexFn   func() int
+	setWindowMonitorFn     func(int)
+)
+
+func init() {
+	desktopDisplayBoundsFn = desktopDisplayBounds
+	windowBorderlessNowFn = windowBorderlessNow
+	setWindowBorderlessFn = setWindowBorderless
+	windowDisplayIndexFn = windowDisplayIndex
+	setWindowMonitorFn = setWindowMonitor
+}
+
 func desktopDisplayBounds() []displayBounds {
 	n, err := sdl.GetNumVideoDisplays()
 	if err != nil || n <= 0 {
@@ -63,7 +81,7 @@ func windowDisplayIndex() int {
 // windowMonitorOptions are the Display row's stops, numbered the way Windows
 // numbers monitors in Display settings (one-based).
 func windowMonitorOptions(*Config) []setOption {
-	displays := desktopDisplayBounds()
+	displays := desktopDisplayBoundsFn()
 	out := make([]setOption, 0, len(displays))
 	for i, b := range displays {
 		out = append(out, setOption{

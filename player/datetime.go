@@ -326,7 +326,7 @@ func dateTimeOpenZone(config *Config) {
 		tzPickerOpen(config)
 		return
 	}
-	if err := openSystemSettingsPage("timezone"); err != nil {
+	if err := openSystemSettingsPageFn("timezone"); err != nil {
 		ShowToast(err.Error(), ToastKindInfo)
 	}
 }
@@ -388,7 +388,7 @@ func dateTimeClockOwnerName() string {
 // dateTimeOpenSystemClock opens the system's date and time page (on Windows
 // the one with "Set time automatically" and "Set the time manually").
 func dateTimeOpenSystemClock(*Config) {
-	if err := openSystemSettingsPage("timezone"); err != nil {
+	if err := openSystemSettingsPageFn("timezone"); err != nil {
 		ShowToast("The system's time service sets this clock: there is no settings page to open here", ToastKindInfo)
 	}
 }

@@ -1830,6 +1830,11 @@ func browserVisibleSame(original string, scripted webJSPageResult) bool {
 	if before != after {
 		return false
 	}
+	// A script-painted canvas is a visible change even when the page's text
+	// and picture count are the same: its bitmap rides on data-jh-canvas.
+	if strings.Contains(scripted.HTML, "data-jh-canvas=") {
+		return false
+	}
 	return strings.Count(original, "<img") == strings.Count(scripted.HTML, "<img")
 }
 

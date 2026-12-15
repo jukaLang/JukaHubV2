@@ -1503,7 +1503,7 @@ func btSystemSettingsWhere() string {
 // btOpenSystemSettings opens the system's own Bluetooth settings.
 func btOpenSystemSettings() {
 	PlayActivateSound()
-	if err := openSystemSettingsPage("bluetooth"); err != nil {
+	if err := openSystemSettingsPageFn("bluetooth"); err != nil {
 		ShowToast("Could not open the Bluetooth settings: "+firstLine(err.Error()), ToastKindError)
 		return
 	}

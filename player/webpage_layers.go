@@ -5922,7 +5922,7 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	// current render target (the page, or an ancestor group surface), so an
 	// element painted inside a group filters that group's ink.
 	if bf := webFloatBackdropFilter(doc, f); bf != "" && bf != "none" {
-		webApplyBackdropFilter(r, sdl.Rect{X: rect.X + f.X, Y: top, W: f.W, H: h}, bf)
+		webApplyBackdropFilter(r, sdl.Rect{X: rect.X + f.X, Y: top, W: f.W, H: h}, bf, webCssPixelScale(layout))
 	}
 
 	// An isolating group with a blended descendant paints into a surface of its
@@ -6239,7 +6239,22 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 	if w <= 0 || h <= 0 || w > webMaxTransformTexPx || h > webMaxTransformTexPx {
 		return false
 	}
-	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, h)
+	fi := webFloatFilter(doc, f)
+	cp := webFloatClipPath(doc, f)
+	// CSS `filter`'s drop-shadow() paints outside the element's box, so the
+	// surface grows by its reach on each side (webFilterDropShadowMargin) and
+	// the layer is painted inside that margin. A clip-path keeps the surface
+	// at the box's size, because its shape is measured against the box.
+	scale := webCssPixelScale(layout)
+	ml, mt, mr, mb := int32(0), int32(0), int32(0), int32(0)
+	if fi != "" && cp == "" {
+		ml, mt, mr, mb = webFilterDropShadowMargin(fi, w, h, scale)
+	}
+	tw, th := w+ml+mr, h+mt+mb
+	if tw <= 0 || th <= 0 || tw > webMaxTransformTexPx || th > webMaxTransformTexPx {
+		return false
+	}
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, tw, th)
 	if err != nil || tex == nil {
 		return false
 	}
@@ -6258,17 +6273,17 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 	_ = r.SetDrawColor(0, 0, 0, 0)
 	_ = r.Clear()
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	view := sdl.Rect{X: 0, Y: 0, W: w, H: h}
-	renderWithClip(r, view.X, view.Y, view.W, view.H, func(rr *sdl.Renderer) {
-		drawWebLayer(rr, config, doc, layout, view, &local, 0, false)
+	view := sdl.Rect{X: ml, Y: 0, W: tw, H: th}
+	renderWithClip(r, 0, 0, tw, th, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, mt, false)
 	})
 	// CSS `filter` applies to the whole group surface, as opacity does.
-	if fi := webFloatFilter(doc, f); fi != "" {
-		webApplyFilterToTexture(r, tex, w, h, fi)
+	if fi != "" {
+		webApplyFilterToTexture(r, tex, tw, th, fi, webFloatCurrentColor(doc, f), scale)
 	}
 	// CSS `clip-path` clips the whole group surface.
-	if cp := webFloatClipPath(doc, f); cp != "" {
-		webApplyClipPathToTexture(r, tex, w, h, cp)
+	if cp != "" {
+		webApplyClipPathToTexture(r, tex, tw, th, cp)
 	}
 	_ = r.SetRenderTarget(prev)
 	if hadClip {
@@ -6278,16 +6293,16 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	top := webLayerTop(f, rect, offset)
-	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X, top)
+	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X-ml, top-mt)
 	defer restore()
 	aff := webTransformIdentity
-	aff[4] += float64(rect.X + f.X)
-	aff[5] += float64(top)
+	aff[4] += float64(rect.X + f.X - ml)
+	aff[5] += float64(top - mt)
 	// A group surface also rides any transformed ancestor.
 	if composed, ok := webComposeAncestorTransforms(doc, layout, f, aff); ok {
 		aff = composed
 	}
-	webDrawSurfaceQuad(r, tex, w, h, aff, alpha)
+	webDrawSurfaceQuad(r, tex, tw, th, aff, alpha)
 	return true
 }
 
@@ -6325,7 +6340,21 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 		y1 = max(y1, c.Y-f.Y+c.H)
 	}
 	w, h = x1-x0, y1-y0
-	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, w, h)
+	fi := webFloatFilter(doc, f)
+	cp := webFloatClipPath(doc, f)
+	// A drop-shadow() filter reaches past the group's box; the surface takes
+	// that room on each side so the shadow is painted whole. A clip-path keeps
+	// the surface at the box's size, because its shape is measured on the box.
+	scale := webCssPixelScale(layout)
+	ml, mt, mr, mb := int32(0), int32(0), int32(0), int32(0)
+	if fi != "" && cp == "" {
+		ml, mt, mr, mb = webFilterDropShadowMargin(fi, w, h, scale)
+	}
+	tw, th := w+ml+mr, h+mt+mb
+	if tw <= 0 || th <= 0 || tw > webMaxTransformTexPx || th > webMaxTransformTexPx {
+		return false
+	}
+	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, tw, th)
 	if err != nil || tex == nil {
 		return false
 	}
@@ -6345,9 +6374,9 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	_ = r.SetDrawColor(0, 0, 0, 0)
 	_ = r.Clear()
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	view := sdl.Rect{X: 0, Y: 0, W: w, H: h}
-	renderWithClip(r, view.X, view.Y, view.W, view.H, func(rr *sdl.Renderer) {
-		drawWebLayer(rr, config, doc, layout, view, &local, -y0, false)
+	view := sdl.Rect{X: ml, Y: 0, W: tw, H: th}
+	renderWithClip(r, 0, 0, tw, th, func(rr *sdl.Renderer) {
+		drawWebLayer(rr, config, doc, layout, view, &local, -y0+mt, false)
 		for i := range layout.Floats {
 			c := &layout.Floats[i]
 			if c.GroupOf != self+1 {
@@ -6356,8 +6385,8 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 			child := *c
 			child.X = c.X - f.X - x0
 			if child.HasClip {
-				child.Clip.X -= f.X + x0
-				child.Clip.Y -= f.Y + y0
+				child.Clip.X -= f.X + x0 - ml
+				child.Clip.Y -= f.Y + y0 - mt
 			}
 			// CSS `backdrop-filter` on a child painted inside this opacity group
 			// filters the pixels already in the group target behind that child
@@ -6371,20 +6400,20 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 				if ch <= 0 {
 					ch = 1
 				}
-				webApplyBackdropFilter(rr, sdl.Rect{X: child.X, Y: c.Y - f.Y - y0, W: child.W, H: ch}, bf)
+				webApplyBackdropFilter(rr, sdl.Rect{X: child.X + ml, Y: c.Y - f.Y - y0 + mt, W: child.W, H: ch}, bf, scale)
 			}
 			restore := webClipPaint(rr, view, child.Clip, child.HasClip, 0, 0)
-			drawWebLayer(rr, config, doc, layout, view, &child, c.Y-f.Y-y0, false)
+			drawWebLayer(rr, config, doc, layout, view, &child, c.Y-f.Y-y0+mt, false)
 			restore()
 		}
 	})
 	// CSS `filter` applies to the whole group surface, as opacity does.
-	if fi := webFloatFilter(doc, f); fi != "" {
-		webApplyFilterToTexture(r, tex, w, h, fi)
+	if fi != "" {
+		webApplyFilterToTexture(r, tex, tw, th, fi, webFloatCurrentColor(doc, f), scale)
 	}
 	// CSS `clip-path` clips the whole group surface.
-	if cp := webFloatClipPath(doc, f); cp != "" {
-		webApplyClipPathToTexture(r, tex, w, h, cp)
+	if cp != "" {
+		webApplyClipPathToTexture(r, tex, tw, th, cp)
 	}
 	// The screen gets the renderer back whatever happened while it painted.
 	_ = r.SetRenderTarget(prev)
@@ -6395,10 +6424,10 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	}
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// Composite the group once, at the layer's place on the page.
-	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X+x0, top+y0)
+	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X+f.X+x0-ml, top+y0-mt)
 	defer restore()
 	_ = tex.SetAlphaMod(uint8(math.Round(f.GroupOpacity * 255)))
-	dst := sdl.Rect{X: rect.X + f.X + x0, Y: top + y0, W: w, H: h}
+	dst := sdl.Rect{X: rect.X + f.X + x0 - ml, Y: top + y0 - mt, W: tw, H: th}
 	return r.Copy(tex, nil, &dst) == nil
 }
 
@@ -7206,6 +7235,15 @@ func webLayerSurfacePad(doc *webDocument, layout *webLayout, f *webFloat, w, h i
 	pad[1] = math.Max(0, math.Ceil(-minY))
 	pad[2] = math.Max(0, math.Ceil(maxX-float64(w)))
 	pad[3] = math.Max(0, math.Ceil(maxY-float64(h)))
+	// A drop-shadow() filter reaches past the box on each side; the surface
+	// takes that room too so the shadow is not cut off at the box's edge.
+	if fi := webFloatFilter(doc, f); fi != "" {
+		sl, st, sr, sb := webFilterDropShadowMargin(fi, w, h, webCssPixelScale(layout))
+		pad[0] = math.Max(pad[0], float64(sl))
+		pad[1] = math.Max(pad[1], float64(st))
+		pad[2] = math.Max(pad[2], float64(sr))
+		pad[3] = math.Max(pad[3], float64(sb))
+	}
 	// Keep the target inside the renderer's limit: shrink the margins together
 	// rather than give up the whole surface.
 	if float64(w)+pad[0]+pad[2] > webMaxTransformTexPx {
@@ -7224,6 +7262,16 @@ func webLayerSurfacePad(doc *webDocument, layout *webLayout, f *webFloat, w, h i
 // webLayerBlend returns the mix-blend-mode the layer made from f asks for, read
 // the way webLayerMatrix reads the transform: from the float's own layer, and
 // from the box it was laid out from when the float is a copy.
+// webFloatCurrentColor is the text colour of the element a layer was made
+// from, which a drop-shadow() with no colour of its own takes, as CSS's
+// currentColor default asks.
+func webFloatCurrentColor(doc *webDocument, f *webFloat) sdl.Color {
+	if doc == nil || f == nil {
+		return sdl.Color{R: 0, G: 0, B: 0, A: 255}
+	}
+	return webCurrentColor(webLayerTransformStyle(doc, f), doc)
+}
+
 func webFloatFilter(doc *webDocument, f *webFloat) string {
 	if doc == nil || f == nil {
 		return ""
@@ -7442,7 +7490,7 @@ func webBlendLayerPaint(r *sdl.Renderer, config *Config, doc *webDocument, layou
 	webBlendSuppressed = false
 	// CSS `filter` applies to the blended layer's own surface.
 	if fi := webFloatFilter(doc, f); fi != "" {
-		webApplyFilterToTexture(r, tex, w, h, fi)
+		webApplyFilterToTexture(r, tex, w, h, fi, webFloatCurrentColor(doc, f), webCssPixelScale(layout))
 	}
 	// CSS `clip-path` clips the blended layer's own surface.
 	if cp := webFloatClipPath(doc, f); cp != "" {
@@ -7577,7 +7625,7 @@ func drawWebAffineLayer(r *sdl.Renderer, config *Config, doc *webDocument, layou
 	if fi := webFloatFilter(doc, f); fi != "" {
 		prev := r.GetRenderTarget()
 		_ = r.SetRenderTarget(surf.tex)
-		webApplyFilterToTexture(r, surf.tex, surf.w, surf.h, fi)
+		webApplyFilterToTexture(r, surf.tex, surf.w, surf.h, fi, webFloatCurrentColor(doc, f), webCssPixelScale(layout))
 		_ = r.SetRenderTarget(prev)
 	}
 	// CSS `clip-path` clips the whole transformed surface.

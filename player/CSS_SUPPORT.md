@@ -641,10 +641,12 @@ gap, not a silent promise.
   for an invisible widget — with the service named inside it instead of the
   embed link, plus the sentence that the check cannot be completed in this
   browser and a DuckDuckGo way forward (an invisible widget gets that note
-  without a box). `canvas`, `object`, `embed`, an `<svg>` with
-  nothing to draw but a background or border, and media without a playable
-  source keep a real placeholder box with their resolved width, height,
-  background and border. Their fallback content is not interpreted.
+  without a box). `canvas` that a page script draws into with `getContext('2d')`
+  is painted from the canvas's own pixels (see **Canvas 2D** below); a canvas
+  no script draws into, `object`, `embed`, an `<svg>` with nothing to draw but
+  a background or border, and media without a playable source keep a real
+  placeholder box with their resolved width, height, background and border.
+  Their fallback content is not interpreted.
 - Forms: `input` (text/password/checkbox/radio/submit/range/etc.), `textarea`,
   `select`/`option`, `button`, `label`, `legend`, `output`, `progress`, `meter`.
   A text field, textarea or select keeps the border and `border-radius` its
@@ -673,6 +675,80 @@ gap, not a silent promise.
   painted. Raw-text containers (`svg`, `canvas`, `template`, `object`) are not
   interpreted as HTML.
 
+### Canvas 2D
+
+A `<canvas>` a page draws into with `getContext('2d')` is rendered through the
+reader's own software 2D context (`player/webcanvas.go`,
+`player/webcanvas_text.go`, prelude `webdom/72_canvas.js`). The canvas bitmap
+is sized by its `width`/`height` attributes (default 300×150; changing either
+clears it and resets the context, as in a browser) and by CSS when the page
+styles it. Drawing is clipped to the canvas bitmap and, like an image, laid out
+in the canvas's box with CSS sizing, `object-fit`, `border-radius`, `opacity`,
+clipping and stacking order. A canvas is serialized as a PNG data URI on
+`data-jh-canvas` and drawn as an image block, so a canvas inside a flex or grid
+box, a transformed layer or a rounded card behaves like the picture it is.
+
+Supported 2D surface:
+
+- Rects: `fillRect`, `strokeRect`, `clearRect`.
+- Paths: `beginPath`, `moveTo`, `lineTo`, `quadraticCurveTo`,
+  `bezierCurveTo`, `closePath`, `arc`, `arcTo`, `ellipse`, `rect`,
+  `roundRect`; `fill` and `stroke` honour `nonzero`/`evenodd` fill rules.
+- Paint: solid CSS colours (all colour syntaxes the CSS parser reads, including
+  `rgb()`, `hsl()`, `oklch()`, named colours and `transparent`) and
+  `createLinearGradient` / `createRadialGradient` with colour stops
+  (premultiplied interpolation, pad beyond the ends).
+- Line settings: `lineWidth`, `lineCap` (`butt`, `round`, `square`),
+  `lineJoin` (`miter`, `round`, `bevel`), `miterLimit`.
+- `globalAlpha` (0–1, applied to every draw).
+- Transforms and state: `save`, `restore`, `translate`, `rotate`, `scale`,
+  `transform`, `setTransform`, `resetTransform`, `getTransform`, `reset`.
+- Clipping: `clip()` from the current path with `nonzero`/`evenodd`, honoured
+  by every later draw and restored by `save`/`restore`.
+- Text: `fillText`, `strokeText`, `measureText` with `font` (CSS pixel, pt, pc
+  and em sizes; bold weight via the bundled Inter SemiBold or a synthetic
+  emboldening pass), `textAlign` (`left`/`right`/`center`/`start`/`end`) and
+  `textBaseline` (`alphabetic`, `top`, `hanging`, `middle`, `bottom`,
+  `ideographic`); glyphs are vector outlines under the current transform, so
+  rotated, scaled and gradient text works.
+- Images: `drawImage` with 2, 4 or 8 coordinates from an `<img>`/`Image`
+  (`data:` URIs decode directly; `http(s)` images are fetched with the page's
+  CORS and network-budget rules) or from another `<canvas>`; it honours the
+  current transform, scaling, cropping and `globalAlpha`.
+- Export and animation: `toDataURL('image/png')` and `toBlob` return the
+  current PNG; `requestAnimationFrame` and `setTimeout` redraws are captured —
+  the page shows the last frame the script drew within the script pass's time
+  and frame budgets.
+- Canvas drawing that would fall outside the bitmap is discarded; an untouched
+  `<canvas>` keeps the placeholder box above.
+
+Not supported on `<canvas>` (calls are safe no-ops and never throw into page
+scripts):
+
+- WebGL (`getContext('webgl')` returns `null`), `OffscreenCanvas`,
+  `ImageBitmap`/`createImageBitmap`, `transferControlToOffscreen`, and
+  `canvas.captureStream()`.
+- Patterns (`createPattern` paints nothing), conic gradients
+  (`createConicGradient` paints nothing), and `Path2D` objects (the constructor
+  exists with no-op path methods; `fill(path)`/`stroke(path)` draw the
+  context's current path and `clip(path)` does nothing).
+- Pixel access: `getImageData` returns a transparent `ImageData` of the
+  requested (bounded) size, `createImageData` returns an empty one, and
+  `putImageData` is a no-op.
+- Shadows (`shadowColor`/`shadowBlur`/`shadowOffsetX`/`shadowOffsetY`),
+  `filter`, `globalCompositeOperation` other than source-over (the property is
+  accepted but drawing is always source-over), line dashes (`setLineDash` is a
+  no-op, `getLineDash` returns `[]`), `isPointInPath`/`isPointInStroke`
+  (return `false`), and `freeze`/`reset` of offscreen surfaces.
+- Canvas text uses the reader's own faces (bundled Inter with the embedded
+  serif as fallback) rather than downloading `@font-face` faces, ignores
+  italic/oblique and `maxWidth` on `fillText`/`strokeText`, and does not do
+  bidi or complex shaping.
+- Bitmaps are bounded: at most 48 canvases per script pass, 2048 pixels per
+  side and 1.5 million pixels per canvas (larger requests are clamped); PNG
+  export over the 8 MiB image limit is dropped and the canvas keeps its
+  placeholder box.
+
 ## Accepted but not rendered
 
 These are the remaining visible gaps. They are listed here so they cannot be
@@ -687,7 +763,7 @@ mistaken for working CSS.
 | `position: sticky` | Kept in normal flow and pinned as a copy of the element's whole subtree (a header's logo, menu and buttons, its floats and positioned children) once it scrolls past its inset, until its containing block (a table for a header cell) scrolls away; `bottom` alone sticks to the bottom edge. A bar taller than the view, or taller than two fifths of it across most of the width, scrolls; links in the pinned copy are reached at the bar's place in the page, and nested scroll containers are not modelled. |
 | A negative z-index layer inside a stacking context | A context the reader draws as one layer paints the negative child with it, over that layer's surface and under its content. A context that stays in the flow (a positioned box with a z-index that owns no layer) paints the child after its own background and before the in-flow surfaces that follow it — or before the next surface when it has no background — so a `z-index: -1` decoration no longer covers a later sibling's background. The context's own border joins that surface pass, so it paints after the background and before the negative child; an outline is not moved, so it still paints in the later rect pass. A child collected into an opacity group stays with that group's layers. A flow context inside a positioned layer does the same in that layer's own paint lists: the layer's background, then the context's background and border, then the negative child, then the next in-flow background inside the layer. A positive layer inside a negative one joins that pass too, and layers there still order among themselves by their z-index. Under a positioned box that starts no stacking context a negative layer paints before the box's own surface, as CSS stacks it. A negative child of a fixed bar paints after the bar's background and border and under its words in the pinned bar, and it stays at the bar's place while the page scrolls. A negative child of a sticky bar gets the whole order once the bar pins: after the copy's background and border, under its words, and it stays at the pinned bar's place while the page scrolls. Before it pins, a layer inside the bar paints the child at the bar's flow place. The sticky copy leaves negative layers out of its flat paint lists and paints them from its own surface pass; the link pass finds a child's parent layer from its stacking key (or, for a sticky bar, the copy the child was collected into), so a fixed bar, a sticky bar before and after pinning, or a layer inside it needs no hint set by an earlier pass. A positive child of a negative layer paints after that layer's content. A positive descendant through a flow context inside a fixed or sticky bar's negative layer keeps that layer's chain and paints in its after-content pass too; the fixed bar and the sticky copy both paint their words over it, and a sticky copy does not copy it flat. While a sticky bar is pinned, its page backgrounds are not painted at its flow place: the copy paints the bar's whole surface. |
 | `position: fixed` too big to pin, and boxes covering the screen | A fixed box taller than the view, or most of it across most of the width (a drawer, a consent panel), scrolls with the page (one on the bottom edge after its last line). A fixed box, or an absolute one with no positioned ancestor (a positioned `<html>`/`<body>` counts as none), that covers the whole screen (`inset: 0`, or most of the viewport both ways: a modal backdrop, a cookie wall) keeps its child blocks in the flow, since the reader cannot press its close button; only its own text is a layer. A positioned box inside another (a close button at a dialog's corner, a badge on a positioned card, a dropdown under a fixed header), up to four deep, is a layer of its own placed against the boxes of the layer it sits in and painted over it; a fixed box inside a layer moves with that layer. |
-| Effects of `isolation`, `backdrop-filter`, `will-change`, `mix-blend-mode`, `perspective`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, perspective or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no mask. `mix-blend-mode` is drawn for all sixteen standard keywords on backgrounds, boxes, images and positioned layers through the CSS compositing and blending formula. `filter` is now drawn on an element's group surface for `blur`, `brightness`, `contrast`, `grayscale`, `sepia`, `saturate`, `hue-rotate`, `invert` and `opacity` (a declared height is required, as for `opacity` groups); `drop-shadow` and `url()` are not. `clip-path` is now drawn on an element's group surface for `inset()`, `circle()`, `ellipse()` and `polygon()` (a declared height is required, as for `opacity` groups); `path()` and `url()` are not. `backdrop-filter` is now drawn for `blur`, `brightness`, `contrast`, `grayscale`, `sepia`, `saturate`, `hue-rotate`, `invert` and `opacity`: it filters the pixels behind the element's box before the element paints (a declared height is required, as for `opacity` groups). `contain: paint` (and `strict`/`content`, which include it) and `content-visibility: auto/hidden` now clip their descendants to the element's padding box, as `overflow: hidden` does. A relatively positioned element is painted over a layer only where it overlaps one; its floats and its play cards are painted with it, inside its own stacking context. |
+| Effects of `isolation`, `backdrop-filter`, `will-change`, `mix-blend-mode`, `perspective`, masks | They make stacking contexts (z-index nests inside them) and, for a transform or individual `translate`/`rotate`/`scale`, perspective or `content-visibility`, the containing block of the positioned boxes inside them, but are not drawn: no mask. `mix-blend-mode` is drawn for all sixteen standard keywords on backgrounds, boxes, images and positioned layers through the CSS compositing and blending formula. `filter` is now drawn on an element's group surface for `blur`, `brightness`, `contrast`, `grayscale`, `sepia`, `saturate`, `hue-rotate`, `invert`, `opacity` and `drop-shadow` (the shadow is the element's own alpha silhouette in its colour — the element's text colour when the shadow names none — moved by the offsets and blurred by σ = radius/2, composited under the element; the surface grows past the box by the shadow's reach so it is not cut at the edge, while a `clip-path` on the same element keeps the box-sized surface because its shape is measured on the box; a declared height is required, as for `opacity` groups); `url()` is not. `clip-path` is now drawn on an element's group surface for `inset()`, `circle()`, `ellipse()` and `polygon()` (a declared height is required, as for `opacity` groups); `path()` and `url()` are not. `backdrop-filter` is now drawn for `blur`, `brightness`, `contrast`, `grayscale`, `sepia`, `saturate`, `hue-rotate`, `invert` and `opacity`: it filters the pixels behind the element's box before the element paints (a declared height is required, as for `opacity` groups). `contain: paint` (and `strict`/`content`, which include it) and `content-visibility: auto/hidden` now clip their descendants to the element's padding box, as `overflow: hidden` does. A relatively positioned element is painted over a layer only where it overlaps one; its floats and its play cards are painted with it, inside its own stacking context. |
 | `text-shadow` blur; `box-shadow` bands | Every visible box-shadow layer is painted, outer and inset, up to four of each, the first on top. An inset shadow is drawn as edge bands, so its corners follow the box radius rather than the hole's, and a layer offset or spread wider than the box fills it. A text shadow's blur only lowers its alpha. |
 | `transform` outside the 2D plane, `transform-box`, `transition`, `animation`, `filter`, `clip-path` | A 2D `translate`, `rotate`, `scale`, `skew` or `matrix` list, and the individual `translate`/`rotate`/`scale` properties, are drawn: translation moves the box and keeps its place in the flow, the other functions composite the layer's pixels about `transform-origin` without moving layout (a transformed box is a stacking context). `transform-box`, 3D origins, `transition` and `animation` are accepted but not drawn; `filter` and `clip-path` are drawn on group surfaces as above; an animation that holds its end state is drawn in that state. |
 | SVG `<text>`, `<image>`, filters, masks, clip paths, patterns, markers, dashes and `<foreignObject>`; external `<use href="sprite.svg#icon">` | Skipped; the rest of the drawing renders. |
@@ -729,6 +805,7 @@ feature that regresses paint or box flow fails the suite.
 | Relative/absolute/fixed offsets | `PositionedOffsets` | `fixed` is pinned to the view (the fixture paints at scroll 0). A positioned subtree is one layer (`StickyHeaderAndOverlay`). |
 | Media queries and meta viewport | `MediaQueriesAndViewportMeta` | Width-based `@media` is evaluated against the reader viewport; print queries do not apply, and device features (colour scheme, hover, pointer, motion) answer as a light-mode desktop browser with reduced motion. |
 | Default and disabled form controls | `FormControlStates` | Native OS widgets are replaced by reader-drawn controls. |
+| Canvas 2D: shapes, paths, gradients, alpha, text, `drawImage`, transforms, clip, animation | `TestBrowserHeadlessCanvas*` in `webpage_canvas_test.go` (runs `webJSRunPage` first, then the same parse → fetch → layout → raster path) | No WebGL, patterns, pixel readback, shadows/filters or compositing modes other than source-over; canvas text uses the reader's faces. |
 
 The full list of accepted-but-not-rendered CSS remains the table above; the
 fixture column names the fallback each gap degrades to rather than an

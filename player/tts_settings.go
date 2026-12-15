@@ -366,12 +366,17 @@ func ttsTestOutcome(rep ttsReport) {
 	ShowToast(msg, kind)
 }
 
+// ttsOpenURLFn opens a web page; a variable so tests can stand in a browser.
+var ttsOpenURLFn func(string) error
+
+func init() { ttsOpenURLFn = P().OpenURL }
+
 // ttsOpenTerms shows where to accept the voice's terms: Groq's page in the
 // PC's browser, or a QR code for the phone (the handheld has no browser that
 // Groq's console works in).
 func ttsOpenTerms(*Config) {
 	if runtime.GOOS == "windows" {
-		if err := P().OpenURL(ttsGroqTermsURL); err == nil {
+		if err := ttsOpenURLFn(ttsGroqTermsURL); err == nil {
 			setToast("Accept the terms on Groq's page, then press Hear Juka")
 			return
 		}

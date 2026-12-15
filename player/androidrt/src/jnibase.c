@@ -2749,6 +2749,17 @@ static void decorBuild(void) {
      * listener to it, so it is that class when the app's DEX has it (a real
      * instance, with its own methods) and a FrameLayout otherwise. */
     g_contentParent = decorView("androidx/appcompat/widget/ContentFrameLayout", (uint32_t)ANDROID_ID_CONTENT);
+    /* That class is only a real ViewGroup when the app's DEX has it (or the
+     * runtime maps it to FrameLayout). A Java app that does not bundle
+     * AppCompat made it a phantom under java.lang.Object, so androidx's
+     * `(ViewGroup) findViewById(android.R.id.content)` failed with
+     * ClassCastException android/view/ViewGroup (com.upnp.fakeCall's
+     * ComponentActivityKt.setContent). A phantom is not the content frame:
+     * fall back to the FrameLayout stand-in, as the comment above says. */
+    if (g_contentParent && !apak_jniIsInstance(g_contentParent, "android/view/ViewGroup")) {
+        apak_jniRelease(g_contentParent);
+        g_contentParent = NULL;
+    }
     if (g_contentParent) runViewCtor(g_contentParent, "androidx/appcompat/widget/ContentFrameLayout");
     else g_contentParent = decorView("android/widget/FrameLayout", (uint32_t)ANDROID_ID_CONTENT);
     if (g_contentParent) addChildView(g_decor, g_contentParent);
@@ -12372,6 +12383,11 @@ static const ApakJIfaceDef kBaseIfaces[] = {
      * an app would branch on. */
     { "android/os/Bundle", "android/os/Parcelable" },
     { "android/os/Bundle", "java/lang/Cloneable" },
+    /* Parcelable.ClassLoaderCreator extends Parcelable.Creator in Android: an
+     * app class implements the former and its CREATOR is cast to the latter
+     * in <clinit> (androidx.compose.runtime.ParcelableSnapshotMutableState
+     * asks for exactly that on the first screen). */
+    { "android/os/Parcelable$ClassLoaderCreator", "android/os/Parcelable$Creator" },
     { "android/content/Intent", "android/os/Parcelable" },
     { "android/content/Intent", "java/lang/Cloneable" },
     { "android/graphics/Bitmap", "android/os/Parcelable" },
@@ -17170,7 +17186,24 @@ IMPL(disp_rect) { RETO(apak_jniNewInstance("android/graphics/Rect")); }
 IMPL(proc_myUid) { RETI(10000); }
 IMPL(um_isUnlocked) { RETZ(1); }
 IMPL(cfg_layoutDirection) { RETI(0); }
-IMPL(window_insetsController) { RETO(apak_jniNewInstance("android/view/WindowInsetsController")); }
+/* WindowInsetsController: Compose's edge-to-edge path asks the window's
+ * controller to set the system-bar appearance bits (light status/navigation
+ * bars). This runtime paints no system bars over the app, so the bits are
+ * stored and answered rather than changing pixels; the mutating call is
+ * real, not a phantom, and a later getSystemBarsAppearance reads it back. */
+static int32_t g_systemBarsAppearance;
+static ApakJObject *g_insetsController;
+IMPL(insets_setSystemBarsAppearance) {
+    int32_t appearance = (int32_t)c->args[0].i, mask = (int32_t)c->args[1].i;
+    g_systemBarsAppearance = (g_systemBarsAppearance & ~mask) | (appearance & mask);
+}
+IMPL(insets_getSystemBarsAppearance) { RETI(g_systemBarsAppearance); }
+static const ApakJMethodDef kWindowInsetsController[] = {
+    M("setSystemBarsAppearance", "(II)V", insets_setSystemBarsAppearance),
+    M("getSystemBarsAppearance", "()I", insets_getSystemBarsAppearance),
+    END,
+};
+IMPL(window_insetsController) { RETO(keep(&g_insetsController, "android/view/WindowInsetsController")); }
 /* Paint: a copy constructor keeps nothing here (the runtime's canvases draw
  * with their own colours), but the object is a Paint and its Xfermode and
  * colour answer back instead of disappearing. */
@@ -20853,6 +20886,21 @@ static const ApakJMethodDef kWindow[] = {
     M("setNavigationBarContrastEnforced", "(Z)V", obj_noop),
     END,
 };
+/* WindowManager.LayoutParams is edge-to-edge code's window description: it
+ * reads layoutInDisplayCutoutMode off Window.getAttributes() and writes the
+ * mode it wants back. These are the fields of Android's LayoutParams with
+ * their framework defaults (0/0.0), so the read and write land on the object
+ * the window owns instead of a phantom field. */
+static const ApakJFieldDef kWindowManagerLayoutParamsFields[] = {
+    F("width", "I"), F("height", "I"), F("x", "I"), F("y", "I"),
+    F("horizontalMargin", "F"), F("verticalMargin", "F"),
+    F("leftMargin", "I"), F("topMargin", "I"), F("rightMargin", "I"), F("bottomMargin", "I"),
+    F("type", "I"), F("flags", "I"), F("privateFlags", "I"), F("softInputMode", "I"),
+    F("gravity", "I"), F("format", "I"), F("windowAnimations", "I"), F("alpha", "F"),
+    F("screenOrientation", "I"), F("layoutInDisplayCutoutMode", "I"), F("colorMode", "I"),
+    F("fitInsetsTypes", "I"), F("fitInsetsSides", "I"), F("hideTimeoutMilliseconds", "I"),
+    F("preferredDisplayModeId", "I"), F("preferredRefreshRate", "F"), FEND,
+};
 /* View.setTag(int, Object): a keyed tag. androidx's lifecycle owners store
  * themselves on the decor view this way before any view of the app exists, so a
  * view with tags is what keeps startActivity's bookkeeping from throwing. */
@@ -20938,6 +20986,10 @@ typedef struct ViewExtra {
     int layoutDirection;   /* 0 LTR, 1 RTL */
     int minHeight, minWidth;
     int adjustViewBounds;
+    /* ViewGroup.setClipChildren/setClipToPadding: both default to true, so the
+     * stored value is the OFF bit (0 until the app turns clipping off). */
+    int clipChildrenOff;
+    int clipToPaddingOff;
     float weightSum;       /* 0 until set: the children's own weights */
     float rating;          /* the stars a RatingBar shows */
     int numStars;          /* 5 until set, Android's own default */
@@ -21356,6 +21408,50 @@ IMPL(view_setTouchscreenBlocksFocus) {
     int i = viewExtraSlot(c->self);
     if (i >= 0) g_viewExtra[i].touchscreenBlocksFocus = c->args[0].z != 0;
 }
+/* ViewGroup.setClipChildren/setClipToPadding: both default to true in Android
+ * and Compose's ComposeView turns them off. The runtime's own draw pass already
+ * paints every view inside its own bounds without clipping children to the
+ * parent, so the stored flag is what getClipChildren/getClipToPadding answers
+ * and setClipChildren(false) matches how the window draws. */
+IMPL(view_setClipChildren) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].clipChildrenOff = c->args[0].z == 0;
+}
+IMPL(view_getClipChildren) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i < 0 || !g_viewExtra[i].clipChildrenOff);
+}
+IMPL(view_setClipToPadding) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].clipToPaddingOff = c->args[0].z == 0;
+}
+IMPL(view_getClipToPadding) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i < 0 || !g_viewExtra[i].clipToPaddingOff);
+}
+/* View.isAttachedToWindow(): true when the view is in the window's tree. The
+ * runtime's decor is the root (androidrt_activity_setContentView and the
+ * inflater hang every screen under it), and ViewExtra.parent is the parent
+ * addView/addChildView recorded, so a walk up from the view reaching the decor
+ * or its content frame is what Android's attachment flag means. A view built in
+ * code stays detached until it is added. */
+static int viewIsAttached(ApakJObject *v) {
+    int guard = 0;
+    while (v && guard++ < 64) {
+        int i, found = 0;
+        if (v == g_decor || v == g_contentParent) return 1;
+        for (i = 0; i < g_viewExtraCap; i++) {
+            if (g_viewExtra[i].view == v) {
+                v = g_viewExtra[i].parent;
+                found = 1;
+                break;
+            }
+        }
+        if (!found) break;
+    }
+    return 0;
+}
+IMPL(view_isAttachedToWindow) { RETZ(viewIsAttached(c->self)); }
 IMPL(view_getTouchscreenBlocksFocus) {
     int i = viewExtraSlot(c->self);
     RETZ(i >= 0 && g_viewExtra[i].touchscreenBlocksFocus);
@@ -21765,6 +21861,7 @@ static const ApakJMethodDef kView[] = {
     M("getOutlineProvider", "()Landroid/view/ViewOutlineProvider;", view_getOutlineProvider),
     M("setStateListAnimator", "(Landroid/animation/StateListAnimator;)V", view_setStateListAnimator),
     M("getStateListAnimator", "()Landroid/animation/StateListAnimator;", view_getStateListAnimator),
+    M("isAttachedToWindow", "()Z", view_isAttachedToWindow),
     M("setImportantForAutofill", "(I)V", view_setImportantForAutofill),
     M("getImportantForAutofill", "()I", view_getImportantForAutofill),
     /* The framework's saveAttributeDataForStyleable is static, and androidx
@@ -22041,6 +22138,8 @@ static const ApakJMethodDef kViewGroup[] = {
       viewGroup_generateDefaultLayoutParams),
     M("addView", "(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V", view_addView),
     M("setOnHierarchyChangeListener", "(Landroid/view/ViewGroup$OnHierarchyChangeListener;)V", obj_noop),
+    M("setClipChildren", "(Z)V", view_setClipChildren), M("getClipChildren", "()Z", view_getClipChildren),
+    M("setClipToPadding", "(Z)V", view_setClipToPadding), M("getClipToPadding", "()Z", view_getClipToPadding),
     END,
 };
 /* ViewConfiguration.get(Context) and the slop/timeout values androidx's paging
@@ -30545,6 +30644,8 @@ static const ApakJClassDef kBase[] = {
     { "android/os/Bundle", "java/lang/Object", kObject, NULL },
     { "android/os/Parcel", "java/lang/Object", kObject, NULL },
     { "android/os/Parcelable", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcelable$Creator", "java/lang/Object", kObject, NULL },
+    { "android/os/Parcelable$ClassLoaderCreator", "java/lang/Object", kObject, NULL },
     { "android/os/IBinder", "java/lang/Object", kObject, NULL },
     { "android/preference/Preference", "java/lang/Object", kObject, NULL },
     { "android/preference/PreferenceActivity", "android/app/Activity", kObject, NULL },
@@ -31548,6 +31649,8 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Point", "java/lang/Object", kPoint, kPointFields },
     { "android/graphics/Rect", "java/lang/Object", kRect, kRectFields },
     { "android/view/Window", "java/lang/Object", kWindow, NULL },
+    { "android/view/WindowInsetsController", "java/lang/Object", kWindowInsetsController, NULL },
+    { "android/view/WindowManager$LayoutParams", "java/lang/Object", kObject, kWindowManagerLayoutParamsFields },
     { "android/view/View", "java/lang/Object", kView, NULL },
     { "android/view/SurfaceView", "android/view/View", kSurfaceView, NULL },
     { "android/view/ViewGroup", "android/view/View", kViewGroup, NULL },

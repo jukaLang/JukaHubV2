@@ -772,6 +772,79 @@ int main(int argc, char **argv) {
               "the drawn frame holds the view tree's own colours, not one cleared colour", NULL);
     }
 
+    /* 11. The members a modern Compose/edge-to-edge start-up asked for: the
+     * ViewGroup clip flags ComposeView sets, View.isAttachedToWindow,
+     * WindowInsetsController.setSystemBarsAppearance and WindowManager
+     * LayoutParams.layoutInDisplayCutoutMode. Each was a phantom member in
+     * Phony v2.7's launch log; each is now a real member with its state. */
+    {
+        ApakJObject *group = apak_jniNewInstance("android/widget/FrameLayout");
+        ApakJObject *fresh = apak_jniNewInstance("android/widget/TextView");
+        ApakJObject *win = NULL, *ctl = NULL, *attrs = NULL, *rootView = NULL;
+        ApakJValue a[2], r, lv;
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getClipChildren", "()Z", NULL, &r) == 0 && r.z == 1,
+              "ViewGroup clipping children is on by default, as Android's is", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].z = 0;
+        call(group, "setClipChildren", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getClipChildren", "()Z", NULL, &r) == 0 && r.z == 0,
+              "setClipChildren(false), what ComposeView sets, reads back from getClipChildren()", NULL);
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getClipToPadding", "()Z", NULL, &r) == 0 && r.z == 1,
+              "ViewGroup clipping to padding is on by default", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].z = 0;
+        call(group, "setClipToPadding", "(Z)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(group && call(group, "getClipToPadding", "()Z", NULL, &r) == 0 && r.z == 0,
+              "and setClipToPadding(false) reads back from getClipToPadding()", NULL);
+        memset(&r, 0, sizeof r);
+        check(fresh && call(fresh, "isAttachedToWindow", "()Z", NULL, &r) == 0 && r.z == 0,
+              "a view built in code is not attached to a window yet", NULL);
+        rootView = (ApakJObject *)androidrt_activity_contentView();
+        memset(&r, 0, sizeof r);
+        check(rootView && call(rootView, "isAttachedToWindow", "()Z", NULL, &r) == 0 && r.z == 1,
+              "and the activity's content view is attached to the window after setContentView", NULL);
+        memset(&r, 0, sizeof r);
+        if (call(activity, "getWindow", "()Landroid/view/Window;", NULL, &r) == 0) win = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        if (win && call(win, "getInsetsController", "()Landroid/view/WindowInsetsController;", NULL, &r) == 0)
+            ctl = (ApakJObject *)r.l;
+        check(ctl && apak_jniIsInstance(ctl, "android/view/WindowInsetsController"),
+              "Window.getInsetsController answers a real WindowInsetsController", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].i = 8; /* APPEARANCE_LIGHT_STATUS_BARS */
+        a[1].i = 8;
+        memset(&r, 0, sizeof r);
+        check(ctl && call(ctl, "setSystemBarsAppearance", "(II)V", a, NULL) == 0,
+              "WindowInsetsController.setSystemBarsAppearance is a real member", NULL);
+        memset(&r, 0, sizeof r);
+        check(ctl && call(ctl, "getSystemBarsAppearance", "()I", NULL, &r) == 0 && r.i == 8,
+              "and the appearance bits it was given are stored", NULL);
+        memset(&a, 0, sizeof a);
+        a[0].i = 0;
+        a[1].i = 8;
+        call(ctl, "setSystemBarsAppearance", "(II)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        check(ctl && call(ctl, "getSystemBarsAppearance", "()I", NULL, &r) == 0 && r.i == 0,
+              "and a clear masked to those bits removes them", NULL);
+        memset(&r, 0, sizeof r);
+        if (win && call(win, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;", NULL, &r) == 0)
+            attrs = (ApakJObject *)r.l;
+        memset(&lv, 0, sizeof lv);
+        check(attrs && apak_jniFieldGet(attrs, "layoutInDisplayCutoutMode", &lv) == 0 && lv.i == 0,
+              "Window attributes answer layoutInDisplayCutoutMode with Android's default 0", NULL);
+        memset(&lv, 0, sizeof lv);
+        lv.i = 3; /* LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS */
+        check(attrs && apak_jniFieldSet(attrs, "layoutInDisplayCutoutMode", lv) == 0,
+              "and WindowManager.LayoutParams accepts the cutout mode edge-to-edge writes", NULL);
+        memset(&lv, 0, sizeof lv);
+        check(attrs && apak_jniFieldGet(attrs, "layoutInDisplayCutoutMode", &lv) == 0 && lv.i == 3,
+              "and the mode edge-to-edge writes back is the value a later read gets", NULL);
+    }
+
     printf("%s: %d check%s failed\n", failures ? "FAILURE" : "SUCCESS", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

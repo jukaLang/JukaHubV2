@@ -97,7 +97,7 @@ func devOptionsSettingsSection() setSection {
 					}
 					return "One zip in " + logsFolderSummary() + " · names and networks masked"
 				},
-				Open: devOptionsCopyLogs,
+				Open: func(c *Config) { devOptionsCopyLogsFn(c) },
 			},
 			// Your own scripts before and after games and apps (launchscripts.go).
 			launchScriptsSettingsRow(),
@@ -125,6 +125,10 @@ func devOptionsSettingsSection() setSection {
 
 // devOptionsCopyLogs is Copy logs to the card: the zip is written on a
 // goroutine, a toast says where. Main thread.
+var devOptionsCopyLogsFn func(*Config)
+
+func init() { devOptionsCopyLogsFn = devOptionsCopyLogs }
+
 func devOptionsCopyLogs(*Config) {
 	if !devLogsCopyBusy.CompareAndSwap(false, true) {
 		setToast("The logs are already being copied")

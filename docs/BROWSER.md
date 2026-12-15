@@ -105,6 +105,7 @@ they were, and Select still opens the menu. The choice is the
   — and a badge sized inside a sized button keeping its own, real bold and monospace
   code, soft shadows and
   inner shadows (the sunken well of a search field, an input's inner glow),
+  `filter: drop-shadow()` shading cards, icons and buttons outside their box,
   and round avatars, with every line set on one baseline.
   [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists exactly what is drawn.
 * Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
@@ -815,6 +816,20 @@ answered `null`, so pages like that came out empty.
   custom elements with shadow DOM and slots; `history.pushState`; `URL`,
   `TextEncoder`, `crypto.getRandomValues`; and a stand-in for `Intl`, which the
   engine lacks, that formats numbers and dates the US-English way.
+* `<canvas>` 2D drawing: `getContext('2d')` returns a real software 2D context
+  (paths, rects, arcs, solid colours and linear/radial gradients, strokes with
+  caps and joins, `globalAlpha`, transforms, `clip`, `fillText`/`strokeText`/
+  `measureText`, `drawImage` from images and other canvases, `clearRect` and
+  `toDataURL`). Each canvas is an in-memory RGBA bitmap sized by its
+  `width`/`height` attributes (default 300×150) or CSS, clipped to its box and
+  serialized as a PNG image the reader lays out with the page, so its stacking,
+  opacity and border radius follow the normal image path. `requestAnimationFrame`
+  and `setTimeout` redraws show the last frame the script paints within the
+  pass's budgets. Unsupported calls (patterns, conic gradients, `getImageData`,
+  shadows, WebGL, `OffscreenCanvas`) are safe no-ops that leave the page and the
+  rest of the script running; canvas text uses the reader's own Inter/serif
+  faces rather than web fonts. See `player/CSS_SUPPORT.md` for the full surface
+  and limits.
 * Layout questions get plausible answers: an element that is shown reports a
   size on screen, so "has it scrolled into view yet?" checks pass, and
   `getComputedStyle` sees inline styles, the page's own `<style>` sheets and
@@ -844,6 +859,7 @@ Everything is bounded for the handheld's 1 GB and four slow cores:
 | Scripts | 256 runs, 6 MiB of code | further scripts are skipped |
 | Requests | 160 per page, 24 MiB in all, 6 at a time, 15 s and 4 MiB each (3 MiB for a script) | the request fails as a network error |
 | Pages running scripts | 2 | opening a new page stops the scripts of the page you left |
+| Canvas bitmaps | 48 canvases per pass, 2048 px per side, 1.5 M pixels each | the size is clamped; a canvas over the image limit keeps its placeholder box |
 
 A page that arrived with a fair amount of text and lost more than two thirds of
 it to its scripts is drawn as it arrived: a script that tears down the server's
@@ -882,7 +898,8 @@ page scripts are kept on a short leash:
 * **No workers, sockets or databases.** Web Workers, service workers, IndexedDB
   and the Cache API are absent, so pages that check for them take their
   fallback; `WebSocket` and `EventSource` exist but never connect; `<canvas>`
-  has no drawing context; media elements refuse to play (the reader's play
+  has 2D drawing but no WebGL, `OffscreenCanvas` or pixel readback; media
+  elements refuse to play (the reader's play
   card plays the video instead, see
   [Videos and yt-dlp playback](#videos-and-yt-dlp-playback)); and
   permission requests (notifications, location) are answered "no".
@@ -1647,9 +1664,12 @@ reader where they are:
 This is a reading browser, not a full web engine. It runs a page's scripts
 against a small document model of its own (see [JavaScript](#javascript)),
 which brings most script-built content onto the page, but there is no layout
-for scripts to measure, no canvas, no workers or sockets, and the scripts get
-ten seconds; a heavy web app can still come out empty, and sites that test for
-a full browser stop at their test. A CAPTCHA is read, not solved: the page a
+for scripts to measure, no WebGL, workers or sockets, and the scripts get
+ten seconds; `<canvas>` 2D drawing is rendered through the reader's software
+rasterizer (shapes, paths, gradients, text, images, transforms, clipping and
+animated frame updates; see [JavaScript](#javascript) and
+`player/CSS_SUPPORT.md`), but a heavy web app can still come out empty, and
+sites that test for a full browser stop at their test. A CAPTCHA is read, not solved: the page a
 check arrives as is on screen with its words and its widget's frame in place,
 but the widget's challenge needs a full browser's scripting and network
 behaviour, so a form behind one cannot be submitted from here. It can fill and
@@ -1687,8 +1707,9 @@ its content in the page instead; a sticky bar taller than two fifths of the
 screen across most of its width scrolls too.
 GitHub issue pages and
 release pages work, and so do most pages that render their content with
-JavaScript; a page whose scripts need more than the reader has (a canvas, a live
-socket feed, a browser check) still shows little or no text. Google's search
+JavaScript; a page whose scripts need more than the reader has (WebGL or
+canvas pixel readback, a live socket feed, a browser check) still shows little
+or no text. Google's search
 results are one such page (see
 [Google needs a full web browser](#google-needs-a-full-web-browser)). The companion app is the way to send a link from a
 phone if typing on the handheld is awkward.

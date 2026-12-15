@@ -1940,6 +1940,32 @@ static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
      * real app's constructor was rejected without this. */
     if (sub->arrayElem) {
         if (sub == sup) return 1;
+        /* Array covariance: T[] is an instance of U[] when T is a subtype of
+         * U. Kotlin 2's enum `<clinit>` casts its own State[] to Enum[] before
+         * handing it to EnumEntriesKt.enumEntries; without this every modern
+         * Kotlin enum failed with ClassCastException [Ljava/lang/Enum; during
+         * class initialisation (androidx.lifecycle.Lifecycle$State, and the
+         * androidx apps that use it). Both names are descriptors: `[Lcomp;`
+         * for one dimension, `[[…` for the next. */
+        if (sup->arrayElem && sub->name && sup->name && sub->name[0] == '[' && sup->name[0] == '[') {
+            const char *sd = sub->name + 1, *pd = sup->name + 1;
+            if (sd[0] == 'L' && pd[0] == 'L') {
+                size_t sn = strlen(sd), pn = strlen(pd);
+                if (sn >= 3 && pn >= 3 && sd[sn - 1] == ';' && pd[pn - 1] == ';' && sn - 2 < 480 && pn - 2 < 480) {
+                    char sc[480], pc[480];
+                    ApakJClass *sk, *pk;
+                    memcpy(sc, sd + 1, sn - 2); sc[sn - 2] = '\0';
+                    memcpy(pc, pd + 1, pn - 2); pc[pn - 2] = '\0';
+                    sk = findClassLocked(sc, 1);
+                    pk = findClassLocked(pc, 1);
+                    if (sk && pk) return isSubclassLocked(sk, pk);
+                }
+            } else if (sd[0] == '[' && pd[0] == '[') {
+                ApakJClass *sk = arrayClassLocked(sd);
+                ApakJClass *pk = arrayClassLocked(pd);
+                if (sk && pk) return isSubclassLocked(sk, pk);
+            }
+        }
         if (sub->arrayElem == 'L' || sub->arrayElem == '[') {
             if (strcmp(sup->name, "[Ljava/lang/Object;") == 0) return 1;
         }

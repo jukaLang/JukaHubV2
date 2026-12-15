@@ -264,6 +264,10 @@ func upchDrawChannelProgress(renderer *sdl.Renderer, row sdl.Rect, clipY, clipH 
 
 // ── Settings ─────────────────────────────────────────────────────────────────
 
+var upchSettingsCheckFn func(*Config)
+
+func init() { upchSettingsCheckFn = upchCheckNowFromSettings }
+
 // upchCheckNowFromSettings runs the release check from Settings; an update
 // found is then downloaded ahead when the moment allows.
 func upchCheckNowFromSettings(c *Config) {

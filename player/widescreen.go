@@ -192,13 +192,22 @@ func widescreenConsoleCores(console string) string {
 
 // ── The screen ───────────────────────────────────────────────────────────
 
+// widescreenDisplayModeFn reads the current SDL display mode; a variable so
+// tests can stand in a screen without opening a window.
+var widescreenDisplayModeFn = func() (width, height int, ok bool) {
+	if mode, err := sdl.GetCurrentDisplayMode(0); err == nil && mode.W > 0 && mode.H > 0 {
+		return int(mode.W), int(mode.H), true
+	}
+	return 0, 0, false
+}
+
 // widescreenScreenWide reports a screen wide enough for 16:9 to help: 16:10
 // or wider. It asks SDL for the display RetroArch will open on (a TV when the
 // firmware made it the screen), else the model's panel. Main thread.
 func widescreenScreenWide() bool {
 	w, h := 0, 0
-	if mode, err := sdl.GetCurrentDisplayMode(0); err == nil && mode.W > 0 && mode.H > 0 {
-		w, h = int(mode.W), int(mode.H)
+	if dw, dh, ok := widescreenDisplayModeFn(); ok && dw > 0 && dh > 0 {
+		w, h = dw, dh
 	} else if hw := deviceHardwareCurrent(); hw.PanelW > 0 && hw.PanelH > 0 {
 		w, h = int(hw.PanelW), int(hw.PanelH)
 	} else {

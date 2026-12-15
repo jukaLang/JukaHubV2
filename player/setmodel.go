@@ -759,7 +759,7 @@ func setBuildSections() []setSection {
 					// with the channel and the download switches (upch.go).
 					ID: "generalUpdatesCheck", Label: "Check for updates", Kind: setKindAction,
 					Detail: func(*Config) string { return upchLastCheckLine() },
-					Open:   upchCheckNowFromSettings,
+					Open:   func(c *Config) { upchSettingsCheckFn(c) },
 				},
 				{
 					ID: "weather", Label: "Weather", Kind: setKindToggle,
@@ -952,18 +952,18 @@ func setBuildSections() []setSection {
 						ID: "windowBorderless", Label: "Borderless window", Kind: setKindToggle,
 						Detail:  setStatic("Hide the title bar while keeping the window's size and position"),
 						Visible: func(*Config) bool { return IsWindows() },
-						Get:     func(*Config) bool { return windowBorderlessNow() },
-						Set:     func(_ *Config, on bool) { setWindowBorderless(on) },
+						Get:     func(*Config) bool { return windowBorderlessNowFn() },
+						Set:     func(_ *Config, on bool) { setWindowBorderlessFn(on) },
 					},
 					{
 						ID: "windowMonitor", Label: "Monitor", Kind: setKindChoice,
 						Detail:  setStatic("Which monitor the window opens on"),
-						Visible: func(*Config) bool { return IsWindows() && len(desktopDisplayBounds()) > 1 },
+						Visible: func(*Config) bool { return IsWindows() && len(desktopDisplayBoundsFn()) > 1 },
 						Options: windowMonitorOptions,
-						Current: func(*Config) int { return windowDisplayIndex() },
+						Current: func(*Config) int { return windowDisplayIndexFn() },
 						Choose: func(_ *Config, value string) {
 							if n, err := strconv.Atoi(value); err == nil {
-								setWindowMonitor(n)
+								setWindowMonitorFn(n)
 							}
 						},
 					},
@@ -1687,21 +1687,23 @@ func setBuildSections() []setSection {
 					Value:  videoSiteSummary,
 				},
 				{
-					ID: "videoSiteAdd", Label: "Add a video site", Kind: setKindChoice,
-					Detail:  setStatic("Pick a site to remember it. Plugins can add their own sites in plugin.json."),
-					Options: videoSiteAddOptions,
-					Current: func(*Config) int { return -1 },
-					Value:   func(*Config) string { return "A opens the list" },
-					Choose: func(c *Config, value string) {
-						if value == "" {
-							return
+					// A lists the built-in sites not yet added; the list is a sheet,
+					// so no press adds or removes an entry without showing it first.
+					ID: "videoSiteAdd", Label: "Add a video site", Kind: setKindAction,
+					Detail: func(c *Config) string {
+						if len(videoSiteAddOptions(c)) == 0 {
+							return "Every built-in site is already in your list · type a domain below to add another"
 						}
-						if videoSiteAdd(c, value) {
-							setToast("Remembered " + value)
-						} else {
-							setToast(value + " is already in the list")
-						}
+						return "A lists the built-in sites; pick one to remember it. Plugins can add their own sites in plugin.json."
 					},
+					Value: func(c *Config) string {
+						if n := len(videoSiteAddOptions(c)); n > 0 {
+							return itoa(n) + " to add"
+						}
+						return "None left"
+					},
+					Disabled: func(c *Config) bool { return len(videoSiteAddOptions(c)) == 0 },
+					Open:     videoSiteAddOpen,
 				},
 				{
 					ID: "videoDomain", Label: "Type a video domain", Kind: setKindAction,
@@ -1709,16 +1711,20 @@ func setBuildSections() []setSection {
 					Open:   func(*Config) { vkOpenVideoDomain() },
 				},
 				{
-					ID: "videoSiteRemove", Label: "Remove a video domain", Kind: setKindChoice,
-					Detail:  setStatic("Only domains you typed can be removed; the built-in list stays."),
-					Options: videoSiteRemoveOptions,
-					Current: func(*Config) int { return -1 },
-					Value:   func(c *Config) string { return itoa(len(videoCustomSites(c))) + " saved" },
-					Choose: func(c *Config, value string) {
-						if videoSiteRemove(c, value) {
-							setToast("Removed " + value)
+					// Only the domains the user typed are listed, and removing one
+					// happens only after it is picked from that list.
+					ID: "videoSiteRemove", Label: "Remove a video domain", Kind: setKindAction,
+					Detail: func(c *Config) string {
+						if len(videoCustomSites(c)) == 0 {
+							return "No domains of your own yet · type one above, or add a built-in site"
 						}
+						return "A lists the domains you typed; pick one to remove it. The built-in list stays."
 					},
+					Value: func(c *Config) string {
+						return itoa(len(videoCustomSites(c))) + " saved"
+					},
+					Disabled: func(c *Config) bool { return len(videoCustomSites(c)) == 0 },
+					Open:     videoSiteRemoveOpen,
 				},
 				{
 					ID: "keepWatched", Label: "Keep fully watched videos", Kind: setKindToggle,
@@ -2369,7 +2375,7 @@ func setBuildSections() []setSection {
 					ID: "exportData", Label: "Export my data", Kind: setKindAction,
 					Detail: setStatic("A zip of settings, notes, library stores, themes and saves; ROMs and media stay"),
 					Value:  setStatic("Zip"),
-					Open:   func(*Config) { privacyExportAllData() },
+					Open:   func(*Config) { privacyExportAllDataFn() },
 				},
 				// Startup lock: a button code or a password (bootlock.go).
 				bootLockTypeRow(), bootLockWhenRow(), bootLockChangeRow(),
@@ -2455,7 +2461,7 @@ func setBuildSections() []setSection {
 				{
 					ID: "updatesCheck", Label: "Check for updates now", Kind: setKindAction,
 					Detail: func(*Config) string { return upchLastCheckLine() },
-					Open:   upchCheckNowFromSettings,
+					Open:   func(c *Config) { upchSettingsCheckFn(c) },
 				},
 				{
 					ID: "aboutPage", Label: "About JukaHub", Kind: setKindAction,

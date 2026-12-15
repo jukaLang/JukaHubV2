@@ -90,11 +90,18 @@ var displayTuneAvail struct {
 	ok   map[string]bool
 }
 
+// The driver node functions are variables so tests can stand in a panel.
+var (
+	displayTuneProbeFn = displayTuneProbe
+	displayTuneReadFn  = displayTuneRead
+	displayTuneWriteFn = displayTuneWrite
+)
+
 func displayTuneNodeOK(node string) bool {
 	displayTuneAvail.once.Do(func() {
 		displayTuneAvail.ok = make(map[string]bool, len(displayTuneControls))
 		for _, ctl := range displayTuneControls {
-			displayTuneAvail.ok[ctl.node] = displayTuneProbe(ctl.node)
+			displayTuneAvail.ok[ctl.node] = displayTuneProbeFn(ctl.node)
 		}
 	})
 	return displayTuneAvail.ok[node]
@@ -177,7 +184,7 @@ func displayTuneBaseFor(c *Config, ctl displayTuneControl) (int, bool) {
 	if v, ok := bases[ctl.node]; ok {
 		return v, true
 	}
-	v, ok := displayTuneRead(ctl.node)
+	v, ok := displayTuneReadFn(ctl.node)
 	if !ok || c == nil {
 		return 0, false
 	}
@@ -202,7 +209,7 @@ func displayTuneApply(c *Config, ctl displayTuneControl) {
 	if !ok {
 		return
 	}
-	if err := displayTuneWrite(ctl.node, base+off); err != nil {
+	if err := displayTuneWriteFn(ctl.node, base+off); err != nil {
 		logWarn("display", "could not set %s to %d: %v", ctl.node, base+off, err)
 	}
 }
@@ -230,7 +237,7 @@ func displayTuneReset(c *Config) {
 	bases := displayTuneBases(c)
 	for _, ctl := range displayTuneControls {
 		if v, ok := bases[ctl.node]; ok && displayTuneNodeOK(ctl.node) {
-			if err := displayTuneWrite(ctl.node, v); err != nil {
+			if err := displayTuneWriteFn(ctl.node, v); err != nil {
 				logWarn("display", "could not restore %s to %d: %v", ctl.node, v, err)
 			}
 		}

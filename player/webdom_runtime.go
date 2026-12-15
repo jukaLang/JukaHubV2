@@ -620,6 +620,13 @@ type webJSSession struct {
 	callErrors  int
 	logLines    int
 	nav         string
+
+	// Canvas bitmaps and decoded drawImage sources for the 2D canvas API
+	// (webcanvas.go); touched only on the runtime goroutine.
+	canvases      map[int]*webCanvas
+	canvasNext    int
+	canvasImgs    map[string]*webCanvasImage
+	canvasImgMiss map[string]bool
 }
 
 func newWebJSSession(page *url.URL, gen uint64, budget time.Duration) *webJSSession {
@@ -1249,6 +1256,12 @@ func (s *webJSSession) natives() *goja.Object {
 	set("randomBytes", s.nRandomBytes)
 	set("urlParse", s.nURLParse)
 	set("linkedSheets", s.nLinkedSheets)
+	set("canvasCreate", s.nCanvasCreate)
+	set("canvasResize", s.nCanvasResize)
+	set("canvasExport", s.nCanvasExport)
+	set("canvasSize", s.nCanvasSize)
+	set("canvasMeasure", s.nCanvasMeasure)
+	set("canvasOp", s.nCanvasOp)
 	return n
 }
 

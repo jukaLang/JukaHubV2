@@ -12457,6 +12457,29 @@ func webPlaceholderElement(tag string) bool {
 	return false
 }
 
+// addCanvasBlock draws a script-painted <canvas>. The DOM pass serializes the
+// canvas bitmap as a data:image/png URI on the tag (webdom/72_canvas.js), so
+// the reader lays it out exactly like the image the canvas painted: CSS
+// width/height, object-fit, border-radius, opacity, clipping and stacking all
+// come from the existing image path. Canvas width/height attributes (default
+// 300x150, written by the serializer) are the intrinsic size, as for <img>.
+func (p *webParser) addCanvasBlock(attrs, src string) {
+	if p.inHead {
+		return
+	}
+	style := p.computeStyle(webNewElement("canvas", attrs), attrs)
+	if style.Hidden {
+		return
+	}
+	resolved := p.webImageURL(src)
+	if resolved == "" {
+		p.addPlaceholderBlock("canvas", attrs)
+		return
+	}
+	attrW, attrH := webImageAttrSize(&style, attrs)
+	p.addImageElement(style, resolved, "", attrW, attrH)
+}
+
 func (p *webParser) addPlaceholderBlock(name, attrs string) {
 	if p.inHead {
 		return
@@ -12772,6 +12795,23 @@ func (p *webParser) walk(source string) {
 		}
 		if p.topStyle().Hidden && webPlaceholderElement(name) {
 			continue
+		}
+		// A <canvas> a script drew into arrives with its pixels as a PNG data
+		// URI (data-jh-canvas, webdom/72_canvas.js). It is laid out like an
+		// image; a canvas nothing drew into stays the placeholder below.
+		if name == "canvas" {
+			if src := htmlAttrValue(htmlTagAttribute(attrs, "data-jh-canvas")); strings.HasPrefix(src, "data:image/") {
+				if !selfClose {
+					_, next, _ := webRawElement(source, i, name)
+					i = next
+				}
+				if p.inHead {
+					p.endTag("head")
+					p.inHead = false
+				}
+				p.addCanvasBlock(attrs, src)
+				continue
+			}
 		}
 		if name == "audio" && !selfClose {
 			// An <audio> with a source is a play card the player opens; one

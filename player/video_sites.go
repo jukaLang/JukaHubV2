@@ -153,17 +153,18 @@ func videoSiteRemoveOptions(c *Config) []setOption {
 	return out
 }
 
-// videoSiteAddOptions is the carousel's stops: the built-in sites the user
-// has not added yet. User additions are kept in a plain custom string.
+// videoSiteAddOptions is the list of built-in sites the user has not added
+// yet. Only the user's own sites and the plugins' hosts count as "have":
+// videoSitesAll also carries the built-ins, so asking it here marked every
+// built-in as already added and the list was always empty.
 func videoSiteAddOptions(c *Config) []setOption {
 	have := map[string]bool{}
 	for _, host := range videoUserSites(c) {
 		have[host] = true
 	}
-	for _, s := range videoSitesAll(c) {
-		if !strings.HasPrefix(s.Host, "*.") {
-			have[s.Host] = true
-		}
+	for _, h := range plugxVideoHosts() {
+		have[h.Host] = true
+		have[strings.TrimPrefix(h.Host, "*.")] = true
 	}
 	var out []setOption
 	for _, s := range videoBuiltinSites {
@@ -173,6 +174,47 @@ func videoSiteAddOptions(c *Config) []setOption {
 		out = append(out, setOption{Value: s.Host, Label: s.Name, Note: s.Note + " · " + s.Host})
 	}
 	return out
+}
+
+// videoSiteAddOpen opens the sheet of built-in sites not yet in the list.
+// Nothing is added until one is picked, so one press never adds a hidden first
+// entry (the old carousel did: A stepped to the first option at once).
+func videoSiteAddOpen(c *Config) {
+	opts := videoSiteAddOptions(c)
+	if len(opts) == 0 {
+		setToast("Every built-in video site is already in your list")
+		return
+	}
+	setSheetOpen(&setHub.sheet, "Add a video site", "Pick a site to remember it in your list", opts, "", func(value string) {
+		if value == "" {
+			return
+		}
+		if videoSiteAdd(c, value) {
+			setToast("Remembered " + value)
+		} else {
+			setToast(value + " is already in the list")
+		}
+		setHub.dirty = true
+	})
+}
+
+// videoSiteRemoveOpen opens the sheet of domains the user typed. Empty when
+// there is nothing of the user's to remove (the row is disabled then).
+func videoSiteRemoveOpen(c *Config) {
+	opts := videoSiteRemoveOptions(c)
+	if len(opts) == 0 {
+		setToast("No video domains of your own to remove")
+		return
+	}
+	setSheetOpen(&setHub.sheet, "Remove a video domain", "Pick a domain you typed to remove it · the built-in list stays", opts, "", func(value string) {
+		if value == "" {
+			return
+		}
+		if videoSiteRemove(c, value) {
+			setToast("Removed " + value)
+		}
+		setHub.dirty = true
+	})
 }
 
 // videoSiteAdd remembers one built-in host. It is idempotent and validates

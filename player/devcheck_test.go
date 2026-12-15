@@ -311,6 +311,10 @@ func devCheckTestInstall(t *testing.T, run devCheckRun) {
 		vfDirOverride = oldVF
 		appConfig = oldApp
 		virtualKeyboardActive, vkTarget, osPrompt = oldKeyboard, oldTarget, oldPrompt
+		// Wait for a save started by the test so it cannot write into the
+		// temp folder while t.TempDir's cleanup removes it.
+		devCheckWrite.mu.Lock()
+		devCheckWrite.mu.Unlock()
 	})
 }
 

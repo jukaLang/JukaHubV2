@@ -2,7 +2,6 @@ package main
 
 import (
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -10,12 +9,183 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-var cssFilterFuncRe = regexp.MustCompile(`([a-zA-Z-]+)\s*\(([^)]*)\)`)
+// webFilterCall is one function of a CSS `filter` list: its lower-cased name
+// and its argument text.
+type webFilterCall struct {
+	name string
+	args string
+}
+
+// webFilterCalls parses a CSS `filter` value into its functions. Parentheses
+// are balanced, so a colour written inside drop-shadow() — rgb(0 0 0 / .35) —
+// stays part of that function's arguments instead of ending them early.
+func webFilterCalls(filter string) []webFilterCall {
+	var out []webFilterCall
+	i := 0
+	for i < len(filter) {
+		c := filter[i]
+		if !webFilterNameByte(c) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(filter) && webFilterNameByte(filter[i]) {
+			i++
+		}
+		name := strings.ToLower(filter[start:i])
+		for i < len(filter) && (filter[i] == ' ' || filter[i] == '\t' || filter[i] == '\n' || filter[i] == '\r' || filter[i] == '\f') {
+			i++
+		}
+		if i >= len(filter) || filter[i] != '(' {
+			continue
+		}
+		depth := 0
+		argStart := i + 1
+		for ; i < len(filter); i++ {
+			switch filter[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth == 0 {
+				break
+			}
+		}
+		if depth != 0 {
+			break // unbalanced: nothing more to read
+		}
+		out = append(out, webFilterCall{name: name, args: strings.TrimSpace(filter[argStart:i])})
+		i++
+	}
+	return out
+}
+
+func webFilterNameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-'
+}
+
+// webDropShadowSpec is one parsed drop-shadow(): how far the shadow is moved,
+// its blur radius and its colour.
+type webDropShadowSpec struct {
+	dx, dy, blur float64
+	color        webRGBA
+	hasColor     bool
+}
+
+// webFilterParseDropShadow reads the arguments of one drop-shadow():
+// `[ <color>? && <length>{2,3} ]`, with the colour before or after the
+// lengths. The blur radius is the third length, or zero when there are two.
+func webFilterParseDropShadow(args string) (webDropShadowSpec, bool) {
+	sh := webDropShadowSpec{color: webRGBA{r: 0, g: 0, b: 0, a: 1}}
+	var lengths []float64
+	for _, field := range webCSSSpaceFields(args) {
+		lower := strings.ToLower(field)
+		if c, ok := webCSSColor(lower, 0); ok {
+			sh.color = c
+			sh.hasColor = true
+			continue
+		}
+		if v, ok := webFilterLengthValue(lower); ok {
+			lengths = append(lengths, v)
+		}
+	}
+	if len(lengths) < 2 {
+		return sh, false
+	}
+	sh.dx, sh.dy = lengths[0], lengths[1]
+	if len(lengths) >= 3 && lengths[2] > 0 {
+		sh.blur = lengths[2]
+	}
+	return sh, true
+}
+
+// webFilterLengthValue reads a length inside a filter function: a pixel value
+// or a plain number.
+func webFilterLengthValue(s string) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	if strings.HasSuffix(s, "px") {
+		s = strings.TrimSuffix(s, "px")
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+// webFilterShadowExtent is the room, in pixels, a filter's drop-shadow() needs
+// past the element's own box on each side: {left, top, right, bottom}. The
+// shadow is the element's own silhouette moved by the offset and spread by the
+// blur (the blur radius is two standard deviations, and the kernel reaches one
+// radius), so it can land at most that far past the box.
+func webFilterShadowExtent(filter string, scale float64) (left, top, right, bottom int32) {
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
+	}
+	for _, call := range webFilterCalls(filter) {
+		if call.name != "drop-shadow" {
+			continue
+		}
+		sh, ok := webFilterParseDropShadow(call.args)
+		if !ok {
+			continue
+		}
+		// Filter lengths are CSS px, drawn at the page's pixel scale.
+		spread := int32(math.Ceil(sh.blur*scale)) + 1
+		dx, dy := int32(math.Round(sh.dx*scale)), int32(math.Round(sh.dy*scale))
+		if l := spread - dx; l > left {
+			left = l
+		}
+		if r := spread + dx; r > right {
+			right = r
+		}
+		if t := spread - dy; t > top {
+			top = t
+		}
+		if b := spread + dy; b > bottom {
+			bottom = b
+		}
+	}
+	return left, top, right, bottom
+}
+
+// webFilterDropShadowMargin is the room a w×h surface takes on each side so a
+// filter's drop-shadow() is painted whole instead of cut at the box's edge.
+// Margins are shrunk together when the grown surface would pass the renderer's
+// texture limit.
+func webFilterDropShadowMargin(filter string, w, h int32, scale float64) (ml, mt, mr, mb int32) {
+	ml, mt, mr, mb = webFilterShadowExtent(filter, scale)
+	if ml == 0 && mt == 0 && mr == 0 && mb == 0 {
+		return 0, 0, 0, 0
+	}
+	if room := float64(webMaxTransformTexPx) - float64(w); room < float64(ml+mr) {
+		if room <= 0 {
+			ml, mr = 0, 0
+		} else if total := float64(ml + mr); total > 0 {
+			k := room / total
+			ml, mr = int32(math.Floor(float64(ml)*k)), int32(math.Floor(float64(mr)*k))
+		}
+	}
+	if room := float64(webMaxTransformTexPx) - float64(h); room < float64(mt+mb) {
+		if room <= 0 {
+			mt, mb = 0, 0
+		} else if total := float64(mt + mb); total > 0 {
+			k := room / total
+			mt, mb = int32(math.Floor(float64(mt)*k)), int32(math.Floor(float64(mb)*k))
+		}
+	}
+	return ml, mt, mr, mb
+}
 
 // webApplyFilterToTexture applies a CSS `filter` value to an already-painted
 // render target by reading its pixels, filtering them and writing them back.
-// `none` or an empty value leaves the target untouched.
-func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filter string) {
+// `none` or an empty value leaves the target untouched. current is the
+// element's text colour, which a drop-shadow() with no colour of its own takes.
+func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filter string, current sdl.Color, scale float64) {
 	filter = strings.TrimSpace(filter)
 	if filter == "" || strings.EqualFold(filter, "none") || w <= 0 || h <= 0 {
 		return
@@ -24,20 +194,25 @@ func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filt
 	if err := r.ReadPixels(&sdl.Rect{X: 0, Y: 0, W: w, H: h}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&buf[0]), int(w*4)); err != nil {
 		return
 	}
-	webApplyCSSFilter(buf, w, h, filter)
+	webApplyCSSFilterColor(buf, w, h, filter, current, scale)
 	_ = tex.Update(nil, unsafe.Pointer(&buf[0]), int(w*4))
 }
 
 // webApplyCSSFilter applies one or more CSS filter functions to an ARGB8888
 // pixel buffer in place. Functions are applied left to right, as CSS does.
 func webApplyCSSFilter(buf []byte, w, h int32, filter string) {
-	matches := cssFilterFuncRe.FindAllStringSubmatch(filter, -1)
-	if len(matches) == 0 {
-		return
+	webApplyCSSFilterColor(buf, w, h, filter, sdl.Color{R: 0, G: 0, B: 0, A: 255}, 1)
+}
+
+// webApplyCSSFilterColor is webApplyCSSFilter with the element's text colour
+// for a drop-shadow() that names none, and the page's CSS px scale (the
+// factor a CSS length is drawn with, as webCssPixelScale gives it).
+func webApplyCSSFilterColor(buf []byte, w, h int32, filter string, current sdl.Color, scale float64) {
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
 	}
-	for _, m := range matches {
-		name := strings.ToLower(strings.TrimSpace(m[1]))
-		args := strings.TrimSpace(m[2])
+	for _, call := range webFilterCalls(filter) {
+		name, args := call.name, call.args
 		switch name {
 		case "grayscale":
 			amt := webFilterAmount(args, 1)
@@ -91,13 +266,90 @@ func webApplyCSSFilter(buf []byte, w, h int32, filter string) {
 				buf[i+3] = webClampChannel(a * amt)
 			}
 		case "blur":
-			radius := webFilterLength(args)
+			radius := webFilterLength(args) * scale
 			if radius > 0 {
 				webFilterBlur(buf, w, h, radius)
 			}
 		case "drop-shadow":
-			// Drop shadows are not composited in this pass.
+			sh, ok := webFilterParseDropShadow(args)
+			if !ok {
+				continue
+			}
+			sh.dx *= scale
+			sh.dy *= scale
+			sh.blur *= scale
+			if !sh.hasColor {
+				sh.color = webRGBA{
+					r: float64(current.R) / 255, g: float64(current.G) / 255,
+					b: float64(current.B) / 255, a: float64(current.A) / 255,
+				}
+			}
+			webFilterDropShadow(buf, w, h, sh)
 		}
+	}
+}
+
+// webFilterDropShadow composites a drop-shadow of the buffer's own silhouette
+// under its content, in place, as CSS defines it: the shadow is the source's
+// alpha mask in the shadow colour, moved by the offsets, softened by a Gaussian
+// of the blur radius (σ = blur/2), and the source paints over it. Both buffers
+// are premultiplied ARGB, so the softened edge has no dark fringe.
+func webFilterDropShadow(buf []byte, w, h int32, sh webDropShadowSpec) {
+	if w <= 0 || h <= 0 || len(buf) < int(w)*int(h)*4 {
+		return
+	}
+	clamp := func(v float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
+	}
+	ca := clamp(sh.color.a)
+	cr := clamp(sh.color.r) * ca
+	cg := clamp(sh.color.g) * ca
+	cb := clamp(sh.color.b) * ca
+	dx, dy := int(math.Round(sh.dx)), int(math.Round(sh.dy))
+	shadow := make([]byte, len(buf))
+	for y := int32(0); y < h; y++ {
+		ty := int(y) + dy
+		if ty < 0 || ty >= int(h) {
+			continue
+		}
+		for x := int32(0); x < w; x++ {
+			tx := int(x) + dx
+			if tx < 0 || tx >= int(w) {
+				continue
+			}
+			src := (int(y)*int(w) + int(x)) * 4
+			a := float64(buf[src+3]) / 255
+			if a <= 0 {
+				continue
+			}
+			dst := (ty*int(w) + tx) * 4
+			shadow[dst] = webClampChannel(cb * a)
+			shadow[dst+1] = webClampChannel(cg * a)
+			shadow[dst+2] = webClampChannel(cr * a)
+			shadow[dst+3] = webClampChannel(ca * a)
+		}
+	}
+	if sh.blur > 0 {
+		webFilterBlurTransparent(shadow, w, h, sh.blur)
+	}
+	// Source over shadow, both premultiplied.
+	for i := 0; i+3 < len(buf); i += 4 {
+		sha := float64(shadow[i+3]) / 255
+		if sha <= 0 {
+			continue
+		}
+		sa := float64(buf[i+3]) / 255
+		inv := 1 - sa
+		buf[i] = webClampChannel(float64(buf[i])/255 + float64(shadow[i])/255*inv)
+		buf[i+1] = webClampChannel(float64(buf[i+1])/255 + float64(shadow[i+1])/255*inv)
+		buf[i+2] = webClampChannel(float64(buf[i+2])/255 + float64(shadow[i+2])/255*inv)
+		buf[i+3] = webClampChannel(sa + sha*inv)
 	}
 }
 
@@ -159,6 +411,17 @@ func webFilterColorMatrix(buf []byte, fn func(float64, float64, float64) (float6
 }
 
 func webFilterBlur(buf []byte, w, h int32, radius float64) {
+	webFilterBlurEdges(buf, w, h, radius, false)
+}
+
+// webFilterBlurTransparent is a Gaussian blur that treats the area outside the
+// buffer as empty instead of repeating the edge pixels, which is what a shadow
+// or a blurred surface's own edges need.
+func webFilterBlurTransparent(buf []byte, w, h int32, radius float64) {
+	webFilterBlurEdges(buf, w, h, radius, true)
+}
+
+func webFilterBlurEdges(buf []byte, w, h int32, radius float64, zero bool) {
 	rad := int(math.Ceil(radius))
 	if rad < 1 {
 		return
@@ -185,11 +448,15 @@ func webFilterBlur(buf []byte, w, h int32, radius float64) {
 			var r, g, b, a float64
 			for k := 0; k < size; k++ {
 				xx := int(x) + k - rad
-				if xx < 0 {
-					xx = 0
-				}
-				if xx >= int(w) {
-					xx = int(w) - 1
+				if xx < 0 || xx >= int(w) {
+					if zero {
+						continue
+					}
+					if xx < 0 {
+						xx = 0
+					} else {
+						xx = int(w) - 1
+					}
 				}
 				idx := (int(y)*int(w) + xx) * 4
 				wt := weights[k]
@@ -211,11 +478,15 @@ func webFilterBlur(buf []byte, w, h int32, radius float64) {
 			var r, g, b, a float64
 			for k := 0; k < size; k++ {
 				yy := int(y) + k - rad
-				if yy < 0 {
-					yy = 0
-				}
-				if yy >= int(h) {
-					yy = int(h) - 1
+				if yy < 0 || yy >= int(h) {
+					if zero {
+						continue
+					}
+					if yy < 0 {
+						yy = 0
+					} else {
+						yy = int(h) - 1
+					}
 				}
 				idx := (yy*int(w) + int(x)) * 4
 				wt := weights[k]
@@ -237,7 +508,7 @@ func webFilterBlur(buf []byte, w, h int32, radius float64) {
 // rect with a CSS backdrop-filter value and writes them back, so the element
 // that paints afterwards sees the filtered backdrop. `none` or an empty value
 // leaves the target untouched.
-func webApplyBackdropFilter(r *sdl.Renderer, rect sdl.Rect, filter string) {
+func webApplyBackdropFilter(r *sdl.Renderer, rect sdl.Rect, filter string, scale float64) {
 	filter = strings.TrimSpace(filter)
 	if filter == "" || strings.EqualFold(filter, "none") || rect.W <= 0 || rect.H <= 0 {
 		return
@@ -259,7 +530,7 @@ func webApplyBackdropFilter(r *sdl.Renderer, rect sdl.Rect, filter string) {
 	if err := r.ReadPixels(&rect, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&buf[0]), int(rect.W*4)); err != nil {
 		return
 	}
-	webApplyCSSFilter(buf, rect.W, rect.H, filter)
+	webApplyCSSFilterColor(buf, rect.W, rect.H, filter, sdl.Color{R: 0, G: 0, B: 0, A: 255}, scale)
 	tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_STREAMING, rect.W, rect.H)
 	if err != nil || tex == nil {
 		return

@@ -36,13 +36,19 @@ func logsFolderDetail(*Config) string {
 // openLogsFolder opens the log folder in the desktop's file manager. When
 // there is none (the handheld), the toast names the folder instead of failing
 // silently.
+// openFolderAtFn is the hook tests replace so opening the logs folder does
+// not start a file manager on the test machine.
+var openFolderAtFn func(string) error
+
+func init() { openFolderAtFn = openFolderAt }
+
 func openLogsFolder() {
 	dir, err := crashLogDir()
 	if err != nil || dir == "" {
 		ShowToast("The logs folder is not ready yet", ToastKindWarning)
 		return
 	}
-	if err := openFolderAt(dir); err != nil {
+	if err := openFolderAtFn(dir); err != nil {
 		ShowToast("Logs: "+dir, ToastKindInfo)
 		return
 	}

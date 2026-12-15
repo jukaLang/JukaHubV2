@@ -251,6 +251,19 @@ function renderAttrs(r) {
         if (poster && isPlaceholderSrc(getAttrRaw(r, 'poster'))) a = attrsWith(a, 'poster', poster);
       }
       return a;
+    case 'canvas': {
+      // A canvas a script drew into carries its pixels as a PNG data URI; webpage.go lays that out as an
+      // image block (CSS sizing, stacking, clipping all apply). A canvas never given a 2D context keeps its
+      // old placeholder box.
+      var uri = cvExportRecord(r);
+      if (uri) {
+        var cst = r.jhState;
+        a = attrsWith(a, 'width', String(cst ? cst.w : 300));
+        a = attrsWith(a, 'height', String(cst ? cst.h : 150));
+        a = attrsWith(a, 'data-jh-canvas', uri);
+      }
+      return a;
+    }
     case 'source':
       v = firstAttr(r, LAZY_SRCSET_ATTRS);
       if (v !== null && isPlaceholderSrc(getAttrRaw(r, 'srcset'))) a = attrsWith(a, 'srcset', v);

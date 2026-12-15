@@ -1470,7 +1470,13 @@ func (r *bootOSRun) drawProgress(alpha, dawn float64) {
 // bootOSPreviewOpen plays the full boot now, over the current screen, and
 // arrives back on it (Settings → General → Watch the boot animation). The
 // boot queue finished long ago, so its progress line runs a simulated one.
-func bootOSPreviewOpen(c *Config) {
+var bootOSPreviewStartFn func(*Config)
+
+func init() { bootOSPreviewStartFn = bootOSPreviewStart }
+
+func bootOSPreviewOpen(c *Config) { bootOSPreviewStartFn(c) }
+
+func bootOSPreviewStart(c *Config) {
 	if c == nil || mainWindow == nil || bootOS.running {
 		return
 	}

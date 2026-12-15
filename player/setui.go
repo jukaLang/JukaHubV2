@@ -469,14 +469,22 @@ func setHubMoveRow(dir int) {
 }
 
 // setHubRowTakesSides reports whether Left/Right change the focused row's value
-// (switches and carousels) rather than move between the rail and the rows.
+// rather than move between the rail and the rows. A choice row with no Choose
+// handler (a list that only opens with A) or with a single stop has nothing to
+// step, so the sides stay free to leave the pane instead of doing nothing.
 func setHubRowTakesSides() bool {
 	i := setHub.row
 	if !setHubRowVisible(i) || i >= len(setHub.rows) || setHub.views[i].disabled {
 		return false
 	}
-	k := setHub.rows[i].Kind
-	return k == setKindToggle || k == setKindChoice
+	row := setHub.rows[i]
+	switch row.Kind {
+	case setKindToggle:
+		return true
+	case setKindChoice:
+		return row.Choose != nil && len(setHub.views[i].options) > 1
+	}
+	return false
 }
 
 // setHubAction is one navigation intent, whatever key or button produced it.
@@ -1610,12 +1618,17 @@ func setHubHints() []FooterHint {
 		switch {
 		case row.Pick != nil:
 			a = "Pick"
+		case row.SheetChecked != nil:
+			a = "List"
 		case row.Sheet != nil:
 			a = "All"
 		case row.Field != "":
 			a = "Type"
 		}
-		return []FooterHint{{Button: "Left/Right", Label: "Change"}, {Button: "A", Label: a}, search, back}
+		if row.Choose != nil && len(setHub.views[i].options) > 1 {
+			return []FooterHint{{Button: "Left/Right", Label: "Change"}, {Button: "A", Label: a}, search, back}
+		}
+		return []FooterHint{{Button: "A", Label: a}, search, back}
 	case setKindAction:
 		return []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "A", Label: "Open"}, search, back}
 	case setKindText:

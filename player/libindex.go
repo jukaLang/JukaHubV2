@@ -1404,6 +1404,10 @@ func libIndexStats() (games, folders, crcs int, ok bool) {
 	return last.games, last.folders, last.crcs, true
 }
 
+var libIndexRebuildStartFn func()
+
+func init() { libIndexRebuildStartFn = libIndexRebuild }
+
 // libIndexRebuildRow is Settings → Games & emulators → Rebuild library index.
 func libIndexRebuildRow() setRow {
 	return setRow{
@@ -1421,7 +1425,7 @@ func libIndexRebuildRow() setRow {
 		},
 		Open: func(*Config) {
 			setToast("Rebuilding the library index…")
-			libIndexRebuild()
+			libIndexRebuildStartFn()
 		},
 	}
 }

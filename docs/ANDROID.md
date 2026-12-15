@@ -5312,6 +5312,105 @@ so the row's TextView, which sets no colour, takes the theme's black
   `Spinner`/`GridView` are not laid out yet (round thirty-four).
 * No handheld run: the proof is a real APK on the host, not the device.
 
+## Round thirty-six: a modern Kotlin/Compose app reaches its first frame (2026-12-15)
+
+Mission: "improve Android of JukaHub. Make sure any android can be launched".
+Round thirty-five proved a real Java app draws its list. This round launched a
+modern Android app — **Phony v2.7** (`com.upnp.fakeCall`, minSdk 23, targetSdk
+36, 26,280 classes across 4 DEX files, Kotlin 2 with Jetpack Compose and
+androidx activity/lifecycle) — and closed the three type-model gaps that
+stopped it before any screen:
+
+* **Array covariance.** Kotlin 2's enum `<clinit>` casts its own `State[]` to
+  `Enum[]` before handing it to `EnumEntriesKt.enumEntries`. `jnienv.c`
+  `isSubclassLocked` knew only that every reference array is an `Object[]`,
+  `Cloneable` and `Serializable`, so the cast failed with
+  `ClassCastException: [Ljava/lang/Enum;` during
+  `androidx.lifecycle.Lifecycle$State.<clinit>` and the activity never started.
+  Now `T[]` is assignable to `U[]` when `T` is a subtype of `U`, at any
+  dimension depth; primitive arrays stay exact (`int[]` is still not an
+  `Object[]`), and unrelated reference arrays stay refused.
+* **The window's content frame.** `jnibase.c` `decorBuild` always instantiated
+  `androidx.appcompat.widget.ContentFrameLayout`. In a Java-tier run an
+  unknown class becomes a phantom under `java.lang.Object`, so for an app that
+  does not bundle AppCompat the `(ViewGroup) findViewById(android.R.id.content)`
+  in `androidx/activity/compose/ComponentActivityKt.setContent` failed with
+  `ClassCastException: android/view/ViewGroup`. The frame is now checked with
+  `apak_jniIsInstance(g_contentParent, "android/view/ViewGroup")` and falls
+  back to the `FrameLayout` stand-in when it is a phantom, as the comment
+  already intended.
+* **`Parcelable.ClassLoaderCreator` extends `Parcelable.Creator`.** The compose
+  runtime's `ParcelableSnapshotMutableState$Companion$CREATOR$1` implements the
+  former and its `<clinit>` casts it to the latter; neither interface nor their
+  relation was in the runtime's class table, so `ClassCastException:
+  android/os/Parcelable$Creator` stopped `ParcelableSnapshotMutableState`.
+  Both names and the relation are now registered in `jnibase.c` (`kBase` and
+  `kBaseIfaces`).
+
+**The five unimplemented members Phony logged.** After the three fixes above
+Phony drew, but its launch log still listed 5 runtime members that answered
+defaults. All five are now real members in `jnibase.c`:
+
+* `android/view/WindowInsetsController.setSystemBarsAppearance(int, int)` (and
+  `getSystemBarsAppearance()`): the class is registered with a method table;
+  the mask/appearance bits are stored per run and read back. The runtime paints
+  no system bars over the app, so the stored bits are the observable state.
+* `android/view/WindowManager$LayoutParams.layoutInDisplayCutoutMode`: the
+  class is registered with Android's LayoutParams fields (width, height, x, y,
+  margins, flags, softInputMode, gravity, alpha, orientation, cutout mode, …);
+  the cutout mode reads as Android's default 0 and stores what edge-to-edge
+  writes (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` = 3). The handheld panel has no
+  cutout, so the stored field is the whole effect.
+* `ViewGroup.setClipChildren(boolean)` / `setClipToPadding(boolean)` with their
+  getters: registered on `android/view/ViewGroup`, defaulting to true as on
+  Android, and stored per view. The runtime's own draw pass already paints
+  each view inside its own bounds without clipping children to the parent, so
+  `clipChildren=false` / `clipToPadding=false` (what ComposeView sets) matches
+  the engine; the flags do not yet switch clipping on for a parent that leaves
+  the defaults.
+* `View.isAttachedToWindow()`: registered on `android/view/View`; walks the
+  recorded parent chain (`ViewExtra.parent`, set by `addView`/`addChildView`)
+  and answers true when the view reaches the window decor or its content frame.
+  A view built in code is false until added; the activity's content view is
+  true after `setContentView`.
+
+**Measured on the host:** with `tmp/loader` rebuilt from these sources, Phony
+v2.7 ran `MainActivity.onCreate`, set its content view
+(`androidx/compose/ui/platform/ComposeView`), drew **343 frames at 1280×720**,
+exited 0 and reported **`0 unknown classes, 0 APK classes without
+implementation, 0 unimplemented members (0 called)`** — before the fixes it
+exited 1 with one of the three `ClassCastException`s above, and before this
+round's five members it logged 5 unimplemented members. Regression: Privacy
+Friendly Sudoku 3.2.6 drew 343 frames, Privacy Friendly Notes 2.2.2 drew 346,
+Simple Mobile Tools Flashlight 5.10.1 drew 348, all exit 0 and with clean
+reports for Sudoku and Notes. `typeassign_test` adds and passes 16 array checks
+(`String[]` is a `CharSequence[]`, `Integer[]` is a `Number[]`, `int[]` is not
+an `Object[]`, `String[][]` is a `CharSequence[][]`, and the negative cases);
+`layoutinflate_test` adds and passes 13 checks for the five members (clip
+defaults and setters, attachment before/after `setContentView`,
+`WindowInsetsController` appearance store/clear, cutout-mode field default and
+write); `run-smoke.sh` asserts them by name (12 new expectations). The full
+host suite passes: **1054 passed, 0 failed, 0 skipped**, 1 optional fixture
+absent (Meritous APK).
+
+**Still open:**
+
+* No handheld run: the proof is the host loader, not a Smart Pro.
+* The frame count proves the window loop drew, not that every Compose pixel is
+  right; Compose still renders through the same Java View tree and software
+  framebuffer.
+* `clipChildren`/`clipToPadding` are stored and answered but the draw pass does
+  not yet clip children when they stay true; only the off state Compose uses
+  matches current drawing.
+* Flashlight's startup still logs 4 unimplemented members in Kotlin reflection
+  error handling (`Class.isAssignableFrom`, `Class.getConstructors`,
+  `Arrays.copyOfRange`, `NullPointerException.setStackTrace`) after an
+  exception; the app still draws and exits 0. They are outside this round's
+  five.
+* Other unknown library classes still become phantom `Object`s; only the
+  content frame is protected by an instance check so far. A cast of some other
+  unknown AppCompat/Material class to `View` or `ViewGroup` can still fail.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

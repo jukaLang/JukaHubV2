@@ -412,6 +412,33 @@ expect "the frame counter counts frames actually drawn" "$WORK/layoutinflate.log
     "PASS: the frame counter counts one frame per draw of the window"
 expect "and a drawn frame holds the tree's colours, not one cleared colour" "$WORK/layoutinflate.log" \
     "PASS: the drawn frame holds the view tree's own colours, not one cleared colour"
+# The five members Phony v2.7 logged as unimplemented during launch: the two
+# ViewGroup clip flags ComposeView sets, View.isAttachedToWindow, the window's
+# WindowInsetsController appearance, and LayoutParams.layoutInDisplayCutoutMode.
+expect "ViewGroup clips children by default" "$WORK/layoutinflate.log" \
+    "PASS: ViewGroup clipping children is on by default, as Android's is"
+expect "and setClipChildren(false) reads back" "$WORK/layoutinflate.log" \
+    "PASS: setClipChildren(false), what ComposeView sets, reads back from getClipChildren()"
+expect "ViewGroup clips to padding by default" "$WORK/layoutinflate.log" \
+    "PASS: ViewGroup clipping to padding is on by default"
+expect "and setClipToPadding(false) reads back" "$WORK/layoutinflate.log" \
+    "PASS: and setClipToPadding(false) reads back from getClipToPadding()"
+expect "a view built in code is not attached yet" "$WORK/layoutinflate.log" \
+    "PASS: a view built in code is not attached to a window yet"
+expect "and the activity's content view is attached" "$WORK/layoutinflate.log" \
+    "PASS: and the activity's content view is attached to the window after setContentView"
+expect "Window.getInsetsController answers a real controller" "$WORK/layoutinflate.log" \
+    "PASS: Window.getInsetsController answers a real WindowInsetsController"
+expect "setSystemBarsAppearance is a real member" "$WORK/layoutinflate.log" \
+    "PASS: WindowInsetsController.setSystemBarsAppearance is a real member"
+expect "and the appearance bits are stored" "$WORK/layoutinflate.log" \
+    "PASS: and the appearance bits it was given are stored"
+expect "and a masked clear removes them" "$WORK/layoutinflate.log" \
+    "PASS: and a clear masked to those bits removes them"
+expect "window attributes answer layoutInDisplayCutoutMode default 0" "$WORK/layoutinflate.log" \
+    "PASS: Window attributes answer layoutInDisplayCutoutMode with Android's default 0"
+expect "and the cutout mode write is stored" "$WORK/layoutinflate.log" \
+    "PASS: and the mode edge-to-edge writes back is the value a later read gets"
 if grep -q '^FAIL: ' "$WORK/layoutinflate.log"; then grep '^FAIL: ' "$WORK/layoutinflate.log"; fi
 
 # ── 0a. the WAV decoder and mixer behind SoundPool ──────────────
@@ -904,6 +931,14 @@ expect "a String is still not a Map.Entry" "$WORK/typeassign.log" \
     "PASS: a String is not a Map.Entry"
 expect "the streams an app closes are Closeable" "$WORK/typeassign.log" \
     "PASS: an output stream is Closeable"
+expect "array covariance: a String[] is a CharSequence[]" "$WORK/typeassign.log" \
+    "PASS: and a CharSequence[] (array covariance)"
+expect "but an int[] is not an Object[]" "$WORK/typeassign.log" \
+    "PASS: but not an Object[] (a primitive array is only Cloneable/Serializable)"
+expect "and a String[][] is a CharSequence[][]" "$WORK/typeassign.log" \
+    "PASS: and a CharSequence[][] (covariant in the component)"
+expect "and an Object[] is not a String[]" "$WORK/typeassign.log" \
+    "PASS: an Object[] is not a String[]"
 if grep -q '^FAIL: ' "$WORK/typeassign.log"; then grep '^FAIL: ' "$WORK/typeassign.log"; fi
 
 # ── 0a. org.json: the JSON a reply or a setting arrives in ────────────

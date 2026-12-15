@@ -405,6 +405,10 @@ func onboardingStatus(config *Config, kind string) string {
 // where there is no such page — the handheld and any Linux without those tools,
 // where JukaHub's own screens answer instead (openFirstRunSettings, the
 // Bluetooth page).
+// openSystemSettingsPageFn is the hook tests replace so they can check the
+// requested system page instead of opening the operating system's settings app.
+var openSystemSettingsPageFn = openSystemSettingsPage
+
 func openSystemSettingsPage(kind string) error {
 	var command string
 	var args []string
@@ -484,7 +488,7 @@ func linuxDesktopSettingsCommand(kind string) (string, []string) {
 // Wi-Fi page and time-zone picker do, and the tour waits until the user is back
 // (toolsHubTourMark, onboardingCoveredByOverlay).
 func openFirstRunSettings(config *Config, kind string) (string, error) {
-	if err := openSystemSettingsPage(kind); err == nil {
+	if err := openSystemSettingsPageFn(kind); err == nil {
 		return "System settings opened. Return here when you are ready.", nil
 	} else if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return "", err

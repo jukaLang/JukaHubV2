@@ -273,6 +273,32 @@ int main(void) {
                     "a copy-on-write list's iterator is an Iterator too");
     }
 
+    /* ── array covariance: String[] is a CharSequence[] and an Enum[] ──────── */
+    {
+        ApakJObject *strs = apak_jniNewArray('L', 2, "java/lang/String");
+        ApakJObject *ints = apak_jniNewArray('L', 2, "java/lang/Integer");
+        ApakJObject *prims = apak_jniNewArray('I', 2, NULL);
+        ApakJObject *tables = apak_jniNewArray('L', 2, "[Ljava/lang/String;");
+        ApakJObject *objArr = apak_jniNewArray('L', 2, "java/lang/Object");
+
+        check(strs && ints && prims && tables && objArr, "the array objects are built", NULL);
+        checkIs(strs, "[Ljava/lang/Object;", 1, "a String[] is an Object[]");
+        checkIs(strs, "[Ljava/lang/CharSequence;", 1, "and a CharSequence[] (array covariance)");
+        checkIs(strs, "[Ljava/lang/String;", 1, "and still a String[]");
+        checkIs(strs, "[Ljava/lang/Integer;", 0, "but not an Integer[]");
+        checkIs(strs, "java/lang/Cloneable", 1, "and a String[] is Cloneable");
+        checkIs(strs, "java/io/Serializable", 1, "and Serializable");
+        checkIs(ints, "[Ljava/lang/Number;", 1, "an Integer[] is a Number[]");
+        checkIs(ints, "[Ljava/lang/CharSequence;", 0, "but not a CharSequence[]");
+        checkIs(prims, "[I", 1, "an int[] is still an int[]");
+        checkIs(prims, "[Ljava/lang/Object;", 0, "but not an Object[] (a primitive array is only Cloneable/Serializable)");
+        checkIs(prims, "java/lang/Cloneable", 1, "an int[] is Cloneable");
+        checkIs(tables, "[Ljava/lang/Object;", 1, "a String[][] is an Object[]");
+        checkIs(tables, "[[Ljava/lang/String;", 1, "and a String[][]");
+        checkIs(tables, "[[Ljava/lang/CharSequence;", 1, "and a CharSequence[][] (covariant in the component)");
+        checkIs(objArr, "[Ljava/lang/String;", 0, "an Object[] is not a String[]");
+    }
+
     printf("%s: %d check%s failed\n", failures ? "FAILURE" : "SUCCESS", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

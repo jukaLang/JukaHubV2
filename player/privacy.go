@@ -223,6 +223,10 @@ func privacyExportData(ctx context.Context, dir, name string, doc []byte) (strin
 		"data export", versionString(nil), doc, nil)
 }
 
+var privacyExportAllDataFn func()
+
+func init() { privacyExportAllDataFn = privacyExportAllData }
+
 // privacyExportAllData is the Settings action: write the archive off the
 // render thread and say where it landed.
 func privacyExportAllData() {
