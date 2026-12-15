@@ -1674,7 +1674,9 @@ from a phone.
 The **Share** chip beside People in the community tab (or **S** on a keyboard)
 starts JukaHub's **Screen Share** if it is off, posts its watch link in the
 conversation, and opens the Screen Share panel so **Sound**, **Games too** and
-the stop switch are in reach. A message with a JukaHub Screen Share link shows
+the stop switch are in reach. When Tailscale can open the public link, the chip
+posts that one and the message says **anywhere**; otherwise it posts the local
+link and says **same Wi-Fi**. A message with a JukaHub Screen Share link shows
 **Watch** in its actions; a share link drawn as a card says **WATCH**, and a
 click on the link opens the full-screen viewer too. **B** closes the viewer.
 The link is the same secret the Screen Share panel shows: anyone who can read
@@ -1682,12 +1684,16 @@ the message and reach the network can watch until sharing is turned off or its
 token is replaced (the panel's **Y** replaces it).
 
 This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
-picture over the local network, so it works for another JukaHub or a browser on
-the same Wi-Fi. Discord keeps a screenshare inside its voice channel and does
-not give bots a video stream; only a user-account self-bot can receive one, and
-those break Discord's rules. JukaHub supports bot and OAuth tokens only, so it
-cannot join a Discord screenshare. The message says "same Wi-Fi" for that
-reason.
+picture from the handheld: over the local network, or — through the panel's
+**Internet** row, which the Share chip opens by itself when it can — on a public
+Tailscale Funnel address that works from another network. A viewer opens the
+link in any browser, or another JukaHub watches it full screen. Discord keeps a
+screenshare inside its voice channel and does not give bots a video stream; only
+a user-account self-bot can receive one, and those break Discord's rules.
+JukaHub supports bot and OAuth tokens only, so it cannot join a Discord
+screenshare. The message says "anywhere" for the public link and "same Wi-Fi"
+for the local one, so nobody expects a viewer in another home to reach a local
+link.
 
 ### Sending files
 
@@ -2978,7 +2984,9 @@ the page's only control, so **A** enlarges it instead of going back.
 
 **Start → Tools → Screen Share** (search finds it as *screen share*, *cast*,
 *tv* or *hdmi*) shows the link that puts the handheld's screen, games included,
-in a browser on a TV, laptop, tablet or phone on the same Wi-Fi. The card opens
+in a browser on a TV, laptop, tablet or phone on the same Wi-Fi. The **Internet**
+row puts the same link on a public Tailscale Funnel address, so a viewer on
+another network can open it too. The card opens
 on **Share**; the README's
 [Screen Share](../README.md#share-the-screen-on-a-tv-screen-share) section
 describes what viewers get.
@@ -2997,8 +3005,10 @@ describes what viewers get.
 Funnel, so a viewer on another network can open it. It needs Tailscale
 switched on and signed in (Tools → Network tools → Tailscale). The first use
 also needs Funnel allowed for the tailnet: the app shows the admin page's
-address when Tailscale refuses it. The public address closes when **Share** is
-switched off, when the Phone Companion's server stops and when JukaHub exits.
+address when Tailscale refuses it. The chat's **Share** chip turns this row on
+by itself when it can and posts the public link. The public address closes when
+**Share** is switched off, when the Phone Companion's server stops and when
+JukaHub exits.
 
 A viewer's request to play turns the **Controllers** row into the request (the
 viewer's browser and address); with the panel closed, a toast and a buzz say a

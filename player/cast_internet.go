@@ -59,6 +59,20 @@ func castInternetLink(token string) string {
 	return castWatchURLOn(base, token)
 }
 
+// castInternetPossible reports whether this device has the Tailscale command
+// line the funnel runs through, so the Share chip can try the public link.
+func castInternetPossible() bool {
+	_, _, ok := tailscaleCLI()
+	return ok
+}
+
+// castShareLinkIsPublic reports whether a watch link is the public address (the
+// https funnel), which reaches a viewer on another network, rather than the
+// local Wi-Fi address. Pure.
+func castShareLinkIsPublic(link string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(link)), "https://")
+}
+
 // castWatchURLOn is castWatchURL for a known base address. Pure.
 func castWatchURLOn(base, token string) string {
 	base = strings.TrimSuffix(strings.TrimSpace(base), "/")

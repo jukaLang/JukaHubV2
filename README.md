@@ -388,7 +388,8 @@ More on the first steps, the pairing card and sending whole folders:
 The Smart Pro has no HDMI port, so JukaHub sends its screen to a browser
 instead. **Start → Tools → Screen Share** (search finds it as *screen share*,
 *cast*, *tv* or *hdmi*) shows a link and a QR code; open it on a smart TV,
-laptop, tablet or phone on the same Wi-Fi — or on a laptop and cast that tab to
+laptop, tablet or phone on the same Wi-Fi — or, with **Internet** on, from any
+network — or on a laptop and cast that tab to
 a TV — and the handheld's screen appears live, games included, with no app to
 install.
 

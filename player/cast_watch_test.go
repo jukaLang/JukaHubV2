@@ -24,8 +24,12 @@ func TestCastWatchParseLink(t *testing.T) {
 		{"the share's own link", "http://192.168.1.42:8317/watch?c=abc123", "http://192.168.1.42:8317", "abc123", ""},
 		{"no scheme", "192.168.1.42:8317/watch?c=abc123", "http://192.168.1.42:8317", "abc123", ""},
 		{"spaces around it", "  http://10.0.0.5:8317/watch?c=tok  ", "http://10.0.0.5:8317", "tok", ""},
+		{"the public link", "https://jukahub.tail1234.ts.net/watch?c=tok", "https://jukahub.tail1234.ts.net", "tok", ""},
+		{"a public link with a port", "https://jukahub.tail1234.ts.net:8443/watch?c=tok", "https://jukahub.tail1234.ts.net:8443", "tok", ""},
+		{"a local https link still names its port", "https://10.0.0.5:8317/watch?c=tok", "https://10.0.0.5:8317", "tok", ""},
 		{"empty", "", "", "", "no link"},
 		{"no code", "http://10.0.0.5:8317/watch", "", "", "no share code"},
+		{"no code on the public link", "https://jukahub.tail1234.ts.net/watch", "", "", "no share code"},
 		{"no address", "http:///watch?c=x", "", "", "no address"},
 		{"no port", "http://10.0.0.5/watch?c=x", "", "", "needs its port"},
 		{"not a link", "ftp://10.0.0.5", "", "", "must start with http"},
@@ -51,6 +55,7 @@ func TestCastWatchShareLinkIsRecognized(t *testing.T) {
 		"http://10.0.0.5:8317/watch?c=tok",
 		"10.0.0.5:8317/watch?c=tok",
 		"  http://10.0.0.5:8317/watch?c=tok  ",
+		"https://jukahub.tail1234.ts.net/watch?c=tok", // the public internet link
 	} {
 		if !castWatchIsShareLink(link) {
 			t.Errorf("%q is a share link the viewer should take", link)

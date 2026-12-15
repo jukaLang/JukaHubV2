@@ -160,7 +160,7 @@ var helpTips = [...]helpTip{
 	{"The Wi-Fi picker joins a network; forgetting one asks first", "Wi-Fi picker", tipKeyboardOK},
 	{"Bluetooth devices pairs pads and headphones from Nearby", "Bluetooth devices", tipHandheld},
 	{"Watch Party plays one video on several handhelds together", "Watch Party", tipKeyboardOK},
-	{"Screen Share shows this screen on a phone or PC on the same Wi-Fi", "Screen Share", tipKeyboardOK},
+	{"Screen Share shows this screen on a phone or PC, on the Wi-Fi or over the internet", "Screen Share", tipKeyboardOK},
 	{"Controller test shows every button, stick and trigger as you press it", "Controller test", tipPadOnly},
 }
 

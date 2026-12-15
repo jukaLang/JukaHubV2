@@ -6,10 +6,11 @@ package main
 // on the network. This is the other direction: a screen share link from another
 // handheld is opened here, and its pictures are shown full screen until B.
 //
-// The link is the share link itself, http://<ip>:<port>/watch?c=<token>. The
-// token in it is all a viewer needs, so the link is not changed and no second
-// kind of address is invented. Pictures are taken one by one from the same
-// /frame.jpg the share serves to browsers that cannot keep an MJPEG stream
+// The link is the share link itself, http://<ip>:<port>/watch?c=<token> on the
+// local network or https://<name>.ts.net/watch?c=<token> through a Tailscale
+// Funnel. The token in it is all a viewer needs, so the link is not changed and
+// no second kind of address is invented. Pictures are taken one by one from the
+// same /frame.jpg the share serves to browsers that cannot keep an MJPEG stream
 // open: one request at a time, at a modest pace, so watching costs the other
 // handheld no more than one browser tab already does.
 //
@@ -72,7 +73,8 @@ var castWatch struct {
 
 // castWatchParseLink splits a share link into the address its frames come from
 // and the token they need. A link without a scheme is read as http, which is
-// what a share on a local network uses.
+// what a share on a local network uses. A local share always names its port; a
+// public one is https on 443, where the address alone says where to go.
 func castWatchParseLink(link string) (base, token string, err error) {
 	link = strings.TrimSpace(link)
 	if link == "" {
@@ -91,7 +93,9 @@ func castWatchParseLink(link string) (base, token string, err error) {
 	if u.Host == "" {
 		return "", "", errors.New("the link has no address")
 	}
-	if _, _, splitErr := net.SplitHostPort(u.Host); splitErr != nil {
+	if _, _, splitErr := net.SplitHostPort(u.Host); splitErr != nil && u.Scheme != "https" {
+		// The public link is https://<name>/watch?c=… with no port to name;
+		// a local one is http://<address>:<port>/watch?c=…
 		return "", "", errors.New("the link needs its port, as the share shows it")
 	}
 	token = u.Query().Get("c")
@@ -102,11 +106,12 @@ func castWatchParseLink(link string) (base, token string, err error) {
 }
 
 // castWatchIsShareLink reports whether a link is a Screen Share link this
-// build can watch: the /watch?c=<token> address a share hands out, with the
-// port the share uses. The browser checks it before loading a page, so a share
-// link is watched full screen and never opened as an MJPEG page the browser
-// cannot play. It uses the viewer's own parser, so the chat never offers Watch
-// for a link the viewer would refuse (a link without its port).
+// build can watch: the /watch?c=<token> address a share hands out, either on
+// the local network with its port or on a public https address. The browser
+// checks it before loading a page, so a share link is watched full screen and
+// never opened as an MJPEG page the browser cannot play. It uses the viewer's
+// own parser, so the chat never offers Watch for a link the viewer would refuse
+// (a local link without its port).
 func castWatchIsShareLink(link string) bool {
 	link = strings.TrimSpace(link)
 	if link == "" {
@@ -251,7 +256,7 @@ func castWatchFrame(client *http.Client, address string) (image.Image, error) {
 	req.Header.Set("Cache-Control", "no-store")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("the share is not answering: check that it is on and on the same Wi-Fi")
+		return nil, errors.New("the share is not answering: check that it is on and reachable from here")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {

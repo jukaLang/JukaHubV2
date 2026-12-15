@@ -1716,6 +1716,25 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	if pageText == "" {
 		pageText = "This page has no readable text content."
 	}
+	// YouTube's anonymous home page ships no video cards: its feed is empty
+	// and only a "try searching" nudge lives inside ytInitialData. Surface
+	// that nudge both in the readable text and in the rendered page so the
+	// page is not blank.
+	if strings.Contains(strings.ToLower(pageURL.Hostname()), "youtube") {
+		if nudge := youtubeFeedNudgeText(source); nudge != "" {
+			if !strings.Contains(pageText, nudge) {
+				pageText = strings.TrimSpace(pageText + "\n\n" + nudge)
+			}
+			if !strings.Contains(source, nudge) {
+				inject := "<p>" + htmlstd.EscapeString(nudge) + "</p>"
+				if i := strings.LastIndex(strings.ToLower(source), "</body>"); i >= 0 {
+					source = source[:i] + inject + source[i:]
+				} else {
+					source += inject
+				}
+			}
+		}
+	}
 	pageText = capTextBrowserText(pageText)
 	links := extractBrowserLinks(source, pageURL)
 	if truncated {
@@ -2301,6 +2320,72 @@ func capTextBrowserText(text string) string {
 		cut = textBrowserMaxTextBytes
 	}
 	return text[:cut] + "\n\n[Page truncated after 512 KiB of text. Follow a link to keep reading.]"
+}
+
+// youtubeFeedNudgeText pulls the "try searching" nudge out of YouTube's
+// ytInitialData so the anonymous home page is not blank.
+func youtubeFeedNudgeText(source string) string {
+	// Find the feedNudgeRenderer block and read its title/subtitle text runs.
+	idx := strings.Index(source, "feedNudgeRenderer")
+	if idx < 0 {
+		return ""
+	}
+	// Work on a small window after the marker.
+	end := idx + 1200
+	if end > len(source) {
+		end = len(source)
+	}
+	chunk := source[idx:end]
+	var out []string
+	// Collect "text":"..." values that are plain (no nested runs) in the chunk.
+	for {
+		i := strings.Index(chunk, `"text":"`)
+		if i < 0 {
+			break
+		}
+		chunk = chunk[i+len(`"text":"`):]
+		// read until closing quote (handle escaped quotes)
+		var b strings.Builder
+		j := 0
+		for j < len(chunk) {
+			c := chunk[j]
+			if c == '"' {
+				break
+			}
+			if c == '\\' && j+1 < len(chunk) {
+				b.WriteByte(chunk[j])
+				b.WriteByte(chunk[j+1])
+				j += 2
+				continue
+			}
+			b.WriteByte(c)
+			j++
+		}
+		val := b.String()
+		if val != "" {
+			// unescape minimal
+			val = strings.ReplaceAll(val, `\u0026`, "&")
+			out = append(out, val)
+		}
+		if j >= len(chunk) {
+			break
+		}
+		chunk = chunk[j+1:]
+	}
+	// Deduplicate and join first few.
+	seen := map[string]bool{}
+	var uniq []string
+	for _, v := range out {
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		uniq = append(uniq, v)
+		if len(uniq) >= 4 {
+			break
+		}
+	}
+	return strings.Join(uniq, " ")
 }
 
 func extractTextBrowserHTML(source string) (string, string) {
