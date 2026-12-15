@@ -516,7 +516,7 @@ func saverToastShowing() bool {
 	if strings.TrimSpace(t.Message) == "" || t.Duration == 0 {
 		return false
 	}
-	return sdl.GetTicks64()-t.StartedAt <= t.Duration
+	return toastNow()-t.StartedAt <= t.Duration
 }
 
 // saverFrameBudget is the idle frame budget in milliseconds, 0 when the normal

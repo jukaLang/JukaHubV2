@@ -53,22 +53,33 @@ func TestVKFocusWraparound(t *testing.T) {
 		t.Fatalf("Left at the row start went to %d, want the last key", keyboardPosX)
 	}
 
-	// Down from the last row returns to the first; Up from the first returns
-	// to the last. Both keep the focus inside the key grid.
+	// Down from the last row returns to the first.
 	keyboardPosY, keyboardPosX = lastRow, 0
 	vkMoveFocus(0, 1)
 	if keyboardPosY != 0 || vkFocusZone != vkZoneKeys {
 		t.Fatalf("Down from the last row went to row %d zone %d", keyboardPosY, vkFocusZone)
 	}
+
+	// Up from the first key row leaves the grid even with wrap on: the word
+	// suggestions and the tool row above (Clear, Translate, Close) must stay
+	// reachable. Wrapping to the last key row made them unreachable.
 	keyboardPosY, keyboardPosX = 0, 0
 	vkMoveFocus(0, -1)
-	if keyboardPosY != lastRow || vkFocusZone != vkZoneKeys {
-		t.Fatalf("Up from the first row went to row %d zone %d", keyboardPosY, vkFocusZone)
+	if vkFocusZone == vkZoneKeys {
+		t.Fatalf("on: Up from the first key row stayed in the grid (row %d)", keyboardPosY)
+	}
+	// Walk on up to the tool row and check a chip there can be reached.
+	vkMoveFocus(0, -1)
+	if vkFocusZone != vkZoneTools {
+		t.Fatalf("on: a second Up reached zone %d, want the tool row", vkFocusZone)
+	}
+	if !vkToolEnabled(vkTool(vkZoneIndex)) {
+		t.Fatalf("on: the tool row focused a disabled chip %d", vkZoneIndex)
 	}
 
 	// Without the setting, Up from the first row still leaves for the field.
 	c.Variables.Custom[vkKeyWrap] = false
-	keyboardPosY, keyboardPosX = 0, 0
+	vkFocusZone, keyboardPosY, keyboardPosX = vkZoneKeys, 0, 0
 	vkMoveFocus(0, -1)
 	if vkFocusZone == vkZoneKeys {
 		t.Fatal("off: Up from the first key row stayed in the grid")

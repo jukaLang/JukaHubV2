@@ -91,18 +91,25 @@ func chatSceneController(e *sdl.ControllerButtonEvent, config *Config) bool {
 	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
-		if !chatFocusUp() {
-			// The top of the history: Up steps onto the bar, as on every screen.
+		if chatHeaderHasFocus() {
+			// Off the strip and onto the top bar.
+			chatHeaderClear()
 			focusChromeBar()
+		} else if !chatFocusUp() {
+			// The top of the history: the strip chips (name, People, Share)
+			// come first, then the bar as on every screen.
+			if !chatHeaderEnter() {
+				focusChromeBar()
+			}
 		}
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
 		chatFocusDown()
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
-		if !chatTrayMove(-1) && !chatAttachMove(-1) {
+		if !chatHeaderMove(-1) && !chatTrayMove(-1) && !chatAttachMove(-1) {
 			chatCycleTab(-1)
 		}
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
-		if !chatTrayMove(1) && !chatAttachMove(1) {
+		if !chatHeaderMove(1) && !chatTrayMove(1) && !chatAttachMove(1) {
 			chatCycleTab(1)
 		}
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
@@ -114,6 +121,10 @@ func chatSceneController(e *sdl.ControllerButtonEvent, config *Config) bool {
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 		if chatVoiceRecording() {
 			chatVoiceCancel()
+			break
+		}
+		if chatHeaderHasFocus() {
+			chatHeaderClear()
 			break
 		}
 		if chatTrayLeave() || chatAttachLeave() {
@@ -211,17 +222,22 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 	}
 	switch sym {
 	case sdl.K_UP:
-		if !chatFocusUp() {
+		if chatHeaderHasFocus() {
+			chatHeaderClear()
 			focusChromeBar()
+		} else if !chatFocusUp() {
+			if !chatHeaderEnter() {
+				focusChromeBar()
+			}
 		}
 	case sdl.K_DOWN:
 		chatFocusDown()
 	case sdl.K_LEFT:
-		if !chatTrayMove(-1) && !chatAttachMove(-1) {
+		if !chatHeaderMove(-1) && !chatTrayMove(-1) && !chatAttachMove(-1) {
 			chatCycleTab(-1)
 		}
 	case sdl.K_RIGHT:
-		if !chatTrayMove(1) && !chatAttachMove(1) {
+		if !chatHeaderMove(1) && !chatTrayMove(1) && !chatAttachMove(1) {
 			chatCycleTab(1)
 		}
 	case sdl.K_DELETE:
@@ -256,7 +272,7 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 				break
 			}
 		}
-		if chatSuggestFocus >= 0 || chatTrayFocus >= 0 || chatAttachFocused() || chatVoiceFocused() {
+		if chatHeaderHasFocus() || chatSuggestFocus >= 0 || chatTrayFocus >= 0 || chatAttachFocused() || chatVoiceFocused() {
 			chatActivate(config)
 			break
 		}
@@ -276,6 +292,10 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 		if chatVoiceRecording() {
 			chatVoiceCancel()
+			break
+		}
+		if chatHeaderHasFocus() {
+			chatHeaderClear()
 			break
 		}
 		if chatTrayLeave() || chatAttachLeave() {
@@ -458,6 +478,7 @@ func chatComposerInsert(text string) {
 
 // chatLeave goes back from the Chat scene.
 func chatLeave(config *Config) {
+	chatHeaderClear()
 	if chatVoiceRecording() {
 		chatVoiceCancel()
 		return
@@ -490,6 +511,10 @@ func chatHasDraft() bool {
 
 // chatActivate is A on the Chat scene.
 func chatActivate(config *Config) {
+	if chatHeaderHasFocus() {
+		chatHeaderActivate(config)
+		return
+	}
 	chatMentionRefresh()
 	if chatMentionInsertFocused() {
 		// A on the open @ list finishes the highlighted name instead of
@@ -810,6 +835,13 @@ func chatFocusUp() bool {
 
 // chatFocusDown moves the pad down the history and back to the composer.
 func chatFocusDown() bool {
+	if chatHeaderHasFocus() {
+		// Down off the strip returns to the composer.
+		chatHeaderClear()
+		chatFocusComposer()
+		PlayNavSound()
+		return true
+	}
 	chatMentionRefresh()
 	if chatMention.Active {
 		chatMentionMove(1)
@@ -1013,6 +1045,8 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 	if !currentSceneHasChat(config) {
 		return false
 	}
+	// A click takes the pad's highlight off the strip chips.
+	chatHeaderClear()
 	for t := chatTabCommunity; t < chatTabCount; t++ {
 		if r := chatView.tabs[t]; r.W > 0 && pointInRect(mx, my, r) {
 			if chatSelectTab(t) {
@@ -1095,6 +1129,13 @@ func chatFooterHints() []FooterHint {
 		return hints
 	}
 	switch {
+	case chatHeaderHasFocus():
+		// The pad is on a strip chip (name, People, Share).
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Choose"},
+			{Button: "A", Label: "Open"},
+			{Button: "B", Label: "Back"},
+		}
 	case chatTranslateIsOpen():
 		// A message's translation is up (chat_translate.go): the card stands in
 		// the action bar's place, so its own keys are what the row names.

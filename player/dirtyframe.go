@@ -31,8 +31,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/veandco/go-sdl2/sdl"
 )
 
 const (
@@ -141,7 +139,7 @@ func dirtyFrameAnimated(base, starting bool) bool {
 	if ambientIsActive() || ss.active || alarmFiringActive() || gameAssistOverlayActive() {
 		return true
 	}
-	if toastOnScreen(sdl.GetTicks64()) || saverToastShowing() {
+	if toastOnScreen(toastNow()) || saverToastShowing() {
 		return true
 	}
 	if installBarProgressing() || activityBusyActive(time.Now()) {
@@ -185,7 +183,7 @@ func framePresentWasInteractive() bool { return framePresentInteractive }
 func dirtyFrameDue(now time.Time, baseAnimating, starting bool) bool {
 	animated := dirtyFrameAnimated(baseAnimating, starting)
 	dirty := frameDirtyFlag.Swap(false)
-	if showing := toastOnScreen(sdl.GetTicks64()); showing != framesPresented.toastShowing {
+	if showing := toastOnScreen(toastNow()); showing != framesPresented.toastShowing {
 		// A toast appeared or went since the last frame.
 		dirty = true
 		framesPresented.toastShowing = showing

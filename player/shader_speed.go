@@ -57,8 +57,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/veandco/go-sdl2/sdl"
 )
 
 const (
@@ -457,7 +455,7 @@ func shaderSpeedToastFree() bool {
 	if strings.TrimSpace(currentToast.Message) == "" || currentToast.Duration == 0 {
 		return true
 	}
-	return sdl.GetTicks64()-currentToast.StartedAt > currentToast.Duration
+	return toastNow()-currentToast.StartedAt > currentToast.Duration
 }
 
 // ── Launch and end ───────────────────────────────────────────────────────

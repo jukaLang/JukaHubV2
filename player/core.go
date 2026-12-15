@@ -5727,6 +5727,16 @@ func showToastNoFeedbackColor(message string, color sdl.Color) {
 	showToastNoFeedback(message, toastKindForColor(color))
 }
 
+// toastNow is the one clock for toast timing: SDL's monotonic milliseconds
+// since start. StartedAt is stamped with it here, and renderToast, the queue,
+// the dirty-frame check, the shader probe and video notifications all read it.
+// SDL_GetTicks64 only reads the timer, so a download goroutine may call it.
+//
+// StartedAt used to be stamped with the wall clock (time.Now().UnixMilli())
+// while the readers still used these ticks: now - StartedAt underflowed, every
+// toast looked expired on its first frame and was cleared unseen.
+func toastNow() uint64 { return sdl.GetTicks64() }
+
 func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool) {
 	msg := strings.TrimSpace(message)
 	if quiet && msg != "" {
@@ -5737,10 +5747,7 @@ func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool)
 	if msg != "" && kind != ToastKindSwitch && gameScreenSuspended() && notifWhilePlayingMode() == notifPlayOver {
 		ingameHUDToast(msg, kind)
 	}
-	// SDL_GetTicks64 is not safe to call from a download worker (the queue's
-	// goroutines now run two at a time), and under go test SDL may not be
-	// initialised at all. The millisecond clock is all the toast queue needs.
-	now := uint64(time.Now().UnixMilli())
+	now := toastNow()
 	currentToastMu.Lock()
 	// It shows now, replaces the one with the same words, or waits its turn
 	// behind a toast that was just raised (toastqueue.go).
@@ -5947,13 +5954,13 @@ func renderToast(renderer *sdl.Renderer, config *Config) {
 	currentToastMu.Lock()
 	// A toast whose time is up goes, and the next waiting one takes the
 	// screen once the current one has been up long enough (toastqueue.go).
-	toastAdvanceLocked(sdl.GetTicks64())
+	toastAdvanceLocked(toastNow())
 	t := currentToast
 	currentToastMu.Unlock()
 	if strings.TrimSpace(t.Message) == "" {
 		return
 	}
-	elapsed := sdl.GetTicks64() - t.StartedAt
+	elapsed := toastNow() - t.StartedAt
 	if t.Duration == 0 || elapsed > t.Duration {
 		return
 	}

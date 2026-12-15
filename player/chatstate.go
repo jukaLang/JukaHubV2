@@ -619,6 +619,7 @@ func chatSelectTab(tab chatTab) bool {
 	chatInputText = chatViews[tab].draft
 	clearChatSelection()
 	chatSuggestFocus = -1
+	chatHeaderClear()
 	chatActiveTab.Store(int32(tab))
 	chatLiveTab.Store(-1)
 	if chatWasVisible {

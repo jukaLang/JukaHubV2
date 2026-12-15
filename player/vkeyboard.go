@@ -2699,7 +2699,12 @@ func vkMoveFocus(dx, dy int) {
 		keyboardPosY, keyboardPosX = 0, 0
 	}
 	wrap := vkWrapEnabled()
-	if dy < 0 && keyboardPosY == 0 && !wrap {
+	if dy < 0 && keyboardPosY == 0 {
+		// Up from the top key row always leaves the grid for the row above it:
+		// the word suggestions, the text field and then the tool row (Clear,
+		// Translate, Close). Wrapping to the last key row here made those
+		// unreachable whenever wraparound was on, because every Up stayed in
+		// the grid.
 		if vkGeom.nCells > 0 && vkStripHasContent() {
 			vkFocusZone = vkZoneStrip
 			vkZoneIndex = vkNearestCell(vkFocusedKeyCenterX())
@@ -2710,11 +2715,9 @@ func vkMoveFocus(dx, dy int) {
 	}
 	if dy != 0 {
 		ny := keyboardPosY + dy
-		if wrap {
-			// With wrap on, Up from the first key row goes to the last one
-			// instead of leaving for the text field. Field, suggestions and
-			// tools stay reachable by their own navigation paths.
-			ny = (ny + len(keyboard)) % len(keyboard)
+		if wrap && ny >= len(keyboard) {
+			// Down from the last key row wraps to the first.
+			ny = 0
 		}
 		if ny >= 0 && ny < len(keyboard) {
 			cx := vkFocusedKeyCenterX()

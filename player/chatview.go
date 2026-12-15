@@ -772,7 +772,7 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	}
 	r := sdl.Rect{X: right - w, Y: y, W: w, H: h}
 	chatNameRect = r
-	chatDrawChip(renderer, r, chatHover(r))
+	chatDrawChip(renderer, r, chatHover(r) || chatHeaderChipFocus == chatHeaderName)
 	chatTextCentered(renderer, config, fonts.meta, name, ColorTextSecondary(), r.X+pad, r)
 	DrawHomeIcon(renderer, "edit", sdl.Rect{X: r.X + pad + nw + chatPx(6), Y: r.Y + (h-pencil)/2, W: pencil, H: pencil}, false)
 	right = r.X - gap
@@ -792,7 +792,7 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 			if right-cw >= minX {
 				c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
 				chatHeaderMembersRect = c
-				chatDrawChip(renderer, c, chatHover(c))
+				chatDrawChip(renderer, c, chatHover(c) || chatHeaderChipFocus == chatHeaderPeople)
 				DrawHomeIcon(renderer, "users", sdl.Rect{X: c.X + pad, Y: c.Y + (h-icon)/2, W: icon, H: icon}, false)
 				chatTextCentered(renderer, config, fonts.meta, label, ColorTextSecondary(), c.X+pad+icon+chatPx(6), c)
 				right = c.X - gap
@@ -812,7 +812,7 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 		if right-cw >= minX {
 			c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
 			chatHeaderShareRect = c
-			chatDrawChip(renderer, c, chatHover(c))
+			chatDrawChip(renderer, c, chatHover(c) || chatHeaderChipFocus == chatHeaderShare)
 			if castIsEnabled() {
 				chatStrokeRound(renderer, c, h/2, WithAlpha(SuccessInk(), 170))
 			}
