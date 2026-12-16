@@ -22,7 +22,7 @@ package main
 // The tray belongs to its tab, like the draft. Community sends its files to
 // the Discord channel (chatupload.go), Juka AI reads text files (the question
 // carries an excerpt) and looks at pictures and videos (vision_chat.go), and
-// Saved keeps a reference to files on this device.
+// Notes keeps a reference to files on this device.
 
 import (
 	"bytes"
@@ -709,7 +709,7 @@ func chatTabShortName(tab chatTab) string {
 	case chatTabAI:
 		return "Juka AI"
 	case chatTabSaved:
-		return "Saved"
+		return "Notes"
 	}
 	return chatCommunityTitle()
 }
@@ -831,7 +831,7 @@ func chatFindMessage(tab chatTab, id string) (ChatMessage, bool) {
 // chatFileOpenLabel is the word the action bar shows for A on a file. A file
 // from the channel that has no viewer here is saved into Downloads on the
 // way, but it is still "Open": "Save" is the action that keeps a copy of the
-// message in the Saved tab.
+// message in the Notes tab.
 func chatFileOpenLabel(f ChatFile) string {
 	switch chatFileKindOf(f) {
 	case chatFileImage:

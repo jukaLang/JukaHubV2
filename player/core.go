@@ -4008,7 +4008,7 @@ func playVideoInfo(config *Config, v VideoInfo) {
 	// yt-dlp with the install card up, and it used to leave the results grid
 	// live underneath it: the d-pad scrolled behind a spinner the user could
 	// not dismiss. The card is modal from this line on.
-	prepareSeq, prepareCtx := beginVideoPrepare(v.Title)
+	prepareSeq, prepareCtx := beginVideoPrepareSource(v.Title, url)
 
 	// The embedded player is the only playback backend: yt-dlp downloads the
 	// stream and ffmpeg decodes it into the scene's `video` element. The old

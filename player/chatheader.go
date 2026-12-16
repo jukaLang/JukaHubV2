@@ -54,7 +54,22 @@ func chatHeaderEnter() bool {
 		return false
 	}
 	chatHeaderChipFocus = chips[len(chips)-1]
-	chatAttachFocus, chatVoiceFocus = false, false
+	chatClearComposerFocus()
+	chatSuggestFocus = -1
+	PlayNavSound()
+	return true
+}
+
+// chatHeaderEnterFirst puts the focus on the leftmost drawn chip (Share). It
+// is the way in from the composer's Send button: Right from Send lands on
+// Share, and Right again walks People, then the name.
+func chatHeaderEnterFirst() bool {
+	chips := chatHeaderChips()
+	if len(chips) == 0 {
+		return false
+	}
+	chatHeaderChipFocus = chips[0]
+	chatClearComposerFocus()
 	chatSuggestFocus = -1
 	PlayNavSound()
 	return true

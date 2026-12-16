@@ -176,3 +176,93 @@ func TestScreenChildAudioBorrowedByPausedOverlay(t *testing.T) {
 		t.Fatal("audio was not restored after the game exited")
 	}
 }
+
+// A game's shared mix keeps the connected voice call's speaker virtual output
+// (and the music's) while every other output stays silent; the kept outputs
+// keep their queued sound across the hand-off.
+func TestGameMixKeepsVoiceAndMusicOutputs(t *testing.T) {
+	outAudio.mu.Lock()
+	oldDevs, oldNext := outAudio.devs, outAudio.nextID
+	oldMix, oldStop, oldPCM := outAudio.mixDev, outAudio.mixStop, outAudio.pcm
+	oldSuspended, oldGameMix, oldKeeps, oldGain := outAudio.suspended, outAudio.gameMix, outAudio.gameKeeps, outAudio.gameGain
+	outAudio.mu.Unlock()
+	defer func() {
+		outAudio.mu.Lock()
+		outAudio.devs, outAudio.nextID = oldDevs, oldNext
+		outAudio.mixDev, outAudio.mixStop, outAudio.pcm = oldMix, oldStop, oldPCM
+		outAudio.suspended, outAudio.gameMix, outAudio.gameKeeps, outAudio.gameGain = oldSuspended, oldGameMix, oldKeeps, oldGain
+		outAudio.mu.Unlock()
+	}()
+	voice, music, other := sdl.AudioDeviceID(outVirtualBase+1), sdl.AudioDeviceID(outVirtualBase+2), sdl.AudioDeviceID(outVirtualBase+3)
+	outAudio.mu.Lock()
+	outAudio.devs = map[sdl.AudioDeviceID]*outDev{
+		voice: {freq: 16000, channels: 1, format: sdl.AUDIO_S16SYS, fifo: []byte{1, 2, 3, 4}},
+		music: {freq: 48000, channels: 2, format: sdl.AUDIO_S16SYS, fifo: []byte{5, 6, 7, 8}},
+		other: {freq: 48000, channels: 2, format: sdl.AUDIO_S16SYS, fifo: []byte{9, 10, 11, 12}},
+	}
+	outAudio.suspended = true
+	outAudio.mixDev = 1
+	outAudio.mixStop = nil
+	outAudio.pcm = ""
+	outAudio.gameMix = "jhgameout"
+	outAudio.gameKeeps = map[sdl.AudioDeviceID]bool{voice: true, music: true}
+	outAudio.gameGain = 1
+	if !outPlaysLocked(voice) || !outPlaysLocked(music) {
+		outAudio.mu.Unlock()
+		t.Fatal("a kept output does not play on the shared mix")
+	}
+	if outPlaysLocked(other) {
+		outAudio.mu.Unlock()
+		t.Fatal("an output outside the shared mix plays under the game")
+	}
+	outAudio.mu.Unlock()
+	if err := outQueue(voice, []byte{1, 2}); err != nil {
+		t.Fatalf("voice output refused sound on the shared mix: %v", err)
+	}
+	if outQueued(voice) == 0 {
+		t.Fatal("voice output queued sound but reports nothing waiting")
+	}
+	// An overlay borrowing the sound must keep what the shared mix holds
+	// (it clears suspended while it plays over the paused game).
+	outAudio.mu.Lock()
+	outAudio.suspended = false
+	outDetachForChildLocked()
+	outAudio.suspended = true
+	for _, id := range []sdl.AudioDeviceID{voice, music} {
+		if got := outAudio.devs[id]; len(got.fifo) == 0 {
+			outAudio.mu.Unlock()
+			t.Fatalf("kept output %d lost its sound", id)
+		}
+	}
+	if got := outAudio.devs[other]; len(got.fifo) != 0 {
+		outAudio.mu.Unlock()
+		t.Fatal("an unkept output kept its sound")
+	}
+	dev, held := outGameMixEndLocked()
+	if dev != 1 || !held || outAudio.gameMix != "" || len(outAudio.gameKeeps) != 0 {
+		outAudio.mu.Unlock()
+		t.Fatalf("game mix end: dev=%d held=%v mix=%q keeps=%v", dev, held, outAudio.gameMix, outAudio.gameKeeps)
+	}
+	for id, d := range outAudio.devs {
+		if len(d.fifo) != 0 {
+			outAudio.mu.Unlock()
+			t.Fatalf("output %d still holds sound after the game mix ended", id)
+		}
+	}
+	outAudio.mu.Unlock()
+}
+
+// A call's speaker output is published while its playback is open so a game
+// launch can keep it on the shared mix, and cleared when it closes.
+func TestVoiceSpeakerDevicePublished(t *testing.T) {
+	old := chatVoiceSpeakerDev.Load()
+	defer chatVoiceSpeakerDev.Store(old)
+	chatVoiceSpeakerDev.Store(0)
+	if chatVoiceSpeakerDevice() != 0 {
+		t.Fatal("no output published, but a device was returned")
+	}
+	chatVoiceSpeakerDev.Store(uint32(outVirtualBase + 7))
+	if got := chatVoiceSpeakerDevice(); got != outVirtualBase+7 {
+		t.Fatalf("published device = %d, want %d", got, outVirtualBase+7)
+	}
+}

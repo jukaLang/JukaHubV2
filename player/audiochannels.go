@@ -247,6 +247,9 @@ func audioChannelsPlanBuild(musicWhy string) *musicGamePlan {
 		logWarn("audio", "audio channels: could not write the game's sound setup: %v", err)
 		return nil
 	}
+	// Its files are usable for the child (musicGameChildEnv); the release
+	// step still handles chanOnly first and opens no shared mix.
+	p.canMix = true
 	return p
 }
 

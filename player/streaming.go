@@ -923,6 +923,12 @@ func streamableSource(ctx context.Context, config *Config, ytDlpPath, source str
 	}
 	ctx, cancel := context.WithTimeout(ctx, streamResolveBudget)
 	defer cancel()
+	// If the card was already being prefetched, wait for that extraction
+	// instead of killing it and paying for a second one: the prefetch job
+	// writes its URL and probe here when it finishes.
+	if direct, ok := waitPrefetchedStream(ctx, source, height); ok {
+		return direct, true
+	}
 	// The native client answers in ~150 ms over a warm session where the
 	// extractor needs ~4 s, and stands down after a refusal so a network where
 	// YouTube's bot check fires pays for the attempt once, not on every play.
@@ -1169,9 +1175,17 @@ var (
 // beginVideoPrepare starts (or replaces) the loading state and returns the
 // context the resolution must honour plus a sequence number for finishing.
 func beginVideoPrepare(title string) (uint64, context.Context) {
+	return beginVideoPrepareSource(title, "")
+}
+
+// beginVideoPrepareSource is beginVideoPrepare for a known page: the in-flight
+// prefetch job for that page is kept, because this play will join it instead of
+// extracting the same video twice. Every other background job is cancelled so
+// the pressed video has the handheld to itself.
+func beginVideoPrepareSource(title, source string) (uint64, context.Context) {
 	// The batch preload is cancelled here: the video the user is waiting for
 	// must not share the handheld with a background extraction.
-	cancelPrefetchWork()
+	cancelPrefetchWorkExcept(source)
 	videoPrepareMu.Lock()
 	if videoPrepare.cancel != nil {
 		videoPrepare.cancel()
@@ -1460,11 +1474,12 @@ func toolPathRunnable(path string) bool {
 // The pool is hard-bounded so the app can never be buried in yt-dlp processes:
 // at most prefetchWorkerCount() children exist at any moment across every
 // window, each has a fixed budget, its process is killed when the context is
-// cancelled, the whole batch is cancelled the instant the user presses Play,
-// and a slot is only released when its child has really exited. Windows overlap
-// so a new one is not stuck behind the previous window's budget, but a window
-// never kills the extractions it already started: on the handheld those were
-// routinely the cards that ended up being played.
+// cancelled, and a slot is only released when its child has really exited.
+// Windows overlap so a new one is not stuck behind the previous window's
+// budget, but a window never kills the extractions it already started: on the
+// handheld those were routinely the cards that ended up being played. Pressing
+// Play cancels every other card's job and keeps the one for the pressed card,
+// so the play joins that extraction instead of starting a second yt-dlp.
 
 const (
 	// prefetchSettleDelay lets a burst of navigation finish before work starts;
@@ -1539,7 +1554,60 @@ var (
 	// handheld with 1 GB of RAM.
 	prefetchSlots     chan struct{}
 	prefetchSlotsOnce sync.Once
+
+	// prefetchJobs holds one running job per source. Play joins the job for
+	// the card it opens (waitPrefetchedStream) instead of cancelling it.
+	prefetchJobs = map[string]*prefetchJob{}
 )
+
+// prefetchJob is one source being resolved in the background. done closes after
+// the job has resolved, probed and cached its result (or failed).
+type prefetchJob struct {
+	source string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func registerPrefetchJob(source string, cancel context.CancelFunc) *prefetchJob {
+	job := &prefetchJob{source: source, cancel: cancel, done: make(chan struct{})}
+	prefetchMu.Lock()
+	prefetchJobs[source] = job
+	prefetchMu.Unlock()
+	return job
+}
+
+func unregisterPrefetchJob(job *prefetchJob) {
+	if job == nil {
+		return
+	}
+	prefetchMu.Lock()
+	if prefetchJobs[job.source] == job {
+		delete(prefetchJobs, job.source)
+	}
+	prefetchMu.Unlock()
+}
+
+// waitPrefetchedStream waits for an in-flight prefetch job of source and
+// returns the URL it cached. A missing job costs nothing.
+func waitPrefetchedStream(ctx context.Context, source string, height int) (string, bool) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return "", false
+	}
+	prefetchMu.Lock()
+	job := prefetchJobs[source]
+	prefetchMu.Unlock()
+	if job == nil {
+		return cachedDirectStreamFor(source, height)
+	}
+	logDebug("stream", "joining prefetch for %s", sanitizeLogURL(source))
+	select {
+	case <-job.done:
+	case <-ctx.Done():
+		return "", false
+	}
+	return cachedDirectStreamFor(source, height)
+}
 
 // prefetchWindowSize is how many cards ahead of the focus ring are resolved.
 func prefetchWindowSize() int {
@@ -1712,14 +1780,32 @@ func unregisterPrefetchWindow(id uint64) {
 // freeing the CPU and the helper processes for the video the user just asked
 // for. It is called when playback starts.
 func cancelPrefetchWork() {
+	cancelPrefetchWorkExcept("")
+}
+
+// cancelPrefetchWorkExcept cancels every prefetch window and every running job
+// except keepSource, whose result the play that just started will join. The
+// windows still stop dispatching, and every other child is killed at once.
+func cancelPrefetchWorkExcept(keepSource string) {
+	keepSource = strings.TrimSpace(keepSource)
 	prefetchMu.Lock()
 	draining := make([]context.CancelFunc, 0, len(prefetchWindows))
 	for id, cancel := range prefetchWindows {
 		draining = append(draining, cancel)
 		delete(prefetchWindows, id)
 	}
+	jobs := make([]context.CancelFunc, 0, len(prefetchJobs))
+	for source, job := range prefetchJobs {
+		if keepSource != "" && source == keepSource {
+			continue
+		}
+		jobs = append(jobs, job.cancel)
+	}
 	prefetchMu.Unlock()
 	for _, cancel := range draining {
+		cancel()
+	}
+	for _, cancel := range jobs {
 		cancel()
 	}
 }
@@ -1809,14 +1895,30 @@ dispatch:
 			<-slots
 			continue
 		}
+		prefetchMu.Lock()
+		_, inFlight := prefetchJobs[source]
+		prefetchMu.Unlock()
+		if inFlight {
+			// Another window is already resolving this card; starting a
+			// second helper would only compete with it and duplicate the work.
+			<-slots
+			continue
+		}
+		jobCtx, jobCancel := context.WithCancel(context.Background())
+		job := registerPrefetchJob(source, jobCancel)
 		wg.Add(1)
-		go func(source string) {
+		go func(source string, ctx context.Context, job *prefetchJob, cancel context.CancelFunc) {
 			defer wg.Done()
 			defer func() { <-slots }()
+			defer func() {
+				cancel()
+				unregisterPrefetchJob(job)
+				close(job.done)
+			}()
 			if resolve(ctx, source) {
 				atomic.AddInt32(&resolved, 1)
 			}
-		}(source)
+		}(source, jobCtx, job, jobCancel)
 	}
 
 	// Wait for the jobs already running instead of killing them. Cancelling

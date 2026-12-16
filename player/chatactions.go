@@ -105,8 +105,7 @@ func clearChatSelection() {
 	chatSelectedID = ""
 	chatSelectionBar = chatSelection{}
 	chatTrayFocus = -1
-	chatAttachFocus = false
-	chatVoiceFocus = false
+	chatClearComposerFocus()
 }
 
 // selectChatMessage highlights one message of the tab on screen and opens its

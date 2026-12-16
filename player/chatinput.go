@@ -14,10 +14,12 @@ package main
 //	Up / Down            walk the history (a tall message scrolls first);
 //	                     Down from the newest message reaches the files
 //	                     waiting to be sent, then the composer
-//	L1 / R1, Left/Right  previous / next tab (Tab / Shift+Tab on a keyboard);
-//	                     on the waiting files Left/Right picks one; on the
-//	                     composer Left steps onto the paperclip (A there
-//	                     attaches files) and Right steps back
+//	L1 / R1              previous / next tab (Tab / Shift+Tab on a keyboard);
+//	                     Left/Right never switch tabs;
+//	Left / Right         on the waiting files picks one; on the composer row
+//	                     walks paperclip, mic, text field and Send, and Right
+//	                     from Send jumps to the tab strip chips (Share, People,
+//	                     name)
 //	L2 / R2              oldest / newest message
 //	right stick, wheel   scroll freely
 //	A / Enter            type (on-screen keyboard; Enter types inline on a
@@ -105,12 +107,13 @@ func chatSceneController(e *sdl.ControllerButtonEvent, config *Config) bool {
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
 		chatFocusDown()
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
-		if !chatHeaderMove(-1) && !chatTrayMove(-1) && !chatAttachMove(-1) {
-			chatCycleTab(-1)
+		// Tabs change only on L1/R1; Left walks the row that has the pad.
+		if !chatHeaderMove(-1) && !chatTrayMove(-1) {
+			chatAttachMove(-1)
 		}
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
-		if !chatHeaderMove(1) && !chatTrayMove(1) && !chatAttachMove(1) {
-			chatCycleTab(1)
+		if !chatHeaderMove(1) && !chatTrayMove(1) {
+			chatAttachMove(1)
 		}
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
 		chatCycleTab(-1)
@@ -233,12 +236,13 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_DOWN:
 		chatFocusDown()
 	case sdl.K_LEFT:
-		if !chatHeaderMove(-1) && !chatTrayMove(-1) && !chatAttachMove(-1) {
-			chatCycleTab(-1)
+		// Tabs change only on L1/R1 or Tab/Ctrl+Tab; arrows never switch them.
+		if !chatHeaderMove(-1) && !chatTrayMove(-1) {
+			chatAttachMove(-1)
 		}
 	case sdl.K_RIGHT:
-		if !chatHeaderMove(1) && !chatTrayMove(1) && !chatAttachMove(1) {
-			chatCycleTab(1)
+		if !chatHeaderMove(1) && !chatTrayMove(1) {
+			chatAttachMove(1)
 		}
 	case sdl.K_DELETE:
 		// Del takes the waiting file under the cursor off the message.
@@ -247,13 +251,17 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 		}
 	case sdl.K_TAB:
 		chatCycleTab(chatTabStep(shift))
-	case sdl.K_1, sdl.K_2, sdl.K_3:
-		if chatSelectTab(chatTab(sym - sdl.K_1)) {
-			PlayNavSound()
-		}
-	case sdl.K_4:
-		if chatVoiceTabOpen(config, false) {
-			PlayNavSound()
+	case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4:
+		// Number keys follow the tab strip order: Chat, Voice, Juka AI, Notes.
+		if slot := int(sym - sdl.K_1); slot >= 0 && slot < len(chatTabSlots) {
+			target := chatTabSlots[slot]
+			if target.voice {
+				if chatVoiceTabOpen(config, false) {
+					PlayNavSound()
+				}
+			} else if chatSelectTab(target.tab) {
+				PlayNavSound()
+			}
 		}
 	case sdl.K_PAGEUP:
 		chatScrollPage(1)
@@ -272,7 +280,7 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 				break
 			}
 		}
-		if chatHeaderHasFocus() || chatSuggestFocus >= 0 || chatTrayFocus >= 0 || chatAttachFocused() || chatVoiceFocused() {
+		if chatHeaderHasFocus() || chatSuggestFocus >= 0 || chatTrayFocus >= 0 || chatAttachFocused() || chatVoiceFocused() || chatSendFocused() {
 			chatActivate(config)
 			break
 		}
@@ -529,6 +537,11 @@ func chatActivate(config *Config) {
 		chatVoiceToggle()
 		return
 	}
+	if chatSendFocused() {
+		chatSendFocus = false
+		chatSendDraft()
+		return
+	}
 	if chatAttachFocused() {
 		// chatPickBegin plays the press and clears the focus: the chat comes
 		// back from Files with the pad on the text field, ready for a caption.
@@ -597,19 +610,19 @@ func chatTabAction(config *Config) {
 	}
 }
 
-// chatCycleTab moves to the previous or next tab, wrapping around. The Voice
-// tab sits between the last conversation and the first: stepping onto it
-// opens the Voice page (chatvoice_scene.go), which steps back the same way.
+// chatCycleTab moves to the previous or next tab, wrapping around in strip
+// order: Chat, Voice, Juka AI, Notes. Stepping onto Voice opens the Voice page
+// (chatvoice_scene.go), which steps back the same way.
 func chatCycleTab(delta int) {
-	n := int(chatTabCount)
-	next := int(chatActiveTabID()) + delta%n
-	if next < 0 || next >= n {
+	slot := chatTabSlotStep(chatTabSlotFor(chatActiveTabID()), delta)
+	target := chatTabSlots[slot]
+	if target.voice {
 		if chatVoiceTabOpen(appConfig, false) {
 			PlayNavSound()
 		}
 		return
 	}
-	if chatSelectTab(chatTab(next)) {
+	if chatSelectTab(target.tab) {
 		PlayNavSound()
 	}
 }
@@ -626,11 +639,18 @@ func chatStartAttach(config *Config) {
 	}
 }
 
-// chatAttachFocus puts the pad on the composer's paperclip instead of its text
-// field. It only counts while the composer row has the focus at all
-// (chatAttachFocused): anything that moves the pad elsewhere wins over it.
+// chatAttachFocus, chatVoiceFocus and chatSendFocus put the pad on the
+// composer row's paperclip, mic or Send button instead of its text field. They
+// only count while the composer row has the focus at all (chatAttachFocused
+// and friends): anything that moves the pad elsewhere wins over them.
 var chatAttachFocus bool
 var chatVoiceFocus bool
+var chatSendFocus bool
+
+// chatClearComposerFocus puts the composer row's focus back on the text field.
+func chatClearComposerFocus() {
+	chatAttachFocus, chatVoiceFocus, chatSendFocus = false, false, false
+}
 
 // chatComposerRowFocused reports whether the pad is on the composer row: not
 // on a message, a starter question, the waiting files or the top bar, and not
@@ -649,17 +669,25 @@ func chatVoiceFocused() bool {
 	return chatVoiceFocus && chatComposerRowFocused()
 }
 
-// chatAttachMove moves the pad between the paperclip and the text field on
-// the composer row: Left from the field reaches the paperclip, Right goes back.
-// It reports false when the press is not its own (the pad is elsewhere, or
-// Right on the field), so Left/Right switch tabs as before.
+// chatSendFocused reports whether the round Send button has the pad's focus.
+func chatSendFocused() bool {
+	return chatSendFocus && chatComposerRowFocused()
+}
+
+// chatAttachMove walks the pad along the composer row: paperclip, mic, text
+// field, Send. Right from Send enters the tab strip chips (Share, People, the
+// name); Left/Right never switch tabs — only L1/R1 (Tab on a keyboard) do.
+// It reports false when the pad is elsewhere, so the caller just consumes it.
 func chatAttachMove(delta int) bool {
 	if !chatComposerRowFocused() {
-		chatAttachFocus = false
-		chatVoiceFocus = false
+		chatClearComposerFocus()
 		return false
 	}
 	switch {
+	case delta < 0 && chatSendFocus:
+		chatSendFocus = false
+		PlayNavSound()
+		return true
 	case delta < 0 && !chatAttachFocus && !chatVoiceFocus:
 		chatVoiceFocus = true
 		PlayNavSound()
@@ -680,17 +708,28 @@ func chatAttachMove(delta int) bool {
 		chatVoiceFocus = false
 		PlayNavSound()
 		return true
+	case chatSendFocus:
+		// Right from Send: the leftmost drawn strip chip, then Right walks
+		// Share, People and the name.
+		if !chatHeaderEnterFirst() {
+			return true // no chip on screen: stay on Send
+		}
+		return true
+	case delta > 0:
+		chatSendFocus = true
+		PlayNavSound()
+		return true
 	}
 	return false
 }
 
-// chatAttachLeave takes the pad off the paperclip, back to the text field (B).
+// chatAttachLeave takes the pad off the row's buttons, back to the text field
+// (B).
 func chatAttachLeave() bool {
-	if !chatAttachFocused() && !chatVoiceFocused() {
+	if !chatAttachFocused() && !chatVoiceFocused() && !chatSendFocused() {
 		return false
 	}
-	chatAttachFocus = false
-	chatVoiceFocus = false
+	chatClearComposerFocus()
 	PlayBackSound()
 	return true
 }
@@ -765,6 +804,7 @@ func chatFocusMessage(msgs []ChatMessage, idx int, mode chatAnchorMode) {
 func chatFocusComposer() {
 	clearChatSelection()
 	chatSuggestFocus = -1
+	chatClearComposerFocus()
 	chatJumpToLatest()
 	PlayNavSound()
 }
@@ -780,8 +820,9 @@ func chatFocusUp() bool {
 	tab := chatActiveTabID()
 	msgs := chatTabMessages(tab)
 	view := &chatViews[tab]
-	// Up leaves the composer row from the paperclip as from the text field.
-	chatAttachFocus = false
+	// Up leaves the composer row from any of its buttons as from the text
+	// field, and lands on the text field again when Down comes back.
+	chatClearComposerFocus()
 	// Juka AI's chips sit right above the composer (aiagent_view.go).
 	if aiStripUp() {
 		return true
@@ -1172,6 +1213,13 @@ func chatFooterHints() []FooterHint {
 			{Button: "Start / Ctrl+Enter", Label: "Send"},
 			{Button: "B", Label: "Done"},
 			{Button: "X", Label: "Attach"},
+		}
+	case chatSendFocused():
+		return []FooterHint{
+			{Button: "A", Label: "Send"},
+			{Button: "D-Pad", Label: "Move"},
+			{Button: "B", Label: "Done"},
+			{Button: "L1/R1", Label: "Tabs"},
 		}
 	case chatAttachFocused():
 		hints := []FooterHint{

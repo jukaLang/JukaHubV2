@@ -138,12 +138,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	// Credits.
 	y = cardTitle(creditsRect, "Credits")
 	credits := []struct{ name, role string }{
-		{"JukaHub Team", "Core Development"},
-		{"NiNjaMAN1210", "Testing & New Features"},
-		{"Blossom", "SVG & Alt Music Design"},
-		{"Max", "Contributions"},
-		{"Oduna", "Contributions"},
-		{"Navion", "Contributions"},
+		{"JukaHub Team", "Ninjaman1210, Blossom, Max, Oduna, Navion"},
 		{"Go + SDL2", "Runtime & Rendering"},
 		{"Inter Font", "Typography"},
 		{deviceCreditName(DetectDevice()), "Primary Target Device"},

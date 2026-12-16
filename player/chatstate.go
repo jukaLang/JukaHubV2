@@ -44,7 +44,50 @@ const (
 )
 
 // chatTabKeys are the stable names a tab is saved and opened under.
+// "saved" stays the stored key for the Notes tab so old history still loads.
 var chatTabKeys = [chatTabCount]string{"community", "ai", "saved"}
+
+// chatTabSlot is one place in Chat's tab strip. The Voice page is a scene of
+// its own (chatvoice_scene.go), so its slot is marked voice instead of a chatTab.
+type chatTabSlot struct {
+	voice bool
+	tab   chatTab
+}
+
+// chatTabSlots is the order of the tab strip, and the order L1/R1, Tab and the
+// number keys step through: Chat, Voice, Juka AI, Notes.
+var chatTabSlots = [...]chatTabSlot{
+	{tab: chatTabCommunity},
+	{voice: true},
+	{tab: chatTabAI},
+	{tab: chatTabSaved},
+}
+
+// chatTabSlotFor returns the slot a conversation tab sits in.
+func chatTabSlotFor(tab chatTab) int {
+	for i, s := range chatTabSlots {
+		if !s.voice && s.tab == tab {
+			return i
+		}
+	}
+	return 0
+}
+
+// chatVoiceSlot returns the slot of the Voice page.
+func chatVoiceSlotIndex() int {
+	for i, s := range chatTabSlots {
+		if s.voice {
+			return i
+		}
+	}
+	return 0
+}
+
+// chatTabSlotStep moves from one slot to another and wraps around the strip.
+func chatTabSlotStep(from, delta int) int {
+	n := len(chatTabSlots)
+	return ((from+delta)%n + n) % n
+}
 
 // chatHistoryVersion marks a saved chat section that is already split into
 // tabs. Version 0 is the old single mixed list.
@@ -748,7 +791,7 @@ func chatAppendSavedWith(text string, files []ChatFile) {
 	chatDirty.Store(true)
 }
 
-// chatSaveCopy keeps a copy of any message in the Saved tab, its files
+// chatSaveCopy keeps a copy of any message in the Notes tab, its files
 // included.
 func chatSaveCopy(msg ChatMessage) {
 	copyMsg := ChatMessage{
@@ -769,7 +812,7 @@ func chatSaveCopy(msg ChatMessage) {
 	chatAppendLocked(chatTabSaved, copyMsg)
 	chatMutex.Unlock()
 	chatDirty.Store(true)
-	showToast("Saved", ToastInfo())
+	showToast("Saved to Notes", ToastInfo())
 }
 
 // chatAddMarker starts a new Juka AI conversation: a divider in the history,

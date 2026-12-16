@@ -477,7 +477,7 @@ func aiStripUp() bool {
 	}
 	aiStripFocus = 0
 	aiStripFirst = 0
-	chatAttachFocus, chatVoiceFocus = false, false
+	chatClearComposerFocus()
 	PlayNavSound()
 	return true
 }

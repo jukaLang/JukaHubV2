@@ -3,8 +3,9 @@ package main
 // chatvoice_scene.go — the Voice page: Chat's Voice tab, and where a Voice
 // Channel invitation or the People list lands. One press joins the
 // community's room on the free voice server (chatvoice_mumble.go); the call
-// keeps running when this page closes. Opened from Chat, L1/R1 (Left/Right,
-// Tab, 1–3) step back to Chat's conversations like the other tabs.
+// keeps running when this page closes. It sits second in Chat's tab strip
+// (Chat, Voice, Juka AI, Notes): the strip stays on top of the page, and
+// L1/R1, Tab/Ctrl+Tab and 1–4 step through the tabs.
 
 import (
 	"net"
@@ -25,19 +26,25 @@ func (chatVoiceScene) render(r *sdl.Renderer, c *Config) bool {
 	return true
 }
 func (chatVoiceScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
-	// Chat's tab keys keep working on its Voice tab.
+	// Chat's tab keys keep working on its Voice tab, in strip order:
+	// Chat, Voice, Juka AI, Notes.
 	if e != nil && e.Type == sdl.KEYDOWN && !tbxSheetVisible(c) && chatVoiceAsTab(c) {
-		switch e.Keysym.Sym {
-		case sdl.K_TAB:
-			if e.Keysym.Mod&sdl.KMOD_SHIFT != 0 {
-				chatVoiceBackToChat(c, chatTabCount-1)
-			} else {
-				chatVoiceBackToChat(c, chatTabCommunity)
+		mod := e.Keysym.Mod
+		if mod&sdl.KMOD_ALT == 0 {
+			shift := mod&sdl.KMOD_SHIFT != 0
+			ctrl := mod&sdl.KMOD_CTRL != 0
+			switch e.Keysym.Sym {
+			case sdl.K_TAB:
+				chatVoiceStepTab(c, chatTabStep(shift))
+				return true
+			case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4:
+				if !ctrl {
+					if slot := int(e.Keysym.Sym - sdl.K_1); slot >= 0 && slot < len(chatTabSlots) {
+						chatVoiceGoSlot(c, chatTabSlots[slot])
+					}
+					return true
+				}
 			}
-			return true
-		case sdl.K_1, sdl.K_2, sdl.K_3:
-			chatVoiceBackToChat(c, chatTab(e.Keysym.Sym-sdl.K_1))
-			return true
 		}
 	}
 	return tbxDispatch(c, tbxKeyAction(e), chatVoiceSceneAction)
@@ -94,6 +101,21 @@ func chatVoiceBackToChat(config *Config, tab chatTab) {
 	chatSelectTab(tab)
 }
 
+// chatVoiceStepTab moves from the Voice page to the previous or next slot of
+// the tab strip and enters it.
+func chatVoiceStepTab(config *Config, delta int) {
+	chatVoiceGoSlot(config, chatTabSlots[chatTabSlotStep(chatVoiceSlotIndex(), delta)])
+}
+
+// chatVoiceGoSlot leaves the Voice page for a conversation tab. The Voice
+// slot itself keeps the page open.
+func chatVoiceGoSlot(config *Config, slot chatTabSlot) {
+	if slot.voice {
+		return
+	}
+	chatVoiceBackToChat(config, slot.tab)
+}
+
 func chatVoiceServerHost(server string) string {
 	if host, _, err := net.SplitHostPort(server); err == nil {
 		return host
@@ -124,7 +146,27 @@ func chatVoiceRenderScene(renderer *sdl.Renderer, config *Config) {
 	}
 	server := chatVoiceServerConfigured(config)
 	room := chatVoiceRoomConfigured(config)
-	frame := tbxBeginFrame(renderer, config, tbxHeader("Voice", "Free voice room — nothing to sign up for", "mic", status, color))
+	header := tbxHeader("Voice", "Free voice room — nothing to sign up for", "mic", status, color)
+	frame := tbxMeasureFrame(config, header)
+	drawAppBackdrop(renderer, config, screenWidth, screenHeight)
+	// Stale hit boxes from the Chat strip or a previous page must not answer.
+	chatView.tabs = [chatTabCount]sdl.Rect{}
+	chatHeaderVoiceRect = sdl.Rect{}
+	band := int32(0)
+	if chatVoiceAsTab(config) {
+		tabsRect := sdl.Rect{X: frame.x, Y: headerBarHeight() + 16, W: frame.w, H: chatPx(42)}
+		if cf := chatLoadFonts(config); cf.body != nil {
+			chatDrawTabs(renderer, config, cf, tabsRect, -1, true)
+		}
+		band = tabsRect.Y + tabsRect.H + chatPx(10) - frame.headerY
+		if band < 0 {
+			band = 0
+		}
+	}
+	frame.headerY += band
+	frame.bodyTop += band
+	header.X, header.Y, header.W = frame.x, frame.headerY, frame.w
+	UIPageHeaderDraw(renderer, config, header)
 	body := frame.bodyRect()
 	nav := &chatVoiceScreen.nav
 	nav.begin(body.Y, body.H)
@@ -274,14 +316,17 @@ func chatVoiceSceneAction(config *Config, act tbxAction) bool {
 	case tbxActConfirm:
 		chatVoiceSceneActivate(config, chatVoiceScreen.nav.focus)
 		return true
-	case tbxActPageUp, tbxActLeft:
+	case tbxActPageUp:
+		// L1 steps back one tab in strip order (Voice -> Chat); D-pad
+		// Left/Right never switch tabs.
 		if chatVoiceAsTab(config) {
-			chatVoiceBackToChat(config, chatTabCount-1)
+			chatVoiceStepTab(config, -1)
 			return true
 		}
-	case tbxActPageDown, tbxActRight:
+	case tbxActPageDown:
+		// R1 steps forward one tab in strip order (Voice -> Juka AI).
 		if chatVoiceAsTab(config) {
-			chatVoiceBackToChat(config, chatTabCommunity)
+			chatVoiceStepTab(config, 1)
 			return true
 		}
 	case tbxActY:
@@ -294,7 +339,36 @@ func chatVoiceSceneAction(config *Config, act tbxAction) bool {
 	return tbxNavAction(&chatVoiceScreen.nav, act)
 }
 
+// chatVoiceTabStripClick handles a click on the tab strip drawn on top of the
+// Voice page. Clicking the Chat, Juka AI or Notes tab leaves the Voice page and
+// selects that tab; clicking Voice itself changes nothing.
+func chatVoiceTabStripClick(mx, my int32, config *Config) bool {
+	if !chatVoiceAsTab(config) {
+		return false
+	}
+	for _, slot := range chatTabSlots {
+		var r sdl.Rect
+		if slot.voice {
+			r = chatHeaderVoiceRect
+		} else {
+			r = chatView.tabs[slot.tab]
+		}
+		if r.W <= 0 || !pointInRect(mx, my, r) {
+			continue
+		}
+		if !slot.voice {
+			PlayNavSound()
+			chatVoiceBackToChat(config, slot.tab)
+		}
+		return true
+	}
+	return false
+}
+
 func chatVoiceSceneClick(mx, my int32, config *Config) bool {
+	if chatVoiceTabStripClick(mx, my, config) {
+		return true
+	}
 	it, ok := chatVoiceScreen.nav.hit(mx, my)
 	if !ok {
 		return false
@@ -413,10 +487,11 @@ func chatVoiceSceneHints() []FooterHint {
 	return hints
 }
 
-// chatDrawVoiceTab draws the Voice tab after Chat's conversation tabs and
-// returns its width. A green outline and the number of people show a live
-// call. Its hit box is chatHeaderVoiceRect (chatinput.go).
-func chatDrawVoiceTab(renderer *sdl.Renderer, config *Config, fonts chatFonts, x, y, h int32) int32 {
+// chatDrawVoiceTab draws the Voice tab in its place in the strip (after Chat,
+// before Juka AI) and returns its width. A green outline and the number of
+// people show a live call; active paints it like the other active tabs. Its
+// hit box is chatHeaderVoiceRect (chatinput.go).
+func chatDrawVoiceTab(renderer *sdl.Renderer, config *Config, fonts chatFonts, x, y, h int32, active bool) int32 {
 	pad, icon := chatPx(14), chatPx(20)
 	label := "Voice"
 	snap := chatVoiceSnapshotNow()
@@ -438,14 +513,20 @@ func chatDrawVoiceTab(renderer *sdl.Renderer, config *Config, fonts chatFonts, x
 	chatHeaderVoiceRect = r
 	iconRect := sdl.Rect{X: r.X + pad, Y: r.Y + (h-icon)/2, W: icon, H: icon}
 	labelX := iconRect.X + icon + chatPx(8)
-	if chatHover(r) {
-		chatFillRound(renderer, r, h/2, glassA(14))
+	if active {
+		chatFillRound(renderer, r, h/2, glassAccent())
+		DrawHomeIcon(renderer, "mic", iconRect, true)
+		chatTextCentered(renderer, config, fonts.tab, label, contrastText(glassAccent()), labelX, r)
+	} else {
+		if chatHover(r) {
+			chatFillRound(renderer, r, h/2, glassA(14))
+		}
+		if snap.Connected {
+			chatStrokeRound(renderer, r, h/2, WithAlpha(SuccessInk(), 170))
+		}
+		DrawHomeIcon(renderer, "mic", iconRect, false)
+		chatTextCentered(renderer, config, fonts.tab, label, ColorTextSecondary(), labelX, r)
 	}
-	if snap.Connected {
-		chatStrokeRound(renderer, r, h/2, WithAlpha(SuccessInk(), 170))
-	}
-	DrawHomeIcon(renderer, "mic", iconRect, false)
-	chatTextCentered(renderer, config, fonts.tab, label, ColorTextSecondary(), labelX, r)
 	if badgeW > 0 {
 		bh := int32(fonts.meta.Height()) + chatPx(4)
 		b := sdl.Rect{X: labelX + lw + chatPx(8), Y: r.Y + (h-bh)/2, W: badgeW, H: bh}

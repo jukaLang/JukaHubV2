@@ -1191,7 +1191,7 @@ func partyLoadRemote(config *Config, url, title string, startSec float64, prev s
 	title = truncateRunesSuffix(title, partyQueueTitleLimit, "…")
 	// A quality pin belongs to one video, as on Play.
 	syncVideoQualitySource(url)
-	prepareSeq, prepareCtx := beginVideoPrepare(title)
+	prepareSeq, prepareCtx := beginVideoPrepareSource(title, url)
 	partySession.mu.Lock()
 	partySession.loadSeq = prepareSeq
 	partySession.mu.Unlock()

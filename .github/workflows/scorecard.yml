@@ -1,8 +1,10 @@
 # OpenSSF Scorecard — automated, public, third-party check of supply-chain
 # hygiene (pinned actions, branch protection, token permissions, etc.).
-# Results publish to the security tab and feed api.scorecard.dev, where the
-# README badge reads from. Results are advisory: they are evidence of where
-# hardening is missing, never a merge gate for contributors.
+# Results feed api.scorecard.dev, where the README badge reads from, and the
+# SARIF file is kept as a workflow artifact. JukaHub does not run CodeQL or
+# upload code-scanning results (CodeQL was removed for now). Results are
+# advisory: they are evidence of where hardening is missing, never a merge
+# gate for contributors.
 name: OpenSSF Scorecard
 
 on:
@@ -24,7 +26,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      security-events: write   # publish results to the Security tab
       id-token: write          # publish_results uses keyless Sigstore signing
       contents: read
       actions: read
@@ -42,7 +43,9 @@ jobs:
           results_format: sarif
           publish_results: true
 
-      - name: Publish to the security tab
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - name: Keep the SARIF report as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          sarif_file: results.sarif
+          name: scorecard-results
+          path: results.sarif
+          if-no-files-found: ignore

@@ -3,7 +3,7 @@ package main
 // chatview.go — drawing the Chat screen in Home's glass language.
 //
 //	┌──────────────────────────────────────────────────────────────┐
-//	│ (#general 3) ( Juka AI ) ( Saved )          • Live  8 people  You ✎ │  tabs
+//	│ (Chat) (Voice) (Juka AI) (Notes)           • Live  8 people  You ✎ │  tabs
 //	│ (wifi-off) Offline — messages will send when you reconnect  [Wi-Fi] │  banner
 //	│  ..message history, laid out bottom-up, top bubble clipped..      │
 //	│                                           [ your bubble ]         │
@@ -646,7 +646,7 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 	chatView.list = list
 	chatView.composer = composer
 
-	chatDrawTabs(renderer, config, fonts, tabsRect, tab)
+	chatDrawTabs(renderer, config, fonts, tabsRect, tab, false)
 	if banner.show {
 		chatDrawBanner(renderer, config, fonts, bannerRect, banner)
 	}
@@ -694,13 +694,14 @@ func chatTabLabel(tab chatTab) string {
 	case chatTabAI:
 		return "Juka AI"
 	case chatTabSaved:
-		return "Saved"
+		return "Notes"
 	}
 	return chatCommunityTitle()
 }
 
-// chatDrawTabs draws the tab strip and the status chips at its right end.
-func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect sdl.Rect, active chatTab) {
+// chatDrawTabs draws the tab strip in order (Chat, Voice, Juka AI, Notes) and
+// the status chips at its right end. voiceActive is true on the Voice page.
+func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect sdl.Rect, active chatTab, voiceActive bool) {
 	h := rect.H - chatPx(2)
 	y := rect.Y + (rect.H-h)/2
 	pad := chatPx(14)
@@ -709,7 +710,12 @@ func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect 
 	x := rect.X
 	accent := glassAccent()
 	ink := contrastText(accent)
-	for t := chatTabCommunity; t < chatTabCount; t++ {
+	for _, slot := range chatTabSlots {
+		if slot.voice {
+			x += chatDrawVoiceTab(renderer, config, fonts, x, y, h, voiceActive) + gap
+			continue
+		}
+		t := slot.tab
 		label := chatTabLabel(t)
 		lw, _ := measureText(fonts.tab, label)
 		badge := ""
@@ -749,7 +755,6 @@ func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect 
 		}
 		x += w + gap
 	}
-	x += chatDrawVoiceTab(renderer, config, fonts, x, y, h) + gap
 	chatDrawTabChips(renderer, config, fonts, rect, x+chatPx(12), active)
 }
 
@@ -1816,7 +1821,7 @@ func chatIntroText(tab chatTab) (string, string) {
 		}
 		return "Juka AI", "Answers come from " + name + ". Juka only sees this conversation."
 	case chatTabSaved:
-		return "Saved", "Notes, links and files for yourself. Only this device sees them."
+		return "Notes", "Save links, files and ideas for yourself. Only this device sees them."
 	}
 	return chatCommunityTitle(), "The start of the JukaHub community chat."
 }
@@ -1972,16 +1977,21 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 
 	send := sdl.Rect{X: rect.X + rect.W - btn, Y: rect.Y + (h-btn)/2, W: btn, H: btn}
 	chatSendBtnRect = send
+	sendFocused := chatSendFocused() && chatWasVisible
 	arrowCol := ColorTextTertiary()
 	if hasText {
 		chatFillDisc(renderer, send.X, send.Y, send.W, accent)
 		arrowCol = contrastText(accent)
 	} else {
 		fill := glassA(14)
-		if chatHover(send) {
+		if chatHover(send) || sendFocused {
 			fill = glassA(22)
 		}
 		chatFillDisc(renderer, send.X, send.Y, send.W, fill)
+	}
+	if sendFocused {
+		drawGlassFocusGlow(renderer, send)
+		drawGlassFocusRing(renderer, send, btn/2)
 	}
 	aw, ah := measureText(fonts.title, "↑")
 	chatText(renderer, config, fonts.title, "↑", arrowCol, send.X+(send.W-aw)/2, send.Y+(send.H-ah)/2)
@@ -2040,7 +2050,7 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	}
 	chatInputRect = input
 	typing := chatComposerInline || (virtualKeyboardActive && vkTarget == vkTargetChat)
-	focused := !typing && !attachFocused && !micFocused && chatSelected < 0 && chatSuggestFocus < 0 && chatTrayFocus < 0 && aiStripFocus < 0 && chatPadOnContent() && chatWasVisible
+	focused := !typing && !attachFocused && !micFocused && !sendFocused && chatSelected < 0 && chatSuggestFocus < 0 && chatTrayFocus < 0 && aiStripFocus < 0 && chatPadOnContent() && chatWasVisible
 	if focused {
 		drawGlassFocusGlow(renderer, input)
 	}
