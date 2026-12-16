@@ -451,6 +451,27 @@ func TestJukaLinuxGlobalTopBarAndControlCenter(t *testing.T) {
 		t.Fatal("Esc did not close the top bar menu")
 	}
 
+	// X on a top-bar control opens that control's own surface, not the
+	// shelf menu: the clock card, then the Control Center.
+	g.walk("gmb:clock")
+	g.press(sdl.CONTROLLER_BUTTON_X)
+	if !jlx.clockOpen {
+		t.Fatal("X on the top bar clock did not open the month card")
+	}
+	g.press(sdl.CONTROLLER_BUTTON_B)
+	if jlx.clockOpen {
+		t.Fatal("B did not close the top bar clock card")
+	}
+	g.walk("gmb:control")
+	g.press(sdl.CONTROLLER_BUTTON_X)
+	if !jlx.controlCenter {
+		t.Fatal("X on the top bar Control Center control did not open the panel")
+	}
+	g.press(sdl.CONTROLLER_BUTTON_B)
+	if jlx.controlCenter {
+		t.Fatal("B did not close Control Center opened with X")
+	}
+
 	// A window's title is shown on the bar, and a click opens its own menu.
 	jlxOpenTerminal(g.cfg, "")
 	term := jlxWinTop()
@@ -590,6 +611,45 @@ func TestJukaLinuxGlobalTopBarAndControlCenter(t *testing.T) {
 	g.press(sdl.CONTROLLER_BUTTON_A)
 	if jlx.screen != jlxScreenLogin || jlx.controlCenter {
 		t.Fatalf("Lock left screen=%v controlCenter=%v, want the sign-in screen", jlx.screen, jlx.controlCenter)
+	}
+}
+
+// TestJukaLinuxStartPadOpensControlCenterWithWindow keeps the quick-settings
+// panel reachable on a pad-only device while a window owns the D-pad: Menu
+// opens Start, and Start's Control Center row opens the panel.
+func TestJukaLinuxStartPadOpensControlCenterWithWindow(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	jlxOpenTerminal(g.cfg, "")
+	active := jlx.activeWin
+	g.frame()
+	g.press(sdl.CONTROLLER_BUTTON_GUIDE)
+	if !jlx.startOpen {
+		t.Fatal("Menu did not open Start while a window had the focus")
+	}
+	if _, ok := jlxNavByID("start:cc"); !ok {
+		t.Fatal("Start drew no Control Center row")
+	}
+	g.walk("start:cc")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlx.controlCenter {
+		t.Fatal("A on Start's Control Center row did not open the panel")
+	}
+	if jlx.startOpen {
+		t.Fatal("opening Control Center left Start behind it")
+	}
+	if jlx.activeWin != active {
+		t.Fatal("opening Control Center changed the active window")
+	}
+	if jlx.focusID != "cc:tile:theme" {
+		t.Fatalf("Control Center opened with the focus on %q", jlx.focusID)
+	}
+	g.press(sdl.CONTROLLER_BUTTON_B)
+	if jlx.controlCenter {
+		t.Fatal("B did not close Control Center")
+	}
+	if jlx.activeWin != active {
+		t.Fatal("closing Control Center changed the active window")
 	}
 }
 

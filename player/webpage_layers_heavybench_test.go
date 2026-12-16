@@ -241,6 +241,30 @@ func (m heavyJSMetrics) report(tb testing.TB, tag string) {
 		float64(l.Microseconds())/1000, float64(p.Microseconds())/1000, float64((l+p).Microseconds())/1000)
 }
 
+// Recorded timings for the heavy-JS harness on the reference PC. The guard is
+// relative to the pre-optimization baseline: a frame must stay within 75% of
+// the baseline frame and layout times (a 25% regression allowance below the
+// baseline, i.e. 596.97 ms/frame and 516.40 ms/layout). The optimized run
+// measured 190.76 ms/frame and 122.62 ms/layout, so the guard leaves about 3.1×
+// and 4.2× headroom for machine noise; a loaded run during concurrent Go builds
+// measured 537.74 ms/frame and 366.14 ms/layout and still passed, while the
+// 795.96 ms / 688.54 ms baseline fails both budgets clearly.
+const (
+	heavyJSBaselineLayout = 688538 * time.Microsecond // 688.538 ms
+	heavyJSBaselinePaint  = 107421 * time.Microsecond // 107.421 ms
+	heavyJSBaselineFrame  = heavyJSBaselineLayout + heavyJSBaselinePaint
+	heavyJSBudgetPercent  = 75
+	heavyJSFrameBudget    = heavyJSBaselineFrame * heavyJSBudgetPercent / 100
+	heavyJSLayoutBudget   = heavyJSBaselineLayout * heavyJSBudgetPercent / 100
+)
+
+// heavyJSFramePasses is the regression guard's threshold test, kept separate
+// so TestBrowserHeavyJSGuardThreshold can prove it rejects the recorded baseline
+// without re-running the slow baseline code.
+func heavyJSFramePasses(layout, paint time.Duration) bool {
+	return layout+paint <= heavyJSFrameBudget && layout <= heavyJSLayoutBudget
+}
+
 func TestBrowserHeavyJSFrames(t *testing.T) {
 	m := runHeavyJSMetrics(t, 120, 420, 6)
 	if !m.Moved {
@@ -254,13 +278,26 @@ func TestBrowserHeavyJSFrames(t *testing.T) {
 	if l <= 0 || p <= 0 {
 		t.Fatalf("invalid frame timings: layout=%v paint=%v", l, p)
 	}
-	// Guard the hot path: the recorded pre-optimization baseline for this
-	// harness was 795.96 ms/frame (layout 688.54 ms + paint 107.42 ms); after
-	// the boxFlow scan, text-size cache and lift-positioned fixes it is about
-	// 191 ms/frame. A regression back toward the old full-page rescan fails
-	// here well before it reaches the baseline.
-	if l+p > 600*time.Millisecond {
-		t.Fatalf("heavy JS frame regressed: layout=%v paint=%v total=%v, want under 600ms (baseline was 795.96ms)", l, p, l+p)
+	if !heavyJSFramePasses(l, p) {
+		t.Fatalf("heavy JS frame regressed: layout=%v (budget %v) paint=%v total=%v (budget %v); recorded baseline was layout=%v total=%v",
+			l, heavyJSLayoutBudget, p, l+p, heavyJSFrameBudget, heavyJSBaselineLayout, heavyJSBaselineFrame)
+	}
+	if heavyJSFramePasses(heavyJSBaselineLayout, heavyJSBaselinePaint) {
+		t.Fatalf("heavy JS guard is too loose: recorded baseline layout=%v total=%v would pass budgets layout=%v total=%v",
+			heavyJSBaselineLayout, heavyJSBaselineFrame, heavyJSLayoutBudget, heavyJSFrameBudget)
+	}
+}
+
+// TestBrowserHeavyJSGuardThreshold proves the guard's threshold logic accepts
+// the recorded optimized run and rejects the recorded pre-optimization baseline.
+func TestBrowserHeavyJSGuardThreshold(t *testing.T) {
+	if heavyJSFramePasses(heavyJSBaselineLayout, heavyJSBaselinePaint) {
+		t.Fatalf("guard accepts the recorded baseline: layout=%v total=%v, budgets layout=%v total=%v",
+			heavyJSBaselineLayout, heavyJSBaselineFrame, heavyJSLayoutBudget, heavyJSFrameBudget)
+	}
+	if !heavyJSFramePasses(122621*time.Microsecond, 68135*time.Microsecond) {
+		t.Fatalf("guard rejects the recorded optimized run: layout=122.621ms paint=68.135ms, budgets layout=%v total=%v",
+			heavyJSLayoutBudget, heavyJSFrameBudget)
 	}
 }
 

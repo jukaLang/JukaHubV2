@@ -903,8 +903,7 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
     if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
-        fprintf(stderr, "[androidrt][field] read %s.%s cls=%p fid=%p static=%d
-", fd->cls, fd->name, cls, fid, isStatic);
+        fprintf(stderr, "[androidrt][field] read %s.%s cls=%p fid=%p static=%d\n", fd->cls, fd->name, cls, fid, isStatic);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -948,8 +947,7 @@ static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const A
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
     if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
-        fprintf(stderr, "[androidrt][field] write %s.%s cls=%p fid=%p static=%d value=%p
-", fd->cls, fd->name, cls, fid, isStatic, v->l);
+        fprintf(stderr, "[androidrt][field] write %s.%s cls=%p fid=%p static=%d value=%p\n", fd->cls, fd->name, cls, fid, isStatic, v->l);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -2707,6 +2705,9 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     }
                 }
                 R(u0 >> 8) = (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c);
+                if (getenv("ANDROIDPAK_FIELD_DEBUG") && n && strstr(n, "j$/time/a"))
+                    fprintf(stderr, "[androidrt][newinst] %s reg=%u -> %p in %s.%s\n",
+                            n, (unsigned)(u0 >> 8), (void *)(uintptr_t)R(u0 >> 8), m->cls ? m->cls : "?", m->name ? m->name : "?");
                 NEXT(2);
                 break;
             }

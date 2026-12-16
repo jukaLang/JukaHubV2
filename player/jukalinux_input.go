@@ -823,6 +823,27 @@ func jlxPadMenuButton(config *Config, w *jlxWindow) {
 			jlxAppMenu(config, app, x, y)
 		}
 	default:
+		// A top-bar control's X opens what that control opens: its menu,
+		// the Control Center, the notification center or the clock card.
+		if strings.HasPrefix(jlx.focusID, "gmb:") {
+			switch jlx.focusID {
+			case "gmb:menu":
+				jlxOpenGlobalMenu(x, jlxTopBarH()+jlxS(4))
+			case "gmb:title":
+				if w := jlxActiveWindow(); w != nil {
+					jlxWinMenu(w, x, jlxTopBarH()+jlxS(4))
+				} else {
+					jlxOpenGlobalMenu(x, jlxTopBarH()+jlxS(4))
+				}
+			case "gmb:control":
+				jlxControlCenterOpen()
+			case "gmb:notify":
+				jlxNotifyPanelOpen()
+			case "gmb:clock":
+				jlxClockOpenFrom("gmb:clock")
+			}
+			return
+		}
 		if jlx.focusID == "tb:taskview" {
 			jlxTaskViewOpen()
 			return
