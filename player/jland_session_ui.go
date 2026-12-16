@@ -891,9 +891,9 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+6)
 }
 
-// jlandChatBoxFill is the opaque surface of the chat box and the corner feed
-// chips: the world underneath never shows through the chat text.
-func jlandChatBoxFill() sdl.Color { return overlayCardFill() }
+// jlandChatBoxFill is the translucent surface of the chat box and the corner
+// feed chips: the world underneath shows through, so gameplay stays visible.
+func jlandChatBoxFill() sdl.Color { return WithAlpha(overlayCardFill(), 150) }
 
 // jlandChatSheetInfo names the chat box's header.
 func jlandChatSheetInfo() (string, string) {
@@ -948,12 +948,12 @@ func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		return
 	}
 
-	cardW := min(view.W-32, int32(1120))
-	cardH := view.H - 16
+	cardW := min(view.W/3, int32(360))
+	cardH := min(view.H/3, int32(260))
 	if cardW <= 0 || cardH <= 0 {
 		return
 	}
-	card := sdl.Rect{X: view.X + (view.W-cardW)/2, Y: view.Y + 8, W: cardW, H: cardH}
+	card := sdl.Rect{X: view.X + view.W - cardW - 16, Y: view.Y + view.H - cardH - 16, W: cardW, H: cardH}
 	jlandUI.card = card
 
 	title, detail := jlandChatSheetInfo()
@@ -995,7 +995,6 @@ func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		logH = int32(hintFont.Height()) + 8
 	}
 
-	drawOverlayScrim(r)
 	drawGlassSheet(r, card, jlandChatBoxFill())
 	drawOverlayCardAccent(r, card.X, card.Y, card.W)
 	UIPageHeaderDraw(r, config, overlayHeaderOnCard(header, card))

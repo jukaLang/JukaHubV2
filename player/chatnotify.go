@@ -52,8 +52,9 @@ func chatNotifyIncoming(sender, text string) {
 		return
 	}
 	// During a full-screen video the video path raises the chat toast itself
-	// when the setting allows it, and keeps it in the bell otherwise.
-	toast := !videoNotifWatching()
+	// when the setting allows it, and keeps it in the bell otherwise. In
+	// JukaLand the chat shows in the corner box, so no toast is raised.
+	toast := !videoNotifWatching() && !chatNotifyInJukaLand()
 	notifPost(notifSpec{
 		Message:  line,
 		Priority: notifInfo,
@@ -61,4 +62,13 @@ func chatNotifyIncoming(sender, text string) {
 		Action:   notifAction{Label: "Open", Kind: notifActChat},
 		Toast:    toast,
 	})
+}
+
+// chatNotifyInJukaLand reports whether the user is on the JukaLand scene, where
+// chat is shown in the corner box and a toast would only get in the way.
+func chatNotifyInJukaLand() bool {
+	if appConfig == nil || currentSceneIndex < 0 || currentSceneIndex >= len(appConfig.Scenes) {
+		return false
+	}
+	return appConfig.Scenes[currentSceneIndex].Name == "JukaLand"
 }

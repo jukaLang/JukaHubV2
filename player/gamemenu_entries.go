@@ -54,6 +54,7 @@ type gmEntry struct {
 // Quit to JukaHub are left out on purpose: they always show.
 var gmEntries = []gmEntry{
 	{gmMusic, "music", "Music", "Play, pause and skip JukaHub's music while it plays"},
+	{gmVideo, "video", "Video", "Float the playing video over the game"},
 	{gmStopwatch, "stopwatch", "Stopwatch / Timer", "A running stopwatch or countdown"},
 	{gmSave, "save", "Save state", "Six slots with pictures, RetroArch games"},
 	{gmLoad, "load", "Load state", "Go back to a moment you saved"},

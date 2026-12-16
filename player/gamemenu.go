@@ -76,6 +76,7 @@ const (
 	gmDisc        // a multi-disc game's disc: Left/Right pick, A puts it in (discpage.go)
 	gmManual      // the game's controls and text guides (gamemanual_ingame.go)
 	gmCustomMusic // play your own custom music over the game (ingame_music.go)
+	gmVideo       // float the playing video over the game (videomini.go)
 )
 
 // gameMenuEnabled reports Settings → Controls → In-game menu.
@@ -115,6 +116,9 @@ func gmItems(config *Config) []gmItem {
 	// game through the shared mix.
 	if p := bgmSelectedPathIn(appConfig); p != "" && audioRouteGameMixActive() {
 		items = append(items, gmCustomMusic)
+	}
+	if playerPhase() != "idle" {
+		items = append(items, gmVideo)
 	}
 	if stopwatchGameMenuShown() {
 		// A started stopwatch or countdown: live like Music, so beside it
@@ -219,6 +223,11 @@ func gmLabel(it gmItem) (string, string) {
 		return gmcLabel()
 	case gmCustomMusic:
 		return "Custom music", "Play your own track over the game"
+	case gmVideo:
+		if videoMiniActive() {
+			return "Video", "Hide the floating video"
+		}
+		return "Video", "Float the playing video over the game"
 	}
 	return "Resume game", ""
 }
@@ -355,6 +364,13 @@ func gmPress(config *Config, b gaButton) {
 			// Load the chosen file or folder and start it over the game.
 			if ingameCustomMusicPlay() {
 				ingameMusicOpen()
+			}
+		case gmVideo:
+			PlayActivateSound()
+			if videoMiniActive() {
+				closeMiniVideo()
+			} else {
+				videoMiniShow()
 			}
 		case gmQuick:
 			gmQuickOpenRow()

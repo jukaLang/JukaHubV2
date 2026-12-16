@@ -1154,7 +1154,11 @@ func stageDownloadedRelease(ctx context.Context, rel *githubRelease, archivePath
 		if err := os.MkdirAll(staging, 0o700); err != nil {
 			return err
 		}
+		installBarResetProgress()
 		installBarPhase(installPhaseExtract)
+		// Keep the notification centre's live row in step with the install bar,
+		// so the install phase shows there too instead of the stale download.
+		notifUpdateDownloadKey(installRunNotifKey(installBar.gen), "JukaHub update — Installing", 0, 0, 0)
 		if err := extractSafe(ctx, archivePath, staging, patchMaxEntries, patchMaxExpandBytes); err != nil {
 			// A half-unpacked tree is never left behind to be picked up later.
 			_ = os.RemoveAll(staging)

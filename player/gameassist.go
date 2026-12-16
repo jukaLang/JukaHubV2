@@ -946,6 +946,9 @@ func gameAssistRender(renderer *sdl.Renderer, config *Config) {
 				gaDrawPrompt(renderer, fonts)
 			}
 		}
+		// A video playing in the floating window stays on screen over the
+		// paused game, so it can be watched while the in-game menu is up.
+		renderVideoMini(renderer, config)
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 }

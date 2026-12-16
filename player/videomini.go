@@ -125,6 +125,11 @@ func videoMiniVisible() bool {
 	if !videoMiniActive() || videoFullscreen || playerPhase() == "idle" {
 		return false
 	}
+	// Over a paused game the floating window is the only thing JukaHub can
+	// draw, so it stays up there even on its owner scene.
+	if gameAssistOverlayActive() {
+		return true
+	}
 	videoMiniMu.Lock()
 	onOwner := mediaMiniOnOwner
 	videoMiniMu.Unlock()
