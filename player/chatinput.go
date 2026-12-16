@@ -656,7 +656,7 @@ func chatClearComposerFocus() {
 // on a message, a starter question, the waiting files or the top bar, and not
 // typing.
 func chatComposerRowFocused() bool {
-	return chatSelected < 0 && chatSuggestFocus < 0 && chatTrayFocus < 0 && aiStripFocus < 0 && chatPadOnContent() &&
+	return !chatHeaderHasFocus() && chatSelected < 0 && chatSuggestFocus < 0 && chatTrayFocus < 0 && aiStripFocus < 0 && chatPadOnContent() &&
 		!chatComposerInline && !(virtualKeyboardActive && vkTarget == vkTargetChat)
 }
 

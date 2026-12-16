@@ -75,6 +75,9 @@ func TestChatComposerSendAndHeaderWalk(t *testing.T) {
 	if chatSendFocused() {
 		t.Fatal("Send stayed focused after jumping to the header")
 	}
+	if chatComposerRowFocused() || chatAttachFocused() || chatVoiceFocused() || chatSendFocused() {
+		t.Fatal("the composer row stayed focused while the pad is on Share")
+	}
 	chatHeaderMove(1)
 	if chatHeaderChipFocus != chatHeaderPeople {
 		t.Fatalf("Right from Share focused chip %d, want People", chatHeaderChipFocus)

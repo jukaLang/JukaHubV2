@@ -543,7 +543,7 @@ func castEnsureRGBA(img *image.RGBA, w, h int) *image.RGBA {
 // castKeepAlive is how often a picture that has not changed is sent again
 // (castEncoder.dedupe): often enough that a browser joining a still menu gets
 // a picture within a second, rarely enough that a still menu costs nothing.
-const castKeepAlive = time.Second
+const castKeepAlive = 500 * time.Millisecond
 
 // castEncoder is one producer's scratch for scaling and encoding. The UI
 // encoder and the framebuffer reader each own one, so nothing in it is shared.
@@ -677,13 +677,13 @@ const (
 	// castUIHandheldGap caps the handheld's UI capture at about 12 frames a
 	// second, whatever the preset: each capture is a GPU readback on the render
 	// thread, which a menu feels before a viewer does.
-	castUIHandheldGap = time.Second / 12
+	castUIHandheldGap = time.Second / 15
 	// castUIReadShare is the most of the render thread readbacks may take: the
 	// capture spaces out to ten times the readback's cost.
-	castUIReadShare = 10
+	castUIReadShare = 4
 	// castUIMaxGap bounds that stretching, so even a very slow readback still
 	// shows the menu moving.
-	castUIMaxGap = time.Second
+	castUIMaxGap = 500 * time.Millisecond
 )
 
 // castUIStart starts the encoder goroutine on first use.

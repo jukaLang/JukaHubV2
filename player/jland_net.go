@@ -312,6 +312,7 @@ func (g *jlandGame) applyNetBreak(tx, ty int) bool {
 		return false
 	}
 	g.World.set(tx, ty, jlandAir)
+	jlandSupabaseSaveTile(g.Seed, tx, ty, jlandAir)
 	g.dirty = true
 	return true
 }
@@ -325,6 +326,7 @@ func (g *jlandGame) applyNetPlace(tx, ty int, t jlandTile) bool {
 		return false
 	}
 	g.World.set(tx, ty, t)
+	jlandSupabaseSaveTile(g.Seed, tx, ty, t)
 	g.dirty = true
 	return true
 }

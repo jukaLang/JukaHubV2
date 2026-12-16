@@ -503,6 +503,9 @@ func voiceOrbFooterHint(config *Config) (FooterHint, bool) {
 // and answers the orb, and while the orb owns the controls its buttons are
 // the orb's. It reports whether the event was used.
 func voiceOrbController(e *sdl.ControllerButtonEvent, raw uint8, config *Config) bool {
+	if ambientIsScreenOff() {
+		return false
+	}
 	if e == nil || ctrldiag.open {
 		return false
 	}
@@ -827,6 +830,9 @@ func voiceOrbF4(config *Config) bool {
 // the arrows answer it. Keys a handheld's own buttons send (volume, power)
 // pass.
 func voiceOrbKey(e *sdl.KeyboardEvent, config *Config) bool {
+	if ambientIsScreenOff() {
+		return false
+	}
 	if e == nil || e.Type != sdl.KEYDOWN {
 		return false
 	}
@@ -906,6 +912,9 @@ func voiceOrbKeyUp(e *sdl.KeyboardEvent, config *Config) {
 // owns the controls a click elsewhere cancels it. An answer goes away at a
 // click elsewhere, which then does its own job.
 func voiceOrbMouse(down bool, mx, my int32, config *Config) bool {
+	if ambientIsScreenOff() {
+		return false
+	}
 	if !down {
 		if voiceOrb.mouseTaken {
 			voiceOrb.mouseTaken = false

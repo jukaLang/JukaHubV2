@@ -65,6 +65,11 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if !jlx.active {
 		return false
 	}
+	// An alarm, the startup lock, the screensaver or the dock owns the panel
+	// and its input: the key is not the desktop's (jukalinux.go).
+	if jlxStoodDown() {
+		return false
+	}
 	if e == nil || e.Type != sdl.KEYDOWN {
 		return true
 	}
@@ -352,6 +357,9 @@ func jlxKeyUp(e *sdl.KeyboardEvent, config *Config) {
 	if !jlx.active || e == nil {
 		return
 	}
+	if jlxStoodDown() {
+		return
+	}
 	if e.Keysym.Sym != sdl.K_LGUI && e.Keysym.Sym != sdl.K_RGUI {
 		return
 	}
@@ -364,6 +372,9 @@ func jlxKeyUp(e *sdl.KeyboardEvent, config *Config) {
 
 func jlxTextInput(e *sdl.TextInputEvent, config *Config) bool {
 	if !jlx.active {
+		return false
+	}
+	if jlxStoodDown() {
 		return false
 	}
 	if e == nil {
@@ -429,6 +440,12 @@ func jlxPadIsMenu(e *sdl.ControllerButtonEvent) bool {
 // so JukaHub never sees half a press.
 func jlxPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if !jlx.active {
+		return false
+	}
+	// The dock and the screensaver answer the pad themselves: when JukaLinux
+	// consumed B before them, B could not leave the idle screen while the
+	// desktop was running (jukalinux.go).
+	if jlxStoodDown() {
 		return false
 	}
 	if e == nil {
@@ -799,6 +816,9 @@ func jlxAxis(e *sdl.ControllerAxisEvent) bool {
 	if !jlx.active || e == nil {
 		return false
 	}
+	if jlxStoodDown() {
+		return false
+	}
 	if e.Axis != sdl.CONTROLLER_AXIS_TRIGGERLEFT && e.Axis != sdl.CONTROLLER_AXIS_TRIGGERRIGHT {
 		return true
 	}
@@ -856,7 +876,7 @@ func jlxAxis(e *sdl.ControllerAxisEvent) bool {
 }
 
 func jlxMouseMotion(x, y int32) bool {
-	if !jlx.active {
+	if !jlx.active || jlxStoodDown() {
 		return false
 	}
 	jlxFollowMouse(x, y)
@@ -888,7 +908,7 @@ func jlxFollowMouse(x, y int32) {
 }
 
 func jlxMouseButton(e *sdl.MouseButtonEvent, config *Config) bool {
-	if !jlx.active {
+	if !jlx.active || jlxStoodDown() {
 		return false
 	}
 	if e == nil {
@@ -1097,7 +1117,7 @@ func jlxNoteResizeHover() {
 }
 
 func jlxWheel(dy int32, config *Config) bool {
-	if !jlx.active {
+	if !jlx.active || jlxStoodDown() {
 		return false
 	}
 	if dy == 0 {

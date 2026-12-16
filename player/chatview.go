@@ -777,8 +777,13 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	}
 	r := sdl.Rect{X: right - w, Y: y, W: w, H: h}
 	chatNameRect = r
-	chatDrawChip(renderer, r, chatHover(r) || chatHeaderChipFocus == chatHeaderName)
-	chatTextCentered(renderer, config, fonts.meta, name, ColorTextSecondary(), r.X+pad, r)
+	focused := chatHeaderChipFocus == chatHeaderName
+	chatDrawChip(renderer, r, chatHover(r), focused)
+	ink := ColorTextSecondary()
+	if focused {
+		ink = ColorTextPrimary()
+	}
+	chatTextCentered(renderer, config, fonts.meta, name, ink, r.X+pad, r)
 	DrawHomeIcon(renderer, "edit", sdl.Rect{X: r.X + pad + nw + chatPx(6), Y: r.Y + (h-pencil)/2, W: pencil, H: pencil}, false)
 	right = r.X - gap
 
@@ -797,9 +802,14 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 			if right-cw >= minX {
 				c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
 				chatHeaderMembersRect = c
-				chatDrawChip(renderer, c, chatHover(c) || chatHeaderChipFocus == chatHeaderPeople)
+				focused := chatHeaderChipFocus == chatHeaderPeople
+				chatDrawChip(renderer, c, chatHover(c), focused)
 				DrawHomeIcon(renderer, "users", sdl.Rect{X: c.X + pad, Y: c.Y + (h-icon)/2, W: icon, H: icon}, false)
-				chatTextCentered(renderer, config, fonts.meta, label, ColorTextSecondary(), c.X+pad+icon+chatPx(6), c)
+				ink := ColorTextSecondary()
+				if focused {
+					ink = ColorTextPrimary()
+				}
+				chatTextCentered(renderer, config, fonts.meta, label, ink, c.X+pad+icon+chatPx(6), c)
 				right = c.X - gap
 			}
 		}
@@ -817,12 +827,17 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 		if right-cw >= minX {
 			c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
 			chatHeaderShareRect = c
-			chatDrawChip(renderer, c, chatHover(c) || chatHeaderChipFocus == chatHeaderShare)
+			focused := chatHeaderChipFocus == chatHeaderShare
+			chatDrawChip(renderer, c, chatHover(c), focused)
 			if castIsEnabled() {
 				chatStrokeRound(renderer, c, h/2, WithAlpha(SuccessInk(), 170))
 			}
 			DrawHomeIcon(renderer, "tv", sdl.Rect{X: c.X + pad, Y: c.Y + (h-icon)/2, W: icon, H: icon}, false)
-			chatTextCentered(renderer, config, fonts.meta, label, ColorTextSecondary(), c.X+pad+icon+chatPx(6), c)
+			ink := ColorTextSecondary()
+			if focused {
+				ink = ColorTextPrimary()
+			}
+			chatTextCentered(renderer, config, fonts.meta, label, ink, c.X+pad+icon+chatPx(6), c)
 			right = c.X - gap
 		}
 	}
@@ -844,13 +859,23 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	chatTextCentered(renderer, config, fonts.meta, label, ColorTextTertiary(), sx+d+chatPx(6), sdl.Rect{X: sx, Y: y, W: sw, H: h})
 }
 
-// chatDrawChip is a small glass pill.
-func chatDrawChip(renderer *sdl.Renderer, r sdl.Rect, hovered bool) {
+// chatDrawChip is a small glass pill. A chip with the pad's focus gets the
+// same blue accent wash, glow and ring as a focused message, so the highlight
+// is clear on the tab strip too.
+func chatDrawChip(renderer *sdl.Renderer, r sdl.Rect, hovered, focused bool) {
+	if focused {
+		drawGlassFocusGlow(renderer, r)
+	}
 	fill := glassA(12)
 	if hovered {
 		fill = glassA(20)
 	}
 	chatFillRound(renderer, r, r.H/2, fill)
+	if focused {
+		chatFillRound(renderer, r, r.H/2, WithAlpha(glassAccent(), 56))
+		drawGlassFocusRing(renderer, r, r.H/2)
+		return
+	}
 	chatStrokeRound(renderer, r, r.H/2, glassA(26))
 }
 
@@ -2050,7 +2075,7 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	}
 	chatInputRect = input
 	typing := chatComposerInline || (virtualKeyboardActive && vkTarget == vkTargetChat)
-	focused := !typing && !attachFocused && !micFocused && !sendFocused && chatSelected < 0 && chatSuggestFocus < 0 && chatTrayFocus < 0 && aiStripFocus < 0 && chatPadOnContent() && chatWasVisible
+	focused := !chatAttachFocused() && !chatVoiceFocused() && !chatSendFocused() && chatComposerRowFocused() && chatWasVisible
 	if focused {
 		drawGlassFocusGlow(renderer, input)
 	}

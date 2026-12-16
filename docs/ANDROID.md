@@ -5579,6 +5579,8 @@ loader. No handheld run was made.
 | `sudoku` | exit 0, frame drawn in smoke | existing corpus app; no remaining non-fatal limitation recorded |
 | `org.tasks_151414` | exit 0, 452 frames at 1280x720 | 0 unknown classes; 19 unimplemented members (15 called); draws its view tree after the DataStore/Preferences fixes |
 | `me.zhanghai.android.files_40` | exit 0, 449 frames at 1280x720 | 0 unknown classes; 60 unimplemented members (52 called); non-fatal `ViewGroupOverlay.add` NPE in `rr0.<init>`; non-fatal BouncyCastle `EC$Mappings` setup error |
+| `org.fdroid.basic_2000053` | exit 0, 187 frames at 1280x720 | 0 unknown classes; Compose renders through the Java View tree; non-fatal Ktor plugin exception in `Application.onCreate` |
+| `de.baumann.browser_162` | exit 0, 182 frames at 1280x720 | 0 unknown classes; non-fatal WebView boundary NPE and `Drawable.draw` NPE inside `j7.onDraw` |
 
 Round thirty-nine fixes, each driven by a real APK failure:
 
@@ -5627,9 +5629,9 @@ fixture absent**.
 **Still open:**
 
 * No handheld run: all results are from the host loader, not a device.
-* Material Files still logs a non-fatal `ViewGroupOverlay.add` NPE in
-  `rr0.<init>` and a non-fatal BouncyCastle provider `EC$Mappings` setup error;
-  neither stops the first frame or exit 0.
+* Material Files no longer logs the `ViewGroupOverlay.add` NPE or the
+  BouncyCastle `EC$Mappings` setup error. Its remaining non-fatal errors are an
+  `InetAddress.getAddress` NPE in a ContentProvider and view-constructor NPEs.
 * Unimplemented members remain non-fatal: Material Files logs 60
   unimplemented members (52 called) while still drawing and exiting 0.
 

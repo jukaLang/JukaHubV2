@@ -112,8 +112,22 @@ func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 // ── Starting and stopping ────────────────────────────────────────────────
 
 // jlandNetHost makes this device the world's host. The host's own world is the
-// session's world, so friends build in the same world the device saves.
-func jlandNetHost(config *Config) error { return jlandNetHostWith(config, "") }
+// session's world, so friends build in the same world the device saves. When
+// this device can publish a relay of its own (Tailscale Funnel, the same
+// tunnel Screen Share uses) the session goes over the internet, so a friend
+// in another home needs nothing but the invite; otherwise it stays on the
+// local network.
+func jlandNetHost(config *Config) error {
+	if relay := jlandRelayConfigured(config); relay != "" {
+		return jlandNetHostWith(config, "")
+	}
+	if jlandInternetPossible() {
+		if err := jlandNetHostInternet(config); err == nil {
+			return nil
+		}
+	}
+	return jlandNetHostWith(config, "")
+}
 
 // jlandNetHostWith hosts the world on relayOverride, or on the relay this
 // device has set when it is empty.
@@ -360,6 +374,9 @@ func jlandNetLeave() {
 			g.dirty = true
 			jlandNetInstallWorld(g)
 		}
+	}
+	if appConfig != nil {
+		jlandSupabaseRemovePlayer(userName(appConfig))
 	}
 }
 

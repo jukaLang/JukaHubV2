@@ -35,8 +35,9 @@ type jlandRuntime struct {
 	view     sdl.Rect
 	tile     int32
 
-	lastTick uint64
-	lastSave uint64
+	lastTick       uint64
+	lastSave       uint64
+	lastPlayerSync uint64
 
 	// A jump press waiting for the next tick, and the hold-to-repeat clocks.
 	jumpPressed bool
@@ -123,6 +124,7 @@ func jlandSession() *jlandGame {
 	}
 	jlandRT.game = g
 	jlandRT.camReady = false
+	jlandSupabaseConnect()
 	return g
 }
 
@@ -578,6 +580,14 @@ func jlandTick(config *Config, view sdl.Rect, paused bool) {
 	if g.dirty && now-rt.lastSave > 5000 {
 		jlandPersist(config)
 	}
+	if now-rt.lastPlayerSync > 2000 {
+		cfg := config
+		if cfg == nil {
+			cfg = appConfig
+		}
+		jlandSupabaseUpsertPlayer(g.Seed, userName(cfg), g.P.X, g.P.Y, g.P.Facing)
+		rt.lastPlayerSync = now
+	}
 }
 
 // jlandPlaySfx is where the world's own feedback goes — digging, building and
@@ -703,7 +713,7 @@ func jlandPadTriggersTick(config *Config, now uint64) {
 		if held >= jlandChatKeyHold {
 			jlandToggleChatFeed()
 		} else {
-			jlandQuickChat()
+			jlandShowChatFeed()
 		}
 	}
 }

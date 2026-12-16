@@ -4093,7 +4093,7 @@ func main() {
 				if alarmFiringActive() || gameAssistOverlayActive() {
 					continue
 				}
-				if jlx.active {
+				if jlx.active && !jlxStoodDown() {
 					jlxAxis(e)
 					continue
 				}

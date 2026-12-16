@@ -255,7 +255,7 @@ func aiDrawStrip(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect s
 			chatFillRound(renderer, r, h/2, accent)
 			ink = contrastText(accent)
 		} else {
-			chatDrawChip(renderer, r, chatHover(r))
+			chatDrawChip(renderer, r, chatHover(r), false)
 		}
 		if focused {
 			drawGlassFocusRing(renderer, r, h/2)
@@ -330,7 +330,7 @@ func aiDrawConfirm(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect
 			chatFillRound(renderer, r, bh/2, tone)
 			chatTextCentered(renderer, config, fonts.meta, label, contrastText(tone), r.X+chatPx(14), r)
 		} else {
-			chatDrawChip(renderer, r, chatHover(r))
+			chatDrawChip(renderer, r, chatHover(r), false)
 			chatTextCentered(renderer, config, fonts.meta, label, ColorTextPrimary(), r.X+chatPx(14), r)
 		}
 		*b.hit = r

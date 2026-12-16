@@ -5934,6 +5934,47 @@ func wrapToastLines(font *ttf.Font, message string, maxW int32) ([]string, bool)
 	})
 }
 
+// toastAnim returns a toast card's opacity (0–255) and rightward offset for a
+// toast that has been up for elapsed of its duration. With motion allowed the
+// card slides 16px in from the right and fades in over the first 150ms, then
+// mirrors that on the way out — fading and easing back over the final 180ms —
+// so leaving looks like arriving in reverse. With motion off (Reduced Motion
+// or Low Power, uiMotionEnabled) the card sits at its final place at full
+// opacity, the same rule every other surface follows (anim.go).
+const (
+	toastInMS  = 150
+	toastOutMS = 180
+	toastSlide = 16
+)
+
+func toastAnim(elapsed, duration uint64, motion bool) (alpha uint8, slide int32) {
+	if !motion || duration == 0 {
+		return 255, 0
+	}
+	if elapsed >= duration {
+		return 0, toastSlide
+	}
+	alpha = 255
+	if elapsed < toastInMS {
+		p := float64(elapsed) / float64(toastInMS)
+		alpha = uint8(255 * p)
+		slide = int32(toastSlide * (1 - uiEaseOutCubic(p)))
+	}
+	if duration > toastOutMS {
+		if fadeStart := duration - toastOutMS; elapsed > fadeStart {
+			remaining := float64(duration-elapsed) / float64(toastOutMS)
+			if a := uint8(255.0 * remaining); a < alpha {
+				alpha = a
+			}
+			out := 1 - remaining
+			if s := int32(toastSlide * out * out); s > slide {
+				slide = s
+			}
+		}
+	}
+	return alpha, slide
+}
+
 // renderToast draws the single active toast as a compact card in the
 // bottom-right corner, 16px above the footer. It renders nothing when there
 // is no message and clears expired state automatically. It is drawn after the
@@ -5984,21 +6025,9 @@ func renderToast(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 
-	// Lightweight animation: slide 16px in from the right and fade in over the
-	// first 150ms; fade out over the final 180ms. No layout is animated.
-	alpha := uint8(255)
-	slide := int32(0)
-	if elapsed < 150 {
-		alpha = uint8(255 * elapsed / 150)
-		slide = int32(16 * (1.0 - float64(elapsed)/150.0))
-	}
-	if fadeStart := t.Duration - 180; elapsed > fadeStart {
-		remaining := float64(t.Duration - elapsed)
-		a := uint8(255.0 * remaining / 180.0)
-		if a < alpha {
-			alpha = a
-		}
-	}
+	// Entrance/exit animation (toastAnim): slide and fade, unless Reduced
+	// Motion or Low Power asks for the card to simply be there.
+	alpha, slide := toastAnim(elapsed, t.Duration, uiMotionEnabled(config))
 
 	// Word-wrapped to toastMaxLines lines in a card up to toastMaxWidth wide
 	// (notiftext.go), cached per message, width and font. It used to be cut by

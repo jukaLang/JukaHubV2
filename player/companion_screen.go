@@ -34,7 +34,7 @@ const (
 	companionShotWait = 2 * time.Second
 	// companionFrameFresh is how old the share's newest frame may be and still
 	// go straight to a viewer that just connected.
-	companionFrameFresh = 2 * time.Second
+	companionFrameFresh = 5 * time.Second
 )
 
 // handleScreen serves the current screen as PNG. GET only: a capture costs a

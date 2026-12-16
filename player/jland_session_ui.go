@@ -411,6 +411,20 @@ func jlandToggleChatFeed() {
 	}
 }
 
+// jlandShowChatFeed makes the always-on chat feed visible (tap L2), so the
+// last Discord/chat messages stay in the translucent box instead of opening a
+// menu.
+func jlandShowChatFeed() {
+	if !jlandNet.active() {
+		return
+	}
+	if jlandUI.chatHidden {
+		jlandUI.chatHidden = false
+		PlayNavSound()
+		ShowToast("Chat on screen", ToastKindInfo)
+	}
+}
+
 // jlandQuickChat opens the keyboard on the session's chat (tap L2, or T):
 // the quick way to say something without leaving the world. Without a session
 // it opens the session sheet, where a world can be hosted or joined.

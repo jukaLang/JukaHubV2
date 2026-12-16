@@ -814,6 +814,23 @@ func jlandDrawPlayer(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 	swing := math.Round(stride * 1.5)
 	px(5+swing, 9, 2, 5, jlandShade(shirt, 0.82))
 	px(5+swing, 14, 2, 2, skin)
+
+	name := ""
+	if jlandNet.active() && strings.TrimSpace(jlandNet.name) != "" {
+		name = jlandNet.name
+	} else {
+		name = chatDisplayName()
+	}
+	if font, _ := getCachedFont(appConfig, "small"); font != nil && strings.TrimSpace(name) != "" {
+		tw, th := measureText(font, name)
+		chip := sdl.Rect{
+			X: left + int32(math.Round(5.5*unit)) - tw/2 - 5,
+			Y: top - th - 8,
+			W: tw + 10, H: th + 4,
+		}
+		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 170))
+		renderText(r, appConfig, font, name, WithAlpha(glassAccent(), 235), chip.X+5, chip.Y+2)
+	}
 }
 
 // jlandDrawDarkness shades caves, deep ground and night. Open sky is left to
