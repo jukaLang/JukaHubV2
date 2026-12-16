@@ -59,8 +59,16 @@ var castPresets = []castPreset{
 	{Name: "smooth", Label: "Smooth", Width: 640, FPS: 20, Quality: 60},
 	{Name: "balanced", Label: "Balanced", Width: 960, FPS: 15, Quality: 65},
 	{Name: "sharp", Label: "Sharp", Width: 0, FPS: 10, Quality: 75},
-	{Name: "custom", Label: "Custom", Width: 0, FPS: 15, Quality: 70},
+	{Name: "custom", Label: "Custom", Width: castCustomDefaultWidth, FPS: 15, Quality: 70},
 }
+
+// castCustomDefaultWidth is the width the Custom preset starts at when the
+// user has not picked one yet (pixels).
+const castCustomDefaultWidth = 960
+
+// castCustomWidths are the stops Left/Right step through while Custom is
+// selected on the panel: common picture widths in pixels, smallest first.
+var castCustomWidths = []int{480, 640, 800, 960, 1120, 1280, 1600, 1920}
 
 // The share's settings, kept in the user config's Custom map.
 const (
@@ -121,10 +129,8 @@ func castPresetFor(config *Config) castPreset {
 	}
 	if i := castPresetIndex(name); i >= 0 {
 		p := castPresets[i]
-		if p.Name == "custom" && config != nil {
-			if w := customIntValue(config.Variables.Custom, castCustomWidthKey, 0); w > 0 {
-				p.Width = w
-			}
+		if p.Name == "custom" {
+			p.Width = castCustomWidthFor(config)
 		}
 		return p
 	}
@@ -134,9 +140,38 @@ func castPresetFor(config *Config) castPreset {
 // castCustomWidthFor reads the custom width. Main thread.
 func castCustomWidthFor(config *Config) int {
 	if config == nil {
-		return 0
+		return castCustomDefaultWidth
 	}
-	return customIntValue(config.Variables.Custom, castCustomWidthKey, 960)
+	w := customIntValue(config.Variables.Custom, castCustomWidthKey, castCustomDefaultWidth)
+	if w <= 0 {
+		return castCustomDefaultWidth
+	}
+	return w
+}
+
+// castNextCustomWidth picks the width stop delta steps from cur: the next
+// stop up or down the ladder, stopping at its ends.
+func castNextCustomWidth(cur, delta int) int {
+	if len(castCustomWidths) == 0 {
+		return cur
+	}
+	if delta > 0 {
+		for _, w := range castCustomWidths {
+			if w > cur {
+				return w
+			}
+		}
+		return castCustomWidths[len(castCustomWidths)-1]
+	}
+	if delta < 0 {
+		for i := len(castCustomWidths) - 1; i >= 0; i-- {
+			if castCustomWidths[i] < cur {
+				return castCustomWidths[i]
+			}
+		}
+		return castCustomWidths[0]
+	}
+	return cur
 }
 
 // castGamesSupported reports whether a game's picture can be read at all: the
@@ -203,6 +238,7 @@ func castRotateFor(config *Config) int {
 var castLive struct {
 	preset    atomic.Int32 // index into castPresets
 	presetOK  atomic.Bool  // preset has been published at least once
+	width     atomic.Int32 // Custom preset's picture width in pixels
 	games     atomic.Bool  // "Games too"
 	rotate    atomic.Int32 // castRotate, -1 = automatic
 	canvasW   atomic.Int32 // the UI canvas, for guessing a framebuffer's shape
@@ -220,7 +256,14 @@ var castLive struct {
 func castLivePreset() castPreset {
 	if castLive.presetOK.Load() {
 		if i := int(castLive.preset.Load()); i >= 0 && i < len(castPresets) {
-			return castPresets[i]
+			p := castPresets[i]
+			if p.Name == "custom" {
+				p.Width = int(castLive.width.Load())
+				if p.Width <= 0 {
+					p.Width = castCustomDefaultWidth
+				}
+			}
+			return p
 		}
 	}
 	return castDefaultPreset()
@@ -237,6 +280,7 @@ func castSyncSettings(config *Config) {
 	p := castPresetFor(config)
 	castLive.preset.Store(int32(castPresetIndex(p.Name)))
 	castLive.presetOK.Store(true)
+	castLive.width.Store(int32(p.Width))
 	castLive.games.Store(castGamesFor(config))
 	castLive.rotate.Store(int32(castRotateFor(config)))
 	castLive.canvasW.Store(screenWidth)

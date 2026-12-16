@@ -323,3 +323,56 @@ func TestCastRedactCoversThePairingCode(t *testing.T) {
 		t.Fatalf("the open panel redacted as %v", got)
 	}
 }
+
+// The Custom preset's width is saved in the config and must reach both the
+// panel and the encoder: the panel shows it, and castLivePreset is what the
+// capture goroutines read.
+func TestCastCustomPresetWidthReachesTheEncoder(t *testing.T) {
+	cfg := &Config{Variables: Variables{Custom: map[string]interface{}{
+		castQualityKey:     "custom",
+		castCustomWidthKey: "800",
+	}}}
+	if p := castPresetFor(cfg); p.Name != "custom" || p.Width != 800 {
+		t.Fatalf("panel preset = %+v, want custom at 800 px", p)
+	}
+	// Nothing saved: the default width is used, not the source's full size.
+	empty := &Config{Variables: Variables{Custom: map[string]interface{}{castQualityKey: "custom"}}}
+	if p := castPresetFor(empty); p.Width != castCustomDefaultWidth {
+		t.Fatalf("unset custom width = %d, want %d", p.Width, castCustomDefaultWidth)
+	}
+
+	oldPreset, oldOK, oldWidth := castLive.preset.Load(), castLive.presetOK.Load(), castLive.width.Load()
+	t.Cleanup(func() {
+		castLive.preset.Store(oldPreset)
+		castLive.presetOK.Store(oldOK)
+		castLive.width.Store(oldWidth)
+	})
+	castLive.preset.Store(int32(castPresetIndex("custom")))
+	castLive.presetOK.Store(true)
+	castLive.width.Store(800)
+	if p := castLivePreset(); p.Name != "custom" || p.Width != 800 {
+		t.Fatalf("live preset = %+v, want custom at 800 px", p)
+	}
+	castLive.width.Store(0)
+	if p := castLivePreset(); p.Width != castCustomDefaultWidth {
+		t.Fatalf("live preset with no width = %+v, want the default width", p)
+	}
+}
+
+func TestCastNextCustomWidthStops(t *testing.T) {
+	if got := castNextCustomWidth(960, 1); got != 1120 {
+		t.Fatalf("up from 960 = %d", got)
+	}
+	if got := castNextCustomWidth(960, -1); got != 800 {
+		t.Fatalf("down from 960 = %d", got)
+	}
+	if got := castNextCustomWidth(1920, 1); got != 1920 {
+		t.Fatalf("past the top = %d", got)
+	}
+	if got := castNextCustomWidth(480, -1); got != 480 {
+		t.Fatalf("past the bottom = %d", got)
+	}
+	if got := castNextCustomWidth(960, 0); got != 960 {
+		t.Fatalf("no step = %d", got)
+	}
+}

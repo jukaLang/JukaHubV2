@@ -2300,15 +2300,32 @@ type BackupManifest struct {
 	TotalBytes int64        `json:"total_bytes"`
 }
 
+// maxBackupSets is how many backup sets are kept. Every update, package
+// transaction and safety backup adds one, and the Patch screen lists them
+// all; a new set past this limit removes the oldest so the card does not
+// fill up with old copies.
+const maxBackupSets = 7
+
 // CreateBackupSet copies files into a fresh timestamped backup directory and
 // writes a manifest. Backup manifests are written after the copy completes.
+// The oldest sets beyond maxBackupSets are removed once the new one is safe.
 func CreateBackupSet(reason string, files []string) (*BackupManifest, string, error) {
 	dir, err := PatchStateDir()
 	if err != nil {
 		return nil, "", err
 	}
 	stamp := time.Now().UTC().Format("20060102T150405Z")
-	setDir := filepath.Join(dir, "backups", stamp)
+	backupRoot := filepath.Join(dir, "backups")
+	setDir := filepath.Join(backupRoot, stamp)
+	// Two backups in the same second get the same timestamp: a numbered
+	// suffix keeps them as separate sets (zero-padded, so newest-first name
+	// order still holds).
+	for i := 1; ; i++ {
+		if _, statErr := os.Stat(setDir); os.IsNotExist(statErr) {
+			break
+		}
+		setDir = filepath.Join(backupRoot, fmt.Sprintf("%s-%03d", stamp, i))
+	}
 	if err := os.MkdirAll(setDir, 0o700); err != nil {
 		return nil, "", err
 	}
@@ -2361,7 +2378,35 @@ func CreateBackupSet(reason string, files []string) (*BackupManifest, string, er
 		_ = os.RemoveAll(setDir)
 		return nil, "", err
 	}
+	pruneBackupSets(backupRoot, maxBackupSets)
 	return m, setDir, nil
+}
+
+// pruneBackupSets removes the oldest backup set directories beyond keep.
+// The names are UTC timestamps, so newest-first name order is age order.
+func pruneBackupSets(backupRoot string, keep int) {
+	if keep <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(backupRoot)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) <= keep {
+		return
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	for _, name := range names[keep:] {
+		if err := os.RemoveAll(filepath.Join(backupRoot, name)); err != nil {
+			logPatch("prune backup set %s: %v", name, err)
+		}
+	}
 }
 
 // ListBackupSets returns backup directory names sorted newest-first.

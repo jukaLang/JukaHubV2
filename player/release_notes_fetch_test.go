@@ -198,3 +198,38 @@ func TestChangelogKeepsInstalledNotesWhenUpdateNotesChange(t *testing.T) {
 		t.Fatalf("changelog showed the wrong release: %s", text)
 	}
 }
+
+// The release workflow lists the commits below the Full Changelog line. The
+// app must keep that list and not fetch the comparison again, which would
+// print every commit twice.
+func TestReleaseNotesKeepWorkflowCommitList(t *testing.T) {
+	tag, previous := "JukaHub-20261216010000", "JukaHub-20261215235811"
+	link := "https://github.com/jukaLang/JukaHubV2/compare/" + previous + "..." + tag
+	body := "**Full Changelog**: " + link +
+		"\n\n### Commits\n\n- Improve Windows app switching and yt-dlp playback (`cd122f6c`)\n"
+	rel := &githubRelease{TagName: tag, Name: tag, Body: body}
+	called := false
+	got, err := publishedReleaseNotesWith(context.Background(), rel, func(context.Context, string) ([]byte, error) {
+		called = true
+		return nil, fmt.Errorf("the comparison must not be fetched")
+	})
+	if err != nil || called {
+		t.Fatalf("notes = %q, err = %v, compare fetched = %t", got, err, called)
+	}
+	if strings.Count(got, "Improve Windows app switching") != 1 {
+		t.Fatalf("commit listed %d times: %q", strings.Count(got, "Improve Windows app switching"), got)
+	}
+	if !strings.Contains(got, "### Commits") || !strings.Contains(got, "cd122f6c") {
+		t.Fatalf("commit list missing: %q", got)
+	}
+	if strings.Contains(got, link) {
+		t.Fatalf("the Full Changelog link must not be shown in the app: %q", got)
+	}
+	if releaseNotesNeedExpansion(body) {
+		t.Fatal("a body with the commit list is complete and must not be refetched")
+	}
+	lines := strings.Join(plainReleaseNotes(got), "\n")
+	if !strings.Contains(lines, "Improve Windows app switching") || !strings.Contains(lines, "cd122f6c") {
+		t.Fatalf("handheld notes omit the commit list: %q", lines)
+	}
+}

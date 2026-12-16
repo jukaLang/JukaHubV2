@@ -561,14 +561,15 @@ func pruneStaleUpdateAdvertisement() bool {
 var errAlreadyUpToDate = errors.New("already up to date")
 
 // updateMinBatteryPercent is the charge below which an update installs only
-// on the charger (Mosaik 0.9.16): the swap rewrites the app's files and a
-// handheld that dies halfway relies on the journal's rollback at the next
-// boot — better not to need it.
-const updateMinBatteryPercent = 30
+// on the charger: the swap rewrites the app's files and a handheld that dies
+// halfway relies on the journal's rollback at the next boot — better not to
+// need it. Ten percent keeps a charge level that is still safe to update
+// from stopping an update the user asked for.
+const updateMinBatteryPercent = 10
 
 // errUpdateLowBattery is what a refused install reports, word for word in the
 // Updates row and the update prompt's error line.
-var errUpdateLowBattery = errors.New("Battery below 30% — connect the charger to update")
+var errUpdateLowBattery = errors.New("Battery below 10% — connect the charger to update")
 
 // updateBatteryPercent and updateBatteryCharging are the readings the gate
 // uses; variables so a test can pin them instead of the host's battery.

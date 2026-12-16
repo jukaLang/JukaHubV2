@@ -61,6 +61,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 const (
@@ -104,6 +106,10 @@ type musicGamePlan struct {
 	hookFile string  // the hook file naming the "default" file
 	at       time.Time
 	applied  bool // the child's environment names outFile
+	// canMix: the game's sound files are written and the shared mix can be
+	// opened. A voice call stays on it even when the music cannot stay
+	// (p.why says why the music pauses).
+	canMix bool
 	// chanOnly marks a plan made only for Audio channels (audiochannels.go):
 	// the game's "default" goes through the downmix, no mix is shared, and
 	// music that played stays paused for musicWhy.
@@ -236,15 +242,22 @@ func musicGamePlanNow() *musicGamePlan {
 		music.mu.Lock()
 		playing := music.playing && !music.paused
 		music.mu.Unlock()
-		if !playing {
-			// No music: the launch stays untouched — unless Audio channels
-			// downmixes every game (audiochannels.go; nil in Stereo).
+		voice := chatVoiceSpeakerDevice() != 0
+		switch {
+		case !playing && !voice:
+			// No music and no voice call: the launch stays untouched —
+			// unless Audio channels downmixes every game (audiochannels.go;
+			// nil in Stereo).
 			if p = audioChannelsPlanBuild(""); p == nil {
 				return nil
 			}
-		} else {
-			p = musicGamePlanBuild()
-			if p.why != "" {
+		case voice && !playing:
+			// A connected voice call keeps its speaker under the game even
+			// when no music plays; music keeps its own setting.
+			p = musicGamePlanBuild(true)
+		default:
+			p = musicGamePlanBuild(voice)
+			if p.why != "" && !p.canMix {
 				// The music cannot stay; the downmix still applies.
 				if c := audioChannelsPlanBuild(p.why); c != nil {
 					p = c
@@ -261,12 +274,16 @@ func musicGamePlanNow() *musicGamePlan {
 // musicGamePlanBuild decides how the music that plays now can stay, and
 // writes the child's files when it can. It may run on a launch goroutine, so
 // it reads the settings snapshot musicGameBind publishes, never the config.
-func musicGamePlanBuild() *musicGamePlan {
+func musicGamePlanBuild(forVoice bool) *musicGamePlan {
 	p := &musicGamePlan{at: time.Now()}
 	settings := musicGameSettingsNow()
 	if !settings.keep {
 		p.why = "Keep music playing in games is off"
-		return p
+		if !forVoice {
+			return p
+		}
+		// A voice call still keeps its speaker on the shared mix; the music
+		// stays paused.
 	}
 	base := spatialALSABaseConf()
 	if base == "" {
@@ -306,11 +323,18 @@ func musicGamePlanBuild() *musicGamePlan {
 		return p
 	}
 	p.mixPCM, p.stockMix = musicGameMixPCM, "dmix:CARD="+card+",DEV=0"
-	p.gain = prior * float64(settings.level) / 100
+	if forVoice {
+		// A voice call plays at the output's own level, not the music's
+		// "volume in games" setting; it must stay clearly audible.
+		p.gain = prior
+	} else {
+		p.gain = prior * float64(settings.level) / 100
+	}
 	if err := musicGameWriteFiles(p, p.mixPCM, card, spatialALSAHasSysdefault(base)); err != nil {
 		p.why = "could not write the game's sound setup: " + err.Error()
 		return p
 	}
+	p.canMix = true
 	return p
 }
 
@@ -407,11 +431,14 @@ func musicGameNoteChild(cmd *exec.Cmd) {
 		return
 	}
 	p := musicGamePlanNow()
-	if p == nil || p.why != "" || !spatialLaunchLooks32(cmd) {
+	if p == nil || !spatialLaunchLooks32(cmd) {
 		return
 	}
 	musicGame.mu.Lock()
-	p.why = "a 32-bit program cannot share the music's mix"
+	if p.canMix {
+		p.why = "a 32-bit program cannot share the music's mix"
+		p.canMix = false
+	}
 	musicGame.mu.Unlock()
 }
 
@@ -420,7 +447,7 @@ func musicGameNoteChild(cmd *exec.Cmd) {
 // music does not stay for this launch.
 func musicGameSpatialSlave() (slave, file string, ok bool) {
 	p := musicGamePlanNow()
-	if p == nil || p.why != "" || p.outFile == "" {
+	if p == nil || !p.canMix || p.outFile == "" {
 		return "", "", false
 	}
 	return musicGameOutPCM, p.outFile, true
@@ -433,7 +460,7 @@ func musicGameSpatialSlave() (slave, file string, ok bool) {
 // case the music pauses at the hand-off. ok reports that env is final.
 func musicGameChildEnv(env []string) ([]string, bool) {
 	p := musicGamePlanNow()
-	if p == nil || p.why != "" || p.outFile == "" {
+	if p == nil || !p.canMix || p.outFile == "" {
 		return env, false
 	}
 	if v, set := childEnvLookup(env, "ALSA_CONFIG_PATH"); set && v != "" {
@@ -487,51 +514,82 @@ func musicGameHold() bool {
 
 // musicGameAtRelease is the hand-off (audioRouteReleaseForChild, outRouteMu
 // held, every other output closed): music that played (held, paused by
-// musicGameHold) either moves onto the shared PCM, or stays paused.
+// musicGameHold) and a connected voice call's speaker move onto the shared
+// PCM and keep playing under the game; music that cannot stay pauses.
 func musicGameAtRelease(held bool) {
 	musicGame.mu.Lock()
 	p := musicGame.plan
 	musicGame.plan = nil
 	applied := p != nil && p.applied
 	musicGame.mu.Unlock()
-	if !held {
+	voice := chatVoiceSpeakerDevice()
+	if !held && voice == 0 {
 		return
 	}
+	why := ""
 	switch {
 	case p == nil || time.Since(p.at) > musicGamePlanTTL:
-		musicGamePaused("the game took the sound")
-		return
+		why = "the game took the sound"
 	case p.chanOnly:
 		// Audio channels' plan: no shared mix to move onto.
-		why := p.musicWhy
+		why = p.musicWhy
 		if why == "" {
 			why = "the game took the sound"
 		}
-		musicGamePaused(why)
-		return
-	case p.why != "":
-		musicGamePaused(p.why)
-		return
+	case !p.canMix:
+		why = p.why
+		if why == "" {
+			why = "the sound card cannot be shared here"
+		}
 	case !applied:
-		musicGamePaused("this program brings its own sound setup")
+		why = "this program brings its own sound setup"
+	}
+	if why != "" {
+		if held {
+			musicGamePaused(why)
+		}
+		if voice != 0 {
+			logInfo("audio", "voice chat: the game keeps the sound card to itself (%s); the call's speaker is off until the game ends", why)
+		}
 		return
 	}
-	videoAudioInitOnce.Do(initVideoAudioDevice)
-	if videoAudioOK && musicGameMixOpen(p) {
+	musicStays := held && p.why == ""
+	var keeps []sdl.AudioDeviceID
+	if musicStays {
+		videoAudioInitOnce.Do(initVideoAudioDevice)
+		if videoAudioOK {
+			keeps = append(keeps, videoAudioDev)
+		} else {
+			musicStays = false
+		}
+	}
+	if voice != 0 {
+		keeps = append(keeps, voice)
+	}
+	if len(keeps) > 0 && musicGameMixOpen(p, keeps) {
 		musicGame.mu.Lock()
 		musicGame.live = p
 		musicGame.mu.Unlock()
-		music.mu.Lock()
-		music.paused = false
-		music.mu.Unlock()
+		if musicStays {
+			music.mu.Lock()
+			music.paused = false
+			music.mu.Unlock()
+		} else if held {
+			musicGamePaused(p.why)
+		}
 		return
 	}
-	// The probe said no: the game gets what it would have had, and the music
-	// waits.
+	// The probe said no: the game gets what it would have had, the music
+	// waits, and a voice call's speaker is off until the game ends.
 	if err := audioWriteFileAtomic(p.outFile, musicGameOutText(p.fallback, "")); err != nil {
 		logWarn("audio", "music under the game: could not restore the game's output: %v", err)
 	}
-	musicGamePaused("the sound card cannot be shared here")
+	if held {
+		musicGamePaused("the sound card cannot be shared here")
+	}
+	if voice != 0 {
+		logInfo("audio", "voice chat: the shared output under the game would not open; the call's speaker is off until the game ends")
+	}
 }
 
 // musicGameMixOpen is the probe: JukaHub opens the mix the game will share,
@@ -539,8 +597,8 @@ func musicGameAtRelease(held bool) {
 // open (a codec that refuses it, an alsa-lib that rejects a field), alsa-lib's
 // stock dmix on the same card, with jhgameout pointed at it first so the game
 // joins the mix JukaHub really holds. Before the game starts (the hand-off).
-func musicGameMixOpen(p *musicGamePlan) bool {
-	if outGameMixBegin(p.mixPCM, p.outFile, videoAudioDev, p.gain) {
+func musicGameMixOpen(p *musicGamePlan, keeps []sdl.AudioDeviceID) bool {
+	if outGameMixBegin(p.mixPCM, p.outFile, keeps, p.gain) {
 		return true
 	}
 	if p.stockMix == "" || p.mixPCM == p.stockMix {
@@ -550,7 +608,7 @@ func musicGameMixOpen(p *musicGamePlan) bool {
 		logWarn("audio", "music under the game: could not switch the game to the stock mix: %v", err)
 		return false
 	}
-	if !outGameMixBegin(p.stockMix, "", videoAudioDev, p.gain) {
+	if !outGameMixBegin(p.stockMix, "", keeps, p.gain) {
 		return false
 	}
 	logInfo("audio", "music under the game: %s would not open; the stock %s carries it (higher latency)", musicGameMixPCM, p.stockMix)

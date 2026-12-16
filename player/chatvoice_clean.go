@@ -6,8 +6,9 @@ package main
 // With two people's microphones on, each handheld's microphone heard its own
 // speaker, so the other person's voice went back to them, their microphone
 // heard it in turn, and the sound went round and round. The automatic gain
-// made it worse (it lifts a quiet handheld microphone up to six times, the
-// speaker's sound with it) and the voice gate let it through.
+// made it worse (it lifts a quiet handheld microphone by up to
+// chatVoiceMicMaxGain, the speaker's sound with it) and the voice gate let it
+// through.
 //
 // chatVoiceCleaner takes each microphone frame of a call through, in order:
 //

@@ -13,6 +13,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -196,13 +197,14 @@ func castPanelMoveFocus(delta int) {
 	}
 }
 
-// castPanelSide handles Left/Right. On Quality they step the preset; the code
-// sits left of the rows, so on Share or Games too Left reaches it, and Right
-// comes back from it (from Quality, Up to Share and then Left).
+// castPanelSide handles Left/Right. On Quality they step the preset (or the
+// width while Custom is selected); the code sits left of the rows, so on Share
+// or Games too Left reaches it, and Right comes back from it (from Quality, Up
+// to Share and then Left).
 func castPanelSide(config *Config, delta int) {
 	switch castPanel.focus {
 	case castFocusQuality:
-		castPanelStepQuality(config, delta, false)
+		castPanelQualitySide(config, delta)
 	case castFocusQR:
 		if delta > 0 {
 			castPanel.focus = castFocusShare
@@ -365,6 +367,31 @@ func castPanelStepQuality(config *Config, delta int, wrap bool) {
 	PlayNavSound()
 }
 
+// castPanelQualitySide is Left/Right on the Quality row: a preset steps between
+// the presets, and Custom steps its picture width instead, so the resolution
+// can be picked from the panel.
+func castPanelQualitySide(config *Config, delta int) {
+	if castPresetFor(config).Name == "custom" {
+		castPanelStepCustomWidth(config, delta)
+		return
+	}
+	castPanelStepQuality(config, delta, false)
+}
+
+// castPanelStepCustomWidth moves the Custom preset's picture width by one stop
+// of the ladder and publishes it to the encoder.
+func castPanelStepCustomWidth(config *Config, delta int) {
+	cur := castCustomWidthFor(config)
+	next := castNextCustomWidth(cur, delta)
+	if next == cur || next <= 0 {
+		return
+	}
+	setStoreString(config, castCustomWidthKey, strconv.Itoa(next))
+	castSyncSettings(config)
+	ShowToast(fmt.Sprintf("Screen Share: %d px wide", next), ToastKindInfo)
+	PlayNavSound()
+}
+
 // castPanelToggleGames flips "Games too".
 func castPanelToggleGames(config *Config) {
 	if !castGamesSupported() {
@@ -501,7 +528,7 @@ func handleCastMouse(mx, my int32, config *Config) bool {
 			if mx < r.X+r.W/2 {
 				delta = -1
 			}
-			castPanelStepQuality(config, delta, false)
+			castPanelQualitySide(config, delta)
 			return true
 		}
 		castPanelActivate(config)
@@ -743,6 +770,10 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 			FooterHint{"Y", "New link"}, FooterHint{"B", "Close"})
 	case owner != "":
 		hints = hintLine(FooterHint{"Up/Down", "Select"}, FooterHint{"A", "Choose"}, FooterHint{"X", "Take control back"},
+			FooterHint{"Y", "New link"}, FooterHint{"B", "Close"})
+	}
+	if castPanel.focus == castFocusQuality && p.Name == "custom" && asking == "" && owner == "" {
+		hints = hintLine(FooterHint{"Up/Down", "Select"}, FooterHint{"Left/Right", "Width"}, FooterHint{"A", "Preset"},
 			FooterHint{"Y", "New link"}, FooterHint{"B", "Close"})
 	}
 	hints = ellipsize(small, hints, l.card.W-2*pad)

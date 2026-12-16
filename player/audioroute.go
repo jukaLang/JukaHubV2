@@ -130,14 +130,14 @@ var outAudio struct {
 	// mixStall counts the ticks the headset's queue stayed full while a
 	// caller had sound waiting (outStallAfter of them is a stalled stream).
 	mixStall int
-	// gameMix is the shared (dmix) PCM the music keeps playing on while a
-	// game runs (musicgame.go), "" otherwise. While it is set, mixDev is open
-	// on it and the mixer plays only gameKeep (the music's virtual device),
-	// at gameGain, until an in-game overlay borrows the sound and every
-	// output joins in.
-	gameMix  string
-	gameKeep sdl.AudioDeviceID
-	gameGain float64
+	// gameMix is the shared (dmix) PCM the music and a connected voice call
+	// keep playing on while a game runs (musicgame.go), "" otherwise. While
+	// it is set, mixDev is open on it and the mixer plays only gameKeeps (the
+	// music's and the call's virtual outputs), at gameGain, until an in-game
+	// overlay borrows the sound and every output joins in.
+	gameMix   string
+	gameKeeps map[sdl.AudioDeviceID]bool // virtual outputs heard on it (music, voice chat)
+	gameGain  float64
 	// exclusive is the bit-perfect DAC device holding the real output
 	// (usbdac_bitperfect.go): every output here is held back, as for a game,
 	// until it lets go.
@@ -151,12 +151,13 @@ func outHeldLocked() bool {
 }
 
 // outPlaysLocked reports whether the virtual device id is heard now: always,
-// unless the outputs are held back — then only the music a game keeps.
+// unless the outputs are held back — then only what the game's shared mix
+// keeps (the music, and a voice call's speaker).
 func outPlaysLocked(id sdl.AudioDeviceID) bool {
 	if !outHeldLocked() {
 		return true
 	}
-	return outAudio.suspended && outAudio.gameMix != "" && id == outAudio.gameKeep
+	return outAudio.suspended && outAudio.gameMix != "" && outAudio.gameKeeps[id]
 }
 
 // audioDevEnvMu serialises every SDL open that may set AUDIODEV (SDL's ALSA
@@ -710,9 +711,9 @@ func outToSpeaker() {
 	}
 	mixDev := outAudio.mixDev
 	outAudio.mixDev, outAudio.pcm, outAudio.mixStall = 0, "", 0
-	// Neither the music's shared PCM nor the bit-perfect DAC device outlives
-	// the route it was on.
-	outAudio.gameMix, outAudio.gameKeep = "", 0
+	// Neither the shared PCM under a game nor the bit-perfect DAC device
+	// outlives the route it was on.
+	outAudio.gameMix, outAudio.gameKeeps = "", nil
 	wasExclusive := outAudio.exclusive
 	outAudio.exclusive = false
 	var reopen []*outDev
@@ -1027,9 +1028,10 @@ func audioRouteChildPCM() string {
 // normally while the emulator owns ALSA. This includes the always-open UI
 // sound device, which otherwise keeps the Brick's speaker busy.
 //
-// Music that plays at the launch either keeps playing on a shared PCM the
-// game's sound is mixed with (musicgame.go: the device opens here, after
-// every other one is closed and before the game starts), or pauses.
+// Music that plays at the launch, and a connected voice call's speaker, keep
+// playing on a shared PCM the game's sound is mixed with (musicgame.go: the
+// device opens here, after every other one is closed and before the game
+// starts); music that cannot stay pauses.
 func audioRouteReleaseForChild() {
 	outRouteMu.Lock()
 	held := musicGameHold()
@@ -1060,7 +1062,7 @@ func outDetachForChildLocked() []sdl.AudioDeviceID {
 		// shared PCM it plays on, everything else goes quiet again.
 		outAudio.suspended = true
 		for id, d := range outAudio.devs {
-			if id != outAudio.gameKeep {
+			if !outAudio.gameKeeps[id] {
 				d.fifo, d.head, d.phase = d.fifo[:0], 0, 0
 			}
 		}
@@ -1131,14 +1133,21 @@ func audioRouteBorrowForOverlay() {
 }
 
 // outGameMixBegin opens the shared PCM pcm while a game holds the outputs
-// and has the mixer play keep (the music's virtual device) on it at gain. It
-// reports whether it did. conf, when set, is the ALSA file that defines pcm
-// (musicgame.go's own dmix), in force for this open only (outOpenRealConf).
-// The caller holds outRouteMu (audioRouteReleaseForChild); the open runs
-// without outAudio.mu, like every other here.
-func outGameMixBegin(pcm, conf string, keep sdl.AudioDeviceID, gain float64) bool {
+// and has the mixer play keeps (the music's and a voice call's virtual
+// outputs) on it at gain. It reports whether it did. conf, when set, is the
+// ALSA file that defines pcm (musicgame.go's own dmix), in force for this
+// open only (outOpenRealConf). The caller holds outRouteMu
+// (audioRouteReleaseForChild); the open runs without outAudio.mu, like every
+// other here.
+func outGameMixBegin(pcm, conf string, keeps []sdl.AudioDeviceID, gain float64) bool {
 	outAudio.mu.Lock()
-	ok := outAudio.suspended && outAudio.mixDev == 0 && outAudio.devs[keep] != nil
+	live := make(map[sdl.AudioDeviceID]bool, len(keeps))
+	for _, id := range keeps {
+		if outAudio.devs[id] != nil {
+			live[id] = true
+		}
+	}
+	ok := outAudio.suspended && outAudio.mixDev == 0 && len(live) > 0
 	outAudio.mu.Unlock()
 	if !ok || pcm == "" {
 		return false
@@ -1152,7 +1161,12 @@ func outGameMixBegin(pcm, conf string, keep sdl.AudioDeviceID, gain float64) boo
 	}
 	outAudio.mu.Lock()
 	defer outAudio.mu.Unlock()
-	if !outAudio.suspended || outAudio.mixDev != 0 || outAudio.devs[keep] == nil {
+	for k := range live {
+		if outAudio.devs[k] == nil {
+			delete(live, k)
+		}
+	}
+	if !outAudio.suspended || outAudio.mixDev != 0 || len(live) == 0 {
 		sdl.CloseAudioDevice(id)
 		return false
 	}
@@ -1162,11 +1176,11 @@ func outGameMixBegin(pcm, conf string, keep sdl.AudioDeviceID, gain float64) boo
 	}
 	sdl.PauseAudioDevice(id, false)
 	outAudio.mixDev, outAudio.mixRate = id, rate
-	outAudio.gameMix, outAudio.gameKeep, outAudio.gameGain = pcm, keep, gain
+	outAudio.gameMix, outAudio.gameKeeps, outAudio.gameGain = pcm, live, gain
 	stop := make(chan struct{})
 	outAudio.mixStop = stop
 	go outMixLoop(stop)
-	logInfo("audio", "music keeps playing under the game on %s (%d Hz, level %.0f%%)", pcm, rate, gain*100)
+	logInfo("audio", "sound kept under the game plays on %s (%d Hz, level %.0f%%)", pcm, rate, gain*100)
 	return true
 }
 
@@ -1179,10 +1193,12 @@ func outGameMixEndLocked() (sdl.AudioDeviceID, bool) {
 	}
 	dev := outAudio.mixDev
 	outAudio.mixDev = 0
-	if keep := outAudio.devs[outAudio.gameKeep]; keep != nil {
-		keep.fifo, keep.head, keep.phase = keep.fifo[:0], 0, 0
+	for id := range outAudio.gameKeeps {
+		if d := outAudio.devs[id]; d != nil {
+			d.fifo, d.head, d.phase = d.fifo[:0], 0, 0
+		}
 	}
-	outAudio.gameMix, outAudio.gameKeep = "", 0
+	outAudio.gameMix, outAudio.gameKeeps = "", nil
 	return dev, outAudio.suspended
 }
 

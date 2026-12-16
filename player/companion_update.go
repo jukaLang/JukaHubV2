@@ -18,7 +18,7 @@ package main
 //
 // Install is refused while a game runs (the swap restarts JukaHub under it)
 // and on a battery below the handheld's own update gate that is not charging
-// (updateBatteryGate, 30 %). It needs the PIN in the X-Companion-Pin header —
+// (updateBatteryGate, 10 %). It needs the PIN in the X-Companion-Pin header —
 // the "p" address parameter, which a plain link or a form can carry, is not
 // enough for it — and names the release the page showed, so a release that
 // changed in between is not installed unseen.

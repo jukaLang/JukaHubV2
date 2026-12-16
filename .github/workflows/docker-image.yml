@@ -1038,11 +1038,54 @@ jobs:
             if (!generated.body || !generated.body.trim()) {
               throw new Error(`${tag} has no generated notes; keeping the release as a draft`);
             }
+            // GitHub's generated notes list merged pull requests, not direct
+            // commits, so a release built from plain pushes to main showed only
+            // the Full Changelog line. Put the commit titles below it so the
+            // release page shows what changed. JukaHub reads the same list:
+            // release_notes_fetch.go keeps a body that already has the
+            // "### Commits" section and skips its own comparison fetch.
+            let body = generated.body.trim();
+            if (previous) {
+              try {
+                const commits = [];
+                for (let page = 1; page <= 3; page++) {
+                  const {data: comparison} = await github.request(
+                    'GET /repos/{owner}/{repo}/compare/{basehead}',
+                    {
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      basehead: `${previous.tag_name}...${tag}`,
+                      per_page: 100,
+                      page,
+                    }
+                  );
+                  for (const c of comparison.commits || []) {
+                    const message = ((c.commit && c.commit.message) || '').trim();
+                    if (!message) continue;
+                    commits.push({sha: c.sha || '', subject: message.split('\n')[0].trim()});
+                  }
+                  if (!comparison.commits || comparison.commits.length < 100 ||
+                      page * 100 >= (comparison.total_commits || 0)) {
+                    break;
+                  }
+                }
+                body += '\n\n### Commits\n\n';
+                if (commits.length) {
+                  for (const c of commits) {
+                    body += `- ${c.subject} (\`${c.sha.slice(0, 7)}\`)\n`;
+                  }
+                } else {
+                  body += `- No source changes since ${previous.tag_name}.\n`;
+                }
+              } catch (err) {
+                core.warning(`could not list commits since ${previous.tag_name}: ${err.message}`);
+              }
+            }
             await github.rest.repos.updateRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
               release_id: release.id,
-              body: generated.body,
+              body,
               draft: false,
             });
             core.info(`published ${tag} with ${names.join(', ')}`);

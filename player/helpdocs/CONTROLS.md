@@ -2994,8 +2994,8 @@ describes what viewers get.
 | Input | Action |
 |-------|--------|
 | Up / Down | Move between the code, **Share**, **Quality**, **Games too** (handheld only), **Sound** and **Controllers**, wrapping |
-| Left / Right | On **Quality**: the previous / next preset. On the other rows, Left selects the code and Right comes back |
-| A / Enter | Code: enlarge it · Share / Games too / Sound / Controllers: switch · Quality: next preset · Controllers while a viewer asks to play: let them play |
+| Left / Right | On **Quality**: the previous / next preset; on **Custom**, a smaller / wider picture (480 to 1920 px wide). On the other rows, Left selects the code and Right comes back |
+| A / Enter | Code: enlarge it · Share / Games too / Sound / Controllers: switch · Quality: next preset (Smooth, Balanced, Sharp, Custom) · Controllers while a viewer asks to play: let them play |
 | X | No to the viewer who asks to play · take control back from the viewer who plays |
 | Y | New link: the old one stops working at once, and a viewer who plays stops; the Phone Companion's PIN is not changed |
 | B / Esc | Close |

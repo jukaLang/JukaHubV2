@@ -1251,6 +1251,11 @@ func main() {
 				}
 			}
 			widgetsTick(config)
+			// A connected voice call keeps its microphone open (and reopens it
+			// after a failure) while the game has the screen: the call's pump
+			// and speaker goroutines run off this loop, and musicgame.go keeps
+			// its speaker on the shared mix under the game.
+			chatVoiceChannelTick()
 			// A wake while the game ran: the panel's picture nodes are what the
 			// game sees, so they are written again here too (displaytune_soft.go).
 			displayTuneWakeTick()

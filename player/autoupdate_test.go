@@ -579,3 +579,30 @@ func TestLatestReleasePageAndLimitNote(t *testing.T) {
 		t.Errorf("a 403 with lookups left got the note %q", note)
 	}
 }
+
+// An update is refused only below 10% battery while not charging. A full
+// charge level used to stop the install at 30%, which blocked updates the
+// user had asked for.
+func TestUpdateBatteryGateStopsBelowTenPercent(t *testing.T) {
+	oldPct, oldChg := updateBatteryPercent, updateBatteryCharging
+	t.Cleanup(func() { updateBatteryPercent, updateBatteryCharging = oldPct, oldChg })
+	pct, charging := 9, false
+	updateBatteryPercent = func() int { return pct }
+	updateBatteryCharging = func() bool { return charging }
+	if err := updateBatteryGate(); err == nil {
+		t.Fatal("9% on battery must refuse the update")
+	}
+	pct = 10
+	if err := updateBatteryGate(); err != nil {
+		t.Fatalf("10%% on battery must allow the update: %v", err)
+	}
+	pct = 9
+	charging = true
+	if err := updateBatteryGate(); err != nil {
+		t.Fatalf("9%% while charging must allow the update: %v", err)
+	}
+	pct, charging = -1, false
+	if err := updateBatteryGate(); err != nil {
+		t.Fatalf("an unknown battery level must allow the update: %v", err)
+	}
+}

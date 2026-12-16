@@ -403,19 +403,14 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	return []streamAttempt{pair, android, defaults, legacy}
 }
 
-// streamPairSelector picks what the player reads directly. H.264 over HLS
-// comes first: HLS is fetched in small segments, while a plain https format is
-// one open-ended request, which YouTube slows to a crawl past a few megabytes
-// (yt-dlp's own downloader asks for 10 MiB chunks for that reason). The rest is
-// the download's list, so AV1 is never picked (ytdlJoinedFormat).
+// streamPairSelector picks what the player reads directly. It uses the shared
+// download selector (ytdlJoinedFormat): progressive picture and sound first,
+// then the muxed fallback, so AV1 is never picked. An HLS-first list was tried
+// here (2026-12-15) and made YouTube plays resolve to HLS manifests instead;
+// when the handheld's ffprobe could not describe the manifest the reachability
+// check rejected it too, and the whole video was downloaded instead.
 func streamPairSelector(maxHeight int) string {
-	video := fmt.Sprintf("bv[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight)
-	return strings.Join([]string{
-		video + "+ba[protocol^=m3u8]",
-		video + "+ba[ext=m4a]",
-		fmt.Sprintf("b[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight),
-		ytdlJoinedFormat(maxHeight, ""),
-	}, "/")
+	return ytdlJoinedFormat(maxHeight, "")
 }
 
 // yt-dlp reports when a format may first be fetched ("available_at": YouTube
@@ -1051,13 +1046,23 @@ func probeStreamReachable(ctx context.Context, url string) bool {
 		return false
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	prefix, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return false
 	}
 	ctype := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-	return strings.HasPrefix(ctype, "video/") || strings.HasPrefix(ctype, "audio/") ||
-		strings.HasPrefix(ctype, "application/mp4") || strings.Contains(ctype, "octet-stream")
+	if strings.HasPrefix(ctype, "video/") || strings.HasPrefix(ctype, "audio/") ||
+		strings.HasPrefix(ctype, "application/mp4") || strings.Contains(ctype, "octet-stream") {
+		return true
+	}
+	// An HLS manifest is a valid live stream, not a media file: the CDN
+	// answers with an Apple playlist type (or a bare #EXTM3U body).
+	if mediaRelayIsPlaylistType(ctype) {
+		return true
+	}
+	head := bytes.TrimPrefix(prefix, []byte(mediaRelayBOM))
+	head = bytes.TrimLeft(head, " \t\r\n")
+	return bytes.HasPrefix(head, []byte("#EXTM3U"))
 }
 
 // isHTTPMediaURL reports whether a source is fetched over HTTP(S), where the

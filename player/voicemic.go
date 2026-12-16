@@ -36,9 +36,9 @@ package main
 // Before the first open on Linux the capture-side microphone switches of every
 // card that can record are switched on — only switches named as microphone
 // inputs to the ADC, never a playback path (a microphone looped to the speaker
-// would howl) — and a microphone gain or ADC level found at the very bottom of
-// its range is lifted to two thirds; everything changed here is put back when
-// JukaHub quits.
+// would howl) — and a microphone gain or ADC level is lifted to the top of
+// its range for the loudest signal the built-in microphone can give;
+// everything changed here is put back when JukaHub quits.
 //
 // The capture is 16-bit, two channels, and Read returns one channel: the one
 // that carries the voice (a mono microphone on one ADC input leaves the other
@@ -1068,9 +1068,8 @@ func init() {
 }
 
 // micPrepareMixer switches on the microphone inputs of every card that can
-// record, and lifts a microphone or ADC level that sits at its very bottom (a
-// silent capture), once a run (see the file comment). Linux only; quiet
-// without amixer.
+// record, and lifts every microphone gain and ADC level to its maximum, once
+// a run (see the file comment). Linux only; quiet without amixer.
 func micPrepareMixer() {
 	if runtime.GOOS != "linux" {
 		return
@@ -1124,10 +1123,9 @@ func micRestoreMixer() {
 
 // micMixerChange decides what to do with one control: a capture-side
 // microphone switch that is off is switched on; a microphone gain or ADC level
-// at the very bottom of its range, where that bottom is mute (or at least
-// 60 dB down), goes to two thirds of it — a bottom that only means a quieter
-// microphone is left alone. It returns the new value, the old one and whether
-// to change anything. Pure.
+// below its maximum goes to the maximum, since the built-in microphone is
+// quiet and software gain after the ADC only raises the noise it already has.
+// It returns the new value, the old one and whether to change anything. Pure.
 func micMixerChange(ctl micAmixerControl) (value, restore string, ok bool) {
 	switch {
 	case ctl.boolean:
@@ -1136,16 +1134,23 @@ func micMixerChange(ctl micAmixerControl) (value, restore string, ok bool) {
 		}
 		return micRepeatValue("on", ctl.count), strings.Join(ctl.values, ","), true
 	case ctl.integer:
-		if !micMixerLevelWanted(ctl.name) || ctl.max <= ctl.min || len(ctl.values) == 0 || !ctl.minSilent {
+		if !micMixerLevelWanted(ctl.name) || ctl.max <= ctl.min || len(ctl.values) == 0 {
 			return "", "", false
 		}
+		allMax := true
 		for _, v := range ctl.values {
-			if n, err := strconv.Atoi(strings.TrimSpace(v)); err != nil || n != ctl.min {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
 				return "", "", false
 			}
+			if n < ctl.max {
+				allMax = false
+			}
 		}
-		level := ctl.min + (ctl.max-ctl.min)*2/3
-		return micRepeatValue(strconv.Itoa(level), len(ctl.values)), strings.Join(ctl.values, ","), true
+		if allMax {
+			return "", "", false
+		}
+		return micRepeatValue(strconv.Itoa(ctl.max), len(ctl.values)), strings.Join(ctl.values, ","), true
 	}
 	return "", "", false
 }
@@ -1167,15 +1172,14 @@ func micRepeatValue(v string, count int) string {
 
 // micAmixerControl is one control of `amixer contents`.
 type micAmixerControl struct {
-	numid     int
-	name      string
-	boolean   bool
-	integer   bool
-	count     int
-	min, max  int
-	values    []string
-	on        bool // a boolean whose every value is on
-	minSilent bool // its dB scale says the bottom is mute, or 60 dB down
+	numid    int
+	name     string
+	boolean  bool
+	integer  bool
+	count    int
+	min, max int
+	values   []string
+	on       bool // a boolean whose every value is on
 }
 
 // ident is the control as cset takes it: its numid, which also tells two
@@ -1254,37 +1258,9 @@ func micParseAmixerContents(out string) []micAmixerControl {
 			}
 			list[cur].values = vals
 			list[cur].on = on
-		case cur >= 0 && strings.HasPrefix(line, "| dB"):
-			list[cur].minSilent = list[cur].minSilent || micDBMinSilent(line)
 		}
 	}
 	return list
-}
-
-// micDBMinSilent reads a dB-scale line of `amixer contents`
-// ("| dBscale-min=-12.00dB,step=1.00dB,mute=0", "| dBminmax-min=-74.25dB,max=0.00dB",
-// "| dBminmaxmute-min=-12.00dB,max=0.00dB")
-// and reports whether the bottom of the range is mute or at least 60 dB down.
-// Pure.
-func micDBMinSilent(line string) bool {
-	for _, kv := range strings.Split(strings.TrimSpace(strings.TrimPrefix(line, "|")), ",") {
-		k, v, _ := strings.Cut(strings.TrimSpace(kv), "=")
-		switch {
-		case strings.HasPrefix(k, "dBminmaxmute"):
-			// A min/max scale whose bottom is mute, whatever its number says.
-			return true
-		case k == "mute":
-			if v == "1" {
-				return true
-			}
-		case strings.HasSuffix(k, "-min"):
-			db, err := strconv.ParseFloat(strings.TrimSuffix(v, "dB"), 64)
-			if err == nil && db <= -60 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // micMixerOutWords mark a control on the playback side, or one that silences,

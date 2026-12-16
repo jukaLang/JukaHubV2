@@ -991,7 +991,7 @@ func upchRunScheduled(atStart bool) {
 // JukaLand never opens Patch — so after upchNoAnswerAfter the cached release is
 // scheduled exactly the way "while charging and idle" installs it: on the
 // charger, after fifteen minutes untouched, never over a game, and with the
-// battery gate still refusing below 30%. Nobody chose anything, so the least
+// battery gate still refusing below 10%. Nobody chose anything, so the least
 // intrusive install wins by default.
 //
 // A release the user skipped (Version history's "Skip this version", uhist.go)

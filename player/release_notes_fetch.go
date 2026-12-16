@@ -89,7 +89,7 @@ func fillMissingReleaseNotesWith(ctx context.Context, rel *githubRelease, fetch 
 // comparison footer with its actual commits, and includes the release title.
 func publishedReleaseNotesWith(ctx context.Context, rel *githubRelease, fetch releaseNotesFetch) (string, error) {
 	body, previous, hasLink := splitFullChangelogLink(rel.Body, rel.TagName)
-	if hasLink || body == "" {
+	if (hasLink || body == "") && !releaseBodyHasCommitList(body) {
 		var changes string
 		var err error
 		if previous != "" {
@@ -167,11 +167,34 @@ func fullChangelogLinkLine(line, tag string) (previous string, found bool) {
 	return parts[0], true
 }
 
+// releaseBodyHasCommitList reports whether a release body already carries the
+// commit list the release workflow adds below the Full Changelog line. Such a
+// body is complete: fetching the comparison again would list each commit
+// twice, and there is nothing left to expand in the app.
+func releaseBodyHasCommitList(body string) bool {
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		title := strings.ToLower(strings.TrimSpace(strings.TrimLeft(line, "#")))
+		if title == "commits" {
+			return true
+		}
+	}
+	return false
+}
+
 func releaseNotesNeedExpansion(body string) bool {
 	// Earlier builds synthesized this heading from commit subjects only. Fetch
 	// those notes again so their descriptions appear too.
 	if strings.HasPrefix(strings.TrimSpace(body), "## Changes since ") {
 		return true
+	}
+	// A workflow body that already lists the commits needs no comparison
+	// fetch, even though it still has the Full Changelog link.
+	if releaseBodyHasCommitList(body) {
+		return false
 	}
 	if !strings.Contains(body, "/compare/") {
 		return false

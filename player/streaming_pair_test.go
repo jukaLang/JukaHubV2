@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +100,34 @@ func TestProbeWaitsOnlyAfterARefusal(t *testing.T) {
 	}
 	if took := time.Since(start); took > time.Second {
 		t.Fatalf("probe waited %v for available_at although the URL opened", took)
+	}
+}
+
+// TestProbeStreamReachableAcceptsHLSPlaylist: an HLS manifest is a playable
+// stream even when ffprobe cannot describe it; the reachability fallback used
+// to reject its Apple playlist media type and sent the video to a download.
+func TestProbeStreamReachableAcceptsHLSPlaylist(t *testing.T) {
+	cases := []struct {
+		name string
+		ct   string
+		body string
+		want bool
+	}{
+		{"apple mpegurl", "application/vnd.apple.mpegurl", "#EXTM3U\n#EXT-X-VERSION:3\n", true},
+		{"mpegurl legacy", "application/x-mpegURL", "#EXTM3U\n", true},
+		{"bare signature", "text/plain", "#EXTM3U\n#EXTINF:4.0,\nseg.ts\n", true},
+		{"html error page", "text/html", "<html>no</html>", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.ct)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			if got := probeStreamReachable(context.Background(), srv.URL); got != tc.want {
+				t.Fatalf("probeStreamReachable(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }

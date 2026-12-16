@@ -783,3 +783,79 @@ func readFile(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+// The Patch screen lists every backup set; only the seven newest are kept and
+// a new set removes the oldest.
+func TestBackupSetsKeepSevenOldestRemoved(t *testing.T) {
+	origStateDir := patchStateDir
+	origPatchStateDirFn := patchStateDirFn
+	dir := t.TempDir()
+	patchStateDir = dir
+	patchStateDirFn = func() (string, error) { return dir, nil }
+	t.Cleanup(func() {
+		patchStateDir = origStateDir
+		patchStateDirFn = origPatchStateDirFn
+	})
+
+	src := filepath.Join(t.TempDir(), "cfg.json")
+	mustWrite(t, src, "x")
+	for i := 0; i < maxBackupSets+3; i++ {
+		if _, _, err := CreateBackupSet("test", []string{src}); err != nil {
+			t.Fatalf("backup %d: %v", i, err)
+		}
+	}
+	got, err := ListBackupSets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != maxBackupSets {
+		t.Fatalf("kept %d backup sets, want %d: %v", len(got), maxBackupSets, got)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != maxBackupSets {
+		t.Fatalf("backup directory holds %d entries, want %d", len(entries), maxBackupSets)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1] <= got[i] {
+			t.Fatalf("backup sets not ordered newest first: %v", got)
+		}
+	}
+}
+
+// Two backups made in the same second must be two separate sets, or the
+// second copy would overwrite the first.
+func TestBackupSetsInSameSecondAreDistinct(t *testing.T) {
+	origStateDir := patchStateDir
+	origPatchStateDirFn := patchStateDirFn
+	dir := t.TempDir()
+	patchStateDir = dir
+	patchStateDirFn = func() (string, error) { return dir, nil }
+	t.Cleanup(func() {
+		patchStateDir = origStateDir
+		patchStateDirFn = origPatchStateDirFn
+	})
+
+	src := filepath.Join(t.TempDir(), "cfg.json")
+	mustWrite(t, src, "x")
+	_, first, err := CreateBackupSet("test", []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := CreateBackupSet("test", []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatalf("both backups used %s", first)
+	}
+	got, err := ListBackupSets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("kept %d backup sets, want 2: %v", len(got), got)
+	}
+}

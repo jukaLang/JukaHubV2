@@ -296,6 +296,28 @@ func castInternetDown() {
 	castInternet.mu.Unlock()
 }
 
+// castInternetRelayLost clears the public link when the relay carrying it
+// closes. It only acts when base is still the link on show, so an old
+// connection closing late never clears a newer link.
+func castInternetRelayLost(base string) {
+	base = strings.TrimSuffix(strings.TrimSpace(base), "/")
+	castInternet.mu.Lock()
+	if !castInternet.on || castInternet.provider != "localhostrun" || castInternet.url != base {
+		castInternet.mu.Unlock()
+		return
+	}
+	castInternet.on, castInternet.busy, castInternet.url = false, false, ""
+	castInternet.provider = ""
+	castInternet.err = "the public link closed — turn Internet on again"
+	castInternet.mu.Unlock()
+	castTunnelProc.mu.Lock()
+	castTunnelProc.cancel = nil
+	castTunnelProc.url = ""
+	castTunnelProc.mu.Unlock()
+	ShowToast("Internet link closed — turn Internet on again", ToastKindWarning)
+	logWarn("cast", "relay connection closed; public link cleared")
+}
+
 // castInternetShareOff closes the public link because what it serves is going
 // away: sharing switched off, or the companion server stopping. It clears the
 // state at once so the panel shows the local link again.

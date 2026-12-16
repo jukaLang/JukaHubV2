@@ -53,6 +53,15 @@ func castGoRelaySupported() bool { return true }
 // public address.
 const castGoRelayWait = 45 * time.Second
 
+// castGoRelayKeepAlive is how often the relay connection is checked with an
+// SSH keepalive; castGoRelayKeepAliveWait bounds one check. A relay that went
+// away (a restart on its side, or a changed network) closes the public link
+// instead of leaving a dead address on the panel.
+const (
+	castGoRelayKeepAlive     = 30 * time.Second
+	castGoRelayKeepAliveWait = 10 * time.Second
+)
+
 // castGoRelayOpen publishes port through localhost.run and returns the public
 // base address once it answers the companion page.
 func castGoRelayOpen(port int) (string, error) {
@@ -204,6 +213,48 @@ func castGoRelayOpenWith(port int, ready func(base string, wait time.Duration) e
 	castTunnelProc.url = u
 	castTunnelProc.pid = 0
 	castTunnelProc.mu.Unlock()
+
+	// The connection is watched while the link is up. Wait returns when the
+	// relay closes it: the link is cleared unless this side closed it (a
+	// normal stop). The keepalive finds a relay that went silent without
+	// closing the TCP connection.
+	go func() {
+		_ = client.Wait()
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		castInternetRelayLost(u)
+	}()
+	go func() {
+		t := time.NewTicker(castGoRelayKeepAlive)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				replied := make(chan error, 1)
+				go func() {
+					_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+					replied <- err
+				}()
+				select {
+				case err := <-replied:
+					if err != nil {
+						_ = client.Close()
+						return
+					}
+				case <-time.After(castGoRelayKeepAliveWait):
+					_ = client.Close()
+					return
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
 	return u, nil
 }
 

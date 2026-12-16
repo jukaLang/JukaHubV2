@@ -685,16 +685,28 @@ func (c *chatVoiceCall) queueFrame(frame []byte) {
 	}
 }
 
+// chatVoiceSpeakerDev is the call's speaker virtual output while its playback
+// is open, 0 when not. musicgame.go reads it at a game launch so a connected
+// call keeps playing through the shared ALSA mix under the game.
+var chatVoiceSpeakerDev atomic.Uint32
+
+// chatVoiceSpeakerDevice is that output, 0 when no call plays to the speaker.
+func chatVoiceSpeakerDevice() sdl.AudioDeviceID {
+	return sdl.AudioDeviceID(chatVoiceSpeakerDev.Load())
+}
+
 // chatVoiceMicGain is the gain the last call's microphone settled on
 // (float64 bits), where the next call starts.
 var chatVoiceMicGain atomic.Uint64
 
 const (
-	// The automatic gain aims speech at chatVoiceMicTarget RMS (−22 dBFS),
-	// between chatVoiceMicMinGain and chatVoiceMicMaxGain (−6…+16 dB).
-	chatVoiceMicTarget  = 0.08
+	// The automatic gain aims speech at chatVoiceMicTarget RMS (−20 dBFS),
+	// between chatVoiceMicMinGain and chatVoiceMicMaxGain (−6…+20 dB).
+	// A handheld's built-in microphone is quiet, so the top of the range is
+	// high; the limiter and the cleaner keep that from clipping or roaring.
+	chatVoiceMicTarget  = 0.10
 	chatVoiceMicMinGain = 0.5
-	chatVoiceMicMaxGain = 6.0
+	chatVoiceMicMaxGain = 10.0
 )
 
 // chatVoiceMicFilter evens out the microphone before the voice gate and the
@@ -934,6 +946,8 @@ func (c *chatVoiceCall) playback() {
 		return
 	}
 	defer outClose(device)
+	chatVoiceSpeakerDev.Store(uint32(device))
+	defer chatVoiceSpeakerDev.Store(0)
 	outPause(device, false)
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
