@@ -18,6 +18,8 @@ const sharedFromScript = [
   'buildEditorConfig', 'showToast', 'announce', 'validateProject', 'openValidationPanel',
   'lastImportReport', 'normalizeImportedConfig', 'pushUndo', 'importedConfigSnapshot',
   'loadJukaApp', 'scheduleAutoSave', 'refreshReloadButtonState',
+  // Defined on globalThis by web/builder/events.js.
+  'focusToolbarTrigger',
 ];
 
 // `let` bindings in script.js that the other builder files assign to.

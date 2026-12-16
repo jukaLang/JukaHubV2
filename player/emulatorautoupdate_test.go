@@ -509,7 +509,10 @@ func TestRunInstalledCoreUpdatesRefusesABuildThatCannotLoad(t *testing.T) {
 			_, _ = w.Write([]byte(index))
 			return
 		}
-		fetches.Add(1)
+		// Count downloads; the HEAD asking for the size is not one.
+		if r.Method == http.MethodGet {
+			fetches.Add(1)
+		}
 		_, _ = w.Write(archive)
 	}))
 	allowUpdateTestServer(t, server.URL)

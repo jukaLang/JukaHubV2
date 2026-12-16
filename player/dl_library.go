@@ -689,6 +689,10 @@ func dlSortNewestFirst(entries []dlLibraryEntry) {
 
 // ── Saving ───────────────────────────────────────────────────────────────────
 
+// dlLibraryBackground counts the saves and deletes still running, so tests can
+// wait for them before they restore the download folder.
+var dlLibraryBackground sync.WaitGroup
+
 // dlLibrarySave writes the index in the background. Changes made while a write
 // is running are coalesced into one more write after it.
 func dlLibrarySave() {
@@ -700,7 +704,9 @@ func dlLibrarySave() {
 	}
 	dlLibrary.saving = true
 	dlLibrary.mu.Unlock()
+	dlLibraryBackground.Add(1)
 	go func() {
+		defer dlLibraryBackground.Done()
 		for {
 			dlLibrary.mu.Lock()
 			snapshot := append([]dlLibraryEntry(nil), dlLibrary.entries...)
@@ -989,7 +995,11 @@ func dlLibraryRemove(id string) (dlLibraryEntry, bool) {
 
 	dlForgetQueuePath(e.Path)
 	dlLibrarySave()
-	go dlDeleteEntryFiles(e)
+	dlLibraryBackground.Add(1)
+	go func() {
+		defer dlLibraryBackground.Done()
+		dlDeleteEntryFiles(e)
+	}()
 	return e, true
 }
 

@@ -22,9 +22,9 @@ func jlxRunInstallCommand(name string, cmd *exec.Cmd) error {
 		jlxNotice("Could not start the install: "+err.Error(), true)
 		return err
 	}
-	last := ""
+	last, lastErr := "", ""
 	var mu sync.Mutex
-	scan := func(r io.Reader) {
+	scan := func(r io.Reader, keep *string) {
 		if r == nil {
 			return
 		}
@@ -36,7 +36,7 @@ func jlxRunInstallCommand(name string, cmd *exec.Cmd) error {
 				continue
 			}
 			mu.Lock()
-			last = line
+			*keep = line
 			mu.Unlock()
 			jlxNotice(line, false)
 			frameMarkDirty()
@@ -44,12 +44,18 @@ func jlxRunInstallCommand(name string, cmd *exec.Cmd) error {
 	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); scan(stdout) }()
-	go func() { defer wg.Done(); scan(stderr) }()
-	err := cmd.Wait()
+	go func() { defer wg.Done(); scan(stdout, &last) }()
+	go func() { defer wg.Done(); scan(stderr, &lastErr) }()
+	// Both pipes are read to the end before Wait, which closes them and would
+	// otherwise drop whatever the command had not yet handed over.
 	wg.Wait()
+	err := cmd.Wait()
 	mu.Lock()
 	final := last
+	if lastErr != "" {
+		// A failure is explained on stderr; stdout is mostly progress.
+		final = lastErr
+	}
 	mu.Unlock()
 	if err != nil {
 		msg := "Install failed: " + err.Error()

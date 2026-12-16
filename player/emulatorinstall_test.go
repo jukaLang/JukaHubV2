@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,11 +17,21 @@ import (
 	"testing"
 )
 
+// allowStandInCores lets short strings stand in for core files, so a test can
+// tell one build from another. The elfcompat tests cover the real check.
+func allowStandInCores(t *testing.T) {
+	t.Helper()
+	prev := coreProgramCheck
+	coreProgramCheck = func(io.ReaderAt) string { return "" }
+	t.Cleanup(func() { coreProgramCheck = prev })
+}
+
 // withCoreInstallsAllowed drives the handheld install path on any host.
 func withCoreInstallsAllowed(t *testing.T, allowed bool) {
 	t.Helper()
 	prev := emuCoreInstallPlatform
 	emuCoreInstallPlatform = func() bool { return allowed }
+	allowStandInCores(t)
 	t.Cleanup(func() {
 		emuCoreInstallPlatform = prev
 		invalidateEmulatorCache()
@@ -32,6 +43,7 @@ func withCoreInstallsAllowed(t *testing.T, allowed bool) {
 // named cores in it, an empty pool, and the data folder the pool lives under.
 func installHistoryFixture(t *testing.T, cores map[string]string) (coresDir, poolDir string) {
 	t.Helper()
+	allowStandInCores(t)
 	root := t.TempDir()
 	coresDir = filepath.Join(root, "retroarch", "cores")
 	poolDir = filepath.Join(root, "data", "performance", "cores")

@@ -21,7 +21,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -220,7 +219,8 @@ func TestN64CrossMixLaunchArgv(t *testing.T) {
 	// arrives as it is. Either way it is one argument and it has the spaces.
 	wantROM := card.rom
 	if path.IsAbs(filepath.ToSlash(card.stub)) {
-		wantROM = filepath.ToSlash(filepath.Join(card.emu, "..", "..", "Roms", "N64", emuTileROMName))
+		// Not filepath.Join, which would clean the ".." away.
+		wantROM = filepath.ToSlash(card.emu) + "/../../Roms/N64/" + emuTileROMName
 	}
 	if !strings.Contains(wantROM, " ") {
 		t.Fatalf("the expected argument has no spaces: %q", wantROM)
@@ -251,7 +251,7 @@ func TestN64CrossMixLaunchArgv(t *testing.T) {
 		if cmd.Args[0] != name {
 			t.Fatalf("exec argv[0] = %q, the program is %q", cmd.Args[0], name)
 		}
-		if runtime.GOOS == "linux" {
+		if _, err := os.Stat("/bin/ash"); err == nil {
 			// The stub's "#!/bin/ash" line, the interpreter the report shows.
 			if name != "/bin/ash" {
 				t.Fatalf("the stub runs under %q, want /bin/ash", name)
