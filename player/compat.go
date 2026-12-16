@@ -1452,7 +1452,7 @@ func coreLoadProblemFileWith(source, target string, withRuntime bool) string {
 	// build saved as a .so, an empty copy — cannot be opened by RetroArch
 	// whatever its libraries look like. Unlike the checks below it does not
 	// stand aside for what it cannot read: this is positive evidence.
-	if problem := elfNotProgramProblem(f); problem != "" {
+	if problem := coreProgramCheck(f); problem != "" {
 		return problem
 	}
 	// A file that is not the whole program comes next: every check below
@@ -1476,6 +1476,11 @@ func coreLoadProblemFileWith(source, target string, withRuntime bool) string {
 	return coreDeviceLibLoadProblem(f, env, retroArch)
 }
 
+// coreProgramCheck is the "is this a program at all" test on a core about to
+// be activated. A variable so install tests can use readable stand-ins for
+// core files.
+var coreProgramCheck = elfNotProgramProblem
+
 // coreLoadProblemData is coreLoadProblemFile for a download still in memory, so
 // a build that cannot load is refused before it reaches the pool. target may be
 // "" (a core the card does not have yet); activation checks again with the
@@ -1485,7 +1490,7 @@ func coreLoadProblemData(data []byte, target string) string {
 	if runtime.GOOS != "linux" || len(data) > elfCheckMaxSize {
 		return ""
 	}
-	if problem := elfNotProgramProblem(bytes.NewReader(data)); problem != "" {
+	if problem := coreProgramCheck(bytes.NewReader(data)); problem != "" {
 		return problem
 	}
 	if problem := elfDamageProblem(bytes.NewReader(data)); problem != "" {

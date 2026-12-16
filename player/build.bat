@@ -19,7 +19,7 @@ REM ---------------- configuration ----------------
 set "OUT=JukaHub.exe"
 set "ARCH=x86_64-w64-mingw32"
 set "GO_MIN_MINOR=27"
-set "GO_FALLBACK=go1.27.4"
+set "GO_FALLBACK=go1.27.5"
 set "W64DK_VER=2.0.0"
 REM  Versions and digests are the same pins as .github/scripts/install-sdl-mingw.sh
 set "SDL2_VER=2.30.11"

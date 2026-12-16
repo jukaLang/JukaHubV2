@@ -186,6 +186,10 @@ cat > "$work/goroot/bin/go" << 'EOF'
 case "$1" in
   version) echo "go version go1.27.3 linux/amd64" ;;
   build)
+    # jukaboot is a second, static build: record it apart so that it does not
+    # overwrite what the player build saw.
+    record=$FAKE_RECORD
+    case " $* " in *" ./cmd/jukaboot "*) record=$FAKE_RECORD.jukaboot ;; esac
     {
       echo "env GOOS=$GOOS GOARCH=$GOARCH CGO_ENABLED=$CGO_ENABLED GOPROXY=$GOPROXY GOTOOLCHAIN=$GOTOOLCHAIN"
       echo "env CC=$CC"
@@ -193,7 +197,7 @@ case "$1" in
       echo "env GOROOT=$GOROOT GOCACHE=$GOCACHE GOMODCACHE=$GOMODCACHE HOME=$HOME BUILD_DATE=$BUILD_DATE"
       echo "pwd $PWD"
       echo "args $*"
-    } > "$FAKE_RECORD"
+    } > "$record"
     out=
     while [ $# -gt 0 ]; do
       if [ "$1" = -o ]; then out=$2; fi
@@ -266,7 +270,7 @@ run_script build go "$repo/JukaHub-Trimui" "$s/go-build.log" || fail "the build 
 [ -f "$repo/JukaHub-Trimui/JukaHub" ] || fail "no binary in the output folder"
 args=$(cat "$s/docker.log")
 owner_ids="$(id -u):$(id -g)"
-grep -qx "chown -R $owner_ids $work/gocache $repo/JukaHub-Trimui/JukaHub" "$s/chown.log" ||
+grep -qx "chown -R $owner_ids $work/gocache $repo/JukaHub-Trimui/JukaHub $repo/JukaHub-Trimui/jukaboot" "$s/chown.log" ||
   fail "the build cache and the binary were not handed back: $(cat "$s/chown.log")"
 for want in "--init" "--network none" "--pull never" "--entrypoint /bin/sh" "-e OWNER=$owner_ids" \
   "-v $repo:$repo" "-v $work/goroot:$work/goroot:ro" \
@@ -284,7 +288,7 @@ grep -q -- "-lSDL2_image -lSDL2_ttf -lSDL2 -ldl -lpthread -lm" "$s/record" || fa
 grep -q "GOROOT=$work/goroot GOCACHE=$work/gocache GOMODCACHE=$work/gomodcache HOME=/tmp/jukahub-home BUILD_DATE=2026-11-10" "$s/record" ||
   fail "the container did not get the host's Go and caches: $(cat "$s/record")"
 grep -q "^pwd $repo/player\$" "$s/record" || fail "go build did not run in player/: $(cat "$s/record")"
-grep -q -- "-v -buildvcs=false -tags dynamic -ldflags -s -w -X main.buildDate=2026-11-10 -o $repo/JukaHub-Trimui/JukaHub ." "$s/record" ||
+grep -q -- "-v -buildvcs=false -tags dynamic -ldflags -s -w -linkmode=external -extldflags=-Wl,--fix-cortex-a53-843419,--fix-cortex-a53-835769 -X main.buildDate=2026-11-10 -o $repo/JukaHub-Trimui/JukaHub ." "$s/record" ||
   fail "wrong go build arguments: $(cat "$s/record")"
 grep -qx 'github.com/veandco/go-sdl2/sdl' "$s/go-build.log" || fail "the go build -v output is not in the log: $(cat "$s/go-build.log")"
 grep -q '^trimui-build: SYSROOT:' "$s/go-build.log" || fail "the log does not say which sysroot was used"

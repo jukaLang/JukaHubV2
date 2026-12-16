@@ -3,7 +3,7 @@
 JukaHub is a Go + SDL2 program, so every build needs CGO and SDL2 headers. The
 Windows wrapper installs both for you; on other hosts you install them yourself.
 
-Requirements are in [`player/go.mod`](../player/go.mod) (Go **1.27.4**).
+Requirements are in [`player/go.mod`](../player/go.mod) (Go **1.27.5**).
 Dependencies are fetched with `go mod download` on first build,
 so the first build needs network access. The git-ignored `player/vendor/` is an
 optional local snapshot. `build.bat` and the Makefile's Go targets refresh it

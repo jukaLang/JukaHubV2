@@ -190,6 +190,7 @@ func TestPlanCoreUpdatesOnlyReportsChangedInstalledCores(t *testing.T) {
 }
 
 func TestFetchCoreUpdateInstallsIntoThePoolAndVerifiesCRC(t *testing.T) {
+	allowStandInCores(t)
 	payload := []byte("brand new core binary")
 	archive := zestCoreZip(t, "mgba_libretro.so", string(payload))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
