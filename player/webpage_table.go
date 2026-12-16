@@ -1114,7 +1114,7 @@ func (l *webLayouter) webTableLineWidth(b webBlock) int32 {
 		for {
 			part, rest, broke := strings.Cut(text, "\n")
 			if part != "" {
-				if w, _, err := font.SizeUTF8(part); err == nil {
+				if w, _, err := webTextSize(font, part); err == nil {
 					line += int32(w)
 				}
 			}

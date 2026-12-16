@@ -776,17 +776,21 @@ breakage") and **GameCube & Wii CPU clock** (Dolphin's `dolphin_cpu_clock_rate`,
 `1.00` | `0.80` | `0.50` — stops of the core's own clock enum; 0.75 is not one,
 so a launch writing it would store a value Dolphin never applies, which is what
 `coreoptions_test.go` caught). The PS2 row's default, **Automatic**, follows
-PS2 speed: **Fastest** runs the emulated EE at 75% (2026-12-07: Juka, "focus on
-raw performance even if graphics dont look good"), and Fast and Emulators' own
-keep the PS2's own clock; a rate pins that clock at every level, and `100%` is
-how a game that counts the emulated CPU's cycles — a boot sequence that waits
-on one — keeps its timing at Fastest. The GameCube row defaults to the stock
-clock and only a chosen rate writes it. Fast, Fastest and Extreme clear a clock
-trade left by another level (the old 50% or Extreme's 80%): Extreme writes 80%,
-Fast and Fastest write 100% where the file still held either. A game's own
-options file gets the same cleanup (including the JIT and dual core); Dolphin's
-own leaves it. A player who wants 50% or 80% chooses it in this row, whose value
-is merged after the level and wins. Each is written for that launch only,
+PS2 speed: **Fastest** runs the emulated EE at 50% (2026-12-16: Juka, "apply
+every speed hack possible"), and Fast and Emulators' own keep the PS2's own
+clock; a rate pins that clock at every level, and `100%` is how a game that
+counts the emulated CPU's cycles — a boot sequence that waits on one — keeps
+its timing at Fastest. The GameCube row defaults to the stock clock and only a
+chosen rate writes it; **Aggressive** (Automatic on the A133P) spends 10% and
+Dolphin's own throttle at unlimited (`dolphin_emulation_speed` `0.0`), with
+fast-depth, no-copy-filter, fast-texture-sampling, fastmem-arena, skip-GC-BIOS,
+force-progressive, pal60, early-XFB, EFB/XFB-to-texture and the slow-path
+switches off. The row now offers 20%, 10% and 5% stops too. Fast,
+Fastest and Extreme clear a clock trade left by another level (the old 50% or
+Extreme's 80%): Extreme writes 80%, Fast and Fastest write 100% where the file
+still held either. A game's own options file gets the same cleanup (including
+the JIT and dual core); Dolphin's own leaves it. A player who wants 50% or 80%
+chooses it in this row, whose value is merged after the level and wins. Each is written for that launch only,
 through `raScopeApply`, and put back when RetroArch exits; the PS2's
 accurate-timing retry of a crashed start resets its clock to 100% with the rest
 of the picture (`ps2AccurateOptionValues`, `ps2_video.go`).
@@ -843,10 +847,14 @@ frames the way Dolphin can. The core's nearest trade is EE Cycle Skip
 (`armsx2_ee_cycle_skip`, `disabled` | `mild` | `moderate` | `maximum`, disabled by
 default; "Makes the emulated EE skip cycles. Helps games with obvious VU-driven
 slowdown; can cause false FPS readings and breakage"). **PS2 cycle skip** is that
-as a row of its own, off by default, written for one launch only, and reset to
-`disabled` by the accurate-timing retry with the stock clock. Treating it as a
-frameskip would be wrong: the game keeps its speed and the emulated CPU's work is
-what is dropped, so it is a speed hack and its own warning stands.
+as a row of its own, **Automatic** by default: Fastest writes `maximum` when
+the options file still holds `disabled`, below Fastest the measured governor
+chooses, and **Off** pins `disabled` even at Fastest. It is written for one
+launch only and reset to `disabled` by the accurate-timing retry with the stock
+clock. Fastest also turns RetroArch's `video_vsync` and `audio_sync` off for
+that launch. Treating it as a frameskip would be wrong: the game keeps its
+speed and the emulated CPU's work is what is dropped, so it is a speed hack and
+its own warning stands.
 
 **A PS2 game that measures late gets cycle skip on its next start.** RetroArch
 does not let a frontend change a core option in a running core, so JukaHub closes

@@ -182,7 +182,7 @@ func TestFrameskipRowsAreRegisteredAndVisible(t *testing.T) {
 		hasHint string
 	}{
 		dolphinFrameskipKey: {"GameCube frame skipping", []string{"Automatic", "On", "Off"}, "on", "VI Skip"},
-		ps2CycleSkipKey:     {"PS2 cycle skip", []string{"Off", "Mild", "Moderate", "Maximum"}, "moderate", "frameskip"},
+		ps2CycleSkipKey:     {"PS2 cycle skip", []string{"Automatic", "Off", "Mild", "Moderate", "Maximum"}, "moderate", "frameskip"},
 	}
 	for id, w := range want {
 		f, ok := rows[id]
@@ -365,7 +365,7 @@ func TestPS2CycleSkipAppliesAndRevertsAroundALaunch(t *testing.T) {
 	}
 }
 
-func TestPS2CycleSkipOffWritesNoCycleSkip(t *testing.T) {
+func TestPS2CycleSkipOffPinsTheCoreOff(t *testing.T) {
 	dir := raScopeTestSetup(t)
 	launcher, opt, _ := clockTestInstall(t)
 	clockTestHandheld(t, socA133P)
@@ -376,12 +376,12 @@ func TestPS2CycleSkipOffWritesNoCycleSkip(t *testing.T) {
 
 	ps2CPUTradesPrepare(launcher, game)
 
-	// Off means no cycle skip. The launch is still Fastest on this chip, so the
-	// level's own CPU underclock is written (75%, see emuspeed_clock_test.go);
-	// what must not appear is an armsx2_ee_cycle_skip line.
+	// A pinned Off writes the core's disabled value, so it beats Fastest's
+	// automatic maximum. The launch is still Fastest on this chip, so the
+	// level's own CPU underclock is written (50%, see emuspeed_clock_test.go).
 	applied := raScopeRead(t, opt)
-	if _, had := raConfigGet(applied, "armsx2_ee_cycle_skip"); had {
-		t.Fatalf("Off wrote a cycle skip:\n%s", applied)
+	if got, had := raConfigGet(applied, "armsx2_ee_cycle_skip"); !had || got != ps2CycleSkipOff {
+		t.Fatalf("Off left cycle skip = %q (had=%v), want %q:\n%s", got, had, ps2CycleSkipOff, applied)
 	}
 	if got, _ := raConfigGet(applied, "armsx2_ee_cycle_rate"); !raValueEqual(got, ps2EEClockFastest) {
 		t.Fatalf("the launch left armsx2_ee_cycle_rate = %q, want Fastest's %s", got, ps2EEClockFastest)

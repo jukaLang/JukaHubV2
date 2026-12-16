@@ -137,6 +137,8 @@ func jlxSessionKind(w *jlxWindow) string {
 		return "themes"
 	case jlxWinInstaller:
 		return "installer"
+	case jlxWinWallpapers:
+		return "wallpapers"
 	}
 	return ""
 }
@@ -370,6 +372,8 @@ func jlxSessionRestore(config *Config) {
 			jlxOpenThemes(config)
 		case "installer":
 			jlxOpenInstaller(config)
+		case "wallpapers":
+			jlxOpenWallpapers(config)
 		}
 		w := jlxSessionOpened(before)
 		if w == nil {

@@ -149,7 +149,7 @@ func TestFrameskipGovernorTurnsPS2CycleSkipOnAndBacksOff(t *testing.T) {
 	frameskipAutoTempStore(t)
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 	pre, dolphinPre := raScopeRead(t, opt), raScopeRead(t, dolphinOpt)
 
@@ -260,7 +260,7 @@ func TestFrameskipGovernorNeedsARealLateReading(t *testing.T) {
 	frameskipAutoTempStore(t)
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 	late := frameskipAutoLog(t, 30)
 
@@ -323,7 +323,7 @@ func TestFrameskipGovernorEngagesMaximumOnASevereFirstRun(t *testing.T) {
 	frameskipAutoTempStore(t)
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 
 	frameskipAutoMeasureRuns(t, game, launcher, 2.39, 1)
@@ -360,7 +360,7 @@ func TestFrameskipGovernorEscalatesAsTheShortfallGrows(t *testing.T) {
 	frameskipAutoTempStore(t)
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 
 	frameskipAutoMeasureRuns(t, game, launcher, 40, 1)
@@ -403,7 +403,7 @@ func TestFrameskipGovernorTakesAnAlreadyMeasuredShortfallOnTheNextStart(t *testi
 	t.Cleanup(func() { shaderSpeedPath = prevPath })
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 
 	// The Shader speed row's own writer: the launch hook reads the store, never
@@ -445,7 +445,7 @@ func TestFrameskipGovernorReadsItsOwnFrameCountWhenTheLogHasNoEstimate(t *testin
 	t.Cleanup(func() { shaderSpeedPath = prevPath })
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 	// The page flips were counted while the game played; the log cannot say.
 	shaderSpeedSave(frameskipProbeKey(game.Path), shaderSpeedResult{

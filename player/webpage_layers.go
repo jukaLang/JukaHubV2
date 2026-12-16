@@ -2074,6 +2074,10 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 	}
 
+	// The flow rows are final now: layer positioning can use the page-wide
+	// boxFlow scan instead of rescanning the rows for every containing block.
+	l.boxFlowReady = true
+
 	if l.rowH > 0 {
 
 		pageH := int32(len(l.layout.Rows)) * l.rowH
@@ -2741,7 +2745,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	}
 
-	sub := &webLayout{RowH: l.rowH}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 
 	sl := &webLayouter{
 
@@ -2885,6 +2889,8 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 			}
 			contain = &box
 		}
+
+		sl.boxFlowReady = true
 
 		for _, child := range g.nested {
 
@@ -3828,7 +3834,7 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 			if run.Image == nil && run.Font != nil {
 
-				if tw, th, err := run.Font.SizeUTF8(run.Text); err == nil {
+				if tw, th, err := webTextSize(run.Font, run.Text); err == nil {
 
 					w, h = int32(tw), int32(th)
 
@@ -4330,7 +4336,29 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 	n := len(d.Positioned)
 
-	roots := make(map[int]int, n)
+	maxRoot := 0
+
+	for i := range d.Positioned {
+
+		if b := d.Positioned[i].rootBox; b > maxRoot {
+
+			maxRoot = b
+
+		}
+
+	}
+
+	// rootOwner maps a box ID to the positioned element whose root it is.
+
+	// A slice indexed by box ID is the hot lookup in the row scan below.
+
+	rootOwner := make([]int, maxRoot+1)
+
+	for i := range rootOwner {
+
+		rootOwner[i] = -1
+
+	}
 
 	parent := make([]int, n)
 
@@ -4340,7 +4368,11 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 		e := &d.Positioned[i]
 
-		roots[e.rootBox] = i
+		if e.rootBox >= 0 && e.rootBox <= maxRoot {
+
+			rootOwner[e.rootBox] = i
+
+		}
 
 		for len(open) > 0 && d.Positioned[open[len(open)-1]].lastBox < e.rootBox {
 
@@ -4368,9 +4400,13 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 		for k := len(boxes) - 1; k >= 0; k-- {
 
-			if i, ok := roots[boxes[k]]; ok {
+			if b := boxes[k]; b >= 0 && b <= maxRoot {
 
-				return i
+				if i := rootOwner[b]; i >= 0 {
+
+					return i
+
+				}
 
 			}
 
@@ -4446,7 +4482,13 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 			j := k + 1
 
-			for j < len(row.Runs) && ownerOfChain(row.Runs[j].Boxes) == o {
+			for j < len(row.Runs) {
+
+				if ownerOfChain(row.Runs[j].Boxes) != o {
+
+					break
+
+				}
 
 				j++
 
@@ -4460,7 +4502,7 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 				if last.Image == nil && last.Font != nil {
 
-					if tw, th, err := last.Font.SizeUTF8(last.Text); err == nil {
+					if tw, th, err := webTextSize(last.Font, last.Text); err == nil {
 
 						w, h = int32(tw), int32(th)
 
@@ -6664,7 +6706,7 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 
 					if cur.Image == nil {
 
-						tw, th, err := cur.Font.SizeUTF8(cur.Text)
+						tw, th, err := webTextSize(cur.Font, cur.Text)
 
 						if err != nil {
 

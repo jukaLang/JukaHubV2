@@ -231,7 +231,7 @@ func spConsoleNamed(t *testing.T, system string) spConsole {
 
 // TestSmartProFramerateLaunchHandsGameCubeAggressiveToDolphin: on a Smart Pro
 // card, a GameCube start through a CrossMix stub gets the Aggressive level's VI
-// Skip, 50% emulated CPU clock, JITARM64 and hardware renderer in the options
+// Skip, 10% emulated CPU clock, JITARM64 and hardware renderer in the options
 // file the child's script makes Dolphin read, and the level's RetroArch values
 // in the core override that is read last.
 func TestSmartProFramerateLaunchHandsGameCubeAggressiveToDolphin(t *testing.T) {
@@ -262,7 +262,7 @@ func TestSmartProFramerateLaunchHandsGameCubeAggressiveToDolphin(t *testing.T) {
 	spCheckLevel(t, card, c,
 		map[string]string{
 			"dolphin_vi_skip":            "enabled",  // the aggressive level's frame trade
-			"dolphin_cpu_clock_rate":     "0.50",     // 50% emulated CPU
+			"dolphin_cpu_clock_rate":     "0.10",     // 10% emulated CPU
 			"dolphin_cpu_core":           "4",        // JITARM64
 			"dolphin_renderer":           "Hardware", // not the software renderer
 			"dolphin_early_presentation": "enabled",
@@ -310,14 +310,17 @@ func TestSmartProFramerateLaunchHandsPS2FastestToARMSX2(t *testing.T) {
 			"armsx2_mtvu":                   "enabled", // VU1 on its own thread
 			"armsx2_instant_vu1":            "enabled",
 			"armsx2_no_interlacing_patches": "enabled",
-			"armsx2_sw_threads":             "4",   // four software-renderer threads
-			"armsx2_ee_cycle_rate":          "75%", // the EE underclock
+			"armsx2_sw_threads":             "4",       // four software-renderer threads
+			"armsx2_ee_cycle_rate":          "50%",     // the EE half-clock
+			"armsx2_ee_cycle_skip":          "maximum", // the core's top cycle skip
 		},
 		map[string]string{
 			"run_ahead_enabled":        "false",
 			"preemptive_frames_enable": "false",
 			"rewind_enable":            "false",
 			"video_threaded":           "false", // ps2LaunchPrepare's own rule
+			"video_vsync":              "false",
+			"audio_sync":               "false",
 		})
 }
 

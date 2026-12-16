@@ -574,7 +574,7 @@ func webClampEllipsis(runs []webRunPos, right int32) {
 			continue
 		}
 		fits := func(s string) bool {
-			w, _, err := r.Font.SizeUTF8(s)
+			w, _, err := webTextSize(r.Font, s)
 			return err == nil && r.X+int32(w) <= right
 		}
 		if fits(text + "…") {

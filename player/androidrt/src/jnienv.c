@@ -1239,9 +1239,19 @@ int apak_jniExceptionPending(void *env) {
 }
 
 static void describe(ApakJObject *t, const char *where) {
-    const char *msg = t ? (const char *)t->payload : NULL;
-    fprintf(stderr, JNI_TAG "exception%s%s: %s%s%s\n", where ? " in " : "", where ? where : "",
-            t && t->cls ? t->cls->name : "?", msg ? ": " : "", msg ? msg : "");
+    ApakJObject *cur = t;
+    int depth;
+    for (depth = 0; cur && depth < 32; depth++) {
+        const char *msg = (const char *)cur->payload;
+        ApakJValue cv;
+        fprintf(stderr, JNI_TAG "%s%s%s: %s%s%s\n",
+                depth == 0 ? "exception" : "caused by",
+                where && depth == 0 ? " in " : "", where && depth == 0 ? where : "",
+                cur && cur->cls ? cur->cls->name : "?", msg ? ": " : "", msg ? msg : "");
+        memset(&cv, 0, sizeof cv);
+        if (apak_jniFieldGet(cur, "cause", &cv) != 0 || !cv.l || cv.l == cur) break;
+        cur = (ApakJObject *)cv.l;
+    }
 }
 
 void apak_jniExceptionReport(void *env, const char *where) {
@@ -3683,6 +3693,20 @@ ApakJClass *apak_jniFindClass(const char *name) {
     c = findClassLocked(name, 1);
     unlock();
     return c;
+}
+
+int apak_jniClassIsDefined(const char *rawName) {
+    char name[512];
+    const char *superName = NULL;
+    int ok;
+    if (!rawName || !*rawName) return 0;
+    normalizeName(rawName, name, sizeof name);
+    if (!name[0]) return 0;
+    lock();
+    ok = findClassLocked(name, 0) != NULL;
+    unlock();
+    if (!ok && g_cfg.classInApk) ok = g_cfg.classInApk(name, &superName);
+    return ok;
 }
 
 ApakJClass *apak_jniClassOf(ApakJObject *o) { return o && o->magic == OBJ_MAGIC ? o->cls : NULL; }

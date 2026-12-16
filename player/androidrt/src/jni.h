@@ -212,6 +212,7 @@ void apak_jniSetPayload(ApakJObject *obj, void *payload, void (*freeFn)(void *))
 void *apak_jniPayload(ApakJObject *obj);
 
 ApakJClass *apak_jniFindClass(const char *name);     /* registered or APK class */
+int apak_jniClassIsDefined(const char *name);       /* exists in runtime or APK DEX */
 ApakJClass *apak_jniClassOf(ApakJObject *obj);
 ApakJClass *apak_jniAsClass(ApakJObject *obj);       /* a class object as its class */
 ApakJClass *apak_jniSuperclass(ApakJClass *cls);

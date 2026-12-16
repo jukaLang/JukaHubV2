@@ -64,7 +64,7 @@ func webTextClipSpans(run *webRunPos) *webTextClipPaint {
 		// A run laid out without a box of its own sweeps across its own
 		// words instead.
 		boxX = run.X
-		if w, _, err := run.Font.SizeUTF8(run.Text); err == nil {
+		if w, _, err := webTextSize(run.Font, run.Text); err == nil {
 			boxW = int32(w)
 		}
 	}
@@ -97,7 +97,7 @@ func webTextClipSpans(run *webRunPos) *webTextClipPaint {
 		// the spans together are exactly as wide as the run was measured.
 		prefix.WriteRune(ch)
 		next := prev
-		if w, _, err := run.Font.SizeUTF8(prefix.String()); err == nil {
+		if w, _, err := webTextSize(run.Font, prefix.String()); err == nil {
 			next = int32(w)
 		}
 		mid := float64(run.X+start-boxX) + float64(next-prev)/2

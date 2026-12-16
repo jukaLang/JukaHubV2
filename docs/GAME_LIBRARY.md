@@ -1168,9 +1168,17 @@ than its ISO.
   renderer and stock VI Skip off, so a card left on the software rasterizer, an
   interpreter, one core or VI Skip from an old level is brought back to the
   settings that can boot and draw at all.
-  **Automatic** is Extreme on the A133P (Smart Pro, Brick, Brick Pro, Hammer)
-  and Fastest on the Smart Pro S; **Dolphin's own** adds no level trade (the
-  frame-skipping and CPU-clock rows still apply).
+  **Aggressive** adds the core's deepest clock trade to Fastest — the emulated
+  GameCube CPU at 10% (`dolphin_cpu_clock_rate` `0.10`), Dolphin's own throttle
+  unlimited (`dolphin_emulation_speed` `0.0`) and VI Skip on — and forces every
+  fast-path switch on (fast depth calculation, no copy filter, fast texture
+  sampling, fastmem arena, skip GC BIOS, force progressive, `pal60`, early XFB
+  output, EFB/XFB-to-texture paths, and the slower mipmap detection, bounding
+  box, pixel lighting, vertex rounding and per-query paths off). This can stall
+  a boot that counts cycles or freezes an intro. **Automatic** is Aggressive on
+  the A133P (Smart Pro, Brick, Brick Pro, Hammer) and Fastest on the Smart Pro
+  S; **Dolphin's own** adds no level trade (the frame-skipping and CPU-clock
+  rows still apply).
   **GameCube frame skipping** is Automatic unless you choose On or Off:
   Automatic keeps the level's stock VI Skip off, On turns it on under any
   level for a game that needs frames, and Off keeps it off. A measured frame
@@ -1180,7 +1188,7 @@ than its ISO.
   in Core Options, except the JIT, dual core, background shaders, duplicate
   frames and deferred EFB copies, the Hardware renderer, VI Skip and a clock
   left by another level (the old 50% or Extreme's 80%; all safety or the
-  level's own trade) — and a value equal to one
+  level's own trade; Aggressive writes 10%) — and a value equal to one
   of Dolphin's own defaults, which is written over. A game's own options file
   gets that same safety cleanup (JIT and its fast memory path, dual core,
   Hardware renderer, VI Skip off,
@@ -1317,20 +1325,26 @@ an archive for it.
   (`armsx2_instant_vu1`), the software renderer gets four worker threads
   (`armsx2_sw_threads`) and VU1 runs on its own thread (`armsx2_mtvu`, which
   Fast sets too — a thread of its own changes no picture). Fastest also runs the emulated EE
-  at 75 % of its clock (`armsx2_ee_cycle_rate`), PCSX2's own middle
-  underclock: a CPU-bound game runs a fifth faster, and a game that times
-  itself can stutter or break (PCSX2 prints "Cycle rate/skip is not at
+  at half clock (`armsx2_ee_cycle_rate` `50%`), the deepest ARMSX2
+  underclock: a CPU-bound game gets a real gain, and a game that times itself
+  can stutter or break (PCSX2 prints "Cycle rate/skip is not at
   default, this may crash or make games run too slow" over any non-default
-  rate). **Settings → Emulation → PS2 CPU underclock** is
-  **Automatic** by default — 75 % at Fastest, the PS2's own clock at Fast and
+  rate). Fastest writes ARMSX2's `maximum` cycle skip
+  (`armsx2_ee_cycle_skip`) when the options file still holds the core's default
+  `disabled`, and turns RetroArch's `video_vsync` and `audio_sync` off for that
+  launch. **Settings → Emulation → PS2 CPU underclock** is
+  **Automatic** by default — 50 % at Fastest, the PS2's own clock at Fast and
   Emulators' own — and pins 100 %, 75 % or 50 % for every level when you pick
-  one; 100 % is how a game that needs its clock keeps it at Fastest. The
-  cycle skip is a speed hack the levels never take: a game JukaHub counts
+  one; 100 % is how a game that needs its clock keeps it at Fastest. **PS2 cycle
+  skip** is **Automatic** by default: Fastest takes `maximum`, below Fastest a
+  game JukaHub counts
   below full speed (its own frame count on the handheld, or the Shader speed
   row's reading) gets the skip its shortfall asks for on the next start
   (mild, `moderate` under 60 %, `maximum` under 30 % of its
   rate), and two full-speed runs take it off
-  ([DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)). A game whose effects
+  ([DEVICE_TUNING.md](DEVICE_TUNING.md#emulator-speed)). **Off** pins no cycle
+  skip even at Fastest, and any other choice pins that level; a value set in
+  Core Options stays. A game whose effects
   matter plays at **Fast** or
   **Emulators' own**, and a value you set in Core Options stays. On a card
   RetroArch has not written ARMSX2's options file on yet, the first PS2 start

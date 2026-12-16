@@ -107,6 +107,9 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 		jlxWallpaperCycle()
 		jlxNotice("Wallpaper: "+jlxWallpaperLabel(), false)
 	}})
+	rows = append(rows, jlxSettingsRow{label: "Wallpaper gallery", value: "Open", act: func(c *Config) {
+		jlxOpenWallpapers(c)
+	}})
 	rows = append(rows,
 		jlxSettingsRow{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
 			switch jlx.state.Maximize {

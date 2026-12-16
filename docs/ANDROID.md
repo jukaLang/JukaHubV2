@@ -5635,7 +5635,81 @@ fixture absent**.
 * Unimplemented members remain non-fatal: Material Files logs 60
   unimplemented members (52 called) while still drawing and exiting 0.
 
-## Related
+## Round forty: the 21-app AndroidRT corpus (2026-12-16)
+
+A 21-app corpus was run on the host loader (6 s each, no handheld run):
+SmartTube 32.97, AntennaPod 3.13.0, VLC 3.7.2, K-9 Mail 26.0, Aegis 3.4.3,
+AnkiDroid 2.25.3, LibreTorrent 4.1.1, NewPipe 0.29.3, Organic Maps 2026.12.02,
+Termux 0.118.3 and the Simple Mobile Tools apps (Gallery, File Manager,
+Calendar, Notes, Music Player, Flashlight, Calculator, Clock, Contacts,
+Keyboard). The Simple Video Player APK could not be found in F-Droid main,
+F-Droid archive or the SimpleMobileTools GitHub organisation.
+
+| App | Host-loader result |
+|---|---|
+| AntennaPod 3.13.0 | exit 0, frame drawn |
+| Termux 0.118.3 | exit 0, frame drawn |
+| Simple Calculator 5.12.0 | exit 0, frame drawn |
+| Simple Calendar 6.23.1 | exit 0, frame drawn |
+| Simple Clock 5.11.2 | exit 0, frame drawn |
+| Simple Gallery 6.18.1 (F-Droid 207) | exit 0, frame drawn |
+| Simple File Manager 6.16.1 | exit 0, frame drawn (fixed this round) |
+| Simple Flashlight 5.10.1 | exit 0, frame drawn |
+| Simple Keyboard 5.4.9 | exit 0, frame drawn |
+| Simple Notes 6.17.0 | exit 0, frame drawn |
+| AnkiDroid 2.25.3 | exit 0, content view set, no exception; IntentHandler forwards to DeckPicker |
+| Simple Contacts 6.22.7 | exit 0, content view set; NPE on `Menu.findItem` (appcompat menu item ids) |
+| Simple Music Player 5.18.3 | exit 0, content view set; same `Menu.findItem` NPE |
+| SmartTube 32.97 | exit 0; SplashActivity runs, BrowseActivity stops on Leanback `LayerDrawable.getNumberOfLayers` on a null receiver |
+| VLC 3.7.2 | exit 0; Application.onCreate `Main dispatcher had failed to initialize` |
+| NewPipe 0.29.3 | exit 1; Activity NPE `Missing required view with ID: drawer_layout` |
+| Organic Maps 2026.12.02 | exit 1; `UnsatisfiedLinkError: organicmaps` |
+| K-9 Mail 26.0 | exit 1; Koin `GlobalContext` not started |
+| Aegis 3.4.3 | exit 1; framework view NPE after setContentView |
+| LibreTorrent 4.1.1 | exit 1; native libtorrent4j JNI not loaded |
+| Simple Gallery Pro 6.28.1 | signal 11 during inflation |
+| Simple Flashlight 5.9.1 | exit 1; AppCompat night mode error (fixed by 5.10.1) |
+
+Round forty fixes (all in `player/androidrt/src/jnibase.c`):
+
+* **Scheduled work and Handler posting.** `Executors.newScheduledThreadPool`
+  and `newSingleThreadScheduledExecutor` return `ScheduledThreadPoolExecutor`
+  with schedule/scheduleAtFixedRate/scheduleWithFixedDelay and its policy
+  setters; scheduled runnables post through the Handler loop. `ExecutorService`
+  `execute`/`submit` post to the Handler loop and return a `FutureTask` stub;
+  `loopDrain` calls `Callable.call()`. `Message.obtain(Handler, Runnable)`,
+  `Message.setAsynchronous`, `AtomicReference.lazySet`,
+  `AtomicInteger/AtomicLong.lazySet`, `ViewTreeObserver` pre-draw listeners,
+  `Collections.synchronizedCollection` and `Collections.list` are implemented.
+  AntennaPod draws its first frame.
+* **Storage, strings and regex.** `String.matches`, `String.lastIndexOf(String,int)`,
+  `BufferedReader.read(char[])`, `InputStreamReader(InputStream, Charset)`,
+  `SimpleDateFormat.toLocalizedPattern`, `TextUtils.isEmpty` (now actually
+  true for null or empty, which unblocked Simple Commons storage discovery),
+  `getExternalFilesDirs` paths under `Android/data/<pkg>/files`,
+  `Integer.toString(int,int)`, `String.getBytes` variants already present.
+* **Framework APIs.** `ActivityManager.getRunningServices`,
+  `getRunningAppProcesses` (empty lists), `Thread.getStackTrace`,
+  `DisplayMetrics.setTo`, `Activity.getSplashScreen` + `SplashScreen` stub,
+  `SocketFactory.getDefault`, `SSLSocketFactory.getDefault`,
+  `TrustManagerFactory`, `X509TrustManager`, `SSLContext`, `ProxySelector`,
+  `EnumMap`, `ArrayBlockingQueue` (real mutex/cond blocking queue),
+  `Arrays.sort(Object[], Comparator)`, `Uri.withAppendedPath`,
+  `Intent.setClassName(Context,String)`, `setDataAndType`, `Os.setenv`,
+  `System.lineSeparator`, `Log.getStackTraceString`, `Application`
+  lifecycle-callback no-ops, `WindowInsetsController` hide/show/behavior,
+  `WindowInsets$Type.systemBars`, `ValueAnimator.ofInt`,
+  `PathInterpolator`, `Matcher.useTransparentBounds/useAnchoringBounds` and
+  menu XML inflation through the menu's own `add()` so AppCompat menu builders
+  see the items.
+
+**Still open:**
+
+* No handheld run: all results are from the WSL host loader, 6 s per app.
+* Simple Video Player has no known APK source yet.
+* The apps listed above as partial/failed still have the named runtime gaps.
+
+## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.
 * [Game profiles](GAME_PROFILES.md) — the display and power model both reuse.

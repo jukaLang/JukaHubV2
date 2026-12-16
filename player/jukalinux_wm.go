@@ -51,6 +51,9 @@ const (
 	// (jukalinux_browser.go): tabs, address bar, history, bookmarks and the
 	// JukaHub page engine.
 	jlxWinBrowser
+	// jlxWinWallpapers is the Wallpapers gallery window (jukalinux_wallpaper.go):
+	// the shipped backgrounds shown as previews.
+	jlxWinWallpapers
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -152,9 +155,11 @@ type jlxMenu struct {
 
 // ── Geometry ─────────────────────────────────────────────────────────────
 
-// jlxWorkArea is the screen without the shelf: where windows live.
+// jlxWorkArea is the screen without the shelf and the global top bar: where
+// windows live.
 func jlxWorkArea() sdl.Rect {
-	area := sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}
+	top := jlxTopBarH()
+	area := sdl.Rect{X: 0, Y: top, W: screenWidth, H: screenHeight - top}
 	if jlx.state.Collapsed {
 		return area
 	}
@@ -1109,6 +1114,7 @@ func jlxMenuOpen(title string, x, y int32, items []jlxMenuItem) {
 	jlx.menu = jlxMenu{open: true, title: title, x: x, y: y, items: items}
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
+	jlx.controlCenter = false
 	jlx.switcher.open = false
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
@@ -1559,6 +1565,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawInstaller(r, config, L, w, body)
 	case jlxWinBrowser:
 		jlxDrawBrowser(r, config, L, w, body)
+	case jlxWinWallpapers:
+		jlxDrawWallpapers(r, config, L, w, body)
 	}
 }
 
@@ -1858,6 +1866,8 @@ func jlxListCount(w *jlxWindow) int {
 		}
 	case jlxWinThemes:
 		return len(jlxThemeOrder)
+	case jlxWinWallpapers:
+		return len(jlxWallpaperChoices())
 	}
 	return 0
 }

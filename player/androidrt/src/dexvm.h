@@ -82,6 +82,7 @@ int apak_dexvmStartActivityClass(const char *clsName);
 /* Run a class's own constructor on an object the runtime created (a decor view):
  * Android's field initialisers live there. 0 on success. */
 int apak_dexvmRunCtor(void *jobj, const char *clsName);
+int apak_dexvmRunCtorAttrs(void *jobj, const char *clsName, void *attrSet);
 /* Run one named constructor (descriptor `sig`) with reflection's arguments:
  * Constructor.newInstance(Object[]) lands here when the Constructor names a
  * signature the class really declares. 0 on success. */

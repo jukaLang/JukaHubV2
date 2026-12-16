@@ -185,7 +185,7 @@ func TestGameCubeHandheldLaunchWritesTheProfile(t *testing.T) {
 		"dolphin_sync_gpu":               "disabled", // GPU sync off
 		"dolphin_dsp_hle":                "enabled",  // fast (HLE) DSP
 		"dolphin_call_back_audio_method": "2",        // async audio
-		"dolphin_cpu_clock_rate":         "0.50",
+		"dolphin_cpu_clock_rate":         "0.10",
 		"dolphin_cpu_core":               "4", // JITARM64
 		"dolphin_renderer":               "Hardware",
 		"dolphin_vi_skip":                "enabled", // aggressive frame skipping
@@ -545,7 +545,7 @@ func TestGameCubeLaunchChildCarriesTheProfileItsScriptReads(t *testing.T) {
 		"dolphin_efb_scale":         "1",        // native internal resolution
 		"dolphin_sync_gpu":          "disabled", // GPU thread not synchronised
 		"dolphin_dsp_hle":           "enabled",  // HLE DSP instead of LLE
-		"dolphin_cpu_clock_rate":    "0.50",     // Aggressive's emulated clock
+		"dolphin_cpu_clock_rate":    "0.10",     // Aggressive's emulated clock
 		"dolphin_cpu_core":          "4",        // JITARM64
 		"dolphin_efb_access_enable": "disabled",
 	} {

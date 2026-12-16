@@ -94,7 +94,7 @@ func TestFrameskipProbeMeasuresTheCommandPort(t *testing.T) {
 	t.Cleanup(func() { shaderSpeedPath = prevPath })
 	clockTestHandheld(t, socA133P)
 	clockTestLaunch(t)
-	appConfig = &Config{}
+	appConfig = clockConfig(raTuneConsoleKey(ps2SystemName, "speed"), emuSpeedFast)
 	game := speedTestPS2Game(opt)
 
 	// An older released record at full speed: the fresh reading must beat it

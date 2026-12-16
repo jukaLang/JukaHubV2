@@ -1794,6 +1794,14 @@ func gameDiagExcerpt(lines []string) ([]string, bool) {
 	return out, failed
 }
 
+// gameDiagResourcesProbe reports a log line about a core's own resources
+// folder under pcsx2/resources (patches.zip, fonts, GameIndex.yaml), whose
+// path can contain "BIOS" as RetroArch's system-folder name.
+func gameDiagResourcesProbe(lower string) bool {
+	l := strings.ReplaceAll(lower, `\`, "/")
+	return strings.Contains(l, "pcsx2/resources/")
+}
+
 // gameDiagListFiles caps a file list for the card.
 func gameDiagListFiles(names []string, max int) []string {
 	if len(names) <= max {
@@ -1883,6 +1891,14 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			}
 		case (strings.Contains(lower, "bios") || strings.Contains(lower, "firmware")) &&
 			gameDiagHasAny(lower, []string{"missing", "not found", "required", "fail", "could not", "cannot", "unable", "error"}):
+			// ARMSX2's resources folder lives under RetroArch's system/BIOS
+			// folder (pcsx2/resources), so a failed probe for patches.zip or
+			// a font matches "bios" only through the path: it is the core's
+			// own optional resources, not BIOS firmware to copy into BIOS
+			// (JH-MGJR8F named patches.zip as missing firmware).
+			if gameDiagResourcesProbe(lower) {
+				continue
+			}
 			for _, tok := range gameDiagFirmwareRe.FindAllString(line, -1) {
 				base := filepath.Base(strings.ReplaceAll(tok, `\`, "/"))
 				if strings.Contains(strings.ToLower(base), "_libretro") || strings.EqualFold(base, filepath.Base(romPath)) {

@@ -128,16 +128,18 @@ func TestPS2SpeedReachesTheOptionsFileTheCoreReads(t *testing.T) {
 			t.Errorf("the core's options hold %s = %q, want the level's %q", o.Key, got, o.Value)
 		}
 	}
-	// No row was chosen, so the level chooses the CPU clock: Fastest on this
-	// chip runs the emulated EE at 75%. The cycle skip stays at ARMSX2's own
-	// value until a game measures below its rate, so the core's "Cycle
-	// rate/skip is not at default" warning is answered by the underclock row
-	// being Automatic, not by a hack the player did not ask for.
-	if got, _ := raConfigGet(text, "armsx2_ee_cycle_rate"); got != "75%" {
-		t.Errorf("the EE clock reached the core as %q, want Fastest's 75%%", got)
+	// No row was chosen, so Fastest takes its maximum CPU trades: the EE at
+	// half clock and the core's maximum cycle skip.
+	if got, _ := raConfigGet(text, "armsx2_ee_cycle_rate"); got != "50%" {
+		t.Errorf("the EE clock reached the core as %q, want Fastest's 50%%", got)
 	}
-	if got, _ := raConfigGet(text, "armsx2_ee_cycle_skip"); got != "disabled" {
-		t.Errorf("EE cycle skip reached the core as %q, want disabled", got)
+	if got, _ := raConfigGet(text, "armsx2_ee_cycle_skip"); got != "maximum" {
+		t.Errorf("EE cycle skip reached the core as %q, want maximum", got)
+	}
+	for key, want := range map[string]string{"video_vsync": "false", "audio_sync": "false"} {
+		if got, _ := raConfigGet(raScopeRead(t, raCfg), key); got != want {
+			t.Errorf("RetroArch's %s is %q, want Fastest's %q", key, got, want)
+		}
 	}
 	// RetroArch's own settings for this launch landed too.
 	if got, _ := raConfigGet(raScopeRead(t, raCfg), "video_threaded"); got != "true" {

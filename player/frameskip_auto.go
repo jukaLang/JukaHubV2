@@ -270,7 +270,7 @@ func frameskipAutoAllowed(launcher string, game libraryGame) bool {
 		return ps2SoC() != "" && retroArchLauncher(launcher) && !nextuiIsPakLauncher(launcher) &&
 			ps2LauncherPlays(launcher, game.System) &&
 			emuSpeedLevelFor(appConfig, game.System) != emuSpeedOwn &&
-			ps2CycleSkipFrom(appConfig) == ps2CycleSkipOff &&
+			ps2CycleSkipFrom(appConfig) == ps2CycleSkipAuto &&
 			!ps2AccurateChosen(game.Path)
 	case dolphinIsSystem(game.System):
 		// Never: VI Skip is what stops a GameCube game at its intro on this

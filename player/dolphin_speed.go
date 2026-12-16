@@ -58,17 +58,21 @@ package main
 //	         count emulated CPU cycles never advance), and an old file's 50%
 //	         is cleared too. A game with cycles to spare can still set the clock,
 //	         and VI Skip, by hand in Dolphin's own menu or with the rows below.
-//	Extreme  Fastest, and the last CPU lever the core's table has that still
-//	         lets a game boot: the emulated GameCube CPU at 80% of its clock
-//	         (a fifth fewer PowerPC cycles to interpret on four A53 cores,
-//	         which is where a GameCube game's time goes), the core's own
+// Extreme  Fastest, and the emulated GameCube CPU at 80% of its clock
+//         (a fifth fewer PowerPC cycles to interpret on four A53 cores,
+//         which is where a GameCube game's time goes), the core's own
 //         on-screen messages off, and RetroArch no longer pacing itself on
-//         the audio clock (the game's own timing is Dolphin's). 80% rather
-//	         than the 50% the levels used to take: half-clock stalls boot
-//	         sequences that count cycles (Luigi's Mansion at the Nintendo
-//	         logo), and a game stuck at a logo is worse than a slow one. The
-//	         clock stays the player's row, and a rate chosen there wins over
-//	         this level for that launch.
+//         the audio clock (the game's own timing is Dolphin's). 80% is the
+//         safer CPU trade; the clock stays the player's row, and a rate
+//         chosen there wins over this level for that launch.
+// Aggressive  Extreme, the emulated GameCube CPU at 10% of its clock, VI
+//         Skip on, Dolphin's own throttle off, and every remaining fast-path
+//         switch forced on (fast depth, no copy filter, skip GC BIOS, force
+//         progressive, fast texture sampling, fastmem arena, early XFB/
+//         EFB-to-texture paths and `pal60`). This is the maximum speed
+//         profile for the A133P, and it can stop games that count CPU
+//         cycles or wait on their VI update. The player's clock and
+//         frame-skipping rows still override it.
 //
 // ── Why every speed level writes VI Skip off ────────────────────────────
 //
@@ -120,12 +124,12 @@ package main
 // honest ceiling: with the JIT, both cores, the clock at 80% and every picture
 // trade above, four A53s at 2 GHz remain an order of magnitude below what
 // Dolphin's JIT needs for a full-speed GameCube — which is why Automatic is
-// Extreme here at all, and why the Emulators page calls the chip's GameCube
+// Aggressive here at all, and why the Emulators page calls the chip's GameCube
 // support "runs poorly" rather than playable.
 //
 // "Dolphin's own" writes no level trade (the frame-skipping and CPU-clock
 // rows still apply) beyond the first start's shader settings
-// (dolphin_video.go). Automatic is Extreme on the A133P — Juka, 2026-12-06:
+// (dolphin_video.go). Automatic is Aggressive on the A133P — Juka, 2026-12-06:
 // "for gamecube core is way too slow....we need to do advanced hacks that can
 // run on Trimui Smart pro device...running at 1.87 fps" — and Fastest on the
 // A523, whose extra cores buy the full clock; a game whose effects matter can
@@ -451,12 +455,13 @@ var dolphinSpeedExtremeHardwareOpts = []dolphinSpeedOpt{
 	{Key: "dolphin_dsp_hle", Value: "enabled", Defaults: []string{"enabled"}},
 }
 
-// dolphinSpeedAggressiveClockCleanup keeps Aggressive's half clock in a game's
-// own options file: an Extreme 80% clock is cleared to the half clock, and the
-// half clock itself stays.
+// dolphinSpeedAggressiveClockCleanup keeps Aggressive's 10% clock in a game's
+// own options file: an Extreme 80% clock, an old level's 50% clock or the
+// earlier Aggressive 20% clock is cleared to the 10% clock, and 10% itself
+// stays.
 var dolphinSpeedAggressiveClockCleanup = dolphinSpeedOpt{
-	Key: "dolphin_cpu_clock_rate", Value: "0.50", Old: "50%",
-	Stale: []string{"0.80", "80%"}, OnlyIfStale: true,
+	Key: "dolphin_cpu_clock_rate", Value: "0.10", Old: "10%",
+	Stale: []string{"0.80", "80%", "0.50", "50%", "0.20", "20%"}, OnlyIfStale: true,
 }
 
 // dolphinSpeedOldClockCleanup clears the old half clock from a game's own
@@ -488,7 +493,7 @@ func dolphinSpeedSafetyTable(level string) []dolphinSpeedOpt {
 	out := slices.Clone(dolphinSpeedSafetyOpts)
 	if level == dolphinSpeedAggressive {
 		// Aggressive turns VI Skip on; do not clear an old enabled value here,
-		// and keep its own half clock in a game's options file.
+		// and keep its own 10% clock in a game's options file.
 		out = withoutVISkip(out)
 		return append(out, dolphinSpeedAggressiveClockCleanup)
 	}
@@ -526,20 +531,43 @@ var dolphinSpeedExtremeOpts = []dolphinSpeedOpt{
 }
 
 // dolphinSpeedAggressiveOpts are what Aggressive adds to Extreme: Dolphin's own
-// frame skipping (VI Skip) turned on, the emulated CPU at half clock, and the
-// core's own on-screen messages off. This is the level Automatic is on the
-// A133P when the player asks for the most frames possible; it can freeze a game
-// at its intro, and the safer levels stay selectable.
+// frame skipping (VI Skip) turned on, the emulated CPU at 10% of its clock,
+// Dolphin's own throttle off, and the core's own on-screen messages off. This is
+// the level Automatic is on the A133P when the player asks for the most frames
+// possible; it can freeze a game at its intro or break cycle-counted timing,
+// and the safer levels stay selectable.
 var dolphinSpeedAggressiveOpts = []dolphinSpeedOpt{
 	// VI Skip on: Dolphin skips VI updates when it falls behind. On this chip
 	// every frame is behind, so frames are dropped instead of the game slowing
 	// down; a boot sequence that waits on its VI update can stop. The player's
 	// frame-skipping row still wins when merged after this table.
 	{Key: "dolphin_vi_skip", Value: "enabled", Always: true},
-	// Half the emulated CPU cycles: the biggest clock gain, and the games that
-	// count cycles stall at once (Luigi's Mansion stops at the logo). The CPU
-	// clock row still wins when the player chooses one.
-	{Key: "dolphin_cpu_clock_rate", Value: "0.50", Defaults: []string{"1.00", "100%"}, Stale: []string{"0.80", "80%", "0.50", "50%"}},
+	// A tenth of the emulated CPU clock (90% fewer cycles): the deepest clock
+	// trade Dolphin's table takes. The CPU clock row still wins when the
+	// player chooses another rate, including 5%.
+	{Key: "dolphin_cpu_clock_rate", Value: "0.10", Old: "10%", Defaults: []string{"1.00", "100%"}, Stale: []string{"0.80", "80%", "0.50", "50%", "0.20", "20%"}},
+	// Dolphin's own speed limit at unlimited: RetroArch still paces output, and
+	// a burst has no extra cap from the core. Always, so a file left at 1.0
+	// (real time) cannot slow this profile down.
+	{Key: "dolphin_emulation_speed", Value: "0.0", Always: true},
+	// Every fast-path switch the core declares, forced on so a stale or
+	// hand-edited options file cannot undo any of them. These are the core's
+	// own fast defaults; Aggressive is the no-accuracy-held-back level.
+	{Key: "dolphin_fast_depth_calculation", Value: "enabled", Always: true},
+	{Key: "dolphin_disable_copy_filter", Value: "enabled", Always: true},
+	{Key: "dolphin_fast_texture_sampling", Value: "enabled", Always: true},
+	{Key: "dolphin_fastmem_arena", Value: "enabled", Always: true},
+	{Key: "dolphin_skip_gc_bios", Value: "enabled", Always: true},
+	{Key: "dolphin_force_progressive", Value: "enabled", Always: true},
+	{Key: "dolphin_pal60", Value: "enabled", Always: true},
+	{Key: "dolphin_early_xfb_output", Value: "enabled", Always: true},
+	{Key: "dolphin_efb_to_texture", Value: "enabled", Always: true},
+	{Key: "dolphin_xfb_to_texture_enable", Value: "enabled", Always: true},
+	{Key: "dolphin_mipmap_detection", Value: "disabled", Always: true},
+	{Key: "dolphin_bbox_enabled", Value: "disabled", Always: true},
+	{Key: "dolphin_pixel_lighting", Value: "disabled", Always: true},
+	{Key: "dolphin_vertex_rounding", Value: "disabled", Always: true},
+	{Key: "dolphin_per_queries_enable", Value: "disabled", Always: true},
 	// The core's own on-screen messages off.
 	{Key: "dolphin_osd_enabled", Value: "disabled", Defaults: []string{"enabled"}},
 }
@@ -1033,7 +1061,7 @@ func dolphinSpeedSettingsRow() setRow {
 			auto := "Automatic · " + dolphinSpeedLabel(dolphinSpeedAutoLevel(dolphinSoC()))
 			notes := map[string]string{
 				dolphinSpeedAuto:       "Aggressive on the Smart Pro, Brick and Brick Pro (Fastest on the Smart Pro S): the most frames this chip can give a game, with aggressive frame skipping",
-				dolphinSpeedAggressive: "Fastest, plus aggressive frame skipping: Dolphin's VI Skip on (frames are dropped instead of the game slowing down, and a boot sequence can freeze), the emulated GameCube CPU at half clock, early presentation, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock and frame-skipping rows still override it",
+				dolphinSpeedAggressive: "Fastest, plus aggressive frame skipping: Dolphin's VI Skip on (frames are dropped instead of the game slowing down, and a boot sequence can freeze), the emulated GameCube CPU at 10% of its clock, Dolphin's throttle unlimited, early presentation, and every fast-path switch forced on (fast depth, no copy filter, skip GC BIOS, force progressive, fast texture sampling, fastmem arena, early XFB/EFB-to-texture paths, pal60). A game that counts its CPU cycles can misbehave; the CPU clock and frame-skipping rows still override it",
 				dolphinSpeedExtreme:    "Fastest, plus the last CPU trade that still lets a game boot: the emulated GameCube CPU at 80% of its clock (a fifth fewer emulated cycles), frames handed over as early as Dolphin can time them, and the core's own on-screen messages off. A game that counts its CPU cycles can misbehave; the CPU clock row still overrides it",
 				dolphinSpeedFastest:    "Fast, plus: Dolphin skips the CPU's reads of the picture (some effects vanish), textures are decoded on the GPU and sampled nearest, disc reads run at full speed, pictures are presented the moment they are drawn and EFB copies stay off VRAM, EFB format changes are not emulated (an effect that switches format mid-frame shows the last one), fog is off (distant scenery loses its haze), and vsync is off (the picture may tear). VI Skip stays off even here (a boot sequence can freeze); the GameCube frame skipping row can turn it on for a game that needs it",
 				dolphinSpeedFast:       "Dual core, shaders in the background, native resolution, no duplicate frames, no EFB copy upscale at native resolution, no run-ahead or rewind: every game still looks as it should",
@@ -1064,7 +1092,7 @@ func dolphinSpeedSettingsRow() setRow {
 func dolphinSpeedDetail(c *Config) string {
 	switch dolphinSpeedLevel(c) {
 	case dolphinSpeedAggressive:
-		return "Aggressive · Fastest plus aggressive frame skipping (VI Skip on) and the emulated CPU at 50% of its clock: the most speed this chip can give; a cycle-counting game can misbehave"
+		return "Aggressive · Fastest plus VI Skip, the emulated CPU at 10% of its clock, unlimited throttle and every fast-path switch: the most speed this chip can give; a cycle-counting game can misbehave"
 	case dolphinSpeedExtreme:
 		return "Extreme · Fastest plus the emulated CPU at 80% of its clock (the most speed this chip can give); a cycle-counting game can misbehave"
 	case dolphinSpeedFastest:
@@ -1090,14 +1118,14 @@ const (
 	dolphinClockStock = "1.00"
 )
 
-// dolphinClockRates is the row's order: Dolphin's own clock, then two of the
+// dolphinClockRates is the row's order: Dolphin's own clock, then the
 // underclocks that table offers. They have to be stops of the core's own enum
 // (dolphin_cpu_clock_rate: 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70,
 // 0.80, 0.90, 1.00, 1.50, 2.00, 2.50, 3.00) — a decimal the core does not
 // list, such as 0.75, is a value RetroArch stores and Dolphin never applies,
-// which is what coreoptions_test.go caught. 0.80 is the smallest step below
-// the stock clock; 0.50 is the one the levels used to take.
-var dolphinClockRates = []string{dolphinClockStock, "0.80", "0.50"}
+// which is what coreoptions_test.go caught. 0.80 is the mild step, 0.50 the
+// old half clock, and 0.20/0.10/0.05 the deep underclocks.
+var dolphinClockRates = []string{dolphinClockStock, "0.80", "0.50", "0.20", "0.10", "0.05"}
 
 // dolphinClockFrom reads the setting: Dolphin's own clock when unset or
 // unknown.
@@ -1121,6 +1149,12 @@ func dolphinClockLabel(rate string) string {
 		return "80%"
 	case "0.50":
 		return "50%"
+	case "0.20":
+		return "20%"
+	case "0.10":
+		return "10%"
+	case "0.05":
+		return "5%"
 	}
 	return "100%"
 }
@@ -1132,9 +1166,18 @@ func dolphinClockOpt(c *Config) *dolphinSpeedOpt {
 	if rate == dolphinClockStock {
 		return nil
 	}
-	old := "" // a build before the 2025 rebase spelled the half clock "50%"
-	if rate == "0.50" {
+	old := "" // a build before the 2025 rebase spelled the clock as a percentage
+	switch rate {
+	case "0.80":
+		old = "80%"
+	case "0.50":
 		old = "50%"
+	case "0.20":
+		old = "20%"
+	case "0.10":
+		old = "10%"
+	case "0.05":
+		old = "5%"
 	}
 	return &dolphinSpeedOpt{Key: "dolphin_cpu_clock_rate", Value: rate, Old: old, Always: true}
 }
@@ -1272,7 +1315,10 @@ func dolphinClockSettingsRow() setRow {
 			return []setOption{
 				{Value: dolphinClockStock, Label: "100%", Note: "Dolphin's own clock: nothing changes, and no game is affected"},
 				{Value: "0.80", Label: "80%", Note: "A fifth fewer emulated CPU cycles: a real gain in CPU-bound scenes; a game that counts cycles can stall"},
-				{Value: "0.50", Label: "50%", Note: "Half the emulated CPU cycles: the biggest gain, and the games that count cycles stall at once (Luigi's Mansion stops at the logo)"},
+				{Value: "0.50", Label: "50%", Note: "Half the emulated CPU cycles: a large gain, and games that count cycles stall at once (Luigi's Mansion stops at the logo)"},
+				{Value: "0.20", Label: "20%", Note: "A fifth of the emulated CPU clock: a large speed hack for games that do not count cycles"},
+				{Value: "0.10", Label: "10%", Note: "A tenth of the emulated CPU clock: Aggressive's default, and the deepest trade that still leaves many games advancing"},
+				{Value: "0.05", Label: "5%", Note: "A twentieth of the emulated CPU clock: the most extreme underclock the core offers; only some games will advance"},
 			}
 		},
 		Current: func(c *Config) int { return slices.Index(dolphinClockRates, dolphinClockFrom(c)) },

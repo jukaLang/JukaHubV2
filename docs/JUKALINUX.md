@@ -278,8 +278,9 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
 | **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ and OpenOffice through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
-| **Settings** | Theme and Accent (JukaLinux only), how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
+| **Settings** | Theme and Accent (JukaLinux only), Wallpaper, Wallpaper gallery, how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
+| **Wallpapers** | The shipped desktop backgrounds as a grid of live previews: Auto, Plain and the eight bundled pictures. **A** applies one at once and saves it. Also in **Settings → Wallpaper gallery**. |
 | **Camera** | Shows a live picture from a camera on `/dev/video*`. **Next camera** switches, **Capture** saves a JPEG in `Pictures`. |
 | **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
@@ -465,7 +466,41 @@ The shelf holds the Start button, the pinned apps, anything else that is open,
 and the tray: the Wi-Fi meter (on a handheld), the battery, the clock and the
 date, in the clock format and language JukaHub uses, and the four workspace
 dots at its left. The battery turns red when it is low and green on the
-charger.
+charger. At the bottom it is arranged like a macOS desktop: the Start mark
+sits at the left, the app icons float in a centered glass Dock, and the status
+tray sits in its own glass capsule at the right, with the wallpaper visible
+behind them.
+
+**Wallpaper.** **Settings → Wallpaper gallery** or the **Wallpapers** app opens
+the shipped backgrounds as a grid of live previews: Auto, Plain, and the eight
+bundled pictures. **A** applies a background at once and saves it. Auto
+follows the theme, so Dark starts on Midnight Aurora; **Settings → Wallpaper**
+still cycles the choices without opening the gallery.
+
+**Global top bar.** A macOS-style menu bar sits at the top of the desktop, also
+when the shelf is on another edge. At the left, the JukaHub mark opens the
+desktop menu: **Control Center**, **Wallpaper gallery**, **Next wallpaper**,
+**Notifications**, **Mission Control**, **Show desktop**, **Settings** and
+**Lock**. Next to it is the active app or window title; pressing it (**A** or a
+click) opens that window's own menu, or the desktop menu when no window is in
+front. At the right are the notification bell with its unread badge, the
+**Control Center** button with the two-slider mark, and the clock. The clock
+opens the same month card as the shelf clock. The bar takes its own strip at
+the top: windows and desktop widgets stay under it, and a top-docked shelf
+sits just below it.
+
+**Control Center.** Press **Super+Shift+C**, **A** on the top bar's **Control
+Center** button, or a click on it, to open the quick-settings panel below the
+bar. The four tiles are **Appearance** (or **Show shelf** in Evergreen),
+**Do not disturb**, **Sound** (mute and unmute) and **Display** (dim and
+restore); **A** toggles the focused tile. The **Wallpaper** row shows the
+current background and opens the Wallpapers gallery; the **Notifications** row
+shows the unread count and opens the notification center. **Lock** locks the
+session and **Settings** opens Settings. **B**, **Select**, **Esc**, a click
+outside the panel or **Super+Shift+C** closes it. The D-pad moves between the
+panel's controls and **A** presses them; a pointer click works too. Only one
+panel is open at a time: opening Start, a menu, the clock card, the
+notification center or Mission Control closes Control Center.
 
 **The clock.** The clock and the date are one control: **A** on them, a click
 or **X** opens the month card. It shows the month and year, today's full date

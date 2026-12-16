@@ -199,7 +199,7 @@ func TestSmartProResolvesTheLevelsTheTablesWereTunedAt(t *testing.T) {
 		{
 			system: "GameCube",
 			level:  dolphinSpeedAggressive,
-			tuned:  []string{"dolphin_early_presentation", "dolphin_vi_skip", "dolphin_cpu_clock_rate"},
+			tuned:  []string{"dolphin_early_presentation", "dolphin_vi_skip", "dolphin_cpu_clock_rate", "dolphin_fast_depth_calculation", "dolphin_skip_gc_bios", "dolphin_force_progressive", "dolphin_fast_texture_sampling", "dolphin_disable_copy_filter"},
 		},
 		{
 			system: emu3DSSystem,
@@ -280,7 +280,7 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 		// CPU clock (Fastest's, the row being Automatic), the renderer choice
 		// and the FPS counter, all documented in the PS2 launch path.
 		smartProCheckUntouched(t, seed, text, rows, map[string]string{
-			"armsx2_ee_cycle_rate": "75%",
+			"armsx2_ee_cycle_rate": "50%",
 			"armsx2_renderer":      "the renderer the launch picks",
 			"armsx2_show_fps":      "enabled",
 		})
@@ -289,7 +289,7 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 			"armsx2_instant_vu1":            "enabled",
 			"armsx2_no_interlacing_patches": "enabled",
 			"armsx2_sw_threads":             "4",
-			"armsx2_ee_cycle_rate":          "75%",      // Fastest's underclock
+			"armsx2_ee_cycle_rate":          "50%",      // Fastest's underclock
 			"armsx2_show_fps":               "enabled",  // the launch's counter
 			"armsx2_ee_cycle_skip":          "moderate", // the player's row, untouched
 		} {
@@ -331,11 +331,14 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 		// renderer on software; early presentation was off. The widescreen
 		// hack is a picture choice of the player's and stays.
 		seed := smartProSeed(t, gcOpt, speedTestOptionText(t, "dolphin_"), map[string]string{
-			"dolphin_early_presentation": "disabled",
-			"dolphin_vi_skip":            "enabled",
-			"dolphin_cpu_core":           "0",
-			"dolphin_renderer":           "Software",
-			"dolphin_widescreen_hack":    "enabled",
+			"dolphin_early_presentation":     "disabled",
+			"dolphin_vi_skip":                "enabled",
+			"dolphin_cpu_core":               "0",
+			"dolphin_renderer":               "Software",
+			"dolphin_fast_depth_calculation": "disabled",
+			"dolphin_skip_gc_bios":           "disabled",
+			"dolphin_fast_texture_sampling":  "disabled",
+			"dolphin_widescreen_hack":        "enabled",
 		})
 		smartProSeed(t, ps2Opt, speedTestOptionText(t, "armsx2_"), nil)
 		smartProSeed(t, dsOpt, speedTestOptionText(t, "citra_"), nil)
@@ -355,11 +358,15 @@ func TestSmartProLaunchLeavesTheTunedOptionsOnDisk(t *testing.T) {
 		smartProCheckTuned(t, text, rows)
 		smartProCheckUntouched(t, seed, text, rows, nil)
 		for key, want := range map[string]string{
-			"dolphin_early_presentation": "enabled",
-			"dolphin_vi_skip":            "enabled",
-			"dolphin_cpu_core":           "4",
-			"dolphin_renderer":           "Hardware",
-			"dolphin_widescreen_hack":    "enabled", // the player's, untouched
+			"dolphin_early_presentation":     "enabled",
+			"dolphin_vi_skip":                "enabled",
+			"dolphin_cpu_core":               "4",
+			"dolphin_renderer":               "Hardware",
+			"dolphin_cpu_clock_rate":         "0.10",
+			"dolphin_fast_depth_calculation": "enabled",
+			"dolphin_skip_gc_bios":           "enabled",
+			"dolphin_fast_texture_sampling":  "enabled",
+			"dolphin_widescreen_hack":        "enabled", // the player's, untouched
 		} {
 			if got, _ := raConfigGet(text, key); !raValueEqual(got, want) {
 				t.Errorf("the core reads %s = %q, want %q", key, got, want)

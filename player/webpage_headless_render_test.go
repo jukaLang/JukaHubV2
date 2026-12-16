@@ -91,7 +91,7 @@ var headlessSDL = struct {
 
 // headlessBrowser is one page rendered through the desktop browser's page path.
 type headlessBrowser struct {
-	t        *testing.T
+	t        testing.TB
 	renderer *sdl.Renderer
 	surface  *sdl.Surface
 	config   *Config
@@ -99,7 +99,7 @@ type headlessBrowser struct {
 	width    int32 // element width, including the browser's 7px side gutters
 }
 
-func newHeadlessBrowser(t *testing.T) *headlessBrowser {
+func newHeadlessBrowser(t testing.TB) *headlessBrowser {
 	t.Helper()
 	legibleTestInitFonts(t)
 	headlessSDL.once.Do(func() {

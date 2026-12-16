@@ -113,6 +113,11 @@ type jlxUI struct {
 	// whether the panel is up and the first notification row it shows.
 	notifyPanel  bool
 	notifyScroll int
+	// controlCenter is the top bar's quick-settings panel
+	// (jukalinux_menubar.go). clockReturn is the control the month card
+	// gives the focus back to when it closes.
+	controlCenter bool
+	clockReturn   string
 
 	installed []jlxApp
 	store     []jlxApp
@@ -737,6 +742,8 @@ func jlxNavScope() func(string) bool {
 		prefix = "clock:"
 	case jlx.notifyPanel:
 		prefix = "nc:"
+	case jlx.controlCenter:
+		prefix = "cc:"
 	case jlx.taskView:
 		prefix = "tv:"
 	case jlx.switcher.open:
@@ -1012,6 +1019,7 @@ func jlxClose(config *Config) {
 		return
 	}
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlxNotifyLive.Store(false)
 	// What is open is written now: the next thing that happens may be a game,
 	// or a battery that runs flat inside one.
@@ -1046,7 +1054,9 @@ func jlxSwitchToJukaHub(config *Config) {
 func jlxDesktopStart(config *Config) {
 	jlxNotifyLive.Store(true)
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.notifyScroll = 0
+	jlx.clockReturn = ""
 	jlx.screen = jlxScreenDesktop
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
@@ -1106,6 +1116,7 @@ func jlxOpenAgain(config *Config) {
 	jlx.startOpen = false
 	jlx.taskView = false
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.screen = jlxScreenDesktop
 	jlxRefreshApps(config)
 	jlxSetFocusDefault()
@@ -1178,6 +1189,8 @@ func jlxSignOut(config *Config) {
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.clockOpen = false
+	jlx.controlCenter = false
+	jlx.notifyPanel = false
 	jlx.taskView = false
 	jlx.workspace = 0
 	jlx.kb.active = false
@@ -1295,6 +1308,7 @@ func jlxToggleStart(config *Config) {
 	jlx.taskbarMenu = false
 	jlx.startOpen = true
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
 	jlx.taskView = false
@@ -1690,7 +1704,7 @@ func jlxDrawTaskbarMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 	inset := jlxTaskbarInset() + m.pad
 	switch jlx.state.Taskbar {
 	case "top":
-		y = inset
+		y = jlxTopBarH() + inset
 	case "left":
 		x = inset
 	case "right":
@@ -2083,6 +2097,7 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		jlxDrawDesktop(r, config, L)
 		jlxDrawWindows(r, config, L)
 		jlxDrawShelf(r, config, L)
+		jlxDrawGlobalBar(r, config, L)
 		if jlx.adjust.win != 0 {
 			jlxDrawAdjust(r, config, L)
 		}
@@ -2110,6 +2125,9 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		jlxNotifyDrawBanners(r, config, L)
 		if jlx.notifyPanel {
 			jlxNotifyDrawPanel(r, config, L)
+		}
+		if jlx.controlCenter {
+			jlxDrawControlCenter(r, config, L)
 		}
 		if jlx.menu.open {
 			jlxDrawMenu(r, config, L)

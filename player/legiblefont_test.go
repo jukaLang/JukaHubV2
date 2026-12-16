@@ -24,7 +24,7 @@ func legibleTestFace(t *testing.T, dir, name string) string {
 }
 
 // legibleTestInitFonts brings SDL_ttf up for the font path these tests open.
-func legibleTestInitFonts(t *testing.T) {
+func legibleTestInitFonts(t testing.TB) {
 	t.Helper()
 	if err := ttf.Init(); err != nil {
 		t.Fatalf("initialize SDL_ttf: %v", err)

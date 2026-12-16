@@ -16658,19 +16658,38 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	roots := make(map[int]int, 4)
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
-		if f.Root == 0 {
+		box := webLayerRootBox(d, f)
+		if box == 0 {
 			continue
 		}
-		info, ok := d.Boxes[f.Root]
-		if !ok || info.group != 0 || !info.style.HasOpacity || info.style.Opacity >= 0.999 {
+		info, ok := d.Boxes[box]
+		if !ok {
+			continue
+		}
+		// A nested layer inside an opacity group (its box names the group as
+		// its ancestor) has the group alpha baked into its colours too: take
+		// it out so the layer paints at full alpha inside the group's target,
+		// which composites the fade once. It is not the group itself, so it
+		// does not name a new group in roots.
+		groupBox, group := box, info
+		if info.group != 0 {
+			groupBox = info.group
+			group, ok = d.Boxes[groupBox]
+			if !ok {
+				continue
+			}
+		}
+		if !group.style.HasOpacity || group.style.Opacity >= 0.999 {
 			continue
 		}
 		f.HasGroupOpacity = true
-		f.GroupOpacity = info.style.Opacity
-		if _, seen := roots[f.Root]; !seen {
-			roots[f.Root] = i
+		f.GroupOpacity = group.style.Opacity
+		if groupBox == box {
+			if _, seen := roots[groupBox]; !seen {
+				roots[groupBox] = i
+			}
 		}
-		unbakeWebGroupOpacity(f, info.style.Opacity)
+		unbakeWebGroupOpacity(f, group.style.Opacity)
 	}
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
@@ -16708,10 +16727,11 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	// one does (drawWebGroupSurface applies it to that target).
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
-		if f.Root == 0 {
+		box := webLayerRootBox(d, f)
+		if box == 0 {
 			continue
 		}
-		info, ok := d.Boxes[f.Root]
+		info, ok := d.Boxes[box]
 		if !ok || info.style.Filter == "" || strings.EqualFold(strings.TrimSpace(info.style.Filter), "none") {
 			continue
 		}
@@ -16721,10 +16741,11 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	// clipped element gets the same group surface a filtered one does.
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
-		if f.Root == 0 {
+		box := webLayerRootBox(d, f)
+		if box == 0 {
 			continue
 		}
-		info, ok := d.Boxes[f.Root]
+		info, ok := d.Boxes[box]
 		if !ok || info.style.ClipPath == "" || strings.EqualFold(strings.TrimSpace(info.style.ClipPath), "none") {
 			continue
 		}
@@ -16734,10 +16755,11 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	// the same group surface a clipped or filtered one does.
 	for i := range layout.Floats {
 		f := &layout.Floats[i]
-		if f.Root == 0 {
+		box := webLayerRootBox(d, f)
+		if box == 0 {
 			continue
 		}
-		info, ok := d.Boxes[f.Root]
+		info, ok := d.Boxes[box]
 		if !ok || !info.style.HasMask {
 			continue
 		}
@@ -17044,6 +17066,16 @@ type webLayouter struct {
 	// the same ancestor box from several layers; without this each answer
 	// rescanned every row and run on the page.
 	boxFlow map[int]boxFlowCache
+	// boxFlowScan is the page-wide scan behind boxFlow: one pass over the
+	// rows, runs, images and CSS floats collects the ink bounds of every box
+	// at once (measuring each run once instead of once per box). It is rebuilt
+	// only if the scanned rows, images or CSS floats changed.
+	boxFlowReady          bool
+	boxFlowScan           map[int]boxFlowAccum
+	boxFlowScanRows       int
+	boxFlowScanImages     int
+	boxFlowScanFloats     int
+	boxFlowScanFloatsSeen int
 	// blockClip is the overflow clip a block's own box gave its content, by
 	// box ID. A nested block's video or picture is cut by it, and the box may
 	// paint no text or picture of its own for boxFlowRect to measure.
@@ -17053,6 +17085,14 @@ type webLayouter struct {
 type boxFlowCache struct {
 	rect sdl.Rect
 	ok   bool
+}
+
+// boxFlowAccum is the ink extent of one box found by the page-wide boxFlow
+// scan: the bounds of every run, picture and float run that names the box.
+type boxFlowAccum struct {
+	minX, minY, maxX, maxY int32
+	width                  int32
+	seen                   bool
 }
 
 // webContainerRowSpan is one container's vertical extent in layout-grid rows.
@@ -17073,7 +17113,7 @@ func (l *webLayouter) spaceWidth(font *ttf.Font) int32 {
 		return w
 	}
 	w := int32(6)
-	if sw, _, err := font.SizeUTF8(" "); err == nil {
+	if sw, _, err := webTextSize(font, " "); err == nil {
 		w = int32(sw)
 	}
 	if l.spaceWidths == nil {
@@ -18930,7 +18970,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if block.Bullet != "" {
 			bullet = block.Bullet
 			if markerFont != nil {
-				if w, _, err := markerFont.SizeUTF8(bullet + " "); err == nil {
+				if w, _, err := webTextSize(markerFont, bullet+" "); err == nil {
 					bulletW = int32(w)
 				}
 			}
@@ -19419,7 +19459,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 								gap = max(l.spaceWidth(font)+int32(math.Round(run.Style.WordSpacing*baseSize/16)), 0)
 							}
 							measureWord := func(s string) int32 {
-								w, _, err := font.SizeUTF8(l.sanitizedWord(font, s))
+								w, _, err := webTextSize(font, l.sanitizedWord(font, s))
 								if err != nil {
 									return 0
 								}
@@ -19459,7 +19499,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					if text == "" {
 						continue
 					}
-					_, height, err := font.SizeUTF8(text)
+					_, height, err := webTextSize(font, text)
 					if err != nil {
 						continue
 					}
@@ -19468,7 +19508,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						letterSpacing = 0 // a field's label stays one painted box
 					}
 					measure := func(s string) int32 {
-						w, _, err := font.SizeUTF8(s)
+						w, _, err := webTextSize(font, s)
 						if err != nil {
 							return 0
 						}
@@ -19747,7 +19787,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 								pos.SpaceBefore = 0
 							}
 							line = append(line, pos)
-							gw, _, err := font.SizeUTF8(glyph)
+							gw, _, err := webTextSize(font, glyph)
 							if err != nil {
 								gw = 0
 							}
@@ -20324,7 +20364,7 @@ func collectWebControls(layout *webLayout) []webLinkHit {
 				if curCtrl != ctrl || cur.Font == nil || cur.PointerEventsNone {
 					break
 				}
-				w, _, err := cur.Font.SizeUTF8(cur.Text)
+				w, _, err := webTextSize(cur.Font, cur.Text)
 				if err != nil {
 					break
 				}
@@ -20371,7 +20411,7 @@ func collectWebControls(layout *webLayout) []webLinkHit {
 				if cur.Font == nil {
 					continue
 				}
-				w, h, err := cur.Font.SizeUTF8(cur.Text)
+				w, h, err := webTextSize(cur.Font, cur.Text)
 				if err != nil || w <= 0 || h <= 0 {
 					continue
 				}
@@ -20425,7 +20465,7 @@ func collectWebLinks(layout *webLayout) []webLinkHit {
 				// logo or a thumbnail that is the whole link is a stop too.
 				w := cur.ImageW
 				if cur.Image == nil {
-					tw, _, err := cur.Font.SizeUTF8(cur.Text)
+					tw, _, err := webTextSize(cur.Font, cur.Text)
 					if err != nil {
 						break
 					}

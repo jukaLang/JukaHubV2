@@ -47,7 +47,11 @@ const (
 	// the host's copy of the same line; jlandFeedChatMax bounds the lines the
 	// feed keeps.
 	jlandPendingMax  = 16
-	jlandFeedChatMax = 30
+	jlandFeedChatMax = jlandNetMaxChat
+	// jlandChatBoxMax is how many lines the full chat box keeps on screen at
+	// most. It is larger than the corner feed because the chat box is where
+	// the conversation is read, not only the newest lines.
+	jlandChatBoxMax = 120
 	// jlandNetEditRing is how many edits are kept for clients that fall
 	// behind. A client older than the ring asks for the world again.
 	jlandNetEditRing = 2048

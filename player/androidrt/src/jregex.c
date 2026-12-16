@@ -1087,7 +1087,19 @@ static JreNode *parseAtom(Parser *p) {
                     seen = 1;
                     p->pos++;
                 }
-                if (!seen || peekCh(p) != ')') { fail(p, "Unknown inline flag"); return NULL; }
+                if (!seen) { fail(p, "Unknown inline flag"); return NULL; }
+                if (peekCh(p) == ':') {
+                    /* (?is:...) - the flags apply only inside this group. */
+                    JreNode *body;
+                    p->pos++;
+                    body = parseAlt(p);
+                    if (p->failed) return NULL;
+                    if (peekCh(p) != ')') { fail(p, "Unclosed group"); return NULL; }
+                    p->pos++;
+                    p->flags = outer;
+                    return body;
+                }
+                if (peekCh(p) != ')') { fail(p, "Unknown inline flag"); return NULL; }
                 p->pos++;
                 return parseAtom(p);
             }

@@ -226,6 +226,38 @@ func TestPs2VulkanLoaderFromPackage(t *testing.T) {
 	}
 }
 
+// ARMSX2 probes its own resources folder under RetroArch's system folder
+// (pcsx2/resources) for patches.zip and its fonts. The path contains "BIOS"
+// when that folder is the BIOS folder, and the firmware scan took patches.zip
+// for a BIOS file to copy into BIOS (JH-MGJR8F). A real missing BIOS file is
+// still reported.
+func TestPs2ResourcesProbeIsNotMissingFirmware(t *testing.T) {
+	rom := "/mnt/SDCARD/Roms/PS2/Naruto - Narutimate Hero 3 (Japan).iso"
+	sys := "/mnt/SDCARD/BIOS"
+	lines := []string{
+		"[libretro INFO] Failed to open /mnt/SDCARD/BIOS/pcsx2/resources/patches.zip: No such file",
+		"[libretro INFO] Font resource 'promptfont.otf' is missing, continuing without it.",
+		"[libretro INFO] Game changed: NARUTO-ナルト- ナルティメットヒーロー3 (serial SLPS-73251, CRC 00000000)",
+		"PerfLog: 24.7 fps | EE 100% GS 5% VU 4% GPU 0% | frame 2131",
+	}
+	issues, _, _ := gameDiagLogFindings(lines, rom, sys)
+	for _, is := range issues {
+		if is.Title == "The core reports missing firmware" {
+			t.Fatalf("an ARMSX2 resources probe was reported as missing BIOS firmware: %+v", is)
+		}
+	}
+	issues, _, _ = gameDiagLogFindings([]string{"[libretro ERROR] BIOS 'scph70012.bin' is missing"}, rom, sys)
+	found := false
+	for _, is := range issues {
+		if is.Title == "The core reports missing firmware" && len(is.Files) == 1 && is.Files[0] == "scph70012.bin" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a real missing BIOS file was not reported as missing firmware")
+	}
+}
+
 // ps2TestLog writes RetroArch log lines to a temporary file and returns it.
 func ps2TestLog(t *testing.T, lines ...string) string {
 	t.Helper()

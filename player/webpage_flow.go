@@ -416,7 +416,7 @@ func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, c
 	if x == padX && w == contentW && !crossMoves {
 		return false
 	}
-	sub := &webLayout{RowH: l.rowH}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized, boxOverride: l.boxOverride,
 		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
@@ -468,7 +468,7 @@ func (l *webLayouter) layoutFlexColumnAuto(grouped []webFlexItem, block webBlock
 			blocks[0].MarginTop = 0
 		}
 		x, w := l.flexColumnCross(blocks, padX, contentW)
-		sub := &webLayout{RowH: l.rowH}
+		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
@@ -691,7 +691,7 @@ func (l *webLayouter) shrinkToFitWidth(blocks []webBlock, avail int32) int32 {
 				if segment == "" {
 					continue
 				}
-				w, _, err := font.SizeUTF8(segment)
+				w, _, err := webTextSize(font, segment)
 				if err != nil {
 					return 0
 				}
@@ -1016,7 +1016,7 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 		inner.Style.MinWidth, inner.Style.MaxWidth = 0, 0
 		inner.Style.MinWidthPct, inner.Style.MaxWidthPct = 0, 0
 	}
-	sub := &webLayout{RowH: l.rowH}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
 		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths:    map[*ttf.Font]int32{},
@@ -1146,7 +1146,7 @@ func (l *webLayouter) intrinsicContainerWidth(blocks []webBlock) int32 {
 			if font == nil {
 				continue
 			}
-			w, _, err := font.SizeUTF8(text)
+			w, _, err := webTextSize(font, text)
 			if err != nil {
 				continue
 			}
@@ -1226,7 +1226,7 @@ func (l *webLayouter) intrinsicMinContentWidth(blocks []webBlock) int32 {
 				if webWhiteSpaceWraps(run.Style.WhiteSpace) &&
 					(run.Style.WordBreak == 1 || run.Style.OverflowWrap == 1) && len(chunk) <= 8192 {
 					for _, r := range chunk {
-						w, _, err := font.SizeUTF8(string(r))
+						w, _, err := webTextSize(font, string(r))
 						if err == nil {
 							if width := int32(w) + padding; width > widest {
 								widest = width
@@ -1235,7 +1235,7 @@ func (l *webLayouter) intrinsicMinContentWidth(blocks []webBlock) int32 {
 					}
 					continue
 				}
-				w, _, err := font.SizeUTF8(chunk)
+				w, _, err := webTextSize(font, chunk)
 				if err != nil {
 					continue
 				}
@@ -1313,7 +1313,7 @@ func (l *webLayouter) paintContainerBoxes() {
 		if len(run.Boxes) == 0 || run.Font == nil {
 			return
 		}
-		w, h, err := run.Font.SizeUTF8(run.Text)
+		w, h, err := webTextSize(run.Font, run.Text)
 		if err != nil {
 			return
 		}
@@ -1821,60 +1821,152 @@ func (l *webLayouter) boxFlowRect(id int) (sdl.Rect, bool) {
 	return rect, ok
 }
 
-// boxFlowRectUncached does the scan behind boxFlowRect. Rows and box geometry
-// are final by the time layers are positioned; the empty tail rows added after
-// the last layer carry no runs, so an answer stays valid for the whole layout.
-func (l *webLayouter) boxFlowRectUncached(id int) (sdl.Rect, bool) {
-	info, ok := l.doc.Boxes[id]
-	if !ok {
-		return sdl.Rect{}, false
+// boxFlowEnsureScan builds the page-wide box ink extent scan once per layout
+// (and again only if the scanned rows, pictures or CSS floats changed). Every
+// row, run and picture is measured once, and each box named by a run gets its
+// extent updated: looking up a containing block no longer walks the whole
+// page per layer, and a run's text is measured once per layout instead of once
+// per box. Rows and box geometry are final by the time layers are positioned;
+// the empty tail rows added after the last layer carry no runs, so an answer
+// stays valid for the whole layout.
+func (l *webLayouter) boxFlowEnsureScan() map[int]boxFlowAccum {
+	floatCount := l.boxFlowScanFloats
+	if l.boxFlowScan == nil || l.boxFlowScanFloatsSeen != len(l.layout.Floats) {
+		count := 0
+		for i := range l.layout.Floats {
+			if l.layout.Floats[i].Phase == webLayerFloat {
+				count++
+			}
+		}
+		floatCount = count
+		l.boxFlowScanFloatsSeen = len(l.layout.Floats)
 	}
-	minX, minY, maxX, maxY := int32(1<<30-1), int32(1<<30-1), int32(0), int32(0)
-	width := int32(0)
-	seen := false
+	if l.boxFlowScan != nil && l.boxFlowScanRows == len(l.layout.Rows) && l.boxFlowScanImages == len(l.layout.Images) && l.boxFlowScanFloats == floatCount {
+		return l.boxFlowScan
+	}
+	accum := make(map[int]boxFlowAccum, len(l.doc.Boxes))
+	add := func(r sdl.Rect, width int32, boxes []int) {
+		for _, id := range boxes {
+			a := accum[id]
+			if !a.seen {
+				a.minX, a.minY, a.maxX, a.maxY = r.X, r.Y, r.X+r.W, r.Y+r.H
+				a.width = width
+				a.seen = true
+			} else {
+				a.minX = min32(a.minX, r.X)
+				a.minY = min32(a.minY, r.Y)
+				a.maxX = max(a.maxX, r.X+r.W)
+				a.maxY = max(a.maxY, r.Y+r.H)
+				if width > a.width {
+					a.width = width
+				}
+			}
+			accum[id] = a
+		}
+	}
 	scan := func(rows []webRow, images []webImagePos, ox, oy int32) {
-		for _, row := range rows {
-			for _, run := range row.Runs {
-				if run.Font == nil || !webBoxesHave(run.Boxes, id) {
+		for i := range rows {
+			row := &rows[i]
+			for j := range row.Runs {
+				run := &row.Runs[j]
+				if run.Font == nil || len(run.Boxes) == 0 {
 					continue
 				}
-				w, h, err := run.Font.SizeUTF8(run.Text)
+				w, h, err := webTextSize(run.Font, run.Text)
 				if err != nil {
 					continue
 				}
-				seen = true
 				x, y := run.X+ox, row.Y+oy+run.VerticalOffset
-				minX = min32(minX, x)
-				minY = min32(minY, y)
-				maxX = max(maxX, x+int32(w))
-				maxY = max(maxY, y+int32(h))
-				width = max(width, run.BoxWidth)
+				add(sdl.Rect{X: x, Y: y, W: int32(w), H: int32(h)}, run.BoxWidth, run.Boxes)
 			}
 		}
 		// A picture is part of the box as much as its text: a relative
 		// wrapper around a photo is the containing block of the badge over
 		// the photo.
-		for _, im := range images {
-			if im.Rect.W <= 0 || im.Rect.H <= 0 || !webBoxesHave(im.Boxes, id) {
+		for i := range images {
+			im := &images[i]
+			if im.Rect.W <= 0 || im.Rect.H <= 0 || len(im.Boxes) == 0 {
 				continue
 			}
-			seen = true
-			minX = min32(minX, im.Rect.X+ox)
-			minY = min32(minY, im.Rect.Y+oy)
-			maxX = max(maxX, im.Rect.X+ox+im.Rect.W)
-			maxY = max(maxY, im.Rect.Y+oy+im.Rect.H)
+			add(sdl.Rect{X: im.Rect.X + ox, Y: im.Rect.Y + oy, W: im.Rect.W, H: im.Rect.H}, 0, im.Boxes)
 		}
 	}
 	scan(l.layout.Rows, l.layout.Images, 0, 0)
-	// So are the floats it holds: a positioned figure that floats is the
-	// containing block of the badge on its picture (webpage_floats.go).
 	for i := range l.layout.Floats {
 		if f := &l.layout.Floats[i]; f.Phase == webLayerFloat {
 			scan(f.Rows, f.Images, f.X, f.Y)
 		}
 	}
-	if !seen {
+	l.boxFlowScan = accum
+	l.boxFlowScanRows, l.boxFlowScanImages, l.boxFlowScanFloats = len(l.layout.Rows), len(l.layout.Images), floatCount
+	l.boxFlowScanFloatsSeen = len(l.layout.Floats)
+	return accum
+}
+
+// boxFlowRectUncached turns a box's scanned ink extent into its used flow
+// rectangle. Rows and box geometry are final by the time layers are positioned;
+// the empty tail rows added after the last layer carry no runs, so an answer
+// stays valid for the whole layout.
+func (l *webLayouter) boxFlowRectUncached(id int) (sdl.Rect, bool) {
+	info, ok := l.doc.Boxes[id]
+	if !ok {
 		return sdl.Rect{}, false
+	}
+	var minX, minY, maxX, maxY, width int32
+	if l.boxFlowReady {
+		acc, ok := l.boxFlowEnsureScan()[id]
+		if !ok || !acc.seen {
+			return sdl.Rect{}, false
+		}
+		minX, minY, maxX, maxY, width = acc.minX, acc.minY, acc.maxX, acc.maxY, acc.width
+	} else {
+		// During the flow pass rows are still being appended, so the
+		// page-wide scan would be rebuilt after every block. Scan just this
+		// box's runs instead.
+		minX, minY, maxX, maxY = int32(1<<30-1), int32(1<<30-1), int32(0), int32(0)
+		seen := false
+		scan := func(rows []webRow, images []webImagePos, ox, oy int32) {
+			for i := range rows {
+				row := &rows[i]
+				for j := range row.Runs {
+					run := &row.Runs[j]
+					if run.Font == nil || !webBoxesHave(run.Boxes, id) {
+						continue
+					}
+					w, h, err := webTextSize(run.Font, run.Text)
+					if err != nil {
+						continue
+					}
+					seen = true
+					x, y := run.X+ox, row.Y+oy+run.VerticalOffset
+					minX = min32(minX, x)
+					minY = min32(minY, y)
+					maxX = max(maxX, x+int32(w))
+					maxY = max(maxY, y+int32(h))
+					width = max(width, run.BoxWidth)
+				}
+			}
+			for i := range images {
+				im := &images[i]
+				if im.Rect.W <= 0 || im.Rect.H <= 0 || !webBoxesHave(im.Boxes, id) {
+					continue
+				}
+				seen = true
+				minX = min32(minX, im.Rect.X+ox)
+				minY = min32(minY, im.Rect.Y+oy)
+				maxX = max(maxX, im.Rect.X+ox+im.Rect.W)
+				maxY = max(maxY, im.Rect.Y+oy+im.Rect.H)
+			}
+		}
+		scan(l.layout.Rows, l.layout.Images, 0, 0)
+		for i := range l.layout.Floats {
+			if f := &l.layout.Floats[i]; f.Phase == webLayerFloat {
+				scan(f.Rows, f.Images, f.X, f.Y)
+			}
+		}
+		if !seen {
+			return sdl.Rect{}, false
+		}
 	}
 	scale := l.baseSize / 16
 	left := int32(math.Round(info.style.Indent * scale))
@@ -1974,7 +2066,7 @@ func (l *webLayouter) paintWebBoxEdges(info webBoxInfo, rect sdl.Rect, edges *[4
 		box.Style.BorderLeft, box.Style.BorderRight = false, false
 		box.Style.BorderTop, box.Style.BorderBottom = false, false
 	}
-	boxLayout := &webLayout{RowH: l.rowH}
+	boxLayout := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
 		doc: l.doc, layout: boxLayout, rowH: l.rowH, baseSize: l.baseSize,
 		fontAt: l.fontAt, fontAtStyle: l.fontAtStyle, spaceWidths: l.spaceWidths,
@@ -2838,7 +2930,7 @@ func (l *webLayouter) layoutGridItems(grouped []webFlexItem, padX, contentW int3
 		if itemW <= 0 || itemW > spanW {
 			itemW = spanW
 		}
-		sub := &webLayout{RowH: l.rowH}
+		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
@@ -3196,7 +3288,7 @@ func (l *webLayouter) columnSpecAt(blocks []webBlock, i int) (webColumnSpec, boo
 // everything below the container (a nested wrapper, the block's own box) is
 // still applied at the column's width.
 func (l *webLayouter) newColumnSublayout(depth int) (*webLayout, *webLayouter) {
-	sub := &webLayout{RowH: l.rowH}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
 		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize,
 		fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
@@ -4111,7 +4203,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	maxRows := int32(0)
 	for i, item := range grouped {
 		b := item.blocks[0]
-		sub := &webLayout{RowH: l.rowH}
+		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}

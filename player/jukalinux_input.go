@@ -30,7 +30,7 @@ import (
 // jlxModalOpen reports whether one of the shell's own menus or cards is in
 // front of the windows.
 func jlxModalOpen() bool {
-	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.clockOpen || jlx.taskView || jlx.notifyPanel || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0
+	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.clockOpen || jlx.taskView || jlx.notifyPanel || jlx.controlCenter || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0
 }
 
 // jlxInputWindow is the window that takes keys and pad buttons right now:
@@ -128,6 +128,18 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				return true
 			case sym == sdl.K_ESCAPE:
 				jlxNotifyPanelClose()
+				return true
+			}
+		}
+		// Control Center closes on Esc or its own shortcut; its controls take
+		// the arrows and Enter through the normal menu navigation below.
+		if jlx.controlCenter {
+			switch {
+			case gui && shift && !ctrl && !alt && sym == sdl.K_c:
+				jlxControlCenterClose()
+				return true
+			case sym == sdl.K_ESCAPE:
+				jlxControlCenterClose()
 				return true
 			}
 		}
@@ -263,6 +275,9 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 			} else {
 				jlxNotifyPanelOpen()
 			}
+			return true
+		case gui && shift && !ctrl && !alt && sym == sdl.K_c:
+			jlxControlCenterToggle()
 			return true
 		// Common desktop shortcuts: Files (Windows), Run/Search (Windows),
 		// Lock (Windows/MATE), and Spotlight-like search (macOS).
@@ -517,6 +532,11 @@ func jlxPadMenu(config *Config) {
 		PlayBackSound()
 		return
 	}
+	if jlx.controlCenter {
+		jlxControlCenterClose()
+		PlayBackSound()
+		return
+	}
 	switch {
 	case jlx.pendingApp != nil:
 		jlx.pendingApp = nil
@@ -620,6 +640,26 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 			jlxNotifyScrollPage(-1)
 		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 			jlxNotifyScrollPage(1)
+		}
+		frameMarkDirty()
+		return
+	}
+	// Control Center takes the pad while it is up: the D-pad walks its
+	// tiles and rows, A presses, B or Select closes.
+	if jlx.controlCenter {
+		switch button {
+		case sdl.CONTROLLER_BUTTON_DPAD_UP:
+			jlxMoveFocusIn(0, -1, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			jlxMoveFocusIn(0, 1, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			jlxMoveFocusIn(-1, 0, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			jlxMoveFocusIn(1, 0, jlxNavScope())
+		case sdl.CONTROLLER_BUTTON_A:
+			jlxActivateFocused(config)
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
+			jlxControlCenterClose()
 		}
 		frameMarkDirty()
 		return
@@ -1313,6 +1353,8 @@ func jlxBack(config *Config) {
 		PlayBackSound()
 	case jlx.notifyPanel:
 		jlxNotifyPanelClose()
+	case jlx.controlCenter:
+		jlxControlCenterClose()
 	case jlx.clockOpen:
 		jlxClockClose()
 	case jlx.taskView:

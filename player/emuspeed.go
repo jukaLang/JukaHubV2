@@ -43,10 +43,10 @@ package main
 //	         trilinear blends, minimum blending, GS readbacks ignored, deinterlacing off and
 //	         supported games patched progressive (ARMSX2, which can break
 //	         effects), VU1 run to completion instead of interleaved with the EE,
-//	         the software renderer on four worker threads, and the emulated EE
-//	         at 75% (ps2CPUTradesPrepare) — the one cycle trade it takes, while
-//	         the cycle skip itself stays the measured governor's and the
-//	         player's; the 3DS's CPU clock at 75%, its accurate shader multiply
+//	         the software renderer on four worker threads, the emulated EE
+//	         at 50%, the core's maximum cycle skip and RetroArch vsync/audio
+//	         sync off (ps2CPUTradesPrepare, emuSpeedConfigValues); the 3DS's
+//	         CPU clock at 75%, its accurate shader multiply
 //	         off and textures sampled nearest; and
 //	         N64's light picture (n64light.go).
 //	Emulators' own  nothing.
@@ -912,6 +912,15 @@ func emuSpeedConfigValues(c *Config, system, level string) []raScopeValue {
 	if emuSpeedSoC() == socA133P && raThreadedSetting(c) == raThreadedAuto {
 		values = append(values, raScopeValue{Key: "video_threaded", Value: "true"})
 	}
+	if sys.Name == ps2SystemName && level == emuSpeedFastest {
+		// Fastest does not wait for the display or the audio clock: ARMSX2's
+		// own timing still paces the game, and a slow scene is not held to a
+		// refresh or audio-buffer slot it already missed.
+		values = append(values,
+			raScopeValue{Key: "video_vsync", Value: "false"},
+			raScopeValue{Key: "audio_sync", Value: "false"},
+		)
+	}
 	return values
 }
 
@@ -1325,14 +1334,14 @@ func ps2SpeedSettingsRow() setRow {
 		Visible: func(c *Config) bool { return ps2SoC() != "" && ps2Enabled(c) },
 		Detail: func(c *Config) string {
 			// The CPU clock is the row below's, and it says what it is doing: a
-			// pinned rate is never described as the level's 75%.
+			// pinned rate is never described as the level's 50%.
 			pinned := ps2EEClockFrom(c) != ps2EEClockAuto
 			switch emuSpeedLevelFor(c, ps2SystemName) {
 			case emuSpeedFastest:
 				if pinned {
-					return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded; the emulated EE at the clock you pinned"
+					return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded and maximum cycle skip; the emulated EE at the clock you pinned"
 				}
-				return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded and the emulated EE at 75%"
+				return "Fastest · the GS at its cheapest (no mipmaps, nearest textures, minimum blending, progressive patches), both VUs threaded, maximum cycle skip and the emulated EE at 50%"
 			case emuSpeedFast:
 				if pinned {
 					return "Fast · no run-ahead or rewind; the PS2's own timing, with the CPU clock you pinned"
@@ -1368,7 +1377,7 @@ func ps2SpeedSettingsRow() setRow {
 //
 // A level of its own writes it only where the player has not said otherwise:
 // since 2026-12-07 (Juka, "focus on raw performance even if graphics dont look
-// good") PS2 speed's Fastest level underclocks the emulated EE to 75% by
+// good") PS2 speed's Fastest level underclocks the emulated EE to 50% by
 // itself, and the row below pins a rate for every level, "Automatic" leaves
 // the level to choose, and "100%" pins the PS2's own clock even at Fastest.
 // Fast and Emulators' own keep PCSX2's stock timing: the emulated CPU's clock
@@ -1383,20 +1392,19 @@ func ps2SpeedSettingsRow() setRow {
 // written over only while they have chosen a rate here.
 const (
 	ps2EEClockKey = "ps2EEClockRate"
-	// ps2EEClockAuto lets PS2 speed choose: 75% at Fastest, the PS2's own
+	// ps2EEClockAuto lets PS2 speed choose: 50% at Fastest, the PS2's own
 	// clock at Fast and Emulators' own.
 	ps2EEClockAuto = "auto"
 	// ps2EEClockStock is the emulated EE at the PS2's own clock.
 	ps2EEClockStock = "100%"
-	// ps2EEClockFastest is the rate the Fastest level underclocks to: three
-	// quarters of the EE's cycles, ARMSX2's own middle step below 100%.
-	ps2EEClockFastest = "75%"
+	// ps2EEClockFastest is the rate the Fastest level underclocks to: half
+	// the EE's cycles, ARMSX2's lowest underclock below 100%.
+	ps2EEClockFastest = "50%"
 )
 
 // ps2EEClockRates is the row's order: the level's own choice, the core's own
-// clock, then the two underclocks its table offers (60% is left out: 50% and
-// 75% bracket it).
-var ps2EEClockRates = []string{ps2EEClockAuto, ps2EEClockStock, ps2EEClockFastest, "50%"}
+// clock, then two underclocks its table offers (60% is left out).
+var ps2EEClockRates = []string{ps2EEClockAuto, ps2EEClockStock, "75%", ps2EEClockFastest}
 
 // ps2EEClockFrom reads the setting: the level's own choice when unset or
 // unknown.
@@ -1448,18 +1456,25 @@ func ps2EEClockLaunchRate(c *Config, level string) string {
 //	 slowdown; can cause false FPS readings and breakage."
 //
 // It is the closest thing this core has to a frameskip — the game keeps its
-// speed and the emulated work is dropped — but it is a speed hack, not a
-// picture trade, so it is off by default, a row of its own beside the
-// underclock, and written for one launch only. The accurate-timing retry
+// speed and the emulated work is dropped — a speed hack, not a picture trade,
+// so it is a row of its own beside the underclock, written for one launch
+// only. Automatic has Fastest run the core's maximum; below Fastest the
+// frameskip governor chooses by measured shortfall; Off pins it off. The
+// accurate-timing retry
 // (ps2_video.go) puts it back to disabled with the stock clock: a retry exists
 // because the fast options broke the picture.
 const (
-	ps2CycleSkipKey = "ps2CycleSkip"
-	ps2CycleSkipOff = "disabled"
+	ps2CycleSkipKey  = "ps2CycleSkip"
+	ps2CycleSkipAuto = "auto"
+	ps2CycleSkipOff  = "disabled"
 )
 
-// ps2CycleSkipRates is the row's order, the core's own values.
+// ps2CycleSkipRates are the core's own values, in the governor's order.
 var ps2CycleSkipRates = []string{ps2CycleSkipOff, "mild", "moderate", "maximum"}
+
+// ps2CycleSkipModes is the row's order: Automatic first, then a pinned core
+// value. Off pins the core's own value even when PS2 speed is Fastest.
+var ps2CycleSkipModes = []string{ps2CycleSkipAuto, ps2CycleSkipOff, "mild", "moderate", "maximum"}
 
 // ps2CycleSkipForLevel names the table's value for a frameskip level: 0 is
 // disabled, 1 mild, 2 moderate, 3 maximum (the governor's scale). A level
@@ -1474,26 +1489,28 @@ func ps2CycleSkipForLevel(level int) string {
 	return ps2CycleSkipRates[level]
 }
 
-// ps2CycleSkipFrom reads the setting: disabled when unset or unknown.
+// ps2CycleSkipFrom reads the setting: Automatic when unset or unknown.
 func ps2CycleSkipFrom(c *Config) string {
 	if c != nil {
 		if v, ok := customString(c.Variables.Custom, ps2CycleSkipKey); ok {
 			v = strings.ToLower(strings.TrimSpace(v))
-			if slices.Contains(ps2CycleSkipRates, v) {
+			if slices.Contains(ps2CycleSkipModes, v) {
 				return v
 			}
 		}
 	}
-	return ps2CycleSkipOff
+	return ps2CycleSkipAuto
 }
 
-// ps2CycleSkipValue is the option a launch writes, nothing when disabled.
+// ps2CycleSkipValue is the option a pinned row writes; nothing for Automatic
+// (the launch hook chooses) or Off (the hook pins the core's disabled value).
 // Pure but for the settings read.
 func ps2CycleSkipValue(c *Config) []raScopeValue {
-	if v := ps2CycleSkipFrom(c); v != ps2CycleSkipOff {
-		return []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: v}}
+	v := ps2CycleSkipFrom(c)
+	if v == ps2CycleSkipAuto || v == ps2CycleSkipOff {
+		return nil
 	}
-	return nil
+	return []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: v}}
 }
 
 // ps2CPUTradesPrepare is the launch hook that writes the PS2 CPU trades the
@@ -1517,7 +1534,7 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 	}
 	level := emuSpeedLevelFor(appConfig, ps2SystemName)
 	// The level's own underclock: with the row on Automatic, Fastest runs the
-	// emulated EE at 75% and every other level (and a crash retry, whose
+	// emulated EE at 50% and every other level (and a crash retry, whose
 	// accurate start ps2AccuratePrepare writes after this hook) keeps the
 	// PS2's clock. A rate the player pinned is ps2EEClockValue's and is never
 	// replaced here.
@@ -1528,16 +1545,36 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 			logInfo("emulation", "PS2 CPU trades: PS2 speed's Fastest level runs the emulated EE at %s for this launch", rate)
 		}
 	}
-	cycleSkip := ps2CycleSkipValue(appConfig)
-	// A game whose own measured runs were late gets the cycle skip its shortfall
-	// asks for — mild for a dip, up to maximum for a game far below its rate —
-	// for this launch. An explicit value is the player's and is never replaced,
-	// "Emulators' own" is left alone, and a crash retry keeps the core's own
-	// timing (ps2AccuratePrepare would put it back anyway).
-	if len(cycleSkip) == 0 && level != emuSpeedOwn &&
-		!ps2AccurateChosen(game.Path) {
-		if level := frameskipAutoLevel(game.Path); level > 0 {
-			value := ps2CycleSkipForLevel(level)
+	optPath := ps2OptionsPath(script, game.Path)
+	var cycleSkip []raScopeValue
+	skip := ps2CycleSkipFrom(appConfig)
+	switch {
+	case skip == ps2CycleSkipOff:
+		// A pinned Off must beat a Fastest launch's automatic maximum.
+		cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: ps2CycleSkipOff}}
+	case skip != ps2CycleSkipAuto:
+		cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: skip}}
+	case level == emuSpeedFastest && !ps2AccurateChosen(game.Path):
+		// Fastest takes the core's maximum cycle skip when the options file
+		// still holds ARMSX2's own default. A value the player set in Core
+		// Options is theirs and stays.
+		if optPath != "" {
+			if raw, err := os.ReadFile(optPath); err == nil {
+				cur, had := raConfigGet(string(raw), "armsx2_ee_cycle_skip")
+				if !had || strings.TrimSpace(cur) == "" || emuSpeedIsDefault(cur, []string{ps2CycleSkipOff}) {
+					cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: "maximum"}}
+					logInfo("emulation", "PS2 CPU trades: Fastest runs ARMSX2's maximum cycle skip for this launch")
+				}
+			}
+		}
+	case level != emuSpeedOwn && !ps2AccurateChosen(game.Path):
+		// Below Fastest, a game whose own measured runs were late gets the cycle
+		// skip its shortfall asks for — mild for a dip, up to maximum for a game
+		// far below its rate — for this launch. An explicit value above is the
+		// player's and is never replaced, "Emulators' own" is left alone, and a
+		// crash retry keeps the core's own timing.
+		if lvl := frameskipAutoLevel(game.Path); lvl > 0 {
+			value := ps2CycleSkipForLevel(lvl)
 			cycleSkip = []raScopeValue{{Key: "armsx2_ee_cycle_skip", Value: value}}
 			logInfo("emulation", "PS2 CPU trades: %s measured below full speed; %s cycle skip for this launch", game.Title, value)
 		}
@@ -1546,7 +1583,6 @@ func ps2CPUTradesPrepare(launcher string, game libraryGame) {
 	if len(values) == 0 {
 		return
 	}
-	optPath := ps2OptionsPath(script, game.Path)
 	if optPath == "" {
 		logInfo("emulation", "PS2 CPU trades: no options file to set them in; ARMSX2's own settings this launch")
 		return
@@ -1569,28 +1605,35 @@ func ps2CycleSkipSettingsRow() setRow {
 		ID: ps2CycleSkipKey, Label: "PS2 cycle skip", Kind: setKindChoice,
 		Visible: func(c *Config) bool { return ps2SoC() != "" && ps2Enabled(c) },
 		Detail: func(c *Config) string {
-			if rate := ps2CycleSkipFrom(c); rate != ps2CycleSkipOff {
+			switch rate := ps2CycleSkipFrom(c); rate {
+			case ps2CycleSkipAuto:
+				return "Automatic · Maximum while PS2 speed is Fastest; below Fastest, a measured frameskip shortfall adds it; pick a value to pin it"
+			case ps2CycleSkipOff:
+				return "Off · pinned off at every level: even Fastest writes no cycle skip"
+			default:
 				return rate + " · the emulated EE skips cycles when it falls behind: faster, and a VU-timed game can break"
 			}
-			return "Off · ARMSX2's own cycle skip · the PS2 has no frameskip; a game measured far below its rate gets it, up to Maximum"
 		},
 		Options: func(*Config) []setOption {
 			return []setOption{
-				{Value: ps2CycleSkipOff, Label: "Off", Note: "ARMSX2's own setting: nothing changes by hand; a game JukaHub measures far below its rate still gets up to Maximum on its next start"},
+				{Value: ps2CycleSkipAuto, Label: "Automatic", Note: "PS2 speed chooses: Fastest runs ARMSX2's maximum cycle skip, lower levels leave it to the measured frameskip shortfall; a value you set in Core Options stays"},
+				{Value: ps2CycleSkipOff, Label: "Off", Note: "Pinned off at every level, even Fastest: the emulated EE keeps its full cycle budget"},
 				{Value: "mild", Label: "Mild", Note: "A few emulated EE cycles skipped: the smallest gain, for a game that only dips in busy scenes"},
 				{Value: "moderate", Label: "Moderate", Note: "More cycles skipped: a bigger gain in VU-bound games, and more chance of a timing glitch"},
 				{Value: "maximum", Label: "Maximum", Note: "The most the core skips: the biggest gain, and ARMSX2 warns it can break games and misreport the FPS"},
 			}
 		},
-		Current: func(c *Config) int { return slices.Index(ps2CycleSkipRates, ps2CycleSkipFrom(c)) },
+		Current: func(c *Config) int { return slices.Index(ps2CycleSkipModes, ps2CycleSkipFrom(c)) },
 		Choose: func(c *Config, value string) {
 			value = strings.ToLower(strings.TrimSpace(value))
-			if !slices.Contains(ps2CycleSkipRates, value) {
-				value = ps2CycleSkipOff
+			if !slices.Contains(ps2CycleSkipModes, value) {
+				value = ps2CycleSkipAuto
 			}
 			setStoreString(c, ps2CycleSkipKey, value)
 			label := value
-			if value == ps2CycleSkipOff {
+			if value == ps2CycleSkipAuto {
+				label = "Automatic"
+			} else if value == ps2CycleSkipOff {
 				label = "Off"
 			}
 			setToast("PS2 cycle skip: " + label + " · from the next game")
@@ -1607,7 +1650,7 @@ func ps2EEClockSettingsRow() setRow {
 		Detail: func(c *Config) string {
 			rate := ps2EEClockFrom(c)
 			if rate == ps2EEClockAuto {
-				return "Automatic · 75% while PS2 speed is Fastest, the PS2's own clock at Fast and Emulators' own; pick a rate to hold it"
+				return "Automatic · 50% while PS2 speed is Fastest, the PS2's own clock at Fast and Emulators' own; pick a rate to hold it"
 			}
 			if rate == ps2EEClockStock {
 				return "100% · the PS2's own clock, pinned: PS2 speed's Fastest level does not underclock it"
@@ -1616,10 +1659,10 @@ func ps2EEClockSettingsRow() setRow {
 		},
 		Options: func(*Config) []setOption {
 			return []setOption{
-				{Value: ps2EEClockAuto, Label: "Automatic", Note: "PS2 speed chooses: Fastest runs the emulated EE at 75%, Fast and Emulators' own keep the PS2's clock. The rate is written for one launch and put back when RetroArch exits"},
-				{Value: ps2EEClockStock, Label: "100%", Note: "The PS2's own clock at every level, pinned: Fastest's picture trades without the CPU underclock, so no game's timing is affected"},
-				{Value: ps2EEClockFastest, Label: "75%", Note: "Three quarters of the emulated EE's cycles at every level: a real gain in CPU-bound scenes; a game that times itself can stutter"},
-				{Value: "50%", Label: "50%", Note: "Half the emulated EE's cycles at every level: the biggest gain, and the most likely to break a game's timing or audio sync"},
+				{Value: ps2EEClockAuto, Label: "Automatic", Note: "PS2 speed chooses: Fastest runs the emulated EE at 50%, Fast and Emulators' own keep the PS2's clock. The rate is written for one launch and put back when RetroArch exits"},
+				{Value: ps2EEClockStock, Label: "100%", Note: "The PS2's own clock at every level, pinned: Fastest's picture trades and cycle skip without the CPU underclock, so no game's timing is affected"},
+				{Value: "75%", Label: "75%", Note: "Three quarters of the emulated EE's cycles at every level: a real gain in CPU-bound scenes; a game that times itself can stutter"},
+				{Value: ps2EEClockFastest, Label: "50%", Note: "Half the emulated EE's cycles: Fastest's own clock trade, and the most likely to break a game's timing or audio sync"},
 			}
 		},
 		Current: func(c *Config) int { return slices.Index(ps2EEClockRates, ps2EEClockFrom(c)) },
@@ -1630,7 +1673,7 @@ func ps2EEClockSettingsRow() setRow {
 			setStoreString(c, ps2EEClockKey, value)
 			label := value
 			if value == ps2EEClockAuto {
-				label = "Automatic · 75% at Fastest"
+				label = "Automatic · 50% at Fastest"
 			}
 			setToast("PS2 CPU underclock: " + label + " · from the next game")
 		},

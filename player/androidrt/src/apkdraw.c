@@ -750,6 +750,35 @@ static ApakDraw *drawFromBitmap(RBitmap *b) {
     return d;
 }
 
+/* Is this resource a <layer-list>? BackgroundManager and other framework
+ * code type-check drawables as LayerDrawable and call its layer methods. */
+int apak_drawIsLayerList(ApakRes *res, ApakZip *zip, uint32_t id) {
+    char path[512], readErr[128], xmlErr[128];
+    const ApakZipEntry *entry;
+    void *bytes;
+    size_t len = 0;
+    ApakXmlDoc *doc;
+    int root, isLayer = 0;
+    if (!res || !zip) return 0;
+    if (apak_resPath(res, id, path, sizeof path) != 0) return 0;
+    entry = apak_zipFind(zip, path);
+    if (!entry) return 0;
+    readErr[0] = 0;
+    bytes = apak_zipReadAll(zip, entry, APAKDRAW_MAX_READ, &len, readErr, sizeof readErr);
+    if (!bytes) return 0;
+    xmlErr[0] = 0;
+    doc = apak_xmlParse(bytes, len, xmlErr, sizeof xmlErr);
+    free(bytes);
+    if (!doc) return 0;
+    root = apak_xmlRoot(doc);
+    if (root >= 0) {
+        const ApakXmlNode *n = apak_xmlAt(doc, root);
+        if (n && strcmp(n->tag, "layer-list") == 0) isLayer = 1;
+    }
+    apak_xmlClose(doc);
+    return isLayer;
+}
+
 static ApakDraw *loadDrawable(ApakRes *res, ApakZip *zip, uint32_t id, int reqW, int reqH, int dpi, int depth,
                               char *err, size_t cap);
 

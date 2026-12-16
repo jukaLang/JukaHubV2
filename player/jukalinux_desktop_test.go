@@ -155,6 +155,123 @@ func TestJukaLinuxTrayClockOpensTheMonthCard(t *testing.T) {
 	jlx.state.Taskbar = "bottom"
 }
 
+// TestJukaLinuxWallpaperGalleryPicksShippedPicture checks the visual gallery:
+// every shipped picture has a preview card, a click applies it and saves it,
+// the Settings row opens the gallery, and Auto returns to the theme picture.
+func TestJukaLinuxWallpaperGalleryPicksShippedPicture(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	g.frame()
+	hasApp := false
+	for _, app := range jlxDesktopApps(g.cfg) {
+		if app.Internal == "wallpapers" {
+			hasApp = true
+			break
+		}
+	}
+	if !hasApp {
+		t.Fatal("the desktop has no Wallpapers app")
+	}
+	jlxOpenWallpapers(g.cfg)
+	w := jlxWinTop()
+	if w == nil || w.kind != jlxWinWallpapers {
+		t.Fatalf("Wallpapers opened %+v", w)
+	}
+	g.frame()
+	choices := jlxWallpaperChoices()
+	for i := range choices {
+		id := jlxWinID(w, "row:"+strconv.Itoa(i))
+		if _, ok := jlxNavByID(id); !ok {
+			t.Fatalf("the gallery has no card for %q", choices[i].label)
+		}
+	}
+	target := -1
+	for i, c := range choices {
+		if c.key == "neon-horizon" {
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		t.Fatal("the gallery has no Neon Horizon choice")
+	}
+	jlxE2EClick(t, g, jlxWinID(w, "row:"+strconv.Itoa(target)))
+	if jlx.state.Wallpaper != "neon-horizon" || jlxWallpaperID() != "neon-horizon" {
+		t.Fatalf("selecting Neon Horizon set state %q and drew %q", jlx.state.Wallpaper, jlxWallpaperID())
+	}
+	st, err := jlxLoadState(jlx.paths)
+	if err != nil || st.Wallpaper != "neon-horizon" {
+		t.Fatalf("saved state wallpaper = %q, %v; want neon-horizon", st.Wallpaper, err)
+	}
+	for _, wp := range themeWallpaperList {
+		if jlxGalleryTexture(g.r, wp.id) == nil {
+			t.Fatalf("the gallery could not load the preview for %q", wp.id)
+		}
+	}
+
+	// The Settings row opens the same window.
+	jlxWinClose(w, g.cfg)
+	jlxOpenSettings(g.cfg)
+	g.frame()
+	sw := jlxWinTop()
+	rowIdx := -1
+	for i, row := range jlxSettingsRows(g.cfg) {
+		if row.label == "Wallpaper gallery" {
+			rowIdx = i
+			break
+		}
+	}
+	if sw == nil || sw.kind != jlxWinSettings || rowIdx < 0 {
+		t.Fatalf("Settings has no Wallpaper gallery row (window %+v, row %d)", sw, rowIdx)
+	}
+	jlxE2EClick(t, g, jlxWinID(sw, "row:"+strconv.Itoa(rowIdx)))
+	gw := jlxWinTop()
+	if gw == nil || gw.kind != jlxWinWallpapers {
+		t.Fatalf("the Settings row opened %+v, want the Wallpapers window", gw)
+	}
+	g.frame()
+	jlxE2EClick(t, g, jlxWinID(gw, "row:0"))
+	if jlx.state.Wallpaper != "" || jlxWallpaperID() != "midnight-aurora" {
+		t.Fatalf("Auto set state %q and drew %q, want Auto / midnight-aurora", jlx.state.Wallpaper, jlxWallpaperID())
+	}
+}
+
+// TestJukaLinuxBottomDockCentersAppIcons checks the macOS-style dock: the app
+// icons sit centered between the Start mark and the status tray.
+func TestJukaLinuxBottomDockCentersAppIcons(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	g.frame()
+	items := jlxShelfItems(g.cfg)
+	if len(items) < 2 {
+		t.Fatalf("the shelf has %d items", len(items))
+	}
+	left, right := screenWidth, int32(0)
+	for i := range items {
+		h, ok := jlxNavByID(fmt.Sprintf("tb:%d", i))
+		if !ok {
+			t.Fatalf("the shelf has no control for item %d", i)
+		}
+		if h.rect.X < left {
+			left = h.rect.X
+		}
+		if h.rect.X+h.rect.W > right {
+			right = h.rect.X + h.rect.W
+		}
+	}
+	if diff := (left+right)/2 - screenWidth/2; diff < -jlxS(4) || diff > jlxS(4) {
+		t.Fatalf("the dock spans %d..%d, center %d is %d from the screen center", left, right, (left+right)/2, diff)
+	}
+	start, ok := jlxNavByID("tb:start")
+	if !ok || start.rect.X+start.rect.W > left {
+		t.Fatalf("the Start mark is not left of the dock: %+v, dock starts at %d", start.rect, left)
+	}
+	menu, ok := jlxNavByID("tb:menu")
+	if !ok || menu.rect.X < right {
+		t.Fatalf("the status tray is not right of the dock: menu at %+v, dock ends at %d", menu.rect, right)
+	}
+}
+
 // TestJukaLinuxBareDesktopHasItsOwnMenu checks that a right click on the
 // desktop opens the desktop's menu while the shelf keeps its own, and that a
 // row of it does what it says.
@@ -309,6 +426,171 @@ func TestJukaLinuxFilesAsyncStaleResult(t *testing.T) {
 // jlxTestFileKey sends one keyboard event to the desktop.
 func jlxTestFileKey(cfg *Config, sym sdl.Keycode, mod uint16) bool {
 	return jlxKey(&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Sym: sym, Mod: mod}}, cfg)
+}
+
+// TestJukaLinuxGlobalTopBarAndControlCenter drives the macOS-style top bar and
+// its quick-settings panel: the bar menu, the active window title and menu,
+// Control Center by pointer, pad and keyboard, its switches, wallpaper and
+// notifications rows, and the session Lock button.
+func TestJukaLinuxGlobalTopBarAndControlCenter(t *testing.T) {
+	g := newJlxTestRig(t, 1280, 720, 0, false, true)
+	jlxTestUser(t, "u1", "Stepan")
+	g.frame()
+	for _, id := range []string{"gmb:menu", "gmb:title", "gmb:control", "gmb:notify", "gmb:clock"} {
+		if _, ok := jlxNavByID(id); !ok {
+			t.Fatalf("the top bar draws no %q control", id)
+		}
+	}
+	// The brand mark opens the desktop's global menu.
+	g.walk("gmb:menu")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlx.menu.open || jlx.menu.title != jlxName() {
+		t.Fatalf("the top bar menu = open:%v title:%q, want %q", jlx.menu.open, jlx.menu.title, jlxName())
+	}
+	if !jlxTestFileKey(g.cfg, sdl.K_ESCAPE, 0) || jlx.menu.open {
+		t.Fatal("Esc did not close the top bar menu")
+	}
+
+	// A window's title is shown on the bar, and a click opens its own menu.
+	jlxOpenTerminal(g.cfg, "")
+	term := jlxWinTop()
+	g.frame()
+	if icon, title := jlxGlobalTitle(); title != term.title || icon != term.icon {
+		t.Fatalf("top bar title = %q/%q, want %q/%q", title, icon, term.title, term.icon)
+	}
+	if h, ok := jlxNavByID("gmb:title"); !ok {
+		t.Fatal("the top bar title is not a hit while a window is open")
+	} else {
+		x, y := h.center()
+		jlxPointerDown(x, y, false, g.cfg)
+		jlxPointerUp(x, y)
+	}
+	if !jlx.menu.open || jlx.menu.title != term.title {
+		t.Fatalf("top bar title menu = open:%v title:%q, want the window menu %q", jlx.menu.open, jlx.menu.title, term.title)
+	}
+	jlx.menu.open = false
+
+	// A click on the bar's Control Center button opens the panel and keeps
+	// the window behind it in front.
+	if h, ok := jlxNavByID("gmb:control"); !ok {
+		t.Fatal("the top bar Control Center control is missing")
+	} else {
+		x, y := h.center()
+		jlxPointerDown(x, y, false, g.cfg)
+		jlxPointerUp(x, y)
+	}
+	if !jlx.controlCenter {
+		t.Fatal("the top bar Control Center button did not open the panel")
+	}
+	if jlx.activeWin != term.id {
+		t.Fatal("Control Center took the focus from the window behind it")
+	}
+	g.frame()
+	for _, id := range []string{"cc:tile:theme", "cc:tile:dnd", "cc:tile:sound", "cc:tile:display", "cc:wallpaper", "cc:notify", "cc:lock", "cc:settings"} {
+		if _, ok := jlxNavByID(id); !ok {
+			t.Fatalf("Control Center draws no %q control", id)
+		}
+	}
+	g.walk("cc:tile:dnd")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlxNc.dndOn() {
+		t.Fatal("the Do not disturb tile did not turn Do not disturb on")
+	}
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if jlxNc.dndOn() {
+		t.Fatal("the Do not disturb tile did not turn Do not disturb off")
+	}
+
+	// Sound and Display use the desktop's existing mute and dim controls.
+	oldVolNow, oldVolToggle := jlxCCVolumeNow, jlxCCVolumeToggle
+	oldBriNow, oldBriToggle := jlxCCBrightnessNow, jlxCCBrightnessToggle
+	defer func() {
+		jlxCCVolumeNow, jlxCCVolumeToggle = oldVolNow, oldVolToggle
+		jlxCCBrightnessNow, jlxCCBrightnessToggle = oldBriNow, oldBriToggle
+	}()
+	vol, muted, volToggles := 40, false, 0
+	jlxCCVolumeNow = func() (int, bool) { return vol, true }
+	jlxCCVolumeToggle = func(*Config) int {
+		volToggles++
+		muted = !muted
+		if muted {
+			vol = 0
+		} else {
+			vol = 40
+		}
+		return vol
+	}
+	g.walk("cc:tile:sound")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if volToggles != 1 || !muted {
+		t.Fatalf("Sound tile toggles=%d muted=%v, want one mute", volToggles, muted)
+	}
+	briToggles := 0
+	jlxCCBrightnessNow = func() (int, bool) { return 80, true }
+	jlxCCBrightnessToggle = func(*Config) int { briToggles++; return 0 }
+	g.walk("cc:tile:display")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if briToggles != 1 {
+		t.Fatalf("Display tile toggles=%d, want one dim toggle", briToggles)
+	}
+
+	// The keyboard shortcut toggles the panel from anywhere on the desktop.
+	if !jlxTestFileKey(g.cfg, sdl.K_c, sdl.KMOD_GUI|sdl.KMOD_SHIFT) || jlx.controlCenter {
+		t.Fatal("Super+Shift+C did not close Control Center")
+	}
+	if !jlxTestFileKey(g.cfg, sdl.K_c, sdl.KMOD_GUI|sdl.KMOD_SHIFT) || !jlx.controlCenter {
+		t.Fatal("Super+Shift+C did not open Control Center")
+	}
+	g.frame()
+	// The Wallpaper row opens the gallery and closes the panel.
+	g.walk("cc:wallpaper")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if jlx.controlCenter {
+		t.Fatal("the Wallpaper row left Control Center open")
+	}
+	if top := jlxWinTop(); top == nil || top.kind != jlxWinWallpapers {
+		t.Fatal("the Wallpaper row did not open the Wallpapers gallery")
+	}
+	jlxWinClose(jlxWinTop(), g.cfg)
+
+	// The Notifications row opens the notification center;
+	// B closes Control Center and gives the window its focus again.
+	if !jlxTestFileKey(g.cfg, sdl.K_c, sdl.KMOD_GUI|sdl.KMOD_SHIFT) || !jlx.controlCenter {
+		t.Fatal("Super+Shift+C did not reopen Control Center")
+	}
+	g.frame()
+	g.walk("cc:notify")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if !jlx.notifyPanel || jlx.controlCenter {
+		t.Fatalf("the Notifications row = panel:%v control:%v, want the notification center", jlx.notifyPanel, jlx.controlCenter)
+	}
+	jlxNotifyPanelClose()
+	if !jlxTestFileKey(g.cfg, sdl.K_n, sdl.KMOD_GUI) || !jlx.notifyPanel {
+		t.Fatal("Super+N did not reopen the notification center")
+	}
+	jlxNotifyPanelClose()
+	if !jlxTestFileKey(g.cfg, sdl.K_c, sdl.KMOD_GUI|sdl.KMOD_SHIFT) || !jlx.controlCenter {
+		t.Fatal("Super+Shift+C did not open Control Center for the pad test")
+	}
+	g.frame()
+	g.press(sdl.CONTROLLER_BUTTON_B)
+	if jlx.controlCenter {
+		t.Fatal("B did not close Control Center")
+	}
+	if jlx.focusID != term.focus {
+		t.Fatalf("closing Control Center left the focus on %q, want the window's %q", jlx.focusID, term.focus)
+	}
+
+	// Lock is the session action on the panel's footer.
+	if !jlxTestFileKey(g.cfg, sdl.K_c, sdl.KMOD_GUI|sdl.KMOD_SHIFT) || !jlx.controlCenter {
+		t.Fatal("Super+Shift+C did not open Control Center for Lock")
+	}
+	g.frame()
+	g.walk("cc:lock")
+	g.press(sdl.CONTROLLER_BUTTON_A)
+	if jlx.screen != jlxScreenLogin || jlx.controlCenter {
+		t.Fatalf("Lock left screen=%v controlCenter=%v, want the sign-in screen", jlx.screen, jlx.controlCenter)
+	}
 }
 
 // jlxTestOpenFolder puts a Files window on dir and waits for its list.

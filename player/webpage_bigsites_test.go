@@ -204,7 +204,7 @@ func bigSiteCSSBytes(value string) int {
 
 func (h *headlessBrowser) loadBigSite(name, site string) (*webDocument, *webLayout, *bigSiteCSSStats, []webRule) {
 	h.t.Helper()
-	html, baseURL, sheets := loadBigSiteFixtures(h.t, site)
+	html, baseURL, sheets := loadBigSiteFixtures(h.t.(*testing.T), site)
 	doc := parseWebPageWithLinkedSheets(html, "", baseURL, sheets)
 	if doc == nil {
 		h.t.Fatalf("%s: parseWebPageWithLinkedSheets returned nil", site)
@@ -222,8 +222,8 @@ func (h *headlessBrowser) loadBigSite(name, site string) (*webDocument, *webLayo
 	}
 	h.paintPage(doc, layout, 0)
 
-	stats := analyzeBigSiteCSS(h.t, site, html, sheets)
-	rules := bigSiteRules(h.t, site, html, sheets)
+	stats := analyzeBigSiteCSS(h.t.(*testing.T), site, html, sheets)
+	rules := bigSiteRules(h.t.(*testing.T), site, html, sheets)
 	h.t.Logf("%s: %d blocks, %d rows, %d stickies, %d layers, %d positioned, %d boxes",
 		site, len(doc.Blocks), len(layout.Rows), len(doc.Stickies), len(doc.Layers),
 		len(doc.Positioned), len(doc.Boxes))

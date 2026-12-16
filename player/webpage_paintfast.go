@@ -106,7 +106,7 @@ func webBuildPaintRuns(runs []webRunPos) []webPaintRun {
 		}
 		w, h := int32(0), int32(0)
 		if run.Font != nil {
-			if fw, fh, err := run.Font.SizeUTF8(run.Text); err == nil {
+			if fw, fh, err := webTextSize(run.Font, run.Text); err == nil {
 				w, h = int32(fw), int32(fh)
 			}
 		}
@@ -115,7 +115,7 @@ func webBuildPaintRuns(runs []webRunPos) []webPaintRun {
 			if run.Font != spaceFont {
 				spaceFont, spaceW = run.Font, -1
 				if run.Font != nil {
-					if sw, _, err := run.Font.SizeUTF8(" "); err == nil {
+					if sw, _, err := webTextSize(run.Font, " "); err == nil {
 						spaceW = int32(sw)
 					}
 				}

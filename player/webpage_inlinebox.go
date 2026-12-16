@@ -367,7 +367,7 @@ func (l *webLayouter) inlineBlockSpan(runs []webRun, limit int) (outer, inner in
 			if strings.HasPrefix(run.Text, " ") && i > 0 {
 				text = " " + text
 			}
-			w, _, err := font.SizeUTF8(text)
+			w, _, err := webTextSize(font, text)
 			if err != nil {
 				return 0, 0, 0
 			}
@@ -414,7 +414,7 @@ func webInlineTrim(font *ttf.Font, text string, room int32, textOverflow int) st
 		return ellipsizeRaw(font, text, room)
 	}
 	return webClipWordToWidth(text, room, func(s string) int32 {
-		w, _, err := font.SizeUTF8(s)
+		w, _, err := webTextSize(font, s)
 		if err != nil {
 			return 0
 		}
@@ -427,7 +427,7 @@ func webInlineRunWidth(r webRunPos) int32 {
 	if r.Font == nil {
 		return 0
 	}
-	w, _, err := r.Font.SizeUTF8(r.Text)
+	w, _, err := webTextSize(r.Font, r.Text)
 	if err != nil {
 		return 0
 	}

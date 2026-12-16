@@ -76,6 +76,57 @@ var webBoldFaces = struct {
 // size. The run falls back to the face it would otherwise use.
 var webFailedFaces = map[string]bool{}
 
+// webTextSizeKey identifies one measured string in one face.
+type webTextSizeKey struct {
+	font *ttf.Font
+	text string
+}
+
+// webTextSizeCache remembers font.SizeUTF8 answers across layouts. A page
+// whose positioned layers move every frame is laid out again each frame, and
+// the same words were measured through cgo again and again (layout, container
+// boxes, boxFlowRect, paint runs). Faces are never closed, so the pointer is a
+// stable key. The cache is bounded; when full it drops the older half.
+var webTextSizeCache = struct {
+	sync.Mutex
+	entries map[webTextSizeKey][2]int32
+	order   []webTextSizeKey
+}{entries: make(map[webTextSizeKey][2]int32, 1024)}
+
+const webTextSizeCacheMax = 16384
+
+// webTextSize is font.SizeUTF8 with the answer remembered across layouts.
+func webTextSize(font *ttf.Font, text string) (int, int, error) {
+	if font == nil {
+		return 0, 0, nil
+	}
+	key := webTextSizeKey{font: font, text: text}
+	webTextSizeCache.Lock()
+	if got, ok := webTextSizeCache.entries[key]; ok {
+		webTextSizeCache.Unlock()
+		return int(got[0]), int(got[1]), nil
+	}
+	webTextSizeCache.Unlock()
+	w, h, err := font.SizeUTF8(text)
+	if err != nil {
+		return w, h, err
+	}
+	webTextSizeCache.Lock()
+	if _, ok := webTextSizeCache.entries[key]; !ok {
+		if len(webTextSizeCache.entries) >= webTextSizeCacheMax {
+			drop := webTextSizeCache.order[:len(webTextSizeCache.order)/2]
+			for _, k := range drop {
+				delete(webTextSizeCache.entries, k)
+			}
+			webTextSizeCache.order = append(webTextSizeCache.order[:0], webTextSizeCache.order[len(drop):]...)
+		}
+		webTextSizeCache.entries[key] = [2]int32{int32(w), int32(h)}
+		webTextSizeCache.order = append(webTextSizeCache.order, key)
+	}
+	webTextSizeCache.Unlock()
+	return w, h, nil
+}
+
 // webFontIsBold reports whether font carries real weight: a bold cut or an
 // SDL_ttf-emboldened copy the reader opened.
 func webFontIsBold(font *ttf.Font) bool {

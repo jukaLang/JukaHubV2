@@ -471,7 +471,7 @@ func TestBrowserHeadlessPositiveLayerSitsUnderAHigherLabel(t *testing.T) {
 		body{margin:0;background:#ffffff;font:20px/30px sans-serif}
 		.bar{position:fixed;left:0;top:0;width:400px;height:100px;background:#00aa00;padding-left:10px;z-index:10}
 		.barctx{position:relative;z-index:0;width:380px;height:80px}
-		.label{position:relative;z-index:5;width:300px;height:40px;background:#00aa00}
+		.label{position:relative;z-index:5;width:300px;height:60px;background:#00aa00}
 		.neg{position:absolute;left:0;top:0;width:360px;height:70px;background:#ff0000;z-index:-1}
 		.ctx{position:relative;z-index:0;left:0;top:0;width:320px;height:60px}
 		.badge{position:absolute;left:0;top:0;width:100px;height:50px;background:#0000ff;z-index:2}

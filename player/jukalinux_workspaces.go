@@ -166,6 +166,7 @@ func jlxTaskViewOpen() {
 	jlx.menu.open = false
 	jlx.clockOpen = false
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.switcher.open = false
 	jlx.adjust = jlxAdjust{}
 	jlx.taskView = true

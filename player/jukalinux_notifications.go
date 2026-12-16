@@ -297,6 +297,7 @@ func jlxNotifyPanelOpen() {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlx.controlCenter = false
 	jlx.taskView = false
 	jlx.switcher.open = false
 	jlx.adjust = jlxAdjust{}
@@ -702,7 +703,7 @@ func jlxNotifyDrawRow(r *sdl.Renderer, config *Config, L jlxPalette, n jlxNotifi
 // ── Banners ──────────────────────────────────────────────────────────────
 
 func jlxNotifyDrawBanners(r *sdl.Renderer, config *Config, L jlxPalette) {
-	if r == nil || jlx.notifyPanel || jlx.startOpen || jlx.taskbarMenu || jlx.menu.open ||
+	if r == nil || jlx.notifyPanel || jlx.controlCenter || jlx.startOpen || jlx.taskbarMenu || jlx.menu.open ||
 		jlx.clockOpen || jlx.switcher.open || jlx.adjust.win != 0 || jlx.pendingApp != nil {
 		return
 	}
@@ -784,14 +785,15 @@ func jlxNotifyBellSize() int32 {
 func jlxDrawNotifyBell(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect) {
 	m := jlxM()
 	unread := jlxNc.unread()
-	if jlx.focusID == "tb:notify" {
+	focused := jlx.focusID == "tb:notify" || jlx.focusID == "gmb:notify"
+	if focused {
 		jlxPanel(r, sdl.Rect{X: rect.X - jlxS(3), Y: rect.Y - jlxS(3), W: rect.W + jlxS(6), H: rect.H + jlxS(6)}, jlxS(9), L.raised, L.accent)
 	}
 	ink := L.muted
 	if unread > 0 {
 		ink = L.ink
 	}
-	if jlx.focusID == "tb:notify" {
+	if focused {
 		ink = L.accent
 	}
 	// A bell at any tray size: a handle, a rounded shoulder, a flared skirt,

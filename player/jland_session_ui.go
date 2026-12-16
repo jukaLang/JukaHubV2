@@ -85,6 +85,12 @@ var jlandUI struct {
 	// is the player's word on the always-on chat feed (hold L2).
 	relayInput string
 	chatHidden bool
+	// chatScroll is how many wrapped chat lines are scrolled up from the
+	// newest line in the full chat box; chatTotal and chatVisible are what the
+	// last draw laid out, so the scroll can be clamped to the history.
+	chatScroll  int
+	chatTotal   int
+	chatVisible int
 
 	rowsAt    uint64
 	rowSig    string
@@ -149,18 +155,19 @@ func jlandJoinSubmit(text string) {
 	jlandUI.rowsAt = 0
 }
 
-// jlandChatSubmit sends what was typed in the keyboard's session-chat field.
+// jlandChatSubmit sends what was typed in the keyboard's chat field.
 func jlandChatSubmit(text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
-	if err := jlandNetSay(text); err != nil {
+	if err := jlandChatSend(text); err != nil {
 		ShowToast(err.Error(), ToastKindWarning)
 		return
 	}
 	PlayActivateSound()
 	if jlandUI.sheet == jlandSheetNone {
 		jlandUI.sheet = jlandSheetChat
+		jlandUI.chatScroll = 0
 	}
 	jlandUI.rowSig = ""
 	jlandUI.rowsAt = 0
@@ -411,19 +418,16 @@ func jlandToggleChatFeed() {
 	}
 }
 
-// jlandQuickChat opens the keyboard on the session's chat (tap L2, or T):
-// the quick way to say something without leaving the world. Without a session
-// it opens the session sheet, where a world can be hosted or joined.
+// jlandQuickChat opens the full chat box on screen (tap L2, or T): the
+// conversation, the Discord channel's log and the way to say something. It
+// works alone as well as in a session, so the community chat is readable from
+// JukaLand without hosting or joining a world first.
 func jlandQuickChat() {
 	if jlandRT.paused || jlandSheetOpen() {
 		return
 	}
-	if !jlandNet.active() {
-		jlandOpenSessionSheet()
-		return
-	}
 	jlandUI.chatHidden = false
-	vkOpenJLandChat()
+	jlandOpenChatSheet()
 }
 
 // jlandChatRows builds the chat sheet's rows.
@@ -521,17 +525,21 @@ func jlandOpenSessionSheet() {
 	PlayActivateSound()
 }
 
-// jlandOpenChatSheet opens the session chat.
+// jlandOpenChatSheet opens the full chat box. It shows the Discord channel
+// even with no session, so opening it asks for the chat history and wakes the
+// community connection instead of waiting for Chat to be opened first.
 func jlandOpenChatSheet() {
-	if !jlandNet.active() {
-		ShowToast("Join a session to chat in the game", ToastKindInfo)
-		return
-	}
 	jlandUI.sheet = jlandSheetChat
 	jlandUI.focus = 0
+	jlandUI.chatScroll = 0
+	jlandUI.chatTotal, jlandUI.chatVisible = 0, 0
 	jlandUI.rows = nil
 	jlandUI.rowSig = ""
 	jlandUI.rowsAt = 0
+	chatEnsureLoaded()
+	chatDiscordWanted.Store(true)
+	chatEnsureSync()
+	chatWakeSync()
 	jlandSheetRefresh(sdl.GetTicks64())
 	PlayActivateSound()
 }
@@ -636,7 +644,7 @@ func jlandSheetActivate(config *Config, i int) {
 // jlandSayFromSheet sends a quick phrase and keeps the sheet up, so a pad can
 // talk without leaving the world.
 func jlandSayFromSheet(text string) {
-	if err := jlandNetSay(text); err != nil {
+	if err := jlandChatSend(text); err != nil {
 		ShowToast(err.Error(), ToastKindWarning)
 		return
 	}
@@ -645,6 +653,16 @@ func jlandSayFromSheet(text string) {
 
 // jlandSheetPad answers a pad press while a sheet is up.
 func jlandSheetPad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
+	if jlandUI.sheet == jlandSheetChat {
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
+			jlandChatScrollBy(jlandChatPage())
+			return jlandHandled
+		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+			jlandChatScrollBy(-jlandChatPage())
+			return jlandHandled
+		}
+	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
 		jlandSheetMove(-1)
@@ -668,6 +686,16 @@ func jlandSheetPad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 
 // jlandSheetKey answers a key press while a sheet is up.
 func jlandSheetKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
+	if jlandUI.sheet == jlandSheetChat {
+		switch e.Keysym.Sym {
+		case sdl.K_PAGEUP:
+			jlandChatScrollBy(jlandChatPage())
+			return jlandHandled
+		case sdl.K_PAGEDOWN:
+			jlandChatScrollBy(-jlandChatPage())
+			return jlandHandled
+		}
+	}
 	switch e.Keysym.Sym {
 	case sdl.K_UP:
 		jlandSheetMove(-1)
@@ -748,9 +776,13 @@ func jlandSheetInfo() (string, string) {
 	return "Multiplayer", "Share the world you are in, or join a friend's"
 }
 
-// jlandDrawSheet paints the session or chat sheet over the game.
+// jlandDrawSheet paints the session sheet or the full chat box over the game.
 func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	if r == nil || config == nil || jlandUI.sheet == jlandSheetNone || view.W <= 0 || view.H <= 0 {
+		return
+	}
+	if jlandUI.sheet == jlandSheetChat {
+		jlandDrawChatBox(r, config, view)
 		return
 	}
 	jlandUI.chatAt = sdl.GetTicks64()
@@ -859,6 +891,193 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+6)
 }
 
+// jlandChatBoxFill is the opaque surface of the chat box and the corner feed
+// chips: the world underneath never shows through the chat text.
+func jlandChatBoxFill() sdl.Color { return overlayCardFill() }
+
+// jlandChatSheetInfo names the chat box's header.
+func jlandChatSheetInfo() (string, string) {
+	if jlandNet.active() {
+		detail := "Session chat"
+		if jlandNet.bridgeDiscord {
+			detail = "Session and Discord chat"
+		}
+		if jlandNet.roomName != "" {
+			detail = jlandNet.roomName + " · " + detail
+		}
+		return "Chat", detail
+	}
+	return "Chat", "Discord community"
+}
+
+// jlandChatPage is how many lines L1/R1 and Page Up/Down scroll the chat box.
+func jlandChatPage() int {
+	if jlandUI.chatVisible > 1 {
+		return jlandUI.chatVisible - 1
+	}
+	return 4
+}
+
+// jlandChatScrollBy moves the chat box's log, clamped to the history.
+func jlandChatScrollBy(delta int) {
+	if jlandUI.sheet != jlandSheetChat {
+		return
+	}
+	jlandUI.chatScroll += delta
+	if jlandUI.chatScroll < 0 {
+		jlandUI.chatScroll = 0
+	}
+	if maxScroll := jlandUI.chatTotal - jlandUI.chatVisible; jlandUI.chatScroll > maxScroll {
+		jlandUI.chatScroll = max(0, maxScroll)
+	}
+	PlayNavSound()
+}
+
+// jlandDrawChatBox paints the full chat box: an opaque card over the dimmed
+// world, a large scrollable log of the session and Discord conversation, and
+// the input rows under it. It is drawn for both the JukaLand screen and the
+// Browser's offline JukaLand page.
+func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
+	jlandUI.chatAt = sdl.GetTicks64()
+	jlandUI.view = view
+	jlandSheetRefresh(jlandUI.chatAt)
+
+	font := FontForRole(config, TypeBody)
+	hintFont, _ := getCachedFont(config, "small")
+	if font == nil || hintFont == nil {
+		return
+	}
+
+	cardW := min(view.W-32, int32(1120))
+	cardH := view.H - 16
+	if cardW <= 0 || cardH <= 0 {
+		return
+	}
+	card := sdl.Rect{X: view.X + (view.W-cardW)/2, Y: view.Y + 8, W: cardW, H: cardH}
+	jlandUI.card = card
+
+	title, detail := jlandChatSheetInfo()
+	header := UIPanelHeader(title, detail, "gamepad")
+	headerH := UIPanelHeaderBand(config, header, 12)
+	hintH := int32(hintFont.Height()) + 18
+	rows := jlandUI.rows
+	if capRows := jlandSheetRowCap(config, view); len(rows) > capRows {
+		rows = rows[:capRows]
+		if jlandUI.focus >= len(rows) {
+			jlandUI.focus = 0
+		}
+	}
+
+	// The rows sit under the log. On a short view they shrink to keep at
+	// least three lines of the conversation visible.
+	rowH := jlandSheetRowH
+	gap := jlandSheetRowGap
+	n := len(rows)
+	avail := card.H - headerH - hintH - 8
+	rowArea := int32(0)
+	if n > 0 {
+		rowArea = int32(n)*rowH + int32(n-1)*gap
+		minLog := int32(hintFont.Height())*3 + 18
+		if avail-rowArea < minLog {
+			spare := avail - minLog - int32(n-1)*gap
+			if spare < int32(n)*jlandSheetMinRowH {
+				spare = int32(n) * jlandSheetMinRowH
+			}
+			rowH = max(jlandSheetMinRowH, spare/int32(n))
+			rowArea = int32(n)*rowH + int32(n-1)*gap
+			if rowArea > avail {
+				rowArea = avail
+			}
+		}
+	}
+	logH := avail - rowArea
+	if logH < int32(hintFont.Height())+8 {
+		logH = int32(hintFont.Height()) + 8
+	}
+
+	drawOverlayScrim(r)
+	drawGlassSheet(r, card, jlandChatBoxFill())
+	drawOverlayCardAccent(r, card.X, card.Y, card.W)
+	UIPageHeaderDraw(r, config, overlayHeaderOnCard(header, card))
+
+	logRect := sdl.Rect{X: card.X + OverlayPadX, Y: card.Y + headerH, W: card.W - 2*OverlayPadX, H: logH}
+	if logRect.H > 0 {
+		fillRoundedRect(r, logRect.X, logRect.Y, logRect.W, logRect.H, 12, glassSheetDeepFill())
+		strokeRoundedRect(r, logRect.X, logRect.Y, logRect.W, logRect.H, 12, 1, glassSheetEdge())
+	}
+
+	innerW := logRect.W - 24
+	lineH := int32(hintFont.Height()) + 6
+	texts := make([]string, 0, 32)
+	inks := make([]sdl.Color, 0, 32)
+	for _, line := range jlandChatLogLines() {
+		name := line.Name
+		if name == "" {
+			name = "Guest"
+		}
+		text := name + ": " + line.Text
+		ink := ColorTextPrimary()
+		if line.Source == "discord" {
+			text = "# " + name + ": " + line.Text
+			ink = glassAccent()
+		}
+		text = jlandChatLineLabel(text, line)
+		for _, wrapped := range wrapTextLinesRaw(hintFont, text, innerW, 4) {
+			texts = append(texts, wrapped)
+			inks = append(inks, ink)
+		}
+	}
+
+	visible := int((logRect.H - 12) / lineH)
+	if visible < 1 {
+		visible = 1
+	}
+	jlandUI.chatTotal, jlandUI.chatVisible = len(texts), visible
+	maxScroll := max(0, len(texts)-visible)
+	if jlandUI.chatScroll > maxScroll {
+		jlandUI.chatScroll = maxScroll
+	}
+	if jlandUI.chatScroll < 0 {
+		jlandUI.chatScroll = 0
+	}
+	if len(texts) == 0 {
+		msg := "No chat messages yet"
+		mw, mh := measureText(hintFont, msg)
+		renderText(r, config, hintFont, msg, ColorTextSecondary(), logRect.X+(logRect.W-mw)/2, logRect.Y+(logRect.H-mh)/2)
+	} else {
+		end := len(texts) - jlandUI.chatScroll
+		start := end - visible
+		if start < 0 {
+			start = 0
+		}
+		y := logRect.Y + 6
+		for i := start; i < end; i++ {
+			renderText(r, config, hintFont, texts[i], inks[i], logRect.X+12, y)
+			y += lineH
+		}
+	}
+
+	y := logRect.Y + logRect.H + 6
+	jlandUI.count = 0
+	for i, row := range rows {
+		if i >= len(jlandUI.rects) {
+			break
+		}
+		rect := sdl.Rect{X: card.X + OverlayPadX, Y: y, W: card.W - 2*OverlayPadX, H: rowH}
+		if rect.Y+rect.H > card.Y+card.H-hintH {
+			break
+		}
+		drawGlassRow(r, config, rect, row.label, row.detail, font, glassState{Focused: i == jlandUI.focus})
+		jlandUI.rects[i] = rect
+		jlandUI.count++
+		y += rowH + gap
+	}
+
+	hint := hintLine(FooterHint{Button: "A", Label: "Select"}, FooterHint{Button: "L1/R1", Label: "Scroll"}, FooterHint{Button: "B", Label: "Close"})
+	hw, _ := measureText(hintFont, hint)
+	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+4)
+}
+
 // jlandChatLineLabel is a feed line with what Discord has done with this
 // device's copy: "…" while it waits, "not sent" when it was refused. Other
 // people's lines carry no state and are left as they are.
@@ -891,13 +1110,13 @@ func jlandDrawChatFeed(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom
 	// It used to fade away twenty seconds after the last line, so a friend's
 	// message could land on a screen with nothing on it; hiding it is the
 	// player's own choice now — hold L2 (jlandToggleChatFeed).
-	alpha := uint8(255)
 	if jlandUI.chatHidden {
 		hint := "Chat hidden · hold L2"
 		tw, th := measureText(font, hint)
 		chip := sdl.Rect{X: view.X + 10, Y: hudBottom - th - 12, W: tw + 16, H: th + 6}
-		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 110))
-		renderText(r, config, font, hint, WithAlpha(ColorTextSecondary(), 170), chip.X+8, chip.Y+3)
+		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatBoxFill())
+		strokeRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, 1, glassSheetEdge())
+		renderText(r, config, font, hint, ColorTextSecondary(), chip.X+8, chip.Y+3)
 		return
 	}
 	n := min(len(feed), 4)
@@ -917,10 +1136,11 @@ func jlandDrawChatFeed(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom
 		text = ellipsize(font, jlandChatLineLabel(text, line), width-16)
 		tw, th := measureText(font, text)
 		chip := sdl.Rect{X: view.X + 10, Y: y, W: tw + 16, H: th + 6}
-		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, uint8(150*alpha/255)))
-		ink := WithAlpha(ColorTextPrimary(), alpha)
+		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatBoxFill())
+		strokeRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, 1, glassSheetEdge())
+		ink := ColorTextPrimary()
 		if line.Source == "discord" {
-			ink = WithAlpha(glassAccent(), alpha)
+			ink = glassAccent()
 		}
 		renderText(r, config, font, text, ink, chip.X+8, chip.Y+3)
 		y += lineH + 4

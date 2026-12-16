@@ -46,8 +46,8 @@ func TestPS2EEClockRatesAreArmsx2sOwn(t *testing.T) {
 	if ps2EEClockRates[0] != ps2EEClockAuto {
 		t.Errorf("the row starts at %q, want Automatic first", ps2EEClockRates[0])
 	}
-	if ps2EEClockFastest != "75%" {
-		t.Errorf("Fastest underclocks to %q, want the EE at 75%%", ps2EEClockFastest)
+	if ps2EEClockFastest != "50%" {
+		t.Errorf("Fastest underclocks to %q, want the EE at 50%%", ps2EEClockFastest)
 	}
 }
 
@@ -72,10 +72,10 @@ func TestPS2EEClockWritesOnlyWhenPinned(t *testing.T) {
 	if !changed || !strings.Contains(text, `armsx2_ee_cycle_rate = "75%"`) {
 		t.Fatalf("the underclock did not reach the options text:\n%s", text)
 	}
-	// The levels still never carry it: a game's own timing is not theirs.
+	// The levels still never carry the EE clock: it is the hook's and the row's.
 	for _, level := range []string{emuSpeedFast, emuSpeedFastest} {
 		for _, o := range emuSpeedTableFor(ps2CoreName, level) {
-			if o.Key == "armsx2_ee_cycle_rate" || o.Key == "armsx2_ee_cycle_skip" {
+			if o.Key == "armsx2_ee_cycle_rate" {
 				t.Errorf("level %q writes the cycle hack %s", level, o.Key)
 			}
 		}
@@ -118,7 +118,7 @@ func TestPS2AccurateRetryBeatsTheAutomaticUnderclock(t *testing.T) {
 	if got := raScopeRead(t, opt); got != pre {
 		t.Fatalf("the accurate retry's start wrote the level's CPU trades:\n%s", got)
 	}
-	// And the retry's own clock is the PS2's, not the level's 75%.
+	// And the retry's own clock is the PS2's, not the level's 50%.
 	var clock string
 	for _, v := range ps2AccurateOptionValues() {
 		if v.Key == "armsx2_ee_cycle_rate" {
@@ -250,7 +250,7 @@ func TestClockRowsAreRegisteredAndVisible(t *testing.T) {
 		var underclock int
 		want := []string{"Automatic", "100%", "75%", "50%"}
 		if id == dolphinClockKey {
-			want = []string{"100%", "80%", "50%"}
+			want = []string{"100%", "80%", "50%", "20%", "10%", "5%"}
 			underclock = 1
 		} else {
 			underclock = 2
@@ -391,7 +391,7 @@ func TestPS2EEClockAutomaticFollowsTheLevel(t *testing.T) {
 		level string
 		want  string
 	}{
-		{"automatic on the A133P", "", "75%"},
+		{"automatic on the A133P", "", "50%"},
 		{"Fast", emuSpeedFast, ""},
 		{"Emulators' own", emuSpeedOwn, ""},
 	}
@@ -505,7 +505,7 @@ func TestDolphinClockAtStockIsExtremesUnderclockOnTheSlowChip(t *testing.T) {
 	dolphinSpeedPrepare(launcher, game)
 
 	applied := raScopeRead(t, opt)
-	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.50"`) {
+	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.10"`) {
 		t.Fatalf("Automatic on the A133P did not write Aggressive's clock:\n%s", applied)
 	}
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {

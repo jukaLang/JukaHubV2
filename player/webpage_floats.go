@@ -526,7 +526,7 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 		b.Style.Indent = max(b.Style.Indent-cssML, 0)
 		b.Style.IndentRight = max(b.Style.IndentRight-cssMR, 0)
 	}
-	sub := &webLayout{RowH: l.rowH}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
 		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized,

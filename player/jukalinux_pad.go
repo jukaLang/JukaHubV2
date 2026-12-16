@@ -215,6 +215,7 @@ func jlxSwitcherOpen(step int) bool {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlxAdjustEnd(false)
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()

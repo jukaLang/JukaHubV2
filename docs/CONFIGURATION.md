@@ -831,13 +831,21 @@ EFB invalidations (`dolphin_efb_access_defer_invalidation`), async audio
 (`dolphin_rush_presentation`) and vsync off; `extreme` adds everything Fastest
 does and the last CPU lever of the core's own table that still lets a game
 boot — the emulated GameCube CPU at 80% of its clock
-(`dolphin_cpu_clock_rate` `0.80`, a fifth fewer emulated cycles; 50% is not
-written because it stalls boot sequences that count cycles, and the CPU clock
-row still overrides it) — plus the core's own on-screen messages off
-(`dolphin_osd_enabled`) and RetroArch no longer pacing itself on the audio
-clock (`audio_sync` off); `own` writes nothing of the level (the frame-skipping
-and CPU-clock rows still apply); `auto` is `extreme` on the A133P (Smart Pro,
-Brick, Brick Pro, Hammer) and `fastest` on the A523 (Smart Pro S). **Fast,
+(`dolphin_cpu_clock_rate` `0.80`, a fifth fewer emulated cycles) — plus the core's
+own on-screen messages off (`dolphin_osd_enabled`) and RetroArch no longer
+pacing itself on the audio clock (`audio_sync` off); `aggressive` adds the
+fastest clock the core's table takes, 10% (`dolphin_cpu_clock_rate` `0.10`), and
+Dolphin's own throttle at unlimited (`dolphin_emulation_speed` `0.0`), with VI
+Skip on. It also forces every remaining fast-path switch on: fast depth
+calculation, copy filter off, fast texture sampling, fastmem arena, skip GC
+BIOS, force progressive, `pal60`, early XFB output, EFB/XFB-to-texture paths,
+mipmap detection off, bounding box off, pixel lighting off, vertex rounding off
+and per-query enable off. It can freeze an intro or break timing that counts
+cycles; the CPU clock row still overrides it, and the row now also offers 20%,
+10% and 5% stops. `own` writes nothing of the level (the
+frame-skipping and CPU-clock rows still apply); `auto` is `aggressive` on the
+A133P (Smart Pro, Brick, Brick Pro, Hammer) and `fastest` on the A523 (Smart
+Pro S). **Fast,
 Fastest and Extreme write Dolphin's stock VI Skip off** (`dolphin_vi_skip`), not
 merely omit it: an old level left `enabled` in the options file, and a level
 that omitted the key would preserve that intro-screen stop. A game's own
@@ -875,7 +883,7 @@ emulation (`dolphin_efb_emulate_format_changes` off), so Fastest only writes
 the fast value where a file holds another one, and an `enabled` you set for a
 game that needs it stays. `dolphin_no_mipmapping` is not among them: the core
 declares it only for macOS builds. Beyond the levels, `gamecubeCpuClock` (the emulated
-clock, `1.00`/`0.80`/`0.50`, the core's own stops) and `gamecubeFrameskip`
+clock, `1.00`/`0.80`/`0.50`/`0.20`/`0.10`/`0.05`, the core's own stops) and `gamecubeFrameskip`
 (`auto`/`on`/`off`, Dolphin's VI Skip) are the player's own rows, written for
 one launch; `auto` keeps the level's off and only `on` turns VI Skip on — a
 measured frame rate no longer turns it on for a game. The emulated CPU's clock is 100% unless chosen:
@@ -947,15 +955,24 @@ start only.
 `ps2EEClockRate` (`"auto"`/`"100%"`/`"75%"`/`"50%"`, default `"auto"`) is
 Settings → Emulation → **PS2 CPU underclock**: the emulated EE's clock
 (`armsx2_ee_cycle_rate`, ARMSX2's own option). `auto` (**Automatic**) follows
-**PS2 speed**: **Fastest** runs the EE at 75%, **Fast** and **Emulators' own**
+**PS2 speed**: **Fastest** runs the EE at 50%, **Fast** and **Emulators' own**
 keep the PS2's clock. A rate pins that clock at every level — `100%` is how a
 game that needs its own timing keeps it at Fastest — and the launch writes it
 for that start only (journalled and put back when RetroArch exits; the
 accurate-timing crash retry, `player/ps2_video.go`, writes the core's own
 100%). ARMSX2's own text is that any non-default rate "may crash or make games
 run too slow", so only the level that already trades the whole picture for
-frames spends it by default, and the cycle skip (`ps2CycleSkip`) stays the
-measured governor's and the player's. See
+frames spends it by default. At Fastest, RetroArch also turns `video_vsync`
+and `audio_sync` off for that launch.
+
+`ps2CycleSkip` (`"auto"`/`"disabled"`/`"mild"`/`"moderate"`/`"maximum"`, default
+`"auto"`) is Settings → Emulation → **PS2 cycle skip** (`armsx2_ee_cycle_skip`,
+ARMSX2's own option). `auto` means **Fastest** writes `maximum` when the options
+file still holds ARMSX2's default `disabled` (a value set in Core Options stays),
+and below Fastest the measured frameskip governor chooses (`mild` for a dip,
+`moderate` under 60%, `maximum` under 30%). `disabled` (**Off**) pins no cycle
+skip even at Fastest; any other value pins that skip at every level. All are
+written for one start only. See
 [GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
 
 `led_brightness` (int, 0–100, default 100) trims every policy's colour, so it

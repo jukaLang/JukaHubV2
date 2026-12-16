@@ -1,14 +1,17 @@
 package main
 
-// jland_chat_key_test.go — the chat key and the always-on feed.
+// jland_chat_key_test.go — the chat key, the full chat box and the always-on
+// feed.
 //
-// Juka's rules (2026-12-05): the chat is on screen the whole time a session
-// runs, L2 is the chat key — a tap opens the quick-chat keyboard, a hold hides
-// or shows the feed — and the session sheet is R2, because there is no R3 on
-// the handheld. These tests hold those rules: the footer must never name a
-// button that does not exist, and the hold must really flip the feed.
+// Juka's rules (2026-12-16): L2 is the chat key — a tap opens the full opaque
+// chat box with the session and Discord history (alone or in a session), a
+// hold hides or shows the feed — and the session sheet is R2, because there is
+// no R3 on the handheld. These tests hold those rules: the footer must never
+// name a button that does not exist, the chat box must show the whole Discord
+// log without a session, and the hold must really flip the feed.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -98,11 +101,15 @@ func jlandChatKeyTestSetup(t *testing.T) {
 	vkLangTestSetup(t, nil)
 	oldDown, oldPaused := jlandRT.l2Down, jlandRT.paused
 	oldSheet, oldHidden := jlandUI.sheet, jlandUI.chatHidden
+	oldScroll, oldTotal, oldVisible := jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible
+	oldRows, oldCount := jlandUI.rows, jlandUI.count
 	oldActive, oldTarget := virtualKeyboardActive, vkTarget
 	oldRoom, oldClient := jlandNet.room, jlandNet.client
 	t.Cleanup(func() {
 		jlandRT.l2Down, jlandRT.paused = oldDown, oldPaused
 		jlandUI.sheet, jlandUI.chatHidden = oldSheet, oldHidden
+		jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible = oldScroll, oldTotal, oldVisible
+		jlandUI.rows, jlandUI.count = oldRows, oldCount
 		virtualKeyboardActive, vkTarget = oldActive, oldTarget
 		jlandNet.room, jlandNet.client = oldRoom, oldClient
 		jlandStopDiscovery()
@@ -125,13 +132,12 @@ func jlandChatKeyTap(t *testing.T) {
 	}
 }
 
-// TestJlandChatKeyTapOpensTheKeyboard is the tap half of the key, through the
-// dispatch the pad poll makes on release: in a session a tap opens the
-// virtual keyboard on a message (and brings a hidden feed back), because
-// that is what the footer promises. A tap that only unhid a hidden feed —
-// and did nothing at all the rest of the time — left L2 feeling dead and
-// chat unreachable from the pad.
-func TestJlandChatKeyTapOpensTheKeyboard(t *testing.T) {
+// TestJlandChatKeyTapOpensTheChatBox is the tap half of the key, through the
+// dispatch the pad poll makes on release: in a session a tap opens the full
+// chat box (and brings a hidden feed back), not a keyboard that hides the log.
+// The box has the history and the Say something row; the keyboard is one press
+// away from there.
+func TestJlandChatKeyTapOpensTheChatBox(t *testing.T) {
 	jlandChatKeyTestSetup(t)
 	room, _ := newJlandRoom("Chat", "Ada")
 	jlandNet.room, jlandNet.client = room, nil
@@ -139,28 +145,31 @@ func TestJlandChatKeyTapOpensTheKeyboard(t *testing.T) {
 
 	jlandChatKeyTap(t)
 
-	if !virtualKeyboardActive || vkTarget != vkTargetJLandChat {
-		t.Fatalf("a tap opened keyboard=%v target=%v, want the session-chat keyboard", virtualKeyboardActive, vkTarget)
+	if jlandUI.sheet != jlandSheetChat {
+		t.Fatalf("a tap opened sheet %d, want the full chat box", jlandUI.sheet)
+	}
+	if virtualKeyboardActive {
+		t.Fatal("a tap opened the keyboard over the chat log; the keyboard is the chat box's Say row")
 	}
 	if jlandUI.chatHidden {
 		t.Fatal("a tap to chat left the feed hidden")
 	}
 }
 
-// TestJlandChatKeyTapWithoutASessionOpensTheSessionSheet: alone, the same
-// tap is the way into multiplayer, so it opens the session sheet instead of
-// doing nothing.
-func TestJlandChatKeyTapWithoutASessionOpensTheSessionSheet(t *testing.T) {
+// TestJlandChatKeyTapWithoutASessionOpensTheChatBox: alone, the same tap opens
+// the chat box on the Discord community log, instead of sending the player to
+// the session sheet where the chat log cannot be read.
+func TestJlandChatKeyTapWithoutASessionOpensTheChatBox(t *testing.T) {
 	jlandChatKeyTestSetup(t)
 	jlandNet.room, jlandNet.client = nil, nil
 
 	jlandChatKeyTap(t)
 
-	if jlandUI.sheet != jlandSheetSession {
-		t.Fatalf("a solo tap opened sheet %d, want the session sheet", jlandUI.sheet)
+	if jlandUI.sheet != jlandSheetChat {
+		t.Fatalf("a solo tap opened sheet %d, want the full chat box", jlandUI.sheet)
 	}
 	if virtualKeyboardActive {
-		t.Fatal("a solo tap opened a keyboard with no session to chat in")
+		t.Fatal("a solo tap opened a keyboard instead of showing the chat log")
 	}
 }
 
@@ -190,6 +199,127 @@ func TestJlandChatKeyHoldHidesTheFeedThroughTheTrigger(t *testing.T) {
 func TestJlandChatKeyHoldIsLongerThanATap(t *testing.T) {
 	if jlandChatKeyHold < 300 || jlandChatKeyHold > 800 {
 		t.Fatalf("the chat key's hold is %d ms; a tap/hold split wants roughly 400", jlandChatKeyHold)
+	}
+}
+
+// TestJlandChatBoxShowsDiscordHistoryWithoutASession checks the chat box reads
+// the whole recent community log, not only the eight lines the corner feed was
+// limited to, and does so with no multiplayer session running.
+func TestJlandChatBoxShowsDiscordHistoryWithoutASession(t *testing.T) {
+	resetJlandChatForTest(t)
+	for i := 0; i < 12; i++ {
+		postChatMessageFiles("You", fmt.Sprintf("message %02d from the channel", i), nil, false)
+	}
+
+	log := jlandChatLogLines()
+	if len(log) != 12 {
+		t.Fatalf("the chat box has %d lines, want all 12 from the channel: %+v", len(log), log)
+	}
+	if log[0].Text != "message 00 from the channel" {
+		t.Fatalf("the oldest channel line is missing from the chat box: %q", log[0].Text)
+	}
+	for _, line := range log {
+		if line.Source != "discord" {
+			t.Fatalf("a channel line is not marked as Discord: %+v", line)
+		}
+	}
+}
+
+// TestJlandChatBoxFillIsOpaque holds the chat window's surface opaque, so the
+// world underneath cannot show through its text.
+func TestJlandChatBoxFillIsOpaque(t *testing.T) {
+	if fill := jlandChatBoxFill(); fill.A != 255 {
+		t.Fatalf("the chat box fill has alpha %d, want 255 (non-transparent)", fill.A)
+	}
+}
+
+// TestJlandChatSoloSendPostsToCommunity checks that a message said from the
+// chat box without a session goes to the same community channel, and appears
+// in the chat box's log.
+func TestJlandChatSoloSendPostsToCommunity(t *testing.T) {
+	resetJlandChatForTest(t)
+	jlandNet.room, jlandNet.client = nil, nil
+
+	const text = "hello from the JukaLand chat box"
+	if err := jlandChatSend(text); err != nil {
+		t.Fatalf("send from the chat box: %v", err)
+	}
+
+	found := false
+	for _, msg := range chatTabMessages(chatTabCommunity) {
+		if msg.Text == text && msg.Pending {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the chat box did not queue the message in the community tab: %+v", chatTabMessages(chatTabCommunity))
+	}
+	for _, line := range jlandChatLogLines() {
+		if line.Text == text {
+			return
+		}
+	}
+	t.Fatal("the message said from the chat box is not in its log")
+}
+
+// TestJlandChatBoxDrawsAndScrollsTheFullLog paints the chat box at the shipped
+// canvas, checks the card is laid out inside the view and its rows have hit
+// rectangles, and checks the log scroll clamps to the history instead of
+// running past either end.
+func TestJlandChatBoxDrawsAndScrollsTheFullLog(t *testing.T) {
+	legibleTestInitFonts(t)
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		t.Fatalf("initialize SDL video: %v", err)
+	}
+	resetJlandChatForTest(t)
+	cfg := sheetTestConfig(t)
+	oldSheet, oldRows, oldFocus, oldCount := jlandUI.sheet, jlandUI.rows, jlandUI.focus, jlandUI.count
+	oldView, oldCard := jlandUI.view, jlandUI.card
+	oldScroll, oldTotal, oldVisible := jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible
+	t.Cleanup(func() {
+		jlandUI.sheet, jlandUI.rows, jlandUI.focus, jlandUI.count = oldSheet, oldRows, oldFocus, oldCount
+		jlandUI.view, jlandUI.card = oldView, oldCard
+		jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible = oldScroll, oldTotal, oldVisible
+	})
+	for i := 0; i < 60; i++ {
+		postChatMessageFiles("You", fmt.Sprintf("message %02d from the channel with enough words to wrap on a narrow chat card", i), nil, false)
+	}
+	jlandUI.sheet = jlandSheetChat
+	jlandUI.rows = nil
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	jlandUI.focus = 0
+	jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible = 0, 0, 0
+
+	view := sdl.Rect{X: 0, Y: 0, W: 1280, H: 720}
+	r := menuContainmentRenderer(t, 1280, 720)
+	jlandDrawSheet(r, cfg, view)
+
+	card := jlandUI.card
+	if card.W <= 0 || card.H <= 0 {
+		t.Fatal("the chat box laid out no card")
+	}
+	if card.X < view.X || card.Y < view.Y || card.X+card.W > view.X+view.W || card.Y+card.H > view.Y+view.H {
+		t.Fatalf("the chat box card %+v runs outside the view", card)
+	}
+	if jlandUI.count == 0 {
+		t.Fatal("the chat box drew none of its rows (Say something, Close)")
+	}
+	if jlandUI.chatTotal <= jlandUI.chatVisible {
+		t.Fatalf("the chat box fitted all %d lines at once; the test needs more history than one screen", jlandUI.chatTotal)
+	}
+	maxScroll := jlandUI.chatTotal - jlandUI.chatVisible
+	jlandChatScrollBy(5)
+	if jlandUI.chatScroll != 5 {
+		t.Fatalf("scrolling up moved to %d, want 5", jlandUI.chatScroll)
+	}
+	jlandChatScrollBy(maxScroll + 100)
+	if jlandUI.chatScroll != maxScroll {
+		t.Fatalf("scrolling past the oldest line stopped at %d, want %d", jlandUI.chatScroll, maxScroll)
+	}
+	jlandChatScrollBy(-(maxScroll + 100))
+	if jlandUI.chatScroll != 0 {
+		t.Fatalf("scrolling past the newest line stopped at %d, want 0", jlandUI.chatScroll)
 	}
 }
 

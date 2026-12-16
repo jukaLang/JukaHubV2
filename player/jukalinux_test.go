@@ -136,6 +136,10 @@ func newJlxTestRig(t *testing.T, w, h int32, inch float64, handheld, sticks bool
 	jlxPointerHide()
 	t.Cleanup(func() {
 		jlxWinCloseAll()
+		// Free this test's wallpaper and gallery textures before the software
+		// renderer goes away: SDL can give the next test's renderer the same
+		// address, and a cached texture would then look current but be dead.
+		jlxWallpaperRelease()
 		jlxNotifyLive.Store(false)
 		jlxNc.reset()
 		// A scan jlxRefreshApps started keeps running after the test. Do not
@@ -760,8 +764,8 @@ func TestJukaLinuxWindowMoveSnapAndClamp(t *testing.T) {
 	jlxOpenSettings(nil)
 	w := jlxWinTop()
 	area := jlxWorkArea()
-	if area.H != 720-jlxM().bar {
-		t.Fatalf("work area = %+v with the shelf at the bottom", area)
+	if area.H != 720-jlxM().bar-jlxTopBarH() || area.Y != jlxTopBarH() {
+		t.Fatalf("work area = %+v with the shelf at the bottom and the top bar %d high", area, jlxTopBarH())
 	}
 	if w.place != jlxPlaceNormal {
 		t.Fatal("a window in a PC window did not open floating")
@@ -1085,7 +1089,6 @@ func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
 	if half != 512 {
 		t.Fatalf("the Brick's work area is %+v, so its half is %d", area, half)
 	}
-	left := sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H}
 	sample := []jlxApp{
 		{Name: "Notes", Version: "1.0", Description: "A notepad app", Path: "notes.jlx"},
 		{Name: "Weather", Version: "2.1", Description: "The forecast on the desktop", Path: "weather.jlx"},
@@ -1115,6 +1118,9 @@ func TestJukaLinuxMoreAppsFitTheBrickHalf(t *testing.T) {
 		tag := fmt.Sprintf("text%d", int(scale*100+0.5))
 		t.Run(tag, func(t *testing.T) {
 			jlxTestTextSize(t, scale)
+			area := jlxWorkArea()
+			half := area.W / 2
+			left := sdl.Rect{X: area.X, Y: area.Y, W: half, H: area.H}
 			for _, app := range apps {
 				t.Run(app.name, func(t *testing.T) {
 					jlxWinCloseAll()
@@ -2864,6 +2870,15 @@ func jlxTestScreens(g *jlxTestRig, shot func(name string)) {
 	jlx.users[0].Theme = "highcontrast"
 	shot("desktop-highcontrast")
 	jlx.users[0].Theme = "dark"
+	jlx.state.Wallpaper = ""
+	// The global top bar's menu and its Control Center quick-settings panel.
+	jlxOpenGlobalMenu(screenWidth/2, jlxTopBarH()+jlxS(4))
+	shot("global-menu")
+	jlx.menu.open = false
+	jlx.focusID = "gmb:control"
+	jlxControlCenterOpen()
+	shot("control-center")
+	jlxControlCenterClose()
 	// The tray clock's month card, on this month and the next one.
 	jlx.focusID = "tb:clock"
 	jlxClockOpen()
@@ -2959,6 +2974,10 @@ func jlxTestScreens(g *jlxTestRig, shot func(name string)) {
 	jlx.focusID = jlxWinID(jlxWinTop(), fmt.Sprintf("row:%d", jlxThemeIndex("highcontrast")))
 	shot("themes-highcontrast")
 	jlx.users[0].Theme = "dark"
+	jlxWinClose(jlxWinTop(), cfg)
+	jlxOpenWallpapers(cfg)
+	jlx.focusID = jlxWinID(jlxWinTop(), "row:1")
+	shot("wallpapers")
 	jlxWinClose(jlxWinTop(), cfg)
 	jlxOpenCalc(cfg)
 	shot("calculator")
@@ -3086,6 +3105,37 @@ func TestJukaLinuxEveryScreenFitsEveryPanel(t *testing.T) {
 					for _, h := range jlx.hits {
 						if h.rect.X < 0 || h.rect.Y < 0 || h.rect.X+h.rect.W > screenWidth || h.rect.Y+h.rect.H > screenHeight {
 							t.Errorf("%s: %q is off the panel at %+v", name, h.id, h.rect)
+						}
+						if strings.HasPrefix(h.id, "gmb:") {
+							barH := jlxTopBarH()
+							if h.rect.X < 0 || h.rect.Y < 0 || h.rect.X+h.rect.W > screenWidth || h.rect.Y+h.rect.H > barH {
+								t.Errorf("%s: top bar control %q %+v is outside the top bar (height %d)", name, h.id, h.rect, barH)
+							}
+						}
+					}
+					// The Control Center's controls belong inside its panel, below
+					// the global top bar.
+					if strings.HasPrefix(name, "control-center") {
+						var card sdl.Rect
+						for _, h := range jlx.hits {
+							if h.id == "cc:card" {
+								card = h.rect
+							}
+						}
+						if card.W < 1 || card.H < 1 {
+							t.Errorf("%s: the Control Center has no bounds", name)
+						} else {
+							if card.Y < jlxTopBarH() {
+								t.Errorf("%s: the Control Center starts at %d over the %d-high top bar", name, card.Y, jlxTopBarH())
+							}
+							for _, h := range jlx.hits {
+								if !strings.HasPrefix(h.id, "cc:") || h.id == "cc:bg" || h.id == "cc:card" {
+									continue
+								}
+								if h.rect.X < card.X || h.rect.Y < card.Y || h.rect.X+h.rect.W > card.X+card.W || h.rect.Y+h.rect.H > card.Y+card.H {
+									t.Errorf("%s: %q %+v is outside the Control Center %+v", name, h.id, h.rect, card)
+								}
+							}
 						}
 					}
 					// The clock card's controls belong inside its card, not only

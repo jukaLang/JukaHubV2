@@ -902,6 +902,9 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
     memset(out, 0, sizeof *out);
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
+    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
+        fprintf(stderr, "[androidrt][field] read %s.%s cls=%p fid=%p static=%d
+", fd->cls, fd->name, cls, fid, isStatic);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -944,6 +947,9 @@ static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const A
     char ty;
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
+    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
+        fprintf(stderr, "[androidrt][field] write %s.%s cls=%p fid=%p static=%d value=%p
+", fd->cls, fd->name, cls, fid, isStatic, v->l);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -1153,6 +1159,7 @@ static DexClass *findMethodOwner(DexClass *c, const char *name, const char *sig)
     return NULL;
 }
 
+static void reportPending(void *env, const char *where);
 static void ensureInit(void *env, DexClass *c) {
     DexMethod *clinit;
     ApakJValue r;
@@ -1168,6 +1175,8 @@ static void ensureInit(void *env, DexClass *c) {
     if (clinit && clinit->code) {
         memset(&r, 0, sizeof r);
         if (execMethod(env, clinit, NULL, NULL, &r) != 0) {
+            fprintf(stderr, DEX_TAG "static initialiser of %s failed\n", c->name);
+            if (excCheck(env)) reportPending(env, "a class's static initialiser");
             c->initState = 3;
             return;
         }
@@ -3790,7 +3799,7 @@ int apak_dexvmStartActivity(void) {
  * constructor, so an object made without it starts with null fields — the
  * sub-decor's padding rect was the sudoku APK's stop. Runs the (Context)
  * constructor when the class has one, else the no-argument one. 0 on success. */
-int apak_dexvmRunCtor(void *jobj, const char *clsName) {
+static int runCtorWithAttrs(void *jobj, const char *clsName, void *attrSet) {
     static const char *const sigs[3] = {"(Landroid/content/Context;Landroid/util/AttributeSet;)V",
                                         "(Landroid/content/Context;)V", "()V"};
     char name[512];
@@ -3819,7 +3828,7 @@ int apak_dexvmRunCtor(void *jobj, const char *clsName) {
         if (i < 2) a[0].l = apak_jniActivity();
         /* A real AttributeSet, as the framework's inflater passes: a view whose
          * constructor reads the tag it came from must not be handed null. */
-        if (i == 0) a[1].l = apak_jniNewInstance("android/util/AttributeSet");
+        if (i == 0) a[1].l = attrSet ? attrSet : apak_jniNewInstance("android/util/AttributeSet");
         callJava(env, 1, jobj, cls, mid, 'V', i < 2 ? a : NULL, &r);
         if (excCheck(env)) {
             reportPending(env, "a view's constructor");
@@ -3828,6 +3837,10 @@ int apak_dexvmRunCtor(void *jobj, const char *clsName) {
         return 0;
     }
     return -1;
+}
+int apak_dexvmRunCtor(void *jobj, const char *clsName) { return runCtorWithAttrs(jobj, clsName, NULL); }
+int apak_dexvmRunCtorAttrs(void *jobj, const char *clsName, void *attrSet) {
+    return runCtorWithAttrs(jobj, clsName, attrSet);
 }
 
 int apak_dexvmRunCtorSig(void *jobj, const char *clsName, const char *sig, const ApakJValue *args,

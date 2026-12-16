@@ -15,6 +15,7 @@ package main
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -904,6 +905,8 @@ func jlandDiscordLines() []jlandChatLine {
 // channel did not take, and whether there is one. It is what the chat sheet's
 // Retry row offers, so a failed line never has to be typed twice. Only the
 // newest few lines are looked at: after a refusal the line is always recent.
+// Without a session the community tab itself is checked, because the chat box
+// can post there on its own.
 func jlandChatUnsent() (jlandChatLine, bool) {
 	for i := len(jlandNet.chat) - 1; i >= 0 && i >= len(jlandNet.chat)-8; i-- {
 		line := jlandNet.chat[i]
@@ -918,7 +921,86 @@ func jlandChatUnsent() (jlandChatLine, bool) {
 			return line, true
 		}
 	}
+	if jlandNet.active() {
+		return jlandChatLine{}, false
+	}
+	msgs := chatTabMessages(chatTabCommunity)
+	for i := len(msgs) - 1; i >= 0 && i >= len(msgs)-8; i-- {
+		msg := msgs[i]
+		if !chatIsOwn(msg) || msg.Pending || msg.Error == "" {
+			continue
+		}
+		return jlandChatLine{Name: msg.Sender, Text: msg.Text, At: msg.Timestamp.UnixMilli(), ChatID: msg.ID, State: "not sent"}, true
+	}
 	return jlandChatLine{}, false
+}
+
+// jlandChatSend says something from the JukaLand chat box. In a session it
+// goes through the session's chat, so the players and (with the switch on) the
+// Discord channel get it. Alone it posts to the same community channel the
+// Chat screen uses, so the chat box works without multiplayer too.
+func jlandChatSend(text string) error {
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if text == "" {
+		return errors.New("type a message first")
+	}
+	if jlandNet.active() {
+		return jlandNetSay(text)
+	}
+	if postChatMessageFiles(jlandChatSender(), text, nil, true) == "" {
+		return errors.New("chat is not available right now")
+	}
+	return nil
+}
+
+// jlandChatLogLines is the full conversation the JukaLand chat box draws:
+// the session's own lines and the community (Discord) channel's, oldest
+// first. It reads the whole recent history rather than the corner feed's few
+// lines, and it still shows the Discord log when no session is running.
+func jlandChatLogLines() []jlandChatLine {
+	feed := make([]jlandChatLine, 0, jlandChatBoxMax)
+	sent := map[string]bool{}
+	if jlandNet.active() {
+		for _, line := range jlandNet.chat {
+			if line.ChatID != "" {
+				line.State = jlandChatStateOf(line.ChatID)
+				sent[line.ChatID] = true
+			}
+			feed = append(feed, line)
+		}
+	}
+	if !jlandNet.active() || jlandNet.bridgeDiscord {
+		msgs := chatTabMessages(chatTabCommunity)
+		for _, m := range msgs {
+			if m.Own && sent[m.ID] {
+				continue
+			}
+			text := partyCleanLabel(strings.Join(strings.Fields(m.Text), " "), jlandNetChatLimit)
+			if text == "" {
+				continue
+			}
+			name := partyCleanLabel(strings.Join(strings.Fields(m.Sender), " "), jlandChatNameLimit)
+			if name == "" {
+				name = "Discord"
+			}
+			line := jlandChatLine{Name: name, Text: text, At: m.Timestamp.UnixMilli(), Source: "discord"}
+			if chatIsOwn(m) {
+				line.ChatID = m.ID
+				switch {
+				case m.Error != "":
+					line.State = "not sent"
+				case m.Pending:
+					line.State = "sending"
+				}
+			}
+			feed = append(feed, line)
+		}
+	}
+	sort.SliceStable(feed, func(i, j int) bool { return feed[i].At < feed[j].At })
+	if len(feed) > jlandChatBoxMax {
+		feed = feed[len(feed)-jlandChatBoxMax:]
+	}
+	return feed
 }
 
 // jlandChatRetry puts the newest unsent line back in the community queue and

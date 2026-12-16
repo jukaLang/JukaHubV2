@@ -203,20 +203,25 @@ JukaLand's chat is the session's chat, and it is also the JukaHub Discord
 channel: the app already ships a Community channel for the **Chat** screen, so
 the same conversation is used in game.
 
-- **T** (or **L2**, a tap) opens the keyboard straight on a message, without a
-  sheet in the way. The **Chat** row on the session sheet opens the sheet on the
-  last few lines instead, with **Say something…**, a quick phrase a pad can send
-  with one press, and the **Discord chat** row.
+- **T** (or **L2**, a tap) opens the full chat box: an opaque window over the
+  world with the recent conversation, scrolled with **L1/R1** (or Page Up/Down),
+  and **Say something…** to open the keyboard, a quick phrase a pad can send
+  with one press, and the **Discord chat** row in a session. The box shows the
+  whole recent Discord community log even with no session running; in a session
+  it also shows the session chat, with the sender's own Discord copies marked
+  `(sending…)` or `(not sent)`. The **Chat** row on the session sheet opens the
+  same box.
 - **Discord chat: On** (the default) posts what you say to the community channel
   as well, and shows what the channel says back in the world, marked with `#`.
   Turn it off and the conversation stays between the players in the session.
 - Messages are capped at 120 characters, control characters are stripped, and
   one player may send at most one message every 0.6 seconds.
 - The last few lines stay in the corner of the world the whole time a session is
-  up — they used to fade out twenty seconds after the last line, so a friend's
-  message could land on a screen with nothing on it. **Hold L2** (or press **H**)
-  to hide the feed; hold it again to bring it back, and a tap to chat always
-  shows it. While it is hidden a small `Chat hidden · hold L2` chip says so.
+  up, on opaque chips — they used to fade out twenty seconds after the last
+  line, so a friend's message could land on a screen with nothing on it. **Hold
+  L2** (or press **H**) to hide the feed; hold it again to bring it back, and a
+  tap to chat always shows it. While it is hidden a small `Chat hidden · hold
+  L2` chip says so.
 - Saying something never waits for Discord. The line is in the world at once
   and the channel's copy is queued behind it, so the corner feed shows it as
   `(sending…)` until Discord takes it and `(not sent)` if it does not. A post

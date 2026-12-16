@@ -20,11 +20,21 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-// jlxClockOpen opens the clock card on this month.
+// jlxClockOpen opens the clock card on this month from the shelf clock.
 func jlxClockOpen() {
+	jlxClockOpenFrom("tb:clock")
+}
+
+// jlxClockOpenFrom opens the clock card and remembers which clock control
+// takes the focus again when the card closes.
+func jlxClockOpenFrom(src string) {
 	if jlx.screen != jlxScreenDesktop || jlxPrivacyCurtainActive() || jlx.taskView {
 		return
 	}
+	if src == "" {
+		src = "tb:clock"
+	}
+	jlx.clockReturn = src
 	now := shotClock(time.Now())
 	jlx.clockOpen = true
 	jlx.clockYear, jlx.clockMonth = now.Year(), now.Month()
@@ -32,6 +42,7 @@ func jlxClockOpen() {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.switcher.open = false
 	jlx.adjust = jlxAdjust{}
 	jlxWinKeepFocus()
@@ -49,7 +60,12 @@ func jlxClockClose() {
 		return
 	}
 	jlx.clockOpen = false
-	jlx.focusID = "tb:clock"
+	back := jlx.clockReturn
+	if back == "" {
+		back = "tb:clock"
+	}
+	jlx.focusID = back
+	jlx.clockReturn = "tb:clock"
 	jlx.navFocus = true
 	PlayBackSound()
 	frameMarkDirty()

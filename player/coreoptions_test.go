@@ -193,7 +193,7 @@ func appCoreWrites() []coreWrite {
 	for _, rate := range []string{"mild", "moderate", "maximum"} {
 		pushAll("PS2 cycle skip "+rate, ps2CycleSkipValue(clockConfig(ps2CycleSkipKey, rate)))
 	}
-	for _, rate := range []string{"0.80", "0.50"} {
+	for _, rate := range dolphinClockRates {
 		if opt := dolphinClockOpt(clockConfig(dolphinClockKey, rate)); opt != nil {
 			push("GameCube & Wii CPU clock "+rate, opt.Key, opt.Value)
 		}
@@ -235,7 +235,7 @@ func appCoreWrites() []coreWrite {
 var legacyCoreSpellings = map[string][]string{
 	// The Dolphin libretro core before the 2025 rebase spelled the CPU clock
 	// as a percentage and the shader mode's first stop by name.
-	"dolphin_cpu_clock_rate":          {"100%", "75%", "50%"},
+	"dolphin_cpu_clock_rate":          {"100%", "75%", "50%", "20%", "10%", "5%"},
 	"dolphin_shader_compilation_mode": {"a-sync Skip Rendering"},
 	"dolphin_efb_scale":               {"x1 (640 x 528)", "0"},
 	"dolphin_texture_cache_accuracy":  {"Fast", "Middle"},
@@ -383,26 +383,16 @@ var perfOption = regexp.MustCompile(`cycle|skip|thread|vu|disc|scale|resolution|
 // alone on purpose, each with the reason. The check below fails on a lever that
 // is neither written nor here, so a new core option is a decision.
 var intentionallyNotWritten = map[string]string{
-	"armsx2_upscale":                     "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
-	"armsx2_anisotropic_filtering":       "0 by default; a texture-quality choice, not frames",
-	"armsx2_fxaa":                        "off by default; a picture choice",
-	"dolphin_emulation_speed":            "the core's 0.0 (unlimited) is its own default and the fastest answer",
-	"dolphin_main_load_game_into_memory": "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
-	"dolphin_widescreen_hack":            "a picture choice, not frames",
-	"dolphin_efb_access_tile_size":       "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
-	// Already the core's own fast value, so writing it would change nothing.
-	"dolphin_skip_gc_bios":                      "enabled by default: the BIOS intro is already skipped",
-	"dolphin_xfb_to_texture_enable":             "enabled by default; the app leaves the core's own XFB path alone",
-	"dolphin_early_xfb_output":                  "enabled by default",
-	"dolphin_fastmem_arena":                     "enabled by default",
-	"dolphin_fast_texture_sampling":             "enabled by default",
-	"dolphin_disable_copy_filter":               "enabled by default: the copy filter is already off",
-	"dolphin_efb_to_texture":                    "enabled by default: frame buffers already stay on the GPU",
+	"armsx2_upscale":                            "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
+	"armsx2_anisotropic_filtering":              "0 by default; a texture-quality choice, not frames",
+	"armsx2_fxaa":                               "off by default; a picture choice",
+	"dolphin_main_load_game_into_memory":        "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
+	"dolphin_widescreen_hack":                   "a picture choice, not frames",
+	"dolphin_efb_access_tile_size":              "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
 	"dolphin_disc_based_games_boot_to_wii_menu": "disabled by default: a disc game boots straight into it",
 	// Off by default and not a frames win from that state.
 	"dolphin_load_custom_textures":  "off by default; custom textures would only add work",
 	"dolphin_cache_custom_textures": "off by default; it exists to serve custom textures",
-	"dolphin_mipmap_detection":      "off by default; turning it on adds a detection pass",
 	// Not performance options at all.
 	"dolphin_log_memmap_enabled":      "a logging switch, not a performance option",
 	"dolphin_supports_copy_sub_image": "a frontend capability flag, not a setting the app can write",

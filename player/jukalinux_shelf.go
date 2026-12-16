@@ -80,7 +80,10 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 	if !jlxFixedSkin() {
 		apps = append(apps, jlxApp{Name: "Themes", Icon: "palette", Internal: "themes", Builtin: true, Description: "Pick the look of the desktop"})
 	}
-	apps = append(apps, jlxApp{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"})
+	apps = append(apps,
+		jlxApp{Name: "Wallpapers", Icon: "photo", Internal: "wallpapers", Builtin: true, Description: "Pick a desktop background"},
+		jlxApp{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"},
+	)
 	addScene := func(name, icon, scene, desc string) {
 		if config != nil && sceneIndexExact(config, scene) >= 0 {
 			apps = append(apps, jlxApp{Name: name, Icon: icon, Scene: scene, Builtin: true, Description: desc})
@@ -391,6 +394,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenSettings(config)
 	case "themes":
 		jlxOpenThemes(config)
+	case "wallpapers":
+		jlxOpenWallpapers(config)
 	case "camera":
 		jlxOpenCamera(config)
 	case "juka":
@@ -476,16 +481,17 @@ var jlxExecCommand = func(path string, args ...string) *exec.Cmd {
 func jlxShelfLayout() jlxShelfGeom {
 	m := jlxM()
 	bar := m.bar
+	top := jlxTopBarH()
 	g := jlxShelfGeom{horizontal: true}
 	switch jlx.state.Taskbar {
 	case "top":
-		g.bar = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: bar}
+		g.bar = sdl.Rect{X: 0, Y: top, W: screenWidth, H: bar}
 	case "left":
 		g.horizontal = false
-		g.bar = sdl.Rect{X: 0, Y: 0, W: bar, H: screenHeight}
+		g.bar = sdl.Rect{X: 0, Y: top, W: bar, H: screenHeight - top}
 	case "right":
 		g.horizontal = false
-		g.bar = sdl.Rect{X: screenWidth - bar, Y: 0, W: bar, H: screenHeight}
+		g.bar = sdl.Rect{X: screenWidth - bar, Y: top, W: bar, H: screenHeight - top}
 	default:
 		g.bar = sdl.Rect{X: 0, Y: screenHeight - bar, W: screenWidth, H: bar}
 	}
@@ -517,6 +523,7 @@ func jlxOpenTaskbarMenu(x, y int32) {
 	jlx.taskbarMenu = true
 	jlx.menu.open = false
 	jlx.notifyPanel = false
+	jlx.controlCenter = false
 	jlx.switcher.open = false
 	jlx.menuX, jlx.menuY = x, y
 	jlxWinKeepFocus()
@@ -644,10 +651,30 @@ func jlxTrayWidth(config *Config, t jlxTray) int32 {
 	}
 	// The notification bell shows the unread count and opens the center; the
 	// workspace dots sit at the left of the tray: the current place is one
-	// press from the overview.
+	// press from the overview. The chevron and the edge padding are part of the
+	// tray's footprint so the centered dock never overlaps its controls.
 	w += m.gap + jlxNotifyBellSize()
 	w += m.gap + jlxWorkspaceDotsW()
+	w += m.gap + m.icon + m.pad
 	return w
+}
+
+// jlxDockCapsule paints one floating glass capsule of the macOS-style shelf.
+func jlxDockCapsule(r *sdl.Renderer, rect sdl.Rect, radius int32, L jlxPalette) {
+	if r == nil || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	shadow := sdl.Rect{X: rect.X + jlxS(2), Y: rect.Y + jlxS(4), W: rect.W, H: rect.H}
+	jlxPanel(r, shadow, radius, sdl.Color{R: 0, G: 0, B: 0, A: 90}, sdl.Color{})
+	fill := L.surface
+	fill.A = 232
+	edge := jlxMix(L.border, L.ink, 0.16)
+	jlxPanel(r, rect, radius, fill, edge)
+	if rect.W > 2*radius && rect.H > jlxS(10) {
+		gloss := jlxMix(fill, L.ink, 0.10)
+		gloss.A = 85
+		fillRoundedRect(r, rect.X+radius, rect.Y+jlxS(2), rect.W-2*radius, jlxS(2), jlxS(1), gloss)
+	}
 }
 
 func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
@@ -658,30 +685,43 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 		jlxDrawCollapsedShelf(r, config, L)
 		return
 	}
-	// The macOS-like dock: a floating, translucent capsule inside the shelf's
-	// edge, with a soft shadow and a hairline rim. Its footprint stays the
-	// work area's edge so windows still end where the shelf leaves them.
-	dock := sdl.Rect{X: g.bar.X + jlxS(4), Y: g.bar.Y + jlxS(4), W: g.bar.W - jlxS(8), H: g.bar.H - jlxS(8)}
-	dockR := dock.H / 2
-	if !g.horizontal {
-		dockR = dock.W / 2
-	}
-	if dockR > jlxS(26) {
-		dockR = jlxS(26)
-	}
-	shadow := sdl.Rect{X: dock.X + jlxS(2), Y: dock.Y + jlxS(5), W: dock.W, H: dock.H}
-	jlxPanel(r, shadow, dockR, sdl.Color{R: 0, G: 0, B: 0, A: 95}, sdl.Color{})
-	dockFill := L.surface
-	dockFill.A = 232
-	dockEdge := jlxMix(L.border, L.ink, 0.16)
-	jlxPanel(r, dock, dockR, dockFill, dockEdge)
-	// A faint gloss along the inner edge gives the glass its top light.
-	gloss := jlxMix(dockFill, L.ink, 0.10)
-	gloss.A = 90
-	if g.horizontal {
-		fillRoundedRect(r, dock.X+dockR, dock.Y+jlxS(2), dock.W-2*dockR, jlxS(2), jlxS(1), gloss)
+	// Bottom is the macOS-style layout: the wallpaper shows through a soft
+	// shade, the app icons float in a centered glass dock, and the status
+	// tray sits in its own capsule at the right. Other edges keep one glass
+	// capsule along the shelf. Its footprint stays the work area's edge so
+	// windows still end where the shelf leaves them.
+	bottomDock := jlx.state.Taskbar == "bottom" && g.horizontal
+	if bottomDock {
+		const bands = 6
+		for i := int32(0); i < bands; i++ {
+			f := float64(i) / float64(bands-1)
+			jlxSetColor(r, sdl.Color{R: 0, G: 0, B: 0, A: uint8(14 + 70*f)})
+			h := g.bar.H/bands + 1
+			_ = r.FillRect(&sdl.Rect{X: g.bar.X, Y: g.bar.Y + i*(g.bar.H/bands), W: g.bar.W, H: h})
+		}
 	} else {
-		fillRoundedRect(r, dock.X+jlxS(2), dock.Y+dockR, jlxS(2), dock.H-2*dockR, jlxS(1), gloss)
+		dock := sdl.Rect{X: g.bar.X + jlxS(4), Y: g.bar.Y + jlxS(4), W: g.bar.W - jlxS(8), H: g.bar.H - jlxS(8)}
+		dockR := dock.H / 2
+		if !g.horizontal {
+			dockR = dock.W / 2
+		}
+		if dockR > jlxS(26) {
+			dockR = jlxS(26)
+		}
+		shadow := sdl.Rect{X: dock.X + jlxS(2), Y: dock.Y + jlxS(5), W: dock.W, H: dock.H}
+		jlxPanel(r, shadow, dockR, sdl.Color{R: 0, G: 0, B: 0, A: 95}, sdl.Color{})
+		dockFill := L.surface
+		dockFill.A = 232
+		dockEdge := jlxMix(L.border, L.ink, 0.16)
+		jlxPanel(r, dock, dockR, dockFill, dockEdge)
+		// A faint gloss along the inner edge gives the glass its top light.
+		gloss := jlxMix(dockFill, L.ink, 0.10)
+		gloss.A = 90
+		if g.horizontal {
+			fillRoundedRect(r, dock.X+dockR, dock.Y+jlxS(2), dock.W-2*dockR, jlxS(2), jlxS(1), gloss)
+		} else {
+			fillRoundedRect(r, dock.X+jlxS(2), dock.Y+dockR, jlxS(2), dock.H-2*dockR, jlxS(1), gloss)
+		}
 	}
 
 	// The empty shelf is a click target for its own menu.
@@ -691,6 +731,10 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 
 	// Start is JukaHub's own mark: the button opens the shell, and the logo is
 	// the one piece of the app that is the same everywhere.
+	if bottomDock {
+		sh := sdl.Rect{X: g.start.X + jlxS(1), Y: g.start.Y + jlxS(4), W: g.start.W, H: g.start.H}
+		jlxPanel(r, sh, g.start.W/3, sdl.Color{R: 0, G: 0, B: 0, A: 80}, sdl.Color{})
+	}
 	if jlx.focusID == "tb:start" {
 		ring := sdl.Rect{X: g.start.X - 3, Y: g.start.Y - 3, W: g.start.W + 6, H: g.start.H + 6}
 		jlxPanel(r, ring, ring.W/2, L.ink, sdl.Color{})
@@ -710,6 +754,18 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	lhLabel, lhCap := m.lineH[jlxRoleLabel], m.lineH[jlxRoleCaption]
 	if g.horizontal {
 		trayRoom = jlxTrayWidth(config, tray)
+		if bottomDock {
+			capX := g.menu.X - m.pad - trayRoom - m.gap
+			capRight := g.menu.X + g.menu.W + m.pad
+			if capRight > screenWidth-jlxS(4) {
+				capRight = screenWidth - jlxS(4)
+			}
+			if capX < g.start.X+g.start.W+m.gap {
+				capX = g.start.X + g.start.W + m.gap
+			}
+			capRect := sdl.Rect{X: capX, Y: g.bar.Y + jlxS(4), W: capRight - capX, H: g.bar.H - jlxS(8)}
+			jlxDockCapsule(r, capRect, capRect.H/2, L)
+		}
 		right := g.menu.X - m.pad
 		top := g.bar.Y + (g.bar.H-lhLabel-lhCap)/2
 		cw := jlxTextWidthRaw(config, "label", tray.clock)
@@ -846,11 +902,17 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	jlxDrawShelfItems(r, config, L, g, jlxShelfItems(config), trayRoom)
 
 	// Shelf menu button.
-	border := L.border
-	if jlx.focusID == "tb:menu" {
-		border = L.accent
+	if bottomDock {
+		if jlx.focusID == "tb:menu" {
+			jlxPanel(r, g.menu, g.menu.W/2, L.raised, L.accent)
+		}
+	} else {
+		border := L.border
+		if jlx.focusID == "tb:menu" {
+			border = L.accent
+		}
+		jlxPanel(r, g.menu, jlxS(9), L.raised, border)
 	}
-	jlxPanel(r, g.menu, jlxS(9), L.raised, border)
 	cx, cy := g.menu.X+g.menu.W/2, g.menu.Y+g.menu.H/2
 	arm := g.menu.W / 5
 	jlxSetColor(r, L.muted)
@@ -897,22 +959,23 @@ func jlxDesktopArea() sdl.Rect {
 
 func jlxDrawCollapsedShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 	m := jlxM()
+	top := jlxTopBarH()
 	strip6, thick, side := jlxCollapsedSize()
 	long := jlxTextWidth(config, "caption", jlxName()) + 4*m.pad
 	var strip, handle sdl.Rect
 	horizontal := true
 	switch jlx.state.Taskbar {
 	case "top":
-		strip = sdl.Rect{X: 0, Y: 0, W: screenWidth, H: strip6}
-		handle = sdl.Rect{X: screenWidth/2 - long/2, Y: strip6, W: long, H: thick}
+		strip = sdl.Rect{X: 0, Y: top, W: screenWidth, H: strip6}
+		handle = sdl.Rect{X: screenWidth/2 - long/2, Y: top + strip6, W: long, H: thick}
 	case "left":
 		horizontal = false
-		strip = sdl.Rect{X: 0, Y: 0, W: strip6, H: screenHeight}
-		handle = sdl.Rect{X: strip6, Y: screenHeight/2 - jlxS(36), W: side, H: jlxS(72)}
+		strip = sdl.Rect{X: 0, Y: top, W: strip6, H: screenHeight - top}
+		handle = sdl.Rect{X: strip6, Y: top + (screenHeight-top)/2 - jlxS(36), W: side, H: jlxS(72)}
 	case "right":
 		horizontal = false
-		strip = sdl.Rect{X: screenWidth - strip6, Y: 0, W: strip6, H: screenHeight}
-		handle = sdl.Rect{X: screenWidth - strip6 - side, Y: screenHeight/2 - jlxS(36), W: side, H: jlxS(72)}
+		strip = sdl.Rect{X: screenWidth - strip6, Y: top, W: strip6, H: screenHeight - top}
+		handle = sdl.Rect{X: screenWidth - strip6 - side, Y: top + (screenHeight-top)/2 - jlxS(36), W: side, H: jlxS(72)}
 	default:
 		strip = sdl.Rect{X: 0, Y: screenHeight - strip6, W: screenWidth, H: strip6}
 		handle = sdl.Rect{X: screenWidth/2 - long/2, Y: screenHeight - strip6 - thick, W: long, H: thick}
@@ -960,10 +1023,26 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 		}
 		return sdl.Rect{X: g.bar.X + (g.bar.W-side)/2, Y: pos, W: side, H: side}
 	}
-	capacity := int((to - from + gap) / (size + gap))
-	if len(items) <= jlxShelfRowMax && len(items) <= capacity {
+	bottomDock := g.horizontal && jlx.state.Taskbar == "bottom"
+	rowW := int32(len(items))*size + int32(len(items)-1)*gap
+	if len(items) <= jlxShelfRowMax && rowW <= to-from {
+		start := from
+		if bottomDock {
+			// The macOS dock floats in the middle of the panel, clamped to the
+			// room between the Start mark and the status tray.
+			start = screenWidth/2 - rowW/2
+			if start < from {
+				start = from
+			}
+			if max := to - rowW; start > max {
+				start = max
+			}
+			pad := m.gap
+			capRect := sdl.Rect{X: start - pad, Y: g.bar.Y + jlxS(4), W: rowW + 2*pad, H: g.bar.H - jlxS(8)}
+			jlxDockCapsule(r, capRect, capRect.H/2, L)
+		}
 		for i, it := range items {
-			jlxDrawShelfItem(r, L, it, fmt.Sprintf("tb:%d", i), place(from+int32(i)*(size+gap), size), g.horizontal)
+			jlxDrawShelfItem(r, L, it, fmt.Sprintf("tb:%d", i), place(start+int32(i)*(size+gap), size), g.horizontal)
 		}
 		return
 	}
@@ -975,6 +1054,19 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 	}
 	indices, offsets := jlxBeltWindow(len(items), jlx.beltCenter, slots)
 	mid := from + (to-from)/2
+	if bottomDock {
+		mid = screenWidth / 2
+		half := int32(slots) * pitch / 2
+		if mid-half < from {
+			mid = from + half
+		}
+		if mid+half > to {
+			mid = to - half
+		}
+		pad := m.gap
+		capRect := sdl.Rect{X: mid - int32(slots)*pitch/2 - pad, Y: g.bar.Y + jlxS(4), W: int32(slots)*pitch + 2*pad, H: g.bar.H - jlxS(8)}
+		jlxDockCapsule(r, capRect, capRect.H/2, L)
+	}
 	for i, idx := range indices {
 		off := offsets[i]
 		side := size - int32(jlxAbsInt(off))*jlxS(5)
@@ -1151,7 +1243,7 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 			}
 		}
 	}
-	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.clockOpen && !jlx.switcher.open {
+	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.clockOpen && !jlx.switcher.open && !jlx.notifyPanel && !jlx.controlCenter {
 		jlxDrawHint(r, config, L, sdl.Rect{X: area.X, Y: area.Y + area.H - hintH - m.gap, W: area.W, H: hintH}, jlxDesktopHints()...)
 	}
 }

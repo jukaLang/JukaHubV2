@@ -431,7 +431,7 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 // for: true when it was Fastest, whose picture trades (minimum blending, GS
 // readbacks ignored, deinterlacing off, no mipmaps, nearest textures, no
 // trilinear or dithering) are JukaHub's own, and whose CPU trade is the
-// emulated EE at 75% (the default of the PS2 CPU underclock row,
+// emulated EE at 50% (the default of the PS2 CPU underclock row,
 // ps2CPUTradesPrepare in emuspeed.go). A crash retry runs the core's own
 // timing and clock instead (ps2AccuratePrepare below). ps2LaunchPrepare sets
 // it on the main thread and ps2AfterGame reads it on the reaper's.

@@ -67,9 +67,10 @@ type jlandRuntime struct {
 	// hints name keys instead of pad buttons.
 	keyboard bool
 
-	// l2Down is when the chat key (L2) went down, for telling a tap (quick
-	// chat) from a hold (hide or show the feed). 0 when it is up. r2Down is
-	// whether the session key (R2) was already down, so it opens once per pull.
+	// l2Down is when the chat key (L2) went down, for telling a tap (open the
+	// full chat box) from a hold (hide or show the feed). 0 when it is up.
+	// r2Down is whether the session key (R2) was already down, so it opens once
+	// per pull.
 	l2Down uint64
 	r2Down bool
 
@@ -671,9 +672,8 @@ func jlandTurn(dir int) {
 
 const (
 	// jlandChatKeyHold is how long the chat key is held before it hides or
-	// shows the feed instead of opening the quick-chat keyboard: long enough
-	// that a press meant as a tap cannot hide the chat, short enough to feel
-	// like a hold.
+	// shows the feed instead of opening the chat box: long enough that a press
+	// meant as a tap cannot hide the chat, short enough to feel like a hold.
 	jlandChatKeyHold = 450
 	// jlandTriggerDown is where a trigger counts as pulled. Triggers are axes
 	// on these pads, not buttons, so L2 and R2 are read as values.
@@ -682,9 +682,9 @@ const (
 
 // jlandPadTriggersTick reads L2 (chat) and R2 (session) from the pad.
 // They are polled, not taken from events: a trigger is an axis, and polling
-// sees a release even when the keyboard that a tap opened would now swallow
-// the event. L2: a tap opens the quick-chat keyboard, a hold hides or shows
-// the always-on feed. R2 opens the session sheet once per pull.
+// sees a release even when the chat box or keyboard that a tap opened would
+// now swallow the event. L2: a tap opens the full chat box, a hold hides or
+// shows the always-on feed. R2 opens the session sheet once per pull.
 func jlandPadTriggersTick(config *Config, now uint64) {
 	rt := &jlandRT
 	pad := gameController
@@ -707,11 +707,10 @@ func jlandPadTriggersTick(config *Config, now uint64) {
 
 // jlandChatTriggerTick is L2's tap/hold state machine, split from the pad
 // read above so a test can drive a tap and a hold without a controller: a
-// tap (released inside jlandChatKeyHold) opens the quick-chat keyboard —
-// with no session, the session sheet, where one can be hosted or joined —
-// and a hold shows or hides the always-on feed. The decision is made on
-// release, not on the press, because the keyboard a tap opens would
-// swallow the release event.
+// tap (released inside jlandChatKeyHold) opens the full chat box — in or out
+// of a session — and a hold shows or hides the always-on feed. The decision is
+// made on release, not on the press, because the chat box or keyboard a tap
+// opens would swallow the release event.
 func jlandChatTriggerTick(l2 bool, now uint64) {
 	rt := &jlandRT
 	switch {

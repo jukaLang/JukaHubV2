@@ -465,13 +465,50 @@ func TestDolphinShippedLevelsNeverSkipVI(t *testing.T) {
 			}
 		}
 	}
-	// Aggressive does turn VI Skip on and runs the CPU at half clock.
+	// Aggressive turns VI Skip on, runs the CPU at 10%, removes Dolphin's throttle and forces the fast-path switches.
 	agg := dolphinSpeedTable(dolphinSpeedAggressive)
 	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_vi_skip"); got != "enabled" {
 		t.Errorf("Aggressive wrote VI Skip = %q, want enabled", got)
 	}
-	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_cpu_clock_rate"); got != "0.50" {
-		t.Errorf("Aggressive wrote the CPU clock = %q, want 0.50", got)
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_cpu_clock_rate"); got != "0.10" {
+		t.Errorf("Aggressive wrote the CPU clock = %q, want 0.10", got)
+	}
+	for key, want := range map[string]string{
+		"dolphin_fast_depth_calculation": "enabled",
+		"dolphin_disable_copy_filter":    "enabled",
+		"dolphin_fast_texture_sampling":  "enabled",
+		"dolphin_fastmem_arena":          "enabled",
+		"dolphin_skip_gc_bios":           "enabled",
+		"dolphin_force_progressive":      "enabled",
+		"dolphin_pal60":                  "enabled",
+		"dolphin_early_xfb_output":       "enabled",
+		"dolphin_efb_to_texture":         "enabled",
+		"dolphin_xfb_to_texture_enable":  "enabled",
+		"dolphin_mipmap_detection":       "disabled",
+		"dolphin_bbox_enabled":           "disabled",
+		"dolphin_pixel_lighting":         "disabled",
+		"dolphin_vertex_rounding":        "disabled",
+		"dolphin_per_queries_enable":     "disabled",
+	} {
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), key); got != want {
+			t.Errorf("Aggressive wrote %s = %q, want %q", key, got, want)
+		}
+		bad := "enabled"
+		if want == "enabled" {
+			bad = "disabled"
+		}
+		if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, key+" = \""+bad+"\"\n", agg), key); got != want {
+			t.Errorf("Aggressive let a stale %s = %s stay as %q, want %q", key, bad, got, want)
+		}
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "", agg), "dolphin_emulation_speed"); got != "0.0" {
+		t.Errorf("Aggressive wrote the emulation speed = %q, want 0.0 (unlimited)", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_emulation_speed = \"1.0\"\n", agg), "dolphin_emulation_speed"); got != "0.0" {
+		t.Errorf("Aggressive left a real-time throttle in place: %q", got)
+	}
+	if got := dolphinSpeedOptValue(mustDolphinSpeedValues(t, "dolphin_cpu_clock_rate = \"0.20\"\n", agg), "dolphin_cpu_clock_rate"); got != "0.10" {
+		t.Errorf("Aggressive left the old 20%% clock as %q, want 0.10", got)
 	}
 	// Automatic on the A133P is now Aggressive, not Extreme.
 	if got := dolphinSpeedAutoLevel(socA133P); got != dolphinSpeedAggressive {
@@ -496,7 +533,7 @@ func TestDolphinAutomaticOnA133PLeavesVISkipAloneAtLaunch(t *testing.T) {
 	if !strings.Contains(applied, `dolphin_vi_skip = "enabled"`) {
 		t.Fatalf("the automatic GameCube launch did not turn VI Skip on:\n%s", applied)
 	}
-	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.50"`) {
+	if !strings.Contains(applied, `dolphin_cpu_clock_rate = "0.10"`) {
 		t.Fatalf("the automatic GameCube launch lost Aggressive's CPU trade:\n%s", applied)
 	}
 	if !strings.Contains(applied, `dolphin_main_cpu_thread = "enabled"`) {
@@ -533,7 +570,7 @@ func TestDolphinSpeedClearsOldIntroSettingsAtLaunch(t *testing.T) {
 	applied := raScopeRead(t, opt)
 	for key, want := range map[string]string{
 		"dolphin_vi_skip":        "enabled",
-		"dolphin_cpu_clock_rate": "0.50",
+		"dolphin_cpu_clock_rate": "0.10",
 		"dolphin_renderer":       "Hardware",
 	} {
 		if got, _ := raConfigGet(applied, key); !raValueEqual(got, want) {
