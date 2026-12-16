@@ -194,7 +194,8 @@ it shows how many notifications are unread. **A** on it — with the desktop
 focused, so the D-pad can reach the shelf — or **Super+N** anywhere opens the
 **notification center** at the right edge. A click on the bell opens it too.
 With a window open, **Menu** still opens Start, and its **Notifications** row
-opens the center without leaving the pad. The center belongs to the shell, not
+opens the center without leaving the pad. Start's **Control Center** row does
+the same for the quick-settings panel. The center belongs to the shell, not
 to a window, so it is the same on every workspace and survives a workspace
 switch.
 
@@ -491,7 +492,9 @@ sits just below it.
 
 **Control Center.** Press **Super+Shift+C**, **A** on the top bar's **Control
 Center** button, or a click on it, to open the quick-settings panel below the
-bar. The four tiles are **Appearance** (or **Show shelf** in Evergreen),
+bar. With a window in front, the D-pad stays in that window: **Menu** opens
+Start, and Start's **Control Center** row opens the panel without leaving the
+window. The four tiles are **Appearance** (or **Show shelf** in Evergreen),
 **Do not disturb**, **Sound** (mute and unmute) and **Display** (dim and
 restore); **A** toggles the focused tile. The **Wallpaper** row shows the
 current background and opens the Wallpapers gallery; the **Notifications** row

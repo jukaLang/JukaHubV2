@@ -139,7 +139,7 @@ func TestDolphinClockOptUsesDolphinsSpellings(t *testing.T) {
 	if opt := dolphinClockOpt(clockConfig(dolphinClockKey, dolphinClockStock)); opt != nil {
 		t.Fatalf("the stock clock wrote %+v, want nothing", *opt)
 	}
-	for rate, old := range map[string]string{"0.80": "80%", "0.50": "50%"} {
+	for rate, old := range map[string]string{"0.80": "80%", "0.50": "50%", "0.20": "20%", "0.10": "10%", "0.05": "5%"} {
 		opt := dolphinClockOpt(clockConfig(dolphinClockKey, rate))
 		if opt == nil {
 			t.Fatalf("%s wrote nothing", rate)

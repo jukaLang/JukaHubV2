@@ -1467,6 +1467,9 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 		jlx.startOpen = false
 		jlxLock(c)
 	})
+	railRow("start:cc", "Control Center", bottom-5*rowH, func(*Config) {
+		jlxControlCenterOpen()
+	})
 	railRow("start:notify", "Notifications", bottom-4*rowH, func(*Config) {
 		jlxNotifyPanelOpen()
 		PlayActivateSound()
@@ -1475,7 +1478,7 @@ func jlxDrawStart(r *sdl.Renderer, config *Config, L jlxPalette) {
 		jlx.startOpen = false
 		jlxShowDesktop()
 	})
-	if ry+rowH <= bottom-4*rowH {
+	if ry+rowH <= bottom-5*rowH {
 		railRow("start:adduser", "+ Add user", ry, func(c *Config) { jlxSetupStart(c, true) })
 	}
 	footY := rail.Y + rail.H - inset - lhCap

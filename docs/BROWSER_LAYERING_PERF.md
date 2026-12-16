@@ -26,8 +26,15 @@ cd player
 go test -vet=off -count=1 -run '^TestBrowserHeavyJSFrames$' -v .
 ```
 
-The test also guards the hot path: it fails if the average frame exceeds
-600 ms (the recorded baseline was 795.96 ms).
+The test also guards the hot path relative to the recorded baseline: a frame
+must stay within **75% of the baseline** frame and layout times — at most
+**596.97 ms/frame** and **516.40 ms/layout** (baseline: 795.96 ms/frame,
+688.54 ms layout). The optimized run (190.76 ms/frame, 122.62 ms layout) has
+about 3.1× and 4.2× headroom for machine noise; a run under heavy concurrent
+build load measured 537.74 ms/frame and 366.14 ms/layout and still passed,
+while a regression to the baseline fails both budgets. `TestBrowserHeavyJSGuardThreshold`
+checks the threshold logic against the recorded baseline and optimized numbers
+directly.
 
 ## Recorded runs (same harness, same machine)
 

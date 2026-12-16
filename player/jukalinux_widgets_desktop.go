@@ -9,8 +9,9 @@ import (
 )
 
 // jlxDrawDesktopWidgets paints a compact strip of Home-style info widgets on
-// the desktop: the clock, the battery and, when weather is on, today's
-// forecast. It is a read-only surface; the full widgets live on Home.
+// the desktop: the date, the battery and, when a forecast is ready, today's
+// weather. The time stays on the top bar and the shelf, so the strip does not
+// repeat it. It is a read-only surface; the full widgets live on Home.
 func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area sdl.Rect, hintH int32) {
 	if r == nil {
 		return
@@ -29,7 +30,6 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 	var rows []row
 
 	tray := jlxTrayNow(config)
-	rows = append(rows, row{icon: "clock", text: tray.clock})
 	if tray.date != "" {
 		rows = append(rows, row{icon: "calendar", text: tray.date})
 	}
@@ -44,7 +44,9 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 	}
 	if weatherEnabledFor(config) {
 		desc, temps := ambientWeather(config)
-		if strings.TrimSpace(desc) != "" {
+		// "Weather" is the placeholder before the first forecast arrives.
+		// Leave the row out until there is real weather to show.
+		if strings.TrimSpace(desc) != "" && desc != "Weather" {
 			text := desc
 			if strings.TrimSpace(temps) != "" {
 				text += "  " + temps

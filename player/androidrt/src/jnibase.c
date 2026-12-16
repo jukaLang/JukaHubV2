@@ -13616,7 +13616,32 @@ typedef struct {
     hmapSlot *slots;
     size_t cap; /* a power of two, 16 until the map outgrows it */
     size_t count, tombs;
+    ApakJObject **order; /* insertion order: keys held by the live slots */
+    size_t norder, capOrder;
 } hmap;
+static void hmapOrderPush(hmap *m, ApakJObject *k) {
+    ApakJObject **grown;
+    size_t cap;
+    if (!m || !k) return;
+    if (m->norder == m->capOrder) {
+        cap = m->capOrder ? m->capOrder * 2 : 16;
+        grown = (ApakJObject **)realloc(m->order, cap * sizeof *grown);
+        if (!grown) return;
+        m->order = grown;
+        m->capOrder = cap;
+    }
+    m->order[m->norder++] = k;
+}
+static void hmapOrderRemove(hmap *m, ApakJObject *k) {
+    size_t i;
+    if (!m || !m->order) return;
+    for (i = 0; i < m->norder; i++) {
+        if (m->order[i] != k) continue;
+        memmove(&m->order[i], &m->order[i + 1], (m->norder - i - 1) * sizeof *m->order);
+        m->norder--;
+        return;
+    }
+}
 /* The view an iterator walks: whole keys, whole values, or the entries. */
 enum { HMAP_KEYS, HMAP_VALUES, HMAP_ENTRIES };
 typedef struct {
@@ -13694,6 +13719,7 @@ static void hmapFree(void *p) {
         apak_jniRelease(m->slots[i].value);
     }
     free(m->slots);
+    free(m->order);
     free(m);
 }
 static hmap *hmapOf(ApakJObject *o) {
@@ -13794,6 +13820,7 @@ static ApakJObject *hmapPutPair(hmap *m, ApakJObject *k, ApakJObject *v) {
     m->slots[at].hash = h;
     m->slots[at].used = HMAP_LIVE;
     m->count++;
+    hmapOrderPush(m, m->slots[at].key);
     return NULL; /* a new key's previous value is null */
 }
 static void hmapAttrDebug(const char *op, ApakJObject *m, ApakJObject *k, int found, ApakJObject *res) {
@@ -13837,6 +13864,7 @@ IMPL(hmap_remove) {
     }
     v = m->slots[at].value;
     apak_jniRetain(v); /* for the caller's return */
+    hmapOrderRemove(m, m->slots[at].key);
     apak_jniRelease(m->slots[at].key);
     apak_jniRelease(v); /* the map's own reference */
     memset(&m->slots[at], 0, sizeof m->slots[at]);
@@ -13884,6 +13912,7 @@ IMPL(hmap_clear) {
     }
     m->count = 0;
     m->tombs = 0;
+    m->norder = 0;
 }
 static void hmapViewFree(void *p) {
     hmapView *v = p;
@@ -13963,17 +13992,7 @@ static void hmapEntryFree(void *p) {
 IMPL(hmapiter_hasNext) {
     hmapIter *it = apak_jniPayload(c->self);
     hmap *m = it && it->map ? hmapOf(it->map) : NULL;
-    size_t i;
-    if (!m) {
-        RETZ(0);
-        return;
-    }
-    for (i = it->at; i < m->cap; i++)
-        if (m->slots[i].used == HMAP_LIVE) {
-            RETZ(1);
-            return;
-        }
-    RETZ(0);
+    RETZ(m && it->at < m->norder);
 }
 IMPL(hmapiter_next) {
     hmapIter *it = apak_jniPayload(c->self);
@@ -13984,9 +14003,11 @@ IMPL(hmapiter_next) {
         RETO(NULL);
         return;
     }
-    for (i = it->at; i < m->cap; i++) {
-        if (m->slots[i].used != HMAP_LIVE) continue;
-        it->at = i + 1;
+    for (; it->at < m->norder;) {
+        ApakJObject *key = m->order[it->at++];
+        size_t at = 0;
+        if (!key || !hmapFind(m, key, hmapHash(key), &at)) continue;
+        i = at;
         it->lastAt = i;
         it->hasLast = 1;
         if (it->kind == HMAP_KEYS) {
@@ -14166,6 +14187,8 @@ IMPL(hmapiter_remove) {
         return;
     }
     if (it->lastAt < m->cap && m->slots[it->lastAt].used == HMAP_LIVE) {
+        hmapOrderRemove(m, m->slots[it->lastAt].key);
+        if (it->at > 0) it->at--;
         apak_jniRelease(m->slots[it->lastAt].key);
         apak_jniRelease(m->slots[it->lastAt].value);
         memset(&m->slots[it->lastAt], 0, sizeof m->slots[it->lastAt]);
@@ -14282,6 +14305,7 @@ IMPL(view_removeAll) {
                       jsetSame(hmapEntryKey(src.items[i]), m->slots[s].key) &&
                       jsetSame(hmapEntryValue(src.items[i]), m->slots[s].value);
             if (!hit) continue;
+            hmapOrderRemove(m, m->slots[s].key);
             apak_jniRelease(m->slots[s].key);
             apak_jniRelease(m->slots[s].value);
             memset(&m->slots[s], 0, sizeof m->slots[s]);
