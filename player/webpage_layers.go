@@ -2574,9 +2574,12 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	// padding; the flex containers outside the layer are not its parents.
 
-	blocks := make([]webBlock, len(g.blocks))
-
-	copy(blocks, g.blocks)
+	// g.blocks is this layer's own copy of its blocks (layoutLayers built it
+	// for this group, and no other group shares the backing array), so the
+	// per-layer style adjustments below can edit it in place instead of
+	// copying every block again. A webBlock is large, and copying all of a
+	// heavy page's blocks once per layer spent a lot of allocation and GC time.
+	blocks := g.blocks
 
 	for i := range blocks {
 
@@ -4334,6 +4337,26 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 	}
 
+	// Sort the over-layers by top edge so each positioned element checks
+	// only the layers that can overlap its vertical band. The heavy page has
+	// hundreds of layers spread down a long document; testing every layer
+	// against every positioned element was the hot loop of this pass. The
+	// order only decides which layer is found first, and the caller marks
+	// the element as lifted whichever it is.
+	sort.Slice(layers, func(i, j int) bool {
+
+		return layers[i].rect.Y < layers[j].rect.Y
+
+	})
+
+	maxLayerH := int32(1)
+
+	for i := range layers {
+
+		maxLayerH = max(maxLayerH, layers[i].rect.H)
+
+	}
+
 	n := len(d.Positioned)
 
 	maxRoot := 0
@@ -4582,7 +4605,15 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 		box := sdl.Rect{X: e.minX, Y: e.minY, W: max(e.maxX-e.minX, 1), H: max(e.maxY-e.minY, 1)}
 
-		for _, layer := range layers {
+		start := sort.Search(len(layers), func(k int) bool {
+
+			return layers[k].rect.Y+maxLayerH > box.Y
+
+		})
+
+		for k := start; k < len(layers) && layers[k].rect.Y < box.Y+box.H; k++ {
+
+			layer := &layers[k]
 
 			if layer.key.less(d.Positioned[i].key) && webRectsOverlap(layer.rect, box) {
 

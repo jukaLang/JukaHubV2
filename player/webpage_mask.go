@@ -229,54 +229,126 @@ func webApplyMaskToTexture(r *sdl.Renderer, tex *sdl.Texture, tw, th, boxX, boxY
 		sw, sh = src.Bounds().Dx(), src.Bounds().Dy()
 	}
 	fw, fh := float64(lw), float64(lh)
+	// Resolve a linear mask gradient once, not once per pixel. An axis-
+	// aligned linear mask (the usual `to right`/`to bottom` fade) varies along
+	// only one axis, so its per-pixel factor is built once into a column or
+	// row table and reused across the surface.
+	var lin webGradient
+	var linUX, linUY, linLen float64
+	linReady := false
+	if layer.HasGradient && layer.Gradient != nil && !layer.Gradient.Conic && !layer.Gradient.Radial {
+		g := *layer.Gradient
+		linUX, linUY = webGradDirection(g, fw, fh)
+		linLen = math.Abs(fw*linUX) + math.Abs(fh*linUY)
+		if linLen > 0 {
+			pxLen := linLen / scale
+			if pxLen <= 0 {
+				pxLen = 1
+			}
+			lin = webGradientResolve(g, pxLen)
+			linReady = true
+		}
+	}
+	maskFactor := func(c sdl.Color) float64 {
+		f := float64(c.A) / 255
+		if lum {
+			f *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+		}
+		return f
+	}
+	var colFactors, rowFactors []float64
+	if linReady && !lin.Angled {
+		if lin.Vertical {
+			rowFactors = make([]float64, max(boxH, 0))
+			for yi := int32(0); yi < boxH; yi++ {
+				dy := int64(boxY+yi) - ly
+				ok := true
+				if repY == webRepeatNone {
+					if dy < 0 || dy >= lh {
+						ok = false
+					}
+				} else {
+					dy = webMaskMod(dy, lh)
+				}
+				if ok {
+					t := ((fw/2-fw/2)*linUX+(float64(dy)-fh/2)*linUY)/linLen + 0.5
+					rowFactors[yi] = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
+				}
+			}
+		} else {
+			colFactors = make([]float64, max(boxW, 0))
+			for xi := int32(0); xi < boxW; xi++ {
+				dx := int64(boxX+xi) - lx
+				ok := true
+				if repX == webRepeatNone {
+					if dx < 0 || dx >= lw {
+						ok = false
+					}
+				} else {
+					dx = webMaskMod(dx, lw)
+				}
+				if ok {
+					t := ((float64(dx)-fw/2)*linUX+(fh/2-fh/2)*linUY)/linLen + 0.5
+					colFactors[xi] = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
+				}
+			}
+		}
+	}
 	for y := int32(0); y < th; y++ {
 		for x := int32(0); x < tw; x++ {
 			idx := (int(y)*int(tw) + int(x)) * 4
 			factor := 0.0
 			if x >= boxX && x < boxX+boxW && y >= boxY && y < boxY+boxH {
-				dx := int64(x) - lx
-				dy := int64(y) - ly
-				okX, okY := true, true
-				if repX == webRepeatNone {
-					if dx < 0 || dx >= lw {
-						okX = false
-					}
+				if colFactors != nil {
+					factor = colFactors[x-boxX]
+				} else if rowFactors != nil {
+					factor = rowFactors[y-boxY]
 				} else {
-					dx = webMaskMod(dx, lw)
-				}
-				if repY == webRepeatNone {
-					if dy < 0 || dy >= lh {
-						okY = false
+					dx := int64(x) - lx
+					dy := int64(y) - ly
+					okX, okY := true, true
+					if repX == webRepeatNone {
+						if dx < 0 || dx >= lw {
+							okX = false
+						}
+					} else {
+						dx = webMaskMod(dx, lw)
 					}
-				} else {
-					dy = webMaskMod(dy, lh)
-				}
-				if okX && okY {
-					if layer.HasGradient && layer.Gradient != nil {
-						c := webMaskGradientSample(*layer.Gradient, float64(dx), float64(dy), fw, fh, scale)
-						factor = float64(c.A) / 255
-						if lum {
-							factor *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+					if repY == webRepeatNone {
+						if dy < 0 || dy >= lh {
+							okY = false
 						}
-					} else if src != nil && sw > 0 && sh > 0 {
-						sx := int(float64(dx) / fw * float64(sw))
-						if sx >= sw {
-							sx = sw - 1
-						}
-						if sx < 0 {
-							sx = 0
-						}
-						sy := int(float64(dy) / fh * float64(sh))
-						if sy >= sh {
-							sy = sh - 1
-						}
-						if sy < 0 {
-							sy = 0
-						}
-						c := src.NRGBAAt(sx, sy)
-						factor = float64(c.A) / 255
-						if lum {
-							factor *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+					} else {
+						dy = webMaskMod(dy, lh)
+					}
+					if okX && okY {
+						if layer.HasGradient && layer.Gradient != nil {
+							if linReady {
+								t := ((float64(dx)-fw/2)*linUX+(float64(dy)-fh/2)*linUY)/linLen + 0.5
+								factor = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
+							} else {
+								factor = maskFactor(webMaskGradientSample(*layer.Gradient, float64(dx), float64(dy), fw, fh, scale))
+							}
+						} else if src != nil && sw > 0 && sh > 0 {
+							sx := int(float64(dx) / fw * float64(sw))
+							if sx >= sw {
+								sx = sw - 1
+							}
+							if sx < 0 {
+								sx = 0
+							}
+							sy := int(float64(dy) / fh * float64(sh))
+							if sy >= sh {
+								sy = sh - 1
+							}
+							if sy < 0 {
+								sy = 0
+							}
+							c := src.NRGBAAt(sx, sy)
+							factor = float64(c.A) / 255
+							if lum {
+								factor *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+							}
 						}
 					}
 				}

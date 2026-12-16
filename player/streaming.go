@@ -1108,7 +1108,11 @@ func tryStreamPlayback(ctx context.Context, config *Config, ytDlpPath, url strin
 	// instead of after another failed attempt. A playlist stream is still
 	// tried: a live one has no file to download.
 	if mediaStreamSkipped(url, time.Now()) && !mediaIsHLS(direct) {
-		logDebug("stream", "streaming did not work here a moment ago; downloading %s instead", sanitizeLogURL(url))
+		reason := streamResolveFailure(url)
+		if reason == "" {
+			reason = "a recent stream of this or another YouTube video never opened"
+		}
+		logWarn("stream", "downloading %s instead of streaming: %s", sanitizeLogURL(url), reason)
 		return false, false
 	}
 	ffprobePath := ""

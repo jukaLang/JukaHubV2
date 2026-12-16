@@ -5695,10 +5695,18 @@ static ApakJObject *mainThreadObj(void);
 static ApakJObject *mainLooperObj(void);
 static ApakJObject *g_uncaughtHandler;
 IMPL(uncaught_log) {
-    static int once;
-    if (!once) {
-        once = 1;
-        fprintf(stderr, "[androidrt] a thread reported an uncaught exception\n");
+    ApakJObject *th = ARG(1);
+    int depth = 0;
+    while (th && depth++ < 8) {
+        const char *cn = apak_jniClassName(apak_jniClassOf(th));
+        const char *msg = (const char *)apak_jniPayload(th);
+        ApakJValue cv;
+        fprintf(stderr, "[androidrt] a thread reported an uncaught exception%s: %s%s%s\n",
+                depth == 1 ? "" : " (cause)",
+                cn ? cn : "?", msg ? ": " : "", msg ? msg : "");
+        memset(&cv, 0, sizeof cv);
+        if (apak_jniFieldGet(th, "cause", &cv) != 0 || !cv.l) break;
+        th = (ApakJObject *)cv.l;
     }
 }
 IMPL(thread_defaultHandler) {
@@ -12328,6 +12336,12 @@ static const ApakJMethodDef kSocket[] = {
 static const ApakJMethodDef kCloseable[] = { M("close", "()V", io_close), END };
 static const ApakJMethodDef kFlushable[] = { M("flush", "()V", io_flush), END };
 static const ApakJMethodDef kAutoCloseable[] = { M("close", "()V", io_close), END };
+IMPL(io_getFD) { RETO(apak_jniNewInstance("java/io/FileDescriptor")); }
+IMPL(fd_valid) { RETZ(1); }
+static const ApakJMethodDef kFileDescriptor[] = {
+    M("<init>", "()V", obj_noop_v), M("sync", "()V", obj_noop_v),
+    M("valid", "()Z", fd_valid), M("close", "()V", obj_noop_v), END,
+};
 static const ApakJMethodDef kFileInputStream[] = {
     M("<init>", "(Ljava/lang/String;)V", fis_init_str),
     M("<init>", "(Ljava/io/File;)V", fis_init_file),
@@ -12336,6 +12350,7 @@ static const ApakJMethodDef kFileInputStream[] = {
     M("read", "([BII)I", fis_read_bytes),
     M("available", "()I", fis_available),
     M("skip", "(J)J", fis_skip),
+    M("getFD", "()Ljava/io/FileDescriptor;", io_getFD),
     M("close", "()V", fis_close),
     END
 };
@@ -12348,6 +12363,7 @@ static const ApakJMethodDef kFileOutputStream[] = {
     M("write", "([B)V", fos_write_bytes_all),
     M("write", "([BII)V", fos_write_bytes),
     M("flush", "()V", fos_flush),
+    M("getFD", "()Ljava/io/FileDescriptor;", io_getFD),
     M("close", "()V", fos_close),
     END
 };
@@ -22809,7 +22825,9 @@ IMPL(filesystem_separator) { RETS("/"); }
 IMPL(filesystem_roots) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
 IMPL(filesystem_stores) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
 IMPL(filesystem_views) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
-IMPL(filesystem_provider) { RETO(NULL); }
+IMPL(filesystem_provider) { RETO(apak_jniNewInstance("java/nio/file/spi/FileSystemProvider")); }
+IMPL(fsp_getFileSystem) { RETO(apak_jniNewInstance("java/nio/file/FileSystem")); }
+IMPL(fsp_getScheme) { RETS("file"); }
 IMPL(filesystem_isOpen) { RETZ(1); }
 IMPL(filesystem_isReadOnly) { RETZ(0); }
 IMPL(filesystem_close) { }
@@ -23016,6 +23034,21 @@ static const ApakJMethodDef kFileSystem[] = {
     M("provider", "()Ljava/nio/file/spi/FileSystemProvider;", filesystem_provider),
     M("isOpen", "()Z", filesystem_isOpen), M("isReadOnly", "()Z", filesystem_isReadOnly),
     M("close", "()V", filesystem_close), END,
+};
+static const ApakJMethodDef kFileSystemProvider[] = {
+    M("getFileSystem", "(Ljava/net/URI;)Ljava/nio/file/FileSystem;", fsp_getFileSystem),
+    M("getScheme", "()Ljava/lang/String;", fsp_getScheme),
+    M("readAttributes", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/BasicFileAttributes;", files_readAttributes),
+    M("getFileAttributeView", "(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)Ljava/nio/file/attribute/FileAttributeView;", ret_null),
+    M("move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V", files_move),
+    M("copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V", files_copy),
+    M("delete", "(Ljava/nio/file/Path;)V", files_delete),
+    M("deleteIfExists", "(Ljava/nio/file/Path;)Z", files_deleteIfExists),
+    M("createDirectory", "(Ljava/nio/file/Path;[Ljava/nio/file/attribute/FileAttribute;)V", files_createDirectory),
+    M("newInputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;", files_newInputStream),
+    M("newOutputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/OutputStream;", files_newOutputStream),
+    M("newByteChannel", "(Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel;", files_newByteChannel),
+    M("readSymbolicLink", "(Ljava/nio/file/Path;)Ljava/nio/file/Path;", files_readSymbolicLink), END,
 };
 static const ApakJMethodDef kBasicAttrs[] = {
     M("isDirectory", "()Z", attrs_isDirectory), M("isRegularFile", "()Z", attrs_isRegular),
@@ -34309,6 +34342,7 @@ static const ApakJClassDef kBase[] = {
     { "java/io/BufferedReader", "java/io/Reader", kBufferedReader, NULL },
     { "java/io/BufferedWriter", "java/io/Writer", kBufferedWriter, NULL },
     { "java/io/FileInputStream", "java/io/InputStream", kFileInputStream, NULL },
+    { "java/io/FileDescriptor", "java/lang/Object", kFileDescriptor, NULL },
     { "java/io/FileOutputStream", "java/io/OutputStream", kFileOutputStream, NULL },
     { "java/io/DataInputStream", "java/io/InputStream", kDataInputStream, NULL },
     { "java/io/DataOutputStream", "java/io/OutputStream", kDataOutputStream, NULL },
@@ -37817,6 +37851,19 @@ typedef struct {
 } UnsafeOffset;
 static UnsafeOffset *g_unsafeOffsets;
 static int g_unsafeOffsetCount, g_unsafeOffsetCap;
+/* Several Java threads run at once (coroutines, handlers).  Volatile/CAS
+ * operations must be one atomic read-modify-write, not two locked steps. */
+static pthread_mutex_t g_atomicLock;
+static pthread_once_t g_atomicOnce = PTHREAD_ONCE_INIT;
+static void initAtomicLock(void) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&g_atomicLock, &a);
+    pthread_mutexattr_destroy(&a);
+}
+static void atomicLock(void) { pthread_once(&g_atomicOnce, initAtomicLock); pthread_mutex_lock(&g_atomicLock); }
+static void atomicUnlock(void) { pthread_mutex_unlock(&g_atomicLock); }
 
 /* unsafeOffsetAdd hands out (and remembers) the id for one field. */
 static int64_t unsafeOffsetAdd(const char *owner, const char *name) {
@@ -37882,7 +37929,7 @@ static int unsafeArrayIndex(ApakJObject *o, int64_t off, int32_t *lenOut, char *
     if (dataOut) *dataOut = d;
     return idx;
 }
-static int unsafeRead(ApakJObject *o, int64_t off, ApakJValue *v) {
+static int unsafeReadRaw(ApakJObject *o, int64_t off, ApakJValue *v) {
     int32_t len = 0;
     char et = 0;
     void *d = NULL;
@@ -37909,7 +37956,7 @@ static int unsafeRead(ApakJObject *o, int64_t off, ApakJValue *v) {
     if (!name) return -1;
     return apak_jniFieldGet(o, name, v);
 }
-static int unsafeWrite(ApakJObject *o, int64_t off, ApakJValue v) {
+static int unsafeWriteRaw(ApakJObject *o, int64_t off, ApakJValue v) {
     int32_t len = 0;
     char et = 0;
     void *d = NULL;
@@ -37936,6 +37983,20 @@ static int unsafeWrite(ApakJObject *o, int64_t off, ApakJValue v) {
     return apak_jniFieldSet(o, name, v);
 }
 
+static int unsafeRead(ApakJObject *o, int64_t off, ApakJValue *v) {
+    int rc;
+    atomicLock();
+    rc = unsafeReadRaw(o, off, v);
+    atomicUnlock();
+    return rc;
+}
+static int unsafeWrite(ApakJObject *o, int64_t off, ApakJValue v) {
+    int rc;
+    atomicLock();
+    rc = unsafeWriteRaw(o, off, v);
+    atomicUnlock();
+    return rc;
+}
 IMPL(unsafe_objectFieldOffset) {
     FieldData *fd = (FieldData *)apak_jniPayload(ARG(0));
     if (!fd) RETJ(0);
@@ -37954,12 +38015,13 @@ IMPL(unsafe_putObject) {
     unsafeWrite(ARG(0), c->args[1].j, v);
 }
 IMPL(unsafe_compareAndSwapObject) {
+    atomicLock();
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (unsafeRead(ARG(0), c->args[1].j, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = (ApakJObject *)v.l == ARG(2);
     if (ok) {
@@ -37968,8 +38030,11 @@ IMPL(unsafe_compareAndSwapObject) {
         unsafeWrite(ARG(0), c->args[1].j, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 IMPL(unsafe_getAndSetObject) {
+    atomicLock();
     ApakJValue v;
     ApakJObject *old;
     memset(&v, 0, sizeof v);
@@ -37979,6 +38044,8 @@ IMPL(unsafe_getAndSetObject) {
     v.l = ARG(2);
     unsafeWrite(ARG(0), c->args[1].j, v);
     RETO(old);
+
+    atomicUnlock();
 }
 IMPL(unsafe_getInt) {
     ApakJValue v;
@@ -38017,6 +38084,7 @@ IMPL(unsafe_putBoolean) {
     unsafeWrite(ARG(0), c->args[1].j, v);
 }
 IMPL(unsafe_getAndAddInt) {
+    atomicLock();
     ApakJValue v;
     int32_t old;
     memset(&v, 0, sizeof v);
@@ -38025,14 +38093,17 @@ IMPL(unsafe_getAndAddInt) {
     v.i = (int32_t)((uint32_t)old + (uint32_t)c->args[2].i);
     unsafeWrite(ARG(0), c->args[1].j, v);
     RETI(old);
+
+    atomicUnlock();
 }
 IMPL(unsafe_compareAndSwapInt) {
+    atomicLock();
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (unsafeRead(ARG(0), c->args[1].j, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = v.i == c->args[2].i;
     if (ok) {
@@ -38040,14 +38111,17 @@ IMPL(unsafe_compareAndSwapInt) {
         unsafeWrite(ARG(0), c->args[1].j, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 IMPL(unsafe_compareAndSwapLong) {
+    atomicLock();
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (unsafeRead(ARG(0), c->args[1].j, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = v.j == c->args[2].j;
     if (ok) {
@@ -38055,6 +38129,8 @@ IMPL(unsafe_compareAndSwapLong) {
         unsafeWrite(ARG(0), c->args[1].j, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 IMPL(unsafe_addressSize) { RETI((int32_t)sizeof(void *)); }
 /* Array element layout: the byte offset of element 0 (16, as Android's
@@ -38189,13 +38265,14 @@ IMPL(updater_refSet) {
     if (u && ARG(0)) apak_jniFieldSet(ARG(0), u->name, v);
 }
 IMPL(updater_refCompareAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (!u || !ARG(0) || apak_jniFieldGet(ARG(0), u->name, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = (ApakJObject *)v.l == ARG(1);
     if (ok) {
@@ -38204,8 +38281,11 @@ IMPL(updater_refCompareAndSet) {
         apak_jniFieldSet(ARG(0), u->name, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 IMPL(updater_refGetAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     ApakJObject *old;
@@ -38216,6 +38296,8 @@ IMPL(updater_refGetAndSet) {
     v.l = ARG(1);
     apak_jniFieldSet(ARG(0), u->name, v);
     RETO(old);
+
+    atomicUnlock();
 }
 static const ApakJMethodDef kAtomicRefUpdaterLate[] = {
     S("newUpdater",
@@ -38245,6 +38327,7 @@ IMPL(updater_intSet) {
     if (u && ARG(0)) apak_jniFieldSet(ARG(0), u->name, v);
 }
 IMPL(updater_intAdd) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int32_t old;
@@ -38254,8 +38337,11 @@ IMPL(updater_intAdd) {
     v.i = (int32_t)((uint32_t)old + (uint32_t)c->args[1].i);
     apak_jniFieldSet(ARG(0), u->name, v);
     RETI((int32_t)((uint32_t)old + (uint32_t)c->args[1].i));
+
+    atomicUnlock();
 }
 IMPL(updater_intGetAndAdd) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int32_t old;
@@ -38265,15 +38351,18 @@ IMPL(updater_intGetAndAdd) {
     v.i = (int32_t)((uint32_t)old + (uint32_t)c->args[1].i);
     apak_jniFieldSet(ARG(0), u->name, v);
     RETI(old);
+
+    atomicUnlock();
 }
 IMPL(updater_intCompareAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (!u || !ARG(0) || apak_jniFieldGet(ARG(0), u->name, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = v.i == c->args[1].i;
     if (ok) {
@@ -38282,15 +38371,18 @@ IMPL(updater_intCompareAndSet) {
         apak_jniFieldSet(ARG(0), u->name, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 static int32_t updaterIntAddN(ApakJCall *c, int32_t delta, int32_t *oldOut) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int32_t old, nv;
     memset(&v, 0, sizeof v);
     if (!u || !ARG(0) || apak_jniFieldGet(ARG(0), u->name, &v) != 0) {
         if (oldOut) *oldOut = 0;
-        return 0;
+        atomicUnlock(); return 0;
     }
     old = v.i;
     nv = (int32_t)((uint32_t)old + (uint32_t)delta);
@@ -38298,7 +38390,9 @@ static int32_t updaterIntAddN(ApakJCall *c, int32_t delta, int32_t *oldOut) {
     v.i = nv;
     apak_jniFieldSet(ARG(0), u->name, v);
     if (oldOut) *oldOut = old;
-    return nv;
+    atomicUnlock(); return nv;
+
+    atomicUnlock();
 }
 IMPL(updater_intIncrementAndGet) { RETI(updaterIntAddN(c, 1, NULL)); }
 IMPL(updater_intDecrementAndGet) { RETI(updaterIntAddN(c, -1, NULL)); }
@@ -38313,6 +38407,7 @@ IMPL(updater_intGetAndDecrement) {
     RETI(old);
 }
 IMPL(updater_intGetAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int32_t old = 0;
@@ -38324,6 +38419,8 @@ IMPL(updater_intGetAndSet) {
         apak_jniFieldSet(ARG(0), u->name, v);
     }
     RETI(old);
+
+    atomicUnlock();
 }
 static const ApakJMethodDef kAtomicIntUpdaterLate[] = {
     S("newUpdater",
@@ -38356,13 +38453,14 @@ IMPL(updater_longSet) {
     if (u && ARG(0)) apak_jniFieldSet(ARG(0), u->name, v);
 }
 IMPL(updater_longCompareAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     int ok;
     memset(&v, 0, sizeof v);
     if (!u || !ARG(0) || apak_jniFieldGet(ARG(0), u->name, &v) != 0) {
         RETZ(0);
-        return;
+        atomicUnlock(); return;
     }
     ok = v.j == c->args[1].j;
     if (ok) {
@@ -38371,15 +38469,18 @@ IMPL(updater_longCompareAndSet) {
         apak_jniFieldSet(ARG(0), u->name, v);
     }
     RETZ(ok);
+
+    atomicUnlock();
 }
 static long long updaterLongAdd(ApakJCall *c, long long delta, long long *oldOut) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     long long old, nv;
     memset(&v, 0, sizeof v);
     if (!u || !ARG(0) || apak_jniFieldGet(ARG(0), u->name, &v) != 0) {
         if (oldOut) *oldOut = 0;
-        return 0;
+        atomicUnlock(); return 0;
     }
     old = v.j;
     nv = old + delta;
@@ -38387,7 +38488,9 @@ static long long updaterLongAdd(ApakJCall *c, long long delta, long long *oldOut
     v.j = nv;
     apak_jniFieldSet(ARG(0), u->name, v);
     if (oldOut) *oldOut = old;
-    return nv;
+    atomicUnlock(); return nv;
+
+    atomicUnlock();
 }
 IMPL(updater_longIncrementAndGet) { RETJ(updaterLongAdd(c, 1, NULL)); }
 IMPL(updater_longDecrementAndGet) { RETJ(updaterLongAdd(c, -1, NULL)); }
@@ -38408,6 +38511,7 @@ IMPL(updater_longGetAndAdd) {
     RETJ(old);
 }
 IMPL(updater_longGetAndSet) {
+    atomicLock();
     UpdaterData *u = updaterOf(c->self);
     ApakJValue v;
     long long old = 0;
@@ -38419,6 +38523,8 @@ IMPL(updater_longGetAndSet) {
         apak_jniFieldSet(ARG(0), u->name, v);
     }
     RETJ(old);
+
+    atomicUnlock();
 }
 static const ApakJMethodDef kAtomicLongUpdaterLate[] = {
     S("newUpdater",
@@ -39178,6 +39284,7 @@ static const ApakJClassDef kLate[] = {
     { "java/nio/file/Files", "java/lang/Object", kFiles, NULL },
     { "java/nio/file/FileSystems", "java/lang/Object", kFileSystems, NULL },
     { "java/nio/file/FileSystem", "java/lang/Object", kFileSystem, NULL },
+    { "java/nio/file/spi/FileSystemProvider", "java/lang/Object", kFileSystemProvider, NULL },
     { "java/nio/file/attribute/BasicFileAttributes", "java/lang/Object", kBasicAttrs, NULL },
     { "java/nio/file/attribute/FileTime", "java/lang/Object", kFileTime, NULL },
     { "java/nio/file/LinkOption", "java/lang/Object", kLinkOption, kLinkOptionFields },

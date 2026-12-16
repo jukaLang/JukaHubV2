@@ -16581,17 +16581,24 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 		// (webpage_layers.go). A positioned box's line split by an inline
 		// image is stitched first, so it stays one layer.
 		blocks = webMergeInlineChains(blocks)
-		flow := make([]webBlock, 0, len(blocks))
-		var floats []webBlock
-		for _, b := range blocks {
+		floatCount := 0
+		for i := range blocks {
+			if !blocks[i].Hidden() && blocks[i].Float {
+				floatCount++
+			}
+		}
+		flow := make([]webBlock, 0, max(len(blocks)-floatCount, 0))
+		floats := make([]webBlock, 0, floatCount)
+		for i := range blocks {
+			b := &blocks[i]
 			if b.Hidden() {
 				continue
 			}
 			if b.Float {
-				floats = append(floats, b)
+				floats = append(floats, *b)
 				continue
 			}
-			flow = append(flow, b)
+			flow = append(flow, *b)
 		}
 		l.layoutBlocks(flow, padX, contentW)
 
@@ -17076,6 +17083,10 @@ type webLayouter struct {
 	boxFlowScanImages     int
 	boxFlowScanFloats     int
 	boxFlowScanFloatsSeen int
+	// openBoxStart maps an open flow box to the row where it opened. The
+	// fallback boxFlow scan during flow layout starts at that row instead of
+	// rescanning the whole page for every wrapper that just opened.
+	openBoxStart map[int]int32
 	// blockClip is the overflow clip a block's own box gave its content, by
 	// box ID. A nested block's video or picture is cut by it, and the box may
 	// paint no text or picture of its own for boxFlowRect to measure.
@@ -18268,8 +18279,12 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	var openBoxes []int
 	// curBlock is the block the loop is laying out now, so the box chain
 	// helpers can tell a block that generates no box from one that does.
-	var curBlock webBlock
+	// It points into blocks instead of copying the large webBlock each step.
+	var curBlock *webBlock
 	openStart := map[int]int32{}
+	prevOpenStart := l.openBoxStart
+	l.openBoxStart = openStart
+	defer func() { l.openBoxStart = prevOpenStart }()
 	closeBox := func(id int) {
 		start, ok := openStart[id]
 		if !ok || d == nil {
@@ -18318,7 +18333,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	// time. A child block that only inherits an ancestor's box (a heading in a
 	// padded section) passes 0: the section's inset is not the heading's.
 	syncBoxes := func(boxes []int, ownBox int) {
-		if blockIsNull(curBlock) {
+		if curBlock == nil || blockIsNull(*curBlock) {
 			// A block with nothing to lay out and no box of its own is an element
 			// that generates no box at all (`display: contents`, a hidden wrapper,
 			// an element the parser gave neither a box nor text). It sits inside
@@ -18410,7 +18425,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	}
 	for i := 0; i < len(blocks); i++ {
 		block := blocks[i]
-		curBlock = block
+		curBlock = &blocks[i]
 		if len(layout.Rows) >= webMaxRows {
 			break
 		}
@@ -18714,7 +18729,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if boxInset < 0 {
 				boxInset = 0
 			}
-			top, _, _, _ := webBorderBoxSides(&block.Style, baseSize/16)
+			top, _, _, _ := webBorderBoxSides(&blocks[i].Style, baseSize/16)
 			boxInset += top
 			if len(layout.Rows) == 0 {
 				gap = 0
@@ -18752,7 +18767,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// it has the whole measure again. A box with a surface of its own, a
 		// picture, a rule, preformatted text and a block that holds its floats
 		// sit beside them whole, or below them when there is no room.
-		wrapFloats := len(floatReserves) > 0 && webBlockWrapsFloats(&block)
+		wrapFloats := len(floatReserves) > 0 && webBlockWrapsFloats(&blocks[i])
 		if len(floatReserves) > 0 && !wrapFloats {
 			if nx, nw, ok := webBesideFloats(floatReserves, row, padX, contentW, padX, contentW, false, baseSize); ok {
 				padX, contentW = nx, nw
@@ -18896,7 +18911,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			!block.Float && block.Style.TableRole == webTableRoleNone {
 			fit := l.fitBoxWidth(block.BoxOwner)
 			if fit <= 0 {
-				fit = l.fitBlockWidth(&block, block.Style.WidthFit)
+				fit = l.fitBlockWidth(&blocks[i], block.Style.WidthFit)
 			}
 			pad := (block.Indent + block.Style.IndentRight) * baseSize / 16
 			if css := (float64(fit) - pad) * 16 / baseSize; fit > 0 && css > 0 {
@@ -18912,7 +18927,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// text moves in by it, and the box takes that much more of the column
 		// rather than overflowing it. `width:40px; border:4px` is a 48 CSS px
 		// box with 40 CSS px of content.
-		bTop, bRight, bBot, bLeft := webBorderBoxSides(&block.Style, baseSize/16)
+		bTop, bRight, bBot, bLeft := webBorderBoxSides(&blocks[i].Style, baseSize/16)
 		if block.HasCollapseEdges {
 			bTop, bRight, bBot, bLeft = 0, 0, 0, 0
 		}
@@ -19971,7 +19986,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 			if len(layers) == 0 && (block.HasGradient || block.Style.BackgroundImage != "") {
 				layers = append(layers, webBackgroundLayerStyle{
-					Image: block.Style.BackgroundImage, Gradient: &block.Gradient,
+					Image: block.Style.BackgroundImage, Gradient: &blocks[i].Gradient,
 					HasGradient: block.HasGradient, Size: block.Style.BackgroundSize,
 					Position: block.Style.BackgroundPosition, Repeat: block.Style.BackgroundRepeat,
 				})

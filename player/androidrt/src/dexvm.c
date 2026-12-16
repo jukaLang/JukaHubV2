@@ -48,6 +48,7 @@
 
 #include "apkzip.h"
 #include "dexvm.h"
+#include <pthread.h>
 #include "jni.h"
 
 #define DEX_TAG "[androidrt][dexvm] "
@@ -147,6 +148,7 @@ struct DexClass {
     DexMethod *clinit;
     void *jclass;
     int initState;          /* 0 none, 1 running, 2 done, 3 failed            */
+    void *initOwner;        /* pthread_t of the thread running <clinit>       */
     int inApk;
     DexClass *hashNext;
 };
@@ -1158,28 +1160,51 @@ static DexClass *findMethodOwner(DexClass *c, const char *name, const char *sig)
 }
 
 static void reportPending(void *env, const char *where);
+static pthread_mutex_t g_initMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_initCond = PTHREAD_COND_INITIALIZER;
 static void ensureInit(void *env, DexClass *c) {
     DexMethod *clinit;
     ApakJValue r;
+    pthread_t self = pthread_self();
+    int state;
     if (!c) return;
-    if (c->initState == 3) {
-        /* A failed <clinit> is sticky: later uses throw, as Java does. */
+    pthread_mutex_lock(&g_initMu);
+    /* Another thread may be running <clinit>. Wait for it to finish; the
+     * same thread may enter again (recursive class initialisation). */
+    while (c->initState == 1 && !pthread_equal((pthread_t)c->initOwner, self))
+        pthread_cond_wait(&g_initCond, &g_initMu);
+    state = c->initState;
+    if (state == 3) {
+        pthread_mutex_unlock(&g_initMu);
         throwNew(env, "java/lang/NoClassDefFoundError", c->name);
         return;
     }
-    if (c->initState == 1 || c->initState == 2) return;
+    if (state == 2 || state == 1) {
+        pthread_mutex_unlock(&g_initMu);
+        return;
+    }
     c->initState = 1;
+    c->initOwner = (void *)self;
     clinit = c->clinit;
+    pthread_mutex_unlock(&g_initMu);
     if (clinit && clinit->code) {
         memset(&r, 0, sizeof r);
         if (execMethod(env, clinit, NULL, NULL, &r) != 0) {
             fprintf(stderr, DEX_TAG "static initialiser of %s failed\n", c->name);
-            if (excCheck(env)) reportPending(env, "a class's static initialiser");
+            pthread_mutex_lock(&g_initMu);
             c->initState = 3;
+            c->initOwner = NULL;
+            pthread_cond_broadcast(&g_initCond);
+            pthread_mutex_unlock(&g_initMu);
+            if (excCheck(env)) reportPending(env, "a class's static initialiser");
             return;
         }
     }
+    pthread_mutex_lock(&g_initMu);
     c->initState = 2;
+    c->initOwner = NULL;
+    pthread_cond_broadcast(&g_initCond);
+    pthread_mutex_unlock(&g_initMu);
 }
 
 static void *newArrayFor(void *env, const char *desc, int32_t len) {

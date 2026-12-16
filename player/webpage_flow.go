@@ -1408,6 +1408,28 @@ func (l *webLayouter) paintContainerBoxes() {
 		}
 	}
 	sort.Ints(ids)
+	// Drop the direct blocks' partial surfaces in one pass over the rect and
+	// background lists instead of one full scan per wrapper: a heavy page has
+	// hundreds of mixed wrappers, and rescanning every rect for each of them
+	// was quadratic in the page's box count. Collect the wrappers first, drop
+	// their old paints before any wrapper's replacement surface is added, so
+	// the batch cannot remove the new surface too.
+	var removeIDs map[int]bool
+	for _, id := range ids {
+		info, ok := l.doc.Boxes[id]
+		if !ok || !info.visual || !info.direct {
+			continue
+		}
+		if l.boxHasNestedBlocks(id) || l.doc.boxCounts().direct[id] > 1 {
+			if removeIDs == nil {
+				removeIDs = make(map[int]bool)
+			}
+			removeIDs[id] = true
+		}
+	}
+	if len(removeIDs) > 0 {
+		l.removeBoxPaints(removeIDs)
+	}
 	scale := l.baseSize / 16
 	if scale <= 0 {
 		scale = 1
@@ -1431,9 +1453,6 @@ func (l *webLayouter) paintContainerBoxes() {
 		// wrapper once.
 		if info.direct && !nested && directBlocks <= 1 {
 			continue
-		}
-		if info.direct && (nested || directBlocks > 1) {
-			l.removeBoxPaints(id)
 		}
 		span := spans[id]
 		if span == nil || !span.seen {
@@ -1778,14 +1797,14 @@ func (d *webDocument) boxCounts() *webBoxCounts {
 // a translucent background is not applied twice when the union replaces it.
 // Content painted inside the box (an image's frame, Inner) is not the box's
 // surface and stays.
-func (l *webLayouter) removeBoxPaints(id int) {
-	if l == nil || l.layout == nil || id == 0 {
+func (l *webLayouter) removeBoxPaints(ids map[int]bool) {
+	if l == nil || l.layout == nil || len(ids) == 0 {
 		return
 	}
 	if len(l.layout.Rects) > 0 {
 		kept := l.layout.Rects[:0]
 		for _, r := range l.layout.Rects {
-			if r.BoxID != id || r.Inner {
+			if !ids[r.BoxID] || r.Inner {
 				kept = append(kept, r)
 			}
 		}
@@ -1794,7 +1813,7 @@ func (l *webLayouter) removeBoxPaints(id int) {
 	if len(l.layout.Backgrounds) > 0 {
 		kept := l.layout.Backgrounds[:0]
 		for _, bg := range l.layout.Backgrounds {
-			if bg.BoxID != id || bg.Inner {
+			if !ids[bg.BoxID] || bg.Inner {
 				kept = append(kept, bg)
 			}
 		}
@@ -1844,7 +1863,15 @@ func (l *webLayouter) boxFlowEnsureScan() map[int]boxFlowAccum {
 	if l.boxFlowScan != nil && l.boxFlowScanRows == len(l.layout.Rows) && l.boxFlowScanImages == len(l.layout.Images) && l.boxFlowScanFloats == floatCount {
 		return l.boxFlowScan
 	}
-	accum := make(map[int]boxFlowAccum, len(l.doc.Boxes))
+	// Size the extent table from what this layout actually scans: a nested
+	// layer's sub-layout has a handful of rows, and reserving the whole
+	// document's box count for each of hundreds of layers spent most of the
+	// scan allocating empty map space.
+	hint := len(l.layout.Rows)*2 + len(l.layout.Images)*2 + 16
+	if hint > len(l.doc.Boxes) {
+		hint = len(l.doc.Boxes)
+	}
+	accum := make(map[int]boxFlowAccum, hint)
 	add := func(r sdl.Rect, width int32, boxes []int) {
 		for _, id := range boxes {
 			a := accum[id]
@@ -1958,7 +1985,13 @@ func (l *webLayouter) boxFlowRectUncached(id int) (sdl.Rect, bool) {
 				maxY = max(maxY, im.Rect.Y+oy+im.Rect.H)
 			}
 		}
-		scan(l.layout.Rows, l.layout.Images, 0, 0)
+		rows := l.layout.Rows
+		if l.openBoxStart != nil {
+			if s, ok := l.openBoxStart[id]; ok && s >= 0 && int(s) <= len(rows) {
+				rows = rows[s:]
+			}
+		}
+		scan(rows, l.layout.Images, 0, 0)
 		for i := range l.layout.Floats {
 			if f := &l.layout.Floats[i]; f.Phase == webLayerFloat {
 				scan(f.Rows, f.Images, f.X, f.Y)

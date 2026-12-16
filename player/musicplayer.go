@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -630,7 +631,40 @@ func musicProbeDuration(path string) float64 {
 	if info, err := os.Stat(probePath); err != nil || info.Size() == 0 {
 		return 0
 	}
-	_, _, _, dur := probeVideoInfo(probePath, path)
+	// Audio (not video): ask ffprobe for the container's length. The video
+	// probe selects a video stream, which an audio file has none of, and its
+	// frame rate (30) was being mistaken for the duration.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	input := ffmpegReadableInput(probePath, path)
+	cmd := hiddenCommandContext(ctx, probePath, "-v", "error",
+		"-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1", input)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() == nil && ffmpegNoteTLSFailure(stderr.String()) {
+		if retry := ffmpegReadableInput(probePath, path); retry != input {
+			stderr.Reset()
+			cmd = hiddenCommandContext(ctx, probePath, "-v", "error",
+				"-show_entries", "format=duration",
+				"-of", "default=noprint_wrappers=1", retry)
+			cmd.Stderr = &stderr
+			out, err = cmd.Output()
+		}
+	}
+	if err != nil {
+		return 0
+	}
+	dur := 0.0
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "duration=") {
+			if v, perr := strconv.ParseFloat(strings.TrimSpace(strings.TrimPrefix(line, "duration=")), 64); perr == nil && v > 0 {
+				dur = v
+			}
+		}
+	}
 	if dur <= 0 {
 		return 0
 	}
