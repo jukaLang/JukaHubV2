@@ -1398,6 +1398,18 @@
   "Show shelf": "バーを表示",
   "Read": "既読",
   "Session restored": "セッションを復元しました",
-  "Finished": "完了"
+  "Finished": "完了",
+  "Filter": "フィルター",
+  "Sort by name": "名前順に並べ替え",
+  "Sort by size": "サイズ順に並べ替え",
+  "Sort by newest": "新しい順",
+  "Sorted by name": "名前順に並べ替えました",
+  "Sorted by size": "サイズ順に並べ替えました",
+  "Sorted by newest": "新しい順に並べ替えました",
+  "Filter this folder": "このフォルダをフィルター",
+  "No file matches": "一致するファイルはありません",
+  "Try another name, or clear the filter.": "別の名前で試すか、フィルターを解除してください。",
+  "Clear the filter": "フィルターを解除",
+  "Clear the search": "検索を解除"
  }
 }

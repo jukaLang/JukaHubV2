@@ -637,6 +637,7 @@ func brwDrawPageState(r *sdl.Renderer, config *Config, elem Element, page sdl.Re
 			jlandRT.noPointer = sdl.Rect{}
 			jlandTick(config, view, false)
 			jlandDraw(r, config, view, view.Y+view.H-10)
+			jlandDrawOverlays(r, config, view, view.Y+view.H-10)
 			brwDrawOnlinePill(r, config, view)
 			return true
 		}

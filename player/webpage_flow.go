@@ -2966,33 +2966,39 @@ func (l *webLayouter) layoutGridItems(grouped []webFlexItem, padX, contentW int3
 	// minmax floor stays in rowTracks before the free space is shared.
 	if first.FlexHeight > 0 {
 		totalWeight := 0.0
+		flexible := false
 		fixed := int32(0)
 		for i := range rowTracks {
 			if rowFlex[i] {
 				totalWeight += webGridTrackFr(rowSpecs[i])
-			} else if i < len(first.GridRowWeights) {
-				totalWeight += first.GridRowWeights[i]
+				flexible = true
 			}
 			fixed += rowTracks[i]
 		}
-		free := blockBasis - fixed - rowGap*int32(activeRows-1)
-		if totalWeight > 0 && free > 0 {
-			remaining := free
-			remainingWeight := totalWeight
-			for i := range rowTracks {
-				weight := 0.0
-				if rowFlex[i] {
-					weight = webGridTrackFr(rowSpecs[i])
-				} else if i < len(first.GridRowWeights) {
-					weight = first.GridRowWeights[i]
+		// CSS Grid gives the free space to fr tracks first. An auto track
+		// (`grid-template-rows: auto 1fr auto`) is content-sized: only a grid
+		// with no fr track falls through to align-content: stretch below. A
+		// grid with a min-height used to split its free space over the header
+		// and footer auto rows too, so the header row grew to the viewport
+		// floor and pushed the page's content down by a blank band.
+		if flexible && totalWeight > 0 {
+			free := blockBasis - fixed - rowGap*int32(activeRows-1)
+			if free > 0 {
+				remaining := free
+				remainingWeight := totalWeight
+				for i := range rowTracks {
+					if !rowFlex[i] {
+						continue
+					}
+					weight := webGridTrackFr(rowSpecs[i])
+					if weight <= 0 {
+						continue
+					}
+					add := int32(math.Round(float64(remaining) * weight / remainingWeight))
+					rowTracks[i] += add
+					remaining -= add
+					remainingWeight -= weight
 				}
-				if weight <= 0 {
-					continue
-				}
-				add := int32(math.Round(float64(remaining) * weight / remainingWeight))
-				rowTracks[i] += add
-				remaining -= add
-				remainingWeight -= weight
 			}
 		}
 	}
@@ -4400,6 +4406,7 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		drawWebImage(r, config, doc, im, rect.X+f.X+im.Rect.X, y)
 		restore()
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for _, v := range f.Videos {
 		if v.Invisible {
 			continue
@@ -4408,8 +4415,20 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		if v.Rect.H <= 0 || y >= rect.Y+rect.H || y+v.Rect.H <= rect.Y {
 			continue
 		}
+		// A video card blends and clips like a picture in the same box: its
+		// box chain decides the blend mode, and an overflow: hidden ancestor
+		// inside the layer cuts it (a sticky copy's clips were measured at its
+		// flow place). Before this the images loop left its last blend mode
+		// set, so a card after a blended picture drew blended too.
+		_ = r.SetDrawBlendMode(webBlendModeForBoxes(doc, v.Boxes))
+		restore := func() {}
+		if !sticky {
+			restore = webClipPaint(r, rect, v.Clip, v.HasClip, rect.X+f.X, top)
+		}
 		drawWebVideo(r, config, doc, v, rect.X+f.X+v.Rect.X, y)
+		restore()
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// The rows are drawn the way the page draws its own (webpage_paintfast.go):
 	// joined stretches with their chips, shadows and decorations. A layer's
 	// run clips are in its own coordinates.

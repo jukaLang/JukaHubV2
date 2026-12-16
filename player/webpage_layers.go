@@ -3759,6 +3759,8 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 		images []webImagePos
 
+		videos []webVideoPos
+
 		minX, minY int32
 
 		maxX, maxY int32
@@ -3906,6 +3908,27 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 	}
 
+	// A play card in a sticky bar is content of the bar too: a sticky video
+	// header, a mini-player parked at the top. Without this the pinned copy
+	// lost the card the bar had in the flow.
+	for _, v := range layout.Videos {
+
+		if len(v.Boxes) > 0 && webBoxInNegativeLayer(layout, v.Boxes[len(v.Boxes)-1]) {
+
+			continue
+
+		}
+
+		if owner := ownerOfChain(v.Boxes); owner >= 0 {
+
+			accs[owner].videos = append(accs[owner].videos, v)
+
+			extend(&accs[owner], v.Rect)
+
+		}
+
+	}
+
 	// The layers and floats inside a sticky element are part of its bar: a
 
 	// header's absolutely positioned logo, cart badge or menu button, a
@@ -4026,6 +4049,16 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 			}
 
+			for _, v := range lf.Videos {
+
+				v.Rect.X, v.Rect.Y = v.Rect.X+lf.X, v.Rect.Y+lf.Y
+
+				v.HasClip = false
+
+				a.videos = append(a.videos, v)
+
+			}
+
 		}
 
 		if !ownSeen[owner] {
@@ -4066,7 +4099,7 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 		a := &accs[i]
 
-		if !a.seen || len(a.rows) == 0 && len(a.bgs) == 0 {
+		if !a.seen || len(a.rows) == 0 && len(a.bgs) == 0 && len(a.videos) == 0 {
 
 			continue
 
@@ -4138,6 +4171,14 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 			im.Rect.Y -= f.Y
 
 			f.Images = append(f.Images, im)
+
+		}
+
+		for _, v := range a.videos {
+
+			v.Rect.Y -= f.Y
+
+			f.Videos = append(f.Videos, v)
 
 		}
 
@@ -6733,6 +6774,66 @@ func collectWebLayerHits(layout *webLayout, seen map[string]bool) []webLinkHit {
 				hits = append(hits, hit)
 
 			}
+
+		}
+
+		// Play cards inside a layer are cursor and tap stops too, like the
+		// page's own: a video hero, a card's clip or a player in a fixed bar.
+		// A lifted layer's card already has its page hit (collectWebVideoLinks).
+		if f.Lift {
+
+			continue
+
+		}
+
+		for _, v := range f.Videos {
+
+			if v.Invisible || v.PointerEventsNone || v.Rect.W <= 0 || v.Rect.H <= 0 {
+
+				continue
+
+			}
+
+			boxY := f.Y + v.Rect.Y
+
+			if pinned > 0 {
+
+				boxY = v.Rect.Y
+
+			}
+
+			box := sdl.Rect{X: f.X + v.Rect.X, Y: boxY, W: v.Rect.W, H: v.Rect.H}
+
+			if f.HasClip && pinned == 0 && !webRectsOverlap(box, f.Clip) {
+
+				continue
+
+			}
+
+			pageY := f.Y + v.Rect.Y
+
+			rowIdx := min(max(int(pageY/layout.RowH), 0), lastRow)
+
+			if f.Pin == webPinBottom {
+
+				rowIdx = lastRow
+
+			}
+
+			title := strings.TrimSpace(v.Title)
+
+			if title == "" {
+
+				title = "Play video"
+
+			}
+
+			hits = append(hits, webLinkHit{
+
+				Row: rowIdx, X: f.X + v.Rect.X, W: v.Rect.W, Box: box,
+
+				Href: v.Src, Text: "▶ " + title, Video: true, Layer: true, Pinned: pinned,
+			})
 
 		}
 

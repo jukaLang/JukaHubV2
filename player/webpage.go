@@ -11607,6 +11607,7 @@ type webParser struct {
 	// placeholder, which is where the chunk belongs (reactRebaseChunk).
 	reactSlotPath map[string][]int
 	reactMoves    []webReactMove
+	reactSlotFlex map[string][]webFlexMembership
 	reactOpen     *webReactOpen
 	// form is the <form> the parser is inside, so a control knows where its
 	// value goes. Nested forms are invalid HTML, so one is enough. formSeq
@@ -12817,6 +12818,14 @@ func (p *webParser) walk(source string) {
 					// blocks on the page, as React renders it.
 					p.flush()
 					p.reactSlots[n] = len(p.blocks)
+					if p.reactSlotPath == nil {
+						p.reactSlotPath = make(map[string][]int, 2)
+					}
+					p.reactSlotPath[n] = p.boxPath()
+					if p.reactSlotFlex == nil {
+						p.reactSlotFlex = make(map[string][]webFlexMembership, 2)
+					}
+					p.reactSlotFlex[n] = p.reactSlotFlexSnapshot()
 				}
 			}
 		}
@@ -12923,6 +12932,10 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 					p.reactSlotPath = make(map[string][]int, 2)
 				}
 				p.reactSlotPath[n] = p.boxPath()
+				if p.reactSlotFlex == nil {
+					p.reactSlotFlex = make(map[string][]webFlexMembership, 2)
+				}
+				p.reactSlotFlex[n] = p.reactSlotFlexSnapshot()
 			}
 		}
 	}
@@ -12971,12 +12984,25 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 					p.reactSlots = make(map[string]int, 2)
 				}
 				if _, seen := p.reactSlots[n]; !seen {
+					p.flush()
 					p.reactSlots[n] = len(p.blocks)
+					if p.reactSlotPath == nil {
+						p.reactSlotPath = make(map[string][]int, 2)
+					}
+					p.reactSlotPath[n] = p.boxPath()
+					if p.reactSlotFlex == nil {
+						p.reactSlotFlex = make(map[string][]webFlexMembership, 2)
+					}
+					p.reactSlotFlex[n] = p.reactSlotFlexSnapshot()
 				}
 			} else if n, ok := webReactIDNumber(id, 'S'); ok && p.reactOpen == nil {
 				if slot, seen := p.reactSlots[n]; seen {
 					p.flush()
-					p.reactOpen = &webReactOpen{slot: slot, start: len(p.blocks), frame: len(p.stack), path: p.reactSlotPath[n]}
+					parked := make([]int, len(p.flexStack))
+					for i := range p.flexStack {
+						parked[i] = p.flexStack[i].group
+					}
+					p.reactOpen = &webReactOpen{slot: slot, start: len(p.blocks), frame: len(p.stack), layerStart: len(p.doc.Layers), path: p.reactSlotPath[n], flex: p.reactSlotFlex[n], parked: parked}
 				}
 			}
 		}
@@ -13807,7 +13833,7 @@ func (p *webParser) endTag(name string) {
 		}
 		if p.reactOpen != nil && p.reactOpen.frame == i {
 			// The chunk's own blocks are complete: they end where it ends.
-			p.reactMoves = append(p.reactMoves, webReactMove{slot: p.reactOpen.slot, start: p.reactOpen.start, end: len(p.blocks), path: p.reactOpen.path})
+			p.reactMoves = append(p.reactMoves, webReactMove{slot: p.reactOpen.slot, start: p.reactOpen.start, end: len(p.blocks), path: p.reactOpen.path, flex: p.reactOpen.flex, parked: p.reactOpen.parked, layerStart: p.reactOpen.layerStart})
 			p.reactOpen = nil
 		}
 		p.stack = p.stack[:i]
@@ -14205,6 +14231,15 @@ func webResetElementStyle(st *webStyle) {
 	st.GridAutoColSpecs, st.GridAutoColCount = [6]webGridTrackSpec{}, 0
 	st.GridAutoRowSpecs, st.GridAutoRowCount = [6]webGridTrackSpec{}, 0
 	st.GridWeights, st.GridBases = [6]float64{}, [6]float64{}
+	// Row templates and track specs are per container too: the old reset
+	// kept the parent grid's rows, so a header flex container inherited its
+	// grid's `auto 1fr auto` rows and min-height weight.
+	st.GridRows, st.GridRowWeights, st.GridRowBases = 0, [6]float64{}, [6]float64{}
+	st.GridTrackSpecs, st.GridRowTrackSpecs = [6]webGridTrackSpec{}, [6]webGridTrackSpec{}
+	st.GridAutoRepeat, st.GridAutoTrack = 0, webGridTrackSpec{}
+	st.GridRowAutoRepeat, st.GridRowAutoTrack = 0, webGridTrackSpec{}
+	st.GridAutoFlow, st.GridDense = 0, false
+	st.GridAreas = nil
 	// Placement is not inherited either. A grid container that is itself an
 	// item (CNN's card list carries `grid-area: 1/1/auto/-1` for the wrapper's
 	// grid) used to hand its own cell down to every descendant, so each card's
@@ -14911,13 +14946,24 @@ type webReactMove struct {
 	// miss the elements the placeholder sits in; reactRebaseChunk puts them
 	// under this path instead.
 	path []int
+	// flex is the flex/grid stack at the placeholder and parked is the stack
+	// the chunk was read in. reactRebaseChunk swaps the parked prefix for flex,
+	// so the chunk's blocks join the container the placeholder sits in.
+	flex   []webFlexMembership
+	parked []int
+	// layerStart is the first layer opened inside the chunk; those layers gain
+	// the placeholder's flex frames as outer frames when the chunk is rebased.
+	layerStart int
 }
 
 // webReactOpen is the chunk the parser is inside now: its placeholder's block
 // slot, the block index its content starts at, and the stack frame it opened.
 type webReactOpen struct {
 	slot, start, frame int
+	layerStart         int
 	path               []int
+	flex               []webFlexMembership
+	parked             []int
 }
 
 // webReactIDNumber reads a React streaming id ("B:3", "S:3") and returns its
@@ -16998,6 +17044,10 @@ type webLayouter struct {
 	// the same ancestor box from several layers; without this each answer
 	// rescanned every row and run on the page.
 	boxFlow map[int]boxFlowCache
+	// blockClip is the overflow clip a block's own box gave its content, by
+	// box ID. A nested block's video or picture is cut by it, and the box may
+	// paint no text or picture of its own for boxFlowRect to measure.
+	blockClip map[int]sdl.Rect
 }
 
 type boxFlowCache struct {
@@ -17380,16 +17430,147 @@ func webBoxIsOpacityGroup(d *webDocument, id int) bool {
 	return ok && info.style.HasOpacity && info.style.Opacity < 0.999
 }
 
-// reactRebaseChunk puts a streamed chunk's blocks under the box chain open at
-// its placeholder. The chunk is read at the end of the document, after the
-// placeholder's ancestors have closed, so its blocks carry the body's chain and
-// are laid out beside <main> instead of inside it. Yahoo's hero is such a
-// chunk: beside main it left main's min-height floor to fill the band under the
-// header. The chain shared by the chunk's blocks is replaced by the
-// placeholder's path, and each chunk box that pointed at the body is re-parented
-// to the path's deepest box.
+// flexItemForGroup returns the item number this block holds in a frame group,
+// whether the frame is its primary container or an outer one in its trail.
+func (b *webBlock) flexItemForGroup(group int) (int, bool) {
+	if b.FlexGroup == group {
+		return b.FlexItem, true
+	}
+	for i := range b.FlexTrail {
+		if b.FlexTrail[i].group == group {
+			return b.FlexTrail[i].item, true
+		}
+	}
+	return 0, false
+}
+
+// reactSlotFlexSnapshot copies the flex/grid stack at a streaming chunk's
+// placeholder. The grid or flex item number comes from the blocks already at
+// the placeholder, so the chunk's content joins that item; a placeholder that
+// is itself the frame's child starts the next item instead.
+func (p *webParser) reactSlotFlexSnapshot() []webFlexMembership {
+	if len(p.flexStack) == 0 {
+		return nil
+	}
+	out := make([]webFlexMembership, 0, len(p.flexStack))
+	for i := range p.flexStack {
+		f := &p.flexStack[i]
+		m := webFlexMembershipFromFrame(f)
+		for j := len(p.blocks) - 1; j >= 0; j-- {
+			if item, ok := p.blocks[j].flexItemForGroup(f.group); ok {
+				m.item = item
+				break
+			}
+		}
+		out = append(out, m)
+	}
+	if top := &p.flexStack[len(p.flexStack)-1]; p.flexDirectChild(top, len(p.stack)) {
+		top.item++
+		top.itemStyle = webStyle{}
+		out[len(out)-1] = webFlexMembershipFromFrame(top)
+		if p.doc != nil {
+			if p.doc.FlexItemBoxDepth == nil {
+				p.doc.FlexItemBoxDepth = make(map[int]map[int]int)
+			}
+			if p.doc.FlexItemBoxDepth[top.group] == nil {
+				p.doc.FlexItemBoxDepth[top.group] = make(map[int]int)
+			}
+			p.doc.FlexItemBoxDepth[top.group][top.item] = len(p.boxPath()) + 1
+		}
+	}
+	return out
+}
+
+// flexMembership reads back the frame membership stored on a block.
+func (b *webBlock) flexMembership() webFlexMembership {
+	return webFlexMembership{
+		group: b.FlexGroup, item: b.FlexItem, dir: b.FlexDir, justify: b.FlexJustify, align: b.FlexAlign,
+		alignContent: b.AlignContent, justifyItems: b.JustifyItems,
+		gapX: b.FlexGapX, gapY: b.FlexGapY, wrap: b.FlexWrap,
+		gridCols: b.GridCols, gridMin: b.GridMin, gridWeights: b.GridWeights, gridBases: b.GridBases,
+		gridRows: b.GridRows, gridRowWeights: b.GridRowWeights, gridRowBases: b.GridRowBases,
+		gridTrackSpecs: b.GridTrackSpecs, gridRowTrackSpecs: b.GridRowTrackSpecs,
+		gridAutoRepeat: b.GridAutoRepeat, gridAutoTrack: b.GridAutoTrack,
+		gridRowAutoRepeat: b.GridRowAutoRepeat, gridRowAutoTrack: b.GridRowAutoTrack,
+		gridAutoColSpecs: b.GridAutoColSpecs, gridAutoColCount: b.GridAutoColCount,
+		gridAutoRowSpecs: b.GridAutoRowSpecs, gridAutoRowCount: b.GridAutoRowCount,
+		gridAutoFlow: b.GridAutoFlow, gridDense: b.GridDense, gridAreas: b.GridAreas,
+		height: b.FlexHeight, reverse: b.FlexReverse,
+		grow: b.FlexGrow, shrink: b.FlexShrink, basis: b.FlexBasis, basisPct: b.BasisPct,
+		order: b.Order, width: b.Width, widthPct: b.WidthPct, alignSelf: b.AlignSelf, justifySelf: b.JustifySelf,
+	}
+}
+
+// reactRebaseChunkFlex replaces the flex/grid stack a chunk was read in with
+// the stack at its placeholder, keeping the frames opened inside the chunk.
+// Without it, a chunk moved into a grid splits the grid's run of blocks and the
+// grid template (and its height) is applied a second time to the rest.
+func (p *webParser) reactRebaseChunkFlex(b *webBlock, m webReactMove) {
+	if len(m.parked) == 0 && len(m.flex) == 0 {
+		return
+	}
+	n := len(b.FlexTrail)
+	if b.FlexGroup != 0 {
+		n++
+	}
+	if n < len(m.parked) {
+		return
+	}
+	for i := 0; i < len(m.parked); i++ {
+		g := b.FlexGroup
+		if i > 0 {
+			g = b.FlexTrail[i-1].group
+		}
+		if g != m.parked[i] {
+			return
+		}
+	}
+	own := make([]webFlexMembership, 0, n-len(m.parked))
+	if len(m.parked) == 0 {
+		if b.FlexGroup != 0 {
+			own = append(own, b.flexMembership())
+		}
+		own = append(own, b.FlexTrail...)
+	} else {
+		own = append(own, b.FlexTrail[len(m.parked)-1:]...)
+	}
+	frames := make([]webFlexMembership, 0, len(m.flex)+len(own))
+	frames = append(frames, m.flex...)
+	frames = append(frames, own...)
+	if len(frames) == 0 {
+		b.setFlexMembership(webFlexMembership{})
+		b.FlexTrail = nil
+		return
+	}
+	b.setFlexMembership(frames[0])
+	if len(frames) > 1 {
+		b.FlexTrail = append([]webFlexMembership(nil), frames[1:]...)
+	} else {
+		b.FlexTrail = nil
+	}
+}
+
+// reactRebaseChunk puts a streamed chunk's blocks under the box chain and
+// flex/grid stack open at its placeholder. The chunk is read at the end of the
+// document, after the placeholder's ancestors have closed, so its blocks carry
+// the body's chain and are laid out beside <main> instead of inside it.
+// Yahoo's hero is such a chunk: beside main it left main's min-height floor to
+// fill the band under the header. The chain shared by the chunk's blocks is
+// replaced by the placeholder's path, and each chunk box that pointed at the
+// body is re-parented to the path's deepest box.
 func (p *webParser) reactRebaseChunk(m webReactMove) {
-	if len(m.path) == 0 || p.doc == nil || m.start < 0 || m.end > len(p.blocks) {
+	if p.doc == nil || m.start < 0 || m.end > len(p.blocks) || m.start >= m.end {
+		return
+	}
+	for j := m.start; j < m.end; j++ {
+		p.reactRebaseChunkFlex(&p.blocks[j], m)
+	}
+	if len(m.flex) > 0 && p.doc != nil {
+		for li := m.layerStart; li < len(p.doc.Layers); li++ {
+			p.doc.Layers[li].outerFlex += len(m.flex)
+		}
+	}
+	if len(m.path) == 0 {
 		return
 	}
 	// The shared prefix of the chunk's box chains.
@@ -17408,18 +17589,32 @@ func (p *webParser) reactRebaseChunk(m webReactMove) {
 		}
 		prefix = prefix[:n]
 	}
-	if len(prefix) == 0 || len(m.path) <= len(prefix) {
+	if len(prefix) == 0 {
 		return
 	}
-	for k := range prefix {
-		if m.path[k] != prefix[k] {
-			return // the chunk did not sit inside the placeholder's chain
-		}
+	// The chunk's common prefix includes its parked wrapper (S:n), which does
+	// not exist at the placeholder. Only the ancestors shared with the
+	// placeholder's path survive; the chunk wrapper boxes are dropped.
+	shared := 0
+	for shared < len(prefix) && shared < len(m.path) && prefix[shared] == m.path[shared] {
+		shared++
 	}
-	tail := append([]int(nil), m.path[len(prefix):]...)
+	if shared == 0 {
+		return // the chunk did not sit inside the placeholder's chain
+	}
 	for j := m.start; j < m.end && j < len(p.blocks); j++ {
 		b := &p.blocks[j]
 		if len(b.Boxes) < len(prefix) {
+			continue
+		}
+		match := true
+		for k := range prefix {
+			if b.Boxes[k] != prefix[k] {
+				match = false
+				break
+			}
+		}
+		if !match {
 			continue
 		}
 		if len(b.Boxes) > len(prefix) {
@@ -17430,11 +17625,26 @@ func (p *webParser) reactRebaseChunk(m webReactMove) {
 				}
 			}
 		}
-		rebuilt := make([]int, 0, len(b.Boxes)+len(tail))
-		rebuilt = append(rebuilt, b.Boxes[:len(prefix)]...)
-		rebuilt = append(rebuilt, tail...)
+		rebuilt := make([]int, 0, len(m.path)+len(b.Boxes)-len(prefix))
+		rebuilt = append(rebuilt, m.path...)
 		rebuilt = append(rebuilt, b.Boxes[len(prefix):]...)
 		b.Boxes = rebuilt
+		// A block that owned the chunk's parked wrapper box must not take over
+		// the placeholder's ancestor box: that box belongs to the page's grid or
+		// card, and making this block its owner applied the ancestor's
+		// min-height mid-flow as a blank band.
+		if b.BoxOwner != 0 {
+			found := false
+			for _, id := range rebuilt {
+				if id == b.BoxOwner {
+					found = true
+					break
+				}
+			}
+			if !found {
+				b.BoxOwner, b.OwnsBox = 0, false
+			}
+		}
 	}
 }
 
@@ -17993,13 +18203,27 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			filled[b.BoxOwner] = true
 		}
 	}
-	emptiedBox := make(map[int]bool, 8)
-	if d != nil && !webSlotCollapseDisabled {
-		for id := range d.Boxes {
-			if !filled[id] && webBoxEmptied(filled, id, d.Boxes[id]) {
-				emptiedBox[id] = true
-			}
+	// Only boxes the flow actually asks about are checked: testing every box
+	// of the document here ran on every flex and grid sub-layout and made a
+	// complex page's layout quadratic in its box count.
+	var emptiedBox, emptiedChecked map[int]bool
+	isEmptiedBox := func(id int) bool {
+		if id == 0 || d == nil || webSlotCollapseDisabled {
+			return false
 		}
+		if emptiedChecked == nil {
+			emptiedChecked = make(map[int]bool, 8)
+			emptiedBox = make(map[int]bool, 8)
+		}
+		if emptiedChecked[id] {
+			return emptiedBox[id]
+		}
+		emptiedChecked[id] = true
+		if info, ok := d.Boxes[id]; ok && !filled[id] && webBoxEmptied(filled, id, info) {
+			emptiedBox[id] = true
+			return true
+		}
+		return false
 	}
 	var openBoxes []int
 	// curBlock is the block the loop is laying out now, so the box chain
@@ -18026,7 +18250,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if baseSize <= 0 || rowH <= 0 {
 			return
 		}
-		emptied := webBoxEmptied(filled, id, info)
+		emptied := isEmptiedBox(id)
 		rows := int32(0)
 		if px := max(info.style.Height, info.style.MinHeight); px > 0 && !emptied {
 			rows = int32(math.Ceil(px * baseSize / 16 / float64(rowH)))
@@ -18180,7 +18404,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// Only the block's deepest box decides: a layer marker inside a
 			// card names the whole chain, and a parent wrapper that holds
 			// nothing but that layer is not a reason to drop the layer.
-			if n := len(block.Boxes); n > 0 && emptiedBox[block.Boxes[n-1]] {
+			if n := len(block.Boxes); n > 0 && isEmptiedBox(block.Boxes[n-1]) {
 				continue
 			}
 		}
@@ -18543,9 +18767,36 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		}
 		// A replaced element's frame is content inside the box around it: it
 		// paints over that box's surface in tree order (webpage_layers.go).
+		// A replaced block leaves before the generic clip pass below, so its
+		// own overflow: hidden ancestors are applied here: a stored clip from a
+		// block that laid the ancestor out, or the ancestor's own style size
+		// when it emitted no block (a bare frame around one picture or video).
+		clipMedia := func() {
+			for i := imageStart; i < len(layout.Images); i++ {
+				if layout.Images[i].HasClip {
+					continue
+				}
+				if ac, ok := l.webAncestorOverflowClip(block); ok {
+					layout.Images[i].Clip, layout.Images[i].HasClip = ac, true
+				} else if ac, ok := l.webAncestorStyleClip(block, layout.Images[i].Rect); ok {
+					layout.Images[i].Clip, layout.Images[i].HasClip = ac, true
+				}
+			}
+			for i := videoStart; i < len(layout.Videos); i++ {
+				if layout.Videos[i].HasClip {
+					continue
+				}
+				if ac, ok := l.webAncestorOverflowClip(block); ok {
+					layout.Videos[i].Clip, layout.Videos[i].HasClip = ac, true
+				} else if ac, ok := l.webAncestorStyleClip(block, layout.Videos[i].Rect); ok {
+					layout.Videos[i].Clip, layout.Videos[i].HasClip = ac, true
+				}
+			}
+		}
 		if block.Placeholder {
 			l.layoutPlaceholder(block, padX, contentW)
 			l.recordContainerRows(block, blockStart, int32(len(layout.Rows)))
+			clipMedia()
 			shiftRelative()
 			l.tagContentBox(block, rectStart, bgStart)
 			continue
@@ -18553,6 +18804,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if block.Image {
 			l.layoutImage(block, padX, contentW)
 			l.recordContainerRows(block, blockStart, int32(len(layout.Rows)))
+			clipMedia()
 			shiftRelative()
 			l.tagContentBox(block, rectStart, bgStart)
 			continue
@@ -18560,6 +18812,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		if block.Video {
 			l.layoutVideo(block, padX, contentW)
 			l.recordContainerRows(block, blockStart, int32(len(layout.Rows)))
+			clipMedia()
 			shiftRelative()
 			l.tagContentBox(block, rectStart, bgStart)
 			continue
@@ -19851,13 +20104,40 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				})
 			}
 		}
+		clip, hasClip := sdl.Rect{}, false
 		if block.Style.OverflowX != 0 || block.Style.OverflowY != 0 || block.Style.ContainPaint {
-			clip := sdl.Rect{X: 0, Y: 0, W: contentW, H: 1 << 30}
+			clip = sdl.Rect{X: 0, Y: 0, W: contentW, H: 1 << 30}
 			if block.Style.OverflowX != 0 {
 				clip.X, clip.W = padX+indent, blockW+indentRight
 			}
 			if block.Style.OverflowY != 0 {
 				clip.Y, clip.H = l.baseY+startGrid*rowH, height
+			}
+			hasClip = true
+		}
+		// A video or picture laid out as its own block is cut by an
+		// overflow: hidden ancestor too. The block's own pass only sees the
+		// items it laid out itself, so a card in a nested clipping frame used
+		// to paint past the frame.
+		if anc, ok := l.webAncestorOverflowClip(block); ok {
+			if !hasClip {
+				clip, hasClip = anc, true
+			} else {
+				left, top := max(clip.X, anc.X), max(clip.Y, anc.Y)
+				right, bottom := min(clip.X+clip.W, anc.X+anc.W), min(clip.Y+clip.H, anc.Y+anc.H)
+				if right <= left || bottom <= top {
+					clip = sdl.Rect{}
+				} else {
+					clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
+				}
+			}
+		}
+		if hasClip {
+			if len(block.Boxes) > 0 {
+				if l.blockClip == nil {
+					l.blockClip = make(map[int]sdl.Rect)
+				}
+				l.blockClip[block.Boxes[len(block.Boxes)-1]] = clip
 			}
 			for i := int(startGrid); i < len(layout.Rows) && i < int(endGrid); i++ {
 				for j := range layout.Rows[i].Runs {
@@ -19872,6 +20152,23 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 			for i := videoStart; i < len(layout.Videos); i++ {
 				layout.Videos[i].Clip, layout.Videos[i].HasClip = clip, true
+			}
+		}
+		// A clipping ancestor that emits no block of its own (a bare overflow:
+		// hidden frame around one picture or video) never stored its clip.
+		// Derive it from the ancestor's own size and the child's place.
+		for i := imageStart; i < len(layout.Images); i++ {
+			if !layout.Images[i].HasClip {
+				if ac, ok := l.webAncestorStyleClip(block, layout.Images[i].Rect); ok {
+					layout.Images[i].Clip, layout.Images[i].HasClip = ac, true
+				}
+			}
+		}
+		for i := videoStart; i < len(layout.Videos); i++ {
+			if !layout.Videos[i].HasClip {
+				if ac, ok := l.webAncestorStyleClip(block, layout.Videos[i].Rect); ok {
+					layout.Videos[i].Clip, layout.Videos[i].HasClip = ac, true
+				}
 			}
 		}
 		if block.Style.TableRole == webTableRoleCell && block.Style.CellOwn {
@@ -20377,6 +20674,91 @@ func webBorderPaintRects(rect sdl.Rect, thickness int32, style int, closed bool)
 // webClipPaint applies an item's overflow clip in page coordinates and returns
 // a restore function. The clip is layout-local, so it is translated by the
 // page origin and the current row offset before intersecting the page rect.
+// webAncestorOverflowClip intersects the overflow clips of the boxes around a
+// block. A video or picture laid out as its own block is cut by an overflow:
+// hidden ancestor just as an inline one is; the block's own clip pass only
+// sees the items it laid out itself.
+func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
+	if l == nil || l.doc == nil || len(block.Boxes) < 2 {
+		return sdl.Rect{}, false
+	}
+	const far = 1 << 20
+	clip := sdl.Rect{X: -far, Y: -far, W: 2 * far, H: 2 * far}
+	has := false
+	for _, id := range block.Boxes {
+		box, ok := l.doc.Boxes[id]
+		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
+			continue
+		}
+		rect, found := l.blockClip[id]
+		if !found {
+			rect, found = l.boxFlowRect(id)
+		}
+		if !found {
+			continue
+		}
+		left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
+		right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
+		if right <= left || bottom <= top {
+			return sdl.Rect{}, true
+		}
+		clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
+		has = true
+	}
+	return clip, has
+}
+
+// webAncestorStyleClip derives the clip of an overflow ancestor that stored no
+// clip of its own, because the ancestor emitted no block: its style has an
+// explicit size and the child's rect gives its place inside the ancestor.
+func (l *webLayouter) webAncestorStyleClip(block webBlock, ref sdl.Rect) (sdl.Rect, bool) {
+	if l == nil || l.doc == nil || len(block.Boxes) == 0 {
+		return sdl.Rect{}, false
+	}
+	scale := l.baseSize / 16
+	if scale <= 0 {
+		scale = 1
+	}
+	const far = 1 << 20
+	clip := sdl.Rect{X: -far, Y: -far, W: 2 * far, H: 2 * far}
+	has := false
+	for _, id := range block.Boxes {
+		box, ok := l.doc.Boxes[id]
+		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
+			continue
+		}
+		if _, seen := l.blockClip[id]; seen {
+			continue
+		}
+		if _, found := l.boxFlowRect(id); found {
+			continue
+		}
+		st := box.style
+		if st.Width <= 0 || st.Height <= 0 {
+			continue
+		}
+		w := int32(math.Round(st.Width * scale))
+		h := int32(math.Round(st.Height * scale))
+		if st.BoxSizing != 1 {
+			w += int32(math.Round((st.PadLeft + st.PadRight) * scale))
+			h += int32(math.Round((st.PadTop + st.PadBot) * scale))
+		}
+		r := sdl.Rect{
+			X: ref.X - int32(math.Round(st.PadLeft*scale)),
+			Y: ref.Y - int32(math.Round(st.PadTop*scale)),
+			W: w, H: h,
+		}
+		left, top := max(clip.X, r.X), max(clip.Y, r.Y)
+		right, bottom := min(clip.X+clip.W, r.X+r.W), min(clip.Y+clip.H, r.Y+r.H)
+		if right <= left || bottom <= top {
+			return sdl.Rect{}, true
+		}
+		clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
+		has = true
+	}
+	return clip, has
+}
+
 func webClipPaint(renderer *sdl.Renderer, page, clip sdl.Rect, has bool, pageX, pageY int32) func() {
 	if renderer == nil || !has {
 		return func() {}
@@ -20713,10 +21095,12 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		if v.Rect.H <= 0 || y >= rect.Y+rect.H || y+v.Rect.H <= rect.Y {
 			continue
 		}
+		_ = r.SetDrawBlendMode(webBlendModeForBoxes(doc, v.Boxes))
 		restore := webClipPaint(r, rect, v.Clip, v.HasClip, rect.X, rect.Y-offset)
 		drawWebVideo(r, config, doc, v, rect.X+v.Rect.X, y)
 		restore()
 	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	// The rows are on the text grid, but a box's exact padding and border shift
 	// the rows after it (layout.Top notes the first shift), so the first row the
 	// view reaches is found by its own Y rather than by dividing the offset.

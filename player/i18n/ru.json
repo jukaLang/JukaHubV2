@@ -2593,6 +2593,17 @@
   "Show shelf": "Показать панель",
   "Read": "Прочитать",
   "Session restored": "Сеанс восстановлен",
-  "Finished": "Готово"
+  "Finished": "Готово",
+  "Sort by name": "Сортировать по имени",
+  "Sort by size": "Сортировать по размеру",
+  "Sort by newest": "Сначала новые",
+  "Sorted by name": "Отсортировано по имени",
+  "Sorted by size": "Отсортировано по размеру",
+  "Sorted by newest": "Сначала новые",
+  "Filter this folder": "Фильтровать эту папку",
+  "No file matches": "Нет совпадений",
+  "Try another name, or clear the filter.": "Попробуй другое имя или очисти фильтр.",
+  "Clear the filter": "Очистить фильтр",
+  "Clear the search": "Очистить поиск"
  }
 }

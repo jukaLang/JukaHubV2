@@ -153,7 +153,9 @@ func screenshotPath(prefix string, at time.Time) (string, error) {
 // captureScreenshot reads the current renderer output and saves it as a PNG;
 // the encode and the write run on a goroutine, so the frame does not wait on
 // the SD card. In screenshot mode it asks for the next finished frame
-// instead (capturePendingScreenshot).
+// instead (capturePendingScreenshot). A shot taken in JukaLand is also
+// posted to the community chat once it is saved (jland_shotshare.go); the
+// save itself is unchanged.
 func captureScreenshot(renderer *sdl.Renderer) {
 	if shotModeOn() {
 		requestScreenshot()
@@ -181,6 +183,10 @@ func captureScreenshot(renderer *sdl.Renderer) {
 	// The camera flash, drawn after this capture, and a preview card of the
 	// picture instead of a text toast (shotpreview.go).
 	shotFlashStart()
+	// Whether this shot was taken in JukaLand, decided now, while the
+	// scene on screen is the one being captured: the goroutine below may
+	// finish after the player has already left for another screen.
+	share := jlandScreenshotOnScreen()
 	maxW, maxH := shotThumbLimits(screenWidth, screenHeight)
 	go func() {
 		var gen uint64
@@ -210,6 +216,11 @@ func captureScreenshot(renderer *sdl.Renderer) {
 		trophyEvent(tkScreenshot)
 		playHaptic(hapticSuccessPulse)
 		logInfo("screenshot", "saved %s", path)
+		if share {
+			// Hand the share to the main thread (jlandShareScreenshot
+			// says why): the file is saved either way.
+			chatOnMain(func(*Config) { jlandShareScreenshot(path, int64(len(data))) })
+		}
 		if gen == 0 {
 			// No preview could be made: say it in words.
 			menuShotNotice("Screenshot saved to "+path, ToastKindSuccess)

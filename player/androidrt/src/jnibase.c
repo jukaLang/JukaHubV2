@@ -20133,12 +20133,16 @@ static const ApakJMethodDef kExecutors[] = {
     S("newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", obj_ret_self),
     END,
 };
+static void exec_executeRun(ApakJCall *c);
+static void exec_submitRun(ApakJCall *c);
 static const ApakJMethodDef kExecutorService[] = {
-    M("execute", "(Ljava/lang/Runnable;)V", obj_noop),
-    M("submit", "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;", ret_null),
-    M("submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;", ret_null),
+    M("execute", "(Ljava/lang/Runnable;)V", exec_executeRun),
+    M("submit", "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;", exec_submitRun),
+    M("submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;", exec_submitRun),
+    M("submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;", exec_submitRun),
     M("shutdown", "()V", obj_noop), M("shutdownNow", "()Ljava/util/List;", ret_null),
-    M("isShutdown", "()Z", disp_zero), M("awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z", disp_zero), END,
+    M("isShutdown", "()Z", disp_zero), M("isTerminated", "()Z", disp_zero),
+    M("awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z", disp_zero), END,
 };
 static const ApakJMethodDef kFuture[] = {
     M("get", "()Ljava/lang/Object;", ret_null), M("get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", ret_null),
@@ -21456,6 +21460,37 @@ IMPL(long_getLong2) {
     x.j = v;
     RETO(box("java/lang/Long", x));
 }
+IMPL(int_getInteger1) {
+    char buf[256];
+    const char *s = sysProp(ARGS(0), buf, sizeof buf);
+    long long v;
+    ApakJValue x;
+    if (!longParseProp(s, &v)) { RETO(NULL); return; }
+    memset(&x, 0, sizeof x);
+    x.i = (int32_t)v;
+    RETO(box("java/lang/Integer", x));
+}
+IMPL(int_getInteger2) {
+    char buf[256];
+    const char *s = sysProp(ARGS(0), buf, sizeof buf);
+    long long v = c->args[1].i;
+    ApakJValue x;
+    longParseProp(s, &v);
+    memset(&x, 0, sizeof x);
+    x.i = (int32_t)v;
+    RETO(box("java/lang/Integer", x));
+}
+IMPL(int_getInteger2Obj) {
+    char buf[256];
+    const char *s = sysProp(ARGS(0), buf, sizeof buf);
+    long long v;
+    ApakJValue x;
+    if (!s) { RETO(ARG(1)); return; }
+    if (!longParseProp(s, &v)) v = 0;
+    memset(&x, 0, sizeof x);
+    x.i = (int32_t)v;
+    RETO(box("java/lang/Integer", x));
+}
 IMPL(int_highestOneBit) {
     uint32_t u = (uint32_t)c->args[0].i;
     int n = 0;
@@ -21490,6 +21525,9 @@ static const ApakJMethodDef kInteger[] = {
     M("equals", "(Ljava/lang/Object;)Z", int_equals), M("hashCode", "()I", int_hash),
     S("parseInt", "(Ljava/lang/String;)I", int_parse), S("parseInt", "(Ljava/lang/String;I)I", int_parseRadix),
     S("valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", int_fromText),
+    S("getInteger", "(Ljava/lang/String;)Ljava/lang/Integer;", int_getInteger1),
+    S("getInteger", "(Ljava/lang/String;I)Ljava/lang/Integer;", int_getInteger2),
+    S("getInteger", "(Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/Integer;", int_getInteger2Obj),
     S("toHexString", "(I)Ljava/lang/String;", int_toHex),
     S("toBinaryString", "(I)Ljava/lang/String;", int_toBinary),
     S("toOctalString", "(I)Ljava/lang/String;", int_toOctal),
@@ -25598,7 +25636,9 @@ static const ApakJMethodDef kEditable[] = { END };
 static const ApakJMethodDef kViewTreeObserver[] = {
     M("addOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
     M("removeOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
-    M("addOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop), END,
+    M("addOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop),
+    M("addOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop),
+    M("removeOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceHolderCallback[] = { END };
 static const ApakJMethodDef kGestureDetector[] = {
@@ -28477,7 +28517,27 @@ IMPL(coll_nCopies) {
 }
 IMPL(coll_unmodifiableList) { RETO(ARG(0)); }
 IMPL(coll_synchronizedList) { RETO(ARG(0)); }
+IMPL(coll_synchronizedCollection) { RETO(ARG(0)); }
 IMPL(coll_checkedList) { RETO(ARG(0)); }
+/* Collections.list(Enumeration): walk the enumeration through its own
+ * hasMoreElements/nextElement and collect the items into an ArrayList. */
+IMPL(coll_list) {
+    ApakJObject *e = ARG(0);
+    ApakJObject *list = apak_jniNewInstance("java/util/ArrayList");
+    jlist *l = jlistOf(list);
+    int guard = 0;
+    if (!e || !list || !l) { RETO(list); return; }
+    for (; guard < 100000; guard++) {
+        ApakJValue r, next;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(c->env, e, "hasMoreElements", "()Z", NULL, &r) != 0 || !r.z) break;
+        memset(&next, 0, sizeof next);
+        if (apak_jniCallMethod(c->env, e, "nextElement", "()Ljava/lang/Object;", NULL, &next) != 0) break;
+        if (!jlistReserve(l, l->count + 1)) break;
+        l->items[l->count++] = apak_jniRetain(next.l);
+    }
+    RETO(list);
+}
 IMPL(coll_emptySet) { RETO(apak_jniNewInstance("java/util/HashSet")); }
 IMPL(coll_emptyMap) { RETO(apak_jniNewInstance("java/util/HashMap")); }
 IMPL(coll_singletonSet) {
@@ -28564,6 +28624,8 @@ static const ApakJMethodDef kCollections[] = {
     S("unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", coll_unmodifiableMap),
     S("synchronizedSet", "(Ljava/util/Set;)Ljava/util/Set;", coll_synchronizedSet),
     S("synchronizedMap", "(Ljava/util/Map;)Ljava/util/Map;", coll_synchronizedMap),
+    S("synchronizedCollection", "(Ljava/util/Collection;)Ljava/util/Collection;", coll_synchronizedCollection),
+    S("list", "(Ljava/util/Enumeration;)Ljava/util/ArrayList;", coll_list),
     S("newSetFromMap", "(Ljava/util/Map;)Ljava/util/Set;", coll_newSetFromMap), END,
 };
 /* Collections' three shared empty statics: the markdown parser reads
@@ -35503,7 +35565,11 @@ static void loopDrain(void) {
         memset(&a, 0, sizeof a);
         run = msgFieldObj(pick->msg, "callback");
         if (run) {
-            apak_jniCallMethod(apak_jniMainEnv(), run, "run", "()V", NULL, NULL);
+            /* A Callable (RxJava's ScheduledDirectTask) has call(), not run(). */
+            if (apak_jniIsInstance(run, "java/util/concurrent/Callable"))
+                apak_jniCallMethod(apak_jniMainEnv(), run, "call", "()Ljava/lang/Object;", NULL, NULL);
+            else
+                apak_jniCallMethod(apak_jniMainEnv(), run, "run", "()V", NULL, NULL);
         } else {
             a.l = pick->msg;
             if (dbgDb()) fprintf(stderr, "[androidrt][loop] dispatching handleMessage%s", "\n");
@@ -35726,6 +35792,12 @@ static const ApakJMethodDef kHandlerLate[] = {
 /* Message: obtain()/sendToTarget() are what a service's dispatch rides on. */
 IMPL(msg_obtain0) { c->ret.l = msgNew(NULL); return; }
 IMPL(msg_obtainH) { c->ret.l = msgNew(ARG(0)); return; }
+IMPL(msg_obtainHR) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) msgSetObj(m, "callback", ARG(1));
+    c->ret.l = m;
+    return;
+}
 IMPL(msg_sendToTarget) {
     ApakJObject *t = msgFieldObj(c->self, "target");
     if (dbgDb()) fprintf(stderr, "[androidrt][loop] sendToTarget target=%s%s", t ? "yes" : "no", "\n");
@@ -35737,6 +35809,7 @@ static const ApakJMethodDef kMessageLate[] = {
     M("<init>", "()V", obj_noop),
     S("obtain", "()Landroid/os/Message;", msg_obtain0),
     S("obtain", "(Landroid/os/Handler;)Landroid/os/Message;", msg_obtainH),
+    S("obtain", "(Landroid/os/Handler;Ljava/lang/Runnable;)Landroid/os/Message;", msg_obtainHR),
     M("sendToTarget", "()V", msg_sendToTarget),
     M("setTarget", "(Landroid/os/Handler;)V", msg_setTarget),
     M("getTarget", "()Landroid/os/Handler;", msg_getTarget),
@@ -36533,6 +36606,87 @@ IMPL(exec_poolLate) {
     ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ThreadPoolExecutor");
     RETO(o);
 }
+/* A worker's execute()/submit() hands the Runnable to the runtime's own
+ * Handler loop, so RxJava and coroutine work really runs between frames. */
+IMPL(exec_executeRun) {
+    ApakJObject *h = apak_jniNewInstance("android/os/Handler");
+    ApakJObject *run = ARG(0);
+    if (h && run) postRunnable(h, run, nowMs());
+}
+IMPL(exec_submitRun) {
+    ApakJObject *h = apak_jniNewInstance("android/os/Handler");
+    ApakJObject *run = ARG(0);
+    if (h && run) postRunnable(h, run, nowMs());
+    RETO(apak_jniNewInstance("java/util/concurrent/FutureTask"));
+}
+IMPL(exec_schedPoolLate) {
+    ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ScheduledThreadPoolExecutor");
+    RETO(o);
+}
+/* Scheduled tasks go through the runtime's own Handler loop, pumped between
+ * frames, so a delayed Runnable really runs when its time is due. The answer
+ * is a ScheduledFuture stub. Callable tasks are accepted but not run. */
+static long long execDelayMs(ApakJCall *c, int arg) {
+    long long unitMs = 0;
+    ApakJValue a, r;
+    memset(&a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a.j = c->args[arg].j;
+    if (apak_jniCallMethod(c->env, (ApakJObject *)c->args[arg + 1].l, "toMillis", "(J)J", &a, &r) == 0)
+        unitMs = r.j;
+    if (unitMs <= 0) unitMs = 1;
+    return unitMs;
+}
+IMPL(exec_scheduleLate) {
+    ApakJObject *h = apak_jniNewInstance("android/os/Handler");
+    ApakJObject *run = (ApakJObject *)c->args[0].l;
+    long long delay = c->args[1].j * execDelayMs(c, 1);
+    if (delay < 0) delay = 0;
+    if (h && run) postRunnable(h, run, nowMs() + delay);
+    RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
+}
+IMPL(exec_scheduleCallableLate) {
+    RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
+}
+IMPL(exec_scheduleRepeatLate) {
+    ApakJObject *h = apak_jniNewInstance("android/os/Handler");
+    ApakJObject *run = (ApakJObject *)c->args[0].l;
+    long long initial = c->args[1].j;
+    long long unitMs = 1;
+    ApakJValue a, r;
+    memset(&a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a.j = 1;
+    if (apak_jniCallMethod(c->env, (ApakJObject *)c->args[3].l, "toMillis", "(J)J", &a, &r) == 0 && r.j > 0)
+        unitMs = r.j;
+    if (initial < 0) initial = 0;
+    if (h && run) postRunnable(h, run, nowMs() + initial * unitMs);
+    RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
+}
+IMPL(exec_schedNoop) { RETZ(0); }
+IMPL(exec_schedGetQueue) { RETO(apak_jniNewInstance("java/util/concurrent/BlockingQueue")); }
+static const ApakJMethodDef kScheduledExecutorLate[] = {
+    M("schedule", "(Ljava/lang/Runnable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;", exec_scheduleLate),
+    M("schedule", "(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;", exec_scheduleCallableLate),
+    M("scheduleAtFixedRate", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;", exec_scheduleRepeatLate),
+    M("scheduleWithFixedDelay", "(Ljava/lang/Runnable;JJLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/ScheduledFuture;", exec_scheduleRepeatLate),
+    M("setRemoveOnCancelPolicy", "(Z)V", obj_noop),
+    M("getRemoveOnCancelPolicy", "()Z", disp_zero),
+    M("setExecuteExistingDelayedTasksAfterShutdownPolicy", "(Z)V", obj_noop),
+    M("setContinueExistingPeriodicTasksAfterShutdownPolicy", "(Z)V", obj_noop),
+    M("getQueue", "()Ljava/util/concurrent/BlockingQueue;", exec_schedGetQueue),
+    END,
+};
+static const ApakJMethodDef kFutureTaskLate[] = {
+    M("<init>", "(Ljava/lang/Runnable;Ljava/lang/Object;)V", obj_noop),
+    M("<init>", "(Ljava/lang/Runnable;)V", obj_noop),
+    M("<init>", "(Ljava/util/concurrent/Callable;)V", obj_noop),
+    M("run", "()V", obj_noop), M("cancel", "(Z)Z", exec_schedNoop),
+    M("isCancelled", "()Z", disp_zero), M("isDone", "()Z", disp_zero),
+    M("get", "()Ljava/lang/Object;", ret_null),
+    M("get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", ret_null),
+    END,
+};
 static const ApakJMethodDef kExecutorsLate[] = {
     S("newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
     S("newFixedThreadPool", "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
@@ -36540,6 +36694,10 @@ static const ApakJMethodDef kExecutorsLate[] = {
     S("newSingleThreadExecutor", "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
     S("newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", exec_poolLate),
     S("newCachedThreadPool", "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
+    S("newScheduledThreadPool", "(I)Ljava/util/concurrent/ScheduledExecutorService;", exec_schedPoolLate),
+    S("newScheduledThreadPool", "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;", exec_schedPoolLate),
+    S("newSingleThreadScheduledExecutor", "()Ljava/util/concurrent/ScheduledExecutorService;", exec_schedPoolLate),
+    S("newSingleThreadScheduledExecutor", "(Ljava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ScheduledExecutorService;", exec_schedPoolLate),
     END,
 };
 /* Atomic boxes: this runtime runs one thread, so get/set are plain reads
@@ -36702,6 +36860,7 @@ static const ApakJMethodDef kAtomicRefLate[] = {
     M("<init>", "()V", atomic_initLate), M("<init>", "(Ljava/lang/Object;)V", atomic_initRefLate),
     M("get", "()Ljava/lang/Object;", atomic_getObjLate),
     M("set", "(Ljava/lang/Object;)V", atomic_setObjLate),
+    M("lazySet", "(Ljava/lang/Object;)V", atomic_setObjLate),
     M("getAndSet", "(Ljava/lang/Object;)Ljava/lang/Object;", atomic_getAndSetObjLate),
     M("compareAndSet", "(Ljava/lang/Object;Ljava/lang/Object;)Z", atomic_compareAndSetObjLate), END,
 };
@@ -38139,6 +38298,9 @@ static const ApakJClassDef kLate[] = {
     { "android/os/Looper", "java/lang/Object", kLooperLate, NULL },
     { "java/util/concurrent/Executors", "java/lang/Object", kExecutorsLate, NULL },
     { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/ExecutorService", kExecutorService, NULL },
+    { "java/util/concurrent/ScheduledThreadPoolExecutor", "java/util/concurrent/ThreadPoolExecutor", kScheduledExecutorLate, NULL },
+    { "java/util/concurrent/FutureTask", "java/lang/Object", kFutureTaskLate, NULL },
+    { "java/util/concurrent/ScheduledFuture", "java/lang/Object", kFuture, NULL },
     { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Number", kAtomicIntLate, NULL },
     { "java/util/concurrent/atomic/AtomicLong", "java/lang/Number", kAtomicLongLate, NULL },
     { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kAtomicBooleanLate, NULL },

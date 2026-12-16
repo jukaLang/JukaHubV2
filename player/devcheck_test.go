@@ -354,6 +354,7 @@ func devCheckWaitForStore(t *testing.T, want ...string) []byte {
 }
 
 func TestDevCheckControllerTestBExitsAndResumes(t *testing.T) {
+	clearToastAfterTest(t)
 	devCheckTestButtonsRun(t)
 	devCheckActivate(&Config{}, "act:controller")
 	if !ctrldiag.open || !devCheckScreen.ctrlOpen {

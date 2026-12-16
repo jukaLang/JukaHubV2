@@ -386,6 +386,18 @@ folder — `New folder 2` when the first name is taken — lists it and puts the
 focus on it. A folder with more than 3 000 entries shows the first
 3 000 and says so.
 
+**Filter** (toolbar button or **Ctrl+F**) puts a search field in the path
+bar: type a name and the list narrows to the entries whose name holds every
+word typed, with a `matches/total` count at its right. **Enter** on the
+field opens the first match, **Esc** or **B** clears it (the next **B** goes
+up a folder as usual), the field's cross clears the words but keeps the
+field, and going to another folder clears it. When nothing matches, the
+list offers **Clear the filter** so a pad need not reach the field. The
+**Sort** toolbar button cycles the order through by name, by size (largest
+first) and by newest first, saying which it chose; folders stay first in
+every order, and the focused file keeps the focus when the list re-sorts.
+Neither the filter nor the order is remembered when the window closes.
+
 The focused row has its own actions: **X** opens the window menu, and its
 **Actions** row opens the entry menu with **Restore** (in Trash), **Rename**,
 **Copy**, **Cut**, **Paste** and **Delete**. The keyboard shortcuts are **F2**

@@ -264,6 +264,20 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				jlxNotifyPanelOpen()
 			}
 			return true
+		// Common desktop shortcuts: Files (Windows), Run/Search (Windows),
+		// Lock (Windows/MATE), and Spotlight-like search (macOS).
+		case gui && !ctrl && !alt && sym == sdl.K_e:
+			jlxOpenFiles(config, "")
+			return true
+		case gui && !ctrl && !alt && sym == sdl.K_r:
+			jlxOpenSearch(config, "")
+			return true
+		case gui && !ctrl && !alt && sym == sdl.K_l:
+			jlxLock(config)
+			return true
+		case gui && !ctrl && !alt && sym == sdl.K_SPACE:
+			jlxOpenSearch(config, "")
+			return true
 		}
 		// The window switcher's keys: the arrows, Enter, Del and Esc.
 		if jlx.switcher.open {
@@ -1174,6 +1188,7 @@ func jlxTick(config *Config) {
 	jlxWakeTick(gap)
 	jlxPointerTick(now)
 	jlxCameraTick()
+	jlxBrowserTick()
 
 	// A held D-pad repeats (navrepeat.go). The main loop only runs that from
 	// a frame it draws, and a still desktop draws one frame a second, so the

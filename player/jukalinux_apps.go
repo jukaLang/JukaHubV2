@@ -103,6 +103,10 @@ func jlxSettingsRows(config *Config) []jlxSettingsRow {
 			jlxSettingsRow{label: "Accent", value: jlxAccentLabel(jlxAccentName()), act: func(c *Config) { jlxOpenThemesAccent(c) }},
 		)
 	}
+	rows = append(rows, jlxSettingsRow{label: "Wallpaper", value: jlxWallpaperLabel(), act: func(c *Config) {
+		jlxWallpaperCycle()
+		jlxNotice("Wallpaper: "+jlxWallpaperLabel(), false)
+	}})
 	rows = append(rows,
 		jlxSettingsRow{label: "New windows", value: jlxMaximizeWord(), act: func(*Config) {
 			switch jlx.state.Maximize {

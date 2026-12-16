@@ -244,6 +244,12 @@ Nothing about the chat needs a Discord account: the channel is the same one the
 tab's queue (marked *Pending*) and goes out when it can, exactly as a message
 typed on that screen would.
 
+A screenshot taken in JukaLand is shared the same way: it is saved exactly as
+every other JukaHub screenshot is, and once it is saved the same PNG is posted
+to the community chat with the caption "JukaLand screenshot", so it reaches
+the Discord channel too. Offline it waits in the Chat tab as pending. A
+screenshot taken anywhere else is only saved, as it always was.
+
 ## How a frame is drawn
 
 The tiles are 16-pixel pixel art painted by code into one small atlas texture
@@ -277,3 +283,4 @@ cell against the old formula, so the picture does not change.
 | `player/jland_session.go` | the live session: polling, applying, the Discord mirror |
 | `player/jland_session_ui.go` | the session and chat sheets, and their keyboard |
 | `player/jukaland.go` | the JukaLand screen and its pause sheet |
+| `player/jland_shotshare.go` | sharing a JukaLand screenshot to the community chat once it is saved |

@@ -629,6 +629,18 @@ func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) 
 		_ = r.SetClipRect(nil)
 	}
 	jlandDrawHUD(r, config, g, atlas, view, hudBottom)
+}
+
+// jlandDrawOverlays paints what floats over the world and its HUD: the
+// always-on chat feed and, while one is up, the session or chat sheet. It is
+// the caller's to make after its own chrome (the status bar and footer band
+// on the JukaLand screen, the browser's pill in its page), never inside
+// jlandDraw: the footer band is drawn over the world on that screen, and a
+// feed or sheet painted before it ended up under the band — the sheet's
+// hint row on a short panel, the feed whenever the band's height moved —
+// which read as chat that never appears. The pause sheet has always been
+// drawn after the footer for the same reason (jukaland.go).
+func jlandDrawOverlays(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
 	jlandDrawChatFeed(r, config, view, hudBottom)
 	if jlandSheetOpen() {
 		jlandDrawSheet(r, config, view)

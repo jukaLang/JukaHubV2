@@ -72,6 +72,16 @@ type jlxFiles struct {
 	renameFrom    string
 	renameName    string
 	renameTouched bool
+	// filter narrows the list to entries whose name holds every word of it
+	// (the All apps search, jukalinux_library.go). filterOn says the filter
+	// field in the path bar is being edited, so typed text goes there. The
+	// filter is view state, like the library's query: it is not saved, and
+	// going to another folder clears it.
+	filter   string
+	filterOn bool
+	// sortMode orders the entries: 0 by name, 1 largest first, 2 newest
+	// first. Folders always come first.
+	sortMode int
 }
 
 // jlxFileClipboard is the one item copied or cut in Files. It lives on the
@@ -111,6 +121,12 @@ func jlxFilesGo(w *jlxWindow, dir string) bool {
 	f.renameFrom = ""
 	f.renameName = ""
 	f.renameTouched = false
+	if filepath.Clean(f.dir) != dir {
+		// Another folder, another list: the old folder's filter would only
+		// hide this one's files. A refresh of the same folder keeps it.
+		f.filter = ""
+		f.filterOn = false
+	}
 	f.gen++
 	gen := f.gen
 	f.pending = true
@@ -129,21 +145,13 @@ func jlxFilesGo(w *jlxWindow, dir string) bool {
 	// cannot freeze the desktop's main loop. Stale results (an older gen)
 	// are discarded.
 	go func(w *jlxWindow, f *jlxFiles, dir string, gen uint64) {
-		f.mu.Lock()
-		oldDir := f.dir
-		oldEntries := append([]jlxFileEntry(nil), f.entries...)
-		oldErr := f.err
-		oldMore := f.more
-		f.mu.Unlock()
-		err := jlxFilesRead(f, dir)
+		// The read builds its own list and touches nothing shared, so a
+		// stale result can simply be dropped: it cannot overwrite the
+		// newer folder's state, whichever goroutine finishes last.
+		entries, more, err := jlxFilesList(f, dir)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if gen != f.gen {
-			// Stale read: discard its result and restore the newer state.
-			f.dir = oldDir
-			f.entries = oldEntries
-			f.err = oldErr
-			f.more = oldMore
 			return
 		}
 		f.pending = false
@@ -152,11 +160,16 @@ func jlxFilesGo(w *jlxWindow, dir string) bool {
 				f.dir = dir
 			}
 			f.err = err.Error()
+			f.more = more
 			f.ready = false
 			frameMarkDirty()
 			return
 		}
+		// Order by the sort in force now, not the one when the read began.
+		jlxFilesSortEntries(entries, f.sortMode)
 		f.dir = dir
+		f.entries = entries
+		f.more = more
 		f.ready = true
 		frameMarkDirty()
 	}(w, f, dir, gen)
@@ -175,20 +188,20 @@ func jlxFilesRefresh(dir string) {
 	frameMarkDirty()
 }
 
-// jlxFilesRead lists a folder into f: folders first, then by name.
-func jlxFilesRead(f *jlxFiles, dir string) error {
+// jlxFilesList reads a folder into a fresh list, ordered by f's current
+// sort, without touching f's state. The async reader in jlxFilesGo uses it
+// so a stale result has nothing to clobber.
+func jlxFilesList(f *jlxFiles, dir string) ([]jlxFileEntry, bool, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	sortMode := f.sortMode
+	f.mu.Unlock()
 	list, err := os.ReadDir(dir)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
-	f.dir = dir
-	f.err = ""
-	f.more = len(list) > jlxFilesMaxEntries
-	f.entries = f.entries[:0]
+	entries := make([]jlxFileEntry, 0, min(len(list), jlxFilesMaxEntries))
 	for _, item := range list {
-		if len(f.entries) >= jlxFilesMaxEntries {
+		if len(entries) >= jlxFilesMaxEntries {
 			break
 		}
 		entry := jlxFileEntry{name: item.Name(), dir: item.IsDir()}
@@ -203,16 +216,103 @@ func jlxFilesRead(f *jlxFiles, dir string) error {
 				}
 			}
 		}
-		f.entries = append(f.entries, entry)
+		entries = append(entries, entry)
 	}
-	sort.SliceStable(f.entries, func(i, j int) bool {
-		a, b := f.entries[i], f.entries[j]
+	jlxFilesSortEntries(entries, sortMode)
+	return entries, len(list) > jlxFilesMaxEntries, nil
+}
+
+// jlxFilesRead lists a folder into f, folders first. It is the synchronous
+// form jlxFilesRefresh uses; jlxFilesGo reads through jlxFilesList instead.
+func jlxFilesRead(f *jlxFiles, dir string) error {
+	entries, more, err := jlxFilesList(f, dir)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dir = dir
+	f.err = ""
+	f.more = more
+	f.entries = entries
+	return nil
+}
+
+// jlxFilesSortModes are the orders a Files window can show: by name, by
+// size (largest first) and by newest first. Folders are always first, the
+// way a folder browser keeps them, and a tie falls back to the name.
+const (
+	jlxFilesSortName = iota
+	jlxFilesSortSize
+	jlxFilesSortNewest
+	jlxFilesSortCount
+)
+
+// jlxFilesSortEntries orders entries in place for mode.
+func jlxFilesSortEntries(entries []jlxFileEntry, mode int) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
 		if a.dir != b.dir {
 			return a.dir
 		}
+		switch mode {
+		case jlxFilesSortSize:
+			if a.size != b.size {
+				return a.size > b.size
+			}
+		case jlxFilesSortNewest:
+			if !a.mod.Equal(b.mod) {
+				return a.mod.After(b.mod)
+			}
+		}
 		return strings.ToLower(a.name) < strings.ToLower(b.name)
 	})
-	return nil
+}
+
+// jlxFilesSortLabel is the toolbar button's key for the current order: the
+// word is the catalogue's, so the button reads in the interface language.
+func jlxFilesSortLabel(mode int) string {
+	switch mode {
+	case jlxFilesSortSize:
+		return "Sort by size"
+	case jlxFilesSortNewest:
+		return "Sort by newest"
+	}
+	return "Sort by name"
+}
+
+// jlxFilesFiltered is entries narrowed by filter: every word of the filter
+// must appear in the entry's name, as in the All apps search. An empty
+// filter keeps the whole list.
+func jlxFilesFiltered(entries []jlxFileEntry, filter string) []jlxFileEntry {
+	terms := strings.Fields(strings.ToLower(strings.TrimSpace(filter)))
+	if len(terms) == 0 {
+		return entries
+	}
+	out := make([]jlxFileEntry, 0, len(entries))
+	for _, e := range entries {
+		name := strings.ToLower(e.name)
+		matches := true
+		for _, term := range terms {
+			if !strings.Contains(name, term) {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// jlxFilesView is what a Files window shows: its entries after the filter.
+// Every row number in a Files window counts into this list, so opening a
+// row, focusing one and counting the list all go through here.
+func jlxFilesView(f *jlxFiles) []jlxFileEntry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return jlxFilesFiltered(f.entries, f.filter)
 }
 
 // jlxFilesName is a folder's short name for a title: its last part, or the
@@ -303,11 +403,17 @@ func jlxLooksLikeText(path string) bool {
 
 func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 	f := w.files
-	if i < 0 || i >= len(f.entries) {
+	// i counts into what is drawn: the filtered view, so opening the row
+	// under the focus opens the file that is seen there.
+	view := jlxFilesView(f)
+	if i < 0 || i >= len(view) {
 		return
 	}
-	entry := f.entries[i]
-	path := filepath.Join(f.dir, entry.name)
+	entry := view[i]
+	f.mu.Lock()
+	dir := f.dir
+	f.mu.Unlock()
+	path := filepath.Join(dir, entry.name)
 	// File associations: folders open in place, .jlx apps start, pictures show
 	// in JukaHub's picture viewer, text opens in the editor, and
 	// .flatpak/.exe/.msi files are handed to the installer (flatpak or Wine).
@@ -437,7 +543,34 @@ func jlxFilesKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		}
 		return false
 	}
+	// The filter field owns its keys while it is up, as a rename does: Esc
+	// clears it (and the whole list is back), Enter opens the first match,
+	// Backspace shortens the filter instead of going up a folder. Gated on
+	// filterOn, not the focus, so Esc still clears while the on-screen
+	// keyboard holds the highlight on one of its keys.
+	f.mu.Lock()
+	filterOn := f.filterOn
+	f.mu.Unlock()
+	if filterOn {
+		switch e.Keysym.Sym {
+		case sdl.K_ESCAPE:
+			jlxFilesClearFilter(w, false)
+			return true
+		case sdl.K_RETURN, sdl.K_KP_ENTER:
+			jlxFilesFilterEnter(w, config)
+			return true
+		case sdl.K_BACKSPACE:
+			jlxFilesBackspace(w)
+			return true
+		}
+	}
 	switch e.Keysym.Sym {
+	case sdl.K_f:
+		if ctrl {
+			jlxFilesFocusFilter(w)
+			return true
+		}
+		return false
 	case sdl.K_UP:
 		return jlxListStep(w, -1)
 	case sdl.K_DOWN:
@@ -501,13 +634,12 @@ func jlxFilesFocusedEntry(w *jlxWindow) (jlxFileEntry, bool) {
 	if err != nil {
 		return jlxFileEntry{}, false
 	}
-	f := w.files
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if idx < 0 || idx >= len(f.entries) {
+	// A row number counts into what is drawn: the filtered view.
+	view := jlxFilesView(w.files)
+	if idx < 0 || idx >= len(view) {
 		return jlxFileEntry{}, false
 	}
-	return f.entries[idx], true
+	return view[idx], true
 }
 
 // jlxFilesFocusName puts the focus on a row and scrolls it into view without
@@ -517,15 +649,13 @@ func jlxFilesFocusName(w *jlxWindow, name string) bool {
 		return false
 	}
 	f := w.files
-	f.mu.Lock()
 	idx := -1
-	for i, e := range f.entries {
+	for i, e := range jlxFilesView(f) {
 		if e.name == name {
 			idx = i
 			break
 		}
 	}
-	f.mu.Unlock()
 	if idx < 0 {
 		return false
 	}
@@ -862,6 +992,8 @@ func jlxFilesBeginRename(w *jlxWindow, entry jlxFileEntry) {
 	f.renameFrom = entry.name
 	f.renameName = entry.name
 	f.renameTouched = false
+	// One field at a time owns the typing.
+	f.filterOn = false
 	f.mu.Unlock()
 	jlx.focusID = jlxWinID(w, "rename")
 	if !hintsUseKeyboard() {
@@ -876,19 +1008,32 @@ func jlxFilesText(w *jlxWindow, text string) {
 	}
 	f := w.files
 	f.mu.Lock()
-	if !f.renameActive {
+	if f.renameActive {
+		if !f.renameTouched {
+			f.renameName = ""
+			f.renameTouched = true
+		}
+		if len([]rune(f.renameName))+len([]rune(text)) <= 255 {
+			f.renameName += text
+		}
+		f.mu.Unlock()
+		jlx.focusID = jlxWinID(w, "rename")
+		frameMarkDirty()
+		return
+	}
+	if !f.filterOn {
 		f.mu.Unlock()
 		return
 	}
-	if !f.renameTouched {
-		f.renameName = ""
-		f.renameTouched = true
+	// The filter field takes typed text like the library's search does.
+	if len([]rune(f.filter))+len([]rune(text)) > 64 {
+		f.mu.Unlock()
+		return
 	}
-	if len([]rune(f.renameName))+len([]rune(text)) <= 255 {
-		f.renameName += text
-	}
+	f.filter += text
 	f.mu.Unlock()
-	jlx.focusID = jlxWinID(w, "rename")
+	w.scroll = 0
+	jlx.focusID = jlxWinID(w, "filter")
 	frameMarkDirty()
 }
 
@@ -898,18 +1043,143 @@ func jlxFilesBackspace(w *jlxWindow) {
 	}
 	f := w.files
 	f.mu.Lock()
-	if !f.renameActive {
+	if f.renameActive {
+		if !f.renameTouched {
+			f.renameName = ""
+			f.renameTouched = true
+		} else {
+			f.renameName = jlxDropLastRune(f.renameName)
+		}
+		f.mu.Unlock()
+		jlx.focusID = jlxWinID(w, "rename")
+		frameMarkDirty()
+		return
+	}
+	if !f.filterOn {
 		f.mu.Unlock()
 		return
 	}
-	if !f.renameTouched {
-		f.renameName = ""
-		f.renameTouched = true
-	} else {
-		f.renameName = jlxDropLastRune(f.renameName)
+	f.filter = jlxDropLastRune(f.filter)
+	f.mu.Unlock()
+	w.scroll = 0
+	jlx.focusID = jlxWinID(w, "filter")
+	frameMarkDirty()
+}
+
+// jlxFilesFocusFilter puts the typing on the filter field: the path bar
+// becomes the field, a pad gets the on-screen keyboard, and a rename in
+// progress is given up (one field owns the typing at a time).
+func jlxFilesFocusFilter(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	wasRenaming := f.renameActive
+	f.renameActive = false
+	f.renameFrom = ""
+	f.renameName = ""
+	f.renameTouched = false
+	f.filterOn = true
+	f.mu.Unlock()
+	_ = wasRenaming
+	jlx.focusID = jlxWinID(w, "filter")
+	if !hintsUseKeyboard() {
+		jlxKeyboardOpen("win")
+	}
+	frameMarkDirty()
+}
+
+// jlxFilesClearFilter empties the filter. With toField the field stays up
+// for the next word (the field's clear cross); without it the field closes,
+// the keyboard goes, and the focus lands on the list's first row.
+func jlxFilesClearFilter(w *jlxWindow, toField bool) {
+	if w == nil || w.files == nil {
+		return
+	}
+	f := w.files
+	f.mu.Lock()
+	f.filter = ""
+	if !toField {
+		f.filterOn = false
 	}
 	f.mu.Unlock()
-	jlx.focusID = jlxWinID(w, "rename")
+	w.scroll = 0
+	if toField {
+		jlx.focusID = jlxWinID(w, "filter")
+	} else {
+		if jlx.kb.active && jlx.kb.target == "win" {
+			jlxKeyboardClose()
+		}
+		if view := jlxFilesView(f); len(view) > 0 && jlx.activeWin == w.id {
+			jlx.focusID = jlxWinID(w, "row:0")
+		} else {
+			jlxSetFocusDefault()
+		}
+	}
+	frameMarkDirty()
+}
+
+// jlxFilesFilterEnter is Enter on the filter field: the first match opens,
+// the way the library's search opens its first app. With no match it does
+// nothing, so Enter never surprises.
+func jlxFilesFilterEnter(w *jlxWindow, config *Config) {
+	if w == nil || w.files == nil {
+		return
+	}
+	if len(jlxFilesView(w.files)) == 0 {
+		return
+	}
+	if jlx.kb.active && jlx.kb.target == "win" {
+		jlxKeyboardClose()
+	}
+	jlxFilesOpenEntry(w, config, 0)
+}
+
+// jlxFilesEnter is Enter from the on-screen keyboard in a Files window: a
+// rename commits, the filter otherwise opens its first match.
+func jlxFilesEnter(w *jlxWindow, config *Config) {
+	if w == nil || w.files == nil {
+		return
+	}
+	w.files.mu.Lock()
+	renaming := w.files.renameActive
+	w.files.mu.Unlock()
+	if renaming {
+		jlxFilesCommitRename(w)
+		return
+	}
+	jlxFilesFilterEnter(w, config)
+}
+
+// jlxFilesCycleSort moves the window to the next order (name, size,
+// newest) and says so. The focused row keeps its file: its name is
+// remembered across the re-sort and focused again in the new order.
+func jlxFilesCycleSort(w *jlxWindow) {
+	if w == nil || w.files == nil {
+		return
+	}
+	focused := ""
+	if entry, ok := jlxFilesFocusedEntry(w); ok {
+		focused = entry.name
+	}
+	f := w.files
+	f.mu.Lock()
+	f.sortMode = (f.sortMode + 1) % jlxFilesSortCount
+	jlxFilesSortEntries(f.entries, f.sortMode)
+	mode := f.sortMode
+	f.mu.Unlock()
+	if focused != "" {
+		jlxFilesFocusName(w, focused)
+	}
+	switch mode {
+	case jlxFilesSortSize:
+		jlxNotice(uiT("Sorted by size"), false)
+	case jlxFilesSortNewest:
+		jlxNotice(uiT("Sorted by newest"), false)
+	default:
+		jlxNotice(uiT("Sorted by name"), false)
+	}
 	frameMarkDirty()
 }
 
@@ -1117,10 +1387,28 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	// Apply a finished background read on the main thread: set the focus the
 	// caller asked for, then drop the ready flag so it happens once.
 	f.mu.Lock()
+	dir := f.dir
+	snap := append([]jlxFileEntry(nil), f.entries...)
+	errStr := f.err
+	more := f.more
+	renameActive := f.renameActive
+	renameName := f.renameName
+	filter := f.filter
+	filterOn := f.filterOn
+	sortMode := f.sortMode
+	wasReady := f.ready
+	readyName := f.focusName
 	if f.ready {
-		if f.focusName != "" {
-			for i, e := range f.entries {
-				if e.name == f.focusName {
+		f.focusName = ""
+		f.ready = false
+	}
+	f.mu.Unlock()
+	// What is drawn is the filtered view; row numbers count into it.
+	entries := jlxFilesFiltered(snap, filter)
+	if wasReady {
+		if readyName != "" {
+			for i, e := range entries {
+				if e.name == readyName {
 					w.scroll = int32(i)
 					if jlx.activeWin == w.id {
 						jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(i))
@@ -1128,19 +1416,10 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 					break
 				}
 			}
-			f.focusName = ""
-		} else if jlx.activeWin == w.id && len(f.entries) > 0 {
+		} else if jlx.activeWin == w.id && len(entries) > 0 {
 			jlx.focusID = jlxWinID(w, "row:0")
 		}
-		f.ready = false
 	}
-	dir := f.dir
-	entries := append([]jlxFileEntry(nil), f.entries...)
-	errStr := f.err
-	more := f.more
-	renameActive := f.renameActive
-	renameName := f.renameName
-	f.mu.Unlock()
 	// Toolbar. Its buttons are as wide as their words, and take a second row
 	// when the window is too narrow for one.
 	bx, by := body.X+m.pad, body.Y+m.pad
@@ -1156,6 +1435,8 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	button("up", "Up", func(*Config) { jlxFilesUp(w) })
 	button("home", "Home", func(*Config) { jlxFilesGo(w, jlxUserHome(jlx.paths, jlxCurrentID())) })
 	button("root", "Device", func(*Config) { jlxFilesGo(w, jlxFilesRoot(jlxFilesDir(f))) })
+	button("filterbtn", "Filter", func(*Config) { jlxFilesFocusFilter(w) })
+	button("sort", jlxFilesSortLabel(sortMode), func(*Config) { jlxFilesCycleSort(w) })
 	button("term", "Terminal here", func(c *Config) { jlxOpenTerminal(c, jlxFilesDir(f)) })
 	button("folder", "New folder", func(c *Config) { jlxFilesNewFolder(w) })
 	button("new", "New file", func(c *Config) { jlxOpenEditorIn(c, f.dir) })
@@ -1180,6 +1461,51 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 			jlx.focusID = renameID
 			jlxKeyboardOpen("win")
 		})
+	} else if filterOn || filter != "" {
+		// The filter field takes the path bar's place while it is up: the
+		// search icon, the words typed, how much of the folder they leave
+		// and a cross to clear them. Pressing it puts the typing there.
+		filterID := jlxWinID(w, "filter")
+		border := L.border
+		if jlx.focusID == filterID || (jlx.kb.active && jlx.kb.target == "win" && jlxActiveWindow() == w) {
+			border = L.accent
+		}
+		jlxPanel(r, bar, jlxS(7), L.surface2, border)
+		icon := m.icon
+		iconDraw(r, "search", sdl.Rect{X: bar.X + m.pad, Y: bar.Y + (bar.H-icon)/2, W: icon, H: icon}, L.muted)
+		tx := bar.X + m.pad + icon + m.gap
+		clearRoom := int32(0)
+		if filter != "" {
+			clearRoom = icon + m.gap
+		}
+		count := ""
+		countW := int32(0)
+		if filter != "" {
+			count = strconv.Itoa(len(entries)) + "/" + strconv.Itoa(len(snap))
+			countW = jlxTextWidthRaw(config, "caption", count) + m.gap
+		}
+		room := bar.X + bar.W - m.pad - clearRoom - countW - tx
+		if room < 0 {
+			room = 0
+		}
+		label, ink := filter, L.ink
+		if label == "" {
+			label, ink = uiT("Filter this folder"), L.muted
+		}
+		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", label, room), ink, tx, jlxMidY(bar.Y, bar.H, "body"))
+		if count != "" {
+			jlxRightText(r, config, "caption", count, L.muted, bar.X+bar.W-m.pad-clearRoom, jlxMidY(bar.Y, bar.H, "caption"))
+		}
+		jlxAddHit(filterID, bar, true, func(*Config) {
+			jlxFilesFocusFilter(w)
+		})
+		if filter != "" {
+			clear := sdl.Rect{X: bar.X + bar.W - m.pad - icon, Y: bar.Y + (bar.H-icon)/2, W: icon, H: icon}
+			iconDraw(r, "close", clear, L.muted)
+			jlxAddHit(jlxWinID(w, "filter:clear"), sdl.Rect{X: clear.X - m.gap/2, Y: bar.Y, W: clear.W + m.gap, H: bar.H}, true, func(*Config) {
+				jlxFilesClearFilter(w, true)
+			})
+		}
 	} else {
 		jlxPanel(r, bar, jlxS(7), L.surface2, sdl.Color{})
 		where := dir
@@ -1194,9 +1520,27 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
 	if errStr != "" || len(entries) == 0 {
 		w.rows = 0
-		if errStr != "" {
+		switch {
+		case errStr != "":
 			jlxTextRaw(r, config, "label", jlxTruncateRaw(config, "label", errStr, list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
-		} else {
+		case len(snap) > 0:
+			// The folder has files; the filter hides them all. A pad should
+			// not have to reach the field, then the keyboard's delete key,
+			// to get its list back: one button clears the filter.
+			jlxText(r, config, "label", jlxTruncate(config, "label", "No file matches", list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
+			jlxWrappedText(r, config, "caption", "Try another name, or clear the filter.", L.muted, list.X+m.pad, list.Y+m.pad+m.lineH[jlxRoleLabel]+m.gap, list.W-2*m.pad, 3)
+			label := "Clear the filter"
+			btnW := jlxWinButtonW(config, label)
+			if btnW > list.W-2*m.pad {
+				btnW = list.W - 2*m.pad
+			}
+			by := list.Y + m.pad + m.lineH[jlxRoleLabel] + m.gap + m.lineH[jlxRoleCaption] + m.gap
+			if by+m.btnH <= list.Y+list.H {
+				jlxWinButton(r, config, L, jlxWinID(w, "filter:none"), sdl.Rect{X: list.X + m.pad, Y: by, W: btnW, H: m.btnH}, label, true, func(*Config) {
+					jlxFilesClearFilter(w, false)
+				})
+			}
+		default:
 			jlxText(r, config, "label", jlxTruncate(config, "label", "This folder is empty.", list.W-2*m.pad), L.muted, list.X+m.pad, list.Y+m.pad)
 		}
 		return
@@ -1237,7 +1581,7 @@ func jlxDrawFiles(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 		n := i
 		jlxAddHit(id, rect, true, func(c *Config) { jlxFilesOpenEntry(w, c, n) })
 	}
-	jlxScrollMark(r, L, list, first, last-first, len(f.entries))
+	jlxScrollMark(r, L, list, first, last-first, len(entries))
 }
 
 // ── Text Editor ──────────────────────────────────────────────────────────

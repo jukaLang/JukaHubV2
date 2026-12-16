@@ -24,7 +24,7 @@ import (
 
 const (
 	// jlxDefaultPins is the shelf of a user who has pinned nothing yet.
-	jlxDefaultPins = "files,terminal,scene:Browser,store,settings"
+	jlxDefaultPins = "files,terminal,browser,store,settings"
 	// The shelf shows its icons side by side up to jlxShelfRowMax; more than
 	// that turn into a belt of jlxBeltSlots.
 	jlxShelfRowMax = 8
@@ -73,6 +73,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Packages", Icon: "packages", Internal: "packages", Builtin: true, Description: "Install Ubuntu packages (apt)"},
 		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
+		{Name: "Browser", Icon: "browser", Internal: "browser", Builtin: true, Description: "Browse the web in a window"},
 	}
 	// Evergreen is a fixed green skin: a theme picker there could only
 	// promise a look the mode does not keep, so it is left out.
@@ -85,7 +86,6 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 			apps = append(apps, jlxApp{Name: name, Icon: icon, Scene: scene, Builtin: true, Description: desc})
 		}
 	}
-	addScene("Browser", "browser", "Browser", "The JukaHub web browser")
 	addScene("Notes", "text", "Notes", "Write on this device")
 	addScene("Music", "music", "MusicPlayer", "Play your music")
 	addScene("Games", "games", "Games", "Your game library")
@@ -184,6 +184,12 @@ func jlxPins() []string {
 	var out []string
 	for _, key := range strings.Split(raw, ",") {
 		if key = strings.TrimSpace(key); key != "" {
+			// Older desktops pinned the JukaHub Browser scene. The pin now
+			// opens JukaLinux's own Browser window, so old state files keep
+			// their place on the shelf without losing the icon.
+			if key == "scene:Browser" {
+				key = "browser"
+			}
 			out = append(out, key)
 		}
 	}
@@ -391,6 +397,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenView(config, "")
 	case "library":
 		jlxOpenLibrary(config)
+	case "browser":
+		jlxOpenBrowser(config)
 	}
 	if app.Internal != "" {
 		return
@@ -528,6 +536,7 @@ func jlxOpenDesktopMenu(x, y int32) {
 	}
 	items := []jlxMenuItem{
 		{label: "New terminal", icon: "terminal", act: func(c *Config) { jlxOpenTerminal(c, "") }},
+		{label: "New browser window", icon: "browser", act: func(c *Config) { jlxOpenBrowser(c) }},
 		{label: "Files", icon: "files", act: func(c *Config) { jlxOpenFiles(c, "") }},
 		{label: "Home", icon: "files", act: func(c *Config) { jlxOpenFiles(c, jlxUserHome(jlx.paths, jlxCurrentID())) }},
 		{label: "Documents", icon: "files", act: func(c *Config) { jlxOpenFiles(c, filepath.Join(jlxUserHome(jlx.paths, jlxCurrentID()), "Documents")) }},
@@ -544,7 +553,9 @@ func jlxOpenDesktopMenu(x, y int32) {
 			}
 			jlxThemeCycle(c)
 		}},
+		{label: "Next wallpaper", icon: "photo", act: func(*Config) { jlxWallpaperCycle() }},
 		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
+		{label: "Mission Control", icon: "grid", act: func(*Config) { jlxTaskViewOpen() }},
 		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
 		{label: "Cascade windows", icon: "cascade", act: func(*Config) { jlxWinCascade() }},
 		{label: "Tile windows", icon: "grid", act: func(*Config) { jlxWinTile() }},
@@ -647,23 +658,31 @@ func jlxDrawShelf(r *sdl.Renderer, config *Config, L jlxPalette) {
 		jlxDrawCollapsedShelf(r, config, L)
 		return
 	}
-	fill := L.surface
-	fill.A = 255
-	jlxPanel(r, g.bar, 0, fill, L.border)
-	// A two-colour brand line on the inner edge, so the shelf reads as Juka's
-	// even with a window right against it.
-	var edge sdl.Rect
-	switch jlx.state.Taskbar {
-	case "top":
-		edge = sdl.Rect{X: 0, Y: g.bar.Y + g.bar.H - 2, W: screenWidth, H: 2}
-	case "left":
-		edge = sdl.Rect{X: g.bar.X + g.bar.W - 2, Y: g.bar.Y, W: 2, H: g.bar.H}
-	case "right":
-		edge = sdl.Rect{X: g.bar.X, Y: g.bar.Y, W: 2, H: g.bar.H}
-	default:
-		edge = sdl.Rect{X: 0, Y: g.bar.Y, W: screenWidth, H: 2}
+	// The macOS-like dock: a floating, translucent capsule inside the shelf's
+	// edge, with a soft shadow and a hairline rim. Its footprint stays the
+	// work area's edge so windows still end where the shelf leaves them.
+	dock := sdl.Rect{X: g.bar.X + jlxS(4), Y: g.bar.Y + jlxS(4), W: g.bar.W - jlxS(8), H: g.bar.H - jlxS(8)}
+	dockR := dock.H / 2
+	if !g.horizontal {
+		dockR = dock.W / 2
 	}
-	jlxBrandRule(r, edge, L)
+	if dockR > jlxS(26) {
+		dockR = jlxS(26)
+	}
+	shadow := sdl.Rect{X: dock.X + jlxS(2), Y: dock.Y + jlxS(5), W: dock.W, H: dock.H}
+	jlxPanel(r, shadow, dockR, sdl.Color{R: 0, G: 0, B: 0, A: 95}, sdl.Color{})
+	dockFill := L.surface
+	dockFill.A = 232
+	dockEdge := jlxMix(L.border, L.ink, 0.16)
+	jlxPanel(r, dock, dockR, dockFill, dockEdge)
+	// A faint gloss along the inner edge gives the glass its top light.
+	gloss := jlxMix(dockFill, L.ink, 0.10)
+	gloss.A = 90
+	if g.horizontal {
+		fillRoundedRect(r, dock.X+dockR, dock.Y+jlxS(2), dock.W-2*dockR, jlxS(2), jlxS(1), gloss)
+	} else {
+		fillRoundedRect(r, dock.X+jlxS(2), dock.Y+dockR, jlxS(2), dock.H-2*dockR, jlxS(1), gloss)
+	}
 
 	// The empty shelf is a click target for its own menu.
 	jlxAddHit("tb:bg", g.bar, false, func(*Config) {
@@ -976,14 +995,20 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 }
 
 func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string, rect sdl.Rect, horizontal bool) {
-	fill, border := jlxMix(L.surface2, L.accent, 0.05), L.border
+	// Dock tiles: rounded squircles with a glass gloss. A pinned app is quiet
+	// until it runs; the active one lifts with the accent's edge.
+	fill := jlxMix(L.surface2, L.raised, 0.45)
+	border := sdl.Color{}
 	if it.active {
-		fill, border = jlxMix(L.raised, L.accent2, 0.09), L.accent2
+		fill, border = jlxMix(L.raised, L.accent2, 0.12), jlxMix(L.border, L.accent2, 0.55)
 	}
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, rect, rect.W/4, fill, border)
+	jlxPanel(r, rect, rect.W/3, fill, border)
+	gloss := jlxMix(fill, L.ink, 0.14)
+	gloss.A = 80
+	fillRoundedRect(r, rect.X+rect.W/5, rect.Y+rect.H/12, rect.W*3/5, rect.H/9, rect.H/18, gloss)
 	pad := rect.W / 4
 	jlxDrawAppIcon(r, it.app, sdl.Rect{X: rect.X + pad, Y: rect.Y + pad, W: rect.W - 2*pad, H: rect.H - 2*pad}, jlxIconInk(L))
 	if it.running {
@@ -1134,15 +1159,26 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 func jlxDrawDesktopApp(r *sdl.Renderer, config *Config, L jlxPalette, app jlxApp, id string, rect sdl.Rect) {
 	m := jlxM()
 	tile := sdl.Rect{X: rect.X + (rect.W-m.tile)/2, Y: rect.Y + 2, W: m.tile, H: m.tile}
-	border := L.border
+	border := sdl.Color{}
 	if jlx.focusID == id {
 		border = L.accent
 	}
-	jlxPanel(r, tile, m.tile/4, jlxMix(L.raised, L.accent, 0.07), border)
+	// A macOS-like desktop tile: soft shadow, squircle glass, a faint top gloss.
+	shadow := sdl.Rect{X: tile.X + jlxS(1), Y: tile.Y + jlxS(4), W: tile.W, H: tile.H}
+	jlxPanel(r, shadow, m.tile/3, sdl.Color{R: 0, G: 0, B: 0, A: 70}, sdl.Color{})
+	tileFill := jlxMix(L.raised, L.surface, 0.25)
+	tileFill.A = 232
+	jlxPanel(r, tile, m.tile/3, tileFill, border)
+	gloss := jlxMix(tileFill, L.ink, 0.16)
+	gloss.A = 85
+	fillRoundedRect(r, tile.X+tile.W/5, tile.Y+jlxS(3), tile.W*3/5, tile.H/9, tile.H/18, gloss)
 	inset := m.tile / 4
 	jlxDrawAppIcon(r, app, sdl.Rect{X: tile.X + inset, Y: tile.Y + inset, W: m.tile - 2*inset, H: m.tile - 2*inset}, jlxIconInk(L))
 	label := jlxTruncate(config, "label", app.Name, rect.W)
-	jlxCenterText(r, config, "label", label, L.ink, rect.X+rect.W/2, tile.Y+m.tile+jlxS(6))
+	labelY := tile.Y + m.tile + jlxS(6)
+	// A soft shadow under the label keeps it readable over a photograph.
+	jlxCenterText(r, config, "label", label, sdl.Color{R: 0, G: 0, B: 0, A: 120}, rect.X+rect.W/2+jlxS(1), labelY+jlxS(1))
+	jlxCenterText(r, config, "label", label, L.ink, rect.X+rect.W/2, labelY)
 	jlxAddHit(id, rect, true, func(c *Config) {
 		jlxLaunchApp(c, app)
 	})

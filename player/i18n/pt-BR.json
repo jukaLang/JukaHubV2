@@ -2148,6 +2148,17 @@
   "Show shelf": "Mostrar barra",
   "Read": "Ler",
   "Session restored": "Sessão restaurada",
-  "Finished": "Concluído"
+  "Finished": "Concluído",
+  "Sort by name": "Ordenar por nome",
+  "Sort by size": "Ordenar por tamanho",
+  "Sort by newest": "Mais recentes primeiro",
+  "Sorted by name": "Ordenado por nome",
+  "Sorted by size": "Ordenado por tamanho",
+  "Sorted by newest": "Mais recentes primeiro",
+  "Filter this folder": "Filtrar esta pasta",
+  "No file matches": "Nenhum arquivo corresponde",
+  "Try another name, or clear the filter.": "Tente outro nome ou limpe o filtro.",
+  "Clear the filter": "Limpar o filtro",
+  "Clear the search": "Limpar a busca"
  }
 }

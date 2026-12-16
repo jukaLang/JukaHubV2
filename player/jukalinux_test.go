@@ -138,6 +138,15 @@ func newJlxTestRig(t *testing.T, w, h int32, inch float64, handheld, sticks bool
 		jlxWinCloseAll()
 		jlxNotifyLive.Store(false)
 		jlxNc.reset()
+		// A scan jlxRefreshApps started keeps running after the test. Do not
+		// roll its generation back, or a later test can hand it the same
+		// number and let that stale scan overwrite the newer app list.
+		jlxExtMu().Lock()
+		if jlx.externalGen > oldUI.externalGen {
+			oldUI.externalGen = jlx.externalGen
+		}
+		oldUI.externalPending = false
+		jlxExtMu().Unlock()
 		appConfig, jlx, vcursor = oldApp, oldUI, oldCursor
 	})
 	g := &jlxTestRig{t: t, r: surf.renderer, surface: surf.surface, cfg: appConfig}

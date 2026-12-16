@@ -702,6 +702,18 @@ func jlandPadTriggersTick(config *Config, now uint64) {
 	}
 	rt.r2Down = r2
 
+	jlandChatTriggerTick(l2, now)
+}
+
+// jlandChatTriggerTick is L2's tap/hold state machine, split from the pad
+// read above so a test can drive a tap and a hold without a controller: a
+// tap (released inside jlandChatKeyHold) opens the quick-chat keyboard —
+// with no session, the session sheet, where one can be hosted or joined —
+// and a hold shows or hides the always-on feed. The decision is made on
+// release, not on the press, because the keyboard a tap opens would
+// swallow the release event.
+func jlandChatTriggerTick(l2 bool, now uint64) {
+	rt := &jlandRT
 	switch {
 	case l2 && rt.l2Down == 0:
 		rt.l2Down = now
@@ -713,7 +725,7 @@ func jlandPadTriggersTick(config *Config, now uint64) {
 		if held >= jlandChatKeyHold {
 			jlandToggleChatFeed()
 		} else {
-			jlandShowChatFeed()
+			jlandQuickChat()
 		}
 	}
 }

@@ -57,6 +57,10 @@ func (jukaScene) render(r *sdl.Renderer, c *Config) bool {
 	jlandDraw(r, c, view, band.Y-12)
 	renderStatusBar(r, c)
 	renderFooter(r, c)
+	// The chat feed and the sheets go over the footer band, not under it:
+	// the band is drawn after the world (above), so anything painted inside
+	// jlandDraw sits beneath it.
+	jlandDrawOverlays(r, c, view, band.Y-12)
 	if jlandRT.paused {
 		jlandDrawPause(r, c)
 	}

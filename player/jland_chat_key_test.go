@@ -11,6 +11,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 func TestJlandHintsNameChatOnL2AndSessionOnR2(t *testing.T) {
@@ -80,6 +82,105 @@ func TestJlandChatFeedHoldIsIgnoredWithoutASession(t *testing.T) {
 	jlandToggleChatFeed()
 	if jlandUI.chatHidden {
 		t.Fatal("L2 hid a feed there is no session for")
+	}
+}
+
+// jlandChatKeyTestSetup puts the chat key's globals where a tap/hold test
+// needs them and hands them back after: the trigger's clock, the keyboard
+// the tap opens, the sheet the tap opens with no session, and the session
+// itself. The keyboard half needs the same footing the virtual keyboard's
+// own tests use.
+func jlandChatKeyTestSetup(t *testing.T) {
+	t.Helper()
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		t.Fatalf("initialize SDL video: %v", err)
+	}
+	vkLangTestSetup(t, nil)
+	oldDown, oldPaused := jlandRT.l2Down, jlandRT.paused
+	oldSheet, oldHidden := jlandUI.sheet, jlandUI.chatHidden
+	oldActive, oldTarget := virtualKeyboardActive, vkTarget
+	oldRoom, oldClient := jlandNet.room, jlandNet.client
+	t.Cleanup(func() {
+		jlandRT.l2Down, jlandRT.paused = oldDown, oldPaused
+		jlandUI.sheet, jlandUI.chatHidden = oldSheet, oldHidden
+		virtualKeyboardActive, vkTarget = oldActive, oldTarget
+		jlandNet.room, jlandNet.client = oldRoom, oldClient
+		jlandStopDiscovery()
+		sdl.StopTextInput()
+	})
+	jlandRT.l2Down, jlandRT.paused = 0, false
+	jlandUI.sheet = jlandSheetNone
+	virtualKeyboardActive = false
+}
+
+// jlandChatKeyTap drives one tap of L2 through the trigger state machine the
+// pad poll feeds: down, held a moment, released well inside the hold time.
+func jlandChatKeyTap(t *testing.T) {
+	t.Helper()
+	jlandChatTriggerTick(true, 1000)
+	jlandChatTriggerTick(true, 1050)
+	jlandChatTriggerTick(false, 1000+100)
+	if jlandRT.l2Down != 0 {
+		t.Fatalf("the chat key is still marked down after its release (%d ms)", jlandRT.l2Down)
+	}
+}
+
+// TestJlandChatKeyTapOpensTheKeyboard is the tap half of the key, through the
+// dispatch the pad poll makes on release: in a session a tap opens the
+// virtual keyboard on a message (and brings a hidden feed back), because
+// that is what the footer promises. A tap that only unhid a hidden feed —
+// and did nothing at all the rest of the time — left L2 feeling dead and
+// chat unreachable from the pad.
+func TestJlandChatKeyTapOpensTheKeyboard(t *testing.T) {
+	jlandChatKeyTestSetup(t)
+	room, _ := newJlandRoom("Chat", "Ada")
+	jlandNet.room, jlandNet.client = room, nil
+	jlandUI.chatHidden = true
+
+	jlandChatKeyTap(t)
+
+	if !virtualKeyboardActive || vkTarget != vkTargetJLandChat {
+		t.Fatalf("a tap opened keyboard=%v target=%v, want the session-chat keyboard", virtualKeyboardActive, vkTarget)
+	}
+	if jlandUI.chatHidden {
+		t.Fatal("a tap to chat left the feed hidden")
+	}
+}
+
+// TestJlandChatKeyTapWithoutASessionOpensTheSessionSheet: alone, the same
+// tap is the way into multiplayer, so it opens the session sheet instead of
+// doing nothing.
+func TestJlandChatKeyTapWithoutASessionOpensTheSessionSheet(t *testing.T) {
+	jlandChatKeyTestSetup(t)
+	jlandNet.room, jlandNet.client = nil, nil
+
+	jlandChatKeyTap(t)
+
+	if jlandUI.sheet != jlandSheetSession {
+		t.Fatalf("a solo tap opened sheet %d, want the session sheet", jlandUI.sheet)
+	}
+	if virtualKeyboardActive {
+		t.Fatal("a solo tap opened a keyboard with no session to chat in")
+	}
+}
+
+// TestJlandChatKeyHoldHidesTheFeedThroughTheTrigger: a press held past the
+// threshold hides the feed on release and opens nothing — the other half of
+// the dispatch, so the tap/hold split cannot creep back together.
+func TestJlandChatKeyHoldHidesTheFeedThroughTheTrigger(t *testing.T) {
+	jlandChatKeyTestSetup(t)
+	room, _ := newJlandRoom("Chat", "Ada")
+	jlandNet.room, jlandNet.client = room, nil
+	jlandUI.chatHidden = false
+
+	jlandChatTriggerTick(true, 1000)
+	jlandChatTriggerTick(false, 1000+jlandChatKeyHold+150)
+
+	if !jlandUI.chatHidden {
+		t.Fatal("a hold did not hide the chat feed")
+	}
+	if virtualKeyboardActive || jlandUI.sheet != jlandSheetNone {
+		t.Fatal("a hold opened the keyboard or a sheet; hiding the feed is all it does")
 	}
 }
 

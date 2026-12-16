@@ -2591,6 +2591,17 @@
   "Show shelf": "Mostrar barra",
   "Read": "Leído",
   "Session restored": "Sesión restaurada",
-  "Finished": "Terminado"
+  "Finished": "Terminado",
+ "Sort by name": "فرز حسب الاسم",
+ "Sort by size": "فرز حسب الحجم",
+ "Sort by newest": "الأحدث أولاً",
+ "Sorted by name": "تم الفرز حسب الاسم",
+ "Sorted by size": "تم الفرز حسب الحجم",
+ "Sorted by newest": "الأحدث أولاً",
+ "Filter this folder": "تصفية هذا المجلد",
+ "No file matches": "لا توجد ملفات مطابقة",
+ "Try another name, or clear the filter.": "جرّب اسماً آخر أو امسح التصفية.",
+ "Clear the filter": "مسح التصفية",
+ "Clear the search": "مسح البحث"
  }
 }

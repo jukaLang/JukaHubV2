@@ -1398,6 +1398,18 @@
   "Show shelf": "바 표시",
   "Read": "읽음",
   "Session restored": "세션 복원됨",
-  "Finished": "완료"
+  "Finished": "완료",
+  "Filter": "필터",
+  "Sort by name": "이름순 정렬",
+  "Sort by size": "크기순 정렬",
+  "Sort by newest": "최신순",
+  "Sorted by name": "이름순으로 정렬했습니다",
+  "Sorted by size": "크기순으로 정렬했습니다",
+  "Sorted by newest": "최신순으로 정렬했습니다",
+  "Filter this folder": "이 폴더 필터",
+  "No file matches": "일치하는 파일이 없습니다",
+  "Try another name, or clear the filter.": "다른 이름을 시도하거나 필터를 지우세요.",
+  "Clear the filter": "필터 지우기",
+  "Clear the search": "검색 지우기"
  }
 }

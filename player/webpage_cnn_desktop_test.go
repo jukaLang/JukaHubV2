@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +14,14 @@ func TestBrowserHeadlessCNNImagesAndDesktopLayout(t *testing.T) {
 		t.Skip("cnn.html fixture not available")
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The snapshot names its icon pictures with relative .svg paths.
+		// Serve a real picture for them instead of the HTML page, so those
+		// images do not depend on an outside server to load.
+		if strings.HasSuffix(strings.ToLower(r.URL.Path), ".svg") {
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#cc0000"/></svg>`))
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(b)
 	}))

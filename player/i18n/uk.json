@@ -2458,6 +2458,17 @@
     "Errors": "Помилки",
     "SSH failed: %s": "Помилка SSH: %s",
     "start SSH server on %s: %s": "не вдалося запустити SSH-сервер на %s: %s",
-    "listen tcp %s: bind: address already in use": "прослуховування TCP %s: прив'язка: адреса вже використовується"
+    "listen tcp %s: bind: address already in use": "прослуховування TCP %s: прив'язка: адреса вже використовується",
+  "Sort by name": "Сортувати за назвою",
+  "Sort by size": "Сортувати за розміром",
+  "Sort by newest": "Спочатку нові",
+  "Sorted by name": "Відсортовано за назвою",
+  "Sorted by size": "Відсортовано за розміром",
+  "Sorted by newest": "Спочатку нові",
+  "Filter this folder": "Фільтрувати цю теку",
+  "No file matches": "Немає збігів",
+  "Try another name, or clear the filter.": "Спробуй іншу назву або очисти фільтр.",
+  "Clear the filter": "Очистити фільтр",
+  "Clear the search": "Очистити пошук"
   }
 }

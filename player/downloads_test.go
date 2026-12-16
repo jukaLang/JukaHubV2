@@ -58,6 +58,13 @@ func downloadsTestReset(t *testing.T) {
 			defer downloads.mu.Unlock()
 			return downloads.workers == 0
 		})
+		// A library forget/save runs in the background and writes under the
+		// same temporary root. Let it finish before TempDir removes the folder.
+		waitForDownload(t, "the library index write to finish", func() bool {
+			dlLibrary.mu.Lock()
+			defer dlLibrary.mu.Unlock()
+			return !dlLibrary.saving
+		})
 		downloads.mu.Lock()
 		downloads.items = nil
 		downloads.paused = false

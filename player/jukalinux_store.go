@@ -141,6 +141,10 @@ type jlxState struct {
 	// PrivacyCurtain hides the desktop behind a curtain while screen sharing
 	// or streaming is on, so a shared screen does not show private content.
 	PrivacyCurtain bool
+	// Wallpaper is the backdrop picture: empty for Auto (follow the theme),
+	// "none" for the plain gradient, or a shipped picture's id
+	// (jukalinux_wallpaper.go).
+	Wallpaper string
 }
 
 func jlxDefaultState() jlxState {
@@ -193,6 +197,8 @@ func jlxLoadState(p jlxPaths) (jlxState, error) {
 			}
 		case "privacy_curtain":
 			st.PrivacyCurtain = value == "1" || strings.EqualFold(value, "true")
+		case "wallpaper":
+			st.Wallpaper = jlxNormalizeWallpaper(value)
 		}
 	}
 	return st, nil
@@ -218,6 +224,9 @@ func jlxWriteState(p jlxPaths, st jlxState) error {
 		b.WriteString("maximize=" + st.Maximize + "\n")
 	}
 	b.WriteString("privacy_curtain=" + jlxBoolValue(st.PrivacyCurtain) + "\n")
+	if wp := jlxNormalizeWallpaper(st.Wallpaper); wp != "" {
+		b.WriteString("wallpaper=" + wp + "\n")
+	}
 	return AtomicWrite(p.State, []byte(b.String()), 0o600)
 }
 

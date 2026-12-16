@@ -1945,6 +1945,15 @@ func jlxDrawAvatar(r *sdl.Renderer, config *Config, L jlxPalette, rect sdl.Rect,
 
 func jlxDrawWallpaper(r *sdl.Renderer, config *Config, L jlxPalette) {
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// A shipped picture behind the desk when the theme or Settings asks for
+	// one (jukalinux_wallpaper.go). High Contrast keeps its flat black field.
+	if jlxThemeName() != "highcontrast" {
+		if id := jlxWallpaperID(); id != "" {
+			if tex := jlxWallpaperTexture(r, id); jlxDrawWallpaperPicture(r, tex, L) {
+				return
+			}
+		}
+	}
 	for i := int32(0); i < 24; i++ {
 		f := float64(i) / 23.0
 		c := sdl.Color{
@@ -2041,7 +2050,11 @@ func jlxShutdown(r *sdl.Renderer) {
 		if w.kind == jlxWinTerm && w.term != nil {
 			jlxTermStop(w.term)
 		}
+		if w.kind == jlxWinBrowser {
+			jlxBrowserStop(w)
+		}
 	}
+	jlxWallpaperRelease()
 	jlxCameraReleaseAll()
 	jlxViewEnd(r)
 	jlx.active = false

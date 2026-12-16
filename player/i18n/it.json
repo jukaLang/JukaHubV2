@@ -2591,6 +2591,17 @@
   "Show shelf": "Mostra barra",
   "Read": "Leggi",
   "Session restored": "Sessione ripristinata",
-  "Finished": "Completato"
+  "Finished": "Completato",
+  "Sort by name": "Ordina per nome",
+  "Sort by size": "Ordina per dimensione",
+  "Sort by newest": "Più recenti prima",
+  "Sorted by name": "Ordinato per nome",
+  "Sorted by size": "Ordinato per dimensione",
+  "Sorted by newest": "Più recenti prima",
+  "Filter this folder": "Filtra questa cartella",
+  "No file matches": "Nessun file corrisponde",
+  "Try another name, or clear the filter.": "Prova un altro nome o cancella il filtro.",
+  "Clear the filter": "Cancella il filtro",
+  "Clear the search": "Cancella la ricerca"
  }
 }

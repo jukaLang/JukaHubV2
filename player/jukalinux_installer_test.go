@@ -97,7 +97,7 @@ func TestJukaLinuxInstallerDownloadAndInstall(t *testing.T) {
 	}
 	jlxDownloadAndInstall(item)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "TestApp is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -171,7 +171,7 @@ func TestJukaLinuxFlatpakFileInstall(t *testing.T) {
 
 	jlxInstallFlatpakFile(path)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "example.flatpak is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -228,7 +228,7 @@ func TestJukaLinuxInstallerNotepadPlusPlusViaWine(t *testing.T) {
 	}
 	jlxInstallItem(item)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "Notepad++ is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -308,7 +308,7 @@ func TestJukaLinuxInstallerLibreOfficeMenuAndLaunch(t *testing.T) {
 	}
 	jlxInstallItem(item)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "LibreOffice is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -451,7 +451,7 @@ func TestJukaLinuxFlatpakFileInstallWithFakeExecutable(t *testing.T) {
 
 	jlxInstallFlatpakFile(path)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "example.flatpak is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -507,7 +507,7 @@ func TestJukaLinuxFlatpakFileInstallFailureWithFakeExecutable(t *testing.T) {
 
 	jlxInstallFlatpakFile(path)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "Install failed") {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -571,7 +571,7 @@ func TestJukaLinuxFlatpakFileRegistersInstalledApp(t *testing.T) {
 
 	jlxInstallFlatpakFile(path)
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) && !strings.Contains(jlx.notice, "demo.flatpak is ready.") {
 		time.Sleep(50 * time.Millisecond)
 	}

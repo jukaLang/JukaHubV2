@@ -47,6 +47,10 @@ const (
 	// jlxWinInstaller is the App Installer window: common software that can be
 	// installed and run on this desktop.
 	jlxWinInstaller
+	// jlxWinBrowser is the native JukaLinux Browser window
+	// (jukalinux_browser.go): tabs, address bar, history, bookmarks and the
+	// JukaHub page engine.
+	jlxWinBrowser
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -103,6 +107,9 @@ type jlxWindow struct {
 	// library is the All apps window's list and its search
 	// (jukalinux_library.go); nil on every other kind.
 	library *jlxLibrary
+	// browser is the Browser window's tabs and page state
+	// (jukalinux_browser.go); nil on every other kind.
+	browser *jlxBrowser
 }
 
 // jlxDrag is a title bar, an edge or a corner being pulled.
@@ -476,6 +483,9 @@ func jlxWinRemove(w *jlxWindow) {
 	if w.kind == jlxWinCamera && w.camera != nil {
 		w.camera.close()
 	}
+	if w.kind == jlxWinBrowser {
+		jlxBrowserStop(w)
+	}
 	if jlx.activeWin == w.id {
 		jlxWinDropKeyboard()
 		jlx.activeWin = 0
@@ -525,6 +535,9 @@ func jlxWinCloseAll() {
 		}
 		if w.kind == jlxWinEdit && w.edit != nil && w.edit.dirty {
 			jlxEditRescue(w, jlx.winUser)
+		}
+		if w.kind == jlxWinBrowser {
+			jlxBrowserStop(w)
 		}
 	}
 	jlxCameraReleaseAll()
@@ -1145,6 +1158,14 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 			}})
 		}
 		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(*Config) { jlxFilesGo(w, dir) }})
+		w.files.mu.Lock()
+		filtering := w.files.filter != ""
+		w.files.mu.Unlock()
+		if filtering {
+			items = append(items, jlxMenuItem{label: "Clear the filter", icon: "close", act: func(*Config) {
+				jlxFilesClearFilter(w, false)
+			}})
+		}
 	case w.kind == jlxWinLibrary && w.library != nil:
 		items = append(items, jlxMenuItem{label: "Refresh the list", icon: "refresh", act: func(c *Config) {
 			jlxRefreshApps(c)
@@ -1155,6 +1176,8 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 				jlxClearSearch(w)
 			}})
 		}
+	case w.kind == jlxWinBrowser && w.browser != nil:
+		items = append(items, jlxBrowserMenuItems(w)...)
 	case w.kind == jlxWinThemes:
 		items = append(items,
 			jlxMenuItem{label: "Next theme", icon: "palette", act: func(c *Config) {
@@ -1316,17 +1339,23 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	m := jlxM()
 	frame := jlxWinFrame(w)
 	active := jlx.activeWin == w.id
-	radius := m.radius
+	radius := m.radius + jlxS(4)
 	if w.place != jlxPlaceNormal {
 		radius = 0
 	} else {
-		jlxPanel(r, sdl.Rect{X: frame.X + jlxS(4), Y: frame.Y + jlxS(6), W: frame.W, H: frame.H}, radius, sdl.Color{R: 0, G: 0, B: 0, A: 90}, sdl.Color{})
+		// A soft, layered shadow under a floating window: the desktop's
+		// macOS-like depth without a blur pass the handheld cannot afford.
+		for i := int32(3); i >= 1; i-- {
+			spread := i * jlxS(3)
+			shadow := sdl.Rect{X: frame.X - spread/2, Y: frame.Y + jlxS(5) + spread, W: frame.W + spread, H: frame.H + spread/2}
+			jlxPanel(r, shadow, radius+spread, sdl.Color{R: 0, G: 0, B: 0, A: uint8(20 + (4-i)*10)}, sdl.Color{})
+		}
 	}
 	fill := L.surface
 	fill.A = 255
 	border := L.border
 	if active {
-		border = L.accent2
+		border = jlxMix(L.border, L.accent2, 0.55)
 	}
 	jlxPanel(r, frame, radius, fill, border)
 	jlxAddHit(jlxWinID(w, "frame"), frame, false, nil)
@@ -1334,7 +1363,7 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	bar := sdl.Rect{X: frame.X + m.border, Y: frame.Y + m.border, W: frame.W - 2*m.border, H: m.titleH - m.border}
 	barFill := L.surface2
 	if active {
-		barFill = L.raised
+		barFill = jlxMix(L.surface2, L.raised, 0.55)
 	}
 	if radius > 0 {
 		fillRoundedRect(r, bar.X, bar.Y, bar.W, bar.H, radius-m.border, barFill)
@@ -1344,17 +1373,12 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 		jlxSetColor(r, barFill)
 		_ = r.FillRect(&bar)
 	}
-	// The window in front wears Juka's two-colour rule along its title bar:
-	// the same line as the shelf, so focus is the brand, not a second accent.
-	if active {
-		inset := jlxS(12)
-		if w.place != jlxPlaceNormal {
-			inset = 0
-		}
-		if bar.W > 2*inset {
-			jlxBrandRule(r, sdl.Rect{X: bar.X + inset, Y: bar.Y, W: bar.W - 2*inset, H: jlxS(3)}, L)
-		}
-	}
+	// A hairline under the title bar separates the chrome from the page,
+	// the way a macOS toolbar does, instead of a coloured slab across it.
+	hair := jlxMix(barFill, L.border, 0.45)
+	hair.A = 170
+	jlxSetColor(r, hair)
+	_ = r.FillRect(&sdl.Rect{X: bar.X, Y: bar.Y + bar.H - 1, W: bar.W, H: 1})
 	jlxAddHit(jlxWinID(w, "title"), bar, false, nil)
 
 	body := jlxWinBody(frame)
@@ -1373,49 +1397,96 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	if active {
 		ink = L.ink
 	}
-	bx := bar.X + bar.W
-	glyph := m.icon * 9 / 10
-	// The title buttons are added after the resize rim, so their whole square
-	// stays a button: the top of Close closes, as it did before the rim came.
+	// The title buttons are added after the resize rim, so their whole hit
+	// stays a button. macOS layout: traffic lights on the left (close, min,
+	// max) and the title centred in the bar.
 	type titleButton struct {
 		id   string
 		rect sdl.Rect
 		act  func(*Config)
 	}
 	var titleButtons []titleButton
-	button := func(name, icon string, act func(*Config)) {
-		bx -= m.titleBtn
-		rect := sdl.Rect{X: bx + 1, Y: bar.Y + jlxS(3), W: m.titleBtn - 2, H: bar.H - jlxS(6)}
+	d := bar.H - 2*jlxS(6)
+	if d > jlxS(15) {
+		d = jlxS(15)
+	}
+	if d < jlxS(9) {
+		d = jlxS(9)
+	}
+	gap := jlxS(6)
+	if gap > d/2 {
+		gap = d / 2
+	}
+	if gap < jlxS(3) {
+		gap = jlxS(3)
+	}
+	lightX := bar.X + jlxS(10)
+	addLight := func(name, icon string, fill sdl.Color, act func(*Config)) {
+		cy := bar.Y + (bar.H-d)/2
+		circle := sdl.Rect{X: lightX, Y: cy, W: d, H: d}
 		id := jlxWinID(w, name)
-		if jlx.focusID == id {
-			jlxPanel(r, rect, jlxS(7), fill, L.accent)
+		base := fill
+		if !active {
+			base = jlxMix(L.border, L.muted, 0.35)
 		}
-		iconDraw(r, icon, sdl.Rect{X: rect.X + (rect.W-glyph)/2, Y: rect.Y + (rect.H-glyph)/2, W: glyph, H: glyph}, ink)
-		titleButtons = append(titleButtons, titleButton{id: id, rect: rect, act: act})
+		if jlx.focusID == id {
+			ring := sdl.Rect{X: circle.X - jlxS(3), Y: circle.Y - jlxS(3), W: d + 2*jlxS(3), H: d + 2*jlxS(3)}
+			fillRoundedRect(r, ring.X, ring.Y, ring.W, ring.H, ring.W/2, L.accent)
+		}
+		fillRoundedRect(r, circle.X, circle.Y, circle.W, circle.H, d/2, base)
+		glyph := d * 7 / 10
+		glyphInk := sdl.Color{R: 22, G: 22, B: 26, A: 170}
+		if !active {
+			glyphInk = sdl.Color{R: 40, G: 44, B: 52, A: 80}
+		}
+		if jlx.focusID == id {
+			glyphInk.A = 235
+		}
+		iconDraw(r, icon, sdl.Rect{X: circle.X + (d-glyph)/2, Y: circle.Y + (d-glyph)/2, W: glyph, H: glyph}, glyphInk)
+		hit := sdl.Rect{X: lightX - jlxS(2), Y: bar.Y + jlxS(2), W: d + jlxS(4), H: bar.H - jlxS(4)}
+		titleButtons = append(titleButtons, titleButton{id: id, rect: hit, act: act})
+		lightX += d + gap
 	}
-	button("close", "close", func(c *Config) { jlxWinClose(w, c) })
-	if w.place == jlxPlaceNormal {
-		button("max", "fullscreen", func(*Config) { jlxWinToggleMax(w) })
-	} else {
-		button("max", "fullscreen-exit", func(*Config) { jlxWinToggleMax(w) })
+	addLight("close", "close", sdl.Color{R: 255, G: 95, B: 87, A: 255}, func(c *Config) { jlxWinClose(w, c) })
+	addLight("min", "minus", sdl.Color{R: 254, G: 188, B: 46, A: 255}, func(*Config) { jlxWinMinimize(w) })
+	maxIcon := "fullscreen"
+	if w.place != jlxPlaceNormal {
+		maxIcon = "fullscreen-exit"
 	}
-	button("min", "minus", func(*Config) { jlxWinMinimize(w) })
+	addLight("max", maxIcon, sdl.Color{R: 40, G: 200, B: 64, A: 255}, func(*Config) { jlxWinToggleMax(w) })
+	lightsEnd := lightX
+	right := bar.X + bar.W - m.pad
 	if w.kind == jlxWinView {
-		button("full", "tv", func(c *Config) { jlxViewFullScreen(c) })
+		fw := m.titleBtn * 3 / 4
+		if fw < jlxS(24) {
+			fw = jlxS(24)
+		}
+		fullRect := sdl.Rect{X: right - fw, Y: bar.Y + (bar.H-fw)/2, W: fw, H: fw}
+		id := jlxWinID(w, "full")
+		border := L.border
+		if jlx.focusID == id {
+			border = L.accent
+		}
+		jlxPanel(r, fullRect, jlxS(7), L.raised, border)
+		iconDraw(r, "tv", sdl.Rect{X: fullRect.X + fw/4, Y: fullRect.Y + fw/4, W: fw / 2, H: fw / 2}, ink)
+		titleButtons = append(titleButtons, titleButton{id: id, rect: fullRect, act: func(c *Config) { jlxViewFullScreen(c) }})
+		right = fullRect.X - m.gap
 	}
-	iconDraw(r, w.icon, sdl.Rect{X: bar.X + m.pad, Y: bar.Y + (bar.H-m.icon)/2, W: m.icon, H: m.icon}, ink)
-	titleX := bar.X + m.pad + m.icon + m.gap
-	room := bx - m.gap - titleX
-	// The app's note sits at the right end of the bar, before the buttons;
-	// the title keeps at least half of the room.
-	if note := w.note; note != "" && room > jlxS(160) {
-		note = jlxTruncateRaw(config, "caption", note, room/2)
-		nw := jlxTextWidthRaw(config, "caption", note)
-		jlxTextRaw(r, config, "caption", note, L.muted, bx-m.gap-nw, jlxMidY(bar.Y, bar.H, "caption"))
-		room -= nw + 2*m.gap
+	titleLeft := lightsEnd + m.gap
+	titleRight := right
+	if note := w.note; note != "" {
+		if noteRoom := (titleRight - titleLeft) * 2 / 5; noteRoom > jlxS(120) {
+			note = jlxTruncateRaw(config, "caption", note, noteRoom)
+			nw := jlxTextWidthRaw(config, "caption", note)
+			jlxTextRaw(r, config, "caption", note, L.muted, titleRight-nw, jlxMidY(bar.Y, bar.H, "caption"))
+			titleRight -= nw + 2*m.gap
+		}
 	}
-	title := jlxTruncateRaw(config, "label", w.title, room)
-	jlxTextRaw(r, config, "label", title, ink, titleX, jlxMidY(bar.Y, bar.H, "label"))
+	if room := titleRight - titleLeft; room > jlxS(40) {
+		title := jlxTruncateRaw(config, "label", w.title, room)
+		tw := jlxTextWidthRaw(config, "label", title)
+		jlxTextRaw(r, config, "label", title, ink, titleLeft+(room-tw)/2, jlxMidY(bar.Y, bar.H, "label"))
+	}
 
 	edge, corner := jlxS(12), jlxS(26)
 	px, py := jlxPointer()
@@ -1486,6 +1557,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawThemes(r, config, L, w, body)
 	case jlxWinInstaller:
 		jlxDrawInstaller(r, config, L, w, body)
+	case jlxWinBrowser:
+		jlxDrawBrowser(r, config, L, w, body)
 	}
 }
 
@@ -1506,6 +1579,8 @@ func jlxWinKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxCalcKey(w, e)
 	case jlxWinLibrary:
 		return jlxLibraryKey(w, e, config)
+	case jlxWinBrowser:
+		return jlxBrowserKey(w, e, config)
 	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes, jlxWinInstaller:
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
@@ -1530,6 +1605,8 @@ func jlxWinPad(w *jlxWindow, button uint8, config *Config) bool {
 		return jlxEditPad(w, button)
 	case jlxWinTerm:
 		return jlxTermPad(w, button)
+	case jlxWinBrowser:
+		return jlxBrowserPad(w, button, config)
 	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
 		switch button {
 		case sdl.CONTROLLER_BUTTON_DPAD_UP:
@@ -1555,6 +1632,8 @@ func jlxWinPage(w *jlxWindow, dir int) {
 		jlxEditMove(w, 0, dir*page)
 	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
 		jlxListPage(w, dir)
+	case jlxWinBrowser:
+		jlxBrowserPage(w, dir)
 	}
 	frameMarkDirty()
 }
@@ -1572,6 +1651,8 @@ func jlxWinText(w *jlxWindow, text string) {
 		jlxLibraryText(w, text)
 	case jlxWinFiles:
 		jlxFilesText(w, text)
+	case jlxWinBrowser:
+		jlxBrowserText(w, text)
 	}
 	frameMarkDirty()
 }
@@ -1588,6 +1669,8 @@ func jlxWinBackspace(w *jlxWindow) {
 		jlxLibraryBackspace(w)
 	case jlxWinFiles:
 		jlxFilesBackspace(w)
+	case jlxWinBrowser:
+		jlxBrowserBackspace(w)
 	}
 	frameMarkDirty()
 }
@@ -1604,7 +1687,10 @@ func jlxWinEnter(w *jlxWindow, config *Config) {
 	case jlxWinLibrary:
 		jlxLibraryEnter(w, config)
 	case jlxWinFiles:
-		jlxFilesCommitRename(w)
+		// A rename commits; the filter otherwise opens its first match.
+		jlxFilesEnter(w, config)
+	case jlxWinBrowser:
+		jlxBrowserEnter(w, config)
 	}
 	frameMarkDirty()
 }
@@ -1630,7 +1716,12 @@ func jlxWinTyping(w *jlxWindow) string {
 			if w.files.renameActive {
 				return w.files.renameName
 			}
+			if w.files.filterOn {
+				return w.files.filter
+			}
 		}
+	case jlxWinBrowser:
+		return jlxBrowserTyping(w)
 	}
 	return ""
 }
@@ -1642,6 +1733,8 @@ func jlxWinScroll(w *jlxWindow, rows int32) {
 		jlxTermScroll(w.term, -int(rows))
 	case jlxWinEdit:
 		w.edit.top += int(rows)
+	case jlxWinBrowser:
+		jlxBrowserScroll(w, rows)
 	default:
 		w.scroll += rows
 	}
@@ -1656,9 +1749,16 @@ func jlxWinBack(w *jlxWindow, config *Config) bool {
 		if w.files != nil {
 			w.files.mu.Lock()
 			renaming := w.files.renameActive
+			filtering := w.files.filterOn
 			w.files.mu.Unlock()
 			if renaming {
 				jlxFilesCancelRename(w)
+				return true
+			}
+			if filtering && jlx.focusID == jlxWinID(w, "filter") {
+				// Back on the filter field clears the filter, as it cancels
+				// a rename; the next press goes up a folder.
+				jlxFilesClearFilter(w, false)
 				return true
 			}
 		}
@@ -1743,10 +1843,8 @@ func jlxListCount(w *jlxWindow) int {
 	switch w.kind {
 	case jlxWinFiles:
 		if w.files != nil {
-			w.files.mu.Lock()
-			n := len(w.files.entries)
-			w.files.mu.Unlock()
-			return n
+			// The rows the D-pad can walk are the ones drawn: the filtered view.
+			return len(jlxFilesView(w.files))
 		}
 	case jlxWinSettings:
 		return jlxSettingsCount

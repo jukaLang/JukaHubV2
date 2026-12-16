@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These fixtures are real public pages, fetched on 2026-11-30 and committed
@@ -817,6 +818,184 @@ func bigSiteStylesheetStarts(markup string) []int {
 		i = end + 1
 	}
 	return starts
+}
+
+// TestWebRebuiltYahooStartsWithHeader checks that the rebuilt Yahoo page starts
+// with its masthead and that the content grid's min-h-dvh floor no longer
+// inserts a blank band before the main content. The rebuilt markup keeps the
+// page's min-height class, so its layout must match the same markup with the
+// class removed: an extra gap there was a layout bug, not the page's design.
+func TestWebRebuiltYahooStartsWithHeader(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html, baseURL, sheets := loadBigSiteFixtures(t, "yahoo")
+	rebuilt := webDOMRendererMarkup(html)
+	rsheets := bigSiteSheetsForMarkup(t, "yahoo", rebuilt, sheets)
+	doc := parseWebPageWithLinkedSheets(rebuilt, "", baseURL, rsheets)
+	if doc == nil {
+		t.Fatal("rebuilt yahoo: parseWebPageWithLinkedSheets returned nil")
+	}
+	variable := "bigsite_yahoo_rebuilt_top"
+	h.elem.Variable = variable
+	setBrowserDocument(variable, doc)
+	t.Cleanup(func() { setBrowserDocument(variable, nil) })
+	layout := browserPageLayout(h.config, h.elem)
+	if layout == nil || len(layout.Rows) == 0 {
+		t.Fatal("rebuilt yahoo: browserPageLayout returned no rows")
+	}
+	h.paintPage(doc, layout, 0)
+	img := h.rasterize("yahoo-rebuilt-top")
+
+	rowOf := func(sub string) (int, bool) {
+		for i, row := range layout.Rows {
+			for _, run := range row.Runs {
+				if strings.Contains(run.Text, sub) {
+					return i, true
+				}
+			}
+		}
+		return 0, false
+	}
+	headerRows := []struct {
+		text string
+		max  int
+	}{{"Search the web", 4}, {"Mail", 10}}
+	for _, check := range headerRows {
+		row, ok := rowOf(check.text)
+		if !ok {
+			t.Errorf("rebuilt yahoo: header text %q is missing from the layout", check.text)
+			continue
+		}
+		if row > check.max {
+			t.Errorf("rebuilt yahoo: header text %q is at row %d (y=%d), not at the top (max row %d)", check.text, row, layout.Rows[row].Y, check.max)
+		}
+	}
+
+	heroOf := func(l *webLayout) *webFloat {
+		for i := range l.Floats {
+			f := &l.Floats[i]
+			if f.Z == 10 && f.W > 100 && f.H > 100 {
+				return f
+			}
+		}
+		return nil
+	}
+	hero := heroOf(layout)
+	if hero == nil {
+		t.Fatal("rebuilt yahoo: the hero card layer is missing")
+	}
+	if hero.Y > 900 {
+		t.Errorf("rebuilt yahoo: hero starts at y=%d, far below the header; a blank band still pushes it down", hero.Y)
+	}
+
+	noMin := strings.Replace(rebuilt, " min-h-dvh", "", 1)
+	if noMin == rebuilt {
+		t.Fatal("rebuilt yahoo: the fixture no longer carries min-h-dvh on its content grid")
+	}
+	nominSheets := bigSiteSheetsForMarkup(t, "yahoo", noMin, sheets)
+	doc2 := parseWebPageWithLinkedSheets(noMin, "", baseURL, nominSheets)
+	if doc2 == nil {
+		t.Fatal("rebuilt yahoo without min-h-dvh: parseWebPageWithLinkedSheets returned nil")
+	}
+	variable2 := "bigsite_yahoo_rebuilt_top_nomin"
+	h.elem.Variable = variable2
+	setBrowserDocument(variable2, doc2)
+	t.Cleanup(func() { setBrowserDocument(variable2, nil) })
+	layout2 := browserPageLayout(h.config, h.elem)
+	if layout2 == nil {
+		t.Fatal("rebuilt yahoo without min-h-dvh: browserPageLayout returned nil")
+	}
+	if layout2.Height != layout.Height {
+		t.Errorf("rebuilt yahoo: min-h-dvh changes the page height from %d to %d", layout2.Height, layout.Height)
+	}
+	hero2 := heroOf(layout2)
+	if hero2 == nil {
+		t.Fatal("rebuilt yahoo without min-h-dvh: the hero card layer is missing")
+	}
+	if hero2.Y != hero.Y {
+		t.Errorf("rebuilt yahoo: min-h-dvh moves the hero from y=%d to y=%d", hero2.Y, hero.Y)
+	}
+
+	pr := h.pageRect()
+	ink := 0
+	for y := int32(0); y < 220 && y < pr.H; y++ {
+		for x := pr.X; x < pr.X+pr.W; x++ {
+			c := headlessPixelAt(img, x, y)
+			if int(c.R)+int(c.G)+int(c.B) < 450 {
+				ink++
+			}
+		}
+	}
+	if ink < 50 {
+		t.Errorf("rebuilt yahoo: the top 220px painted almost no ink (%d dark pixels); the header is not visible", ink)
+	}
+	t.Logf("rebuilt yahoo: header rows at top, hero y=%d, height=%d, top ink=%d", hero.Y, layout.Height, ink)
+}
+
+// TestWebBigSitePerformance measures the three pipeline stages on every real-site
+// fixture: parse, layout with layer-tree construction (browserPageLayout), and
+// paint (drawWebDocument). One whole pipeline run warms up the image, font and
+// text caches, then three runs are measured and the median of each stage is
+// logged. A single "warm" sample used to swing with first-paint uploads and GC.
+func TestWebBigSitePerformance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("performance measurement skipped in short mode")
+	}
+	h := newHeadlessBrowser(t)
+	type perfCase struct {
+		name, html, baseURL string
+		sheets              []webFetchedSheet
+	}
+	var cases []perfCase
+	for _, site := range []string{"cnn", "google", "yahoo", "tailwind"} {
+		html, baseURL, sheets := loadBigSiteFixtures(t, site)
+		cases = append(cases, perfCase{name: site, html: html, baseURL: baseURL, sheets: sheets})
+		if site == "yahoo" {
+			rebuilt := webDOMRendererMarkup(html)
+			cases = append(cases, perfCase{name: "yahoo-rebuilt", html: rebuilt, baseURL: baseURL, sheets: bigSiteSheetsForMarkup(t, "yahoo", rebuilt, sheets)})
+		}
+	}
+	median := func(v []time.Duration) time.Duration {
+		c := append([]time.Duration(nil), v...)
+		sort.Slice(c, func(i, j int) bool { return c[i] < c[j] })
+		return c[len(c)/2]
+	}
+	for _, tc := range cases {
+		stages := func(run int) (time.Duration, time.Duration, time.Duration) {
+			t0 := time.Now()
+			doc := parseWebPageWithLinkedSheets(tc.html, "", tc.baseURL, tc.sheets)
+			parseDur := time.Since(t0)
+			if doc == nil {
+				t.Fatalf("perf %s: parseWebPageWithLinkedSheets returned nil", tc.name)
+			}
+			variable := fmt.Sprintf("perf_%s_%d", tc.name, run)
+			h.elem.Variable = variable
+			setBrowserDocument(variable, doc)
+			t1 := time.Now()
+			layout := browserPageLayout(h.config, h.elem)
+			layoutDur := time.Since(t1)
+			if layout == nil {
+				t.Fatalf("perf %s: browserPageLayout returned nil", tc.name)
+			}
+			t2 := time.Now()
+			h.paintPage(doc, layout, 0)
+			paintDur := time.Since(t2)
+			setBrowserDocument(variable, nil)
+			return parseDur, layoutDur, paintDur
+		}
+		stages(-1) // warm-up, not measured
+		var parses, layouts, paints []time.Duration
+		for run := 0; run < 3; run++ {
+			parseDur, layoutDur, paintDur := stages(run)
+			parses = append(parses, parseDur)
+			layouts = append(layouts, layoutDur)
+			paints = append(paints, paintDur)
+			t.Logf("perf %s run %d: parse=%s layout+layers=%s paint=%s total=%s",
+				tc.name, run+1, parseDur, layoutDur, paintDur, parseDur+layoutDur+paintDur)
+		}
+		parseDur, layoutDur, paintDur := median(parses), median(layouts), median(paints)
+		t.Logf("perf %s median of 3 warm runs: parse=%s layout+layers=%s paint=%s total=%s",
+			tc.name, parseDur, layoutDur, paintDur, parseDur+layoutDur+paintDur)
+	}
 }
 
 // TestWebRebuiltYahooKeepsStories drives the captured Yahoo homepage through
