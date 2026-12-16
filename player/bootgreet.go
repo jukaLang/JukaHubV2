@@ -12,6 +12,7 @@ package main
 
 import (
 	"math"
+	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
 	"github.com/veandco/go-sdl2/ttf"
@@ -60,11 +61,17 @@ func bootWelcomeText(name string) string {
 // separate installs on the handheld; a configured Groq voice can fill in while
 // the local voice is absent.
 func bootVoiceGreetingReady(c *Config) bool {
-	if c == nil || shotModeOn() || !offlineAIReady() || !ttsModeAllows(c, ttsKindVoice) {
+	if c == nil || shotModeOn() || !ttsModeAllows(c, ttsKindVoice) {
 		return false
 	}
-	_, ok := ttsLocal()
-	return ok || groqAPIKey() != "" && IsOnline()
+	// Groq's voice can speak the launch greeting on its own: the offline AI
+	// install is not needed for it, and its WAV is kept in the voice cache
+	// (tts_cache.go) for the next boot. The device's own voice still needs
+	// the offline voice installed.
+	if _, ok := ttsLocal(); ok && offlineAIReady() {
+		return true
+	}
+	return strings.TrimSpace(groqAPIKey()) != "" && IsOnline()
 }
 
 // bootChimePlaying keeps the greeting from talking over the startup chime.

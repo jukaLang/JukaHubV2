@@ -150,6 +150,10 @@ void apak_jniReport(void);                            /* at exit        */
  * makes adds its object reference here instead of to a JNI frame that never
  * ends; runner.c drains the zone at each drawn frame. */
 void apak_jniInterpEnter(void);
+void apak_jniLock(void);
+void apak_jniUnlock(void);
+int apak_jniMonitorEnter(void *o);
+int apak_jniMonitorExit(void *o);
 void apak_jniInterpLeave(void);
 size_t apak_jniZoneDrain(void);                       /* release, return how many */
 size_t apak_jniZonePeak(void);

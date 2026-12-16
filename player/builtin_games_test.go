@@ -13,7 +13,7 @@ func TestJukaLandIsReachableUnderBuiltInGames(t *testing.T) {
 		{Name: "JukaLand", Icon: "G"},
 	}}
 	menuGames := gameMenuEntries(config)
-	if got := menuGames[len(menuGames)-1]; got.name != "JukaLand" || got.scene != "JukaLand" {
+	if got := menuGames[0]; got.name != "JukaLand" || got.scene != "JukaLand" {
 		t.Fatalf("Games screen ends with %+v, want a playable JukaLand card", got)
 	}
 
@@ -87,8 +87,8 @@ func TestJukaLandIsReachableUnderBuiltInGames(t *testing.T) {
 
 	// The Synth sits right under JukaLand, on the Games screen and in Start → Games.
 	withSynth := &Config{Scenes: append(append([]SceneConfig(nil), config.Scenes...), SceneConfig{Name: synthSceneName, Icon: "S"})}
-	if got := gameMenuEntries(withSynth); got[len(got)-1].scene != synthSceneName || got[len(got)-2].scene != "JukaLand" {
-		t.Errorf("Games screen does not end JukaLand, Synth: %+v", got[len(got)-2:])
+	if got := gameMenuEntries(withSynth); len(got) == 0 || got[0].scene != "JukaLand" || got[len(got)-1].scene != synthSceneName {
+		t.Errorf("Games screen does not begin JukaLand and end Synth: %+v", got)
 	}
 	var gamesRows []string
 	for _, group := range startMenuGroups(withSynth) {

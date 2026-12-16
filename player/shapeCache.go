@@ -32,6 +32,7 @@ const (
 	shapeKindFillCircle
 	shapeKindStrokeCircle
 	shapeKindDiskPieSector
+	shapeKindBoxShadow
 )
 
 // shapeTextureMaxSize caps the geometry we cache; nothing in the shell should

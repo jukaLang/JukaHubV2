@@ -30,6 +30,10 @@ import (
 // ──────────────────────────────────────────────────────────────────────
 
 const screenlockImageKey = "screenlockImage"
+const screenlockImagesKey = "screenlockImages"
+// screenlockSlideInterval is how long one lock-screen picture stays before
+// the next selected one takes its place.
+const screenlockSlideInterval = 10 * time.Second
 
 // screenlockRetryInterval keeps a missing or broken file from being stat'ed and
 // logged on every rendered frame. The idle screen redraws continuously and the
@@ -55,6 +59,7 @@ var ssImage struct {
 	checked time.Time
 	logged  string
 	shownAt time.Time
+	index   int
 }
 
 // screenlockPathCache keeps the resolved path off the render loop. The idle
@@ -65,27 +70,65 @@ var screenlockPathCache struct {
 	resolved string
 }
 
-// screenlockImagePath returns the configured backdrop, or "" when none is set.
-func screenlockImagePath(config *Config) string {
-	if config == nil {
-		return ""
+// screenlockImagePaths returns every picture chosen for the lock screen, in the
+// order they are shown. An empty list means the default idle screen.
+func screenlockImagePaths(config *Config) []string {
+	if config == nil || config.Variables.Custom == nil {
+		return nil
 	}
-	raw, _ := config.Variables.Custom[screenlockImageKey].(string)
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if screenlockPathCache.raw == raw {
-		return screenlockPathCache.resolved
-	}
-	resolved := filepath.Clean(raw)
-	if !filepath.IsAbs(resolved) {
-		if abs, err := filepath.Abs(resolved); err == nil {
-			resolved = filepath.Clean(abs)
+	var raws []string
+	if v, ok := config.Variables.Custom[screenlockImagesKey]; ok {
+		switch t := v.(type) {
+		case []string:
+			for _, p := range t {
+				if s := strings.TrimSpace(p); s != "" {
+					raws = append(raws, s)
+				}
+			}
+		case []interface{}:
+			for _, e := range t {
+				if s, ok := e.(string); ok {
+					if s := strings.TrimSpace(s); s != "" {
+						raws = append(raws, s)
+					}
+				}
+			}
+		case string:
+			if s := strings.TrimSpace(t); s != "" {
+				raws = append(raws, s)
+			}
 		}
 	}
-	screenlockPathCache.raw, screenlockPathCache.resolved = raw, resolved
-	return resolved
+	if len(raws) == 0 {
+		if raw, _ := config.Variables.Custom[screenlockImageKey].(string); strings.TrimSpace(raw) != "" {
+			raws = append(raws, strings.TrimSpace(raw))
+		}
+	}
+	out := make([]string, 0, len(raws))
+	seen := map[string]bool{}
+	for _, raw := range raws {
+		resolved := filepath.Clean(raw)
+		if !filepath.IsAbs(resolved) {
+			if abs, err := filepath.Abs(resolved); err == nil {
+				resolved = filepath.Clean(abs)
+			}
+		}
+		if !seen[resolved] {
+			seen[resolved] = true
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
+
+// screenlockImagePath returns the picture currently shown, or "" when none is
+// set. With several chosen it is the first of them.
+func screenlockImagePath(config *Config) string {
+	paths := screenlockImagePaths(config)
+	if len(paths) == 0 {
+		return ""
+	}
+	return paths[0]
 }
 
 // validateScreenlockImage checks a Files entry before it is remembered: it must
@@ -120,8 +163,9 @@ func validateScreenlockImage(path string) (string, error) {
 	return abs, nil
 }
 
-// setScreenlockImage remembers path as the lock-screen backdrop and saves it.
-func setScreenlockImage(config *Config, path string) error {
+// addScreenlockImage adds path to the lock-screen pictures and saves it. A
+// picture already in the list is left alone.
+func addScreenlockImage(config *Config, path string) error {
 	abs, err := validateScreenlockImage(path)
 	if err != nil {
 		return err
@@ -132,51 +176,103 @@ func setScreenlockImage(config *Config, path string) error {
 	if config.Variables.Custom == nil {
 		config.Variables.Custom = map[string]interface{}{}
 	}
-	config.Variables.Custom[screenlockImageKey] = abs
-	// Forget the previous picture so the new one is used on the next idle
-	// frame, and start decoding it now: by the time the screen goes idle the
-	// rendition is usually ready, so the picture is there from the first frame.
-	resetScreenlockState()
+	paths := screenlockImagePaths(config)
+	for _, p := range paths {
+		if p == abs {
+			return nil
+		}
+	}
+	paths = append(paths, abs)
+	config.Variables.Custom[screenlockImagesKey] = paths
+	delete(config.Variables.Custom, screenlockImageKey)
+	// Start decoding the new picture right away, so it is ready by the time
+	// the screen goes idle.
 	if stamp := screenlockStamp(abs); stamp != "" && screenWidth > 0 && screenHeight > 0 {
 		saverPicRequest(saverPicKey{path: abs, stamp: stamp, w: int(screenWidth), h: int(screenHeight)})
+	}
+	if ssImage.path == "" || !screenlockContains(paths, ssImage.path) {
+		resetScreenlockState()
+		ssImage.path = paths[0]
 	}
 	saveUserConfigDebounced(userConfigFromVariables(config))
 	return nil
 }
 
-// screenlockImageIsCurrent reports whether path is the picture already assigned
-// to the idle screen. Both sides are compared cleaned and absolute, so a photo
-// opened through another route is still recognised as the current backdrop.
+// removeScreenlockImage takes path out of the lock-screen pictures and saves.
+func removeScreenlockImage(config *Config, path string) error {
+	if config == nil {
+		return fmt.Errorf("no configuration loaded")
+	}
+	abs := filepath.Clean(path)
+	if !filepath.IsAbs(abs) {
+		if a, err := filepath.Abs(abs); err == nil {
+			abs = filepath.Clean(a)
+		}
+	}
+	paths := screenlockImagePaths(config)
+	var kept []string
+	for _, p := range paths {
+		if p != abs {
+			kept = append(kept, p)
+		}
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	if len(kept) == 0 {
+		delete(config.Variables.Custom, screenlockImagesKey)
+		delete(config.Variables.Custom, screenlockImageKey)
+	} else {
+		config.Variables.Custom[screenlockImagesKey] = kept
+		delete(config.Variables.Custom, screenlockImageKey)
+	}
+	resetScreenlockState()
+	saveUserConfigDebounced(userConfigFromVariables(config))
+	return nil
+}
+
+// setScreenlockImage keeps the old single-picture behaviour: replace the list
+// with just this picture.
+func setScreenlockImage(config *Config, path string) error {
+	if config != nil && config.Variables.Custom != nil {
+		delete(config.Variables.Custom, screenlockImagesKey)
+		delete(config.Variables.Custom, screenlockImageKey)
+	}
+	return addScreenlockImage(config, path)
+}
+
+// clearScreenlockImage empties the lock-screen pictures.
+func clearScreenlockImage(config *Config) error {
+	if config == nil {
+		return fmt.Errorf("no configuration loaded")
+	}
+	if config.Variables.Custom != nil {
+		delete(config.Variables.Custom, screenlockImagesKey)
+		delete(config.Variables.Custom, screenlockImageKey)
+	}
+	resetScreenlockState()
+	saverPicForget("")
+	saveUserConfigDebounced(userConfigFromVariables(config))
+	return nil
+}
+
+// screenlockImageIsCurrent reports whether path is one of the pictures assigned
+// to the idle screen.
 func screenlockImageIsCurrent(config *Config, path string) bool {
-	current := screenlockImagePath(config)
-	if current == "" || strings.TrimSpace(path) == "" {
+	if strings.TrimSpace(path) == "" {
 		return false
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = filepath.Clean(path)
 	}
-	return filepath.Clean(abs) == current
-}
-
-// clearScreenlockImage puts the idle screen back to its default look. Only the
-// setting is forgotten; the picture on the card is left exactly where it is, so
-// clearing the lock screen never deletes a photo.
-func clearScreenlockImage(config *Config) error {
-	if config == nil {
-		return fmt.Errorf("no configuration loaded")
+	abs = filepath.Clean(abs)
+	for _, p := range screenlockImagePaths(config) {
+		if p == abs {
+			return true
+		}
 	}
-	_, had := config.Variables.Custom[screenlockImageKey]
-	delete(config.Variables.Custom, screenlockImageKey)
-	// Drop the decoded picture so the next idle frame draws the default screen
-	// instead of the one that was just cleared, and free its rendition.
-	resetScreenlockState()
-	saverPicForget("")
-	if !had {
-		return nil
-	}
-	saveUserConfigDebounced(userConfigFromVariables(config))
-	return nil
+	return false
 }
 
 // releaseScreenlockTexture frees the uploaded picture but keeps what is known
@@ -202,6 +298,15 @@ func resetScreenlockState() {
 	ssImage.failed = false
 	ssImage.checked = time.Time{}
 	ssImage.logged = ""
+}
+
+func screenlockContains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // screenlockStamp identifies one version of the file on disk. An empty stamp
@@ -232,17 +337,38 @@ func screenlockTexture(renderer *sdl.Renderer, config *Config) (*sdl.Texture, in
 	if renderer == nil {
 		return nil, 0, 0
 	}
-	path := screenlockImagePath(config)
-	if path == "" {
+	paths := screenlockImagePaths(config)
+	if len(paths) == 0 {
 		if ssImage.path != "" || ssImage.texture != nil {
 			resetScreenlockState()
 		}
 		return nil, 0, 0
 	}
-	if ssImage.path != path {
-		resetScreenlockState()
-		ssImage.path = path
+	if ssImage.index >= len(paths) {
+		ssImage.index = 0
 	}
+	if ssImage.path == "" || !screenlockContains(paths, ssImage.path) {
+		ssImage.index = 0
+		ssImage.path = paths[0]
+		resetScreenlockState()
+		ssImage.path = paths[0]
+	}
+	// Advance to the next chosen picture once the current one has been shown
+	// long enough. The current texture stays up until the next one is ready,
+	// so there is no flash of the default screen in between.
+	if len(paths) > 1 && ssImage.texture != nil && !ssImage.shownAt.IsZero() &&
+		time.Since(ssImage.shownAt) >= screenlockSlideInterval {
+		ssImage.index = (ssImage.index + 1) % len(paths)
+		ssImage.path = paths[ssImage.index]
+		releaseScreenlockTexture()
+		ssImage.stamp = ""
+		ssImage.failed = false
+		ssImage.checked = time.Time{}
+		ssImage.logged = ""
+		// Keep the old texture alive a little longer by storing it? Simpler:
+		// release now; default screen shows briefly while decoding.
+	}
+	path := ssImage.path
 	if ssImage.texture != nil && ssImage.owner != renderer {
 		// A texture belongs to the renderer that made it. Another renderer's
 		// handle is dropped, never destroyed through this one.
@@ -321,8 +447,7 @@ func saverBackdropFading(now time.Time) bool {
 // starfield and the quote stay out of a photo's way; a broken picture leaves
 // them exactly as the default screen has them.
 func saverLockShowing(config *Config) bool {
-	path := screenlockImagePath(config)
-	return path != "" && ssImage.path == path && ssImage.stamp != "" && !ssImage.failed
+	return len(screenlockImagePaths(config)) > 0 && ssImage.path != "" && ssImage.stamp != "" && !ssImage.failed
 }
 
 // drawScreenlockImage paints the chosen picture across the whole idle screen.

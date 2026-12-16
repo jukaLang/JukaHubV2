@@ -5692,6 +5692,7 @@ IMPL(double_fromText) {
 /* one main thread object for the whole run: Looper.getThread()
  * answers the same object Thread.currentThread() does. */
 static ApakJObject *mainThreadObj(void);
+static __thread ApakJObject *g_currentThreadObj;
 static ApakJObject *mainLooperObj(void);
 static ApakJObject *g_uncaughtHandler;
 IMPL(uncaught_log) {
@@ -5718,7 +5719,7 @@ IMPL(thread_setDefaultHandler) {
     if (g_uncaughtHandler) apak_jniRelease(g_uncaughtHandler);
     g_uncaughtHandler = apak_jniRetain(ARG(0));
 }
-IMPL(thread_current) { RETO(mainThreadObj()); }
+IMPL(thread_current) { RETO(g_currentThreadObj ? g_currentThreadObj : mainThreadObj()); }
 IMPL(thread_getName) { RETS(c->env == apak_jniMainEnv() ? "main" : "Thread-native"); }
 IMPL(thread_getId) { RETJ(c->env == apak_jniMainEnv() ? 1 : 2); }
 IMPL(thread_setName) {
@@ -5784,7 +5785,9 @@ static void *threadBody(void *arg) {
     ApakJObject *self = (ApakJObject *)arg;
     ThreadState *t = thread_of(self, 0);
     void *env = apak_jniThreadEnv();
+    g_currentThreadObj = self;
     if (env) apak_jniCallMethod(env, self, "run", "()V", NULL, NULL);
+    g_currentThreadObj = NULL;
     if (t) {
         pthread_mutex_lock(&t->lock);
         t->alive = 0;
@@ -13839,31 +13842,14 @@ static ApakJObject *hmapPutPair(hmap *m, ApakJObject *k, ApakJObject *v) {
     hmapOrderPush(m, m->slots[at].key);
     return NULL; /* a new key's previous value is null */
 }
-static void hmapAttrDebug(const char *op, ApakJObject *m, ApakJObject *k, int found, ApakJObject *res) {
-    static int on = -1;
-    const char *cn;
-    ApakJValue nv;
-    const char *nm;
-    if (on < 0) on = getenv("ANDROIDPAK_MAP_DEBUG") != NULL;
-    if (!on || !k) return;
-    cn = apak_jniClassName(apak_jniClassOf(k));
-    if (!cn || !strstr(cn, "AttributeKey")) return;
-    memset(&nv, 0, sizeof nv);
-    apak_jniFieldGet(k, "name", &nv);
-    nm = nv.l ? apak_jniStringUtf(nv.l) : "?";
-    fprintf(stderr, "[androidrt][mapdbg] %s map=%p key=%p name=%s found=%d res=%p\n",
-            op, (void *)m, (void *)k, nm ? nm : "?", found, (void *)res);
-}
 IMPL(hmap_put) {
     ApakJObject *r = hmapPutPair(hmapOf(c->self), ARG(0), ARG(1));
-    hmapAttrDebug("put", c->self, ARG(0), 1, ARG(1));
     RETO(r);
 }
 IMPL(hmap_get) {
     hmap *m = hmapOf(c->self);
     size_t at = 0;
     int found = m && hmapFind(m, ARG(0), hmapHash(ARG(0)), &at);
-    hmapAttrDebug("get", c->self, ARG(0), found, found ? m->slots[at].value : NULL);
     if (!found) {
         RETO(NULL);
         return;
@@ -14272,12 +14258,10 @@ IMPL(hmap_putIfAbsent) {
         return;
     }
     if (hmapFind(m, ARG(0), hmapHash(ARG(0)), &at) && m->slots[at].value) {
-        hmapAttrDebug("putIfAbsent-hit", c->self, ARG(0), 1, m->slots[at].value);
         RETO(m->slots[at].value);
         return;
     }
     r = hmapPutPair(m, ARG(0), ARG(1));
-    hmapAttrDebug("putIfAbsent-add", c->self, ARG(0), 0, ARG(1));
     RETO(r);
 }
 
@@ -18564,15 +18548,17 @@ IMPL(str_regionMatches) {
 /* ThreadLocal: the runtime's threads each get their own slot, so a lazy or a
  * formatting helper that keeps its state per thread sees the value it stored
  * instead of null. */
-#define TLS_SLOTS 32
+#define TLS_SLOTS 128
 static struct {
+    pthread_t owner;
     ApakJObject *tl;
     ApakJObject *val;
 } g_tls[TLS_SLOTS];
 static void tlsStore(ApakJObject *tl, ApakJObject *v) {
     int i, slot = -1;
+    pthread_t me = pthread_self();
     for (i = 0; i < TLS_SLOTS; i++) {
-        if (g_tls[i].tl == tl) {
+        if (g_tls[i].tl && g_tls[i].owner == me && g_tls[i].tl == tl) {
             slot = i;
             break;
         }
@@ -18582,11 +18568,13 @@ static void tlsStore(ApakJObject *tl, ApakJObject *v) {
     if (g_tls[slot].val) apak_jniRelease(g_tls[slot].val);
     g_tls[slot].val = v ? apak_jniRetain(v) : NULL;
     g_tls[slot].tl = tl;
+    g_tls[slot].owner = me;
 }
 IMPL(tls_get) {
     int i;
+    pthread_t me = pthread_self();
     for (i = 0; i < TLS_SLOTS; i++)
-        if (g_tls[i].tl == c->self) {
+        if (g_tls[i].tl && g_tls[i].owner == me && g_tls[i].tl == c->self) {
             RETO(g_tls[i].val);
             return;
         }
@@ -18611,8 +18599,9 @@ IMPL(tls_get) {
 }
 IMPL(tls_remove) {
     int i;
+    pthread_t me = pthread_self();
     for (i = 0; i < TLS_SLOTS; i++)
-        if (g_tls[i].tl == c->self) {
+        if (g_tls[i].tl && g_tls[i].owner == me && g_tls[i].tl == c->self) {
             if (g_tls[i].val) apak_jniRelease(g_tls[i].val);
             g_tls[i].val = NULL;
             g_tls[i].tl = NULL;
@@ -27359,8 +27348,19 @@ IMPL(image_setImageBitmap) {
 IMPL(image_setImageDrawable) {
     RtView *v = &jview_get(c->self)->base;
     ApakJObject *d = ARG(0);
-    VecState *vs = d ? apak_jniPayload(d) : NULL;
-    BmpState *s = vs && vs->bitmap ? (BmpState *)apak_jniPayload(vs->bitmap) : NULL;
+    const char *cn = d ? apak_jniObjectClassName(d) : NULL;
+    BmpState *s = NULL;
+    if (d && cn) {
+        if (strcmp(cn, "android/graphics/Bitmap") == 0) {
+            s = (BmpState *)apak_jniPayload(d);
+        } else if (strstr(cn, "VectorDrawable")) {
+            VecState *vs = (VecState *)apak_jniPayload(d);
+            if (vs && vs->bitmap) s = (BmpState *)apak_jniPayload(vs->bitmap);
+        } else if (strstr(cn, "BitmapDrawable")) {
+            ApakJObject *bm = (ApakJObject *)apak_jniPayload(d);
+            if (bm) s = (BmpState *)apak_jniPayload(bm);
+        }
+    }
     imageDropPicture(v);
     if (s && s->px && s->w > 0 && s->h > 0) {
         size_t n = (size_t)s->w * (size_t)s->h;
@@ -34234,6 +34234,37 @@ static const ApakJMethodDef kSelector[] = {
     M("selectedKeys", "()Ljava/util/Set;", sel_emptySet),
     END,
 };
+IMPL(rlock_lock) { apak_jniMonitorEnter(c->self); }
+IMPL(rlock_unlock) { apak_jniMonitorExit(c->self); }
+IMPL(rlock_tryLock) { apak_jniMonitorEnter(c->self); RETZ(1); }
+IMPL(rlock_newCondition) { RETO(apak_jniNewInstance("java/util/concurrent/locks/Condition")); }
+IMPL(rlock_isHeldByCurrentThread) { RETZ(1); }
+IMPL(rlock_isLocked) { RETZ(0); }
+IMPL(rlock_getHoldCount) { RETI(1); }
+IMPL(cond_await) { RETZ(1); }
+IMPL(cond_noop) { (void)c; }
+static const ApakJMethodDef kReentrantLock[] = {
+    M("<init>", "()V", obj_noop),
+    M("lock", "()V", rlock_lock),
+    M("lockInterruptibly", "()V", rlock_lock),
+    M("unlock", "()V", rlock_unlock),
+    M("tryLock", "()Z", rlock_tryLock),
+    M("tryLock", "(JLjava/util/concurrent/TimeUnit;)Z", rlock_tryLock),
+    M("newCondition", "()Ljava/util/concurrent/locks/Condition;", rlock_newCondition),
+    M("isHeldByCurrentThread", "()Z", rlock_isHeldByCurrentThread),
+    M("isLocked", "()Z", rlock_isLocked),
+    M("getHoldCount", "()I", rlock_getHoldCount),
+    M("toString", "()Ljava/lang/String;", obj_toString), END,
+};
+static const ApakJMethodDef kCondition[] = {
+    M("await", "()V", cond_await),
+    M("await", "(JLjava/util/concurrent/TimeUnit;)Z", cond_await),
+    M("awaitNanos", "(J)J", cond_await),
+    M("awaitUntil", "(Ljava/util/Date;)Z", cond_await),
+    M("awaitUninterruptibly", "()V", cond_noop),
+    M("signal", "()V", cond_noop),
+    M("signalAll", "()V", cond_noop), END,
+};
 static const ApakJClassDef kBase[] = {
     { "java/nio/channels/spi/SelectorProvider", "java/lang/Object", kSelectorProvider, NULL },
     { "java/nio/channels/spi/AbstractSelector", "java/lang/Object", kSelector, NULL },
@@ -34423,7 +34454,9 @@ static const ApakJClassDef kBase[] = {
     { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicLong", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kObject, NULL },
-    { "java/util/concurrent/locks/ReentrantLock", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/locks/Lock", "java/lang/Object", kReentrantLock, NULL },
+    { "java/util/concurrent/locks/Condition", "java/lang/Object", kCondition, NULL },
+    { "java/util/concurrent/locks/ReentrantLock", "java/util/concurrent/locks/Lock", kReentrantLock, NULL },
     { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
     /* Additional Android/Java classes */
     { "android/app/AlertDialog$Builder", "java/lang/Object", kAlertDialogBuilder, NULL },
@@ -34892,7 +34925,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/concurrent/atomic/AtomicLong", "java/lang/Number", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicReference", "java/lang/Object", kObject, NULL },
-    { "java/util/concurrent/locks/ReentrantLock", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/locks/ReentrantLock", "java/util/concurrent/locks/Lock", kReentrantLock, NULL },
     { "java/util/concurrent/locks/ReentrantReadWriteLock", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/Executor", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/ExecutorService", "java/util/concurrent/Executor", kObject, NULL },
@@ -37853,17 +37886,8 @@ static UnsafeOffset *g_unsafeOffsets;
 static int g_unsafeOffsetCount, g_unsafeOffsetCap;
 /* Several Java threads run at once (coroutines, handlers).  Volatile/CAS
  * operations must be one atomic read-modify-write, not two locked steps. */
-static pthread_mutex_t g_atomicLock;
-static pthread_once_t g_atomicOnce = PTHREAD_ONCE_INIT;
-static void initAtomicLock(void) {
-    pthread_mutexattr_t a;
-    pthread_mutexattr_init(&a);
-    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&g_atomicLock, &a);
-    pthread_mutexattr_destroy(&a);
-}
-static void atomicLock(void) { pthread_once(&g_atomicOnce, initAtomicLock); pthread_mutex_lock(&g_atomicLock); }
-static void atomicUnlock(void) { pthread_mutex_unlock(&g_atomicLock); }
+static void atomicLock(void) { apak_jniLock(); }
+static void atomicUnlock(void) { apak_jniUnlock(); }
 
 /* unsafeOffsetAdd hands out (and remembers) the id for one field. */
 static int64_t unsafeOffsetAdd(const char *owner, const char *name) {

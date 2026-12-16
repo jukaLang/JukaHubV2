@@ -37,6 +37,31 @@ func profilesInitial(name string) string {
 
 // profilesSwitchFromUI switches and says so.
 func profilesSwitchFromUI(c *Config, id string) bool {
+	if id != profilesValueID(profilesActiveValue()) && profileIsLocked(id) {
+		name := "profile"
+		if id == "" {
+			name = profilesOwnerLabel(profilesSnapshot())
+		} else if p, ok := profilesFind(profilesSnapshot(), id); ok {
+			name = p.Name
+		}
+		tbxOpenPrompt("Password for "+name, "Enter the password", "", func(text string) {
+			if !profileCheckPassword(id, text) {
+				ShowToast("Wrong password", ToastKindWarning)
+				return
+			}
+			if err := profilesSwitch(c, id); err != nil {
+				ShowToast(err.Error(), ToastKindWarning)
+				return
+			}
+			if profilesGuestActive() {
+				ShowToast("Guest session: play anything — nothing is kept when it ends", ToastKindSuccess)
+			} else {
+				ShowToast("Now playing: "+profilesCurrentName(), ToastKindSuccess)
+			}
+			setHub.dirty = true
+		})
+		return false
+	}
 	if err := profilesSwitch(c, id); err != nil {
 		ShowToast(err.Error(), ToastKindWarning)
 		return false
@@ -214,6 +239,13 @@ func profilesOpenPerson(c *Config, id string) {
 		}
 		opts = append(opts, setOption{Value: "shared", Label: "Saves shared with " + owner, Note: shared})
 	}
+	if !guest {
+		lockNote := "No password"
+		if profileIsLocked(id) {
+			lockNote = "Password required to play"
+		}
+		opts = append(opts, setOption{Value: "lock", Label: "Lock profile", Note: lockNote})
+	}
 	if guest {
 		opts = append(opts, setOption{Value: "about", Label: "Your look, read-only",
 			Note: "A Guest sees " + owner + "'s settings; changes made as Guest are not kept"})
@@ -279,6 +311,18 @@ func profilesPersonChoose(c *Config, id, name, value string) {
 		} else {
 			ShowToast("A Guest's saves are wiped when the session ends", ToastKindInfo)
 		}
+	case "lock":
+		lockName := name
+		tbxOpenPrompt("Lock "+lockName, "Password (empty removes the lock)", "", func(text string) {
+			profileSetPassword(id, text)
+			if strings.TrimSpace(text) == "" {
+				ShowToast("Lock removed", ToastKindSuccess)
+			} else {
+				ShowToast("Profile locked", ToastKindSuccess)
+			}
+			setHub.dirty = true
+			profilesOpenPerson(c, id)
+		})
 	case "shared":
 		ShowToast("These emulators keep one save folder for everyone. JukaHub stops the first start of each and says so; start again to play.", ToastKindInfo)
 	case "about":

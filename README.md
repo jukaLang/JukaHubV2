@@ -27,7 +27,11 @@ device back exactly as it was.
 [Discord](https://discord.gg/R9qgJjh5jG)
 
 <p align="center">
-  <img src="screenshots/home.png" alt="The JukaHub Home screen: a search bar, a Continue watching card, a wide Media tile, smaller tiles from Games to Settings, the phone-pairing QR code, and the controller hints along the bottom">
+  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/home.png" alt="The JukaHub Home screen: a search bar, a Continue watching card, a wide Media tile, smaller tiles from Games to Settings, the phone-pairing QR code, and the controller hints along the bottom">
+</p>
+
+<p align="center">
+  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/settings.png" alt="Theme options in Settings: 47 themes, animated GIF wallpapers, a liquid background, font scaling and high-contrast or colour-blind-safe palettes">
 </p>
 
 ## What is JukaHub?

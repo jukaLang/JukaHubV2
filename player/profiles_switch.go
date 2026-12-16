@@ -578,7 +578,7 @@ func profilesBoot(c *Config) {
 	if len(doc.Profiles) == 0 {
 		return
 	}
-	if doc.Active != "" {
+	if doc.Active != "" && !profileIsLocked(doc.Active) {
 		if err := profilesSwitchWith(c, doc.Active, false); err != nil {
 			logWarn("profiles", "could not put back the last profile: %v", err)
 		}
@@ -766,6 +766,7 @@ func profilesFolderLabel(name string) string {
 func profilesSetAskAtStart(on bool) {
 	_ = profilesUpdate(func(doc *profilesDoc) error {
 		doc.AskAtStart = on
+		doc.AskAtStartSet = true
 		return nil
 	})
 }

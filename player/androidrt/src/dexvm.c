@@ -904,8 +904,6 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
     memset(out, 0, sizeof *out);
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
-    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
-        fprintf(stderr, "[androidrt][field] read %s.%s cls=%p fid=%p static=%d\n", fd->cls, fd->name, cls, fid, isStatic);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -948,8 +946,6 @@ static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const A
     char ty;
     if (!cls) return;
     fid = jniField(env, cls, fd->name, fd->type, isStatic);
-    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->cls && strstr(fd->cls, "j$/time/a"))
-        fprintf(stderr, "[androidrt][field] write %s.%s cls=%p fid=%p static=%d value=%p\n", fd->cls, fd->name, cls, fid, isStatic, v->l);
     if (!fid) return;
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
@@ -2667,9 +2663,21 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 break;
             }
             case 0x1d: /* monitor-enter */
-            case 0x1e: /* monitor-exit */
+            case 0x1e: { /* monitor-exit */
+                void *o = OBJ(u0 >> 8);
+                if (op == 0x1d) {
+                    if (!o) {
+                        throwNew(env, "java/lang/NullPointerException", "monitor-enter on a null receiver");
+                        if (handlePending(&f, env) < 0) goto done;
+                        break;
+                    }
+                    apak_jniMonitorEnter(o);
+                } else if (o) {
+                    apak_jniMonitorExit(o);
+                }
                 NEXT(1);
                 break;
+            }
             case 0x20: { /* instance-of vA, vB, type */
                 const char *d = dexType(m->file, cu[pc0 + 1]);
                 const char *n = d ? classNameOf(d) : NULL;
@@ -2730,9 +2738,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     }
                 }
                 R(u0 >> 8) = (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c);
-                if (getenv("ANDROIDPAK_FIELD_DEBUG") && n && strstr(n, "j$/time/a"))
-                    fprintf(stderr, "[androidrt][newinst] %s reg=%u -> %p in %s.%s\n",
-                            n, (unsigned)(u0 >> 8), (void *)(uintptr_t)R(u0 >> 8), m->cls ? m->cls : "?", m->name ? m->name : "?");
                 NEXT(2);
                 break;
             }
@@ -3077,10 +3082,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     char why[160];
                     snprintf(why, sizeof why, "read of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
-                    if (getenv("ANDROIDPAK_FIELD_DEBUG") && fidx < m->file->nfields)
-                        fprintf(stderr, "[androidrt][field] null read %s.%s in %s.%s%s\n",
-                                m->file->fields[fidx].cls ? m->file->fields[fidx].cls : "?",
-                                m->file->fields[fidx].name, m->cls, m->name, m->sig);
                     throwNew(env, "java/lang/NullPointerException", why);
                     if (handlePending(&f, env) < 0) goto done;
                     break;
@@ -3088,20 +3089,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 if (fidx >= m->file->nfields) break;
                 fd = &m->file->fields[fidx];
                 fieldRead(env, o, fd, 0, &v);
-                /* A field declared as an array that reads back null is how a
-                 * "read on a null array" further down starts: name it here,
-                 * once per field, rather than guess at the store. */
-                if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->type && fd->type[0] == '[' && v.l == NULL) {
-                    static const char *seen[32];
-                    static int nseen;
-                    int i, known = 0;
-                    for (i = 0; i < nseen; i++) if (seen[i] == fd->name) { known = 1; break; }
-                    if (!known && nseen < 32) seen[nseen++] = fd->name;
-                    if (!known)
-                        fprintf(stderr, "[androidrt][field] %s.%s reads back null (declared %s) in %s.%s%s\n",
-                                m->cls ? m->cls : "?", fd->name ? fd->name : "?", fd->type,
-                                m->cls, m->name, m->sig);
-                }
                 switch (op) {
                     case 0x53: SETW(a, (uint64_t)v.j); break;
                     case 0x54: R(a) = (uint64_t)(uintptr_t)v.l; break;
@@ -3141,11 +3128,6 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     default: v.i = (int32_t)R(a); break;
                 }
                 fieldWrite(env, o, fd, 0, &v);
-                if (getenv("ANDROIDPAK_FIELD_DEBUG") && fd->type && fd->type[0] == '[')
-                    fprintf(stderr, "[androidrt][field] store %s.%s <- %p (%s, declared %s) in %s.%s%s\n",
-                            m->cls ? m->cls : "?", fd->name ? fd->name : "?",
-                            (void *)(uintptr_t)v.l, v.l ? "a reference" : "null", fd->type,
-                            m->cls, m->name, m->sig);
                 NEXT(2);
                 break;
             }

@@ -5635,79 +5635,143 @@ fixture absent**.
 * Unimplemented members remain non-fatal: Material Files logs 60
   unimplemented members (52 called) while still drawing and exiting 0.
 
-## Round forty: the 21-app AndroidRT corpus (2026-12-16)
+## Round forty: verified 18-app AndroidRT corpus (2026-12-16)
 
-A 21-app corpus was run on the host loader (6 s each, no handheld run):
-SmartTube 32.97, AntennaPod 3.13.0, VLC 3.7.2, K-9 Mail 26.0, Aegis 3.4.3,
-AnkiDroid 2.25.3, LibreTorrent 4.1.1, NewPipe 0.29.3, Organic Maps 2026.12.02,
-Termux 0.118.3 and the Simple Mobile Tools apps (Gallery, File Manager,
-Calendar, Notes, Music Player, Flashlight, Calculator, Clock, Contacts,
-Keyboard). The Simple Video Player APK could not be found in F-Droid main,
-F-Droid archive or the SimpleMobileTools GitHub organisation.
+The host loader ran the 20-APK corpus from `tmp/app-corpus` (6 s per app, WSL
+Linux x86_64, no handheld run). One reproducible run of
+`sh player/androidrt/tests/smoke/manual/run-app-corpus.sh` produced:
 
-| App | Host-loader result |
-|---|---|
-| AntennaPod 3.13.0 | exit 0, frame drawn |
-| Termux 0.118.3 | exit 0, frame drawn |
-| Simple Calculator 5.12.0 | exit 0, frame drawn |
-| Simple Calendar 6.23.1 | exit 0, frame drawn |
-| Simple Clock 5.11.2 | exit 0, frame drawn |
-| Simple Gallery 6.18.1 (F-Droid 207) | exit 0, frame drawn |
-| Simple File Manager 6.16.1 | exit 0, frame drawn (fixed this round) |
-| Simple Flashlight 5.10.1 | exit 0, frame drawn |
-| Simple Keyboard 5.4.9 | exit 0, frame drawn |
-| Simple Notes 6.17.0 | exit 0, frame drawn |
-| AnkiDroid 2.25.3 | exit 0, content view set, no exception; IntentHandler forwards to DeckPicker |
-| Simple Contacts 6.22.7 | exit 0, content view set; NPE on `Menu.findItem` (appcompat menu item ids) |
-| Simple Music Player 5.18.3 | exit 0, content view set; same `Menu.findItem` NPE |
-| SmartTube 32.97 | exit 0; SplashActivity runs, BrowseActivity stops on Leanback `LayerDrawable.getNumberOfLayers` on a null receiver |
-| VLC 3.7.2 | exit 0; Application.onCreate `Main dispatcher had failed to initialize` |
-| NewPipe 0.29.3 | exit 1; Activity NPE `Missing required view with ID: drawer_layout` |
-| Organic Maps 2026.12.02 | exit 1; `UnsatisfiedLinkError: organicmaps` |
-| K-9 Mail 26.0 | exit 1; Koin `GlobalContext` not started |
-| Aegis 3.4.3 | exit 1; framework view NPE after setContentView |
-| LibreTorrent 4.1.1 | exit 1; native libtorrent4j JNI not loaded |
-| Simple Gallery Pro 6.28.1 | signal 11 during inflation |
-| Simple Flashlight 5.9.1 | exit 1; AppCompat night mode error (fixed by 5.10.1) |
+| App | Version / APK | Host-loader result |
+|---|---|---|
+| AntennaPod | 3.13.0 (3130095) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Termux | 0.118.3 (1002) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Gallery | 6.18.1 (F-Droid 207) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple File Manager Pro | 6.16.1 (136) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Calendar Pro | 6.23.1 (240) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Notes Pro | 6.17.0 (114) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Flashlight | 5.10.1 (66) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Calculator | 5.12.0 (61) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Clock | 5.11.2 (42) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Keyboard | 5.4.9 (24) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| K-9 Mail | 26.0 (39048) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| SmartTube | 32.97 stable arm64-v8a | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| VLC | 3.7.2 (13070208) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Aegis | 3.4.3 (82) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Contacts Pro | 6.22.7 (107) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Simple Music Player | 5.18.3 (119) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| AnkiDroid | 2.25.3 (225033004) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| NewPipe | 0.29.3 (1017) | exit 0, frame 2764816 bytes, draw yes, content view yes, uncaught 0 |
+| Organic Maps | 2026.12.02 (26120205) | blocked: exit 1, no frame, `UnsatisfiedLinkError: organicmaps` |
+| LibreTorrent | 4.1.1 (9000354) | blocked: exit 1, no frame, libtorrent4j native JNI missing |
+| Simple Video Player | no APK found | not available from SimpleMobileTools, F-Droid or the project's GitHub releases |
 
-Round forty fixes (all in `player/androidrt/src/jnibase.c`):
+A frame is 1280x720 at 2764816 bytes. "Uncaught" counts
+`thread reported an uncaught exception` and static-initialiser failures in the
+log; caught boundary exceptions (`[androidrt][jni] exception in ...`) are not
+counted. All 18 expected apps printed `View tree is drawing` and
+`set its content view`.
 
-* **Scheduled work and Handler posting.** `Executors.newScheduledThreadPool`
-  and `newSingleThreadScheduledExecutor` return `ScheduledThreadPoolExecutor`
-  with schedule/scheduleAtFixedRate/scheduleWithFixedDelay and its policy
-  setters; scheduled runnables post through the Handler loop. `ExecutorService`
-  `execute`/`submit` post to the Handler loop and return a `FutureTask` stub;
-  `loopDrain` calls `Callable.call()`. `Message.obtain(Handler, Runnable)`,
-  `Message.setAsynchronous`, `AtomicReference.lazySet`,
-  `AtomicInteger/AtomicLong.lazySet`, `ViewTreeObserver` pre-draw listeners,
-  `Collections.synchronizedCollection` and `Collections.list` are implemented.
-  AntennaPod draws its first frame.
-* **Storage, strings and regex.** `String.matches`, `String.lastIndexOf(String,int)`,
-  `BufferedReader.read(char[])`, `InputStreamReader(InputStream, Charset)`,
-  `SimpleDateFormat.toLocalizedPattern`, `TextUtils.isEmpty` (now actually
-  true for null or empty, which unblocked Simple Commons storage discovery),
-  `getExternalFilesDirs` paths under `Android/data/<pkg>/files`,
-  `Integer.toString(int,int)`, `String.getBytes` variants already present.
-* **Framework APIs.** `ActivityManager.getRunningServices`,
-  `getRunningAppProcesses` (empty lists), `Thread.getStackTrace`,
-  `DisplayMetrics.setTo`, `Activity.getSplashScreen` + `SplashScreen` stub,
-  `SocketFactory.getDefault`, `SSLSocketFactory.getDefault`,
-  `TrustManagerFactory`, `X509TrustManager`, `SSLContext`, `ProxySelector`,
-  `EnumMap`, `ArrayBlockingQueue` (real mutex/cond blocking queue),
-  `Arrays.sort(Object[], Comparator)`, `Uri.withAppendedPath`,
-  `Intent.setClassName(Context,String)`, `setDataAndType`, `Os.setenv`,
-  `System.lineSeparator`, `Log.getStackTraceString`, `Application`
-  lifecycle-callback no-ops, `WindowInsetsController` hide/show/behavior,
-  `WindowInsets$Type.systemBars`, `ValueAnimator.ofInt`,
-  `PathInterpolator`, `Matcher.useTransparentBounds/useAnchoringBounds` and
-  menu XML inflation through the menu's own `add()` so AppCompat menu builders
-  see the items.
+### Round forty fixes
+
+Earlier Round forty fixes from the first corpus pass are kept:
+
+* **Scheduled work and Handler posting.** Scheduled thread pools, scheduled
+  executors and `ExecutorService` submit/execute post through the Handler loop;
+  `FutureTask`, `Message.obtain(Handler, Runnable)`, `Message.setAsynchronous`,
+  `AtomicReference`/`AtomicInteger`/`AtomicLong.lazySet`, `ViewTreeObserver`
+  pre-draw listeners, `Collections.synchronizedCollection` and
+  `Collections.list` are implemented.
+* **Storage, strings and regex.** `String.matches`,
+  `String.lastIndexOf(String,int)`, `BufferedReader.read(char[])`,
+  `InputStreamReader(InputStream, Charset)`,
+  `SimpleDateFormat.toLocalizedPattern`, `TextUtils.isEmpty`,
+  `getExternalFilesDirs`, `Integer.toString(int,int)` and `String.getBytes`
+  variants.
+* **Framework APIs.** `ActivityManager` service/process queries,
+  `Thread.getStackTrace`, `DisplayMetrics.setTo`, `Activity.getSplashScreen`
+  + `SplashScreen`, socket/SSL factory and trust-manager stubs, `EnumMap`,
+  `ArrayBlockingQueue`, `Arrays.sort(Object[], Comparator)`,
+  `Uri.withAppendedPath`, `Intent.setClassName`/`setDataAndType`, `Os.setenv`,
+  `System.lineSeparator`, `Log.getStackTraceString`, application lifecycle
+  callbacks, `WindowInsetsController`, `WindowInsets$Type.systemBars`,
+  `ValueAnimator.ofInt`, `PathInterpolator`, `Matcher` bounds, and menu XML
+  inflation through `Menu.add()`.
+
+New fixes made to finish K-9 Mail and keep the corpus green:
+
+* **NIO file system provider.** `jnibase.c` implements the platform
+  `java/nio/file/spi/FileSystemProvider` (`getFileSystem`, `getScheme`,
+  `readAttributes`, `getFileAttributeView`, `move`, `copy`, `delete`,
+  `deleteIfExists`, `createDirectory`, `newInputStream`, `newOutputStream`,
+  `newByteChannel`, `readSymbolicLink`). `FileSystem.provider()` returns this
+  provider and `FileSystems.getDefault()` / `Path.getFileSystem()` create a
+  platform `FileSystem`. This removed the K-9 static-initialiser NPE in
+  `j$/adapter/b` / `j$/nio/file/i`.
+* **Threading and atomic state.** `ThreadLocal` slots are keyed by
+  (pthread, ThreadLocal object) with 128 slots; `Thread.currentThread()` returns
+  the worker's Java Thread object; `Unsafe` and field-updater atomic/CAS
+  operations use the same recursive runtime lock as field access;
+  `monitor-enter` and `monitor-exit` call the runtime's recursive monitor
+  mutex instead of doing nothing. Uncaught exceptions are logged with their
+  cause chain.
+* **Lock interfaces (Simple Notes).** `java/util/concurrent/locks/Lock` and
+  `Condition` are registered, and `ReentrantLock` extends `Lock` with
+  lock/unlock/tryLock/newCondition methods. This fixed the
+  `ClassCastException: java/util/concurrent/locks/Lock` in Simple Notes.
+* **Drawable payload safety (AnkiDroid).** `ImageView.setImageDrawable` now
+  checks the drawable class before casting its payload: a `Bitmap` payload is
+  read as `BmpState`, a `VectorDrawable` payload as `VecState`, and a
+  `BitmapDrawable` payload as a Bitmap object. It no longer reads `BmpState`
+  fields as a bitmap pointer (the `0x100000001` signal 11 crash).
+* **Cleanup.** Temporary debug logging (`ANDROIDPAK_MAP_DEBUG`,
+  `ANDROIDPAK_FIELD_DEBUG`, `hmapAttrDebug`) was removed. The corpus runner is
+  `player/androidrt/tests/smoke/manual/run-app-corpus.sh`.
+
+### Blockers and missing apps
+
+* **Organic Maps:** the APK bundles `lib/arm64-v8a/liborganicmaps.so`
+  (16,581,144 bytes), `lib/armeabi-v7a/liborganicmaps.so` (11,666,416 bytes),
+  `lib/x86/liborganicmaps.so` (18,066,348 bytes) and
+  `lib/x86_64/liborganicmaps.so` (17,446,144 bytes). The host loader logs
+  `System.loadLibrary("organicmaps"): library
+  ".../stage/app.organicmaps_26120205/lib/liborganicmaps.so" not found` and
+  `UnsatisfiedLinkError: organicmaps` in the `OrganicMaps` static initialiser.
+  Organic Maps needs its native `liborganicmaps.so` loaded and bound; the host
+  loader does not provide that native library load.
+* **LibreTorrent:** the APK bundles `lib/x86_64/libtorrent4j.so`
+  (17,183,928 bytes), but the host loader has no JNI binding for the
+  `org/libtorrent4j/swig/libtorrent_jni` native methods. They return 0, so the
+  `Alerts` / `AlertType` static initialisers fail with
+  `ArrayIndexOutOfBoundsException: array write past the end` and
+  `TorrentSessionImpl` then fails with `NoClassDefFoundError: AlertType`.
+  LibreTorrent needs native libtorrent4j JNI support.
+* **Simple Video Player:** no SimpleMobileTools app or APK exists. F-Droid's
+  package API returned 404 for `com.simplemobiletools.video`,
+  `com.simplemobiletools.video.pro`, `com.simplemobiletools.videoplayer` and
+  `com.simplemobiletools.videoplayer.pro`; the F-Droid search for "simple video
+  player" returned only the unrelated `com.brouken.player`; the F-Droid archive
+  index has no SimpleMobileTools video package; and the SimpleMobileTools GitHub
+  organisation lists 22 repositories with no video player. Same-name third-party
+  items (`com.tech.simplevideoplayer` on Aptoide and the browser app at
+  simplevideoplayer.com) are unrelated and were not tested.
+
+### Reproduce
+
+From the repository root in WSL:
+
+```
+sh player/androidrt/tests/smoke/manual/run-app-corpus.sh
+```
+
+The script uses `tmp/app-corpus/run.sh` and its APK set, runs each app for 6 s
+(`SECS=6`), and writes logs to `tmp/app-corpus/logs/` and frames to
+`tmp/app-corpus/frames/`. It exits 0 only when all 18 expected apps pass.
 
 **Still open:**
 
-* No handheld run: all results are from the WSL host loader, 6 s per app.
-* Simple Video Player has no known APK source yet.
-* The apps listed above as partial/failed still have the named runtime gaps.
+* No handheld run: all results are from the WSL host loader.
+* Organic Maps and LibreTorrent remain blocked on the native libraries above.
+* Simple Video Player has no SimpleMobileTools APK to test.
 
 ## Related
 

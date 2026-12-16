@@ -509,13 +509,13 @@ const (
 	// downloaded instead, and how long every YouTube video is once YouTube
 	// streams keep failing. Kept short so a transient failure does not lock
 	// downloads for long; a yt-dlp update clears it at once.
-	mediaSkipStreamFor = 2 * time.Minute
+	mediaSkipStreamFor = 1 * time.Minute
 	// mediaSkipAllAfter is how many YouTube streams in a row that never opened
 	// make every YouTube video download first: past that it is the device or
 	// the network (the firmware's ffmpeg, the CDN refusing this client), not a
 	// video. Other sites are not counted: a dead channel or a one-connection
 	// stream there says nothing about YouTube.
-	mediaSkipAllAfter = 2
+	mediaSkipAllAfter = 3
 	// mediaRecoverCooldown keeps one page from falling back to a download more
 	// than once in a short while, whatever loop a strange link could make.
 	mediaRecoverCooldown = 2 * time.Minute

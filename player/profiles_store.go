@@ -25,6 +25,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,9 +64,10 @@ var profilesColours = []struct {
 
 // profileEntry is one person besides the owner.
 type profileEntry struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Colour int    `json:"colour"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Colour       int    `json:"colour"`
+	PasswordHash string `json:"password_hash,omitempty"`
 }
 
 // profilesDoc is profiles.json. It holds no personal data — only the list, the
@@ -75,7 +77,9 @@ type profilesDoc struct {
 	OwnerName   string         `json:"owner_name,omitempty"`
 	OwnerColour int            `json:"owner_colour"`
 	Profiles    []profileEntry `json:"profiles"`
-	AskAtStart  bool           `json:"ask_at_start,omitempty"`
+	AskAtStart    bool           `json:"ask_at_start,omitempty"`
+	AskAtStartSet bool           `json:"ask_at_start_set,omitempty"`
+	OwnerPassword string         `json:"owner_password_hash,omitempty"`
 	// Active is the profile in use when the list was last written ("" is the
 	// owner). Guest is never recorded.
 	Active string `json:"active,omitempty"`
@@ -248,6 +252,11 @@ func profilesParse(data []byte) (profilesDoc, bool, error) {
 	doc.Profiles = kept
 	if doc.Active != "" && !seen[doc.Active] {
 		doc.Active, changed = "", true
+	}
+	if len(doc.Profiles) > 0 && !doc.AskAtStartSet {
+		doc.AskAtStart = true
+		doc.AskAtStartSet = true
+		changed = true
 	}
 	return doc, changed, nil
 }
@@ -547,3 +556,50 @@ func profilesCopyFavorites(fs *FavoritesStore) *FavoritesStore {
 
 // errProfilesFull is the list at its limit.
 var errProfilesFull = errors.New("there are as many profiles as fit")
+
+// ── Profile passwords ───────────────────────────────────────────────────
+
+func profilePasswordHashValue(id string) string {
+	doc := profilesSnapshot()
+	if id == "" {
+		return doc.OwnerPassword
+	}
+	if p, ok := profilesFind(doc, id); ok {
+		return p.PasswordHash
+	}
+	return ""
+}
+
+func profileIsLocked(id string) bool {
+	return profilePasswordHashValue(id) != ""
+}
+
+func profileCheckPassword(id, password string) bool {
+	stored := profilePasswordHashValue(id)
+	if stored == "" {
+		return true
+	}
+	sum := sha256.Sum256([]byte(password))
+	return hex.EncodeToString(sum[:]) == stored
+}
+
+func profileSetPassword(id, password string) {
+	var hash string
+	if strings.TrimSpace(password) != "" {
+		sum := sha256.Sum256([]byte(password))
+		hash = hex.EncodeToString(sum[:])
+	}
+	_ = profilesUpdate(func(doc *profilesDoc) error {
+		if id == "" {
+			doc.OwnerPassword = hash
+			return nil
+		}
+		for i := range doc.Profiles {
+			if doc.Profiles[i].ID == id {
+				doc.Profiles[i].PasswordHash = hash
+				return nil
+			}
+		}
+		return nil
+	})
+}

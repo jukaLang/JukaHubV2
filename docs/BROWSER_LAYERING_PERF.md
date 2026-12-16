@@ -84,6 +84,53 @@ The remaining profile is dominated by SDL's software renderer draw calls
 (`SDL_RenderGeometry`, `RenderCopy`, `RenderFillRect`) in the headless test
 harness, not by the layering bookkeeping.
 
+## Further pass: layout bookkeeping, mask sampling and allocations
+
+A second profile after the first fixes showed the remaining layout cost in
+bookkeeping rather than text measurement, and a lot of GC work from copying
+large `webBlock` values:
+
+- `paintContainerBoxes` removed a wrapper's partial direct-block paints with
+  `removeBoxPaints(id)` once per wrapper, and each call rescanned every rect
+  and background on the page. It now collects all wrappers first and drops
+  their old paints in one pass each over `Rects` and `Backgrounds`.
+- `webLiftPositioned` tested every positioned element against every over-layer.
+  It now sorts the over-layers by top edge and checks only layers whose vertical
+  band can overlap the element.
+- `boxFlowEnsureScan` reserved a map sized to the whole document for every
+  nested layer sub-layout; it now sizes the extent map from the rows and images
+  that sub-layout actually scans.
+- During the flow pass (before the page-wide scan is ready), `boxFlowRect`
+  scanned from row 0 for every box just opened. `layoutBlocks` now records each
+  open box's starting row in `openBoxStart`, and the fallback scan starts there.
+- `webApplyMaskToTexture` resolved a linear mask gradient per pixel. It now
+  resolves the gradient once and builds a per-column or per-row factor table
+  for axis-aligned linear masks (`to right` / `to bottom`).
+- `layoutBlocks` copied a large `webBlock` per block and took its address for a
+  few calls, forcing a heap allocation per block (about 250 MB over the heavy
+  run). It now points `curBlock` and those calls at `blocks[i]`, pre-sizes the
+  flow and float slices, and `layoutLayer` edits its own group's block copy in
+  place instead of copying every layer's blocks again.
+
+Measured after this pass (same harness; the machine had concurrent builds, so
+treat frame wall times as noisy):
+
+```
+HEAVYJS frames script=482ms ran=true parse=201ms firstLayout=108ms layers=400 floats=940 blocks=2640 boxes=4407 rows=5739 frames=6 moved=true avgLayout=96.533ms avgPaint=76.905ms avgFrame=173.438ms
+```
+
+The layout-only time dropped from the earlier 122.62 ms to **96.53 ms** (-21%)
+and the frame total from 190.76 ms to **173.44 ms** (-9%); the paint time is
+within machine noise (68.14 ms before). A second run under heavier build load
+measured `avgLayout=113.446ms avgPaint=119.435ms avgFrame=232.881ms` and still
+passed the guard. Allocation profiling (`go test -memprofile`, `-alloc_space`)
+showed total allocated bytes falling from **1202.25 MB to 776.52 MB** over the
+heavy test after the `webBlock` copy fixes (-35%).
+
+`TestBrowserHeavyJSFrames` and `TestBrowserHeavyJSGuardThreshold` pass, and the
+full layering suite (nested effects, negative layers, opacity, stack, blend,
+transform, group, mask, clip-path, filter and big-site tests) passed.
+
 ## GPU evaluation
 
 The project's real targets use SDL's GPU-backed renderer (OpenGL ES on the
@@ -106,3 +153,53 @@ GPU-only path (for example shader-based layer compositing or GPU-side
 rasterization of filters/masks) would require renderer-specific OpenGL ES/Vulkan
 code outside SDL's portable API and a real GPU test device to verify; neither is
 available in this environment.
+
+## Further pass: cached blurred box shadows
+
+The next profile of the same heavy-JS frame benchmark found paint was now the
+larger share: `drawWebDocument` held 0.48 s of CPU samples, and 0.35 s of that
+(73%) was inside `drawWebBoxShadow` → `webPaintFill` →
+`SDL_RenderGeometry` (`RenderGeometry` itself was 0.37 s). Every visible card's
+`box-shadow: 0 3px 10px` built three large translucent rounded fans per frame,
+and the software renderer blended all three over the card area even though the
+card's opaque background covers it; a whole shadow was 350 ms of samples. Blend
+mode, mask, filter and clip-path work in Go (`webApplyMaskToTexture`,
+`webFilterColorMatrix`, `webApplyFilterToTexture`) was only ~0.03 s combined,
+so the hot path was the repeated translucent geometry, not per-pixel Go code or
+allocation.
+
+`drawWebBoxShadow` in `player/webpage_paint.go` now renders the blurred layers
+once into a renderer-local shape-cache texture (`shapeKindBoxShadow`, added in
+`player/shapeCache.go`; helper `drawWebShadowTexture`). The cache key is the
+shape rectangle, radius, blur and the full shadow colour including alpha. On a
+miss the same layers paint in the same order into a transparent target; on every
+matching card and later frame one blended `RenderCopy` composites the finished
+texture instead of redrawing and blending all three fans. Source-over
+compositing is associative, so the visible result is the same, and the direct
+painter remains the fallback when targets are unavailable, the shadow exceeds
+`shapeTextureMaxSize`, or a copy fails. Entries share the existing renderer-
+local LRU shape budget and are dropped when the renderer changes.
+
+Measured on the same machine and harness immediately before and after the
+change (the machine still had concurrent builds):
+
+```
+before: HEAVYJS frames script=530ms ran=true parse=211ms firstLayout=99ms layers=400 floats=940 blocks=2640 boxes=4407 rows=5739 frames=6 moved=true avgLayout=83.763ms avgPaint=85.030ms avgFrame=168.793ms
+after:  HEAVYJS frames script=694ms ran=true parse=249ms firstLayout=99ms layers=400 floats=940 blocks=2640 boxes=4407 rows=5739 frames=6 moved=true avgLayout=92.879ms avgPaint=49.861ms avgFrame=142.740ms
+after (quieter repeat): HEAVYJS frames script=591ms ran=true parse=226ms firstLayout=109ms layers=400 floats=940 blocks=2640 boxes=4407 rows=5739 frames=6 moved=true avgLayout=92.827ms avgPaint=49.290ms avgFrame=142.118ms
+```
+
+Paint fell from **85.03 ms to 49.86 ms** (about **41%**, and a repeat measured
+49.29 ms; another run under load measured 59.58 ms paint, still well below the
+old range). The frame total fell from **168.79 ms to 142.74 ms** (repeat
+142.12 ms), and is below the recorded 173.44 ms second-pass baseline by 18%; one
+noisy repeat measured 176.31 ms with layout at 116.73 ms while paint stayed at
+59.58 ms. A post-change paint profile shows `drawWebDocument` samples falling
+from 0.48 s to 0.28 s, `drawWebBoxShadow` from 0.35 s to 0.11 s (now one
+`RenderCopy` of the cached texture) and `RenderGeometry` from 0.37 s to 0.04 s.
+
+`TestBoxShadowPaintsEveryOuterLayer` and `TestInsetBoxShadowPaintsInsideTheBox`
+pass, as do `TestBrowserHeavyJSFrames`, `TestBrowserHeavyJSGuardThreshold` and
+the full layering suite (`ok jukahub/JukaHub 34.256s`). `gofmt` is clean on the
+changed files. **Not checked on a handheld or a live heavy JS site**: timings
+are headless software-renderer numbers on this PC.

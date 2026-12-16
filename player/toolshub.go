@@ -125,6 +125,8 @@ func toolsHubEnsureScenes(config *Config) {
 	// So are the everyday apps: Notes, Tasks, Voice Memos, Paint, Stopwatch,
 	// Pomodoro and Solitaire (osapps.go).
 	osAppsEnsureScenes(config)
+	// Machines physics sandbox (machines.go).
+	machinesEnsureScene(config)
 	// Controller Mode's page (ctlmode.go).
 	ctlModeEnsureScene(config)
 	// Connection check, What's using space, Verify a file and the Screen

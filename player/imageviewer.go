@@ -401,14 +401,18 @@ func toggleScreenlockFromViewer(config *Config) {
 		return
 	}
 	if screenlockImageIsCurrent(config, imageViewerPath) {
-		if err := clearScreenlockImage(config); err != nil {
+		if err := removeScreenlockImage(config, imageViewerPath); err != nil {
 			showToast("Cannot remove the lock screen picture: "+err.Error(), ToastError())
 			return
 		}
-		showToast("Lock screen picture removed — the default idle screen is back", ToastSuccess())
+		if len(screenlockImagePaths(config)) == 0 {
+			showToast("Lock screen picture removed — the default idle screen is back", ToastSuccess())
+		} else {
+			showToast("Lock screen picture removed", ToastSuccess())
+		}
 		return
 	}
-	if err := setScreenlockImage(config, imageViewerPath); err != nil {
+	if err := addScreenlockImage(config, imageViewerPath); err != nil {
 		showToast("Cannot use this as the lock screen: "+err.Error(), ToastError())
 		return
 	}

@@ -2838,6 +2838,21 @@ static int32_t jni_MonitorExit(void *env, void *o) {
     return APAK_JNI_OK;
 }
 
+void apak_jniLock(void) { lock(); }
+void apak_jniUnlock(void) { unlock(); }
+int apak_jniMonitorEnter(void *o) {
+    ApakJObject *p = obj(o);
+    pthread_mutex_t *m;
+    if (!p || !(m = monitorOf(p))) return APAK_JNI_ERR;
+    pthread_mutex_lock(m);
+    return APAK_JNI_OK;
+}
+int apak_jniMonitorExit(void *o) {
+    ApakJObject *p = obj(o);
+    if (!p || !p->monitor) return APAK_JNI_ERR;
+    pthread_mutex_unlock(p->monitor);
+    return APAK_JNI_OK;
+}
 static int32_t jni_GetJavaVM(void *env, void **vm) {
     (void)env;
     if (vm) *vm = (void *)&g_vmPtr;

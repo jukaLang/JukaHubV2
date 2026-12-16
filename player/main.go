@@ -1514,13 +1514,15 @@ func main() {
 					// waking it, so the photo can be taken away from the screen
 					// that shows it instead of a trip to Files. With nothing to
 					// clear the press is not consumed and wakes as usual.
-					if ss.active && screensaverClearKey(e.Keysym.Sym, e.Keysym.Mod) &&
+					// The update prompt is topmost: while it is up the screensaver
+					// must not eat the key that also clears it.
+					if ss.active && !updatePrompt.open && screensaverClearKey(e.Keysym.Sym, e.Keysym.Mod) &&
 						screensaverBackdropPress(config, time.Now()) {
 						continue
 					}
 					// A key that wakes the screen only wakes it (and the text it
 					// would have typed is dropped with it).
-					if wakeSwallowPress(wakeInputKey, int32(e.Keysym.Scancode), e.Repeat != 0) {
+					if !updatePrompt.open && wakeSwallowPress(wakeInputKey, int32(e.Keysym.Scancode), e.Repeat != 0) {
 						wakeSwallowedText = true
 						continue
 					}
@@ -3588,7 +3590,7 @@ func main() {
 				// The pad's version of that same clear button, matched to the hint
 				// the idle screen draws. It has to be answered before the wake
 				// below, which would take the screen away mid-action.
-				if ss.active && e.Type == sdl.CONTROLLERBUTTONDOWN && screensaverClearButton(e.Button) &&
+				if ss.active && !updatePrompt.open && e.Type == sdl.CONTROLLERBUTTONDOWN && screensaverClearButton(e.Button) &&
 					screensaverBackdropPress(config, time.Now()) {
 					continue
 				}
@@ -3597,7 +3599,7 @@ func main() {
 				// with it. Releases never wake: the release of X, which darkens
 				// the dock, used to light it straight back up.
 				if e.Type == sdl.CONTROLLERBUTTONDOWN {
-					if wakeSwallowPress(wakeInputPad, int32(e.Button), false) {
+					if !updatePrompt.open && wakeSwallowPress(wakeInputPad, int32(e.Button), false) {
 						continue
 					}
 					// A D-pad step lets the focus ring bounce (homefocusglide.go).

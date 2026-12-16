@@ -48,6 +48,7 @@ type gameEntry struct {
 }
 
 var gameList = []gameEntry{
+	{name: "JukaLand", icon: "[J]", desc: "Build and explore a block world", scene: "JukaLand"},
 	{name: "Snake", icon: "🐍", desc: "Classic snake — eat, grow, survive", id: gameSnake},
 	{name: "Tetris", icon: "[T]", desc: "Stack blocks, clear lines", id: gameTetris},
 	{name: "2048", icon: "[2]", desc: "Merge tiles, reach 2048", id: game2048},
@@ -55,7 +56,6 @@ var gameList = []gameEntry{
 	{name: "Minesweeper", icon: "[M]", desc: "Flag mines, clear the board", id: gameMinesweeper},
 	{name: "Flappy", icon: "[F]", desc: "Tap to fly through pipes", id: gameFlappy},
 	{name: "Brick Breaker", icon: "[B]", desc: "Break the wall with paddle and ball", id: gameBrickBreaker},
-	{name: "JukaLand", icon: "[J]", desc: "Build and explore a block world", scene: "JukaLand"},
 	// The pocket groovebox (synth.go), also a tile in the Tools hub.
 	{name: "Synth", icon: "[S]", desc: "Make beats on the groovebox", scene: synthSceneName},
 	// Klondike with undo and a saved game (solitaire*.go), also on the Apps
