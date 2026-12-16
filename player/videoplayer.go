@@ -2730,12 +2730,26 @@ func deliveredVideoHeight() int {
 // using videoQualityLabel: at that moment the new ceiling is set but the new
 // stream has not started, so the delivered figure would still be the old one's.
 func videoQualityRowLabel(config *Config) string {
+	if mediaSessionIsLocal() {
+		return videoLocalQualityLabel()
+	}
 	label := videoQualityLabel(config)
 	got := deliveredVideoHeight()
 	if got <= 0 || got == videoQualityCeilingHeight(config) {
 		return label
 	}
 	return fmt.Sprintf("%s · got %dp", label, got)
+}
+
+// videoLocalQualityLabel names a file on the card by the height the player
+// decoded: the Quality row sets a yt-dlp ceiling for streams, so a local file
+// must not show the global stream setting ("Auto (480p)") instead of its own
+// resolution.
+func videoLocalQualityLabel() string {
+	if h := deliveredVideoHeight(); h > 0 {
+		return fmt.Sprintf("%dp (file)", h)
+	}
+	return "File"
 }
 
 // videoQualityLabel is the text shown in the settings sheet's Quality row. An
@@ -2760,6 +2774,10 @@ func videoQualityLabel(config *Config) string {
 // the current position so the new ceiling is used immediately; with nothing
 // loaded it only updates the label (and a later video picks it fresh).
 func cycleVideoQuality(config *Config) {
+	if mediaSessionIsLocal() {
+		showToast("A file on the card plays at its own resolution", ToastInfo())
+		return
+	}
 	url := playbackPageURL()
 	if strings.TrimSpace(url) == "" {
 		showToast("Open a video to change quality", ToastInfo())

@@ -361,8 +361,23 @@ func TestStreamAttemptsOrder(t *testing.T) {
 	if !strings.Contains(first, "vcodec^=avc1") {
 		t.Errorf("first attempt %q, want separate picture and sound with H.264 first", first)
 	}
+	// HLS segments are not throttled the way a single plain https request is:
+	// without this the stream opens, slows to a crawl and falls back to a
+	// download.
+	if !strings.Contains(first, "vcodec^=avc1][protocol^=m3u8]+ba[protocol^=m3u8]") {
+		t.Errorf("first attempt %q, want HLS H.264 picture and sound first", first)
+	}
 	if !attempts[0].bare {
 		t.Errorf("the pair attempt does not run bare: %+v", attempts[0])
+	}
+	// The runtime fallback asks for the same HLS-first pair before it falls
+	// back to plain https formats.
+	withRuntime := streamAttempts(720, true)
+	if len(withRuntime) < 2 {
+		t.Fatalf("%d attempts with a runtime, want the pair and defaults", len(withRuntime))
+	}
+	if defaults := strings.Join(withRuntime[1].args, " "); !strings.Contains(defaults, "protocol^=m3u8") {
+		t.Errorf("runtime defaults attempt %q lost the HLS-first pair", defaults)
 	}
 	// The muxed attempts stay behind it, android first without a runtime.
 	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "player_client=android") {

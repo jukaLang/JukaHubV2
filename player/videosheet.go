@@ -339,6 +339,14 @@ func videoSheetRowDefaultValue(id videoSheetRowID) (string, bool) {
 
 // videoSheetRowIsSet reports a row whose value differs from its default.
 func videoSheetRowIsSet(id videoSheetRowID, value string) bool {
+	if id == vsRowQuality {
+		// The Quality row names the global Auto ceiling (and the height a
+		// stream really got), or the file's own size on the card; neither
+		// is a setting the user changed.
+		if strings.HasPrefix(value, "Auto") || value == "File" || strings.HasSuffix(value, "(file)") {
+			return false
+		}
+	}
 	def, ok := videoSheetRowDefaultValue(id)
 	return ok && value != "" && value != def
 }
@@ -366,6 +374,11 @@ func videoSheetStatusLine(ids []videoSheetRowID, item int) string {
 		return videoPictureSummary()
 	case vsRowContinue:
 		return videoContinueRowSummary(recentResumePositionFor(videoCurrentPageURL()))
+	case vsRowQuality:
+		if mediaSessionIsLocal() {
+			return "A file on the card plays at its own resolution"
+		}
+		return "Auto follows Settings → Playback resolution"
 	}
 	return subtitleStatusLine()
 }

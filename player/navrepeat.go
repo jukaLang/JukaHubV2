@@ -36,6 +36,7 @@ const (
 type navRepeatTracker struct {
 	dx, dy int
 	next   uint64
+	count  int
 }
 
 // step advances the tracker for one frame and returns the move to apply, if any.
@@ -51,7 +52,20 @@ func (t *navRepeatTracker) step(now uint64, dx, dy int) (int, int) {
 	if now < t.next {
 		return 0, 0
 	}
-	t.next = now + uint64(a11yRepeatRateMs())
+	t.count++
+	// Hold longer, move faster: the first repeats stay at the configured
+	// rate, then the cadence shortens so a long list crosses in seconds.
+	rate := a11yRepeatRateMs()
+	switch {
+	case t.count > 20:
+		rate = rate / 3
+	case t.count > 10:
+		rate = rate * 2 / 3
+	}
+	if rate < 20 {
+		rate = 20
+	}
+	t.next = now + uint64(rate)
 	return dx, dy
 }
 

@@ -669,7 +669,14 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 	case sdl.CONTROLLER_BUTTON_A:
 		jlxActivateFocused(config)
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
-		jlxBack(config)
+		// Select opens the quick settings panel on the desktop; Start keeps
+		// opening the start menu.
+		if desktop && !jlxModalOpen() && jlxActiveWindow() == nil {
+			jlxNotifyPanelToggle()
+			frameMarkDirty()
+		} else {
+			jlxBack(config)
+		}
 	case sdl.CONTROLLER_BUTTON_START:
 		jlxToggleStart(config)
 	case sdl.CONTROLLER_BUTTON_X:

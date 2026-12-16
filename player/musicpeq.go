@@ -404,6 +404,22 @@ func customStringValue(m map[string]interface{}, key string) string {
 
 // customBool reads a bool that may have been stored as JSON true/false or as
 // the string "true"/"false".
+// customIntValue reads an integer stored as JSON number or string.
+func customIntValue(m map[string]interface{}, key string, fallback int) int {
+	if m == nil {
+		return fallback
+	}
+	raw := strings.TrimSpace(customStringValue(m, key))
+	if raw == "" {
+		return fallback
+	}
+	var n int
+	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil {
+		return fallback
+	}
+	return n
+}
+
 func customBool(m map[string]interface{}, key string, fallback bool) bool {
 	raw := strings.ToLower(strings.TrimSpace(customStringValue(m, key)))
 	switch raw {

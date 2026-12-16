@@ -59,15 +59,17 @@ var castPresets = []castPreset{
 	{Name: "smooth", Label: "Smooth", Width: 640, FPS: 20, Quality: 60},
 	{Name: "balanced", Label: "Balanced", Width: 960, FPS: 15, Quality: 65},
 	{Name: "sharp", Label: "Sharp", Width: 0, FPS: 10, Quality: 75},
+	{Name: "custom", Label: "Custom", Width: 0, FPS: 15, Quality: 70},
 }
 
 // The share's settings, kept in the user config's Custom map.
 const (
-	castQualityKey = "castQuality" // smooth | balanced | sharp
-	castGamesKey   = "castGames"   // share games too (handheld)
-	castRotateKey  = "castRotate"  // 0/90/180/270: turn a game's picture clockwise
-	castSoundKey   = "castSound"   // viewers hear the handheld (castaudio.go)
-	castControlKey = "castControl" // ask | off: viewers may ask to play (castinput.go)
+	castQualityKey     = "castQuality"     // smooth | balanced | sharp | custom
+	castCustomWidthKey = "castCustomWidth" // custom width in pixels, 0 keeps the source
+	castGamesKey       = "castGames"       // share games too (handheld)
+	castRotateKey      = "castRotate"      // 0/90/180/270: turn a game's picture clockwise
+	castSoundKey       = "castSound"       // viewers hear the handheld (castaudio.go)
+	castControlKey     = "castControl"     // ask | off: viewers may ask to play (castinput.go)
 )
 
 // castSoundFor reads Sound: on unless turned off.
@@ -118,9 +120,23 @@ func castPresetFor(config *Config) castPreset {
 		name = customStringValue(config.Variables.Custom, castQualityKey)
 	}
 	if i := castPresetIndex(name); i >= 0 {
-		return castPresets[i]
+		p := castPresets[i]
+		if p.Name == "custom" && config != nil {
+			if w := customIntValue(config.Variables.Custom, castCustomWidthKey, 0); w > 0 {
+				p.Width = w
+			}
+		}
+		return p
 	}
 	return castDefaultPreset()
+}
+
+// castCustomWidthFor reads the custom width. Main thread.
+func castCustomWidthFor(config *Config) int {
+	if config == nil {
+		return 0
+	}
+	return customIntValue(config.Variables.Custom, castCustomWidthKey, 960)
 }
 
 // castGamesSupported reports whether a game's picture can be read at all: the

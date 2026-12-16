@@ -291,7 +291,7 @@ func streamRecentlyFailedAt(url string, now time.Time) bool {
 
 // streamFormatSelector is the yt-dlp selector of the muxed attempts. It prefers
 // a single file that carries picture and sound together; the pair attempt
-// (ytdlJoinedFormat) is what today's YouTube usually answers.
+// (streamPairSelector) is what today's YouTube usually answers.
 func streamFormatSelector(maxHeight int) string {
 	if maxHeight <= 0 {
 		maxHeight = 720
@@ -333,9 +333,10 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 		maxHeight = 720
 	}
 	muxed := streamFormatSelector(maxHeight)
+	anyMuxed := "18/" + muxed
 	// 18 is the 360p muxed MP4 some clients still serve; asking for it is the
 	// last chance before the caller downloads the whole file.
-	anyMuxed := "18/" + muxed
+
 	// YouTube serves its picture and its sound as two files now: most clients
 	// offer no muxed format at all, and a selector that asks for one answers
 	// "Requested format is not available" although the video plays fine —
@@ -344,7 +345,7 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	// each (videoplayer.go), so this is the first and best attempt.
 	pair := streamAttempt{
 		name: "separate picture and sound",
-		args: []string{"-f", ytdlJoinedFormat(maxHeight, "")},
+		args: []string{"-f", streamPairSelector(maxHeight)},
 		// The pair is what makes today's YouTube play at all, so it must be
 		// fast: without the JavaScript runtime the same extraction is about
 		// four times quicker (JH-BVK7BP).
@@ -376,7 +377,7 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 		name: "default clients",
 		args: []string{
 			"--extractor-args", "youtube:player_client=default,web_embedded",
-			"-f", ytdlJoinedFormat(maxHeight, ""),
+			"-f", streamPairSelector(maxHeight),
 		},
 	}
 	// The clients that used to work, in one call: ios and tv, for helpers old
@@ -400,6 +401,21 @@ func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 		return []streamAttempt{pair, defaults, android, legacy}
 	}
 	return []streamAttempt{pair, android, defaults, legacy}
+}
+
+// streamPairSelector picks what the player reads directly. H.264 over HLS
+// comes first: HLS is fetched in small segments, while a plain https format is
+// one open-ended request, which YouTube slows to a crawl past a few megabytes
+// (yt-dlp's own downloader asks for 10 MiB chunks for that reason). The rest is
+// the download's list, so AV1 is never picked (ytdlJoinedFormat).
+func streamPairSelector(maxHeight int) string {
+	video := fmt.Sprintf("bv[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight)
+	return strings.Join([]string{
+		video + "+ba[protocol^=m3u8]",
+		video + "+ba[ext=m4a]",
+		fmt.Sprintf("b[height<=%d][vcodec^=avc1][protocol^=m3u8]", maxHeight),
+		ytdlJoinedFormat(maxHeight, ""),
+	}, "/")
 }
 
 // yt-dlp reports when a format may first be fetched ("available_at": YouTube
@@ -891,11 +907,9 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 // client first and the extractor second. Every entry point that needs a stream
 // goes through here so prefetching benefits from the fast path as well.
 func resolveStreamSource(ctx context.Context, config *Config, ytDlpPath, source string, height int) (string, bool) {
-	if id := youtubeVideoID(source); id != "" && ytNativeAllowed() {
-		if direct, ok := ytNativeStreamFor(ctx, id, height); ok {
-			return direct, true
-		}
-	}
+	// Always use yt-dlp for stream resolution: the native fast path bypasses
+	// the helper and its cookies/proxy settings, and the user wants yt-dlp to
+	// be the one that resolves unsaved videos.
 	return resolveDirectStream(ctx, config, ytDlpPath, source, height)
 }
 

@@ -220,6 +220,18 @@ func castInternetUp(port int) {
 	}
 
 	var problems []string
+	// localhost.run (the built-in Go relay) is the one that works on the
+	// TrimUI, so it goes first. Cloudflare and the ssh program are kept as
+	// fallbacks for devices that have them.
+	if castGoRelaySupported() {
+		if err := castGoRelayUp(port); err == nil {
+			finish(nil)
+			return
+		} else {
+			problems = append(problems, "relay: "+firstLine(err.Error()))
+			logWarn("cast", "built-in relay: %v", err)
+		}
+	}
 	if castTunnelSupported() {
 		if err := castTunnelUp(port); err == nil {
 			finish(nil)
@@ -236,17 +248,6 @@ func castInternetUp(port int) {
 		} else {
 			problems = append(problems, "relay: "+firstLine(err.Error()))
 			logWarn("cast", "ssh relay: %v", err)
-		}
-	}
-	// The built-in SSH relay needs no ssh program: handhelds without one (the
-	// TrimUI) still get a public link when cloudflared fails there.
-	if castGoRelaySupported() {
-		if err := castGoRelayUp(port); err == nil {
-			finish(nil)
-			return
-		} else {
-			problems = append(problems, "relay: "+firstLine(err.Error()))
-			logWarn("cast", "built-in relay: %v", err)
 		}
 	}
 	if len(problems) == 0 {

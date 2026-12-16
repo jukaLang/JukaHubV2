@@ -78,6 +78,15 @@ func TestVideoSheetRowIsSet(t *testing.T) {
 	if videoSheetRowIsSet(vsRowClose, "Close") {
 		t.Error("a row without a value was drawn as changed")
 	}
+	if videoSheetRowIsSet(vsRowQuality, "Auto (480p)") {
+		t.Error("the Auto ceiling was drawn as changed")
+	}
+	if videoSheetRowIsSet(vsRowQuality, "720p (file)") {
+		t.Error("a local file's own height was drawn as changed")
+	}
+	if !videoSheetRowIsSet(vsRowQuality, "720p (this video)") {
+		t.Error("a per-video quality pin was not drawn as changed")
+	}
 	// No row may report its own default as changed.
 	for id := videoSheetRowID(0); id <= vsRowAudioTrack; id++ {
 		if def, ok := videoSheetRowDefaultValue(id); ok && videoSheetRowIsSet(id, def) {
