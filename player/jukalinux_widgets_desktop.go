@@ -66,6 +66,9 @@ func jlxDrawDesktopWidgets(r *sdl.Renderer, config *Config, L jlxPalette, area s
 	}
 	panel := sdl.Rect{X: area.X + area.W - m.pad - panelW, Y: area.Y + m.pad, W: panelW, H: panelH}
 	jlxPanel(r, panel, m.radius, L.surface, L.border)
+	// The strip is read-only but still covers any desktop icon behind it: a
+	// click on it must not reach through to that icon.
+	jlxAddHit("desk:widgets", panel, false, nil)
 
 	y := panel.Y + m.pad
 	for _, rw := range rows {

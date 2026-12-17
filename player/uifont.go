@@ -57,6 +57,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -289,7 +290,16 @@ func uiFontListChanged() {
 	uiFontListCache.Lock()
 	uiFontListCache.at = time.Time{}
 	uiFontListCache.Unlock()
+	uiFontListGen.Add(1)
 }
+
+// uiFontListGen counts font-list changes (installs and removals), so the
+// keyboard can cache a script-face path without a file lookup every frame.
+var uiFontListGen atomic.Uint64
+
+// uiFontListGeneration returns the font-list change counter. Safe to call
+// from the render thread: it is one atomic load.
+func uiFontListGeneration() uint64 { return uiFontListGen.Load() }
 
 // uiFontIsInstallName reports whether name is one of the catalogue's own
 // download names, which the list shows under the catalogue face instead.

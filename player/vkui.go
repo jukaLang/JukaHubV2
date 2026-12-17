@@ -93,6 +93,7 @@ var vkFontMemo struct {
 	config *Config
 	small  bool
 	scale  float64
+	face   string // script face for a composing layout (vkime.go)
 	fonts  vkFontSet
 }
 
@@ -101,7 +102,8 @@ var vkFontMemo struct {
 // and wasteful per frame.
 func vkFonts(config *Config) vkFontSet {
 	small := vkScreenSmall()
-	if vkFontMemo.valid && vkFontMemo.config == config && vkFontMemo.small == small && vkFontMemo.scale == a11y.fontScale {
+	face := vkComposeFaceActivePath()
+	if vkFontMemo.valid && vkFontMemo.config == config && vkFontMemo.small == small && vkFontMemo.scale == a11y.fontScale && vkFontMemo.face == face {
 		return vkFontMemo.fonts
 	}
 	pick := func(role string, size, smallSize int) *ttf.Font {
@@ -125,7 +127,21 @@ func vkFonts(config *Config) vkFontSet {
 		chip:  pick("small", 15, 13),
 		small: pick("small", 13, 12),
 	}
-	vkFontMemo.valid, vkFontMemo.config, vkFontMemo.small, vkFontMemo.scale = true, config, small, a11y.fontScale
+	// The Japanese and Chinese layouts draw their pre-edit and candidates in
+	// the downloaded Noto face: Inter has no kana or Hanzi (vkime.go).
+	if face != "" {
+		fieldSize, stripSize := 22, 19
+		if small {
+			fieldSize, stripSize = 18, 16
+		}
+		if f := vkComposeFontAt(face, fieldSize); f != nil {
+			fonts.field = f
+		}
+		if f := vkComposeFontAt(face, stripSize); f != nil {
+			fonts.strip = f
+		}
+	}
+	vkFontMemo.valid, vkFontMemo.config, vkFontMemo.small, vkFontMemo.scale, vkFontMemo.face = true, config, small, a11y.fontScale, face
 	vkFontMemo.fonts = fonts
 	return fonts
 }
@@ -143,6 +159,7 @@ var vkMemo struct {
 	placeholder string
 	hints       []FooterHint
 	tip         string
+	faceOK      bool // the composing layout's script face is installed
 }
 
 func vkMemoRefresh() {
@@ -150,10 +167,11 @@ func vkMemoRefresh() {
 	// The microphone probe answers after the keyboard opens, so the voice
 	// badge can come and go within a session.
 	voice := vkVoiceHintShown()
-	if vkMemo.valid && vkMemo.key == vkLayoutKeyBuilt && vkMemo.anim == vkAnimStart && vkMemo.keys == keys && vkMemo.voice == voice {
+	faceOK := vkComposeFaceReady(vkCurrentLayout())
+	if vkMemo.valid && vkMemo.key == vkLayoutKeyBuilt && vkMemo.anim == vkAnimStart && vkMemo.keys == keys && vkMemo.voice == voice && vkMemo.faceOK == faceOK {
 		return
 	}
-	vkMemo.key, vkMemo.anim, vkMemo.valid, vkMemo.keys, vkMemo.voice = vkLayoutKeyBuilt, vkAnimStart, true, keys, voice
+	vkMemo.key, vkMemo.anim, vkMemo.valid, vkMemo.keys, vkMemo.voice, vkMemo.faceOK = vkLayoutKeyBuilt, vkAnimStart, true, keys, voice, faceOK
 	vkMemo.title = vkTitle()
 	vkMemo.placeholder = vkPlaceholder()
 	vkMemo.hints = vkHintList()
@@ -225,6 +243,28 @@ func vkHintList() []FooterHint {
 
 // vkStripTip fills an empty suggestion strip with what the keyboard can do.
 func vkStripTip() string {
+	if l := vkCurrentLayout(); vkStripModeNow() == vkStripCompose {
+		mode, e, hasFace, path := vkComposeFaceCached(l)
+		if mode != vkComposeNone {
+			raw, what := "romaji", "kana"
+			if mode == vkComposePinyin {
+				raw, what = "pinyin", "Hanzi"
+			}
+			if hasFace && path == "" {
+				if id, _ := uiFontDownloadStatus(); id == e.ID {
+					return "Type " + raw + " · downloading " + e.Name
+				}
+				if !ttsAutoOnline() {
+					return "Type " + raw + " · " + what + " needs " + e.Name + " (online)"
+				}
+				return "Type " + raw + " · " + what + " shows after " + e.Name + " downloads"
+			}
+			if mode == vkComposePinyin {
+				return "Type pinyin · Space or Enter picks the first match"
+			}
+			return "Type romaji · Space or Enter converts"
+		}
+	}
 	if !hintsUseKeyboard() {
 		return "Hold A for accents  ·  L1+X copy  ·  L1+Y paste"
 	}
@@ -753,7 +793,9 @@ func vkDrawLive(renderer *sdl.Renderer, config *Config, fonts vkFontSet, pal vkP
 	hoverTool, hoverCell := -1, -1
 	if px, py, ok := vkPointerLogical(); ok {
 		hoverTool = vkToolHit(px, py)
-		hoverCell = vkStripHit(px, py)
+		if vkStripHasContent() {
+			hoverCell = vkStripHit(px, py)
+		}
 	}
 	// The cap, chip or cell under the pointer wears the hand (cursoricons.go).
 	if hoverTool >= 0 && hoverTool < len(vkGeom.tools) {
@@ -1042,7 +1084,25 @@ func vkDrawFieldLive(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, fie
 	full := text
 	// A note's body shows the line the caret is on (vkFieldView).
 	text, caret, _ = vkFieldView(text, caret)
+	preedit := vkIMEPreeditDisplay()
 	if text == "" {
+		if preedit != "" {
+			// Composing into an empty field: the pre-edit sits at the caret in
+			// the accent while it waits for Space, Enter or a strip cell.
+			pf := ""
+			if maxW := field.W - 2*vkFieldPadX - 8; maxW > 0 {
+				pf = ellipsizeRaw(font, preedit, maxW)
+			}
+			if pf != "" {
+				pw, _ := measureTextRaw(font, pf)
+				drawTextRaw(renderer, font, pf, x0, textY, pal.accentText, textAlignLeft)
+				fillRoundedRect(renderer, x0, textY+textH+1, pw, 2, 1, pal.accent)
+				if (now/530)%2 == 0 {
+					fillRoundedRect(renderer, x0+pw+3, field.Y+field.H/2-textH/2+2, 2, textH-4, 1, pal.accent)
+				}
+			}
+			return
+		}
 		// A steady caret marks the field before the first character; the
 		// placeholder moves aside so the two never overlap. An empty line of
 		// a note that has others shows the caret alone.
@@ -1067,7 +1127,21 @@ func vkDrawFieldLive(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, fie
 		ink = pal.ink2
 	}
 	drawTextRaw(renderer, font, lay.visible, x0, textY, ink, textAlignLeft)
-	if !vkTextSelected && !preview && (now/530)%2 == 0 {
+	caretX := x0 + lay.caretX
+	if preedit != "" && !preview {
+		avail := field.X + field.W - vkFieldPadX - counterW - caretX - 4
+		if avail > 0 {
+			if pf := ellipsizeRaw(font, preedit, avail); pf != "" {
+				pw, _ := measureTextRaw(font, pf)
+				drawTextRaw(renderer, font, pf, caretX+1, textY, pal.accentText, textAlignLeft)
+				fillRoundedRect(renderer, caretX+1, textY+textH+1, pw, 2, 1, pal.accent)
+				if (now/530)%2 == 0 {
+					fillRoundedRect(renderer, caretX+1+pw+3, field.Y+field.H/2-textH/2+2, 2, textH-4, 1, pal.accent)
+				}
+			}
+		}
+	}
+	if preedit == "" && !vkTextSelected && !preview && (now/530)%2 == 0 {
 		fillRoundedRect(renderer, x0+lay.caretX, field.Y+field.H/2-textH/2+2, 2, textH-4, 1, pal.accent)
 	}
 	if lay.counter != "" && fonts.small != nil {
@@ -1086,7 +1160,7 @@ func vkDrawStrip(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, offset 
 		return
 	}
 	mode := vkStripModeNow()
-	if mode == vkStripWords && !vkStripHasContent() {
+	if (mode == vkStripWords || mode == vkStripCompose) && !vkStripHasContent() {
 		strip := vkGeom.strip
 		strip.Y += offset
 		if font := fonts.small; font != nil && vkMemo.tip != "" {
@@ -1103,7 +1177,7 @@ func vkDrawStrip(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, offset 
 		}
 		cell := vkGeom.cells[i]
 		cell.Y += offset
-		best := mode == vkStripWords && i == 1
+		best := (mode == vkStripWords && i == 1) || (mode == vkStripCompose && i == 0)
 		fill, ink := pal.cell, pal.ink2
 		if best {
 			fill, ink = pal.cellBest, pal.ink
@@ -1112,9 +1186,14 @@ func vkDrawStrip(renderer *sdl.Renderer, fonts vkFontSet, pal vkPalette, offset 
 		if vkFocusZone == vkZoneStrip && vkZoneIndex == i {
 			strokeRoundedRectAt(renderer, cell, homeFocusGlide.apply(cell), 10, glassFocusRingWidth, pal.accent)
 		}
-		fitted := ellipsize(fonts.strip, text, cell.W-16)
+		fit, paint := ellipsize, drawText
+		if mode == vkStripCompose {
+			// Candidates are typed text, never interface labels.
+			fit, paint = ellipsizeRaw, drawTextRaw
+		}
+		fitted := fit(fonts.strip, text, cell.W-16)
 		w, h := measureText(fonts.strip, fitted)
-		drawText(renderer, fonts.strip, fitted, cell.X+(cell.W-w)/2, cell.Y+(cell.H-h)/2, ink, textAlignLeft)
+		paint(renderer, fonts.strip, fitted, cell.X+(cell.W-w)/2, cell.Y+(cell.H-h)/2, ink, textAlignLeft)
 	}
 }
 

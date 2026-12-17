@@ -101,27 +101,79 @@ func (jukaScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool 
 	return true
 }
 
-func init() { registerScene(jukaScene{sceneBase{name: "JukaLand"}}) }
+func init() {
+	registerScene(jukaScene{sceneBase{name: "JukaLand"}})
+	// A panic or a forced exit that skips the shutdown card still puts the
+	// world away through the cleanup hooks.
+	Cleanup = append(Cleanup, func() { jlandShutdownSave(appConfig) })
+}
+
+// jlandSceneWheel scrolls the open chat box's log under the mouse wheel, on
+// the JukaLand screen and on the Browser's offline JukaLand page. A notch up
+// (away from the user) goes to older lines, as L1 / Page Up does.
+func jlandSceneWheel(dy int32) bool {
+	if dy == 0 || virtualKeyboardActive || jlandUI.sheet != jlandSheetChat {
+		return false
+	}
+	jlandChatScrollBy(int(dy))
+	return true
+}
 
 // jlandLeave saves and goes back to the screen JukaLand was opened from
 // (goBackScene plays the back sound).
 func jlandLeave(config *Config) {
-	jlandRT.paused = false
-	// Leaving the game leaves the session: a host stops listening, a joiner
-	// takes its own world back (and saves the one it was in first).
-	jlandPersist(config)
+	jlandForgetUI()
+	// Leaving the game leaves the session first: a host stops listening, a
+	// joiner takes its own world back, and the world that stays is the one
+	// saved (a joiner's own world, never the host's over it).
 	jlandNetLeave()
+	jlandPersist(config)
 	goBackScene(config)
 }
 
+// jlandForgetUI puts the game's screen state away when JukaLand is left: the
+// session or chat sheet closes, the pause state clears and discovery stops.
+// Left up, a sheet would sit over the next screen on return and keep
+// jlandSheetOpen true, which blocks the game's input elsewhere (CHIP-8).
+func jlandForgetUI() {
+	jlandUI.sheet = jlandSheetNone
+	jlandUI.rows = nil
+	jlandUI.count = 0
+	jlandUI.resumePause = false
+	if !jlandNet.active() {
+		jlandStopDiscovery()
+	}
+	jlandRT.paused = false
+	jlandRT.pauseFocus = 0
+	jlandRT.newArmedAt = 0
+	jlandRT.walking = false
+	jlandRT.jumpPressed = false
+	jlandRT.l2Down = 0
+	jlandRT.r2Down = false
+}
+
 // jlandSceneDeparture runs when any scene is left (core.go's transition): the
-// world is saved however the JukaLand screen was left — B, the header's Back
-// pill, the Start menu, a notification.
+// world is saved and the session ended however the JukaLand screen was left —
+// B, the header's Back pill, the Start menu, a notification.
 func jlandSceneDeparture(config *Config, leaving string) {
 	if leaving == "JukaLand" {
-		jlandRT.paused = false
+		jlandForgetUI()
+		jlandNetLeave()
 		jlandPersist(config)
 	}
+}
+
+// jlandShutdownSave ends any JukaLand session and saves the world when the
+// app quits (shutdown.go's state step, and the cleanup hooks as a backstop).
+// The session ends first, so a joiner's own world is back — never the host's
+// world over it — and that world is what is saved. Runs on the main thread.
+func jlandShutdownSave(config *Config) {
+	if jlandRT.game == nil && !jlandNet.active() {
+		return
+	}
+	jlandForgetUI()
+	jlandNetLeave()
+	jlandPersist(config)
 }
 
 func jlandSetPaused(on bool) {
@@ -132,6 +184,7 @@ func jlandSetPaused(on bool) {
 		jlandUI.sheet = jlandSheetNone
 		jlandUI.rows = nil
 		jlandUI.count = 0
+		jlandUI.resumePause = false
 	}
 	if on {
 		PlayActivateSound()
@@ -147,10 +200,11 @@ func jlandPauseActivate(config *Config, i int) {
 	case 0:
 		jlandSetPaused(false)
 	case 1:
-		// The session sheet opens over the game; Resume brings the pause
-		// sheet back when it closes.
+		// The session sheet opens over the game; closing it brings the pause
+		// sheet back.
 		jlandSetPaused(false)
 		jlandOpenSessionSheet()
+		jlandUI.resumePause = true
 	case 2:
 		now := sdl.GetTicks64()
 		if jlandRT.newArmedAt == 0 || now-jlandRT.newArmedAt > 4000 {
@@ -199,8 +253,8 @@ func jlandPauseKey(e *sdl.KeyboardEvent, config *Config) {
 	}
 }
 
-// jlandDrawPause draws the pause sheet: the shared overlay card with three glass
-// rows and a line naming what the world does while you are away.
+// jlandDrawPause draws the pause sheet: the shared overlay card with four glass
+// rows and a hint line on what the buttons do.
 func jlandDrawPause(r *sdl.Renderer, config *Config) {
 	if r == nil || config == nil {
 		return

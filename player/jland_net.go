@@ -686,6 +686,9 @@ func (r *jlandRoom) State(rev, chatAfter int, member string) jlandNetState {
 }
 
 func (r *jlandRoom) stateLocked(rev, chatAfter int, member string) jlandNetState {
+	// A player whose device has gone quiet is out of the world before the
+	// state is built, so the count and the player list never show a ghost.
+	r.pruneLocked()
 	now := r.now()
 	st := jlandNetState{
 		Protocol:   jlandNetProtocol,
@@ -752,10 +755,14 @@ func (r *jlandRoom) playersLocked() []jlandNetPlayer {
 	return out
 }
 
-// Players is a copy of the seated players.
+// Players is a copy of the seated players. A player quiet for longer than
+// the presence TTL is dropped here, as on any accessor: the host's frame loop
+// reads Players every half second, so a friend whose device went away leaves
+// the world and the count without waiting for someone else to join.
 func (r *jlandRoom) Players() []jlandNetPlayer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.pruneLocked()
 	return r.playersLocked()
 }
 
@@ -763,6 +770,7 @@ func (r *jlandRoom) Players() []jlandNetPlayer {
 func (r *jlandRoom) BeaconInfo(port int) jlandNetBeaconInfo {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.pruneLocked()
 	host := partyMemberName(r.name)
 	for _, m := range r.members {
 		if m.Host {

@@ -550,12 +550,14 @@ func brwCardKey(config *Config, elem Element, e *sdl.KeyboardEvent) bool {
 // it.
 func brwPageTap(config *Config, elem Element, mx, my int32) bool {
 	if brwGame.active && brwGame.variable == elem.Variable {
-		if jlandSheetOpen() {
-			return jlandSheetTap(config, mx, my)
-		}
+		// The online pill is painted over the game and its sheet, so it takes
+		// a tap first.
 		if brwGame.pill.W > 0 && pointInRect(mx, my, brwGame.pill) {
 			brwGameStop(config, elem, true)
 			return true
+		}
+		if jlandSheetOpen() {
+			return jlandSheetTap(config, mx, my)
 		}
 		// A held mouse button is read by the game every frame; a tap (which
 		// never shows in that state) is handed over here.
@@ -866,10 +868,11 @@ func brwGameEnd(config *Config) {
 	}
 	brwGame.active = false
 	brwGame.pill = sdl.Rect{}
-	jlandPersist(config)
+	jlandForgetUI()
 	// The page is gone, so the session is over: a host stops listening and a
-	// joiner goes back to its own world.
+	// joiner goes back to its own world, which is then the world saved.
 	jlandNetLeave()
+	jlandPersist(config)
 }
 
 // brwGameStop is B / Esc in the game: back to the card, or straight to the
@@ -965,6 +968,10 @@ var (
 func brwFooterHints() ([]FooterHint, bool) {
 	var hints []FooterHint
 	switch {
+	case brwGame.active && jlandSheetOpen():
+		// A sheet over the game takes the same pad hints as on the JukaLand
+		// screen: Choose / Select / Close (and Scroll on the chat box).
+		hints = jlandSheetHints
 	case brwGame.active && jlandRT.keyboard:
 		hints = brwGameKeyHints
 	case brwGame.active:

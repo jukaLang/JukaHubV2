@@ -21,13 +21,14 @@ const (
 	webClipPathCircleShape
 	webClipPathEllipseShape
 	webClipPathPolygonShape
+	webClipPathPathShape
 )
 
 type webClipPathPoint struct{ x, y float64 }
 
 // webClipPathShape holds a clip-path value parsed for one surface size, so the
 // per-pixel mask loop does no string work. Parsing the CSS string inside the
-// pixel loop (a regexp match and field split for every pixel) was 81% of the
+// pixel loop (a regexp match and a field split for every pixel) was 81% of the
 // paint time on CNN's rounded image frames.
 type webClipPathShape struct {
 	kind                     webClipPathKind
@@ -36,6 +37,10 @@ type webClipPathShape struct {
 	cx, cy                   float64 // circle/ellipse centre
 	rounded                  bool
 	points                   []webClipPathPoint
+	// contours and evenOdd hold a path() clip: one or more flattened
+	// subpaths in surface pixels and the fill rule its winding test uses.
+	contours [][]webClipPathPoint
+	evenOdd  bool
 }
 
 func (s *webClipPathShape) contains(px, py float64) bool {
@@ -72,6 +77,36 @@ func (s *webClipPathShape) contains(px, py float64) bool {
 			j = i
 		}
 		return inside
+	case webClipPathPathShape:
+		if len(s.contours) == 0 {
+			return true
+		}
+		winding := 0
+		for _, poly := range s.contours {
+			n := len(poly)
+			if n < 3 {
+				continue
+			}
+			j := n - 1
+			for i := 0; i < n; i++ {
+				xi, yi := poly[i].x, poly[i].y
+				xj, yj := poly[j].x, poly[j].y
+				// isLeft of the directed edge (j -> i) as seen from (px, py)
+				side := (xi-xj)*(py-yj) - (px-xj)*(yi-yj)
+				if yj <= py {
+					if yi > py && side > 0 {
+						winding++
+					}
+				} else if yi <= py && side < 0 {
+					winding--
+				}
+				j = i
+			}
+		}
+		if s.evenOdd {
+			return winding%2 != 0
+		}
+		return winding != 0
 	default:
 		return true
 	}
@@ -165,6 +200,26 @@ func webApplyClipPathToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, cl
 		}
 	}
 	_ = tex.Update(nil, unsafe.Pointer(&buf[0]), int(w*4))
+}
+
+// webClipPathUnescape turns the backslash escapes of a CSS quoted string into
+// the characters they stand for, so path("M0 0 L10 10") and an escaped quote in
+// path data both reach the SVG path parser as plain text.
+func webClipPathUnescape(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			b.WriteByte(s[i])
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func webParseClipPath(value string, w, h float64) webClipPathShape {
@@ -354,8 +409,55 @@ func webParseClipPath(value string, w, h float64) webClipPathShape {
 		shape.kind = webClipPathPolygonShape
 		shape.points = poly
 		return shape
+	case "path":
+		// path( [ <fill-rule> , ]? "<svg path data>" ). The data is flattened
+		// with the same SVG path engine the inline <svg> painter uses, so
+		// curves, arcs and multiple subpaths all become polygons in surface
+		// pixels (CSS px of the reference box).
+		evenOdd := false
+		args = strings.TrimSpace(args)
+		lowerArgs := strings.ToLower(args)
+		if strings.HasPrefix(lowerArgs, "evenodd") {
+			evenOdd = true
+			args = strings.TrimLeft(strings.TrimSpace(args[len("evenodd"):]), " \t\r\n,")
+		} else if strings.HasPrefix(lowerArgs, "nonzero") {
+			args = strings.TrimLeft(strings.TrimSpace(args[len("nonzero"):]), " \t\r\n,")
+		}
+		if len(args) >= 2 && (args[0] == '"' || args[0] == '\'') {
+			quote := args[0]
+			if end := strings.LastIndexByte(args, quote); end > 0 {
+				args = args[1:end]
+			}
+		}
+		args = webClipPathUnescape(args)
+		if strings.TrimSpace(args) == "" {
+			return shape
+		}
+		budget := 100000
+		sink := &webSVGPathSink{m: webSVGIdentity, budget: &budget}
+		webSVGPathData(args, sink)
+		sink.flush(false)
+		var contours [][]webClipPathPoint
+		for _, poly := range sink.polys {
+			if len(poly) < 3 {
+				continue
+			}
+			c := make([]webClipPathPoint, len(poly))
+			for i, p := range poly {
+				c[i] = webClipPathPoint{p.x, p.y}
+			}
+			contours = append(contours, c)
+		}
+		if len(contours) == 0 {
+			return shape
+		}
+		shape.kind = webClipPathPathShape
+		shape.contours = contours
+		shape.evenOdd = evenOdd
+		return shape
 	}
-	// path() and url() are not evaluated.
+	// url() references the clip paths of inline SVG defs and is not evaluated
+	// here.
 	return shape
 }
 

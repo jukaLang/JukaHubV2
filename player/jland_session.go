@@ -199,6 +199,9 @@ func jlandNetHostWith(config *Config, relayOverride string) error {
 	jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil
 	jlandNet.chatSeen = 0
 	jlandNet.lastChat = sdl.GetTicks64()
+	// A new session always starts with the chat feed shown, even if it was
+	// hidden in an earlier one.
+	jlandUI.chatHidden = false
 	jlandNetPublishWorld(g)
 	return nil
 }
@@ -277,6 +280,8 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandNet.err = ""
 	jlandNetSetDiscord(true)
 	jlandNet.lastChat = sdl.GetTicks64()
+	// A new session always starts with the chat feed shown (see jlandNetHostWith).
+	jlandUI.chatHidden = false
 	jlandRememberInvite(jlandNet.invite)
 	jlandNetRebuildFeed()
 	return nil
@@ -367,8 +372,9 @@ func jlandNetLeave() {
 		relay.Stop()
 	}
 	if own {
-		// The funnel this device opened for its own relay closes with it.
-		jlandInternetStop()
+		// The funnel this device opened for its own relay closes with it,
+		// without holding up leaving the game on the Tailscale CLI.
+		jlandInternetStopAsync()
 	}
 	if local != nil {
 		if g := jlandFromState(local); g != nil {

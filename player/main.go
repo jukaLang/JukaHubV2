@@ -1402,7 +1402,7 @@ func main() {
 				case *sdl.KeyboardEvent:
 					html5GameKey(gameEvent)
 					continue
-				case *sdl.TextInputEvent:
+				case *sdl.TextInputEvent, *sdl.TextEditingEvent:
 					continue
 				case *sdl.ControllerButtonEvent:
 					if exitChordPressed(gameEvent) {
@@ -2318,6 +2318,12 @@ func main() {
 					}
 					focusEngine.SyncSelected()
 				}
+			case *sdl.TextEditingEvent:
+				frameRateCtrl.NotifyInput()
+				if wakeSwallowedText {
+					continue
+				}
+				handleTextEditingEvent(e)
 			case *sdl.TextInputEvent:
 				frameRateCtrl.NotifyInput()
 				if wakeSwallowedText {
@@ -2518,6 +2524,10 @@ func main() {
 				}
 				// The Chat history scrolls smoothly under the wheel.
 				if chatSceneWheel(config, e.Y) {
+					continue
+				}
+				// JukaLand's full chat box scrolls its log under the wheel.
+				if jlandSceneWheel(e.Y) {
 					continue
 				}
 				if powerTools.open && handlePowerToolsWheel(e.Y) {
@@ -4812,6 +4822,8 @@ func main() {
 			if virtualKeyboardActive && !bootLockOverlayUp() {
 				renderKeyboard(renderer, config)
 			}
+			// A physical keyboard's input method pre-edit (SDL_TEXTEDITING).
+			renderTextPreedit(renderer, config)
 			// First-run tour sits above every scene and overlay.
 			if onboarding.active {
 				renderOnboarding(renderer, config)
@@ -4886,7 +4898,7 @@ func main() {
 			captureCompanionScreen(renderer)
 			// A Screenshot picked from the Start menu lands on the frame the user
 			// was looking at, not on whatever is drawn next.
-screensaverSkipOverlays:
+		screensaverSkipOverlays:
 			capturePendingScreenshot(renderer)
 			// The camera flash and the screenshot's preview card, after the
 			// capture so neither is in the picture (shotpreview.go).
@@ -5055,6 +5067,10 @@ screensaverSkipOverlays:
 	for _, font := range fontCache {
 		font.Close()
 	}
+	for key, font := range vkComposeFonts {
+		font.Close()
+		delete(vkComposeFonts, key)
+	}
 	closeHomeUIFontSources()
 	closeSplashFonts()
 }
@@ -5077,6 +5093,8 @@ func handleTextInputEvent(e *sdl.TextInputEvent, config *Config) {
 	if e == nil {
 		return
 	}
+	// A text event ends any composition the system IME was showing.
+	textPreeditClear()
 	// A ringing alarm owns the keyboard: its S/D/Space keys also arrive as
 	// text, which a note or a terminal behind it would otherwise receive.
 	if alarmFiringActive() {
@@ -5103,8 +5121,9 @@ func handleTextInputEvent(e *sdl.TextInputEvent, config *Config) {
 	}
 	if virtualKeyboardActive {
 		// While the keyboard is open its target owns the text, so
-		// scene-specific handlers must not also consume it.
-		vkInsertText(text, config)
+		// scene-specific handlers must not also consume it. On the Japanese
+		// and Chinese layouts the letters compose (vkime.go).
+		vkTypeText(text, config)
 		return
 	}
 	if textInputBlockedByOverlay() {

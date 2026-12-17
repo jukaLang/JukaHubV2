@@ -3271,15 +3271,23 @@ func TestJukaLinuxMouseAndKeyboardStillDriveIt(t *testing.T) {
 	key := func(sym sdl.Keycode, mod uint16) {
 		jlxKey(&sdl.KeyboardEvent{Type: sdl.KEYDOWN, Keysym: sdl.Keysym{Sym: sym, Mod: mod}}, cfg)
 	}
+	altUp := func() {
+		jlxKeyUp(&sdl.KeyboardEvent{Type: sdl.KEYUP, Keysym: sdl.Keysym{Sym: sdl.K_LALT}}, cfg)
+	}
 	dir := t.TempDir()
 	jlxOpenTerminal(cfg, dir)
 	term := jlxWinTop()
 	g.frame()
 	key(sdl.K_TAB, sdl.KMOD_LALT)
+	if !jlx.switcher.open {
+		t.Fatal("Alt+Tab did not open the window switcher")
+	}
+	altUp()
 	if jlxActiveWindow() != w {
-		t.Fatal("Alt+Tab did not switch windows")
+		t.Fatal("letting go of Alt+Tab did not switch windows")
 	}
 	key(sdl.K_TAB, sdl.KMOD_LALT)
+	altUp()
 	if jlxActiveWindow() != term {
 		t.Fatal("Alt+Tab did not come back")
 	}

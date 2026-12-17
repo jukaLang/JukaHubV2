@@ -186,9 +186,10 @@ func (s *jlandServer) Stop() {
 	if srv == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	// Close ends the listener and its open connections at once. A host leaving
+	// the game must not wait out a timeout for a joiner's slow request: the
+	// room is gone, so no late request can be answered anyway.
+	_ = srv.Close()
 }
 
 // Invite is what one person reads to another: address plus code.
@@ -1094,7 +1095,11 @@ func (c *jlandClient) post(path string, payload interface{}) {
 	}
 }
 
-// Close leaves the session and stops the sender.
+// Close leaves the session and stops the sender. The goodbye is sent on its
+// own goroutine with its own request: leaving the game must not wait on a
+// slow host, or on a relay that is still holding a hook open (which can take
+// many seconds). The host also drops a quiet player after the presence TTL,
+// so a goodbye that does not land costs nothing.
 func (c *jlandClient) Close() {
 	if c == nil {
 		return
@@ -1103,9 +1108,12 @@ func (c *jlandClient) Close() {
 		body, _ := json.Marshal(map[string]string{"code": c.code, "member": c.memberID})
 		if req, err := jlandNewRequest(context.Background(), http.MethodPost, c.baseURL+"/api/jland/leave", bytes.NewReader(body)); err == nil {
 			req.Header.Set("Content-Type", "application/json")
-			if resp, err := c.http.Do(req); err == nil {
-				resp.Body.Close()
-			}
+			httpClient := c.http
+			go func() {
+				if resp, err := httpClient.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			}()
 		}
 	}
 	c.cancel()

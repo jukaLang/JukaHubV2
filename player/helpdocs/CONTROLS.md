@@ -536,6 +536,14 @@ the emulator's hotkeys, and while the games mouse has the pad it is not seen.
 In JukaHub's own menus, holding Select and pressing R1 still steps through the
 control profiles.
 
+The confirmation is drawn **on the game's own screen**: the moment the file is
+written the app holding the panel flashes white over its next frames for about
+a third of a second, easing out as it goes (the same flash **Hold Menu** game
+shots give). JukaHub itself draws nothing while a game runs, so this is the
+only place the confirmation can appear — the preview card still waits until
+JukaHub has the screen back. Games rendering through Vulkan are the one gap:
+the flash is composited into the EGL and SDL present paths only.
+
 #### End a stuck game (hold Select + Start)
 
 On a TrimUI handheld, hold **Select + Start** for three seconds in any game,
@@ -1676,9 +1684,9 @@ from a phone.
 The **Share** chip beside People in the community tab (or **S** on a keyboard)
 starts JukaHub's **Screen Share** if it is off, posts its watch link in the
 conversation, and opens the Screen Share panel so **Sound**, **Games too** and
-the stop switch are in reach. When Tailscale can open the public link, the chip
-posts that one and the message says **anywhere**; otherwise it posts the local
-link and says **same Wi-Fi**. A message with a JukaHub Screen Share link shows
+the stop switch are in reach. When a public link can open, the chip posts that
+one and the message says **anywhere**; otherwise it posts the local link and
+says **same Wi-Fi**. A message with a JukaHub Screen Share link shows
 **Watch** in its actions; a share link drawn as a card says **WATCH**, and a
 click on the link opens the full-screen viewer too. **B** closes the viewer.
 The link is the same secret the Screen Share panel shows: anyone who can read
@@ -1688,7 +1696,8 @@ token is replaced (the panel's **Y** replaces it).
 This is JukaHub's own Screen Share, not Discord's screenshare. It sends the
 picture from the handheld: over the local network, or — through the panel's
 **Internet** row, which the Share chip opens by itself when it can — on a public
-Tailscale Funnel address that works from another network. A viewer opens the
+address (a Cloudflare quick tunnel, or the localhost.run ssh relay) that works
+from another network. Tailscale is not used for Screen Share. A viewer opens the
 link in any browser, or another JukaHub watches it full screen. Discord keeps a
 screenshare inside its voice channel and does not give bots a video stream; only
 a user-account self-bot can receive one, and those break Discord's rules.
@@ -1800,6 +1809,26 @@ lists the enabled ones, and while only one is enabled a press lists every layout
 the keyboard has — picking one turns it on and switches to it, so the chip
 always changes the language. Both lists scroll with the D-pad when they are
 longer than the sheet.
+
+The language list includes **Japanese** (`JA`, romaji) and **Chinese** (`ZH`,
+pinyin). On these two layouts the keys feed an input method instead of writing
+directly: the typed romaji or pinyin sits in the field in the accent colour
+with an underline, and the strip above the keys becomes its candidate strip,
+showing the three best choices (kana: hiragana, katakana, the literal romaji;
+pinyin: Hanzi matches, with whole words such as `nihao` → 你好 first, plus the
+literal letters when no syllable has formed yet). **Space** commits the first candidate and keeps the
+keyboard open; **Enter** commits it too, and a second **Enter** sends or
+submits. A strip cell commits its own candidate, **X** / **Backspace** edits
+the letters, and **Esc** cancels the composition. A physical keyboard typed
+while the on-screen keyboard is open composes through the same engine. To draw
+kana and Hanzi the layouts need the Noto Sans JP or Noto Sans SC font: picking
+the layout starts its download when JukaHub is online, and until it arrives
+the strip tip says what is missing while **Space** still commits. The keyboard
+field and candidate strip draw in that face; other screens (notes, chat,
+lists) draw kana and Hanzi when it is picked in Settings → Display → Font, or
+when the interface language is Japanese or Chinese. A physical keyboard's own
+input method (for example Microsoft IME) shows its pre-edit in a small card
+under the header.
 
 **Keyboard settings → Typing → Wrap around** carries the highlight from one end
 of a row to the other instead of stopping at the edge; **Down** on the last row
@@ -2989,21 +3018,35 @@ the page's only control, so **A** enlarges it instead of going back.
 **Start → Tools → Screen Share** (search finds it as *screen share*, *cast*,
 *tv* or *hdmi*) shows the link that puts the handheld's screen, games included,
 in a browser on a TV, laptop, tablet or phone on the same Wi-Fi. The **Internet**
-row puts the same link on a public Tailscale Funnel address, so a viewer on
-another network can open it too. The card opens
+row puts the same link on a public address, so a viewer on another network can
+open it too. The card opens
 on **Share**; the README's
 [Screen Share](../README.md#share-the-screen-on-a-tv-screen-share) section
 describes what viewers get.
 
 | Input | Action |
 |-------|--------|
-| Up / Down | Move between the code, **Share**, **Quality**, **Games too** (handheld only), **Sound** and **Controllers**, wrapping |
-| Left / Right | On **Quality**: the previous / next preset; on **Custom**, a smaller / wider picture (480 to 1920 px wide). On the other rows, Left selects the code and Right comes back |
-| A / Enter | Code: enlarge it · Share / Games too / Sound / Controllers: switch · Quality: next preset (Smooth, Balanced, Sharp, Custom) · Controllers while a viewer asks to play: let them play |
+| Up / Down | Move between the code, **Share**, **Internet**, **Quality**, **Games too** (handheld only), **Sound** and **Controllers**, wrapping |
+| Left / Right | On **Quality**: the previous / next preset. On the other rows, Left selects the code and Right comes back |
+| A / Enter | Code: enlarge it · Share / Internet / Games too / Sound / Controllers: switch · Quality: next preset · Controllers while a viewer asks to play: let them play |
 | X | No to the viewer who asks to play · take control back from the viewer who plays |
 | Y | New link: the old one stops working at once, and a viewer who plays stops; the Phone Companion's PIN is not changed |
 | B / Esc | Close |
 | Click / tap | Runs the row (on **Quality** the left half steps down, the right half up); a click outside the card closes it |
+
+**Internet** shows the public address the share opens by itself when Screen
+Share starts, so a viewer on another network can open the link without anyone
+pressing this row. It fetches Cloudflare's free `cloudflared` program once and
+opens a temporary `https://…trycloudflare.com` address — no account, no
+settings, but the address changes each time the link is opened. Tailscale is
+not used for Screen Share; its Tools page stays for other network features. If Cloudflare's address never
+resolves, the row falls back to the free localhost.run ssh relay
+(`https://…app.lhr.life`, also without an account). A public address is only
+handed out after it answers, and when none of the three can open, the message
+names the cause instead of quietly posting the Wi-Fi link. The chat's **Share** chip turns
+this row on by itself when it can and posts the public link. The public address
+closes when **Share** is switched off, when the Phone Companion's server stops
+and when JukaHub exits.
 
 A viewer's request to play turns the **Controllers** row into the request (the
 viewer's browser and address); with the panel closed, a toast and a buzz say a

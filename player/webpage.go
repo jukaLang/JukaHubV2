@@ -880,6 +880,41 @@ type webStyle struct {
 	TransformOriginSet                       bool
 	TransformOriginXPct, TransformOriginYPct float64
 	TransformOriginX, TransformOriginY       float64
+	// TransformOriginZ is the optional third value of transform-origin, in
+	// CSS px (the z of the point a 3D transform turns about).
+	TransformOriginZ float64
+	// Transform3D is the full 4x4 matrix of a transform list that uses the
+	// third dimension (perspective(), rotateX()/rotateY()/rotate3d(),
+	// translateZ(), scaleZ()/scale3d() or matrix3d()), in CSS px units and
+	// column-major order. HasTransform3D switches the layer to the 3D
+	// compositor (webpage_transform3d.go); layout still keeps the box's flow
+	// place, and translate() in x/y stays in HasTranslate.
+	Transform3D    [16]float64
+	HasTransform3D bool
+	// TranslateZ is the z value of the individual `translate` property (CSS
+	// px) and HasTranslateZ marks a non-zero one; it joins Transform3D.
+	TranslateZ    float64
+	HasTranslateZ bool
+	// Perspective is the CSS `perspective` property in CSS px (0 = none): it
+	// projects transformed child layers about PerspectiveOrigin and makes the
+	// element a stacking context and containing block. PerspectiveOrigin*
+	// use the same fractions-plus-offsets form as TransformOrigin.
+	Perspective           float64
+	HasPerspective        bool
+	PerspectiveOriginXPct float64
+	PerspectiveOriginYPct float64
+	PerspectiveOriginX    float64
+	PerspectiveOriginY    float64
+	PerspectiveOriginSet  bool
+	// BackfaceHidden is `backface-visibility: hidden`: a layer whose
+	// transformed surface is turned away from the viewer is not painted.
+	BackfaceHidden bool
+	// Preserve3D is `transform-style: preserve-3d`.
+	Preserve3D bool
+	// TransformBox is the transform-box reference box: 0 border-box, 1
+	// content-box, 2 fill-box, 3 view-box. content-box/fill-box measure
+	// transform-origin percentages inside the padding.
+	TransformBox int
 	// Isolate marks an element that starts a stacking context through a
 	// property the reader does not draw — any transform, isolation: isolate,
 	// a filter, a blend mode, will-change, contain, perspective, a clip path,
@@ -909,6 +944,14 @@ type webStyle struct {
 	MaskLayer webBackgroundLayerStyle
 	MaskMode  string
 	HasMask   bool
+	// MaskLayers, MaskModes and MaskComposites hold the full comma-separated
+	// mask stack (up to webMaxMaskLayers), first layer on top, combined with
+	// the Porter-Duff operators of mask-composite (webpage_mask.go). The
+	// single fields above mirror layer zero.
+	MaskLayers     [webMaxMaskLayers]webBackgroundLayerStyle
+	MaskModes      [webMaxMaskLayers]string
+	MaskComposites [webMaxMaskLayers]int
+	MaskLayerCount int
 	// ContainsBlock marks an element that is the containing block of the
 	// absolutely and fixed positioned boxes inside it through a containment
 	// property — a transform or the individual translate/rotate/scale, a
@@ -3918,12 +3961,24 @@ var webSupportedProperties = map[string]bool{
 	"min-block-size": true, "max-block-size": true,
 	"border-collapse": true, "border-spacing": true,
 	"line-clamp": true,
-	// CSS masking (webpage_mask.go): the first mask layer is painted and
-	// multiplied into the element's group surface.
+	// Transforms, perspective, clipping and compositing (webpage_layers.go,
+	// webpage_transform3d.go, webpage_clippath.go): these make @supports tell
+	// the truth so a modern page takes its transformed, clipped or blended
+	// branch instead of its fallback.
+	"transform": true, "-webkit-transform": true, "transform-origin": true, "-webkit-transform-origin": true,
+	"translate": true, "rotate": true, "scale": true,
+	"transform-style": true, "transform-box": true, "backface-visibility": true,
+	"perspective": true, "-webkit-perspective": true, "perspective-origin": true, "-webkit-perspective-origin": true,
+	"filter": true, "-webkit-filter": true, "backdrop-filter": true, "-webkit-backdrop-filter": true,
+	"mix-blend-mode": true, "isolation": true, "clip-path": true, "-webkit-clip-path": true,
+	"will-change": true, "contain": true, "content-visibility": true,
+	"object-fit": true, "object-position": true,
+	// CSS masking (webpage_mask.go): the mask stack is painted and combined
+	// into one mask on the element's group surface.
 	"mask": true, "-webkit-mask": true, "mask-image": true, "-webkit-mask-image": true,
 	"mask-size": true, "-webkit-mask-size": true, "mask-position": true,
 	"-webkit-mask-position": true, "mask-repeat": true, "-webkit-mask-repeat": true,
-	"mask-mode": true,
+	"mask-mode": true, "mask-composite": true,
 }
 
 // webSupportsApplies evaluates an @supports condition. It understands
@@ -9526,6 +9581,14 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 		if m, valid := webTransformMatrix(v, st.FontPx); valid && webMatrixLinear(m) {
 			st.Transform2D, st.HasTransform2D = m, true
 		}
+		// The full 4x4 form carries the third-dimension functions the 2D
+		// matrix leaves out. A 2D-only list still fills it so an individual
+		// rotate/scale/translate 3D value can compose before it.
+		st.Transform3D, st.HasTransform3D = webMat4Identity(), false
+		if m4, valid4, spatial4 := webMat4ParseTransform(v, st.FontPx); valid4 {
+			st.Transform3D = m4
+			st.HasTransform3D = spatial4
+		}
 		// Any transform starts a stacking context, a rotation as much as a
 		// translation (webStackingContext).
 		if webStackingProperty("transform", v) {
@@ -9534,33 +9597,46 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	}
 	// The individual rotate and scale properties (CSS Transforms Level 2)
 	// compose before the transform list, as CSS orders them.
+	// The individual properties also carry 3D forms (`rotate: x 45deg`,
+	// `rotate: 1 0 0 45deg`, `scale: 1 1 2`) that compose into Transform3D.
 	if v, ok := decls["rotate"]; ok {
 		fields := webCSSSpaceFields(strings.ToLower(strings.TrimSpace(v)))
-		if len(fields) == 1 && fields[0] != "none" {
-			if ang, valid := webTransformAngleOrNumber(fields[0], st.FontPx); valid && ang != 0 {
-				cos, sin := math.Cos(ang), math.Sin(ang)
-				if !st.HasTransform2D {
-					st.Transform2D = webTransformIdentity
+		if rot, valid, spatial := webRotateProperty3D(fields, st.FontPx); valid {
+			if !webMat4IsIdentity(rot) {
+				st.Transform3D = webMat4Mul(rot, st.Transform3D)
+				if spatial {
+					st.HasTransform3D = true
+				} else {
+					if !st.HasTransform2D {
+						st.Transform2D = webTransformIdentity
+					}
+					st.Transform2D = webMatrixMul(webMat4Linear2D(rot), st.Transform2D)
+					st.HasTransform2D = true
 				}
-				st.Transform2D = webMatrixMul([6]float64{cos, sin, -sin, cos, 0, 0}, st.Transform2D)
-				st.HasTransform2D = true
 			}
 		}
 	}
 	if v, ok := decls["scale"]; ok {
 		fields := webCSSSpaceFields(strings.ToLower(strings.TrimSpace(v)))
-		if len(fields) > 0 && len(fields) <= 2 && fields[0] != "none" {
+		if len(fields) > 0 && len(fields) <= 3 && fields[0] != "none" {
 			sx, okX := webTransformNumber(fields[0])
-			sy, okY := sx, true
-			if len(fields) == 2 {
+			sy, okY, sz, okZ := sx, true, 1.0, true
+			if len(fields) >= 2 {
 				sy, okY = webTransformNumber(fields[1])
 			}
-			if okX && okY {
+			if len(fields) == 3 {
+				sz, okZ = webTransformNumber(fields[2])
+			}
+			if okX && okY && okZ {
 				if !st.HasTransform2D {
 					st.Transform2D = webTransformIdentity
 				}
 				st.Transform2D = webMatrixMul([6]float64{sx, 0, 0, sy, 0, 0}, st.Transform2D)
 				st.HasTransform2D = true
+				st.Transform3D = webMat4Mul(webMat4Scale(sx, sy, sz), st.Transform3D)
+				if sz != 1 {
+					st.HasTransform3D = true
+				}
 			}
 		}
 	}
@@ -9572,11 +9648,68 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			v, ok = decls["-webkit-transform-origin"]
 		}
 		if ok {
-			if xp, yp, xpx, ypx, valid := webTransformOriginValue(v, st.FontPx); valid {
+			if xp, yp, xpx, ypx, zpx, valid := webTransformOrigin3DValue(v, st.FontPx); valid {
 				st.TransformOriginSet = true
 				st.TransformOriginXPct, st.TransformOriginYPct = xp, yp
 				st.TransformOriginX, st.TransformOriginY = xpx, ypx
+				st.TransformOriginZ = zpx
 			}
+		}
+	}
+	// perspective, perspective-origin, backface-visibility, transform-style
+	// and transform-box (CSS Transforms Level 2): read here so the 3D
+	// compositor can project child layers, cull back faces and place origins.
+	{
+		v, ok := decls["perspective"]
+		if !ok {
+			v, ok = decls["-webkit-perspective"]
+		}
+		if ok {
+			lower := strings.ToLower(strings.TrimSpace(v))
+			st.Perspective = 0
+			st.HasPerspective = false
+			if lower != "none" && !webInheritKeyword(lower) {
+				if px := webLength(lower, st.FontPx); px > 0 && !math.IsNaN(px) && !math.IsInf(px, 0) {
+					st.Perspective = px
+					st.HasPerspective = true
+				}
+			}
+		}
+	}
+	{
+		v, ok := decls["perspective-origin"]
+		if !ok {
+			v, ok = decls["-webkit-perspective-origin"]
+		}
+		if ok {
+			if xp, yp, xpx, ypx, valid := webTransformOriginValue(v, st.FontPx); valid {
+				st.PerspectiveOriginSet = true
+				st.PerspectiveOriginXPct, st.PerspectiveOriginYPct = xp, yp
+				st.PerspectiveOriginX, st.PerspectiveOriginY = xpx, ypx
+			}
+		}
+	}
+	if v, ok := decls["backface-visibility"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "hidden":
+			st.BackfaceHidden = true
+		case "visible":
+			st.BackfaceHidden = false
+		}
+	}
+	if v, ok := decls["transform-style"]; ok {
+		st.Preserve3D = strings.EqualFold(strings.TrimSpace(v), "preserve-3d")
+	}
+	if v, ok := decls["transform-box"]; ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "content-box":
+			st.TransformBox = 1
+		case "fill-box":
+			st.TransformBox = 2
+		case "view-box":
+			st.TransformBox = 3
+		case "border-box":
+			st.TransformBox = 0
 		}
 	}
 	// So do these, though the reader draws none of their effects: Tailwind's
@@ -9640,6 +9773,18 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			st.TranslateY += y
 			st.TranslatePctX += pctX
 			st.TranslatePctY += pctY
+		}
+		// A third value is the z translation. It cannot move layout, so it
+		// joins the 4x4 matrix as the outermost step (CSS applies translate
+		// before rotate, scale and the transform list).
+		fields := webCSSSpaceFields(strings.ToLower(strings.TrimSpace(v)))
+		if len(fields) >= 3 && fields[0] != "none" {
+			if z, validZ := webMat4LengthArg(fields[2], st.FontPx); validZ && z != 0 {
+				st.TranslateZ += z
+				st.HasTranslateZ = true
+				st.Transform3D = webMat4Mul(webMat4Translate(0, 0, z), st.Transform3D)
+				st.HasTransform3D = true
+			}
 		}
 	}
 	// A containment property also makes the element the containing block of
@@ -14195,6 +14340,7 @@ func webResetElementStyle(st *webStyle) {
 	st.BackgroundLayerCount = 0
 	st.HasGradient, st.Gradient = false, nil
 	st.HasMask, st.MaskLayer, st.MaskMode = false, webBackgroundLayerStyle{}, ""
+	st.MaskLayers, st.MaskModes, st.MaskComposites, st.MaskLayerCount = [webMaxMaskLayers]webBackgroundLayerStyle{}, [webMaxMaskLayers]string{}, [webMaxMaskLayers]int{}, 0
 	st.Indent, st.TextIndent, st.MarginTop, st.MarginBot = 0, 0, 0, 0
 	st.MarginLeftAuto, st.MarginRightAuto = false, false
 	st.MarginTopAuto, st.MarginBotAuto = false, false
@@ -14290,6 +14436,17 @@ func webResetElementStyle(st *webStyle) {
 	// webLayerOrigin applies while TransformOriginSet is false).
 	st.TransformOriginSet = false
 	st.TransformOriginX, st.TransformOriginY = 0, 0
+	st.TransformOriginZ = 0
+	st.Transform3D, st.HasTransform3D = webMat4Identity(), false
+	st.TranslateZ, st.HasTranslateZ = 0, false
+	st.Perspective = 0
+	st.HasPerspective = false
+	st.PerspectiveOriginXPct, st.PerspectiveOriginYPct = 0, 0
+	st.PerspectiveOriginX, st.PerspectiveOriginY = 0, 0
+	st.PerspectiveOriginSet = false
+	st.BackfaceHidden = false
+	st.Preserve3D = false
+	st.TransformBox = 0
 	st.InsetPct = [4]float64{}
 	st.LineClamp = 0
 }
@@ -14831,11 +14988,29 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	if st.BackgroundLayerCount > 0 {
 		st.BackgroundImage = st.BackgroundLayers[0].Image
 	}
-	if st.MaskLayer.Image != "" {
-		st.MaskLayer.Image = p.webImageURL(st.MaskLayer.Image)
-		if st.MaskLayer.Image == "" && (!st.MaskLayer.HasGradient || st.MaskLayer.Gradient == nil) {
+	if st.HasMask {
+		keep := 0
+		for i := 0; i < st.MaskLayerCount && i < webMaxMaskLayers; i++ {
+			layer := st.MaskLayers[i]
+			if layer.Image != "" {
+				layer.Image = p.webImageURL(layer.Image)
+			}
+			if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
+				continue
+			}
+			st.MaskLayers[keep] = layer
+			st.MaskModes[keep] = st.MaskModes[i]
+			st.MaskComposites[keep] = st.MaskComposites[i]
+			keep++
+		}
+		st.MaskLayerCount = keep
+		if keep == 0 {
 			st.HasMask = false
 			st.MaskLayer = webBackgroundLayerStyle{}
+			st.MaskMode = ""
+		} else {
+			st.MaskLayer = st.MaskLayers[0]
+			st.MaskMode = st.MaskModes[0]
 		}
 	}
 	// Carry the surface down to the text. A translucent fill is composited

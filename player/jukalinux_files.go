@@ -626,7 +626,16 @@ func jlxFilesFocusedEntry(w *jlxWindow) (jlxFileEntry, bool) {
 	if w == nil || w.files == nil || !strings.HasPrefix(jlx.focusID, jlxWinPrefix(w)) {
 		return jlxFileEntry{}, false
 	}
-	name := jlxHitName(jlx.focusID)
+	return jlxFilesEntryAtRowID(w, jlx.focusID)
+}
+
+// jlxFilesEntryAtRowID is the entry of one of a Files window's "row:<n>"
+// hits: the row the focus is on, or the row under the pointer.
+func jlxFilesEntryAtRowID(w *jlxWindow, id string) (jlxFileEntry, bool) {
+	if w == nil || w.files == nil || jlxHitWinID(id) != w.id {
+		return jlxFileEntry{}, false
+	}
+	name := jlxHitName(id)
 	if !strings.HasPrefix(name, "row:") {
 		return jlxFileEntry{}, false
 	}

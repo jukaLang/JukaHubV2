@@ -204,7 +204,8 @@ channel: the app already ships a Community channel for the **Chat** screen, so
 the same conversation is used in game.
 
 - **T** (or **L2**, a tap) opens the full chat box: an opaque window over the
-  world with the recent conversation, scrolled with **L1/R1** (or Page Up/Down),
+  world with the recent conversation, scrolled with **L1/R1** (or Page Up/Down,
+  or the mouse wheel),
   and **Say something…** to open the keyboard, a quick phrase a pad can send
   with one press, and the **Discord chat** row in a session. The box shows the
   whole recent Discord community log even with no session running; in a session

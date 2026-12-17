@@ -254,7 +254,12 @@ func webSVGFetchDataImages(doc *webDocument) {
 			add(st.BackgroundLayers[i].Image)
 		}
 		if st.HasMask {
-			add(st.MaskLayer.Image)
+			for i := 0; i < st.MaskLayerCount && i < webMaxMaskLayers; i++ {
+				add(st.MaskLayers[i].Image)
+			}
+			if st.MaskLayerCount == 0 {
+				add(st.MaskLayer.Image)
+			}
 		}
 	}
 	for _, b := range doc.Blocks {

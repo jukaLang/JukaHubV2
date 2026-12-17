@@ -601,12 +601,13 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		// Read since 2026-11-24 only as stacking contexts (webStackingProperty);
 		// their effects are in CSS_SUPPORT.md's not-rendered table.
 		"isolation", "filter", "backdrop-filter", "-webkit-backdrop-filter", "mix-blend-mode", "will-change",
-		"contain", "perspective", "clip-path", "-webkit-clip-path",
+		"contain", "perspective", "-webkit-perspective", "perspective-origin", "-webkit-perspective-origin",
+		"clip-path", "-webkit-clip-path", "transform-box",
 		// CSS masking (webpage_mask.go): the first mask layer is painted and
 		// multiplied into the element's group surface.
 		"mask", "-webkit-mask", "mask-image", "-webkit-mask-image",
 		"mask-size", "-webkit-mask-size", "mask-position", "-webkit-mask-position",
-		"mask-repeat", "-webkit-mask-repeat", "mask-mode",
+		"mask-repeat", "-webkit-mask-repeat", "mask-mode", "mask-composite",
 		// backface-visibility: hidden and transform-style: preserve-3d also
 		// start a stacking context (webStackingProperty, 2026-12-01).
 		"backface-visibility", "transform-style",

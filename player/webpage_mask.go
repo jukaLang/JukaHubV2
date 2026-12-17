@@ -11,15 +11,16 @@ package main
 //
 // Supported surface:
 //   - mask-image / -webkit-mask-image and the mask / -webkit-mask shorthand,
-//     one mask layer (the first in the comma list);
+//     with up to webMaxMaskLayers comma-separated layers combined through the
+//     Porter-Duff operators of mask-composite (add, subtract, intersect,
+//     exclude);
 //   - mask-size, mask-position, mask-repeat (repeat, repeat-x, repeat-y and
-//     no-repeat) on gradients and url() images;
-//   - mask-mode: alpha (default, match-source) and luminance;
+//     no-repeat) on gradients and url() images, one value per layer;
+//   - mask-mode: alpha (default, match-source) and luminance, per layer;
 //   - linear-gradient(), radial-gradient() and conic-gradient(), including the
 //     repeating forms.
 //
-// Not modelled: multiple mask layers, mask-composite, mask-origin/mask-clip
-// other than border-box, and `mask-border`.
+// Not modelled: mask-origin/mask-clip other than border-box and `mask-border`.
 
 import (
 	"bytes"
@@ -33,8 +34,44 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
+// webMaxMaskLayers bounds the mask layers one element can stack.
+const webMaxMaskLayers = 4
+
+// The mask-composite operators (CSS Masking Level 1 §7.3), each the
+// Porter-Duff operator applied between the accumulated mask (destination) and
+// the next mask layer (source).
+const (
+	webMaskCompositeAdd = iota
+	webMaskCompositeSubtract
+	webMaskCompositeIntersect
+	webMaskCompositeExclude
+)
+
+// webMaskSpec is the resolved mask stack of one layer's element: the layers in
+// CSS order (first on top), each layer's mask-mode and composite operator.
+type webMaskSpec struct {
+	layers     [webMaxMaskLayers]webBackgroundLayerStyle
+	modes      [webMaxMaskLayers]string
+	composites [webMaxMaskLayers]int
+	count      int
+}
+
+func webMaskCompositeValue(value string) int {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "subtract":
+		return webMaskCompositeSubtract
+	case "intersect":
+		return webMaskCompositeIntersect
+	case "exclude":
+		return webMaskCompositeExclude
+	}
+	return webMaskCompositeAdd
+}
+
 // webParseMaskDecls reads the mask properties from one element's cascaded
-// declarations into st. Only the first mask layer is modelled.
+// declarations into st: the mask-image list (or the mask shorthand), then the
+// per-layer longhands mask-size, mask-position, mask-repeat, mask-mode and
+// mask-composite, applied to each layer in turn.
 func webParseMaskDecls(st *webStyle, decls map[string]string) {
 	maskImage, hasImage := decls["mask-image"]
 	if !hasImage {
@@ -48,84 +85,122 @@ func webParseMaskDecls(st *webStyle, decls map[string]string) {
 			maskShort, hasShort = v, true
 		}
 	}
+	st.HasMask = false
+	st.MaskLayer = webBackgroundLayerStyle{}
+	st.MaskMode = ""
+	st.MaskLayerCount = 0
+	st.MaskLayers = [webMaxMaskLayers]webBackgroundLayerStyle{}
+	st.MaskModes = [webMaxMaskLayers]string{}
+	st.MaskComposites = [webMaxMaskLayers]int{}
 	if !hasImage && !hasShort {
 		return
 	}
-	clear := func() {
-		st.HasMask = false
-		st.MaskLayer = webBackgroundLayerStyle{}
-	}
-	var layer webBackgroundLayerStyle
-	mode := ""
+	var layers []webBackgroundLayerStyle
+	var modes []string
+	var comps []int
 	if hasImage {
-		first := ""
-		if parts := webSplitSelectorList(maskImage); len(parts) > 0 {
-			first = strings.TrimSpace(parts[0])
-		}
-		if first == "" || strings.EqualFold(first, "none") {
-			clear()
-			return
-		}
-		layer.Repeat = "repeat"
-		if src := webBackgroundURL(first); src != "" {
-			layer.Image = src
-		} else if g, ok := webParseGradient(first); ok {
-			ramp := g
-			layer.Gradient, layer.HasGradient = &ramp, true
+		for _, part := range webSplitSelectorList(maskImage) {
+			if len(layers) >= webMaxMaskLayers {
+				break
+			}
+			seg := strings.TrimSpace(part)
+			lower := strings.ToLower(seg)
+			if seg == "" || lower == "none" {
+				continue
+			}
+			layer := webBackgroundLayerStyle{Repeat: "repeat"}
+			if src := webBackgroundURL(seg); src != "" {
+				layer.Image = src
+			} else if g, ok := webParseGradient(seg); ok {
+				ramp := g
+				layer.Gradient, layer.HasGradient = &ramp, true
+			} else {
+				continue
+			}
+			layers = append(layers, layer)
+			modes = append(modes, "alpha")
+			comps = append(comps, webMaskCompositeAdd)
 		}
 	} else {
-		first := ""
-		if parts := webSplitSelectorList(maskShort); len(parts) > 0 {
-			first = strings.TrimSpace(parts[0])
-		}
-		if first == "" || strings.EqualFold(first, "none") {
-			clear()
-			return
-		}
-		layer = webBackgroundShorthandLayer(first)
-		for _, field := range webCSSSpaceFields(first) {
-			switch strings.ToLower(strings.TrimSpace(field)) {
-			case "luminance":
-				mode = "luminance"
-			case "alpha":
-				mode = "alpha"
+		for _, part := range webSplitSelectorList(maskShort) {
+			if len(layers) >= webMaxMaskLayers {
+				break
 			}
+			seg := strings.TrimSpace(part)
+			lower := strings.ToLower(seg)
+			if seg == "" || lower == "none" {
+				continue
+			}
+			layer := webBackgroundShorthandLayer(seg)
+			mode := "alpha"
+			comp := webMaskCompositeAdd
+			for _, field := range webCSSSpaceFields(seg) {
+				switch strings.ToLower(strings.TrimSpace(field)) {
+				case "luminance":
+					mode = "luminance"
+				case "alpha":
+					mode = "alpha"
+				case "add", "subtract", "intersect", "exclude":
+					comp = webMaskCompositeValue(field)
+				}
+			}
+			if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
+				continue
+			}
+			layers = append(layers, layer)
+			modes = append(modes, mode)
+			comps = append(comps, comp)
 		}
 	}
-	// The longhands override the layer the shorthand wrote, as in CSS.
-	for _, key := range []string{"mask-size", "-webkit-mask-size"} {
-		if v, ok := decls[key]; ok {
-			layer.Size = webMaskCleanSize(webLayerListValue(webSplitSelectorList(v), 0))
-		}
-	}
-	for _, key := range []string{"mask-position", "-webkit-mask-position"} {
-		if v, ok := decls[key]; ok {
-			layer.Position = webLayerListValue(webSplitSelectorList(v), 0)
-		}
-	}
-	for _, key := range []string{"mask-repeat", "-webkit-mask-repeat"} {
-		if v, ok := decls[key]; ok {
-			layer.Repeat = webLayerListValue(webSplitSelectorList(v), 0)
-		}
-	}
-	if v, ok := decls["mask-mode"]; ok {
-		switch strings.ToLower(strings.TrimSpace(webLayerListValue(webSplitSelectorList(v), 0))) {
-		case "luminance":
-			mode = "luminance"
-		case "alpha":
-			mode = "alpha"
-		}
-	}
-	layer.Size = webMaskCleanSize(layer.Size)
-	if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
-		clear()
+	if len(layers) == 0 {
 		return
 	}
-	if mode == "" {
-		mode = "alpha"
+	// The longhands are comma-separated lists matched to the layers by index.
+	// A shorter list repeats its last value, as CSS does.
+	listLonghand := func(keys ...string) []string {
+		for _, key := range keys {
+			if v, ok := decls[key]; ok {
+				return webSplitSelectorList(v)
+			}
+		}
+		return nil
 	}
-	st.MaskLayer = layer
-	st.MaskMode = mode
+	sizes := listLonghand("mask-size", "-webkit-mask-size")
+	positions := listLonghand("mask-position", "-webkit-mask-position")
+	repeats := listLonghand("mask-repeat", "-webkit-mask-repeat")
+	modeList := listLonghand("mask-mode")
+	compList := listLonghand("mask-composite")
+	for i := range layers {
+		if sizes != nil {
+			layers[i].Size = webMaskCleanSize(webLayerListValue(sizes, i))
+		}
+		if positions != nil {
+			layers[i].Position = webLayerListValue(positions, i)
+		}
+		if repeats != nil {
+			layers[i].Repeat = webLayerListValue(repeats, i)
+		}
+		if modeList != nil {
+			switch strings.ToLower(strings.TrimSpace(webLayerListValue(modeList, i))) {
+			case "luminance":
+				modes[i] = "luminance"
+			case "alpha":
+				modes[i] = "alpha"
+			}
+		}
+		if compList != nil {
+			comps[i] = webMaskCompositeValue(webLayerListValue(compList, i))
+		}
+		layers[i].Size = webMaskCleanSize(layers[i].Size)
+	}
+	st.MaskLayerCount = len(layers)
+	for i := range layers {
+		st.MaskLayers[i] = layers[i]
+		st.MaskModes[i] = modes[i]
+		st.MaskComposites[i] = comps[i]
+	}
+	st.MaskLayer = layers[0]
+	st.MaskMode = modes[0]
 	st.HasMask = true
 }
 
@@ -157,10 +232,11 @@ func webMaskCleanSize(value string) string {
 	return strings.Join(keep, " ")
 }
 
-// webFloatMask returns the mask layer and mode of a layer's element, if any.
-func webFloatMask(doc *webDocument, f *webFloat) (webBackgroundLayerStyle, string, bool) {
+// webFloatMask returns the mask stack of a layer's element, if any.
+func webFloatMask(doc *webDocument, f *webFloat) (webMaskSpec, bool) {
+	var spec webMaskSpec
 	if doc == nil || f == nil {
-		return webBackgroundLayerStyle{}, "", false
+		return spec, false
 	}
 	var st *webStyle
 	if f.Layer > 0 && f.Layer <= len(doc.Layers) {
@@ -175,181 +251,273 @@ func webFloatMask(doc *webDocument, f *webFloat) (webBackgroundLayerStyle, strin
 		}
 	}
 	if st == nil || !st.HasMask {
-		return webBackgroundLayerStyle{}, "", false
+		return spec, false
 	}
-	if st.MaskLayer.Image == "" && (!st.MaskLayer.HasGradient || st.MaskLayer.Gradient == nil) {
-		return webBackgroundLayerStyle{}, "", false
+	add := func(layer webBackgroundLayerStyle, mode string, comp int) {
+		if spec.count >= webMaxMaskLayers {
+			return
+		}
+		if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
+			return
+		}
+		if mode == "" {
+			mode = "alpha"
+		}
+		spec.layers[spec.count] = layer
+		spec.modes[spec.count] = mode
+		spec.composites[spec.count] = comp
+		spec.count++
 	}
-	mode := st.MaskMode
-	if mode == "" {
-		mode = "alpha"
+	if st.MaskLayerCount > 0 {
+		for i := 0; i < st.MaskLayerCount && i < webMaxMaskLayers; i++ {
+			add(st.MaskLayers[i], st.MaskModes[i], st.MaskComposites[i])
+		}
+	} else {
+		add(st.MaskLayer, st.MaskMode, webMaskCompositeAdd)
 	}
-	return st.MaskLayer, mode, true
+	if spec.count == 0 {
+		return spec, false
+	}
+	return spec, true
 }
 
-// webApplyMaskToTexture fades the pixels of a rendered group surface by a CSS
-// mask. The surface's element box sits at (boxX, boxY) with size boxW×boxH
-// inside the texture; pixels outside the box are masked away, as
-// mask-clip: border-box does.
-func webApplyMaskToTexture(r *sdl.Renderer, tex *sdl.Texture, tw, th, boxX, boxY, boxW, boxH int32, doc *webDocument, layout *webLayout, layer webBackgroundLayerStyle, mode string) {
-	if r == nil || tex == nil || tw <= 0 || th <= 0 || boxW <= 0 || boxH <= 0 {
-		return
+// webMaskSampler is one mask layer resolved for a surface: its picture or
+// gradient, the tile rectangle and a cached linear gradient evaluation.
+type webMaskSampler struct {
+	layer     webBackgroundLayerStyle
+	lum       bool
+	composite int
+	src       *image.NRGBA
+	sw, sh    int
+	layerRect sdl.Rect
+	repX      webRepeatMode
+	repY      webRepeatMode
+	lin       webGradient
+	linUX     float64
+	linUY     float64
+	linLen    float64
+	linReady  bool
+	col       []float64
+	row       []float64
+	pxScale   float64
+}
+
+func (s *webMaskSampler) factor(c sdl.Color) float64 {
+	f := float64(c.A) / 255
+	if s.lum {
+		f *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
 	}
-	if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
+	return f
+}
+
+// factorAt samples this mask layer at surface point (x, y), in texture
+// coordinates. Points outside the mask clip (the element's border box) are
+// zero; points outside a no-repeat tile too.
+func (s *webMaskSampler) factorAt(x, y, boxX, boxY, boxW, boxH int32) float64 {
+	if x < boxX || x >= boxX+boxW || y < boxY || y >= boxY+boxH {
+		return 0
+	}
+	if s.col != nil {
+		return s.col[x-boxX]
+	}
+	if s.row != nil {
+		return s.row[y-boxY]
+	}
+	lx, ly := int64(s.layerRect.X), int64(s.layerRect.Y)
+	lw, lh := int64(s.layerRect.W), int64(s.layerRect.H)
+	fw, fh := float64(lw), float64(lh)
+	dx := int64(x) - lx
+	dy := int64(y) - ly
+	if s.repX == webRepeatNone {
+		if dx < 0 || dx >= lw {
+			return 0
+		}
+	} else {
+		dx = webMaskMod(dx, lw)
+	}
+	if s.repY == webRepeatNone {
+		if dy < 0 || dy >= lh {
+			return 0
+		}
+	} else {
+		dy = webMaskMod(dy, lh)
+	}
+	if s.layer.HasGradient && s.layer.Gradient != nil {
+		if s.linReady {
+			t := ((float64(dx)-fw/2)*s.linUX+(float64(dy)-fh/2)*s.linUY)/s.linLen + 0.5
+			return s.factor(webGradColorIn(s.lin, t, math.Inf(-1), math.Inf(1)))
+		}
+		return s.factor(webMaskGradientSample(*s.layer.Gradient, float64(dx), float64(dy), fw, fh, s.scale()))
+	}
+	if s.src != nil && s.sw > 0 && s.sh > 0 {
+		sx := int(float64(dx) / fw * float64(s.sw))
+		if sx >= s.sw {
+			sx = s.sw - 1
+		}
+		if sx < 0 {
+			sx = 0
+		}
+		sy := int(float64(dy) / fh * float64(s.sh))
+		if sy >= s.sh {
+			sy = s.sh - 1
+		}
+		if sy < 0 {
+			sy = 0
+		}
+		c := s.src.NRGBAAt(sx, sy)
+		f := float64(c.A) / 255
+		if s.lum {
+			f *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
+		}
+		return f
+	}
+	return 1
+}
+
+// scale is the CSS-pixel scale a gradient with px stops needs; the sampler
+// stores it beside the layer so factorAt needs no extra parameter.
+func (s *webMaskSampler) scale() float64 {
+	if s.pxScale <= 0 || math.IsNaN(s.pxScale) || math.IsInf(s.pxScale, 0) {
+		return 1
+	}
+	return s.pxScale
+}
+
+// webMaskCombine applies one mask-composite operator between the accumulated
+// mask (destination, fd) and the next layer (source, fs).
+func webMaskCombine(composite int, fd, fs float64) float64 {
+	switch composite {
+	case webMaskCompositeSubtract:
+		return fs * (1 - fd)
+	case webMaskCompositeIntersect:
+		return fs * fd
+	case webMaskCompositeExclude:
+		return fs*(1-fd) + fd*(1-fs)
+	default: // add: source over destination
+		return fs + fd*(1-fs)
+	}
+}
+
+// webFloatMaskApply applies a layer's full mask stack to a rendered surface.
+// The surface's element box sits at (boxX, boxY) with size boxW×boxH inside
+// the texture; pixels outside the box are masked away, as mask-clip:
+// border-box does.
+func webApplyMaskToTexture(r *sdl.Renderer, tex *sdl.Texture, tw, th, boxX, boxY, boxW, boxH int32, doc *webDocument, layout *webLayout, spec webMaskSpec) {
+	if r == nil || tex == nil || tw <= 0 || th <= 0 || boxW <= 0 || boxH <= 0 || spec.count <= 0 {
 		return
 	}
 	scale := webCssPixelScale(layout)
 	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
 		scale = 1
 	}
-	var src *image.NRGBA
-	if layer.Image != "" && !layer.HasGradient {
-		src = webMaskImageSource(doc, layer.Image)
-		if src == nil {
-			// A mask image that has not arrived (or failed to decode) leaves
-			// the element unmasked rather than making it vanish.
-			return
-		}
-	}
 	box := sdl.Rect{X: boxX, Y: boxY, W: boxW, H: boxH}
-	layerRect := webMaskLayerRect(box, layer, doc, scale, src)
-	if layerRect.W <= 0 || layerRect.H <= 0 {
+	samplers := make([]webMaskSampler, 0, spec.count)
+	for i := 0; i < spec.count && i < webMaxMaskLayers; i++ {
+		layer := spec.layers[i]
+		if layer.Image == "" && (!layer.HasGradient || layer.Gradient == nil) {
+			continue
+		}
+		s := webMaskSampler{
+			layer:     layer,
+			lum:       spec.modes[i] == "luminance",
+			composite: spec.composites[i],
+			pxScale:   scale,
+		}
+		if layer.Image != "" && !layer.HasGradient {
+			s.src = webMaskImageSource(doc, layer.Image)
+			if s.src == nil {
+				// A mask image that has not arrived (or failed to decode)
+				// leaves its layer neutral rather than making the element
+				// vanish.
+				continue
+			}
+		}
+		s.layerRect = webMaskLayerRect(box, layer, doc, scale, s.src)
+		if s.layerRect.W <= 0 || s.layerRect.H <= 0 {
+			continue
+		}
+		s.repX, s.repY = webBackgroundRepeatModes(layer.Repeat)
+		if s.src != nil {
+			s.sw, s.sh = s.src.Bounds().Dx(), s.src.Bounds().Dy()
+		}
+		// Resolve an axis-aligned linear gradient once into a column or row
+		// table: the usual fade mask varies along only one axis.
+		if layer.HasGradient && layer.Gradient != nil && !layer.Gradient.Conic && !layer.Gradient.Radial {
+			g := *layer.Gradient
+			fw, fh := float64(s.layerRect.W), float64(s.layerRect.H)
+			s.linUX, s.linUY = webGradDirection(g, fw, fh)
+			s.linLen = math.Abs(fw*s.linUX) + math.Abs(fh*s.linUY)
+			if s.linLen > 0 {
+				pxLen := s.linLen / scale
+				if pxLen <= 0 {
+					pxLen = 1
+				}
+				s.lin = webGradientResolve(g, pxLen)
+				s.linReady = true
+				if !s.lin.Angled {
+					if s.lin.Vertical {
+						s.row = make([]float64, max(boxH, 0))
+						for yi := int32(0); yi < boxH; yi++ {
+							dy := int64(boxY+yi) - int64(s.layerRect.Y)
+							ok := true
+							if s.repY == webRepeatNone {
+								if dy < 0 || dy >= int64(s.layerRect.H) {
+									ok = false
+								}
+							} else {
+								dy = webMaskMod(dy, int64(s.layerRect.H))
+							}
+							if ok {
+								t := ((float64(dy)-fh/2)*s.linUY)/s.linLen + 0.5
+								s.row[yi] = s.factor(webGradColorIn(s.lin, t, math.Inf(-1), math.Inf(1)))
+							}
+						}
+						s.col = nil
+					} else {
+						s.col = make([]float64, max(boxW, 0))
+						for xi := int32(0); xi < boxW; xi++ {
+							dx := int64(boxX+xi) - int64(s.layerRect.X)
+							ok := true
+							if s.repX == webRepeatNone {
+								if dx < 0 || dx >= int64(s.layerRect.W) {
+									ok = false
+								}
+							} else {
+								dx = webMaskMod(dx, int64(s.layerRect.W))
+							}
+							if ok {
+								t := ((float64(dx)-fw/2)*s.linUX)/s.linLen + 0.5
+								s.col[xi] = s.factor(webGradColorIn(s.lin, t, math.Inf(-1), math.Inf(1)))
+							}
+						}
+					}
+				}
+			}
+		}
+		samplers = append(samplers, s)
+	}
+	if len(samplers) == 0 {
 		return
 	}
 	buf := make([]byte, int(tw)*int(th)*4)
 	if err := r.ReadPixels(&sdl.Rect{X: 0, Y: 0, W: tw, H: th}, sdl.PIXELFORMAT_ARGB8888, unsafe.Pointer(&buf[0]), int(tw*4)); err != nil {
 		return
 	}
-	lum := mode == "luminance"
-	repX, repY := webBackgroundRepeatModes(layer.Repeat)
-	lx, ly := int64(layerRect.X), int64(layerRect.Y)
-	lw, lh := int64(layerRect.W), int64(layerRect.H)
-	var sw, sh int
-	if src != nil {
-		sw, sh = src.Bounds().Dx(), src.Bounds().Dy()
-	}
-	fw, fh := float64(lw), float64(lh)
-	// Resolve a linear mask gradient once, not once per pixel. An axis-
-	// aligned linear mask (the usual `to right`/`to bottom` fade) varies along
-	// only one axis, so its per-pixel factor is built once into a column or
-	// row table and reused across the surface.
-	var lin webGradient
-	var linUX, linUY, linLen float64
-	linReady := false
-	if layer.HasGradient && layer.Gradient != nil && !layer.Gradient.Conic && !layer.Gradient.Radial {
-		g := *layer.Gradient
-		linUX, linUY = webGradDirection(g, fw, fh)
-		linLen = math.Abs(fw*linUX) + math.Abs(fh*linUY)
-		if linLen > 0 {
-			pxLen := linLen / scale
-			if pxLen <= 0 {
-				pxLen = 1
-			}
-			lin = webGradientResolve(g, pxLen)
-			linReady = true
-		}
-	}
-	maskFactor := func(c sdl.Color) float64 {
-		f := float64(c.A) / 255
-		if lum {
-			f *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
-		}
-		return f
-	}
-	var colFactors, rowFactors []float64
-	if linReady && !lin.Angled {
-		if lin.Vertical {
-			rowFactors = make([]float64, max(boxH, 0))
-			for yi := int32(0); yi < boxH; yi++ {
-				dy := int64(boxY+yi) - ly
-				ok := true
-				if repY == webRepeatNone {
-					if dy < 0 || dy >= lh {
-						ok = false
-					}
-				} else {
-					dy = webMaskMod(dy, lh)
-				}
-				if ok {
-					t := ((fw/2-fw/2)*linUX+(float64(dy)-fh/2)*linUY)/linLen + 0.5
-					rowFactors[yi] = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
-				}
-			}
-		} else {
-			colFactors = make([]float64, max(boxW, 0))
-			for xi := int32(0); xi < boxW; xi++ {
-				dx := int64(boxX+xi) - lx
-				ok := true
-				if repX == webRepeatNone {
-					if dx < 0 || dx >= lw {
-						ok = false
-					}
-				} else {
-					dx = webMaskMod(dx, lw)
-				}
-				if ok {
-					t := ((float64(dx)-fw/2)*linUX+(fh/2-fh/2)*linUY)/linLen + 0.5
-					colFactors[xi] = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
-				}
-			}
-		}
-	}
+	single := len(samplers) == 1
 	for y := int32(0); y < th; y++ {
 		for x := int32(0); x < tw; x++ {
 			idx := (int(y)*int(tw) + int(x)) * 4
 			factor := 0.0
 			if x >= boxX && x < boxX+boxW && y >= boxY && y < boxY+boxH {
-				if colFactors != nil {
-					factor = colFactors[x-boxX]
-				} else if rowFactors != nil {
-					factor = rowFactors[y-boxY]
-				} else {
-					dx := int64(x) - lx
-					dy := int64(y) - ly
-					okX, okY := true, true
-					if repX == webRepeatNone {
-						if dx < 0 || dx >= lw {
-							okX = false
-						}
-					} else {
-						dx = webMaskMod(dx, lw)
-					}
-					if repY == webRepeatNone {
-						if dy < 0 || dy >= lh {
-							okY = false
-						}
-					} else {
-						dy = webMaskMod(dy, lh)
-					}
-					if okX && okY {
-						if layer.HasGradient && layer.Gradient != nil {
-							if linReady {
-								t := ((float64(dx)-fw/2)*linUX+(float64(dy)-fh/2)*linUY)/linLen + 0.5
-								factor = maskFactor(webGradColorIn(lin, t, math.Inf(-1), math.Inf(1)))
-							} else {
-								factor = maskFactor(webMaskGradientSample(*layer.Gradient, float64(dx), float64(dy), fw, fh, scale))
-							}
-						} else if src != nil && sw > 0 && sh > 0 {
-							sx := int(float64(dx) / fw * float64(sw))
-							if sx >= sw {
-								sx = sw - 1
-							}
-							if sx < 0 {
-								sx = 0
-							}
-							sy := int(float64(dy) / fh * float64(sh))
-							if sy >= sh {
-								sy = sh - 1
-							}
-							if sy < 0 {
-								sy = 0
-							}
-							c := src.NRGBAAt(sx, sy)
-							factor = float64(c.A) / 255
-							if lum {
-								factor *= (0.2126*float64(c.R) + 0.7152*float64(c.G) + 0.0722*float64(c.B)) / 255
-							}
-						}
+				// Mask layers composite bottom-up: the last layer is the base,
+				// then each layer above it combines with what lies below it
+				// using that layer's mask-composite operator (source is the
+				// current layer, destination is the accumulated stack below).
+				factor = samplers[len(samplers)-1].factorAt(x, y, boxX, boxY, boxW, boxH)
+				if !single {
+					for si := len(samplers) - 2; si >= 0; si-- {
+						fs := samplers[si].factorAt(x, y, boxX, boxY, boxW, boxH)
+						factor = webMaskCombine(samplers[si].composite, factor, fs)
 					}
 				}
 			}

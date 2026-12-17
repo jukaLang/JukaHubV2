@@ -17,7 +17,6 @@ package main
 // stops the relay.
 
 import (
-	"context"
 	"errors"
 	"net"
 	"net/http"
@@ -139,8 +138,17 @@ func jlandInternetUp() (string, error) {
 }
 
 // jlandInternetStop closes the relay and its funnel. The funnel is left alone
-// when Screen Share has taken it back.
-func jlandInternetStop() {
+// when Screen Share has taken it back. It waits for the Tailscale CLI, so the
+// app-exit Cleanup and a failed host use it; a session leaving the game uses
+// jlandInternetStopAsync instead.
+func jlandInternetStop() { jlandInternetStopMode(false) }
+
+// jlandInternetStopAsync closes the local relay at once and takes the funnel
+// down on its own goroutine, so leaving the game never waits on the Tailscale
+// CLI (which can take up to its timeout when tailscaled is slow).
+func jlandInternetStopAsync() { jlandInternetStopMode(true) }
+
+func jlandInternetStopMode(async bool) {
 	jlandInternet.mu.Lock()
 	on := jlandInternet.on
 	jlandInternet.on, jlandInternet.url, jlandInternet.err = false, "", ""
@@ -150,12 +158,17 @@ func jlandInternetStop() {
 		return
 	}
 	if !castInternetEnabled() {
+		if async {
+			go func() { _, _ = tailscaledRunCLI(20*time.Second, castFunnelOffArgs()...) }()
+			return
+		}
 		_, _ = tailscaledRunCLI(20*time.Second, castFunnelOffArgs()...)
 	}
 }
 
-// jlandInternetCloseServer stops the loopback server, bounded so leaving the
-// world is never held up by a slow request.
+// jlandInternetCloseServer stops the loopback server at once, so leaving the
+// world is never held up by a slow relay request. The funnel is closing too,
+// so no new request can arrive.
 func jlandInternetCloseServer() {
 	jlandInternet.mu.Lock()
 	srv := jlandInternet.srv
@@ -164,9 +177,7 @@ func jlandInternetCloseServer() {
 	if srv == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	_ = srv.Close()
 }
 
 // jlandRelayInvite reads the invite of a host that runs its own relay:
@@ -204,7 +215,7 @@ func jlandNetHostInternet(config *Config) error {
 		return err
 	}
 	if err := jlandNetHostWith(config, url); err != nil {
-		jlandInternetStop()
+		jlandInternetStopAsync()
 		return err
 	}
 	return nil

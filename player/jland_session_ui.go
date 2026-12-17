@@ -92,6 +92,11 @@ var jlandUI struct {
 	chatTotal   int
 	chatVisible int
 
+	// resumePause is true while the sheet was opened from the pause menu
+	// (Start → Multiplayer), so closing it returns to the pause sheet rather
+	// than dropping straight back into the world.
+	resumePause bool
+
 	rowsAt    uint64
 	rowSig    string
 	rowsW     int32 // the view the rows were built for
@@ -514,6 +519,7 @@ func jlandSheetRefresh(now uint64) {
 // looking for sessions on the Wi-Fi.
 func jlandOpenSessionSheet() {
 	jlandUI.sheet = jlandSheetSession
+	jlandUI.resumePause = false
 	jlandUI.focus = 0
 	jlandUI.rows = nil
 	jlandUI.rowSig = ""
@@ -555,6 +561,13 @@ func jlandCloseSheet() {
 	// Nothing is on screen to show a scan's finds, so stop asking the Wi-Fi.
 	if !jlandNet.active() {
 		jlandStopDiscovery()
+	}
+	// Opened from the pause menu: closing the sheet returns to the pause sheet.
+	if jlandUI.resumePause {
+		jlandUI.resumePause = false
+		jlandRT.paused = true
+		jlandRT.pauseFocus = 0
+		jlandRT.newArmedAt = 0
 	}
 	PlayBackSound()
 }
@@ -891,9 +904,9 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+6)
 }
 
-// jlandChatBoxFill is the translucent surface of the chat box and the corner
-// feed chips: the world underneath shows through, so gameplay stays visible.
-func jlandChatBoxFill() sdl.Color { return WithAlpha(overlayCardFill(), 150) }
+// jlandChatBoxFill is the opaque surface of the chat box and the corner feed
+// chips: the world underneath never shows through the chat text.
+func jlandChatBoxFill() sdl.Color { return overlayCardFill() }
 
 // jlandChatSheetInfo names the chat box's header.
 func jlandChatSheetInfo() (string, string) {
@@ -923,6 +936,7 @@ func jlandChatScrollBy(delta int) {
 	if jlandUI.sheet != jlandSheetChat {
 		return
 	}
+	before := jlandUI.chatScroll
 	jlandUI.chatScroll += delta
 	if jlandUI.chatScroll < 0 {
 		jlandUI.chatScroll = 0
@@ -930,7 +944,10 @@ func jlandChatScrollBy(delta int) {
 	if maxScroll := jlandUI.chatTotal - jlandUI.chatVisible; jlandUI.chatScroll > maxScroll {
 		jlandUI.chatScroll = max(0, maxScroll)
 	}
-	PlayNavSound()
+	// No click when the log is already at its end or fits the box.
+	if jlandUI.chatScroll != before {
+		PlayNavSound()
+	}
 }
 
 // jlandDrawChatBox paints the full chat box: an opaque card over the dimmed
@@ -948,12 +965,12 @@ func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		return
 	}
 
-	cardW := min(view.W/3, int32(360))
-	cardH := min(view.H/3, int32(260))
+	cardW := min(view.W-32, int32(1120))
+	cardH := view.H - 16
 	if cardW <= 0 || cardH <= 0 {
 		return
 	}
-	card := sdl.Rect{X: view.X + view.W - cardW - 16, Y: view.Y + view.H - cardH - 16, W: cardW, H: cardH}
+	card := sdl.Rect{X: view.X + (view.W-cardW)/2, Y: view.Y + 8, W: cardW, H: cardH}
 	jlandUI.card = card
 
 	title, detail := jlandChatSheetInfo()
@@ -995,6 +1012,7 @@ func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		logH = int32(hintFont.Height()) + 8
 	}
 
+	drawOverlayScrim(r)
 	drawGlassSheet(r, card, jlandChatBoxFill())
 	drawOverlayCardAccent(r, card.X, card.Y, card.W)
 	UIPageHeaderDraw(r, config, overlayHeaderOnCard(header, card))
@@ -1111,6 +1129,9 @@ func jlandDrawChatFeed(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom
 	// player's own choice now — hold L2 (jlandToggleChatFeed).
 	if jlandUI.chatHidden {
 		hint := "Chat hidden · hold L2"
+		if jlandRT.keyboard {
+			hint = "Chat hidden · press H"
+		}
 		tw, th := measureText(font, hint)
 		chip := sdl.Rect{X: view.X + 10, Y: hudBottom - th - 12, W: tw + 16, H: th + 6}
 		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatBoxFill())

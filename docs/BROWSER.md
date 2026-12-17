@@ -120,10 +120,13 @@ they were, and Select still opens the menu. The choice is the
   and merge; CSS `filter: url(#id)` uses the same filters on HTML elements)
   and fills or strokes them with `<pattern>` tiles and `stroke-dasharray` dashes. Markers on paths, lines, polylines and polygons draw arrowheads and dots. External SVG sprite sheets
   (`<use href="icons.svg#id">`) are fetched and their symbols drawn too. CSS masks (`mask-image`,
-  `-webkit-mask-image` and the `mask` shorthand) fade an element's background,
-  text and children through a linear, radial or conic gradient or a picture
-  mask, by alpha or luminance, so a hero's fade-out edge or a soft image mask
-  draws as the page asks. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
+  `-webkit-mask-image` and the `mask` shorthand, with up to four comma-separated
+  layers combined by `mask-composite`: add, subtract, intersect or exclude)
+  fade an element's background, text and children through linear, radial or
+  conic gradients or picture masks, by alpha or luminance per layer, so a
+  hero's fade-out edge, a soft image mask or a cut-out icon mask draws as the
+  page asks. `clip-path` clips the element's surface to `inset()`, `circle()`,
+  `ellipse()`, `polygon()` or an SVG `path()` with nonzero or evenodd fill. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
   exactly what is drawn.
 * Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
   so a WebP hero picture or card photo draws even where SDL_image has no
@@ -217,6 +220,22 @@ they were, and Select still opens the menu. The choice is the
   faded element by element with its transform dropped. A box inside an `opacity`
   group whose element is not itself a layer (a plain translucent wrapper without
   a height) keeps its old element-by-element painting.
+
+  Three dimensions are composited too (`player/webpage_transform3d.go`): a
+  layer with `rotateX()`, `rotateY()`, `rotateZ()`, `rotate3d()`,
+  `translateZ()`, `translate3d()`, `scaleZ()`, `scale3d()`, `matrix3d()`, the
+  individual `rotate`/`scale`/`translate` properties with a z component, or
+  `perspective()` in its transform list paints into its surface and that
+  surface is projected as a textured triangle mesh through its 4x4 matrix with
+  perspective-correct texture coordinates. A parent's `perspective` and
+  `perspective-origin` project transformed child layers — including a
+  2D-transformed child — toward the eye point, so a `translateZ()` child grows
+  and a `rotateY()` card becomes a trapezoid while its place in the layout
+  stays fixed. `backface-visibility: hidden` drops a surface turned away from
+  the viewer, `transform-origin` takes a third z value, `transform-box:
+  content-box`/`fill-box`/`view-box` picks the origin box, and
+  `transform-style: preserve-3d` chains nested 3D layers through their
+  ancestors' matrices.
 
   A child of a translucent element that becomes a layer of its own — an
   absolutely or relatively positioned badge, a translated card or badge — is

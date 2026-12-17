@@ -50,6 +50,7 @@ extern char *strptime(const char *, const char *, struct tm *);
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sched.h>
+#include <sys/file.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -492,6 +493,53 @@ static int jview_stacksChildren(const RtView *v) {
     return 1;
 }
 static int rtv_textCellH(const RtView *v) { return v->textSizePx > 0 ? v->textSizePx : 8; }
+/* Text metrics shared by the measure pass and the draw pass. Every glyph is
+ * a 5x7 cell scaled so its height matches the view's text size; characters
+ * are 6 cells apart (one cell of gap) and a line is 8 cells tall. UTF-8 is
+ * stepped by code point so a multi-byte character counts as one cell, not
+ * as its byte count. */
+static int rtv_textScale(int cell) {
+    int s;
+    if (cell <= 8) return 1;
+    s = (cell + 3) / 7;
+    if (s < 1) s = 1;
+    if (s > 24) s = 24;
+    return s;
+}
+static int rtv_utf8Next(const char *s, int *cp) {
+    unsigned char c;
+    int n, i;
+    if (!s || !*s) { if (cp) *cp = 0; return 0; }
+    c = (unsigned char)s[0];
+    if (c < 0x80) { if (cp) *cp = c; return 1; }
+    if ((c & 0xE0) == 0xC0) { n = 2; *cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { n = 3; *cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { n = 4; *cp = c & 0x07; }
+    else { if (cp) *cp = 0xFFFD; return 1; }
+    for (i = 1; i < n; i++) {
+        if (((unsigned char)s[i] & 0xC0) != 0x80) break;
+        *cp = (*cp << 6) | ((unsigned char)s[i] & 0x3F);
+    }
+    return i;
+}
+static int rtv_textLines(const char *s) {
+    int n = 1;
+    if (!s) return 1;
+    while (*s) { if (*s == '\n') n++; s++; }
+    return n > 0 ? n : 1;
+}
+static int rtv_textMaxChars(const char *s) {
+    int best = 0, cur = 0, cp;
+    if (!s) return 0;
+    while (*s) {
+        if (*s == '\n') { if (cur > best) best = cur; cur = 0; s++; continue; }
+        if (*s == '\r') { s++; continue; }
+        { int n = rtv_utf8Next(s, &cp); s += n > 0 ? n : 1; cur++; }
+    }
+    if (cur > best) best = cur;
+    return best;
+}
+static int rtv_textLineH(const RtView *v) { return 8 * rtv_textScale(rtv_textCellH(v)); }
 /* ListView, whose rows come from the app's adapter: the measure and layout
  * passes are above the widget code, so its three hooks are declared here and
  * implemented with the widget. Each answers 0 for a view that is not a list
@@ -514,8 +562,10 @@ static void rtv_measure(RtView *v, int availW, int availH) {
      * the two MeasureSpecs Android passes and its setMeasuredDimension is what
      * the parent then places. */
     if (v->kind == APAK_KIND_TEXT) {
-        contentW = (int)strlen(v->text) * 8;
-        contentH = rtv_textCellH(v);
+        int sc = rtv_textScale(rtv_textCellH(v));
+        int chars = rtv_textMaxChars(v->text);
+        contentW = (chars > 0 ? chars * 6 * sc - sc : 0) + v->padL + v->padR;
+        contentH = rtv_textLines(v->text) * rtv_textLineH(v) + v->padT + v->padB;
     } else if (v->kind == APAK_KIND_UNAVAILABLE) {
         contentW = 120; contentH = 20;
     } else if (lvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH)) {
@@ -4276,6 +4326,28 @@ static const unsigned char kGlyphQuestion[7] = {0x0E, 0x11, 0x01, 0x02, 0x04, 0,
 static const unsigned char kGlyphParenOpen[7] = {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02};
 static const unsigned char kGlyphParenClose[7] = {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08};
 static const unsigned char kGlyphPercent[7] = {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03};
+static const unsigned char kGlyphEquals[7] = {0, 0, 0x1F, 0, 0x1F, 0, 0};
+static const unsigned char kGlyphUnderscore[7] = {0, 0, 0, 0, 0, 0, 0x1F};
+static const unsigned char kGlyphStar[7] = {0, 0x04, 0x15, 0x0E, 0x15, 0x04, 0};
+static const unsigned char kGlyphHash[7] = {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A};
+static const unsigned char kGlyphAt[7] = {0x0E, 0x11, 0x17, 0x15, 0x17, 0x10, 0x0E};
+static const unsigned char kGlyphAmp[7] = {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D};
+static const unsigned char kGlyphQuote[7] = {0x0A, 0x0A, 0x0A, 0, 0, 0, 0};
+static const unsigned char kGlyphApos[7] = {0x04, 0x04, 0x08, 0, 0, 0, 0};
+static const unsigned char kGlyphSemi[7] = {0, 0x0C, 0x0C, 0, 0x0C, 0x04, 0x08};
+static const unsigned char kGlyphLt[7] = {0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02};
+static const unsigned char kGlyphGt[7] = {0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08};
+static const unsigned char kGlyphBracketOpen[7] = {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E};
+static const unsigned char kGlyphBracketClose[7] = {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E};
+static const unsigned char kGlyphBraceOpen[7] = {0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02};
+static const unsigned char kGlyphBraceClose[7] = {0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08};
+static const unsigned char kGlyphBar[7] = {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04};
+static const unsigned char kGlyphTilde[7] = {0, 0, 0x08, 0x15, 0x02, 0, 0};
+static const unsigned char kGlyphCaret[7] = {0x04, 0x0A, 0x11, 0, 0, 0, 0};
+static const unsigned char kGlyphDollar[7] = {0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04};
+static const unsigned char kGlyphBackslash[7] = {0x10, 0x08, 0x08, 0x04, 0x02, 0x02, 0x01};
+static const unsigned char kGlyphBacktick[7] = {0x08, 0x04, 0x02, 0, 0, 0, 0};
+static const unsigned char kGlyphBox[7] = {0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F};
 /* The glyph a character has in the built-in font, or NULL when the font has
  * none (then the canvas keeps the filled cell it has always drawn). */
 static const unsigned char *glyph5x7(char ch) {
@@ -4287,15 +4359,57 @@ static const unsigned char *glyph5x7(char ch) {
     case '.': return kGlyphDot;
     case ',': return kGlyphComma;
     case ':': return kGlyphColon;
+    case ';': return kGlyphSemi;
     case '-': return kGlyphDash;
     case '+': return kGlyphPlus;
     case '/': return kGlyphSlash;
+    case '\\': return kGlyphBackslash;
     case '!': return kGlyphBang;
     case '?': return kGlyphQuestion;
     case '(': return kGlyphParenOpen;
     case ')': return kGlyphParenClose;
     case '%': return kGlyphPercent;
+    case '=': return kGlyphEquals;
+    case '_': return kGlyphUnderscore;
+    case '*': return kGlyphStar;
+    case '#': return kGlyphHash;
+    case '@': return kGlyphAt;
+    case '&': return kGlyphAmp;
+    case '"': return kGlyphQuote;
+    case '\'': return kGlyphApos;
+    case '<': return kGlyphLt;
+    case '>': return kGlyphGt;
+    case '[': return kGlyphBracketOpen;
+    case ']': return kGlyphBracketClose;
+    case '{': return kGlyphBraceOpen;
+    case '}': return kGlyphBraceClose;
+    case '|': return kGlyphBar;
+    case '~': return kGlyphTilde;
+    case '^': return kGlyphCaret;
+    case '$': return kGlyphDollar;
+    case '`': return kGlyphBacktick;
     default: return NULL;
+    }
+}
+/* A code point in the built-in font: ASCII directly, common typographic
+ * characters mapped to the letter or mark they stand for, and everything
+ * else an outlined box rather than nothing at all. */
+static const unsigned char *glyphForCp(int cp) {
+    if (cp <= 0) return NULL;
+    if (cp < 128) return glyph5x7((char)cp);
+    switch (cp) {
+    case 0x00A0: return kGlyphSpace;
+    case 0x00B7: case 0x2022: return kGlyphDot;
+    case 0x00D7: return glyph5x7('x');
+    case 0x00F7: return kGlyphSlash;
+    case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2212: return kGlyphDash;
+    case 0x2018: case 0x2019: return kGlyphApos;
+    case 0x201C: case 0x201D: return kGlyphQuote;
+    case 0x2026: return kGlyphDot;
+    case 0x20AC: return glyph5x7('E');
+    case 0x2190: return kGlyphLt;
+    case 0x2192: return kGlyphGt;
+    default: return kGlyphBox;
     }
 }
 /* One canvas pixel of the glyph, in the paint's colour and alpha, at the
@@ -4404,42 +4518,170 @@ static void rtvFill(int l, int t, int r, int b, uint32_t color) {
     }
 }
 /* The canvas's glyph is a filled cell (this framebuffer has no font). A
- * TextView draws its text as those cells, scaled by its textSize and in its
- * own colour, which is what makes an inflated layout's text visible. */
+ * TextView and a Toolbar's title draw their text from the same built-in 5x7
+ * glyphs the canvas uses, scaled to the text size and in the view's colour,
+ * so a screen's labels are readable letters and not rows of empty boxes. */
+static void fbDrawGlyphBox(const unsigned char *g, int x, int y, int scale,
+                           uint32_t color, int cl, int ct, int cr, int cb) {
+    int col, row;
+    if (!g) g = kGlyphBox;
+    for (row = 0; row < 7; row++) {
+        for (col = 0; col < 5; col++) {
+            int x0, y0, x1, y1;
+            if (!(g[row] & (0x10u >> col))) continue;
+            x0 = x + col * scale; y0 = y + row * scale;
+            x1 = x0 + scale; y1 = y0 + scale;
+            if (x0 < cl) x0 = cl;
+            if (y0 < ct) y0 = ct;
+            if (x1 > cr) x1 = cr;
+            if (y1 > cb) y1 = cb;
+            if (x1 > x0 && y1 > y0) rtvFill(x0, y0, x1, y1, color);
+        }
+    }
+}
+static void fbDrawTextIn(const char *s, uint32_t color, int sizePx, int gravity,
+                         int l, int t, int r, int b) {
+    int cell = sizePx > 0 ? sizePx : 8;
+    int scale = rtv_textScale(cell);
+    int adv = 6 * scale, lineH = 8 * scale;
+    int lines, maxChars, totalW, totalH, x0, cy, line = 0, gx, cp;
+    const char *p;
+    if (!s || !*s || r <= l || b <= t) return;
+    if (((color >> 24) & 0xffu) == 0) return;
+    lines = rtv_textLines(s);
+    maxChars = rtv_textMaxChars(s);
+    totalW = maxChars > 0 ? maxChars * adv - scale : 0;
+    totalH = lines * lineH - scale;
+    x0 = l;
+    if (gravity & 1) {
+        if (totalW < r - l) x0 = l + ((r - l) - totalW) / 2;
+    } else if ((gravity & 0x07) == 0x05) {
+        if (totalW < r - l) x0 = r - totalW;
+    }
+    cy = t;
+    if ((gravity & 0x10) && totalH < b - t) cy = t + ((b - t) - totalH) / 2;
+    else if ((gravity & 0x70) == 0x50 && totalH < b - t) cy = b - totalH;
+    if (cy < t) cy = t;
+    p = s;
+    gx = x0;
+    while (*p) {
+        int n;
+        if (*p == '\n') { line++; gx = x0; p++; continue; }
+        if (*p == '\r') { p++; continue; }
+        n = rtv_utf8Next(p, &cp);
+        if (n <= 0) break;
+        if (cy + line * lineH >= b) break;
+        if (gx + 5 * scale <= r)
+            fbDrawGlyphBox(glyphForCp(cp), gx, cy + line * lineH, scale, color, l, t, r, b);
+        gx += adv;
+        p += n;
+    }
+}
 static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
-    const char *s = v->text;
-    int cell = v->textSizePx > 0 ? v->textSizePx : 8;
-    int scale = cell / 8;
-    int adv, x, y, i, chars;
+    int il = l + v->padL, it = t + v->padT, ir = r - v->padR, ib = b - v->padB;
     uint32_t color = v->textColor ? v->textColor : 0xFFFFFFFFu;
-    if (scale < 1) scale = 1;
-    if (scale > 4) scale = 4;
-    adv = 6 * scale;
-    chars = (int)strlen(s);
-    if (chars > 4096) chars = 4096;
-    y = t + v->padT;
-    if (y + 7 * scale > b) y = b - 7 * scale;
-    if (y < t) y = t;
-    x = l + v->padL;
-    if ((v->gravity & 0x11) == 0x11) {
-        int tw = chars * adv;
-        if (tw < r - l) x = l + ((r - l) - tw) / 2;
-    } else if ((v->gravity & 0x05) == 0x05) {
-        int tw = chars * adv;
-        if (tw < r - l) x = r - tw;
+    if (ir <= il || ib <= it) return;
+    fbDrawTextIn(v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+}
+/* Toolbar's own state: the title, subtitle and navigation icon an app (or the
+ * AppCompat ActionBar wrapper) sets on a Toolbar and the draw pass paints in
+ * the bar. Toolbar.setTitle used to be a no-op, which is why a screen with a
+ * toolbar had no heading at all. */
+typedef struct RtToolbarState {
+    ApakJObject *owner;
+    char title[192];
+    char subtitle[192];
+    int hasTitle, hasSubtitle;
+    uint32_t navIconRes;
+    ApakJObject *navIcon;
+} RtToolbarState;
+#define RT_TOOLBAR_SLOTS 64
+static RtToolbarState g_toolbars[RT_TOOLBAR_SLOTS];
+static ApakJObject *g_activityTitle;
+static RtToolbarState *toolbarStateFor(ApakJObject *owner, int create) {
+    int i, freeSlot = -1;
+    if (!owner) return NULL;
+    for (i = 0; i < RT_TOOLBAR_SLOTS; i++) {
+        if (g_toolbars[i].owner == owner) return &g_toolbars[i];
+        if (!g_toolbars[i].owner && freeSlot < 0) freeSlot = i;
     }
-    for (i = 0; i < chars; i++) {
-        int gx = x + i * adv;
-        if (gx + 5 * scale > r - v->padR) break;
-        /* a glyph cell with its counter cut out, so text reads as text and
-         * not as a solid bar. A faded view keeps its cells solid: cutting a
-         * counter out of a translucent cell would composite the background
-         * twice and ring the glyph. */
-        rtvFill(gx, y, gx + 5 * scale, y + 7 * scale, color);
-        if (scale >= 1 && g_viewAlpha255 >= 255)
-            rtvFill(gx + 2 * scale, y + 2 * scale, gx + 4 * scale, y + 5 * scale,
-                    v->bgColor ? v->bgColor : 0xFF000000u);
+    if (!create || freeSlot < 0) return NULL;
+    memset(&g_toolbars[freeSlot], 0, sizeof g_toolbars[freeSlot]);
+    g_toolbars[freeSlot].owner = owner;
+    return &g_toolbars[freeSlot];
+}
+static int rtvIsToolbar(void *owner) {
+    const char *n;
+    if (!owner) return 0;
+    n = apak_jniClassName(apak_jniClassOf((ApakJObject *)owner));
+    return n && strstr(n, "Toolbar") != NULL;
+}
+static uint32_t fbSamplePixel(int x, int y) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= g_fb_w) x = g_fb_w - 1;
+    if (y >= g_fb_h) y = g_fb_h - 1;
+    if (!g_fb || g_fb_w <= 0 || g_fb_h <= 0) return 0xFF000000u;
+    return g_fb[(size_t)y * g_fb_w + x];
+}
+static uint32_t fbContrastText(uint32_t bg) {
+    unsigned r = (bg >> 16) & 0xffu, g = (bg >> 8) & 0xffu, b = bg & 0xffu;
+    unsigned lum = (r * 299u + g * 587u + b * 114u) / 1000u;
+    return lum > 150u ? 0xFF212121u : 0xFFFFFFFFu;
+}
+static void fbDrawToolbar(void *owner, const RtView *v, int l, int t, int r, int b) {
+    RtToolbarState *ts = toolbarStateFor((ApakJObject *)owner, 0);
+    const char *title = "", *sub = "";
+    char titleBuf[192];
+    int hasTitle = 0, hasSub = 0, nav, h, titlePx, subPx, scaleT, scaleS;
+    int lineT, lineS, totalH, y0, left, right;
+    uint32_t color;
+    if (ts) {
+        if (ts->hasTitle) { title = ts->title; hasTitle = 1; }
+        if (ts->hasSubtitle) { sub = ts->subtitle; hasSub = 1; }
     }
+    if ((!hasTitle || !title[0]) && g_activityTitle) {
+        const char *at = apak_jniStringUtf(g_activityTitle);
+        if (at && *at) {
+            snprintf(titleBuf, sizeof titleBuf, "%s", at);
+            title = titleBuf;
+            hasTitle = 1;
+        }
+    }
+    if ((!hasTitle || !title[0]) && (!hasSub || !sub[0])) return;
+    h = b - t;
+    if (h <= 0 || r <= l) return;
+    color = fbContrastText(fbSamplePixel(r - 3, t + 3));
+    nav = ts && (ts->navIconRes || ts->navIcon);
+    left = l + (nav ? h * 3 / 4 : 16) + v->padL;
+    if (left < l + 8) left = l + 8;
+    right = r - 16 - v->padR;
+    if (right <= left) return;
+    titlePx = h * 32 / 100;
+    if (titlePx < 12) titlePx = 12;
+    if (titlePx > 36) titlePx = 36;
+    scaleT = rtv_textScale(titlePx);
+    lineT = 7 * scaleT;
+    subPx = titlePx * 70 / 100;
+    if (subPx < 9) subPx = 9;
+    scaleS = rtv_textScale(subPx);
+    lineS = 7 * scaleS;
+    if (hasTitle && title[0] && hasSub && sub[0]) {
+        totalH = lineT + 3 + lineS;
+        y0 = t + (h - totalH) / 2;
+        if (y0 < t) y0 = t;
+        fbDrawTextIn(title, color, titlePx, 0x03, left, y0, right, y0 + lineT);
+        fbDrawTextIn(sub, color, subPx, 0x03, left, y0 + lineT + 3, right, b);
+    } else if (hasTitle && title[0]) {
+        y0 = t + (h - lineT) / 2;
+        if (y0 < t) y0 = t;
+        fbDrawTextIn(title, color, titlePx, 0x03, left, y0, right, y0 + lineT);
+    } else {
+        y0 = t + (h - lineS) / 2;
+        if (y0 < t) y0 = t;
+        fbDrawTextIn(sub, color, subPx, 0x03, left, y0, right, y0 + lineS);
+    }
+    if (nav) fbDrawTextIn("<", color, h * 40 / 100 < 12 ? 12 : h * 40 / 100, 0x11, l + 8, t, left - 4, b);
 }
 /* Call a method the APK's own DEX declares on an object. A framework object
  * answers 0, so the caller keeps the native behaviour; a custom View's
@@ -4583,6 +4825,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     if (v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) {
         if (v->text[0]) fbDrawTextView(v, l, t, r, b);
     }
+    if (rtvIsToolbar(g->owner)) fbDrawToolbar(g->owner, v, l, t, r, b);
     if (v->srcResId || v->srcPx) {
         /* An ImageView's picture, placed and scaled by its scale type. The
          * default (FIT_CENTER) is the framework's: the whole picture, scaled
@@ -9013,6 +9256,7 @@ IMPL(bf_decodeResourceOpts) {
 }
 typedef struct LayerState {
     ApakJObject **layers;
+    int *ids;              /* LayerDrawable.setId layer ids, 0 = NO_ID */
     int count;
     int cap;
 } LayerState;
@@ -9023,6 +9267,7 @@ static void layerStateFree(void *p) {
     for (i = 0; i < ls->count; i++)
         if (ls->layers && ls->layers[i]) apak_jniRelease(ls->layers[i]);
     free(ls->layers);
+    free(ls->ids);
     free(ls);
 }
 static LayerState *layerOf(ApakJObject *o, int create) {
@@ -9039,12 +9284,17 @@ static int layerAdd(LayerState *ls, ApakJObject *d) {
     if (ls->count == ls->cap) {
         int cap = ls->cap ? ls->cap * 2 : 4;
         ApakJObject **grown = (ApakJObject **)realloc(ls->layers, (size_t)cap * sizeof *grown);
+        int *gids;
         if (!grown) return -1;
         ls->layers = grown;
+        gids = (int *)realloc(ls->ids, (size_t)cap * sizeof *gids);
+        if (!gids) return -1;
+        ls->ids = gids;
         ls->cap = cap;
     }
     idx = ls->count++;
     ls->layers[idx] = d ? apak_jniRetain(d) : NULL;
+    ls->ids[idx] = 0;
     return idx;
 }
 IMPL(res_getDrawable_theme) { res_getDrawable(c); }
@@ -23291,6 +23541,72 @@ static void act_setContentViewId(ApakJCall *c);
 static void inflater_inflate2(ApakJCall *c);
 static void inflater_inflate3(ApakJCall *c);
 static void view_inflate_static(ApakJCall *c);
+/* View/TextView state handlers defined with the widget tables below. */
+static void view_setBackgroundResource(ApakJCall *c);
+static void view_getTag(ApakJCall *c);
+static void view_setTag(ApakJCall *c);
+static void view_getVisibility(ApakJCall *c);
+static void view_noop(ApakJCall *c);
+static void view_ret_false(ApakJCall *c);
+static void view_setSaveEnabled(ApakJCall *c);
+static void view_isSaveEnabled(ApakJCall *c);
+static void view_setDuplicateParentStateEnabled(ApakJCall *c);
+static void view_isDuplicateParentStateEnabled(ApakJCall *c);
+static void view_isLayoutRequested(ApakJCall *c);
+static void view_setPaddingRelative(ApakJCall *c);
+static void view_getPaddingStart(ApakJCall *c);
+static void view_getPaddingEnd(ApakJCall *c);
+static void view_getScrollX(ApakJCall *c);
+static void view_getScrollY(ApakJCall *c);
+static void view_scrollTo(ApakJCall *c);
+static void view_scrollBy(ApakJCall *c);
+static void view_setActivated(ApakJCall *c);
+static void view_isActivated(ApakJCall *c);
+static void view_setPressed(ApakJCall *c);
+static void view_isPressed(ApakJCall *c);
+static void tv_addLayoutChange(ApakJCall *c);
+static void tv_removeLayoutChange(ApakJCall *c);
+static void view_setPivotX(ApakJCall *c);
+static void view_setPivotY(ApakJCall *c);
+static void view_getPivotX(ApakJCall *c);
+static void view_getPivotY(ApakJCall *c);
+static void view_setScaleX(ApakJCall *c);
+static void view_setScaleY(ApakJCall *c);
+static void view_getScaleX(ApakJCall *c);
+static void view_getScaleY(ApakJCall *c);
+static void view_setClipToOutline(ApakJCall *c);
+static void view_getClipToOutline(ApakJCall *c);
+static void view_getLayoutTransition(ApakJCall *c);
+static void view_getHorizontalScrollBarEnabled(ApakJCall *c);
+static void view_computeVerticalScrollOffset(ApakJCall *c);
+static void view_computeVerticalScrollExtent(ApakJCall *c);
+static void view_computeVerticalScrollRange(ApakJCall *c);
+static void tv_setTextColorState(ApakJCall *c);
+static void tv_getTextColors(ApakJCall *c);
+static void tv_setTextSizeUnit(ApakJCall *c);
+static void tv_setHint(ApakJCall *c);
+static void tv_getHint(ApakJCall *c);
+static void tv_noop(ApakJCall *c);
+static void tv_ret_null(ApakJCall *c);
+static void tv_one_float(ApakJCall *c);
+static void tv_setTextAppearanceInt(ApakJCall *c);
+static void tv_setTextAppearanceCtx(ApakJCall *c);
+static void tv_getMaxLines(ApakJCall *c);
+static void tv_setMaxLines(ApakJCall *c);
+static void tv_setLines(ApakJCall *c);
+static void tv_getLineCount(ApakJCall *c);
+static void tv_setAllCaps(ApakJCall *c);
+static void tv_setInputType(ApakJCall *c);
+static void tv_getInputType(ApakJCall *c);
+static void tv_isFocusable(ApakJCall *c);
+static void tv_setKeyListener(ApakJCall *c);
+static void tv_getKeyListener(ApakJCall *c);
+static void tv_setLetterSpacing(ApakJCall *c);
+static void tv_getLetterSpacing(ApakJCall *c);
+static void cd_init0(ApakJCall *c);
+static void cd_init(ApakJCall *c);
+static void cd_setColor(ApakJCall *c);
+static void cd_getColor(ApakJCall *c);
 /* The framework FragmentManager (Activity.getFragmentManager(), API 11+): a
  * splash screen asks it for a fragment by tag and null-checks the answer. No
  * fragment is ever added here (no layout carries a <fragment> yet), so the
@@ -23953,6 +24269,24 @@ typedef struct ViewExtra {
     ApakJObject *ratingListener;
     ApakJObject *buttonDrawable;
     float elevation;       /* setElevation, in px */
+    /* General View state the framework and the support libraries read back. */
+    ApakJObject *tag;      /* setTag(Object) */
+    int scrollX, scrollY;
+    int activated, pressed;
+    float scaleX, scaleY, pivotX, pivotY;
+    int clipToOutline;
+    int saveEnabled, saveEnabledSet;
+    int duplicateParentState;
+    /* TextView state read back by app code and by androidx support widgets. */
+    char hint[128];
+    int maxLines;          /* 0 = unset (Integer.MAX_VALUE) */
+    int lineCount;
+    int inputType;
+    int allCaps;
+    float letterSpacing;
+    ApakJObject *keyListener;
+    ApakJObject *layoutChange;
+    int progress, progressMax, progressIndeterminate;
 } ViewExtra;
 static ViewExtra *g_viewExtra;
 static int g_viewExtraCap;
@@ -24279,7 +24613,47 @@ IMPL(view_setBackgroundDrawable) {
     int i = viewExtraSlot(c->self);
     if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, ARG(0));
 }
-IMPL(view_getBackgroundDrawable) { RETO(VIEW_SLOT(bg)); }
+static ApakJObject *colorDrawableMake(int32_t color) {
+    ApakJObject *o = apak_jniNewInstance("android/graphics/drawable/ColorDrawable");
+    if (o) setInt(o, "color", color);
+    return o;
+}
+/* View.getBackground must not answer null once the view has a background: a
+ * layout's android:background was a colour or a resource the draw pass knew,
+ * but the ViewExtra slot was empty, so Material's widgets and app code that
+ * wrap or tint the background got null back and often threw. A stored
+ * Drawable is returned as it is; otherwise the colour or resource becomes a
+ * ColorDrawable holding its colour. */
+IMPL(view_getBackgroundDrawable) {
+    ApakJObject *b = VIEW_SLOT(bg);
+    RtViewGroup *g;
+    int i;
+    if (b) { RETO(b); return; }
+    g = jview_get(c->self);
+    if (!g) { RETO(NULL); return; }
+    i = viewExtraSlot(c->self);
+    if (g->base.bgResId) {
+        ResEntry *e = res_get((int)g->base.bgResId, 0);
+        if (e && e->drawable) {
+            if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, e->drawable);
+            RETO(e->drawable);
+            return;
+        }
+        if (e) {
+            ApakJObject *cd = colorDrawableMake((int32_t)e->color);
+            if (i >= 0 && cd) viewSetObj(c->self, &g_viewExtra[i].bg, cd);
+            RETO(cd);
+            return;
+        }
+    }
+    if (g->base.bgColor) {
+        ApakJObject *cd = colorDrawableMake((int32_t)g->base.bgColor);
+        if (i >= 0 && cd) viewSetObj(c->self, &g_viewExtra[i].bg, cd);
+        RETO(cd);
+        return;
+    }
+    RETO(NULL);
+}
 IMPL(view_getParent) { RETO(VIEW_SLOT(parent)); }
 IMPL(view_setContentDescription) {
     int i = viewExtraSlot(c->self);
@@ -24889,7 +25263,7 @@ static const ApakJMethodDef kView[] = {
     M("getRight", "()I", view_right), M("getBottom", "()I", view_bottom),
     M("getRootView", "()Landroid/view/View;", view_self), M("requestFocus", "()Z", act_true),
     M("getContext", "()Landroid/content/Context;", view_context), M("post", "(Ljava/lang/Runnable;)Z", view_post),
-    M("setBackgroundColor", "(I)V", view_setBgColor), M("setBackgroundResource", "(I)V", obj_noop),
+    M("setBackgroundColor", "(I)V", view_setBgColor), M("setBackgroundResource", "(I)V", view_setBackgroundResource),
     M("setPadding", "(IIII)V", view_setPadding), M("setVisibility", "(I)V", view_setVisibility),
     M("getPaddingLeft", "()I", view_getPaddingLeft), M("getPaddingTop", "()I", view_getPaddingTop),
     M("getPaddingRight", "()I", view_getPaddingRight), M("getPaddingBottom", "()I", view_getPaddingBottom),
@@ -24921,6 +25295,54 @@ static const ApakJMethodDef kView[] = {
     M("setFocusable", "(Z)V", obj_noop), M("setFocusableInTouchMode", "(Z)V", obj_noop),
     M("setSelected", "(Z)V", obj_noop), M("isSelected", "()Z", act_false),
     M("setOnGenericMotionListener", "(Landroid/view/View$OnGenericMotionListener;)V", view_setOnGeneric),
+    /* State the framework and androidx set on a view and read back: tags,
+     * visibility, scrolling, activation, transforms, focus and scroll bars. */
+    M("getTag", "()Ljava/lang/Object;", view_getTag), M("setTag", "(Ljava/lang/Object;)V", view_setTag),
+    M("getVisibility", "()I", view_getVisibility),
+    M("setSaveFromParentEnabled", "(Z)V", view_noop), M("setSaveEnabled", "(Z)V", view_setSaveEnabled),
+    M("isSaveEnabled", "()Z", view_isSaveEnabled),
+    M("setDuplicateParentStateEnabled", "(Z)V", view_setDuplicateParentStateEnabled),
+    M("isDuplicateParentStateEnabled", "()Z", view_isDuplicateParentStateEnabled),
+    M("cancelPendingInputEvents", "()V", view_noop), M("isLayoutRequested", "()Z", view_isLayoutRequested),
+    M("setPaddingRelative", "(IIII)V", view_setPaddingRelative),
+    M("getPaddingStart", "()I", view_getPaddingStart), M("getPaddingEnd", "()I", view_getPaddingEnd),
+    M("getScrollX", "()I", view_getScrollX), M("getScrollY", "()I", view_getScrollY),
+    M("scrollTo", "(II)V", view_scrollTo), M("scrollBy", "(II)V", view_scrollBy),
+    M("setActivated", "(Z)V", view_setActivated), M("isActivated", "()Z", view_isActivated),
+    M("setPressed", "(Z)V", view_setPressed), M("isPressed", "()Z", view_isPressed),
+    M("jumpDrawablesToCurrentState", "()V", view_noop),
+    M("addOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", tv_addLayoutChange),
+    M("removeOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", tv_removeLayoutChange),
+    M("setPivotX", "(F)V", view_setPivotX), M("setPivotY", "(F)V", view_setPivotY),
+    M("getPivotX", "()F", view_getPivotX), M("getPivotY", "()F", view_getPivotY),
+    M("setScaleX", "(F)V", view_setScaleX), M("setScaleY", "(F)V", view_setScaleY),
+    M("getScaleX", "()F", view_getScaleX), M("getScaleY", "()F", view_getScaleY),
+    M("setClipToOutline", "(Z)V", view_setClipToOutline), M("getClipToOutline", "()Z", view_getClipToOutline),
+    M("isInEditMode", "()Z", view_ret_false),
+    M("getLayoutTransition", "()Landroid/animation/LayoutTransition;", view_getLayoutTransition),
+    M("requestApplyInsets", "()V", view_noop), M("findFocus", "()Landroid/view/View;", ret_null),
+    M("clearFocus", "()V", view_noop), M("saveHierarchyState", "(Landroid/util/SparseArray;)V", view_noop),
+    M("setPointerIcon", "(Landroid/view/PointerIcon;)V", view_noop),
+    M("getPointerIcon", "()Landroid/view/PointerIcon;", ret_null),
+    M("setHorizontalScrollBarEnabled", "(Z)V", view_noop),
+    M("isHorizontalScrollBarEnabled", "()Z", view_getHorizontalScrollBarEnabled),
+    M("setVerticalScrollBarEnabled", "(Z)V", view_noop),
+    M("isVerticalScrollBarEnabled", "()Z", view_getHorizontalScrollBarEnabled),
+    M("setFadingEdgeLength", "(I)V", view_noop), M("setVerticalFadingEdgeEnabled", "(Z)V", view_noop),
+    M("setHorizontalFadingEdgeEnabled", "(Z)V", view_noop),
+    M("computeVerticalScrollOffset", "()I", view_computeVerticalScrollOffset),
+    M("computeVerticalScrollExtent", "()I", view_computeVerticalScrollExtent),
+    M("computeVerticalScrollRange", "()I", view_computeVerticalScrollRange),
+    M("computeHorizontalScrollOffset", "()I", view_computeVerticalScrollOffset),
+    M("computeHorizontalScrollExtent", "()I", view_computeVerticalScrollExtent),
+    M("computeHorizontalScrollRange", "()I", view_computeVerticalScrollRange),
+    M("setNestedScrollingEnabled", "(Z)V", view_noop), M("isNestedScrollingEnabled", "()Z", view_ret_false),
+    M("setHapticFeedbackEnabled", "(Z)V", view_noop), M("setSoundEffectsEnabled", "(Z)V", view_noop),
+    M("setFilterTouchesWhenObscured", "(Z)V", view_noop),
+    M("setDefaultFocusHighlightEnabled", "(Z)V", view_noop),
+    M("getTooltipText", "()Ljava/lang/CharSequence;", ret_null),
+    M("getWindowId", "()I", disp_zero), M("hasWindowFocus", "()Z", view_ret_false),
+    M("isShown", "()Z", act_true),
     END,
 };
 /* Android graphics/view/opengl shim tables */
@@ -25862,8 +26284,8 @@ static const ApakJMethodDef kBitmapDrawable[] = {
     M("getBitmap", "()Landroid/graphics/Bitmap;", ret_null), END,
 };
 static const ApakJMethodDef kColorDrawable[] = {
-    M("<init>", "()V", obj_noop), M("<init>", "(I)V", obj_noop),
-    M("setColor", "(I)V", obj_noop), M("getColor", "()I", disp_zero), END,
+    M("<init>", "()V", cd_init0), M("<init>", "(I)V", cd_init),
+    M("setColor", "(I)V", cd_setColor), M("getColor", "()I", cd_getColor), END,
 };
 static const ApakJMethodDef kGradientDrawable[] = {
     M("<init>", "()V", obj_noop), M("<init>", "(II)V", obj_noop),
@@ -25911,17 +26333,40 @@ static ApakJObject *colorStateListOf(int32_t color) {
     return o;
 }
 IMPL(csl_valueOf) { RETO(colorStateListOf(c->args[0].i)); }
+IMPL(csl_init) {
+    ApakJObject *colorsArr = ARG(1);
+    int32_t len = 0, color = 0;
+    char et = 0;
+    const int *data = colorsArr ? (const int *)apak_jniArrayData(colorsArr, &len, &et) : NULL;
+    if (data && len > 0) color = data[0];
+    setInt(c->self, "color", color);
+}
 IMPL(csl_defaultColor) {
     ApakJValue v;
     memset(&v, 0, sizeof v);
     if (apak_jniFieldGet(c->self, "color", &v) != 0) v.i = 0;
     RETI(v.i);
 }
+IMPL(csl_withAlpha) {
+    int32_t color = getInt(c->self, "color");
+    unsigned a = (unsigned)c->args[0].i & 0xffu;
+    color = (int32_t)(((uint32_t)color & 0x00ffffffu) | (a << 24));
+    RETO(colorStateListOf(color));
+}
+IMPL(csl_isStateful) { RETZ(0); }
 static const ApakJFieldDef kColorStateListFields[] = { F("color", "I"), FEND };
 static const ApakJMethodDef kColorStateList[] = {
+    M("<init>", "([[I[I)V", csl_init),
     S("valueOf", "(I)Landroid/content/res/ColorStateList;", csl_valueOf),
-    M("getColorForState", "([II)I", csl_defaultColor), M("getDefaultColor", "()I", csl_defaultColor), END,
+    M("getColorForState", "([II)I", csl_defaultColor), M("getDefaultColor", "()I", csl_defaultColor),
+    M("withAlpha", "(I)Landroid/content/res/ColorStateList;", csl_withAlpha),
+    M("isStateful", "()Z", csl_isStateful),
+    M("getStates", "()[[I", ret_null), END,
 };
+IMPL(cd_init0) { setInt(c->self, "color", 0); }
+IMPL(cd_init) { setInt(c->self, "color", (int32_t)c->args[0].i); }
+IMPL(cd_setColor) { setInt(c->self, "color", (int32_t)c->args[0].i); }
+IMPL(cd_getColor) { RETI(getInt(c->self, "color")); }
 /* PorterDuff.Mode: the eighteen compositing modes, built as the enum they are
  * (Enum.<init>(String,int) like ImageView.ScaleType), because androidx tints a
  * drawable with `PorterDuff.Mode.SRC_IN` and a null there is a null colour
@@ -26118,7 +26563,10 @@ IMPL(ta_getColorStateList) {
         RETO(colorStateListOf(taColorOfItem(it)));
         return;
     }
-    RETO(NULL);
+    /* A missing colour attribute answers the framework's default text colour
+     * rather than null: Material's widgets call getDefaultColor() on the
+     * result without a null check. */
+    RETO(colorStateListOf((int32_t)0xFF000000u));
 }
 IMPL(ta_peekValue) {
     TaItem *it = taAt(c->self, c->args[0].i);
@@ -26937,6 +27385,57 @@ IMPL(tv_getText) {
     RtView *v = &jview_get(c->self)->base;
     RETS(v->text);
 }
+/* Toolbar title/subtitle/navigation icon: kept in the toolbar state table and
+ * painted by fbDrawToolbar in the draw pass. */
+static void toolbarSetText(ApakJObject *self, int subtitle, const char *s) {
+    RtToolbarState *ts = toolbarStateFor(self, 1);
+    char *dst;
+    int *has;
+    if (!ts) return;
+    if (subtitle) { dst = ts->subtitle; has = &ts->hasSubtitle; }
+    else { dst = ts->title; has = &ts->hasTitle; }
+    if (s && *s) { snprintf(dst, 192, "%s", s); *has = 1; }
+    else { dst[0] = 0; *has = 0; }
+}
+static void toolbarSetRes(ApakJObject *self, int subtitle, int id) {
+    ApakRes *res = layoutTable();
+    char s[192];
+    if (res && apak_resString(res, (uint32_t)id, s, sizeof s) == 0)
+        toolbarSetText(self, subtitle, s);
+    else
+        toolbarSetText(self, subtitle, NULL);
+}
+IMPL(toolbar_setTitle) { toolbarSetText(c->self, 0, ARGS(0)); }
+IMPL(toolbar_setTitleRes) { toolbarSetRes(c->self, 0, (int)c->args[0].i); }
+IMPL(toolbar_getTitle) {
+    RtToolbarState *ts = toolbarStateFor(c->self, 0);
+    if (ts && ts->hasTitle) { RETS(ts->title); return; }
+    RETO(NULL);
+}
+IMPL(toolbar_setSubtitle) { toolbarSetText(c->self, 1, ARGS(0)); }
+IMPL(toolbar_setSubtitleRes) { toolbarSetRes(c->self, 1, (int)c->args[0].i); }
+IMPL(toolbar_getSubtitle) {
+    RtToolbarState *ts = toolbarStateFor(c->self, 0);
+    if (ts && ts->hasSubtitle) { RETS(ts->subtitle); return; }
+    RETO(NULL);
+}
+IMPL(toolbar_setNavIconRes) {
+    RtToolbarState *ts = toolbarStateFor(c->self, 1);
+    if (ts) { ts->navIconRes = (uint32_t)c->args[0].i; }
+}
+IMPL(toolbar_setNavIconDrawable) {
+    RtToolbarState *ts = toolbarStateFor(c->self, 1);
+    if (ts) {
+        ApakJObject *d = ARG(0);
+        if (d) apak_jniRetain(d);
+        if (ts->navIcon) apak_jniRelease(ts->navIcon);
+        ts->navIcon = d;
+        if (!d) ts->navIconRes = 0;
+    }
+}
+/* ActionBar/AppCompatDelegate plumbing that forwards menu titles to the
+ * toolbar, and the small set of Toolbar setters apps call around it. */
+IMPL(toolbar_noop) { }
 /* Activity.setTheme(id): the theme the app chose for this screen, used by
  * every attribute and drawable the layout inflated after it names. Android
  * asks for it before setContentView, which is when the tree is inflated. */
@@ -26988,7 +27487,26 @@ IMPL(ll_setOrientation) {
 }
 IMPL(view_setBgColor) {
     RtView *v = &jview_get(c->self)->base;
+    int i = viewExtraSlot(c->self);
     v->bgColor = (uint32_t)c->args[0].i;
+    v->bgResId = 0;
+    if (v->bgPx) { free(v->bgPx); v->bgPx = NULL; v->bgWantW = 0; v->bgWantH = 0; }
+    if (i >= 0 && g_viewExtra[i].bg) {
+        apak_jniRelease(g_viewExtra[i].bg);
+        g_viewExtra[i].bg = NULL;
+    }
+    v->needsLayout = 1;
+}
+IMPL(view_setBackgroundResource) {
+    RtView *v = &jview_get(c->self)->base;
+    int i = viewExtraSlot(c->self);
+    v->bgResId = (uint32_t)c->args[0].i;
+    v->bgColor = 0;
+    if (v->bgPx) { free(v->bgPx); v->bgPx = NULL; v->bgWantW = 0; v->bgWantH = 0; }
+    if (i >= 0 && g_viewExtra[i].bg) {
+        apak_jniRelease(g_viewExtra[i].bg);
+        g_viewExtra[i].bg = NULL;
+    }
     v->needsLayout = 1;
 }
 IMPL(view_setPadding) {
@@ -27177,18 +27695,246 @@ IMPL(view_inflate_static) {
     if (!o) o = placeholderView("layout unavailable");
     RETO(root ? root : o);
 }
+/* TextView configuration the support widgets and apps read back, and the
+ * listeners they attach. */
+IMPL(tv_setTextSizeUnit) {
+    RtView *v = &jview_get(c->self)->base;
+    int unit = (int)c->args[0].i;
+    float size = c->args[1].f;
+    int dpi = (int)cfg()->dpi;
+    float px;
+    if (dpi <= 0) dpi = 160;
+    switch (unit) {
+    case 0: px = size; break;                                   /* PX */
+    case 1: px = size * (float)dpi / 160.0f; break;             /* DIP */
+    case 2: px = size * (float)dpi / 160.0f; break;             /* SP */
+    case 3: px = size * (float)dpi / 72.0f; break;              /* PT */
+    case 4: px = size * (float)dpi; break;                      /* IN */
+    case 5: px = size * (float)dpi / 25.4f; break;              /* MM */
+    default: px = size * (float)dpi / 160.0f; break;
+    }
+    v->textSizePx = (int)(px + 0.5f);
+    if (v->textSizePx < 4) v->textSizePx = 4;
+    v->kind = APAK_KIND_TEXT;
+}
+IMPL(tv_getTextColors) {
+    RtView *v = &jview_get(c->self)->base;
+    RETO(colorStateListOf((int32_t)(v->textColor ? v->textColor : 0xFFFFFFFFu)));
+}
+IMPL(tv_setTextColorState) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *csl = ARG(0);
+    ApakJValue fv;
+    memset(&fv, 0, sizeof fv);
+    if (csl && apak_jniFieldGet(csl, "color", &fv) == 0) {
+        v->textColor = (uint32_t)fv.i;
+        v->kind = APAK_KIND_TEXT;
+    }
+}
+IMPL(tv_setHint) {
+    int i = viewExtraSlot(c->self);
+    const char *s = ARGS(0);
+    if (i >= 0 && s) snprintf(g_viewExtra[i].hint, sizeof g_viewExtra[i].hint, "%s", s);
+}
+IMPL(tv_getHint) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0 && g_viewExtra[i].hint[0]) { RETS(g_viewExtra[i].hint); return; }
+    RETO(NULL);
+}
+IMPL(tv_getMaxLines) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 && g_viewExtra[i].maxLines > 0 ? g_viewExtra[i].maxLines : 2147483647);
+}
+IMPL(tv_setMaxLines) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].maxLines = (int)c->args[0].i;
+}
+IMPL(tv_setLines) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].lineCount = (int)c->args[0].i;
+}
+IMPL(tv_getLineCount) {
+    int i = viewExtraSlot(c->self);
+    RtView *v = &jview_get(c->self)->base;
+    RETI(i >= 0 && g_viewExtra[i].lineCount > 0 ? g_viewExtra[i].lineCount : rtv_textLines(v->text));
+}
+IMPL(tv_setAllCaps) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].allCaps = c->args[0].i ? 1 : 0;
+}
+IMPL(tv_setInputType) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].inputType = (int)c->args[0].i;
+}
+IMPL(tv_getInputType) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].inputType : 0);
+}
+IMPL(tv_isFocusable) { RETZ(1); }
+IMPL(tv_setKeyListener) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].keyListener, ARG(0));
+}
+IMPL(tv_getKeyListener) { RETO(VIEW_SLOT(keyListener)); }
+IMPL(tv_addLayoutChange) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].layoutChange, ARG(0));
+}
+IMPL(tv_removeLayoutChange) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0 && g_viewExtra[i].layoutChange == ARG(0)) viewSetObj(c->self, &g_viewExtra[i].layoutChange, NULL);
+}
+IMPL(tv_setLetterSpacing) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].letterSpacing = c->args[0].f;
+}
+IMPL(tv_getLetterSpacing) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].letterSpacing : 0.0f);
+}
+IMPL(tv_noop) { }
+IMPL(tv_ret_null) { RETO(NULL); }
+IMPL(tv_one_float) { RETF(1.0f); }
+IMPL(tv_setTextAppearanceCtx) { }
+IMPL(tv_setTextAppearanceInt) { }
+/* General View state the support libraries set and read. */
+IMPL(view_setTag) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].tag, ARG(0));
+}
+IMPL(view_getTag) { RETO(VIEW_SLOT(tag)); }
+IMPL(view_getVisibility) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->visible);
+}
+IMPL(view_setSaveEnabled) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) { g_viewExtra[i].saveEnabled = c->args[0].i ? 1 : 0; g_viewExtra[i].saveEnabledSet = 1; }
+}
+IMPL(view_isSaveEnabled) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0 && g_viewExtra[i].saveEnabledSet) { RETZ(g_viewExtra[i].saveEnabled); return; }
+    RETZ(1);
+}
+IMPL(view_setDuplicateParentStateEnabled) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].duplicateParentState = c->args[0].i ? 1 : 0;
+}
+IMPL(view_isDuplicateParentStateEnabled) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].duplicateParentState);
+}
+IMPL(view_isLayoutRequested) {
+    RtView *v = &jview_get(c->self)->base;
+    RETZ(v->needsLayout);
+}
+IMPL(view_setPaddingRelative) {
+    RtView *v = &jview_get(c->self)->base;
+    v->padL = (int)c->args[0].i; v->padT = (int)c->args[1].i;
+    v->padR = (int)c->args[2].i; v->padB = (int)c->args[3].i;
+    v->needsLayout = 1;
+}
+IMPL(view_getPaddingStart) { RETI(jview_get(c->self)->base.padL); }
+IMPL(view_getPaddingEnd) { RETI(jview_get(c->self)->base.padR); }
+IMPL(view_getScrollX) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].scrollX : 0);
+}
+IMPL(view_getScrollY) {
+    int i = viewExtraSlot(c->self);
+    RETI(i >= 0 ? g_viewExtra[i].scrollY : 0);
+}
+IMPL(view_scrollTo) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) { g_viewExtra[i].scrollX = (int)c->args[0].i; g_viewExtra[i].scrollY = (int)c->args[1].i; }
+}
+IMPL(view_scrollBy) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) { g_viewExtra[i].scrollX += (int)c->args[0].i; g_viewExtra[i].scrollY += (int)c->args[1].i; }
+}
+IMPL(view_setActivated) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].activated = c->args[0].i ? 1 : 0;
+}
+IMPL(view_isActivated) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].activated);
+}
+IMPL(view_setPressed) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].pressed = c->args[0].i ? 1 : 0;
+}
+IMPL(view_isPressed) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].pressed);
+}
+IMPL(view_setPivotX) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].pivotX = c->args[0].f;
+}
+IMPL(view_setPivotY) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].pivotY = c->args[0].f;
+}
+IMPL(view_getPivotX) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].pivotX : 0.0f);
+}
+IMPL(view_getPivotY) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 ? g_viewExtra[i].pivotY : 0.0f);
+}
+IMPL(view_setScaleX) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].scaleX = c->args[0].f;
+}
+IMPL(view_setScaleY) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].scaleY = c->args[0].f;
+}
+IMPL(view_getScaleX) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 && g_viewExtra[i].scaleX != 0.0f ? g_viewExtra[i].scaleX : 1.0f);
+}
+IMPL(view_getScaleY) {
+    int i = viewExtraSlot(c->self);
+    RETF(i >= 0 && g_viewExtra[i].scaleY != 0.0f ? g_viewExtra[i].scaleY : 1.0f);
+}
+IMPL(view_setClipToOutline) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].clipToOutline = c->args[0].i ? 1 : 0;
+}
+IMPL(view_getClipToOutline) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].clipToOutline);
+}
+IMPL(view_getLayoutTransition) { RETO(NULL); }
+IMPL(view_getHorizontalScrollBarEnabled) { RETZ(0); }
+IMPL(view_computeVerticalScrollOffset) { RETI(0); }
+IMPL(view_noop) { }
+IMPL(view_ret_false) { RETZ(0); }
+IMPL(view_computeVerticalScrollExtent) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->bottom - v->top > 0 ? v->bottom - v->top : 0);
+}
+IMPL(view_computeVerticalScrollRange) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->bottom - v->top > 0 ? v->bottom - v->top : 0);
+}
 static const ApakJMethodDef kTextView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("setText", "(Ljava/lang/CharSequence;)V", tv_setText),
     M("setText", "(I)V", tv_setTextRes), M("getText", "()Ljava/lang/CharSequence;", tv_getText),
     M("setTextSize", "(F)V", tv_setTextSize), M("setTextColor", "(I)V", tv_setTextColor),
+    M("setTextColor", "(Landroid/content/res/ColorStateList;)V", tv_setTextColorState),
+    M("getTextColors", "()Landroid/content/res/ColorStateList;", tv_getTextColors),
     M("setGravity", "(I)V", tv_setGravity),
     M("setTypeface", "(Landroid/graphics/Typeface;)V", obj_noop),
     M("setTypeface", "(Landroid/graphics/Typeface;I)V", obj_noop),
     M("setLinkTextColor", "(I)V", obj_noop), M("setHighlightColor", "(I)V", obj_noop),
     M("setSingleLine", "()V", obj_noop), M("setSingleLine", "(Z)V", obj_noop),
     M("setHorizontallyScrolling", "(Z)V", obj_noop),
-    M("setTextSize", "(IF)V", obj_noop), M("getTextSize", "()F", tv_getTextSize),
+    M("setTextSize", "(IF)V", tv_setTextSizeUnit), M("getTextSize", "()F", tv_getTextSize),
     M("getCurrentTextColor", "()I", tv_getTextColor),
     M("addTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
     M("removeTextChangedListener", "(Landroid/text/TextWatcher;)V", obj_noop),
@@ -27196,7 +27942,45 @@ static const ApakJMethodDef kTextView[] = {
     M("getSelectionStart", "()I", disp_zero), M("getSelectionEnd", "()I", disp_zero),
     M("setEditableFactory", "(Landroid/text/Editable$Factory;)V", obj_noop),
     M("setMinHeight", "(I)V", tv_setMinHeight), M("getMinHeight", "()I", tv_getMinHeight),
-    M("setMinWidth", "(I)V", tv_setMinWidth), M("getMinWidth", "()I", tv_getMinWidth), END,
+    M("setMinWidth", "(I)V", tv_setMinWidth), M("getMinWidth", "()I", tv_getMinWidth),
+    /* Text and compound-drawable configuration that app code and the AppCompat
+     * widgets set before a label is shown. */
+    M("setHint", "(Ljava/lang/CharSequence;)V", tv_setHint), M("getHint", "()Ljava/lang/CharSequence;", tv_getHint),
+    M("setHintTextColor", "(I)V", tv_noop), M("setHintTextColor", "(Landroid/content/res/ColorStateList;)V", tv_noop),
+    M("getHintTextColors", "()Landroid/content/res/ColorStateList;", tv_ret_null),
+    M("setTextAppearance", "(I)V", tv_setTextAppearanceInt),
+    M("setTextAppearance", "(Landroid/content/Context;I)V", tv_setTextAppearanceCtx),
+    M("getMaxLines", "()I", tv_getMaxLines), M("setMaxLines", "(I)V", tv_setMaxLines),
+    M("setLines", "(I)V", tv_setLines), M("getLineCount", "()I", tv_getLineCount),
+    M("setAllCaps", "(Z)V", tv_setAllCaps), M("isAllCaps", "()Z", view_ret_false),
+    M("setInputType", "(I)V", tv_setInputType), M("getInputType", "()I", tv_getInputType),
+    M("isFocusable", "()Z", tv_isFocusable),
+    M("setKeyListener", "(Landroid/text/method/KeyListener;)V", tv_setKeyListener),
+    M("getKeyListener", "()Landroid/text/method/KeyListener;", tv_getKeyListener),
+    M("addOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", tv_addLayoutChange),
+    M("removeOnLayoutChangeListener", "(Landroid/view/View$OnLayoutChangeListener;)V", tv_removeLayoutChange),
+    M("setLetterSpacing", "(F)V", tv_setLetterSpacing), M("getLetterSpacing", "()F", tv_getLetterSpacing),
+    M("setLineSpacing", "(FF)V", tv_noop), M("setIncludeFontPadding", "(Z)V", tv_noop),
+    M("setElegantTextHeight", "(Z)V", tv_noop), M("setFallbackLineSpacing", "(Z)V", tv_noop),
+    M("setFontFeatureSettings", "(Ljava/lang/String;)V", tv_noop),
+    M("setCompoundDrawables", "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V", tv_noop),
+    M("setCompoundDrawablesRelative", "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V", tv_noop),
+    M("setCompoundDrawablesWithIntrinsicBounds", "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V", tv_noop),
+    M("setCompoundDrawablesWithIntrinsicBounds", "(IIII)V", tv_noop),
+    M("setCompoundDrawablesRelativeWithIntrinsicBounds", "(Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;Landroid/graphics/drawable/Drawable;)V", tv_noop),
+    M("setCompoundDrawablesRelativeWithIntrinsicBounds", "(IIII)V", tv_noop),
+    M("getCompoundDrawables", "()[Landroid/graphics/drawable/Drawable;", tv_ret_null),
+    M("getCompoundDrawablesRelative", "()[Landroid/graphics/drawable/Drawable;", tv_ret_null),
+    M("setCompoundDrawablePadding", "(I)V", tv_noop), M("getCompoundDrawablePadding", "()I", disp_zero),
+    M("setTextIsSelectable", "(Z)V", tv_noop), M("setCursorVisible", "(Z)V", tv_noop),
+    M("setFreezesText", "(Z)V", tv_noop), M("setMovementMethod", "(Landroid/text/method/MovementMethod;)V", tv_noop),
+    M("setAutoLinkMask", "(I)V", tv_noop), M("setLines", "(I)V", tv_setLines),
+    M("setMarqueeRepeatLimit", "(I)V", tv_noop), M("setEllipsize", "(Landroid/text/TextUtils$TruncateAt;)V", view_setEllipsize),
+    M("setTextScaleX", "(F)V", tv_noop), M("getTextScaleX", "()F", tv_one_float),
+    M("setShadowLayer", "(FFFI)V", tv_noop), M("setPaintFlags", "(I)V", tv_noop),
+    M("setText", "(Ljava/lang/CharSequence;Landroid/widget/TextView$BufferType;)V", tv_setText),
+    M("append", "(Ljava/lang/CharSequence;)V", tv_noop),
+    M("setOnEditorActionListener", "(Landroid/widget/TextView$OnEditorActionListener;)V", tv_noop), END,
 };
 static const ApakJMethodDef kButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -27519,10 +28303,24 @@ static const ApakJMethodDef kFrameLayout[] = {
 static const ApakJMethodDef kToolbar[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
-    M("setNavigationIcon", "(I)V", obj_noop),
-    M("setNavigationIcon", "(Landroid/graphics/drawable/Drawable;)V", obj_noop),
-    M("setTitle", "(Ljava/lang/CharSequence;)V", obj_noop),
-    M("setTitle", "(I)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("setNavigationIcon", "(I)V", toolbar_setNavIconRes),
+    M("setNavigationIcon", "(Landroid/graphics/drawable/Drawable;)V", toolbar_setNavIconDrawable),
+    M("setTitle", "(Ljava/lang/CharSequence;)V", toolbar_setTitle),
+    M("setTitle", "(I)V", toolbar_setTitleRes),
+    M("getTitle", "()Ljava/lang/CharSequence;", toolbar_getTitle),
+    M("setSubtitle", "(Ljava/lang/CharSequence;)V", toolbar_setSubtitle),
+    M("setSubtitle", "(I)V", toolbar_setSubtitleRes),
+    M("getSubtitle", "()Ljava/lang/CharSequence;", toolbar_getSubtitle),
+    M("setTitleTextColor", "(I)V", toolbar_noop),
+    M("setSubtitleTextColor", "(I)V", toolbar_noop),
+    M("setTitleTextAppearance", "(Landroid/content/Context;I)V", toolbar_noop),
+    M("setSubtitleTextAppearance", "(Landroid/content/Context;I)V", toolbar_noop),
+    M("setContentInsetStart", "(I)V", toolbar_noop),
+    M("setContentInsetEnd", "(I)V", toolbar_noop),
+    M("setContentInsetStartWithNavigation", "(I)V", toolbar_noop),
+    M("setContentInsetEndWithActions", "(I)V", toolbar_noop),
+    M("setPopupTheme", "(I)V", toolbar_noop),
     M("getMenu", "()Landroid/view/Menu;", toolbar_getMenu),
     M("inflateMenu", "(I)V", toolbar_inflateMenu),
     M("setOnMenuItemClickListener", "(Landroidx/appcompat/widget/Toolbar$OnMenuItemClickListener;)V", obj_noop),
@@ -39298,6 +40096,722 @@ static const ApakJMethodDef kFileReader[] = {
     M("close", "()V", fr_close),
     M("skip", "(J)J", is_noop_read), END,
 };
+/* ── java.text.DecimalFormatSymbols / DecimalFormat / NumberFormat ─────
+ * Number formatting for calculator-style apps: the grouping separator,
+ * decimal separator and pattern drive a real decimal formatter so
+ * DecimalFormat.format(double/long) produces a readable number string. */
+typedef struct {
+    char dec, group;
+} DfsState;
+static DfsState *dfsOf(ApakJObject *o, int create) {
+    DfsState *s = o ? (DfsState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = (DfsState *)calloc(1, sizeof *s);
+        if (s) { s->dec = '.'; s->group = ','; apak_jniSetPayload(o, s, free); }
+    }
+    return s;
+}
+IMPL(dfs_new) {
+    ApakJObject *o = apak_jniNewInstance("java/text/DecimalFormatSymbols");
+    dfsOf(o, 1);
+    RETO(o);
+}
+IMPL(dfs_getDec) { DfsState *s = dfsOf(c->self, 1); RETI(s ? (unsigned char)s->dec : '.'); }
+IMPL(dfs_getGroup) { DfsState *s = dfsOf(c->self, 1); RETI(s ? (unsigned char)s->group : ','); }
+IMPL(dfs_setDec) { DfsState *s = dfsOf(c->self, 1); if (s) s->dec = (char)c->args[0].i; }
+IMPL(dfs_setGroup) { DfsState *s = dfsOf(c->self, 1); if (s) s->group = (char)c->args[0].i; }
+IMPL(dfs_clone) { ApakJObject *o = apak_jniNewInstance("java/text/DecimalFormatSymbols"); DfsState *a = dfsOf(c->self, 1), *b = dfsOf(o, 1); if (a && b) *b = *a; RETO(o); }
+IMPL(dfs_zeroChar) { RETI('0'); }
+IMPL(dfs_minusChar) { RETI('-'); }
+IMPL(dfs_digitChar) { RETI('#'); }
+IMPL(dfs_percent) { RETI('%'); }
+IMPL(dfs_nan) { RETS("NaN"); }
+IMPL(dfs_inf) { RETS("Infinity"); }
+IMPL(dfs_currency) { RETS("$"); }
+IMPL(dfs_intlCurrency) { RETS("USD"); }
+IMPL(dfs_exp) { RETS("E"); }
+static const ApakJMethodDef kDecimalFormatSymbols[] = {
+    S("getInstance", "()Ljava/text/DecimalFormatSymbols;", dfs_new),
+    S("getInstance", "(Ljava/util/Locale;)Ljava/text/DecimalFormatSymbols;", dfs_new),
+    M("getDecimalSeparator", "()C", dfs_getDec), M("setDecimalSeparator", "(C)V", dfs_setDec),
+    M("getGroupingSeparator", "()C", dfs_getGroup),
+    M("setGroupingSeparator", "(C)V", dfs_setGroup),
+    M("getZeroDigit", "()C", dfs_zeroChar), M("getMinusSign", "()C", dfs_minusChar),
+    M("getPatternSeparator", "()C", dfs_minusChar), M("getPercent", "()C", dfs_percent),
+    M("getPerMill", "()C", dfs_percent), M("getDigit", "()C", dfs_digitChar),
+    M("getNaN", "()Ljava/lang/String;", dfs_nan), M("getInfinity", "()Ljava/lang/String;", dfs_inf),
+    M("getCurrencySymbol", "()Ljava/lang/String;", dfs_currency),
+    M("getInternationalCurrencySymbol", "()Ljava/lang/String;", dfs_intlCurrency),
+    M("getExponentSeparator", "()Ljava/lang/String;", dfs_exp),
+    M("clone", "()Ljava/lang/Object;", dfs_clone), END,
+};
+typedef struct {
+    char dec, group;
+    int minFrac, maxFrac, grouping, groupingSize;
+    char pattern[64];
+} DfState;
+static void dfApplyPattern(DfState *st, const char *p) {
+    const char *dot, *comma;
+    if (!st || !p) return;
+    snprintf(st->pattern, sizeof st->pattern, "%s", p);
+    st->grouping = strchr(p, ',') != NULL;
+    st->groupingSize = 3;
+    st->minFrac = st->maxFrac = 0;
+    dot = strchr(p, '.');
+    if (dot) {
+        const char *q = dot + 1;
+        int mn = 0, mx = 0;
+        while (*q == '0') { mn++; mx++; q++; }
+        while (*q == '#') { mx++; q++; }
+        st->minFrac = mn;
+        st->maxFrac = mx;
+    }
+    comma = strchr(p, ',');
+    if (comma) {
+        const char *q = comma + 1;
+        int cnt = 0;
+        while (*q == '0' || *q == '#') { cnt++; q++; }
+        if (cnt > 0) st->groupingSize = cnt;
+    }
+}
+static DfState *dfOf(ApakJObject *o, int create) {
+    DfState *s = o ? (DfState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = (DfState *)calloc(1, sizeof *s);
+        if (s) {
+            s->dec = '.'; s->group = ','; s->minFrac = 0; s->maxFrac = 3;
+            s->grouping = 1; s->groupingSize = 3;
+            apak_jniSetPayload(o, s, free);
+        }
+    }
+    return s;
+}
+static void jfmtGroupInt(const char *digits, char group, int gsize, char *out, size_t cap) {
+    int n = (int)strlen(digits), i, o = 0;
+    for (i = 0; i < n && (size_t)o + 2 < cap; i++) {
+        if (i > 0 && gsize > 0 && (n - i) % gsize == 0) out[o++] = group;
+        out[o++] = digits[i];
+    }
+    out[o] = 0;
+}
+static void jfmtFormatParts(const char *intPart, const char *fracPart, int neg,
+                            const DfState *st, char *out, size_t cap) {
+    char grp[192], frac[48];
+    char dec = st && st->dec ? st->dec : '.';
+    char g = st && st->group ? st->group : ',';
+    int grouping = st ? st->grouping : 1;
+    int gsize = st && st->groupingSize > 0 ? st->groupingSize : 3;
+    int minF = st ? st->minFrac : 0;
+    int flen, i;
+    if (grouping) jfmtGroupInt(intPart, g, gsize, grp, sizeof grp);
+    else snprintf(grp, sizeof grp, "%s", intPart);
+    snprintf(frac, sizeof frac, "%s", fracPart ? fracPart : "");
+    flen = (int)strlen(frac);
+    for (i = flen; i < minF && i < (int)sizeof frac - 1; i++) frac[i] = '0';
+    if (i > flen) flen = i;
+    frac[flen] = 0;
+    while (flen > minF && frac[flen - 1] == '0') frac[--flen] = 0;
+    if (flen > 0) snprintf(out, cap, "%s%s%c%s", neg ? "-" : "", grp, dec, frac);
+    else snprintf(out, cap, "%s%s", neg ? "-" : "", grp);
+}
+static void jfmtFormatDouble(double v, const DfState *st, char *out, size_t cap) {
+    char raw[128], ip[128], fp[64];
+    int neg = 0, maxF;
+    const char *dot;
+    if (v != v) { snprintf(out, cap, "NaN"); return; }
+    if (v < 0) { neg = 1; v = -v; }
+    maxF = st ? st->maxFrac : 3;
+    if (maxF < 0) maxF = 0;
+    if (maxF > 9) maxF = 9;
+    if (v > 1e18) { snprintf(out, cap, "%s%.0f", neg ? "-" : "", v); return; }
+    snprintf(raw, sizeof raw, "%.*f", maxF, v);
+    dot = strchr(raw, '.');
+    if (dot) {
+        size_t il = (size_t)(dot - raw);
+        if (il >= sizeof ip) il = sizeof ip - 1;
+        memcpy(ip, raw, il); ip[il] = 0;
+        snprintf(fp, sizeof fp, "%s", dot + 1);
+    } else {
+        snprintf(ip, sizeof ip, "%s", raw);
+        fp[0] = 0;
+    }
+    {
+        const char *p = ip;
+        while (p[0] == '0' && p[1]) p++;
+        memmove(ip, p, strlen(p) + 1);
+    }
+    jfmtFormatParts(ip, fp, neg, st, out, cap);
+}
+static void jfmtFormatLong(long long v, const DfState *st, char *out, size_t cap) {
+    char ip[32];
+    unsigned long long u;
+    int neg = 0;
+    if (v < 0) { neg = 1; u = (unsigned long long)(-(v + 1)) + 1ull; }
+    else u = (unsigned long long)v;
+    snprintf(ip, sizeof ip, "%llu", u);
+    jfmtFormatParts(ip, "", neg, st, out, cap);
+}
+IMPL(df_init) { dfOf(c->self, 1); }
+IMPL(df_init_pat) { DfState *st = dfOf(c->self, 1); dfApplyPattern(st, ARGS(0)); }
+IMPL(df_init_pat_sym) {
+    DfState *st = dfOf(c->self, 1);
+    DfsState *ds = dfsOf(ARG(1), 0);
+    dfApplyPattern(st, ARGS(0));
+    if (st && ds) { st->dec = ds->dec; st->group = ds->group; }
+}
+IMPL(df_formatD) {
+    DfState *st = dfOf(c->self, 1);
+    char out[192];
+    jfmtFormatDouble(c->args[0].d, st, out, sizeof out);
+    RETS(out);
+}
+IMPL(df_formatJ) {
+    DfState *st = dfOf(c->self, 1);
+    char out[192];
+    jfmtFormatLong(c->args[0].j, st, out, sizeof out);
+    RETS(out);
+}
+IMPL(df_formatObj) {
+    DfState *st = dfOf(c->self, 1);
+    char out[192];
+    const char *cn = objClassName(ARG(0));
+    if (cn && strstr(cn, "Long")) jfmtFormatLong((long long)unbox(ARG(0)).j, st, out, sizeof out);
+    else if (cn && (strstr(cn, "Integer") || strstr(cn, "Short") || strstr(cn, "Byte"))) jfmtFormatLong((long long)unbox(ARG(0)).i, st, out, sizeof out);
+    else if (cn && (strstr(cn, "Double") || strstr(cn, "Float"))) jfmtFormatDouble(unbox(ARG(0)).d, st, out, sizeof out);
+    else { ApakJValue r; memset(&r, 0, sizeof r); if (ARG(0) && apak_jniCallMethod(c->env, ARG(0), "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l) { RETS(apak_jniStringUtf((ApakJObject *)r.l)); return; } snprintf(out, sizeof out, "0"); }
+    RETS(out);
+}
+IMPL(df_setSymbols) {
+    DfState *st = dfOf(c->self, 1);
+    DfsState *ds = dfsOf(ARG(0), 0);
+    if (st && ds) { st->dec = ds->dec; st->group = ds->group; }
+}
+IMPL(df_getSymbols) {
+    ApakJObject *o = apak_jniNewInstance("java/text/DecimalFormatSymbols");
+    DfState *st = dfOf(c->self, 1);
+    DfsState *ds = dfsOf(o, 1);
+    if (st && ds) { ds->dec = st->dec; ds->group = st->group; }
+    RETO(o);
+}
+IMPL(df_applyPattern) { dfApplyPattern(dfOf(c->self, 1), ARGS(0)); }
+IMPL(df_getPattern) { DfState *st = dfOf(c->self, 1); RETS(st ? st->pattern : ""); }
+IMPL(df_setMaxFrac) { DfState *st = dfOf(c->self, 1); if (st) st->maxFrac = (int)c->args[0].i; }
+IMPL(df_setMinFrac) { DfState *st = dfOf(c->self, 1); if (st) st->minFrac = (int)c->args[0].i; }
+IMPL(df_getMaxFrac) { DfState *st = dfOf(c->self, 1); RETI(st ? st->maxFrac : 3); }
+IMPL(df_getMinFrac) { DfState *st = dfOf(c->self, 1); RETI(st ? st->minFrac : 0); }
+IMPL(df_setGrouping) { DfState *st = dfOf(c->self, 1); if (st) st->grouping = c->args[0].i ? 1 : 0; }
+IMPL(df_getGrouping) { DfState *st = dfOf(c->self, 1); RETZ(st ? st->grouping : 1); }
+IMPL(df_setGroupSize) { DfState *st = dfOf(c->self, 1); if (st) st->groupingSize = (int)c->args[0].i; }
+IMPL(df_getGroupSize) { DfState *st = dfOf(c->self, 1); RETI(st ? st->groupingSize : 3); }
+IMPL(df_noop) { }
+static const ApakJMethodDef kDecimalFormat[] = {
+    M("<init>", "()V", df_init), M("<init>", "(Ljava/lang/String;)V", df_init_pat),
+    M("<init>", "(Ljava/lang/String;Ljava/text/DecimalFormatSymbols;)V", df_init_pat_sym),
+    M("format", "(D)Ljava/lang/String;", df_formatD), M("format", "(J)Ljava/lang/String;", df_formatJ),
+    M("format", "(Ljava/lang/Object;)Ljava/lang/String;", df_formatObj),
+    M("setDecimalFormatSymbols", "(Ljava/text/DecimalFormatSymbols;)V", df_setSymbols),
+    M("getDecimalFormatSymbols", "()Ljava/text/DecimalFormatSymbols;", df_getSymbols),
+    M("applyPattern", "(Ljava/lang/String;)V", df_applyPattern), M("toPattern", "()Ljava/lang/String;", df_getPattern),
+    M("setMaximumFractionDigits", "(I)V", df_setMaxFrac),
+    M("setMinimumFractionDigits", "(I)V", df_setMinFrac),
+    M("getMaximumFractionDigits", "()I", df_getMaxFrac),
+    M("getMinimumFractionDigits", "()I", df_getMinFrac),
+    M("setGroupingUsed", "(Z)V", df_setGrouping), M("isGroupingUsed", "()Z", df_getGrouping),
+    M("setGroupingSize", "(I)V", df_setGroupSize), M("getGroupingSize", "()I", df_getGroupSize),
+    M("setRoundingMode", "(Ljava/math/RoundingMode;)V", df_noop),
+    M("getRoundingMode", "()Ljava/math/RoundingMode;", ret_null),
+    M("setMinimumIntegerDigits", "(I)V", df_noop), M("setMaximumIntegerDigits", "(I)V", df_noop),
+    END,
+};
+IMPL(nf_new) {
+    ApakJObject *o = apak_jniNewInstance("java/text/DecimalFormat");
+    dfOf(o, 1);
+    RETO(o);
+}
+IMPL(nf_newInt) {
+    ApakJObject *o = apak_jniNewInstance("java/text/DecimalFormat");
+    DfState *st = dfOf(o, 1);
+    if (st) { st->minFrac = 0; st->maxFrac = 0; st->grouping = 1; }
+    RETO(o);
+}
+static const ApakJMethodDef kNumberFormat[] = {
+    S("getInstance", "()Ljava/text/NumberFormat;", nf_new),
+    S("getInstance", "(Ljava/util/Locale;)Ljava/text/NumberFormat;", nf_new),
+    S("getNumberInstance", "()Ljava/text/NumberFormat;", nf_new),
+    S("getNumberInstance", "(Ljava/util/Locale;)Ljava/text/NumberFormat;", nf_new),
+    S("getIntegerInstance", "()Ljava/text/NumberFormat;", nf_newInt),
+    S("getCurrencyInstance", "()Ljava/text/NumberFormat;", nf_new),
+    S("getPercentInstance", "()Ljava/text/NumberFormat;", nf_new),
+    M("format", "(D)Ljava/lang/String;", df_formatD), M("format", "(J)Ljava/lang/String;", df_formatJ),
+    M("format", "(Ljava/lang/Object;)Ljava/lang/String;", df_formatObj), END,
+};
+/* ── java.nio.channels.FileChannel / FileLock ─────────────────────────
+ * FileOutputStream.getChannel()/FileInputStream.getChannel() answer a real
+ * channel over the stream's FILE*. Locks use flock() and reads/writes/force/
+ * size/truncate operate on the descriptor, which is what Notes' atomic-save
+ * lock file needs. */
+typedef struct {
+    FILE *f;
+    int closed;
+    int isOut;
+} ChanState;
+static void chanFree(void *p) { free(p); }
+static ChanState *chanOf(ApakJObject *o) { return o ? (ChanState *)apak_jniPayload(o) : NULL; }
+static ApakJObject *newFileChannel(ApakJObject *stream) {
+    FILE *f = NULL;
+    const char *cn = stream ? apak_jniClassName(apak_jniClassOf(stream)) : NULL;
+    ApakJObject *o;
+    ChanState *ch;
+    if (!stream || !cn || (!strstr(cn, "FileOutputStream") && !strstr(cn, "FileInputStream"))) return NULL;
+    {
+        FILE **fp = (FILE **)apak_jniPayload(stream);
+        if (fp) f = *fp;
+    }
+    o = apak_jniNewInstance("java/nio/channels/FileChannel");
+    if (!o) return NULL;
+    ch = (ChanState *)calloc(1, sizeof *ch);
+    if (!ch) { apak_jniRelease(o); return NULL; }
+    ch->f = f;
+    ch->isOut = strstr(cn, "FileOutputStream") != NULL;
+    apak_jniSetPayload(o, ch, chanFree);
+    return o;
+}
+IMPL(fos_getChannel) { RETO(newFileChannel(c->self)); }
+IMPL(fis_getChannel) { RETO(newFileChannel(c->self)); }
+IMPL(fl_init) {
+    apak_jniSetPayload(c->self, (void *)(intptr_t)((int)c->args[0].i | ((int)c->args[1].i << 1)), NULL);
+}
+typedef struct { FILE *f; int shared, valid; } FlState;
+typedef struct { ApakJObject *obj; ChanState *ch; FILE *f; int shared; int valid; } FlSlot;
+static FlSlot g_flocks[64];
+static int flIndex(ApakJObject *o) {
+    int i;
+    for (i = 0; i < 64; i++) if (g_flocks[i].obj == o) return i;
+    return -1;
+}
+static ApakJObject *flNew(FILE *f, int shared) {
+    ApakJObject *o;
+    int i;
+    if (!f) return NULL;
+    if (flock(fileno(f), (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) != 0) return NULL;
+    o = apak_jniNewInstance("java/nio/channels/FileLock");
+    if (!o) { flock(fileno(f), LOCK_UN); return NULL; }
+    for (i = 0; i < 64; i++) if (!g_flocks[i].obj) break;
+    if (i >= 64) { apak_jniRelease(o); flock(fileno(f), LOCK_UN); return NULL; }
+    g_flocks[i].obj = o;
+    g_flocks[i].f = f;
+    g_flocks[i].shared = shared;
+    g_flocks[i].valid = 1;
+    return o;
+}
+IMPL(fl_release) {
+    int i = flIndex(c->self);
+    if (i >= 0) {
+        if (g_flocks[i].valid && g_flocks[i].f) flock(fileno(g_flocks[i].f), LOCK_UN);
+        g_flocks[i].valid = 0;
+        g_flocks[i].obj = NULL;
+    }
+}
+IMPL(fl_isValid) { int i = flIndex(c->self); RETZ(i >= 0 && g_flocks[i].valid); }
+IMPL(fl_isShared) { int i = flIndex(c->self); RETZ(i >= 0 && g_flocks[i].shared); }
+static const ApakJMethodDef kFileLock[] = {
+    M("<init>", "(Ljava/nio/channels/FileChannel;JJZ)V", fl_init),
+    M("release", "()V", fl_release), M("close", "()V", fl_release),
+    M("isValid", "()Z", fl_isValid), M("isShared", "()Z", fl_isShared),
+    M("isLocked", "()Z", fl_release), M("size", "()J", disp_zero), END,
+};
+IMPL(fc_lock) {
+    ChanState *ch = chanOf(c->self);
+    int shared = c->nargs >= 3 ? (int)c->args[2].i : (c->nargs >= 1 ? (int)c->args[0].i : 0);
+    if (c->nargs >= 4) shared = 0;
+    if (!ch || ch->closed || !ch->f) RETO(NULL);
+    fflush(ch->f);
+    RETO(flNew(ch->f, shared));
+}
+IMPL(fc_tryLock) {
+    ChanState *ch = chanOf(c->self);
+    int shared = c->nargs >= 3 ? (int)c->args[2].i : 0;
+    if (!ch || ch->closed || !ch->f) RETO(NULL);
+    RETO(flNew(ch->f, shared));
+}
+IMPL(fc_force) { ChanState *ch = chanOf(c->self); if (ch && ch->f) { fflush(ch->f); fsync(fileno(ch->f)); } }
+IMPL(fc_close) { ChanState *ch = chanOf(c->self); if (ch) { if (ch->f) fflush(ch->f); ch->closed = 1; } }
+IMPL(fc_isOpen) { ChanState *ch = chanOf(c->self); RETZ(ch && !ch->closed); }
+IMPL(fc_size) {
+    ChanState *ch = chanOf(c->self);
+    struct stat stbuf;
+    if (!ch || !ch->f) RETJ(0);
+    fflush(ch->f);
+    if (fstat(fileno(ch->f), &stbuf) == 0) { RETJ((int64_t)stbuf.st_size); return; }
+    RETJ(0);
+}
+IMPL(fc_position) { ChanState *ch = chanOf(c->self); RETJ(ch && ch->f ? (int64_t)ftell(ch->f) : 0); }
+IMPL(fc_position_set) {
+    ChanState *ch = chanOf(c->self);
+    if (ch && ch->f) fseek(ch->f, (long)c->args[0].j, SEEK_SET);
+    RETO(c->self);
+}
+IMPL(fc_truncate) {
+    ChanState *ch = chanOf(c->self);
+    if (ch && ch->f) { fflush(ch->f); if (ftruncate(fileno(ch->f), (off_t)c->args[0].j) != 0) {} }
+    RETO(c->self);
+}
+IMPL(fc_writeBuf) {
+    ChanState *ch = chanOf(c->self);
+    BufData *b = bufData(ARG(0));
+    int32_t n;
+    if (!ch || ch->closed || !ch->f || !b) RETI(-1);
+    n = b->lim - b->pos;
+    if (n <= 0) RETI(0);
+    n = (int32_t)fwrite(b->data + b->pos, 1, (size_t)n, ch->f);
+    b->pos += n;
+    RETI(n);
+}
+IMPL(fc_readBuf) {
+    ChanState *ch = chanOf(c->self);
+    BufData *b = bufData(ARG(0));
+    int32_t n;
+    if (!ch || ch->closed || !ch->f || !b) RETI(-1);
+    n = b->lim - b->pos;
+    if (n <= 0) RETI(0);
+    n = (int32_t)fread(b->data + b->pos, 1, (size_t)n, ch->f);
+    if (n <= 0) { RETI(feof(ch->f) ? -1 : 0); return; }
+    b->pos += n;
+    RETI(n);
+}
+static const ApakJMethodDef kFileChannel[] = {
+    M("lock", "()Ljava/nio/channels/FileLock;", fc_lock),
+    M("lock", "(JJZ)Ljava/nio/channels/FileLock;", fc_lock),
+    M("tryLock", "()Ljava/nio/channels/FileLock;", fc_tryLock),
+    M("tryLock", "(JJZ)Ljava/nio/channels/FileLock;", fc_tryLock),
+    M("force", "(Z)V", fc_force), M("close", "()V", fc_close), M("isOpen", "()Z", fc_isOpen),
+    M("size", "()J", fc_size), M("position", "()J", fc_position),
+    M("position", "(J)Ljava/nio/channels/FileChannel;", fc_position_set),
+    M("truncate", "(J)Ljava/nio/channels/FileChannel;", fc_truncate),
+    M("write", "(Ljava/nio/ByteBuffer;)I", fc_writeBuf), M("read", "(Ljava/nio/ByteBuffer;)I", fc_readBuf),
+    END,
+};
+IMPL(fos_getChannelDecl) { RETO(newFileChannel(c->self)); }
+IMPL(fis_getChannelDecl) { RETO(newFileChannel(c->self)); }
+/* ── android.util.SparseIntArray ─────────────────────────────────────── */
+typedef struct { int *keys; int *vals; int n, cap; } SiaState;
+static SiaState *siaOf(ApakJObject *o, int create) {
+    SiaState *s = o ? (SiaState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = (SiaState *)calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, free);
+    }
+    return s;
+}
+static int siaFind(SiaState *s, int key) {
+    int i;
+    if (!s) return -1;
+    for (i = 0; i < s->n && s->keys[i] < key; i++) ;
+    return (i < s->n && s->keys[i] == key) ? i : -1;
+}
+IMPL(sia_init) { siaOf(c->self, 1); }
+IMPL(sia_put) {
+    SiaState *s = siaOf(c->self, 1);
+    int key = (int)c->args[0].i, val = (int)c->args[1].i, i;
+    if (!s) return;
+    if ((i = siaFind(s, key)) >= 0) { s->vals[i] = val; return; }
+    if (s->n == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 8;
+        int *nk = (int *)realloc(s->keys, (size_t)cap * sizeof(int));
+        int *nv;
+        if (!nk) return;
+        s->keys = nk;
+        nv = (int *)realloc(s->vals, (size_t)cap * sizeof(int));
+        if (!nv) return;
+        s->vals = nv;
+        s->cap = cap;
+    }
+    for (i = 0; i < s->n && s->keys[i] < key; i++) ;
+    memmove(&s->keys[i + 1], &s->keys[i], (size_t)(s->n - i) * sizeof(int));
+    memmove(&s->vals[i + 1], &s->vals[i], (size_t)(s->n - i) * sizeof(int));
+    s->keys[i] = key; s->vals[i] = val; s->n++;
+}
+IMPL(sia_append) {
+    SiaState *s = siaOf(c->self, 1);
+    int key = (int)c->args[0].i, val = (int)c->args[1].i;
+    if (!s) return;
+    if (s->n == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 8;
+        int *nk = (int *)realloc(s->keys, (size_t)cap * sizeof(int));
+        int *nv;
+        if (!nk) return;
+        s->keys = nk;
+        nv = (int *)realloc(s->vals, (size_t)cap * sizeof(int));
+        if (!nv) return;
+        s->vals = nv; s->cap = cap;
+    }
+    s->keys[s->n] = key; s->vals[s->n] = val; s->n++;
+}
+IMPL(sia_get) {
+    SiaState *s = siaOf(c->self, 0);
+    int key = (int)c->args[0].i, def = (int)c->args[1].i, i;
+    if (c->nargs < 2) def = 0;
+    i = siaFind(s, key);
+    RETI(i >= 0 ? s->vals[i] : def);
+}
+IMPL(sia_delete) {
+    SiaState *s = siaOf(c->self, 0);
+    int i = siaFind(s, (int)c->args[0].i);
+    if (!s || i < 0) return;
+    memmove(&s->keys[i], &s->keys[i + 1], (size_t)(s->n - i - 1) * sizeof(int));
+    memmove(&s->vals[i], &s->vals[i + 1], (size_t)(s->n - i - 1) * sizeof(int));
+    s->n--;
+}
+IMPL(sia_removeAt) {
+    SiaState *s = siaOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    if (!s || i < 0 || i >= s->n) return;
+    memmove(&s->keys[i], &s->keys[i + 1], (size_t)(s->n - i - 1) * sizeof(int));
+    memmove(&s->vals[i], &s->vals[i + 1], (size_t)(s->n - i - 1) * sizeof(int));
+    s->n--;
+}
+IMPL(sia_clear) { SiaState *s = siaOf(c->self, 1); if (s) s->n = 0; }
+IMPL(sia_size) { SiaState *s = siaOf(c->self, 0); RETI(s ? s->n : 0); }
+IMPL(sia_keyAt) {
+    SiaState *s = siaOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    RETI(s && i >= 0 && i < s->n ? s->keys[i] : 0);
+}
+IMPL(sia_valueAt) {
+    SiaState *s = siaOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    RETI(s && i >= 0 && i < s->n ? s->vals[i] : 0);
+}
+IMPL(sia_indexOfKey) { SiaState *s = siaOf(c->self, 0); RETI(siaFind(s, (int)c->args[0].i)); }
+IMPL(sia_indexOfValue) {
+    SiaState *s = siaOf(c->self, 0);
+    int i, v = (int)c->args[0].i;
+    if (s) for (i = 0; i < s->n; i++) if (s->vals[i] == v) { RETI(i); return; }
+    RETI(-1);
+}
+static const ApakJMethodDef kSparseIntArray[] = {
+    M("<init>", "()V", sia_init), M("<init>", "(I)V", sia_init),
+    M("put", "(II)V", sia_put), M("append", "(II)V", sia_append),
+    M("get", "(I)I", sia_get), M("get", "(II)I", sia_get),
+    M("delete", "(I)V", sia_delete), M("removeAt", "(I)V", sia_removeAt), M("clear", "()V", sia_clear),
+    M("size", "()I", sia_size), M("keyAt", "(I)I", sia_keyAt), M("valueAt", "(I)I", sia_valueAt),
+    M("indexOfKey", "(I)I", sia_indexOfKey), M("indexOfValue", "(I)I", sia_indexOfValue), END,
+};
+/* ── small framework odds and ends ──────────────────────────────────── */
+IMPL(trace_noop) { }
+IMPL(trace_false) { RETZ(0); }
+static const ApakJMethodDef kTrace[] = {
+    S("beginSection", "(Ljava/lang/String;)V", trace_noop),
+    S("beginSection", "(Ljava/lang/String;I)V", trace_noop),
+    S("endSection", "()V", trace_noop),
+    S("beginAsyncSection", "(Ljava/lang/String;I)V", trace_noop),
+    S("endAsyncSection", "(Ljava/lang/String;I)V", trace_noop),
+    S("isEnabled", "()Z", trace_false), END,
+};
+IMPL(ptr_getSystemIcon) {
+    ApakJObject *o = apak_jniNewInstance("android/view/PointerIcon");
+    RETO(o);
+}
+static const ApakJMethodDef kPointerIcon[] = {
+    S("getSystemIcon", "(Landroid/content/Context;I)Landroid/view/PointerIcon;", ptr_getSystemIcon),
+    END,
+};
+IMPL(cfilter_init) { }
+static const ApakJMethodDef kPorterDuffColorFilter[] = {
+    M("<init>", "(ILandroid/graphics/PorterDuff$Mode;)V", cfilter_init),
+    M("<init>", "(J)V", cfilter_init), M("equals", "(Ljava/lang/Object;)Z", act_false), END,
+};
+typedef struct { uint32_t color; } TexState;
+IMPL(tex_init) {
+    TexState *s = (TexState *)calloc(1, sizeof *s);
+    if (s) { s->color = (uint32_t)c->args[0].i; apak_jniSetPayload(c->self, s, free); }
+}
+IMPL(tex_get) { TexState *s = (TexState *)apak_jniPayload(c->self); RETI(s ? (int32_t)s->color : 0); }
+static const ApakJMethodDef kTaskDescription[] = {
+    M("<init>", "(Ljava/lang/String;Landroid/graphics/Bitmap;I)V", tex_init),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/String;Landroid/graphics/Bitmap;I)V", tex_init),
+    M("getPrimaryColor", "()I", tex_get), END,
+};
+IMPL(size_init) {
+    int *s = (int *)calloc(2, sizeof(int));
+    if (s) { s[0] = (int)c->args[0].i; s[1] = (int)c->args[1].i; apak_jniSetPayload(c->self, s, free); }
+}
+IMPL(size_getW) { int *s = (int *)apak_jniPayload(c->self); RETI(s ? s[0] : 0); }
+IMPL(size_getH) { int *s = (int *)apak_jniPayload(c->self); RETI(s ? s[1] : 0); }
+IMPL(size_equals) {
+    int *a = (int *)apak_jniPayload(c->self);
+    int *b = ARG(0) && apak_jniIsInstance(ARG(0), "android/util/Size") ? (int *)apak_jniPayload(ARG(0)) : NULL;
+    RETZ(a && b && a[0] == b[0] && a[1] == b[1]);
+}
+IMPL(size_hash) {
+    int *a = (int *)apak_jniPayload(c->self);
+    RETI(a ? a[0] * 31 + a[1] : 0);
+}
+static const ApakJMethodDef kSize[] = {
+    M("<init>", "(II)V", size_init), M("getWidth", "()I", size_getW), M("getHeight", "()I", size_getH),
+    M("equals", "(Ljava/lang/Object;)Z", size_equals), M("hashCode", "()I", size_hash), END,
+};
+IMPL(awm_getInstance) {
+    static ApakJObject *awm;
+    if (!awm) awm = apak_jniNewInstance("android/appwidget/AppWidgetManager");
+    RETO(awm);
+}
+IMPL(awm_update) { }
+IMPL(awm_ids) { RETO(apak_jniNewIntArray(NULL, 0)); }
+IMPL(awm_true) { RETZ(1); }
+static const ApakJMethodDef kAppWidgetManager[] = {
+    S("getInstance", "(Landroid/content/Context;)Landroid/appwidget/AppWidgetManager;", awm_getInstance),
+    M("updateAppWidget", "(I[Landroid/widget/RemoteViews;)V", awm_update),
+    M("updateAppWidget", "(ILandroid/widget/RemoteViews;)V", awm_update),
+    M("updateAppWidget", "(Landroid/content/ComponentName;Landroid/widget/RemoteViews;)V", awm_update),
+    M("getAppWidgetIds", "(Landroid/content/ComponentName;)[I", awm_ids),
+    M("bindAppWidgetIdIfAllowed", "(ILandroid/content/ComponentName;)Z", awm_true),
+    M("requestPinAppWidget", "(Landroid/content/ComponentName;Landroid/os/Bundle;Landroid/appwidget/AppWidgetManager$PendingIntentCallback;)Z", act_false),
+    M("isRequestPinAppWidgetSupported", "()Z", act_false), END,
+};
+IMPL(nf_new_shortcut) { RETO(apak_jniNewInstance("android/content/pm/ShortcutInfo")); }
+static const ApakJMethodDef kShortcutInfoBuilder[] = {
+    M("<init>", "(Landroid/content/Context;Ljava/lang/String;)V", obj_noop),
+    M("setShortLabel", "(Ljava/lang/CharSequence;)Landroid/content/pm/ShortcutInfo$Builder;", obj_ret_self),
+    M("setLongLabel", "(Ljava/lang/CharSequence;)Landroid/content/pm/ShortcutInfo$Builder;", obj_ret_self),
+    M("setIcon", "(Landroid/graphics/drawable/Icon;)Landroid/content/pm/ShortcutInfo$Builder;", obj_ret_self),
+    M("setIntent", "(Landroid/content/Intent;)Landroid/content/pm/ShortcutInfo$Builder;", obj_ret_self),
+    M("setIntents", "([Landroid/content/Intent;)Landroid/content/pm/ShortcutInfo$Builder;", obj_ret_self),
+    M("build", "()Landroid/content/pm/ShortcutInfo;", nf_new_shortcut), END,
+};
+static const ApakJMethodDef kShortcutManager[] = {
+    M("setDynamicShortcuts", "(Ljava/util/List;)Z", act_true),
+    M("updateShortcuts", "(Ljava/util/List;)Z", act_true),
+    M("removeAllDynamicShortcuts", "()V", obj_noop),
+    M("requestPinShortcut", "(Landroid/content/pm/ShortcutInfo;Landroid/content/pm/ShortcutManager$PinShortcut;)Z", act_false),
+    M("getDynamicShortcuts", "()Ljava/util/List;", pm_emptyList), END,
+};
+static const ApakJMethodDef kGestureDetector[] = {
+    M("<init>", "(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;Landroid/os/Handler;)V", obj_noop),
+    M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", act_false),
+    M("setIsLongpressEnabled", "(Z)V", obj_noop), M("isLongpressEnabled", "()Z", act_true), END,
+};
+static const ApakJMethodDef kFingerprintManager[] = {
+    M("isHardwareDetected", "()Z", act_false), M("hasEnrolledFingerprints", "()Z", act_false),
+    M("authenticate", "(Landroid/hardware/fingerprint/FingerprintManager$CryptoObject;Landroid/os/CancellationSignal;ILandroid/hardware/fingerprint/FingerprintManager$AuthenticationCallback;Landroid/os/Handler;)V", obj_noop),
+    M("authenticate", "(Landroid/hardware/fingerprint/FingerprintManager$CryptoObject;Landroid/os/CancellationSignal;ILandroid/hardware/fingerprint/FingerprintManager$AuthenticationCallback;Landroid/os/Handler;I)V", obj_noop), END,
+};
+static const ApakJMethodDef kContentObserver[] = {
+    M("<init>", "(Landroid/os/Handler;)V", obj_noop), M("<init>", "(Landroid/os/Handler;Z)V", obj_noop),
+    M("onChange", "(Z)V", obj_noop), M("onChange", "(ZLandroid/net/Uri;)V", obj_noop),
+    M("deliverSelfNotifications", "()Z", act_false), END,
+};
+static const ApakJMethodDef kBackupManager[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("dataChanged", "()V", obj_noop), END,
+};
+static const ApakJMethodDef kSpace[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("onFinishInflate", "()V", obj_noop), END,
+};
+IMPL(space_noop) { }
+IMPL(lru_init) { hmapOf(c->self); }
+IMPL(lru_put) {
+    ApakJObject *old = ARG(0) ? storeGet(c->self, ARG(0)) : NULL;
+    if (ARG(0) && ARG(1)) storePut(c->self, ARG(0), ARG(1));
+    RETO(old);
+}
+IMPL(lru_get) { RETO(ARG(0) ? storeGet(c->self, ARG(0)) : NULL); }
+IMPL(lru_remove) {
+    hmap *m = hmapOf(c->self);
+    ApakJObject *old = ARG(0) ? storeGet(c->self, ARG(0)) : NULL;
+    if (m && ARG(0)) {
+        uint32_t h = hmapHash(ARG(0));
+        size_t at = 0;
+        if (hmapFind(m, ARG(0), h, &at)) {
+            if (m->slots[at].key) apak_jniRelease(m->slots[at].key);
+            if (m->slots[at].value) apak_jniRelease(m->slots[at].value);
+            m->slots[at].used = 0;
+            m->count--;
+        }
+    }
+    RETO(old);
+}
+IMPL(lru_size) { hmap *m = hmapOf(c->self); RETI(m ? (int)m->count : 0); }
+IMPL(lru_noop) { }
+static const ApakJMethodDef kLruCache[] = {
+    M("<init>", "(I)V", lru_init), M("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", lru_put),
+    M("get", "(Ljava/lang/Object;)Ljava/lang/Object;", lru_get),
+    M("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", lru_remove),
+    M("size", "()I", lru_size), M("evictAll", "()V", lru_noop), M("trimToSize", "(I)V", lru_noop),
+    END,
+};
+/* Class helpers for nested classes and classpath resources. */
+IMPL(class_isMemberClass) {
+    const char *n = apak_jniClassName(apak_jniAsClass(c->self));
+    const char *d = n ? strrchr(n, '$') : NULL;
+    if (!d || !d[1]) RETZ(0);
+    RETZ(!(d[1] >= '0' && d[1] <= '9'));
+}
+IMPL(class_isAnonymous) {
+    const char *n = apak_jniClassName(apak_jniAsClass(c->self));
+    const char *d = n ? strrchr(n, '$') : NULL;
+    RETZ(d && d[1] >= '0' && d[1] <= '9');
+}
+IMPL(class_getDeclaring) {
+    const char *n = apak_jniClassName(apak_jniAsClass(c->self));
+    char buf[300];
+    const char *d = n ? strrchr(n, '$') : NULL;
+    if (!d || d == n) RETO(NULL);
+    snprintf(buf, sizeof buf, "%.*s", (int)(d - n), n);
+    if (!apak_jniClassIsDefined(buf) && !classForNamePlatform(buf)) RETO(NULL);
+    RETO((ApakJObject *)apak_jniLoadClass(buf));
+}
+IMPL(class_getResourceAsStream) {
+    const char *name = ARGS(0);
+    char path[400];
+    void *bytes;
+    size_t len = 0;
+    Bais *s;
+    ApakJObject *o;
+    if (!name) RETO(NULL);
+    while (*name == '/') name++;
+    bytes = layoutBytes(name, &len);
+    if (!bytes) { snprintf(path, sizeof path, "assets/%s", name); bytes = layoutBytes(path, &len); }
+    if (!bytes) { snprintf(path, sizeof path, "res/raw/%s", name); bytes = layoutBytes(path, &len); }
+    if (!bytes) RETO(NULL);
+    s = (Bais *)calloc(1, sizeof *s);
+    o = apak_jniNewInstance("java/io/ByteArrayInputStream");
+    if (s && o) { s->buf = (unsigned char *)bytes; s->len = len; apak_jniSetPayload(o, s, free); }
+    else { free(bytes); free(s); }
+    RETO(o);
+}
+IMPL(class_getResource) { RETO(NULL); }
+static const ApakJMethodDef kClassLateExtra[] = {
+    M("isMemberClass", "()Z", class_isMemberClass), M("isAnonymousClass", "()Z", class_isAnonymous),
+    M("getDeclaringClass", "()Ljava/lang/Class;", class_getDeclaring),
+    M("getEnclosingClass", "()Ljava/lang/Class;", ret_null),
+    M("getEnclosingMethod", "()Ljava/lang/reflect/Method;", ret_null),
+    M("getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", ret_null),
+    M("getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", class_getResourceAsStream),
+    M("getResource", "(Ljava/lang/String;)Ljava/net/URL;", class_getResource), END,
+};
+/* ThreadPoolExecutor and related java.util.concurrent constructors. */
+IMPL(tpe_init) { hmapOf(c->self); }
+static const ApakJMethodDef kThreadPoolExecutor[] = {
+    M("<init>", "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;)V", tpe_init),
+    M("<init>", "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;Ljava/util/concurrent/ThreadFactory;)V", tpe_init),
+    M("<init>", "(IIJLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/BlockingQueue;Ljava/util/concurrent/ThreadFactory;Ljava/util/concurrent/RejectedExecutionHandler;)V", tpe_init),
+    M("execute", "(Ljava/lang/Runnable;)V", exec_executeRun),
+    M("submit", "(Ljava/lang/Runnable;)Ljava/util/concurrent/Future;", exec_submitRun),
+    M("submit", "(Ljava/lang/Runnable;Ljava/lang/Object;)Ljava/util/concurrent/Future;", exec_submitRun),
+    M("submit", "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Future;", exec_submitRun),
+    M("shutdown", "()V", obj_noop), M("shutdownNow", "()Ljava/util/List;", pm_emptyList),
+    M("isShutdown", "()Z", act_false), M("isTerminated", "()Z", act_false),
+    M("awaitTermination", "(JLjava/util/concurrent/TimeUnit;)Z", act_false),
+    M("setThreadFactory", "(Ljava/util/concurrent/ThreadFactory;)V", obj_noop),
+    M("setRejectedExecutionHandler", "(Ljava/util/concurrent/RejectedExecutionHandler;)V", obj_noop),
+    M("allowCoreThreadTimeOut", "(Z)V", obj_noop), M("prestartAllCoreThreads", "()I", disp_zero),
+    M("getPoolSize", "()I", disp_zero), M("getActiveCount", "()I", disp_zero),
+    M("getQueue", "()Ljava/util/concurrent/BlockingQueue;", ret_null), END,
+};
 static const ApakJClassDef kLate[] = {
     { "java/lang/Object", "java/lang/Object", kObjectLate, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
@@ -39415,6 +40929,42 @@ static const ApakJClassDef kLate[] = {
     { "java/lang/System", "java/lang/Object", kSystemLate, NULL },
     { "android/os/LocaleList", "java/lang/Object", kLocaleList, NULL },
     { "android/content/res/Configuration", "java/lang/Object", kConfigurationLate, NULL },
+    /* Toolbar and AppCompat widgets: real Title/Subtitle/state methods over the
+     * TextView/View tables. */
+    { "android/widget/Toolbar", "android/view/ViewGroup", kToolbar, NULL },
+    { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kToolbar, NULL },
+    { "com/google/android/material/appbar/MaterialToolbar", "androidx/appcompat/widget/Toolbar", kToolbar, NULL },
+    { "android/support/v7/widget/Toolbar", "android/view/ViewGroup", kToolbar, NULL },
+    { "androidx/appcompat/widget/AppCompatTextView", "android/widget/TextView", kObject, NULL },
+    { "com/google/android/material/textview/MaterialTextView", "android/widget/TextView", kObject, NULL },
+    /* Number formatting. */
+    { "java/text/DecimalFormatSymbols", "java/lang/Object", kDecimalFormatSymbols, NULL },
+    { "java/text/DecimalFormat", "java/text/NumberFormat", kDecimalFormat, NULL },
+    { "java/text/NumberFormat", "java/lang/Object", kNumberFormat, NULL },
+    /* NIO file channels and locks. */
+    { "java/nio/channels/FileChannel", "java/nio/channels/AbstractInterruptibleChannel", kFileChannel, NULL },
+    { "java/nio/channels/FileLock", "java/lang/Object", kFileLock, NULL },
+    { "java/nio/channels/ClosedChannelException", "java/io/IOException", kObject, NULL },
+    { "java/nio/channels/FileLockInterruptionException", "java/io/IOException", kObject, NULL },
+    /* Containers and utility classes. */
+    { "android/util/SparseIntArray", "java/lang/Object", kSparseIntArray, NULL },
+    { "android/os/Trace", "java/lang/Object", kTrace, NULL },
+    { "android/view/PointerIcon", "java/lang/Object", kPointerIcon, NULL },
+    { "android/graphics/PorterDuffColorFilter", "android/graphics/ColorFilter", kPorterDuffColorFilter, NULL },
+    { "android/app/ActivityManager$TaskDescription", "java/lang/Object", kTaskDescription, NULL },
+    { "android/util/Size", "java/lang/Object", kSize, NULL },
+    { "android/appwidget/AppWidgetManager", "java/lang/Object", kAppWidgetManager, NULL },
+    { "android/content/pm/ShortcutInfo$Builder", "java/lang/Object", kShortcutInfoBuilder, NULL },
+    { "android/content/pm/ShortcutInfo", "java/lang/Object", kObject, NULL },
+    { "android/content/pm/ShortcutManager", "java/lang/Object", kShortcutManager, NULL },
+    { "android/view/GestureDetector", "java/lang/Object", kGestureDetector, NULL },
+    { "android/hardware/fingerprint/FingerprintManager", "java/lang/Object", kFingerprintManager, NULL },
+    { "android/database/ContentObserver", "java/lang/Object", kContentObserver, NULL },
+    { "android/app/backup/BackupManager", "java/lang/Object", kBackupManager, NULL },
+    { "android/widget/Space", "android/view/View", kSpace, NULL },
+    { "android/util/LruCache", "java/lang/Object", kLruCache, NULL },
+    { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/ExecutorService", kThreadPoolExecutor, NULL },
+    { "java/lang/Class", "java/lang/Object", kClassLateExtra, NULL },
     { NULL, NULL, NULL, NULL },
 };
 static void defineCollections(void) {

@@ -337,7 +337,7 @@ func jlxPointerHints() []FooterHint {
 	if !jlxPadSticks() {
 		return nil
 	}
-	return []FooterHint{{"Left stick", "Pointer"}, {"L2", "Click"}}
+	return []FooterHint{{"Left stick", "Pointer"}, {"A / L2", "Click"}}
 }
 
 // jlxHintLine is hintLine (extras.go): the buttons in this frame's words, the

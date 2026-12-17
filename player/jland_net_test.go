@@ -86,6 +86,48 @@ func TestJlandRoomPresenceClampsWhatItIsGiven(t *testing.T) {
 	}
 }
 
+// TestJlandRoomQuietPlayersDropOutAfterTTL: a player whose device stops
+// polling leaves the world and the count after the presence TTL, on the
+// player list, the beacon and the poll's state alike, without waiting for a
+// new join.
+func TestJlandRoomQuietPlayersDropOutAfterTTL(t *testing.T) {
+	room, hostID := newJlandRoom("Room", "Ada")
+	now := time.Unix(1_700_000_000, 0)
+	room.now = func() time.Time { return now }
+	guest, err := room.Join("Bob")
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+
+	// Just inside the TTL the guest is still in the world.
+	now = now.Add(jlandNetPresenceTTL - time.Second)
+	if err := room.Presence(guest, 4, 5, 1, 0); err != nil {
+		t.Fatalf("presence: %v", err)
+	}
+	now = now.Add(jlandNetPresenceTTL - time.Second)
+	if n := len(room.Players()); n != 2 {
+		t.Fatalf("players at the edge of the TTL = %d, want 2", n)
+	}
+
+	// Past the TTL with no poll, the guest is gone everywhere.
+	now = now.Add(2 * time.Second)
+	if n := len(room.Players()); n != 1 {
+		t.Fatalf("players after the TTL = %d, want the host alone", n)
+	}
+	if n := room.BeaconInfo(8320).Players; n != 1 {
+		t.Fatalf("beacon players after the TTL = %d, want 1", n)
+	}
+	if state := room.State(0, 0, hostID); len(state.Players) != 1 {
+		t.Fatalf("state players after the TTL = %+v, want the host alone", state.Players)
+	}
+	if err := room.Authorize(room.Code(), guest); err != errJlandUnknownMember {
+		t.Fatalf("authorize a quiet guest after the TTL = %v, want errJlandUnknownMember", err)
+	}
+	if _, err := room.Join("Eve"); err != nil {
+		t.Fatalf("a new join after the TTL: %v", err)
+	}
+}
+
 func TestJlandRoomEditsAreNumberedAndCapped(t *testing.T) {
 	room, _ := newJlandRoom("Room", "Ada")
 	rev := room.RecordEdits([]jlandEdit{{X: 1, Y: 2, Tile: int(jlandPlanks)}})

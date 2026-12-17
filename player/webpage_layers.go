@@ -5669,6 +5669,16 @@ func webPaintNestedLayersSelect(r *sdl.Renderer, config *Config, doc *webDocumen
 func webPaintNestedLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, rect sdl.Rect, f, c *webFloat, top int32) {
 	offset := rect.Y + f.Y - top
 	restore := webClipPaint(r, rect, c.Clip, c.HasClip, rect.X, rect.Y-offset)
+	// A nested layer with a 3D transform is projected inside this surface: the
+	// parent surface already carries the parent's transform, and the parent's
+	// `perspective` property projects the child. A 2D-transformed child of a
+	// perspective parent takes the same path so it is foreshortened too.
+	if webLayerHas3D(doc, c) || (webLayerTransformStyle(doc, f).HasPerspective && webLayerTransformStyle(doc, c).HasTransform2D) {
+		if drawWebPerspectiveNestedLayer(r, config, doc, layout, rect, f, c, top) {
+			restore()
+			return
+		}
+	}
 	// A nested layer with a mix-blend-mode blends with what its ancestor's
 	// surface already holds — that surface is the isolation boundary CSS
 	// gives the ancestor, so nothing painted outside it can be blended.
@@ -6038,6 +6048,15 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	if bf := webFloatBackdropFilter(doc, f); bf != "" && bf != "none" {
 		webApplyBackdropFilter(r, sdl.Rect{X: rect.X + f.X, Y: top, W: f.W, H: h}, bf, webCssPixelScale(layout))
 	}
+	// A 3D transform (or a 2D one under a perspective or 3D ancestor) is
+	// composited through the element's 4x4 matrix: the layer paints into its
+	// surface and that surface is projected as a textured mesh
+	// (webpage_transform3d.go).
+	if m3, ok := webLayerMatrix3D(doc, layout, f); ok {
+		if drawWebPerspectiveLayer(r, config, doc, layout, rect, f, offset, m3) {
+			return
+		}
+	}
 
 	// An isolating group with a blended descendant paints into a surface of its
 	// own first (webLiftGroupBackgrounds put the element's own background in
@@ -6066,7 +6085,7 @@ func drawWebFloatLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	// A mix-blend-mode layer blends with the pixels already painted beneath it
 	// (webBlendLayerPaint): its own surface is composited through the same
 	// affine the transform path uses, then blended through the mode.
-	if mode := webLayerBlend(doc, f); mode != webBlendNormal {
+	if mode := webLayerBlend(doc, f); mode != webBlendNormal && !webLayerHas3D(doc, f) {
 		w := f.W
 		h := f.H
 		if h <= 0 {
@@ -6400,8 +6419,8 @@ func drawWebGroupSurface(r *sdl.Renderer, config *Config, doc *webDocument, layo
 		webApplyClipPathToTexture(r, tex, tw, th, cp)
 	}
 	// CSS `mask-image` fades the whole group surface.
-	if mlayer, mode, ok := webFloatMask(doc, f); ok {
-		webApplyMaskToTexture(r, tex, tw, th, ml, mt, w, h, doc, layout, mlayer, mode)
+	if mask, ok := webFloatMask(doc, f); ok {
+		webApplyMaskToTexture(r, tex, tw, th, ml, mt, w, h, doc, layout, mask)
 	}
 	_ = r.SetRenderTarget(prev)
 	if hadClip {
@@ -6536,8 +6555,8 @@ func drawWebLayerGroup(r *sdl.Renderer, config *Config, doc *webDocument, layout
 	}
 	// CSS `mask-image` fades the whole group surface (the element's own box,
 	// not the union of its painted children).
-	if mlayer, mode, ok := webFloatMask(doc, f); ok {
-		webApplyMaskToTexture(r, tex, tw, th, ml-x0, mt-y0, rootW, rootH, doc, layout, mlayer, mode)
+	if mask, ok := webFloatMask(doc, f); ok {
+		webApplyMaskToTexture(r, tex, tw, th, ml-x0, mt-y0, rootW, rootH, doc, layout, mask)
 	}
 	// The screen gets the renderer back whatever happened while it painted.
 	_ = r.SetRenderTarget(prev)
@@ -6929,7 +6948,7 @@ func webLayerMatrix(doc *webDocument, layout *webLayout, f *webFloat) ([6]float6
 		return webTransformIdentity, false
 	}
 	st := webLayerTransformStyle(doc, f)
-	if !st.HasTransform2D || !webMatrixLinear(st.Transform2D) {
+	if st.HasTransform3D || !st.HasTransform2D || !webMatrixLinear(st.Transform2D) {
 		return webTransformIdentity, false
 	}
 	scale := layout.BaseSize / 16
@@ -6976,6 +6995,9 @@ func webFloatJoinsGroup(doc *webDocument, layout *webLayout, f *webFloat) bool {
 	if f == nil || f.HasGroupSurface {
 		return false
 	}
+	if webLayerHas3D(doc, f) {
+		return false
+	}
 	// A float whose own element is the translucent one is the group itself and
 	// composites at its own alpha. HasGroupOpacity is no test here: the group
 	// pass sets it on a child too, from the Root the child adopted.
@@ -7009,7 +7031,7 @@ func webLayerTransformStyle(doc *webDocument, f *webFloat) webStyle {
 	// Only borrow the fallback style when the float's Root is the element its
 	// own layer describes, so a positioned child inside a transformed ancestor
 	// does not inherit that ancestor's transform through this path.
-	if (!found || !st.HasTransform2D) && f.Root != 0 && f.Root == webLayerRootBox(doc, f) {
+	if (!found || !webStyleCarriesTransform(st)) && f.Root != 0 && f.Root == webLayerRootBox(doc, f) {
 		if box, ok := doc.Boxes[f.Root]; ok {
 			st = box.style
 		}
@@ -7159,7 +7181,7 @@ func webComposeAncestorTransforms(doc *webDocument, layout *webLayout, f *webFlo
 		}
 		info := &doc.Layers[parent-1]
 		idx = parent
-		if !info.style.HasTransform2D || !webMatrixLinear(info.style.Transform2D) {
+		if info.style.HasTransform3D || !info.style.HasTransform2D || !webMatrixLinear(info.style.Transform2D) {
 			continue
 		}
 		pf := webFloatForLayer(layout, parent)
@@ -7681,8 +7703,8 @@ func webBlendLayerPaint(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		webApplyClipPathToTexture(r, tex, w, h, cp)
 	}
 	// CSS `mask-image` fades the blended layer's own surface.
-	if mlayer, mode, ok := webFloatMask(doc, f); ok {
-		webApplyMaskToTexture(r, tex, w, h, 0, 0, w, h, doc, layout, mlayer, mode)
+	if mask, ok := webFloatMask(doc, f); ok {
+		webApplyMaskToTexture(r, tex, w, h, 0, 0, w, h, doc, layout, mask)
 	}
 	if r.SetRenderTarget(prev) != nil {
 		_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
@@ -7824,10 +7846,10 @@ func drawWebAffineLayer(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		_ = r.SetRenderTarget(prev)
 	}
 	// CSS `mask-image` fades the whole transformed surface.
-	if mlayer, mode, ok := webFloatMask(doc, f); ok {
+	if mask, ok := webFloatMask(doc, f); ok {
 		prev := r.GetRenderTarget()
 		_ = r.SetRenderTarget(surf.tex)
-		webApplyMaskToTexture(r, surf.tex, surf.w, surf.h, int32(surf.pad[0]), int32(surf.pad[1]), w, h, doc, layout, mlayer, mode)
+		webApplyMaskToTexture(r, surf.tex, surf.w, surf.h, int32(surf.pad[0]), int32(surf.pad[1]), w, h, doc, layout, mask)
 		_ = r.SetRenderTarget(prev)
 	}
 	restore := webClipPaint(r, rect, f.Clip, f.HasClip, rect.X, rect.Y-offset)

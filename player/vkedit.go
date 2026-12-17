@@ -60,6 +60,7 @@ type vkStripMode int
 const (
 	vkStripHidden     vkStripMode = iota
 	vkStripWords                  // word suggestions
+	vkStripCompose                // kana or pinyin candidates (vkime.go)
 	vkStripQuickURL               // ".com", "https://" ...
 	vkStripQuickHost              // ".", ":", "192.168." ...
 	vkStripTermTokens             // Terminal: whole-token chips (cmddeck_chips.go)
@@ -157,6 +158,7 @@ func vkSyncSession() {
 	vkDictStartLoading()
 	vkMicProbeStart()
 	vkApplyAutoShift()
+	vkEnsureComposeFont(vkCurrentLayout(), false)
 }
 
 // vkResetEditState drops everything that belongs to one keyboard session.
@@ -171,6 +173,7 @@ func vkResetEditState() {
 	vkL1ChordArmed = false
 	vkPopupClose()
 	vkHoldEnd()
+	vkIMEReset()
 	vkSuggestState = vkSuggestCache{}
 	vkFieldCache = vkFieldLayout{}
 	vkGameSearchRaw, vkTVSearchRaw = "", ""
@@ -189,6 +192,7 @@ func vkEndSession() {
 	keyboardUpper = false
 	vkTouchDown = false
 	vkSessionAnim = 0
+	vkIMEReset()
 	vkLearnedSaveAsync()
 }
 
@@ -477,8 +481,18 @@ func vkSecretTarget() bool {
 
 // vkStripModeNow is what the strip offers for the active target: words for
 // prose and searches, quick inserts for links and hosts, command tokens for
-// the Terminal, nothing for secrets, numbers and initials.
+// the Terminal, nothing for secrets, numbers and initials. On the Japanese
+// and Chinese layouts the word strip carries the input method's candidates.
 func vkStripModeNow() vkStripMode {
+	mode := vkStripBaseMode()
+	if mode == vkStripWords && vkComposeModeFor(vkCurrentLayout()) != vkComposeNone {
+		return vkStripCompose
+	}
+	return mode
+}
+
+// vkStripBaseMode is the strip the target would have with a direct layout.
+func vkStripBaseMode() vkStripMode {
 	switch vkTarget {
 	case vkTargetTerm:
 		if termPtySecretInput() {
@@ -567,6 +581,9 @@ var vkSuggestState vkSuggestCache
 func vkSyncSuggestions() {
 	switch vkStripModeNow() {
 	case vkStripWords:
+	case vkStripCompose:
+		// The candidates are rebuilt as the letters are typed (vkime.go).
+		return
 	case vkStripTermTokens:
 		termChipsSync()
 		return
@@ -624,6 +641,11 @@ func vkStripCellText(i int) (string, bool) {
 		}
 		s := vkSuggestState.row[i]
 		return s.Text, s.Literal
+	case vkStripCompose:
+		if i < 0 || i >= len(vkIME.cands) {
+			return "", false
+		}
+		return vkIME.cands[i].text, false
 	case vkStripQuickURL, vkStripQuickHost:
 		chips := vkQuickChips(mode)
 		if i < 0 || i >= len(chips) {
@@ -642,6 +664,8 @@ func vkStripCount() int {
 	switch mode := vkStripModeNow(); mode {
 	case vkStripWords:
 		return len(vkSuggestRow{})
+	case vkStripCompose:
+		return vkIMEMaxCands
 	case vkStripQuickURL, vkStripQuickHost:
 		return len(vkQuickChips(mode))
 	case vkStripTermTokens:
@@ -651,7 +675,13 @@ func vkStripCount() int {
 }
 
 // vkStripHasContent reports whether any strip cell has something to press.
+// A composition whose script face is missing draws the strip tip instead of
+// its cells, so it has no strip content to focus or click (Space and Enter
+// still commit).
 func vkStripHasContent() bool {
+	if vkStripModeNow() == vkStripCompose {
+		return len(vkIME.cands) > 0 && vkComposeFaceReady(vkCurrentLayout())
+	}
 	for i := 0; i < vkStripCount(); i++ {
 		if t, _ := vkStripCellText(i); t != "" {
 			return true
@@ -662,6 +692,9 @@ func vkStripHasContent() bool {
 
 // vkActivateStrip presses strip cell i.
 func vkActivateStrip(i int, config *Config) {
+	if vkStripModeNow() == vkStripCompose && !vkComposeFaceReady(vkCurrentLayout()) {
+		return
+	}
 	text, literal := vkStripCellText(i)
 	if text == "" {
 		return
@@ -669,6 +702,8 @@ func vkActivateStrip(i int, config *Config) {
 	switch vkStripModeNow() {
 	case vkStripWords:
 		vkApplySuggestion(vkSuggestion{Text: text, Literal: literal}, config)
+	case vkStripCompose:
+		vkIMECommitCandidate(i, config)
 	case vkStripTermTokens:
 		termChipApply(i, config)
 	default:
@@ -1450,6 +1485,10 @@ func vkHandlePhysicalKey(e *sdl.KeyboardEvent, config *Config) bool {
 				return true
 			}
 			return false
+		}
+		// Enter commits a composition before it makes a line break.
+		if vkIMECommitDefault(config) {
+			return true
 		}
 		vkInsertText("\n", config)
 	default:

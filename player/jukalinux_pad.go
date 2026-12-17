@@ -34,13 +34,19 @@ type jlxPointerState struct {
 	used  time.Time // the last time a stick or a mouse moved or pressed it
 	// woke: the device was inside its just-woke window on the last tick.
 	woke bool
+	// clicking: A or B is holding the pointer's left or right button down
+	// (0 left, 1 right); clickView: that click went to the JukaHub window.
+	clicking  [2]bool
+	clickView [2]bool
 }
 
 // jlxSwitcher is the window switcher: sel counts the windows from the one
-// used last, and one past them is the desktop.
+// used last, and one past them is the desktop. keyboard is true while Alt+Tab
+// drives it: letting go of Alt then picks the highlighted card.
 type jlxSwitcher struct {
-	open bool
-	sel  int
+	open     bool
+	sel      int
+	keyboard bool
 }
 
 // jlxAdjust is a window being moved or sized with the D-pad; from is where
@@ -81,6 +87,7 @@ func jlxPointerHide() {
 	if jlx.pointer.shown {
 		frameMarkDirty()
 	}
+	jlxPointerReleasePadClicks()
 	jlx.pointer.shown = false
 	vcursor.active = false
 	vcursor.pressed = false
@@ -90,12 +97,32 @@ func jlxPointerHide() {
 	}
 }
 
+// jlxPointerReleasePadClicks lets go of the pointer buttons the pad was
+// holding (A or B): a JukaHub window click gets its release, and a desktop
+// drag is forgotten (jukalinux_pad.go).
+func jlxPointerReleasePadClicks() {
+	for idx := range jlx.pointer.clicking {
+		if !jlx.pointer.clicking[idx] {
+			continue
+		}
+		jlx.pointer.clicking[idx] = false
+		if jlx.pointer.clickView[idx] {
+			jlx.pointer.clickView[idx] = false
+			jlxViewPushButton(idx == 1, false)
+		}
+		if idx == 0 {
+			vcursor.pressed = false
+		}
+	}
+}
+
 // jlxPointerTick hides a pointer nobody has touched for pointerIdleHide, the
 // time JukaHub's own pointer and a real mouse's cursor are given.
 func jlxPointerTick(now time.Time) {
 	vcursor.active = jlx.pointer.shown
 	vcursor.dozing = false
-	if !jlx.pointer.shown || jlx.drag.win != 0 || jlx.triggerHeld[0] || jlx.triggerHeld[1] {
+	if !jlx.pointer.shown || jlx.drag.win != 0 || jlx.triggerHeld[0] || jlx.triggerHeld[1] ||
+		jlx.pointer.clicking[0] || jlx.pointer.clicking[1] {
 		return
 	}
 	if now.Sub(jlx.pointer.used) > pointerIdleHide {
@@ -116,6 +143,7 @@ func jlxInputReset() {
 	jlx.guiDown, jlx.guiChord = false, false
 	jlx.padPassed = [32]bool{}
 	jlx.titleWin = 0
+	jlxPointerReleasePadClicks()
 	vcursor.pressed = false
 	for i := range jlx.view.trig {
 		if jlx.view.trig[i] {
@@ -208,6 +236,42 @@ func jlxSwitcherWindows() []*jlxWindow {
 // reports false when there is nothing to switch between.
 func jlxSwitcherOpen(step int) bool {
 	n := len(jlxSwitcherWindows())
+	sel := 0
+	if jlxActiveWindow() != nil {
+		// The window in front is card 0: the first step goes past it.
+		sel = jlxWrapIndex(step, n+1)
+	}
+	return jlxSwitcherOpenAt(sel, false)
+}
+
+// jlxSwitcherOpenKeyboard starts the switcher from Alt+Tab: forward highlights
+// the window used before this one (or the first window with the desktop in
+// front), backwards the oldest window. It stays open until Alt is let go or a
+// card is picked; Esc or B cancels it without moving the focus.
+func jlxSwitcherOpenKeyboard(back bool) bool {
+	n := len(jlxSwitcherWindows())
+	sel := 0
+	switch {
+	case n == 0:
+		return false
+	case back:
+		// Skip the desktop card: Shift+Alt+Tab goes to the other window, not
+		// to the desktop, unless there is only the one window in front.
+		if jlxActiveWindow() != nil && n <= 1 {
+			sel = 0
+		} else {
+			sel = n - 1
+		}
+	case jlxActiveWindow() != nil:
+		sel = 1
+	}
+	return jlxSwitcherOpenAt(sel, true)
+}
+
+// jlxSwitcherOpenAt opens the switcher on card sel and closes the other
+// cards and menus. keyboard marks it as driven by Alt+Tab.
+func jlxSwitcherOpenAt(sel int, keyboard bool) bool {
+	n := len(jlxSwitcherWindows())
 	if n == 0 || jlx.screen != jlxScreenDesktop || jlx.taskView {
 		return false
 	}
@@ -219,12 +283,8 @@ func jlxSwitcherOpen(step int) bool {
 	jlxAdjustEnd(false)
 	jlxWinKeepFocus()
 	jlxWinDropKeyboard()
-	sel := 0
-	if jlxActiveWindow() != nil {
-		// The window in front is card 0: the first step goes past it.
-		sel = jlxWrapIndex(step, n+1)
-	}
-	jlx.switcher = jlxSwitcher{open: true, sel: sel}
+	sel = jlxWrapIndex(sel, n+1)
+	jlx.switcher = jlxSwitcher{open: true, sel: sel, keyboard: keyboard}
 	jlx.focusID = fmt.Sprintf("sw:%d", sel)
 	jlx.navFocus = true
 	PlayToggleSound()
@@ -415,11 +475,19 @@ func jlxDrawSwitcher(r *sdl.Renderer, config *Config, L jlxPalette) {
 		n := i
 		jlxAddHit(id, rect, true, func(c *Config) { jlxSwitcherPick(c, n) })
 	}
-	hints := []FooterHint{{"L1/R1 / Tab", "Next"}, {"A", "Open"}}
-	if jlx.switcher.sel < len(wins) {
-		hints = append(hints, FooterHint{"X / Del", "Close window"})
+	var hints []FooterHint
+	if jlx.switcher.keyboard {
+		hints = []FooterHint{{"Tab / Shift+Tab", "Next / back"}, {"Alt release", "Open"}, {"Esc", "Cancel"}}
+		if jlx.switcher.sel < len(wins) {
+			hints = append(hints, FooterHint{"Del", "Close window"})
+		}
+	} else {
+		hints = []FooterHint{{"L1/R1 / Tab", "Next"}, {"A", "Open"}}
+		if jlx.switcher.sel < len(wins) {
+			hints = append(hints, FooterHint{"X / Del", "Close window"})
+		}
+		hints = append(hints, FooterHint{"B", "Back"})
 	}
-	hints = append(hints, FooterHint{"B", "Back"})
 	jlxDrawHintPill(r, config, L, screenWidth/2, screenHeight-inset-jlxHintPillH(), screenWidth-2*inset, hints...)
 }
 

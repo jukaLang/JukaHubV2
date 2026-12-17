@@ -12,8 +12,11 @@ package main
 
 import (
 	"fmt"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // startTestJlandHost runs a real session server on loopback with a published
@@ -171,6 +174,183 @@ func TestJlandFailedJoinStaysOnePressAway(t *testing.T) {
 	}
 	if at < 0 {
 		t.Fatalf("the sheet lost the invite that failed: %+v", rows)
+	}
+}
+
+// TestJlandJoinNeverSavesTheHostsWorldAndShutdownSavesOwnWorld: while joined,
+// the screen world is the host's and a host edit marks it dirty; the periodic
+// save and any save path must not write that world as this device's own. On
+// quit the session ends first, the own world comes back and that is saved.
+func TestJlandJoinNeverSavesTheHostsWorldAndShutdownSavesOwnWorld(t *testing.T) {
+	resetJlandChatForTest(t)
+	_, _, invite := startTestJlandHost(t, 31)
+
+	own := newJlandGame(8)
+	own.World.set(3, 3, jlandGold)
+	oldGame := jlandRT.game
+	oldCache := userConfigCache
+	oldSheet, oldRows, oldCount := jlandUI.sheet, jlandUI.rows, jlandUI.count
+	oldPaused, oldResume := jlandRT.paused, jlandUI.resumePause
+	t.Cleanup(func() {
+		jlandNetLeave()
+		jlandRT.game = oldGame
+		userConfigCache = oldCache
+		jlandUI.sheet, jlandUI.rows, jlandUI.count = oldSheet, oldRows, oldCount
+		jlandRT.paused, jlandUI.resumePause = oldPaused, oldResume
+	})
+	jlandRT.game = own
+	userConfigCache = &UserConfig{}
+
+	if err := jlandNetJoin(nil, invite); err != nil {
+		t.Fatalf("joining %q: %v", invite, err)
+	}
+	if jlandRT.game == nil || jlandRT.game.Seed == 8 {
+		t.Fatal("joining did not install the host's world on screen")
+	}
+	// What a host edit (or the joiner's own press) does to the screen world.
+	jlandRT.game.dirty = true
+	jlandPersist(nil)
+	if userConfigCache.JukaLand != nil {
+		t.Fatalf("a save while joined wrote world seed %d as this device's own", userConfigCache.JukaLand.Seed)
+	}
+	if jlandRT.game.Seed == 8 || !jlandNet.active() {
+		t.Fatal("the refused save also ended the session")
+	}
+
+	// Quitting during the session: the session ends, the own world returns and
+	// the own world is what lands in the save.
+	jlandShutdownSave(nil)
+	if jlandNet.active() {
+		t.Fatal("quitting left the session running")
+	}
+	if jlandRT.game == nil || jlandRT.game.Seed != 8 {
+		t.Fatal("quitting did not put the device's own world back")
+	}
+	if got := jlandRT.game.World.at(3, 3); got != jlandGold {
+		t.Fatalf("the own world came back without its block: %s", jlandDef(got).Name)
+	}
+	if userConfigCache.JukaLand == nil || userConfigCache.JukaLand.Seed != 8 {
+		t.Fatalf("the world saved on quit is %+v, want the device's own world (seed 8)", userConfigCache.JukaLand)
+	}
+}
+
+// TestJlandNewSessionShowsTheChatFeed: a session always starts with the corner
+// feed shown, even when the feed was hidden in the previous session.
+func TestJlandNewSessionShowsTheChatFeed(t *testing.T) {
+	resetJlandChatForTest(t)
+	_, _, invite := startTestJlandHost(t, 5)
+	oldGame, oldHidden := jlandRT.game, jlandUI.chatHidden
+	oldAddr := jlandServerListenAddr
+	jlandRT.game = newJlandGame(4)
+	t.Cleanup(func() {
+		jlandNetLeave()
+		jlandRT.game = oldGame
+		jlandUI.chatHidden = oldHidden
+		jlandServerListenAddr = oldAddr
+	})
+
+	jlandUI.chatHidden = true
+	if err := jlandNetJoin(nil, invite); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	if jlandUI.chatHidden {
+		t.Fatal("a join kept the chat feed hidden from an earlier session")
+	}
+	jlandNetLeave()
+
+	jlandUI.chatHidden = true
+	jlandServerListenAddr = "127.0.0.1:0"
+	if err := jlandNetHost(nil); err != nil {
+		t.Fatalf("hosting: %v", err)
+	}
+	if jlandUI.chatHidden {
+		t.Fatal("hosting kept the chat feed hidden from an earlier session")
+	}
+}
+
+// TestJlandHostStopDoesNotWaitForASlowJoiner: stopping a LAN host closes the
+// listener and its open connections at once, instead of waiting out a shutdown
+// timeout for a stalled request while the player is leaving the game.
+func TestJlandHostStopDoesNotWaitForASlowJoiner(t *testing.T) {
+	room, _ := newJlandRoom("Test world", "Ada")
+	room.PublishWorld(newJlandGame(1).netWorldOf())
+	oldAddr := jlandServerListenAddr
+	jlandServerListenAddr = "127.0.0.1:0"
+	srv := newJlandServer(room)
+	if err := srv.Start(); err != nil {
+		jlandServerListenAddr = oldAddr
+		t.Fatalf("host: %v", err)
+	}
+	t.Cleanup(func() {
+		srv.Stop()
+		jlandServerListenAddr = oldAddr
+	})
+
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", srv.Port()), time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	// Unfinished headers keep the connection active: a graceful shutdown waits
+	// on it, while Stop must return at once.
+	if _, err := fmt.Fprintf(conn, "GET /api/jland/state?code=X HTTP/1.1\r\nHost: test\r\n"); err != nil {
+		t.Fatalf("write a slow request: %v", err)
+	}
+	time.Sleep(60 * time.Millisecond)
+	start := time.Now()
+	srv.Stop()
+	if waited := time.Since(start); waited > 750*time.Millisecond {
+		t.Fatalf("stopping the host waited %v on a slow connection, want an immediate close", waited)
+	}
+}
+
+// TestJlandInternetRelayCloseDoesNotWaitForASlowRequest: the relay this device
+// runs for an internet session closes at once too, so leaving the world never
+// waits for a request that is still being handled.
+func TestJlandInternetRelayCloseDoesNotWaitForASlowRequest(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	done := make(chan struct{})
+	started := make(chan struct{}, 1)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-done
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	oldSrv := jlandInternet.srv
+	jlandInternet.mu.Lock()
+	jlandInternet.srv = srv
+	jlandInternet.mu.Unlock()
+	t.Cleanup(func() {
+		close(done)
+		_ = srv.Close()
+		jlandInternet.mu.Lock()
+		jlandInternet.srv = oldSrv
+		jlandInternet.mu.Unlock()
+	})
+
+	conn, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+		t.Fatalf("write a slow request: %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the relay never started handling the request")
+	}
+	start := time.Now()
+	jlandInternetCloseServer()
+	if waited := time.Since(start); waited > 750*time.Millisecond {
+		t.Fatalf("closing the relay server waited %v on a slow request, want an immediate close", waited)
 	}
 }
 

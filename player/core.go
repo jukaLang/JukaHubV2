@@ -4097,7 +4097,10 @@ func handleInputSelection(renderer *sdl.Renderer, config *Config, sceneIdx, elem
 // runInputModal blocks until the keyboard closes. Only the text-browser address
 // bar uses it: it needs the submitted value before it can load the page.
 func runInputModal(renderer *sdl.Renderer, config *Config) {
-	defer func() { virtualKeyboardActive = false }()
+	defer func() {
+		virtualKeyboardActive = false
+		textPreeditClear()
+	}()
 	vkEnsureLayout()
 	// This loop never runs ledMicTick: the lights' microphone would fill its
 	// queue unread. It reopens on the main loop afterwards (ledmic.go).
@@ -4129,6 +4132,8 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 				renderScene(renderer, config, config.Scenes[currentSceneIndex])
 			}
 			renderKeyboard(renderer, config)
+			// A physical keyboard's input method pre-edit (SDL_TEXTEDITING).
+			renderTextPreedit(renderer, config)
 			// The keyboard's own answers (Translate's "type something first", a
 			// finished translation) are toasts, and this loop stands in for the
 			// main one: without this they were raised and never drawn.
@@ -4150,7 +4155,7 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 		for event := sdl.PollEvent(); event != nil; event = sdl.PollEvent() {
 			applyButtonSwap(config, event)
 			switch event.(type) {
-			case *sdl.KeyboardEvent, *sdl.TextInputEvent, *sdl.ControllerButtonEvent,
+			case *sdl.KeyboardEvent, *sdl.TextInputEvent, *sdl.TextEditingEvent, *sdl.ControllerButtonEvent,
 				*sdl.MouseButtonEvent, *sdl.TouchFingerEvent:
 				// Typing is input: without this the idle clock kept running
 				// while the keyboard was up, and closing it after a long entry
@@ -4181,6 +4186,9 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 				}
 				switch e.Keysym.Sym {
 				case sdl.K_ESCAPE:
+					if vkIMECancel() {
+						continue
+					}
 					vkCloseKeyboard()
 					exitInput = true
 				case sdl.K_BACKSPACE, sdl.K_DELETE:
@@ -4200,8 +4208,10 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 					vkMoveFocus(1, 0)
 				}
 				// Printable characters arrive through the text-input event below.
+			case *sdl.TextEditingEvent:
+				handleTextEditingEvent(e)
 			case *sdl.TextInputEvent:
-				vkInsertText(e.GetText(), config)
+				vkTypeText(e.GetText(), config)
 			case *sdl.ControllerButtonEvent:
 				// The keyboard runs its own event loop, so the system quit chord
 				// has to be checked here as well as in the main loop.
@@ -8220,6 +8230,9 @@ func handleVirtualKeyboardInput(e *sdl.KeyboardEvent, config *Config) {
 	case sdl.K_BACKSPACE, sdl.K_DELETE:
 		vkBackspace(config)
 	case sdl.K_ESCAPE:
+		if vkIMECancel() {
+			return
+		}
 		if cancel := osPromptCancel(); cancel != nil {
 			vkCloseKeyboard()
 			cancel()

@@ -41,7 +41,8 @@ type jlxProc struct {
 	done    atomic.Bool
 }
 
-// jlxShelfItem is one icon on the shelf.
+// jlxShelfItem is one icon on the shelf. A task entry stands for one open
+// window (win is its id and title its name); an app icon has win 0.
 type jlxShelfItem struct {
 	app     jlxApp
 	key     string
@@ -50,6 +51,8 @@ type jlxShelfItem struct {
 	active  bool
 	// place is where the app's front window sits, for the shelf's mark.
 	place int
+	win   int
+	title string
 }
 
 type jlxShelfGeom struct {
@@ -276,12 +279,57 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 			add(p.key, false)
 		}
 	}
+	// One task entry per open window on this workspace, most recently used
+	// first: the pointer's taskbar buttons. They come and go with the windows
+	// (_shelfTasks).
+	active := jlxActiveWindow()
+	for _, w := range jlxWinsHereTopFirst() {
+		items = append(items, jlxShelfItem{
+			app:     jlxShelfTaskApp(config, w),
+			key:     fmt.Sprintf("win:%d", w.id),
+			running: true,
+			active:  active == w,
+			place:   w.place,
+			win:     w.id,
+			title:   w.title,
+		})
+	}
 	return items
 }
 
+// jlxShelfTaskApp is the icon and name a window's task entry draws. A window
+// whose app is in the catalogue uses that app's icon; anything else uses the
+// window's own title-bar icon and title.
+func jlxShelfTaskApp(config *Config, w *jlxWindow) jlxApp {
+	for _, app := range jlxAllApps(config) {
+		if jlxAppKey(app) == w.app || (w.kind == jlxWinView && app.Internal == "juka") {
+			return app
+		}
+	}
+	icon := w.icon
+	if icon == "" {
+		icon = "grid"
+	}
+	return jlxApp{Name: w.title, Icon: icon, Internal: w.app, Builtin: true}
+}
+
 // jlxShelfActivate is a press on a shelf icon: start the app, bring its
-// window forward, or minimize the window that is already in front.
+// window forward, or minimize the window that is already in front. A task
+// entry does the same for its own window: it comes forward (restored from
+// minimized), or the focused one is minimized.
 func jlxShelfActivate(config *Config, it jlxShelfItem) {
+	if it.win != 0 {
+		w := jlxWinByID(it.win)
+		if w == nil {
+			return
+		}
+		if jlxActiveWindow() == w {
+			jlxWinMinimize(w)
+		} else {
+			jlxWinActivate(w.id)
+		}
+		return
+	}
 	if !it.running {
 		jlxLaunchApp(config, it.app)
 		return
@@ -585,6 +633,20 @@ func jlxRotateBelt(config *Config, delta int) {
 	jlx.navFocus = true
 	PlayNavSound()
 	frameMarkDirty()
+}
+
+// jlxShelfMenu opens the menu of a shelf item at (x, y): a window's own menu
+// for a task entry (bringing that window forward first), the app's menu for
+// an app icon.
+func jlxShelfMenu(config *Config, it jlxShelfItem, x, y int32) {
+	if it.win != 0 {
+		if w := jlxWinByID(it.win); w != nil {
+			jlxWinActivate(w.id)
+			jlxWinMenu(w, x, y)
+			return
+		}
+	}
+	jlxAppMenu(config, it.app, x, y)
 }
 
 // jlxShelfItemAt is the shelf item a "tb:<n>" hit stands for.
@@ -1044,7 +1106,7 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 			jlxDockCapsule(r, capRect, capRect.H/2, L)
 		}
 		for i, it := range items {
-			jlxDrawShelfItem(r, L, it, fmt.Sprintf("tb:%d", i), place(start+int32(i)*(size+gap), size), g.horizontal)
+			jlxDrawShelfItem(r, config, L, it, fmt.Sprintf("tb:%d", i), place(start+int32(i)*(size+gap), size), g.horizontal)
 		}
 		return
 	}
@@ -1075,7 +1137,7 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 		if min := size * 5 / 8; side < min {
 			side = min
 		}
-		jlxDrawShelfItem(r, L, items[idx], fmt.Sprintf("tb:%d", idx), place(mid+int32(off)*pitch-side/2, side), g.horizontal)
+		jlxDrawShelfItem(r, config, L, items[idx], fmt.Sprintf("tb:%d", idx), place(mid+int32(off)*pitch-side/2, side), g.horizontal)
 	}
 	// A hint that the belt turns: a short row of dots, not another control.
 	jlxSetColor(r, L.border)
@@ -1088,7 +1150,11 @@ func jlxDrawShelfItems(r *sdl.Renderer, config *Config, L jlxPalette, g jlxShelf
 	}
 }
 
-func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string, rect sdl.Rect, horizontal bool) {
+func jlxDrawShelfItem(r *sdl.Renderer, config *Config, L jlxPalette, it jlxShelfItem, id string, rect sdl.Rect, horizontal bool) {
+	if it.win != 0 {
+		jlxDrawShelfTask(r, config, L, it, id, rect, horizontal)
+		return
+	}
 	// Dock tiles: rounded squircles with a glass gloss. A pinned app is quiet
 	// until it runs; the active one lifts with the accent's edge.
 	fill := jlxMix(L.surface2, L.raised, 0.45)
@@ -1141,6 +1207,49 @@ func jlxDrawShelfItem(r *sdl.Renderer, L jlxPalette, it jlxShelfItem, id string,
 			}
 			_ = r.FillRect(&sdl.Rect{X: rect.X - 5, Y: start, W: 3, H: n})
 		}
+	}
+	jlxAddHit(id, rect, true, func(c *Config) {
+		jlxShelfActivate(c, it)
+	})
+}
+
+// jlxDrawShelfTask paints one open window's task entry: its icon and its
+// title, with the accent edge while it is the focused window. A small belt
+// slot drops the title and keeps the icon.
+func jlxDrawShelfTask(r *sdl.Renderer, config *Config, L jlxPalette, it jlxShelfItem, id string, rect sdl.Rect, horizontal bool) {
+	m := jlxM()
+	fill := jlxMix(L.surface2, L.raised, 0.45)
+	border := jlxMix(L.border, L.accent2, 0.25)
+	if it.active {
+		fill, border = jlxMix(L.raised, L.accent2, 0.18), jlxMix(L.border, L.accent2, 0.65)
+	} else if w := jlxWinByID(it.win); w != nil && w.minimized {
+		fill, border = jlxMix(L.surface2, L.surface, 0.35), L.border
+	}
+	if jlx.focusID == id {
+		border = L.accent
+	}
+	jlxPanel(r, rect, rect.W/4, fill, border)
+	showTitle := rect.W >= jlxS(34) && rect.H >= jlxS(34)
+	iconSide := rect.W * 3 / 5
+	iconRect := sdl.Rect{X: rect.X + (rect.W-iconSide)/2, Y: rect.Y + (rect.H-iconSide)/2, W: iconSide, H: iconSide}
+	if showTitle {
+		iconSide = rect.H*3/5 - jlxS(2)
+		iconRect = sdl.Rect{X: rect.X + (rect.W-iconSide)/2, Y: rect.Y + jlxS(3), W: iconSide, H: iconSide}
+	}
+	jlxDrawAppIcon(r, it.app, iconRect, jlxIconInk(L))
+	if showTitle {
+		caption := jlxTruncateRaw(config, "caption", it.title, rect.W-4)
+		ty := rect.Y + rect.H - m.lineH[jlxRoleCaption] - jlxS(2)
+		tw := jlxTextWidthRaw(config, "caption", caption)
+		jlxTextRaw(r, config, "caption", caption, L.ink, rect.X+(rect.W-tw)/2, ty)
+	}
+	if it.active {
+		jlxSetColor(r, L.accent)
+		bar := sdl.Rect{X: rect.X + rect.W/4, Y: rect.Y + rect.H - 2, W: rect.W / 2, H: 2}
+		if !horizontal {
+			bar = sdl.Rect{X: rect.X + rect.W - 2, Y: rect.Y + rect.H/4, W: 2, H: rect.H / 2}
+		}
+		_ = r.FillRect(&bar)
 	}
 	jlxAddHit(id, rect, true, func(c *Config) {
 		jlxShelfActivate(c, it)
@@ -1221,6 +1330,8 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 		}
 		panel := sdl.Rect{X: area.X + m.pad, Y: area.Y + area.H - hintH - m.pad - panelH - m.gap, W: panelW, H: panelH}
 		jlxPanel(r, panel, m.radius, L.surface, L.border)
+		// Read-only like the widget strip, and it covers desktop icons too.
+		jlxAddHit("desk:nowplaying", panel, false, nil)
 		iconDraw(r, "music", sdl.Rect{X: panel.X + m.pad, Y: panel.Y + jlxS(6), W: m.icon, H: m.icon}, L.accent)
 		textX := panel.X + m.pad + m.icon + m.gap
 		statusW := jlxTextWidthRaw(config, "caption", status)

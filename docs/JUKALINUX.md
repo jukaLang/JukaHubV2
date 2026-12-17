@@ -42,10 +42,10 @@ available from Start → Tools even when auto-start is off.
 | Input | Action |
 | --- | --- |
 | D-pad | Move the focus: inside the focused window, or on the desktop and shelf. Held, it repeats. |
-| A | Press the focused control |
-| B | Back: close a menu, the clock card or the notification center, leave the keyboard, go up a folder in Files. It never closes a window. |
-| X | The menu of what has the focus: a window's, an icon's, the shelf's; on the clock, the month card. In Start, the menu of the highlighted app or window. |
-| Y | Maximize or restore the focused window; with none focused, open Settings |
+| A | Press the focused control. With the pointer on screen, click what is under the pointer; hold it and move the pointer (left stick) to drag a title bar or an edge of a window. |
+| B | Back: close a menu, the clock card or the notification center, leave the keyboard, go up a folder in Files. It never closes a window. With the pointer on screen, right-click what is under the pointer: the same menus and Back inside a window, and a Files row opens its actions. |
+| X | The menu of what has the focus: a window's, an icon's, the shelf's; on the clock, the month card. In Start, the menu of the highlighted app or window. With the pointer on screen, the menu of the window, icon or shelf item under the pointer. |
+| Y | Maximize or restore the focused window; with none focused, open Settings. With the pointer on screen, maximize or restore the window under the pointer. |
 | L1 / R1 | The window switcher. With nothing open they turn the shelf's belt; in Start they turn its pages. |
 | L2 / R2 | Page up / down in what the focused window shows: a terminal's output, a list, the editor. With the pointer on screen they are its left and right button instead. |
 | Menu | Start, everywhere, including over the JukaHub window. While the desktop is up, Menu is not the voice orb's button. In the notification center it closes the center. |
@@ -61,6 +61,7 @@ available from Start → Tools even when auto-start is off.
 | Ctrl+Alt+T | A new terminal |
 | F2 | Quick switch dark/light (on a Files row: Rename) |
 | Alt+F7 / Alt+F8 | Move / Resize the focused window from the keyboard |
+| Alt+F9 / Alt+F10 | Minimize / maximize or restore the focused window |
 | Super+Shift+arrows | Resize the focused window from its lower-right corner: Left and Up smaller, Right and Down larger |
 
 The buttons are the ones Settings → Accessibility gives you: a remapped
@@ -72,6 +73,16 @@ the button itself, because it is the one way out of the JukaHub window.
 or move a mouse, and it appears; press the D-pad, or leave it alone for ten
 seconds, and it goes. A handheld without sticks never shows one. A stick that
 drifts does not bring it out.
+
+**While the pointer is on screen the pad works at the pointer**, as a mouse
+would: **A** clicks what is under it (hold A and move the stick to drag a
+title bar or a window edge; double-click the title bar to maximize), **B**
+right-clicks there, **X** opens the menu of what is there, and **Y** maximizes
+or restores the window under it. Pressing A over a desktop icon or a shelf
+icon opens that app even when another window (or the JukaHub window) has the
+focus, and a click on another window brings that window forward. L2 and R2
+still click left and right at the pointer too. A D-pad press puts the pointer
+away and goes back to moving the focus.
 
 **The hints** on screen name the controls the device has. A Brick's legend
 does not mention a stick; someone typing on a keyboard is shown keys.
@@ -99,23 +110,31 @@ gives it back.
 
 | To do this | Pad | Mouse | Keyboard |
 | --- | --- | --- | --- |
-| Switch windows | **L1** / **R1**, then **A** | Click the window or its shelf icon | **Alt+Tab** / **Shift+Alt+Tab** |
+| Switch windows | **L1** / **R1** opens the switcher; **L1**/**R1** and the D-pad move, **A** opens, **B** cancels | Click the window or its shelf task entry | **Alt+Tab** / **Shift+Alt+Tab** opens the switcher; **Tab** / **Shift+Tab** move; let go of **Alt** to open, **Esc** cancels |
 | Window menu | **X** | Right-click the title bar | — |
-| Move a window | Window menu → **Move**, D-pad, **A** | Drag the title bar | **Alt+F7**, arrows, **Enter** |
-| Resize | Window menu → **Resize**, D-pad, **A**; **Y** changes the corner | Drag any edge or corner (also on a snapped or maximized window) | **Super+Shift+Left/Right/Up/Down** directly; or **Alt+F8**, arrows, **Tab** for the corner, **Enter** |
+| Move a window | Window menu → **Move**, D-pad, **A**; or hold **A** on the title bar with the pointer on screen and move the left stick | Drag the title bar | **Alt+F7**, arrows, **Enter** |
+| Resize | Window menu → **Resize**, D-pad, **A**; **Y** changes the corner; or hold **A** on an edge or corner with the pointer on screen and move the left stick | Drag any edge or corner (also on a snapped or maximized window) | **Super+Shift+Left/Right/Up/Down** directly; or **Alt+F8**, arrows, **Tab** for the corner, **Enter** |
 | Maximize / restore | **Y**, or Window menu → **Maximize** / **Restore size** | Double-click the title bar, or drop on the top edge | **Super+Up** / **Super+Down** |
 | Snap to a half | Window menu → **Snap left** / **Snap right** | Drop it on the left or right edge | **Super+Left** / **Super+Right** |
-| Minimize | Window menu → **Minimize** | The **–** button, or its shelf icon | **Super+Down** |
+| Minimize | Window menu → **Minimize** | The **–** button, its shelf icon, or the focused window's shelf task entry | **Super+Down** |
 | Close | Window menu → **Close**, or **X** in the switcher | The **×** button | **Alt+F4** |
 | Show the desktop | The switcher's **Desktop** card, or Start → **Show desktop** | Same | **Super+D** |
 | To another workspace | Window menu → **Move to next workspace** | — | — |
 
-**The window switcher.** L1 or R1 opens it: one large card per window, the one
-used last first, and a card for the desktop. L1/R1 and the D-pad move the
-highlight, **A** opens the card, **X** closes the highlighted window and stays
-for the next, **B** leaves everything as it was. R1 opens it on the window
-used before this one, so R1 then A flips between two windows. A card says when
-its window is running a command or has unsaved changes.
+**The window switcher.** L1 or R1 opens the switcher overlay: one large card
+per open window on the workspace, the one used last first, and a card for the
+desktop. L1/R1, the D-pad and Tab/Shift+Tab move the highlight and wrap round
+both ends; **A** (or **Enter**) opens the highlighted card, which brings that
+window forward and restores it if it was minimized; **X** (or **Delete**)
+closes the highlighted window and stays for the next; **B** (or **Esc**) leaves
+everything as it was, with the focused window unchanged. R1 opens it on the
+window used before this one, so R1 then A flips between two windows; L1 opens
+it on the last card. From the keyboard, **Alt+Tab** opens the same overlay and
+highlights the previous window, **Shift+Alt+Tab** goes backwards to the oldest
+window, and **Shift+Tab** steps back while the overlay is up. The focused
+window does not change until **Alt** is let go (or the card is confirmed);
+**Esc** cancels and leaves the focus where it was. A card says when its window
+is running a command or has unsaved changes, and when it is minimized.
 
 **Move and Resize.** Both are in the window menu, and **Alt+F7** / **Alt+F8**
 open them from the keyboard. The window gets an outline and a strip that says
@@ -151,9 +170,17 @@ The shelf shows what is open. An app with a window has a mark under its icon,
 a longer one while its window is in front; the mark mirrors that window's
 geometry: full width when it is maximized, and under the left or right half of
 the icon when it is snapped there. Pressing the icon brings the window
-forward, or minimizes it when it is already in front. The Start menu lists the
-open windows under the app grid, and the Tasks window and the switcher's cards
-name a window's placement (**Maximized**, **Left half**, **Right half**).
+forward, or minimizes it when it is already in front. Beside the app icons the
+shelf also shows **a task entry for every open window** on the workspace, most
+recently used first: its app icon and its title, with the accent edge while it
+is the focused window. Clicking (or pressing **A** on) a task entry focuses and
+raises that window, restoring it from minimized; clicking the entry of the
+already-focused window minimizes it. The entries appear when a window opens
+and disappear when it closes, and a minimized window keeps its entry. Right-
+clicking an entry, or **X** with it focused, opens that window's menu. The Start
+menu lists the open windows under the app grid, and the Tasks window and the
+switcher's cards name a window's placement (**Maximized**, **Left half**,
+**Right half**).
 
 **All apps** sits at the right of the Start menu's Apps heading, with the apps
 icon. It opens the All apps window: one searchable list of every app the
@@ -514,7 +541,11 @@ weekday initials and month name; the synced events stay in JukaHub's own
 clock.
 
 **X** on an icon (or a right-click) opens **Open** / **New window**,
-**Close**, and **Pin to the shelf** / **Unpin**. The pins are saved per device
+**Close**, and **Pin to the shelf** / **Unpin**. A right-click (or **B** with
+the pointer on screen) on a row of Files opens that item's **Actions** menu —
+**Rename**, **Copy**, **Cut**, **Paste** and **Delete** — instead of going up a
+folder. The read-only widget and now-playing strips on the desktop keep
+clicks from reaching the desktop icons behind them. The pins are saved per device
 in `state.txt`. The shelf's own menu has **Bottom**, **Top**, **Left**,
 **Right**, **Hide taskbar** and **Taskbar settings**: **A** on its chevron,
 **X** on the chevron or the Start button, or a click on an empty part of it.

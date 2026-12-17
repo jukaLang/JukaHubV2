@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **11**.
+Open tasks: **9**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -116,29 +116,6 @@ release build uses `-trimpath`, `SOURCE_DATE_EPOCH` and pinned toolchains and
 carries an SPDX SBOM and SLSA provenance; asset names match `patch_swap.go`;
 release notes come from the tag's CHANGELOG section.
 
-## Languages (I18N)
-
-### I18N-1 — Six UI measurements in the shared community file (P1, S) [DONE 2026-12-04]
-**Where.** `community.go`: the Community panel's row hint (`row.hint`) and
-footer, and the diagnostics QR panel's "Scan to download" label, no-link
-message, "Saved locally" line and footer — six direct `font.SizeUTF8` /
-`medium.SizeUTF8` calls.
-**Done.** All six measure through `measureUIText`, and the guard's six-site
-community exception is gone (`TestNoUnmarkedRawTextMeasurement`: 329
-translated sites, 71 raw content sites, nothing exempt). The row's value is
-also clipped to the room the right-aligned hint leaves
-(`communityRowValueWidth`), so a long value ends in "…" instead of drawing
-under the hint and past the card. The hint and the footers were measured
-after `hintLine` had translated their labels, so those four keep their
-pixels; the QR label, its message and the "Saved locally" line are laid out
-at their translated width. Not checked on a handheld: no screen was
-available.
-
-### I18N-4 — Input methods (P2, L)
-**Done when.** The on-screen keyboard has pinyin and kana composition with a
-candidate strip (`vkeyboard.go` already has a suggestion strip); physical
-keyboards get `SDL_TEXTEDITING` handling.
-
 ## Security and privacy (SEC)
 
 ---
@@ -171,15 +148,3 @@ left behind:
   artifact, or a checksum-verified OpenSSL/Box64 build to prove their done
   conditions; they cannot be verified on this machine and no partial CI edit
   was left.
-- **I18N-4** (L) needs pinyin and kana composition with an on-screen candidate
-  strip, plus `SDL_TEXTEDITING` handling. The editor has no composition engine
-  and the task does not define a smaller complete slice; a kana-only or
-  editing-only slice would not meet its done condition, so it was skipped. A
-  later pass could open a separate SDL_TEXTEDITING task once the composition
-  model is designed; it would not be described as I18N-4 done.
-- **I18N-1** is explicitly blocked: its six UI measurements live in the shared
-  `community.go`, which this pass must not finish.
-
-The measurement sweep is unchanged by this triage: 398 direct `.SizeUTF8`
-sites = 321 translated + 71 raw content + 6 blocked UI in `community.go`.
-

@@ -42,6 +42,10 @@ type vkLayout struct {
 	Turkish bool
 	// NonLatin layouts get no shared Latin accents.
 	NonLatin bool
+	// Compose is the input method the layout types through: "kana" (romaji
+	// to hiragana and katakana) or "pinyin" (pinyin to Hanzi). Empty means
+	// keys type their characters directly. See vkime.go.
+	Compose string
 }
 
 const (
@@ -149,6 +153,10 @@ var vkLayouts = []vkLayout{
 		Accents: map[string]string{"α": "ά", "ε": "έ", "η": "ή", "ι": "ί ϊ ΐ", "ο": "ό",
 			"υ": "ύ ϋ ΰ", "ω": "ώ", "σ": "ς"},
 		NonLatin: true},
+	{ID: "ja", Name: "Japanese (romaji)", Native: "Japanese", Short: "JA", Lang: "ja",
+		Rows: [3]string{vkRowQwerty1, vkRowQwerty2, vkRowQwerty3}, Compose: "kana", NonLatin: true},
+	{ID: "zh", Name: "Chinese (pinyin)", Native: "Chinese", Short: "ZH", Lang: "zh",
+		Rows: [3]string{vkRowQwerty1, vkRowQwerty2, vkRowQwerty3}, Compose: "pinyin", NonLatin: true},
 }
 
 // vkLatinAccents is the shared long-press set for Latin letters, so a French
@@ -427,6 +435,9 @@ func vkSetCurrentLayout(config *Config, id string) {
 	}
 	vkSetCustom(config, vkKeyLayout, vkLayoutByID(id).ID)
 	vkLayoutChanged()
+	// Japanese and Chinese need their script face before their candidates
+	// can be drawn; start its download now when it is missing (vkime.go).
+	vkEnsureComposeFont(vkLayoutByID(id), true)
 }
 
 // vkEnableLayout adds a layout to the globe's cycle, as Keyboard settings
@@ -482,6 +493,8 @@ func vkCycleLayout(config *Config) *vkLayout {
 // switch on the next frame.
 func vkLayoutChanged() {
 	vkLayoutSig = ""
+	// A composition belongs to the layout it was typed in.
+	vkIMEReset()
 }
 
 // vkSuggestionsEnabled, vkLearnEnabled, vkAutoCapEnabled and vkSoundsEnabled

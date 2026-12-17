@@ -106,6 +106,9 @@ func shutdownSteps(config *Config) []shutdownStep {
 			// Paint's drawing, the Solitaire game, the task lists and the
 			// stopwatch (osapps.go).
 			osAppsFlushAll()
+			// JukaLand ends its session and saves the world first, so a joiner's
+			// own world (not the host's it was visiting) is what lands on disk.
+			jlandShutdownSave(config)
 			flushPendingUserConfig()
 			return "state written", nil
 		}},

@@ -323,6 +323,122 @@ func TestJlandChatBoxDrawsAndScrollsTheFullLog(t *testing.T) {
 	}
 }
 
+// TestJlandDepartureClosesSheetEndsSessionAndSavesOwnWorld checks that leaving
+// the JukaLand screen by the header's Back pill or the Start menu (the scene
+// departure, not B) closes an open sheet, ends the session and saves the
+// device's own world — not the host's world it was visiting.
+func TestJlandDepartureClosesSheetEndsSessionAndSavesOwnWorld(t *testing.T) {
+	resetJlandChatForTest(t)
+	_, _, invite := startTestJlandHost(t, 31)
+
+	own := newJlandGame(8)
+	own.World.set(3, 3, jlandGold)
+	oldGame := jlandRT.game
+	oldPaused, oldSheet, oldRows, oldCount := jlandRT.paused, jlandUI.sheet, jlandUI.rows, jlandUI.count
+	oldCache := userConfigCache
+	t.Cleanup(func() {
+		jlandNetLeave()
+		jlandRT.game = oldGame
+		jlandRT.paused = oldPaused
+		jlandUI.sheet, jlandUI.rows, jlandUI.count = oldSheet, oldRows, oldCount
+		userConfigCache = oldCache
+	})
+
+	jlandRT.game = own
+	if err := jlandNetJoin(nil, invite); err != nil {
+		t.Fatalf("joining %q: %v", invite, err)
+	}
+	jlandUI.sheet = jlandSheetChat
+	jlandUI.rows = []jlandSheetRow{{label: "Close", action: jlandActClose}}
+	jlandUI.count = 1
+	jlandRT.paused = false
+	userConfigCache = &UserConfig{}
+
+	jlandSceneDeparture(nil, "JukaLand")
+
+	if jlandNet.active() {
+		t.Fatal("leaving the JukaLand screen left the session running")
+	}
+	if jlandUI.sheet != jlandSheetNone || len(jlandUI.rows) != 0 || jlandUI.count != 0 {
+		t.Fatalf("leaving left the sheet up: sheet %d, %d rows, count %d", jlandUI.sheet, len(jlandUI.rows), jlandUI.count)
+	}
+	if jlandRT.paused {
+		t.Fatal("leaving left the game paused")
+	}
+	if jlandRT.game == nil || jlandRT.game.Seed != 8 {
+		t.Fatal("leaving did not put the device's own world back")
+	}
+	if got := jlandRT.game.World.at(3, 3); got != jlandGold {
+		t.Fatalf("the own world came back without its block: %s", jlandDef(got).Name)
+	}
+	if userConfigCache.JukaLand == nil || userConfigCache.JukaLand.Seed != 8 {
+		t.Fatalf("the saved world after leaving is %+v, want the device's own world (seed 8)", userConfigCache.JukaLand)
+	}
+}
+
+// TestJlandPauseMultiplayerCloseReturnsToPause: choosing Multiplayer on the
+// pause sheet and backing out of the session sheet returns to the pause sheet,
+// not straight into the world.
+func TestJlandPauseMultiplayerCloseReturnsToPause(t *testing.T) {
+	jlandChatKeyTestSetup(t)
+	oldResume := jlandUI.resumePause
+	t.Cleanup(func() { jlandUI.resumePause = oldResume })
+
+	jlandSetPaused(true)
+	jlandPauseActivate(nil, 1)
+	if jlandUI.sheet != jlandSheetSession {
+		t.Fatalf("Multiplayer opened sheet %d, want the session sheet", jlandUI.sheet)
+	}
+	jlandCloseSheet()
+	if jlandUI.sheet != jlandSheetNone {
+		t.Fatalf("closing the session sheet left sheet %d up", jlandUI.sheet)
+	}
+	if !jlandRT.paused {
+		t.Fatal("closing a session sheet opened from pause dropped straight back into the world")
+	}
+	jlandSetPaused(false)
+}
+
+// TestJlandChatWheelScrollsTheChatBox: the mouse wheel scrolls the open chat
+// box's log and clamps at both ends; with no chat box it is not consumed.
+func TestJlandChatWheelScrollsTheChatBox(t *testing.T) {
+	oldSheet, oldScroll, oldTotal, oldVisible := jlandUI.sheet, jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible
+	oldKB := virtualKeyboardActive
+	t.Cleanup(func() {
+		jlandUI.sheet, jlandUI.chatScroll, jlandUI.chatTotal, jlandUI.chatVisible = oldSheet, oldScroll, oldTotal, oldVisible
+		virtualKeyboardActive = oldKB
+	})
+	jlandUI.sheet = jlandSheetChat
+	jlandUI.chatTotal, jlandUI.chatVisible, jlandUI.chatScroll = 30, 10, 0
+
+	if !jlandSceneWheel(3) {
+		t.Fatal("the wheel was not taken while the chat box was open")
+	}
+	if jlandUI.chatScroll != 3 {
+		t.Fatalf("the wheel scrolled to %d, want 3", jlandUI.chatScroll)
+	}
+	jlandSceneWheel(100)
+	if jlandUI.chatScroll != 20 {
+		t.Fatalf("the wheel scrolled past the oldest line to %d, want 20", jlandUI.chatScroll)
+	}
+	jlandSceneWheel(-100)
+	if jlandUI.chatScroll != 0 {
+		t.Fatalf("the wheel scrolled past the newest line to %d, want 0", jlandUI.chatScroll)
+	}
+	virtualKeyboardActive = true
+	if jlandSceneWheel(3) {
+		t.Fatal("the wheel scrolled the chat box behind the on-screen keyboard")
+	}
+	if jlandUI.chatScroll != 0 {
+		t.Fatalf("the wheel moved the chat box to %d behind the on-screen keyboard", jlandUI.chatScroll)
+	}
+	virtualKeyboardActive = oldKB
+	jlandUI.sheet = jlandSheetNone
+	if jlandSceneWheel(1) {
+		t.Fatal("the wheel was taken with no chat box open")
+	}
+}
+
 // TestJlandBrowserGameHintsAgreeWithTheGame checks the copy of the controls the
 // Browser's offline card draws while JukaLand runs in its page area: it names
 // the same chat and session keys, and no R3.

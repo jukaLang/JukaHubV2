@@ -138,6 +138,12 @@ func jlandPersist(config *Config) {
 	if g == nil || !g.dirty {
 		return
 	}
+	// A joiner's screen world is the host's, not this device's own. Leaving
+	// the session puts the own world back first (jlandNetLeave), and that is
+	// the one saved; saving mid-session would overwrite it with the host's.
+	if jlandNet.client != nil {
+		return
+	}
 	snap := g.snapshot()
 	if snap == nil {
 		return

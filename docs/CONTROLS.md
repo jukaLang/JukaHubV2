@@ -1810,6 +1810,26 @@ the keyboard has — picking one turns it on and switches to it, so the chip
 always changes the language. Both lists scroll with the D-pad when they are
 longer than the sheet.
 
+The language list includes **Japanese** (`JA`, romaji) and **Chinese** (`ZH`,
+pinyin). On these two layouts the keys feed an input method instead of writing
+directly: the typed romaji or pinyin sits in the field in the accent colour
+with an underline, and the strip above the keys becomes its candidate strip,
+showing the three best choices (kana: hiragana, katakana, the literal romaji;
+pinyin: Hanzi matches, with whole words such as `nihao` → 你好 first, plus the
+literal letters when no syllable has formed yet). **Space** commits the first candidate and keeps the
+keyboard open; **Enter** commits it too, and a second **Enter** sends or
+submits. A strip cell commits its own candidate, **X** / **Backspace** edits
+the letters, and **Esc** cancels the composition. A physical keyboard typed
+while the on-screen keyboard is open composes through the same engine. To draw
+kana and Hanzi the layouts need the Noto Sans JP or Noto Sans SC font: picking
+the layout starts its download when JukaHub is online, and until it arrives
+the strip tip says what is missing while **Space** still commits. The keyboard
+field and candidate strip draw in that face; other screens (notes, chat,
+lists) draw kana and Hanzi when it is picked in Settings → Display → Font, or
+when the interface language is Japanese or Chinese. A physical keyboard's own
+input method (for example Microsoft IME) shows its pre-edit in a small card
+under the header.
+
 **Keyboard settings → Typing → Wrap around** carries the highlight from one end
 of a row to the other instead of stopping at the edge; **Down** on the last row
 returns to the first, and **Up** on the first returns to the last. It is off by

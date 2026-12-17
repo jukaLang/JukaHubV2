@@ -809,7 +809,7 @@ func vkHandlePointerDown(mx, my int32, source vkHoldSource, config *Config) bool
 		return !virtualKeyboardActive
 	}
 	if i := vkStripHit(mx, my); i >= 0 {
-		if text, _ := vkStripCellText(i); text != "" {
+		if text, _ := vkStripCellText(i); text != "" && vkStripHasContent() {
 			vkFocusZone, vkZoneIndex = vkZoneStrip, i
 			vkFlashPressedRect(vkGeom.cells[i])
 			vkActivateStrip(i, config)
@@ -1262,6 +1262,9 @@ func vkInsertText(text string, config *Config) {
 // vkBackspace removes the rune (not byte) before the caret, so multi-byte
 // text survives; a selection is removed whole.
 func vkBackspace(config *Config) {
+	if vkIMEBackspace() {
+		return
+	}
 	if vkTextSelected {
 		vkSetText("", config)
 		vkTextSelected = false
@@ -2399,6 +2402,11 @@ func vkActivateFocused(config *Config) {
 	case "ENTER", "SEND":
 		if vkEnterTypesNewline() {
 			// A note's body: the key is New line; Start or Y is Done.
+			// A composition commits first; the next Enter makes the line.
+			if vkIMECommitDefault(config) {
+				vkKeySound()
+				break
+			}
 			vkInsertText("\n", config)
 			vkKeySound()
 			break
@@ -2411,7 +2419,7 @@ func vkActivateFocused(config *Config) {
 	default:
 		if value, ok := vkKeyValue(key); ok {
 			trophyEvent(tkKeyChars) // one on-screen key typed (not paste, suggestions or a hardware keyboard)
-			vkInsertText(value, config)
+			vkTypeText(value, config)
 		}
 	}
 	switch key {
@@ -2588,7 +2596,7 @@ func vkHandleControllerButton(button uint8, config *Config) bool {
 		// Y is the space bar (Juka 2026-12-05): the quick space a chat or a
 		// search needs without walking the grid to the wide bottom key. Ask AI
 		// in chat is the ASK_AI key on the bottom row. L1+Y stays paste.
-		vkInsertText(" ", config)
+		vkTypeText(" ", config)
 		vkKeySound()
 		if i := vkKeyIndex("SPACE"); i >= 0 {
 			vkFlashPressedRect(keyboardRects[i])
@@ -2836,6 +2844,10 @@ func vkNextTool(i, dir int) int {
 
 // vkSubmit commits the active target and closes the keyboard.
 func vkSubmit(config *Config, askAI bool) {
+	// Enter commits an active composition first; the next one submits.
+	if vkIMECommitDefault(config) {
+		return
+	}
 	// The last word has no space after it to commit it; learn it before the
 	// field is cleared.
 	vkLearnLastWord()

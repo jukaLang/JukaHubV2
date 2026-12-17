@@ -175,11 +175,17 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 		w := jlxInputWindow()
 		switch {
 		case alt && sym == sdl.K_TAB:
-			jlx.switcher.open = false
-			if shift {
-				jlxWinCycle(-1)
+			// Alt+Tab opens the switcher over the windows and moves its
+			// highlight; letting go of Alt picks the highlighted card (jlxKeyUp).
+			if jlx.switcher.open {
+				if shift {
+					jlxSwitcherStep(-1)
+				} else {
+					jlxSwitcherStep(1)
+				}
+				jlx.switcher.keyboard = true
 			} else {
-				jlxWinCycle(1)
+				jlxSwitcherOpenKeyboard(shift)
 			}
 			return true
 		case alt && sym == sdl.K_F4:
@@ -195,6 +201,16 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 		case alt && sym == sdl.K_F8:
 			if w != nil {
 				jlxAdjustBegin(w, true)
+			}
+			return true
+		case alt && sym == sdl.K_F9:
+			if w != nil {
+				jlxWinMinimize(w)
+			}
+			return true
+		case alt && sym == sdl.K_F10:
+			if w != nil {
+				jlxWinToggleMax(w)
 			}
 			return true
 		case gui && sym == sdl.K_d:
@@ -300,8 +316,14 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 			switch sym {
 			case sdl.K_LEFT:
 				jlxSwitcherStep(-1)
-			case sdl.K_RIGHT, sdl.K_TAB:
+			case sdl.K_RIGHT:
 				jlxSwitcherStep(1)
+			case sdl.K_TAB:
+				if shift {
+					jlxSwitcherStep(-1)
+				} else {
+					jlxSwitcherStep(1)
+				}
 			case sdl.K_UP:
 				jlxSwitcherStep(-cols)
 			case sdl.K_DOWN:
@@ -380,8 +402,10 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 	return true
 }
 
-// jlxKeyUp sees key releases for one thing: a Super key let go without
-// another key in between opens (or closes) Start, as on a desktop.
+// jlxKeyUp sees key releases for two things: letting go of Alt while the
+// switcher was opened from the keyboard picks its highlighted card, as
+// Alt+Tab does on a desktop; and a Super key let go without another key in
+// between opens (or closes) Start.
 func jlxKeyUp(e *sdl.KeyboardEvent, config *Config) {
 	if !jlx.active || e == nil {
 		return
@@ -389,7 +413,14 @@ func jlxKeyUp(e *sdl.KeyboardEvent, config *Config) {
 	if jlxStoodDown() {
 		return
 	}
-	if e.Keysym.Sym != sdl.K_LGUI && e.Keysym.Sym != sdl.K_RGUI {
+	sym := e.Keysym.Sym
+	if sym == sdl.K_LALT || sym == sdl.K_RALT {
+		if jlx.switcher.open && jlx.switcher.keyboard {
+			jlxSwitcherPick(config, jlx.switcher.sel)
+		}
+		return
+	}
+	if sym != sdl.K_LGUI && sym != sdl.K_RGUI {
 		return
 	}
 	if jlx.guiDown && !jlx.guiChord {
@@ -497,11 +528,45 @@ func jlxPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 		if !queued && e.Which != menuBackWhich {
 			jlxRemapPad(&ev)
 		}
+		// A pointer click the pad made with A or B ends with its release.
+		if jlxPadPointerRelease(int(ev.Button)) {
+			return true
+		}
 		jlxHoldStop(ev.Button)
 		return true
 	}
 	menu := jlxPadIsMenu(e)
 	if !menu && jlxViewHasInput() {
+		// With the pointer on screen the pointer is in charge. Over the
+		// JukaHub window the press belongs to JukaHub, as before; out on
+		// the desktop, the shelf or another window it is the pointer's
+		// click or menu, not a button in the window behind the pointer.
+		if jlx.pointer.shown && !jlxPointInView(jlxPointer()) {
+			switch uint8(e.Button) {
+			case sdl.CONTROLLER_BUTTON_A:
+				jlxPadPointerDown(0, config)
+				return true
+			case sdl.CONTROLLER_BUTTON_B:
+				jlxPadPointerDown(1, config)
+				return true
+			case sdl.CONTROLLER_BUTTON_X:
+				if !jlxModalOpen() {
+					jlxPadPointerMenu(config)
+					return true
+				}
+			case sdl.CONTROLLER_BUTTON_Y:
+				if !jlxModalOpen() {
+					jlxPadPointerMax(config)
+					return true
+				}
+			default:
+				// The D-pad takes the pointer away and goes on driving
+				// JukaHub, as it did before the pointer came up.
+				if _, _, ok := jlxPadDir(uint8(e.Button)); ok {
+					jlxPointerHide()
+				}
+			}
+		}
 		if b < len(jlx.padPassed) && e.Which != padRepeatWhich {
 			jlx.padPassed[b] = true
 		}
@@ -687,9 +752,23 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 		return
 	}
 	// The on-screen keyboard: the D-pad walks its keys, and the buttons are
-	// the keys a thumb wants most (jukalinux_keys.go).
+	// the keys a thumb wants most (jukalinux_keys.go). The keyboard comes
+	// before the pointer's A and B, so typing never clicks the desktop.
 	if jlx.kb.active && jlxKbPad(button, config) {
 		return
+	}
+	// With the pointer on screen A and B are its left and right buttons: they
+	// click, drag and open the menu of what the cursor is over, not of the
+	// focused window's control. A held on a title bar or an edge drags it.
+	if desktop && jlx.pointer.shown && !jlxModalOpen() {
+		if button == sdl.CONTROLLER_BUTTON_A {
+			jlxPadPointerDown(0, config)
+			return
+		}
+		if button == sdl.CONTROLLER_BUTTON_B {
+			jlxPadPointerDown(1, config)
+			return
+		}
 	}
 	if button == sdl.CONTROLLER_BUTTON_LEFTSHOULDER || button == sdl.CONTROLLER_BUTTON_RIGHTSHOULDER {
 		step := -1
@@ -751,12 +830,18 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 	case sdl.CONTROLLER_BUTTON_START:
 		jlxToggleStart(config)
 	case sdl.CONTROLLER_BUTTON_X:
-		jlxPadMenuButton(config, w)
+		if desktop && jlx.pointer.shown && !jlxModalOpen() && !jlx.kb.active {
+			jlxPadPointerMenu(config)
+		} else {
+			jlxPadMenuButton(config, w)
+		}
 	case sdl.CONTROLLER_BUTTON_Y:
 		if !desktop || jlxModalOpen() {
 			break
 		}
-		if w != nil {
+		if jlx.pointer.shown && !jlx.kb.active {
+			jlxPadPointerMax(config)
+		} else if w != nil {
 			jlxWinToggleMax(w)
 		} else {
 			jlxOpenSettings(config)
@@ -859,7 +944,7 @@ func jlxPadMenuButton(config *Config, w *jlxWindow) {
 		// The desktop's own menu is the pointer's: a repaired focus is always
 		// on an icon or the shelf, so anything else is the shelf's menu.
 		if it, ok := jlxShelfItemAt(config, jlx.focusID); ok {
-			jlxAppMenu(config, it.app, x, y)
+			jlxShelfMenu(config, it, x, y)
 		} else {
 			jlxOpenTaskbarMenu(x, y)
 		}
@@ -1027,6 +1112,135 @@ func jlxMouseButton(e *sdl.MouseButtonEvent, config *Config) bool {
 	return true
 }
 
+// jlxPadPointerDown presses the pointer's left (idx 0, pad A) or right
+// (idx 1, pad B) button where the pointer is: the cursor-relative half of
+// the pad, so what is under the pointer is pressed, not the focused window's
+// control. Holding A and moving the stick drags a title bar or an edge.
+func jlxPadPointerDown(idx int, config *Config) {
+	x, y := jlxPointer()
+	right := idx == 1
+	jlx.pointer.clicking[idx] = true
+	jlx.pointer.clickView[idx] = false
+	jlx.pointer.used = time.Now()
+	if jlxPointInView(x, y) {
+		if v := jlxViewWindow(); v != nil && jlx.activeWin != v.id {
+			jlxWinActivate(v.id)
+		}
+		jlx.pointer.clickView[idx] = true
+		jlxViewPushButton(right, true)
+		frameMarkDirty()
+		return
+	}
+	if idx == 0 {
+		vcursor.pressed = true
+	}
+	jlxPointerDown(x, y, right, config)
+	frameMarkDirty()
+}
+
+// jlxPadPointerRelease lets go of the pointer button A (0) or B (1) was
+// holding, if it was the pad that pressed it. It reports whether it did.
+func jlxPadPointerRelease(button int) bool {
+	idx := -1
+	switch uint8(button) {
+	case sdl.CONTROLLER_BUTTON_A:
+		idx = 0
+	case sdl.CONTROLLER_BUTTON_B:
+		idx = 1
+	}
+	if idx < 0 || !jlx.pointer.clicking[idx] {
+		return false
+	}
+	right := idx == 1
+	jlx.pointer.clicking[idx] = false
+	jlx.pointer.used = time.Now()
+	if jlx.pointer.clickView[idx] {
+		jlx.pointer.clickView[idx] = false
+		jlxViewPushButton(right, false)
+	} else {
+		x, y := jlxPointer()
+		if idx == 0 {
+			vcursor.pressed = false
+			jlxPointerUp(x, y)
+		}
+	}
+	frameMarkDirty()
+	return true
+}
+
+// jlxPadPointerMenu is X while the pointer is on screen: the menu of the
+// window, icon or shelf item under the pointer, or the desktop's own menu
+// over the bare desktop.
+func jlxPadPointerMenu(config *Config) {
+	if jlx.screen != jlxScreenDesktop || jlxModalOpen() {
+		return
+	}
+	x, y := jlxPointer()
+	h := jlxHitAt(x, y)
+	if h == nil {
+		jlxOpenDesktopMenu(x, y)
+		return
+	}
+	id := h.id
+	if w := jlxHitWindow(h); w != nil {
+		jlxWinActivate(w.id)
+		jlxWinMenu(w, x, y)
+		return
+	}
+	if it, ok := jlxShelfItemAt(config, id); ok {
+		jlxShelfMenu(config, it, x, y)
+		return
+	}
+	if app, ok := jlxDesktopAppAt(config, id); ok {
+		jlxAppMenu(config, app, x, y)
+		return
+	}
+	switch id {
+	case "gmb:menu":
+		jlxOpenGlobalMenu(x, jlxTopBarH()+jlxS(4))
+	case "gmb:title":
+		if w := jlxActiveWindow(); w != nil {
+			jlxWinMenu(w, x, jlxTopBarH()+jlxS(4))
+		} else {
+			jlxOpenGlobalMenu(x, jlxTopBarH()+jlxS(4))
+		}
+	case "gmb:control":
+		jlxControlCenterOpen()
+	case "gmb:notify":
+		jlxNotifyPanelOpen()
+	case "gmb:clock":
+		jlxClockOpenFrom("gmb:clock")
+	case "tb:taskview":
+		jlxTaskViewOpen()
+	case "tb:clock":
+		jlxClockOpen()
+	case "tb:notify":
+		jlxNotifyPanelOpen()
+	default:
+		if strings.HasPrefix(id, "tb:") {
+			jlxOpenTaskbarMenu(x, y)
+		} else {
+			jlxOpenDesktopMenu(x, y)
+		}
+	}
+}
+
+// jlxPadPointerMax is Y while the pointer is on screen: maximize or restore
+// the window under the pointer. Over nothing (the desktop or the shelf) it
+// leaves the focused window alone: the pointer is not on it.
+func jlxPadPointerMax(config *Config) {
+	if jlx.screen != jlxScreenDesktop || jlxModalOpen() {
+		return
+	}
+	x, y := jlxPointer()
+	w := jlxHitWindow(jlxHitAt(x, y))
+	if w == nil {
+		return
+	}
+	jlxWinActivate(w.id)
+	jlxWinToggleMax(w)
+}
+
 // jlxPointerDown is a press of the pointer's button at (x, y), from a mouse
 // or from L2/R2. The topmost thing there gets it: its window comes forward,
 // a title bar starts a move (twice quickly: maximize), an edge or corner a
@@ -1109,12 +1323,22 @@ func jlxRightClick(x, y int32, h *jlxHit, config *Config) {
 					return
 				}
 			}
+			// A row of Files has the entry's own actions: Rename, Copy,
+			// Cut, Paste and Delete, rather than going up a folder.
+			if w.kind == jlxWinFiles {
+				if entry, ok := jlxFilesEntryAtRowID(w, id); ok {
+					jlx.focusID = id
+					jlx.navFocus = false
+					jlxFilesMenu(w, entry, x, y)
+					return
+				}
+			}
 			jlxWinBack(w, config)
 		}
 		return
 	}
 	if it, ok := jlxShelfItemAt(config, id); ok {
-		jlxAppMenu(config, it.app, x, y)
+		jlxShelfMenu(config, it, x, y)
 		return
 	}
 	if app, ok := jlxDesktopAppAt(config, id); ok {
@@ -1341,8 +1565,10 @@ func jlxTick(config *Config) {
 	if jlx.pointer.shown {
 		x, y := jlxPointer()
 		// A drag whose release never arrived (an alarm took it, the window
-		// lost the mouse) ends as soon as nothing is holding it.
-		if jlx.drag.win != 0 && !jlx.triggerHeld[0] {
+		// lost the mouse) ends as soon as nothing is holding it. A drag the
+		// pad's A is holding (jukalinux_input.go) is still held: no mouse
+		// button is down for it.
+		if jlx.drag.win != 0 && !jlx.triggerHeld[0] && !jlx.pointer.clicking[0] {
 			if _, _, buttons := sdl.GetMouseState(); buttons&sdl.ButtonLMask() == 0 {
 				vcursor.pressed = false
 				jlxPointerUp(x, y)
