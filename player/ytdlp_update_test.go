@@ -322,8 +322,8 @@ func TestStreamPairRunsWithoutTheJSRuntimeFirst(t *testing.T) {
 			calls = append(calls, append([]string(nil), args...))
 			return "", errors.New("stop after this attempt")
 		})
-	if len(calls) < 2 {
-		t.Fatalf("%d attempts, want the pair and the runtime one", len(calls))
+	if len(calls) != 4 {
+		t.Fatalf("%d attempts, want three bare ones and the runtime one", len(calls))
 	}
 	first := strings.Join(calls[0], " ")
 	if strings.Contains(first, "--js-runtimes") {
@@ -335,7 +335,7 @@ func TestStreamPairRunsWithoutTheJSRuntimeFirst(t *testing.T) {
 	if !strings.Contains(first, "--cookies /card/cookies.txt") {
 		t.Fatalf("the user's arguments were dropped: %q", first)
 	}
-	second := strings.Join(calls[1], " ")
+	second := strings.Join(calls[3], " ")
 	if !strings.Contains(second, "--js-runtimes quickjs:/tools/qjs") {
 		t.Fatalf("the attempt behind it lost the runtime: %q", second)
 	}
@@ -373,18 +373,12 @@ func TestStreamAttemptsOrder(t *testing.T) {
 	if !attempts[0].bare {
 		t.Errorf("the pair attempt does not run bare: %+v", attempts[0])
 	}
-	// The runtime fallback asks for the same pair before it falls back to the
-	// muxed clients.
-	withRuntime := streamAttempts(720, true)
-	if len(withRuntime) < 2 {
-		t.Fatalf("%d attempts with a runtime, want the pair and defaults", len(withRuntime))
+	// HLS comes next, then the app clients, all without a runtime.
+	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "protocol^=m3u8") {
+		t.Errorf("second attempt %q, want HLS", second)
 	}
-	if defaults := strings.Join(withRuntime[1].args, " "); !strings.Contains(defaults, "vcodec^=avc1") || strings.Contains(defaults, "protocol^=m3u8") {
-		t.Errorf("runtime defaults attempt %q lost the shared pair", defaults)
-	}
-	// The muxed attempts stay behind it, android first without a runtime.
-	if second := strings.Join(attempts[1].args, " "); !strings.Contains(second, "player_client=android") {
-		t.Errorf("second attempt %q, want the android client", second)
+	if third := strings.Join(attempts[2].args, " "); !strings.Contains(third, "player_client=android,ios;formats=missing_pot") {
+		t.Errorf("third attempt %q, want the android and ios clients", third)
 	}
 	// No attempt may ask for android_vr: yt-dlp would print its format 18
 	// without fetching it, and the refused URL then failed the probe.

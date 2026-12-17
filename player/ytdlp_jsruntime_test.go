@@ -278,37 +278,24 @@ func TestYtDlpJSRuntimePathBesideHelper(t *testing.T) {
 	}
 }
 
-// TestStreamAttemptsPreferDefaultsWithRuntime is the behaviour MED-19 exists
-// for: the pair leads either way, and behind it a runtime puts the upstream
-// default clients before android, which is the only one that hands back a
-// muxed file without a runtime.
-func TestStreamAttemptsPreferDefaultsWithRuntime(t *testing.T) {
-	with := streamAttempts(720, true)
-	if len(with) < 3 {
-		t.Fatalf("with a runtime, %d attempts", len(with))
+// A runtime adds the JavaScript clients as the last yt-dlp attempt; the cheap
+// attempts ahead of it are the same either way.
+func TestStreamAttemptsAddJavaScriptClientsWithRuntime(t *testing.T) {
+	with, without := streamAttempts(720, true), streamAttempts(720, false)
+	if len(with) != len(without)+1 {
+		t.Fatalf("%d attempts with a runtime, %d without", len(with), len(without))
 	}
-	if with[0].name != "separate picture and sound" {
-		t.Fatalf("with a runtime, first attempt = %q", with[0].name)
+	for i, a := range without {
+		if with[i].name != a.name || !a.bare {
+			t.Fatalf("attempt %d = %+v, with a runtime %q", i, a, with[i].name)
+		}
 	}
-	if with[1].name != "default clients" {
-		t.Fatalf("with a runtime, second attempt = %q", with[1].name)
+	if last := with[len(with)-1]; last.bare || last.timeout <= streamAttemptTimeout {
+		t.Fatalf("the JavaScript attempt %+v needs the runtime and longer than %v", last, streamAttemptTimeout)
 	}
-	if with[2].name != "android client" {
-		t.Fatalf("with a runtime, third attempt = %q", with[2].name)
-	}
-	without := streamAttempts(720, false)
-	if without[0].name != "separate picture and sound" {
-		t.Fatalf("without a runtime, first attempt = %q", without[0].name)
-	}
-	if without[1].name != "android client" {
-		t.Fatalf("without a runtime, second attempt = %q", without[1].name)
-	}
-	if without[2].name != "default clients" {
-		t.Fatalf("without a runtime, third attempt = %q", without[2].name)
-	}
-	for _, attempt := range with {
-		if strings.Contains(strings.Join(attempt.args, " "), "android_vr") {
-			t.Fatalf("attempt %q still asks for android_vr", attempt.name)
+	for _, a := range with {
+		if strings.Contains(strings.Join(a.args, " "), "android_vr") {
+			t.Fatalf("attempt %q still asks for android_vr", a.name)
 		}
 	}
 }
