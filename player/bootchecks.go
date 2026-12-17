@@ -190,6 +190,7 @@ func bootDeferredToolHealth() {
 func bootCheckCores(config *Config) {
 	startCoreAutoUpdate(config)
 	startPPSSPPAutoUpdate(config)
+	gameStatsSupabaseConnect()
 	switch {
 	case !emuAutoUpdateEnabled(config):
 		bootStepNote("auto-update off")

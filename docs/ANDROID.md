@@ -1903,6 +1903,29 @@ try raw EGL on the stock firmware; an explicit `sdl` whose SDL2 does not start
 is chosen like `auto`). The first device run's `[androidrt][present] backend
 ...` line is the evidence of which one works.
 
+Whatever the backend, the swap is also where the runtime draws over the
+title's own frame with the context the title already has — no second surface
+and no second renderer. Two things go through it: the visible touch controls
+(a right-stick graphic and an A indicator, while **Menu** has them on) and the
+**screenshot flash**. JukaHub's own loop is parked while a title holds the
+panel, so a screenshot of that screen (Hold Menu in a game, or the
+`screenshot.request` file a script writes — see
+[DEVELOPMENT.md](DEVELOPMENT.md#screenshot-request)) can only be confirmed on
+the title's own frames: `player/launchscripts_linux.go` writes the saved
+PNG's path to `JUKAHUB_SCREENSHOT_FLASH` (`/tmp/jukahub/screenshot.flash`,
+beside but separate from `screenshot.last`, which stays the answer to a
+request) and `src/shotflash.c` flashes white over the next frames for 320 ms,
+composited into `eglSwapBuffers`/`...WithDamageKHR`/`...WithDamageEXT` and,
+for a Java app drawn through SDL, into the present fill (`src/canvaswindow.c`,
+which also re-presents a held frame when an idle app has nothing new to draw).
+Because `glClear` does not blend in GLES, the GL path steps the flash down
+through eighths of the panel with scissor clears — a dissolve rather than a
+fade; the SDL path blends the whole curve in one fill. Two limits: a title
+presenting through **Vulkan** gets no flash (the same gap as the touch
+overlay), and the flash is drawn after the picture is captured, so it can
+never appear inside the saved PNG. Smoke: `tests/smoke/shotflash_test.c`.
+**Not checked on a handheld.**
+
 ### Titles triage recognises
 
 * **Minecraft: Bedrock Edition** (`libminecraftpe.so`): needs the arm64-v8a

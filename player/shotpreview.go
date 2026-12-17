@@ -15,8 +15,11 @@ import (
 // text-only toast. Clicking the card opens the picture in the image viewer.
 //
 // A game's screenshot (Hold Menu while RetroArch has the screen, menushot.go)
-// cannot flash — JukaHub draws nothing then — so its preview waits and shows
-// when JukaHub has the screen back.
+// has no card here — JukaHub draws nothing then — so its preview waits and
+// shows when JukaHub has the screen back. Its white flash does reach the
+// game: menushot.go's shotFlashNotify announces the saved path and the app
+// holding the panel flashes it into its own frame (androidrt
+// src/shotflash.c).
 //
 // Both are drawn after capturePendingScreenshot (main.go), so neither is in
 // a screenshot.

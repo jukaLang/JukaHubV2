@@ -36,6 +36,7 @@ package main
 //	JUKAHUB_EXIT_CODE  post-exit only: the game's or app's exit code (-1: killed)
 //	JUKAHUB_RAN_FOR    post-exit only: whole seconds it ran
 //	JUKAHUB_SCREENSHOT_REQUEST / JUKAHUB_SCREENSHOT_LAST  the screenshot files
+//	JUKAHUB_SCREENSHOT_FLASH   where to announce a screenshot just saved
 //
 // A pre-launch script that exits with launchScriptCancelCode (3) cancels the
 // start: the scripts after it do not run, the game does not start and a toast

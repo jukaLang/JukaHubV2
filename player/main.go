@@ -4466,8 +4466,10 @@ func main() {
 				}
 			}
 
-			// Image viewer overlay
-			if imageViewerPath != "" {
+			// Image viewer overlay. The screensaver covers the whole panel, so
+			// neither it nor the loading card may draw over it (otherwise a
+			// button press looks like it targets the screen under the saver).
+			if imageViewerPath != "" && !ss.active {
 				renderImageViewer(renderer, config, imageViewerPath)
 			}
 
@@ -4477,7 +4479,7 @@ func main() {
 			// Media draws loading states inside its own lists. Keep those lists
 			// usable while cached results are shown and refreshed in the background.
 			// Video preparation still needs the modal card and its Cancel control.
-			if (config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || transitionPhase != "none" || videoPrepareActive() {
+			if !ss.active && ((config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || transitionPhase != "none" || videoPrepareActive()) {
 				renderLoadingCard(renderer, config)
 			}
 
@@ -4543,6 +4545,13 @@ func main() {
 
 			// Offer a newly discovered release once.
 			maybeOfferUpdate()
+
+			// The screensaver takes the whole panel: none of the overlays below
+			// may draw on top of it, or a button press looks like it targets
+			// the screen the saver hides.
+			if ss.active {
+				goto screensaverSkipOverlays
+			}
 
 			// Quick Settings overlay.
 			if qs.open {
@@ -4877,6 +4886,7 @@ func main() {
 			captureCompanionScreen(renderer)
 			// A Screenshot picked from the Start menu lands on the frame the user
 			// was looking at, not on whatever is drawn next.
+screensaverSkipOverlays:
 			capturePendingScreenshot(renderer)
 			// The camera flash and the screenshot's preview card, after the
 			// capture so neither is in the picture (shotpreview.go).

@@ -157,14 +157,14 @@ func TestPPSSPPReleaseRequiresDigest(t *testing.T) {
 	}
 
 	// JukaHub's own rolling release: version from the title only, tag per version.
-	ownAsset := `{"name":"PPSSPP-tg5040.zip","browser_download_url":"https://github.com/jukaLang/JukaHubV2/releases/download/ppsspp-tg5040/PPSSPP-tg5040.zip","size":30000000,"digest":"` + digest + `"}`
-	own, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"ppsspp-tg5040","name":"PPSSPP 1.20.4 for TrimUI (tg5040)","body":"SDL2 2.26.1; GPL-2.0","assets":[` + ownAsset + `]}`))
-	if err != nil || own.Tag != "jukahub-1.20.4-"+digest[7:15] || own.Version != "1.20.4" || own.Asset != "PPSSPP-tg5040.zip" {
+	ownAsset := `{"name":"` + ppssppOwnAsset + `","browser_download_url":"https://github.com/` + ppssppOwnRepo + `/releases/download/` + ppssppOwnTag + `/` + ppssppOwnAsset + `","size":30000000,"digest":"` + digest + `"}`
+	own, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"` + ppssppOwnTag + `","name":"PPSSPP 2.0.1 for TrimUI / PowerVR handhelds (v2.0.1-trimui.1)","body":"SDL2 2.26.1; GPL-2.0","assets":[` + ownAsset + `]}`))
+	if err != nil || own.Version != "2.0.1" || own.Asset != ppssppOwnAsset {
 		t.Fatalf("own release = %+v, %v", own, err)
 	}
 	// A build with the save on request says so in its notes (BUILDINFO's
 	// Resume line, ppsspp_resume.go); one without does not claim it.
-	resumable, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"ppsspp-tg5040","name":"PPSSPP 1.20.4 for TrimUI (tg5040)","body":"Resume:    save-on-request (JukaHub's change)","assets":[` + ownAsset + `]}`))
+	resumable, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"` + ppssppOwnTag + `","name":"PPSSPP 2.0.1 for TrimUI / PowerVR handhelds (v2.0.1-trimui.1)","body":"Resume:    save-on-request (JukaHub's change)","assets":[` + ownAsset + `]}`))
 	if err != nil || !resumable.Resume || own.Resume {
 		t.Errorf("save on request: with %+v (%v), without %t", resumable, err, own.Resume)
 	}
@@ -185,11 +185,11 @@ func TestPPSSPPReleaseRequiresDigest(t *testing.T) {
 		want      string
 	}{
 		{"own newer", pak, own, "", own.Tag},
-		{"pak newer", ppssppRelease{Tag: "6.3.0", Version: "1.20.5"}, own, "", "6.3.0"},
+		{"pak newer", ppssppRelease{Tag: "6.3.0", Version: "2.0.5"}, own, "", "6.3.0"},
 		{"pak unknown", ppssppRelease{Tag: "6.3.0"}, own, "", own.Tag},
-		{"tie, nothing installed", ppssppRelease{Tag: "6.3.0", Version: "1.20.4"}, own, "", "6.3.0"},
-		{"tie, own installed", ppssppRelease{Tag: "6.3.0", Version: "1.20.4"}, own, own.Tag, own.Tag},
-		{"tie, an earlier build of own installed", ppssppRelease{Tag: "6.3.0", Version: "1.20.4"}, own, "jukahub-1.20.4-0badc0de", own.Tag},
+		{"tie, nothing installed", ppssppRelease{Tag: "6.3.0", Version: "2.0.1"}, own, "", "6.3.0"},
+		{"tie, own installed", ppssppRelease{Tag: "6.3.0", Version: "2.0.1"}, own, own.Tag, own.Tag},
+		{"tie, an earlier build of own installed", ppssppRelease{Tag: "6.3.0", Version: "2.0.1"}, own, "jukahub-2.0.1-0badc0de", own.Tag},
 		{"own unknown", pak, ppssppRelease{}, "", "6.2.0"},
 	} {
 		if got := ppssppPickRelease(c.pak, c.own, c.installed); got.Tag != c.want {

@@ -182,6 +182,32 @@ expect_rc "the visible touch overlay" 0
 expect "every overlay check held" "$WORK/touchoverlay.log" "[toverlay] all assertions held"
 if grep -q '\[toverlay\] FAIL' "$WORK/touchoverlay.log"; then grep '\[toverlay\] FAIL' "$WORK/touchoverlay.log"; fi
 
+# The screenshot flash: while an app has the panel JukaHub draws nothing, so
+# the picture it saves from the framebuffer has its confirmation drawn by the
+# app itself. The probe hands the flash a fake GLES table, a file to announce
+# in and the real clock, and checks it stays dark without the file or with one
+# left over from before, covers the panel in eighths while it lasts, restarts
+# on a second screenshot and puts the GL state back.
+echo "== screenshot: the flash on the app's own screen =="
+SFBIN="$WORK/shotflash"
+[ "$PLATFORM" = windows ] && SFBIN="$SFBIN.exe"
+$CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/shotflash_test.c" "$SRC/shotflash.c" \
+    -o "$SFBIN" -lm
+run_to "$WORK/shotflash-none.log" env -u JUKAHUB_SCREENSHOT_FLASH "$SFBIN"
+expect_rc "the screenshot flash with nothing to read" 0
+expect "the flash stays dark without JUKAHUB_SCREENSHOT_FLASH" "$WORK/shotflash-none.log" \
+    "PASS: without JUKAHUB_SCREENSHOT_FLASH nothing is drawn"
+if grep -q '\[shotflash\] FAIL' "$WORK/shotflash-none.log"; then grep '\[shotflash\] FAIL' "$WORK/shotflash-none.log"; fi
+run_to "$WORK/shotflash.log" env JUKAHUB_SCREENSHOT_FLASH="$WORK/screenshot.flash" "$SFBIN"
+expect_rc "the screenshot flash over a live announce file" 0
+expect "every flash check held" "$WORK/shotflash.log" "[shotflash] all assertions held"
+if grep -q '\[shotflash\] FAIL' "$WORK/shotflash.log"; then grep '\[shotflash\] FAIL' "$WORK/shotflash.log"; fi
+run_to "$WORK/shotflash-stale.log" env JUKAHUB_SCREENSHOT_FLASH="$WORK/screenshot.flash" "$SFBIN" --stale
+expect_rc "the screenshot flash with a file left over from before" 0
+expect "a stale announce file is remembered, not flashed" "$WORK/shotflash-stale.log" \
+    "a file already there when the process starts is not a flash"
+if grep -q '\[shotflash\] FAIL' "$WORK/shotflash-stale.log"; then grep '\[shotflash\] FAIL' "$WORK/shotflash-stale.log"; fi
+
 # ── 0c. the WebView bridge ──────────────────────────────────────────
 # A WebView here is a client of JukaHub's own page renderer: the page is
 # requested in a file and the rendered frame comes back in another, so the
@@ -2025,7 +2051,7 @@ $SRC/jnienv.c $SRC/jnibase.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/vid
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkpng.c $SRC/apkdraw.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c $SRC/shotflash.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c $SRC/vulkanbridge.c"
 LOADER="$WORK/loader"
 echo "== building the runner =="

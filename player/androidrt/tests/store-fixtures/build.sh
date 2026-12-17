@@ -22,7 +22,7 @@ $SRC/jnienv.c $SRC/jnibase.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/vid
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkpng.c $SRC/apkdraw.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
-$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c \
+$SRC/device.c $SRC/logshim.c $SRC/openslessim.c $SRC/aaudiosim.c $SRC/surface.c $SRC/eglpath.c $SRC/eglpresent.c $SRC/dlport.c $SRC/virtualmouse.c $SRC/touchoverlay.c $SRC/shotflash.c \
 $SRC/elfdyn.c $SRC/bionicld.c $SRC/bioniccompat.c $SRC/bionicpthread.c $SRC/bionicjmp.S $SRC/sysprops.c $SRC/vulkan.c $SRC/vulkanbridge.c"
 
 $CC -O1 -g -std=gnu11 $WARN -fvisibility=hidden -I"$SRC" \

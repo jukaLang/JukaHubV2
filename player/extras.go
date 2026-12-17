@@ -363,6 +363,7 @@ func recordPlayed(config *Config, key string) {
 	saveUserConfigDebounced(userConfigFromVariables(config))
 	eventWebhookNotify(config, "game_launched", key)
 	discordPresenceNotify(config, key, "Playing on JukaHub")
+	gameStatsRecordPlay(key)
 }
 
 // --- Weather (best-effort IP-geolocated 7-day forecast; non-fatal) ---

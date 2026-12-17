@@ -706,6 +706,7 @@ Environment (on top of the firmware's, the same a game gets):
 | `JUKAHUB_EXIT_CODE` | post-exit only: the game's or app's exit code, `-1` when it was killed |
 | `JUKAHUB_RAN_FOR` | post-exit only: whole seconds it ran |
 | `JUKAHUB_SCREENSHOT_REQUEST`, `JUKAHUB_SCREENSHOT_LAST` | the screenshot request files below |
+| `JUKAHUB_SCREENSHOT_FLASH` | where to announce a saved screenshot to the child that has the screen, so it can flash it (`src/shotflash.c`) |
 
 A pre-launch script that keeps a console's games off a nearly empty battery:
 
@@ -739,6 +740,15 @@ cat "$JUKAHUB_SCREENSHOT_LAST"
 The folder is only watched while a child JukaHub started is running, and
 both paths are in every such child's environment. On a screen JukaHub cannot
 read (a KMS/DRM panel without a framebuffer copy) the request fails.
+
+Beside the answer, every saved screenshot (this one and Hold Menu's in a
+game) writes the PNG's path to `JUKAHUB_SCREENSHOT_FLASH` — a *separate*
+file from `screenshot.last`, which stays the answer to a request and is
+written only by one. While an Android app has the panel JukaHub draws
+nothing, so the runtime that holds the screen flashes the path itself
+(`player/androidrt/src/shotflash.c`, composited into the app's own frames
+by the EGL swap wrappers and the SDL present). Nothing else reads that
+file, and a child that ignores it is unchanged.
 
 ### Debug logging and logs
 

@@ -693,8 +693,10 @@ static int runJavaActivity(ActivityRunner *runner) {
                 if (windowUp && androidrt_canvas_frameDelta(&dl, &dt, &dr, &db)) {
                     apak_canvasWindowFrameRect(px, w, h, dl, dt, dr, db);
                     androidrt_canvas_frameMark(dl, dt, dr, db);
-                } else if (windowUp && stats) {
-                    statSkipped++;
+                } else if (windowUp && !apak_canvasWindowPresent()) {
+                    /* Unchanged and nothing to flash: an idle activity costs
+                     * a row compare instead of a full-frame blit. */
+                    if (stats) statSkipped++;
                 }
                 t2 = frameNowUs();
                 /* Pace to ANDROIDPAK_JAVA_FPS: the sleep fills only the time

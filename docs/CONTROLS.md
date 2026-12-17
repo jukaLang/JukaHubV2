@@ -536,6 +536,14 @@ the emulator's hotkeys, and while the games mouse has the pad it is not seen.
 In JukaHub's own menus, holding Select and pressing R1 still steps through the
 control profiles.
 
+The confirmation is drawn **on the game's own screen**: the moment the file is
+written the app holding the panel flashes white over its next frames for about
+a third of a second, easing out as it goes (the same flash **Hold Menu** game
+shots give). JukaHub itself draws nothing while a game runs, so this is the
+only place the confirmation can appear — the preview card still waits until
+JukaHub has the screen back. Games rendering through Vulkan are the one gap:
+the flash is composited into the EGL and SDL present paths only.
+
 #### End a stuck game (hold Select + Start)
 
 On a TrimUI handheld, hold **Select + Start** for three seconds in any game,

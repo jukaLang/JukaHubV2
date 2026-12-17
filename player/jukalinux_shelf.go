@@ -92,6 +92,8 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 	addScene("Notes", "text", "Notes", "Write on this device")
 	addScene("Music", "music", "MusicPlayer", "Play your music")
 	addScene("Games", "games", "Games", "Your game library")
+	addScene("Recordings", "video", "Recordings", "Gameplay videos and captures")
+	addScene("Screenshots", "image", captureOrganizerSceneName, "Screenshots by game")
 	apps = append(apps, jlxApp{Name: "JukaHub", Icon: "juka", Internal: "juka", Builtin: true, Description: "JukaHub in a window"})
 	return apps
 }

@@ -16,5 +16,9 @@ func launchScriptRunOne(path string, env []string) (int, time.Duration, []byte, 
 // shotRequestChildEnv leaves the environment as it is here.
 func shotRequestChildEnv(env []string) []string { return env }
 
+// shotFlashNotify has no child to tell here: the flash is drawn by the
+// runtime that has the screen, which only exists on the handheld.
+func shotFlashNotify(string) {}
+
 // shotRequestWatch has nothing to watch here.
 func shotRequestWatch() {}

@@ -70,6 +70,7 @@
 #include "device.h"
 #include "dlport.h"
 #include "eglhost.h"
+#include "shotflash.h"
 #include "sdlhost.h"
 #include "touchoverlay.h"
 #include "virtualmouse.h"
@@ -783,36 +784,63 @@ static void afterSwap(EGLSurface surf) {
     pthread_mutex_unlock(&P.lock);
 }
 
-/* Touch controls (Menu) are composited into the game's own frame here,
- * before the swap and with its current GLES context: no second surface,
- * renderer or window. The active check is the whole cost when they are
- * off; no GL call is made. */
-static void drawTouchOverlay(void) {
-    int w = 0, h = 0;
-    ANativeWindow *win;
-    if (!apak_vmouseActive() || !P.gpu.eglGetProcAddress) return;
-    if (P.gpu.eglGetCurrentContext && P.gpu.eglGetCurrentContext() == EGL_NO_CONTEXT) return;
-    win = android_currentWindow();
+/* Touch controls (Menu) and the screenshot flash are composited into the
+ * game's own frame, before the swap and with its current GLES context: no
+ * second surface, renderer or window. */
+static int swapCanDraw(void) {
+    if (!P.gpu.eglGetProcAddress) return 0;
+    if (P.gpu.eglGetCurrentContext && P.gpu.eglGetCurrentContext() == EGL_NO_CONTEXT) return 0;
+    return 1;
+}
+
+/* The panel the swap is going to, in the pixels both overlays draw in. */
+static void swapDrawableSize(int *w, int *h) {
+    ANativeWindow *win = android_currentWindow();
+    *w = *h = 0;
     if (win) {
-        w = ANativeWindow_getWidth(win);
-        h = ANativeWindow_getHeight(win);
+        *w = ANativeWindow_getWidth(win);
+        *h = ANativeWindow_getHeight(win);
     }
-    if (w <= 0 || h <= 0) {
+    if (*w <= 0 || *h <= 0) {
         if (P.haveMode) {
-            w = (int)P.mode.hdisplay;
-            h = (int)P.mode.vdisplay;
+            *w = (int)P.mode.hdisplay;
+            *h = (int)P.mode.vdisplay;
         } else {
-            w = 1280;
-            h = 720;
+            *w = 1280;
+            *h = 720;
         }
     }
+}
+
+static void drawTouchOverlay(void) {
+    int w, h;
+    /* The active check is the whole cost while the controls are off; no GL
+     * call is made. */
+    if (!apak_vmouseActive() || !swapCanDraw()) return;
+    swapDrawableSize(&w, &h);
     apak_touchOverlayInit((ApakOverlayGetProc)P.gpu.eglGetProcAddress);
     apak_touchOverlayDraw(w, h);
+}
+
+/* The screenshot flash (shotflash.c) goes in at the same moment and the same
+ * way. While an app holds the panel JukaHub draws nothing, so the picture it
+ * saves from the framebuffer has its confirmation drawn into the app's own
+ * frame or the press shows nothing at all. apak_shotFlashTick runs before
+ * the context check so the clock keeps time even where there is nothing to
+ * draw into yet. */
+static void drawShotFlash(void) {
+    int w, h;
+    if (!apak_shotFlashTick()) return;
+    if (!swapCanDraw()) return;
+    swapDrawableSize(&w, &h);
+    apak_shotFlashInit((ApakShotGetProc)P.gpu.eglGetProcAddress);
+    apak_shotFlashDrawGL(w, h);
 }
 
 static EGLBoolean pr_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     EGLBoolean ok;
     drawTouchOverlay();
+    drawShotFlash();
     if (sdlSwap(surf)) return EGL_TRUE;
     ok = P.gpu.eglSwapBuffers(dpy, surf);
     if (ok == EGL_TRUE) afterSwap(surf);
@@ -822,6 +850,7 @@ static EGLBoolean pr_eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
 static EGLBoolean pr_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surf, const EGLint *rects, EGLint n) {
     EGLBoolean ok;
     drawTouchOverlay();
+    drawShotFlash();
     if (sdlSwap(surf)) return EGL_TRUE; /* SDL presents the whole frame */
     ok = P.gpu.eglSwapBuffersWithDamageKHR ? P.gpu.eglSwapBuffersWithDamageKHR(dpy, surf, rects, n)
                                            : P.gpu.eglSwapBuffers(dpy, surf);
@@ -832,6 +861,7 @@ static EGLBoolean pr_eglSwapBuffersWithDamageKHR(EGLDisplay dpy, EGLSurface surf
 static EGLBoolean pr_eglSwapBuffersWithDamageEXT(EGLDisplay dpy, EGLSurface surf, const EGLint *rects, EGLint n) {
     EGLBoolean ok;
     drawTouchOverlay();
+    drawShotFlash();
     if (sdlSwap(surf)) return EGL_TRUE;
     ok = P.gpu.eglSwapBuffersWithDamageEXT ? P.gpu.eglSwapBuffersWithDamageEXT(dpy, surf, rects, n)
                                            : P.gpu.eglSwapBuffers(dpy, surf);

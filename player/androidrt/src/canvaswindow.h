@@ -19,6 +19,10 @@ void apak_canvasWindowFrame(const uint32_t *px, int w, int h);
  * and a scrolling one uploads the band it moved. l/t/r/b are exclusive on the
  * right and bottom, in framebuffer pixels. */
 void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, int r, int b);
+/* Present the frame already in the window again, without uploading anything:
+ * how the screenshot flash reaches an app that drew nothing this frame.
+ * 1 when a frame went out for that reason, 0 otherwise. */
+int apak_canvasWindowPresent(void);
 /* What the window is showing right now, as ARGB8888 pixels (w*h, tight rows):
  * the smoke suite uses it to prove a partial present put the changed pixels
  * where the framebuffer has them, compared against a full-frame present.

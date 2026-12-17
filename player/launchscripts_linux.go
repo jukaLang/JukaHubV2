@@ -70,6 +70,13 @@ const (
 	shotRequestPoll = 500 * time.Millisecond
 )
 
+// shotFlashFile tells a screen-taking child a screenshot was just saved, so
+// the app on the panel can flash it (androidrt src/shotflash.c). It is
+// separate from screenshot.last on purpose: that file is the answer to a
+// request (launchscripts.go) and only a request may write it. A var only so
+// a test can point it at a temp folder.
+var shotFlashFile = shotRequestDir + "/screenshot.flash"
+
 // shotRequestRunning is set while the watcher goroutine runs.
 var shotRequestRunning atomic.Bool
 
@@ -90,7 +97,21 @@ func shotRequestChildEnv(env []string) []string {
 	if !has("JUKAHUB_SCREENSHOT_LAST") {
 		env = append(env, "JUKAHUB_SCREENSHOT_LAST="+shotRequestLast)
 	}
+	if !has("JUKAHUB_SCREENSHOT_FLASH") {
+		env = append(env, "JUKAHUB_SCREENSHOT_FLASH="+shotFlashFile)
+	}
 	return env
+}
+
+// shotFlashNotify tells the child that has the screen a screenshot was just
+// saved, so the app can flash it over its own next frames: while it runs
+// JukaHub draws nothing, and the flash JukaHub gives everywhere else
+// (shotpreview.go) would never be seen. Any goroutine; a failure costs only
+// the confirmation, never the picture.
+func shotFlashNotify(path string) {
+	if err := AtomicWrite(shotFlashFile, []byte(path+"\n"), 0o644); err != nil {
+		logWarn("screenshot", "could not write %s: %v", shotFlashFile, err)
+	}
 }
 
 // shotRequestWatch starts the watcher when a screen-taking child starts
@@ -135,7 +156,8 @@ func shotRequestLoop() {
 }
 
 // shotRequestTake answers one request: the game's screen as a PNG in the
-// screenshots folder, its path in screenshot.last, then the request deleted.
+// screenshots folder, its path in screenshot.last, the child that has the
+// screen told to flash it (shotFlashNotify), then the request deleted.
 // A failure deletes screenshot.last, so a script waiting for the request to
 // go away can tell.
 func shotRequestTake() {
@@ -143,8 +165,11 @@ func shotRequestTake() {
 	if err != nil {
 		logWarn("screenshot", "requested screenshot not saved: %v", err)
 		_ = os.Remove(shotRequestLast)
-	} else if werr := AtomicWrite(shotRequestLast, []byte(path+"\n"), 0o644); werr != nil {
-		logWarn("screenshot", "could not write %s: %v", shotRequestLast, werr)
+	} else {
+		if werr := AtomicWrite(shotRequestLast, []byte(path+"\n"), 0o644); werr != nil {
+			logWarn("screenshot", "could not write %s: %v", shotRequestLast, werr)
+		}
+		shotFlashNotify(path)
 	}
 	_ = os.Remove(shotRequestFile)
 }

@@ -356,8 +356,9 @@ func gameShotImage(fr gameShotFrame, deg, canvasW, canvasH int) (*image.RGBA, er
 	return img, nil
 }
 
-// gameShotSave writes a game's picture as a PNG and counts it for the toast
-// back in JukaHub. Its own goroutine: it owns fr.
+// gameShotSave writes a game's picture as a PNG, counts it for the toast
+// back in JukaHub and tells the app holding the panel to flash it. Its own
+// goroutine: it owns fr.
 func gameShotSave(fr gameShotFrame, at time.Time) {
 	var gen uint64 // the preview card's number (shotpreview.go)
 	fail := func(err error) {
@@ -377,8 +378,9 @@ func gameShotSave(fr gameShotFrame, at time.Time) {
 		fail(err)
 		return
 	}
-	// The preview waits for JukaHub to have the screen again: nothing of
-	// JukaHub's is drawn while the game runs, so there is no flash either.
+	// The preview card waits for JukaHub to have the screen again: nothing
+	// of JukaHub's is drawn while the game runs. The flash does not wait —
+	// it is drawn by the app on the panel itself (shotFlashNotify).
 	maxW, maxH := shotThumbLimits(gameShotLive.canvasW.Load(), gameShotLive.canvasH.Load())
 	gen = shotPreviewPark(shotThumb(img.Pix, img.Stride, img.Rect.Dx(), img.Rect.Dy(), maxW, maxH))
 	var buf bytes.Buffer
@@ -399,5 +401,11 @@ func gameShotSave(fr gameShotFrame, at time.Time) {
 	playHaptic(hapticSuccessPulse)
 	logInfo("screenshot", "saved the game's screen to %s", path)
 	shotPreviewSaved(gen, path)
+	// The panel still belongs to the app, so the confirmation is drawn into
+	// the app's own frame: JukaHub announces the path and the runtime
+	// flashes it (launchscripts_linux.go shotFlashNotify, androidrt
+	// src/shotflash.c). The preview card keeps waiting for JukaHub to have
+	// the screen back.
+	shotFlashNotify(path)
 	gameShotTell(path, nil)
 }

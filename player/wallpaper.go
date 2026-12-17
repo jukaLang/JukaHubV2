@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image"
 	"image/draw"
+	"io"
 	_ "image/jpeg" // the preview decodes the pictures the picker lists
 	_ "image/png"
 	"os"
@@ -34,6 +37,7 @@ type wallpaperEntry struct {
 	parent bool // the "up a folder" row
 	clear  bool // the "None" row: back to the glass backdrop
 	gif    bool // an animated wallpaper (gifwall.go)
+	video  bool // a video wallpaper (decoder pending)
 }
 
 var (
@@ -55,9 +59,43 @@ const wallpaperShippedLabel = "JukaHub wallpapers"
 // wallpaperPage is how many rows L1/R1 (PgUp/PgDn on a keyboard) move.
 const wallpaperPage = 5
 
+// videoWallpaperPath reports whether a wallpaper path is a video.
+func videoWallpaperPath(path string) bool {
+	return isVideoWallpaperExt(filepath.Ext(strings.TrimSpace(path)))
+}
+
+// fileSHA256 returns the hex SHA-256 of a file.
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // wallpaperExts are the image types the wallpaper picker lists. A .gif plays
 // (gifwall.go).
 var wallpaperExts = []string{".jpg", ".jpeg", ".png", ".bmp", ".gif"}
+
+// videoWallpaperExts are the video types the wallpaper picker lists. The
+// decoder is not implemented yet; the selection is stored and loaded only.
+var videoWallpaperExts = []string{".mp4", ".mkv", ".mov", ".webm", ".avi"}
+
+// isVideoWallpaperExt reports whether ext is a video wallpaper type.
+func isVideoWallpaperExt(ext string) bool {
+	ext = strings.ToLower(ext)
+	for _, v := range videoWallpaperExts {
+		if ext == v {
+			return true
+		}
+	}
+	return false
+}
 
 func initWallpaperPicker() {
 	// The wallpapers JukaHub ships for its themes are in the data folder's
@@ -178,8 +216,22 @@ func listPickerEntries(dir string, exts []string) ([]wallpaperEntry, error) {
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		for _, want := range exts {
 			if ext == want {
-				files = append(files, wallpaperEntry{name: e.Name(), path: filepath.Join(dir, e.Name()), gif: ext == ".gif"})
+				files = append(files, wallpaperEntry{name: e.Name(), path: filepath.Join(dir, e.Name()), gif: ext == ".gif", video: isVideoWallpaperExt(ext)})
 				break
+			}
+		}
+		// Video wallpapers are listed even when the caller passes only image
+		// extensions, so the picker can offer them.
+		if isVideoWallpaperExt(ext) {
+			already := false
+			for _, f := range files {
+				if f.path == filepath.Join(dir, e.Name()) {
+					already = true
+					break
+				}
+			}
+			if !already {
+				files = append(files, wallpaperEntry{name: e.Name(), path: filepath.Join(dir, e.Name()), video: true})
 			}
 		}
 	}
@@ -290,6 +342,15 @@ func wallpaperApply(config *Config, path string) bool {
 	}
 	if config.Variables.Custom == nil {
 		config.Variables.Custom = map[string]interface{}{}
+	}
+	// A video wallpaper carries a stable hash of its file so the selection
+	// can be matched even if the path changes.
+	if path != "" && videoWallpaperPath(path) {
+		if h, err := fileSHA256(resolvePath(path)); err == nil {
+			config.Variables.Custom["wallpaperVideoHash"] = h
+		}
+	} else {
+		delete(config.Variables.Custom, "wallpaperVideoHash")
 	}
 	// The pick owns the wallpaper now. An experience pack's remembered
 	// wallpaper would otherwise come back over it at the next start

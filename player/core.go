@@ -1131,6 +1131,24 @@ func ensureBackgroundTexture(renderer *sdl.Renderer, config *Config) {
 		bgImagePath = path
 		return
 	}
+	if videoWallpaperPath(path) {
+		// A video wallpaper's decoder is not implemented yet. Keep the path in
+		// bgImagePath so the selection is remembered; no texture is loaded.
+		if bgTexture != nil {
+			bgTexture.Destroy()
+			bgTexture = nil
+		}
+		bgImagePath = path
+		// Persist a stable hash for the selection if it is missing (migration).
+		if config != nil && config.Variables.Custom != nil {
+			if _, ok := config.Variables.Custom["wallpaperVideoHash"]; !ok {
+				if h, err := fileSHA256(resolvePath(path)); err == nil {
+					config.Variables.Custom["wallpaperVideoHash"] = h
+				}
+			}
+		}
+		return
+	}
 	if path == bgImagePath && bgTexture != nil {
 		return
 	}

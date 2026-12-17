@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "sdlhost.h"
+#include "shotflash.h"
 
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -20,6 +21,9 @@
 #define CW_PIXELFORMAT_ARGB8888 0x16362004u
 #define CW_TEXTUREACCESS_STREAMING 1
 #define CW_RENDERER_SOFTWARE 0x1u
+/* SDL_blendmode.h, unchanged since 2.0.0. */
+#define CW_BLENDMODE_NONE 0
+#define CW_BLENDMODE_BLEND 1
 
 #if !defined(_WIN32)
 typedef struct ApakSdlWindow CWWindow; /* SDL_Window */
@@ -39,6 +43,8 @@ typedef int (*PFN_RenderClear)(CWRenderer *);
 typedef int (*PFN_RenderCopy)(CWRenderer *, CWTexture *, const void *, const void *);
 typedef void (*PFN_RenderPresent)(CWRenderer *);
 typedef int (*PFN_SetRenderDrawColor)(CWRenderer *, uint8_t, uint8_t, uint8_t, uint8_t);
+typedef int (*PFN_SetRenderDrawBlendMode)(CWRenderer *, int);
+typedef int (*PFN_RenderFillRect)(CWRenderer *, const void *);
 typedef int (*PFN_RenderReadPixels)(CWRenderer *, const void *, uint32_t, void *, int);
 typedef int (*PFN_LockTexture)(CWTexture *, const void *, void **, int *);
 typedef void (*PFN_UnlockTexture)(CWTexture *);
@@ -60,6 +66,8 @@ static struct {
     PFN_RenderCopy RenderCopy;
     PFN_RenderPresent RenderPresent;
     PFN_SetRenderDrawColor SetRenderDrawColor;
+    PFN_SetRenderDrawBlendMode SetRenderDrawBlendMode;
+    PFN_RenderFillRect RenderFillRect;
     PFN_RenderReadPixels RenderReadPixels;
     PFN_LockTexture LockTexture;
     PFN_UnlockTexture UnlockTexture;
@@ -128,6 +136,8 @@ static int cwLoad(void) {
     CW.RenderCopy = (PFN_RenderCopy)cwSym("SDL_RenderCopy");
     CW.RenderPresent = (PFN_RenderPresent)cwSym("SDL_RenderPresent");
     CW.SetRenderDrawColor = (PFN_SetRenderDrawColor)cwSym("SDL_SetRenderDrawColor");
+    CW.SetRenderDrawBlendMode = (PFN_SetRenderDrawBlendMode)cwSym("SDL_SetRenderDrawBlendMode");
+    CW.RenderFillRect = (PFN_RenderFillRect)cwSym("SDL_RenderFillRect");
     CW.RenderReadPixels = (PFN_RenderReadPixels)cwSym("SDL_RenderReadPixels");
     CW.LockTexture = (PFN_LockTexture)cwSym("SDL_LockTexture");
     CW.UnlockTexture = (PFN_UnlockTexture)cwSym("SDL_UnlockTexture");
@@ -193,6 +203,38 @@ int apak_canvasWindowOpen(int w, int h, char *why, unsigned cap) {
     return 1;
 }
 
+/* The screenshot flash over the frame just drawn (shotflash.c). SDL blends,
+ * so the whole ease-out curve is one fill — where the renderer is the
+ * firmware's software one and carries neither call, the flash is simply not
+ * drawn rather than the window failing to open. flash is what
+ * apak_shotFlashTick answered for this frame. */
+static void cwFlash(int w, int h, int flash) {
+    struct SdlRect { int x, y, w, h; } fr;
+    float a;
+    if (!flash || !CW.RenderFillRect || !CW.SetRenderDrawBlendMode || !CW.SetRenderDrawColor) return;
+    a = apak_shotFlashAlpha();
+    if (a <= 0.0f) return;
+    fr.x = 0;
+    fr.y = 0;
+    fr.w = w;
+    fr.h = h;
+    CW.SetRenderDrawBlendMode(CW.renderer, CW_BLENDMODE_BLEND);
+    CW.SetRenderDrawColor(CW.renderer, 255, 255, 255, (uint8_t)(255.0f * a + 0.5f));
+    CW.RenderFillRect(CW.renderer, &fr);
+    CW.SetRenderDrawColor(CW.renderer, 0, 0, 0, 255);
+    CW.SetRenderDrawBlendMode(CW.renderer, CW_BLENDMODE_NONE);
+}
+
+/* The present itself: clear the target, put the texture up, lay the flash
+ * over it, show it. */
+static void cwPresent(int w, int h, int flash) {
+    if (CW.SetRenderDrawColor) CW.SetRenderDrawColor(CW.renderer, 0, 0, 0, 255);
+    CW.RenderClear(CW.renderer);
+    CW.RenderCopy(CW.renderer, CW.texture, NULL, NULL);
+    cwFlash(w, h, flash);
+    CW.RenderPresent(CW.renderer);
+}
+
 void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, int r, int b) {
     struct SdlRect { int x, y, w, h; } rc;
     if (!px || !CW.window || !CW.texture) return;
@@ -228,10 +270,18 @@ void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, 
     } else if (CW.UpdateTexture(CW.texture, NULL, px, w * 4) != 0) {
         return;
     }
-    if (CW.SetRenderDrawColor) CW.SetRenderDrawColor(CW.renderer, 0, 0, 0, 255);
-    CW.RenderClear(CW.renderer);
-    CW.RenderCopy(CW.renderer, CW.texture, NULL, NULL);
-    CW.RenderPresent(CW.renderer);
+    cwPresent(w, h, apak_shotFlashTick());
+}
+
+/* Present the frame the runner is already holding without uploading it
+ * again: an app that drew nothing still owes the screenshot flash a frame,
+ * or the press that saved its screen shows nothing on it. 1 when a frame went
+ * out for that reason, 0 with the window down or no flash on. */
+int apak_canvasWindowPresent(void) {
+    if (!CW.window || !CW.texture) return 0;
+    if (!apak_shotFlashTick()) return 0;
+    cwPresent(CW.w, CW.h, 1);
+    return 1;
 }
 
 void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
@@ -271,6 +321,8 @@ void apak_canvasWindowFrameRect(const uint32_t *px, int w, int h, int l, int t, 
 void apak_canvasWindowFrame(const uint32_t *px, int w, int h) {
     apak_canvasWindowFrameRect(px, w, h, 0, 0, w, h);
 }
+
+int apak_canvasWindowPresent(void) { return 0; }
 
 int apak_canvasWindowReadBack(uint32_t *out, int w, int h) {
     (void)out;

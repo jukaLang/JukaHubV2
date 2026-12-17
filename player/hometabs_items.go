@@ -408,5 +408,6 @@ func homeTabsEntertainmentItems(c *Config) []homeTabItem {
 	add(m.app(homeTileScenePrefix+"MusicPlayer", "Music", "Your songs and playlists", "music"))
 	add(m.app(homeTileScenePrefix+"Podcasts", "", "Shows and episodes", ""))
 	add(m.app(homeTileScenePrefix+"Recordings", "Game clips", "Recorded gameplay", "camera"))
+	add(m.app(homeTileScenePrefix+captureOrganizerSceneName, "Screenshots", "Screenshots by game", "image"))
 	return out
 }

@@ -95,10 +95,17 @@ const (
 	// tg5040 both are asked and ppssppPickRelease keeps minui-psp's on a tie
 	// unless JukaHub's is the one installed; JukaHub's stands in when
 	// minui-psp's release is missing or did not start here.
-	ppssppOwnRepo     = "jukaLang/JukaHubV2"
-	ppssppOwnTag      = "ppsspp-tg5040"
-	ppssppOwnAsset    = "PPSSPP-tg5040.zip"
+	ppssppOwnRepo     = "JuggyMcNutty/ppsspp-powervr-handhelds"
+	ppssppOwnTag      = "v2.0.1-trimui.1"
+	ppssppOwnAsset    = "ppsspp-powervr-handhelds-v2.0.1-trimui.1.zip"
 	ppssppOwnPlatform = "tg5040"
+	// ppssppForkRepo/Tag/Asset/Version name the optional JuggyMcNutty PPSSPP 2.0
+	// fork release (MinUI/NextUI pak layout, Emu/PSP/PPSSPPSDL_TrimUI). It is
+	// kept separate from JukaHub's own build so the two never clobber each other.
+	ppssppForkRepo    = "JuggyMcNutty/ppsspp-powervr-handhelds"
+	ppssppForkTag     = "v2.0.1-trimui.1"
+	ppssppForkAsset   = "ppsspp-powervr-handhelds-v2.0.1-trimui.1.zip"
+	ppssppForkVersion = "2.0.1"
 	// ppssppOwnTagPrefix names an installed build of JukaHub's own PPSSPP:
 	// the release tag is rolling, so the build folder and the state use
 	// "jukahub-<version>-<first 8 hex of the asset's SHA-256>": a rebuild of
@@ -736,6 +743,17 @@ func ppssppVersionFromNotes(texts ...string) string {
 	return best
 }
 
+// ppssppForkVersionFromTag parses the JuggyMcNutty fork's tag (e.g.
+// "v2.0.1-trimui.1") into a plain version ("2.0.1").
+func ppssppForkVersionFromTag(tag string) string {
+	tag = strings.TrimSpace(tag)
+	tag = strings.TrimPrefix(tag, "v")
+	if i := strings.Index(tag, "-"); i >= 0 {
+		tag = tag[:i]
+	}
+	return tag
+}
+
 // ppssppVersionFromName is the version a file or folder name carries
 // ("ppsspp_1.17.1_gl.sh", "PPSSPP_1.18.1"), or "".
 func ppssppVersionFromName(name string) string {
@@ -750,7 +768,7 @@ func ppssppVersionFromName(name string) string {
 // into the same binary (zlib's 1.3, libpng's 1.6) never have one.
 func ppssppPlausibleVersion(s string) string {
 	parts := strings.Split(s, ".")
-	if len(parts) < 2 || len(parts) > 3 || parts[0] != "1" {
+	if len(parts) < 2 || len(parts) > 3 || (parts[0] != "1" && parts[0] != "2") {
 		return ""
 	}
 	for _, p := range parts {

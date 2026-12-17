@@ -348,13 +348,15 @@ func portE2EResetDiagnosis() {
 
 // portE2EPrivateEnv is the JukaHub variables a port must not see — its
 // launcher markers and every JUKAHUB_ORIG_ record — from the space-separated
-// names the port's script listed. The two screenshot request files are the one
-// handshake every screen child is given on purpose (screengroup_unix.go), so a
-// running port can answer a screenshot request.
+// names the port's script listed. The screenshot request files and the
+// screenshot flash announce are the one handshake every screen child is given
+// on purpose (screengroup_unix.go), so a running port can answer a screenshot
+// request and flash the picture it saved.
 func portE2EPrivateEnv(names string) []string {
 	allowed := map[string]bool{
 		"JUKAHUB_SCREENSHOT_REQUEST": true,
 		"JUKAHUB_SCREENSHOT_LAST":    true,
+		"JUKAHUB_SCREENSHOT_FLASH":   true,
 	}
 	var bad []string
 	for _, kv := range strings.Fields(names) {

@@ -66,7 +66,7 @@ jnipack_minecraft.c gameactivity.c sdlrun.c gamerunner.c gminput.c
 dexvm.c apkzip.c inflate.c apkpng.c apkdraw.c apkmeta.c launchkind.c
 wavmix.c oggvorbis.c device.c evdev.c gamepadmap.c logshim.c openslessim.c
 aaudiosim.c surface.c eglpath.c eglpresent.c dlport.c virtualmouse.c
-touchoverlay.c elfdyn.c bionicld.c bioniccompat.c bionicpthread.c
+touchoverlay.c shotflash.c elfdyn.c bionicld.c bioniccompat.c bionicpthread.c
 sysprops.c vulkan.c vulkanbridge.c bionicjmp.S"
 
 # symbols_of <directory>: the bionic symbols a set of stub libraries exports.
