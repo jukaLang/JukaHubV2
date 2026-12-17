@@ -729,7 +729,16 @@ func mediaRecoverStream(config *Config, f *mediaStreamFailure) {
 	live := f.duration <= 0 && (mediaIsHLS(f.source) || youtubeVideoID(page) == "")
 	webVideo := !f.startErr && !f.unplayable && !f.tempFile && !f.local && !live && mediaPageStream(f.source, page)
 	skipAllStarted := false
-	if webVideo {
+	// Another way of streaming comes before any download. A stream that never
+	// opened switches at once; one that broke off gets a fresh URL from the same
+	// method first (below) and switches if it breaks again.
+	pageStream := !f.startErr && !f.unplayable && !f.tempFile && !f.local &&
+		youtubeVideoID(page) != "" && mediaPageStream(f.source, page)
+	switchMethod := pageStream && f.frames == 0 && rejectStreamMethod(page)
+	if switchMethod {
+		forgetDirectStream(page)
+	}
+	if webVideo && !switchMethod {
 		// The signed URL just failed; a replay resolves a fresh one.
 		forgetDirectStream(page)
 		if f.frames == 0 {
@@ -759,6 +768,16 @@ func mediaRecoverStream(config *Config, f *mediaStreamFailure) {
 	if config != nil && webVideo && f.frames > 0 && !mediaStreamSkipped(page, now) &&
 		mediaClaimStreamRetry(page, now) {
 		showToast("The stream cut out — reconnecting", ToastInfo())
+		mediaRestorePlayOrigin(f.origin)
+		mediaResumeStream(config, page, f.resumeAt())
+		return
+	}
+	if config != nil && pageStream && f.frames > 0 && !mediaStreamSkipped(page, now) && rejectStreamMethod(page) {
+		forgetDirectStream(page)
+		switchMethod = true
+	}
+	if config != nil && switchMethod {
+		showToast("Trying another way to stream", ToastInfo())
 		mediaRestorePlayOrigin(f.origin)
 		mediaResumeStream(config, page, f.resumeAt())
 		return

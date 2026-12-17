@@ -11,16 +11,9 @@ package main
 // highlighted card so pressing Play is instant.
 //
 // YouTube serves a different format list to each extractor client, and a client
-// that works for one video can return nothing for the next. A standalone
-// yt-dlp without a JavaScript runtime only sees a subset of formats; JukaHub
-// now installs a pinned QuickJS-NG beside its own helper (ytdlp_jsruntime.go),
-// and the default clients follow the first attempt when one is there. A
-// single attempt failed often enough that playback fell back to downloading the
-// whole file; the attempts below are tried in order until one yields a stream.
-// The first one asks for YouTube's separate picture and sound, which is what
-// today's clients serve, and runs without the runtime because the challenge
-// makes it several times slower; the rest ask for the same pair with the
-// runtime, then for a muxed file a client or an older video may still have.
+// that works for one video can return nothing, or a refused URL, for the next.
+// The methods below are tried in order until one yields a stream the CDN
+// serves (streamstrategy.go); only then does playback fall back to downloading.
 
 import (
 	"bytes"
@@ -53,7 +46,7 @@ const streamAttemptTimeout = 20 * time.Second
 
 // streamResolveBudget is the total time spent resolving a source before the
 // caller falls back to downloading.
-const streamResolveBudget = 60 * time.Second
+const streamResolveBudget = 150 * time.Second
 
 // streamFailureTTL is how long a failed prefetch is remembered. Only prefetch
 // honours it: pressing Play always tries again, but scrolling a grid of
@@ -303,104 +296,69 @@ func streamFormatSelector(maxHeight int) string {
 		maxHeight, maxHeight, maxHeight)
 }
 
-// streamAttempt is one extraction strategy. The order is deliberate: today's
-// YouTube serves the picture and the sound as two files, and yt-dlp's own
-// default clients list them without a JavaScript runtime, so the pair leads —
-// bare, because running the challenge is several times slower (JH-BVK7BP). The
-// muxed attempts behind it are for a video or a client that still has one: the
-// runtime attempt asks for the pair again, then android alone serves format 18
-// (the 360p MP4 the CDN still accepts from some networks; yt-dlp issues 17586
-// and 18005), then the older ios/tv clients. Each attempt is one helper
-// process: a cold start is most of an attempt (yt-dlp --version alone measured
-// 2.8 s, because the one-file binary unpacks itself on every run), so clients
-// that belong together share an invocation and yt-dlp falls through between
-// them inside it.
+// streamAttempt is one extraction method. Cheap ones lead: each is one helper
+// process, and a cold start of the one-file binary is seconds by itself.
 type streamAttempt struct {
 	name string
 	args []string
 	// bare runs the helper without the QuickJS runtime even when one sits
-	// beside it. The runtime makes yt-dlp run YouTube's JavaScript challenge
-	// for every extraction: one play's pair took 15 s with it and 3.5 s
-	// without on a desktop, and the handheld's slower CPU crossed the 20 s
-	// attempt bound, so the first attempt now skips it. The pair's formats
-	// do not need it; a video that really does still gets the runtime on the
-	// attempt behind it (JH-BVK7BP).
+	// beside it. The runtime makes yt-dlp run YouTube's JavaScript challenge,
+	// which is several times slower (JH-BVK7BP).
 	bare bool
+	// timeout overrides streamAttemptTimeout; background preloads skip an
+	// attempt that sets it.
+	timeout time.Duration
 }
 
+// streamAttempts is the yt-dlp ladder, fastest first:
+//
+//  1. yt-dlp's JavaScript-free default client, separate picture and sound.
+//  2. The same client's HLS copies, which keep serving where the plain https
+//     ones are refused or cut off.
+//  3. The Android and iOS apps' clients. YouTube wants a PO token for their
+//     formats; formats=missing_pot lists them anyway, which still plays on
+//     some networks, and the CDN check weeds out the ones that do not.
+//  4. With a runtime installed, the clients that need JavaScript, which need
+//     no PO token (tv) and also cover "made for kids" videos.
+//
+// android_vr is never asked: the CDN refuses its files (yt-dlp issue 17456).
 func streamAttempts(maxHeight int, jsRuntime bool) []streamAttempt {
 	if maxHeight <= 0 {
 		maxHeight = 720
 	}
-	muxed := streamFormatSelector(maxHeight)
-	anyMuxed := "18/" + muxed
-	// 18 is the 360p muxed MP4 some clients still serve; asking for it is the
-	// last chance before the caller downloads the whole file.
-
-	// YouTube serves its picture and its sound as two files now: most clients
-	// offer no muxed format at all, and a selector that asks for one answers
-	// "Requested format is not available" although the video plays fine —
-	// every stream fell through to a download (Juka, 2026-12-14). yt-dlp
-	// prints both URLs for bv*+ba, and the player's two decoders take one
-	// each (videoplayer.go), so this is the first and best attempt.
-	pair := streamAttempt{
-		name: "separate picture and sound",
-		args: []string{"-f", streamPairSelector(maxHeight)},
-		// The pair is what makes today's YouTube play at all, so it must be
-		// fast: without the JavaScript runtime the same extraction is about
-		// four times quicker (JH-BVK7BP).
-		bare: true,
-	}
-	// android alone. It used to share this call with android_vr, but since
-	// 2026-08-17 the CDN refuses every android_vr format (yt-dlp issue 17456)
-	// while its player call still answers, so yt-dlp could hand back an
-	// android_vr URL that ffmpeg was then refused.
-	android := streamAttempt{
-		name: "android client",
-		args: []string{
-			"--extractor-args", "youtube:player_client=android",
-			"-f", muxed,
+	attempts := []streamAttempt{
+		{
+			name: "separate picture and sound",
+			args: []string{"-f", streamPairSelector(maxHeight),
+				"--extractor-args", "youtube:skip=hls,translated_subs"},
+			bare: true,
 		},
-		// Format 18 is not behind the JavaScript challenge: a runtime here
-		// would only add its slow extraction to the attempt.
-		bare: true,
-	}
-	// yt-dlp's own default clients — maintained upstream and refreshed by
-	// every update (ytdlp_update.go) — plus web_embedded, the client yt-dlp
-	// itself falls back to for format 18. Both need the JavaScript runtime
-	// yt-dlp looks for on PATH (helperToolEnv puts the tools folder there, so
-	// a runtime next to the helper is found). This is the attempt behind the
-	// bare pair, so a video whose formats really need the runtime is still
-	// streamed; it asks for the pair again because today's YouTube serves no
-	// muxed file to these clients.
-	defaults := streamAttempt{
-		name: "default clients",
-		args: []string{
-			"--extractor-args", "youtube:player_client=default,web_embedded",
-			"-f", streamPairSelector(maxHeight),
+		{
+			name: "HLS picture and sound",
+			args: []string{"-f", ytdlJoinedFormat(maxHeight, "m3u8"),
+				"--extractor-args", "youtube:skip=dash,translated_subs"},
+			bare: true,
+		},
+		{
+			name: "android and ios clients",
+			args: []string{
+				"--extractor-args", "youtube:player_client=android,ios;formats=missing_pot",
+				"-f", streamPairSelector(maxHeight),
+			},
+			bare: true,
 		},
 	}
-	// The clients that used to work, in one call: ios and tv, for helpers old
-	// enough to still prefer them. android_vr is not asked any more: yt-dlp
-	// prints its format 18 without fetching it, so the attempt "succeeded"
-	// with a URL the CDN refuses (403 since 2026-08-17), failed the probe, and
-	// the refusal that explained the failure never reached the message.
-	legacy := streamAttempt{
-		name: "legacy clients",
-		args: []string{
-			"--extractor-args", "youtube:player_client=ios,tv",
-			"-f", anyMuxed,
-		},
-		bare: true,
-	}
-	// The pair leads whatever the runtime: it is the only attempt that works
-	// on today's YouTube. Behind it the muxed attempts stand as they were —
-	// another client, or a video that still has format 18, then plays through
-	// one URL. The legacy pair stays last either way.
 	if jsRuntime {
-		return []streamAttempt{pair, defaults, android, legacy}
+		attempts = append(attempts, streamAttempt{
+			name: "javascript clients",
+			args: []string{
+				"--extractor-args", "youtube:player_client=default,tv,web_embedded",
+				"-f", streamPairSelector(maxHeight),
+			},
+			timeout: streamJSAttemptTimeout,
+		})
 	}
-	return []streamAttempt{pair, android, defaults, legacy}
+	return attempts
 }
 
 // streamPairSelector picks what the player reads directly. It uses the shared
@@ -787,7 +745,36 @@ var ytNativeStreamFor = youtubeNativeStream
 // sound's when it came as a second one (streamAudios).
 func resolveDirectStream(ctx context.Context, config *Config, ytDlpPath, source string, maxHeight int) (string, bool) {
 	return resolveDirectStreamWithRunner(ctx, config, ytDlpPath, source, maxHeight,
-		func(ctx context.Context, args []string) (string, error) { return ytDlpGetURL(ctx, ytDlpPath, args) })
+		func(ctx context.Context, args []string) (string, error) {
+			direct, err := ytDlpGetURL(ctx, ytDlpPath, args)
+			if err != nil || !sourceIsYouTube(source) {
+				return direct, err
+			}
+			if streamRefused(ctx, direct) {
+				forgetStreamAudio("", direct)
+				return "", errors.New("the video server refused the stream URL (HTTP 403)")
+			}
+			return direct, nil
+		})
+}
+
+// streamRefused checks a picture URL and its sound. A URL refused inside the
+// window yt-dlp reported (available_at) is asked once more after it.
+func streamRefused(ctx context.Context, video string) bool {
+	refused := func() bool {
+		if streamURLRefusedFor(ctx, video) {
+			return true
+		}
+		audio := streamAudioFor(video)
+		return audio != "" && streamURLRefusedFor(ctx, audio)
+	}
+	if !refused() {
+		return false
+	}
+	if streamReadyWait(video) <= 0 || !waitStreamReady(ctx, video) {
+		return true
+	}
+	return refused()
 }
 
 // resolveDirectStreamWithRunner is the same resolution with an injected helper
@@ -852,6 +839,9 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		if ctx.Err() != nil {
 			break
 		}
+		if streamMethodBenched(source, attempt.name) || (attempt.timeout > 0 && isStreamPrefetch(ctx)) {
+			continue
+		}
 		// One capacity hint, not a sum of three: appending grows the slice for
 		// the handful of extra arguments and no integer expression is needed.
 		args := make([]string, 0, len(base))
@@ -867,7 +857,11 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		// when it starts with a dash.
 		args = append(args, "--", source)
 
-		attemptCtx, cancel := context.WithTimeout(ctx, streamAttemptTimeout)
+		limit := streamAttemptTimeout
+		if attempt.timeout > 0 {
+			limit = attempt.timeout
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, limit)
 		started := time.Now()
 		direct, err := run(attemptCtx, args)
 		took := time.Since(started).Round(100 * time.Millisecond)
@@ -878,6 +872,7 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		}
 		if err == nil {
 			logDebug("stream", "resolved %s with %s in %v", sanitizeLogURL(source), attempt.name, took)
+			noteStreamMethod(source, attempt.name)
 			return direct, nil
 		}
 		if attemptErr != nil {
@@ -885,7 +880,9 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		}
 		lastErr = fmt.Errorf("%s: %w", attempt.name, err)
 		logWarn("stream", "%s failed for %s after %v: %v", attempt.name, sanitizeLogURL(source), took, err)
-		if streamFailureFatal(err.Error()) {
+		// "Video unavailable" can be one client's answer only (the default one
+		// has no "made for kids" videos), so the other methods still get asked.
+		if streamFailureFatal(err.Error()) && !strings.Contains(strings.ToLower(err.Error()), "video unavailable") {
 			return "", lastErr
 		}
 	}
@@ -893,19 +890,57 @@ func resolveWithRunner(ctx context.Context, source string, maxHeight int, extraA
 		return "", ctxErr
 	}
 	if lastErr == nil {
-		lastErr = errors.New("extraction cancelled before it could run")
+		lastErr = errors.New("every streaming method was refused")
 	}
 	return "", lastErr
 } // streamableSource returns a URL ffmpeg can read directly, using the cache when
 // possible. Direct stream links (RTSP, HLS, progressive files) are used as-is.
-// resolveStreamSource resolves a source to a direct URL, asking the native
-// client first and the extractor second. Every entry point that needs a stream
-// goes through here so prefetching benefits from the fast path as well.
+// resolveStreamSource resolves a source to a direct URL. Every entry point that
+// needs a stream goes through here so prefetching benefits from the fast path.
+//
+// The fastest method leads: the native Android player call asks for the muxed
+// MP4 (format 18, 360p) in one request, where a helper process takes seconds
+// just to unpack on the handheld. It stays out of the way, and runs last
+// instead, when the user picked a quality for this video (it only has 360p) or
+// configured cookies (it does not send them).
 func resolveStreamSource(ctx context.Context, config *Config, ytDlpPath, source string, height int) (string, bool) {
-	// Always use yt-dlp for stream resolution: the native fast path bypasses
-	// the helper and its cookies/proxy settings, and the user wants yt-dlp to
-	// be the one that resolves unsaved videos.
-	return resolveDirectStream(ctx, config, ytDlpPath, source, height)
+	nativeFirst := videoQualityOverrideFor(source) == 0 && len(ytDlpExtraArgsSlice(config)) == 0
+	if nativeFirst {
+		if direct, ok := resolveNativeStream(ctx, source, height); ok {
+			return direct, true
+		}
+	}
+	if direct, ok := resolveDirectStream(ctx, config, ytDlpPath, source, height); ok {
+		return direct, true
+	}
+	if !nativeFirst {
+		if direct, ok := resolveNativeStream(ctx, source, height); ok {
+			return direct, true
+		}
+	}
+	// Nothing left: the next play starts from the first method again.
+	if ctx.Err() == nil && !isStreamPrefetch(ctx) {
+		forgetStreamMethods(source)
+	}
+	return "", false
+}
+
+// resolveNativeStream is the native method: YouTube only, skipped once it has
+// given this video a stream that would not play.
+func resolveNativeStream(ctx context.Context, source string, height int) (string, bool) {
+	id := youtubeVideoID(source)
+	if id == "" || ctx.Err() != nil || streamMethodBenched(source, streamNativeMethod) || !ytNativeAllowed() {
+		return "", false
+	}
+	direct, ok := ytNativeStreamFor(ctx, id, height)
+	// Its own check reads the first kilobyte only; some URLs stop after 1 MiB.
+	if !ok || streamURLRefusedFor(ctx, direct) {
+		return "", false
+	}
+	forgetStreamAudio(source, direct)
+	noteStreamMethod(source, streamNativeMethod)
+	logDebug("stream", "resolved %s with %s", sanitizeLogURL(source), streamNativeMethod)
+	return direct, true
 }
 
 func streamableSource(ctx context.Context, config *Config, ytDlpPath, source string) (string, bool) {
@@ -1119,15 +1154,17 @@ func tryStreamPlayback(ctx context.Context, config *Config, ytDlpPath, url strin
 	if config != nil {
 		ffprobePath = getToolPath("ffprobe", config)
 	}
-	if !probePlayableStream(ctx, ffprobePath, direct) {
+	// A URL that will not open is replaced: first a fresh one if this one sat
+	// in the cache and may have expired, then one from each remaining method.
+	for tries := 0; !probePlayableStream(ctx, ffprobePath, direct); tries++ {
 		forgetDirectStream(url)
-		// A cached URL can expire while it sits in the cache: resolve once
-		// more for a fresh one before giving up on streaming.
-		if !wasCached || ctx.Err() != nil {
+		if ctx.Err() != nil || tries >= 6 {
 			return false, ctx.Err() != nil
 		}
-		direct, ok = streamableSource(ctx, config, ytDlpPath, url)
-		if !ok || !probePlayableStream(ctx, ffprobePath, direct) {
+		if !(wasCached && tries == 0) && !rejectStreamMethod(url) {
+			return false, false
+		}
+		if direct, ok = streamableSource(ctx, config, ytDlpPath, url); !ok {
 			return false, ctx.Err() != nil
 		}
 	}
@@ -1942,7 +1979,7 @@ dispatch:
 // failure for a cancelled job: a cancelled extraction says nothing about the
 // video, and remembering it would hide the card for a whole cooldown.
 func prefetchResolveOne(ctx context.Context, config *Config, ytDlpPath, ffprobePath, source string) bool {
-	jobCtx, cancel := context.WithTimeout(ctx, prefetchJobBudget)
+	jobCtx, cancel := context.WithTimeout(context.WithValue(ctx, streamPrefetchKey{}, true), prefetchJobBudget)
 	defer cancel()
 
 	direct, ok := resolveStreamSource(jobCtx, config, ytDlpPath, source, effectivePlaybackMaxHeight(config, source))
