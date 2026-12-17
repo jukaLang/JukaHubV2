@@ -4281,7 +4281,9 @@ func main() {
 			quickDarkBatteryTick(config, time.Now())
 			// A sleep that started in the dark dock wakes to a lit panel, not
 			// to the dock's black frame with nothing presented.
-			if powerSleepJustWoke(time.Second) {
+			// So does the stock firmware's sleep, unless the travel lock is
+			// about to send the device back to sleep.
+			if powerSleepJustWoke(time.Second) || (ambientWokeFromSuspend() && !travelLockEngagedNow()) {
 				ambientNotifyInput()
 			}
 			// The power key too: a hold wakes the dock for the Exit card.

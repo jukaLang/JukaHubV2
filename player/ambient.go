@@ -74,13 +74,16 @@ var ambientSleepOptions = []time.Duration{
 // ──────────────────────────────────────────────────────────────────────
 
 type ambientState struct {
-	mu         sync.Mutex
-	active     bool
-	screenOff  bool
-	blackFrame bool // one black frame is still owed to the panel
-	entered    time.Time
-	sleepUntil time.Time
-	sleepGen   int
+	mu        sync.Mutex
+	active    bool
+	screenOff bool
+	// darkWakes and darkKeySleeps are the sleeps seen as the panel went dark.
+	darkWakes     uint64
+	darkKeySleeps uint64
+	blackFrame    bool // one black frame is still owed to the panel
+	entered       time.Time
+	sleepUntil    time.Time
+	sleepGen      int
 }
 
 var ambient ambientState
@@ -366,8 +369,33 @@ func ambientDarken() {
 	}
 	ambient.screenOff = true
 	ambient.blackFrame = true
+	ambientNoteDarkLocked()
 	ambient.mu.Unlock()
 	backlightOff(ambientIsScreenOff)
+}
+
+// ambientNoteDarkLocked records the sleeps seen as the panel goes dark.
+// ambient.mu is held.
+func ambientNoteDarkLocked() {
+	startWakeWatcher()
+	ambient.darkWakes, ambient.darkKeySleeps = wakeCount(), powerKeySleepsSeen.Load()
+}
+
+// ambientWokeFromSuspend reports, once, that the device suspended and woke
+// since the panel went dark. Stock keymon's sleep is one JukaHub did not start,
+// so without this the wake would show the dock's black screen. A process that
+// was only stopped is not a sleep and leaves the screen dark.
+func ambientWokeFromSuspend() bool {
+	wakes, keySleeps := wakeCount(), powerKeySleepsSeen.Load()
+	ambient.mu.Lock()
+	defer ambient.mu.Unlock()
+	woke := keySleeps != ambient.darkKeySleeps
+	if wakes != ambient.darkWakes {
+		ev, ok := wakeLast()
+		woke = woke || (ok && ev.Suspend)
+	}
+	ambient.darkWakes, ambient.darkKeySleeps = wakes, keySleeps
+	return woke
 }
 
 // ambientNeedsBlackFrame reports whether the main loop still has to paint the
@@ -430,6 +458,7 @@ func ambientArmSleep(d time.Duration) {
 			ambient.sleepUntil = time.Time{}
 			ambient.screenOff = true
 			ambient.blackFrame = true
+			ambientNoteDarkLocked()
 		}
 		ambient.mu.Unlock()
 		if !valid {

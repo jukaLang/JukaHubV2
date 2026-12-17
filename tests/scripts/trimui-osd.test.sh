@@ -37,7 +37,7 @@ awk '
 ' "$root/player/launch.sh" || fail "the app branch leaves the firmware OSD running"
 
 firmware_osd_executable /usr/trimui/osd/trimui_osdd || fail "stock OSD executable is not accepted"
-if firmware_osd_executable /tmp/trimui_osdd; then
+if firmware_osd_executable /tmp/trimui_osdd_other; then
     fail "an unverified executable was accepted"
 fi
 
@@ -171,5 +171,12 @@ mkdir "$OSD_STATE_DIR"
 printf '%s\n' /tmp/unverified/trimui_osdd >"$OSD_RESTART_NOTE"
 restore_firmware_osd
 [ "$(wc -l <"$OSD_START_LOG")" -eq 2 ] || fail "unverified restore note started a program"
+
+# A menu JukaHub closed itself is restored from its record, which is spent.
+OSD_APP_RECORD="$work/app-record"
+printf '%s\n' "$FAKE_OSD" >"$OSD_APP_RECORD"
+restore_firmware_osd
+wait_for_restores 3
+[ ! -e "$OSD_APP_RECORD" ] || fail "JukaHub's record was left behind"
 
 echo "trimui-osd: passed"

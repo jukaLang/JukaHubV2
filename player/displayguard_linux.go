@@ -98,6 +98,7 @@ var displayGuard struct {
 	started  bool
 	until    time.Time
 	last     time.Time
+	osdLast  time.Time
 	wasGame  bool
 	scanning bool
 	stops    int
@@ -135,6 +136,11 @@ func displayGuardTick() {
 		displayGuard.pressSeen, displayGuard.sleepSeen = press, slept
 		displayGuard.wakeSeen, displayGuard.keySleepSeen = woke, keySlept
 		Cleanup = append(Cleanup, displayGuardExit)
+	}
+	// The stock quick menu, at any time and over a game too (firmwareosd.go).
+	if now.Sub(displayGuard.osdLast) >= displayGuardEvery {
+		displayGuard.osdLast = now
+		go firmwareOSDClose()
 	}
 	if press != displayGuard.pressSeen || slept != displayGuard.sleepSeen ||
 		woke != displayGuard.wakeSeen || keySlept != displayGuard.keySleepSeen {

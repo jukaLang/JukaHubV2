@@ -5,8 +5,9 @@ package main
 // powerkey_linux.go — reading the power key from the kernel (powerkey.go has
 // the rest). The devices come from /proc/bus/input/devices
 // (powerKeyPickDevices: the PMIC's "axp2202-pek" on the Smart Pro); each is
-// opened read-only and never grabbed, so the firmware's daemon and a running
-// game still see every event. Records are decoded with volumebuttons.go's
+// opened read-only and grabbed only during JukaHub's own sleep
+// (powerkeygrab.go), so otherwise the firmware's daemon and a running game
+// still see every event. Records are decoded with volumebuttons.go's
 // parser, which knows both the 16- and the 24-byte input_event layouts.
 //
 // A device that disappears (a read error) ends its reader quietly; the
@@ -16,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // The stock TrimUI keymon reads the same axp2202-pek event node as JukaHub
@@ -53,6 +56,43 @@ func powerKeyStockKeymonRunningAt(procRoot string) bool {
 	return false
 }
 
+// powerKeyFiles are the open devices, for powerKeyGrabDevices. Written once at
+// start, before powerKeyLive is set.
+var powerKeyFiles []*os.File
+
+// eviocGrab is EVIOCGRAB, _IOW('E', 0x90, int).
+const eviocGrab = 0x40044590
+
+// powerKeyGrabDevices grabs or releases the power key's devices and reports
+// whether any took it.
+func powerKeyGrabDevices(on bool) bool {
+	if !powerKeyLive.Load() {
+		return false
+	}
+	value := 0
+	if on {
+		value = 1
+	}
+	done := false
+	for _, f := range powerKeyFiles {
+		// SyscallConn, not Fd: Fd would make the reader's file blocking.
+		conn, err := f.SyscallConn()
+		if err != nil {
+			continue
+		}
+		var ioErr error
+		if err := conn.Control(func(fd uintptr) { ioErr = unix.IoctlSetInt(int(fd), eviocGrab, value) }); err == nil {
+			err = ioErr
+		}
+		if err != nil {
+			logWarn("power", "power key: grab %v on %s failed: %v", on, f.Name(), err)
+			continue
+		}
+		done = true
+	}
+	return done
+}
+
 // powerKeyStartDevices opens every power-key device and starts a reader for
 // each. It reports whether any could be opened.
 func powerKeyStartDevices() bool {
@@ -70,6 +110,7 @@ func powerKeyStartDevices() bool {
 		}
 		opened++
 		logInfo("power", "power key: reading %s", path)
+		powerKeyFiles = append(powerKeyFiles, f)
 		go powerKeyDeviceLoop(f)
 	}
 	return opened > 0
