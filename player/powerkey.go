@@ -4,8 +4,9 @@ package main
 //
 // The key is read from the kernel's input device for the PMIC's power key
 // (powerkey_linux.go: "axp2202-pek" on the Smart Pro), the way
-// volumebuttons.go reads the volume keys: never grabbed (no EVIOCGRAB), so the
-// firmware and a running game still get every event, and the gamepad's own
+// volumebuttons.go reads the volume keys: grabbed only during JukaHub's own
+// sleep (powerkeygrab.go), so otherwise the firmware and a running game still
+// get every event, and the gamepad's own
 // device is never opened at all. That is what lets the key work on Home, on
 // every JukaHub screen and while a game, emulator or port owns the screen.
 // On stock TrimUI firmware, /usr/trimui/bin/keymon reads that same PMIC node
@@ -414,9 +415,14 @@ func powerKeyEdge(down bool) {
 	// The stock TrimUI keymon reads the same PMIC event device and toggles the
 	// LCD on release. Choose one owner at key-down; a kernel suspend refusal
 	// cannot be used to learn ownership after keymon has blanked the screen.
-	firmware := down && (powerKeyStockKeymonRunning() || panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp())
+	// A grabbed key never reached keymon: the press is JukaHub's
+	// (powerkeygrab.go).
+	grabbed := powerKeyGrabbed.Load()
+	firmware := down && !grabbed && (powerKeyStockKeymonRunning() || panelKeyStockPending.Load() != 0 || panelKeyFirmwareFlagUp())
 	if down {
-		powerKeyStockOwnerLive.Store(firmware)
+		if !grabbed {
+			powerKeyStockOwnerLive.Store(firmware)
+		}
 		powerKeyLastDown.Store(int64(now.mono))
 	}
 	powerKey.mu.Lock()

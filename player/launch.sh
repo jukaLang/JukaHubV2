@@ -886,6 +886,8 @@ OSD_STATE_DIR="$(umask 077; mktemp -d /tmp/jukahub-osd.XXXXXX 2>/dev/null)"
 OSD_RESTART_NOTE="$OSD_STATE_DIR/restore"
 OSD_WATCH_STOP="$OSD_STATE_DIR/stop"
 OSD_WATCH_PID=""
+# JukaHub closes the menu too (player/firmwareosd.go) and may get there first.
+OSD_APP_RECORD=/tmp/jukahub-osd-stopped
 [ -n "$OSD_STATE_DIR" ] || say "TrimUI quick menu watch unavailable: could not create temporary state"
 firmware_osd_executable() {
     # Any trimui_osdd binary is the firmware's quick menu, no matter which
@@ -944,6 +946,10 @@ osd_watch_stop() {
 restore_firmware_osd() {
     if [ -z "$OSD_RESTART_EXE" ] && [ -n "$OSD_STATE_DIR" ] && [ -f "$OSD_RESTART_NOTE" ] && [ ! -L "$OSD_RESTART_NOTE" ]; then
         IFS= read -r OSD_RESTART_EXE <"$OSD_RESTART_NOTE" || :
+    fi
+    if [ -n "${OSD_APP_RECORD:-}" ] && [ -f "$OSD_APP_RECORD" ] && [ ! -L "$OSD_APP_RECORD" ]; then
+        [ -n "$OSD_RESTART_EXE" ] || IFS= read -r OSD_RESTART_EXE <"$OSD_APP_RECORD" || :
+        rm -f "$OSD_APP_RECORD"
     fi
     if [ -n "$OSD_STATE_DIR" ]; then
         rm -f "$OSD_RESTART_NOTE" "$OSD_WATCH_STOP"

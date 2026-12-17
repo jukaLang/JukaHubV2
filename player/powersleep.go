@@ -319,6 +319,7 @@ func powerSleepRun(source string) {
 		// moment the device is back (devpower.go does the same).
 		noteUserInputTime(time.Now())
 		powerSleep.active.Store(false)
+		go powerKeyReleaseAfterWake(powerKeyWakeGuard, powerKeyGrabMax)
 		// The pollers parked behind the game or the dark screen refresh now
 		// (backgroundwork.go); the wake watcher handles the network.
 		wakeForegroundWork()
@@ -353,6 +354,8 @@ func powerSleepRun(source string) {
 	}
 	// Features that act while the game still runs (sleephooks.go).
 	sleepHooksRunBefore(source)
+	// Stock keymon must not take the wake press for a new sleep.
+	powerKeyGrabForSleep(powerKeyStockKeymonRunning())
 	// "Lock after sleep" goes up now, before the screen comes back (bootlock.go).
 	bootLockNoteSleep()
 	held = powerSleepHold()

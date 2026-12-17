@@ -9,3 +9,5 @@ package main
 func powerKeyStartDevices() bool { return false }
 
 func powerKeyStockKeymonRunning() bool { return false }
+
+func powerKeyGrabDevices(bool) bool { return false }
