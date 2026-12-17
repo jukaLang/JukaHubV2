@@ -43,32 +43,66 @@ type legibleFontFace struct {
 }
 
 // legibleFontFaces is the whole chain, best first. It ends by returning to the
-// bundled Inter (an empty resolution), so the setting always renders.
-var legibleFontFaces = []legibleFontFace{
-	{
-		ID:      "atkinson",
-		Name:    "Atkinson Hyperlegible",
-		Regular: []string{"atkinsonhyperlegible-regular.ttf", "atkinsonhyperlegible-regular.otf"},
-		Bold:    []string{"atkinsonhyperlegible-bold.ttf", "atkinsonhyperlegible-bold.otf"},
-	},
-	{
-		// SIL's face for new readers, with Cyrillic: the readable face for a
-		// Russian interface. Andika 6 names its files Andika-Regular/-Bold,
-		// Andika 5 Andika-R/-B, the older reduced cut AndikaNewBasic-R/-B.
-		ID:      "andika",
-		Name:    "Andika",
-		Regular: []string{"andika-regular.ttf", "andika-r.ttf", "andikanewbasic-r.ttf"},
-		Bold:    []string{"andika-bold.ttf", "andika-b.ttf", "andikanewbasic-b.ttf"},
-	},
-	{
-		ID:      "lexend",
-		Name:    "Lexend",
-		Regular: []string{"lexend-regular.ttf", "lexenddeca-regular.ttf", "lexend.ttf"},
-		Bold:    []string{"lexend-bold.ttf", "lexenddeca-bold.ttf"},
-	},
-	{ID: "verdana", Name: "Verdana", Regular: []string{"verdana.ttf"}, Bold: []string{"verdanab.ttf"}},
-	{ID: "tahoma", Name: "Tahoma", Regular: []string{"tahoma.ttf"}, Bold: []string{"tahomabd.ttf"}},
-	{ID: "segoeui", Name: "Segoe UI", Regular: []string{"segoeui.ttf"}, Bold: []string{"segoeuib.ttf"}},
+// bundled Inter (an empty resolution), so the setting always renders. The
+// readable faces lead; every face in the download catalogue (uifont.go) comes
+// after them and can be downloaded and picked from Accessibility → Readable
+// font, followed by common readable system faces a PC may already have.
+var legibleFontFaces = buildLegibleFontFaces()
+
+func buildLegibleFontFaces() []legibleFontFace {
+	base := []legibleFontFace{
+		{
+			ID:      "atkinson",
+			Name:    "Atkinson Hyperlegible",
+			Regular: []string{"atkinsonhyperlegible-regular.ttf", "atkinsonhyperlegible-regular.otf"},
+			Bold:    []string{"atkinsonhyperlegible-bold.ttf", "atkinsonhyperlegible-bold.otf"},
+		},
+		{
+			// SIL's face for new readers, with Cyrillic: the readable face for a
+			// Russian interface. Andika 6 names its files Andika-Regular/-Bold,
+			// Andika 5 Andika-R/-B, the older reduced cut AndikaNewBasic-R/-B.
+			ID:      "andika",
+			Name:    "Andika",
+			Regular: []string{"andika-regular.ttf", "andika-r.ttf", "andikanewbasic-r.ttf"},
+			Bold:    []string{"andika-bold.ttf", "andika-b.ttf", "andikanewbasic-b.ttf"},
+		},
+		{
+			ID:      "lexend",
+			Name:    "Lexend",
+			Regular: []string{"lexend-regular.ttf", "lexenddeca-regular.ttf", "lexend.ttf"},
+			Bold:    []string{"lexend-bold.ttf", "lexenddeca-bold.ttf"},
+		},
+		{ID: "verdana", Name: "Verdana", Regular: []string{"verdana.ttf"}, Bold: []string{"verdanab.ttf"}},
+		{ID: "tahoma", Name: "Tahoma", Regular: []string{"tahoma.ttf"}, Bold: []string{"tahomabd.ttf"}},
+		{ID: "segoeui", Name: "Segoe UI", Regular: []string{"segoeui.ttf"}, Bold: []string{"segoeuib.ttf"}},
+		// Common readable system faces: offered where the machine has them.
+		{ID: "arial", Name: "Arial", Regular: []string{"arial.ttf"}, Bold: []string{"arialbd.ttf"}},
+		{ID: "calibri", Name: "Calibri", Regular: []string{"calibri.ttf"}, Bold: []string{"calibrib.ttf"}},
+		{ID: "trebuc", Name: "Trebuchet MS", Regular: []string{"trebuc.ttf"}, Bold: []string{"trebucbd.ttf"}},
+		{ID: "georgia", Name: "Georgia", Regular: []string{"georgia.ttf"}, Bold: []string{"georgiab.ttf"}},
+		{ID: "dejavusans", Name: "DejaVu Sans", Regular: []string{"dejavusans.ttf"}, Bold: []string{"dejavusans-bold.ttf"}},
+		{ID: "liberationsans", Name: "Liberation Sans", Regular: []string{"liberationsans-regular.ttf"},
+			Bold: []string{"liberationsans-bold.ttf"}},
+	}
+	seen := make(map[string]bool, len(base))
+	for _, f := range base {
+		seen[f.ID] = true
+	}
+	// Every downloadable catalogue face joins the chain under the file name the
+	// downloader saves it as (uiFontInstallName), so it can be picked, resolved
+	// and shown in the Readable font row like the built-in readable faces.
+	for _, e := range uiFontCatalog {
+		if seen[e.ID] {
+			continue
+		}
+		face := legibleFontFace{ID: e.ID, Name: e.Name, Regular: []string{strings.ToLower(uiFontInstallName(e, false))}}
+		if e.Bold != "" {
+			face.Bold = []string{strings.ToLower(uiFontInstallName(e, true))}
+		}
+		base = append(base, face)
+		seen[e.ID] = true
+	}
+	return base
 }
 
 // legibleFontFaceFor is the chain face with id.
@@ -305,6 +339,18 @@ func legibleFontFacePath(id string) string {
 	return legibleFirstFile(legibleFontIndexLocked(), legibleFaceNames(face, false))
 }
 
+// legibleFontFaceBoldPath is the bold cut of the chain face id on this
+// machine, or "" when the face has no bold cut here.
+func legibleFontFaceBoldPath(id string) string {
+	face, ok := legibleFontFaceFor(id)
+	if !ok {
+		return ""
+	}
+	legibleFontCache.Lock()
+	defer legibleFontCache.Unlock()
+	return legibleFirstFile(legibleFontIndexLocked(), legibleFaceNames(face, true))
+}
+
 // legibleFontInstalledFaces are the chain faces this machine has, in chain
 // order, whatever language they draw.
 func legibleFontInstalledFaces() []legibleFontFace {
@@ -321,15 +367,18 @@ func legibleFontInstalledFaces() []legibleFontFace {
 }
 
 // legibleFontFile is the face homeUIFontForRole substitutes when the setting is
-// on, or "" to keep the bundled face. Bold text still bolds the legible face
-// when that face has a bold cut.
+// on, or "" to keep the bundled face. Bold text uses the legible face's own
+// bold cut when it has one, and the bundled Inter SemiBold when it does not.
 func legibleFontFile() string {
 	found := currentLegibleFont()
 	if found.Regular == "" {
 		return ""
 	}
-	if a11y.boldText && found.Bold != "" {
-		return found.Bold
+	if a11y.boldText {
+		if found.Bold != "" {
+			return found.Bold
+		}
+		return homeUIFontBoldFile
 	}
 	return found.Regular
 }

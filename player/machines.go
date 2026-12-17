@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -257,14 +258,63 @@ func machinesDrawCircle(renderer *sdl.Renderer, cx, cy int32, r int32) {
 	}
 }
 
+// machinesFillRotatedBox fills a rotated rectangle with scanlines, so rotated
+// boxes match the solid look of axis-aligned ones.
+func machinesFillRotatedBox(renderer *sdl.Renderer, cx, cy, w, h, angle float64, color sdl.Color) {
+	hw, hh := w/2, h/2
+	cos := math.Cos(angle)
+	sin := math.Sin(angle)
+	minX := int(cx - (hw + hh))
+	maxX := int(cx + (hw + hh))
+	minY := int(cy - (hw + hh))
+	maxY := int(cy + (hw + hh))
+	renderer.SetDrawColor(color.R, color.G, color.B, color.A)
+	for y := minY; y <= maxY; y++ {
+		left := maxX + 1
+		right := minX - 1
+		for x := minX; x <= maxX; x++ {
+			lx := (float64(x)-cx)*cos + (float64(y)-cy)*sin
+			ly := -(float64(x)-cx)*sin + (float64(y)-cy)*cos
+			if math.Abs(lx) <= hw && math.Abs(ly) <= hh {
+				if x < left {
+					left = x
+				}
+				if x > right {
+					right = x
+				}
+			}
+		}
+		if left <= right {
+			renderer.DrawLine(int32(left), int32(y), int32(right), int32(y))
+		}
+	}
+}
+
 func renderMachines(renderer *sdl.Renderer, config *Config) {
 	machinesUpdate()
 	renderer.SetDrawColor(24, 28, 36, 255)
 	renderer.Clear()
+	// Light grid so the sandbox has a sense of scale.
+	renderer.SetDrawColor(32, 36, 44, 255)
+	for x := int32(0); x <= int32(screenWidth); x += 40 {
+		renderer.DrawLine(x, 0, x, int32(screenHeight))
+	}
+	for y := int32(0); y <= int32(screenHeight); y += 40 {
+		renderer.DrawLine(0, y, int32(screenWidth), y)
+	}
 	// Ground line.
 	renderer.SetDrawColor(80, 90, 110, 255)
 	ground := int32(screenHeight) - 80
 	renderer.DrawLine(0, ground, int32(screenWidth), ground)
+
+	if len(machinesBodies) == 0 {
+		if font, _ := getCachedFont(config, "small"); font != nil {
+			msg := "No bodies. Press Space or A to spawn one."
+			tw, th := measureText(font, msg)
+			renderText(renderer, config, font, msg, sdl.Color{R: 200, G: 206, B: 220, A: 255},
+				(int32(screenWidth)-int32(tw))/2, (int32(screenHeight)-int32(th))/2)
+		}
+	}
 
 	for i := range machinesBodies {
 		b := machinesBodies[i]
@@ -284,34 +334,68 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 				r := sdl.Rect{X: int32(b.x), Y: int32(b.y), W: int32(b.w), H: int32(b.h)}
 				renderer.FillRect(&r)
 			} else {
-				// Rotated box: draw its outline.
-				cx := b.x + b.w/2
-				cy := b.y + b.h/2
-				hw, hh := b.w/2, b.h/2
-				cos, sin := math.Cos(b.angle), math.Sin(b.angle)
-				corners := [4][2]float64{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}}
-				pts := make([]sdl.Point, 5)
-				for k := 0; k < 4; k++ {
-					rx := corners[k][0]*cos - corners[k][1]*sin
-					ry := corners[k][0]*sin + corners[k][1]*cos
-					pts[k] = sdl.Point{X: int32(cx + rx), Y: int32(cy + ry)}
-				}
-				pts[4] = pts[0]
-				renderer.DrawLines(pts)
+				// Rotated box: fill it the same way as an axis-aligned box.
+				machinesFillRotatedBox(renderer, b.x+b.w/2, b.y+b.h/2, b.w, b.h, b.angle, b.color)
 			}
 			if b.pinned {
-				// Draw a pin marker.
+				// Clearer pinned feedback: a bright outline around the whole body.
+				renderer.SetDrawColor(255, 230, 120, 255)
+				r := sdl.Rect{X: int32(b.x) - 2, Y: int32(b.y) - 2, W: int32(b.w) + 4, H: int32(b.h) + 4}
+				renderer.DrawRect(&r)
+				r2 := sdl.Rect{X: int32(b.x) - 4, Y: int32(b.y) - 4, W: int32(b.w) + 8, H: int32(b.h) + 8}
+				renderer.DrawRect(&r2)
+				// Pin glyph.
 				renderer.SetDrawColor(255, 255, 255, 255)
-				renderer.DrawLine(int32(b.x+b.w/2-4), int32(b.y+b.h/2), int32(b.x+b.w/2+4), int32(b.y+b.h/2))
-				renderer.DrawLine(int32(b.x+b.w/2), int32(b.y+b.h/2-4), int32(b.x+b.w/2), int32(b.y+b.h/2+4))
+				cx := int32(b.x + b.w/2)
+				cy := int32(b.y + b.h/2)
+				renderer.DrawLine(cx-5, cy, cx+5, cy)
+				renderer.DrawLine(cx, cy-5, cx, cy+5)
 			}
 		} else {
 			machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r))
 			if b.pinned {
+				// Clearer pinned feedback: a bright ring around the body.
+				renderer.SetDrawColor(255, 230, 120, 255)
+				machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r)+3)
+				machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r)+5)
 				renderer.SetDrawColor(255, 255, 255, 255)
-				renderer.DrawLine(int32(b.x-4), int32(b.y), int32(b.x+4), int32(b.y))
-				renderer.DrawLine(int32(b.x), int32(b.y-4), int32(b.x), int32(b.y+4))
+				renderer.DrawLine(int32(b.x-5), int32(b.y), int32(b.x+5), int32(b.y))
+				renderer.DrawLine(int32(b.x), int32(b.y-5), int32(b.x), int32(b.y+5))
 			}
+		}
+	}
+	// Small HUD: state and controls summary.
+	if font, _ := getCachedFont(config, "small"); font != nil {
+		status := "Running"
+		if machinesPaused {
+			status = "Paused"
+		}
+		grav := "Gravity on"
+		if machinesGravity == 0 {
+			grav = "Gravity off"
+		}
+		hud := status + "  |  " + grav + "  |  Bodies: " + strconv.Itoa(len(machinesBodies))
+		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
+			b := machinesBodies[machinesSelected]
+			kind := "Ball"
+			if b.box {
+				kind = "Box"
+			}
+			pin := ""
+			if b.pinned {
+				pin = " (pinned)"
+			}
+			hud += "  |  Selected: " + kind + pin
+		}
+		renderText(renderer, config, font, hud, sdl.Color{R: 220, G: 226, B: 236, A: 255}, 12, 12)
+		// Control hints, wrapped on narrow widths.
+		hints := "Arrows: move  Space: spawn  Tab: select  Q/E: rotate  F: pin  P: pause  G: gravity  D: delete  C: clear  R: reset  B: back"
+		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 3)
+		lh := int32(font.Height()) + 2
+		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
+		for i, line := range lines {
+			tw, _ := measureText(font, line)
+			renderText(renderer, config, font, line, sdl.Color{R: 160, G: 170, B: 190, A: 255}, int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
 		}
 	}
 	renderStatusBar(renderer, config)

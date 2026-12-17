@@ -33,6 +33,7 @@ package main
 // sleeps and hands each look to the main loop (tbxPost).
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,14 +90,17 @@ var legibleGet struct {
 	waiting string
 }
 
-// legibleFontIsAuto reports whether id is a face the setting downloads.
+// legibleFontIsAuto reports whether id is a face the setting can download:
+// the faces Auto fetches, and every face in the Display → Font catalogue, so
+// the Readable font row can download and apply any of them too.
 func legibleFontIsAuto(id string) bool {
 	for _, a := range legibleFontAuto {
 		if a == id {
 			return true
 		}
 	}
-	return false
+	_, ok := uiFontEntryFor(id)
+	return ok
 }
 
 // legibleEntryDraws reports whether a catalogue face that is not on the card
@@ -238,6 +242,7 @@ func legibleFontLanded(e uiFontEntry, explicit bool, err error) {
 	// A face fetched for one language may lack a letter another needs: one
 	// more look, which ends at once when the face draws the language.
 	legibleFontKeep(nil, false)
+	boldFontEnsure(nil)
 }
 
 // legibleFontArm starts the look-again ticker unless it runs: a goroutine that
@@ -364,13 +369,98 @@ func legibleFontAnnounce(c *Config, explicit bool) {
 	}
 }
 
+// ── Bold text's bold cut ───────────────────────────────────────────────────
+
+// boldFontTried remembers the faces whose bold cut Bold text already tried to
+// fetch this run, so a failed bold download is not retried in a loop.
+var boldFontTried = map[string]bool{}
+
+// boldFontWanted is the catalogue entry whose bold cut the active interface
+// face needs while Bold text is on, or false when nothing has to be fetched:
+// the setting is off, the face already draws bold, or the face has no bold
+// cut in the catalogue (synthetic bold covers it).
+func boldFontWanted() (uiFontEntry, bool) {
+	if !a11y.boldText {
+		return uiFontEntry{}, false
+	}
+	id := ""
+	if a11y.legibleFont {
+		if found := currentLegibleFont(); found.Regular != "" {
+			if found.Bold != "" {
+				return uiFontEntry{}, false
+			}
+			id = found.ID
+		}
+	}
+	if id == "" {
+		uiFontState.Lock()
+		if uiFontState.resolved && uiFontState.lang != uiLanguageCode() {
+			uiFontState.resolved = false
+		}
+		uiFontResolveLocked()
+		if uiFontState.choice == "" || uiFontState.regular == "" || uiFontState.bold != "" {
+			uiFontState.Unlock()
+			return uiFontEntry{}, false
+		}
+		id = uiFontState.choice
+		uiFontState.Unlock()
+	}
+	e, ok := uiFontEntryFor(id)
+	if !ok || e.Bold == "" {
+		return uiFontEntry{}, false
+	}
+	if uiFontFileExists(filepath.Join(uiFontDir(), uiFontInstallName(e, true))) {
+		return uiFontEntry{}, false
+	}
+	return e, true
+}
+
+// boldFontEnsure fetches the bold cut of the active face when Bold text is on
+// and that cut is not on the card yet. The regular cut is downloaded with it
+// through the one font downloader; when it lands the screen redraws in bold.
+// Main thread.
+func boldFontEnsure(c *Config) {
+	if testing.Testing() || !a11y.boldText {
+		return
+	}
+	e, ok := boldFontWanted()
+	if !ok {
+		return
+	}
+	if boldFontTried[e.ID] {
+		return
+	}
+	if busy, _ := uiFontDownloadStatus(); busy != "" {
+		return
+	}
+	if !ttsAutoOnline() {
+		return
+	}
+	boldFontTried[e.ID] = true
+	logInfo("font", "bold text: fetching the bold cut of %s", e.Name)
+	uiFontStartDownload(e, func(err error) {
+		if err != nil {
+			logWarn("font", "bold text: the bold cut of %s did not download: %v", e.Name, err)
+			ShowToast("Could not download "+e.Name+" Bold: "+uiFontProblem(err), ToastKindWarning)
+			return
+		}
+		uiFontSetChoice(uiFontChoice())
+		legibleFontRedraw()
+		logInfo("font", "bold text: the bold cut of %s is in %s", e.Name, uiFontDir())
+		ShowToast("Bold text: "+e.Name+" Bold", ToastKindSuccess)
+		if c != nil && setIsHubScene(setHubSceneName(c)) {
+			setHubRefresh(c)
+		}
+	})
+}
+
 // ── The Readable font row (a11y_settings.go) ──────────────────────────────
 
-// legibleFaceOptions are the Readable font row's stops: Auto, then the faces
-// this machine has that draw the interface language (Left/Right steps through
-// these, so a step never downloads); all adds the faces that cannot, and the
-// faces JukaHub can download, marked "get:" as in Display → Font, for the
-// list A opens.
+// legibleFaceOptions are the Readable font row's stops: Auto, then the installed
+// faces this machine has that draw the interface language (Left/Right steps
+// through these, so a step never downloads); all adds the faces that cannot,
+// and every face JukaHub can download, marked "get:" as in Display → Font, for
+// the list A opens.
 func legibleFaceOptions(all bool) []setOption {
 	lang := uiLanguageCode()
 	auto := "Auto"
@@ -465,7 +555,7 @@ func legibleFaceDetail() string {
 	if legibleGet.waiting != "" {
 		return legibleGet.waiting + " downloads when JukaHub is online · Inter until then"
 	}
-	return "Auto downloads Atkinson Hyperlegible, or Andika for Russian, the first time it is needed"
+	return "Auto downloads Atkinson Hyperlegible, or Andika for Russian · A lists every font, and downloads the one you pick"
 }
 
 // legibleFontChoose is a pick in the Readable font row. A face that is here
@@ -507,4 +597,5 @@ func legibleFontChoose(c *Config, value string) {
 	}
 	legibleFontRedraw()
 	legibleFontAnnounce(c, get)
+	boldFontEnsure(c)
 }

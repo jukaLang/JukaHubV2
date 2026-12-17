@@ -200,6 +200,8 @@ func a11yInit(config *Config) {
 	// With Legible reading font on and its face missing (a fresh card, a
 	// copied config), the face is fetched shortly after start.
 	legibleFontStartup(config)
+	// Bold text on a face whose bold cut is not on the card yet: fetch it.
+	boldFontEnsure(config)
 }
 
 // a11yLoad reads the stored values. Numbers may arrive as float64 (JSON),
@@ -1166,6 +1168,7 @@ func a11ySetLegibleFont(on bool) bool {
 		return true
 	}
 	legibleFontAnnounce(nil, true)
+	boldFontEnsure(nil)
 	return true
 }
 
@@ -1397,7 +1400,7 @@ func a11yRows() []a11yRow {
 		{label: "High contrast", detail: "Stronger borders and brighter text on every screen.", value: contrast, kind: a11yRowContrast},
 		{label: "Reduce transparency", detail: "Makes every glass tile, row, sheet and chip opaque, so wallpaper and background motion cannot show through them.", value: reducedTransparency, kind: a11yRowReduceTransparency},
 		{label: "Increase contrast", detail: "Strengthens glass edges, widens focus outlines and keeps text at 7:1 or better on the surfaces it sits on.", value: increasedContrast, kind: a11yRowIncreaseContrast},
-		{label: "Bold text", detail: "Draws every menu, list and Home label in Inter SemiBold. Captions stay at the 14 px legibility floor.", value: boldText, kind: a11yRowBoldText},
+		{label: "Bold text", detail: "Draws every menu, list and Home label in a bold face. The bold cut of the current font is downloaded when missing.", value: boldText, kind: a11yRowBoldText},
 		{label: "Audio channels", detail: "Stereo, Mono, or Mono into the left or right ear on headphones and Bluetooth (Mono on the speaker). Applies to video, music and the games you start.", value: audioChannelsLabel(a11y.audioChannels), kind: a11yRowMonoAudio},
 		{label: "Audio balance", detail: "Moves stereo video and music between the left and right channels. Interface sounds stay centred on the mono UI device.", value: a11yAudioBalanceLabel(), kind: a11yRowAudioBalance},
 		{label: "Captions always on", detail: "Each video starts with its subtitles enabled; CC still turns them off for the current video.", value: a11yOnOff(a11y.captionsAlways), kind: a11yRowCaptionsAlways},
@@ -1650,6 +1653,10 @@ func a11yAdjust(dir int, config *Config) {
 	case a11yRowBoldText:
 		a11y.boldText = !a11y.boldText
 		a11yRefreshFonts()
+		if a11y.boldText {
+			boldFontTried = map[string]bool{}
+			boldFontEnsure(appConfig)
+		}
 		ShowToast("Bold text: "+a11yOnOff(a11y.boldText), ToastKindInfo)
 		changed = true
 	case a11yRowMonoAudio: // Audio channels

@@ -70,6 +70,7 @@ var gmEntries = []gmEntry{
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
 	{gmControls, "buttons", "Buttons", "A/B and X/Y for the port on screen"},
 	{gmQuick, "quick", "Quick settings", "Brightness, volume, Wi-Fi, lights, power off"},
+	{gmOverlay, "overlay", "Screen overlay", "Old TV, scanlines, pixel transparency and LCD grid over the paused game"},
 	{gmCloseBg, "closeapps", "Close background apps", "Free memory and keep the game"},
 	{gmSleep, "sleep", "Sleep", "The game carries on when the handheld wakes"},
 }

@@ -22,7 +22,11 @@ type companionOverlay struct {
 	open       bool
 	pin        string
 	url        string // pairing link, including PIN, for QR codes
-	browserURL string // http://<IP>[:port] to type, without the PIN
+	browserURL string // selected address to type, without the PIN
+	ipURL      string // http://<IP>[:port]
+	localURL   string // http://juka.local[:port]
+	altURL     string // the other address option, shown under the selected one
+	altLabel   string // label for altURL
 	usbURL     string // optional USB-network address when Wi-Fi is preferred
 	err        string
 	qr         [][]bool
@@ -105,6 +109,10 @@ func stopCompanionServer() {
 	companion.pin = ""
 	companion.url = ""
 	companion.browserURL = ""
+	companion.ipURL = ""
+	companion.localURL = ""
+	companion.altURL = ""
+	companion.altLabel = ""
 	companion.usbURL = ""
 	companion.err = ""
 	companion.qr = nil
@@ -131,6 +139,10 @@ func companionStart() {
 	companion.err = ""
 	companion.url = ""
 	companion.browserURL = ""
+	companion.ipURL = ""
+	companion.localURL = ""
+	companion.altURL = ""
+	companion.altLabel = ""
 	companion.usbURL = ""
 	companion.qr = nil
 	if localIPv4() == "" {
@@ -195,16 +207,29 @@ func companionRefreshURL() {
 		companion.err = "No network address — connect Wi-Fi or USB networking"
 		companion.url = ""
 		companion.browserURL = ""
+		companion.ipURL = ""
+		companion.localURL = ""
+		companion.altURL = ""
+		companion.altLabel = ""
 		companion.usbURL = ""
 		companion.qr = nil
 		return
 	}
-	// Always the numeric address: a .local name fails with NXDOMAIN on many
-	// routers and phones, the IP works everywhere.
-	companion.browserURL = companionBaseURL(ip, companion.srv.BrowserPort())
+	port := companion.srv.BrowserPort()
+	companion.ipURL = companionBaseURL(ip, port)
+	companion.localURL = companionBaseURL(companionMDNSHost, port)
 	companion.usbURL = ""
 	if usb := localUSBIPv4(); usb != "" && usb != ip {
-		companion.usbURL = companionBaseURL(usb, companion.srv.BrowserPort())
+		companion.usbURL = companionBaseURL(usb, port)
+	}
+	if companionAddressMode(appConfig) == companionAddressLocal {
+		companion.browserURL = companion.localURL
+		companion.altURL = companion.ipURL
+		companion.altLabel = "OR IP ADDRESS"
+	} else {
+		companion.browserURL = companion.ipURL
+		companion.altURL = companion.localURL
+		companion.altLabel = "OR juka.local"
 	}
 	url := companion.srv.URL()
 	if url == companion.url && len(companion.qr) > 0 {
@@ -212,6 +237,7 @@ func companionRefreshURL() {
 		return
 	}
 	companion.url = url
+	companionMDNSAnnounce()
 	companion.err = ""
 	code, err := qrcode.New(url, qrcode.Low)
 	if err != nil {
@@ -419,8 +445,8 @@ type companionCardLayout struct {
 }
 
 func companionCardLayoutFor(width, height, titleH, lineH int32) companionCardLayout {
-	cardW := min32(780, max32(1, width-24))
-	cardH := min32(470, max32(1, height-24))
+	cardW := min32(820, max32(1, width-24))
+	cardH := min32(520, max32(1, height-24))
 	card := sdl.Rect{X: (width - cardW) / 2, Y: (height - cardH) / 2, W: cardW, H: cardH}
 	pad := int32(26)
 	titleY := card.Y + pad
@@ -430,7 +456,7 @@ func companionCardLayoutFor(width, height, titleH, lineH int32) companionCardLay
 	innerW := max32(1, cardW-2*pad)
 	// Reserve three measured lines under the QR for scanning, enlargement
 	// and the shared-Wi-Fi instruction.
-	qrSize := min32(320, innerW*36/100)
+	qrSize := min32(340, innerW*37/100)
 	qrSize = min32(qrSize, max32(0, bottom-contentY-3*lineH-6))
 	leftW := qrSize
 	rightX := card.X + pad + leftW + 16
@@ -484,7 +510,6 @@ func renderCompanionOverlay(renderer *sdl.Renderer, config *Config) {
 	titleFont := getDisplayFont(config, 22)
 	bodyFont := getBodyFont(config, 14)
 	smallFont := getSmallFont(config)
-	pinFont := getDisplayFont(config, 30)
 	accent := getAccentColor(config)
 	dim := colorNew(160, 170, 190, 255)
 	ink := colorNew(230, 232, 239, 255)
@@ -527,52 +552,105 @@ func renderCompanionOverlay(renderer *sdl.Renderer, config *Config) {
 	}
 
 	// The column is clipped as a final guard against very small displays or
-	// unusually large accessibility fonts. Essential pairing details come first.
+	// unusually large accessibility fonts. The address and PIN are drawn with
+	// dedicated large faces, because the handheld screen is small and those
+	// two values are what the user has to read from arm's length.
 	if layout.right.W > 0 && layout.right.H > 0 {
 		renderWithClip(renderer, layout.right.X, layout.right.Y, layout.right.W, layout.right.H, func(r *sdl.Renderer) {
+			rightX := layout.right.X
+			rightW := layout.right.W
+			maxY := layout.contentBottom
 			y := layout.right.Y
-			if companion.browserURL != "" {
-				drawText(r, smallFont, "OPEN IN A BROWSER", layout.right.X, y, dim, textAlignLeft)
-				y += line + 2
-				for _, addressLine := range companionWrapAddress(smallFont, companion.browserURL, layout.right.W) {
-					drawText(r, smallFont, addressLine, layout.right.X, y, accent, textAlignLeft)
-					y += line
-				}
-				y += 10
-			}
-			if companion.usbURL != "" {
-				drawText(r, smallFont, "USB NETWORK", layout.right.X, y, dim, textAlignLeft)
-				y += line + 2
-				for _, addressLine := range companionWrapAddress(smallFont, companion.usbURL, layout.right.W) {
-					drawText(r, smallFont, addressLine, layout.right.X, y, accent, textAlignLeft)
-					y += line
-				}
-				y += 8
-			}
-			drawText(r, smallFont, "PAIRING PIN", layout.right.X, y, dim, textAlignLeft)
-			y += line + 2
+			addrFont := getFontSized(config, "large", 24)
+			altFont := getFontSized(config, "medium", 20)
+			addrLine := companionFontLine(addrFont)
+			altLine := companionFontLine(altFont)
 			pinText := companion.pin
 			if pinText == "" {
 				pinText = "------"
 			}
-			drawText(r, pinFont, pinText, layout.right.X, y, ink, textAlignLeft)
-			y += companionFontLine(pinFont) + 2
+			pinSize := 58
+			pinFont := getFontSized(config, "large", pinSize)
+			for pinSize > 28 && pinFont != nil {
+				if w, _ := measureText(pinFont, pinText); w <= rightW-36 {
+					break
+				}
+				pinSize -= 4
+				pinFont = getFontSized(config, "large", pinSize)
+			}
+			if companion.browserURL != "" {
+				drawText(r, smallFont, "OPEN IN A BROWSER", rightX, y, dim, textAlignLeft)
+				y += line + 3
+				for _, addressLine := range companionWrapAddress(addrFont, companion.browserURL, rightW) {
+					if y+addrLine > maxY {
+						break
+					}
+					drawText(r, addrFont, ellipsize(addrFont, addressLine, rightW), rightX, y, accent, textAlignLeft)
+					y += addrLine
+				}
+				y += 4
+			}
+			if companion.altURL != "" {
+				altLabel := companion.altLabel
+				if altLabel == "" {
+					altLabel = "OTHER ADDRESS"
+				}
+				drawText(r, smallFont, altLabel, rightX, y, dim, textAlignLeft)
+				y += line + 1
+				for _, addressLine := range companionWrapAddress(altFont, companion.altURL, rightW) {
+					if y+altLine > maxY {
+						break
+					}
+					drawText(r, altFont, ellipsize(altFont, addressLine, rightW), rightX, y, ink, textAlignLeft)
+					y += altLine
+				}
+				y += 6
+			}
+			if companion.usbURL != "" && companion.usbURL != companion.browserURL && companion.usbURL != companion.altURL {
+				drawText(r, smallFont, "USB NETWORK", rightX, y, dim, textAlignLeft)
+				y += line + 1
+				for _, addressLine := range companionWrapAddress(altFont, companion.usbURL, rightW) {
+					if y+altLine > maxY {
+						break
+					}
+					drawText(r, altFont, ellipsize(altFont, addressLine, rightW), rightX, y, accent, textAlignLeft)
+					y += altLine
+				}
+				y += 6
+			}
+			pinLine := companionFontLine(pinFont)
+			if y+line+6+pinLine+16 <= maxY {
+				drawText(r, smallFont, "PAIRING PIN", rightX, y, dim, textAlignLeft)
+				y += line + 5
+				pinW, _ := measureText(pinFont, pinText)
+				boxW := min32(rightW, pinW+36)
+				boxH := pinLine + 16
+				drawRoundedRect(r, &sdl.Rect{X: rightX, Y: y, W: boxW, H: boxH}, 12, 34, 38, 52, 255)
+				strokeRoundedRect(r, rightX, y, boxW, boxH, 12, 3, accent)
+				drawText(r, pinFont, pinText, rightX+18, y+7, colorNew(255, 255, 255, 255), textAlignLeft)
+				y += boxH + 8
+			} else {
+				drawText(r, pinFont, pinText, rightX, y, ink, textAlignLeft)
+				y += pinLine + 2
+			}
 			status, statusColor := "Listening", green
 			if companion.err != "" {
 				status, statusColor = "Offline", red
 			}
-			drawText(r, bodyFont, status, layout.right.X, y, statusColor, textAlignLeft)
-			y += companionFontLine(bodyFont) + 4
-			y += 12
+			if y+companionFontLine(bodyFont) <= maxY {
+				drawText(r, bodyFont, status, rightX, y, statusColor, textAlignLeft)
+				y += companionFontLine(bodyFont) + 4
+			}
+			y += 6
 			if companion.err != "" {
-				y = drawCompanionParagraph(r, smallFont, companion.err, layout.right.X, y, layout.right.W, red, line, layout.contentBottom)
+				y = drawCompanionParagraph(r, smallFont, companion.err, rightX, y, rightW, red, line, maxY)
 				y += 4
 			}
 			help := "Open this address in any browser to drag games, covers and music into shared folders."
-			drawCompanionParagraph(r, smallFont, help, layout.right.X, y, layout.right.W, dim, line, layout.contentBottom)
+			drawCompanionParagraph(r, smallFont, help, rightX, y, rightW, dim, line, maxY)
 		})
 	}
-	footer := hintLine(FooterHint{"Y", "New PIN"}, FooterHint{"B / Esc", "Close"})
+	footer := hintLine(FooterHint{"Y", "New PIN"}, FooterHint{"Left/Right", "Address"}, FooterHint{"B / Esc", "Close"})
 	drawText(renderer, smallFont, ellipsize(smallFont, footer, max32(1, card.W-2*pad)), card.X+pad, layout.footerY, dim, textAlignLeft)
 }
 
@@ -624,6 +702,9 @@ func handleCompanionKey(e *sdl.KeyboardEvent, config *Config) bool {
 		qrZoomOpenCard(companion.qr, "Phone Companion")
 	case sdl.K_y:
 		companionRestart()
+	case sdl.K_LEFT, sdl.K_RIGHT:
+		companionToggleAddress()
+		PlayNavSound()
 	}
 	return true
 }

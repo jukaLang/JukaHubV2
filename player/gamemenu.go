@@ -77,6 +77,7 @@ const (
 	gmManual      // the game's controls and text guides (gamemanual_ingame.go)
 	gmCustomMusic // play your own custom music over the game (ingame_music.go)
 	gmVideo       // float the playing video over the game (videomini.go)
+	gmOverlay     // old TV, scanlines, pixel transparency over the paused game (gameoverlay.go)
 )
 
 // gameMenuEnabled reports Settings → Controls → In-game menu.
@@ -161,6 +162,8 @@ func gmItems(config *Config) []gmItem {
 	}
 	// The port's own A/B and X/Y (gamemenu_controls.go).
 	items = append(items, gmControls)
+	// The paused game's screen overlay (gameoverlay.go).
+	items = append(items, gmOverlay)
 	// Brightness, volume, radios, lights, power off (gamemenu_quick.go).
 	items = append(items, gmQuick)
 	// Rows hidden in Settings → Controls → In-game menu entries go last
@@ -221,6 +224,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmPerfLabel()
 	case gmControls:
 		return gmcLabel()
+	case gmOverlay:
+		return "Screen overlay", gameOverlayValue(appConfig)
 	case gmCustomMusic:
 		return "Custom music", "Play your own track over the game"
 	case gmVideo:
@@ -314,6 +319,14 @@ func gmPress(config *Config, b gaButton) {
 				gmPerfStep(config, 1)
 			}
 		}
+		if items[gaOverlay.sel] == gmOverlay {
+			PlayNavSound()
+			if b == gaBtnLeft {
+				gameOverlayStep(config, -1)
+			} else {
+				gameOverlayStep(config, 1)
+			}
+		}
 	case gaBtnA:
 		switch items[gaOverlay.sel] {
 		case gmStopwatch:
@@ -374,6 +387,9 @@ func gmPress(config *Config, b gaButton) {
 			}
 		case gmQuick:
 			gmQuickOpenRow()
+		case gmOverlay:
+			PlayNavSound()
+			gameOverlayStep(config, 1)
 		case gmPerf:
 			// A steps on, as Right does: Auto, Battery saver, Balanced,
 			// Performance, then back to Auto.

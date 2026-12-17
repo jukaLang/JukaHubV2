@@ -127,6 +127,9 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 			qrZoomOpenCard(companion.qr, "Phone Companion")
 		case sdl.CONTROLLER_BUTTON_Y:
 			companionRestart()
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT, sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			companionToggleAddress()
+			PlayNavSound()
 		}
 		return true
 	}

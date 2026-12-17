@@ -538,6 +538,11 @@ func uiFontChoiceFiles(choice string) (regular, bold string, scale float64) {
 	}
 	e, ok := uiFontEntryFor(choice)
 	if !ok {
+		// A readable or system face from the legible chain (Verdana, Lexend,
+		// Arial, …): any face on the device can be the interface font.
+		if _, inChain := legibleFontFaceFor(choice); inChain {
+			return legibleFontFacePath(choice), legibleFontFaceBoldPath(choice), scale
+		}
 		return "", "", scale
 	}
 	dir := uiFontDir()
@@ -628,8 +633,13 @@ func uiFontFile() string {
 		uiFontState.resolved = false
 	}
 	uiFontResolveLocked()
-	if a11y.boldText && uiFontState.bold != "" {
-		return uiFontState.bold
+	if a11y.boldText {
+		if uiFontState.bold != "" {
+			return uiFontState.bold
+		}
+		// No bold cut of the chosen face: the bundled Inter SemiBold is the
+		// default bold face.
+		return homeUIFontBoldFile
 	}
 	return uiFontState.regular
 }
@@ -669,6 +679,9 @@ func uiFontChoiceName(choice string) string {
 	}
 	if e, ok := uiFontEntryFor(choice); ok {
 		return e.Name
+	}
+	if face, ok := legibleFontFaceFor(choice); ok {
+		return face.Name
 	}
 	return choice
 }
@@ -714,6 +727,9 @@ func uiFontChoiceInstalled(choice string) bool {
 		installed, _ := uiFontInstalled(e)
 		return installed
 	}
+	if _, inChain := legibleFontFaceFor(choice); inChain {
+		return legibleFontFacePath(choice) != ""
+	}
 	return false
 }
 
@@ -752,6 +768,8 @@ func uiFontApply(c *Config, choice string) {
 	if c != nil && setIsHubScene(setHubSceneName(c)) {
 		setHubRefresh(c)
 	}
+	// Bold text on this face may need its bold cut fetched.
+	boldFontEnsure(c)
 }
 
 // uiFontChoose is what a pick in the Font row does: apply an installed face,

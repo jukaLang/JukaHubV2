@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"runtime"
@@ -70,9 +71,15 @@ var onboardingSteps = []onboardingStep{
 	},
 	{
 		title: "Choose a colour",
-		body:  "Choose a colour for JukaHub. The next step lets you choose the Home layout.",
+		body:  "Choose a colour for JukaHub. The next step lets you choose the text size.",
 		hint:  "Press F or select the button to preview colours.",
 		kind:  "theme",
+	},
+	{
+		title: "Choose your text size",
+		body:  "Pick a text size. You can change it later in Settings.",
+		hint:  "Press F or select the button to preview sizes.",
+		kind:  "textsize",
 	},
 	{
 		title: "Choose your Home layout",
@@ -352,6 +359,8 @@ func onboardingActionLabel(kind string) string {
 		return "Turn it on"
 	case "theme":
 		return "Preview next colour"
+	case "textsize":
+		return "Preview next size"
 	case "roms":
 		return "Scan ROM folders"
 	case "artwork":
@@ -378,6 +387,8 @@ func onboardingStatus(config *Config, kind string) string {
 			return "Current theme: " + GetThemePreset(name).Name
 		}
 		return "Current theme: Hub"
+	case "textsize":
+		return "Current text size: " + a11yScaleLabel()
 	case "roms":
 		if onboarding.roms == nil {
 			return "ROM scan has not run yet."
@@ -542,6 +553,17 @@ func onboardingPerformAction(config *Config) {
 		}
 		applyThemePreset(config, names[index], false)
 		onboarding.info = "Previewing " + GetThemePreset(names[index]).Name + "."
+	case "textsize":
+		idx := 0
+		for i, step := range a11yFontScaleSteps {
+			if math.Abs(step-a11y.fontScale) < 0.001 {
+				idx = (i + 1) % len(a11yFontScaleSteps)
+				break
+			}
+		}
+		a11ySetScale(a11yFontScaleSteps[idx])
+		a11ySave(config)
+		onboarding.info = "Previewing text size: " + a11yScaleLabel() + "."
 	case "roms":
 		report := scanROMLibrary(romLibraryRoots())
 		onboarding.roms = &report

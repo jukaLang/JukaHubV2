@@ -24,6 +24,14 @@ func uiFontInstalledOptions(*Config) []setOption {
 			out = append(out, setOption{Value: e.ID, Label: e.Name})
 		}
 	}
+	for _, face := range legibleFontFaces {
+		if _, inCatalog := uiFontEntryFor(face.ID); inCatalog {
+			continue
+		}
+		if legibleFontFacePath(face.ID) != "" {
+			out = append(out, setOption{Value: face.ID, Label: face.Name})
+		}
+	}
 	for _, f := range uiFontCardFiles() {
 		out = append(out, setOption{Value: uiFontFilePrefix + f.Name, Label: uiFontCardLabel(f.Name)})
 	}
@@ -64,6 +72,14 @@ func uiFontSheetOptions(*Config) []setOption {
 			note += " · Latin letters only"
 		}
 		out = append(out, setOption{Value: value, Label: e.Name, Note: note})
+	}
+	for _, face := range legibleFontFaces {
+		if _, inCatalog := uiFontEntryFor(face.ID); inCatalog {
+			continue
+		}
+		if legibleFontFacePath(face.ID) != "" {
+			out = append(out, setOption{Value: face.ID, Label: face.Name, Note: "On this device"})
+		}
 	}
 	for _, f := range uiFontCardFiles() {
 		out = append(out, setOption{Value: uiFontFilePrefix + f.Name, Label: uiFontCardLabel(f.Name),

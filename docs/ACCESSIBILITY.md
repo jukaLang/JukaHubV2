@@ -59,17 +59,23 @@ and the screen switches to the face the moment it lands. Inter draws until then.
   a Russian interface never shows "…" in place of letters: switching to Russian
   with the setting on draws in Inter at once and fetches Andika.
 * **Readable font.** While the setting is on, a **Readable font** row picks the
-  face: **Auto** (the above), Atkinson Hyperlegible, Andika, or a readable face
-  this device already has (Lexend, Verdana, Tahoma or Segoe UI on a PC).
+  face: **Auto** (the above), any face JukaHub can download (Atkinson
+  Hyperlegible, Andika, Lato, Fira Sans, Ubuntu, Poppins, Kanit, Comic Neue,
+  Share Tech Mono, VT323, Silkscreen, Press Start 2P, Noto Sans JP/KR/SC/Arabic),
+  or a readable face this device already has (Lexend, Verdana, Tahoma, Segoe UI,
+  Arial, Calibri, Trebuchet MS, Georgia, DejaVu Sans, Liberation Sans).
   Left/Right step through faces that are here and draw the language; A lists
-  them all, and picking one that is not here downloads it.
+  them all, and picking one that is not here downloads it with the same
+  downloader and sets it as the interface face at once.
 * **Removing it.** Settings → Display → **Remove a font** deletes a downloaded
   face; JukaHub does not fetch it back until the setting is turned on again or
   the face is picked from the Readable font list (A) — a Left/Right step,
   Auto included, never fetches it.
 
 Auto's order is Atkinson Hyperlegible, Andika, Lexend, Verdana, Tahoma, Segoe
-UI — the first one present that draws the language — and then Inter. A face
+UI, Arial, Calibri, Trebuchet MS, Georgia, DejaVu Sans, Liberation Sans, then
+every other downloadable catalogue face — the first one present that draws the
+language — and then Inter. A face
 copied into the fonts folder by hand under its usual file name
 (`AtkinsonHyperlegible-Regular.ttf`, `Andika-Regular.ttf`) counts as present,
 so the setting works with no connection at all. The legible face wins over the
@@ -94,6 +100,24 @@ accent *fill* does not. Labels use the ink accessors — `SuccessInk`,
 `TestStatusInkIsReadableInEveryTheme` holds the contract for every preset: each
 ink clears 4.5:1 on the background and on both surfaces, and the result still
 carries the hue of the colour it came from instead of collapsing to grey.
+
+## Font
+
+**Font** (Settings → Accessibility) sets any interface font, whether or not
+Legible reading font is on. It lists Inter (built in), every font JukaHub can
+download, the readable and system faces the device has, and font files copied
+into the fonts folder. A font that is not on the device is downloaded and
+applied when picked from the list. Picking a font here turns Legible reading
+font off, so the picked face is the one drawn.
+
+## Bold text
+
+**Bold text** draws every menu, list and Home label in a bold face. With the
+bundled Inter it uses Inter SemiBold. With a downloadable font, JukaHub uses
+that font's bold cut; if the bold cut is not on the card yet, it downloads it
+and redraws in bold as soon as it lands. When the font has no bold cut at all
+(a single-cut download or a system face), Bold text falls back to the bundled
+Inter SemiBold, the default bold face.
 
 ## High contrast
 

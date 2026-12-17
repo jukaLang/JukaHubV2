@@ -675,6 +675,10 @@ func setBoldText(c *Config, on bool) {
 	a11y.boldText = on
 	a11yRefreshFonts()
 	a11ySave(c)
+	if on {
+		boldFontTried = map[string]bool{}
+		boldFontEnsure(c)
+	}
 	setToast("Bold text: " + setOnOff(on))
 }
 
@@ -1462,6 +1466,7 @@ func setBuildSections() []setSection {
 					Detail: setStatic("Type, send files and control JukaHub from your phone"),
 					Open:   func(*Config) { openCompanionOverlay() },
 				},
+				companionAddressRow(),
 				{
 					// Mail accounts and calendar links (mailcal_ui.go): the
 					// same page as Tools → Email & calendar.

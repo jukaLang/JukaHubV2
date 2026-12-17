@@ -71,14 +71,15 @@ func a11ySettingsRows() []setRow {
 		},
 		{
 			ID: "boldText", Label: "Bold text", Kind: setKindToggle,
-			Detail: setStatic("Draws every menu, list and Home label in Inter SemiBold. Captions stay at the 14 px legibility floor."),
+			Detail: setStatic("Draws every menu, list and Home label in a bold face. The bold cut of the current font is downloaded when missing; a font with no bold cut gets a synthetic bold. Captions stay at the 14 px legibility floor."),
 			Get:    func(*Config) bool { return a11y.boldText },
 			Set:    setBoldText,
 		},
 		a11yToggleRow("legibleFont", "Legible reading font",
-			"Draws menus in Atkinson Hyperlegible, or Andika for Russian, and downloads it the first time if this device lacks it",
+			"Draws menus in a readable face (Atkinson Hyperlegible, or Andika for Russian, or any font picked below) and downloads it the first time if this device lacks it",
 			func() bool { return a11y.legibleFont }, a11ySetLegibleFont),
 		a11yLegibleFaceSettingRow(),
+		a11yFontSettingRow(),
 		a11yToggleRow("magnifier", "Magnifier",
 			"A 2× or 3× lens beside the focused control, on every screen",
 			func() bool { return a11y.magnifier }, a11ySetMagnifier),
@@ -165,10 +166,11 @@ func a11yScaleSettingRow() setRow {
 }
 
 // a11yLegibleFaceSettingRow picks the legible face while Legible reading font
-// is on: Auto (the best readable face for the language), the two faces JukaHub
-// downloads and the readable faces this device already has. Left/Right step
-// only through faces that are here; A lists them all, and a face that is not
-// here yet is downloaded when picked there (legiblefont_get.go).
+// is on: Auto (the best readable face for the language), every face JukaHub
+// can download (the whole Display → Font catalogue) and the readable faces
+// this device already has. Left/Right step only through faces that are here;
+// A lists them all, and a face that is not here yet is downloaded when picked
+// there (legiblefont_get.go).
 func a11yLegibleFaceSettingRow() setRow {
 	return setRow{
 		ID: "legibleFace", Label: "Readable font", Kind: setKindChoice,
@@ -187,6 +189,70 @@ func a11yLegibleFaceSettingRow() setRow {
 		},
 		Value:  func(*Config) string { return legibleFaceReadout() },
 		Choose: legibleFontChoose,
+	}
+}
+
+// a11yFontSettingRow sets any interface font from Accessibility, whatever the
+// Legible reading font switch says: Inter, every font JukaHub can download
+// (downloaded and applied when picked from the list), the readable and system
+// faces this device has, and font files copied into the fonts folder. Picking
+// a font here turns Legible reading font off, so the picked face is the one
+// drawn.
+func a11yFontSettingRow() setRow {
+	return setRow{
+		ID: "a11yFont", Label: "Font", Kind: setKindChoice,
+		Detail: func(*Config) string {
+			if busy, pct := uiFontDownloadStatus(); busy != "" {
+				return "Downloading " + uiFontChoiceName(busy) + "… " + strconv.Itoa(pct) + "%"
+			}
+			if a11y.legibleFont {
+				return "Legible reading font is on and picks the face · pick a font here to use it instead"
+			}
+			return "Any font: Inter is built in, and other fonts download when picked"
+		},
+		Options: uiFontInstalledOptions,
+		Sheet:   uiFontSheetOptions,
+		SheetValue: func(*Config) string {
+			if a11y.legibleFont {
+				return ""
+			}
+			return uiFontCurrentValue(nil)
+		},
+		SheetTitle: "Font",
+		Current: func(c *Config) int {
+			if a11y.legibleFont {
+				return -1
+			}
+			if busy, _ := uiFontDownloadStatus(); busy != "" || uiFontFallbackNote() != "" {
+				return -1
+			}
+			return ledOptionIndex(uiFontInstalledOptions(c), uiFontCurrentValue(c))
+		},
+		Value: func(*Config) string {
+			if busy, pct := uiFontDownloadStatus(); busy != "" {
+				return "Downloading " + strconv.Itoa(pct) + "%"
+			}
+			if a11y.legibleFont {
+				if face := legibleFontFaceName(); face != "" {
+					return face
+				}
+				return "Inter"
+			}
+			if note := uiFontFallbackNote(); note != "" {
+				return note
+			}
+			return uiFontChoiceName(uiFontChoice())
+		},
+		Choose: func(c *Config, value string) {
+			if a11y.legibleFont {
+				a11y.legibleFont = false
+				legibleFontReset()
+				a11ySave(c)
+				a11yRefreshFonts()
+			}
+			uiFontChoose(c, value)
+			boldFontEnsure(c)
+		},
 	}
 }
 

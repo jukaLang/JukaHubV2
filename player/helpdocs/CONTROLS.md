@@ -578,6 +578,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Stopwatch / Timer | Once the [Stopwatch](#everyday-apps) or its countdown has been started: "Stopwatch 12:34.5" or "Timer 4:59 left", live; **A** starts or pauses it, **Right** takes a lap |
 | Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
 | Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
+| Screen overlay | Old TV, scanlines, pixel transparency or LCD grid over the paused game's picture; Left/Right or A change it, and the menu itself is never filtered (in-game only) |
 
 | Button | Action |
 |--------|--------|

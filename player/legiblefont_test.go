@@ -81,11 +81,11 @@ func TestLegibleFontChainIsDeterministic(t *testing.T) {
 		t.Fatalf("chain named %q", face)
 	}
 
-	// Bold text with no bold cut keeps the regular legible face...
+	// Bold text with no bold cut falls back to the bundled bold face...
 	a11y.boldText = true
 	legibleFontReset()
-	if got := legibleFontFile(); got != atk {
-		t.Fatalf("bold text dropped the legible face for %q", got)
+	if got := legibleFontFile(); got != homeUIFontBoldFile {
+		t.Fatalf("bold text without a bold cut picked %q, want the default bold %q", got, homeUIFontBoldFile)
 	}
 	// ...and uses the bold cut when the face ships one.
 	bold := legibleTestFace(t, dir, "AtkinsonHyperlegible-Bold.ttf")
@@ -138,11 +138,11 @@ func TestLegibleFontDrivesTheRealFontPath(t *testing.T) {
 		t.Fatal("the resolved face does not open through getFontSized")
 	}
 
-	// Bold text on a face without a bold cut still draws that face.
+	// Bold text on a face without a bold cut uses the bundled bold face.
 	a11y.boldText = true
 	a11yRefreshFonts()
-	if got := homeUIFontForRole(homeUIFontFile); got != verdana {
-		t.Fatalf("bold text left the legible face for %q", got)
+	if got := homeUIFontForRole(homeUIFontFile); got != homeUIFontBoldFile {
+		t.Fatalf("bold text without a bold cut picked %q, want the default bold %q", got, homeUIFontBoldFile)
 	}
 	a11y.boldText = false
 

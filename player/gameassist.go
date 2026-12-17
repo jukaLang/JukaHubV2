@@ -975,12 +975,15 @@ func gaDrawBackdrop(renderer *sdl.Renderer, dim bool) {
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 }
 
-// gaEnsureTexture uploads the game's picture once.
+// gaEnsureTexture uploads the game's picture once, with the in-game screen
+// overlay effect applied to the picture only (gameoverlay.go). The menu card
+// and the assistant are drawn over this texture afterwards, never filtered.
 func gaEnsureTexture(renderer *sdl.Renderer) {
 	fr := gaOverlay.frame
 	if fr == nil || gaOverlay.tex != nil || gaOverlay.texFailed || len(fr.Pix) == 0 {
 		return
 	}
+	fr = gameOverlayApply(fr, gameOverlayForConfig(appConfig))
 	w, h := int32(fr.Rect.Dx()), int32(fr.Rect.Dy())
 	tex, err := renderer.CreateTexture(sdl.PIXELFORMAT_ABGR8888, sdl.TEXTUREACCESS_STATIC, w, h)
 	if err != nil {

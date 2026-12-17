@@ -282,9 +282,9 @@ type companionServer struct {
 	port int
 	// Port 80 is an optional second listener so the browser can open
 	// http://<IP> without a port. The configured port stays live for
-	// existing companion and screen-share links. There is deliberately no
-	// mDNS name: many routers and phones answer jukahub.local with NXDOMAIN,
-	// so the numeric address is the only one shown.
+	// existing companion and screen-share links. The numeric address stays
+	// the default; an mDNS responder also answers for juka.local, which the
+	// user can pick as an option (companion_mdns.go).
 	browserPort int
 	webSrv      *http.Server
 	// throttles is the PIN failure budget and lockout escalation per remote
@@ -358,10 +358,12 @@ func (s *companionServer) Start() error {
 			}
 		}()
 	}
+	startCompanionMDNS(browserPort)
 	return nil
 }
 
 func (s *companionServer) Stop() {
+	stopCompanionMDNS()
 	s.mu.Lock()
 	srv := s.srv
 	webSrv := s.webSrv
@@ -415,7 +417,11 @@ func (s *companionServer) BrowserPort() int {
 }
 
 func (s *companionServer) URL() string {
-	return companionURL(localIPv4(), s.BrowserPort(), s.pin)
+	host := localIPv4()
+	if companionAddressMode(appConfig) == companionAddressLocal {
+		host = companionMDNSHost
+	}
+	return companionURL(host, s.BrowserPort(), s.pin)
 }
 
 // authorized compares the request PIN in constant time. The header is what
