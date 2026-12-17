@@ -44,11 +44,14 @@ type gameLibRowHit struct {
 }
 
 type gameLibrarySystemsKey struct {
-	scan       uint64
-	query      string
-	showHidden bool
-	tag        string
-	gmetaRev   uint64
+	scan           uint64
+	query          string
+	showHidden     bool
+	tag            string
+	gmetaRev       uint64
+	gmetaLoaded    bool
+	autoCollLoaded bool
+	autoCollRev    uint64
 	// collections is gameLibraryCollectionsKey: the automatic-collection
 	// switches and the user store's generation (game_library_collections.go).
 	collections string
@@ -180,13 +183,18 @@ func librarySystemsForUI(lib gameLibraryReport, recents []recentGame) []libraryS
 var libraryArtworkRoot = romArtworkDir
 
 func currentGameSystems() []librarySystem {
+	gmetaRevValue, gmetaLoaded := gmetaQuietState()
+	autoLoaded, autoRev := autoCollQuietState()
 	key := gameLibrarySystemsKey{
-		scan:        gameLib.scanGen,
-		query:       gameLib.query,
-		showHidden:  libraryShowHidden(),
-		tag:         gmetaFilterTag(),
-		gmetaRev:    gmetaRev(),
-		collections: gameLibraryCollectionsKey(gameLib.cfg),
+		scan:           gameLib.scanGen,
+		query:          gameLib.query,
+		showHidden:     libraryShowHidden(),
+		tag:            gmetaFilterTag(),
+		gmetaRev:       gmetaRevValue,
+		gmetaLoaded:    gmetaLoaded,
+		autoCollLoaded: autoLoaded,
+		autoCollRev:    autoRev,
+		collections:    gameLibraryCollectionsKey(gameLib.cfg),
 	}
 	if gameLib.systemsValid && gameLib.systemsKey == key {
 		return gameLib.systemsCache
@@ -1670,6 +1678,11 @@ func renderGameLibraryGrid(renderer *sdl.Renderer, config *Config, systems []lib
 	grid := gameLibraryGridLayout(area)
 	gameLib.gridCols = grid.cols
 	if len(systems) == 0 {
+		// Nothing on the grid can want a cover. Drop a decode started for a
+		// cover that was on screen before a scan, search or filter emptied it:
+		// a finished result nothing takes would keep libraryArtDecodeBusy
+		// true and keep the library out of the quiet-frame cache.
+		setLibraryArtFocus("")
 		message := "No games yet"
 		detail := "Put ROMs in Roms/<system> or HTML5 games in Games/HTML5/<game>, then press Y to rescan."
 		if hidden := libraryHiddenCount(gameLib.lib); hidden > 0 {
@@ -1728,9 +1741,14 @@ func renderGameLibraryGrid(renderer *sdl.Renderer, config *Config, systems []lib
 			}
 		}
 	}
-	// The pixel looks show no covers, so they load none.
+	// The pixel looks show no covers, so they load none. When no cover is
+	// wanted, drop any finished decode for a cover that was on screen before a
+	// scan or filter changed the grid: it would otherwise stay pending in
+	// libraryArtDecode and keep the library out of the quiet-frame cache.
 	if wanted != "" && libraryConsoleLookMode() == libraryLookCovers {
 		libraryArtTexture(renderer, wanted)
+	} else {
+		setLibraryArtFocus("")
 	}
 
 	// Dim unselected art (homelook.go): every cover but the focused button's

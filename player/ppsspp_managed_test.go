@@ -325,6 +325,67 @@ func TestPPSSPPDiscoverLayout(t *testing.T) {
 	}
 }
 
+// TestPPSSPPDiscoverLayoutDeviceFamily: the JuggyMcNutty PPSSPP 2.0.1 package
+// (v2.0.1-trimui.1) unpacks the way its own release notes say — "Unzip onto the
+// SD card's root … It replaces Emu/PSP/PPSSPPSDL_TrimUI and Emu/PSP/assets/" —
+// so its one binary is named for the device family rather than for tg5040, its
+// assets sit beside it, and it bundles no libraries (it links the firmware's).
+// A package like this was refused with "the package has no PPSSPP build for
+// tg5040", so no device ever got 2.0.1.
+func TestPPSSPPDiscoverLayoutDeviceFamily(t *testing.T) {
+	dir := t.TempDir()
+	ppssppWriteFiles(t, dir, ppssppFiles(
+		"README-spruce.md", "readme",
+		"Emu/PSP/PPSSPPSDL_TrimUI", ppssppFakeELF("2.0.1"),
+		"Emu/PSP/assets/ppge_atlas.zim", "atlas",
+		"Emu/PSP/assets/gamecontrollerdb.txt", "pads",
+		"Emu/PSP/assets/flash0/font/ltn0.pgf", "font",
+		"Emu/PSP/default_configs/SYSTEM/ppsspp-SmartPro.ini", "[General]\n",
+	))
+	layout, err := ppssppDiscoverLayout(dir, "tg5040")
+	if err != nil {
+		t.Fatalf("tg5040: %v", err)
+	}
+	want := ppssppLayout{
+		Binary:       "Emu/PSP/PPSSPPSDL_TrimUI",
+		Work:         "Emu/PSP",
+		Home:         "Emu/PSP",
+		Assets:       "Emu/PSP/assets",
+		ControllerDB: "Emu/PSP/assets/gamecontrollerdb.txt",
+	}
+	gotJSON, _ := json.Marshal(layout)
+	wantJSON, _ := json.Marshal(want)
+	if !bytes.Equal(gotJSON, wantJSON) {
+		t.Errorf("layout = %s, want %s", gotJSON, wantJSON)
+	}
+	// The same package is refused for the Mali model: PPSSPPSDL_TrimUI is the
+	// name of the PowerVR builds, never a tg5050 one.
+	if _, err := ppssppDiscoverLayout(dir, "tg5050"); err == nil {
+		t.Error("a PowerVR build was taken for tg5050")
+	}
+	// A package carrying the platform's own binary as well gives that one the
+	// preference: the family's name is a fallback, not a claim.
+	both := t.TempDir()
+	ppssppWriteFiles(t, both, ppssppFiles(
+		"Emu/PSP/PPSSPPSDL_TrimUI", ppssppFakeELF("2.0.1"),
+		"bin/tg5040/PPSSPPSDL_tg5040", ppssppFakeELF("1.20.3"),
+		"PPSSPP/assets/ppge_atlas.zim", "atlas",
+	))
+	got, err := ppssppDiscoverLayout(both, "tg5040")
+	if err != nil || got.Binary != "bin/tg5040/PPSSPPSDL_tg5040" {
+		t.Errorf("with both binaries = %q, %v; want the platform's own", got.Binary, err)
+	}
+	// And a family's binary still never sits in another platform's folder.
+	foreign := t.TempDir()
+	ppssppWriteFiles(t, foreign, ppssppFiles(
+		"bin/tg5050/PPSSPPSDL_TrimUI", ppssppFakeELF("2.0.1"),
+		"PPSSPP/assets/ppge_atlas.zim", "atlas",
+	))
+	if _, err := ppssppDiscoverLayout(foreign, "tg5040"); err == nil {
+		t.Error("a binary in tg5050's folder was taken for tg5040")
+	}
+}
+
 func TestPPSSPPInspectZipRefusesEscapes(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, files map[string][]byte) string {
@@ -1215,6 +1276,73 @@ func TestPPSSPPInstallFromRelease(t *testing.T) {
 	}
 	if dirExists(filepath.Join(root, "builds", "6.5.0")) {
 		t.Error("a refused download left a build folder")
+	}
+}
+
+// TestPPSSPPInstallDeviceFamilyPackage runs the whole install for the PPSSPP
+// 2.0.1 package (v2.0.1-trimui.1): download → digest → unpack → layout →
+// launcher. Its binary is named for the device family, its assets sit beside
+// it and it bundles no libraries, so the launcher leans entirely on the
+// firmware's own.
+func TestPPSSPPInstallDeviceFamilyPackage(t *testing.T) {
+	root, _ := ppssppTestEnv(t)
+	data := ppssppTestZip(t, ppssppFiles(
+		"README-spruce.md", "readme",
+		"Emu/PSP/PPSSPPSDL_TrimUI", ppssppFakeELF("2.0.1"),
+		"Emu/PSP/assets/ppge_atlas.zim", "atlas",
+		"Emu/PSP/assets/gamecontrollerdb.txt", "pads",
+		"Emu/PSP/default_configs/SYSTEM/ppsspp-SmartPro.ini", "[General]\n",
+	))
+	mux := http.NewServeMux()
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	allowUpdateTestServer(t, server.URL)
+	mux.HandleFunc("/dl/v2.0.1-trimui.1/ppsspp.zip", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(data)
+	})
+	rel := ppssppRelease{
+		Tag:     "jukahub-2.0.1-0badc0de",
+		Version: "2.0.1",
+		Asset:   ppssppOwnAsset,
+		URL:     server.URL + "/dl/v2.0.1-trimui.1/ppsspp.zip",
+		Size:    int64(len(data)),
+		Digest:  ppssppDigestOf(data),
+	}
+	b, err := ppssppInstall(context.Background(), server.Client(), rel, "tg5040", ppssppFirmwareInfo{}, nil)
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	// The version comes from the release's title: a 2.x binary carries no
+	// "v1.x" string for the scan to find (ppssppBestVersion), and without the
+	// title's version the build would be counted older than minui-psp's
+	// 1.20.3 and never adopted.
+	if b.Dir != filepath.Join(root, "builds", ppssppTagDir(rel.Tag)) || b.Version != "2.0.1" {
+		t.Fatalf("installed build = %+v", b)
+	}
+	if b.Layout.Binary != "Emu/PSP/PPSSPPSDL_TrimUI" || !regularFile(b.binary()) {
+		t.Fatalf("binary = %q (%s)", b.Layout.Binary, b.binary())
+	}
+	script, err := os.ReadFile(b.script())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"PPSSPP_BIN=" + shellQuote(filepath.Join(b.Dir, "Emu", "PSP", "PPSSPPSDL_TrimUI")) + "\n",
+		"PPSSPP_WORK=" + shellQuote(filepath.Join(b.Dir, "Emu", "PSP")) + "\n",
+		"PPSSPP_PADS=" + shellQuote(filepath.Join(b.Dir, "Emu", "PSP", "assets", "gamecontrollerdb.txt")) + "\n",
+		// Nothing of its own to link against: the firmware's libraries are
+		// the whole path.
+		"PPSSPP_LIBS='/usr/trimui/lib'\n",
+	} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("launcher lacks %q:\n%s", want, script)
+		}
+	}
+	if !regularFile(filepath.Join(b.Dir, ppssppManifestName)) {
+		t.Error("no provenance file beside the build")
+	}
+	if !dirExists(filepath.Join(b.memstick(), "SAVEDATA")) || !dirExists(filepath.Join(b.memstick(), "PPSSPP_STATE")) {
+		t.Error("the mount points for the shared saves are missing")
 	}
 }
 

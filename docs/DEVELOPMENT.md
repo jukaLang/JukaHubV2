@@ -173,6 +173,17 @@ JUKAHUB_BENCH_RUNS=5 JUKAHUB_BENCH_LIMIT_MS=2000 ./startup-bench.sh
 checked without a display; on a development machine the reported total is
 ~1.1 s cold and ~0.38 s warm.
 
+`JukaHub --idle-frame-alloc-check` with `SDL_VIDEODRIVER=dummy` is the
+automated check for the quiet-frame cache (`player/quietframe.go`,
+`player/idleframe_probe.go`): it waits for Home to settle, then opens the Games
+library and Downloads in turn; the last two screens get in-memory fixtures
+(games, collections, view entries, one saved download row) before they are
+measured. Every batch copies 200 frames and runs the production fast path
+(`homeStillFrameFast`, including its ticks) 200 times; the check exits non-zero
+if a frame misses the cache or either path allocates beyond the slack.
+`TestIdleFrameAllocations` builds the player and runs it in an isolated folder;
+the old `--home-frame-alloc-check` flag is accepted for the same run.
+
 ### Render loop and cadence
 
 One loop per frame: poll events → advance animation state → render the scene

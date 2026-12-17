@@ -720,7 +720,9 @@ func jlxSystemLine() string {
 		parts = append(parts, jlxName()+" "+jlxVersion)
 	}
 	jlxSysLine.at = time.Now()
-	jlxSysLine.text = strings.Join(parts, "  ·  ")
+	// One space around the dots lets the Tasks header wrap this line without
+	// changing the words it joins.
+	jlxSysLine.text = strings.Join(parts, " · ")
 	return jlxSysLine.text
 }
 
@@ -732,14 +734,23 @@ func jlxDrawTasks(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, b
 	head := open + "  ·  " + sys
 	lhCap := m.lineH[jlxRoleCaption]
 	headLines := int32(1)
+	x := body.X + m.pad + m.gap
 	if jlxTextWidthRaw(config, "caption", head) > body.W-2*m.pad {
 		// The count and what the system is doing take a line each when they
 		// do not share one: the count must not be the part that is cut.
-		headLines = 2
-		jlxTextRaw(r, config, "caption", open, L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
-		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", sys, body.W-2*m.pad), L.muted, body.X+m.pad+m.gap, body.Y+m.pad+lhCap)
+		jlxTextRaw(r, config, "caption", open, L.muted, x, body.Y+m.pad)
+		// Wrap the system line instead of cutting it: a narrow window or a
+		// large text size must still show all of the memory and uptime text.
+		lines := wrapTextLinesRaw(jlxFont(config, "caption"), sys, body.W-2*m.pad-m.gap, 6)
+		if len(lines) == 0 {
+			lines = []string{""}
+		}
+		headLines = 1 + int32(len(lines))
+		for i, line := range lines {
+			jlxTextRaw(r, config, "caption", line, L.muted, x, body.Y+m.pad+lhCap*int32(i+1))
+		}
 	} else {
-		jlxTextRaw(r, config, "caption", head, L.muted, body.X+m.pad+m.gap, body.Y+m.pad)
+		jlxTextRaw(r, config, "caption", head, L.muted, x, body.Y+m.pad)
 	}
 
 	rowH := m.row2H + m.gap

@@ -402,20 +402,20 @@ func webPaintInsetBand(r *sdl.Renderer, box sdl.Rect, side int, off, thickness i
 // so a shadow costs a few blits rather than a texture per layer.
 // drawWebShadowTexture renders one blurred box-shadow into a shape-cache
 // texture once and copies that texture for every matching shadow. A blurred
-// shadow is several large translucent rounded fans; redrawing them for every
+// shadow is several large translucent rounded layers; redrawing them for every
 // card and every frame was the dominant paint cost on a heavy page. The layers
-// are painted into a transparent target with the same painters and order as
-// the direct path, and the composited texture is then blended over the page
+// are painted into a software surface with the same order as the direct path,
+// uploaded once, and the composited texture is then blended over the page
 // once, which is the same source-over result with one pass per shadow instead
-// of one pass per layer. It reports false when the target texture cannot be
-// made, so the caller keeps the direct painter as a fallback.
+// of one pass per layer. It reports false when the bake cannot be made, so the
+// caller keeps the direct painter as a fallback.
 func drawWebShadowTexture(r *sdl.Renderer, dst sdl.Rect, key shapeCacheKey, paint func(*sdl.Renderer)) bool {
 	if r == nil || !shapeIsCacheable(key.w, key.h) {
 		return false
 	}
-	shapeTargetUnsupportedMu.Lock()
-	disabled := shapeTargetUnsupported[r]
-	shapeTargetUnsupportedMu.Unlock()
+	shapeUploadUnsupportedMu.Lock()
+	disabled := shapeUploadUnsupported[r]
+	shapeUploadUnsupportedMu.Unlock()
 	if disabled {
 		return false
 	}
@@ -426,35 +426,15 @@ func drawWebShadowTexture(r *sdl.Renderer, dst sdl.Rect, key shapeCacheKey, pain
 			return true
 		}
 	}
-	tex, err := r.CreateTexture(uint32(sdl.PIXELFORMAT_RGBA8888), sdl.TEXTUREACCESS_TARGET, key.w, key.h)
-	if err != nil || tex == nil {
-		shapeTargetUnsupportedMu.Lock()
-		shapeTargetUnsupported[r] = true
-		shapeTargetUnsupportedMu.Unlock()
+	tex := bakeSoftwareTexture(r, key.w, key.h, func(sw *sdl.Renderer, w, h int32) {
+		paint(sw)
+	})
+	if tex == nil {
+		shapeUploadUnsupportedMu.Lock()
+		shapeUploadUnsupported[r] = true
+		shapeUploadUnsupportedMu.Unlock()
 		return false
 	}
-	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
-	oldTarget := r.GetRenderTarget()
-	oldClip := r.GetClipRect()
-	or, og, ob, oa, _ := r.GetDrawColor()
-	oldColor := sdl.Color{R: or, G: og, B: ob, A: oa}
-	hadClip := oldClip.W > 0 && oldClip.H > 0
-	if err := r.SetRenderTarget(tex); err != nil {
-		tex.Destroy()
-		return false
-	}
-	_ = r.SetClipRect(nil)
-	_ = r.SetDrawColor(0, 0, 0, 0)
-	_ = r.Clear()
-	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	paint(r)
-	_ = r.SetRenderTarget(oldTarget)
-	if hadClip {
-		_ = r.SetClipRect(&oldClip)
-	} else {
-		_ = r.SetClipRect(nil)
-	}
-	_ = r.SetDrawColor(oldColor.R, oldColor.G, oldColor.B, oldColor.A)
 	shapeTextures.Put(key, tex, key.w, key.h)
 	_ = tex.SetAlphaMod(255)
 	d := dst
@@ -499,12 +479,23 @@ func drawWebBoxShadow(r *sdl.Renderer, rect sdl.Rect, radius, blur, spread int32
 	if half := min32(rect.W, rect.H) / 2; shapeR > half {
 		shapeR = half
 	}
-	drawLayers := func(rr *sdl.Renderer, originX, originY int32) {
+	drawLayers := func(rr *sdl.Renderer, originX, originY int32, software bool) {
 		for i := int32(0); i < steps; i++ {
 			// From the outermost layer (+blur) to the innermost one (-blur).
 			e := int32(math.Round(float64(blur) * (1 - (2*float64(i)+1)/float64(steps))))
 			dst := sdl.Rect{X: originX - e, Y: originY - e, W: rect.W + 2*e, H: rect.H + 2*e}
 			if dst.W <= 0 || dst.H <= 0 {
+				continue
+			}
+			if software {
+				// The bake runs on a software renderer: draw the same scanline
+				// rounded rect the shape cache fallback uses, without touching
+				// the shared geometry scratch or the shape cache recursively.
+				rrRadius := max32(shapeR+e, 0)
+				if half := min32(dst.W, dst.H) / 2; rrRadius > half {
+					rrRadius = half
+				}
+				drawRoundedFillRows(rr, dst.X, dst.Y, dst.W, dst.H, rrRadius, layer)
 				continue
 			}
 			if !webGeomFailed {
@@ -529,13 +520,13 @@ func drawWebBoxShadow(r *sdl.Renderer, rect sdl.Rect, radius, blur, spread int32
 			thickness: blur,
 		}
 		paint := func(rr *sdl.Renderer) {
-			drawLayers(rr, blur, blur)
+			drawLayers(rr, blur, blur, true)
 		}
 		if drawWebShadowTexture(r, sdl.Rect{X: rect.X - blur, Y: rect.Y - blur, W: tw, H: th}, key, paint) {
 			return
 		}
 	}
-	drawLayers(r, rect.X, rect.Y)
+	drawLayers(r, rect.X, rect.Y, false)
 }
 
 // webTranslateValue reads the translation part of a CSS transform list.

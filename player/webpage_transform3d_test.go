@@ -3,6 +3,7 @@ package main
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -38,8 +39,8 @@ func TestWebMat4ParseTransform3D(t *testing.T) {
 	if !ok || !spatial {
 		t.Fatalf("rotate: y 90deg: ok=%v spatial=%v", ok, spatial)
 	}
-	if z, _, _ := webMat4Project(rm, 0, 0, 10); z > -9.99 || z < -10.01 {
-		t.Fatalf("rotate: y 90deg maps z=10 to x=%v, want -10", z)
+	if x, _, _ := webMat4Project(rm, 0, 0, 10); x < 9.99 || x > 10.01 {
+		t.Fatalf("rotate: y 90deg maps z=10 to x=%v, want 10", x)
 	}
 }
 
@@ -119,7 +120,7 @@ func TestBrowserHeadlessTransform3DPerspectiveScale(t *testing.T) {
 			.card{position:absolute;left:160px;top:110px;width:80px;height:80px;background:#0000ff;` + transform + `}
 		</style><div class="stage"><div class="card"></div></div>`
 	}
-	h.load("t3dpersp_ctl", pageHTML(""))
+	_, layout := h.load("t3dpersp_ctl", pageHTML(""))
 	plain := h.rasterize("t3dpersp_ctl")
 	plainBounds, plainN := transform3DColorBounds(plain, page, transform3DBlue)
 
@@ -129,13 +130,15 @@ func TestBrowserHeadlessTransform3DPerspectiveScale(t *testing.T) {
 	if plainN < 4000 || bigN < 10000 {
 		t.Fatalf("blue card missing: plain=%d (%v) translated=%d (%v)", plainN, plainBounds, bigN, bigBounds)
 	}
-	if plainBounds.W < 70 || plainBounds.W > 90 || plainBounds.H < 70 || plainBounds.H > 90 {
-		t.Fatalf("untransformed child bounds %v, want about 80x80", plainBounds)
+	// The headless page lays CSS px out at the layout's base/16 scale, so the
+	// 80px card is 80*scale raster pixels wide and 2x perspective scaling
+	// doubles that.
+	side := int32(math.Round(80 * webCssPixelScale(layout)))
+	if plainBounds.W < side-15 || plainBounds.W > side+15 || plainBounds.H < side-15 || plainBounds.H > side+15 {
+		t.Fatalf("untransformed child bounds %v, want about %dx%d", plainBounds, side, side)
 	}
-	// 2x scaling about the stage's centre doubles the 80x80 card to 160x160
-	// and keeps its centre in the same place.
-	if bigBounds.W < 140 || bigBounds.W > 180 || bigBounds.H < 140 || bigBounds.H > 180 {
-		t.Fatalf("translateZ(100px) child bounds %v, want about 160x160", bigBounds)
+	if bigBounds.W < 2*side-35 || bigBounds.W > 2*side+35 || bigBounds.H < 2*side-35 || bigBounds.H > 2*side+35 {
+		t.Fatalf("translateZ(100px) child bounds %v, want about %dx%d", bigBounds, 2*side, 2*side)
 	}
 	cxPlain := plainBounds.X + plainBounds.W/2
 	cxBig := bigBounds.X + bigBounds.W/2
@@ -159,14 +162,15 @@ func TestBrowserHeadlessTransform3DRotateYTrapezoid(t *testing.T) {
 		.stage{position:relative;width:400px;height:300px;perspective:300px}
 		.card{position:absolute;left:160px;top:110px;width:80px;height:80px;background:#0000ff;transform:rotateY(35deg)}
 	</style><div class="stage"><div class="card"></div></div>`
-	h.load("t3drotatey", html)
+	_, layout := h.load("t3drotatey", html)
 	img := h.rasterize("t3drotatey")
 	bounds, n := transform3DColorBounds(img, page, transform3DBlue)
 	if n < 3000 {
 		t.Fatalf("rotateY card missing: %d blue pixels (%v)", n, bounds)
 	}
-	if bounds.W > 82 {
-		t.Fatalf("rotateY(35deg) card still %d wide, want a foreshortened trapezoid under 80", bounds.W)
+	cardW := 80 * webCssPixelScale(layout)
+	if float64(bounds.W) > 0.9*cardW || float64(bounds.W) < 0.65*cardW {
+		t.Fatalf("rotateY(35deg) card still %d wide, want a foreshortened trapezoid near %.0f", bounds.W, cardW*math.Cos(35*math.Pi/180))
 	}
 	columnHeight := func(x int32) int {
 		top, bottom := int32(-1), int32(-1)
@@ -201,18 +205,39 @@ func TestBrowserHeadlessMaskCompositeSubtract(t *testing.T) {
 			-webkit-mask-image:linear-gradient(to right,#000 50%,transparent 50%),linear-gradient(to bottom,#000 50%,transparent 50%);
 			mask-composite:subtract}
 	</style><div class="box"></div>`
-	h.load("maskcomposite", html)
+	_, layout := h.load("maskcomposite", html)
 	img := h.rasterize("maskcomposite")
-	x0, y0 := h.pageRect().X, int32(0)
-	visible := headlessPixelAt(img, x0+30, y0+90)
-	topLeft := headlessPixelAt(img, x0+30, y0+30)
-	topRight := headlessPixelAt(img, x0+90, y0+30)
-	bottomRight := headlessPixelAt(img, x0+90, y0+90)
+	page := h.pageRect()
+	bx, by := page.X, int32(0)
+	bw := int32(math.Round(120 * webCssPixelScale(layout)))
+	bh := bw
+	if len(layout.Floats) > 0 {
+		f := &layout.Floats[0]
+		bx += f.X
+		by += f.Y
+		if f.W > 0 {
+			bw = f.W
+		}
+		if f.H > 0 {
+			bh = f.H
+		}
+	}
+	qxL, qxR := bx+bw/4, bx+3*bw/4
+	qyT, qyB := by+bh/4, by+3*bh/4
+	visible := headlessPixelAt(img, qxL, qyB)
+	topLeft := headlessPixelAt(img, qxL, qyT)
+	topRight := headlessPixelAt(img, qxR, qyT)
+	bottomRight := headlessPixelAt(img, qxR, qyB)
 	if visible.R > 60 || visible.G < 190 {
-		t.Fatalf("bottom-left quadrant not green: %v", visible)
+		t.Fatalf("bottom-left quadrant not green: %v (box %d,%d %dx%d)", visible, bx, by, bw, bh)
 	}
 	if !maskNearPageWhite(topLeft) || !maskNearPageWhite(topRight) || !maskNearPageWhite(bottomRight) {
 		t.Fatalf("mask-composite subtract leaked outside the bottom-left quadrant: tl=%v tr=%v br=%v", topLeft, topRight, bottomRight)
+	}
+	// The box has a single layer: nothing may paint below it either (an empty
+	// box that stayed in the flow painted a raw second copy under its layer).
+	if below := headlessPixelAt(img, bx+bw/2, by+bh+24); !maskNearPageWhite(below) {
+		t.Fatalf("masked empty box painted again below its layer: %v", below)
 	}
 }
 

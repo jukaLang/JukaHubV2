@@ -85,6 +85,9 @@ func webParseMaskDecls(st *webStyle, decls map[string]string) {
 			maskShort, hasShort = v, true
 		}
 	}
+	if !hasImage && !hasShort {
+		return
+	}
 	st.HasMask = false
 	st.MaskLayer = webBackgroundLayerStyle{}
 	st.MaskMode = ""
@@ -92,9 +95,6 @@ func webParseMaskDecls(st *webStyle, decls map[string]string) {
 	st.MaskLayers = [webMaxMaskLayers]webBackgroundLayerStyle{}
 	st.MaskModes = [webMaxMaskLayers]string{}
 	st.MaskComposites = [webMaxMaskLayers]int{}
-	if !hasImage && !hasShort {
-		return
-	}
 	var layers []webBackgroundLayerStyle
 	var modes []string
 	var comps []int

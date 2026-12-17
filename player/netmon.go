@@ -794,6 +794,11 @@ func toolReconnectAllowed(now time.Time) bool {
 func refreshToolHealth() { refreshToolHealthWith(true) }
 
 func refreshToolHealthWith(feedback bool) {
+	// The allocation probe runs headless in a bare folder; it measures quiet
+	// screens and must not start tool downloads or toast about missing tools.
+	if homeFrameCheck.on {
+		return
+	}
 	tools := autoInstallTools
 	toolHealthState.mu.Lock()
 	statuses := make(map[string]string, len(tools))

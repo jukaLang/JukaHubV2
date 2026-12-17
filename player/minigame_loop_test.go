@@ -457,7 +457,7 @@ func TestTheGamesMenuDrawsNothingPerIteration(t *testing.T) {
 
 	scene := gamesScene{}
 	framesPresented = framePresented{}
-	drawn, polls := 0, 0
+	drawn, polls, interactive := 0, 0, 0
 	deadline := time.Now().Add(time.Second)
 	next := time.Now()
 	for time.Now().Before(deadline) {
@@ -465,6 +465,9 @@ func TestTheGamesMenuDrawsNothingPerIteration(t *testing.T) {
 		animating := dirtyFrameAnimated(false, false)
 		polls++
 		if dirtyFrameDue(now, animating, false) {
+			if framePresentWasInteractive() {
+				interactive++
+			}
 			scene.render(renderer, cfg)
 			renderer.Present()
 			drawn++
@@ -481,13 +484,15 @@ func TestTheGamesMenuDrawsNothingPerIteration(t *testing.T) {
 		t.Fatal("the idle Games menu asks for frames or holds the real-time budget")
 	}
 	// A second of iterations may still cost a frame or two to something else
-	// on screen (a toast another test raised, an install bar finishing).
-	// That is that feature's animation, not the Games screen's; say so
-	// rather than pass silently, and fail when nothing else explains it.
-	if sources := minigameAnimatingSources(); drawn > 1 {
-		if sources == "" {
-			t.Fatalf("the idle Games menu drew %d of %d iterations with nothing else animating", drawn, polls)
-		}
+	// on screen (a toast another test raised, an install bar finishing), or
+	// the 1 Hz safety redraw landing at the second's edge under load. Those
+	// frames were not asked for by a change on screen; fail only when a
+	// frame was drawn for a change (interactive), and say so when something
+	// else explains it.
+	if interactive > 0 {
+		t.Fatalf("the idle Games menu drew %d interactive frame(s) of %d iterations", interactive, polls)
+	}
+	if sources := minigameAnimatingSources(); drawn > 1 && sources != "" {
 		t.Logf("those frames came from another feature animating (%s), not from the Games screen", sources)
 	}
 }

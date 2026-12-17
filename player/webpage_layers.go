@@ -1038,10 +1038,14 @@ func (p *webParser) wantsGroupLayer(style *webStyle, kind string, depth int) boo
 
 	// group as well would move its content out of the flow twice.
 
-	if style.Position != webPositionStatic {
-
+	// A relatively positioned element that carries `perspective` is the 3D
+	// stage of the layers inside it (`position: relative; perspective:
+	// 800px` is the common card-flip pattern): it must be a layer of its own
+	// so its perspective projects the positioned children instead of the
+	// positioned pass lifting it flat. A perspective box with no height is
+	// still rejected below like any other group.
+	if style.Position != webPositionStatic && !(style.HasPerspective && style.Perspective > 0) {
 		return false
-
 	}
 
 	// An element with opacity < 1 is now a compositing group: its background,

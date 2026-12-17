@@ -7,10 +7,11 @@ package main
 // card, ring and dial with many small renderer calls. On the handheld's GLES2
 // renderer each call is its own draw pass, so a busy panel costs hundreds of
 // passes per frame; on the software renderer each pass is a CPU fill. This
-// cache renders a shape once into a texture and re-issues one blended Copy per
-// frame, the same idea as the text texture cache but for primitives. The
-// stored shape is opaque in the cache colour; the per-draw alpha reaches the
-// frame through SetAlphaMod, so blending over the background is unchanged.
+// cache paints a shape once into a software surface, uploads it once, and
+// re-issues one blended Copy per frame, the same idea as the text texture
+// cache but for primitives. The stored shape is opaque in the cache colour;
+// the per-draw alpha reaches the frame through SetAlphaMod, so blending over
+// the background is unchanged.
 //
 // Caches are renderer-local: a mismatch on the current renderer drops the
 // entries (tests create many short-lived renderers; dropping without Destroy
@@ -183,11 +184,11 @@ func (sc *shapeCache) Clear() {
 // place without a second code path.
 type shapeDrawFn func(renderer *sdl.Renderer, ox, oy, w, h int32)
 
-// rendererSupportsTargets keeps one disabled renderer from retrying a failing
-// texture teardown or CreateTexture per frame.
+// shapeUploadUnsupported keeps one disabled renderer from retrying a failing
+// texture upload per frame. webpage_paint.go shares the cache and this flag.
 var (
-	shapeTargetUnsupported   = map[*sdl.Renderer]bool{}
-	shapeTargetUnsupportedMu sync.Mutex
+	shapeUploadUnsupported   = map[*sdl.Renderer]bool{}
+	shapeUploadUnsupportedMu sync.Mutex
 )
 
 func shapeIsCacheable(w, h int32) bool {
@@ -223,9 +224,9 @@ func drawShapeCachedAt(renderer *sdl.Renderer, kind int32, baseW, baseH int32, d
 		}
 		return
 	}
-	shapeTargetUnsupportedMu.Lock()
-	disabled := shapeTargetUnsupported[renderer]
-	shapeTargetUnsupportedMu.Unlock()
+	shapeUploadUnsupportedMu.Lock()
+	disabled := shapeUploadUnsupported[renderer]
+	shapeUploadUnsupportedMu.Unlock()
 	if disabled {
 		shapeTextures.fallbackDraws++
 		paint(renderer, x, y, w, h)
@@ -254,44 +255,18 @@ func drawShapeCachedAt(renderer *sdl.Renderer, kind int32, baseW, baseH int32, d
 		// Copy failed; fall through and paint directly this frame.
 	}
 
-	// Render the shape once, opaque, into a target texture at (0, 0), at the
-	// base size the key names; the blit below scales it onto dst.
-	tex, err := renderer.CreateTexture(uint32(sdl.PIXELFORMAT_RGBA8888), sdl.TEXTUREACCESS_TARGET, baseW, baseH)
-	if err == nil {
-		_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
-
-		oldTarget := renderer.GetRenderTarget()
-		oldClip := renderer.GetClipRect()
-		or, og, ob, oa, _ := renderer.GetDrawColor()
-		oldColor := sdl.Color{R: or, G: og, B: ob, A: oa}
-
-		hadClip := oldClip.W > 0 && oldClip.H > 0
-
-		_ = renderer.SetRenderTarget(tex)
-		if err == nil {
-			_ = renderer.SetClipRect(nil)
-			_ = renderer.SetDrawColor(0, 0, 0, 0)
-			_ = renderer.Clear()
-			_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-			paint(renderer, 0, 0, baseW, baseH)
-			// On the default backbuffer GetRenderTarget() returns nil; a nil
-			// restore still returns off the target, so always restore.
-			_ = renderer.SetRenderTarget(oldTarget)
-			if hadClip {
-				_ = renderer.SetClipRect(&oldClip)
-			} else {
-				_ = renderer.SetClipRect(nil)
-			}
-			_ = renderer.SetDrawColor(oldColor.R, oldColor.G, oldColor.B, oldColor.A)
-		}
-	}
-	if err != nil {
-		if tex != nil {
-			tex.Destroy()
-		}
-		shapeTargetUnsupportedMu.Lock()
-		shapeTargetUnsupported[renderer] = true
-		shapeTargetUnsupportedMu.Unlock()
+	// Render the shape once into a software surface and upload it once. The
+	// old path switched the renderer's target texture for every new shape,
+	// which on the handheld's GLES2 renderer flushed the current pass per
+	// miss; a software surface keeps the frame's target bound and costs one
+	// upload per cached shape instead.
+	tex := bakeSoftwareTexture(renderer, baseW, baseH, func(rr *sdl.Renderer, ww, wh int32) {
+		paint(rr, 0, 0, ww, wh)
+	})
+	if tex == nil {
+		shapeUploadUnsupportedMu.Lock()
+		shapeUploadUnsupported[renderer] = true
+		shapeUploadUnsupportedMu.Unlock()
 		shapeTextures.fallbackDraws++
 		paint(renderer, x, y, w, h)
 		return

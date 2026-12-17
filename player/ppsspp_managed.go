@@ -1111,12 +1111,24 @@ func ppssppLooksLikeAssets(dir string) bool {
 	return dirExists(filepath.Join(dir, "flash0"))
 }
 
+// ppssppFamilyBinary maps a PPSSPP binary name that names a device family
+// instead of a platform to the platform its build here runs on. spruceOS
+// packages — and the JuggyMcNutty PPSSPP 2.0.1 release (v2.0.1-trimui.1),
+// which is laid out like the SD card it drops onto — call the A133P PowerVR
+// handhelds' binary PPSSPPSDL_TrimUI, their own words being "the devices whose
+// PSP_BIN is PPSSPPSDL_TrimUI": the Smart Pro, Brick and Brick Pro, which are
+// tg5040 here. The Smart Pro S (tg5050) has a Mali GPU and is not one of them,
+// so its platform's name is never satisfied by this one.
+var ppssppFamilyBinary = map[string]string{
+	"ppssppsdl_trimui": "tg5040",
+}
+
 // ppssppPickBinary chooses the PPSSPP binary for platform among the files whose
-// name starts with PPSSPPSDL: PPSSPPSDL_<platform> before a bare PPSSPPSDL, one
-// in a folder named after the platform before one elsewhere, the shallowest
-// on a tie. A build named for another model, or sitting in another model's
-// folder (bin/tg5050/ on a tg5040), is never taken, and nor is a file that is
-// not an ELF executable.
+// name starts with PPSSPPSDL: PPSSPPSDL_<platform> before a family's
+// PPSSPPSDL_<family> before a bare PPSSPPSDL, one in a folder named after the
+// platform before one elsewhere, the shallowest on a tie. A build named for
+// another model, or sitting in another model's folder (bin/tg5050/ on a
+// tg5040), is never taken, and nor is a file that is not an ELF executable.
 func ppssppPickBinary(dir string, rels []string, platform string) string {
 	best, bestScore, bestDepth := "", 0, 0
 	for _, rel := range rels {
@@ -1129,7 +1141,11 @@ func ppssppPickBinary(dir string, rels []string, platform string) string {
 		case "ppssppsdl":
 			score = 2
 		default:
-			continue
+			family, ok := ppssppFamilyBinary[name]
+			if !ok || family != platform {
+				continue
+			}
+			score = 3
 		}
 		parent := path.Dir(slash)
 		segments := []string{}

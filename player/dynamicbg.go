@@ -410,7 +410,7 @@ func renderGradientBg(renderer *sdl.Renderer, t float64) {
 		return
 	}
 
-	// Fallback when targets are unavailable: draw the 24 bands directly.
+	// Fallback when the gradient bake is unavailable: draw the 24 bands directly.
 	bands := int32(24)
 	bandH := screenHeight / bands
 	for i := int32(0); i < bands; i++ {
@@ -432,12 +432,12 @@ func renderGradientBg(renderer *sdl.Renderer, t float64) {
 // The wallpaper scrim and day-cycle backdrop were drawn as 80 resp. 24
 // one-pixel band fills every frame. On the GLES2 renderer each of those
 // bands is its own draw call and on the software renderer it is a full CPU
-// raster pass, so both are now built once into a render-target texture and
-// re-issued as a single blended Copy per frame — the same idea as the text
-// and shape texture caches. The day texture is keyed by its colours, so a
-// palette change (time of day, weather) rebuilds it once; a renderer swap
-// invalidates everything without Destroy since textures belong to the old
-// renderer.
+// raster pass, so both are now built once into a software surface, uploaded
+// once, and re-issued as a single blended Copy per frame — the same idea as
+// the text and shape texture caches. The day texture is keyed by its colours,
+// so a palette change (time of day, weather) rebuilds it once; a renderer
+// swap invalidates everything without Destroy since textures belong to the
+// old renderer.
 //
 // All fields are touched only from the render thread; no locking.
 // ──────────────────────────────────────────────────────────────────────
@@ -448,42 +448,21 @@ var bgGrads struct {
 	dayTex         *sdl.Texture // full-screen day-cycle gradient
 	dayW, dayH     int32
 	dayTop, dayBtm sdl.Color
-	scrimFailed    bool // render targets unavailable; use the band fallback
+	scrimFailed    bool // software bake unavailable; use the band fallback
 	dayFailed      bool
 }
 
-// buildBgGradientTexture renders paint into a fresh render-target texture of
-// w×h and returns it, or nil when targets are unavailable. Renderer state is
-// restored either way so later draws keep their colour and clip.
+// buildBgGradientTexture paints into a software surface and uploads it once,
+// so building a gradient never switches the frame's render target. It returns
+// nil when the surface or upload cannot be made, and the caller keeps the
+// band-by-band fallback.
 func buildBgGradientTexture(renderer *sdl.Renderer, w, h int32, paint func(*sdl.Renderer, int32, int32)) *sdl.Texture {
-	tex, err := renderer.CreateTexture(uint32(sdl.PIXELFORMAT_RGBA8888), sdl.TEXTUREACCESS_TARGET, w, h)
-	if err != nil {
-		return nil
-	}
-	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
-
-	oldTarget := renderer.GetRenderTarget()
-	oldClip := renderer.GetClipRect()
-	_ = renderer.SetRenderTarget(tex)
-	_ = renderer.SetClipRect(nil)
-	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	_ = renderer.SetDrawColor(0, 0, 0, 0)
-	_ = renderer.Clear()
-	paint(renderer, w, h)
-	// On the default backbuffer GetRenderTarget() returns nil; a nil restore
-	// still returns off the target, so always restore.
-	_ = renderer.SetRenderTarget(oldTarget)
-	if oldClip.W > 0 && oldClip.H > 0 {
-		_ = renderer.SetClipRect(&oldClip)
-	} else {
-		_ = renderer.SetClipRect(nil)
-	}
-	return tex
+	return bakeSoftwareTexture(renderer, w, h, paint)
 }
 
 // buildWallpaperScrim bakes the static alpha ramp into a texture and
-// registers it in bgGrads. On render targets being unavailable it returns nil
-// for good, and the caller keeps the one-pixel-band fallback.
+// registers it in bgGrads. On a failed bake it returns nil for good, and the
+// caller keeps the one-pixel-band fallback.
 func buildWallpaperScrim(renderer *sdl.Renderer) *sdl.Texture {
 	bgGrads.renderer = renderer
 	tex := buildBgGradientTexture(renderer, screenWidth, 80, func(rr *sdl.Renderer, tw, th int32) {

@@ -40686,7 +40686,7 @@ static const ApakJMethodDef kShortcutManager[] = {
     M("requestPinShortcut", "(Landroid/content/pm/ShortcutInfo;Landroid/content/pm/ShortcutManager$PinShortcut;)Z", act_false),
     M("getDynamicShortcuts", "()Ljava/util/List;", pm_emptyList), END,
 };
-static const ApakJMethodDef kGestureDetector[] = {
+static const ApakJMethodDef kGestureDetectorLate[] = {
     M("<init>", "(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/view/GestureDetector$OnGestureListener;Landroid/os/Handler;)V", obj_noop),
     M("onTouchEvent", "(Landroid/view/MotionEvent;)Z", act_false),
@@ -40957,7 +40957,7 @@ static const ApakJClassDef kLate[] = {
     { "android/content/pm/ShortcutInfo$Builder", "java/lang/Object", kShortcutInfoBuilder, NULL },
     { "android/content/pm/ShortcutInfo", "java/lang/Object", kObject, NULL },
     { "android/content/pm/ShortcutManager", "java/lang/Object", kShortcutManager, NULL },
-    { "android/view/GestureDetector", "java/lang/Object", kGestureDetector, NULL },
+    { "android/view/GestureDetector", "java/lang/Object", kGestureDetectorLate, NULL },
     { "android/hardware/fingerprint/FingerprintManager", "java/lang/Object", kFingerprintManager, NULL },
     { "android/database/ContentObserver", "java/lang/Object", kContentObserver, NULL },
     { "android/app/backup/BackupManager", "java/lang/Object", kBackupManager, NULL },

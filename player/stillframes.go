@@ -217,7 +217,9 @@ func stillQuiet(config *Config, now time.Time) bool {
 		return false
 	case still.animating, uiAnimating(), transitionPhase != "none", html5GameActive():
 		return false
-	case ambientIsActive(), ss.active, voiceOrbActive(), saverToastShowing():
+	case ambientIsActive(), ss.active, voiceOrbActive(), saverToastShowing(),
+		toastOnScreen(toastNow()), volumeHUDVisible(), powerKeyCardRequested.Load(),
+		installBarProgressing(), activityBusyActive(now), fnHUDVisible():
 		return false
 	case onboarding.active, tbxSheet.open, virtualKeyboardActive, recoveryCard.open:
 		return false

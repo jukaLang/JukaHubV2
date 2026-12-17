@@ -504,6 +504,7 @@ func TestWebCSSCounterSetChangesRenderedValue(t *testing.T) {
 }
 
 func TestWebCSSBoxShadowPaintsOffsetRect(t *testing.T) {
+	legibleTestInitFonts(t)
 	if x, y, _, ok := webShadowValue("0px 4px #cc0000", 16); !ok || x != 0 || y != 4 {
 		t.Fatalf("zero horizontal offset dropped the shadow: x=%v y=%v ok=%v", x, y, ok)
 	}

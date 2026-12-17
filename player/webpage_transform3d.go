@@ -864,7 +864,7 @@ func drawWebPerspectiveNestedLayer(r *sdl.Renderer, config *Config, doc *webDocu
 	if pf := webFloatForLayer(layout, f.Layer); pf != nil {
 		px, py = pf.X, pf.Y
 	}
-	offX, offY := float64(c.X-px)+float64(rect.X), float64(c.Y-py)+float64(top)
+	offX, offY := float64(rect.X)+float64(f.X)+float64(c.X-px), float64(c.Y-py)+float64(top)
 	aff := webMat4Mul(webMat4Translate(offX, offY, 0), m)
 	if pst := webLayerTransformStyle(doc, f); pst.HasPerspective && pst.Perspective > 0 {
 		fh := f.H
@@ -872,8 +872,11 @@ func drawWebPerspectiveNestedLayer(r *sdl.Renderer, config *Config, doc *webDocu
 			fh = int32(len(f.Rows)) * layout.RowH
 		}
 		pox, poy := webPerspectiveOriginLocal(doc, layout, f, f.W, fh)
-		pox += float64(rect.X) + float64(f.X-px)
-		poy += float64(top) + float64(f.Y-py)
+		// The origin is measured in the parent's own box; the surface (or the
+		// page) places that box at rect.X/top, shifted by f.X when f is the
+		// parent's page float itself (a local copy carries X=0).
+		pox += float64(rect.X) + float64(f.X)
+		poy += float64(top)
 		p := webMat4DeviceScale(webMat4Perspective(pst.Perspective), webCssPixelScale(layout))
 		aff = webMat4Mul(webMat4About(p, pox, poy, 0), aff)
 	}

@@ -277,63 +277,106 @@ func modalPanelBlocksShoulders() bool {
 // shoulders are free. The audits that report "a modal from another test is
 // still open" print it, so a leaked panel names itself instead of costing a
 // debug session.
-func modalPanelBlockReason() string { return modalPanelReason(false) }
+func modalPanelBlockReason() string { return modalPanelReason(false, false) }
 
 // modalPanelBesideLibrary names a modal panel open besides the Games library,
 // "" when the library is all there is: its letter scrubbing takes the
 // triggers only then (game_library_scrub.go), whatever this list's order.
-func modalPanelBesideLibrary() string { return modalPanelReason(true) }
+func modalPanelBesideLibrary() string { return modalPanelReason(true, false) }
 
-// modalPanelReason is modalPanelBlockReason, with the Games library left out
-// when skipLibrary is set.
-func modalPanelReason(skipLibrary bool) string {
-	open := []struct {
-		name string
-		yes  bool
-	}{
-		{"IP panel", ipPanelOpen},
-		{"process panel", processPanel.open},
-		{"Wi-Fi panel", wifiPanel.open},
-		{"update prompt", updatePrompt.open},
-		{"browser link panel", browserLinkPanel.open},
-		{"browser menu", brwMenu.open},
-		{"companion", companion.open},
-		{"community panel", communityPanel.open},
-		{"power tools", powerTools.open},
-		{"achievements panel", raPanel.open},
-		{"game profiles panel", gpPanel.open},
-		{"curation picker", cpPanel.open},
-		{"Windows apps panel", winAppsPanel.open},
-		{"cast panel", castPanel.open},
-		{"music settings", musicSettings.open},
-		{"accessibility panel", a11y.open},
-		{"smart home panel", smartHomePanel.open},
-		{"calibration panel", calibrationPanel.open},
-		{"remote play panel", chiakiPanel.open},
-		{"save manager", savePanel.open},
-		{"curation panel", curationPanel.open},
-		{"ports panel", portsPanel.open},
-		{"Steam panel", steamPanel.open},
-		{"PC streaming panel", mlPanel.open},
-		{"Tools panel", toolsPanel.open},
-		{"netplay panel", netplayPanel.open},
-		{"game library", gameLib.open && !skipLibrary},
-		{"emulator panel", emuPanel.open},
-		{"on-screen keyboard", kbPanel.open},
-		{"downloads panel", dlPanel.open},
-		{"weather popover", weatherPopoverOpen},
-		{"volume popover", volumePopoverOpen},
-		{"brightness popover", brightnessPopoverOpen},
-		{"image viewer", imageViewerPath != ""},
-		{"keyboard", virtualKeyboardActive},
-		{"memory panel", memPanel.open},
-		{"text editor", fileEditor.open},
-		{"controller diagnostics", ctrldiag.open},
-	}
-	for _, p := range open {
-		if p.yes {
-			return p.name + " is open"
-		}
+// modalPanelOnlyLibrary reports the Games library is the only modal panel open.
+func modalPanelOnlyLibrary() bool {
+	return gameLib.open && !dlPanel.open && modalPanelReason(true, true) == ""
+}
+
+// modalPanelOnlyDownloads reports the Downloads panel is the only modal panel
+// open.
+func modalPanelOnlyDownloads() bool {
+	return dlPanel.open && !gameLib.open && modalPanelReason(true, true) == ""
+}
+
+// modalPanelReason is modalPanelBlockReason, with the Games library and the
+// Downloads panel left out when their skip flag is set. Every return is a
+// constant string: the cache-hit path asks this every frame and must not
+// allocate while a modal is open.
+func modalPanelReason(skipLibrary, skipDownloads bool) string {
+	switch {
+	case ipPanelOpen:
+		return "IP panel is open"
+	case processPanel.open:
+		return "process panel is open"
+	case wifiPanel.open:
+		return "Wi-Fi panel is open"
+	case updatePrompt.open:
+		return "update prompt is open"
+	case browserLinkPanel.open:
+		return "browser link panel is open"
+	case brwMenu.open:
+		return "browser menu is open"
+	case companion.open:
+		return "companion is open"
+	case communityPanel.open:
+		return "community panel is open"
+	case powerTools.open:
+		return "power tools is open"
+	case raPanel.open:
+		return "achievements panel is open"
+	case gpPanel.open:
+		return "game profiles panel is open"
+	case cpPanel.open:
+		return "curation picker is open"
+	case winAppsPanel.open:
+		return "Windows apps panel is open"
+	case castPanel.open:
+		return "cast panel is open"
+	case musicSettings.open:
+		return "music settings is open"
+	case a11y.open:
+		return "accessibility panel is open"
+	case smartHomePanel.open:
+		return "smart home panel is open"
+	case calibrationPanel.open:
+		return "calibration panel is open"
+	case chiakiPanel.open:
+		return "remote play panel is open"
+	case savePanel.open:
+		return "save manager is open"
+	case curationPanel.open:
+		return "curation panel is open"
+	case portsPanel.open:
+		return "ports panel is open"
+	case steamPanel.open:
+		return "Steam panel is open"
+	case mlPanel.open:
+		return "PC streaming panel is open"
+	case toolsPanel.open:
+		return "Tools panel is open"
+	case netplayPanel.open:
+		return "netplay panel is open"
+	case gameLib.open && !skipLibrary:
+		return "game library is open"
+	case emuPanel.open:
+		return "emulator panel is open"
+	case kbPanel.open:
+		return "on-screen keyboard is open"
+	case dlPanel.open && !skipDownloads:
+		return "downloads panel is open"
+	case weatherPopoverOpen:
+		return "weather popover is open"
+	case volumePopoverOpen:
+		return "volume popover is open"
+	case brightnessPopoverOpen:
+		return "brightness popover is open"
+	case imageViewerPath != "":
+		return "image viewer is open"
+	case virtualKeyboardActive:
+		return "keyboard is open"
+	case memPanel.open:
+		return "memory panel is open"
+	case fileEditor.open:
+		return "text editor is open"
+	case ctrldiag.open:
+		return "controller diagnostics is open"
 	}
 	return ""
 }

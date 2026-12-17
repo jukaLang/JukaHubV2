@@ -1,6 +1,6 @@
 # JukaHub engineering backlog
 
-Open tasks: **9**.
+Open tasks: **7**.
 
 Open work an agent can finish and check without a person at the device —
 builds, tests, static checks, scripted probes, screenshots it can read — plus
@@ -40,20 +40,6 @@ zeroconf to a one-shot mDNS query that still finds Moonlight hosts and SMB
 shares; features unchanged.
 **Verify.** Size per package (`go tool nm -size -sort size`, the top ten) and
 cold-cache build time before and after, in a new `docs/PERFORMANCE.md`.
-
-### PERF-12 — Per-frame allocation sweep (P2, M) [WIN]
-**Where.** `downloadsui.go`, list renderers, `textcache.go`.
-**Done when.** `go test -bench` style allocation probes (temporary, not committed
-as tests) show 0 allocs/frame on Home, Library and Downloads at rest.
-**Verify.** pprof alloc profile of a 60 s idle session on Windows attached.
-
-### GPU-2 — Fewer render-target switches (P2, M)
-**Where.** `shapeCache.go`, `dynamicbg.go` (`bgGrads`), `iconatlas.go`,
-`warmSceneCaches` in `bootwork.go`.
-**Done when.** Bakes are batched (one target switch per cache per frame, or
-software surfaces uploaded once), and a scene change on the device has no frame
-> 50 ms caused by baking.
-**Verify.** framestats histogram during scene changes before/after.
 
 ### GPU-3 — Geometry instead of textures for flat shapes (P3, M)
 **Where.** `shapeCache.go`, `ui_glass.go`, `backgroundfx.go`; `glass_real.go`
@@ -130,15 +116,8 @@ left behind:
   tags plus per-package size and cold-cache build-time measurements (its Verify
   asks for those, not an ARM64 build); that is a week-sized dependency change,
   not a same-pass fix.
-- **PERF-12** (M) is defined by a 60 s idle pprof profile showing 0 allocs/frame
-  on Home, Library and Downloads. The tree has a headless first-frame startup
-  bench (`startup-bench.sh`) and an alloc-free frame-decision benchmark
-  (`dirtyframe_test.go`), but no mode that measures allocations across 60 s of
-  real Home/Library/Downloads frames; a layout probe would not prove the
-  running frame. Smallest next slice: add that 60 s allocation mode to the
-  dummy-driver loop, then record Home's baseline before optimizing.
-- **GPU-2 / GPU-3** (M) are settled by render-target switches and frame-time
-  histograms on the device; neither can be measured to the task's acceptance
+- **GPU-3** (M) is settled by render-target switches and frame-time
+  histograms on the device; it cannot be measured to the task's acceptance
   criterion without the handheld or a GPU-capture session.
 - **ARCH-3 / ARCH-5** (L) move packages out of `main` and split a 7,800-line
   `core.go` without behaviour change. Both are multi-day, high-regression

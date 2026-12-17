@@ -18197,6 +18197,14 @@ func (p *webParser) boxSpacer(i int) {
 	}
 	p.tagFlexBlock(&spacer, st)
 	spacer.Details, spacer.DetailsShown = p.detailsTag()
+	if layer := p.openLayerIn(len(p.stack)); layer != 0 {
+		// An empty sized box inside a layer belongs to that layer's surface:
+		// left in the page flow it painted a second, untransformed copy of
+		// itself below the layer (an empty clipped, masked or transformed box
+		// showed the raw box under its own effect).
+		spacer.Layer = layer
+		spacer.Float = true
+	}
 	p.blocks = append(p.blocks, spacer)
 }
 
