@@ -38,6 +38,9 @@ type VideoInfo struct {
 	// Short marks a Short: the vertical clip the site labels SHORTS, or one
 	// whose address is a /shorts/ link. Content blocking hides these.
 	Short bool `json:"is_short,omitempty"`
+	// IsChannel marks a card that stands for a YouTube channel rather than a
+	// single video: tapping it opens the channel's videos instead of playing.
+	IsChannel bool `json:"is_channel,omitempty"`
 }
 
 func (v *VideoInfo) UnmarshalJSON(data []byte) error {

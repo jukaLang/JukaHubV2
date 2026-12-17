@@ -682,6 +682,10 @@ func mediaHubActivate(config *Config) {
 			}
 			return
 		}
+		if card.video.IsChannel {
+			mediaHubOpenChannel(config, card.video.ChannelID)
+			return
+		}
 		if mlibCardOpens(card.mlibKind) {
 			mlibOpenGroup(config, card)
 			return
@@ -843,6 +847,10 @@ func mediaHubClickHit(config *Config, hit mediaHit) {
 		}
 		if hit.b < 0 {
 			mediaHubOpenSheet(card)
+			return
+		}
+		if card.video.IsChannel {
+			mediaHubOpenChannel(config, card.video.ChannelID)
 			return
 		}
 		if mlibCardOpens(card.mlibKind) {

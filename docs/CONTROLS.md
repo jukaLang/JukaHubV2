@@ -578,7 +578,8 @@ stays on screen, dimmed, and a small menu opens over it:
 | Stopwatch / Timer | Once the [Stopwatch](#everyday-apps) or its countdown has been started: "Stopwatch 12:34.5" or "Timer 4:59 left", live; **A** starts or pauses it, **Right** takes a lap |
 | Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
 | Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
-| Screen overlay | Old TV, scanlines, pixel transparency or LCD grid over the paused game's picture; Left/Right or A change it, and the menu itself is never filtered (in-game only) |
+| Screen overlay | For a RetroArch game started from the library: Old TV, scanlines, pixel transparency or LCD grid on the game's own picture; Left/Right or A change it, it applies when you resume, and the Select + L2 menu is never filtered |
+| Video overlay | A opens a folder browser to choose a video; the video plays in a floating window in the bottom-right corner over the paused game. B closes the floating video first, then the menu; leaving the menu stops the video |
 
 | Button | Action |
 |--------|--------|
@@ -2966,9 +2967,11 @@ a dimmed screen, which is the shape a phone camera reads worst, so each one can
 also be enlarged on its own.
 
 The **Phone Companion** card also shows a browser address: the handheld's IP
-address, plus a USB-network address when one is active. Type either as shown
-on the card, including any port, then enter its
-six-digit PIN.
+address, plus a USB-network address when one is active. The handheld also
+answers to **juka.local** over mDNS; press Left/Right on the card (or pick
+**Settings → Network → Phone & accounts → Phone companion address**) to make juka.local the
+address in the QR code and form, or switch back to the IP address. Type either
+as shown on the card, including any port, then enter its six-digit PIN.
 The code already contains the PIN.
 
 | Input | Action |

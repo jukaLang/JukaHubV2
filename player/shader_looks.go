@@ -192,6 +192,13 @@ func videoFilterResolve(c *Config, own, system string, has func(look string) boo
 // CPU filter for a look (Blargg NTSC for the CRT…) keeps its own picture, as
 // a filter would slow a PlayStation or arcade game nobody chose it for.
 func videoFilterResolveAuto(c *Config, own, system string, has func(look string) bool) (string, bool) {
+	// The in-game menu's Screen overlay (gameoverlay.go) wins while it is
+	// on: it is a choice made for the game itself, saved for later launches.
+	if c != nil {
+		if overlay := gameOverlayForConfig(c); overlay != gameOverlayOff {
+			return overlay, false
+		}
+	}
 	mode := normaliseGameVideoFilter(own)
 	if mode == "" {
 		mode = videoFilterSystemMode(c, system)

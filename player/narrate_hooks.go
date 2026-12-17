@@ -213,7 +213,7 @@ func narrSheetBody(body string) string {
 // narrateStartMenu is the Start menu's hook: the group on the rail, or the
 // entry in the list.
 func narrateStartMenu(group startMenuGroup, items []startMenuEntry) {
-	if !narrActive() {
+	if !narrActive() || !narrMenus.Load() {
 		return
 	}
 	if tb.focus == 0 || len(items) == 0 {
@@ -237,7 +237,7 @@ func narrateStartMenu(group startMenuGroup, items []startMenuEntry) {
 // narrateGameLibrary is the library's hook: the console on the grid, or the
 // game in a console's list.
 func narrateGameLibrary(systems []librarySystem, system librarySystem, hasSystem bool) {
-	if !narrActive() || !gameLib.open {
+	if !narrActive() || !narrMenus.Load() || !gameLib.open {
 		return
 	}
 	if len(systems) == 0 {

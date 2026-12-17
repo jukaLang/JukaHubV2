@@ -223,9 +223,6 @@ func ps2LauncherForGame(game libraryGame, launch func(launcher string)) bool {
 		ShowToast(ps2NotHereHint(), ToastKindInfo)
 		return true
 	}
-	if !coreFixSupported() {
-		return false
-	}
 	if ps2Busy.Load() {
 		ShowToast("ARMSX2 is still being set up — start "+game.Label()+" again when that is done", ToastKindInfo)
 		return true
@@ -248,6 +245,9 @@ func ps2LauncherForGame(game libraryGame, launch func(launcher string)) bool {
 		// Set up already (the catalog had not listed the core yet).
 		ps2Start(game, launch, need.Core)
 		return true
+	}
+	if need.ps2NeedsDownload() && !coreFixSupported() {
+		return false
 	}
 	if need.ps2NeedsDownload() {
 		// A start nobody pressed for (the resume at power-on, hakux_auto.go)

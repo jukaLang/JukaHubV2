@@ -202,7 +202,7 @@ func devSleepNow(reason string) bool {
 const autoSleepKey = "autoSleep"
 
 // autoSleepSteps are the row's stops, in minutes; 0 is Off (the default).
-var autoSleepSteps = []int{0, 3, 5, 10, 15, 30}
+var autoSleepSteps = []int{0, 3, 5, 10, 15, 30, 60, 120}
 
 // autoSleepMinutes is the chosen delay; 0 when off or unreadable.
 func autoSleepMinutes(c *Config) int {

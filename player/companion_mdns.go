@@ -21,12 +21,10 @@ import (
 const (
 	companionMDNSHost      = "juka.local"
 	companionMDNSInstance  = "JukaHub"
-	companionMDNSService   = "_http._tcp"
 	companionMDNSTTL       = 120
 	companionAddressKey    = "companionAddress"
 	companionAddressIP     = "ip"
 	companionAddressLocal  = "local"
-	companionMDNSDomain    = "local"
 	companionMDNSServiceDN = "_http._tcp.local"
 )
 

@@ -97,6 +97,7 @@ var (
 	narrOn     atomic.Bool
 	narrHints  atomic.Bool
 	narrToasts atomic.Bool
+	narrMenus  atomic.Bool
 	narrRate   atomic.Int32 // speaking rate in percent
 	narrGender atomic.Int32 // Windows' voice: 0 default, 1 female, 2 male
 	// narrFront is set while a game (or anything else that must not be

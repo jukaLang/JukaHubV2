@@ -54,7 +54,7 @@ type gmEntry struct {
 // Quit to JukaHub are left out on purpose: they always show.
 var gmEntries = []gmEntry{
 	{gmMusic, "music", "Music", "Play, pause and skip JukaHub's music while it plays"},
-	{gmVideo, "video", "Video", "Float the playing video over the game"},
+	{gmVideo, "video", "Video overlay", "Select a video to play in the bottom-right corner"},
 	{gmStopwatch, "stopwatch", "Stopwatch / Timer", "A running stopwatch or countdown"},
 	{gmSave, "save", "Save state", "Six slots with pictures, RetroArch games"},
 	{gmLoad, "load", "Load state", "Go back to a moment you saved"},
@@ -70,7 +70,7 @@ var gmEntries = []gmEntry{
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
 	{gmControls, "buttons", "Buttons", "A/B and X/Y for the port on screen"},
 	{gmQuick, "quick", "Quick settings", "Brightness, volume, Wi-Fi, lights, power off"},
-	{gmOverlay, "overlay", "Screen overlay", "Old TV, scanlines, pixel transparency and LCD grid over the paused game"},
+	{gmOverlay, "overlay", "Screen overlay", "Old TV, scanlines, pixel transparency and LCD grid on a RetroArch game"},
 	{gmCloseBg, "closeapps", "Close background apps", "Free memory and keep the game"},
 	{gmSleep, "sleep", "Sleep", "The game carries on when the handheld wakes"},
 }

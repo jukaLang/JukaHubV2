@@ -32,6 +32,7 @@ package main
 // that player itself.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
@@ -56,6 +57,8 @@ const (
 	mediaResultsVar = "search_results"
 	// mediaShortsVar is the Shorts feed the Shorts scene shares.
 	mediaShortsVar = "shorts_list"
+	// mediaSubsVar holds the latest uploads from subscribed channels.
+	mediaSubsVar = "media_subs"
 	// mediaRecentSearchKey keeps the last searches (persisted with the user
 	// config like any other Custom value).
 	mediaRecentSearchKey = "media_recent_searches"
@@ -93,6 +96,7 @@ const (
 	mediaTabLibrary
 	mediaTabLiveTV
 	mediaTabPodcasts
+	mediaTabSubscriptions
 	// mediaTabMovies is Movies & TV (media_movies.go). It is last in the
 	// enum and second in the strip (mediaTabOrder).
 	mediaTabMovies
@@ -121,6 +125,8 @@ func mediaTabLabel(t mediaTab) string {
 		return "Live TV"
 	case mediaTabPodcasts:
 		return "Podcasts"
+	case mediaTabSubscriptions:
+		return "Subscriptions"
 	case mediaTabMovies:
 		return "Movies & TV"
 	}
@@ -147,6 +153,8 @@ func mediaTabIcon(t mediaTab) string {
 		return "globe"
 	case mediaTabPodcasts:
 		return "mic"
+	case mediaTabSubscriptions:
+		return "heart"
 	case mediaTabMovies:
 		return "tv"
 	}
@@ -159,7 +167,7 @@ func mediaTabShortcut(t mediaTab) bool { return t == mediaTabLiveTV || t == medi
 // mediaTabNeedsNetwork reports a tab whose list only exists online.
 func mediaTabNeedsNetwork(t mediaTab) bool {
 	switch t {
-	case mediaTabTrending, mediaTabShorts, mediaTabLiveTV, mediaTabPodcasts:
+	case mediaTabTrending, mediaTabShorts, mediaTabLiveTV, mediaTabPodcasts, mediaTabSubscriptions:
 		return true
 	}
 	return false
@@ -329,6 +337,8 @@ const (
 	// mediaActExtractAudio saves the sound of a video on the card as a track
 	// (ffmpeg, mediaextract.go).
 	mediaActExtractAudio
+	// mediaActSubscribe toggles a YouTube channel subscription (no sign-in).
+	mediaActSubscribe
 )
 
 // mediaSheet is the details sheet for one card.
@@ -582,6 +592,12 @@ func mediaHubEnter(config *Config) {
 	if mediaHub.tab == mediaTabShorts {
 		mediaHubLoadShorts(config)
 	}
+	if mediaHub.tab == mediaTabSubscriptions {
+		mediaHubLoadSubs(config)
+	}
+	if IsOnline() {
+		go ytSubsCheckNew(config)
+	}
 	mediaHubCheckYtDlp(config)
 }
 
@@ -726,7 +742,7 @@ func mediaHubTick(config *Config) {
 // mediaTabOrder is the strip after the Results chip, a fixed array so building
 // the strip every frame allocates nothing.
 var mediaTabOrder = [...]mediaTab{mediaTabForYou, mediaTabMovies, mediaTabTrending, mediaTabShorts, mediaTabDownloads,
-	mediaTabHistory, mediaTabFavorites, mediaTabLibrary, mediaTabLiveTV, mediaTabPodcasts}
+	mediaTabHistory, mediaTabFavorites, mediaTabSubscriptions, mediaTabLibrary, mediaTabLiveTV, mediaTabPodcasts}
 
 // mediaHubTabs returns the chips in strip order. Results joins the strip once a
 // search has run.
@@ -791,6 +807,9 @@ func mediaHubSelectTab(config *Config, t mediaTab, sound bool) {
 		if vids, _ := config.Variables.Custom[mediaShortsVar].([]VideoInfo); len(vids) == 0 {
 			mediaHubLoadShorts(config)
 		}
+	}
+	if t == mediaTabSubscriptions && changed && config != nil {
+		mediaHubLoadSubs(config)
 	}
 	if t == mediaTabDownloads {
 		dlLibraryEnsureLoaded()
@@ -920,6 +939,35 @@ func mediaHubLoadShorts(config *Config) {
 	fetchYouTubeShorts(config, mediaShortsVar, snapshotVars(config))
 }
 
+// mediaHubLoadSubs fetches the latest uploads from subscribed channels.
+func mediaHubLoadSubs(config *Config) {
+	if config == nil || !IsOnline() {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), ytTubeTimeout*2)
+		defer cancel()
+		videos, newCount := ytSubsRefresh(ctx)
+		tbxPost(func() {
+			if config.Variables.Custom == nil {
+				config.Variables.Custom = map[string]interface{}{}
+			}
+			config.Variables.Custom[mediaSubsVar] = videos
+			mediaHub.builtAt = 0
+			if mediaHub.tab == mediaTabSubscriptions {
+				mediaHubEnsureBuilt(config)
+			}
+			if newCount > 0 && mediaHub.tab != mediaTabSubscriptions {
+				if newCount == 1 {
+					ShowToast("1 new video from your subscriptions", ToastKindInfo)
+				} else {
+					ShowToast(fmt.Sprintf("%d new videos from your subscriptions", newCount), ToastKindInfo)
+				}
+			}
+		})
+	}()
+}
+
 // mediaHubTabVar is the results variable behind a paged tab.
 func mediaHubTabVar(t mediaTab) string {
 	switch t {
@@ -927,6 +975,8 @@ func mediaHubTabVar(t mediaTab) string {
 		return mediaResultsVar
 	case mediaTabTrending:
 		return mediaTrendingVar
+	case mediaTabSubscriptions:
+		return mediaSubsVar
 	}
 	return ""
 }
@@ -1670,6 +1720,12 @@ func mediaHubBuildGrid(config *Config, ctx mediaCardContext, t mediaTab) []media
 			if v, ok := it.Data.(VideoInfo); ok {
 				cards = append(cards, mediaCardFromVideo(v, ctx))
 			}
+		}
+	case mediaTabSubscriptions:
+		vids, _ := config.Variables.Custom[mediaSubsVar].([]VideoInfo)
+		cards = make([]mediaCard, 0, len(vids))
+		for _, v := range vids {
+			cards = append(cards, mediaCardFromVideo(v, ctx))
 		}
 	}
 	return cards

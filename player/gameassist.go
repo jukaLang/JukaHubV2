@@ -823,7 +823,8 @@ func gaClose(why string, handBack bool) {
 	gaLink.release.Store(true)
 	gaLink.live.Store(false)
 	gaTakePresses()
-	gmPickDrop() // the in-game menu's slot pictures (gamemenu_states.go)
+	gmPickDrop()            // the in-game menu's slot pictures (gamemenu_states.go)
+	gmVideoOverlayCleanup() // the in-game menu's floating video (gamemenu_video.go)
 	jukaSpeakStop()
 	// The offline model (held in memory) and Piper go before the game runs
 	// on, not at their in-game idle limit (voiceboost.go).
@@ -975,15 +976,14 @@ func gaDrawBackdrop(renderer *sdl.Renderer, dim bool) {
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 }
 
-// gaEnsureTexture uploads the game's picture once, with the in-game screen
-// overlay effect applied to the picture only (gameoverlay.go). The menu card
-// and the assistant are drawn over this texture afterwards, never filtered.
+// gaEnsureTexture uploads the game's clean paused picture once. The screen
+// overlay setting changes the game's own shader in RetroArch, never this
+// picture, so the Select + L2 menu and the assistant stay unfiltered.
 func gaEnsureTexture(renderer *sdl.Renderer) {
 	fr := gaOverlay.frame
 	if fr == nil || gaOverlay.tex != nil || gaOverlay.texFailed || len(fr.Pix) == 0 {
 		return
 	}
-	fr = gameOverlayApply(fr, gameOverlayForConfig(appConfig))
 	w, h := int32(fr.Rect.Dx()), int32(fr.Rect.Dy())
 	tex, err := renderer.CreateTexture(sdl.PIXELFORMAT_ABGR8888, sdl.TEXTUREACCESS_STATIC, w, h)
 	if err != nil {

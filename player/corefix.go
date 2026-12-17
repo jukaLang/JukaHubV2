@@ -380,6 +380,11 @@ func coreFixAfterGame(issues []launchIssue) (issue launchIssue, ok bool) {
 	}
 	core, _ := parseCoreFile(filepath.Base(path))
 	core = normalizeCoreName(core)
+	// pcsx2's answer on the handheld is ARMSX2 (ps2.go): never try to
+	// repair the broken build, and never say JukaHub is fixing it.
+	if core == "pcsx2" {
+		return launchIssue{}, false
+	}
 	problem := coreLoadProblemFile(path, path)
 	if core == "" || problem == "" {
 		return launchIssue{}, false

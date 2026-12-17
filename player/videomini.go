@@ -126,8 +126,10 @@ func videoMiniVisible() bool {
 		return false
 	}
 	// Over a paused game the floating window is the only thing JukaHub can
-	// draw, so it stays up there even on its owner scene.
-	if gameAssistOverlayActive() {
+	// draw, so it stays up there even on its owner scene. The in-game menu
+	// (Select + L2) pauses the game the same way, so the overlay stays
+	// visible there too.
+	if gameAssistOverlayActive() || gaOverlay.active {
 		return true
 	}
 	videoMiniMu.Lock()
@@ -315,6 +317,11 @@ func videoMiniPanelRect() sdl.Rect {
 		h = screenHeight - videoMiniMargin*2
 	}
 	footer := bottomBarHeight("")
+	if gameAssistOverlayActive() {
+		// Over the paused game there is no footer under this window: sit in
+		// the corner itself.
+		footer = 0
+	}
 	y := screenHeight - footer - videoMiniMargin - h
 	if y < HomeTopBarH+videoMiniMargin {
 		y = HomeTopBarH + videoMiniMargin
@@ -437,6 +444,12 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 // to bring the video back — a tap on it, or A on the top bar's Now Playing
 // chip (where X closes it too).
 func videoMiniHints() []string {
+	if gameAssistOverlayActive() {
+		return []string{
+			"In-game video overlay",
+			hintLine(FooterHint{"B", "Close"}) + " · Video overlay row: change",
+		}
+	}
 	return []string{
 		hintLine(FooterHint{"B", "Close"}) + " · Tap: open",
 		"Now Playing: " + hintLine(FooterHint{"A", "Open"}, FooterHint{"X", "Close"}),

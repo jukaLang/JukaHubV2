@@ -144,7 +144,7 @@ func setPlan() []setPlanSection {
 				{"VPN & DNS", []string{
 					"vpn", "vpnProfile", "vpnRoute", "vpnStatus", "tailscale", "dns", "dnsCustom", "dnsFastest",
 				}},
-				{"Phone & accounts", []string{"companion", "mailcal"}},
+				{"Phone & accounts", []string{"companion", "companionAddress", "mailcal"}},
 				{"Your devices", []string{
 					"syncHub", "peerDevices", "peerName", "peerPaired", "nearbyShare", "hoffOffers",
 					"hoffSettings", "lanplay",
@@ -239,7 +239,7 @@ func setPlan() []setPlanSection {
 				}},
 				{"Motion & messages", []string{"display/motion", "toastDuration"}},
 				{"Narration", []string{
-					"narration", "narrationRate", "narrationHints", "narrationToasts", "narrationVoice",
+					"narration", "narrationRate", "narrationHints", "narrationToasts", "narrationVoice", "narrationMenus",
 				}},
 				{"Hearing", []string{
 					"monoAudio", "audioBalance", "captionsAlways", "captionSize", "captionBackground",

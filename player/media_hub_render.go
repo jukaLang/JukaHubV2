@@ -504,6 +504,23 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 	}
 	art := sdl.Rect{X: r.X + mediaCardPad, Y: r.Y + mediaCardPad, W: r.W - 2*mediaCardPad, H: artH}
 	mediaDrawCardArt(renderer, appConfig, card, art, focused, mediaHub.previewStart)
+	if card.video.IsChannel {
+		font := badgeFont
+		if font == nil {
+			font = metaFont
+		}
+		if font != nil {
+			label := "CHANNEL"
+			tw, th := measureText(font, label)
+			pad := int32(6)
+			bw := tw + pad*2
+			bh := th + 4
+			bx := art.X + 6
+			by := art.Y + 6
+			fillRoundedRect(renderer, bx, by, bw, bh, 6, sdl.Color{R: 0, G: 0, B: 0, A: 170})
+			renderText(renderer, appConfig, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 255}, bx+pad, by+2)
+		}
+	}
 	if card.duration != "" {
 		mediaDrawDurationBadge(renderer, badgeFont, card.duration, art)
 	}

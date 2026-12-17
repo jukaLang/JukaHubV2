@@ -27,7 +27,7 @@ device back exactly as it was.
 [Discord](https://discord.gg/R9qgJjh5jG)
 
 <p align="center">
-  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/home.png" alt="The JukaHub Home screen: a search bar, a Continue watching card, a wide Media tile, smaller tiles from Games to Settings, the phone-pairing QR code, and the controller hints along the bottom">
+  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/home.png" alt="The JukaHub Home screen in Android Style: a 5 by 3 grid of colourful round app icons from Favorites to Wi-Fi, a five-icon dock, a greeting pill, a search bar, the phone-pairing QR code and the controller hints along the bottom">
 </p>
 
 <p align="center">
@@ -321,6 +321,53 @@ so the labels can move.
   `fzf`, `bat`, `zoxide`, `croc`, `qrcp` and `kopia` on demand.
   [docs/PACKAGES.md](docs/PACKAGES.md) ·
   [Toolbox](#toolbox)
+
+### Themes and home layouts
+
+Total conversions change the colours and the layout together: **Android Style**
+and **iOS Style** lay Home out as a phone app grid with a dock, **PS5 Style**
+opens on a console hub, **Xbox Style** uses the widget tile grid, **Ember
+lounge** uses the **Hero grid** mosaic and **Synthwave** dresses the **Tabs**
+grid. Every screen can also pick any of the colour themes on its own.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/android.png" alt="Android Style: a light blue Material home screen with five round app icons across, three full rows, a frosted five-icon dock and a gesture pill">
+      <br>
+      <b>Android Style</b> — Material app grid, frosted dock and gesture pill.
+    </td>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/ios.png" alt="iOS Style: a light home screen with four columns of rounded squircles, a frosted four-icon dock and page dots">
+      <br>
+      <b>iOS Style</b> — squircle app grid, frosted dock and page dots.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/ps5.png" alt="PS5 Style: a dark blue console hub with a row of game and media icons under the Games and Media heading and a grid of status and shortcut cards below">
+      <br>
+      <b>PS5 Style</b> — welcome hub with an icon row and status cards.
+    </td>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/xbox.png" alt="Xbox Style: a dark charcoal home screen with a large Continue card, a wide Media card and a scrollable grid of widget tiles">
+      <br>
+      <b>Xbox Style</b> — widget tile grid in charcoal and green.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/ember.png" alt="Ember lounge: a Hero grid home screen in dark copper and cyan, with a tall Continue card in the first column and equal tiles beside it">
+      <br>
+      <b>Ember lounge</b> — the Hero grid mosaic in copper and cyan.
+    </td>
+    <td width="50%" valign="top">
+      <img src="screenshots/themes/synthwave.png" alt="Synthwave on the Tabs grid: a dark violet home screen with a tab strip at the top and large neon-bordered tiles in a five-column grid">
+      <br>
+      <b>Synthwave</b> — the Tabs home grid in neon violet.
+    </td>
+  </tr>
+</table>
 
 <table>
   <tr>

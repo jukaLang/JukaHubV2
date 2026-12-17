@@ -888,8 +888,11 @@ OSD_WATCH_STOP="$OSD_STATE_DIR/stop"
 OSD_WATCH_PID=""
 [ -n "$OSD_STATE_DIR" ] || say "TrimUI quick menu watch unavailable: could not create temporary state"
 firmware_osd_executable() {
-    case "$1" in
-        /usr/trimui/osd/trimui_osdd | /mnt/SDCARD/trimui/osd/trimui_osdd | /mnt/UDISK/trimui/osd/trimui_osdd) return 0 ;;
+    # Any trimui_osdd binary is the firmware's quick menu, no matter which
+    # folder the firmware started it from: the path list above missed builds
+    # that put it elsewhere, leaving the quick menu on screen after a restart.
+    case "${1##*/}" in
+        trimui_osdd) return 0 ;;
     esac
     return 1
 }

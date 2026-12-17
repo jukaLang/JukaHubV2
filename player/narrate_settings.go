@@ -30,6 +30,7 @@ const (
 	narrKeyHints  = "narrationHints"
 	narrKeyToasts = "narrationToasts"
 	narrKeyVoice  = "narrationVoice"
+	narrKeyMenus  = "narrationMenus"
 )
 
 // narrRateOptions are the speaking rates, in percent of the voice's own.
@@ -93,6 +94,7 @@ func narrBind(c *Config) {
 	}
 	narrHints.Store(customBool(m, narrKeyHints, true))
 	narrToasts.Store(customBool(m, narrKeyToasts, true))
+	narrMenus.Store(customBool(m, narrKeyMenus, true))
 	if rate := int32(narrRateOf(c)); narrRate.Swap(rate) != rate {
 		narrMemClear()
 	}
@@ -329,6 +331,16 @@ func narrateSettingsRows() []setRow {
 			Get:     func(c *Config) bool { return c != nil && customBool(c.Variables.Custom, narrKeyToasts, true) },
 			Set: func(c *Config, on bool) {
 				setStoreBool(c, narrKeyToasts, on)
+				narrBind(c)
+			},
+		},
+		{
+			ID: narrKeyMenus, Label: "Menu narration", Kind: setKindToggle,
+			Detail:  setStatic("Speaks the items in menus and lists while you move through them"),
+			Visible: shown,
+			Get:     func(c *Config) bool { return c != nil && customBool(c.Variables.Custom, narrKeyMenus, true) },
+			Set: func(c *Config, on bool) {
+				setStoreBool(c, narrKeyMenus, on)
 				narrBind(c)
 			},
 		},

@@ -100,6 +100,13 @@ func mediaSheetActionsFor(card mediaCard, online, party, favorite, queued, audio
 			add(mediaActParty, "Share to Watch Party")
 		}
 	}
+	if online && ytChannelIDValid(card.video.ChannelID) {
+		if ytSubscribed(card.video.ChannelID) {
+			add(mediaActSubscribe, "Unsubscribe from channel")
+		} else {
+			add(mediaActSubscribe, "Subscribe to channel")
+		}
+	}
 	add(mediaActCopy, "Copy link")
 	return acts, labels
 }
@@ -197,6 +204,20 @@ func mediaHubSheetRun(config *Config, act mediaSheetAction) {
 	case mediaActParty:
 		mediaHubShareToParty(card)
 		mediaHub.sheet = mediaSheet{}
+	case mediaActSubscribe:
+		if ytSubscribed(card.video.ChannelID) {
+			if ytUnsubscribe(card.video.ChannelID) {
+				_ = saveYtSubs()
+				ShowToast("Unsubscribed from channel", ToastKindInfo)
+			}
+		} else {
+			name := dlFirstNonEmpty(card.video.Channel, card.video.Uploader)
+			if ytSubscribe(card.video.ChannelID, name) {
+				_ = saveYtSubs()
+				ShowToast("Subscribed to channel", ToastKindSuccess)
+			}
+		}
+		mediaHubRefreshSheet()
 	case mediaActCopy:
 		mediaHubCopyLink(card)
 	case mediaActRetry:
@@ -258,6 +279,16 @@ func mediaHubDrawSheet(renderer *sdl.Renderer, config *Config) {
 		art.X = card.X + pad + (leftW-pad-art.W)/2
 	}
 	mediaDrawCardArt(renderer, config, &s.card, art, false, 0)
+	if s.card.video.IsChannel {
+		font := FontForRole(config, TypeCaption)
+		if font != nil {
+			label := "CHANNEL"
+			tw, th := measureText(font, label)
+			pad := int32(6)
+			fillRoundedRect(renderer, art.X+6, art.Y+6, tw+pad*2, th+4, 6, sdl.Color{R: 0, G: 0, B: 0, A: 170})
+			renderText(renderer, config, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 255}, art.X+6+pad, art.Y+8)
+		}
+	}
 	small := FontForRole(config, TypeCaption)
 	if small != nil && s.card.duration != "" {
 		mediaDrawDurationBadge(renderer, small, s.card.duration, art)
@@ -364,6 +395,8 @@ func mediaSheetIcon(act mediaSheetAction) string {
 		return "refresh"
 	case mediaActOpen:
 		return "folder"
+	case mediaActSubscribe:
+		return "heart"
 	}
 	return "info"
 }

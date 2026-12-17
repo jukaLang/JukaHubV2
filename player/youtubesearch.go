@@ -632,7 +632,8 @@ type nativeSearchSection struct {
 }
 
 type nativeSearchItem struct {
-	VideoRenderer *nativeVideoRenderer `json:"videoRenderer"`
+	VideoRenderer   *nativeVideoRenderer   `json:"videoRenderer"`
+	ChannelRenderer *nativeChannelRenderer `json:"channelRenderer"`
 	// A continuation page wraps its results in an item section rather than
 	// listing the video renderers directly, so an item may be a section.
 	ItemSectionRenderer *struct {
@@ -725,6 +726,68 @@ type nativeVideoRenderer struct {
 	} `json:"thumbnail"`
 }
 
+// nativeChannelRenderer is one channel entry of a search page.
+type nativeChannelRenderer struct {
+	ChannelID          string     `json:"channelId"`
+	Title              nativeText `json:"title"`
+	SubscriberCountText nativeText `json:"subscriberCountText"`
+	VideoCountText     nativeText `json:"videoCountText"`
+	Thumbnail          struct {
+		Thumbnails []struct {
+			URL    string `json:"url"`
+			Width  int    `json:"width"`
+			Height int    `json:"height"`
+		} `json:"thumbnails"`
+	} `json:"thumbnail"`
+}
+
+// channelInfo maps one channel entry onto VideoInfo.
+func (r *nativeChannelRenderer) videoInfo() (VideoInfo, bool) {
+	id := strings.TrimSpace(r.ChannelID)
+	title := r.Title.String()
+	if id == "" || title == "" {
+		return VideoInfo{}, false
+	}
+	if !ytChannelIDValid(id) {
+		return VideoInfo{}, false
+	}
+	thumb := ""
+	bestWidth := -1
+	for _, t := range r.Thumbnail.Thumbnails {
+		url := strings.TrimSpace(t.URL)
+		if url == "" {
+			continue
+		}
+		if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+			url = "https:" + strings.TrimPrefix(url, ":")
+		}
+		w := t.Width
+		if w == 0 {
+			w = t.Height
+		}
+		if w >= bestWidth {
+			thumb, bestWidth = url, w
+		}
+	}
+	meta := r.SubscriberCountText.String()
+	if v := r.VideoCountText.String(); v != "" {
+		if meta != "" {
+			meta += " · " + v
+		} else {
+			meta = v
+		}
+	}
+	return VideoInfo{
+		ID:         id,
+		Title:      title,
+		Uploader:   title,
+		Channel:    title,
+		ChannelID:  id,
+		Thumbnail:  thumb,
+		IsChannel:  true,
+	}, true
+}
+
 // parseNativeSearchPage is parseNativeYouTubeSearch plus the continuation token
 // that asks the same search for the twenty results after these.
 func parseNativeSearchPage(data []byte) nativeSearchPage {
@@ -784,6 +847,12 @@ func collectNativeSearchItems(items []nativeSearchItem) ([]VideoInfo, string) {
 	for _, item := range items {
 		if item.VideoRenderer != nil {
 			if video, ok := item.VideoRenderer.videoInfo(); ok {
+				videos = append(videos, video)
+			}
+			continue
+		}
+		if item.ChannelRenderer != nil {
+			if video, ok := item.ChannelRenderer.videoInfo(); ok {
 				videos = append(videos, video)
 			}
 			continue

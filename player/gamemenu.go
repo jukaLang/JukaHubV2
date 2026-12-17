@@ -118,9 +118,9 @@ func gmItems(config *Config) []gmItem {
 	if p := bgmSelectedPathIn(appConfig); p != "" && audioRouteGameMixActive() {
 		items = append(items, gmCustomMusic)
 	}
-	if playerPhase() != "idle" {
-		items = append(items, gmVideo)
-	}
+	// Video overlay: choose a video file to play in the bottom-right corner
+	// (gamemenu_video.go). Always offered in the in-game menu.
+	items = append(items, gmVideo)
 	if stopwatchGameMenuShown() {
 		// A started stopwatch or countdown: live like Music, so beside it
 		// (stopwatch.go).
@@ -138,6 +138,9 @@ func gmItems(config *Config) []gmItem {
 		if gmCheatsAvailable() {
 			items = append(items, gmCheats)
 		}
+		// The game picture's screen overlay (gameoverlay.go): only a library
+		// RetroArch game has the command interface that can change it live.
+		items = append(items, gmOverlay)
 	}
 	if gmManualAvailable() {
 		items = append(items, gmManual)
@@ -162,8 +165,6 @@ func gmItems(config *Config) []gmItem {
 	}
 	// The port's own A/B and X/Y (gamemenu_controls.go).
 	items = append(items, gmControls)
-	// The paused game's screen overlay (gameoverlay.go).
-	items = append(items, gmOverlay)
 	// Brightness, volume, radios, lights, power off (gamemenu_quick.go).
 	items = append(items, gmQuick)
 	// Rows hidden in Settings → Controls → In-game menu entries go last
@@ -225,14 +226,11 @@ func gmLabel(it gmItem) (string, string) {
 	case gmControls:
 		return gmcLabel()
 	case gmOverlay:
-		return "Screen overlay", gameOverlayValue(appConfig)
+		return "Screen overlay", gameOverlayValue(appConfig) + " · applies on resume"
 	case gmCustomMusic:
 		return "Custom music", "Play your own track over the game"
 	case gmVideo:
-		if videoMiniActive() {
-			return "Video", "Hide the floating video"
-		}
-		return "Video", "Float the playing video over the game"
+		return gmVideoMenuLabel()
 	}
 	return "Resume game", ""
 }
@@ -274,6 +272,16 @@ func gmPress(config *Config, b gaButton) {
 	}
 	if gmQuickActive() {
 		gmQuickPress(config, b) // Quick settings (gamemenu_quick.go)
+		return
+	}
+	if gmVideoPickActive() {
+		gmVideoPickPress(config, b) // Video overlay file picker (gamemenu_video.go)
+		return
+	}
+	// A floating video over the menu closes on B before the menu itself does.
+	if videoMiniVisible() && b == gaBtnB {
+		PlayBackSound()
+		closeMiniVideo()
 		return
 	}
 	items := gmItems(config)
@@ -379,12 +387,7 @@ func gmPress(config *Config, b gaButton) {
 				ingameMusicOpen()
 			}
 		case gmVideo:
-			PlayActivateSound()
-			if videoMiniActive() {
-				closeMiniVideo()
-			} else {
-				videoMiniShow()
-			}
+			gmVideoPickOpen(config)
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmOverlay:
@@ -557,6 +560,10 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 	if gmQuickActive() {
 		gmQuickDraw(renderer, config, fonts)
+		return
+	}
+	if gmVideoPickActive() {
+		gmVideoPickDraw(renderer, config, fonts)
 		return
 	}
 	items := gmItems(config)

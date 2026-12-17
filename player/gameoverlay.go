@@ -1,30 +1,35 @@
 package main
 
-// gameoverlay.go — the in-game screen overlay: old TV, scanlines, pixel
-// transparency and an LCD grid over the paused game's picture.
+// gameoverlay.go — the in-game screen overlay: Old TV, scanlines, pixel
+// transparency and an LCD grid on the game's own picture.
 //
-// The in-game menu (Select + L2, gamemenu.go) freezes the game, keeps its last
-// frame (gaOverlay.frame, gameassist.go) and draws that picture as its own
-// backdrop, with the menu card on top. This setting changes only that picture:
-// the filter runs on the captured game frame when its texture is built, and
-// the menu card, the quick settings card and the assistant's words are drawn
-// afterwards, untouched. Nothing is applied to JukaHub's own screens, and a
-// game that runs normally keeps the picture its emulator draws.
+// The setting lives in the Select + L2 in-game menu (gamemenu.go), but it does
+// not filter that menu: the menu keeps drawing the game's last frame clean.
+// Instead, the choice is sent to RetroArch's command interface (SET_SHADER)
+// while the game is paused under the menu, and RetroArch swaps the shader as
+// soon as the game runs again. "Off" sends SET_SHADER with no preset, which
+// turns the shader off. The preset is one simple preset written into JukaHub's
+// data folder, pointing at the look's shader and carrying the look's tuned
+// values (videofilter.go, shader_looks.go).
 //
-// The choice is one Custom key (gameScreenOverlay), saved like the other
-// in-game menu settings. Changing it in the menu drops the picture's texture,
-// so the next frame draws the game in the new look at once.
+// Only a RetroArch game the library started has this row: its launch turned
+// the command interface on (gamemenu_states.go). The chosen effect is saved
+// (gameScreenOverlay) and is used at the next launch too (shader_looks.go);
+// games started outside the library keep their own picture.
 
 import (
-	"image"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
 const (
 	// gameScreenOverlayKey is the Custom key holding the chosen effect.
 	gameScreenOverlayKey = "gameScreenOverlay"
-	// gameOverlayOff is no effect (the plain paused picture).
+	// gameOverlayOff is no effect (the plain picture).
 	gameOverlayOff = "off"
+	// gameOverlayPresetName is the one-launch preset written for SET_SHADER.
+	gameOverlayPresetName = "in-game-overlay"
 )
 
 // gameOverlayMode is one effect: its stored key, the menu's label and the
@@ -38,7 +43,7 @@ type gameOverlayMode struct {
 // gameOverlayModes are the choices, in the order Left/Right steps through
 // them.
 var gameOverlayModes = []gameOverlayMode{
-	{key: gameOverlayOff, label: "Off", note: "The game picture as it is"},
+	{key: gameOverlayOff, label: "Off", note: "No screen overlay"},
 	{key: "crt", label: "Old TV", note: "Scanlines, soft colour and dark corners, like a CRT"},
 	{key: "scanlines", label: "Scanlines", note: "A dark line between every other row"},
 	{key: "pt", label: "Pixel transparency", note: "Pixel grid with see-through borders, like a Game Boy screen"},
@@ -88,11 +93,26 @@ func gameOverlayValue(c *Config) string {
 	return gameOverlayModeLabel(gameOverlayForConfig(c)) + " · Left/Right change"
 }
 
-// gameOverlaySet stores the effect and redraws the paused picture: the game
-// texture is dropped so the next frame uploads the frame with the new filter.
-// Main thread.
-func gameOverlaySet(c *Config, key string) {
+// gameOverlayNetCommand is the RetroArch command that applies mode. For a
+// look it loads path; for Off it clears the shader. Pure.
+func gameOverlayNetCommand(mode, path string) string {
+	if normaliseGameOverlay(mode) == gameOverlayOff {
+		return "SET_SHADER"
+	}
+	return "SET_SHADER " + path
+}
+
+// gameOverlaySet stores the effect and asks the paused RetroArch game to use
+// it. It returns false (and changes nothing) when the effect's shader is not
+// on the card. Main thread.
+func gameOverlaySet(c *Config, key string) bool {
 	key = normaliseGameOverlay(key)
+	label := gameOverlayModeLabel(key)
+	cmd, ok, why := gameOverlayLiveCommand(key)
+	if !ok {
+		ShowToast("Screen overlay: "+label+" is not ready · "+why, ToastKindInfo)
+		return false
+	}
 	if c != nil {
 		if c.Variables.Custom == nil {
 			c.Variables.Custom = map[string]interface{}{}
@@ -100,16 +120,28 @@ func gameOverlaySet(c *Config, key string) {
 		c.Variables.Custom[gameScreenOverlayKey] = key
 		saveUserConfigDebounced(userConfigFromVariables(c))
 	}
-	gameOverlayInvalidate()
-	ShowToast("Screen overlay: "+gameOverlayModeLabel(key), ToastKindInfo)
+	if key == gameOverlayOff {
+		gameOverlayInvalidate()
+	}
+	if port := raLibraryPort(); port > 0 {
+		if err := sendRetroArchNetCmd(port, cmd); err != nil {
+			logWarn("gameoverlay", "could not send the screen overlay to RetroArch: %v", err)
+			ShowToast("Screen overlay: "+label+" · will apply at the next launch", ToastKindInfo)
+			return true
+		}
+	}
+	if key == gameOverlayOff {
+		ShowToast("Screen overlay: Off · applies when you go back to the game", ToastKindInfo)
+	} else {
+		ShowToast("Screen overlay: "+label+" · applies when you go back to the game", ToastKindInfo)
+	}
+	return true
 }
 
-// gameOverlayStep moves the choice one stop in dir, wrapping round.
-func gameOverlayStep(c *Config, dir int) {
-	if dir == 0 {
-		return
-	}
-	cur := normaliseGameOverlay(gameOverlayForConfig(c))
+// gameOverlayNext is the mode one stop in dir from cur, wrapping round.
+// Pure.
+func gameOverlayNext(cur string, dir int) string {
+	cur = normaliseGameOverlay(cur)
 	idx := 0
 	for i, m := range gameOverlayModes {
 		if m.key == cur {
@@ -119,11 +151,91 @@ func gameOverlayStep(c *Config, dir int) {
 	}
 	n := len(gameOverlayModes)
 	idx = ((idx+dir)%n + n) % n
-	gameOverlaySet(c, gameOverlayModes[idx].key)
+	return gameOverlayModes[idx].key
 }
 
-// gameOverlayInvalidate drops the paused picture's texture so the next frame
-// builds it again with the current effect. Main thread.
+// gameOverlayStep moves the choice one stop in dir, wrapping round.
+func gameOverlayStep(c *Config, dir int) {
+	if dir == 0 {
+		return
+	}
+	gameOverlaySet(c, gameOverlayNext(gameOverlayForConfig(c), dir))
+}
+
+// gameOverlayLiveCommand builds the RETROARCH command for mode: Off clears
+// the shader, a look writes a simple preset for its shader and returns
+// SET_SHADER with that path. ok is false with a short reason when the shader
+// files are not on the card. Main thread (reads the cached probe).
+func gameOverlayLiveCommand(mode string) (cmd string, ok bool, why string) {
+
+	mode = normaliseGameOverlay(mode)
+	if mode == gameOverlayOff {
+		return gameOverlayNetCommand(mode, ""), true, ""
+	}
+	probe, hasProbe := gameOverlayProbe()
+	if !hasProbe {
+		return "", false, "no RetroArch shader folder found"
+	}
+	look, has := probe.Looks[mode]
+	if !has || look.Shader == "" {
+		return "", false, "use Settings → Emulation → Download looks"
+	}
+	rom := ""
+	gmStates.mu.Lock()
+	rom = gmStates.rom
+	gmStates.mu.Unlock()
+	system := lookSystemForROM(rom)
+	path, wrote := gameOverlayWritePreset(probe, look.Shader, system, mode)
+	if !wrote {
+		return "", false, "could not write the shader preset"
+	}
+	return gameOverlayNetCommand(mode, path), true, ""
+}
+
+// gameOverlayProbe is the RetroArch install's cached look probe. It reads the
+// same candidate list as Settings → Emulation; a launch has usually cached it
+// already.
+func gameOverlayProbe() (videoFilterProbe, bool) {
+	if targets := raScopeTargets(videoFilterCandidates()); len(targets) > 0 {
+		return videoFilterProbeFor(targets[0]), true
+	}
+	return videoFilterUIProbe()
+}
+
+// gameOverlayWritePreset writes the simple preset RetroArch loads with
+// SET_SHADER: the look's shader and its tuned values for this console.
+func gameOverlayWritePreset(probe videoFilterProbe, shader, system, mode string) (string, bool) {
+	dir, err := P().DataDir()
+	if err != nil || dir == "" {
+		logWarn("gameoverlay", "no data folder for the screen overlay preset: %v", err)
+		return "", false
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		logWarn("gameoverlay", "cannot create %s: %v", dir, err)
+		return "", false
+	}
+	ext := probe.Ext
+	if ext == "" {
+		ext = "glslp"
+	}
+	path := filepath.Join(dir, gameOverlayPresetName+"."+ext)
+	text := videoFilterPresetText(shader, lookLaunchParams(system, mode, shader))
+	tmp := path + ".tmp"
+	if err := writeFileSynced(tmp, []byte(text), 0o644); err != nil {
+		_ = os.Remove(tmp)
+		logWarn("gameoverlay", "cannot write %s: %v", path, err)
+		return "", false
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		logWarn("gameoverlay", "cannot replace %s: %v", path, err)
+		return "", false
+	}
+	return path, true
+}
+
+// gameOverlayInvalidate drops the paused picture's texture so the next menu
+// frame is rebuilt clean. Main thread.
 func gameOverlayInvalidate() {
 	if gaOverlay.tex != nil {
 		_ = gaOverlay.tex.Destroy()
@@ -131,143 +243,4 @@ func gameOverlayInvalidate() {
 	}
 	gaOverlay.texW, gaOverlay.texH = 0, 0
 	gaOverlay.texFailed = false
-}
-
-// gameOverlayApply returns the game picture with the effect drawn on it, or
-// src itself for Off (or no picture). It never changes src: the next effect
-// starts again from the clean frame. Pure apart from the allocation.
-func gameOverlayApply(src *image.RGBA, mode string) *image.RGBA {
-	mode = normaliseGameOverlay(mode)
-	if src == nil || len(src.Pix) == 0 || mode == gameOverlayOff {
-		return src
-	}
-	w, h := src.Rect.Dx(), src.Rect.Dy()
-	if w <= 0 || h <= 0 {
-		return src
-	}
-	dst := image.NewRGBA(src.Rect)
-	switch mode {
-	case "crt":
-		gameOverlayCRT(src, dst, w, h)
-	case "scanlines":
-		gameOverlayScanlines(src, dst, w, h)
-	case "pt":
-		gameOverlayPT(src, dst, w, h)
-	case "lcd":
-		gameOverlayLCD(src, dst, w, h)
-	default:
-		return src
-	}
-	return dst
-}
-
-// gameOverlaySetPixel writes one opaque RGBA pixel at (x, y) inside dst.
-func gameOverlaySetPixel(dst *image.RGBA, x, y int, r, g, b uint8) {
-	i := dst.PixOffset(dst.Rect.Min.X+x, dst.Rect.Min.Y+y)
-	dst.Pix[i], dst.Pix[i+1], dst.Pix[i+2], dst.Pix[i+3] = r, g, b, 255
-}
-
-// gameOverlaySrcPixel reads one RGBA pixel at (x, y) inside src.
-func gameOverlaySrcPixel(src *image.RGBA, x, y int) (r, g, b uint8) {
-	i := src.PixOffset(src.Rect.Min.X+x, src.Rect.Min.Y+y)
-	return src.Pix[i], src.Pix[i+1], src.Pix[i+2]
-}
-
-// gameOverlayScanlines darkens every other row, so the lines are visible over
-// dark and bright parts of the picture alike.
-func gameOverlayScanlines(src, dst *image.RGBA, w, h int) {
-	for y := 0; y < h; y++ {
-		dark := y%2 == 1
-		for x := 0; x < w; x++ {
-			r, g, b := gameOverlaySrcPixel(src, x, y)
-			if dark {
-				r, g, b = r*11/16, g*11/16, b*11/16
-			}
-			gameOverlaySetPixel(dst, x, y, r, g, b)
-		}
-	}
-}
-
-// gameOverlayCRT is the old television: scanlines, a slight warm tint, a
-// soft horizontal bleed and dark corners.
-func gameOverlayCRT(src, dst *image.RGBA, w, h int) {
-	for y := 0; y < h; y++ {
-		dark := y%2 == 1
-		vy := (2*y - h + 1) * 100 / h
-		if vy < 0 {
-			vy = -vy
-		}
-		for x := 0; x < w; x++ {
-			r, g, b := gameOverlaySrcPixel(src, x, y)
-			// Soft horizontal bleed: a little of each neighbour.
-			if x > 0 && x+1 < w {
-				lr, lg, lb := gameOverlaySrcPixel(src, x-1, y)
-				rr, rg, rb := gameOverlaySrcPixel(src, x+1, y)
-				r = uint8((int(r)*6 + int(lr) + int(rr)) / 8)
-				g = uint8((int(g)*6 + int(lg) + int(rg)) / 8)
-				b = uint8((int(b)*6 + int(lb) + int(rb)) / 8)
-			}
-			if dark {
-				r, g, b = r*12/16, g*12/16, b*12/16
-			}
-			// Warm picture.
-			r = uint8(minInt(255, int(r)*108/100))
-			b = uint8(int(b) * 92 / 100)
-			// Dark corners (vignette).
-			vx := (2*x - w + 1) * 100 / w
-			if vx < 0 {
-				vx = -vx
-			}
-			d2 := vx*vx + vy*vy
-			if d2 > 3200 {
-				cut := minInt(45, (d2-3200)/45)
-				keep := 100 - cut
-				r, g, b = uint8(int(r)*keep/100), uint8(int(g)*keep/100), uint8(int(b)*keep/100)
-			}
-			gameOverlaySetPixel(dst, x, y, r, g, b)
-		}
-	}
-}
-
-// gameOverlayPT is "pixel transparency": each 3×3 cell keeps a bright pixel
-// and blends its border with the dark backing, as the Game Boy screen shader
-// does over its backing.
-func gameOverlayPT(src, dst *image.RGBA, w, h int) {
-	for y := 0; y < h; y++ {
-		borderY := y%3 == 2
-		for x := 0; x < w; x++ {
-			r, g, b := gameOverlaySrcPixel(src, x, y)
-			if borderY || x%3 == 2 {
-				// See-through border: 60% of the dark backing shows through.
-				r = uint8((int(r)*40 + 8*60) / 100)
-				g = uint8((int(g)*40 + 9*60) / 100)
-				b = uint8((int(b)*40 + 14*60) / 100)
-			} else if x%3 == 0 && y%3 == 0 {
-				// The pixel's hot corner: a touch brighter.
-				r = uint8(minInt(255, int(r)*110/100))
-				g = uint8(minInt(255, int(g)*110/100))
-				b = uint8(minInt(255, int(b)*110/100))
-			}
-			gameOverlaySetPixel(dst, x, y, r, g, b)
-		}
-	}
-}
-
-// gameOverlayLCD darkens the cell borders every 3 pixels and keeps a cool
-// panel tint, like a handheld LCD's dot grid.
-func gameOverlayLCD(src, dst *image.RGBA, w, h int) {
-	for y := 0; y < h; y++ {
-		lineY := y%3 == 2
-		for x := 0; x < w; x++ {
-			r, g, b := gameOverlaySrcPixel(src, x, y)
-			if lineY || x%3 == 2 {
-				r, g, b = r*9/16, g*9/16, b*10/16
-			} else {
-				// A faint green-blue cast of the LCD panel.
-				g = uint8(minInt(255, int(g)*104/100))
-				b = uint8(minInt(255, int(b)*106/100))
-			}
-			gameOverlaySetPixel(dst, x, y, r, g, b)
-		}
-	}
 }
