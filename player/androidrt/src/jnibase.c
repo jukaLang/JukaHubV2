@@ -5087,11 +5087,14 @@ static int classForNamePlatform(const char *n) {
 IMPL(class_forName) {
     const char *name = ARGS(0);
     ApakJClass *k;
+    /* A DEX loader the app built itself can hold classes the APK does not
+     * list, so a name it is asked for cannot be refused from the APK alone. */
+    int dexLoader = c->nargs > 2 && ARG(2) && apak_jniIsInstance(ARG(2), "dalvik/system/BaseDexClassLoader");
     /* Class.forName is also the probe optional libraries use: a class that
      * is neither in the framework nor in this APK must throw
      * ClassNotFoundException, not answer a phantom. kotlinx-coroutines'
      * FastServiceLoader checks for TestMainDispatcherFactory that way. */
-    if (name && !apak_jniClassIsDefined(name) && !classForNamePlatform(name)) {
+    if (name && !dexLoader && !apak_jniClassIsDefined(name) && !classForNamePlatform(name)) {
         apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name);
         return;
     }
@@ -5099,8 +5102,7 @@ IMPL(class_forName) {
     /* Class.forName(name, false, loader) — with one of the app's own DEX
      * loaders, the class is the app's Java: resolve it the way that loader
      * does (a phantom, whose members answer defaults). */
-    if (!k && c->nargs > 2 && ARG(2) && apak_jniIsInstance(ARG(2), "dalvik/system/BaseDexClassLoader"))
-        k = apak_jniLoadDexClass(name);
+    if (!k && dexLoader) k = apak_jniLoadDexClass(name);
     if (!k) {
         apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name ? name : "(null)");
         return;
@@ -13891,7 +13893,7 @@ typedef struct {
 static void hmapOrderPush(hmap *m, ApakJObject *k) {
     ApakJObject **grown;
     size_t cap;
-    if (!m || !k) return;
+    if (!m) return; /* a null key is a key: it takes its place in the order */
     if (m->norder == m->capOrder) {
         cap = m->capOrder ? m->capOrder * 2 : 16;
         grown = (ApakJObject **)realloc(m->order, cap * sizeof *grown);
@@ -14258,7 +14260,7 @@ IMPL(hmapiter_next) {
     for (; it->at < m->norder;) {
         ApakJObject *key = m->order[it->at++];
         size_t at = 0;
-        if (!key || !hmapFind(m, key, hmapHash(key), &at)) continue;
+        if (!hmapFind(m, key, hmapHash(key), &at)) continue;
         i = at;
         it->lastAt = i;
         it->hasLast = 1;
@@ -19971,7 +19973,7 @@ IMPL(str_lastIndexOfFrom) {
 }
 IMPL(str_matches) {
     const char *rx = ARGS(0);
-    const char *inp = apak_jniStringChars(c->self);
+    const char *inp = apak_jniStringUtf(c->self);
     char err[160];
     int at = 0, *caps, r, n;
     JreProg *prog;
@@ -22471,17 +22473,15 @@ IMPL(sys_getenvAll) {
         return;
     }
     m = hmapOf(map);
-    for (i = 0; environ && environ[i] && i < 256; i++) {
+    for (i = 0; environ && environ[i]; i++) {
         const char *eq = strchr(environ[i], '=');
-        char name[128];
+        char *name;
         ApakJObject *k, *v, *old;
-        size_t n;
-        if (!eq) continue;
-        n = (size_t)(eq - environ[i]);
-        if (n == 0 || n >= sizeof name) continue;
-        memcpy(name, environ[i], n);
-        name[n] = '\0';
+        if (!eq || eq == environ[i]) continue;
+        name = strndup(environ[i], (size_t)(eq - environ[i]));
+        if (!name) continue;
         k = apak_jniNewString(name);
+        free(name);
         v = apak_jniNewString(eq + 1);
         if (k && v) {
             /* The map takes its own reference; a freshly created object has
@@ -41271,9 +41271,20 @@ static void defineWindowInsetsStatics(void) {
     apak_jniStaticSet("android/view/WindowInsets", "CONSUMED", v);
 }
 
+/* A kObject row only says that a class exists: it must not replace the
+ * constructor, toString or equals that a fuller row already gave it, in
+ * whichever order the tables list the two. */
+static void defineKeepingImpls(const ApakJClassDef *defs) {
+    size_t i;
+    for (i = 0; defs && defs[i].name; i++) {
+        if (defs[i].methods == kObject) apak_jniDefineFill(&defs[i]);
+        else apak_jniDefine(&defs[i]);
+    }
+}
+
 void apak_jniDefineBase(void) {
-    apak_jniDefineAll(kBase);
-    apak_jniDefineAll(kLate);
+    defineKeepingImpls(kBase);
+    defineKeepingImpls(kLate);
     /* After the classes, because an interface row names a class that must
      * already exist: this is what makes `instanceof java.util.Set` answer
      * true for a HashSet, and false for a HashMap. */

@@ -588,7 +588,7 @@ static ApakJField *newFieldLocked(ApakJClass *c, const char *name, const char *s
     return f;
 }
 
-void apak_jniDefine(const ApakJClassDef *def) {
+static void defineClass(const ApakJClassDef *def, int fillOnly) {
     ApakJClass *c;
     size_t i;
     if (!def || !def->name) return;
@@ -615,6 +615,9 @@ void apak_jniDefine(const ApakJClassDef *def) {
             if (m->isStatic == md->isStatic && strcmp(m->name, md->name) == 0 && strcmp(m->sig, md->sig) == 0)
                 existing = m;
         }
+        if (existing && fillOnly && !existing->phantom) {
+            continue;
+        }
         if (existing) {
             existing->impl = md->impl;
             existing->phantom = 0;
@@ -632,6 +635,10 @@ void apak_jniDefine(const ApakJClassDef *def) {
     }
     unlock();
 }
+
+void apak_jniDefine(const ApakJClassDef *def) { defineClass(def, 0); }
+
+void apak_jniDefineFill(const ApakJClassDef *def) { defineClass(def, 1); }
 
 void apak_jniDefineAll(const ApakJClassDef *defs) {
     size_t i;

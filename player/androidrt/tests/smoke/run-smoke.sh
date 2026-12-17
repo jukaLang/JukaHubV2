@@ -634,7 +634,7 @@ PRBIN="$WORK/present-rect"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/present_rect_test.c" \
     "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
-    "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" \
+    "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" "$SRC/shotflash.c" \
     -o "$PRBIN" $JNILIBS -pthread -lm
 run_to "$WORK/present-rect.log" "$PRBIN"
 if grep -q '^SKIP: ' "$WORK/present-rect.log"; then

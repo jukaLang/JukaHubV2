@@ -9,6 +9,10 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (AndroidRT Java runtime)
+
+- **Java behaviour that Android apps rely on now answers correctly, and the AndroidRT smoke suite links again.** The `present_rect` test did not link without `shotflash.c`, which stopped the whole suite. `String.matches` compared only the first character. A class registered a second time by a placeholder table lost its real constructors, `toString`, `equals` and `hashCode` (among them `Random`, `Calendar`, `URI`, `LinkedList` and the NIO buffers). `HashMap` iteration skipped the null key. `System.getenv()` stopped after 256 variables. `Class.forName` through an app's own DEX loader threw `ClassNotFoundException`. An exception from a static initialiser was cleared before the code that first used the class could catch it. Checked on a PC with the smoke suite, not on a handheld.
+
 ### Fixed (quick menu and wake screen)
 
 - **The stock quick menu is closed by JukaHub itself, and the firmware no longer fights JukaHub for the screen around sleep.** Reported: after a JukaHub restart the TrimUI quick menu showed and could not be closed while every press went to JukaHub; the screen turned on at random, or failed to turn off, around wake. Only `launch.sh` closed `trimui_osdd`, so JukaHub now closes it too, once a second (`player/firmwareosd.go`); `launch.sh` starts it again when the stock menu comes back. During a sleep JukaHub started, the power key is grabbed so stock `keymon` cannot take the wake press for a new sleep (`player/powerkeygrab.go`). A firmware sleep while the dock's screen is off now wakes to a lit screen. Not checked on a handheld.
