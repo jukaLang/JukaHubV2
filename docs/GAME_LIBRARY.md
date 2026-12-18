@@ -1374,8 +1374,22 @@ other port, with the heavy-game boost, and on a Smart Pro it carries
 window for the screen, which upstream added for this chip. Tick the kit's
 **Precache shaders** box when it offers one, so the game's shaders are built
 on the PC and its first start here is faster. The Emulators page's
-**Pocket Native (3DS)** tile fetches the kit to the card and lists the 3DS
-files ready to drop on it. The other is Azahar's libretro core —
+**Pocket Native (3DS)** tile fetches the kit and lists the 3DS files ready to
+build: on the handheld its **Get kit…** sheet offers the Linux AppImage or the
+Windows `.exe` to carry to a PC, and it lists `.3ds`, `.cci`, `.cia`, `.zcci`
+and `.zcia` files (the five formats the kit accepts). On a Windows PC the same
+tile downloads Pocket Native's folder kit (`pocket-native-kit-<version>.zip`),
+unpacks it into JukaHub's data folder, finds the dumps in the library's
+`Roms/3DS` folders and mounted cards' `Roms/3DS`, and runs the kit's own
+`scripts/build.ps1` for them from **Build games…**. A dump on a mounted card
+builds straight into that card's `Roms/Ports/Pocket Native`, ready for the
+handheld's **Ports** panel and this library; a dump elsewhere goes to
+`pocket-native-build` in the data folder. A `.cia`, `.zcia` or encrypted
+`.3ds`/`.cci` needs `aes_keys.txt` beside the dump (or in the kit folder):
+JukaHub passes it to the kit instead of letting its picker open, and stops with
+that instruction when none is there. The first build downloads the Zig C
+compiler once, and the build runs off the event thread with its output in
+`data/pocket-native-kit/build.log`. The other is Azahar's libretro core —
 the Citra fork (`github.com/azahar-emu/azahar`) — and it is **experimental**:
 the core expects 2 GB of RAM and a Vulkan driver, and a Smart Pro has 1 GB,
 so only the lightest games reach playable speed. JukaHub does not install it

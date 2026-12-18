@@ -1024,10 +1024,9 @@ func deviceEmulatorEntries(emuRoots []string, romsRoot, coresDir string) []emuEn
 	}
 	// Pocket Native is the one way a 3DS game plays on this chip: the kit that
 	// rebuilds it is a PC program, and the tile gets it onto the card and names
-	// the files to build (pocketnative_kit.go).
-	if !IsWindows() {
-		add(pocketNativeEntry())
-	}
+	// the files to build (pocketnative_kit.go). On Windows it also downloads the
+	// folder kit and runs its build tools for the player (pocketnative_build.go).
+	add(pocketNativeEntry())
 	if IsTrimuiDevice() {
 		for _, row := range emuPublishedCoreRows(emuPublishedCores(), installed, byName) {
 			add(row)

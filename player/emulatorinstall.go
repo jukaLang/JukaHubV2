@@ -421,8 +421,9 @@ func startEmulatorInstall(e emuEntry) {
 		return
 	}
 	if pocketNativeTile(e) {
-		// The 3DS tile fetches the PC kit to the card (pocketnative_kit.go).
-		pocketNativeStartKitInstall()
+		// The 3DS tile fetches the PC kit (pocketnative_kit.go) or opens the
+		// kit folder on a PC (pocketnative_build.go).
+		pocketNativeKitActivate()
 		return
 	}
 	if ps2Tile(e) {
@@ -1465,7 +1466,7 @@ func startEmulatorRollback() {
 		return
 	}
 	if pocketNativeTile(e) {
-		pocketNativeStartKitInstall()
+		pocketNativeKitActivate()
 		return
 	}
 	if e.Managed {

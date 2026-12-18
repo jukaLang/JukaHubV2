@@ -550,18 +550,9 @@ func brwCardKey(config *Config, elem Element, e *sdl.KeyboardEvent) bool {
 // it.
 func brwPageTap(config *Config, elem Element, mx, my int32) bool {
 	if brwGame.active && brwGame.variable == elem.Variable {
-		// The online pill is painted over the game and its sheet, so it takes
-		// a tap first.
-		if brwGame.pill.W > 0 && pointInRect(mx, my, brwGame.pill) {
-			brwGameStop(config, elem, true)
-			return true
-		}
-		if jlandSheetOpen() {
-			return jlandSheetTap(config, mx, my)
-		}
-		// A held mouse button is read by the game every frame; a tap (which
-		// never shows in that state) is handed over here.
-		return jlandTap(brwGame.view, mx, my)
+		handled := true
+		jlandGuardMain("browser JukaLand tap", func() { handled = brwPageTapGame(config, elem, mx, my) })
+		return handled
 	}
 	f, ok := brwFailureFor(elem.Variable)
 	if !ok {
@@ -630,17 +621,9 @@ func brwWrapped(font *ttf.Font, text string, width int32, maxLines int) []string
 // strip is the cookie strip's height under the page, which the game takes too.
 func brwDrawPageState(r *sdl.Renderer, config *Config, elem Element, page sdl.Rect, strip int32) bool {
 	if brwGame.active && brwGame.variable == elem.Variable {
-		if !brwBrowserFocused(config, elem) {
-			brwGameEnd(config)
-		} else {
-			view := page
-			view.H += strip
-			brwGame.view = view
-			jlandRT.noPointer = sdl.Rect{}
-			jlandTick(config, view, false)
-			jlandDraw(r, config, view, view.Y+view.H-10)
-			jlandDrawOverlays(r, config, view, view.Y+view.H-10)
-			brwDrawOnlinePill(r, config, view)
+		drawn := false
+		jlandGuardMain("browser JukaLand frame", func() { drawn = brwDrawGamePage(r, config, elem, page, strip) })
+		if drawn {
 			return true
 		}
 	}
@@ -849,6 +832,10 @@ func brwGameActive() bool { return brwGame.active }
 
 // brwGameStart opens JukaLand in the page area.
 func brwGameStart(elem Element) {
+	jlandGuardMain("browser JukaLand start", func() { brwGameStartMain(elem) })
+}
+
+func brwGameStartMain(elem Element) {
 	jlandSession()
 	brwGame.active = true
 	brwGame.variable = elem.Variable
@@ -863,6 +850,10 @@ func brwGameStart(elem Element) {
 // brwGameEnd stops the game without a sound (a navigation or a focus change
 // took the page away) and saves the world.
 func brwGameEnd(config *Config) {
+	jlandGuardMain("browser JukaLand end", func() { brwGameEndMain(config) })
+}
+
+func brwGameEndMain(config *Config) {
 	if !brwGame.active {
 		return
 	}
@@ -889,8 +880,47 @@ func brwGameStop(config *Config, elem Element, reload bool) {
 	}
 }
 
+// brwPageTapGame handles a tap while the embedded JukaLand owns the page: the
+// online pill and its sheet take it first, then the world.
+func brwPageTapGame(config *Config, elem Element, mx, my int32) bool {
+	// The online pill is painted over the game and its sheet, so it takes
+	// a tap first.
+	if brwGame.pill.W > 0 && pointInRect(mx, my, brwGame.pill) {
+		brwGameStop(config, elem, true)
+		return true
+	}
+	if jlandSheetOpen() {
+		return jlandSheetTap(config, mx, my)
+	}
+	// A held mouse button is read by the game every frame; a tap (which
+	// never shows in that state) is handed over here.
+	return jlandTap(brwGame.view, mx, my)
+}
+
+// brwDrawGamePage frames and draws the embedded JukaLand, or ends it when the
+// page lost focus (false lets the caller paint the page's own state).
+func brwDrawGamePage(r *sdl.Renderer, config *Config, elem Element, page sdl.Rect, strip int32) bool {
+	if !brwBrowserFocused(config, elem) {
+		brwGameEnd(config)
+		return false
+	}
+	view := page
+	view.H += strip
+	brwGame.view = view
+	jlandRT.noPointer = sdl.Rect{}
+	jlandTick(config, view, false)
+	jlandDraw(r, config, view, view.Y+view.H-10)
+	jlandDrawOverlays(r, config, view, view.Y+view.H-10)
+	brwDrawOnlinePill(r, config, view)
+	return true
+}
+
 // brwGamePad forwards a pad press to the game; B leaves it.
 func brwGamePad(config *Config, elem Element, e *sdl.ControllerButtonEvent) {
+	jlandGuardMain("browser JukaLand pad", func() { brwGamePadMain(config, elem, e) })
+}
+
+func brwGamePadMain(config *Config, elem Element, e *sdl.ControllerButtonEvent) {
 	if jlandHandlePad(config, e) == jlandWantsBack {
 		brwGameStop(config, elem, true)
 	}
@@ -898,6 +928,10 @@ func brwGamePad(config *Config, elem Element, e *sdl.ControllerButtonEvent) {
 
 // brwGameKey forwards a key press to the game; Esc leaves it.
 func brwGameKey(config *Config, elem Element, e *sdl.KeyboardEvent) {
+	jlandGuardMain("browser JukaLand key", func() { brwGameKeyMain(config, elem, e) })
+}
+
+func brwGameKeyMain(config *Config, elem Element, e *sdl.KeyboardEvent) {
 	if jlandHandleKey(config, e) == jlandWantsBack {
 		brwGameStop(config, elem, true)
 	}

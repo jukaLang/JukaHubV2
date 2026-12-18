@@ -753,6 +753,12 @@ func jlandStepQuick(delta int) {
 // jlandSheetTap takes a click or tap at (mx, my). It reports whether a sheet
 // was there to take it.
 func jlandSheetTap(config *Config, mx, my int32) bool {
+	handled := jlandUI.sheet != jlandSheetNone
+	jlandGuardMain("JukaLand sheet tap", func() { handled = jlandSheetTapMain(config, mx, my) })
+	return handled
+}
+
+func jlandSheetTapMain(config *Config, mx, my int32) bool {
 	if jlandUI.sheet == jlandSheetNone {
 		return false
 	}

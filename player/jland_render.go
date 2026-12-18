@@ -551,6 +551,10 @@ func jlandViewportFor(view sdl.Rect) jlandViewport {
 // jlandDraw paints the session into view. hudBottom is the y the hotbar sits
 // on (the standalone screen keeps it above its footer band).
 func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
+	jlandGuardMain("JukaLand draw", func() { jlandDrawMain(r, config, view, hudBottom) })
+}
+
+func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
 	g := jlandRT.game
 	if r == nil || g == nil || g.World == nil || view.W <= 0 || view.H <= 0 {
 		return
@@ -641,10 +645,12 @@ func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) 
 // which read as chat that never appears. The pause sheet has always been
 // drawn after the footer for the same reason (jukaland.go).
 func jlandDrawOverlays(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
-	jlandDrawChatFeed(r, config, view, hudBottom)
-	if jlandSheetOpen() {
-		jlandDrawSheet(r, config, view)
-	}
+	jlandGuardMain("JukaLand overlays", func() {
+		jlandDrawChatFeed(r, config, view, hudBottom)
+		if jlandSheetOpen() {
+			jlandDrawSheet(r, config, view)
+		}
+	})
 }
 
 // jlandRemoteShirts are the colours friends' characters wear. One is picked

@@ -39,6 +39,13 @@ func jlandSceneView() sdl.Rect {
 type jukaScene struct{ sceneBase }
 
 func (jukaScene) render(r *sdl.Renderer, c *Config) bool {
+	// The world runs on the main thread: a fault in it must not end the app
+	// (jland_guard.go).
+	jlandGuardMain("JukaLand screen draw", func() { jukaSceneRender(r, c) })
+	return true
+}
+
+func jukaSceneRender(r *sdl.Renderer, c *Config) {
 	view := jlandSceneView()
 	band := sceneFooterBand()
 	// The footer band floats over the world's bottom edge; a click on it is
@@ -64,16 +71,20 @@ func (jukaScene) render(r *sdl.Renderer, c *Config) bool {
 	if jlandRT.paused {
 		jlandDrawPause(r, c)
 	}
-	return true
 }
 
 func (jukaScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
+	jlandGuardMain("JukaLand key input", func() { jukaSceneKey(e, c) })
+	return true
+}
+
+func jukaSceneKey(e *sdl.KeyboardEvent, c *Config) {
 	if e == nil || e.Type != sdl.KEYDOWN {
-		return true
+		return
 	}
 	if jlandRT.paused {
 		jlandPauseKey(e, c)
-		return true
+		return
 	}
 	switch jlandHandleKey(c, e) {
 	case jlandWantsBack:
@@ -81,16 +92,20 @@ func (jukaScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	case jlandWantsPause:
 		jlandSetPaused(true)
 	}
-	return true
 }
 
 func (jukaScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool {
+	jlandGuardMain("JukaLand pad input", func() { jukaScenePad(e, c) })
+	return true
+}
+
+func jukaScenePad(e *sdl.ControllerButtonEvent, c *Config) {
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
-		return true
+		return
 	}
 	if jlandRT.paused {
 		jlandPausePad(e, c)
-		return true
+		return
 	}
 	switch jlandHandlePad(c, e) {
 	case jlandWantsBack:
@@ -98,7 +113,6 @@ func (jukaScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool 
 	case jlandWantsPause:
 		jlandSetPaused(true)
 	}
-	return true
 }
 
 func init() {
@@ -112,6 +126,12 @@ func init() {
 // the JukaLand screen and on the Browser's offline JukaLand page. A notch up
 // (away from the user) goes to older lines, as L1 / Page Up does.
 func jlandSceneWheel(dy int32) bool {
+	handled := false
+	jlandGuardMain("JukaLand wheel", func() { handled = jlandSceneWheelMain(dy) })
+	return handled
+}
+
+func jlandSceneWheelMain(dy int32) bool {
 	if dy == 0 || virtualKeyboardActive || jlandUI.sheet != jlandSheetChat {
 		return false
 	}

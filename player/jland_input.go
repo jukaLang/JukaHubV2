@@ -390,6 +390,12 @@ func jlandPointer(config *Config, g *jlandGame, view sdl.Rect, now uint64, mine,
 // a press the poll is already following is left to it. It reports whether the
 // point was the game's.
 func jlandTap(view sdl.Rect, mx, my int32) bool {
+	handled := false
+	jlandGuardMain("JukaLand tap", func() { handled = jlandTapMain(view, mx, my) })
+	return handled
+}
+
+func jlandTapMain(view sdl.Rect, mx, my int32) bool {
 	rt := &jlandRT
 	if !pointInRect(mx, my, view) || (rt.noPointer.W > 0 && pointInRect(mx, my, rt.noPointer)) {
 		return false
@@ -439,6 +445,13 @@ func jlandTap(view sdl.Rect, mx, my int32) bool {
 // row while paused, the world otherwise. The header (its Back pill) is handled
 // before this runs, and the footer band is not part of the world.
 func jlandSceneClick(mx, my int32, config *Config) bool {
+	// On a panic the click is consumed: JukaLand was the scene that failed.
+	handled := true
+	jlandGuardMain("JukaLand click", func() { handled = jlandSceneClickMain(mx, my, config) })
+	return handled
+}
+
+func jlandSceneClickMain(mx, my int32, config *Config) bool {
 	if config == nil || currentSceneIndex < 0 || currentSceneIndex >= len(config.Scenes) ||
 		config.Scenes[currentSceneIndex].Name != "JukaLand" {
 		return false
@@ -476,6 +489,10 @@ func jlandSyncPointer() {
 // autosave. paused freezes the world but keeps the input state current, so a
 // button held across a pause does not fire as a fresh press afterwards.
 func jlandTick(config *Config, view sdl.Rect, paused bool) {
+	jlandGuardMain("JukaLand tick", func() { jlandTickMain(config, view, paused) })
+}
+
+func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 	g := jlandSession()
 	// The session may hand back another world (a joiner's first frame, or a
 	// resync after an edit the host refused), so the tick uses what it returns.
@@ -739,6 +756,12 @@ func jlandChatTriggerTick(l2 bool, now uint64) {
 // screen that forwarded the press: the JukaLand screen leaves or pauses, the
 // browser goes back to its offline card.
 func jlandHandlePad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
+	out := jlandHandled
+	jlandGuardMain("JukaLand pad button", func() { out = jlandHandlePadMain(config, e) })
+	return out
+}
+
+func jlandHandlePadMain(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return jlandIgnored
 	}
@@ -784,6 +807,12 @@ func jlandHandlePad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 // jlandHandleKey answers a key press. Esc / Backspace / B ask to leave and P
 // asks to pause, as on the pad.
 func jlandHandleKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
+	out := jlandHandled
+	jlandGuardMain("JukaLand key", func() { out = jlandHandleKeyMain(config, e) })
+	return out
+}
+
+func jlandHandleKeyMain(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 	if e == nil || e.Type != sdl.KEYDOWN {
 		return jlandIgnored
 	}
@@ -869,7 +898,12 @@ var (
 
 // jlandSceneHints are the JukaLand screen's footer hints for the input in use,
 // as a copy the footer may trim.
-func jlandSceneHints() []FooterHint {
+func jlandSceneHints() (hints []FooterHint) {
+	jlandGuardMain("JukaLand footer hints", func() { hints = jlandSceneHintsMain() })
+	return hints
+}
+
+func jlandSceneHintsMain() []FooterHint {
 	hints := jlandPadHints
 	switch {
 	case jlandSheetOpen():

@@ -225,7 +225,7 @@ func pocketNativeGameCount() int {
 		return cache.n
 	}
 	cache.scans++
-	cache.n = len(pocketNativeLaunchers(portRoots(portMasterSDRoot)))
+	cache.n = len(pocketNativeLaunchers(pocketNativePortRoots()))
 	cache.at = time.Now()
 	cache.ok = true
 	return cache.n

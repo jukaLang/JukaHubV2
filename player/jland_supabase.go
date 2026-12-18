@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,9 +15,21 @@ const (
 	jlandSupabaseKey = "sb_publishable_e070JwxiNVGUt4gRCWmjuw_NqSDrTTG"
 )
 
-var jlandSupabaseEnabled bool
+// jlandSupabaseEnabled is set by the connect worker and read by the post and
+// delete workers, so it is atomic (one writer, several readers).
+var jlandSupabaseEnabled atomic.Bool
 
 func jlandSupabaseConnect() {
+	// The game belongs to the main thread: read the world facts the worker
+	// needs here, before the goroutine starts, so no worker touches
+	// main-thread state (the world can be replaced while it runs).
+	var (
+		seed int64
+		w, h int
+	)
+	if g := jlandRT.game; g != nil && g.World != nil {
+		seed, w, h = g.Seed, g.World.W, g.World.H
+	}
 	go func() {
 		req, err := http.NewRequest("GET", jlandSupabaseURL+"/rest/v1/jukaland_worlds?select=id&limit=1", nil)
 		if err != nil {
@@ -31,10 +44,10 @@ func jlandSupabaseConnect() {
 		defer resp.Body.Close()
 		io.Copy(io.Discard, resp.Body)
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			jlandSupabaseEnabled = true
+			jlandSupabaseEnabled.Store(true)
 			logInfo("jukaland", "supabase connected")
-			if g := jlandRT.game; g != nil && g.World != nil {
-				jlandSupabaseEnsureWorld(g.Seed, g.World.W, g.World.H)
+			if w > 0 && h > 0 {
+				jlandSupabaseEnsureWorld(seed, w, h)
 			}
 		} else {
 			logWarn("jukaland", "supabase connect status %d", resp.StatusCode)
@@ -50,7 +63,7 @@ func jlandSupabaseHeaders(req *http.Request) {
 
 func jlandSupabasePost(path string, body any, prefer string) {
 	go func() {
-		if !jlandSupabaseEnabled {
+		if !jlandSupabaseEnabled.Load() {
 			return
 		}
 		b, err := json.Marshal(body)
@@ -80,7 +93,7 @@ func jlandSupabasePost(path string, body any, prefer string) {
 
 func jlandSupabaseDelete(path string) {
 	go func() {
-		if !jlandSupabaseEnabled {
+		if !jlandSupabaseEnabled.Load() {
 			return
 		}
 		req, err := http.NewRequest("DELETE", jlandSupabaseURL+path, nil)
