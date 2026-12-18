@@ -752,9 +752,8 @@ func gameReadyRender(renderer *sdl.Renderer, config *Config) {
 			continue
 		}
 		b.rect = sdl.Rect{X: bx, Y: by, W: w, H: pillH}
-		ink := ColorTextTertiary()
 		if b.act != tbxActNone {
-			ink = glassAccent()
+			ink := glassAccent()
 			fillRoundedRect(renderer, b.rect.X, b.rect.Y, b.rect.W, b.rect.H, pillH/2, WithAlpha(ink, 36))
 			strokeRoundedRect(renderer, b.rect.X, b.rect.Y, b.rect.W, b.rect.H, pillH/2, 1, WithAlpha(ink, 140))
 		}

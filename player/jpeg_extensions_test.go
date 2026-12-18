@@ -176,6 +176,7 @@ func TestJPEGThemeImagePicker(t *testing.T) {
 	t.Cleanup(func() {
 		// Let a theme-update save started by the install finish first.
 		themeUpdateSaveMu.Lock()
+		//lint:ignore SA2001 taking the lock is the wait
 		themeUpdateSaveMu.Unlock()
 		themeUpdateState.mu.Lock()
 		themeUpdateState.loaded = prevLoaded

@@ -243,7 +243,7 @@ func TestJukaLinuxShelfTaskEntriesFocusMinimizeAndDisappear(t *testing.T) {
 	if got := len(taskEntries()); got != 2 {
 		t.Fatalf("a minimized window's task entry disappeared: %d entries for 2 windows", got)
 	}
-	sid, sx, sy, ok = taskHit(settings)
+	_, sx, sy, ok = taskHit(settings)
 	if !ok {
 		t.Fatal("the minimized Settings window has no shelf task entry")
 	}

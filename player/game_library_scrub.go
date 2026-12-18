@@ -50,6 +50,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -120,11 +121,8 @@ func libraryScrubMonth(t time.Time, none string) string {
 // libraryScrubLetter is the first letter of a name, upper case, or "#" for a
 // name that starts with a digit or a symbol.
 func libraryScrubLetter(name string) string {
-	for _, r := range strings.TrimSpace(name) {
-		if unicode.IsLetter(r) {
-			return string(unicode.ToUpper(r))
-		}
-		return "#"
+	if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(name)); unicode.IsLetter(r) {
+		return string(unicode.ToUpper(r))
 	}
 	return "#"
 }

@@ -107,9 +107,7 @@ func webFilterLengthValue(s string) (float64, bool) {
 	if s == "" {
 		return 0, false
 	}
-	if strings.HasSuffix(s, "px") {
-		s = strings.TrimSuffix(s, "px")
-	}
+	s = strings.TrimSuffix(s, "px")
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false

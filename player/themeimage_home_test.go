@@ -17,7 +17,8 @@ func TestImageThemeID(t *testing.T) {
 	if got := imageThemeID("!!!.png"); len(got) < 10 {
 		t.Fatalf("id for an unnamed picture = %q", got)
 	}
-	if imageThemeID("a.png") != imageThemeID("a.png") {
+	first, again := imageThemeID("a.png"), imageThemeID("a.png")
+	if first != again {
 		t.Fatal("the same path produced two ids")
 	}
 }

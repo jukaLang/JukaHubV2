@@ -81,7 +81,8 @@ func powerKeyGrabDevices(on bool) bool {
 			continue
 		}
 		var ioErr error
-		if err := conn.Control(func(fd uintptr) { ioErr = unix.IoctlSetInt(int(fd), eviocGrab, value) }); err == nil {
+		err = conn.Control(func(fd uintptr) { ioErr = unix.IoctlSetInt(int(fd), eviocGrab, value) })
+		if err == nil {
 			err = ioErr
 		}
 		if err != nil {

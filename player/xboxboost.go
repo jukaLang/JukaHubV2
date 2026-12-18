@@ -448,9 +448,7 @@ func (s *xboxBoostSession) applyLocked(plan []saverSysfsWrite) {
 	// What the plan wanted and did not write: a node that is not there, or one
 	// that offers nothing to raise, is a fact for the log rather than a line
 	// missing from the details.
-	for _, note := range xboxBoostPlanNotes(s.target, s.writes) {
-		s.details = append(s.details, note)
-	}
+	s.details = append(s.details, xboxBoostPlanNotes(s.target, s.writes)...)
 	marker := s.markerLocked()
 	s.mu.Unlock()
 	xboxBoostSaveMarker(marker)

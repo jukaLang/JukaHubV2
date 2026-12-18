@@ -9,6 +9,10 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (weekly checks)
+
+- **`staticcheck` is clean again, and a refused power-key grab is no longer counted as done.** The weekly run's `staticcheck` step reported about 40 findings (`player/`, including tests), so it could not go green. They are fixed: dead assignments, empty branches, loops that `append(..., x...)` replaces, a redundant `return`, and a few test lines that checked nothing. One was a real bug, in `powerKeyGrabDevices` (`player/powerkey_linux.go`): a failed `EVIOCGRAB` was dropped by a shadowed `err`, so the grab was reported as taken and the stock `keymon` was assumed to be off the key when it was not. New test: `TestPowerKeyGrabDevicesReportsARefusedGrab`. The jland multiplayer test now also checks that chat lines arrive in order, as it already did for edits. `go test -race` over the weekly job's test list passes. Not checked on a handheld.
+
 ### Fixed (AndroidRT Java runtime)
 
 - **Java behaviour that Android apps rely on now answers correctly, and the AndroidRT smoke suite links again.** The `present_rect` test did not link without `shotflash.c`, which stopped the whole suite. `String.matches` compared only the first character. A class registered a second time by a placeholder table lost its real constructors, `toString`, `equals` and `hashCode` (among them `Random`, `Calendar`, `URI`, `LinkedList` and the NIO buffers). `HashMap` iteration skipped the null key. `System.getenv()` stopped after 256 variables. `Class.forName` through an app's own DEX loader threw `ClassNotFoundException`. An exception from a static initialiser was cleared before the code that first used the class could catch it. Checked on a PC with the smoke suite, not on a handheld.

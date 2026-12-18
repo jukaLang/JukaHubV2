@@ -314,6 +314,7 @@ func devCheckTestInstall(t *testing.T, run devCheckRun) {
 		// Wait for a save started by the test so it cannot write into the
 		// temp folder while t.TempDir's cleanup removes it.
 		devCheckWrite.mu.Lock()
+		//lint:ignore SA2001 taking the lock is the wait
 		devCheckWrite.mu.Unlock()
 	})
 }

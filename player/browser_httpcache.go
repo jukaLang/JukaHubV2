@@ -128,10 +128,7 @@ func browserHTTPNoStore(header http.Header) bool {
 			return true
 		}
 	}
-	if strings.TrimSpace(header.Get("Vary")) == "*" {
-		return true
-	}
-	return false
+	return strings.TrimSpace(header.Get("Vary")) == "*"
 }
 
 // browserHTTPCacheRecall returns a stored response, fresh or stale. A stale

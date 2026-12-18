@@ -82,7 +82,7 @@ func TestToastAnimHonoursMotionSetting(t *testing.T) {
 		t.Fatalf("exit end: alpha %d slide %d, want 0/%d", a, s, toastSlide)
 	}
 	// A duration shorter than the exit window never underflows or goes negative.
-	if a, s := toastAnim(50, 100, true); s < 0 || a > 255 {
+	if a, s := toastAnim(50, 100, true); s < 0 {
 		t.Fatalf("short toast: alpha %d slide %d", a, s)
 	}
 	// Past the end the card is gone entirely, never a wrapped distance.

@@ -80,6 +80,11 @@ func TestJlandClientKeepsEveryAnswerWhenTheLoopIsBehind(t *testing.T) {
 			t.Fatalf("edits arrived out of order: %v", revs)
 		}
 	}
+	for i := 1; i < len(chats); i++ {
+		if chats[i-1] > chats[i] {
+			t.Fatalf("chat lines arrived out of order: %v", chats)
+		}
+	}
 	if last := got[len(got)-1].state; last.Rev != answers || last.Room != "Test world" ||
 		len(last.Players) != 1 || last.NextChat != answers+1 {
 		t.Fatalf("the newest answer did not keep the session's state: %+v", last)

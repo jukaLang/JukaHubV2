@@ -1616,9 +1616,6 @@ func jlxDrawBrowser(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow,
 		room = 0
 	}
 	shownText := jlxTailRaw(config, "body", display, room)
-	if b.addrEdit && b.addrFresh && room > 0 {
-		// Fresh focus selects the address: show the hint that typing replaces it.
-	}
 	tw := jlxTextWidthRaw(config, "body", shownText)
 	jlxTextRaw(r, config, "body", shownText, ink, tx, jlxMidY(addrRect.Y, addrRect.H, "body"))
 	if b.addrEdit {

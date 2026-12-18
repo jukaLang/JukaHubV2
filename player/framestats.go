@@ -326,7 +326,7 @@ func (s frameTimeSnapshot) diagnosticsLines() []string {
 		span = " in " + shortDuration(s.Elapsed)
 	}
 	in := s.interactiveSnapshot()
-	interactive := fmt.Sprintf("%d frames (none interactive)", s.Frames)
+	var interactive string
 	switch {
 	case in.Frames == 0:
 		interactive = fmt.Sprintf("none interactive, %d idle redraws (1 fps by design)", s.Idle)
