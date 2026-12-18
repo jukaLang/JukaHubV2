@@ -21,7 +21,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -246,7 +245,7 @@ func ppssppCardBody(st ppssppState, fw ppssppFirmwareInfo, haveFw bool, untested
 	if usingOurs && ppssppBinaryCanResume(active.binary()) {
 		b.WriteString("It saves a PSP game for a power off or a flat battery, and the game starts again exactly there. ")
 	}
-	b.WriteString("JukaHub keeps a newer PPSSPP of its own — its own build of the newest upstream PPSSPP for this model, or the TrimUI build packaged by minui-psp, whichever is newer — and updates it with the Emulator updates setting. ")
+	b.WriteString("JukaHub keeps a newer PPSSPP of its own — JuggyMcNutty's PPSSPP 2.0 build for this model, or the TrimUI build packaged by minui-psp, whichever is newer — and updates it with the Emulator updates setting. ")
 	b.WriteString("Both use the firmware's save folders, so saves and save states carry over either way, and if JukaHub's build does not start, the game opens in the firmware's PPSSPP instead.")
 	if reason, alone := ppssppScreenAloneReason(); alone {
 		b.WriteString(" PSP games get the screen to themselves: JukaHub closes while one plays and comes back when it ends (" + reason)
@@ -297,8 +296,11 @@ func ppssppCheckLine(st ppssppState) string {
 
 // ppssppInstallDetail names where the install button's build comes from.
 func ppssppInstallDetail(latestTag string) string {
+	if ppssppIsResumeTag(latestTag) {
+		return "JukaHub's own save-on-request build (1.20.3)"
+	}
 	if ppssppIsOwnTag(latestTag) {
-		return "JukaHub's own build of upstream PPSSPP"
+		return "JuggyMcNutty's PPSSPP 2.0 build for the PowerVR handhelds"
 	}
 	return "The TrimUI build from minui-psp"
 }
@@ -343,7 +345,7 @@ func openPPSSPPCard(e emuEntry) {
 	// asked to save a PSP game for a power off or a flat battery.
 	if platform == ppssppOwnPlatform && !ppssppActiveCanResume(st) {
 		options = append(options, recoveryOption{icon: "download", title: "Resume PSP games after a power off",
-			detail: "Installs JukaHub's own PPSSPP build, which can save the game for a power off or a flat battery · uses your saves",
+			detail: "Installs JukaHub's own save-on-request PPSSPP build, which can save the game for a power off or a flat battery · uses your saves",
 			run:    func(*Config) { recoveryCardClose(); ppssppStartInstallFrom(tile, true, true) }})
 	}
 
@@ -458,13 +460,16 @@ func ppssppStartInstallFrom(tile string, use, own bool) {
 		// install card or the activity strip stops the transfer.
 		ctx, cancel := context.WithTimeout(installBarRunContext(), 45*time.Minute)
 		defer cancel()
-		fetch := ppssppFetchRelease
+		client := newEmulatorUpdateClient()
+		var rel ppssppRelease
+		var err error
 		if own {
-			fetch = ppssppFetchOwnRelease
-		}
-		rel, err := fetch(ctx, newEmulatorUpdateClient())
-		if err == nil && own && !rel.Resume {
-			err = errors.New("JukaHub's own PPSSPP build cannot save a game for a power off yet — it comes with its next build")
+			// The card's "Resume PSP games after a power off": install a build
+			// whose notes name save-on-request. JukaHub's 2.0 build does not take
+			// the request yet, so its 1.20.3 save-on-request build stands in.
+			rel, err = ppssppFetchResumeInstallRelease(ctx, client)
+		} else {
+			rel, err = ppssppFetchRelease(ctx, client)
 		}
 		if err != nil {
 			installBarFail(installCardDetail(emuFriendlyError(err)))

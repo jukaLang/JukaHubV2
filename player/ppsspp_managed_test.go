@@ -156,26 +156,48 @@ func TestPPSSPPReleaseRequiresDigest(t *testing.T) {
 		t.Error("draft release accepted")
 	}
 
-	// JukaHub's own rolling release: version from the title only, tag per version.
-	ownAsset := `{"name":"` + ppssppOwnAsset + `","browser_download_url":"https://github.com/` + ppssppOwnRepo + `/releases/download/` + ppssppOwnTag + `/` + ppssppOwnAsset + `","size":30000000,"digest":"` + digest + `"}`
-	own, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"` + ppssppOwnTag + `","name":"PPSSPP 2.0.1 for TrimUI / PowerVR handhelds (v2.0.1-trimui.1)","body":"SDL2 2.26.1; GPL-2.0","assets":[` + ownAsset + `]}`))
-	if err != nil || own.Version != "2.0.1" || own.Asset != ppssppOwnAsset {
+	// JukaHub's own 2.0 fork release: newest tag, asset named after it (no pin).
+	ownTag := "v2.0.1-trimui.2"
+	ownAssetName := ppssppForkAssetName(ownTag)
+	ownAsset := `{"name":"` + ownAssetName + `","browser_download_url":"https://github.com/` + ppssppOwnRepo + `/releases/download/` + ownTag + `/` + ownAssetName + `","size":30000000,"digest":"` + digest + `"}`
+	ownRelease := func(body string, assets string) []byte {
+		return []byte(`{"tag_name":"` + ownTag + `","name":"PPSSPP 2.0.1 for TrimUI / PowerVR handhelds (` + ownTag + `)","body":"` + body + `","assets":[` + assets + `]}`)
+	}
+	own, err := ppssppOwnReleaseFrom(ownRelease("SDL2 2.26.1; GPL-2.0", ownAsset))
+	if err != nil || own.Version != "2.0.1" || own.Asset != ownAssetName || !ppssppIsOwnTag(own.Tag) || own.Tag != "jukahub-2.0.1-"+strings.TrimPrefix(digest, "sha256:")[:8] {
 		t.Fatalf("own release = %+v, %v", own, err)
 	}
 	// A build with the save on request says so in its notes (BUILDINFO's
 	// Resume line, ppsspp_resume.go); one without does not claim it.
-	resumable, err := ppssppOwnReleaseFrom([]byte(`{"tag_name":"` + ppssppOwnTag + `","name":"PPSSPP 2.0.1 for TrimUI / PowerVR handhelds (v2.0.1-trimui.1)","body":"Resume:    save-on-request (JukaHub's change)","assets":[` + ownAsset + `]}`))
+	resumable, err := ppssppOwnReleaseFrom(ownRelease("Resume:    save-on-request (JukaHub's change)", ownAsset))
 	if err != nil || !resumable.Resume || own.Resume {
 		t.Errorf("save on request: with %+v (%v), without %t", resumable, err, own.Resume)
 	}
-	for _, bad := range []string{
-		`{"tag_name":"ppsspp-tg5040","name":"PPSSPP for TrimUI","assets":[` + ownAsset + `]}`,
-		`{"tag_name":"ppsspp-tg5040","name":"PPSSPP 1.20.4 for TrimUI (tg5040)","prerelease":true,"assets":[` + ownAsset + `]}`,
-		`{"tag_name":"ppsspp-tg5040","name":"PPSSPP 1.20.4 for TrimUI (tg5040)","assets":[` + good + `]}`,
+	for _, bad := range [][]byte{
+		[]byte(`{"tag_name":"ppsspp-tg5040","name":"PPSSPP for TrimUI","body":"SDL2","assets":[` + ownAsset + `]}`), // no version in the title or the tag
+		[]byte(`{"tag_name":"` + ownTag + `","name":"PPSSPP 2.0.1 for TrimUI","prerelease":true,"assets":[` + ownAsset + `]}`),
+		ownRelease("SDL2", good), // no fork asset
 	} {
-		if _, err := ppssppOwnReleaseFrom([]byte(bad)); err == nil {
+		if _, err := ppssppOwnReleaseFrom(bad); err == nil {
 			t.Errorf("own release accepted: %s", bad)
 		}
+	}
+	// JukaHub's 1.20.3 save-on-request build (ppsspp_resume.go): only a release
+	// whose notes name save-on-request is taken, under its own tag prefix so
+	// ppssppPickRelease and ppssppWorthOver never take it for the 2.0 build.
+	resumeAsset := `{"name":"` + ppssppResumeAsset + `","browser_download_url":"https://github.com/` + ppssppResumeRepo + `/releases/download/` + ppssppResumeTag + `/` + ppssppResumeAsset + `","size":22331438,"digest":"` + digest + `"}`
+	resumeData := func(body string) []byte {
+		return []byte(`{"tag_name":"` + ppssppResumeTag + `","name":"PPSSPP 1.20.3 for TrimUI (tg5040)","body":"` + body + `","assets":[` + resumeAsset + `]}`)
+	}
+	resume, err := ppssppResumeReleaseFrom(resumeData("Resume:    save-on-request (JukaHub's change: SIGUSR1 writes a state to $JUKAHUB_PPSSPP_SAVE_TO)"))
+	if err != nil || resume.Version != "1.20.3" || !resume.Resume || !ppssppIsResumeTag(resume.Tag) || ppssppIsOwnTag(resume.Tag) || resume.Tag != "jukahub-resume-1.20.3-"+strings.TrimPrefix(digest, "sha256:")[:8] {
+		t.Fatalf("resume release = %+v, %v", resume, err)
+	}
+	if _, err := ppssppResumeReleaseFrom(resumeData("SDL2: 2.26.1")); err == nil {
+		t.Error("resume release without save-on-request accepted")
+	}
+	if _, err := ppssppResumeReleaseFrom([]byte(`{"tag_name":"` + ppssppResumeTag + `","name":"PPSSPP 1.20.3 for TrimUI (tg5040)","prerelease":true,"body":"save-on-request","assets":[` + resumeAsset + `]}`)); err == nil {
+		t.Error("pre-release resume build accepted")
 	}
 	pak := ppssppRelease{Tag: "6.2.0", Version: "1.20.3"}
 	for _, c := range []struct {
@@ -1303,7 +1325,7 @@ func TestPPSSPPInstallDeviceFamilyPackage(t *testing.T) {
 	rel := ppssppRelease{
 		Tag:     "jukahub-2.0.1-0badc0de",
 		Version: "2.0.1",
-		Asset:   ppssppOwnAsset,
+		Asset:   ppssppForkAssetName("v2.0.1-trimui.1"),
 		URL:     server.URL + "/dl/v2.0.1-trimui.1/ppsspp.zip",
 		Size:    int64(len(data)),
 		Digest:  ppssppDigestOf(data),

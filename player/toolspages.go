@@ -24,6 +24,7 @@ const (
 	spaceUseSceneName   = "SpaceUse"
 	fileCheckSceneName  = "FileCheck"
 	screenTestSceneName = "ScreenTest"
+	// cardSweepSceneName is the one-press card clean-up (cardsweep_ui.go).
 )
 
 // toolsPagesEnsureScenes appends whichever of the pages' scenes are missing.
@@ -37,12 +38,13 @@ func toolsPagesEnsureScenes(config *Config) {
 	toolsHubEnsureScene(config, spaceUseSceneName, "", "The folders and files that fill a drive")
 	toolsHubEnsureScene(config, fileCheckSceneName, "", "A file's SHA-256, SHA-1, MD5 and CRC32")
 	toolsHubEnsureScene(config, screenTestSceneName, "", "Colours and patterns for the display")
+	toolsHubEnsureScene(config, cardSweepSceneName, "", "Free space safely: swap file, old logs, backups and junk")
 }
 
 // toolsPagesIs reports whether name is one of the pages' scenes.
 func toolsPagesIs(name string) bool {
 	switch name {
-	case connCheckSceneName, spaceUseSceneName, fileCheckSceneName, screenTestSceneName:
+	case connCheckSceneName, spaceUseSceneName, fileCheckSceneName, screenTestSceneName, cardSweepSceneName:
 		return true
 	}
 	return false
@@ -111,6 +113,8 @@ func toolsPagesEnter(config *Config, name string) {
 		fileCheckEnter(config)
 	case screenTestSceneName:
 		screenTestEnter()
+	case cardSweepSceneName:
+		cardSweepEnter(config)
 	}
 }
 
@@ -121,6 +125,8 @@ func toolsPagesLeave(name string) {
 		fileCheckLeave()
 	case screenTestSceneName:
 		screenTestLeave()
+	case cardSweepSceneName:
+		cardSweepLeave()
 	}
 }
 
@@ -133,6 +139,8 @@ func toolsPagesNav(name string) *tbxNav {
 		return &spaceUI.nav
 	case fileCheckSceneName:
 		return fileCheckActiveNav()
+	case cardSweepSceneName:
+		return &cardSweepUI.nav
 	}
 	return nil
 }
@@ -158,6 +166,8 @@ func toolsPagesClick(mx, my int32, config *Config) bool {
 		return spaceUseClick(mx, my, config)
 	case fileCheckSceneName:
 		return fileCheckClick(mx, my, config)
+	case cardSweepSceneName:
+		return cardSweepClick(mx, my, config)
 	}
 	return false
 }
@@ -212,6 +222,8 @@ func toolsPagesFooterHints(name string) ([]FooterHint, bool) {
 		return spaceUseHints(), true
 	case fileCheckSceneName:
 		return fileCheckHints(), true
+	case cardSweepSceneName:
+		return cardSweepHints(), true
 	}
 	return nil, false
 }
@@ -228,6 +240,8 @@ func toolsPagesDisplayName(name string) string {
 		return "Verify a file"
 	case screenTestSceneName:
 		return "Screen test"
+	case cardSweepSceneName:
+		return "Clean up card"
 	}
 	return ""
 }
@@ -246,6 +260,8 @@ func toolsPagesSearchEntries() []homeSearchEntry {
 			keys: "screen test display dead pixel dead pixels stuck pixel backlight bleed colours colors banding lcd ips uniformity ghosting"},
 		{title: "QR maker", where: "Tools", icon: "qr", open: qrMakerOpen,
 			keys: "qr code qr maker make a qr generate qr text link url share to phone"},
+		{title: "Clean up card", where: "Tools", icon: "broom", open: cardCleanupOpen,
+			keys: "clean up card sd card cleanup free space junk swap file backups error logs crash logs delete unwanted files tidy storage full"},
 	}
 }
 

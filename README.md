@@ -705,6 +705,7 @@ sheet are drawn diagrams, not captures of a device.
 | [Sync](docs/SYNC.md) · [Device Sync](docs/DEVICE_SYNC.md) | saves everywhere, and two handhelds sharing |
 | [RomM server](docs/ROMM_SERVER.md) | your own game library over the network |
 | [SD card move](docs/SD_CARD_MOVE.md) · [Card check](docs/CARD_CHECK.md) | moving to a new card, checking card health |
+| [Clean up card](docs/CARD_CLEANUP.md) | one-press clean of swap file, old logs, backups, junk, caches and update leftovers |
 | [Recovery](docs/RECOVERY.md) | safe mode, the recovery chord, low-battery suspend |
 | [Battery warnings](docs/BATTERY_WARNINGS.md) · [Idle](docs/IDLE.md) | low-battery behaviour and idle actions |
 | [TV mode](docs/TV_MODE.md) | the Brick Pro on a TV |

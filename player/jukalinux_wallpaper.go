@@ -15,6 +15,7 @@ package main
 // possible edge on a flat black field.
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,13 @@ var jlxWallpaperCache struct {
 	id       string
 	tex      *sdl.Texture
 	failed   string
+	// scrimTex is the baked scrim (jukalinux.go's jlxDrawWallpaperPicture)
+	// for a picture of scrimW x scrimH rows, dark or light.
+	scrimTex      *sdl.Texture
+	scrimW        int32
+	scrimH        int32
+	scrimLight    bool
+	scrimRenderer *sdl.Renderer
 }
 
 // jlxWallpaperChoice is one entry Settings walks: the stored key and the word
@@ -176,12 +184,14 @@ func jlxWallpaperTexture(r *sdl.Renderer, id string) *sdl.Texture {
 		return nil
 	}
 	if jlxWallpaperCache.renderer != r {
-		jlxWallpaperCache = struct {
-			renderer *sdl.Renderer
-			id       string
-			tex      *sdl.Texture
-			failed   string
-		}{renderer: r}
+		jlxWallpaperCache.renderer = r
+		jlxWallpaperCache.id = ""
+		jlxWallpaperCache.tex = nil
+		jlxWallpaperCache.failed = ""
+		jlxWallpaperCache.scrimTex = nil
+		jlxWallpaperCache.scrimW, jlxWallpaperCache.scrimH = 0, 0
+		jlxWallpaperCache.scrimLight = false
+		jlxWallpaperCache.scrimRenderer = nil
 	}
 	if jlxWallpaperCache.id == id && jlxWallpaperCache.tex != nil {
 		return jlxWallpaperCache.tex
@@ -221,11 +231,98 @@ func jlxWallpaperRelease() {
 	if jlxWallpaperCache.tex != nil {
 		_ = jlxWallpaperCache.tex.Destroy()
 	}
+	if jlxWallpaperCache.scrimTex != nil {
+		_ = jlxWallpaperCache.scrimTex.Destroy()
+	}
 	jlxWallpaperCache.tex = nil
 	jlxWallpaperCache.id = ""
 	jlxWallpaperCache.failed = ""
+	jlxWallpaperCache.scrimTex = nil
+	jlxWallpaperCache.scrimW, jlxWallpaperCache.scrimH = 0, 0
+	jlxWallpaperCache.scrimLight = false
+	jlxWallpaperCache.scrimRenderer = nil
 	jlxWallpaperCache.renderer = nil
 	jlxWallpaperGalleryRelease()
+}
+
+// jlxWallpaperScrimTexture returns a 1 x h texture holding the wallpaper
+// picture's translucent scrim, one straight-alpha colour per row. The scrim
+// used to be 20 full-width blend fills every frame; now it is baked once per
+// picture size and theme brightness and copied as one blended texture.
+func jlxWallpaperScrimTexture(r *sdl.Renderer, w, h int32, light bool) *sdl.Texture {
+	if r == nil || w <= 0 || h <= 0 {
+		return nil
+	}
+	c := &jlxWallpaperCache
+	if c.scrimRenderer != r {
+		// The old texture belonged to a dead renderer; SDL freed it with it.
+		c.scrimTex, c.scrimW, c.scrimH, c.scrimLight, c.scrimRenderer = nil, 0, 0, false, nil
+	}
+	if c.scrimTex != nil && c.scrimW == w && c.scrimH == h && c.scrimLight == light {
+		return c.scrimTex
+	}
+	if c.scrimTex != nil {
+		_ = c.scrimTex.Destroy()
+		c.scrimTex = nil
+	}
+	// A row near a band edge is covered by two overlapping bands. The direct
+	// painter stacks their alphas one over the other, so the baked row uses
+	// the combined alpha 1-(1-a0)(1-a1); blending it once looks the same.
+	surface, err := sdl.CreateRGBSurfaceWithFormat(0, 1, h, 32, sdl.PIXELFORMAT_ABGR8888)
+	if err != nil || surface == nil {
+		return nil
+	}
+	defer surface.Free()
+	if err := surface.Lock(); err != nil {
+		return nil
+	}
+	pitch := int(surface.Pitch)
+	pixels := surface.Pixels()
+	for i := range pixels {
+		pixels[i] = 0
+	}
+	const bands = 20
+	step := h / bands
+	bandH := step + 1
+	for y := int32(0); y < h; y++ {
+		keep := 1.0
+		covered := false
+		for i := int32(0); i < bands; i++ {
+			if top := i * step; y >= top && y < top+bandH {
+				f := float64(i) / float64(bands-1)
+				a := uint8(28 + 86*f)
+				if light {
+					a = uint8(20 + 70*f)
+				}
+				keep *= 1 - float64(a)/255
+				covered = true
+			}
+		}
+		if !covered {
+			continue
+		}
+		var red, green, blue uint8
+		if light {
+			red, green, blue = 245, 248, 252
+		}
+		alpha := uint8(math.Round(255 * (1 - keep)))
+		off := int(y) * pitch
+		pixels[off+0] = red
+		pixels[off+1] = green
+		pixels[off+2] = blue
+		pixels[off+3] = alpha
+	}
+	surface.Unlock()
+	tex, err := r.CreateTextureFromSurface(surface)
+	if err != nil || tex == nil {
+		if tex != nil {
+			tex.Destroy()
+		}
+		return nil
+	}
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	c.scrimTex, c.scrimW, c.scrimH, c.scrimLight, c.scrimRenderer = tex, w, h, light, r
+	return tex
 }
 
 // jlxDrawTextureCover paints tex into dst with object-fit: cover. It keeps
@@ -278,25 +375,35 @@ func jlxDrawWallpaperPicture(r *sdl.Renderer, tex *sdl.Texture, L jlxPalette) bo
 	// top so the picture still reads as a photograph. Light themes wash with
 	// their own pale ground, dark themes deepen with the palette's ground.
 	light := L.bg.R > 150 && L.bg.G > 150 && L.bg.B > 150
-	const bands = 20
-	for i := int32(0); i < bands; i++ {
-		f := float64(i) / float64(bands-1)
-		var c sdl.Color
-		if light {
-			a := uint8(20 + 70*f)
-			c = sdl.Color{R: 245, G: 248, B: 252, A: a}
-		} else {
-			a := uint8(28 + 86*f)
-			c = sdl.Color{R: 0, G: 0, B: 0, A: a}
-		}
-		jlxSetColor(r, c)
-		h := screenHeight/bands + 1
-		_ = r.FillRect(&sdl.Rect{X: 0, Y: i * (screenHeight / bands), W: screenWidth, H: h})
+	if scrim := jlxWallpaperScrimTexture(r, screenWidth, screenHeight, light); scrim != nil {
+		_ = r.Copy(scrim, nil, &dst)
+	} else {
+		jlxDrawWallpaperScrimBands(r, screenWidth, screenHeight, light)
 	}
 	// A quiet top edge keeps the picture inside the panel.
 	jlxSetColor(r, sdl.Color{R: 0, G: 0, B: 0, A: 70})
 	_ = r.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 1})
 	return true
+}
+
+// jlxDrawWallpaperScrimBands is the per-frame fallback for the scrim when the
+// baked texture cannot be made. It paints the same 20 bands the texture holds.
+func jlxDrawWallpaperScrimBands(r *sdl.Renderer, w, h int32, light bool) {
+	if r == nil || w <= 0 || h <= 0 {
+		return
+	}
+	const bands = 20
+	for i := int32(0); i < bands; i++ {
+		f := float64(i) / float64(bands-1)
+		var c sdl.Color
+		if light {
+			c = sdl.Color{R: 245, G: 248, B: 252, A: uint8(20 + 70*f)}
+		} else {
+			c = sdl.Color{R: 0, G: 0, B: 0, A: uint8(28 + 86*f)}
+		}
+		jlxSetColor(r, c)
+		_ = r.FillRect(&sdl.Rect{X: 0, Y: i * (h / bands), W: w, H: h/bands + 1})
+	}
 }
 
 // ── Wallpaper gallery ────────────────────────────────────────────────────

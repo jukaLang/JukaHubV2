@@ -728,11 +728,11 @@ type nativeVideoRenderer struct {
 
 // nativeChannelRenderer is one channel entry of a search page.
 type nativeChannelRenderer struct {
-	ChannelID          string     `json:"channelId"`
-	Title              nativeText `json:"title"`
+	ChannelID           string     `json:"channelId"`
+	Title               nativeText `json:"title"`
 	SubscriberCountText nativeText `json:"subscriberCountText"`
-	VideoCountText     nativeText `json:"videoCountText"`
-	Thumbnail          struct {
+	VideoCountText      nativeText `json:"videoCountText"`
+	Thumbnail           struct {
 		Thumbnails []struct {
 			URL    string `json:"url"`
 			Width  int    `json:"width"`
@@ -778,13 +778,13 @@ func (r *nativeChannelRenderer) videoInfo() (VideoInfo, bool) {
 		}
 	}
 	return VideoInfo{
-		ID:         id,
-		Title:      title,
-		Uploader:   title,
-		Channel:    title,
-		ChannelID:  id,
-		Thumbnail:  thumb,
-		IsChannel:  true,
+		ID:        id,
+		Title:     title,
+		Uploader:  title,
+		Channel:   title,
+		ChannelID: id,
+		Thumbnail: thumb,
+		IsChannel: true,
 	}, true
 }
 

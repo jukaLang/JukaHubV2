@@ -73,10 +73,10 @@ type profileEntry struct {
 // profilesDoc is profiles.json. It holds no personal data — only the list, the
 // owner's label and colour, the start-up question and who played last.
 type profilesDoc struct {
-	Version     int            `json:"version"`
-	OwnerName   string         `json:"owner_name,omitempty"`
-	OwnerColour int            `json:"owner_colour"`
-	Profiles    []profileEntry `json:"profiles"`
+	Version       int            `json:"version"`
+	OwnerName     string         `json:"owner_name,omitempty"`
+	OwnerColour   int            `json:"owner_colour"`
+	Profiles      []profileEntry `json:"profiles"`
 	AskAtStart    bool           `json:"ask_at_start,omitempty"`
 	AskAtStartSet bool           `json:"ask_at_start_set,omitempty"`
 	OwnerPassword string         `json:"owner_password_hash,omitempty"`

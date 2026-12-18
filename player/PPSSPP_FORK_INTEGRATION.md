@@ -1,23 +1,28 @@
-# PPSSPP JuggyMcNutty fork integration (optional source)
+# PPSSPP JuggyMcNutty fork integration
 
-JukaHub's own PPSSPP build (1.20.3, SDL2, tg5040) remains the default and is
-unchanged. The JuggyMcNutty PPSSPP 2.0 fork is an optional second source.
+JukaHub's own PPSSPP for the tg5040 (PowerVR) handhelds is JuggyMcNutty's
+PPSSPP 2.0 build (`JuggyMcNutty/ppsspp-powervr-handhelds`). It is read from
+the repository's newest release; the asset is named after the release tag
+(`ppsspp-powervr-handhelds-<tag>.zip`). No version is pinned.
 
-## Fork release
-- Repo: JuggyMcNutty/ppsspp-powervr-handhelds
-- Tag: v2.0.1-trimui.1
-- Asset: ppsspp-powervr-handhelds-v2.0.1-trimui.1.zip
-- Binary: Emu/PSP/PPSSPPSDL_TrimUI (MinUI/NextUI pak layout)
-- Version parsed by ppssppForkVersionFromTag (2.0.1)
-
-## Required installer changes (not yet wired)
-1. Download the fork zip into a separate staging folder (not the JukaHub build folder).
-2. Extract and use ppssppDiscoverLayout to locate binary and assets.
-3. Install into a separate build folder so the two builds never clobber each other.
-4. Add a separate launcher path (PPSSPPSDL_TrimUI) and config/resume paths.
-5. Expose a setting to choose between JukaHub's build and the fork.
-6. Device testing on TrimUI firmware is required; not done here.
+- Binary: `Emu/PSP/PPSSPPSDL_TrimUI` (MinUI/NextUI pak layout, device family
+  binary mapped to `tg5040` by `ppssppFamilyBinary`)
+- Assets: `Emu/PSP/assets`, working folder `Emu/PSP`
+- Suggested configs: `Emu/PSP/default_configs/SYSTEM/ppsspp-<model>.ini`
+  (taken on a first install for `ppsspp-SmartPro.ini`, `ppsspp-Brick.ini`
+  and `ppsspp-BrickPro.ini`)
+- Graphics: Vulkan through its own SDL3 `pvrfb` driver (`mali` alias), so
+  `ppssppPrepareHome` leaves its back end alone; only the 1.20 builds on the
+  firmware's SDL2 get the OpenGL repair
+- Resume: the fork does not carry JukaHub's save-on-request change (its
+  SIGUSR1 saves to PPSSPP's own slot). The card's "Resume PSP games after a
+  power off" installs JukaHub's own 1.20.3 build from the `ppsspp-tg5040`
+  release (`PPSSPP-tg5040.zip`, `save-on-request` in its notes) as a
+  separate source (`jukahub-resume-<version>-<sha8>`), and auto-update does
+  not switch away from a build that can save a game to one that cannot.
 
 ## Deferred
-- Device/hardware verification.
-- Resume-on-request SIGUSR1 support (JukaHub's own change) may not be in the fork.
+
+- Device/hardware verification of the 2.0 build inside JukaHub.
+- Save-on-request support in the fork itself (then the separate 1.20.3 build
+  is no longer needed).

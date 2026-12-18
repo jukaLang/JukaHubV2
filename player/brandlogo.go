@@ -28,18 +28,32 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-// brandLogo is the decoded artwork and the one texture drawn from it. It is
-// only touched on the render thread.
+// brandLogoMaxSizes bounds the textures kept per renderer. The shell draws the
+// mark small in several places at once — the shelf's Start button, the top
+// bar and About use different sizes — so a one-size cache rebuilt and
+// resampled the artwork on every frame as the sizes alternated.
+const brandLogoMaxSizes = 8
+
+type brandLogoEntry struct {
+	size int32
+	tex  *sdl.Texture
+}
+
+// brandLogo is the decoded artwork and the textures drawn from it, one per
+// size. It is only touched on the render thread.
 var brandLogo struct {
 	once  sync.Once
 	src   *image.NRGBA // nil when the artwork could not be decoded
 	owner *sdl.Renderer
-	size  int32
-	tex   *sdl.Texture
-	// failOwner and failSize remember an upload the renderer refused, so a
+	// entries holds the sizes built for owner, oldest first.
+	entries []brandLogoEntry
+	// failOwner and failSizes remember uploads the renderer refused, so a
 	// renderer that cannot take the texture is not asked again every frame.
 	failOwner *sdl.Renderer
-	failSize  int32
+	failSizes []int32
+	// builds counts the textures actually resampled, so a test can check a
+	// frame draws the cached ones instead of resampling the artwork.
+	builds int64
 }
 
 // brandLogoSource decodes the embedded artwork once, into an NRGBA whose
@@ -150,37 +164,51 @@ func brandLogoUpload(renderer *sdl.Renderer, pic *image.NRGBA) *sdl.Texture {
 	return tex
 }
 
-// brandLogoTexture is the logo at size×size pixels for renderer, built on first
-// use and rebuilt when the renderer or the size changes. Nil when the artwork
-// cannot be decoded or the renderer refuses the texture.
+// brandLogoTexture is the logo at size×size pixels for renderer, built on
+// first use of that size and kept beside the other sizes the shell draws.
+// Nil when the artwork cannot be decoded or the renderer refuses the texture.
 func brandLogoTexture(renderer *sdl.Renderer, size int32) *sdl.Texture {
 	if renderer == nil || size <= 0 {
 		return nil
 	}
 	l := &brandLogo
-	if l.tex != nil && l.owner == renderer && l.size == size {
-		return l.tex
+	if l.owner != renderer {
+		// Textures built for another renderer are forgotten, not destroyed:
+		// SDL freed them along with that renderer.
+		l.owner = renderer
+		l.entries = l.entries[:0]
+		l.failOwner = renderer
+		l.failSizes = l.failSizes[:0]
 	}
-	if l.failOwner == renderer && l.failSize == size {
-		return nil
+	for _, e := range l.entries {
+		if e.size == size {
+			return e.tex
+		}
 	}
-	if l.tex != nil && l.owner == renderer {
-		// Ours, on a live renderer: the new size replaces it.
-		_ = l.tex.Destroy()
+	for _, failed := range l.failSizes {
+		if failed == size {
+			return nil
+		}
 	}
-	// A texture built for another renderer is forgotten, not destroyed: SDL
-	// freed it along with that renderer.
-	l.tex, l.owner, l.size = nil, nil, 0
 	src := brandLogoSource()
 	if src == nil {
 		return nil
 	}
+	l.builds++
 	tex := brandLogoUpload(renderer, brandResample(src, int(size)))
 	if tex == nil {
-		l.failOwner, l.failSize = renderer, size
+		if len(l.failSizes) < brandLogoMaxSizes {
+			l.failSizes = append(l.failSizes, size)
+		}
 		return nil
 	}
-	l.tex, l.owner, l.size = tex, renderer, size
+	if len(l.entries) >= brandLogoMaxSizes {
+		// Drop the oldest size; the shell draws only a few at once.
+		_ = l.entries[0].tex.Destroy()
+		copy(l.entries, l.entries[1:])
+		l.entries = l.entries[:len(l.entries)-1]
+	}
+	l.entries = append(l.entries, brandLogoEntry{size: size, tex: tex})
 	return tex
 }
 

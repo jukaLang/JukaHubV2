@@ -285,7 +285,7 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 	active := jlxActiveWindow()
 	for _, w := range jlxWinsHereTopFirst() {
 		items = append(items, jlxShelfItem{
-			app:     jlxShelfTaskApp(config, w),
+			app:     jlxShelfTaskAppIn(byKey, w),
 			key:     fmt.Sprintf("win:%d", w.id),
 			running: true,
 			active:  active == w,
@@ -301,8 +301,22 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 // whose app is in the catalogue uses that app's icon; anything else uses the
 // window's own title-bar icon and title.
 func jlxShelfTaskApp(config *Config, w *jlxWindow) jlxApp {
+	byKey := map[string]jlxApp{}
 	for _, app := range jlxAllApps(config) {
-		if jlxAppKey(app) == w.app || (w.kind == jlxWinView && app.Internal == "juka") {
+		byKey[jlxAppKey(app)] = app
+	}
+	return jlxShelfTaskAppIn(byKey, w)
+}
+
+// jlxShelfTaskAppIn is jlxShelfTaskApp against a catalogue already built for
+// this frame, so a shelf with several open windows does not rebuild the app
+// list once per task entry.
+func jlxShelfTaskAppIn(byKey map[string]jlxApp, w *jlxWindow) jlxApp {
+	if app, ok := byKey[w.app]; ok {
+		return app
+	}
+	if w.kind == jlxWinView {
+		if app, ok := byKey["juka"]; ok {
 			return app
 		}
 	}

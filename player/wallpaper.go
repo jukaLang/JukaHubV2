@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"io"
 	_ "image/jpeg" // the preview decodes the pictures the picker lists
 	_ "image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"

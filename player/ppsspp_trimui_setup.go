@@ -133,15 +133,30 @@ func ppssppBackendListHas(list, name string) bool {
 
 // ppssppPrepareTrimuiHome readies the shared settings (sys: the memstick's
 // SYSTEM folder) of a tg5040 build before every game: OpenGL in full screen,
-// Vulkan off, no crash memory of a failed back end, and the pad mapped.
+// Vulkan off, no crash memory of a failed back end, and the pad mapped. It is
+// ppssppPrepareHome for the builds that use the firmware's SDL2, which cannot
+// give Vulkan a window.
 func ppssppPrepareTrimuiHome(sys, platform string) {
+	ppssppPrepareHome(sys, platform, false)
+}
+
+// ppssppPrepareHome is ppssppPrepareTrimuiHome for one build. fork is a
+// JuggyMcNutty PPSSPP 2.0 build: its SDL3 pvrfb driver runs Vulkan and its
+// package ships Vulkan-first settings, so its back end is left alone (only a
+// crash memory is cleared and full screen kept); the OpenGL repair applies to
+// the builds on the firmware's SDL2 alone.
+func ppssppPrepareHome(sys, platform string, fork bool) {
 	if platform != ppssppOwnPlatform || sys == "" {
 		return
 	}
 	graphics := filepath.Join(sys, "ppsspp.ini")
 	if !regularFile(graphics) {
-		if err := os.WriteFile(graphics, []byte("[Graphics]\nGraphicsBackend = 0 (OPENGL)\nFullScreen = True\nDisabledGraphicsBackends = "+ppssppTrimuiNoBackend+"\n"), 0o644); err != nil {
-			logWarn("ppsspp", "could not set the TrimUI graphics backend: %v", err)
+		body := "[Graphics]\nGraphicsBackend = 0 (OPENGL)\nFullScreen = True\nDisabledGraphicsBackends = " + ppssppTrimuiNoBackend + "\n"
+		if fork {
+			body = "[Graphics]\nFullScreen = True\n"
+		}
+		if err := os.WriteFile(graphics, []byte(body), 0o644); err != nil {
+			logWarn("ppsspp", "could not set the TrimUI graphics settings: %v", err)
 		}
 	} else if raw, err := os.ReadFile(graphics); err == nil {
 		lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
@@ -149,12 +164,12 @@ func ppssppPrepareTrimuiHome(sys, platform string) {
 		fullScreen, _ := ppssppINIValue(lines, "Graphics", "FullScreen")
 		failed, _ := ppssppINIValue(lines, "Graphics", "FailedGraphicsBackends")
 		disabled, _ := ppssppINIValue(lines, "Graphics", "DisabledGraphicsBackends")
-		fixBackend := !strings.HasPrefix(strings.TrimSpace(backend), "0 ")
+		fixBackend := !fork && !strings.HasPrefix(strings.TrimSpace(backend), "0 ")
 		fixFull := !strings.EqualFold(fullScreen, "True")
 		// The crash memory as an ini value (PPSSPP saves it there too). A
 		// player's own IGNORE, which turns the fallback off, stays.
 		clearFailed := failed != "" && !strings.EqualFold(failed, "IGNORE")
-		addDisabled := !ppssppBackendListHas(disabled, ppssppTrimuiNoBackend)
+		addDisabled := !fork && !ppssppBackendListHas(disabled, ppssppTrimuiNoBackend)
 		if fixBackend || fixFull || clearFailed || addDisabled {
 			if err := writePPSSPPControls(graphics, func(lines []string) []string {
 				if fixBackend {

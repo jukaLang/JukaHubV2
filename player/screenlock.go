@@ -31,6 +31,7 @@ import (
 
 const screenlockImageKey = "screenlockImage"
 const screenlockImagesKey = "screenlockImages"
+
 // screenlockSlideInterval is how long one lock-screen picture stays before
 // the next selected one takes its place.
 const screenlockSlideInterval = 10 * time.Second

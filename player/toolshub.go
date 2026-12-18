@@ -537,6 +537,9 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	if cardCheckSupported() {
 		system = append(system, cardCheckHubTile())
 	}
+	// The one-press card clean-up (cardsweep_ui.go): swap file, old logs,
+	// backups, junk, caches and update leftovers.
+	system = append(system, cardSweepHubTile())
 	// The two handheld-only tools: what is on the USB-C port (usbotg.go) and
 	// the battery gauge's calibration cycle (batterycal.go). A PC has neither
 	// a sysfs USB role switch nor a fuel gauge JukaHub can read.
@@ -802,6 +805,8 @@ func toolsHubActivate(config *Config, idx int) {
 		devCheckOpenScreen(config)
 	case "cardcheck":
 		cardCheckOpenScreen(config)
+	case "cardcleanup":
+		cardCleanupOpen(config)
 	case "netdrive":
 		davShareOpenScreen(config)
 	case "benchmark":

@@ -85,27 +85,30 @@ const (
 	ppssppPakRepo = "ben16w/minui-psp"
 	// ppssppPakAsset is the one release asset it publishes.
 	ppssppPakAsset = "PSP.pak.zip"
-	// ppssppOwnRepo, ppssppOwnTag and ppssppOwnAsset are JukaHub's own build of
-	// upstream PPSSPP for the tg5040 handhelds: the release that
-	// .github/workflows/ppsspp-trimui.yml builds (player/native/build-ppsspp.sh),
-	// titled "PPSSPP <version> for TrimUI (tg5040)". Since 2026-11-20 it is
-	// pinned to 1.20.3, the release TrimUI builds exist for and the one
-	// minui-psp packages ("use 1.20.3 which exists for Trimui"; 1.21 moved to
-	// SDL3, which the firmware lacks): a second source of the same PPSSPP. On a
-	// tg5040 both are asked and ppssppPickRelease keeps minui-psp's on a tie
-	// unless JukaHub's is the one installed; JukaHub's stands in when
-	// minui-psp's release is missing or did not start here.
-	ppssppOwnRepo     = "JuggyMcNutty/ppsspp-powervr-handhelds"
-	ppssppOwnTag      = "v2.0.1-trimui.1"
-	ppssppOwnAsset    = "ppsspp-powervr-handhelds-v2.0.1-trimui.1.zip"
-	ppssppOwnPlatform = "tg5040"
-	// ppssppForkRepo/Tag/Asset/Version name the optional JuggyMcNutty PPSSPP 2.0
-	// fork release (MinUI/NextUI pak layout, Emu/PSP/PPSSPPSDL_TrimUI). It is
-	// kept separate from JukaHub's own build so the two never clobber each other.
-	ppssppForkRepo    = "JuggyMcNutty/ppsspp-powervr-handhelds"
-	ppssppForkTag     = "v2.0.1-trimui.1"
-	ppssppForkAsset   = "ppsspp-powervr-handhelds-v2.0.1-trimui.1.zip"
-	ppssppForkVersion = "2.0.1"
+	// ppssppOwnRepo is JukaHub's own PPSSPP for the tg5040 (PowerVR) handhelds:
+	// JuggyMcNutty's PPSSPP 2.0 build for them (release layout like the SD
+	// card: Emu/PSP/PPSSPPSDL_TrimUI, Vulkan through its own SDL3 pvrfb driver,
+	// 1.20 assets no longer used). It is read from the repository's newest
+	// release, and each release's asset is named after its tag
+	// (ppsspp-powervr-handhelds-<tag>.zip), so no version is pinned and a new
+	// build arrives on the next check. On a tg5040 both it and minui-psp are
+	// asked and ppssppPickRelease keeps minui-psp's on a tie unless JukaHub's
+	// is the one installed; JukaHub's stands in when minui-psp's release is
+	// missing or did not start here.
+	ppssppOwnRepo        = "JuggyMcNutty/ppsspp-powervr-handhelds"
+	ppssppOwnAssetPrefix = "ppsspp-powervr-handhelds-"
+	ppssppOwnAssetSuffix = ".zip"
+	ppssppOwnPlatform    = "tg5040"
+	// ppssppResumeRepo, ppssppResumeTag and ppssppResumeAsset are JukaHub's own
+	// PPSSPP 1.20.3 build from .github/workflows/ppsspp-trimui.yml
+	// (player/native/build-ppsspp.sh): the build with JukaHub's save-on-request
+	// change (ppsspp_resume.go). The 2.0 fork does not carry that change (its
+	// SIGUSR1 saves to PPSSPP's own slot), so the card's "Resume PSP games
+	// after a power off" installs this build instead.
+	ppssppResumeRepo      = "jukaLang/JukaHubV2"
+	ppssppResumeTag       = "ppsspp-tg5040"
+	ppssppResumeAsset     = "PPSSPP-tg5040.zip"
+	ppssppResumeTagPrefix = "jukahub-resume-"
 	// ppssppOwnTagPrefix names an installed build of JukaHub's own PPSSPP:
 	// the release tag is rolling, so the build folder and the state use
 	// "jukahub-<version>-<first 8 hex of the asset's SHA-256>": a rebuild of
@@ -250,6 +253,7 @@ var (
 	ppssppOverridesPathFn = gameLauncherOverridesPath
 	ppssppCardRootFn      = ppssppDefaultCardRoot
 	ppssppEmuRootsFn      = func() []string { return deviceEmuRoots }
+	ppssppDeviceFn        = func() DeviceModel { return ppssppDevice() }
 )
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -693,21 +697,32 @@ func (b ppssppBuild) label() string {
 }
 
 // ppssppSourceName names where a build or release tag comes from: "JukaHub's
-// own build" for ppssppOwnRepo's ("jukahub-<version>"), "minui-psp <tag>"
+// own build" for ppssppOwnRepo's ("jukahub-<version>"), "JukaHub's own
+// save-on-request build" for "jukahub-resume-<version>", "minui-psp <tag>"
 // otherwise.
 func ppssppSourceName(tag string) string {
+	if ppssppIsResumeTag(tag) {
+		return "JukaHub's own save-on-request build"
+	}
 	if ppssppIsOwnTag(tag) {
 		return "JukaHub's own build"
 	}
 	return "minui-psp " + tag
 }
 
-// ppssppIsOwnTag reports a tag of JukaHub's own build (ppssppOwnTagPrefix).
-func ppssppIsOwnTag(tag string) bool { return strings.HasPrefix(tag, ppssppOwnTagPrefix) }
+// ppssppIsOwnTag reports a tag of JukaHub's own 2.0 build (ppssppOwnTagPrefix).
+// The 1.20.3 save-on-request build has its own prefix (ppssppIsResumeTag), so
+// neither counts as the other in ppssppPickRelease or ppssppWorthOver.
+func ppssppIsOwnTag(tag string) bool {
+	return strings.HasPrefix(tag, ppssppOwnTagPrefix) && !ppssppIsResumeTag(tag)
+}
+
+// ppssppIsResumeTag reports a tag of JukaHub's 1.20.3 save-on-request build.
+func ppssppIsResumeTag(tag string) bool { return strings.HasPrefix(tag, ppssppResumeTagPrefix) }
 
 // ppssppSourceShort is the tile's short name for where a build came from.
 func ppssppSourceShort(tag string) string {
-	if ppssppIsOwnTag(tag) {
+	if ppssppIsOwnTag(tag) || ppssppIsResumeTag(tag) {
 		return "JukaHub build"
 	}
 	return "minui-psp build"
@@ -744,12 +759,27 @@ func ppssppVersionFromNotes(texts ...string) string {
 }
 
 // ppssppForkVersionFromTag parses the JuggyMcNutty fork's tag (e.g.
-// "v2.0.1-trimui.1") into a plain version ("2.0.1").
+// "v2.0.1-trimui.1") into a plain version ("2.0.1"); "" for a tag that does
+// not start with a dotted number ("ppsspp-tg5040").
 func ppssppForkVersionFromTag(tag string) string {
 	tag = strings.TrimSpace(tag)
 	tag = strings.TrimPrefix(tag, "v")
 	if i := strings.Index(tag, "-"); i >= 0 {
 		tag = tag[:i]
+	}
+	parts := strings.Split(tag, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return ""
+	}
+	for _, p := range parts {
+		if p == "" {
+			return ""
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return ""
+			}
+		}
 	}
 	return tag
 }
@@ -941,8 +971,18 @@ func ppssppFetchRelease(ctx context.Context, client *http.Client) (ppssppRelease
 		logDebug("ppsspp", "minui-psp %s is marked unusable here (%s); taking JukaHub's own %s", pak.Tag, why, own.Version)
 		return own, nil
 	}
+	st := ppssppSnapshot()
+	// A build that can save a game for a power off (ppsspp_resume.go) stays
+	// when the newer release cannot do that: replacing it would take the
+	// feature away. Until a newer release carries save-on-request too, the
+	// build playing PSP games is the newest one for this card.
+	if !own.Resume && !pak.Resume {
+		if cur, ok := st.build(st.Active); ok && ppssppBinaryCanResume(cur.binary()) {
+			return ppssppRelease{Tag: cur.Tag, Version: cur.Version, Resume: true}, nil
+		}
+	}
 	installed := ""
-	if b, ok := ppssppSnapshot().newest(); ok {
+	if b, ok := st.newest(); ok {
 		installed = b.Tag
 	}
 	return ppssppPickRelease(pak, own, installed), nil
@@ -969,11 +1009,16 @@ func ppssppPickRelease(pak, own ppssppRelease, installedTag string) ppssppReleas
 	return pak
 }
 
-// ppssppFetchOwnRelease reads JukaHub's own PPSSPP release. Its version comes
-// from the title alone ("PPSSPP 1.20.4 for TrimUI (tg5040)"), and a release
-// whose title names none is not used; its tag becomes "jukahub-<version>".
+// ppssppForkAssetName is the asset a release of ppssppOwnRepo carries for its
+// tag ("ppsspp-powervr-handhelds-<tag>.zip").
+func ppssppForkAssetName(tag string) string {
+	return ppssppOwnAssetPrefix + strings.TrimSpace(tag) + ppssppOwnAssetSuffix
+}
+
+// ppssppFetchOwnRelease reads the newest release of JukaHub's own PPSSPP
+// (ppssppOwnRepo), so a new build reaches devices without a new JukaHub.
 func ppssppFetchOwnRelease(ctx context.Context, client *http.Client) (ppssppRelease, error) {
-	url := fmt.Sprintf("%s/repos/%s/releases/tags/%s", standaloneAPIBase, ppssppOwnRepo, ppssppOwnTag)
+	url := fmt.Sprintf("%s/repos/%s/releases/latest", standaloneAPIBase, ppssppOwnRepo)
 	data, err := fetchUpdateBytes(ctx, client, url, patchMaxMetadata)
 	if err != nil {
 		return ppssppRelease{}, err
@@ -982,20 +1027,100 @@ func ppssppFetchOwnRelease(ctx context.Context, client *http.Client) (ppssppRele
 }
 
 // ppssppOwnReleaseFrom is ppssppFetchOwnRelease's reading of the release JSON.
+// The asset is the one named after the release tag, else any .zip the release
+// publishes; the version comes from the title (the tag when it names none), and
+// the installed tag becomes "jukahub-<version>-<first 8 hex of the digest>".
 func ppssppOwnReleaseFrom(data []byte) (ppssppRelease, error) {
-	rel, err := ppssppReleaseFromAsset(data, ppssppOwnAsset, "JukaHub's PPSSPP")
+	var meta ppssppGitHubRelease
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return ppssppRelease{}, errors.New("unreadable JukaHub's PPSSPP release metadata")
+	}
+	tag := strings.TrimSpace(meta.TagName)
+	if meta.Draft || tag == "" {
+		return ppssppRelease{}, errors.New("the JukaHub's PPSSPP release has no tag")
+	}
+	if meta.Prerelease {
+		return ppssppRelease{}, errors.New("JukaHub's PPSSPP release is marked pre-release")
+	}
+	asset := ppssppForkAssetName(tag)
+	found := false
+	for _, a := range meta.Assets {
+		name := strings.TrimSpace(a.Name)
+		if strings.EqualFold(name, asset) {
+			found = true
+			break
+		}
+		lower := strings.ToLower(name)
+		if !found && strings.HasPrefix(lower, strings.ToLower(ppssppOwnAssetPrefix)) && strings.HasSuffix(lower, ppssppOwnAssetSuffix) && strings.TrimSpace(a.BrowserDownloadURL) != "" {
+			asset = name
+			found = true
+		}
+	}
+	rel, err := ppssppReleaseFromAsset(data, asset, "JukaHub's PPSSPP")
+	if err != nil {
+		return ppssppRelease{}, err
+	}
+	rel.Version = ppssppVersionFromNotes(rel.Name)
+	if rel.Version == "" {
+		rel.Version = ppssppForkVersionFromTag(tag)
+	}
+	if rel.Version == "" {
+		return ppssppRelease{}, fmt.Errorf("JukaHub's PPSSPP release title %q names no version", rel.Name)
+	}
+	rel.Tag = ppssppOwnTagPrefix + rel.Version + "-" + strings.TrimPrefix(rel.Digest, "sha256:")[:8]
+	return rel, nil
+}
+
+// ppssppFetchResumeInstallRelease picks the release the card's "Resume PSP
+// games after a power off" installs: JukaHub's own 2.0 build when its notes
+// name save-on-request, else JukaHub's 1.20.3 save-on-request build. An own
+// release that cannot be read at all also falls back to the 1.20.3 build.
+func ppssppFetchResumeInstallRelease(ctx context.Context, client *http.Client) (ppssppRelease, error) {
+	rel, err := ppssppFetchOwnRelease(ctx, client)
+	if err == nil && rel.Resume {
+		return rel, nil
+	}
+	save, serr := ppssppFetchResumeRelease(ctx, client)
+	if serr == nil {
+		return save, nil
+	}
+	if err != nil {
+		return ppssppRelease{}, err
+	}
+	return ppssppRelease{}, fmt.Errorf("JukaHub's own PPSSPP build cannot save a game for a power off yet and its 1.20.3 build could not be read: %w", serr)
+}
+
+// ppssppFetchResumeRelease reads JukaHub's own 1.20.3 PPSSPP build with the
+// save-on-request change (ppssppResumeRepo/Tag/Asset), the one the card's
+// "Resume PSP games after a power off" installs when JukaHub's 2.0 build does
+// not take the save request.
+func ppssppFetchResumeRelease(ctx context.Context, client *http.Client) (ppssppRelease, error) {
+	url := fmt.Sprintf("%s/repos/%s/releases/tags/%s", standaloneAPIBase, ppssppResumeRepo, ppssppResumeTag)
+	data, err := fetchUpdateBytes(ctx, client, url, patchMaxMetadata)
+	if err != nil {
+		return ppssppRelease{}, err
+	}
+	return ppssppResumeReleaseFrom(data)
+}
+
+// ppssppResumeReleaseFrom is ppssppFetchResumeRelease's reading of the release
+// JSON: only a build whose notes name the save-on-request capability is taken.
+func ppssppResumeReleaseFrom(data []byte) (ppssppRelease, error) {
+	rel, err := ppssppReleaseFromAsset(data, ppssppResumeAsset, "JukaHub's save-on-request PPSSPP")
 	if err != nil {
 		return ppssppRelease{}, err
 	}
 	var meta ppssppGitHubRelease
 	if json.Unmarshal(data, &meta) == nil && meta.Prerelease {
-		return ppssppRelease{}, errors.New("JukaHub's PPSSPP release is marked pre-release")
+		return ppssppRelease{}, errors.New("JukaHub's save-on-request PPSSPP release is marked pre-release")
 	}
-	rel.Version = ppssppVersionFromNotes(rel.Name)
+	if !rel.Resume {
+		return ppssppRelease{}, errors.New("the release does not name save-on-request (no Resume line in its notes)")
+	}
 	if rel.Version == "" {
-		return ppssppRelease{}, fmt.Errorf("JukaHub's PPSSPP release title %q names no version", rel.Name)
+		return ppssppRelease{}, fmt.Errorf("JukaHub's save-on-request PPSSPP release title %q names no version", rel.Name)
 	}
-	rel.Tag = ppssppOwnTagPrefix + rel.Version + "-" + strings.TrimPrefix(rel.Digest, "sha256:")[:8]
+	rel.Tag = ppssppResumeTagPrefix + rel.Version + "-" + strings.TrimPrefix(rel.Digest, "sha256:")[:8]
 	return rel, nil
 }
 
@@ -1951,7 +2076,7 @@ func ppssppLauncherScript(s ppssppScriptSpec) string {
 		b.WriteByte('\n')
 	}
 	line("#!/bin/sh")
-	line("# ", ppssppScriptName, ": written by JukaHub for ", ppssppScriptComment(label), " (minui-psp ", ppssppScriptComment(s.Tag), ").")
+	line("# ", ppssppScriptName, ": written by JukaHub for ", ppssppScriptComment(label), " (", ppssppScriptComment(ppssppSourceName(s.Tag)), ").")
 	line("# PSP games that JukaHub starts with its own PPSSPP run through this script.")
 	line("# JukaHub writes it again on every install and switch, so edits do not last.")
 	line("# It shares the firmware's PSP saves (bind mounts over this build's memstick)")
@@ -2904,12 +3029,56 @@ func ppssppCopyFile(src, dst string, limit int64) error {
 	return os.WriteFile(dst, data, 0o644)
 }
 
+// ppssppShippedConfigName is the file the JuggyMcNutty PPSSPP 2.0 package
+// ships for a model under default_configs/SYSTEM ("" for a model it does not
+// name; the Hammer uses the Brick's board).
+func ppssppShippedConfigName(device DeviceModel) string {
+	switch device {
+	case DeviceTrimuiSmartPro:
+		return "ppsspp-SmartPro.ini"
+	case DeviceTrimuiBrick, DeviceTrimuiHammer:
+		return "ppsspp-Brick.ini"
+	case DeviceTrimuiBrickPro:
+		return "ppsspp-BrickPro.ini"
+	}
+	return ""
+}
+
+// ppssppIsForkBuild reports a JuggyMcNutty PPSSPP 2.0 build: its binary is
+// named for the device family (PPSSPPSDL_TrimUI, ppssppFamilyBinary) and its
+// SDL3 has the pvrfb driver, so it runs Vulkan and ships its own suggested
+// configs under default_configs/SYSTEM.
+func ppssppIsForkBuild(b ppssppBuild) bool {
+	name := strings.ToLower(path.Base(filepath.ToSlash(b.Layout.Binary)))
+	family, ok := ppssppFamilyBinary[name]
+	return ok && family == b.Platform
+}
+
+// ppssppShippedDefaultConfig is the ppsspp-<model>.ini the fork package ships
+// in default_configs/SYSTEM ("" when it ships none or none for the model).
+func (b ppssppBuild) shippedDefaultConfig(device DeviceModel) string {
+	name := ppssppShippedConfigName(device)
+	if name == "" {
+		return ""
+	}
+	p := filepath.Join(b.path(b.Layout.Home), "default_configs", "SYSTEM", name)
+	if !regularFile(p) {
+		return ""
+	}
+	return p
+}
+
 // ppssppSeedHome prepares the shared HOME and its save mount points. On first
 // install it copies the package's settings and the firmware's per-game files.
 // On every call it also fills a missing controls.ini, repairs the Smart Pro
 // video backend and a keyboard-only controller map, and keeps the opaque
 // picture shader last in the chain. Other user settings stay.
 func ppssppSeedHome(b ppssppBuild, fwStick string) {
+	ppssppSeedHomeFor(b, fwStick, ppssppDeviceFn())
+}
+
+// ppssppSeedHomeFor is ppssppSeedHome for a named device model.
+func ppssppSeedHomeFor(b ppssppBuild, fwStick string, device DeviceModel) {
 	stick := b.memstick()
 	if stick == "" {
 		return
@@ -2921,6 +3090,17 @@ func ppssppSeedHome(b ppssppBuild, fwStick string) {
 		}
 	}
 	firstInstall := !regularFile(filepath.Join(sys, "ppsspp.ini"))
+	// The 2.0 package ships accurate, Vulkan-first settings for each model
+	// (default_configs/SYSTEM/ppsspp-<model>.ini); take them on a fresh HOME.
+	if firstInstall && ppssppIsForkBuild(b) {
+		if shipped := b.shippedDefaultConfig(device); shipped != "" {
+			if err := ppssppCopyFile(shipped, filepath.Join(sys, "ppsspp.ini"), 1<<20); err != nil {
+				logWarn("ppsspp", "could not take the build's settings for %s: %v", device, err)
+			} else {
+				logInfo("ppsspp", "first install: took the build's suggested settings (%s)", filepath.Base(shipped))
+			}
+		}
+	}
 	copyFrom := func(from string, wanted func(lower string) bool) {
 		entries, err := os.ReadDir(from)
 		if err != nil {
@@ -2946,8 +3126,8 @@ func ppssppSeedHome(b ppssppBuild, fwStick string) {
 			return lower == "controls.ini" || (firstInstall && (strings.HasSuffix(lower, "_ppsspp.ini") || strings.HasSuffix(lower, "_controls.ini")))
 		})
 	}
-	ppssppPrepareTrimuiHome(sys, b.Platform)
-	ppssppApplyDeviceAspect(sys, ppssppDevice())
+	ppssppPrepareHome(sys, b.Platform, ppssppIsForkBuild(b))
+	ppssppApplyDeviceAspect(sys, device)
 	// The picture opaque on the A133P's panel (ppsspp_opaque.go).
 	ppssppEnsureOpaquePicture(stick, b.Platform)
 	// The stand-ins the launcher puts on PPSSPP's PATH (setterm).
@@ -3634,6 +3814,11 @@ func ppssppAutoDecide(mode coreUpdateMode, st ppssppState, rel ppssppRelease, fw
 	if _, have := st.build(rel.Tag); have {
 		return ppssppAutoNothing
 	}
+	// Never replace a build that saves a game for a power off with one that
+	// cannot (ppsspp_resume.go).
+	if cur, ok := st.build(st.Active); ok && ppssppBinaryCanResume(cur.binary()) && !rel.Resume {
+		return ppssppAutoNothing
+	}
 	var worth bool
 	if cur, installed := st.newestGood(); installed {
 		worth = ppssppWorthOver(rel.Tag, rel.Version, cur)
@@ -3669,6 +3854,11 @@ func ppssppWorthOver(tag, version string, cur ppssppBuild) bool {
 // launcher falls back to the firmware's PPSSPP if JukaHub's does not start.
 func ppssppShouldSwitch(st ppssppState, b ppssppBuild, fwVersion string, userPinned bool) bool {
 	if userPinned || st.Choice == ppssppChoiceFirmware {
+		return false
+	}
+	// A build that plays games from a state saved for a power off keeps them
+	// unless the new build can do the same (ppsspp_resume.go).
+	if cur, ok := st.build(st.Active); ok && ppssppBinaryCanResume(cur.binary()) && !ppssppBinaryCanResume(b.binary()) {
 		return false
 	}
 	if st.Choice == ppssppChoiceJukaHub || st.Active != "" {
