@@ -1192,7 +1192,8 @@ static void ensureInit(void *env, DexClass *c) {
             c->initOwner = NULL;
             pthread_cond_broadcast(&g_initCond);
             pthread_mutex_unlock(&g_initMu);
-            if (excCheck(env)) reportPending(env, "a class's static initialiser");
+            /* What it threw stays pending, so the code that first used the
+             * class can catch it; every caller checks for one. */
             return;
         }
     }
@@ -3754,7 +3755,11 @@ int apak_dexvmEnsureClassInit(const char *className) {
     c = findClassModel(norm);
     if (!c) return 0;
     ensureInit(env, c);
-    if (excCheck(env)) return -1;
+    if (excCheck(env)) {
+        /* The C caller has no handler for it: report and clear. */
+        reportPending(env, "a class's static initialiser");
+        return -1;
+    }
     return 0;
 }
 

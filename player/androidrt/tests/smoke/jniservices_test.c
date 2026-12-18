@@ -3079,7 +3079,33 @@ int main(int argc, char **argv) {
         check(!r.z, "Back dismisses a cancelable dialog", NULL);
     }
 
-    /* 14. Nothing above may be left as a gap in the compatibility report: it
+    /* 14. String.matches reads the whole string, and a class registered a
+     *     second time by a placeholder table keeps the methods it had. */
+    {
+        ApakJValue a[1], r;
+        ApakJObject *abc = newStr("abc"), *u1, *u2;
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = newStr("[a-c]{3}");
+        check(call(abc, "matches", "(Ljava/lang/String;)Z", a, &r) == 0 && r.z,
+              "\"abc\".matches(\"[a-c]{3}\") is true", NULL);
+        a[0].l = newStr("a");
+        memset(&r, 0, sizeof r);
+        check(call(abc, "matches", "(Ljava/lang/String;)Z", a, &r) == 0 && !r.z,
+              "\"abc\".matches(\"a\") is false", NULL);
+        u1 = apak_jniNewInstance("java/net/URI");
+        u2 = apak_jniNewInstance("java/net/URI");
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("https://example.org/a");
+        call(u1, "<init>", "(Ljava/lang/String;)V", a, NULL);
+        call(u2, "<init>", "(Ljava/lang/String;)V", a, NULL);
+        a[0].l = u2;
+        memset(&r, 0, sizeof r);
+        check(call(u1, "equals", "(Ljava/lang/Object;)Z", a, &r) == 0 && r.z,
+              "two URIs of one address are equal", NULL);
+    }
+
+    /* 15. Nothing above may be left as a gap in the compatibility report: it
      *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();
 

@@ -165,6 +165,8 @@ void apak_dbFlush(void);                              /* a database's unwritten 
 /* ── definitions (class packs) ───────────────────────────────────────── */
 void apak_jniDefine(const ApakJClassDef *def);
 void apak_jniDefineAll(const ApakJClassDef *defs);   /* {NULL}-terminated */
+/* Like apak_jniDefine, but a method the class already has keeps its code. */
+void apak_jniDefineFill(const ApakJClassDef *def);
 void apak_jniDefineBase(void);                        /* jnibase.c       */
 
 /* ── helpers for method implementations ─────────────────────────────── */
