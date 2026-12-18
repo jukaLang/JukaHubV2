@@ -311,7 +311,7 @@ func homeSearchSettingRow(in voiceIntent, run func(*Config)) (gsResult, bool) {
 		return gsResult{}, false
 	}
 	now := homeSearchSettingValue(c, cand)
-	title := cand.Name
+	var title string
 	switch {
 	case in.SetOp.reads():
 		title = cand.Name + ": " + setOr(now, "?")

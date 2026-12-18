@@ -444,7 +444,7 @@ func webParseClipPath(value string, w, h float64) webClipPathShape {
 			}
 			c := make([]webClipPathPoint, len(poly))
 			for i, p := range poly {
-				c[i] = webClipPathPoint{p.x, p.y}
+				c[i] = webClipPathPoint(p)
 			}
 			contours = append(contours, c)
 		}

@@ -148,10 +148,7 @@ func problemsTick() {
 
 // problemsOpen shows the panel. With nothing wrong it says so instead of
 // opening an empty card.
-func problemsOpen(c *Config) {
-	if c == nil {
-		c = appConfig
-	}
+func problemsOpen(_ *Config) {
 	rows := problemRows(problemsEnvNow())
 	if len(rows) == 0 {
 		ShowToast("No problems found", ToastKindSuccess)

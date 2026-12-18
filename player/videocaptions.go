@@ -376,7 +376,7 @@ func capMakeToks(font *ttf.Font, s string, gap bool, maxW int32) []capTok {
 	cut := func() {
 		out = append(out, capTok{text: string(cur), gap: gap && len(out) == 0, face: face, w: capMeasure(face, string(cur))})
 	}
-	for _, r := range []rune(visual) {
+	for _, r := range visual {
 		if len(cur) > 0 && capMeasure(face, string(cur)+string(r)) > maxW {
 			cut()
 			cur = cur[:0]

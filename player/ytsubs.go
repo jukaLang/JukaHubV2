@@ -205,9 +205,6 @@ func ytSubsRefresh(ctx context.Context) ([]VideoInfo, int) {
 				seenIDs[v.ID] = true
 				all = append(all, v)
 			}
-			if lastSeen == "" || v.ID != lastSeen {
-				// count as new until we hit lastSeen
-			}
 		}
 		// new detection: videos before lastSeen in feed (newest first)
 		for _, v := range r.videos {
@@ -218,9 +215,6 @@ func ytSubsRefresh(ctx context.Context) ([]VideoInfo, int) {
 				break
 			}
 			newCount++
-			if lastSeen == "" {
-				// first run: count only first video to avoid spam? Count all first batch as new but cap
-			}
 		}
 		// update last seen to newest
 		if len(r.videos) > 0 {

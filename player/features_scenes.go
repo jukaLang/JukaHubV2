@@ -138,16 +138,14 @@ func ensureSaveStateBrowserScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "save_state_refresh"},
 		{"Load last", "save_state_load_last"},
 		{"Forget last", "save_state_delete_last"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "SaveStateBrowser", elems)
@@ -182,7 +180,7 @@ func ensureNetplayLobbyScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
@@ -190,9 +188,7 @@ func ensureNetplayLobbyScene(config *Config) {
 		{"Host / join", "netplay_create_room"},
 		{"Open lobby", "netplay_join_room"},
 		{"Reconnect", "netplay_reconnect"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "NetplayLobby", elems)
@@ -207,16 +203,14 @@ func ensureOfflineCacheScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "offline_cache_refresh"},
 		{"Sync now", "offline_cache_sync"},
 		{"Scan library", "offline_cache_scan"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "OfflineCache", elems)
@@ -237,7 +231,7 @@ func ensureAccessibilityPackScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
@@ -248,9 +242,7 @@ func ensureAccessibilityPackScene(config *Config) {
 		{"Text scale up", "a11y_text_scale_up"},
 		{"Apply", "a11y_pack_apply"},
 		{"Refresh", "a11y_refresh"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 220
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "AccessibilityPack", elems)
@@ -272,7 +264,7 @@ func ensureParentalScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
@@ -282,9 +274,7 @@ func ensureParentalScene(config *Config) {
 		{"Deactivate", "parental_deactivate"},
 		{"Remove first", "parental_remove_first"},
 		{"Verify first PIN", "parental_verify_first"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 160
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "ParentalProfiles", elems)
@@ -302,7 +292,7 @@ func ensurePerfProfileScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
@@ -311,9 +301,7 @@ func ensurePerfProfileScene(config *Config) {
 		{"Battery profile", "perf_profile_capture_battery"},
 		{"Cycle resolution", "perf_profile_cycle_resolution"},
 		{"Apply first", "perf_profile_apply_first"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 160
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "PerfProfiles", elems)
@@ -328,16 +316,14 @@ func ensureROMOrganizerScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "rom_organize_refresh"},
 		{"Detect duplicates", "rom_organize_detect"},
 		{"Merge multi-disc", "rom_organize_merge"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "ROMOrganizer", elems)
@@ -368,15 +354,13 @@ func ensureSDGuardrailScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "sd_guardrail_refresh"},
 		{"Force check", "sd_guardrail_force"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "SDGuardrail", elems)
@@ -391,16 +375,14 @@ func ensureThermalScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "thermal_sched_refresh"},
 		{"Toggle pause", "thermal_sched_toggle"},
 		{"Tick", "thermal_sched_tick"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "ThermalScheduler", elems)
@@ -421,7 +403,7 @@ func ensureResumeAnywhereScene(config *Config) {
 		y += 40
 	}
 	btnY := y + 10
-	for _, b := range featureButtons(btnY, []struct {
+	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
 	}{
@@ -429,9 +411,7 @@ func ensureResumeAnywhereScene(config *Config) {
 		{"Mark last game", "resume_anywhere_mark_last"},
 		{"Restore", "resume_anywhere_restore"},
 		{"Clear", "resume_anywhere_clear"},
-	}) {
-		elems = append(elems, b)
-	}
+	})...)
 	btnY += 160
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "ResumeAnywhere", elems)

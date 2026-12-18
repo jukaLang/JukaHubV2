@@ -512,7 +512,6 @@ func vkVoiceGroqNudge() {
 	vkVoice.msg = "Typed offline — a Groq key makes voice typing faster"
 	vkVoice.action = vkVoiceOpenKey
 	vkVoice.msgUntil = sdl.GetTicks64() + vkVoiceMessageMs
-	return
 }
 
 // vkVoicePrepareText makes a transcript fit the field at its caret. Interim

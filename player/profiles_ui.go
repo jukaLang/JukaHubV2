@@ -472,7 +472,8 @@ func profilesDrawHeaderChip(renderer *sdl.Renderer, config *Config, x, barH int3
 	if font == nil {
 		return 0
 	}
-	name, col := "", accentColor
+	var name string
+	var col sdl.Color
 	switch {
 	case a == nil:
 		doc := profilesSnapshot()

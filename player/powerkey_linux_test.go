@@ -39,3 +39,23 @@ func TestPowerKeyStockKeymonRunningAt(t *testing.T) {
 		})
 	}
 }
+
+// A device that refuses EVIOCGRAB must not be counted as grabbed: the sleep
+// code relies on the answer to know the stock keymon is kept off the key.
+func TestPowerKeyGrabDevicesReportsARefusedGrab(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "not-an-input-device"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	oldFiles := powerKeyFiles
+	powerKeyFiles = []*os.File{f}
+	powerKeyLive.Store(true)
+	defer func() {
+		powerKeyFiles = oldFiles
+		powerKeyLive.Store(false)
+	}()
+	if powerKeyGrabDevices(true) {
+		t.Fatal("a regular file cannot be grabbed, yet the grab was reported as done")
+	}
+}

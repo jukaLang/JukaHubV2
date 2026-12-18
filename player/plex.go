@@ -339,12 +339,11 @@ func plexConnectionURL(c plexConnection) string {
 	if scheme != "http" && scheme != "https" {
 		scheme = "http"
 	}
-	host := c.Address
 	port := c.Port
 	if port <= 0 {
 		port = 32400
 	}
-	host = net.JoinHostPort(c.Address, strconv.Itoa(port))
+	host := net.JoinHostPort(c.Address, strconv.Itoa(port))
 	return scheme + "://" + host
 }
 
