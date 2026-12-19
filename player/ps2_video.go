@@ -422,6 +422,9 @@ func ps2LaunchPrepare(launcher string, game libraryGame) {
 	want, why := ps2RendererWanted(ps2RendererFrom(appConfig), ps2RetroArchFor(script), core)
 	ps2RendererWrite(script, game.Path, want, why)
 	ps2ShowFPSWrite(script, game.Path)
+	// Faster game loading (loadboost.go): the BIOS intro skipped for this
+	// start, unless the accurate-timing retry below asks for it back.
+	fastLoadPS2Prepare(script, game.Path)
 	// A game whose last start crashed with those hacks on runs this once with
 	// the core's own timing.
 	ps2AccuratePrepare(script, game.Path)

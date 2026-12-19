@@ -4029,6 +4029,18 @@ int apak_jniDeclareIfaces(void *clsObj, const char *const *names, int n) {
     return added;
 }
 
+/* A few AndroidX classes are part of the APK's own DEX but their layout and
+ * list plumbing is what the runtime implements in C: RecyclerView's adapter
+ * and layout manager belong to this shim, the rest of the class stays the
+ * app's own Java. */
+static int keepShimImpl(const char *cls, const char *name) {
+    if (!cls || !name) return 0;
+    if (strcmp(cls, "androidx/recyclerview/widget/RecyclerView") == 0)
+        return strcmp(name, "setAdapter") == 0 || strcmp(name, "getAdapter") == 0 ||
+               strcmp(name, "setLayoutManager") == 0 || strcmp(name, "getLayoutManager") == 0 ||
+               strcmp(name, "swapAdapter") == 0 || strcmp(name, "setHasFixedSize") == 0;
+    return 0;
+}
 int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,
                             ApakJImpl impl, void *vmData) {
     ApakJClass *k = cls(clsObj);
@@ -4050,6 +4062,10 @@ int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int
         return -1;
     }
     m->phantom = 0;
+    if (m->impl && impl && keepShimImpl(k->name, name)) {
+        unlock();
+        return 0;
+    }
     m->impl = impl;
     m->vmData = vmData;
     unlock();

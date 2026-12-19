@@ -14,8 +14,10 @@ package main
 //     firmware script's core is read the way the launch log reads it
 //     (gameCoreFromLauncher and coreActiveBinary, as coreLaunchNote does);
 //     RetroArch is the one that owns the core's folder (coreRetroArchBinary);
-//   - the ROM only up to gameWarmMaxROM, everything together up to
-//     gameWarmMaxBytes, and only while MemAvailable is at least twice that;
+//   - the ROM only up to gameWarmMaxROM, and a larger disc image (GameCube,
+//     Wii, PS2, Xbox) only its first fastLoadDiscHead bytes (loadboost.go),
+//     everything together up to gameWarmMaxBytes, and only while MemAvailable
+//     is at least twice that;
 //   - never while a game runs, never at 15% battery or less off the charger,
 //     one warm at a time, and a file warmed in the last five minutes (by the
 //     monotonic clock, not the wall clock a TrimUI sets late) is not asked
@@ -65,6 +67,10 @@ var gameWarm struct {
 	running string // the ROM of the warm in flight, "" for none
 	warmed  map[string]time.Time
 	last    gameWarmResult
+	// head is fastLoadDiscHead while "Faster game loading" is on and 0 while
+	// it is off: written by gameWarmNote on the main thread, read by the
+	// warm goroutine under mu. The config's live map is never read here.
+	head int64
 }
 
 // gameWarmResult is how the last warm ended, for the launch log.
@@ -141,6 +147,9 @@ func gameWarmNote(game libraryGame) {
 	gameWarm.mu.Lock()
 	defer gameWarm.mu.Unlock()
 	gameWarm.gen++
+	// Read on the main thread and kept for the warm goroutine (which must
+	// not read the config's live map).
+	gameWarm.head = fastLoadHead(appConfig)
 	gameWarmStopLocked()
 	if path == "" {
 		return
@@ -225,8 +234,9 @@ func gameWarmStartContext() context.Context {
 // still setting up its screen and sound. It runs on its own goroutine at the
 // priority of JukaHub's other threads, which the window has stepped behind
 // the game by then, so the game's own reads come first; ctx ends it with the
-// window. launcher is the one the launch started.
-func gameWarmAtStart(ctx context.Context, cancel context.CancelFunc, game libraryGame, launcher string) {
+// window. launcher is the one the launch started; head is fastLoadDiscHead
+// while "Faster game loading" is on (read on the main thread by the caller).
+func gameWarmAtStart(ctx context.Context, cancel context.CancelFunc, game libraryGame, launcher string, head int64) {
 	defer cancel()
 	if !gameWarmSupported || !gameWarmCandidate(game) {
 		return
@@ -241,7 +251,7 @@ func gameWarmAtStart(ctx context.Context, cancel context.CancelFunc, game librar
 		res.why = "battery at " + strconv.Itoa(pct) + "%"
 		return
 	}
-	files, sizes, total, recent := gameWarmPick(gameWarmPlanFor(game, launcher), time.Now())
+	files, sizes, total, recent := gameWarmPick(gameWarmPlanFor(game, launcher), head, time.Now())
 	if len(files) == 0 {
 		if recent > 0 {
 			res.state, res.why = "finished", "already warm"
@@ -296,14 +306,17 @@ func gameWarmRun(ctx context.Context, cancel context.CancelFunc, game libraryGam
 		return
 	}
 	plan := gameWarmPlan(game)
-	files, sizes, total, recent := gameWarmPick(plan, time.Now())
+	gameWarm.mu.Lock()
+	head := gameWarm.head
+	gameWarm.mu.Unlock()
+	files, sizes, total, recent := gameWarmPick(plan, head, time.Now())
 	if gameWarmShouldStop(ctx) {
 		res.state = "stopped"
 		return
 	}
 	if len(files) == 0 {
 		// Nothing left to read: warmed a moment ago, or a ROM too large (or
-		// gone) and no emulator files to read for it.
+		// gone) with faster loading off and no emulator files to read for it.
 		res.why = "nothing to read"
 		if recent > 0 {
 			res.state, res.why = "finished", "already warm"
@@ -389,10 +402,11 @@ func gameWarmCoreInfo(core string) string {
 
 // gameWarmPick keeps the plan's files that are worth asking for at now: real
 // files, not warmed in the last gameWarmRepeat, the ROM (the plan's last) no
-// larger than gameWarmMaxROM, and together within gameWarmMaxBytes; recent
-// counts the files left out as warmed already. Expired marks are dropped on
-// the way.
-func gameWarmPick(plan []string, now time.Time) (files []string, sizes []int64, total int64, recent int) {
+// larger than gameWarmMaxROM or, for a larger disc image, only its first head
+// bytes (0 when "Faster game loading" is off, which skips big images), and
+// together within gameWarmMaxBytes; recent counts the files left out as
+// warmed already. Expired marks are dropped on the way.
+func gameWarmPick(plan []string, head int64, now time.Time) (files []string, sizes []int64, total int64, recent int) {
 	gameWarm.mu.Lock()
 	for path, at := range gameWarm.warmed {
 		if now.Sub(at) >= gameWarmRepeat {
@@ -410,7 +424,15 @@ func gameWarmPick(plan []string, now time.Time) (files []string, sizes []int64, 
 		}
 		size := info.Size()
 		if i == len(plan)-1 && size > gameWarmMaxROM {
-			continue
+			// A disc image bigger than the ROM limit (GameCube, Wii, PS2,
+			// Xbox): ask for its head, where the header, file table and first
+			// boot files live, instead of skipping it whole (loadboost.go).
+			if head <= 0 {
+				continue
+			}
+			if size > head {
+				size = head
+			}
 		}
 		if total+size > gameWarmMaxBytes {
 			continue

@@ -15614,6 +15614,11 @@ func (p *webParser) pushCounterReset(name string, value int) {
 }
 
 func (p *webParser) incrementCounter(name string, by int) {
+	// counter-increment or an <li> outside a list can arrive with no reset yet: the map is nil until the
+	// first pushCounterReset, and assigning into it would panic the whole page parse.
+	if p.counters == nil {
+		p.counters = make(map[string][]int, 4)
+	}
 	stack := p.counters[name]
 	if len(stack) == 0 {
 		stack = append(stack, 0)
@@ -15623,6 +15628,9 @@ func (p *webParser) incrementCounter(name string, by int) {
 }
 
 func (p *webParser) setCounter(name string, value int) {
+	if p.counters == nil {
+		p.counters = make(map[string][]int, 4)
+	}
 	stack := p.counters[name]
 	if len(stack) == 0 {
 		stack = append(stack, value)

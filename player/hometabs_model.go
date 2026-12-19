@@ -39,6 +39,7 @@ import (
 // The tab IDs, in their default order. They are also the keys of the per-tab
 // settings (homeTabsViewKey) and of homeTabsItemSheetOpen's tab argument.
 const (
+	homeTabFront         = "front"
 	homeTabRecent        = "recent"
 	homeTabMain          = "main"
 	homeTabGames         = "games"
@@ -52,7 +53,7 @@ const (
 // end. Tools (hometabs_tools.go) is off until it is switched on
 // (homeTabHiddenByDefault).
 var homeTabOrder = [...]string{
-	homeTabRecent, homeTabMain, homeTabGames, homeTabEntertainment, homeTabSmartHome, homeTabFavourites,
+	homeTabFront, homeTabRecent, homeTabMain, homeTabGames, homeTabEntertainment, homeTabSmartHome, homeTabFavourites,
 	homeTabCollections, homeTabTools,
 }
 

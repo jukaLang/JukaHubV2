@@ -230,7 +230,7 @@ func mediaHubInput(config *Config, in mediaInput) bool {
 			break
 		}
 		if card, ok := mediaHubFocusedCard(); ok {
-			mediaHubOpenSheet(card)
+			mediaHubOpenSheet(config, card)
 		}
 	case mediaInUndo:
 		mediaHubUndoFavorite()
@@ -415,10 +415,28 @@ func mediaHubRunStateAction(config *Config, action int) {
 
 // mediaRowLen is how many focus stops a row has.
 func mediaRowLen(row mediaRow) int {
-	if row.kind == mediaRowRecentSearch {
+	if mediaRowIsChips(row) {
 		return len(row.chips)
 	}
 	return len(row.cards)
+}
+
+// mediaRowIsChips reports a row drawn as horizontal chips: recent searches
+// and the personal feed's Tune row.
+func mediaRowIsChips(row mediaRow) bool {
+	return row.kind == mediaRowRecentSearch || row.kind == mediaRowTune
+}
+
+// mediaHubRowChipAction runs the chip at index idx of a chip row.
+func mediaHubRowChipAction(config *Config, row mediaRow, idx int) {
+	if idx < 0 || idx >= len(row.chips) {
+		return
+	}
+	if row.kind == mediaRowTune {
+		mediaPersonalTune(config, row.chips[idx])
+		return
+	}
+	mediaHubRunSearch(config, row.chips[idx])
 }
 
 // mediaHubNavigateRows walks For you: Left/Right inside a row, Up/Down between
@@ -666,10 +684,10 @@ func mediaHubActivate(config *Config) {
 		}
 		if mediaTabHasRows(mediaHub.tab) && mediaHub.row >= 0 && mediaHub.row < len(mediaHub.rows) {
 			row := mediaHub.rows[mediaHub.row]
-			if row.kind == mediaRowRecentSearch {
+			if mediaRowIsChips(row) {
 				if row.focus >= 0 && row.focus < len(row.chips) {
 					PlayActivateSound()
-					mediaHubRunSearch(config, row.chips[row.focus])
+					mediaHubRowChipAction(config, row, row.focus)
 				}
 				return
 			}
@@ -846,7 +864,7 @@ func mediaHubClickHit(config *Config, hit mediaHit) {
 			return
 		}
 		if hit.b < 0 {
-			mediaHubOpenSheet(card)
+			mediaHubOpenSheet(config, card)
 			return
 		}
 		if card.video.IsChannel {
@@ -874,7 +892,7 @@ func mediaHubClickHit(config *Config, hit mediaHit) {
 			row := mediaHub.rows[hit.a]
 			if hit.b >= 0 && hit.b < len(row.chips) {
 				PlayActivateSound()
-				mediaHubRunSearch(config, row.chips[hit.b])
+				mediaHubRowChipAction(config, row, hit.b)
 			}
 		}
 	case mediaHitChip:

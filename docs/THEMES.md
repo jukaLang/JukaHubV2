@@ -1,5 +1,32 @@
 # Theme files
 
+## Theme AI (Chat → Theme AI)
+
+Chat has a **Theme AI** tab, between Juka AI and Notes. You describe the look
+you want in plain words and Juka changes it:
+
+- **Colours:** background, surface, text, accent, focus ring, button, label and
+  input colours (`#rrggbb`). Surfaces and text shades are mixed from them the
+  same way the manual colour rows do.
+- **Home layout:** `tabs`, `dashboard`, `grid`, `carousel` or `widgets`.
+- **Styles:** console and launcher looks such as PS5, PS4, PS3, PS2, PS1, PSP,
+  Switch, Xbox, Xbox One, GameCube, SNES, N64, Dreamcast, Mega Drive, Game Boy,
+  iOS, Android, Library, Minimal, and the colour presets.
+- **Shape and size:** corner roundness (`tileRadius` 0–32), focus ring colour,
+  and text size (85–145 %).
+- **Reset:** "reset the theme" goes back to the default look.
+
+The request is answered by the AI provider chosen in Settings (Groq or
+another connected AI) when a key and internet are available. Without a key or
+internet, a built-in keyword parser still handles common requests (a console
+style, a colour, a layout, round corners, bigger text, reset), and the
+installed offline model answers freer requests.
+
+The result is saved as a normal theme file, `themes/ai-theme.json`, applied
+at once, and listed in the theme gallery like any other custom theme. Each
+change replaces the previous AI theme. Chat history for the tab stays on this
+device.
+
 Theme files let you add a palette without editing JukaHub. Save one JSON file
 per theme in the installation's `themes/` directory, for example
 `themes/paper.json`. The file name without `.json` is the theme ID; `name` is
@@ -75,6 +102,8 @@ Example:
 Theme presets has three tabs: Colour, Styles and Experience. Colour changes the
 palette without moving Home cards. Home layout is a separate setting under
 Settings → Theme & look, with Tabs, Standard, Hero grid, Carousel and Widgets.
+Tabs starts with a **Front page** and shows a search bar above plain page
+views; see [HOME_TABS.md](HOME_TABS.md).
 The first-run tour offers the same five layouts with visual previews.
 
 Styles contains console-inspired looks, Library, Minimal UI and looks with
@@ -83,6 +112,11 @@ arrangement and the focus treatment, with no logos or artwork; the only typeface
 besides Inter is Library's serif. Plain palettes stay in Colour. Built-in combinations that only repeated a palette and a layout no
 longer fill the gallery; existing saved selections still load. User-authored
 conversion themes remain available in Styles.
+
+The Essentials look is a style (it appears in the Styles tab) built on the
+Essentials colour palette. It changes what is shown, not the Home layout, and
+it takes the extras off while it is on (see the Essentials row in the table
+above for what steps aside).
 
 | Theme | Palette in the Colour tab | Home | Look |
 |-------|---------------------------|------|------|
@@ -103,6 +137,7 @@ conversion themes remain available in Styles.
 | Xbox One Style | Xbox One | Hero grid | The 2013 Metro dashboard: near-black backdrop, flat square tiles (2 px corners), lime-green glow and a white focus ring. |
 | Library | Library | Tabs, `library` | A media library's front room on studio grey. The top bar starts with a large serif clock over the date (the clock control: A opens the calendar) and holds the tabs in one glass capsule. Every tab opens in the Library view ([HOME_TABS.md](HOME_TABS.md#views)): a dark featured banner for the selected item — its picture on the right, a gold letter-spaced kicker ("FEATURED IN GAMES"), its name in a serif, its line, Play / Resume / Open (A) and Options (X), a dot per item — over a serif heading and a row of tall 2:3 posters with round play marks, all standing on a boardwalk of dark planks under a soft light. The views you pick under Library are kept apart from every other theme's. 12 px corners, gold focus ring. The serif is Lora (SIL Open Font License), embedded and renamed; names it cannot draw are set in Inter, and Legible reading font or Bold text switch it off. |
 | Minimal UI | Minimal | Carousel (`text`) | Just text: black page, Home as a plain list of names, the focused one white with a thin bar before it and its description after it. No tiles, art or glows. |
+| Essentials | Essentials | keeps the Home layout you have | A quiet slate that takes the extras away while it is on: Home's secondary tabs and optional tiles, the Start menu's other ways to stream, install and tinker, and the daily tip all step aside. Continue, games, media, apps, Files, Settings and anything you added yourself stay. Choose another theme and every row comes back — nothing is stored or rewritten. |
 | Mega Drive Style | Mega Drive | Dashboard | Black, red and gold, square 4 px tiles. |
 | Dreamcast Style | Dreamcast | Carousel, `strip` | White with the swirl's orange, 16 px tiles. |
 

@@ -3,9 +3,12 @@ package main
 // compat.go — the Performance & Compatibility Intelligence layer.
 //
 // The A133P and its 1 GB of RAM are the hard limits: PS1 and older systems are
-// comfortable, while N64, Dreamcast and PSP are game-dependent. Instead of
-// pretending every ROM will run equally well, this file combines three sources
-// of truth:
+// comfortable, while N64, Dreamcast and PSP are game-dependent. GameCube, Wii,
+// PlayStation 2 and Xbox are not left as "unknown": they have tiers of their
+// own that say plainly what the handheld does with them (Heavy, Runs poorly,
+// Experimental, or Mixed for GameCube on the Smart Pro S) before any per-game
+// report is considered. Instead of pretending every ROM will run equally
+// well, this file combines three sources of truth:
 //
 //   * a community catalog (data/performance/catalog.json plus import/local
 //     overrides) that records per-game reports and optional core suggestions;
@@ -121,6 +124,10 @@ var (
 		"playstation2":                  "PlayStation 2",
 		"sony playstation 2":            "PlayStation 2",
 		"sony - playstation 2":          "PlayStation 2",
+		"xbox":                          "Xbox",
+		"microsoft xbox":                "Xbox",
+		"xbox original":                 "Xbox",
+		"xbox classic":                  "Xbox",
 	}
 )
 
@@ -175,13 +182,20 @@ type compatCatalogFile struct {
 
 // compatTier is the expectation set by the hardware alone, before a per-game
 // report is considered. Solid covers PS1 and lighter 2D systems; Mixed covers
-// the three systems the community consistently reports as game-dependent.
+// the systems the community consistently reports as game-dependent (and
+// GameCube on the Smart Pro S, PlayStation 2 on both chips). The heavier
+// consoles get an honest tier instead of the old "unreported" answer: Heavy
+// (GameCube on the A133P, Wii on the Smart Pro S), Poor (Wii on the A133P)
+// and Experimental (Xbox through hakuX).
 type compatTier int
 
 const (
 	compatTierUnknown compatTier = iota
 	compatTierMixed
 	compatTierSolid
+	compatTierHeavy
+	compatTierPoor
+	compatTierExperimental
 )
 
 func (t compatTier) label() string {
@@ -190,9 +204,62 @@ func (t compatTier) label() string {
 		return "Solid on Smart Pro"
 	case compatTierMixed:
 		return "Game-dependent"
+	case compatTierHeavy:
+		return "Heavy · mostly below full speed"
+	case compatTierPoor:
+		return "Runs poorly"
+	case compatTierExperimental:
+		return "Experimental"
 	default:
 		return "No device data"
 	}
+}
+
+// badge is the short form shown at the right of a library row in the
+// compatibility panel.
+func (t compatTier) badge() string {
+	switch t {
+	case compatTierSolid:
+		return "SMART PRO TIER"
+	case compatTierMixed:
+		return "GAME-DEPENDENT"
+	case compatTierHeavy:
+		return "HEAVY · MOSTLY SLOW"
+	case compatTierPoor:
+		return "RUNS POORLY"
+	case compatTierExperimental:
+		return "EXPERIMENTAL"
+	default:
+		return "UNREPORTED"
+	}
+}
+
+// detail is the explanation shown under the hardware tier in the panel.
+func (t compatTier) detail() string {
+	switch t {
+	case compatTierSolid:
+		return "PS1 and older 2D systems normally run at full speed on the Smart Pro."
+	case compatTierMixed:
+		return "Some games run at full speed and some do not; the game's report says which."
+	case compatTierHeavy:
+		return "Most games run well below full speed on the A133P handhelds (Smart Pro, Brick, Brick Pro, Hammer); the Smart Pro S plays some at or near full speed."
+	case compatTierPoor:
+		return "Games do not reach playable speed on the A133P handhelds, and only a few do on the Smart Pro S."
+	case compatTierExperimental:
+		return "Many games do not boot, and the ones that do often run slowly. Treat every start as a test."
+	default:
+		return "JukaHub has no hardware expectation for this system."
+	}
+}
+
+// needsBoost reports whether a game without a report on this tier gets the
+// speed plan by default.
+func (t compatTier) needsBoost() bool {
+	switch t {
+	case compatTierMixed, compatTierHeavy, compatTierPoor:
+		return true
+	}
+	return false
 }
 
 // compatCatalogCache keeps the merged catalog between frames. The panel
@@ -210,6 +277,40 @@ func invalidateCompatCache() {
 	compatCatalogCache.entries = nil
 	compatCatalogCache.issues = nil
 	compatCatalogCache.mu.Unlock()
+	compatLookupCache.mu.Lock()
+	compatLookupCache.built = false
+	compatLookupCache.index = nil
+	compatLookupCache.mu.Unlock()
+}
+
+// compatLookupCache is compatIndex(compatEntries()) kept between frames for
+// the game page's status chip (compat_page.go), which is drawn every frame.
+// It is dropped with the catalog cache (invalidateCompatCache).
+var compatLookupCache struct {
+	mu    sync.Mutex
+	built bool
+	index map[string]compatEntry
+}
+
+// compatCachedIndex returns the lookup index without rebuilding it per call.
+// The catalog is read before the lookup lock is taken: invalidateCompatCache
+// holds the catalog lock and then the lookup lock, never the other way round.
+func compatCachedIndex() map[string]compatEntry {
+	compatLookupCache.mu.Lock()
+	if compatLookupCache.built {
+		index := compatLookupCache.index
+		compatLookupCache.mu.Unlock()
+		return index
+	}
+	compatLookupCache.mu.Unlock()
+	entries := compatEntries()
+	compatLookupCache.mu.Lock()
+	defer compatLookupCache.mu.Unlock()
+	if !compatLookupCache.built {
+		compatLookupCache.index = compatIndex(entries)
+		compatLookupCache.built = true
+	}
+	return compatLookupCache.index
 }
 
 func compatDir() string {
@@ -655,9 +756,75 @@ func matchCompatEntry(rom scannedROM, index map[string]compatEntry) (compatEntry
 
 // systemCompatTier encodes the hardware expectation. PS1 and lighter systems
 // are the "solid" tier (the same group that gets the Smart Pro badge); N64,
-// Dreamcast and PSP are explicitly game-dependent on the A133P.
+// Dreamcast and PSP are explicitly game-dependent on the A133P. On the
+// handheld the four heavy consoles answer with the chip's own tier; on a PC
+// (dolphinSoC is "") the answer is the A133P handheld's, the baseline the
+// compatibility panel describes.
 func systemCompatTier(system string) compatTier {
-	switch canonicalCompatSystem(system) {
+	return systemCompatTierOn(system, dolphinSoC())
+}
+
+// compatConsoleFacts is the one place the four heavy consoles' expectations
+// live: the tier on each chip, the sentence the panel shows, the short text
+// of the Emulators page tile and the chip on the game's page. Adding or
+// changing a console is one entry here.
+type compatConsoleFacts struct {
+	tier133  compatTier
+	tier523  compatTier
+	expect   string
+	short133 string
+	short523 string
+	chip133  string
+	chip523  string
+}
+
+// compatHeavyConsoles is keyed by canonical system name. A523 is the Smart
+// Pro S; A133P is the Smart Pro, Brick, Brick Pro and Hammer. A PC is shown
+// the A133P expectation: the handheld baseline the panel describes.
+var compatHeavyConsoles = map[string]compatConsoleFacts{
+	"GameCube": {
+		tier133: compatTierHeavy, tier523: compatTierMixed,
+		expect:   "Dolphin on the handheld: on the A133P (Smart Pro, Brick, Brick Pro, Hammer) most games run at half speed or less; the Smart Pro S plays the lighter games at or near full speed and heavy 3D well below it.",
+		short133: "runs poorly on this chip", short523: "lighter games playable",
+		chip133: "Runs poorly", chip523: "Runs: lighter games",
+	},
+	"Wii": {
+		tier133: compatTierPoor, tier523: compatTierHeavy,
+		expect:   "Dolphin on the handheld: Wii games are heavier than GameCube; the A133P does not reach playable speed, and on the Smart Pro S only a few games do.",
+		short133: "does not reach playable speed", short523: "few games playable",
+		chip133: "Runs poorly", chip523: "Runs: very few games",
+	},
+	"PlayStation 2": {
+		tier133: compatTierMixed, tier523: compatTierMixed,
+		expect:   "ARMSX2 on the handheld: light games (2D, menus, simple 3D) run at or near full speed; most 3D games stay well below it. The Smart Pro S does a little better.",
+		short133: "light games full speed, most 3D slow", short523: "light games full speed, most 3D slow",
+		chip133: "Runs: light games only", chip523: "Runs: light games only",
+	},
+	"Xbox": {
+		tier133: compatTierExperimental, tier523: compatTierExperimental,
+		expect:   "hakuX on the Smart Pro is experimental: many Xbox games do not boot, and those that do often run slowly. On a PC, xemu runs far more.",
+		short133: "experimental: many games do not boot", short523: "experimental: many games do not boot",
+		chip133: "Experimental", chip523: "Experimental",
+	},
+}
+
+// compatOnA523 reports whether the device is the Smart Pro S (A523). A PC has
+// no handheld SoC and gets the A133P baseline, as the compatibility panel does.
+func compatOnA523() bool {
+	return dolphinSoC() == socA523
+}
+
+// systemCompatTierOn is systemCompatTier for a known chip (socA133P, socA523
+// or "" for the handheld baseline). Pure.
+func systemCompatTierOn(system, soc string) compatTier {
+	name := canonicalCompatSystem(system)
+	if facts, ok := compatHeavyConsoles[name]; ok {
+		if soc == socA523 {
+			return facts.tier523
+		}
+		return facts.tier133
+	}
+	switch name {
 	case "NES", "SNES", "Game Boy", "Game Boy Color", "Game Boy Advance",
 		"Mega Drive", "PlayStation", "PC Engine", "Neo Geo", "Arcade":
 		return compatTierSolid
@@ -666,6 +833,39 @@ func systemCompatTier(system string) compatTier {
 	default:
 		return compatTierUnknown
 	}
+}
+
+// systemCompatExpectation is the system-wide answer shown under the hardware
+// tier in the panel: what the emulator and the chip do with this console,
+// before any single game's report. "" when the console has no sentence.
+func systemCompatExpectation(system string) string {
+	return compatHeavyConsoles[canonicalCompatSystem(system)].expect
+}
+
+// systemRunShort is the tile-sized version of systemCompatExpectation for
+// the Emulators page rows: enough to set expectations before a game runs.
+func systemRunShort(system string) string {
+	facts, ok := compatHeavyConsoles[canonicalCompatSystem(system)]
+	if !ok {
+		return ""
+	}
+	if compatOnA523() {
+		return facts.short523
+	}
+	return facts.short133
+}
+
+// systemRunChip is the game-page chip text for a heavy console's hardware
+// tier (compat_page.go): the tier in two or three words.
+func systemRunChip(system string) string {
+	facts, ok := compatHeavyConsoles[canonicalCompatSystem(system)]
+	if !ok {
+		return ""
+	}
+	if compatOnA523() {
+		return facts.chip523
+	}
+	return facts.chip133
 }
 
 func defaultCoreForSystem(system string) string {
@@ -740,6 +940,10 @@ func defaultCoreForSystem(system string) string {
 			return ps2CoreName
 		}
 		return ""
+	// No RetroArch core: Xbox games run in hakuX (hakux.go), outside the
+	// compatibility boost plan. Its speed is its own setting (hakux_speed.go).
+	case "Xbox":
+		return ""
 	default:
 		return ""
 	}
@@ -813,7 +1017,7 @@ func buildBoostPlan(rom scannedROM, entry compatEntry, matched bool) boostPlan {
 		ResolutionScale: 100,
 		AudioQuality:    "high",
 		Options:         map[string]string{},
-		Recommended:     tier == compatTierMixed,
+		Recommended:     tier.needsBoost(),
 		Reason:          "No boost needed for this system tier.",
 	}
 	if matched {
@@ -844,6 +1048,12 @@ func buildBoostPlan(rom scannedROM, entry compatEntry, matched bool) boostPlan {
 		plan.Reason = "No community report yet. Mixed-platform defaults use safe speed settings."
 	} else if tier == compatTierSolid {
 		plan.Reason = "No community report yet. This platform tier normally runs at baseline."
+	} else if tier == compatTierHeavy {
+		plan.Reason = "No community report yet. On this chip most games run well below full speed; the plan writes the safe speed options (Dolphin's shader and loading trades)."
+	} else if tier == compatTierPoor {
+		plan.Reason = "No community report yet. Games on this console do not reach playable speed on this chip; the plan writes the safe speed options as a best-effort experiment."
+	} else if tier == compatTierExperimental {
+		plan.Reason = "No community report yet. Xbox games run in hakuX, outside RetroArch, so there is no boost plan to apply; set Xbox speed under Settings → Emulation."
 	} else {
 		plan.Reason = "No community report and no hardware tier for this system."
 	}
@@ -854,8 +1064,17 @@ func buildBoostPlan(rom scannedROM, entry compatEntry, matched bool) boostPlan {
 	}
 	// Defaults are only for games without a report, or for reports that say
 	// the game stutters. A playable report on a mixed system keeps the
-	// emulator's own defaults.
-	needsSpeed := (!matched && tier == compatTierMixed) || (matched && entry.Status == compatStatusSlow)
+	// emulator's own defaults. The four heavy consoles have no frameskip or
+	// render-size key this compat plan could write (Dolphin and ARMSX2 take
+	// their trades from dolphinBoostOptions / ps2BoostOptions), so their
+	// plans carry core options only and do not print a 75% / low-audio trade
+	// that would never be written.
+	heavyConsole := false
+	switch canonicalCompatSystem(rom.System) {
+	case "GameCube", "Wii", "PlayStation 2", "Xbox":
+		heavyConsole = true
+	}
+	needsSpeed := !heavyConsole && ((!matched && tier.needsBoost()) || (matched && entry.Status == compatStatusSlow))
 	if plan.FrameSkip == 0 && needsSpeed {
 		plan.FrameSkip = 1
 	}
@@ -2194,7 +2413,7 @@ func compatibilitySummary(games []gameAssessment) string {
 	if len(games) == 0 {
 		return "No ROMs found yet"
 	}
-	var playable, mixed, unknown, boosted int
+	var playable, mixed, unknown, heavy, boosted int
 	for _, game := range games {
 		switch game.Status {
 		case compatStatusPlayable:
@@ -2203,6 +2422,9 @@ func compatibilitySummary(games []gameAssessment) string {
 			mixed++
 		case compatStatusUnknown:
 			unknown++
+			if game.Tier == compatTierHeavy || game.Tier == compatTierPoor || game.Tier == compatTierExperimental {
+				heavy++
+			}
 		default:
 			mixed++
 		}
@@ -2216,6 +2438,11 @@ func compatibilitySummary(games []gameAssessment) string {
 	}
 	if unknown > 0 {
 		parts = append(parts, fmt.Sprintf("%d unreported", unknown))
+	}
+	if heavy > 0 {
+		// The four heavy consoles counted on their own: "unreported" alone
+		// hid that these games were never expected to run well.
+		parts = append(parts, fmt.Sprintf("%d on heavy consoles", heavy))
 	}
 	if boosted > 0 {
 		parts = append(parts, fmt.Sprintf("%d boosted", boosted))

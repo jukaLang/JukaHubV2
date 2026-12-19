@@ -96,6 +96,11 @@ const (
 	// fnSwitchPerf is the stock editor's "CPU Performance Mode": the CPU boost
 	// in games set to always while the switch is slid (cpuboost.go).
 	fnSwitchPerf = "perf"
+	// fnSwitchFast is Fast forward: while slid, a RetroArch game runs at fast
+	// speed (gamehotkeys.go); slid back, normal speed.
+	fnSwitchFast = "fast"
+	// fnSwitchNight is Night mode: a warmer screen while slid (nightmode.go).
+	fnSwitchNight = "night"
 
 	// fnSwitchPoll is the reader's pace while an action is picked,
 	// fnSwitchIdlePoll its check for one while none is.
@@ -201,10 +206,14 @@ func fnSwitchSortKey(action string) int {
 		return 2
 	case fnSwitchAirplane:
 		return 3
-	case fnSwitchTravel:
+	case fnSwitchFast:
 		return 4
+	case fnSwitchNight:
+		return 5
+	case fnSwitchTravel:
+		return 6
 	}
-	return 5
+	return 7
 }
 
 func fnSwitchContains(list []string, want string) bool {
@@ -264,6 +273,10 @@ func fnSwitchActionLabel(action string) string {
 		return "Stick lights off"
 	case fnSwitchAirplane:
 		return "Airplane mode"
+	case fnSwitchFast:
+		return "Fast forward"
+	case fnSwitchNight:
+		return "Night mode"
 	case fnSwitchTravel:
 		return "Travel lock"
 	}
@@ -287,7 +300,8 @@ func fnSwitchActionsLabel(actions []string) string {
 // fnSwitchIsAction reports whether mode is one of this file's actions (not
 // Nothing, not Travel lock).
 func fnSwitchIsAction(mode string) bool {
-	return mode == fnSwitchPerf || mode == fnSwitchMute || mode == fnSwitchLights || mode == fnSwitchAirplane
+	return mode == fnSwitchPerf || mode == fnSwitchMute || mode == fnSwitchLights || mode == fnSwitchAirplane ||
+		mode == fnSwitchFast || mode == fnSwitchNight
 }
 
 // fnSwitchIsActionSet reports a set with at least one action in it (Travel
@@ -401,6 +415,7 @@ type fnSwitchHeldState struct {
 	radios     fnSwitchRadios
 	radiosHave bool
 	perfFrom   string
+	fastOn     bool // Fast forward was turned on by the switch; slide back turns it off
 }
 
 // String is the stored form: "mute:35;lights;airplane:wifi,bt;perf:auto".
@@ -425,6 +440,12 @@ func (h fnSwitchHeldState) String() string {
 				parts = append(parts, "perf:"+h.perfFrom)
 			} else {
 				parts = append(parts, fnSwitchPerf)
+			}
+		case fnSwitchFast:
+			if h.fastOn {
+				parts = append(parts, "fast:1")
+			} else {
+				parts = append(parts, fnSwitchFast)
 			}
 		default:
 			parts = append(parts, a)
@@ -468,6 +489,13 @@ func fnSwitchParseHeld(raw string) fnSwitchHeldState {
 					h.radios.bt = true
 				}
 			}
+		case fnSwitchFast:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchFast)
+			if has && strings.TrimSpace(rest) == "1" {
+				h.fastOn = true
+			}
+		case fnSwitchNight:
+			h.actions = fnSwitchAddUnique(h.actions, fnSwitchNight)
 		case fnSwitchPerf:
 			h.actions = fnSwitchAddUnique(h.actions, fnSwitchPerf)
 			if has {
@@ -711,6 +739,17 @@ func fnSwitchEngage(c *Config, action string, say bool) {
 			saveUserConfigDebounced(userConfigFromVariables(c))
 		}
 		msg = "CPU performance: boost on"
+	case fnSwitchFast:
+		if port, fast := fnSwitchGameFast(); port > 0 && !fast {
+			gameHotkeysFastToggle(port)
+			fnSwitch.held.fastOn = true
+			msg = "Fast forward on"
+		} else {
+			msg = "Fast forward: start a game first"
+		}
+	case fnSwitchNight:
+		nightModeEnter(c, false)
+		msg = "Night mode: warmer screen"
 	default:
 		return
 	}
@@ -758,6 +797,17 @@ func fnSwitchRelease(c *Config, action string, say bool) {
 		}
 		fnSwitch.held.perfFrom = ""
 		msg = "CPU performance: boost back to " + prev
+	case fnSwitchFast:
+		if fnSwitch.held.fastOn {
+			if port, fast := fnSwitchGameFast(); port > 0 && fast {
+				gameHotkeysFastToggle(port)
+			}
+		}
+		fnSwitch.held.fastOn = false
+		msg = "Fast forward off"
+	case fnSwitchNight:
+		nightModeLeave(c, false)
+		msg = "Night mode off"
 	}
 	if action != "" {
 		logInfo("power", "FN switch: %s off", action)
@@ -770,6 +820,17 @@ func fnSwitchRelease(c *Config, action string, say bool) {
 	if say && msg != "" {
 		ShowToast(msg, ToastKindInfo)
 	}
+}
+
+// fnSwitchGameFast reports the running RetroArch game's port and whether fast
+// forward is on now; port 0 when no game is running.
+func fnSwitchGameFast() (int, bool) {
+	retroTransport.Lock()
+	defer retroTransport.Unlock()
+	if retroTransport.port <= 0 || retroTransport.rom == "" {
+		return 0, retroTransport.fast
+	}
+	return retroTransport.port, retroTransport.fast
 }
 
 // fnSwitchVolumeNow is the level as the speaker button knows it: the cache, or
@@ -963,6 +1024,8 @@ func fnSwitchSheetOptions(c *Config) []setOption {
 		out = append(out, setOption{Value: fnSwitchLights, Label: "Stick lights off", Note: "The lights go dark while slid, in games too"})
 	}
 	out = append(out, setOption{Value: fnSwitchAirplane, Label: "Airplane mode", Note: "Wi-Fi and Bluetooth off while slid; slid back as they were"})
+	out = append(out, setOption{Value: fnSwitchFast, Label: "Fast forward", Note: "In a game: fast-forward while slid; slid back, normal speed"})
+	out = append(out, setOption{Value: fnSwitchNight, Label: "Night mode", Note: "A warmer screen while slid; slid back, your picture as it was"})
 	if travelLockHardware() {
 		out = append(out, setOption{Value: fnSwitchTravel, Label: "Travel lock", Note: "The power button can't turn the device on while slid"})
 	}

@@ -905,6 +905,7 @@ func setBuildSections() []setSection {
 					lockScreenAfterRow(),
 					// The panel's own picture: the display driver's enhancement,
 					// or JukaHub's layer where the driver has none (displaytune.go).
+					displayTunePresetRow(),
 					displayTuneRow("display_contrast"),
 					displayTuneRow("display_saturation"),
 					displayTuneRow("display_exposure"),
@@ -1974,6 +1975,9 @@ func setBuildSections() []setSection {
 				// "Faster game starts": full clock, card read-ahead and JukaHub
 				// stepped back while a game loads (faststart.go).
 				fastStartSettingsRow(),
+				// "Faster game loading": emulator load-time options and the
+				// head of big disc images read ahead (loadboost.go).
+				fastLoadSettingsRow(),
 				// "CPU boost in games": heavy games hold the top clock while the
 				// chip is cool (cpuboost.go); "Heat limit": where the heat guard
 				// starts slowing any game down (heatguard.go).

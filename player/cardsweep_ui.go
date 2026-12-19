@@ -33,6 +33,8 @@ var cardSweepUI struct {
 	readOnly bool
 	free     int64
 	total    int64
+	folders  []cardSweepFolderUse
+	report   string
 	gen      uint64
 }
 
@@ -48,6 +50,7 @@ func cardSweepEnter(config *Config) {
 	cardSweepUI.nav.scroll = 0
 	cardSweepUI.nav.focus = ""
 	cardSweepUI.scanned = false
+	cardSweepUI.report = ""
 	cardSweepStartScan()
 }
 
@@ -83,8 +86,13 @@ func cardSweepHubTile() toolsHubTile {
 	} else if cardSweepUI.scanning {
 		t.value, t.tone = "Scanning…", toolsHubToneBusy
 	} else if cardSweepUI.scanned {
-		if total, _ := cardSweepTotal(cardSweepUI.groups, cardSweepUI.on); total > 0 {
-			t.value, t.tone = formatSize(total)+" can be freed", toolsHubToneGood
+		if total, files := cardSweepTotal(cardSweepUI.groups, cardSweepUI.on); total > 0 || files > 0 {
+			t.tone = toolsHubToneGood
+			if total > 0 {
+				t.value = formatSize(total) + " can be freed"
+			} else {
+				t.value = pluralizeCount(files, "item", "items") + " can be removed"
+			}
 		} else {
 			t.value = "Nothing to clean"
 		}
@@ -113,6 +121,7 @@ func cardSweepStartScan() {
 			cardSweepUI.readOnly = res.ReadOnly
 			cardSweepUI.free = res.Free
 			cardSweepUI.total = res.Total
+			cardSweepUI.folders = res.Folders
 			if cardSweepUI.on == nil {
 				cardSweepUI.on = map[string]bool{}
 			}
@@ -121,9 +130,9 @@ func cardSweepStartScan() {
 					continue
 				}
 				if !cardSweepUI.onInit {
-					cardSweepUI.on[g.ID] = true
+					cardSweepUI.on[g.ID] = cardSweepDefaultOn(g.ID)
 				} else if _, ok := cardSweepUI.on[g.ID]; !ok {
-					cardSweepUI.on[g.ID] = true
+					cardSweepUI.on[g.ID] = cardSweepDefaultOn(g.ID)
 				}
 			}
 			cardSweepUI.onInit = true
@@ -224,6 +233,9 @@ func cardSweepSizeText(g cardSweepGroup) string {
 	if len(g.Paths) == 0 {
 		return "Nothing"
 	}
+	if g.ID == cardSweepEmpty {
+		return pluralizeCount(g.Count, "folder", "folders")
+	}
 	return formatSize(g.Bytes) + " · " + pluralizeCount(g.Count, "file", "files")
 }
 
@@ -282,6 +294,8 @@ func cardSweepRender(renderer *sdl.Renderer, config *Config) {
 		status, statusColor = "Card is read-only", ToastWarnInk()
 	case cardSweepUI.scanned && total > 0:
 		status, statusColor = formatSize(total)+" can be freed", ToastSuccessInk()
+	case cardSweepUI.scanned && files > 0:
+		status, statusColor = pluralizeCount(files, "item", "items")+" can be removed", ToastSuccessInk()
 	case cardSweepUI.scanned:
 		status = "Nothing to clean"
 	}
@@ -323,6 +337,20 @@ func cardSweepRender(renderer *sdl.Renderer, config *Config) {
 	nav.extend(y + heroH)
 	y += heroH + 16
 
+	// Where the space is: the biggest folders on the card, from the scan.
+	if cardSweepUI.scanned && !cardSweepUI.scanning && len(cardSweepUI.folders) > 0 {
+		tbxDrawSection(renderer, config, "Where the space is", "folder", x, top+y, w)
+		y += tbxSectionHeight
+		for _, f := range cardSweepUI.folders {
+			sub := pluralizeCount(f.Files, "file", "files")
+			if cardSweepUI.total > 0 {
+				sub += fmt.Sprintf(" · %d%% of the card", int(float64(f.Bytes)*100/float64(cardSweepUI.total)+0.5))
+			}
+			drawRow("", tbxRowSpec{icon: "folder", title: f.Name + "/", subtitle: sub, pill: formatSize(f.Bytes), tone: tbxToneNeutral})
+		}
+		y += 6
+	}
+
 	if cardSweepUI.scanned && !cardSweepUI.scanning && !hasAny {
 		tbxDrawEmpty(renderer, config, sdl.Rect{X: x, Y: top + y, W: w, H: 170}, "check",
 			"The card is clean", "No swap file, old logs, backups, junk, caches or leftovers were found.")
@@ -358,11 +386,15 @@ func cardSweepRender(renderer *sdl.Renderer, config *Config) {
 				cleanSub = fmt.Sprintf("Removing %d of %d…", done, all)
 			}
 			cleanTone = tbxToneWarn
-		} else if total > 0 {
-			cleanSub = fmt.Sprintf("Frees %s from %s", formatSize(total), pluralizeCount(files, "file", "files"))
+		} else if total > 0 || files > 0 {
+			if total > 0 {
+				cleanSub = fmt.Sprintf("Frees %s from %s", formatSize(total), pluralizeCount(files, "file", "files"))
+			} else {
+				cleanSub = fmt.Sprintf("Removes %s", pluralizeCount(files, "empty folder", "empty folders"))
+			}
 			cleanTone = tbxToneAccent
 		}
-		cleanDisabled := total == 0 || cardSweepUI.cleaning || cardSweepUI.scanning || cardSweepUI.readOnly
+		cleanDisabled := (total == 0 && files == 0) || cardSweepUI.cleaning || cardSweepUI.scanning || cardSweepUI.readOnly
 		cleanRect := drawRow("clean", tbxRowSpec{icon: "broom", title: "Clean selected", subtitle: cleanSub, pill: "Clean", tone: cleanTone, dim: cleanDisabled})
 		if cardSweepUI.cleaning && cleanRect.Y+rowH >= body.Y && cleanRect.Y <= body.Y+body.H {
 			frac := 0.0
@@ -377,6 +409,9 @@ func cardSweepRender(renderer *sdl.Renderer, config *Config) {
 		y += tbxSectionHeight
 		drawRow("", tbxRowSpec{icon: "info", title: "Games, saves, BIOS and JukaHub itself", subtitle: "Never removed — only the files listed above go", dim: true})
 		drawRow("", tbxRowSpec{icon: "info", title: "A swap file comes back if Extra memory is on", subtitle: "Settings → Games & emulators → Extra memory (swap)", dim: true})
+		if cardSweepUI.report != "" {
+			drawRow("", tbxRowSpec{icon: "info", title: "Clean-up report saved", subtitle: cardSweepUI.report, dim: true})
+		}
 	}
 
 	nav.extend(y)
@@ -420,8 +455,12 @@ func cardSweepDrawHero(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r
 		sub = "Remove the files on a computer, or restart the device first"
 	case !cardSweepUI.scanned:
 		// Waiting for the first scan.
-	case total > 0:
-		title = formatSize(total) + " can be freed"
+	case total > 0 || files > 0:
+		if total > 0 {
+			title = formatSize(total) + " can be freed"
+		} else {
+			title = pluralizeCount(files, "item", "items") + " can be removed"
+		}
 		titleInk = ToastSuccessInk()
 		sub = pluralizeCount(files, "file", "files") + " in " + pluralizeCount(selGroups, "group", "groups")
 		if free > 0 && whole > 0 {
@@ -648,13 +687,21 @@ func cardSweepAskClean(config *Config) {
 	}
 	bytes, files := cardSweepTotal(sel, cardSweepUI.on)
 	var b strings.Builder
-	b.WriteString(fmt.Sprintf("These %s (%s) are deleted for good:\n", pluralizeCount(files, "file", "files"), formatSize(bytes)))
+	if bytes > 0 {
+		b.WriteString(fmt.Sprintf("These %s (%s) are deleted for good:\n", pluralizeCount(files, "item", "items"), formatSize(bytes)))
+	} else {
+		b.WriteString(fmt.Sprintf("These %s are deleted for good:\n", pluralizeCount(files, "item", "items")))
+	}
 	for _, g := range sel {
-		b.WriteString("• " + g.Title + " — " + formatSize(g.Bytes) + " (" + pluralizeCount(g.Count, "file", "files") + ")\n")
+		b.WriteString("• " + g.Title + " — " + cardSweepSizeText(g) + "\n")
 	}
 	b.WriteString("\n## Kept\nGames, saves, BIOS, media and the JukaHub app itself are never touched.")
+	sub := formatSize(bytes) + " will be freed"
+	if bytes == 0 {
+		sub = pluralizeCount(files, "folder", "folders") + " will be removed"
+	}
 	tbxOpenSheet(config, tbxSheetSpec{
-		title: "Clean up the card?", subtitle: formatSize(bytes) + " will be freed", icon: "broom",
+		title: "Clean up the card?", subtitle: sub, icon: "broom",
 		body: b.String(), buttons: []tbxSheetButton{{label: "Cancel"}, {label: "Clean", primary: true, run: func() { cardSweepRunClean(sel) }}},
 	})
 }
@@ -674,16 +721,23 @@ func cardSweepRunClean(sel []cardSweepGroup) {
 	ShowToast("Cleaning the card…", ToastKindInfo)
 	go func() {
 		res := cardSweepDelete(sel, on, roots)
+		report := ""
+		if res.Removed > 0 || res.Failed > 0 {
+			report = cardSweepWriteReport(roots, res, sel)
+		}
 		tbxPost(func() {
 			cardSweepUI.cleaning = false
+			cardSweepUI.report = report
 			switch {
 			case res.Removed == 0 && res.Failed > 0:
 				msg := "Could not clean: " + firstLine(res.FirstError)
 				ShowToast(msg, ToastKindError)
 			case res.Failed > 0:
-				ShowToast(fmt.Sprintf("Cleaned %s · %d files left (%s)", formatSize(res.Freed), res.Failed, firstLine(res.FirstError)), ToastKindWarning)
+				ShowToast(fmt.Sprintf("Cleaned %s · %d items left (%s)", formatSize(res.Freed), res.Failed, firstLine(res.FirstError)), ToastKindWarning)
 			case res.Removed == 0:
 				ShowToast("Nothing was there to clean", ToastKindInfo)
+			case res.Freed == 0:
+				ShowToast(fmt.Sprintf("Cleaned · %s removed", pluralizeCount(res.Removed, "item", "items")), ToastKindSuccess)
 			default:
 				ShowToast(fmt.Sprintf("Cleaned %s · %s removed", formatSize(res.Freed), pluralizeCount(res.Removed, "item", "items")), ToastKindSuccess)
 			}

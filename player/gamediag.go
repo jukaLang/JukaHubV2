@@ -322,6 +322,10 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		}
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
+		// A script that throws its output away leaves the log empty: read the
+		// script for the program exit code 127 means (gamediag_script.go,
+		// JH-3H2QK9).
+		d.addLauncherScriptIssue(&report, code)
 		// A game still packed in an archive JukaHub cannot look inside: the
 		// card must not say nothing is missing when the file the core was
 		// handed was never checked (JH-29TKQ4, a .7z in Roms/N64).
@@ -666,6 +670,9 @@ func gameDiagRunManual(game libraryGame) {
 			}
 		}
 		report, _ := diagnoseLibraryGame(game, launcher, logPath)
+		// A launcher script that names a missing program by path: the
+		// pre-launch check says so before the first start (gamediag_script.go).
+		(&gameDiagLaunch{game: game, launcher: launcher}).addLauncherScriptIssue(&report, -1)
 		switch {
 		case len(report.Issues) == 0:
 			report.Title = game.Label() + " looks ready"

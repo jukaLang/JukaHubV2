@@ -1,0 +1,331 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-12-19",
+  "note": "This is the public record of what has actually been tested for Android apps in JukaHub. It is not a promise that other APKs will run. Levels: played = used on a TrimUI Smart Pro; started = launched under AndroidRT on a test PC and presented frames to a null graphics driver (no screen, controls or sound were verified); checked = the APK or a test was inspected, not launched as an app; listed = shown in the Store for reference with no test yet; blocked = a known missing feature or hardware requirement.",
+  "entries": [
+    {
+      "id": "penguin-dash",
+      "title": "Penguin Dash",
+      "package": "com.anathemasit.penguindash",
+      "kind": "title",
+      "status": "played",
+      "result": "Played on a TrimUI Smart Pro with AndroidRT: A enters the menus, the left stick steers, X jumps and B returns to JukaHub.",
+      "testedOn": "TrimUI Smart Pro, AndroidRT build shipped with JukaHub",
+      "limits": "Sound and controllers other than the built-in pad were not tested."
+    },
+    {
+      "id": "supertuxkart-android",
+      "title": "SuperTuxKart (Android)",
+      "package": "org.supertuxkart.stk",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host (qemu-aarch64). It opened a 1280x720 window and presented 25,080 frames in 240 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "Pixels went to a null graphics driver. Touch input, sound, graphics and a handheld run were not checked."
+    },
+    {
+      "id": "aerofoil",
+      "title": "Aerofoil (Glider PRO)",
+      "package": "com.elasota.aerofoil",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: SDL2 initialised, opened a 1280x720 window and presented 1,140 frames in 40 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "No screen, controls or sound were checked, and it was not run on a handheld."
+    },
+    {
+      "id": "flappybird",
+      "title": "FlappyBird (native C)",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: the NativeActivity opened a 1280x720 window and presented 596,340 frames in 25 s with no undefined symbols.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "No screen, controls or sound were checked, and it was not run on a handheld."
+    },
+    {
+      "id": "srb2",
+      "title": "Sonic Robo Blast 2",
+      "package": "org.stjr.srb2",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 1,500 frames in 90 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "Twenty GL ES 1.1/OES calls were answered zero by the null driver. No screen, controls or sound were checked; no handheld run."
+    },
+    {
+      "id": "cdda",
+      "title": "Cataclysm: Dark Days Ahead",
+      "package": "com.cleverraven.cataclysmdda.experimental",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 1,140 frames in 90 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "Twenty GL ES 1.1/OES calls were answered zero by the null driver. No screen, controls or sound were checked; no handheld run."
+    },
+    {
+      "id": "freeminer",
+      "title": "Freeminer",
+      "package": "org.freeminer.freeminer",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 3,120 frames in 120 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "Twenty GL ES 1.1/OES calls were answered zero by the null driver. No screen, controls or sound were checked; no handheld run."
+    },
+    {
+      "id": "supertux",
+      "title": "SuperTux",
+      "package": "org.lethargik.supertux2",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 2,940 frames in 150 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "No screen, controls or sound were checked, and it was not run on a handheld."
+    },
+    {
+      "id": "luanti",
+      "title": "Luanti (Minetest)",
+      "package": "net.minetest.minetest",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 1,920 frames in 40 s with no crash.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "Twenty GL ES 1.1/OES calls were answered zero by the null driver. No screen, controls or sound were checked; no handheld run."
+    },
+    {
+      "id": "opensweeper",
+      "title": "OpenSweeper",
+      "package": "com.dannyheskett.opensweeper",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host: it opened a 1280x720 window and presented 2,220 frames in 40 s with no undefined symbols.",
+      "testedOn": "PC test host, cross-built AndroidRT, null GLES",
+      "limits": "No screen, controls or sound were checked, and it was not run on a handheld."
+    },
+    {
+      "id": "java-apps",
+      "title": "Java and Kotlin activities",
+      "kind": "category",
+      "status": "started",
+      "result": "Host loader tests started Java activities written for AndroidRT, inflated XML layouts and drew their views at 60 fps. AndroidRT interprets the activity's own DEX bytecode.",
+      "testedOn": "PC host loader test activities",
+      "limits": "No third-party Java or Kotlin app has been confirmed working on a Smart Pro. Leanback TV apps, MediaCodec video, and engines with their own OpenGL surface still stop."
+    },
+    {
+      "id": "glory-of-rome",
+      "title": "Glory of Rome",
+      "package": "com.danheskett.gloryofrome",
+      "kind": "title",
+      "status": "checked",
+      "result": "The ARM64 APK exports a NativeActivity entry and uses GLES2 and OpenSL ES. It has not been launched.",
+      "testedOn": "APK structure inspection only",
+      "limits": "Menus, controls, graphics, sound and a Smart Pro run all need a real test."
+    },
+    {
+      "id": "cedinia",
+      "title": "Cedinia file finder",
+      "package": "io.github.qarmin.cedinia",
+      "kind": "title",
+      "status": "checked",
+      "result": "An ARM64 NativeActivity app with no Java code. Its APK was inspected; it was not run.",
+      "testedOn": "APK structure inspection only",
+      "limits": "It is designed for touch and broad storage access. AndroidRT has no Android permission system, and its controls and file access are untested on a handheld."
+    },
+    {
+      "id": "minecraft-bedrock",
+      "title": "Minecraft: Bedrock Edition",
+      "package": "com.mojang.minecraftpe",
+      "kind": "title",
+      "status": "checked",
+      "result": "AndroidRT ships a class pack for Minecraft's Java side. The store and licence checks answer as unavailable, never as granted.",
+      "testedOn": "Class pack design and JNI tests only",
+      "limits": "Nobody has run a Minecraft APK on a handheld. It needs OpenGL ES 3.0 and most of the 1 GB of RAM, and a Google Play build may refuse to start without its licence."
+    },
+    {
+      "id": "vcmi",
+      "title": "Heroes of Might and Magic III (VCMI)",
+      "package": "is.xyz.vcmi",
+      "kind": "title",
+      "status": "checked",
+      "result": "The ARM64 APK and its launcher were inspected. It needs your own HoMM III game data.",
+      "testedOn": "APK inspection only",
+      "limits": "The game was not launched. Controls, graphics, sound and a Smart Pro run are untested."
+    },
+    {
+      "id": "gamemaker-games",
+      "title": "GameMaker games",
+      "kind": "category",
+      "status": "checked",
+      "result": "A host harness with fake SDL and EGL libraries drove the gamerunner loop and delivered pad, touch and axis events to libyoyo's registered natives.",
+      "testedOn": "PC host harness test only",
+      "limits": "No real GameMaker title was loaded or seen in game. Real response, sound and a Smart Pro test are still needed."
+    },
+    {
+      "id": "openlara",
+      "title": "Tomb Raider I-III (OpenLara)",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "A build you make is checked when you copy it into the APKs folder."
+    },
+    {
+      "id": "nethack-android",
+      "title": "NetHack-Android",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "No verified download yet."
+    },
+    {
+      "id": "caesar3-julius",
+      "title": "Caesar III (julius)",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "No verified download yet."
+    },
+    {
+      "id": "openblack",
+      "title": "Black & White (openblack)",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "No verified download yet."
+    },
+    {
+      "id": "openjazz",
+      "title": "Jazz Jackrabbit (openjazz)",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "No pinned download; continuous builds change often."
+    },
+    {
+      "id": "system-shock-android",
+      "title": "System Shock (system-shock-android)",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run by JukaHub for this entry.",
+      "testedOn": "None",
+      "limits": "The upstream project reports a test on a Retroid Pocket 5, not on a Smart Pro."
+    },
+    {
+      "id": "prehistorik2",
+      "title": "Prehistorik 2",
+      "kind": "title",
+      "status": "listed",
+      "result": "Listed in the Store for reference. No APK has been inspected or run for this entry.",
+      "testedOn": "None",
+      "limits": "No verified download yet."
+    },
+    {
+      "id": "smarttube",
+      "title": "SmartTube (Android TV)",
+      "package": "org.smarttube.stable",
+      "kind": "title",
+      "status": "blocked",
+      "result": "Not usable. On a PC host loader test (2026-12-19, SmartTube 32.97) the Browse screen started and drew a partial frame, but the header rows, network content and video did not work.",
+      "testedOn": "PC host loader test, 2026-12-19",
+      "limits": "The full Leanback TV interface, YouTube network access and MediaCodec video decode are not implemented or verified. AndroidRT on a handheld does not run it.",
+      "route": "Use JukaHub's own Media screen for YouTube, or run SmartTube on a full Android firmware or the Android Translation Layer."
+    },
+    {
+      "id": "reset-generation-revived",
+      "title": "Reset Generation Revived",
+      "package": "com.appliedflux.resetgeneration",
+      "kind": "title",
+      "status": "blocked",
+      "result": "The ARM64 APK starts through NativeActivity but needs Android AAudio, which AndroidRT does not provide.",
+      "testedOn": "APK dependency inspection only",
+      "limits": "Not run on a Smart Pro.",
+      "route": "Use its Android build on a supported Android device, or wait for AAudio support in AndroidRT."
+    },
+    {
+      "id": "rechan-android",
+      "title": "ReChan (Jackie Chan Stuntmaster)",
+      "package": "com.deivid22srk.rechan",
+      "kind": "title",
+      "status": "blocked",
+      "result": "Its Android APK starts in a Java setup screen that imports a game disc. The game itself needs that setup first.",
+      "testedOn": "APK inspection only",
+      "limits": "No disc image is supplied, and the Java disc picker and extraction flow do not run.",
+      "route": "Use the Android port on an Android device with your own supported NTSC-U disc image."
+    },
+    {
+      "id": "horizon-android",
+      "title": "Horizon (Minecraft Java client)",
+      "package": "dev.horizonlab.horizon",
+      "kind": "title",
+      "status": "blocked",
+      "result": "Needs AAudio and about 2.2 GB of RAM in a world. The Smart Pro has 1 GB.",
+      "testedOn": "APK and resource inspection only",
+      "limits": "It also needs prepared game resources and Android setup features.",
+      "route": "Use its Android build on a device with enough memory and the required game resources."
+    },
+    {
+      "id": "downhill-revived-android",
+      "title": "Downhill Revived (Android)",
+      "kind": "title",
+      "status": "blocked",
+      "result": "The Android APK launches through SDL's Java activity and needs Vulkan and at least 4 GB of RAM.",
+      "testedOn": "APK inspection only",
+      "limits": "It was not run on a handheld.",
+      "route": "Use the experimental APK on a supported Android phone or tablet with your own disc."
+    },
+    {
+      "id": "terraria-mobile",
+      "title": "Terraria (mobile edition)",
+      "kind": "title",
+      "status": "blocked",
+      "result": "It is C#/.NET code running on Mono inside a Java app. AndroidRT has no Mono/.NET runtime.",
+      "testedOn": "Engine and game structure inspection",
+      "limits": "Not run on a handheld.",
+      "route": "Use Terraria's PC build through the PortMaster route with your own game files."
+    },
+    {
+      "id": "unity-games",
+      "title": "Unity games",
+      "kind": "category",
+      "status": "blocked",
+      "result": "Unity's Android player starts in Java and calls back into UnityPlayerActivity every frame. AndroidRT has no Unity Java/GL surface bridge.",
+      "testedOn": "Engine structure inspection",
+      "limits": "No Unity title has been started under AndroidRT.",
+      "route": "Some Unity games ship a Linux build; PortMaster carries the ones that run on handhelds."
+    },
+    {
+      "id": "engine-games",
+      "title": "Godot and LÖVE games",
+      "kind": "category",
+      "status": "blocked",
+      "result": "Their Android builds start in Java (GodotApp, LÖVE's activity) and draw through their own Java/GL bridge, which AndroidRT does not have.",
+      "testedOn": "Engine structure inspection",
+      "limits": "No Godot or LÖVE title has been started under AndroidRT.",
+      "route": "Their PC builds, or a .love file with LÖVE for Linux, usually run on the handheld through PortMaster."
+    },
+    {
+      "id": "f-droid-android",
+      "title": "Movie and TV streaming apps",
+      "kind": "category",
+      "status": "blocked",
+      "result": "Streaming and video apps (Colosseum, Stremio, VLC and the like) are Java or Qt apps built on Android's media framework. With no MediaCodec decoder there is no player picture.",
+      "testedOn": "APK and library inspection only",
+      "limits": "No streaming app has played video under AndroidRT.",
+      "route": "Media > Movies & TV plays your Jellyfin server, home network media servers and free public-domain films."
+    },
+    {
+      "id": "fdroid-client",
+      "title": "F-Droid Android client",
+      "kind": "title",
+      "status": "blocked",
+      "result": "The official F-Droid APK was checked on 2026-11-12: three DEX files, one ARM64 graphics helper and no NativeActivity or GameActivity entry. It also needs Android's package manager to install apps.",
+      "testedOn": "APK inspection, 2026-11-12",
+      "limits": "It cannot act as an app store on stock Linux.",
+      "route": "JukaHub's F-Droid tab reads the signed F-Droid repository and downloads APKs for inspection instead."
+    }
+  ]
+}

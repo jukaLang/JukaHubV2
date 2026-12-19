@@ -139,10 +139,21 @@ func mediaSheetInfo(card mediaCard) string {
 	return strings.Join(parts, " · ")
 }
 
+// mediaSheetForYouActions adds the feed control that only makes sense on the
+// For you tab: hiding a video from the personal picks.
+func mediaSheetForYouActions(config *Config, card mediaCard, acts []mediaSheetAction, labels []string) ([]mediaSheetAction, []string) {
+	if mediaHub.tab == mediaTabForYou && config != nil && IsOnline() && mediaCardYouTubeID(card) != "" {
+		acts = append(acts, mediaActNotInterested)
+		labels = append(labels, "Not interested in this")
+	}
+	return acts, labels
+}
+
 // mediaHubOpenSheet opens the details sheet for a card.
-func mediaHubOpenSheet(card mediaCard) {
+func mediaHubOpenSheet(config *Config, card mediaCard) {
 	url := strings.TrimSpace(card.video.GetURL())
 	acts, labels := mediaSheetActionsFor(card, IsOnline(), partyActive(), favoriteVideoSaved(url), upNextHas(url), mediaHubAudioSaved(card))
+	acts, labels = mediaSheetForYouActions(config, card, acts, labels)
 	mediaHub.sheet = mediaSheet{
 		open:    true,
 		card:    card,
@@ -155,13 +166,14 @@ func mediaHubOpenSheet(card mediaCard) {
 
 // mediaHubRefreshSheet rebuilds the open sheet's actions after one ran, keeping
 // the ring on the same row.
-func mediaHubRefreshSheet() {
+func mediaHubRefreshSheet(config *Config) {
 	if !mediaHub.sheet.open {
 		return
 	}
 	card := mediaHub.sheet.card
 	url := strings.TrimSpace(card.video.GetURL())
 	acts, labels := mediaSheetActionsFor(card, IsOnline(), partyActive(), favoriteVideoSaved(url), upNextHas(url), mediaHubAudioSaved(card))
+	acts, labels = mediaSheetForYouActions(config, card, acts, labels)
 	focus := mediaHub.sheet.focus
 	if focus >= len(acts) {
 		focus = len(acts) - 1
@@ -197,10 +209,10 @@ func mediaHubSheetRun(config *Config, act mediaSheetAction) {
 		mediaHubAskRemove(card)
 	case mediaActFavorite:
 		mediaHubToggleFavorite(card)
-		mediaHubRefreshSheet()
+		mediaHubRefreshSheet(config)
 	case mediaActUpNext:
 		mediaHubToggleUpNext(card)
-		mediaHubRefreshSheet()
+		mediaHubRefreshSheet(config)
 	case mediaActParty:
 		mediaHubShareToParty(card)
 		mediaHub.sheet = mediaSheet{}
@@ -217,7 +229,12 @@ func mediaHubSheetRun(config *Config, act mediaSheetAction) {
 				ShowToast("Subscribed to channel", ToastKindSuccess)
 			}
 		}
-		mediaHubRefreshSheet()
+		mediaHubRefreshSheet(config)
+	case mediaActNotInterested:
+		if mediaHubHideVideo(config, card) {
+			ShowToast("Hidden from your picks", ToastKindInfo)
+		}
+		mediaHub.sheet = mediaSheet{}
 	case mediaActCopy:
 		mediaHubCopyLink(card)
 	case mediaActRetry:
@@ -397,6 +414,8 @@ func mediaSheetIcon(act mediaSheetAction) string {
 		return "folder"
 	case mediaActSubscribe:
 		return "heart"
+	case mediaActNotInterested:
+		return "block"
 	}
 	return "info"
 }

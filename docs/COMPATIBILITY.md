@@ -2,8 +2,11 @@
 
 The A133P in the Smart Pro is comfortable with PS1 and lighter systems. N64,
 Dreamcast and PSP are game-dependent: some titles hold full speed, others need
-frameskip, a lower render size or a different core. JukaHub's compatibility
-panel turns that guesswork into three answers:
+frameskip, a lower render size or a different core. GameCube, Wii, PlayStation 2
+and Xbox are named as well: instead of "unreported", each has a hardware tier
+that says plainly how well its games run on the handheld (see
+[GameCube, Wii, PlayStation 2 and Xbox](#gamecube-wii-playstation-2-and-xbox)).
+JukaHub's compatibility panel turns that guesswork into three answers:
 
 * **What is known about this ROM** — a community report, or an honest hardware
   tier when nobody has reported it yet.
@@ -85,7 +88,10 @@ platform tier.
 only when the game was actually tested on this hardware. The panel shows
 **VERIFIED ON SMART PRO** for those reports. Without a report, PS1 and lighter
 systems carry the **SMART PRO TIER** badge; N64, Dreamcast and PSP carry
-**GAME-DEPENDENT** until a community report says otherwise.
+**GAME-DEPENDENT** until a community report says otherwise. The heavy consoles
+carry badges of their own: **HEAVY · MOSTLY SLOW** for GameCube on the A133P
+models and Wii on the Smart Pro S, **RUNS POORLY** for Wii on the A133P models,
+and **EXPERIMENTAL** for Xbox through hakuX.
 
 ### Matching
 
@@ -97,7 +103,10 @@ accident.
 
 The systems scanned from `Roms/<system>/` are the same ones JukaHub's ROM
 library uses: NES, SNES, Game Boy, GBC, GBA, Mega Drive, PlayStation, Nintendo
-64, Saturn, Dreamcast, PSP and Nintendo DS.
+64, Saturn, Dreamcast, PSP, Nintendo DS, GameCube, Wii, PlayStation 2 and Xbox.
+The starter catalog has no reports for those four consoles yet (the seed is
+community data, not JukaHub's guesses): the hardware tier is the honest answer
+until a community pack reports a game.
 
 ## Boost plans
 
@@ -625,6 +634,48 @@ JukaHub's.
 
 Mouse and touch select rows and tabs in the same way.
 
+## GameCube, Wii, PlayStation 2 and Xbox
+
+These four consoles used to show as "unreported" and nothing else. They now get
+a hardware tier before any game report, shown in the panel (with a sentence on
+what the chip does with the console), as a chip on the game's own page, and in
+the Emulators page tiles:
+
+| Console | Chip | Tier | What it means in practice |
+| --- | --- | --- | --- |
+| GameCube | A133P (Smart Pro, Brick, Brick Pro, Hammer) | Heavy | Most games at half speed or less. |
+| GameCube | A523 (Smart Pro S) | Game-dependent | The lighter games at or near full speed; heavy 3D well below it. |
+| Wii | A133P | Runs poorly | Games do not reach playable speed. |
+| Wii | A523 | Heavy | Few games reach playable speed. |
+| PlayStation 2 | both | Game-dependent | ARMSX2: light games (2D, menus, simple 3D) at or near full speed; most 3D games well below it, the Smart Pro S a little better. |
+| Xbox | Smart Pro | Experimental | hakuX: many games do not boot, and those that do often run slowly. On a PC, xemu runs far more. |
+
+**Settings → Emulation → GameCube & Wii: On** only says the emulator is
+enabled; the tier is about speed. A game's own report (from a pack) wins when it says `playable`, and the panel
+still offers the speed plan for `performance-issues` reports. An unreported
+GameCube, Wii or PS2 game gets the same kind of boost plan as a
+game-dependent system (`dolphinBoostOptions` or `ps2BoostOptions`, core
+options only: the plan does not print a frameskip, render-size or audio trade
+these cores would never receive); an Xbox game says plainly that hakuX has no
+RetroArch plan and its speed is **Settings → Emulation → Xbox speed**. The game page's details column shows one chip from the same data
+(**Runs poorly**, **Runs: light games only**, **Experimental**, or the
+report's verdict).
+
+Loading is helped by **Faster game loading** (`fastGameLoad`, default on,
+Settings → Games & emulators): for GameCube and Wii, Dolphin's fast disc
+speed, the GameCube boot animation skipped and a Wii disc boots the game and
+not the Wii menu; for PlayStation 2, ARMSX2's fast boot (the BIOS intro
+skipped). Those options are written at every launch, so a value saved at
+"off" in the core's options does not turn them back off; skipping the
+GameCube BIOS and the PS2 intro were already the cores' defaults, the Wii
+direct boot and the Fast level's disc speed are new. A value the player chose
+in RetroArch's own options stays. The warm-up also reads the first 48 MB of a
+disc image larger than 64 MB into the page cache instead of skipping it
+whole, and a game in its accurate-timing retry after a crash still gets its
+BIOS intro back. How the emulators are set up is in
+[GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld) and
+[GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
+
 ## Limits
 
 * The catalog is community data. A report is a starting point, not a promise;
@@ -636,12 +687,15 @@ Mouse and touch select rows and tabs in the same way.
   pack.
 * The Smart Pro Tier is a hardware expectation based on the A133P and 1 GB of
   RAM. N64, Dreamcast, PSP and DS remain game-dependent regardless of the badge.
-* GameCube and Wii have no tier: on the Smart Pro S they are game-dependent at
-  best, on the A133P models most games run at half speed or less. How the
-  Dolphin core is set up, kept current and given its first settings is in
+* The heavy-console tiers are expectations, not promises: GameCube, Wii and
+  PlayStation 2 reports are thin, and the Smart Pro S answers differently from
+  the A133P models (see the table above). How the Dolphin core is set up, kept
+  current and given its first settings is in
   [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld).
-* PlayStation 2 has no tier either: in the ARMSX2 core the light games run at
-  or near full speed on the A133P models and most 3D games well below it. How
-  ARMSX2 and the BIOS are set up, where the games go (`Roms/PS2`) and which
-  renderer each start gets is in
-  [GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
+* PlayStation 2 games run in the ARMSX2 core: light games at or near full speed
+  on the A133P models, most 3D games well below it. How ARMSX2 and the BIOS are
+  set up, where the games go (`Roms/PS2`) and which renderer each start gets is
+  in [GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
+* Xbox games run in hakuX, not RetroArch. The compatibility panel cannot
+  install or boost it, and the Experimental tier means many games do not boot
+  on the Smart Pro at all. xemu on a PC is the way to play those games well.

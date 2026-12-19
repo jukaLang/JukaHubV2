@@ -244,6 +244,7 @@ func displayTuneReset(c *Config) {
 		delete(c.Variables.Custom, ctl.key)
 	}
 	delete(c.Variables.Custom, displayTuneBaseKey)
+	delete(c.Variables.Custom, displayTunePresetKey)
 	displayTuneSoftSync(c)
 	ledPanelPersist(c)
 }
@@ -316,6 +317,7 @@ func displayTuneRow(id string) setRow {
 			}
 			ledPanelEnsureKeys(c)
 			c.Variables.Custom[ctl.key] = strconv.Itoa(v)
+			delete(c.Variables.Custom, displayTunePresetKey)
 			displayTuneApply(c, ctl)
 			displayTuneSoftSync(c)
 			ledPanelPersist(c)

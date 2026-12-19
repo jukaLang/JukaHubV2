@@ -574,6 +574,9 @@ func apkStoreActivate(config *Config, id string) {
 		PlayActivateSound()
 		openGameProfilePanel(false)
 		return
+	case id == "rt-tested":
+		apkStoreOpenSupportSheet(config)
+		return
 	case id == "rt-about":
 		apkStoreOpenAboutSheet(config)
 		return
@@ -1309,6 +1312,9 @@ func apkStoreOpenAPK(config *Config, info apkStoreInfo) {
 	st, inGames := apkStoreUI.games[info.Path]
 	var body strings.Builder
 	body.WriteString(info.Verdict + "\n\n" + info.Why)
+	if ev, ok := apkSupportFor("", info.Manifest.Package); ok {
+		body.WriteString("\n\n## What has actually been tested\n" + apkSupportEntryText(ev))
+	}
 	// Buttons read like a dialog: the quiet ones first, the primary last.
 	buttons := []tbxSheetButton{{label: "Details", run: func() { apkStoreOpenDetails(config, info) }}}
 	if busy := apkStoreUI.busy[info.Path]; busy != "" {
@@ -1568,7 +1574,7 @@ func apkStoreOpenDetails(config *Config, info apkStoreInfo) {
 func apkStoreCatalogStatusLabel(status string) (string, tbxTone) {
 	switch status {
 	case apkStatusWorks:
-		return "Works", tbxToneGood
+		return "Played on device", tbxToneGood
 	case apkStatusExperimental:
 		return "Experimental", tbxToneWarn
 	}
@@ -1584,6 +1590,9 @@ func apkStoreOpenCatalogEntry(config *Config, e apkStoreCatalogEntry) {
 	}
 	var b strings.Builder
 	b.WriteString(e.Summary)
+	if ev, ok := apkSupportFor(e.ID, e.Package); ok {
+		b.WriteString("\n\n## What has actually been tested\n" + apkSupportEntryText(ev))
+	}
 	if e.Get != "" {
 		b.WriteString("\n\n## Getting it\n" + e.Get)
 	}
@@ -1762,25 +1771,33 @@ func apkStoreOpenDeviceSheet(config *Config) {
 	PlayActivateSound()
 }
 
-func apkStoreOpenAboutSheet(config *Config) {
-	body := "An APK is a zip of Java bytecode, native libraries and resources. Running an ordinary app needs " +
-		"Android's runtime (ART) and framework — several hundred megabytes of RAM before the app starts, on a 1 GB " +
-		"handheld. AndroidRT runs a native app or game directly and answers some Android and Java calls itself.\n\n" +
-		"## Can try (experimental)\n" +
-		"• Apps and games with a native entry started by NativeActivity or GameActivity, built for 64-bit ARM (arm64-v8a)\n" +
+// apkStoreAboutBody is the text of the "What AndroidRT can run" sheet. It
+// keeps the general limits in step with the tested record in
+// apkstore_openness.go; the per-title evidence lives there.
+func apkStoreAboutBody() string {
+	return "An APK is a zip of Java bytecode, native libraries and resources. AndroidRT runs native ARM64 code directly " +
+		"and interprets a Java activity's own DEX bytecode, drawing the views it builds. It is experimental: this is what " +
+		"it tries, not a guarantee. The open record of what was actually tested is in Runtime › What was actually tested.\n\n" +
+		"## Tries (experimental)\n" +
+		"• Native (NDK) apps and games started by NativeActivity or GameActivity, built for 64-bit ARM (arm64-v8a)\n" +
 		"• Minecraft: Bedrock Edition (64-bit), through its class pack\n" +
-		"• GameMaker games through libyoyo's Startup/Process and its registered KeyEvent/TouchEvent input natives (experimental: the real gamerunner loop, live axes and virtual-mouse touches are host-proven, but no GameMaker title has been confirmed in-game on the Smart Pro)\n\n" +
-		"## Cannot run\n" +
-		"• Java and Kotlin apps — almost every app on Android, including the ones that carry helper libraries\n" +
-		"• Unity, Unreal, Godot, LÖVE and Cocos2d-x games: they start in Java\n" +
-		"• Xamarin/.NET apps such as Terraria's mobile edition\n" +
+		"• SDL2 games that start through SDL's Java activity (host tests presented frames; no handheld screen test yet)\n" +
+		"• GameMaker games through libyoyo's Startup/Process natives (host harness only; no title confirmed in game)\n" +
+		"• Some Java and Kotlin activities: host tests drew their views at 60 fps, but no third-party Java app has been confirmed on a Smart Pro\n\n" +
+		"## Still missing\n" +
+		"• Android TV's Leanback UI and hardware MediaCodec video decoding\n" +
+		"• Engines that need their own Java/GL bridge: Unity, Unreal, Godot, LÖVE and Cocos2d-x\n" +
+		"• Mono/.NET apps such as Xamarin and Terraria's mobile edition\n" +
 		"• 32-bit-only builds (armeabi-v7a): AndroidRT loads 64-bit libraries only\n" +
 		"• x86-only APKs (PC-emulator builds)\n" +
 		"• One piece of a split app (base.apk, split_config…): it needs a single, universal APK\n\n" +
 		"## What works instead\n" +
 		"Many of those games have Linux builds that PortMaster runs on the handheld, and PortMaster's GMLoader runs a " +
 		"number of GameMaker games from their APK. Your own APKs only: JukaHub never downloads paid apps."
-	tbxOpenSheet(config, tbxSheetSpec{title: "What AndroidRT can run", icon: "info", body: body, tall: true})
+}
+
+func apkStoreOpenAboutSheet(config *Config) {
+	tbxOpenSheet(config, tbxSheetSpec{title: "What AndroidRT can run", icon: "info", body: apkStoreAboutBody(), tall: true})
 	PlayActivateSound()
 }
 

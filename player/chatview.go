@@ -682,6 +682,8 @@ func chatTabIcon(tab chatTab) string {
 	switch tab {
 	case chatTabAI:
 		return "sparkles"
+	case chatTabTheme:
+		return "palette"
 	case chatTabSaved:
 		return "star"
 	}
@@ -693,6 +695,8 @@ func chatTabLabel(tab chatTab) string {
 	switch tab {
 	case chatTabAI:
 		return "Juka AI"
+	case chatTabTheme:
+		return "Theme AI"
 	case chatTabSaved:
 		return "Notes"
 	}
@@ -901,6 +905,11 @@ func chatStatusLine(tab chatTab) (string, sdl.Color) {
 		if chatStreamSnapshot().active {
 			return "Thinking…", WithAlpha(glassAccent(), 220)
 		}
+	case chatTabTheme:
+		if chatStreamSnapshot().active {
+			return "Customizing…", WithAlpha(glassAccent(), 220)
+		}
+		return "AI theme maker", sdl.Color{}
 	case chatTabSaved:
 		return "Only on this device", sdl.Color{}
 	}
@@ -1845,6 +1854,8 @@ func chatIntroText(tab chatTab) (string, string) {
 			return "Juka AI", "Juka checks this device to answer; what it finds goes to " + name + " with your question."
 		}
 		return "Juka AI", "Answers come from " + name + ". Juka only sees this conversation."
+	case chatTabTheme:
+		return "Theme AI", "Describe the look you want and Juka changes it: colours, layout, console styles and text size."
 	case chatTabSaved:
 		return "Notes", "Save links, files and ideas for yourself. Only this device sees them."
 	}
@@ -1861,6 +1872,8 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 		if aiToolsOn() {
 			body = "Juka can check games, storage, logs, Wi-Fi and settings — and fix them with your OK."
 		}
+	case chatTabTheme:
+		title, body = "Describe your theme", "Try: make it a PS5 style, dark blue with pink accent, carousel layout, or bigger text."
 	case chatTabSaved:
 		title, body = "Notes to self", "Save links, files and ideas. Only this device can see them."
 	default:
@@ -1938,6 +1951,8 @@ func chatPlaceholder(tab chatTab) string {
 	switch tab {
 	case chatTabAI:
 		return "Ask Juka anything…"
+	case chatTabTheme:
+		return "Describe the theme you want…"
 	case chatTabSaved:
 		return "Save a note or a link…"
 	}

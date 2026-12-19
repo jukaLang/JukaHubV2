@@ -137,7 +137,7 @@ func mediaRowCardW() int32 {
 
 // mediaRowPitch is the distance between two cards (or chips) of a row.
 func mediaRowPitch(row mediaRow) int32 {
-	if row.kind == mediaRowRecentSearch {
+	if mediaRowIsChips(row) {
 		return 0
 	}
 	return mediaRowCardW() + mediaCardGap
@@ -435,6 +435,8 @@ func mediaRowCountLabel(kind mediaRowKind, n int) string {
 		one, many = "show", "shows"
 	case kind == mediaRowMtvNetwork, kind == mediaRowMtvSetup:
 		one, many = "option", "options"
+	case kind == mediaRowPicked:
+		one, many = "pick", "picks"
 	case kind >= mediaRowMtvFilms:
 		one, many = "film", "films"
 	}
@@ -963,7 +965,7 @@ func mediaHubDrawRows(renderer *sdl.Renderer, config *Config, rect sdl.Rect, onl
 	total := int32(0)
 	for i, row := range mediaHub.rows {
 		h := headH + cardH
-		if row.kind == mediaRowRecentSearch {
+		if mediaRowIsChips(row) {
 			h = headH + chipH
 		}
 		if i == mediaHub.row {
@@ -993,7 +995,7 @@ func mediaHubDrawRows(renderer *sdl.Renderer, config *Config, rect sdl.Rect, onl
 	for i := range mediaHub.rows {
 		row := &mediaHub.rows[i]
 		h := headH + cardH
-		if row.kind == mediaRowRecentSearch {
+		if mediaRowIsChips(*row) {
 			h = headH + chipH
 		}
 		if y+h >= rect.Y-10 && y <= rect.Y+rect.H+10 {
@@ -1001,11 +1003,11 @@ func mediaHubDrawRows(renderer *sdl.Renderer, config *Config, rect sdl.Rect, onl
 			count := ""
 			if len(row.cards) > 0 {
 				count = mediaRowCountLabel(row.kind, len(row.cards))
-			} else if len(row.chips) > 0 {
+			} else if len(row.chips) > 0 && row.kind != mediaRowTune {
 				count = pluralizeCount(len(row.chips), "search", "searches")
 			}
 			mediaDrawRowHeading(renderer, headFont, metaFont, rect, row.title, count, activeRow, y)
-			if row.kind == mediaRowRecentSearch {
+			if mediaRowIsChips(*row) {
 				mediaHubDrawChipRow(renderer, chipFont, row, i, sdl.Rect{X: rect.X, Y: y + headH, W: rect.W, H: chipH}, activeRow)
 			} else if len(row.cards) == 0 {
 				msg := "Nothing here yet"
@@ -1096,7 +1098,7 @@ func mediaHubDrawCardRow(renderer *sdl.Renderer, row *mediaRow, rowIndex int, re
 	}
 }
 
-// mediaHubDrawChipRow paints the recent-search chips.
+// mediaHubDrawChipRow paints a chip row: recent searches and Tune your feed.
 func mediaHubDrawChipRow(renderer *sdl.Renderer, font *ttf.Font, row *mediaRow, rowIndex int, rect sdl.Rect, active bool) {
 	if font == nil {
 		return
@@ -1119,7 +1121,14 @@ func mediaHubDrawChipRow(renderer *sdl.Renderer, font *ttf.Font, row *mediaRow, 
 		if focused {
 			r = glassLifted(chip)
 		}
-		DrawHomeIcon(renderer, "search", sdl.Rect{X: r.X + 14, Y: r.Y + (r.H-glyph)/2, W: glyph, H: glyph}, false)
+		icon := "search"
+		if row.kind == mediaRowTune {
+			icon = "refresh"
+			if q == mediaTuneReset {
+				icon = "close"
+			}
+		}
+		DrawHomeIcon(renderer, icon, sdl.Rect{X: r.X + 14, Y: r.Y + (r.H-glyph)/2, W: glyph, H: glyph}, false)
 		drawText(renderer, font, label, r.X+14+glyph+8, r.Y+(r.H-th)/2, ColorTextPrimary(), textAlignLeft)
 		mediaAddHit(mediaHit{kind: mediaHitRecent, a: rowIndex, b: j, rect: chip})
 		x += chip.W + 10

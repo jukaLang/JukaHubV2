@@ -66,6 +66,7 @@ const (
 	gmQuit
 	gmSave
 	gmLoad
+	gmUndoLoad
 	gmSleep
 	gmRewind
 	gmFast
@@ -128,6 +129,9 @@ func gmItems(config *Config) []gmItem {
 	}
 	if gmStatesAvailable() {
 		items = append(items, gmSave, gmLoad)
+		if gmStatesUndoAvailable() {
+			items = append(items, gmUndoLoad)
+		}
 		if rewind, _ := retroTransportAvailable(); rewind {
 			items = append(items, gmRewind)
 		}
@@ -187,6 +191,8 @@ func gmLabel(it gmItem) (string, string) {
 			return "Load state", "Hardcore mode is on: RetroArch loads no states"
 		}
 		return "Load state", "Go back to a moment you saved"
+	case gmUndoLoad:
+		return "Undo load", "Go back to the moment before the state was loaded"
 	case gmSleep:
 		return "Sleep", "The game carries on when the handheld wakes"
 	case gmRewind:
@@ -282,6 +288,15 @@ func gmPress(config *Config, b gaButton) {
 	if videoMiniVisible() && b == gaBtnB {
 		PlayBackSound()
 		closeMiniVideo()
+		gmv.path = ""
+		return
+	}
+	// R2 pauses or resumes the video from any row; the picker has its own
+	// Pause video row too. A loading video is not ready to pause.
+	if videoMiniVisible() && b == gaBtnR2 {
+		if gmVideoTogglePause() {
+			PlayActivateSound()
+		}
 		return
 	}
 	items := gmItems(config)
@@ -306,6 +321,16 @@ func gmPress(config *Config, b gaButton) {
 	case gaBtnLeft, gaBtnRight:
 		// The Music row's sideways meaning is the track, the Disc row's the
 		// disc. No shoulder or hotkey is needed for them.
+		if items[gaOverlay.sel] == gmVideo && videoMiniVisible() {
+			// On the Video overlay row Left and Right seek the video by ten
+			// seconds, like the player's shoulders.
+			if b == gaBtnLeft {
+				gmVideoSeekSeconds(-10)
+			} else {
+				gmVideoSeekSeconds(10)
+			}
+			PlayNavSound()
+		}
 		if items[gaOverlay.sel] == gmMusic || items[gaOverlay.sel] == gmCustomMusic {
 			if b == gaBtnLeft {
 				ingameMusicStep(-1)
@@ -354,6 +379,9 @@ func gmPress(config *Config, b gaButton) {
 		case gmSave, gmLoad:
 			PlayActivateSound()
 			gmPickOpen(items[gaOverlay.sel] == gmSave)
+		case gmUndoLoad:
+			PlayActivateSound()
+			gmUndoLoadAct()
 		case gmSleep:
 			gmSleepNow()
 		case gmRewind:
@@ -408,6 +436,10 @@ func gmPress(config *Config, b gaButton) {
 // gmAskJuka swaps the menu for the assistant listening; B there comes back.
 func gmAskJuka(config *Config) {
 	PlayActivateSound()
+	// A video in the mini-window would talk over the microphone: pause it.
+	if videoMiniVisible() && playerPhase() == "playing" {
+		gmVideoTogglePause()
+	}
 	gaOverlay.mode = gaModeAsk
 	gaOverlay.fromMenu = true
 	gaListen(config)
@@ -529,6 +561,9 @@ func gmController(button uint8) (gaButton, bool) {
 		return gaBtnLeft, true
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
 		return gaBtnRight, true
+	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
+		// A Bluetooth pad's R1 works the video as the handheld's R2 does.
+		return gaBtnR2, true
 	}
 	return 0, false
 }
@@ -582,6 +617,13 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		title = "Your game"
 	}
 	hint := "D-pad move · " + orbKeyName("A") + " select · " + orbKeyName("B") + " resume"
+	if videoMiniVisible() {
+		if gaOverlay.sel >= 0 && gaOverlay.sel < len(items) && items[gaOverlay.sel] == gmVideo {
+			hint = "Left/Right 10s · " + orbKeyName("R2") + " pause/play · " + orbKeyName("A") + " choose · B close video"
+		} else {
+			hint = "D-pad move · " + orbKeyName("A") + " select · " + orbKeyName("R2") + " pause · B close video"
+		}
+	}
 	// The game's one-button hotkeys, on a line of their own (gamehotkeys.go).
 	hotkeys := gameHotkeysMenuHint(config)
 

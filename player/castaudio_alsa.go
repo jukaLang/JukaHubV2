@@ -313,7 +313,7 @@ func castTapProbeMain() error {
 	}
 	want := sdl.AudioSpec{Freq: 48000, Format: sdl.AUDIO_S16SYS, Channels: 2, Samples: 1024}
 	var got sdl.AudioSpec
-	dev, err := sdl.OpenAudioDevice("", false, &want, &got, 0)
+	dev, err := sdlOpenAudioDeviceSafe("", false, &want, &got, 0)
 	if err == nil && dev == 0 {
 		err = errors.New("SDL opened no device")
 	}

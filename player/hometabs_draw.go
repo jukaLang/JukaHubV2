@@ -71,6 +71,9 @@ func (h *HomeLayout) tabsBody(lvl *homeTabsLevel) sdl.Rect {
 	top := headerBarHeight() + scaleY(24, h.Height)
 	if lvl != nil && lvl.folder.Folder {
 		top += scaleY(44, h.Height)
+	} else if homeTabsSearchVisibleFor(lvl) {
+		// The search bar takes the first line of the page (hometabs_front.go).
+		top += h.tabsSearchBand()
 	}
 	bottom := scaleY(664, h.Height) - scaleY(16, h.Height)
 	if homeTabsStripBottom() {
@@ -618,6 +621,7 @@ func (h *HomeLayout) tabsRender(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 
 	homeTabs.hits = homeTabs.hits[:0]
 	homeTabs.back = sdl.Rect{}
+	homeTabs.search = sdl.Rect{}
 	homeLibTheme.options = sdl.Rect{}
 	lvl := homeTabsLevelNow()
 	if lvl == nil {
@@ -635,6 +639,19 @@ func (h *HomeLayout) tabsRender(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 		depth = data.PressDepth
 	}
 	pageFocus := focused == homeTabsPageID && !homeTabsEdit.open && !homeTabsItemSheetActive()
+
+	// The search bar over the page: a glass pill that opens the global search
+	// sheet, the way an Android TV launcher keeps Search on its front page.
+	// Its rect is set here; it is painted after the page so its focus glow sits
+	// over the top row.
+	searchOn := homeTabsSearchVisibleFor(lvl)
+	if searchOn {
+		sr := h.tabsSearchRect(body)
+		homeTabs.search = sr
+		searchItem := h.Items[homeTabsSearchID]
+		searchItem.Rect = sr
+		h.Items[homeTabsSearchID] = searchItem
+	}
 
 	// The slide: the level being left goes out to one side as the new one
 	// comes in from the other.
@@ -664,6 +681,20 @@ func (h *HomeLayout) tabsRender(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 		h.tabsDrawSubHeader(renderer, fonts, lvl, shift)
 	}
 	h.tabsDrawLevel(renderer, fonts, lvl, body, shift, pageFocus, lift, pressed, depth, homeTabsFadeStep(p), true)
+	if searchOn {
+		searchItem := h.Items[homeTabsSearchID]
+		sFocus := focused == homeTabsSearchID && !homeTabsEdit.open && !homeTabsItemSheetActive()
+		sPress := data.Pressed == homeTabsSearchID
+		sDepth := 0.0
+		if sPress {
+			sDepth = data.PressDepth
+		}
+		sLift := 0.0
+		if sFocus {
+			sLift = lift
+		}
+		h.drawSearchPill(renderer, fonts, searchItem, sFocus, sPress, sDepth, sLift, data.Subtitle)
+	}
 	if homeTabs.slideOn {
 		homeTabs.anim = true
 	}
@@ -967,6 +998,10 @@ func (h *HomeLayout) tabsPaintTile(renderer *sdl.Renderer, fonts HomeFonts, it h
 	lift, depth float64, fav, compact bool, alpha uint8, dim float64) {
 	draw := scaleHomeCard(base, lift)
 	draw.Y += homePressOffset(depth, h.Height)
+	if it.Key == homeTabsSearchKey {
+		h.tabsPaintSearchTile(renderer, fonts, it, base, draw, focused, pressed, alpha)
+		return
+	}
 	// Grid selection ring off: no ring or glow, the lift and the dim say it
 	// (hometabs_tools.go).
 	if homeTabsTileRing(focused) {

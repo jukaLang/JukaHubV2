@@ -13,12 +13,14 @@ package main
 // the user picked for it (grid, row, list, carousel, compact). The built-in
 // cards and the search pill are off in this arrangement: Y still searches.
 //
-// Focus: Home's focus controller knows two stops of the shell, the page
-// (homeTabsPageID) and the strip (homeTabsStripID); which tile of the page is
-// focused is the page's own index, kept per tab and per folder level, so a
-// tab comes back where it was left. The D-pad walks the page by its drawn
-// geometry; Up from its top row reaches the strip, Down from its bottom row
-// the power pill. On the strip Left/Right change tab and A changes the view.
+// Focus: Home's focus controller knows three stops of the shell, the page
+// (homeTabsPageID), the strip (homeTabsStripID) and the page's search bar
+// (homeTabsSearchID, hometabs_front.go); which tile of the page is focused is
+// the page's own index, kept per tab and per folder level, so a tab comes
+// back where it was left. The D-pad walks the page by its drawn geometry; Up
+// from its top row reaches the search bar, then the strip, and Down from its
+// bottom row the power pill. On the strip Left/Right change tab and A changes
+// the view.
 // With Tabs position Bottom (homelook.go) the strip sits over the footer
 // instead: Down from the bottom row reaches it, Up from it goes back into the
 // page, Down from it to the power pill, and Up from the page's top row to the
@@ -42,10 +44,12 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-// The shell's two focus stops.
+// The shell's focus stops: the page, the strip, and the search bar over the
+// page (hometabs_front.go).
 const (
-	homeTabsPageID  HomeFocusID = "tabs:page"
-	homeTabsStripID HomeFocusID = "tabs:strip"
+	homeTabsPageID   HomeFocusID = "tabs:page"
+	homeTabsStripID  HomeFocusID = "tabs:strip"
+	homeTabsSearchID HomeFocusID = "tabs:search"
 )
 
 // The settings the shell stores in Custom.
@@ -150,6 +154,7 @@ var homeTabs struct {
 
 	body     sdl.Rect
 	back     sdl.Rect
+	search   sdl.Rect
 	hits     []homeTabsHit
 	tick     uint64
 	dt       float64
@@ -166,6 +171,8 @@ var homeTabs struct {
 // homeTabLabel is a tab's name on the strip.
 func homeTabLabel(id string) string {
 	switch id {
+	case homeTabFront:
+		return "Front page"
 	case homeTabRecent:
 		return "Recent"
 	case homeTabMain:
@@ -389,14 +396,21 @@ func parseHomeTabsShown(raw string) ([]string, map[string]bool) {
 			hidden[p] = true
 		}
 	}
+	frontSeen := seen[homeTabFront]
 	for _, id := range homeTabOrder {
-		if !seen[id] {
-			order = append(order, id)
-			// An optional tab starts off (hometabs_tools.go).
-			if homeTabHiddenByDefault(id) {
-				hidden[id] = true
-			}
+		if id == homeTabFront || seen[id] {
+			continue
 		}
+		order = append(order, id)
+		// An optional tab starts off (hometabs_tools.go).
+		if homeTabHiddenByDefault(id) {
+			hidden[id] = true
+		}
+	}
+	if !frontSeen {
+		// An older stored order has no Front page: put the new first tab at
+		// the front, leaving the rest of the user's order untouched.
+		order = append([]string{homeTabFront}, order...)
 	}
 	return order, hidden
 }
@@ -508,16 +522,19 @@ func (h *HomeLayout) tabsSync(config *Config) {
 	h.tabsKeepFocus()
 }
 
-// tabsOn sets the shell up on the live layout: its two focus stops in, the
-// cards and the search pill out, and the tab to start on.
+// tabsOn sets the shell up on the live layout: its focus stops (page, strip
+// and page search bar) in, the cards and the old search pill out, and the tab
+// to start on.
 func (h *HomeLayout) tabsOn(config *Config) {
 	homeTabs.on = true
 	homeTabs.pillPlaced = false
 	homeTabs.slide.cancel()
 	homeTabs.slideOn = false
+	homeTabs.search = sdl.Rect{}
 	h.Items[homeTabsPageID] = HomeItem{ID: homeTabsPageID, Title: "Page", Icon: "apps"}
 	h.Items[homeTabsStripID] = HomeItem{ID: homeTabsStripID, Title: "Tabs", Icon: "apps"}
-	h.Focus.SetDynamic([]HomeFocusID{homeTabsPageID, homeTabsStripID}, []HomeFocusID{homeTabsPageID})
+	h.Items[homeTabsSearchID] = HomeItem{ID: homeTabsSearchID, Title: "Search", Icon: "search"}
+	h.Focus.SetDynamic([]HomeFocusID{homeTabsPageID, homeTabsStripID, homeTabsSearchID}, []HomeFocusID{homeTabsPageID})
 	vis := homeTabsVisible(config)
 	// Last used, the chosen Start on tab, or Main (hometabs_start.go).
 	start := homeTabsStartTab(config, vis)
@@ -533,12 +550,13 @@ func (h *HomeLayout) tabsOn(config *Config) {
 // tabsKeepFocus keeps the shell's stops enabled and the cards off, and the
 // focus off an empty page.
 func (h *HomeLayout) tabsKeepFocus() {
-	if !h.Focus.IsEnabled(homeTabsPageID) || !h.Focus.IsEnabled(homeTabsStripID) {
-		h.Focus.SetDynamic([]HomeFocusID{homeTabsPageID, homeTabsStripID}, []HomeFocusID{homeTabsPageID})
+	if !h.Focus.IsEnabled(homeTabsPageID) || !h.Focus.IsEnabled(homeTabsStripID) || !h.Focus.IsEnabled(homeTabsSearchID) {
+		h.Focus.SetDynamic([]HomeFocusID{homeTabsPageID, homeTabsStripID, homeTabsSearchID}, []HomeFocusID{homeTabsPageID})
 	}
 	if _, ok := h.Items[homeTabsPageID]; !ok {
 		h.Items[homeTabsPageID] = HomeItem{ID: homeTabsPageID, Title: "Page", Icon: "apps"}
 		h.Items[homeTabsStripID] = HomeItem{ID: homeTabsStripID, Title: "Tabs", Icon: "apps"}
+		h.Items[homeTabsSearchID] = HomeItem{ID: homeTabsSearchID, Title: "Search", Icon: "search"}
 	}
 	for _, id := range homeBodyCards {
 		if h.Focus.IsEnabled(id) {
@@ -550,6 +568,16 @@ func (h *HomeLayout) tabsKeepFocus() {
 	}
 	lvl := homeTabsLevelNow()
 	empty := lvl == nil || len(lvl.items) == 0
+	if h.Focus.Current() == homeTabsSearchID && !homeTabsSearchVisibleFor(lvl) {
+		// The page's view has no search bar (Library, Backdrop, Minimal, or
+		// a folder sub-page): move the focus to something that is drawn.
+		if !empty {
+			h.Focus.Set(homeTabsPageID)
+			homeTabs.autoStrip = false
+		} else if h.Focus.Set(homeTabsStripID) {
+			homeTabs.autoStrip = true
+		}
+	}
 	switch h.Focus.Current() {
 	case homeTabsPageID:
 		if empty && h.Focus.Set(homeTabsStripID) {
@@ -568,7 +596,8 @@ func (h *HomeLayout) tabsOff() {
 	homeTabsEditClose(nil)
 	delete(h.Items, homeTabsPageID)
 	delete(h.Items, homeTabsStripID)
-	homeTabs.strip, homeTabs.body, homeTabs.back = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
+	delete(h.Items, homeTabsSearchID)
+	homeTabs.strip, homeTabs.body, homeTabs.back, homeTabs.search = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	homeTabs.tabHits = homeTabs.tabHits[:0]
 	homeTabs.hits = homeTabs.hits[:0]
 	homeTabs.spanOK = false
@@ -625,6 +654,8 @@ func homeTabsBuild(c *Config, tab string, sub bool, folder homeTabItem) ([]homeT
 		return folder.Children(c), false
 	}
 	switch tab {
+	case homeTabFront:
+		return homeTabsFrontItems(c), true
 	case homeTabRecent:
 		return homeTabsRecentItems(c)
 	case homeTabMain:
@@ -661,9 +692,11 @@ func homeTabsRebuild(c *Config, force bool) {
 	lvl := &p.levels[len(p.levels)-1]
 	gen := homeTabsContentGen.Load()
 	now := sdl.GetTicks64()
-	// Smart Home is read again as often: each build is the hub's "on screen"
-	// (hometabs_smarthome.go), which keeps the devices' states coming.
-	stale := (homeTabs.cur == homeTabRecent || homeTabs.cur == homeTabSmartHome) && len(p.levels) == 1 &&
+	// The Front page, Recent and Smart Home are read again as often: each
+	// Smart Home build is the hub's "on screen" (hometabs_smarthome.go), which
+	// keeps the devices' states coming, and the Front page's Continue, recents
+	// and favourites stay fresh while it is left open.
+	stale := (homeTabs.cur == homeTabRecent || homeTabs.cur == homeTabFront || homeTabs.cur == homeTabSmartHome) && len(p.levels) == 1 &&
 		now-lvl.at >= homeTabsRecentEveryMS
 	if !force && lvl.gen == gen && !stale && lvl.at != 0 {
 		return
@@ -740,7 +773,7 @@ func homeTabsGo(c *Config, id string, dir int) {
 		return
 	}
 	cur := h.Focus.Current()
-	onPage := cur == homeTabsPageID || (cur == homeTabsStripID && homeTabs.autoStrip)
+	onPage := cur == homeTabsPageID || cur == homeTabsSearchID || (cur == homeTabsStripID && homeTabs.autoStrip)
 	homeTabsEnter(c, id, dir)
 	lvl := homeTabsLevelNow()
 	empty := lvl == nil || len(lvl.items) == 0
@@ -840,6 +873,9 @@ func homeTabsActivate(c *Config, id HomeFocusID) bool {
 		return false
 	}
 	switch id {
+	case homeTabsSearchID:
+		homeSearchOpen(c, homeActivateFromPad || homeOnHandheld())
+		return true
 	case homeTabsStripID:
 		homeTabsCycleView(c)
 		return true
@@ -1026,6 +1062,11 @@ func (h *HomeLayout) tabsMove(direction FocusDirection) HomeFocusID {
 		}
 		bottom := homeTabsStripBottom()
 		switch {
+		case direction == FocusUp && h.tabsSearchShown():
+			// The search bar sits between the top bar and the page: Up from
+			// the first row lands on it, so finding things is one press away.
+			h.Focus.Set(homeTabsSearchID)
+			homeTabs.autoStrip = false
 		case direction == FocusUp && bottom:
 			// The strip is under the page (Tabs position Bottom,
 			// homelook.go): Up from the top row reaches the top bar.
@@ -1041,6 +1082,25 @@ func (h *HomeLayout) tabsMove(direction FocusDirection) HomeFocusID {
 		case direction == FocusDown:
 			if h.Focus.IsEnabled(HomeFocusExit) {
 				h.Focus.Set(HomeFocusExit)
+			}
+		}
+	case homeTabsSearchID:
+		switch direction {
+		case FocusDown:
+			if lvl := homeTabsLevelNow(); lvl != nil && len(lvl.items) > 0 {
+				h.Focus.Set(homeTabsPageID)
+				homeTabs.autoStrip = false
+			} else if h.Focus.IsEnabled(HomeFocusExit) {
+				h.Focus.Set(HomeFocusExit)
+			}
+		case FocusUp:
+			if homeTabsStripBottom() {
+				if id := h.tabsHeaderNear(); id != "" {
+					h.Focus.Set(id)
+				}
+			} else {
+				h.Focus.Set(homeTabsStripID)
+				homeTabs.autoStrip = false
 			}
 		}
 	case homeTabsStripID:
@@ -1317,6 +1377,10 @@ func (h *HomeLayout) tabsFocusAt(x, y int32) (handled, focused bool) {
 	if homeTabsEdit.open || homeTabsItemSheetActive() {
 		return true, false
 	}
+	if homeTabs.search.W > 0 && pointInRect(x, y, homeTabs.search) {
+		homeTabs.autoStrip = false
+		return true, h.Focus.Set(homeTabsSearchID)
+	}
 	if pointInRect(x, y, homeTabs.strip) {
 		homeTabs.autoStrip = false
 		return true, h.Focus.Set(homeTabsStripID)
@@ -1370,6 +1434,15 @@ func homeTabsClick(mx, my int32, c *Config) bool {
 		}
 		PlayNavSound()
 		homeTabsGo(c, vis[i], dir)
+		return true
+	}
+	// The page's search bar: a click opens the search sheet, as A or Y does.
+	if homeTabs.search.W > 0 && pointInRect(mx, my, homeTabs.search) {
+		if h.Focus.Set(homeTabsSearchID) {
+			h.Focus.Remember()
+		}
+		PlayActivateSound()
+		homeSearchOpen(c, homeOnHandheld())
 		return true
 	}
 	// The strip between and beside the tabs is not a button: a click there
@@ -1450,6 +1523,9 @@ func homeTabsFooter(showBack bool) [len(homeFooterHintsStart)]footerHint {
 	case homeTabsStripID:
 		set[3] = footerHint{}
 		set[4].label = "View"
+	case homeTabsSearchID:
+		set[3] = footerHint{}
+		set[4].label = "Search"
 	case homeTabsPageID:
 		if it, ok := homeTabsFocusedItem(); ok && it.Folder {
 			set[4].label = "Open"

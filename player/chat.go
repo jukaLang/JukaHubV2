@@ -713,9 +713,10 @@ type ChatSection struct {
 	// Name is the display name the local user chats under. Empty uses the
 	// device name followed by "'s user".
 	Name string `json:"name,omitempty"`
-	// AI is the Juka AI conversation and Saved the notes-to-self tab; both
-	// stay on this device.
+	// AI is the Juka AI conversation, Theme the Theme AI conversation and
+	// Saved the notes-to-self tab; all stay on this device.
 	AI    []ChatMessage `json:"ai,omitempty"`
+	Theme []ChatMessage `json:"theme,omitempty"`
 	Saved []ChatMessage `json:"saved,omitempty"`
 	// Tab is the tab the chat reopens on.
 	Tab string `json:"tab,omitempty"`

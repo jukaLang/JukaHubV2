@@ -57,6 +57,67 @@ func TestFNSwitchHeldStateRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFNSwitchFastAndNight covers the ZyperOS-style switch jobs: Fast forward
+// in a game and Night mode's warm screen, plus their held-state bookkeeping.
+func TestFNSwitchFastAndNight(t *testing.T) {
+	fnSwitchTestHardware(t, 0)
+	cfg := cursorTestConfig(map[string]interface{}{})
+	prevHeld, prevLoaded := fnSwitch.held, fnSwitch.loaded
+	t.Cleanup(func() {
+		fnSwitch.held, fnSwitch.loaded = prevHeld, prevLoaded
+		fnSwitch.held.fastOn = false
+		nightModeReset()
+	})
+	fnSwitch.held = fnSwitchHeldState{}
+	fnSwitch.loaded = true
+
+	opts := map[string]bool{}
+	for _, o := range fnSwitchSheetOptions(cfg) {
+		opts[o.Value] = true
+	}
+	if !opts[fnSwitchFast] || !opts[fnSwitchNight] {
+		t.Fatalf("sheet options miss fast/night: %v", opts)
+	}
+	if !fnSwitchIsAction(fnSwitchFast) || !fnSwitchIsAction(fnSwitchNight) {
+		t.Fatal("fast and night must be switch actions")
+	}
+	if got := fnSwitchActionLabel(fnSwitchFast); got != "Fast forward" {
+		t.Fatalf("fast label: %q", got)
+	}
+	if got := fnSwitchActionLabel(fnSwitchNight); got != "Night mode" {
+		t.Fatalf("night label: %q", got)
+	}
+
+	if h := fnSwitchParseHeld("fast:1"); !fnSwitchContains(h.actions, fnSwitchFast) || !h.fastOn {
+		t.Fatalf("fast:1 parse: %+v", h)
+	}
+	if h := fnSwitchParseHeld("fast"); !fnSwitchContains(h.actions, fnSwitchFast) || h.fastOn {
+		t.Fatalf("bare fast parse: %+v", h)
+	}
+	if raw := (fnSwitchHeldState{actions: []string{fnSwitchFast}, fastOn: true}).String(); raw != "fast:1" {
+		t.Fatalf("fast stored form: %q", raw)
+	}
+
+	fnSwitchEngage(cfg, fnSwitchNight, false)
+	if !nightModeActive() || !fnSwitchContains(fnSwitch.held.actions, fnSwitchNight) {
+		t.Fatal("sliding Night mode on did not turn the warm screen on")
+	}
+	fnSwitchRelease(cfg, fnSwitchNight, false)
+	if nightModeActive() || fnSwitchContains(fnSwitch.held.actions, fnSwitchNight) {
+		t.Fatal("sliding Night mode back did not restore the picture")
+	}
+
+	// Fast forward with no game running is harmless and holds no state.
+	fnSwitchEngage(cfg, fnSwitchFast, false)
+	if fnSwitch.held.fastOn {
+		t.Fatal("fast forward claimed state with no game running")
+	}
+	fnSwitchRelease(cfg, fnSwitchFast, false)
+	if fnSwitchContains(fnSwitch.held.actions, fnSwitchFast) {
+		t.Fatal("fast forward stayed held after release")
+	}
+}
+
 // TestFNSwitchPerfPinsTheHubBoost pins the stock CPU mode's live effect: while
 // the switch holds CPU performance the menus' boost stays pinned (uiboost.go),
 // not only the next game's CPU boost.

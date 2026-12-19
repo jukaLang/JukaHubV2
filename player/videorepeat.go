@@ -120,11 +120,17 @@ func videoEndPlan(config *Config) videoEndAction {
 	if config != nil {
 		repeat = videoRepeatFromCustom(config.Variables.Custom)
 	}
+	// A local video in the in-game mini-window never hands over to the Shorts
+	// feed or the Up Next queue: those belong to the screen behind the paused
+	// game, and starting one there would play sound with no picture. Repeat
+	// still works for the video on screen.
+	inGame := videoMiniOverGame()
+	shorts := shortsAutoplay && !inGame
 	upNext := false
-	if repeat != videoRepeatOne && !shortsAutoplay {
-		upNext = upNextAfterPlayback(shortsAutoplay)
+	if repeat != videoRepeatOne && !shorts && !inGame {
+		upNext = upNextAfterPlayback(shorts)
 	}
-	return videoEndDecides(repeat, shortsAutoplay, upNext)
+	return videoEndDecides(repeat, shorts, upNext)
 }
 
 // videoRepeatRestart starts the video on screen again from its beginning, at

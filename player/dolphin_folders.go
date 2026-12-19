@@ -221,6 +221,11 @@ func dolphinConsoleEntries(romsRoot string, byName map[string]emuEntry) []emuEnt
 		} else {
 			e.Detail = "Dolphin · no games yet: put " + c.Formats + " files in " + where
 		}
+		if run := systemRunShort(c.System); run != "" {
+			// How well the console runs on this chip, before a game is picked
+			// (compat.go's hardware tiers).
+			e.Detail += " · " + run
+		}
 		out = append(out, e)
 	}
 	return out

@@ -834,10 +834,16 @@ answered `null`, so pages like that came out empty.
   is ignored, as browsers do for asynchronous scripts.
 * `<script type="module">` with `import`/`export`, `import()`, import maps and
   JSON or CSS modules. The embedded engine has no modules of its own, so each
-  one is rewritten into a function before it runs; an imported name is a copy
-  taken when the importing module starts rather than a live binding, which only
-  shows inside an import cycle. `nomodule` scripts are skipped, as in any
-  browser with modules.
+  one is rewritten into a function before it runs; imported names stay live
+  bindings to the exporting module, including across an import cycle, and a
+  name the module has not defined yet reads as `undefined` until its definition
+  runs. `nomodule` scripts are skipped, as in any browser with modules.
+* `async` generator functions and methods (`async function*`, `async *m()`),
+  `for await … of` and `yield*`. The embedded engine has no async generators of
+  its own, so they are rewritten into plain generators driven by a small
+  adapter: each `next()`/`throw()`/`return()` runs the body one step, `await`
+  and `yield*` of an async iterable wait between steps, and `for await` reads
+  both async and sync iterables.
 * Timers and animation frames run on a virtual clock: a page that waits three
   seconds before showing its content costs no time, because the reader skips
   ahead to the next timer whenever nothing else is happening, and `Date` moves
@@ -887,7 +893,7 @@ Everything is bounded for the handheld's 1 GB and four slow cores:
 
 | Limit | Value | Past it |
 |-------|-------|---------|
-| The whole script pass | 3 s (`browserScriptWait`), network waits included | the pass stops and the page stays as it was already painted |
+| The whole script pass | 9 s (`browserScriptWait`), network waits included | the pass stops and the page stays as it was already painted |
 | One script or task | 6 s | that script is stopped and the page goes on |
 | A slow request | 5 s | the pass stops waiting for it, so a long-poll that never answers cannot hold the page (script downloads are waited for until the pass ends) |
 | One regular-expression match | 2 s | the match throws a `RangeError` instead of freezing the load |

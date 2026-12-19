@@ -99,6 +99,11 @@ int apak_resDecode(ApakRes *r, uint32_t type, uint32_t data, ApakResValue *out);
  * value cannot be decoded. */
 int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out);
 
+/* The style's own item for `attr` before a reference is followed: a
+ * @layout or @color reference answers type 0x01 and its id, which is what
+ * TypedValue.resourceId reports. */
+int apak_styleRawValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out);
+
 /* The style a chain ends in that this table does not have: a framework style
  * (Theme.Material, Theme.Holo...), which lives on the device rather than in
  * the APK (0 when the chain ends inside the APK, non-zero on error). */

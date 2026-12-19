@@ -618,7 +618,7 @@ static void styleScanAttr(const ApakRes *r, uint32_t attrId) {
     }
 }
 
-int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out) {
+static int styleValueImpl(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out, int resolve) {
     uint32_t id = styleId;
     int hops;
     int trace = 0;
@@ -687,6 +687,13 @@ int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue 
             if (trace)
                 fprintf(stderr, "[androidrt][style] attr 0x%08x from style 0x%08x: hit at hop %d style 0x%08x type 0x%02x data 0x%08x\n",
                         attrId, styleId, hops, id, v[3], rd32(v + 4));
+            if (!resolve && (v[3] == TYPE_REFERENCE || v[3] == 0x02)) {
+                out->type = v[3];
+                out->data = rd32(v + 4);
+                out->fromString = 0;
+                out->str[0] = '\0';
+                return 0;
+            }
             return decodeRaw(r, v[3], rd32(v + 4), out, 0, id);
         }
         if (trace)
@@ -696,6 +703,14 @@ int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue 
         id = parent;
     }
     return -1;
+}
+
+int apak_styleValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out) {
+    return styleValueImpl(r, styleId, attrId, out, 1);
+}
+
+int apak_styleRawValue(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakResValue *out) {
+    return styleValueImpl(r, styleId, attrId, out, 0);
 }
 
 int apak_styleEnd(ApakRes *r, uint32_t styleId, uint32_t *out) {

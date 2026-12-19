@@ -20,9 +20,10 @@ package main
 // toast names what was skipped, and the same segment is not skipped again if
 // the user seeks back into it. Touching or overlapping segments are joined
 // into one jump (one decoder restart, not several), and a jump that would
-// save less than videoSponsorMinLeft is left alone. Starting the video again
-// or letting it reach its end clears the skipped set, so a rewatch skips
-// again. The gathered seek machinery is not used — a skip is not a press, so
+// save less than videoSponsorMinLeft is left alone. Starting playback afresh (a
+// new video, opening this one again from its start, or Repeat) or letting it
+// reach its end clears the skipped set, so a rewatch skips again. The gathered
+// seek machinery is not used — a skip is not a press, so
 // it must not flash "−10 s" or wait for a settle — and a skip is not started
 // while the user's own seek is still gathering, so the two never fight over
 // the position.
@@ -33,6 +34,7 @@ package main
 // (videochrome.go), so a sponsor is visible before it arrives.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,9 +58,6 @@ const (
 	// videoSponsorKey is the Custom value the switch lives in. Unset means on:
 	// skipping a sponsor read is what the feature is for.
 	videoSponsorKey = "video_skip_sponsors"
-	// videoSponsorAPI is SponsorBlock's public skip endpoint; the hash prefix
-	// is appended as its last path segment.
-	videoSponsorAPI = "https://sponsor.ajay.app/api/skipSegments"
 	// videoSponsorHashPrefix is how much of the video id's SHA-256 is sent.
 	// Five hex characters is what SponsorBlock recommends: short enough that
 	// the service only sees a group of videos, long enough to keep the answer
@@ -96,6 +95,16 @@ const (
 	videoSponsorMarksMost = 60
 )
 
+// Package variables so tests can point the fetch at a local server, an offline
+// check, an in-memory cache or a fake fetch.
+var (
+	videoSponsorAPI        = "https://sponsor.ajay.app/api/skipSegments"
+	videoSponsorOnline     = IsOnline
+	videoSponsorCacheRead  = ytCacheRead
+	videoSponsorCacheWrite = ytCacheWrite
+	videoSponsorFetchFunc  = videoSponsorFetch
+)
+
 // videoSponsorKind is one SponsorBlock category the player knows: the id the
 // service uses, the word the skip toast shows, and SponsorBlock's own colour
 // for the seek bar (the end credits' navy is lightened to show on a dark bar).
@@ -116,8 +125,8 @@ var videoSponsorKinds = [...]videoSponsorKind{
 	{"interaction", "subscribe reminder", 204, 0, 255},
 	{"intro", "intro", 0, 255, 255},
 	{"outro", "outro", 60, 90, 255},
-	{"preview", "preview", 0, 143, 214},
-	{"recap", "recap", 0, 143, 214},
+	{"preview", "preview/recap", 0, 143, 214},
+	{"hook", "hook/greetings", 57, 86, 153},
 	{"filler", "filler", 115, 0, 255},
 }
 
@@ -132,12 +141,16 @@ type videoSegment struct {
 // array of videos, each with its segments. The prefix matches several videos
 // on purpose, so the entry for the id asked about is picked out locally.
 type videoSponsorReply []struct {
-	VideoID  string `json:"videoID"`
-	Segments []struct {
-		Category   string    `json:"category"`
-		ActionType string    `json:"actionType"`
-		Segment    []float64 `json:"segment"`
-	} `json:"segments"`
+	VideoID  string            `json:"videoID"`
+	Segments []json.RawMessage `json:"segments"`
+}
+
+// videoSponsorRawSegment is one entry of a reply's segments array. It is read
+// one entry at a time so a single bad entry is dropped on its own.
+type videoSponsorRawSegment struct {
+	Category   string    `json:"category"`
+	ActionType string    `json:"actionType"`
+	Segment    []float64 `json:"segment"`
 }
 
 // videoSponsorEntry is one video's list, or the empty list that says the crowd
@@ -199,22 +212,36 @@ func videoSponsorColor(category string) sdl.Color {
 	return sdl.Color{R: 0, G: 212, B: 0, A: 255}
 }
 
-// videoSponsorParse reads the endpoint's answer. A body that is not that
-// answer (an error page, an empty list) is no segments, never a panic; a
-// segment with no length, a negative or non-numeric time, a short stretch, an
-// unknown category or a non-skip action is dropped rather than trusted, and
-// the list comes back in playing order.
-func videoSponsorParse(body []byte, videoID string) []videoSegment {
+// videoSponsorDecodeReply reads the endpoint's answer, which must be a JSON
+// array. Anything else (an error page, an object, null) is refused, never
+// guessed at.
+func videoSponsorDecodeReply(body []byte) (videoSponsorReply, bool) {
+	body = bytes.TrimSpace(body)
+	if len(body) == 0 || body[0] != '[' {
+		return nil, false
+	}
 	var reply videoSponsorReply
 	if err := json.Unmarshal(body, &reply); err != nil {
-		return nil
+		return nil, false
 	}
+	return reply, true
+}
+
+// videoSponsorReplySegments picks videoID out of a reply and returns its list
+// in playing order. A segment with no length, a negative, non-finite or
+// non-numeric time, a short stretch, an unknown category or a non-skip action
+// is dropped on its own; the rest of the list stays.
+func videoSponsorReplySegments(reply videoSponsorReply, videoID string) []videoSegment {
 	out := make([]videoSegment, 0, 8)
 	for _, video := range reply {
 		if video.VideoID != videoID {
 			continue
 		}
-		for _, s := range video.Segments {
+		for _, rawSegment := range video.Segments {
+			var s videoSponsorRawSegment
+			if err := json.Unmarshal(rawSegment, &s); err != nil {
+				continue
+			}
 			action := strings.ToLower(strings.TrimSpace(s.ActionType))
 			if action != "" && action != "skip" {
 				continue
@@ -248,6 +275,16 @@ func videoSponsorParse(body []byte, videoID string) []videoSegment {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out
+}
+
+// videoSponsorParse reads the endpoint's answer for videoID. A body that is
+// not a JSON array is no segments, never a panic.
+func videoSponsorParse(body []byte, videoID string) []videoSegment {
+	reply, ok := videoSponsorDecodeReply(body)
+	if !ok {
+		return nil
+	}
+	return videoSponsorReplySegments(reply, videoID)
 }
 
 // videoSponsorAt is the segment playing at seconds, if any. The lead is taken
@@ -357,26 +394,10 @@ func videoCurrentPageURL() string {
 	return strings.TrimSpace(sess.pageURL)
 }
 
-// videoSponsorPageIDCache keeps the YouTube id of the page on screen: the
-// tick, the chrome and the sheet ask for it several times a frame, and the
-// regex behind webYouTubeVideoID is not free. Main thread only.
-var videoSponsorPageIDCache struct {
-	page string
-	id   string
-}
-
-// videoSponsorPageID is the YouTube id of page, "" for anything else. It is
-// cached for the page on screen.
+// videoSponsorPageID is the shared cached page lookup (videochapters.go), so
+// the sheet, the ticks and the skip agree with the rest of the player.
 func videoSponsorPageID(page string) string {
-	page = strings.TrimSpace(page)
-	if page == "" {
-		return ""
-	}
-	c := &videoSponsorPageIDCache
-	if c.page != page {
-		c.page, c.id = page, webYouTubeVideoID(page)
-	}
-	return c.id
+	return videoPageIDFor(page)
 }
 
 // videoSponsorSegments returns id's list once it is here, nil while it is on
@@ -434,7 +455,7 @@ func videoSponsorAsk(id string) {
 	videoSponsor.mu.Unlock()
 
 	go func() {
-		segments, err := videoSponsorFetch(id)
+		segments, err := videoSponsorFetchFunc(id)
 		videoSponsor.mu.Lock()
 		delete(videoSponsor.asking, id)
 		if err != nil {
@@ -458,29 +479,35 @@ func videoSponsorAsk(id string) {
 	}()
 }
 
-// videoSponsorFetch asks SponsorBlock for one video's skip list, from the
-// shared cache or the hash-prefix service. A video nobody has marked is an
-// empty list, not an error (the endpoint answers 404 for it).
-func videoSponsorFetch(id string) ([]videoSegment, error) {
-	key := videoSponsorCacheKey + id
-	if cached := ytCacheRead(key); len(cached) > 0 {
-		var segs []videoSegment
-		if json.Unmarshal(cached, &segs) == nil {
-			return segs, nil
-		}
-	}
-	if !IsOnline() {
-		return nil, errors.New("not connected")
-	}
+// videoSponsorEndpoint is the hash-prefix request for id: the last path
+// segment is the first five hex characters of SHA-256(id), never the id, and
+// the query asks only for skip actions in the categories the player knows.
+func videoSponsorEndpoint(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	endpoint := videoSponsorAPI + "/" + hex.EncodeToString(sum[:])[:videoSponsorHashPrefix]
 	query := url.Values{}
 	query.Set("categories", videoSponsorCategoriesJSON())
 	query.Set("actionTypes", `["skip"]`)
-	endpoint += "?" + query.Encode()
+	return endpoint + "?" + query.Encode()
+}
+
+// videoSponsorFetch asks SponsorBlock for one video's skip list, from the
+// shared cache or the hash-prefix service. A video nobody has marked is an
+// empty list, not an error (the endpoint answers 404 for it).
+func videoSponsorFetch(id string) ([]videoSegment, error) {
+	key := videoSponsorCacheKey + id
+	if cached := videoSponsorCacheRead(key); len(cached) > 0 {
+		var segs []videoSegment
+		if json.Unmarshal(cached, &segs) == nil {
+			return segs, nil
+		}
+	}
+	if !videoSponsorOnline() {
+		return nil, errors.New("not connected")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), videoSponsorTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, videoSponsorEndpoint(id), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -504,11 +531,11 @@ func videoSponsorFetch(id string) ([]videoSegment, error) {
 		}
 		// A 200 that is not a JSON array (a captive portal or a maintenance
 		// page) is a failed fetch, not an empty list to remember for a day.
-		var raw []json.RawMessage
-		if err := json.Unmarshal(body, &raw); err != nil {
+		reply, ok := videoSponsorDecodeReply(body)
+		if !ok {
 			return nil, errors.New("SponsorBlock sent an unreadable answer")
 		}
-		segs = videoSponsorParse(body, id)
+		segs = videoSponsorReplySegments(reply, id)
 	case http.StatusNoContent, http.StatusNotFound:
 		// Nobody has marked a video under this prefix.
 	default:
@@ -518,14 +545,14 @@ func videoSponsorFetch(id string) ([]videoSegment, error) {
 		segs = []videoSegment{}
 	}
 	if raw, err := json.Marshal(segs); err == nil {
-		ytCacheWrite(key, raw, videoSponsorCacheFor)
+		videoSponsorCacheWrite(key, raw, videoSponsorCacheFor)
 	}
 	return segs, nil
 }
 
 // videoSponsorSkipKey names one skipped segment within a video.
 func videoSponsorSkipKey(seg videoSegment) string {
-	return strconv.FormatFloat(seg.Start, 'f', 3, 64) + "-" + strconv.FormatFloat(seg.End, 'f', 3, 64)
+	return strconv.FormatFloat(seg.Start, 'f', -1, 64) + "-" + strconv.FormatFloat(seg.End, 'f', -1, 64)
 }
 
 // videoSponsorAlreadySkipped reports a segment this viewing already jumped.
@@ -563,7 +590,21 @@ func videoSponsorResetViewing(id string) {
 
 // videoSponsorResetPage is videoSponsorResetViewing for a page URL.
 func videoSponsorResetPage(page string) {
-	videoSponsorResetViewing(webYouTubeVideoID(strings.TrimSpace(page)))
+	videoSponsorResetViewing(youtubeVideoID(strings.TrimSpace(page)))
+}
+
+// videoSponsorStartViewing clears id's skipped set when startEmbeddedPlayback
+// opens a fresh viewing: a different video, this one opened again from its
+// start, or a Repeat. A quality switch or download fallback resumes the same
+// viewing away from the start and keeps that memory.
+func videoSponsorStartViewing(prevPage, page string, startSec float64) {
+	id := youtubeVideoID(strings.TrimSpace(page))
+	if id == "" {
+		return
+	}
+	if youtubeVideoID(strings.TrimSpace(prevPage)) != id || startSec <= 0.5 {
+		videoSponsorResetViewing(id)
+	}
 }
 
 // videoSponsorRetryNow lets the next tick ask again at once, so turning the
@@ -577,11 +618,24 @@ func videoSponsorRetryNow(id string) {
 	delete(videoSponsor.retry, id)
 }
 
+// videoSponsorAllWords names every category the player applies, built from
+// videoSponsorKinds so the note cannot drift from what is actually skipped.
+func videoSponsorAllWords() string {
+	words := make([]string, len(videoSponsorKinds))
+	for i, kind := range videoSponsorKinds {
+		words[i] = kind.label
+	}
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
 // videoSponsorStatusLine is the quiet note under the settings sheet while the
 // Skip sponsors row is selected: the switch, what is known about this video's
 // list, and why nothing is marked when a request failed.
 func videoSponsorStatusLine() string {
-	const all = "sponsor, self-promotion, intro, outro, preview, recap and filler"
+	all := videoSponsorAllWords()
 	if !videoSponsorEnabled() {
 		return "Off — SponsorBlock skips " + all + " segments when on"
 	}
@@ -628,11 +682,6 @@ func videoSponsorTick(state videoStateSnapshot) {
 	if !ok || videoSponsorAlreadySkipped(id, covered[0]) {
 		return
 	}
-	// Recorded before the seek: the position does not move until the restarted
-	// decoders show their first frame, so the next frame must not skip again.
-	for _, seg := range covered {
-		videoSponsorNoteSkipped(id, seg)
-	}
 	targetFraction := target / state.duration
 	if targetFraction > 1 {
 		targetFraction = 1
@@ -640,6 +689,12 @@ func videoSponsorTick(state videoStateSnapshot) {
 	if !seekVideo(targetFraction) {
 		logDebug("video", "sponsor: could not start the skip from %.1f to %.1f s", seconds, target)
 		return
+	}
+	// Recorded only after the seek started: a successful switch sets the
+	// player's position to the target at once, so the next frame cannot skip
+	// again, while a failed seek leaves the segment eligible for a retry.
+	for _, seg := range covered {
+		videoSponsorNoteSkipped(id, seg)
 	}
 	ShowToast("Skipped "+videoSponsorLabel(covered[0].Category), ToastKindInfo)
 	if len(covered) > 1 {

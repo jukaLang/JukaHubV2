@@ -548,8 +548,12 @@ static int rtv_textLineH(const RtView *v) { return 8 * rtv_textScale(rtv_textCel
 static int lvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH);
 static int lvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB);
 static int lvrtSkipsChild(const RtView *parent, const RtView *child);
+static int rvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH);
+static int rvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB);
+static int rvrtSkipsChild(const RtView *parent, const RtView *child);
 static int lvrtTouch(ApakJObject *ev);
 static int lvrtKey(const ApakKeyEventData *d);
+static int rtvIsTitleView(void *owner);
 static void rtv_measure(RtView *v, int availW, int availH) {
     int i, contentW = 0, contentH = 0, listW = 0, listH = 0;
     RtViewGroup *g = (RtViewGroup *)v;
@@ -568,7 +572,8 @@ static void rtv_measure(RtView *v, int availW, int availH) {
         contentH = rtv_textLines(v->text) * rtv_textLineH(v) + v->padT + v->padB;
     } else if (v->kind == APAK_KIND_UNAVAILABLE) {
         contentW = 120; contentH = 20;
-    } else if (lvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH)) {
+    } else if (lvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH) ||
+               rvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH)) {
         v->measuredW = listW;
         v->measuredH = listH;
         if (v->measuredW > availW && v->wSpec == -1) v->measuredW = availW;
@@ -585,7 +590,11 @@ static void rtv_measure(RtView *v, int availW, int availH) {
             int shown = jview_childrenToShow(v);
             for (i = 0; i < shown; i++) {
                 RtView *c = g->children[i];
+                int sw = c->wSpec, sh = c->hSpec;
+                if (v->wSpec == -2 && c->wSpec == -1) c->wSpec = -2;
+                if (v->hSpec == -2 && c->hSpec == -1) c->hSpec = -2;
                 rtv_measure(c, boxW, boxH);
+                c->wSpec = sw; c->hSpec = sh;
                 /* `0dp` here is match-constraint, not a zero-sized child: a
                  * ConstraintLayout's own child asks to fill the space it was
                  * given. (In a LinearLayout `0dp` means a weight, and a child
@@ -596,25 +605,31 @@ static void rtv_measure(RtView *v, int availW, int availH) {
             contentW += v->padL + v->padR;
             contentH += v->padT + v->padB;
             v->measuredW = v->wSpec >= 0 ? v->wSpec : (v->wSpec == -1 ? availW : contentW);
-            v->measuredH = v->hSpec >= 0 ? v->hSpec : (v->hSpec == -1 ? availH : contentH);
+            v->measuredH = v->hSpec >= 0 ? v->hSpec : (v->hSpec == -1 && !rtvIsTitleView(g->owner) ? availH : contentH);
             if (v->measuredW > availW && v->wSpec == -1) v->measuredW = availW;
-            if (v->measuredH > availH && v->hSpec == -1) v->measuredH = availH;
+            if (v->measuredH > availH && v->hSpec == -1 && !rtvIsTitleView(g->owner)) v->measuredH = availH;
             v->needsLayout = 0;
             return;
         }
         for (i = 0; i < g->childCount; i++) {
             RtView *c = g->children[i];
             if (c->weight > 0) weights += c->weight;
-            if (v->orientation == 0) {
-                rtv_measure(c, c->weight > 0 ? 0 : boxW, boxH);
+            {
+                int sw = c->wSpec, sh = c->hSpec;
+                if (v->wSpec == -2 && c->wSpec == -1) c->wSpec = -2;
+                if (v->hSpec == -2 && c->hSpec == -1) c->hSpec = -2;
+                if (v->orientation == 0) {
+                    rtv_measure(c, c->weight > 0 ? 0 : boxW, boxH);
                 if (c->weight == 0) fixedW += c->measuredW;
                 if (c->measuredH > contentH) contentH = c->measuredH;
                 contentW += c->measuredW;
             } else {
                 rtv_measure(c, boxW, c->weight > 0 ? 0 : boxH);
-                if (c->weight == 0) fixedH += c->measuredH;
-                if (c->measuredW > contentW) contentW = c->measuredW;
-                contentH += c->measuredH;
+                    if (c->weight == 0) fixedH += c->measuredH;
+                    if (c->measuredW > contentW) contentW = c->measuredW;
+                    contentH += c->measuredH;
+                }
+                c->wSpec = sw; c->hSpec = sh;
             }
         }
         /* a weighted child on the other axis still needs a width */
@@ -633,9 +648,9 @@ static void rtv_measure(RtView *v, int availW, int availH) {
         contentH = v->padT + v->padB;
     }
     v->measuredW = v->wSpec >= 0 ? v->wSpec : (v->wSpec == -1 ? availW : contentW);
-    v->measuredH = v->hSpec >= 0 ? v->hSpec : (v->hSpec == -1 ? availH : contentH);
+    v->measuredH = v->hSpec >= 0 ? v->hSpec : (v->hSpec == -1 && !rtvIsTitleView(g->owner) ? availH : contentH);
     if (v->measuredW > availW && v->wSpec == -1) v->measuredW = availW;
-    if (v->measuredH > availH && v->hSpec == -1) v->measuredH = availH;
+    if (v->measuredH > availH && v->hSpec == -1 && !rtvIsTitleView(g->owner)) v->measuredH = availH;
     v->needsLayout = 0;
 }
 static void rtv_layout(RtView *v, int l, int t, int r, int b);
@@ -834,6 +849,7 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
     int boxW = boxR - boxL, boxH = boxB - boxT;
     if (boxW < 0 || boxH < 0) return;
     if (lvrtLayout(v, boxL, boxT, boxR, boxB)) return;
+    if (rvrtLayout(v, boxL, boxT, boxR, boxB)) return;
     if (jview_stacksChildren(v)) {
         /* every child gets the same box: a FrameLayout stacks them */
         int shown = jview_childrenToShow(v);
@@ -846,14 +862,17 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
             RtView *c = g->children[i];
             int cl, ct, cr, cb, cw, ch, dx = 0, dy = 0;
             if (c->visible == 8) { rt_view_layout(c, boxL, boxT, boxL, boxT); continue; }
+            if (c->viewId == 0x7f0a0093 && getenv("ANDROIDPAK_LAYOUT_DEBUG")) fprintf(stderr, "[androidrt][title] parent=%s spec=%d/%d measured=%dx%d grav=%x\n", apak_jniClassName(apak_jniClassOf(g->owner)), c->wSpec, c->hSpec, c->measuredW, c->measuredH, c->layoutGravity);
             /* A zero-dp child in a container that stacks its children is
              * match-constraint: it is placed over the whole space it
              * was given. Its *measured* size is left alone, because a parent
              * measuring itself from a filling child grows without bound. */
-            cw = (c->wSpec == -1 || (c->wSpec == 0 && c->weight == 0)) ? boxW
-                 : (c->wSpec == -2 ? c->measuredW : c->wSpec);
-            ch = (c->hSpec == -1 || (c->hSpec == 0 && c->weight == 0)) ? boxH
-                 : (c->hSpec == -2 ? c->measuredH : c->hSpec);
+            cw = (c->wSpec == -1 && v->wSpec != -2) ? boxW
+                 : (c->wSpec == -1 ? c->measuredW : (c->wSpec == -2 ? c->measuredW : c->wSpec));
+            ch = (c->hSpec == -1 && !rtvIsTitleView(((RtViewGroup *)c)->owner)) ? boxH
+                 : (c->hSpec == -1 || c->hSpec == -2 ? c->measuredH : c->hSpec);
+            if (c->wSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) cw = boxW;
+            if (c->hSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) ch = boxH;
             if (cw > boxW) cw = boxW;
             if (ch > boxH) ch = boxH;
             /* The DrawerLayout rule above: the first child is the content and
@@ -2222,6 +2241,33 @@ static int themeItem(uint32_t attrId, ApakResValue *out, int hops) {
     return -1;
 }
 
+/* themeItem before a reference is followed: a @layout item keeps its
+ * reference type and id, so resolveAttribute reports resourceId. */
+static int themeItemRaw(uint32_t attrId, ApakResValue *out, int hops) {
+    ApakRes *res = layoutTable();
+    uint32_t themeId = themedStyleId();
+    while (themeId && hops <= 8) {
+        const FwTheme *fw;
+        ApakResValue v;
+        uint32_t end = 0;
+        if (res && apak_styleRawValue(res, themeId, attrId, &v) == 0) {
+            *out = v;
+            return 0;
+        }
+        if (frameworkThemeItem(themeId, attrId, out) == 0) return 0;
+        fw = fwThemeOf(themeId);
+        if (fw) {
+            if (!fw->parent || fw->parent == themeId) return -1;
+            themeId = fw->parent;
+        } else {
+            if (!res || apak_styleEnd(res, themeId, &end) != 0 || !end || end == themeId) return -1;
+            themeId = end;
+        }
+        hops++;
+    }
+    return -1;
+}
+
 /* A theme-attribute value (?attr/name): the activity theme's item, followed
  * through a reference when it is one, so a layout, a style item or a
  * drawable can name a theme attribute and get its value (app-declared or
@@ -2704,7 +2750,12 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     if ((a = LAYOUT_ATTR(0, "layout_constraintHorizontal_weight"))) v->cWeight = attrWeight(a);
     else if ((a = LAYOUT_ATTR(0, "layout_constraintVertical_weight"))) v->cWeight = attrWeight(a);
     if ((a = LAYOUT_ATTR(0, "layout_constraintDimensionRatio"))) attrText(a, v->cRatio, sizeof v->cRatio);
-    if ((a = LAYOUT_ATTR(A_ATTR_VISIBILITY, "visibility"))) v->visible = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_VISIBILITY, "visibility"))) {
+        int vis = attrInt(a, 0);
+        if (vis == 1) vis = 4;
+        else if (vis == 2) vis = 8;
+        v->visible = vis;
+    }
     /* android:alpha is the view's own opacity, clamped as Android clamps it
      * when it composites; android:scaleType is ImageView.ScaleType's ordinal
      * (Matrix 0 … CenterInside 7), and a value outside that set is named and
@@ -3894,6 +3945,28 @@ IMPL(paint_getTypeface) {
 IMPL(paint_setAlpha) { PaintState *p = paint_of(c->self); if (p) p->alpha = (int)c->args[0].i; }
 IMPL(paint_setTextSize) { PaintState *p = paint_of(c->self); if (p) p->textSize = (float)c->args[0].f; }
 IMPL(paint_getTextSize) { PaintState *p = paint_of(c->self); RETF(p ? p->textSize : 0.0f); }
+/* Paint.getFontMetricsInt: the vertical extents of the paint's text size. An
+ * app measures a text line with these (top/ascent are negative). */
+IMPL(paint_fontMetricsInt) {
+    PaintState *p = paint_of(c->self);
+    float size = p && p->textSize > 0 ? p->textSize : 12.0f;
+    ApakJObject *o = apak_jniNewInstance("android/graphics/Paint$FontMetricsInt");
+    int asc = -(int)(size * 0.8f), desc = (int)(size * 0.2f);
+    if (!o) return;
+    setInt(o, "top", asc); setInt(o, "ascent", asc);
+    setInt(o, "descent", desc); setInt(o, "bottom", desc); setInt(o, "leading", 0);
+    RETO(o);
+}
+IMPL(paint_fontMetrics) {
+    PaintState *p = paint_of(c->self);
+    float size = p && p->textSize > 0 ? p->textSize : 12.0f;
+    ApakJObject *o = apak_jniNewInstance("android/graphics/Paint$FontMetrics");
+    float asc = -size * 0.8f, desc = size * 0.2f;
+    if (!o) return;
+    setFloat(o, "top", asc); setFloat(o, "ascent", asc);
+    setFloat(o, "descent", desc); setFloat(o, "bottom", desc); setFloat(o, "leading", 0.0f);
+    RETO(o);
+}
 IMPL(paint_setAntiAlias) { PaintState *p = paint_of(c->self); if (p) p->antiAlias = (int)c->args[0].i; }
 IMPL(paint_setStyle) { PaintState *p = paint_of(c->self); if (!p) return; ApakJObject *arg = (ApakJObject*)c->args[0].l; if (arg == g_paintStyleStroke || arg == g_paintStyleFillAndStroke) p->style = 1; else p->style = 0; }
 IMPL(paint_setTextAlign) {
@@ -4713,6 +4786,16 @@ static int rtvIsRelative(void *owner) {
     }
     return 0;
 }
+static int rtvIsTitleView(void *owner) {
+    ApakJClass *c = owner ? apak_jniClassOf((ApakJObject *)owner) : NULL;
+    int guard = 0;
+    while (c && guard++ < 32) {
+        const char *n = apak_jniClassName(c);
+        if (n && (strstr(n, "NavigateTitleView") || strstr(n, "leanback/widget/TitleView"))) return 1;
+        c = apak_jniSuperclass(c);
+    }
+    return 0;
+}
 /* The app's own onLayout, called the way layout() calls it. */
 static int rtvAppOnLayout(void *owner, int l, int t, int r, int b) {
     ApakJValue a[5], ret;
@@ -4747,7 +4830,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     RtView *v = &g->base;
     float savedAlpha = g_viewAlpha;
     unsigned savedAlpha255 = g_viewAlpha255;
-    if (v->visible == 8) return;
+    if (v->visible == 8 || v->visible == 4) return;
     if (r<=l || b<=t) {
         /* a view laid out to nothing draws nothing (an icon-sized button
          * with no size yet); only the window's root falls back to the panel */
@@ -4755,6 +4838,8 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         l=0;t=0;r=g_fb_w;b=g_fb_h;
     }
     if (getenv("ANDROIDPAK_DEBUG")) jview_traceDraw(&g->base, depth);
+    if (v->viewId == 0x7f0a0176 && getenv("ANDROIDPAK_LAYOUT_DEBUG"))
+        fprintf(stderr, "[androidrt][drawtext] rect=%d,%d..%d,%d vis=%d text=%s color=%08x px=%d alpha=%.2f\n", l, t, r, b, v->visible, v->text, v->textColor, v->textSizePx, g_viewAlpha);
     v->drawn = 1;
     switch (jview_kindOf(g->owner)) {
     case APAK_VIEW_SURFACE:
@@ -4814,7 +4899,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         g_cvsTop = savedTop;
         if (painted) {
             for (int i=0;i<jview_childrenToShow(v);i++) {
-                if (lvrtSkipsChild(v, g->children[i])) continue;
+                if (lvrtSkipsChild(v, g->children[i]) || rvrtSkipsChild(v, g->children[i])) continue;
                 jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
             }
             g_viewAlpha = savedAlpha;
@@ -4887,7 +4972,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         }
     }
     for (int i=0;i<jview_childrenToShow(v);i++) {
-        if (lvrtSkipsChild(v, g->children[i])) continue;
+        if (lvrtSkipsChild(v, g->children[i]) || rvrtSkipsChild(v, g->children[i])) continue;
         jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
     }
     /* A container that has nothing to draw still shows that it is there, the
@@ -5042,6 +5127,9 @@ IMPL(obj_toString) {
     RETS(buf);
 }
 IMPL(obj_noop) { (void)c; }
+IMPL(obj_zero) { RETI(0); }
+IMPL(obj_retNull) { RETO(NULL); }
+IMPL(obj_newObject) { RETO(apak_jniNewInstance("java/lang/Object")); }
 IMPL(obj_wait) {
     (void)c;
     apak_jniLogOnce("Object.wait", "Object.wait() — nothing can notify it here; returned at once");
@@ -7360,7 +7448,9 @@ IMPL(ctx_systemService) {
     const char *n = ARGS(0);
     char key[128];
     if (!n) return;
-    if (strcmp(n, "alarm") == 0) {
+    if (strcmp(n, "layout_inflater") == 0) {
+        RETO(keep(&g_inflater, "android/view/LayoutInflater"));
+    } else if (strcmp(n, "alarm") == 0) {
         RETO(keep(&g_alarmManager, "android/app/AlarmManager"));
     } else if (strcmp(n, "notification") == 0) {
         RETO(keep(&g_notificationManager, "android/app/NotificationManager"));
@@ -9326,6 +9416,7 @@ static int layerAdd(LayerState *ls, ApakJObject *d) {
     ls->ids[idx] = 0;
     return idx;
 }
+static ApakJObject *colorDrawableMake(int32_t color);
 IMPL(res_getDrawable_theme) { res_getDrawable(c); }
 IMPL(res_getColor_theme) { res_getColor(c); }
 IMPL(res_getDrawable) {
@@ -9373,21 +9464,79 @@ IMPL(res_getDrawable) {
      * its own path data produced, its intrinsic size and a real draw(). */
     if (bmp && apak_drawIsLayerList(layoutTable(), layoutZip(), (uint32_t)id)) {
         ApakJObject *ld = apak_jniNewInstance("android/graphics/drawable/LayerDrawable");
-        ApakJObject *child = apak_jniNewInstance("android/graphics/drawable/BitmapDrawable");
-        LayerState *ls;
-        if (child) apak_jniSetPayload(child, bmp, NULL);
-        ls = ld ? (LayerState *)calloc(1, sizeof *ls) : NULL;
-        if (ld && ls) {
-            ls->count = 1;
-            ls->layers = (ApakJObject **)calloc(1, sizeof *ls->layers);
-            ls->ids = (int *)calloc(1, sizeof *ls->ids);
-            if (ls->layers && child) ls->layers[0] = apak_jniRetain(child);
-            apak_jniSetPayload(ld, ls, layerStateFree);
+        LayerState *ls = ld ? layerOf(ld, 1) : NULL;
+        static int layerDepth;
+        int built = 0;
+        if (ld && ls && layerDepth < 4) {
+            char lpath[256], lerr[200];
+            void *lbytes = NULL;
+            size_t llen = 0;
+            if (apak_resPath(layoutTable(), (uint32_t)id, lpath, sizeof lpath) == 0)
+                lbytes = layoutBytes(lpath, &llen);
+            if (lbytes) {
+                ApakXmlDoc *doc = apak_xmlParse(lbytes, llen, lerr, sizeof lerr);
+                free(lbytes);
+                if (doc) {
+                    int root = apak_xmlRoot(doc), ni;
+                    const ApakXmlNode *rn = apak_xmlAt(doc, root);
+                    for (ni = rn ? rn->firstChild : -1; ni >= 0;) {
+                        const ApakXmlNode *n = apak_xmlAt(doc, ni);
+                        int next = n ? n->nextSibling : -1;
+                        if (n && strcmp(n->tag, "item") == 0) {
+                            const ApakXmlAttr *aid = apak_xmlAttr(n, 0x010100d0u, "id");
+                            const ApakXmlAttr *adr = apak_xmlAttr(n, 0x01010199u, "drawable");
+                            const ApakXmlAttr *aco = apak_xmlAttr(n, 0x010101a5u, "color");
+                            ApakJObject *child = NULL;
+                            const ApakXmlAttr *src = adr ? adr : aco;
+                            if (src) {
+                                ApakResValue cv;
+                                uint32_t ref = src->type == 0x01 ? src->data : 0;
+                                if (src->type >= 0x1c && src->type <= 0x1f) {
+                                    child = colorDrawableMake((int32_t)src->data);
+                                } else if (ref && apak_resValue(layoutTable(), ref, &cv) == 0) {
+                                    if (cv.type >= 0x1c && cv.type <= 0x1f)
+                                        child = colorDrawableMake((int32_t)cv.data);
+                                    else if (adr == src) {
+                                        ApakJValue av;
+                                        ApakJCall sub;
+                                        memset(&av, 0, sizeof av);
+                                        memset(&sub, 0, sizeof sub);
+                                        av.i = (int32_t)ref;
+                                        sub.env = c->env;
+                                        sub.nargs = 1;
+                                        sub.args = &av;
+                                        layerDepth++;
+                                        res_getDrawable(&sub);
+                                        layerDepth--;
+                                        child = (ApakJObject *)sub.ret.l;
+                                    }
+                                }
+                            }
+                            if (layerAdd(ls, child) >= 0) {
+                                if (aid && aid->type == 0x01) ls->ids[ls->count - 1] = (int)aid->data;
+                                built++;
+                            }
+                            if (child) apak_jniRelease(child);
+                        }
+                        ni = next;
+                    }
+                    apak_xmlClose(doc);
+                }
+            }
+        }
+        if (built > 0) {
             if (e) e->drawable = ld;
             RETO(ld);
             return;
         }
-        free(ls);
+        if (ld && ls) {
+            ApakJObject *child = apak_jniNewInstance("android/graphics/drawable/BitmapDrawable");
+            if (child) apak_jniSetPayload(child, bmp, NULL);
+            layerAdd(ls, child);
+            if (e) e->drawable = ld;
+            RETO(ld);
+            return;
+        }
     }
     isVector = bmp && b && d && apak_drawIsVector(layoutTable(), layoutZip(), (uint32_t)id);
     if (themeDebugOn())
@@ -14754,7 +14903,7 @@ static void taResolveId(uint32_t id, uint32_t styleId, TaItem *it) {
     it->id = id;
     if (!id) return;
     if (styleId) {
-        if (!res || apak_styleValue(res, styleId, id, &raw) != 0) return;
+        if (!res || apak_styleRawValue(res, styleId, id, &raw) != 0) return;
         it->has = 1;
         it->rawType = raw.type;
         it->rawData = raw.data;
@@ -14769,7 +14918,7 @@ static void taResolveId(uint32_t id, uint32_t styleId, TaItem *it) {
         }
         return;
     }
-    if (themeItem(id, &raw, 0) != 0) {
+    if (themeItemRaw(id, &raw, 0) != 0) {
         if (themeDebugOn())
             fprintf(stderr, "[androidrt][theme] 0x%08x not in the activity theme 0x%08x (type 0x%x)\n", id,
                     activityTheme(), raw.type);
@@ -23452,6 +23601,7 @@ IMPL(tv_getDimension) {
     }
 }
 static const ApakJMethodDef kContext[] = {
+    M("getDisplay", "()Landroid/view/Display;", displaymgr_display),
     M("getThemeResId", "()I", act_getThemeResId),
     M("getMainLooper", "()Landroid/os/Looper;", ctx_mainLooper),
     M("isDeviceProtectedStorage", "()Z", ctx_deviceProtected),
@@ -25558,6 +25708,12 @@ static const ApakJFieldDef kPaintAlignFields[] = {
     FS("LEFT", "Landroid/graphics/Paint$Align;"), FS("CENTER", "Landroid/graphics/Paint$Align;"),
     FS("RIGHT", "Landroid/graphics/Paint$Align;"), FEND,
 };
+static const ApakJFieldDef kFontMetricsFields[] = {
+    F("top", "I"), F("ascent", "I"), F("descent", "I"), F("bottom", "I"), F("leading", "I"), FEND,
+};
+static const ApakJFieldDef kFontMetricsFloatFields[] = {
+    F("top", "F"), F("ascent", "F"), F("descent", "F"), F("bottom", "F"), F("leading", "F"), FEND,
+};
 static const ApakJMethodDef kPaint[] = {
     M("<init>", "()V", obj_noop), M("<init>", "(I)V", obj_noop),
     M("setColor", "(I)V", paint_setColor), M("setAlpha", "(I)V", paint_setAlpha),
@@ -25576,6 +25732,9 @@ static const ApakJMethodDef kPaint[] = {
     M("getColor", "()I", paint_getColor), M("setXfermode", "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;", paint_setXfermode),
     M("setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", paint_setTypeface),
     M("getTypeface", "()Landroid/graphics/Typeface;", paint_getTypeface),
+    M("getTextSize", "()F", paint_getTextSize),
+    M("getFontMetricsInt", "()Landroid/graphics/Paint$FontMetricsInt;", paint_fontMetricsInt),
+    M("getFontMetrics", "()Landroid/graphics/Paint$FontMetrics;", paint_fontMetrics),
     END,
 };
 static const ApakJMethodDef kSurfaceHolder[] = {
@@ -26253,7 +26412,10 @@ static const ApakJFieldDef kLayoutParamsFields[] = {
     F("rightMargin", "I"), F("bottomMargin", "I"), FEND,
 };
 static const ApakJMethodDef kMarginLayoutParams[] = {
-    M("<init>", "(II)V", obj_noop), M("<init>", "(Landroid/view/ViewGroup$LayoutParams;)V", obj_noop), END,
+    M("<init>", "(II)V", obj_noop), M("<init>", "(Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
+    M("setMargins", "(IIII)V", lp_setMargins),
+    M("setMarginStart", "(I)V", obj_noop), M("setMarginEnd", "(I)V", obj_noop),
+    M("getMarginStart", "()I", obj_zero), M("getMarginEnd", "()I", obj_zero), END,
 };
 static const ApakJMethodDef kLinearLayoutParams[] = {
     M("<init>", "(II)V", lp_initTwo), M("<init>", "(IIF)V", lp_initThree),
@@ -27780,16 +27942,21 @@ IMPL(act_setContentViewId) {
     }
     if (o) androidrt_activity_setContentView(o);
 }
+void apak_dexvmTraceDump(void);
 IMPL(inflater_inflate2) {
     ApakJObject *root = (ApakJObject *)c->args[1].l;
-    ApakJObject *o = inflateLayoutId((int)c->args[0].i, root);
+    ApakJObject *o;
+    if ((int)c->args[0].i == 0) apak_dexvmTraceDump();
+    o = inflateLayoutId((int)c->args[0].i, root);
     if (!o) o = placeholderView("layout unavailable");
     RETO(root ? root : o);
 }
 IMPL(inflater_inflate3) {
     ApakJObject *root = (ApakJObject *)c->args[1].l;
     int attach = (int)c->args[2].i;
-    ApakJObject *o = inflateLayoutId((int)c->args[0].i, attach ? root : NULL);
+    ApakJObject *o;
+    if ((int)c->args[0].i == 0) apak_dexvmTraceDump();
+    o = inflateLayoutId((int)c->args[0].i, attach ? root : NULL);
     if (!o) o = placeholderView("layout unavailable");
     RETO(attach && root ? root : o);
 }
@@ -28273,7 +28440,10 @@ static const ApakJMethodDef kImageView[] = {
     M("setImageBitmap", "(Landroid/graphics/Bitmap;)V", image_setImageBitmap),
     M("setImageDrawable", "(Landroid/graphics/drawable/Drawable;)V", image_setImageDrawable),
     M("setScaleType", "(Landroid/widget/ImageView$ScaleType;)V", image_setScaleType),
-    M("getScaleType", "()Landroid/widget/ImageView$ScaleType;", image_getScaleType), END,
+    M("getScaleType", "()Landroid/widget/ImageView$ScaleType;", image_getScaleType),
+    M("setColorFilter", "(I)V", obj_noop), M("setColorFilter", "(ILandroid/graphics/PorterDuff$Mode;)V", obj_noop),
+    M("setColorFilter", "(Landroid/graphics/ColorFilter;)V", obj_noop), M("clearColorFilter", "()V", obj_noop),
+    END,
 };
 static const ApakJMethodDef kProgressBar[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -28402,8 +28572,26 @@ static const ApakJMethodDef kLinearLayout[] = {
     M("setOrientation", "(I)V", ll_setOrientation), M("setGravity", "(I)V", tv_setGravity),
     M("setWeightSum", "(F)V", ll_setWeightSum), M("getWeightSum", "()F", ll_getWeightSum), END,
 };
+IMPL(transition_from) { RETO(apak_jniNewInstance("android/transition/TransitionInflater")); }
+IMPL(transition_inflate) { RETO(apak_jniNewInstance("android/transition/Transition")); }
+static const ApakJMethodDef kTransitionInflater[] = {
+    S("from", "(Landroid/content/Context;)Landroid/transition/TransitionInflater;", transition_from),
+    M("inflateTransition", "(I)Landroid/transition/Transition;", transition_inflate),
+    M("inflateTransitionManager", "(ILandroid/view/ViewGroup;)Landroid/transition/TransitionManager;",
+      obj_newObject), END,
+};
+static const ApakJMethodDef kScene[] = {
+    M("<init>", "(Landroid/view/ViewGroup;)V", obj_noop),
+    M("setEnterAction", "(Ljava/lang/Runnable;)V", obj_noop),
+    M("setExitAction", "(Ljava/lang/Runnable;)V", obj_noop), END,
+};
 static const ApakJMethodDef kFrameLayout[] = {
-    M("<init>", "(Landroid/content/Context;)V", obj_noop), END,
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("beginViewTransition", "(Landroid/view/View;)V", obj_noop),
+    M("endViewTransition", "(Landroid/view/View;)V", obj_noop),
+    M("setLayoutTransition", "(Landroid/animation/LayoutTransition;)V", obj_noop),
+    M("getLayoutTransition", "()Landroid/animation/LayoutTransition;", obj_retNull),
+    END,
 };
 static const ApakJMethodDef kToolbar[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -29160,6 +29348,7 @@ static const ApakJMethodDef kMotionEvent[] = {
     S("obtain", "(Landroid/view/MotionEvent;)Landroid/view/MotionEvent;", mot_obtainCopy),
     S("obtain", "(JJIFFI)Landroid/view/MotionEvent;", mot_obtainHex),
     M("offsetLocation", "(FF)Landroid/view/MotionEvent;", mot_offsetLocation),
+    M("offsetLocation", "(FF)V", obj_noop),
     M("findPointerIndex", "(I)I", mot_findPointerIndex), M("recycle", "()V", mot_recycle), END,
 };
 static const ApakJMethodDef kInputDevice[] = {
@@ -34454,6 +34643,274 @@ static int lvrtSkipsChild(const RtView *parent, const RtView *child) {
     if (!s) return 0;
     return child->top < parent->top || child->bottom > parent->bottom;
 }
+/* ── RecyclerView ─────────────────────────────────────────────────────
+ * Leanback's VerticalGridView/HorizontalGridView and every AppCompat screen
+ * are RecyclerViews, whose own Java layout engine needs a full layout
+ * manager and recycler. The rows are built here the way the ListView shim
+ * builds its rows: ask the adapter for each item's ViewHolder, bind it and
+ * add its itemView as a child; measure and layout stacks them along the
+ * layout manager's orientation. */
+typedef struct {
+    ApakJObject *list;
+    ApakJObject *adapter;
+    ApakJObject *lm;
+    ApakJObject **rows;
+    int rowN, rowCap;
+    int dirty;
+    int building;
+    int count;
+} RvState;
+static RvState *g_rvState;
+static int g_rvN, g_rvCap;
+static RvState *rvFor(void *owner, int create) {
+    int i;
+    if (!owner) return NULL;
+    for (i = 0; i < g_rvN; i++)
+        if ((void *)g_rvState[i].list == owner) return &g_rvState[i];
+    if (!create) return NULL;
+    if (g_rvN == g_rvCap) {
+        int cap = g_rvCap ? g_rvCap * 2 : 8;
+        RvState *grown = realloc(g_rvState, (size_t)cap * sizeof *grown);
+        if (!grown) return NULL;
+        g_rvState = grown;
+        g_rvCap = cap;
+    }
+    memset(&g_rvState[g_rvN], 0, sizeof g_rvState[0]);
+    g_rvState[g_rvN].list = apak_jniRetain((ApakJObject *)owner);
+    return &g_rvState[g_rvN++];
+}
+static int rvAdapterCount(ApakJObject *a) {
+    ApakJValue r;
+    if (!a) return 0;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(NULL, a, "getItemCount", "()I", NULL, &r) != 0) return 0;
+    return r.i > 0 ? r.i : 0;
+}
+static int rvOrientation(RvState *s) {
+    ApakJValue r;
+    if (!s || !s->lm) return 1;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(NULL, s->lm, "canScrollVertically", "()Z", NULL, &r) == 0 && r.z) return 1;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(NULL, s->lm, "canScrollHorizontally", "()Z", NULL, &r) == 0 && r.z) return 0;
+    return 1;
+}
+static void rvRelayout(RvState *s) {
+    RtViewGroup *g;
+    if (!s || !s->list) return;
+    g = jview_get(s->list);
+    if (g) g->base.needsLayout = 1;
+    requestWindowLayout();
+}
+static void rvRowsDrop(RtViewGroup *g, RvState *s) {
+    int i;
+    if (g && s) {
+        int w = 0, k;
+        for (i = 0; i < g->childCount; i++) {
+            RtView *c = g->children[i];
+            int drop = 0;
+            for (k = 0; k < s->rowN; k++)
+                if (s->rows[k] && (void *)jview_get(s->rows[k]) == (void *)c) { drop = 1; break; }
+            if (!drop) g->children[w++] = c;
+        }
+        g->childCount = w;
+    }
+    if (s) {
+        for (i = 0; i < s->rowN; i++)
+            if (s->rows[i]) apak_jniRelease(s->rows[i]);
+        free(s->rows);
+        s->rows = NULL;
+        s->rowN = s->rowCap = 0;
+    }
+}
+static void rvBuild(RvState *s) {
+    RtViewGroup *g;
+    int n, i;
+    if (!s || !s->list || s->building) return;
+    g = jview_get(s->list);
+    if (!g) return;
+    s->building = 1;
+    s->dirty = 0;
+    rvRowsDrop(g, s);
+    n = rvAdapterCount(s->adapter);
+    s->count = n;
+    if (n > 40) n = 40;
+    for (i = 0; i < n; i++) {
+        ApakJValue a[2], r, fv;
+        ApakJObject *holder = NULL, *row = NULL;
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].i = i;
+        if (apak_jniCallMethod(NULL, s->adapter, "getItemViewType", "(I)I", a, &r) == 0) a[1].i = r.i;
+        else a[1].i = 0;
+        a[0].l = s->list;
+        memset(&r, 0, sizeof r);
+        {
+            int rc = apak_jniCallMethod(NULL, s->adapter, "onCreateViewHolder",
+                                        "(Landroid/view/ViewGroup;I)Landroidx/recyclerview/widget/RecyclerView$ViewHolder;", a, &r);
+            if (layoutDebugOn()) fprintf(stderr, "[androidrt][rv] item %d/%d type %d create rc=%d holder=%p\n", i, n, (int)a[1].i, rc, (void *)r.l);
+            if (apak_jniExceptionPending(apak_jniMainEnv())) {
+                apak_jniExceptionReport(apak_jniMainEnv(), "RecyclerView onCreateViewHolder");
+                { extern void apak_dexvmTraceDump(void); apak_dexvmTraceDump(); }
+            }
+            if (rc != 0) break;
+        }
+        holder = (ApakJObject *)r.l;
+        if (!holder) break;
+        a[0].l = holder;
+        a[1].i = i;
+        {
+            int rc = apak_jniCallMethod(NULL, s->adapter, "onBindViewHolder",
+                                        "(Landroidx/recyclerview/widget/RecyclerView$ViewHolder;I)V", a, NULL);
+            if (layoutDebugOn()) fprintf(stderr, "[androidrt][rv] item %d bind rc=%d\n", i, rc);
+            if (rc != 0) {
+                apak_jniRelease(holder);
+                continue;
+            }
+        }
+        memset(&fv, 0, sizeof fv);
+        apak_jniFieldGet(holder, "itemView", &fv);
+        if (!fv.l) {
+            ApakJValue hv;
+            memset(&hv, 0, sizeof hv);
+            if (apak_jniFieldGet(holder, "mHolder", &hv) == 0 && hv.l)
+                apak_jniFieldGet((ApakJObject *)hv.l, "view", &fv);
+        }
+        if (layoutDebugOn()) fprintf(stderr, "[androidrt][rv] item %d row ptr=%p\n", i, (void *)fv.l);
+        if (fv.l &&
+            apak_jniIsInstance((ApakJObject *)fv.l, "android/view/View")) {
+            row = (ApakJObject *)fv.l;
+            apak_jniRetain(row);
+            if (s->rowN == s->rowCap) {
+                int cap = s->rowCap ? s->rowCap * 2 : 8;
+                ApakJObject **grown = realloc(s->rows, (size_t)cap * sizeof *grown);
+                if (grown) { s->rows = grown; s->rowCap = cap; }
+            }
+            if (s->rowN < s->rowCap) {
+                s->rows[s->rowN++] = row;
+                addChildView(s->list, row);
+            } else {
+                apak_jniRelease(row);
+            }
+        }
+        apak_jniRelease(holder);
+    }
+    s->building = 0;
+}
+static void rvEnsureBuilt(RvState *s) {
+    int n;
+    if (!s || !s->adapter || s->building) return;
+    n = rvAdapterCount(s->adapter);
+    if (!s->dirty && n == s->count) return;
+    rvBuild(s);
+}
+static int rvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH) {
+    RtViewGroup *g = (RtViewGroup *)v;
+    RvState *s = g && g->owner ? rvFor(g->owner, 0) : NULL;
+    int i, total = 0, widest = 0, horizontal;
+    if (!s || !s->adapter) return 0;
+    if (availW < 0) availW = 0;
+    if (availH < 0) availH = 0;
+    horizontal = rvOrientation(s) == 0;
+    rvEnsureBuilt(s);
+    for (i = 0; i < g->childCount; i++) {
+        RtView *c = g->children[i];
+        int savedW = c->wSpec, savedH = c->hSpec;
+        if (c->wSpec <= 0) c->wSpec = horizontal ? -2 : -1;
+        if (c->hSpec <= 0) c->hSpec = horizontal ? -1 : -2;
+        {
+            int mw = (!horizontal && v->wSpec > 0) ? v->wSpec - v->padL - v->padR : availW;
+            int mh = (horizontal && v->hSpec > 0) ? v->hSpec - v->padT - v->padB : availH;
+            rtv_measure(c, mw > 0 ? mw : 1, mh > 0 ? mh : 1);
+        }
+        if (layoutDebugOn()) fprintf(stderr, "[androidrt][rv] measure id=%08x saved=%d/%d -> %dx%d\n", c->viewId, savedW, savedH, c->measuredW, c->measuredH);
+        c->wSpec = savedW;
+        c->hSpec = savedH;
+        if (horizontal) {
+            total += c->measuredW;
+            if (c->measuredH > widest) widest = c->measuredH;
+        } else {
+            total += c->measuredH;
+            if (c->measuredW > widest) widest = c->measuredW;
+        }
+    }
+    *outW = v->wSpec > 0 ? v->wSpec : (v->wSpec == -1 ? availW : (horizontal ? total : widest));
+    *outH = v->hSpec > 0 ? v->hSpec : (v->hSpec == -1 ? availH : (horizontal ? widest : total));
+    return 1;
+}
+static int rvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB) {
+    RtViewGroup *g = (RtViewGroup *)v;
+    RvState *s = g && g->owner ? rvFor(g->owner, 0) : NULL;
+    int i, x = boxL, y = boxT, horizontal;
+    if (!s || !s->adapter) return 0;
+    horizontal = rvOrientation(s) == 0;
+    for (i = 0; i < g->childCount; i++) {
+        RtView *c = g->children[i];
+        if (horizontal) {
+            int w = c->measuredW;
+            rtv_layout(c, x, boxT, x + w, boxB);
+            x += w;
+        } else {
+            int h = c->measuredH;
+            rtv_layout(c, boxL, y, boxR, y + h);
+            y += h;
+        }
+    }
+    return 1;
+}
+static int rvrtSkipsChild(const RtView *parent, const RtView *child) {
+    RvState *s;
+    if (!parent || !child) return 0;
+    s = rvFor(((const RtViewGroup *)parent)->owner, 0);
+    if (!s) return 0;
+    if (rvOrientation(s) == 0) return child->right <= parent->left || child->left >= parent->right;
+    return child->bottom <= parent->top || child->top >= parent->bottom;
+}
+IMPL(rv_setAdapter) {
+    RvState *s = rvFor(c->self, 1);
+    ApakJObject *a = ARG(0);
+    if (!s) return;
+    if (a) apak_jniRetain(a);
+    if (s->adapter) apak_jniRelease(s->adapter);
+    s->adapter = a;
+    s->dirty = 1;
+    {
+        ApakJValue fv;
+        memset(&fv, 0, sizeof fv);
+        fv.l = a;
+        apak_jniFieldSet(c->self, "mAdapter", fv);
+    }
+    if (layoutDebugOn()) fprintf(stderr, "[androidrt][rv] setAdapter on %s: %s\n", apak_jniObjectClassName(c->self), a ? apak_jniObjectClassName(a) : "null");
+    rvRelayout(s);
+}
+IMPL(rv_getAdapter) { RvState *s = rvFor(c->self, 0); RETO(s ? s->adapter : NULL); }
+IMPL(rv_setLayoutManager) {
+    RvState *s = rvFor(c->self, 1);
+    ApakJObject *m = ARG(0);
+    if (!s) return;
+    if (m) apak_jniRetain(m);
+    if (s->lm) apak_jniRelease(s->lm);
+    s->lm = m;
+    {
+        ApakJValue fv;
+        memset(&fv, 0, sizeof fv);
+        fv.l = m;
+        apak_jniFieldSet(c->self, "mLayout", fv);
+        apak_jniFieldSet(c->self, "mLayoutManager", fv);
+    }
+    rvRelayout(s);
+}
+IMPL(rv_getLayoutManager) { RvState *s = rvFor(c->self, 0); RETO(s ? s->lm : NULL); }
+IMPL(rv_setHasFixedSize) { (void)c; }
+static const ApakJMethodDef kRecyclerView[] = {
+    M("setAdapter", "(Landroidx/recyclerview/widget/RecyclerView$Adapter;)V", rv_setAdapter),
+    M("getAdapter", "()Landroidx/recyclerview/widget/RecyclerView$Adapter;", rv_getAdapter),
+    M("setLayoutManager", "(Landroidx/recyclerview/widget/RecyclerView$LayoutManager;)V", rv_setLayoutManager),
+    M("getLayoutManager", "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;", rv_getLayoutManager),
+    M("swapAdapter", "(Landroidx/recyclerview/widget/RecyclerView$Adapter;Z)V", rv_setAdapter),
+    M("setHasFixedSize", "(Z)V", rv_setHasFixedSize),
+    END,
+};
 /* The list whose rectangle holds the point, or NULL. */
 static LvState *lvAt(float x, float y) {
     LvState *best = NULL;
@@ -35401,7 +35858,7 @@ static const ApakJClassDef kBase[] = {
     { "android/support/v4/view/ViewPager", "android/view/ViewGroup", kObject, NULL },
     { "androidx/viewpager/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
     { "androidx/viewpager2/widget/ViewPager2", "android/view/ViewGroup", kObject, NULL },
-    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kRecyclerView, NULL },
     { "androidx/recyclerview/widget/RecyclerView$Adapter", "java/lang/Object", kObject, NULL },
     { "androidx/recyclerview/widget/RecyclerView$ViewHolder", "java/lang/Object", kObject, NULL },
     { "androidx/recyclerview/widget/LinearLayoutManager", "java/lang/Object", kObject, NULL },
@@ -36043,7 +36500,7 @@ static const ApakJClassDef kBase[] = {
     { "androidx/fragment/app/FragmentManager", "java/lang/Object", kObject, NULL },
     { "androidx/appcompat/app/AppCompatActivity", "android/app/Activity", kObject, NULL },
     { "androidx/appcompat/widget/Toolbar", "android/view/ViewGroup", kObject, NULL },
-    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kObject, NULL },
+    { "androidx/recyclerview/widget/RecyclerView", "android/view/ViewGroup", kRecyclerView, NULL },
     { "androidx/recyclerview/widget/RecyclerView$Adapter", "java/lang/Object", kObject, NULL },
     { "androidx/recyclerview/widget/RecyclerView$ViewHolder", "java/lang/Object", kObject, NULL },
     { "androidx/recyclerview/widget/LinearLayoutManager", "java/lang/Object", kObject, NULL },
@@ -36272,8 +36729,8 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/BitmapFactory", "java/lang/Object", kObject, NULL },
     { "android/graphics/BitmapFactory$Options", "java/lang/Object", kObject, NULL },
     { "android/graphics/Color", "java/lang/Object", kObject, NULL },
-    { "android/graphics/Paint$FontMetrics", "java/lang/Object", kObject, NULL },
-    { "android/graphics/Paint$FontMetricsInt", "java/lang/Object", kObject, NULL },
+    { "android/graphics/Paint$FontMetrics", "java/lang/Object", kObject, kFontMetricsFloatFields },
+    { "android/graphics/Paint$FontMetricsInt", "java/lang/Object", kObject, kFontMetricsFields },
     { "android/graphics/Bitmap$Config", "java/lang/Enum", kObject, kBitmapConfigFields },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
     { "android/graphics/Paint$Align", "java/lang/Enum", kObject, kPaintAlignFields },
@@ -41205,6 +41662,8 @@ static const ApakJClassDef kLate[] = {
     { "android/util/LruCache", "java/lang/Object", kLruCache, NULL },
     { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/ExecutorService", kThreadPoolExecutor, NULL },
     { "java/lang/Class", "java/lang/Object", kClassLateExtra, NULL },
+    { "android/transition/TransitionInflater", "java/lang/Object", kTransitionInflater, NULL },
+    { "android/transition/Scene", "java/lang/Object", kScene, NULL },
     { NULL, NULL, NULL, NULL },
 };
 static void defineCollections(void) {

@@ -39,13 +39,14 @@ type chatTab int
 const (
 	chatTabCommunity chatTab = iota
 	chatTabAI
+	chatTabTheme
 	chatTabSaved
 	chatTabCount
 )
 
 // chatTabKeys are the stable names a tab is saved and opened under.
 // "saved" stays the stored key for the Notes tab so old history still loads.
-var chatTabKeys = [chatTabCount]string{"community", "ai", "saved"}
+var chatTabKeys = [chatTabCount]string{"community", "ai", "theme", "saved"}
 
 // chatTabSlot is one place in Chat's tab strip. The Voice page is a scene of
 // its own (chatvoice_scene.go), so its slot is marked voice instead of a chatTab.
@@ -55,11 +56,12 @@ type chatTabSlot struct {
 }
 
 // chatTabSlots is the order of the tab strip, and the order L1/R1, Tab and the
-// number keys step through: Chat, Voice, Juka AI, Notes.
+// number keys step through: Chat, Voice, Juka AI, Theme AI, Notes.
 var chatTabSlots = [...]chatTabSlot{
 	{tab: chatTabCommunity},
 	{voice: true},
 	{tab: chatTabAI},
+	{tab: chatTabTheme},
 	{tab: chatTabSaved},
 }
 
@@ -138,6 +140,7 @@ type chatTabView struct {
 
 var (
 	chatAIMessages    []ChatMessage
+	chatThemeMessages []ChatMessage
 	chatSavedMessages []ChatMessage
 
 	chatTabs  [chatTabCount]chatTabData
@@ -184,6 +187,8 @@ func chatTabFromKey(key string) (chatTab, bool) {
 		return chatTabCommunity, true
 	case "juka", "assistant", "groq":
 		return chatTabAI, true
+	case "themeai", "theme_ai", "theme-ai", "customize":
+		return chatTabTheme, true
 	case "notes", "self":
 		return chatTabSaved, true
 	}
@@ -194,6 +199,8 @@ func chatTabFromKey(key string) (chatTab, bool) {
 func chatTabCap(tab chatTab) int {
 	switch tab {
 	case chatTabAI:
+		return 200
+	case chatTabTheme:
 		return 200
 	case chatTabSaved:
 		return 500
@@ -206,6 +213,8 @@ func chatTabSliceLocked(tab chatTab) *[]ChatMessage {
 	switch tab {
 	case chatTabAI:
 		return &chatAIMessages
+	case chatTabTheme:
+		return &chatThemeMessages
 	case chatTabSaved:
 		return &chatSavedMessages
 	}
@@ -348,13 +357,13 @@ func loadChatMessages() {
 	if userConfigCache != nil {
 		sec = userConfigCache.Chat
 	}
-	community, ai, saved := chatSplitHistory(sec)
+	community, ai, theme, saved := chatSplitHistory(sec)
 	// Every local path in the history was put there on this device: the
 	// pictures among them may be drawn wherever they are (chatPathTrusted).
-	chatTrustHistory(community, ai, saved)
+	chatTrustHistory(community, ai, theme, saved)
 	pending := false
 	chatMutex.Lock()
-	chatMessages, chatAIMessages, chatSavedMessages = community, ai, saved
+	chatMessages, chatAIMessages, chatThemeMessages, chatSavedMessages = community, ai, theme, saved
 	for t := chatTabCommunity; t < chatTabCount; t++ {
 		seen := int64(0)
 		if sec != nil && sec.Seen != nil {
@@ -393,14 +402,15 @@ func chatCountUnreadLocked(tab chatTab, seen int64) int {
 	return n
 }
 
-// chatSplitHistory returns the three histories stored in sec.
-func chatSplitHistory(sec *ChatSection) (community, ai, saved []ChatMessage) {
+// chatSplitHistory returns the four histories stored in sec.
+func chatSplitHistory(sec *ChatSection) (community, ai, theme, saved []ChatMessage) {
 	if sec == nil {
-		return []ChatMessage{}, []ChatMessage{}, []ChatMessage{}
+		return []ChatMessage{}, []ChatMessage{}, []ChatMessage{}, []ChatMessage{}
 	}
 	if sec.Version >= chatHistoryVersion {
 		return chatCleanHistory(sec.Messages, chatTabCap(chatTabCommunity)),
 			chatCleanHistory(sec.AI, chatTabCap(chatTabAI)),
+			chatCleanHistory(sec.Theme, chatTabCap(chatTabTheme)),
 			chatCleanHistory(sec.Saved, chatTabCap(chatTabSaved))
 	}
 	// One mixed list from before the tabs. The assistant's answers, and the
@@ -427,6 +437,7 @@ func chatSplitHistory(sec *ChatSection) (community, ai, saved []ChatMessage) {
 	}
 	return chatCleanHistory(mixedCommunity, chatTabCap(chatTabCommunity)),
 		chatCleanHistory(mixedAI, chatTabCap(chatTabAI)),
+		[]ChatMessage{},
 		[]ChatMessage{}
 }
 
@@ -452,6 +463,7 @@ func chatSnapshotSection() *ChatSection {
 	sec := &ChatSection{
 		Messages: append([]ChatMessage(nil), chatMessages...),
 		AI:       append([]ChatMessage(nil), chatAIMessages...),
+		Theme:    append([]ChatMessage(nil), chatThemeMessages...),
 		Saved:    append([]ChatMessage(nil), chatSavedMessages...),
 		Version:  chatHistoryVersion,
 	}
@@ -525,6 +537,7 @@ func chatTick(config *Config) {
 	if chatDirty.Swap(false) {
 		chatPersistSoon()
 	}
+	themeAIDrainUI()
 }
 
 // chatSyncVisibility runs the enter/leave work when the Chat scene appears or
@@ -717,6 +730,11 @@ func chatSubmitComposer(text string, askAI bool) {
 		if !chatAskAIWith(text, files) {
 			// Nothing is lost while the key is missing: the text stays in the
 			// composer and the setup hint says where the key goes.
+			chatInputText = text
+			return
+		}
+	case chatTabTheme:
+		if !themeAIAsk(text) {
 			chatInputText = text
 			return
 		}

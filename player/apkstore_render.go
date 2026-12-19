@@ -408,8 +408,10 @@ func apkStoreRuntimeRows() []apkStoreRow {
 		{"rt-device", devSpec},
 		{"rt-profiles", tbxRowSpec{icon: "controller", title: "Game Profiles",
 			subtitle: "Added games are here and on the Games Library's Android row"}},
+		{"rt-tested", tbxRowSpec{icon: "check", title: "What was actually tested",
+			subtitle: apkSupportSummary()}},
 		{"rt-about", tbxRowSpec{icon: "info", title: "What AndroidRT can run",
-			subtitle: "Native games experimentally; Java/Kotlin apps draw their own screen; an engine game still needs its engine, and the log says what"}},
+			subtitle: "Native, SDL and some Java starts; each title's sheet names what was tested and what is still missing"}},
 	}
 }
 

@@ -176,7 +176,16 @@ func outOpenReal(desired, obtained *sdl.AudioSpec, allowed int, pcm string) (sdl
 // alsa.conf, or after what JukaHub already set there). alsa-lib reloads its
 // configuration when that list changes, at this open and again at the next
 // one after it is put back; the open device keeps what it was opened with.
-func outOpenRealConf(desired, obtained *sdl.AudioSpec, allowed int, pcm, conf string) (sdl.AudioDeviceID, error) {
+func outOpenRealConf(desired, obtained *sdl.AudioSpec, allowed int, pcm, conf string) (id sdl.AudioDeviceID, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			id = 0
+			err = fmt.Errorf("audio device open failed: %v", r)
+		}
+	}()
+	if desired == nil {
+		return 0, errors.New("no audio spec")
+	}
 	audioDevEnvMu.Lock()
 	defer audioDevEnvMu.Unlock()
 	if conf != "" {
@@ -208,7 +217,7 @@ func outOpenRealConf(desired, obtained *sdl.AudioSpec, allowed int, pcm, conf st
 			}
 		}()
 	}
-	id, err := sdl.OpenAudioDevice("", false, desired, obtained, allowed)
+	id, err = sdlOpenAudioDeviceSafe("", false, desired, obtained, allowed)
 	if err == nil && id == 0 {
 		err = errors.New("SDL opened no device")
 	}

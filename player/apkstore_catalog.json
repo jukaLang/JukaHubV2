@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-02",
+  "updated": "2026-12-19",
   "entries": [
     {
       "id": "penguin-dash",
@@ -47,6 +47,15 @@
       "summary": "AndroidRT can try ARM64 games that start through androidx GameActivity and export its native entry. Each game needs a separate handheld test.",
       "get": "Copy an author's universal ARM64 APK into the APKs folder. Your APKs inspects its launcher and libraries; a matching local title can be added from here.",
       "notes": "A GameActivity APK may still call Android Java services or graphics features that AndroidRT does not provide."
+    },
+    {
+      "id": "sdl-games",
+      "title": "SDL2 games",
+      "kind": "category",
+      "status": "experimental",
+      "summary": "AndroidRT runs SDL2's Java activity (SDLActivity) on the host: the game opens an 1280x720 window and presents frames. Aerofoil, SuperTuxKart, SRB2, CDDA, Freeminer, SuperTux, Luanti and OpenSweeper started on a PC test host; no screen, controls or sound were verified on a Smart Pro.",
+      "get": "Copy a universal ARM64 SDL2 game APK into the APKs folder or install a verified Store title.",
+      "notes": "A title that needs touch input, sensors or a full Java game activity can still stop; the launch log names what is missing. Tested items are listed in the open support record in the APK Store's Runtime tab."
     },
     {
       "id": "native-java-subclass",
@@ -164,15 +173,15 @@
       "title": "Unity games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT's DEX interpreter can run Java startup but has no View/GL surface bridge for Unity's player, so it cannot run them today.",
+      "summary": "Unity's Android player starts in Java (UnityPlayerActivity) and calls back into it every frame. AndroidRT has no Unity Java/GL surface bridge for Unity's player, so it cannot run them today.",
       "route": "Some Unity games ship a Linux build; PortMaster carries the ones that run on handhelds."
     },
     {
       "id": "engine-games",
-      "title": "Godot, LÖVE and SDL games",
+      "title": "Godot and LÖVE games",
       "kind": "category",
       "status": "wontrun",
-      "summary": "Their Android builds start in Java (GodotApp, LÖVE's activity, SDLActivity) and draw through the Java View layer, which AndroidRT does not have.",
+      "summary": "Godot and LÖVE Android builds start in Java and draw through their own Java/GL bridge, which AndroidRT does not have.",
       "route": "These engines all build for Linux: the game's PC version, or its .love file with LÖVE for Linux, usually runs on the handheld through PortMaster."
     },
     {
@@ -367,9 +376,9 @@
       "title": "SmartTube (Android TV)",
       "kind": "title",
       "status": "wontrun",
-      "summary": "SmartTube is an Android TV YouTube client: a Kotlin/Java TV interface (Leanback and the View framework) over ExoPlayer and Android's MediaCodec decoder, so every part it needs is the Android Java framework AndroidRT does not have. It cannot start on the handheld.",
+      "summary": "SmartTube is an Android TV YouTube client: a Kotlin/Java TV interface (Leanback and the View framework) over ExoPlayer and Android's MediaCodec decoder. AndroidRT starts its Browse screen on a PC test loader and draws a partial frame, but the header rows, network content and video do not work, so it is not usable on the handheld.",
       "get": "Get it only from its own project: https://github.com/yuliskov/SmartTube/releases (or F-Droid's app.smarttube.fdroid build). Do not install a copy from an app site or blog.",
-      "notes": "The store recognises SmartTube's package when you copy the APK in and says this instead of a generic Java answer. Its arm64-v8a APK has no NativeActivity or GameActivity entry AndroidRT could start, and AndroidRT has no Leanback TV framework to draw the interface or hardware video decoder to play with.",
+      "notes": "The store recognises SmartTube's package when you copy the APK in and says this instead of a generic Java answer. Its arm64-v8a APK has no NativeActivity or GameActivity entry AndroidRT could start. A host loader test of SmartTube 32.97 on 2026-12-19 started BrowseActivity and drew a partial frame; the full Leanback UI, YouTube access and MediaCodec video are still missing.",
       "route": "YouTube plays here on JukaHub's own YouTube screen (Start → Media): its For you, Trending and Shorts tabs and its search box search, play and download with yt-dlp, and a youtube.com link opens the same player from the Browser. Running SmartTube itself needs a full Android firmware for the device (gammaOS Core on a Smart Pro, gammaOS Nano on a Brick) or the Android Translation Layer on a Linux machine with Wayland or X11.",
       "license": "see its repository"
     },
@@ -386,7 +395,7 @@
       "title": "Java and Kotlin apps",
       "kind": "category",
       "status": "experimental",
-      "summary": "Java/Kotlin apps are added and played like native ones: AndroidRT runs the activity's own bytecode and draws the views it builds at 30 fps, until the app finishes. An engine that draws through its own OpenGL surface, or an app that needs Resources, Leanback or MediaCodec, still stops where the launch log says.",
+      "summary": "Java/Kotlin apps can be added and played: AndroidRT runs the activity's own bytecode and draws the views it builds. Host tests drew Java activities at 60 fps; no third-party Java app has been confirmed working on a handheld, and Leanback TV apps, engines with their own OpenGL surface, and MediaCodec video still stop where the launch log says.",
       "route": "A full Android firmware for the device, or the Android Translation Layer on a Linux machine with Wayland or X11, runs them."
     }
   ]

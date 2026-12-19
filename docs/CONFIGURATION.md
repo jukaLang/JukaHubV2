@@ -110,6 +110,7 @@ settings such as `search_query` or `stream_url`.
 | `gameHotkeys` | `"auto"`/`"f1f2"`/`"l3r3"`/`"off"` | Settings → Controls → **Game hotkeys** (TrimUI; default `auto`: F1 / F2 on a Brick or Hammer, L3 / R3 on a handheld whose sticks click — the Smart Pro S and the Brick Pro; the original Smart Pro has none, so the row is hidden there). In a RetroArch game the library started (needs the in-game menu, `gameMenu`), the first key held rewinds where the in-game menu has Rewind and the second toggles fast forward. A press with Select, Start or Menu held is ignored; DS games, light-gun games, and on stick handhelds PlayStation and DOS games keep the keys |
 | `gameSaveQuitChord` | bool | Settings → Controls → **Menu + Select: save and quit** (default on): Menu + Select pressed together in a RetroArch game the library started saves and quits to JukaHub. With `savestateResume` RetroArch's auto state carries the game on at its next start; without it a save state goes to the current slot. It writes no power-on resume marker, and does nothing in RetroAchievements hardcore |
 | `gameWarmUp` | bool | Settings → Games & emulators → **Warm up games before launch** (Linux; default on): 350 ms after a game is highlighted (or Home's Continue card is focused), its RetroArch, core, core `.info` and ROM (≤ 64 MB; ≤ 160 MB in all) are read into the page cache at the lowest CPU and disk priority |
+| `fastGameLoad` | bool | Settings → Games & emulators → **Faster game loading** (default on; shown where it applies: Linux card warm-up, Dolphin, ARMSX2, hakuX): each GameCube and Wii launch writes Dolphin's fast disc speed, skips the GameCube BIOS animation and boots a Wii disc into the game (not the Wii menu); each PS2 launch writes ARMSX2's fast boot (BIOS intro skipped; an accurate-timing retry keeps the intro); and the warm-up reads the first 48 MB of a disc image larger than 64 MB instead of skipping it. |
 | `musicTidyFolder` | bool | Audio settings → **Tidy the Music folder** (handheld only; default on): after a library scan, loose songs move to `Music/Singles` and an album folder dropped straight into Music moves to `Music/<Artist>/<Album>` when its tags agree; never overwrites ([Music player](MUSIC_PLAYER.md)) |
 | `musicQuietGame` | bool | Audio settings → **Quiet the game while music plays** (default on): music started from the in-game menu's Music panel mutes the RetroArch game (its `MUTE` command) until the music stops |
 | `a11y_audio_channels` | `"stereo"`/`"mono"`/`"mono-left"`/`"mono-right"` | Accessibility → **Audio channels** (default `stereo`): mono left/right = one ear on headphones, Bluetooth or a USB DAC (Mono on the speaker). Video and music at once, games from their next launch (an ALSA `route` downmix). Replaces `a11y_mono_audio`, which is still written beside it; an old `a11y_mono_audio: true` reads as `mono` |
@@ -1025,7 +1026,9 @@ Settings → Display's picture rows: offsets from the firmware's values of
 the display driver's `enhance_contrast`, `enhance_saturation`, `enhance_bright`
 and `color_temperature` (`/sys/class/disp/disp/attr`). The firmware's values are
 kept in `_display_tune_base` the first time a row moves and written back by
-**Reset picture**. The rows always show: where a node is missing JukaHub draws
+**Reset picture**. The **Picture look** row above them (`display_preset`:
+Standard, Vivid, Intense, Warm, Cool or Muted) sets those four offsets as a
+look in one press; editing one of the four rows by hand clears the preset. The rows always show: where a node is missing JukaHub draws
 contrast, exposure and colour temperature over its own frames instead
 (`displaytune_soft.go`, JukaHub's screens only), and Saturation stays greyed.
 The nodes are written again after a wake.
@@ -1182,7 +1185,7 @@ five of them: Tabs, Standard, Hero grid, Carousel and Widgets.
 
 | Value | In Settings | What it is |
 |---|---|---|
-| `tabs` (default when unset; `tab`, `jukaos` and `v2` are read as `tabs`) | Tabs | the Tabs Home of JukaOS v2: a strip of tabs (Recent, Main, Games, Entertainment, Smart Home, Favourites, Collections) in the top bar over a page of tiles — see [HOME_TABS.md](HOME_TABS.md) |
+| `tabs` (default when unset; `tab`, `jukaos` and `v2` are read as `tabs`) | Tabs | the Tabs Home of JukaOS v2: a strip of tabs (Front page, Recent, Main, Games, Entertainment, Smart Home, Favourites, Collections) in the top bar over a page of tiles, with a search bar above plain page views — see [HOME_TABS.md](HOME_TABS.md) |
 | `custom` (and any unknown value) | Standard | the scene's own tiles decide where the cards are — the arrangement described above |
 | `dashboard` | Standard | the built-in composition: the wide Continue card with the smaller cards beside it |
 | `grid` | Hero grid | a 4×3 mosaic with the Continue card standing two rows tall as a hero tile and the other ten cards filling the rest |
@@ -1205,10 +1208,11 @@ The Tabs Home keeps its own state in these custom variables:
 keys `store` and `col:<id>`), `homeTabViewsLibrary` (the same, kept apart for
 while the Library theme is on; a page it does not name is in the `library`
 view), `homeTabsShown` (the tab IDs in order,
-comma-separated, `-` before a hidden one; a tab it does not name is shown at
-the end, except `tools`, hidden until named), `homeTabsGridRing` (`true` by
+comma-separated, `-` before a hidden one; an older order that does not name
+`front` gets Front page put at the front, any other unnamed tab is shown at
+the end except `tools`, hidden until named), `homeTabsGridRing` (`true` by
 default: the ring round the selected tile), `homeTabsRemember` (`true`
-by default: open on the last tab; `false` opens on Main) and `homeTabLast` (the
+by default: open on the last tab; `false` opens on Front page) and `homeTabLast` (the
 tab to come back to — bookkeeping, left out of the config document). Three
 more set its look, each a row in Settings → Theme & look and on the Tabs
 Home's arranging sheet (L2): `homeTabsPosition` (`top` by default: the tab

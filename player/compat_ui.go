@@ -321,10 +321,10 @@ func compatStatusColor(assessment gameAssessment) sdl.Color {
 	case compatStatusUnplayable:
 		return ColorToastError
 	default:
-		if assessment.Tier == compatTierSolid {
+		switch assessment.Tier {
+		case compatTierSolid:
 			return ColorToastSuccess
-		}
-		if assessment.Tier == compatTierMixed {
+		case compatTierMixed, compatTierHeavy, compatTierPoor, compatTierExperimental:
 			return sdl.Color{R: 255, G: 190, B: 80, A: 255}
 		}
 		return ColorTextTertiary()
@@ -335,14 +335,14 @@ func compatBadge(assessment gameAssessment) (string, sdl.Color) {
 	if assessment.Verified {
 		return "VERIFIED ON SMART PRO", ColorToastSuccess
 	}
+	color := ColorTextTertiary()
 	switch assessment.Tier {
 	case compatTierSolid:
-		return "SMART PRO TIER", ColorToastSuccess
-	case compatTierMixed:
-		return "GAME-DEPENDENT", sdl.Color{R: 255, G: 190, B: 80, A: 255}
-	default:
-		return "UNREPORTED", ColorTextTertiary()
+		color = ColorToastSuccess
+	case compatTierMixed, compatTierHeavy, compatTierPoor, compatTierExperimental:
+		color = sdl.Color{R: 255, G: 190, B: 80, A: 255}
 	}
+	return assessment.Tier.badge(), color
 }
 
 func compatCoreStatusLabel(build coreBuild) (string, sdl.Color) {
@@ -673,7 +673,28 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	lineY += smallH + 8
 
 	renderText(renderer, config, font, "Hardware tier: "+game.Tier.label(), ColorTextSecondary(), x, lineY)
-	lineY += smallH + 4
+	lineY += smallH + 3
+	// What the tier means, then what the chip does with this console as a
+	// whole (compat.go): "unreported" used to say nothing at all about
+	// GameCube, Wii, PS2 and Xbox games.
+	for i, line := range compatTextLines(font, game.Tier.detail(), w) {
+		if i >= 2 || lineY+smallH > y+h-120 {
+			break
+		}
+		renderText(renderer, config, font, line, ColorTextTertiary(), x, lineY)
+		lineY += smallH
+	}
+	if expect := systemCompatExpectation(game.ROM.System); expect != "" {
+		lineY += 2
+		for i, line := range compatTextLines(font, expect, w) {
+			if i >= 3 || lineY+smallH > y+h-105 {
+				break
+			}
+			renderText(renderer, config, font, line, ColorTextSecondary(), x, lineY)
+			lineY += smallH
+		}
+	}
+	lineY += 5
 	core := game.Core
 	if core == "" {
 		core = "no core suggestion"

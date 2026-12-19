@@ -261,6 +261,10 @@ var gaLink struct {
 	lost    atomic.Bool
 	release atomic.Bool
 	live    atomic.Bool
+	// video: when (UnixNano) the main loop last saw a floating video in the
+	// overlay. The pad watcher keeps the pad held past its normal limit while
+	// this is fresh; 0 means none (gamemenu_video.go, gaLinkVideoFresh).
+	video atomic.Int64
 	// wake: "Hey Juka" was heard during the game (wakeword.go); the watcher
 	// takes the pad as the chord would (gaWakeAsk).
 	wake    atomic.Bool
@@ -308,6 +312,7 @@ var gaOverlay struct {
 	active        bool
 	closing       bool // the hand-back frame is still to be drawn
 	openedAt      time.Time
+	capAt         time.Time // when the overlay gives the game back (gaOverlayCapDeadline)
 	nudgedAt      time.Time // the idle screens were last told someone is here
 	paused        []*exec.Cmd
 	audioBorrowed bool
@@ -420,7 +425,8 @@ func gaOpen(config *Config, mode gaMode) bool {
 	}
 	gaDropFrame()
 	gaOverlay.active, gaOverlay.closing = true, false
-	gaOverlay.openedAt, gaOverlay.nudgedAt = time.Now(), time.Time{}
+	now := time.Now()
+	gaOverlay.openedAt, gaOverlay.capAt, gaOverlay.nudgedAt = now, now.Add(gaOverlayCap), time.Time{}
 	gaOverlay.paused = paused
 	gaOverlay.title, gaOverlay.system = "", ""
 	if gaTrack.game.running {
@@ -762,9 +768,46 @@ func gameAssistOrbHint() (string, bool) {
 	return orbKeyName("A") + " ask again · " + back, true
 }
 
+// gaOverlayCapDeadline is when the overlay's stay ends. A video playing in
+// the floating mini-window keeps the game paused for as long as it runs: the
+// deadline moves to one full cap from now while it plays, and counts normally
+// again once the video ends, is closed or is paused. Pure.
+func gaOverlayCapDeadline(capAt, now time.Time, videoPlaying bool) time.Time {
+	if videoPlaying {
+		return now.Add(gaOverlayCap)
+	}
+	return capAt
+}
+
+// gaVideoHoldFresh is how long the main loop's last sight of a floating video
+// keeps the pad watcher's hold extended. Past this, a stalled main loop no
+// longer holds the pad forever and the watcher's own safety cap can fire.
+const gaVideoHoldFresh = 2 * time.Second
+
+// gaLinkVideoFresh reports whether the heartbeat at (UnixNano) is fresh enough
+// to keep the pad held for the overlay's video. Pure.
+func gaLinkVideoFresh(at int64, now time.Time) bool {
+	return at != 0 && now.Sub(time.Unix(0, at)) < gaVideoHoldFresh
+}
+
 // gaTick is the overlay's upkeep, once a frame before it is drawn: what ends
 // it, the presses from the pad, and the orb kept the way it works here.
 func gaTick(config *Config) {
+	now := time.Now()
+	videoUp := videoMiniVisible()
+	if videoUp {
+		gaLink.video.Store(now.UnixNano())
+	} else {
+		gaLink.video.Store(0)
+	}
+	capAt := gaOverlay.capAt
+	if capAt.IsZero() {
+		capAt = gaOverlay.openedAt.Add(gaOverlayCap)
+	}
+	// A video that is paused no longer holds the cap open: an overlay left
+	// paused for three minutes still gives the game back. Loading counts as
+	// active, so a slow start is not cut off before its first frame.
+	gaOverlay.capAt = gaOverlayCapDeadline(capAt, now, videoUp && playerPhase() != "paused")
 	switch {
 	case alarmFiringActive():
 		// The alarm takes the screen over the paused game (alarmring.go). The
@@ -779,7 +822,7 @@ func gaTick(config *Config) {
 	case gaLink.lost.Swap(false):
 		gaClose("the pad went away", true)
 		return
-	case time.Since(gaOverlay.openedAt) >= gaOverlayCap && !powerSleepActive():
+	case !now.Before(gaOverlay.capAt) && !powerSleepActive():
 		// Not while the handheld sleeps: the screen-off sleep would hand the
 		// game back with the screen dark (a real suspend stops this clock).
 		gaClose("it was up for three minutes", true)
@@ -822,6 +865,7 @@ func gaClose(why string, handBack bool) {
 	// is never handed the end of a press it did not see begin.
 	gaLink.release.Store(true)
 	gaLink.live.Store(false)
+	gaLink.video.Store(0)
 	gaTakePresses()
 	gmPickDrop()            // the in-game menu's slot pictures (gamemenu_states.go)
 	gmVideoOverlayCleanup() // the in-game menu's floating video (gamemenu_video.go)
@@ -900,6 +944,7 @@ func gameAssistShutdown() {
 	}
 	gaOverlay.active = false
 	gaLink.live.Store(false)
+	gaLink.video.Store(0)
 	gaPadStop()
 }
 
@@ -951,6 +996,10 @@ func gameAssistRender(renderer *sdl.Renderer, config *Config) {
 		// paused game, so it can be watched while the in-game menu is up.
 		renderVideoMini(renderer, config)
 	}
+	// Toasts raised over the paused game (video started or stopped, an error
+	// from the picker, Juka's answers) belong above the overlay: main.go skips
+	// its own toast draw while the overlay is up, so each toast draws once.
+	renderToast(renderer, config)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 }
 

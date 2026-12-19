@@ -58,6 +58,7 @@ var gmEntries = []gmEntry{
 	{gmStopwatch, "stopwatch", "Stopwatch / Timer", "A running stopwatch or countdown"},
 	{gmSave, "save", "Save state", "Six slots with pictures, RetroArch games"},
 	{gmLoad, "load", "Load state", "Go back to a moment you saved"},
+	{gmUndoLoad, "undoload", "Undo load", "Go back to the moment before a state was loaded"},
 	{gmRewind, "rewind", "Rewind", "Step back through recent gameplay"},
 	{gmFast, "fast", "Fast forward", "Run the game faster until you switch it off"},
 	{gmDisc, "disc", "Disc", "Change the disc of a multi-disc game"},

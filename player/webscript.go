@@ -590,10 +590,30 @@ func (a *webJSAgenRewriter) rewrite(from, to int, inGen, stmtOK bool) string {
 						bodyStart := closeP + 1
 						if bodyEnd := a.stmtEnd(bodyStart, to); bodyEnd > bodyStart && bodyEnd <= to {
 							right := a.rewrite(ofIdx+1, closeP, true, false)
-							left := a.rewrite(i+3, ofIdx, true, false)
+							// The loop target is bound directly in the loop block (not in a nested for-of), so a
+							// break or continue in the body acts on this loop, as it does in a browser.
+							leftRaw := strings.TrimSpace(a.src[a.toks[i+3].start:a.toks[ofIdx-1].end])
+							leftDecl := false
+							for _, kw := range []string{"const", "let", "var"} {
+								if strings.HasPrefix(leftRaw, kw) && len(leftRaw) > len(kw) && (leftRaw[len(kw)] == ' ' || leftRaw[len(kw)] == '\t' || leftRaw[len(kw)] == '\n' || leftRaw[len(kw)] == '\r') {
+									leftDecl = true
+								}
+							}
+							bind := "(" + leftRaw + " = __jhSt__.value);"
+							if leftDecl {
+								bind = leftRaw + " = __jhSt__.value;"
+							}
+							// A `using` / `await using` declaration target is not handled; leave the loop alone there.
+							if strings.HasPrefix(leftRaw, "using ") || strings.HasPrefix(leftRaw, "await ") {
+								leftRaw = ""
+							}
+							if leftRaw == "" {
+								i++
+								continue
+							}
 							body := a.rewrite(bodyStart, bodyEnd, true, true)
 							copyTo(a.toks[i].start)
-							b.WriteString("for (const __jhIt__ = __jhAgenIter(" + right + "); ; ) { const __jhSt__ = (yield __jhAgenAwait(__jhIt__.next())); if (__jhSt__.done) break; for (" + left + " of [__jhSt__.value]) " + body + " }")
+							b.WriteString("for (const __jhIt__ = __jhAgenIter(" + right + "); ; ) { const __jhSt__ = (yield __jhAgenAwait(__jhIt__.next())); if (__jhSt__.done) break; " + bind + body + " }")
 							last = a.toks[bodyEnd-1].end
 							i = bodyEnd
 							a.changed = true

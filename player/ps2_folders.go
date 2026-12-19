@@ -194,6 +194,10 @@ func ps2ConsoleEntries(romsRoot string, byName map[string]emuEntry) []emuEntry {
 	default:
 		e.Detail = "ARMSX2 · no games yet: put " + ps2Formats + " files in " + where
 	}
+	if run := systemRunShort(ps2SystemName); run != "" {
+		// How well PS2 games run on this chip (compat.go's hardware tier).
+		e.Detail += " · " + run
+	}
 	return []emuEntry{e}
 }
 

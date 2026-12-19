@@ -1052,6 +1052,8 @@ open while functions are checked:
 | Mute | the speaker goes to 0 | the level it had comes back |
 | Stick lights off | the lights go dark, in games too | the lights show your mode again |
 | Airplane mode | Wi-Fi and Bluetooth off | exactly the radios that were on come back |
+| Fast forward | a running RetroArch game plays fast (`gameHotkeysFastToggle`) | normal speed comes back |
+| Night mode | the screen turns warmer (Colour temperature offset −14 on the driver node, or JukaHub's own soft tint where the node is missing) | your saved Colour temperature comes back |
 | Travel lock | the power button cannot wake or start the device | it works again |
 
 CPU performance is a live boost, as the stock Fnkey setting's CPU mode is:
@@ -1061,7 +1063,9 @@ CPU boost. It works with Faster menus off, and the heat guard still lowers the
 clock when the chip or battery is warm.
 
 Nothing checked is Nothing, the default. Mute, Stick lights off and Travel lock
-are offered only where the device has something for them to drive. Travel lock
+are offered only where the device has something for them to drive. Fast forward
+and Night mode always show; Fast forward does nothing while no game runs, and
+Night mode's saved Colour temperature is never changed (`player/nightmode.go`). Travel lock
 is the old **Travel lock** switch, unchanged (its boot hook included): checking
 it takes the hook and clears the other functions; checking anything else turns
 it off. A config with the old single choice (`fnSwitchMode`) still runs it, and

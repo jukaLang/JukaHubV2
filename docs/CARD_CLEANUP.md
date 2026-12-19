@@ -6,11 +6,15 @@ and file count, and deletes only what is switched on after one confirmation.
 
 ## What it cleans
 
-All groups are switched on by default. **A** switches one group on or off,
-**X** on a group shows the files it will remove; outside a group **X**
-switches all groups on or all off. **Y** scans again, and **B** goes back.
-The screen shows free space now and after cleaning. A read-only card is
-reported and nothing can be cleaned until it is writable.
+The safe groups are switched on by default. **Duplicate files** and **Large
+files (review)** start switched off because their files should be checked
+first. **A** switches one group on or off, **X** on a group shows the files it
+will remove; outside a group **X** switches all groups on or all off. **Y**
+scans again, and **B** goes back. The screen shows free space now and after
+cleaning, a breakdown of the biggest folders on the card, and the path of the
+last clean-up report (`data/card-cleanup-report.txt`, which lists every path
+that was removed). A read-only card is reported and nothing can be cleaned
+until it is writable.
 
 | Group | What goes |
 |---|---|
@@ -22,6 +26,9 @@ reported and nothing can be cleaned until it is writable.
 | **Old JukaHub versions** | Earlier builds kept in `patch/versions`. The newest copy stays so a rollback still works. |
 | **Update leftovers** | Staged and downloaded updates in `patch/staging` and `patch/downloads`, an erase's `.erased-trash` folders, and the App Center's `.jukahub-staging`, `.jukahub-rollback` and `.jukahub-trash` folders. |
 | **Helper downloads** | Half-downloaded or unpacked helper files in `required/`: `.ffmpeg-bundle*`, `.ffmpeg-download-*`, `.tool-stage-*`, `.yt-dlp-*` and the `.tmp` unpack folder. |
+| **Duplicate files** (off by default) | Extra copies of the same file (same size and SHA-256 content hash) in `Roms`, `Music`, `Audiobooks`, `Videos`, `Pictures` and `Screenshots`. One copy of each file is always kept. `Saves`, `BIOS` and `Overlays` are never checked. |
+| **Large files (review)** (off by default) | Files of 200 MB or more in `Roms`, `Music`, `Audiobooks`, `Videos`, `Pictures` and `Screenshots`. Check the list before cleaning: it can include games or videos you want. `Saves`, `BIOS` and `Overlays` are never checked. |
+| **Empty folders** | Empty folders inside the content folders (`Roms`, `Music`, `Audiobooks`, `Videos`, `Pictures`, `Screenshots`, `Saves`, `BIOS`, `Overlays`). The content folders themselves are never removed. |
 
 ## What stays
 

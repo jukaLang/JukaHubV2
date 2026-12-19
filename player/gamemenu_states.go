@@ -51,6 +51,9 @@ const (
 	// gmStateSlots is how many slots the picker offers (1…gmStateSlots).
 	gmStateSlots    = 6
 	gmStatePageSize = 3
+	// gmStateUndoSlot is a hidden slot holding the state before the last load,
+	// so Undo load can put it back. The picker never shows it.
+	gmStateUndoSlot = 7
 	// gmStateSlotAtLaunch is the state_slot a library launch sets.
 	gmStateSlotAtLaunch = 1
 	// gmStateReplyWait is how long a slot command waits for RetroArch's answer
@@ -75,6 +78,8 @@ var gmStates struct {
 	port int
 	at   time.Time
 	slot int // RetroArch's current slot, as far as JukaHub moved it
+	// undo is true while the hidden slot holds the state before the last load.
+	undo bool
 	// The build ignored SAVE_STATE_SLOT / LOAD_STATE_SLOT: use the fallback.
 	noSaveSlot, noLoadSlot bool
 }
@@ -84,6 +89,7 @@ func gmStatesForget() {
 	gmStates.mu.Lock()
 	gmStates.rom, gmStates.port, gmStates.at = "", 0, time.Time{}
 	gmStates.slot = gmStateSlotAtLaunch
+	gmStates.undo = false
 	gmStates.noSaveSlot, gmStates.noLoadSlot = false, false
 	gmStates.mu.Unlock()
 }
@@ -94,8 +100,17 @@ func gmStatesNoteLaunch(rom string, port int) {
 	gmStates.mu.Lock()
 	gmStates.rom, gmStates.port, gmStates.at = rom, port, time.Now()
 	gmStates.slot = gmStateSlotAtLaunch
+	gmStates.undo = false
 	gmStates.noSaveSlot, gmStates.noLoadSlot = false, false
 	gmStates.mu.Unlock()
+}
+
+// gmStatesUndoAvailable reports whether the running game has a state to undo
+// a load back to.
+func gmStatesUndoAvailable() bool {
+	gmStates.mu.Lock()
+	defer gmStates.mu.Unlock()
+	return gmStates.undo && gmStates.rom != ""
 }
 
 // gmPick is the slot picker and what the menu learned about the game when it
@@ -301,7 +316,9 @@ func gmPickAct(slot int) {
 }
 
 // gmStateCommand sends the slot command to the resumed RetroArch, with the
-// older commands as the fallback (see the header). Its own goroutine.
+// older commands as the fallback (see the header). Before a load it saves the
+// current game to the hidden undo slot, so Undo load can put it back. Its own
+// goroutine.
 func gmStateCommand(save bool, slot, port int, rom string) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -309,6 +326,25 @@ func gmStateCommand(save bool, slot, port int, rom string) {
 		}
 	}()
 	time.Sleep(gmStateResumeDelay)
+	if save {
+		gmStateSlotSend(true, slot, port, rom)
+		return
+	}
+	undoOK := gmStateSlotSend(true, gmStateUndoSlot, port, rom)
+	loadOK := gmStateSlotSend(false, slot, port, rom)
+	if undoOK && loadOK {
+		gmStates.mu.Lock()
+		if gmStates.rom == rom {
+			gmStates.undo = true
+		}
+		gmStates.mu.Unlock()
+	}
+}
+
+// gmStateSlotSend sends SAVE_STATE_SLOT or LOAD_STATE_SLOT for slot, falling
+// back to the plain command for RetroArch builds that do not know it. Reports
+// whether the command was answered or sent.
+func gmStateSlotSend(save bool, slot, port int, rom string) bool {
 	word, plain := "LOAD_STATE_SLOT", "LOAD_STATE"
 	if save {
 		word, plain = "SAVE_STATE_SLOT", "SAVE_STATE"
@@ -318,7 +354,7 @@ func gmStateCommand(save bool, slot, port int, rom string) {
 	skip := (save && gmStates.noSaveSlot) || (!save && gmStates.noLoadSlot)
 	gmStates.mu.Unlock()
 	if !same {
-		return // another game started meanwhile
+		return false // another game started meanwhile
 	}
 	name := gameDisplayTitle(rom)
 	if !skip {
@@ -326,14 +362,14 @@ func gmStateCommand(save bool, slot, port int, rom string) {
 		switch {
 		case err == nil && strings.HasPrefix(strings.ToUpper(reply), word):
 			logInfo("gamemenu", "%s: RetroArch answered %q", name, reply)
-			return
+			return true
 		case err == nil:
 			logInfo("gamemenu", "%s: unexpected answer to %s: %q; trying the older commands", name, word, reply)
 		case gmNetTimeout(err):
 			logInfo("gamemenu", "%s: RetroArch did not answer %s (older than the command); using %s", name, word, plain)
 		default:
 			logWarn("gamemenu", "%s: RetroArch's command port did not take %s: %v", name, word, err)
-			return
+			return false
 		}
 		gmStates.mu.Lock()
 		if save {
@@ -353,7 +389,7 @@ func gmStateCommand(save bool, slot, port int, rom string) {
 	for k := 0; k < n; k++ {
 		if err := sendRetroArchNetCmd(port, step); err != nil {
 			logWarn("gamemenu", "%s: could not move RetroArch to slot %d: %v", name, slot, err)
-			return
+			return false
 		}
 		time.Sleep(gmStateStepGap)
 	}
@@ -365,9 +401,35 @@ func gmStateCommand(save bool, slot, port int, rom string) {
 	time.Sleep(gmStateStepGap)
 	if err := sendRetroArchNetCmd(port, plain); err != nil {
 		logWarn("gamemenu", "%s: %s for slot %d was not sent: %v", name, plain, slot, err)
-		return
+		return false
 	}
 	logInfo("gamemenu", "%s: %s sent for slot %d (moved from slot %d)", name, plain, slot, cur)
+	return true
+}
+
+// gmUndoLoadAct closes the menu and puts the state from before the last load
+// back. Main thread.
+func gmUndoLoadAct() {
+	port, rom := gmPick.port, gmPick.rom
+	if port <= 0 || rom == "" {
+		return
+	}
+	gmStates.mu.Lock()
+	gmStates.undo = false
+	gmStates.mu.Unlock()
+	gaClose("the player chose to undo the load", true)
+	go gmUndoLoadCommand(port, rom)
+}
+
+// gmUndoLoadCommand loads the hidden undo slot into the resumed RetroArch.
+func gmUndoLoadCommand(port int, rom string) {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("gamemenu", "undo load failed: %v", r)
+		}
+	}()
+	time.Sleep(gmStateResumeDelay)
+	gmStateSlotSend(false, gmStateUndoSlot, port, rom)
 }
 
 // gmNetTimeout reports whether err is a read that timed out.

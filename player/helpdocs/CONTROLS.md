@@ -388,7 +388,7 @@ save manager, a download list…) it does nothing until B closes it.
 | Select + R1 in a game (TrimUI) | Screenshot of the game's screen ([below](#screenshot-in-a-game-select--r1)) |
 | Power (short press, handheld) | Sleep — on Home, any screen or mid-game; the game carries on at wake (Settings → Power & battery → Power button: Sleep, Exit card or Nothing) |
 | Power (hold 1.5 s) on a JukaHub screen | The power card below — or, with Settings → Power & battery → **Ask before power off** off, power off at once |
-| FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
+| FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode, Fast forward (a running RetroArch game plays fast), Night mode (a warmer screen), or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
 
 ### Virtual cursor
 
@@ -587,7 +587,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
 | Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
 | Screen overlay | For a RetroArch game started from the library: Old TV, scanlines, pixel transparency or LCD grid on the game's own picture; Left/Right or A change it, it applies when you resume, and the Select + L2 menu is never filtered |
-| Video overlay | A opens a folder browser to choose a video; the video plays in a floating window in the bottom-right corner over the paused game. B closes the floating video first, then the menu; leaving the menu stops the video |
+| Video overlay | A opens a folder browser to choose a video; the video plays in the floating mini-window in the bottom-right corner over the paused game. With a video in the window, **R2** pauses or resumes and **Left/Right** on the Video overlay row seek 10 seconds; the picker lists **Pause/Resume video**, **Back 10 seconds**, **Forward 10 seconds** and **Stop video** rows. Tapping the window pauses or resumes it, and its **×** stops it. **B** closes the floating video first, then the menu; leaving the menu stops the video |
 
 | Button | Action |
 |--------|--------|
@@ -599,7 +599,9 @@ stays on screen, dimmed, and a small menu opens over it:
 The save, load, rewind and fast-forward rows send commands to RetroArch; the
 other rows work over any game. Like the assistant, the game sees Select and L2 go down before JukaHub
 takes the pad (an emulator hotkey on Select + L2 still fires), the game
-resumes by itself after three minutes, and a ringing alarm takes over. Save
+resumes by itself after three minutes (while a video plays in the Video overlay
+mini-window, the cap waits and counts again from when it ends, closes or is
+paused), and a ringing alarm takes over. Save
 states are the emulator's own (RetroArch's menu on Menu); quitting keeps what
 the game itself saved. Holding Select + L2 over the assistant switches to the
 menu. **Up/Down** moves through all six save slots, changing page after slot
@@ -820,8 +822,9 @@ on by default, even with Juka's voice off).
 | B, Menu, or Select + R2 again (a press, no hold) | Back to the game (it carries on where it was) |
 
 The game sees Select and R2 go down before JukaHub takes the pad, then nothing
-until it carries on; it also resumes by itself after three minutes, and a
-ringing alarm takes over. See
+until it carries on; it also resumes by itself after three minutes (unless a
+video is playing in the Video overlay mini-window), and a ringing alarm takes
+over. See
 [VOICE.md](VOICE.md#asking-about-the-game-youre-playing).
 
 ### Stick calibration
@@ -1030,9 +1033,11 @@ D-pad moves, A opens, B closes. Theme pictures and every way in:
 ### Home layouts
 
 **Settings → Theme & look → Home layout** picks one of five layouts:
-**Tabs** (sections on separate pages), **Standard** (your config's dashboard,
-the layout described above), the **Hero grid** (the same cards as equal tiles),
-the **Carousel** and **Widgets**.
+**Tabs** (sections on separate pages, with a **Front page** of search, Continue,
+tab shortcuts, everyday apps, recents and favourites, and a search bar above
+the grid — Up from the top row reaches it, A searches), **Standard** (your
+config's dashboard, the layout described above), the **Hero grid** (the same
+cards as equal tiles), the **Carousel** and **Widgets**.
 Standard and the Hero grid are fixed. The Carousel and Widgets show your own
 list of tiles, which you arrange on the device; how it is stored is in
 [CONFIGURATION.md](CONFIGURATION.md#home-tiles-hometiles).
@@ -1269,6 +1274,37 @@ button whose place it should take; click the badge to hide or show it, and
 the size tab to step through 1×1, 2×1, 3×1, 2×2, 4×1, 6×1, 4×2 and 6×2.
 
 ## Media
+
+**For you** is a personal feed that needs no YouTube account or sign-in. It
+learns on the device from the videos played in the last 20 (History), saved
+Favorites, subscribed channels and recent searches. A watch, save,
+subscription or search adds to the taste profile; the feed then fetches
+related videos, channel uploads and topic searches and ranks them locally, so
+recommendations follow what the user actually watches.
+
+- **Picked for you** — the best blend across channels and topics. Videos
+already watched, saved or downloaded, Shorts, hidden picks and anything the
+content-block settings hide (blocked channels, blocked words, live, watched)
+are left out; a channel that already filled two picks is pushed down so one
+channel does not take over the row. Blocked videos and channels are also left
+out of the taste profile itself.
+- **Because you watched <title>** — videos related to the strongest recent or
+saved video (the seed).
+- **More from <channel>** — new uploads from the channel the user watches,
+saves or subscribes to most.
+- **Tune your feed** — **Refresh picks** fetches a fresh set at once; **Reset
+hidden picks** appears when videos have been marked not interested and brings
+them back into consideration.
+
+On For you, **Y** on a video opens its details sheet with **Not interested in
+this**, which hides it from the picks (up to 60 hidden ids stay in the user
+config as `media_hidden_videos`). Use **Reset hidden picks** on the Tune your
+feed row to bring hidden videos back. The
+feed refreshes by itself after 20 minutes or when the history, favorites,
+subscriptions or searches change. Without any signals yet the Picked row says
+how to train it. Online only, like Trending; downloads and history still work
+offline. A failed fetch leaves the last picks on screen and retries after two
+minutes.
 
 | Button | Action |
 |--------|--------|
@@ -1567,16 +1603,18 @@ counts** turns it off; off, nothing is sent to Return YouTube Dislike.
 
 **Skip sponsors** is the sheet's SponsorBlock row: on by default, it asks the
 crowd's SponsorBlock list for the video once and jumps past the segments marked
-sponsor, self-promotion, interaction reminder, intro, outro, preview, recap or
-filler, with a toast naming what it skipped ("Skipped sponsor"). The question
+sponsor, self-promotion, interaction reminder, intro, outro, preview/recap,
+hook/greetings or filler, with a toast naming what it skipped ("Skipped
+sponsor"). The question
 carries only a short hash prefix of the video id, so SponsorBlock does not learn
 which video plays; the answer is cached for a day, so a replay starts instantly.
 Touching or overlapping segments go in one jump, and a jump that would save less
 than a second is left alone. The seek bar ticks each unplayed, unskipped segment
 in its SponsorBlock category colour, so a sponsor read is visible before it
 arrives. A segment is skipped once: seeking back into it stays where you put
-it, and a paused or live video is not moved. Starting the video again, or
-letting it end, clears that memory so a rewatch skips again. The row turns it
+it, and a paused or live video is not moved. Opening the video again from its
+start, pressing Repeat, or letting it end clears that memory so a rewatch skips
+again. The row turns it
 off, and the choice is saved with your settings; nothing is asked from
 SponsorBlock while it is off. While the row is selected, the line under the
 list says how many segments are marked, that none are, or that the service
@@ -1632,7 +1670,11 @@ the Media grid, Home or any other screen is usable while the video runs. Press
 **B** again (or **Esc** on a keyboard) to close the floating video without
 moving focus. Tap the window to return to the player; its **×** also ends the
 session, as do the player's Stop button and `q`. The dock and the screensaver
-cover the window because they take the whole panel.
+cover the window because they take the whole panel. The in-game menu's **Video
+overlay** row plays a video in this same mini-window over a paused game (see
+[In-game menu](#in-game-menu-hold-select--l2)); there a tap pauses or resumes
+the video instead of expanding it, and the menu's three-minute cap waits while
+the video plays.
 
 Progress, resume position and subtitles are handled automatically; the
 subtitles ride up and down with the control bar. In the last ten seconds of a

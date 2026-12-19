@@ -83,6 +83,11 @@ func audioHotplugFollowSoon() {
 // old device had left are lost, which is shorter than the gap of closing
 // first. The caller holds outRouteMu: a game's handoff and this must not cross.
 func audioFollowSystemDefault() {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("audio", "system output change failed: %v", r)
+		}
+	}()
 	outRouteMu.Lock()
 	defer outRouteMu.Unlock()
 

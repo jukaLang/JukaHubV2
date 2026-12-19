@@ -35,15 +35,22 @@ var videoPageIDCache struct {
 	id   string
 }
 
+// videoPageIDFor is the YouTube id of page, "" for anything else. It is
+// cached for the page on screen; main thread only.
+func videoPageIDFor(page string) string {
+	if page == "" {
+		return ""
+	}
+	c := &videoPageIDCache
+	if c.page != page {
+		c.page, c.id = page, youtubeVideoID(page)
+	}
+	return c.id
+}
+
 // videoPageID is the YouTube id of the video on screen, "" for anything else.
 func videoPageID() string {
-	page := videoCurrentPageURL()
-	c := &videoPageIDCache
-	if c.page == page {
-		return c.id
-	}
-	c.page, c.id = page, youtubeVideoID(page)
-	return c.id
+	return videoPageIDFor(videoCurrentPageURL())
 }
 
 // videoChapterRead is the chapter list for a video id and where its request

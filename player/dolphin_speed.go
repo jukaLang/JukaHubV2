@@ -831,6 +831,13 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// clock and frame skipping when they chose them (over the level's own VI
 	// Skip), dual core on top.
 	table := dolphinSpeedMerge(dolphinSpeedTable(level), clock, frameskip)
+	if level != dolphinSpeedOwn && fastLoadEnabled(appConfig) {
+		// Faster game loading (loadboost.go): fast disc reads, no GameCube
+		// boot animation, and a Wii disc starts the game and not the Wii
+		// menu, for this launch only. "Dolphin's own" is left alone even
+		// beside a CPU clock or frame keeping of the player's.
+		table = fastLoadDolphinTable(table)
+	}
 	if stale {
 		table = dolphinSpeedSingleCore(table)
 		logWarn("emulation", "GameCube speed: this Dolphin is older than its dual-core fix; its CPU runs on one thread so the game does not freeze")

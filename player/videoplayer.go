@@ -1645,19 +1645,14 @@ func startEmbeddedPlayback(config *Config, url string, startSec float64, tempFil
 	startSpeed := videoSpeedForStart(pageURL)
 	prev := playbackCurrentSession()
 	sess := beginPlaybackSession(url, pageURL, tempFile, startSpeed)
-	// A fresh play — a different video, or this one opened again — forgets
-	// which sponsor segments were skipped, so a rewatch skips them again. A
-	// quality switch or a download fallback resumes the same viewing (same
-	// page, away from the start) and keeps that memory.
-	if id := webYouTubeVideoID(pageURL); id != "" {
-		prevID := ""
-		if prev != nil {
-			prevID = webYouTubeVideoID(prev.pageURL)
-		}
-		if prevID != id || startSec <= 0.5 {
-			videoSponsorResetViewing(id)
-		}
+	// A fresh play forgets which sponsor segments were skipped; a quality
+	// switch or download fallback resumes the same viewing and keeps them
+	// (videoSponsorStartViewing, videosponsor.go).
+	prevPage := ""
+	if prev != nil {
+		prevPage = prev.pageURL
 	}
+	videoSponsorStartViewing(prevPage, pageURL, startSec)
 	// Only fetch remote subtitles when CC is enabled. The original page URL
 	// remains available even if the stream itself is a temporary local file.
 	resetVideoSubtitles(sess)

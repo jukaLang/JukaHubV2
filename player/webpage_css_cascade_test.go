@@ -503,6 +503,22 @@ func TestWebCSSCounterSetChangesRenderedValue(t *testing.T) {
 	}
 }
 
+// A counter-increment (or a stray <li>) with no counter-reset in scope used to
+// write into a nil counters map and panic the whole page parse.
+func TestWebCSSCounterIncrementWithoutResetDoesNotPanic(t *testing.T) {
+	source := `<style>div{counter-increment:section}</style><div>One</div><ul><li>Two</li></ul>`
+	doc := parseWebPage(source, "", "https://example.com/")
+	var all strings.Builder
+	for _, block := range doc.Blocks {
+		for _, run := range block.Runs {
+			all.WriteString(run.Text)
+		}
+	}
+	if got := all.String(); !strings.Contains(got, "One") || !strings.Contains(got, "Two") {
+		t.Fatalf("page with counter-increment and no reset lost its text: %q", got)
+	}
+}
+
 func TestWebCSSBoxShadowPaintsOffsetRect(t *testing.T) {
 	legibleTestInitFonts(t)
 	if x, y, _, ok := webShadowValue("0px 4px #cc0000", 16); !ok || x != 0 || y != 4 {

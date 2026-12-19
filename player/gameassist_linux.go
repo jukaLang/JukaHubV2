@@ -1003,6 +1003,11 @@ func (s *gaPadSession) heldTick(now time.Time) {
 	case !gaLink.live.Load() && now.Sub(s.heldAt) >= gaOrphanWait:
 		s.note("no overlay came up: giving the pad back")
 		s.giveBack()
+	case gaLinkVideoFresh(gaLink.video.Load(), now):
+		// A video in the in-game mini-window keeps the overlay up past the
+		// normal cap, so the pad stays held while the main loop still ticks
+		// the video heartbeat (a stalled loop lets the safety cap fire).
+		s.heldAt = now
 	case now.Sub(s.heldAt) >= gaOverlayCap+30*time.Second:
 		s.note("the pad was held too long: giving it back")
 		s.giveBack()

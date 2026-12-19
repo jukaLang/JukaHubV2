@@ -293,9 +293,10 @@ func fastStartOpen(game libraryGame, launcher string) uint64 {
 // step behind the game unless the heavy-game boost does that for its whole
 // run, and the start warm reads what the highlight's warm-up did not.
 func fastStartStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
-	// Read here, on the main thread: the warm-up's row lives in the config's
+	// Read here, on the main thread: the warm-up's rows live in the config's
 	// live map, which a goroutine must not read.
 	warm := gameWarmEnabled(appConfig)
+	head := fastLoadHead(appConfig)
 	fastStart.mu.Lock()
 	if !fastStart.open || fastStart.started {
 		fastStart.mu.Unlock()
@@ -309,7 +310,7 @@ func fastStartStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
 	if warm {
 		ctx, cancel := context.WithTimeout(gameWarmStartContext(), fastStartWindow)
 		fastStart.warm = cancel
-		go gameWarmAtStart(ctx, cancel, game, launcher)
+		go gameWarmAtStart(ctx, cancel, game, launcher, head)
 	}
 	fastStart.timer = time.AfterFunc(fastStartWindow, func() { fastStartClose(gen, "its first seconds are over") })
 	parts := fastStartDescribeLocked()

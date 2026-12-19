@@ -13,9 +13,12 @@ package main
 //     same search trigger, cache and paging as before — and a strip of tab
 //     chips: For you, Trending, Shorts, Downloads, History, Favorites,
 //     Library, and the Live TV and Podcasts shortcuts;
-//   - For you is rows of cards (Continue watching, Trending, your downloads,
-//     saved videos), every other tab a grid of thumbnail cards with the
-//     duration, a Downloaded badge and a watched-progress bar; Downloads is a
+//   - For you is rows of cards: Continue watching, then a personal feed built
+//     from what the user watches, saves, subscribes to and searches for
+//     (Picked for you, Because you watched…, More from…), then Trending, the
+//     downloads on the card and saved videos; every other tab is a grid of
+//     thumbnail cards with the duration, a Downloaded badge and a watched-
+//     progress bar; Downloads is a
 //     list with sizes, dates, the storage limit and removal;
 //   - Library is the films, shows and music already on the card, scanned in
 //     the background and grouped into rows (media_hub_library.go, mlib.go);
@@ -191,6 +194,11 @@ const (
 	mediaRowTrending
 	mediaRowDownloads
 	mediaRowSaved
+	// The personalised For you rows (media_personalized.go).
+	mediaRowPicked
+	mediaRowBecause
+	mediaRowChannel
+	mediaRowTune
 	// The Library's rows (media_hub_library.go).
 	mediaRowLibContinue
 	mediaRowLibRecent
@@ -256,7 +264,10 @@ type mediaCard struct {
 // mediaRow is one For you row. empty is what a row without cards says
 // ("Nothing here yet" when it is "").
 type mediaRow struct {
-	kind   mediaRowKind
+	kind mediaRowKind
+	// key tells two rows of the same kind apart when one is tied to a seed or
+	// a channel ("because:<id>", "channel:<id>").
+	key    string
 	title  string
 	cards  []mediaCard
 	chips  []string
@@ -287,6 +298,8 @@ type mediaBuildKey struct {
 	limit    int
 	mlib     uint64
 	mtv      uint64
+	personal uint64
+	feed     uint64
 }
 
 // mediaHitKind is what a drawn rect does when it is clicked.
@@ -339,6 +352,9 @@ const (
 	mediaActExtractAudio
 	// mediaActSubscribe toggles a YouTube channel subscription (no sign-in).
 	mediaActSubscribe
+	// mediaActNotInterested hides a video from the personalised picks
+	// (media_personalized.go).
+	mediaActNotInterested
 )
 
 // mediaSheet is the details sheet for one card.
@@ -549,6 +565,10 @@ func mediaHubEnter(config *Config) {
 	dlSettingsSync(config)
 	dlLibraryRefresh()
 	mediaHubLoadRecentSearches(config)
+	// Rebuild the taste profile on entry: content-block rules may have changed
+	// in Settings while Media was away, and they are not part of the cheap
+	// favorites/subscriptions/search input signature.
+	mediaPersonal.haveInput = false
 	mediaHub.online = IsOnline()
 	mediaHub.onlineKnown = true
 	mediaHub.ytdlpChecked = false
@@ -1245,6 +1265,17 @@ func mediaHubBuildKey(config *Config) mediaBuildKey {
 		// Movies & TV is built from its own model (media_movies.go).
 		return mediaBuildKey{tab: mediaTabMovies, online: IsOnline(), mtv: mtv.gen}
 	}
+	var personal, feed uint64
+	if mediaHub.tab == mediaTabForYou {
+		// mediaHubEnsureBuilt refreshed the signature before asking for the
+		// key; hashing the subscriptions twice per frame is wasted work.
+		if mediaPersonal.haveInput {
+			personal = mediaPersonal.inputSig
+		} else {
+			personal = mediaTasteInputSig()
+		}
+		feed = mediaPersonal.gen
+	}
 	return mediaBuildKey{
 		tab:      mediaHub.tab,
 		libGen:   dlLibraryGen(),
@@ -1258,6 +1289,8 @@ func mediaHubBuildKey(config *Config) mediaBuildKey {
 		queue:    mediaHub.queueN,
 		limit:    dlKeptLimitGBValue(),
 		mlib:     mlibGen(),
+		personal: personal,
+		feed:     feed,
 	}
 }
 
@@ -1266,6 +1299,9 @@ func mediaHubBuildKey(config *Config) mediaBuildKey {
 // an idle list has no reason to copy and rebuild its cards every two seconds.
 func mediaHubEnsureBuilt(config *Config) {
 	now := sdl.GetTicks64()
+	if mediaHub.tab == mediaTabForYou && !mediaHub.deferLoad {
+		mediaPersonalMaybeRefresh(config)
+	}
 	if mediaHub.tab == mediaTabDownloads && now-mediaHub.queueAt >= mediaQueuePollEvery {
 		mediaHub.queueAt = now
 		mediaHub.queueN = mediaQueueSignature()
@@ -1312,16 +1348,16 @@ func mediaHubRebuild(config *Config) {
 	}
 	switch mediaHub.tab {
 	case mediaTabForYou:
-		// The ring stays on the same kind of row: a row appearing above it
-		// (Continue watching after a play) must not move it.
-		focusKind, hadFocus := mediaRowContinue, false
+		// The ring stays on the same row: a row appearing above it (Continue
+		// watching after a play) or a personal row refreshing must not move it.
+		focusKind, focusKey, hadFocus := mediaRowContinue, "", false
 		if mediaHub.row >= 0 && mediaHub.row < len(mediaHub.rows) {
-			focusKind, hadFocus = mediaHub.rows[mediaHub.row].kind, true
+			focusKind, focusKey, hadFocus = mediaHub.rows[mediaHub.row].kind, mediaHub.rows[mediaHub.row].key, true
 		}
 		mediaHub.rows = mediaHubBuildRows(config, ctx, mediaHub.rows)
 		if hadFocus {
 			for i := range mediaHub.rows {
-				if mediaHub.rows[i].kind == focusKind {
+				if mediaHub.rows[i].kind == focusKind && mediaHub.rows[i].key == focusKey {
 					mediaHub.row = i
 					break
 				}
@@ -1588,6 +1624,7 @@ func mediaHubBuildRows(config *Config, ctx mediaCardContext, prev []mediaRow) []
 		}
 	}
 	rows = append(rows, continueRow)
+	rows = append(rows, mediaPersonalRows(config, ctx)...)
 	// The searches are the user's own: a screenshot leaves the row out
 	// (screenshotmode.go).
 	if len(mediaHub.recent) > 0 && IsOnline() && !shotModeOn() {
@@ -1637,7 +1674,7 @@ func mediaHubBuildRows(config *Config, ctx mediaCardContext, prev []mediaRow) []
 func mediaCarryRowFocus(rows, prev []mediaRow) {
 	for i := range rows {
 		for _, old := range prev {
-			if old.kind != rows[i].kind {
+			if old.kind != rows[i].kind || old.key != rows[i].key {
 				continue
 			}
 			n := mediaRowLen(rows[i])

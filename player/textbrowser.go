@@ -3150,9 +3150,12 @@ const browserScriptReserve = 7 * time.Second
 // seconds, and Yahoo's took 4.4–8.1 s on a PC; a pass that runs longer than
 // this is stopped and the page already shown stays. The wait is a hard cap:
 // a page can never delay its own first paint, and a pass that hangs inside a
-// single call (the 4-minute stall seen once in the harness) is cut here
-// instead of holding the load to the network deadline.
-var browserScriptWait = 3 * time.Second
+// single call is cut by the per-call timeout (webJSCallTimeout) and, failing
+// that, here instead of holding the load to the network deadline. Script-built
+// pages such as Reddit need five seconds and GitHub nine, so the cap sits just
+// under the pass's own ten-second budget (webJSBudget); the server's page is on
+// screen the whole time.
+var browserScriptWait = 9 * time.Second
 
 // browserRunScripts publishes the page as its server sent it, then runs the
 // page's scripts (webJSRunPageFor) beside it. The preview is published before

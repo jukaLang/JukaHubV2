@@ -122,7 +122,39 @@ func statusBatteryLabel(pct int) string {
 	if pct > 100 {
 		pct = 100
 	}
-	return strconv.Itoa(pct) + "%"
+	label := strconv.Itoa(pct) + "%"
+	if eta := batteryTimeLeftText(); eta != "" {
+		label += " · " + eta
+	}
+	return label
+}
+
+// statusBatteryETACache keeps the time-left reading off the render path: the
+// label is measured and drawn every frame. Render thread.
+var statusBatteryETACache struct {
+	text string
+	at   int64
+}
+
+// statusBatteryTimeShown reports whether the bar's battery label carries the
+// time left. Always on while it is known; the choice row is power_options.go.
+func statusBatteryTimeShown() bool {
+	if appConfig == nil {
+		return true
+	}
+	if v, ok := customString(appConfig.Variables.Custom, "batteryTimeLeft"); ok {
+		return !strings.EqualFold(strings.TrimSpace(v), "off") && strings.TrimSpace(v) != "0" && strings.TrimSpace(v) != "false"
+	}
+	return true
+}
+
+// batteryETAShortCached is batteryETAShort read at most every few seconds.
+func batteryETAShortCached() string {
+	c := &statusBatteryETACache
+	if now := time.Now().UnixMilli(); c.at == 0 || now-c.at >= 5000 {
+		c.text, c.at = batteryETAShort(), now
+	}
+	return c.text
 }
 
 // statusBatteryPercentOf reads the level out of a status part like "87%".

@@ -6,10 +6,16 @@ package main
 // the network.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -29,6 +35,7 @@ func TestVideoSponsorParseReadsTheCrowdsList(t *testing.T) {
 			{"category":"Intro","actionType":"skip","segment":[0,12]},
 			{"category":"outro","segment":[200,215]},
 			{"category":"filler","actionType":"skip","segment":[120,125.5]},
+			{"category":"recap","actionType":"skip","segment":[150,160]},
 			{"category":"sponsor","actionType":"mute","segment":[80,90]},
 			{"category":"music_offtopic","actionType":"skip","segment":[100,110]},
 			{"category":"filler","actionType":"skip","segment":[130,130.4]},
@@ -61,7 +68,7 @@ func TestVideoSponsorParseReadsTheCrowdsList(t *testing.T) {
 func TestVideoSponsorParseRefusesWhatIsNotAList(t *testing.T) {
 	const id = "dQw4w9WgXcQ"
 	for _, body := range []string{
-		"", "not json", "<html></html>", "[]",
+		"", "not json", "<html></html>", "null", "[]",
 		`[{"segments":[{"category":"sponsor","segment":[0,12]}]}]`,
 		`[{"videoID":"ZZZZZZZZZZZ","segments":[{"category":"sponsor","segment":[0,12]}]}]`,
 	} {
@@ -69,11 +76,14 @@ func TestVideoSponsorParseRefusesWhatIsNotAList(t *testing.T) {
 			t.Errorf("%q gave %+v", body, got)
 		}
 	}
-	// A time that is not a number fails the whole answer, and the player
-	// then simply does not skip anything on that video.
-	bad := `[{"videoID":"dQw4w9WgXcQ","segments":[{"category":"sponsor","segment":["x",4]}]}]`
-	if got := videoSponsorParse([]byte(bad), id); got != nil {
-		t.Errorf("a bad time gave %+v", got)
+	// A segment whose time is not a number is dropped on its own; the valid
+	// segments in the same answer stay.
+	mixed := `[{"videoID":"dQw4w9WgXcQ","segments":[
+		{"category":"sponsor","segment":["x",4]},
+		{"category":"intro","actionType":"skip","segment":[2,8]}
+	]}]`
+	if got := videoSponsorParse([]byte(mixed), id); len(got) != 1 || got[0].Category != "intro" || got[0].Start != 2 || got[0].End != 8 {
+		t.Errorf("a bad segment dropped the good one: %+v", got)
 	}
 }
 
@@ -210,8 +220,9 @@ func TestVideoSponsorLabelNamesEachCategory(t *testing.T) {
 		"interaction":    "subscribe reminder",
 		"intro":          "intro",
 		"outro":          "outro",
-		"preview":        "preview",
-		"recap":          "recap",
+		"preview":        "preview/recap",
+		"hook":           "hook/greetings",
+		"recap":          "segment",
 		"filler":         "filler",
 		"music_offtopic": "segment",
 		"":               "segment",
@@ -246,12 +257,12 @@ func TestVideoSponsorCategoriesJSON(t *testing.T) {
 		t.Fatalf("categories = %v, want %d entries", ids, len(videoSponsorKinds))
 	}
 	joined := "," + strings.Join(ids, ",") + ","
-	for _, want := range []string{"sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "recap", "filler"} {
+	for _, want := range []string{"sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "hook", "filler"} {
 		if !strings.Contains(joined, ","+want+",") {
 			t.Errorf("categories %v lack %q", ids, want)
 		}
 	}
-	if strings.Contains(joined, ",music_offtopic,") || strings.Contains(joined, ",poi_highlight,") {
+	if strings.Contains(joined, ",music_offtopic,") || strings.Contains(joined, ",poi_highlight,") || strings.Contains(joined, ",recap,") {
 		t.Errorf("categories %v include one the player must not cut", ids)
 	}
 }
@@ -314,7 +325,7 @@ func TestVideoSponsorSkipsOncePerViewingAndResets(t *testing.T) {
 func TestVideoSponsorStatusLineNamesTheState(t *testing.T) {
 	oldConfig := appConfig
 	oldSess := playbackCurrentSession()
-	oldCache := videoSponsorPageIDCache
+	oldCache := videoPageIDCache
 	const id = "StatusTest1"
 	const page = "https://www.youtube.com/watch?v=" + id
 	defer func() {
@@ -322,7 +333,7 @@ func TestVideoSponsorStatusLineNamesTheState(t *testing.T) {
 		playbackMu.Lock()
 		playbackCurrent = oldSess
 		playbackMu.Unlock()
-		videoSponsorPageIDCache = oldCache
+		videoPageIDCache = oldCache
 		videoSponsor.mu.Lock()
 		delete(videoSponsor.lists, id)
 		delete(videoSponsor.asking, id)
@@ -403,5 +414,255 @@ func TestVideoSponsorPageIDReadsTheWatchForms(t *testing.T) {
 		if got := videoSponsorPageID(page); got != "" {
 			t.Errorf("page %q gave %q, want no video id", page, got)
 		}
+	}
+}
+
+// TestVideoSponsorStartViewingResetsOnlyFreshPlays: a different video, the
+// same video reopened at its start or a Repeat clears the skipped ledger; a
+// quality switch or download fallback away from the start keeps it.
+func TestVideoSponsorStartViewingResetsOnlyFreshPlays(t *testing.T) {
+	const id = "dQw4w9WgXcQ"
+	const other = "ZZZZZZZZZZZ"
+	page := "https://www.youtube.com/watch?v=" + id
+	otherPage := "https://www.youtube.com/watch?v=" + other
+	seg := videoSegment{Start: 10, End: 20, Category: "sponsor"}
+	t.Cleanup(func() {
+		videoSponsorResetViewing(id)
+		videoSponsorResetViewing(other)
+	})
+	resetAndMark := func() {
+		videoSponsorResetViewing(id)
+		videoSponsorNoteSkipped(id, seg)
+	}
+	resetAndMark()
+	videoSponsorStartViewing(page, page, 42)
+	if !videoSponsorAlreadySkipped(id, seg) {
+		t.Fatal("a resume away from the start cleared the viewing's skipped segments")
+	}
+	videoSponsorStartViewing(page, page, 0)
+	if videoSponsorAlreadySkipped(id, seg) {
+		t.Fatal("opening the video again from its start kept the old skipped segments")
+	}
+	resetAndMark()
+	videoSponsorStartViewing(otherPage, page, 42)
+	if videoSponsorAlreadySkipped(id, seg) {
+		t.Fatal("starting a different video kept the previous video's skipped segments")
+	}
+	videoSponsorNoteSkipped(other, seg)
+	videoSponsorStartViewing("", page, 0)
+	if !videoSponsorAlreadySkipped(other, seg) {
+		t.Fatal("resuming one video cleared another video's skipped ledger")
+	}
+}
+
+// TestVideoSponsorFetchUsesHashPrefixAndCache: the request carries only the
+// hash prefix and filters; the matching video's valid segments come back while
+// one bad entry and a retired category are dropped; a second call uses the
+// shared cache; a 404 is an empty cached answer; and a non-array 200 fails
+// without poisoning the cache.
+func TestVideoSponsorFetchUsesHashPrefixAndCache(t *testing.T) {
+	const id = "dQw4w9WgXcQ"
+	var mode atomic.Value // "ok", "empty" or "html"
+	mode.Store("ok")
+	var hits int32
+	var mu sync.Mutex
+	var seenPath, seenCategories, seenActions string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		mu.Lock()
+		seenPath = r.URL.Path
+		seenCategories = r.URL.Query().Get("categories")
+		seenActions = r.URL.Query().Get("actionTypes")
+		mu.Unlock()
+		switch mode.Load().(string) {
+		case "empty":
+			w.WriteHeader(http.StatusNotFound)
+		case "html":
+			fmt.Fprint(w, "<html>maintenance</html>")
+		default:
+			fmt.Fprintf(w, `[
+				{"videoID":"OtherVideo1","segments":[{"category":"sponsor","actionType":"skip","segment":[0,10]}]},
+				{"videoID":%q,"segments":[
+					{"category":"sponsor","actionType":"skip","segment":[10,20]},
+					{"category":"intro","actionType":"skip","segment":["x",1]},
+					{"category":"recap","actionType":"skip","segment":[25,30]},
+					{"category":"hook","actionType":"skip","segment":[40,50]}
+				]}
+			]`, id)
+		}
+	}))
+	defer srv.Close()
+	oldAPI := videoSponsorAPI
+	oldOnline := videoSponsorOnline
+	oldRead := videoSponsorCacheRead
+	oldWrite := videoSponsorCacheWrite
+	t.Cleanup(func() {
+		videoSponsorAPI, videoSponsorOnline = oldAPI, oldOnline
+		videoSponsorCacheRead, videoSponsorCacheWrite = oldRead, oldWrite
+	})
+	videoSponsorAPI = srv.URL + "/api/skipSegments"
+	videoSponsorOnline = func() bool { return true }
+	cache := map[string][]byte{}
+	videoSponsorCacheRead = func(key string) []byte { return cache[key] }
+	videoSponsorCacheWrite = func(key string, data []byte, ttl time.Duration) {
+		cache[key] = append([]byte(nil), data...)
+	}
+	segs, err := videoSponsorFetch(id)
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if len(segs) != 2 || segs[0] != (videoSegment{Start: 10, End: 20, Category: "sponsor"}) || segs[1] != (videoSegment{Start: 40, End: 50, Category: "hook"}) {
+		t.Fatalf("segments = %+v, want sponsor 10-20 and hook 40-50", segs)
+	}
+	mu.Lock()
+	path, categories, actions := seenPath, seenCategories, seenActions
+	mu.Unlock()
+	sum := sha256.Sum256([]byte(id))
+	wantPath := "/api/skipSegments/" + hex.EncodeToString(sum[:])[:videoSponsorHashPrefix]
+	if path != wantPath {
+		t.Errorf("path = %q, want %q", path, wantPath)
+	}
+	if strings.Contains(path, id) || strings.Contains(categories, id) || strings.Contains(actions, id) {
+		t.Errorf("request leaked the video id: path %q, categories %q, actions %q", path, categories, actions)
+	}
+	if categories != videoSponsorCategoriesJSON() {
+		t.Errorf("categories = %q, want %q", categories, videoSponsorCategoriesJSON())
+	}
+	if actions != `["skip"]` {
+		t.Errorf("actionTypes = %q, want skip only", actions)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("hits = %d after the first fetch, want 1", got)
+	}
+	// A second call for the same video is answered by the shared cache.
+	mode.Store("html")
+	if segs, err = videoSponsorFetch(id); err != nil || len(segs) != 2 {
+		t.Errorf("cached fetch = %+v, %v; want the stored list", segs, err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Errorf("cached fetch hit the server (%d hits)", got)
+	}
+	// A non-array 200 is an error and is not cached as an empty list.
+	const badID = "BadAnswer01"
+	mode.Store("html")
+	if _, err = videoSponsorFetch(badID); err == nil {
+		t.Error("a non-array 200 was accepted as an empty list")
+	}
+	if _, ok := cache[videoSponsorCacheKey+badID]; ok {
+		t.Error("a non-array 200 was cached")
+	}
+	// A 404 is an empty answer and is cached.
+	const emptyID = "NoMarksHere"
+	mode.Store("empty")
+	segs, err = videoSponsorFetch(emptyID)
+	if err != nil || len(segs) != 0 {
+		t.Errorf("404 fetch = %+v, %v; want an empty list and no error", segs, err)
+	}
+	if _, ok := cache[videoSponsorCacheKey+emptyID]; !ok {
+		t.Error("a 404 answer was not cached as empty")
+	}
+	before := atomic.LoadInt32(&hits)
+	mode.Store("html")
+	segs, err = videoSponsorFetch(emptyID)
+	if err != nil || len(segs) != 0 || atomic.LoadInt32(&hits) != before {
+		t.Errorf("cached empty fetch = %+v, %v, %d hits; want cache hit", segs, err, atomic.LoadInt32(&hits))
+	}
+}
+
+// TestVideoSponsorAskSkipsDuplicateAndRetries: two ticks while a fetch is in
+// flight share one request, a failed fetch waits out the retry window, and
+// videoSponsorRetryNow lets the next ask through.
+func TestVideoSponsorAskSkipsDuplicateAndRetries(t *testing.T) {
+	const id = "AskTest0001"
+	oldFetch := videoSponsorFetchFunc
+	t.Cleanup(func() {
+		videoSponsorFetchFunc = oldFetch
+		videoSponsor.mu.Lock()
+		delete(videoSponsor.lists, id)
+		delete(videoSponsor.asking, id)
+		delete(videoSponsor.retry, id)
+		delete(videoSponsor.skipped, id)
+		videoSponsor.mu.Unlock()
+	})
+	videoSponsor.mu.Lock()
+	if videoSponsor.lists == nil {
+		videoSponsor.lists = map[string]videoSponsorEntry{}
+	}
+	if videoSponsor.asking == nil {
+		videoSponsor.asking = map[string]bool{}
+	}
+	if videoSponsor.retry == nil {
+		videoSponsor.retry = map[string]time.Time{}
+	}
+	delete(videoSponsor.lists, id)
+	delete(videoSponsor.asking, id)
+	delete(videoSponsor.retry, id)
+	videoSponsor.mu.Unlock()
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls int32
+	videoSponsorFetchFunc = func(got string) ([]videoSegment, error) {
+		atomic.AddInt32(&calls, 1)
+		if got != id {
+			t.Errorf("fetch id = %q, want %q", got, id)
+		}
+		close(started)
+		<-release
+		return []videoSegment{{Start: 5, End: 15, Category: "sponsor"}}, nil
+	}
+	videoSponsorAsk(id)
+	<-started
+	videoSponsorAsk(id)
+	extra := atomic.LoadInt32(&calls)
+	close(release)
+	if extra != 1 {
+		t.Fatalf("a duplicate ask started %d fetches, want 1", extra)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if segs, known, asking, _ := videoSponsorStateFor(id); known && !asking && len(segs) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fetch answer was not stored")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	videoSponsor.mu.Lock()
+	delete(videoSponsor.lists, id)
+	videoSponsor.mu.Unlock()
+	atomic.StoreInt32(&calls, 0)
+	videoSponsorFetchFunc = func(string) ([]videoSegment, error) {
+		atomic.AddInt32(&calls, 1)
+		return nil, fmt.Errorf("offline")
+	}
+	videoSponsorAsk(id)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if _, _, asking, failed := videoSponsorStateFor(id); !asking && failed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a failed fetch did not set the retry wait")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	videoSponsorAsk(id)
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("an ask during the retry wait started %d fetches, want 1", got)
+	}
+	videoSponsorRetryNow(id)
+	videoSponsorAsk(id)
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if _, _, asking, _ := videoSponsorStateFor(id); !asking && atomic.LoadInt32(&calls) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("videoSponsorRetryNow did not allow another fetch")
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }

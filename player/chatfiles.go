@@ -708,6 +708,8 @@ func chatTabShortName(tab chatTab) string {
 	switch tab {
 	case chatTabAI:
 		return "Juka AI"
+	case chatTabTheme:
+		return "Theme AI"
 	case chatTabSaved:
 		return "Notes"
 	}

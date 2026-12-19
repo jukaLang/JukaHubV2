@@ -4440,7 +4440,7 @@ func handleMultiGesture(e *sdl.MultiGestureEvent, config *Config) {
 // unrelated screen.
 func handleSwipe(direction string, config *Config) {
 	// A modal owns the screen: a swipe must not change anything under it.
-	if alarmFiringActive() || recoveryCard.open || ambientIsActive() || html5GameActive() ||
+	if alarmFiringActive() || gameAssistOverlayActive() || recoveryCard.open || ambientIsActive() || html5GameActive() ||
 		launchFailure.open || videoPrepareActive() || emuPickOpen() {
 		return
 	}
@@ -6095,6 +6095,12 @@ func renderToast(renderer *sdl.Renderer, config *Config) {
 	y := screenHeight - HomeFooterH - 16 - h
 	if currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
 		y = screenHeight - bottomBarHeight(config.Scenes[currentSceneIndex].Name) - 16 - h
+	}
+	if gameAssistOverlayActive() || gaOverlay.active {
+		// Over the paused game there is no footer, and the floating video sits
+		// in the bottom-right corner: put the toast bottom-left, clear of it.
+		x = toastMarginMin + slide
+		y = screenHeight - 16 - h
 	}
 	if x < toastMarginMin {
 		x = toastMarginMin

@@ -117,6 +117,10 @@ func videoMiniClear() {
 	videoMiniHits = videoMiniHitRects{}
 }
 
+// videoMiniOverGame reports whether the floating window is drawn over the
+// paused game (the in-game menu or the game assistant).
+func videoMiniOverGame() bool { return gameAssistOverlayActive() || gaOverlay.active }
+
 // videoMiniVisible reports whether the floating window should be drawn. While
 // the scene that owns the video element is on screen that element already
 // draws the same frames, so the window would be a second copy — unless that
@@ -129,7 +133,7 @@ func videoMiniVisible() bool {
 	// draw, so it stays up there even on its owner scene. The in-game menu
 	// (Select + L2) pauses the game the same way, so the overlay stays
 	// visible there too.
-	if gameAssistOverlayActive() || gaOverlay.active {
+	if videoMiniOverGame() {
 		return true
 	}
 	videoMiniMu.Lock()
@@ -296,9 +300,8 @@ func videoMiniExpand(config *Config) {
 	changeSceneTo(config, owner)
 }
 
-// videoMiniPanelRect lays the window out for the current panel size: a 16:9
-// picture under a title strip, in the bottom-right corner above the footer.
-func videoMiniPanelRect() sdl.Rect {
+// videoMiniWidth is the floating window's width for the current panel size.
+func videoMiniWidth() int32 {
 	w := screenWidth / 4
 	if w > videoMiniMaxW {
 		w = videoMiniMaxW
@@ -312,12 +315,19 @@ func videoMiniPanelRect() sdl.Rect {
 	if w < 1 {
 		w = 1
 	}
+	return w
+}
+
+// videoMiniPanelRect lays the window out for the current panel size: a 16:9
+// picture under a title strip, in the bottom-right corner above the footer.
+func videoMiniPanelRect() sdl.Rect {
+	w := videoMiniWidth()
 	h := videoMiniHeaderH + videoMiniProgressH + videoMiniHintH + w*9/16
 	if h > screenHeight-videoMiniMargin*2 {
 		h = screenHeight - videoMiniMargin*2
 	}
 	footer := bottomBarHeight("")
-	if gameAssistOverlayActive() {
+	if videoMiniOverGame() {
 		// Over the paused game there is no footer under this window: sit in
 		// the corner itself.
 		footer = 0
@@ -442,12 +452,17 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 
 // videoMiniHints is the window's two lines of help: how to close it, and how
 // to bring the video back — a tap on it, or A on the top bar's Now Playing
-// chip (where X closes it too).
+// chip (where X closes it too). Over the paused game a tap pauses instead of
+// leaving the overlay, so the hint says that.
 func videoMiniHints() []string {
-	if gameAssistOverlayActive() {
+	if videoMiniOverGame() {
+		line := hintLine(FooterHint{"B", "Close"})
+		if gaOverlay.active && gaOverlay.mode == gaModeMenu {
+			line += " · Video overlay row: change"
+		}
 		return []string{
-			"In-game video overlay",
-			hintLine(FooterHint{"B", "Close"}) + " · Video overlay row: change",
+			"In-game video · Tap: pause/play",
+			line,
 		}
 	}
 	return []string{
@@ -496,11 +511,36 @@ func videoMiniBackController(e *sdl.ControllerButtonEvent) bool {
 // floating video, without taking X away from the scene's other controls.
 func closeFocusedMiniVideo() bool { return closeMiniVideo() }
 
+// videoMiniTap is what a tap inside the floating window does.
+type videoMiniTap int
+
+const (
+	videoMiniTapExpand videoMiniTap = iota
+	videoMiniTapTogglePause
+	videoMiniTapClose
+)
+
+// videoMiniTapFor decides what a tap inside the window does. Over the paused
+// game the window must not expand into its player scene behind the overlay,
+// so its picture pauses or resumes the video instead. Pure.
+func videoMiniTapFor(onClose, overGame bool) videoMiniTap {
+	if onClose {
+		return videoMiniTapClose
+	}
+	if overGame {
+		return videoMiniTapTogglePause
+	}
+	return videoMiniTapExpand
+}
+
 // handleVideoMiniClick consumes a tap on the floating window: the picture goes
-// back to the player, the close button ends the session. It reports whether the
-// tap belonged to the window so the scene underneath never sees it.
+// back to the player, the close button ends the session. Over the paused game
+// the picture pauses or resumes the video, and the close button stops it. It
+// reports whether the tap belonged to the window so the scene underneath never
+// sees it.
 func handleVideoMiniClick(mx, my int32, config *Config) bool {
-	if brwInlineShown() {
+	overGame := videoMiniOverGame()
+	if brwInlineShown() && !overGame {
 		// The video is in its card on the page, not in the corner.
 		return brwInlineClick(mx, my, config)
 	}
@@ -515,12 +555,21 @@ func handleVideoMiniClick(mx, my int32, config *Config) bool {
 	if !pointInRect(mx, my, r) {
 		return false
 	}
-	if pointInRect(mx, my, videoMiniHits.close) {
+	switch videoMiniTapFor(pointInRect(mx, my, videoMiniHits.close), overGame) {
+	case videoMiniTapClose:
 		PlayBackSound()
-		StopEmbeddedPlayback()
+		gmVideoStop()
+		return true
+	case videoMiniTapTogglePause:
+		if gmVideoTogglePause() {
+			PlayActivateSound()
+		} else {
+			PlayErrorSound()
+		}
+		return true
+	default:
+		PlayActivateSound()
+		videoMiniExpand(config)
 		return true
 	}
-	PlayActivateSound()
-	videoMiniExpand(config)
-	return true
 }

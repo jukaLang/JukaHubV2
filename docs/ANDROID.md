@@ -20,6 +20,11 @@ The **F-Droid** tab browses F-Droid's signed repository
 inside JukaHub and downloads APKs for inspection; a native ARM64 APK is added
 to Games only after the same compatibility check.
 
+The open record of what was actually tested — played on a handheld, started
+on a test host only, checked only, listed only or blocked — is in
+[ANDROID_APP_SUPPORT.md](ANDROID_APP_SUPPORT.md), as `apk-support.json`, and in
+the Store's **Runtime → What was actually tested** sheet.
+
 On Windows, the APK Store is available from Packages, Start → Games and search.
 It scans the PC's Downloads folder and can inspect or download APKs; AndroidRT
 runs them on the handheld.
@@ -178,7 +183,10 @@ The screen has four tabs ([player/apkstore.go](../player/apkstore.go)):
   installed copy is out (asked at most every half hour, only for the copy the
   store installed); whether this machine can run it (aarch64 Linux only — on a
   PC the store reads APKs but apps and games run on the handheld), the RAM,
-  and what AndroidRT can and cannot run. An install shows its progress on the
+  and what AndroidRT can and cannot run. **What was actually tested** opens the
+  open record of every app test with its evidence level, result and remaining
+  limits ([ANDROID_APP_SUPPORT.md](ANDROID_APP_SUPPORT.md)); each matching
+  Store title and local APK sheet shows the same evidence. An install shows its progress on the
   row and on the install bar (Stop on the AndroidRT sheet ends it), and a
   failure says why in one line (offline, GitHub refusing, the card full, the
   download not verifying, the runtime not starting on this device).
@@ -445,8 +453,8 @@ so a movie's audio track is not played alongside its picture yet, and
 
 ## Android Translation Layer: launching an app, not just its startup
 
-JukaHub's AndroidRT runs native code and a Java activity's startup; it has no
-View layer or hardware video decoder. The other project that runs APKs on
+JukaHub's AndroidRT runs native code and a Java activity with a software View
+layer, but it has no hardware video decoder and no full Android framework. The other project that runs APKs on
 GNU/Linux is the **[Android Translation Layer](https://gitlab.com/android_translation_layer/android_translation_layer)**
 (ATL, GPL-3.0-or-later): a Wine-style translation layer that provides Android
 framework APIs over GTK4 and takes the app's Java from a standalone ART, with
@@ -5796,7 +5804,7 @@ The script uses `tmp/app-corpus/run.sh` and its APK set, runs each app for 6 s
 * Organic Maps and LibreTorrent remain blocked on the native libraries above.
 * Simple Video Player has no SimpleMobileTools APK to test.
 
-## Related
+## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.
 * [Game profiles](GAME_PROFILES.md) — the display and power model both reuse.

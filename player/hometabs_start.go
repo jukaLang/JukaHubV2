@@ -6,7 +6,7 @@ package main
 // did when on) or any tab the strip shows, by name. The older switch keeps
 // its meaning, so nothing changes for anyone who never touches the new row:
 // homeTabsRemember on (the default) is "Last used tab"; off opens the tab
-// stored here, and with none stored, Main — exactly what off did before.
+// stored here, and with none stored, Front page.
 // Choosing a tab turns Remember off; choosing Last used turns it on, so the
 // L2 sheet's Remember switch and this row never disagree.
 //
@@ -22,9 +22,9 @@ const homeTabsStartLast = "last"
 
 // homeTabsStartTab is the tab Home opens on among the visible ones: the last
 // used when Remember is on and it is still shown, else the chosen tab, else
-// Main, else the first tab.
+// Front page, else the first tab.
 func homeTabsStartTab(c *Config, vis []string) string {
-	start := homeTabMain
+	start := homeTabFront
 	if homeTabsRemember(c) {
 		if last := homeTabsCustom(c, homeTabLastKey); homeTabIndexIn(vis, last) >= 0 {
 			start = last
@@ -46,7 +46,7 @@ func homeTabsStartValue(c *Config) string {
 	if chosen := homeTabsCustom(c, homeTabsStartKey); chosen != "" {
 		return chosen
 	}
-	return homeTabMain
+	return homeTabFront
 }
 
 // homeTabsStartOptions are Last used, then every tab the strip shows.

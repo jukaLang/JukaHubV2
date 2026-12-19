@@ -53,6 +53,12 @@ const (
 func dolphinBoostOptions(options map[string]string) {
 	options["dolphin_shader_compilation_mode"] = "3"
 	options["dolphin_wait_for_shaders"] = "disabled"
+	// Faster loading (loadboost.go): the boost writes the same load options
+	// the "Faster game loading" setting writes at every start, so a boosted
+	// game loads faster even with the setting off.
+	for _, o := range fastLoadDolphinOpts() {
+		options[o.Key] = o.Value
+	}
 }
 
 // dolphinVideoLabel names a driver for the card.

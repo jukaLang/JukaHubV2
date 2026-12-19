@@ -87,6 +87,28 @@ func ytSubsList() []ytSub {
 	return append([]ytSub(nil), ytSubsStore.subs...)
 }
 
+// ytSubsSig fingerprints the subscribed channels for the For you feed's
+// input signature, without copying the list.
+func ytSubsSig() uint64 {
+	loadYtSubs()
+	ytSubsStore.mu.Lock()
+	defer ytSubsStore.mu.Unlock()
+	h := uint64(1469598103934665603)
+	mix := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h ^= uint64(s[i])
+			h *= 1099511628211
+		}
+		h ^= 0xff
+		h *= 1099511628211
+	}
+	for _, s := range ytSubsStore.subs {
+		mix(s.ID)
+		mix(strings.ToLower(strings.TrimSpace(s.Name)))
+	}
+	return h
+}
+
 func ytSubscribed(channelID string) bool {
 	channelID = strings.TrimSpace(channelID)
 	if !ytChannelIDValid(channelID) {

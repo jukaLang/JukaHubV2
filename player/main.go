@@ -2429,8 +2429,9 @@ func main() {
 				// Scrolling is input too: the wheel used to leave the idle clock
 				// running, so a long read with the wheel ended in the screensaver.
 				frameRateCtrl.NotifyInput()
-				// A ringing alarm is modal: nothing behind it scrolls.
-				if alarmFiringActive() {
+				// A ringing alarm and the in-game overlay over a paused game
+				// are modal: nothing behind them scrolls.
+				if alarmFiringActive() || gameAssistOverlayActive() {
 					continue
 				}
 				if screensaverWakeOnPress() {
@@ -2720,6 +2721,12 @@ func main() {
 				if (emuPickOpen() || homeTabsItemSheetActive()) && e.Button != sdl.BUTTON_LEFT {
 					continue
 				}
+				// The in-game overlay over a paused game owns the pointer:
+				// no button reaches the scene behind it. Left clicks are
+				// handled below, where the floating video's own targets are.
+				if gameAssistOverlayActive() && e.Button != sdl.BUTTON_LEFT {
+					continue
+				}
 				// A right click is the mouse's Select on the Browser: it opens the
 				// menu over the page and closes it again (brw_menu.go).
 				if e.Button == sdl.BUTTON_RIGHT && e.Type == sdl.MOUSEBUTTONDOWN && brwMenuRightClick(config) {
@@ -2749,6 +2756,15 @@ func main() {
 					// while it listens a click anywhere, release included
 					// (voiceorb.go).
 					if voiceOrbMouse(e.Type == sdl.MOUSEBUTTONDOWN, mx, my, config) {
+						continue
+					}
+					// Over the paused game the in-game overlay owns the screen:
+					// its floating video takes a tap (pause/resume, close), and
+					// nothing else is pressed behind the overlay.
+					if gameAssistOverlayActive() {
+						if e.Type == sdl.MOUSEBUTTONDOWN {
+							handleVideoMiniClick(mx, my, config)
+						}
 						continue
 					}
 					// The release of a click the emulator picker took is its
@@ -4859,7 +4875,12 @@ func main() {
 			// shown here, where the toast state belongs.
 			timelapseDrainNotice()
 			renderHTML5GameInApp(renderer, config)
-			renderToast(renderer, config)
+			if !gameAssistOverlayActive() {
+				// Over a paused game gameAssistRender draws the toast above the
+				// overlay itself (toasts from the in-game menu, video overlay and
+				// assistant used to be painted under its opaque backdrop).
+				renderToast(renderer, config)
+			}
 			renderVolumeHUD(renderer, config)
 			// The FN switch's own on/off card (fnhud.go), where the stock OSD's
 			// pop-up would be: the stock one is the firmware service's and can

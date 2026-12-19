@@ -1273,6 +1273,15 @@ static int arrayGet(void *env, void *arr, int32_t idx, char *elem, uint64_t *out
     }
     data = apak_jniArrayData((ApakJObject *)arr, &len, &et);
     if (!data || idx < 0 || idx >= len) {
+        if (getenv("ANDROIDPAK_ARRAY_DEBUG")) {
+            int k;
+            fprintf(stderr, "[androidrt][array] read oob idx=%d len=%d et=%c data=%p class=%s\n", idx, len, et ? et : '?',
+                    data, apak_jniObjectClassName((ApakJObject *)arr));
+            for (k = g_depth - 1; k >= 0 && k >= g_depth - 6; k--)
+                if (g_stackName[k])
+                    fprintf(stderr, "[androidrt][array]   frame %s.%s\n",
+                            g_stackName[k]->owner ? g_stackName[k]->owner->name : "?", g_stackName[k]->name);
+        }
         throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "array read past the end");
         return -1;
     }
@@ -2417,6 +2426,15 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         if (!traceTried) {
             traceTried = 1;
             trace = getenv("ANDROIDPAK_TRACE");
+        }
+        {
+            static const char *tc;
+            static int tcTried;
+            const DexMethod *caller0 = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
+            if (!tcTried) { tcTried = 1; tc = getenv("ANDROIDPAK_TRACE_CALLER"); }
+            if (tc && *tc && caller0 && caller0->owner && strstr(caller0->owner->name, tc))
+                fprintf(stderr, DEX_TAG "inner %s.%s -> %s.%s%s\n", caller0->owner->name, caller0->name,
+                        m->owner ? m->owner->name : "?", m->name, m->sig);
         }
         if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace))) {
             /* The caller is what makes a trace actionable: the method that

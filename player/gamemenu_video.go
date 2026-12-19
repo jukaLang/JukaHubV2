@@ -66,33 +66,96 @@ func gmVideoFilterEntries(entries []FileEntry) []FileEntry {
 	return out
 }
 
-// gmVideoRow is one line of the picker: the stop row, a parent/folder row, or
-// a video file.
+// gmVideoAction is what a picker row does besides opening a folder or playing
+// a file: the playback controls listed above the files while a video is up.
+type gmVideoAction uint8
+
+const (
+	gmVideoActNone gmVideoAction = iota
+	gmVideoActPlayPause
+	gmVideoActSeekBack
+	gmVideoActSeekForward
+	gmVideoActStop
+)
+
+// gmVideoRow is one line of the picker: a playback control, a parent/folder
+// row, or a video file.
 type gmVideoRow struct {
-	Name  string
-	Path  string
-	IsDir bool
-	Stop  bool
+	Name   string
+	Path   string
+	IsDir  bool
+	Action gmVideoAction
+}
+
+// gmVideoActionLabel is a control row's words for the player state. Pure.
+func gmVideoActionLabel(a gmVideoAction, paused bool) string {
+	switch a {
+	case gmVideoActPlayPause:
+		if paused {
+			return "Resume video"
+		}
+		return "Pause video"
+	case gmVideoActSeekBack:
+		return "Back 10 seconds"
+	case gmVideoActSeekForward:
+		return "Forward 10 seconds"
+	case gmVideoActStop:
+		return "Stop video"
+	}
+	return ""
+}
+
+// gmVideoActionRows are the playback controls shown at the top of the picker
+// while a video is in the floating window. Pure.
+func gmVideoActionRows(active, paused bool) []gmVideoRow {
+	if !active {
+		return nil
+	}
+	return []gmVideoRow{
+		{Name: gmVideoActionLabel(gmVideoActPlayPause, paused), Action: gmVideoActPlayPause},
+		{Name: gmVideoActionLabel(gmVideoActSeekBack, false), Action: gmVideoActSeekBack},
+		{Name: gmVideoActionLabel(gmVideoActSeekForward, false), Action: gmVideoActSeekForward},
+	}
+}
+
+// gmVideoRowLabel is the words drawn for a row: a pause control follows the
+// video's current state, the other controls keep the names loaded for them.
+func gmVideoRowLabel(row gmVideoRow) string {
+	if row.Action == gmVideoActPlayPause {
+		return gmVideoActionLabel(row.Action, playerPhase() == "paused")
+	}
+	if row.Action != gmVideoActNone {
+		return gmVideoActionLabel(row.Action, false)
+	}
+	return row.Name
 }
 
 var gmv struct {
-	open    bool
-	at      time.Time
-	root    string
-	dir     string
-	lastDir string
-	rows    []gmVideoRow
-	sel     int
-	page    int
-	err     string
+	open        bool
+	at          time.Time
+	root        string
+	dir         string
+	lastDir     string
+	rows        []gmVideoRow
+	sel         int
+	page        int
+	err         string
+	videoActive bool   // rows include the playback controls for a video
+	path        string // the overlay video's page URL/path, to stop it on close
 }
 
 // gmVideoPickActive reports whether the picker is open for this opening of
 // the overlay; one left from an overlay that closed some other way is gone.
+// When the video ended or was closed while the picker was up, the control rows
+// are taken away so the list matches the player again.
 func gmVideoPickActive() bool {
 	if gmv.open && (!gaOverlay.active || !gmv.at.Equal(gaOverlay.openedAt)) {
 		gmv.open = false
 		gmv.rows = nil
+		return false
+	}
+	if gmv.open && gmv.videoActive != (playerPhase() != "idle") {
+		gmVideoPickLoad(appConfig)
 	}
 	return gmv.open
 }
@@ -103,24 +166,41 @@ func gmVideoPickCancel() {
 	gmv.err = ""
 }
 
-// gmVideoOverlayCleanup closes the picker and stops a floating video when the
-// in-game overlay goes away: JukaHub cannot draw over the live game, so its
-// sound must not keep playing there. Main thread, from gaClose.
+// gmVideoOverlayCleanup closes the picker and stops the overlay's video when
+// the in-game overlay goes away: JukaHub cannot draw over the live game, so
+// its sound must not keep playing there. Main thread, from gaClose.
 func gmVideoOverlayCleanup() {
 	gmv.open = false
 	gmv.rows = nil
-	if videoMiniActive() && playerPhase() != "idle" {
-		StopEmbeddedPlayback()
+	gmv.videoActive = false
+	// Stop only the session this overlay started: a different video that
+	// happens to be playing is not ours to end. Ownership follows the
+	// playback session's page URL, so a lost mini flag cannot leave the
+	// overlay's sound running under the live game.
+	if gmv.path != "" && playerPhase() != "idle" {
+		if sess := playbackCurrentSession(); sess != nil && sess.pageURL == gmv.path {
+			StopEmbeddedPlayback()
+		}
 	}
+	gmv.path = ""
+	gaLink.video.Store(0)
 }
 
 // gmVideoMenuLabel is the Video overlay row's label and second line.
 func gmVideoMenuLabel() (string, string) {
-	if playerPhase() != "idle" {
-		if title, ok := currentMediaTitle(); ok && strings.TrimSpace(title) != "" {
-			return "Video overlay", "Playing: " + title + " · A choose another"
+	phase := playerPhase()
+	if phase != "idle" {
+		state := "Playing"
+		switch phase {
+		case "paused":
+			state = "Paused"
+		case "downloading":
+			state = "Loading"
 		}
-		return "Video overlay", "Playing in the bottom-right corner · A choose another"
+		if title, ok := currentMediaTitle(); ok && strings.TrimSpace(title) != "" {
+			return "Video overlay", state + ": " + title + " · A choose another"
+		}
+		return "Video overlay", state + " in the bottom-right corner · A choose another"
 	}
 	return "Video overlay", "Play a video in the bottom-right corner"
 }
@@ -148,7 +228,11 @@ func gmVideoPickOpen(config *Config) {
 
 // gmVideoPickLoad reads gmv.dir and fills the picker rows. Main thread.
 func gmVideoPickLoad(config *Config) {
-	rows := make([]gmVideoRow, 0, 16)
+	phase := playerPhase()
+	active := phase != "idle"
+	controls := phase == "playing" || phase == "paused"
+	rows := make([]gmVideoRow, 0, 20)
+	rows = append(rows, gmVideoActionRows(controls, phase == "paused")...)
 	if gmv.dir != gmv.root {
 		if parent, err := existingDirWithin(gmv.root, filepath.Dir(gmv.dir)); err == nil {
 			rows = append(rows, gmVideoRow{Name: "..", Path: parent, IsDir: true})
@@ -163,9 +247,10 @@ func gmVideoPickLoad(config *Config) {
 	for _, e := range gmVideoFilterEntries(list) {
 		rows = append(rows, gmVideoRow{Name: e.Name, Path: e.Path, IsDir: e.IsDir})
 	}
-	if playerPhase() != "idle" {
-		rows = append(rows, gmVideoRow{Name: "Stop video", Stop: true})
+	if active {
+		rows = append(rows, gmVideoRow{Name: gmVideoActionLabel(gmVideoActStop, false), Action: gmVideoActStop})
 	}
+	gmv.videoActive = active
 	gmv.rows = rows
 	if gmv.sel >= len(rows) {
 		gmv.sel = len(rows) - 1
@@ -227,46 +312,107 @@ func gmVideoPickPress(config *Config, b gaButton) {
 		PlayBackSound()
 		gmVideoPickCancel()
 		gaClose("the player went back", true)
+	case gaBtnR2:
+		// R2 works the video from the picker too, without closing the card.
+		if gmv.videoActive && gmVideoTogglePause() {
+			PlayActivateSound()
+		}
 	case gaBtnA:
 		if n == 0 {
 			PlayErrorSound()
 			return
 		}
 		row := gmv.rows[gmv.sel]
-		switch {
-		case row.Stop:
-			StopEmbeddedPlayback()
+		switch row.Action {
+		case gmVideoActPlayPause:
+			if gmVideoTogglePause() {
+				PlayActivateSound()
+			} else {
+				PlayErrorSound()
+			}
+		case gmVideoActSeekBack:
+			if gmVideoSeekSeconds(-10) {
+				PlayActivateSound()
+			} else {
+				PlayErrorSound()
+			}
+		case gmVideoActSeekForward:
+			if gmVideoSeekSeconds(10) {
+				PlayActivateSound()
+			} else {
+				PlayErrorSound()
+			}
+		case gmVideoActStop:
+			gmVideoStop()
 			gmVideoPickCancel()
 			ShowToast("Video overlay stopped", ToastKindInfo)
-		case row.IsDir:
-			dir, err := existingDirWithin(gmv.root, row.Path)
-			if err != nil {
-				PlayErrorSound()
-				ShowToast("Cannot open that folder: "+filesFriendlyError(err), ToastKindInfo)
-				return
-			}
-			gmv.dir, gmv.lastDir = dir, dir
-			gmv.sel, gmv.page = 0, 0
-			gmVideoPickLoad(config)
-			PlayActivateSound()
 		default:
-			path, err := regularFileWithin(gmv.root, row.Path)
-			if err != nil || !gameVideoIsFile(row.Name) {
-				PlayErrorSound()
-				msg := "Choose a video file"
+			switch {
+			case row.IsDir:
+				dir, err := existingDirWithin(gmv.root, row.Path)
 				if err != nil {
-					msg = "Cannot play that video: " + filesFriendlyError(err)
+					PlayErrorSound()
+					ShowToast("Cannot open that folder: "+filesFriendlyError(err), ToastKindInfo)
+					return
 				}
-				ShowToast(msg, ToastKindInfo)
-				return
+				gmv.dir, gmv.lastDir = dir, dir
+				gmv.sel, gmv.page = 0, 0
+				gmVideoPickLoad(config)
+				PlayActivateSound()
+			default:
+				path, err := regularFileWithin(gmv.root, row.Path)
+				if err != nil || !gameVideoIsFile(row.Name) {
+					PlayErrorSound()
+					msg := "Choose a video file"
+					if err != nil {
+						msg = "Cannot play that video: " + filesFriendlyError(err)
+					}
+					ShowToast(msg, ToastKindInfo)
+					return
+				}
+				if !gmVideoStartOverlay(config, path) {
+					PlayErrorSound()
+					return
+				}
+				gmVideoPickCancel()
 			}
-			if !gmVideoStartOverlay(config, path) {
-				PlayErrorSound()
-				return
-			}
-			gmVideoPickCancel()
 		}
 	}
+}
+
+// gmVideoTogglePause pauses or resumes the video in the floating window. It
+// reports whether the player had a playing or paused video to act on.
+func gmVideoTogglePause() bool {
+	if !videoMiniVisible() {
+		return false
+	}
+	state := snapshotVideoState()
+	if state.phase != "playing" && state.phase != "paused" {
+		return false
+	}
+	vcSeekFlush()
+	ToggleVideoPlayback()
+	return true
+}
+
+// gmVideoSeekSeconds seeks the floating video by seconds. The seek is gathered
+// and committed by the player's normal tick (videoSyncPlaybackEnd).
+func gmVideoSeekSeconds(seconds float64) bool {
+	if !videoMiniVisible() {
+		return false
+	}
+	state := snapshotVideoState()
+	if state.duration <= 0 || (state.phase != "playing" && state.phase != "paused") {
+		return false
+	}
+	seekVideoBySeconds(state, seconds)
+	return true
+}
+
+// gmVideoStop ends the overlay's video and forgets that the overlay owned it.
+func gmVideoStop() {
+	StopEmbeddedPlayback()
+	gmv.path = ""
 }
 
 // gmVideoStartOverlay starts path in the floating mini window over the paused
@@ -279,8 +425,14 @@ func gmVideoStartOverlay(config *Config, path string) bool {
 	musicStopIfPlaying()
 	setPlaybackPageURL(path)
 	setPlaybackQueue(config, VideoInfo{})
+	// A feed or queue left armed on another screen must not start a video
+	// behind the paused game when this one ends (videoEndPlan).
+	shortsAutoplay = false
+	upNextAdvancePending = false
 	StartEmbeddedPlaybackAt(config, path, 0)
 	videoMiniShow()
+	gmv.path = path
+	gaLink.video.Store(time.Now().UnixNano())
 	title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	if strings.TrimSpace(title) == "" {
 		title = "Video"
@@ -309,6 +461,9 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		kicker += " · " + strconv.Itoa(gmv.sel+1) + " OF " + strconv.Itoa(n)
 	}
 	hint := "D-pad move · " + orbKeyName("A") + " play / open · " + orbKeyName("B") + " back"
+	if gmv.videoActive && playerPhase() != "downloading" {
+		hint += " · " + orbKeyName("R2") + " pause/play"
+	}
 	note := ""
 	if gmv.err != "" {
 		note = "Cannot read this folder: " + gmv.err
@@ -347,7 +502,19 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 	h := head + int32(shown)*(rowH+rowGap) + foot
 
-	card := sdl.Rect{X: (screenWidth - w) / 2, Y: (screenHeight - h) / 2, W: w, H: h}
+	cardX := (screenWidth - w) / 2
+	if videoMiniVisible() {
+		// Keep the picker's playback controls and type labels clear of the
+		// floating video in the bottom-right corner.
+		right := screenWidth - videoMiniMargin - videoMiniWidth() - pad
+		if cardX+w > right {
+			cardX = right - w
+		}
+		if cardX < pad {
+			cardX = pad
+		}
+	}
+	card := sdl.Rect{X: cardX, Y: (screenHeight - h) / 2, W: w, H: h}
 	fill := glassSheetFill()
 	fill.A = 240
 	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, orbBubbleRadius, fill)
@@ -371,7 +538,7 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		first = gmv.sel / rows * rows
 	}
 	stateW := int32(0)
-	for _, s := range []string{"Folder", "Video", "Stop"} {
+	for _, s := range []string{"Folder", "Video", "Stop", "Seek", "Player"} {
 		if tw, _, err := measureUIText(fonts.small, s); err == nil && int32(tw) > stateW {
 			stateW = int32(tw)
 		}
@@ -386,12 +553,16 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, orbBubbleRadius-4, 2, accent)
 		}
 		ty := r.Y + (r.H-fonts.bodyH)/2
-		label := row.Name
+		label := gmVideoRowLabel(row)
 		kind := "Video"
 		switch {
-		case row.Stop:
+		case row.Action == gmVideoActStop:
 			kind = "Stop"
-		case row.IsDir:
+		case row.Action == gmVideoActPlayPause:
+			kind = "Player"
+		case row.Action == gmVideoActSeekBack || row.Action == gmVideoActSeekForward:
+			kind = "Seek"
+		case row.Action == gmVideoActNone && row.IsDir:
 			kind = "Folder"
 			if row.Name != ".." {
 				label += "/"

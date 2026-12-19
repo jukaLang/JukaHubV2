@@ -360,7 +360,7 @@ func micOpenSDL(name, alsa string, live bool, rate int) (sdl.AudioDeviceID, erro
 	}
 	// No allowed changes: SDL converts whatever the device records into rate,
 	// 16-bit, two channels.
-	dev, err := sdl.OpenAudioDevice(name, true, &desired, &obtained, 0)
+	dev, err := sdlOpenAudioDeviceSafe(name, true, &desired, &obtained, 0)
 	if err != nil || dev == 0 {
 		if err == nil {
 			err = errors.New("SDL opened no device")

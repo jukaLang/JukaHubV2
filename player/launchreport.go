@@ -1484,6 +1484,9 @@ func (w *emuTileWatch) ended(waitErr error) {
 		report.LogLines = excerpt
 		report.LogPath = w.diag.outPath
 	}
+	// A launcher script whose output is thrown away says nothing in the log:
+	// its own lines name the program exit code 127 means (gamediag_script.go).
+	w.diag.addLauncherScriptIssue(&report, code)
 	secs := int(ran.Round(time.Second) / time.Second)
 	if secs < 1 {
 		secs = 1

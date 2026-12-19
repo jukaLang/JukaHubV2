@@ -31,7 +31,7 @@ device back exactly as it was.
 </p>
 
 <p align="center">
-  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/settings.png" alt="Theme options in Settings: 47 themes, animated GIF wallpapers, a liquid background, font scaling and high-contrast or colour-blind-safe palettes">
+  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/settings.png" alt="Theme options in Settings: 49 themes, animated GIF wallpapers, a liquid background, font scaling and high-contrast or colour-blind-safe palettes">
 </p>
 
 ## What is JukaHub?
@@ -230,6 +230,12 @@ so the labels can move.
 
 - **YouTube** — search, trending, Shorts, saved favourites, history, downloads
   and a Continue row, all from the thumb-friendly **Media** screen.
+- **Mini-window for watching videos in games** — hold **Select + L2** in a
+  game, open **Video overlay**, and pick a local video: it plays in a floating
+  mini-window in the bottom-right corner while the game stays paused. **R2**
+  pauses or resumes, **Left/Right** on the row seek 10 seconds, the picker
+  lists the same controls, **B** closes the video, and leaving the menu stops
+  it; the three-minute menu limit waits while the video plays.
 - **Music** — open any audio file and the player takes its folder: shuffle,
   repeat, a play-next queue, favourites that survive restarts, 0.75×–2× speed,
   a sleep timer, synced `.lrc` lyrics and a full-screen spectrum. Playback
@@ -303,7 +309,7 @@ so the labels can move.
 
 ### Make it yours
 
-- **47 themes**, animated GIF wallpapers, a **liquid background** that ripples
+- **49 themes**, animated GIF wallpapers, a **liquid background** that ripples
   where the focus lands, font scaling and high-contrast or colour-blind-safe
   palettes. [docs/THEMES.md](docs/THEMES.md) ·
   [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
@@ -374,9 +380,11 @@ grid. Every screen can also pick any of the colour themes on its own.
     <td width="50%" valign="top">
       <img src="screenshots/media.png" alt="The Media screen: video search, a row of tabs from For you to Podcasts, and Continue watching and Trending now rows of video thumbnails">
       <br>
-      <b>Media</b> — YouTube with Continue watching and Trending; Shorts,
-      Downloads, History, Favorites, Library, Live TV and Podcasts are tabs on
-      the same screen.
+      <b>Media</b> — YouTube with a personal For you feed (Picked for you,
+      Because you watched… and More from… built from your history, favorites,
+      subscriptions and searches), plus Continue watching, Trending, Shorts,
+      Downloads, History, Favorites, Library, Live TV and Podcasts on the same
+      screen.
     </td>
     <td width="50%" valign="top">
       <img src="screenshots/ambient.png" alt="The dock display: a large clock with the date and the next alarm under it, a Wi-Fi chip, and button hints for play, previous, next, sleep timer, screen off and exit">
@@ -650,6 +658,7 @@ sheet are drawn diagrams, not captures of a device.
 | [Game profiles](docs/GAME_PROFILES.md) | Windows games and scripts through Box64/Wine |
 | [Windows Apps](docs/WINDOWS_APPS.md) | Wine, Box64, WestonPack and the no-X11 display bridge |
 | [Android and the APK Store](docs/ANDROID.md) | APK verdicts, AndroidRT for native apps and games, the Android Translation Layer, what cannot run |
+| [What Android apps actually run](docs/ANDROID_APP_SUPPORT.md) | Open record of tested Android apps, evidence levels, limits and known blockers |
 | [Minecraft on AndroidRT](docs/ANDROID-MINECRAFT.md) | the one Android game tested end to end on a Smart Pro |
 | [J2ME](docs/J2ME.md) · [Java](docs/JAVA.md) · [Godot](docs/GODOT.md) | other app runtimes and what they need |
 | [Netplay and LAN play](docs/REMOTE_PLAY.md) | Remote Play, the watch party and rooms on your Wi-Fi |
@@ -673,7 +682,7 @@ sheet are drawn diagrams, not captures of a device.
 | [Game soundtracks](docs/SOUNDTRACKS.md) | NSF, SPC, GBS, VGM, SID and module music with covers and fades |
 | [Spatial audio](docs/SPATIAL_AUDIO.md) | virtual surround on headphones, wider speakers, games too |
 | [Ambient and dock](docs/AMBIENT.md) | the charging/idle clock, weather, now-playing, sleep timer |
-| [Home tabs](docs/HOME_TABS.md) | how Home is organised and how to rearrange it |
+| [Home tabs](docs/HOME_TABS.md) | how Home is organised (Front page, tabs, search bar) and how to rearrange it |
 | [Browser](docs/BROWSER.md) | the text web browser, bookmarks, downloads |
 | [Everyday apps](docs/EVERYDAY_APPS.md) | Tasks, Voice Memos, Paint, Stopwatch, Solitaire |
 | [Text and hex editor](docs/TEXT_EDITOR.md) · [Pads](docs/PADS.md) | editing files, and the sample sequencer |

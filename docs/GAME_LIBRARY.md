@@ -852,6 +852,13 @@ as itself); a plain `sh` script, one with no `#!` line and an interpreter the
 device lacks keep `sh`. The script's output goes to `gamediag/launcher.log` in
 JukaHub's data folder (emptied each launch); when a game closes within seconds,
 the launch card names what the script could not find and shows its last lines.
+A script that sends its own output to `/dev/null` leaves that log empty; when it
+stops with exit code 127 (the shell's "command not found"), JukaHub reads the
+script itself and checks the programs it runs by path and its `#!` line, so a
+missing interpreter such as `/usr/bin/python3` is named on the card even when
+the script kept no message (JH-3H2QK9). The same check runs in **Check why it
+won't start** before the first launch, and on an emulator started from the
+Emulators page.
 
 The launch card opens when a game closes within eight seconds with an error
 status, a finding or a log line that says loading failed, or after a signal
@@ -916,9 +923,12 @@ search).
 On a TrimUI (and any Linux), a game that stays highlighted in the library for
 about a third of a second — or the game on Home's Continue card — has its
 launch files asked into memory in the background: RetroArch, the core the
-launch will use and its `.info`, and the ROM when it is 64 MB or smaller
-(160 MB at most in all). The start that follows reads them from memory instead
-of the card. It gives way to everything else (lowest CPU and disk priority),
+launch will use and its `.info`, and the ROM when it is 64 MB or smaller —
+a larger disc image (GameCube, Wii, PS2, Xbox) only its first 48 MB when
+**Faster game loading** is on (160 MB at most in all). The start that follows reads them from memory instead
+of the card. A disc image larger than 64 MB used to be skipped whole;
+with **Faster game loading** (`fastGameLoad`, default on) its first 48 MB is
+read ahead instead. It gives way to everything else (lowest CPU and disk priority),
 stops when the highlight moves or a game starts, never runs while a game is
 playing or at 15 % battery or less off the charger, needs twice the files'
 size free in memory, and does not read the same file again within five
@@ -1086,6 +1096,17 @@ the image) and starts that; every later launch reuses it. RVZ, Dolphin's own
 compressed format (Dolphin on a PC converts to it), keeps a game much smaller
 than its ISO.
 
+How well a game runs is shown on the game's page (a chip in its details
+column) and in **Emulators → Smart Pro Compatibility**: on GameCube, Dolphin
+is Heavy on the A133P models and game-dependent on the Smart Pro S; on Wii it
+Runs poorly on the A133P models and is Heavy on the Smart Pro S. A per-game
+report, where a pack has one, wins over the tier. With **Faster game loading**
+on, each GameCube and Wii launch writes Dolphin's fast disc speed, skips the
+GameCube boot animation and boots a Wii disc straight into the game instead of
+the Wii menu (a value the player chose in RetroArch's own options stays), and
+the warm-up reads the first 48 MB of the disc image ahead. The "Dolphin's
+own" speed level keeps Dolphin's own load settings.
+
 - **The folders are made for you.** TrimUI's firmware has no GameCube or Wii
   folder, so JukaHub makes `Roms/GC` and `Roms/WII` on the card: at start-up,
   after Dolphin is set up, when **GameCube & Wii** is turned on, and when you
@@ -1237,6 +1258,15 @@ ISO. A stray `.bin` is not listed as a game. A `.zip` or `.7z` holding one of
 those images is listed, and the first launch unpacks it into JukaHub's cache
 and starts the image: ARMSX2 reads a real file, and RetroArch does not unpack
 an archive for it.
+
+How well a game runs is shown on the game's page and in **Emulators → Smart
+Pro Compatibility**: light PS2 games are game-dependent, with the 2D and
+menu-heavy ones at or near full speed on the A133P models; most 3D games are
+well below it, and the Smart Pro S does a little better. With **Faster game
+loading** on, every PS2 start skips the BIOS intro (`armsx2_fast_boot=enabled`,
+put back when RetroArch exits); a game in its accurate-timing retry after a
+crash still gets the intro. The warm-up reads the first 48 MB of a PS2 disc
+image ahead on the card.
 
 - **The BIOS is yours to add.** PS2 games need a BIOS dumped from your own
   console (a 4 MB file such as `SCPH-70012.bin`). Put it in `Bios/PS2` (or

@@ -578,14 +578,19 @@ func chatStreamSnapshot() chatStreamState {
 	return chatStream
 }
 
-// chatNextPrompt is the oldest question still waiting for an answer.
-func chatNextPrompt() (ChatMessage, bool) {
-	for _, msg := range chatTabMessages(chatTabAI) {
+// chatNextPrompt is the oldest question still waiting for an answer in tab.
+func chatNextPromptTab(tab chatTab) (ChatMessage, bool) {
+	for _, msg := range chatTabMessages(tab) {
 		if msg.Pending && msg.Error == "" && chatIsOwn(msg) {
 			return msg, true
 		}
 	}
 	return ChatMessage{}, false
+}
+
+// chatNextPrompt is the oldest Juka AI question still waiting for an answer.
+func chatNextPrompt() (ChatMessage, bool) {
+	return chatNextPromptTab(chatTabAI)
 }
 
 // chatAIRetryLater backs the next attempt off after a network failure.
@@ -679,6 +684,12 @@ func chatAICancelForWake() {
 // chatSyncAI starts an answer for the oldest queued question.
 func chatSyncAI(now time.Time) {
 	if chatAIBusy.Load() {
+		return
+	}
+	// Theme AI requests go to the same queue, one answer at a time.
+	if tp, ok := chatNextPromptTab(chatTabTheme); ok {
+		chatAIBusy.Store(true)
+		go themeAIRun(tp)
 		return
 	}
 	prompt, ok := chatNextPrompt()

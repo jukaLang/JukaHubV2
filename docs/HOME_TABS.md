@@ -7,8 +7,15 @@ its right. Between them, in the middle, sits a strip of tabs; both of its ends
 fade out so it melts into any wallpaper or liquid background. Each tab is a
 page of apps or games:
 
+A **search bar** sits above the page on every plain page view (the default
+Grid, Rows, List, Carousel and Compact), so finding an app, game, file or web
+result is one Up press or tap away. The Library, Backdrop and Minimal views
+keep their whole canvas, and folder sub-pages keep their Back line. Y (or /)
+searches from anywhere, as before.
+
 | Tab | What it holds |
 | --- | --- |
+| **Front page** | The first tab, made for finding things: a Search tile, what Continue resumes (and today's challenge), shortcuts that jump straight to every other tab on the strip, the hub's everyday apps, recent items and up to four favourites (when the Favourites tab is shown). It refreshes every few seconds while open, like Recent. |
 | **Recent** | What Continue resumes, the games you played last (with their covers), then the apps you opened last. |
 | **Main** | The games you pinned to Home (with a *Pinned* badge), then Settings and **All apps** (the Start menu flattened into one grid, see [CONTROLS.md](CONTROLS.md#start-menu)), **Discord** — the community chat, the third app — then Trophies (JukaHub's own achievements), RetroAchievements (where supported), Chat, Browser, the **Store**, Tools, Files, Bluetooth and Wi-Fi where the device has them, and Phone (the companion's pairing code) while it is running. |
 | **Games** | Your consoles (with covers and game counts), JukaHub's own games, PS / Xbox Remote Play, Steam, Minecraft, PortMaster, Windows Apps, the Emulators page and the whole Games library. |
@@ -31,10 +38,11 @@ Home layout switches to Tabs and back.
 | Pad | Keyboard | Does |
 | --- | --- | --- |
 | L1 / R1 | Shift+Tab / Tab, PgUp / PgDn | Previous / next tab (wraps round) |
-| D-pad | Arrows | Move through the page; Up from the top row reaches the tab strip |
+| D-pad | Arrows | Move through the page; Up from the top row reaches the search bar, and Up again the tab strip (or the top bar when the strip is at the bottom) |
 | Left / Right on the strip | Arrows | Change tab |
 | A | Enter | Open the item; a folder opens as a page of its own |
 | A on the strip | Enter | Change the page's view |
+| A on the search bar | Enter | Open the search sheet (the on-screen keyboard comes up with it on a handheld or a pad press) |
 | B | Esc | Leave a folder for the tab it is in |
 | X | X | The item's options: favourite, add to a collection… |
 | Y | / | Search |
@@ -43,8 +51,9 @@ Home layout switches to Tabs and back.
 | Start | F10 | Start menu |
 
 With a mouse or a touch screen: tap a tab to open it (tap the active one to
-change its view), tap a tile to open it, right-click a tile for its options,
-and the wheel walks the page.
+change its view), tap the search bar or the Front page's Search tile to
+search, tap a tile to open it, right-click a tile for its options, and the
+wheel walks the page.
 
 Each tab remembers where its focus was, and Home opens on the tab you left it
 on (Settings → Theme & look → Remember last tab).
@@ -169,15 +178,15 @@ Stored in `jukauser.json` (the `Custom` variables):
 | `homeArrangement` | `"tabs"` | The Home layout. Unset means Tabs; `"custom"` is Standard. `"jukaos"` and `"v2"` also mean Tabs. |
 | `homeTabViews` | `"games=row;main=grid;col:abc=list;store=compact"` | The view of each tab (by tab ID) and folder (`store`, `col:<id>`). Views: `grid`, `row`, `list`, `carousel`, `compact`, `backdrop`, `minimal`, `library`. |
 | `homeTabViewsLibrary` | `"games=grid"` | The same, kept for while the Library theme is on; a page it does not name is in the `library` view. |
-| `homeTabsShown` | `"recent,main,games,-entertainment,smarthome,favourites,collections,tools"` | The tabs in their order; `-` hides one. A tab the value does not name is added at the end — shown, except `tools`, which stays hidden until named. |
+| `homeTabsShown` | `"front,recent,main,games,-entertainment,smarthome,favourites,collections,tools"` | The tabs in their order; `-` hides one. A value written before Front page existed gets `front` put at the front, leaving the rest of the order alone; any other tab the value does not name is added at the end — shown, except `tools`, which stays hidden until named. Name `-front` yourself to hide Front page. |
 | `homeTabsGridRing` | `"false"` | Grid selection ring: the ring round the selected tile (default on). |
-| `homeTabsRemember` | `"true"` | Open on the last tab (default on). Off, Home opens on the `homeTabsStart` tab, else Main. |
-| `homeTabsStart` | `"games"` | Settings → Theme & look → Start on: the tab Home opens on while `homeTabsRemember` is off. Choosing "Last used tab" there turns `homeTabsRemember` on; choosing a tab turns it off. Unset means Main (the old behaviour). |
+| `homeTabsRemember` | `"true"` | Open on the last tab (default on). Off, Home opens on the `homeTabsStart` tab, else Front page. |
+| `homeTabsStart` | `"games"` | Settings → Theme & look → Start on: the tab Home opens on while `homeTabsRemember` is off. Choosing "Last used tab" there turns `homeTabsRemember` on; choosing a tab turns it off. Unset means Front page. |
 | `homeTabLast` | `"games"` | The tab to come back to (bookkeeping, not exported as a setting). |
 | `homeTabsEmuClean` | `"auto"` | Games tab: `auto` (default) hides consoles with no games and badges the ones without an emulator; `all` lists every console with an emulator. Settings → Theme & look → Hide emulators without games. |
 
-Tab IDs: `recent`, `main`, `games`, `entertainment`, `favourites`,
-`collections`, `tools`.
+Tab IDs: `front`, `recent`, `main`, `games`, `entertainment`, `smarthome`,
+`favourites`, `collections`, `tools`.
 
 Collections, and favourites that are not games, are kept in
 `collections.json` in the data folder, written atomically with a `.bak`

@@ -86,6 +86,11 @@ func displayTuneSoftSync(c *Config) {
 		}
 	}
 	s.on = s.contrast != 0 || s.exposure != 0 || s.temp != 0
+	// Night mode (nightmode.go) lays a warm tint on top of the saved picture.
+	if nightModeActive() {
+		s.temp = nightModeTemp
+		s.on = true
+	}
 }
 
 // displayTuneSoftRender draws the layer over the finished frame, and after a

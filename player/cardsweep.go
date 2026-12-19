@@ -37,6 +37,9 @@ package main
 // is removed until the user confirms the list on screen.
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,15 +52,29 @@ import (
 // The group ids. They are stable because the screen remembers which groups
 // are switched on.
 const (
-	cardSweepSwap     = "swap"
-	cardSweepBackups  = "backups"
-	cardSweepLogs     = "logs"
-	cardSweepJunk     = "junk"
-	cardSweepCaches   = "caches"
-	cardSweepVersions = "versions"
-	cardSweepUpdates  = "updates"
-	cardSweepHelpers  = "helpers"
+	cardSweepSwap       = "swap"
+	cardSweepBackups    = "backups"
+	cardSweepLogs       = "logs"
+	cardSweepJunk       = "junk"
+	cardSweepCaches     = "caches"
+	cardSweepVersions   = "versions"
+	cardSweepUpdates    = "updates"
+	cardSweepHelpers    = "helpers"
+	cardSweepDuplicates = "duplicates"
+	cardSweepLarge      = "large"
+	cardSweepEmpty      = "empty"
 )
+
+// cardSweepLargeBytes is the size a file needs to show in the large-files
+// review group.
+const cardSweepLargeBytes int64 = 200 << 20
+
+// cardSweepDefaultOn reports whether a group starts switched on. Duplicate
+// and large files are off until the person reviews them; every safe group is
+// on.
+func cardSweepDefaultOn(id string) bool {
+	return id != cardSweepDuplicates && id != cardSweepLarge
+}
 
 const (
 	// cardSweepMaxEntries bounds the junk walk.
@@ -85,9 +102,17 @@ type cardSweepRoots struct {
 	Now        time.Time
 }
 
+// cardSweepFolderUse is one top-level folder's share of the card.
+type cardSweepFolderUse struct {
+	Name  string
+	Bytes int64
+	Files int
+}
+
 // cardSweepResult is one finished scan.
 type cardSweepResult struct {
 	Groups   []cardSweepGroup
+	Folders  []cardSweepFolderUse
 	ReadOnly bool
 	Free     int64
 	Total    int64
@@ -204,6 +229,9 @@ func cardSweepScanAll(roots cardSweepRoots) cardSweepResult {
 		}
 		res.ReadOnly = cardTidyReadOnly(target)
 	}
+	if roots.CardRoot != "" && dirExists(roots.CardRoot) {
+		res.Folders = cardSweepFolderBreakdown(roots.CardRoot)
+	}
 	return res
 }
 
@@ -228,6 +256,12 @@ func cardSweepBuildGroups(roots cardSweepRoots) []cardSweepGroup {
 			Detail: "Staged downloads and old install and erase folders"},
 		{ID: cardSweepHelpers, Title: "Helper downloads", Icon: "download",
 			Detail: "Half-downloaded or unpacked yt-dlp and ffmpeg files in required"},
+		{ID: cardSweepDuplicates, Title: "Duplicate files", Icon: "copy",
+			Detail: "Extra copies of the same file in your game and media folders; one copy stays"},
+		{ID: cardSweepLarge, Title: "Large files (review)", Icon: "disk",
+			Detail: "Files over 200 MB in your game and media folders; check the list first"},
+		{ID: cardSweepEmpty, Title: "Empty folders", Icon: "folder",
+			Detail: "Empty folders left in your game and media folders"},
 	}
 	idx := map[string]int{}
 	for i := range groups {
@@ -263,6 +297,10 @@ func cardSweepBuildGroups(roots cardSweepRoots) []cardSweepGroup {
 			g.Paths = append(g.Paths, p)
 			g.Bytes += bytes
 			g.Count += count
+			if id == cardSweepEmpty {
+				// An empty folder has no files; it still counts as one item.
+				g.Count++
+			}
 			claimedDirs = append(claimedDirs, p)
 			return true
 		}
@@ -430,6 +468,15 @@ func cardSweepBuildGroups(roots cardSweepRoots) []cardSweepGroup {
 		cardSweepCollectJunk(junkRoot, addPath)
 	}
 
+	// 10. Content-folder review groups: duplicates, large files, empty folders.
+	cardSweepCollectContent(roots, addPath)
+	if len(groups[idx[cardSweepDuplicates]].Paths) > 0 {
+		groups[idx[cardSweepDuplicates]].Note = "One copy of each file stays; only the extra copies are listed."
+	}
+	if len(groups[idx[cardSweepLarge]].Paths) > 0 {
+		groups[idx[cardSweepLarge]].Note = "These may be games or videos you still want. Check the list before cleaning."
+	}
+
 	// Clear paths of empty groups so the screen can show "Nothing".
 	for i := range groups {
 		if groups[i].Count == 0 {
@@ -561,6 +608,206 @@ func cardSweepTreeSize(dir string) (int64, int) {
 	return bytes, count
 }
 
+// cardSweepContentRoots lists the content folders at the card's top.
+func cardSweepContentRoots(roots cardSweepRoots) []string {
+	if roots.CardRoot == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(roots.CardRoot)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 || !cardTidyIsTree(e.Name()) {
+			continue
+		}
+		out = append(out, filepath.Join(roots.CardRoot, e.Name()))
+	}
+	return out
+}
+
+// cardSweepHashFile returns the SHA-256 of a file's contents.
+func cardSweepHashFile(path string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), true
+}
+
+// cardSweepReviewSafeTree reports whether duplicate and large-file review may
+// look in a content folder. Saves, BIOS and Overlays are never offered as
+// duplicates or large files: a copy there may be needed.
+func cardSweepReviewSafeTree(name string) bool {
+	switch strings.ToLower(name) {
+	case "saves", "bios", "overlays":
+		return false
+	}
+	return true
+}
+
+// cardSweepCollectContent finds empty folders, large files and duplicate files
+// in the content trees (Roms, Music, Audiobooks, Videos, Pictures, Screenshots,
+// Saves, BIOS, Overlays). Duplicates and large files are limited to the safe
+// folders; empty folders are found everywhere. It never follows a symlink and
+// stays bounded.
+func cardSweepCollectContent(roots cardSweepRoots, add func(id, p string) bool) {
+	dirs := cardSweepContentRoots(roots)
+	if len(dirs) == 0 {
+		return
+	}
+	type contentFile struct {
+		path string
+		size int64
+	}
+	var files []contentFile
+	var emptyDirs []string
+	seen := 0
+	var walk func(dir string, depth int, review bool)
+	walk = func(dir string, depth int, review bool) {
+		if depth > cardSweepMaxDepth || seen > cardSweepMaxEntries {
+			return
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		if len(entries) == 0 {
+			if depth > 0 {
+				emptyDirs = append(emptyDirs, dir)
+			}
+			return
+		}
+		for _, e := range entries {
+			seen++
+			if seen > cardSweepMaxEntries {
+				return
+			}
+			if e.Type()&fs.ModeSymlink != 0 {
+				continue
+			}
+			full := filepath.Join(dir, e.Name())
+			if e.IsDir() {
+				if strings.EqualFold(e.Name(), "__MACOSX") {
+					continue
+				}
+				walk(full, depth+1, review)
+				continue
+			}
+			if !review {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			files = append(files, contentFile{full, info.Size()})
+		}
+	}
+	for _, d := range dirs {
+		walk(d, 0, cardSweepReviewSafeTree(filepath.Base(d)))
+	}
+	for _, d := range emptyDirs {
+		add(cardSweepEmpty, d)
+	}
+	for _, f := range files {
+		if f.size >= cardSweepLargeBytes {
+			add(cardSweepLarge, f.path)
+		}
+	}
+	// Duplicates: only files of the same non-zero size are hashed.
+	bySize := map[int64][]string{}
+	for _, f := range files {
+		if f.size > 0 {
+			bySize[f.size] = append(bySize[f.size], f.path)
+		}
+	}
+	var sizes []int64
+	for size, list := range bySize {
+		if len(list) > 1 {
+			sizes = append(sizes, size)
+		}
+	}
+	sort.Slice(sizes, func(i, j int) bool { return sizes[i] > sizes[j] })
+	for _, size := range sizes {
+		list := bySize[size]
+		sort.Strings(list)
+		firstByHash := map[string]string{}
+		for _, p := range list {
+			h, ok := cardSweepHashFile(p)
+			if !ok {
+				continue
+			}
+			if _, exists := firstByHash[h]; !exists {
+				firstByHash[h] = p
+				continue
+			}
+			add(cardSweepDuplicates, p)
+		}
+	}
+}
+
+// cardSweepFolderBreakdown sizes the card's top-level folders, biggest first,
+// bounded so a huge card does not hold the scan up. Hidden folders and
+// System Volume Information are left out.
+func cardSweepFolderBreakdown(cardRoot string) []cardSweepFolderUse {
+	entries, err := os.ReadDir(cardRoot)
+	if err != nil {
+		return nil
+	}
+	const maxFolders = 6
+	budget := 200000
+	var out []cardSweepFolderUse
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 || strings.HasPrefix(name, ".") || strings.EqualFold(name, "System Volume Information") {
+			continue
+		}
+		use := cardSweepFolderUse{Name: name}
+		_ = filepath.WalkDir(filepath.Join(cardRoot, name), func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.Type()&fs.ModeSymlink != 0 {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if budget <= 0 {
+				return fs.SkipAll
+			}
+			budget--
+			if !d.IsDir() && d.Type().IsRegular() {
+				if info, err := d.Info(); err == nil {
+					use.Bytes += info.Size()
+					use.Files++
+				}
+			}
+			return nil
+		})
+		if use.Files > 0 || use.Bytes > 0 {
+			out = append(out, use)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Bytes != out[j].Bytes {
+			return out[i].Bytes > out[j].Bytes
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > maxFolders {
+		out = out[:maxFolders]
+	}
+	return out
+}
+
 // cardSweepPathSafe is the last guard before scanning or removing a path: it
 // must sit inside one of the JukaHub or card folders and never be any folder
 // root itself.
@@ -594,10 +841,11 @@ func cardSweepPathSafe(p string, roots cardSweepRoots) bool {
 
 // cardSweepDeleteResult is what one clean removed.
 type cardSweepDeleteResult struct {
-	Freed      int64
-	Removed    int
-	Failed     int
-	FirstError string
+	Freed        int64
+	Removed      int
+	Failed       int
+	FirstError   string
+	RemovedPaths []string
 }
 
 // cardSweepDelete removes the paths of the selected groups. Every path is
@@ -646,10 +894,50 @@ func cardSweepDelete(groups []cardSweepGroup, on map[string]bool, roots cardSwee
 			}
 			res.Removed++
 			res.Freed += size
+			if len(res.RemovedPaths) < 500 {
+				res.RemovedPaths = append(res.RemovedPaths, p)
+			}
 		}
 	}
 	logInfo("cardsweep", "card clean-up removed %d items (%s), %d failed", res.Removed, formatSize(res.Freed), res.Failed)
 	return res
+}
+
+// cardSweepReportName is the report file saved in the data folder after a
+// clean, so the person can see exactly what went.
+const cardSweepReportName = "card-cleanup-report.txt"
+
+// cardSweepWriteReport writes the last clean's report and returns its path
+// (empty when it could not be written).
+func cardSweepWriteReport(roots cardSweepRoots, res cardSweepDeleteResult, sel []cardSweepGroup) string {
+	if roots.DataDir == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "JukaHub card clean-up report\nTime: %s\n", time.Now().Format(time.RFC3339))
+	fmt.Fprintf(&b, "Removed: %d items, freed %s\n", res.Removed, formatSize(res.Freed))
+	if res.Failed > 0 {
+		fmt.Fprintf(&b, "Failed: %d (%s)\n", res.Failed, firstLine(res.FirstError))
+	}
+	b.WriteString("\nGroups selected:\n")
+	for _, g := range sel {
+		fmt.Fprintf(&b, "- %s: %s, %s\n", g.Title, formatSize(g.Bytes), pluralizeCount(g.Count, "file", "files"))
+	}
+	b.WriteString("\nRemoved paths:\n")
+	for _, p := range res.RemovedPaths {
+		b.WriteString(p + "\n")
+	}
+	if res.Removed > len(res.RemovedPaths) {
+		fmt.Fprintf(&b, "...and %d more\n", res.Removed-len(res.RemovedPaths))
+	}
+	if err := os.MkdirAll(roots.DataDir, 0o755); err != nil {
+		return ""
+	}
+	path := filepath.Join(roots.DataDir, cardSweepReportName)
+	if err := AtomicWrite(path, []byte(b.String()), 0o644); err != nil {
+		return ""
+	}
+	return path
 }
 
 // cardSweepTotal sums the bytes and files of the selected groups.
