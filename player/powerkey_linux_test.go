@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestPowerKeyStockKeymonRunningAt(t *testing.T) {
@@ -57,5 +58,40 @@ func TestPowerKeyGrabDevicesReportsARefusedGrab(t *testing.T) {
 	}()
 	if powerKeyGrabDevices(true) {
 		t.Fatal("a regular file cannot be grabbed, yet the grab was reported as done")
+	}
+}
+
+func TestPowerKeyStockKeymonSnapshotSkipsTheWalkWhileNoneRuns(t *testing.T) {
+	procRoot := t.TempDir()
+	powerKeyKeymonSnapshot.pid, powerKeyKeymonSnapshot.scanAt = "", time.Time{}
+	t0 := time.Now()
+	if powerKeyStockKeymonSnapshotAt(procRoot, t0) {
+		t.Fatal("no keymon, yet reported running")
+	}
+	// A keymon appears: the key-down path sees it at once, the snapshot after
+	// the rescan interval.
+	pidDir := filepath.Join(procRoot, "77")
+	if err := os.Mkdir(pidDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(pidDir, "comm"), []byte("keymon\n"), 0o644)
+	_ = os.Symlink(powerKeyStockKeymonPath, filepath.Join(pidDir, "exe"))
+	if !powerKeyStockKeymonRunningAt(procRoot) {
+		t.Fatal("the full look must see a new keymon")
+	}
+	if powerKeyStockKeymonSnapshotAt(procRoot, t0.Add(time.Second)) {
+		t.Fatal("snapshot walked /proc again inside the rescan interval")
+	}
+	if !powerKeyStockKeymonSnapshotAt(procRoot, t0.Add(powerKeyKeymonRescan+time.Second)) {
+		t.Fatal("snapshot missed the keymon after the rescan interval")
+	}
+	// Known pid: one readlink; gone when the process is.
+	if !powerKeyStockKeymonSnapshotAt(procRoot, t0.Add(powerKeyKeymonRescan+2*time.Second)) {
+		t.Fatal("known pid not confirmed")
+	}
+	_ = os.RemoveAll(pidDir)
+	if powerKeyStockKeymonSnapshotAt(procRoot, t0.Add(powerKeyKeymonRescan+3*time.Second)) {
+		// A fresh scan right after the pid vanished finds nothing.
+		t.Fatal("a vanished keymon still reported running")
 	}
 }

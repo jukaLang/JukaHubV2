@@ -676,7 +676,7 @@ func powerKeyTick(config *Config, parked bool) {
 	if now.Sub(powerKeyTickAt) >= time.Second {
 		powerKeyTickAt = now
 		powerKeyNoteConfig(config)
-		powerKeyStockOwnerLive.Store(powerKeyStockKeymonRunning())
+		powerKeyStockOwnerLive.Store(powerKeyStockKeymonSnapshot())
 		if at := powerSleepNextAlarmAt(now); at.IsZero() {
 			powerSleepNextAlarm.Store(0)
 		} else {
