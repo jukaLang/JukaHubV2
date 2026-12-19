@@ -845,6 +845,12 @@ const (
 	ledRetryAfter = 2 * time.Second
 	// ledKeyAnim marks a ring device in lastKey; no 24-bit colour equals it.
 	ledKeyAnim = 1 << 24
+	// ledSteadyFrames of one colour (a second at 25 fps) slow the loop to
+	// ledIdleInterval until the colour moves: lights that are not animating
+	// need not wake the CPU 25 times a second. Rings mid-dip or mid-probe keep
+	// the fast clock (ledAnimBusy).
+	ledSteadyFrames = 25
+	ledIdleInterval = 200 * time.Millisecond
 )
 
 var ledLoopState struct {
@@ -973,6 +979,8 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 	// failed (a node busy while the handheld wakes) is tried again, instead of
 	// leaving the light wrong until its colour next changes.
 	retryAt := make(map[string]time.Time, len(devs))
+	var lastRaw [3]uint8
+	steady, slow := 0, false
 	for {
 		select {
 		case <-stop:
@@ -1023,6 +1031,19 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 			rawR, rawG, rawB := ledLayersFrame(settings, layers, now, overGame)
 			if gameDark {
 				rawR, rawG, rawB = 0, 0, 0
+			}
+			if cur := [3]uint8{rawR, rawG, rawB}; cur == lastRaw && len(retryAt) == 0 {
+				steady++
+			} else {
+				lastRaw, steady = cur, 0
+			}
+			if want := steady >= ledSteadyFrames && !ledAnimBusy(devs); want != slow {
+				slow = want
+				if slow {
+					ticker.Reset(ledIdleInterval)
+				} else {
+					ticker.Reset(ledFrameInterval)
+				}
 			}
 			// Quantise to 32 steps per channel: visually identical, far fewer
 			// sysfs writes.

@@ -106,3 +106,30 @@ func TestWakeLeavesTheRingsAloneWhenTheyWereNotOurs(t *testing.T) {
 		t.Fatalf("a wake took rings JukaHub never had: taken=%v hueSet=%v", got.taken, got.hueSet)
 	}
 }
+
+// The LED loop slows down only while no ring device is mid-animation.
+func TestLedAnimBusyFollowsTheRingsState(t *testing.T) {
+	ring := []ledDevice{{Mode: ledModeAnim}}
+	if ledAnimBusy([]ledDevice{{Mode: ledModeColor}}) {
+		t.Error("a plain LED has no animation to wait for")
+	}
+	st := &ledAnimState
+	st.Lock()
+	old := *(&struct{ dipping, rising, land bool }{st.dipping, st.rising, st.land})
+	st.dipping, st.rising, st.land = false, false, false
+	st.Unlock()
+	defer func() {
+		st.Lock()
+		st.dipping, st.rising, st.land = old.dipping, old.rising, old.land
+		st.Unlock()
+	}()
+	if ledAnimBusy(ring) {
+		t.Error("steady rings reported busy")
+	}
+	st.Lock()
+	st.dipping = true
+	st.Unlock()
+	if !ledAnimBusy(ring) {
+		t.Error("rings mid-dip reported steady: the dip would run at the slow clock")
+	}
+}
