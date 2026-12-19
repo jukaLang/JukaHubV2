@@ -87,6 +87,11 @@ const (
 	// hjHandoffLife is how long a handover may wait for the orb or the
 	// game assistant to take it.
 	hjHandoffLife = 4 * time.Second
+	// hjMissWindow, hjMissStep and hjMissMax shape the pause after segments
+	// without the wake phrase (hjMissBackoff): 0.4 s, 0.8 s ... up to 3 s.
+	hjMissWindow = 6 * time.Second
+	hjMissStep   = 400 * time.Millisecond
+	hjMissMax    = 3 * time.Second
 	// hjMemEvery paces the free-memory look.
 	hjMemEvery = 5 * time.Second
 )
@@ -118,13 +123,15 @@ var hj struct {
 	level    float64
 	gotAt    time.Time
 
-	seg     *sttStream
-	segPCM  []byte
-	segAt   time.Time
-	pending []byte
-	quiet   int
-	ending  bool
-	cutPCM  int // interim wake match's audio end, when final word times are missing
+	seg      *sttStream
+	segPCM   []byte
+	segAt    time.Time
+	pending  []byte
+	quiet    int
+	ending   bool
+	misses   int       // segments in a row that held no wake phrase
+	lastMiss time.Time // when the last of them ended
+	cutPCM   int       // interim wake match's audio end, when final word times are missing
 
 	hand      *hjHandoff
 	cooldown  time.Time
@@ -527,6 +534,12 @@ func hjCheck(config *Config, now time.Time) {
 	}
 	end, ok := hjMatchHandoff(words, s.Text(), hj.cutPCM)
 	if !ok {
+		// Sound that never stops (a TV, a fan, a crowd) would otherwise start
+		// the next decode the moment this one ended, and keep a core busy as
+		// long as it lasts: the handheld heats up for nothing. Each miss in a
+		// row, close to the last, waits longer before the next one starts.
+		hj.cooldown = now.Add(hjMissBackoff(now, hj.lastMiss, &hj.misses))
+		hj.lastMiss = now
 		// The tail of what was said may be the start of the next phrase.
 		if len(pcm) > hjPreRollBytes {
 			pcm = pcm[len(pcm)-hjPreRollBytes:]
@@ -561,6 +574,26 @@ func hjFire(config *Config, end float64, now time.Time) {
 	if !voiceOrbWake(config) {
 		hjDropHandoff("the orb cannot open here")
 	}
+}
+
+// hjMissBackoff is the pause after a segment without the wake phrase. A miss
+// that follows the last one within hjMissWindow counts toward a streak; the
+// first two are free (ordinary talk), then the pause grows to hjMissMax. A
+// quiet spell resets it. Pure but for the counter it is given.
+func hjMissBackoff(now, last time.Time, misses *int) time.Duration {
+	if last.IsZero() || now.Sub(last) > hjMissWindow {
+		*misses = 0
+	}
+	*misses++
+	n := *misses - 2
+	if n <= 0 {
+		return 0
+	}
+	d := hjMissStep << min(n-1, 4)
+	if d > hjMissMax {
+		d = hjMissMax
+	}
+	return d
 }
 
 // hjHasSpeech reports whether audio after the name has a frame of speech in

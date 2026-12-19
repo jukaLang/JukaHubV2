@@ -839,6 +839,14 @@ type ledLoopSettings struct {
 // render thread does not re-parse four config values every frame.
 const ledLoopSettingsRefresh = 250 * time.Millisecond
 
+const (
+	// ledRetryAfter is the wait before a device whose write failed is tried
+	// again.
+	ledRetryAfter = 2 * time.Second
+	// ledKeyAnim marks a ring device in lastKey; no 24-bit colour equals it.
+	ledKeyAnim = 1 << 24
+)
+
 var ledLoopState struct {
 	sync.Mutex
 	settings ledLoopSettings
@@ -957,10 +965,14 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 	ticker := time.NewTicker(ledFrameInterval)
 	defer ticker.Stop()
 
-	lastKey := make(map[string]string, len(devs))
+	lastKey := make(map[string]uint32, len(devs))
 	// failing marks the devices whose last write failed, so a broken LED logs
 	// once, not 25 times a second.
 	failing := make(map[string]bool, len(devs))
+	// retryAt holds a failed device back for ledRetryAfter: a write that
+	// failed (a node busy while the handheld wakes) is tried again, instead of
+	// leaving the light wrong until its colour next changes.
+	retryAt := make(map[string]time.Time, len(devs))
 	for {
 		select {
 		case <-stop:
@@ -1015,8 +1027,11 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 			// Quantise to 32 steps per channel: visually identical, far fewer
 			// sysfs writes.
 			r, g, b := quantiseLEDChannel(rawR), quantiseLEDChannel(rawG), quantiseLEDChannel(rawB)
-			key := fmt.Sprintf("%d,%d,%d", r, g, b)
+			key := uint32(r)<<16 | uint32(g)<<8 | uint32(b)
 			for _, dev := range devs {
+				if failing[dev.Dir] && now.Before(retryAt[dev.Dir]) {
+					continue
+				}
 				var err error
 				if dev.Mode == ledModeAnim {
 					// The rings' writer splits hue from level and skips what
@@ -1025,17 +1040,20 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 					// and every frame: its dips, read-backs and steady check
 					// run on this clock.
 					err = applyLED(dev, rawR, rawG, rawB)
-					lastKey[dev.Dir] = "anim"
+					lastKey[dev.Dir] = ledKeyAnim
 				} else {
 					if lastKey[dev.Dir] == key {
 						continue
 					}
-					// One unwritable LED must not stop the others; keep the key
-					// even on a failure so we do not spin.
+					// One unwritable LED must not stop the others.
 					err = applyLED(dev, r, g, b)
-					lastKey[dev.Dir] = key
+					if err == nil {
+						lastKey[dev.Dir] = key
+					}
 				}
 				if err != nil {
+					delete(lastKey, dev.Dir)
+					retryAt[dev.Dir] = now.Add(ledRetryAfter)
 					if !failing[dev.Dir] {
 						failing[dev.Dir] = true
 						LogScene("led").Warn("LED write failed", "device", dev.Name, "err", err)

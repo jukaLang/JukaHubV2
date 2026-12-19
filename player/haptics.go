@@ -183,6 +183,10 @@ func (m *sysfsMotor) play(strength float32, ms uint32) error {
 	if ms == 0 {
 		return nil
 	}
+	// The lock covers the writes too: the idle watchdog (watch) must never see
+	// a motor that a pulse has just started as one that "nobody" is running.
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if strength < 0 {
 		strength = 0
 	}
@@ -209,7 +213,6 @@ func (m *sysfsMotor) play(strength float32, ms uint32) error {
 			return err
 		}
 	}
-	m.mu.Lock()
 	m.gen++
 	gen := m.gen
 	m.on = true
@@ -217,7 +220,6 @@ func (m *sysfsMotor) play(strength float32, ms uint32) error {
 		m.timer.Stop()
 	}
 	m.timer = time.AfterFunc(time.Duration(ms)*time.Millisecond, func() { m.offGeneration(gen) })
-	m.mu.Unlock()
 	return nil
 }
 
@@ -232,8 +234,83 @@ func (m *sysfsMotor) offGeneration(gen uint64) {
 	}
 	m.on = false
 	m.timer = nil
+	m.silenceLocked()
 	m.mu.Unlock()
+}
+
+// silenceLocked switches the motor off and, on a motor that a node's value
+// runs, reads that node back: one that still shows a drive gets the off write
+// once more. Caller holds m.mu.
+func (m *sysfsMotor) silenceLocked() {
 	_ = m.switchOff()
+	if m.driveNow() > 0 {
+		time.Sleep(15 * time.Millisecond)
+		_ = m.switchOff()
+	}
+}
+
+// driveNow is what the motor is being driven with right now, read from the
+// node: the level of a level-driven motor, 1 for a GPIO that reads high, and 0
+// when it is off or cannot be read.
+func (m *sysfsMotor) driveNow() int {
+	path := m.gpio
+	if m.levelDrives {
+		path = m.levelPath
+	}
+	if path == "" {
+		return 0
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || v < 0 {
+		return 0
+	}
+	return v
+}
+
+// motorWatchEvery is how often a motor nobody asked for is looked for. One
+// small sysfs read: the cost is not measurable.
+const motorWatchEvery = 2 * time.Second
+
+// watch silences a motor that runs while JukaHub has no pulse going. Something
+// else can leave it on: RetroArch killed mid-rumble, the firmware's own
+// service, a run of JukaHub that died. JukaHub used to write 0 only when one
+// of its own pulses ended, so the Smart Pro S kept vibrating, and each click
+// just changed how, until the app was restarted. The returned function stops
+// the watch.
+func (m *sysfsMotor) watch(every time.Duration) (stop func()) {
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		fought := 0
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			m.mu.Lock()
+			if !m.on && m.driveNow() > 0 {
+				m.silenceLocked()
+				fought++
+				if fought == 1 {
+					logWarn("haptic", "the vibration motor was running with no pulse of JukaHub's; switched it off")
+				}
+				if fought == 20 {
+					logWarn("haptic", "something keeps starting the vibration motor; still switching it off")
+				}
+			} else {
+				fought = 0
+			}
+			m.mu.Unlock()
+		}
+	}()
+	return func() { once.Do(func() { close(done) }) }
 }
 
 // switchOff writes the motor's "off": 0 to its switch, and 0 to a level node
@@ -258,6 +335,11 @@ func (m *sysfsMotor) stop() error {
 	m.mu.Lock()
 	if !m.on {
 		m.mu.Unlock()
+		if m.levelDrives {
+			// Nothing of JukaHub's is running, but this node is the motor:
+			// whoever left it on is stopped by the 0.
+			return m.switchOff()
+		}
 		return nil
 	}
 	m.on = false
@@ -439,6 +521,12 @@ func hapticsRelease() {
 	if !ok {
 		return
 	}
+	hapticsMu.Lock()
+	if hapticWatchStop != nil {
+		hapticWatchStop()
+		hapticWatchStop = nil
+	}
+	hapticsMu.Unlock()
 	_ = m.stop()
 	if m.levelDrives {
 		_ = m.switchOff()
@@ -519,6 +607,8 @@ var (
 	hapticOn     atomic.Bool
 	hapticStep   atomic.Int32
 	hapticLastAt time.Time
+	// hapticWatchStop ends the idle watchdog of the motor in use.
+	hapticWatchStop func()
 
 	// openPadHaptics is a variable so tests can inject a fake backend (or a
 	// temp-directory motor) without touching the detector.
@@ -645,6 +735,10 @@ func detectPadHaptics() hapticBackend {
 	if runtime.GOOS == "linux" {
 		if motor := detectSysfsMotor("/"); motor != nil {
 			capMotorForDevice(motor, device)
+			if hapticWatchStop != nil {
+				hapticWatchStop() // a motor found again: one watch only
+			}
+			hapticWatchStop = motor.watch(motorWatchEvery)
 			logDebug("haptic", "vibration ready on the %s motor (%s)", deviceDisplayName(device), motor.gpio)
 			return motor
 		}
