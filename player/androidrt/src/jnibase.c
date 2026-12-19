@@ -362,7 +362,8 @@ typedef struct {
     int gravity;             /* android.view.Gravity bits, as the app sees them */
     int padL, padT, padR, padB;
     int weight;              /* layout_weight, 0 = none */
-    int lpLeft, lpTop;       /* the margins its LayoutParams give it */
+    int lpLeft, lpTop, lpRight, lpBottom; /* the margins its LayoutParams give it */
+    int spacingH, spacingV;  /* RecyclerView/LayoutManager item spacing */
     /* ConstraintLayout: the four anchors its XML declares. -1 when the XML
      * gives the view none, 0 when the anchor names the parent, and otherwise
      * the id of the view it points at. cWeight is the chain weight
@@ -856,25 +857,34 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
         /* …unless the container solves constraints and its children form one
          * row: then the row is the layout, not a stack. */
         if (rtvIsConstraintLayout(g->owner) && rtvLayoutChain(g, boxL, boxT, boxR, boxB)) return;
-        int relParent = rtvIsRelative(g->owner);
         int drawerParent = rtvIsDrawerLayout(g->owner);
         for (i = 0; i < shown; i++) {
             RtView *c = g->children[i];
-            int cl, ct, cr, cb, cw, ch, dx = 0, dy = 0;
+            int cl, ct, cr, cb, cw, ch, dx = 0, dy = 0, ml, mt, mr, mb, availW, availH;
             if (c->visible == 8) { rt_view_layout(c, boxL, boxT, boxL, boxT); continue; }
             if (c->viewId == 0x7f0a0093 && getenv("ANDROIDPAK_LAYOUT_DEBUG")) fprintf(stderr, "[androidrt][title] parent=%s spec=%d/%d measured=%dx%d grav=%x\n", apak_jniClassName(apak_jniClassOf(g->owner)), c->wSpec, c->hSpec, c->measuredW, c->measuredH, c->layoutGravity);
+            /* A constraint margin is one term of a constraint, and the layout
+             * chain already accounts for it, so margins are not applied twice
+             * there. In every other stacking container margins shrink the box
+             * the child is placed in, then gravity places it inside that. */
+            if (rtvIsConstraintLayout(g->owner)) ml = mt = mr = mb = 0;
+            else { ml = c->lpLeft; mt = c->lpTop; mr = c->lpRight; mb = c->lpBottom; }
+            availW = boxW - ml - mr;
+            availH = boxH - mt - mb;
+            if (availW < 0) availW = 0;
+            if (availH < 0) availH = 0;
             /* A zero-dp child in a container that stacks its children is
              * match-constraint: it is placed over the whole space it
              * was given. Its *measured* size is left alone, because a parent
              * measuring itself from a filling child grows without bound. */
-            cw = (c->wSpec == -1 && v->wSpec != -2) ? boxW
+            cw = (c->wSpec == -1 && v->wSpec != -2) ? availW
                  : (c->wSpec == -1 ? c->measuredW : (c->wSpec == -2 ? c->measuredW : c->wSpec));
-            ch = (c->hSpec == -1 && !rtvIsTitleView(((RtViewGroup *)c)->owner)) ? boxH
+            ch = (c->hSpec == -1 && !rtvIsTitleView(((RtViewGroup *)c)->owner)) ? availH
                  : (c->hSpec == -1 || c->hSpec == -2 ? c->measuredH : c->hSpec);
-            if (c->wSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) cw = boxW;
-            if (c->hSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) ch = boxH;
-            if (cw > boxW) cw = boxW;
-            if (ch > boxH) ch = boxH;
+            if (c->wSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) cw = availW;
+            if (c->hSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) ch = availH;
+            if (cw > availW) cw = availW;
+            if (ch > availH) ch = availH;
             /* The DrawerLayout rule above: the first child is the content and
              * every later one is a drawer, which is off screen unless the app
              * opened it. */
@@ -885,24 +895,9 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
                 rtv_layout(c, cl, boxT, cl + cw, boxT + ch);
                 continue;
             }
-            /* A child with margins of its own sits where they put it — in a
-             * RelativeLayout, whose children are placed by exactly those
-             * margins. In a ConstraintLayout a margin is one term of a
-             * constraint, and the placement above is the runtime's model of
-             * it, so margins are not applied twice there. */
-            if (relParent && (c->lpLeft || c->lpTop)) {
-                if (cw > boxW - c->lpLeft) cw = boxW - c->lpLeft;
-                if (ch > boxH - c->lpTop) ch = boxH - c->lpTop;
-                if (cw < 0) cw = 0;
-                if (ch < 0) ch = 0;
-                cl = boxL + c->lpLeft;
-                ct = boxT + c->lpTop;
-                rtv_layout(c, cl, ct, cl + cw, ct + ch);
-                continue;
-            }
-            gravityOffset(c->layoutGravity, boxW, boxH, cw, ch, &dx, &dy);
-            cl = boxL + dx;
-            ct = boxT + dy;
+            gravityOffset(c->layoutGravity, availW, availH, cw, ch, &dx, &dy);
+            cl = boxL + ml + dx;
+            ct = boxT + mt + dy;
             cr = cl + cw;
             cb = ct + ch;
             rtv_layout(c, cl, ct, cr, cb);
@@ -911,37 +906,46 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
     }
     for (i = 0; i < g->childCount; i++) {
         RtView *c = g->children[i];
-        int cl, ct, cr, cb, cw, ch;
+        int cl, ct, cr, cb, cw, ch, ml, mt, mr, mb, availW, availH;
         if (c->visible == 8) { rt_view_layout(c, boxL, boxT, boxL, boxT); continue; }
         if (c->weight > 0) { totalWeight += c->weight; continue; }
-        cw = c->wSpec == -1 ? boxW : (c->wSpec == -2 ? c->measuredW : c->wSpec);
-        ch = c->hSpec == -1 ? boxH : (c->hSpec == -2 ? c->measuredH : c->hSpec);
+        ml = c->lpLeft; mt = c->lpTop; mr = c->lpRight; mb = c->lpBottom;
+        cw = c->wSpec == -1 ? boxW - ml - mr : (c->wSpec == -2 ? c->measuredW : c->wSpec);
+        ch = c->hSpec == -1 ? boxH - mt - mb : (c->hSpec == -2 ? c->measuredH : c->hSpec);
         if (v->orientation == 0) {
-            if (cw > boxW - (cursorX - boxL)) cw = boxW - (cursorX - boxL);
-            if (ch > boxH) ch = boxH;
-            cl = cursorX; ct = boxT; cr = cl + cw; cb = ct + ch;
+            availW = boxW - ml - mr - (cursorX - boxL);
+            availH = boxH - mt - mb;
+            if (availW < 0) availW = 0;
+            if (availH < 0) availH = 0;
+            if (cw > availW) cw = availW;
+            if (ch > availH) ch = availH;
+            cl = cursorX + ml; ct = boxT + mt; cr = cl + cw; cb = ct + ch;
             /* vertical gravity inside a horizontal row (the child's
              * layout_gravity wins over the parent's gravity) */
             if (c->hSpec != -1) {
                 int dx = 0, dy = 0;
-                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, boxW, boxH, cw, ch, &dx, &dy);
+                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, boxW, availH, cw, ch, &dx, &dy);
                 ct += dy;
                 cb += dy;
             }
-            cursorX = cr;
-            if (cw > 0) used += cw;
+            cursorX = cr + mr;
+            if (cw > 0) used += cw + ml + mr;
         } else {
-            if (ch > boxH - (cursorY - boxT)) ch = boxH - (cursorY - boxT);
-            if (cw > boxW) cw = boxW;
-            cl = boxL; ct = cursorY; cr = cl + cw; cb = ct + ch;
+            availW = boxW - ml - mr;
+            availH = boxH - mt - mb - (cursorY - boxT);
+            if (availW < 0) availW = 0;
+            if (availH < 0) availH = 0;
+            if (ch > availH) ch = availH;
+            if (cw > availW) cw = availW;
+            cl = boxL + ml; ct = cursorY + mt; cr = cl + cw; cb = ct + ch;
             if (c->wSpec != -1) {
                 int dx = 0, dy = 0;
-                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, boxW, boxH, cw, ch, &dx, &dy);
+                gravityOffset(c->layoutGravity ? c->layoutGravity : v->gravity, availW, boxH, cw, ch, &dx, &dy);
                 cl += dx;
                 cr += dx;
             }
-            cursorY = cb;
-            if (ch > 0) used += ch;
+            cursorY = cb + mb;
+            if (ch > 0) used += ch + mt + mb;
         }
         rtv_layout(c, cl, ct, cr, cb);
     }
@@ -1425,13 +1429,26 @@ ANDROIDRT_EXPORT void androidrt_activity_clearContentView(void) {
  * at its default. A layout that cannot be read at all becomes a placeholder
  * View that says so, and setContentView still sets something. */
 #define A_ATTR_ID            0x010100d0u
-#define A_ATTR_STYLE         0x010100ddu
+#define A_ATTR_STYLE         0u
 #define A_ATTR_BACKGROUND    0x010100d4u
 #define A_ATTR_PADDING       0x010100d5u
 #define A_ATTR_PADDING_L     0x010100d6u
-#define A_ATTR_PADDING_R     0x010100d7u
-#define A_ATTR_PADDING_T     0x010100d8u
+#define A_ATTR_PADDING_T     0x010100d7u
+#define A_ATTR_PADDING_R     0x010100d8u
 #define A_ATTR_PADDING_B     0x010100d9u
+#define A_ATTR_PADDING_START 0x010103b3u
+#define A_ATTR_PADDING_END   0x010103b4u
+#define A_ATTR_PADDING_H     0x0101053du
+#define A_ATTR_PADDING_V     0x0101053eu
+#define A_ATTR_LAYOUT_MARGIN 0x010100f6u
+#define A_ATTR_LAYOUT_MARGIN_L 0x010100f7u
+#define A_ATTR_LAYOUT_MARGIN_T 0x010100f8u
+#define A_ATTR_LAYOUT_MARGIN_R 0x010100f9u
+#define A_ATTR_LAYOUT_MARGIN_B 0x010100fau
+#define A_ATTR_LAYOUT_MARGIN_START 0x010103b5u
+#define A_ATTR_LAYOUT_MARGIN_END   0x010103b6u
+#define A_ATTR_HORIZONTAL_SPACING 0x01010114u
+#define A_ATTR_VERTICAL_SPACING   0x01010115u
 #define A_ATTR_TEXT          0x0101014fu
 #define A_ATTR_TEXTCOLOR     0x01010098u
 #define A_ATTR_TEXTSIZE      0x01010095u
@@ -1509,6 +1526,8 @@ static void jview_loadSource(RtView *v) {
     if (!v || !v->srcResId || v->srcPx) return;
     err[0] = 0;
     d = apak_drawLoad(layoutTable(), layoutZip(), v->srcResId, 0, 0, (int)cfg()->dpi, err, sizeof err);
+    if (getenv("ANDROIDPAK_LAYOUT_DEBUG"))
+        fprintf(stderr, "[androidrt][src] load id=%08x ok=%d %dx%d err=%s\n", v->srcResId, d ? 1 : 0, d ? d->w : 0, d ? d->h : 0, err);
     if (!d) {
         layoutNote(err[0] ? err : "android:src is not a drawable file");
         v->srcResId = 0;
@@ -1977,6 +1996,11 @@ static void rtvDumpTree(const RtView *v, int depth) {
             v->viewId, v->left, v->top, v->right - v->left, v->bottom - v->top, v->bgColor, v->kind);
     if (v->text[0]) fprintf(stderr, " text=\"%s\"", v->text);
     if (v->bgPx) fprintf(stderr, " bgpx=%dx%d", v->bgPxW, v->bgPxH);
+    if (v->padL || v->padT || v->padR || v->padB)
+        fprintf(stderr, " pad=%d,%d,%d,%d", v->padL, v->padT, v->padR, v->padB);
+    if (v->spacingH || v->spacingV) fprintf(stderr, " spacing=%d,%d", v->spacingH, v->spacingV);
+    if (v->lpLeft || v->lpTop || v->lpRight || v->lpBottom)
+        fprintf(stderr, " margin=%d,%d,%d,%d", v->lpLeft, v->lpTop, v->lpRight, v->lpBottom);
     if (v->visible) fprintf(stderr, " visibility=%d", v->visible);
     fprintf(stderr, "\n");
     for (i = 0; i < g->childCount; i++) rtvDumpTree(g->children[i], depth + 1);
@@ -2550,7 +2574,7 @@ static int declaredViewClass(const char *tag, char *out, size_t cap) {
          * taken only for the widgets this runtime really has, so a tag it has
          * no AppCompat counterpart for stays the framework class. */
         snprintf(appcompat, sizeof appcompat, "androidx/appcompat/widget/AppCompat%.120s", tag);
-        if (apak_jniFindClass(appcompat)) {
+        if (apak_jniClassIsDefined(appcompat)) {
             snprintf(out, cap, "%.*s", (int)(cap ? cap - 1 : 0), appcompat);
             return 1;
         }
@@ -2672,9 +2696,35 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
         snprintf(styleTag, sizeof styleTag, "%s", slash ? slash + 1 : cls);
         src.tag = styleTag;
     }
-    /* style="@style/X": its items, and its parents', are the defaults for
-     * every attribute below, and the element's own values win. */
-    if ((a = LAYOUT_ATTR(A_ATTR_STYLE, "style")) && a->type == 0x01) src.styleId = a->data;
+    /* style="@style/X" or style="?attr/X": its items, and its parents', are
+     * the defaults for every attribute below, and the element's own values
+     * win. A theme attribute style (TYPE_ATTRIBUTE) is resolved through the
+     * activity's theme first; ignoring it dropped the Leanback padding and
+     * list spacing that SmartTube's title and headers get from styles. */
+    if ((a = LAYOUT_ATTR(A_ATTR_STYLE, "style"))) {
+        if (a->type == 0x01) src.styleId = a->data;
+        else if (a->type == 0x02) {
+            ApakResValue sv;
+            memset(&sv, 0, sizeof sv);
+            if (themeItem(a->data, &sv, 0) == 0 && sv.type == 0x01) src.styleId = sv.data;
+            if (getenv("ANDROIDPAK_LAYOUT_DEBUG")) fprintf(stderr, "[androidrt][style] %s style attr=%08x -> styleId=%08x\n", n->tag, a->data, src.styleId);
+        }
+        /* Leanback's headers grid aligns its first item below the title with
+         * browseRowsMarginTop (default lb_browse_rows_margin_top). Leanback's
+         * own layout manager applies that offset; the native grid layout does
+         * not, so the rows would overlap the search orb. */
+        if (a->type == 0x02) {
+            ApakRes *res = layoutTable();
+            char pkg[64], typ[32], ent[160];
+            if (res && apak_resNameParts(res, a->data, pkg, sizeof pkg, typ, sizeof typ, ent, sizeof ent) == 0 &&
+                strcmp(ent, "headersVerticalGridStyle") == 0) {
+                uint32_t did = apak_resIdOf(res, "dimen", "lb_browse_rows_margin_top");
+                int px = 0;
+                if (did && apak_resDimenPx(res, did, (int)cfg()->dpi, &px) == 0 && px > 0) v->padT += px;
+                if (getenv("ANDROIDPAK_LAYOUT_DEBUG")) fprintf(stderr, "[androidrt][style] headers grid offset=%d\n", px);
+            }
+        }
+    }
     /* an id is a reference (0x01) or an int (0x10 decimal, 0x11 hex) depending
      * on the aapt that compiled it; any other type is reported. */
     if ((a = LAYOUT_ATTR(A_ATTR_ID, "id"))) {
@@ -2702,10 +2752,26 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     }
     if ((a = LAYOUT_ATTR(A_ATTR_SRC, "src"))) {
         ApakResValue val;
-        if (a->type == 0x01 && resolveAttr(a, &val) == 0 && val.type == 0x03)
+        int got = 0;
+        memset(&val, 0, sizeof val);
+        if (a->type == 0x01) {
             v->srcResId = a->data;   /* an ImageView's icon, decoded by the draw pass */
-        else if (v->kind != APAK_KIND_TEXT)
+            got = 1;
+        } else if (a->type == 0x02) {
+            /* ?attr/...: a style can name its icon through the theme. */
+            if (themeItemRaw(a->data, &val, 0) == 0 && val.type == 0x01) { v->srcResId = val.data; got = 1; }
+            else if (resolveThemeAttr(a->data, &val, 0) == 0 && val.type == 0x01) { v->srcResId = val.data; got = 1; }
+        } else if (resolveAttr(a, &val) == 0 && val.type == 0x03 && val.fromString) {
+            /* a plain drawable path is not a resource id; the resource table
+             * lookup in apak_resPath needs the id, so this stays unsupported */
+            got = 0;
+        }
+        if (!got && v->kind != APAK_KIND_TEXT) {
+            if (getenv("ANDROIDPAK_LAYOUT_DEBUG"))
+                fprintf(stderr, "[androidrt][src] %s type=%02x data=%08x val=%02x/%08x\n",
+                        n->tag, (unsigned)a->type, a->data, (unsigned)val.type, val.data);
             layoutNote("android:src is not a drawable file");
+        }
     }
     /* android:onClick names a method of the view's context instead of a
      * listener object: Android calls it with the view on a tap, and the
@@ -2722,6 +2788,28 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     if ((a = LAYOUT_ATTR(A_ATTR_PADDING_R, "paddingRight"))) v->padR = attrInt(a, v->padR);
     if ((a = LAYOUT_ATTR(A_ATTR_PADDING_T, "paddingTop"))) v->padT = attrInt(a, v->padT);
     if ((a = LAYOUT_ATTR(A_ATTR_PADDING_B, "paddingBottom"))) v->padB = attrInt(a, v->padB);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_START, "paddingStart"))) v->padL = attrInt(a, v->padL);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_END, "paddingEnd"))) v->padR = attrInt(a, v->padR);
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_H, "paddingHorizontal"))) {
+        int p = attrInt(a, 0);
+        v->padL = v->padR = p;
+    }
+    if ((a = LAYOUT_ATTR(A_ATTR_PADDING_V, "paddingVertical"))) {
+        int p = attrInt(a, 0);
+        v->padT = v->padB = p;
+    }
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN, "layout_margin"))) {
+        int m = attrInt(a, 0);
+        v->lpLeft = v->lpTop = v->lpRight = v->lpBottom = m;
+    }
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_L, "layout_marginLeft"))) v->lpLeft = attrInt(a, v->lpLeft);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_T, "layout_marginTop"))) v->lpTop = attrInt(a, v->lpTop);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_R, "layout_marginRight"))) v->lpRight = attrInt(a, v->lpRight);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_B, "layout_marginBottom"))) v->lpBottom = attrInt(a, v->lpBottom);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_START, "layout_marginStart"))) v->lpLeft = attrInt(a, v->lpLeft);
+    if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_MARGIN_END, "layout_marginEnd"))) v->lpRight = attrInt(a, v->lpRight);
+    if ((a = LAYOUT_ATTR(A_ATTR_HORIZONTAL_SPACING, "horizontalSpacing"))) v->spacingH = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_VERTICAL_SPACING, "verticalSpacing"))) v->spacingV = attrInt(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_WIDTH, "layout_width"))) v->wSpec = attrSpec(a);
     if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_HEIGHT, "layout_height"))) v->hSpec = attrSpec(a);
     if ((a = LAYOUT_ATTR(A_ATTR_LAYOUT_WEIGHT, "layout_weight"))) {
@@ -4567,6 +4655,15 @@ static unsigned g_viewAlpha255 = 255;
  * parent) is faded — which is what makes `android:alpha="0.5"` show what is
  * behind the view instead of replacing it. View backgrounds and text cells
  * draw untransformed, so this respects the canvas clip, not a matrix. */
+static void rtv_viewClip(int l, int t, int r, int b) {
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > g_fb_w) r = g_fb_w;
+    if (b > g_fb_h) b = g_fb_h;
+    if (r < l) r = l;
+    if (b < t) b = t;
+    g_cvs.clipL = l; g_cvs.clipT = t; g_cvs.clipR = r; g_cvs.clipB = b;
+}
 static void rtvFill(int l, int t, int r, int b, uint32_t color) {
     uint32_t s;
     int x, y, x0, y0, x1, y1;
@@ -4830,6 +4927,8 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     RtView *v = &g->base;
     float savedAlpha = g_viewAlpha;
     unsigned savedAlpha255 = g_viewAlpha255;
+    int savedClipL = g_cvs.clipL, savedClipT = g_cvs.clipT;
+    int savedClipR = g_cvs.clipR, savedClipB = g_cvs.clipB;
     if (v->visible == 8 || v->visible == 4) return;
     if (r<=l || b<=t) {
         /* a view laid out to nothing draws nothing (an icon-sized button
@@ -4868,6 +4967,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
      * container fades what it holds, as Android's view alpha does. */
     g_viewAlpha = rtv_clampAlpha(savedAlpha * v->alpha);
     g_viewAlpha255 = (unsigned)(g_viewAlpha * 255.0f + 0.5f);
+    rtv_viewClip(l, t, r, b);
     if (v->bgColor) rtvFill(l, t, r, b, v->bgColor);
     if (v->bgResId || v->bgPx) {
         jview_loadBackground(v, r - l, b - t);
@@ -4883,11 +4983,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         int savedTop = g_cvsTop;
         int painted;
         a[0].l = keep_canvas();
-        g_cvs.clipL = l; g_cvs.clipT = t; g_cvs.clipR = r; g_cvs.clipB = b;
-        if (g_cvs.clipL < 0) g_cvs.clipL = 0;
-        if (g_cvs.clipT < 0) g_cvs.clipT = 0;
-        if (g_cvs.clipR > g_fb_w) g_cvs.clipR = g_fb_w;
-        if (g_cvs.clipB > g_fb_h) g_cvs.clipB = g_fb_h;
+        rtv_viewClip(l, t, r, b);
         /* A view draws in its own coordinates: Android hands onDraw a canvas
          * already translated to the view's position, so a board that paints at
          * (0, 0, getWidth(), getHeight()) paints itself and not the corner of
@@ -4898,18 +4994,25 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         g_cvs = saved;
         g_cvsTop = savedTop;
         if (painted) {
+            /* A TextView subclass that overrides onDraw (a marquee label, for
+             * example) may clear or transform the canvas and then call
+             * super.onDraw for its text. That framework body has no native
+             * body here, so draw the label after the app's own pass. */
+            if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && v->text[0])
+                fbDrawTextView(v, l, t, r, b);
             for (int i=0;i<jview_childrenToShow(v);i++) {
                 if (lvrtSkipsChild(v, g->children[i]) || rvrtSkipsChild(v, g->children[i])) continue;
                 jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+                rtv_viewClip(l, t, r, b);
             }
             g_viewAlpha = savedAlpha;
             g_viewAlpha255 = savedAlpha255;
+            g_cvs.clipL = savedClipL; g_cvs.clipT = savedClipT;
+            g_cvs.clipR = savedClipR; g_cvs.clipB = savedClipB;
             return;
         }
     }
-    if (v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) {
-        if (v->text[0]) fbDrawTextView(v, l, t, r, b);
-    }
+    if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && v->text[0]) fbDrawTextView(v, l, t, r, b);
     if (rtvIsToolbar(g->owner)) fbDrawToolbar(g->owner, v, l, t, r, b);
     if (v->srcResId || v->srcPx) {
         /* An ImageView's picture, placed and scaled by its scale type. The
@@ -4974,6 +5077,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     for (int i=0;i<jview_childrenToShow(v);i++) {
         if (lvrtSkipsChild(v, g->children[i]) || rvrtSkipsChild(v, g->children[i])) continue;
         jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
+        rtv_viewClip(l, t, r, b);
     }
     /* A container that has nothing to draw still shows that it is there, the
      * way this draw pass has always shown a plain View — an app that builds
@@ -4985,6 +5089,8 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     }
     g_viewAlpha = savedAlpha;
     g_viewAlpha255 = savedAlpha255;
+    g_cvs.clipL = savedClipL; g_cvs.clipT = savedClipT;
+    g_cvs.clipR = savedClipR; g_cvs.clipB = savedClipB;
 }
 /* Defined with the extra per-view state further down: the params a child was
  * added with, and the parent it was added to. */
@@ -5183,6 +5289,9 @@ IMPL(class_forName) {
      * ClassNotFoundException, not answer a phantom. kotlinx-coroutines'
      * FastServiceLoader checks for TestMainDispatcherFactory that way. */
     if (name && !dexLoader && !apak_jniClassIsDefined(name) && !classForNamePlatform(name)) {
+        if (getenv("ANDROIDPAK_DEBUG"))
+            fprintf(stderr, "[androidrt][class] forName %s -> ClassNotFoundException (dexLoader=%d defined=%d platform=%d)\n",
+                    name, dexLoader, apak_jniClassIsDefined(name), classForNamePlatform(name));
         apak_jniThrow(c->env, "java/lang/ClassNotFoundException", name);
         return;
     }
@@ -7192,7 +7301,8 @@ static ApakJObject *g_holder;
 static ApakJObject *g_inflater;
 static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, *g_wm, *g_display, *g_intent,
     *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
-    *g_battery, *g_displayManager, *g_packageManager, *g_jobScheduler;
+    *g_battery, *g_displayManager, *g_packageManager, *g_jobScheduler, *g_storageManager,
+    *g_sensorManager, *g_clipboardManager, *g_inputMethodManager;
 static ApakJObject *assetsObject(void) {
     ApakJObject *o = keep(&g_assets, "android/content/res/AssetManager");
     if (o && !apak_jniPayload(o)) apak_jniSetPayload(o, cfg()->assetManager, NULL);
@@ -7412,6 +7522,7 @@ IMPL(ctx_resources) { RETO(keep(&g_resources, "android/content/res/Resources"));
 IMPL(res_system) { RETO(keep(&g_resources, "android/content/res/Resources")); }
 IMPL(ctx_classLoader) { RETO(keep(&g_loader, "java/lang/ClassLoader")); }
 IMPL(ctx_packageManager) { RETO(keep(&g_packageManager, "android/content/pm/PackageManager")); }
+static ApakJObject *appInfoObject(void);
 IMPL(pm_getPackageInfo) {
     ApakJObject *o = apak_jniNewInstance("android/content/pm/PackageInfo");
     const char *pkg = ARGS(0);
@@ -7419,6 +7530,17 @@ IMPL(pm_getPackageInfo) {
     setStr(o, "packageName", pkg && *pkg ? pkg : cfg()->packageName);
     setStr(o, "versionName", cfg()->versionName ? cfg()->versionName : "");
     setInt(o, "versionCode", 1);
+    {
+        /* The app's own permissions and ApplicationInfo: Android games read
+         * both while initialising storage and feature checks. */
+        ApakJValue v;
+        memset(&v, 0, sizeof v);
+        v.l = apak_jniNewStringArray(NULL, 0);
+        apak_jniFieldSet(o, "requestedPermissions", v);
+        memset(&v, 0, sizeof v);
+        v.l = appInfoObject();
+        apak_jniFieldSet(o, "applicationInfo", v);
+    }
     RETO(o);
 }
 IMPL(pm_flags_of) {
@@ -7436,6 +7558,15 @@ static ApakJObject *appInfoObject(void) {
     setStr(o, "packageName", cfg()->packageName);
     setInt(o, "targetSdkVersion", cfg()->sdkVersion);
     setInt(o, "minSdkVersion", 17);
+    {
+        ApakJObject *md = apak_jniNewInstance("android/os/Bundle");
+        if (md) {
+            ApakJValue v;
+            memset(&v, 0, sizeof v);
+            v.l = md;
+            apak_jniFieldSet(o, "metaData", v);
+        }
+    }
     return o;
 }
 IMPL(pm_getApplicationInfo) { RETO(appInfoObject()); }
@@ -7472,6 +7603,14 @@ IMPL(ctx_systemService) {
         RETO(keep(&g_displayManager, "android/hardware/display/DisplayManager"));
     } else if (strcmp(n, "accessibility") == 0) {
         RETO(keep(&g_accessibility, "android/view/accessibility/AccessibilityManager"));
+    } else if (strcmp(n, "storage") == 0) {
+        RETO(keep(&g_storageManager, "android/os/storage/StorageManager"));
+    } else if (strcmp(n, "sensor") == 0) {
+        RETO(keep(&g_sensorManager, "android/hardware/SensorManager"));
+    } else if (strcmp(n, "clipboard") == 0) {
+        RETO(keep(&g_clipboardManager, "android/content/ClipboardManager"));
+    } else if (strcmp(n, "input_method") == 0) {
+        RETO(keep(&g_inputMethodManager, "android/view/inputmethod/InputMethodManager"));
     } else if (strcmp(n, "jobscheduler") == 0) {
         /* androidx's JobIntentService asks for this on the way into an
          * activity's onCreate; a null here is an NPE on the app's own skip
@@ -7501,6 +7640,10 @@ IMPL(ctx_systemServiceClass) {
     if (strstr(n, "BatteryManager")) RETO(keep(&g_battery, "android/os/BatteryManager"));
     if (strstr(n, "DisplayManager")) RETO(keep(&g_displayManager, "android/hardware/display/DisplayManager"));
     if (strstr(n, "AccessibilityManager")) RETO(keep(&g_accessibility, "android/view/accessibility/AccessibilityManager"));
+    if (strstr(n, "StorageManager")) RETO(keep(&g_storageManager, "android/os/storage/StorageManager"));
+    if (strstr(n, "SensorManager")) RETO(keep(&g_sensorManager, "android/hardware/SensorManager"));
+    if (strstr(n, "ClipboardManager")) RETO(keep(&g_clipboardManager, "android/content/ClipboardManager"));
+    if (strstr(n, "InputMethodManager")) RETO(keep(&g_inputMethodManager, "android/view/inputmethod/InputMethodManager"));
     RETO(apak_jniNewInstance(n));
 }
 /* The permissions this runtime really answers, in every form an app asks for
@@ -24015,13 +24158,14 @@ static const ApakJMethodDef kPackageManager[] = {
 };
 static const ApakJFieldDef kPackageInfoFields[] = {
     F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
-    F("applicationInfo", "Landroid/content/pm/ApplicationInfo;"), FEND,
+    F("applicationInfo", "Landroid/content/pm/ApplicationInfo;"),
+    F("requestedPermissions", "[Ljava/lang/String;"), FEND,
 };
 static const ApakJFieldDef kAppInfoFields[] = {
     F("sourceDir", "Ljava/lang/String;"), F("publicSourceDir", "Ljava/lang/String;"),
     F("nativeLibraryDir", "Ljava/lang/String;"), F("dataDir", "Ljava/lang/String;"),
     F("packageName", "Ljava/lang/String;"), F("targetSdkVersion", "I"), F("minSdkVersion", "I"), F("flags", "I"),
-    FEND,
+    F("metaData", "Landroid/os/Bundle;"), FEND,
 };
 IMPL(am_emptyList) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
 static const ApakJMethodDef kActivityManager[] = {
@@ -24335,7 +24479,8 @@ IMPL(window_hasFeature) {
     RETZ((g_windowFeatures >> f) & 1u);
 }
 static const ApakJMethodDef kWindow[] = {
-    M("getDecorView", "()Landroid/view/View;", window_view), M("addFlags", "(I)V", obj_noop),
+    M("getDecorView", "()Landroid/view/View;", window_view),
+    M("peekDecorView", "()Landroid/view/View;", window_view), M("addFlags", "(I)V", obj_noop),
     M("requestFeature", "(I)Z", window_requestFeature), M("hasFeature", "(I)Z", window_hasFeature),
     /* getCallback() is the activity unless something wrapped it: androidx's
      * WindowCallbackWrapper throws IllegalArgumentException on a null, which is
@@ -24544,11 +24689,18 @@ static void applyViewLayoutParams(ApakJObject *viewObj, ApakJObject *lp) {
         if (apak_jniFieldGet(lp, "width", &w) == 0) g->base.wSpec = (int)w.i;
         if (apak_jniFieldGet(lp, "height", &h) == 0) g->base.hSpec = (int)h.i;
         /* `setLayoutParams(new RelativeLayout.LayoutParams(w, h))` with its
-         * left/top margins set is how a board's cell says where it goes. */
+         * left/top margins set is how a board's cell says where it goes.
+         * LayoutInflater's default params carry zero margins even when the XML
+         * gave them, so a zero answer keeps the margins already parsed from
+         * the layout instead of erasing them. */
         memset(&w, 0, sizeof w);
-        if (apak_jniFieldGet(lp, "leftMargin", &w) == 0) g->base.lpLeft = (int)w.i;
+        if (apak_jniFieldGet(lp, "leftMargin", &w) == 0 && (w.i != 0 || g->base.lpLeft == 0)) g->base.lpLeft = (int)w.i;
         memset(&w, 0, sizeof w);
-        if (apak_jniFieldGet(lp, "topMargin", &w) == 0) g->base.lpTop = (int)w.i;
+        if (apak_jniFieldGet(lp, "topMargin", &w) == 0 && (w.i != 0 || g->base.lpTop == 0)) g->base.lpTop = (int)w.i;
+        memset(&w, 0, sizeof w);
+        if (apak_jniFieldGet(lp, "rightMargin", &w) == 0 && (w.i != 0 || g->base.lpRight == 0)) g->base.lpRight = (int)w.i;
+        memset(&w, 0, sizeof w);
+        if (apak_jniFieldGet(lp, "bottomMargin", &w) == 0 && (w.i != 0 || g->base.lpBottom == 0)) g->base.lpBottom = (int)w.i;
         /* A LinearLayout child built in code asks for its share of the space
          * through the parameters' weight, exactly as an XML layout_weight
          * does: the Sudoku keypad builds its two rows and six keys that way,
@@ -34828,9 +34980,11 @@ static int rvrtMeasure(RtView *v, int availW, int availH, int *outW, int *outH) 
         c->hSpec = savedH;
         if (horizontal) {
             total += c->measuredW;
+            if (i + 1 < g->childCount) total += v->spacingH;
             if (c->measuredH > widest) widest = c->measuredH;
         } else {
             total += c->measuredH;
+            if (i + 1 < g->childCount) total += v->spacingV;
             if (c->measuredW > widest) widest = c->measuredW;
         }
     }
@@ -34849,11 +35003,11 @@ static int rvrtLayout(RtView *v, int boxL, int boxT, int boxR, int boxB) {
         if (horizontal) {
             int w = c->measuredW;
             rtv_layout(c, x, boxT, x + w, boxB);
-            x += w;
+            x += w + v->spacingH;
         } else {
             int h = c->measuredH;
             rtv_layout(c, boxL, y, boxR, y + h);
-            y += h;
+            y += h + v->spacingV;
         }
     }
     return 1;
@@ -35626,6 +35780,37 @@ static const ApakJMethodDef kCondition[] = {
     M("signal", "()V", cond_noop),
     M("signalAll", "()V", cond_noop), END,
 };
+IMPL(settings_secure_get) { RETS("0000000000000000"); }
+static const ApakJMethodDef kSettingsSecure[] = {
+    S("getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;", settings_secure_get),
+    S("putString", "(Landroid/content/ContentResolver;Ljava/lang/String;Ljava/lang/String;)Z", act_true), END,
+};
+static const ApakJMethodDef kStorageManager[] = {
+    M("getStorageVolumes", "()Ljava/util/List;", pm_emptyList),
+    M("getStorageVolume", "(Ljava/io/File;)Landroid/os/storage/StorageVolume;", ret_null),
+    M("getPrimaryStorageVolume", "()Landroid/os/storage/StorageVolume;", ret_null), END,
+};
+static const ApakJMethodDef kSensorManager[] = {
+    M("getDefaultSensor", "(I)Landroid/hardware/Sensor;", ret_null),
+    M("getDefaultSensor", "(ILandroid/os/Handler;)Landroid/hardware/Sensor;", ret_null),
+    M("getSensorList", "(I)Ljava/util/List;", pm_emptyList),
+    M("registerListener", "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;I)Z", act_true),
+    M("registerListener", "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;II)Z", act_true),
+    M("registerListener",
+      "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;IILandroid/os/Handler;)Z", act_true),
+    M("registerListener",
+      "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;IILandroid/os/Handler;I)Z", act_true),
+    M("unregisterListener", "(Landroid/hardware/SensorEventListener;)V", obj_noop),
+    M("unregisterListener", "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;)V", obj_noop),
+    M("getRotationMatrix", "([F[F[F[F)Z", act_false), END,
+};
+static const ApakJMethodDef kClipboardManager[] = {
+    M("setPrimaryClip", "(Landroid/content/ClipData;)V", obj_noop),
+    M("getPrimaryClip", "()Landroid/content/ClipData;", ret_null),
+    M("hasPrimaryClip", "()Z", act_false), M("clearPrimaryClip", "()V", obj_noop),
+    M("getText", "()Ljava/lang/CharSequence;", ret_null),
+    M("setText", "(Ljava/lang/CharSequence;)V", obj_noop), M("hasText", "()Z", act_false), END,
+};
 static const ApakJClassDef kBase[] = {
     { "java/nio/channels/spi/SelectorProvider", "java/lang/Object", kSelectorProvider, NULL },
     { "java/nio/channels/spi/AbstractSelector", "java/lang/Object", kSelector, NULL },
@@ -36047,7 +36232,7 @@ static const ApakJClassDef kBase[] = {
     { "android/app/WallpaperManager", "java/lang/Object", kObject, NULL },
     { "android/app/admin/DevicePolicyManager", "java/lang/Object", kObject, NULL },
     { "android/hardware/Sensor", "java/lang/Object", kObject, NULL },
-    { "android/hardware/SensorManager", "java/lang/Object", kObject, NULL },
+    { "android/hardware/SensorManager", "java/lang/Object", kSensorManager, NULL },
     { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
     { "android/hardware/camera2/CameraManager", "java/lang/Object", kObject, NULL },
     { "android/location/LocationManager", "java/lang/Object", kObject, NULL },
@@ -36181,7 +36366,7 @@ static const ApakJClassDef kBase[] = {
     { "android/telephony/TelephonyManager", "java/lang/Object", kObject, NULL },
     { "android/bluetooth/BluetoothAdapter", "java/lang/Object", kObject, NULL },
     { "android/nfc/NfcAdapter", "java/lang/Object", kObject, NULL },
-    { "android/hardware/SensorManager", "java/lang/Object", kObject, NULL },
+    { "android/hardware/SensorManager", "java/lang/Object", kSensorManager, NULL },
     { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
     { "android/net/ConnectivityManager", "java/lang/Object", kObject, NULL },
     { "android/net/wifi/WifiManager", "java/lang/Object", kObject, NULL },
@@ -36236,7 +36421,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/SystemClock", "java/lang/Object", kObject, NULL },
     { "android/os/PowerManager", "java/lang/Object", kObject, NULL },
     { "android/os/Vibrator", "java/lang/Object", kObject, NULL },
-    { "android/os/StorageManager", "java/lang/Object", kObject, NULL },
+    { "android/os/StorageManager", "java/lang/Object", kStorageManager, NULL },
     { "android/os/UserManager", "java/lang/Object", kObject, NULL },
     { "android/os/WorkManager", "java/lang/Object", kObject, NULL },
     { "android/provider/Settings", "java/lang/Object", kObject, NULL },
@@ -37046,6 +37231,12 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Rect", "java/lang/Object", kRect, kRectFields },
     { "android/view/Window", "java/lang/Object", kWindow, NULL },
     { "android/view/WindowInsetsController", "java/lang/Object", kWindowInsetsController, NULL },
+    { "android/provider/Settings$Secure", "android/provider/Settings", kSettingsSecure, NULL },
+    { "android/content/ClipboardManager", "java/lang/Object", kClipboardManager, NULL },
+    { "android/hardware/Sensor", "java/lang/Object", kObject, NULL },
+    { "android/hardware/SensorEventListener", "java/lang/Object", kObject, NULL },
+    { "android/os/storage/StorageManager", "java/lang/Object", kStorageManager, NULL },
+    { "android/os/storage/StorageVolume", "java/lang/Object", kObject, NULL },
     { "android/view/WindowManager$LayoutParams", "java/lang/Object", kObject, kWindowManagerLayoutParamsFields },
     { "android/view/View", "java/lang/Object", kView, NULL },
     { "android/view/SurfaceView", "android/view/View", kSurfaceView, NULL },

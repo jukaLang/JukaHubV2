@@ -37,6 +37,11 @@ receives it.
 - On a keyboard, **Esc** takes you back.
 - Leaving the page stops the link.
 
+When a link shows a question card (for example while a pair checks its code),
+it starts on **Yes**: **Left / Right** chooses **Yes** or **No** and **A**
+activates the focused answer; **B** still chooses No. Both buttons draw the
+focus ring.
+
 By default the screen turns off 15 seconds after the link starts, to save
 battery; tapping Menu lights it again. Set **Screen while playing** to **Stays
 on** to keep the live controller visible.

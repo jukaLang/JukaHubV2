@@ -37,23 +37,38 @@ const themeAIHelperSender = chatAISender
 // themeAISpec is what the model (or the local parser) asks to change. Every
 // field is optional; an empty one leaves that part of the theme alone.
 type themeAISpec struct {
-	Name       string `json:"name"`
-	Preset     string `json:"preset"`
-	Background string `json:"background"`
-	Surface    string `json:"surface"`
-	Text       string `json:"text"`
-	Accent     string `json:"accent"`
-	Focus      string `json:"focus"`
-	Button     string `json:"button"`
-	Label      string `json:"label"`
-	Input      string `json:"input"`
-	Layout     string `json:"layout"`
-	Carousel   string `json:"carousel"`
-	TileRadius *int   `json:"tileRadius"`
-	FocusRing  string `json:"focusRing"`
-	FocusRing2 string `json:"focusRing2"`
-	TextScale  *int   `json:"textScale"`
-	Reset      bool   `json:"reset"`
+	Name          string `json:"name"`
+	Summary       string `json:"summary"`
+	Preset        string `json:"preset"`
+	Background    string `json:"background"`
+	Surface       string `json:"surface"`
+	SurfaceAlt    string `json:"surfaceAlt"`
+	SurfaceRaised string `json:"surfaceRaised"`
+	Text          string `json:"text"`
+	TextSecondary string `json:"textSecondary"`
+	TextTertiary  string `json:"textTertiary"`
+	Accent        string `json:"accent"`
+	Focus         string `json:"focus"`
+	Button        string `json:"button"`
+	Label         string `json:"label"`
+	Input         string `json:"input"`
+	BorderSubtle  string `json:"borderSubtle"`
+	BorderDefault string `json:"borderDefault"`
+	BorderFocus   string `json:"borderFocus"`
+	Bloom         string `json:"bloom"`
+	Bloom2        string `json:"bloom2"`
+	Success       string `json:"success"`
+	Warning       string `json:"warning"`
+	Danger        string `json:"danger"`
+	Info          string `json:"info"`
+	Overlay       string `json:"overlay"`
+	Layout        string `json:"layout"`
+	Carousel      string `json:"carousel"`
+	TileRadius    *int   `json:"tileRadius"`
+	FocusRing     string `json:"focusRing"`
+	FocusRing2    string `json:"focusRing2"`
+	TextScale     *int   `json:"textScale"`
+	Reset         bool   `json:"reset"`
 }
 
 // themeAIEnvelope is the JSON shape the model is asked to answer with.
@@ -88,10 +103,11 @@ func themeAISystemPrompt() string {
 	b.WriteString("You customize the JukaHub user interface. Answer with ONE JSON object only, no markdown: ")
 	b.WriteString(`{"reply":"one short sentence for the user","theme":{...}}. `)
 	b.WriteString("The theme object may contain any of these keys: ")
-	b.WriteString(`preset (built-in look id), name, background, surface, text, accent, focus, button, label, input (all #rrggbb colours), `)
+	b.WriteString(`preset (built-in look id), name, summary, background, surface, surfaceAlt, surfaceRaised, text, textSecondary, textTertiary, accent, focus, button, label, input, borderSubtle, borderDefault, borderFocus, bloom, bloom2, success, warning, danger, info (all #rrggbb colours), overlay (#rrggbb or #rrggbbaa), `)
 	b.WriteString(`layout ("tabs","dashboard","grid","carousel","widgets"), carousel ("hub","ps4","ps1","ps2","ps3","psp","ios","android","strip","switch","text","library"), `)
 	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), reset (true restores the default theme). `)
-	b.WriteString("Leave out anything the user did not ask to change. ")
+	b.WriteString("Leave out anything the user did not ask to change; to change many things at once, set every key the user asks for in one answer. ")
+	b.WriteString("A bare theme object without the reply wrapper is also accepted. ")
 	b.WriteString("Built-in preset ids: ")
 	b.WriteString(strings.Join(themePresetOrder, ", "))
 	b.WriteString(". ")
@@ -277,29 +293,59 @@ func themeAIDrainUI() {
 
 var themeAIJSONObject = regexp.MustCompile(`(?s)\{.*\}`)
 
-// themeAIParseJSON pulls the envelope out of a model answer.
-func themeAIParseJSON(raw string) (themeAISpec, bool) {
-	raw = strings.TrimSpace(raw)
-	// Drop markdown fences if the model added them.
-	raw = strings.TrimPrefix(raw, "```json")
-	raw = strings.TrimPrefix(raw, "```")
-	raw = strings.TrimSuffix(raw, "```")
-	candidates := []string{strings.TrimSpace(raw)}
-	if m := themeAIJSONObject.FindString(raw); m != "" && m != candidates[0] {
-		candidates = append(candidates, m)
+// themeAISpecHasChange reports whether the spec asks to change anything.
+func themeAISpecHasChange(t themeAISpec) bool {
+	if t.Reset || t.TileRadius != nil || t.TextScale != nil {
+		return true
 	}
-	for _, s := range candidates {
-		var env themeAIEnvelope
-		if err := json.Unmarshal([]byte(s), &env); err != nil {
+	for _, v := range []string{
+		t.Name, t.Summary, t.Preset, t.Background, t.Surface, t.SurfaceAlt, t.SurfaceRaised,
+		t.Text, t.TextSecondary, t.TextTertiary, t.Accent, t.Focus, t.Button, t.Label, t.Input,
+		t.BorderSubtle, t.BorderDefault, t.BorderFocus, t.Bloom, t.Bloom2,
+		t.Success, t.Warning, t.Danger, t.Info, t.Overlay,
+		t.Layout, t.Carousel, t.FocusRing, t.FocusRing2,
+	} {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// themeAIJSONCandidates lists the JSON objects a model answer may hold: the
+// whole text, then each object found by decoding from a '{' onward (tolerates
+// prose or markdown around the object).
+func themeAIJSONCandidates(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(raw, "```json"), "```"), "```"))
+	out := []string{trimmed}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '{' {
 			continue
 		}
-		if env.Theme.Name != "" || env.Theme.Preset != "" || env.Theme.Background != "" ||
-			env.Theme.Surface != "" || env.Theme.Text != "" || env.Theme.Accent != "" ||
-			env.Theme.Focus != "" || env.Theme.Button != "" || env.Theme.Label != "" ||
-			env.Theme.Input != "" || env.Theme.Layout != "" || env.Theme.Carousel != "" ||
-			env.Theme.TileRadius != nil || env.Theme.FocusRing != "" || env.Theme.FocusRing2 != "" ||
-			env.Theme.TextScale != nil || env.Theme.Reset || env.Reply != "" {
+		var obj json.RawMessage
+		if err := json.NewDecoder(strings.NewReader(raw[i:])).Decode(&obj); err == nil && len(obj) > 0 {
+			s := string(obj)
+			if s != trimmed {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// themeAIParseJSON pulls the theme out of a model answer, either wrapped in
+// {"reply":...,"theme":{...}} or as a bare theme object. A reply with no theme
+// change is not a spec.
+func themeAIParseJSON(raw string) (themeAISpec, bool) {
+	for _, s := range themeAIJSONCandidates(raw) {
+		var env themeAIEnvelope
+		if err := json.Unmarshal([]byte(s), &env); err == nil && themeAISpecHasChange(env.Theme) {
 			return env.Theme, true
+		}
+		var spec themeAISpec
+		if err := json.Unmarshal([]byte(s), &spec); err == nil && themeAISpecHasChange(spec) {
+			return spec, true
 		}
 	}
 	return themeAISpec{}, false
@@ -307,11 +353,7 @@ func themeAIParseJSON(raw string) (themeAISpec, bool) {
 
 // themeAIEnvelopeReply is the reply sentence in a model answer.
 func themeAIEnvelopeReply(raw string) string {
-	candidates := []string{strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "```json"), "```"), "```"))}
-	if m := themeAIJSONObject.FindString(raw); m != "" {
-		candidates = append(candidates, m)
-	}
-	for _, s := range candidates {
+	for _, s := range themeAIJSONCandidates(raw) {
 		var env themeAIEnvelope
 		if err := json.Unmarshal([]byte(strings.TrimSpace(s)), &env); err == nil {
 			return strings.TrimSpace(env.Reply)
@@ -352,6 +394,121 @@ func themeAIColourIn(s string) (string, bool) {
 	return "", false
 }
 
+// themeAIHexPattern finds a #rrggbb or #rrggbbaa colour in a request.
+var themeAIHexPattern = regexp.MustCompile(`(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b`)
+
+// themeAISegmentSplit breaks a request into colour phrases: punctuation and
+// joining words start a new slot-colour pair.
+var themeAISegmentSplit = regexp.MustCompile(`(?i)[,.;:]|\bwith\b|\band\b|\bon\b|\bfor\b|\busing\b|\bplus\b`)
+
+// themeAINamePattern picks a name out of phrases like "call it Midnight".
+var themeAINamePattern = regexp.MustCompile(`(?i)\b(?:call it|name it|name the theme|theme name|named)\s+["']?([^"'\n,.;]+)`)
+
+func themeAIAlphaNum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// themeAIWordIndex is strings.Index for a whole word in s.
+func themeAIWordIndex(s, w string) int {
+	if w == "" {
+		return -1
+	}
+	for off := 0; off < len(s); {
+		i := strings.Index(s[off:], w)
+		if i < 0 {
+			return -1
+		}
+		i += off
+		before := i == 0 || !themeAIAlphaNum(s[i-1])
+		after := i+len(w) >= len(s) || !themeAIAlphaNum(s[i+len(w)])
+		if before && after {
+			return i
+		}
+		off = i + 1
+	}
+	return -1
+}
+
+// themeAIColourSegment finds one colour in a phrase: a hex value or a named
+// colour, whichever comes first.
+func themeAIColourSegment(seg string) (string, bool) {
+	bestPos, bestHex := len(seg)+1, ""
+	if loc := themeAIHexPattern.FindStringIndex(seg); loc != nil {
+		bestPos, bestHex = loc[0], strings.ToLower(seg[loc[0]:loc[1]])
+	}
+	for _, c := range themeAINamedColours {
+		for _, w := range c.words {
+			if idx := themeAIWordIndex(seg, w); idx >= 0 && idx < bestPos {
+				bestPos, bestHex = idx, c.hex
+			}
+		}
+	}
+	return bestHex, bestHex != ""
+}
+
+// themeAISlotForSegment maps the words around a colour to the spec field.
+func themeAISlotForSegment(seg string) string {
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(w, " ") {
+				if strings.Contains(seg, w) {
+					return true
+				}
+			} else if themeAIWordIndex(seg, w) >= 0 {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("surface alt", "alt surface", "secondary surface"):
+		return "surfaceAlt"
+	case has("surface raised", "raised surface", "elevated surface"):
+		return "surfaceRaised"
+	case has("background", "wallpaper", "backdrop"):
+		return "background"
+	case has("surface", "panel", "card"):
+		return "surface"
+	case has("text secondary", "secondary text", "muted text"):
+		return "textSecondary"
+	case has("text tertiary", "tertiary text"):
+		return "textTertiary"
+	case has("text", "letters", "font colour", "font color", "ink"):
+		return "text"
+	case has("focus ring", "focus colour", "focus color", "ring"):
+		return "focusRing"
+	case has("border focus", "focus border"):
+		return "borderFocus"
+	case has("border subtle"):
+		return "borderSubtle"
+	case has("border", "outline"):
+		return "borderDefault"
+	case has("bloom 2", "bloom two", "second bloom", "second glow", "glow 2"):
+		return "bloom2"
+	case has("bloom", "glow"):
+		return "bloom"
+	case has("accent", "highlight", "menu colour", "menu color"):
+		return "accent"
+	case has("button"):
+		return "button"
+	case has("label"):
+		return "label"
+	case has("input", "field"):
+		return "input"
+	case has("success", "positive"):
+		return "success"
+	case has("warning", "warn"):
+		return "warning"
+	case has("danger", "error"):
+		return "danger"
+	case has("info"):
+		return "info"
+	case has("overlay", "tint"):
+		return "overlay"
+	}
+	return ""
+}
+
 // themeAIParseLocal understands simple requests without a model.
 func themeAIParseLocal(request string) (themeAISpec, bool) {
 	q := strings.ToLower(strings.TrimSpace(request))
@@ -366,6 +523,28 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		if strings.Contains(q, w) {
 			spec.Reset = true
 			return spec, true
+		}
+	}
+
+	// A name: "call it Midnight".
+	if m := themeAINamePattern.FindStringSubmatch(request); len(m) > 1 {
+		name := strings.TrimSpace(strings.Trim(m[1], " \"'"))
+		low := strings.ToLower(name)
+		for _, sep := range []string{" with ", " and ", " on ", " for ", " using ", " plus "} {
+			if i := strings.Index(low, sep); i >= 0 {
+				name, low = strings.TrimSpace(name[:i]), low[:i]
+			}
+		}
+		if strings.HasSuffix(low, " theme") {
+			name = strings.TrimSpace(name[:len(name)-6])
+		}
+		if name != "" {
+			r := []rune(name)
+			if len(r) > 48 {
+				r = r[:48]
+			}
+			spec.Name = strings.TrimSpace(string(r))
+			recognised = spec.Name != ""
 		}
 	}
 
@@ -491,38 +670,60 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		recognised = true
 	}
 
-	// Colours with a named slot, then a bare colour.
-	if hex, ok := themeAIColourIn(q); ok {
-		switch {
-		case strings.Contains(q, "background") || strings.Contains(q, "wallpaper colour") || strings.Contains(q, "backdrop"):
-			spec.Background = hex
-			recognised = true
-		case strings.Contains(q, "surface") || strings.Contains(q, "panel") || strings.Contains(q, "card"):
-			spec.Surface = hex
-			recognised = true
-		case strings.Contains(q, "text") || strings.Contains(q, "letters") || strings.Contains(q, "font colour") || strings.Contains(q, "font color"):
-			spec.Text = hex
-			recognised = true
-		case strings.Contains(q, "accent") || strings.Contains(q, "highlight") || strings.Contains(q, "menu colour") || strings.Contains(q, "menu color"):
-			spec.Accent = hex
-			recognised = true
-		case strings.Contains(q, "focus ring") || strings.Contains(q, "focus colour") || strings.Contains(q, "focus color") || strings.Contains(q, "ring"):
-			spec.FocusRing = hex
-			recognised = true
-		case strings.Contains(q, "button"):
-			spec.Button = hex
-			recognised = true
-		case strings.Contains(q, "label"):
-			spec.Label = hex
-			recognised = true
-		case strings.Contains(q, "input"):
-			spec.Input = hex
-			recognised = true
-		default:
-			// A bare colour request becomes the accent colour.
-			spec.Accent = hex
-			recognised = true
+	// Colours: each phrase gets its own colour and slot, so "dark blue
+	// background with pink accent" sets both. A bare colour becomes the accent.
+	for _, seg := range themeAISegmentSplit.Split(q, -1) {
+		hex, ok := themeAIColourSegment(seg)
+		if !ok {
+			continue
 		}
+		switch themeAISlotForSegment(seg) {
+		case "surfaceAlt":
+			spec.SurfaceAlt = hex
+		case "surfaceRaised":
+			spec.SurfaceRaised = hex
+		case "background":
+			spec.Background = hex
+		case "surface":
+			spec.Surface = hex
+		case "textSecondary":
+			spec.TextSecondary = hex
+		case "textTertiary":
+			spec.TextTertiary = hex
+		case "text":
+			spec.Text = hex
+		case "focusRing":
+			spec.FocusRing = hex
+		case "borderFocus":
+			spec.BorderFocus = hex
+		case "borderSubtle":
+			spec.BorderSubtle = hex
+		case "borderDefault":
+			spec.BorderDefault = hex
+		case "bloom2":
+			spec.Bloom2 = hex
+		case "bloom":
+			spec.Bloom = hex
+		case "button":
+			spec.Button = hex
+		case "label":
+			spec.Label = hex
+		case "input":
+			spec.Input = hex
+		case "success":
+			spec.Success = hex
+		case "warning":
+			spec.Warning = hex
+		case "danger":
+			spec.Danger = hex
+		case "info":
+			spec.Info = hex
+		case "overlay":
+			spec.Overlay = hex
+		default:
+			spec.Accent = hex
+		}
+		recognised = true
 	}
 	if !recognised {
 		// A description the parser cannot map is left to the model or the help
@@ -536,7 +737,7 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 // and no model could answer.
 func themeAIHelpText() string {
 	return "I couldn't turn that into a theme change. Try something like \"make it a PS5 style\", " +
-		"\"dark blue background with pink accent\", \"carousel layout with round corners\", " +
+		"\"dark blue background with pink accent and a cyan glow\", \"call it Midnight, carousel layout with round corners\", " +
 		"\"bigger text\", or \"reset the theme\". Add an AI key in Settings → General for freer requests."
 }
 
@@ -564,6 +765,22 @@ func themeAIHexNormalize(v string) string {
 		return ""
 	}
 	return colourHexOf(c)
+}
+
+// themeAIHexAlphaPattern accepts #rrggbb and #rrggbbaa for the overlay.
+var themeAIHexAlphaPattern = regexp.MustCompile(`^#(?:[0-9a-f]{6}|[0-9a-f]{8})$`)
+
+// themeAIHexWithAlpha keeps an 8-digit colour for the overlay field; a
+// 6-digit colour goes through themeAIHexNormalize as usual.
+func themeAIHexWithAlpha(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if len(v) == 8 {
+		v = "#" + v
+	}
+	if themeAIHexAlphaPattern.MatchString(v) {
+		return v
+	}
+	return themeAIHexNormalize(v)
 }
 
 // themeFileFromPreset copies a preset into the file form, keeping every colour.
@@ -650,6 +867,20 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	button := themeAIHexNormalize(spec.Button)
 	label := themeAIHexNormalize(spec.Label)
 	input := themeAIHexNormalize(spec.Input)
+	surfaceAlt := themeAIHexNormalize(spec.SurfaceAlt)
+	surfaceRaised := themeAIHexNormalize(spec.SurfaceRaised)
+	textSecondary := themeAIHexNormalize(spec.TextSecondary)
+	textTertiary := themeAIHexNormalize(spec.TextTertiary)
+	borderSubtle := themeAIHexNormalize(spec.BorderSubtle)
+	borderDefault := themeAIHexNormalize(spec.BorderDefault)
+	borderFocus := themeAIHexNormalize(spec.BorderFocus)
+	bloom := themeAIHexNormalize(spec.Bloom)
+	bloom2 := themeAIHexNormalize(spec.Bloom2)
+	success := themeAIHexNormalize(spec.Success)
+	warning := themeAIHexNormalize(spec.Warning)
+	danger := themeAIHexNormalize(spec.Danger)
+	info := themeAIHexNormalize(spec.Info)
+	overlay := themeAIHexWithAlpha(spec.Overlay)
 
 	if bg != "" {
 		file.Background = bg
@@ -702,6 +933,51 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	}
 	if input != "" {
 		file.InputColor = input
+	}
+	if surfaceAlt != "" {
+		file.SurfaceAlt = surfaceAlt
+	}
+	if surfaceRaised != "" {
+		file.SurfaceRaised = surfaceRaised
+	}
+	if textSecondary != "" {
+		file.TextSecondary = textSecondary
+	}
+	if textTertiary != "" {
+		file.TextTertiary = textTertiary
+	}
+	if borderSubtle != "" {
+		file.BorderSubtle = borderSubtle
+	}
+	if borderDefault != "" {
+		file.BorderDefault = borderDefault
+	}
+	if borderFocus != "" {
+		file.BorderFocus = borderFocus
+	}
+	if bloom != "" {
+		file.Bloom = bloom
+	}
+	if bloom2 != "" {
+		file.Bloom2 = bloom2
+	}
+	if success != "" {
+		file.Success = success
+	}
+	if warning != "" {
+		file.Warning = warning
+	}
+	if danger != "" {
+		file.Danger = danger
+	}
+	if info != "" {
+		file.Info = info
+	}
+	if overlay != "" {
+		file.Overlay = overlay
+	}
+	if s := strings.TrimSpace(spec.Summary); s != "" {
+		file.Summary = s
 	}
 
 	if strings.TrimSpace(spec.Layout) != "" {

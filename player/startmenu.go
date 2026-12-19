@@ -979,6 +979,7 @@ func startMenuToggle() {
 		dismissWeatherPopover()
 		dismissVolumePopover()
 		dismissBrightnessPopover()
+		dismissBatteryPopover()
 	}
 	PlayActivateSound()
 }

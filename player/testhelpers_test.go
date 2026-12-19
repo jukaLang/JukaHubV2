@@ -211,7 +211,7 @@ func clearMeasuredChromeForTest(t *testing.T) {
 	t.Helper()
 	rects := []*sdl.Rect{
 		&sceneTitleBackRect, &tb.startRect, &statusClockRect, &weatherStatusRect,
-		&statusBrightnessRect, &statusVolumeRect, &statusBluetoothRect, &statusWiFiRect,
+		&statusBrightnessRect, &statusVolumeRect, &statusBluetoothRect, &statusWiFiRect, &statusBatteryRect,
 		&nc.bellRect, &headerBugRect, &headerTrophyRect, &statusMediaRect,
 		&updatePrompt.badge,
 	}

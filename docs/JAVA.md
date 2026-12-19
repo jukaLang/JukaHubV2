@@ -66,8 +66,9 @@ Java 21 does not run on Java 17). When the Java at hand is too old, missing,
 or a JRE where a JDK is needed, the Java screen opens with an offer that says
 why; after the install the program starts.
 
-A file in **Downloads** may have come from the chat: it runs on a second
-press, like a script there. The Y menu's **Edit** opens a `.java` file's text.
+A file in **Downloads** may have come from the chat or a web page: it runs on
+a second press, like a script there, after a warning that it runs with your
+rights and is not sandboxed. The Y menu's **Edit** opens a `.java` file's text.
 
 The **Java folder** is the place for your programs: `Java` at the top of the
 SD card on the handheld, `Documents/JukaHub/Java` on a PC. "Run a Java
@@ -111,7 +112,8 @@ The Command Deck has a Java category.
 * Memory: a JVM on a 1 GB handheld leaves less for everything else; Java
   picks a quarter of the memory as its largest heap by default.
 * Programs run with your rights, like any program; JukaHub does not sandbox
-  them. Run programs you trust.
+  them. On the handheld JukaHub usually runs as root, so a Java program has
+  full system rights. Run programs you trust.
 
 ## Status
 

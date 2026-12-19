@@ -5,9 +5,15 @@
 Chat has a **Theme AI** tab, between Juka AI and Notes. You describe the look
 you want in plain words and Juka changes it:
 
-- **Colours:** background, surface, text, accent, focus ring, button, label and
-  input colours (`#rrggbb`). Surfaces and text shades are mixed from them the
-  same way the manual colour rows do.
+- **Colours:** background, surface, surfaceAlt, surfaceRaised, text,
+  textSecondary, textTertiary, accent, focus, button, label, input, borders
+  (borderSubtle, borderDefault, borderFocus), bloom and bloom2 glows, success,
+  warning, danger, info (all `#rrggbb`), and overlay (`#rrggbb` or
+  `#rrggbbaa`). Surfaces and text shades are still mixed from the main colours
+  the same way the manual colour rows do when only those are given.
+- **Several changes at once:** each colour phrase gets its own slot, so
+  "dark blue background with pink accent and a cyan glow" sets all three. Hex
+  values work too, and "call it Midnight" names the theme.
 - **Home layout:** `tabs`, `dashboard`, `grid`, `carousel` or `widgets`.
 - **Styles:** console and launcher looks such as PS5, PS4, PS3, PS2, PS1, PSP,
   Switch, Xbox, Xbox One, GameCube, SNES, N64, Dreamcast, Mega Drive, Game Boy,
@@ -17,10 +23,12 @@ you want in plain words and Juka changes it:
 - **Reset:** "reset the theme" goes back to the default look.
 
 The request is answered by the AI provider chosen in Settings (Groq or
-another connected AI) when a key and internet are available. Without a key or
-internet, a built-in keyword parser still handles common requests (a console
-style, a colour, a layout, round corners, bigger text, reset), and the
-installed offline model answers freer requests.
+another connected AI) when a key and internet are available. The model may
+answer with `{"reply":...,"theme":{...}}` or a bare theme object, with prose
+or markdown around it; a reply with no theme change applies nothing. Without a
+key or internet, a built-in keyword parser handles common requests (a console
+style, several colours, a layout, round corners, bigger text, a name, reset),
+and the installed offline model answers freer requests.
 
 The result is saved as a normal theme file, `themes/ai-theme.json`, applied
 at once, and listed in the theme gallery like any other custom theme. Each

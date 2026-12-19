@@ -237,9 +237,12 @@ The path checks are deliberate:
 * `schemaVersion` is required and checked before any entry is offered.
 
 Environment overrides are passed through to the game, so a hostile profile can
-still set variables such as `LD_PRELOAD`. The sandbox is about accidental path
-escapes, not a security boundary against a malicious executable. JukaHub runs as
-the normal user and never elevates privileges for a game.
+still set variables such as `LD_PRELOAD`. The path checks are about accidental
+path escapes, not a security boundary against a malicious executable: JukaHub
+does not sandbox the program. A Wine program or script profile runs with
+JukaHub's own rights — on the handheld, root — so it can read or change any file
+JukaHub can reach and use the network. JukaHub never asks for or adds
+privileges itself.
 
 ## Troubleshooting
 

@@ -1106,6 +1106,7 @@ func voiceOrbBlocked(config *Config) string {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	return modalPanelBlockReason()
 }
 

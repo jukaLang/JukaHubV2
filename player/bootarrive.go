@@ -280,7 +280,7 @@ func bootArriveIsHeaderChip(id HomeFocusID) bool {
 	switch id {
 	case HomeFocusClock, HomeFocusWeather, HomeFocusUpdate, HomeFocusPS5, HomeFocusPS4, HomeFocusX1, HomeFocusPC, HomeFocusNowPlaying,
 		HomeFocusBell, HomeFocusBug, HomeFocusWiFi, HomeFocusVolume, HomeFocusQR, HomeFocusTrophy,
-		HomeFocusBrightness, HomeFocusBluetooth:
+		HomeFocusBrightness, HomeFocusBattery, HomeFocusBluetooth:
 		return true
 	}
 	return false

@@ -296,7 +296,7 @@ func brwMenuCanOpen(config *Config) bool {
 func brwMenuCovered() bool {
 	return virtualKeyboardActive || tb.startOpen || nc.open || qs.open || globalSearchOpen ||
 		shortcutsOpen || controlsLegend.open || clipSearchOpen || imageViewerPath != "" ||
-		homeCalendarOpen || weatherPopoverOpen || volumePopoverOpen || wpOpen ||
+		homeCalendarOpen || weatherPopoverOpen || volumePopoverOpen || batteryPopoverOpen || wpOpen ||
 		onboarding.active || qrZoomActive() || companion.open || updatePrompt.open ||
 		launchFailure.open || recoveryCard.open || alarmFiringActive()
 }

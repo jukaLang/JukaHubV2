@@ -267,8 +267,10 @@ func toggleCalendarPopover() {
 		dismissWeatherPopover()
 		dismissVolumePopover()
 		dismissBrightnessPopover()
-		// Every open starts on the current month: a view left on March must not
-		// look like the clock's date the next time it is opened.
+		dismissBatteryPopover()
+		// Every open starts on the current month and on the day grid: a view
+		// left on March must not look like the clock's date the next time.
+		calendarButtonFocus = calBtnNone
 		resetCalendarView()
 	}
 }
@@ -293,7 +295,7 @@ func renderCalendarPopover(renderer *sdl.Renderer, config *Config) {
 		Font:       font,
 		Radius:     10,
 		NoShadow:   true,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: calendarButtonFocus == calBtnAlarm})
 }
 
 // calendarPopoverClick consumes a mouse click while the clock popover is open.
@@ -316,6 +318,7 @@ func calendarPopoverClick(mx, my int32, config *Config) bool {
 	}
 	if pointInRect(mx, my, calendarAlarmButtonRect()) {
 		homeCalendarOpen = false
+		calendarButtonFocus = calBtnNone
 		PlayActivateSound()
 		openAlarmScene(config)
 		return true
@@ -488,6 +491,13 @@ func homeActivate(config *Config) {
 	}
 	if id == HomeFocusBrightness {
 		toggleBrightnessPopover()
+		return
+	}
+	// The battery gauge right of the clock opens the battery card
+	// (batterypopover.go): a large icon with the level and the estimate
+	// inside it, and the processes that drain the power most.
+	if id == HomeFocusBattery {
+		toggleBatteryPopover()
 		return
 	}
 	if id == HomeFocusWeather {

@@ -1347,11 +1347,11 @@ var chatRunArm struct {
 
 // chatConfirmRun guards A on a script in Files. A script in Downloads may
 // have come from anyone in the chat, and A runs it straight away (as root
-// on the handheld): it runs on a second press within five seconds, after a
-// toast that says where it came from. Scripts anywhere else run as before.
+// on the handheld, with no sandbox): it runs on a second press within five
+// seconds, after a toast that says where it came from. Scripts anywhere else
+// run as before.
 func chatConfirmRun(path string) bool {
-	dir := chatSaveDir()
-	if dir == "" || !isPathWithin(path, dir) {
+	if !pathInDownloads(path) {
 		return true
 	}
 	if filesSamePath(chatRunArm.path, path) && time.Since(chatRunArm.at) <= 5*time.Second {
@@ -1360,7 +1360,7 @@ func chatConfirmRun(path string) bool {
 	}
 	chatRunArm.path, chatRunArm.at = path, time.Now()
 	PlayNavSound()
-	showToast(hintSentence("This script is in Downloads — it may have come from the chat. Press %s again to run it", "A", "Run"), ToastWarn())
+	showToast(hintSentence("This script is in Downloads — it may have come from the chat. It runs with your rights and is not sandboxed. Press %s again to run it", "A", "Run"), ToastWarn())
 	return false
 }
 

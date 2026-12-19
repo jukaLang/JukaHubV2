@@ -637,35 +637,24 @@ func screenScraperPicture(ctx context.Context, raw string) ([]byte, error) {
 	q.Set("maxwidth", edge)
 	q.Set("maxheight", edge)
 	u.RawQuery = q.Encode()
-	rctx, cancel := context.WithTimeout(ctx, screenScraperTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodGet, u.String(), nil)
-	if err != nil {
+	// artworkGet tries a busy or failing media server again a few times and
+	// bounds the request and its size.
+	status, data, err := artworkGet(ctx, artworkHTTPClient(), u.String(), "", artworkImageMaxBytes, screenScraperTimeout)
+	switch {
+	case errors.Is(err, errArtworkTooBig):
 		return nil, os.ErrNotExist
-	}
-	req.Header.Set("User-Agent", "JukaHub")
-	resp, err := artworkHTTPClient().Do(req)
-	if err != nil {
+	case err != nil:
+		// A url.Error quotes the address, which carries the credentials: only
+		// its cause is kept, as screenScraperCall does.
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
 			return nil, uerr.Err
 		}
 		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		if resp.StatusCode == http.StatusNotFound {
-			return nil, os.ErrNotExist
-		}
-		return nil, fmt.Errorf("ScreenScraper picture returned %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, artworkImageMaxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > artworkImageMaxBytes {
+	case status == http.StatusNotFound || status == http.StatusBadRequest:
 		return nil, os.ErrNotExist
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("ScreenScraper picture returned %d", status)
 	}
 	return artworkAsCoverPNG(ctx, data)
 }

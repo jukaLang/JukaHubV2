@@ -694,7 +694,22 @@ static int styleValueImpl(ApakRes *r, uint32_t styleId, uint32_t attrId, ApakRes
                 out->str[0] = '\0';
                 return 0;
             }
-            return decodeRaw(r, v[3], rd32(v + 4), out, 0, id);
+            {
+                int rc = decodeRaw(r, v[3], rd32(v + 4), out, 0, id);
+                if (rc == 0) return 0;
+                /* A reference to a style bag (a theme item such as
+                 * ?attr/browseTitleViewStyle -> @style/Widget.Leanback.TitleView)
+                 * is not a simple value and cannot be dereferenced here. Keep
+                 * the reference itself; callers that expect a style id need it. */
+                if (v[3] == TYPE_REFERENCE || v[3] == 0x02) {
+                    out->type = v[3];
+                    out->data = rd32(v + 4);
+                    out->fromString = 0;
+                    out->str[0] = '\0';
+                    return 0;
+                }
+                return rc;
+            }
         }
         if (trace)
             fprintf(stderr, "[androidrt][style] attr 0x%08x from style 0x%08x: hop %d style 0x%08x sets %u items, none of them it, parent 0x%08x\n",

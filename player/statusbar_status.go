@@ -73,6 +73,11 @@ var statusVolumeRect sdl.Rect
 // a tap or A on it opens the brightness card, which hangs from it.
 var statusBrightnessRect sdl.Rect
 
+// statusBatteryRect is the battery gauge's hit area, measured the same way. A
+// click, a tap or A on it opens the battery card (batterypopover.go), which
+// hangs from it and shows the level and the estimate inside a large icon.
+var statusBatteryRect sdl.Rect
+
 // statusBrightnessLevel supplies the sun's level (brightnessctl.go keeps it
 // fresh off the render thread); known=false before the first reading.
 var statusBrightnessLevel = brightnessCurrent
@@ -291,16 +296,16 @@ func statusGapNeighbours(left, right sdl.Rect) (forLeft, forRight sdl.Rect) {
 // over, and the leftmost grows into the empty space on its left. Any of them
 // may be missing: the bar drops parts when it is crowded.
 func growStatusButtonRects(barH int32, others ...sdl.Rect) {
-	var live [4]*sdl.Rect
+	var live [5]*sdl.Rect
 	n := 0
-	for _, r := range []*sdl.Rect{&statusBrightnessRect, &statusVolumeRect, &statusBluetoothRect, &statusWiFiRect} {
+	for _, r := range []*sdl.Rect{&statusBrightnessRect, &statusVolumeRect, &statusBluetoothRect, &statusWiFiRect, &statusBatteryRect} {
 		if r.W > 0 {
 			live[n] = r
 			n++
 		}
 	}
 	sort.Slice(live[:n], func(i, j int) bool { return live[i].X < live[j].X })
-	var drawn [4]sdl.Rect
+	var drawn [5]sdl.Rect
 	for i := 0; i < n; i++ {
 		drawn[i] = *live[i]
 	}

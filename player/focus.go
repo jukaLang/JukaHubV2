@@ -136,6 +136,12 @@ const (
 	// Bluetooth page (statusbar_bluetooth.go).
 	ChromeBluetoothIndex = -14
 	ChromeBluetoothType  = "bluetooth"
+
+	// The battery gauge opens the battery card (batterypopover.go): a large
+	// icon with the level and the estimate inside it, and the processes that
+	// drain the power most.
+	ChromeBatteryIndex = -15
+	ChromeBatteryType  = "battery"
 )
 
 // chromeTier groups focus targets by band. Tier 1 is the top bar (back pill,
@@ -145,7 +151,7 @@ const (
 func chromeTier(idx int) int {
 	switch idx {
 	case ChromeBackIndex, ChromeClockIndex, ChromeStartIndex, ChromeBellIndex, ChromeWeatherIndex, ChromeUpdateIndex, ChromeMediaIndex, ChromeWiFiIndex, ChromeVolumeIndex,
-		ChromeBrightnessIndex, ChromeTrophyIndex, ChromeBugIndex, ChromeBluetoothIndex:
+		ChromeBrightnessIndex, ChromeTrophyIndex, ChromeBugIndex, ChromeBluetoothIndex, ChromeBatteryIndex:
 		return 1
 	}
 	return 0
@@ -276,6 +282,10 @@ func (fe *FocusEngine) BuildGraph(scene SceneConfig) *FocusGraph {
 		}
 		if statusWiFiRect.W > 0 {
 			addNode(ChromeWiFiIndex, statusWiFiRect, ChromeWiFiType, "Wi-Fi")
+		}
+		// The battery gauge opens the battery card (batterypopover.go).
+		if statusBatteryRect.W > 0 {
+			addNode(ChromeBatteryIndex, statusBatteryRect, ChromeBatteryType, "Battery")
 		}
 		if nc.bellRect.W > 0 {
 			addNode(ChromeBellIndex, nc.bellRect, ChromeBellType, "Notifications")

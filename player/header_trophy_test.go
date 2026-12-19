@@ -19,21 +19,21 @@ func keepHeaderRects(t *testing.T) {
 	bell, wifi, weather := nc.bellRect, statusWiFiRect, weatherStatusRect
 	media, badge := statusMediaRect, updatePrompt.badge
 	volume, brightness, trophy, bug := statusVolumeRect, statusBrightnessRect, headerTrophyRect, headerBugRect
-	bluetooth := statusBluetoothRect
+	bluetooth, battery := statusBluetoothRect, statusBatteryRect
 	home := homeLayoutActive
 	t.Cleanup(func() {
 		sceneTitleBackRect, tb.startRect, statusClockRect = back, start, clock
 		nc.bellRect, statusWiFiRect, weatherStatusRect = bell, wifi, weather
 		statusMediaRect, updatePrompt.badge = media, badge
 		statusVolumeRect, statusBrightnessRect, headerTrophyRect = volume, brightness, trophy
-		headerBugRect, statusBluetoothRect = bug, bluetooth
+		headerBugRect, statusBluetoothRect, statusBatteryRect = bug, bluetooth, battery
 		homeLayoutActive = home
 	})
 	sceneTitleBackRect, tb.startRect, statusClockRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	nc.bellRect, statusWiFiRect, weatherStatusRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	statusMediaRect, updatePrompt.badge = sdl.Rect{}, sdl.Rect{}
 	statusVolumeRect, statusBrightnessRect, headerTrophyRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
-	headerBugRect, statusBluetoothRect = sdl.Rect{}, sdl.Rect{}
+	headerBugRect, statusBluetoothRect, statusBatteryRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	homeLayoutActive = false
 }
 
@@ -62,12 +62,18 @@ func TestHomeFocusWalksThroughTheTrophyCup(t *testing.T) {
 		t.Fatalf("Right from Report a bug = %s, want the bell", got)
 	}
 
-	// No release offered and nothing playing: the clock is the cup's neighbour.
+	// No release offered and nothing playing: the battery gauge is the
+	// clock's neighbour, and with no gauge drawn the cup is.
 	f.SetEnabled(HomeFocusUpdate, false)
 	f.SetEnabled(HomeFocusNowPlaying, false)
 	f.Set(HomeFocusClock)
+	if got := f.Move(FocusRight); got != HomeFocusBattery {
+		t.Fatalf("Right from the clock = %s, want the battery gauge", got)
+	}
+	f.SetEnabled(HomeFocusBattery, false)
+	f.Set(HomeFocusClock)
 	if got := f.Move(FocusRight); got != HomeFocusTrophy {
-		t.Fatalf("Right from the clock = %s, want the cup", got)
+		t.Fatalf("Right from the clock with no gauge = %s, want the cup", got)
 	}
 	if got := f.Move(FocusLeft); got != HomeFocusClock {
 		t.Fatalf("Left from the cup = %s, want the clock", got)

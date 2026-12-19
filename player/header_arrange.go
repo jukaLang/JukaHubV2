@@ -355,7 +355,7 @@ func headerGrowStatusButtons(barH int32) {
 	n := 0
 	for s := headerSlot(0); s < hsCount; s++ {
 		switch s {
-		case hsBrightness, hsVolume, hsBluetooth, hsWiFi:
+		case hsBrightness, hsVolume, hsBluetooth, hsWiFi, hsBattery:
 			continue
 		}
 		if r := headerSlotRects[s]; r.W > 0 {
@@ -369,7 +369,7 @@ func headerGrowStatusButtons(barH int32) {
 // homeHeaderFocusIDs are Home's top-bar controls in the focus graph.
 var homeHeaderFocusIDs = [...]HomeFocusID{
 	HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusWeather,
-	HomeFocusClock, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell,
+	HomeFocusClock, HomeFocusBattery, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell,
 }
 
 // isHomeHeaderFocusID reports whether id is one of them.

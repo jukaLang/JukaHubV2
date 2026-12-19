@@ -8,6 +8,14 @@ that desktop; on Windows it simply runs the program.
 Open it from **Start → Windows Apps**, or from the pinned **Windows Apps** row
 in **Emulators**.
 
+> **Trust first:** Windows and Wine programs run with JukaHub's permissions —
+> on the handheld, root — and JukaHub does not sandbox them. They can read or
+> change any file JukaHub can reach and use the network. Only start programs
+> you trust. Files from the chat, the browser or an online repository are
+> untrusted input until you trust the source. The first start of a program in a
+> session asks for a second **A** press after a warning; the built-in Wine Test
+> does not ask.
+
 > **Checked on a TrimUI Smart Pro (2026-11-26).** Wine Test and both portable
 > Notepad++ builds opened with readable text. The physical Start button opened
 > the Virtual Keyboard, and its keys wrote into Notepad++. OpenGL games and
@@ -98,7 +106,9 @@ program](#the-sample-program)). Otherwise:
    Wine's own `windows/`, `system32/` and `syswow64/` folders and uninstallers
    (`unins*.exe`) are skipped. Only files the scan found can be started.
 
-2. Open **Windows Apps**, pick the program and press **A**.
+2. Open **Windows Apps**, pick the program and press **A**. The first time a
+   program starts in a session, the first **A** shows the trust warning and the
+   next **A** starts it (or opens the runtime setup page if a piece is missing).
 
 The row says **Starting…** and its second line follows the launch: *Preparing
 Windows…*, then what the runtime is doing (the first run creates the Windows
@@ -177,10 +187,11 @@ or **Sample program** (the fourth row of Setup) gets it:
    (`GUP.exe`; the portable build does not use it), and its `notepad++.exe`
    must be a Windows program for that CPU. A build shows up in the list only
    when it is complete, as **Notepad++ (64-bit)** and **Notepad++ (32-bit)**.
-3. If the panel is still open, the 64-bit build then starts as if you had
-   pressed **A** on its row. When the runtime is not installed yet, the setup
-   page offers it first, and **A** there installs it and then starts
-   Notepad++. Leaving Setup or the panel during the download only downloads.
+3. If the panel is still open, the 64-bit build is selected and gets the same
+   first-start warning as pressing **A** on its row: the next **A** starts it,
+   or opens the setup page when the runtime is not installed yet. On that page
+   **A** installs the runtime and then starts Notepad++. Leaving Setup or the
+   panel during the download only downloads.
 
 The setup row says **downloading** with the bytes so far, **installed**, or
 **failed** with the reason; **A** tries again, and a download that was cut off

@@ -9,7 +9,8 @@ require (
 	github.com/dop251/goja v0.0.0-20261102223426-a177d211bf60
 	github.com/gorilla/websocket v1.5.3
 	github.com/grandcat/zeroconf v1.0.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
+	github.com/miekg/dns v1.1.73
 	github.com/pkg/sftp v1.13.13
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
@@ -18,7 +19,7 @@ require (
 	github.com/ulikunitz/xz v0.5.18
 	github.com/veandco/go-sdl2 v0.4.40
 	go.etcd.io/bbolt v1.5.1
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
@@ -33,7 +34,6 @@ require (
 	github.com/google/pprof v0.0.0-20261102214848-0031fcd306b0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
-	github.com/miekg/dns v1.1.73 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.3.1 // indirect

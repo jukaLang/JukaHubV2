@@ -156,6 +156,11 @@ stops something (`rm`, `del`, `kill`, `taskkill` …).
 | B / Select | Esc / Ctrl+P | Close | Back to the list |
 | — | typing | Search every category | — |
 
+In a form, **Up / Down** walks the blanks and then the **Run** button below
+them; **A** on Run runs the filled-in command, and **Start** still runs from
+any blank. The confirmation card starts on **Run**: **Left / Right** chooses
+**Run** or **Cancel**, **A** activates the focused button and **B** cancels.
+
 The mouse works too: click a category, click a row to select it and again to
 open it, click a blank to pick its value, click outside the card to close.
 A run lands in the Terminal; a command that is still running must be stopped

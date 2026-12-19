@@ -28,3 +28,22 @@ func TestAudioHotplugOnlyFollowsAWindowsPlaybackChange(t *testing.T) {
 		}
 	}
 }
+
+// A default-output move is a new endpoint; a failed read (empty name) is not.
+func TestAudioHotplugDefaultChange(t *testing.T) {
+	cases := []struct {
+		name        string
+		prev, cur   string
+		wantChanged bool
+	}{
+		{"speaker to headphones", "Speakers", "Headphones", true},
+		{"same output", "Speakers", "Speakers", false},
+		{"failed read", "Speakers", "", false},
+		{"no previous read", "", "Headphones", false},
+	}
+	for _, tc := range cases {
+		if got := audioHotplugDefaultChanged(tc.prev, tc.cur); got != tc.wantChanged {
+			t.Errorf("%s: changed = %v, want %v", tc.name, got, tc.wantChanged)
+		}
+	}
+}

@@ -51,6 +51,12 @@ Do not open a public issue for a security problem. Use GitHub's private vulnerab
 - FTP, SFTP, the Phone Companion and a hosted Watch Party are reachable from your Wi-Fi while they run. FTP and SFTP need the password shown on the device, new on every start, and stop on their own after 15 idle minutes or on another network; FTP is unencrypted and shares only games, saves and media; SFTP adds a host key; the Phone Companion needs the on-screen PIN.
 - Stop servers you are not using, especially on public networks.
 
+## Programs, scripts and downloads
+
+- JukaHub does not sandbox scripts, Java programs, Windows/Wine programs or plugins. They run with the app's own permissions — on the handheld, root — and can read or change any file JukaHub can reach.
+- Files from the chat, the browser or an online repository are untrusted input. Scripts and Java files in Downloads run on a second press; an executable in Downloads opened with Windows asks first; the first start of a Windows program in Windows Apps in a session asks first. These are warnings, not isolation.
+- Only run programs and scripts you trust.
+
 ## What is not trusted
 
 - The SD card: configs, plugins, ROMs and saves from someone else's card are untrusted input.

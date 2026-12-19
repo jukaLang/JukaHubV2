@@ -387,7 +387,7 @@ func narrKeyName(key string) string {
 var narrHomeNames = map[HomeFocusID]string{
 	HomeFocusClock: "Clock", HomeFocusWeather: "Weather", HomeFocusBell: "Notifications",
 	HomeFocusBug: "Report a bug", HomeFocusWiFi: "Wi-Fi", HomeFocusVolume: "Volume",
-	HomeFocusBluetooth: "Bluetooth", HomeFocusBrightness: "Brightness", HomeFocusNowPlaying: "Now playing",
+	HomeFocusBluetooth: "Bluetooth", HomeFocusBrightness: "Brightness", HomeFocusBattery: "Battery", HomeFocusNowPlaying: "Now playing",
 	HomeFocusUpdate: "Update", HomeFocusSearch: "Search", HomeFocusPS5: "PS5 Remote Play",
 	HomeFocusPS4: "PS4 Remote Play", HomeFocusX1: "Xbox Remote Play", HomeFocusPC: "PC streaming",
 	HomeFocusExit: "Exit", HomeFocusSettings: "Settings", HomeFocusContinue: "Continue",

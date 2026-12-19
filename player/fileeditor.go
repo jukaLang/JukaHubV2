@@ -1079,8 +1079,11 @@ func fileEditorMenuApply(in filesMenuInput) {
 		}
 		owOpenPicker(appConfig, fileEditor.path, FileEntry{}, ctx)
 	case "system":
+		if !filesOpenWithSystemConfirm(fileEditor.path) {
+			return // keep the menu up for the second press
+		}
 		fileEditor.menu.open = false
-		filesOpenWithSystem(fileEditor.path)
+		filesOpenWithSystemNow(fileEditor.path)
 	case "close":
 		fileEditor.menu.open = false
 		fileEditorRequestClose()

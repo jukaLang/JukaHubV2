@@ -65,6 +65,7 @@ func toggleBrightnessPopover() {
 	nc.open = false
 	dismissWeatherPopover()
 	dismissVolumePopover()
+	dismissBatteryPopover()
 	brightnessRefreshNow()
 }
 

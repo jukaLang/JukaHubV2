@@ -131,7 +131,7 @@ static const VirtualLib kVirtual[] = {
     { "libGLESv1_CM.so", VK_HOST, "libGLESv1_CM.so.1", "ANDROIDPAK_GLES1_LIB" },
     { "libGLESv2.so", VK_HOST, "libGLESv2.so.2", "ANDROIDPAK_GLES2_LIB" },
     { "libGLESv3.so", VK_HOST, "libGLESv2.so.2", "ANDROIDPAK_GLES2_LIB" },
-    { "libz.so", VK_HOST, "libz.so.1", NULL },
+    { "libz.so", VK_HOST, "libz.so.1", "ANDROIDPAK_Z_LIB" },
     { "libvulkan.so", VK_HOST, "libvulkan.so.1", NULL },
 };
 

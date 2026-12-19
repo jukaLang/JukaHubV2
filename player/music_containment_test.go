@@ -78,7 +78,7 @@ func musicContainmentSeed(t *testing.T) {
 		sceneTitleBackRect, tb.startRect, statusClockRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 		nc.bellRect, statusWiFiRect, weatherStatusRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 		statusMediaRect, updatePrompt.badge = sdl.Rect{}, sdl.Rect{}
-		statusVolumeRect, statusBrightnessRect, statusBluetoothRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
+		statusVolumeRect, statusBrightnessRect, statusBluetoothRect, statusBatteryRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 		headerBugRect, headerTrophyRect = sdl.Rect{}, sdl.Rect{}
 	})
 	music.mu.Lock()

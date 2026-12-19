@@ -289,6 +289,10 @@ Packages come from a JukaHub-maintained repository whose index is **Ed25519
 signed**; the verification public key is compiled into the application. HTTPS
 alone is never treated as authenticity.
 
+The signature and digest checks protect origin and integrity, not isolation:
+installed code runs with JukaHub's own rights (root on the handheld) and is
+not sandboxed. Install only packages you trust.
+
 `repository/index.json`:
 
 ```json

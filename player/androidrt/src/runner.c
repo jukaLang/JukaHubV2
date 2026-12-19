@@ -1256,6 +1256,27 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[androidrt] could not load %s: %s\n", libPath, apak_ldLastError());
         return 2;
     }
+    if (sdl2 && !apak_ldSymSelf(game, "SDL_main")) {
+        /* Split SDL2 APKs keep the Java glue in libSDL2.so and the game entry
+         * (SDL_main) in another library, often libmain.so. AndroidPak hands
+         * the largest library, which can be the glue. nativeRunMain opens the
+         * library it is given and looks for SDL_main there, so use the staged
+         * library that exports SDL_main (its NEEDED list loads the glue). */
+        char entryLib[4096];
+        if (apak_ldFindExporter("SDL_main", entryLib, sizeof entryLib) && strcmp(entryLib, libPath) != 0) {
+            void *entryGame = apak_ldOpen(entryLib);
+            if (entryGame && apak_ldSymSelf(entryGame, "SDL_main")) {
+                static char sdlMainName[256];
+                const char *slash = strrchr(entryLib, '/');
+                snprintf(sdlMainName, sizeof sdlMainName, "%s", slash ? slash + 1 : entryLib);
+                fprintf(stderr, "[androidrt] %s has no SDL_main; %s does — using it as the SDL entry library\n",
+                        runner.mainLib, sdlMainName);
+                game = entryGame;
+                snprintf(libPath, sizeof libPath, "%s", entryLib);
+                runner.mainLib = sdlMainName;
+            }
+        }
+    }
     if (gameMaker) {
         int status;
         fprintf(stderr, "[androidrt] %s: activity %s is GameMaker — driving libyoyo.so's "

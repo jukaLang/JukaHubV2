@@ -95,19 +95,21 @@ var cmdDeck struct {
 	filtered []cmdItem
 
 	// The form.
-	entry       int
-	values      []string
-	slot        int
-	preview     string
-	previewOK   bool
-	missingSlot int
+	entry        int
+	values       []string
+	slot         int
+	formRunFocus bool // focus is on the form's Run button, below the last slot
+	preview      string
+	previewOK    bool
+	missingSlot  int
 
-	// The confirm step.
+	// The confirm step: confirmFocus is 0 Run, 1 Cancel.
 	confirmLine  string
 	confirmWhy   string
 	confirmEntry int
 	confirmMacro bool
 	confirmBack  cmdDeckMode
+	confirmFocus int
 
 	// Hit boxes of the last frame.
 	card      sdl.Rect
@@ -165,6 +167,8 @@ func cmdDeckClose() {
 	cmdDeck.open = false
 	cmdDeck.mode = cmdModeBrowse
 	cmdDeck.filter = ""
+	cmdDeck.formRunFocus = false
+	cmdDeck.confirmFocus = 0
 	cmdDeck.card = sdl.Rect{}
 	cmdDeck.rows = cmdDeck.rows[:0]
 	cmdDeck.railRows = cmdDeck.railRows[:0]
@@ -527,6 +531,7 @@ func cmdDeckRun(line string, entry int, confirmed bool) {
 		cmdDeck.confirmEntry = entry
 		cmdDeck.confirmMacro = false
 		cmdDeck.confirmBack = cmdDeck.mode
+		cmdDeck.confirmFocus = 0
 		cmdDeck.mode = cmdModeConfirm
 		PlayActivateSound()
 		return
@@ -598,6 +603,7 @@ func cmdDeckRunFav(f cmdFav) {
 	cmdDeck.confirmEntry = -1
 	cmdDeck.confirmMacro = macro
 	cmdDeck.confirmBack = cmdDeck.mode
+	cmdDeck.confirmFocus = 0
 	cmdDeck.mode = cmdModeConfirm
 	PlayActivateSound()
 }
@@ -729,6 +735,7 @@ func cmdDeckOpenForm(i int) {
 	cmdDeck.entry = i
 	cmdDeck.values = cmdDeckDefaults(&cmdDeck.entries[i])
 	cmdDeck.slot = 0
+	cmdDeck.formRunFocus = false
 	cmdDeckRefreshPreview()
 	PlayActivateSound()
 	cmdDeckPickNextEmpty()
@@ -755,6 +762,7 @@ func cmdDeckSetValue(k int, v string) {
 	}
 	cmdDeck.values[k] = v
 	cmdDeck.slot = k
+	cmdDeck.formRunFocus = false
 	cmdDeck.mode = cmdModeForm
 	cmdDeckRefreshPreview()
 }
@@ -762,6 +770,9 @@ func cmdDeckSetValue(k int, v string) {
 // cmdDeckStep changes the focused slot by delta: numbers step, choices
 // cycle; pickers have nothing to step.
 func cmdDeckStep(delta int) {
+	if cmdDeck.formRunFocus {
+		return
+	}
 	e := &cmdDeck.entries[cmdDeck.entry]
 	k := cmdDeck.slot
 	if k < 0 || k >= len(e.slots) {
@@ -845,9 +856,24 @@ func cmdDeckFormMove(delta int) {
 	if n == 0 {
 		return
 	}
+	if delta > 0 {
+		if cmdDeck.formRunFocus {
+			return
+		}
+		if cmdDeck.slot >= n-1 {
+			cmdDeck.formRunFocus = true
+			PlayNavSound()
+			return
+		}
+	} else if delta < 0 && cmdDeck.formRunFocus {
+		cmdDeck.formRunFocus = false
+		PlayNavSound()
+		return
+	}
 	next := clampIndex(cmdDeck.slot+delta, n)
 	if next != cmdDeck.slot {
 		cmdDeck.slot = next
+		cmdDeck.formRunFocus = false
 		PlayNavSound()
 	}
 }
@@ -864,7 +890,24 @@ func cmdDeckPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 		return true
 	case cmdModeConfirm:
 		switch b {
-		case sdl.CONTROLLER_BUTTON_A, sdl.CONTROLLER_BUTTON_START:
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			if cmdDeck.confirmFocus != 1 {
+				cmdDeck.confirmFocus = 1
+				PlayNavSound()
+			}
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			if cmdDeck.confirmFocus != 0 {
+				cmdDeck.confirmFocus = 0
+				PlayNavSound()
+			}
+		case sdl.CONTROLLER_BUTTON_A:
+			if cmdDeck.confirmFocus == 1 {
+				cmdDeck.mode = cmdDeck.confirmBack
+				PlayBackSound()
+			} else {
+				cmdDeckConfirmYes()
+			}
+		case sdl.CONTROLLER_BUTTON_START:
 			cmdDeckConfirmYes()
 		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 			cmdDeck.mode = cmdDeck.confirmBack
@@ -889,7 +932,11 @@ func cmdDeckPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 			cmdDeckStep(10)
 		case sdl.CONTROLLER_BUTTON_A:
-			cmdPickOpen(cmdDeck.slot)
+			if cmdDeck.formRunFocus {
+				cmdDeckFormAction(cmdActRun)
+			} else {
+				cmdPickOpen(cmdDeck.slot)
+			}
 		case sdl.CONTROLLER_BUTTON_START:
 			cmdDeckFormAction(cmdActRun)
 		case sdl.CONTROLLER_BUTTON_Y:
@@ -932,8 +979,23 @@ func cmdDeckKey(e *sdl.KeyboardEvent, config *Config) {
 		return
 	case cmdModeConfirm:
 		switch sym {
+		case sdl.K_LEFT:
+			if cmdDeck.confirmFocus != 1 {
+				cmdDeck.confirmFocus = 1
+				PlayNavSound()
+			}
+		case sdl.K_RIGHT:
+			if cmdDeck.confirmFocus != 0 {
+				cmdDeck.confirmFocus = 0
+				PlayNavSound()
+			}
 		case sdl.K_RETURN, sdl.K_KP_ENTER:
-			cmdDeckConfirmYes()
+			if cmdDeck.confirmFocus == 1 {
+				cmdDeck.mode = cmdDeck.confirmBack
+				PlayBackSound()
+			} else {
+				cmdDeckConfirmYes()
+			}
 		case sdl.K_ESCAPE, sdl.K_BACKSPACE:
 			cmdDeck.mode = cmdDeck.confirmBack
 			PlayBackSound()
@@ -959,7 +1021,11 @@ func cmdDeckKey(e *sdl.KeyboardEvent, config *Config) {
 		case (sym == sdl.K_RETURN || sym == sdl.K_KP_ENTER) && ctrl:
 			cmdDeckFormAction(cmdActRun)
 		case sym == sdl.K_RETURN || sym == sdl.K_KP_ENTER:
-			cmdPickOpen(cmdDeck.slot)
+			if cmdDeck.formRunFocus {
+				cmdDeckFormAction(cmdActRun)
+			} else {
+				cmdPickOpen(cmdDeck.slot)
+			}
 		case sym == sdl.K_e && ctrl:
 			cmdDeckFormAction(cmdActEdit)
 		case sym == sdl.K_s && ctrl:
@@ -1039,12 +1105,14 @@ func cmdDeckClick(mx, my int32, config *Config) bool {
 	case cmdModePick:
 		return cmdPickClick(mx, my)
 	case cmdModeConfirm:
-		// Only the Run button runs; Cancel or a click outside the card goes
-		// back, and a stray click on the card's text does nothing.
+		// Run runs; Cancel or a click outside the card goes back, and a stray
+		// click on the card's text does nothing.
 		switch {
 		case pointInRect(mx, my, cmdDeckUI.confirmBt[0]):
+			cmdDeck.confirmFocus = 0
 			cmdDeckConfirmYes()
 		case pointInRect(mx, my, cmdDeckUI.confirmBt[1]) || !pointInRect(mx, my, cmdDeck.card):
+			cmdDeck.confirmFocus = 1
 			cmdDeck.mode = cmdDeck.confirmBack
 			PlayBackSound()
 		}
@@ -1067,6 +1135,7 @@ func cmdDeckClick(mx, my int32, config *Config) bool {
 		for k, r := range cmdDeck.slotRows {
 			if pointInRect(mx, my, r) {
 				cmdDeck.slot = k
+				cmdDeck.formRunFocus = false
 				cmdPickOpen(k)
 				return true
 			}

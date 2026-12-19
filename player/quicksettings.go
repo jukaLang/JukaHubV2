@@ -716,6 +716,7 @@ func qsToggleOpen() {
 		dismissWeatherPopover()
 		dismissVolumePopover()
 		dismissBrightnessPopover()
+		dismissBatteryPopover()
 		if appConfig != nil {
 			qsSyncFromConfig(appConfig)
 		} else {

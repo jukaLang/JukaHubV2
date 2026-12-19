@@ -807,6 +807,7 @@ func renderStatusBar(renderer *sdl.Renderer, config *Config) {
 	statusVolumeRect = sdl.Rect{}
 	statusBluetoothRect = sdl.Rect{}
 	statusBrightnessRect = sdl.Rect{}
+	statusBatteryRect = sdl.Rect{}
 	weatherStatusRect = sdl.Rect{}
 	statusMediaRect = sdl.Rect{}
 	headerTrophyClear()
@@ -1029,6 +1030,9 @@ func renderStatusBar(renderer *sdl.Renderer, config *Config) {
 		case isBrightnessStatusPart(p):
 			// The sun is the brightness button.
 			statusBrightnessRect = r
+		case isBatteryStatusPart(p):
+			// The battery gauge opens the battery card (batterypopover.go).
+			statusBatteryRect = r
 		case isChipStatusPart(p):
 			// The now-playing chip opens the player it is naming; the idle
 			// output chip is measured the same way so it draws in the same
@@ -1054,6 +1058,7 @@ func renderStatusBar(renderer *sdl.Renderer, config *Config) {
 		{ChromeVolumeIndex, statusVolumeRect},
 		{ChromeBluetoothIndex, statusBluetoothRect},
 		{ChromeWiFiIndex, statusWiFiRect},
+		{ChromeBatteryIndex, statusBatteryRect},
 		{ChromeMediaIndex, statusMediaRect},
 	} {
 		if focusIdx == chip.index && chip.rect.W > 0 {

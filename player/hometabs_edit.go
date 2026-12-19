@@ -60,6 +60,7 @@ func homeTabsEditToggle(c *Config) {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 }
 
 // homeTabsEditClose closes the sheet; a tab being carried is put down where

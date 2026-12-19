@@ -163,6 +163,12 @@ Delete / X, Y and Shift+Delete on a keyboard; a tap on the pill or the "×").
 **Local weather** is modal: **A**/**B**/Esc closes it, a tap outside dismisses
 it, and the D-pad does not move the screen underneath while it is open.
 
+Inside the calendar card the D-pad moves the selected day. **Up** from the first
+week lands on the month header, where **Left / Right** picks the previous-month
+arrow, **Today** (the month title) or the next-month arrow, and **Down** returns
+to the days. **Down** from the last week lands on **Sync**; **Down** again reaches
+**Set alarm**. **A** activates the focused button, and **B** closes the card.
+
 All bindings below are also listed in-app. On a keyboard, **F1** opens the
 Controls card for the screen you are on, written in keyboard keys, and **F1**
 again on that card opens the full shortcut list; **Esc** closes either. On a
@@ -297,8 +303,8 @@ no footer names may have no key.
 | Pads (Synth page) | Start play / stop · L1 / R1 page · Play: A pad, Y sound, X edit, Select finger drums, L2 / R2 bank · Beat: A step (hold to paint), Y / X note, Select accent · sticks play effects | Space · Tab / Shift+Tab · [ ] · Enter · M or ` (Select); 1–4, Q–R, A–F, Z–V play the pads |
 | Alarm | List: X toggle · Y new · L1 delete (press twice). Editor: Y save · X music / clear label · L1 / R1 ±10 min | X · Y or N · Del; editor Y or S · PgUp / PgDn |
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
-| Patch | Hold A to confirm a risky step | Hold Enter |
-| Controller test | Hold Select closes | Esc closes, Enter or R resets |
+| Patch | Confirmation card: Left / Right chooses Confirm or Cancel, A activates (hold A on a risky step), B cancels | Left / Right chooses, Enter activates (hold on a risky step), Esc cancels |
+| Controller test | SELECT opens the footer menu; Left / Right picks Map / Reset, A acts; hold SELECT closes | Esc closes, Enter or R resets, M maps |
 | JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, T chat, M session, P pause, Esc back |
 
 
@@ -1892,6 +1898,12 @@ The first launch opens a short, skippable tour of the D-pad controls, top-bar
 clock and notification bell, Appearance settings, and the Start menu. **A** or
 **Enter** advances, **Left** goes back, and **B** or **Esc** skips.
 
+**Down** moves from the step content to the tour buttons (on a list step, from
+the last row). **Left / Right** walks the step's Action button (when it has
+one), **Skip tour** and **Next**; **A** activates the focused button and **Up**
+returns to the step content. With no button focused, the D-pad keeps its direct
+shortcuts above.
+
 Right after the welcome it asks **What should we call you?** **A** (or **X**)
 opens the on-screen keyboard on your name; submit saves it, **B** leaves it as
 it was, and after that **A** goes on (so does **Right**: the name is optional).
@@ -2372,6 +2384,7 @@ one does is in [Everyday apps](EVERYDAY_APPS.md); these are their keys.
 | Paint, tools sheet | D-pad choose · **Left / Right** brush size · **A** use · **B** close | arrows · Enter · Esc |
 | Stopwatch | **A** start / pause · **X** lap · **Y** reset (once paused) · **L1 / R1** Stopwatch ↔ Countdown | Enter · X · Y · Tab |
 | Stopwatch, countdown | **Left / Right** hours, minutes, seconds · **Up / Down** change (hold repeats) · **Y** next preset while setting, reset once started · **A** start / pause | arrows · Y · Enter |
+| Convert | **Left / Right** changes the category on the top row, or the unit on From / To · **Up / Down** walks category, From, To, value, **Convert** and **Swap** · **A** on value opens the keyboard, on Convert converts, on Swap trades the units · **B** back | arrows step the From unit, Up / Down clears, Enter converts, typing enters the value, Esc back |
 | Solitaire | D-pad focus (**Up / Down** in a column: how many cards to lift) · **A** pick up / put down · **B** put back / leave · **X** draw · **Y** smart move · **L1 / R1** undo / redo · **Start** game menu | arrows · Enter or Space · Esc · D · F or Tab · Z / R (Ctrl+Z / Ctrl+Y) · M; N new game. Click a pile to pick up or put down, double-click for a smart move |
 
 A started stopwatch or countdown also shows in the [in-game menu](#in-game-menu-hold-select--l2)
@@ -3001,6 +3014,20 @@ and a leading `-` is written as the two's complement the width allows.
 Writes are two presses: the first arms the address and the second writes it.
 There is no undo — the game keeps the new value until it overwrites it itself.
 
+## Patch confirmations and update sheets
+
+Open **Tools → Patch**. A confirmation card starts on **Confirm**: **Left / Right**
+chooses **Confirm** or **Cancel**, **A** activates the focused button (hold **A**
+on a risky step), and **B** cancels. Package action menus use **Up / Down** and
+**A**.
+
+In **Version history**, **Install from file** and **Install a specific version**,
+**Up / Down** moves the rows. **Left / Right** moves the ring between the rows and
+the sheet's buttons: **Delete** and **Notes** on the selected saved version, or
+**Look again** under the file and release lists. **A** activates the focused
+button, **X** still deletes, **Y** still opens notes or looks again, and **B**
+closes the sheet.
+
 ## Controller test
 
 Open **Tools → Power tools → Controller test** to see the raw pad state. See
@@ -3008,12 +3035,17 @@ Open **Tools → Power tools → Controller test** to see the raw pad state. See
 
 | Input | Action |
 |-------|--------|
-| Click **Reset** / keyboard R | Clear every reading |
+| **SELECT** (or Back) | Open or close the footer menu; it opens on **Map** |
+| **Left / Right** while the menu is open | Pick **Map** or **Reset** |
+| **A** on a focused footer button | Start or cancel mapping on Map, or clear every reading on Reset |
+| Click **Map** / **Reset**, keyboard M / Enter, R or Space | Start or cancel mapping, or clear every reading |
 | Hold **SELECT** 1.2 s | Close the panel |
-| Keyboard Esc, click outside | Close |
+| Keyboard Esc or B / Backspace, click outside | Close |
 
-The panel consumes every pad event while it is open, so no button acts on the
-UI — including B. Holding SELECT is the way out.
+The panel records every pad press, including the D-pad and SELECT presses that
+move through its footer menu; only **A** on a focused footer button is used by
+the menu instead of being counted as a test press. Holding SELECT is the way
+out.
 
 ## Community & support
 
@@ -3453,6 +3485,11 @@ Home search):
 | Y | Ctrl+E | Edit in the prompt | Edit in the prompt |
 | X | Ctrl+S | Save to Favorites (in Favorites: remove; also Delete) | Save to Favorites |
 | B / Select | Esc / Ctrl+P | Close | Back |
+
+In a form, **Up / Down** walks the blanks and then the **Run** button below
+them; **A** on Run runs the filled-in command, and **Start** still runs from
+any blank. The confirmation card starts on **Run**: **Left / Right** chooses
+**Run** or **Cancel**, **A** activates the focused button and **B** cancels.
 
 In a folder picker the first row (or Y / Ctrl+Enter) uses the folder on
 screen and Left goes up. Deleting a file and stopping a process ask first.

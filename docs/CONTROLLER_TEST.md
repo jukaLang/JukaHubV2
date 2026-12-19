@@ -42,15 +42,18 @@ emulator itself; the panel tells you which axis and how far off centre it is.
 
 | Input | Action |
 |-------|--------|
-| Click **Reset** | Clear every reading |
+| **SELECT** (or Back) | Open or close the footer menu; it opens on **Map** |
+| **Left / Right** while the menu is open | Pick **Map** or **Reset** |
+| **A** on a focused footer button | Start or cancel mapping on Map, or clear every reading on Reset |
+| Click **Map** / **Reset**, keyboard M / Enter, R or Space | Start or cancel mapping, or clear every reading |
 | Hold **SELECT** for 1.2 s | Close the panel |
-| Keyboard R / Enter | Reset |
-| Keyboard Esc | Close |
-| Click outside the panel | Close |
+| Keyboard Esc or B / Backspace, click outside | Close |
 
-The panel swallows every pad event on purpose — a press has to be observable, not
-act on the UI — so the way out is a hold rather than a press. SELECT is the hold
-because nothing else in JukaHub uses it inside a panel.
+The panel records every pad press on purpose — a press has to be observable, not
+act on the UI — including the D-pad and SELECT presses that move through its
+footer menu; only A on a focused footer button is used by the menu instead of
+being counted as a test press. SELECT is also the hold to close because nothing
+else in JukaHub uses it inside a panel.
 
 ## What it does not measure
 

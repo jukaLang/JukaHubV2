@@ -85,6 +85,10 @@ var ctlUI struct {
 	promptHeader UIPageHeader
 	promptYes    sdl.Rect
 	promptNo     sdl.Rect
+	// promptChoice is the D-pad's selection on the card: 0 Yes, 1 No. It
+	// starts on Yes for each new question and follows Left/Right.
+	promptChoice int
+	promptKey    string
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────
@@ -233,29 +237,63 @@ func ctlUIDispatch(c *Config, act tbxAction) bool {
 func ctlUIPrompt() *ctlPrompt {
 	t := ctlModeRunning()
 	if t == nil || ctlModeActive() {
+		ctlUI.promptKey = ""
 		return nil
 	}
-	return t.Prompt()
+	p := t.Prompt()
+	if p == nil {
+		ctlUI.promptKey = ""
+		return nil
+	}
+	sig := p.Title + "\x00" + p.Code + "\x00" + p.Body + "\x00" + p.Yes + "\x00" + p.No
+	if sig != ctlUI.promptKey {
+		ctlUI.promptKey = sig
+		ctlUI.promptChoice = 0
+	}
+	return p
 }
 
-// ctlUIPromptAction answers the question: A is Yes, B is No. Everything else
-// is swallowed, so the page behind cannot move under the card.
-func ctlUIPromptAction(p *ctlPrompt, act tbxAction) {
+// ctlUIPromptChoose answers the question with one of its two buttons.
+func ctlUIPromptChoose(p *ctlPrompt, yes bool) {
 	t := ctlModeRunning()
 	if t == nil || p == nil {
 		return
 	}
-	switch act {
-	case tbxActConfirm:
+	if yes {
 		PlayActivateSound()
 		if p.YesAction != "" {
 			t.Do(p.YesAction)
 		}
-	case tbxActBack:
-		PlayBackSound()
-		if p.NoAction != "" {
-			t.Do(p.NoAction)
+		return
+	}
+	PlayBackSound()
+	if p.NoAction != "" {
+		t.Do(p.NoAction)
+	}
+}
+
+// ctlUIPromptAction moves between the card's two buttons and chooses one. A
+// chooses the focused button, B always chooses No. Every other action is
+// swallowed, so the page behind cannot move under the card.
+func ctlUIPromptAction(p *ctlPrompt, act tbxAction) {
+	if ctlModeRunning() == nil || p == nil {
+		return
+	}
+	switch act {
+	case tbxActLeft:
+		if ctlUI.promptChoice != 1 {
+			ctlUI.promptChoice = 1
+			PlayNavSound()
 		}
+	case tbxActRight:
+		if ctlUI.promptChoice != 0 {
+			ctlUI.promptChoice = 0
+			PlayNavSound()
+		}
+	case tbxActConfirm:
+		ctlUIPromptChoose(p, ctlUI.promptChoice == 0)
+	case tbxActBack:
+		ctlUIPromptChoose(p, false)
 	}
 }
 
@@ -743,7 +781,11 @@ func ctlModeFooterHints(config *Config) []FooterHint {
 	}
 	if p := ctlUIPrompt(); p != nil {
 		yes, no := ctlUIPromptWords(p)
-		return []FooterHint{{Button: "A", Label: yes}, {Button: "B", Label: no}}
+		chosen := yes
+		if ctlUI.promptChoice == 1 {
+			chosen = no
+		}
+		return []FooterHint{{Button: "Left/Right", Label: "Choose"}, {Button: "A", Label: chosen}, {Button: "B", Label: no}}
 	}
 	if tbxSheetVisible(config) {
 		return tbxSheetHints()
@@ -792,9 +834,9 @@ func ctlModeSceneClick(mx, my int32, config *Config) bool {
 	if p := ctlUIPrompt(); p != nil {
 		switch {
 		case ctlUI.promptYes.W > 0 && pointInRect(mx, my, ctlUI.promptYes):
-			ctlUIPromptAction(p, tbxActConfirm)
+			ctlUIPromptChoose(p, true)
 		case ctlUI.promptNo.W > 0 && pointInRect(mx, my, ctlUI.promptNo):
-			ctlUIPromptAction(p, tbxActBack)
+			ctlUIPromptChoose(p, false)
 		}
 		return true
 	}

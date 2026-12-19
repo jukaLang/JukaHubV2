@@ -726,6 +726,10 @@ type schedUIState struct {
 
 	sheet     bool
 	sheetItem schedItem
+	// sheetFocus is the D-pad's choice between the sheet's two buttons:
+	// 0 none, 1 the toggle (Turn on / Turn off), 2 Close. With no choice yet,
+	// A closes as it always has; Left/Right show the ring and pick a button.
+	sheetFocus int
 	// sheetLines is the details sheet laid out for a card sheetLinesW wide in
 	// sheetLinesFont, with its labels sheetLabelW wide; nil means lay it out.
 	sheetLines     []schedSheetLine
@@ -882,12 +886,14 @@ func schedOpenSheet() {
 	schedUI.sheet = true
 	schedUI.sheetItem = it
 	schedUI.sheetLines = nil
+	schedUI.sheetFocus = 0
 	PlayActivateSound()
 }
 
 func schedCloseSheet() {
 	schedUI.sheet = false
 	schedUI.sheetLines = nil
+	schedUI.sheetFocus = 0
 	PlayBackSound()
 }
 
@@ -916,11 +922,15 @@ func schedFooterHints() []FooterHint {
 		}
 	}
 	if schedUI.sheet {
-		hints := []FooterHint{{Button: "B", Label: "Close"}}
+		label := "Close"
+		if schedUI.sheetFocus == 1 && toggle.Button != "" {
+			label = toggle.Label
+		}
+		hints := []FooterHint{{Button: "Left/Right", Label: "Choose"}, {Button: "A", Label: label}}
 		if toggle.Button != "" {
 			hints = append(hints, toggle)
 		}
-		return hints
+		return append(hints, FooterHint{Button: "B", Label: "Close"})
 	}
 	hints := []FooterHint{
 		{Button: "D-Pad", Label: "Choose"},
@@ -944,8 +954,29 @@ func schedFooterHints() []FooterHint {
 func schedHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if schedUI.sheet {
 		switch e.Button {
-		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK, sdl.CONTROLLER_BUTTON_A:
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			if schedUI.sheetItem.Toggle != schedToggleNone {
+				if schedUI.sheetFocus != 1 {
+					schedUI.sheetFocus = 1
+					PlayNavSound()
+				}
+			} else if schedUI.sheetFocus != 2 {
+				schedUI.sheetFocus = 2
+				PlayNavSound()
+			}
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			if schedUI.sheetFocus != 2 {
+				schedUI.sheetFocus = 2
+				PlayNavSound()
+			}
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 			schedCloseSheet()
+		case sdl.CONTROLLER_BUTTON_A:
+			if schedUI.sheetFocus == 1 && schedUI.sheetItem.Toggle != schedToggleNone {
+				schedToggleSelectedSheet(config)
+			} else {
+				schedCloseSheet()
+			}
 		case sdl.CONTROLLER_BUTTON_X:
 			schedToggleSelectedSheet(config)
 		}
@@ -995,8 +1026,29 @@ func schedToggleSelectedSheet(config *Config) {
 func schedHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if schedUI.sheet {
 		switch e.Keysym.Sym {
-		case sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b, sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
+		case sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 			schedCloseSheet()
+		case sdl.K_LEFT:
+			if schedUI.sheetItem.Toggle != schedToggleNone {
+				if schedUI.sheetFocus != 1 {
+					schedUI.sheetFocus = 1
+					PlayNavSound()
+				}
+			} else if schedUI.sheetFocus != 2 {
+				schedUI.sheetFocus = 2
+				PlayNavSound()
+			}
+		case sdl.K_RIGHT:
+			if schedUI.sheetFocus != 2 {
+				schedUI.sheetFocus = 2
+				PlayNavSound()
+			}
+		case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
+			if schedUI.sheetFocus == 1 && schedUI.sheetItem.Toggle != schedToggleNone {
+				schedToggleSelectedSheet(config)
+			} else {
+				schedCloseSheet()
+			}
 		case sdl.K_x:
 			schedToggleSelectedSheet(config)
 		}
@@ -1047,8 +1099,10 @@ func schedHandleClick(mx, my int32, config *Config) bool {
 	if schedUI.sheet {
 		switch {
 		case schedUI.toggleRect.W > 0 && pointInRect(mx, my, schedUI.toggleRect):
+			schedUI.sheetFocus = 0
 			schedToggleSelectedSheet(config)
 		case schedUI.closeRect.W > 0 && pointInRect(mx, my, schedUI.closeRect):
+			schedUI.sheetFocus = 0
 			schedCloseSheet()
 		case !pointInRect(mx, my, schedUI.sheetRect):
 			schedCloseSheet()
@@ -1431,7 +1485,7 @@ func schedDrawSheet(renderer *sdl.Renderer, config *Config, font, small *ttf.Fon
 	closeW := int32(140)
 	schedUI.closeRect = sdl.Rect{X: card.X + card.W - OverlayPadX - closeW, Y: btnY, W: closeW, H: btnH}
 	UIButton(renderer, config, schedUI.closeRect, "Close", UIButtonStyle{Variant: UIButtonSecondary, Font: small, Pill: true},
-		UIButtonState{Hovered: sysToolPointIn(schedUI.closeRect)})
+		UIButtonState{Focused: schedUI.sheetFocus == 2, Hovered: sysToolPointIn(schedUI.closeRect)})
 	schedUI.toggleRect = sdl.Rect{}
 	if it.Toggle != schedToggleNone {
 		label, variant := "Turn off", UIButtonSecondary
@@ -1441,7 +1495,7 @@ func schedDrawSheet(renderer *sdl.Renderer, config *Config, font, small *ttf.Fon
 		toggleW := int32(160)
 		schedUI.toggleRect = sdl.Rect{X: schedUI.closeRect.X - 12 - toggleW, Y: btnY, W: toggleW, H: btnH}
 		UIButton(renderer, config, schedUI.toggleRect, label, UIButtonStyle{Variant: variant, Font: small, Pill: true},
-			UIButtonState{Hovered: sysToolPointIn(schedUI.toggleRect)})
+			UIButtonState{Focused: schedUI.sheetFocus == 1, Hovered: sysToolPointIn(schedUI.toggleRect)})
 	} else {
 		note := "Managed by the system — shown for reference"
 		_, nh := measureText(small, note)

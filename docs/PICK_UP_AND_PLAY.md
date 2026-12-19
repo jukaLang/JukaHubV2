@@ -204,7 +204,9 @@ two; JukaHub measures what it can and you answer the rest:
    fine after its last update.
 
 Press **X** to add a note to any check and **L1/R1** to move between checks.
-If you stop halfway, the check picks up where you left it next time. When
+In the report preview, **Send report** is focused: **Left / Right** chooses
+**Send report** or **Save again**, **A** activates the focused button, and **X**
+/ **Y** still save it. If you stop halfway, the check picks up where you left it next time. When
 you're done, press **Y** to save a report: it goes into the **JukaHub reports**
 folder on your SD card, where you can open it over FTP, with a card reader or
 from the phone companion's Files card. The report never includes Wi-Fi or

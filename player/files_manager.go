@@ -1769,8 +1769,11 @@ func feSheetActivate(config *Config) {
 			showToast("Open one file at a time", ToastInfo())
 			return
 		}
+		if !filesOpenWithSystemConfirm(targets[0].Path) {
+			return // keep the sheet up for the second press
+		}
 		closeFeSheet()
-		filesOpenWithSystem(targets[0].Path)
+		filesOpenWithSystemNow(targets[0].Path)
 	case feActSendChat:
 		// The files wait in the chat's tray, and the chat comes up to send
 		// them (chatfiles.go).

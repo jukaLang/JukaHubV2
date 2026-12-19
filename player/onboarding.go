@@ -123,13 +123,24 @@ var onboardingSteps = []onboardingStep{
 	},
 }
 
+// The tour's button focus: 0 means the step content has the pad, then the
+// visible buttons take turns. Down from the content enters Next; Left/Right
+// walk the buttons and Up returns to the content.
+const (
+	onbBtnNone = iota
+	onbBtnAction
+	onbBtnSkip
+	onbBtnNext
+)
+
 var onboarding = struct {
-	active bool
-	step   int
-	enter  uiEnter
-	next   sdl.Rect
-	skip   sdl.Rect
-	action sdl.Rect
+	active   bool
+	step     int
+	btnFocus int
+	enter    uiEnter
+	next     sdl.Rect
+	skip     sdl.Rect
+	action   sdl.Rect
 	// card and footer are what the last frame settled on: the card's rect and
 	// the controls-hint rect, recorded so the layout test can pin the relation
 	// a Brick screenshot caught broken (the hint used to be drawn across the
@@ -172,6 +183,7 @@ func onboardingStartIfNeeded(config *Config) {
 func onboardingStart() {
 	onboarding.active = true
 	onboarding.step = 0
+	onboarding.btnFocus = onbBtnNone
 	onboarding.enter.begin(uiClockMS(), uiPanelEnterMS)
 	onboarding.next = sdl.Rect{}
 	onboarding.skip = sdl.Rect{}
@@ -195,6 +207,7 @@ func onboardingFinish(config *Config, skipped bool) {
 	// Skipping from the language page keeps the language on screen.
 	langPage := onboardingLangStepIs()
 	onboarding.active = false
+	onboarding.btnFocus = onbBtnNone
 	if config != nil {
 		if config.Variables.Custom == nil {
 			config.Variables.Custom = map[string]interface{}{}
@@ -231,6 +244,7 @@ func onboardingAdvance(config *Config) {
 		onboardingLayoutCommit(config)
 	}
 	onboarding.step++
+	onboarding.btnFocus = onbBtnNone
 	onboarding.action = sdl.Rect{}
 	onboarding.enter.begin(uiClockMS(), 180)
 	// The checklist reads the device when it appears, so a step the user just
@@ -611,6 +625,7 @@ func onboardingPerformAction(config *Config) {
 func onboardingBack() {
 	if onboarding.step > 0 {
 		onboarding.step--
+		onboarding.btnFocus = onbBtnNone
 		onboarding.action = sdl.Rect{}
 		onboarding.enter.begin(uiClockMS(), 180)
 		if onboardingStepIsSetup() {
@@ -626,12 +641,104 @@ func onboardingBack() {
 	}
 }
 
+// onboardingButtonList is the visible buttons in ring order. The action
+// button exists only on steps that offer one.
+func onboardingButtonList() []int {
+	out := make([]int, 0, 3)
+	if onboarding.step >= 0 && onboarding.step < len(onboardingSteps) &&
+		onboardingActionLabel(onboardingSteps[onboarding.step].kind) != "" {
+		out = append(out, onbBtnAction)
+	}
+	return append(out, onbBtnSkip, onbBtnNext)
+}
+
+// onboardingFocusButtons moves the ring onto the Next button.
+func onboardingFocusButtons() {
+	onboarding.btnFocus = onbBtnNext
+	PlayNavSound()
+}
+
+// onboardingMoveButtonFocus walks the ring left (-1) or right (1).
+func onboardingMoveButtonFocus(dir int) {
+	list := onboardingButtonList()
+	at := 0
+	for i, b := range list {
+		if b == onboarding.btnFocus {
+			at = i
+			break
+		}
+	}
+	next := (at + dir + len(list)) % len(list)
+	if next != at {
+		onboarding.btnFocus = list[next]
+		PlayNavSound()
+	}
+}
+
+// onboardingActivateButton runs the focused button.
+func onboardingActivateButton(config *Config) {
+	switch onboarding.btnFocus {
+	case onbBtnAction:
+		onboardingPerformAction(config)
+	case onbBtnSkip:
+		onboardingFinish(config, true)
+		PlayBackSound()
+	case onbBtnNext:
+		onboardingAdvance(config)
+	}
+}
+
+// onboardingSetupAtEnd reports whether the checklist highlight is on its last
+// row, so Down can step into the buttons.
+func onboardingSetupAtEnd() bool {
+	rows := onboarding.setupRows
+	if len(rows) == 0 {
+		rows = onboardingSetupRefresh(appConfig, false)
+	}
+	return len(rows) > 0 && onboarding.setupCursor >= len(rows)-1
+}
+
+// onboardingDownEntersButtons reports whether Down from the step content
+// should move to the buttons instead of changing the list row.
+func onboardingDownEntersButtons() bool {
+	switch {
+	case onboardingStepIsSetup():
+		return onboardingSetupAtEnd()
+	case onboardingLangStepIs():
+		return len(onbLang.hits) == 0 || onbLang.cursor >= len(uiLanguages)-1
+	case onboardingLayoutStepIs():
+		return onbLayout.cursor >= len(homeArrangementChoiceList)-1
+	}
+	return true
+}
+
 func handleOnboardingKey(e *sdl.KeyboardEvent) bool {
 	if !onboarding.active || e == nil || e.Type != sdl.KEYDOWN {
 		return false
 	}
 	if onboardingCoveredByOverlay() {
 		return false
+	}
+	if onboarding.btnFocus != onbBtnNone {
+		switch e.Keysym.Sym {
+		case sdl.K_UP:
+			onboarding.btnFocus = onbBtnNone
+			PlayNavSound()
+		case sdl.K_LEFT:
+			onboardingMoveButtonFocus(-1)
+		case sdl.K_RIGHT:
+			onboardingMoveButtonFocus(1)
+		case sdl.K_RETURN, sdl.K_SPACE, sdl.K_a:
+			onboardingActivateButton(appConfig)
+		case sdl.K_ESCAPE, sdl.K_b:
+			onboardingFinish(appConfig, true)
+			PlayBackSound()
+		}
+		return true
+	}
+	if e.Keysym.Sym == sdl.K_DOWN && onboardingDownEntersButtons() {
+		onboardingFocusButtons()
+		return true
 	}
 	setup := onboardingStepIsSetup()
 	if setup {
@@ -700,6 +807,27 @@ func handleOnboardingController(e *sdl.ControllerButtonEvent, config *Config) bo
 	}
 	if onboardingCoveredByOverlay() {
 		return false
+	}
+	if onboarding.btnFocus != onbBtnNone {
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_DPAD_UP:
+			onboarding.btnFocus = onbBtnNone
+			PlayNavSound()
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			onboardingMoveButtonFocus(-1)
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			onboardingMoveButtonFocus(1)
+		case sdl.CONTROLLER_BUTTON_A:
+			onboardingActivateButton(config)
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
+			onboardingFinish(config, true)
+			PlayBackSound()
+		}
+		return true
+	}
+	if e.Button == sdl.CONTROLLER_BUTTON_DPAD_DOWN && onboardingDownEntersButtons() {
+		onboardingFocusButtons()
+		return true
 	}
 	setup := onboardingStepIsSetup()
 	if setup {
@@ -1193,7 +1321,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 			LabelColor: accent,
 			Font:       smallFont,
 			Radius:     RadiusMD,
-		}, UIButtonState{})
+		}, UIButtonState{Focused: onboarding.btnFocus == onbBtnAction})
 	}
 
 	// Skip and Next buttons, each at least as wide as its label.
@@ -1212,7 +1340,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 		Fill:    accent,
 		Font:    bodyFont,
 		Radius:  RadiusMD,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: onboarding.btnFocus == onbBtnNext})
 
 	skipLabel := "Skip tour"
 	skipTextW, _ := measureText(smallFont, skipLabel)
@@ -1225,7 +1353,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 		Font:       smallFont,
 		Radius:     RadiusSM,
 		NoShadow:   true,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: onboarding.btnFocus == onbBtnSkip})
 
 	// Footer hint. Use words, not key glyphs, so it survives any controller
 	// mapping. It sits just below the card, in the dimmed band the card's

@@ -476,7 +476,7 @@ func launchReportCompose(rec *launchRecord, summary string, issues []launchIssue
 func launchReportFiles(b *strings.Builder, rec *launchRecord, line func(key, value string), section func(title string)) {
 	section("Files")
 	if rec.ROM != "" {
-		line("Game file", launchReportFileFacts(rec.ROM, rec.Env))
+		line("Game file", launchReportGameFileFacts(rec.ROM, rec.Env))
 	}
 	if launcher := launchReportLauncherFile(rec); launcher != "" {
 		line("Emulator", launchReportFileFacts(launcher, rec.Env))
@@ -749,6 +749,17 @@ func launchReportSize(n int64) string {
 		return fmt.Sprintf("%.1f KB (%d bytes)", float64(n)/(1<<10), n)
 	}
 	return strconv.FormatInt(n, 10) + " bytes"
+}
+
+// launchReportGameFileFacts describes the game file: the pseudo path of the
+// OldBits Hub install row names that row instead of calling it a missing file
+// (JH-2RTNEY: "Game file: oldbits:install — MISSING" on a card where nothing
+// was missing, the hub simply installs on its first launch).
+func launchReportGameFileFacts(rom string, env []string) string {
+	if rom == oldBitsInstallEntryPath {
+		return rom + " — the Games row that downloads and installs OldBits Hub (not a file on the card)"
+	}
+	return launchReportFileFacts(rom, env)
 }
 
 // launchReportFileFacts describes the file at p: whether it is there, its

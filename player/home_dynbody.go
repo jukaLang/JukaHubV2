@@ -1035,7 +1035,7 @@ func (h *HomeLayout) dynHeaderAbove(cur HomeFocusID) HomeFocusID {
 		return id
 	}
 	return pick([]HomeFocusID{HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusWeather,
-		HomeFocusClock, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell})
+		HomeFocusClock, HomeFocusBattery, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell})
 }
 
 // dynFooterBelow is where Down from a bottom tile goes: the power or edit

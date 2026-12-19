@@ -4920,6 +4920,7 @@ func renderTopBarOverlays(renderer *sdl.Renderer, config *Config) {
 	renderWeatherPopover(renderer, config)
 	renderVolumePopover(renderer, config)
 	renderBrightnessPopover(renderer, config)
+	renderBatteryPopover(renderer, config)
 	renderStartMenu(renderer, config)
 	renderNotifDropdown(renderer, config)
 	// "Who is playing?" (profiles_ui.go), above the rest while it is up.
@@ -7293,6 +7294,7 @@ func switchScene(config *Config, targetIdx int, record bool) {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	// Home's "Exit JukaHub?" card (home_power.go) must not wait behind a scene
 	// change and greet the next return to Home with Exit focused.
 	homePowerClose()
@@ -7788,6 +7790,11 @@ func activateChromeFocus(config *Config) bool {
 		PlayActivateSound()
 		toggleBrightnessPopover()
 		return true
+	case ChromeBatteryIndex:
+		// The battery gauge opens the battery card (batterypopover.go).
+		PlayActivateSound()
+		toggleBatteryPopover()
+		return true
 	case ChromeBluetoothIndex:
 		// The rune between the speaker and the meter opens the Bluetooth
 		// page, where paired devices connect and disconnect with one press.
@@ -7837,6 +7844,14 @@ func handleChromeBarClick(mx, my int32, config *Config) bool {
 	}
 	if weatherStatusRect.W > 0 && hitTouchTarget(weatherStatusRect, mx, my) {
 		toggleWeatherPopover()
+		return true
+	}
+	// The battery gauge opens the battery card (batterypopover.go). Its
+	// rect is finger-sized and split from its neighbours' at each gap's
+	// middle (growStatusButtonRects), so it is tested as drawn.
+	if statusBatteryRect.W > 0 && pointInRect(mx, my, statusBatteryRect) {
+		PlayActivateSound()
+		toggleBatteryPopover()
 		return true
 	}
 	// The speaker opens the volume popover. Its rect is already finger-sized
@@ -7960,6 +7975,17 @@ func handleChromeController(e *sdl.ControllerButtonEvent, config *Config) bool {
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
 		moveSelection(config, ActionNavigateUp)
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+		// The converter owns its focus ring and has no scene elements for the
+		// graph to step down into. Down from the bar goes back to its category
+		// row in one press.
+		if config != nil && chromeTier(focusEngine.ElementIndex()) == 1 && currentSceneIndex >= 0 &&
+			currentSceneIndex < len(config.Scenes) && config.Scenes[currentSceneIndex].Name == "UnitConverter" {
+			focusEngine.ClearFocus()
+			selectedButtonIndex = -1
+			unitPadFocus = unitFocusCategory
+			PlayNavSound()
+			return true
+		}
 		moveSelection(config, ActionNavigateDown)
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
 		moveSelection(config, ActionNavigateLeft)
@@ -8040,6 +8066,9 @@ func handleChromeOverlayKey(e *sdl.KeyboardEvent, config *Config) bool {
 		return true
 	}
 	if brightnessPopoverKey(e, config) {
+		return true
+	}
+	if batteryPopoverKey(e, config) {
 		return true
 	}
 	if weatherPopoverOpen {

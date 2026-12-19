@@ -106,9 +106,28 @@ var (
 	unitCategoryRects []sdl.Rect
 	unitFromRect      sdl.Rect
 	unitToRect        sdl.Rect
+	unitConvertRect   sdl.Rect
 	unitSwapCircle    sdl.Rect
 	unitSwapButton    sdl.Rect
 )
+
+// unitFocusArea is one control the D-pad can land on in the converter. The
+// order is the Up/Down walk: categories, both units, the value, Convert, Swap.
+type unitFocusArea uint8
+
+const (
+	unitFocusCategory unitFocusArea = iota
+	unitFocusFrom
+	unitFocusTo
+	unitFocusValue
+	unitFocusConvert
+	unitFocusSwap
+)
+
+// unitPadFocus is where the pad's focus ring is. A mouse click does not move
+// it: the ring is the pad's pointer, and the last pad position is kept when
+// the converter is opened again.
+var unitPadFocus = unitFocusCategory
 
 // unitCategories is the chip row's order. It is the same slice renderUnitConverter
 // draws in, so index i of unitCategoryRects always names unitCategories[i].
@@ -139,6 +158,12 @@ func unitSwapUnits() {
 // category, wrapping at the end. Tapping a unit box used to do nothing; the
 // box is the only place on the page that names the unit it would change.
 func unitStepUnit(toSide bool) {
+	unitCycleUnit(toSide, 1)
+}
+
+// unitCycleUnit steps one side of the conversion by dir units, wrapping at the
+// ends. An unset side starts at the first unit of the category.
+func unitCycleUnit(toSide bool, dir int) {
 	units := getUnitsForCategory(unitCategory)
 	if len(units) < 2 {
 		return
@@ -147,20 +172,159 @@ func unitStepUnit(toSide bool) {
 	if toSide {
 		cur = unitTo
 	}
+	at := -1
 	for i, u := range units {
-		if u != cur {
-			continue
+		if u == cur {
+			at = i
+			break
 		}
-		next := units[(i+1)%len(units)]
-		if toSide {
-			unitTo = next
-		} else {
-			unitFrom = next
+	}
+	if at < 0 {
+		at = 0
+	} else {
+		at = ((at+dir)%len(units) + len(units)) % len(units)
+	}
+	if toSide {
+		unitTo = units[at]
+	} else {
+		unitFrom = units[at]
+	}
+	unitResult = ""
+}
+
+// unitCategoryFocusIndex is the category chip the pad's focus starts on.
+func unitCategoryFocusIndex() int {
+	for i, cat := range unitCategories {
+		if cat == unitCategory {
+			return i
 		}
-		unitResult = ""
-		return
+	}
+	return 0
+}
+
+// unitFocusShown reports whether the converter should draw the ring around
+// area. While the top bar holds the pad, the bar draws the only ring.
+func unitFocusShown(area unitFocusArea) bool {
+	return unitPadFocus == area && chromeTier(focusEngine.ElementIndex()) == 0
+}
+
+// unitPadMove walks the focus ring up (-1) or down (1). It reports false on Up
+// from the category row so the top bar can take that press.
+func unitPadMove(dir int) bool {
+	if dir < 0 {
+		switch unitPadFocus {
+		case unitFocusCategory:
+			return false
+		case unitFocusFrom:
+			unitPadFocus = unitFocusCategory
+		case unitFocusTo:
+			unitPadFocus = unitFocusFrom
+		case unitFocusValue:
+			unitPadFocus = unitFocusTo
+		case unitFocusConvert:
+			unitPadFocus = unitFocusValue
+		case unitFocusSwap:
+			unitPadFocus = unitFocusConvert
+		}
+	} else {
+		switch unitPadFocus {
+		case unitFocusCategory:
+			unitPadFocus = unitFocusFrom
+		case unitFocusFrom:
+			unitPadFocus = unitFocusTo
+		case unitFocusTo:
+			unitPadFocus = unitFocusValue
+		case unitFocusValue:
+			unitPadFocus = unitFocusConvert
+		case unitFocusConvert:
+			unitPadFocus = unitFocusSwap
+		case unitFocusSwap:
+			return true
+		}
+	}
+	PlayNavSound()
+	return true
+}
+
+// unitPadAdjust is Left/Right: the category row changes category, a unit box
+// cycles its unit, and the buttons swallow the press.
+func unitPadAdjust(dir int) bool {
+	switch unitPadFocus {
+	case unitFocusCategory:
+		next := unitCategoryFocusIndex() + dir
+		if next < 0 || next >= len(unitCategories) {
+			return true
+		}
+		if unitPickCategory(unitCategories[next]) {
+			PlayNavSound()
+		}
+	case unitFocusFrom:
+		unitCycleUnit(false, dir)
+		PlayNavSound()
+	case unitFocusTo:
+		unitCycleUnit(true, dir)
+		PlayNavSound()
+	}
+	return true
+}
+
+// unitPadConfirm is A on the focused control.
+func unitPadConfirm() {
+	switch unitPadFocus {
+	case unitFocusCategory:
+		if unitPickCategory(unitCategories[unitCategoryFocusIndex()]) {
+			PlayActivateSound()
+		}
+	case unitFocusFrom:
+		unitCycleUnit(false, 1)
+		PlayActivateSound()
+	case unitFocusTo:
+		unitCycleUnit(true, 1)
+		PlayActivateSound()
+	case unitFocusValue:
+		vkOpenUnit()
+	case unitFocusConvert:
+		unitConvertNow()
+		PlayActivateSound()
+	case unitFocusSwap:
+		unitSwapUnits()
+		PlayActivateSound()
 	}
 }
+
+// ctrlUnitConverter is the pad in the converter: Up/Down walk every control,
+// Left/Right change the focused value, A chooses or opens the value keyboard,
+// B backs out through the shared scene handler.
+func ctrlUnitConverter(e *sdl.ControllerButtonEvent) bool {
+	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
+		return false
+	}
+	switch e.Button {
+	case sdl.CONTROLLER_BUTTON_DPAD_UP:
+		if unitPadFocus == unitFocusCategory {
+			return focusChromeBar()
+		}
+		return unitPadMove(-1)
+	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+		return unitPadMove(1)
+	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		return unitPadAdjust(-1)
+	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		return unitPadAdjust(1)
+	case sdl.CONTROLLER_BUTTON_A:
+		unitPadConfirm()
+		return true
+	}
+	return false
+}
+
+type unitConverterScene struct{ sceneBase }
+
+func (unitConverterScene) handleController(e *sdl.ControllerButtonEvent, c *Config) bool {
+	return ctrlUnitConverter(e)
+}
+
+func init() { registerScene(unitConverterScene{sceneBase{name: "UnitConverter"}}) }
 
 // handleUnitConverterMouse routes a tap on the converter's drawn controls. It
 // only claims clicks while the converter is the open scene, so its rects can
@@ -178,6 +342,11 @@ func handleUnitConverterMouse(mx, my int32, config *Config) bool {
 			unitPickCategory(unitCategories[i])
 		}
 		PlayNavSound()
+		return true
+	}
+	if command := pointInUnitRect(mx, my, unitConvertRect); command {
+		unitConvertNow()
+		PlayActivateSound()
 		return true
 	}
 	if pointInRect(mx, my, unitSwapCircle) || pointInRect(mx, my, unitSwapButton) {
@@ -200,6 +369,12 @@ func handleUnitConverterMouse(mx, my int32, config *Config) bool {
 		return true
 	}
 	return false
+}
+
+// pointInUnitRect is pointInRect with a guard for a control that was not drawn
+// on this frame (an empty rectangle covers the whole top-left corner).
+func pointInUnitRect(mx, my int32, r sdl.Rect) bool {
+	return r.W > 0 && r.H > 0 && pointInRect(mx, my, r)
 }
 
 func convertUnit(value float64, from, to, category string) (float64, bool) {
@@ -271,6 +446,7 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 	elemW := getElementWidth(element, 1080)
 	elemH := getElementHeight(element, 500)
 	unitInputRect = sdl.Rect{}
+	unitConvertRect = sdl.Rect{}
 	unitFromRect = sdl.Rect{}
 	unitToRect = sdl.Rect{}
 	unitSwapCircle = sdl.Rect{}
@@ -308,6 +484,9 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 			fillRoundedRect(renderer, cx, catY, catW, catH, 8, WithAlpha(accentColor, 70))
 			renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, 220)
 			renderer.FillRect(&sdl.Rect{X: cx + 8, Y: catY + catH - 2, W: catW - 16, H: 2})
+			if unitFocusShown(unitFocusCategory) {
+				strokeRoundedRect(renderer, cx, catY, catW, catH, 8, 2, accentColor)
+			}
 		} else {
 			// The four 1px DrawRect edges drew a square outline over the
 			// rounded fill, so an unselected tab read as a different shape from
@@ -360,13 +539,20 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 	// stray rule floating above each box.
 	// Glass boxes, like Home's tiles; the value field is one step brighter.
 	fillRoundedRect(renderer, fromX, rowY, rowW, rowH, 10, glassFill())
-	strokeRoundedRect(renderer, fromX, rowY, rowW, rowH, 10, 1, glassEdge())
+	unitBoxStrokes := func(x int32, focused bool, edge sdl.Color) {
+		if focused {
+			strokeRoundedRect(renderer, x, rowY, rowW, rowH, 10, 2, accentColor)
+			return
+		}
+		strokeRoundedRect(renderer, x, rowY, rowW, rowH, 10, 1, edge)
+	}
+	unitBoxStrokes(fromX, unitFocusShown(unitFocusFrom), glassEdge())
 	fillRoundedRect(renderer, toX, rowY, rowW, rowH, 10, glassFill())
-	strokeRoundedRect(renderer, toX, rowY, rowW, rowH, 10, 1, glassEdge())
+	unitBoxStrokes(toX, unitFocusShown(unitFocusTo), glassEdge())
 	unitFromRect = sdl.Rect{X: fromX, Y: rowY, W: rowW, H: rowH}
 	unitToRect = sdl.Rect{X: toX, Y: rowY, W: rowW, H: rowH}
 	fillRoundedRect(renderer, inputX, rowY, inputW, rowH, 10, glassFillFocus())
-	strokeRoundedRect(renderer, inputX, rowY, inputW, rowH, 10, 1, glassChipEdge())
+	unitBoxStrokes(inputX, unitFocusShown(unitFocusValue), glassChipEdge())
 	unitInputRect = sdl.Rect{X: inputX, Y: rowY, W: inputW, H: rowH}
 	renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, 120)
 	renderer.FillRect(&sdl.Rect{X: inputX + 8, Y: rowY + rowH - 2, W: inputW - 16, H: 2})
@@ -393,7 +579,7 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 		LabelColor: accentColor,
 		Font:       font,
 		Pill:       true,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: unitFocusShown(unitFocusSwap)})
 
 	resultY := rowY + rowH + 40
 	resultH := int32(60)
@@ -415,16 +601,56 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 		renderText(renderer, config, font, resultText, ColorTextPrimary(), inputX+(inputW-int32(rw))/2, resultY+18)
 	}
 
-	swapY := resultY + resultH + 20
+	buttonY := resultY + resultH + 20
+	buttonH := int32(40)
+	convertW := int32(140)
+	unitConvertRect = sdl.Rect{X: fromX, Y: buttonY, W: convertW, H: buttonH}
+	UIButton(renderer, config, unitConvertRect, "Convert", UIButtonStyle{
+		Variant: UIButtonPrimary,
+		Font:    font,
+		Radius:  RadiusMD,
+	}, UIButtonState{Focused: unitFocusShown(unitFocusConvert)})
+
 	swapW := int32(120)
-	swapH := int32(40)
 	swapX := inputX + inputW - swapW
-	unitSwapButton = sdl.Rect{X: swapX, Y: swapY, W: swapW, H: swapH}
-	UIButton(renderer, config, sdl.Rect{X: swapX, Y: swapY, W: swapW, H: swapH}, "Swap", UIButtonStyle{
+	unitSwapButton = sdl.Rect{X: swapX, Y: buttonY, W: swapW, H: buttonH}
+	UIButton(renderer, config, unitSwapButton, "Swap", UIButtonStyle{
 		Variant: UIButtonSecondary,
 		Font:    font,
 		Radius:  RadiusMD,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: unitFocusShown(unitFocusSwap)})
+}
+
+// unitConvertNow evaluates the value in the field with the units selected and
+// writes the answer into the result box. It is what Enter, the Convert button
+// and the pad's A on that button all call.
+func unitConvertNow() {
+	if unitInputValue == "" {
+		return
+	}
+	var val float64
+	if _, err := fmt.Sscanf(unitInputValue, "%f", &val); err != nil {
+		unitResult = "Invalid number"
+		return
+	}
+	res, ok := convertUnit(val, unitFrom, unitTo, unitCategory)
+	if !ok {
+		unitResult = "Error"
+		return
+	}
+	trophyEvent(tkUnitConvert)
+	if unitCategory == "temperature" {
+		switch unitTo {
+		case "C", "c":
+			unitResult = fmt.Sprintf("%.2f °C", res)
+		case "F", "f":
+			unitResult = fmt.Sprintf("%.2f °F", res)
+		default:
+			unitResult = fmt.Sprintf("%.2f K", res)
+		}
+		return
+	}
+	unitResult = fmt.Sprintf("%.4g", res)
 }
 
 func handleUnitInput(e *sdl.KeyboardEvent, config *Config) {
@@ -452,29 +678,7 @@ func handleUnitInput(e *sdl.KeyboardEvent, config *Config) {
 		unitInputValue = ""
 		unitResult = ""
 	case sdl.K_RETURN:
-		if unitInputValue != "" {
-			var val float64
-			if _, err := fmt.Sscanf(unitInputValue, "%f", &val); err == nil {
-				if res, ok := convertUnit(val, unitFrom, unitTo, unitCategory); ok {
-					trophyEvent(tkUnitConvert)
-					if unitCategory == "temperature" {
-						if unitTo == "C" || unitTo == "c" {
-							unitResult = fmt.Sprintf("%.2f °C", res)
-						} else if unitTo == "F" || unitTo == "f" {
-							unitResult = fmt.Sprintf("%.2f °F", res)
-						} else {
-							unitResult = fmt.Sprintf("%.2f K", res)
-						}
-					} else {
-						unitResult = fmt.Sprintf("%.4g", res)
-					}
-				} else {
-					unitResult = "Error"
-				}
-			} else {
-				unitResult = "Invalid number"
-			}
-		}
+		unitConvertNow()
 	case sdl.K_BACKSPACE:
 		unitInputValue = trimLastRune(unitInputValue)
 	default:

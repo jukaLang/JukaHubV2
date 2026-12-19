@@ -18,7 +18,8 @@ install a plugin someone handed you on a card, not an automatic store.
 
 > **Trust first:** plugins run with JukaHub's permissions, inherit its
 > environment and can read or modify accessible files or use the network. They
-> are not sandboxed or automatically verified. Install only code you trust.
+> are not sandboxed or automatically verified; on the handheld JukaHub usually
+> runs as root, so a plugin has full system rights. Install only code you trust.
 > Custom variables are also passed on the command line and may be visible to
 > other processes; do not put secrets in them or print them in plugin output.
 

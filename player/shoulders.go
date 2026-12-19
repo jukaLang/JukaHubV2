@@ -260,7 +260,7 @@ func triggerOwnedByOverlay() bool {
 		return true
 	case qrZoom.open, qs.open, podPanel.open, ledPanel.open, controlsLegend.open,
 		browserCookiePanel.open, browserBookmarkPanel.open || browserHistoryPanel.open, brwInfo.open, brwMenu.open, homeCalendarOpen,
-		homePowerConfirm.open, volumePopoverOpen, brightnessPopoverOpen:
+		homePowerConfirm.open, volumePopoverOpen, brightnessPopoverOpen, batteryPopoverOpen:
 		return true
 	}
 	return false
@@ -367,6 +367,8 @@ func modalPanelReason(skipLibrary, skipDownloads bool) string {
 		return "volume popover is open"
 	case brightnessPopoverOpen:
 		return "brightness popover is open"
+	case batteryPopoverOpen:
+		return "battery popover is open"
 	case imageViewerPath != "":
 		return "image viewer is open"
 	case virtualKeyboardActive:

@@ -1252,6 +1252,7 @@ func notifSetOpen(open, focusBell bool) {
 		dismissWeatherPopover()
 		dismissVolumePopover()
 		dismissBrightnessPopover()
+		dismissBatteryPopover()
 		// Mark all as read. Rows that arrive from here on move the highlight
 		// with them (notifFollowArrivals).
 		notifHistoryMu.Lock()

@@ -45,13 +45,20 @@ var (
 	patchInitDone     bool
 )
 
+// The confirmation modal's button focus, in visual order.
+const (
+	patchFocusConfirm = iota
+	patchFocusCancel
+)
+
 // patchModalState is an active confirmation modal or package action menu.
 type patchModalState struct {
-	ID       string
-	Title    string
-	Body     string
-	Confirm  string
-	HighRisk bool
+	ID           string
+	Title        string
+	Body         string
+	Confirm      string
+	HighRisk     bool
+	ConfirmFocus int
 	// Menu: when set, the modal shows a vertical action menu instead of the
 	// standard confirm/cancel buttons (package install/update/remove).
 	Menu        []string
@@ -608,7 +615,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 			Radius:       RadiusMD,
 			Progress:     progress,
 			ProgressFill: lighten(ColorAccent, 30),
-		}, UIButtonState{})
+		}, UIButtonState{Focused: m.ConfirmFocus == patchFocusConfirm})
 	} else {
 		UIButton(renderer, config, patchConfirmRect, confirmLabel, UIButtonStyle{
 			Variant:    UIButtonCustom,
@@ -617,7 +624,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 			LabelColor: ColorTextPrimary(),
 			Font:       font,
 			Radius:     RadiusMD,
-		}, UIButtonState{})
+		}, UIButtonState{Focused: m.ConfirmFocus == patchFocusConfirm})
 	}
 	UIButton(renderer, config, patchCancelRect, "Cancel", UIButtonStyle{
 		Variant:    UIButtonCustom,
@@ -625,7 +632,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 		LabelColor: ColorTextSecondary(),
 		Font:       font,
 		Radius:     RadiusMD,
-	}, UIButtonState{})
+	}, UIButtonState{Focused: m.ConfirmFocus == patchFocusCancel})
 }
 
 // --- Input ---
@@ -639,6 +646,28 @@ func patchCloseModal() {
 	patchModal = nil
 	patchHoldActive = false
 	PlayBackSound()
+}
+
+// patchModalMoveFocus moves the confirmation modal between Confirm and
+// Cancel, kept in range. A modal menu uses patchMenuMove instead.
+func patchModalMoveFocus(delta int) {
+	if patchModal == nil || len(patchModal.Menu) > 0 {
+		return
+	}
+	next := patchModal.ConfirmFocus + delta
+	if next < patchFocusConfirm {
+		next = patchFocusConfirm
+	}
+	if next > patchFocusCancel {
+		next = patchFocusCancel
+	}
+	if next != patchModal.ConfirmFocus {
+		patchModal.ConfirmFocus = next
+		if next == patchFocusCancel {
+			patchHoldActive = false
+		}
+		PlayNavSound()
+	}
 }
 
 // patchMenuMove moves the modal menu's focus by delta, kept in range.
@@ -676,11 +705,17 @@ func handlePatchMouse(mx, my int32, config *Config) bool {
 			return true // the rest of the modal swallows clicks behind it
 		}
 		if patchConfirmRect.W > 0 && pointInRect(mx, my, patchConfirmRect) {
+			if patchModal != nil {
+				patchModal.ConfirmFocus = patchFocusConfirm
+			}
 			PlayActivateSound()
 			patchConfirmModal()
 			return true
 		}
 		if patchCancelRect.W > 0 && pointInRect(mx, my, patchCancelRect) {
+			if patchModal != nil {
+				patchModal.ConfirmFocus = patchFocusCancel
+			}
 			patchCloseModal()
 			return true
 		}
@@ -725,7 +760,17 @@ func handlePatchKey(e *sdl.KeyboardEvent, config *Config) bool {
 		case sdl.K_ESCAPE, sdl.K_b:
 			patchCloseModal()
 			return true
+		case sdl.K_LEFT:
+			patchModalMoveFocus(1)
+			return true
+		case sdl.K_RIGHT:
+			patchModalMoveFocus(-1)
+			return true
 		case sdl.K_RETURN, sdl.K_SPACE:
+			if patchModal.ConfirmFocus == patchFocusCancel {
+				patchCloseModal()
+				return true
+			}
 			if patchModal.HighRisk {
 				// Enter holds like the pad's A: the press starts the
 				// hold-to-confirm, which completes on its own. Without it a
@@ -784,10 +829,20 @@ func handlePatchController(e *sdl.ControllerButtonEvent, config *Config) bool {
 			return true
 		}
 		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			patchModalMoveFocus(1)
+			return true
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			patchModalMoveFocus(-1)
+			return true
 		case sdl.CONTROLLER_BUTTON_B:
 			patchCloseModal()
 			return true
 		case sdl.CONTROLLER_BUTTON_A:
+			if patchModal.ConfirmFocus == patchFocusCancel {
+				patchCloseModal()
+				return true
+			}
 			if patchModal.HighRisk {
 				// One press starts one hold; a press that arrives while it
 				// runs (a queued one, a repeat) must not restart the clock and
@@ -849,7 +904,7 @@ func patchHoldButtonUp(e *sdl.ControllerButtonEvent) bool {
 	if e == nil || e.Button != sdl.CONTROLLER_BUTTON_A {
 		return false
 	}
-	if patchModal == nil || !patchModal.HighRisk || !patchHoldActive {
+	if patchModal == nil || !patchModal.HighRisk || !patchHoldActive || patchModal.ConfirmFocus == patchFocusCancel {
 		return false
 	}
 	patchHoldActive = false
@@ -1273,9 +1328,24 @@ func PatchSceneFrame() {
 // keeps the generic hints).
 func patchFooterHints() ([]FooterHint, bool) {
 	if patchModal != nil {
-		if patchModal.HighRisk {
+		if len(patchModal.Menu) == 0 {
+			if patchModal.ConfirmFocus == patchFocusCancel {
+				return []FooterHint{
+					{Button: "Left/Right", Label: "Choose"},
+					{Button: "A", Label: "Cancel"},
+					{Button: "B", Label: "Cancel"},
+				}, true
+			}
+			if patchModal.HighRisk {
+				return []FooterHint{
+					{Button: "Left/Right", Label: "Choose"},
+					{Button: "Hold A", Label: "Confirm"},
+					{Button: "B", Label: "Cancel"},
+				}, true
+			}
 			return []FooterHint{
-				{Button: "Hold A", Label: "Confirm"},
+				{Button: "Left/Right", Label: "Choose"},
+				{Button: "A", Label: "OK"},
 				{Button: "B", Label: "Cancel"},
 			}, true
 		}

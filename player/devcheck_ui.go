@@ -73,13 +73,16 @@ type devCheckScreenState struct {
 	preview       bool
 	previewText   string
 	previewScroll int32
-	previewNote   string
-	previewSaved  bool
-	sending       bool
-	sent          bool
-	previewWrap   tbxWrapCache
-	previewSend   sdl.Rect
-	previewSave   sdl.Rect
+	// previewFocus is the D-pad's choice between the two preview buttons:
+	// 0 Send report, 1 Save again. A chooses the focused one.
+	previewFocus int
+	previewNote  string
+	previewSaved bool
+	sending      bool
+	sent         bool
+	previewWrap  tbxWrapCache
+	previewSend  sdl.Rect
+	previewSave  sdl.Rect
 	// busy names the probes in flight, by step id.
 	busy map[string]bool
 	// ctrlOpen is set while the Controller test this page opened is up.
@@ -665,6 +668,9 @@ func devCheckControllerTestEvent(e *sdl.ControllerButtonEvent, config *Config) b
 	if (devCheckScene{}).handleControllerTestButton(e, config) {
 		return true
 	}
+	if ctrldiagFooterButton(e) {
+		return true
+	}
 	ctrldiagButtonEvent(e)
 	return true
 }
@@ -884,8 +890,22 @@ func devCheckSceneAction(config *Config, act tbxAction) bool {
 	ui := &devCheckScreen
 	if ui.preview {
 		switch act {
+		case tbxActLeft:
+			if ui.previewFocus != 0 {
+				ui.previewFocus = 0
+				PlayNavSound()
+			}
+		case tbxActRight:
+			if ui.previewFocus != 1 {
+				ui.previewFocus = 1
+				PlayNavSound()
+			}
 		case tbxActConfirm:
-			devCheckSendReport(config)
+			if ui.previewFocus == 1 {
+				devCheckSaveReport()
+			} else {
+				devCheckSendReport(config)
+			}
 		case tbxActX, tbxActY:
 			devCheckSaveReport()
 		case tbxActUp:
@@ -938,8 +958,10 @@ func devCheckSceneClick(mx, my int32, config *Config) bool {
 	if ui.preview {
 		switch {
 		case pointInRect(mx, my, ui.previewSend):
+			ui.previewFocus = 0
 			devCheckSendReport(config)
 		case pointInRect(mx, my, ui.previewSave):
+			ui.previewFocus = 1
 			devCheckSaveReport()
 		}
 		return true
@@ -955,10 +977,14 @@ func devCheckSceneClick(mx, my int32, config *Config) bool {
 
 func devCheckSceneHints() []FooterHint {
 	if devCheckScreen.preview {
+		chosen := "Send report"
+		if devCheckScreen.previewFocus == 1 {
+			chosen = "Save again"
+		}
 		return []FooterHint{
-			{Button: "D-Pad", Label: "Scroll"},
-			{Button: "A", Label: "Send report"},
-			{Button: "X", Label: "Save again"},
+			{Button: "Up/Down", Label: "Scroll"},
+			{Button: "Left/Right", Label: "Choose"},
+			{Button: "A", Label: chosen},
 			{Button: "B", Label: "Exit"},
 		}
 	}
@@ -1108,6 +1134,7 @@ func devCheckEnterPreview() {
 	ui.step = -1
 	ui.previewText = devCheckReport(*run, devCheck.facts)
 	ui.previewScroll = 0
+	ui.previewFocus = 0
 	ui.previewSaved = false
 	ui.sending = false
 	ui.previewNote = "Nothing is sent until you press Send. The report is saved on this card."
@@ -1285,6 +1312,8 @@ func devCheckRenderPreview(renderer *sdl.Renderer, config *Config, fonts tbxFont
 	}
 	ui.previewSend = sdl.Rect{X: frame.x, Y: buttonTop, W: 220, H: 48}
 	ui.previewSave = sdl.Rect{X: frame.x + 232, Y: buttonTop, W: 180, H: 48}
+	sendFocused := ui.previewFocus == 0
+	saveFocused := ui.previewFocus == 1
 	tbxClip(renderer, sdl.Rect{X: body.X, Y: body.Y, W: body.W, H: textBottom - body.Y})
 	y := body.Y
 	for i := int(ui.previewScroll); i < len(wrap) && y+lineH <= textBottom; i++ {
@@ -1297,8 +1326,8 @@ func devCheckRenderPreview(renderer *sdl.Renderer, config *Config, fonts tbxFont
 		note = "Nothing is sent until you press Send. The report is saved on this card."
 	}
 	renderText(renderer, config, fonts.tiny, ellipsize(fonts.tiny, note, body.W), ColorTextMuted(), body.X, buttonTop-22)
-	tbxDrawButton(renderer, config, fonts.body, ui.previewSend, "Send report", true, false, ui.sending || ui.sent)
-	tbxDrawButton(renderer, config, fonts.body, ui.previewSave, "Save again", false, false, false)
+	tbxDrawButton(renderer, config, fonts.body, ui.previewSend, "Send report", sendFocused, sendFocused, ui.sending || ui.sent)
+	tbxDrawButton(renderer, config, fonts.body, ui.previewSave, "Save again", saveFocused, saveFocused, false)
 	tbxEndFrame(renderer, config)
 }
 

@@ -261,6 +261,16 @@ func launchFailureSuggestion(err error) string {
 		}
 		return "Update this firmware if it carries a newer " + lib + ": JukaHub answers only the libraries it can safely complete (zlib), so this one needs the firmware's own newer copy."
 	}
+	// OldBits Hub installs on its first launch and needs the network for it.
+	// A generic emulator fix is wrong for that (JH-2RTNEY).
+	var offline *oldBitsOfflineError
+	if errors.As(err, &offline) {
+		return oldBitsOfflineAdvice(offline.wifiOff)
+	}
+	var oldBitsInstall *oldBitsInstallError
+	if errors.As(err, &oldBitsInstall) {
+		return "Check that this device is online in JukaHub, then open OldBits Hub again. JukaHub downloads and installs OldBits Hub on the first launch."
+	}
 	var categorized *launchFailureCause
 	if errors.As(err, &categorized) {
 		switch categorized.kind {
@@ -363,11 +373,27 @@ func showLaunchFailureRecordRetry(rec *launchRecord, err error, logPath string, 
 // the reason: a display that stopped because a library this firmware has is too
 // old names that library, the function and the version there too
 // (wine_weston_cause.go), so a report like JH-6G5TZF says why instead of
-// "Weston stopped while it was starting".
+// "Weston stopped while it was starting". An OldBits Hub install that needs
+// the network says which Wi-Fi switch is off (JH-2RTNEY), so its report does
+// not answer "nothing was wrong".
 func launchFailureIssues(err error) []launchIssue {
 	var old *wineOldLibraryError
 	if errors.As(err, &old) {
 		return []launchIssue{old.issue()}
+	}
+	var offline *oldBitsOfflineError
+	if errors.As(err, &offline) {
+		title, detail := oldBitsOfflineFinding(offline.wifiOff)
+		return []launchIssue{{Level: int(gameDiagSure), Title: title, Detail: detail}}
+	}
+	var oldBitsInstall *oldBitsInstallError
+	if errors.As(err, &oldBitsInstall) {
+		detail := "OldBits Hub is downloaded and installed the first time it is opened, so it needs an internet connection. The install did not finish"
+		if oldBitsInstall.err != nil {
+			detail += ": " + strings.TrimSuffix(strings.TrimSpace(oldBitsInstall.err.Error()), ".")
+		}
+		detail += ". Check the Wi-Fi connection, then open OldBits Hub again."
+		return []launchIssue{{Level: int(gameDiagSure), Title: "OldBits Hub could not be installed", Detail: detail}}
 	}
 	return nil
 }

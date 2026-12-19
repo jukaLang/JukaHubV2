@@ -29,12 +29,22 @@ const (
 	upchSheetReleases
 )
 
+// The sheet's extra buttons, focused one at a time to the right of the
+// selected row. sheetBtn is 0 while the row list itself has the focus.
+const (
+	upchBtnNone = iota
+	upchBtnLookAgain
+	upchBtnDelete
+	upchBtnNotes
+)
+
 // upchUI is the sheets' state. It belongs to the render thread; background
 // work reports through upchUIPost.
 var upchUI struct {
-	sheet int
-	focus int
-	top   int
+	sheet    int
+	focus    int
+	top      int
+	sheetBtn int
 	// rows are the visible rows' click targets; rows[k] is item rowBase+k.
 	rows      []sdl.Rect
 	rowBase   int
@@ -78,6 +88,9 @@ var (
 	upchHintsFilesEmpty   = []FooterHint{{Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
 	upchHintsReleases     = []FooterHint{{Button: "A", Label: "Install"}, {Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
 	upchHintsReleasesNone = []FooterHint{{Button: "Y", Label: "Look again"}, {Button: "B", Label: "Close"}}
+	upchHintsDelete       = []FooterHint{{Button: "A", Label: "Delete"}, {Button: "Left/Right", Label: "Choose"}, {Button: "B", Label: "Close"}}
+	upchHintsNotes        = []FooterHint{{Button: "A", Label: "Notes"}, {Button: "Left/Right", Label: "Choose"}, {Button: "B", Label: "Close"}}
+	upchHintsLookAgain    = []FooterHint{{Button: "A", Label: "Look again"}, {Button: "Left/Right", Label: "Choose"}, {Button: "B", Label: "Close"}}
 )
 
 // upchUIPost hands a result to the render thread.
@@ -308,7 +321,7 @@ func upchSheetOpen() bool { return upchUI.sheet != upchSheetNone }
 // upchOpenHistory opens the version history.
 func upchOpenHistory(config *Config) {
 	upchUI.sheet = upchSheetHistory
-	upchUI.focus, upchUI.top = 0, 0
+	upchUI.focus, upchUI.top, upchUI.sheetBtn = 0, 0, upchBtnNone
 	upchUI.headLine = "Installed now"
 	// How the running build started here, from the same records as the saved
 	// ones (REL-17): startcheck.go's or updrescue.go's fact for its tag.
@@ -375,7 +388,7 @@ func upchFirstNote(notes string) string {
 // upchOpenFiles opens Install from file and looks for update files.
 func upchOpenFiles() {
 	upchUI.sheet = upchSheetFiles
-	upchUI.focus, upchUI.top = 0, 0
+	upchUI.focus, upchUI.top, upchUI.sheetBtn = 0, 0, upchBtnNone
 	upchUI.verdict = nil
 	upchUI.checking = ""
 	upchUI.headLine = ""
@@ -428,6 +441,7 @@ func upchSetFiles(files []upchFileCandidate) {
 // nothing.
 func upchCloseSheet() {
 	upchUI.sheet = upchSheetNone
+	upchUI.sheetBtn = upchBtnNone
 	upchUI.gen++
 	upchUI.checking = ""
 	upchUI.verdict = nil
@@ -447,7 +461,61 @@ func upchSheetRowCount() int {
 	return 0
 }
 
+// upchSheetButtons are the button ids the open sheet offers after the rows.
+func upchSheetButtons() []int {
+	switch upchUI.sheet {
+	case upchSheetHistory:
+		if len(upchUI.entries) > 0 {
+			return []int{upchBtnDelete, upchBtnNotes}
+		}
+	case upchSheetFiles, upchSheetReleases:
+		return []int{upchBtnLookAgain}
+	}
+	return nil
+}
+
+// upchSheetHorizontal moves the D-pad ring between the row list and the
+// sheet's buttons. The list is the first stop, so A still acts on the row.
+func upchSheetHorizontal(dir int) {
+	btns := append([]int{upchBtnNone}, upchSheetButtons()...)
+	at := -1
+	for i, b := range btns {
+		if b == upchUI.sheetBtn {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		upchUI.sheetBtn = upchBtnNone
+		at = 0
+	}
+	next := (at + dir + len(btns)) % len(btns)
+	if next != at {
+		upchUI.sheetBtn = btns[next]
+		PlayNavSound()
+	}
+}
+
+// upchSheetPressButton activates the focused sheet button.
+func upchSheetPressButton() {
+	switch upchUI.sheetBtn {
+	case upchBtnDelete:
+		upchSheetSecondary()
+	case upchBtnNotes:
+		upchSheetTertiary()
+	case upchBtnLookAgain:
+		if !upchUI.scanning {
+			upchSheetTertiary()
+		}
+	}
+}
+
 func upchSheetMove(delta int) {
+	if upchUI.sheetBtn != upchBtnNone {
+		upchUI.sheetBtn = upchBtnNone
+		PlayNavSound()
+		return
+	}
 	n := upchSheetRowCount()
 	if n == 0 {
 		return
@@ -468,6 +536,10 @@ func upchSheetMove(delta int) {
 // upchSheetActivate is A: roll back to the focused version, or check and
 // install the focused file.
 func upchSheetActivate() {
+	if upchUI.sheetBtn != upchBtnNone {
+		upchSheetPressButton()
+		return
+	}
 	switch upchUI.sheet {
 	case upchSheetHistory:
 		if upchUI.focus < 0 || upchUI.focus >= len(upchUI.entries) {
@@ -658,13 +730,25 @@ func upchSheetFooterHints() ([]FooterHint, bool) {
 		if len(upchUI.entries) == 0 {
 			return upchHintsHistoryEmpty, true
 		}
+		switch upchUI.sheetBtn {
+		case upchBtnDelete:
+			return upchHintsDelete, true
+		case upchBtnNotes:
+			return upchHintsNotes, true
+		}
 		return upchHintsHistory, true
 	case upchSheetFiles:
+		if upchUI.sheetBtn == upchBtnLookAgain {
+			return upchHintsLookAgain, true
+		}
 		if len(upchUI.files) == 0 {
 			return upchHintsFilesEmpty, true
 		}
 		return upchHintsFiles, true
 	case upchSheetReleases:
+		if upchUI.sheetBtn == upchBtnLookAgain {
+			return upchHintsLookAgain, true
+		}
 		if len(upchUI.releases) == 0 {
 			return upchHintsReleasesNone, true
 		}
@@ -686,6 +770,10 @@ func upchSheetKey(e *sdl.KeyboardEvent) bool {
 		upchSheetMove(-5)
 	case sdl.K_PAGEDOWN:
 		upchSheetMove(5)
+	case sdl.K_LEFT:
+		upchSheetHorizontal(-1)
+	case sdl.K_RIGHT:
+		upchSheetHorizontal(1)
 	case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
 		upchSheetActivate()
 	case sdl.K_DELETE, sdl.K_x:
@@ -710,6 +798,10 @@ func upchSheetController(e *sdl.ControllerButtonEvent) bool {
 		upchSheetMove(-5)
 	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 		upchSheetMove(5)
+	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		upchSheetHorizontal(-1)
+	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		upchSheetHorizontal(1)
 	case sdl.CONTROLLER_BUTTON_A:
 		upchSheetActivate()
 	case sdl.CONTROLLER_BUTTON_X:
@@ -731,6 +823,7 @@ func upchSheetMouse(mx, my int32) bool {
 		PlayBackSound()
 		return true
 	}
+	upchUI.sheetBtn = upchBtnNone
 	switch {
 	case upchUI.notesBtn.W > 0 && pointInRect(mx, my, upchUI.notesBtn):
 		upchSheetTertiary()
@@ -820,7 +913,7 @@ func upchRenderSheet(renderer *sdl.Renderer, config *Config) {
 		// "Look again" sits under the list, for a mouse or a finger.
 		btn := sdl.Rect{X: x + w - 160, Y: bottom - 40, W: 160, H: 40}
 		upchUI.rescanBtn = UIButton(renderer, nil, btn, "Look again", UIButtonStyle{Variant: UIButtonSecondary, Font: btnFont, Pill: true},
-			UIButtonState{Hovered: pointInRect(mouseX, mouseY, btn), Disabled: upchUI.scanning})
+			UIButtonState{Focused: upchUI.sheetBtn == upchBtnLookAgain, Hovered: pointInRect(mouseX, mouseY, btn), Disabled: upchUI.scanning})
 		status := ""
 		switch {
 		case upchUI.sheet == upchSheetReleases && upchUI.scanning:
@@ -953,9 +1046,9 @@ func upchDrawSheetRows(renderer *sdl.Renderer, titleFont, subFont, btnFont *ttf.
 			del := sdl.Rect{X: right - bw, Y: r.Y + (r.H-bh)/2, W: bw, H: bh}
 			notes := sdl.Rect{X: del.X - 8 - bw, Y: del.Y, W: bw, H: bh}
 			upchUI.deleteBtn = UIButton(renderer, nil, del, "Delete", UIButtonStyle{Variant: UIButtonSecondary, Font: btnFont, Pill: true},
-				UIButtonState{Hovered: pointInRect(mouseX, mouseY, del)})
+				UIButtonState{Focused: upchUI.sheetBtn == upchBtnDelete, Hovered: pointInRect(mouseX, mouseY, del)})
 			upchUI.notesBtn = UIButton(renderer, nil, notes, "Notes", UIButtonStyle{Variant: UIButtonSecondary, Font: btnFont, Pill: true},
-				UIButtonState{Hovered: pointInRect(mouseX, mouseY, notes)})
+				UIButtonState{Focused: upchUI.sheetBtn == upchBtnNotes, Hovered: pointInRect(mouseX, mouseY, notes)})
 			right = notes.X - 12
 		} else if badge := upchUI.badges[i]; badge != "" {
 			bw, bh := measureText(subFont, badge)
@@ -979,7 +1072,7 @@ func upchDrawSheetRows(renderer *sdl.Renderer, titleFont, subFont, btnFont *ttf.
 // (forceversion.go).
 func upchOpenReleases() {
 	upchUI.sheet = upchSheetReleases
-	upchUI.focus, upchUI.top = 0, 0
+	upchUI.focus, upchUI.top, upchUI.sheetBtn = 0, 0, upchBtnNone
 	upchStartReleaseList()
 }
 

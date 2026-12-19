@@ -8,8 +8,10 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -297,5 +299,120 @@ func TestOldBitsInstallRootKeepsTheFirstExistingFolderElsewhere(t *testing.T) {
 func TestOldBitsConsoleStartsAsAPort(t *testing.T) {
 	if got := resolveGameLauncher(oldBitsLibrarySystem); got != portsLibraryLauncher {
 		t.Fatalf("resolveGameLauncher(%q) = %q, want the port launcher %q", oldBitsLibrarySystem, got, portsLibraryLauncher)
+	}
+}
+
+// Offline, the install row's failure names the Wi-Fi switch, and the failure
+// card and its report carry that cause (JH-2RTNEY: the firmware's Wi-Fi was
+// off; the card offered the generic emulator fix, the report said nothing was
+// wrong and called oldbits:install a missing file). Every other install
+// failure gets OldBits install advice too.
+func TestOldBitsOfflineInstallNamesWifiAndReportsIt(t *testing.T) {
+	oldRoot := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = oldRoot }()
+
+	netMon.mu.Lock()
+	wasChecked, wasOnline, wasStale, wasWake := netMon.checked, netMon.online, netMon.stale, netMon.wake
+	netMon.checked, netMon.online, netMon.stale, netMon.wake = true, false, false, netWakeWindow{}
+	netMon.mu.Unlock()
+	defer func() {
+		netMon.mu.Lock()
+		netMon.checked, netMon.online, netMon.stale, netMon.wake = wasChecked, wasOnline, wasStale, wasWake
+		netMon.mu.Unlock()
+	}()
+	oldRadio := wifiRadioState
+	defer func() { wifiRadioState = oldRadio }()
+	oldSys := trimuiSystemJSONPath
+	defer func() { trimuiSystemJSONPath = oldSys }()
+	oldOnByUser := wifiKeeperRadioOnByUser.Load()
+	defer wifiKeeperRadioOnByUser.Store(oldOnByUser)
+
+	// The JH-2RTNEY state: the firmware's own Wi-Fi switch is off
+	// (system.json "wifi": 0) and the radio itself is on.
+	sysPath := filepath.Join(t.TempDir(), "system.json")
+	if err := os.WriteFile(sysPath, []byte(`{"wifi":0}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trimuiSystemJSONPath = sysPath
+	wifiKeeperRadioOnByUser.Store(false)
+	wifiRadioState = func() (bool, bool) { return true, true }
+
+	_, err := oldBitsEnsureInstalled(nil)
+	if err == nil {
+		t.Fatal("offline install returned no error")
+	}
+	var offline *oldBitsOfflineError
+	if !errors.As(err, &offline) || !offline.wifiOff {
+		t.Fatalf("error = %v, want the offline error with Wi-Fi off", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "OldBits Hub is not installed") || !strings.Contains(msg, "Wi-Fi is off") {
+		t.Fatalf("error text = %q", msg)
+	}
+	issues := launchFailureIssues(err)
+	if len(issues) != 1 || issues[0].Level != int(gameDiagSure) || !strings.Contains(issues[0].Title, "Wi-Fi is off") ||
+		!strings.Contains(issues[0].Detail, "Wi-Fi page") || len(issues[0].Files) != 0 {
+		t.Fatalf("report issues = %+v", issues)
+	}
+	if fix := launchFailureSuggestion(err); !strings.Contains(fix, "Turn Wi-Fi on in JukaHub") || !strings.Contains(fix, "open OldBits Hub again") {
+		t.Fatalf("suggested fix = %q", fix)
+	}
+	// The whole report carries the finding and does not call the install row
+	// a missing file or answer "nothing was wrong".
+	rec := &launchRecord{Kind: "Library game", Title: "OldBits Hub (install)", System: "OldBits", ROM: oldBitsInstallEntryPath, Reason: err.Error()}
+	report := launchReportCompose(rec, "", issues, true)
+	if strings.Contains(report, "Nothing JukaHub can check") || strings.Contains(report, "MISSING") ||
+		!strings.Contains(report, "OldBits Hub is not installed and Wi-Fi is off") {
+		t.Fatalf("composed report lacks the finding or calls oldbits:install missing:\n%s", report)
+	}
+
+	// The radio itself off is also Wi-Fi off.
+	wifiRadioState = func() (bool, bool) { return false, true }
+	_, err = oldBitsEnsureInstalled(nil)
+	offline = nil
+	if err == nil || !errors.As(err, &offline) || !offline.wifiOff {
+		t.Fatalf("radio-off error = %v, want the offline error with Wi-Fi off", err)
+	}
+
+	// Wi-Fi on in the firmware and the radio on, but still offline: the advice
+	// asks for a connection instead of naming the Wi-Fi switch.
+	if err := os.WriteFile(sysPath, []byte(`{"wifi":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wifiRadioState = func() (bool, bool) { return true, true }
+	_, err = oldBitsEnsureInstalled(nil)
+	offline = nil
+	if err == nil || !errors.As(err, &offline) || offline.wifiOff {
+		t.Fatalf("online-radio offline error = %v, want the offline error with Wi-Fi on", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "connect to Wi-Fi") || strings.Contains(msg, "Wi-Fi is off") {
+		t.Fatalf("online-radio offline message = %q", msg)
+	}
+	if fix := launchFailureSuggestion(err); !strings.HasPrefix(fix, "Connect to Wi-Fi in JukaHub") {
+		t.Fatalf("online-radio suggested fix = %q", fix)
+	}
+	if got := launchFailureIssues(err); len(got) != 1 || !strings.Contains(got[0].Title, "device is offline") {
+		t.Fatalf("online-radio report issues = %+v", got)
+	}
+
+	// Any other install failure gets OldBits advice and a finding too, not the
+	// generic emulator fix.
+	instErr := &oldBitsInstallError{err: errors.New("could not unpack OldBits Hub: bad archive")}
+	if got := launchFailureIssues(instErr); len(got) != 1 || !strings.Contains(got[0].Title, "could not be installed") ||
+		!strings.Contains(got[0].Detail, "bad archive") {
+		t.Fatalf("install failure issues = %+v", got)
+	}
+	if fix := launchFailureSuggestion(instErr); !strings.Contains(fix, "online in JukaHub") {
+		t.Fatalf("install failure suggested fix = %q", fix)
+	}
+
+	// The report names oldbits:install as the install row, not a missing file.
+	var b strings.Builder
+	line := func(key, value string) { b.WriteString(key + ": " + value + "\n") }
+	section := func(title string) { b.WriteString("== " + title + " ==\n") }
+	launchReportFiles(&b, &launchRecord{ROM: oldBitsInstallEntryPath}, line, section)
+	out := b.String()
+	if strings.Contains(out, "MISSING") || !strings.Contains(out, "not a file on the card") {
+		t.Fatalf("OldBits install row reported as a missing file:\n%s", out)
 	}
 }

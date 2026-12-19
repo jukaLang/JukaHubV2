@@ -738,7 +738,7 @@ func inmapTick(config *Config) bool {
 // profile applied: a direction the profile took away does not repeat, and a
 // button it turned into a direction repeats like one.
 func inmapHeldNavDirection() (int, int) {
-	dx, dy := vkControllerNavDirection()
+	dx, dy := controllerNavDirection(appConfig)
 	for i := range inmapEngine.btn {
 		st := &inmapEngine.btn[i]
 		if !st.held || st.mode == inmapPassed || st.mode == inmapIdle {

@@ -193,5 +193,9 @@ the hub itself. It opens on **Length**; the tab row switches to Weight,
 Temperature, Volume, Speed, Time, Data or Area. Tapping a unit box steps it
 through the category's units (a keyboard's Left/Right steps the *from* unit),
 tapping the value field opens the number keyboard, and **Swap** trades the two
-sides. Temperature is converted through Celsius; every other category through
+sides. On a pad, **Up / Down** walks the category row, the **From** box, the
+**To** box, the value field, **Convert** and **Swap**; **Left / Right** changes
+the category on the category row and the unit on **From** / **To**, and **A**
+opens the number keyboard on value, converts on **Convert** and swaps on
+**Swap**. Temperature is converted through Celsius; every other category through
 its own base unit.

@@ -507,10 +507,15 @@ func ctlUIDrawPrompt(renderer *sdl.Renderer, config *Config, fonts tbxFonts, p *
 	nw := tbxButtonWidth(fonts.body, no, 130)
 	ctlUI.promptYes = sdl.Rect{X: card.X + card.W - OverlayPadX - yw, Y: by, W: yw, H: bh}
 	ctlUI.promptNo = sdl.Rect{X: ctlUI.promptYes.X - 12 - nw, Y: by, W: nw, H: bh}
-	tbxDrawButton(renderer, config, fonts.body, ctlUI.promptNo, no, false, false, false)
-	tbxDrawButton(renderer, config, fonts.body, ctlUI.promptYes, yes, true, true, false)
+	yesFocused := ctlUI.promptChoice == 0
+	tbxDrawButton(renderer, config, fonts.body, ctlUI.promptNo, no, !yesFocused, !yesFocused, false)
+	tbxDrawButton(renderer, config, fonts.body, ctlUI.promptYes, yes, yesFocused, yesFocused, false)
 	// The keys, beside the buttons: the footer is under the scrim.
-	keys := hintSentence2("%s "+yes+"   %s "+no, "A", yes, "B", no)
+	chosen := no
+	if yesFocused {
+		chosen = yes
+	}
+	keys := "Left/Right choose  ·  " + hintSentence2("%s "+chosen+"   %s "+no, "A", chosen, "B", no)
 	_, kh := measureText(fonts.small, keys)
 	kw := ctlUI.promptNo.X - card.X - OverlayPadX - 12
 	renderText(renderer, config, fonts.small, ellipsize(fonts.small, keys, kw), ColorTextTertiary(), card.X+OverlayPadX, by+(bh-kh)/2)

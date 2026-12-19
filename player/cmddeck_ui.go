@@ -107,10 +107,14 @@ func cmdDeckFooterHints() []FooterHint {
 	}
 	switch cmdDeck.mode {
 	case cmdModeConfirm:
-		if kb {
-			return []FooterHint{{Button: "Enter", Label: "Run"}, {Button: "Esc", Label: "Cancel"}}
+		label := "Run"
+		if cmdDeck.confirmFocus == 1 {
+			label = "Cancel"
 		}
-		return []FooterHint{{Button: "A", Label: "Run"}, {Button: "B", Label: "Cancel"}}
+		if kb {
+			return []FooterHint{{Button: "Left/Right", Label: "Choose"}, {Button: "Enter", Label: label}, {Button: "Esc", Label: "Cancel"}}
+		}
+		return []FooterHint{{Button: "Left/Right", Label: "Choose"}, {Button: "A", Label: label}, {Button: "B", Label: "Cancel"}}
 	case cmdModePick:
 		if cmdPick.kind == cmdPickMacro {
 			if kb {
@@ -136,8 +140,17 @@ func cmdDeckFooterHints() []FooterHint {
 		return []FooterHint{{Button: "A", Label: "Choose"}, back}
 	case cmdModeForm:
 		if kb {
+			if cmdDeck.formRunFocus {
+				return []FooterHint{{Button: "Enter", Label: "Run"}, {Button: "Up/Down", Label: "Choose"},
+					{Button: "Ctrl+Enter", Label: "Run"}, {Button: "Ctrl+E", Label: "Edit"}, {Button: "Ctrl+S", Label: "Save"}, back}
+			}
 			return []FooterHint{{Button: "Enter", Label: "Choose"}, {Button: "Left/Right", Label: "Change"},
 				{Button: "Ctrl+Enter", Label: "Run"}, {Button: "Ctrl+E", Label: "Edit"}, {Button: "Ctrl+S", Label: "Save"}, back}
+		}
+		// Up/Down also reach the Run button below the last slot; A runs it.
+		if cmdDeck.formRunFocus {
+			return []FooterHint{{Button: "A", Label: "Run"}, {Button: "Up/Down", Label: "Choose"},
+				{Button: "Start", Label: "Run"}, {Button: "Y", Label: "Edit"}, {Button: "X", Label: "Save"}, back}
 		}
 		return []FooterHint{{Button: "A", Label: "Choose"}, {Button: "Left/Right", Label: "Change"},
 			{Button: "Start", Label: "Run"}, {Button: "Y", Label: "Edit"}, {Button: "X", Label: "Save"}, back}
@@ -429,9 +442,10 @@ func renderCmdDeckForm(renderer *sdl.Renderer, config *Config, font, outFont *tt
 		drawText(renderer, font, ellipsize(font, "Asks before running · "+e.danger, body.W), body.X, y, DangerInk(), textAlignLeft)
 		y += fh + 10
 	}
-	// Run, bottom right under the slots, for the mouse: the pad has Start and
-	// the keyboard Ctrl+Enter (the hint line). An incomplete form opens the
-	// missing slot's picker, as Start does (cmdDeckFormAction).
+	// Run, bottom right under the slots. Up/Down land on it after the last
+	// slot, A chooses it, and Start / Ctrl+Enter reach it from anywhere. An
+	// incomplete form opens the missing slot's picker, as Start does
+	// (cmdDeckFormAction).
 	runW, _ := measureText(font, "Run")
 	runW += 72
 	btnH := fh + 20
@@ -441,7 +455,7 @@ func renderCmdDeckForm(renderer *sdl.Renderer, config *Config, font, outFont *tt
 		runVariant = UIButtonDanger
 	}
 	UIButton(renderer, config, runBtn, "Run", UIButtonStyle{Variant: runVariant, Font: font, Pill: true},
-		UIButtonState{Hovered: cmdDeck.mode == cmdModeForm && pointInRect(mouseX, mouseY, runBtn)})
+		UIButtonState{Focused: cmdDeck.formRunFocus, Hovered: cmdDeck.mode == cmdModeForm && pointInRect(mouseX, mouseY, runBtn)})
 	cmdDeckUI.formRun = runBtn
 	slotsBottom := runBtn.Y - 10
 
@@ -452,7 +466,7 @@ func renderCmdDeckForm(renderer *sdl.Renderer, config *Config, font, outFont *tt
 			break
 		}
 		row := sdl.Rect{X: body.X, Y: y, W: body.W, H: rowH}
-		UIListRow(renderer, row, glassRowRadius, k == cmdDeck.slot, pointInRect(mouseX, mouseY, row))
+		UIListRow(renderer, row, glassRowRadius, k == cmdDeck.slot && !cmdDeck.formRunFocus, pointInRect(mouseX, mouseY, row))
 		drawText(renderer, font, s.label, row.X+16, row.Y+(rowH-fh)/2, ColorTextSecondary(), textAlignLeft)
 		if k < len(cmdDeckUI.slotDisp) {
 			v := cmdDeckUI.slotDisp[k]
@@ -591,15 +605,10 @@ func renderCmdDeckConfirm(renderer *sdl.Renderer, config *Config, font, outFont 
 	}
 	y = card.Y + card.H - 24 - btnH
 	bw := (w - 2*OverlayPadX - 12) / 2
-	kb := hintsUseKeyboard()
-	runLabel, cancelLabel := "A  Run", "B  Cancel"
-	if kb {
-		runLabel, cancelLabel = "Enter  Run", "Esc  Cancel"
-	}
 	cancel := sdl.Rect{X: x, Y: y, W: bw, H: btnH}
 	run := sdl.Rect{X: x + bw + 12, Y: y, W: bw, H: btnH}
-	UIButton(renderer, config, cancel, cancelLabel, UIButtonStyle{Variant: UIButtonSecondary, Font: font, Pill: true}, UIButtonState{Hovered: pointInRect(mouseX, mouseY, cancel)})
-	UIButton(renderer, config, run, runLabel, UIButtonStyle{Variant: UIButtonDanger, Font: font, Pill: true}, UIButtonState{Focused: true, Hovered: pointInRect(mouseX, mouseY, run)})
+	UIButton(renderer, config, cancel, "Cancel", UIButtonStyle{Variant: UIButtonSecondary, Font: font, Pill: true}, UIButtonState{Focused: cmdDeck.confirmFocus == 1, Hovered: pointInRect(mouseX, mouseY, cancel)})
+	UIButton(renderer, config, run, "Run", UIButtonStyle{Variant: UIButtonDanger, Font: font, Pill: true}, UIButtonState{Focused: cmdDeck.confirmFocus == 0, Hovered: pointInRect(mouseX, mouseY, run)})
 	cmdDeckUI.confirmBt = [2]sdl.Rect{run, cancel}
 }
 

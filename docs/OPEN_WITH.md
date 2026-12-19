@@ -46,8 +46,10 @@ menu. The sheet lists:
 | B | Esc | Cancel |
 
 An app opens full screen; JukaHub waits underneath and comes back when the app
-quits. A script in Downloads (it may have come from the chat) runs on a second
-press, as it does in Files.
+quits. A script or Java file in Downloads (it may have come from the chat or a
+web page) runs on a second press, as it does in Files. A script or executable
+file in Downloads opened with **Open with Windows** also asks for a second
+press: programs run with your rights and are not sandboxed.
 
 ## Defaults
 

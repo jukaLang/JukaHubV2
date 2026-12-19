@@ -126,6 +126,7 @@ func toggleVolumePopover() {
 	nc.open = false
 	dismissWeatherPopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	volumeRefreshNow()
 }
 

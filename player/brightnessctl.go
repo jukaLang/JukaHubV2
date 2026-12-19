@@ -565,7 +565,8 @@ func brightnessPollInterval(b string, open bool) (interval time.Duration, polls 
 func brightnessFrameTick() {
 	brightnessNoteWindow()
 	b := brightnessCachedBackend()
-	if (brightnessPopoverOpen || volumePopoverOpen) && headerCardsCovered() {
+	if (brightnessPopoverOpen || volumePopoverOpen || batteryPopoverOpen) && headerCardsCovered() {
+		dismissBatteryPopover()
 		dismissBrightnessPopover()
 		dismissVolumePopover()
 	}

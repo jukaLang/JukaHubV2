@@ -858,7 +858,12 @@ script itself and checks the programs it runs by path and its `#!` line, so a
 missing interpreter such as `/usr/bin/python3` is named on the card even when
 the script kept no message (JH-3H2QK9). The same check runs in **Check why it
 won't start** before the first launch, and on an emulator started from the
-Emulators page.
+Emulators page. JukaHub's own PPSSPP launcher (`jukahub-ppsspp.sh`) notes on
+stderr when its PPSSPP build exits early and when it hands the start to the
+firmware's PPSSPP launcher; both become findings, and the hand-over script
+(`FALLBACK=…` run as `sh "$FALLBACK"`) is read the same way, so a PPSSPP build
+that crashed and a missing program in the fallback script are named together
+(JH-CDTFPF).
 
 The launch card opens when a game closes within eight seconds with an error
 status, a finding or a log line that says loading failed, or after a signal

@@ -373,11 +373,18 @@ func owPickActivate(config *Config, always bool) {
 	if owEditorRefuses(h) {
 		return
 	}
-	// A script from Downloads runs on a second press (chatConfirmRun): the
-	// sheet stays up for it, and owRun does not ask a third time.
+	// A script from Downloads runs on a second press (chatConfirmRun), and an
+	// executable in Downloads opened with Windows asks first: the sheet stays
+	// up for both, and owRun does not ask a third time.
 	confirmed := false
 	if h.ID == owScript {
 		if !chatConfirmRun(owPick.path) {
+			return
+		}
+		confirmed = true
+	}
+	if h.Kind == owKindSystem {
+		if !filesOpenWithSystemConfirm(owPick.path) {
 			return
 		}
 		confirmed = true

@@ -150,6 +150,70 @@ func oldBitsConfiguredURL(config *Config) string {
 	return ""
 }
 
+// oldBitsOfflineError is the OldBits Hub install that needs the network while
+// JukaHub is offline (JH-2RTNEY: the install row refused with "connect to
+// Wi-Fi" on a card whose Wi-Fi was off in the firmware's settings; the card
+// then offered a generic emulator fix and the report said nothing was wrong).
+// The launch-failure card and its report read it (launch_errors.go) to name
+// the Wi-Fi switch, and the message itself does too when Wi-Fi is off.
+type oldBitsOfflineError struct{ wifiOff bool }
+
+func (e *oldBitsOfflineError) Error() string {
+	if e.wifiOff {
+		return "Wi-Fi is off. Turn Wi-Fi on in JukaHub, then open OldBits Hub again"
+	}
+	return "connect to Wi-Fi so JukaHub can fetch OldBits Hub"
+}
+
+// oldBitsWifiOff reports whether Wi-Fi is switched off on this card: the
+// firmware's switch (system.json "wifi") is off and Wi-Fi was not switched on
+// in JukaHub, or the radio itself is known to be off. The firmware check comes
+// first: it is a file read, while the radio check may run a command.
+func oldBitsWifiOff() bool {
+	if !wifiKeeperFirmwareAllows() {
+		return true
+	}
+	on, known := wifiRadioState()
+	return known && !on
+}
+
+// oldBitsInstallError wraps every failure of oldBitsEnsureInstalled: the hub
+// installs on its first launch, so an install that did not finish is a finding
+// and a fix about the install, never the generic emulator advice. An offline
+// install keeps its *oldBitsOfflineError inside (Unwrap).
+type oldBitsInstallError struct{ err error }
+
+func (e *oldBitsInstallError) Error() string {
+	if e.err == nil {
+		return "OldBits Hub is not installed"
+	}
+	return "OldBits Hub is not installed: " + e.err.Error()
+}
+
+func (e *oldBitsInstallError) Unwrap() error { return e.err }
+
+// oldBitsOfflineAdvice is the card's suggested fix for an OldBits install that
+// needs the network: the Wi-Fi step, then the install on the next open.
+func oldBitsOfflineAdvice(wifiOff bool) string {
+	step := "Connect to Wi-Fi in JukaHub, then open OldBits Hub again."
+	if wifiOff {
+		step = "Wi-Fi is off. Turn Wi-Fi on in JukaHub (Wi-Fi page, or Quick Settings), connect to a network, then open OldBits Hub again."
+	}
+	return step + " JukaHub downloads and installs OldBits Hub on the first launch."
+}
+
+// oldBitsOfflineFinding is the report finding for an OldBits install that
+// needs the network while JukaHub is offline.
+func oldBitsOfflineFinding(wifiOff bool) (title, detail string) {
+	title = "OldBits Hub is not installed and the device is offline"
+	detail = "OldBits Hub is downloaded and installed the first time it is opened, so it needs an internet connection. The device is offline: connect to Wi-Fi in JukaHub, then open OldBits Hub again."
+	if wifiOff {
+		title = "OldBits Hub is not installed and Wi-Fi is off"
+		detail = "OldBits Hub is downloaded and installed the first time it is opened, so it needs an internet connection. Wi-Fi is switched off: turn it on in JukaHub (Wi-Fi page, or Quick Settings), connect to a network, then open OldBits Hub again."
+	}
+	return title, detail
+}
+
 // oldBitsHubSource is where to download the hub from: the address set by
 // hand, else the one OldBits' catalogue publishes.
 func oldBitsHubSource(config *Config) (oldBitsSource, error) {
@@ -157,7 +221,7 @@ func oldBitsHubSource(config *Config) (oldBitsSource, error) {
 		return oldBitsSource{URL: url}, nil
 	}
 	if !IsOnline() {
-		return oldBitsSource{}, errors.New("connect to Wi-Fi so JukaHub can fetch OldBits Hub")
+		return oldBitsSource{}, &oldBitsOfflineError{wifiOff: oldBitsWifiOff()}
 	}
 	return oldBitsCatalogueHub()
 }
@@ -225,17 +289,29 @@ func oldBitsInstallRootIn(sdRoot string, trimui bool) string {
 
 // oldBitsEnsureInstalled downloads and installs the hub when it is not there
 // yet, and returns the launcher path. A launcher whose program folder is
-// missing is repaired in place rather than left as an "incomplete" Hub.
-// Main thread: it downloads on the render thread, as a port's first start
-// already does for PortMaster's files.
+// missing is repaired in place rather than left as an "incomplete" Hub. Every
+// failure comes back as an *oldBitsInstallError, so the failure card and its
+// report give OldBits install advice instead of the generic emulator fix
+// (JH-2RTNEY). Main thread: it downloads on the render thread, as a port's
+// first start already does for PortMaster's files.
 func oldBitsEnsureInstalled(config *Config) (string, error) {
+	p, err := oldBitsInstall(config)
+	if err != nil {
+		return "", &oldBitsInstallError{err: err}
+	}
+	return p, nil
+}
+
+// oldBitsInstall is oldBitsEnsureInstalled's work: the hub already on the card
+// is returned as it is; otherwise the hub is fetched, unpacked and copied.
+func oldBitsInstall(config *Config) (string, error) {
 	script := oldBitsPortScript()
 	if script != "" && oldBitsHubProgramDir(script) != "" {
 		return script, nil
 	}
 	src, err := oldBitsHubSource(config)
 	if err != nil {
-		return "", fmt.Errorf("OldBits Hub is not installed: %w", err)
+		return "", err
 	}
 	ShowToast("Downloading OldBits Hub…", ToastKindInfo)
 	dir, err := os.MkdirTemp("", "jukahub-oldbits-")

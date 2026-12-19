@@ -41,6 +41,7 @@ package main
 //     is shown with it and is not looked up (romCoverPath).
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -148,10 +149,98 @@ func artworkPlainBase(base string) (string, bool) {
 	return "http://thumbnails.libretro.com", true
 }
 
+const (
+	// artworkRequestAttempts is how many times one request is tried when the
+	// server is busy, answers with a server error, or drops the connection.
+	artworkRequestAttempts = 3
+	// artworkRetryBase and artworkRetryMax bound the wait between tries; a
+	// Retry-After header is honoured up to artworkRetryAfterMax.
+	artworkRetryBase     = 250 * time.Millisecond
+	artworkRetryMax      = 2 * time.Second
+	artworkRetryAfterMax = 5 * time.Second
+)
+
+// artworkRetryableStatus reports a status worth asking again for: too many
+// requests, a timeout, or a server error (Cloudflare's 52x included).
+func artworkRetryableStatus(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests,
+		http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+		520, 521, 522, 523, 524:
+		return true
+	}
+	return false
+}
+
+// artworkRetryAfter is the wait a response asks for, capped so one header
+// cannot hold a whole library batch.
+func artworkRetryAfter(h http.Header) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return 0
+	}
+	secs, err := strconv.Atoi(v)
+	if err != nil || secs <= 0 {
+		return 0
+	}
+	d := time.Duration(secs) * time.Second
+	if d > artworkRetryAfterMax {
+		d = artworkRetryAfterMax
+	}
+	return d
+}
+
+// artworkRetryWait is the wait before try number attempt (1-based after the
+// first failure): the server's Retry-After, else a short doubling wait.
+func artworkRetryWait(attempt int, retryAfter time.Duration) time.Duration {
+	if retryAfter > 0 {
+		return retryAfter
+	}
+	d := artworkRetryBase
+	for i := 1; i < attempt; i++ {
+		d *= 2
+	}
+	if d > artworkRetryMax {
+		d = artworkRetryMax
+	}
+	return d
+}
+
+func artworkSleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// artworkRetryableNetErr reports a transport failure worth trying again: a
+// dropped or reset connection, not a stopped fetch, a timeout or a certificate
+// failure (the last switches the thumbnail server to plain http instead).
+func artworkRetryableNetErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errArtworkTooBig) || artworkCertError(err) {
+		return false
+	}
+	var nerr net.Error
+	if errors.As(err, &nerr) && nerr.Timeout() {
+		return false
+	}
+	return true
+}
+
 // artworkGet fetches base+rel. It returns the status and, for a 200, the body
-// (at most limit bytes; more is errArtworkTooBig). A certificate failure on the
-// thumbnail server switches this run of the app to plain http (see the file
-// comment) and retries once.
+// (at most limit bytes; more is errArtworkTooBig). A busy server, a server
+// error or a dropped connection is tried again a few times before the answer
+// is given up. A certificate failure on the thumbnail server switches this run
+// of the app to plain http (see the file comment) and retries once.
 func artworkGet(ctx context.Context, client *http.Client, base, rel string, limit int64, timeout time.Duration) (int, []byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -160,31 +249,61 @@ func artworkGet(ctx context.Context, client *http.Client, base, rel string, limi
 		client = artworkHTTPClient()
 	}
 	try := func(root string) (int, []byte, error) {
-		rctx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		req, err := http.NewRequestWithContext(rctx, http.MethodGet, root+rel, nil)
-		if err != nil {
-			return 0, nil, err
+		lastStatus := 0
+		var lastErr error
+		var retryAfter time.Duration
+		for attempt := 0; attempt < artworkRequestAttempts; attempt++ {
+			if attempt > 0 {
+				if err := artworkSleepCtx(ctx, artworkRetryWait(attempt, retryAfter)); err != nil {
+					return 0, nil, err
+				}
+			}
+			rctx, cancel := context.WithTimeout(ctx, timeout)
+			req, err := http.NewRequestWithContext(rctx, http.MethodGet, root+rel, nil)
+			if err != nil {
+				cancel()
+				return 0, nil, err
+			}
+			req.Header.Set("User-Agent", "JukaHub")
+			resp, err := client.Do(req)
+			if err != nil {
+				cancel()
+				lastStatus, lastErr = 0, err
+				if ctx.Err() != nil || !artworkRetryableNetErr(err) || attempt+1 >= artworkRequestAttempts {
+					return 0, nil, err
+				}
+				retryAfter = 0
+				continue
+			}
+			retryAfter = artworkRetryAfter(resp.Header)
+			if resp.StatusCode != http.StatusOK {
+				// Drained (a little) so the connection can be reused.
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+				resp.Body.Close()
+				cancel()
+				lastStatus, lastErr = resp.StatusCode, nil
+				if artworkRetryableStatus(resp.StatusCode) && attempt+1 < artworkRequestAttempts {
+					continue
+				}
+				return resp.StatusCode, nil, nil
+			}
+			data, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+			resp.Body.Close()
+			cancel()
+			if rerr != nil {
+				lastStatus, lastErr = resp.StatusCode, rerr
+				if ctx.Err() != nil || !artworkRetryableNetErr(rerr) || attempt+1 >= artworkRequestAttempts {
+					return resp.StatusCode, nil, rerr
+				}
+				retryAfter = 0
+				continue
+			}
+			if int64(len(data)) > limit {
+				return resp.StatusCode, nil, errArtworkTooBig
+			}
+			return resp.StatusCode, data, nil
 		}
-		req.Header.Set("User-Agent", "JukaHub")
-		resp, err := client.Do(req)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			// Drained (a little) so the connection can be reused.
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-			return resp.StatusCode, nil, nil
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-		if err != nil {
-			return resp.StatusCode, nil, err
-		}
-		if int64(len(data)) > limit {
-			return resp.StatusCode, nil, errArtworkTooBig
-		}
-		return resp.StatusCode, data, nil
+		return lastStatus, nil, lastErr
 	}
 	base = strings.TrimRight(base, "/")
 	plain, canDowngrade := artworkPlainBase(base)
@@ -199,6 +318,34 @@ func artworkGet(ctx context.Context, client *http.Client, base, rel string, limi
 		return try(plain)
 	}
 	return status, data, err
+}
+
+// artworkLooksLikeMarkup reports an HTML/XML/JSON error page sent in place of
+// a picture or list: a server or a captive portal answered 200 with text.
+func artworkLooksLikeMarkup(data []byte) bool {
+	head := bytes.TrimSpace(data)
+	if len(head) == 0 {
+		return true
+	}
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	switch head[0] {
+	case '<', '{', '[':
+		return true
+	}
+	return false
+}
+
+// artworkPNGComplete reports a PNG with its closing IEND chunk, so a file cut
+// short by a dropped connection is not saved as a cover.
+func artworkPNGComplete(data []byte) bool {
+	const iend = "\x00\x00\x00\x00IEND\xaeB`\x82"
+	if len(data) < 12 {
+		return false
+	}
+	tail := data[max(0, len(data)-32):]
+	return bytes.Contains(tail, []byte(iend))
 }
 
 // artworkIsPNG reports whether data starts like a PNG file.
@@ -283,7 +430,14 @@ func artworkDownloadFrom(ctx context.Context, client *http.Client, base, collect
 		// A 5xx or a throttling response is not a missing cover.
 		return nil, fmt.Errorf("thumbnail server returned %d", status)
 	case !artworkIsPNG(data):
+		// An HTML error or captive-portal page is a failed request, not a
+		// missing cover: filing it as a miss would hide the game for weeks.
+		if artworkLooksLikeMarkup(data) {
+			return nil, fmt.Errorf("thumbnail server sent a web page, not a cover")
+		}
 		return nil, os.ErrNotExist
+	case !artworkPNGComplete(data):
+		return nil, fmt.Errorf("thumbnail cover is cut short")
 	}
 	return data, nil
 }
@@ -335,14 +489,24 @@ func fetchROMArtworkFor(ctx context.Context, client *http.Client, baseURL string
 	bare, numbered := artworkStripReleaseNumber(stem)
 	idx, err := artworkIndexFor(ctx, client, base, rom.Collection)
 	if err != nil {
-		return nil, err
-	}
-	if idx == nil {
-		data, err := fetchROMArtworkImage(ctx, client, base, rom.Collection, stem)
-		if numbered && errors.Is(err, os.ErrNotExist) {
-			data, err = fetchROMArtworkImage(ctx, client, base, rom.Collection, bare)
+		// The console's list could not be read (a busy or blocked listing):
+		// the names guessed from the file may still find a cover.
+		data, gerr := fetchROMArtworkImage(ctx, client, base, rom.Collection, stem)
+		if numbered && errors.Is(gerr, os.ErrNotExist) {
+			data, gerr = fetchROMArtworkImage(ctx, client, base, rom.Collection, bare)
 		}
-		return data, err
+		if gerr == nil {
+			return data, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !errors.Is(gerr, os.ErrNotExist) {
+			return nil, gerr
+		}
+		// Keep the list's error so the game is not filed as a miss and the
+		// next source still gets its turn.
+		return nil, err
 	}
 	// The database's No-Intro name, looked up once and only when the file's
 	// own name finds nothing exact.
@@ -357,6 +521,18 @@ func fetchROMArtworkFor(ctx context.Context, client *http.Client, baseURL string
 			known = artworkDatabaseName(ctx, rom, look)
 		}
 		return known
+	}
+	if idx == nil {
+		data, err := fetchROMArtworkImage(ctx, client, base, rom.Collection, stem)
+		if numbered && errors.Is(err, os.ErrNotExist) {
+			data, err = fetchROMArtworkImage(ctx, client, base, rom.Collection, bare)
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			if db := databaseName(); db != "" {
+				data, err = fetchROMArtworkImage(ctx, client, base, rom.Collection, db)
+			}
+		}
+		return data, err
 	}
 	// exact runs the exact steps on one list: the file's name, the name
 	// without its release number, then the database's.
@@ -1008,6 +1184,12 @@ var artworkIndexes struct {
 	byKey  map[string]*artworkIndex // nil value: the server gave no usable list
 	order  []string
 	failed map[string]artworkIndexFailure
+	// empty is when the server last gave no usable list for a console, and
+	// stale is when a refresh failed and the card's old list was kept. Both
+	// holds expire after artworkIndexRetry so a passing outage does not hide
+	// the console's list for the rest of the run.
+	empty map[string]time.Time
+	stale map[string]time.Time
 	// loading holds the lists being read right now; a second download for the
 	// same console waits on the channel instead of fetching the list again.
 	loading map[string]chan struct{}
@@ -1076,8 +1258,28 @@ func artworkIndexOf(ctx context.Context, client *http.Client, base, collection, 
 		now := time.Now()
 		artworkIndexes.Lock()
 		if idx, ok := artworkIndexes.byKey[key]; ok {
-			artworkIndexes.Unlock()
-			return idx, nil
+			if idx != nil && !idx.fetched.IsZero() {
+				artworkIndexes.Unlock()
+				return idx, nil
+			}
+			// A nil list (the server gave none) or a stale copy kept after a
+			// failed refresh is held for artworkIndexRetry, then asked again.
+			var at time.Time
+			if idx == nil {
+				at = artworkIndexes.empty[key]
+			} else {
+				at = artworkIndexes.stale[key]
+			}
+			age := now.Sub(at)
+			if at.IsZero() || age < 0 || age >= artworkIndexRetry {
+				if _, busy := artworkIndexes.loading[key]; busy {
+					artworkIndexes.Unlock()
+					return idx, nil
+				}
+			} else {
+				artworkIndexes.Unlock()
+				return idx, nil
+			}
 		}
 		if f, ok := artworkIndexes.failed[key]; ok {
 			if age := now.Sub(f.at); age >= 0 && age < artworkIndexRetry {
@@ -1129,8 +1331,27 @@ func artworkIndexOf(ctx context.Context, client *http.Client, base, collection, 
 		artworkIndexes.order = append(artworkIndexes.order, key)
 	}
 	artworkIndexes.byKey[key] = idx
+	if idx == nil {
+		if artworkIndexes.empty == nil {
+			artworkIndexes.empty = make(map[string]time.Time)
+		}
+		artworkIndexes.empty[key] = time.Now()
+		delete(artworkIndexes.stale, key)
+	} else if idx.fetched.IsZero() {
+		if artworkIndexes.stale == nil {
+			artworkIndexes.stale = make(map[string]time.Time)
+		}
+		artworkIndexes.stale[key] = time.Now()
+		delete(artworkIndexes.empty, key)
+	} else {
+		delete(artworkIndexes.empty, key)
+		delete(artworkIndexes.stale, key)
+	}
 	for len(artworkIndexes.order) > artworkIndexMemory {
-		delete(artworkIndexes.byKey, artworkIndexes.order[0])
+		old := artworkIndexes.order[0]
+		delete(artworkIndexes.byKey, old)
+		delete(artworkIndexes.empty, old)
+		delete(artworkIndexes.stale, old)
 		artworkIndexes.order = artworkIndexes.order[1:]
 	}
 	return idx, nil
@@ -1162,6 +1383,8 @@ func artworkForgetIndex(base, collection, kind string, stale *artworkIndex) {
 		}
 	}
 	delete(artworkIndexes.byKey, key)
+	delete(artworkIndexes.empty, key)
+	delete(artworkIndexes.stale, key)
 	kept := artworkIndexes.order[:0]
 	for _, k := range artworkIndexes.order {
 		if k != key {

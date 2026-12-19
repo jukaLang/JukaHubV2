@@ -87,6 +87,7 @@ func homePowerOpen() {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	homePowerConfirm.open = true
 	homePowerConfirm.full = devPowerSupported()
 	homePowerConfirm.focus = homePowerExit

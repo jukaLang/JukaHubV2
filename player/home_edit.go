@@ -222,6 +222,7 @@ func homeEditBegin(config *Config) {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	if homePowerConfirm.open {
 		homePowerClose()
 	}

@@ -538,6 +538,43 @@ responses and DNS records.
 - Confirm that a scanned network belongs to the user; that acknowledgement is
   theirs to make.
 
+## Programs, scripts and downloads (no sandbox)
+
+JukaHub does not sandbox the programs it runs. Scripts (`.sh`), Java programs
+(`.jar`, `.java`, `.class`), Windows and Wine programs, plugins, Ports and App
+Center launch scripts, game profiles, helper tools and terminal commands all
+run as the same user as JukaHub, with the same access to files and the network,
+and can start other programs.
+
+On the TrimUI handheld, JukaHub is usually started as root, so these programs
+have full system rights. On a Windows or Linux PC they have your user account's
+rights. There is no separate security boundary around them.
+
+This matters most for files that come from somewhere else:
+
+- Files received in the chat, saved by the built-in browser, or downloaded from
+  an online repository are untrusted input until you decide to trust the sender
+  or project.
+- **Tools → Security & trust** names the account JukaHub runs as. Its posture
+  rows, the second-press notes in Files, and the warnings in dialogs are
+  **warnings, not isolation**.
+- Signed packages and updates are checked for origin and integrity, but a
+  signature only shows who published the code; it does not sandbox it.
+
+A few paths ask for a second A press before running something that may have
+been downloaded:
+
+- a `.sh` script or a Java file in Downloads runs on a second press, after a
+  toast that says where it came from;
+- an executable or script file in Downloads opened through **Open with
+  Windows** asks first;
+- the first start of each Windows program in a Windows Apps session asks first
+  (the built-in Wine Test is skipped).
+
+These checks only slow down an accidental run. They do not stop a program you
+start from reading the card, changing files, or using the network. Only run
+programs and scripts from people and projects you trust.
+
 ## Threat model
 
 A one-page statement of what this build trusts. It is deliberately short: every
@@ -552,14 +589,17 @@ accepted.
 | Helper and toolbox tools | Yes, via allowlist + TLS | Curated repos in code, stable-name asset choice, size-capped staging, no shell on run; the network scanners additionally need a one-time acknowledgement before the first run |
 | SD card contents | **No** | It is removable and editable from a PC: config, plugins, ROMs and saves are all data the device did not author |
 | Plugins and snippets | **No**, by design | They are programs the user asked to run; they execute with the app's own privileges and a cleared environment |
+| Scripts, Java, Windows/Wine programs and launch scripts | **No**, by design | They are programs the user asked to run; they execute with the app's own account and no sandbox — root on the handheld. Downloads get a second-press warning, not isolation |
+| Chat downloads, browser downloads and online repositories | **No** | Untrusted until the user trusts the source; saved files are ordinary files that can be opened or run like any other |
 | Browser content | **No** | Only `http`/`https` survive link handling; cookies are stored per host; a page's script never gets the secret store |
 | LAN file servers (FTP/SFTP) | Trusted-network only | Both need a password generated per start; plain FTP has no encryption and shares only the card's user folders; SFTP has a host-key fingerprint and shares the card; both are off until started, stop after 15 idle minutes or a network change, and are shown in the posture view |
 | Emulator processes | Trusted to run | The app waits for them; it never reads their memory except through the explicit memory-scanner feature on the Linux target |
 
-Two consequences worth stating plainly: a config or a plugin read from someone
-else's card is hostile input, and a LAN server left running on an untrusted
-network is a data-exfiltration path. Both are visible in **Tools → Security &
-trust** so the state is never a surprise.
+Three consequences worth stating plainly: a config or a plugin read from
+someone else's card is hostile input; anything downloaded from the chat, the
+browser or an online repository is hostile input until trusted; and a LAN
+server left running on an untrusted network is a data-exfiltration path. All
+are visible in **Tools → Security & trust** so the state is never a surprise.
 
 ## Browser data on the card
 
@@ -595,6 +635,7 @@ user does not need a PC to answer "is this device configured sensibly?":
 | File servers | FTP/SFTP listeners | either server is running |
 | Browser session | the cookie jar file | never |
 | Telemetry | the opt-in flag | never (off by default) |
+| App permissions | the account JukaHub runs as | never (its row states that programs are not sandboxed) |
 | Threat model & details | this document | never |
 
 The page is read-only: it reports, it never changes a setting. Securing the
@@ -843,6 +884,12 @@ path instead of weakening the guard.
 4. **Environment-variable leakage**
    - `JUKAHUB_CRYPTO_KEY` may be visible to other processes on the same user account via `/proc` or process listing tools, depending on OS and permissions
    - Prefer a secrets manager or restricted environment where possible
+
+5. **No sandbox for programs**
+   - Scripts, Java programs, Windows/Wine programs, plugins, Ports and App Center launch scripts, and terminal commands run with JukaHub's account and rights; there is no operating-system sandbox around them
+   - On the TrimUI handheld JukaHub normally runs as root, so these programs have full system rights; on a PC they have the rights of your user account
+   - The second-press warnings for downloads and Windows programs make the risk visible; they do not isolate a program, which can still read the card, change files and use the network
+   - Only run programs and scripts from people and projects you trust
 
 For high-security applications, consider:
 

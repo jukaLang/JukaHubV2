@@ -27,8 +27,8 @@ package main
 //     own) is never replaced.
 //
 // The list is then scanned again and, if the panel that asked is still open,
-// the 64-bit build starts the way A on its row would: the setup page first
-// when the runtime still misses a piece.
+// the 64-bit build is selected the way A on its row would: the first-start
+// warning first, then the setup page when the runtime still misses a piece.
 
 import (
 	"context"
@@ -470,9 +470,10 @@ func windowsSampleEmptyLine(button string) (text string, busy, failed bool) {
 }
 
 // windowsAppsPanelSample is A on the setup page's sample row, or on the empty
-// list. An installed sample starts (its 64-bit build) the way A on its row
-// would; a missing one downloads first and starts once it is in, if the panel
-// is still open and setup was not left meanwhile (sampleWait). Main thread.
+// list. An installed sample goes through the same first-start confirmation as
+// A on its row; a missing one downloads first and then presses A on its row,
+// if the panel is still open and setup was not left meanwhile (sampleWait).
+// Main thread.
 func windowsAppsPanelSample() {
 	if IsWindows() {
 		return

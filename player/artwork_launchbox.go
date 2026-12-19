@@ -154,53 +154,93 @@ var launchBoxGate struct {
 }
 
 // launchBoxGet fetches one page or picture. A 404 is os.ErrNotExist; another
-// failure is returned as is (not a miss).
+// failure is returned as is (not a miss). A busy or failing server, or a
+// dropped connection, is tried again a few times before giving up.
 func launchBoxGet(ctx context.Context, rawURL string, limit int64) ([]byte, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || (u.Host != "gamesdb.launchbox-app.com" && u.Host != launchBoxImageHost) {
 		return nil, fmt.Errorf("launchbox: refusing %q", rawURL)
 	}
-	launchBoxGate.Lock()
-	if wait := launchBoxGap - time.Since(launchBoxGate.last); !launchBoxGate.last.IsZero() && wait > 0 {
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			launchBoxGate.Unlock()
-			return nil, ctx.Err()
-		case <-t.C:
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var lastErr error
+	var retryAfter time.Duration
+	for attempt := 0; attempt < artworkRequestAttempts; attempt++ {
+		if attempt > 0 {
+			if err := artworkSleepCtx(ctx, artworkRetryWait(attempt, retryAfter)); err != nil {
+				return nil, err
+			}
 		}
-	}
-	launchBoxGate.last = time.Now()
-	launchBoxGate.Unlock()
+		launchBoxGate.Lock()
+		if wait := launchBoxGap - time.Since(launchBoxGate.last); !launchBoxGate.last.IsZero() && wait > 0 {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				launchBoxGate.Unlock()
+				return nil, ctx.Err()
+			case <-t.C:
+			}
+		}
+		launchBoxGate.last = time.Now()
+		launchBoxGate.Unlock()
 
-	rctx, cancel := context.WithTimeout(ctx, launchBoxTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
+		rctx, cancel := context.WithTimeout(ctx, launchBoxTimeout)
+		req, err := http.NewRequestWithContext(rctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "JukaHub")
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,image/*,*/*;q=0.8")
+		resp, err := artworkHTTPClient().Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err
+			if ctx.Err() != nil || !artworkRetryableNetErr(err) || attempt+1 >= artworkRequestAttempts {
+				return nil, err
+			}
+			retryAfter = 0
+			continue
+		}
+		retryAfter = artworkRetryAfter(resp.Header)
+		if resp.StatusCode == http.StatusNotFound {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			cancel()
+			return nil, os.ErrNotExist
+		}
+		if resp.StatusCode != http.StatusOK {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			resp.Body.Close()
+			cancel()
+			lastErr = fmt.Errorf("launchbox returned %d", resp.StatusCode)
+			if artworkRetryableStatus(resp.StatusCode) && attempt+1 < artworkRequestAttempts {
+				continue
+			}
+			return nil, lastErr
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		resp.Body.Close()
+		cancel()
+		if rerr != nil {
+			lastErr = rerr
+			if ctx.Err() != nil || !artworkRetryableNetErr(rerr) || attempt+1 >= artworkRequestAttempts {
+				return nil, rerr
+			}
+			retryAfter = 0
+			continue
+		}
+		if int64(len(data)) > limit {
+			return nil, errArtworkTooBig
+		}
+		return data, nil
 	}
-	req.Header.Set("User-Agent", "JukaHub")
-	resp, err := artworkHTTPClient().Do(req)
-	if err != nil {
-		return nil, err
+	if lastErr == nil {
+		lastErr = errors.New("launchbox: request failed")
 	}
-	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, os.ErrNotExist
-	case resp.StatusCode != http.StatusOK:
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, fmt.Errorf("launchbox returned %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, errArtworkTooBig
-	}
-	return data, nil
+	return nil, lastErr
 }
 
 // launchBoxSearch lists the database's games titled like title.
@@ -217,7 +257,13 @@ func launchBoxSearch(ctx context.Context, title string) ([]launchBoxResult, erro
 	if err != nil {
 		return nil, err
 	}
-	return parseLaunchBoxResults(page), nil
+	results := parseLaunchBoxResults(page)
+	if len(results) == 0 && !launchBoxPageLooksLikeSearch(page) {
+		// A challenge or error page is not "no results": do not remember it
+		// as a month-long miss.
+		return nil, fmt.Errorf("%w (search)", errLaunchBoxUnexpectedPage)
+	}
+	return results, nil
 }
 
 // launchBoxFronts lists a game's front boxes, best first for romTags (the
@@ -231,8 +277,23 @@ func launchBoxFronts(ctx context.Context, id string, romTags []string) ([]launch
 		return nil, err
 	}
 	imgs := parseLaunchBoxImages(page)
+	if len(imgs) == 0 && !launchBoxPageLooksLikeImages(page) {
+		return nil, fmt.Errorf("%w (images)", errLaunchBoxUnexpectedPage)
+	}
 	launchBoxSortRegions(imgs, romTags)
 	return imgs, nil
+}
+
+// launchBoxPageLooksLikeSearch and launchBoxPageLooksLikeImages tell the
+// site's own pages from a proxy or challenge page that also answered 200.
+func launchBoxPageLooksLikeSearch(page []byte) bool {
+	s := string(page)
+	return strings.Contains(s, "cardsContainer") || strings.Contains(s, "gameCardsContainer") || strings.Contains(s, "games/details/")
+}
+
+func launchBoxPageLooksLikeImages(page []byte) bool {
+	s := string(page)
+	return strings.Contains(s, "games-images-section") || strings.Contains(s, "imageContainerGrid") || strings.Contains(s, "Box - Front")
 }
 
 // launchBoxPicture downloads a picture from the image host as a cover PNG.
@@ -250,19 +311,33 @@ func launchBoxPicture(ctx context.Context, rawURL string) ([]byte, error) {
 // artworkAsCoverPNG is a downloaded picture as the PNG the game-art folder
 // keeps: a PNG no larger than the library draws as it is, anything else
 // (JPEG, a bigger PNG, WebP) decoded, scaled to libraryArtDecodeMaxEdge and
-// encoded. Not a picture is os.ErrNotExist. Off the render thread.
+// encoded. Not a picture is os.ErrNotExist; a web page, a picture cut short
+// or a corrupt picture is another error, so the game is not filed as a miss.
+// Off the render thread.
 func artworkAsCoverPNG(ctx context.Context, data []byte) ([]byte, error) {
 	if artworkIsPNG(data) {
+		if !artworkPNGComplete(data) {
+			return nil, fmt.Errorf("the picture is cut short")
+		}
 		if cfg, err := png.DecodeConfig(bytes.NewReader(data)); err == nil && max(cfg.Width, cfg.Height) <= libraryArtDecodeMaxEdge {
 			return data, nil
 		}
 	} else if !artworkIsJPEG(data) && !artworkIsWebP(data) {
+		if artworkLooksLikeMarkup(data) {
+			return nil, fmt.Errorf("the picture server sent a web page, not a picture")
+		}
 		return nil, os.ErrNotExist
 	}
 	pic, err := artChooseDecodeBytes(ctx, data)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if artworkLooksLikeMarkup(data) {
+			return nil, fmt.Errorf("the picture server sent a web page, not a picture")
+		}
+		if artworkIsPNG(data) || artworkIsJPEG(data) || artworkIsWebP(data) {
+			return nil, fmt.Errorf("the picture could not be read: %v", err)
 		}
 		return nil, os.ErrNotExist
 	}
@@ -276,12 +351,17 @@ func artworkAsCoverPNG(ctx context.Context, data []byte) ([]byte, error) {
 // ── Reading the pages ───────────────────────────────────────────────────────
 
 var (
-	launchBoxDetailsRe = regexp.MustCompile(`/games/details/([0-9]{1,10})(-[A-Za-z0-9-]{0,200})?`)
-	launchBoxImageRe   = regexp.MustCompile(`https://images\.launchbox-app\.com/[A-Za-z0-9_./-]{1,200}\.(?:jpg|jpeg|png|JPG|JPEG|PNG)`)
-	launchBoxTagRe     = regexp.MustCompile(`(?s)<[^>]{0,1000}>`) // RE2 counts stop at 1000
-	launchBoxTitleRe   = regexp.MustCompile(`(?is)<(h[1-6]|strong|b)\b[^>]{0,400}>(.{1,400}?)</(?:h[1-6]|strong|b)>`)
-	launchBoxAttrRe    = regexp.MustCompile(`(?i)\b(?:title|alt|data-title|aria-label)="([^"]{1,300})"`)
+	launchBoxDetailsRe   = regexp.MustCompile(`/games/details/([0-9]{1,10})(-[A-Za-z0-9-]{0,200})?`)
+	launchBoxImageRe     = regexp.MustCompile(`(?i)https://images\.launchbox-app\.com/[A-Za-z0-9_./-]{1,200}\.(?:jpg|jpeg|png|webp)`)
+	launchBoxTagRe       = regexp.MustCompile(`(?s)<[^>]{0,1000}>`) // RE2 counts stop at 1000
+	launchBoxTitleRe     = regexp.MustCompile(`(?is)<(h[1-6]|strong|b)\b[^>]{0,400}>(.{1,400}?)</(?:h[1-6]|strong|b)>`)
+	launchBoxAttrRe      = regexp.MustCompile(`(?i)\b(?:title|alt|data-title|aria-label)="([^"]{1,300})"`)
+	launchBoxPlatformPRe = regexp.MustCompile(`(?is)<p\b[^>]{0,400}>(.{1,400}?)</p>`)
 )
+
+// errLaunchBoxUnexpectedPage is a 200 answer that is not a LaunchBox page
+// (a proxy, a challenge or an error page): a network problem, not a miss.
+var errLaunchBoxUnexpectedPage = errors.New("launchbox sent an unexpected page")
 
 // launchBoxText is a piece of HTML as plain text: tags dropped, entities
 // decoded, spaces folded.
@@ -292,8 +372,8 @@ func launchBoxText(s string) string {
 // parseLaunchBoxResults reads a search page: each link to a game's details
 // starts a result that runs to the next one. Its title is the first heading
 // or bold text in it, else a title attribute, else the link's slug; its
-// platform the longest platform name its text holds; its picture the first
-// from the image host.
+// platform the card's own platform line, else the longest platform name its
+// text holds; its picture the first from the image host.
 func parseLaunchBoxResults(page []byte) []launchBoxResult {
 	text := string(page)
 	locs := launchBoxDetailsRe.FindAllStringSubmatchIndex(text, -1)
@@ -332,7 +412,7 @@ func parseLaunchBoxResults(page []byte) []launchBoxResult {
 		if r.Title == "" {
 			continue
 		}
-		r.Platform = launchBoxPlatformIn(launchBoxText(block))
+		r.Platform = launchBoxPlatformFromBlock(block)
 		if img := launchBoxImageRe.FindString(block); img != "" {
 			r.Thumb = img
 		}
@@ -343,6 +423,39 @@ func parseLaunchBoxResults(page []byte) []launchBoxResult {
 		}
 	}
 	return out
+}
+
+// launchBoxPlatformFromBlock reads a search result's platform: the first
+// paragraph that is exactly a platform name (the card's own platform line),
+// else the longest platform named anywhere in the block.
+func launchBoxPlatformFromBlock(block string) string {
+	for _, p := range launchBoxPlatformPRe.FindAllStringSubmatch(block, 4) {
+		if name := launchBoxPlatformExact(launchBoxText(p[1])); name != "" {
+			return name
+		}
+	}
+	return launchBoxPlatformIn(launchBoxText(block))
+}
+
+// launchBoxPlatformExact reports the known platform whose whole name is text.
+func launchBoxPlatformExact(text string) string {
+	norm := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	if norm == "" {
+		return ""
+	}
+	best := ""
+	check := func(name string) {
+		if len(name) > len(best) && strings.ToLower(name) == norm {
+			best = name
+		}
+	}
+	for _, name := range launchBoxPlatforms {
+		check(name)
+	}
+	for _, name := range launchBoxOtherPlatforms {
+		check(name)
+	}
+	return best
 }
 
 // launchBoxPlatformIn is the longest known platform name text holds as whole
@@ -387,47 +500,78 @@ func launchBoxWordByte(c byte) bool {
 // (parseLaunchBoxImages leaves them out). launchBoxCaptionRe finds a caption
 // as text.
 var (
-	launchBoxFrontRe   = regexp.MustCompile(`Box - Front(?: \(([^)]{1,60})\))?`)
+	launchBoxFrontRe   = regexp.MustCompile(`Box - Front(?: Image)?(?: \(([^)]{1,60})\))?`)
 	launchBoxCaptionRe = regexp.MustCompile(`Box - Front[^<"]{0,80}`)
 )
 
-// parseLaunchBoxImages reads a game's image page for its front boxes. A
-// caption and its picture sit in one tile: each picture link's tile runs from
-// the tag that holds it to the next picture link, and a tile captioned "Box -
-// Front" (in an attribute or as text) gives one image. A page laid out some
-// other way falls back to the picture nearest each caption.
+// launchBoxFrontRegion reads a front-box caption's region, "" for none, and
+// reports whether the text is a front box at all (not reconstructed art or a
+// fan-art caption). Every "Box - Front" match is checked, because the tile's
+// data-title often says "Box - Front Image (North America)" while its visible
+// caption says "Box - Front (North America) - 800 x 1146".
+func launchBoxFrontRegion(s string) (string, bool) {
+	if strings.Contains(s, "Fanart - Box - Front") || strings.Contains(s, "Box - Front Reconstructed") {
+		return "", false
+	}
+	matches := launchBoxFrontRe.FindAllStringSubmatch(s, -1)
+	if len(matches) == 0 {
+		return "", false
+	}
+	for _, m := range matches {
+		if region := strings.TrimSpace(m[1]); region != "" {
+			return region, true
+		}
+	}
+	return "", true
+}
+
+// parseLaunchBoxImages reads a game's image page for its front boxes. A tile
+// holds a link to the full-size picture, a preview image inside it, and a
+// caption ("Box - Front (North America)"). Each tile gives the link's picture
+// once, with the caption's region; the preview image right after a link is
+// skipped instead of being taken as a second, small cover. A page laid out
+// some other way falls back to the picture nearest each caption.
 func parseLaunchBoxImages(page []byte) []launchBoxImage {
 	text := string(page)
 	var out []launchBoxImage
 	seen := map[string]bool{}
-	add := func(u, caption string) {
-		if seen[u] {
-			return
-		}
-		m := launchBoxFrontRe.FindStringSubmatch(caption)
-		if m == nil || strings.Contains(caption, "Fanart - Box - Front") || strings.Contains(caption, "Box - Front Reconstructed") {
+	add := func(u, region string, ok bool) {
+		if !ok || seen[u] {
 			return
 		}
 		seen[u] = true
-		out = append(out, launchBoxImage{URL: u, Region: strings.TrimSpace(m[1])})
+		out = append(out, launchBoxImage{URL: u, Region: strings.TrimSpace(region)})
 	}
 	locs := launchBoxImageRe.FindAllStringIndex(text, 4000) // bounded work on any page
-	for i, loc := range locs {
-		start := strings.LastIndexByte(text[max(0, loc[0]-600):loc[0]], '<')
-		if start < 0 {
-			start = loc[0]
-		} else {
-			start += max(0, loc[0]-600)
+	prevEnd := -1
+	prevHref := false
+	for _, loc := range locs {
+		from := max(0, loc[0]-1200)
+		tagStart := loc[0]
+		if rel := strings.LastIndexByte(text[from:loc[0]], '<'); rel >= 0 {
+			tagStart = from + rel
 		}
-		end := len(text)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
+		prefix := strings.ToLower(text[tagStart:loc[0]])
+		isSrc := strings.Contains(prefix, "src=")
+		isHref := strings.Contains(prefix, "href=")
+		if isSrc && !isHref && prevHref && prevEnd >= 0 && loc[0]-prevEnd <= 6000 {
+			// The preview image inside the link whose full picture came just
+			// before: the full picture is the cover.
+			prevHref = false
+			prevEnd = loc[1]
+			continue
 		}
-		end = min(end, loc[1]+1500)
-		tile := html.UnescapeString(text[start:end])
-		if strings.Contains(tile, "Box - Front") {
-			add(text[loc[0]:loc[1]], tile)
+		end := min(len(text), loc[1]+3000)
+		for _, marker := range []string{`href="https://images.launchbox-app.com/`, `href='https://images.launchbox-app.com/`} {
+			if i := strings.Index(text[loc[1]:end], marker); i >= 0 {
+				end = min(end, loc[1]+i)
+			}
 		}
+		field := html.UnescapeString(text[tagStart:end])
+		region, ok := launchBoxFrontRegion(field)
+		add(text[loc[0]:loc[1]], region, ok)
+		prevEnd = loc[1]
+		prevHref = isHref
 	}
 	if len(out) > 0 {
 		return out
@@ -444,7 +588,9 @@ func parseLaunchBoxImages(page []byte) []launchBoxImage {
 			}
 		}
 		if best != "" {
-			add(best, text[max(0, c[0]-2):c[1]])
+			from := max(0, c[0]-24)
+			region, ok := launchBoxFrontRegion(html.UnescapeString(text[from:c[1]]))
+			add(best, region, ok)
 		}
 	}
 	return out
@@ -489,6 +635,17 @@ func launchBoxSortRegions(imgs []launchBoxImage, romTags []string) {
 
 // ── The automatic source ────────────────────────────────────────────────────
 
+// artworkSourceMissVersion is the not-found files' layout, bumped when the
+// way a source answers changes: an old file is ignored once, so titles it
+// filed as missing get a fresh look.
+const artworkSourceMissVersion = 1
+
+// artworkSourceMissStore is the on-disk shape of a source's not-found cache.
+type artworkSourceMissStore struct {
+	Version int                  `json:"version"`
+	Missing map[string]time.Time `json:"missing"`
+}
+
 // artworkSourceMisses is a source's not-found cache: lookup keys with the time
 // the source had nothing, in a small JSON file beside the covers. A wrong
 // clock only costs a lookup asked again. Any goroutine.
@@ -522,9 +679,9 @@ func (c *artworkSourceMisses) loadLocked() {
 	if err != nil || len(raw) > 4<<20 {
 		return
 	}
-	var stored map[string]time.Time
-	if json.Unmarshal(raw, &stored) == nil {
-		for k, at := range stored {
+	var stored artworkSourceMissStore
+	if json.Unmarshal(raw, &stored) == nil && stored.Version == artworkSourceMissVersion {
+		for k, at := range stored.Missing {
 			if len(c.m) < 20000 {
 				c.m[k] = at
 			}
@@ -606,7 +763,7 @@ func (c *artworkSourceMisses) flush() {
 			kept[k] = at
 		}
 	}
-	raw, err := json.Marshal(kept)
+	raw, err := json.Marshal(artworkSourceMissStore{Version: artworkSourceMissVersion, Missing: kept})
 	if err != nil {
 		return
 	}
@@ -681,7 +838,12 @@ func fetchLaunchBoxCover(ctx context.Context, rom scannedROM, stem string) ([]by
 		return nil, os.ErrNotExist
 	}
 	results, err := launchBoxSearch(ctx, title)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// A 404 on the search route is not an answer that the game is
+			// unknown: keep it out of the month-long miss cache.
+			return nil, errors.New("launchbox search returned 404")
+		}
 		return nil, err
 	}
 	pick, ok := launchBoxMatch(results, platform, title)
@@ -702,11 +864,14 @@ func fetchLaunchBoxCover(ctx context.Context, rom scannedROM, stem string) ([]by
 }
 
 // launchBoxCoverFor downloads a result's front box: the image page's best
-// region, else the search's picture of it.
+// region, else the search's picture of it. A failed front or image page is
+// skipped for the next one; only when every picture answered "not found" is
+// the result a miss to remember.
 func launchBoxCoverFor(ctx context.Context, r launchBoxResult, romTags []string) ([]byte, error) {
+	var firstErr error
 	fronts, err := launchBoxFronts(ctx, r.ID, romTags)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		firstErr = err
 	}
 	for i, img := range fronts {
 		if i >= 3 {
@@ -716,12 +881,21 @@ func launchBoxCoverFor(ctx context.Context, r launchBoxResult, romTags []string)
 		if err == nil {
 			return data, nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
+		if !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+			firstErr = err
 		}
 	}
 	if r.Thumb != "" {
-		return launchBoxPicture(ctx, r.Thumb)
+		data, err := launchBoxPicture(ctx, r.Thumb)
+		if err == nil {
+			return data, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return nil, os.ErrNotExist
 }
@@ -738,24 +912,61 @@ func fetchROMCoverAllSources(ctx context.Context, client *http.Client, baseURL s
 		ctx = context.Background()
 	}
 	_, public := artworkPlainBase(strings.TrimRight(baseURL, "/"))
+	// sourceErr holds a temporary failure (offline, busy, a server error, a
+	// page that was not the site's). When every source misses but one of them
+	// only failed to answer, the game is left unanswered instead of being
+	// remembered as "not found" for weeks.
+	var sourceErr error
 	if public {
-		if data, err := fetchScreenScraperCover(ctx, rom, stem); err == nil {
+		data, err := fetchScreenScraperCover(ctx, rom, stem)
+		if err == nil {
 			return data, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// A refused sign-in or a quota/backoff hold is ScreenScraper being
+		// unavailable on purpose: the other sources still answer for the
+		// game, and a miss they all agree on is filed. A real transport or
+		// parse failure is kept out of the miss cache.
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errScreenScraperHeld) && screenScraperHold() == "" {
+			sourceErr = err
 		}
 	}
 	data, err := fetchROMArtworkFor(ctx, client, baseURL, rom, stem)
-	if err == nil || !public || !errors.Is(err, os.ErrNotExist) || ctx.Err() != nil {
-		return data, err
+	if err == nil {
+		return data, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !public {
+		return nil, err
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		// A broken thumbnail server does not stop LaunchBox from answering.
+		logDebug("art", "%s: thumbnail server: %v; asking LaunchBox", stem, err)
+		if sourceErr == nil {
+			sourceErr = err
+		}
 	}
 	data, lbErr := fetchLaunchBoxCover(ctx, rom, stem)
 	if lbErr == nil {
 		return data, nil
 	}
-	if errors.Is(lbErr, os.ErrNotExist) {
-		return nil, os.ErrNotExist
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
-	logDebug("art", "%s: LaunchBox: %v", stem, lbErr)
-	return nil, lbErr
+	if !errors.Is(lbErr, os.ErrNotExist) {
+		logDebug("art", "%s: LaunchBox: %v", stem, lbErr)
+		if sourceErr == nil {
+			sourceErr = lbErr
+		}
+	}
+	if sourceErr != nil {
+		return nil, sourceErr
+	}
+	return nil, os.ErrNotExist
 }
 
 // artworkSourcesFlush writes the extra sources' not-found caches; the fetch

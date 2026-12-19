@@ -1272,8 +1272,11 @@ func pdfvMenuApply(in filesMenuInput) {
 		pdfvView.menu.open = false
 		pdfvToggleText()
 	case "system":
+		if !filesOpenWithSystemConfirm(pdf.doc.Path) {
+			return // keep the menu up for the second press
+		}
 		pdfvView.menu.open = false
-		filesOpenWithSystem(pdf.doc.Path)
+		filesOpenWithSystemNow(pdf.doc.Path)
 	case "owapp", "openwith":
 		pdfvView.menu.open = false
 		// The page reached is kept before another app takes the document.

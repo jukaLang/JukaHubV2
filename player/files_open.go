@@ -155,11 +155,48 @@ func filesSystemOpenAvailable() bool {
 	return IsWindows()
 }
 
+// openWithSystemArm is a press waiting for its second one on a downloaded
+// executable opened with Windows.
+var openWithSystemArm runTrustArm
+
+// filesOpenWithSystemConfirm checks the second-press warning for a file in
+// Downloads that can start code. Callers that show a sheet or menu should call
+// this before closing it, then call filesOpenWithSystemNow.
+func filesOpenWithSystemConfirm(path string) bool {
+	path = strings.TrimSpace(path)
+	if !downloadedProgramNeedsConfirm(path) {
+		return true
+	}
+	if !filesSystemOpenAvailable() {
+		showToast("Opening files in other apps works on Windows", ToastInfo())
+		return false
+	}
+	warning := hintSentence("This file is in Downloads — it may have come from the chat or a web page. It runs with your rights and is not sandboxed. Press %s again to open it", "A", "Open")
+	return runTrustAsk(&openWithSystemArm, path, warning)
+}
+
 // filesOpenWithSystem hands a file to the program Windows associates with it
 // (a PDF reader, a spreadsheet, the Photos app). rundll32's protocol handler
 // is what the launcher already uses for shortcuts: no console window flashes
 // up, unlike cmd /c start.
 func filesOpenWithSystem(path string) bool {
+	if !filesSystemOpenAvailable() {
+		showToast("Opening files in other apps works on Windows", ToastInfo())
+		return false
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	if !filesOpenWithSystemConfirm(path) {
+		return false
+	}
+	return filesOpenWithSystemNow(path)
+}
+
+// filesOpenWithSystemNow hands path to Windows without the Downloads warning.
+// The caller must already have passed filesOpenWithSystemConfirm.
+func filesOpenWithSystemNow(path string) bool {
 	if !filesSystemOpenAvailable() {
 		showToast("Opening files in other apps works on Windows", ToastInfo())
 		return false

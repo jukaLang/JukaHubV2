@@ -12,6 +12,11 @@ up on GitHub, when you open the page (answers are kept for 30 minutes, errors
 too) or press **Y** / choose **Look for new releases** (at most once a minute:
 GitHub allows 60 unsigned lookups an hour).
 
+> **Trust first:** an App Center app's launch script and program run with
+> JukaHub's permissions — on the handheld, root — and are not sandboxed. The
+> catalogue says where an app comes from, but that is not a security check.
+> Install only apps you trust.
+
 ## Honesty rules
 
 - **Source.** Every entry names its GitHub repository and the release asset

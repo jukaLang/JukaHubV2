@@ -84,6 +84,18 @@ type ctrldiagMapState struct {
 
 var ctrldiagMap ctrldiagMapState
 
+// ctrldiagFooterFocus is the pad's menu selection on the footer chips:
+// ctrldiagFootNone when the test is recording presses normally, otherwise the
+// chip D-pad Left/Right chose. SELECT opens and closes this small menu, so a
+// pad-only user can reach Map it and Reset without a pointer.
+const (
+	ctrldiagFootNone  = -1
+	ctrldiagFootMap   = 0
+	ctrldiagFootReset = 1
+)
+
+var ctrldiagFooterFocus = ctrldiagFootNone
+
 // ctrldiagResetRect is the click target for the Reset chip; only touched on the
 // render and event thread.
 var ctrldiagResetRect sdl.Rect
@@ -280,6 +292,7 @@ func ctrldiagReset() {
 	}
 	ctrldiag.resetAt = ctrldiagClock()
 	ctrldiagResetRect = sdl.Rect{}
+	ctrldiagFooterFocus = ctrldiagFootNone
 	PlayNavSound()
 }
 
@@ -471,6 +484,7 @@ func handleCtrldiagMouse(mx, my int32, config *Config) bool {
 		return false
 	}
 	if ctrldiagMapRect.W > 0 && pointInRect(mx, my, ctrldiagMapRect) {
+		ctrldiagFooterFocus = ctrldiagFootNone
 		if ctrldiagMap.active {
 			ctrldiagMapCancel("Mapping cancelled")
 		} else {
@@ -486,6 +500,67 @@ func handleCtrldiagMouse(mx, my int32, config *Config) bool {
 		closeCtrldiag()
 	}
 	return true
+}
+
+// ctrldiagFooterButton gives the pad the panel's two footer buttons. SELECT
+// toggles the small footer menu, D-pad Left/Right chooses a chip, A activates
+// it, and SELECT or any other button closes the menu again. D-pad presses and
+// SELECT still reach ctrldiagButtonEvent so the test keeps recording them; A
+// on a focused chip is consumed so it does not count as a tested press.
+// Button releases always pass through so held-button timing stays true.
+func ctrldiagFooterButton(e *sdl.ControllerButtonEvent) bool {
+	if e == nil || !ctrldiag.open || e.Type != sdl.CONTROLLERBUTTONDOWN {
+		return false
+	}
+	switch e.Button {
+	case sdl.CONTROLLER_BUTTON_BACK:
+		if ctrldiagFooterFocus == ctrldiagFootNone {
+			ctrldiagFooterFocus = ctrldiagFootMap
+			PlayNavSound()
+		} else {
+			ctrldiagFooterFocus = ctrldiagFootNone
+			PlayBackSound()
+		}
+		return false
+	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		if ctrldiagFooterFocus == ctrldiagFootNone {
+			return false
+		}
+		if ctrldiagFooterFocus != ctrldiagFootMap {
+			ctrldiagFooterFocus = ctrldiagFootMap
+			PlayNavSound()
+		}
+		return false
+	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		if ctrldiagFooterFocus == ctrldiagFootNone {
+			return false
+		}
+		if ctrldiagFooterFocus != ctrldiagFootReset {
+			ctrldiagFooterFocus = ctrldiagFootReset
+			PlayNavSound()
+		}
+		return false
+	case sdl.CONTROLLER_BUTTON_A:
+		if ctrldiagFooterFocus == ctrldiagFootNone {
+			return false
+		}
+		act := ctrldiagFooterFocus
+		ctrldiagFooterFocus = ctrldiagFootNone
+		if act == ctrldiagFootMap {
+			if ctrldiagMap.active {
+				ctrldiagMapCancel("Mapping cancelled")
+				PlayBackSound()
+			} else if ctrldiagMapStart() {
+				ctrldiagMap.note = ""
+			}
+			return true
+		}
+		ctrldiagReset()
+		return true
+	default:
+		ctrldiagFooterFocus = ctrldiagFootNone
+		return false
+	}
 }
 
 // renderCtrldiagPanel draws the panel.
@@ -577,10 +652,9 @@ func renderCtrldiagPanel(renderer *sdl.Renderer, config *Config) {
 		drawDiagChip(renderer, config, font, x, y, chipW, chipH, btn)
 	}
 
-	// Reset chip in the footer, right-aligned. No pad button resets: the panel
-	// records every press, A's too (ctrldiagButtonEvent), so the chip names a
-	// key only on a keyboard, where Enter resets (handleCtrldiagKey); a click
-	// or a tap resets either way.
+	// The two footer chips are also the pad's small footer menu: SELECT opens
+	// it (held, SELECT still closes the panel), D-pad Left/Right chooses, and
+	// A activates the focused chip. A click or tap reaches them directly.
 	v := hintVocabNow()
 	resetLabel := "Reset"
 	if v == hintVocabKeyboard {
@@ -591,28 +665,34 @@ func renderCtrldiagPanel(renderer *sdl.Renderer, config *Config) {
 	if ctrldiagMap.active {
 		mapLabel = "Cancel map"
 	}
+	mapFocused := ctrldiagFooterFocus == ctrldiagFootMap
+	resetFocused := ctrldiagFooterFocus == ctrldiagFootReset
+	drawFooterChip := func(r sdl.Rect, label string, focused bool) {
+		fill, border, ink := WithAlpha(installHighlight(), 40), ColorBorderDefault, ColorTextSecondary()
+		strokeW := int32(1)
+		if focused {
+			fill, border, ink, strokeW = WithAlpha(installHighlight(), 76), installHighlight(), ColorTextPrimary(), int32(2)
+		}
+		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, fill)
+		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, strokeW, border)
+		renderText(renderer, config, font, label, ink, r.X+12, r.Y+6)
+	}
 	ctrldiagMapRect = sdl.Rect{X: panelX + padX, Y: footerY, W: int32(96), H: chipH}
 	if tw, _ := measureText(font, mapLabel); tw+24 > ctrldiagMapRect.W {
 		ctrldiagMapRect.W = tw + 24
 	}
-	fillRoundedRect(renderer, ctrldiagMapRect.X, ctrldiagMapRect.Y, ctrldiagMapRect.W, ctrldiagMapRect.H, 8,
-		WithAlpha(installHighlight(), 40))
-	strokeRoundedRect(renderer, ctrldiagMapRect.X, ctrldiagMapRect.Y, ctrldiagMapRect.W, ctrldiagMapRect.H, 8, 1, ColorBorderDefault)
-	renderText(renderer, config, font, mapLabel, ColorTextSecondary(),
-		ctrldiagMapRect.X+12, ctrldiagMapRect.Y+6)
+	drawFooterChip(ctrldiagMapRect, mapLabel, mapFocused)
 	resetW := int32(96)
 	if tw, _ := measureText(font, resetLabel); tw+24 > resetW {
 		resetW = tw + 24
 	}
 	ctrldiagResetRect = sdl.Rect{X: panelX + panelW - padX - resetW, Y: footerY, W: resetW, H: chipH}
-	fillRoundedRect(renderer, ctrldiagResetRect.X, ctrldiagResetRect.Y, ctrldiagResetRect.W, ctrldiagResetRect.H, 8,
-		WithAlpha(installHighlight(), 40))
-	strokeRoundedRect(renderer, ctrldiagResetRect.X, ctrldiagResetRect.Y, ctrldiagResetRect.W, ctrldiagResetRect.H, 8, 1, ColorBorderDefault)
-	renderText(renderer, config, font, resetLabel, ColorTextSecondary(),
-		ctrldiagResetRect.X+12, ctrldiagResetRect.Y+6)
+	drawFooterChip(ctrldiagResetRect, resetLabel, resetFocused)
 
 	footerLine := ctrldiagFooterLine(v)
-	if ctrldiagMap.active && ctrldiagMap.step < len(controllerMapSteps) {
+	if ctrldiagFooterFocus != ctrldiagFootNone && !ctrldiagMap.active {
+		footerLine = hintKeyIn("D-Pad", "Move", v, nil) + " Choose   " + hintKeyIn("A", "Select", v, nil) + " Select   " + hintKeyIn("Select", "Actions", v, nil) + " Close"
+	} else if ctrldiagMap.active && ctrldiagMap.step < len(controllerMapSteps) {
 		footerLine = fmt.Sprintf("Press %s (%d/%d)", controllerMapSteps[ctrldiagMap.step].Label, ctrldiagMap.step+1, len(controllerMapSteps))
 	} else if ctrldiagMap.active {
 		footerLine = "Saving the mapping..."
@@ -625,7 +705,7 @@ func renderCtrldiagPanel(renderer *sdl.Renderer, config *Config) {
 // ctrldiagFooters is the footer line per hint vocabulary (pad, keyboard).
 var ctrldiagFooters [2]string
 
-// ctrldiagFooterLine is the panel's footer in vocabulary v: "Click Reset   Hold
+// ctrldiagFooterLine is the panel's footer in vocabulary v: "Select Actions   Hold
 // SELECT Close" on the pad, Esc closing on a keyboard. The test reads the
 // physical buttons, so the names are translated with no Accessibility remap
 // (hintKeyIn with a nil remap; hintLine would follow the remap). Nothing else
@@ -636,8 +716,13 @@ func ctrldiagFooterLine(v hintVocab) string {
 		i, closeKey = 1, "Esc"
 	}
 	if ctrldiagFooters[i] == "" {
-		ctrldiagFooters[i] = hintKeyIn("Click", "Reset", v, nil) + " Reset   " +
-			hintKeyIn(closeKey, "Close", v, nil) + " Close"
+		if v == hintVocabKeyboard {
+			ctrldiagFooters[i] = hintKeyIn("Enter", "Reset", v, nil) + " Reset   " +
+				hintKeyIn(closeKey, "Close", v, nil) + " Close"
+		} else {
+			ctrldiagFooters[i] = hintKeyIn("Select", "Actions", v, nil) + " Actions   " +
+				hintKeyIn(closeKey, "Close", v, nil) + " Close"
+		}
 	}
 	return ctrldiagFooters[i]
 }

@@ -85,6 +85,20 @@ type calEvRowHit struct {
 	idx  int
 }
 
+// The calendar's D-pad button focus. 0 leaves the ring on the day grid; Up
+// from the first week lands on the month header, and Down from the last week
+// lands on Sync.
+const (
+	calBtnNone = iota
+	calBtnPrev
+	calBtnTitle
+	calBtnNext
+	calBtnSync
+	calBtnAlarm
+)
+
+var calendarButtonFocus int
+
 // calEvSel is the selected day (0 = the default: today in today's month,
 // else the 1st) and the picked event of its agenda.
 var calEvSel struct {
@@ -360,6 +374,7 @@ func calendarPopoverKey(e *sdl.KeyboardEvent) bool {
 	if e == nil || e.Type != sdl.KEYDOWN || !homeCalendarOpen {
 		return false
 	}
+	calendarButtonFocus = calBtnNone
 	switch e.Keysym.Sym {
 	case sdl.K_LEFT:
 		calEvMoveDays(-1)
@@ -407,29 +422,146 @@ func calendarPopoverKey(e *sdl.KeyboardEvent) bool {
 	return true
 }
 
+// calEvSelectedRow and calEvLastRow place the selected day in the six-row
+// grid, so the D-pad knows when Up or Down leaves the days.
+func calEvSelectedRow() int {
+	y, m := currentCalendarMonth()
+	first := int(time.Date(y, m, 1, 0, 0, 0, 0, time.Local).Weekday())
+	return (first + calEvSelectedDay() - 1) / 7
+}
+
+func calEvLastRow() int {
+	y, m := currentCalendarMonth()
+	first := int(time.Date(y, m, 1, 0, 0, 0, 0, time.Local).Weekday())
+	return (first + icsDaysIn(y, m) - 1) / 7
+}
+
+// calEvMoveButtonFocus walks the header buttons or steps between Sync and the
+// Set alarm row. It reports whether the button ring took the press.
+func calEvMoveButtonFocus(dir int) bool {
+	switch calendarButtonFocus {
+	case calBtnPrev:
+		if dir > 0 {
+			calendarButtonFocus = calBtnTitle
+			PlayNavSound()
+		}
+	case calBtnTitle:
+		if dir < 0 {
+			calendarButtonFocus = calBtnPrev
+		} else {
+			calendarButtonFocus = calBtnNext
+		}
+		PlayNavSound()
+	case calBtnNext:
+		if dir < 0 {
+			calendarButtonFocus = calBtnTitle
+			PlayNavSound()
+		}
+	case calBtnSync, calBtnAlarm:
+		if dir > 0 {
+			calendarButtonFocus = calBtnAlarm
+		} else {
+			calendarButtonFocus = calBtnSync
+		}
+		PlayNavSound()
+	}
+	return true
+}
+
+// calEvActivateButton runs the focused calendar button.
+func calEvActivateButton(config *Config) {
+	switch calendarButtonFocus {
+	case calBtnPrev:
+		shiftCalendarMonth(-1)
+	case calBtnNext:
+		shiftCalendarMonth(1)
+	case calBtnTitle:
+		resetCalendarView()
+		PlayActivateSound()
+	case calBtnSync:
+		calEvSyncNow()
+	case calBtnAlarm:
+		homeCalendarOpen = false
+		calendarButtonFocus = calBtnNone
+		PlayActivateSound()
+		openAlarmScene(config)
+	}
+}
+
 // calendarPopoverController is the pad's twin of calendarPopoverKey: the D-pad
-// moves the selected day, the shoulders change month, A returns to today,
-// Select picks the day's next event, Y sets its alarm, X syncs, B closes. It
-// consumes every button while the popover is open so the scene underneath
-// cannot react to the same press.
-func calendarPopoverController(e *sdl.ControllerButtonEvent) bool {
+// moves the selected day, with Up from the first week and Down from the last
+// week stepping onto the header arrows, Today, Sync and Set alarm; Left/Right
+// pick a button and A activates it. The shoulders change month, Select picks
+// the day's next event, Y sets its alarm, X syncs, B closes. It consumes every
+// button while the popover is open so the scene underneath cannot react.
+func calendarPopoverController(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN || !homeCalendarOpen {
 		return false
 	}
+	if calendarButtonFocus == calBtnNone {
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_DPAD_UP:
+			if calEvSelectedRow() == 0 {
+				calendarButtonFocus = calBtnTitle
+				PlayNavSound()
+			} else {
+				calEvMoveDays(-7)
+			}
+			return true
+		case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			if calEvSelectedRow() >= calEvLastRow() {
+				calendarButtonFocus = calBtnSync
+				PlayNavSound()
+			} else {
+				calEvMoveDays(7)
+			}
+			return true
+		}
+	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+		if calendarButtonFocus != calBtnNone {
+			return calEvMoveButtonFocus(-1)
+		}
 		calEvMoveDays(-1)
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+		if calendarButtonFocus != calBtnNone {
+			return calEvMoveButtonFocus(1)
+		}
 		calEvMoveDays(1)
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
-		calEvMoveDays(-7)
+		switch calendarButtonFocus {
+		case calBtnAlarm:
+			calendarButtonFocus = calBtnSync
+			PlayNavSound()
+		case calBtnNone:
+			calEvMoveDays(-7)
+		default:
+			if calendarButtonFocus == calBtnPrev || calendarButtonFocus == calBtnTitle || calendarButtonFocus == calBtnNext || calendarButtonFocus == calBtnSync {
+				calendarButtonFocus = calBtnNone
+				PlayNavSound()
+			}
+		}
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
-		calEvMoveDays(7)
+		switch calendarButtonFocus {
+		case calBtnPrev, calBtnTitle, calBtnNext:
+			calendarButtonFocus = calBtnNone
+			PlayNavSound()
+		case calBtnSync:
+			calendarButtonFocus = calBtnAlarm
+			PlayNavSound()
+		case calBtnNone:
+			calEvMoveDays(7)
+		}
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
 		shiftCalendarMonth(-1)
 	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 		shiftCalendarMonth(1)
 	case sdl.CONTROLLER_BUTTON_A:
+		if calendarButtonFocus != calBtnNone {
+			calEvActivateButton(config)
+			return true
+		}
 		resetCalendarView()
 		PlayActivateSound()
 	case sdl.CONTROLLER_BUTTON_BACK:
@@ -440,6 +572,7 @@ func calendarPopoverController(e *sdl.ControllerButtonEvent) bool {
 		calEvSyncNow()
 	case sdl.CONTROLLER_BUTTON_B:
 		homeCalendarOpen = false
+		calendarButtonFocus = calBtnNone
 		PlayBackSound()
 	}
 	return true
@@ -510,9 +643,14 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 	}
 
 	onToday := calendarShowsCurrentMonth()
-	for _, nav := range []sdl.Rect{calendarPrevRect, calendarNextRect} {
+	navFocus := []int{calBtnPrev, calBtnNext}
+	for i, nav := range []sdl.Rect{calendarPrevRect, calendarNextRect} {
 		fillRoundedRect(renderer, nav.X, nav.Y, nav.W, nav.H, 8, ColorIconSurface)
-		strokeRoundedRect(renderer, nav.X, nav.Y, nav.W, nav.H, 8, 1, ColorBorder)
+		if calendarButtonFocus == navFocus[i] {
+			strokeRoundedRect(renderer, nav.X, nav.Y, nav.W, nav.H, 8, 2, ColorAccent)
+		} else {
+			strokeRoundedRect(renderer, nav.X, nav.Y, nav.W, nav.H, 8, 1, ColorBorder)
+		}
 	}
 	iconCol := ColorTextSecondary()
 	drawChevronLeft(renderer, calendarPrevRect.X+calPopNavSize/2, calendarPrevRect.Y+calPopNavSize/2, 9, iconCol)
@@ -526,6 +664,9 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 	}
 	title := calendarMonthTitle()
 	tw, th, _ := measureUIText(medium, title)
+	if calendarButtonFocus == calBtnTitle {
+		strokeRoundedRect(renderer, calendarTitleRect.X, calendarTitleRect.Y, calendarTitleRect.W, calendarTitleRect.H, 8, 2, ColorAccent)
+	}
 	renderText(renderer, config, medium, title, titleCol,
 		calendarTitleRect.X+(calendarTitleRect.W-int32(tw))/2,
 		calendarTitleRect.Y+(calendarTitleRect.H-int32(th))/2)
@@ -670,8 +811,12 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 	}
 	rw, rh, _ := measureUIText(tinyFont, right)
 	ry := y + (calEvHeadH-int32(rh))/2
-	renderText(renderer, config, tinyFont, right, ColorTextAccent(), x+w-int32(rw), ry)
 	calEvSyncRect = sdl.Rect{X: x + w - int32(rw) - 6, Y: y, W: int32(rw) + 12, H: calEvHeadH}
+	if calendarButtonFocus == calBtnSync {
+		fillRoundedRect(renderer, calEvSyncRect.X, calEvSyncRect.Y+1, calEvSyncRect.W, calEvSyncRect.H-2, 6, WithAlpha(ColorAccent, 40))
+		strokeRoundedRect(renderer, calEvSyncRect.X, calEvSyncRect.Y+1, calEvSyncRect.W, calEvSyncRect.H-2, 6, 2, ColorAccent)
+	}
+	renderText(renderer, config, tinyFont, right, ColorTextAccent(), x+w-int32(rw), ry)
 	rightEdge := x + w - int32(rw) - 12
 	if n := len(evs); n > calEvRows {
 		count := fmt.Sprintf("%d/%d", min(max(calEvSel.idx, 0), n-1)+1, n)
@@ -732,6 +877,7 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 // header, a day of the grid, an agenda row, or "Sync". It reports whether the
 // click was one of those targets.
 func calendarPopoverNavigation(mx, my int32) bool {
+	calendarButtonFocus = calBtnNone
 	if calendarPrevRect.W > 0 && pointInRect(mx, my, calendarPrevRect) {
 		shiftCalendarMonth(-1)
 		return true

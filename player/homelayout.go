@@ -37,6 +37,7 @@ const (
 	HomeActionSearch         HomeAction = "search"
 	HomeActionVolume         HomeAction = "toggle_volume"
 	HomeActionBrightness     HomeAction = "toggle_brightness"
+	HomeActionBattery        HomeAction = "toggle_battery"
 	HomeActionBluetooth      HomeAction = "open_bluetooth"
 	HomeActionQR             HomeAction = "show_pairing_qr"
 	HomeActionTrophies       HomeAction = "open_trophies"
@@ -175,7 +176,7 @@ func NewHomeLayout(width, height int32) *HomeLayout {
 			HomeFocusPackages, HomeFocusApps, HomeFocusFavorites,
 			HomeFocusBrowser, HomeFocusChat, HomeFocusTools, HomeFocusEmulator,
 			HomeFocusSettings, HomeFocusSearch, HomeFocusUpdate, HomeFocusBrightness,
-			HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusWeather, HomeFocusClock,
+			HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusWeather, HomeFocusClock, HomeFocusBattery,
 			// The bell is hit-tested before the trophy room's cup beside it,
 			// as main.go's click path tests it, so a hover and a click on the
 			// strip where their touch targets meet pick the same control.
@@ -494,6 +495,8 @@ func (h *HomeLayout) rebuildItems() {
 		sdl.Rect{X: 1000, Y: 10, W: 92, H: 36})
 	card(HomeFocusClock, "Clock", "Toggle calendar", "clock", HomeActionToggleCalendar,
 		sdl.Rect{X: 1090, Y: 10, W: 76, H: 36})
+	card(HomeFocusBattery, "Battery", "Charge level, time left and top power users", "battery", HomeActionBattery,
+		sdl.Rect{X: 1128, Y: 10, W: 58, H: 36})
 	card(HomeFocusNowPlaying, "Now playing", "Open the player", "media", HomeActionNowPlaying,
 		sdl.Rect{X: 1160, Y: 10, W: 44, H: 36})
 	card(HomeFocusBell, "Notifications", "Recent alerts", "bell", HomeActionNotifications,
@@ -523,6 +526,7 @@ func homeConfigOverlayables() map[HomeFocusID]bool {
 		// Header chips are drawn from the measured status cluster every frame
 		// and never from jukaconfig.json.
 		HomeFocusClock:      false,
+		HomeFocusBattery:    false,
 		HomeFocusWeather:    false,
 		HomeFocusUpdate:     false,
 		HomeFocusBell:       false,
@@ -889,7 +893,7 @@ func (h *HomeLayout) FocusAt(x, y int32) bool {
 		// again reached into the forecast chip, and since the meter is tested
 		// first, a click on the forecast's left edge opened Wi-Fi.
 		r := item.Rect
-		if id != HomeFocusWiFi && id != HomeFocusVolume && id != HomeFocusBrightness && id != HomeFocusBluetooth {
+		if id != HomeFocusWiFi && id != HomeFocusVolume && id != HomeFocusBrightness && id != HomeFocusBluetooth && id != HomeFocusBattery {
 			r = growTouchTarget(item.Rect)
 		}
 		if x >= r.X && x < r.X+r.W && y >= r.Y && y < r.Y+r.H {
@@ -929,7 +933,7 @@ func (h *HomeLayout) BoundsViolations() []string {
 		}
 		switch id {
 		case HomeFocusClock, HomeFocusWeather, HomeFocusUpdate, HomeFocusBell, HomeFocusBug, HomeFocusNowPlaying, HomeFocusWiFi,
-			HomeFocusVolume, HomeFocusBrightness, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
+			HomeFocusVolume, HomeFocusBrightness, HomeFocusBattery, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
 			continue
 		}
 		checked = append(checked, item)
@@ -1058,7 +1062,7 @@ func (h *HomeLayout) Render(renderer *sdl.Renderer, fonts HomeFonts, data HomeVi
 				h.drawEditPill(renderer, fonts, item, id == focused, data.Pressed == id, pressDepth, cardLift)
 			}
 		case HomeFocusClock, HomeFocusWeather, HomeFocusUpdate, HomeFocusPS5, HomeFocusPS4, HomeFocusX1, HomeFocusPC, HomeFocusNowPlaying, HomeFocusBell, HomeFocusBug, HomeFocusWiFi,
-			HomeFocusVolume, HomeFocusBrightness, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
+			HomeFocusVolume, HomeFocusBrightness, HomeFocusBattery, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
 			// Header chips are the buttons; drawHeader draws them and their focus
 			// rings. Rendering them as action cards would paint a clipped card
 			// (title and icon) over the header -- the now-playing entry sits on
@@ -1096,6 +1100,7 @@ func (h *HomeLayout) drawHeader(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 	statusVolumeRect = sdl.Rect{}
 	statusBluetoothRect = sdl.Rect{}
 	statusBrightnessRect = sdl.Rect{}
+	statusBatteryRect = sdl.Rect{}
 	statusMediaRect = sdl.Rect{}
 	ps5TileRect = sdl.Rect{}
 	ps4TileRect = sdl.Rect{}
@@ -1155,12 +1160,14 @@ func (h *HomeLayout) drawHeader(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 		statusVolumeRect = sdl.Rect{}
 		statusBluetoothRect = sdl.Rect{}
 		statusBrightnessRect = sdl.Rect{}
+		statusBatteryRect = sdl.Rect{}
 		h.Focus.SetEnabled(HomeFocusBell, false)
 		h.Focus.SetEnabled(HomeFocusBug, false)
 		h.Focus.SetEnabled(HomeFocusTrophy, false)
 		h.Focus.SetEnabled(HomeFocusVolume, false)
 		h.Focus.SetEnabled(HomeFocusBluetooth, false)
 		h.Focus.SetEnabled(HomeFocusBrightness, false)
+		h.Focus.SetEnabled(HomeFocusBattery, false)
 		h.Focus.SetEnabled(HomeFocusWiFi, false)
 		h.Focus.SetEnabled(HomeFocusQR, false)
 		return
@@ -1441,6 +1448,8 @@ func (h *HomeLayout) drawHeader(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 			statusBluetoothRect = r
 		case isBrightnessStatusPart(part):
 			statusBrightnessRect = r
+		case isBatteryStatusPart(part):
+			statusBatteryRect = r
 		case isChipStatusPart(part):
 			// The now-playing chip is a header button: clicks land on the
 			// measured chip and the D-pad reaches it from the clock. The idle
@@ -1504,6 +1513,15 @@ func (h *HomeLayout) drawHeader(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 		h.Items[HomeFocusBrightness] = item
 	}
 	h.Focus.SetEnabled(HomeFocusBrightness, statusBrightnessRect.W > 0)
+	// And the battery gauge right of the clock: A opens the battery card
+	// (batterypopover.go). It is a chrome control on every other scene;
+	// enabled only while it is drawn (no battery reading, no gauge).
+	if statusBatteryRect.W > 0 {
+		item := h.Items[HomeFocusBattery]
+		item.Rect = statusBatteryRect
+		h.Items[HomeFocusBattery] = item
+	}
+	h.Focus.SetEnabled(HomeFocusBattery, statusBatteryRect.W > 0)
 	// The D-pad may only focus the chip while it is on screen; with no update
 	// (or no room) it stays disabled and the arrows skip it.
 	h.Focus.SetEnabled(HomeFocusUpdate, homeUpdateRect.W > 0)
@@ -1521,7 +1539,7 @@ func (h *HomeLayout) drawHeader(renderer *sdl.Renderer, fonts HomeFonts, data Ho
 	// (drawNotifBell, drawUpdatePill, renderPSPillGroup); a second,
 	// square-cornered one on top of theirs was the double outline a focused
 	// bell showed. The pairing code wears its own (drawHeaderQRRing).
-	for _, id := range []HomeFocusID{HomeFocusClock, HomeFocusWeather, HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusNowPlaying} {
+	for _, id := range []HomeFocusID{HomeFocusClock, HomeFocusBattery, HomeFocusWeather, HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusNowPlaying} {
 		if h.Focus.Current() != id {
 			continue
 		}
@@ -1557,7 +1575,7 @@ func (h *HomeLayout) CardUnderTile(tile sdl.Rect) HomeFocusID {
 		switch id {
 		case HomeFocusPS5, HomeFocusPS4, HomeFocusX1, HomeFocusPC, HomeFocusClock, HomeFocusWeather, HomeFocusBell, HomeFocusBug,
 			HomeFocusNowPlaying, HomeFocusWiFi, HomeFocusExit, HomeFocusSearch, HomeFocusUpdate,
-			HomeFocusVolume, HomeFocusBrightness, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
+			HomeFocusVolume, HomeFocusBrightness, HomeFocusBattery, HomeFocusQR, HomeFocusTrophy, HomeFocusBluetooth:
 			continue
 		}
 		item, ok := h.Items[id]

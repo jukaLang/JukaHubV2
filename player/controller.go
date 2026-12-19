@@ -269,7 +269,7 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	}
 	// The clock popover is the other top-bar overlay: it takes the pad before the
 	// notification centre and the scene, and its D-pad moves the selected day.
-	if homeCalendarOpen && calendarPopoverController(e) {
+	if homeCalendarOpen && calendarPopoverController(e, config) {
 		return true
 	}
 	// The notification centre is a top-bar overlay: while it is open the D-pad
@@ -295,6 +295,11 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	// dims, B closes (brightnesspopover.go).
 	if brightnessPopoverOpen {
 		return ctrlBrightnessPopover(e, config)
+	}
+	// And the battery card the gauge opens: A/Y refresh the process list,
+	// B closes (batterypopover.go).
+	if batteryPopoverOpen {
+		return ctrlBatteryPopover(e, config)
 	}
 	// The controller legend is modal like the help overlays around it; F1's
 	// pad twin does not exist, so closing is the only way out of it.
@@ -564,23 +569,32 @@ func handleControllerAxis(e *sdl.ControllerAxisEvent, config *Config) bool {
 	}
 	// Left stick → D-pad, measured from where the stick rests and past its
 	// dead zone (the stick calibration, stickcal.go): a drifting stick no
-	// longer steps the focus on its own.
-	if btn, ok := stickNavButton(config, e.Axis, e.Value); ok {
-		return handleStickDpad(btn)
+	// longer steps the focus on its own. A held stick is repeated and
+	// accelerated by navrepeat.go from the latest axis samples, so the press
+	// here is only the first step (and a direction change).
+	if e.Axis == sdl.CONTROLLER_AXIS_LEFTX || e.Axis == sdl.CONTROLLER_AXIS_LEFTY {
+		if stickNavBlocked(config) {
+			lastStickBtn = 0
+			return false
+		}
+		if dx, dy := stickNavDirection(config); dx != 0 || dy != 0 {
+			if btn, ok := padDirectionButton(dx, dy); ok {
+				return handleStickDpad(btn)
+			}
+		}
+		lastStickBtn = 0
+		return false
 	}
 	return false
 }
 
 var lastStickBtn uint8
-var lastStickTime uint64
 
 func handleStickDpad(btn uint8) bool {
-	now := sdl.GetTicks64()
-	if btn == lastStickBtn && now-lastStickTime < 120 {
-		return false // repeat rate limiter
+	if btn == 0 || btn == lastStickBtn {
+		return false // held repeat is navrepeat.go's job
 	}
 	lastStickBtn = btn
-	lastStickTime = now
 	// Re-queue the synthetic press instead of routing it here: the main loop
 	// is the only place that knows about the virtual keyboard and the scene
 	// handlers, and handleControllerEvent covers overlays only. Calling the

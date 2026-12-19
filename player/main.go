@@ -1332,6 +1332,9 @@ func main() {
 		if startupReported {
 			companionEnsureStarted()
 		}
+		// Windows: follow a default-output change that brought no SDL event
+		// (audiohotplug.go). Cheap: one check a second, main thread.
+		audioHotplugTick()
 		// Phone Companion actions arrive on an HTTP goroutine. They are queued
 		// and applied here, on the main loop, so a phone keypress takes the same
 		// path as the handheld's own input. While the game assistant is up over
@@ -2369,6 +2372,10 @@ func main() {
 				if brightnessPopoverPointerMotion(config, mouseX, mouseY, e.State&sdl.ButtonLMask() != 0) {
 					continue
 				}
+				// And the battery card (batterypopover.go).
+				if batteryPopoverPointerMotion(config, mouseX, mouseY, e.State&sdl.ButtonLMask() != 0) {
+					continue
+				}
 				// A held press on the package store drags its shelves and
 				// lists (a no-op unless the store recorded the press).
 				pkgPointerMotion(config, mouseX, mouseY, e.State&sdl.ButtonLMask() != 0)
@@ -2482,6 +2489,9 @@ func main() {
 				// (brightnesspopover.go). An open card takes it first, wherever
 				// the pointer is.
 				if brightnessPopoverOpen && brightnessWheel(config, mouseX, mouseY, e.Y) {
+					continue
+				}
+				if batteryWheel(config, mouseX, mouseY, e.Y) {
 					continue
 				}
 				if volumeWheel(config, mouseX, mouseY, e.Y) {
@@ -3079,8 +3089,12 @@ func main() {
 						if volumePopoverMouseDown(mx, my, config) {
 							break
 						}
-						// And the brightness card (brightnesspopover.go).
+						// And the brightness card (brightnesspopover.go), and the
+						// battery card (batterypopover.go).
 						if brightnessPopoverMouseDown(mx, my, config) {
+							break
+						}
+						if batteryPopoverMouseDown(mx, my, config) {
 							break
 						}
 
@@ -4517,7 +4531,7 @@ func main() {
 			// after three seconds.
 			if virtualKeyboardActive {
 				vkTickNavRepeat()
-				if dx, dy := vkControllerNavDirection(); dx != 0 || dy != 0 {
+				if dx, dy := controllerNavDirection(appConfig); dx != 0 || dy != 0 {
 					frameRateCtrl.NotifyInput()
 				}
 			}

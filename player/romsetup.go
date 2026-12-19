@@ -684,8 +684,10 @@ const artworkMissFile = ".missing-art.json"
 // one more try instead of waiting out the artworkMissTTL window. 7: LaunchBox
 // (and ScreenScraper when signed in) answer for the thumbnail server's misses
 // (artwork_launchbox.go). 8: a bare version ("2.0 EN") is no longer part of a
-// title, and a near name must not take another game in the series.
-const artworkMissVersion = 8
+// title, and a near name must not take another game in the series. 9: transient
+// source failures and bad pages are no longer filed as misses, so old misses
+// get one more look.
+const artworkMissVersion = 9
 
 // artworkVariantLimit caps how many names one ROM asks the thumbnail server
 // for. A library fetch walks every ROM, so a title that generates ten lookups

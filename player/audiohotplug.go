@@ -33,6 +33,53 @@ import (
 // replaced.
 const audioHotplugSettle = 700 * time.Millisecond
 
+// audioHotplugPollEvery is how often the main loop checks Windows' default
+// playback output. SDL does not post an event when the default changes to an
+// endpoint that is already present (a paired Bluetooth headset that connects
+// again, say), so the outputs would stay on the speaker without this check.
+const audioHotplugPollEvery = time.Second
+
+// audioHotplugWatch is the last default output name seen on Windows.
+var audioHotplugWatch struct {
+	at   time.Time
+	name string
+	have bool
+}
+
+// audioHotplugDefaultChanged reports whether the Windows default output moved
+// from prev to current. An empty name is a failed read, not a device.
+func audioHotplugDefaultChanged(prev, current string) bool {
+	return prev != "" && current != "" && prev != current
+}
+
+// audioHotplugTick is the main loop's once-a-second check of Windows' default
+// output. It catches a default change that brought no SDL device event and
+// starts the same settle-and-reopen move as an event.
+func audioHotplugTick() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	now := time.Now()
+	w := &audioHotplugWatch
+	if !w.at.IsZero() && now.Sub(w.at) < audioHotplugPollEvery {
+		return
+	}
+	w.at = now
+	name := sdlDefaultAudioName()
+	if name == "" {
+		return
+	}
+	if !w.have {
+		w.name, w.have = name, true
+		return
+	}
+	if audioHotplugDefaultChanged(w.name, name) {
+		logInfo("audio", "default playback output changed: %q -> %q", w.name, name)
+		w.name = name
+		audioHotplugFollowSoon()
+	}
+}
+
 // audioHotplugRelevant reports whether an SDL event is a playback device that
 // came or went on a system whose default output JukaHub must follow.
 func audioHotplugRelevant(goos string, ev *sdl.AudioDeviceEvent) bool {

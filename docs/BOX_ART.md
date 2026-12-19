@@ -22,6 +22,13 @@ thumbnail server, a month for LaunchBox and ScreenScraper); deleting the
 the firmware or you put on the card (an `Imgs` or `.res` folder) is always
 shown as it is and never looked up.
 
+A source that is busy or returns a server error is tried again a few times.
+If it still fails, the next source is asked, and the failure is not saved as
+"not found". A picture that arrives cut short, or a web page in place of a
+picture, is not saved either. The console's cover list and the LaunchBox pages
+are checked again instead of keeping a failed or unclear answer for the whole
+run.
+
 ## Choosing a cover by hand
 
 Game options → **Choose cover** lists the thumbnail server's closest covers

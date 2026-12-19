@@ -204,6 +204,7 @@ func frontGoHome(config *Config) bool {
 	dismissWeatherPopover()
 	dismissVolumePopover()
 	dismissBrightnessPopover()
+	dismissBatteryPopover()
 	if modalPanelBesideLibrary() != "" {
 		return false
 	}

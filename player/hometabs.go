@@ -982,7 +982,7 @@ func homeTabsKey(e *sdl.KeyboardEvent, c *Config) bool {
 // strip.
 var homeTabsHeaderIDs = [...]HomeFocusID{
 	HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusWeather,
-	HomeFocusClock, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell,
+	HomeFocusClock, HomeFocusBattery, HomeFocusNowPlaying, HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell,
 }
 
 // tabsHeaderRight is the top bar control drawn nearest right of the strip:

@@ -460,8 +460,7 @@ func javaArmed(a *javaArm, path string) bool {
 // javaConfirmRun guards A on a Java file in Downloads, the way chatConfirmRun
 // guards a script there.
 func javaConfirmRun(path string) bool {
-	dir := chatSaveDir()
-	if dir == "" || !isPathWithin(path, dir) {
+	if !pathInDownloads(path) {
 		return true
 	}
 	// The press that answers "no desktop, press again" (javaLaunchPlan) got
@@ -473,7 +472,7 @@ func javaConfirmRun(path string) bool {
 		return true
 	}
 	PlayNavSound()
-	showToast(hintSentence("This Java program is in Downloads — it may have come from the chat. Press %s again to run it", "A", "Run"), ToastWarn())
+	showToast(hintSentence("This Java program is in Downloads — it may have come from the chat. It runs with your rights and is not sandboxed. Press %s again to run it", "A", "Run"), ToastWarn())
 	return false
 }
 

@@ -643,8 +643,8 @@ func owBuildRows(path string, binary bool, ctx, saved string) (rows, more []owHa
 
 // owRun opens path with a handler. entry is the Files row when there is one
 // (the game and Java launchers check it against the Files root themselves).
-// confirmed: the sheet already took the second press a script from Downloads
-// needs (chatConfirmRun), so it is not asked for again.
+// confirmed: the sheet already took the second press a script or a downloaded
+// executable from Downloads needs, so it is not asked for again.
 func owRun(config *Config, h owHandler, path string, entry FileEntry, confirmed bool) bool {
 	if entry.Path == "" {
 		entry = FileEntry{Name: filepath.Base(path), Path: path}
@@ -653,6 +653,9 @@ func owRun(config *Config, h owHandler, path string, entry FileEntry, confirmed 
 	case owKindApp:
 		return acOpenFile(config, h.App, path)
 	case owKindSystem:
+		if confirmed {
+			return filesOpenWithSystemNow(path)
+		}
 		return filesOpenWithSystem(path)
 	case owKindGet:
 		acOpenCenter(config, h.App.AppID)

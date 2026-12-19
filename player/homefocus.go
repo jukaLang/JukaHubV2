@@ -85,6 +85,12 @@ const (
 	// (brightnesspopover.go). Enabled only while it is drawn: it appears once
 	// the brightness controller has found what it drives.
 	HomeFocusBrightness HomeFocusID = "brightness"
+	// HomeFocusBattery is the battery gauge right of the clock. A opens the
+	// battery card (batterypopover.go): a large icon with the level and the
+	// estimate inside it, and the processes that drain the power most. It is
+	// a chrome control on every other scene; enabled only while it is drawn
+	// (there is a battery to read).
+	HomeFocusBattery HomeFocusID = "battery"
 	// HomeFocusQR is the phone-pairing code in the header band, right of the
 	// Remote Play launchers. A shows it full screen (qrzoom.go), the size a
 	// phone camera reads from arm's length. Enabled only while it is drawn.
@@ -304,17 +310,24 @@ var homeFocusGraph = map[HomeFocusID]homeNeighbors{
 		Up: HomeFocusBug, Down: HomeFocusPS5,
 		Left: HomeFocusTrophy, Right: HomeFocusBell,
 	},
-	// The now-playing chip sits right of the clock and names the running
-	// player. Disabled while nothing plays, so Right from the clock falls
-	// through to the release offer (or the trophy room's cup when none is
-	// offered).
+	// The now-playing chip sits right of the battery gauge and names the
+	// running player. Disabled while nothing plays, so Right from the gauge
+	// falls through to the release offer (or the trophy room's cup when none
+	// is offered).
 	HomeFocusNowPlaying: {
 		Up: HomeFocusNowPlaying, Down: HomeFocusPS5,
-		Left: HomeFocusClock, Right: HomeFocusUpdate,
+		Left: HomeFocusBattery, Right: HomeFocusUpdate,
+	},
+	// The battery gauge sits between the clock and the now-playing chip. A
+	// opens the battery card; the live geometry (homeHeaderNeighbor) keeps
+	// Left/Right right whatever order the user gave the top bar.
+	HomeFocusBattery: {
+		Up: HomeFocusBattery, Down: HomeFocusPS5,
+		Left: HomeFocusClock, Right: HomeFocusNowPlaying,
 	},
 	HomeFocusClock: {
 		Up: HomeFocusClock, Down: HomeFocusPS5,
-		Left: HomeFocusWeather, Right: HomeFocusNowPlaying,
+		Left: HomeFocusWeather, Right: HomeFocusBattery,
 	},
 	// The bell is the last control in the header, right of Report a bug.
 	// Left is the bug form (and, when it is not drawn, the cup or
@@ -634,7 +647,7 @@ func (f *HomeFocusController) firstEnabled() HomeFocusID {
 		HomeFocusContinue, HomeFocusMedia, HomeFocusEmulator,
 		HomeFocusPackages, HomeFocusApps, HomeFocusFavorites, HomeFocusBrowser,
 		HomeFocusChat, HomeFocusTools, HomeFocusFiles, HomeFocusSettings,
-		HomeFocusSearch, HomeFocusWeather, HomeFocusClock, HomeFocusNowPlaying,
+		HomeFocusSearch, HomeFocusWeather, HomeFocusClock, HomeFocusBattery, HomeFocusNowPlaying,
 		HomeFocusUpdate, HomeFocusTrophy, HomeFocusBug, HomeFocusBell, HomeFocusPS4, HomeFocusPS5, HomeFocusX1, HomeFocusPC, HomeFocusExit,
 		HomeFocusBrightness, HomeFocusVolume, HomeFocusBluetooth, HomeFocusWiFi, HomeFocusQR,
 	}

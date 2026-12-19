@@ -310,6 +310,7 @@ func stickLiveAxes() [4]float64 {
 // one is open, else as resting where their calibration says. Zeroing them
 // would make a stick calibrated off centre read as tilted.
 func stickResetAxes() {
+	lastStickBtn = 0
 	if gameController != nil {
 		stickAxes = stickLiveAxes()
 		return
@@ -361,6 +362,37 @@ func stickNavButton(config *Config, axis uint8, value int16) (uint8, bool) {
 		return sdl.CONTROLLER_BUTTON_DPAD_UP, true
 	}
 	return 0, false
+}
+
+// stickNavDirection is the direction the left stick is pushed right now, from
+// its latest axis samples and calibration. It is 0,0 at rest or inside the
+// step threshold, and follows the axis pushed further past the threshold when
+// both are deflected (a diagonal).
+func stickNavDirection(config *Config) (int, int) {
+	cal := stickCalFor(config, stickLeft)
+	lx := stickAxes[2*stickLeft] - cal.CX
+	ly := stickAxes[2*stickLeft+1] - cal.CY
+	limit := stickNavLimit(cal)
+	if math.Abs(lx) <= limit {
+		lx = 0
+	}
+	if math.Abs(ly) <= limit {
+		ly = 0
+	}
+	switch {
+	case lx == 0 && ly == 0:
+		return 0, 0
+	case math.Abs(lx) >= math.Abs(ly):
+		if lx > 0 {
+			return 1, 0
+		}
+		return -1, 0
+	default:
+		if ly > 0 {
+			return 0, 1
+		}
+		return 0, -1
+	}
 }
 
 // axisDeflectedOn reports whether one axis value is deliberate input: a stick

@@ -274,10 +274,10 @@ func securityPostureRows(config *Config) []securityRow {
 
 	// 12. The account the app runs as.
 	process := "Your user account"
-	processDetail := "Tools and plugins run with the same access as JukaHub"
+	processDetail := "No sandbox: scripts, Java, Windows/Wine programs and plugins run with your access"
 	if runtime.GOOS != "windows" && os.Geteuid() == 0 {
 		process = "root"
-		processDetail = "The handheld's firmware starts apps as root; tools and plugins inherit it"
+		processDetail = "Root: scripts, Java, Windows/Wine programs and plugins run with full system rights; no sandbox"
 	}
 	rows = append(rows, securityRow{
 		ID:     "process",
@@ -645,9 +645,9 @@ func sectrustExplain(id string) (what, why, section string) {
 			"Diagnostics help fix a bug in one round trip; you decide whether they go along.",
 			"Reporting a vulnerability"
 	case "process":
-		return "Everything JukaHub starts — tools, emulators, plugins, terminal commands — runs with the same account and the same access as the app.",
-			"On the handheld that account is root, because the firmware starts apps that way. Only run tools and plugins you trust.",
-			"Threat model"
+		return "Everything JukaHub starts — scripts, Java programs, Windows/Wine programs, plugins, App Center and Ports launch scripts, tools, emulators and terminal commands — runs with the same account and the same access as the app. Files from the chat, the browser or an online repository are untrusted input until you choose to trust them.",
+			"JukaHub does not sandbox these programs. On the handheld the account is root, because the firmware starts apps that way, so a program can read or change any file on the card and the system. The second-press notes are warnings, not isolation: only run programs and scripts from people or projects you trust.",
+			"Programs, scripts and downloads (no sandbox)"
 	}
 	return "The long form of everything on this screen.", "", ""
 }

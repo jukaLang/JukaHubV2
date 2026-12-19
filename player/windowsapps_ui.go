@@ -373,6 +373,33 @@ func windowsAppsPanelActivate() {
 	windowsAppsActivateEntry(entries[winAppsPanel.cursor])
 }
 
+// windowsAppTrust is the first-launch warning for Windows programs in this
+// session: the one being confirmed and the paths already confirmed. Main
+// thread only, like the panel.
+var windowsAppTrust struct {
+	arm     runTrustArm
+	started map[string]bool
+}
+
+// windowsAppsConfirmRun asks for a second press the first time a Windows
+// program starts in this session. The built-in Wine Test is skipped: JukaHub
+// ships it. This is a warning, not a sandbox: the program runs with JukaHub's
+// rights (root on the handheld).
+func windowsAppsConfirmRun(entry windowsAppEntry) bool {
+	if wineTestPath(entry.Path) || windowsAppTrust.started[entry.Path] {
+		return true
+	}
+	warning := hintSentence("Windows programs run with your rights and are not sandboxed. Only start files you trust. Press %s again to start it or open setup", "A", "Start")
+	if !runTrustAsk(&windowsAppTrust.arm, entry.Path, warning) {
+		return false
+	}
+	if windowsAppTrust.started == nil {
+		windowsAppTrust.started = make(map[string]bool)
+	}
+	windowsAppTrust.started[entry.Path] = true
+	return true
+}
+
 // windowsAppsActivateEntry is A on entry's row: nothing while it is starting
 // or the runtime is being installed, the setup page when the runtime misses a
 // piece, else the launch. Choosing an app ends the wait for a sample
@@ -384,6 +411,9 @@ func windowsAppsActivateEntry(entry windowsAppEntry) {
 		return
 	}
 	if windowsAppsRuntimeBusy() {
+		return
+	}
+	if !windowsAppsConfirmRun(entry) {
 		return
 	}
 	wineLaunchSettingsTake(appConfig)

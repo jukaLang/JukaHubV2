@@ -3292,7 +3292,7 @@ func vkTickNavRepeat() {
 	}
 	vkSyncSession()
 	now := sdl.GetTicks64()
-	dx, dy := vkControllerNavDirection()
+	dx, dy := controllerNavDirection(appConfig)
 	if stepX, stepY := vkNavRepeat.step(now, dx, dy); stepX != 0 || stepY != 0 {
 		vkMoveFocus(stepX, stepY)
 	}

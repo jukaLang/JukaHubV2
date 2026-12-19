@@ -1905,7 +1905,7 @@ the native backend and EGL refuses the struct, `ANDROIDPAK_EGL_WINDOW=null` is
 the setting to try.
 
 `ANDROIDPAK_PRESENT=auto|gbm|native|sdl|off`, `ANDROIDPAK_EGL_WINDOW=fbdev|null`,
-`ANDROIDPAK_EGL_LIB=<path>` and `ANDROIDPAK_SDL_LIB=<path>` override each
+`ANDROIDPAK_EGL_LIB=<path>`, `ANDROIDPAK_GLES2_LIB=<path>`, `ANDROIDPAK_Z_LIB=<path>` and `ANDROIDPAK_SDL_LIB=<path>` override each
 choice (an explicit `native` never falls back, for diagnostics — it is how to
 try raw EGL on the stock firmware; an explicit `sdl` whose SDL2 does not start
 is chosen like `auto`). The first device run's `[androidrt][present] backend
@@ -5803,6 +5803,39 @@ The script uses `tmp/app-corpus/run.sh` and its APK set, runs each app for 6 s
 * No handheld run: all results are from the WSL host loader.
 * Organic Maps and LibreTorrent remain blocked on the native libraries above.
 * Simple Video Player has no SimpleMobileTools APK to test.
+
+## Round forty-one: wider game startup fixes (2026-12-19)
+
+* **Split SDL2 APKs find their `SDL_main` library.** Some SDL2 games keep
+  SDL's Java glue in `libSDL2.so` and the game entry in a smaller library such
+  as `libmain.so`. AndroidPak can hand the runtime the largest library
+  (`libSDL2.so`), which exports no `SDL_main`; `nativeRunMain` then failed with
+  "Couldn't find function main". `runner.c` now checks whether the chosen SDL
+  library exports `SDL_main` and, if not, loads the staged library that does
+  and has its NEEDED list load the glue. Verified with Aerofoil 1.1.2
+  (`Aerofoil-1.1.2-android.apk`) under the cross-built arm64 runtime and
+  `qemu-aarch64` with mock EGL/GLES, passing `ANDROIDPAK_MAINLIB=lib/arm64-v8a/libSDL2.so`:
+  it loaded `libmain.so`, drew 8,664 swaps, and exited 0. No handheld run.
+* **Zlib can be pointed at an explicit host library.** `bionicld.c` reads
+  `ANDROIDPAK_Z_LIB` for the virtual `libz.so`, useful when the host has an
+  unversioned or separate zlib. Verified by building arm64 zlib for the WSL
+  harness: Luanti 5.18 started with the override, presented 397 swaps in 10 s
+  and exited cleanly on SIGTERM. No handheld run.
+* **Java activity framework shims for game engines.** `jnibase.c` now returns
+  real framework service objects for `storage` (`android.os.storage.StorageManager`
+  with an empty volume list), `sensor`, `clipboard` and `input_method`;
+  implements `Settings.Secure.getString`, `Window.peekDecorView`, and the
+  `PackageInfo.requestedPermissions` / `ApplicationInfo.metaData` fields;
+  `PackageManager.getPackageInfo` fills `applicationInfo`. This moved Godot 4
+  (Pocket Broomball 6.1.3) and Godot 3 (Pirate Solitaire 1.3) past their storage
+  and sensor exceptions into the Java activity frame loop. **Godot native GL
+  rendering is still not supported**: Godot's `GLSurfaceView` renderer bridge
+  is not driven, so these titles do not draw their games yet.
+
+Checks: arm64 runtime cross-build (`build-tsp.sh`) passed; host loader build
+(`build-loader.sh` in WSL) passed. All game runs were on the WSL host with
+`qemu-aarch64` and mock GPU libraries; no screen, controls or handheld were
+tested.
 
 ## Related
 

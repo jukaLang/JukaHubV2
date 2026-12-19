@@ -5,10 +5,10 @@ package main
 //
 // The on-screen keyboard has polled the pad and stepped its highlight for a
 // while (vkeyboard.go), but every other screen needed one press per row: walking
-// a library of two hundred games or a long save list meant two hundred taps, and
-// the analog stick was the only input that repeated (through handleStickDpad).
+// a library of two hundred games or a long save list meant two hundred taps.
 //
-// This file watches the held D-pad and, after a delay, re-queues the same press
+// This file watches the held D-pad or left analog stick and, after a delay,
+// re-queues the same press
 // through SDL at a fixed cadence. Re-queueing instead of calling a scene handler
 // keeps the router in charge: overlays, modals, the video player and the
 // on-screen keyboard all keep seeing ordinary presses, in the order a person
@@ -71,8 +71,52 @@ func (t *navRepeatTracker) step(now uint64, dx, dy int) (int, int) {
 
 var padNavRepeat navRepeatTracker
 
-// padRepeatHeldDirection reads the direction held on the pad right now.
-var padRepeatHeldDirection = vkControllerNavDirection
+// stickNavBlocked reports whether another screen owns the left stick, so it
+// must not also step the focus or repeat a direction. The same screens keep
+// the stick in handleControllerAxis.
+func stickNavBlocked(config *Config) bool {
+	if config == nil {
+		config = appConfig
+	}
+	if alarmFiringActive() || gameAssistOverlayActive() {
+		return true
+	}
+	if jlx.active && !jlxStoodDown() {
+		return true
+	}
+	if config == nil {
+		return false
+	}
+	if stickCalOwnsSticks(config) || vcursorModeLive(config) {
+		return true
+	}
+	if paintOwnsPad(config) && paint.view == paintViewCanvas && paint.sheet == paintSheetNone && paint.doc != nil && !paint.loading {
+		return true
+	}
+	return padsOwnsPad(config) && padsStickLeftIsFx()
+}
+
+// stickHeldNavDirection reads the left stick for hold-to-repeat, unless a
+// screen that owns the stick is up.
+func stickHeldNavDirection(config *Config) (int, int) {
+	if stickNavBlocked(config) {
+		return 0, 0
+	}
+	return stickNavDirection(config)
+}
+
+// controllerNavDirection is the direction held on the D-pad or the left
+// analog stick right now. The D-pad (through the accessibility remap and the
+// control profile) wins when both are held.
+func controllerNavDirection(config *Config) (int, int) {
+	if dx, dy := vkControllerNavDirection(); dx != 0 || dy != 0 {
+		return dx, dy
+	}
+	return stickHeldNavDirection(config)
+}
+
+// padRepeatHeldDirection reads the direction held on the pad or left stick now.
+var padRepeatHeldDirection = func() (int, int) { return controllerNavDirection(appConfig) }
 
 // padRepeatPush re-queues one D-pad press. Swappable so a test can watch what a
 // held pad would queue without a controller or an SDL event loop.
