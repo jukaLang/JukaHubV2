@@ -657,6 +657,13 @@ func statusBatteryMotion(pct int, charging bool, now uint64) (fill int, visible 
 	if screensaverAsleep() || (appConfig != nil && effectiveReducedMotion(appConfig)) {
 		return pct, true
 	}
+	// Once the screen has been left alone the sweep and the blink stop asking
+	// for frames: they are decoration, and keeping the panel redrawing at 10 or
+	// 4 fps for them kept it from resting (stillframes.go). The gauge still
+	// shows the real level, the bolt and the level's colour.
+	if frameRateCtrl != nil && now-frameRateCtrl.LastInput() >= uint64(stillAfterInputMS) {
+		return pct, true
+	}
 	switch {
 	case charging && pct < 100:
 		requestFrameEvery(statusBatterySweepFrameMS)

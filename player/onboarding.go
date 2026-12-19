@@ -552,7 +552,13 @@ func onboardingPerformAction(config *Config) {
 			}
 		}
 		applyThemePreset(config, names[index], false)
-		onboarding.info = "Previewing " + GetThemePreset(names[index]).Name + "."
+		if essentialsOn(config) {
+			// The one look in the list that takes features away as well as
+			// recolouring them (themeessentials.go); the card says so.
+			onboarding.info = "Previewing Essentials · fewer features while it is on."
+		} else {
+			onboarding.info = "Previewing " + GetThemePreset(names[index]).Name + "."
+		}
 	case "textsize":
 		idx := 0
 		for i, step := range a11yFontScaleSteps {

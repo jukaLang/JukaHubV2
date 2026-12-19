@@ -639,12 +639,15 @@ func gmetaToggleTag(tag string) {
 	}
 }
 
-// gmetaCycleRating steps the rating 1 … 5 and back to unrated.
+// gmetaCycleRating steps the rating 1 … 5 and back to unrated. The rating is
+// this device's shared review stars (game_reviews.go), so it is sent to
+// Jukahub as well.
 func gmetaCycleRating() {
 	g := gmetaUI.game
 	gmetaUI.rec = gmetaUpdate(g.System, g.Title, func(r *gmetaRecord) {
 		r.Rating = (r.Rating + 1) % 6
 	})
+	gameReviewsSync(g, gmetaUI.rec)
 	PlayNavSound()
 	if gmetaUI.rec.Rating == 0 {
 		ShowToast("Rating cleared", ToastKindInfo)
@@ -1057,6 +1060,9 @@ func gmetaHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_d:
 		gmetaEditText(false)
 		return true
+	case sdl.K_r:
+		gameReviewsOpen(gmetaUI.game)
+		return true
 	case sdl.K_n:
 		gmetaEditText(true)
 		return true
@@ -1393,7 +1399,10 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 		renderText(renderer, config, fonts.tiny, t, ColorTextPrimary(), x+10, cy-th/2)
 		x += w + 8
 	}
-	y += rowH + 14
+	y += rowH + 6
+	// The average of every Jukahub user's stars for this game.
+	y += gameReviewsDrawAverage(renderer, config, fonts, r.X, y, r.W)
+	y += 8
 	// Ready, Manual, Controls…: the chips of the features behind More.
 	y += gamePageDrawChips(renderer, config, fonts, gmetaUI.game, r.X, y, r.W)
 

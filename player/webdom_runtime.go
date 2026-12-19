@@ -1391,6 +1391,16 @@ func (s *webJSSession) nRunScript(call goja.FunctionCall) goja.Value {
 	}
 	s.scriptRuns++
 	s.scriptBytes += len(code)
+	// goja cannot parse async generator functions; rewrite them into sync generators driven by the
+	// prelude's __jhAgen adapter (webscript.go). Scripts without that syntax are returned untouched.
+	if webJSMaybeAsyncGen(code) {
+		if rewritten, ok := webJSSafeRewriteAsyncGen(code); ok {
+			code = rewritten
+			if s.scriptBytes += len(code) - len(call.Argument(0).String()); s.scriptBytes > webJSMaxScriptBytes {
+				return s.errorDesc("the page ran more script than the handheld allows")
+			}
+		}
+	}
 	v, err := s.rt.RunScript(name, code)
 	if err == nil {
 		return webJSValue(v)

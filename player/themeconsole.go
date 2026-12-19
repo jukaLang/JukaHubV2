@@ -106,6 +106,9 @@ var themeConsoleSpecs = map[string]themeConsoleSpec{
 	"convert-minimal":     {carousel: homeCarouselText, radius: 2, ring: "#ffffff"},
 	// Library: the Tabs Home's media-library look (themelibrary.go).
 	"convert-library": {carousel: homeCarouselLibrary, radius: 12, ring: "#ecc33d"},
+	// Essentials keeps the centred carousel and the layout it is given: it
+	// changes what is shown, not how Home is composed (themeessentials.go).
+	"convert-essentials": {radius: 14, ring: "#a9bfd1"},
 }
 
 // applyTo writes the look into a preset.

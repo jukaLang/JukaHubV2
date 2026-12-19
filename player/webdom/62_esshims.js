@@ -102,3 +102,154 @@ if (typeof Array.fromAsync !== 'function') {
     }
   });
 }
+
+// ---------------------------------------------------------------- async generators
+//
+// goja has async functions and sync generators, but not async generator functions (`async function*`,
+// `async *method()`). webJSRewriteAsyncGenerators (webscript.go) rewrites those into sync generators that
+// yield marker objects: __jhAgenAwait(x) for an `await` and __jhAgenStar(x) for a `yield*`. jhAgen below
+// drives the sync generator, awaits the markers, and returns the async generator object a browser returns:
+// next/return/throw return Promises queued in call order, Symbol.asyncIterator returns the object itself,
+// yielded and returned values are awaited, and yield* delegates to async or sync iterables.
+var jhAgenAwaitKey = Symbol('jukahub.agen.await');
+var jhAgenStarKey = Symbol('jukahub.agen.star');
+
+function jhAgenAwait(v) {
+  var o = {};
+  o[jhAgenAwaitKey] = v;
+  return o;
+}
+
+function jhAgenStar(v) {
+  var o = {};
+  o[jhAgenStarKey] = v;
+  return o;
+}
+
+// jhAgenAsyncIter adapts an async or sync iterable into {next, ret, thr} returning Promises of results.
+function jhAgenAsyncIter(v) {
+  if (v === null || v === undefined) throw new TypeError('Value is not async iterable');
+  var am = v[Symbol.asyncIterator];
+  if (typeof am === 'function') {
+    var a = am.call(v);
+    var wrapA = function (r) { return { value: r.value, done: !!r.done }; };
+    return {
+      next: function (x) { return Promise.resolve().then(function () { return a.next(x); }).then(wrapA); },
+      ret: typeof a['return'] === 'function' ? function (x) { return Promise.resolve().then(function () { return a['return'](x); }).then(wrapA); } : null,
+      thr: typeof a['throw'] === 'function' ? function (x) { return Promise.resolve().then(function () { return a['throw'](x); }).then(wrapA); } : null
+    };
+  }
+  var sm = v[Symbol.iterator];
+  if (typeof sm !== 'function') throw new TypeError('Value is not async iterable');
+  var s = sm.call(v);
+  var wrapS = function (r) {
+    if (r.done) return Promise.resolve(r.value).then(function (x) { return { value: x, done: true }; });
+    return Promise.resolve(r.value).then(function (x) { return { value: x, done: false }; });
+  };
+  var callS = function (name, x) {
+    return Promise.resolve().then(function () { return s[name](x); }).then(wrapS);
+  };
+  return {
+    next: function (x) { return callS('next', x); },
+    ret: typeof s['return'] === 'function' ? function (x) { return callS('return', x); } : null,
+    thr: typeof s['throw'] === 'function' ? function (x) { return callS('throw', x); } : null
+  };
+}
+
+function jhAgen(fn) {
+  var wrapped = function () {
+    var self = this;
+    var args = arguments;
+    var it = null;
+    var started = false;
+    var finished = false;
+    var deleg = null;
+    var chain = Promise.resolve();
+
+    async function step(method, arg) {
+      if (finished) {
+        if (method === 'throw') throw arg;
+        return { value: method === 'return' ? arg : undefined, done: true };
+      }
+      if (!started) {
+        if (method === 'return') { finished = true; return { value: arg, done: true }; }
+        if (method === 'throw') { finished = true; throw arg; }
+        started = true;
+        it = fn.apply(self, args);
+      }
+      var m = method, a = arg;
+      for (;;) {
+        if (deleg) {
+          var d = deleg, dr;
+          try {
+            if (m === 'return') {
+              if (!d.ret) { deleg = null; continue; }
+              dr = await d.ret(a);
+            } else if (m === 'throw') {
+              if (!d.thr) {
+                deleg = null;
+                if (d.ret) { try { await d.ret(); } catch (e0) { /* closing only */ } }
+                continue;
+              }
+              dr = await d.thr(a);
+            } else {
+              dr = await d.next(a);
+            }
+          } catch (e) {
+            deleg = null; m = 'throw'; a = e; continue;
+          }
+          if (dr && !dr.done) return { value: dr.value, done: false };
+          deleg = null;
+          if (m === 'return') { a = dr ? dr.value : undefined; continue; }
+          m = 'next'; a = dr ? dr.value : undefined; continue;
+        }
+        var r;
+        try {
+          if (m === 'next') r = it.next(a);
+          else if (m === 'throw') r = it.throw(a);
+          else r = it.return(a);
+        } catch (e) { finished = true; throw e; }
+        if (r.done) {
+          finished = true;
+          var fv = await r.value;
+          return { value: fv, done: true };
+        }
+        var y = r.value;
+        if (y !== null && typeof y === 'object') {
+          if (jhAgenAwaitKey in y) {
+            try { a = await y[jhAgenAwaitKey]; m = 'next'; } catch (e) { a = e; m = 'throw'; }
+            continue;
+          }
+          if (jhAgenStarKey in y) {
+            deleg = jhAgenAsyncIter(y[jhAgenStarKey]);
+            m = 'next'; a = undefined; continue;
+          }
+        }
+        var val = await y;
+        return { value: val, done: false };
+      }
+    }
+
+    function enqueue(method, arg) {
+      var run = function () { return step(method, arg); };
+      var p = chain.then(run, run);
+      chain = p.then(function () {}, function () {});
+      return p;
+    }
+
+    var obj = {
+      next: function (v) { return enqueue('next', v); },
+      'return': function (v) { return enqueue('return', v); },
+      'throw': function (e) { return enqueue('throw', e); }
+    };
+    obj[Symbol.asyncIterator] = function () { return this; };
+    return obj;
+  };
+  try { defineProperty(wrapped, 'name', { value: fn.name, configurable: true }); } catch (e) { /* ok */ }
+  return wrapped;
+}
+
+defineGlobal('__jhAgen', jhAgen);
+defineGlobal('__jhAgenAwait', jhAgenAwait);
+defineGlobal('__jhAgenStar', jhAgenStar);
+defineGlobal('__jhAgenIter', jhAgenAsyncIter);

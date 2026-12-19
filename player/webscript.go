@@ -288,3 +288,830 @@ func fetchWebScript(base *url.URL, ref string, limit int, deadline time.Time) st
 	}
 	return string(body)
 }
+
+// ---------------------------------------------------------------- async generators
+//
+// goja has async functions and sync generators, but its parser rejects async generator functions
+// (`async function* f(){}`, `async *m(){}`) with "Async generators are not supported yet". Modern
+// bundles (the fetch/stream helpers in axios, streaming libraries, Next.js chunks) use them in shared
+// chunks, and one SyntaxError there stops the whole bundle. webJSRewriteAsyncGenerators rewrites each
+// async generator into a sync generator driven by the DOM prelude's __jhAgen adapter
+// (webdom/62_esshims.js): `await x` becomes `yield __jhAgenAwait(x)`, `yield* x` becomes
+// `yield __jhAgenStar(x)`, `for await (l of r) body` becomes a loop of await markers, and nested
+// functions/classes/arrows are handled by their own scope. Scripts without async generator syntax are
+// returned unchanged; a script the lexer cannot read is left for goja to report, as before.
+
+// webJSSafeRewriteAsyncGen runs webJSRewriteAsyncGenerators behind a recover: the transform runs in
+// Go, outside the script watchdog, so a bug must not take the page load down.
+func webJSSafeRewriteAsyncGen(src string) (out string, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, ok = src, false
+		}
+	}()
+	return webJSRewriteAsyncGenerators(src)
+}
+
+// webJSMaybeAsyncGen is a cheap pre-check for async generator syntax: an "async" word followed by
+// white space and "*", or by "function", white space and "*".
+func webJSMaybeAsyncGen(src string) bool {
+	for from := 0; ; {
+		i := strings.Index(src[from:], "async")
+		if i < 0 {
+			return false
+		}
+		i += from
+		from = i + 5
+		if i > 0 && webJSModIdentChar(src[i-1]) {
+			continue
+		}
+		j := i + 5
+		for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
+			j++
+		}
+		if j < len(src) && src[j] == '*' {
+			return true
+		}
+		if strings.HasPrefix(src[j:], "function") && (j+8 >= len(src) || !webJSModIdentChar(src[j+8])) {
+			j += 8
+			for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
+				j++
+			}
+			if j < len(src) && src[j] == '*' {
+				return true
+			}
+		}
+	}
+}
+
+// webJSRewriteAsyncGenerators rewrites async generator functions and methods in a classic script (or
+// an already module-transformed body) so goja can run them.
+func webJSRewriteAsyncGenerators(src string) (string, bool) {
+	if len(src) > webJSModMaxSource || !webJSMaybeAsyncGen(src) {
+		return src, false
+	}
+	toks, err := webJSModLex(src, true)
+	if err != nil {
+		return src, false
+	}
+	a := &webJSAgenRewriter{src: src, toks: toks}
+	out := a.rewrite(0, len(toks), false, true)
+	if !a.changed {
+		return src, false
+	}
+	return out, true
+}
+
+// webJSAgenRewriter walks a token slice and emits the rewritten source.
+type webJSAgenRewriter struct {
+	src     string
+	toks    []webJSModToken
+	changed bool
+}
+
+func (a *webJSAgenRewriter) text(i int) string {
+	return a.src[a.toks[i].start:a.toks[i].end]
+}
+
+func (a *webJSAgenRewriter) isWord(i int, w string) bool {
+	return i >= 0 && i < len(a.toks) && a.toks[i].kind == webJSModIdent && a.text(i) == w
+}
+
+func (a *webJSAgenRewriter) isPunct(i int, p string) bool {
+	return i >= 0 && i < len(a.toks) && a.toks[i].kind == webJSModPunct && a.text(i) == p
+}
+
+// propertyName reports whether token i follows "." or "?." (so a keyword spelled there is a name).
+func (a *webJSAgenRewriter) propertyName(i int) bool {
+	return i > 0 && (a.isPunct(i-1, ".") || a.isPunct(i-1, "?."))
+}
+
+// endsExprToken reports whether token i can end an expression (for automatic semicolon insertion).
+func (a *webJSAgenRewriter) endsExprToken(i int) bool {
+	if i < 0 || i >= len(a.toks) {
+		return false
+	}
+	t := a.toks[i]
+	switch t.kind {
+	case webJSModIdent:
+		switch a.text(i) {
+		case "return", "throw", "new", "typeof", "void", "delete", "in", "instanceof", "of", "else", "do",
+			"case", "var", "let", "const", "function", "class", "extends", "async", "await", "yield",
+			"default", "export", "import", "static", "get", "set":
+			return false
+		}
+		return true
+	case webJSModNumber, webJSModString, webJSModRegex, webJSModTemplate, webJSModTemplateTail, webJSModPrivate:
+		return true
+	case webJSModPunct:
+		switch a.text(i) {
+		case ")", "]", "}", "++", "--":
+			return true
+		}
+	}
+	return false
+}
+
+// continuesExpr reports whether token i can continue an expression begun on the previous line.
+func (a *webJSAgenRewriter) continuesExpr(i int) bool {
+	if i < 0 || i >= len(a.toks) {
+		return false
+	}
+	t := a.toks[i]
+	switch t.kind {
+	case webJSModTemplate, webJSModTemplateHead:
+		return true
+	case webJSModIdent:
+		w := a.text(i)
+		return w == "in" || w == "instanceof"
+	case webJSModPunct:
+		switch a.text(i) {
+		case ".", "?.", "(", "[", "+", "-", "*", "/", "%", "**", "=", "+=", "-=", "*=", "/=", "%=", "**=",
+			"<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??=", "==", "!=", "===", "!==", "<", ">",
+			"<=", ">=", "&&", "||", "??", "&", "|", "^", "<<", ">>", ">>>", "?", ":", ",", "=>", "...":
+			return true
+		}
+	}
+	return false
+}
+
+// rewrite emits tokens [from, to). inGen is true inside the body of an async generator being
+// rewritten (where await, yield* and for await become marker yields); stmtOK is true when the range
+// is a statement list (a script, block or function body) and false for an expression range.
+func (a *webJSAgenRewriter) rewrite(from, to int, inGen, stmtOK bool) string {
+	if from >= to {
+		return ""
+	}
+	var b strings.Builder
+	last := a.toks[from].start
+	copyTo := func(end int32) {
+		if end > last {
+			b.WriteString(a.src[last:end])
+			last = end
+		}
+	}
+	for i := from; i < to; {
+		// async function* [name](params) { body }
+		if a.isWord(i, "async") && !a.propertyName(i) && i+2 < to && a.isWord(i+1, "function") && a.isPunct(i+2, "*") {
+			j := i + 3
+			name := ""
+			if j < to && a.toks[j].kind == webJSModIdent {
+				name = a.text(j)
+				j++
+			}
+			if j < to && a.isPunct(j, "(") {
+				cp := int(a.toks[j].match)
+				if cp >= 0 && cp < to && cp+1 < to && a.isPunct(cp+1, "{") {
+					bc := int(a.toks[cp+1].match)
+					if bc >= 0 && bc < to {
+						params := a.src[a.toks[j].start:a.toks[cp].end]
+						body := "{" + a.rewrite(cp+2, bc, true, true) + "}"
+						stmt := stmtOK && a.startsStatement(i, from)
+						copyTo(a.toks[i].start)
+						if stmt && name != "" {
+							// A declaration keeps its hoisting: a normal function returning the adapter's result.
+							b.WriteString("function " + name + "(){return __jhAgen(function*" + params + body + ").apply(this,arguments)}")
+						} else {
+							namePart := ""
+							if name != "" {
+								namePart = " " + name
+							}
+							b.WriteString("__jhAgen(function*" + namePart + params + body + ")")
+						}
+						last = a.toks[bc].end
+						i = bc + 1
+						a.changed = true
+						continue
+					}
+				}
+			}
+		}
+		// async *method(params) { body } — an async generator method in an object literal or class.
+		if a.isWord(i, "async") && !a.propertyName(i) && i+1 < to && a.isPunct(i+1, "*") && a.methodPosition(i, from) {
+			j := i + 2
+			if j < to {
+				keyEnd := -1
+				if a.isPunct(j, "[") {
+					if m := int(a.toks[j].match); m >= 0 && m < to {
+						keyEnd = m + 1
+					}
+				} else if k := a.toks[j].kind; k == webJSModIdent || k == webJSModPrivate || k == webJSModString || k == webJSModNumber {
+					keyEnd = j + 1
+				}
+				if keyEnd > 0 && keyEnd < to && a.isPunct(keyEnd, "(") {
+					cp := int(a.toks[keyEnd].match)
+					if cp >= 0 && cp < to && cp+1 < to && a.isPunct(cp+1, "{") {
+						bc := int(a.toks[cp+1].match)
+						if bc >= 0 && bc < to {
+							key := a.src[a.toks[j].start:a.toks[keyEnd-1].end]
+							params := a.src[a.toks[keyEnd].start:a.toks[cp].end]
+							body := "{" + a.rewrite(cp+2, bc, true, true) + "}"
+							copyTo(a.toks[i].start)
+							// The method keeps its parameters; the inner generator closes over them and receives
+							// `this` and `arguments` from the method call.
+							b.WriteString(key + params + "{return __jhAgen(function*()" + body + ").apply(this,arguments)}")
+							last = a.toks[bc].end
+							i = bc + 1
+							a.changed = true
+							continue
+						}
+					}
+				}
+			}
+		}
+		if !a.propertyName(i) {
+			// A nested method (async or plain, in an object literal or class body) has its own scope.
+			if bo, bc, ok := a.methodBodyAt(i, from, to); ok {
+				copyTo(a.toks[bo].end)
+				b.WriteString(a.rewrite(bo+1, bc, false, true))
+				b.WriteString("}")
+				last = a.toks[bc].end
+				i = bc + 1
+				continue
+			}
+			// A nested function: its body has its own async/generator scope, but may hold async generators too.
+			if a.isWord(i, "function") {
+				if bo, bc, ok := a.funcRange(i, to); ok {
+					copyTo(a.toks[bo].end)
+					b.WriteString(a.rewrite(bo+1, bc, false, true))
+					b.WriteString("}")
+					last = a.toks[bc].end
+					i = bc + 1
+					continue
+				}
+			}
+			// A class body: methods and fields are their own scopes; async generator methods inside are found
+			// by the recursive pass.
+			if a.isWord(i, "class") && i+1 < to && (a.toks[i+1].kind == webJSModIdent || a.isPunct(i+1, "{")) {
+				if bo, ok := a.classBody(i+1, to); ok {
+					if bc := int(a.toks[bo].match); bc >= 0 && bc < to {
+						copyTo(a.toks[bo].end)
+						b.WriteString(a.rewrite(bo+1, bc, false, true))
+						b.WriteString("}")
+						last = a.toks[bc].end
+						i = bc + 1
+						continue
+					}
+				}
+			}
+		}
+		if inGen {
+			// for await (LEFT of RIGHT) BODY
+			if a.isWord(i, "for") && !a.propertyName(i) && i+2 < to && a.isWord(i+1, "await") && a.isPunct(i+2, "(") {
+				closeP := int(a.toks[i+2].match)
+				if closeP > i+2 && closeP < to {
+					ofIdx := -1
+					for k := i + 3; k < closeP; {
+						if a.isPunct(k, "(") || a.isPunct(k, "[") || a.isPunct(k, "{") {
+							m := int(a.toks[k].match)
+							if m < 0 || m >= closeP {
+								k = closeP
+								break
+							}
+							k = m + 1
+							continue
+						}
+						if a.toks[k].kind == webJSModTemplateHead {
+							m := int(a.toks[k].match)
+							if m < 0 || m >= closeP {
+								k = closeP
+								break
+							}
+							k = m + 1
+							continue
+						}
+						if a.isWord(k, "of") && !a.propertyName(k) {
+							ofIdx = k
+							break
+						}
+						k++
+					}
+					if ofIdx > i+3 && ofIdx+1 < closeP {
+						bodyStart := closeP + 1
+						if bodyEnd := a.stmtEnd(bodyStart, to); bodyEnd > bodyStart && bodyEnd <= to {
+							right := a.rewrite(ofIdx+1, closeP, true, false)
+							left := a.rewrite(i+3, ofIdx, true, false)
+							body := a.rewrite(bodyStart, bodyEnd, true, true)
+							copyTo(a.toks[i].start)
+							b.WriteString("for (const __jhIt__ = __jhAgenIter(" + right + "); ; ) { const __jhSt__ = (yield __jhAgenAwait(__jhIt__.next())); if (__jhSt__.done) break; for (" + left + " of [__jhSt__.value]) " + body + " }")
+							last = a.toks[bodyEnd-1].end
+							i = bodyEnd
+							a.changed = true
+							continue
+						}
+					}
+				}
+			}
+			// await X
+			if a.isWord(i, "await") && !a.propertyName(i) && i+1 < to && !a.isPunct(i+1, ":") {
+				j := a.unaryEnd(i+1, to)
+				if j > i+1 {
+					copyTo(a.toks[i].start)
+					b.WriteString("(yield __jhAgenAwait(" + a.rewrite(i+1, j, true, false) + "))")
+					last = a.toks[j-1].end
+					i = j
+					a.changed = true
+					continue
+				}
+			}
+			// yield* X
+			if a.isWord(i, "yield") && !a.propertyName(i) && i+2 < to && a.isPunct(i+1, "*") {
+				j := a.exprEnd(i+2, to)
+				if j > i+2 {
+					copyTo(a.toks[i].start)
+					b.WriteString("(yield __jhAgenStar(" + a.rewrite(i+2, j, true, false) + "))")
+					last = a.toks[j-1].end
+					i = j
+					a.changed = true
+					continue
+				}
+			}
+			// Arrow functions inside the generator have their own await/yield scope. A plain arrow that
+			// uses await inherits the async context of its surroundings in a real browser, so it is marked
+			// async here; its body is then left to goja.
+			if a.isPunct(i, "=>") && i > from {
+				open := -1
+				if a.isPunct(i-1, ")") {
+					if m := int(a.toks[i-1].match); m >= from && m < i {
+						open = m
+					}
+				} else if a.toks[i-1].kind == webJSModIdent {
+					open = i - 1
+				}
+				if open >= 0 && i+1 < to {
+					alreadyAsync := open-1 >= from && a.isWord(open-1, "async") && !a.toks[open].nl
+					bf, bt, block := i+1, 0, false
+					if a.isPunct(bf, "{") {
+						if m := int(a.toks[bf].match); m >= 0 && m < to {
+							bt, block = m+1, true
+						}
+					}
+					if bt == 0 {
+						bt = a.arrowExprEnd(bf, to)
+					}
+					if bt > bf {
+						if !alreadyAsync && a.containsAwait(bf, bt) {
+							copyTo(a.toks[open].start)
+							b.WriteString("async ")
+							a.changed = true
+						}
+						copyTo(a.toks[bf].start)
+						b.WriteString(a.rewrite(bf, bt, false, block))
+						last = a.toks[bt-1].end
+						i = bt
+						continue
+					}
+				}
+			}
+		}
+		i++
+	}
+	copyTo(a.toks[to-1].end)
+	return b.String()
+}
+
+// startsStatement reports whether the token at i begins a statement in a statement-list range that
+// starts at from.
+func (a *webJSAgenRewriter) startsStatement(i, from int) bool {
+	if i <= from {
+		return true
+	}
+	p := i - 1
+	if a.toks[p].kind == webJSModPunct {
+		switch a.text(p) {
+		case ";", "{", "}", ":", ")":
+			return true
+		}
+		return false
+	}
+	return a.toks[i].nl && a.endsExprToken(p)
+}
+
+// methodPosition reports whether token i can begin a property definition (an object literal or a
+// class body).
+func (a *webJSAgenRewriter) methodPosition(i, from int) bool {
+	if i <= from {
+		return true
+	}
+	p := i - 1
+	return a.isPunct(p, "{") || a.isPunct(p, ",") || a.isPunct(p, ";") || a.isPunct(p, "}") || a.isWord(p, "static")
+}
+
+// webJSAgenReserved are words that cannot be a plain method name (so `if (x) {}` is not a method).
+func webJSAgenReserved(w string) bool {
+	switch w {
+	case "if", "for", "while", "switch", "catch", "with", "else", "try", "do", "return", "throw", "case",
+		"function", "class", "new", "typeof", "void", "delete", "in", "of", "instanceof", "var", "let",
+		"const", "import", "export", "default", "await", "yield", "extends", "super", "this", "async", "static":
+		return true
+	}
+	return false
+}
+
+// methodBodyAt recognises key(params){body}, [computed](params){body} and their get/set/async/*
+// forms at token i, returning the body's brace indices.
+func (a *webJSAgenRewriter) methodBodyAt(i, from, to int) (bOpen, bClose int, ok bool) {
+	if i < from || i >= to || !a.methodPosition(i, from) {
+		return 0, 0, false
+	}
+	k := i
+	if a.isWord(k, "get") || a.isWord(k, "set") {
+		k++
+	} else if a.isWord(k, "async") {
+		if k+1 >= to || a.isWord(k+1, "function") || a.isPunct(k+1, "*") {
+			return 0, 0, false
+		}
+		k++
+	} else if a.isPunct(k, "*") {
+		k++
+	}
+	if k >= to {
+		return 0, 0, false
+	}
+	switch {
+	case a.isPunct(k, "["):
+		m := int(a.toks[k].match)
+		if m < 0 || m >= to {
+			return 0, 0, false
+		}
+		k = m + 1
+	case a.toks[k].kind == webJSModIdent:
+		if webJSAgenReserved(a.text(k)) {
+			return 0, 0, false
+		}
+		k++
+	case a.toks[k].kind == webJSModPrivate || a.toks[k].kind == webJSModString || a.toks[k].kind == webJSModNumber:
+		k++
+	default:
+		return 0, 0, false
+	}
+	if k >= to || !a.isPunct(k, "(") {
+		return 0, 0, false
+	}
+	cp := int(a.toks[k].match)
+	if cp < 0 || cp >= to || cp+1 >= to || !a.isPunct(cp+1, "{") {
+		return 0, 0, false
+	}
+	bc := int(a.toks[cp+1].match)
+	if bc < 0 || bc >= to {
+		return 0, 0, false
+	}
+	return cp + 1, bc, true
+}
+
+// funcRange finds the body braces of a function literal whose `function` token is at i.
+func (a *webJSAgenRewriter) funcRange(i, to int) (bOpen, bClose int, ok bool) {
+	j := i + 1
+	if j < to && a.isPunct(j, "*") {
+		j++
+	}
+	if j < to && a.toks[j].kind == webJSModIdent {
+		j++
+	}
+	if j >= to || !a.isPunct(j, "(") {
+		return 0, 0, false
+	}
+	cp := int(a.toks[j].match)
+	if cp < 0 || cp >= to || cp+1 >= to || !a.isPunct(cp+1, "{") {
+		return 0, 0, false
+	}
+	bc := int(a.toks[cp+1].match)
+	if bc < 0 || bc >= to {
+		return 0, 0, false
+	}
+	return cp + 1, bc, true
+}
+
+// classBody finds the opening brace of a class body.
+func (a *webJSAgenRewriter) classBody(i, to int) (int, bool) {
+	for j := i; j < to; {
+		if a.isPunct(j, "{") {
+			m := int(a.toks[j].match)
+			if m < 0 || m >= to {
+				return 0, false
+			}
+			return j, true
+		}
+		if a.isPunct(j, "(") || a.isPunct(j, "[") {
+			m := int(a.toks[j].match)
+			if m < 0 || m >= to {
+				return 0, false
+			}
+			j = m + 1
+			continue
+		}
+		if a.isPunct(j, ";") {
+			return 0, false
+		}
+		j++
+	}
+	return 0, false
+}
+
+// containsAwait reports whether the token range has an await at its own function level (nested
+// function and class bodies are skipped; arrows inherit the async context).
+func (a *webJSAgenRewriter) containsAwait(from, to int) bool {
+	for i := from; i < to; {
+		if a.isWord(i, "await") && !a.propertyName(i) && !a.isPunct(i+1, ":") {
+			return true
+		}
+		if !a.propertyName(i) {
+			if a.isWord(i, "function") {
+				if _, bc, ok := a.funcRange(i, to); ok {
+					i = bc + 1
+					continue
+				}
+			}
+			if a.isWord(i, "class") && i+1 < to && (a.toks[i+1].kind == webJSModIdent || a.isPunct(i+1, "{")) {
+				if bo, ok := a.classBody(i+1, to); ok {
+					if bc := int(a.toks[bo].match); bc >= 0 && bc < to {
+						i = bc + 1
+						continue
+					}
+				}
+			}
+			if _, bc, ok := a.methodBodyAt(i, from, to); ok {
+				i = bc + 1
+				continue
+			}
+		}
+		i++
+	}
+	return false
+}
+
+// stmtEnd returns the index one past the statement starting at start, or -1 when the statement is
+// not simple enough to bound (a control-flow head as the body).
+func (a *webJSAgenRewriter) stmtEnd(start, limit int) int {
+	if start >= limit {
+		return -1
+	}
+	if a.isPunct(start, "{") {
+		m := int(a.toks[start].match)
+		if m >= 0 && m < limit {
+			return m + 1
+		}
+		return -1
+	}
+	if a.toks[start].kind == webJSModIdent {
+		switch a.text(start) {
+		case "if", "for", "while", "do", "try", "switch", "with", "function", "class":
+			return -1
+		}
+	}
+	for i := start; i < limit; {
+		if a.isPunct(i, ";") {
+			return i + 1
+		}
+		if a.isPunct(i, "}") {
+			return i
+		}
+		if a.isPunct(i, "(") || a.isPunct(i, "[") || a.isPunct(i, "{") {
+			m := int(a.toks[i].match)
+			if m < 0 || m >= limit {
+				return -1
+			}
+			i = m + 1
+			continue
+		}
+		if a.toks[i].kind == webJSModTemplateHead {
+			m := int(a.toks[i].match)
+			if m < 0 || m >= limit {
+				return -1
+			}
+			i = m + 1
+			continue
+		}
+		if i > start && a.toks[i].nl && a.endsExprToken(i-1) && !a.continuesExpr(i) {
+			return i
+		}
+		i++
+	}
+	return limit
+}
+
+// exprEnd returns the end of an assignment expression starting at i (the operand of yield*): it
+// stops at a depth-0 separator that cannot be part of the expression.
+func (a *webJSAgenRewriter) exprEnd(i, limit int) int {
+	start, tern := i, 0
+	for i < limit {
+		t := a.toks[i]
+		if a.isPunct(i, "(") || a.isPunct(i, "[") || a.isPunct(i, "{") {
+			m := int(t.match)
+			if m < 0 || m >= limit {
+				return limit
+			}
+			i = m + 1
+			continue
+		}
+		if t.kind == webJSModTemplateHead {
+			m := int(t.match)
+			if m < 0 || m >= limit {
+				return limit
+			}
+			i = m + 1
+			continue
+		}
+		if t.kind == webJSModPunct {
+			switch a.text(i) {
+			case ";", ",", ")", "]", "}":
+				return i
+			case "?":
+				tern++
+			case ":":
+				if tern == 0 {
+					return i
+				}
+				tern--
+			}
+		}
+		if i > start && t.nl && a.endsExprToken(i-1) && !a.continuesExpr(i) {
+			return i
+		}
+		i++
+	}
+	return limit
+}
+
+// arrowExprEnd returns the end of a concise arrow function body starting at i.
+func (a *webJSAgenRewriter) arrowExprEnd(i, limit int) int {
+	start, tern := i, 0
+	for i < limit {
+		t := a.toks[i]
+		if a.isPunct(i, "(") || a.isPunct(i, "[") || a.isPunct(i, "{") {
+			m := int(t.match)
+			if m < 0 || m >= limit {
+				return limit
+			}
+			i = m + 1
+			continue
+		}
+		if t.kind == webJSModTemplateHead {
+			m := int(t.match)
+			if m < 0 || m >= limit {
+				return limit
+			}
+			i = m + 1
+			continue
+		}
+		if t.kind == webJSModPunct {
+			switch a.text(i) {
+			case ";", ",", ")", "]", "}":
+				return i
+			case "?":
+				tern++
+			case ":":
+				if tern == 0 {
+					return i
+				}
+				tern--
+			}
+		}
+		if i > start && t.nl && a.endsExprToken(i-1) && !a.continuesExpr(i) {
+			return i
+		}
+		i++
+	}
+	return limit
+}
+
+// unaryEnd returns the end of the unary expression starting at i (the operand of await).
+func (a *webJSAgenRewriter) unaryEnd(i, limit int) int {
+	if i >= limit {
+		return i
+	}
+	for i < limit {
+		if a.toks[i].kind == webJSModPunct {
+			switch a.text(i) {
+			case "!", "~", "+", "-", "++", "--":
+				i++
+				continue
+			}
+		}
+		if a.isWord(i, "typeof") || a.isWord(i, "void") || a.isWord(i, "delete") || a.isWord(i, "await") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= limit {
+		return i
+	}
+	if a.isWord(i, "new") && !a.propertyName(i) {
+		if i+2 < limit && a.isPunct(i+1, ".") && a.isWord(i+2, "target") {
+			return i + 3
+		}
+		return a.unaryEnd(i+1, limit)
+	}
+	i = a.primaryEnd(i, limit)
+	for i < limit {
+		t := a.toks[i]
+		if t.kind == webJSModPunct {
+			switch a.text(i) {
+			case ".":
+				if i+1 < limit && (a.toks[i+1].kind == webJSModIdent || a.toks[i+1].kind == webJSModPrivate) {
+					i += 2
+					continue
+				}
+				return i
+			case "?.":
+				if i+1 < limit {
+					if a.isPunct(i+1, "[") || a.isPunct(i+1, "(") {
+						m := int(a.toks[i+1].match)
+						if m >= 0 && m < limit {
+							i = m + 1
+							continue
+						}
+					} else if a.toks[i+1].kind == webJSModIdent || a.toks[i+1].kind == webJSModPrivate {
+						i += 2
+						continue
+					}
+				}
+				return i
+			case "[", "(":
+				m := int(t.match)
+				if m < 0 || m >= limit {
+					return i
+				}
+				i = m + 1
+				continue
+			case "++", "--":
+				i++
+				continue
+			}
+		}
+		if t.kind == webJSModTemplate || t.kind == webJSModTemplateHead {
+			m := int(t.match)
+			if m < 0 || m >= limit {
+				return i
+			}
+			i = m + 1
+			continue
+		}
+		break
+	}
+	return i
+}
+
+// primaryEnd returns the end of a primary expression (postfix calls and members are handled by unaryEnd).
+func (a *webJSAgenRewriter) primaryEnd(i, limit int) int {
+	if i >= limit {
+		return i
+	}
+	t := a.toks[i]
+	switch t.kind {
+	case webJSModPunct:
+		if p := a.text(i); p == "(" || p == "[" || p == "{" {
+			if m := int(t.match); m >= 0 && m < limit {
+				return m + 1
+			}
+		}
+		return i
+	case webJSModTemplateHead:
+		if m := int(t.match); m >= 0 && m < limit {
+			return m + 1
+		}
+		return i + 1
+	case webJSModIdent:
+		w := a.text(i)
+		if w == "function" {
+			if _, bc, ok := a.funcRange(i, limit); ok {
+				return bc + 1
+			}
+			return i + 1
+		}
+		if w == "class" && i+1 < limit && (a.toks[i+1].kind == webJSModIdent || a.isPunct(i+1, "{")) {
+			if bo, ok := a.classBody(i+1, limit); ok {
+				if bc := int(a.toks[bo].match); bc >= 0 && bc < limit {
+					return bc + 1
+				}
+			}
+			return i + 1
+		}
+		if w == "async" && i+1 < limit && !a.toks[i+1].nl {
+			if a.isWord(i+1, "function") {
+				return a.primaryEnd(i+1, limit)
+			}
+			after := -1
+			if a.isPunct(i+1, "(") {
+				if m := int(a.toks[i+1].match); m >= 0 && m < limit {
+					after = m + 1
+				}
+			} else if a.toks[i+1].kind == webJSModIdent {
+				after = i + 2
+			}
+			if after > 0 && after < limit && a.isPunct(after, "=>") {
+				if after+1 < limit && a.isPunct(after+1, "{") {
+					if m := int(a.toks[after+1].match); m >= 0 && m < limit {
+						return m + 1
+					}
+				}
+				return a.arrowExprEnd(after+1, limit)
+			}
+		}
+		return i + 1
+	case webJSModNumber, webJSModString, webJSModRegex, webJSModTemplate, webJSModPrivate:
+		return i + 1
+	}
+	return i + 1
+}

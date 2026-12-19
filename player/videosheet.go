@@ -363,7 +363,7 @@ func videoSheetStatusLine(ids []videoSheetRowID, item int) string {
 	}
 	switch ids[item] {
 	case vsRowSponsor:
-		return "SponsorBlock is the crowd's list of sponsor, intro and outro segments"
+		return videoSponsorStatusLine()
 	case vsRowBlockChannel:
 		return videoBlockChannelRowSummary()
 	case vsRowRepeat:
@@ -503,9 +503,9 @@ func videoSettingsActivate(idx int) {
 		on := !videoSponsorEnabled()
 		videoSponsorSetEnabled(on)
 		if on {
-			// A page that was never asked (the switch was off, or nothing an
-			// earlier play asked for is left) asks again now.
-			videoSponsorForgetPage(videoCurrentPageURL())
+			// A video whose earlier fetch failed asks again now instead of
+			// waiting out the retry; a cached list is already in memory.
+			videoSponsorRetryNow(videoSponsorPageID(videoCurrentPageURL()))
 			ShowToast("Sponsor segments are skipped (SponsorBlock)", ToastKindInfo)
 			return
 		}

@@ -196,10 +196,14 @@ func helpTipPick(day int, keyboard, handheld bool) int {
 }
 
 // helpTipsEnabled reads the "Show tips" switch (main thread): on unless
-// switched off.
+// switched off. The Essentials look keeps Home plain and says so instead
+// (themeessentials.go).
 func helpTipsEnabled(c *Config) bool {
 	if c == nil {
 		return true
+	}
+	if essentialsOn(c) {
+		return false
 	}
 	if v, ok := c.Variables.Custom[helpTipsSetting]; ok {
 		return coerceBool(v)
@@ -317,6 +321,9 @@ func helpHideTodaysTip(c *Config) {
 
 // helpTipsDetail is the line under the Settings switch.
 func helpTipsDetail(c *Config) string {
+	if essentialsOn(c) {
+		return "Off: the Essentials look keeps Home plain"
+	}
 	if !helpTipsEnabled(c) {
 		return "Off: Home shows no tip"
 	}
@@ -337,6 +344,14 @@ func homeTipRefresh() {
 		kb = 1
 	}
 	key := day*2 + kb
+	// The key is the whole cache: it has to change whenever the answer would,
+	// so a theme going on or off re-decides the tip instead of waiting for
+	// tomorrow (helpTipsEnabled reads the Essentials look too).
+	tips := 0
+	if helpTipsEnabled(appConfig) {
+		tips = 1
+	}
+	key = key*2 + tips
 	remap := uint32(0)
 	if r := hintRemapNow.Load(); r != nil {
 		remap = r.gen

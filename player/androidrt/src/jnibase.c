@@ -6413,6 +6413,13 @@ IMPL(file_mkdirs) {
     RETZ(stat(filePath(c->self), &st) == 0 && S_ISDIR(st.st_mode));
 }
 IMPL(file_delete) { RETZ(remove(filePath(c->self)) == 0); }
+/* File.renameTo(File): fails as false when the target cannot be written, as
+ * Java's does. SmartTube writes its sidebar data as a temp file and renames
+ * it into place, so a missing renameTo lost the sidebar on every start. */
+IMPL(file_renameTo) {
+    const char *to = ARG(0) ? filePath(ARG(0)) : NULL;
+    RETZ(to && rename(filePath(c->self), to) == 0);
+}
 IMPL(file_createNewFile) {
     FILE *f = fopen(filePath(c->self), "rb");
     if (f) { fclose(f); RETZ(0); return; }
@@ -9033,6 +9040,26 @@ IMPL(res_getDimensionPixelOffset) {
     ResEntry *e = res_get(id, 0);
     RETI(e ? (int)e->dim : 0);
 }
+/* Resources.getFraction(id, base, parentBase): a <fraction> resource is a packed
+ * complex value (signed 24-bit mantissa after the low byte, radix in bits 4-5,
+ * unit in bits 0-3: 0 = fraction of base, 1 = fraction of parentBase). SmartTube
+ * reads its TV card sizes as fractions. */
+static float complexToFloat(uint32_t data) {
+    static const float radixMult[4] = { 1.0f, 1.0f / 128.0f, 1.0f / 32768.0f, 1.0f / 8388608.0f };
+    int32_t mantissa = ((int32_t)data) >> 8;
+    return (float)mantissa * radixMult[(data >> 4) & 3];
+}
+IMPL(res_getFraction) {
+    ApakRes *res = layoutTable();
+    ApakResValue v;
+    float f;
+    int base = (int)c->args[1].i, pbase = (int)c->args[2].i;
+    if (!res) { RETF(0.0f); return; }
+    memset(&v, 0, sizeof v);
+    if (apak_resValue(res, (uint32_t)c->args[0].i, &v) != 0 || v.type != 0x06) { RETF(0.0f); return; }
+    f = complexToFloat(v.data);
+    RETF((v.data & 0xf) == 1 ? f * (float)pbase : f * (float)base);
+}
 IMPL(res_getColor) {
     int id = (int)c->args[0].i;
     ResEntry *e = res_get(id, 0);
@@ -9353,6 +9380,7 @@ IMPL(res_getDrawable) {
         if (ld && ls) {
             ls->count = 1;
             ls->layers = (ApakJObject **)calloc(1, sizeof *ls->layers);
+            ls->ids = (int *)calloc(1, sizeof *ls->ids);
             if (ls->layers && child) ls->layers[0] = apak_jniRetain(child);
             apak_jniSetPayload(ld, ls, layerStateFree);
             if (e) e->drawable = ld;
@@ -19503,6 +19531,28 @@ IMPL(field_getType) {
     }
 }
 IMPL(field_getModifiers) { RETI(1); }
+/* Field.set(Object, Object): the write side of Field.get. A primitive field's
+ * value arrives boxed (Integer.valueOf(1), Boolean.TRUE); it is unboxed from
+ * the wrapper's own `value` field, the way Constructor.newInstance does with
+ * its arguments. A null target writes a static field, as Java's Field.set
+ * does. Reflection is how SmartTube's player settings inject their values. */
+IMPL(field_set) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    ApakJObject *target = ARG(0), *val = ARG(1);
+    ApakJValue v;
+    char t = 'L';
+    if (!fd) return;
+    memset(&v, 0, sizeof v);
+    if (target && apak_jniFieldType(target, fd->owner, fd->name, &t) != 0)
+        t = fd->sig && fd->sig[0] ? fd->sig[0] : 'L';
+    if (t == 'L' || t == '[') {
+        v.l = val;
+    } else if (val) {
+        if (apak_jniFieldGet(val, "value", &v) != 0) memset(&v, 0, sizeof v);
+    }
+    if (!target) apak_jniStaticSet(fd->owner, fd->name, v);
+    else apak_jniFieldSet(target, fd->name, v);
+}
 /* setAccessible is a no-op: every field this runtime can resolve is readable
  * and writable already, and the runtime has no security manager. */
 IMPL(field_setAccessible) { (void)c; }
@@ -19736,6 +19786,7 @@ static const ApakJMethodDef kField[] = {
     M("getName", "()Ljava/lang/String;", field_getName),
     M("getType", "()Ljava/lang/Class;", field_getType),
     M("getModifiers", "()I", field_getModifiers),
+    M("set", "(Ljava/lang/Object;Ljava/lang/Object;)V", field_set),
     M("setAccessible", "(Z)V", field_setAccessible), END,
 };
 static const ApakJMethodDef kConstructor[] = {
@@ -22585,6 +22636,7 @@ static const ApakJMethodDef kFile[] = {
     M("exists", "()Z", file_exists), M("isDirectory", "()Z", file_isDir), M("isFile", "()Z", file_isFile),
     M("canRead", "()Z", file_exists), M("canWrite", "()Z", file_exists), M("length", "()J", file_length),
     M("mkdirs", "()Z", file_mkdirs), M("mkdir", "()Z", file_mkdirs), M("delete", "()Z", file_delete),
+    M("renameTo", "(Ljava/io/File;)Z", file_renameTo),
     M("createNewFile", "()Z", file_createNewFile),
     M("list", "()[Ljava/lang/String;", file_list), M("listFiles", "()[Ljava/io/File;", file_listFiles),
     M("getTotalSpace", "()J", file_total),
@@ -23805,7 +23857,11 @@ static const ApakJMethodDef kPackageManager[] = {
       "(Landroid/content/pm/PackageManager$ApplicationInfoFlags;)Ljava/util/List;", pm_emptyList),
     M("getInstalledPackages", "(I)Ljava/util/List;", pm_emptyList),
     M("getInstalledPackages",
-      "(Landroid/content/pm/PackageManager$PackageInfoFlags;)Ljava/util/List;", pm_emptyList), END,
+      "(Landroid/content/pm/PackageManager$PackageInfoFlags;)Ljava/util/List;", pm_emptyList),
+    M("getServiceInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ServiceInfo;", ret_null),
+    M("getServiceInfo",
+      "(Landroid/content/ComponentName;Landroid/content/pm/PackageManager$ComponentInfoFlags;)Landroid/content/pm/ServiceInfo;",
+      ret_null), END,
 };
 static const ApakJFieldDef kPackageInfoFields[] = {
     F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
@@ -23894,6 +23950,7 @@ static const ApakJMethodDef kResources[] = {
     M("getValue", "(ILandroid/util/TypedValue;Z)V", res_getValue),
     M("getDimension", "(I)F", res_getDimension), M("getDimensionPixelSize", "(I)I", res_getDimensionPixelSize),
     M("getDimensionPixelOffset", "(I)I", res_getDimensionPixelOffset),
+    M("getFraction", "(III)F", res_getFraction),
     M("getColor", "(I)I", res_getColor), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", res_getDrawable),
     M("getColor", "(ILandroid/content/res/Resources$Theme;)I", res_getColor_theme),
     M("getColorStateList", "(I)Landroid/content/res/ColorStateList;", res_getColorStateList),
@@ -25515,6 +25572,7 @@ static const ApakJMethodDef kPaint[] = {
     M("setStrokeCap", "(Landroid/graphics/Paint$Cap;)V", paint_setStrokeCap),
     M("setStrokeJoin", "(Landroid/graphics/Paint$Join;)V", paint_setStrokeJoin),
     M("setStrokeMiter", "(F)V", paint_setStrokeMiter),
+    M("setFilterBitmap", "(Z)V", obj_noop), M("isFilterBitmap", "()Z", act_true),
     M("getColor", "()I", paint_getColor), M("setXfermode", "(Landroid/graphics/Xfermode;)Landroid/graphics/Xfermode;", paint_setXfermode),
     M("setTypeface", "(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", paint_setTypeface),
     M("getTypeface", "()Landroid/graphics/Typeface;", paint_getTypeface),
@@ -27334,12 +27392,59 @@ IMPL(layer_setDrawable) {
     if (old) apak_jniRelease(old);
     RETO(d);
 }
+/* LayerDrawable layer ids: Leanback's BackgroundManager names its backdrop and
+ * scrim layers by id and replaces them through setDrawableByLayerId; the ids
+ * were stored but had no reader or writer, so the backdrop never appeared. */
+IMPL(layer_getId) {
+    LayerState *ls = layerOf(c->self, 0);
+    int idx = (int)c->args[0].i;
+    RETI(ls && ls->ids && idx >= 0 && idx < ls->count ? ls->ids[idx] : 0);
+}
+IMPL(layer_setId) {
+    LayerState *ls = layerOf(c->self, 1);
+    int idx = (int)c->args[0].i;
+    if (!ls || idx < 0) return;
+    while (ls->count <= idx) {
+        if (layerAdd(ls, NULL) < 0) return;
+    }
+    if (!ls->ids) {
+        ls->ids = (int *)calloc((size_t)(ls->cap ? ls->cap : 1), sizeof *ls->ids);
+        if (!ls->ids) return;
+    }
+    ls->ids[idx] = (int)c->args[1].i;
+}
+IMPL(layer_setDrawableByLayerId) {
+    LayerState *ls = layerOf(c->self, 0);
+    int id = (int)c->args[0].i, i;
+    ApakJObject *d = ARG(1), *old;
+    if (!ls || !ls->ids) { RETZ(0); return; }
+    for (i = 0; i < ls->count; i++) {
+        if (ls->ids[i] != id) continue;
+        old = ls->layers[i];
+        ls->layers[i] = d ? apak_jniRetain(d) : NULL;
+        if (old) apak_jniRelease(old);
+        RETZ(1);
+        return;
+    }
+    RETZ(0);
+}
+IMPL(layer_findDrawableByLayerId) {
+    LayerState *ls = layerOf(c->self, 0);
+    int id = (int)c->args[0].i, i;
+    if (ls && ls->ids)
+        for (i = 0; i < ls->count; i++)
+            if (ls->ids[i] == id) { RETO(ls->layers[i]); return; }
+    RETO(NULL);
+}
 static const ApakJMethodDef kLayerDrawable[] = {
     M("<init>", "()V", layer_init),
     M("<init>", "([Landroid/graphics/drawable/Drawable;)V", layer_init_array),
     M("getNumberOfLayers", "()I", layer_getCount), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", layer_getDrawable),
     M("addLayer", "(Landroid/graphics/drawable/Drawable;)I", layer_addLayer),
     M("setDrawable", "(ILandroid/graphics/drawable/Drawable;)Landroid/graphics/drawable/Drawable;", layer_setDrawable),
+    M("getId", "(I)I", layer_getId), M("setId", "(II)V", layer_setId),
+    M("setDrawableByLayerId", "(ILandroid/graphics/drawable/Drawable;)Z", layer_setDrawableByLayerId),
+    M("findDrawableByLayerId", "(I)Landroid/graphics/drawable/Drawable;", layer_findDrawableByLayerId),
     M("setLayerInset", "(IIIII)V", obj_noop), M("setOpacity", "(I)V", obj_noop),
     M("setColorFilter", "(Landroid/graphics/ColorFilter;)V", obj_noop),
     M("mutate", "()Landroid/graphics/drawable/Drawable;", obj_ret_self), END,
@@ -33868,6 +33973,7 @@ static const ApakJMethodDef kFragment[] = {
     M("getTag", "()Ljava/lang/String;", ret_null),
     M("isAdded", "()Z", dlg_frag_true),
     M("isVisible", "()Z", dlg_frag_true),
+    M("isResumed", "()Z", dlg_frag_true), M("isDetached", "()Z", act_false),
     M("onAttach", "(Landroid/app/Activity;)V", dlg_frag_noop),
     M("onCreateDialog", "(Landroid/os/Bundle;)Landroid/app/Dialog;", dlg_frag_retNull),
     M("onCreate", "(Landroid/os/Bundle;)V", dlg_frag_noop),
@@ -38060,8 +38166,142 @@ IMPL(system_getenv) {
     c->ret.l = propsGet(sysProps(), ARG(0));
     return;
 }
+/* Properties.load(InputStream): a properties file is a list of `key=value` lines
+ * with `#`/`!` comments, `=`, `:` or whitespace separators, backslash escapes
+ * (including \uXXXX) and a trailing backslash joining the next physical line.
+ * SmartTube reads its sidebar data and several bundled settings files this way;
+ * without it load() left every property unset. The stream is read in bounded
+ * chunks through its own read(byte[], int, int) up to 4 MiB. */
+static void propEscape(const char *s, size_t n, char *out, size_t cap) {
+    size_t i = 0, o = 0;
+    while (i < n && o + 1 < cap) {
+        char ch = s[i++];
+        if (ch != '\\' || i >= n) {
+            out[o++] = ch;
+            continue;
+        }
+        ch = s[i++];
+        switch (ch) {
+        case 't': out[o++] = '\t'; break;
+        case 'n': out[o++] = '\n'; break;
+        case 'r': out[o++] = '\r'; break;
+        case 'f': out[o++] = '\f'; break;
+        case 'u':
+            if (i + 4 <= n) {
+                unsigned v = 0;
+                int k;
+                for (k = 0; k < 4; k++) {
+                    char h = s[i + (size_t)k];
+                    v = (v << 4) | (unsigned)((h >= '0' && h <= '9') ? h - '0'
+                                             : (h >= 'a' && h <= 'f') ? h - 'a' + 10
+                                             : (h >= 'A' && h <= 'F') ? h - 'A' + 10 : 0);
+                }
+                i += 4;
+                if (v < 0x80) {
+                    out[o++] = (char)v;
+                } else if (v < 0x800 && o + 2 < cap) {
+                    out[o++] = (char)(0xc0 | (v >> 6));
+                    out[o++] = (char)(0x80 | (v & 0x3f));
+                } else if (o + 3 < cap) {
+                    out[o++] = (char)(0xe0 | (v >> 12));
+                    out[o++] = (char)(0x80 | ((v >> 6) & 0x3f));
+                    out[o++] = (char)(0x80 | (v & 0x3f));
+                }
+            }
+            break;
+        default: out[o++] = ch; break;
+        }
+    }
+    out[o] = 0;
+}
+static void propsAddLine(ApakJObject *props, const char *line, size_t n) {
+    size_t i = 0, ks, ke, vs, ve;
+    char kb[1024], vb[4096];
+    ApakJObject *ko, *vo;
+    while (i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\f')) i++;
+    if (i >= n || line[i] == '#' || line[i] == '!') return;
+    ks = i;
+    while (i < n && line[i] != '=' && line[i] != ':' && line[i] != ' ' && line[i] != '\t' && line[i] != '\f') {
+        if (line[i] == '\\' && i + 1 < n) i++;
+        i++;
+    }
+    ke = i;
+    while (i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\f')) i++;
+    if (i < n && (line[i] == '=' || line[i] == ':')) i++;
+    while (i < n && (line[i] == ' ' || line[i] == '\t' || line[i] == '\f')) i++;
+    vs = i;
+    ve = n;
+    while (ve > vs && (line[ve - 1] == ' ' || line[ve - 1] == '\t' || line[ve - 1] == '\f' || line[ve - 1] == '\r')) ve--;
+    if (ke == ks) return;
+    propEscape(line + ks, ke - ks, kb, sizeof kb);
+    propEscape(line + vs, ve - vs, vb, sizeof vb);
+    ko = apak_jniNewString(kb);
+    vo = apak_jniNewString(vb);
+    if (ko && vo) propsPut(props, ko, vo);
+}
+IMPL(props_load) {
+    ApakJObject *in = ARG(0), *buf;
+    unsigned char *data = NULL;
+    size_t len = 0, cap = 0, start = 0, i;
+    if (!in) return;
+    buf = apak_jniNewArray('B', 4096, NULL);
+    if (!buf) return;
+    for (;;) {
+        ApakJValue a[3], ret;
+        const unsigned char *src;
+        int32_t total, n = 0;
+        char type;
+        memset(a, 0, sizeof a);
+        a[0].l = buf;
+        a[1].i = 0;
+        a[2].i = 4096;
+        memset(&ret, 0, sizeof ret);
+        if (apak_jniCallMethod(c->env, in, "read", "([BII)I", a, &ret) != 0) break;
+        n = ret.i;
+        if (n <= 0) break;
+        if (len + (size_t)n > 4u * 1024u * 1024u) break;
+        if (len + (size_t)n > cap) {
+            size_t nc = cap ? cap : 8192;
+            unsigned char *nd;
+            while (nc < len + (size_t)n) nc *= 2;
+            nd = (unsigned char *)realloc(data, nc);
+            if (!nd) break;
+            data = nd;
+            cap = nc;
+        }
+        src = (const unsigned char *)apak_jniArrayData(buf, &total, &type);
+        if (!src) break;
+        memcpy(data + len, src, (size_t)n);
+        len += (size_t)n;
+    }
+    if (!data) return;
+    /* Logical lines: a final unescaped backslash joins the next physical line. */
+    for (i = 0; i <= len; i++) {
+        int eol = i == len || data[i] == '\n' || data[i] == '\r';
+        if (!eol) continue;
+        {
+            size_t end = i, bs = 0, k;
+            if (end > start) {
+                bs = end - 1;
+                while (bs > start && data[bs - 1] == '\\') bs--;
+            }
+            if (i < len && ((end - bs) % 2 == 1) && data[end - 1] == '\\') {
+                /* Continuation: skip the backslash and the newline, keep reading. */
+                data[end - 1] = ' ';
+                if (data[i] == '\r' && i + 1 < len && data[i + 1] == '\n') i++;
+                continue;
+            }
+            (void)k;
+            propsAddLine(c->self, (const char *)data + start, end - start);
+        }
+        if (i < len && data[i] == '\r' && i + 1 < len && data[i + 1] == '\n') i++;
+        start = i + 1;
+    }
+    free(data);
+}
 static const ApakJMethodDef kPropertiesLate[] = {
     M("<init>", "()V", props_init),
+    M("load", "(Ljava/io/InputStream;)V", props_load),
     M("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", props_getProperty),
     M("getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", props_getProperty),
     M("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", props_setProperty),
@@ -40747,7 +40987,7 @@ static const ApakJMethodDef kLruCache[] = {
 IMPL(class_isMemberClass) {
     const char *n = apak_jniClassName(apak_jniAsClass(c->self));
     const char *d = n ? strrchr(n, '$') : NULL;
-    if (!d || !d[1]) RETZ(0);
+    if (!d || !d[1]) { RETZ(0); return; }
     RETZ(!(d[1] >= '0' && d[1] <= '9'));
 }
 IMPL(class_isAnonymous) {
@@ -40759,9 +40999,9 @@ IMPL(class_getDeclaring) {
     const char *n = apak_jniClassName(apak_jniAsClass(c->self));
     char buf[300];
     const char *d = n ? strrchr(n, '$') : NULL;
-    if (!d || d == n) RETO(NULL);
+    if (!d || d == n) { RETO(NULL); return; }
     snprintf(buf, sizeof buf, "%.*s", (int)(d - n), n);
-    if (!apak_jniClassIsDefined(buf) && !classForNamePlatform(buf)) RETO(NULL);
+    if (!apak_jniClassIsDefined(buf) && !classForNamePlatform(buf)) { RETO(NULL); return; }
     RETO((ApakJObject *)apak_jniLoadClass(buf));
 }
 IMPL(class_getResourceAsStream) {
@@ -40771,7 +41011,7 @@ IMPL(class_getResourceAsStream) {
     size_t len = 0;
     Bais *s;
     ApakJObject *o;
-    if (!name) RETO(NULL);
+    if (!name) { RETO(NULL); return; }
     while (*name == '/') name++;
     bytes = layoutBytes(name, &len);
     if (!bytes) { snprintf(path, sizeof path, "assets/%s", name); bytes = layoutBytes(path, &len); }
@@ -41140,19 +41380,70 @@ IMPL(xmlpull_attrValueAt) {
         RETS(num);
     }
 }
+/* One attribute by name (and namespace, when given). A compiled attribute's raw
+ * string is its readable value; a typed one without a raw string answers its
+ * boolean or integer text, as XmlPullParser.getAttributeValue does. */
+static const ApakXmlAttr *xmlAttrByName(const ApakXmlNode *n, const char *ns, const char *name) {
+    int i;
+    if (!n || !name) return NULL;
+    for (i = 0; i < n->nattrs; i++) {
+        const ApakXmlAttr *a = &n->attrs[i];
+        if (strcmp(a->name, name) != 0) continue;
+        if (ns && *ns && strcmp(a->ns, ns) != 0) continue;
+        return a;
+    }
+    return NULL;
+}
+static ApakJObject *xmlAttrValueObj(const ApakXmlAttr *a) {
+    char num[32];
+    if (!a) return NULL;
+    if (a->str[0]) return apak_jniNewString(a->str);
+    if (a->type == 0x03) return apak_jniNewString(a->data ? "true" : "false");
+    snprintf(num, sizeof num, "%d", (int)a->data);
+    return apak_jniNewString(num);
+}
 IMPL(xmlpull_attrValueName) {
     const ApakXmlNode *n = xmlPullNode(xmlPullOf(c->self));
-    const char *name = ARGS(1);
-    const ApakXmlAttr *a = n && name ? apak_xmlAttr(n, 0, name) : NULL;
-    if (a) {
-        if (a->str[0]) RETS(a->str);
-        else {
-            char num[32];
-            snprintf(num, sizeof num, "%d", (int)a->data);
-            RETS(num);
-        }
-    }
+    const ApakXmlAttr *a = xmlAttrByName(n, ARGS(0), ARGS(1));
+    RETO(xmlAttrValueObj(a));
 }
+/* android.util.AttributeSet: the compiled-XML attribute set a layout inflater
+ * hands out and an app reads by name. It holds the same ApakXmlPull payload as
+ * the pull parser (a node without a document). */
+IMPL(attrset_getAttributeValue) {
+    ApakXmlPull *x = xmlPullOf(c->self);
+    const ApakXmlNode *n = xmlPullNode(x);
+    const ApakXmlAttr *a = xmlAttrByName(n, ARGS(0), ARGS(1));
+    RETO(xmlAttrValueObj(a));
+}
+IMPL(attrset_getAttributeValueAt) {
+    const ApakXmlAttr *a = xmlPullAttr(xmlPullOf(c->self), (int)c->args[0].i);
+    RETO(xmlAttrValueObj(a));
+}
+IMPL(attrset_getAttributeCount) {
+    const ApakXmlNode *n = xmlPullNode(xmlPullOf(c->self));
+    RETI(n ? n->nattrs : 0);
+}
+IMPL(attrset_getAttributeName) {
+    const ApakXmlAttr *a = xmlPullAttr(xmlPullOf(c->self), (int)c->args[0].i);
+    RETO(a ? apak_jniNewString(a->name) : NULL);
+}
+IMPL(attrset_getAttributeNameResource) {
+    const ApakXmlAttr *a = xmlPullAttr(xmlPullOf(c->self), (int)c->args[0].i);
+    RETI(a ? (int)a->nameId : 0);
+}
+IMPL(attrset_getAttributeResourceValue) {
+    const ApakXmlAttr *a = xmlPullAttr(xmlPullOf(c->self), (int)c->args[0].i);
+    RETI(a && a->type == 0x01 ? (int)a->data : (int)c->args[1].i);
+}
+static const ApakJMethodDef kAttributeSet[] = {
+    M("getAttributeValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", attrset_getAttributeValue),
+    M("getAttributeValue", "(I)Ljava/lang/String;", attrset_getAttributeValueAt),
+    M("getAttributeCount", "()I", attrset_getAttributeCount),
+    M("getAttributeName", "(I)Ljava/lang/String;", attrset_getAttributeName),
+    M("getAttributeNameResource", "(I)I", attrset_getAttributeNameResource),
+    M("getAttributeResourceValue", "(II)I", attrset_getAttributeResourceValue), END,
+};
 IMPL(xmlpull_attrNamespace) {
     const ApakXmlAttr *a = xmlPullAttr(xmlPullOf(c->self), (int)c->args[0].i);
     if (a && a->ns[0]) RETS(a->ns);
@@ -41228,6 +41519,7 @@ static const ApakJMethodDef kXmlStatics[] = {
     END,
 };
 static const ApakJClassDef kXmlClasses[] = {
+    { "android/util/AttributeSet", "java/lang/Object", kAttributeSet, NULL },
     { "org/xmlpull/v1/XmlPullParser", "java/lang/Object", kXmlPullParser, NULL },
     { "android/content/res/XmlResourceParser", "java/lang/Object", kXmlPullParser, NULL },
     { "android/util/Xml", "java/lang/Object", kXmlStatics, NULL },

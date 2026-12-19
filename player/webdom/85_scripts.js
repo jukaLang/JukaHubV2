@@ -698,7 +698,11 @@ function modNamespaceFor(m) {
   return new Proxy(target, {
     get: function (t, k, recv) {
       var v = Reflect.get(t, k, recv);
-      if (m.bodyRan || typeof k === 'symbol' || v !== undefined || k === 'then') return v;
+      // expReady: the module's prologue has registered its exports, so a name that is not on the
+      // namespace is not exported at all (an optional chunk export like rspack's __rspack_esm_runtime,
+      // read through a module's own namespace import while its body runs) — undefined, not a stub that
+      // throws "its module has not run" when the page calls it.
+      if (m.bodyRan || m.expReady || typeof k === 'symbol' || v !== undefined || k === 'then') return v;
       return stubs[k] || (stubs[k] = modForwardStub(t, k));
     }
   });
@@ -734,7 +738,7 @@ function modGet(url, type) {
   if (!m) {
     m = modRecords[key] = {
       url: url, base: '', type: type || '', state: 'new', ns: null, nsTarget: null, deps: [], code: null,
-      done: false, evaluating: false, bodyRan: false, error: null, promise: null, factory: null, evalPromise: null
+      done: false, evaluating: false, bodyRan: false, expReady: false, error: null, promise: null, factory: null, evalPromise: null
     };
     m.ns = modNamespaceFor(m);
   }
@@ -798,15 +802,18 @@ function modContext(m) {
     exp: function (map) {
       var keys = Object.keys(map);
       for (var i = 0; i < keys.length; i++) modExport(m, keys[i], map[keys[i]]);
+      m.expReady = true;
     },
     reexp: function (i, map) {
       var d = m.deps[i];
+      m.expReady = true;
       if (!d) return;
       var keys = Object.keys(map);
       for (var j = 0; j < keys.length; j++) modExport(m, keys[j], modReexport(d, map[keys[j]]));
     },
     star: function (i) {
       var d = m.deps[i];
+      m.expReady = true;
       if (!d) return;
       var keys = Object.keys(d.nsTarget);
       for (var j = 0; j < keys.length; j++) {

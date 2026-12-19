@@ -1,22 +1,22 @@
 package main
 
 // yttube.go — asking for what the player and the Media screen show around a
-// YouTube video: the videos beside it, its chapters, its channel, the
-// stretches SponsorBlock lists for it, and a channel's uploads.
+// YouTube video: the videos beside it, its chapters, its channel, and a
+// channel's uploads.
 //
 // The stream path (youtubenative.go, yt-dlp) answers "what do I play". This
 // file answers what SmartTube made people expect next to that: what to watch
-// afterwards, where the sponsor read ends, who made the video and what else
-// they made. None of it needs an account: the watch page's "next" answer and a
-// channel's Videos tab are what the site sends any visitor, a channel's feed
-// is public Atom, and SponsorBlock is asked by hash prefix (sponsorblock.go).
+// afterwards, where the chapters are, who made the video and what else they
+// made. None of it needs an account: the watch page's "next" answer and a
+// channel's Videos tab are what the site sends any visitor, and a channel's
+// feed is public Atom. SponsorBlock's lists live in videosponsor.go.
 //
 // Everything here is optional to playback. A request that fails leaves a
 // video without chapters or suggestions, never without a picture; it is
 // logged, remembered for a couple of minutes so a bad network is not asked on
 // every frame, and tried again later. Answers are kept in the shared cache —
-// a video's suggestions for hours, its segments for a day — so resuming a
-// video, or opening Media again, costs no request.
+// a video's suggestions for hours — so resuming a video, or opening Media
+// again, costs no request.
 //
 // Threading: the ytTube table is the main thread's. A request runs on its own
 // goroutine and hands its answer over with tbxPost, like every other fetch
@@ -25,14 +25,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -41,7 +38,7 @@ const (
 	// ytTubeMaxBody caps a page answer. A "next" answer is 300–900 KB; a
 	// broken one must not become a multi-megabyte allocation.
 	ytTubeMaxBody = int64(6 << 20)
-	// ytTubeSmallBody caps a feed, a segment list and a suggestion list.
+	// ytTubeSmallBody caps a feed and a suggestion list.
 	ytTubeSmallBody = int64(1 << 20)
 	// ytTubeTimeout bounds one request of this file.
 	ytTubeTimeout = 15 * time.Second
@@ -50,17 +47,9 @@ const (
 	// ytExtrasRetryAfter is how long a failed request waits before the next
 	// frame may ask again.
 	ytExtrasRetryAfter = 2 * time.Minute
-	// ytInfoCacheFor and sbCacheFor are how long an answer is reused from the
-	// shared cache: suggestions move slowly, and a video's marked stretches
-	// almost never do.
+	// ytInfoCacheFor is how long a video's suggestions are reused from the
+	// shared cache: suggestions move slowly.
 	ytInfoCacheFor = 6 * time.Hour
-	sbCacheFor     = 24 * time.Hour
-
-	// sbEndpoint is SponsorBlock's hash-prefix lookup.
-	sbEndpoint = "https://sponsor.ajay.app/api/skipSegments/"
-	// sbHashPrefix is how much of the id's hash is sent: four hex characters,
-	// the shortest the service accepts, so the answer covers the most videos.
-	sbHashPrefix = 4
 
 	// ytChannelVideosParams opens a channel on its Videos tab (the value the
 	// site's own tab link carries).
@@ -84,13 +73,6 @@ type ytExtras struct {
 	info      ytWatchInfo
 	infoState ytLoadState
 	infoAt    time.Time // when its last request ended
-
-	// segs are SponsorBlock's stretches, ordered by start; segDone marks the
-	// ones already jumped (or chosen to be watched) in this viewing.
-	segs     []sbSegment
-	segDone  []bool
-	segState ytLoadState
-	segAt    time.Time
 
 	// votes is Return YouTube Dislike's count for the video (videodislikes.go),
 	// kept beside the watch page's facts so the player shows both from one
@@ -186,33 +168,6 @@ func ytRequestInfo(id string) {
 	}()
 }
 
-// ytRequestSegments asks SponsorBlock for a video's stretches, under the same
-// rules as ytRequestInfo.
-func ytRequestSegments(id string) {
-	e := ytExtrasFor(id)
-	if e == nil || !ytRequestDue(e.segState, e.segAt) {
-		return
-	}
-	e.segState = ytLoading
-	go func() {
-		segs, err := sbLoadSegments(id)
-		tbxPost(func() {
-			e := ytExtrasFor(id)
-			if e == nil {
-				return
-			}
-			e.segAt = time.Now()
-			if err != nil {
-				e.segState = ytFailed
-				logDebug("youtube", "no SponsorBlock answer for %s: %v", id, err)
-				return
-			}
-			e.segs, e.segDone, e.segState = segs, make([]bool, len(segs)), ytLoaded
-			ytTube.gen++
-		})
-	}()
-}
-
 // ytRelatedFor is the list of videos shown beside id, when it is known. It
 // asks for it otherwise (ok false: the list is on its way, or cannot be had
 // right now).
@@ -303,47 +258,6 @@ func ytDropVideo(list []VideoInfo, id string) []VideoInfo {
 		}
 	}
 	return out
-}
-
-// sbLoadSegments returns the stretches SponsorBlock lists for a video, from
-// the cache or the service. A video nobody marked is an empty list, not an
-// error, and is cached like any other answer.
-func sbLoadSegments(id string) ([]sbSegment, error) {
-	key := "sponsorblock:" + id
-	if cached := ytCacheRead(key); len(cached) > 0 {
-		var segs []sbSegment
-		if json.Unmarshal(cached, &segs) == nil {
-			return segs, nil
-		}
-	}
-	if !IsOnline() {
-		return nil, errors.New("not connected")
-	}
-	sum := sha256.Sum256([]byte(id))
-	query := url.Values{}
-	for _, c := range sbCategories {
-		query.Add("category", c.id)
-	}
-	address := sbEndpoint + hex.EncodeToString(sum[:])[:sbHashPrefix] + "?" + query.Encode()
-	ctx, cancel := context.WithTimeout(context.Background(), ytTubeTimeout)
-	defer cancel()
-	data, status, err := ytTubeGet(ctx, address, false, ytTubeSmallBody)
-	if err != nil {
-		return nil, err
-	}
-	segs := []sbSegment{}
-	switch status {
-	case http.StatusOK:
-		segs = append(segs, sbParseSegments(data, id)...)
-	case http.StatusNotFound:
-		// No video with this prefix has a stretch marked.
-	default:
-		return nil, fmt.Errorf("SponsorBlock answered HTTP %d", status)
-	}
-	if raw, err := json.Marshal(segs); err == nil {
-		ytCacheWrite(key, raw, sbCacheFor)
-	}
-	return segs, nil
 }
 
 // ytWebPost sends one request to a page endpoint of the site ("next",

@@ -56,8 +56,10 @@ const (
 	stillLingerMS = 1200
 	// stillSafety is the longest Home goes without a frame.
 	stillSafety = time.Second
-	// stillPollMS is how often the quiet sleep looks for a press.
-	stillPollMS = uint32(12)
+	// stillPollMS is how often the quiet sleep looks for a press. 25 ms
+	// halves the idle wake-ups (from 12 ms) and is still far quicker than a
+	// person can tell when a press is answered.
+	stillPollMS = uint32(25)
 	// stillStickPush is how far a stick must be pushed to count as a press.
 	stillStickPush = 16000
 )

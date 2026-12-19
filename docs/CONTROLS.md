@@ -1568,11 +1568,19 @@ counts** turns it off; off, nothing is sent to Return YouTube Dislike.
 **Skip sponsors** is the sheet's SponsorBlock row: on by default, it asks the
 crowd's SponsorBlock list for the video once and jumps past the segments marked
 sponsor, self-promotion, interaction reminder, intro, outro, preview, recap or
-filler, with a toast naming what it skipped ("Skipped sponsor"). The seek bar
-ticks each segment it has not played yet, so a sponsor read is visible before it
-arrives. A segment is skipped once: seeking back into it stays where you put it,
-and a paused or live video is not moved. The row turns it off, and the choice is
-saved with your settings; nothing is asked from SponsorBlock while it is off.
+filler, with a toast naming what it skipped ("Skipped sponsor"). The question
+carries only a short hash prefix of the video id, so SponsorBlock does not learn
+which video plays; the answer is cached for a day, so a replay starts instantly.
+Touching or overlapping segments go in one jump, and a jump that would save less
+than a second is left alone. The seek bar ticks each unplayed, unskipped segment
+in its SponsorBlock category colour, so a sponsor read is visible before it
+arrives. A segment is skipped once: seeking back into it stays where you put
+it, and a paused or live video is not moved. Starting the video again, or
+letting it end, clears that memory so a rewatch skips again. The row turns it
+off, and the choice is saved with your settings; nothing is asked from
+SponsorBlock while it is off. While the row is selected, the line under the
+list says how many segments are marked, that none are, or that the service
+could not be reached.
 
 **Block channel** is the sheet's row for the video playing: **A** blocks the
 channel that uploaded it, so every video from that channel leaves the lists

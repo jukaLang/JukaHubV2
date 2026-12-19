@@ -13,7 +13,10 @@ package main
 // Only one title scrolls at a time: the state is one key (the text) and the
 // moment it took the focus. A key the screen stops drawing for longer than
 // titleScrollForgetMS starts over when it comes back, so leaving a row and
-// returning to it begins with the pause again.
+// returning to it begins with the pause again. A title scrolls
+// titleScrollMaxCycles rounds and then rests as the ellipsis, asking for no
+// more frames: a long title left focused used to keep the panel drawing for
+// as long as the user looked at a list (battery), and blocked still frames.
 //
 // Frames: the main loop draws at the idle cadence unless something asks for
 // more (adaptive.go). A moving title asks for a frame every titleScrollFrameMS
@@ -47,6 +50,9 @@ const (
 	// titleScrollForgetMS is how long a title may go undrawn before its
 	// scrolling starts over from the pause.
 	titleScrollForgetMS = 600
+	// titleScrollMaxCycles is how many pause → move → hold rounds a focused
+	// title scrolls before it stays ellipsized and stops asking for frames.
+	titleScrollMaxCycles = 2
 )
 
 // titleScroll is the one title that scrolls: its text, when it took the focus
@@ -76,6 +82,15 @@ func titleScrollEnabled(config *Config) bool {
 	return !effectiveReducedMotion(config)
 }
 
+// titleScrollCycleMS is one pause → move → hold round, in milliseconds. Pure.
+func titleScrollCycleMS(overflow int32) uint64 {
+	if overflow <= 0 {
+		return 0
+	}
+	move := uint64(overflow) * 1000 / titleScrollSpeed
+	return uint64(titleScrollDelayMS) + move + uint64(titleScrollHoldMS)
+}
+
 // titleScrollPhase is where a title overflowing its box by overflow pixels
 // stands elapsed milliseconds after it took the focus: the offset to draw it
 // at (0 is the ellipsized start) and whether it is moving. One cycle is the
@@ -85,7 +100,7 @@ func titleScrollPhase(elapsed uint64, overflow int32) (offset int32, moving bool
 		return 0, false
 	}
 	move := uint64(overflow) * 1000 / titleScrollSpeed
-	cycle := titleScrollDelayMS + move + titleScrollHoldMS
+	cycle := uint64(titleScrollDelayMS) + move + uint64(titleScrollHoldMS)
 	t := elapsed % cycle
 	switch {
 	case t < titleScrollDelayMS:
@@ -118,7 +133,12 @@ func titleScrollStep(key string, overflow int32) int32 {
 		titleScroll.key, titleScroll.start = key, now
 	}
 	titleScroll.seen = now
-	offset, moving := titleScrollPhase(now-titleScroll.start, overflow)
+	elapsed := now - titleScroll.start
+	if elapsed >= titleScrollMaxCycles*titleScrollCycleMS(overflow) {
+		// Scrolled enough: show the ellipsized start and ask for no frames.
+		return 0
+	}
+	offset, moving := titleScrollPhase(elapsed, overflow)
 	if moving {
 		requestFrameEvery(titleScrollFrameMS)
 	} else {

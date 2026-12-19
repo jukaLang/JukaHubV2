@@ -9,8 +9,12 @@ import (
 	"github.com/veandco/go-sdl2/ttf"
 )
 
+// onboardingThemeChoices is what the tour's colour step steps through. It is
+// a cycler, so anything added here is a look a first-run player can land on:
+// Essentials (themeessentials.go) is the one that changes what is shown as
+// well as how it looks, so its step says so when it comes up.
 var onboardingThemeChoices = [...]string{
-	"hub", "light", "oled", "ocean", "sunset", "sakura", "nord", "highcontrast",
+	"hub", "light", "oled", "ocean", "sunset", "sakura", "nord", "essentials", "highcontrast",
 }
 
 var onbLayout struct {

@@ -2541,6 +2541,9 @@ func setBuildSections() []setSection {
 					ID: "homeTips", Label: "Show tips", Kind: setKindToggle,
 					Detail: helpTipsDetail,
 					Get:    helpTipsEnabled,
+					// The Essentials look keeps the tip off whatever this says;
+					// Detail is where it says so (themeessentials.go).
+					Disabled: func(c *Config) bool { return essentialsOn(c) },
 					Set: func(c *Config, on bool) {
 						helpSetTipsEnabled(c, on)
 						setToast("Tips on Home: " + setOnOff(on))

@@ -677,6 +677,34 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#e0e0e0",
 		Overlay:       "#101010cc",
 	},
+	// essentials: a quiet, low-chroma slate with no glow of its own. It is
+	// the palette under the Essentials look (themeessentials.go), which keeps
+	// the everyday screens and drops the extras while it is on.
+	"essentials": {
+		Name:          "Essentials",
+		Background:    "#20242b",
+		ButtonColor:   "#2f343d",
+		LabelColor:    "#dfe4ea",
+		InputColor:    "#262b33",
+		Surface:       "#262b33",
+		SurfaceAlt:    "#2f343d",
+		SurfaceRaised: "#3a4049",
+		TextPrimary:   "#e9edf2",
+		TextSecondary: "#c0c7d0",
+		TextTertiary:  "#949ca8",
+		BorderSubtle:  "#e9edf214",
+		BorderDefault: "#454c57",
+		BorderFocus:   "#a9bfd1",
+		Success:       "#93c6a0",
+		Warning:       "#e3c888",
+		Danger:        "#e59696",
+		Info:          "#a9bfd1",
+		Overlay:       "#20242bcc",
+		// The two backdrop lights are only just above the background: this
+		// look has no bloom to look at.
+		Bloom:  "#2a303a",
+		Bloom2: "#2d2b36",
+	},
 	// vaporwave: sunset gradients in neon pink, cyan and lilac.
 	"vaporwave": {
 		Name:          "Vaporwave",
@@ -1524,6 +1552,9 @@ var themeConversionSpecs = []struct {
 	{"convert-minimal", "Minimal UI", "minimal", homeArrangementCarousel, "Just text · no tiles, no art", "#000000", "#000000"},
 	// The Library style dresses the Tabs Home (themelibrary.go).
 	{"convert-library", "Library", "library", homeArrangementTabs, "Featured banner · posters on a boardwalk", "", ""},
+	// Essentials leaves the Home layout alone (empty arrangement): what it
+	// changes is how much of JukaHub is shown at all (themeessentials.go).
+	{"convert-essentials", "Essentials", "essentials", "", "Fewer features · the everyday screens only", "", ""},
 }
 
 func init() {
@@ -1838,7 +1869,7 @@ var themePresetOrder = []string{
 	"cb-deuteranopia", "cb-protanopia", "cb-tritanopia",
 	"anime", "cute", "girly",
 	"sakura", "lavender", "sand", "nord", "gruvbox", "dracula", "matrix",
-	"fallout", "cyberpunk", "mono", "vaporwave", "copper",
+	"fallout", "cyberpunk", "mono", "vaporwave", "copper", "essentials",
 	// The palettes that bring their own backdrop glows.
 	"aurora", "segablue", "dmg", "synthwave", "solarized-light", "paper",
 	"forest", "amber", "oceanglass", "arcade", "eink", "ember", "moss",
@@ -1856,6 +1887,8 @@ var themePresetOrder = []string{
 	"convert-ps5", "convert-ps4", "convert-switch", "convert-switch-dark", "convert-xbox",
 	"convert-ios", "convert-android",
 	"convert-xboxone", "convert-minimal", "convert-library",
+	// The look that tones the interface down (themeessentials.go).
+	"convert-essentials",
 	"convert-aurora", "convert-segablue", "convert-dmg", "convert-synthwave",
 	"convert-nord", "convert-solarized", "convert-paper", "convert-forest",
 	"convert-amber", "convert-oceanglass", "convert-arcade", "convert-eink",

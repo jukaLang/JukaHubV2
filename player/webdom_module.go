@@ -941,16 +941,16 @@ func webJSTransformModule(src string) (code string, imports []webJSImport, err e
 		b.WriteString(entry)
 	}
 	b.WriteString(`]); with (__jh_scope) { return (async function () { "use strict";`)
-	if len(p.exports) > 0 {
-		b.WriteString(" __jh.exp({ ")
-		for k, s := range p.exports {
-			if k > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(s)
+	// Always called, even with no exports: __jh.exp marks the module's names as known (expReady),
+	// so a self-import or cycle sees an unexported name as undefined instead of a forwarding stub.
+	b.WriteString(" __jh.exp({ ")
+	for k, s := range p.exports {
+		if k > 0 {
+			b.WriteString(", ")
 		}
-		b.WriteString(" });")
+		b.WriteString(s)
 	}
+	b.WriteString(" });")
 	for _, list := range [][]string{p.reexps, p.stars} {
 		for _, s := range list {
 			b.WriteByte(' ')

@@ -415,9 +415,15 @@ func formatHomeTabsShown(order []string, hidden map[string]bool) string {
 }
 
 // homeTabsVisible is the tabs the strip shows, in order; never empty.
+// The Essentials look takes its tabs out on the way out (themeessentials.go)
+// and never caches the result, so the stored order is still what comes back
+// when another theme goes on.
 func homeTabsVisible(c *Config) []string {
 	raw := homeTabsCustom(c, homeTabsShownKey)
 	if homeTabs.shownOK && raw == homeTabs.shownRaw && len(homeTabs.shown) > 0 {
+		if essentialsOn(c) {
+			return essentialsFilterTabs(homeTabs.shown)
+		}
 		return homeTabs.shown
 	}
 	order, hidden := parseHomeTabsShown(raw)
@@ -429,6 +435,9 @@ func homeTabsVisible(c *Config) []string {
 	}
 	if len(vis) == 0 {
 		vis = append(vis, homeTabMain)
+	}
+	if essentialsOn(c) {
+		return essentialsFilterTabs(vis)
 	}
 	homeTabs.shown, homeTabs.shownRaw, homeTabs.shownOK = vis, raw, true
 	return vis

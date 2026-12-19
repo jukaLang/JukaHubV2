@@ -1,8 +1,8 @@
 package main
 
-// yttube_parse_test.go — the readers of what the site, its feeds and
-// SponsorBlock send (yttube_parse.go, ytjson.go). The samples are hand-made
-// in the shapes those services use; none was captured from a live answer.
+// yttube_parse_test.go — the readers of what the site and its feeds send
+// (yttube_parse.go, ytjson.go). The samples are hand-made in the shapes those
+// services use; none was captured from a live answer.
 
 import (
 	"strconv"
@@ -235,61 +235,5 @@ func TestYTCountsAndAgesRoundTrip(t *testing.T) {
 	}
 	if got := ytAgeText(now.Unix()+3600, now); got != "" {
 		t.Errorf("a time in the future read %q", got)
-	}
-}
-
-func TestSponsorBlockSegmentsAndSkips(t *testing.T) {
-	answer := `[{"videoID":"ZZZZZZZZZZZ","segments":[{"category":"sponsor","actionType":"skip","segment":[1,2],"UUID":"x"}]},
-{"videoID":"AAAAAAAAAAA","segments":[
- {"category":"outro","actionType":"skip","segment":[580.5,600],"UUID":"d","videoDuration":600},
- {"category":"sponsor","actionType":"skip","segment":[60,90.25],"UUID":"a","videoDuration":600,"votes":3,"locked":0},
- {"category":"selfpromo","actionType":"skip","segment":[90,100],"UUID":"b"},
- {"category":"sponsor","actionType":"mute","segment":[200,210],"UUID":"c"},
- {"category":"poi_highlight","actionType":"poi","segment":[30,30],"UUID":"e"},
- {"category":"filler","actionType":"skip","segment":[300,320],"UUID":"f"},
- {"category":"sponsor","actionType":"skip","segment":[400,400.4],"UUID":"g"},
- {"category":"intro","actionType":"skip","segment":[0,12],"UUID":"h"}]}]`
-	segs := sbParseSegments([]byte(answer), "AAAAAAAAAAA")
-	if len(segs) != 4 {
-		t.Fatalf("want intro, sponsor, self-promotion and end credits, got %d: %+v", len(segs), segs)
-	}
-	if segs[0].Category != "intro" || segs[1].Start != 60 || segs[1].End != 90.25 || segs[3].Category != "outro" {
-		t.Fatalf("segments are not in order of their start: %+v", segs)
-	}
-	if got := sbParseSegments([]byte(`Not Found`), "AAAAAAAAAAA"); len(got) != 0 {
-		t.Fatalf("a refusal was read as %d segments", len(got))
-	}
-
-	done := make([]bool, len(segs))
-	// Sponsors only: the intro plays, and the sponsor and the self-promotion
-	// that overlaps its end go in one jump.
-	if _, _, ok := sbSkipTarget(segs, sbModeSponsors, 3, done); ok {
-		t.Fatal("the intro was skipped at the sponsors-only level")
-	}
-	target, index, ok := sbSkipTarget(segs, sbModeSponsors, 60.2, done)
-	if !ok || index != 1 || target != 100 {
-		t.Fatalf("at 60.2 s the jump is to %.2f (segment %d, %v), want 100", target, index, ok)
-	}
-	sbMarkDone(segs, done, segs[index].Start, target)
-	if !done[1] || !done[2] || done[0] || done[3] {
-		t.Fatalf("the jumped stretches are not the two marked done: %v", done)
-	}
-	// Going back into a stretch already jumped plays it.
-	if _, _, ok := sbSkipTarget(segs, sbModeSponsors, 70, done); ok {
-		t.Fatal("a stretch the viewer went back into was skipped again")
-	}
-	// Everything: the intro goes too, and so do the end credits.
-	if target, _, ok := sbSkipTarget(segs, sbModeAll, 0, done); !ok || target != 12 {
-		t.Fatalf("the intro's jump is to %.2f (%v), want 12", target, ok)
-	}
-	if target, _, ok := sbSkipTarget(segs, sbModeAll, 581, done); !ok || target != 600 {
-		t.Fatalf("the end credits' jump is to %.2f (%v), want 600", target, ok)
-	}
-	// The last second of a stretch is not worth a restart of the decoders.
-	if _, _, ok := sbSkipTarget(segs, sbModeAll, 11.6, done); ok {
-		t.Fatal("a jump was made for the last half second of a stretch")
-	}
-	if _, _, ok := sbSkipTarget(segs, sbModeOff, 60.2, make([]bool, len(segs))); ok {
-		t.Fatal("a stretch was skipped with SponsorBlock off")
 	}
 }

@@ -424,15 +424,16 @@ func startMenuGroups(config *Config) []startMenuGroup {
 
 	// "Screens", not "Scenes": a scene is the config's word for a screen, and
 	// the menu is read by people, not by the config. Plugins lists the
-	// buttons of the plugins that are switched on (plughooks.go). Kiosk and
-	// Kid mode keep the allowed rows and add Unlock (uimode.go).
-	return uiModeStartMenu(config, []startMenuGroup{
+	// buttons of the plugins that are switched on (plughooks.go). Essentials
+	// takes its extra rows out first (themeessentials.go), then Kiosk and Kid
+	// mode keep the allowed rows and add Unlock (uimode.go).
+	return uiModeStartMenu(config, essentialsStartMenu(config, []startMenuGroup{
 		{name: "Screens", icon: "S", items: kept},
 		{name: "Games", icon: "G", items: games},
 		{name: "Tools", icon: "T", items: tools},
 		{name: "Plugins", icon: "P", items: plugStartMenuEntries()},
 		{name: "Device", icon: "D", items: device},
-	})
+	}))
 }
 
 // startMenuSceneGlyphs and startMenuActionGlyphs name the vector icon a Start

@@ -111,6 +111,9 @@ type homeDynSig struct {
 	// low changes when the card crosses the low-space line: Home's card space
 	// tile comes and goes with it (cardspace.go).
 	low bool
+	// ess reports that the Essentials look is on: it takes tiles out of the
+	// list without changing it, so the body has to know (themeessentials.go).
+	ess bool
 }
 
 // homeDyn is the dynamic body's state.
@@ -178,12 +181,17 @@ func (h *HomeLayout) dynCarousel() bool {
 
 // homeLayoutTiles is the list the body shows: the one being edited while
 // edit mode is open, the stored one otherwise. The second result changes
-// whenever the list does.
+// whenever the list does. The Essentials look takes its tiles out of the
+// stored list on the way out (themeessentials.go); Edit Home keeps the whole
+// list, so nothing is lost by it.
 func homeLayoutTiles(config *Config) ([]homeTile, uint64) {
 	if homeEdit.open {
 		return homeEdit.work, homeEdit.gen
 	}
 	tiles := homeTilesCurrent(config)
+	if essentialsOn(config) {
+		tiles = essentialsFilterTiles(tiles)
+	}
 	return tiles, homeTilesGen()
 }
 
@@ -203,7 +211,7 @@ func (h *HomeLayout) dynSync(config *Config) {
 	tiles, gen := homeLayoutTiles(config)
 	sig := homeDynSig{
 		gen: gen, editing: homeEdit.open, empty: len(tiles) == 0,
-		low: cardSpaceLowNow(),
+		low: cardSpaceLowNow(), ess: essentialsOn(config),
 		arr: h.Arrangement, w: h.Width, h: h.Height,
 		style: homeConsoleLook.carousel, sw: h.switchRowSig(),
 	}

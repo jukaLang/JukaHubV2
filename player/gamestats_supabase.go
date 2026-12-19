@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,11 +14,18 @@ const (
 	gameStatsSupabaseKey = "sb_publishable_e070JwxiNVGUt4gRCWmjuw_NqSDrTTG"
 )
 
-var gameStatsSupabaseEnabled bool
+// gameStatsSupabaseBase is the URL the requests go to; tests point it at a
+// local server.
+var gameStatsSupabaseBase = gameStatsSupabaseURL
+
+// gameStatsSupabaseEnabled is set by the connect worker and read by the post
+// workers, so it is atomic. The review sync (game_reviews.go) sets it too when
+// a request reaches Supabase.
+var gameStatsSupabaseEnabled atomic.Bool
 
 func gameStatsSupabaseConnect() {
 	go func() {
-		req, err := http.NewRequest("GET", gameStatsSupabaseURL+"/rest/v1/game_stats?select=game&limit=1", nil)
+		req, err := http.NewRequest("GET", gameStatsSupabaseBase+"/rest/v1/game_stats?select=game&limit=1", nil)
 		if err != nil {
 			return
 		}
@@ -30,7 +38,7 @@ func gameStatsSupabaseConnect() {
 		defer resp.Body.Close()
 		io.Copy(io.Discard, resp.Body)
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			gameStatsSupabaseEnabled = true
+			gameStatsSupabaseEnabled.Store(true)
 			logInfo("gamestats", "supabase connected")
 		} else {
 			logWarn("gamestats", "supabase connect status %d", resp.StatusCode)
@@ -46,14 +54,14 @@ func gameStatsSupabaseHeaders(req *http.Request) {
 
 func gameStatsSupabasePost(path string, body any, prefer string) {
 	go func() {
-		if !gameStatsSupabaseEnabled {
+		if !gameStatsSupabaseEnabled.Load() {
 			return
 		}
 		b, err := json.Marshal(body)
 		if err != nil {
 			return
 		}
-		req, err := http.NewRequest("POST", gameStatsSupabaseURL+path, bytes.NewReader(b))
+		req, err := http.NewRequest("POST", gameStatsSupabaseBase+path, bytes.NewReader(b))
 		if err != nil {
 			return
 		}
@@ -76,14 +84,14 @@ func gameStatsSupabasePost(path string, body any, prefer string) {
 
 func gameStatsSupabasePatch(path string, body any) {
 	go func() {
-		if !gameStatsSupabaseEnabled {
+		if !gameStatsSupabaseEnabled.Load() {
 			return
 		}
 		b, err := json.Marshal(body)
 		if err != nil {
 			return
 		}
-		req, err := http.NewRequest("PATCH", gameStatsSupabaseURL+path, bytes.NewReader(b))
+		req, err := http.NewRequest("PATCH", gameStatsSupabaseBase+path, bytes.NewReader(b))
 		if err != nil {
 			return
 		}

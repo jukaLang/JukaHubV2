@@ -60,14 +60,18 @@ const (
 	// How long the clock stays up: after the last press, after a game hands
 	// the screen back (textures, covers and the page come back at once), and
 	// at the start (the first frames and the start-up work queued behind them).
-	uiBoostPressHold  = 1500 * time.Millisecond
-	uiBoostReturnHold = 4 * time.Second
-	uiBoostStartHold  = 6 * time.Second
+	// Kept short because the clock is battery: each press re-arms the hold, so
+	// a long hold pinned the CPU high for the whole session of browsing menus.
+	uiBoostPressHold  = 900 * time.Millisecond
+	uiBoostReturnHold = 2 * time.Second
+	uiBoostStartHold  = 3 * time.Second
 
 	// uiBoostFloorPct is the floor while boosted, in percent of the table's
-	// top: the lowest level at or above it (1.6 GHz of the Smart Pro's 2 GHz,
-	// 1.4 of a 1.8 GHz Brick), never over the heat dial.
-	uiBoostFloorPct = 75
+	// top: the lowest level at or above it (1.0 GHz of the Smart Pro's 2 GHz,
+	// 0.9 of a 1.8 GHz Brick), never over the heat dial. Still above the
+	// 816 MHz the menus idle at, so a press is answered at once, at about
+	// half the clock (and battery) of the old 75% (1.6 GHz) floor.
+	uiBoostFloorPct = 50
 
 	// uiBoostRetry is how soon a request that could not be served yet is
 	// looked at again: a press that woke the idle screen (the screen in front

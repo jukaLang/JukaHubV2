@@ -287,7 +287,7 @@ func videoChapterMarkVisible(ch ytChapter, duration, played float64) (float64, b
 }
 
 // videoChapterDrawMarks ticks the track where a chapter starts. The notches
-// sit above the track and are quieter than SponsorBlock's accent ticks, so the
+// sit above the track and are quieter than SponsorBlock's coloured ticks, so the
 // two are told apart at a glance (videosponsor.go draws the sponsors). The loop
 // draws without building a list: this runs every frame the chrome is up.
 func videoChapterDrawMarks(renderer *sdl.Renderer, track sdl.Rect, duration, played float64) {

@@ -57,19 +57,22 @@ const (
 
 // gmetaRecord is one game's metadata.
 type gmetaRecord struct {
-	System      string            `json:"system"`
-	Title       string            `json:"title"`
-	CRC         string            `json:"crc,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Genre       string            `json:"genre,omitempty"`
-	Developer   string            `json:"developer,omitempty"`
-	Year        string            `json:"year,omitempty"`
-	Players     string            `json:"players,omitempty"`
-	Rating      int               `json:"rating,omitempty"`
-	Tags        []string          `json:"tags,omitempty"`
-	Notes       string            `json:"notes,omitempty"`
-	Scraped     string            `json:"scraped,omitempty"`
-	Milestones  map[string]string `json:"milestones,omitempty"`
+	System      string `json:"system"`
+	Title       string `json:"title"`
+	CRC         string `json:"crc,omitempty"`
+	Description string `json:"description,omitempty"`
+	Genre       string `json:"genre,omitempty"`
+	Developer   string `json:"developer,omitempty"`
+	Year        string `json:"year,omitempty"`
+	Players     string `json:"players,omitempty"`
+	Rating      int    `json:"rating,omitempty"`
+	// Review is the user's text for Jukahub's shared reviews; Rating and
+	// Review are sent to Supabase when either changes (game_reviews.go).
+	Review     string            `json:"review,omitempty"`
+	Tags       []string          `json:"tags,omitempty"`
+	Notes      string            `json:"notes,omitempty"`
+	Scraped    string            `json:"scraped,omitempty"`
+	Milestones map[string]string `json:"milestones,omitempty"`
 	// Seen is the game's playtime, in seconds, when its milestones were last
 	// checked: a later check celebrates only the hours crossed since.
 	Seen int64 `json:"seen,omitempty"`
@@ -226,6 +229,7 @@ func gmetaNormalize(rec *gmetaRecord) {
 	}
 	rec.Description = gmetaCutText(rec.Description)
 	rec.Notes = gmetaCutText(rec.Notes)
+	rec.Review = gmetaCutText(rec.Review)
 	rec.CRC = strings.ToUpper(strings.TrimSpace(rec.CRC))
 }
 
@@ -341,6 +345,7 @@ func gmetaMerge(dst, src *gmetaRecord) {
 	}
 	fill(&dst.Description, src.Description)
 	fill(&dst.Notes, src.Notes)
+	fill(&dst.Review, src.Review)
 	fill(&dst.Genre, src.Genre)
 	fill(&dst.Developer, src.Developer)
 	fill(&dst.Year, src.Year)

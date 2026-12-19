@@ -1643,7 +1643,21 @@ func startEmbeddedPlayback(config *Config, url string, startSec float64, tempFil
 	// over a stream, a Watch Party resync) and the next one of the list the
 	// player moved on to keep the chosen speed; anything else starts at 1×.
 	startSpeed := videoSpeedForStart(pageURL)
+	prev := playbackCurrentSession()
 	sess := beginPlaybackSession(url, pageURL, tempFile, startSpeed)
+	// A fresh play — a different video, or this one opened again — forgets
+	// which sponsor segments were skipped, so a rewatch skips them again. A
+	// quality switch or a download fallback resumes the same viewing (same
+	// page, away from the start) and keeps that memory.
+	if id := webYouTubeVideoID(pageURL); id != "" {
+		prevID := ""
+		if prev != nil {
+			prevID = webYouTubeVideoID(prev.pageURL)
+		}
+		if prevID != id || startSec <= 0.5 {
+			videoSponsorResetViewing(id)
+		}
+	}
 	// Only fetch remote subtitles when CC is enabled. The original page URL
 	// remains available even if the stream itself is a temporary local file.
 	resetVideoSubtitles(sess)
@@ -1915,9 +1929,18 @@ func ToggleVideoPlayback() {
 // SeekVideo plays the video on screen from fraction of its length, at the
 // speed it plays at.
 func SeekVideo(fraction float64) {
+	seekVideo(fraction)
+}
+
+// seekVideo is SeekVideo reporting whether a new session really started, so a
+// caller that only reacts to a moved picture (SponsorBlock) can leave its toast
+// and bookkeeping out when the seek failed.
+func seekVideo(fraction float64) bool {
 	if videoRestartAt(playbackCurrentSession(), fraction, 0, false) {
 		partyPublishPlayback()
+		return true
 	}
+	return false
 }
 
 // videoRestartAt replaces prev, the session on screen, with one that plays the
@@ -2322,6 +2345,9 @@ func videoSyncPlaybackEnd() {
 		return
 	}
 	logDebug("video", "Playback finished; returning to the scene")
+	// A finished viewing forgets its skipped sponsor segments, so Repeat and a
+	// later rewatch skip them again.
+	videoSponsorResetPage(videoCurrentPageURL())
 	switch videoEndPlan(appConfig) {
 	case videoEndRepeat:
 		// Repeat: the same video starts again from its beginning, at the

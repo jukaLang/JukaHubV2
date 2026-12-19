@@ -66,12 +66,14 @@ const (
 	saverDockFrameMS      = uint32(250)
 
 	// saverWakePollMS is how often the idle sleep looks for a queued press.
-	saverWakePollMS = uint32(20)
+	saverWakePollMS = uint32(33)
 
 	// framePressPollMS is how often an awake frame's sleep looks for one: the
 	// most a press waits for the loop, where it used to wait out the rest of
-	// the frame (up to 66 ms on a menu left alone for ten seconds).
-	framePressPollMS = uint32(8)
+	// the frame (up to 66 ms on a menu left alone for ten seconds). 16 ms (not
+	// 8) halves the wake-ups a sleeping frame costs and leaves any press well
+	// inside a single 30 fps frame.
+	framePressPollMS = uint32(16)
 )
 
 // saverPowerMode is the low-power profile in force.

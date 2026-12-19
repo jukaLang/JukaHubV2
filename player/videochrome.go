@@ -596,9 +596,9 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	if fw > 0 {
 		vcFillBar(renderer, t.X, t.Y, max32(fw, t.H), t.H, acc)
 	}
-	// SponsorBlock's segments are ticked on the track, so a sponsor read is
-	// visible before it arrives (videosponsor.go); the chapters get quieter
-	// notches above it (videochapters.go).
+	// SponsorBlock's segments are ticked on the track in their category colours,
+	// so a sponsor read is visible before it arrives (videosponsor.go); the
+	// chapters get quieter notches above it (videochapters.go).
 	videoSponsorDrawMarks(renderer, t, videoCurrentPageURL(), state.duration, progress)
 	videoChapterDrawMarks(renderer, t, state.duration, progress)
 	r := vcHandleR

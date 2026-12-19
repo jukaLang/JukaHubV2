@@ -3,7 +3,7 @@ package main
 // yttube_parse.go — reading what the site and its neighbours send about a
 // video, apart from the stream itself.
 //
-// Four answers are read here, each written by someone else and each free to
+// Three answers are read here, each written by someone else and each free to
 // change without notice, so every reader takes what it recognises and leaves
 // the rest:
 //
@@ -11,8 +11,7 @@ package main
 //     its chapters, the channel that made it and the counts under its title;
 //   - a channel's Videos tab (the same card renderers as the watch page);
 //   - a channel's Atom feed, which is what the Subscriptions list is built
-//     from: fifteen entries, a few kilobytes, no account;
-//   - SponsorBlock's segment list for a video.
+//     from: fifteen entries, a few kilobytes, no account.
 //
 // Nothing here touches the network or SDL: the fetchers are in yttube.go.
 
@@ -810,46 +809,4 @@ func ytXMLAttr(s, name, attr string) string {
 // ends trimmed.
 func ytXMLText(s string) string {
 	return strings.TrimSpace(html.UnescapeString(s))
-}
-
-// ── SponsorBlock ─────────────────────────────────────────────────────────
-
-// sbParseSegments reads a hash-prefix answer: the stretches to skip in
-// videoID, ordered by their start. The answer lists every video whose hash
-// starts with the prefix that was asked for — that is what keeps the question
-// private — so the other videos in it are passed over.
-func sbParseSegments(data []byte, videoID string) []sbSegment {
-	var doc []struct {
-		VideoID  string `json:"videoID"`
-		Segments []struct {
-			Category   string    `json:"category"`
-			ActionType string    `json:"actionType"`
-			Segment    []float64 `json:"segment"`
-		} `json:"segments"`
-	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil
-	}
-	var out []sbSegment
-	for _, entry := range doc {
-		if entry.VideoID != videoID {
-			continue
-		}
-		for _, s := range entry.Segments {
-			// "mute", "poi" and "full" stretches are not ones to jump over.
-			if s.ActionType != "" && s.ActionType != "skip" {
-				continue
-			}
-			if len(s.Segment) != 2 || sbCategoryLabel(s.Category) == "" {
-				continue
-			}
-			start, end := s.Segment[0], s.Segment[1]
-			if start < 0 || end-start < sbMinSegment {
-				continue
-			}
-			out = append(out, sbSegment{Start: start, End: end, Category: s.Category})
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
-	return out
 }
