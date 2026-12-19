@@ -9,6 +9,12 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Changed (battery, lights)
+
+- **An idle handheld wakes less often, in Home and in menus.** Home's still-frame gate looked for a press every 25 ms (40 wake-ups a second); after 15 s without input it now looks every 40 ms (25 a second). Every other menu's deep-idle frame (66 ms on the handheld, after 10 s without input) looked for a press every 16 ms (60 a second); it now looks every 33 ms (30 a second). Active and ordinary idle cadences are unchanged. A press after a long rest can be noticed up to 40 ms later (Home) or 33 ms later (menus), about one frame. Counted from the code, not measured on a handheld.
+
+- **The light loop wakes the CPU 5 times a second, not 25, while the lights are not changing.** It ran a full frame every 40 ms for as long as the lights were on, even with one steady colour for minutes. After 1 s of the same colour it now ticks every 200 ms and returns to 40 ms on the first change. It keeps the fast clock while the stick rings are mid-dip, repaint or probe, and while the post-wake dark watch runs, so those look as before. A change of colour shows up to 0.2 s later than before when it comes after a steady spell. Measured only by counting wakeups, not on a handheld.
+
 ### Changed (battery)
 
 - **JukaHub asks less of the CPU and the panel while it is used and while it rests.** Reported: battery drains quickly while using JukaHub. Five changes: **Faster menus** now boosts the menu clock to a 50% floor (1.0 GHz on the Smart Pro, 0.9 GHz on the Brick) instead of 75% (1.6 GHz), holds it 0.9 s after the last press instead of 1.5 s, 2 s after a game returns instead of 4 s and 3 s at start instead of 6 s (`player/uiboost.go`); a long focused title scrolls two rounds and then rests as the ellipsis instead of scrolling and asking for frames forever (`player/titlescroll.go`, `titleScrollMaxCycles`); the charging sweep and the low-battery blink in the status bar stop after 2 s without input so the screen can rest (and still frames can park) while charging (`player/statusbar_status.go`); the frame sleep polls for a press every 16 ms instead of 8 ms, the idle-screen sleep every 33 ms instead of 20 ms and the still-frame sleep every 25 ms instead of 12 ms (`player/saver_power.go`, `player/stillframes.go`), cutting idle wake-ups about in half. Behaviour otherwise unchanged. Build passes (`go build ./...`). **Not checked on a handheld**: battery life, frame pacing and press latency were not measured or viewed on a device.

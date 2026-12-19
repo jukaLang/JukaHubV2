@@ -584,6 +584,20 @@ func saverFrameSleep(normal uint32) {
 	}
 }
 
+// framePressPoll is how often a frame's sleep of ms looks for a press. The
+// deep-idle frame (66 ms on the handheld: no input for 10 s) is looked at every
+// 33 ms, so a menu left open wakes 30 times a second rather than 60; every
+// shorter sleep keeps the 16 ms look. Pure.
+func framePressPoll(ms uint32) uint64 {
+	if ms >= framePressDeepMS {
+		return uint64(saverWakePollMS)
+	}
+	return uint64(framePressPollMS)
+}
+
+// framePressDeepMS is the sleep from which framePressPoll slows down.
+const framePressDeepMS = uint32(60)
+
 // framePressSleep is an awake frame's sleep: up to ms, looking for a queued
 // press every framePressPollMS and returning when there is one, so the press
 // is handled — and its frame drawn — at once instead of after the rest of the
@@ -598,7 +612,7 @@ func framePressSleep(ms uint32) {
 		return
 	}
 	start := sdl.GetTicks64()
-	poll := uint64(framePressPollMS)
+	poll := framePressPoll(ms)
 	if videoFramePolling(start) {
 		poll = videoFramePollMS
 	}

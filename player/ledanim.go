@@ -1205,6 +1205,24 @@ func ledAnimCheck(dir string, now time.Time, level float64) {
 	}
 }
 
+// ledAnimBusy reports whether a ring device is in the middle of something that
+// needs frames at the fast clock: a dip, a repaint, a probe, or the
+// watch for the firmware lighting them after a wake. False when no device is a ring.
+func ledAnimBusy(devs []ledDevice) bool {
+	for _, d := range devs {
+		if d.Mode != ledModeAnim {
+			continue
+		}
+		st := &ledAnimState
+		st.Lock()
+		busy := st.dipping || st.rising || st.land || st.probe != ledAnimProbeNone ||
+			ledSleepDark.Load() || time.Now().Before(st.darkUntil)
+		st.Unlock()
+		return busy
+	}
+	return false
+}
+
 // applyLEDAnim writes one colour to the rings.
 func applyLEDAnim(dev ledDevice, r, g, b uint8) error {
 	st := &ledAnimState
