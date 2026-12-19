@@ -1082,6 +1082,7 @@ func runLEDLoop(stop <-chan struct{}, done chan<- struct{}, prev <-chan struct{}
 					continue
 				}
 				failing[dev.Dir] = false
+				delete(retryAt, dev.Dir)
 			}
 		}
 	}

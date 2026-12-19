@@ -62,7 +62,21 @@ const (
 	stillPollMS = uint32(25)
 	// stillStickPush is how far a stick must be pushed to count as a press.
 	stillStickPush = 16000
+	// stillDeepAfterMS and stillDeepPollMS: Home left alone this long is
+	// looked at for a press every 40 ms, not 25 — 25 wake-ups a second instead
+	// of 40 for as long as the handheld sits there, and a press is still
+	// answered inside a frame at 30 fps.
+	stillDeepAfterMS = 15000
+	stillDeepPollMS  = uint32(40)
 )
+
+// stillPoll is the quiet sleep's step after idleMS without input. Pure.
+func stillPoll(idleMS uint64) uint32 {
+	if idleMS >= stillDeepAfterMS {
+		return stillDeepPollMS
+	}
+	return stillPollMS
+}
 
 // still is the gate's state. Main thread, except the atomics.
 var still struct {
@@ -187,7 +201,7 @@ func stillFrameGate(config *Config, ready bool) bool {
 	minute := now.Minute()
 	for {
 		stallWatchBeat()
-		sdl.Delay(stillPollMS)
+		sdl.Delay(stillPoll(sdl.GetTicks64() - frameRateCtrl.LastInput()))
 		sdl.PumpEvents()
 		t := time.Now()
 		if !t.Before(deadline) || t.Minute() != minute || stillWakeNow() {

@@ -11,6 +11,8 @@ what the About screen and the updater read.
 
 ### Changed (battery, lights)
 
+- **An idle handheld wakes less often, in Home and in menus.** Home's still-frame gate looked for a press every 25 ms (40 wake-ups a second); after 15 s without input it now looks every 40 ms (25 a second). Every other menu's deep-idle frame (66 ms on the handheld, after 10 s without input) looked for a press every 16 ms (60 a second); it now looks every 33 ms (30 a second). Active and ordinary idle cadences are unchanged. A press after a long rest can be noticed up to 40 ms later (Home) or 33 ms later (menus), about one frame. Counted from the code, not measured on a handheld.
+
 - **The light loop wakes the CPU 5 times a second, not 25, while the lights are not changing.** It ran a full frame every 40 ms for as long as the lights were on, even with one steady colour for minutes. After 1 s of the same colour it now ticks every 200 ms and returns to 40 ms on the first change. It keeps the fast clock while the stick rings are mid-dip, repaint or probe, and while the post-wake dark watch runs, so those look as before. A change of colour shows up to 0.2 s later than before when it comes after a steady spell. Measured only by counting wakeups, not on a handheld.
 
 ### Changed (battery)
