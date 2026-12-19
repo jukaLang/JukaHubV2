@@ -237,3 +237,52 @@ func motorTestRoot(t *testing.T, files ...string) string {
 	}
 	return root
 }
+
+// A motor that something else left running is switched off by the watchdog,
+// and a pulse of JukaHub's own is not cut short by it.
+func TestMotorWatchSilencesAStrayMotor(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorLevel)
+	level := filepath.Join(root, trimuiMotorLevel)
+	withMotorDevice(t, DeviceTrimuiSmartProS)
+	m := detectSysfsMotor(root)
+	if m == nil {
+		t.Fatal("no motor")
+	}
+	stop := m.watch(10 * time.Millisecond)
+	defer stop()
+
+	if err := os.WriteFile(level, []byte("30000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	motorTestWaitFor(t, level, "0")
+
+	if err := m.play(1, 150); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := motorTestRead(t, level); got != "65535" {
+		t.Errorf("level in the middle of a pulse = %q, the watchdog cut it short", got)
+	}
+	motorTestWaitFor(t, level, "0")
+}
+
+// stop() writes the off value of a level-driven motor even when JukaHub thinks
+// nothing is running: the Vibration switch in Settings must silence it.
+func TestMotorStopSilencesALevelMotorWithNoPulse(t *testing.T) {
+	root := motorTestRoot(t, trimuiMotorLevel)
+	level := filepath.Join(root, trimuiMotorLevel)
+	withMotorDevice(t, DeviceTrimuiSmartProS)
+	m := detectSysfsMotor(root)
+	if m == nil {
+		t.Fatal("no motor")
+	}
+	if err := os.WriteFile(level, []byte("30000"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if got := motorTestRead(t, level); got != "0" {
+		t.Errorf("level after stop with no pulse = %q, want 0", got)
+	}
+}
