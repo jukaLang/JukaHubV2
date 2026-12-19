@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"time"
 )
@@ -285,6 +286,9 @@ func EncryptAPIToken(plaintext string, keyName string) (string, error) {
 	return encrypted, nil
 }
 
+// cryptoDecryptWarned holds the keys whose failure to decrypt was logged.
+var cryptoDecryptWarned sync.Map
+
 // DecryptAPIToken decrypts and returns an API token, logging failures.
 // It distinguishes three outcomes so callers can tell "not encrypted" from
 // "decryption failed" instead of collapsing both into an empty string.
@@ -297,7 +301,12 @@ func DecryptAPIToken(encrypted string, keyName string) (string, error) {
 	}
 	decrypted, err := DecryptString(encrypted)
 	if err != nil {
-		logWarn("crypto", "Failed to decrypt %s: %v", keyName, err)
+		// Asked again every time the value is read (a minute apart in the
+		// 2026-12-18 report, JH-2RTNEY: a card moved to another handheld), so
+		// it is said once per key, not once per read.
+		if _, seen := cryptoDecryptWarned.LoadOrStore(keyName, true); !seen {
+			logWarn("crypto", "Failed to decrypt %s: %v", keyName, err)
+		}
 		if strings.HasPrefix(err.Error(), "decryption failed") {
 			return "", fmt.Errorf("%s: %w", keyName, err)
 		}

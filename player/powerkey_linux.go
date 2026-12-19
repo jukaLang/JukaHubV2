@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,9 +36,15 @@ func powerKeyStockKeymonRunning() bool {
 }
 
 func powerKeyStockKeymonRunningAt(procRoot string) bool {
+	return powerKeyStockKeymonPidAt(procRoot) != ""
+}
+
+// powerKeyStockKeymonPidAt is the pid of the stock keymon ("" when none runs).
+// It opens every process's comm, which on a handheld is a few hundred reads.
+func powerKeyStockKeymonPidAt(procRoot string) string {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
-		return false
+		return ""
 	}
 	for _, entry := range entries {
 		pid := entry.Name()
@@ -48,12 +55,53 @@ func powerKeyStockKeymonRunningAt(procRoot string) bool {
 		if err != nil || strings.TrimSpace(string(comm)) != "keymon" {
 			continue
 		}
-		exe, err := os.Readlink(filepath.Join(procRoot, pid, "exe"))
-		if err == nil && (exe == powerKeyStockKeymonPath || exe == powerKeyStockKeymonPath+" (deleted)") {
-			return true
+		if powerKeyIsStockKeymonExe(procRoot, pid) {
+			return pid
 		}
 	}
-	return false
+	return ""
+}
+
+func powerKeyIsStockKeymonExe(procRoot, pid string) bool {
+	exe, err := os.Readlink(filepath.Join(procRoot, pid, "exe"))
+	return err == nil && (exe == powerKeyStockKeymonPath || exe == powerKeyStockKeymonPath+" (deleted)")
+}
+
+// powerKeyKeymonRescan is how long "no stock keymon" stands in the once-a-second
+// snapshot before /proc is walked again.
+const powerKeyKeymonRescan = 15 * time.Second
+
+// powerKeyKeymonSnapshot remembers the keymon's pid. Main thread only.
+var powerKeyKeymonSnapshot struct {
+	pid    string
+	scanAt time.Time
+}
+
+// powerKeyStockKeymonSnapshot answers the once-a-second UI snapshot
+// (powerKeyTick) without walking /proc every time: a known pid is checked with
+// one readlink, and "none" is believed for powerKeyKeymonRescan. The key-down
+// paths keep asking powerKeyStockKeymonRunning, which looks every time, so a
+// keymon that started a moment ago still counts when a key is pressed. The
+// walk showed up in a 2026-12-18 stall trace (the main thread inside
+// powerKeyStockKeymonRunningAt), and on a handheld JukaHub has stopped the
+// keymon, so the walk found nothing and repeated every second for good.
+func powerKeyStockKeymonSnapshot() bool {
+	return powerKeyStockKeymonSnapshotAt("/proc", time.Now())
+}
+
+func powerKeyStockKeymonSnapshotAt(procRoot string, now time.Time) bool {
+	c := &powerKeyKeymonSnapshot
+	if c.pid != "" {
+		if powerKeyIsStockKeymonExe(procRoot, c.pid) {
+			return true
+		}
+		c.pid = ""
+	} else if !c.scanAt.IsZero() && now.Sub(c.scanAt) < powerKeyKeymonRescan {
+		return false
+	}
+	c.scanAt = now
+	c.pid = powerKeyStockKeymonPidAt(procRoot)
+	return c.pid != ""
 }
 
 // powerKeyFiles are the open devices, for powerKeyGrabDevices. Written once at

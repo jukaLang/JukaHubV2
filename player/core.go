@@ -2130,7 +2130,8 @@ func decryptCustomString(config *Config, key string) string {
 	}
 	decrypted, err := DecryptAPIToken(v, key)
 	if err != nil {
-		logWarn("core", "security: Failed to decrypt %s: %v", key, err)
+		// DecryptAPIToken has said so already, once.
+		logDebug("core", "security: Failed to decrypt %s: %v", key, err)
 		return ""
 	}
 	return decrypted
