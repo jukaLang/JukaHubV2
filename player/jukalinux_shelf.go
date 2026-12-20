@@ -1431,27 +1431,33 @@ func jlxTrayWeather(config *Config) string {
 
 var jlxTrayOverflow bool
 
-// jlxEmptyTrash empties the user's Trash folder, like MATE's Empty Trash.
+// jlxEmptyTrash empties the user's Trash folder, like MATE's Empty Trash. The
+// removal runs in a goroutine: a Trash holding a big folder tree took seconds
+// of deletes on the render thread, a frozen desktop on a handheld's card.
 func jlxEmptyTrash() {
 	home := jlxUserHome(jlx.paths, jlxCurrentID())
-	trash := filepath.Join(home, ".local", "share", "Trash", "files")
-	entries, err := os.ReadDir(trash)
-	if err != nil {
+	trashRoot := filepath.Join(home, ".local", "share", "Trash")
+	if _, err := os.Stat(filepath.Join(trashRoot, "files")); err != nil {
 		PlayBackSound()
 		return
 	}
-	for _, e := range entries {
-		_ = os.RemoveAll(filepath.Join(trash, e.Name()))
-	}
-	// also clear info dir
-	info := filepath.Join(home, ".local", "share", "Trash", "info")
-	if infos, err := os.ReadDir(info); err == nil {
-		for _, e := range infos {
-			_ = os.RemoveAll(filepath.Join(info, e.Name()))
+	ShowToast("Emptying Trash...", ToastKindInfo)
+	go func() {
+		for _, sub := range []string{"files", "info"} {
+			dir := filepath.Join(trashRoot, sub)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
 		}
-	}
-	PlayActivateSound()
-	frameMarkDirty()
+		tbxPost(func() {
+			PlayActivateSound()
+			frameMarkDirty()
+		})
+	}()
 }
 
 // jlxQuickPlay suggests a couple of recently played games for a short session.
