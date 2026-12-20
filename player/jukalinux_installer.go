@@ -97,7 +97,7 @@ func jlxEnsureFlatpak() {
 		}
 		// Host package manager, best effort.
 		for _, pm := range [][]string{{"apt-get", "install", "-y", "flatpak"}, {"apt", "install", "-y", "flatpak"}} {
-			cmd := jlxCommand("sudo", append([]string{}, pm...)...)
+			cmd := jlxCommand("sudo", append([]string{"-n"}, pm...)...)
 			if cmd == nil {
 				continue
 			}
@@ -136,7 +136,7 @@ func jlxEnsureFlatpakSync() bool {
 		}
 	}
 	for _, pm := range [][]string{{"apt-get", "install", "-y", "flatpak"}, {"apt", "install", "-y", "flatpak"}} {
-		cmd := jlxCommand("sudo", append([]string{}, pm...)...)
+		cmd := jlxCommand("sudo", append([]string{"-n"}, pm...)...)
 		if cmd == nil {
 			continue
 		}
