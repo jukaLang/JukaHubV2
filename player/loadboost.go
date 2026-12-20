@@ -26,10 +26,11 @@ package main
 //     and the Wii direct boot and the Fast level's fast disc reads are new.
 //     A value the player chose in RetroArch's own options is kept, like the
 //     speed tables (dolphinSpeedValues). Dolphin's "Dolphin's own" speed
-//     level is left alone: it is the level that changes nothing. The options
-//     are the same ones the compatibility boost writes (dolphinBoostOptions,
-//     ps2BoostOptions), so a boosted game gets them even with this setting
-//     off.
+//     level still gets these loading options: it is the level that changes
+//     no speed trade, and loading the game faster is this setting's job. The
+//     options are the same ones the compatibility boost writes
+//     (dolphinBoostOptions, ps2BoostOptions), so a boosted game gets them
+//     even with this setting off.
 //
 //   - the card read before the emulator can start the game. The warm-up
 //     (gamewarm.go) and the start warm of Faster game starts (faststart.go)
@@ -37,12 +38,15 @@ package main
 //     images (GameCube, Wii, PS2, Xbox) are hundreds of megabytes to
 //     several gigabytes, so gameWarmPick used to skip them whole. It now
 //     asks for the first fastLoadDiscHead bytes of the image instead (the
-//     header, file table and first files a boot reads), within the same
-//     160 MB budget and free-memory check.
+//     header, file table and first files a boot reads), within the warm-up's
+//     budget and free-memory check. On a device with plenty of free memory
+//     (fastLoadLargeMemoryMB) it asks for fastLoadDiscHeadLarge bytes instead,
+//     so the boot's later files are in memory too.
 
 import (
 	"os/exec"
 	"path/filepath"
+	"strconv"
 )
 
 func init() {
@@ -60,14 +64,11 @@ func fastLoadLaunchStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
 		logInfo("emulation", "faster game loading for %s: off (setting)", game.Label())
 		return
 	}
-	if canonicalCompatSystem(game.System) != "PlayStation 2" && dolphinSpeedLevel(appConfig) == dolphinSpeedOwn {
-		// The one speed level that changes nothing: the launch writes no
-		// Dolphin load options, so the log must not say it did (the warm-up
-		// still reads the disc image's head ahead).
-		logInfo("emulation", "faster game loading for %s: Dolphin's own speed level, its own load settings", game.Label())
-		return
+	heading := ""
+	if fastLoadHeadFor(appConfig) > 0 {
+		heading = ", disc image head read ahead " + strconv.FormatInt(fastLoadHeadFor(appConfig)>>20, 10) + " MB"
 	}
-	logInfo("emulation", "faster game loading for %s: %s", game.Label(), reason)
+	logInfo("emulation", "faster game loading for %s: %s%s", game.Label(), reason, heading)
 }
 
 const (
@@ -77,6 +78,13 @@ const (
 	// boot files of the four disc systems several times over without
 	// crowding the emulator's own memory on a 1 GB handheld.
 	fastLoadDiscHead = int64(48 << 20)
+	// fastLoadDiscHeadLarge is the head asked for when the device has at
+	// least fastLoadLargeMemoryMB free: 128 MB covers more of a disc's early
+	// files (a game's first levels and streams). The warm-up still asks the
+	// kernel only for what twice that size in free memory allows
+	// (gamewarm.go).
+	fastLoadDiscHeadLarge = int64(128 << 20)
+	fastLoadLargeMemoryMB = 600
 )
 
 // fastLoadEnabled is the setting; on unless switched off.
@@ -97,6 +105,30 @@ func fastLoadHead(c *Config) int64 {
 	return fastLoadDiscHead
 }
 
+// fastLoadHeadForMemory is fastLoadHead with the free-memory answer: the
+// larger head when at least fastLoadLargeMemoryMB is free, else the base
+// head, and 0 when the setting is off. Pure.
+func fastLoadHeadForMemory(c *Config, availMB uint64) int64 {
+	if !fastLoadEnabled(c) {
+		return 0
+	}
+	if availMB >= fastLoadLargeMemoryMB {
+		return fastLoadDiscHeadLarge
+	}
+	return fastLoadDiscHead
+}
+
+// fastLoadHeadFor is fastLoadHeadForMemory with this device's free memory at
+// now (memAvailNowMB: 0 when the device cannot say, which keeps the base
+// head). Main thread, when the warm-up is noted.
+func fastLoadHeadFor(c *Config) int64 {
+	avail := uint64(0)
+	if fastLoadSupported() {
+		avail = uint64(memAvailNowMB())
+	}
+	return fastLoadHeadForMemory(c, avail)
+}
+
 // fastLoadSupported reports whether "Faster game loading" can do anything on
 // this device: the card warm-up (Linux) or the Dolphin and ARMSX2 launch
 // hooks (the handheld's cores). Xbox is left out: hakuX loads its own discs
@@ -112,7 +144,7 @@ func fastLoadSettingsRow() setRow {
 		ID: fastLoadKey, Label: "Faster game loading", Kind: setKindToggle,
 		Detail: func(c *Config) string {
 			if fastLoadEnabled(c) {
-				return "On · skips the PS2 BIOS intro and the GameCube boot animation, boots Wii discs into the game, keeps Dolphin disc reads fast, and reads the start of big disc images ahead"
+				return "On · skips the PS2 BIOS intro and the GameCube boot animation, boots Wii discs into the game, keeps Dolphin disc reads fast (also at Dolphin's own speed level), and reads the start of big disc images ahead (up to 128 MB when memory allows)"
 			}
 			return "Off · the emulators' own load settings; big disc images are not read ahead"
 		},

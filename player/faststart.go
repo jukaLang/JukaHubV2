@@ -296,7 +296,7 @@ func fastStartStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
 	// Read here, on the main thread: the warm-up's rows live in the config's
 	// live map, which a goroutine must not read.
 	warm := gameWarmEnabled(appConfig)
-	head := fastLoadHead(appConfig)
+	head := fastLoadHeadFor(appConfig)
 	fastStart.mu.Lock()
 	if !fastStart.open || fastStart.started {
 		fastStart.mu.Unlock()

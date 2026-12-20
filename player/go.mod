@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/bwmarrin/discordgo v0.29.0
-	github.com/dlclark/regexp2/v2 v2.14.0
+	github.com/dlclark/regexp2/v2 v2.15.0
 	github.com/dop251/goja v0.0.0-20261102223426-a177d211bf60
 	github.com/gorilla/websocket v1.5.3
 	github.com/grandcat/zeroconf v1.0.0

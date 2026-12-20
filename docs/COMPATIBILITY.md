@@ -664,17 +664,24 @@ report's verdict).
 Loading is helped by **Faster game loading** (`fastGameLoad`, default on,
 Settings → Games & emulators): for GameCube and Wii, Dolphin's fast disc
 speed, the GameCube boot animation skipped and a Wii disc boots the game and
-not the Wii menu; for PlayStation 2, ARMSX2's fast boot (the BIOS intro
-skipped). Those options are written at every launch, so a value saved at
-"off" in the core's options does not turn them back off; skipping the
-GameCube BIOS and the PS2 intro were already the cores' defaults, the Wii
-direct boot and the Fast level's disc speed are new. A value the player chose
-in RetroArch's own options stays. The warm-up also reads the first 48 MB of a
-disc image larger than 64 MB into the page cache instead of skipping it
-whole, and a game in its accurate-timing retry after a crash still gets its
-BIOS intro back. How the emulators are set up is in
+not the Wii menu — written at every launch, including Dolphin's own speed
+level; for PlayStation 2, ARMSX2's fast boot (the BIOS intro skipped). Those
+options are written at every launch, so a value saved at "off" in the core's
+options does not turn them back off; skipping the GameCube BIOS and the PS2
+intro were already the cores' defaults, the Wii direct boot and the Fast
+level's disc speed are new. A value the player chose in RetroArch's own
+options stays. The warm-up also reads the first 48 MB of a disc image larger
+than 64 MB into the page cache instead of skipping it whole, and 128 MB when
+at least 600 MB is free, and a game in its accurate-timing retry after a crash
+still gets its BIOS intro back. How the emulators are set up is in
 [GAME_LIBRARY.md](GAME_LIBRARY.md#gamecube-and-wii-on-the-handheld) and
 [GAME_LIBRARY.md](GAME_LIBRARY.md#playstation-2-on-the-handheld).
+
+More openness on how these four consoles run is in
+[CONSOLE_SUPPORT.md](CONSOLE_SUPPORT.md) and its public record
+`console-support.json`: what each chip's tier means, what evidence is on
+record and what is still untested. The game page's **More → How well it runs**
+row opens the same record.
 
 ## Limits
 

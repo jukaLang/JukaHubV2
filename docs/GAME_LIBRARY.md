@@ -930,10 +930,11 @@ about a third of a second — or the game on Home's Continue card — has its
 launch files asked into memory in the background: RetroArch, the core the
 launch will use and its `.info`, and the ROM when it is 64 MB or smaller —
 a larger disc image (GameCube, Wii, PS2, Xbox) only its first 48 MB when
-**Faster game loading** is on (160 MB at most in all). The start that follows reads them from memory instead
+**Faster game loading** is on, or 128 MB when at least 600 MB is free
+(256 MB at most in all). The start that follows reads them from memory instead
 of the card. A disc image larger than 64 MB used to be skipped whole;
-with **Faster game loading** (`fastGameLoad`, default on) its first 48 MB is
-read ahead instead. It gives way to everything else (lowest CPU and disk priority),
+with **Faster game loading** (`fastGameLoad`, default on) its first 48 MB or
+128 MB is read ahead instead. It gives way to everything else (lowest CPU and disk priority),
 stops when the highlight moves or a game starts, never runs while a game is
 playing or at 15 % battery or less off the charger, needs twice the files'
 size free in memory, and does not read the same file again within five
@@ -1109,8 +1110,12 @@ report, where a pack has one, wins over the tier. With **Faster game loading**
 on, each GameCube and Wii launch writes Dolphin's fast disc speed, skips the
 GameCube boot animation and boots a Wii disc straight into the game instead of
 the Wii menu (a value the player chose in RetroArch's own options stays), and
-the warm-up reads the first 48 MB of the disc image ahead. The "Dolphin's
-own" speed level keeps Dolphin's own load settings.
+the warm-up reads the first 48 MB (or 128 MB when 600 MB is free) of the disc
+image ahead. The loading options write at "Dolphin's own" speed level too:
+that level holds back speed trades, not faster loading. The open record of
+what each heavy console's tier means and what is untested is in
+[CONSOLE_SUPPORT.md](CONSOLE_SUPPORT.md) and on the game page's **More → How
+well it runs** row.
 
 - **The folders are made for you.** TrimUI's firmware has no GameCube or Wii
   folder, so JukaHub makes `Roms/GC` and `Roms/WII` on the card: at start-up,

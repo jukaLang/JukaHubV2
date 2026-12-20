@@ -182,9 +182,10 @@ func homeConsoleRecord(item homeConsoleUse) {
 	homeConsoleRecents.gen++
 	if file := homeConsoleRecentsFile(); file != "" {
 		if data, err := json.MarshalIndent(next, "", "  "); err == nil {
-			if err := AtomicWrite(file, append(data, '\n'), 0o644); err != nil {
+			// Off the UI thread: this runs as an app opens (asyncwrite.go).
+			_ = atomicWriteLatest(file, append(data, '\n'), false, func(err error) {
 				logWarn("home", "could not save console app history: %v", err)
-			}
+			})
 		}
 	}
 }

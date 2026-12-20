@@ -977,6 +977,34 @@ followed by its first few script errors (`script error on …`), console output
 early, took the old path, or a script navigation was not followed. Addresses in
 these lines never include the query string, where tokens and search terms live.
 
+## Site apps: Instagram and Facebook
+
+**Instagram** and **Facebook** are site apps: shortcuts that open the built-in
+Browser as a small container for one site. Find them on the Tabs Home **Main**
+tab and in **Start → Tools**.
+
+* Each app opens on its own start page: `https://www.instagram.com/` for
+  Instagram and `https://mbasic.facebook.com/` for Facebook. mbasic is
+  Facebook's light HTML site, which fits this reader better than the full
+  mobile site.
+* Inside the container, requests for the site and its pictures and scripts
+  carry a phone identity, so the site serves its mobile layout. Other pages
+  keep the normal desktop identity.
+* **Home** in the Select menu returns to the app's start page while the page on
+  screen belongs to the site. Opening a page on another site leaves the
+  container, and Home goes to the Browser home page again.
+* After the first frame, a background task waits 4 seconds, then fetches each
+  app's start page into the Browser page cache and HTTP cache, one at a time
+  and only while online. Each fetch has a 20-second limit. A page that
+  redirects off the site is not cached. Opening the app then shows the cached
+  start page at once.
+* Sign-ins stay in the Browser's normal cookie jar, so **Signed-in sites** and
+  **Forget sign-ins** work as they do for other sites.
+
+These sites rely heavily on JavaScript and sign-in checks. If one shows a
+sign-in wall or an empty page, use the site's own light pages in the address
+bar, or open the site on a phone.
+
 ## Search engine and home page
 
 **Settings → Browser** chooses where a search goes and which page **Home**

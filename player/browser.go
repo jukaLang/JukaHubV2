@@ -297,6 +297,7 @@ func openBrowserHome(config *Config) {
 	if config == nil {
 		return
 	}
+	siteAppSetActive("")
 	home := brwHomeURL(config)
 	ensureBrowserScene(config)
 	idx := sceneIndexExact(config, browserSceneName)
@@ -323,6 +324,14 @@ func openBrowserHome(config *Config) {
 // use it, so a URL in a message is one click away from being read instead of
 // only being copied out of the bubble.
 func openBrowserAtURL(config *Config, rawURL string) bool {
+	return openBrowserAtURLAs(config, rawURL, "")
+}
+
+// openBrowserAtURLAs is openBrowserAtURL with an optional site app container
+// (siteapps.go): siteAppID "" is the ordinary browser, a site app's ID opens
+// the Browser in that app's container so Home returns to the site's start
+// page.
+func openBrowserAtURLAs(config *Config, rawURL, siteAppID string) bool {
 	if config == nil {
 		return false
 	}
@@ -346,6 +355,7 @@ func openBrowserAtURL(config *Config, rawURL string) bool {
 	}
 	// Claim the start page so the scene's own refresh cannot replace the URL
 	// the user asked for with the home page.
+	siteAppSetActive(siteAppID)
 	browserHomeLoaded = true
 	browserResumeURL = ""
 	config.Variables.Custom[textBrowserURLVariable] = address
@@ -435,13 +445,18 @@ func browserForward(config *Config) {
 
 // browserHome loads the browser's home page, the same way a browser's home
 // button does: the one chosen in Settings → Browser, or the search engine's
-// start page.
+// start page. Inside a site app container (siteapps.go) it returns to that
+// site's start page while the page on screen belongs to the site.
 func browserHome(config *Config) {
 	elem, ok := findBrowserElement(config)
 	if !ok {
 		return
 	}
-	loadTextBrowserURL(config, elem, brwHomeURL(config))
+	target := brwHomeURL(config)
+	if app, ok := siteAppContainerHome(siteAppActiveID(), textBrowserAddress(config)); ok {
+		target = app.Home
+	}
+	loadTextBrowserURL(config, elem, target)
 }
 
 // browserToggleAdFilter flips ad/tracker filtering for the site on screen and

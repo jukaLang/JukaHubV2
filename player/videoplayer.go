@@ -43,8 +43,12 @@ type VideoPlayerState struct {
 	decoderStartTime    time.Time
 	pauseStartTime      time.Time
 	totalPausedDuration float64
-	isDragging          bool
-	dragStartX          int32
+	// pauseOnOpen makes a loading video start paused (PauseVideoWhenReady):
+	// the assistant asks for it so the video's sound cannot start while it
+	// listens.
+	pauseOnOpen bool
+	isDragging  bool
+	dragStartX  int32
 	// awaitFrame: a decoder started (a video, a seek, a speed change) and has
 	// not shown its first frame. The position waits for it
 	// (videoAdvanceProgress) instead of running ahead on the wall clock and
@@ -1690,6 +1694,7 @@ func startEmbeddedPlayback(config *Config, url string, startSec float64, tempFil
 	embeddedPlayer.sourceHeight = 0
 	embeddedPlayer.totalPausedDuration = 0
 	embeddedPlayer.pauseStartTime = time.Time{}
+	embeddedPlayer.pauseOnOpen = false
 	embeddedPlayer.mu.Unlock()
 
 	videoDecoderWG.Add(1)
@@ -1726,15 +1731,24 @@ func startEmbeddedPlayback(config *Config, url string, startSec float64, tempFil
 
 		// Read before the player lock (partyActive takes the party's).
 		refusal := videoSpeedRefusal(dur <= 0)
+		now := time.Now()
 		embeddedPlayer.mu.Lock()
-		embeddedPlayer.phase = "playing"
+		startPaused := embeddedPlayer.pauseOnOpen
+		embeddedPlayer.pauseOnOpen = false
+		if startPaused {
+			embeddedPlayer.phase = "paused"
+			embeddedPlayer.pauseStartTime = now
+		} else {
+			embeddedPlayer.phase = "playing"
+			embeddedPlayer.pauseStartTime = time.Time{}
+		}
 		embeddedPlayer.width = w
 		embeddedPlayer.height = h
 		embeddedPlayer.sourceWidth = srcW
 		embeddedPlayer.sourceHeight = srcH
 		embeddedPlayer.duration = dur
 		embeddedPlayer.frameRate = fps
-		embeddedPlayer.decoderStartTime = time.Now()
+		embeddedPlayer.decoderStartTime = now
 		embeddedPlayer.progressBase = progressBase
 		embeddedPlayer.progress = progressBase
 		embeddedPlayer.awaitFrame = true
@@ -1819,6 +1833,7 @@ func stopEmbeddedPlayback(stopped *playbackSession) {
 	embeddedPlayer.uploadedSeq = 0
 	embeddedPlayer.downloadSpeed = 0
 	embeddedPlayer.awaitFrame = false
+	embeddedPlayer.pauseOnOpen = false
 	videoFrameFresh.Store(false)
 	// The frame texture is retired, not destroyed: Stop runs on decoder
 	// goroutines too, and a texture may only be destroyed on the render thread
@@ -1893,6 +1908,22 @@ func mediaStopForScreenChild() {
 	StopEmbeddedPlayback()
 }
 
+// PauseVideoWhenReady pauses a playing video, or makes a loading video start
+// paused so its sound cannot begin before something else (the game assistant)
+// has finished listening.
+func PauseVideoWhenReady() {
+	switch playerPhase() {
+	case "playing":
+		ToggleVideoPlayback()
+	case "downloading":
+		embeddedPlayer.mu.Lock()
+		if embeddedPlayer.phase == "downloading" {
+			embeddedPlayer.pauseOnOpen = true
+		}
+		embeddedPlayer.mu.Unlock()
+	}
+}
+
 func ToggleVideoPlayback() {
 	embeddedPlayer.mu.Lock()
 
@@ -1931,7 +1962,17 @@ func SeekVideo(fraction float64) {
 // caller that only reacts to a moved picture (SponsorBlock) can leave its toast
 // and bookkeeping out when the seek failed.
 func seekVideo(fraction float64) bool {
-	if videoRestartAt(playbackCurrentSession(), fraction, 0, false) {
+	return seekVideoWithPause(fraction, false)
+}
+
+// videoSeekRestart starts the decoders at a seek target. It is a variable so
+// tests can check the seek's keepPaused choice without launching ffmpeg.
+var videoSeekRestart = videoRestartAt
+
+// seekVideoWithPause is seekVideo with keepPaused passed to videoRestartAt, so
+// the in-game mini window can seek a paused video without starting it again.
+func seekVideoWithPause(fraction float64, keepPaused bool) bool {
+	if videoSeekRestart(playbackCurrentSession(), fraction, 0, keepPaused) {
 		partyPublishPlayback()
 		return true
 	}

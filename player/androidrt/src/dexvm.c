@@ -150,6 +150,8 @@ struct DexClass {
     int initState;          /* 0 none, 1 running, 2 done, 3 failed            */
     void *initOwner;        /* pthread_t of the thread running <clinit>       */
     int inApk;
+    uint32_t access;        /* class_def access_flags                        */
+    uint32_t classDefOff;   /* offset of its class_def_item in file->data    */
     DexClass *hashNext;
 };
 
@@ -567,6 +569,8 @@ static int parseDex(DexFile *f, uint8_t *data, size_t len) {
         c = findOrCreateClass(name, superName);
         if (!c) continue;
         c->inApk = 1;
+        c->access = rd32(p + 4);
+        c->classDefOff = classOff + 32u * i;
         {
             /* A class's class_def lists the interfaces it implements after
              * its superclass; a check-cast to one of them must succeed,
@@ -4100,4 +4104,16 @@ int apak_dexClassIfaces(const char *name, const char ***out) {
     if (!c || !out) return 0;
     *out = c->ifaces;
     return c->nifaces;
+}
+
+/* Raw DEX metadata of one class for annotation and generic-signature parsing
+ * (jnibase.c reflection): its DEX buffer, class_def offset and access flags. */
+int apak_dexvmClassMeta(const char *name, const uint8_t **data, size_t *len, uint32_t *classDefOff, uint32_t *access) {
+    DexClass *c = name ? findClassModel(name) : NULL;
+    if (!c || !c->file || !c->file->data) return 0;
+    if (data) *data = c->file->data;
+    if (len) *len = c->file->len;
+    if (classDefOff) *classDefOff = c->classDefOff;
+    if (access) *access = c->access;
+    return 1;
 }

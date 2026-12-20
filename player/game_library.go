@@ -1326,7 +1326,9 @@ func saveGameRecentsFile(path string, items []recentGame) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	// Through the same writer as the launch's own save, so an older
+	// background write can never land after this one (asyncwrite.go).
+	return atomicWriteLatest(path, append(data, '\n'), true, nil)
 }
 
 // recentGames returns the recents list, loading it once.
@@ -1381,8 +1383,16 @@ func recordGameRecent(game libraryGame) []recentGame {
 		}
 	}
 	gameRecents = next
-	if err := saveGameRecentsFile(gameRecentsFile(), next); err != nil {
-		logWarn("library", "cannot save recents: %v", err)
+	// A launch is on the UI thread: the list is written by a goroutine
+	// (asyncwrite.go), newest save wins.
+	if path := gameRecentsFile(); strings.TrimSpace(path) != "" {
+		if data, err := json.MarshalIndent(next, "", "  "); err != nil {
+			logWarn("library", "cannot save recents: %v", err)
+		} else {
+			_ = atomicWriteLatest(path, append(data, '\n'), false, func(err error) {
+				logWarn("library", "cannot save recents: %v", err)
+			})
+		}
 	}
 	gameRecentsMu.Unlock()
 	homeConsoleRecordGame(game.Path)
