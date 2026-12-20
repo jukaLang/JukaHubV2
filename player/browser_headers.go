@@ -83,7 +83,9 @@ func browserWikipediaPage(page, target *url.URL) bool {
 
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 	browserChromeIdentity(h)
-	if browserWikipediaPage(page, target) {
+	// Wikipedia's mobile host and the site apps' sites (Instagram, Facebook)
+	// get a mobile identity so they serve their phone layouts.
+	if browserWikipediaPage(page, target) || siteAppMobilePage(page, target) {
 		h.Set("User-Agent", browserChromeMobileUserAgent)
 		h.Set("Sec-CH-UA-Mobile", "?1")
 		h.Set("Sec-CH-UA-Platform", `"Android"`)

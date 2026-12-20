@@ -74,6 +74,7 @@ nav:
       - Never lose a session (standalone emulators): SESSION_SAFETY.md
       - Move to a new SD card: SD_CARD_MOVE.md
       - Emulator compatibility: COMPATIBILITY.md
+      - How well Wii, GameCube, PS2 and Xbox run: CONSOLE_SUPPORT.md
       - PortMaster: PORTMASTER.md
       - J2ME phone games: J2ME.md
       - Godot games: GODOT.md

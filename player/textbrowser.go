@@ -1176,6 +1176,9 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 		showToast("Enter a valid http:// or https:// address.", ToastError())
 		return
 	}
+	// A page outside the site app the Browser was opened as leaves that
+	// container; a page inside it stays (siteapps.go).
+	siteAppNoteNavigation(address)
 	// A search result's click-tracking link opens the page it names
 	// (browser_engines.go): Bing's is a script the reader cannot run, and the
 	// others cost a request that only reports the click.

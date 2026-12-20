@@ -140,22 +140,29 @@ var gmv struct {
 	sel         int
 	page        int
 	err         string
-	videoActive bool   // rows include the playback controls for a video
+	videoActive bool   // rows include the Stop video row for a video
+	controls    bool   // rows include Pause and seek, once the video can take them
 	path        string // the overlay video's page URL/path, to stop it on close
 }
 
 // gmVideoPickActive reports whether the picker is open for this opening of
 // the overlay; one left from an overlay that closed some other way is gone.
-// When the video ended or was closed while the picker was up, the control rows
-// are taken away so the list matches the player again.
-func gmVideoPickActive() bool {
+// When the video starts, ends or is closed while the picker was up, the control
+// rows are reloaded so the list matches the player again.
+func gmVideoPickActive() bool { return gmVideoPickActiveFor(appConfig) }
+
+func gmVideoPickActiveFor(config *Config) bool {
 	if gmv.open && (!gaOverlay.active || !gmv.at.Equal(gaOverlay.openedAt)) {
 		gmv.open = false
 		gmv.rows = nil
+		gmv.videoActive, gmv.controls = false, false
 		return false
 	}
-	if gmv.open && gmv.videoActive != (playerPhase() != "idle") {
-		gmVideoPickLoad(appConfig)
+	phase := playerPhase()
+	active := phase != "idle"
+	controls := phase == "playing" || phase == "paused"
+	if gmv.open && (gmv.videoActive != active || gmv.controls != controls) {
+		gmVideoPickReload(config)
 	}
 	return gmv.open
 }
@@ -164,6 +171,7 @@ func gmVideoPickCancel() {
 	gmv.open = false
 	gmv.rows = nil
 	gmv.err = ""
+	gmv.videoActive, gmv.controls = false, false
 }
 
 // gmVideoOverlayCleanup closes the picker and stops the overlay's video when
@@ -172,7 +180,7 @@ func gmVideoPickCancel() {
 func gmVideoOverlayCleanup() {
 	gmv.open = false
 	gmv.rows = nil
-	gmv.videoActive = false
+	gmv.videoActive, gmv.controls = false, false
 	// Stop only the session this overlay started: a different video that
 	// happens to be playing is not ours to end. Ownership follows the
 	// playback session's page URL, so a lost mini flag cannot leave the
@@ -250,13 +258,40 @@ func gmVideoPickLoad(config *Config) {
 	if active {
 		rows = append(rows, gmVideoRow{Name: gmVideoActionLabel(gmVideoActStop, false), Action: gmVideoActStop})
 	}
-	gmv.videoActive = active
+	gmv.videoActive, gmv.controls = active, controls
 	gmv.rows = rows
 	if gmv.sel >= len(rows) {
 		gmv.sel = len(rows) - 1
 	}
 	if gmv.sel < 0 {
 		gmv.sel = 0
+	}
+}
+
+// gmVideoPickReload reloads the rows and keeps the focused row when it is still
+// listed: a seek or folder row stays put as the playback controls come and go.
+func gmVideoPickReload(config *Config) {
+	want := gmVideoRow{}
+	keep := gmv.sel >= 0 && gmv.sel < len(gmv.rows)
+	if keep {
+		want = gmv.rows[gmv.sel]
+	}
+	gmVideoPickLoad(config)
+	if !keep {
+		return
+	}
+	for i, row := range gmv.rows {
+		if want.Action != gmVideoActNone {
+			if row.Action == want.Action {
+				gmv.sel = i
+				return
+			}
+			continue
+		}
+		if row.Action == gmVideoActNone && row.Path == want.Path && row.Name == want.Name && row.IsDir == want.IsDir {
+			gmv.sel = i
+			return
+		}
 	}
 }
 
@@ -380,6 +415,20 @@ func gmVideoPickPress(config *Config, b gaButton) {
 	}
 }
 
+// gmVideoPauseForListening pauses the floating video before the assistant
+// listens: a playing video pauses now, and a loading one starts paused so its
+// sound cannot begin over the microphone.
+func gmVideoPauseForListening() {
+	if !videoMiniVisible() {
+		return
+	}
+	if playerPhase() == "downloading" {
+		PauseVideoWhenReady()
+		return
+	}
+	gmVideoTogglePause()
+}
+
 // gmVideoTogglePause pauses or resumes the video in the floating window. It
 // reports whether the player had a playing or paused video to act on.
 func gmVideoTogglePause() bool {
@@ -396,7 +445,8 @@ func gmVideoTogglePause() bool {
 }
 
 // gmVideoSeekSeconds seeks the floating video by seconds. The seek is gathered
-// and committed by the player's normal tick (videoSyncPlaybackEnd).
+// and committed by the player's normal tick (videoSyncPlaybackEnd). A paused
+// video stays paused; a playing one carries on from the new place.
 func gmVideoSeekSeconds(seconds float64) bool {
 	if !videoMiniVisible() {
 		return false
@@ -405,7 +455,11 @@ func gmVideoSeekSeconds(seconds float64) bool {
 	if state.duration <= 0 || (state.phase != "playing" && state.phase != "paused") {
 		return false
 	}
-	seekVideoBySeconds(state, seconds)
+	if state.phase == "paused" {
+		vcSeekByKeepPaused(state, seconds)
+	} else {
+		seekVideoBySeconds(state, seconds)
+	}
 	return true
 }
 
@@ -413,6 +467,12 @@ func gmVideoSeekSeconds(seconds float64) bool {
 func gmVideoStop() {
 	StopEmbeddedPlayback()
 	gmv.path = ""
+}
+
+// gmVideoStartPlayback starts path at its start. It is a variable so tests can
+// check the picker's start path without launching ffmpeg.
+var gmVideoStartPlayback = func(config *Config, path string) {
+	StartEmbeddedPlaybackAt(config, path, 0)
 }
 
 // gmVideoStartOverlay starts path in the floating mini window over the paused
@@ -429,7 +489,7 @@ func gmVideoStartOverlay(config *Config, path string) bool {
 	// behind the paused game when this one ends (videoEndPlan).
 	shortsAutoplay = false
 	upNextAdvancePending = false
-	StartEmbeddedPlaybackAt(config, path, 0)
+	gmVideoStartPlayback(config, path)
 	videoMiniShow()
 	gmv.path = path
 	gaLink.video.Store(time.Now().UnixNano())

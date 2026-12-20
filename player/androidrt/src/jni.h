@@ -239,6 +239,14 @@ int apak_jniFieldSig(const char *className, const char *name, char *buf, size_t 
  * its superclasses): count and descriptor, for reflection. */
 int apak_jniClassMethodCount(const char *className, const char *name);
 const char *apak_jniClassMethodSig(const char *className, const char *name, int index);
+/* Every method a class itself declares, for Class.getDeclaredMethods(). */
+int apak_jniDeclaredMethodCount(const char *className);
+int apak_jniDeclaredMethodAt(const char *className, int index, const char **name, const char **sig, int *isStatic,
+                             int *access);
+/* The interfaces a class implements, and its raw DEX metadata (access flags,
+ * class_def offset) for annotation and signature reflection. */
+int apak_jniClassIfaces(const char *className, const char ***out);
+int apak_dexvmClassMeta(const char *name, const uint8_t **data, size_t *len, uint32_t *classDefOff, uint32_t *access);
 /* Invoke a Java method of self by name (virtual dispatch, phantoms
  * included). 0 when a method was invoked. */
 /* One interface a class defined in the runtime's own tables implements
@@ -344,6 +352,11 @@ int apak_jniMethodSig(ApakJObject *classObj, const char *name, const char *param
 /* The cookie apak_jniVmDeclareMethod stored for a method (the interpreter's
  * own descriptor), read back inside the trampoline. */
 void *apak_jniVmData(const ApakJMethod *method);
+const char *apak_jniVmMethodName(const ApakJMethod *method);
+const char *apak_jniVmMethodSig(const ApakJMethod *method);
+char apak_jniVmMethodRet(const ApakJMethod *method);
+int apak_jniVmMethodNargs(const ApakJMethod *method);
+char apak_jniVmMethodArg(const ApakJMethod *method, int index);
 /* Call a static method by name; args are already in JNI order. */
 int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *sig, const ApakJValue *args,
                          ApakJValue *ret);

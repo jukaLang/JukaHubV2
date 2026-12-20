@@ -777,7 +777,7 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// included, because choosing one is choosing an edit.
 	clock := dolphinClockOpt(appConfig)
 	frameskip := dolphinFrameskipOpt(appConfig)
-	if level == dolphinSpeedOwn && clock == nil && frameskip == nil {
+	if level == dolphinSpeedOwn && clock == nil && frameskip == nil && !fastLoadEnabled(appConfig) {
 		if stale {
 			logWarn("emulation", "GameCube speed: Dolphin's own settings, in a core older than its dual-core fix; it can freeze about ten seconds into a game (update it in Emulators → Dolphin)")
 		}
@@ -831,11 +831,11 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// clock and frame skipping when they chose them (over the level's own VI
 	// Skip), dual core on top.
 	table := dolphinSpeedMerge(dolphinSpeedTable(level), clock, frameskip)
-	if level != dolphinSpeedOwn && fastLoadEnabled(appConfig) {
+	if fastLoadEnabled(appConfig) {
 		// Faster game loading (loadboost.go): fast disc reads, no GameCube
 		// boot animation, and a Wii disc starts the game and not the Wii
-		// menu, for this launch only. "Dolphin's own" is left alone even
-		// beside a CPU clock or frame keeping of the player's.
+		// menu, for this launch only. Written at Dolphin's own speed level
+		// too: that level holds back speed trades, not faster loading.
 		table = fastLoadDolphinTable(table)
 	}
 	if stale {

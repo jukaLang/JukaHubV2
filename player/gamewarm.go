@@ -15,9 +15,10 @@ package main
 //     (gameCoreFromLauncher and coreActiveBinary, as coreLaunchNote does);
 //     RetroArch is the one that owns the core's folder (coreRetroArchBinary);
 //   - the ROM only up to gameWarmMaxROM, and a larger disc image (GameCube,
-//     Wii, PS2, Xbox) only its first fastLoadDiscHead bytes (loadboost.go),
-//     everything together up to gameWarmMaxBytes, and only while MemAvailable
-//     is at least twice that;
+//     Wii, PS2, Xbox) only its first fastLoadDiscHead bytes (loadboost.go;
+//     fastLoadDiscHeadLarge when free memory is plentiful), everything
+//     together up to gameWarmMaxBytes, and only while MemAvailable is at
+//     least twice that;
 //   - never while a game runs, never at 15% battery or less off the charger,
 //     one warm at a time, and a file warmed in the last five minutes (by the
 //     monotonic clock, not the wall clock a TrimUI sets late) is not asked
@@ -49,7 +50,7 @@ const (
 	gameWarmKey        = "gameWarmUp" // Custom key, default on
 	gameWarmDwell      = 350 * time.Millisecond
 	gameWarmRetry      = 100 * time.Millisecond
-	gameWarmMaxBytes   = int64(160 << 20)
+	gameWarmMaxBytes   = int64(256 << 20)
 	gameWarmMaxROM     = int64(64 << 20)
 	gameWarmRepeat     = 5 * time.Minute
 	gameWarmLowBattery = 15
@@ -149,7 +150,7 @@ func gameWarmNote(game libraryGame) {
 	gameWarm.gen++
 	// Read on the main thread and kept for the warm goroutine (which must
 	// not read the config's live map).
-	gameWarm.head = fastLoadHead(appConfig)
+	gameWarm.head = fastLoadHeadFor(appConfig)
 	gameWarmStopLocked()
 	if path == "" {
 		return

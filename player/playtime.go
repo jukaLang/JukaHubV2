@@ -215,12 +215,23 @@ func trophySeedFromHistory(d *playtimeData, now time.Time) {
 // rewrote jukauser.json (and its .bak) every couple of minutes just for
 // playtime; the config is not touched here any more (playtime_store.go).
 func playtimePersist(config *Config) {
+	playtimePersistWith(config, true)
+}
+
+// playtimePersistAsync is the periodic save (playtimeTick): the files are made
+// here and written by a goroutine, so a slow card does not freeze the screen
+// (asyncwrite.go).
+func playtimePersistAsync(config *Config) {
+	playtimePersistWith(config, false)
+}
+
+func playtimePersistWith(config *Config, wait bool) {
 	playtimePruneDays()
 	playtime.sessions = playtimeSessionsPrune(playtime.sessions, time.Now())
-	if err := playtimeStoreSave(playtime.data); err != nil {
+	if err := playtimeStoreSaveMode(playtime.data, wait); err != nil {
 		logWarn("playtime", "cannot write %s: %v", playtimeFileName, err)
 	}
-	if err := playtimeSessionsSave(playtime.sessions); err != nil {
+	if err := playtimeSessionsSaveMode(playtime.sessions, wait); err != nil {
 		logWarn("playtime", "cannot write %s: %v", playtimeSessionsFileName, err)
 	}
 	playtime.lastSave = time.Now()
@@ -247,6 +258,7 @@ func playtimeFlush(config *Config) {
 	}
 	playtime.dirty = false
 	playtimePeriodsPersist(true) // the days by game, on the card before going on
+	atomicWritesDrain()          // and every save still running in the background
 }
 
 // playtimeMaxGames bounds the per-game ledger. A handheld library is large, but
@@ -524,7 +536,7 @@ func playtimeTick(config *Config) {
 		playtimeCheckAchievements()
 	}
 	if playtime.dirty && time.Since(playtime.lastSave) >= playtimeSaveInterval {
-		playtimePersist(config)
+		playtimePersistAsync(config)
 	}
 	now := time.Now()
 	if playtime.lastTick.IsZero() {
@@ -559,7 +571,7 @@ func playtimeTick(config *Config) {
 	playtimeLimitsTick(config)
 
 	if now.Sub(playtime.lastSave) >= playtimeTimeSaveInterval {
-		playtimePersist(config)
+		playtimePersistAsync(config)
 	}
 }
 

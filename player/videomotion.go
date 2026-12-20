@@ -342,15 +342,16 @@ func vcDrawOverlays(renderer *sdl.Renderer, config *Config, state videoStateSnap
 
 // vcSeekPending is a seek asked for and not started yet: its target (a
 // fraction of the length), what the presses added up to (the flash says it),
-// when it last moved, whether a pointer drag owns it, and the session it is
-// for.
+// when it last moved, whether a pointer drag owns it, the session it is for,
+// and whether a paused video must stay paused when the seek lands.
 type vcSeekPending struct {
-	active bool
-	scrub  bool
-	target float64
-	total  float64
-	at     uint64
-	sess   *playbackSession
+	active     bool
+	scrub      bool
+	target     float64
+	total      float64
+	at         uint64
+	sess       *playbackSession
+	keepPaused bool
 }
 
 // vcSeekPend is the seek gathering now. Main thread.
@@ -360,6 +361,16 @@ var vcSeekPend vcSeekPending
 // once — the handle, the clock and the flash show it — and the decoders start
 // there vcSeekSettleMS after the last press (vcSeekTick).
 func vcSeekBy(state videoStateSnapshot, seconds float64) {
+	vcSeekByMode(state, seconds, false)
+}
+
+// vcSeekByKeepPaused gathers a relative seek that leaves a paused video paused
+// when the decoders start at the new place (the in-game video mini window).
+func vcSeekByKeepPaused(state videoStateSnapshot, seconds float64) {
+	vcSeekByMode(state, seconds, true)
+}
+
+func vcSeekByMode(state videoStateSnapshot, seconds float64, keepPaused bool) {
 	if state.duration <= 0 {
 		return
 	}
@@ -369,11 +380,12 @@ func vcSeekBy(state videoStateSnapshot, seconds float64) {
 		base, total = vcSeekPend.target, vcSeekPend.total+seconds
 	}
 	vcSeekPend = vcSeekPending{
-		active: true,
-		target: clampSeekFraction(base, state.duration, seconds),
-		total:  total,
-		at:     sdl.GetTicks64(),
-		sess:   sess,
+		active:     true,
+		target:     clampSeekFraction(base, state.duration, seconds),
+		total:      total,
+		at:         sdl.GetTicks64(),
+		sess:       sess,
+		keepPaused: keepPaused,
 	}
 	vcNoteSeek(total)
 }
@@ -423,7 +435,7 @@ func vcSeekCommit() {
 	p := vcSeekPend
 	vcSeekPend = vcSeekPending{}
 	if p.active && p.sess != nil && p.sess == playbackCurrentSession() {
-		SeekVideo(p.target)
+		seekVideoWithPause(p.target, p.keepPaused)
 		revealVideoChrome()
 	}
 }
