@@ -9,6 +9,10 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (JukaLinux)
+
+- **Empty Trash no longer freezes the desktop.** It deleted every item on the render thread, seconds for a big folder tree on a handheld's card. It now removes in the background and shows "Emptying Trash..." (`jlxEmptyTrash`).
+
 ### Changed (battery, stalls)
 
 - **The main loop no longer walks every process in `/proc` once a second to look for the stock keymon.** On a handheld where JukaHub has stopped the keymon, that walk found nothing and repeated forever (hundreds of file reads a second on the UI thread; it showed in a 2026-12-18 stall trace). The once-a-second snapshot now checks a known pid with one readlink and believes "none" for 15 s; key presses still look at the full process list, so a keymon that started a moment ago still counts. `player/powerkey_linux.go`; test `TestPowerKeyStockKeymonSnapshotSkipsTheWalkWhileNoneRuns`. Counted from the code, not measured on a handheld.

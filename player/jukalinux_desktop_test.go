@@ -983,9 +983,17 @@ func TestJukaLinuxFilesCopiesPastesAndRenames(t *testing.T) {
 	}
 
 	// Empty Trash, the shelf's own action, removes what Files put there.
-	jlxEmptyTrash()
-	if entries, err := os.ReadDir(filepath.Join(trashDir, "files")); err != nil || len(entries) != 0 {
-		t.Fatalf("Empty Trash left %d files, %v", len(entries), err)
+	jlxEmptyTrash() // removes in the background
+	var left int
+	for i := 0; i < 200; i++ {
+		entries, err := os.ReadDir(filepath.Join(trashDir, "files"))
+		if left = len(entries); err == nil && left == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if left != 0 {
+		t.Fatalf("Empty Trash left %d files", left)
 	}
 }
 
