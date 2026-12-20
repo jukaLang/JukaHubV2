@@ -13926,6 +13926,13 @@ static const ApakJMethodDef kHttpURLConnection[] = {
     M("getResponseCode", "()I", disp_zero), M("getResponseMessage", "()Ljava/lang/String;", ret_null),
     M("disconnect", "()V", obj_noop), END,
 };
+IMPL(idn_toASCII) { RETO(ARG(0)); }
+IMPL(idn_toUnicode) { RETO(ARG(0)); }
+static const ApakJMethodDef kIDN[] = {
+    { "toASCII", "(Ljava/lang/String;)Ljava/lang/String;", 1, idn_toASCII },
+    { "toUnicode", "(Ljava/lang/String;)Ljava/lang/String;", 1, idn_toUnicode },
+    END,
+};
 static const ApakJMethodDef kInetAddress[] = {
     M("getByName", "(Ljava/lang/String;)Ljava/net/InetAddress;", ret_null),
     M("getLocalHost", "()Ljava/net/InetAddress;", ret_null),
@@ -15241,6 +15248,7 @@ static const ApakJMethodDef kCopyOnWriteIterator[] = {
  * instanceof, check-cast and IsAssignableFrom all agree with Java.
  * Registered from apak_jniDefineBase once every class above exists. */
 static const ApakJIfaceDef kBaseIfaces[] = {
+    { "com/androidrt/ParameterizedTypeImpl", "java/lang/reflect/ParameterizedType" },
     /* the collection interfaces extend each other, as they do in Java */
     { "java/util/Set", "java/util/Collection" },
     { "java/util/List", "java/util/Collection" },
@@ -20226,6 +20234,28 @@ static void class_getInterfaces(ApakJCall *c);
 static void class_getEnumConstants(ApakJCall *c);
 static void class_getConstructor(ApakJCall *c);
 static void class_getConstructors(ApakJCall *c);
+static void class_getDeclaredMethodsReal(ApakJCall *c);
+static void class_getInterfacesReal(ApakJCall *c);
+static void class_getAnnotationsReal(ApakJCall *c);
+static void class_getAnnotationReal(ApakJCall *c);
+static void class_isAnnotationPresentReal(ApakJCall *c);
+static void class_getTypeParametersReal(ApakJCall *c);
+static void class_isInterfaceReal(ApakJCall *c);
+static void class_getModifiersReal(ApakJCall *c);
+static void method_getReturnTypeReal(ApakJCall *c);
+static void method_getGenericReturnTypeReal(ApakJCall *c);
+static void method_getParameterTypesReal(ApakJCall *c);
+static void method_getDeclaringClassReal(ApakJCall *c);
+static void method_getModifiersReal(ApakJCall *c);
+static void method_getAnnotationsReal(ApakJCall *c);
+static void method_getAnnotationReal(ApakJCall *c);
+static void method_isAnnotationPresentReal(ApakJCall *c);
+static void method_getParameterAnnotationsReal(ApakJCall *c);
+static void method_toStringReal(ApakJCall *c);
+static void field_getAnnotationsReal(ApakJCall *c);
+static void field_getAnnotationReal(ApakJCall *c);
+static void field_getDeclaringClassReal(ApakJCall *c);
+
 /* ── the last framework members the Fossify launches asked for ──────────
  *
  * Each of these was a phantom: the call returned the type's default (null,
@@ -20592,10 +20622,12 @@ static void defineExtras(void) {
 IMPL(class_emptyAnnotations) { RETO(apak_jniNewArray('L', 0, "java/lang/annotation/Annotation")); }
 static const ApakJMethodDef kClass[] = {
     M("getName", "()Ljava/lang/String;", class_getName),
-    M("getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", ret_null),
-    M("getAnnotations", "()[Ljava/lang/annotation/Annotation;", class_emptyAnnotations),
+    M("getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", class_getAnnotationReal),
+    M("getAnnotations", "()[Ljava/lang/annotation/Annotation;", class_getAnnotationsReal),
+    M("getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", class_getAnnotationsReal),
+    M("isAnnotationPresent", "(Ljava/lang/Class;)Z", class_isAnnotationPresentReal),
     M("getSimpleName", "()Ljava/lang/String;", class_getSimpleName),
-    M("getModifiers", "()I", class_getModifiers),
+    M("getModifiers", "()I", class_getModifiersReal),
     M("getCanonicalName", "()Ljava/lang/String;", class_getName),
     M("getClassLoader", "()Ljava/lang/ClassLoader;", class_getClassLoader),
     M("getPackage", "()Ljava/lang/Package;", class_getPackage),
@@ -20606,7 +20638,7 @@ static const ApakJMethodDef kClass[] = {
     M("asSubclass", "(Ljava/lang/Class;)Ljava/lang/Class;", class_asSubclass), M("isArray", "()Z", class_isArray),
     M("getComponentType", "()Ljava/lang/Class;", class_getComponentType),
     M("isAssignableFrom", "(Ljava/lang/Class;)Z", class_isAssignableFrom),
-    M("isInterface", "()Z", class_false), M("desiredAssertionStatus", "()Z", class_false),
+    M("isInterface", "()Z", class_isInterfaceReal), M("desiredAssertionStatus", "()Z", class_false),
     M("isPrimitive", "()Z", class_isPrimitive),
     M("isAnonymousClass", "()Z", class_false), M("isLocalClass", "()Z", class_false),
     M("isEnum", "()Z", class_false), M("isSynthetic", "()Z", class_false),
@@ -20617,9 +20649,11 @@ static const ApakJMethodDef kClass[] = {
     M("getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", class_getDeclaredField),
     M("getDeclaredFields", "()[Ljava/lang/reflect/Field;", class_getDeclaredFields),
     M("getFields", "()[Ljava/lang/reflect/Field;", class_getDeclaredFields),
-    M("getDeclaredMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethods),
-    M("getMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethods),
-    M("getInterfaces", "()[Ljava/lang/Class;", class_getInterfaces),
+    M("getDeclaredMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethodsReal),
+    M("getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", class_getTypeParametersReal),
+    M("getMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethodsReal),
+    M("getInterfaces", "()[Ljava/lang/Class;", class_getInterfacesReal),
+    M("getGenericInterfaces", "()[Ljava/lang/reflect/Type;", class_getInterfacesReal),
     M("getEnumConstants", "()[Ljava/lang/Object;", class_getEnumConstants),
     M("getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", class_getConstructor),
     M("getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", class_getConstructor),
@@ -20638,6 +20672,7 @@ typedef struct {
     char *sig;
     char *owner;
     int accessible;
+    int mods;
 } MethodData;
 static void methodDataFree(void *p) {
     MethodData *m = (MethodData *)p;
@@ -20756,7 +20791,20 @@ IMPL(method_invoke) {
 }
 static const ApakJMethodDef kMethod[] = {
     M("getName", "()Ljava/lang/String;", method_getName),
+    M("getReturnType", "()Ljava/lang/Class;", method_getReturnTypeReal),
+    M("getGenericReturnType", "()Ljava/lang/reflect/Type;", method_getGenericReturnTypeReal),
+    M("getParameterTypes", "()[Ljava/lang/Class;", method_getParameterTypesReal),
+    M("getGenericParameterTypes", "()[Ljava/lang/reflect/Type;", method_getParameterTypesReal),
+    M("getAnnotations", "()[Ljava/lang/annotation/Annotation;", method_getAnnotationsReal),
+    M("getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", method_getAnnotationsReal),
+    M("getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", method_getAnnotationReal),
+    M("isAnnotationPresent", "(Ljava/lang/Class;)Z", method_isAnnotationPresentReal),
+    M("getParameterAnnotations", "()[[Ljava/lang/annotation/Annotation;", method_getParameterAnnotationsReal),
+    M("getDeclaringClass", "()Ljava/lang/Class;", method_getDeclaringClassReal),
+    M("getModifiers", "()I", method_getModifiersReal),
+    M("toString", "()Ljava/lang/String;", method_toStringReal),
     M("isAccessible", "()Z", method_isAccessible),
+    M("isDefault", "()Z", method_isAccessible),
     M("setAccessible", "(Z)V", method_setAccessible),
     M("invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", method_invoke),
     END,
@@ -20821,6 +20869,7 @@ IMPL(class_getDeclaredMethod) {
     md->name = strdup(name);
     md->sig = strdup(sig);
     md->owner = strdup(apak_jniClassName((const ApakJClass *)c->self));
+    md->mods = 1;
     apak_jniSetPayload(mo, md, methodDataFree);
     RETO(mo);
 }
@@ -20889,6 +20938,1298 @@ IMPL(class_getDeclaredFields) {
 IMPL(class_getDeclaredMethods) {
     RETO(apak_jniNewArray('L', 0, "java/lang/reflect/Method"));
 }
+/* ── DEX annotations, generic types and dynamic proxies ───────────────
+ * Retrofit reads the annotations on its service interface (GET/Header/...),
+ * the generic return type of each method (Call<Model>) and the methods of an
+ * interface, then builds a java.lang.reflect.Proxy around the service. The
+ * DEX parser in dexvm.c keeps access flags and the class_def offset; the
+ * annotation data itself lives in the DEX buffer, and the reflection objects
+ * here read it directly and turn encoded values into real Java objects. */
+static ApakJObject *classForTypeDescriptor(const char *p, size_t n);
+
+typedef struct {
+    const uint8_t *d;
+    size_t len;
+    uint32_t classDefOff, access;
+    uint32_t strOff, typeOff, protoOff, fieldOff, methodOff;
+    uint32_t nstrings, ntypes, nprotos, nfields, nmethods;
+} DexMeta;
+
+static uint32_t dmU4(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint16_t dmU2(const uint8_t *p) { return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8)); }
+static uint32_t dmUleb(const uint8_t **pp, const uint8_t *end) {
+    uint32_t r = 0;
+    int s = 0;
+    while (pp && *pp < end) {
+        uint8_t b = *(*pp)++;
+        r |= (uint32_t)(b & 0x7f) << s;
+        if (!(b & 0x80)) break;
+        s += 7;
+        if (s > 28) break;
+    }
+    return r;
+}
+static int dexMetaLoad(const char *cls, DexMeta *m) {
+    const uint8_t *d = NULL;
+    size_t len = 0;
+    uint32_t cdo = 0, acc = 0;
+    if (!cls || !m) return 0;
+    if (!apak_dexvmClassMeta(cls, &d, &len, &cdo, &acc) || !d || len < 0x70) return 0;
+    memset(m, 0, sizeof *m);
+    m->d = d;
+    m->len = len;
+    m->classDefOff = cdo;
+    m->access = acc;
+    m->nstrings = dmU4(d + 0x38);
+    m->strOff = dmU4(d + 0x3c);
+    m->ntypes = dmU4(d + 0x40);
+    m->typeOff = dmU4(d + 0x44);
+    m->nprotos = dmU4(d + 0x48);
+    m->protoOff = dmU4(d + 0x4c);
+    m->nfields = dmU4(d + 0x50);
+    m->fieldOff = dmU4(d + 0x54);
+    m->nmethods = dmU4(d + 0x58);
+    m->methodOff = dmU4(d + 0x5c);
+    if ((uint64_t)m->strOff + 4ull * m->nstrings > len || (uint64_t)m->typeOff + 4ull * m->ntypes > len ||
+        (uint64_t)m->protoOff + 12ull * m->nprotos > len || (uint64_t)m->fieldOff + 8ull * m->nfields > len ||
+        (uint64_t)m->methodOff + 8ull * m->nmethods > len)
+        return 0;
+    return 1;
+}
+static const char *dexMStr(DexMeta *m, uint32_t idx) {
+    uint32_t off;
+    const uint8_t *p, *end;
+    if (!m || idx >= m->nstrings) return "";
+    off = dmU4(m->d + m->strOff + 4u * idx);
+    if (off >= m->len) return "";
+    p = m->d + off;
+    end = m->d + m->len;
+    while (p < end && (*p & 0x80)) p++;
+    if (p < end) p++;
+    return (const char *)p;
+}
+static const char *dexMType(DexMeta *m, uint32_t idx) {
+    if (!m || idx >= m->ntypes) return "";
+    return dexMStr(m, dmU4(m->d + m->typeOff + 4u * idx));
+}
+static const char *dexMMethodName(DexMeta *m, uint32_t idx) {
+    if (!m || idx >= m->nmethods) return "";
+    return dexMStr(m, dmU4(m->d + m->methodOff + 8u * idx + 4));
+}
+static void dexMProtoSig(DexMeta *m, uint32_t pidx, char *out, size_t cap) {
+    const uint8_t *p;
+    size_t at = 0;
+    if (!out || cap < 8) return;
+    out[0] = 0;
+    if (!m || pidx >= m->nprotos) return;
+    p = m->d + m->protoOff + 12u * pidx;
+    out[at++] = '(';
+    {
+        uint32_t paramsOff = dmU4(p + 8);
+        if (paramsOff && paramsOff + 4 <= m->len) {
+            uint32_t n = dmU4(m->d + paramsOff), i;
+            if (paramsOff + 4 + 2ull * n <= m->len) {
+                for (i = 0; i < n && at + 8 < cap; i++) {
+                    const char *t = dexMType(m, dmU2(m->d + paramsOff + 4 + 2u * i));
+                    snprintf(out + at, cap - at, "%s", t);
+                    at += strlen(out + at);
+                }
+            }
+        }
+    }
+    if (at + 8 < cap) {
+        out[at++] = ')';
+        snprintf(out + at, cap - at, "%s", dexMType(m, dmU4(p + 4)));
+    }
+}
+static void dexMMethodSig(DexMeta *m, uint32_t idx, char *out, size_t cap) {
+    if (!out || !cap) return;
+    out[0] = 0;
+    if (!m || idx >= m->nmethods) return;
+    dexMProtoSig(m, dmU2(m->d + m->methodOff + 8u * idx + 2), out, cap);
+}
+static const char *dexMFieldName(DexMeta *m, uint32_t idx) {
+    if (!m || idx >= m->nfields) return "";
+    return dexMStr(m, dmU4(m->d + m->fieldOff + 8u * idx + 4));
+}
+static const char *dexMFieldDesc(DexMeta *m, uint32_t idx) {
+    if (!m || idx >= m->nfields) return "";
+    return dexMType(m, dmU2(m->d + m->fieldOff + 8u * idx + 2));
+}
+
+#define RF_KIND_PROXY 1
+#define RF_KIND_ANN   2
+#define RF_KIND_PTYPE 3
+typedef struct {
+    int kind;
+    ApakJObject *handler;
+    char *iface;
+    char *type;
+    int nelem;
+    char **names;
+    ApakJObject **vals;
+    ApakJObject *raw;
+    ApakJObject **args;
+    int nargs;
+    ApakJObject *owner;
+} RfPayload;
+
+static ApakJObject *rfHold(ApakJObject *o) {
+    if (!o) return NULL;
+    if (apak_jniAsClass(o)) return o;
+    return apak_jniRetain(o);
+}
+static void rfDrop(ApakJObject *o) {
+    if (o && !apak_jniAsClass(o)) apak_jniRelease(o);
+}
+static void rfPayloadFree(void *p) {
+    RfPayload *r = (RfPayload *)p;
+    int i;
+    if (!r) return;
+    free(r->iface);
+    free(r->type);
+    for (i = 0; i < r->nelem; i++) {
+        free(r->names ? r->names[i] : NULL);
+        if (r->vals) rfDrop(r->vals[i]);
+    }
+    free(r->names);
+    free(r->vals);
+    rfDrop(r->handler);
+    rfDrop(r->raw);
+    rfDrop(r->owner);
+    for (i = 0; i < r->nargs; i++) rfDrop(r->args ? r->args[i] : NULL);
+    free(r->args);
+    free(r);
+}
+
+static void impl_trampoline(ApakJCall *c);
+static ApakJObject *rfBoxI(const char *cls, int32_t x) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.i = x;
+    return box(cls, v);
+}
+static void rfSanitize(const char *s, char *out, size_t cap, size_t *at) {
+    if (!s) return;
+    while (*s && *at + 2 < cap) {
+        char c = *s++;
+        if (c == '/' || c == '$' || c == ';' || c == '[' || c == '(' || c == ')') c = '_';
+        out[(*at)++] = c;
+    }
+    out[*at] = 0;
+}
+static void rfSynthEnsure(int kind, const char **ifaces, int nifaces, char *out, size_t cap) {
+    char base[420];
+    uint32_t h = 2166136261u;
+    size_t at = 0;
+    int i;
+    char tag = kind == RF_KIND_PROXY ? 'P' : kind == RF_KIND_ANN ? 'A' : 'T';
+    base[0] = 0;
+    snprintf(base, sizeof base, "com/androidrt/%c$", tag);
+    at = strlen(base);
+    if (nifaces > 0 && ifaces[0]) rfSanitize(ifaces[0], base, sizeof base, &at);
+    for (i = 0; i < nifaces; i++) {
+        const char *s = ifaces[i] ? ifaces[i] : "";
+        while (*s) {
+            h ^= (uint8_t)*s++;
+            h *= 16777619u;
+        }
+        h ^= 0xff;
+        h *= 16777619u;
+    }
+    snprintf(out, cap, "%s_%08x", base, (unsigned)h);
+    {
+        void *clsObj = apak_jniVmDeclareClass(out, "java/lang/Object");
+        if (!clsObj) return;
+        if (nifaces > 0) apak_jniDeclareIfaces(clsObj, ifaces, nifaces);
+        for (i = 0; i < nifaces; i++) {
+            const char *iface = ifaces[i];
+            int nm, j;
+            if (!iface) continue;
+            nm = apak_jniDeclaredMethodCount(iface);
+            for (j = 0; j < nm; j++) {
+                const char *mn = NULL, *ms = NULL;
+                int st = 0, acc = 0;
+                if (apak_jniDeclaredMethodAt(iface, j, &mn, &ms, &st, &acc) != 0) continue;
+                if (st || !mn || !ms || mn[0] == '<') continue;
+                apak_jniVmDeclareMethod(clsObj, mn, ms, 0, acc ? acc : 1, impl_trampoline, NULL);
+            }
+        }
+        if (kind == RF_KIND_ANN) {
+            apak_jniVmDeclareMethod(clsObj, "annotationType", "()Ljava/lang/Class;", 0, 0x401, impl_trampoline, NULL);
+            apak_jniVmDeclareMethod(clsObj, "toString", "()Ljava/lang/String;", 0, 0x401, impl_trampoline, NULL);
+            apak_jniVmDeclareMethod(clsObj, "equals", "(Ljava/lang/Object;)Z", 0, 0x401, impl_trampoline, NULL);
+            apak_jniVmDeclareMethod(clsObj, "hashCode", "()I", 0, 0x401, impl_trampoline, NULL);
+        }
+    }
+}
+
+static ApakJObject *rfMakeMethod(const char *owner, const char *name, const char *sig, int mods) {
+    ApakJObject *mo = apak_jniNewInstance("java/lang/reflect/Method");
+    MethodData *md = mo ? (MethodData *)calloc(1, sizeof *md) : NULL;
+    if (!mo || !md) {
+        free(md);
+        return NULL;
+    }
+    md->name = strdup(name ? name : "");
+    md->sig = strdup(sig ? sig : "()V");
+    md->owner = strdup(owner ? owner : "");
+    md->mods = mods;
+    apak_jniSetPayload(mo, md, methodDataFree);
+    return mo;
+}
+
+static void rfArrSet(ApakJObject *arr, int i, ApakJObject *v) {
+    int32_t n = 0;
+    char et = 0;
+    void *data;
+    ApakJValue uv;
+    if (!arr || !v) return;
+    data = apak_jniArrayData(arr, &n, &et);
+    if (!data || i < 0 || i >= n) return;
+    if (et == 'L') {
+        apak_jniArraySet(arr, i, v);
+        return;
+    }
+    uv = unbox(v);
+    switch (et) {
+    case 'Z': ((uint8_t *)data)[i] = uv.z != 0; break;
+    case 'B': ((int8_t *)data)[i] = uv.b; break;
+    case 'C': ((uint16_t *)data)[i] = uv.c; break;
+    case 'S': ((int16_t *)data)[i] = uv.s; break;
+    case 'I': ((int32_t *)data)[i] = uv.i; break;
+    case 'J': ((int64_t *)data)[i] = uv.j; break;
+    case 'F': ((float *)data)[i] = uv.f; break;
+    case 'D': ((double *)data)[i] = uv.d; break;
+    default: break;
+    }
+}
+static const char *rfBoxClass(char t) {
+    switch (t) {
+    case 'Z': return "java/lang/Boolean";
+    case 'B': return "java/lang/Byte";
+    case 'C': return "java/lang/Character";
+    case 'S': return "java/lang/Short";
+    case 'I': return "java/lang/Integer";
+    case 'J': return "java/lang/Long";
+    case 'F': return "java/lang/Float";
+    case 'D': return "java/lang/Double";
+    default: return "java/lang/Object";
+    }
+}
+static void rfPrimArm(ApakJCall *c, char t, ApakJObject *obj) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (obj) v = unbox(obj);
+    switch (t) {
+    case 'Z': c->ret.z = v.z; break;
+    case 'B': c->ret.b = v.b; break;
+    case 'C': c->ret.c = v.c; break;
+    case 'S': c->ret.s = v.s; break;
+    case 'I': c->ret.i = v.i; break;
+    case 'J': c->ret.j = v.j; break;
+    case 'F': c->ret.f = v.f; break;
+    case 'D': c->ret.d = v.d; break;
+    default: c->ret.l = obj; break;
+    }
+}
+static void impl_trampoline(ApakJCall *c) {
+    RfPayload *p = (RfPayload *)apak_jniPayload(c->self);
+    const char *name = apak_jniVmMethodName(c->method);
+    const char *sig = apak_jniVmMethodSig(c->method);
+    char rt = apak_jniVmMethodRet(c->method);
+    if (!p) return;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] invoke kind=%d %s%s\n", p->kind, name, sig);
+    if (p->kind == RF_KIND_PROXY) {
+        int n = apak_jniVmMethodNargs(c->method), i;
+        ApakJObject *mobj = rfMakeMethod(p->iface ? p->iface : "", name, sig, 1);
+        ApakJObject *arr = apak_jniNewArray('L', n, "java/lang/Object");
+        ApakJValue a[3], r;
+        for (i = 0; arr && i < n; i++) {
+            char t = apak_jniVmMethodArg(c->method, i);
+            if (t == 'L') apak_jniArraySet(arr, i, (ApakJObject *)c->args[i].l);
+            else {
+                ApakJValue v = c->args[i];
+                apak_jniArraySet(arr, i, box(rfBoxClass(t), v));
+            }
+        }
+        memset(a, 0, sizeof a);
+        memset(&r, 0, sizeof r);
+        a[0].l = c->self;
+        a[1].l = mobj;
+        a[2].l = arr;
+        if (p->handler && apak_jniCallMethod(c->env, p->handler, "invoke",
+                                              "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
+                                              a, &r) == 0) {
+            ApakJObject *ro = (ApakJObject *)r.l;
+            if (rt == 'L' || rt == '[') c->ret.l = ro;
+            else rfPrimArm(c, rt, ro);
+        }
+        return;
+    }
+    if (p->kind == RF_KIND_ANN) {
+        int i;
+        if (!strcmp(name, "annotationType")) {
+            c->ret.l = (void *)apak_jniFindClass(p->type);
+            return;
+        }
+        if (!strcmp(name, "toString")) {
+            char b[400];
+            snprintf(b, sizeof b, "@%s", p->type ? p->type : "");
+            c->ret.l = apak_jniNewString(b);
+            return;
+        }
+        if (!strcmp(name, "hashCode")) {
+            c->ret.i = (int32_t)((uintptr_t)p >> 3);
+            return;
+        }
+        if (!strcmp(name, "equals")) {
+            c->ret.z = ARG(0) == c->self;
+            return;
+        }
+        for (i = 0; i < p->nelem; i++) {
+            if (p->names[i] && !strcmp(p->names[i], name)) {
+                if (rt == 'L' || rt == '[') c->ret.l = p->vals[i];
+                else rfPrimArm(c, rt, p->vals[i]);
+                return;
+            }
+        }
+        return;
+    }
+    if (p->kind == RF_KIND_PTYPE) {
+        if (!strcmp(name, "getRawType")) {
+            c->ret.l = p->raw;
+            return;
+        }
+        if (!strcmp(name, "getOwnerType")) {
+            c->ret.l = p->owner;
+            return;
+        }
+        if (!strcmp(name, "getActualTypeArguments")) {
+            int i;
+            ApakJObject *arr = apak_jniNewArray('L', p->nargs, "java/lang/reflect/Type");
+            for (i = 0; arr && i < p->nargs; i++) apak_jniArraySet(arr, i, p->args[i]);
+            c->ret.l = arr;
+            return;
+        }
+    }
+}
+
+static void rfAnnElementDesc(const char *iface, const char *ename, char *out, size_t cap, int depth) {
+    int n, i;
+    const char **ifaces = NULL;
+    if (!out || cap < 2) return;
+    snprintf(out, cap, "Ljava/lang/Object;");
+    if (!iface || !ename || depth > 4) return;
+    n = apak_jniDeclaredMethodCount(iface);
+    for (i = 0; i < n; i++) {
+        const char *mn = NULL, *ms = NULL;
+        int st = 0, acc = 0;
+        if (apak_jniDeclaredMethodAt(iface, i, &mn, &ms, &st, &acc) != 0) continue;
+        if (st || !mn || !ms || strcmp(mn, ename) != 0) continue;
+        {
+            const char *close = strrchr(ms, ')');
+            if (close && close[1]) snprintf(out, cap, "%s", close + 1);
+        }
+        return;
+    }
+    n = apak_jniClassIfaces(iface, &ifaces);
+    for (i = 0; i < n; i++)
+        if (ifaces && ifaces[i]) rfAnnElementDesc(ifaces[i], ename, out, cap, depth + 1);
+}
+
+static ApakJObject *rfAnnBuild(DexMeta *m, const uint8_t **pp, const uint8_t *end, int fillDefaults);
+
+static int rfArrayElemDesc(const char *desc, char *etype, char *ename, size_t cap) {
+    if (!desc || desc[0] != '[') return 0;
+    desc++;
+    if (!*desc) return 0;
+    if (desc[0] == 'L') {
+        const char *semi = strchr(desc, ';');
+        size_t n = semi ? (size_t)(semi - desc - 1) : strlen(desc + 1);
+        if (n >= cap) n = cap - 1;
+        memcpy(ename, desc + 1, n);
+        ename[n] = 0;
+        *etype = 'L';
+        return 1;
+    }
+    if (desc[0] == '[') {
+        snprintf(ename, cap, "%s", desc);
+        *etype = 'L';
+        return 1;
+    }
+    if (strchr("ZBCSIJFD", desc[0]) && !desc[1]) {
+        *etype = desc[0];
+        ename[0] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static ApakJObject *rfAnnValue(DexMeta *m, const uint8_t **pp, const uint8_t *end, const char *desc) {
+    uint8_t head, vt, arg;
+    uint64_t raw = 0;
+    int i;
+    const uint8_t *p;
+    if (!pp || *pp >= end) return NULL;
+    p = *pp;
+    head = *p++;
+    vt = head & 0x1f;
+    arg = head >> 5;
+    *pp = p;
+    if (vt == 0x1c) {
+        uint32_t n = dmUleb(pp, end), k;
+        char edesc[300] = "Ljava/lang/Object;";
+        char et = 'L', ename[300] = "java/lang/Object";
+        ApakJObject *arr;
+        if (desc && desc[0] == '[') snprintf(edesc, sizeof edesc, "%s", desc);
+        if (desc && desc[0] == '[') {
+            rfArrayElemDesc(desc, &et, ename, sizeof ename);
+        } else {
+            et = 'L';
+            snprintf(ename, sizeof ename, "java/lang/Object");
+        }
+        arr = apak_jniNewArray(et, (int32_t)n, et == 'L' ? ename : NULL);
+        for (k = 0; k < n && *pp < end; k++) {
+            ApakJObject *v = rfAnnValue(m, pp, end, edesc[0] == '[' && edesc[1] ? edesc + 1 : "Ljava/lang/Object;");
+            if (arr && v) rfArrSet(arr, (int)k, v);
+        }
+        return arr;
+    }
+    if (vt == 0x1d) return rfAnnBuild(m, pp, end, 1);
+    if (vt == 0x1e) return NULL;
+    if (vt == 0x1f) return rfBoxI("java/lang/Boolean", arg ? 1 : 0);
+    for (i = 0; i <= arg && *pp < end && i < 8; i++) raw |= (uint64_t)(*(*pp)++) << (8 * i);
+    switch (vt) {
+    case 0x00: return rfBoxI("java/lang/Byte", (int32_t)(int8_t)raw);
+    case 0x02: return rfBoxI("java/lang/Short", (int32_t)(int16_t)raw);
+    case 0x03: return rfBoxI("java/lang/Character", (int32_t)(uint16_t)raw);
+    case 0x04: return rfBoxI("java/lang/Integer", (int32_t)raw);
+    case 0x06: {
+        ApakJValue v;
+        memset(&v, 0, sizeof v);
+        v.j = (int64_t)raw;
+        return box("java/lang/Long", v);
+    }
+    case 0x10: {
+        uint32_t bits = (uint32_t)raw << (8 * (3 - (arg < 3 ? arg : 3)));
+        float f;
+        ApakJValue v;
+        memcpy(&f, &bits, sizeof f);
+        memset(&v, 0, sizeof v);
+        v.f = f;
+        return box("java/lang/Float", v);
+    }
+    case 0x11: {
+        uint64_t bits = raw << (8 * (7 - (arg < 7 ? arg : 7)));
+        double dd;
+        ApakJValue v;
+        memcpy(&dd, &bits, sizeof dd);
+        memset(&v, 0, sizeof v);
+        v.d = dd;
+        return box("java/lang/Double", v);
+    }
+    case 0x17: return apak_jniNewString(dexMStr(m, (uint32_t)raw));
+    case 0x18: {
+        const char *td = dexMType(m, (uint32_t)raw);
+        return classForTypeDescriptor(td, strlen(td));
+    }
+    case 0x1b: {
+        uint32_t fidx = (uint32_t)raw;
+        const char *fd = dexMFieldDesc(m, fidx);
+        const char *fn = dexMFieldName(m, fidx);
+        char cname[400];
+        if (fd && fd[0] == 'L') {
+            size_t n = strcspn(fd + 1, ";");
+            ApakJValue v;
+            if (n >= sizeof cname) n = sizeof cname - 1;
+            memcpy(cname, fd + 1, n);
+            cname[n] = 0;
+            (void)apak_dexvmEnsureClassInit(cname);
+            memset(&v, 0, sizeof v);
+            if (apak_jniStaticGet(cname, fn, &v) == 0) return (ApakJObject *)v.l;
+        }
+        return NULL;
+    }
+    default: return NULL;
+    }
+}
+
+static uint32_t rfClassAnnDir(DexMeta *m) {
+    if (!m || !m->classDefOff || (uint64_t)m->classDefOff + 24 > m->len) return 0;
+    return dmU4(m->d + m->classDefOff + 20);
+}
+static uint32_t rfClassAnnSet(DexMeta *m) {
+    uint32_t dir = rfClassAnnDir(m);
+    if (!dir || (uint64_t)dir + 4 > m->len) return 0;
+    return dmU4(m->d + dir);
+}
+static int rfAnnItemType(DexMeta *m, uint32_t off, const char **typeDesc, int *vis) {
+    const uint8_t *pp, *end;
+    uint32_t tidx;
+    if (!m || off >= m->len) return 0;
+    if (vis) *vis = m->d[off];
+    pp = m->d + off + 1;
+    end = m->d + m->len;
+    tidx = dmUleb(&pp, end);
+    if (typeDesc) *typeDesc = dexMType(m, tidx);
+    return 1;
+}
+static ApakJObject *rfAnnBuild(DexMeta *m, const uint8_t **pp, const uint8_t *end, int fillDefaults) {
+    uint32_t tidx, size, i;
+    const char *td;
+    char iface[400], cname[700];
+    ApakJObject *obj;
+    RfPayload *p;
+    tidx = dmUleb(pp, end);
+    size = dmUleb(pp, end);
+    td = dexMType(m, tidx);
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] annBuild type=%s tidx=%u size=%u\n", td ? td : "?", (unsigned)tidx, (unsigned)size);
+    if (td && td[0] == 'L') {
+        size_t n = strcspn(td + 1, ";");
+        if (n >= sizeof iface) n = sizeof iface - 1;
+        memcpy(iface, td + 1, n);
+        iface[n] = 0;
+    } else {
+        snprintf(iface, sizeof iface, "%s", td ? td : "");
+    }
+    {
+        const char *ifs[1];
+        ifs[0] = iface;
+        rfSynthEnsure(RF_KIND_ANN, ifs, 1, cname, sizeof cname);
+    }
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] ann %s size=%u cname=%s\n", iface, (unsigned)size, cname);
+    obj = apak_jniNewInstance(cname);
+    p = obj ? (RfPayload *)calloc(1, sizeof *p) : NULL;
+    if (!obj || !p) {
+        free(p);
+        return NULL;
+    }
+    p->kind = RF_KIND_ANN;
+    p->type = strdup(iface);
+    p->nelem = (int)size;
+    p->names = (char **)calloc(size ? size : 1, sizeof *p->names);
+    p->vals = (ApakJObject **)calloc(size ? size : 1, sizeof *p->vals);
+    apak_jniSetPayload(obj, p, rfPayloadFree);
+    for (i = 0; i < size && *pp < end; i++) {
+        const char *ename;
+        char edesc[300];
+        ApakJObject *v;
+        uint32_t nidx = dmUleb(pp, end);
+        ename = dexMStr(m, nidx);
+        rfAnnElementDesc(iface, ename, edesc, sizeof edesc, 0);
+        v = rfAnnValue(m, pp, end, edesc);
+        if (p->names && p->vals) {
+            p->names[i] = strdup(ename);
+            p->vals[i] = rfHold(v);
+        }
+    }
+    /* Fill elements not present in this annotation from the interface's
+     * dalvik.annotation.AnnotationDefault class annotation. */
+    if (fillDefaults) {
+        DexMeta am;
+        if (dexMetaLoad(iface, &am)) {
+            uint32_t dir = rfClassAnnDir(&am);
+            uint32_t setOff = rfClassAnnSet(&am);
+            if (dir && setOff && setOff + 4 <= am.len) {
+                uint32_t n = dmU4(am.d + setOff), a;
+                for (a = 0; a < n; a++) {
+                    uint32_t off = dmU4(am.d + setOff + 4 + 4u * a);
+                    const char *atype = NULL;
+                    if (!rfAnnItemType(&am, off, &atype, NULL) || !atype) continue;
+                    if (strcmp(atype, "Ldalvik/annotation/AnnotationDefault;") != 0) continue;
+                    {
+                        const uint8_t *cur = am.d + off + 1;
+                        const uint8_t *end2 = am.d + am.len;
+                        uint32_t tt = dmUleb(&cur, end2);
+                        uint32_t nn = dmUleb(&cur, end2);
+                        const char *td2 = dexMType(&am, tt);
+                        if (!td2 || strcmp(td2, "Ldalvik/annotation/AnnotationDefault;") != 0) continue;
+                        (void)nn;
+                        while (cur < end2) {
+                            const char *ename = dexMStr(&am, dmUleb(&cur, end2));
+                            char edesc[300];
+                            ApakJObject *v;
+                            rfAnnElementDesc("Ldalvik/annotation/AnnotationDefault;", ename, edesc, sizeof edesc, 0);
+                            if (strcmp(ename, "value") == 0) {
+                                DexMeta save = am;
+                                (void)save;
+                                /* value is the nested annotation of defaults */
+                                if (cur < end2 && (cur[0] & 0x1f) == 0x1d) {
+                                    const uint8_t *p2 = cur + 1;
+                                    ApakJObject *def = rfAnnBuild(&am, &p2, end2, 0);
+                                    RfPayload *dp = def ? (RfPayload *)apak_jniPayload(def) : NULL;
+                                    if (dp && dp->kind == RF_KIND_ANN) {
+                                        int k, j;
+                                        for (k = 0; k < dp->nelem; k++) {
+                                            int have = 0;
+                                            for (j = 0; j < p->nelem; j++)
+                                                if (p->names && p->names[j] && dp->names[k] &&
+                                                    strcmp(p->names[j], dp->names[k]) == 0) {
+                                                    have = 1;
+                                                    break;
+                                                }
+                                            if (!have) {
+                                                char **gn = (char **)realloc(p->names, ((size_t)p->nelem + 1) * sizeof *gn);
+                                                ApakJObject **gv;
+                                                if (!gn) break;
+                                                p->names = gn;
+                                                gv = (ApakJObject **)realloc(p->vals, ((size_t)p->nelem + 1) * sizeof *gv);
+                                                if (!gv) break;
+                                                p->vals = gv;
+                                                p->names[p->nelem] = strdup(dp->names[k] ? dp->names[k] : "");
+                                                p->vals[p->nelem] = rfHold(dp->vals[k]);
+                                                p->nelem++;
+                                            }
+                                        }
+                                    }
+                                    cur = p2;
+                                    break;
+                                }
+                            }
+                            v = rfAnnValue(&am, &cur, end2, edesc);
+                            (void)v;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return obj;
+}
+
+static ApakJObject *rfReadAnnSet(DexMeta *m, uint32_t setOff, const char *wantTypeDesc) {
+    uint32_t n = 0, i, count = 0;
+    ApakJObject **list = NULL;
+    ApakJObject *arr;
+    if (!setOff || setOff + 4 > m->len) return apak_jniNewArray('L', 0, "java/lang/annotation/Annotation");
+    n = dmU4(m->d + setOff);
+    if (wantTypeDesc) {
+        for (i = 0; i < n; i++) {
+            uint32_t off;
+            const char *td = NULL;
+            int vis = 0;
+            if (setOff + 4 + 4ull * (i + 1) > m->len) break;
+            off = dmU4(m->d + setOff + 4 + 4u * i);
+            if (!rfAnnItemType(m, off, &td, &vis) || !td) continue;
+            if (vis != 1) continue;
+            if (strcmp(td, wantTypeDesc) != 0) continue;
+            {
+                const uint8_t *pp = m->d + off + 1;
+                ApakJObject *o = rfAnnBuild(m, &pp, m->d + m->len, 1);
+                if (o) return o;
+            }
+        }
+        return NULL;
+    }
+    list = (ApakJObject **)calloc(n ? n : 1, sizeof *list);
+    for (i = 0; i < n; i++) {
+        uint32_t off;
+        const char *td = NULL;
+        int vis = 0;
+        if (setOff + 4 + 4ull * (i + 1) > m->len) break;
+        off = dmU4(m->d + setOff + 4 + 4u * i);
+        if (!rfAnnItemType(m, off, &td, &vis) || !td) continue;
+        if (vis != 1) continue;
+        {
+            const uint8_t *pp = m->d + off + 1;
+            ApakJObject *o = rfAnnBuild(m, &pp, m->d + m->len, 1);
+            if (o && list) list[count++] = o;
+        }
+    }
+    arr = apak_jniNewArray('L', (int32_t)count, "java/lang/annotation/Annotation");
+    for (i = 0; arr && i < count; i++) apak_jniArraySet(arr, (int32_t)i, list[i]);
+    free(list);
+    return arr;
+}
+
+static int rfFindMethodAnn(DexMeta *m, const char *name, const char *sig, uint32_t *setOff, uint32_t *paramOff,
+                           uint32_t *midxOut) {
+    uint32_t dir = rfClassAnnDir(m);
+    uint32_t fsz, msz, psz, base, i;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] find %s dir=%u\n", name, (unsigned)dir);
+    if (setOff) *setOff = 0;
+    if (paramOff) *paramOff = 0;
+    if (midxOut) *midxOut = 0;
+    if (!dir || (uint64_t)dir + 16 > m->len) return 0;
+    fsz = dmU4(m->d + dir + 4);
+    msz = dmU4(m->d + dir + 8);
+    psz = dmU4(m->d + dir + 12);
+    base = dir + 16 + fsz * 8;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] find fsz=%u msz=%u psz=%u\n", (unsigned)fsz, (unsigned)msz, (unsigned)psz);
+    for (i = 0; i < msz; i++) {
+        uint32_t entry = base + 8u * i;
+        uint32_t mi;
+        char msig[1024];
+        if ((uint64_t)entry + 8 > m->len) break;
+        mi = dmU4(m->d + entry);
+        if (strcmp(dexMMethodName(m, mi), name) != 0) continue;
+        dexMMethodSig(m, mi, msig, sizeof msig);
+        if (strcmp(msig, sig) != 0) continue;
+        if (setOff) *setOff = dmU4(m->d + entry + 4);
+        if (midxOut) *midxOut = mi;
+        break;
+    }
+    base += msz * 8;
+    for (i = 0; i < psz; i++) {
+        uint32_t entry = base + 8u * i;
+        uint32_t mi;
+        char msig[1024];
+        if ((uint64_t)entry + 8 > m->len) break;
+        mi = dmU4(m->d + entry);
+        if (strcmp(dexMMethodName(m, mi), name) != 0) continue;
+        dexMMethodSig(m, mi, msig, sizeof msig);
+        if (strcmp(msig, sig) != 0) continue;
+        if (paramOff) *paramOff = dmU4(m->d + entry + 4);
+        if (!setOff || !*setOff) {
+            if (midxOut) *midxOut = mi;
+        }
+        break;
+    }
+    return (*setOff != 0) || (paramOff && *paramOff != 0);
+}
+static int rfFindFieldAnn(DexMeta *m, const char *name, uint32_t *setOff) {
+    uint32_t dir = rfClassAnnDir(m);
+    uint32_t fsz, base, i;
+    if (setOff) *setOff = 0;
+    if (!dir || (uint64_t)dir + 16 > m->len) return 0;
+    fsz = dmU4(m->d + dir + 4);
+    base = dir + 16;
+    for (i = 0; i < fsz; i++) {
+        uint32_t entry = base + 8u * i;
+        uint32_t fi;
+        if ((uint64_t)entry + 8 > m->len) break;
+        fi = dmU4(m->d + entry);
+        if (strcmp(dexMFieldName(m, fi), name) != 0) continue;
+        if (setOff) *setOff = dmU4(m->d + entry + 4);
+        return 1;
+    }
+    return 0;
+}
+
+static int rfMethodSignatureFromSet(DexMeta *m, uint32_t setOff, char *out, size_t cap) {
+    uint32_t n = 0, i;
+    if (out && cap) out[0] = 0;
+    if (!setOff || setOff + 4 > m->len || !out || cap < 2) return 0;
+    n = dmU4(m->d + setOff);
+    for (i = 0; i < n; i++) {
+        uint32_t off;
+        const char *td = NULL;
+        if (setOff + 4 + 4ull * (i + 1) > m->len) break;
+        off = dmU4(m->d + setOff + 4 + 4u * i);
+        if (!rfAnnItemType(m, off, &td, NULL) || !td) continue;
+        if (strcmp(td, "Ldalvik/annotation/Signature;") != 0) continue;
+        {
+            const uint8_t *pp = m->d + off + 1;
+            const uint8_t *end = m->d + m->len;
+            uint32_t tt = dmUleb(&pp, end);
+            uint32_t sz = dmUleb(&pp, end), k;
+            (void)tt;
+            for (k = 0; k < sz && pp < end; k++) {
+                const char *ename = dexMStr(m, dmUleb(&pp, end));
+                if (strcmp(ename, "value") == 0) {
+                    ApakJObject *arr = rfAnnValue(m, &pp, end, "[Ljava/lang/String;");
+                    if (arr) {
+                        int32_t len = 0;
+                        char et = 0;
+                        void *data = apak_jniArrayData(arr, &len, &et);
+                        int32_t j;
+                        size_t at = 0;
+                        for (j = 0; data && et == 'L' && j < len; j++) {
+                            ApakJObject *s = ((ApakJObject **)data)[j];
+                            const char *u = s ? apak_jniStringUtf(s) : NULL;
+                            if (!u) continue;
+                            snprintf(out + at, cap - at, "%s", u);
+                            at += strlen(out + at);
+                            if (at + 2 >= cap) break;
+                        }
+                        return at > 0;
+                    }
+                } else {
+                    ApakJObject *v = rfAnnValue(m, &pp, end, "Ljava/lang/Object;");
+                    (void)v;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static ApakJObject *rfMakeParamType(ApakJObject *raw, ApakJObject **args, int nargs, ApakJObject *owner) {
+    ApakJObject *o;
+    RfPayload *p;
+    int i;
+    o = apak_jniNewInstance("com/androidrt/ParameterizedTypeImpl");
+    p = o ? (RfPayload *)calloc(1, sizeof *p) : NULL;
+    if (!o || !p) {
+        free(p);
+        return NULL;
+    }
+    p->kind = RF_KIND_PTYPE;
+    p->raw = rfHold(raw);
+    p->owner = rfHold(owner);
+    p->nargs = nargs;
+    p->args = nargs ? (ApakJObject **)calloc(nargs, sizeof *p->args) : NULL;
+    for (i = 0; p->args && i < nargs; i++) p->args[i] = rfHold(args[i]);
+    apak_jniSetPayload(o, p, rfPayloadFree);
+    return o;
+}
+
+static ApakJObject *rfParseGenericType(const char **pp, const char *end) {
+    char c;
+    if (!pp || *pp >= end) return NULL;
+    c = **pp;
+    if (c == 'L') {
+        const char *s = *pp + 1, *e = s;
+        char raw[400];
+        size_t n;
+        while (e < end && *e != ';' && *e != '<') e++;
+        n = (size_t)(e - s);
+        if (n >= sizeof raw) n = sizeof raw - 1;
+        memcpy(raw, s, n);
+        raw[n] = 0;
+        *pp = e;
+        if (*pp < end && **pp == '<') {
+            ApakJObject *args[16];
+            int nargs = 0;
+            ApakJObject *rawCls;
+            (*pp)++;
+            while (*pp < end && **pp != '>' && nargs < 16) {
+                if (**pp == '*') {
+                    (*pp)++;
+                    args[nargs++] = classForTypeDescriptor("Ljava/lang/Object;", 18);
+                } else {
+                    if (**pp == '+' || **pp == '-') (*pp)++;
+                    {
+                        ApakJObject *a = rfParseGenericType(pp, end);
+                        args[nargs++] = a ? a : classForTypeDescriptor("Ljava/lang/Object;", 18);
+                    }
+                }
+            }
+            if (*pp < end && **pp == '>') (*pp)++;
+            rawCls = (ApakJObject *)apak_jniFindClass(raw);
+            return rfMakeParamType(rawCls, args, nargs, NULL);
+        }
+        if (*pp < end && **pp == ';') (*pp)++;
+        return (ApakJObject *)apak_jniFindClass(raw);
+    }
+    if (c == 'T') {
+        while (*pp < end && **pp != ';') (*pp)++;
+        if (*pp < end) (*pp)++;
+        return classForTypeDescriptor("Ljava/lang/Object;", 18);
+    }
+    if (c == '[') {
+        const char *s = *pp;
+        while (*pp < end && **pp == '[') (*pp)++;
+        if (*pp < end && **pp == 'L') {
+            while (*pp < end && **pp != ';') (*pp)++;
+            if (*pp < end) (*pp)++;
+        } else if (*pp < end) {
+            (*pp)++;
+        }
+        return classForTypeDescriptor(s, (size_t)(*pp - s));
+    }
+    if (strchr("ZBCSIJFD", c)) {
+        char d = c;
+        (*pp)++;
+        return classForTypeDescriptor(&d, 1);
+    }
+    return NULL;
+}
+
+static int rfParamCount(const char *sig) {
+    const char *p, *end;
+    int n = 0;
+    if (!sig || sig[0] != '(') return 0;
+    p = sig + 1;
+    end = strchr(p, ')');
+    if (!end) end = p + strlen(p);
+    while (p < end) {
+        while (p < end && *p == '[') p++;
+        if (p >= end) break;
+        if (*p == 'L') {
+            const char *e = memchr(p, ';', (size_t)(end - p));
+            if (!e) break;
+            p = e + 1;
+        } else {
+            p++;
+        }
+        n++;
+    }
+    return n;
+}
+
+static ApakJObject *rfClassFromDescPart(const char *p, const char *end) {
+    const char *q = p;
+    while (q < end && *q == '[') q++;
+    if (q < end && *q == 'L') {
+        const char *e = memchr(q, ';', (size_t)(end - q));
+        if (!e) return NULL;
+        q = e + 1;
+    } else if (q < end) {
+        q++;
+    } else {
+        return NULL;
+    }
+    return classForTypeDescriptor(p, (size_t)(q - p));
+}
+
+IMPL(class_getAnnotationsReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    DexMeta m;
+    uint32_t setOff;
+    if (!dexMetaLoad(owner, &m)) {
+        RETO(apak_jniNewArray('L', 0, "java/lang/annotation/Annotation"));
+        return;
+    }
+    setOff = rfClassAnnSet(&m);
+    RETO(rfReadAnnSet(&m, setOff, NULL));
+}
+IMPL(class_getAnnotationReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    const char *want = ARG(0) ? apak_jniClassName(apak_jniAsClass(ARG(0))) : NULL;
+    DexMeta m;
+    uint32_t setOff;
+    char desc[420];
+    if (!want || !dexMetaLoad(owner, &m)) return;
+    setOff = rfClassAnnSet(&m);
+    if (!setOff) return;
+    snprintf(desc, sizeof desc, "L%s;", want);
+    RETO(rfReadAnnSet(&m, setOff, desc));
+}
+IMPL(class_isAnnotationPresentReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    const char *want = ARG(0) ? apak_jniClassName(apak_jniAsClass(ARG(0))) : NULL;
+    DexMeta m;
+    uint32_t setOff;
+    char desc[420];
+    ApakJObject *a;
+    if (!want || !dexMetaLoad(owner, &m)) {
+        RETZ(0);
+        return;
+    }
+    setOff = rfClassAnnSet(&m);
+    if (!setOff) {
+        RETZ(0);
+        return;
+    }
+    snprintf(desc, sizeof desc, "L%s;", want);
+    a = rfReadAnnSet(&m, setOff, desc);
+    RETZ(a != NULL);
+    return;
+}
+IMPL(class_getTypeParametersReal) {
+    RETO(apak_jniNewArray('L', 0, "java/lang/reflect/TypeVariable"));
+}
+IMPL(class_isInterfaceReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    DexMeta m;
+    int loaded = owner ? dexMetaLoad(owner, &m) : 0;
+    if (getenv("ANDROIDRT_RF_DEBUG"))
+        fprintf(stderr, "[rf] isInterface %s loaded=%d access=0x%x\n", owner ? owner : "(null)", loaded,
+                loaded ? m.access : 0);
+    if (loaded) {
+        RETZ((m.access & 0x200) != 0);
+        return;
+    }
+    (void)loaded;
+    if (!owner) {
+        RETZ(0);
+        return;
+    }
+    RETZ(strcmp(owner, "java/lang/Runnable") == 0 || strcmp(owner, "java/lang/reflect/ParameterizedType") == 0 ||
+         strcmp(owner, "java/lang/reflect/InvocationHandler") == 0 ||
+         strcmp(owner, "java/lang/annotation/Annotation") == 0 || strcmp(owner, "java/util/List") == 0 ||
+         strcmp(owner, "java/util/Map") == 0 || strcmp(owner, "java/util/Set") == 0 ||
+         strcmp(owner, "java/util/Collection") == 0 || strcmp(owner, "java/lang/CharSequence") == 0 ||
+         strcmp(owner, "java/util/Comparator") == 0 || strcmp(owner, "java/lang/Iterable") == 0);
+}
+IMPL(class_getModifiersReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    DexMeta m;
+    if (owner && dexMetaLoad(owner, &m)) {
+        RETI((int32_t)m.access);
+        return;
+    }
+    RETI(9);
+    return;
+}
+IMPL(class_getInterfacesReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    const char **ifaces = NULL;
+    int n = owner ? apak_jniClassIfaces(owner, &ifaces) : 0, i;
+    ApakJObject *arr = apak_jniNewArray('L', n, "java/lang/Class");
+    for (i = 0; arr && i < n; i++) {
+        if (ifaces && ifaces[i]) apak_jniArraySet(arr, i, (ApakJObject *)apak_jniFindClass(ifaces[i]));
+    }
+    RETO(arr);
+}
+IMPL(class_getDeclaredMethodsReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    int n = owner ? apak_jniDeclaredMethodCount(owner) : 0, i, count = 0;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] methods %s n=%d\n", owner ? owner : "?", n);
+    ApakJObject **list = (ApakJObject **)calloc(n ? n : 1, sizeof *list);
+    ApakJObject *arr;
+    for (i = 0; i < n; i++) {
+        const char *mn = NULL, *ms = NULL;
+        int st = 0, acc = 0;
+        if (apak_jniDeclaredMethodAt(owner, i, &mn, &ms, &st, &acc) != 0) continue;
+        if (!mn || !ms || mn[0] == '<') continue;
+        list[count] = rfMakeMethod(owner, mn, ms, acc);
+        if (list[count]) count++;
+    }
+    arr = apak_jniNewArray('L', count, "java/lang/reflect/Method");
+    for (i = 0; arr && i < count; i++) apak_jniArraySet(arr, i, list[i]);
+    free(list);
+    RETO(arr);
+}
+
+IMPL(method_getReturnTypeReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    const char *close = md && md->sig ? strrchr(md->sig, ')') : NULL;
+    if (!close || !close[1]) return;
+    RETO(classForTypeDescriptor(close + 1, strlen(close + 1)));
+}
+IMPL(method_getGenericReturnTypeReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    const char *close;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] genericRet %s.%s\n", md && md->owner ? md->owner : "?", md && md->name ? md->name : "?");
+    DexMeta m;
+    uint32_t setOff = 0, midx = 0;
+    char gsig[2048];
+    if (!md || !md->sig || !md->owner) return;
+    close = strrchr(md->sig, ')');
+    if (md->owner && dexMetaLoad(md->owner, &m) && rfFindMethodAnn(&m, md->name, md->sig, &setOff, NULL, &midx) &&
+        setOff && rfMethodSignatureFromSet(&m, setOff, gsig, sizeof gsig)) {
+        const char *open = strchr(gsig, '(');
+        if (open) {
+            const char *rclose = strchr(open, ')');
+            if (rclose && rclose[1]) {
+                const char *p = rclose + 1;
+                const char *end = gsig + strlen(gsig);
+                ApakJObject *t = rfParseGenericType(&p, end);
+                if (t) {
+                    RETO(t);
+                    return;
+                }
+            }
+        }
+    }
+    if (close && close[1]) RETO(classForTypeDescriptor(close + 1, strlen(close + 1)));
+}
+IMPL(method_getParameterTypesReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    const char *p, *end;
+    int n, i = 0;
+    ApakJObject *arr;
+    if (!md || !md->sig || md->sig[0] != '(') {
+        RETO(apak_jniNewArray('L', 0, "java/lang/Class"));
+        return;
+    }
+    n = rfParamCount(md->sig);
+    arr = apak_jniNewArray('L', n, "java/lang/Class");
+    p = md->sig + 1;
+    end = strchr(p, ')');
+    if (!end) end = p + strlen(p);
+    while (p < end && i < n) {
+        const char *start = p;
+        while (p < end && *p == '[') p++;
+        if (p >= end) break;
+        if (*p == 'L') {
+            const char *e = memchr(p, ';', (size_t)(end - p));
+            if (!e) break;
+            p = e + 1;
+        } else {
+            p++;
+        }
+        apak_jniArraySet(arr, i++, rfClassFromDescPart(start, p));
+    }
+    RETO(arr);
+}
+IMPL(method_getDeclaringClassReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    RETO(md && md->owner ? (ApakJObject *)apak_jniFindClass(md->owner) : NULL);
+}
+IMPL(method_getModifiersReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    RETI(md ? md->mods : 1);
+}
+IMPL(method_toStringReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    char b[900];
+    if (!md) return;
+    snprintf(b, sizeof b, "%s.%s%s", md->owner ? md->owner : "?", md->name ? md->name : "?", md->sig ? md->sig : "");
+    RETO(apak_jniNewString(b));
+}
+IMPL(method_getAnnotationsReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    DexMeta m;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] anns %s.%s\n", md && md->owner ? md->owner : "?", md && md->name ? md->name : "?");
+    uint32_t setOff = 0;
+    if (!md || !md->owner || !dexMetaLoad(md->owner, &m) ||
+        !rfFindMethodAnn(&m, md->name, md->sig, &setOff, NULL, NULL) || !setOff) {
+        RETO(apak_jniNewArray('L', 0, "java/lang/annotation/Annotation"));
+        return;
+    }
+    RETO(rfReadAnnSet(&m, setOff, NULL));
+}
+IMPL(method_getAnnotationReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    const char *want = ARG(0) ? apak_jniClassName(apak_jniAsClass(ARG(0))) : NULL;
+    DexMeta m;
+    uint32_t setOff = 0;
+    char desc[420];
+    if (!md || !want || !md->owner || !dexMetaLoad(md->owner, &m) ||
+        !rfFindMethodAnn(&m, md->name, md->sig, &setOff, NULL, NULL) || !setOff)
+        return;
+    snprintf(desc, sizeof desc, "L%s;", want);
+    RETO(rfReadAnnSet(&m, setOff, desc));
+}
+IMPL(method_isAnnotationPresentReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    const char *want = ARG(0) ? apak_jniClassName(apak_jniAsClass(ARG(0))) : NULL;
+    DexMeta m;
+    uint32_t setOff = 0;
+    char desc[420];
+    ApakJObject *a;
+    if (!md || !want || !md->owner || !dexMetaLoad(md->owner, &m) ||
+        !rfFindMethodAnn(&m, md->name, md->sig, &setOff, NULL, NULL) || !setOff) {
+        RETZ(0);
+        return;
+    }
+    snprintf(desc, sizeof desc, "L%s;", want);
+    a = rfReadAnnSet(&m, setOff, desc);
+    RETZ(a != NULL);
+    return;
+}
+IMPL(method_getParameterAnnotationsReal) {
+    MethodData *md = (MethodData *)apak_jniPayload(c->self);
+    int nparams = md && md->sig ? rfParamCount(md->sig) : 0, i;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] paramAnns %s.%s n=%d\n", md && md->owner ? md->owner : "?", md && md->name ? md->name : "?", nparams);
+    ApakJObject *outer = apak_jniNewArray('L', nparams, "[Ljava/lang/annotation/Annotation;");
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] outer=%p\n", (void *)outer);
+    DexMeta m;
+    uint32_t paramOff = 0;
+    uint32_t listOffs[64];
+    int have = 0;
+    for (i = 0; i < nparams; i++) {
+        ApakJObject *inner = apak_jniNewArray('L', 0, "java/lang/annotation/Annotation");
+        if (outer) apak_jniArraySet(outer, i, inner);
+    }
+    if (!md || !md->owner || !nparams || !dexMetaLoad(md->owner, &m)) {
+        RETO(outer);
+        return;
+    }
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] meta loaded len=%zu\n", m.len);
+    if (!rfFindMethodAnn(&m, md->name, md->sig, NULL, &paramOff, NULL) || !paramOff) {
+        if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] find failed\n");
+        RETO(outer);
+        return;
+    }
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] paramOff=%u\n", (unsigned)paramOff);
+    {
+        uint32_t n = paramOff + 4 <= m.len ? dmU4(m.d + paramOff) : 0;
+        if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] param list n=%u\n", (unsigned)n);
+        if (n > 64) n = 64;
+        for (i = 0; i < (int)n; i++) {
+            uint32_t e = paramOff + 4 + 4u * (uint32_t)i;
+            if (e + 4 > m.len) break;
+            listOffs[i] = dmU4(m.d + e);
+        }
+        have = (int)n;
+    }
+    for (i = 0; i < nparams && i < have; i++) {
+        if (!listOffs[i]) continue;
+        if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] param %d off=%u\n", i, (unsigned)listOffs[i]);
+        {
+            ApakJObject *inner = rfReadAnnSet(&m, listOffs[i], NULL);
+            if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] param %d inner=%p\n", i, (void *)inner);
+            if (outer && inner) apak_jniArraySet(outer, i, inner);
+        }
+    }
+    RETO(outer);
+}
+
+IMPL(field_getAnnotationsReal) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    DexMeta m;
+    uint32_t setOff = 0;
+    if (!fd || !fd->owner || !dexMetaLoad(fd->owner, &m) || !rfFindFieldAnn(&m, fd->name, &setOff) || !setOff) {
+        RETO(apak_jniNewArray('L', 0, "java/lang/annotation/Annotation"));
+        return;
+    }
+    RETO(rfReadAnnSet(&m, setOff, NULL));
+}
+IMPL(field_getAnnotationReal) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    const char *want = ARG(0) ? apak_jniClassName(apak_jniAsClass(ARG(0))) : NULL;
+    DexMeta m;
+    uint32_t setOff = 0;
+    char desc[420];
+    if (!fd || !want || !fd->owner || !dexMetaLoad(fd->owner, &m) ||
+        !rfFindFieldAnn(&m, fd->name, &setOff) || !setOff)
+        return;
+    snprintf(desc, sizeof desc, "L%s;", want);
+    RETO(rfReadAnnSet(&m, setOff, desc));
+}
+IMPL(field_getDeclaringClassReal) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    RETO(fd && fd->owner ? (ApakJObject *)apak_jniFindClass(fd->owner) : NULL);
+}
+
+IMPL(proxy_newProxyInstance) {
+    ApakJObject *ifacesArr = ARG(1), *handler = ARG(2);
+    int32_t len = 0, i;
+    char et = 0;
+    void *data = ifacesArr ? apak_jniArrayData(ifacesArr, &len, &et) : NULL;
+    if (getenv("ANDROIDRT_RF_DEBUG")) fprintf(stderr, "[rf] proxy n=%d et=%c\n", (int)len, et ? et : '?');
+    const char *names[16];
+    char cname[800];
+    ApakJObject *obj;
+    RfPayload *p;
+    if (!data || et != 'L' || len <= 0 || len > 16) {
+        RETO(NULL);
+        return;
+    }
+    for (i = 0; i < len; i++) {
+        ApakJObject *co = ((ApakJObject **)data)[i];
+        names[i] = apak_jniClassName(apak_jniAsClass(co));
+    }
+    rfSynthEnsure(RF_KIND_PROXY, names, len, cname, sizeof cname);
+    obj = apak_jniNewInstance(cname);
+    p = obj ? (RfPayload *)calloc(1, sizeof *p) : NULL;
+    if (!obj || !p) {
+        free(p);
+        RETO(NULL);
+        return;
+    }
+    p->kind = RF_KIND_PROXY;
+    p->handler = rfHold(handler);
+    p->iface = strdup(names[0] ? names[0] : "");
+    apak_jniSetPayload(obj, p, rfPayloadFree);
+    RETO(obj);
+}
+
+static const ApakJMethodDef kProxy[] = {
+    S("newProxyInstance",
+      "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;",
+      proxy_newProxyInstance),
+    S("isProxyClass", "(Ljava/lang/Class;)Z", act_false),
+    S("getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/reflect/InvocationHandler;", ret_null),
+    END,
+};
+static const ApakJMethodDef kAnnotation[] = {
+    END,
+};
+static const ApakJMethodDef kParamTypeImpl[] = {
+    M("getRawType", "()Ljava/lang/reflect/Type;", impl_trampoline),
+    M("getActualTypeArguments", "()[Ljava/lang/reflect/Type;", impl_trampoline),
+    M("getOwnerType", "()Ljava/lang/reflect/Type;", impl_trampoline),
+    END,
+};
+
 /* Class.getInterfaces(): androidx Lifecycling walks this array to look for
  * lifecycle annotations on parent interfaces. Null made its for-each throw. */
 IMPL(class_getInterfaces) {
@@ -21273,6 +22614,11 @@ static const ApakJMethodDef kField[] = {
     M("getName", "()Ljava/lang/String;", field_getName),
     M("getType", "()Ljava/lang/Class;", field_getType),
     M("getModifiers", "()I", field_getModifiers),
+    M("getAnnotations", "()[Ljava/lang/annotation/Annotation;", field_getAnnotationsReal),
+    M("getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", field_getAnnotationsReal),
+    M("getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", field_getAnnotationReal),
+    M("isAnnotationPresent", "(Ljava/lang/Class;)Z", method_isAnnotationPresentReal),
+    M("getDeclaringClass", "()Ljava/lang/Class;", field_getDeclaringClassReal),
     M("set", "(Ljava/lang/Object;Ljava/lang/Object;)V", field_set),
     M("setAccessible", "(Z)V", field_setAccessible), END,
 };
@@ -37312,8 +38658,8 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/reflect/Constructor", "java/lang/Object", kConstructor, NULL },
     { "java/lang/reflect/Modifier", "java/lang/Object", kModifier, NULL },
     { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
-    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
-    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kProxy, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kAnnotation, NULL },
     { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicLong", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicBoolean", "java/lang/Object", kObject, NULL },
@@ -37842,9 +39188,9 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/reflect/Constructor", "java/lang/Object", kConstructor, NULL },
     { "java/lang/reflect/Modifier", "java/lang/Object", kModifier, NULL },
     { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
-    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kProxy, NULL },
     { "java/lang/reflect/InvocationHandler", "java/lang/Object", kObject, NULL },
-    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kAnnotation, NULL },
     { "java/lang/ref/WeakReference", "java/lang/ref/Reference", kObject, NULL },
     { "java/lang/ref/SoftReference", "java/lang/ref/Reference", kObject, NULL },
     { "java/lang/ref/PhantomReference", "java/lang/ref/Reference", kObject, NULL },
@@ -38308,9 +39654,9 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/reflect/Constructor", "java/lang/Object", kConstructor, NULL },
     { "java/lang/reflect/Modifier", "java/lang/Object", kModifier, NULL },
     { "java/lang/reflect/Array", "java/lang/Object", kObject, NULL },
-    { "java/lang/reflect/Proxy", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Proxy", "java/lang/Object", kProxy, NULL },
     { "java/lang/reflect/InvocationHandler", "java/lang/Object", kObject, NULL },
-    { "java/lang/annotation/Annotation", "java/lang/Object", kObject, NULL },
+    { "java/lang/annotation/Annotation", "java/lang/Object", kAnnotation, NULL },
     /* NIO channels */
     { "java/nio/channels/FileChannel", "java/nio/channels/AbstractInterruptibleChannel", kObject, NULL },
     { "java/nio/channels/AbstractInterruptibleChannel", "java/lang/Object", kObject, NULL },
@@ -43089,6 +44435,16 @@ static const ApakJClassDef kLate[] = {
     { "android/view/animation/PathInterpolator", "android/view/animation/BaseInterpolator", kPathInterpolatorLate, NULL },
     { "android/view/WindowInsets$Type", "java/lang/Object", kWindowInsetsType, NULL },
     { "javax/net/ssl/SSLSocketFactory", "javax/net/SocketFactory", kSSLSocketFactoryLate, NULL },
+    { "java/net/IDN", "java/lang/Object", kIDN, NULL },
+    { "com/android/org/conscrypt/SSLParametersImpl", "java/lang/Object", kObject, NULL },
+    { "org/apache/harmony/xnet/provider/jsse/SSLParametersImpl", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/ParameterizedType", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/Type", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/TypeVariable", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/WildcardType", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/GenericArrayType", "java/lang/Object", kObject, NULL },
+    { "com/androidrt/ParameterizedTypeImpl", "java/lang/Object", kParamTypeImpl, NULL },
+
     { "java/util/EnumMap", "java/util/AbstractMap", kHashMap, NULL },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThreadLate, NULL },
     { "android/app/job/JobParameters", "java/lang/Object", kJobParametersLate, NULL },

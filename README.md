@@ -234,8 +234,9 @@ so the labels can move.
   game, open **Video overlay**, and pick a local video: it plays in a floating
   mini-window in the bottom-right corner while the game stays paused. **R2**
   pauses or resumes, **Left/Right** on the row seek 10 seconds, the picker
-  lists the same controls, **B** closes the video, and leaving the menu stops
-  it; the three-minute menu limit waits while the video plays.
+  lists the same controls (a seek keeps a paused video paused), **B** closes
+  the video, and leaving the menu stops it; the three-minute menu limit waits
+  while the video plays.
 - **Music** — open any audio file and the player takes its folder: shuffle,
   repeat, a play-next queue, favourites that survive restarts, 0.75×–2× speed,
   a sleep timer, synced `.lrc` lyrics and a full-screen spectrum. Playback

@@ -68,6 +68,7 @@ func browserReleaseMemory(config *Config) {
 	browserHomeLoaded = false
 	browserPendingURL = ""
 	browserPendingAt = 0
+	siteAppSetActive("")
 
 	// Every old page publication finished before stopTextBrowserRequest bumped
 	// its sequence. Drain already queued Custom updates before deleting the page

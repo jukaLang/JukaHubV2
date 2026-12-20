@@ -332,6 +332,10 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		// (hometabs_smarthome.go).
 		{name: "Smart Home", icon: "M", action: func(c *Config) { smartHomeOpen(c) }},
 		{name: "Screen Share", icon: "V", action: func(c *Config) { openCastPanel(c) }},
+		// Site apps (siteapps.go): Instagram and Facebook in a mobile Browser
+		// container, pre-cached after the first frame.
+		{name: siteAppNameInstagram, icon: "I", glyph: "camera", action: func(c *Config) { siteAppOpen(c, siteAppIDInstagram) }},
+		{name: siteAppNameFacebook, icon: "F", glyph: "globe", action: func(c *Config) { siteAppOpen(c, siteAppIDFacebook) }},
 		// Say what to open (voicecmd.go); the phone's keyboard microphone works
 		// too, so the row stays on a device without a microphone.
 		{name: "Voice command", icon: "O", action: func(c *Config) { voiceOpen(c) }},

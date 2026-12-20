@@ -137,6 +137,7 @@ struct ApakJMethod {
     char args[APAK_JNI_MAXARGS];
     ApakJImpl impl;
     void *vmData;      /* the bytecode VM's descriptor for an impl, else NULL */
+    int access;        /* Java access flags (Modifier bits)               */
     int calls;
 };
 
@@ -556,6 +557,7 @@ static ApakJMethod *newMethodLocked(ApakJClass *c, const char *name, const char 
     m->isStatic = isStatic;
     m->phantom = phantom;
     m->impl = impl;
+    m->access = isStatic ? 9 : 1;
     if (parseSig(sig, m->args, &m->nargs, &m->ret) != 0) {
         m->nargs = 0;
         m->ret = 'V';
@@ -621,6 +623,7 @@ static void defineClass(const ApakJClassDef *def, int fillOnly) {
         if (existing) {
             existing->impl = md->impl;
             existing->phantom = 0;
+            existing->access = md->isStatic ? 9 : 1;
         } else {
             newMethodLocked(c, md->name, md->sig, md->isStatic, md->impl, 0);
         }
@@ -3698,6 +3701,50 @@ int apak_jniDeclaredFieldAt(const char *className, int index, const char **name,
     return f ? 0 : -1;
 }
 
+int apak_jniDeclaredMethodCount(const char *className) {
+    ApakJClass *c;
+    int n = 0;
+    if (!className) return 0;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c) n = (int)c->nmethods;
+    unlock();
+    return n;
+}
+
+int apak_jniDeclaredMethodAt(const char *className, int index, const char **name, const char **sig, int *isStatic,
+                             int *access) {
+    ApakJClass *c;
+    ApakJMethod *m = NULL;
+    if (!className || index < 0) return -1;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c && (size_t)index < c->nmethods) m = c->methods[index];
+    if (m) {
+        if (name) *name = m->name;
+        if (sig) *sig = m->sig;
+        if (isStatic) *isStatic = m->isStatic;
+        if (access) *access = m->access;
+    }
+    unlock();
+    return m ? 0 : -1;
+}
+
+int apak_jniClassIfaces(const char *className, const char ***out) {
+    ApakJClass *c;
+    int n = 0;
+    if (!className) return 0;
+    lock();
+    c = findClassLocked(className, 0);
+    if (c) {
+        loadIfacesLocked(c);
+        if (out) *out = (const char **)c->ifaces;
+        n = c->nifaces;
+    }
+    unlock();
+    return n;
+}
+
 void apak_jniSetPayload(ApakJObject *o, void *payload, void (*freeFn)(void *)) {
     if (!o || o->magic != OBJ_MAGIC) return;
     lock();
@@ -4046,7 +4093,6 @@ int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int
     ApakJClass *k = cls(clsObj);
     ApakJMethod *m = NULL;
     size_t i;
-    (void)accessFlags;
     if (!k || !name || !sig) return -1;
     lock();
     for (i = 0; i < k->nmethods; i++) {
@@ -4062,6 +4108,7 @@ int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int
         return -1;
     }
     m->phantom = 0;
+    m->access = accessFlags;
     if (m->impl && impl && keepShimImpl(k->name, name)) {
         unlock();
         return 0;
@@ -4101,6 +4148,23 @@ int apak_jniVmDeclareField(void *clsObj, const char *name, const char *sig, int 
 
 void *apak_jniVmData(const ApakJMethod *method) {
     return method && method->magic == METH_MAGIC ? method->vmData : NULL;
+}
+
+const char *apak_jniVmMethodName(const ApakJMethod *method) {
+    return method && method->magic == METH_MAGIC && method->name ? method->name : "";
+}
+const char *apak_jniVmMethodSig(const ApakJMethod *method) {
+    return method && method->magic == METH_MAGIC && method->sig ? method->sig : "";
+}
+char apak_jniVmMethodRet(const ApakJMethod *method) {
+    return method && method->magic == METH_MAGIC ? method->ret : 'V';
+}
+int apak_jniVmMethodNargs(const ApakJMethod *method) {
+    return method && method->magic == METH_MAGIC ? method->nargs : 0;
+}
+char apak_jniVmMethodArg(const ApakJMethod *method, int index) {
+    if (!method || method->magic != METH_MAGIC || index < 0 || index >= method->nargs) return 'L';
+    return method->args[index];
 }
 
 int apak_jniVmCallStatic(void *env, void *clsObj, const char *name, const char *sig, const ApakJValue *args,

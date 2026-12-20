@@ -479,7 +479,7 @@ func closeMiniVideo() bool {
 		return false
 	}
 	PlayBackSound()
-	StopEmbeddedPlayback()
+	gmVideoStop()
 	return true
 }
 

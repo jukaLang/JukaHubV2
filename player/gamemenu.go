@@ -286,9 +286,7 @@ func gmPress(config *Config, b gaButton) {
 	}
 	// A floating video over the menu closes on B before the menu itself does.
 	if videoMiniVisible() && b == gaBtnB {
-		PlayBackSound()
 		closeMiniVideo()
-		gmv.path = ""
 		return
 	}
 	// R2 pauses or resumes the video from any row; the picker has its own
@@ -324,12 +322,15 @@ func gmPress(config *Config, b gaButton) {
 		if items[gaOverlay.sel] == gmVideo && videoMiniVisible() {
 			// On the Video overlay row Left and Right seek the video by ten
 			// seconds, like the player's shoulders.
+			var sought bool
 			if b == gaBtnLeft {
-				gmVideoSeekSeconds(-10)
+				sought = gmVideoSeekSeconds(-10)
 			} else {
-				gmVideoSeekSeconds(10)
+				sought = gmVideoSeekSeconds(10)
 			}
-			PlayNavSound()
+			if sought {
+				PlayNavSound()
+			}
 		}
 		if items[gaOverlay.sel] == gmMusic || items[gaOverlay.sel] == gmCustomMusic {
 			if b == gaBtnLeft {

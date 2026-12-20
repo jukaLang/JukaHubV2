@@ -1931,7 +1931,13 @@ func SeekVideo(fraction float64) {
 // caller that only reacts to a moved picture (SponsorBlock) can leave its toast
 // and bookkeeping out when the seek failed.
 func seekVideo(fraction float64) bool {
-	if videoRestartAt(playbackCurrentSession(), fraction, 0, false) {
+	return seekVideoWithPause(fraction, false)
+}
+
+// seekVideoWithPause is seekVideo with keepPaused passed to videoRestartAt, so
+// the in-game mini window can seek a paused video without starting it again.
+func seekVideoWithPause(fraction float64, keepPaused bool) bool {
+	if videoRestartAt(playbackCurrentSession(), fraction, 0, keepPaused) {
 		partyPublishPlayback()
 		return true
 	}

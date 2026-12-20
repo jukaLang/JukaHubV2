@@ -326,6 +326,10 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+mailcalAppEntryName, "", "Your inbox", "mail"))
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))
+	// Site apps (siteapps.go): Instagram and Facebook open in a mobile Browser
+	// container, with their start pages pre-cached after the first frame.
+	add(m.app(homeTileActionPrefix+siteAppNameInstagram, "", "Photos and stories", "camera"))
+	add(m.app(homeTileActionPrefix+siteAppNameFacebook, "", "Friends and feeds", "globe"))
 	out = append(out, homeTabItem{
 		Key: "x:store", Title: "Store", Sub: "Apps and downloads", Glyph: "packages",
 		Folder: true, FolderView: "store", Children: homeTabsStoreItems,
