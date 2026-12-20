@@ -280,7 +280,7 @@ func gmPress(config *Config, b gaButton) {
 		gmQuickPress(config, b) // Quick settings (gamemenu_quick.go)
 		return
 	}
-	if gmVideoPickActive() {
+	if gmVideoPickActiveFor(config) {
 		gmVideoPickPress(config, b) // Video overlay file picker (gamemenu_video.go)
 		return
 	}
@@ -437,9 +437,10 @@ func gmPress(config *Config, b gaButton) {
 // gmAskJuka swaps the menu for the assistant listening; B there comes back.
 func gmAskJuka(config *Config) {
 	PlayActivateSound()
-	// A video in the mini-window would talk over the microphone: pause it.
-	if videoMiniVisible() && playerPhase() == "playing" {
-		gmVideoTogglePause()
+	// A video in the mini-window would talk over the microphone: pause it (a
+	// loading one starts paused instead of starting while Juka listens).
+	if videoMiniVisible() {
+		gmVideoPauseForListening()
 	}
 	gaOverlay.mode = gaModeAsk
 	gaOverlay.fromMenu = true

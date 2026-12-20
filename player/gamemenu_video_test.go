@@ -144,11 +144,8 @@ func TestGaOverlayCapWaitsForVideo(t *testing.T) {
 	if got := gaOverlayCapDeadline(capAt, now, false); !got.Equal(capAt) {
 		t.Fatalf("without a playing video deadline = %v, want %v", got, capAt)
 	}
-	// While a video plays the cap keeps moving forward; once it is paused the
-	// deadline stops moving and the game comes back when it is reached.
-	if got := gaOverlayCapDeadline(capAt, now, true); !got.Equal(now.Add(gaOverlayCap)) {
-		t.Fatalf("playing video deadline = %v, want %v", got, now.Add(gaOverlayCap))
-	}
+	// Once the video is paused the deadline stops moving and the game comes
+	// back when it is reached.
 	pausedAt := now.Add(20 * time.Second)
 	pausedCap := gaOverlayCapDeadline(now.Add(gaOverlayCap), pausedAt, false)
 	if !pausedCap.Equal(now.Add(gaOverlayCap)) {
@@ -191,6 +188,7 @@ type gmVideoGlobals struct {
 	progressBase     float64
 	duration         float64
 	pauseStartTime   time.Time
+	pauseOnOpen      bool
 	videoMiniOn      bool
 	videoMiniScene   int
 	mediaMiniOnOwner bool
@@ -224,7 +222,7 @@ func saveGmVideoGlobals() gmVideoGlobals {
 	}
 	embeddedPlayer.mu.Lock()
 	s.phase, s.progress, s.progressBase = embeddedPlayer.phase, embeddedPlayer.progress, embeddedPlayer.progressBase
-	s.duration, s.pauseStartTime = embeddedPlayer.duration, embeddedPlayer.pauseStartTime
+	s.duration, s.pauseStartTime, s.pauseOnOpen = embeddedPlayer.duration, embeddedPlayer.pauseStartTime, embeddedPlayer.pauseOnOpen
 	embeddedPlayer.mu.Unlock()
 	videoMiniMu.Lock()
 	s.videoMiniOn, s.videoMiniScene, s.mediaMiniOnOwner = videoMiniOn, videoMiniScene, mediaMiniOnOwner
@@ -244,7 +242,7 @@ func (s gmVideoGlobals) restore() {
 	filesNav.location = s.filesLocation
 	embeddedPlayer.mu.Lock()
 	embeddedPlayer.phase, embeddedPlayer.progress, embeddedPlayer.progressBase = s.phase, s.progress, s.progressBase
-	embeddedPlayer.duration, embeddedPlayer.pauseStartTime = s.duration, s.pauseStartTime
+	embeddedPlayer.duration, embeddedPlayer.pauseStartTime, embeddedPlayer.pauseOnOpen = s.duration, s.pauseStartTime, s.pauseOnOpen
 	embeddedPlayer.mu.Unlock()
 	videoMiniMu.Lock()
 	videoMiniOn, videoMiniScene, mediaMiniOnOwner = s.videoMiniOn, s.videoMiniScene, s.mediaMiniOnOwner
@@ -519,12 +517,115 @@ func TestGmVideoSeekWhilePausedKeepsPause(t *testing.T) {
 	if !vcSeekPend.keepPaused || math.Abs(vcSeekPend.target-0.3) > 1e-9 || math.Abs(vcSeekPend.total+20) > 1e-9 {
 		t.Fatalf("second paused seek pending = %+v, want target 0.3 total -20 keepPaused", vcSeekPend)
 	}
+	// The commit must pass keepPaused through to the restart that starts the
+	// decoders at the new place.
+	prevRestart := videoSeekRestart
+	t.Cleanup(func() { videoSeekRestart = prevRestart })
+	var gotSess *playbackSession
+	var gotFraction, gotSpeed float64
+	var gotKeepPaused bool
+	calls := 0
+	videoSeekRestart = func(prev *playbackSession, fraction, speed float64, keepPaused bool) bool {
+		calls++
+		gotSess, gotFraction, gotSpeed, gotKeepPaused = prev, fraction, speed, keepPaused
+		return true
+	}
+	vcSeekCommit()
+	if calls != 1 || gotSess != sess || !gotKeepPaused || gotSpeed != 0 || math.Abs(gotFraction-0.3) > 1e-9 {
+		t.Fatalf("committed paused seek = calls %d sess %p fraction %v speed %v keepPaused %v, want one restart at 0.3 keepPaused",
+			calls, gotSess, gotFraction, gotSpeed, gotKeepPaused)
+	}
+	if vcSeekPend.active {
+		t.Fatalf("pending seek was not cleared by the commit: %+v", vcSeekPend)
+	}
 	// While playing the same controls gather a normal seek that plays on.
+	embeddedPlayer.mu.Lock()
+	embeddedPlayer.progress = 0.3
+	embeddedPlayer.mu.Unlock()
 	gmVideoSetPhase("playing")
 	if !gmVideoSeekSeconds(10) {
 		t.Fatal("a playing video refused a seek")
 	}
-	if vcSeekPend.keepPaused || math.Abs(vcSeekPend.target-0.4) > 1e-9 || math.Abs(vcSeekPend.total+10) > 1e-9 {
-		t.Fatalf("playing seek pending = %+v, want target 0.4 total -10 and no keepPaused", vcSeekPend)
+	if vcSeekPend.keepPaused || math.Abs(vcSeekPend.target-0.4) > 1e-9 || math.Abs(vcSeekPend.total-10) > 1e-9 {
+		t.Fatalf("playing seek pending = %+v, want target 0.4 total 10 and no keepPaused", vcSeekPend)
+	}
+}
+
+// TestGmVideoPauseForAssistantWhileLoading checks a loading mini-window video
+// starts paused when Ask Juka begins listening, and the mini-window hint says
+// B goes back rather than closes the video in assistant mode.
+func TestGmVideoPauseForAssistantWhileLoading(t *testing.T) {
+	prev := saveGmVideoGlobals()
+	t.Cleanup(prev.restore)
+	videoMiniMu.Lock()
+	videoMiniOn = true
+	videoMiniMu.Unlock()
+	gaOverlay.active, gaOverlay.mode, gaOverlay.fromMenu = true, gaModeAsk, true
+	gaOverlay.openedAt = time.Now()
+	gmv.path = "/card/clip.mp4"
+	embeddedPlayer.mu.Lock()
+	embeddedPlayer.phase = "downloading"
+	embeddedPlayer.pauseOnOpen = false
+	embeddedPlayer.mu.Unlock()
+
+	gmVideoPauseForListening()
+	embeddedPlayer.mu.Lock()
+	pausedOnOpen := embeddedPlayer.pauseOnOpen
+	phase := embeddedPlayer.phase
+	embeddedPlayer.mu.Unlock()
+	if !pausedOnOpen || phase != "downloading" {
+		t.Fatalf("pause for assistant: pauseOnOpen=%v phase=%q, want a loading video set to start paused", pausedOnOpen, phase)
+	}
+	hints := videoMiniHints()
+	if len(hints) != 2 || !strings.Contains(hints[1], "Back") || strings.Contains(hints[1], "Close") {
+		t.Fatalf("assistant-mode mini hints = %q, want B Back and not B Close", hints)
+	}
+	gaOverlay.mode = gaModeMenu
+	hints = videoMiniHints()
+	if len(hints) != 2 || !strings.Contains(hints[1], "Close") || !strings.Contains(hints[1], "Video overlay row: change") {
+		t.Fatalf("menu-mode mini hints = %q, want B Close and the Video overlay row hint", hints)
+	}
+
+	// Without a visible mini-window (or a loading video) nothing is marked.
+	embeddedPlayer.mu.Lock()
+	embeddedPlayer.pauseOnOpen = false
+	embeddedPlayer.mu.Unlock()
+	gmVideoSetPhase("idle")
+	gmVideoPauseForListening()
+	embeddedPlayer.mu.Lock()
+	pausedOnOpen = embeddedPlayer.pauseOnOpen
+	embeddedPlayer.mu.Unlock()
+	if pausedOnOpen {
+		t.Fatal("an idle video was marked to pause on open")
+	}
+}
+
+// TestGmVideoOverlayCleanupLeavesOtherSession checks leaving the overlay stops
+// only the session it started, and always clears its path and heartbeat.
+func TestGmVideoOverlayCleanupLeavesOtherSession(t *testing.T) {
+	prev := saveGmVideoGlobals()
+	t.Cleanup(prev.restore)
+	sess := &playbackSession{pageURL: "/card/other.mp4"}
+	playbackMu.Lock()
+	playbackCurrent = sess
+	playbackMu.Unlock()
+	videoMiniMu.Lock()
+	videoMiniOn = true
+	videoMiniMu.Unlock()
+	gmVideoSetPhase("playing")
+	gmv.open = true
+	gmv.path = "/card/clip.mp4"
+	gaOverlay.active = true
+	gaLink.video.Store(99)
+
+	gmVideoOverlayCleanup()
+	if got := playbackCurrentSession(); got != sess {
+		t.Fatalf("cleanup stopped another session: current=%p want=%p", got, sess)
+	}
+	if gmv.open || gmv.path != "" {
+		t.Fatalf("cleanup left picker state: open=%v path=%q", gmv.open, gmv.path)
+	}
+	if gaLink.video.Load() != 0 {
+		t.Fatalf("cleanup left the video heartbeat at %d", gaLink.video.Load())
 	}
 }

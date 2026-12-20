@@ -149,7 +149,9 @@ var gmv struct {
 // the overlay; one left from an overlay that closed some other way is gone.
 // When the video starts, ends or is closed while the picker was up, the control
 // rows are reloaded so the list matches the player again.
-func gmVideoPickActive() bool {
+func gmVideoPickActive() bool { return gmVideoPickActiveFor(appConfig) }
+
+func gmVideoPickActiveFor(config *Config) bool {
 	if gmv.open && (!gaOverlay.active || !gmv.at.Equal(gaOverlay.openedAt)) {
 		gmv.open = false
 		gmv.rows = nil
@@ -160,7 +162,7 @@ func gmVideoPickActive() bool {
 	active := phase != "idle"
 	controls := phase == "playing" || phase == "paused"
 	if gmv.open && (gmv.videoActive != active || gmv.controls != controls) {
-		gmVideoPickReload(appConfig)
+		gmVideoPickReload(config)
 	}
 	return gmv.open
 }
@@ -411,6 +413,20 @@ func gmVideoPickPress(config *Config, b gaButton) {
 			}
 		}
 	}
+}
+
+// gmVideoPauseForListening pauses the floating video before the assistant
+// listens: a playing video pauses now, and a loading one starts paused so its
+// sound cannot begin over the microphone.
+func gmVideoPauseForListening() {
+	if !videoMiniVisible() {
+		return
+	}
+	if playerPhase() == "downloading" {
+		PauseVideoWhenReady()
+		return
+	}
+	gmVideoTogglePause()
 }
 
 // gmVideoTogglePause pauses or resumes the video in the floating window. It

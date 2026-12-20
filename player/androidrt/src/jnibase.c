@@ -20322,6 +20322,69 @@ IMPL(rectf_setRect) {
 }
 /* String.regionMatches(boolean, int, String, int, int) — Kotlin's generated
  * startsWith(text, ignoreCase) helper reads it. */
+IMPL(str_codePointAt) {
+    const uint16_t *s = apak_jniStringChars(c->self);
+    int32_t len = apak_jniStringLength(c->self);
+    int32_t idx = c->args[0].i;
+    uint16_t c0;
+    if (!s || idx < 0 || idx >= len) {
+        RETI(0);
+        return;
+    }
+    c0 = s[idx];
+    if (c0 >= 0xd800 && c0 <= 0xdbff && idx + 1 < len) {
+        uint16_t c1 = s[idx + 1];
+        if (c1 >= 0xdc00 && c1 <= 0xdfff) {
+            RETI(0x10000 + ((int32_t)(c0 - 0xd800) << 10) + (int32_t)(c1 - 0xdc00));
+            return;
+        }
+    }
+    RETI(c0);
+    return;
+}
+IMPL(str_codePointBefore) {
+    const uint16_t *s = apak_jniStringChars(c->self);
+    int32_t len = apak_jniStringLength(c->self);
+    int32_t idx = c->args[0].i;
+    if (!s || idx <= 0 || idx > len) {
+        RETI(0);
+        return;
+    }
+    {
+        uint16_t c1 = s[idx - 1];
+        if (c1 >= 0xdc00 && c1 <= 0xdfff && idx >= 2) {
+            uint16_t c0 = s[idx - 2];
+            if (c0 >= 0xd800 && c0 <= 0xdbff) {
+                RETI(0x10000 + ((int32_t)(c0 - 0xd800) << 10) + (int32_t)(c1 - 0xdc00));
+                return;
+            }
+        }
+        RETI(c1);
+        return;
+    }
+}
+IMPL(chr_charCount) {
+    int32_t cp = c->args[0].i;
+    RETI(cp >= 0x10000 ? 2 : 1);
+    return;
+}
+IMPL(chr_toChars) {
+    int32_t cp = c->args[0].i;
+    ApakJObject *arr = apak_jniNewArray('C', cp >= 0x10000 ? 2 : 1, NULL);
+    int32_t len = 0;
+    uint16_t *data = (uint16_t *)apak_jniArrayData(arr, &len, NULL);
+    if (data && len >= 1) {
+        if (cp >= 0x10000 && len >= 2) {
+            int32_t v = cp - 0x10000;
+            data[0] = (uint16_t)(0xd800 + (v >> 10));
+            data[1] = (uint16_t)(0xdc00 + (v & 0x3ff));
+        } else {
+            data[0] = (uint16_t)(cp < 0 ? 0 : (cp > 0xffff ? 0xffff : cp));
+        }
+    }
+    RETO(arr);
+    return;
+}
 IMPL(str_regionMatches) {
     int ignore = c->args[0].z != 0;
     int toff = (int)c->args[1].i;
@@ -21688,7 +21751,7 @@ static int rfFindMethodAnn(DexMeta *m, const char *name, const char *sig, uint32
         }
         break;
     }
-    return (*setOff != 0) || (paramOff && *paramOff != 0);
+    return ((setOff && *setOff != 0) || (paramOff && *paramOff != 0)) ? 1 : 0;
 }
 static int rfFindFieldAnn(DexMeta *m, const char *name, uint32_t *setOff) {
     uint32_t dir = rfClassAnnDir(m);
@@ -24336,6 +24399,7 @@ static const ApakJMethodDef kCharacter[] = {
     S("digit", "(CI)I", chr_digit), S("getNumericValue", "(C)I", chr_getNumericValue),
     S("toString", "(C)Ljava/lang/String;", chr_toStringC),
     S("valueOf", "(C)Ljava/lang/Character;", chr_valueOf),
+    S("charCount", "(I)I", chr_charCount), S("toChars", "(I)[C", chr_toChars),
     M("charValue", "()C", chr_charValue), END,
 };
 /* ── the number types' format helpers ────────────────────────────────── */
@@ -25017,6 +25081,7 @@ static const ApakJMethodDef kString[] = {
     M("<init>", "([BIILjava/nio/charset/Charset;)V", str_initBytesRangeCharset),
     M("<init>", "([C)V", str_initChars), M("<init>", "([CII)V", str_initCharsRange),
     M("length", "()I", str_length), M("isEmpty", "()Z", str_isEmpty), M("charAt", "(I)C", str_charAt),
+    M("codePointAt", "(I)I", str_codePointAt), M("codePointBefore", "(I)I", str_codePointBefore),
     M("getChars", "(II[CI)V", str_getChars),
     M("getBytes", "()[B", str_getBytes), M("getBytes", "(Ljava/lang/String;)[B", str_getBytesCs),
     M("getBytes", "(Ljava/nio/charset/Charset;)[B", str_getBytesCharset),
@@ -33395,7 +33460,7 @@ IMPL(tok_count) {
  * the same on every platform, and a pattern that backtracks without bound
  * answers "no match" instead of hanging the handheld. */
 typedef struct { JreProg *prog; int flags; int refs; } PatState;
-typedef struct { PatState *pat; char *input; int pos; int found; int *caps; int ncaps; } MatState;
+typedef struct { PatState *pat; char *input; int pos; int found; int *caps; int ncaps; int regionStart, regionEnd; } MatState;
 
 static void freePat(void *p) {
     PatState *s = p;
@@ -33453,6 +33518,8 @@ IMPL(pat_matcher) {
     m->input = strdup(inp ? inp : "");
     m->pos = 0;
     m->found = 0;
+    m->regionStart = 0;
+    m->regionEnd = (int)strlen(m->input);
     o = apak_jniRetain(apak_jniNewInstance("java/util/regex/Matcher"));
     apak_jniSetPayload(o, m, freeMat);
     RETO(o);
@@ -33550,15 +33617,42 @@ IMPL(mat_find) {
 }
 IMPL(mat_matches) {
     MatState *m = matState(c->self);
-    if (!matRun(m, 0, JRE_MATCHES)) { RETZ(0); return; }
+    if (!matRun(m, m ? m->regionStart : 0, JRE_MATCHES)) { RETZ(0); return; }
     m->pos = m->caps[1];
     RETZ(1);
 }
 IMPL(mat_lookingAt) {
     MatState *m = matState(c->self);
-    if (!matRun(m, 0, JRE_LOOKING_AT)) { RETZ(0); return; }
+    if (!matRun(m, m ? m->regionStart : 0, JRE_LOOKING_AT)) { RETZ(0); return; }
     m->pos = m->caps[1];
     RETZ(1);
+}
+IMPL(mat_region) {
+    MatState *m = matState(c->self);
+    int a = c->args[0].i, b = c->args[1].i;
+    if (!m) { RETO(c->self); return; }
+    if (a < 0 || b > (int)strlen(m->input) || a > b) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "region");
+        RETO(c->self);
+        return;
+    }
+    m->regionStart = a;
+    m->regionEnd = b;
+    m->pos = a;
+    m->found = 0;
+    RETO(c->self);
+    return;
+}
+IMPL(mat_regionStart) {
+    MatState *m = matState(c->self);
+    RETI(m ? m->regionStart : 0);
+    return;
+}
+IMPL(mat_regionEnd) {
+    MatState *m = matState(c->self);
+    if (m) RETI(m->regionEnd);
+    else RETI(0);
+    return;
 }
 static int matGroupOrThrow(MatState *m, int g, ApakJCall *c) {
     if (!m || !m->found) {
@@ -33780,8 +33874,8 @@ static const ApakJMethodDef kMatcher[] = {
     M("useTransparentBounds", "(Z)Ljava/util/regex/Matcher;", mat_self),
     M("useAnchoringBounds", "(Z)Ljava/util/regex/Matcher;", mat_self),
     M("hitEnd", "()Z", mat_false), M("requireEnd", "()Z", mat_false),
-    M("regionStart", "()I", int_zero_late), M("regionEnd", "()I", int_zero_late),
-    M("region", "(II)Ljava/util/regex/Matcher;", mat_self),
+    M("regionStart", "()I", mat_regionStart), M("regionEnd", "()I", mat_regionEnd),
+    M("region", "(II)Ljava/util/regex/Matcher;", mat_region),
     M("pattern", "()Ljava/util/regex/Pattern;", ret_null),
     M("toString", "()Ljava/lang/String;", mat_toString),
     END,

@@ -457,7 +457,10 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 func videoMiniHints() []string {
 	if videoMiniOverGame() {
 		line := hintLine(FooterHint{"B", "Close"})
-		if gaOverlay.active && gaOverlay.mode == gaModeMenu {
+		if gaOverlay.active && gaOverlay.mode == gaModeAsk {
+			// B goes back to the menu or the game here; it does not close the video.
+			line = hintLine(FooterHint{"B", "Back"})
+		} else if gaOverlay.active && gaOverlay.mode == gaModeMenu {
 			line += " · Video overlay row: change"
 		}
 		return []string{

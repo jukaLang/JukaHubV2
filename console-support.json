@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-12-20",
+  "note": "Open record of how well GameCube, Wii, PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds, what that is based on, and what was not tested.",
+  "entries": [
+    {
+      "id": "gamecube-a133p",
+      "console": "GameCube",
+      "chip": "A133P",
+      "chipName": "A133P (Smart Pro, Brick, Brick Pro, Hammer)",
+      "emulator": "Dolphin",
+      "tier": "heavy",
+      "runs": "Most games run at half speed or less.",
+      "evidence": "Hardware expectation for four Cortex-A53 cores and 1 GB RAM. A user report on a Smart Pro measured about 1.87 FPS in a game's intro; that figure comes from the project notes, not a repeatable benchmark. The x86 host benchmark (docs/DOLPHIN_BENCH.md, about 27 FPS on llvmpipe) does not predict handheld speed.",
+      "testedOn": "Smart Pro user report (about 1.87 FPS in one intro); x86 host benchmark",
+      "limits": "No full game-by-game test record on a handheld. Frame pacing, sound, boot time and stability were not recorded for most games."
+    },
+    {
+      "id": "gamecube-a523",
+      "console": "GameCube",
+      "chip": "A523",
+      "chipName": "A523 (Smart Pro S)",
+      "emulator": "Dolphin",
+      "tier": "mixed",
+      "runs": "Lighter games run at or near full speed; heavy 3D runs well below it.",
+      "evidence": "Hardware expectation for the Smart Pro S's faster chip and extra cores. JukaHub has no measured Smart Pro S frame counts on record for GameCube.",
+      "testedOn": "Nothing measured on a Smart Pro S is on record",
+      "limits": "Which games count as light is not yet listed. Frame pacing, sound and stability were not recorded."
+    },
+    {
+      "id": "wii-a133p",
+      "console": "Wii",
+      "chip": "A133P",
+      "chipName": "A133P (Smart Pro, Brick, Brick Pro, Hammer)",
+      "emulator": "Dolphin",
+      "tier": "poor",
+      "runs": "Games do not reach playable speed.",
+      "evidence": "Hardware expectation: Wii games are heavier than GameCube games and the A133P's four Cortex-A53 cores and 1 GB RAM cannot keep up. No measured handheld frame counts are on record.",
+      "testedOn": "Nothing measured on a handheld is on record",
+      "limits": "No game-by-game results. Which games boot at all, and how slow they run, were not recorded."
+    },
+    {
+      "id": "wii-a523",
+      "console": "Wii",
+      "chip": "A523",
+      "chipName": "A523 (Smart Pro S)",
+      "emulator": "Dolphin",
+      "tier": "heavy",
+      "runs": "Only a few games reach playable speed.",
+      "evidence": "Hardware expectation for the Smart Pro S. No measured Smart Pro S frame counts are on record for Wii.",
+      "testedOn": "Nothing measured on a Smart Pro S is on record",
+      "limits": "The few games that may play are not listed. Frame pacing, sound and stability were not recorded."
+    },
+    {
+      "id": "ps2-a133p",
+      "console": "PlayStation 2",
+      "chip": "A133P",
+      "chipName": "A133P (Smart Pro, Brick, Brick Pro, Hammer)",
+      "emulator": "ARMSX2",
+      "tier": "mixed",
+      "runs": "Light games (2D, menus, simple 3D) run at or near full speed; most 3D games run well below it.",
+      "evidence": "Hardware expectation based on ARMSX2's needs and the A133P's four Cortex-A53 cores and 1 GB RAM. No measured handheld frame counts are on record.",
+      "testedOn": "Nothing measured on a handheld is on record",
+      "limits": "No game-by-game list of which 3D games stay fast. Frame pacing, sound and stability were not recorded."
+    },
+    {
+      "id": "ps2-a523",
+      "console": "PlayStation 2",
+      "chip": "A523",
+      "chipName": "A523 (Smart Pro S)",
+      "emulator": "ARMSX2",
+      "tier": "mixed",
+      "runs": "Light games (2D, menus, simple 3D) run at or near full speed; most 3D games run well below it, a little better than on the A133P.",
+      "evidence": "Hardware expectation for the Smart Pro S. No measured Smart Pro S frame counts are on record for PlayStation 2.",
+      "testedOn": "Nothing measured on a Smart Pro S is on record",
+      "limits": "No game-by-game list. Frame pacing, sound and stability were not recorded."
+    },
+    {
+      "id": "xbox-a133p",
+      "console": "Xbox",
+      "chip": "A133P",
+      "chipName": "A133P (Smart Pro, Brick, Brick Pro, Hammer)",
+      "emulator": "hakuX",
+      "tier": "experimental",
+      "runs": "Experimental: many games do not boot, and those that do often run slowly.",
+      "evidence": "hakuX is an experimental port on a 1 GB, four-core handheld. No handheld boot list or frame counts are on record. On a PC, xemu runs far more games.",
+      "testedOn": "Nothing measured on a handheld is on record",
+      "limits": "Which games boot, which run at playable speed and how stable they are are not recorded. Use xemu on a PC for games that fail here."
+    },
+    {
+      "id": "xbox-a523",
+      "console": "Xbox",
+      "chip": "A523",
+      "chipName": "A523 (Smart Pro S)",
+      "emulator": "hakuX",
+      "tier": "experimental",
+      "runs": "Experimental: many games do not boot, and those that do often run slowly.",
+      "evidence": "hakuX is an experimental port and JukaHub only sets it up on the Smart Pro today. No Smart Pro S boot list or frame counts are on record. On a PC, xemu runs far more games.",
+      "testedOn": "Nothing measured is on record",
+      "limits": "Not tested on a Smart Pro S. Which games boot, which run at playable speed and how stable they are are not recorded."
+    }
+  ]
+}
