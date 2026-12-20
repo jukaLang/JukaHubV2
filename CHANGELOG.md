@@ -9,6 +9,11 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (freezes, installs)
+
+- **Opening a game or app no longer freezes the screen while the card catches up.** Play-time, game recents and the Home app history were saved with a synchronous, fsync'd write on the UI thread; on a slow card (1-5 MB/s in the 2026-12-18/19 reports) the stall traces show it taking 3-7 s. The files are still built on the UI thread but written by a goroutine, newest save wins (`player/asyncwrite.go`); exit still writes and waits.
+- **The Audit toolkit's Python/Perl install no longer fails on a broken symlink.** `perl-modules` failed with "mkdirat ... file exists" and was retried on every start: an earlier package's link to a folder not yet unpacked sat where the real folder goes. The unpacker now replaces a link that points nowhere (`linuxPkgMkdirAll`).
+
 ### Changed (battery, stalls)
 
 - **The main loop no longer walks every process in `/proc` once a second to look for the stock keymon.** On a handheld where JukaHub has stopped the keymon, that walk found nothing and repeated forever (hundreds of file reads a second on the UI thread; it showed in a 2026-12-18 stall trace). The once-a-second snapshot now checks a known pid with one readlink and believes "none" for 15 s; key presses still look at the full process list, so a keymon that started a moment ago still counts. `player/powerkey_linux.go`; test `TestPowerKeyStockKeymonSnapshotSkipsTheWalkWhileNoneRuns`. Counted from the code, not measured on a handheld.

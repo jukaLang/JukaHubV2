@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -866,10 +867,35 @@ func linuxPkgFileInWay(root *os.Root, rel string) bool {
 // "Foo" from one package and "foo/" from another) is errLinuxPkgFileInWay.
 func linuxPkgMkdirAll(root *os.Root, rel string) error {
 	err := root.MkdirAll(filepath.FromSlash(rel), 0o755)
+	if err != nil && errors.Is(err, fs.ErrExist) && linuxPkgRemoveBrokenLink(root, rel) {
+		// A symlink that points nowhere is where the folder goes ("mkdirat
+		// usr/share/perl/5.38.2/pod: file exists", 2026-12-18: perl-modules
+		// failed on every start, and was tried again every time). An earlier
+		// package's link to a folder this one has not yet unpacked; the real
+		// folder replaces it.
+		err = root.MkdirAll(filepath.FromSlash(rel), 0o755)
+	}
 	if err != nil && linuxPkgFileInWay(root, rel) {
 		return errLinuxPkgFileInWay
 	}
 	return err
+}
+
+// linuxPkgRemoveBrokenLink removes the first symlink on the way to rel (or rel
+// itself) whose target cannot be reached, and reports whether it removed one.
+func linuxPkgRemoveBrokenLink(root *os.Root, rel string) bool {
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		p := filepath.FromSlash(strings.Join(parts[:i+1], "/"))
+		info, err := root.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := root.Stat(p); err != nil {
+			return root.Remove(p) == nil
+		}
+	}
+	return false
 }
 
 // linuxPkgUnwritableMember reports a member name linuxPkgCleanMember refuses
