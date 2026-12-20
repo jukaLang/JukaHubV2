@@ -9,6 +9,12 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (JukaLinux)
+
+- **Sign-in now slows down wrong guesses.** There was no limit: a four-digit PIN could be tried without end from the pad. After 5 misses in a row the account waits 30 s, doubling per further miss up to 10 min; a right guess clears it. The count is in memory, so a restart resets it (`player/jukalinux_throttle.go`).
+- **A move that fails no longer deletes what was already at the destination.** When the rename failed and the copy fallback then stopped at an existing item, cleanup removed that item (`jlxMovePath`).
+- **The App Installer's `sudo apt-get install flatpak` no longer waits on a password prompt.** It runs `sudo -n`, so it fails at once when a password would be needed instead of hanging the install.
+
 ### Changed (battery, stalls)
 
 - **The main loop no longer walks every process in `/proc` once a second to look for the stock keymon.** On a handheld where JukaHub has stopped the keymon, that walk found nothing and repeated forever (hundreds of file reads a second on the UI thread; it showed in a 2026-12-18 stall trace). The once-a-second snapshot now checks a known pid with one readlink and believes "none" for 15 s; key presses still look at the full process list, so a keymon that started a moment ago still counts. `player/powerkey_linux.go`; test `TestPowerKeyStockKeymonSnapshotSkipsTheWalkWhileNoneRuns`. Counted from the code, not measured on a handheld.

@@ -805,8 +805,14 @@ func jlxMovePath(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
+	// A destination that was there before is not ours to clean up when the
+	// copy fails: the copy stops at it (O_EXCL / Mkdir) and RemoveAll(dst) used
+	// to take the person's existing item with it.
+	_, wasThere := os.Lstat(dst) // nil: it was there
 	if err := jlxCopyPath(src, dst); err != nil {
-		_ = os.RemoveAll(dst)
+		if wasThere != nil {
+			_ = os.RemoveAll(dst)
+		}
 		return err
 	}
 	return os.RemoveAll(src)

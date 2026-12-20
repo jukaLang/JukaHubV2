@@ -13,6 +13,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -906,13 +907,21 @@ func jlxLoginSubmit(config *Config) {
 		}
 		value = jlxButtonsValue(jlx.login.buttons)
 	}
+	if wait := jlxLoginWait(u.ID, time.Now()); wait > 0 && jlxNormalizeLoginKind(u.LoginKind) != "none" {
+		jlxLoginResetInput()
+		jlx.login.err = fmt.Sprintf("Too many wrong tries. Wait %d s.", int(wait.Round(time.Second)/time.Second))
+		PlayErrorSound()
+		return
+	}
 	if !jlxVerifyLogin(*u, value) {
+		jlxLoginMiss(u.ID, time.Now())
 		jlxLoginResetInput()
 		// Clear the entry, not the error: the next frame must still say why.
 		jlx.login.err = "That did not match. Try again."
 		PlayErrorSound()
 		return
 	}
+	jlxLoginClear(u.ID)
 	jlx.kb.active = false
 	jlx.current = jlx.login.userIndex
 	jlx.state.Current = u.ID
