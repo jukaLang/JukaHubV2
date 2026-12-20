@@ -44,6 +44,7 @@ func TestHomeConsoleRecentOrder(t *testing.T) {
 		t.Fatal("Edit Home did not keep the saved order")
 	}
 	homeEdit.open = false
+	atomicWritesDrain() // the history is saved in the background
 	homeConsoleRecents.Lock()
 	homeConsoleRecents.items, homeConsoleRecents.loaded = nil, false
 	homeConsoleRecents.Unlock()

@@ -136,7 +136,11 @@ func playtimeStoreLoad() (data playtimeData, fromFile bool) {
 
 // playtimeStoreSave writes the snapshot atomically. It is the only writer of
 // playtime.json; nothing here touches the user config.
-func playtimeStoreSave(data playtimeData) error {
+func playtimeStoreSave(data playtimeData) error { return playtimeStoreSaveMode(data, true) }
+
+// playtimeStoreSaveMode is playtimeStoreSave; without wait the file is
+// written by a goroutine (asyncwrite.go).
+func playtimeStoreSaveMode(data playtimeData, wait bool) error {
 	path := playtimeStorePath()
 	if path == "" {
 		return nil
@@ -145,7 +149,7 @@ func playtimeStoreSave(data playtimeData) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, b, 0o644)
+	return atomicWriteLatest(path, b, wait, func(err error) { logWarn("playtime", "cannot write %s: %v", filepath.Base(path), err) })
 }
 
 // playtimeSessionsLoad reads the session log, dropping records past the log's
@@ -167,7 +171,9 @@ func playtimeSessionsLoad() []playtimeSession {
 	return playtimeSessionsPrune(doc.Sessions, time.Now())
 }
 
-func playtimeSessionsSave(list []playtimeSession) error {
+func playtimeSessionsSave(list []playtimeSession) error { return playtimeSessionsSaveMode(list, true) }
+
+func playtimeSessionsSaveMode(list []playtimeSession, wait bool) error {
 	path := playtimeSessionsPath()
 	if path == "" {
 		return nil
@@ -176,7 +182,7 @@ func playtimeSessionsSave(list []playtimeSession) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, b, 0o644)
+	return atomicWriteLatest(path, b, wait, func(err error) { logWarn("playtime", "cannot write %s: %v", filepath.Base(path), err) })
 }
 
 // playtimeSessionsPrune keeps the newest playtimeSessionsMax records that are
