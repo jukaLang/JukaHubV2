@@ -197,7 +197,7 @@ func TestJavaStoreOnlyWarnsWhereItKnowsTheScreenCannotCome(t *testing.T) {
 		want bool
 	}{
 		{"plain Java app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.notes"}, false},
-		{"SmartTube", apkStoreVerdictInput{JavaOnly: true, Package: "org.smarttube.stable"}, true},
+		{"SmartTube", apkStoreVerdictInput{JavaOnly: true, Package: "org.smarttube.stable"}, false},
 		{"video app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.player", Media: true}, true},
 		{"Mono app", apkStoreVerdictInput{JavaOnly: true, Package: "com.example.mono",
 			TriageErr: "this is a Xamarin/Mono app"}, true},

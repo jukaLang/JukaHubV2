@@ -454,13 +454,15 @@ int main(int argc, char **argv) {
         snprintf(what, sizeof what, "getSystemService(%s) -> %s", name, services[i][1]);
         check(apak_jniIsInstance((ApakJObject *)ret.l, services[i][1]), what, "the wrong class came back");
     }
-    /* A service the handheld really has not is still null, not a fake. */
+    /* The sensor service is a real SensorManager object (Godot titles ask for
+     * it and NPE on null); the handheld has no sensors, so it answers none. */
     if (obj) {
         memset(&arg, 0, sizeof arg);
         arg.l = FN(S_NewStringUTF, FnNewStringUTF)(g_env, "sensor");
         ret.l = NULL;
-        check(call(obj, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &arg, &ret) == 0 && !ret.l,
-              "getSystemService(sensor) -> null: the handheld has no sensors", NULL);
+        check(call(obj, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &arg, &ret) == 0 &&
+                  ret.l != NULL && apak_jniIsInstance((ApakJObject *)ret.l, "android/hardware/SensorManager"),
+              "getSystemService(sensor) -> a SensorManager with no sensors", NULL);
     }
 
     /* 3. ConnectivityManager -> NetworkInfo, with a real answer. */

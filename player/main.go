@@ -509,6 +509,15 @@ func main() {
 			}()
 		})
 	}
+	// Silent boot on the first run: on a supported TrimUI running stock
+	// firmware, set the bootloader's log level to 1 the first time JukaHub
+	// starts, so the next power-on skips the serial-console wait. After that,
+	// state.json records the choice and the user's Settings row decides it.
+	if autostartIsTrimui() {
+		deferStartupTask("silent-boot-auto", func() {
+			go bootEnvAutoOn()
+		})
+	}
 	// The travel lock's power-on guard in System/starts follows its setting
 	// the same way (travellock.go).
 	reconcileTravelLock(config)

@@ -406,16 +406,30 @@ static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint
  * caller report the entry as missing. */
 static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId, uint32_t entry) {
     const TypeChunk *best = NULL, *applicable = NULL;
+    int bestScore = -1, appScore = -1;
     for (int i = 0; i < r->ntypes; i++) {
         const TypeChunk *t = &r->types[i];
         uint8_t type;
         uint32_t data;
+        int score;
         if (t->pkg != pkg || t->typeId != typeId) continue;
         if (t->sdkVersion > r->sdkVersion) continue;
-        if (t->density && t->density != r->dpi) continue;
-        if (!applicable || t->spec > applicable->spec) applicable = t;
+        /* Density: an exact match wins; when the APK has no chunk for the
+         * device's density (a 213-dpi TV panel against mdpi/hdpi/xhdpi PNGs),
+         * the nearest chunk applies instead of dropping the resource. Until
+         * this, a drawable that only existed in density bags answered "not a
+         * drawable file" and SearchOrbView's icon came out 1x1. */
+        if (t->density && r->dpi > 0) {
+            int dd = (int)t->density - r->dpi;
+            if (dd < 0) dd = -dd;
+            if (dd > 999) dd = 999;
+            score = t->spec * 1000 + (1000 - dd);
+        } else {
+            score = t->spec * 1000 + (t->density ? 1000 : 500);
+        }
+        if (score > appScore) { appScore = score; applicable = t; }
         if (entryValue(r, t, entry, &type, &data) == -1) continue;
-        if (!best || t->spec > best->spec) best = t;
+        if (score > bestScore) { bestScore = score; best = t; }
     }
     return best ? best : applicable;
 }

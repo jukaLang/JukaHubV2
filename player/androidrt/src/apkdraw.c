@@ -821,8 +821,16 @@ static ApakDraw *loadXmlDrawable(ApakRes *res, ApakZip *zip, uint32_t id, ApakXm
         if (w <= 0) w = reqW > 0 ? reqW : 1;
         if (h <= 0) h = reqH > 0 ? reqH : 1;
         if (!hasSolid && !hasGradient) {
-            if (err && cap) snprintf(err, cap, "a <shape> has no colour to draw");
-            return NULL;
+            /* A stroke-only shape (Leanback's lb_search_orb is an oval with a
+             * transparent 1dp outline; its fill is set by SearchOrbView's own
+             * GradientDrawable.setColor): the fill is transparent, not an
+             * error that the draw pass turns into its red placeholder. */
+            b = rbNew(w, h);
+            if (!b) {
+                if (err && cap) snprintf(err, cap, "no memory for a shape drawable");
+                return NULL;
+            }
+            return drawFromBitmap(b);
         }
         b = rbNew(w, h);
         if (!b) {

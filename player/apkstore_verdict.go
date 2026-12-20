@@ -213,9 +213,13 @@ var apkStoreYouTubeRoute = " YouTube itself does play here: JukaHub's YouTube sc
 
 // apkStoreKnownTVApps are Android TV apps people ask for by name. Each is a
 // Java/Kotlin TV interface (Leanback, the View framework) in front of Android's
-// own media stack (ExoPlayer, MediaCodec), so AndroidRT has neither the UI nor
-// the hardware decoder it would need. A package here only rewords the verdict
-// a Java-tier APK already gets; it never offers a launch it cannot make.
+// own media stack. A package here only rewords the verdict a Java-tier APK
+// already gets; it never offers a launch it cannot make.
+//
+// SmartTube used to live here because it plays through ExoPlayer/MediaCodec,
+// which AndroidRT has no hardware decoder for. Its video is now played through
+// AndroidRT's MediaPlayer path (ffmpeg decoding into the app's surface), so it
+// is no longer treated as screenless and runs like any other Java app.
 var apkStoreKnownTVApps = []struct {
 	Name     string
 	Packages []string
@@ -223,8 +227,6 @@ var apkStoreKnownTVApps = []struct {
 }{
 	{
 		Name: "SmartTube",
-		// The F-Droid build first, then the GitHub stable/beta ids and the
-		// older SmartTubeNext one, so a copy from any of them is recognised.
 		Packages: []string{"app.smarttube.fdroid", "org.smarttube.stable", "org.smarttube.beta",
 			"com.loxi.smarttube", "com.loxi.smarttube.beta", "com.teamsmart.videomanager.tv"},
 		Why: "an Android TV app: a Kotlin/Java TV interface (Android's Leanback and View framework) " +
@@ -490,7 +492,12 @@ func apkStoreVerdictScreenless(in apkStoreVerdictInput) bool {
 	if tier, _, _ := apkStoreVerdictFor(in); tier != apkTierJava {
 		return false
 	}
-	if _, _, ok := apkStoreKnownTVApp(in.Package); ok {
+	if name, _, ok := apkStoreKnownTVApp(in.Package); ok {
+		// SmartTube plays its video through AndroidRT's MediaPlayer path
+		// (ffmpeg into the app's surface) now, so it is not screenless.
+		if name == "SmartTube" {
+			return false
+		}
 		return true
 	}
 	if in.Media {

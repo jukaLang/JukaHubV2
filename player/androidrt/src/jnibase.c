@@ -392,7 +392,28 @@ typedef struct {
     uint32_t *bgPx, *srcPx;
     int bgPxW, bgPxH, srcPxW, srcPxH;
     int bgWantW, bgWantH;
+    void *fontFace;          /* the TTF face a Typeface gave this view */
+    int textStyle;           /* android:textStyle bits: 1 bold, 2 italic */
 } RtView;
+/* A TrueType face parsed from the APK's own font asset (see the font
+ * section further down); a paint or view that names one draws with it. */
+typedef struct TtfFace TtfFace;
+typedef struct { TtfFace *face; int style; } TtfTypeface;
+/* GradientDrawable state: what res_getDrawable builds for a <shape> resource
+ * and what SearchOrbView's setOrbViewColor() recolours with setColor(). */
+typedef struct { int shape, radius; uint32_t color; int hasColor; uint32_t strokeColor; float strokeWidth; } GdState;
+/* The per-view extra state (background drawable, parent, ...) lives further
+ * down; the draw pass reads a view's background Drawable through this. */
+static ApakJObject *viewBgDrawable(ApakJObject *self);
+static void gdFree(void *p) { free(p); }
+static GdState *gdOf(ApakJObject *o, int create) {
+    GdState *s = o ? (GdState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, gdFree);
+    }
+    return s;
+}
 /* owner is the Java object this node was made for: the draw pass asks it what
  * kind of view it is (a page, a video, or a plain rectangle). */
 typedef struct { RtView base; RtView **children; int childCount, childCap; void *owner; } RtViewGroup;
@@ -493,6 +514,9 @@ static int jview_stacksChildren(const RtView *v) {
     }
     return 1;
 }
+static TtfFace *rtvFontFor(const RtView *v);
+static int rtvFontTextWidth(const RtView *v);
+static int rtvFontTextHeight(const RtView *v);
 static int rtv_textCellH(const RtView *v) { return v->textSizePx > 0 ? v->textSizePx : 8; }
 /* Text metrics shared by the measure pass and the draw pass. Every glyph is
  * a 5x7 cell scaled so its height matches the view's text size; characters
@@ -569,8 +593,13 @@ static void rtv_measure(RtView *v, int availW, int availH) {
     if (v->kind == APAK_KIND_TEXT) {
         int sc = rtv_textScale(rtv_textCellH(v));
         int chars = rtv_textMaxChars(v->text);
-        contentW = (chars > 0 ? chars * 6 * sc - sc : 0) + v->padL + v->padR;
-        contentH = rtv_textLines(v->text) * rtv_textLineH(v) + v->padT + v->padB;
+        if (rtvFontFor(v)) {
+            contentW = rtvFontTextWidth(v) + v->padL + v->padR;
+            contentH = rtvFontTextHeight(v) + v->padT + v->padB;
+        } else {
+            contentW = (chars > 0 ? chars * 6 * sc - sc : 0) + v->padL + v->padR;
+            contentH = rtv_textLines(v->text) * rtv_textLineH(v) + v->padT + v->padB;
+        }
     } else if (v->kind == APAK_KIND_UNAVAILABLE) {
         contentW = 120; contentH = 20;
     } else if (lvrtMeasure(v, availW - v->padL - v->padR, availH - v->padT - v->padB, &listW, &listH) ||
@@ -881,6 +910,14 @@ static void rtv_layout_children(RtView *v, int boxL, int boxT, int boxR, int box
                  : (c->wSpec == -1 ? c->measuredW : (c->wSpec == -2 ? c->measuredW : c->wSpec));
             ch = (c->hSpec == -1 && !rtvIsTitleView(((RtViewGroup *)c)->owner)) ? availH
                  : (c->hSpec == -1 || c->hSpec == -2 ? c->measuredH : c->hSpec);
+            /* DrawerLayout is always the full window: its content child (the
+             * first one, match_parent in practice) fills the box even when the
+             * layout itself was measured with wrap_content (vs -2), where a
+             * match_parent child would otherwise use its own measured size. */
+            if (drawerParent && i == 0) {
+                if (c->wSpec == -1) cw = availW;
+                if (c->hSpec == -1) ch = availH;
+            }
             if (c->wSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) cw = availW;
             if (c->hSpec == 0 && c->weight == 0 && rtvIsConstraintLayout(g->owner)) ch = availH;
             if (cw > availW) cw = availW;
@@ -2681,7 +2718,6 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     char styleTag[160];
     int i;
     static const struct { uint32_t id; const char *name; } unsupported[] = {
-        {A_ATTR_TEXTSTYLE, "textStyle"},
         {A_ATTR_HINT, "hint"},
         {A_ATTR_CLICKABLE, "clickable"},
     };
@@ -2780,6 +2816,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     if ((a = LAYOUT_ATTR(A_ATTR_TEXT, "text"))) attrText(a, v->text, sizeof v->text);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTCOLOR, "textColor"))) v->textColor = attrColor(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTSIZE, "textSize"))) v->textSizePx = attrInt(a, 0);
+    if ((a = LAYOUT_ATTR(A_ATTR_TEXTSTYLE, "textStyle"))) v->textStyle = attrInt(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_PADDING, "padding"))) {
         int p = attrInt(a, 0);
         v->padL = v->padT = v->padR = v->padB = p;
@@ -4573,6 +4610,710 @@ static const unsigned char *glyphForCp(int cp) {
     default: return kGlyphBox;
     }
 }
+/* ── TrueType text: the APK's own font assets ────────────────────────
+ * SmartTube ships Roboto in assets/fonts/ (Roboto-Regular.ttf,
+ * Roboto-Bold.ttf ...). While the framebuffer has no font library, the
+ * runtime can read the font the app itself carries: an APK that ships one
+ * gets its labels in a real proportional face — mixed case, accents, bold —
+ * instead of the built-in 5x7 cell font. An APK with no font asset keeps the
+ * 5x7 font exactly as before. The parser reads the tables a static TrueType
+ * face needs (cmap format 4, head/hhea/hmtx/maxp, loca/glyf simple and
+ * composite glyphs), flattens the quadratic outlines and rasterises each
+ * glyph with a 4-row supersampled nonzero fill, cached per code point and
+ * pixel size. */
+typedef struct { float x, y; int on; } TtfPoint;
+typedef struct { float x0, y0, x1, y1; int dir; } TtfEdge;
+typedef struct { int cp, px; int left, top, w, h; float adv; unsigned char *cov; } TtfGlyph;
+struct TtfFace {
+    unsigned char *data;
+    size_t len;
+    int unitsPerEm, numGlyphs, locaLong, numHMetrics, ascent, descent, lineGap;
+    size_t glyfLen;
+    const unsigned char *cmap, *cmapEnd, *loca, *glyf, *hmtx;
+    TtfGlyph *glyphs;
+    int nglyphs, glyphCap;
+};
+typedef struct { float a, b, c, d, tx, ty; } TtfXf;
+typedef struct { TtfPoint *pts; int n, cap; int *ends; int ncont, ccap; } TtfOutline;
+typedef struct { float *xs, *ys; int n, cap; } TtfPoly;
+
+static unsigned ttfU16(const unsigned char *p) { return ((unsigned)p[0] << 8) | p[1]; }
+static int ttfS16(const unsigned char *p) { return (int)(short)ttfU16(p); }
+static unsigned ttfU32(const unsigned char *p) {
+    return ((unsigned)p[0] << 24) | ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
+}
+static const unsigned char *ttfTable(const unsigned char *d, size_t len, const char *tag, size_t *outLen) {
+    int n, i;
+    if (len < 12) return NULL;
+    n = (int)ttfU16(d + 4);
+    for (i = 0; i < n; i++) {
+        const unsigned char *r = d + 12 + 16 * i;
+        if ((size_t)(r + 16 - d) > len) break;
+        if (!memcmp(r, tag, 4)) {
+            unsigned off = ttfU32(r + 8), l = ttfU32(r + 12);
+            if (off > len || l > len - off) return NULL;
+            if (outLen) *outLen = l;
+            return d + off;
+        }
+    }
+    return NULL;
+}
+static TtfFace *ttfOpen(unsigned char *data, size_t len) {
+    const unsigned char *head, *hhea, *maxp, *cmap, *loca, *glyf, *hmtx;
+    size_t l, cmapLen = 0, locaLen = 0, hmtxLen = 0, glyfLen = 0;
+    TtfFace *f;
+    int i, n, pick = 0, pickOff = 0, pickLen = 0;
+    if (!data || len < 12) return NULL;
+    if (!(data[0] == 0 && data[1] == 1 && data[2] == 0 && data[3] == 0) && memcmp(data, "true", 4) != 0)
+        return NULL;
+    head = ttfTable(data, len, "head", &l);
+    hhea = ttfTable(data, len, "hhea", &l);
+    maxp = ttfTable(data, len, "maxp", &l);
+    cmap = ttfTable(data, len, "cmap", &cmapLen);
+    loca = ttfTable(data, len, "loca", &locaLen);
+    glyf = ttfTable(data, len, "glyf", &glyfLen);
+    hmtx = ttfTable(data, len, "hmtx", &hmtxLen);
+    if (!head || !hhea || !maxp || !cmap || !loca || !glyf || !hmtx) return NULL;
+    f = calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->data = data;
+    f->len = len;
+    f->unitsPerEm = (int)ttfU16(head + 18);
+    f->locaLong = ttfS16(head + 50) != 0;
+    f->numGlyphs = (int)ttfU16(maxp + 4);
+    f->numHMetrics = (int)ttfU16(hhea + 34);
+    f->ascent = ttfS16(hhea + 4);
+    f->descent = ttfS16(hhea + 6);
+    f->lineGap = ttfS16(hhea + 8);
+    f->glyf = glyf;
+    f->glyfLen = glyfLen;
+    f->loca = loca;
+    f->hmtx = hmtx;
+    if (f->unitsPerEm <= 0 || f->numGlyphs <= 0 || f->numHMetrics <= 0 ||
+        (size_t)f->numGlyphs * (f->locaLong ? 4u : 2u) > locaLen ||
+        (size_t)f->numHMetrics * 4u > hmtxLen) {
+        free(f);
+        return NULL;
+    }
+    n = (int)ttfU16(cmap + 2);
+    for (i = 0; i < n; i++) {
+        const unsigned char *rec = cmap + 4 + 8 * i;
+        int plat, enc, off;
+        if ((size_t)(rec + 8 - cmap) > cmapLen) break;
+        plat = ttfU16(rec);
+        enc = ttfU16(rec + 2);
+        off = (int)ttfU32(rec + 4);
+        if (off < 0 || (size_t)off + 4 > cmapLen) continue;
+        if (ttfU16(cmap + off) != 4) continue;
+        if (plat == 3 && enc == 1) {
+            pick = 1; pickOff = off; pickLen = ttfU16(cmap + off + 2);
+            break;
+        }
+        if (plat == 0 && !pick) {
+            pick = 1; pickOff = off; pickLen = ttfU16(cmap + off + 2);
+            if (pickLen < 16) pick = 0;
+        }
+    }
+    if (!pick || pickLen < 16 || (size_t)pickOff + (size_t)pickLen > cmapLen) {
+        free(f);
+        return NULL;
+    }
+    f->cmap = cmap + pickOff;
+    f->cmapEnd = f->cmap + pickLen;
+    return f;
+}
+static int ttfGlyphIndex(const TtfFace *f, int cp) {
+    const unsigned char *c;
+    const unsigned char *end, *start, *delta, *range;
+    int seg, lo, hi, found, gid;
+    if (!f || !f->cmap || cp < 0 || cp > 0xffff) return 0;
+    c = f->cmap;
+    seg = (int)ttfU16(c + 6) / 2;
+    if (seg < 1) return 0;
+    end = c + 14;
+    start = end + seg * 2 + 2;
+    delta = start + seg * 2;
+    range = delta + seg * 2;
+    if (range + seg * 2 > f->cmapEnd) return 0;
+    lo = 0; hi = seg - 1; found = -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if ((int)ttfU16(end + 2 * mid) >= cp) { found = mid; hi = mid - 1; }
+        else lo = mid + 1;
+    }
+    if (found < 0) return 0;
+    if (cp < (int)ttfU16(start + 2 * found)) return 0;
+    {
+        unsigned ro = ttfU16(range + 2 * found);
+        if (ro == 0) gid = (cp + (int)ttfU16(delta + 2 * found)) & 0xffff;
+        else {
+            const unsigned char *p = range + 2 * found + ro + 2 * (cp - (int)ttfU16(start + 2 * found));
+            if (p + 2 > f->cmapEnd) return 0;
+            gid = ttfU16(p);
+            if (gid) gid = (gid + (int)ttfU16(delta + 2 * found)) & 0xffff;
+        }
+    }
+    return gid > 0 && gid < f->numGlyphs ? gid : 0;
+}
+static int ttfAdvanceUnits(const TtfFace *f, int gid) {
+    int idx;
+    if (!f || gid < 0 || gid >= f->numGlyphs) return 0;
+    idx = gid < f->numHMetrics ? gid : f->numHMetrics - 1;
+    return (int)ttfU16(f->hmtx + 4 * idx);
+}
+static const unsigned char *ttfGlyphData(const TtfFace *f, int gid, size_t *outLen) {
+    unsigned off0, off1;
+    if (!f || gid < 0 || gid >= f->numGlyphs) return NULL;
+    if (f->locaLong) {
+        off0 = ttfU32(f->loca + 4 * gid);
+        off1 = ttfU32(f->loca + 4 * gid + 4);
+    } else {
+        off0 = (unsigned)ttfU16(f->loca + 2 * gid) * 2u;
+        off1 = (unsigned)ttfU16(f->loca + 2 * gid + 2) * 2u;
+    }
+    if (off1 <= off0 || off0 >= f->glyfLen || off1 > f->glyfLen) return NULL;
+    *outLen = off1 - off0;
+    return f->glyf + off0;
+}
+static int ttfOutlineAppend(TtfOutline *o, const TtfPoint *pts, int n) {
+    if (n <= 0) return 0;
+    if (o->n + n > o->cap) {
+        int cap = o->cap ? o->cap * 2 : 64;
+        TtfPoint *np;
+        while (cap < o->n + n) cap *= 2;
+        np = realloc(o->pts, (size_t)cap * sizeof *np);
+        if (!np) return -1;
+        o->pts = np;
+        o->cap = cap;
+    }
+    if (o->ncont == o->ccap) {
+        int cap = o->ccap ? o->ccap * 2 : 8;
+        int *ne = realloc(o->ends, (size_t)cap * sizeof *ne);
+        if (!ne) return -1;
+        o->ends = ne;
+        o->ccap = cap;
+    }
+    memcpy(o->pts + o->n, pts, (size_t)n * sizeof *pts);
+    o->n += n;
+    o->ends[o->ncont++] = o->n;
+    return 0;
+}
+static void ttfOutlineFree(TtfOutline *o) {
+    free(o->pts);
+    free(o->ends);
+    memset(o, 0, sizeof *o);
+}
+static int ttfReadSimple(const unsigned char *g, size_t gl, int nc, TtfOutline *o, const TtfXf *xf) {
+    const unsigned char *p = g + 10, *end = g + gl;
+    unsigned char *flags = NULL;
+    TtfPoint *pts = NULL;
+    int i, k, npts, start, x = 0, y = 0;
+    if (nc <= 0) return -1;
+    if (p + (size_t)nc * 2 + 2 > end) return -1;
+    npts = (int)ttfU16(p + (size_t)(nc - 1) * 2) + 1;
+    if (npts <= 0 || npts > 65535) return -1;
+    flags = malloc((size_t)npts);
+    pts = calloc((size_t)npts, sizeof *pts);
+    if (!flags || !pts) {
+        free(flags);
+        free(pts);
+        return -1;
+    }
+    p += (size_t)nc * 2;
+    {
+        int ilen = ttfU16(p);
+        p += 2;
+        if (p + ilen > end) goto bad;
+        p += ilen;
+    }
+    for (i = 0; i < npts;) {
+        unsigned fl;
+        if (p >= end) goto bad;
+        fl = *p++;
+        flags[i++] = (unsigned char)fl;
+        if (fl & 0x08) {
+            int rep;
+            if (p >= end) goto bad;
+            rep = *p++;
+            while (rep-- > 0 && i < npts) flags[i++] = (unsigned char)fl;
+        }
+    }
+    for (i = 0; i < npts; i++) {
+        unsigned fl = flags[i];
+        int d = 0;
+        if (fl & 0x02) {
+            if (p >= end) goto bad;
+            d = *p++;
+            if (!(fl & 0x10)) d = -d;
+        } else if (!(fl & 0x10)) {
+            if (p + 2 > end) goto bad;
+            d = ttfS16(p);
+            p += 2;
+        }
+        x += d;
+        pts[i].x = (float)x;
+        pts[i].on = fl & 1;
+    }
+    for (i = 0; i < npts; i++) {
+        unsigned fl = flags[i];
+        int d = 0;
+        if (fl & 0x04) {
+            if (p >= end) goto bad;
+            d = *p++;
+            if (!(fl & 0x20)) d = -d;
+        } else if (!(fl & 0x20)) {
+            if (p + 2 > end) goto bad;
+            d = ttfS16(p);
+            p += 2;
+        }
+        y += d;
+        pts[i].y = (float)y;
+    }
+    for (i = 0; i < npts; i++) {
+        float ox = pts[i].x, oy = pts[i].y;
+        pts[i].x = xf->a * ox + xf->c * oy + xf->tx;
+        pts[i].y = xf->b * ox + xf->d * oy + xf->ty;
+    }
+    start = 0;
+    for (k = 0; k < nc; k++) {
+        int e = (int)ttfU16(g + 10 + (size_t)k * 2) + 1;
+        if (e > npts) e = npts;
+        if (e > start) ttfOutlineAppend(o, pts + start, e - start);
+        start = e;
+    }
+    free(flags);
+    free(pts);
+    return 0;
+bad:
+    free(flags);
+    free(pts);
+    return -1;
+}
+static void ttfLoadOutline(const TtfFace *f, int gid, const TtfXf *xf, TtfOutline *o, int depth);
+static void ttfReadComposite(const TtfFace *f, const unsigned char *g, size_t gl, TtfOutline *o, const TtfXf *xf, int depth) {
+    const unsigned char *p = g + 10, *end = g + gl;
+    int more = 1;
+    while (more && p + 4 <= end) {
+        unsigned flags = ttfU16(p), comp = ttfU16(p + 2);
+        int arg1, arg2;
+        float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+        p += 4;
+        if (flags & 0x0001) {
+            if (p + 4 > end) break;
+            arg1 = ttfS16(p); arg2 = ttfS16(p + 2); p += 4;
+        } else {
+            if (p + 2 > end) break;
+            arg1 = (signed char)p[0]; arg2 = (signed char)p[1]; p += 2;
+        }
+        if (flags & 0x0002) { tx = (float)arg1; ty = (float)arg2; }
+        if (flags & 0x0008) {
+            if (p + 2 > end) break;
+            a = d = (float)ttfS16(p) / 16384.0f; p += 2;
+        } else if (flags & 0x0040) {
+            if (p + 4 > end) break;
+            a = (float)ttfS16(p) / 16384.0f; d = (float)ttfS16(p + 2) / 16384.0f; p += 4;
+        } else if (flags & 0x0080) {
+            if (p + 8 > end) break;
+            a = (float)ttfS16(p) / 16384.0f; b = (float)ttfS16(p + 2) / 16384.0f;
+            c = (float)ttfS16(p + 4) / 16384.0f; d = (float)ttfS16(p + 6) / 16384.0f; p += 8;
+        }
+        {
+            TtfXf comb;
+            comb.a = xf->a * a + xf->c * b;
+            comb.b = xf->b * a + xf->d * b;
+            comb.c = xf->a * c + xf->c * d;
+            comb.d = xf->b * c + xf->d * d;
+            comb.tx = xf->a * tx + xf->c * ty + xf->tx;
+            comb.ty = xf->b * tx + xf->d * ty + xf->ty;
+            ttfLoadOutline(f, (int)comp, &comb, o, depth + 1);
+        }
+        more = (flags & 0x0020) != 0;
+    }
+}
+static void ttfLoadOutline(const TtfFace *f, int gid, const TtfXf *xf, TtfOutline *o, int depth) {
+    size_t gl = 0;
+    const unsigned char *g;
+    int nc;
+    if (depth > 8) return;
+    g = ttfGlyphData(f, gid, &gl);
+    if (!g || gl < 10) return;
+    nc = ttfS16(g);
+    if (nc >= 0) ttfReadSimple(g, gl, nc, o, xf);
+    else ttfReadComposite(f, g, gl, o, xf, depth);
+}
+static void ttfPolyAdd(TtfPoly *poly, float x, float y) {
+    if (poly->n == poly->cap) {
+        int cap = poly->cap ? poly->cap * 2 : 64;
+        float *nx = realloc(poly->xs, (size_t)cap * sizeof *nx);
+        float *ny;
+        if (!nx) return;
+        poly->xs = nx;
+        ny = realloc(poly->ys, (size_t)cap * sizeof *ny);
+        if (!ny) return;
+        poly->ys = ny;
+        poly->cap = cap;
+    }
+    poly->xs[poly->n] = x;
+    poly->ys[poly->n] = y;
+    poly->n++;
+}
+static void ttfFlattenContour(const TtfPoint *src, int n, float scale, TtfPoly *poly) {
+    TtfPoint *q;
+    TtfPoint cur;
+    int m = 0, i, f = -1;
+    if (n <= 0) return;
+    q = malloc((size_t)(2 * n + 2) * sizeof *q);
+    if (!q) return;
+    for (i = 0; i < n; i++) {
+        TtfPoint a = src[i];
+        a.x *= scale;
+        a.y = -a.y * scale;
+        q[m++] = a;
+        if (!src[i].on && !src[(i + 1) % n].on) {
+            TtfPoint b = src[(i + 1) % n], mid;
+            mid.x = (src[i].x + b.x) * 0.5f * scale;
+            mid.y = -(src[i].y + b.y) * 0.5f * scale;
+            mid.on = 1;
+            q[m++] = mid;
+        }
+    }
+    for (i = 0; i < m; i++) if (q[i].on) { f = i; break; }
+    if (f < 0) { free(q); return; }
+    cur = q[f];
+    ttfPolyAdd(poly, cur.x, cur.y);
+    i = 1;
+    while (i <= m) {
+        TtfPoint p = q[(f + i) % m];
+        if (p.on) {
+            ttfPolyAdd(poly, p.x, p.y);
+            cur = p;
+            i++;
+        } else {
+            TtfPoint e = q[(f + i + 1) % m];
+            float l1, l2;
+            int steps, s;
+            if (!e.on) {
+                ttfPolyAdd(poly, p.x, p.y);
+                cur = p;
+                i++;
+                continue;
+            }
+            l1 = hypotf(p.x - cur.x, p.y - cur.y);
+            l2 = hypotf(e.x - p.x, e.y - p.y);
+            steps = (int)((l1 + l2) * 0.5f) + 1;
+            if (steps < 2) steps = 2;
+            if (steps > 24) steps = 24;
+            for (s = 1; s <= steps; s++) {
+                float t = (float)s / (float)steps, u = 1.0f - t;
+                ttfPolyAdd(poly, u * u * cur.x + 2 * u * t * p.x + t * t * e.x,
+                           u * u * cur.y + 2 * u * t * p.y + t * t * e.y);
+            }
+            cur = e;
+            i += 2;
+        }
+    }
+    free(q);
+}
+/* Rasterise one glyph at px em pixels: nonzero winding, exact horizontal
+ * coverage and four sub-scanlines per pixel, origin at the glyph box's
+ * top-left relative to the pen and the baseline (y grows down). */
+static void ttfRasterize(const TtfFace *f, int gid, int px, TtfGlyph *out) {
+    TtfOutline o;
+    TtfXf id;
+    TtfEdge *edges = NULL;
+    int ne = 0, ecap = 0, i, k, e, py, c, s;
+    float scale = (float)px / (float)f->unitsPerEm;
+    float minx = 1e30f, maxx = -1e30f, miny = 1e30f, maxy = -1e30f;
+    int left, top, w, h;
+    memset(&o, 0, sizeof o);
+    memset(&id, 0, sizeof id);
+    id.a = id.d = 1.0f;
+    ttfLoadOutline(f, gid, &id, &o, 0);
+    for (k = 0; k < o.ncont; k++) {
+        int start = k ? o.ends[k - 1] : 0;
+        int end = o.ends[k];
+        TtfPoly poly;
+        memset(&poly, 0, sizeof poly);
+        ttfFlattenContour(o.pts + start, end - start, scale, &poly);
+        for (i = 0; i < poly.n; i++) {
+            float x = poly.xs[i], y = poly.ys[i];
+            if (x < minx) minx = x;
+            if (x > maxx) maxx = x;
+            if (y < miny) miny = y;
+            if (y > maxy) maxy = y;
+        }
+        if (poly.n >= 2) {
+            int nseg = poly.n;
+            if (ne + nseg > ecap) {
+                int cap = ecap ? ecap * 2 : 128;
+                TtfEdge *nev;
+                while (cap < ne + nseg) cap *= 2;
+                nev = realloc(edges, (size_t)cap * sizeof *nev);
+                if (!nev) { ne = 0; break; }
+                edges = nev;
+                ecap = cap;
+            }
+            for (i = 0; i < poly.n; i++) {
+                int j = (i + 1) % poly.n;
+                TtfEdge ed;
+                ed.x0 = poly.xs[i]; ed.y0 = poly.ys[i];
+                ed.x1 = poly.xs[j]; ed.y1 = poly.ys[j];
+                if (ed.y0 == ed.y1) continue;
+                ed.dir = ed.y1 > ed.y0 ? 1 : -1;
+                edges[ne++] = ed;
+            }
+        }
+        free(poly.xs);
+        free(poly.ys);
+    }
+    ttfOutlineFree(&o);
+    if (!edges || ne < 2) { free(edges); return; }
+    left = (int)floorf(minx);
+    top = (int)floorf(miny);
+    w = (int)ceilf(maxx) - left;
+    h = (int)ceilf(maxy) - top;
+    if (w < 1 || h < 1 || w > 1024 || h > 1024) { free(edges); return; }
+    {
+        unsigned char *cov = calloc((size_t)w * (size_t)h, 1);
+        float *row = malloc((size_t)w * sizeof *row);
+        float *xs = malloc((size_t)(ne + 1) * sizeof *xs);
+        int *dirs = malloc((size_t)(ne + 1) * sizeof *dirs);
+        if (!cov || !row || !xs || !dirs) {
+            free(cov); free(row); free(xs); free(dirs); free(edges);
+            return;
+        }
+        for (py = 0; py < h; py++) {
+            memset(row, 0, (size_t)w * sizeof *row);
+            for (s = 0; s < 4; s++) {
+                float y = (float)top + (float)py + ((float)s + 0.5f) * 0.25f;
+                int nx = 0, wind = 0;
+                float spanStart = 0;
+                for (e = 0; e < ne; e++) {
+                    TtfEdge ed = edges[e];
+                    if ((ed.y0 <= y && ed.y1 > y) || (ed.y1 <= y && ed.y0 > y)) {
+                        float t = (y - ed.y0) / (ed.y1 - ed.y0);
+                        xs[nx] = ed.x0 + t * (ed.x1 - ed.x0) - (float)left;
+                        dirs[nx] = ed.dir;
+                        nx++;
+                    }
+                }
+                for (i = 1; i < nx; i++) {
+                    float xv = xs[i];
+                    int dv = dirs[i], j = i - 1;
+                    while (j >= 0 && xs[j] > xv) {
+                        xs[j + 1] = xs[j];
+                        dirs[j + 1] = dirs[j];
+                        j--;
+                    }
+                    xs[j + 1] = xv;
+                    dirs[j + 1] = dv;
+                }
+                for (i = 0; i < nx; i++) {
+                    int prev = wind;
+                    wind += dirs[i];
+                    if (prev == 0 && wind != 0) spanStart = xs[i];
+                    else if (prev != 0 && wind == 0 && xs[i] > spanStart) {
+                        float xa = spanStart, xb = xs[i];
+                        int c0 = (int)floorf(xa), c1 = (int)floorf(xb);
+                        if (c0 < 0) c0 = 0;
+                        if (c1 >= w) c1 = w - 1;
+                        for (c = c0; c <= c1; c++) {
+                            float l = xa > (float)c ? xa : (float)c;
+                            float r = xb < (float)(c + 1) ? xb : (float)(c + 1);
+                            if (r > l) row[c] += (r - l) * 0.25f;
+                        }
+                    }
+                }
+            }
+            for (c = 0; c < w; c++) {
+                float v = row[c] * 255.0f;
+                if (v > 255.0f) v = 255.0f;
+                cov[(size_t)py * (size_t)w + c] = (unsigned char)(v + 0.5f);
+            }
+        }
+        free(row); free(xs); free(dirs); free(edges);
+        out->cov = cov;
+        out->w = w;
+        out->h = h;
+        out->left = left;
+        out->top = top;
+    }
+}
+static const TtfGlyph *ttfGlyph(TtfFace *f, int cp, int px) {
+    int i, gid;
+    TtfGlyph *g;
+    float adv;
+    if (!f) return NULL;
+    if (px < 1) px = 1;
+    if (px > 400) px = 400;
+    for (i = 0; i < f->nglyphs; i++)
+        if (f->glyphs[i].cp == cp && f->glyphs[i].px == px) return &f->glyphs[i];
+    if (f->nglyphs == f->glyphCap) {
+        if (f->glyphCap >= 4096) {
+            for (i = 0; i < f->nglyphs; i++) free(f->glyphs[i].cov);
+            f->nglyphs = 0;
+        } else {
+            int cap = f->glyphCap ? f->glyphCap * 2 : 64;
+            TtfGlyph *ng = realloc(f->glyphs, (size_t)cap * sizeof *ng);
+            if (!ng) return NULL;
+            f->glyphs = ng;
+            f->glyphCap = cap;
+        }
+    }
+    g = &f->glyphs[f->nglyphs];
+    memset(g, 0, sizeof *g);
+    g->cp = cp;
+    g->px = px;
+    f->nglyphs++;
+    gid = ttfGlyphIndex(f, cp);
+    if (gid > 0) {
+        adv = (float)ttfAdvanceUnits(f, gid) * (float)px / (float)f->unitsPerEm;
+        ttfRasterize(f, gid, px, g);
+    } else {
+        adv = (float)px * 0.5f;
+    }
+    g->adv = adv;
+    return g;
+}
+/* The APK's font assets, loaded once: SmartTube ships Roboto there. */
+static TtfFace *g_ttfRegular, *g_ttfBold;
+static int g_ttfTried;
+static TtfFace *ttfLoadPath(const char *path) {
+    TtfFace *face = NULL;
+    FILE *fp;
+    long sz;
+    if (!path || !*path) return NULL;
+    fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    if (fseek(fp, 0, SEEK_END) == 0 && (sz = ftell(fp)) > 12 && sz < (4 << 20) && fseek(fp, 0, SEEK_SET) == 0) {
+        unsigned char *buf = malloc((size_t)sz);
+        if (buf && fread(buf, 1, (size_t)sz, fp) == (size_t)sz) face = ttfOpen(buf, (size_t)sz);
+        if (buf && !face) free(buf);
+    }
+    fclose(fp);
+    return face;
+}
+
+static TtfFace *ttfLoadAsset(const char *assetPath) {
+    struct ApakZip *zip = android_apkArchive();
+    const ApakZipEntry *e;
+    char entry[512], err[160];
+    size_t len = 0;
+    void *data;
+    unsigned char *bytes;
+    TtfFace *f;
+    if (!zip || !assetPath || !*assetPath) return NULL;
+    snprintf(entry, sizeof entry, "assets/%s", assetPath);
+    e = apak_zipFind(zip, entry);
+    if (!e) return NULL;
+    err[0] = 0;
+    data = apak_zipReadAll(zip, e, 4u << 20, &len, err, sizeof err);
+    if (!data) return NULL;
+    bytes = (unsigned char *)data;
+    f = ttfOpen(bytes, len);
+    if (!f) free(bytes);
+    return f;
+}
+static void ttfLoadDefaults(void) {
+    if (g_ttfTried) return;
+    g_ttfTried = 1;
+    g_ttfRegular = ttfLoadAsset("fonts/Roboto-Regular.ttf");
+    if (!g_ttfRegular) g_ttfRegular = ttfLoadAsset("fonts/Roboto-Medium.ttf");
+    /* Fall back to a font the device or the user provides when the APK ships
+     * none, so apps that rely on the default face still get real glyphs. */
+    if (!g_ttfRegular) {
+        const char *p = getenv("ANDROIDPAK_FONT");
+        if (p) g_ttfRegular = ttfLoadPath(p);
+    }
+    if (!g_ttfRegular) g_ttfRegular = ttfLoadPath("/system/fonts/Roboto-Regular.ttf");
+    if (!g_ttfRegular) g_ttfRegular = ttfLoadPath("/system/fonts/DroidSans.ttf");
+    g_ttfBold = ttfLoadAsset("fonts/Roboto-Bold.ttf");
+    if (!g_ttfBold) g_ttfBold = ttfLoadAsset("fonts/Roboto-Medium.ttf");
+    if (!g_ttfBold) g_ttfBold = ttfLoadPath(getenv("ANDROIDPAK_FONT_BOLD"));
+    if (!g_ttfBold) g_ttfBold = g_ttfRegular;
+    if (g_ttfRegular && getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][font] TTF font loaded from APK assets (%d glyphs, %d units per em)\n",
+                g_ttfRegular->numGlyphs, g_ttfRegular->unitsPerEm);
+}
+static TtfFace *ttfDefaultFace(int bold) {
+    ttfLoadDefaults();
+    return bold && g_ttfBold ? g_ttfBold : g_ttfRegular;
+}
+static TtfFace *ttfFaceOfTypeface(ApakJObject *tf, int style) {
+    if (tf) {
+        TtfTypeface *tt = (TtfTypeface *)apak_jniPayload(tf);
+        if (tt && tt->face) return tt->face;
+        if (tt) style |= tt->style;
+    }
+    return ttfDefaultFace(style & 1);
+}
+static TtfFace *rtvFontFor(const RtView *v) {
+    if (v && v->fontFace) return (TtfFace *)v->fontFace;
+    return ttfDefaultFace(v ? (v->textStyle & 1) : 0);
+}
+static float ttfLineWidth(TtfFace *f, int px, const char *s, int len) {
+    float w = 0.0f;
+    const char *p = s, *end = s + len;
+    int cp;
+    while (p < end) {
+        int n = rtv_utf8Next(p, &cp);
+        const TtfGlyph *g;
+        if (n <= 0) break;
+        p += n;
+        g = ttfGlyph(f, cp, px);
+        if (g) w += g->adv;
+    }
+    return w;
+}
+static int rtvFontLineHeight(TtfFace *f, int px) {
+    float lh = (float)(f->ascent - f->descent + f->lineGap) * (float)px / (float)f->unitsPerEm;
+    int h = (int)ceilf(lh);
+    return h < 1 ? 1 : h;
+}
+static int rtvFontTextWidth(const RtView *v) {
+    TtfFace *f = rtvFontFor(v);
+    int px = rtv_textCellH(v);
+    float best = 0.0f;
+    const char *p = v->text;
+    if (!f) return 0;
+    while (*p) {
+        const char *line = p;
+        float w;
+        while (*p && *p != '\n' && *p != '\r') p++;
+        w = ttfLineWidth(f, px, line, (int)(p - line));
+        if (w > best) best = w;
+        while (*p == '\n' || *p == '\r') p++;
+    }
+    return (int)ceilf(best);
+}
+static int rtvFontTextHeight(const RtView *v) {
+    TtfFace *f = rtvFontFor(v);
+    if (!f) return 0;
+    return rtv_textLines(v->text) * rtvFontLineHeight(f, rtv_textCellH(v));
+}
+/* Draw one glyph's coverage bitmap through the canvas transform (Canvas.
+ * drawText): the canvas's position/scale/rotation applies to every pixel. */
+static void cvsBlitCoverage(const unsigned char *cov, int w, int h, int dx, int dy, uint32_t color, unsigned alpha) {
+    int x, y;
+    if (!cov || w < 1 || h < 1 || alpha == 0) return;
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            unsigned c = cov[(size_t)y * (size_t)w + x];
+            int px, py;
+            unsigned a;
+            uint32_t src;
+            uint32_t *row;
+            if (!c) continue;
+            cvs_transform((float)(dx + x) + 0.5f, (float)(dy + y) + 0.5f, &px, &py);
+            if (px < 0 || py < 0 || px >= g_fb_w || py >= g_fb_h || !cvs_inclip(px, py)) continue;
+            a = alpha * c / 255u;
+            if (!a) continue;
+            src = ((a & 0xffu) << 24) | (color & 0x00ffffffu);
+            row = g_fb + (size_t)py * g_fb_w;
+            row[px] = fbBlend(src, row[px]);
+        }
+    }
+}
 /* One canvas pixel of the glyph, in the paint's colour and alpha, at the
  * canvas's current position and inside its clip. */
 static void cvsTextPixel(int x, int y, uint32_t color, unsigned alpha) {
@@ -4611,6 +5352,40 @@ static void cvsDrawText(const char *str, float x, float y, ApakJObject *paint) {
     int align = ps ? ps->textAlign : 0;
     int scale, n, i, total, top;
     if (!str || !*str) return;
+    {
+        TtfFace *tf = ttfFaceOfTypeface(ps ? ps->typeface : NULL, 0);
+        if (tf) {
+            int px = (int)(size + 0.5f);
+            int len = (int)strlen(str);
+            float w, pen;
+            const char *p = str;
+            int cp;
+            if (px < 4) px = 4;
+            if (px > 400) px = 400;
+            if (len > 4096) len = 4096;
+            if (((color >> 24) & 0xffu) < 255) alpha = alpha * ((color >> 24) & 0xffu) / 255u;
+            if (alpha == 0) return;
+            color |= 0xFF000000u;
+            w = ttfLineWidth(tf, px, str, len);
+            if (align == 1) x -= w * 0.5f;
+            else if (align == 2) x -= w;
+            pen = x;
+            while (p < str + len) {
+                const TtfGlyph *g;
+                int cn = rtv_utf8Next(p, &cp);
+                if (cn <= 0) break;
+                p += cn;
+                if (cp == '\n' || cp == '\r') continue;
+                g = ttfGlyph(tf, cp, px);
+                if (!g) continue;
+                if (g->cov && g->w > 0 && g->h > 0)
+                    cvsBlitCoverage(g->cov, g->w, g->h, (int)(pen + 0.5f) + g->left,
+                                    (int)(y + 0.5f) + g->top, color, alpha);
+                pen += g->adv;
+            }
+            return;
+        }
+    }
     scale = (int)(size / 7.0f + 0.5f);
     if (scale < 1) scale = 1;
     if (scale > 64) scale = 64;
@@ -4687,6 +5462,100 @@ static void rtvFill(int l, int t, int r, int b, uint32_t color) {
         for (x = x0; x < x1; x++) row[x] = fbBlend(s, row[x]);
     }
 }
+/* ── Shape backgrounds: rounded rectangles, ovals and lines ───────────
+ * A GradientDrawable (from a <shape> resource or created and coloured by app
+ * code, as Leanback's SearchOrbView does for its orb) fills its view with an
+ * oval or rounded rectangle. Each pixel's coverage comes from its distance to
+ * the shape's edge, so a small circle is still round and a pill still
+ * rounded; the fill colour's alpha and the view's alpha both scale it. */
+static float gdShapeCov(int shape, int radius, int w, int h, float inset, float x, float y) {
+    if (w <= 0 || h <= 0) return 0.0f;
+    if (shape == 1) {
+        float rx = (float)w * 0.5f - inset, ry = (float)h * 0.5f - inset;
+        float dx, dy, d, m;
+        if (rx <= 0.0f || ry <= 0.0f) return 0.0f;
+        dx = (x + 0.5f - (float)w * 0.5f) / rx;
+        dy = (y + 0.5f - (float)h * 0.5f) / ry;
+        d = dx * dx + dy * dy;
+        if (d >= 1.0f) return 0.0f;
+        m = rx < ry ? rx : ry;
+        d = (1.0f - sqrtf(d)) * m + 0.5f;
+        return d > 1.0f ? 1.0f : (d < 0.0f ? 0.0f : d);
+    }
+    {
+        float rad = (float)radius - inset;
+        float cx = x + 0.5f, cy = y + 0.5f;
+        if (radius <= 0 && inset <= 0.0f) return 1.0f;
+        if (cx < inset || cy < inset || cx > (float)w - inset || cy > (float)h - inset) return 0.0f;
+        {
+            float lim = (float)(w < h ? w : h) * 0.5f - inset;
+            if (rad > lim) rad = lim;
+        }
+        if (rad <= 0.0f) return 1.0f;
+        {
+            float limx = (float)w - inset - rad, limy = (float)h - inset - rad;
+            float lx = cx < inset + rad ? inset + rad : (cx > limx ? limx : cx);
+            float ly = cy < inset + rad ? inset + rad : (cy > limy ? limy : cy);
+            float dx = cx - lx, dy = cy - ly, dist, v;
+            if (dx == 0.0f && dy == 0.0f) return 1.0f;
+            dist = sqrtf(dx * dx + dy * dy);
+            if (dist >= rad) return 0.0f;
+            v = (rad - dist) + 0.5f;
+            return v > 1.0f ? 1.0f : (v < 0.0f ? 0.0f : v);
+        }
+    }
+}
+static void fbShapePaint(int shape, int radius, int l, int t, int r, int b, uint32_t color,
+                         float inset, unsigned alpha255, int ring) {
+    int w = r - l, h = b - t, x, y;
+    unsigned ca = (color >> 24) & 0xffu;
+    if (w <= 0 || h <= 0 || ca == 0 || alpha255 == 0) return;
+    ca = ca * alpha255 / 255u;
+    if (!ca) return;
+    if (shape == 0 && radius <= 0 && !ring) {
+        int xs = l > g_cvs.clipL ? l : g_cvs.clipL, ys = t > g_cvs.clipT ? t : g_cvs.clipT;
+        int xe = r < g_cvs.clipR ? r : g_cvs.clipR, ye = b < g_cvs.clipB ? b : g_cvs.clipB;
+        uint32_t src = (ca << 24) | (color & 0x00ffffffu);
+        if (xs < 0) xs = 0;
+        if (ys < 0) ys = 0;
+        if (xe > g_fb_w) xe = g_fb_w;
+        if (ye > g_fb_h) ye = g_fb_h;
+        for (y = ys; y < ye; y++) {
+            uint32_t *row = g_fb + (size_t)y * g_fb_w;
+            for (x = xs; x < xe; x++) row[x] = fbBlend(src, row[x]);
+        }
+        return;
+    }
+    for (y = t; y < b; y++) {
+        uint32_t *row;
+        if (y < 0 || y >= g_fb_h || y < g_cvs.clipT || y >= g_cvs.clipB) continue;
+        row = g_fb + (size_t)y * g_fb_w;
+        for (x = l; x < r; x++) {
+            float cov;
+            unsigned a;
+            if (x < 0 || x >= g_fb_w || x < g_cvs.clipL || x >= g_cvs.clipR) continue;
+            cov = gdShapeCov(shape, radius, w, h, 0.0f, (float)(x - l), (float)(y - t));
+            if (ring) {
+                float inner = gdShapeCov(shape, radius, w, h, inset, (float)(x - l), (float)(y - t));
+                cov -= inner;
+            }
+            if (cov <= 0.0f) continue;
+            if (cov > 1.0f) cov = 1.0f;
+            a = (unsigned)((float)ca * cov + 0.5f);
+            if (!a) continue;
+            row[x] = fbBlend((a << 24) | (color & 0x00ffffffu), row[x]);
+        }
+    }
+}
+static void fbDrawGdState(const GdState *st, int l, int t, int r, int b) {
+    int shape;
+    if (!st || r <= l || b <= t) return;
+    shape = st->shape == 2 || st->shape == 3 ? 0 : st->shape;
+    if (st->hasColor && ((st->color >> 24) & 0xffu))
+        fbShapePaint(shape, st->radius, l, t, r, b, st->color, 0.0f, g_viewAlpha255, 0);
+    if (st->strokeWidth > 0.0f && ((st->strokeColor >> 24) & 0xffu))
+        fbShapePaint(shape, st->radius, l, t, r, b, st->strokeColor, st->strokeWidth, g_viewAlpha255, 1);
+}
 /* The canvas's glyph is a filled cell (this framebuffer has no font). A
  * TextView and a Toolbar's title draw their text from the same built-in 5x7
  * glyphs the canvas uses, scaled to the text size and in the view's colour,
@@ -4747,10 +5616,105 @@ static void fbDrawTextIn(const char *s, uint32_t color, int sizePx, int gravity,
         p += n;
     }
 }
+static void fbBlitCoverage(const unsigned char *cov, int w, int h, int dx, int dy,
+                           uint32_t color, unsigned alpha, int cl, int ct, int cr, int cb) {
+    int x, y;
+    if (!cov || w < 1 || h < 1 || alpha == 0) return;
+    alpha = alpha * g_viewAlpha255 / 255u;
+    if (!alpha) return;
+    for (y = 0; y < h; y++) {
+        int py = dy + y;
+        uint32_t *row;
+        if (py < ct || py >= cb || py < 0 || py >= g_fb_h) continue;
+        row = g_fb + (size_t)py * g_fb_w;
+        for (x = 0; x < w; x++) {
+            int px = dx + x;
+            unsigned c = cov[(size_t)y * (size_t)w + x];
+            unsigned a;
+            uint32_t src;
+            if (!c || px < cl || px >= cr || px < 0 || px >= g_fb_w) continue;
+            a = alpha * c / 255u;
+            if (!a) continue;
+            src = ((a & 0xffu) << 24) | (color & 0x00ffffffu);
+            row[px] = fbBlend(src, row[px]);
+        }
+    }
+}
+/* A TextView's label in the APK's TrueType face: the paint's pixel size is
+ * the em size, the lines sit at the view's gravity, and the colour's alpha
+ * (and the view's own alpha) scales each glyph's coverage. */
+static void fbDrawTextFont(TtfFace *f, const char *s, uint32_t color, int sizePx, int gravity,
+                           int l, int t, int r, int b) {
+    int px = sizePx > 0 ? sizePx : 8;
+    int lines, lineH, asc, totalH, y0, line = 0;
+    unsigned ca = (color >> 24) & 0xffu;
+    const char *p = s;
+    if (!f || !s || !*s || r <= l || b <= t || ca == 0) return;
+    if (px > 400) px = 400;
+    lines = rtv_textLines(s);
+    lineH = rtvFontLineHeight(f, px);
+    asc = (int)((float)f->ascent * (float)px / (float)f->unitsPerEm + 0.5f);
+    if (asc < 1) asc = px * 3 / 4;
+    totalH = lines * lineH;
+    y0 = t;
+    if (gravity & 0x10) {
+        if (totalH < b - t) y0 = t + ((b - t) - totalH) / 2;
+    } else if ((gravity & 0x70) == 0x50) {
+        if (totalH < b - t) y0 = b - totalH;
+    }
+    while (line < lines) {
+        const char *e = p;
+        int len, lw, x0, base;
+        float pen, w;
+        char buf[512];
+        while (*e && *e != '\n') e++;
+        len = (int)(e - p);
+        if (len > (int)sizeof buf - 1) len = (int)sizeof buf - 1;
+        memcpy(buf, p, (size_t)len);
+        buf[len] = 0;
+        w = ttfLineWidth(f, px, buf, len);
+        lw = (int)ceilf(w);
+        x0 = l;
+        if (gravity & 1) {
+            if (lw < r - l) x0 = l + ((r - l) - lw) / 2;
+        } else if ((gravity & 0x07) == 0x05) {
+            if (lw < r - l) x0 = r - lw;
+        }
+        base = y0 + line * lineH + asc;
+        pen = (float)x0;
+        {
+            const char *q = buf;
+            int cp;
+            while (*q) {
+                const TtfGlyph *g;
+                int cn = rtv_utf8Next(q, &cp);
+                if (cn <= 0) break;
+                q += cn;
+                if (cp == '\r') continue;
+                g = ttfGlyph(f, cp, px);
+                if (!g) continue;
+                if (g->cov && g->w > 0 && g->h > 0)
+                    fbBlitCoverage(g->cov, g->w, g->h, (int)lroundf(pen) + g->left, base + g->top,
+                                   color, ca, l, t, r, b);
+                pen += g->adv;
+            }
+        }
+        line++;
+        if (!*e) break;
+        p = e + 1;
+        if (!*p && line >= lines) break;
+    }
+}
 static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
     int il = l + v->padL, it = t + v->padT, ir = r - v->padR, ib = b - v->padB;
     uint32_t color = v->textColor ? v->textColor : 0xFFFFFFFFu;
+    TtfFace *f;
     if (ir <= il || ib <= it) return;
+    f = rtvFontFor(v);
+    if (f) {
+        fbDrawTextFont(f, v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+        return;
+    }
     fbDrawTextIn(v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
 }
 /* Toolbar's own state: the title, subtitle and navigation icon an app (or the
@@ -4973,6 +5937,21 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         jview_loadBackground(v, r - l, b - t);
         if (v->bgPx) fbBlendPixelsA(v->bgPx, v->bgPxW, v->bgPxH, l, t, r, b, g_viewAlpha255);
     }
+    /* A background Drawable set by app code (a GradientDrawable the app
+     * colours at runtime, or a ColorDrawable) is painted under the content. */
+    {
+        ApakJObject *bd = viewBgDrawable(g->owner);
+        if (bd && v->kind != APAK_KIND_UNAVAILABLE) {
+            const char *cn = apak_jniObjectClassName(bd);
+            if (cn && strcmp(cn, "android/graphics/drawable/ColorDrawable") == 0) {
+                uint32_t col = (uint32_t)getInt(bd, "color");
+                if (col >> 24) rtvFill(l, t, r, b, col);
+            } else if (cn && strcmp(cn, "android/graphics/drawable/GradientDrawable") == 0) {
+                GdState *st = gdOf(bd, 0);
+                if (st) fbDrawGdState(st, l, t, r, b);
+            }
+        }
+    }
     /* View.draw(canvas) calls onDraw(canvas). A game's custom View paints its
      * whole frame there, so the native text/placeholder pass must not paint
      * over it. The clip is the view's rectangle, as Android's canvas is
@@ -5082,7 +6061,8 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     /* A container that has nothing to draw still shows that it is there, the
      * way this draw pass has always shown a plain View — an app that builds
      * an empty layout sees a window, not a black screen. */
-    if (g->childCount==0 && v->kind == APAK_KIND_PLAIN && !v->text[0] && !v->bgColor && !v->bgPx && !v->srcPx) {
+    if (g->childCount==0 && v->kind == APAK_KIND_PLAIN && !v->text[0] && !v->bgColor && !v->bgPx && !v->srcPx &&
+        !viewBgDrawable(g->owner)) {
         unsigned col = 0xFF204060u + (depth*0x00102040u);
         rtvFill(l, t, r, b, col);
         androidrt_canvas_drawText("View", l+4, t+14);
@@ -9293,9 +10273,23 @@ IMPL(res_getFraction) {
     f = complexToFloat(v.data);
     RETF((v.data & 0xf) == 1 ? f * (float)pbase : f * (float)base);
 }
+/* Resources.getColor(id): the colour the APK's resources.arsc gives the id,
+ * chasing @color references (orb_color -> grey -> #ff282828) the same way a
+ * layout attribute does. It used to answer only a cache nothing ever filled,
+ * so every resource colour read as 0 — Leanback's SearchOrbView asks this for
+ * its default orb colour and got transparent instead of green. */
 IMPL(res_getColor) {
-    int id = (int)c->args[0].i;
-    ResEntry *e = res_get(id, 0);
+    uint32_t id = (uint32_t)c->args[0].i;
+    ApakRes *res = layoutTable();
+    ApakResValue v;
+    ResEntry *e = res_get((int)id, 0);
+    memset(&v, 0, sizeof v);
+    if (res && apak_resValue(res, id, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) {
+        uint32_t col = colorOfValue(&v);
+        if (e) e->color = (int)col;
+        RETI((int32_t)col);
+        return;
+    }
     RETI(e ? e->color : 0);
 }
 static void res_getDrawable(ApakJCall *c);
@@ -9560,6 +10554,80 @@ static int layerAdd(LayerState *ls, ApakJObject *d) {
     return idx;
 }
 static ApakJObject *colorDrawableMake(int32_t color);
+/* A <shape> resource becomes a real GradientDrawable carrying what its XML
+ * says (solid colour, corners, stroke, and rectangle/oval/line/ring shape) so
+ * app code that wraps or recolours its background works the way it does on a
+ * device: Leanback's SearchOrbView reads getBackground(), casts it to
+ * GradientDrawable and calls setColor() with the orb's colour. A drawable that
+ * is not a <shape> answers NULL and keeps the bitmap path. */
+static ApakJObject *shapeDrawableFromRes(uint32_t id) {
+    ApakRes *res = layoutTable();
+    char path[256], err[120];
+    void *bytes;
+    size_t len = 0;
+    ApakXmlDoc *doc;
+    int root, i;
+    const ApakXmlNode *rn;
+    const ApakXmlAttr *a;
+    ApakJObject *o;
+    GdState *st;
+    if (!res || !id || apak_resPath(res, id, path, sizeof path) != 0) return NULL;
+    if (!strstr(path, ".xml")) return NULL;
+    bytes = layoutBytes(path, &len);
+    if (!bytes) return NULL;
+    doc = apak_xmlParse(bytes, len, err, sizeof err);
+    free(bytes);
+    if (!doc) return NULL;
+    root = apak_xmlRoot(doc);
+    rn = root >= 0 ? apak_xmlAt(doc, root) : NULL;
+    if (!rn || strcmp(rn->tag, "shape") != 0) {
+        apak_xmlClose(doc);
+        return NULL;
+    }
+    o = apak_jniNewInstance("android/graphics/drawable/GradientDrawable");
+    st = o ? gdOf(o, 1) : NULL;
+    if (!o || !st) {
+        apak_xmlClose(doc);
+        return NULL;
+    }
+    st->shape = 0;
+    st->radius = 0;
+    st->color = 0;
+    st->hasColor = 0;
+    st->strokeColor = 0;
+    st->strokeWidth = 0;
+    if ((a = apak_xmlAttr(rn, 0x0101019au, "shape"))) {
+        int sh = attrInt(a, 0);
+        if (sh == 1) st->shape = 1;      /* oval */
+        else if (sh == 2) st->shape = 2; /* line */
+        else if (sh == 3) st->shape = 3; /* ring */
+        else st->shape = 0;              /* rectangle */
+    }
+    if ((a = apak_xmlAttr(rn, 0x010101a2u, "radius"))) st->radius = attrInt(a, 0);
+    for (i = rn->firstChild; i >= 0;) {
+        const ApakXmlNode *n = apak_xmlAt(doc, i);
+        int next = n ? n->nextSibling : -1;
+        if (n) {
+            if (strcmp(n->tag, "solid") == 0) {
+                if ((a = apak_xmlAttr(n, 0x010101a5u, "color"))) {
+                    st->color = attrColor(a, 0);
+                    st->hasColor = 1;
+                }
+            } else if (strcmp(n->tag, "corners") == 0) {
+                if ((a = apak_xmlAttr(n, 0x010101a2u, "radius"))) st->radius = attrInt(a, 0);
+            } else if (strcmp(n->tag, "stroke") == 0) {
+                if ((a = apak_xmlAttr(n, 0x01010159u, "width"))) st->strokeWidth = (float)attrInt(a, 0);
+                if ((a = apak_xmlAttr(n, 0x010101a4u, "color"))) st->strokeColor = attrColor(a, 0);
+            }
+        }
+        i = next;
+    }
+    apak_xmlClose(doc);
+    if (themeDebugOn())
+        fprintf(stderr, "[androidrt][drawable] 0x%08x -> GradientDrawable shape=%d color=0x%08x radius=%d stroke=%.1f/0x%08x\n",
+                (unsigned)id, st->shape, st->color, st->radius, st->strokeWidth, st->strokeColor);
+    return o;
+}
 IMPL(res_getDrawable_theme) { res_getDrawable(c); }
 IMPL(res_getColor_theme) { res_getColor(c); }
 IMPL(res_getDrawable) {
@@ -9573,6 +10641,17 @@ IMPL(res_getDrawable) {
         fprintf(stderr, "[androidrt][drawable] getDrawable(0x%08x), cached %d\n", (unsigned)id,
                 e && e->drawable ? 1 : 0);
     if (e && e->drawable) { RETO(e->drawable); return; }
+    {
+        /* A fresh GradientDrawable on every call, as Android's
+         * Resources.getDrawable does: each SearchOrbView recolours its own
+         * orb (selected accent, unselected grey), so a shared cached instance
+         * would make every orb take the last colour set. */
+        ApakJObject *sh = shapeDrawableFromRes((uint32_t)id);
+        if (sh) {
+            RETO(sh);
+            return;
+        }
+    }
     /* The drawable is the APK's own file: a PNG, a shape, a vector or a
      * selector — decoded to the pixels a Bitmap holds (its alpha included). */
     {
@@ -9722,6 +10801,18 @@ IMPL(res_getDrawable) {
         }
     }
     RETO(bmp);
+}
+/* The same lookup as Resources.getDrawable(int), callable from native code. */
+static ApakJObject *resDrawableGet(int id) {
+    ApakJValue av;
+    ApakJCall sub;
+    memset(&av, 0, sizeof av);
+    memset(&sub, 0, sizeof sub);
+    av.i = (int32_t)id;
+    sub.nargs = 1;
+    sub.args = &av;
+    res_getDrawable(&sub);
+    return (ApakJObject *)sub.ret.l;
 }
 IMPL(res_openRawResource) {
     int id = (int)c->args[0].i;
@@ -9880,8 +10971,86 @@ static ApakJObject *g_typeface = NULL;
  * has to be a real object (returning null was a NullPointerException in the
  * Editor's onCreate). Nothing lays out through it yet. */
 IMPL(view_viewTreeObserver) { RETO(keep(&g_viewTreeObserver, "android/view/ViewTreeObserver")); }
-IMPL(typeface_create) { RETO(keep(&g_typeface, "android/graphics/Typeface")); }
-IMPL(typeface_from) { RETO(ARG(0) ? ARG(0) : keep(&g_typeface, "android/graphics/Typeface")); }
+static ApakJObject *typefaceMake(TtfFace *face, int style) {
+    ApakJObject *o = apak_jniNewInstance("android/graphics/Typeface");
+    TtfTypeface *tt;
+    if (!o) return NULL;
+    tt = calloc(1, sizeof *tt);
+    if (tt) {
+        tt->face = face;
+        tt->style = style;
+        apak_jniSetPayload(o, tt, free);
+    }
+    return o;
+}
+IMPL(typeface_create) {
+    int style = c->nargs > 1 ? (int)c->args[1].i : 0;
+    RETO(typefaceMake(ttfDefaultFace(style & 1), style));
+}
+IMPL(typeface_defaultStyle) {
+    int style = c->nargs > 0 ? (int)c->args[0].i : 0;
+    RETO(typefaceMake(ttfDefaultFace(style & 1), style));
+}
+IMPL(typeface_from) {
+    ApakJObject *base = ARG(0);
+    int style = c->nargs > 1 ? (int)c->args[1].i : 0;
+    TtfFace *face = NULL;
+    if (base) {
+        TtfTypeface *tt = (TtfTypeface *)apak_jniPayload(base);
+        if (tt) face = tt->face;
+    }
+    if (!face && (style & 1)) face = ttfDefaultFace(1);
+    RETO(typefaceMake(face, style));
+}
+IMPL(typeface_fromAsset) {
+    const char *path = c->nargs > 1 && ARG(1) ? ARGS(1) : NULL;
+    TtfFace *face = path ? ttfLoadAsset(path) : NULL;
+    if (face && getenv("ANDROIDPAK_DEBUG"))
+        fprintf(stderr, "[androidrt][font] Typeface.createFromAsset(%s)\n", path);
+    RETO(typefaceMake(face, 0));
+}
+IMPL(typeface_fromFile) {
+    const char *path = ARG(0) ? ARGS(0) : NULL;
+    TtfFace *face = NULL;
+    if (path) {
+        FILE *fp = fopen(path, "rb");
+        if (fp) {
+            long sz;
+            if (fseek(fp, 0, SEEK_END) == 0 && (sz = ftell(fp)) > 12 && sz < (4 << 20) && fseek(fp, 0, SEEK_SET) == 0) {
+                unsigned char *buf = malloc((size_t)sz);
+                if (buf && fread(buf, 1, (size_t)sz, fp) == (size_t)sz) face = ttfOpen(buf, (size_t)sz);
+                if (buf && !face) free(buf);
+            }
+            fclose(fp);
+        }
+    }
+    RETO(typefaceMake(face, 0));
+}
+IMPL(typeface_fromFileObj) {
+    const char *path = ARG(0) ? filePath(ARG(0)) : NULL;
+    TtfFace *face = NULL;
+    if (path) {
+        FILE *fp = fopen(path, "rb");
+        if (fp) {
+            long sz;
+            if (fseek(fp, 0, SEEK_END) == 0 && (sz = ftell(fp)) > 12 && sz < (4 << 20) && fseek(fp, 0, SEEK_SET) == 0) {
+                unsigned char *buf = malloc((size_t)sz);
+                if (buf && fread(buf, 1, (size_t)sz, fp) == (size_t)sz) face = ttfOpen(buf, (size_t)sz);
+                if (buf && !face) free(buf);
+            }
+            fclose(fp);
+        }
+    }
+    RETO(typefaceMake(face, 0));
+}
+IMPL(typeface_isBold) {
+    TtfTypeface *tt = (TtfTypeface *)apak_jniPayload(c->self);
+    RETZ(tt && (tt->style & 1));
+}
+IMPL(typeface_isItalic) {
+    TtfTypeface *tt = (TtfTypeface *)apak_jniPayload(c->self);
+    RETZ(tt && (tt->style & 2));
+}
 IMPL(view_post) {
     ApakJObject *r = ARG(0);
     if (r) apak_jniPost(runRunnable, apak_jniRetain(r));
@@ -15204,11 +16373,37 @@ IMPL(ta_getFloat) {
 }
 IMPL(ta_getColor) {
     TaItem *it = taAt(c->self, c->args[0].i);
-    if (it && it->has && it->type >= 0x1c && it->type <= 0x1f) {
-        RETI((int32_t)it->data);
-        return;
+    ApakRes *res;
+    ApakResValue v;
+    if (it && it->has) {
+        if (it->type >= 0x1c && it->type <= 0x1f) {
+            RETI((int32_t)it->data);
+            return;
+        }
+        /* A reference the style chain left unresolved (a framework colour
+         * such as colorControlNormal) still has a colour: decodeRaw answers
+         * the neutral fallback for framework colours instead of 0. */
+        res = layoutTable();
+        memset(&v, 0, sizeof v);
+        if (res && apak_resDecode(res, it->type, it->data, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) {
+            RETI((int32_t)colorOfValue(&v));
+            return;
+        }
     }
     RETI(c->args[1].i);
+}
+/* TypedArray.getDrawable(i): the drawable resource the attribute points at,
+ * the same object Resources.getDrawable returns (SearchOrbView reads its orb
+ * icon through the theme's attributes this way). */
+IMPL(ta_getDrawable) {
+    TaItem *it = taAt(c->self, c->args[0].i);
+    uint32_t id = 0;
+    if (it && it->has) {
+        if (it->rawType == 0x01) id = it->rawData;
+        else if (it->type == 0x01) id = it->data;
+    }
+    if (!id) { RETO(NULL); return; }
+    RETO(resDrawableGet((int)id));
 }
 IMPL(ta_getResourceId) {
     TaItem *it = taAt(c->self, c->args[0].i);
@@ -24667,6 +25862,10 @@ static int viewExtraSlot(ApakJObject *self) {
     g_viewExtra[slot].tvMinWidth = -1;
     return slot;
 }
+static ApakJObject *viewBgDrawable(ApakJObject *self) {
+    int i = viewExtraSlot(self);
+    return i >= 0 ? g_viewExtra[i].bg : NULL;
+}
 /* A view's LayoutParams are its own: the width and height it was given, and the
  * object the app reads back with getLayoutParams() (DrawerLayout reads `gravity`
  * off it). Adding a view to a ViewGroup therefore has to give it one, exactly as
@@ -24969,8 +26168,19 @@ static ApakJObject *viewParentFor(ApakJObject *self) {
 }
 #define VIEW_SLOT(field) (viewExtraSlot(c->self) >= 0 ? g_viewExtra[viewExtraSlot(c->self)].field : NULL)
 IMPL(view_setBackgroundDrawable) {
+    RtView *v = &jview_get(c->self)->base;
     int i = viewExtraSlot(c->self);
-    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, ARG(0));
+    ApakJObject *d = ARG(0);
+    const char *cn = d ? apak_jniObjectClassName(d) : NULL;
+    if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, d);
+    if (d && cn && (strcmp(cn, "android/graphics/drawable/ColorDrawable") == 0 ||
+                    strcmp(cn, "android/graphics/drawable/GradientDrawable") == 0)) {
+        if (strcmp(cn, "android/graphics/drawable/GradientDrawable") == 0 && !gdOf(d, 0)) gdOf(d, 1);
+        v->bgColor = 0;
+        v->bgResId = 0;
+        if (v->bgPx) { free(v->bgPx); v->bgPx = NULL; v->bgWantW = v->bgWantH = 0; }
+        v->needsLayout = 1;
+    }
 }
 static ApakJObject *colorDrawableMake(int32_t color) {
     ApakJObject *o = apak_jniNewInstance("android/graphics/drawable/ColorDrawable");
@@ -24992,16 +26202,18 @@ IMPL(view_getBackgroundDrawable) {
     if (!g) { RETO(NULL); return; }
     i = viewExtraSlot(c->self);
     if (g->base.bgResId) {
-        ResEntry *e = res_get((int)g->base.bgResId, 0);
-        if (e && e->drawable) {
-            if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, e->drawable);
-            RETO(e->drawable);
-            return;
-        }
-        if (e) {
-            ApakJObject *cd = colorDrawableMake((int32_t)e->color);
-            if (i >= 0 && cd) viewSetObj(c->self, &g_viewExtra[i].bg, cd);
-            RETO(cd);
+        ApakJObject *d = resDrawableGet((int)g->base.bgResId);
+        if (d) {
+            const char *cn = apak_jniObjectClassName(d);
+            if (i >= 0) viewSetObj(c->self, &g_viewExtra[i].bg, d);
+            if (cn && (strcmp(cn, "android/graphics/drawable/GradientDrawable") == 0 ||
+                       strcmp(cn, "android/graphics/drawable/ColorDrawable") == 0)) {
+                /* the draw pass now paints it from the drawable itself, so the
+                 * resource bitmap is no longer needed */
+                g->base.bgResId = 0;
+                if (g->base.bgPx) { free(g->base.bgPx); g->base.bgPx = NULL; g->base.bgWantW = g->base.bgWantH = 0; }
+            }
+            RETO(d);
             return;
         }
     }
@@ -26659,13 +27871,73 @@ static const ApakJMethodDef kColorDrawable[] = {
     M("<init>", "()V", cd_init0), M("<init>", "(I)V", cd_init),
     M("setColor", "(I)V", cd_setColor), M("getColor", "()I", cd_getColor), END,
 };
+/* GradientDrawable keeps what a <shape> resource gave it and answers the
+ * setters app code uses on it: Leanback's SearchOrbView calls setColor() on
+ * the background it read from the resource and expects the orb to take that
+ * colour, and ProgressBar/Material widgets recolour theirs too. */
+IMPL(gradient_init) { gdOf(c->self, 1); }
+IMPL(gradient_init2) {
+    GdState *st = gdOf(c->self, 1);
+    if (st) {
+        int shape = c->nargs > 0 ? (int)c->args[0].i : 0;
+        st->shape = shape >= 0 && shape <= 3 ? shape : 0;
+        if (c->nargs > 1) {
+            st->color = (uint32_t)c->args[1].i;
+            st->hasColor = 1;
+        }
+    }
+}
+IMPL(gradient_setColor) {
+    GdState *st = gdOf(c->self, 1);
+    if (st) { st->color = (uint32_t)(int32_t)c->args[0].i; st->hasColor = 1; }
+}
+IMPL(gradient_setColors) {
+    GdState *st = gdOf(c->self, 1);
+    ApakJObject *arr = ARG(0);
+    int len = 0, i;
+    int32_t *v = arr ? (int32_t *)apak_jniArrayData(arr, &len, NULL) : NULL;
+    if (!st || !v || len <= 0) return;
+    for (i = 0; i < len; i++) {
+        if ((((uint32_t)v[i] >> 24) & 0xffu) || i == 0) {
+            st->color = (uint32_t)v[i];
+            st->hasColor = 1;
+            if ((uint32_t)v[i] >> 24) break;
+        }
+    }
+}
+IMPL(gradient_setShape) {
+    GdState *st = gdOf(c->self, 1);
+    int shape = (int)c->args[0].i;
+    if (st) st->shape = shape >= 0 && shape <= 3 ? shape : 0;
+}
+IMPL(gradient_setCornerRadius) {
+    GdState *st = gdOf(c->self, 1);
+    if (st) st->radius = (int)(c->args[0].f + 0.5f);
+}
+IMPL(gradient_setStroke) {
+    GdState *st = gdOf(c->self, 1);
+    if (!st) return;
+    st->strokeWidth = (float)c->args[0].i;
+    if (c->nargs > 1) {
+        if (c->args[1].l) {
+            const char *cn = apak_jniObjectClassName(ARG(1));
+            if (cn && strcmp(cn, "android/content/res/ColorStateList") == 0)
+                st->strokeColor = (uint32_t)getInt(ARG(1), "color");
+        } else {
+            st->strokeColor = (uint32_t)(int32_t)c->args[1].i;
+        }
+    }
+}
 static const ApakJMethodDef kGradientDrawable[] = {
-    M("<init>", "()V", obj_noop), M("<init>", "(II)V", obj_noop),
-    M("setColor", "(I)V", obj_noop), M("setColors", "([I)V", obj_noop),
-    M("setShape", "(I)V", obj_noop), M("setCornerRadius", "(F)V", obj_noop),
+    M("<init>", "()V", gradient_init), M("<init>", "(II)V", gradient_init2),
+    M("setColor", "(I)V", gradient_setColor), M("setColor", "(Landroid/content/res/ColorStateList;)V", obj_noop),
+    M("setColors", "([I)V", gradient_setColors),
+    M("setShape", "(I)V", gradient_setShape), M("setCornerRadius", "(F)V", gradient_setCornerRadius),
     M("getBounds", "()Landroid/graphics/Rect;", disp_rect),
     M("setTintList", "(Landroid/content/res/ColorStateList;)V", obj_noop),
-    M("setStroke", "(ILandroid/content/res/ColorStateList;)V", obj_noop), END,
+    M("setStroke", "(I)V", obj_noop),
+    M("setStroke", "(II)V", gradient_setStroke),
+    M("setStroke", "(ILandroid/content/res/ColorStateList;)V", gradient_setStroke), END,
 };
 /* ShapeDrawable owns a Paint: CircleImageView reads getPaint() and sets its
  * colour. It answered null, so the view's constructor threw setColor on a null
@@ -26923,10 +28195,10 @@ static int32_t taColorOfItem(TaItem *it) {
     if (it->rawType == 0x01 && it->rawData) id = it->rawData;
     else if (it->type == 0x01 && it->data) id = it->data;
     if (!id) return 0;
+    t = layoutTable();
+    if (t && apak_resValue(t, id, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) return (int32_t)colorOfValue(&v);
     e = res_get((int)id, 0);
     if (e) return e->color;
-    t = layoutTable();
-    if (t && apak_resValue(t, id, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) return (int32_t)v.data;
     return 0;
 }
 IMPL(ta_getColorStateList) {
@@ -26960,15 +28232,17 @@ IMPL(ta_peekValue) {
 IMPL(res_getColorStateList) {
     int id = (int)c->args[0].i;
     ResEntry *e = res_get(id, 0);
-    ApakRes *t;
+    ApakRes *t = layoutTable();
     ApakResValue v;
-    if (e) {
-        RETO(colorStateListOf(e->color));
+    memset(&v, 0, sizeof v);
+    if (t && apak_resValue(t, (uint32_t)id, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) {
+        uint32_t col = colorOfValue(&v);
+        if (e) e->color = (int)col;
+        RETO(colorStateListOf((int32_t)col));
         return;
     }
-    t = layoutTable();
-    if (t && apak_resValue(t, (uint32_t)id, &v) == 0 && v.type >= 0x1c && v.type <= 0x1f) {
-        RETO(colorStateListOf((int32_t)v.data));
+    if (e && e->color) {
+        RETO(colorStateListOf(e->color));
         return;
     }
     RETO(colorStateListOf(0));
@@ -26983,7 +28257,7 @@ static const ApakJMethodDef kTypedArray[] = {
     M("getValue", "(ILandroid/util/TypedValue;)Z", ta_getValue),
     M("peekValue", "(I)Landroid/util/TypedValue;", ta_peekValue),
     M("getBoolean", "(IZ)Z", ta_getBool),
-    M("getFloat", "(IF)F", ta_getFloat), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", ret_null),
+    M("getFloat", "(IF)F", ta_getFloat), M("getDrawable", "(I)Landroid/graphics/drawable/Drawable;", ta_getDrawable),
     M("getColor", "(II)I", ta_getColor),
     M("getColorStateList", "(I)Landroid/content/res/ColorStateList;", ta_getColorStateList),
     M("getResourceId", "(II)I", ta_getResourceId),
@@ -27123,23 +28397,26 @@ static void defineTypefaces(void) {
     static const char *const names[] = {"DEFAULT", "DEFAULT_BOLD", "MONOSPACE", "SANS_SERIF", "SERIF"};
     ApakJValue v;
     int i;
-    memset(&v, 0, sizeof v);
-    v.l = keep(&g_typeface, "android/graphics/Typeface");
-    for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
+    if (!g_typeface) g_typeface = typefaceMake(NULL, 0);
+    for (i = 0; i < (int)(sizeof names / sizeof names[0]); i++) {
+        memset(&v, 0, sizeof v);
+        v.l = i == 0 ? g_typeface : typefaceMake(NULL, i == 1 ? 1 : 0);
         apak_jniStaticSet("android/graphics/Typeface", names[i], v);
+    }
 }
 static const ApakJMethodDef kTypeface[] = {
     S("create", "(Ljava/lang/String;I)Landroid/graphics/Typeface;", typeface_create),
     S("create", "(Landroid/graphics/Typeface;I)Landroid/graphics/Typeface;", typeface_from),
-    S("defaultFromStyle", "(I)Landroid/graphics/Typeface;", typeface_create),
-    /* a font file the app ships or the user picked: the runtime draws with its
-     * own face, but the caller gets a real Typeface instead of null (Fossify's
-     * FontHelper asked the result for its class and NPE'd) */
-    S("createFromFile", "(Ljava/lang/String;)Landroid/graphics/Typeface;", typeface_create),
-    S("createFromFile", "(Ljava/io/File;)Landroid/graphics/Typeface;", typeface_from),
+    S("defaultFromStyle", "(I)Landroid/graphics/Typeface;", typeface_defaultStyle),
+    /* The app's own font files: an asset (SmartTube's fonts/Roboto-*.ttf) is
+     * parsed into a real face the draw pass paints with; a file path the app
+     * or the user picked is read the same way when it is a readable TrueType
+     * file, and anything else falls back to the APK's default face. */
+    S("createFromFile", "(Ljava/lang/String;)Landroid/graphics/Typeface;", typeface_fromFile),
+    S("createFromFile", "(Ljava/io/File;)Landroid/graphics/Typeface;", typeface_fromFileObj),
     S("createFromAsset", "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/graphics/Typeface;",
-      typeface_create),
-    M("isBold", "()Z", act_false), M("isItalic", "()Z", act_false),
+      typeface_fromAsset),
+    M("isBold", "()Z", typeface_isBold), M("isItalic", "()Z", typeface_isItalic),
     END,
 };
 static const ApakJMethodDef kColorSpan[] = {
@@ -27788,6 +29065,7 @@ IMPL(tv_setText) {
     const char *s = ARGS(0);
     snprintf(v->text, sizeof v->text, "%s", s ? s : "");
     v->kind = APAK_KIND_TEXT;
+    v->needsLayout = 1;
 }
 IMPL(tv_setTextRes) {
     RtView *v = &jview_get(c->self)->base;
@@ -27898,6 +29176,26 @@ IMPL(tv_setTextColor) {
 IMPL(tv_setGravity) {
     RtView *v = &jview_get(c->self)->base;
     v->gravity = (int)c->args[0].i;
+}
+IMPL(tv_setTypeface) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *tf = ARG(0);
+    TtfTypeface *tt = tf ? (TtfTypeface *)apak_jniPayload(tf) : NULL;
+    v->fontFace = tt ? tt->face : NULL;
+    if (tt) v->textStyle = tt->style & 3;
+    v->kind = APAK_KIND_TEXT;
+    v->needsLayout = 1;
+}
+IMPL(tv_setTypefaceStyle) {
+    RtView *v = &jview_get(c->self)->base;
+    ApakJObject *tf = ARG(0);
+    int style = (int)c->args[1].i;
+    TtfTypeface *tt = tf ? (TtfTypeface *)apak_jniPayload(tf) : NULL;
+    v->fontFace = tt ? tt->face : NULL;
+    v->textStyle = style & 3;
+    if ((style & 1) && !v->fontFace) v->fontFace = ttfDefaultFace(1);
+    v->kind = APAK_KIND_TEXT;
+    v->needsLayout = 1;
 }
 IMPL(ll_setOrientation) {
     RtView *v = &jview_get(c->self)->base;
@@ -28353,8 +29651,8 @@ static const ApakJMethodDef kTextView[] = {
     M("setTextColor", "(Landroid/content/res/ColorStateList;)V", tv_setTextColorState),
     M("getTextColors", "()Landroid/content/res/ColorStateList;", tv_getTextColors),
     M("setGravity", "(I)V", tv_setGravity),
-    M("setTypeface", "(Landroid/graphics/Typeface;)V", obj_noop),
-    M("setTypeface", "(Landroid/graphics/Typeface;I)V", obj_noop),
+    M("setTypeface", "(Landroid/graphics/Typeface;)V", tv_setTypeface),
+    M("setTypeface", "(Landroid/graphics/Typeface;I)V", tv_setTypefaceStyle),
     M("setLinkTextColor", "(I)V", obj_noop), M("setHighlightColor", "(I)V", obj_noop),
     M("setSingleLine", "()V", obj_noop), M("setSingleLine", "(Z)V", obj_noop),
     M("setHorizontallyScrolling", "(Z)V", obj_noop),
@@ -28511,12 +29809,14 @@ static const ApakJFieldDef kScaleTypeFields[] = {
 /* A new picture replaces the old one: the draw pass owns the copy it blends,
  * so the app may recycle its bitmap afterwards, as Android's ImageView keeps
  * its own drawable. */
+static void requestWindowLayout(void);
 static void imageDropPicture(RtView *v) {
     free(v->srcPx);
     v->srcPx = NULL;
     v->srcPxW = v->srcPxH = 0;
     v->srcResId = 0;
     v->needsLayout = 1;
+    requestWindowLayout();
 }
 IMPL(image_setScaleType) {
     RtView *v = &jview_get(c->self)->base;
@@ -28567,6 +29867,14 @@ IMPL(image_setImageDrawable) {
         } else if (strstr(cn, "BitmapDrawable")) {
             ApakJObject *bm = (ApakJObject *)apak_jniPayload(d);
             if (bm) s = (BmpState *)apak_jniPayload(bm);
+        } else if (strcmp(cn, "android/graphics/drawable/ColorDrawable") == 0) {
+            uint32_t col = (uint32_t)getInt(d, "color");
+            imageDropPicture(v);
+            if ((col >> 24) & 0xffu) {
+                v->srcPx = (uint32_t *)malloc(sizeof(uint32_t));
+                if (v->srcPx) { v->srcPx[0] = col; v->srcPxW = 1; v->srcPxH = 1; }
+            }
+            return;
         }
     }
     imageDropPicture(v);
@@ -28579,6 +29887,7 @@ IMPL(image_setImageDrawable) {
             v->srcPxH = s->h;
         }
     }
+    requestWindowLayout();
 }
 IMPL(image_setImageResource) {
     RtView *v = &jview_get(c->self)->base;
@@ -34515,6 +35824,14 @@ static const ApakJMethodDef kAbstractCollection[] = {
     M("isEmpty", "()Z", abscoll_isEmpty),
     M("contains", "(Ljava/lang/Object;)Z", abscoll_contains), END,
 };
+/* AbstractSequentialList is the superclass of LinkedList; apps that hold a
+ * LinkedList as an AbstractSequentialList still call its List members, so
+ * those members are forwarded to the same implementations LinkedList uses. */
+static const ApakJMethodDef kAbstractSequentialList[] = {
+    M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
+    M("get", "(I)Ljava/lang/Object;", list_get),
+    M("iterator", "()Ljava/util/Iterator;", list_iterator), END,
+};
 static const ApakJMethodDef kAbstractList[] = {
     M("iterator", "()Ljava/util/Iterator;", abslist_iterator),
     M("listIterator", "()Ljava/util/ListIterator;", abslist_listIterator),
@@ -35967,7 +37284,7 @@ static const ApakJClassDef kBase[] = {
     /* LinkedList's real superclass: without it the class was linked straight
      * to Object and the chain that makes a LinkedList a List through
      * AbstractList was cut (only its own interface row still answered). */
-    { "java/util/AbstractSequentialList", "java/util/AbstractList", kObject, NULL },
+    { "java/util/AbstractSequentialList", "java/util/AbstractList", kAbstractSequentialList, NULL },
     { "java/util/ArrayList", "java/util/AbstractList", kArrayList, NULL },
     { "java/util/Iterator", "java/lang/Object", NULL, NULL },
     { "java/util/HashSet$Iterator", "java/util/Iterator", kHashSetIterator, NULL },

@@ -42,7 +42,7 @@ const (
 	bootFrameFile     = "bootframe.fb"
 	bootFrameInfoFile = "bootframe.info"
 	// bootFrameSettle is how long Home must be left alone before it is kept.
-	bootFrameSettle = 2 * time.Second
+	bootFrameSettle = 1 * time.Second
 	// bootFrameEvery is how often the main thread is asked to look.
 	bootFrameEvery = 2 * time.Second
 	// bootFrameRefresh is the least time between two reads of the panel.

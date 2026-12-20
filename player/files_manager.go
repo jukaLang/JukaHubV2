@@ -1326,6 +1326,8 @@ const (
 	feActSort
 	feActConnect
 	feActRemote
+	feActTrimui
+	feActTrimuiMount
 	feActHidden
 	feActLocations
 	feActSystemOpen
@@ -1373,11 +1375,16 @@ func feActions(config *Config) []feAction {
 		// The Locations rows are whole drives and the card: nothing here can be
 		// renamed, cut or deleted, so the sheet offers what still applies. The
 		// Two panes switch follows Show hidden files (files_dualpane.go).
-		return filesDualSheetRows(config, []feAction{
+		locActions := []feAction{
 			{Kind: feActHidden, Label: "Show hidden files", Detail: hiddenDetail, Enabled: true},
 			{Kind: feActConnect, Label: "Connect to device", Detail: feRemoteAddressHint(), Enabled: true},
 			{Kind: feActRemote, Label: "Remote files", Detail: remoteDetail, Enabled: remoteEnabled},
-		}, nil)
+		}
+		if IsWindows() {
+			locActions = append(locActions, feAction{Kind: feActTrimui, Label: "Transfer to Trimui", Detail: feTrimuiDetail(), Enabled: true})
+			locActions = append(locActions, feAction{Kind: feActTrimuiMount, Label: "Mount Trimui drive", Detail: "maps a Windows drive letter", Enabled: true})
+		}
+		return filesDualSheetRows(config, locActions, nil)
 	}
 	targets := feSelectionTargets(config)
 	listed := filesNav.listedPath
@@ -1527,10 +1534,17 @@ func feActions(config *Config) []feAction {
 		}
 		actions = append(actions, feAction{Kind: feActSystemOpen, Label: "Open with Windows", Detail: systemDetail, Enabled: systemEnabled})
 	}
-	return append(actions,
+	trimuiActions := []feAction{}
+	if IsWindows() {
+		trimuiActions = append(trimuiActions, feAction{Kind: feActTrimui, Label: "Transfer to Trimui", Detail: feTrimuiDetail(), Enabled: true})
+		trimuiActions = append(trimuiActions, feAction{Kind: feActTrimuiMount, Label: "Mount Trimui drive", Detail: "maps a Windows drive letter", Enabled: true})
+	}
+	out := append(actions,
 		feAction{Kind: feActConnect, Label: "Connect to device", Detail: feRemoteAddressHint(), Enabled: true},
 		feAction{Kind: feActRemote, Label: "Remote files", Detail: remoteDetail, Enabled: remoteEnabled},
 	)
+	out = append(out, trimuiActions...)
+	return out
 }
 
 // feArmWindow is how long an armed destructive press stays armed. It matches
@@ -1836,6 +1850,12 @@ func feSheetActivate(config *Config) {
 	case feActRemote:
 		closeFeSheet()
 		openFeRemotePanel(config)
+	case feActTrimui:
+		closeFeSheet()
+		feTrimuiConnect(config)
+	case feActTrimuiMount:
+		closeFeSheet()
+		feTrimuiMountDrive(config)
 	}
 }
 

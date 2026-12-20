@@ -275,6 +275,7 @@ func peerHandler() http.Handler {
 	mux.HandleFunc("/peer/v1/pair/reveal", peerGuard(false, peerHandlePairReveal))
 	mux.HandleFunc("/peer/v1/pair/confirm", peerGuard(false, peerHandlePairConfirm))
 	mux.HandleFunc("/peer/v1/nearby", peerGuard(false, nearbyHandleInfo))
+	mux.HandleFunc("/peer/v1/webdav", peerGuard(true, davPeerHandle))
 	mux.HandleFunc("/peer/v1/unpair", peerGuard(true, peerHandleUnpair))
 	mux.HandleFunc("/peer/v1/activity", peerGuard(true, hoffHandleActivity))
 	mux.HandleFunc("/peer/v1/saves/manifest", peerGuard(true, ssyncHandleManifest))

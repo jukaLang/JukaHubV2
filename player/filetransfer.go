@@ -27,12 +27,14 @@ package main
 // feRemoteDrain, the same contract partyui.go follows.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -1142,4 +1144,193 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 		hint = hintLine(FooterHint{"A", "Download"}, FooterHint{"Y", "Upload"}, FooterHint{"B / Esc", "Up"})
 	}
 	renderText(renderer, config, font, hint, ColorTextSecondary(), panelX+22, panelY+panelH-footerH+8)
+}
+
+// --- Windows: transfer files to a Trimui device ----------------------------
+
+// feTrimuiDetail is the sheet's right-hand summary for "Transfer to Trimui".
+func feTrimuiDetail() string {
+	if feRemotePanel.tgt.Host != "" {
+		return feRemotePanel.tgt.key()
+	}
+	return "finds a Trimui device on this Wi-Fi"
+}
+
+// feTrimuiConnect discovers a Trimui device on the LAN and opens the remote
+// files panel against it. The password is still asked for (or reused from this
+// session), so the device's SFTP password from its Tools page is needed once.
+func feTrimuiConnect(config *Config) {
+	if !IsOnline() {
+		ShowToast("Connect to Wi-Fi first", ToastKindWarning)
+		return
+	}
+	ShowToast("Looking for a Trimui device…", ToastKindInfo)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		devs, err := peerDiscoverOnce(ctx, peerScanWait)
+		if err != nil && ctx.Err() == nil {
+			tbxPost(func() { ShowToast("Could not scan the network: "+firstLine(err.Error()), ToastKindError) })
+			return
+		}
+		var chosen *peerSeenDevice
+		for i := range devs {
+			d := &devs[i]
+			model := strings.ToLower(d.Model)
+			name := strings.ToLower(d.Name)
+			if strings.Contains(model, "trimui") || strings.Contains(name, "trimui") ||
+				strings.Contains(model, "smart pro") || strings.Contains(model, "brick") ||
+				strings.Contains(model, "hammer") {
+				chosen = d
+				break
+			}
+		}
+		if chosen == nil {
+			tbxPost(func() {
+				ShowToast("No Trimui device found on this Wi-Fi. Turn on Nearby devices there, or use Connect to device.", ToastKindWarning)
+				openFeRemoteAddressEntry(config)
+			})
+			return
+		}
+		dev := *chosen
+		tbxPost(func() {
+			host := dev.IP
+			if host == "" {
+				if h, _, err := net.SplitHostPort(dev.Addr); err == nil {
+					host = h
+				}
+			}
+			if host == "" {
+				ShowToast("The Trimui device did not report an address", ToastKindWarning)
+				openFeRemoteAddressEntry(config)
+				return
+			}
+			target := feRemote{User: sshUserName, Host: host, Port: sshDefaultPort, Path: "/"}
+			feRemotePanel.tgt = target
+			if config != nil {
+				if config.Variables.Custom == nil {
+					config.Variables.Custom = map[string]interface{}{}
+				}
+				config.Variables.Custom["fe_remote_last"] = target.address()
+			}
+			ShowToast("Found "+dev.Name+" — enter its SFTP password", ToastKindInfo)
+			if feRemotePassword == "" {
+				vkOpenFilesInput(filesEditPassword, "")
+			} else {
+				feRemotePanel.open = true
+				PlayActivateSound()
+				feRemoteConnectAsync()
+			}
+		})
+	}()
+}
+
+// feTrimuiMountDrive discovers a Trimui JukaHub, reads its WebDAV address
+// (paired devices only) and maps it as a Windows drive letter.
+func feTrimuiMountDrive(config *Config) {
+	if !IsWindows() {
+		ShowToast("Mounting a Trimui drive works on Windows only", ToastKindInfo)
+		return
+	}
+	if !IsOnline() {
+		ShowToast("Connect to Wi-Fi first", ToastKindWarning)
+		return
+	}
+	ShowToast("Looking for a Trimui device…", ToastKindInfo)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		devs, err := peerDiscoverOnce(ctx, peerScanWait)
+		if err != nil && ctx.Err() == nil {
+			tbxPost(func() { ShowToast("Could not scan the network: "+firstLine(err.Error()), ToastKindError) })
+			return
+		}
+		var chosen *peerSeenDevice
+		var chosenID string
+		for i := range devs {
+			d := &devs[i]
+			model := strings.ToLower(d.Model)
+			name := strings.ToLower(d.Name)
+			if strings.Contains(model, "trimui") || strings.Contains(name, "trimui") ||
+				strings.Contains(model, "smart pro") || strings.Contains(model, "brick") ||
+				strings.Contains(model, "hammer") {
+				chosen = d
+				chosenID = d.ID
+				break
+			}
+		}
+		if chosen == nil {
+			tbxPost(func() { ShowToast("No Trimui device found on this Wi-Fi.", ToastKindWarning) })
+			return
+		}
+		rec, paired := peerPairedRecord(chosenID)
+		if !paired {
+			tbxPost(func() { ShowToast("Pair with "+chosen.Name+" first (Settings → Devices), then try again.", ToastKindWarning) })
+			return
+		}
+		addr := peerAddrFor(chosenID)
+		if addr == "" {
+			found, lerr := peerLocate(ctx, chosenID)
+			if lerr != nil {
+				tbxPost(func() { ShowToast(peerErrorText(lerr, rec.Name), ToastKindError) })
+				return
+			}
+			addr = found
+		}
+		var info struct {
+			URL      string `json:"url"`
+			User     string `json:"user"`
+			Password string `json:"password"`
+		}
+		if err := peerDoJSON(ctx, chosenID, http.MethodGet, "/peer/v1/webdav", nil, &info, 0); err != nil {
+			tbxPost(func() { ShowToast(peerErrorText(err, rec.Name), ToastKindError) })
+			return
+		}
+		if strings.TrimSpace(info.URL) == "" {
+			tbxPost(func() { ShowToast(rec.Name+" has its WebDAV share off. Start NetworkDrive there first.", ToastKindWarning) })
+			return
+		}
+		user := info.User
+		if user == "" {
+			user = sshUserName
+		}
+		letter, merr := mapTrimuiDrive(info.URL, user, info.Password)
+		if merr != nil {
+			tbxPost(func() { ShowToast("Could not map the drive: "+firstLine(merr.Error()), ToastKindError) })
+			return
+		}
+		tbxPost(func() {
+			PlaySuccessSound()
+			ShowToast("Trimui mounted as "+letter+":", ToastKindSuccess)
+			// Open the new drive in Explorer.
+			cmd := hiddenCommand("explorer.exe", letter+":\\")
+			_ = cmd.Start()
+			go func() { _ = cmd.Wait() }()
+		})
+	}()
+}
+
+// mapTrimuiDrive maps url as a Windows drive letter and returns that letter.
+func mapTrimuiDrive(url, user, password string) (string, error) {
+	var letter string
+	for i := 25; i >= 3; i-- {
+		root := string(rune('A'+i)) + ":\\"
+		if _, err := os.Stat(root); err != nil {
+			letter = string(rune('A' + i))
+			break
+		}
+	}
+	if letter == "" {
+		return "", errors.New("no free drive letter")
+	}
+	cmd := hiddenCommand("cmd", "/c", "net", "use", letter+":", url, password, "/user:"+user, "/persistent:no")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", errors.New(msg)
+	}
+	return letter, nil
 }

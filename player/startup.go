@@ -39,13 +39,13 @@ import (
 const (
 	// startupTargetDefaultMs is the budget from process start to usable UI.
 	startupTargetDefaultMs = 2000
-	// startupSplashMaxMs caps the splash even on a fast boot: the animation is
-	// a greeting, not the point of the app. The whole 3.6 s arc is compressed
-	// into this, so a short splash still shows the complete sequence.
-	startupSplashMaxMs = 750
-	// startupSplashMinMs is the shortest splash worth drawing. Below this the
-	// flash of a warp animation reads as a glitch, so it is skipped instead.
-	startupSplashMinMs = 250
+	// startupSplashMaxMs caps the splash even on a fast boot. Set to 0 to
+	// remove the splash delay entirely: no splash animation runs and Home
+	// appears as soon as the first frame is ready.
+	startupSplashMaxMs = 0
+	// startupSplashMinMs is the shortest splash worth drawing. 0 with a 0 cap
+	// disables the splash altogether.
+	startupSplashMinMs = 0
 	// startupFirstFrameReserveMs is held back for the first UI frame, which is
 	// the most expensive one (every label is rasterised cold). Without it the
 	// splash eats the budget and the app lands just over the target.
@@ -665,7 +665,7 @@ const deferredStartupFrameBudget = 8 * time.Millisecond
 // up, so the network half of the queue could not get anywhere sooner, and the
 // first presses on Home get the CPU instead of the update check, the box-art
 // fetch and the plugin scan.
-const startupNativeWarmupDelay = 3 * time.Second
+const startupNativeWarmupDelay = 1 * time.Second
 
 // startupDeferredHeld reports whether the queue still waits. A power-on that
 // resumes a game waits for the queue (quickresume.go), so it is not held then.

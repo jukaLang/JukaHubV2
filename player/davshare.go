@@ -1167,3 +1167,21 @@ func (r davActReader) Read(p []byte) (int, error) {
 	r.act.touch()
 	return r.r.Read(p)
 }
+
+// davPeerHandle answers a paired device's request for this device's WebDAV
+// address, so the other side can mount it as a drive.
+func davPeerHandle(w http.ResponseWriter, r *http.Request, call peerCall) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	if !davSrv.Running() {
+		peerWriteJSONResponse(w, http.StatusServiceUnavailable, map[string]string{"error": "The WebDAV share is off on this device."})
+		return
+	}
+	peerWriteJSONResponse(w, http.StatusOK, map[string]string{
+		"url":      davSrv.Address(),
+		"user":     davSrv.User(),
+		"password": davSrv.Password(),
+	})
+}

@@ -997,7 +997,29 @@ func bootEnvRowOpen(*Config) {
 	})
 }
 
-// ── Command line ─────────────────────────────────────────────────────────
+// bootEnvAutoOn switches Silent boot on the first run on a supported TrimUI
+// running stock firmware, when the bootloader's settings allow it. It runs once:
+// once state.json exists, the user's (or a previous) choice stands. It never
+// overwrites a setting the user put back.
+func bootEnvAutoOn() {
+	if !bootEnvSupportedFn() || jukaosNativeActive() {
+		return
+	}
+	if st := bootEnvLoadState(); st.Version == bootEnvStateVersion {
+		return
+	}
+	probe := bootEnvSafeProbe()
+	if probe.Status != bootEnvStatusOff || !probe.Settable {
+		return
+	}
+	msg, err := bootEnvSwitch(true)
+	if err != nil {
+		logWarn("bootenv", "auto silent boot: %v", err)
+		return
+	}
+	logInfo("bootenv", "auto silent boot: %s", msg)
+}
+
 
 // handleSilentBootCommand runs `JukaHub silent-boot [status|on|off]` for an
 // SSH shell: the same check and switch as Settings → General → Silent boot.

@@ -176,31 +176,14 @@ func TestSmartTubeLaunchAttemptShowsTheHonestSheet(t *testing.T) {
 
 	apkStorePlay(config, info)
 
-	if !tbxSheet.open {
-		t.Fatal("Play on a Java-tier APK started without saying what it would show")
+	// SmartTube now plays through AndroidRT's MediaPlayer path, so it no
+	// longer opens the "no screen" sheet; it starts like any Java app.
+	if tbxSheet.open {
+		t.Fatalf("SmartTube still opened the no-screen sheet: %q", tbxSheet.spec.title)
 	}
-	title, body := tbxSheet.spec.title, tbxSheet.spec.body
-	if title != "No screen for SmartTube yet" {
-		t.Fatalf("launch sheet title %q, want %q", title, "No screen for SmartTube yet")
-	}
-	for _, want := range []string{"Leanback TV framework", "hardware video decoder", "YouTube screen (Start → Media)", "Start it anyway"} {
-		if want == "Start it anyway" {
-			continue // the button, checked below
-		}
-		if !strings.Contains(body, want) {
-			t.Fatalf("launch sheet does not mention %q:\n%s", want, body)
-		}
-	}
-	labels := make([]string, len(tbxSheet.spec.buttons))
-	for i, b := range tbxSheet.spec.buttons {
-		labels[i] = b.label
-	}
-	if got := strings.Join(labels, "|"); got != "Close|Start it anyway" {
-		t.Fatalf("launch sheet buttons %q, want Close and Start it anyway", got)
-	}
-	// The explanation the sheet shows is the store's own, not a second copy.
-	if title, wantBody, ok := apkStoreLaunchNotice(info); !ok || title != "No screen for SmartTube yet" || body != wantBody {
-		t.Fatalf("sheet text is not the store's notice: ok=%v title=%q", ok, title)
+	// SmartTube is no longer screenless, so no launch notice is offered.
+	if _, _, ok := apkStoreLaunchNotice(info); ok {
+		t.Fatal("SmartTube still offers a launch notice")
 	}
 	// A native APK is not stopped by any of this.
 	if _, _, ok := apkStoreLaunchNotice(apkStoreInfo{Tier: apkTierNative, Label: "Game"}); ok {
