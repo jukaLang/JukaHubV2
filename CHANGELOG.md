@@ -9,6 +9,10 @@ what the About screen and the updater read.
 
 ## [Unreleased]
 
+### Fixed (JukaLinux lag)
+
+- **Opening or moving a window no longer stalls the desktop while the card writes.** JukaLinux saves the window layout once a second when it changed, with an fsync on the render thread, and opening a window changes it; on a slow card that held the screen for seconds. The once-a-second save now goes to the background writer (`player/asyncwrite.go`); closing the desktop still writes and waits (`jlxSessionSave`).
+
 ### Fixed (freezes, installs)
 
 - **Opening a game or app no longer freezes the screen while the card catches up.** Play-time, game recents and the Home app history were saved with a synchronous, fsync'd write on the UI thread; on a slow card (1-5 MB/s in the 2026-12-18/19 reports) the stall traces show it taking 3-7 s. The files are still built on the UI thread but written by a goroutine, newest save wins (`player/asyncwrite.go`); exit still writes and waits.

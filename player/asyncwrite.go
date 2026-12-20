@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"sync"
 	"sync/atomic"
 )
@@ -32,6 +33,11 @@ var latestWriters = struct {
 // error; without, the write happens in a goroutine and the error is logged by
 // the caller's own message through onErr (may be nil).
 func atomicWriteLatest(path string, data []byte, wait bool, onErr func(error)) error {
+	return atomicWriteLatestPerm(path, data, 0o644, wait, onErr)
+}
+
+// atomicWriteLatestPerm is atomicWriteLatest with the file's permissions.
+func atomicWriteLatestPerm(path string, data []byte, perm os.FileMode, wait bool, onErr func(error)) error {
 	latestWriters.mu.Lock()
 	w := latestWriters.byPath[path]
 	if w == nil {
@@ -47,7 +53,7 @@ func atomicWriteLatest(path string, data []byte, wait bool, onErr func(error)) e
 			return nil // a newer save is already on the card
 		}
 		w.written = seq
-		return AtomicWrite(path, data, 0o644)
+		return AtomicWrite(path, data, perm)
 	}
 	if wait {
 		return run()

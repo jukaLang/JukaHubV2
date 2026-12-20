@@ -260,9 +260,17 @@ func jlxSessionSave(all bool) {
 	if err := os.MkdirAll(jlx.paths.Sessions, 0o700); err != nil {
 		return
 	}
-	if err := AtomicWrite(jlxSessionFile(user), data, 0o600); err != nil {
-		logInfo("jukalinux", "session: %v", err)
-		return
+	// The once-a-second save follows a window opening or moving, and an fsync on
+	// a slow card held the render thread for seconds right then. Closing (all)
+	// still writes and waits; the rest goes to a goroutine (asyncwrite.go).
+	file := jlxSessionFile(user)
+	if all {
+		if err := atomicWriteLatestPerm(file, data, 0o600, true, nil); err != nil {
+			logInfo("jukalinux", "session: %v", err)
+			return
+		}
+	} else {
+		_ = atomicWriteLatestPerm(file, data, 0o600, false, func(err error) { logInfo("jukalinux", "session: %v", err) })
 	}
 	jlx.session.user, jlx.session.written = user, string(data)
 }
