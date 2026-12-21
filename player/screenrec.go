@@ -680,7 +680,7 @@ func screenRecQSToggles(toggles []qsToggle) []qsToggle {
 		}
 	}
 	return append(toggles, qsToggle{Label: "Record screen", Icon: "[C]", Action: qsActionScreenRec,
-		OnColor: sdl.Color{R: 235, G: 80, B: 90, A: 255}, OffColor: qsToggleOff})
+		OnColor: sdl.Color{R: 235, G: 80, B: 90, A: 255}})
 }
 
 // screenRecQSApply is the switch: on starts recording (a game started

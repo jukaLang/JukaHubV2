@@ -687,7 +687,7 @@ const artworkMissFile = ".missing-art.json"
 // title, and a near name must not take another game in the series. 9: transient
 // source failures and bad pages are no longer filed as misses, so old misses
 // get one more look.
-const artworkMissVersion = 9
+const artworkMissVersion = 10
 
 // artworkVariantLimit caps how many names one ROM asks the thumbnail server
 // for. A library fetch walks every ROM, so a title that generates ten lookups

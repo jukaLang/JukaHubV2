@@ -39,12 +39,15 @@ var dash dashboardState
 
 func dashInit() {
 	dash.startTime = time.Now()
+	// The gauge hues come from the theme where a colour carries a meaning
+	// (the accent, the temperature warning, the link's status) and keep their
+	// own otherwise; the arc lifts every one to 3:1 before it is painted.
 	dash.gauges = [5]gaugeData{
-		{Label: "CPU", Unit: "%", Color: sdl.Color{R: 80, G: 160, B: 255, A: 255}},
+		{Label: "CPU", Unit: "%", Color: ColorAccent},
 		{Label: "RAM", Unit: "%", Color: sdl.Color{R: 100, G: 220, B: 140, A: 255}},
-		{Label: "Temp", Unit: "°C", Max: 80, Color: sdl.Color{R: 240, G: 180, B: 60, A: 255}},
+		{Label: "Temp", Unit: "°C", Max: 80, Color: ColorWarning},
 		{Label: "Disk", Unit: "%", Color: sdl.Color{R: 200, G: 100, B: 255, A: 255}},
-		{Label: "Net", Unit: "", Color: sdl.Color{R: 60, G: 200, B: 220, A: 255}},
+		{Label: "Net", Unit: "", Color: ColorInfo},
 	}
 	dash.lastPoll = time.Now()
 	dash.inited = true
@@ -138,11 +141,11 @@ func dashPoll() {
 	if IsOnline() {
 		dash.gauges[4].Value = 100
 		dash.gauges[4].Current = "Online"
-		dash.gauges[4].Color = sdl.Color{R: 60, G: 200, B: 140, A: 255}
+		dash.gauges[4].Color = ColorSuccess
 	} else {
 		dash.gauges[4].Value = 0
 		dash.gauges[4].Current = "Offline"
-		dash.gauges[4].Color = sdl.Color{R: 220, G: 80, B: 80, A: 255}
+		dash.gauges[4].Color = ColorDanger
 	}
 }
 
@@ -203,16 +206,18 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 		gx := startX + int32(i)*gaugeGap
 		gy := gaugeY
 
-		// Gauge track (dark ring).
+		// Gauge track: the glass tint, so the ring reads on a light page as
+		// well as a dark one.
 		renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 		for ring := int32(0); ring < 3; ring++ {
 			a := uint8(100 - ring*30)
-			renderer.SetDrawColor(30, 35, 48, a)
-			strokeCircle(renderer, gx, gy, gaugeR+ring, sdl.Color{R: 30, G: 35, B: 48, A: a})
+			track := glassA(a)
+			renderer.SetDrawColor(track.R, track.G, track.B, track.A)
+			strokeCircle(renderer, gx, gy, gaugeR+ring, track)
 		}
 
 		// Inner fill.
-		fillCircle(renderer, gx, gy, gaugeR-3, sdl.Color{R: 10, G: 14, B: 22, A: 255})
+		fillCircle(renderer, gx, gy, gaugeR-3, ColorSurfaceAlt)
 
 		// Progress arc — sweep from -90° (top) clockwise.
 		var pct float64
@@ -228,11 +233,13 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 			pct = 0
 		}
 		if pct > 0.005 {
-			// Draw arc as filled sectors.
-			arcColor := g.Color
+			// Draw arc as filled sectors. Each gauge keeps its own hue; the
+			// ink is lifted to 3:1 against this theme's surfaces so a bright
+			// arc still reads on a light page.
+			arcColor := FocusInk(g.Color)
 			// Warn colors for high values.
 			if pct > 0.85 && (i == 0 || i == 1 || i == 3) {
-				arcColor = sdl.Color{R: 220, G: 80, B: 60, A: 255}
+				arcColor = FocusInk(ColorDanger)
 			}
 			renderCircleSectorColor(renderer, gx, gy, gaugeR, gaugeR-8,
 				-math.Pi/2, -math.Pi/2+2*math.Pi*pct, arcColor)
@@ -285,7 +292,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 		}
 		for _, line := range infoLines {
 			renderText(renderer, config, font, line,
-				sdl.Color{R: 140, G: 155, B: 180, A: 200}, col1X, y)
+				WithAlpha(ColorTextSecondary(), 200), col1X, y)
 			y += lineH
 		}
 
@@ -294,22 +301,22 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 		uptime := time.Since(dash.startTime)
 		uStr := fmt.Sprintf("Uptime:   %dh %dm %ds", int(uptime.Hours()), int(uptime.Minutes())%60, int(uptime.Seconds())%60)
 		renderText(renderer, config, font, uStr,
-			sdl.Color{R: 140, G: 155, B: 180, A: 200}, col2X, y2)
+			WithAlpha(ColorTextSecondary(), 200), col2X, y2)
 		y2 += lineH
 
 		memStr := fmt.Sprintf("RAM:      %s", dash.gauges[1].Current)
 		renderText(renderer, config, font, memStr,
-			sdl.Color{R: 140, G: 155, B: 180, A: 200}, col2X, y2)
+			WithAlpha(ColorTextSecondary(), 200), col2X, y2)
 		y2 += lineH
 
 		diskStr := fmt.Sprintf("Disk:     %s", dash.gauges[3].Current)
 		renderText(renderer, config, font, diskStr,
-			sdl.Color{R: 140, G: 155, B: 180, A: 200}, col2X, y2)
+			WithAlpha(ColorTextSecondary(), 200), col2X, y2)
 		y2 += lineH
 
 		tempStr := fmt.Sprintf("Temp:     %s", dash.gauges[2].Current)
 		renderText(renderer, config, font, tempStr,
-			sdl.Color{R: 140, G: 155, B: 180, A: 200}, col2X, y2)
+			WithAlpha(ColorTextSecondary(), 200), col2X, y2)
 	}
 
 	// Controls hint.
@@ -317,7 +324,7 @@ func renderDashboard(renderer *sdl.Renderer, config *Config) {
 		hint := hintLine(FooterHint{"B / Esc", "Back"})
 		hw, _, _ := measureUIText(font, hint)
 		renderText(renderer, config, font, hint,
-			sdl.Color{R: 80, G: 90, B: 110, A: 120},
+			WithAlpha(ColorTextTertiary(), 170),
 			(screenWidth-int32(hw))/2, screenHeight-30)
 	}
 }

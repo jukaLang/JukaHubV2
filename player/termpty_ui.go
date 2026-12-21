@@ -316,20 +316,35 @@ func termPtyGridSize(config *Config) (int, int) {
 
 // ── Colours ──────────────────────────────────────────────────────────────
 
-var (
-	termPtyDefaultFG = sdl.Color{R: 0xdf, G: 0xe3, B: 0xe8, A: 255}
-	termPtyDefaultBG = sdl.Color{R: 0x0f, G: 0x11, B: 0x17, A: 255}
-	termPtyPalette16 = [16]sdl.Color{
-		{R: 0x23, G: 0x26, B: 0x2e, A: 255}, {R: 0xe0, G: 0x52, B: 0x5a, A: 255},
-		{R: 0x4f, G: 0xbf, B: 0x6f, A: 255}, {R: 0xd8, G: 0xb0, B: 0x4a, A: 255},
-		{R: 0x4f, G: 0x8f, B: 0xe0, A: 255}, {R: 0xb4, G: 0x6a, B: 0xd8, A: 255},
-		{R: 0x3f, G: 0xb6, B: 0xc4, A: 255}, {R: 0xc8, G: 0xcc, B: 0xd2, A: 255},
-		{R: 0x6b, G: 0x72, B: 0x80, A: 255}, {R: 0xff, G: 0x6b, B: 0x72, A: 255},
-		{R: 0x6e, G: 0xe0, B: 0x8a, A: 255}, {R: 0xf2, G: 0xd0, B: 0x67, A: 255},
-		{R: 0x74, G: 0xa9, B: 0xff, A: 255}, {R: 0xd0, G: 0x8c, B: 0xf2, A: 255},
-		{R: 0x63, G: 0xd3, B: 0xdf, A: 255}, {R: 0xf2, G: 0xf4, B: 0xf7, A: 255},
-	}
-)
+// The default cell colours follow the theme: the pane is the theme's surface
+// and the default ink its body text, so a light theme gets a light terminal
+// instead of a black island in the middle of it. The 16 ANSI colours are the
+// program's own, except the two "white" slots, which take the theme's text
+// inks so bright text always reads on whichever page is underneath.
+func termPtyDefaultFG() sdl.Color { return ColorTextPrimary() }
+
+func termPtyDefaultBG() sdl.Color { return ColorSurface }
+
+var termPtyPalette16 = [16]sdl.Color{
+	{R: 0x23, G: 0x26, B: 0x2e, A: 255}, {R: 0xe0, G: 0x52, B: 0x5a, A: 255},
+	{R: 0x4f, G: 0xbf, B: 0x6f, A: 255}, {R: 0xd8, G: 0xb0, B: 0x4a, A: 255},
+	{R: 0x4f, G: 0x8f, B: 0xe0, A: 255}, {R: 0xb4, G: 0x6a, B: 0xd8, A: 255},
+	{R: 0x3f, G: 0xb6, B: 0xc4, A: 255}, {R: 0xc8, G: 0xcc, B: 0xd2, A: 255},
+	{R: 0x6b, G: 0x72, B: 0x80, A: 255}, {R: 0xff, G: 0x6b, B: 0x72, A: 255},
+	{R: 0x6e, G: 0xe0, B: 0x8a, A: 255}, {R: 0xf2, G: 0xd0, B: 0x67, A: 255},
+	{R: 0x74, G: 0xa9, B: 0xff, A: 255}, {R: 0xd0, G: 0x8c, B: 0xf2, A: 255},
+	{R: 0x63, G: 0xd3, B: 0xdf, A: 255}, {R: 0xf2, G: 0xf4, B: 0xf7, A: 255},
+}
+
+// termPtyPalette is the 16 ANSI colours with the two neutral "white" slots
+// bound to the theme's text inks: bright text must read on the theme's page,
+// whatever a program asks for.
+func termPtyPalette() [16]sdl.Color {
+	p := termPtyPalette16
+	p[7] = ColorTextSecondary()
+	p[15] = ColorTextPrimary()
+	return p
+}
 
 // termPtyColor turns a cell colour into RGB; def is the terminal default.
 func termPtyColor(c vtColor, def sdl.Color) sdl.Color {
@@ -343,7 +358,7 @@ func termPtyColor(c vtColor, def sdl.Color) sdl.Color {
 	i := int(c) - 1
 	switch {
 	case i < 16:
-		return termPtyPalette16[i]
+		return termPtyPalette()[i]
 	case i < 232:
 		i -= 16
 		level := func(v int) uint8 {
@@ -366,8 +381,8 @@ func termPtyCellColors(c vtCell, reverseScreen bool) (sdl.Color, sdl.Color) {
 	if c.attr&vtAttrBold != 0 && fgc >= 1 && fgc <= 8 {
 		fgc += 8 // bold as bright, the way xterm shows the first eight
 	}
-	fg := termPtyColor(fgc, termPtyDefaultFG)
-	bg := termPtyColor(c.bg, termPtyDefaultBG)
+	fg := termPtyColor(fgc, termPtyDefaultFG())
+	bg := termPtyColor(c.bg, termPtyDefaultBG())
 	if (c.attr&vtAttrReverse != 0) != reverseScreen {
 		fg, bg = bg, fg
 	}
@@ -1799,9 +1814,9 @@ func renderTermPty(renderer *sdl.Renderer, config *Config) {
 	}
 	grid.Y -= shift
 
-	// The grid on its terminal-black card.
+	// The grid on the theme's surface card.
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, grid.X, grid.Y, grid.W, grid.H, 10, termPtyDefaultBG)
+	fillRoundedRect(renderer, grid.X, grid.Y, grid.W, grid.H, 10, termPtyDefaultBG())
 	gx := grid.X + (grid.W-w)/2
 	gy := grid.Y + pad
 	_ = renderer.Copy(r.tex, nil, &sdl.Rect{X: gx, Y: gy, W: w, H: h})

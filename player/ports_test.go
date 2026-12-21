@@ -392,6 +392,135 @@ func TestPortLibFindingLooksForTheLibrary(t *testing.T) {
 	}
 }
 
+// A PortMaster script puts its own libraries in libs.<arch> (libs.aarch64 on
+// the Smart Pro, or from the script's ARCH variable). The library finding must
+// search there too: it used to look only in libs/ and lib/, so a library the
+// port shipped read as missing from the whole handheld (JH-FZSFHY: Morrowind's
+// libavcodec.so.58). The test uses its own SONAME so a Linux test host cannot
+// already have the library in /usr/lib.
+func TestPortLibFindingChecksArchLibFolders(t *testing.T) {
+	base := t.TempDir()
+	game := filepath.Join(base, "openmw")
+	lib := "libjukahubtestcodec.so.58"
+	archLib := filepath.Join(game, "libs.aarch64")
+	if err := os.MkdirAll(archLib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archLib, lib), []byte("\x7fELF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(base, "Morrowind.sh")
+	src := "#!/bin/sh\nGAMEDIR=\"" + filepath.ToSlash(game) + "\"\nARCH=\"aarch64\"\n" +
+		"export LD_LIBRARY_PATH=\"$GAMEDIR/libs.$ARCH:$LD_LIBRARY_PATH\"\n" +
+		"\"$GAMEDIR/openmw.$ARCH\"\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := "./openmw.aarch64: error while loading shared libraries: " + lib +
+		": cannot open shared object file: No such file or directory"
+	issues, _, _ := gameDiagPortLogFindings(nil, []string{line}, script)
+	if len(issues) != 1 || !strings.Contains(issues[0].Title, "is there") {
+		t.Fatalf("issues = %+v, want the library found in libs.aarch64", issues)
+	}
+	full := filepath.Join(archLib, lib)
+	if !strings.Contains(issues[0].Detail, archLib) || len(issues[0].Found) != 1 || issues[0].Found[0] != full || len(issues[0].Files) != 0 {
+		t.Fatalf("found library = %+v, want %q in the detail and Found, not Missing", issues[0], full)
+	}
+	// The launch report calls a found library Found, not Missing. (The report
+	// scrubs the user part of a host's home folder out of the path.)
+	report := launchReportCompose(&launchRecord{Kind: "PortMaster port", Title: "Morrowind"}, "", issues, false)
+	if !strings.Contains(report, "   Found   : ") || !strings.Contains(report, filepath.Join("libs.aarch64", lib)) ||
+		strings.Contains(report, "   Missing : ") {
+		t.Fatalf("report labels the found library wrongly:\n%s", report)
+	}
+
+	// The folder is still found when the script works out its architecture
+	// at run time and names no literal ARCH value.
+	src = "#!/bin/sh\nGAMEDIR=\"" + filepath.ToSlash(game) + "\"\nARCH=$(uname -m)\n" +
+		"export LD_LIBRARY_PATH=\"$GAMEDIR/libs.aarch64:$LD_LIBRARY_PATH\"\n\"$GAMEDIR/openmw\"\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	issues, _, _ = gameDiagPortLogFindings(nil, []string{line}, script)
+	if len(issues) != 1 || !strings.Contains(issues[0].Title, "is there") || !strings.Contains(issues[0].Detail, archLib) {
+		t.Fatalf("issues with ARCH from uname = %+v, want %s found in %q", issues, lib, archLib)
+	}
+
+	// With the folder really absent, the card still says it is not on the
+	// handheld rather than claiming the port could not load it.
+	if err := os.RemoveAll(archLib); err != nil {
+		t.Fatal(err)
+	}
+	issues, _, _ = gameDiagPortLogFindings(nil, []string{line}, script)
+	if len(issues) != 1 || !strings.Contains(issues[0].Title, "not on this handheld") ||
+		len(issues[0].Files) != 1 || issues[0].Files[0] != lib || len(issues[0].Found) != 0 {
+		t.Fatalf("issues when libs.aarch64 is gone = %+v, want the library reported missing", issues)
+	}
+}
+
+// The script's own architecture folder is searched before the runtime's (the
+// script's export puts it first after the launch's path), a folder the script
+// adds to LD_LIBRARY_PATH is searched, and so is a folder the launch notes say
+// the launch put first.
+func TestPortLibFindingFollowsScriptLibraryPath(t *testing.T) {
+	base := t.TempDir()
+	game := filepath.Join(base, "game")
+	armhf := filepath.Join(game, "libs.armhf")
+	aarch64 := filepath.Join(game, "libs.aarch64")
+	gl4es := filepath.Join(game, "gl4es")
+	fromNote := filepath.Join(game, "from-note")
+	for _, d := range []string{armhf, aarch64, gl4es, fromNote} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := "libjukahubtestscriptlib.so.7"
+	writeLib := func(dir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, lib), []byte("\x7fELF"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLib(armhf)
+	writeLib(aarch64)
+	script := filepath.Join(base, "Game.sh")
+	src := "#!/bin/sh\nGAMEDIR=\"" + filepath.ToSlash(game) + "\"\nARCH=\"armhf\"\n" +
+		"export LD_LIBRARY_PATH=\"$GAMEDIR/libs.$ARCH:$GAMEDIR/gl4es:$LD_LIBRARY_PATH\"\n" +
+		"\"$GAMEDIR/game\"\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := "./game: error while loading shared libraries: " + lib +
+		": cannot open shared object file: No such file or directory"
+	issues, _, _ := gameDiagPortLogFindings(nil, []string{line}, script)
+	if len(issues) != 1 || len(issues[0].Found) != 1 || issues[0].Found[0] != filepath.Join(armhf, lib) {
+		t.Fatalf("issues = %+v, want the library found first in the script's %q", issues, armhf)
+	}
+
+	// Only in a folder the script adds itself (gl4es): still the port's own.
+	writeLib(gl4es)
+	for _, d := range []string{armhf, aarch64} {
+		if err := os.RemoveAll(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issues, _, _ = gameDiagPortLogFindings(nil, []string{line}, script)
+	if len(issues) != 1 || len(issues[0].Found) != 1 || issues[0].Found[0] != filepath.Join(gl4es, lib) {
+		t.Fatalf("issues = %+v, want the library found in the script's %q", issues, gl4es)
+	}
+
+	// Only in a folder the launch notes name (the launch's own LD_LIBRARY_PATH).
+	writeLib(fromNote)
+	if err := os.RemoveAll(gl4es); err != nil {
+		t.Fatal(err)
+	}
+	notes := []string{"the port's own libraries first on LD_LIBRARY_PATH: " + filepath.ToSlash(fromNote)}
+	issues, _, _ = gameDiagPortLogFindings(notes, []string{line}, script)
+	if len(issues) != 1 || len(issues[0].Found) != 1 || issues[0].Found[0] != filepath.Join(fromNote, lib) {
+		t.Fatalf("issues = %+v, want the library found in the launch's %q", issues, fromNote)
+	}
+}
+
 // A port that stops at once is explained from what it printed (outside
 // text): JukaHub's launch log splits into notes and output, and each known
 // failure line lands in its cause — and only there.

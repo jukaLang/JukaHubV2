@@ -67,21 +67,26 @@ const (
 	// budget ran out mid-page: what the scripts built so far is worth drawing.
 	webJSSerializeGrace = 3 * time.Second
 	// webJSMaxHeapGrowth is how far the live heap may grow during the pass
-	// before it is stopped; goja has no memory limit of its own.
-	webJSMaxHeapGrowth = 192 << 20
+	// before it is stopped; goja has no memory limit of its own. A site whose
+	// app is one multi-megabyte bundle (YouTube's first app chunk is 8.4 MB)
+	// needs more than the old 192 MiB to compile and run it.
+	webJSMaxHeapGrowth = 384 << 20
 	// webJSMaxStack bounds JavaScript recursion.
 	webJSMaxStack = 4096
 	// webJSMaxScriptRuns and webJSMaxScriptBytes bound the code one page may
 	// run: inline scripts, external ones, module bodies and string timers.
 	webJSMaxScriptRuns  = 256
-	webJSMaxScriptBytes = 6 << 20
+	webJSMaxScriptBytes = 16 << 20
+	// webJSMaxRejectionEvents bounds the promise rejection notifications kept
+	// between a call and their delivery to the prelude.
+	webJSMaxRejectionEvents = 256
 	// webJSMaxScriptFetches bounds the distinct script URLs one page may load.
 	webJSMaxScriptFetches = 160
 	// webJSMaxPrefetch bounds one prefetch list from the prelude.
 	webJSMaxPrefetch = 64
 	// webJSMaxTasks bounds the calls into the engine (scripts, timers, events,
 	// network completions) one page may cost.
-	webJSMaxTasks = 5000
+	webJSMaxTasks = 15000
 	// webJSMaxAdvance bounds the virtual time the event loop may skip; the
 	// prelude stops much earlier (its timer horizon).
 	webJSMaxAdvance = 10 * time.Minute
@@ -124,12 +129,14 @@ func init() {
 var (
 	// webJSBudget is the wall-clock budget of the whole pass, network waits
 	// included. Most pages go idle long before it: the loop stops as soon as
-	// no task, timer or request is left.
-	webJSBudget = 10 * time.Second
+	// no task, timer or request is left. Heavy sites ship their app as one
+	// multi-megabyte bundle (YouTube's is 8.4 MB), which takes longer than a
+	// news page to compile and run.
+	webJSBudget = 25 * time.Second
 	// webJSCallTimeout bounds one call into the engine (one script, one task),
 	// so a runaway loop costs this much and the page moves on. Time a call
 	// spends waiting on the network (sync XHR, a module graph) is not counted.
-	webJSCallTimeout = 6 * time.Second
+	webJSCallTimeout = 20 * time.Second
 	// webJSFetchPatience is how long the event loop waits for one fetch or
 	// XMLHttpRequest. Browsers never hold the page for them, and a long-poll
 	// (a chat, a socket.io fallback — WebSocket is a stub here) would otherwise
@@ -137,6 +144,12 @@ var (
 	// this no longer keeps the loop waiting, nor stops it skipping virtual time;
 	// a script download always does, the way a browser's parser waits.
 	webJSFetchPatience = 5 * time.Second
+	// webJSSiteAppBudget and webJSSiteAppCallTimeout give the site apps' own
+	// pages (Instagram, Facebook) more time than a usual page: Instagram's
+	// first screen is 11 MB of scripts and JSON, and the handheld compiles its
+	// 5 MB main bundle slower than the usual ten seconds allow.
+	webJSSiteAppBudget      = 30 * time.Second
+	webJSSiteAppCallTimeout = 20 * time.Second
 )
 
 // The kinds of completion a network goroutine hands back to the loop.
@@ -307,6 +320,11 @@ func webJSRunPage(source string, base *url.URL) webJSPageResult {
 func webJSRunPageFor(source string, base *url.URL, gen uint64, deadline time.Time) (res webJSPageResult) {
 	res.HTML = source
 	budget, short := webJSBudget, false
+	if base != nil {
+		if _, ok := siteAppForURL(base.String()); ok {
+			budget = webJSSiteAppBudget
+		}
+	}
 	if !deadline.IsZero() {
 		budget = min(budget, time.Until(deadline))
 		short = budget < webJSMinBudget
@@ -539,6 +557,14 @@ type webJSHost struct {
 	scriptLoaded       goja.Callable
 	serialize          goja.Callable
 	stats              goja.Callable
+	promiseEvents      goja.Callable
+}
+
+// webJSPromiseEvent is one promise rejection notification goja hands the
+// tracker: a promise rejected without a handler, or one that got a handler.
+type webJSPromiseEvent struct {
+	promise *goja.Promise
+	op      goja.PromiseRejectionOperation
 }
 
 // webJSDone is one network completion on its way back to the loop.
@@ -621,6 +647,12 @@ type webJSSession struct {
 	logLines    int
 	nav         string
 
+	// rejectionEvents holds goja's promise rejection notifications until the
+	// prelude can be told about them (after the call that produced them
+	// returns); flushingRejections stops that delivery from recursing.
+	rejectionEvents    []webJSPromiseEvent
+	flushingRejections bool
+
 	// Canvas bitmaps and decoded drawImage sources for the 2D canvas API
 	// (webcanvas.go); touched only on the runtime goroutine.
 	canvases      map[int]*webCanvas
@@ -633,10 +665,14 @@ func newWebJSSession(page *url.URL, gen uint64, budget time.Duration) *webJSSess
 	now := time.Now()
 	deadline := now.Add(budget)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	callTimeout := webJSCallTimeout
+	if _, ok := siteAppForURL(page.String()); ok {
+		callTimeout = webJSSiteAppCallTimeout
+	}
 	s := &webJSSession{
 		page:          page,
 		gen:           gen,
-		callTimeout:   webJSCallTimeout,
+		callTimeout:   callTimeout,
 		fetchPatience: webJSFetchPatience,
 		ctx:           ctx,
 		cancel:        cancel,
@@ -687,6 +723,7 @@ func (s *webJSSession) start(prog *goja.Program) error {
 	}
 	rt.SetMaxCallStackSize(webJSMaxStack)
 	rt.SetTimeSource(s.now)
+	rt.SetPromiseRejectionTracker(s.trackPromiseRejection)
 	if err := rt.Set("__jhNative", s.natives()); err != nil {
 		return fmt.Errorf("natives: %w", err)
 	}
@@ -717,6 +754,7 @@ func (s *webJSSession) start(prog *goja.Program) error {
 		{"scriptLoaded", &s.host.scriptLoaded},
 		{"serialize", &s.host.serialize},
 		{"stats", &s.host.stats},
+		{"promiseEvents", &s.host.promiseEvents},
 	} {
 		fn, ok := goja.AssertFunction(host.Get(entry.name))
 		if !ok {
@@ -871,6 +909,7 @@ func (s *webJSSession) runScripts(next goja.Callable) {
 		}
 		resp := s.awaitScript(s.prefetchScript(src, webJSBool(info.Get("module"))))
 		if resp.Err != "" {
+			s.logScriptFailure(webJSOr(resp.URL, src), resp.Err)
 			_, _ = s.call(s.host.execScript, id, goja.Null(), s.rt.ToValue(webJSOr(resp.URL, src)), s.rt.ToValue(resp.Err))
 			continue
 		}
@@ -1001,6 +1040,7 @@ func (s *webJSSession) deliver(ev webJSDone) {
 		_, _ = s.call(s.host.fetchDone, id, s.jsResponse(ev.resp))
 	case webJSDoneScript:
 		if ev.resp.Err != "" {
+			s.logScriptFailure(ev.resp.URL, ev.resp.Err)
 			_, _ = s.call(s.host.scriptLoaded, id, goja.Null(), s.rt.ToValue(ev.resp.URL), s.rt.ToValue(ev.resp.Err))
 			return
 		}
@@ -1037,8 +1077,56 @@ func (s *webJSSession) call(fn goja.Callable, args ...goja.Value) (goja.Value, e
 	s.tasks++
 	if err != nil {
 		s.noteCallError(err)
+	} else {
+		s.flushPromiseRejections()
 	}
 	return v, err
+}
+
+// trackPromiseRejection is goja's PromiseRejectionTracker. It runs on the
+// runtime goroutine, during a call, so it only records the notification; the
+// prelude is told once the call returns, when its own code can safely queue
+// the unhandledrejection task.
+func (s *webJSSession) trackPromiseRejection(p *goja.Promise, op goja.PromiseRejectionOperation) {
+	if p == nil || len(s.rejectionEvents) >= webJSMaxRejectionEvents {
+		return
+	}
+	s.rejectionEvents = append(s.rejectionEvents, webJSPromiseEvent{promise: p, op: op})
+}
+
+// flushPromiseRejections passes the recorded promise rejections to the
+// prelude's host.promiseEvents. Each promise is handed over as its own object
+// with the rejection reason, so the page's listeners see the same promise and
+// value a browser gives them.
+func (s *webJSSession) flushPromiseRejections() {
+	if s.flushingRejections || len(s.rejectionEvents) == 0 || s.host.promiseEvents == nil {
+		return
+	}
+	events := s.rejectionEvents
+	s.rejectionEvents = nil
+	items := make([]interface{}, 0, len(events))
+	for _, ev := range events {
+		obj := s.rt.NewObject()
+		op := "reject"
+		reason := goja.Undefined()
+		if ev.op == goja.PromiseRejectionHandle {
+			op = "handle"
+		} else if r := ev.promise.Result(); r != nil {
+			reason = r
+		}
+		_ = obj.Set("op", op)
+		_ = obj.Set("promise", s.rt.ToValue(ev.promise))
+		_ = obj.Set("reason", reason)
+		items = append(items, obj)
+	}
+	s.flushingRejections = true
+	defer func() { s.flushingRejections = false }()
+	// Deliver as host bookkeeping, not a page task: the batch was already taken
+	// off s.rejectionEvents, so a watchdog interrupt here must not count as a
+	// task or be retried from the prelude's queue.
+	s.beginCall()
+	_, _ = s.host.promiseEvents(goja.Undefined(), s.rt.ToValue(s.rt.NewArray(items...)))
+	s.endCall()
 }
 
 // beginCall opens the watchdog's window for one call. A pass already stopped
@@ -1151,7 +1239,7 @@ func (s *webJSSession) configJSON() string {
 	vw, vh := webMediaViewport()
 	w, h := int(math.Round(vw)), int(math.Round(vh))
 	userAgent, platform := webJSUserAgent, webJSPlatform()
-	if browserWikipediaPage(s.page, nil) {
+	if browserWikipediaPage(s.page, nil) || siteAppMobilePage(s.page, nil) {
 		userAgent, platform = browserChromeMobileUserAgent, "Linux armv8l"
 	}
 	cfg := map[string]interface{}{
@@ -1696,6 +1784,21 @@ func webJSSameDocument(a, b *url.URL) bool {
 	x.Fragment, x.RawFragment = "", ""
 	y.Fragment, y.RawFragment = "", ""
 	return x.String() == y.String()
+}
+
+// logScriptFailure records why a script download was refused or failed. The
+// address is logged without its query string, as everywhere else in the log.
+func (s *webJSSession) logScriptFailure(rawURL, reason string) {
+	if rawURL == "" {
+		logDebug("browser", "script failed: %s", reason)
+		return
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		logDebug("browser", "script %s failed: %s", webJSClip(rawURL, 120), reason)
+		return
+	}
+	logDebug("browser", "script %s failed: %s", webJSLogURL(u), reason)
 }
 
 // nLog copies a few console lines into the debug log.

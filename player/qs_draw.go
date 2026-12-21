@@ -462,10 +462,12 @@ func qsInks(l qsLook) (sdl.Color, sdl.Color) {
 }
 
 // qsStateInk is the colour of a state line: the accent for a mode row away
-// from its default, the switch's colour for one that is on.
+// from its default, the switch's colour for one that is on. The tint is an
+// authored fill, so it is lifted to 4.5:1 here — a pale "on" colour that
+// reads on the dark default would otherwise wash out on a light theme.
 func qsStateInk(l qsLook, sub sdl.Color) sdl.Color {
 	if l.on && l.avail {
-		return WithAlpha(l.tint, 245)
+		return WithAlpha(TextInk(l.tint), 245)
 	}
 	return sub
 }
@@ -498,11 +500,13 @@ func qsDrawBar(renderer *sdl.Renderer, l qsLook, track sdl.Rect, slot int, adjus
 }
 
 // qsDrawSwitch paints a wide tile's (and a list row's) switch at its right
-// edge.
+// edge. The off track is the theme's glass tint — one fixed grey only read on
+// a dark page — and the knob takes the ink that reads on whichever track it
+// sits on.
 func qsDrawSwitch(renderer *sdl.Renderer, t *qsToggle, right, cy int32) {
 	swW, swH := int32(44), int32(24)
 	swX, swY := right-swW, cy-swH/2
-	fill := t.OffColor
+	fill := glassA(70)
 	if t.Value {
 		fill = t.OnColor
 	}
@@ -512,7 +516,7 @@ func qsDrawSwitch(renderer *sdl.Renderer, t *qsToggle, right, cy int32) {
 	if t.Value {
 		knobX = swX + swW - knobR - 4
 	}
-	fillCircle(renderer, knobX, cy, knobR, sdl.Color{R: 255, G: 255, B: 255, A: 240})
+	fillCircle(renderer, knobX, cy, knobR, WithAlpha(contrastText(fill), 240))
 }
 
 // qsDrawChevron paints the "opens a page" arrow with its right edge at right.

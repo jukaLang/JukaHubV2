@@ -596,7 +596,7 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 		col = ColorTextSecondary()
 	}
 	if charging {
-		col = statusBatteryChargingColor
+		col = statusBatteryChargingColor()
 	}
 
 	drawOverlayScrimFade(renderer, volumeScrimFade)

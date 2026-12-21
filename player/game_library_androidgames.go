@@ -270,20 +270,23 @@ func launchAndroidLibraryGameAnyway(game libraryGame, memAnyway bool) error {
 	if !ok {
 		return errors.New("it is no longer in Games — add it again in the APK Store")
 	}
+	// A game already running or still starting is a refusal, not a launch
+	// failure: a second Play while the first is staging must not open the
+	// launch-failure card (and its bug report) for a game that is on its way.
+	// The check comes before the playtime check, which counts a repeated press
+	// as the user's override.
 	if pid := gameProfileRunningPID(p.ID); pid > 0 {
-		return fmt.Errorf("%s is already running", p.Title)
+		return launchRefusal(fmt.Errorf("%s is already running", p.Title))
 	}
-	// A second Play while the first is still staging: before the playtime
-	// check, which counts a repeated press as the user's override.
 	if gameProfileStartingNow(p.ID) {
-		return fmt.Errorf("%s is already starting", p.Title)
+		return launchRefusal(fmt.Errorf("%s is already starting", p.Title))
 	}
 	if androidRuntimeMissingNow() {
 		switch {
 		case !androidRTSupported():
-			return errors.New("Android games run on the handheld (arm64 Linux), not on this machine")
+			return launchRefusal(errors.New("Android games run on the handheld (arm64 Linux), not on this machine"))
 		case androidRTInstalling():
-			return errors.New("AndroidRT is still being installed — try again when the install bar is done")
+			return launchRefusal(errors.New("AndroidRT is still being installed — try again when the install bar is done"))
 		}
 		return errors.New("AndroidRT is not installed yet — install it in the APK Store's Runtime tab")
 	}
@@ -295,7 +298,7 @@ func launchAndroidLibraryGameAnyway(game libraryGame, memAnyway bool) error {
 	// while this one stages it. The time-lapse settings are read here too: the
 	// launch goroutine must not read the config.
 	if !gameProfileClaimStart(p.ID) {
-		return fmt.Errorf("%s is already starting", p.Title)
+		return launchRefusal(fmt.Errorf("%s is already starting", p.Title))
 	}
 	tl := timelapseSettingsFor(appConfig)
 	title, id := p.Title, p.ID

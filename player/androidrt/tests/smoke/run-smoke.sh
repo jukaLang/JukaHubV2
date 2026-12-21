@@ -149,7 +149,7 @@ echo "== virtual mouse: Menu's touch controls =="
 GMINBIN="$WORK/gamemaker-input"
 [ "$PLATFORM" = windows ] && GMINBIN="$GMINBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_input_test.c" \
-    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
+    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
     "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$GMINBIN" $JNILIBS -pthread -lm
@@ -316,7 +316,7 @@ echo "== Window background: the theme's page colour, end to end =="
 WBBIN="$WORK/windowbg-theme"
 [ "$PLATFORM" = windows ] && WBBIN="$WBBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -Wno-unused-function -I"$SRC" -I"$HERE" "$HERE/windowbg_theme_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" \
     "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
     "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" \
@@ -378,7 +378,7 @@ echo "== XML layouts: a layout-driven APK inflates and draws =="
 LAYOUTBIN="$WORK/layoutinflate"
 [ "$PLATFORM" = windows ] && LAYOUTBIN="$LAYOUTBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/layoutinflate_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$LAYOUTBIN" $JNILIBS -pthread -lm
 run_to "$WORK/layoutinflate.log" "$LAYOUTBIN" "$WORK/layout-fixture.apk"
@@ -609,7 +609,7 @@ echo "== canvas: the frame the window is asked to present =="
 FDBIN="$WORK/framedelta"
 [ "$PLATFORM" = windows ] && FDBIN="$FDBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/framedelta_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$FDBIN" $JNILIBS -pthread -lm
@@ -632,7 +632,7 @@ echo "== canvas: the pixels a partial present puts on the window =="
 PRBIN="$WORK/present-rect"
 [ "$PLATFORM" = windows ] && PRBIN="$PRBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/present_rect_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" "$SRC/shotflash.c" \
     -o "$PRBIN" $JNILIBS -pthread -lm
@@ -654,7 +654,7 @@ fi
 # compiled JNI code does, with no runner, device or GPU involved.
 echo "== JNI services: what getSystemService answers =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniservices_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniservices" $JNILIBS -pthread -lm
@@ -670,7 +670,7 @@ expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every serv
 # scroll), and this check drives that path with no runner and no device.
 echo "== ListView: rows from the app's adapter =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/listview_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/listview" $JNILIBS -pthread -lm
@@ -774,7 +774,7 @@ expect "TypedArray.getIndexCount counts the attributes" "$WORK/jniservices.log" 
 expect "overridePendingTransition is a member the runtime answers" "$WORK/jniservices.log" \
     "PASS: Activity.overridePendingTransition is a framework member the runtime answers"
 # A DrawerLayout's closed drawer stays off screen, which is what keeps it out of
-# a tap's way: the Sudoku menu's own 592x46 button is only reachable because the
+# a tap's way: the Sudoku menu's own 444x56 button is only reachable because the
 # closed NavigationView is at -width. Reverting the rule puts it back over the
 # content and takes the tap. The parameter list of this check also pins that a
 # closed drawer is not merely transparent: its rectangle is -width..0.
@@ -1032,7 +1032,7 @@ echo "== instanceof: the runtime's own classes and their interfaces =="
 TYPEBIN="$WORK/typeassign"
 [ "$PLATFORM" = windows ] && TYPEBIN="$TYPEBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/typeassign_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$TYPEBIN" $JNILIBS -pthread -lm
 run_to "$WORK/typeassign.log" "$TYPEBIN"
@@ -1081,7 +1081,7 @@ if grep -q '^FAIL: ' "$WORK/typeassign.log"; then grep '^FAIL: ' "$WORK/typeassi
 # back out.
 echo "== org.json: JSONObject / JSONArray =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/json_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/json" $JNILIBS -pthread -lm
@@ -1103,7 +1103,7 @@ if grep -q '^FAIL: ' "$WORK/json.log"; then grep '^FAIL: ' "$WORK/json.log"; fi
 # dereferences must be real, and the loader must not leave an exception.
 echo "== JNI DEX loader: a title's own Java, loaded at startup =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
@@ -1130,7 +1130,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/mkdex.py" "$WORK/dexvm-ctor.apk" test.CtorThrowActivity
     python3 "$HERE/mkdex.py" "$WORK/dexvm-onthrow.apk" test.OnCreateThrowActivity
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/dexvm_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/dexvmtest" $JNILIBS -pthread -lm
     run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
@@ -1418,7 +1418,7 @@ if command -v python3 >/dev/null 2>&1; then
     echo "== Java game tier: Choreographer, SurfaceView, Thread and input =="
     python3 "$HERE/mkdex_game.py" "$WORK/dexvm-game.apk"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/java_game_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
         "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
         "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
@@ -1473,7 +1473,7 @@ with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_STORED) as z:
     z.writestr("classes.dex", open(sys.argv[1], "rb").read())
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_dex_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javacdex" $JNILIBS -pthread -lm
     run_to "$WORK/javac.log" env JNISERVICES_ROOT="$WORK/javac-roots" \
@@ -1548,7 +1548,7 @@ with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as z
     zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_app_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javacapp" $JNILIBS -pthread -lm
     run_to "$WORK/javac-app.log" env JNISERVICES_ROOT="$WORK/javac-app-roots" \
@@ -1678,7 +1678,7 @@ with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as z
     zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_list_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javaclist" $JNILIBS -pthread -lm
     run_to "$WORK/javac-list.log" env JNISERVICES_ROOT="$WORK/javac-list-roots" \
@@ -1792,7 +1792,7 @@ if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log";
 # run prints must say zero unknown classes and zero unimplemented members.
 echo "== Penguin Dash: the Java surface its APK asks for =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniapp" $JNILIBS -pthread -lm
@@ -1832,7 +1832,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     JNIGAME_BIN="$WORK/jnigame"
     [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/jnigame-root"
@@ -1867,7 +1867,7 @@ if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
     OGGBIN="$WORK/oggmusic"
     [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$OGGBIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/oggmusic-root"
@@ -1901,7 +1901,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     GBAUDIO_BIN="$WORK/gbaudio"
     [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
         -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
     mkdir -p "$WORK/gbaudio-root"
@@ -2034,7 +2034,7 @@ echo "== GameMaker input: the live gamerunner loop =="
 GMLIVEBIN="$WORK/gamemaker-live"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_live_test.c" \
     "$SRC/gamerunner.c" "$SRC/gminput.c" "$SRC/virtualmouse.c" "$SRC/inputshim.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/device.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" \
     -o "$GMLIVEBIN" $JNILIBS -pthread -lm
@@ -2047,7 +2047,7 @@ if grep -q '^FAIL: ' "$WORK/gamemaker-live.log"; then grep '^FAIL: ' "$WORK/game
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/proc_v8.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c \
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkpng.c $SRC/apkdraw.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c \
@@ -2281,7 +2281,7 @@ echo "== SDL2 game driver (SDLActivity's Java side, in C) =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fake_sdl2app.c" \
     -o "$LIBDIR/libfake_sdl2app.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
@@ -2314,7 +2314,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
     "$HERE/fake_sdl1broken.c" -o "$LIBDIR/libfake_sdl1broken.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdl1app_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdl1app" $JNILIBS -pthread -lm -ldl
@@ -2439,14 +2439,15 @@ if [ -f "$SUDOKU" ]; then
         echo "note: could not write the app's preferences ($WORK/sudoku-prefs.log); the run uses its defaults"
     rm -f "$WORK/sudoku.ppm"
     # 30 s of the app's own time: the tutorial's Skip at 2.5 s, the menu's
-    # 新しいゲーム at 12 s (the app generates a level in the background; 8 s hit
-    # its "generating" toast on a loaded host), and the board drawn until the
-    # bound.
+    # 新しいゲーム at 15 s (the app generates a level in the background; the
+    # first 6x6 Easy level took 10-13 s on a loaded host, and 8 s hit its
+    # "generating" toast), and the board drawn until the bound.
     run_to "$WORK/sudoku.log" env ANDROIDPAK_APK="$SUDSTAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUDSTAGE" ANDROIDPAK_DATA="$WORK/sudoku-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=30 \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
         ANDROIDPAK_TAP3_TEXT="1" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_DUMP_LAST="$WORK/sudoku.ppm" $TO "$LOADER"
@@ -2460,10 +2461,10 @@ if [ -f "$SUDOKU" ]; then
     expect "the Skip handler starts MainActivity" "$WORK/sudoku.log" \
         "the app started its screen org.secuso.privacyfriendlysudoku.ui.MainActivity"
     # The menu button the compiled layout labels "新しいゲーム", at the rectangle
-    # the runtime gave it: 592 wide, 46 high. A layout pass that measures the
+    # the runtime gave it: 444 wide, 56 high. A layout pass that measures the
     # menu's ConstraintLayout children to nothing takes the press away first.
-    expect "the menu's own 592x46 button is pressed" "$WORK/sudoku.log" \
-        "input: pressing the view the app labels \"新しいゲーム\" at (960,138), its 592x46 rectangle"
+    expect "the menu's own 444x56 button is pressed" "$WORK/sudoku.log" \
+        "input: pressing the view the app labels \"新しいゲーム\" at (960,217), its 444x56 rectangle"
     expect "the menu's onClick starts the app's own game screen" "$WORK/sudoku.log" \
         "lifecycle: org/secuso/privacyfriendlysudoku/ui/GameActivity set its content view"
     expect "GameActivity is the activity the app resumed" "$WORK/sudoku.log" \
@@ -2582,17 +2583,18 @@ if [ -f "$SUDOKU" ]; then
     rm -f "$WORK/sudoku-select.ppm"
     run_to "$WORK/sudoku-select.log" env ANDROIDPAK_APK="$SUD2STAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUD2STAGE" ANDROIDPAK_DATA="$WORK/sudoku-select-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=30 \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
-        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
         ANDROIDPAK_TAP6_CLASS="AlertDialogButton" ANDROIDPAK_TAP6_NTH=1 ANDROIDPAK_TAP6_MS=25000 \
         ANDROIDPAK_DUMP_LAST="$WORK/sudoku-select.ppm" $TO "$LOADER"
     expect_rc "the Sudoku APK plays a turn to the end" 0
     expect "the board's own empty cell is pressed" "$WORK/sudoku-select.log" \
-        "input: pressing the view of class \"SudokuCellView\" #2 at (490,80), its 112x112 rectangle"
+        "input: pressing the view of class \"SudokuCellView\" #0 at (266,80), its 112x112 rectangle"
     expect "the keypad's own 4 key is pressed" "$WORK/sudoku-select.log" \
         "input: pressing the view the app labels \"4\" at (1161,136), its 186x224 rectangle"
     expect "the game screen's own hint button is pressed" "$WORK/sudoku-select.log" \
@@ -2604,11 +2606,11 @@ if [ -f "$SUDOKU" ]; then
         "有効なフィールドを選択して"
     if [ -f "$WORK/sudoku-select.ppm" ]; then
         # The cell the press selected, at the rectangle the field layout gave
-        # it: board [210,24 672x672], 112 px a cell, so row 0 column 2 is
-        # [434,24 112x112]. An unselected empty cell is white with its 3 px
+        # it: board [210,24 672x672], 112 px a cell, so row 0 column 0 is
+        # [210,24 112x112]. An unselected empty cell is white with its 3 px
         # inset; the app paints a selected one in its own selected colour and
         # draws the number the key press put there with Canvas.drawText.
-        run_to "$WORK/sudoku-select-cell.log" "$PPMBIN" "$WORK/sudoku-select.ppm" --rect 434,24,112,112
+        run_to "$WORK/sudoku-select-cell.log" "$PPMBIN" "$WORK/sudoku-select.ppm" --rect 210,24,112,112
         expect_rc "the captured game-screen frame is a readable PPM" 0
         SUDSELBG=$(sed -n 's/^colour 00ff00 //p' "$WORK/sudoku-select-cell.log" | head -1)
         SUDSELINK=$(sed -n 's/^colour 000000 //p' "$WORK/sudoku-select-cell.log" | head -1)
@@ -2679,10 +2681,11 @@ if [ -f "$SUDOKU" ]; then
         echo "note: could not write the app's preferences ($WORK/sudoku-dialog-prefs.log); the run uses its defaults"
     run_to "$WORK/sudoku-dialog.log" env ANDROIDPAK_APK="$SUD3STAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUD3STAGE" ANDROIDPAK_DATA="$WORK/sudoku-dialog-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=29 ANDROIDPAK_TRACE=onHintDialogPositiveClick \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
-        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=19000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=19000 \
         ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21000 \
         ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
         ANDROIDPAK_TAP6_CLASS="AlertDialogButton" ANDROIDPAK_TAP6_NTH=0 ANDROIDPAK_TAP6_MS=25000 \
@@ -2732,9 +2735,10 @@ if [ -f "$SUDOKU" ]; then
         echo "note: could not write the app's preferences ($WORK/sudoku-back-prefs.log); the run uses its defaults"
     run_to "$WORK/sudoku-back.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-back-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=0 ANDROIDPAK_TRACE=onBackPressed \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
         ANDROIDPAK_KEY_BACK_MS=18000 $TO "$LOADER"
     expect_rc "the Back press ends the game screen instead of running on" 0
     expect "the game screen is up before Back is pressed" "$WORK/sudoku-back.log" \
@@ -2767,9 +2771,10 @@ if [ -f "$SUDOKU" ]; then
     # only reachable when the press finishes the screen.
     run_to "$WORK/sudoku-pad-b.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-back-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=0 ANDROIDPAK_TRACE=onBackPressed \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
         ANDROIDPAK_KEY_PAD_B_MS=18000 $TO "$LOADER"
     expect_rc "a pad B press ends the game screen instead of running on" 0
     expect "the game screen is up before the pad's B is pressed" "$WORK/sudoku-pad-b.log" \
@@ -2811,10 +2816,11 @@ if [ -f "$SUDOKU" ]; then
         echo "note: could not write the app's preferences ($WORK/sudoku-dialog-back-prefs.log); the run uses its defaults"
     run_to "$WORK/sudoku-dialog-back.log" env ANDROIDPAK_APK="$SUD5STAGE/game.apk" \
         ANDROIDPAK_STAGED="$SUD5STAGE" ANDROIDPAK_DATA="$WORK/sudoku-dialog-back-data" \
+        ANDROIDPAK_RANDOM_SEED=2 \
         ANDROIDPAK_JAVA_SECONDS=29 \
         ANDROIDPAK_TAP_TEXT="Skip" ANDROIDPAK_TAP_MS=2500 \
-        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=12000 \
-        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=2 ANDROIDPAK_TAP4_MS=20000 \
+        ANDROIDPAK_TAP2_TEXT="新しいゲーム" ANDROIDPAK_TAP2_MS=15000 \
+        ANDROIDPAK_TAP4_CLASS="SudokuCellView" ANDROIDPAK_TAP4_NTH=0 ANDROIDPAK_TAP4_MS=20000 \
         ANDROIDPAK_TAP3_TEXT="4" ANDROIDPAK_TAP3_MS=21500 \
         ANDROIDPAK_TAP5_CLASS="SudokuSpecialButton" ANDROIDPAK_TAP5_NTH=2 ANDROIDPAK_TAP5_MS=23000 \
         ANDROIDPAK_KEY_PAD_B_MS=25000 $TO "$LOADER"

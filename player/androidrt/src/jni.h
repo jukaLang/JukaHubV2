@@ -154,6 +154,8 @@ void apak_jniLock(void);
 void apak_jniUnlock(void);
 int apak_jniMonitorEnter(void *o);
 int apak_jniMonitorExit(void *o);
+int apak_jniWait(void *o, long long ms, int ns);
+void apak_jniNotify(void *o, int all);
 void apak_jniInterpLeave(void);
 size_t apak_jniZoneDrain(void);                       /* release, return how many */
 size_t apak_jniZonePeak(void);
@@ -168,6 +170,7 @@ void apak_jniDefineAll(const ApakJClassDef *defs);   /* {NULL}-terminated */
 /* Like apak_jniDefine, but a method the class already has keeps its code. */
 void apak_jniDefineFill(const ApakJClassDef *def);
 void apak_jniDefineBase(void);                        /* jnibase.c       */
+void apak_procv8_define(void);                        /* proc_v8.c        */
 
 /* ── helpers for method implementations ─────────────────────────────── */
 void *apak_jniMainEnv(void);

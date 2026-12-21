@@ -16,9 +16,11 @@ func renderAppearancePreview(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 
-	labelCol := resolveColor(config, "$labelColor", sdl.Color{R: 240, G: 240, B: 240, A: 255})
-	buttonCol := resolveColor(config, "$buttonColor", sdl.Color{R: 120, G: 130, B: 255, A: 255})
-	inputCol := resolveColor(config, "$inputColor", sdl.Color{R: 20, G: 24, B: 34, A: 255})
+	// The fallbacks are the live theme's tokens: with nothing authored yet the
+	// preview shows the theme in use instead of one fixed light-on-navy scheme.
+	labelCol := resolveColor(config, "$labelColor", ColorTextPrimary())
+	buttonCol := resolveColor(config, "$buttonColor", ColorAccent)
+	inputCol := resolveColor(config, "$inputColor", ColorSurfaceAlt)
 
 	x := int32(620)
 	y := int32(132)
@@ -59,6 +61,6 @@ func renderAppearancePreview(renderer *sdl.Renderer, config *Config) {
 	inputY := btnY + btnH + 52
 	inputH := int32(48)
 	fillRoundedRect(renderer, x+24, inputY, w-48, inputH, RadiusMD, inputCol)
-	strokeRoundedRect(renderer, x+24, inputY, w-48, inputH, RadiusMD, 1, sdl.Color{R: 255, G: 255, B: 255, A: 22})
+	strokeRoundedRect(renderer, x+24, inputY, w-48, inputH, RadiusMD, 1, WithAlpha(ColorBorder, 90))
 	renderText(renderer, config, small, "Input background", labelCol, x+38, inputY+12)
 }

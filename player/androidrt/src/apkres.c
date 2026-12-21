@@ -201,6 +201,7 @@ typedef struct {
     int spec;         /* how many configuration qualifiers it sets */
     uint16_t sdkVersion;
     uint16_t density;
+    uint8_t orientation; /* 1 portrait, 2 landscape, 0 unqualified */
 } TypeChunk;
 
 struct ApakRes {
@@ -208,6 +209,7 @@ struct ApakRes {
     size_t len;
     int sdkVersion;   /* the device's, for configuration matching */
     int dpi;
+    int orientation;  /* 1 portrait, 2 landscape, 0 any */
     StrPool global;
     Pkg pkgs[MAX_PACKAGES];
     int npkgs;
@@ -253,10 +255,14 @@ static void configSpecs(const uint8_t *cfg, size_t avail, TypeChunk *t) {
     if (size > avail) size = (uint32_t)avail;
     if (size > 8 && (rd16(cfg + 4) || rd16(cfg + 6))) spec++;              /* mcc/mnc */
     if (size > 12 && (cfg[8] || cfg[9] || cfg[10] || cfg[11])) spec++;      /* locale */
-    if (size > 14 && (cfg[12] || cfg[13])) spec++;                          /* orientation */
+    if (size > 14 && (cfg[12] || cfg[13])) {
+        spec++;                                                             /* orientation */
+        t->orientation = cfg[12];
+    }
     if (size > 16) {
         t->density = rd16(cfg + 14);
-        if (t->density) spec++;                                             /* density */
+        /* Density is a tie-breaker among equally-qualified chunks, not a
+         * qualifier that outranks orientation or locale. */
     }
     if (size > 20 && (cfg[16] || cfg[17] || cfg[18] || cfg[19])) spec++;     /* input */
     if (size > 24 && (rd16(cfg + 20) || rd16(cfg + 22))) spec++;             /* screen size */
@@ -396,6 +402,11 @@ void apak_resSetConfig(ApakRes *r, int sdkVersion, int dpi) {
     if (dpi > 0) r->dpi = dpi;
 }
 
+void apak_resSetOrientation(ApakRes *r, int orientation) {
+    if (!r) return;
+    r->orientation = orientation;
+}
+
 static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint8_t *type, uint32_t *data);
 
 /* The chunk that supplies one entry of a type. aapt2 emits, next to a
@@ -414,6 +425,7 @@ static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId, 
         int score;
         if (t->pkg != pkg || t->typeId != typeId) continue;
         if (t->sdkVersion > r->sdkVersion) continue;
+        if (t->orientation && r->orientation && t->orientation != r->orientation) continue;
         /* Density: an exact match wins; when the APK has no chunk for the
          * device's density (a 213-dpi TV panel against mdpi/hdpi/xhdpi PNGs),
          * the nearest chunk applies instead of dropping the resource. Until

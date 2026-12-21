@@ -567,13 +567,31 @@ func brwWallWayOut() string {
 	return "Open this page in your web browser, or try " + alt + "."
 }
 
-// brwWallButtonSets caches the buttons per device and whether there is a query.
-var brwWallButtonSets [2][2][]brwCardButton
+// brwWallButtonSets caches the buttons per alternate engine, device and
+// whether there is a query.
+var brwWallButtonSets = map[string][]brwCardButton{}
+
+// brwWallAltFor picks the alternate engine a wall card offers: the one its
+// failure names (bing for a DuckDuckGo check), else DuckDuckGo Lite.
+func brwWallAltFor(id string) brwEngine {
+	if id != "" {
+		if e, ok := brwEngineByID(id); ok {
+			return e
+		}
+	}
+	return brwWallAltEngine()
+}
 
 // brwWallButtons offer the alternate engine, a browser with full page support,
 // and Settings. A challenged home page opens the alternate engine's home rather
 // than a blank search.
 func brwWallButtons(hasQuery bool) []brwCardButton {
+	return brwWallButtonsFor(hasQuery, "")
+}
+
+// brwWallButtonsFor is brwWallButtons with an explicit alternate engine id
+// ("" for DuckDuckGo Lite).
+func brwWallButtonsFor(hasQuery bool, altID string) []brwCardButton {
 	kind := 0
 	if brwHasDesktopBrowser() {
 		kind = 1
@@ -582,10 +600,11 @@ func brwWallButtons(hasQuery bool) []brwCardButton {
 	if hasQuery {
 		q = 1
 	}
-	if brwWallButtonSets[kind][q] != nil {
-		return brwWallButtonSets[kind][q]
+	key := altID + "/" + string(rune('0'+kind)) + "/" + string(rune('0'+q))
+	if brwWallButtonSets[key] != nil {
+		return brwWallButtonSets[key]
 	}
-	alt := brwWallAltEngine().Name
+	alt := brwWallAltFor(altID).Name
 	openLabel := "Open " + alt
 	if hasQuery {
 		openLabel = "Search on " + alt
@@ -602,13 +621,13 @@ func brwWallButtons(hasQuery bool) []brwCardButton {
 			{action: brwActWallEngines, label: "Change engine", icon: "settings"},
 		}
 	}
-	brwWallButtonSets[kind][q] = buttons
+	brwWallButtonSets[key] = buttons
 	return buttons
 }
 
 // brwWallActivate runs one of the wall card's buttons.
 func brwWallActivate(config *Config, elem Element, f brwFailure, action brwCardAction) {
-	alt := brwWallAltEngine()
+	alt := brwWallAltFor(f.AltEngine)
 	query := brwSearchQueryOf(f.URL)
 	switch action {
 	case brwActWallSearch:

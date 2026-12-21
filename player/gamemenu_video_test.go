@@ -586,10 +586,20 @@ func TestGmVideoPauseForAssistantWhileLoading(t *testing.T) {
 		t.Fatalf("menu-mode mini hints = %q, want B Close and the Video overlay row hint", hints)
 	}
 
-	// Without a visible mini-window (or a loading video) nothing is marked.
+	// An already paused video must stay paused (not resume), and an idle one
+	// must not be marked to pause on open.
 	embeddedPlayer.mu.Lock()
 	embeddedPlayer.pauseOnOpen = false
 	embeddedPlayer.mu.Unlock()
+	gmVideoSetPhase("paused")
+	gmVideoPauseForListening()
+	embeddedPlayer.mu.Lock()
+	pausedOnOpen = embeddedPlayer.pauseOnOpen
+	phase = embeddedPlayer.phase
+	embeddedPlayer.mu.Unlock()
+	if pausedOnOpen || phase != "paused" {
+		t.Fatalf("pause for assistant on a paused video: pauseOnOpen=%v phase=%q, want unchanged paused", pausedOnOpen, phase)
+	}
 	gmVideoSetPhase("idle")
 	gmVideoPauseForListening()
 	embeddedPlayer.mu.Lock()

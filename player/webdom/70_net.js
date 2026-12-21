@@ -1590,3 +1590,46 @@ mix(EventSource.prototype, {
   close: function () { this[WS].state = 2; }
 });
 envOnProps(EventSource.prototype, ['open', 'message', 'error']);
+
+// ---------------------------------------------------------------- TextEncoder / TextDecoder
+
+var TextEncoder = iface('TextEncoder', null, function TextEncoder() {
+  if (!(this instanceof TextEncoder)) throw new TypeError("Failed to construct 'TextEncoder': Please use the 'new' operator.");
+});
+
+mix(TextEncoder.prototype, {
+  get encoding() { return 'utf-8'; },
+  encode: function (input) {
+    var s = input === undefined ? '' : str(input);
+    return new Uint8Array(N.utf8Encode(s));
+  },
+  encodeInto: function (source, destination) {
+    var s = source === undefined ? '' : str(source);
+    var bytes = new Uint8Array(N.utf8Encode(s));
+    var n = Math.min(bytes.length, destination ? destination.length || 0 : 0);
+    for (var i = 0; i < n; i++) destination[i] = bytes[i];
+    return { read: s.length, written: n };
+  }
+});
+
+var TextDecoder = iface('TextDecoder', null, function TextDecoder(label, options) {
+  if (!(this instanceof TextDecoder)) throw new TypeError("Failed to construct 'TextDecoder': Please use the 'new' operator.");
+  var l = label === undefined ? 'utf-8' : str(label);
+  defineProperty(this, TD, { value: { label: l, fatal: !!(options && options.fatal), ignoreBOM: !!(options && options.ignoreBOM) } });
+});
+
+mix(TextDecoder.prototype, {
+  get encoding() { return this[TD].label.toLowerCase(); },
+  get fatal() { return this[TD].fatal; },
+  get ignoreBOM() { return this[TD].ignoreBOM; },
+  decode: function (input, options) {
+    var bytes;
+    if (input === undefined || input === null) bytes = new Uint8Array(0);
+    else if (input instanceof ArrayBuffer) bytes = new Uint8Array(input);
+    else if (ArrayBuffer.isView(input)) bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    else bytes = netUTF8(str(input));
+    var out = N.utf8Decode(bytes, this[TD].label, this[TD].fatal, this[TD].ignoreBOM);
+    if (out === null) throw new TypeError("Failed to decode: invalid UTF-8 in fatal mode.");
+    return str(out);
+  }
+});

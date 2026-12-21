@@ -75,6 +75,78 @@ function hostNodeCount(d) {
   return n;
 }
 
+// An unhandled promise rejection is reported on a task of its own, the way a browser waits until the
+// microtask checkpoint is over. Go calls hostPromiseEvents after a call with goja's notifications:
+// {op: 'reject'|'handle', promise, reason}. A handler attached before the task runs cancels the report;
+// one attached after it fires rejectionhandled.
+var hostRejections = [];
+
+function hostDropRejection(entry) {
+  var i = hostRejections.indexOf(entry);
+  if (i >= 0) hostRejections.splice(i, 1);
+}
+
+function hostRejectionHandledTask(entry) {
+  try {
+    fireEvent(global, 'rejectionhandled', { promise: entry.p, reason: entry.reason, cancelable: false }, PromiseRejectionEvent);
+  } catch (e) { /* nothing */ }
+}
+
+function hostRejectionTask(entry) {
+  if (entry.handled) {
+    hostDropRejection(entry);
+    return;
+  }
+  entry.fired = true;
+  var msg = envErrorText(entry.reason);
+  try {
+    var ev = fireEvent(global, 'unhandledrejection', {
+      promise: entry.p, reason: entry.reason, cancelable: true
+    }, PromiseRejectionEvent);
+    if (!ev || !ev.defaultPrevented) {
+      hostNoteError(msg);
+      N.log('error', 'unhandled rejection: ' + msg);
+    }
+  } catch (e) {
+    try { hostNoteError(msg); N.log('error', 'unhandled rejection: ' + msg); } catch (x) { /* nothing */ }
+  }
+}
+
+function hostPromiseEvents(list) {
+  try {
+    for (var i = 0; i < list.length; i++) {
+      var e = list[i];
+      if (!e) continue;
+      if (e.op === 'handle') {
+        for (var j = 0; j < hostRejections.length; j++) {
+          var h = hostRejections[j];
+          if (h.p !== e.promise) continue;
+          if (h.fired) {
+            hostDropRejection(h);
+            loopQueueTask((function (x) { return function () { hostRejectionHandledTask(x); }; })(h));
+          } else {
+            h.handled = true;
+          }
+          break;
+        }
+        continue;
+      }
+      if (hostRejections.length >= 256) {
+        var drop = -1;
+        for (var k = 0; k < hostRejections.length; k++) {
+          var old = hostRejections[k];
+          if (old.handled || old.fired) { drop = k; break; }
+        }
+        if (drop < 0) continue;
+        hostRejections.splice(drop, 1);
+      }
+      var entry = { p: e.promise, reason: e.reason, handled: false, fired: false };
+      hostRejections.push(entry);
+      loopQueueTask((function (x) { return function () { hostRejectionTask(x); }; })(entry));
+    }
+  } catch (e) { /* nothing */ }
+}
+
 function hostReady(state) {
   hostEnter();
   hostReadyStep(state);
@@ -155,7 +227,8 @@ defineProperty(global, '__jhHost', {
         scripts: scrStats.run, scriptErrors: scrStats.failed, errors: hostErrors, timers: loopTimerRunsTotal,
         fetches: netStats.fetches, nodes: hostNodeCount(mainDoc), textBefore: hostTextBefore, textAfter: hostTextAfter
       });
-    }
+    },
+    promiseEvents: hostPromiseEvents
   }
 });
 

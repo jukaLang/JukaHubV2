@@ -187,13 +187,13 @@ func weatherWeekEffect(renderer *sdl.Renderer, rect sdl.Rect, day WeatherDay, ti
 	case day.Code == 1 || day.Code == 2:
 		kind = "partly"
 	case day.Code >= 45 && day.Code <= 48:
-		kind, color = "fog", sdl.Color{R: 166, G: 190, B: 213, A: 255}
+		kind, color = "fog", FocusInk(sdl.Color{R: 166, G: 190, B: 213, A: 255})
 	case day.Code >= 51 && day.Code <= 67 || day.Code >= 80 && day.Code <= 82:
-		kind, color = "rain", sdl.Color{R: 103, G: 181, B: 248, A: 255}
+		kind, color = "rain", FocusInk(sdl.Color{R: 103, G: 181, B: 248, A: 255})
 	case day.Code >= 71 && day.Code <= 77 || day.Code == 85 || day.Code == 86:
-		kind, color = "snow", sdl.Color{R: 162, G: 222, B: 255, A: 255}
+		kind, color = "snow", FocusInk(sdl.Color{R: 162, G: 222, B: 255, A: 255})
 	case day.Code >= 95:
-		kind, color = "storm", sdl.Color{R: 185, G: 158, B: 255, A: 255}
+		kind, color = "storm", FocusInk(sdl.Color{R: 185, G: 158, B: 255, A: 255})
 	}
 
 	size := min(rect.W, rect.H)
@@ -233,7 +233,7 @@ func weatherWeekEffect(renderer *sdl.Renderer, rect sdl.Rect, day WeatherDay, ti
 		if kind == "storm" {
 			if animate && tick%900 < 260 {
 				bolt := sdl.Rect{X: base.X + size/3, Y: base.Y + size/2, W: size / 3, H: size / 2}
-				drawHomeGlyphTinted(renderer, "bolt", bolt, sdl.Color{R: 255, G: 221, B: 120, A: 255})
+				drawHomeGlyphTinted(renderer, "bolt", bolt, FocusInk(sdl.Color{R: 255, G: 221, B: 120, A: 255}))
 			}
 		} else {
 			_ = renderer.SetDrawColor(color.R, color.G, color.B, 255)
@@ -267,19 +267,20 @@ func weatherWeekEffect(renderer *sdl.Renderer, rect sdl.Rect, day WeatherDay, ti
 }
 
 // weatherTemperatureTint gives each day's condition mark a compact cold-to-hot
-// cue while the printed temperatures retain their normal text contrast.
+// cue while the printed temperatures retain their normal text contrast. The
+// marks are lifted to 3:1 as well, so the cue still reads on a light theme.
 func weatherTemperatureTint(celsius float64) sdl.Color {
 	switch {
 	case celsius < 0:
-		return sdl.Color{R: 112, G: 177, B: 255, A: 255}
+		return FocusInk(sdl.Color{R: 112, G: 177, B: 255, A: 255})
 	case celsius < 12:
-		return sdl.Color{R: 105, G: 211, B: 218, A: 255}
+		return FocusInk(sdl.Color{R: 105, G: 211, B: 218, A: 255})
 	case celsius < 22:
-		return sdl.Color{R: 145, G: 219, B: 159, A: 255}
+		return FocusInk(sdl.Color{R: 145, G: 219, B: 159, A: 255})
 	case celsius < 30:
-		return sdl.Color{R: 255, G: 199, B: 111, A: 255}
+		return FocusInk(sdl.Color{R: 255, G: 199, B: 111, A: 255})
 	default:
-		return sdl.Color{R: 255, G: 137, B: 115, A: 255}
+		return FocusInk(sdl.Color{R: 255, G: 137, B: 115, A: 255})
 	}
 }
 

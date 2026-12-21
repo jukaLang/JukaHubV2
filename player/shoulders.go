@@ -408,6 +408,7 @@ func startMenuShoulder(s padShoulder, config *Config) bool {
 		tb.cursor += step
 	}
 	tb.focus = 1
+	tb.qr = false
 	tb.cursor = clampIndex(tb.cursor, len(items))
 	startMenuClampScroll(len(items))
 	PlayNavSound()

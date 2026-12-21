@@ -71,6 +71,10 @@ type brwFailure struct {
 	// Media is the type of an address that answered with a video, a song or
 	// a playlist: its card plays it (brw_stream.go). "" for every other card.
 	Media string
+	// AltEngine names the search engine a wall card offers instead of the
+	// one that sent the check ("bing" for a DuckDuckGo check). Empty means
+	// DuckDuckGo Lite, the browser's default alternative.
+	AltEngine string
 	// AutoDownload marks a file the site asked to have downloaded (an
 	// attachment, an archive or an installer): the card saves it to
 	// Downloads by itself, once (brwTickCard).
@@ -359,7 +363,7 @@ func brwButtonsFor(f brwFailure, offline bool) []brwCardButton {
 	case f.Kind == brwFailWall:
 		// The built-in browser's own way out: another search engine (and,
 		// on a PC, the desktop's browser). Nothing hands the page to WPE.
-		return brwWallButtons(brwSearchQueryOf(f.URL) != "")
+		return brwWallButtonsFor(brwSearchQueryOf(f.URL) != "", f.AltEngine)
 	}
 	return brwErrorButtons
 }

@@ -2028,8 +2028,12 @@ func renderLabelShadowed(renderer *sdl.Renderer, config *Config, elem Element) {
 			text = fitTextWidth(renderer, config, font, text, maxW)
 		}
 	}
-	color := resolveColor(config, elem.Color, sdl.Color{R: 255, G: 255, B: 255, A: 255})
-	renderText(renderer, config, font, text, sdl.Color{R: 0, G: 0, B: 0, A: 140}, elem.X+2, elem.Y+2)
+	// The default is the theme's own label ink rather than a fixed white, so a
+	// dark-on-light layout does not get white-on-white; the shadow flips to
+	// whatever reads against the label for the same reason.
+	color := resolveColor(config, elem.Color, ColorTextPrimary())
+	shadow := WithAlpha(contrastText(color), 140)
+	renderText(renderer, config, font, text, shadow, elem.X+2, elem.Y+2)
 	renderText(renderer, config, font, text, color, elem.X, elem.Y)
 }
 
@@ -3528,7 +3532,7 @@ func renderSearchResultsList(renderer *sdl.Renderer, config *Config, element Ele
 		barH := int32(40)
 		barX := element.X + elemWidth - 8
 		barY := element.Y + int32(float64(scrollY)/float64(maxScroll)*float64(elemHeight-barH))
-		fillRoundedRect(renderer, barX, barY, 6, barH, 3, sdl.Color{R: 255, G: 255, B: 255, A: 35})
+		fillRoundedRect(renderer, barX, barY, 6, barH, 3, WithAlpha(ColorTextPrimary(), 35))
 	}
 }
 
@@ -3645,7 +3649,7 @@ func renderSearchResultsGrid(renderer *sdl.Renderer, config *Config, element Ele
 		barH := int32(40)
 		barX := element.X + elemWidth - 8
 		barY := element.Y + int32(float64(scrollY)/float64(maxScroll)*float64(elemHeight-barH))
-		fillRoundedRect(renderer, barX, barY, 6, barH, 3, sdl.Color{R: 255, G: 255, B: 255, A: 35})
+		fillRoundedRect(renderer, barX, barY, 6, barH, 3, WithAlpha(ColorTextPrimary(), 35))
 	}
 }
 
@@ -3794,9 +3798,9 @@ func drawDurationBadge(renderer *sdl.Renderer, config *Config, font *ttf.Font, s
 		return
 	}
 	dur := formatDuration(seconds)
-	fillRoundedRect(renderer, x, y, w, h, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 150})
+	fillRoundedRect(renderer, x, y, w, h, h/2, glassA(150))
 	dw, _, _ := measureUIText(font, dur)
-	renderText(renderer, config, font, dur, sdl.Color{R: 250, G: 250, B: 250, A: 255},
+	renderText(renderer, config, font, dur, ColorTextPrimary(),
 		x+(w-int32(dw))/2, y+(h-int32(font.Height()))/2)
 }
 
@@ -4719,11 +4723,11 @@ func renderInputField(renderer *sdl.Renderer, config *Config, element Element, s
 		// Two hairlines, dark outside and light inside, so the chip's edge reads
 		// on a light theme as well as a dark one whatever colour it holds: the
 		// single light ring vanished on the light presets.
-		strokeRoundedRect(renderer, sx-2, sy-2, size+4, size+4, radius+2, 1, sdl.Color{R: 0, G: 0, B: 0, A: 110})
-		strokeRoundedRect(renderer, sx-1, sy-1, size+2, size+2, radius+1, 1, sdl.Color{R: 255, G: 255, B: 255, A: 120})
+		strokeRoundedRect(renderer, sx-2, sy-2, size+4, size+4, radius+2, 1, glassA(110))
+		strokeRoundedRect(renderer, sx-1, sy-1, size+2, size+2, radius+1, 1, glassA(120))
 		if ok {
 			fillRoundedRect(renderer, sx, sy, size, size, radius, col)
-			fillRoundedRect(renderer, sx, sy, size, size/2, radius, sdl.Color{R: 255, G: 255, B: 255, A: 18})
+			fillRoundedRect(renderer, sx, sy, size, size/2, radius, glassA(18))
 		} else {
 			// Mid-typing or invalid: show an empty slot, never a wrong color.
 			fillRoundedRect(renderer, sx, sy, size, size, radius, WithAlpha(ColorSurfaceRaised, 220))
@@ -6193,7 +6197,7 @@ func renderImageElement(renderer *sdl.Renderer, config *Config, elem Element) {
 	} else {
 		font, _ := getCachedFont(config, "small")
 		if font != nil {
-			renderText(renderer, config, font, "No preview", sdl.Color{R: 150, G: 150, B: 150, A: 255}, elem.X+16, elem.Y+h/2-10)
+			renderText(renderer, config, font, "No preview", ColorTextTertiary(), elem.X+16, elem.Y+h/2-10)
 		}
 	}
 }
@@ -8082,17 +8086,9 @@ func handleChromeOverlayKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if tb.startOpen {
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
-			if tb.focus == 0 {
-				startMenuMoveGroup(-1, config)
-			} else {
-				startMenuNavigate(-1, config)
-			}
+			startMenuMoveUp(config)
 		case sdl.K_DOWN:
-			if tb.focus == 0 {
-				startMenuMoveGroup(1, config)
-			} else {
-				startMenuNavigate(1, config)
-			}
+			startMenuMoveDown(config)
 		case sdl.K_LEFT:
 			startMenuFocusRail()
 		case sdl.K_RIGHT, sdl.K_TAB:

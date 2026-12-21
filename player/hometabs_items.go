@@ -328,8 +328,8 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))
 	// Site apps (siteapps.go): Instagram and Facebook open in a mobile Browser
 	// container, with their start pages pre-cached after the first frame.
-	add(m.app(homeTileActionPrefix+siteAppNameInstagram, "", "Photos and stories", "camera"))
-	add(m.app(homeTileActionPrefix+siteAppNameFacebook, "", "Friends and feeds", "globe"))
+	add(m.app(homeTileActionPrefix+siteAppNameInstagram, "", "Photos and stories", "instagram"))
+	add(m.app(homeTileActionPrefix+siteAppNameFacebook, "", "Friends and feeds", "facebook"))
 	out = append(out, homeTabItem{
 		Key: "x:store", Title: "Store", Sub: "Apps and downloads", Glyph: "packages",
 		Folder: true, FolderView: "store", Children: homeTabsStoreItems,

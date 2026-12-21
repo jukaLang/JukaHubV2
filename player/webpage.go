@@ -15301,6 +15301,12 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 		return result
 	}
 	text, hasContent := webGeneratedContent(st.Content, attrs, p.counters)
+	// A fully transparent generated glyph paints nothing. Pages use one as a
+	// sizing hack (DuckDuckGo's CAPTCHA tiles write a 1000px transparent "█"
+	// on ::before), and laying it out would add a giant invisible run.
+	if hasContent && strings.TrimSpace(text) != "" && st.HasColor && st.Color.A == 0 {
+		text, hasContent = "", false
+	}
 	result.Text, result.Style, result.HasContent = text, st, hasContent
 	return result
 }
@@ -18498,7 +18504,12 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		}
 		emptied := isEmptiedBox(id)
 		rows := int32(0)
-		if px := max(info.style.Height, info.style.MinHeight); px > 0 && !emptied {
+		// A column flex container reserves its min-height after all of its
+		// items, not when the first item's block closes: padding the first
+		// item to the container's height left a blank gap under its title and
+		// pushed every other item below the floor.
+		flexColumn := info.style.Display == webDisplayFlex && info.style.FlexDir == webFlexColumn
+		if px := max(info.style.Height, info.style.MinHeight); px > 0 && !emptied && !flexColumn {
 			rows = int32(math.Ceil(px * baseSize / 16 / float64(rowH)))
 		}
 		// A box with `aspect-ratio` and no height of its own is as tall as its
@@ -18837,6 +18848,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				if len(layout.Rows) > 0 {
 					skipRows(marginRows(lead))
 				}
+				colStart := int32(len(layout.Rows))
 				// A flex column sits beside the floats around it too.
 				groupPadX, groupW := besideFloats(padX, contentW, 0)
 				// A definite height has room to hand out: to the items' auto
@@ -18860,6 +18872,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						// and end at the item's own width (flexColumnCross).
 						itemX, itemW := l.flexColumnCross(itemBlocks, groupPadX, groupW)
 						l.layoutBlocksFlat(itemBlocks, itemX, itemW)
+					}
+					// A column flex container with a definite height (min-height
+					// floor) reserves the unused rows below its last item, as
+					// layoutFlexColumnAuto does for the distributing path.
+					if heightRows := l.flexColumnHeightRows(block.FlexHeight); heightRows > 0 {
+						if used := int32(len(layout.Rows)) - colStart; used < heightRows {
+							skipRows(heightRows - used)
+						}
 					}
 				}
 			}
@@ -20365,7 +20385,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// overflow: hidden ancestor too. The block's own pass only sees the
 		// items it laid out itself, so a card in a nested clipping frame used
 		// to paint past the frame.
-		if anc, ok := l.webAncestorOverflowClip(block); ok {
+		anc, ancOK := l.webAncestorOverflowClip(block)
+		if ancOK {
 			if !hasClip {
 				clip, hasClip = anc, true
 			} else {
@@ -20924,6 +20945,51 @@ func webBorderPaintRects(rect sdl.Rect, thickness int32, style int, closed bool)
 // block. A video or picture laid out as its own block is cut by an overflow:
 // hidden ancestor just as an inline one is; the block's own clip pass only
 // sees the items it laid out itself.
+// webBoxIsAncestorOf reports whether anc is a proper ancestor of desc in the
+// box tree. It walks parent pointers, so it does not depend on box id order.
+func (l *webLayouter) webBoxIsAncestorOf(anc, desc int) bool {
+	if l == nil || l.doc == nil || anc == 0 || desc == 0 || anc == desc {
+		return false
+	}
+	cur := desc
+	seen := 0
+	for cur != 0 && seen < 100000 {
+		info, ok := l.doc.Boxes[cur]
+		if !ok {
+			return false
+		}
+		if info.parent == anc {
+			return true
+		}
+		cur = info.parent
+		seen++
+	}
+	return false
+}
+
+// webAncestorOverflowClipShouldSkip is the single owner of the decision about
+// which boxes around a block may clip it: the block's own box, the last box of
+// an overflowing element, and any box that lives above the current positioned
+// layer (those are in page coordinates and would erase clipped captions).
+func (l *webLayouter) webAncestorOverflowClipShouldSkip(bi, id, ownBox int, ownOverflow bool, totalBoxes int) bool {
+	if id == ownBox {
+		return true
+	}
+	if ownOverflow && bi == totalBoxes-1 {
+		return true
+	}
+	// Inside a positioned layer the boxes above the layer root live in page
+	// coordinates: the layer already carries their clip, and the layer's own
+	// rows are local to it. Intersecting those outer frames would erase every
+	// clipped caption laid out inside the layer. Ownership is by subtree, not
+	// by box id: a box is skipped only when it is an ancestor of the layer
+	// root, so a later box id can never be mistaken for an outer frame.
+	if l != nil && l.boxFloor != 0 && l.webBoxIsAncestorOf(id, l.boxFloor) {
+		return true
+	}
+	return false
+}
+
 func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
 	if l == nil || l.doc == nil || len(block.Boxes) < 2 {
 		return sdl.Rect{}, false
@@ -20931,23 +20997,38 @@ func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
 	const far = 1 << 20
 	clip := sdl.Rect{X: -far, Y: -far, W: 2 * far, H: 2 * far}
 	has := false
-	for _, id := range block.Boxes {
+	// The block's own box is the innermost box on its path, and its clip is
+	// the one the caller is computing right now: its geometry is tagged only
+	// after this pass, so boxFlowRect would hand back an empty rect and erase
+	// the block's own overflow clip. A block carrying the overflow is the box
+	// that clips its runs; its boxes around that one clip it here. An ancestor
+	// frame from another element (a card with overflow:hidden around this
+	// paragraph) keeps its stored geometry and still clips the block.
+	ownOverflow := block.Style.OverflowX != 0 || block.Style.OverflowY != 0 || block.Style.ContainPaint
+	ownBox := ownBoxOf(block)
+	for bi, id := range block.Boxes {
+		// Caption/overlay clip ownership: one place decides which boxes around
+		// a block are allowed to clip it, so the layer skip and the own-box skip
+		// cannot drift apart between call sites.
+		if l.webAncestorOverflowClipShouldSkip(bi, id, ownBox, ownOverflow, len(block.Boxes)) {
+			continue
+		}
 		box, ok := l.doc.Boxes[id]
 		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
 			continue
 		}
-		rect, found := l.blockClip[id]
-		if !found {
-			rect, found = l.boxFlowRect(id)
-		}
-		if !found {
-			continue
-		}
-		left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
-		right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
-		if right <= left || bottom <= top {
-			return sdl.Rect{}, true
-		}
+				rect, found := l.blockClip[id]
+			if !found {
+				rect, found = l.boxFlowRect(id)
+			}
+			if !found {
+				continue
+			}
+			left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
+			right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
+			if right <= left || bottom <= top {
+				return sdl.Rect{}, true
+			}
 		clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
 		has = true
 	}

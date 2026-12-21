@@ -822,9 +822,9 @@ func renderPads(renderer *sdl.Renderer, config *Config) {
 	status, statusInk := "Stopped", sdl.Color{}
 	switch {
 	case live.playing && p.RecLive:
-		status, statusInk = "Recording", sdl.Color{R: 255, G: 110, B: 100, A: 255}
+		status, statusInk = "Recording", TextInk(ColorDanger)
 	case live.playing:
-		status, statusInk = "Playing", sdl.Color{R: 120, G: 224, B: 150, A: 255}
+		status, statusInk = "Playing", TextInk(ColorSuccess)
 	case !live.open:
 		padsSt.mu.Lock()
 		failed := !padsSt.failAt.IsZero()

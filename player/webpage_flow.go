@@ -438,6 +438,18 @@ func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, c
 	return true
 }
 
+// webFlexJustifyBetweenSpacing is the single owner of the space-between
+// alignment of a column flex container: with more than one item the free
+// space is split between them; with a single visible item it all goes to
+// the lead, so the item sits at the foot (the item that used to hold the top
+// is an empty spacer the reader does not keep as a block).
+func webFlexJustifyBetweenSpacing(free int32, n int) (int32, int32) {
+	if n > 1 {
+		return 0, free / int32(n-1)
+	}
+	return free, 0
+}
+
 // layoutFlexColumnAuto lays out a column flex container with a definite
 // block height. It measures each item, hands the spare rows to the items'
 // auto margins (the same flexAutoSpaces allocator the row uses) or, when no
@@ -469,7 +481,7 @@ func (l *webLayouter) layoutFlexColumnAuto(grouped []webFlexItem, block webBlock
 		}
 		x, w := l.flexColumnCross(blocks, padX, contentW)
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
-		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
 		subLayouter.primeItemContainerWidths(blocks, w)
@@ -508,9 +520,9 @@ func (l *webLayouter) layoutFlexColumnAuto(grouped []webFlexItem, block webBlock
 		case webJustifyEnd:
 			lead = free
 		case webJustifyBetween:
-			if n > 1 {
-				between = free / (n - 1)
-			}
+			// Overlay alignment ownership: one helper decides where the single
+			// visible item lands, so the same rule is not re-derived elsewhere.
+			lead, between = webFlexJustifyBetweenSpacing(free, int(n))
 		case webJustifyAround:
 			between = free / n
 			lead = between / 2
@@ -1018,7 +1030,7 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 	}
 	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
-		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths:    map[*ttf.Font]int32{},
 		sanitized:      make(map[webSanitizeKey]string, 64),
 		containerSizes: l.containerSizes,
@@ -1673,8 +1685,41 @@ func (l *webLayouter) applyBoxConstraintsAfter(block webBlock, padX, contentW in
 			// A layer's root, whose width the layer already took.
 			info, ok = override, true
 		}
-		if !ok || info.anchor {
+		if !ok {
 			// An anchor box only names a containing block.
+			continue
+		}
+		if info.anchor {
+			// A positioned wrapper with no block of its own still owns the
+			// containing block of the layers inside it. Record the column
+			// box layout gave it here; boxFlowRect would otherwise guess its
+			// rectangle from the ink of its children, and a centred child
+			// (DuckDuckGo's <center> wrapper around its CAPTCHA modal) moved
+			// every `left: 0` layer sideways.
+			if _, seen := l.layout.boxGeom[id]; !seen && contentW > 0 {
+				st := info.style
+				w := contentW
+				if st.WidthPct > 0 {
+					w = min32(w, int32(math.Round(float64(contentW)*st.WidthPct/100)))
+				} else if st.Width > 0 {
+					w = min32(w, int32(math.Round(st.Width*scale)))
+				}
+				if st.MaxWidthPct > 0 {
+					w = min32(w, int32(math.Round(float64(contentW)*st.MaxWidthPct/100)))
+				} else if st.MaxWidth > 0 {
+					w = min32(w, int32(math.Round(st.MaxWidth*scale)))
+				}
+				if st.MinWidthPct > 0 {
+					w = max(w, int32(math.Round(float64(contentW)*st.MinWidthPct/100)))
+				} else if st.MinWidth > 0 {
+					w = max(w, int32(math.Round(st.MinWidth*scale)))
+				}
+				x := padX
+				if free := contentW - w; free > 0 && st.MarginLeftAuto && st.MarginRightAuto {
+					x += free / 2
+				}
+				l.noteBoxGeom(id, x, w)
+			}
 			continue
 		}
 		// A block whose style is the same element style already had its own
@@ -2101,7 +2146,7 @@ func (l *webLayouter) paintWebBoxEdges(info webBoxInfo, rect sdl.Rect, edges *[4
 	}
 	boxLayout := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{
-		doc: l.doc, layout: boxLayout, rowH: l.rowH, baseSize: l.baseSize,
+		doc: l.doc, layout: boxLayout, rowH: l.rowH, baseSize: l.baseSize, boxFloor: l.boxFloor,
 		fontAt: l.fontAt, fontAtStyle: l.fontAtStyle, spaceWidths: l.spaceWidths,
 		sanitized: l.sanitized, containerSizes: l.containerSizes,
 		containerRows: make(map[int]webContainerRowSpan),
@@ -2964,7 +3009,7 @@ func (l *webLayouter) layoutGridItems(grouped []webFlexItem, padX, contentW int3
 			itemW = spanW
 		}
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
-		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
 		subLayouter.primeItemContainerWidths(item.blocks, itemW)
@@ -3329,6 +3374,7 @@ func (l *webLayouter) newColumnSublayout(depth int) (*webLayout, *webLayouter) {
 		containerSizes: l.containerSizes,
 		containerRows:  make(map[int]webContainerRowSpan),
 		boxOverride:    l.boxOverride,
+		boxFloor:       l.boxFloor,
 		constraintSkip: depth + 1,
 		// The container this column belongs to is already being laid out by
 		// the pass that made this one; a column's blocks carry its box too,
@@ -4237,7 +4283,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	for i, item := range grouped {
 		b := item.blocks[0]
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
-		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
 		subLayouter.primeItemContainerWidths(item.blocks, widths[i])

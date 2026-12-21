@@ -619,7 +619,7 @@ func renderSnake(renderer *sdl.Renderer, config *Config) {
 	foodX := offsetX + int32(snakeFood.x)*snakeCellSz
 	foodY := offsetY + int32(snakeFood.y)*snakeCellSz
 	fillRoundedRect(renderer, foodX+2, foodY+2, int32(snakeCellSz)-4, int32(snakeCellSz)-4, 6,
-		sdl.Color{R: 220, G: 50, B: 50, A: 255})
+		FocusInk(sdl.Color{R: 220, G: 50, B: 50, A: 255}))
 
 	// Snake body
 	for i, s := range snakeBody {
@@ -1345,12 +1345,13 @@ func renderPong(renderer *sdl.Renderer, config *Config) {
 	paddleColor := getAccentColor(config)
 	fillRoundedRect(renderer, offsetX+2, offsetY+int32(pongPaddleY[0]), pongPaddleW, pongPaddleH, 4, paddleColor)
 	fillRoundedRect(renderer, offsetX+pongW-pongPaddleW-2, offsetY+int32(pongPaddleY[1]), pongPaddleW, pongPaddleH, 4,
-		sdl.Color{R: 220, G: 80, B: 80, A: 255})
+		FocusInk(ColorDanger))
 
 	// Ball
 	bx := offsetX + int32(pongBall.x)
 	by := offsetY + int32(pongBall.y)
-	renderer.SetDrawColor(255, 255, 255, 255)
+	ball := FocusInk(sdl.Color{R: 255, G: 255, B: 255, A: 255})
+	renderer.SetDrawColor(ball.R, ball.G, ball.B, ball.A)
 	renderer.FillRect(&sdl.Rect{X: bx - pongBallR, Y: by - pongBallR, W: pongBallR * 2, H: pongBallR * 2})
 
 	// Score
@@ -1842,22 +1843,24 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 			px := offsetX + int32(x*msCellSz)
 			py := offsetY + int32(y*msCellSz)
 			cell := sdl.Rect{X: px + 1, Y: py + 1, W: msCellSz - 2, H: msCellSz - 2}
-			bg := sdl.Color{R: 38, G: 48, B: 68, A: 255}
+			// Raised cells and opened ones are the theme's surfaces, so the
+			// board reads on a light page instead of staying a navy grid.
+			bg := ColorSurfaceRaised
 			if msRevealed[y][x] {
-				bg = sdl.Color{R: 22, G: 28, B: 42, A: 255}
+				bg = ColorSurface
 			}
 			if (gameOver && msMine[y][x] && !msWon) || (msWon && msMine[y][x]) {
-				bg = sdl.Color{R: 120, G: 36, B: 46, A: 255}
+				bg = WithAlpha(ColorDanger, 140)
 			}
 			fillRoundedRect(renderer, cell.X, cell.Y, cell.W, cell.H, 5, bg)
 			if msRevealed[y][x] && msMine[y][x] {
-				fillCircle(renderer, px+msCellSz/2, py+msCellSz/2, 7, sdl.Color{R: 240, G: 90, B: 90, A: 255})
+				fillCircle(renderer, px+msCellSz/2, py+msCellSz/2, 7, contrastText(bg))
 			} else if msRevealed[y][x] {
 				n := msNeighborMines(x, y)
 				if n > 0 && font != nil {
 					label := fmt.Sprintf("%d", n)
 					lw, lh, _ := measureUIText(font, label)
-					col := msNumberColors[n]
+					col := FocusInk(msNumberColors[n])
 					if col == (sdl.Color{}) {
 						col = ColorTextPrimary()
 					}

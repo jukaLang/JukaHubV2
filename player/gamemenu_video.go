@@ -422,11 +422,12 @@ func gmVideoPauseForListening() {
 	if !videoMiniVisible() {
 		return
 	}
-	if playerPhase() == "downloading" {
+	switch playerPhase() {
+	case "downloading":
 		PauseVideoWhenReady()
-		return
+	case "playing":
+		gmVideoTogglePause()
 	}
-	gmVideoTogglePause()
 }
 
 // gmVideoTogglePause pauses or resumes the video in the floating window. It

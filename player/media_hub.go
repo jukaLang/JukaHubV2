@@ -198,6 +198,7 @@ const (
 	mediaRowPicked
 	mediaRowBecause
 	mediaRowChannel
+	mediaRowTopic
 	mediaRowTune
 	// The Library's rows (media_hub_library.go).
 	mediaRowLibContinue
@@ -352,9 +353,11 @@ const (
 	mediaActExtractAudio
 	// mediaActSubscribe toggles a YouTube channel subscription (no sign-in).
 	mediaActSubscribe
-	// mediaActNotInterested hides a video from the personalised picks
+	// mediaActNotInterested hides a video from the personalised picks and
+	// mediaActDontRecommendChannel hides its channel from them
 	// (media_personalized.go).
 	mediaActNotInterested
+	mediaActDontRecommendChannel
 )
 
 // mediaSheet is the details sheet for one card.
@@ -1272,7 +1275,7 @@ func mediaHubBuildKey(config *Config) mediaBuildKey {
 		if mediaPersonal.haveInput {
 			personal = mediaPersonal.inputSig
 		} else {
-			personal = mediaTasteInputSig()
+			personal = mediaTasteInputSig(config)
 		}
 		feed = mediaPersonal.gen
 	}

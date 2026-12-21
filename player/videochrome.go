@@ -64,12 +64,12 @@ const (
 
 // The chrome's inks: fixed, because the chrome is drawn over a picture.
 var (
-	vcInk      = sdl.Color{R: 234, G: 242, B: 247, A: 255}
-	vcInk2     = sdl.Color{R: 199, G: 211, B: 220, A: 255}
-	vcInk3     = sdl.Color{R: 140, G: 158, B: 172, A: 255}
-	vcGlass    = sdl.Color{R: 18, G: 26, B: 35, A: 168}
-	vcHandle   = sdl.Color{R: 234, G: 252, B: 255, A: 255}
-	vcLiveInk  = sdl.Color{R: 255, G: 107, B: 120, A: 255}
+	vcInk      = ColorTextPrimary()
+	vcInk2     = ColorTextSecondary()
+	vcInk3     = ColorTextTertiary()
+	vcGlass    = glassA(168)
+	vcHandle   = glassChipInk()
+	vcLiveInk  = ColorDanger
 	vcShadowed = sdl.Color{R: 0, G: 0, B: 0, A: 150}
 )
 
@@ -389,9 +389,9 @@ func vcButton(renderer *sdl.Renderer, r sdl.Rect, icon string, iconSize int32, f
 		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, WithAlpha(acc, 40))
 		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, 1, WithAlpha(acc, 115))
 	case focused:
-		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, sdl.Color{R: 255, G: 255, B: 255, A: 32})
+		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, WithAlpha(ColorTextPrimary(), 32))
 	case hovered && !disabled:
-		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, sdl.Color{R: 255, G: 255, B: 255, A: 24})
+		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, WithAlpha(ColorTextPrimary(), 24))
 	}
 	if focused {
 		vcRing(renderer, r, vcBtnRadius)
@@ -420,7 +420,7 @@ func vcRoundButton(renderer *sdl.Renderer, r sdl.Rect, icon string, focused bool
 		fill.A = 220
 	}
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, fill)
-	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, 1, sdl.Color{R: 255, G: 255, B: 255, A: 40})
+	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, 1, glassA(40))
 	ink := vcInk
 	if focused {
 		vcRing(renderer, r, radius)
@@ -443,7 +443,7 @@ func vcPlayButton(renderer *sdl.Renderer, r sdl.Rect, playing, focused bool) {
 		glow = 96
 	}
 	homeGlowBlob(renderer, sdl.Rect{X: cx - rad*2, Y: cy - rad*2, W: rad * 4, H: rad * 4}, acc, glow)
-	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, rad, sdl.Color{R: 8, G: 22, B: 30, A: 225})
+	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, rad, glassA(225))
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, rad, WithAlpha(acc, 70))
 	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, rad, 1, WithAlpha(acc, 170))
 	if focused {
@@ -543,7 +543,7 @@ func vcDrawChip(renderer *sdl.Renderer, font *ttf.Font, x, y int32, state videoS
 	tw, th := measureText(font, label)
 	const h = int32(26)
 	w := 24 + tw + 12
-	fillRoundedRect(renderer, x, y, w, h, h/2, sdl.Color{R: 6, G: 20, B: 26, A: 170})
+	fillRoundedRect(renderer, x, y, w, h, h/2, glassA(170))
 	strokeRoundedRect(renderer, x, y, w, h, h/2, 1, WithAlpha(ink, 110))
 	if lit {
 		glow := uint8(150)
@@ -578,7 +578,7 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 		t.Y--
 		t.H += 2
 	}
-	fillRoundedRect(renderer, t.X, t.Y, t.W, t.H, t.H/2, sdl.Color{R: 255, G: 255, B: 255, A: 42})
+	fillRoundedRect(renderer, t.X, t.Y, t.W, t.H, t.H/2, glassA(42))
 	cy := oy + g.seekY
 	if state.duration <= 0 {
 		if font != nil {
@@ -591,7 +591,7 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	fw := int32(float64(t.W) * progress)
 	if hovering && !seeking && hoverX > t.X+fw {
 		// Where a click would land, lighter than the played part.
-		fillRoundedRect(renderer, t.X, t.Y, hoverX-t.X, t.H, t.H/2, sdl.Color{R: 255, G: 255, B: 255, A: 40})
+		fillRoundedRect(renderer, t.X, t.Y, hoverX-t.X, t.H, t.H/2, glassA(40))
 	}
 	if fw > 0 {
 		vcFillBar(renderer, t.X, t.Y, max32(fw, t.H), t.H, acc)
@@ -643,7 +643,7 @@ func vcDrawVolume(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32
 		return
 	}
 	track := sdl.Rect{X: bar.X, Y: bar.Y + bar.H/2 - 2, W: bar.W, H: 5}
-	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 2, sdl.Color{R: 255, G: 255, B: 255, A: 42})
+	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 2, glassA(42))
 	if fw := int32(float64(track.W) * uiClamp01(volume)); fw > 0 {
 		ink := vcInk2
 		if vcHovered(bar) {
@@ -664,12 +664,12 @@ func vcDrawSpeed(renderer *sdl.Renderer, font *ttf.Font, r sdl.Rect, speed float
 	if r.W <= 0 {
 		return
 	}
-	fill := sdl.Color{R: 255, G: 255, B: 255, A: 18}
+	fill := glassA(18)
 	if focused || vcHovered(r) {
-		fill.A = 32
+		fill = glassA(32)
 	}
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, fill)
-	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, 1, sdl.Color{R: 255, G: 255, B: 255, A: 34})
+	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, 1, glassA(34))
 	ink := vcInk
 	if focused {
 		vcRing(renderer, r, vcBtnRadius)
@@ -751,8 +751,8 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	bar := vcOffset(g.bar, x, by)
 	if bar.W > 0 {
 		fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, vcGlass)
-		strokeRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, 1, sdl.Color{R: 255, G: 255, B: 255, A: 30})
-		setDrawColor(renderer, sdl.Color{R: 255, G: 255, B: 255, A: 16})
+		strokeRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, 1, glassA(30))
+		setDrawColor(renderer, glassA(16))
 		_ = renderer.DrawLine(bar.X+vcBarRadius, bar.Y+1, bar.X+bar.W-vcBarRadius, bar.Y+1)
 	}
 	timeFont := vcFont(config, 13)
@@ -770,7 +770,7 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	// The tools.
 	vcDrawSpeed(renderer, vcFont(config, 14), vcOffset(g.speed, x, by), state.speed, videoControlFocus == vcSpeed)
 	if d := vcOffset(g.divider, x, by); d.W > 0 {
-		setDrawColor(renderer, sdl.Color{R: 255, G: 255, B: 255, A: 36})
+		setDrawColor(renderer, glassA(36))
 		_ = renderer.FillRect(&d)
 	}
 	vcButton(renderer, vcOffset(g.subs, x, by), "subtitles", 24, videoControlFocus == vcSubs, subtitlesEnabled(), false)
@@ -972,7 +972,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		row := sdl.Rect{X: sheet.X + 10, Y: rowY, W: sheet.W - 20, H: rowH - 6}
 		selected := i == videoSettingsItem
 		if !selected && vcHit(mouseX, mouseY, row) {
-			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, 10, sdl.Color{R: 255, G: 255, B: 255, A: 20})
+			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, 10, glassA(20))
 		}
 		name, value := text, ""
 		if i := strings.Index(text, ": "); i > 0 {
@@ -1008,7 +1008,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		ruleY := sheet.Y + videoSettingsTopPad + int32(len(ids))*rowH
 		// A hairline gives the status line its own band, so it reads as a note
 		// under the list rather than a stray row beside it.
-		setDrawColor(renderer, sdl.Color{R: 255, G: 255, B: 255, A: 24})
+		setDrawColor(renderer, glassA(24))
 		_ = renderer.FillRect(&sdl.Rect{X: sheet.X + 14, Y: ruleY, W: sheet.W - 28, H: 1})
 		status := ellipsize(small, videoSheetStatusLine(ids, videoSettingsItem), sheet.W-28)
 		drawText(renderer, small, status, sheet.X+14, ruleY+9, vcInk3, textAlignLeft)

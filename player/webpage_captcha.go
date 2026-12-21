@@ -238,10 +238,22 @@ const webCaptchaCannotSentence = "This check cannot be completed inside this bro
 // plain action — finish the check where the service's script can run.
 const webCaptchaPlainWayOut = "Finish it in a full browser."
 
+// brwCaptchaAltEngine is the other engine a challenged search is offered: a
+// DuckDuckGo check sends the words to Bing (offering DuckDuckGo again would
+// land on the same check), every other check to DuckDuckGo Lite.
+func brwCaptchaAltEngine(host string) brwEngine {
+	if brwHostIs(strings.ToLower(strings.TrimSpace(host)), "duckduckgo.com") {
+		if e, ok := brwEngineByID("bing"); ok {
+			return e
+		}
+	}
+	return brwWallAltEngine()
+}
+
 // webCaptchaWayOut is the one-press way forward a widget's caption offers
-// where a search was involved: the words of a challenged search, on DuckDuckGo
-// Lite, which still reach what the search was for. Empty for an ordinary page,
-// whose caption offers the plain action instead.
+// where a search was involved: the words of a challenged search, on the
+// alternate engine, which still reach what the search was for. Empty for an
+// ordinary page, whose caption offers the plain action instead.
 func (p *webParser) webCaptchaWayOut() (address, label string) {
 	u, err := url.Parse(p.doc.URL)
 	if err != nil {
@@ -251,11 +263,12 @@ func (p *webParser) webCaptchaWayOut() (address, label string) {
 	if words == "" {
 		return "", ""
 	}
-	address = brwEngineAddress(brwWallAltEngine(), words)
+	alt := brwCaptchaAltEngine(u.Hostname())
+	address = brwEngineAddress(alt, words)
 	if address == "" {
 		return "", ""
 	}
-	return address, "Search these words on DuckDuckGo."
+	return address, "Search these words on " + alt.Name + "."
 }
 
 // webCaptchaCaptionStyle is the style of the words inside (or beside) a widget:
@@ -576,6 +589,15 @@ func webCaptchaPage(landed *url.URL, body []byte) string {
 		bytes.Contains(lower, []byte("cf-browser-verification")) {
 		return "Cloudflare's browser check"
 	}
+	// DuckDuckGo's bot check: the anomaly page with its image puzzle,
+	// served on lite/html/www.duckduckgo.com when a search is flagged.
+	// Its marker is the anomaly modal that holds the challenge. The full
+	// pair of markers also names the check when the page was reached through
+	// a mirror or a saved copy, where the host is not duckduckgo.com.
+	duckMarkers := bytes.Contains(lower, []byte("anomaly-modal")) && bytes.Contains(lower, []byte("bots use duckduckgo too"))
+	if duckMarkers || (brwHostIs(host, "duckduckgo.com") && bytes.Contains(lower, []byte("anomaly-modal"))) {
+		return "DuckDuckGo's robot check"
+	}
 	// hCaptcha's own challenge page, not its marketing site or its asset hosts.
 	if host == "hcaptcha.com" && strings.HasPrefix(path, "/challenge") {
 		return "hCaptcha's challenge"
@@ -624,9 +646,14 @@ func webCaptchaNote(provider string, landed *url.URL) string {
 	}
 	note := htmlstd.EscapeString(what + " " + way)
 	if words := webCaptchaSearchWords(landed); words != "" {
-		alt := brwWallAltEngine()
+		alt := brwCaptchaAltEngine(landed.Hostname())
+		if strings.Contains(provider, "DuckDuckGo") {
+			if e, ok := brwEngineByID("bing"); ok {
+				alt = e
+			}
+		}
 		if address := brwEngineAddress(alt, words); address != "" {
-			note += ` <a href="` + htmlstd.EscapeString(address) + `">Search on DuckDuckGo</a>.`
+			note += ` <a href="` + htmlstd.EscapeString(address) + `">Search on ` + alt.Name + `</a>.`
 		}
 	}
 	return note
@@ -640,7 +667,20 @@ func withBrowserChallengeNote(source, provider string, landed *url.URL) string {
 	if provider == "" {
 		return source
 	}
-	return withBrowserNoteAtTop(source, webCaptchaNote(provider, landed))
+	noted := withBrowserNoteAtTop(source, webCaptchaNote(provider, landed))
+	// The note is the page's first paragraph, and the style below lifts it
+	// over a full-screen check overlay (DuckDuckGo's anomaly modal is an
+	// absolute layer that covers the page): the reader still sees what the
+	// check is and the one-press way out. Ordinary challenge pages see the
+	// same sentence as a small highlighted note above their form.
+	const noteStyle = `<style>body>p:first-of-type{position:relative;z-index:30;background:#fff8e1;color:#1b1b1b;border:2px solid #e0a000;border-radius:8px;padding:8px 12px;margin:6px;font-weight:normal}</style>`
+	if idx := strings.Index(noted, "</p>"); idx >= 0 {
+		cut := idx + len("</p>")
+		if strings.Contains(noted[:cut], "<body><p>") {
+			return noted[:cut] + noteStyle + noted[cut:]
+		}
+	}
+	return noted
 }
 
 // challengeScriptsResult is the script pass's answer for a page that is a bot
@@ -661,7 +701,13 @@ func challengeScriptsResult(html string) webJSPageResult {
 func brwChallengeCard(address, provider string) brwFailure {
 	f := brwNewFailure(brwFailWall, address, "")
 	f.Host = brwHostOf(address)
+	alt := brwCaptchaAltEngine(f.Host)
+	f.AltEngine = alt.ID
 	f.Title = provider + " needs a full browser"
-	f.Detail = "The check runs only in a full desktop browser, and the page it sent had nothing to read. " + brwWallWayOut()
+	way := "Try " + alt.Name + " for web results."
+	if brwHasDesktopBrowser() {
+		way = "Open this page in your web browser, or try " + alt.Name + "."
+	}
+	f.Detail = "The check runs only in a full desktop browser, and the page it sent had nothing to read. " + way
 	return f
 }

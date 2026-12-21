@@ -267,6 +267,7 @@ mix(Element.prototype, {
   get classList() { return tokenListOf(elementOf(this), 'class'); },
   set classList(v) { setAttrRaw(elementOf(this), 'class', str(v)); },
   get part() { return tokenListOf(elementOf(this), 'part'); },
+  set part(v) { tokenListOf(elementOf(this), 'part').value = v; },
   get slot() { var v = getAttrRaw(elementOf(this), 'slot'); return v === null ? '' : v; },
   set slot(v) { setAttrRaw(elementOf(this), 'slot', str(v)); },
   get attributes() { return attributesOf(elementOf(this)); },
@@ -1194,7 +1195,9 @@ reflectNullableStr(HTMLLinkElement.prototype, 'crossOrigin:crossorigin');
 reflectBool(HTMLLinkElement.prototype, 'disabled');
 mix(HTMLLinkElement.prototype, {
   get relList() { return tokenListOf(elementOf(this), 'rel'); },
+  set relList(v) { tokenListOf(elementOf(this), 'rel').value = v; },
   get sizes() { return tokenListOf(elementOf(this), 'sizes'); },
+  set sizes(v) { tokenListOf(elementOf(this), 'sizes').value = v; },
   get sheet() { return sheetOfLink(elementOf(this)); }
 });
 var HTMLMetaElement = htmlIface('HTMLMetaElement', 'meta');
@@ -1424,7 +1427,8 @@ var hyperlinkMixin = {
   set search(v) { setHyperlinkPart(elementOf(this), 'search', v); },
   get hash() { var p = hyperlinkParts(elementOf(this)); return p && p.hash !== '#' ? p.hash : ''; },
   set hash(v) { setHyperlinkPart(elementOf(this), 'hash', v); },
-  get relList() { return tokenListOf(elementOf(this), 'rel'); }
+  get relList() { return tokenListOf(elementOf(this), 'rel'); },
+  set relList(v) { tokenListOf(elementOf(this), 'rel').value = v; }
 };
 mix(HTMLAnchorElement.prototype, hyperlinkMixin);
 mix(HTMLAreaElement.prototype, hyperlinkMixin);
@@ -1494,6 +1498,7 @@ function iframeWindow(r) {
 }
 mix(HTMLIFrameElement.prototype, {
   get sandbox() { return tokenListOf(elementOf(this), 'sandbox'); },
+  set sandbox(v) { tokenListOf(elementOf(this), 'sandbox').value = v; },
   get contentWindow() { var r = elementOf(this); return r.c ? iframeWindow(r).win : null; },
   get contentDocument() { var r = elementOf(this); return r.c ? wrap(iframeWindow(r).doc) : null; },
   getSVGDocument: function () { return null; }
@@ -1838,6 +1843,7 @@ mix(HTMLFormElement.prototype, {
   },
   get length() { return formElements(elementOf(this)).length; },
   get relList() { return tokenListOf(elementOf(this), 'rel'); },
+  set relList(v) { tokenListOf(elementOf(this), 'rel').value = v; },
   item: function (i) { var l = formElements(elementOf(this)); i = i >>> 0; return i < l.length ? wrap(l[i]) : null; },
   namedItem: function (name) { return this.elements.namedItem(name); },
   submit: function () { submitForm(elementOf(this), null, false); },
@@ -2106,6 +2112,7 @@ mix(HTMLOutputElement.prototype, validationMixin);
 mix(HTMLOutputElement.prototype, {
   get type() { return 'output'; },
   get htmlFor() { return tokenListOf(elementOf(this), 'for'); },
+  set htmlFor(v) { tokenListOf(elementOf(this), 'for').value = v; },
   get defaultValue() { var r = elementOf(this); return r.dv !== undefined ? r.dv : textOf(r); },
   set defaultValue(v) { elementOf(this).dv = str(v); },
   get value() { return textOf(elementOf(this)); },

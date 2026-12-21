@@ -5,9 +5,13 @@ package main
 //
 // Each site app has a fixed start page and its own hosts. Inside the container
 // the browser sends a mobile browser identity, so the site serves its phone
-// layout instead of the desktop one (browser_headers.go), and Home goes back
-// to the site's start page while the page on screen belongs to that site
-// (browser.go). Sign-in cookies stay in the browser's normal jar.
+// layout instead of the desktop one (browser_headers.go), and the site's own
+// scripts see a phone in navigator too (webdom_runtime.go configJSON). Its
+// start page gets a longer script pass: Instagram's app bundle is 5 MB of
+// JavaScript (webdom_runtime.go webJSSiteAppBudget, textbrowser.go
+// siteAppScriptWait). Home goes back to the site's start page while the page on
+// screen belongs to that site (browser.go). Sign-in cookies stay in the
+// browser's normal jar.
 //
 // So the first press is fast, the start pages are fetched into the Browser's
 // page and HTTP caches after the first frame (deferStartupTask), one site at a
@@ -51,18 +55,18 @@ var siteApps = []siteApp{
 		ID:    siteAppIDInstagram,
 		Name:  siteAppNameInstagram,
 		Home:  "https://www.instagram.com/",
-		Glyph: "camera",
+		Glyph: "instagram",
 		Note:  "Photos and stories",
 		Hosts: []string{"instagram.com"},
 	},
 	{
 		ID:   siteAppIDFacebook,
 		Name: siteAppNameFacebook,
-		// mbasic is Facebook's plain server-rendered site, the one its
-		// simplest phones get; the mobile web app needs much more script
-		// than this reader runs.
-		Home:  "https://mbasic.facebook.com/",
-		Glyph: "globe",
+		// m.facebook.com is Facebook's phone site. mbasic now redirects here
+		// (with the phone Chrome identity) to the sign-in page, which is the
+		// same page www.facebook.com opens on a phone.
+		Home:  "https://m.facebook.com/",
+		Glyph: "facebook",
 		Note:  "Friends and feeds",
 		Hosts: []string{"facebook.com"},
 	},

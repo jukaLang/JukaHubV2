@@ -8,13 +8,15 @@ gaps). It asks up to three sources, in this order:
    by its checksum, size, console and file name and also fills the game's
    year, genre, developer, players and synopsis where they are empty. A
    description you wrote yourself is never replaced.
-2. **The libretro thumbnail server** (thumbnails.libretro.com), matched by
-   name: the file's name, the game database's name for its checksum, the
-   closest title, a sister console, then title screens and in-game pictures.
+2. **Libretro thumbnails** (libretro's GitHub thumbnail repositories and the
+   thumbnail server thumbnails.libretro.com — the GitHub copy is asked first
+   because the server has been empty since November 2026), matched by name:
+   the file's name, the game database's name for its checksum, the closest
+   title, a sister console, then title screens and in-game pictures.
 3. **The LaunchBox Games Database** (gamesdb.launchbox-app.com) for a game the
-   thumbnail server has nothing for: the title is searched on the game's
-   console and the front box is taken in the region the file's name asks for
-   (USA, Europe, Japan …).
+   libretro sources have nothing for: the title's words are searched on the
+   game's console and the front box is taken in the region the file's name asks
+   for (USA, Europe, Japan …).
 
 A game none of them knows is not asked again for a while (two weeks for the
 thumbnail server, a month for LaunchBox and ScreenScraper); deleting the
@@ -27,7 +29,9 @@ If it still fails, the next source is asked, and the failure is not saved as
 "not found". A picture that arrives cut short, or a web page in place of a
 picture, is not saved either. The console's cover list and the LaunchBox pages
 are checked again instead of keeping a failed or unclear answer for the whole
-run.
+run. When GitHub's mirror is rate-limited, that is treated as a temporary
+failure too, not as a missing cover. An older "not found" answer from before
+these fixes is asked again once.
 
 ## Choosing a cover by hand
 

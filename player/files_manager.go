@@ -656,30 +656,30 @@ func feEntryBadge(entry FileEntry) (string, sdl.Color) {
 		return "UP", ColorTextTertiary()
 	}
 	if entry.IsDir {
-		return "DIR", sdl.Color{R: 255, G: 214, B: 120, A: 255}
+		return "DIR", FocusInk(sdl.Color{R: 255, G: 214, B: 120, A: 255})
 	}
 	ext := strings.ToLower(filepath.Ext(entry.Name))
 	switch {
 	case isImageExtension(ext):
-		return "IMG", sdl.Color{R: 130, G: 205, B: 255, A: 255}
+		return "IMG", FocusInk(sdl.Color{R: 130, G: 205, B: 255, A: 255})
 	case isMusicPlaylistFile(entry.Name):
-		return "PL", sdl.Color{R: 255, G: 214, B: 120, A: 255}
+		return "PL", FocusInk(sdl.Color{R: 255, G: 214, B: 120, A: 255})
 	case isAudioFile(entry.Name):
-		return "AUD", sdl.Color{R: 167, G: 235, B: 160, A: 255}
+		return "AUD", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
 	case isMediaFile(entry.Name) || hasMediaExtension(entry.Path):
 		return "VID", ColorTextAccent()
 	case feArchiveKindOf(entry.Name) != feArchiveNone:
-		return "ZIP", sdl.Color{R: 224, G: 176, B: 255, A: 255}
+		return "ZIP", FocusInk(sdl.Color{R: 224, G: 176, B: 255, A: 255})
 	case ext == ".pdf":
-		return "PDF", sdl.Color{R: 255, G: 141, B: 141, A: 255}
+		return "PDF", FocusInk(sdl.Color{R: 255, G: 141, B: 141, A: 255})
 	case ext == ".epub" || ext == ".mobi" || ext == ".azw3":
-		return "BOOK", sdl.Color{R: 255, G: 141, B: 141, A: 255}
+		return "BOOK", FocusInk(sdl.Color{R: 255, G: 141, B: 141, A: 255})
 	case ext == ".sh" || ext == ".bash":
-		return "SH", sdl.Color{R: 167, G: 235, B: 160, A: 255}
+		return "SH", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
 	case ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".css" || ext == ".json":
 		return "WEB", ColorTextAccent()
 	case ext == ".apk":
-		return "APK", sdl.Color{R: 167, G: 235, B: 160, A: 255}
+		return "APK", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
 	case ext == ".txt" || ext == ".md" || ext == ".log" || ext == ".cfg" || ext == ".ini" || ext == ".xml" || ext == ".yaml" || ext == ".yml":
 		return "TXT", ColorTextSecondary()
 	}
@@ -1154,7 +1154,7 @@ func renderFilesRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, entr
 		// in its place instead of a second mark elsewhere on the row.
 		fillRoundedRect(renderer, chipX, chipY, chipW, chipH, 5,
 			sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 235})
-		drawFeTick(renderer, chipX+chipW/2, chipY+chipH/2, sdl.Color{R: 12, G: 16, B: 26, A: 255})
+		drawFeTick(renderer, chipX+chipW/2, chipY+chipH/2, contrastText(accentColor))
 	case entry.IsDir && entry.Name != "..":
 		fillRoundedRect(renderer, chipX, chipY, chipW, chipH, 5, sdl.Color{R: badgeInk.R, G: badgeInk.G, B: badgeInk.B, A: 40})
 		drawFeFolderIcon(renderer, chipX, chipY, badgeInk)

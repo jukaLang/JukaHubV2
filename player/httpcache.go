@@ -72,7 +72,15 @@ func (c *httpResponseCache) validators(url string) (etag, lastModified string) {
 	defer c.mu.Unlock()
 	e, ok := c.entries.get(url)
 	if !ok {
-		return "", ""
+		// Fall back to the disk cache so a previous process's validated copy
+		// can still revalidate this URL.
+		if de, ok := httpCacheDiskLoad(url); ok {
+			c.entries.put(url, de)
+			e, ok = c.entries.get(url)
+		}
+		if !ok {
+			return "", ""
+		}
 	}
 	return e.etag, e.lastModified
 }
@@ -82,6 +90,12 @@ func (c *httpResponseCache) body(url string) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries.get(url)
+	if !ok || len(e.body) == 0 {
+		if de, ok := httpCacheDiskLoad(url); ok {
+			c.entries.put(url, de)
+			e, ok = c.entries.get(url)
+		}
+	}
 	if !ok || len(e.body) == 0 {
 		return nil, false
 	}
@@ -103,11 +117,15 @@ func (c *httpResponseCache) store(url, etag, lastModified string, body []byte) {
 		// one is streamed rather than cached: either way the old copy belongs
 		// to a version that is gone.
 		c.entries.drop(url)
+		httpCacheDiskDrop(url)
 		return
 	}
 	copied := make([]byte, len(body))
 	copy(copied, body)
-	c.entries.put(url, httpCacheEntry{etag: etag, lastModified: lastModified, body: copied})
+	entry := httpCacheEntry{etag: etag, lastModified: lastModified, body: copied}
+	c.entries.put(url, entry)
+	// Persist to disk so a later process can revalidate without a full fetch.
+	go httpCacheDiskStore(url, entry)
 }
 
 // reset drops everything. Tests use it between cases; the app never needs it.
@@ -115,6 +133,7 @@ func (c *httpResponseCache) reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries.clear()
+	httpCacheDiskReset()
 }
 
 func (c *httpResponseCache) size() int {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -33,7 +34,7 @@ func TestSiteAppHosts(t *testing.T) {
 		"https://www.instagram.com/",
 		"https://instagram.com/",
 		"https://m.facebook.com/",
-		"https://mbasic.facebook.com/login",
+		"https://m.facebook.com/login",
 		"https://www.facebook.com/",
 	} {
 		if _, ok := siteAppForURL(raw); !ok {
@@ -65,7 +66,7 @@ func TestSiteAppHosts(t *testing.T) {
 
 func TestSiteAppMobileIdentity(t *testing.T) {
 	instagram, _ := url.Parse("https://www.instagram.com/")
-	facebook, _ := url.Parse("https://mbasic.facebook.com/")
+	facebook, _ := url.Parse("https://m.facebook.com/")
 	other, _ := url.Parse("https://example.com/")
 
 	for _, target := range []*url.URL{instagram, facebook} {
@@ -85,6 +86,43 @@ func TestSiteAppMobileIdentity(t *testing.T) {
 	browserChromePageIdentity(h, other, other)
 	if h.Get("User-Agent") != browserChromeUserAgent || h.Get("Sec-CH-UA-Mobile") != "?0" {
 		t.Errorf("other site identity = UA %q, Mobile %q; want desktop", h.Get("User-Agent"), h.Get("Sec-CH-UA-Mobile"))
+	}
+}
+
+func TestSiteAppScriptEnvironment(t *testing.T) {
+	instagram, _ := url.Parse("https://www.instagram.com/")
+	other, _ := url.Parse("https://example.com/")
+	for _, tc := range []struct {
+		u        *url.URL
+		wantUA   string
+		wantPlat string
+	}{
+		{instagram, browserChromeMobileUserAgent, "Linux armv8l"},
+		{other, webJSUserAgent, webJSPlatform()},
+	} {
+		s := &webJSSession{page: tc.u}
+		var cfg struct {
+			UserAgent string `json:"userAgent"`
+			Platform  string `json:"platform"`
+		}
+		if err := json.Unmarshal([]byte(s.configJSON()), &cfg); err != nil {
+			t.Fatalf("configJSON for %s: %v", tc.u, err)
+		}
+		if cfg.UserAgent != tc.wantUA || cfg.Platform != tc.wantPlat {
+			t.Errorf("%s script identity = UA %q, platform %q; want %q, %q", tc.u, cfg.UserAgent, cfg.Platform, tc.wantUA, tc.wantPlat)
+		}
+	}
+	// A site app's start page gets the longer script pass and call timeout;
+	// another page keeps the usual ones.
+	site := newWebJSSession(instagram, 0, webJSSiteAppBudget)
+	defer site.close()
+	if site.callTimeout != webJSSiteAppCallTimeout {
+		t.Errorf("Instagram script call timeout = %v, want %v", site.callTimeout, webJSSiteAppCallTimeout)
+	}
+	usual := newWebJSSession(other, 0, webJSBudget)
+	defer usual.close()
+	if usual.callTimeout != webJSCallTimeout {
+		t.Errorf("other page script call timeout = %v, want %v", usual.callTimeout, webJSCallTimeout)
 	}
 }
 

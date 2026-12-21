@@ -37,6 +37,7 @@ type startMenuState struct {
 	startOpen bool     // menu visible
 	group     int      // highlighted group in the rail
 	focus     int      // 0 = group rail, 1 = entries
+	qr        bool     // the pairing code at the foot of the rail has the focus
 	cursor    int      // highlighted entry inside the group
 	scroll    int      // first visible entry
 	enter     uiEnter  // drop-down + fade entrance
@@ -158,6 +159,11 @@ func startMenuDrawQR(renderer *sdl.Renderer, config *Config, caption *ttf.Font, 
 	fillRoundedRect(renderer, tile.X, tile.Y, tile.W, tile.H, max32(6, side/12), sdl.Color{R: 255, G: 255, B: 255, A: 255})
 	drawCompanionQR(renderer, insetRect(tile, module*2), core)
 	startMenuQRRect = tile
+	if tb.startOpen && tb.focus == 0 && tb.qr {
+		// The same accent ring the rail rows wear, around the tile so the
+		// white code keeps its quiet zone.
+		strokeRoundedRect(renderer, tile.X-3, tile.Y-3, tile.W+6, tile.H+6, max32(8, side/12), 2, glassAccent())
+	}
 	if caption != nil {
 		label := ellipsize(caption, "Scan: Phone Companion", railW)
 		lw, _ := measureText(caption, label)
@@ -334,8 +340,8 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: "Screen Share", icon: "V", action: func(c *Config) { openCastPanel(c) }},
 		// Site apps (siteapps.go): Instagram and Facebook in a mobile Browser
 		// container, pre-cached after the first frame.
-		{name: siteAppNameInstagram, icon: "I", glyph: "camera", action: func(c *Config) { siteAppOpen(c, siteAppIDInstagram) }},
-		{name: siteAppNameFacebook, icon: "F", glyph: "globe", action: func(c *Config) { siteAppOpen(c, siteAppIDFacebook) }},
+		{name: siteAppNameInstagram, icon: "I", glyph: "instagram", action: func(c *Config) { siteAppOpen(c, siteAppIDInstagram) }},
+		{name: siteAppNameFacebook, icon: "F", glyph: "facebook", action: func(c *Config) { siteAppOpen(c, siteAppIDFacebook) }},
 		// Say what to open (voicecmd.go); the phone's keyboard microphone works
 		// too, so the row stays on a device without a microphone.
 		{name: "Voice command", icon: "O", action: func(c *Config) { voiceOpen(c) }},
@@ -949,6 +955,10 @@ func startMenuHandleClick(x, y int32, config *Config) {
 		homeShowPairingQR()
 		return
 	}
+	if tb.focus == 0 && tb.qr {
+		// A click in the rail leaves the pairing code, like clicking a group.
+		tb.qr = false
+	}
 	for _, hit := range startMenuGroupHits {
 		if pointInRect(x, y, hit.rect) {
 			tb.group = hit.index
@@ -974,7 +984,7 @@ func startMenuToggle() {
 	tb.startOpen = !tb.startOpen
 	if tb.startOpen {
 		trophyEvent(tkStartMenu)
-		tb.group, tb.cursor, tb.scroll, tb.focus = 0, 0, 0, 1
+		tb.group, tb.cursor, tb.scroll, tb.focus, tb.qr = 0, 0, 0, 1, false
 		tb.enter.begin(uiClockMS(), uiMenuEnterMS)
 		// The top-bar overlays are exclusive: a dropdown behind the menu
 		// would swallow the D-pad as soon as the menu closed.
@@ -991,6 +1001,7 @@ func startMenuToggle() {
 // startMenuDismiss closes the Start menu.
 func startMenuDismiss() {
 	tb.startOpen = false
+	tb.qr = false
 }
 
 // startMenuNavigate moves the focused entry inside the current group.
@@ -1029,14 +1040,70 @@ func startMenuMoveGroup(d int, config *Config) {
 	if next != tb.group {
 		tb.group = next
 		tb.cursor, tb.scroll = 0, 0
+		tb.qr = false
 		PlayNavSound()
 	}
 }
 
+// startMenuRailLastGroup is the last group the rail draws, so Down reaches the
+// pairing code below it even when a short screen clips a group.
+func startMenuRailLastGroup(config *Config) int {
+	groups := startMenuGroups(config)
+	last := len(groups) - 1
+	if rows := startMenuGroupRows(); last >= rows {
+		last = rows - 1
+	}
+	if last < 0 {
+		last = 0
+	}
+	return last
+}
+
+// startMenuMoveUp / startMenuMoveDown walk the rail, the entries and the
+// pairing code under the rail. With the rail focused, Down at the last group
+// steps onto the code when it is drawn, and Up there returns to the last group.
+func startMenuMoveUp(config *Config) {
+	if !tb.startOpen {
+		return
+	}
+	if tb.focus != 0 {
+		startMenuNavigate(-1, config)
+		return
+	}
+	if tb.qr {
+		tb.qr = false
+		tb.group = startMenuRailLastGroup(config)
+		tb.cursor, tb.scroll = 0, 0
+		PlayNavSound()
+		return
+	}
+	startMenuMoveGroup(-1, config)
+}
+
+func startMenuMoveDown(config *Config) {
+	if !tb.startOpen {
+		return
+	}
+	if tb.focus != 0 {
+		startMenuNavigate(1, config)
+		return
+	}
+	if tb.qr {
+		return
+	}
+	if startMenuQRRect.W > 0 && tb.group >= startMenuRailLastGroup(config) {
+		tb.qr = true
+		PlayNavSound()
+		return
+	}
+	startMenuMoveGroup(1, config)
+}
+
 // startMenuFocusRail / startMenuFocusItems switch panes for Left/Right.
 func startMenuFocusRail() {
-	if tb.focus != 0 {
+	if tb.focus != 0 || tb.qr {
 		tb.focus = 0
+		tb.qr = false
 		PlayNavSound()
 	}
 }
@@ -1046,16 +1113,22 @@ func startMenuFocusItems(config *Config) {
 	if len(group.items) == 0 {
 		return
 	}
-	if tb.focus != 1 {
+	if tb.focus != 1 || tb.qr {
 		tb.focus = 1
+		tb.qr = false
 		tb.cursor, tb.scroll = 0, 0
 		PlayNavSound()
 	}
 }
 
 // startMenuActivate opens the focused entry, or steps into the list when the
-// rail holds the focus.
+// rail holds the focus. On the pairing code it enlarges the code like a click.
 func startMenuActivate(config *Config) {
+	if tb.focus == 0 && tb.qr {
+		startMenuDismiss()
+		homeShowPairingQR()
+		return
+	}
 	if tb.focus == 0 {
 		startMenuFocusItems(config)
 		return
@@ -1167,17 +1240,9 @@ func startMenuKeyOpen(e *sdl.KeyboardEvent, config *Config) bool {
 func ctrlStartMenu(e *sdl.ControllerButtonEvent, config *Config) bool {
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
-		if tb.focus == 0 {
-			startMenuMoveGroup(-1, config)
-		} else {
-			startMenuNavigate(-1, config)
-		}
+		startMenuMoveUp(config)
 	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
-		if tb.focus == 0 {
-			startMenuMoveGroup(1, config)
-		} else {
-			startMenuNavigate(1, config)
-		}
+		startMenuMoveDown(config)
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
 		startMenuFocusRail()
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:

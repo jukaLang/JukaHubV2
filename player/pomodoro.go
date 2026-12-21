@@ -149,11 +149,12 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 	cy := (headerBarHeight() + screenHeight - footerBarHeight()) / 2
 	r := int32(pomodoroArcRadius)
 
-	// Outer ring (track).
+	// Outer ring (track): the theme's glass tint, not one fixed navy.
 	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	for i := int32(0); i < 3; i++ {
-		renderer.SetDrawColor(40, 50, 65, uint8(80-i*20))
-		strokeCircle(renderer, cx, cy, r+i, sdl.Color{R: 40, G: 50, B: 65, A: uint8(80 - i*20)})
+		track := glassA(uint8(80 - i*20))
+		renderer.SetDrawColor(track.R, track.G, track.B, track.A)
+		strokeCircle(renderer, cx, cy, r+i, track)
 	}
 
 	// Progress arc.
@@ -165,21 +166,23 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 		progress = 1
 	}
 
-	// Color based on phase.
-	arcColor := sdl.Color{R: 80, G: 160, B: 255, A: 255} // work: blue
+	// Color based on phase: the theme's semantic tokens, so work, break and
+	// long break keep their meaning on every palette (and on a light page,
+	// where the old fixed blues and greens sat below 2:1).
+	arcColor := ColorAccent // work
 	phaseText := "WORK"
 	switch pom.phase {
 	case pomBreak:
-		arcColor = sdl.Color{R: 80, G: 220, B: 140, A: 255} // break: green
+		arcColor = ColorSuccess // break
 		phaseText = "BREAK"
 	case pomLongBreak:
-		arcColor = sdl.Color{R: 220, G: 160, B: 80, A: 255} // long break: gold
+		arcColor = ColorWarning // long break
 		phaseText = "LONG BREAK"
 	case pomPaused:
 		arcColor = WithAlpha(ColorTextTertiary(), 200)
 		phaseText = "PAUSED"
 	case pomIdle:
-		arcColor = sdl.Color{R: 80, G: 100, B: 140, A: 150}
+		arcColor = WithAlpha(ColorTextTertiary(), 150)
 		phaseText = "READY"
 	}
 
@@ -189,10 +192,10 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 			-math.Pi/2, -math.Pi/2+2*math.Pi*progress, arcColor)
 	}
 
-	// Inner fill (darker, makes it a ring).
-	innerFill := sdl.Color{R: 10, G: 14, B: 24, A: 255}
+	// Inner fill (the theme's surface, so it makes a ring on any page).
+	innerFill := ColorSurfaceAlt
 	if pom.phase == pomPaused {
-		innerFill = sdl.Color{R: 14, G: 18, B: 28, A: 255}
+		innerFill = ColorSurface
 	}
 	fillCircle(renderer, cx, cy, r-7, innerFill)
 
@@ -203,7 +206,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 		lx := cx - int32(lw)/2
 		ly := cy - r - 36
 		renderText(renderer, config, font, phaseText,
-			sdl.Color{R: arcColor.R, G: arcColor.G, B: arcColor.B, A: 200}, lx, ly)
+			WithAlpha(TextInk(arcColor), 200), lx, ly)
 	}
 
 	// Large time display in center.
@@ -256,7 +259,7 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 	dotY := cy + r + 52
 	for i := 0; i < pomodoroSessionsBeforeLong; i++ {
 		dx := startDotX + int32(i)*dotGap
-		col := sdl.Color{R: 50, G: 60, B: 80, A: 150}
+		col := glassA(150)
 		if i < pom.sessions {
 			col = arcColor
 			col.A = 220

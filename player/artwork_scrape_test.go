@@ -9,10 +9,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -262,6 +264,180 @@ func TestArtworkIndexRefreshesStaleCopy(t *testing.T) {
 	}
 	if got, ok := idx.match("Fresh Game"); !ok || got != "Fresh Game (USA)" {
 		t.Errorf("match(Fresh Game) = %q, %v; want Fresh Game (USA)", got, ok)
+	}
+}
+
+func TestLaunchBoxSearchTitleDropsPunctuation(t *testing.T) {
+	cases := map[string]string{
+		"Pokemon - Red Version":                    "Pokemon Red Version",
+		"The Legend of Zelda - A Link to the Past": "The Legend of Zelda A Link to the Past",
+		"Spider-Man":                          "Spider Man",
+		"Sonic & Knuckles":                    "Sonic & Knuckles",
+		"  Mega   Man - Dr. Wily's Revenge  ": "Mega Man Dr Wily s Revenge",
+	}
+	for in, want := range cases {
+		if got := launchBoxSearchTitle(in); got != want {
+			t.Errorf("launchBoxSearchTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestArtworkGitHubMirrorFallback covers the public thumbnail server being
+// empty: the picture names come from one GitHub tree call, titles and snaps
+// are cached beside box arts from the same call, the PNGs come from GitHub
+// raw, and a failed mirror is not filed as a missing cover.
+func TestArtworkGitHubMirrorFallback(t *testing.T) {
+	oldDir := artworkIndexDir
+	oldPublic, oldAPI, oldRaw := artworkPublicLibretroBase, artworkGitHubAPIBase, artworkGitHubRawBase
+	dir := t.TempDir()
+	artworkIndexDir = func() string { return dir }
+	defer func() {
+		artworkIndexDir = oldDir
+		artworkPublicLibretroBase, artworkGitHubAPIBase, artworkGitHubRawBase = oldPublic, oldAPI, oldRaw
+		artworkIndexes.Lock()
+		artworkIndexes.byKey, artworkIndexes.order = nil, nil
+		artworkIndexes.failed, artworkIndexes.empty, artworkIndexes.stale = nil, nil, nil
+		artworkIndexes.loading = nil
+		artworkIndexes.Unlock()
+	}()
+	artworkIndexes.Lock()
+	artworkIndexes.byKey, artworkIndexes.order = nil, nil
+	artworkIndexes.failed, artworkIndexes.empty, artworkIndexes.stale = nil, nil, nil
+	artworkIndexes.loading = nil
+	artworkIndexes.Unlock()
+
+	good := testCoverPNG(t)
+	var treeHits, rawHits atomic.Int32
+	var failRaw atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/git/trees/master"):
+			treeHits.Add(1)
+			if r.URL.Query().Get("recursive") != "1" {
+				t.Errorf("tree request missing recursive=1: %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"truncated":false,"tree":[
+				{"path":"Named_Boxarts/Advance Wars (USA).png"},
+				{"path":"Named_Titles/Advance Wars (USA).png"},
+				{"path":"Named_Boxarts/Other (Japan).png"},
+				{"path":"README.md"}]}`))
+		case strings.HasPrefix(r.URL.Path, "/libretro-thumbnails/Nintendo_-_Game_Boy/master/Named_Boxarts/"):
+			rawHits.Add(1)
+			if failRaw.Load() {
+				http.Error(w, "busy", http.StatusServiceUnavailable)
+				return
+			}
+			if r.URL.Path != "/libretro-thumbnails/Nintendo_-_Game_Boy/master/Named_Boxarts/Advance Wars (USA).png" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(good)
+		default:
+			http.NotFound(w, r) // the empty thumbnail server
+		}
+	}))
+	defer srv.Close()
+	artworkPublicLibretroBase, artworkGitHubAPIBase, artworkGitHubRawBase = srv.URL, srv.URL, srv.URL
+
+	ctx := context.Background()
+	idx, err := artworkIndexOf(ctx, srv.Client(), srv.URL, "Nintendo - Game Boy", artworkBoxarts)
+	if err != nil || idx == nil {
+		t.Fatalf("GitHub box-art list = %v, %v; want a list", idx, err)
+	}
+	if got, ok := idx.match("Advance Wars (USA)"); !ok || got != "Advance Wars (USA)" {
+		t.Errorf("GitHub list match = %q, %v; want Advance Wars (USA)", got, ok)
+	}
+	if treeHits.Load() != 1 || rawHits.Load() != 0 {
+		t.Errorf("after box-art list: tree=%d raw=%d, want tree=1 raw=0", treeHits.Load(), rawHits.Load())
+	}
+	// Its titles list came from the same tree call and is now on the card.
+	if _, err := artworkIndexOf(ctx, srv.Client(), srv.URL, "Nintendo - Game Boy", artworkTitles); err != nil {
+		t.Fatalf("titles list from GitHub cache: %v", err)
+	}
+	if treeHits.Load() != 1 {
+		t.Errorf("titles list asked GitHub again: tree=%d, want 1", treeHits.Load())
+	}
+	data, err := artworkDownloadCover(ctx, srv.Client(), srv.URL, "Nintendo - Game Boy", "Advance Wars (USA)")
+	if err != nil || !bytes.Equal(data, good) {
+		t.Fatalf("GitHub cover = %d bytes, %v; want the PNG", len(data), err)
+	}
+	if rawHits.Load() != 1 {
+		t.Errorf("cover download raw hits = %d, want 1", rawHits.Load())
+	}
+	if _, err := artworkDownloadCover(ctx, srv.Client(), srv.URL, "Nintendo - Game Boy", "Missing (USA)"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing cover error = %v, want os.ErrNotExist", err)
+	}
+	failRaw.Store(true)
+	if _, err := artworkDownloadCover(ctx, srv.Client(), srv.URL, "Nintendo - Game Boy", "Advance Wars (USA)"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed mirror + missing server error = %v, want a non-miss failure", err)
+	}
+}
+
+// TestArtworkDownloadFallsBackToPlainHTTP covers the certificate-error path for
+// covers: the thumbnail server is still asked as base + relative path, so a
+// certificate failure switches its picture downloads to plain http as lists are.
+func TestArtworkDownloadFallsBackToPlainHTTP(t *testing.T) {
+	oldPlain := artworkPlainHTTP.Load()
+	oldHold := artworkGitHubHoldUntil.Load()
+	artworkPlainHTTP.Store(false)
+	artworkGitHubHoldUntil.Store(0)
+	defer func() {
+		artworkPlainHTTP.Store(oldPlain)
+		artworkGitHubHoldUntil.Store(oldHold)
+		artworkIndexes.Lock()
+		artworkIndexes.byKey, artworkIndexes.order = nil, nil
+		artworkIndexes.failed, artworkIndexes.empty, artworkIndexes.stale = nil, nil, nil
+		artworkIndexes.loading = nil
+		artworkIndexes.Unlock()
+	}()
+	good := testCoverPNG(t)
+	var httpsHits, plainHits, rawHits atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var status int
+		var body []byte
+		switch {
+		case r.URL.Host == "raw.githubusercontent.com":
+			rawHits.Add(1)
+			status = http.StatusNotFound
+		case r.URL.Host == "thumbnails.libretro.com" && r.URL.Scheme == "https":
+			httpsHits.Add(1)
+			return nil, x509.UnknownAuthorityError{}
+		case r.URL.Host == "thumbnails.libretro.com" && r.URL.Scheme == "http":
+			plainHits.Add(1)
+			status, body = http.StatusOK, good
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			status = http.StatusNotFound
+		}
+		return &http.Response{
+			StatusCode: status,
+			Body:       io.NopCloser(bytes.NewReader(body)),
+			Header:     make(http.Header),
+			Request:    r,
+		}, nil
+	})}
+	data, err := artworkDownloadCover(context.Background(), client, "https://thumbnails.libretro.com", "Nintendo - Game Boy", "Advance Wars (USA)")
+	if err != nil || !bytes.Equal(data, good) {
+		t.Fatalf("plain-http cover = %d bytes, %v; want the PNG", len(data), err)
+	}
+	if httpsHits.Load() != 1 || plainHits.Load() != 1 || rawHits.Load() != 1 {
+		t.Errorf("hits https=%d plain=%d raw=%d, want 1 each", httpsHits.Load(), plainHits.Load(), rawHits.Load())
+	}
+	if !artworkPlainHTTP.Load() {
+		t.Error("certificate failure did not switch the thumbnail server to plain http")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestArtworkGitHubRepoOverrides(t *testing.T) {
+	if got := artworkGitHubRepo("Atari - 8-bit"); got != "Atari_-_8-bit_Family" {
+		t.Errorf("Atari repo = %q", got)
+	}
+	if got := artworkGitHubRepo("Nintendo - Super Nintendo Entertainment System"); got != "Nintendo_-_Super_Nintendo_Entertainment_System" {
+		t.Errorf("SNES repo = %q", got)
 	}
 }
 

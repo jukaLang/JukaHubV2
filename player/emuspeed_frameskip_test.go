@@ -317,25 +317,74 @@ func TestDolphinFrameskipAppliesAndRevertsAroundALaunch(t *testing.T) {
 	})
 }
 
-func TestDolphinFrameskipAutomaticWritesNothing(t *testing.T) {
-	dir := raScopeTestSetup(t)
-	launcher, _, opt := clockTestInstall(t)
-	clockTestHandheld(t, socA133P)
-	clockTestLaunch(t)
-	appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{
-		dolphinSpeedSetting: dolphinSpeedOwn, dolphinFrameskipKey: dolphinFrameskipAuto,
-	}}}
-	pre := raScopeRead(t, opt)
-	game := libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
-
-	dolphinSpeedPrepare(launcher, game)
-
-	if got := raScopeRead(t, opt); got != pre {
-		t.Fatalf("Automatic at Dolphin's own changed the file:\n%s", got)
+// TestDolphinFrameskipAutomaticAtOwn: at Dolphin's own speed level with frame
+// skipping Automatic, the launch writes no speed trade or clock of its own.
+// With Faster game loading on (the default) it does write Dolphin's loading
+// options; with that setting off it writes nothing at all.
+func TestDolphinFrameskipAutomaticAtOwn(t *testing.T) {
+	game := func(opt string) libraryGame {
+		return libraryGame{Title: "A GameCube game", System: "GameCube", Path: filepath.Join(filepath.Dir(opt), "game.iso")}
 	}
-	if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err == nil {
-		t.Error("Automatic at Dolphin's own wrote a launch journal")
-	}
+
+	t.Run("Faster loading writes only the loading options", func(t *testing.T) {
+		raScopeTestSetup(t)
+		launcher, _, opt := clockTestInstall(t)
+		clockTestHandheld(t, socA133P)
+		clockTestLaunch(t)
+		appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{
+			dolphinSpeedSetting: dolphinSpeedOwn, dolphinFrameskipKey: dolphinFrameskipAuto,
+		}}}
+		pre := raScopeRead(t, opt)
+
+		dolphinSpeedPrepare(launcher, game(opt))
+
+		applied := raScopeRead(t, opt)
+		for _, want := range []string{
+			`dolphin_fast_disc_speed = "enabled"`,
+			`dolphin_skip_gc_bios = "enabled"`,
+			`dolphin_disc_based_games_boot_to_wii_menu = "disabled"`,
+		} {
+			if !strings.Contains(applied, want) {
+				t.Errorf("Faster game loading at Dolphin's own did not write %s:\n%s", want, applied)
+			}
+		}
+		for _, notWant := range []string{"dolphin_vi_skip", "dolphin_cpu_core", "dolphin_efb_scale"} {
+			if strings.Contains(applied, notWant) {
+				t.Errorf("Dolphin's own speed level wrote a speed trade %s:\n%s", notWant, applied)
+			}
+		}
+		// The clock line in the file is the one clockTestInstall wrote; the
+		// launch must not add or rewrite it.
+		if strings.Count(applied, "dolphin_cpu_clock_rate") != strings.Count(pre, "dolphin_cpu_clock_rate") {
+			t.Errorf("Dolphin's own speed level changed the CPU clock line:\n%s", applied)
+		}
+		if n := raScopeRestoreNow(t); n == 0 {
+			t.Fatal("the launch wrote loading options but the restore restored nothing")
+		}
+		if got := raScopeRead(t, opt); got != pre {
+			t.Fatalf("after the launch the file is\n%q\nwant its pre-launch bytes\n%q", got, pre)
+		}
+	})
+
+	t.Run("With Faster loading off writes nothing", func(t *testing.T) {
+		dir := raScopeTestSetup(t)
+		launcher, _, opt := clockTestInstall(t)
+		clockTestHandheld(t, socA133P)
+		clockTestLaunch(t)
+		appConfig = &Config{Variables: Variables{Custom: map[string]interface{}{
+			dolphinSpeedSetting: dolphinSpeedOwn, dolphinFrameskipKey: dolphinFrameskipAuto, fastLoadKey: false,
+		}}}
+		pre := raScopeRead(t, opt)
+
+		dolphinSpeedPrepare(launcher, game(opt))
+
+		if got := raScopeRead(t, opt); got != pre {
+			t.Fatalf("Automatic at Dolphin's own with Faster loading off changed the file:\n%s", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, raScopeJournalName)); err == nil {
+			t.Error("Automatic at Dolphin's own with Faster loading off wrote a launch journal")
+		}
+	})
 }
 
 func TestPS2CycleSkipAppliesAndRevertsAroundALaunch(t *testing.T) {

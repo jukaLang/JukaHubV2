@@ -395,3 +395,73 @@ func TestPatchModalDpadChoosesBothButtons(t *testing.T) {
 		t.Fatalf("A on Cancel left modal %+v", patchModal)
 	}
 }
+
+// The Start menu's pairing code is a button: with the rail focused, Down
+// past the last group focuses it, Up returns to the rail, Right/Left leave it,
+// A enlarges it and the keyboard arrows follow the same path.
+func TestStartMenuDpadReachesPairingCode(t *testing.T) {
+	oldTB, oldQRRect := tb, startMenuQRRect
+	oldZoom, oldCompanion := qrZoom, companion
+	oldBorrow, oldGive := qrZoomBorrowBrightness, qrZoomGiveBackBrightness
+	defer func() {
+		tb, startMenuQRRect = oldTB, oldQRRect
+		qrZoom, companion = oldZoom, oldCompanion
+		qrZoomBorrowBrightness, qrZoomGiveBackBrightness = oldBorrow, oldGive
+	}()
+	cfg := &Config{}
+	last := startMenuRailLastGroup(cfg)
+	tb = startMenuState{startOpen: true, focus: 0, group: last}
+	startMenuQRRect = sdl.Rect{X: 20, Y: 400, W: 120, H: 120}
+
+	if !ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_DPAD_DOWN), cfg) || !tb.qr || tb.group != last {
+		t.Fatalf("Down at the last group gave qr=%v group=%d, want true/%d", tb.qr, tb.group, last)
+	}
+	ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_DPAD_DOWN), cfg)
+	if !tb.qr {
+		t.Fatal("Down on the pairing code moved off it")
+	}
+	ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_DPAD_UP), cfg)
+	if tb.qr || tb.focus != 0 || tb.group != last {
+		t.Fatalf("Up from the pairing code gave qr=%v focus=%d group=%d", tb.qr, tb.focus, tb.group)
+	}
+
+	// Right leaves the code for the entries; Left and L1 from the code go back
+	// to the rail instead of being swallowed.
+	tb.qr, tb.focus = true, 0
+	ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_DPAD_RIGHT), cfg)
+	if tb.focus != 1 || tb.qr {
+		t.Fatalf("Right from the pairing code gave focus=%d qr=%v", tb.focus, tb.qr)
+	}
+	tb.qr, tb.focus = true, 0
+	ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_DPAD_LEFT), cfg)
+	if tb.focus != 0 || tb.qr {
+		t.Fatalf("Left from the pairing code gave focus=%d qr=%v", tb.focus, tb.qr)
+	}
+	tb.qr, tb.focus = true, 0
+	startMenuShoulder(padL1, cfg)
+	if tb.focus != 1 || tb.qr {
+		t.Fatalf("L1 from the pairing code gave focus=%d qr=%v", tb.focus, tb.qr)
+	}
+
+	// The keyboard arrows share the path.
+	tb = startMenuState{startOpen: true, focus: 0, group: last}
+	startMenuMoveDown(cfg)
+	if !tb.qr {
+		t.Fatal("keyboard Down did not reach the pairing code")
+	}
+	startMenuMoveUp(cfg)
+	if tb.qr || tb.group != last {
+		t.Fatalf("keyboard Up from the pairing code gave qr=%v group=%d", tb.qr, tb.group)
+	}
+
+	// A on the code closes the menu and opens the full-screen QR card.
+	companion.qr = [][]bool{{true, false}, {false, true}}
+	qrZoom = qrZoomState{}
+	qrZoomBorrowBrightness = func(int) bool { return false }
+	qrZoomGiveBackBrightness = func() {}
+	tb = startMenuState{startOpen: true, focus: 0, group: last, qr: true}
+	ctrlStartMenu(padDown(sdl.CONTROLLER_BUTTON_A), cfg)
+	if tb.startOpen || !qrZoom.open || qrZoom.title != "Phone Companion" {
+		t.Fatalf("A on the pairing code left open=%v zoom=%+v", tb.startOpen, qrZoom)
+	}
+}

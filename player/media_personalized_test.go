@@ -4,8 +4,10 @@ package main
 // and hidden-pick store, without SDL or the network.
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,8 +75,8 @@ func TestMediaTasteProfileLearnsAndIgnoresNonYouTube(t *testing.T) {
 	if !chans[mediaTestChannelA] || !chans[mediaTestChannelS] {
 		t.Fatalf("channels = %+v, want watched channel and subscribed channel", prof.Channels)
 	}
-	if len(prof.Queries) == 0 || !strings.Contains(strings.ToLower(prof.Queries[0]), "rust") {
-		t.Fatalf("queries = %v, want a rust topic query", prof.Queries)
+	if len(prof.Queries) == 0 || prof.Queries[0] != "rust ownership" {
+		t.Fatalf("queries = %v, want the recent search first", prof.Queries)
 	}
 	for _, q := range prof.Queries {
 		if strings.Contains(q, "watch?v=") {
@@ -104,6 +106,25 @@ func TestMediaTasteSignatureTracksInputChanges(t *testing.T) {
 	}, nil, nil, nil)
 	if a.sig != c.sig {
 		t.Fatal("same inputs gave different profile signatures")
+	}
+}
+
+// Recent searches lead the topic queries: with two watched or saved videos,
+// a search still becomes a fetched topic instead of being pushed out by the
+// seed titles.
+func TestMediaTasteQueriesPreferRecentSearches(t *testing.T) {
+	saved := FavoritesStore{
+		Videos: []FavoriteItem{
+			mediaTestFavItem(mediaTestYouTubeVideo(mediaTestVidID(1), "Rust compiler", "Code", mediaTestChannelA)),
+			mediaTestFavItem(mediaTestYouTubeVideo(mediaTestVidID(2), "Cooking pasta", "Chef", mediaTestChannelB)),
+		},
+	}
+	prof := mediaTasteBuild(saved, nil, []string{"mechanical keyboards"}, nil)
+	if len(prof.Queries) == 0 || prof.Queries[0] != "mechanical keyboards" {
+		t.Fatalf("queries = %v, want the recent search first", prof.Queries)
+	}
+	if len(prof.Queries) > mediaTasteFetchQueries {
+		t.Fatalf("queries = %v, want at most %d", prof.Queries, mediaTasteFetchQueries)
 	}
 }
 
@@ -173,7 +194,7 @@ func TestMediaPersonalFilterHonoursContentBlocks(t *testing.T) {
 	blockedLive.Live = true
 	good := mediaTestYouTubeVideo(mediaTestVidID(4), "Workshop tour", "Other", mediaTestChannelB)
 	prof := mediaTasteProfile{Active: true}
-	filter := mediaPersonalFilterFor(mediaCardContext{}, nil, rules)
+	filter := mediaPersonalFilterFor(mediaCardContext{}, nil, nil, rules)
 	picked := mediaPersonalPick(prof, []VideoInfo{blockedChannel, blockedWord, blockedLive, good}, filter, nil, 12)
 	if len(picked) != 1 || mediaYouTubeID(picked[0]) != mediaTestVidID(4) {
 		t.Fatalf("picks = %+v, want only the unblocked video", picked)
@@ -283,6 +304,11 @@ func TestMediaPersonalSelectDedupesAcrossRows(t *testing.T) {
 		mediaTestYouTubeVideo(mediaTestVidID(15), "Holiday diary", "Other", mediaTestChannelB),
 		mediaTestYouTubeVideo(mediaTestVidID(16), "Fresh upload", "Alpha", mediaTestChannelA),
 	}
+	topic := []VideoInfo{
+		mediaTestYouTubeVideo(mediaTestVidID(15), "Holiday diary", "Other", mediaTestChannelB),
+		mediaTestYouTubeVideo(mediaTestVidID(17), "Rust async runtime", "Other", mediaTestChannelB),
+		mediaTestYouTubeVideo(mediaTestVidID(18), "Rust futures", "Other", mediaTestChannelB),
+	}
 	feed := mediaPersonalFeed{
 		Candidates:       candidates,
 		BecauseSeedID:    mediaTestVidID(99),
@@ -291,6 +317,8 @@ func TestMediaPersonalSelectDedupesAcrossRows(t *testing.T) {
 		ChannelID:        mediaTestChannelA,
 		ChannelName:      "Alpha",
 		Channel:          channel,
+		TopicQuery:       "rust async",
+		Topic:            topic,
 	}
 	sec := mediaPersonalSelect(prof, feed, mediaPersonalFilter{})
 	if len(sec.Picks) != 12 {
@@ -301,6 +329,10 @@ func TestMediaPersonalSelectDedupesAcrossRows(t *testing.T) {
 	}
 	if len(sec.Channel) != 1 || mediaYouTubeID(sec.Channel[0]) != mediaTestVidID(16) {
 		t.Fatalf("channel row = %+v, want the one non-duplicate upload", sec.Channel)
+	}
+	if len(sec.Topic) != 2 || mediaYouTubeID(sec.Topic[0]) != mediaTestVidID(17) ||
+		mediaYouTubeID(sec.Topic[1]) != mediaTestVidID(18) || sec.TopicQuery != "rust async" {
+		t.Fatalf("topic row = %+v (%q), want the two non-duplicate topic videos", sec.Topic, sec.TopicQuery)
 	}
 	seen := map[string]string{}
 	check := func(row string, vids []VideoInfo) {
@@ -315,6 +347,7 @@ func TestMediaPersonalSelectDedupesAcrossRows(t *testing.T) {
 	check("picked", sec.Picks)
 	check("because", sec.Because)
 	check("channel", sec.Channel)
+	check("topic", sec.Topic)
 	if sec.BecauseSeedID != feed.BecauseSeedID || sec.BecauseSeedTitle != feed.BecauseSeedTitle {
 		t.Fatalf("because seed = %q/%q, want %q/%q", sec.BecauseSeedID, sec.BecauseSeedTitle, feed.BecauseSeedID, feed.BecauseSeedTitle)
 	}
@@ -343,6 +376,14 @@ func TestMediaPersonalRowsStates(t *testing.T) {
 	if len(rows) != 1 || rows[0].kind != mediaRowPicked || !strings.Contains(rows[0].empty, "train your picks") {
 		t.Fatalf("no-signal rows = %+v, want Picked hint", rows)
 	}
+	// A hidden channel that was the only signal keeps Reset hidden picks
+	// reachable even though the profile is now inactive.
+	cfg.Variables.Custom[mediaHiddenChannelsKey] = []string{mediaTestChannelA + "|Alpha"}
+	rows = mediaPersonalRows(cfg, ctx)
+	if len(rows) != 2 || rows[1].kind != mediaRowTune || len(rows[1].chips) != 1 || rows[1].chips[0] != mediaTuneReset {
+		t.Fatalf("inactive profile with a hidden channel = %+v, want a Tune row with Reset hidden picks", rows)
+	}
+	cfg.Variables.Custom[mediaHiddenChannelsKey] = nil
 
 	mediaPersonal.profile = mediaTasteProfile{Terms: []mediaTasteTerm{{Term: "rust", Weight: 1}}, Active: true}
 	mediaPersonal.loading = true
@@ -367,6 +408,11 @@ func TestMediaPersonalRowsStates(t *testing.T) {
 		ChannelID:        mediaTestChannelA,
 		ChannelName:      "Alpha",
 		Channel:          []VideoInfo{mediaTestYouTubeVideo(mediaTestVidID(3), "Rust news", "Alpha", mediaTestChannelA)},
+		TopicQuery:       "rust async",
+		Topic: []VideoInfo{
+			mediaTestYouTubeVideo(mediaTestVidID(4), "Rust async", "Beta", mediaTestChannelB),
+			mediaTestYouTubeVideo(mediaTestVidID(5), "Rust futures", "Beta", mediaTestChannelB),
+		},
 	}
 	mediaPersonal.profile = mediaTasteProfile{
 		Terms:    []mediaTasteTerm{{Term: "rust", Weight: 1.0}},
@@ -374,8 +420,8 @@ func TestMediaPersonalRowsStates(t *testing.T) {
 		Active:   true,
 	}
 	rows = mediaPersonalRows(cfg, ctx)
-	if len(rows) != 4 {
-		t.Fatalf("rows = %d, want Picked + Because + More from + Tune: %+v", len(rows), rows)
+	if len(rows) != 5 {
+		t.Fatalf("rows = %d, want Picked + Because + More from + More about + Tune: %+v", len(rows), rows)
 	}
 	if rows[0].kind != mediaRowPicked || len(rows[0].cards) != 1 {
 		t.Fatalf("picked row = %+v", rows[0])
@@ -386,20 +432,34 @@ func TestMediaPersonalRowsStates(t *testing.T) {
 	if rows[2].kind != mediaRowChannel || rows[2].title != "More from Alpha" || rows[2].key != "channel:"+mediaTestChannelA {
 		t.Fatalf("channel row = %+v", rows[2])
 	}
-	if rows[1].cards[0].title == "" || rows[2].cards[0].title == "" {
+	if rows[3].kind != mediaRowTopic || rows[3].title != "More about rust async" || rows[3].key != "topic:rust async" || len(rows[3].cards) != 2 {
+		t.Fatalf("topic row = %+v, want More about rust async with two cards", rows[3])
+	}
+	if rows[1].cards[0].title == "" || rows[2].cards[0].title == "" || rows[3].cards[0].title == "" {
 		t.Fatal("personal cards lost their titles")
 	}
-	if rows[3].kind != mediaRowTune || len(rows[3].chips) != 1 || rows[3].chips[0] != mediaTuneRefresh {
-		t.Fatalf("tune row = %+v, want only Refresh picks without hidden videos", rows[3])
+	if rows[4].kind != mediaRowTune || len(rows[4].chips) != 1 || rows[4].chips[0] != mediaTuneRefresh {
+		t.Fatalf("tune row = %+v, want only Refresh picks without hidden videos", rows[4])
 	}
-	cfg.Variables.Custom[mediaHiddenVideosKey] = []string{mediaTestVidID(5)}
+	cfg.Variables.Custom[mediaHiddenVideosKey] = []string{mediaTestVidID(6)}
 	rows = mediaPersonalRows(cfg, ctx)
-	if len(rows) != 4 || len(rows[3].chips) != 2 || rows[3].chips[1] != mediaTuneReset {
+	if len(rows) != 5 || len(rows[4].chips) != 2 || rows[4].chips[1] != mediaTuneReset {
 		t.Fatalf("tune row with hidden = %+v, want Refresh picks and Reset hidden picks", rows)
 	}
+	// A hidden channel alone also offers Reset hidden picks.
+	cfg.Variables.Custom[mediaHiddenVideosKey] = nil
+	cfg.Variables.Custom[mediaHiddenChannelsKey] = []string{mediaTestChannelA + "|Alpha", mediaTestChannelB + "|Beta"}
+	rows = mediaPersonalRows(cfg, ctx)
+	if len(rows) == 0 || rows[0].kind != mediaRowPicked || !strings.Contains(rows[0].empty, "Reset hidden picks") {
+		t.Fatalf("all-hidden-channel rows = %+v, want a hint naming Reset hidden picks", rows)
+	}
+	if len(rows[len(rows)-1].chips) != 2 || rows[len(rows)-1].chips[1] != mediaTuneReset {
+		t.Fatalf("tune row with hidden channel = %+v, want Reset hidden picks", rows[len(rows)-1])
+	}
+	cfg.Variables.Custom[mediaHiddenChannelsKey] = nil
 	// Hiding every candidate explains how to bring picks back instead of
 	// claiming the user is caught up.
-	cfg.Variables.Custom[mediaHiddenVideosKey] = []string{mediaTestVidID(1), mediaTestVidID(2), mediaTestVidID(3), mediaTestVidID(4)}
+	cfg.Variables.Custom[mediaHiddenVideosKey] = []string{mediaTestVidID(1), mediaTestVidID(2), mediaTestVidID(3), mediaTestVidID(4), mediaTestVidID(5)}
 	mediaPersonal.feed.Candidates = append(mediaPersonal.feed.Candidates,
 		mediaTestYouTubeVideo(mediaTestVidID(4), "Rust tips", "Alpha", mediaTestChannelA))
 	rows = mediaPersonalRows(cfg, ctx)
@@ -457,5 +517,185 @@ func TestMediaRowCountLabelPicked(t *testing.T) {
 	}
 	if got := mediaRowCountLabel(mediaRowPicked, 1); got != "1 pick" {
 		t.Fatalf("picked count = %q, want 1 pick", got)
+	}
+}
+
+// "Don't recommend this channel" hides the channel's videos from the picks,
+// removes it from the history, favorites and subscriptions the profile learns
+// from, and "Reset hidden picks" clears both hidden videos and hidden
+// channels.
+func TestMediaHiddenChannelsFilterAndReset(t *testing.T) {
+	oldPersonal, oldBuiltAt := mediaPersonal, mediaHub.builtAt
+	t.Cleanup(func() {
+		mediaPersonal = oldPersonal
+		mediaHub.builtAt = oldBuiltAt
+	})
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{}
+	alpha := mediaTestYouTubeVideo(mediaTestVidID(1), "Alpha weekly", "Alpha", mediaTestChannelA)
+	beta := mediaTestYouTubeVideo(mediaTestVidID(2), "Beta weekly", "Beta", mediaTestChannelB)
+	card := mediaCard{video: alpha}
+
+	if !mediaHubHideChannel(cfg, card) {
+		t.Fatal("hiding a channel card did not store anything")
+	}
+	if mediaHubHideChannel(cfg, card) {
+		t.Fatal("hiding the same channel twice was stored again")
+	}
+	hidden := mediaHiddenChannelsFromConfig(cfg)
+	if len(hidden) != 1 || hidden[0].ID != mediaTestChannelA || hidden[0].Name != "Alpha" {
+		t.Fatalf("stored hidden channels = %+v, want Alpha with its id", hidden)
+	}
+
+	// Ranking drops the hidden channel's videos and keeps the other channel,
+	// even when that other channel has the same name but a different id.
+	sameNameOtherID := mediaTestYouTubeVideo(mediaTestVidID(4), "Other weekly", "Alpha", mediaTestChannelS)
+	filter := mediaPersonalFilterFor(mediaCardContext{}, nil, hidden, contentBlockRules{})
+	picked := mediaPersonalPick(mediaTasteProfile{Active: true}, []VideoInfo{alpha, beta, sameNameOtherID}, filter, nil, 12)
+	seen := map[string]bool{}
+	for _, v := range picked {
+		seen[mediaYouTubeID(v)] = true
+	}
+	if len(picked) != 2 || seen[mediaYouTubeID(alpha)] || !seen[mediaYouTubeID(beta)] || !seen[mediaYouTubeID(sameNameOtherID)] {
+		t.Fatalf("picks = %+v, want the other channel and the same-name channel with another id, not the hidden channel", picked)
+	}
+
+	// History, favorites and subscriptions from the hidden channel no longer
+	// teach the profile.
+	saved := FavoritesStore{
+		Recent: []FavoriteItem{mediaTestFavItem(alpha)},
+		Videos: []FavoriteItem{mediaTestFavItem(alpha), mediaTestFavItem(beta)},
+	}
+	filtered := mediaTasteFilterSavedChannels(saved, hidden)
+	if len(filtered.Recent) != 0 || len(filtered.Videos) != 1 || mediaYouTubeID(filtered.Videos[0].Data.(VideoInfo)) != mediaYouTubeID(beta) {
+		t.Fatalf("saved for profile = %+v, want only the other channel's video", filtered)
+	}
+	subs := mediaTasteFilterSubsChannels([]ytSub{{ID: mediaTestChannelA, Name: "Alpha"}, {ID: mediaTestChannelB, Name: "Beta"}}, hidden)
+	if len(subs) != 1 || subs[0].ID != mediaTestChannelB {
+		t.Fatalf("subscriptions for profile = %+v, want only the other channel", subs)
+	}
+
+	// A card with only a channel name still can be hidden.
+	nameOnly := VideoInfo{ID: mediaTestVidID(3), Title: "Other", Channel: "Other", Uploader: "Other"}
+	if !mediaHubHideChannel(cfg, mediaCard{video: nameOnly}) {
+		t.Fatal("hiding a name-only channel card did not store anything")
+	}
+	if got := mediaHiddenChannelsFromConfig(cfg); len(got) != 2 {
+		t.Fatalf("stored hidden channels = %+v, want two", got)
+	}
+
+	// Reset clears both lists; hidden channels alone also offer the chip.
+	cfg.Variables.Custom[mediaHiddenVideosKey] = []string{mediaTestVidID(9)}
+	mediaHubResetHidden(cfg)
+	if _, ok := cfg.Variables.Custom[mediaHiddenVideosKey]; ok {
+		t.Fatal("Reset hidden picks left hidden videos behind")
+	}
+	if got := mediaHiddenChannelsFromConfig(cfg); len(got) != 0 {
+		t.Fatalf("Reset hidden picks left hidden channels behind: %+v", got)
+	}
+
+	// The stored list is deduped and capped; the newest entry stays.
+	cfg.Variables.Custom[mediaHiddenChannelsKey] = []interface{}{
+		mediaTestChannelA + "|Alpha", "not a channel|", []interface{}{},
+		mediaTestChannelA + "|Alpha", mediaTestChannelB + "|Beta",
+	}
+	if got := mediaHiddenChannelsFromConfig(cfg); len(got) != 2 {
+		t.Fatalf("parsed hidden channels = %+v, want Alpha and Beta once each", got)
+	}
+	var list []contentBlockChannel
+	for i := 0; i < mediaHiddenMax+5; i++ {
+		v := VideoInfo{ChannelID: fmt.Sprintf("UC%022d", i), Channel: fmt.Sprintf("Channel %d", i)}
+		list = mediaHiddenChannelAdd(list, v)
+	}
+	if len(list) != mediaHiddenMax || list[len(list)-1].ID != fmt.Sprintf("UC%022d", mediaHiddenMax+4) {
+		t.Fatalf("channel list length = %d, newest = %q", len(list), list[len(list)-1].ID)
+	}
+	if got := mediaHiddenChannelAdd(list, VideoInfo{ChannelID: list[len(list)-1].ID}); len(got) != len(list) {
+		t.Fatal("adding an already hidden channel grew the list")
+	}
+}
+
+// The For you details sheet offers "Don't recommend this channel" for a card
+// with a channel, and only "Not interested in this" for a card without one.
+func TestMediaSheetForYouOffersChannelHide(t *testing.T) {
+	oldTab, oldNet := mediaHub.tab, netMon
+	mediaHub.tab = mediaTabForYou
+	netMon = &netMonitor{} // unchecked: IsOnline is true
+	t.Cleanup(func() {
+		mediaHub.tab = oldTab
+		netMon = oldNet
+	})
+	cfg := &Config{}
+	withChannel := mediaTestYouTubeVideo(mediaTestVidID(1), "Alpha weekly", "Alpha", mediaTestChannelA)
+	acts, labels := mediaSheetForYouActions(cfg, mediaCard{video: withChannel}, nil, nil)
+	if len(acts) != 2 || acts[0] != mediaActNotInterested || acts[1] != mediaActDontRecommendChannel ||
+		labels[1] != "Don't recommend this channel" {
+		t.Fatalf("sheet actions = %v %v, want Not interested and Don't recommend this channel", acts, labels)
+	}
+	noChannel := mediaTestYouTubeVideo(mediaTestVidID(2), "No channel", "", "")
+	acts, labels = mediaSheetForYouActions(cfg, mediaCard{video: noChannel}, nil, nil)
+	if len(acts) != 1 || acts[0] != mediaActNotInterested {
+		t.Fatalf("sheet actions without a channel = %v %v, want only Not interested", acts, labels)
+	}
+}
+
+// The feed blends uploads from the top channels in the taste profile (watched
+// or subscribed), and More from falls back to the next channel when the top
+// one returns nothing.
+func TestMediaPersonalFetchBlendsTopChannels(t *testing.T) {
+	oldLoad, oldChannel, oldSearch := mediaPersonalLoadWatch, mediaPersonalFetchChannel, mediaPersonalSearch
+	t.Cleanup(func() {
+		mediaPersonalLoadWatch, mediaPersonalFetchChannel, mediaPersonalSearch = oldLoad, oldChannel, oldSearch
+	})
+	mediaPersonalLoadWatch = func(string) (ytWatchInfo, error) { return ytWatchInfo{}, fmt.Errorf("unexpected watch fetch") }
+	mediaPersonalSearch = func(context.Context, nativeSearchRequest) ([]VideoInfo, error) {
+		return nil, fmt.Errorf("unexpected search")
+	}
+	prof := mediaTasteProfile{
+		Channels: []mediaTasteChannel{
+			{ID: mediaTestChannelA, Name: "Alpha", Weight: 2},
+			{ID: mediaTestChannelB, Name: "Beta", Weight: 1},
+			{ID: mediaTestChannelS, Name: "Gamma", Weight: 0.5},
+		},
+		Active: true,
+	}
+	alphaVid := mediaTestYouTubeVideo(mediaTestVidID(1), "Alpha one", "Alpha", mediaTestChannelA)
+	betaVid := mediaTestYouTubeVideo(mediaTestVidID(2), "Beta one", "Beta", mediaTestChannelB)
+	var fetchedMu sync.Mutex
+	var fetched []string
+	mediaPersonalFetchChannel = func(_ context.Context, id string) (string, []VideoInfo, error) {
+		fetchedMu.Lock()
+		fetched = append(fetched, id)
+		fetchedMu.Unlock()
+		switch id {
+		case mediaTestChannelA:
+			return "Alpha", []VideoInfo{alphaVid}, nil
+		case mediaTestChannelB:
+			return "Beta", []VideoInfo{betaVid}, nil
+		}
+		return "", nil, fmt.Errorf("unexpected channel %s", id)
+	}
+	feed := mediaPersonalFetch(context.Background(), prof)
+	fetchedMu.Lock()
+	gotFetched := append([]string(nil), fetched...)
+	fetchedMu.Unlock()
+	if len(gotFetched) != 2 || !((gotFetched[0] == mediaTestChannelA && gotFetched[1] == mediaTestChannelB) ||
+		(gotFetched[0] == mediaTestChannelB && gotFetched[1] == mediaTestChannelA)) {
+		t.Fatalf("fetched channels = %v, want only the top %d", gotFetched, mediaTasteFetchChannels)
+	}
+	if len(feed.Candidates) != 2 || feed.ChannelID != mediaTestChannelA || feed.ChannelName != "Alpha" || len(feed.Channel) != 1 {
+		t.Fatalf("feed = %+v, want candidates from both channels and More from the top one", feed)
+	}
+
+	// The top channel returns nothing: the next channel supplies More from.
+	mediaPersonalFetchChannel = func(_ context.Context, id string) (string, []VideoInfo, error) {
+		if id == mediaTestChannelA {
+			return "", nil, fmt.Errorf("channel failed")
+		}
+		return "Beta", []VideoInfo{betaVid}, nil
+	}
+	feed = mediaPersonalFetch(context.Background(), prof)
+	if len(feed.Candidates) != 1 || feed.ChannelID != mediaTestChannelB || feed.ChannelName != "Beta" || len(feed.Channel) != 1 {
+		t.Fatalf("feed with top channel failing = %+v, want More from the next channel", feed)
 	}
 }

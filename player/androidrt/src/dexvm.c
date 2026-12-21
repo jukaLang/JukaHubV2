@@ -623,10 +623,19 @@ static const uint8_t *skipEncoded(const uint8_t *p, const uint8_t *end) {
 }
 
 /* Reads one scalar encoded value into a JNI value. Returns the next pointer. */
+/* DEX encoded_value sign-extends signed integral values that use fewer bytes
+ * than their type. -100 is one byte 0x9c, not the positive number 156. */
+static uint64_t encodedSignExtend(uint64_t raw, int nbytes) {
+    int bits;
+    if (nbytes <= 0) return raw;
+    bits = nbytes * 8;
+    if (bits < 64 && (raw & (1ull << (bits - 1)))) raw |= (~0ull) << bits;
+    return raw;
+}
 static const uint8_t *readEncoded(const uint8_t *p, const uint8_t *end, ApakJValue *out, char *kind) {
     uint8_t head, type, arg;
     uint64_t raw = 0;
-    int i;
+    int i, n = 0;
     memset(out, 0, sizeof *out);
     *kind = 'V';
     if (p >= end) return end;
@@ -635,28 +644,28 @@ static const uint8_t *readEncoded(const uint8_t *p, const uint8_t *end, ApakJVal
     arg = head >> 5;
     switch (type) {
         case 0x00: /* byte */
-            for (i = 0; i <= arg && i < 8 && p < end; i++) raw |= (uint64_t)(*p++) << (8 * i);
-            out->i = (int32_t)(int8_t)raw;
+            for (i = 0; i <= arg && i < 8 && p < end; i++, n++) raw |= (uint64_t)(*p++) << (8 * i);
+            out->i = (int32_t)(int8_t)encodedSignExtend(raw, n);
             *kind = 'I';
             break;
         case 0x02: /* short */
-            for (i = 0; i <= arg && i < 8 && p < end; i++) raw |= (uint64_t)(*p++) << (8 * i);
-            out->i = (int32_t)(int16_t)raw;
+            for (i = 0; i <= arg && i < 8 && p < end; i++, n++) raw |= (uint64_t)(*p++) << (8 * i);
+            out->i = (int32_t)(int16_t)encodedSignExtend(raw, n);
             *kind = 'I';
             break;
         case 0x03: /* char */
-            for (i = 0; i <= arg && i < 8 && p < end; i++) raw |= (uint64_t)(*p++) << (8 * i);
+            for (i = 0; i <= arg && i < 8 && p < end; i++, n++) raw |= (uint64_t)(*p++) << (8 * i);
             out->i = (int32_t)(uint16_t)raw;
             *kind = 'I';
             break;
         case 0x04: /* int */
-            for (i = 0; i <= arg && i < 8 && p < end; i++) raw |= (uint64_t)(*p++) << (8 * i);
-            out->i = (int32_t)raw;
+            for (i = 0; i <= arg && i < 8 && p < end; i++, n++) raw |= (uint64_t)(*p++) << (8 * i);
+            out->i = (int32_t)encodedSignExtend(raw, n);
             *kind = 'I';
             break;
         case 0x06: /* long */
-            for (i = 0; i <= arg && i < 8 && p < end; i++) raw |= (uint64_t)(*p++) << (8 * i);
-            out->j = (int64_t)raw;
+            for (i = 0; i <= arg && i < 8 && p < end; i++, n++) raw |= (uint64_t)(*p++) << (8 * i);
+            out->j = (int64_t)encodedSignExtend(raw, n);
             *kind = 'J';
             break;
         case 0x10: /* float */
@@ -902,7 +911,11 @@ static int callJava(void *env, int kind, void *obj, void *cls, void *mid, char r
 
 static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, ApakJValue *out) {
     const void *const *t = jt(env);
-    void *cls = isStatic ? jcFind(env, fd->cls) : jniClassOf(env, obj);
+    /* Resolve the field on the declaring class in the DEX field_id, not the
+     * object's runtime class: a subclass may shadow a field with the same
+     * name (R8 does this with $r8$classId), and the opcode names which one. */
+    void *cls = jcFind(env, fd->cls);
+    if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
     void *fid;
     char ty;
     memset(out, 0, sizeof *out);
@@ -945,7 +958,8 @@ static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJVal
 
 static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const ApakJValue *v) {
     const void *const *t = jt(env);
-    void *cls = isStatic ? jcFind(env, fd->cls) : jniClassOf(env, obj);
+    void *cls = jcFind(env, fd->cls);
+    if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
     void *fid;
     char ty;
     if (!cls) return;
@@ -1409,6 +1423,15 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
     }
     ret = dm->ret;
     if (kind == 2) {
+        /* JVM class initialization happens on the first invokestatic. A
+         * native method has no DEX body, so execMethod never gets the chance
+         * to run the target class's <clinit> (libtorrent4j loads its .so in
+         * libtorrent_jni.<clinit> before its static natives are usable). */
+        DexClass *mc = findMethodOwner(findClassModel(dm->cls), dm->name, dm->sig);
+        if (mc) {
+            ensureInit(env, mc);
+            if (excCheck(env)) return -1;
+        }
         cls = jcFind(env, dm->cls);
         if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 1);
     } else if (kind == 1) {
@@ -2672,7 +2695,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     if (o && n) {
                         void *c = jcFind(env, n);
                         if (c && !jniIsA(env, o, c)) {
-                            if (getenv("ANDROIDRT_REG_DEBUG"))
+                            if (getenv("ANDROIDRT_REG_DEBUG") || getenv("ANDROIDRT_CAST_DEBUG"))
                                 fprintf(stderr, "CAST obj=%s target=%s in %s.%s\n",
                                         apak_jniClassName(apak_jniClassOf((ApakJObject *)o)),
                                         n, m->cls ? m->cls : "?", m->name ? m->name : "?");
@@ -3700,10 +3723,11 @@ static void reportPending(void *env, const char *where) {
     if (!excCheck(env)) return;
     apak_jniExceptionReport(env, where);
     if (g_traceN > 0) {
-        int first = g_traceN > DEX_TRACE_RING ? g_traceN - DEX_TRACE_RING : 0;
+        int last = g_traceN;
+        int first = last > DEX_TRACE_RING ? last - DEX_TRACE_RING : 0;
         int i;
         fprintf(stderr, DEX_TAG "the calls that led here:\n");
-        for (i = first; i < g_traceN; i++)
+        for (i = first; i < last; i++)
             fprintf(stderr, DEX_TAG "    %s\n", g_trace[i % DEX_TRACE_RING]);
     }
 }
@@ -3966,11 +3990,12 @@ void apak_dexvmActivityEvent(int event) {
 }
 
 void apak_dexvmTraceDump(void) {
-    int first = g_traceN > DEX_TRACE_RING ? g_traceN - DEX_TRACE_RING : 0;
+    int last = g_traceN;
+    int first = last > DEX_TRACE_RING ? last - DEX_TRACE_RING : 0;
     int i;
-    if (g_traceN <= 0) return;
+    if (last <= 0) return;
     fprintf(stderr, DEX_TAG "the calls that led here:\n");
-    for (i = first; i < g_traceN; i++)
+    for (i = first; i < last; i++)
         fprintf(stderr, DEX_TAG "    %s\n", g_trace[i % DEX_TRACE_RING]);
 }
 

@@ -737,15 +737,16 @@ func wifiStatusLine() (string, sdl.Color) {
 }
 
 func wifiSignalColor(bars int) sdl.Color {
+	// The theme's semantic tokens: the meter keeps its strength ramp (strong
+	// green down to red) while following the palette — and the colour-blind
+	// presets, where a fixed green and red cannot be told apart.
 	switch {
-	case bars >= 4:
-		return sdl.Color{R: 90, G: 200, B: 140, A: 235}
-	case bars == 3:
-		return sdl.Color{R: 140, G: 200, B: 110, A: 235}
+	case bars >= 3:
+		return WithAlpha(ColorSuccess, 235)
 	case bars == 2:
-		return sdl.Color{R: 220, G: 180, B: 90, A: 235}
+		return WithAlpha(ColorWarning, 235)
 	}
-	return sdl.Color{R: 220, G: 120, B: 100, A: 235}
+	return WithAlpha(ColorDanger, 235)
 }
 
 // drawWiFiBars draws four ascending bars filled to the signal's strength; the

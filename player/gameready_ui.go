@@ -542,6 +542,12 @@ func gameReadyParagraphs(ui *gameReadyCard) []gameReadyLine {
 				add(gameReadyLinePath, "• "+f, "")
 			}
 		}
+		if len(is.Found) > 0 {
+			add(gameReadyLineDim, "Found:", "")
+			for _, f := range is.Found {
+				add(gameReadyLinePath, "• "+f, "")
+			}
+		}
 		if is.Where != "" {
 			// A finding about one file names that file (launch_errors.go):
 			// told from a folder by its extension.

@@ -69,7 +69,7 @@ func gameLibMenuRows() []gameLibMenuRow {
 	if tag := gmetaFilterTag(); tag != "" {
 		tags.detail = "Showing " + tag + " · pick another, or All games"
 	}
-	search := gameLibMenuRow{id: glmSearch, title: "Search", detail: "A game's title, its console or its file name", button: "S / R1"}
+	search := gameLibMenuRow{id: glmSearch, title: "Search", detail: "A game's title, console, file name or metadata (tags, genre, developer, year, notes…)", button: "S / R1"}
 	if gameLib.query != "" {
 		search.detail = "Searching \"" + gameLib.query + "\" · type another"
 	}

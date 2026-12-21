@@ -44,15 +44,17 @@ import (
 )
 
 // launchIssue is one finding on the card: what is wrong, the files that are
-// missing, a copy of them on the card when there is one, the folder they go in
-// and a sentence of explanation. Level orders the list (gameDiagLevel: 0
-// certain, 1 likely, 2 maybe). A copy is drawn before the folder: the source is
-// what the player has to find, and Files, From and Where are paths, so the
-// detail can stay a short instruction.
+// missing, the copies on the card that were found instead (Found), a copy of
+// them to use when there is one, the folder they go in and a sentence of
+// explanation. Level orders the list (gameDiagLevel: 0 certain, 1 likely, 2
+// maybe). A copy is drawn before the folder: the source is what the player has
+// to find, and Files, Found, From and Where are paths, so the detail can stay
+// a short instruction.
 type launchIssue struct {
 	Level  int
 	Title  string
 	Files  []string
+	Found  []string
 	From   []string
 	Where  string
 	Detail string
@@ -814,6 +816,12 @@ func launchFailureParagraphs(st *launchFailureState) []launchFailureLine {
 		if len(issue.Files) > 0 {
 			add(launchLineDim, "Missing:")
 			for _, f := range issue.Files {
+				add(launchLinePath, "• "+f)
+			}
+		}
+		if len(issue.Found) > 0 {
+			add(launchLineDim, "Found:")
+			for _, f := range issue.Found {
 				add(launchLinePath, "• "+f)
 			}
 		}

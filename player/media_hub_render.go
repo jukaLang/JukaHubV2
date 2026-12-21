@@ -310,7 +310,7 @@ func mediaDrawCardArt(renderer *sdl.Renderer, config *Config, card *mediaCard, r
 			return true
 		}
 		if card.artContain {
-			fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, sdl.Color{R: 0, G: 0, B: 0, A: 110})
+			fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, glassA(110))
 			dst := mediaFitRect(rect, tw, th)
 			renderer.Copy(tex, nil, &dst)
 			return true
@@ -365,8 +365,8 @@ func mediaDrawDurationBadge(renderer *sdl.Renderer, font *ttf.Font, text string,
 	h := th + 4
 	x := art.X + art.W - w - 6
 	y := art.Y + art.H - h - 6
-	fillRoundedRect(renderer, x, y, w, h, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 170})
-	drawText(renderer, font, text, x+6, y+2, sdl.Color{R: 250, G: 250, B: 250, A: 255}, textAlignLeft)
+	fillRoundedRect(renderer, x, y, w, h, h/2, glassA(170))
+	drawText(renderer, font, text, x+6, y+2, ColorTextPrimary(), textAlignLeft)
 }
 
 // mediaDrawProgress paints the watched-progress line along a picture's foot.
@@ -519,8 +519,8 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 			bh := th + 4
 			bx := art.X + 6
 			by := art.Y + 6
-			fillRoundedRect(renderer, bx, by, bw, bh, 6, sdl.Color{R: 0, G: 0, B: 0, A: 170})
-			renderText(renderer, appConfig, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 255}, bx+pad, by+2)
+			fillRoundedRect(renderer, bx, by, bw, bh, 6, glassA(170))
+			renderText(renderer, appConfig, font, label, ColorTextPrimary(), bx+pad, by+2)
 		}
 	}
 	if card.duration != "" {
@@ -532,7 +532,7 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 		mediaDrawDownloadedBadge(renderer, art, card.overLimit)
 	}
 	if card.favorite {
-		fillCircle(renderer, art.X+art.W-16, art.Y+16, 11, sdl.Color{R: 0, G: 0, B: 0, A: 150})
+		fillCircle(renderer, art.X+art.W-16, art.Y+16, 11, glassA(150))
 		DrawHomeIcon(renderer, "heart", sdl.Rect{X: art.X + art.W - 24, Y: art.Y + 8, W: 16, H: 16}, false)
 	}
 	if card.progress > 0 {
@@ -557,8 +557,8 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 		if card.favorite {
 			more.Y = art.Y + 32
 		}
-		fillCircle(renderer, more.X+14, more.Y+14, 14, sdl.Color{R: 0, G: 0, B: 0, A: 160})
-		dot := sdl.Color{R: 245, G: 245, B: 245, A: 255}
+		fillCircle(renderer, more.X+14, more.Y+14, 14, glassA(160))
+		dot := sdl.Color{R: 255, G: 255, B: 255, A: 255}
 		for i := int32(-1); i <= 1; i++ {
 			fillCircle(renderer, more.X+14+i*7, more.Y+14, 2, dot)
 		}
@@ -566,7 +566,7 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 		if card.favorite && card.path == "" && mediaHub.tab == mediaTabFavorites {
 			// The bin beside it removes the favourite (X on the pad).
 			bin := sdl.Rect{X: more.X - 34, Y: more.Y, W: 28, H: 28}
-			fillCircle(renderer, bin.X+14, bin.Y+14, 14, sdl.Color{R: 0, G: 0, B: 0, A: 160})
+			fillCircle(renderer, bin.X+14, bin.Y+14, 14, glassA(160))
 			drawHomeGlyphTinted(renderer, "trash", sdl.Rect{X: bin.X + 6, Y: bin.Y + 6, W: 16, H: 16}, dot)
 			mediaAddHit(mediaHit{kind: mediaHitRemove, a: row, b: index, rect: bin})
 		}
@@ -725,7 +725,7 @@ func mediaHubRenderPlayer(renderer *sdl.Renderer, config *Config) {
 	}
 	r := mediaHub.playerRect
 	// A dark well under the picture, so letterbox bars read as the player.
-	fillRoundedRect(renderer, r.X-4, r.Y-4, r.W+8, r.H+8, 18, sdl.Color{R: 0, G: 0, B: 0, A: 200})
+	fillRoundedRect(renderer, r.X-4, r.Y-4, r.W+8, r.H+8, 18, glassA(200))
 	RenderVideoOverlay(renderer, config, mediaHub.playerElem)
 }
 

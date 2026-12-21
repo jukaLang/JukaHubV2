@@ -33,6 +33,9 @@ void apak_resClose(ApakRes *r);
 /* The sdk version and density this runtime resolves configurations for, so a
  * qualified variant that does not apply is not chosen over the default one. */
 void apak_resSetConfig(ApakRes *r, int sdkVersion, int dpi);
+/* The screen orientation this runtime resolves configurations for (1 portrait,
+ * 2 landscape): a resource qualified for the other orientation does not apply. */
+void apak_resSetOrientation(ApakRes *r, int orientation);
 
 /* A resolved value, already chased through @reference chains. */
 typedef struct ApakResValue {

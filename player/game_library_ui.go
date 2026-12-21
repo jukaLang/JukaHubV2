@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -246,9 +247,29 @@ func filterLibrarySystems(systems []librarySystem, query string) []librarySystem
 		consoleMatch := strings.Contains(normalizeGameSearch(system.Name), needle) || strings.Contains(normalizeGameSearch(consoleDisplayName(system.Name)), needle)
 		games := make([]libraryGame, 0, len(system.Games))
 		for _, game := range system.Games {
-			if consoleMatch ||
+			match := consoleMatch ||
 				strings.Contains(normalizeGameSearch(game.Label()), needle) ||
-				strings.Contains(normalizeGameSearch(filepath.Base(game.Path)), needle) {
+				strings.Contains(normalizeGameSearch(game.Title), needle) ||
+				strings.Contains(normalizeGameSearch(game.DisplayTitle), needle) ||
+				strings.Contains(normalizeGameSearch(game.JournalStatus), needle) ||
+				strings.Contains(normalizeGameSearch(filepath.Base(game.Path)), needle)
+			// A game's metadata is part of what it is: a search for a genre,
+			// a developer, a tag, a year, a rating or a note should find it,
+			// not only its title or file name.
+			if !match {
+				if rec, ok := gmetaGet(system.Name, game.Title); ok {
+					parts := []string{rec.Description, rec.Genre, rec.Developer, rec.Year, rec.Players, rec.Review, rec.Notes, rec.CRC, rec.Scraped}
+					parts = append(parts, rec.Tags...)
+					for k, v := range rec.Milestones {
+						parts = append(parts, k, v)
+					}
+					if rec.Rating > 0 {
+						parts = append(parts, fmt.Sprintf("%d", rec.Rating))
+					}
+					match = strings.Contains(normalizeGameSearch(strings.Join(parts, " ")), needle)
+				}
+			}
+			if match {
 				games = append(games, game)
 			}
 		}

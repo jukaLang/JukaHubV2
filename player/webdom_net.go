@@ -61,9 +61,10 @@ const (
 	// pulling media the reader would not show anyway.
 	webJSNetMaxBody = 4 << 20
 	// webJSNetMaxScript caps one script file. Framework bundles are a few
-	// hundred kilobytes, and three megabytes is already more than the engine
-	// compiles inside its budget on the handheld.
-	webJSNetMaxScript = 3 << 20
+	// hundred kilobytes, but a site's main bundle can be several megabytes:
+	// Instagram's is 5.1 MB, and YouTube's first app chunk is 8.4 MB, so the
+	// cap leaves room for them while still stopping a server streaming forever.
+	webJSNetMaxScript = 12 << 20
 	// webJSNetMaxUpload caps a body a script sends: a page that uploads
 	// megabytes from a reading browser is not loading its content.
 	webJSNetMaxUpload = 1 << 20
@@ -280,6 +281,7 @@ func (n *webJSNet) fetch(ctx context.Context, req webJSRequest, kind webJSNetKin
 	if !ok {
 		return webJSNetFail("method not allowed")
 	}
+	logDebug("browser", "TMPNET %s %s appid=%s", method, webJSNetLogURL(u), u.Query().Get("appid"))
 	mode := webJSNetPick(req.Mode, "cors", "no-cors", "same-origin")
 	creds := webJSNetPick(req.Credentials, "same-origin", "omit", "include")
 	redirect := webJSNetPick(req.Redirect, "follow", "error", "manual")
@@ -356,6 +358,9 @@ func (n *webJSNet) fetch(ctx context.Context, req webJSRequest, kind webJSNetKin
 		client.Jar = call
 	}
 	hresp, err := client.Do(hreq)
+	if err == nil && method == http.MethodPost {
+		logDebug("browser", "TMPNETRESP %s %d", webJSNetLogURL(u), hresp.StatusCode)
+	}
 	if err != nil {
 		if hresp != nil && hresp.Body != nil {
 			// Do hands back the last response, its body already closed, when a
@@ -442,6 +447,13 @@ func (n *webJSNet) respond(call *webJSNetCall, asked *url.URL, resp *http.Respon
 		return webJSNetFail(why)
 	}
 	out.Body = body
+	if method == http.MethodPost && strings.Contains(final.Path, "/async/wbloks/fetch") {
+		preview := body
+		if len(preview) > 2000 {
+			preview = preview[:2000]
+		}
+		logDebug("browser", "TMPNETBODY %s %d %q", webJSNetLogURL(final), out.Status, string(preview))
+	}
 	return out
 }
 

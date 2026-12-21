@@ -392,7 +392,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		if medFont != nil {
 			ew, _, _ := measureUIText(medFont, dict.result.Error)
 			renderText(renderer, config, medFont, dict.result.Error,
-				sdl.Color{R: 200, G: 120, B: 100, A: 220},
+				WithAlpha(TextInk(ColorDanger), 220),
 				(screenWidth-int32(ew))/2, resultY+40)
 		}
 		// Suggestion.
@@ -419,7 +419,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		if r.Pronounce != "" && font != nil {
 			pronStr := "/" + r.Pronounce + "/"
 			renderText(renderer, config, font, pronStr,
-				sdl.Color{R: 140, G: 160, B: 200, A: 180}, contentX, ry)
+				WithAlpha(ColorTextSecondary(), 180), contentX, ry)
 			ry += 22
 		}
 
@@ -443,7 +443,8 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 		}
 
 		// Separator.
-		renderer.SetDrawColor(40, 50, 65, 80)
+		sep := WithAlpha(ColorBorderDefault, 90)
+		renderer.SetDrawColor(sep.R, sep.G, sep.B, sep.A)
 		renderer.FillRect(&sdl.Rect{X: contentX, Y: ry, W: resultW - 48, H: 1})
 		ry += 12
 
@@ -475,7 +476,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 			}
 			synLabel := "Synonyms:"
 			renderText(renderer, config, font, synLabel,
-				sdl.Color{R: 100, G: 200, B: 140, A: 200}, contentX, ry)
+				WithAlpha(TextInk(ColorSuccess), 200), contentX, ry)
 			ry += 22
 
 			synX := contentX
@@ -491,9 +492,9 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 				sw, _, _ := font.SizeUTF8(s) // i18n-raw-content
 				pillW := int32(sw) + 16
 				fillRoundedRect(renderer, synX, ry, pillW, 20, 10,
-					sdl.Color{R: 40, G: 60, B: 50, A: 150})
+					WithAlpha(ColorSuccess, 48))
 				renderTextRaw(renderer, config, font, s,
-					sdl.Color{R: 120, G: 200, B: 140, A: 220}, synX+8, ry+2)
+					WithAlpha(TextInk(ColorSuccess), 220), synX+8, ry+2)
 				synX += pillW + 8
 			}
 		}
@@ -506,7 +507,7 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 			}
 			antLabel := "Antonyms:"
 			renderText(renderer, config, font, antLabel,
-				sdl.Color{R: 220, G: 140, B: 120, A: 200}, contentX, ry)
+				WithAlpha(TextInk(ColorDanger), 200), contentX, ry)
 			ry += 22
 
 			antX := contentX
@@ -521,9 +522,9 @@ func renderDictionary(renderer *sdl.Renderer, config *Config) {
 				aw, _, _ := font.SizeUTF8(a) // i18n-raw-content
 				pillW := int32(aw) + 16
 				fillRoundedRect(renderer, antX, ry, pillW, 20, 10,
-					sdl.Color{R: 60, G: 35, B: 35, A: 150})
+					WithAlpha(ColorDanger, 48))
 				renderTextRaw(renderer, config, font, a,
-					sdl.Color{R: 220, G: 140, B: 120, A: 220}, antX+8, ry+2)
+					WithAlpha(TextInk(ColorDanger), 220), antX+8, ry+2)
 				antX += pillW + 8
 			}
 		}

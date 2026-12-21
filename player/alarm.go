@@ -509,7 +509,7 @@ func renderAlarmClock(renderer *sdl.Renderer, config *Config) {
 		countdown := fmt.Sprintf("Next alarm in %dh %dm %ds", h, m, s)
 		cw, _, _ := measureUIText(smallFont, countdown)
 		renderText(renderer, config, smallFont, countdown,
-			sdl.Color{R: 140, G: 200, B: 140, A: 180},
+			WithAlpha(TextInk(ColorSuccess), 180),
 			cx-int32(cw)/2, timeBottom+34)
 	}
 
@@ -567,13 +567,13 @@ func renderAlarmList(renderer *sdl.Renderer, config *Config, x, y, w int32) {
 
 		// Toggle indicator
 		if a.Enabled {
-			// Green dot
+			// On dot: the theme's success token.
 			fillCircle(renderer, x+20, ry+rowH/2-2, 5,
-				sdl.Color{R: 80, G: 200, B: 120, A: 220})
+				WithAlpha(ColorSuccess, 220))
 		} else {
-			// Gray dot
+			// Off dot: the glass tint, so it shows on a light page too.
 			fillCircle(renderer, x+20, ry+rowH/2-2, 5,
-				sdl.Color{R: 60, G: 65, B: 75, A: 150})
+				glassA(150))
 		}
 
 		// Time
@@ -604,7 +604,7 @@ func renderAlarmList(renderer *sdl.Renderer, config *Config, x, y, w int32) {
 			fired := "[F]"
 			if smallFont != nil {
 				renderText(renderer, config, smallFont, fired,
-					sdl.Color{R: 100, G: 200, B: 120, A: 200},
+					WithAlpha(TextInk(ColorSuccess), 200),
 					x+w-30, ry+20)
 			}
 		}
@@ -623,7 +623,7 @@ func renderAlarmAddRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, x
 	}
 	addText := "+ Add Alarm"
 	aw, ah, _ := measureUIText(font, addText)
-	addCol := sdl.Color{R: 120, G: 160, B: 255, A: 180}
+	addCol := WithAlpha(ColorTextAccent(), 180)
 	alarmAddRect = sdl.Rect{X: x + (w-int32(aw))/2 - 16, Y: y, W: int32(aw) + 32, H: int32(ah) + 16}
 	fillRoundedRect(renderer, alarmAddRect.X, alarmAddRect.Y, alarmAddRect.W, alarmAddRect.H, 10, WithAlpha(ColorInfo, 40))
 	renderText(renderer, config, font, addText, addCol,
@@ -780,8 +780,9 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 			if isToday {
 				dayCol = ColorTextPrimary()
 			} else if col == 0 || col == 6 {
-				// Weekend tint.
-				dayCol = sdl.Color{R: 180, G: 140, B: 140, A: 180}
+				// Weekend tint: the readable ink of the danger token, so the
+				// distinction survives on a light theme as well.
+				dayCol = WithAlpha(TextInk(ColorDanger), 180)
 			}
 			renderText(renderer, config, font, numStr, dayCol, nx, ny)
 

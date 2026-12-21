@@ -31,7 +31,9 @@
  */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -76,6 +78,9 @@ struct ApakJObject {
     void *payload;
     void (*freePayload)(void *);
     pthread_mutex_t *monitor;
+    pthread_t monOwner;
+    int monHeld;
+    int monDepth;
     union {
         struct {
             uint16_t *chars;
@@ -2830,13 +2835,58 @@ static pthread_mutex_t *monitorOf(ApakJObject *o) {
     unlock();
     return o->monitor;
 }
-
+static void monitorEnterObj(ApakJObject *p) {
+    pthread_mutex_t *m = monitorOf(p);
+    if (!m) return;
+    if (p->monHeld && pthread_equal(p->monOwner, pthread_self())) {
+        p->monDepth++;
+        return;
+    }
+    pthread_mutex_lock(m);
+    p->monOwner = pthread_self();
+    p->monHeld = 1;
+    p->monDepth = 1;
+}
+static void monitorExitObj(ApakJObject *p) {
+    if (!p || !p->monitor) return;
+    if (!p->monHeld || !pthread_equal(p->monOwner, pthread_self())) return;
+    if (--p->monDepth > 0) return;
+    p->monHeld = 0;
+    p->monDepth = 0;
+    pthread_mutex_unlock(p->monitor);
+}
+typedef struct JWait {
+    ApakJObject *obj;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int notified;
+    int waiters;
+    struct JWait *next;
+} JWait;
+static pthread_mutex_t g_jwLock = PTHREAD_MUTEX_INITIALIZER;
+static JWait *g_jwList;
+static JWait *jwaitFor(ApakJObject *p, int create) {
+    JWait *w;
+    pthread_mutex_lock(&g_jwLock);
+    for (w = g_jwList; w; w = w->next)
+        if (w->obj == p) { pthread_mutex_unlock(&g_jwLock); return w; }
+    if (!create) { pthread_mutex_unlock(&g_jwLock); return NULL; }
+    w = (JWait *)calloc(1, sizeof *w);
+    if (w) {
+        w->obj = p;
+        pthread_mutex_init(&w->mu, NULL);
+        pthread_cond_init(&w->cv, NULL);
+        w->next = g_jwList;
+        g_jwList = w;
+    }
+    pthread_mutex_unlock(&g_jwLock);
+    return w;
+}
 static int32_t jni_MonitorEnter(void *env, void *o) {
     ApakJObject *p = obj(o);
-    pthread_mutex_t *m;
     (void)env;
-    if (!p || !(m = monitorOf(p))) return APAK_JNI_ERR;
-    pthread_mutex_lock(m);
+    if (!p) return APAK_JNI_ERR;
+    monitorEnterObj(p);
     return APAK_JNI_OK;
 }
 
@@ -2844,7 +2894,7 @@ static int32_t jni_MonitorExit(void *env, void *o) {
     ApakJObject *p = obj(o);
     (void)env;
     if (!p || !p->monitor) return APAK_JNI_ERR;
-    pthread_mutex_unlock(p->monitor);
+    monitorExitObj(p);
     return APAK_JNI_OK;
 }
 
@@ -2852,16 +2902,73 @@ void apak_jniLock(void) { lock(); }
 void apak_jniUnlock(void) { unlock(); }
 int apak_jniMonitorEnter(void *o) {
     ApakJObject *p = obj(o);
-    pthread_mutex_t *m;
-    if (!p || !(m = monitorOf(p))) return APAK_JNI_ERR;
-    pthread_mutex_lock(m);
+    if (!p) return APAK_JNI_ERR;
+    monitorEnterObj(p);
     return APAK_JNI_OK;
 }
 int apak_jniMonitorExit(void *o) {
     ApakJObject *p = obj(o);
     if (!p || !p->monitor) return APAK_JNI_ERR;
-    pthread_mutex_unlock(p->monitor);
+    monitorExitObj(p);
     return APAK_JNI_OK;
+}
+int apak_jniWait(void *vo, long long ms, int ns) {
+    ApakJObject *p = obj(vo);
+    pthread_mutex_t *m;
+    JWait *w;
+    int savedDepth;
+    int indefinite = (ms == 0 && ns == 0);
+    int rc = 0;
+    if (!p || !(m = monitorOf(p))) return -1;
+    if (!p->monHeld || !pthread_equal(p->monOwner, pthread_self())) return -2;
+    w = jwaitFor(p, 1);
+    if (!w) return -1;
+    pthread_mutex_lock(&w->mu);
+    if (w->waiters == 0) w->notified = 0;
+    w->waiters++;
+    savedDepth = p->monDepth;
+    p->monHeld = 0;
+    p->monDepth = 0;
+    pthread_mutex_unlock(m);
+    if (indefinite) {
+        while (w->notified == 0) pthread_cond_wait(&w->cv, &w->mu);
+    } else {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += (time_t)(ms / 1000);
+        ts.tv_nsec += (long)(ms % 1000) * 1000000L + ns;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec += ts.tv_nsec / 1000000000L;
+            ts.tv_nsec %= 1000000000L;
+        }
+        while (w->notified == 0) {
+            int wr = pthread_cond_timedwait(&w->cv, &w->mu, &ts);
+            if (wr == ETIMEDOUT) break;
+        }
+    }
+    if (w->notified > 0) w->notified--;
+    w->waiters--;
+    if (w->waiters == 0) w->notified = 0;
+    pthread_mutex_unlock(&w->mu);
+    pthread_mutex_lock(m);
+    p->monOwner = pthread_self();
+    p->monHeld = 1;
+    p->monDepth = savedDepth;
+    return rc;
+}
+void apak_jniNotify(void *vo, int all) {
+    ApakJObject *p = obj(vo);
+    JWait *w;
+    if (!p) return;
+    w = jwaitFor(p, 0);
+    if (!w) return;
+    pthread_mutex_lock(&w->mu);
+    if (w->waiters > 0) {
+        if (all) w->notified = w->waiters;
+        else if (w->notified < w->waiters) w->notified++;
+        pthread_cond_broadcast(&w->cv);
+    }
+    pthread_mutex_unlock(&w->mu);
 }
 static int32_t jni_GetJavaVM(void *env, void **vm) {
     (void)env;
@@ -4082,6 +4189,7 @@ int apak_jniDeclareIfaces(void *clsObj, const char *const *names, int n) {
  * app's own Java. */
 static int keepShimImpl(const char *cls, const char *name) {
     if (!cls || !name) return 0;
+    if (strncmp(cls, "com/eclipsesource/v8/", 21) == 0) return 1;
     if (strcmp(cls, "androidx/recyclerview/widget/RecyclerView") == 0)
         return strcmp(name, "setAdapter") == 0 || strcmp(name, "getAdapter") == 0 ||
                strcmp(name, "setLayoutManager") == 0 || strcmp(name, "getLayoutManager") == 0 ||

@@ -893,14 +893,14 @@ Everything is bounded for the handheld's 1 GB and four slow cores:
 
 | Limit | Value | Past it |
 |-------|-------|---------|
-| The whole script pass | 9 s (`browserScriptWait`), network waits included | the pass stops and the page stays as it was already painted |
-| One script or task | 6 s | that script is stopped and the page goes on |
+| The whole script pass | 25 s of script work, up to 30 s (`browserScriptWait`) for the result, network waits included; less when the load's own deadline is near | the pass stops and the page stays as it was already painted |
+| One script or task | 20 s | that script is stopped and the page goes on |
 | A slow request | 5 s | the pass stops waiting for it, so a long-poll that never answers cannot hold the page (script downloads are waited for until the pass ends) |
 | One regular-expression match | 2 s | the match throws a `RangeError` instead of freezing the load |
-| Memory | 192 MiB of growth | the page is drawn as it arrived |
+| Memory | 384 MiB of growth | the page is drawn as it arrived |
 | Page size | 4 MiB, 60 000 nodes | the old `document.write`-only pass runs instead |
-| Scripts | 256 runs, 6 MiB of code | further scripts are skipped |
-| Requests | 160 per page, 24 MiB in all, 6 at a time, 15 s and 4 MiB each (3 MiB for a script) | the request fails as a network error |
+| Scripts | 256 runs, 16 MiB of code | further scripts are skipped |
+| Requests | 160 per page, 24 MiB in all, 6 at a time, 15 s and 4 MiB each (12 MiB for a script) | the request fails as a network error |
 | Pages running scripts | 2 | opening a new page stops the scripts of the page you left |
 | Canvas bitmaps | 48 canvases per pass, 2048 px per side, 1.5 M pixels each | the size is clamped; a canvas over the image limit keeps its placeholder box |
 
@@ -974,8 +974,10 @@ scripts on https://example.com/news: 14 run (1 failed), 212 tasks, 37 timers, 6 
 
 followed by its first few script errors (`script error on …`), console output
 (`js error: …`, at most 40 lines a page) and the reason when the pass stopped
-early, took the old path, or a script navigation was not followed. Addresses in
-these lines never include the query string, where tokens and search terms live.
+early, took the old path, or a script navigation was not followed. Unhandled
+promise rejections fire the page's `unhandledrejection` and `rejectionhandled`
+events and appear in the log as `unhandled rejection: …`. Addresses in these
+lines never include the query string, where tokens and search terms live.
 
 ## Site apps: Instagram and Facebook
 
@@ -984,12 +986,26 @@ Browser as a small container for one site. Find them on the Tabs Home **Main**
 tab and in **Start → Tools**.
 
 * Each app opens on its own start page: `https://www.instagram.com/` for
-  Instagram and `https://mbasic.facebook.com/` for Facebook. mbasic is
-  Facebook's light HTML site, which fits this reader better than the full
-  mobile site.
-* Inside the container, requests for the site and its pictures and scripts
-  carry a phone identity, so the site serves its mobile layout. Other pages
+  Instagram and `https://m.facebook.com/` for Facebook. mbasic now redirects to
+  Facebook's phone sign-in page, the same page www.facebook.com opens on a
+  phone. The home and Start menu use each site's own glyph: the Instagram
+  camera square and the Facebook "f".
+* Facebook's sign-in page loads with the phone identity: the browser sends the
+  Fetch Metadata headers Chrome sends (`Sec-Fetch-Mode: navigate` and its
+  siblings), so the server does not answer with its "Error Facebook" page.
+  The page shows its phone sign-in screen with the email and password fields.
+  Facebook signs in from page script, not from an HTML form, so this reader
+  cannot send the sign-in yet (see [What it cannot do](#what-it-cannot-do)).
+* Inside the container, requests for the site and its pictures and scripts,
+  and the `navigator` identity page scripts read, are a phone's, so the site
+  serves its mobile layout and its scripts take the phone path. Other pages
   keep the normal desktop identity.
+* A site app's start page gets a longer script pass than other pages: 30 seconds
+  of script work and a browser wait of up to 35 seconds for it (other pages:
+  25 and 30 seconds; one script call is limited to 20 seconds on every page).
+  Instagram's app bundle is 5 MB of JavaScript and needs the time on the
+  handheld. The server's page (Instagram's logo screen) shows meanwhile, and
+  the built page replaces it when the scripts finish.
 * **Home** in the Select menu returns to the app's start page while the page on
   screen belongs to the site. Opening a page on another site leaves the
   container, and Home goes to the Browser home page again.
@@ -1736,7 +1752,7 @@ This is a reading browser, not a full web engine. It runs a page's scripts
 against a small document model of its own (see [JavaScript](#javascript)),
 which brings most script-built content onto the page, but there is no layout
 for scripts to measure, no WebGL, workers or sockets, and the scripts get
-ten seconds; `<canvas>` 2D drawing is rendered through the reader's software
+up to 25 seconds (30 for the Instagram and Facebook site apps); `<canvas>` 2D drawing is rendered through the reader's software
 rasterizer (shapes, paths, gradients, text, images, transforms, clipping and
 animated frame updates; see [JavaScript](#javascript) and
 `player/CSS_SUPPORT.md`), but a heavy web app can still come out empty, and

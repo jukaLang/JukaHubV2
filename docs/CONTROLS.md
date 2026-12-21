@@ -949,8 +949,9 @@ footer names the scene the menu was opened over.
 
 Under the groups, the rail shows the **Phone Companion** pairing code whenever
 the handheld has a network address and the menu has room for a readable code:
-scan it straight from the menu, or tap it to fill the screen with it (PIN and
-address underneath). **Device → Phone Companion** opens the pairing card.
+scan it straight from the menu, tap it to fill the screen with it (PIN and
+address underneath), or with the rail focused press **Down** past the last group
+and **A**. **Device → Phone Companion** opens the pairing card.
 Screen Share paints over the code, as it does on Home.
 
 Settings sub-screens and the maintenance scenes (Patch, Exit) are not listed:
@@ -979,9 +980,9 @@ In the menu:
 
 | Button | Action |
 |--------|--------|
-| Up / Down | Move through the open group; the rail switches groups when it has the focus |
+| Up / Down | Move through the open group; the rail switches groups when it has the focus, and Down past the last group reaches the pairing code when it is shown (Up returns to the rail) |
 | Left / Right | Move between the rail and the entries |
-| A | Open the highlighted entry, or step into its group from the rail |
+| A | Open the highlighted entry, step into its group from the rail, or enlarge the pairing code when the rail's code is focused |
 | B / Back / Start | Close the menu |
 | L1 / R1 | One window of entries; L2 / R2 jump to the first / last row of the group |
 | Mouse | Click a group, a row to open it, the pairing code to enlarge it, or outside the card to close |
@@ -1285,8 +1286,9 @@ the size tab to step through 1×1, 2×1, 3×1, 2×2, 4×1, 6×1, 4×2 and 6×2.
 learns on the device from the videos played in the last 20 (History), saved
 Favorites, subscribed channels and recent searches. A watch, save,
 subscription or search adds to the taste profile; the feed then fetches
-related videos, channel uploads and topic searches and ranks them locally, so
-recommendations follow what the user actually watches.
+related videos, uploads from the top channels in the taste profile and topic
+searches, and ranks them locally, so recommendations follow what the user
+actually watches.
 
 - **Picked for you** — the best blend across channels and topics. Videos
 already watched, saved or downloaded, Shorts, hidden picks and anything the
@@ -1298,14 +1300,18 @@ out of the taste profile itself.
 saved video (the seed).
 - **More from <channel>** — new uploads from the channel the user watches,
 saves or subscribes to most.
+- **More about <topic>** — videos from a topic search in the taste profile.
 - **Tune your feed** — **Refresh picks** fetches a fresh set at once; **Reset
-hidden picks** appears when videos have been marked not interested and brings
+hidden picks** appears when videos or channels have been hidden and brings
 them back into consideration.
 
 On For you, **Y** on a video opens its details sheet with **Not interested in
 this**, which hides it from the picks (up to 60 hidden ids stay in the user
-config as `media_hidden_videos`). Use **Reset hidden picks** on the Tune your
-feed row to bring hidden videos back. The
+config as `media_hidden_videos`), and **Don't recommend this channel**, which
+hides the channel's videos from the picks and stops that channel's history,
+favorites and subscription from teaching the taste profile (up to 60 entries
+stay in `media_hidden_channels`). Use **Reset hidden picks** on the Tune your
+feed row to bring hidden videos and channels back. The
 feed refreshes by itself after 20 minutes or when the history, favorites,
 subscriptions or searches change. Without any signals yet the Picked row says
 how to train it. Online only, like Trending; downloads and history still work

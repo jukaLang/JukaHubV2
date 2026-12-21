@@ -1515,6 +1515,11 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	}
 	nav.URL = address
 	timeout := textBrowserFetchTimeoutFor(textBrowserPageLimitBytes())
+	if _, ok := siteAppForURL(address); ok {
+		// A site app's own page (Instagram, Facebook) carries its whole app as
+		// scripts; it gets a longer load and script pass (browserRunScripts).
+		timeout += siteAppScriptWait
+	}
 	parent := nav.Context
 	if parent == nil {
 		parent = context.Background()
@@ -1992,6 +1997,14 @@ func fetchTextBrowserOnceRequest(ctx context.Context, client *http.Client, nav b
 		return fail(brwFailOther, "That address can't be opened.")
 	}
 	browserChromeNavigateURL(req.Header, req.URL)
+	// Basic auth in the address (https://user:pass@host/) is the only way a
+	// handheld browser can open a protected page without a login form, so send
+	// it as the Authorization header the server expects.
+	if req.URL.User != nil {
+		user := req.URL.User.Username()
+		pass, _ := req.URL.User.Password()
+		req.SetBasicAuth(user, pass)
+	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", nav.ContentType)
 	}
@@ -3155,10 +3168,17 @@ const browserScriptReserve = 7 * time.Second
 // a page can never delay its own first paint, and a pass that hangs inside a
 // single call is cut by the per-call timeout (webJSCallTimeout) and, failing
 // that, here instead of holding the load to the network deadline. Script-built
-// pages such as Reddit need five seconds and GitHub nine, so the cap sits just
-// under the pass's own ten-second budget (webJSBudget); the server's page is on
-// screen the whole time.
-var browserScriptWait = 9 * time.Second
+// pages such as Reddit need five seconds and GitHub nine; heavy single-bundle
+// apps such as YouTube's take longer still, so the cap sits just above the
+// pass's own budget (webJSBudget) and the pass's own result is used when the
+// budget ends it; the server's page is on screen the whole time.
+var browserScriptWait = 30 * time.Second
+
+// siteAppScriptWait is how long a site app's start page may run its scripts
+// after the server's page (its splash screen) is on screen. Instagram's app
+// bundle is 5 MB of JavaScript and more than the usual wait on the handheld
+// (JH: Instagram site app stayed on its logo).
+var siteAppScriptWait = 35 * time.Second
 
 // browserRunScripts publishes the page as its server sent it, then runs the
 // page's scripts (webJSRunPageFor) beside it. The preview is published before
@@ -3183,14 +3203,18 @@ func browserRunScripts(ctx, assets context.Context, html string, pageURL *url.UR
 		return <-done, nil
 	}
 	preview := browserPreview(ctx, assets, html, pageURL, truncated, pageLimit, publish)
-	wait := time.NewTimer(browserScriptWait)
+	limit := browserScriptWait
+	if _, ok := siteAppForURL(pageURL.String()); ok {
+		limit = siteAppScriptWait
+	}
+	wait := time.NewTimer(limit)
 	defer wait.Stop()
 	select {
 	case res := <-done:
 		return res, preview
 	case <-wait.C:
 		webJSStopGeneration(gen)
-		logDebug("browser", "scripts on %s still running after %v; keeping the server's page", webJSLogURL(pageURL), browserScriptWait)
+		logDebug("browser", "scripts on %s still running after %v; keeping the server's page", webJSLogURL(pageURL), limit)
 		return webJSPageResult{HTML: html, Reason: "stopped: time limit"}, preview
 	}
 }

@@ -1022,7 +1022,21 @@ int main(int argc, char **argv) {
             size_t abiLen = strcspn(abis, ",");
             snprintf(libDir, sizeof libDir, "%s/lib/%.*s", runner.stagedRoot, (int)abiLen, abis);
         } else {
-            snprintf(libDir, sizeof libDir, "%s/lib", runner.stagedRoot);
+#if defined(__x86_64__)
+            const char *abi = "x86_64";
+#elif defined(__aarch64__)
+            const char *abi = "arm64-v8a";
+#elif defined(__i386__)
+            const char *abi = "x86";
+#elif defined(__arm__)
+            const char *abi = "armeabi-v7a";
+#else
+            const char *abi = "";
+#endif
+            if (abi[0]) snprintf(libDir, sizeof libDir, "%s/lib/%s", runner.stagedRoot, abi);
+            else snprintf(libDir, sizeof libDir, "%s/lib", runner.stagedRoot);
+            if (abi[0] && access(libDir, F_OK) != 0)
+                snprintf(libDir, sizeof libDir, "%s/lib", runner.stagedRoot);
         }
     }
     if (getenv("ANDROIDPAK_DEBUG"))

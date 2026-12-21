@@ -8,11 +8,13 @@ package main
 // words they searched for. A profile of terms, channels and seed videos is
 // built from those signals; related videos, channel uploads and topic searches
 // are fetched in the background, then ranked locally with a channel-diversity
-// penalty. The result is three rows: Picked for you, Because you watched <seed>
-// and More from <channel>.
+// penalty. The result is rows: Picked for you, Because you watched <seed>,
+// More from <channel> and More about <topic>.
 //
-// "Not interested" hides one video from the picks. The hidden list lives in
-// the user config (media_hidden_videos) beside the recent searches.
+// "Not interested" hides one video from the picks and "Don't recommend this
+// channel" hides that channel from them and from the signals the profile
+// learns from. Both lists live in the user config (media_hidden_videos and
+// media_hidden_channels) beside the recent searches.
 //
 // Threading: mediaPersonal is only touched on the main thread. A fetch copies
 // the profile, runs on its own goroutine, and hands its raw candidates back
@@ -33,9 +35,12 @@ const (
 	// The feed's own chip labels on the "Tune your feed" row.
 	mediaTuneRefresh = "Refresh picks"
 	mediaTuneReset   = "Reset hidden picks"
-	// mediaHiddenVideosKey stores the videos marked "Not interested".
-	mediaHiddenVideosKey = "media_hidden_videos"
-	// mediaHiddenMax bounds the hidden list; the oldest entry leaves first.
+	// mediaHiddenVideosKey stores the videos marked "Not interested" and
+	// mediaHiddenChannelsKey the channels marked "Don't recommend this
+	// channel".
+	mediaHiddenVideosKey   = "media_hidden_videos"
+	mediaHiddenChannelsKey = "media_hidden_channels"
+	// mediaHiddenMax bounds each hidden list; the oldest entry leaves first.
 	mediaHiddenMax = 60
 	// mediaPersonalRefreshAfter is how long a fetched feed stays fresh.
 	mediaPersonalRefreshAfter = 20 * time.Minute
@@ -44,11 +49,12 @@ const (
 	// mediaPersonalTimeout bounds one feed fetch.
 	mediaPersonalTimeout = 30 * time.Second
 	// Taste profile bounds.
-	mediaTasteMaxTerms     = 24
-	mediaTasteMaxChannels  = 8
-	mediaTasteMaxSeeds     = 4
-	mediaTasteFetchSeeds   = 2
-	mediaTasteFetchQueries = 2
+	mediaTasteMaxTerms      = 24
+	mediaTasteMaxChannels   = 8
+	mediaTasteMaxSeeds      = 4
+	mediaTasteFetchSeeds    = 2
+	mediaTasteFetchQueries  = 2
+	mediaTasteFetchChannels = 2
 	// Ranking constants: a channel match matters more than one title word,
 	// and every already-picked video from a channel makes the next one from
 	// that channel less attractive.
@@ -97,9 +103,11 @@ type mediaPersonalFeed struct {
 	ChannelID        string
 	ChannelName      string
 	Channel          []VideoInfo
+	TopicQuery       string
+	Topic            []VideoInfo
 }
 
-// mediaPersonalSections is the final deduped selection for the three rows.
+// mediaPersonalSections is the final deduped selection for the rows.
 type mediaPersonalSections struct {
 	Picks            []VideoInfo
 	BecauseSeedID    string
@@ -108,17 +116,29 @@ type mediaPersonalSections struct {
 	ChannelID        string
 	ChannelName      string
 	Channel          []VideoInfo
+	TopicQuery       string
+	Topic            []VideoInfo
 }
 
 // mediaPersonalFilter identifies candidates the feed must not show again:
-// watched/recent videos, saved videos, hidden videos, downloads and the
-// content-block rules.
+// watched/recent videos, saved videos, hidden videos, downloads, the
+// content-block rules and the channels marked "Don't recommend this
+// channel".
 type mediaPersonalFilter struct {
-	Consumed   map[string]bool
-	Downloaded map[string]bool
-	Rules      contentBlockRules
-	Watched    map[string]bool
+	Consumed       map[string]bool
+	Downloaded     map[string]bool
+	Rules          contentBlockRules
+	Watched        map[string]bool
+	HiddenChannels []contentBlockChannel
 }
+
+// The watch-page, channel and search fetches the background feed uses. They
+// are variables so a test can answer them without the network.
+var (
+	mediaPersonalLoadWatch    = ytLoadWatchInfo
+	mediaPersonalFetchChannel = ytFetchChannelVideos
+	mediaPersonalSearch       = fetchNativeSearchAttempt
+)
 
 // mediaPersonal is the For you feed's state. Main thread only.
 var mediaPersonal struct {
@@ -355,11 +375,14 @@ func mediaTasteBuild(saved FavoritesStore, subs []ytSub, searches []string, hidd
 		}
 		prof.Queries = append(prof.Queries, q)
 	}
-	for _, seed := range prof.Seeds {
-		addQuery(mediaTasteQueryFromTitle(seed.Title))
-	}
+	// Recent searches come first: they are the user's own words, while a
+	// query made from a seed title only guesses the topic. Seed topics fill
+	// the remaining slots.
 	for _, q := range recentQueries {
 		addQuery(q)
+	}
+	for _, seed := range prof.Seeds {
+		addQuery(mediaTasteQueryFromTitle(seed.Title))
 	}
 	prof.Active = len(prof.Seeds) > 0 || len(prof.Channels) > 0 || len(prof.Queries) > 0
 	prof.sig = mediaTasteSignature(prof)
@@ -440,7 +463,7 @@ func mediaTasteSignature(prof mediaTasteProfile) uint64 {
 // mediaTasteInputSig fingerprints the cheap local inputs the profile is built
 // from, so the screen notices a new play, favorite, subscription or search
 // without re-tokenizing every frame.
-func mediaTasteInputSig() uint64 {
+func mediaTasteInputSig(config *Config) uint64 {
 	h := uint64(1469598103934665603)
 	mix := func(v uint64) {
 		h ^= v
@@ -459,6 +482,12 @@ func mediaTasteInputSig() uint64 {
 	mix(ytSubsSig())
 	for _, q := range mediaHub.recent {
 		mixString(q)
+	}
+	for _, id := range mediaHiddenVideosFromConfig(config) {
+		mixString(id)
+	}
+	for _, ch := range mediaHiddenChannelsFromConfig(config) {
+		mixString(ch.stored())
 	}
 	return h
 }
@@ -502,16 +531,92 @@ func mediaTasteExcluded(saved FavoritesStore, hidden map[string]bool) map[string
 
 // mediaPersonalFilterFor reads the current card context, hidden set and
 // content-block rules into the filter used by ranking.
-func mediaPersonalFilterFor(ctx mediaCardContext, hidden map[string]bool, rules contentBlockRules) mediaPersonalFilter {
+func mediaPersonalFilterFor(ctx mediaCardContext, hidden map[string]bool, hiddenChannels []contentBlockChannel, rules contentBlockRules) mediaPersonalFilter {
 	f := mediaPersonalFilter{
-		Consumed:   mediaTasteExcluded(ctx.saved, hidden),
-		Downloaded: ctx.downloaded,
-		Rules:      rules,
+		Consumed:       mediaTasteExcluded(ctx.saved, hidden),
+		Downloaded:     ctx.downloaded,
+		Rules:          rules,
+		HiddenChannels: hiddenChannels,
 	}
 	if rules.watched {
 		f.Watched = contentBlockWatchedIDs()
 	}
 	return f
+}
+
+// mediaHiddenChannelMatches reports whether v belongs to a hidden channel:
+// by id when both sides carry a valid one (a different id never matches by
+// name alone), else by channel name.
+func mediaHiddenChannelMatches(ch contentBlockChannel, v VideoInfo) bool {
+	if !ch.valid() {
+		return false
+	}
+	hiddenID, videoID := strings.TrimSpace(ch.ID), strings.TrimSpace(v.ChannelID)
+	if hiddenID != "" && videoID != "" {
+		return strings.EqualFold(hiddenID, videoID)
+	}
+	name := strings.TrimSpace(ch.Name)
+	if name == "" {
+		return false
+	}
+	got := strings.TrimSpace(v.Channel)
+	if got == "" {
+		got = strings.TrimSpace(v.Uploader)
+	}
+	return got != "" && strings.EqualFold(got, name)
+}
+
+// mediaChannelHidden reports whether v belongs to a channel the user marked
+// "Don't recommend this channel".
+func mediaChannelHidden(hidden []contentBlockChannel, v VideoInfo) bool {
+	for _, ch := range hidden {
+		if mediaHiddenChannelMatches(ch, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// mediaTasteFilterSavedChannels removes videos from channels marked "Don't
+// recommend this channel" from the history and favorites the taste profile is
+// built from, so a channel the user rejected stops steering the picks through
+// an old watch or save.
+func mediaTasteFilterSavedChannels(saved FavoritesStore, hidden []contentBlockChannel) FavoritesStore {
+	if len(hidden) == 0 {
+		return saved
+	}
+	filter := func(items []FavoriteItem) []FavoriteItem {
+		out := make([]FavoriteItem, 0, len(items))
+		for _, it := range items {
+			v, ok := it.Data.(VideoInfo)
+			if ok && it.Type == "video" && mediaChannelHidden(hidden, v) {
+				continue
+			}
+			out = append(out, it)
+		}
+		return out
+	}
+	saved.Recent = filter(saved.Recent)
+	saved.Videos = filter(saved.Videos)
+	return saved
+}
+
+// mediaTasteFilterSubsChannels drops subscribed channels marked "Don't
+// recommend this channel", so they do not seed \"More from\" or the taste
+// profile either.
+func mediaTasteFilterSubsChannels(subs []ytSub, hidden []contentBlockChannel) []ytSub {
+	if len(hidden) == 0 || len(subs) == 0 {
+		return subs
+	}
+	out := make([]ytSub, 0, len(subs))
+	for _, sub := range subs {
+		v := VideoInfo{ChannelID: sub.ID, Channel: sub.Name, Uploader: sub.Name}
+		if mediaChannelHidden(hidden, v) {
+			continue
+		}
+		out = append(out, sub)
+	}
+	return out
 }
 
 // mediaTasteContentAllowed reports whether a video survives the user's
@@ -649,7 +754,7 @@ func mediaPersonalUsable(v VideoInfo, filter mediaPersonalFilter, used map[strin
 	if v.IsChannel || v.Short || contentBlockIsShort(v, false) {
 		return "", false
 	}
-	if !mediaTasteContentAllowed(v, filter.Rules, filter.Watched) {
+	if !mediaTasteContentAllowed(v, filter.Rules, filter.Watched) || mediaChannelHidden(filter.HiddenChannels, v) {
 		return "", false
 	}
 	id := mediaYouTubeID(v)
@@ -737,8 +842,8 @@ func mediaPersonalPick(prof mediaTasteProfile, vids []VideoInfo, filter mediaPer
 	return out
 }
 
-// mediaPersonalSelect builds the three deduped rows from one feed. Picked for
-// you takes the best blended candidates first; the seeded and channel rows
+// mediaPersonalSelect builds the deduped rows from one feed. Picked for you
+// takes the best blended candidates first; the seeded, channel and topic rows
 // then fill from what is left.
 func mediaPersonalSelect(prof mediaTasteProfile, feed mediaPersonalFeed, filter mediaPersonalFilter) mediaPersonalSections {
 	var out mediaPersonalSections
@@ -763,6 +868,13 @@ func mediaPersonalSelect(prof mediaTasteProfile, feed mediaPersonalFeed, filter 
 			out.ChannelName = feed.ChannelName
 		}
 	}
+	if feed.TopicQuery != "" {
+		vids := mediaPersonalPick(prof, feed.Topic, filter, used, mediaRowCards)
+		if len(vids) > 0 {
+			out.Topic = vids
+			out.TopicQuery = feed.TopicQuery
+		}
+	}
 	return out
 }
 
@@ -784,19 +896,24 @@ func mediaPersonalFetch(ctx context.Context, prof mediaTasteProfile) mediaPerson
 	if len(queries) > mediaTasteFetchQueries {
 		queries = queries[:mediaTasteFetchQueries]
 	}
-	var channel mediaTasteChannel
-	haveChannel := false
+	var channels []mediaTasteChannel
 	for _, ch := range prof.Channels {
-		if ytChannelIDValid(ch.ID) {
-			channel = ch
-			haveChannel = true
+		if !ytChannelIDValid(ch.ID) {
+			continue
+		}
+		channels = append(channels, ch)
+		if len(channels) >= mediaTasteFetchChannels {
 			break
 		}
 	}
 	related := make([][]VideoInfo, len(seeds))
 	seedTitles := make([]string, len(seeds))
-	var chName string
-	var chVideos []VideoInfo
+	type channelResult struct {
+		id     string
+		name   string
+		videos []VideoInfo
+	}
+	chResults := make([]channelResult, len(channels))
 	qResults := make([][]VideoInfo, len(queries))
 	var wg sync.WaitGroup
 	for i, seed := range seeds {
@@ -806,25 +923,25 @@ func mediaPersonalFetch(ctx context.Context, prof mediaTasteProfile) mediaPerson
 			if ctx.Err() != nil {
 				return
 			}
-			info, err := ytLoadWatchInfo(id)
+			info, err := mediaPersonalLoadWatch(id)
 			if err == nil {
 				related[i] = info.Related
 				seedTitles[i] = info.Title
 			}
 		}(i, seed.ID)
 	}
-	if haveChannel {
+	for i, ch := range channels {
 		wg.Add(1)
-		go func() {
+		go func(i int, ch mediaTasteChannel) {
 			defer wg.Done()
 			if ctx.Err() != nil {
 				return
 			}
-			name, vids, err := ytFetchChannelVideos(ctx, channel.ID)
+			name, vids, err := mediaPersonalFetchChannel(ctx, ch.ID)
 			if err == nil && len(vids) > 0 {
-				chName, chVideos = name, vids
+				chResults[i] = channelResult{id: ch.ID, name: dlFirstNonEmpty(name, ch.Name, ch.ID), videos: vids}
 			}
-		}()
+		}(i, ch)
 	}
 	for i, q := range queries {
 		wg.Add(1)
@@ -833,7 +950,7 @@ func mediaPersonalFetch(ctx context.Context, prof mediaTasteProfile) mediaPerson
 			if ctx.Err() != nil {
 				return
 			}
-			vids, err := fetchNativeSearchAttempt(ctx, nativeSearchRequest{query: query, start: 1, end: mediaHubPageSize})
+			vids, err := mediaPersonalSearch(ctx, nativeSearchRequest{query: query, start: 1, end: mediaHubPageSize})
 			if err == nil {
 				qResults[i] = vids
 			}
@@ -854,15 +971,25 @@ func mediaPersonalFetch(ctx context.Context, prof mediaTasteProfile) mediaPerson
 			feed.Because = related[i]
 		}
 	}
-	if len(chVideos) > 0 {
-		feed.ChannelID = channel.ID
-		feed.ChannelName = dlFirstNonEmpty(chName, channel.Name, channel.ID)
-		feed.Channel = chVideos
-		feed.Candidates = append(feed.Candidates, chVideos...)
+	for _, res := range chResults {
+		if len(res.videos) == 0 {
+			continue
+		}
+		feed.Candidates = append(feed.Candidates, res.videos...)
+		if feed.ChannelID == "" {
+			feed.ChannelID = res.id
+			feed.ChannelName = res.name
+			feed.Channel = res.videos
+		}
 	}
-	for _, vids := range qResults {
-		if len(vids) > 0 {
-			feed.Candidates = append(feed.Candidates, vids...)
+	for i, vids := range qResults {
+		if len(vids) == 0 {
+			continue
+		}
+		feed.Candidates = append(feed.Candidates, vids...)
+		if feed.TopicQuery == "" {
+			feed.TopicQuery = queries[i]
+			feed.Topic = vids
 		}
 	}
 	if len(feed.Candidates) > 120 {
@@ -878,11 +1005,11 @@ func mediaPersonalApplyFeed(feed mediaPersonalFeed, sig uint64) {
 	mediaPersonal.loading = false
 	mediaPersonal.at = time.Now()
 	mediaPersonal.gen++
-	empty := len(feed.Candidates) == 0 && len(feed.Because) == 0 && len(feed.Channel) == 0
+	empty := len(feed.Candidates) == 0 && len(feed.Because) == 0 && len(feed.Channel) == 0 && len(feed.Topic) == 0
 	if empty {
 		mediaPersonal.failed = true
 		if len(mediaPersonal.feed.Candidates) == 0 && len(mediaPersonal.feed.Because) == 0 &&
-			len(mediaPersonal.feed.Channel) == 0 {
+			len(mediaPersonal.feed.Channel) == 0 && len(mediaPersonal.feed.Topic) == 0 {
 			mediaPersonal.feedSig = sig
 		}
 	} else {
@@ -925,12 +1052,15 @@ func mediaPersonalMaybeRefresh(config *Config) {
 	if config == nil || !IsOnline() {
 		return
 	}
-	inSig := mediaTasteInputSig()
+	inSig := mediaTasteInputSig(config)
 	if !mediaPersonal.haveInput || inSig != mediaPersonal.inputSig {
 		hidden := mediaHiddenVideoSet(config)
+		hiddenChannels := mediaHiddenChannelsFromConfig(config)
 		rules := contentBlockRulesFor(config)
 		saved := mediaTasteFilterSaved(favoritesSnapshot(), rules)
+		saved = mediaTasteFilterSavedChannels(saved, hiddenChannels)
 		subs := mediaTasteFilterSubs(ytSubsList(), rules)
+		subs = mediaTasteFilterSubsChannels(subs, hiddenChannels)
 		prof := mediaTasteBuild(saved, subs, append([]string(nil), mediaHub.recent...), hidden)
 		mediaPersonal.haveInput = true
 		mediaPersonal.inputSig = inSig
@@ -1022,6 +1152,99 @@ func mediaHiddenAdd(list []string, id string) []string {
 	return kept
 }
 
+// mediaHiddenChannelsFromConfig returns the stored channels marked "Don't
+// recommend this channel", cleaned and capped. The format is
+// contentBlockChannel's: "id|name", with either side empty when unknown.
+func mediaHiddenChannelsFromConfig(config *Config) []contentBlockChannel {
+	if config == nil || config.Variables.Custom == nil {
+		return nil
+	}
+	raw := contentBlockList(config.Variables.Custom[mediaHiddenChannelsKey])
+	out := make([]contentBlockChannel, 0, len(raw))
+	for _, s := range raw {
+		ch := contentBlockParseChannel(s)
+		ch.ID = strings.TrimSpace(ch.ID)
+		if !ytChannelIDValid(ch.ID) {
+			ch.ID = ""
+		}
+		ch.Name = strings.TrimSpace(ch.Name)
+		if !ch.valid() {
+			continue
+		}
+		dup := false
+		for _, old := range out {
+			if mediaHiddenChannelSame(old, ch) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			continue
+		}
+		out = append(out, ch)
+		if len(out) > mediaHiddenMax {
+			out = out[len(out)-mediaHiddenMax:]
+		}
+	}
+	return out
+}
+
+// mediaHiddenChannelSame reports whether two stored channels are the same
+// channel: by id when both carry one, otherwise by name.
+func mediaHiddenChannelSame(a, b contentBlockChannel) bool {
+	ida, idb := strings.TrimSpace(a.ID), strings.TrimSpace(b.ID)
+	if ida != "" && idb != "" {
+		return strings.EqualFold(ida, idb)
+	}
+	na, nb := strings.TrimSpace(a.Name), strings.TrimSpace(b.Name)
+	return na != "" && nb != "" && strings.EqualFold(na, nb)
+}
+
+// mediaHiddenChannelAdd adds the channel of v unless it is already in the
+// list, dropping the oldest entry at the cap.
+func mediaHiddenChannelAdd(list []contentBlockChannel, v VideoInfo) []contentBlockChannel {
+	ch := contentBlockChannelFromVideo(v)
+	if !ch.valid() {
+		return list
+	}
+	for _, old := range list {
+		if mediaHiddenChannelSame(old, ch) {
+			return list
+		}
+	}
+	list = append(list, ch)
+	if len(list) > mediaHiddenMax {
+		list = list[len(list)-mediaHiddenMax:]
+	}
+	return list
+}
+
+// mediaHubHideChannel records "Don't recommend this channel" for the channel
+// of one card. The channel leaves the picks and the signals the taste profile
+// learns from.
+func mediaHubHideChannel(config *Config, card mediaCard) bool {
+	if config == nil {
+		return false
+	}
+	current := mediaHiddenChannelsFromConfig(config)
+	next := mediaHiddenChannelAdd(current, card.video)
+	if len(next) == len(current) {
+		return false
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	entries := make([]string, 0, len(next))
+	for _, ch := range next {
+		entries = append(entries, ch.stored())
+	}
+	config.Variables.Custom[mediaHiddenChannelsKey] = entries
+	syncVariableOverrides(config)
+	mediaPersonal.haveInput = false // rebuild the profile without the hidden channel
+	mediaHub.builtAt = 0
+	return true
+}
+
 // mediaHubHideVideo records "Not interested" for one video and rebuilds the
 // feed without it.
 func mediaHubHideVideo(config *Config, card mediaCard) bool {
@@ -1040,14 +1263,15 @@ func mediaHubHideVideo(config *Config, card mediaCard) bool {
 	return true
 }
 
-// mediaHubResetHidden clears "Not interested" marks, so the picks can show
-// those videos again on the next fetch or immediately if they are still in
-// the current candidates.
+// mediaHubResetHidden clears "Not interested" and "Don't recommend this
+// channel" marks, so the picks can show those videos and channels again on the
+// next fetch or immediately if they are still in the current candidates.
 func mediaHubResetHidden(config *Config) {
 	if config == nil || config.Variables.Custom == nil {
 		return
 	}
 	delete(config.Variables.Custom, mediaHiddenVideosKey)
+	delete(config.Variables.Custom, mediaHiddenChannelsKey)
 	syncVariableOverrides(config)
 	mediaPersonal.haveInput = false
 	mediaHub.builtAt = 0
@@ -1058,8 +1282,9 @@ func mediaHubResetHidden(config *Config) {
 // feed learns.
 func mediaPersonalRows(config *Config, ctx mediaCardContext) []mediaRow {
 	hidden := mediaHiddenVideoSet(config)
+	hiddenChannels := mediaHiddenChannelsFromConfig(config)
 	prof := mediaPersonal.profile
-	rows := make([]mediaRow, 0, 4)
+	rows := make([]mediaRow, 0, 5)
 	cardFor := func(v VideoInfo) mediaCard {
 		c := mediaCardFromVideo(v, ctx)
 		if mediaPageIsLocalPath(v.GetURL()) {
@@ -1070,9 +1295,15 @@ func mediaPersonalRows(config *Config, ctx mediaCardContext) []mediaRow {
 	if !prof.Active {
 		rows = append(rows, mediaRow{kind: mediaRowPicked, key: "picked", title: "Picked for you",
 			empty: "Watch, save or subscribe to train your picks"})
+		if len(hidden) > 0 || len(hiddenChannels) > 0 {
+			// Without a Tune row a hidden channel that was the only signal
+			// could never be reset from the screen.
+			rows = append(rows, mediaRow{kind: mediaRowTune, key: "tune", title: "Tune your feed",
+				chips: []string{mediaTuneReset}})
+		}
 		return rows
 	}
-	filter := mediaPersonalFilterFor(ctx, hidden, contentBlockRulesFor(config))
+	filter := mediaPersonalFilterFor(ctx, hidden, hiddenChannels, contentBlockRulesFor(config))
 	sections := mediaPersonalSelect(prof, mediaPersonal.feed, filter)
 	picked := mediaRow{kind: mediaRowPicked, key: "picked", title: "Picked for you"}
 	for _, v := range sections.Picks {
@@ -1084,7 +1315,7 @@ func mediaPersonalRows(config *Config, ctx mediaCardContext) []mediaRow {
 			picked.empty = "Finding videos for you…"
 		case mediaPersonal.failed:
 			picked.empty = "Picks did not load — check back in a moment"
-		case len(hidden) > 0:
+		case len(hidden) > 0 || len(hiddenChannels) > 0:
 			picked.empty = "Nothing new right now — Reset hidden picks in Tune your feed"
 		default:
 			picked.empty = "You are all caught up — new picks appear as you watch"
@@ -1111,9 +1342,17 @@ func mediaPersonalRows(config *Config, ctx mediaCardContext) []mediaRow {
 		}
 		rows = append(rows, row)
 	}
+	if len(sections.Topic) > 0 {
+		row := mediaRow{kind: mediaRowTopic, key: "topic:" + strings.ToLower(sections.TopicQuery),
+			title: "More about " + mediaShortTitle(sections.TopicQuery, 42)}
+		for _, v := range sections.Topic {
+			row.cards = append(row.cards, cardFor(v))
+		}
+		rows = append(rows, row)
+	}
 	tune := mediaRow{kind: mediaRowTune, key: "tune", title: "Tune your feed",
 		chips: []string{mediaTuneRefresh}}
-	if len(hidden) > 0 {
+	if len(hidden) > 0 || len(hiddenChannels) > 0 {
 		tune.chips = append(tune.chips, mediaTuneReset)
 	}
 	rows = append(rows, tune)

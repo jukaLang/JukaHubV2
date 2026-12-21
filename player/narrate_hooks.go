@@ -216,6 +216,11 @@ func narrateStartMenu(group startMenuGroup, items []startMenuEntry) {
 	if !narrActive() || !narrMenus.Load() {
 		return
 	}
+	if tb.focus == 0 && tb.qr {
+		narrateMark(narrLayerOverlay, narrItem{context: "Menu", key: "pairing-qr", name: "Phone Companion pairing code",
+			hint: "Enlarge"})
+		return
+	}
 	if tb.focus == 0 || len(items) == 0 {
 		narrateMark(narrLayerOverlay, narrItem{context: "Menu", key: "group:" + group.name, name: group.name,
 			value: narrCount(len(items), "item", "items"), hint: "Open",

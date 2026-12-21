@@ -2637,21 +2637,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 		b.Float = false
 
-		for k := 0; k < info.outerFlex; k++ {
-
-			if len(b.FlexTrail) == 0 {
-
-				b.FlexGroup, b.FlexItem = 0, 0
-
-				break
-
-			}
-
-			b.setFlexMembership(b.FlexTrail[0])
-
-			b.FlexTrail = b.FlexTrail[1:]
-
-		}
+		l.reanchorLayerFlex(b, info)
 
 	}
 
@@ -8033,4 +8019,38 @@ func webPaintHasBoxEdges(layout *webLayout, boxID int) bool {
 // box declared itself.
 func webPaintHasBox(layout *webLayout, boxID int) bool {
 	return webPaintHasBoxBackgrounds(layout, boxID) || webPaintHasBoxEdges(layout, boxID)
+}
+
+
+func (l *webLayouter) reanchorLayerFlex(b *webBlock, info webLayerInfo) {
+	// Keep the chain before peeling: a streamed chunk's rebase can leave
+	// outerFlex off by a frame, so the peel alone may land before or past
+	// the layer's own flex container (rootBox). Re-anchor onto that
+	// container from the full chain so a layered flex box (an overlay
+	// with justify-between) keeps its alignment instead of falling back
+	// to plain flow at the top.
+	var fullTrail []webFlexMembership
+	if info.flexGroup != 0 {
+		if b.FlexGroup != 0 {
+			fullTrail = append(fullTrail, b.flexMembership())
+		}
+		fullTrail = append(fullTrail, b.FlexTrail...)
+	}
+	for k := 0; k < info.outerFlex; k++ {
+		if len(b.FlexTrail) == 0 {
+			b.FlexGroup, b.FlexItem = 0, 0
+			break
+		}
+		b.setFlexMembership(b.FlexTrail[0])
+		b.FlexTrail = b.FlexTrail[1:]
+	}
+	if info.flexGroup != 0 && b.FlexGroup != info.flexGroup {
+		for k := range fullTrail {
+			if fullTrail[k].group == info.flexGroup {
+				b.setFlexMembership(fullTrail[k])
+				b.FlexTrail = fullTrail[k+1:]
+				break
+			}
+		}
+	}
 }

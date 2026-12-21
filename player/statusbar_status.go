@@ -106,15 +106,18 @@ var statusWiFiSignal = readWiFiSignalLevel
 // when the user should start thinking about a cable, red when it is nearly gone
 // (below 15%, the point Mosaik's gauge turns red too; below 5% the header's
 // chip also blinks, drawStatusBatteryChip). Those are Auto's levels; Settings →
-// Power → Low battery warning at moves the red (batterywarn.go).
+// Power → Low battery warning at moves the red (batterywarn.go). The three
+// semantic tokens come from the theme, so the gauge and the % beside it follow
+// it — including the colour-blind palettes, where a fixed green would say
+// nothing.
 func statusBatteryColor(pct int) sdl.Color {
 	switch {
 	case pct >= 50:
-		return sdl.Color{R: 92, G: 200, B: 140, A: 255}
+		return ColorSuccess
 	case !batteryWarnHeaderRed(pct):
-		return sdl.Color{R: 236, G: 191, B: 82, A: 255}
+		return ColorWarning
 	default:
-		return sdl.Color{R: 232, G: 96, B: 88, A: 255}
+		return ColorDanger
 	}
 }
 
@@ -460,7 +463,7 @@ func drawStatusSignalBars(renderer *sdl.Renderer, x, y, w, h int32, level int, n
 		barW = 2
 	}
 	col := wifiSignalColor(level)
-	empty := sdl.Color{R: 78, G: 86, B: 104, A: 165}
+	empty := WithAlpha(ColorTextTertiary(), 165)
 	baseY := y + h
 	unknown := level == statusWiFiUnknown
 	if unknown {
@@ -489,7 +492,7 @@ func drawStatusSignalBars(renderer *sdl.Renderer, x, y, w, h int32, level int, n
 		// visible on a 480p panel without swallowing the bars.
 		ink := noLinkInk
 		if ink.A == 0 {
-			ink = sdl.Color{R: 78, G: 86, B: 104, A: 220}
+			ink = WithAlpha(ColorTextTertiary(), 220)
 		}
 		renderer.SetDrawColor(ink.R, ink.G, ink.B, ink.A)
 		renderer.DrawLine(x+1, baseY-2, x+w-2, y+2)
@@ -594,7 +597,7 @@ func drawStatusWiFiChip(renderer *sdl.Renderer, font *ttf.Font, part string, x, 
 	// follows the part, so "no Wi-Fi" is a warning when nothing else is online
 	// and a quiet note when something is.
 	level := statusWiFiSignal()
-	ink := sdl.Color{R: 120, G: 132, B: 154, A: 220}
+	ink := WithAlpha(ColorTextTertiary(), 220)
 	if offline {
 		ink = WarningInk()
 	}
@@ -610,7 +613,7 @@ func drawStatusWiFiChip(renderer *sdl.Renderer, font *ttf.Font, part string, x, 
 	// the tunnel is up, the warning ink while the VPN is on but not connected
 	// — traffic is then not going where the user asked.
 	if show, warn := statusVPNBadge(); show {
-		lockInk := sdl.Color{R: 120, G: 132, B: 154, A: 230}
+		lockInk := WithAlpha(ColorTextTertiary(), 230)
 		if warn {
 			lockInk = WarningInk()
 		}
@@ -654,7 +657,7 @@ func drawStatusBatteryChip(renderer *sdl.Renderer, font *ttf.Font, part string, 
 	charging := statusBatteryCharging()
 	col := statusBatteryColor(pct)
 	if charging {
-		col = statusBatteryChargingColor
+		col = statusBatteryChargingColor()
 	}
 	fill, visible := statusBatteryMotion(pct, charging, sdl.GetTicks64())
 	if !visible {
@@ -668,7 +671,9 @@ func drawStatusBatteryChip(renderer *sdl.Renderer, font *ttf.Font, part string, 
 		drawStatusChargingBolt(renderer, sdl.Rect{X: x, Y: cellY, W: statusBatteryIconWidth(iconH), H: iconH})
 	}
 	if draw != nil && statusBatteryTextShown(pct) {
-		draw(statusBatteryLabel(pct), col, x+gaugeW+statusChipTextGap, textTop)
+		// The label is text, not a gauge: the raw fill green would sit at
+		// 1.9:1 on a light theme, so it takes the readable ink of the token.
+		draw(statusBatteryLabel(pct), StatusInk(col), x+gaugeW+statusChipTextGap, textTop)
 	}
 	return statusClusterPartWidth(font, part)
 }
@@ -731,8 +736,10 @@ func statusBatterySweepLevel(pct int, now uint64) int {
 }
 
 // statusBatteryChargingColor is the gauge's ink on a charger: the same green as
-// a healthy charge, so "charging" never reads as a warning, even at 5%.
-var statusBatteryChargingColor = sdl.Color{R: 92, G: 200, B: 140, A: 255}
+// a healthy charge, so "charging" never reads as a warning, even at 5%. It is a
+// function so the theme's success token is read when it is painted, not when
+// the package loads.
+func statusBatteryChargingColor() sdl.Color { return ColorSuccess }
 
 // drawStatusChargingBolt paints the charging bolt centred on the battery cell:
 // a dark silhouette a little larger than the bolt first, so the white bolt

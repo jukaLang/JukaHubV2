@@ -373,20 +373,98 @@ func portFirmwareEnv(config *Config, script string) []string {
 	return portUdevShimEnv(mergeGameProfileEnv(out, pin))
 }
 
-// portArchLibDirName is PortMaster's folder name for the handheld's
-// architecture: a port that ships libraries for its device keeps them in
-// libs.aarch64 (Smart Pro) or libs.armhf, and its script adds that folder to
-// LD_LIBRARY_PATH with ${DEVICE_ARCH} in the name.
-func portArchLibDirName(goarch string) string {
+// portArchName is PortMaster's architecture name for a Go architecture: a
+// port that ships libraries for its device keeps them in libs.<name>
+// (libs.aarch64 on the Smart Pro, libs.armhf on 32-bit ARM), and its script
+// adds that folder to LD_LIBRARY_PATH with ${DEVICE_ARCH} in the name.
+func portArchName(goarch string) string {
 	switch goarch {
 	case "arm64":
-		return "libs.aarch64"
+		return "aarch64"
 	case "arm":
-		return "libs.armhf"
+		return "armhf"
 	case "amd64":
-		return "libs.x86_64"
+		return "x86_64"
 	}
 	return ""
+}
+
+// portArchLibDirName is portArchName as PortMaster's folder name.
+func portArchLibDirName(goarch string) string {
+	if name := portArchName(goarch); name != "" {
+		return "libs." + name
+	}
+	return ""
+}
+
+// portArchLibDirNames are the architecture names a port's own library folders
+// may use, in look-up order: the script's own ARCH and DEVICE_ARCH first (its
+// export puts libs.$ARCH first on LD_LIBRARY_PATH, after the path JukaHub gave
+// it), then the architecture JukaHub runs as, then the common PortMaster names
+// for a script that works ARCH out at run time (ARCH=$(uname -m)). Each name
+// is returned once, and only as a plain folder suffix.
+func portArchLibDirNames(script string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		for _, r := range name {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+				return
+			}
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	if head, err := gameDiagReadHead(script); err == nil {
+		vars := gameDiagPortVars(head)
+		add(gameDiagPortExpand(vars["ARCH"], vars))
+		add(gameDiagPortExpand(vars["DEVICE_ARCH"], vars))
+	}
+	add(portArchName(runtime.GOARCH))
+	add("aarch64")
+	add("armhf")
+	add("x86_64")
+	return out
+}
+
+// portLibDirsIn are the port's own library folders in look-up order for the
+// architecture names given: libs.<arch> for each, then libs, then lib. With
+// existingOnly, folders that are not there are left out (for LD_LIBRARY_PATH).
+func portLibDirsIn(dir string, archs []string, existingOnly bool) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	names := make([]string, 0, len(archs)+2)
+	for _, arch := range archs {
+		if arch = strings.TrimSpace(arch); arch != "" {
+			names = append(names, "libs."+arch)
+		}
+	}
+	names = append(names, "libs", "lib")
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		p := filepath.Join(dir, name)
+		clean := filepath.Clean(p)
+		if seen[clean] {
+			continue
+		}
+		if existingOnly && !dirExists(p) {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 // portLibDirs are the folders the port itself ships libraries in, existing
@@ -396,21 +474,11 @@ func portArchLibDirName(goarch string) string {
 // same SONAMEs in front of the ones it needs, and the loader then fails with
 // "wrong ELF class".
 func portLibDirs(script string) []string {
-	dir := portMetaFor(script).Dir
-	if strings.TrimSpace(dir) == "" {
-		return nil
+	var archs []string
+	if arch := portArchName(runtime.GOARCH); arch != "" {
+		archs = []string{arch}
 	}
-	var out []string
-	for _, name := range []string{portArchLibDirName(runtime.GOARCH), "libs", "lib"} {
-		if name == "" {
-			continue
-		}
-		p := filepath.Join(dir, name)
-		if dirExists(p) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return portLibDirsIn(portMetaFor(script).Dir, archs, true)
 }
 
 // portLibEnv puts the port's own library folders first on env's

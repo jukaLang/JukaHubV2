@@ -227,26 +227,52 @@ type webSrcsetCandidate struct {
 	D   float64
 }
 
-// webSplitSrcset splits entries without cutting a data URI in half: its
-// base64 payload contains a comma that is part of the URL, not a separator.
+// webSplitSrcset splits entries the way HTML's "parse a srcset attribute"
+// does. A URL runs to the next space, so a comma inside a URL is part of the
+// URL and not a separator: CNN writes image addresses like
+// "...?c=16x9&q=h_720,w_1280,c_fill/f_webp 1x, ... 2x", and a data URI's base64
+// payload has commas of its own. A comma only ends a candidate after the URL
+// and its optional descriptor (or directly after a URL that ends in a comma).
 func webSplitSrcset(srcset string) []string {
 	var entries []string
-	start, inData := 0, false
-	for i := 0; i < len(srcset); i++ {
-		c := srcset[i]
-		if !inData && strings.HasPrefix(srcset[i:], "data:") {
-			inData = true
+	i, n := 0, len(srcset)
+	for i < n {
+		for i < n && (webAttrSpaceByte(srcset[i]) || srcset[i] == ',') {
+			i++
 		}
-		if inData && webAttrSpaceByte(c) {
-			inData = false
+		if i >= n {
+			break
 		}
-		if c == ',' && (!inData || i+1 < len(srcset) && webAttrSpaceByte(srcset[i+1])) {
-			entries = append(entries, srcset[start:i])
-			start = i + 1
-			inData = false
+		start := i
+		for i < n && !webAttrSpaceByte(srcset[i]) {
+			i++
+		}
+		if strings.HasSuffix(srcset[start:i], ",") {
+			if url := strings.TrimRight(srcset[start:i], ","); url != "" {
+				entries = append(entries, url)
+			}
+			continue
+		}
+		depth := 0
+		for i < n {
+			c := srcset[i]
+			if c == '(' {
+				depth++
+			} else if c == ')' && depth > 0 {
+				depth--
+			} else if c == ',' && depth == 0 {
+				break
+			}
+			i++
+		}
+		if entry := strings.TrimSpace(srcset[start:i]); entry != "" {
+			entries = append(entries, entry)
+		}
+		if i < n && srcset[i] == ',' {
+			i++
 		}
 	}
-	return append(entries, srcset[start:])
+	return entries
 }
 
 // webSrcsetPick chooses the srcset entry closest to the reader's width. Width

@@ -24,6 +24,8 @@ func TestMain(m *testing.M) {
 	if err == nil {
 		browserAdBlockSitesPath = func() string { return filepath.Join(dir, "browser-block.json") }
 		resetBrowserAdBlockSitesForTest()
+		// HTTP cache disk storage must not touch the developer's real cache.
+		httpCacheDiskDirOverride = filepath.Join(dir, "httpcache")
 		// Videos played to the end are remembered for the content block's
 		// Hide watched switch; the suite's playback must not reach the real
 		// list on the developer's card.

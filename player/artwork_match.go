@@ -45,6 +45,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -54,6 +55,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,15 +140,52 @@ func artworkCertError(err error) bool {
 		errors.As(err, &roots) || errors.As(err, &verify)
 }
 
+// artworkPublicLibretroBase is the public libretro thumbnail server. It is a
+// variable so tests can stand a test server in its place.
+var artworkPublicLibretroBase = "https://thumbnails.libretro.com"
+
+// The libretro thumbnails are kept on GitHub too, one repository per console
+// (github.com/libretro-thumbnails). The thumbnail server itself has been empty
+// since November 2026, so the GitHub copy is the working mirror: its API lists
+// the pictures and raw.githubusercontent.com serves them. Both addresses are
+// variables so tests can point them at a test server.
+var (
+	artworkGitHubAPIBase = "https://api.github.com"
+	artworkGitHubRawBase = "https://raw.githubusercontent.com"
+)
+
+// artworkIsPublicLibretro reports whether base is the public thumbnail server.
+func artworkIsPublicLibretro(base string) bool {
+	return strings.EqualFold(strings.TrimRight(strings.TrimSpace(base), "/"), strings.TrimRight(artworkPublicLibretroBase, "/"))
+}
+
 // artworkPlainBase is the plain-http twin of the libretro thumbnail server's
 // https address. Any other address (a test server, a mirror) has none: only
 // public box art is ever asked for without TLS.
 func artworkPlainBase(base string) (string, bool) {
-	const secure = "https://thumbnails.libretro.com"
-	if !strings.EqualFold(base, secure) {
+	if !artworkIsPublicLibretro(base) || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(base)), "https://") {
 		return "", false
 	}
 	return "http://thumbnails.libretro.com", true
+}
+
+// artworkGitHubRepoNames maps the few libretro collection names whose GitHub
+// repository name differs from the folder name with spaces as underscores.
+var artworkGitHubRepoNames = map[string]string{
+	"Atari - 8-bit":           "Atari_-_8-bit_Family",
+	"NEC - PC-8001 - PC-8801": "NEC_-_PC-88",
+}
+
+// artworkGitHubRepo is the libretro-thumbnails repository for a console.
+func artworkGitHubRepo(collection string) string {
+	c := strings.TrimSpace(collection)
+	if c == "" {
+		return ""
+	}
+	if repo, ok := artworkGitHubRepoNames[c]; ok {
+		return repo
+	}
+	return strings.ReplaceAll(c, " ", "_")
 }
 
 const (
@@ -416,9 +455,59 @@ const (
 )
 
 // artworkDownloadFrom is artworkDownloadCover for one of the picture folders.
+// For the public libretro base the GitHub mirror is asked first (the
+// thumbnail server has been empty since November 2026); the thumbnail server
+// is then asked for any picture the mirror does not have.
 func artworkDownloadFrom(ctx context.Context, client *http.Client, base, collection, kind, name string) ([]byte, error) {
+	base = strings.TrimRight(base, "/")
+	var mirrorErr error
+	if artworkIsPublicLibretro(base) {
+		data, gerr := artworkPictureFromURL(ctx, client, artworkGitHubRawURL(collection, kind, name))
+		if gerr == nil {
+			return data, nil
+		}
+		if !errors.Is(gerr, os.ErrNotExist) {
+			mirrorErr = gerr
+		}
+	}
 	rel := "/" + url.PathEscape(collection) + "/" + kind + "/" + url.PathEscape(name) + ".png"
+	data, err := artworkPictureAt(ctx, client, base, rel)
+	if err == nil {
+		return data, nil
+	}
+	// A mirror that failed to answer is not a missing cover: keep its error
+	// when the thumbnail server has nothing either, so the game is not filed
+	// as missing for weeks.
+	if mirrorErr != nil && errors.Is(err, os.ErrNotExist) {
+		return nil, mirrorErr
+	}
+	return nil, err
+}
+
+// artworkGitHubRawURL is the GitHub mirror's address for one picture.
+func artworkGitHubRawURL(collection, kind, name string) string {
+	repo := artworkGitHubRepo(collection)
+	return strings.TrimRight(artworkGitHubRawBase, "/") + "/libretro-thumbnails/" + url.PathEscape(repo) +
+		"/master/" + kind + "/" + url.PathEscape(name) + ".png"
+}
+
+// artworkPictureFromURL fetches and checks one full picture address.
+func artworkPictureFromURL(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {
+	status, data, err := artworkGet(ctx, client, rawURL, "", artworkImageMaxBytes, artworkImageTimeout)
+	return artworkCheckPicture(status, data, err)
+}
+
+// artworkPictureAt fetches and checks one picture under a thumbnail server base;
+// base and rel stay apart so a certificate failure can switch the server to
+// plain http as lists do.
+func artworkPictureAt(ctx context.Context, client *http.Client, base, rel string) ([]byte, error) {
 	status, data, err := artworkGet(ctx, client, base, rel, artworkImageMaxBytes, artworkImageTimeout)
+	return artworkCheckPicture(status, data, err)
+}
+
+// artworkCheckPicture turns a fetched picture response into PNG bytes, a real
+// missing-cover answer, or a failure that must not be cached as a miss.
+func artworkCheckPicture(status int, data []byte, err error) ([]byte, error) {
 	switch {
 	case errors.Is(err, errArtworkTooBig):
 		return nil, os.ErrNotExist
@@ -1436,8 +1525,21 @@ func loadArtworkIndex(ctx context.Context, client *http.Client, base, collection
 			return idx, nil
 		}
 	}
+	// The public thumbnail server has been empty since November 2026. Read the
+	// list from libretro's GitHub repositories when the server has none; its
+	// tree call returns every picture kind at once and is kept with the other
+	// lists for artworkIndexRefresh.
+	githubIdx, githubErr := artworkGitHubIndex(ctx, client, base, collection, kind)
+	if githubIdx != nil {
+		return githubIdx, nil
+	}
+	// A list kept from an earlier refresh is still better than no list when
+	// the mirror cannot answer (for example GitHub's hourly rate limit).
 	if stale != nil {
 		return newArtworkIndex(stale), nil
+	}
+	if githubErr != nil && (err != nil || status == http.StatusNotFound || status == http.StatusOK) {
+		return nil, githubErr
 	}
 	switch {
 	case err != nil && !errors.Is(err, errArtworkTooBig):
@@ -1449,6 +1551,141 @@ func loadArtworkIndex(ctx context.Context, client *http.Client, base, collection
 	// list, so guess names one by one as before.
 	logInfo("art", "no cover list for %s (status %d); asking for names one by one", collection, status)
 	return nil, nil
+}
+
+// artworkGitHubTreeMaxBytes bounds one repository tree answer (JSON, a few
+// megabytes for a large console).
+const artworkGitHubTreeMaxBytes = 48 << 20
+
+// artworkGitHubRateHold pauses the tree API after GitHub refuses it as
+// forbidden or rate-limited, so a bulk scan does not ask again for every
+// console. The hold is in the past after a restart.
+const artworkGitHubRateHold = 10 * time.Minute
+
+var artworkGitHubHoldUntil atomic.Int64
+
+// artworkGitHubTreeURL is GitHub's recursive tree call for a console's
+// thumbnail repository.
+func artworkGitHubTreeURL(collection string) string {
+	repo := artworkGitHubRepo(collection)
+	return strings.TrimRight(artworkGitHubAPIBase, "/") + "/repos/libretro-thumbnails/" + url.PathEscape(repo) +
+		"/git/trees/master?recursive=1"
+}
+
+// artworkGitHubLists reads one console's picture names from the libretro
+// thumbnails GitHub repositories. One recursive tree call names every
+// Named_Boxarts, Named_Titles and Named_Snaps picture; a missing repository
+// (status 404) is (nil, nil). Any other failure is an error, not a miss.
+func artworkGitHubLists(ctx context.Context, client *http.Client, collection string) (map[string][]string, bool, error) {
+	repo := artworkGitHubRepo(collection)
+	if repo == "" {
+		return nil, false, nil
+	}
+	status, body, err := artworkGet(ctx, client, artworkGitHubTreeURL(collection), "", artworkGitHubTreeMaxBytes, artworkIndexTimeout)
+	if errors.Is(err, errArtworkTooBig) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("GitHub thumbnail list: %w", err)
+	}
+	if status == http.StatusNotFound {
+		return nil, false, nil
+	}
+	if status != http.StatusOK {
+		if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+			artworkGitHubHoldUntil.Store(time.Now().Add(artworkGitHubRateHold).UnixNano())
+		}
+		return nil, false, fmt.Errorf("GitHub thumbnail list returned %d", status)
+	}
+	var doc struct {
+		Tree []struct {
+			Path string `json:"path"`
+		} `json:"tree"`
+		Truncated bool `json:"truncated"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return nil, false, errors.New("GitHub thumbnail list could not be read")
+	}
+	if doc.Truncated {
+		logWarn("art", "GitHub thumbnail list for %s is truncated; it is not kept", collection)
+	}
+	kinds := map[string]bool{artworkBoxarts: true, artworkTitles: true, artworkSnaps: true}
+	lists := map[string][]string{}
+	for _, entry := range doc.Tree {
+		slash := strings.IndexByte(entry.Path, '/')
+		if slash <= 0 || !kinds[entry.Path[:slash]] {
+			continue
+		}
+		name := entry.Path[slash+1:]
+		if len(name) <= 4 || !strings.EqualFold(name[len(name)-4:], ".png") || strings.Contains(name, "/") {
+			continue
+		}
+		name = name[:len(name)-4]
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		kind := entry.Path[:slash]
+		lists[kind] = append(lists[kind], name)
+	}
+	for kind := range lists {
+		sort.Strings(lists[kind])
+	}
+	return lists, doc.Truncated, nil
+}
+
+// artworkGitHubIndex reads one kind of picture list from the GitHub mirror for
+// the public thumbnail server, and writes all three kinds to the card's list
+// cache. Non-public bases never ask GitHub.
+func artworkGitHubIndex(ctx context.Context, client *http.Client, base, collection, kind string) (*artworkIndex, error) {
+	if !artworkIsPublicLibretro(base) {
+		return nil, nil
+	}
+	if until := artworkGitHubHoldUntil.Load(); until > 0 && time.Now().UnixNano() < until {
+		return nil, errors.New("GitHub thumbnail list is paused after a rate limit")
+	}
+	lists, truncated, err := artworkGitHubLists(ctx, client, collection)
+	if err != nil {
+		return nil, err
+	}
+	if len(lists) == 0 {
+		return nil, nil
+	}
+	now := time.Now()
+	if !truncated {
+		for k, names := range lists {
+			if len(names) == 0 {
+				continue
+			}
+			if cache := artworkIndexCachePathOf(collection, k); cache != "" {
+				if werr := gmetaWriteCache(cache, []byte(strings.Join(names, "\n")+"\n")); werr != nil {
+					logWarn("art", "cannot keep the cover list for %s: %v", collection, werr)
+				}
+			}
+		}
+		// A recent failure or empty answer kept in memory for another picture
+		// kind would hide the list just written to the card; let the next call
+		// read it.
+		artworkIndexes.Lock()
+		for k := range lists {
+			if k == kind {
+				continue
+			}
+			key := artworkIndexKey(base, collection, k)
+			delete(artworkIndexes.failed, key)
+			delete(artworkIndexes.empty, key)
+		}
+		artworkIndexes.Unlock()
+	}
+	names := lists[kind]
+	if len(names) == 0 {
+		return nil, nil
+	}
+	logInfo("art", "GitHub %s list for %s: %d pictures", kind, collection, len(names))
+	idx := newArtworkIndex(names)
+	if !truncated {
+		idx.fetched = now
+	}
+	return idx, nil
 }
 
 // artworkIndexLines splits a cached list into names.

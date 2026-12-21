@@ -139,12 +139,16 @@ func mediaSheetInfo(card mediaCard) string {
 	return strings.Join(parts, " · ")
 }
 
-// mediaSheetForYouActions adds the feed control that only makes sense on the
-// For you tab: hiding a video from the personal picks.
+// mediaSheetForYouActions adds the feed controls that only make sense on the
+// For you tab: hiding a video, or its whole channel, from the personal picks.
 func mediaSheetForYouActions(config *Config, card mediaCard, acts []mediaSheetAction, labels []string) ([]mediaSheetAction, []string) {
 	if mediaHub.tab == mediaTabForYou && config != nil && IsOnline() && mediaCardYouTubeID(card) != "" {
 		acts = append(acts, mediaActNotInterested)
 		labels = append(labels, "Not interested in this")
+		if contentBlockChannelFromVideo(card.video).valid() {
+			acts = append(acts, mediaActDontRecommendChannel)
+			labels = append(labels, "Don't recommend this channel")
+		}
 	}
 	return acts, labels
 }
@@ -233,6 +237,11 @@ func mediaHubSheetRun(config *Config, act mediaSheetAction) {
 	case mediaActNotInterested:
 		if mediaHubHideVideo(config, card) {
 			ShowToast("Hidden from your picks", ToastKindInfo)
+		}
+		mediaHub.sheet = mediaSheet{}
+	case mediaActDontRecommendChannel:
+		if mediaHubHideChannel(config, card) {
+			ShowToast("Channel hidden from your picks", ToastKindInfo)
 		}
 		mediaHub.sheet = mediaSheet{}
 	case mediaActCopy:
@@ -414,7 +423,7 @@ func mediaSheetIcon(act mediaSheetAction) string {
 		return "folder"
 	case mediaActSubscribe:
 		return "heart"
-	case mediaActNotInterested:
+	case mediaActNotInterested, mediaActDontRecommendChannel:
 		return "block"
 	}
 	return "info"

@@ -49,6 +49,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -66,10 +67,18 @@ const (
 	launchBoxMissTTL = 30 * 24 * time.Hour
 	// launchBoxMissFile is the not-found cache, beside the covers.
 	launchBoxMissFile = ".launchbox-missing.json"
-	// launchBoxMaxResults bounds the matches one search lists.
+	// launchBoxMaxResults bounds the matches the Choose cover search lists.
 	launchBoxMaxResults = 12
+	// launchBoxSearchMax bounds what one search page's results are read for:
+	// the site lays out up to 100 cards on a page, and an exact match can sit
+	// behind many fuzzy ones.
+	launchBoxSearchMax = 100
 	// launchBoxTitleMax bounds a search title.
 	launchBoxTitleMax = 120
+	// launchBoxPictureMaxBytes bounds one front box picture. LaunchBox's full
+	// scans can be larger than the thumbnail server's PNGs (a 2460 x 1716 PNG
+	// is 12 MB); the cover is scaled down before it is kept.
+	launchBoxPictureMaxBytes = 16 << 20
 )
 
 // launchBoxPlatforms names each libretro collection's LaunchBox platform.
@@ -243,16 +252,34 @@ func launchBoxGet(ctx context.Context, rawURL string, limit int64) ([]byte, erro
 	return nil, lastErr
 }
 
+// launchBoxSearchTitle is a title written for the site's search: punctuation
+// is turned into spaces because LaunchBox reads a hyphen as "without this
+// word" ("pokemon - red version" found every Pokémon game except Red), and
+// its search route is matched on lower-case words.
+func launchBoxSearchTitle(title string) string {
+	var b strings.Builder
+	for _, r := range title {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '&':
+			b.WriteRune(r)
+		default:
+			b.WriteRune(' ')
+		}
+	}
+	title = strings.Join(strings.Fields(b.String()), " ")
+	if runes := []rune(title); len(runes) > launchBoxTitleMax {
+		title = strings.TrimSpace(string(runes[:launchBoxTitleMax]))
+	}
+	return title
+}
+
 // launchBoxSearch lists the database's games titled like title.
 func launchBoxSearch(ctx context.Context, title string) ([]launchBoxResult, error) {
-	title = strings.Join(strings.Fields(title), " ")
-	if runes := []rune(title); len(runes) > launchBoxTitleMax {
-		title = string(runes[:launchBoxTitleMax])
-	}
+	title = launchBoxSearchTitle(title)
 	if title == "" {
 		return nil, os.ErrNotExist
 	}
-	esc := url.PathEscape(title)
+	esc := url.PathEscape(strings.ToLower(title))
 	page, err := launchBoxGet(ctx, launchBoxSite+"/games/results/"+esc+"?searchText="+url.QueryEscape(title), launchBoxPageMax)
 	if err != nil {
 		return nil, err
@@ -298,7 +325,7 @@ func launchBoxPageLooksLikeImages(page []byte) bool {
 
 // launchBoxPicture downloads a picture from the image host as a cover PNG.
 func launchBoxPicture(ctx context.Context, rawURL string) ([]byte, error) {
-	data, err := launchBoxGet(ctx, rawURL, artworkImageMaxBytes)
+	data, err := launchBoxGet(ctx, rawURL, launchBoxPictureMaxBytes)
 	if errors.Is(err, errArtworkTooBig) {
 		return nil, os.ErrNotExist
 	}
@@ -418,7 +445,7 @@ func parseLaunchBoxResults(page []byte) []launchBoxResult {
 		}
 		seen[id] = true
 		out = append(out, r)
-		if len(out) >= launchBoxMaxResults*2 {
+		if len(out) >= launchBoxSearchMax {
 			break
 		}
 	}
@@ -638,7 +665,7 @@ func launchBoxSortRegions(imgs []launchBoxImage, romTags []string) {
 // artworkSourceMissVersion is the not-found files' layout, bumped when the
 // way a source answers changes: an old file is ignored once, so titles it
 // filed as missing get a fresh look.
-const artworkSourceMissVersion = 1
+const artworkSourceMissVersion = 2
 
 // artworkSourceMissStore is the on-disk shape of a source's not-found cache.
 type artworkSourceMissStore struct {
