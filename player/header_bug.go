@@ -24,7 +24,9 @@ func drawHeaderBug(renderer *sdl.Renderer, config *Config, rightX, barH int32, f
 		return sdl.Rect{}
 	}
 	rect := sdl.Rect{X: rightX - w, Y: (barH - h) / 2, W: w, H: h}
-	ink := sdl.Color{R: 244, G: 147, B: 107, A: 255}
+	// The folder gold's sibling: the bug report glyph in the palette's danger
+	// hue rather than one fixed salmon.
+	ink := TextInk(ColorDanger)
 	button := UIIconButton{
 		Rect: rect,
 		Style: UIIconButtonStyle{

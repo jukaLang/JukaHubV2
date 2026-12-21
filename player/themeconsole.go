@@ -104,6 +104,7 @@ var themeConsoleSpecs = map[string]themeConsoleSpec{
 	"convert-xbox":        {radius: 8, ring: "#ffffff"},
 	"convert-xboxone":     {radius: 2, ring: "#ffffff"},
 	"convert-minimal":     {carousel: homeCarouselText, radius: 2, ring: "#ffffff"},
+	"convert-pipboy":      {carousel: homeCarouselShelf, radius: 10, ring: "#00ff7f", ring2: "#b8ffb8"},
 	// Library: the Tabs Home's media-library look (themelibrary.go).
 	"convert-library": {carousel: homeCarouselLibrary, radius: 12, ring: "#ecc33d"},
 	// Essentials keeps the centred carousel and the layout it is given: it

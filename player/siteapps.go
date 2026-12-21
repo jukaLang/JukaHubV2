@@ -63,8 +63,9 @@ var siteApps = []siteApp{
 		ID:   siteAppIDFacebook,
 		Name: siteAppNameFacebook,
 		// m.facebook.com is Facebook's phone site. mbasic now redirects here
-		// (with the phone Chrome identity) to the sign-in page, which is the
-		// same page www.facebook.com opens on a phone.
+		// to the sign-in page. Facebook's current mobile login page throws in
+		// its own load handler, so the container uses the classic mobile
+		// identity (browser_headers.go) that gets the clean login page.
 		Home:  "https://m.facebook.com/",
 		Glyph: "facebook",
 		Note:  "Friends and feeds",

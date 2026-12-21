@@ -211,7 +211,7 @@ func coreFixCore(ctx context.Context, client *http.Client, core, path string) co
 	}
 	cur, err := coreCRC32File(path)
 	if err != nil {
-		res.Err = err
+		res.Err = fmt.Errorf("the card could not read the core file: %w", err)
 		return res
 	}
 	// 1. A build the card kept.
@@ -538,7 +538,8 @@ type coreFixBroken struct {
 // those. Anything else — a GLIBCXX gap, desktop OpenGL — waits for a game that
 // fails (coreFixAfterGame), which proves it.
 func coreFixScanSure(problem string) bool {
-	return strings.HasPrefix(problem, "it is a") || coreFixGlibcGapRe.MatchString(problem)
+	return strings.HasPrefix(problem, "it is a") || strings.Contains(problem, "its file is damaged") ||
+		coreFixGlibcGapRe.MatchString(problem)
 }
 
 // coreFixGlibcGapRe matches elfVersionGap's sentence for a glibc library:

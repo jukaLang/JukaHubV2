@@ -452,7 +452,8 @@ drops both) — never when JukaHub has already started since the machine
 booted, which the kernel's boot id recorded with each first frame
 (`bootId` in `startup-state.json`) tells even across a clock change. The firmware boot logo (Settings → General → **Boot
 logo**) keeps its record in `Apps/JukaHub/data/bootlogo/state.json`, not in
-`jukauser.json`, and so does **Silent boot** (the bootloader's log level) in
+`jukauser.json`, and so does **Silent boot** (the bootloader's log level, the
+settings it changed, and the user's on/off choice) in
 `Apps/JukaHub/data/bootenv/state.json`, beside the copies of the bootloader's
 settings saved before each write; see [BOOT.md](BOOT.md#silent-boot).
 
@@ -1674,7 +1675,7 @@ and requests the `non-issue` and `from-device` labels. It contains only:
 | `version`, `release` | `v1.2.3`, `JukaHub-20261017…` |
 | `device`, `platform` | `TrimUI Smart Pro`, `Trimui` |
 | `os`, `arch` | `linux`, `arm64` |
-| `diagnostics` | CPU core count, scene/element/schema counts, safe-mode state |
+| `diagnostics` | CPU core count, build time, update channel, device identification evidence, scene/element/schema counts, free storage, known SD-card health, battery health, network state, config health, failed starts, safe mode, last-crash state, update target and readiness |
 
 No install ID, account, user-authored config content, filename, URL, log or
 full diagnostics bundle is sent. The launch count and any pending report stay

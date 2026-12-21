@@ -278,8 +278,13 @@ func steamCurrentAccountSnapshot() (steamAccount, string, uint64) {
 		if persona == "" {
 			persona = a.AccountName
 		}
-		return steamAccount{SteamID: a.SteamID, Persona: persona, Via: a.Via, HasKey: key != "",
-			HasToken: a.RefreshToken != "", TokenLost: a.TokenLost}, key, generation
+		via := a.Via
+		if via == "qr" && !steamAppSignInAllowed() {
+			via = "profile"
+		}
+		return steamAccount{SteamID: a.SteamID, Persona: persona, Via: via, HasKey: key != "",
+			HasToken:  a.RefreshToken != "" && steamAppSignInAllowed(),
+			TokenLost: a.TokenLost && steamAppSignInAllowed()}, key, generation
 	}
 	if !a.NoLocal {
 		if u, ok := steamFindLocalUser(); ok {
@@ -528,6 +533,9 @@ type steamRefreshResult struct {
 // gave is kept, so the screen still shows the whole library offline. Runs on
 // a goroutine.
 func steamRefreshLibrary(ctx context.Context) steamRefreshResult {
+	if !steamAppSignInAllowed() {
+		steamTokenPurgeOnce.Do(steamDropAppTokens)
+	}
 	acct, key, generation := steamCurrentAccountSnapshot()
 	res := steamRefreshResult{account: acct, when: time.Now()}
 	var local []steamGame
@@ -1365,7 +1373,10 @@ func steamErrorText(err error) string {
 	var he *steamHTTPError
 	switch {
 	case errors.Is(err, errSteamLoginRequired):
-		return "Steam requires a login to show games · sign in with the Steam app or add a Web API key"
+		if steamAppSignInAllowed() {
+			return "Steam requires a login to show games · sign in with the Steam app or add a Web API key"
+		}
+		return "Steam requires a login to show games · add a Web API key or set Game details to Public"
 	case errors.Is(err, errSteamPrivate):
 		return "Steam keeps this profile's games private · set Game details to Public, or send a Web API key"
 	case errors.As(err, &he) && he.code == http.StatusTooManyRequests:

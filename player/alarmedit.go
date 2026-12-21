@@ -580,7 +580,7 @@ func renderAlarmEditor(renderer *sdl.Renderer, config *Config) {
 	when := alarmEditWhen(time.Now(), alarmUI.editHour, alarmUI.editMin)
 	when = strings.ToUpper(when[:1]) + when[1:]
 	ww, wh := measureText(small, when)
-	renderText(renderer, config, small, when, sdl.Color{R: 140, G: 200, B: 140, A: 200}, (screenWidth-ww)/2, y+2)
+	renderText(renderer, config, small, when, TextInk(ColorSuccess), (screenWidth-ww)/2, y+2)
 	y += wh + 14
 
 	hour := fmt.Sprintf("%02d", alarmUI.editHour)
@@ -614,7 +614,7 @@ func renderAlarmEditor(renderer *sdl.Renderer, config *Config) {
 		save := sdl.Rect{X: x, Y: y, W: half, H: btnH}
 		del := sdl.Rect{X: x + half + gap, Y: y, W: w - half - gap, H: btnH}
 		drawGlassButton(renderer, config, save, "Save", font, WithAlpha(glassAccent(), 60), glassState{Focused: alarmUI.tab == alarmTabSave})
-		drawGlassButton(renderer, config, del, "Delete", font, sdl.Color{R: 220, G: 80, B: 80, A: 60}, glassState{Focused: alarmUI.tab == alarmTabDelete})
+		drawGlassButton(renderer, config, del, "Delete", font, WithAlpha(ColorDanger, 60), glassState{Focused: alarmUI.tab == alarmTabDelete})
 		alarmEditHits[alarmTabSave].row, alarmEditHits[alarmTabDelete].row = save, del
 	} else {
 		bw := w / 2

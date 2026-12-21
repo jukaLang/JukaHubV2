@@ -352,6 +352,30 @@ func hexRGBA(hex string) sdl.Color {
 	}
 }
 
+// themeSecondaryAccent picks the palette's second brand hue for
+// ColorAccentSecondary: whichever of Bloom / Bloom2 stands further in hue from
+// the functional accent (Info), so the secondary keeps a colour of its own
+// instead of collapsing onto the primary on the presets whose two brand hues
+// match it. A field that is empty or not six/eight hex digits is skipped —
+// hexRGBA would answer white for it — and the shipped default then stands.
+func themeSecondaryAccent(p ThemePreset) sdl.Color {
+	primary := hexRGBA(p.Info)
+	ph := rgbToHue(primary.R, primary.G, primary.B) * 360
+	best, bestDist := sdl.Color{}, -1.0
+	// Bloom2 first, so a tie keeps the second swatch.
+	for _, hex := range []string{p.Bloom2, p.Bloom} {
+		h := strings.TrimSpace(hex)
+		if len(h) != 6 && len(h) != 8 {
+			continue
+		}
+		c := hexRGBA(h)
+		if d := themeHueDistance(rgbToHue(c.R, c.G, c.B)*360, ph); d > bestDist {
+			best, bestDist = c, d
+		}
+	}
+	return best
+}
+
 // trackSwatch is the track token as an opaque patch, for the legend key beside
 // a bar drawn in the translucent ColorTrack.
 func trackSwatch() sdl.Color {
@@ -392,6 +416,14 @@ func ApplyThemeColors(p ThemePreset) {
 	ColorInfo = hexRGBA(p.Info)
 	ColorOverlay = hexRGBA(p.Overlay)
 	overlayColor = ColorOverlay
+	// The toast quartet follows the semantic tokens: it was four fixed hues
+	// (a red, an amber, a cyan and a mint) that ignored every palette, so a
+	// warning toast stayed the same amber on a theme whose own warning was
+	// something else entirely.
+	ColorToastError = ColorDanger
+	ColorToastWarn = ColorWarning
+	ColorToastInfo = ColorInfo
+	ColorToastSuccess = ColorSuccess
 	textPrimaryColor = hexRGBA(p.TextPrimary)
 	textSecondaryColor = hexRGBA(p.TextSecondary)
 	textTertiaryColor = hexRGBA(p.TextTertiary)
@@ -406,6 +438,14 @@ func ApplyThemeColors(p ThemePreset) {
 	ColorCardFocused = ColorCardFocus
 	ColorBorder = hexRGBA(p.BorderDefault)
 	ColorAccent = hexRGBA(p.Info)
+	// The secondary accent follows the palette's own brand hues instead of
+	// staying one fixed purple: whichever of Bloom / Bloom2 sits further in
+	// hue from the functional accent keeps a hue of its own, so the app grid's
+	// icon tints and the Quick Settings switches recolour with the theme.
+	if c := themeSecondaryAccent(p); c.A != 0 {
+		ColorAccentSecondary = c
+		textAccentSecondary = TextInk(c)
+	}
 	ColorIconSurface = hexRGBA(p.InputColor)
 	ColorIconDark = contrastText(ColorAccent)
 	ColorFooter = hexRGBA(p.Surface)

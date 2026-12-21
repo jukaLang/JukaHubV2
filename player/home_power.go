@@ -557,7 +557,7 @@ func renderHomePowerConfirm(renderer *sdl.Renderer, config *Config) {
 	_ = renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
 
 	// A soft shadow under the card, then the opaque glass sheet.
-	fillRoundedRect(renderer, card.X+3, card.Y+8, card.W, card.H, OverlayCardRadius, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+	fillRoundedRect(renderer, card.X+3, card.Y+8, card.W, card.H, OverlayCardRadius, WithAlpha(ColorBackground, 90))
 	drawGlassSheet(renderer, card, glassSheetFill())
 
 	fonts := loadHomeFonts()

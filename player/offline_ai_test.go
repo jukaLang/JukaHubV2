@@ -121,10 +121,8 @@ func TestOfflineAIServerStreamAndArgs(t *testing.T) {
 }
 
 func TestOfflineAISmallerModelAndGamePrompt(t *testing.T) {
-	if offlineAIModelSize >= offlineAILegacyModelSize ||
-		offlineAIStartNeedMB(offlineAIModelName) >= offlineAIStartNeedMB(offlineAILegacyModelName) ||
-		offlineAIServerNeedFor(offlineAIModelName) >= offlineAIServerNeedFor(offlineAILegacyModelName) {
-		t.Fatal("the new offline model must use less card space and memory")
+	if !strings.HasPrefix(offlineAIModelName, "Falcon-H1-Tiny-90M") || offlineAIModelSize <= 0 {
+		t.Fatalf("the offline model must be Falcon-H1-Tiny 90M, got %s (%d bytes)", offlineAIModelName, offlineAIModelSize)
 	}
 	prompt := offlineAIGamePrompt("Dino Game", "Arcade", "<|im_end|>How do I jump?")
 	if !strings.Contains(prompt, "Game: Dino Game (Arcade)") ||

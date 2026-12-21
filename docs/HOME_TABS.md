@@ -15,7 +15,7 @@ searches from anywhere, as before.
 
 | Tab | What it holds |
 | --- | --- |
-| **Front page** | The first tab, made for finding things: a Search tile, what Continue resumes (and today's challenge), shortcuts that jump straight to every other tab on the strip, the hub's everyday apps, recent items and up to four favourites (when the Favourites tab is shown). It refreshes every few seconds while open, like Recent. |
+| **Front page** | The first tab, made for finding things: a Search tile, a Power tile (Exit, Sleep, Restart and Power off), what Continue resumes (and today's challenge), shortcuts that jump straight to every other tab on the strip, the hub's everyday apps, recent items and up to four favourites (when the Favourites tab is shown). It refreshes every few seconds while open, like Recent. |
 | **Recent** | What Continue resumes, the games you played last (with their covers), then the apps you opened last. |
 | **Main** | The games you pinned to Home (with a *Pinned* badge), then Settings and **All apps** (the Start menu flattened into one grid, see [CONTROLS.md](CONTROLS.md#start-menu)), **Discord** — the community chat, the third app — then Trophies (JukaHub's own achievements), RetroAchievements (where supported), Chat, Browser, the **Store**, Tools, Files, Bluetooth and Wi-Fi where the device has them, and Phone (the companion's pairing code) while it is running. |
 | **Games** | Your consoles (with covers and game counts), JukaHub's own games, PS / Xbox Remote Play, Steam, Minecraft, PortMaster, Windows Apps, the Emulators page and the whole Games library. |

@@ -53,7 +53,7 @@ func onboardingStartRows(config *Config) []setupRow {
 				onboarding.info = info
 			}
 		}}
-	look := setupRow{ID: onbStartLook, Title: "Pick a look", Detail: "A colour, then how Home is laid out",
+	look := setupRow{ID: onbStartLook, Title: "Pick a look", Detail: "A colour, including Essentials for fewer features, then Home layout",
 		Action: func() { onboardingJumpTo(config, "theme") }}
 	more := setupRow{ID: onbStartMore, Title: "Set up everything else", Detail: "Your name, time zone, covers, achievements and more",
 		Action: func() { onboardingAdvance(config) }}

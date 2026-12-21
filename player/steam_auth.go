@@ -35,6 +35,7 @@ import (
 	"math"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,6 +43,56 @@ import (
 
 	"github.com/skip2/go-qrcode"
 )
+
+// steamAppSignInEnabled is the kill switch for everything in this file and for
+// the remote-PC calls in steam_remote.go that ride on its tokens.
+//
+// It is OFF by default. This flow presents JukaHub to Steam as the official
+// Steam mobile app (an Android okhttp user agent, the mobileClient cookie, the
+// MobileApp platform type and an Android OS type), then keeps that app's
+// long-lived refresh token on a PC or handheld and drives IClientCommService
+// with it. To Steam that is indistinguishable from a hijacked Steam Guard
+// session, so accounts that signed in this way were being flagged as
+// compromised and locked. Until there is a sign-in Valve supports for
+// third-party apps, nothing here talks to Steam.
+//
+// Developers can opt in for testing with JUKAHUB_STEAM_APP_SIGNIN=1. It is a
+// variable (not a constant) so tests can flip it.
+var steamAppSignInEnabled = os.Getenv("JUKAHUB_STEAM_APP_SIGNIN") == "1"
+
+// steamAppSignInAllowed reports whether the Steam-app sign-in may run.
+func steamAppSignInAllowed() bool { return steamAppSignInEnabled }
+
+// errSteamAppSignInOff is what every gated call answers while the switch is off.
+var errSteamAppSignInOff = errors.New("sign in with the Steam app is turned off for now")
+
+// steamTokenPurgeOnce drops stored Steam-app tokens once per run while the
+// switch is off (steamDropAppTokens).
+var steamTokenPurgeOnce sync.Once
+
+// steamDropAppTokens forgets any stored Steam-app sign-in. The account keeps
+// its Steam ID, so the public profile and the Web API key still work. The
+// session itself lives on at Steam until the user removes "JukaHub" from the
+// account's authorized devices there; this only stops the device holding and
+// using the tokens.
+func steamDropAppTokens() {
+	steamStateMu.Lock()
+	defer steamStateMu.Unlock()
+	a := steamLoadAccountLocked()
+	if a.RefreshToken == "" && a.AccessToken == "" && !a.TokenLost && a.Via != "qr" {
+		return
+	}
+	a.RefreshToken, a.AccessToken, a.AccessExp, a.TokenLost = "", "", 0, false
+	if a.Via == "qr" {
+		a.Via = "profile"
+	}
+	if err := steamSaveAccountLocked(a); err != nil {
+		logWarn("steam", "dropping the Steam app sign-in failed: %v", err)
+		return
+	}
+	steamAccountGeneration++
+	logInfo("steam", "the Steam app sign-in is turned off; stored tokens were removed from this device")
+}
 
 const (
 	steamAuthAPI = "https://api.steampowered.com/IAuthenticationService/"
@@ -242,6 +293,9 @@ type steamPollAnswer struct {
 // JSON's "response" object, or the raw protobuf message when Steam sent
 // that; jsonOut receives the former, and the latter is returned as pb.
 var steamAuthCall = func(ctx context.Context, method string, msg []byte, jsonOut interface{}) (pb []steamPBField, err error) {
+	if !steamAppSignInAllowed() {
+		return nil, errSteamAppSignInOff
+	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	if err := mw.WriteField("input_protobuf_encoded", base64.StdEncoding.EncodeToString(msg)); err != nil {
@@ -450,6 +504,9 @@ func steamEncryptToken(tok, name string) string {
 
 // steamSignInWithTokens saves the account a QR sign-in produced.
 func steamSignInWithTokens(id, refresh, access, accountName string) error {
+	if !steamAppSignInAllowed() {
+		return errSteamAppSignInOff
+	}
 	if !steamValidID(id) {
 		return errors.New("Steam did not name an account")
 	}
@@ -486,6 +543,9 @@ var errSteamNoToken = errors.New("sign in with the Steam app first")
 // renewed when it is about to expire. A token Steam refuses is forgotten
 // (the account and its library stay; the screen asks to sign in again).
 func steamAccessToken(ctx context.Context) (token, steamID string, err error) {
+	if !steamAppSignInAllowed() {
+		return "", "", errSteamNoToken
+	}
 	steamTokenMu.Lock()
 	defer steamTokenMu.Unlock()
 	steamStateMu.Lock()
@@ -588,6 +648,9 @@ var steamQR steamQRState
 // steamQRBegin starts (or restarts) the sign-in code. Main loop.
 func steamQRBegin() {
 	steamQRStop()
+	if !steamAppSignInAllowed() {
+		return
+	}
 	steamQR.gen++
 	gen := steamQR.gen
 	ctx, cancel := context.WithTimeout(context.Background(), steamQRLifetime)

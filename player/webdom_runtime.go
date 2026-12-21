@@ -1239,7 +1239,9 @@ func (s *webJSSession) configJSON() string {
 	vw, vh := webMediaViewport()
 	w, h := int(math.Round(vw)), int(math.Round(vh))
 	userAgent, platform := webJSUserAgent, webJSPlatform()
-	if browserWikipediaPage(s.page, nil) || siteAppMobilePage(s.page, nil) {
+	if browserFacebookPage(s.page, nil) {
+		userAgent, platform = browserFacebookMobileUserAgent, "Linux armv8l"
+	} else if browserWikipediaPage(s.page, nil) || siteAppMobilePage(s.page, nil) {
 		userAgent, platform = browserChromeMobileUserAgent, "Linux armv8l"
 	}
 	cfg := map[string]interface{}{

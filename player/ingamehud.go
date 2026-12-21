@@ -385,9 +385,12 @@ func ingameHUDCard(config *Config, icon, text string, level int) *image.RGBA {
 	}
 	w = min(max(w, 200), ingameHUDMaxW)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	ingameHUDFillRounded(img, image.Rect(0, 0, w, h), h/2, color.NRGBA{R: 14, G: 18, B: 26, A: 226})
+	// The card wears the theme's own surface and ink: it used to be one fixed
+	// near-black panel with near-white text on every preset.
+	ingameHUDFillRounded(img, image.Rect(0, 0, w, h), h/2,
+		color.NRGBA{R: ColorSurface.R, G: ColorSurface.G, B: ColorSurface.B, A: 226})
 	accent := glassAccent()
-	ink := color.NRGBA{R: 245, G: 247, B: 252, A: 255}
+	ink := color.NRGBA{R: ColorTextPrimary().R, G: ColorTextPrimary().G, B: ColorTextPrimary().B, A: 255}
 	// The glyph, from JukaHub's own icon set.
 	mask := make([]uint8, glyph*glyph)
 	var cv vecCanvas
@@ -402,7 +405,8 @@ func ingameHUDCard(config *Config, icon, text string, level int) *image.RGBA {
 	if level >= 0 {
 		x += 16
 		y := (h - barH) / 2
-		ingameHUDFillRounded(img, image.Rect(x, y, x+barW, y+barH), barH/2, color.NRGBA{R: 255, G: 255, B: 255, A: 60})
+		track := color.NRGBA{R: ColorTextPrimary().R, G: ColorTextPrimary().G, B: ColorTextPrimary().B, A: 60}
+		ingameHUDFillRounded(img, image.Rect(x, y, x+barW, y+barH), barH/2, track)
 		if fill := barW * min(max(level, 0), 100) / 100; fill > 0 {
 			ingameHUDFillRounded(img, image.Rect(x, y, x+max(fill, barH), y+barH), barH/2,
 				color.NRGBA{R: accent.R, G: accent.G, B: accent.B, A: 255})
@@ -411,13 +415,14 @@ func ingameHUDCard(config *Config, icon, text string, level int) *image.RGBA {
 	return img
 }
 
-// ingameHUDText renders one line in the UI font, white, at most maxW wide.
+// ingameHUDText renders one line in the UI font in the page's ink, at most
+// maxW wide.
 func ingameHUDText(font *ttf.Font, text string, maxW int) *image.NRGBA {
 	text = ellipsize(font, text, int32(maxW))
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	surf, err := font.RenderUTF8Blended(uiUnmarkTranslated(text), sdl.Color{R: 255, G: 255, B: 255, A: 255})
+	surf, err := font.RenderUTF8Blended(uiUnmarkTranslated(text), ColorTextPrimary())
 	if err != nil || surf == nil {
 		return nil
 	}

@@ -242,8 +242,8 @@ func setCarouselDraw(renderer *sdl.Renderer, font *ttf.Font, rect sdl.Rect, valu
 	if chip > 0 {
 		d := setCarouselChip
 		cy := parts.Value.Y + parts.Value.H/2
-		fillCircle(renderer, x+d/2, cy, d/2+2, sdl.Color{R: 0, G: 0, B: 0, A: 120})
-		fillCircle(renderer, x+d/2, cy, d/2+1, sdl.Color{R: 255, G: 255, B: 255, A: 150})
+		fillCircle(renderer, x+d/2, cy, d/2+2, WithAlpha(ColorBackground, 120))
+		fillCircle(renderer, x+d/2, cy, d/2+1, WithAlpha(ColorTextPrimary(), 150))
 		swatch.A = 255
 		fillCircle(renderer, x+d/2, cy, d/2, swatch)
 		x += chip

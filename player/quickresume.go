@@ -46,10 +46,8 @@ package main
 // written in. The next start in a different boot reads it and deletes it
 // before the first frame (a game that takes JukaHub down with it can never
 // start a loop; only a travel-locked power-on, turned straight back off,
-// leaves it for the next one), skips
-// the boot animation, and as soon as the first frame is up and the work queued
-// behind it has run (bounded by quickResumeStartupWait, so the network and
-// Syncthing are not left waiting behind the game) starts the game through the
+// leaves it for the next one), skips the boot animation, and as soon as the
+// first frame is up and the startup lock is open starts the game through the
 // Continue row's own launch (playRecentGameWith), where RetroArch's auto-load
 // (savestate_resume.go) puts it back where it was. The startup lock is
 // honoured first, and B held at power-on skips the resume. On a NextUI card,
@@ -137,10 +135,9 @@ const (
 	// launches: the first frame's bookkeeping (startup.go, the boot guard's
 	// health clock) runs before a game takes the screen.
 	quickResumeBootFrames = 2
-	// quickResumeStartupWait bounds the wait for the tasks queued for after
-	// the first frame (the network monitor, Syncthing, the companion…): they
-	// only run while JukaHub has the screen, so a game started over them
-	// would leave them waiting until it quits.
+	// quickResumeStartupWait bounds how long a Start in target waits for the
+	// tasks queued for after the first frame. A saved game resumes beside
+	// them instead; they wait for the game to quit.
 	quickResumeStartupWait = 2500 * time.Millisecond
 )
 
@@ -965,9 +962,8 @@ func quickBootTick(parked bool) {
 	if quickBoot.ticks < quickResumeBootFrames || startupLocked() || emuPickUI.open {
 		return
 	}
-	if quickStartupTasksLeft() && time.Since(quickBoot.since) < quickResumeStartupWait {
-		return
-	}
+	// Start the game now. The after-first-frame tasks (network, Syncthing,
+	// the companion) wait for it to quit; a saved game comes first.
 	quickBoot.pending = false
 	m := quickBoot.marker
 	if gameController != nil && gameController.Button(sdl.CONTROLLER_BUTTON_B) != 0 {

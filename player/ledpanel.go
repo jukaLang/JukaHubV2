@@ -571,7 +571,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		ledRowLabel(renderer, config, font, "Brightness", labelCol, rect)
 		ledRowValue(renderer, config, font, fmt.Sprintf("%d%%", pct), rect)
 		track := sdl.Rect{X: rect.X + 120, Y: rect.Y + rect.H - 14, W: rect.W - 120 - 30, H: 4}
-		fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 2, sdl.Color{R: 30, G: 36, B: 50, A: 200})
+		fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 2, glassA(46))
 		frac := float64(pct) / 100.0
 		fillW := int32(float64(track.W) * frac)
 		if fillW < 1 {
@@ -579,7 +579,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		}
 		fillRoundedRect(renderer, track.X, track.Y, fillW, track.H, 2,
 			sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 220})
-		fillCircle(renderer, track.X+fillW, track.Y+track.H/2, 5, sdl.Color{R: 242, G: 246, B: 255, A: 240})
+		fillCircle(renderer, track.X+fillW, track.Y+track.H/2, 5, contrastText(accentColor))
 	case ledRowSync:
 		// The switch Settings → Stick lights and Quick Settings carry calls the
 		// same thing: JukaHub's lights on or off (Juka, 2026-12-04).
@@ -593,9 +593,9 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		swW, swH := int32(44), int32(24)
 		swX := rect.X + rect.W - swW - 14
 		swY := rect.Y + (rect.H-swH)/2
-		fill := sdl.Color{R: 60, G: 65, B: 80, A: 200}
+		fill := glassA(60)
 		if on {
-			fill = sdl.Color{R: 80, G: 160, B: 255, A: 255}
+			fill = ColorAccent
 		}
 		fillRoundedRect(renderer, swX, swY, swW, swH, swH/2, fill)
 		knob := int32(8)
@@ -603,7 +603,7 @@ func ledDrawPanelRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, row
 		if on {
 			knobX = swX + swW - knob - 4
 		}
-		fillCircle(renderer, knobX, swY+swH/2, knob, sdl.Color{R: 255, G: 255, B: 255, A: 240})
+		fillCircle(renderer, knobX, swY+swH/2, knob, contrastText(fill))
 		lw, _, _ := measureUIText(font, text)
 		renderText(renderer, config, font, text, ColorTextTertiary(),
 			swX-8-int32(lw), labelY)

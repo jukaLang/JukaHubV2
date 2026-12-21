@@ -345,15 +345,42 @@ func elfLoadProblemFrom(r io.ReaderAt, env elfLoadEnv) string {
 func elfDamageProblem(r io.ReaderAt) string {
 	var magic [4]byte
 	if _, err := r.ReadAt(magic[:], 0); err != nil {
-		return ""
+		return elfCardReadProblem(err)
 	}
 	if !bytes.Equal(magic[:], []byte("\x7fELF")) {
 		return ""
 	}
 	if _, err := elf.NewFile(r); err != nil {
+		if problem := elfCardReadProblem(err); problem != "" {
+			return problem
+		}
 		return "its file is damaged (" + firstLine(err.Error()) + ")"
 	}
 	return ""
+}
+
+// elfCardReadProblemPrefix starts the wording for a file the card could not
+// read at all (an input/output error). It is not a damaged copy: the storage
+// itself failed, so replacing the file cannot be promised.
+const elfCardReadProblemPrefix = "the core file could not be read from the card"
+
+// elfCardReadProblem reports a storage read error as a card problem, not as a
+// damaged program. "" when err is not a card read failure.
+func elfCardReadProblem(err error) string {
+	if err == nil {
+		return ""
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "input/output error") || strings.Contains(lower, "i/o error") ||
+		strings.Contains(lower, "device not ready") {
+		return elfCardReadProblemPrefix + " (" + firstLine(err.Error()) + ") — the card has errors"
+	}
+	return ""
+}
+
+// coreProblemCardRead reports whether a core load problem is a card read error.
+func coreProblemCardRead(problem string) bool {
+	return strings.HasPrefix(problem, elfCardReadProblemPrefix)
 }
 
 // elfNotProgramProblem reports a file that has to be a program on this device —

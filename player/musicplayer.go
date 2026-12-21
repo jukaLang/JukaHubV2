@@ -1761,7 +1761,7 @@ func renderMusicFullVisualizer(renderer *sdl.Renderer, config *Config) {
 	musicVizDraw(config, renderer, stage, style, musicVizPalette(config), musicVizDitherOn(config))
 	if !playing || paused {
 		// A paused picture is dimmed, so it does not look frozen by a fault.
-		renderer.SetDrawColor(0, 0, 0, 110)
+		renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 110)
 		renderer.FillRect(&stage)
 	}
 	musicVisualizerLayout.rail = sdl.Rect{X: 60, Y: railY, W: screenWidth - 120, H: 6}
@@ -2898,7 +2898,9 @@ func renderLyricsTile(renderer *sdl.Renderer, config *Config, font *ttf.Font, li
 			}
 		case "highlight":
 			if off == 0 {
-				col = sdl.Color{R: 255, G: 220, B: 100, A: 255}
+				// The current line's emphasis, in the palette's warning hue so
+				// it recolours with the theme instead of one fixed yellow.
+				col = TextInk(ColorWarning)
 			}
 		case "none":
 		default: // fade: dim non-current lines further

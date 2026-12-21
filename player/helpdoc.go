@@ -401,7 +401,7 @@ func homeTipDraw(renderer *sdl.Renderer, fonts HomeFonts, footer sdl.Rect, width
 	}
 	homeTip.pill = pill
 	homeTipFocusable(true)
-	fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+	fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, WithAlpha(ColorBackground, 90))
 	strokeRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, 1, homeGlass(30))
 	drawText(renderer, fonts.Small, homeTip.fitted, pill.X+padX, pill.Y+(pill.H-fh)/2, ColorTextMuted(), textAlignLeft)
 }

@@ -1703,7 +1703,9 @@ func solDrawMenu(r *sdl.Renderer, config *Config) {
 			col = acc
 		}
 		if solUI.menuArmed == i {
-			col = sdl.Color{R: 240, G: 170, B: 70, A: 255}
+			// Armed (about to confirm) wears the warning hue rather than a
+			// fixed orange that ignored the palette.
+			col = TextInk(ColorWarning)
 		}
 		ty := rect.Y + (rowH-int32(font.Height()))/2
 		drawText(r, font, label, rect.X+12, ty, col, textAlignLeft)

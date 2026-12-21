@@ -17,7 +17,6 @@ read -r LAUNCH_UP REST < /proc/uptime
 # it is needed (the folders exist after the first boot).
 [ -d "$DATA/logs" ] || mkdir -p "$DATA" "$DATA/logs" || exit 1
 [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
-: > "$LOG"
 CR=$(printf '\r')
 
 # Radios start once JukaHub's first frame is up, off its critical path. JukaHub
@@ -125,8 +124,8 @@ show_bootframe() {
 	if pidof splash > /dev/null 2>&1; then
 		killall splash 2> /dev/null
 		i=0
-		while [ "$i" -lt 10 ] && pidof splash > /dev/null 2>&1; do
-			sleep 0.05
+		while [ "$i" -lt 20 ] && pidof splash > /dev/null 2>&1; do
+			sleep 0.01
 			i=$((i + 1))
 		done
 		pidof splash > /dev/null 2>&1 && killall -KILL splash 2> /dev/null
@@ -167,9 +166,13 @@ log_bootstage() {
 BOOTFRAME=0
 show_bootframe && BOOTFRAME=1
 read -r FRAME_UP REST < /proc/uptime
-echo "launcher at ${LAUNCH_UP}s since boot" >> "$LOG"
-[ -n "$RA_NOTE" ] && echo "$RA_NOTE" >> "$LOG"
-[ "$BOOTFRAME" = 1 ] && echo "boot frame on screen at ${FRAME_UP}s" >> "$LOG"
+# One write to the card for the start-up lines, not one for each line.
+{
+	echo "launcher at ${LAUNCH_UP}s since boot"
+	[ -n "$RA_NOTE" ] && echo "$RA_NOTE"
+	[ "$BOOTFRAME" = 1 ] && echo "boot frame on screen at ${FRAME_UP}s"
+	:
+} > "$LOG"
 
 # Keep the clean plastron environment for games and RetroArch. JukaHub's
 # bundled libraries and helpers apply only to JukaHub itself.
@@ -218,6 +221,8 @@ after_first_frame() {
 		echo "no first frame after 20 s; starting the radios anyway" >> "$LOG"
 	fi
 	log_bootstage
+	# USB networking and the development shell are not needed for Home.
+	[ -x /etc/init.d/usbgadget ] && /etc/init.d/usbgadget start >> "$LOG" 2>&1 &
 	if [ "$WIFI" = 1 ]; then
 		if /etc/init.d/wpa_supplicant start >> "$LOG" 2>&1; then
 			i=0

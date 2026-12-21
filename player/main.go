@@ -494,17 +494,14 @@ func main() {
 	// Apply the saved "Start JukaHub at login" setting to the platform's
 	// startup location (only ever our own entry).
 	reconcileAutoStart(config)
-	// A card that already had OS boot on before this release gets the stock
-	// Smart Pro speed hooks after its first frame. The settings switches also
-	// apply them immediately; this queued task never holds up Home.
+	// A card that starts JukaHub at login gets the stock Smart Pro speed hooks
+	// after its first frame. The settings switches also apply them immediately;
+	// this queued task never holds up Home.
 	if autostartIsTrimui() {
 		deferStartupTask("stock-fastboot", func() {
 			go func() {
-				if !jukaosLoadState(jukaosAppDir()).Enabled || !autoStartInstalled() {
-					return
-				}
 				if err := jukaosStockFastBootSwitch(true); err != nil {
-					logPatch("JukaHub OS boot speed: %v", err)
+					logPatch("JukaHub boot speed: %v", err)
 				}
 			}()
 		})

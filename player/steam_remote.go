@@ -146,6 +146,9 @@ var steamClientCommPostOnly atomic.Bool
 // steamClientCommSend sends one ClientComm call, as a form POST or a GET.
 // The access token is in the body or the query: errors carry no URL.
 func steamClientCommSend(ctx context.Context, method string, params url.Values, post bool) (*http.Response, error) {
+	if !steamAppSignInAllowed() {
+		return nil, errSteamAppSignInOff
+	}
 	var req *http.Request
 	var err error
 	if post {
@@ -567,5 +570,8 @@ func steamRemoteDo(g steamGame, st steamRemoteState, action steamAction, done fu
 
 // steamNoPCText says how a handheld gets a PC to play on.
 func steamNoPCText() string {
+	if !steamAppSignInAllowed() {
+		return "Steam games run on a PC · pair a PC under Devices to play on it"
+	}
 	return "Steam games run on a PC · sign in with the Steam app (X → Account) to use your Steam PCs, or pair a PC under Devices"
 }

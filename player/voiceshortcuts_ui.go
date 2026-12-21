@@ -1499,7 +1499,7 @@ func vscRenderListen(renderer *sdl.Renderer, config *Config, fonts tbxFonts, bod
 	strokeCircle(renderer, cx, mcy, radius, glassA(90))
 	glyph := ColorTextPrimary()
 	if p.rec.on {
-		glyph = sdl.Color{R: 255, G: 255, B: 255, A: 255}
+		glyph = contrastText(accent)
 	}
 	drawHomeGlyphTinted(renderer, "mic", sdl.Rect{X: cx - radius/2, Y: mcy - radius/2, W: radius, H: radius}, glyph)
 	disc := sdl.Rect{X: cx - radius, Y: mcy - radius, W: 2 * radius, H: 2 * radius}

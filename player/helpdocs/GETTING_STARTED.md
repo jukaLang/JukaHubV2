@@ -38,6 +38,14 @@ Open **Settings** from Home to change Wi-Fi, controls, display and appearance.
 tour. **L2** on Home opens Edit Home so you can move or add tiles; press **L2**
 again when you are done.
 
+## Want fewer features?
+
+Choose **Essentials** in the welcome tour's colour step. You can also choose it
+later in **Settings → Theme & look**. Essentials hides extra Home tiles and
+tabs, extra Start menu rows and daily tips. Games, media, apps, Files and
+Settings stay, and your own Home tiles are not removed. Choose another theme to
+show all features again.
+
 ## More help
 
 **Settings → About → Controls** has the full button guide. On a keyboard,

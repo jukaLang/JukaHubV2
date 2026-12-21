@@ -2,9 +2,9 @@
 
 ## Faster boot on the existing stock card
 
-For a Smart Pro still running stock firmware, **Boot into JukaHub OS** can use
-the [reversible stock startup hooks](stock_fastboot/stock-fastboot.sh) instead
-of this separate image. They quiet the kernel's serial console and expedite
+For a Smart Pro still running stock firmware, **Start JukaHub at login** (app
+or OS mode) installs the [reversible stock startup hooks](stock_fastboot/stock-fastboot.sh)
+by default instead of using this separate image. They quiet the kernel's serial console and expedite
 RCU grace periods from the first startup service on (`jukahub-quietboot`,
 `S01`), mount the SD card early, skip the repeated stock
 splash, read up to 32 MiB of JukaHub in parallel with stock startup (bounded
@@ -13,13 +13,23 @@ boost the CPU until Home. They preserve the stock launcher and its
 failed-start fallback.
 The installer checks the exact firmware files tested on one TG5040 and leaves
 other versions untouched. It does not change U-Boot or the kernel; **Settings → General → Silent boot**
-is the separate, opt-in switch for the bootloader's `loglevel`, which decides
-the kernel's own start ([BOOT.md](../../docs/BOOT.md#silent-boot)). See
+sets the bootloader's `loglevel` and removes slow kernel debug options
+(`earlycon`, `earlyprintk`, `initcall_debug`, `slub_debug`), which decides the
+kernel's own start, and is switched on automatically at the first start on
+supported TrimUI stock firmware, and again after a firmware update, unless the
+user switches it off ([BOOT.md](../../docs/BOOT.md#silent-boot)). See
 [JukaHub OS boot](../../docs/JUKAHUB_OS.md#how-it-boots) for measured times and
 restoration. The image below is a different, still unbooted experiment.
 On the tested stock card, the early read reduced kernel-start-to-Home from
 9.39 to 8.86 seconds. It can be disabled by creating
 `Apps/JukaHub/data/boot-prefetch.off` on the card.
+
+On the Smart Pro S (TG5050, stock firmware 1.0.1 and 1.0.2) the same restore
+script installs a TG5050 hook set after exact checks of the stock launcher and
+startup files: it skips the stock 5-second splash draw, defers Bluetooth setup
+until JukaHub's first frame, adds an early read-ahead service and boosts both
+CPU clusters until Home. It saves the stock `runtrimui.sh` and restores it when
+Start JukaHub at login is switched off. This TG5050 path is not hardware-tested yet.
 
 This builds an **experimental SD-card image** that boots the TrimUI Smart Pro
 (TG5040, Allwinner A133P) straight into JukaHub. It has **not been boot-tested
@@ -259,7 +269,9 @@ independent steps side by side:
   off before anything else, so no stock rule can mount the internal storage;
   only partitions of a disk whose sysfs type is `SD` are ever used.
 - The writable copies of `/etc`, `/var` and `/root` are made while the
-  `JUKAHUB` partition is found and mounted.
+  `JUKAHUB` partition is found and mounted. JukaHub reads `/etc` and starts as
+  soon as the card is mounted; the hardware daemons and radios wait for the
+  copies to finish.
 - JukaHub starts at once, through the same loop as [`launch.sh`](launch.sh)
   (same environment, `boot.log` lines, boot frame checks and restart rules),
   written in Go. That includes the update probation: after either launcher
@@ -294,8 +306,10 @@ is a static AArch64 program with no loader; otherwise, or with
 `--shell-init`, the card boots with the shell init as before.
 
 **What it measures.** `os.log` gets one line for the modules ("modules: 9 of
-9 loaded in 0.41 s, up to 4 at once (one by one they took 1.20 s)") and, once
-the boot is done, a `timeline` block: every step and every module with its
+9 loaded in 0.41 s, up to 4 at once (one by one they took 1.20 s)"). Its early
+lines wait in memory and go to the card in one write after JukaHub's first
+frame (or on a failure or shutdown), off the boot path. Once the boot is done,
+it has a `timeline` block: every step and every module with its
 start (seconds since boot, `CLOCK_BOOTTIME`) and how long it took. After
 JukaHub's first frame the kernel's message buffer is saved to
 `.userdata/jukahub/boot-dmesg.txt` (the previous one as `.1`), so the

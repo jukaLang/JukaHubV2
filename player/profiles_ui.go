@@ -479,7 +479,7 @@ func profilesDrawHeaderChip(renderer *sdl.Renderer, config *Config, x, barH int3
 		doc := profilesSnapshot()
 		name, col = profilesOwnerLabel(doc), profilesColour(doc.OwnerColour)
 	case a.Guest:
-		name, col = "GUEST", sdl.Color{R: 235, G: 170, B: 60, A: 255}
+		name, col = "GUEST", ColorWarning
 	default:
 		name, col = a.Name, profilesColour(a.Colour)
 	}
@@ -501,10 +501,10 @@ func profilesDrawHeaderChip(renderer *sdl.Renderer, config *Config, x, barH int3
 		initial = "G"
 	}
 	iw, ih := measureText(font, initial)
-	renderTextRaw(renderer, config, font, initial, sdl.Color{R: 255, G: 255, B: 255, A: 255}, cx-iw/2, cy-ih/2)
+	renderTextRaw(renderer, config, font, initial, contrastText(col), cx-iw/2, cy-ih/2)
 	textY := y + (sh-int32(font.Height()))/2
 	if a != nil && a.Guest {
-		renderText(renderer, config, font, name, col, x+4+dot+6, textY)
+		renderText(renderer, config, font, name, TextInk(col), x+4+dot+6, textY)
 	} else {
 		renderTextRaw(renderer, config, font, name, ColorTextPrimary(), x+4+dot+6, textY)
 	}

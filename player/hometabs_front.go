@@ -3,10 +3,11 @@ package main
 // hometabs_front.go — the Front page tab and the Tabs Home's search bar.
 //
 // The Front page is the first tab, built to make finding things quick: a
-// Search tile and a glass search bar over the page, what Continue resumes,
-// shortcuts that jump straight to the other tabs, the everyday apps, recent
-// games and favourites. Tapping the search bar, pressing A on it or Y still
-// opens the global search sheet (globalsearch.go).
+// Search tile and a glass search bar over the page, a Power tile that opens
+// the power card (home_power.go), what Continue resumes, shortcuts that jump
+// straight to the other tabs, the everyday apps, recent games and favourites.
+// Tapping the search bar, pressing A on it or Y still opens the global search
+// sheet (globalsearch.go).
 //
 // The bar sits above the page on every plain page view (grid, rows, list,
 // carousel, compact); the Library, Backdrop and Minimal views keep their whole
@@ -22,8 +23,9 @@ import (
 )
 
 const (
-	// homeTabsSearchKey is the Front page's Search tile key.
+	// homeTabsSearchKey and homeTabsPowerKey are the Front page's fixed tiles.
 	homeTabsSearchKey = "front:search"
+	homeTabsPowerKey  = "front:power"
 
 	// How many items the Front page takes from each source, after the fixed
 	// head (Search, Continue, the tab shortcuts).
@@ -102,6 +104,17 @@ func homeTabsFrontItems(c *Config) []homeTabItem {
 		Badge: "Y",
 		Activate: func(c *Config) {
 			homeSearchOpen(c, homeActivateFromPad || homeOnHandheld())
+		},
+	}, true)
+
+	// The power card: Exit, Sleep, Restart and Power off (on the handheld).
+	add(homeTabItem{
+		Key:   homeTabsPowerKey,
+		Title: "Power",
+		Sub:   "Sleep, restart or power off",
+		Glyph: homeTabsGlyph("power"),
+		Activate: func(c *Config) {
+			homePowerOpen()
 		},
 	}, true)
 

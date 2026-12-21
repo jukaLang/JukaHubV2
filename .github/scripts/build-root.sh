@@ -421,6 +421,7 @@ part_sources() {
             ;;
         llm)
             git -C "$REPO" ls-files -s -- player/native/build-llm.sh \
+                player/native/Falcon-LLM-License.txt \
                 player/native/helper-build-requirements.txt \
                 .github/scripts/build-root.sh .gitattributes
             ;;

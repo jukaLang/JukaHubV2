@@ -656,30 +656,30 @@ func feEntryBadge(entry FileEntry) (string, sdl.Color) {
 		return "UP", ColorTextTertiary()
 	}
 	if entry.IsDir {
-		return "DIR", FocusInk(sdl.Color{R: 255, G: 214, B: 120, A: 255})
+		return "DIR", FocusInk(ColorWarning)
 	}
 	ext := strings.ToLower(filepath.Ext(entry.Name))
 	switch {
 	case isImageExtension(ext):
-		return "IMG", FocusInk(sdl.Color{R: 130, G: 205, B: 255, A: 255})
+		return "IMG", FocusInk(ColorInfo)
 	case isMusicPlaylistFile(entry.Name):
-		return "PL", FocusInk(sdl.Color{R: 255, G: 214, B: 120, A: 255})
+		return "PL", FocusInk(ColorWarning)
 	case isAudioFile(entry.Name):
-		return "AUD", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
+		return "AUD", FocusInk(ColorSuccess)
 	case isMediaFile(entry.Name) || hasMediaExtension(entry.Path):
 		return "VID", ColorTextAccent()
 	case feArchiveKindOf(entry.Name) != feArchiveNone:
-		return "ZIP", FocusInk(sdl.Color{R: 224, G: 176, B: 255, A: 255})
+		return "ZIP", FocusInk(ColorAccentSecondary)
 	case ext == ".pdf":
-		return "PDF", FocusInk(sdl.Color{R: 255, G: 141, B: 141, A: 255})
+		return "PDF", FocusInk(ColorDanger)
 	case ext == ".epub" || ext == ".mobi" || ext == ".azw3":
-		return "BOOK", FocusInk(sdl.Color{R: 255, G: 141, B: 141, A: 255})
+		return "BOOK", FocusInk(ColorDanger)
 	case ext == ".sh" || ext == ".bash":
-		return "SH", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
+		return "SH", FocusInk(ColorSuccess)
 	case ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".css" || ext == ".json":
 		return "WEB", ColorTextAccent()
 	case ext == ".apk":
-		return "APK", FocusInk(sdl.Color{R: 167, G: 235, B: 160, A: 255})
+		return "APK", FocusInk(ColorSuccess)
 	case ext == ".txt" || ext == ".md" || ext == ".log" || ext == ".cfg" || ext == ".ini" || ext == ".xml" || ext == ".yaml" || ext == ".yml":
 		return "TXT", ColorTextSecondary()
 	}

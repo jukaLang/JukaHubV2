@@ -36,6 +36,7 @@ type steamAchState struct {
 	list    []steamAchievement
 	loading bool
 	err     string
+	seq     uint64 // the newest fetch: an older one's answer is dropped
 }
 
 var steamAchUI steamAchState
@@ -91,7 +92,13 @@ func steamAchFetch(ctx context.Context, key, steamID string, appID int) ([]steam
 	unlocked := map[string]time.Time{}
 	for _, a := range stats.PlayerStats.Achievements {
 		if a.Achieved != 0 {
-			unlocked[a.Name] = time.Unix(a.UnlockTime, 0)
+			// Older and imported unlocks report unlocktime 0: still unlocked,
+			// just with no date to show (the zero time).
+			var when time.Time
+			if a.UnlockTime > 0 {
+				when = time.Unix(a.UnlockTime, 0)
+			}
+			unlocked[a.Name] = when
 		}
 	}
 	out := make([]steamAchievement, 0, len(schema.Game.AvailableGameStats.Achievements)+len(unlocked))
@@ -101,9 +108,10 @@ func steamAchFetch(ctx context.Context, key, steamID string, appID int) ([]steam
 		if name == "" {
 			name = def.Name
 		}
+		when, isUnlocked := unlocked[def.Name]
 		out = append(out, steamAchievement{
 			Name: name, Desc: def.Description,
-			Unlocked: unlocked[def.Name].Unix() > 0, When: unlocked[def.Name],
+			Unlocked: isUnlocked, When: when,
 		})
 		seen[def.Name] = true
 	}
@@ -132,12 +140,15 @@ func steamAchStart(g steamGame) {
 	acct, key := steamCurrentAccount()
 	if acct.SteamID == "" || key == "" {
 		steamAchUI.mu.Lock()
+		steamAchUI.seq++ // a fetch still running for another game must not land here
 		steamAchUI.title, steamAchUI.list, steamAchUI.loading = g.Name, nil, false
 		steamAchUI.err = "Add a Web API key on the Steam Account page first"
 		steamAchUI.mu.Unlock()
 		return
 	}
 	steamAchUI.mu.Lock()
+	steamAchUI.seq++
+	seq := steamAchUI.seq
 	steamAchUI.title, steamAchUI.list, steamAchUI.loading, steamAchUI.err = g.Name, nil, true, ""
 	steamAchUI.mu.Unlock()
 	go func() {
@@ -146,6 +157,10 @@ func steamAchStart(g steamGame) {
 		list, err := steamAchFetch(ctx, key, acct.SteamID, g.AppID)
 		tbxPost(func() {
 			steamAchUI.mu.Lock()
+			if seq != steamAchUI.seq {
+				steamAchUI.mu.Unlock()
+				return
+			}
 			steamAchUI.loading = false
 			steamAchUI.list = list
 			if err != nil {

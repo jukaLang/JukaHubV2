@@ -14,8 +14,8 @@ package main
 // the device runs without that card — a destructive step (a permanent
 // delete, stopping a process, a terminal command) asks even after Y.
 //
-// Offline (no key, or no internet): the handheld's own model is SmolLM2-135M
-// with a 384-token context (offline_ai.go) — it cannot call tools or read a
+// Offline (no key, or no internet): the handheld's own model is Falcon-H1-Tiny
+// 90M with a 384-token context (offline_ai.go) — it cannot call tools or read a
 // 4 KB result. So offline Juka is "lite": a keyword router picks read-only
 // tools for the question, runs them, and the answer is their results. The
 // bubble shows the answer alone: no "Offline — …" banner (Juka 2026-12-05).

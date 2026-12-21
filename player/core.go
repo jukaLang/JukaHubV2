@@ -6734,6 +6734,55 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 	case "browser_download":
 		// Save the page or the file the browser is showing into Downloads.
 		browserDownloadCurrentPage(config)
+	case "browser_print":
+		// Write the page on screen to a PDF in Downloads.
+		browserPrintToPDFAction(config)
+	case "browser_print_pdf":
+		browserPrintToPDFAction(config)
+	case "browser_print_to_pdf":
+		browserPrintToPDFAction(config)
+	case "browser_save_text":
+		browserSavePageAsTextAction(config)
+	case "browser_save_html":
+		browserSavePageAsHTMLAction(config)
+	case "browser_save_page_text":
+		browserSavePageAsTextAction(config)
+	case "browser_save_page_html":
+		browserSavePageAsHTMLAction(config)
+	case "browser_reader_mode":
+		browserToggleReaderMode(config)
+	case "browser_reader":
+		browserToggleReaderMode(config)
+	case "browser_copy_text":
+		browserCopyPageText(config)
+	case "browser_copy_page":
+		browserCopyPageText(config)
+	case "browser_copy":
+		browserCopyPageText(config)
+	case "browser_read_aloud":
+		browserReadAloud(config)
+	case "browser_speak":
+		browserReadAloud(config)
+	case "browser_read_page":
+		browserReadAloud(config)
+	case "browser_auto_scroll":
+		browserToggleAutoScroll(config)
+	case "browser_autoscroll":
+		browserToggleAutoScroll(config)
+	case "browser_night_mode":
+		browserToggleNightMode(config)
+	case "browser_dark_mode":
+		browserToggleNightMode(config)
+	case "browser_copy_url":
+		browserCopyPageURL(config)
+	case "browser_copy_link":
+		browserCopyPageURL(config)
+	case "browser_save_offline":
+		browserSavePageOfflineAction(config)
+	case "browser_offline_save":
+		browserSavePageOfflineAction(config)
+	case "browser_save_for_offline":
+		browserSavePageOfflineAction(config)
 	case "browser_bookmarks":
 		// The saved-page picker: one row per page, A opens it and X removes it.
 		openBrowserBookmarkPanel(config)

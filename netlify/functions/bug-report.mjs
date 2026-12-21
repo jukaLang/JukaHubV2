@@ -283,7 +283,7 @@ export function buildIssue(r, maxBody = ISSUE_BODY_MAX) {
     factRow('Created', r.created),
   ].join('\n');
   const foot = informational
-    ? '<sub>Sent automatically after the owner enabled anonymous diagnostics. This informational issue does not report a bug. Only coarse device facts are included; no logs or full diagnostics bundle are sent.</sub>'
+    ? '<sub>Sent automatically after the owner enabled anonymous diagnostics. This informational issue does not report a bug. Only coarse build, device and health facts are included; no logs or full diagnostics bundle are sent.</sub>'
     : '<sub>Sent from the device through the JukaHub report service. The reporter reviewed ' +
       'exactly this text before sending; names, paths, addresses and keys were removed on the device.</sub>';
 

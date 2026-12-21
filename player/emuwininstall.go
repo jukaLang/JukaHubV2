@@ -1560,6 +1560,8 @@ func emuFriendlyError(err error) string {
 		return "A secure connection could not be made — check the date and time, then try again"
 	case strings.Contains(lower, "no space left"), strings.Contains(lower, "not enough space"):
 		return "The storage is full — free some space and try again"
+	case strings.Contains(lower, "input/output error"), strings.Contains(lower, "i/o error"):
+		return "The SD card has errors — check it on a computer and try again"
 	case errors.Is(err, errBadToolArchive):
 		return "The download is not a usable archive — try again later"
 	}

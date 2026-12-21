@@ -202,7 +202,7 @@ func renderQRZoom(renderer *sdl.Renderer, config *Config) {
 	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 12, sdl.Color{R: 255, G: 255, B: 255, A: 255})
 	drawCompanionQR(renderer, grid, qrZoom.modules)
 
-	ink := sdl.Color{R: 232, G: 236, B: 244, A: 255}
+	ink := ColorTextPrimary()
 	dim := ColorTextTertiary()
 	top := card.Y - 8 - line
 	if top < 4 {

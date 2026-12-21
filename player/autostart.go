@@ -189,7 +189,7 @@ func trimuiAppDir() (string, error) {
 //   - Every boot skips the menu (JukaHub OS since 2026-11-17, the app too
 //     since 2026-11-18): unless Settings → General → Skip the stock menu at
 //     boot is off (the app folder then holds .autostart-keep-menu) or, in OS
-//     mode, os.json says "fastBoot": false, a stand-in is bind-mounted over
+//     mode with os.json saying "fastBoot": false, a stand-in is bind-mounted over
 //     /usr/trimui/bin/MainUI before the hook returns. Its first run with
 //     JukaHub's command queued takes itself off and returns, so the loop runs
 //     the queue in place of the menu; any other run is the real menu (through

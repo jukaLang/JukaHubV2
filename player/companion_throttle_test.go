@@ -37,6 +37,28 @@ func TestCompanionThrottleIsPerAddress(t *testing.T) {
 	}
 }
 
+// One host can send from any address in its IPv6 /64, so those addresses share
+// one budget; another /64 and IPv4 hosts keep their own.
+func TestCompanionThrottleCountsIPv6PerPrefix(t *testing.T) {
+	s := newCompanionServer("123456", "", func(companionEvent) {})
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < companionFailLimit; i++ {
+		s.noteFailure(fmt.Sprintf("2001:db8:1:2::%x", i+1), now) // a new address every time
+	}
+	if !s.throttled("2001:db8:1:2:aaaa:bbbb:cccc:dddd", now.Add(time.Second)) {
+		t.Fatal("rotating addresses inside one /64 got a fresh budget each time")
+	}
+	if !s.throttled("2001:db8:1:2::1%eth0", now.Add(time.Second)) {
+		t.Fatal("a zoned address was counted separately")
+	}
+	if s.throttled("2001:db8:1:3::1", now.Add(time.Second)) {
+		t.Fatal("a different /64 was throttled by another host's failures")
+	}
+	if s.throttled("10.0.0.2", now.Add(time.Second)) {
+		t.Fatal("an IPv4 host was throttled by an IPv6 host's failures")
+	}
+}
+
 // TestCompanionThrottleCapsAddresses keeps a network of pinned devices from
 // growing the per-address map without bound.
 func TestCompanionThrottleCapsAddresses(t *testing.T) {

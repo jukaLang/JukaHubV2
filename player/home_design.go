@@ -218,7 +218,9 @@ func drawGlassTile(renderer *sdl.Renderer, base, rect sdl.Rect, focused, pressed
 func drawIconBadge(renderer *sdl.Renderer, rect sdl.Rect, tinted bool) sdl.Rect {
 	fill := homeGlass(20)
 	if tinted {
-		fill = sdl.Color{R: 6, G: 32, B: 42, A: 140}
+		// The focused badge is tinted with the palette's accent rather than
+		// one fixed teal, so the mark of focus recolours with the theme.
+		fill = WithAlpha(ColorAccent, 120)
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, homeIconRadius, fill)
@@ -294,8 +296,10 @@ func drawProgressBar(renderer *sdl.Renderer, track sdl.Rect, progress float32, c
 	cx := track.X + fillW
 	cy := track.Y + track.H/2
 	homeGlowBlob(renderer, sdl.Rect{X: cx - headR*3, Y: cy - headR*3, W: headR * 6, H: headR * 6}, color, 120)
-	fillCircle(renderer, cx, cy, headR, sdl.Color{R: 234, G: 252, B: 255, A: 255})
-	strokeCircle(renderer, cx, cy, headR+2, sdl.Color{R: ColorAccent.R, G: ColorAccent.G, B: ColorAccent.B, A: 110})
+	// The slider head wears the ink that reads on the track's own colour
+	// rather than one fixed near-white.
+	fillCircle(renderer, cx, cy, headR, contrastText(color))
+	strokeCircle(renderer, cx, cy, headR+2, WithAlpha(ColorAccent, 110))
 }
 
 // drawPlayBadge paints the round accent play button in the Continue card.

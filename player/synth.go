@@ -1650,9 +1650,9 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	status, statusInk := "Stopped", sdl.Color{}
 	switch {
 	case live.playing && p.RecLive:
-		status, statusInk = "Recording", sdl.Color{R: 255, G: 110, B: 100, A: 255}
+		status, statusInk = "Recording", TextInk(ColorDanger)
 	case live.playing:
-		status, statusInk = "Playing", sdl.Color{R: 120, G: 224, B: 150, A: 255}
+		status, statusInk = "Playing", TextInk(ColorSuccess)
 	case !live.open:
 		synth.mu.Lock()
 		failed := !synth.failAt.IsZero()
@@ -1765,7 +1765,7 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 
 	if showHead {
 		col := synthStepRect(gx, gridY-2, pitch, groupGap, rowH*synthLanes+2, live.step)
-		fillRoundedRect(renderer, col.X-3, col.Y, col.W+6, col.H, 10, sdl.Color{R: 255, G: 255, B: 255, A: 24})
+		fillRoundedRect(renderer, col.X-3, col.Y, col.W+6, col.H, 10, glassA(24))
 	}
 	for lane := 0; lane < synthLanes; lane++ {
 		y := gridY + int32(lane)*rowH
@@ -1803,7 +1803,7 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 				if s%4 == 0 {
 					a = 32
 				}
-				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 9, sdl.Color{R: 255, G: 255, B: 255, A: a})
+				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 9, glassA(a))
 			} else {
 				a := uint8(210)
 				if muted {
@@ -1813,11 +1813,11 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 				}
 				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 9, WithAlpha(color, a))
 				if st.Accent {
-					fillCircle(renderer, c.X+c.W-9, c.Y+9, 3, sdl.Color{R: 255, G: 255, B: 255, A: 230})
+					fillCircle(renderer, c.X+c.W-9, c.Y+9, 3, contrastText(color))
 				}
 				if st.Ratchet {
 					for k := int32(0); k < 2; k++ {
-						fillRoundedRect(renderer, c.X+6+k*8, c.Y+c.H-9, 5, 5, 2, sdl.Color{R: 20, G: 20, B: 30, A: 200})
+						fillRoundedRect(renderer, c.X+6+k*8, c.Y+c.H-9, 5, 5, 2, WithAlpha(ColorBackground, 200))
 					}
 				}
 				if lane >= synthDrumLanes && font != nil && c.W >= 30 {
@@ -1935,7 +1935,7 @@ func synthDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fo
 	}
 	// The card in the eighth cell: the sound, and the keys that walk it.
 	strokeRoundedRect(renderer, info.X, info.Y, info.W, info.H, 16, 1, glassEdge())
-	fillRoundedRect(renderer, info.X, info.Y, info.W, info.H, 16, sdl.Color{R: 255, G: 255, B: 255, A: 8})
+	fillRoundedRect(renderer, info.X, info.Y, info.W, info.H, 16, glassA(8))
 	if small != nil {
 		tx := info.X + 16
 		top := info.Y + 14
@@ -2076,7 +2076,7 @@ func synthDrawRows(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 			if tw > 30 {
 				th := int32(6)
 				tyy := box.Y + box.H/2 - th/2
-				fillRoundedRect(renderer, tx, tyy, tw, th, th/2, sdl.Color{R: 255, G: 255, B: 255, A: 30})
+				fillRoundedRect(renderer, tx, tyy, tw, th, th/2, glassA(30))
 				fw := int32(float64(tw) * synthClamp01(r.get(p)))
 				if fw > 0 {
 					fillRoundedRect(renderer, tx, tyy, fw, th, th/2, WithAlpha(color, 230))
@@ -2118,7 +2118,7 @@ func synthDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect
 		case current:
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, WithAlpha(glassAccent(), 60))
 		case !p.Patterns[i].empty():
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, sdl.Color{R: 255, G: 255, B: 255, A: 40})
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, glassA(40))
 		default:
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, glassFill())
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 12, 1, glassEdge())
@@ -2151,7 +2151,7 @@ func synthDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect
 			}
 			mw, mh := r.W-20, int32(4)
 			my := r.Y + r.H - 12
-			fillRoundedRect(renderer, r.X+10, my, mw, mh, mh/2, sdl.Color{R: 255, G: 255, B: 255, A: 36})
+			fillRoundedRect(renderer, r.X+10, my, mw, mh, mh/2, glassA(36))
 			if on > 0 {
 				f := int32(float64(mw) * float64(on) / float64(synthLanes*steps))
 				if f < 3 {

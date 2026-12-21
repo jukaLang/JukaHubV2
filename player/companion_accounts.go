@@ -300,6 +300,13 @@ func (s *companionServer) handleRomM(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Type the server address or paste a token first", http.StatusUnprocessableEntity)
 			return
 		}
+		// The saved token is checked against the address by sending it there.
+		// Never send it to an address the phone just typed: whatever answers
+		// there would receive it. A new address needs its own token.
+		if sentURL && !sentToken && cur.Token != "" && next.URL != cur.URL {
+			http.Error(w, "Paste the token again when you change the server address", http.StatusUnprocessableEntity)
+			return
+		}
 		verdict := groqKeyUnchecked
 		if next.URL != "" && next.Token != "" {
 			ctx, cancel := context.WithTimeout(r.Context(), companionAccountCheckWait)

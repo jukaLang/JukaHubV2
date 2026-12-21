@@ -349,7 +349,7 @@ func renderStickCalibrationPanel(renderer *sdl.Renderer, config *Config) {
 		strokeCircle(renderer, cx, cy, int32(r), WithAlpha(accentColor, 160))
 	}
 	fillCircle(renderer, cx+int32(calibrationPanel.x*scale), cy+int32(calibrationPanel.y*scale), 6,
-		sdl.Color{R: 245, G: 250, B: 255, A: 235})
+		contrastText(accentColor))
 
 	measured := "rest " + trimZeroes(calibrationPanel.idlePeak) + " · reach " + trimZeroes(calibrationPanel.maxDeflect)
 	renderText(renderer, config, small, measured, ColorTextTertiary(), boxX, boxY+boxSize+8)

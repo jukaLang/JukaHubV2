@@ -466,7 +466,7 @@ def rewrite_bootimg_cmdline(raw: bytes, partuuid: str, fstype: str, init: str = 
 # still prints warnings and errors, and Allwinner's drivers print many); the
 # kernel's buffer keeps every message for boot-dmesg.txt. lpj= skips the delay-loop calibration where the stock kernel
 # ran one (dump-board.sh).
-SPEED_KEYS = ("loglevel", "quiet", "lpj", "earlyprintk")
+SPEED_KEYS = ("loglevel", "quiet", "lpj", "earlyprintk", "earlycon", "slub_debug")
 # --boot-profile and --initcall-blacklist: never taken over from the stock
 # line, only added when asked for.
 PROFILE_KEYS = ("initcall_debug", "printk.time", "log_buf_len", "initcall_blacklist")

@@ -1501,7 +1501,7 @@ func drawCalcGraph(renderer *sdl.Renderer, config *Config, font *ttf.Font, panel
 		_ = renderer.DrawLine(x, plot.Y+1, x, plot.Y+plot.H-2)
 		_ = renderer.DrawLine(plot.X+1, y, plot.X+plot.W-2, y)
 	}
-	renderer.SetDrawColor(130, 145, 165, 210)
+	renderer.SetDrawColor(ColorBorderDefault.R, ColorBorderDefault.G, ColorBorderDefault.B, 210)
 	if minY <= 0 && maxY >= 0 {
 		y := plot.Y + plot.H - 1 - int32((-minY)/(maxY-minY)*float64(plot.H-1))
 		_ = renderer.DrawLine(plot.X+1, y, plot.X+plot.W-2, y)

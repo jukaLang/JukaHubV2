@@ -7,12 +7,12 @@ package main
 //	proc, sys (hotplug helper off), dev, pts, shm, tmp     system calls, no forks
 //	writable copies of /etc /var /root, /run, hostname     beside the card search
 //	the JUKAHUB partition on the SD card, mounted           (card fs a module: drivers first)
-//	os.log, /mnt/UDISK, boot.env, read-ahead
+//	/mnt/UDISK, boot.env, read-ahead (os.log waits in memory)
 //	JukaHub (the launch.sh loop, in Go) and the boot frame  beside the drivers (EARLY_START=1)
 //	kernel modules, side by side along their dependencies   display, GPU, input, sound first
 //	GPIO lines, mixer, stick daemon, its pad                as the shell
 //	/tmp/jukahub-display-ready                              JukaHub opens the display
-//	radios after JukaHub's first frame, the kernel log, the timeline
+//	radios after JukaHub's first frame, os.log, the kernel log, the timeline
 //
 // Process 1 never returns: it reaps every orphan, turns busybox's halt,
 // poweroff and reboot signals into a clean shutdown, and parks.
@@ -322,6 +322,7 @@ func (b *booter) radios() {
 	} else {
 		b.log("no JukaHub first frame after 20 s; radios at %ss", secs(bootNow()))
 	}
+	b.openLog()
 	for _, path := range b.board.RadioModules {
 		if b.shuttingDown.Load() {
 			return
@@ -336,6 +337,7 @@ func (b *booter) radios() {
 	}
 	b.saveKernelLog()
 	if b.settings.Wifi && !b.shuttingDown.Load() {
+		b.waitRW()
 		b.wifiConfIn()
 		// The driver names its interface a moment after it loads.
 		wait := b.tl.begin("waiting for wlan")
@@ -408,6 +410,7 @@ func (b *booter) fallback(why string) {
 		return
 	}
 	b.fellBack = true
+	b.openLog()
 	b.log("%s: the shell process 1 (%s) takes over at %ss", why, shellInit, secs(bootNow()))
 	b.saveTimeline()
 	if b.rwDone != nil {
@@ -428,8 +431,17 @@ func (b *booter) fallback(why string) {
 	b.shutdown("poweroff")
 }
 
+// openLog flushes the lines that waited to os.log, once the card is mounted.
+// It waits for JukaHub's first frame (or a failure or shutdown), so the boot
+// path has no log write on the card.
+func (b *booter) openLog() {
+	if mountedAt(cardDir) {
+		b.oslog.ensure(dataDir + "/os.log")
+	}
+}
+
 // log writes a line to the kernel log and to os.log on the card (kept in
-// memory until the card is mounted).
+// memory until openLog).
 func (b *booter) log(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	kmsg("jukahub-os: " + line)
@@ -439,6 +451,7 @@ func (b *booter) log(format string, args ...any) {
 // saveTimeline appends the timeline to os.log, once.
 func (b *booter) saveTimeline() {
 	b.timelineOnce.Do(func() {
+		b.openLog()
 		b.oslog.add(b.tl.text())
 	})
 }

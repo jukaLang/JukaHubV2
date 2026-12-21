@@ -446,6 +446,7 @@ func (s *companionServer) authorized(r *http.Request) bool {
 // hour — a few percent of the whole six-digit space every day, for a PIN that
 // unlocks the keyboard and with it the Terminal.
 func (s *companionServer) throttled(addr string, now time.Time) bool {
+	addr = companionThrottleKey(addr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.throttleLocked(addr, now)
@@ -462,6 +463,7 @@ func (s *companionServer) throttled(addr string, now time.Time) bool {
 }
 
 func (s *companionServer) noteFailure(addr string, now time.Time) {
+	addr = companionThrottleKey(addr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.throttleLocked(addr, now)
@@ -475,6 +477,7 @@ func (s *companionServer) noteFailure(addr string, now time.Time) {
 // arrives, so a phone that mistyped a few times is not slowed down for the
 // session — while a guesser on another address keeps its own budget.
 func (s *companionServer) noteSuccess(addr string) {
+	addr = companionThrottleKey(addr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.throttles[addr]
@@ -484,6 +487,23 @@ func (s *companionServer) noteSuccess(addr string) {
 	t.fails = 0
 	t.lockouts = 0
 	t.since = time.Time{}
+}
+
+// companionThrottleKey is the budget an address counts against. One host owns
+// a whole IPv6 /64 and can send from any address in it, so counting every
+// address separately would give a guesser a fresh budget for each. IPv6 is
+// therefore counted per /64; IPv4, and anything that is not an address, is used
+// as it is.
+func companionThrottleKey(addr string) string {
+	host := addr
+	if i := strings.IndexByte(host, '%'); i >= 0 { // a zone: fe80::1%wlan0
+		host = host[:i]
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return addr
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
 // companionTrackedAddrs caps the per-address budgets: a network of pinned
@@ -1253,7 +1273,7 @@ small{color:var(--dim);display:block;margin-top:8px;font-size:12px}
   <input type=password id=steamKey placeholder="Web API key (optional)" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false data-lpignore=true data-1p-ignore data-bwignore>
   <div class=row><button id=sendSteam>Save on handheld</button></div>
   <div class=msg id=steamMsg></div>
-  <small>Steam's website sign-in gives the handheld your Steam ID, never your password. For your full library, use Sign in with the Steam app on the handheld, or add a Web API key from <a href="https://steamcommunity.com/dev/apikey" target=_blank rel="noopener noreferrer">steamcommunity.com/dev/apikey</a>. Steam may ask for a login even when Game details are Public. Games start on a PC with Steam; on the handheld they start on your paired PC.</small>
+  <small>Steam's website sign-in gives the handheld your Steam ID, never your password. For your full library, add a Web API key from <a href="https://steamcommunity.com/dev/apikey" target=_blank rel="noopener noreferrer">steamcommunity.com/dev/apikey</a>. Steam may ask for a login even when Game details are Public. Games start on a PC with Steam; on the handheld they start on your paired PC.</small>
 </div>
 
 <div class=card id=vpnCard>

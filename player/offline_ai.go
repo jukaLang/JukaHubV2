@@ -22,16 +22,13 @@ import (
 )
 
 const (
-	offlineAIDirName               = "juka-llm"
-	offlineAIModelName             = "SmolLM2-135M-Instruct-Q4_0.gguf"
-	offlineAIModelSize       int64 = 91893088
-	offlineAILegacyModelName       = "SmolLM2-360M-Instruct-Q4_0.gguf"
-	offlineAILegacyModelSize int64 = 229733280
+	offlineAIDirName         = "juka-llm"
+	offlineAIModelName       = "Falcon-H1-Tiny-90M-Instruct-Q4_K_S.gguf"
+	offlineAIModelSize int64 = 57361024
 	// offlineAIStartMB is the free memory a cold start needs (the model, its
 	// buffers and a little room). voicePrewarm asks for more while the user
 	// still talks (offlineAIPrewarmNeedMB).
-	offlineAIStartMB       = 220
-	offlineAILegacyStartMB = 360
+	offlineAIStartMB       = 190
 	offlineAIReplyRunes    = 420
 	offlineAIQuestionRunes = 400 // about 100 tokens: fits -c 384 beside the system prompt and the reply
 	offlineAITimeout       = 60 * time.Second
@@ -70,21 +67,15 @@ func offlineAIFilesIn(dir string) (bin, model string, ok bool) {
 	if bErr != nil || !b.Mode().IsRegular() || b.Mode().Perm()&0o111 == 0 {
 		return "", "", false
 	}
-	for _, spec := range []struct {
-		name string
-		size int64
-	}{{offlineAIModelName, offlineAIModelSize}, {offlineAILegacyModelName, offlineAILegacyModelSize}} {
-		path := filepath.Join(dir, spec.name)
-		if m, err := os.Stat(path); err == nil && m.Mode().IsRegular() && m.Size() == spec.size {
-			return bin, path, true
-		}
+	path := filepath.Join(dir, offlineAIModelName)
+	if m, err := os.Stat(path); err == nil && m.Mode().IsRegular() && m.Size() == offlineAIModelSize {
+		return bin, path, true
 	}
 	return
 }
 
 func offlineAIFiles() (bin, model string) {
-	// A verified download overrides a bundled copy of the same generation.
-	// A warm server matters most; among server packages the smaller model wins.
+	// A verified download overrides a bundled copy; a warm server matters most.
 	best := -1
 	for _, dir := range []string{offlineAIDownloadedDir(), offlineAIBundledDir()} {
 		b, m, ok := offlineAIFilesIn(dir)
@@ -94,9 +85,6 @@ func offlineAIFiles() (bin, model string) {
 		score := 0
 		if offlineAIServerIn(dir) != "" {
 			score += 2
-		}
-		if filepath.Base(m) == offlineAIModelName {
-			score++
 		}
 		if score > best {
 			bin, model, best = b, m, score
@@ -115,10 +103,7 @@ func offlineAIReady() bool {
 
 // The model can fit beside the UI on a 1 GB device when games are closed.
 // /proc may be unavailable on unusual firmware; the process then decides.
-func offlineAIStartNeedMB(model string) uint64 {
-	if filepath.Base(model) == offlineAILegacyModelName {
-		return offlineAILegacyStartMB
-	}
+func offlineAIStartNeedMB(string) uint64 {
 	return offlineAIStartMB
 }
 
@@ -210,7 +195,7 @@ func offlineAIGamePrompt(game, platform, question string) string {
 // package, or it would not start): all four cores, nothing else runs then.
 func offlineAIArgs(model, prompt string) []string {
 	return []string{"-m", model, "-p", prompt, "-n", strconv.Itoa(offlineAIPredict), "-c", "384", "-b", "64", "-ub", "64",
-		"-t", "4", "-ngl", "0", "--temp", "0.2", "--no-conversation", "--single-turn",
+		"-t", "4", "-ngl", "0", "--temp", "0.1", "--no-conversation", "--single-turn",
 		"--no-display-prompt", "--no-warmup", "--simple-io"}
 }
 

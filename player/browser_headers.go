@@ -11,17 +11,23 @@ import (
 )
 
 // The Internet browser presents a reduced Chrome identity. Most sites receive
-// the desktop variant; Wikipedia receives its mobile variant so its mobile
-// hostname's redirect keeps the mobile skin. The low-entropy client hints are
-// the headers Chrome sends before a site asks for anything more.
+// the desktop variant; Wikipedia and Instagram receive their mobile variant so
+// they serve their phone layouts. The low-entropy client hints are the headers
+// Chrome sends before a site asks for anything more.
+//
+// Facebook gets an older Android Chrome identity because its current mobile
+// login page omits MViewport.init from its boot list, so its own load handler
+// throws when it calls MViewport.scrollToHeader. The classic mobile login page
+// Facebook serves to that older Chrome includes the init and loads cleanly.
 //
 // Keep these values in step: a UA saying one version beside a hint saying
 // another is a stronger fingerprint than either header alone.
 const (
-	browserChromeMajor           = "157"
-	browserChromeUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + browserChromeMajor + ".0.0.0 Safari/537.36"
-	browserChromeMobileUserAgent = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + browserChromeMajor + ".0.0.0 Mobile Safari/537.36"
-	browserChromeBrands          = `"Not-A.Brand";v="99", "Google Chrome";v="` + browserChromeMajor + `", "Chromium";v="` + browserChromeMajor + `"`
+	browserChromeMajor             = "157"
+	browserChromeUserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + browserChromeMajor + ".0.0.0 Safari/537.36"
+	browserChromeMobileUserAgent   = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + browserChromeMajor + ".0.0.0 Mobile Safari/537.36"
+	browserFacebookMobileUserAgent = "Mozilla/5.0 (Linux; Android 4.4.2; Nexus 5 Build/KOT49H) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/34.0.1847.114 Mobile Safari/537.36"
+	browserChromeBrands            = `"Not-A.Brand";v="99", "Google Chrome";v="` + browserChromeMajor + `", "Chromium";v="` + browserChromeMajor + `"`
 )
 
 const (
@@ -81,8 +87,26 @@ func browserWikipediaPage(page, target *url.URL) bool {
 	return false
 }
 
+func browserFacebookPage(page, target *url.URL) bool {
+	facebookHost := func(u *url.URL) bool {
+		if u == nil {
+			return false
+		}
+		host := strings.ToLower(u.Hostname())
+		return host == "facebook.com" || strings.HasSuffix(host, ".facebook.com")
+	}
+	return facebookHost(page) || (page == nil && facebookHost(target))
+}
+
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 	browserChromeIdentity(h)
+	if browserFacebookPage(page, target) {
+		h.Set("User-Agent", browserFacebookMobileUserAgent)
+		h.Del("Sec-CH-UA")
+		h.Del("Sec-CH-UA-Mobile")
+		h.Del("Sec-CH-UA-Platform")
+		return
+	}
 	// Wikipedia's mobile host and the site apps' sites (Instagram, Facebook)
 	// get a mobile identity so they serve their phone layouts.
 	if browserWikipediaPage(page, target) || siteAppMobilePage(page, target) {

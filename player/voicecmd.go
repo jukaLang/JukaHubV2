@@ -1266,7 +1266,9 @@ func voiceRender(renderer *sdl.Renderer, config *Config) {
 	icon := radius
 	glyphColor := ColorTextPrimary()
 	if voicePage.phase == voicePhaseListening {
-		glyphColor = sdl.Color{R: 255, G: 255, B: 255, A: 255}
+		// The disc wears the accent while it listens, so the mic takes the
+		// ink that reads on it rather than a fixed white.
+		glyphColor = contrastText(accent)
 	}
 	drawHomeGlyphTinted(renderer, "mic", sdl.Rect{X: cx - icon/2, Y: mcy - icon/2, W: icon, H: icon}, glyphColor)
 	// Only the visible part of the disc takes a click: scrolled under the

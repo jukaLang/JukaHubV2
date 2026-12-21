@@ -1,11 +1,11 @@
 package main
 
-// videochrome.go — the video player's on-screen controls.
+// videochrome.go â€” the video player's on-screen controls.
 //
 // The controls follow the Media screen's design sheet (mockups/tube-16x9.html)
 // in Home's glass language: a frosted bar along the bottom of the picture with
 // a thick seek track, its handle and the time at both ends; a centred
-// transport — rewind, a round accent play button, fast-forward, and previous /
+// transport â€” rewind, a round accent play button, fast-forward, and previous /
 // next when the video came from a list; the volume at the left; speed,
 // captions, settings and full screen at the right. A state chip and the title
 // sit top-left, minimise and close top-right. Every button is a vector icon
@@ -17,7 +17,7 @@ package main
 // lines and triangles, a 6px track, a "PLAYING" badge, a volume reading in the
 // corner and two unlabelled speaker buttons. Their colours came from the
 // theme, so a light preset drew dark icons over the video. The chrome is always
-// light ink on dark glass now — it sits on a picture, not on the theme.
+// light ink on dark glass now â€” it sits on a picture, not on the theme.
 //
 // One geometry per frame (computeVideoControlLayout) feeds the drawing, the tap
 // targets and the D-pad ring, so a control is never drawn in one place and
@@ -59,19 +59,35 @@ const (
 	vcBtnRadius    = int32(12)
 	vcClusterGap   = int32(12) // the least space between the three clusters
 	vcBigPlay      = int32(88) // the paused picture's play button
-	vcFlashMS      = 700       // how long a seek's "−10 s" stays on the picture
+	vcFlashMS      = 700       // how long a seek's "âˆ’10 s" stays on the picture
 )
 
-// The chrome's inks: fixed, because the chrome is drawn over a picture.
-var (
-	vcInk      = ColorTextPrimary()
-	vcInk2     = ColorTextSecondary()
-	vcInk3     = ColorTextTertiary()
-	vcGlass    = glassA(168)
-	vcHandle   = glassChipInk()
-	vcLiveInk  = ColorDanger
-	vcShadowed = sdl.Color{R: 0, G: 0, B: 0, A: 150}
-)
+// The chrome's inks and glass. The chrome stands on the theme even though it
+// is drawn over a picture: the glass is the page's own background at a weight
+// that lets the frame through, so a light theme gets a light bar with dark ink
+// and a dark theme the old dark bar with light ink â€” the two never disagree.
+// Each is a function read as it is painted, because the theme can change while
+// the player runs.
+func vcInk() sdl.Color { return ColorTextPrimary() }
+
+func vcInk2() sdl.Color { return ColorTextSecondary() }
+
+func vcInk3() sdl.Color { return ColorTextTertiary() }
+
+func vcGlass() sdl.Color { return WithAlpha(ColorBackground, 168) }
+
+// vcHandle is the mark on the accent play button and the selected row's name:
+// the ink that reads on the page, so it flips with it.
+func vcHandle() sdl.Color { return ColorTextPrimary() }
+
+// vcLiveInk is the live badge: the readable ink of the danger token, since it
+// is set as text as well as drawn as the on-air dot.
+func vcLiveInk() sdl.Color { return DangerInk() }
+
+// vcShadowed is the drop shadow under text laid straight on the picture. It is
+// the opposite of the ink rather than a fixed black, so dark text on a light
+// theme gets a pale halo that separates it from a bright frame.
+func vcShadowed() sdl.Color { return WithAlpha(contrastText(ColorTextPrimary()), 150) }
 
 // vcAccent is the theme's accent, the colour of focus everywhere in the app.
 func vcAccent() sdl.Color { return glassAccent() }
@@ -140,11 +156,11 @@ func vcTimeSlot(font *ttf.Font, duration float64) int32 {
 	return w
 }
 
-// vcLayoutFor lays the chrome out for a w×h player. skip says whether the
+// vcLayoutFor lays the chrome out for a wÃ—h player. skip says whether the
 // video came from a list (previous / next are shown); slotL and slotR are the
 // time labels' widths. When the bar is too narrow for everything centred, the
 // transport first slides off centre into the room between the side clusters;
-// failing that the clusters give up their least important parts — previous /
+// failing that the clusters give up their least important parts â€” previous /
 // next, then the volume reading or the speed pill, whichever side is short.
 func vcLayoutFor(w, h int32, skip bool, slotL, slotR int32) vcGeom {
 	g := vcGeom{w: w, h: h}
@@ -300,7 +316,7 @@ func vcLayout(config *Config, x, y, w, h int32, state videoStateSnapshot) {
 	slotL := vcTimeSlot(font, state.duration)
 	slotR := slotL
 	if font != nil {
-		mw, _ := measureText(font, "−")
+		mw, _ := measureText(font, "âˆ’")
 		slotR += mw
 	}
 	g := vcLayoutFor(w, h, vcQueueHasList(), slotL, slotR)
@@ -336,7 +352,7 @@ func vcLayout(config *Config, x, y, w, h int32, state videoStateSnapshot) {
 	}
 }
 
-// ── Static layer ─────────────────────────────────────────────────────────
+// â”€â”€ Static layer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcDrawScrims paints the readability ramps at (ox, oy): dark at the top edge
 // behind the title, and a deeper one rising from the bottom behind the bar.
@@ -350,23 +366,23 @@ func vcDrawScrims(renderer *sdl.Renderer, ox, oy, w, h int32) {
 	const step = 3
 	for s := int32(0); s < top; s += step {
 		t := 1 - float64(s)/float64(top)
-		renderer.SetDrawColor(0, 0, 0, uint8(150*t*t))
+		renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, uint8(150*t*t))
 		_ = renderer.FillRect(&sdl.Rect{X: ox, Y: oy + s, W: w, H: min32(step, top-s)})
 	}
 	bottom := min32(230, h*46/100)
 	by := oy + h - bottom
 	for s := int32(0); s < bottom; s += step {
 		t := float64(s) / float64(bottom)
-		renderer.SetDrawColor(4, 8, 12, uint8(225*math.Pow(t, 1.6)))
+		renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, uint8(225*math.Pow(t, 1.6)))
 		_ = renderer.FillRect(&sdl.Rect{X: ox, Y: by + s, W: w, H: min32(step, bottom-s)})
 	}
 }
 
-// ── Live layer ───────────────────────────────────────────────────────────
+// â”€â”€ Live layer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcRing is Home's focus ring standing off a control: 3px of accent with a
 // 3px gap, the radius grown to stay concentric. A step along the bar carries
-// the ring over to the next control (homefocusglide.go, Settings → Focus
+// the ring over to the next control (homefocusglide.go, Settings â†’ Focus
 // bounce) instead of making it jump.
 func vcRing(renderer *sdl.Renderer, r sdl.Rect, radius int32) {
 	const gap, width = int32(3), int32(3)
@@ -396,14 +412,14 @@ func vcButton(renderer *sdl.Renderer, r sdl.Rect, icon string, iconSize int32, f
 	if focused {
 		vcRing(renderer, r, vcBtnRadius)
 	}
-	ink := vcInk2
+	ink := vcInk2()
 	switch {
 	case disabled:
-		ink = WithAlpha(vcInk3, 140)
+		ink = WithAlpha(vcInk3(), 140)
 	case focused || on:
 		ink = acc
 	case hovered:
-		ink = vcInk
+		ink = vcInk()
 	}
 	g := min32(iconSize, r.W-8)
 	drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: r.X + (r.W-g)/2, Y: r.Y + (r.H-g)/2, W: g, H: g}, ink)
@@ -415,13 +431,13 @@ func vcRoundButton(renderer *sdl.Renderer, r sdl.Rect, icon string, focused bool
 		return
 	}
 	radius := r.W / 2
-	fill := vcGlass
+	fill := vcGlass()
 	if focused || vcHovered(r) {
 		fill.A = 220
 	}
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, fill)
 	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, 1, glassA(40))
-	ink := vcInk
+	ink := vcInk()
 	if focused {
 		vcRing(renderer, r, radius)
 		ink = vcAccent()
@@ -455,16 +471,16 @@ func vcPlayButton(renderer *sdl.Renderer, r sdl.Rect, playing, focused bool) {
 		icon, nudge = "play", r.W/24
 	}
 	g := r.W * 7 / 15
-	drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: cx - g/2 + nudge, Y: cy - g/2, W: g, H: g}, vcHandle)
+	drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: cx - g/2 + nudge, Y: cy - g/2, W: g, H: g}, vcHandle())
 }
 
-// vcSpeedLabel is the speed pill's text: "1×", "1.25×", "0.5×". The speed is
+// vcSpeedLabel is the speed pill's text: "1Ã—", "1.25Ã—", "0.5Ã—". The speed is
 // the one the decoders really play at (SetPlaybackSpeed).
 func vcSpeedLabel(speed float64) string {
 	if speed <= 0 {
 		speed = 1
 	}
-	return strconv.FormatFloat(math.Round(speed*100)/100, 'f', -1, 64) + "×"
+	return strconv.FormatFloat(math.Round(speed*100)/100, 'f', -1, 64) + "Ã—"
 }
 
 // vcSpeedText keeps the last label made by vcSpeedLabel: the pill and the
@@ -514,12 +530,12 @@ func vcText(renderer *sdl.Renderer, font *ttf.Font, text string, x, y int32, ink
 	if font == nil || text == "" {
 		return
 	}
-	drawText(renderer, font, text, x+1, y+1, vcShadowed, align)
+	drawText(renderer, font, text, x+1, y+1, vcShadowed(), align)
 	drawText(renderer, font, text, x, y, ink, align)
 }
 
 // vcDrawChip is the state chip: a pill with a dot, naming what the player is
-// doing when the controls do not already say it — paused, failed, or a live
+// doing when the controls do not already say it â€” paused, failed, or a live
 // stream. A video that simply plays has none: a "PLAYING" pill only repeated
 // the pause button beside it. It returns the chip's bottom edge and whether it
 // drew one.
@@ -528,7 +544,7 @@ func vcDrawChip(renderer *sdl.Renderer, font *ttf.Font, x, y int32, state videoS
 		return y, false
 	}
 	var label string
-	ink, lit := vcInk2, false
+	ink, lit := vcInk2(), false
 	switch {
 	case state.phase == "paused":
 		label = "PAUSED"
@@ -536,7 +552,7 @@ func vcDrawChip(renderer *sdl.Renderer, font *ttf.Font, x, y int32, state videoS
 		label, ink = "ERROR", DangerInk()
 	case state.duration <= 0:
 		// A stream with no length is live: Live TV, a radio feed, a webcam.
-		label, ink, lit = "LIVE", vcLiveInk, true
+		label, ink, lit = "LIVE", vcLiveInk(), true
 	default:
 		return y, false
 	}
@@ -583,7 +599,7 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	if state.duration <= 0 {
 		if font != nil {
 			_, th := measureText(font, "LIVE")
-			drawText(renderer, font, "LIVE", ox+g.timeL, cy-th/2, vcLiveInk, textAlignLeft)
+			drawText(renderer, font, "LIVE", ox+g.timeL, cy-th/2, vcLiveInk(), textAlignLeft)
 		}
 		return
 	}
@@ -608,22 +624,22 @@ func vcDrawSeek(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32, 
 	hx := t.X + fw
 	homeGlowBlob(renderer, sdl.Rect{X: hx - r*3, Y: cy - r*3, W: r * 6, H: r * 6}, acc, 120)
 	fillCircle(renderer, hx, cy, r, acc)
-	fillCircle(renderer, hx, cy, r-3, vcHandle)
+	fillCircle(renderer, hx, cy, r-3, vcHandle())
 	if font == nil {
 		return
 	}
 	current := progress * state.duration
 	elapsed := vcFormatClock(current)
-	left := "−" + vcFormatClock(state.duration-current)
+	left := "âˆ’" + vcFormatClock(state.duration-current)
 	_, th := measureText(font, elapsed)
 	// The elapsed time is the reading the user came for; the time left is the
 	// quieter half of the pair.
-	ink := vcInk
+	ink := vcInk()
 	if seeking {
 		ink = acc
 	}
 	drawText(renderer, font, elapsed, ox+g.timeL, cy-th/2, ink, textAlignLeft)
-	drawText(renderer, font, left, ox+g.timeR, cy-th/2, vcInk3, textAlignRight)
+	drawText(renderer, font, left, ox+g.timeR, cy-th/2, vcInk3(), textAlignRight)
 	bar := vcOffset(g.bar, ox, oy)
 	switch {
 	case seeking:
@@ -645,7 +661,7 @@ func vcDrawVolume(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32
 	track := sdl.Rect{X: bar.X, Y: bar.Y + bar.H/2 - 2, W: bar.W, H: 5}
 	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 2, glassA(42))
 	if fw := int32(float64(track.W) * uiClamp01(volume)); fw > 0 {
-		ink := vcInk2
+		ink := vcInk2()
 		if vcHovered(bar) {
 			ink = vcAccent()
 		}
@@ -654,7 +670,7 @@ func vcDrawVolume(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy int32
 	if font != nil && g.volTextX > 0 {
 		label := vcPercent(volume)
 		_, th := measureText(font, label)
-		drawText(renderer, font, label, ox+g.volTextX, oy+g.rowY-th/2, vcInk3, textAlignLeft)
+		drawText(renderer, font, label, ox+g.volTextX, oy+g.rowY-th/2, vcInk3(), textAlignLeft)
 	}
 }
 
@@ -670,7 +686,7 @@ func vcDrawSpeed(renderer *sdl.Renderer, font *ttf.Font, r sdl.Rect, speed float
 	}
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, fill)
 	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, vcBtnRadius, 1, glassA(34))
-	ink := vcInk
+	ink := vcInk()
 	if focused {
 		vcRing(renderer, r, vcBtnRadius)
 		ink = vcAccent()
@@ -690,8 +706,8 @@ func vcDrawSpeed(renderer *sdl.Renderer, font *ttf.Font, r sdl.Rect, speed float
 // corner buttons, the bar with its seek row and transport, and Up Next's line
 // above it. sink moves the bar down and the top row up by that many pixels,
 // as the controls fade (vcDrawChromeFaded). What sits over the picture apart
-// from the controls — the subtitles, the settings sheet, the paused button,
-// the seek flash, the volume pill — is vcDrawOverlays' (videomotion.go).
+// from the controls â€” the subtitles, the settings sheet, the paused button,
+// the seek flash, the volume pill â€” is vcDrawOverlays' (videomotion.go).
 func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapshot, x, y, w, h, sink int32) {
 	if renderer == nil {
 		return
@@ -704,8 +720,9 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	paused := state.phase == "paused"
 	if paused {
-		// A paused frame steps back a little, so the play button reads first.
-		renderer.SetDrawColor(0, 0, 0, 56)
+		// A paused frame steps back a little, so the play button reads first:
+		// washed with the page, so a light theme's chrome still reads over it.
+		renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 56)
 		_ = renderer.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
 	}
 
@@ -724,14 +741,14 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 				maxW = w - 40
 			}
 			if maxW > 40 {
-				vcText(renderer, titleFont, ellipsize(titleFont, strings.TrimSpace(title), maxW), x+20, titleY, vcInk, textAlignLeft)
+				vcText(renderer, titleFont, ellipsize(titleFont, strings.TrimSpace(title), maxW), x+20, titleY, vcInk(), textAlignLeft)
 				titleBottom = titleY + int32(titleFont.Height()) + 3
 			}
 		}
 	}
 	// The crowd's like and dislike counts sit under the title, as SmartTube
 	// shows them. They are left out until the service answers, so the title
-	// never carries a "Loading…" line (videodislikes.go).
+	// never carries a "Loadingâ€¦" line (videodislikes.go).
 	if votes := videoVotesLine(); votes != "" {
 		if f := vcFont(config, 12); f != nil {
 			maxW := vcOffset(g.minimize, x, ty).X - 24 - (x + 20)
@@ -739,7 +756,7 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 				maxW = w - 40
 			}
 			if maxW > 40 {
-				vcText(renderer, f, ellipsize(f, votes, maxW), x+20, titleBottom+2, vcInk3, textAlignLeft)
+				vcText(renderer, f, ellipsize(f, votes, maxW), x+20, titleBottom+2, vcInk3(), textAlignLeft)
 			}
 		}
 	}
@@ -750,7 +767,7 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	by := y + sink
 	bar := vcOffset(g.bar, x, by)
 	if bar.W > 0 {
-		fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, vcGlass)
+		fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, vcGlass())
 		strokeRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, vcBarRadius, 1, glassA(30))
 		setDrawColor(renderer, glassA(16))
 		_ = renderer.DrawLine(bar.X+vcBarRadius, bar.Y+1, bar.X+bar.W-vcBarRadius, bar.Y+1)
@@ -792,7 +809,7 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 		if line := upNextSummary(); line != "" {
 			_, lh := measureText(timeFont, line)
 			vcLast.upNextH = lh + 10
-			vcText(renderer, timeFont, ellipsize(timeFont, line, bar.W-40), x+w/2, bar.Y-8-lh, vcInk2, textAlignCenter)
+			vcText(renderer, timeFont, ellipsize(timeFont, line, bar.W-40), x+w/2, bar.Y-8-lh, vcInk2(), textAlignCenter)
 		}
 	}
 }
@@ -815,7 +832,10 @@ func vcDrawBigPlay(renderer *sdl.Renderer, r sdl.Rect, scale, alpha float64) {
 		base, dst = vcScaleRect(r, 0.78), vcScaleRect(r, math.Max(scale, 0.78))
 	}
 	homeGlowBlob(renderer, sdl.Rect{X: cx - rad*2, Y: cy - rad*2, W: rad * 4, H: rad * 4}, acc, uint8(70*alpha))
-	fillRoundedRectAt(renderer, base, dst, base.W/2, sdl.Color{R: 8, G: 14, B: 22, A: uint8(170 * alpha)})
+	// The disc behind the glyph is the page's own background at picture weight,
+	// so the accent reads on a light theme where a fixed near-black disc would
+	// have left a dark button with a light-on-dark glyph.
+	fillRoundedRectAt(renderer, base, dst, base.W/2, WithAlpha(ColorBackground, uint8(170*alpha)))
 	strokeRoundedRectAt(renderer, base, dst, base.W/2, 2, WithAlpha(acc, uint8(190*alpha)))
 	g := r.W * 2 / 5
 	ink := acc
@@ -823,9 +843,9 @@ func vcDrawBigPlay(renderer *sdl.Renderer, r sdl.Rect, scale, alpha float64) {
 	drawHomeGlyphTinted(renderer, "play", sdl.Rect{X: cx - g/2 + r.W/30, Y: cy - g/2, W: g, H: g}, ink)
 }
 
-// ── Seek flash ───────────────────────────────────────────────────────────
+// â”€â”€ Seek flash â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-// vcSeekFlash is the last relative seek, shown on the picture as "−10 s" or
+// vcSeekFlash is the last relative seek, shown on the picture as "âˆ’10 s" or
 // "+10 s" on the side it went, the way a phone player answers a double tap.
 var vcSeekFlash struct {
 	dir     int
@@ -866,15 +886,15 @@ func vcDrawSeekFlash(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy in
 		return
 	}
 	cx := ox + g.w*18/100
-	icon, sign := "rewind", "−"
+	icon, sign := "rewind", "âˆ’"
 	if vcSeekFlash.dir > 0 {
 		cx = ox + g.w*82/100
 		icon, sign = "fast-forward", "+"
 	}
 	cy := oy + g.flashY
 	const r = int32(46)
-	fillCircle(renderer, cx, cy, r, sdl.Color{R: 0, G: 0, B: 0, A: uint8(120 * fade)})
-	ink := vcInk
+	fillCircle(renderer, cx, cy, r, WithAlpha(ColorBackground, uint8(120*fade)))
+	ink := vcInk()
 	ink.A = uint8(255 * fade)
 	drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: cx - 14, Y: cy - 24, W: 28, H: 28}, ink)
 	if font != nil {
@@ -883,7 +903,7 @@ func vcDrawSeekFlash(renderer *sdl.Renderer, font *ttf.Font, g vcGeom, ox, oy in
 	}
 }
 
-// ── Settings sheet ───────────────────────────────────────────────────────
+// â”€â”€ Settings sheet â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // videoSettingsSheetDrawn is the sheet as last drawn, for the tap handler: the
 // windowed player draws it inside its own rect, which the old hit test (laid
@@ -946,9 +966,9 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 	videoSettingsSheetRowsDrawn = len(ids)
 	videoSettingsSheetRowH = rowH
 	acc := vcAccent()
-	fillRoundedRect(renderer, sheet.X+2, sheet.Y+6, sheet.W, sheet.H, 16, sdl.Color{R: 0, G: 0, B: 0, A: 90})
-	fillRoundedRect(renderer, sheet.X, sheet.Y, sheet.W, sheet.H, 16, sdl.Color{R: 14, G: 20, B: 28, A: 238})
-	strokeRoundedRect(renderer, sheet.X, sheet.Y, sheet.W, sheet.H, 16, 1, sdl.Color{R: 255, G: 255, B: 255, A: 34})
+	fillRoundedRect(renderer, sheet.X+2, sheet.Y+6, sheet.W, sheet.H, 16, WithAlpha(ColorBackground, 90))
+	fillRoundedRect(renderer, sheet.X, sheet.Y, sheet.W, sheet.H, 16, WithAlpha(ColorSurface, 238))
+	strokeRoundedRect(renderer, sheet.X, sheet.Y, sheet.W, sheet.H, 16, 1, glassA(34))
 	font := vcFont(config, 16)
 	if font == nil {
 		return
@@ -983,14 +1003,14 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		name = ellipsize(font, name, (row.W-28)/2)
 		nameW, th := measureText(font, name)
 		ty := row.Y + (row.H-th)/2
-		nameInk := vcInk
+		nameInk := vcInk()
 		if selected {
-			nameInk = vcHandle
+			nameInk = vcHandle()
 		}
 		if value != "" {
 			meaning := value
 			value = ellipsize(font, value, row.W-28-nameW-16)
-			valueInk := vcInk3
+			valueInk := vcInk3()
 			switch {
 			case selected:
 				valueInk = acc
@@ -1011,7 +1031,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		setDrawColor(renderer, glassA(24))
 		_ = renderer.FillRect(&sdl.Rect{X: sheet.X + 14, Y: ruleY, W: sheet.W - 28, H: 1})
 		status := ellipsize(small, videoSheetStatusLine(ids, videoSettingsItem), sheet.W-28)
-		drawText(renderer, small, status, sheet.X+14, ruleY+9, vcInk3, textAlignLeft)
+		drawText(renderer, small, status, sheet.X+14, ruleY+9, vcInk3(), textAlignLeft)
 	}
 }
 
@@ -1020,7 +1040,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 const vcSheetMargin = -2
 
 // vcSheetRow is the sheet row under a tap; vcSheetMargin on the sheet but off
-// its rows; -1 beside the sheet — and -1 when the sheet is not on screen
+// its rows; -1 beside the sheet â€” and -1 when the sheet is not on screen
 // (opened from the keyboard while the stream was still opening), so a tap can
 // never press a row nobody can see. The margins press nothing: on the Save
 // offline page the first and last rows start a download or an extraction, and
@@ -1039,10 +1059,10 @@ func vcSheetRow(mx, my int32) int {
 	return int((my - top) / rowH)
 }
 
-// ── Loading ──────────────────────────────────────────────────────────────
+// â”€â”€ Loading â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcDrawLoading is the player while its stream is being opened: the picture's
-// rect in near-black with a spinner and what is happening, inside the player —
+// rect in near-black with a spinner and what is happening, inside the player â€”
 // not a black sheet over the whole screen, which the windowed player used to
 // throw over the Media screen around it.
 func vcDrawLoading(renderer *sdl.Renderer, config *Config, state videoStateSnapshot, x, y, w, h int32) {
@@ -1050,7 +1070,7 @@ func vcDrawLoading(renderer *sdl.Renderer, config *Config, state videoStateSnaps
 		return
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	renderer.SetDrawColor(6, 9, 14, 235)
+	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 235)
 	_ = renderer.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
 	cx, cy := x+w/2, y+h/2-16
 	vcSpinner(renderer, cx, cy, 22)
@@ -1058,14 +1078,14 @@ func vcDrawLoading(renderer *sdl.Renderer, config *Config, state videoStateSnaps
 	if font == nil {
 		return
 	}
-	line := "Loading video…"
+	line := "Loading videoâ€¦"
 	if p := int(state.progress * 100); p > 0 && p < 100 {
-		line = "Loading video… " + strconv.Itoa(p) + "%"
+		line = "Loading videoâ€¦ " + strconv.Itoa(p) + "%"
 	}
-	drawText(renderer, font, line, cx, cy+40, vcInk, textAlignCenter)
+	drawText(renderer, font, line, cx, cy+40, vcInk(), textAlignCenter)
 	if spd := formatDownloadSpeed(state.downloadSpeed); spd != "" {
 		if small := vcFont(config, 13); small != nil {
-			drawText(renderer, small, spd, cx, cy+66, vcInk3, textAlignCenter)
+			drawText(renderer, small, spd, cx, cy+66, vcInk3(), textAlignCenter)
 		}
 	}
 }
@@ -1088,7 +1108,7 @@ func vcSpinner(renderer *sdl.Renderer, cx, cy, radius int32) {
 	}
 }
 
-// ── Volume ───────────────────────────────────────────────────────────────
+// â”€â”€ Volume â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // videoSetVolume sets the player's volume, 0..1.
 func videoSetVolume(v float64) {

@@ -781,6 +781,30 @@ var themePresets = map[string]ThemePreset{
 		Info:          "#ffb642",
 		Overlay:       "#0d0f07cc",
 	},
+	// pipboy: the Vault‑Tec Pip-Boy terminal – dark charcoal, green phosphor text, amber warning
+	"pipboy": {
+		Name:          "Pip-Boy",
+		Bloom:         "#00ff7f",
+		Bloom2:        "#b8ffb8",
+		Background:    "#1e1e1e",
+		ButtonColor:   "#2b2b2b",
+		LabelColor:    "#c0c0c0",
+		InputColor:    "#222222",
+		Surface:       "#282828",
+		SurfaceAlt:    "#3c3c3c",
+		SurfaceRaised: "#5a5a5a",
+		TextPrimary:   "#00ff7f",          // bright green phosphor
+		TextSecondary: "#00cc66",
+		TextTertiary:  "#008000",
+		BorderSubtle:  "#00ff7f14",
+		BorderDefault: "#00ff7f22",
+		BorderFocus:   "#00ff7f",
+		Success:       "#00ff7f",
+		Warning:       "#ffcc00",          // amber warning
+		Danger:        "#ff6600",          // orange/red danger
+		Info:          "#89b4fa",          // keep blue info for contrast
+		Overlay:       "#1e1e1ecc",
+	},
 	// cyberpunk: neon magenta and cyan over a violet-black shell.
 	"cyberpunk": {
 		Name:          "Cyberpunk",
@@ -1684,6 +1708,7 @@ var themeConversionSpecs = []struct {
 	{"convert-sakuramarket", "Sakura Night Market", "sakura", homeArrangementWidgets, "Widgets · lantern pink", "#ff7bbd", "#8e76ff"},
 	{"convert-deepreef", "Deep Reef", "ocean", homeArrangementCarousel, "Carousel · bioluminescent blue", "#27d4e4", "#386bff"},
 	{"convert-radiovault", "Radioactive Vault", "fallout", homeArrangementWidgets, "Widgets · vault green", "#bded6a", "#e3a64b"},
+	{"convert-pipboy", "Fallout Pip-Boy", "pipboy", homeArrangementWidgets, "Widgets · vault green", "#00ff7f", "#b8ffb8"},
 	{"convert-pixelrain", "Pixel Rain", "matrix", homeArrangementCarousel, "Carousel · phosphor rain", "#5bff7d", "#00c6a7"},
 	{"convert-velvetarcade", "Velvet Arcade", "gruvbox", homeArrangementGrid, "Hero tile · arcade walnut", "#fe8019", "#fabd2f"},
 	{"convert-neonraceway", "Neon Raceway", "cyberpunk", homeArrangementWidgets, "Widgets · electric circuit", "#ff3df2", "#00e5ff"},
@@ -2021,7 +2046,7 @@ var themePresetOrder = []string{
 	"catppuccin", "tokyonight", "rosepine", "everforest", "solarized-dark",
 	"candlelight",
 	"matrix",
-	"fallout", "cyberpunk", "mono", "vaporwave", "copper", "essentials",
+	"fallout", "cyberpunk", "pipboy", "mono", "vaporwave", "copper", "essentials",
 	// The palettes that bring their own backdrop glows.
 	"aurora", "segablue", "dmg", "synthwave", "solarized-light", "paper",
 	"forest", "amber", "oceanglass", "arcade", "eink", "ember", "moss",

@@ -368,7 +368,7 @@ func notifDrawActionLabel(renderer *sdl.Renderer, config *Config, font *ttf.Font
 	padX, padY := int32(10), int32(2)
 	r := sdl.Rect{X: right - w - 2*padX, Y: y - padY, W: w + 2*padX, H: h + 2*padY}
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, WithAlpha(accent, 235))
-	renderText(renderer, config, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 255}, r.X+padX, y)
+	renderText(renderer, config, font, label, contrastText(accent), r.X+padX, y)
 	return r
 }
 

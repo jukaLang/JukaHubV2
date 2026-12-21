@@ -306,7 +306,8 @@ func steamPanelAccountChanged() {
 	}
 	steamPanel.busy = false
 	steamPanel.polling = false
-	steamPanel.portsScanAt = time.Time{} // the ports of the new list
+	steamPanel.sheet, steamPanel.notes = false, false // they were for the old account's list
+	steamPanel.portsScanAt = time.Time{}              // the ports of the new list
 	steamPanelRefresh()
 }
 
@@ -597,6 +598,11 @@ func steamPanelKeepFocus(appid int) {
 			return
 		}
 	}
+	// The game is gone from this view (it finished downloading, was
+	// uninstalled, or a refresh dropped it). The sheet and notes show whatever
+	// game the cursor lands on, so close them instead of letting Play or
+	// Uninstall act on a different game.
+	steamPanel.sheet, steamPanel.notes = false, false
 }
 
 // steamPanelUpdateGame changes one game of the list in place.
@@ -1101,24 +1107,30 @@ func steamSheetActivate() {
 
 func steamAccountRows() []steamAccountRow {
 	acct := steamPanel.account
-	qrStatus := "QR"
-	switch {
-	case acct.Via == "qr" && acct.HasToken:
-		qrStatus = "Signed in"
-	case acct.TokenLost:
-		qrStatus = "Sign in again"
+	var rows []steamAccountRow
+	// The Steam-app (QR) sign-in is hidden while it is switched off
+	// (steamAppSignInAllowed): it was getting users' Steam accounts flagged.
+	if steamAppSignInAllowed() {
+		qrStatus := "QR"
+		switch {
+		case acct.Via == "qr" && acct.HasToken:
+			qrStatus = "Signed in"
+		case acct.TokenLost:
+			qrStatus = "Sign in again"
+		}
+		rows = append(rows, steamAccountRow{
+			title:  "Sign in with the Steam app",
+			detail: "Scan a code with the Steam app on your phone and approve it · private libraries, your Steam PCs, remote installs",
+			status: qrStatus,
+			action: steamActQR,
+		})
 	}
-	rows := []steamAccountRow{{
-		title:  "Sign in with the Steam app",
-		detail: "Scan a code with the Steam app on your phone and approve it · private libraries, your Steam PCs, remote installs",
-		status: qrStatus,
-		action: steamActQR,
-	}, {
+	rows = append(rows, steamAccountRow{
 		title:  "Sign in on Steam's website",
 		detail: "Identifies your Steam account · add a Web API key there if Steam hides the games page",
 		status: "Phone",
 		action: steamActPhone,
-	}}
+	})
 	if IsWindows() {
 		rows = append(rows, steamAccountRow{
 			title:  "Sign in with this PC's browser",
@@ -1149,13 +1161,16 @@ func steamAccountRows() []steamAccountRow {
 	}
 	rows = append(rows, steamAccountRow{
 		title:  "Web API key (optional)",
-		detail: "Lists a private profile's games without the Steam app sign-in · send it from your phone",
+		detail: "Lists a private profile's games · send it from your phone",
 		status: keyStatus,
 		action: steamActKey,
 	})
 	if !steamPanel.local {
 		pcs := steamPanel.remote.pcs
-		detail := "None found · sign in with the Steam app (Steam running on the PC) or pair a JukaHub PC"
+		detail := "None found · pair a JukaHub PC under Devices"
+		if steamAppSignInAllowed() {
+			detail = "None found · sign in with the Steam app (Steam running on the PC) or pair a JukaHub PC"
+		}
 		if len(pcs) > 0 {
 			names := make([]string, 0, len(pcs))
 			for _, pc := range pcs {
@@ -1191,6 +1206,9 @@ func steamAccountActivate() {
 	}
 	switch rows[steamPanel.acCursor].action {
 	case steamActQR:
+		if !steamAppSignInAllowed() {
+			return
+		}
 		steamPanel.page = steamPageQR
 		PlayActivateSound()
 		steamQRBegin()
@@ -1764,10 +1782,17 @@ func renderSteamPanel(renderer *sdl.Renderer, config *Config) {
 			y += rowH
 		}
 		y += 12
-		for _, line := range []string{
-			"Signing in happens in the Steam app or on Steam's own page: JukaHub never sees your password.",
-			"Without the Steam app sign-in, set Game details to Public in Steam's privacy settings.",
-		} {
+		lines := []string{
+			"Signing in happens on Steam's own page: JukaHub never sees your password.",
+			"Set Game details to Public in Steam's privacy settings, or add a Web API key.",
+		}
+		if steamAppSignInAllowed() {
+			lines = []string{
+				"Signing in happens in the Steam app or on Steam's own page: JukaHub never sees your password.",
+				"Without the Steam app sign-in, set Game details to Public in Steam's privacy settings.",
+			}
+		}
+		for _, line := range lines {
 			if y+smallH > panelY+panelH-footerH {
 				break
 			}
@@ -2008,7 +2033,7 @@ func steamDrawSheet(renderer *sdl.Renderer, config *Config, font, medium *ttf.Fo
 	}
 	box := sdl.Rect{X: card.X + (card.W-w)/2, Y: card.Y + (card.H-h)/2, W: w, H: h}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, sdl.Color{R: 0, G: 0, B: 0, A: 110})
+	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, WithAlpha(ColorBackground, 110))
 	drawOverlayCard(renderer, box)
 
 	cover := sdl.Rect{X: box.X + 20, Y: box.Y + 20, W: coverW, H: coverH}
@@ -2088,7 +2113,7 @@ func steamDrawNotes(renderer *sdl.Renderer, config *Config, font, medium *ttf.Fo
 		return
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, sdl.Color{R: 0, G: 0, B: 0, A: 120})
+	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, WithAlpha(ColorBackground, 120))
 	drawOverlayCard(renderer, box)
 	textW := box.W - 40
 	steamNotesRect = sdl.Rect{}

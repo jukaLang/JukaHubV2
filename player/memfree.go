@@ -4,7 +4,7 @@ package main
 // keeping a 1 GB handheld out of the red while it idles.
 //
 // Juka (2026-11-19): "only 140 MB left and the AI doesn't launch sometimes".
-// The offline model needs about 220 MB to start (offline_ai.go) and the
+// The offline model needs about 190 MB to start (offline_ai.go) and the
 // speech recognizers 256–384 MB (stt_local.go, stt_stream.go). They used to
 // refuse at once and offer "Close all apps & games" (closeall.go). Now they
 // first ask memFreeEnsure for what they need, and refuse — with the same

@@ -82,7 +82,7 @@ networks. Turn off **Juka can use device tools** to send only what you type.
 
 ## Offline: "lite" mode
 
-The handheld's own model (SmolLM2-135M, 384-token context — see
+The handheld's own model (Falcon-H1-Tiny 90M, 384-token context — see
 [LOCAL_AI.md](LOCAL_AI.md)) is too small to call tools or read their results.
 Without a key, or offline with a device question, Juka picks the read-only
 tools by keywords (storage, Wi-Fi, battery, a game that won't start,

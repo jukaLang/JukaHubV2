@@ -112,7 +112,7 @@ func qsLookOf(config *Config, s qsSlot) qsLook {
 	switch s.Kind {
 	case qsKindToggle:
 		t := &qs.toggles[s.Idx]
-		l.label, l.avail, l.tint = t.Label, t.Available, t.OnColor
+		l.label, l.avail, l.tint = t.Label, t.Available, qsToggleTint(t.Action)
 		l.on = t.Value && t.Available
 		switch {
 		case !t.Available:
@@ -508,7 +508,7 @@ func qsDrawSwitch(renderer *sdl.Renderer, t *qsToggle, right, cy int32) {
 	swX, swY := right-swW, cy-swH/2
 	fill := glassA(70)
 	if t.Value {
-		fill = t.OnColor
+		fill = qsToggleTint(t.Action)
 	}
 	fillRoundedRect(renderer, swX, swY, swW, swH, swH/2, fill)
 	knobR := int32(8)
@@ -814,7 +814,9 @@ func qsDrawEditMarks(renderer *sdl.Renderer, f qsFonts, s qsSlot, r sdl.Rect, g 
 		fill, glyph = WithAlpha(ColorAccent, 235), "plus"
 	}
 	cx, cy, cr := badge.X+d/2, badge.Y+d/2, d/2
-	fillCircle(renderer, cx, cy, cr+1, sdl.Color{R: 0, G: 0, B: 0, A: 70})
+	// The halo is the page, not a fixed black, so the badge keeps an edge on a
+	// light theme too.
+	fillCircle(renderer, cx, cy, cr+1, WithAlpha(ColorBackground, 70))
 	fillCircle(renderer, cx, cy, cr, fill)
 	gs := d * 11 / 20
 	drawHomeGlyphTinted(renderer, glyph, sdl.Rect{X: cx - gs/2, Y: cy - gs/2, W: gs, H: gs}, contrastText(fill))

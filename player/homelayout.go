@@ -1880,11 +1880,12 @@ func (h *HomeLayout) drawMediaCard(renderer *sdl.Renderer, fonts HomeFonts, item
 	draw := rect
 	draw.Y += homePressOffset(pressDepth, h.Height)
 
-	// A cyan->blue->violet wash at low alpha: the background still reads through
-	// it, which is what makes this the accent tile and not a second palette.
-	left := sdl.Color{R: ColorAccent.R, G: ColorAccent.G, B: ColorAccent.B, A: 74}
-	mid := sdl.Color{R: 59, G: 130, B: 246, A: 58}
-	right := sdl.Color{R: 124, G: 58, B: 237, A: 46}
+	// A wash toward the palette's second brand hue at low alpha: the
+	// background still reads through it, which is what makes this the accent
+	// tile and not a second palette.
+	left := WithAlpha(ColorAccent, 74)
+	mid := WithAlpha(ColorAccentSecondary, 58)
+	right := WithAlpha(ColorAccentSecondary, 46)
 	if focused {
 		left.A, mid.A, right.A = 94, 74, 58
 	}
@@ -2213,10 +2214,10 @@ func (h *HomeLayout) drawFooter(renderer *sdl.Renderer, fonts HomeFonts, showBac
 	}
 	radius := scaleY(12, h.Height)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, footer.X, footer.Y, footer.W, footer.H, radius, sdl.Color{R: 0, G: 0, B: 0, A: 70})
+	fillRoundedRect(renderer, footer.X, footer.Y, footer.W, footer.H, radius, WithAlpha(ColorBackground, 70))
 	if radius > 0 {
 		// Squared bottom edge: only the top corners are rounded.
-		setDrawColor(renderer, sdl.Color{R: 0, G: 0, B: 0, A: 70})
+		setDrawColor(renderer, WithAlpha(ColorBackground, 70))
 		_ = renderer.FillRect(&sdl.Rect{X: footer.X, Y: footer.Y + footer.H - radius, W: footer.W, H: radius})
 	}
 	setDrawColor(renderer, homeGlass(16))

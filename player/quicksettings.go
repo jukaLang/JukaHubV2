@@ -61,7 +61,6 @@ type qsToggle struct {
 	Icon      string
 	Value     bool
 	Action    qsAction
-	OnColor   sdl.Color
 	Available bool
 	Detail    string // short reason shown when the backend is missing
 }
@@ -142,47 +141,56 @@ type qsState struct {
 
 var qs qsState
 
-// qsToggleOn is the Wi-Fi row's own colour; the other rows carry theirs in
-// qsInit. The switch's off track is no longer a stored colour: it follows the
-// theme's glass at draw time (qsDrawSwitch), so it reads on a light page too.
-var qsToggleOn = sdl.Color{R: 80, G: 160, B: 255, A: 255}
+// qsToggleTint is a row's "on" colour, read from the theme on every frame so a
+// palette change recolours the panel at once. The rows keep the semantics they
+// were drawn with — the radios take the info blue, the secure links the success
+// green, the disruptive or attention states the warning amber, and recording
+// the danger red — but every hue comes from the palette, so a custom or
+// colour-blind preset recolours the switches with the rest of the UI instead of
+// leaving fourteen fixed hues behind. The tint is only ever a fill: the badge
+// glyph, the switch knob and the state line lift it with contrastText/TextInk,
+// so it never has to be readable on its own.
+func qsToggleTint(action qsAction) sdl.Color {
+	switch action {
+	case qsActionVPN, qsActionNetplay, qsActionLowPower:
+		return ColorSuccess
+	case qsActionAirplane, qsActionReducedMotion, qsActionReduceTransparency,
+		qsActionIncreaseContrast:
+		return ColorWarning
+	case qsActionScreenRec:
+		// Recording shares the danger red with the header's own record dot.
+		return ColorDanger
+	case qsActionLedSync, qsActionBgMusic, qsActionQuiet:
+		return ColorAccentSecondary
+	default:
+		// Wi-Fi, Bluetooth, fullscreen, magnifier: the accent (the palette's
+		// info hue) for everything that lights a radio or the screen.
+		return ColorAccent
+	}
+}
 
 func qsInit() {
 	qs = qsState{
 		toggles: []qsToggle{
-			{Label: "Wi-Fi", Icon: "[W]", Action: qsActionWifi,
-				OnColor: qsToggleOn},
-			{Label: "Bluetooth", Icon: "[B]", Action: qsActionBluetooth,
-				OnColor: sdl.Color{R: 90, G: 130, B: 245, A: 255}},
-			{Label: "Airplane Mode", Icon: "[A]", Action: qsActionAirplane,
-				OnColor: sdl.Color{R: 240, G: 180, B: 60, A: 255}},
-			{Label: "VPN", Icon: "[K]", Action: qsActionVPN,
-				OnColor: sdl.Color{R: 70, G: 190, B: 150, A: 255}},
+			{Label: "Wi-Fi", Icon: "[W]", Action: qsActionWifi},
+			{Label: "Bluetooth", Icon: "[B]", Action: qsActionBluetooth},
+			{Label: "Airplane Mode", Icon: "[A]", Action: qsActionAirplane},
+			{Label: "VPN", Icon: "[K]", Action: qsActionVPN},
 			// The stick lights' own switch: Settings → Stick lights has the same
 			// one, and it turns JukaHub's lights on and off for every mode, not
 			// only the audio sync it used to be called after (Juka, 2026-12-04).
-			{Label: "Stick lights", Icon: "[R]", Action: qsActionLedSync,
-				OnColor: sdl.Color{R: 255, G: 105, B: 180, A: 255}},
-			{Label: "Low Power", Icon: "[=]", Action: qsActionLowPower,
-				OnColor: sdl.Color{R: 80, G: 200, B: 120, A: 255}},
-			{Label: "Reduced Motion", Icon: "[M]", Action: qsActionReducedMotion,
-				OnColor: sdl.Color{R: 200, G: 160, B: 80, A: 255}},
-			{Label: "Quiet Mode", Icon: "[Q]", Action: qsActionQuiet,
-				OnColor: sdl.Color{R: 150, G: 120, B: 230, A: 255}},
-			{Label: "Background music", Icon: "[~]", Action: qsActionBgMusic,
-				OnColor: sdl.Color{R: 230, G: 130, B: 200, A: 255}},
-			{Label: "Fullscreen", Icon: "[F]", Action: qsActionFullscreen,
-				OnColor: sdl.Color{R: 180, G: 100, B: 255, A: 255}},
+			{Label: "Stick lights", Icon: "[R]", Action: qsActionLedSync},
+			{Label: "Low Power", Icon: "[=]", Action: qsActionLowPower},
+			{Label: "Reduced Motion", Icon: "[M]", Action: qsActionReducedMotion},
+			{Label: "Quiet Mode", Icon: "[Q]", Action: qsActionQuiet},
+			{Label: "Background music", Icon: "[~]", Action: qsActionBgMusic},
+			{Label: "Fullscreen", Icon: "[F]", Action: qsActionFullscreen},
 			// LAN play is a hub feature, not a radio: the toggle only decides
 			// whether the Game Library offers the panel.
-			{Label: "LAN Play", Icon: "[G]", Action: qsActionNetplay,
-				OnColor: sdl.Color{R: 80, G: 200, B: 170, A: 255}},
-			{Label: "Magnifier", Icon: "[+]", Action: qsActionMagnifier,
-				OnColor: sdl.Color{R: 120, G: 200, B: 255, A: 255}},
-			{Label: "Reduce transparency", Icon: "[T]", Action: qsActionReduceTransparency,
-				OnColor: sdl.Color{R: 150, G: 210, B: 255, A: 255}},
-			{Label: "Increase contrast", Icon: "[C]", Action: qsActionIncreaseContrast,
-				OnColor: sdl.Color{R: 255, G: 220, B: 120, A: 255}},
+			{Label: "LAN Play", Icon: "[G]", Action: qsActionNetplay},
+			{Label: "Magnifier", Icon: "[+]", Action: qsActionMagnifier},
+			{Label: "Reduce transparency", Icon: "[T]", Action: qsActionReduceTransparency},
+			{Label: "Increase contrast", Icon: "[C]", Action: qsActionIncreaseContrast},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},

@@ -48,7 +48,10 @@ func getAccentColor(config *Config) sdl.Color {
 			return hexRGBA(v)
 		}
 	}
-	return sdl.Color{R: 80, G: 130, B: 255, A: 255}
+	// The palette's own accent as the last resort: this path only runs before
+	// ApplyThemeColors has retinted anything, but a fixed blue would still be
+	// wrong the moment a preset lands.
+	return ColorAccent
 }
 
 // getBodyFont returns a medium-sized body font.

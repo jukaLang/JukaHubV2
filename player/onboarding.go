@@ -71,8 +71,8 @@ var onboardingSteps = []onboardingStep{
 	},
 	{
 		title: "Choose a colour",
-		body:  "Choose a colour for JukaHub. The next step lets you choose the text size.",
-		hint:  "Press F or select the button to preview colours.",
+		body:  "Choose a colour for JukaHub. Choose Essentials to show fewer features. The next step lets you choose the text size.",
+		hint:  "Press F or select the button to preview colours. Essentials hides extra Home tiles, tabs and Start menu rows.",
 		kind:  "theme",
 	},
 	{
@@ -1163,7 +1163,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 
 	// Dim the screen and focus the card.
 	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	renderer.SetDrawColor(2, 5, 12, 190)
+	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 190)
 	renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
 
 	cardW := onbCardW
@@ -1253,7 +1253,7 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 	onboarding.card = sdl.Rect{X: cx, Y: cy, W: cardW, H: cardH}
 
 	// Soft shadow and card.
-	fillRoundedRect(renderer, cx+2, cy+6, cardW, cardH, 22, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+	fillRoundedRect(renderer, cx+2, cy+6, cardW, cardH, 22, WithAlpha(ColorBackground, 90))
 	fillRoundedRect(renderer, cx, cy, cardW, cardH, 22, ColorSurfacePanel)
 	strokeRoundedRect(renderer, cx, cy, cardW, cardH, 22, 1, WithAlpha(ColorBorder, 220))
 

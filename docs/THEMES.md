@@ -260,7 +260,11 @@ High contrast keeps its own black-and-white palette while it is on.
 **Colour palette** sets background, surface, text, menu (accent) and focus ring
 colours in one go: *Classic* (black and white),
 *Night*, *Paper* (a light one), *Sakura*, *Forest*, *Ocean*, *Amber* and *Mono*.
-Every palette's text reads at 7:1 or better on its background and its accent
+Alongside them sit the editor and night-light palettes: *Catppuccin*, *Tokyo
+Night*, *Rosé Pine*, *Everforest*, *Solarized Dark* and *Candlelight*, each
+carrying its own background, surfaces, inks and semantic colours so the whole
+app - not just Home - wears it. Every palette's text reads at 7:1 or better on
+its background and its accent
 and ring at 3:1 or better. *Theme's own* clears all five. A list with a line on
 each opens on A; the row reads *Your own mix* once a single colour was changed.
 **Reset colours** (with a confirmation) puts every colour row, Button, Label and

@@ -515,7 +515,7 @@ func cardSweepDrawCheckbox(renderer *sdl.Renderer, right, cy int32, on bool) sdl
 		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 9, glassAccent())
 		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 9, 1, glassA(40))
 		inner := sdl.Rect{X: r.X + 6, Y: r.Y + 6, W: s - 12, H: s - 12}
-		drawHomeGlyphTinted(renderer, "check", inner, sdl.Color{R: 255, G: 255, B: 255, A: 255})
+		drawHomeGlyphTinted(renderer, "check", inner, contrastText(ColorAccent))
 	} else {
 		fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 9, glassA(14))
 		strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 9, 1, glassA(60))

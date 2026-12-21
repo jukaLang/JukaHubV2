@@ -1,9 +1,9 @@
-name: Offline AI (llama.cpp + SmolLM2)
+name: Offline AI (llama.cpp + Falcon-H1-Tiny)
 
 # Builds the optional on-device text model for the Smart Pro: llama-cli and
 # llama-server from the pinned llama.cpp, static, in the same Ubuntu 20.04
 # (glibc 2.31) arm64 root as the Remote Play helpers (why that root: see
-# remote-play-helpers.yml), plus the pinned SmolLM2 GGUF, and hands them over
+# remote-play-helpers.yml), plus the pinned Falcon-H1-Tiny GGUF, and hands them over
 # as the artifact "offline-llm". docker-image.yml's attach-offline-ai zips it
 # with player/native/package-llm.sh and puts JukaHub-OfflineAI-linux-arm64.zip
 # on the release.

@@ -1087,9 +1087,10 @@ func voiceOrbBlockingCard() bool {
 
 // voiceOrbBlocked names what keeps the orb from coming up, or "": those cards,
 // the dock, and every panel, sheet and card that takes the pad — over them
-// Menu keeps its old job. The header's popovers give way (as they did to
-// Menu's Back), and the light overlays — the Start menu, Quick Settings, the
-// search sheet, the help cards — are put away by voiceOrbCanOpen.
+// Menu keeps its old job. The top-bar cards stay up while Menu is held for a
+// screenshot; a Menu tap sends Back, which closes them. The light overlays —
+// the Start menu, Quick Settings, the search sheet, the help cards — are put
+// away by voiceOrbCanOpen.
 func voiceOrbBlocked(config *Config) string {
 	switch {
 	case config == nil:
@@ -1100,13 +1101,10 @@ func voiceOrbBlocked(config *Config) string {
 		return "the dock"
 	case qrZoomActive(), wpOpen, clipSearchOpen, patchModal != nil, chatOverlayOpen(), chatFileSheet.open,
 		homePowerConfirm.open, podPanel.open, ledPanel.open, browserCookiePanel.open, browserBookmarkPanel.open || browserHistoryPanel.open,
-		brwInfo.open, themeCommunityPanel.open, feRemotePanelOnScreen(config), tbxSheetVisible(config):
+		brwInfo.open, themeCommunityPanel.open, feRemotePanelOnScreen(config), tbxSheetVisible(config),
+		weatherPopoverOpen, volumePopoverOpen, brightnessPopoverOpen, batteryPopoverOpen:
 		return "an overlay owns the pad"
 	}
-	dismissWeatherPopover()
-	dismissVolumePopover()
-	dismissBrightnessPopover()
-	dismissBatteryPopover()
 	return modalPanelBlockReason()
 }
 

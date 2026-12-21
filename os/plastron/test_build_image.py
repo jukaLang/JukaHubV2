@@ -36,7 +36,8 @@ class PlastronImageTests(unittest.TestCase):
         write(root / "etc/inittab",
               "::sysinit:/etc/init.d/tortos start\n"
               "::restart:/usr/sbin/tortos-update\n"
-              "::shutdown:/etc/init.d/tortos stop\n")
+              "::shutdown:/etc/init.d/tortos stop\n"
+              "::sysinit:/etc/init.d/usbgadget start\n")
         write(root / "etc/init.d/datapart",
               "name=tortos\nmkfs.exfat -c 32K -L TORTOS\ngames=$(part tortos)\n")
         write(root / "etc/init.d/bluetooth",
@@ -62,6 +63,9 @@ class PlastronImageTests(unittest.TestCase):
             self.assertFalse((root / "usr/sbin/tortos-update").exists())
             self.assertIn("jukahub start", (root / "etc/inittab").read_text())
             self.assertNotIn("tortos-update", (root / "etc/inittab").read_text())
+            self.assertNotIn("usbgadget", (root / "etc/inittab").read_text())
+            launch = (root / "usr/share/jukahub/launch.sh").read_text()
+            self.assertIn("/etc/init.d/usbgadget start", launch)
             self.assertIn("-L JUKAHUB", (root / "etc/init.d/datapart").read_text())
             self.assertIn("games=$(part tortos)", (root / "etc/init.d/datapart").read_text())
             self.assertIn("JUKAHUB_OS_NATIVE=1", (root / "etc/jukahub-os-release").read_text())

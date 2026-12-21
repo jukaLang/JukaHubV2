@@ -189,6 +189,80 @@ func telemetryIssueRelease(release string) string {
 	return ""
 }
 
+// telemetryIssueDiagnostics builds the coarse device facts for an automatic
+// informational issue: build, hardware, storage and health state only. It
+// never includes config values, logs, paths, names, addresses or an install
+// ID, and it avoids heavy probes so it can run at every opted-in launch.
+func telemetryIssueDiagnostics(config *Config) string {
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("CPU cores: %d\n", runtime.NumCPU()))
+	if build := installedBuildTimeLabel(); build != "" {
+		sb.WriteString("Build: " + build + "\n")
+	}
+	sb.WriteString("Channel: " + updateChannelLabel(updateChannelNow()) + "\n")
+	if runtime.GOOS == "linux" {
+		model, source, id := deviceIdentityReport()
+		label := deviceDisplayName(model)
+		if source != "" {
+			label += " (from " + source + ")"
+		}
+		sb.WriteString("Device id: " + label + identitySummary(id) + "\n")
+	}
+	if config != nil {
+		elements := 0
+		for _, scene := range config.Scenes {
+			elements += len(scene.Elements)
+		}
+		sb.WriteString("Config: " + pluralizeCount(len(config.Scenes), "scene", "scenes") + ", " +
+			pluralizeCount(elements, "element", "elements") + fmt.Sprintf(", schema %d\n", config.SchemaVersion))
+	}
+	storage := "unknown"
+	if dir, err := PatchStateDir(); err == nil {
+		if free, err := freeBytes(dir); err == nil {
+			storage = fmt.Sprintf("%d MiB", free>>20)
+		}
+	}
+	sb.WriteString("Storage free: " + storage + "\n")
+	if sd, ok := sdHealthKnown(); ok {
+		sb.WriteString("SD card: " + sdHealthLine(sd) + "\n")
+	}
+	if battery := batteryHealthReport(); batteryHealthRelevant(battery) {
+		sb.WriteString("Battery: " + batteryHealthLine(battery) + "\n")
+	}
+	sb.WriteString("Network: " + NetworkStatus() + "\n")
+	if snap := configHealth.Snapshot(); snap != nil {
+		loadErrs, _ := snap["load_errors"].(int)
+		saveErrs, _ := snap["save_errors"].(int)
+		if loadErrs > 0 || saveErrs > 0 {
+			sb.WriteString("Config health: " + pluralizeCount(loadErrs, "load error", "load errors") +
+				", " + pluralizeCount(saveErrs, "save error", "save errors") + "\n")
+		}
+	}
+	if line := safebootDiagnostic(); line != "" {
+		sb.WriteString(line + "\n")
+	}
+	if line := bootGuardDiagnostic(); line != "" {
+		sb.WriteString(line + "\n")
+	}
+	if safeModeActive() {
+		sb.WriteString("Safe mode: on\n")
+	} else {
+		sb.WriteString("Safe mode: off\n")
+	}
+	if report, _ := crashLastReport(); report != "" {
+		sb.WriteString("Last crash: yes\n")
+	} else {
+		sb.WriteString("Last crash: no\n")
+	}
+	if target, err := jukaHubUpdateTargetFor(DetectDevice(), runtime.GOOS, runtime.GOARCH); err == nil {
+		sb.WriteString("Update target: " + target.Asset + "\n")
+	}
+	if tag := availableUpdateTag(); tag != "" {
+		sb.WriteString("Update ready: " + availableUpdateLabel() + "\n")
+	}
+	return sb.String()
+}
+
 // telemetryIssueReport contains only fixed text and coarse device facts. The
 // full diagnostics bundle can contain backup names and other local details,
 // so it must never be sent automatically to a public issue.
@@ -201,20 +275,7 @@ func telemetryIssueReport(config *Config, now time.Time) bugrepReport {
 	if release == "" {
 		release = readInstalledReleaseInfo().Version
 	}
-	diagnostics := fmt.Sprintf("CPU cores: %d\n", runtime.NumCPU())
-	if config != nil {
-		elements := 0
-		for _, scene := range config.Scenes {
-			elements += len(scene.Elements)
-		}
-		diagnostics += "Config: " + pluralizeCount(len(config.Scenes), "scene", "scenes") + ", " +
-			pluralizeCount(elements, "element", "elements") + fmt.Sprintf(", schema %d\n", config.SchemaVersion)
-	}
-	if safeModeActive() {
-		diagnostics += "Safe mode: on\n"
-	} else {
-		diagnostics += "Safe mode: off\n"
-	}
+	diagnostics := telemetryIssueDiagnostics(config)
 	return bugrepReport{
 		Schema:      1,
 		Kind:        "anonymous_diagnostics",

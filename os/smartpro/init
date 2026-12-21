@@ -143,7 +143,23 @@ input_settle() {
 	SETTLE_NOTE="no new input device 0.4 s after the stick daemon"
 }
 
-# launch: JukaHub's launcher, told which marker to wait for.
+# rw_setup: the read-only root gets its writable copies in memory while the
+# card is found and mounted (jukaboot copies the three folders side by side).
+rw_setup() {
+	for d in /etc /var /root; do rw_copy "$d"; done
+	[ -d /run ] && [ ! -L /run ] && mount -t tmpfs tmpfs /run
+	mkdir -p /var/run /var/log /var/lock 2> /dev/null
+	[ -f /etc/hostname ] && hostname -F /etc/hostname 2> /dev/null
+}
+
+rw_wait() {
+	[ -z "${RW_SETUP_PID:-}" ] || wait "$RW_SETUP_PID" 2>/dev/null
+	RW_SETUP_PID=""
+}
+
+# launch: JukaHub's launcher, told which marker to wait for. JukaHub only
+# reads /etc before its first frame; the writable copies finish beside it, and
+# the hardware daemons and radios wait for them.
 launch() {
 	JUKAHUB_WAIT_DISPLAY=$DISPLAY_READY sh "$J/launch.sh" < /dev/null > /dev/null 2>&1 &
 	LAUNCHER=$!
@@ -218,6 +234,7 @@ radios() {
 	fi
 	load_modules "$RADIO_MODULES"
 	[ "$WIFI" = 1 ] || return 0
+	rw_wait
 	wifi_conf_in
 	# The driver names its interface a moment after it loads.
 	i=0
@@ -281,11 +298,10 @@ main() {
 	trap 'shutdown reboot' TERM
 	trap '' INT HUP
 
-	# The root is read-only; these get a writable copy in memory.
-	for d in /etc /var /root; do rw_copy "$d"; done
-	[ -d /run ] && [ ! -L /run ] && mount -t tmpfs tmpfs /run
-	mkdir -p /var/run /var/log /var/lock 2> /dev/null
-	[ -f /etc/hostname ] && hostname -F /etc/hostname 2> /dev/null
+	# The root is read-only; these get a writable copy in memory, beside the
+	# card search.
+	rw_setup &
+	RW_SETUP_PID=$!
 
 	# The card first: the SD host and its partitions are in the kernel (the
 	# system copy on it is the root), so JukaHub can start before the drivers.
@@ -337,9 +353,10 @@ main() {
 		log "JukaHub starts at $(uptime_f)s, beside the drivers"
 		launch
 	fi
-	[ "$DRIVERS" = 1 ] || load_drivers
+			[ "$DRIVERS" = 1 ] || load_drivers
 	input_count
 	INPUTS=$N
+	rw_wait
 	start_daemons hardware
 	input_settle "$INPUTS"
 	# true, not ":": a failed redirection on a special builtin ends the shell,

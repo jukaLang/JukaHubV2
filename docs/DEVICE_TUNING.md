@@ -586,6 +586,28 @@ JukaHub's own work stopped, so nothing there is put back. The firmware's
 music service is not the boost's: the hakuX launcher stops it for the game and
 brings it back (`hakux_handoff.go`).
 
+### Unused firmware processes
+
+The stock firmware runs background processes JukaHub never uses: its own
+music service (`musicserver` on TrimUI), the stock menu's Bluetooth settings
+helper (`trimui_btmanager`; JukaHub talks to `bluetoothd` itself) and the idle
+network servers (SSH, FTP, Telnet, Samba, SFTPGo, File Browser and a Syncthing
+that is not JukaHub's own). `runtrimui.sh` starts them at boot, so they kept
+running — and showing in the battery card's drain list — while JukaHub owned
+the screen. JukaHub stops them at start on a TrimUI handheld (on a goroutine,
+before its first frame), records how each ran (program, arguments, folder,
+environment) in `/tmp/jukahub-fwprocs.json`, and starts them again when
+JukaHub quits for the stock menu. A network server with a connection open is
+in use and stays. While a game has the handheld with JukaHub closed (the
+screen hand-off) the processes stay stopped and start again on JukaHub's next
+exit; a record left by a crash is used by the next run. The firmware's menu,
+input, keymon, scene, cooling, Wi-Fi and Bluetooth daemons are never touched,
+and other devices are not touched. `hardwareservice` stays running because it
+drives the Smart Pro S fan, and the lights while JukaHub is not driving them
+(Stick lights off, or a screen hand-off game); `thermald` stays for cooling.
+`player/fwprocs.go` holds the record and the decisions, and
+`player/fwprocs_linux.go` the `/proc` scan, the stop and the restart.
+
 Everything is put back when the game's process group is gone, and only where
 the value is still the one written, so a launch script's own change wins. A
 marker in the temp directory lets the next start put back what a crash left.

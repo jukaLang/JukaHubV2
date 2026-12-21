@@ -71,11 +71,12 @@ func TestBatteryPopoverLayoutKeepsCardAndTextOnScreen(t *testing.T) {
 		w, h        int32
 		anchor      sdl.Rect
 		wantAllRows bool
+		minRows     int
 	}{
-		{"1280x720", 1280, 720, sdl.Rect{X: 1028, Y: 0, W: 78, H: 56}, true},
-		{"1024x768", 1024, 768, sdl.Rect{X: 800, Y: 0, W: 66, H: 56}, true},
-		{"640x480", 640, 480, sdl.Rect{X: 480, Y: 0, W: 58, H: 48}, false},
-		{"480x272", 480, 272, sdl.Rect{X: 340, Y: 0, W: 54, H: 40}, false},
+		{"1280x720", 1280, 720, sdl.Rect{X: 1028, Y: 0, W: 78, H: 56}, true, 0},
+		{"1024x768", 1024, 768, sdl.Rect{X: 800, Y: 0, W: 66, H: 56}, true, 0},
+		{"640x480", 640, 480, sdl.Rect{X: 480, Y: 0, W: 58, H: 48}, false, 0},
+		{"480x272", 480, 272, sdl.Rect{X: 340, Y: 0, W: 54, H: 40}, false, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := batteryPopoverLayoutFor(tc.w, tc.h, tc.anchor, titleH, largeH, smallH, batteryProcRows)
@@ -96,9 +97,13 @@ func TestBatteryPopoverLayoutKeepsCardAndTextOnScreen(t *testing.T) {
 			if l.nub.X < l.cell.X+l.cell.W || l.nub.X+l.nub.W > l.card.X+l.card.W {
 				t.Fatalf("nub %+v should be right of the cell %+v and inside the card %+v", l.nub, l.cell, l.card)
 			}
-			// Both lines fit in the cell (level + 2px + estimate, drawn at
-			// large and small heights).
-			if need := largeH + 2 + smallH; l.cell.H < need {
+			// The cell holds its text: two lines on a tall card, one medium
+			// line on a compact card.
+			need := largeH + 2 + smallH
+			if l.compact {
+				need = titleH + 4
+			}
+			if l.cell.H < need {
 				t.Fatalf("cell height %d cannot hold the %dpx of icon text", l.cell.H, need)
 			}
 			if l.cell.W < 120 {
@@ -112,6 +117,9 @@ func TestBatteryPopoverLayoutKeepsCardAndTextOnScreen(t *testing.T) {
 			}
 			if tc.wantAllRows && l.rows != batteryProcRows {
 				t.Fatalf("rows = %d, want all %d on a tall screen", l.rows, batteryProcRows)
+			}
+			if l.rows < tc.minRows {
+				t.Fatalf("rows = %d, want at least %d on %dx%d", l.rows, tc.minRows, tc.w, tc.h)
 			}
 			if l.rows < 0 || l.rows > batteryProcRows {
 				t.Fatalf("rows = %d out of range", l.rows)
@@ -209,19 +217,24 @@ func batteryPopoverTestCleanup(t *testing.T) {
 	oldCal, oldStart, oldNC := homeCalendarOpen, tb.startOpen, nc.open
 	oldWeather, oldVol, oldBright, oldQS := weatherPopoverOpen, volumePopoverOpen, brightnessPopoverOpen, qs.open
 	oldUI := batteryPopoverUI
+	oldUIRows := append([]sdl.Rect(nil), oldUI.rows...)
+	oldUIPIDs := append([]int32(nil), oldUI.rowPIDs...)
 	oldSample := batteryPowerSample
+	oldCursor, oldCursorPID, oldKillPID, oldKillAt := batteryPopoverCursor, batteryPopoverCursorPID, batteryKillPID, batteryKillAt
 	t.Cleanup(func() {
 		batteryPopoverOpen = oldOpen
 		homeCalendarOpen, tb.startOpen, nc.open = oldCal, oldStart, oldNC
 		weatherPopoverOpen, volumePopoverOpen, brightnessPopoverOpen, qs.open = oldWeather, oldVol, oldBright, oldQS
-		batteryPopoverUI = oldUI
+		batteryPopoverUI = batteryPopoverUIState{card: oldUI.card, rows: oldUIRows, rowPIDs: oldUIPIDs}
+		batteryPopoverCursor, batteryPopoverCursorPID, batteryKillPID, batteryKillAt = oldCursor, oldCursorPID, oldKillPID, oldKillAt
 		batteryPowerSample = oldSample
 		batteryPowerStop()
 	})
 	batteryPopoverOpen = false
 	homeCalendarOpen, tb.startOpen, nc.open = false, false, false
 	weatherPopoverOpen, volumePopoverOpen, brightnessPopoverOpen, qs.open = false, false, false, false
-	batteryPopoverUI = struct{ card sdl.Rect }{}
+	batteryPopoverUI = batteryPopoverUIState{}
+	batteryPopoverResetSelection()
 	batteryPowerSample = func() (map[int32]powerProcTimes, error) {
 		return map[int32]powerProcTimes{1: {"retroarch", 0}}, nil
 	}
@@ -262,10 +275,10 @@ func TestBatteryPopoverToggleAndInput(t *testing.T) {
 	}
 	qs.open = false
 
-	// Pad: B closes, A keeps it open.
+	// Pad: B closes, Y keeps it open and refreshes.
 	toggleBatteryPopover()
-	if !ctrlBatteryPopover(&sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_A}, nil) || !batteryPopoverOpen {
-		t.Fatal("A should refresh and keep the battery card open")
+	if !ctrlBatteryPopover(&sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_Y}, nil) || !batteryPopoverOpen {
+		t.Fatal("Y should refresh and keep the battery card open")
 	}
 	ctrlBatteryPopover(&sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_B}, nil)
 	if batteryPopoverOpen {
@@ -309,6 +322,89 @@ func TestBatteryPopoverToggleAndInput(t *testing.T) {
 		t.Fatal("opening the calendar should close the battery card")
 	}
 	homeCalendarOpen = false
+}
+
+// TestBatteryPopoverKillsProcessWithConfirm checks the two-step process kill:
+// the first A arms the selected process, the second A kills it, and nothing is
+// killed before the confirmation.
+func TestBatteryPopoverKillsProcessWithConfirm(t *testing.T) {
+	batteryPopoverTestCleanup(t)
+	oldKill := processKillFn
+	t.Cleanup(func() { processKillFn = oldKill })
+	var killed []int32
+	processKillFn = func(pid int32) error {
+		killed = append(killed, pid)
+		return nil
+	}
+	toggleBatteryPopover()
+	batteryPower.mu.Lock()
+	if batteryPower.stop != nil {
+		close(batteryPower.stop)
+		batteryPower.stop = nil
+	}
+	batteryPower.gen++
+	batteryPower.rows = []powerProc{
+		{PID: 101, Name: "retroarch", CPU: 42.5},
+		{PID: 102, Name: "jukaui", CPU: 6.2},
+	}
+	batteryPower.err = ""
+	batteryPower.ready = true
+	batteryPower.mu.Unlock()
+	batteryPopoverUI.rows = []sdl.Rect{{X: 0, Y: 0, W: 100, H: 20}, {X: 0, Y: 24, W: 100, H: 20}}
+	batteryPopoverUI.rowPIDs = []int32{101, 102}
+
+	ctrlBatteryPopover(&sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_A}, nil)
+	if len(killed) != 0 || !batteryPopoverArmed() || batteryKillPID != 101 {
+		t.Fatalf("first A should arm PID 101, killed=%v armed=%v killPID=%d", killed, batteryPopoverArmed(), batteryKillPID)
+	}
+	ctrlBatteryPopover(&sdl.ControllerButtonEvent{Type: sdl.CONTROLLERBUTTONDOWN, Button: sdl.CONTROLLER_BUTTON_A}, nil)
+	if len(killed) != 1 || killed[0] != 101 {
+		t.Fatalf("second A should kill PID 101, killed=%v", killed)
+	}
+	if batteryKillPID != 0 {
+		t.Fatalf("kill target should clear after the kill, got %d", batteryKillPID)
+	}
+	if !batteryPopoverOpen {
+		t.Fatal("killing a process should keep the card open")
+	}
+}
+
+// TestBatteryPopoverDetailTextIsShort checks the card wording is shorter than
+// the Settings wording and never empty for a real estimate.
+func TestBatteryPopoverDetailTextIsShort(t *testing.T) {
+	e := batteryEstimate{OK: true, Source: batterySourceKernel, Hedged: true}
+	short := batteryPopoverDetailText(e, 72)
+	full := batteryETADetailFor(e)
+	if short == "" || len(short) >= len(full) {
+		t.Fatalf("card detail = %q, settings detail = %q", short, full)
+	}
+}
+
+// TestTopBarCardsStayOpenForMenuScreenshot checks the voice orb's route query
+// does not close the top-bar cards: holding Menu saves the screen with the
+// card on it, and a Menu tap sends Back to close it.
+func TestTopBarCardsStayOpenForMenuScreenshot(t *testing.T) {
+	batteryPopoverTestCleanup(t)
+	for _, tc := range []struct {
+		name string
+		open *bool
+	}{
+		{"weather", &weatherPopoverOpen},
+		{"volume", &volumePopoverOpen},
+		{"brightness", &brightnessPopoverOpen},
+		{"battery", &batteryPopoverOpen},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			*tc.open = true
+			if why := voiceOrbBlocked(&Config{}); why == "" {
+				t.Fatal("the open card should block the voice orb")
+			}
+			if !*tc.open {
+				t.Fatal("checking the Menu route must not close the card")
+			}
+			*tc.open = false
+		})
+	}
 }
 
 // TestBatteryPowerSamplerPublishesBusiestRows runs the real sampler loop with

@@ -150,6 +150,7 @@ struct DexClass {
     int initState;          /* 0 none, 1 running, 2 done, 3 failed            */
     void *initOwner;        /* pthread_t of the thread running <clinit>       */
     int inApk;
+    int bootOwned;          /* an Android/Java boot class the runtime already implements */
     uint32_t access;        /* class_def access_flags                        */
     uint32_t classDefOff;   /* offset of its class_def_item in file->data    */
     DexClass *hashNext;
@@ -1181,7 +1182,7 @@ static void ensureInit(void *env, DexClass *c) {
     ApakJValue r;
     pthread_t self = pthread_self();
     int state;
-    if (!c) return;
+    if (!c || c->bootOwned) return;
     pthread_mutex_lock(&g_initMu);
     /* Another thread may be running <clinit>. Wait for it to finish; the
      * same thread may enter again (recursive class initialisation). */
@@ -1450,7 +1451,10 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
         throwNew(env, "java/lang/NoSuchMethodError", msg);
         return -1;
     }
+
     callJava(env, kind, obj, cls, mid, ret, a, &f->result);
+    if (dm->name && (strcmp(dm->name, "setLayoutManager") == 0 || strcmp(dm->name, "getLayoutManager") == 0))
+
     f->hasResult = ret != 'V';
     return 0;
 }
@@ -2408,6 +2412,7 @@ static void badRegister(void *env, DexMethod *m, uint8_t op, uint32_t pc0) {
 }
 static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
     Frame f;
+
     const uint16_t *cu;
     uint64_t *r;
     void *lf = NULL;
@@ -3641,6 +3646,7 @@ static void dexTrampoline(ApakJCall *c) {
     DexMethod *m = (DexMethod *)apak_jniVmData(c->method);
     void *env = c->env;
     ApakJValue out;
+
     if (!m) return;
     /* A method the class table holds without a DEX behind it (a stub created
      * for a name lookup, or a default method resolved through an interface)
@@ -3677,16 +3683,25 @@ static void dexTrampoline(ApakJCall *c) {
     }
 }
 
+static int isBootName(const char *n) {
+    if (!n) return 0;
+    if (strncmp(n, "java/", 5) == 0) return 1;
+    if (strncmp(n, "android/", 8) == 0 && strncmp(n, "android/support/", 16) != 0 &&
+        strncmp(n, "android/arch/", 13) != 0)
+        return 1;
+    return 0;
+}
 void apak_dexvmBind(void) {
     int i, k;
     if (!g_nclasses) return;
     for (i = 0; i < g_nclasses; i++) {
         DexClass *c = g_classList[i];
         c->jclass = apak_jniVmDeclareClass(c->name, c->superName);
+        if (c->jclass && isBootName(c->name) && apak_jniVmClassIsBoot(c->jclass)) c->bootOwned = 1;
     }
     for (i = 0; i < g_nclasses; i++) {
         DexClass *c = g_classList[i];
-        if (!c->jclass) continue;
+        if (!c->jclass || c->bootOwned) continue;
         for (k = 0; k < c->nfields; k++) {
             DexField *fd = c->fields[k];
             apak_jniVmDeclareField(c->jclass, fd->name, fd->type, fd->isStatic, fd->access);
@@ -3695,7 +3710,7 @@ void apak_dexvmBind(void) {
     }
     for (i = 0; i < g_nclasses; i++) {
         DexClass *c = g_classList[i];
-        if (!c->jclass) continue;
+        if (!c->jclass || c->bootOwned) continue;
         for (k = 0; k < c->nmethods; k++) {
             DexMethod *m = c->methods[k];
             ApakJImpl impl = (m->code && !m->isNative && !m->isAbstract) ? dexTrampoline : NULL;

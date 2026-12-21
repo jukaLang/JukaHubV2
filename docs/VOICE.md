@@ -413,7 +413,8 @@ game, just like holding Select + R2.
 It listens on the handheld only: nothing is recorded, kept or sent. It stands
 aside while anything else uses the microphone (the orb, voice typing, the Voice
 command page, Chat's microphone), while Juka speaks, while a video or music
-plays, while the keyboard is up, and while the screen is off, dark or asleep.
+plays, while the keyboard is up, while Battery Saver is on, and while the screen is
+off, dark or asleep.
 When a Groq key and Wi-Fi are available, Groq still transcribes the command
 first. The already loaded offline recognizer prepares a backup during a wake
 handoff so a Groq failure does not need to load it after you finish speaking.
@@ -481,7 +482,7 @@ words as it arrives, and the orb shows them as you talk. When you stop, the
 answer is ready almost at once instead of after a fresh start of the
 recognizer (about six seconds for a short question before). It also hears
 the end of a sentence itself, so the orb can stop listening a little sooner.
-It stays loaded for about 45 seconds after use for a follow-up, and lets go at
+It stays loaded for about 15 seconds after use for a follow-up, and lets go at
 once when a game starts or memory runs low. A speech package from before this
 change is replaced once, in the background, by one that can do it; until
 then, and for other languages, the clip is recognized after it ends as before.

@@ -1036,8 +1036,16 @@ func TestBootEnvParseRewriteAndUBootChoice(t *testing.T) {
 	if !ok || back.Serial != 8 || out[level.At] != '1' {
 		t.Fatalf("the new copy: ok %v, serial %d", ok, back.Serial)
 	}
-	if _, err := bootEnvRewrite(c, level, "10", 8); err == nil {
-		t.Fatal("a value of another length was accepted")
+	// A new value may have another length; a value holding a zero byte is refused.
+	longer, err := bootEnvRewrite(c, level, "10", 8)
+	if err != nil {
+		t.Fatalf("a value of another length: %v", err)
+	}
+	if b, ok := bootEnvParseCopy(longer); !ok || b.Serial != 8 {
+		t.Fatal("the longer value did not check out")
+	}
+	if _, err := bootEnvRewrite(c, level, "1\x00", 8); err == nil {
+		t.Fatal("a value with a zero byte was accepted")
 	}
 	// A one-copy environment (no serial byte) is recognised, never parsed.
 	one := make([]byte, 0x2000)
@@ -1075,6 +1083,136 @@ func TestBootEnvParseRewriteAndUBootChoice(t *testing.T) {
 	copy(head[64:], "console=ttyS0 loglevel=7")
 	if named, ok := bootEnvImageLevel(head); !named || !ok {
 		t.Fatal("the kernel image's own level was missed")
+	}
+}
+
+func TestBootEnvStripsSlowKernelArguments(t *testing.T) {
+	args := "console=ttyS0,115200 earlycon loglevel=${loglevel} initcall_debug slub_debug=1 root=/dev/mmcblk0p5"
+	for _, tc := range []struct {
+		name, value, want string
+		changed           bool
+	}{
+		{"bootargs", args, "console=ttyS0,115200 loglevel=${loglevel} root=/dev/mmcblk0p5", true},
+		{"setargs_mmc", "run x; setenv bootargs " + args + "; run y", "run x; setenv bootargs console=ttyS0,115200 loglevel=${loglevel} root=/dev/mmcblk0p5; run y", true},
+		{"bootcmd", "run setargs_mmc; boot_normal", "run setargs_mmc; boot_normal", false},
+	} {
+		got, changed := bootEnvQuietValue(tc.name, tc.value)
+		if got != tc.want || changed != tc.changed {
+			t.Errorf("%s: got %q changed %v, want %q changed %v", tc.name, got, changed, tc.want, tc.changed)
+		}
+	}
+}
+
+func TestBootEnvQuietSwitchRestoresSettings(t *testing.T) {
+	makeImage := func(serial byte, level string) []byte {
+		const size = 0x2000
+		body := "bootcmd=run setargs_mmc boot_normal\x00" +
+			"setargs_mmc=setenv bootargs console=${console} earlycon loglevel=${loglevel} initcall_debug slub_debug root=${mmc_root}\x00" +
+			"loglevel=" + level + "\x00\x00"
+		raw := make([]byte, size)
+		copy(raw[5:], body)
+		raw[4] = serial
+		binary.LittleEndian.PutUint32(raw, crc32.ChecksumIEEE(raw[5:]))
+		return raw
+	}
+	disk := [2][]byte{makeImage(1, "8"), make([]byte, 0x2000)}
+	cmdline, bootID := "console=ttyS0 loglevel=8", "boot-a"
+	dir := t.TempDir()
+	oldSupported, oldLoad, oldWrite, oldDir, oldBootID := bootEnvSupportedFn, bootEnvLoadFn, bootEnvWriteFn, bootEnvDataDirFn, bootOSBootIDFn
+	defer func() {
+		bootEnvSupportedFn, bootEnvLoadFn, bootEnvWriteFn, bootEnvDataDirFn, bootOSBootIDFn = oldSupported, oldLoad, oldWrite, oldDir, oldBootID
+	}()
+	bootEnvSupportedFn = func() bool { return true }
+	bootEnvDataDirFn = func() (string, error) { return dir, nil }
+	bootOSBootIDFn = func() string { return bootID }
+	bootEnvLoadFn = func() (bootEnvPlan, error) {
+		return bootEnvPlanFrom([2]string{"env", "env-redund"}, [2]string{"/dev/a", "/dev/b"},
+			append([]byte(nil), disk[0]...), append([]byte(nil), disk[1]...), cmdline, true, nil)
+	}
+	bootEnvWriteFn = func(_ bootEnvPlan, slot int, expect, data []byte) (bool, error) {
+		if expect != nil && !bytes.Equal(disk[slot][:len(expect)], expect) {
+			return false, errBootEnvChanged
+		}
+		copy(disk[slot], data)
+		return true, nil
+	}
+	if _, err := bootEnvSwitch(true); err != nil {
+		t.Fatal(err)
+	}
+	c, ok := bootEnvParseCopy(disk[1])
+	if !ok {
+		t.Fatal("the new copy did not check out")
+	}
+	entries, err := bootEnvEntries(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		switch e.Name {
+		case bootEnvVar:
+			if e.Value != bootEnvQuiet {
+				t.Fatalf("loglevel %q", e.Value)
+			}
+		case "setargs_mmc":
+			for _, word := range strings.Fields(e.Value) {
+				if bootEnvSlowArg(word) {
+					t.Fatalf("slow argument %q was kept in %q", word, e.Value)
+				}
+			}
+		}
+	}
+	st := bootEnvLoadState()
+	if st.Choice != bootEnvChoiceOn || len(st.Restore) < 2 {
+		t.Fatalf("state: choice %q, %d restore entries", st.Choice, len(st.Restore))
+	}
+	// Switching off puts the bootloader's own settings back.
+	bootID, cmdline = "boot-b", "console=ttyS0 loglevel=1"
+	if _, err := bootEnvSwitch(false); err != nil {
+		t.Fatal(err)
+	}
+	c, ok = bootEnvParseCopy(disk[0])
+	if !ok {
+		t.Fatal("the restored copy did not check out")
+	}
+	entries, err = bootEnvEntries(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := ""
+	for _, e := range entries {
+		if e.Name == "setargs_mmc" {
+			restored = e.Value
+		}
+		if e.Name == bootEnvVar && e.Value != "8" {
+			t.Fatalf("loglevel after switching off: %q", e.Value)
+		}
+	}
+	if !strings.Contains(restored, " earlycon ") || !strings.Contains(restored, " initcall_debug ") || !strings.Contains(restored, " slub_debug ") {
+		t.Fatalf("the slow arguments were not put back: %q", restored)
+	}
+}
+
+func TestBootEnvAutoApply(t *testing.T) {
+	const version = bootEnvStateVersion
+	cases := []struct {
+		name  string
+		st    bootEnvState
+		probe bootEnvProbe
+		want  bool
+	}{
+		{"first start", bootEnvState{}, bootEnvProbe{Status: bootEnvStatusOff, Settable: true}, true},
+		{"firmware reset, user wants on", bootEnvState{Version: version, Choice: bootEnvChoiceOn}, bootEnvProbe{Status: bootEnvStatusOff, Settable: true}, true},
+		{"user turned it off", bootEnvState{Version: version, Choice: bootEnvChoiceOff}, bootEnvProbe{Status: bootEnvStatusOff, Settable: true}, false},
+		{"older record stays off", bootEnvState{Version: version, Original: "8"}, bootEnvProbe{Status: bootEnvStatusOff, Settable: true}, false},
+		{"finish slow argument cleanup", bootEnvState{Version: version, Choice: bootEnvChoiceOn, Original: "8"}, bootEnvProbe{Status: bootEnvStatusOn, SlowArgs: true}, true},
+		{"already clean", bootEnvState{Version: version, Choice: bootEnvChoiceOn, Original: "8"}, bootEnvProbe{Status: bootEnvStatusOn}, false},
+		{"already quiet without our record", bootEnvState{}, bootEnvProbe{Status: bootEnvStatusOn, SlowArgs: true}, false},
+		{"off with nothing to put back", bootEnvState{}, bootEnvProbe{Status: bootEnvStatusOff}, false},
+	}
+	for _, tc := range cases {
+		if got := bootEnvAutoApply(tc.st, tc.probe); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

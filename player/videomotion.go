@@ -1,6 +1,6 @@
 package main
 
-// videomotion.go — how the video player moves and answers (Juka, 2026-11-26:
+// videomotion.go â€” how the video player moves and answers (Juka, 2026-11-26:
 // "improve media player section...make it smoother and improve UX and UI").
 //
 // The controls used to cut in and out: in full screen they vanished three
@@ -9,15 +9,15 @@ package main
 // film. This file is the player's motion and feedback, kept apart from the
 // drawing (videochrome.go) and the pipeline (videoplayer.go):
 //
-//   - The controls fade — and, with motion on, the bar sinks and the top row
-//     rises — instead of cutting, in the window as in full screen. While a
+//   - The controls fade â€” and, with motion on, the bar sinks and the top row
+//     rises â€” instead of cutting, in the window as in full screen. While a
 //     video plays they step aside vcIdleHideMS after the last input and come
 //     back on any press, a pointer moving over the picture, a pause, a seek or
 //     the settings sheet. A first Left/Right while they are away only brings
 //     them back, with the ring on Play, so the ring never moves unseen; A
-//     still plays and pauses at once. Opacity is not motion — Reduce motion
+//     still plays and pauses at once. Opacity is not motion â€” Reduce motion
 //     keeps the fades, the way a phone's Reduce Motion swaps slides for
-//     dissolves — and only Battery Saver snaps them.
+//     dissolves â€” and only Battery Saver snaps them.
 //   - Seeks gather. Each press of L1/R1 (the rewind and fast-forward buttons,
 //     Shift+arrows, J/L) moves the handle and the clock at once and adds up
 //     ("+30 s"); the decoders start again once, vcSeekSettleMS after the last
@@ -90,7 +90,7 @@ const (
 	videoFramePollMS = uint64(4)
 )
 
-// ── Settings that shape the motion ──────────────────────────────────────
+// â”€â”€ Settings that shape the motion â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcFadesOn reports whether the player's fades play. They are opacity, not
 // motion, so Reduce motion keeps them; Battery Saver snaps them.
@@ -105,7 +105,7 @@ func vcMotionOn() bool {
 }
 
 // vcGlideOn reports whether the settings sheet's selection glides between
-// rows: Settings → Focus bounce, like every focus ring (homefocusglide.go).
+// rows: Settings â†’ Focus bounce, like every focus ring (homefocusglide.go).
 func vcGlideOn() bool {
 	return focusBounceLevelOf(appConfig) != focusBounceOff
 }
@@ -146,7 +146,7 @@ func vcKeepClip(renderer *sdl.Renderer, draw func()) {
 
 // vcFillBar fills an opaque bar with round ends: two cached end discs and one
 // plain rect between them. The played part of the seek track grows a pixel at
-// a time, and as one rounded rect every new width was a new cached texture —
+// a time, and as one rounded rect every new width was a new cached texture â€”
 // a render-target switch every few frames of every video.
 func vcFillBar(renderer *sdl.Renderer, x, y, w, h int32, c sdl.Color) {
 	if w <= 0 || h <= 0 {
@@ -162,7 +162,7 @@ func vcFillBar(renderer *sdl.Renderer, x, y, w, h int32, c sdl.Color) {
 	_ = renderer.FillRect(&sdl.Rect{X: x + h/2, Y: y, W: w - h, H: h})
 }
 
-// ── The controls' visibility ────────────────────────────────────────────
+// â”€â”€ The controls' visibility â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcVis is the controls' visibility: shown runs from 0 (away) to 1 (up) in
 // time and is eased where it is drawn; tick is when it last moved; phase and
@@ -247,7 +247,7 @@ func vcChromeTick(state videoStateSnapshot, bounds sdl.Rect) float64 {
 }
 
 // vcWakeChrome is a Left/Right while the controls are away: they come back,
-// with the ring on Play / Pause, and the press does nothing else — a ring
+// with the ring on Play / Pause, and the press does nothing else â€” a ring
 // that moved while nobody could see it would make the next A a surprise. It
 // reports whether it took the press.
 func vcWakeChrome() bool {
@@ -298,7 +298,7 @@ func vcDrawChromeFaded(renderer *sdl.Renderer, config *Config, state videoStateS
 	})
 }
 
-// ── What sits over the picture ──────────────────────────────────────────
+// â”€â”€ What sits over the picture â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcDrawOverlays draws what sits over the picture besides the controls: the
 // subtitles (riding with the bar), the paused button or the resume bloom, the
@@ -338,7 +338,7 @@ func vcDrawOverlays(renderer *sdl.Renderer, config *Config, state videoStateSnap
 	vcDrawSheetAnimated(renderer, config, g, x, y, now)
 }
 
-// ── Seeks that gather ───────────────────────────────────────────────────
+// â”€â”€ Seeks that gather â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcSeekPending is a seek asked for and not started yet: its target (a
 // fraction of the length), what the presses added up to (the flash says it),
@@ -358,7 +358,7 @@ type vcSeekPending struct {
 var vcSeekPend vcSeekPending
 
 // vcSeekBy gathers a relative seek (seekVideoBySeconds): the target moves at
-// once — the handle, the clock and the flash show it — and the decoders start
+// once â€” the handle, the clock and the flash show it â€” and the decoders start
 // there vcSeekSettleMS after the last press (vcSeekTick).
 func vcSeekBy(state videoStateSnapshot, seconds float64) {
 	vcSeekByMode(state, seconds, false)
@@ -477,7 +477,7 @@ func vcShownProgress(state videoStateSnapshot) float64 {
 }
 
 // vcDrawTimeBubble is a time over the seek track: a small glass pill centred
-// on x (kept between minX and maxX) whose foot is at bottom — where a seek or
+// on x (kept between minX and maxX) whose foot is at bottom â€” where a seek or
 // a drag will land, or what the pointer points at.
 func vcDrawTimeBubble(renderer *sdl.Renderer, font *ttf.Font, x, bottom, minX, maxX int32, seconds float64) {
 	if font == nil {
@@ -494,10 +494,10 @@ func vcDrawTimeBubble(renderer *sdl.Renderer, font *ttf.Font, x, bottom, minX, m
 		bx = minX
 	}
 	by := bottom - h
-	fillRoundedRect(renderer, bx+1, by+3, w, h, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 90})
-	fillRoundedRect(renderer, bx, by, w, h, h/2, sdl.Color{R: 10, G: 16, B: 24, A: 236})
+	fillRoundedRect(renderer, bx+1, by+3, w, h, h/2, WithAlpha(ColorBackground, 90))
+	fillRoundedRect(renderer, bx, by, w, h, h/2, WithAlpha(ColorSurface, 236))
 	strokeRoundedRect(renderer, bx, by, w, h, h/2, 1, WithAlpha(vcAccent(), 150))
-	drawText(renderer, font, label, bx+w/2, by+(h-th)/2, vcHandle, textAlignCenter)
+	drawText(renderer, font, label, bx+w/2, by+(h-th)/2, vcHandle(), textAlignCenter)
 }
 
 // vcTrackHover is the pointer over the seek row: its x, kept on the track t,
@@ -516,7 +516,7 @@ func vcTrackHover(t sdl.Rect) (int32, bool) {
 	return x, true
 }
 
-// ── Waiting for frames ──────────────────────────────────────────────────
+// â”€â”€ Waiting for frames â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcBuf follows the frames arriving, for the spinner: seq is the last frame
 // number seen and at when it changed (or when the video last was not
@@ -549,12 +549,12 @@ func vcBuffering(state videoStateSnapshot, now uint64) bool {
 // vcDrawBuffering is the spinner on a waiting picture: the loader's ring of
 // dots on a dark disc, so it reads on a bright frame.
 func vcDrawBuffering(renderer *sdl.Renderer, cx, cy int32) {
-	fillCircle(renderer, cx, cy, 36, sdl.Color{R: 0, G: 0, B: 0, A: 130})
+	fillCircle(renderer, cx, cy, 36, WithAlpha(ColorBackground, 130))
 	vcSpinner(renderer, cx, cy, 20)
 	requestFrameEvery(40)
 }
 
-// ── Play / pause feedback ───────────────────────────────────────────────
+// â”€â”€ Play / pause feedback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcPlayPulse is the last play/pause pressed on the player: a resume blooms
 // the play glyph out of where the paused button was; a pause pops it in.
@@ -563,8 +563,8 @@ var vcPlayPulse struct {
 	resumed bool
 }
 
-// vcTogglePlayback is play/pause pressed on the player — A with no ring, the
-// play buttons, K, a click on the picture — with its pulse. A gathered seek
+// vcTogglePlayback is play/pause pressed on the player â€” A with no ring, the
+// play buttons, K, a click on the picture â€” with its pulse. A gathered seek
 // starts first; when that seek already resumed a paused video, the press's
 // "play" is done.
 func vcTogglePlayback() {
@@ -615,7 +615,7 @@ func vcDrawResumeBloom(renderer *sdl.Renderer, r sdl.Rect, now uint64) {
 	// The disc grows from its resting size, so one cached texture scales up;
 	// the glyph keeps its size, so the icon atlas bakes it once.
 	d := vcScaleRect(r, grow)
-	fillRoundedRectAt(renderer, r, d, r.W/2, sdl.Color{R: 8, G: 14, B: 22, A: uint8(160 * fade)})
+	fillRoundedRectAt(renderer, r, d, r.W/2, WithAlpha(ColorBackground, uint8(160*fade)))
 	strokeRoundedRectAt(renderer, r, d, r.W/2, 2, WithAlpha(vcAccent(), uint8(170*fade)))
 	g := r.W * 2 / 5
 	ink := vcAccent()
@@ -625,7 +625,7 @@ func vcDrawResumeBloom(renderer *sdl.Renderer, r sdl.Rect, now uint64) {
 	requestFrameEvery(1)
 }
 
-// ── Volume ──────────────────────────────────────────────────────────────
+// â”€â”€ Volume â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcVol is the volume pill: when the level last changed, and the level it
 // shows, easing to the real one. Main thread.
@@ -698,15 +698,15 @@ func vcDrawVolumeHUD(renderer *sdl.Renderer, config *Config, x, y, w, h int32, v
 	if py < y+64 {
 		py = y + 64
 	}
-	fillRoundedRect(renderer, px+2, py+4, pillW, pillH, pillW/2, sdl.Color{R: 0, G: 0, B: 0, A: uint8(80 * alpha)})
-	fillRoundedRect(renderer, px, py, pillW, pillH, pillW/2, sdl.Color{R: 12, G: 18, B: 26, A: uint8(214 * alpha)})
-	strokeRoundedRect(renderer, px, py, pillW, pillH, pillW/2, 1, sdl.Color{R: 255, G: 255, B: 255, A: uint8(40 * alpha)})
-	ink := vcInk
+	fillRoundedRect(renderer, px+2, py+4, pillW, pillH, pillW/2, WithAlpha(ColorBackground, uint8(80*alpha)))
+	fillRoundedRect(renderer, px, py, pillW, pillH, pillW/2, WithAlpha(ColorSurface, uint8(214*alpha)))
+	strokeRoundedRect(renderer, px, py, pillW, pillH, pillW/2, 1, glassA(uint8(40*alpha)))
+	ink := vcInk()
 	ink.A = uint8(255 * alpha)
 	drawHomeGlyphTinted(renderer, vcVolumeIcon(volume), sdl.Rect{X: px + (pillW-22)/2, Y: py + 12, W: 22, H: 22}, ink)
 	track := sdl.Rect{X: px + pillW/2 - 3, Y: py + 44, W: 6, H: pillH - 44 - 36}
 	if track.H > 12 {
-		fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 3, sdl.Color{R: 255, G: 255, B: 255, A: uint8(46 * alpha)})
+		fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, 3, glassA(uint8(46*alpha)))
 		if fh := int32(float64(track.H) * uiClamp01(vcVol.shown)); fh > 0 {
 			fh = max32(fh, track.W)
 			acc := vcAccent()
@@ -717,7 +717,7 @@ func vcDrawVolumeHUD(renderer *sdl.Renderer, config *Config, x, y, w, h int32, v
 	if font := vcFont(config, 13); font != nil {
 		label := vcPercent(volume)
 		_, th := measureText(font, label)
-		drawText(renderer, font, label, px+pillW/2, py+pillH-14-th, vcInkFade(vcInk2, alpha), textAlignCenter)
+		drawText(renderer, font, label, px+pillW/2, py+pillH-14-th, vcInkFade(vcInk2(), alpha), textAlignCenter)
 	}
 }
 
@@ -741,7 +741,7 @@ func videoPlayerWheel(dy int32) bool {
 	return true
 }
 
-// ── The settings sheet's entrance ───────────────────────────────────────
+// â”€â”€ The settings sheet's entrance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcSheetIn is the settings sheet's entrance: open is whether it was drawn
 // last frame. Render thread.
@@ -818,7 +818,7 @@ func vcSheetSelectionY(target int32, page int) int32 {
 	return int32(math.Round(s.y))
 }
 
-// ── Clicks on the picture ───────────────────────────────────────────────
+// â”€â”€ Clicks on the picture â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcClick is the last click on the picture, for a double click: when, where,
 // and whether it played or paused the video.
@@ -862,7 +862,7 @@ func vcPictureClick(mx, my int32, state videoStateSnapshot) {
 	vcClick.toggled = true
 }
 
-// ── Up next ─────────────────────────────────────────────────────────────
+// â”€â”€ Up next â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // vcUpNextCountdown is the seconds (of the viewer's time) before the video on
 // screen hands over to Up Next, while that is under vcUpNextLeadSec away: a
@@ -905,24 +905,24 @@ func vcDrawUpNextCard(renderer *sdl.Renderer, config *Config, state videoStateSn
 		high := y + g.bar.Y - 14 - ch
 		cy = low + int32(math.Round(float64(high-low)*uiClamp01(vis)))
 	}
-	fillRoundedRect(renderer, cx+2, cy+5, cw, ch, 14, sdl.Color{R: 0, G: 0, B: 0, A: 90})
-	fillRoundedRect(renderer, cx, cy, cw, ch, 14, sdl.Color{R: 12, G: 18, B: 26, A: 234})
-	strokeRoundedRect(renderer, cx, cy, cw, ch, 14, 1, sdl.Color{R: 255, G: 255, B: 255, A: 36})
-	head := "UP NEXT · " + strconv.Itoa(int(math.Ceil(left))) + " s"
+	fillRoundedRect(renderer, cx+2, cy+5, cw, ch, 14, WithAlpha(ColorBackground, 90))
+	fillRoundedRect(renderer, cx, cy, cw, ch, 14, WithAlpha(ColorSurface, 234))
+	strokeRoundedRect(renderer, cx, cy, cw, ch, 14, 1, glassA(36))
+	head := "UP NEXT Â· " + strconv.Itoa(int(math.Ceil(left))) + " s"
 	drawText(renderer, capFont, head, cx+16, cy+12, vcAccent(), textAlignLeft)
 	title := ellipsize(titleFont, upNextTitle(items[0], 80), cw-32)
-	drawText(renderer, titleFont, title, cx+16, cy+32, vcInk, textAlignLeft)
+	drawText(renderer, titleFont, title, cx+16, cy+32, vcInk(), textAlignLeft)
 	if line := int32(float64(cw-28) * uiClamp01(left/vcUpNextLeadSec)); line > 0 {
 		setDrawColor(renderer, vcAccent())
 		_ = renderer.FillRect(&sdl.Rect{X: cx + 14, Y: cy + ch - 7, W: line, H: 2})
 	}
 }
 
-// ── Frame-locked presentation ───────────────────────────────────────────
+// â”€â”€ Frame-locked presentation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 // The decoder publishes a frame at the moment the sound says it is due
 // (avsync.go). The main loop used to pick it up whenever its own cadence came
-// round — 30 fps on the handheld, 60 on a PC — so each frame waited anywhere
+// round â€” 30 fps on the handheld, 60 on a PC â€” so each frame waited anywhere
 // up to a whole loop frame, and as the two clocks drifted apart one frame was
 // now and then shown twice and the next one never: the small hitch every few
 // seconds in a slow pan. The loop now wakes when a frame is published

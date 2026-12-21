@@ -343,7 +343,7 @@ func renderHomeTabsOverlays(renderer *sdl.Renderer, config *Config) {
 	rise := int32(math.Round(uiPanelRise.at(t)))
 	card := sdl.Rect{X: (w - cw) / 2, Y: (h-ch)/2 + rise, W: cw, H: ch}
 	e.card = card
-	fillRoundedRect(renderer, card.X+3, card.Y+8, card.W, card.H, OverlayCardRadius, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+	fillRoundedRect(renderer, card.X+3, card.Y+8, card.W, card.H, OverlayCardRadius, WithAlpha(ColorBackground, 90))
 	drawGlassSheet(renderer, card, glassSheetFill())
 
 	pad := scaleX(24, w)

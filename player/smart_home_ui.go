@@ -588,7 +588,7 @@ func renderSmartHomePanel(renderer *sdl.Renderer, config *Config) {
 				if row.on {
 					knobX = swX + swW - knobR - 4
 				}
-				fillCircle(renderer, knobX, swY+swH/2, knobR, sdl.Color{R: 250, G: 252, B: 255, A: 240})
+				fillCircle(renderer, knobX, swY+swH/2, knobR, contrastText(fill))
 			}
 		}
 	}

@@ -13,16 +13,18 @@ import (
 var jukaosStockFastBootMu sync.Mutex
 
 // jukaosStockFastBootSwitch installs or restores the verified stock Smart Pro
-// hooks when the user changes OS boot settings. Unsupported firmware simply
-// uses the regular SD-card hook; the script checks exact stock file hashes.
+// and Smart Pro S hooks when JukaHub starts at login or that setting changes.
+// Unsupported firmware simply uses the regular SD-card hook; the script checks
+// exact stock file hashes.
 func jukaosStockFastBootSwitch(on bool) error {
 	jukaosStockFastBootMu.Lock()
 	defer jukaosStockFastBootMu.Unlock()
-	if !autostartIsTrimui() || DetectDevice() != DeviceTrimuiSmartPro || os.Geteuid() != 0 {
+	d := DetectDevice()
+	if !autostartIsTrimui() || (d != DeviceTrimuiSmartPro && d != DeviceTrimuiSmartProS) || os.Geteuid() != 0 {
 		return nil
 	}
 	appDir := jukaosAppDir()
-	if on && (!jukaosLoadState(appDir).Enabled || !autoStartInstalled()) {
+	if on && !autoStartInstalled() {
 		return nil // a settings change superseded a queued post-frame install
 	}
 	script := filepath.Join(appDir, "stock_fastboot", "stock-fastboot.sh")

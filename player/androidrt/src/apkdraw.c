@@ -773,7 +773,7 @@ int apak_drawIsLayerList(ApakRes *res, ApakZip *zip, uint32_t id) {
     root = apak_xmlRoot(doc);
     if (root >= 0) {
         const ApakXmlNode *n = apak_xmlAt(doc, root);
-        if (n && strcmp(n->tag, "layer-list") == 0) isLayer = 1;
+        if (n && (strcmp(n->tag, "layer-list") == 0 || strcmp(n->tag, "ripple") == 0)) isLayer = 1;
     }
     apak_xmlClose(doc);
     return isLayer;

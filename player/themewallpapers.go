@@ -92,7 +92,7 @@ var themeWallpaperPairs = map[string]string{
 	"midnight": "midnight-aurora", "aurora": "midnight-aurora", "nord": "midnight-aurora", "dracula": "midnight-aurora",
 	"ocean": "deep-ocean", "oceanglass": "deep-ocean", "cobalt": "deep-ocean", "blue": "deep-ocean",
 	"forest": "misty-forest", "green": "misty-forest", "gruvbox": "misty-forest",
-	"ember": "ember-glow", "sunset": "ember-glow", "amber": "ember-glow", "ruby": "ember-glow", "red": "ember-glow",
+	"ember": "ember-glow", "sunset": "ember-glow", "amber": "ember-glow", "ruby": "ember-glow", "red": "ember-glow", "pipboy": "ember-glow",
 	"paper": "paper-garden", "eink": "paper-garden", "sand": "paper-garden", "solarized-light": "paper-garden", "moss": "paper-garden",
 	"sakura": "sakura-dusk", "cute": "sakura-dusk", "girly": "sakura-dusk", "lavender": "sakura-dusk", "orchid": "sakura-dusk",
 	"arctic": "arctic-light", "light": "arctic-light",

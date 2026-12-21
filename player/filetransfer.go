@@ -1095,7 +1095,7 @@ func renderFeRemotePanel(renderer *sdl.Renderer, config *Config) {
 			entry := feRemotePanel.entries[i]
 			rect := sdl.Rect{X: panelX + 12, Y: y, W: panelW - 24, H: rowH - 4}
 			if i == feRemotePanel.cursor {
-				fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 8, sdl.Color{R: 52, G: 66, B: 110, A: 230})
+				fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 8, WithAlpha(ColorAccent, 230))
 			}
 			// The remote listing is read with the same eyes as the local one, so
 			// it uses the same chip, the same name column and the same right-hand
@@ -1265,7 +1265,9 @@ func feTrimuiMountDrive(config *Config) {
 		}
 		rec, paired := peerPairedRecord(chosenID)
 		if !paired {
-			tbxPost(func() { ShowToast("Pair with "+chosen.Name+" first (Settings → Devices), then try again.", ToastKindWarning) })
+			tbxPost(func() {
+				ShowToast("Pair with "+chosen.Name+" first (Settings → Devices), then try again.", ToastKindWarning)
+			})
 			return
 		}
 		addr := peerAddrFor(chosenID)
@@ -1287,7 +1289,9 @@ func feTrimuiMountDrive(config *Config) {
 			return
 		}
 		if strings.TrimSpace(info.URL) == "" {
-			tbxPost(func() { ShowToast(rec.Name+" has its WebDAV share off. Start NetworkDrive there first.", ToastKindWarning) })
+			tbxPost(func() {
+				ShowToast(rec.Name+" has its WebDAV share off. Start NetworkDrive there first.", ToastKindWarning)
+			})
 			return
 		}
 		user := info.User

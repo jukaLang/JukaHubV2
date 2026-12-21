@@ -733,6 +733,10 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 	} else if textBrowserElementSource(element) == textBrowserSourceWeb && browserFind.active {
 		browserDrawFindStatus(renderer, config, element)
 	}
+	// Night mode veil: drawn last so it tints the whole page.
+	if textBrowserElementSource(element) == textBrowserSourceWeb {
+		browserDrawNightOverlay(renderer, element.X, element.Y, elemW, elemH)
+	}
 }
 
 // browserDrawFindStatus paints the in-page search's status pill: the query and
@@ -1356,6 +1360,9 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 			}
 			setBrowserLinks(variable, page.Links)
 			setBrowserDocument(variable, page.Doc)
+			// Fill any sign-in form the page carries from the saved store, so
+			// the reader does not have to type credentials on a D-pad.
+			browserFormAutofill(Element{Variable: variable})
 			publishCustom(variable, page.Text)
 		}
 		page := fetch(request, scriptGen, publishPartial)
@@ -1396,6 +1403,9 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 			})
 			setBrowserLinks(variable, page.Links)
 			setBrowserDocument(variable, page.Doc)
+			// Fill any sign-in form the page carries from the saved store, so
+			// the reader does not have to type credentials on a D-pad.
+			browserFormAutofill(Element{Variable: variable})
 			// A failure draws its card (brw_offline.go); a page clears the last one.
 			brwSetFailure(variable, page.Fail)
 			publishCustom(variable, page.Text)
@@ -1422,6 +1432,8 @@ func showBrowserPage(config *Config, variable string, page browserPage) {
 	})
 	setBrowserLinks(variable, page.Links)
 	setBrowserDocument(variable, page.Doc)
+	// A cached page gets the same treatment as a fresh one.
+	browserFormAutofill(Element{Variable: variable})
 	brwSetFailure(variable, nil)
 	if config.Variables.Custom == nil {
 		config.Variables.Custom = map[string]interface{}{}
@@ -1796,14 +1808,29 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// pictures that came in before the page's deadline. Leaving the page stops
 	// them. They keep the load's caches: what the early page's pass fetched is
 	// handed over, not fetched again (browser_subres.go).
-	assets := webCarryLoadCaches(parent, ctx)
-	fontsDone := make(chan struct{})
-	go func() {
-		defer close(fontsDone)
-		fetchWebFontsContext(assets, doc)
-	}()
-	fetchWebImagesContext(assets, doc)
-	<-fontsDone
+	//
+	// The pass runs beside the load instead of holding its result: the page
+	// is already on screen, so a slow hero picture must not keep the reader
+	// waiting for the page to be considered loaded. The image pass counter on
+	// the document stays up while it runs, so a box still waiting for its
+	// picture asks for it at paint time instead (webDocument.awaitImage).
+	if doc != nil {
+		assets := webCarryLoadCaches(parent, ctx)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logWarn("browser", "image/font pass failed: %v", r)
+				}
+			}()
+			fontsDone := make(chan struct{})
+			go func() {
+				defer close(fontsDone)
+				fetchWebFontsContext(assets, doc)
+			}()
+			fetchWebImagesContext(assets, doc)
+			<-fontsDone
+		}()
+	}
 	if parent.Err() != nil {
 		return browserPage{}
 	}
@@ -3199,14 +3226,22 @@ func browserRunScripts(ctx, assets context.Context, html string, pageURL *url.UR
 	go func() {
 		done <- webJSRunPageFor(html, pageURL, gen, deadline)
 	}()
-	if publish == nil {
-		return <-done, nil
-	}
-	preview := browserPreview(ctx, assets, html, pageURL, truncated, pageLimit, publish)
 	limit := browserScriptWait
 	if _, ok := siteAppForURL(pageURL.String()); ok {
 		limit = siteAppScriptWait
 	}
+	if publish == nil {
+		wait := time.NewTimer(limit)
+		defer wait.Stop()
+		select {
+		case res := <-done:
+			return res, nil
+		case <-wait.C:
+			webJSStopGeneration(gen)
+			return webJSPageResult{HTML: html, Reason: "stopped: time limit"}, nil
+		}
+	}
+	preview := browserPreview(ctx, assets, html, pageURL, truncated, pageLimit, publish)
 	wait := time.NewTimer(limit)
 	defer wait.Stop()
 	select {

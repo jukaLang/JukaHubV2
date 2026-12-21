@@ -15,10 +15,10 @@ package main
 // last power off saved (quickresume.go): that one is where the player left,
 // so it wins.
 //
-// The target is taken the way quickBootTick takes a resume: once the first
-// frames are up (quickResumeBootFrames), the startup lock is open, no
-// "Who is playing?" (profiles) is on screen, and the tasks queued for after
-// the first frame have run or had quickResumeStartupWait. It waits on the UI
+// The target is taken once the first frames are up (quickResumeBootFrames),
+// the startup lock is open, no "Who is playing?" (profiles) is on screen, and
+// the tasks queued for after the first frame have run or had
+// quickResumeStartupWait. A saved game's resume does not wait for them. It waits on the UI
 // queue (tbxPost), one look per frame, so nothing new runs in the main loop.
 // B (or Esc) held at that moment stays on Home, as it skips a resume. A press
 // since the last question was answered (the lock, the profile picker), a

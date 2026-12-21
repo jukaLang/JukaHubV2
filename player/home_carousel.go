@@ -268,7 +268,7 @@ func (h *HomeLayout) carRender(renderer *sdl.Renderer, fonts HomeFonts, data Hom
 			grow := scaleX(6, h.Width)
 			shadow := sdl.Rect{X: draw.X - grow + scaleX(4, h.Width), Y: draw.Y - grow + scaleY(12, h.Height),
 				W: draw.W + 2*grow, H: draw.H + 2*grow}
-			fillRoundedRectAt(renderer, base, shadow, homeTileRadius, sdl.Color{R: 0, G: 0, B: 0, A: 80})
+			fillRoundedRectAt(renderer, base, shadow, homeTileRadius, WithAlpha(ColorBackground, 80))
 		}
 		draw = scaleHomeCard(draw, cardLift)
 		// The full Continue and Media cards paint themselves from base and the

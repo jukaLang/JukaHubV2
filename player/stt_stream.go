@@ -45,8 +45,8 @@ import (
 const (
 	// sttServeIdle is how long the warm recognizer stays loaded after its last
 	// use: long enough for a follow-up question, short enough to give its
-	// memory back soon after.
-	sttServeIdle = 45 * time.Second
+	// memory and its core back soon after.
+	sttServeIdle = 15 * time.Second
 	// sttServeLoadWait bounds the model load from the SD card.
 	sttServeLoadWait = 25 * time.Second
 	// sttServeCallWait bounds one request; a server that does not answer is

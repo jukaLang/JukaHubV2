@@ -1,6 +1,6 @@
 package main
 
-// compat_ui.go — the Smart Pro Compatibility panel.
+// compat_ui.go â€” the Smart Pro Compatibility panel.
 //
 // The panel answers three questions in one place:
 //   1. which scanned ROMs have a community report, and what does it say;
@@ -161,7 +161,7 @@ func compatPanelActivate() {
 		startCompatibilityScan()
 		message := "Activated " + build.label()
 		if backup != "" {
-			message += " · backup " + filepath.Base(backup)
+			message += " Â· backup " + filepath.Base(backup)
 		}
 		logDebug("compat", "core active at %s", target)
 		PlaySuccessSound()
@@ -185,10 +185,10 @@ func compatPanelActivate() {
 	PlaySuccessSound()
 	message := "Boost saved for " + assessment.Title
 	if len(result.Targets) > 0 {
-		message += " · override " + filepath.Base(result.Targets[0])
+		message += " Â· override " + filepath.Base(result.Targets[0])
 	}
 	if len(result.Warnings) > 0 {
-		message += " · " + result.Warnings[0]
+		message += " Â· " + result.Warnings[0]
 	}
 	ShowToast(message, ToastKindSuccess)
 }
@@ -214,7 +214,7 @@ func compatPanelRevert() {
 	}
 	setCompatibilityBoostState(assessment.Key, false)
 	PlayBackSound()
-	ShowToast("Reverted "+assessment.Title+" · "+pluralizeCount(len(removed), "file", "files")+" removed", ToastKindSuccess)
+	ShowToast("Reverted "+assessment.Title+" Â· "+pluralizeCount(len(removed), "file", "files")+" removed", ToastKindSuccess)
 }
 
 func compatPanelRescan() {
@@ -224,7 +224,7 @@ func compatPanelRescan() {
 	cpPanel.scroll = 0
 	startCompatibilityScan()
 	PlayNavSound()
-	ShowToast("Rescanning ROM folders and core builds…", ToastKindInfo)
+	ShowToast("Rescanning ROM folders and core buildsâ€¦", ToastKindInfo)
 }
 
 func ctrlCompatPanel(e *sdl.ControllerButtonEvent) bool {
@@ -317,7 +317,7 @@ func compatStatusColor(assessment gameAssessment) sdl.Color {
 	case compatStatusPlayable:
 		return ColorToastSuccess
 	case compatStatusAudio, compatStatusSlow:
-		return sdl.Color{R: 255, G: 190, B: 80, A: 255}
+		return ColorToastWarn
 	case compatStatusUnplayable:
 		return ColorToastError
 	default:
@@ -325,7 +325,7 @@ func compatStatusColor(assessment gameAssessment) sdl.Color {
 		case compatTierSolid:
 			return ColorToastSuccess
 		case compatTierMixed, compatTierHeavy, compatTierPoor, compatTierExperimental:
-			return sdl.Color{R: 255, G: 190, B: 80, A: 255}
+			return ColorToastWarn
 		}
 		return ColorTextTertiary()
 	}
@@ -340,7 +340,7 @@ func compatBadge(assessment gameAssessment) (string, sdl.Color) {
 	case compatTierSolid:
 		color = ColorToastSuccess
 	case compatTierMixed, compatTierHeavy, compatTierPoor, compatTierExperimental:
-		color = sdl.Color{R: 255, G: 190, B: 80, A: 255}
+		color = ColorToastWarn
 	}
 	return assessment.Tier.badge(), color
 }
@@ -350,7 +350,7 @@ func compatCoreStatusLabel(build coreBuild) (string, sdl.Color) {
 		return "ACTIVE", ColorToastSuccess
 	}
 	if build.Pool {
-		return "POOL", sdl.Color{R: 120, G: 190, B: 255, A: 255}
+		return "POOL", ColorToastInfo
 	}
 	return "BUILD", ColorTextTertiary()
 }
@@ -368,7 +368,7 @@ func compatCoreDetailLine(build coreBuild) string {
 	} else if build.Pool {
 		parts = append(parts, "waiting in pool")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " Â· ")
 }
 
 func compatCoreReportCount(core string) int {
@@ -395,10 +395,10 @@ func compatPanelSubtitle(games []gameAssessment, scanning bool) string {
 		if cpPanel.cores.Problem != "" {
 			parts = append(parts, cpPanel.cores.Problem)
 		}
-		return strings.Join(parts, " · ")
+		return strings.Join(parts, " Â· ")
 	}
 	if scanning {
-		return "Scanning ROM folders…"
+		return "Scanning ROM foldersâ€¦"
 	}
 	return compatibilitySummary(games)
 }
@@ -527,7 +527,7 @@ func renderCompatibilityPanel(renderer *sdl.Renderer, config *Config) {
 	}
 
 	// Measured from the type: a title over the status and "PlayStation
-	// Portable · core" line needs more than the fixed 64/58px rows at the
+	// Portable Â· core" line needs more than the fixed 64/58px rows at the
 	// shipped 24px roles, and the second line ran into the row below.
 	medH := int32(medium.Height())
 	rowH := max32(64, medH+smallH+25)
@@ -591,7 +591,7 @@ func renderCompatGamesList(renderer *sdl.Renderer, config *Config, games []gameA
 		y := bodyY + 16
 		title := "No scanned ROMs yet"
 		if scanning {
-			title = "Scanning ROM folders…"
+			title = "Scanning ROM foldersâ€¦"
 		}
 		renderText(renderer, config, medium, title, ColorTextPrimary(), panelX+padX, y)
 		y += int32(medium.Height()) + 8
@@ -605,7 +605,7 @@ func renderCompatGamesList(renderer *sdl.Renderer, config *Config, games []gameA
 		}
 		if len(issues) > 0 {
 			y += 6
-			renderText(renderer, config, font, "Catalog: "+issues[0], sdl.Color{R: 255, G: 190, B: 80, A: 255}, panelX+padX, y)
+			renderText(renderer, config, font, "Catalog: "+issues[0], ColorToastWarn, panelX+padX, y)
 		}
 		return
 	}
@@ -629,7 +629,7 @@ func renderCompatGamesList(renderer *sdl.Renderer, config *Config, games []gameA
 		renderText(renderer, config, medium, ellipsize(medium, game.Title, r.W-170), ColorTextPrimary(), r.X+14, r.Y+8)
 		label, labelColor := compatBadge(game)
 		if game.Boosted {
-			label = "BOOSTED · " + label
+			label = "BOOSTED Â· " + label
 		}
 		lw, _, _ := measureUIText(font, label)
 		renderText(renderer, config, font, label, labelColor, r.X+r.W-14-int32(lw), r.Y+8+int32(medium.Height()-font.Height())/2)
@@ -662,13 +662,13 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	renderText(renderer, config, font, status, compatStatusColor(game), x, lineY)
 	statusW, _, _ := measureUIText(font, status)
 	if game.Matched {
-		source := " · community report"
+		source := " Â· community report"
 		if game.Entry.Source != "" {
 			source += " (" + game.Entry.Source + ")"
 		}
 		renderText(renderer, config, font, source, ColorTextTertiary(), x+int32(statusW)+4, lineY)
 	} else {
-		renderText(renderer, config, font, " · no report yet", ColorTextTertiary(), x+int32(statusW)+4, lineY)
+		renderText(renderer, config, font, " Â· no report yet", ColorTextTertiary(), x+int32(statusW)+4, lineY)
 	}
 	lineY += smallH + 8
 
@@ -703,7 +703,7 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	if game.CoreState == "active" {
 		coreColor = ColorToastSuccess
 	} else if game.CoreState == "outdated" || game.CoreState == "pool" {
-		coreColor = sdl.Color{R: 255, G: 190, B: 80, A: 255}
+		coreColor = ColorToastWarn
 	} else if game.CoreState == "missing" {
 		coreColor = ColorToastError
 	}
@@ -738,7 +738,7 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	}
 
 	if game.Boosted {
-		renderText(renderer, config, font, "Boost applied · X reverts this game", ColorToastSuccess, x, y+h-smallH-24)
+		renderText(renderer, config, font, "Boost applied Â· X reverts this game", ColorToastSuccess, x, y+h-smallH-24)
 	} else if game.Plan.Recommended {
 		renderText(renderer, config, font, "A applies the boost plan", accentColor, x, y+h-smallH-24)
 	} else {

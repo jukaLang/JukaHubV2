@@ -44,10 +44,8 @@ import (
 
 const (
 	offlineAIServerName = "llama-server"
-	// The 135M model needs much less than the older 360M package. Both
-	// estimates include the context and llama.cpp's buffers.
-	offlineAIServerNeedMB       = 190
-	offlineAILegacyServerNeedMB = 330
+	// The estimate includes the context and llama.cpp's buffers.
+	offlineAIServerNeedMB = 160
 	// offlineAILowWaterMB: below this an idle server lets its memory go.
 	offlineAILowWaterMB  = 60
 	offlineAIIdleStop    = 30 * time.Second
@@ -133,10 +131,7 @@ func offlineAIServerArgs(model string, port int, key string) []string {
 		"--no-warmup"}
 }
 
-func offlineAIServerNeedFor(model string) uint64 {
-	if filepath.Base(model) == offlineAILegacyModelName {
-		return offlineAILegacyServerNeedMB
-	}
+func offlineAIServerNeedFor(string) uint64 {
 	return offlineAIServerNeedMB
 }
 
@@ -421,7 +416,7 @@ func offlineAIRequestBody(prompt string, predict int, stream bool) []byte {
 	body, _ := json.Marshal(map[string]any{
 		"prompt":       prompt,
 		"n_predict":    predict,
-		"temperature":  0.2,
+		"temperature":  0.1,
 		"cache_prompt": true,
 		"stream":       stream,
 		"stop":         []string{"<|im_end|>", "<|im_start|>"},

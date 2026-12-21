@@ -956,7 +956,7 @@ func nasLibraryDimRow(renderer *sdl.Renderer, rect sdl.Rect, path string) {
 		return
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 12, sdl.Color{R: 0, G: 0, B: 0, A: 120})
+	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 12, WithAlpha(ColorBackground, 120))
 }
 
 // nasLibraryArtBadge marks a network game's cover: "NAS", or "Offline" (and

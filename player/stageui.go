@@ -288,7 +288,7 @@ func stageDrawCard(renderer *sdl.Renderer, config *Config, snap *stageSnapshot, 
 	} else if st.pane > 0 {
 		// The flat glass card: what a renderer that refused the liquid
 		// textures still gets.
-		fillRoundedRect(renderer, card.X, card.Y+scaleY(10, screenHeight), card.W, card.H, radius, stageFade(sdl.Color{R: 0, G: 0, B: 0, A: 96}, st.pane))
+		fillRoundedRect(renderer, card.X, card.Y+scaleY(10, screenHeight), card.W, card.H, radius, stageFade(WithAlpha(ColorBackground, 96), st.pane))
 		fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, radius, stageFade(glassSheetFill(), st.pane))
 		strokeRoundedRect(renderer, card.X, card.Y, card.W, card.H, radius, 1, stageFade(glassSheetEdge(), st.pane))
 	}
@@ -359,7 +359,7 @@ func stageDrawCard(renderer *sdl.Renderer, config *Config, snap *stageSnapshot, 
 			pulse = 0.5 + 0.5*math.Sin(st.t*5)
 		}
 		fillCircle(renderer, headX, y+trackH/2, trackH+4, stageFade(sdl.Color{R: accent.R, G: accent.G, B: accent.B, A: uint8(40 + 30*pulse)}, content))
-		fillCircle(renderer, headX, y+trackH/2, trackH/2+1, stageFade(sdl.Color{R: 255, G: 255, B: 255, A: 230}, content))
+		fillCircle(renderer, headX, y+trackH/2, trackH/2+1, stageFade(contrastText(accent), content))
 	}
 	y += trackH + scaleY(14, screenHeight)
 
@@ -418,7 +418,7 @@ func stageDrawCard(renderer *sdl.Renderer, config *Config, snap *stageSnapshot, 
 			dw, _ := measureText(small, detail)
 			ink := ColorTextMuted()
 			if item.State == stageFailed {
-				ink = sdl.Color{R: 236, G: 112, B: 108, A: 255}
+				ink = TextInk(ColorDanger)
 			}
 			renderText(renderer, config, small, detail, stageInk(ink, content), trackX+trackW-dw, textY)
 			labelW -= dw + scaleX(12, screenWidth)
@@ -461,8 +461,8 @@ func stageDrawGlyph(renderer *sdl.Renderer, cx, cy int32, st stageState, r int32
 		_ = renderer.DrawLine(cx-r/2, cy, cx-1, cy+r/2)
 		_ = renderer.DrawLine(cx-1, cy+r/2, cx+r/2, cy-r/2)
 	case stageFailed:
-		fillCircle(renderer, cx, cy, r, stageFade(sdl.Color{R: 236, G: 112, B: 108, A: 255}, alpha))
-		setDrawColor(renderer, stageFade(sdl.Color{R: 255, G: 240, B: 238, A: 240}, alpha))
+		fillCircle(renderer, cx, cy, r, stageFade(ColorDanger, alpha))
+		setDrawColor(renderer, stageFade(contrastText(ColorDanger), alpha))
 		_ = renderer.FillRect(&sdl.Rect{X: cx - max32(1, r/4)/2, Y: cy - r/2, W: max32(1, r/4), H: r * 3 / 4})
 	case stageActive:
 		rr := r + int32(pulse*2)

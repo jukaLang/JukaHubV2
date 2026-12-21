@@ -160,9 +160,9 @@ func (h *HomeLayout) drawHomeChatBadge(renderer *sdl.Renderer, fonts HomeFonts, 
 		grow := int32(t * float64(scaleY(10, h.Height)))
 		alpha := uint8(200 * (1 - t))
 		strokeRoundedRect(renderer, badge.X-grow, badge.Y-grow, badge.W+2*grow, badge.H+2*grow,
-			(badge.H+2*grow)/2, 2, sdl.Color{R: 235, G: 72, B: 72, A: alpha})
+			(badge.H+2*grow)/2, 2, WithAlpha(ColorDanger, alpha))
 	}
-	fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, sdl.Color{R: 220, G: 60, B: 60, A: 245})
+	fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, WithAlpha(ColorDanger, 245))
 	drawText(renderer, font, label, badge.X+(badge.W-int32(tw))/2, badge.Y+(badge.H-int32(th))/2,
-		sdl.Color{R: 255, G: 255, B: 255, A: 255}, textAlignLeft)
+		contrastText(ColorDanger), textAlignLeft)
 }

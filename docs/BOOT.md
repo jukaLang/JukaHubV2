@@ -198,7 +198,7 @@ Six rows in **Settings → General**, after **Start JukaHub at login**:
 | Startup animation | **Full at power-on** (default): the full boot when the device starts into JukaHub, the short one when you open it. **Full every time**: the full boot on every start. **Always quick**: never the full one. Saved as `startupAnimation` = `power`, `always` or `quick`. |
 | Boot animation | What the logo does: **Cinematic**, **Roll**, **Still logo**, **Classic**, **Surprise me** or **None** (default; see [Boot animation styles](#boot-animation-styles)). **A** lists the styles to check several, one of which plays each start. Saved as `bootStyle` = `cinematic`, `roll`, `image`, `classic`, `random`, `none`, or the styles picked joined by commas (`cinematic,roll`). |
 | Boot logo | TrimUI only. Says what the device shows at power-on: **JukaHub**, **Original** (the picture that was there before JukaHub's), **Custom** (another tool changed it), **Restore needed** (a write was cut short, by a power loss say) or **Unavailable** (the second line says why); **Checking…** while it looks and **Writing…** while it writes. Press **A** twice to install the JukaHub logo — the first press arms it and says what will happen, the second within four seconds does it. When the JukaHub logo is installed (or a restore is needed), the same two presses put the previous picture back. |
-| Silent boot | TrimUI only. The bootloader starts Linux without printing every kernel message to the board's unused serial port: **Off**, **On from next start**, **On**, **Off from next start**, **No effect** (this bootloader passes its level some other way) or **Unavailable** (the second line says why). **A** twice switches it; see [Silent boot](#silent-boot). |
+| Silent boot | TrimUI only. The bootloader starts Linux without printing every kernel message to the board's unused serial port: **Off**, **On from next start**, **On**, **Off from next start**, **No effect** (this bootloader passes its level some other way) or **Unavailable** (the second line says why). **On** by default on first start on supported stock firmware (on from the next start), and kept on after a firmware update unless you switch it off; **A** twice switches it; see [Silent boot](#silent-boot). |
 | Watch the boot animation | Plays the power-on sequence in the chosen style now, over the screen you are on, and comes back to it. The progress line is simulated, since nothing is starting. With **None** it only says the animation is off. |
 
 ## Starting the full boot from a script
@@ -329,7 +329,13 @@ pads at 115200 baud, and the kernel waits for each character to leave
 took 4.2 seconds to reach its root file system. Silent boot sets the
 bootloader's `loglevel` to 1: only an emergency (a kernel panic) still
 prints. The kernel's message buffer still keeps every message (`dmesg`), so
-nothing is lost for a bug report. How much it saves on a given handheld is
+nothing is lost for a bug report. Silent boot also removes four slow debug
+options from the kernel command line: `earlycon`, `earlyprintk`,
+`initcall_debug` and `slub_debug`. Each costs time on a normal start and none
+is needed to boot; switching Silent boot off puts them back. It is switched on
+automatically at the first start on supported stock firmware, and switched on
+again after a firmware update resets the bootloader's settings unless you
+switched it off. How much it saves on a given handheld is
 what the first boots after switching it on will show (Settings → JukaHub OS
 → **Last boot**, `autostart.log`'s boot times).
 
@@ -360,20 +366,23 @@ How it writes:
   command line ended with; a `setenv bootargs` step hands `${loglevel}` on;
   and the kernel image's own command line (the boot partition's header)
   names no level that would come after it.
-- The new copy is the loaded one byte for byte except that value's byte, the
-  serial and the checksum. It is parsed again and compared setting by setting
-  before the write and read back byte for byte after it, and U-Boot's own
-  rule for picking a copy must then pick it; otherwise the slot is put back
-  as it was.
+- The new copy holds the same settings in the same order, changed only where
+  needed: the `loglevel` value, the `bootargs` values with slow debug options
+  removed, the serial and the checksum. It is parsed again and compared
+  setting by setting before the write and read back byte for byte after it,
+  and U-Boot's own rule for picking a copy must then pick it; otherwise the
+  slot is put back as it was.
 - Before every write both copies are saved to `Apps/JukaHub/data/bootenv/`
   on the SD card (`env-<hash>.bin`, `env-redund-<hash>.bin`; a copy is never
-  overwritten), and `state.json` there keeps the original level, which
-  switching it off writes back the same way.
+  overwritten), and `state.json` there keeps the original level and every
+  changed setting (and the user's on/off choice), which switching it off
+  writes back the same way.
 
 Not changed: the bootloader's code, the kernel, the boot partition, the
 partition table and every other setting. A firmware update rewrites the
 bootloader's settings and brings the stock level back (the row then says
-**Off**). Over SSH, `JukaHub silent-boot` in the app's folder prints the status
+**Off** until the next start, when Silent boot is turned on again unless you
+switched it off). Over SSH, `JukaHub silent-boot` in the app's folder prints the status
 and what it found (`/mnt/SDCARD/Apps/JukaHub/JukaHub silent-boot`, or
 `Apps/JukaHub-Trimui`); `silent-boot on` and `silent-boot off` switch it.
 
@@ -387,9 +396,9 @@ them, when Silent boot is off) and expedited RCU grace periods
 period, tens of milliseconds each on the A133's 4.9 kernel, and SDL's
 joystick setup opens and closes every input device; expedited, each wait is
 a few milliseconds. `JUKAHUB_KERNEL_TUNE=0` leaves both
-alone (for a serial-console session). With **Boot into JukaHub OS** on a
-verified stock Smart Pro the first startup service sets both for the whole
-boot ([JukaHub OS](JUKAHUB_OS.md#how-it-boots)).
+alone (for a serial-console session). With **Start JukaHub at login** on a
+verified stock Smart Pro or Smart Pro S the first startup service sets both for
+the whole boot ([JukaHub OS](JUKAHUB_OS.md#how-it-boots)).
 
 Settings → JukaHub OS → **Last boot** says **Kernel to Home** where the
 bootloader keeps no timings of its own (the stock firmware): the seconds

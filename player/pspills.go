@@ -150,7 +150,7 @@ func renderPSPillGroup(renderer *sdl.Renderer, fonts HomeFonts, group, ps4, ps5,
 		}
 		dotColor := homeGlass(90)
 		if on {
-			dotColor = sdl.Color{R: 52, G: 211, B: 153, A: 255}
+			dotColor = ColorSuccess
 			// A lit console gets the design's green dot glow.
 			homeGlowBlob(renderer, sdl.Rect{
 				X: rect.X + rect.H/2 - rect.H, Y: rect.Y,

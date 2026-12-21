@@ -451,8 +451,8 @@ func ghostChip(renderer *sdl.Renderer, config *Config, font *ttf.Font, text stri
 	w, h := measureText(font, text)
 	pad := int32(14)
 	x := (screenWidth - w) / 2
-	fillRoundedRect(renderer, x-pad, y-6, w+2*pad, h+12, (h+12)/2, sdl.Color{R: 10, G: 14, B: 22, A: 200})
-	renderText(renderer, config, font, text, sdl.Color{R: 245, G: 248, B: 255, A: 255}, x, y)
+	fillRoundedRect(renderer, x-pad, y-6, w+2*pad, h+12, (h+12)/2, WithAlpha(ColorBackground, 200))
+	renderText(renderer, config, font, text, ColorTextPrimary(), x, y)
 }
 
 // ghostOfferRun is the finished run the game-over card offers, if any.

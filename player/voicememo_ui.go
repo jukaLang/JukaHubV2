@@ -221,7 +221,7 @@ func vmDrawRecordCard(renderer *sdl.Renderer, config *Config, fonts tbxFonts, re
 	cy := rect.Y + rect.H/2
 	fillCircle(renderer, cx, cy, r, WithAlpha(ColorToastError, 230))
 	strokeCircle(renderer, cx, cy, r+3, WithAlpha(ColorToastError, 90))
-	fillCircle(renderer, cx, cy, r/3, sdl.Color{R: 255, G: 255, B: 255, A: 240})
+	fillCircle(renderer, cx, cy, r/3, contrastText(ColorToastError))
 	x := cx + r + 22
 	textW := rect.X + rect.W - 18 - x
 	title := "New memo"

@@ -861,28 +861,34 @@ func lightgunPracticeRender(renderer *sdl.Renderer, config *Config, fonts tbxFon
 
 	// The picture: the screen in small, the aim area on it for Point.
 	r := p.rect
-	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, sdl.Color{R: 12, G: 16, B: 24, A: 235})
+	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 8, WithAlpha(ColorSurface, 235))
 	if stickHardware() && s.Aim == "point" {
 		ax, ay, aw2, ah := lightgunArea(s, float64(r.W), float64(r.H))
 		strokeRoundedRect(renderer, r.X+int32(ax), r.Y+int32(ay), int32(aw2), int32(ah), 6, 2, WithAlpha(glassAccent(), 120))
 	}
 	tr := int32(float64(r.H) / 14)
 	tx, ty := r.X+int32(p.tx), r.Y+int32(p.ty)
-	ring := sdl.Color{R: 230, G: 70, B: 60, A: 255}
+	ring := ColorDanger
 	if now.Before(p.flashUntil) {
 		ring = ColorSuccess
 	}
 	fillCircle(renderer, tx, ty, tr, ring)
-	fillCircle(renderer, tx, ty, tr*2/3, sdl.Color{R: 245, G: 245, B: 245, A: 255})
+	fillCircle(renderer, tx, ty, tr*2/3, contrastText(ring))
 	fillCircle(renderer, tx, ty, tr/3, ring)
 
-	// The crosshair.
+	// The crosshair: the page's ink with the opposite as its halo, so it
+	// separates from the game picture and from the theme alike.
 	cx, cy := r.X+int32(p.x), r.Y+int32(p.y)
-	renderer.SetDrawColor(255, 255, 255, 255)
 	arm := int32(14)
+	cross := ColorTextPrimary()
+	outline := contrastText(cross)
+	renderer.SetDrawColor(outline.R, outline.G, outline.B, outline.A)
+	_ = renderer.FillRect(&sdl.Rect{X: cx - arm - 1, Y: cy - 2, W: arm*2 + 2, H: 5})
+	_ = renderer.FillRect(&sdl.Rect{X: cx - 2, Y: cy - arm - 1, W: 5, H: arm*2 + 2})
+	renderer.SetDrawColor(cross.R, cross.G, cross.B, cross.A)
 	_ = renderer.FillRect(&sdl.Rect{X: cx - arm, Y: cy - 1, W: arm*2 + 1, H: 3})
 	_ = renderer.FillRect(&sdl.Rect{X: cx - 1, Y: cy - arm, W: 3, H: arm*2 + 1})
-	strokeRoundedRect(renderer, cx-arm/2-2, cy-arm/2-2, arm+4, arm+4, arm/2+2, 2, sdl.Color{R: 255, G: 255, B: 255, A: 255})
+	strokeRoundedRect(renderer, cx-arm/2-2, cy-arm/2-2, arm+4, arm+4, arm/2+2, 2, outline)
 
 	how := "Move · speed " + itoa(s.Speed) + " of 5"
 	switch {

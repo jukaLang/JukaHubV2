@@ -514,11 +514,13 @@ func UIIconButtonDraw(renderer *sdl.Renderer, b UIIconButton) sdl.Rect {
 		if badge.W > 0 && badge.H > 0 {
 			bg := b.BadgeColor
 			if bg.A == 0 {
-				bg = sdl.Color{R: 220, G: 60, B: 60, A: 240}
+				// The badge's default is the danger token, its ink the colour
+				// that reads on it, rather than one fixed red with white.
+				bg = WithAlpha(ColorDanger, 240)
 			}
 			fg := b.BadgeInk
 			if fg.A == 0 {
-				fg = sdl.Color{R: 255, G: 255, B: 255, A: 255}
+				fg = contrastText(bg)
 			}
 			tw, th, _ := measureUIText(b.BadgeFont, b.Badge)
 			fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, bg)

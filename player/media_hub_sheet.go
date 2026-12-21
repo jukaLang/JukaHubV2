@@ -311,8 +311,8 @@ func mediaHubDrawSheet(renderer *sdl.Renderer, config *Config) {
 			label := "CHANNEL"
 			tw, th := measureText(font, label)
 			pad := int32(6)
-			fillRoundedRect(renderer, art.X+6, art.Y+6, tw+pad*2, th+4, 6, sdl.Color{R: 0, G: 0, B: 0, A: 170})
-			renderText(renderer, config, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 255}, art.X+6+pad, art.Y+8)
+			fillRoundedRect(renderer, art.X+6, art.Y+6, tw+pad*2, th+4, 6, WithAlpha(ColorBackground, 170))
+			renderText(renderer, config, font, label, ColorTextPrimary(), art.X+6+pad, art.Y+8)
 		}
 	}
 	small := FontForRole(config, TypeCaption)

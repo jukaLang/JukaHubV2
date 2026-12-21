@@ -120,7 +120,8 @@ JukaHub OS uses the same fast boot chain and keeps JukaHub's own start short:
   Home must not show before the code is asked.
 - **Nothing optional first.** Normal boots copy and scan nothing; seeding runs
   only when `seeded-v1` is missing. JukaHub starts before anything else, and
-  Wi-Fi and Bluetooth wait for its first frame (twenty seconds at most).
+  Wi-Fi, Bluetooth and USB networking wait for its first frame (twenty seconds
+  at most).
 - **Only the pages JukaHub uses are read ahead.** Reading the whole binary
   ahead (`cat > /dev/null`) is left out: there is no idle time on the card
   before JukaHub starts, so it would mostly read pages JukaHub never touches.

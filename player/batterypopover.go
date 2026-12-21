@@ -16,13 +16,16 @@ package main
 // It is a top-bar overlay like the volume and brightness cards: modal while it
 // is up (the pad, the keys and the pointer all belong to it), closed by B, Esc
 // or a click outside, and put away when the scene changes, Quick Settings opens
-// or a full-screen surface covers the header.
+// or a full-screen surface covers the header. On a short screen the battery
+// cell becomes one compact line so several process rows still show.
 //
-//	Pad:      A/Y refresh the process list, B/Back/Start close
-//	Keyboard: R, Enter or Space refresh, Esc/B close
-//	Pointer:  click outside the card closes; the card itself is inert
+//	Pad:      Up/Down select a process, A kill (press again to confirm),
+//	          Y refresh, B/Back/Start close
+//	Keyboard: Up/Down select, Enter or Space kill, R refresh, Esc/B close
+//	Pointer:  click a process row to select and kill it; click outside closes
 
 import (
+	"fmt"
 	"runtime"
 	"sort"
 	"strconv"
@@ -35,8 +38,10 @@ import (
 )
 
 const (
-	// batteryPanelW is the card's width on the 1280-wide canvas.
-	batteryPanelW = int32(460)
+	// batteryPanelW is the card's width on the 1280-wide canvas. It is wide
+	// enough for the footer hints and the process names at the handheld's
+	// type size.
+	batteryPanelW = int32(560)
 	// batteryProcRows is how many processes the drain list shows.
 	batteryProcRows = 6
 	// batteryIconMaxH and batteryIconMinH bound the large cell's height; the
@@ -57,11 +62,26 @@ const (
 // batteryPopoverOpen is the card's open flag (render/event thread).
 var batteryPopoverOpen bool
 
-// batteryPopoverUI is the card as last drawn, so the pointer handler knows what
-// is inside it.
-var batteryPopoverUI struct {
-	card sdl.Rect
+// batteryPopoverUIState is the card as last drawn, so the pointer handler knows
+// what is inside it. rows and rowPIDs stay parallel: the row rects and the
+// process each one showed.
+type batteryPopoverUIState struct {
+	card    sdl.Rect
+	rows    []sdl.Rect
+	rowPIDs []int32
 }
+
+var batteryPopoverUI batteryPopoverUIState
+
+// The selected process row is kept by PID so the 2.5 s resample can reorder
+// the list without moving the selection to another process. batteryKillPID is
+// the two-step kill's armed target.
+var (
+	batteryPopoverCursor    int
+	batteryPopoverCursorPID int32
+	batteryKillPID          int32
+	batteryKillAt           time.Time
+)
 
 // batteryPopoverEstimate supplies the estimate (battery_eta.go); a variable so
 // a render test can pin one instead of depending on the host's battery.
@@ -121,6 +141,43 @@ func batteryPopoverStatus(e batteryEstimate, charging bool) string {
 	return "On battery"
 }
 
+// batteryPopoverDetailText returns the estimate's basis for the card. It uses
+// short wording so the line fits at the handheld's type size; Settings keeps
+// the full batteryETADetailFor wording. Pure.
+func batteryPopoverDetailText(e batteryEstimate, pct int) string {
+	if pct < 0 {
+		return "No battery reading"
+	}
+	switch {
+	case e.Full:
+		return "Fully charged"
+	case e.Holding:
+		return "On the cable, holding its charge"
+	case !e.OK && e.Charging:
+		return "Measuring how fast it charges"
+	case !e.OK:
+		return "Measuring drain — give it a few minutes"
+	}
+	switch e.Source {
+	case batterySourceKernel:
+		if e.Hedged {
+			return "Battery's own estimate, still settling"
+		}
+		return "Battery's own estimate"
+	case batterySourceCurrent:
+		return "From the power draw now"
+	case batterySourceTrend:
+		what := "use"
+		if e.Charging {
+			what = "charging"
+		}
+		return "From the last " + batteryETADuration(batteryETAMinutes(e.Basis), false) + " of " + what
+	case batterySourceLearned:
+		return "From earlier use, still learning"
+	}
+	return ""
+}
+
 // batteryPowerPercent writes a CPU share for a row: "<1%", one decimal under
 // 10%, whole numbers above. Pure.
 func batteryPowerPercent(pct float64) string {
@@ -142,6 +199,7 @@ type batteryPopoverLayout struct {
 	placeholderY          int32
 	pad                   int32
 	rows                  int
+	compact               bool
 }
 
 // batteryPopoverLayoutFor anchors the card under the battery icon (or under
@@ -155,58 +213,72 @@ func batteryPopoverLayoutFor(screenW, screenH int32, anchor sdl.Rect, titleH, la
 	if rows > batteryProcRows {
 		rows = batteryProcRows
 	}
+	compact := screenH < 400
 	pad := volumePanelPad
+	margin := int32(16)
+	if compact {
+		// On a 480x272 handheld the side margin is cut to 8 px and the cell
+		// becomes one line, which leaves room for three process rows.
+		pad = 10
+		margin = 8
+	}
 	w := batteryPanelW
-	if w > screenW-32 {
-		w = screenW - 32
+	if w > screenW-2*margin {
+		w = screenW - 2*margin
 	}
 	if w < 200 {
 		w = 200
 	}
 
-	// On a short panel (a 480x272 handheld) the margins and gaps tighten so
-	// the icon, its words and at least one line of the card still fit under
-	// the bar.
 	titleGap, iconDetailGap, detailSectionGap := int32(10), int32(6), int32(12)
 	headRowsGap, rowsHintGap := int32(8), int32(12)
-	if screenH < 400 {
-		pad = 12
-		titleGap, iconDetailGap, detailSectionGap = 6, 4, 8
-		headRowsGap, rowsHintGap = 4, 6
-	}
-	minCellForText := largeH + 2 + smallH + 10
-	cellH := batteryIconMaxH
-	if minH := largeH + smallH + 22; cellH < minH {
-		cellH = minH
-	}
-	if screenH < 560 {
-		cellH = max32(minCellForText, batteryIconMinH)
+	if compact {
+		titleGap, iconDetailGap, detailSectionGap = 3, 2, 4
+		headRowsGap, rowsHintGap = 2, 3
 	}
 	rowH := max32(smallH+10, 26)
-	rowStep := rowH + 4
-	hintH := smallH
-	measure := func(rows int, cellH int32) int32 {
-		h := pad + titleH + titleGap + cellH + iconDetailGap + smallH + detailSectionGap + smallH + headRowsGap
-		if rows > 0 {
-			h += int32(rows) * rowStep
-		} else {
-			h += smallH + 4
-		}
-		return h + rowsHintGap + hintH + pad
+	if compact {
+		rowH = max32(smallH+6, 22)
 	}
-	h := measure(rows, cellH)
-
+	rowStep := rowH + 4
+	if compact {
+		rowStep = rowH + 3
+	}
+	hintH := smallH
+	cellH := batteryIconMaxH
+	if compact {
+		// One medium line inside the battery cell: "72% · About 3 h left".
+		cellH = max32(titleH+8, 30)
+	} else {
+		if minH := largeH + smallH + 22; cellH < minH {
+			cellH = minH
+		}
+		if screenH < 560 {
+			cellH = max32(largeH+2+smallH+10, batteryIconMinH)
+		}
+	}
 	top := HomeTopBarH + 8
 	if anchor.W > 0 {
 		top = anchor.Y + anchor.H + 8
 	}
 	maxH := screenH - top - 8
+	fixed := pad + titleH + titleGap + cellH + iconDetailGap + smallH + detailSectionGap + smallH + headRowsGap + rowsHintGap + hintH + pad
+	rowsH := func(n int) int32 {
+		if n > 0 {
+			return int32(n) * rowStep
+		}
+		return smallH + 4
+	}
+	h := fixed + rowsH(rows)
 	if h > maxH {
-		cellH = max32(minCellForText, batteryIconMinH)
-		h = measure(rows, cellH)
+		if !compact {
+			cellH = max32(largeH+2+smallH+10, batteryIconMinH)
+			fixed = pad + titleH + titleGap + cellH + iconDetailGap + smallH + detailSectionGap + smallH + headRowsGap + rowsHintGap + hintH + pad
+			h = fixed + rowsH(rows)
+		}
 		for rows > 0 && h > maxH {
 			rows--
-			h = measure(rows, cellH)
+			h = fixed + rowsH(rows)
 		}
 	}
 	if top+h > screenH-8 {
@@ -216,22 +288,24 @@ func batteryPopoverLayoutFor(screenW, screenH int32, anchor sdl.Rect, titleH, la
 		top = 8
 	}
 
-	x := screenW - 32 - w
+	x := screenW - margin - w
 	if anchor.W > 0 {
 		x = anchor.X + anchor.W/2 - w/2
 	}
-	if x+w > screenW-16 {
-		x = screenW - 16 - w
+	if x+w > screenW-margin {
+		x = screenW - margin - w
 	}
-	if x < 16 {
-		x = 16
+	if x < margin {
+		x = margin
 	}
 
 	nubW := int32(12)
-	if n := cellH / 7; n > nubW {
+	if compact {
+		nubW = 8
+	} else if n := cellH / 7; n > nubW {
 		nubW = n
 	}
-	l := batteryPopoverLayout{rows: rows, rowH: rowH, rowStep: rowStep, titleH: titleH, pad: pad}
+	l := batteryPopoverLayout{rows: rows, rowH: rowH, rowStep: rowStep, titleH: titleH, pad: pad, compact: compact}
 	y := top + pad
 	l.titleY = y
 	y += titleH + titleGap
@@ -461,6 +535,9 @@ func toggleBatteryPopover() {
 		return
 	}
 	batteryPopoverOpen = true
+	batteryPopoverResetSelection()
+	batteryPopoverUI.rows = batteryPopoverUI.rows[:0]
+	batteryPopoverUI.rowPIDs = batteryPopoverUI.rowPIDs[:0]
 	homeCalendarOpen = false
 	tb.startOpen = false
 	nc.open = false
@@ -478,11 +555,159 @@ func dismissBatteryPopover() {
 	}
 	batteryPopoverOpen = false
 	batteryPowerStop()
+	batteryPopoverResetSelection()
+	batteryPopoverUI.rows = batteryPopoverUI.rows[:0]
+	batteryPopoverUI.rowPIDs = batteryPopoverUI.rowPIDs[:0]
 }
 
-// batteryPopoverRefresh restarts the process sample now.
+// batteryPopoverRefresh restarts the process sample now and drops an armed
+// kill.
 func batteryPopoverRefresh() {
+	batteryKillPID, batteryKillAt = 0, time.Time{}
 	batteryPowerStart()
+}
+
+func batteryPopoverResetSelection() {
+	batteryPopoverCursor, batteryPopoverCursorPID = 0, 0
+	batteryKillPID, batteryKillAt = 0, time.Time{}
+}
+
+// batteryPopoverArmed reports whether A/Enter now confirms the selected kill.
+func batteryPopoverArmed() bool {
+	if batteryKillPID == 0 {
+		return false
+	}
+	if batteryKillPID != batteryPopoverCursorPID || time.Since(batteryKillAt) > processKillConfirmWindow {
+		batteryKillPID, batteryKillAt = 0, time.Time{}
+		return false
+	}
+	return true
+}
+
+// batteryPopoverProtected reports processes the card refuses to kill: init,
+// JukaHub and its parent, and the system services AI tools also protect.
+func batteryPopoverProtected(r powerProc) bool {
+	return processIsProtected(r.PID) || aiProtectedProcs[strings.ToLower(strings.TrimSpace(r.Name))]
+}
+
+// batteryPopoverClampCursor keeps the selection on its PID while the sampler
+// reorders rows, and drops it when that process is gone. maxRows is how many
+// rows the card can show. Render and event thread.
+func batteryPopoverClampCursor(rows []powerProc, maxRows int) {
+	if maxRows > len(rows) {
+		maxRows = len(rows)
+	}
+	if maxRows <= 0 {
+		batteryPopoverCursor = 0
+		batteryPopoverCursorPID = 0
+		batteryKillPID, batteryKillAt = 0, time.Time{}
+		return
+	}
+	rows = rows[:maxRows]
+	if batteryPopoverCursorPID != 0 {
+		idx := -1
+		for i, r := range rows {
+			if r.PID == batteryPopoverCursorPID {
+				idx = i
+				break
+			}
+		}
+		if idx >= 0 {
+			batteryPopoverCursor = idx
+		} else {
+			batteryPopoverCursorPID = 0
+		}
+	}
+	if batteryPopoverCursorPID == 0 {
+		if batteryPopoverCursor >= len(rows) {
+			batteryPopoverCursor = len(rows) - 1
+		}
+		if batteryPopoverCursor < 0 {
+			batteryPopoverCursor = 0
+		}
+		batteryPopoverCursorPID = rows[batteryPopoverCursor].PID
+	}
+	if batteryKillPID != 0 && batteryKillPID != batteryPopoverCursorPID {
+		batteryKillPID, batteryKillAt = 0, time.Time{}
+	}
+	if batteryKillPID != 0 {
+		found := false
+		for _, r := range rows {
+			if r.PID == batteryKillPID {
+				found = true
+				break
+			}
+		}
+		if !found || time.Since(batteryKillAt) > processKillConfirmWindow {
+			batteryKillPID, batteryKillAt = 0, time.Time{}
+		}
+	}
+}
+
+// batteryPopoverInputRows is the row snapshot the input handlers work on, and
+// how many rows the card showed on its last frame.
+func batteryPopoverInputRows() ([]powerProc, int) {
+	rows, _, _ := batteryPowerSnapshot()
+	maxRows := len(batteryPopoverUI.rows)
+	if maxRows == 0 {
+		maxRows = batteryProcRows
+	}
+	return rows, maxRows
+}
+
+// batteryPopoverMove walks the selected process row. Render/event thread.
+func batteryPopoverMove(delta int) {
+	rows, maxRows := batteryPopoverInputRows()
+	batteryPopoverClampCursor(rows, maxRows)
+	if maxRows > len(rows) {
+		maxRows = len(rows)
+	}
+	if maxRows == 0 {
+		return
+	}
+	next := batteryPopoverCursor + delta
+	if next < 0 || next >= maxRows || next == batteryPopoverCursor {
+		return
+	}
+	batteryPopoverCursor = next
+	batteryPopoverCursorPID = rows[next].PID
+	batteryKillPID, batteryKillAt = 0, time.Time{}
+	PlayNavSound()
+}
+
+// batteryPopoverActivateSelected is A/Enter: the first press arms the kill of
+// the selected process and the second press within processKillConfirmWindow
+// performs it. Render/event thread.
+func batteryPopoverActivateSelected(config *Config) {
+	rows, maxRows := batteryPopoverInputRows()
+	batteryPopoverClampCursor(rows, maxRows)
+	if maxRows > len(rows) {
+		maxRows = len(rows)
+	}
+	if maxRows == 0 || batteryPopoverCursor < 0 || batteryPopoverCursor >= maxRows {
+		return
+	}
+	row := rows[batteryPopoverCursor]
+	if batteryPopoverProtected(row) {
+		batteryKillPID, batteryKillAt = 0, time.Time{}
+		ShowToast(fmt.Sprintf("%s (PID %d) is protected", row.Name, row.PID), ToastKindInfo)
+		return
+	}
+	armed := batteryKillPID == row.PID && batteryPopoverCursorPID == row.PID && time.Since(batteryKillAt) <= processKillConfirmWindow
+	if !armed {
+		batteryKillPID, batteryKillAt = row.PID, time.Now()
+		PlayNavSound()
+		ShowToast(fmt.Sprintf(hintSentence("Press %s again to kill %s (PID %d)", "A", "Kill"), row.Name, row.PID), ToastKindWarning)
+		return
+	}
+	batteryKillPID, batteryKillAt = 0, time.Time{}
+	if err := killProcess(row.PID); err != nil {
+		ShowToast("Kill failed: "+firstLine(err.Error()), ToastKindError)
+		return
+	}
+	PlaySuccessSound()
+	ShowToast(fmt.Sprintf("Killed %s (PID %d)", row.Name, row.PID), ToastKindSuccess)
+	batteryPopoverRefresh()
 }
 
 // ctrlBatteryPopover owns the pad while the card is up: no press may reach the
@@ -492,7 +717,13 @@ func ctrlBatteryPopover(e *sdl.ControllerButtonEvent, config *Config) bool {
 		return true
 	}
 	switch e.Button {
-	case sdl.CONTROLLER_BUTTON_A, sdl.CONTROLLER_BUTTON_Y:
+	case sdl.CONTROLLER_BUTTON_DPAD_UP:
+		batteryPopoverMove(-1)
+	case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+		batteryPopoverMove(1)
+	case sdl.CONTROLLER_BUTTON_A:
+		batteryPopoverActivateSelected(config)
+	case sdl.CONTROLLER_BUTTON_Y:
 		batteryPopoverRefresh()
 		PlayNavSound()
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK, sdl.CONTROLLER_BUTTON_START:
@@ -509,10 +740,18 @@ func batteryPopoverKey(e *sdl.KeyboardEvent, config *Config) bool {
 		return false
 	}
 	switch e.Keysym.Sym {
-	case sdl.K_r, sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE, sdl.K_a:
+	case sdl.K_UP:
+		batteryPopoverMove(-1)
+	case sdl.K_DOWN:
+		batteryPopoverMove(1)
+	case sdl.K_r:
 		if e.Repeat == 0 {
 			batteryPopoverRefresh()
 			PlayNavSound()
+		}
+	case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE, sdl.K_a:
+		if e.Repeat == 0 {
+			batteryPopoverActivateSelected(config)
 		}
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
 		dismissBatteryPopover()
@@ -528,12 +767,42 @@ func batteryPopoverKey(e *sdl.KeyboardEvent, config *Config) bool {
 	return true
 }
 
-// batteryPopoverMouseDown takes every click while the card is up: a click
-// inside the card is inert, and a click anywhere else closes the card without
-// pressing what is under it.
+// batteryPopoverMouseDown takes every click while the card is up: a row selects
+// that process and arms/confirms its kill, the rest of the card is inert, and a
+// click anywhere else closes the card without pressing what is under it.
 func batteryPopoverMouseDown(mx, my int32, config *Config) bool {
 	if !batteryPopoverOpen {
 		return false
+	}
+	for i, rect := range batteryPopoverUI.rows {
+		if rect.W <= 0 || !pointInRect(mx, my, rect) {
+			continue
+		}
+		if i >= len(batteryPopoverUI.rowPIDs) {
+			return true
+		}
+		pid := batteryPopoverUI.rowPIDs[i]
+		rows, maxRows := batteryPopoverInputRows()
+		batteryPopoverClampCursor(rows, maxRows)
+		if maxRows > len(rows) {
+			maxRows = len(rows)
+		}
+		idx := -1
+		for j := 0; j < maxRows; j++ {
+			if rows[j].PID == pid {
+				idx = j
+				break
+			}
+		}
+		if idx >= 0 {
+			if batteryPopoverCursorPID != pid {
+				batteryKillPID, batteryKillAt = 0, time.Time{}
+			}
+			batteryPopoverCursor = idx
+			batteryPopoverCursorPID = pid
+			batteryPopoverActivateSelected(config)
+		}
+		return true
 	}
 	if batteryPopoverUI.card.W > 0 && !pointInRect(mx, my, batteryPopoverUI.card) {
 		dismissBatteryPopover()
@@ -587,6 +856,13 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 	lay := batteryPopoverLayoutFor(screenWidth, screenHeight, statusBatteryRect,
 		int32(medium.Height()), int32(large.Height()), int32(font.Height()), layoutRows)
 	batteryPopoverUI.card = lay.card
+	displayRows := len(rows)
+	if displayRows > lay.rows {
+		displayRows = lay.rows
+	}
+	batteryPopoverClampCursor(rows, displayRows)
+	batteryPopoverUI.rows = batteryPopoverUI.rows[:0]
+	batteryPopoverUI.rowPIDs = batteryPopoverUI.rowPIDs[:0]
 
 	pct := statusBatteryPercent()
 	charging := statusBatteryCharging()
@@ -620,8 +896,9 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 	sw, _ := measureText(medium, state)
 	renderText(renderer, config, medium, state, stateInk, right-sw, lay.titleY)
 
-	// The large battery icon: cell outline, charge fill and terminal nub, with
-	// the percentage and the estimated time written inside the cell.
+	// The battery cell: outline, charge fill and terminal nub. A tall card
+	// writes the percentage and the estimate on two lines inside it; the
+	// compact card is one line high and writes both on one line.
 	cell := lay.cell
 	fill := pct
 	if fill < 0 {
@@ -630,11 +907,15 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 	if fill > 100 {
 		fill = 100
 	}
-	strokeRoundedRect(renderer, cell.X, cell.Y, cell.W, cell.H, 12, 3, WithAlpha(col, 230))
+	radius, stroke, inset, innerRadius := int32(12), int32(3), int32(5), int32(8)
+	if lay.compact {
+		radius, stroke, inset, innerRadius = 9, 2, 4, 6
+	}
+	strokeRoundedRect(renderer, cell.X, cell.Y, cell.W, cell.H, radius, stroke, WithAlpha(col, 230))
 	fillRoundedRect(renderer, lay.nub.X, lay.nub.Y, lay.nub.W, lay.nub.H, 4, WithAlpha(col, 230))
-	inner := sdl.Rect{X: cell.X + 5, Y: cell.Y + 5, W: cell.W - 10, H: cell.H - 10}
+	inner := sdl.Rect{X: cell.X + inset, Y: cell.Y + inset, W: cell.W - 2*inset, H: cell.H - 2*inset}
 	if inner.W > 0 && inner.H > 0 {
-		fillRoundedRect(renderer, inner.X, inner.Y, inner.W, inner.H, 8, WithAlpha(col, 26))
+		fillRoundedRect(renderer, inner.X, inner.Y, inner.W, inner.H, innerRadius, WithAlpha(col, 26))
 		if fill > 0 {
 			fw := inner.W * int32(fill) / 100
 			if fw < 3 {
@@ -643,28 +924,35 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 			if fw > inner.W {
 				fw = inner.W
 			}
-			fillRoundedRect(renderer, inner.X, inner.Y, fw, inner.H, 8, WithAlpha(col, 88))
+			fillRoundedRect(renderer, inner.X, inner.Y, fw, inner.H, innerRadius, WithAlpha(col, 88))
 		}
 	}
-	level, eta := batteryPopoverIconText(pct, e)
-	eta = ellipsize(font, eta, cell.W-28)
-	levelH := int32(large.Height())
-	etaH := int32(font.Height())
-	totalH := levelH + 2 + etaH
-	ty := cell.Y + (cell.H-totalH)/2
-	cx := cell.X + cell.W/2
 	// The card's text ink follows the theme: near-white on the dark themes,
-	// near-black on the light ones, so the two lines hold their contrast
-	// against the tinted cell fill in every palette.
+	// near-black on the light ones, so the text holds its contrast against
+	// the tinted cell fill in every palette.
 	ink := ColorTextPrimary()
-	drawText(renderer, large, level, cx, ty, ink, textAlignCenter)
-	drawText(renderer, font, eta, cx, ty+levelH+2, ink, textAlignCenter)
-
-	// The estimate's basis in words, as Settings shows it.
-	detail := batteryETADetailFor(e)
-	if pct < 0 {
-		detail = "No battery reading"
+	level, eta := batteryPopoverIconText(pct, e)
+	if lay.compact {
+		line := level
+		if eta != "" {
+			line = level + " · " + eta
+		}
+		line = ellipsize(medium, line, cell.W-24)
+		ty := cell.Y + (cell.H-int32(medium.Height()))/2
+		drawText(renderer, medium, line, cell.X+cell.W/2, ty, ink, textAlignCenter)
+	} else {
+		eta = ellipsize(font, eta, cell.W-28)
+		levelH := int32(large.Height())
+		etaH := int32(font.Height())
+		totalH := levelH + 2 + etaH
+		ty := cell.Y + (cell.H-totalH)/2
+		cx := cell.X + cell.W/2
+		drawText(renderer, large, level, cx, ty, ink, textAlignCenter)
+		drawText(renderer, font, eta, cx, ty+levelH+2, ink, textAlignCenter)
 	}
+
+	// The estimate's basis in words, with short wording that fits the card.
+	detail := batteryPopoverDetailText(e, pct)
 	if detail == "" {
 		detail = " "
 	}
@@ -680,6 +968,9 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 	accent := glassAccent()
 	if len(rows) == 0 || lay.rows == 0 {
 		msg := "Measuring which processes drain the most…"
+		if lay.compact {
+			msg = "Measuring processes…"
+		}
 		switch {
 		case errText != "":
 			msg = "Process list not available: " + firstLine(errText)
@@ -692,26 +983,56 @@ func renderBatteryPopover(renderer *sdl.Renderer, config *Config) {
 		}
 		renderText(renderer, config, font, ellipsize(font, msg, textW), ColorTextTertiary(), left, lay.placeholderY)
 	} else {
+		armed := batteryPopoverArmed()
 		for i := 0; i < lay.rows && i < len(rows); i++ {
 			r := rows[i]
 			row := sdl.Rect{X: left, Y: lay.rowsY + int32(i)*lay.rowStep, W: textW, H: lay.rowH}
-			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, 6, glassA(22))
+			batteryPopoverUI.rows = append(batteryPopoverUI.rows, row)
+			batteryPopoverUI.rowPIDs = append(batteryPopoverUI.rowPIDs, r.PID)
+			focused := i == batteryPopoverCursor && r.PID == batteryPopoverCursorPID
+			rowArmed := focused && armed && batteryKillPID == r.PID
+			rowFill := glassA(22)
+			if focused {
+				rowFill = WithAlpha(accent, 46)
+			}
+			if rowArmed {
+				rowFill = WithAlpha(ColorToastWarn, 46)
+			}
+			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, 6, rowFill)
+			barColor := accent
+			if rowArmed {
+				barColor = ColorToastWarn
+			}
 			barW := int32(float64(row.W) * uiClamp01(r.CPU/100))
 			if barW > 0 {
 				if barW < 4 {
 					barW = 4
 				}
-				fillRoundedRect(renderer, row.X, row.Y, barW, row.H, 6, WithAlpha(accent, 46))
+				fillRoundedRect(renderer, row.X, row.Y, barW, row.H, 6, WithAlpha(barColor, 46))
+			}
+			if focused {
+				strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, 6, 2, WithAlpha(barColor, 220))
 			}
 			cpuText := batteryPowerPercent(r.CPU)
 			cw, _ := measureText(font, cpuText)
 			name := ellipsize(font, r.Name, row.W-20-cw-10)
 			ty := row.Y + (row.H-int32(font.Height()))/2
-			renderText(renderer, config, font, name, ColorTextPrimary(), row.X+10, ty)
-			renderText(renderer, config, font, cpuText, accent, row.X+row.W-10-cw, ty)
+			nameColor, cpuColor := ColorTextPrimary(), accent
+			if rowArmed {
+				nameColor, cpuColor = ColorToastWarn, ColorToastWarn
+			}
+			renderText(renderer, config, font, name, nameColor, row.X+10, ty)
+			renderText(renderer, config, font, cpuText, cpuColor, row.X+row.W-10-cw, ty)
 		}
 	}
 
-	hint := hintLine(FooterHint{"A", "Refresh"}, FooterHint{"B", "Close"})
-	renderText(renderer, config, font, ellipsize(font, hint, textW), ColorTextTertiary(), left, lay.hint.Y)
+	var hint string
+	hintColor := ColorTextTertiary()
+	if batteryPopoverArmed() {
+		hint = hintLine(FooterHint{"A", "Confirm kill"}, FooterHint{"B", "Cancel"})
+		hintColor = ColorToastWarn
+	} else {
+		hint = hintLine(FooterHint{"Up/Down", "Select"}, FooterHint{"A", "Kill"}, FooterHint{"Y", "Refresh"}, FooterHint{"B", "Close"})
+	}
+	renderText(renderer, config, font, ellipsize(font, hint, textW), hintColor, left, lay.hint.Y)
 }

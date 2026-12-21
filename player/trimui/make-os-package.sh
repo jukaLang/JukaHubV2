@@ -200,10 +200,10 @@ Install
      boot turns that off).
 
 The stock bootloader and kernel are kept. On verified stock Smart Pro TG5040
-firmware, JukaHub installs reversible startup speed hooks after the first
-Home; they apply from the next power-on. The original startup files are saved
-and restored when Boot into JukaHub OS is switched off. On other firmware the
-stock startup is left alone. While JukaHub OS runs it also applies:
+and Smart Pro S TG5050 firmware, JukaHub installs reversible startup speed
+hooks after the first Home; they apply from the next power-on. The original
+startup files are saved and restored when Boot into JukaHub OS is switched off.
+On other firmware the stock startup is left alone. While JukaHub OS runs it also applies:
   - Speed (os/layers/speed): storage read-ahead and memory tuning.
   - A driver layer for your handheld's chip (os/layers/drivers-a133 for the
     Smart Pro, Brick, Brick Pro and Hammer; drivers-a523 for the Smart Pro S):
@@ -244,7 +244,7 @@ Paths on the card
   $APP_REL/                  JukaHub (updates itself like the app)
   $APP_REL/os/os.json        OS mode switch
   $APP_REL/os/layers/        layers (see the README there)
-  $APP_REL/stock_fastboot/   Smart Pro startup speed and restore script
+  $APP_REL/stock_fastboot/   Smart Pro and Smart Pro S startup speed and restore script
   System/starts/jukahub-autostart.sh   the boot hook
 EOF
 

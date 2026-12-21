@@ -384,7 +384,7 @@ func mediaDrawProgress(renderer *sdl.Renderer, art sdl.Rect, fraction float64) {
 	if track.W <= 0 {
 		return
 	}
-	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, h/2, sdl.Color{R: 0, G: 0, B: 0, A: 170})
+	fillRoundedRect(renderer, track.X, track.Y, track.W, track.H, h/2, WithAlpha(ColorBackground, 170))
 	fillW := int32(float64(track.W) * fraction)
 	if fillW < h {
 		fillW = h
@@ -558,7 +558,7 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 			more.Y = art.Y + 32
 		}
 		fillCircle(renderer, more.X+14, more.Y+14, 14, glassA(160))
-		dot := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+		dot := ColorTextPrimary()
 		for i := int32(-1); i <= 1; i++ {
 			fillCircle(renderer, more.X+14+i*7, more.Y+14, 2, dot)
 		}

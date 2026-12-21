@@ -515,7 +515,7 @@ func drawFeThumbnail(renderer *sdl.Renderer, entry FileEntry, tex *sdl.Texture, 
 		return
 	}
 	dst := sdl.Rect{X: x, Y: y, W: feThumbW, H: feThumbH}
-	renderer.SetDrawColor(12, 16, 26, 255)
+	renderer.SetDrawColor(ColorSurface.R, ColorSurface.G, ColorSurface.B, 255)
 	renderer.FillRect(&dst)
 	renderer.Copy(tex, nil, &dst)
 	if renderer.SetDrawColor(ColorBorder.R, ColorBorder.G, ColorBorder.B, 200) == nil {
@@ -533,7 +533,7 @@ func drawFeThumbnail(renderer *sdl.Renderer, entry FileEntry, tex *sdl.Texture, 
 func feDrawPlayMark(renderer *sdl.Renderer, cx, cy int32) {
 	// Kept small: the frame is what the row is showing, so the mark sits on it
 	// rather than over it.
-	fillCircle(renderer, cx, cy, 6, sdl.Color{R: 0, G: 0, B: 0, A: 140})
+	fillCircle(renderer, cx, cy, 6, WithAlpha(ColorBackground, 140))
 	fillTriangleFilled(renderer,
 		pt{x: cx - 2, y: cy - 4},
 		pt{x: cx - 2, y: cy + 4},

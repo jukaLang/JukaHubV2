@@ -1,6 +1,7 @@
 #!/bin/sh
-# Reversible boot acceleration for the verified stock TG5040 firmware only.
-# Installed by JukaHub OS mode; run "restore" from the SD card to undo it.
+# Reversible boot acceleration for the verified stock TG5040 (Smart Pro) and
+# TG5050 (Smart Pro S) firmware. Installed by default when JukaHub starts at
+# login; run "restore" from the SD card to undo it.
 
 BASE=${0%/*}
 [ "$BASE" != "$0" ] || BASE=.
@@ -10,6 +11,11 @@ case "$APP" in
     /mnt/SDCARD/Apps/JukaHub | /mnt/SDCARD/Apps/JukaHub-Trimui) ;;
     *) echo 'stock-fastboot: unexpected app location' >&2; exit 1 ;;
 esac
+
+# Smart Pro S (TG5050) uses a different stock startup layout.
+if [ "$(cat /etc/model 2>/dev/null)" = TG5050 ]; then
+    exec /bin/sh "$BASE/tg5050-fastboot.sh" "$@"
+fi
 
 RUN=/etc/init.d/runtrimui
 RUN_OLD=$APP/data/stock-runtrimui-init.sh
@@ -28,7 +34,7 @@ PREFETCH_WANT=/tmp/jukahub-prefetch-want.$$
 RUN_ORIGINAL_SHA=a907221999794038941afceb9571315a69ce884d2f58c14701ef06a08b4535c3
 RUN_PATCHED_SHA=5cc2dce4809fef80d13b2d5fe31a74000fb913eb41c02f56bd6624c5426a1121
 EARLY_SHA=2e8dd37ea529ae41247954f15e624ee20413a7727a22a3925c34c382187cc55b
-PREFETCH_SHA=f54015266fe638e3da137a36b81cff6265edc94d1f9d5bf0d502e0fef8af0a1f
+PREFETCH_SHA=f73524bbb5340edaef12e706f4f2372893cfb5b1ed6b18a8fa5d8b370a0fa9a6
 QUIET_SHA=d8b48fcad4624b744ec22e7001f5eed112f5dd59b7b5b86dee945e727f373bb9
 EX_ORIGINAL_SHA=292f803627e5aa3a69abb92de63deb770a7d966bf8ce6ae29cf3a31dfa252001
 EX_LEGACY_SHA=6ceacabdaeeffdb774e801d7fd2ffd545199ddf0fb104ef4b3a2db18ba14dcca
@@ -81,7 +87,6 @@ prepare() {
 }
 
 install() {
-    [ -f "$APP/os/os.json" ] && grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$APP/os/os.json" || fail 'JukaHub OS mode is off'
     [ -f "$APP/launch.sh" ] && [ -f "$APP/JukaHub" ] || fail 'JukaHub is incomplete'
     [ -f /mnt/SDCARD/System/starts/jukahub-autostart.sh ] || fail 'JukaHub boot hook is missing'
 

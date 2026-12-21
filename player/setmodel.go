@@ -816,7 +816,7 @@ func setBuildSections() []setSection {
 					Set: func(c *Config, on bool) {
 						setStoreBool(c, "autoStart", on)
 						widgetToggleSideEffect(c, "autoStart", on)
-						jukaosStockFastBootReport(on && jukaosLoadState(jukaosAppDir()).Enabled)
+						jukaosStockFastBootReport(on)
 					},
 				},
 				{

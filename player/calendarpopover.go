@@ -720,7 +720,9 @@ func renderCalendarCard(renderer *sdl.Renderer, config *Config, cx, cy int32) {
 			case dayNum == today:
 				dayCol = ColorTextPrimary()
 			case col == 0 || col == 6:
-				dayCol = sdl.Color{R: 180, G: 140, B: 140, A: 200}
+				// The weekend keeps its own tint, but in the palette's danger
+				// ink rather than a fixed dusty rose.
+				dayCol = WithAlpha(TextInk(ColorDanger), 200)
 			}
 			renderText(renderer, config, medium, numStr, dayCol,
 				cellX+(calPopCellW-int32(nw))/2, cellY+(calPopCellH-int32(nh))/2-3)

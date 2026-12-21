@@ -29,7 +29,7 @@ unloaded when a game starts, or sooner if other apps need the memory.
 ## Install offline answers
 
 In **Settings → Voice & AI**, press **Offline answers**. JukaHub downloads and
-verifies an optional roughly 100 MB package on the SD card, then shows
+verifies an optional roughly 70 MB package on the SD card, then shows
 **Ready**. The first installation needs Wi-Fi and sufficient card space; after
 that, answers work without Wi-Fi or a Groq key. The download can resume after
 a dropped connection. Groq remains the first choice when a key and connection
@@ -73,9 +73,9 @@ you talk:
 - the Piper voice loads, if Juka will speak with it.
 
 Memory comes first on a 1 GB handheld. Speech recognition keeps about
-150 MB free while you talk. The smaller model preloads with about 340 MB
+150 MB free while you talk. The smaller model preloads with about 310 MB
 available; otherwise it loads after your words are recognized, if about
-220 MB is available. Piper preloads with about 120 MB more. If memory is
+190 MB is available. Piper preloads with about 120 MB more. If memory is
 needed elsewhere, the idle model and voice close. If the system runs out of
 memory, it stops the model before JukaHub.
 
@@ -125,26 +125,30 @@ of what the model needs. The memory figures on Home and in the Hardware
 screen still show RAM only.
 
 The package contains
-[SmolLM2-135M-Instruct Q4_0](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF),
-a 91,893,088-byte quantized GGUF model, and a CPU-only
-[llama.cpp](https://github.com/ggml-org/llama.cpp) runner built against an old
-enough Linux C library for the handheld. Both sources and model files are
-pinned by revision and SHA-256 in `player/native/build-llm.sh`; the release
-package has a checksum for every file. The installer checks the release asset,
-the package checksums, and whether both runners start on the device.
-Inference uses a 384-token context, three threads, and up to 32 new tokens.
-The model stays in memory while loaded. A game on screen is never closed to
-make room: close it yourself if the memory check still asks for space.
+[Falcon-H1-Tiny-90M-Instruct Q4_K_S](https://huggingface.co/tiiuae/Falcon-H1-Tiny-90M-Instruct-GGUF),
+a 57,361,024-byte quantized GGUF model with hybrid Mamba and attention layers,
+and a CPU-only [llama.cpp](https://github.com/ggml-org/llama.cpp) runner built
+against an old enough Linux C library for the handheld. The model's
+Falcon-LLM License (based on Apache 2.0, with an acceptable-use policy) is in
+the package as `MODEL_LICENSE.txt`. The source, model and both licenses are
+pinned by revision and SHA-256 in `player/native/build-llm.sh` (the model
+license text is kept beside it); the release package has a checksum for every
+file. The installer checks the release asset, the package checksums, and
+whether both runners start on the device. The prompt uses the same
+ChatML-style roles as the earlier model. Inference uses a 384-token context,
+three threads, and up to 32 new tokens. The model stays in memory while
+loaded. A game on screen is never closed to make room: close it yourself if
+the memory check still asks for space.
 
-Older 360M packages still work, including packages made before
-`llama-server` was added. The older model uses more memory; packages without
-the server load it for each answer, which is slower. After an offline answer
-on Wi-Fi, JukaHub checks once for a newer build. You can also update it
-from **Offline answers** (**Update**) in Settings. The current package keeps
-working until the new one has been verified. The small model is slower and
-less capable than Groq, and
-current facts may be unknown to it. Pictures, video, and Chat's Juka AI tab
-still use Groq.
+Earlier 135M and 360M packages are no longer used. With one installed,
+**Offline answers** shows **Install**; installing the Falcon package replaces
+the old model files. Packages without `llama-server` load the model for each
+answer, which is slower. After an offline answer on Wi-Fi, JukaHub checks once
+for a newer build. You can also update it from **Offline answers** (**Update**)
+in Settings. The current package keeps working until the new one has been
+verified. The small model is slower and less capable than Groq, and current
+facts may be unknown to it. Pictures, video, and Chat's Juka AI tab still use
+Groq.
 
 The optional model package is `JukaHub-OfflineAI-linux-arm64.zip` on JukaHub
 releases. It is built by `.github/workflows/offline-ai.yml` on its own runner,

@@ -383,7 +383,7 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 	frame := videoMiniHits.body
 
 	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, r.X+3, r.Y+5, r.W, r.H, RadiusMD, sdl.Color{R: 0, G: 0, B: 0, A: 110})
+	fillRoundedRect(renderer, r.X+3, r.Y+5, r.W, r.H, RadiusMD, WithAlpha(ColorBackground, 110))
 	fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, RadiusMD, WithAlpha(ColorSurfacePanel, 245))
 
 	renderWithClip(renderer, frame.X, frame.Y, frame.W, frame.H, func(rr *sdl.Renderer) {
@@ -405,7 +405,7 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 		// The player's paused badge in small: a dark glass disc with the
 		// accent play glyph (videochrome.go).
 		cx, cy := frame.X+frame.W/2, frame.Y+frame.H/2
-		fillCircle(renderer, cx, cy, 18, sdl.Color{R: 8, G: 14, B: 22, A: 190})
+		fillCircle(renderer, cx, cy, 18, WithAlpha(ColorBackground, 190))
 		fillCircle(renderer, cx, cy, 17, WithAlpha(vcAccent(), 40))
 		drawHomeGlyphTinted(renderer, "play", sdl.Rect{X: cx - 8, Y: cy - 9, W: 18, H: 18}, vcAccent())
 	}

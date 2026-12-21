@@ -194,6 +194,9 @@ def transform_root(root: Path, app: Path, retroarch: Path,
     text = replace_one(text, "::shutdown:/etc/init.d/tortos stop",
                        "::shutdown:/etc/init.d/jukahub stop", "inittab")
     text = replace_one(text, "::restart:/usr/sbin/tortos-update\n", "", "inittab")
+    # USB networking is not needed for the first JukaHub screen. launch.sh
+    # starts it after that frame, beside the radios.
+    text = replace_one(text, "::sysinit:/etc/init.d/usbgadget start\n", "", "inittab")
     inittab.write_text(text, encoding="utf-8")
 
     datapart = root / "etc" / "init.d" / "datapart"

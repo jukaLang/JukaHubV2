@@ -996,9 +996,9 @@ func notesRenderBody(renderer *sdl.Renderer, config *Config, font, head *ttf.Fon
 		case notesStyleH2:
 			col = sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 220}
 		case notesStyleQuote:
-			col = sdl.Color{R: 120, G: 160, B: 200, A: 180}
+			col = WithAlpha(TextInk(ColorInfo), 180)
 		case notesStyleCode:
-			col = sdl.Color{R: 100, G: 200, B: 140, A: 200}
+			col = WithAlpha(TextInk(ColorSuccess), 200)
 		}
 		if l.text != "" {
 			renderTextRaw(renderer, config, f, l.text, col, area.X+padX, ly)

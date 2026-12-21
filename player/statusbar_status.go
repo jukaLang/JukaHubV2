@@ -742,9 +742,10 @@ func statusBatterySweepLevel(pct int, now uint64) int {
 func statusBatteryChargingColor() sdl.Color { return ColorSuccess }
 
 // drawStatusChargingBolt paints the charging bolt centred on the battery cell:
-// a dark silhouette a little larger than the bolt first, so the white bolt
-// keeps an edge over the green fill and over an empty cell alike. Both come
-// from the icon atlas ("bolt" in icondefs.go), one cached blit each.
+// the halo is the page behind the gauge and the bolt the ink that reads on the
+// fill, so the pair still separates on a light theme, where the old fixed dark
+// halo under a white bolt sat on a pale green. Both come from the icon atlas
+// ("bolt" in icondefs.go), one cached blit each.
 func drawStatusChargingBolt(renderer *sdl.Renderer, cell sdl.Rect) {
 	if renderer == nil || cell.W <= 0 || cell.H <= 0 {
 		return
@@ -753,9 +754,9 @@ func drawStatusChargingBolt(renderer *sdl.Renderer, cell sdl.Rect) {
 	cx, cy := cell.X+cell.W/2, cell.Y+cell.H/2
 	halo := side + 4
 	iconDraw(renderer, "bolt", sdl.Rect{X: cx - halo/2, Y: cy - halo/2, W: halo, H: halo},
-		sdl.Color{R: 8, G: 12, B: 20, A: 210})
+		WithAlpha(ColorBackground, 210))
 	iconDraw(renderer, "bolt", sdl.Rect{X: cx - side/2, Y: cy - side/2, W: side, H: side},
-		sdl.Color{R: 255, G: 255, B: 255, A: 250})
+		WithAlpha(contrastText(statusBatteryChargingColor()), 250))
 }
 
 // drawStatusVolumeChip paints the volume button: the speaker glyph for the

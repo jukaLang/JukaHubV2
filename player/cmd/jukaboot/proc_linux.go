@@ -153,15 +153,21 @@ func (b *booter) watchSignals() {
 	}()
 }
 
+// waitRW waits for the writable copies, five seconds at most.
+func (b *booter) waitRW() {
+	if b.rwDone == nil {
+		return
+	}
+	select {
+	case <-b.rwDone:
+	case <-time.After(5 * time.Second):
+	}
+}
+
 // startDaemons starts the stock daemons of a group as they were running: in
 // their folder, with their LD_LIBRARY_PATH, stdin and output on /dev/null.
 func (b *booter) startDaemons(group string) {
-	if b.rwDone != nil {
-		select {
-		case <-b.rwDone:
-		case <-time.After(5 * time.Second):
-		}
-	}
+	b.waitRW()
 	done := b.tl.begin(group + " daemons started")
 	defer done()
 	for _, d := range b.daemons {
@@ -227,6 +233,7 @@ func usersLeft() bool {
 func (b *booter) shutdown(reason string) {
 	b.shutOnce.Do(func() {
 		b.shuttingDown.Store(true)
+		b.openLog()
 		b.log("%s", reason)
 		b.saveTimeline()
 		_ = unix.Kill(-1, unix.SIGTERM)

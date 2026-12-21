@@ -290,6 +290,12 @@ static void runtimeExec(ApakJCall *c, int cmdIsArray, int hasEnv, int hasDir) {
         apak_jniThrow(c->env, "java/io/IOException", "exec: empty command");
         return;
     }
+    /* Android apps launch /system/bin/sh for shell commands; on this host the
+     * same shell is /bin/sh, so map the Android path to it. */
+    if (strcmp(argv[0], "/system/bin/sh") == 0) {
+        char *mapped = strdup("/bin/sh");
+        if (mapped) { free(argv[0]); argv[0] = mapped; }
+    }
     if (hasEnv && ARG(1) != NULL) {
         v = jstringArray(ARG(1), &envc);
         envp = v;

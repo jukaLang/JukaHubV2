@@ -83,9 +83,10 @@ func (t *timeline) text() string {
 	return sb.String()
 }
 
-// cardLog is os.log on the card: lines wait in memory until the card is
-// mounted (open), then go straight to the file, opened and closed per line as
-// the shell's ">>" did, so nothing holds the card at a shutdown.
+// cardLog is os.log on the card: lines wait in memory until the first flush
+// (after JukaHub's first frame, or on a failure or shutdown), then go straight
+// to the file, opened and closed per line as the shell's ">>" did, so nothing
+// holds the card at a shutdown.
 type cardLog struct {
 	mu      sync.Mutex
 	path    string
@@ -104,10 +105,14 @@ func (l *cardLog) add(line string) {
 	appendLine(l.path, line)
 }
 
-// open keeps the previous boot's log as .1 and writes what waited.
-func (l *cardLog) open(path string) {
+// ensure opens the log the first time: keeps the previous boot's log as .1
+// and writes what waited, in one write.
+func (l *cardLog) ensure(path string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.path != "" {
+		return
+	}
 	if isFile(path) {
 		_ = os.Rename(path, path+".1")
 	}
@@ -552,13 +557,11 @@ func (b *booter) mountCard(dev string) error {
 	return b.mount(dev, cardDir, b.board.DataFSType, unix.MS_NOATIME, "")
 }
 
-// cardReady: the card's folders, os.log (the previous one kept as .1, the
-// lines so far written), and /mnt/UDISK, where the stock input daemon reads
-// its stick calibration.
+// cardReady: the card's folders and /mnt/UDISK, where the stock input daemon
+// reads its stick calibration. os.log waits in memory for its first flush.
 func (b *booter) cardReady() {
 	_ = os.MkdirAll(dataDir, 0o755)
 	_ = os.MkdirAll(cardDir+"/.userdata/smartpro/udisk", 0o755)
-	b.oslog.open(dataDir + "/os.log")
 	b.log("process 1 at %ss, card ready at %ss", secs(b.start), secs(bootNow()))
 	_ = b.mount(cardDir+"/.userdata/smartpro/udisk", udiskDir, "", unix.MS_BIND, "")
 }

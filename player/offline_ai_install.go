@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"time"
 )
 
@@ -56,18 +55,15 @@ func offlineAIPackProbe(dir string) string {
 	return ""
 }
 
-// offlineAIOutdated reports whether the installed package has the older,
-// larger model or lacks a warm server. It still answers while an update is
-// available from Settings or after an offline answer on Wi-Fi.
+// offlineAIOutdated reports whether the installed package lacks a warm
+// server. It still answers while an update is available from Settings or
+// after an offline answer on Wi-Fi.
 func offlineAIOutdated() bool {
 	if !offlineAIReady() || offlineAINewestInstalled {
 		return false
 	}
-	server, model := offlineAIServerFiles()
-	if model == "" {
-		_, model = offlineAIFiles()
-	}
-	return server == "" || filepath.Base(model) == offlineAILegacyModelName
+	server, _ := offlineAIServerFiles()
+	return server == ""
 }
 
 // offlineAIUpgradeTried keeps the automatic update to one try per run.
@@ -130,12 +126,12 @@ func offlineAISettingsRows() []setRow {
 		},
 		Detail: func(*Config) string {
 			if offlineAIOutdated() {
-				return "A faster, smaller version is available · ~100 MB download"
+				return "A newer version is available · ~70 MB download"
 			}
 			if offlineAIReady() {
 				return "Small on-device model answers when Groq is unavailable · no key needed"
 			}
-			return "Optional ~100 MB download · needs free space on the card · slower than Groq"
+			return "Optional ~70 MB download · needs free space on the card · slower than Groq"
 		},
 		Open: offlineAIInstall,
 	}}

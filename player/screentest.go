@@ -369,11 +369,14 @@ func screenTestCaption(renderer *sdl.Renderer, config *Config, now uint64) {
 	}
 	boxH := fonts.titleH + fonts.smallH + fonts.tinyH + 34
 	box := sdl.Rect{X: (screenWidth - boxW) / 2, Y: screenHeight - boxH - 24, W: boxW, H: boxH}
-	fillRoundedRect(renderer, box.X, box.Y, box.W, box.H, 16, sdl.Color{R: 12, G: 14, B: 20, A: 215})
-	strokeRoundedRect(renderer, box.X, box.Y, box.W, box.H, 16, 1, sdl.Color{R: 255, G: 255, B: 255, A: 60})
+	// The key box floats over the test patterns themselves (a solid white,
+	// black or red screen), so it carries its own surface and the theme's inks:
+	// it reads on every pattern and still belongs to the palette.
+	fillRoundedRect(renderer, box.X, box.Y, box.W, box.H, 16, WithAlpha(ColorSurface, 238))
+	strokeRoundedRect(renderer, box.X, box.Y, box.W, box.H, 16, 1, glassA(60))
 	inner := box.W - 40
-	white := sdl.Color{R: 240, G: 242, B: 248, A: 255}
-	soft := sdl.Color{R: 200, G: 204, B: 214, A: 255}
+	white := ColorTextPrimary()
+	soft := ColorTextSecondary()
 	y := box.Y + 12
 	drawText(renderer, fonts.title, ellipsize(fonts.title, title, inner), box.X+20, y, white, textAlignLeft)
 	y += fonts.titleH + 4

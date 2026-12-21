@@ -87,7 +87,7 @@ jobs:
       contents: read
       actions: read
 
-  # The optional offline AI (llama-cli, llama-server and the SmolLM2 model),
+  # The optional offline AI (llama-cli, llama-server and the Falcon-H1-Tiny model),
   # on an arm64 runner of its own from the start, like Box64: nothing on the
   # way to the release waits for it, and attach-offline-ai below puts
   # JukaHub-OfflineAI-linux-arm64.zip on the release whenever it is ready. (As

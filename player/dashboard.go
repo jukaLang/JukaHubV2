@@ -44,9 +44,9 @@ func dashInit() {
 	// own otherwise; the arc lifts every one to 3:1 before it is painted.
 	dash.gauges = [5]gaugeData{
 		{Label: "CPU", Unit: "%", Color: ColorAccent},
-		{Label: "RAM", Unit: "%", Color: sdl.Color{R: 100, G: 220, B: 140, A: 255}},
+		{Label: "RAM", Unit: "%", Color: ColorSuccess},
 		{Label: "Temp", Unit: "°C", Max: 80, Color: ColorWarning},
-		{Label: "Disk", Unit: "%", Color: sdl.Color{R: 200, G: 100, B: 255, A: 255}},
+		{Label: "Disk", Unit: "%", Color: ColorAccentSecondary},
 		{Label: "Net", Unit: "", Color: ColorInfo},
 	}
 	dash.lastPoll = time.Now()

@@ -289,6 +289,10 @@ void apak_jniResetActivityTheme(void);
 /* The activity that started another screen has finished: the run carries on with
  * the screen it started (clears the finish request). */
 void apak_jniUnfinish(void);
+/* The thread that runs the Java activity: a screen start posted from another
+ * thread is started from the activity's frame loop, not from that thread. */
+void apak_jniMarkActivityThread(void);
+int apak_jniOnActivityThread(void);
 
 /* Input events as android.view.KeyEvent / MotionEvent objects (the
  * GameActivity bridge hands these to the game's natives). Times are ns. */
@@ -333,6 +337,7 @@ void apak_jniPost(void (*fn)(void *arg), void *arg);
  * entries are upgraded in place, so objects made before a late bind still
  * see the members. Returns the class object (a jclass) or NULL. */
 void *apak_jniVmDeclareClass(const char *name, const char *superName);
+int apak_jniVmClassIsBoot(void *clsObj);
 /* PopLocalFrame that hands the frame's references to the enclosing frame
  * instead of releasing them: the DEX interpreter keeps raw object pointers in
  * its registers, so a value it holds must outlive the call that created it. */

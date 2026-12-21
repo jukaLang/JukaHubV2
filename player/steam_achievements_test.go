@@ -56,6 +56,45 @@ func TestSteamAchievementsFetchAndOrder(t *testing.T) {
 	}
 }
 
+// Older and imported unlocks come back achieved with unlocktime 0: they are
+// unlocked, just undated.
+func TestSteamAchievementUnlockedWithoutTime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/GetSchemaForGame/v2/"):
+			_, _ = w.Write([]byte(`{"game":{"availableGameStats":{"achievements":[
+				{"name":"OLD","displayName":"Veteran","description":"From before dates"},
+				{"name":"WIN","displayName":"First Win","description":"Win a match"}]}}}`))
+		case strings.HasSuffix(r.URL.Path, "/GetUserStatsForGame/v2/"):
+			_, _ = w.Write([]byte(`{"playerstats":{"achievements":[
+				{"name":"OLD","achieved":1,"unlocktime":0},
+				{"name":"WIN","achieved":1,"unlocktime":1700000000}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := steamAchBase
+	steamAchBase = srv.URL
+	defer func() { steamAchBase = old }()
+
+	list, err := steamAchFetch(context.Background(), "0123456789ABCDEF0123456789ABCDEF", "76561198000000000", 123)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "First Win" || list[1].Name != "Veteran" {
+		t.Fatalf("list = %+v", list)
+	}
+	if !list[1].Unlocked || !list[1].When.IsZero() {
+		t.Fatalf("undated unlock = %+v", list[1])
+	}
+	lines := strings.Join(steamAchLines("A Game", list, false, ""), "\n")
+	if !strings.Contains(lines, "Unlocked 2 of 2") || strings.Contains(lines, "1970") {
+		t.Fatalf("card:\n%s", lines)
+	}
+}
+
 func TestSteamAchievementsNeedsAnAccount(t *testing.T) {
 	if _, err := steamAchFetch(context.Background(), "", "76561198000000000", 123); err == nil {
 		t.Fatal("a fetch without an API key should fail")

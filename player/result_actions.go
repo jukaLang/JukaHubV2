@@ -199,9 +199,9 @@ func drawResultActions(r *sdl.Renderer, config *Config, font *ttf.Font, card sdl
 		}
 		color := ColorTextSecondary()
 		if selected {
-			// Dark ink on the accent fill: the panel's text colours are all
-			// light and would vanish on cyan.
-			color = sdl.Color{R: 10, G: 16, B: 24, A: 255}
+			// The ink that reads on the accent fill: the panel's own text
+			// colours are all light and would vanish on a bright accent.
+			color = contrastText(ColorAccent)
 		} else if focused {
 			color = ColorTextPrimary()
 		}

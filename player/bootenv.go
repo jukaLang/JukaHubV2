@@ -11,10 +11,13 @@ package main
 // sends everything else to its message buffer.
 //
 // Silent boot changes that one value in U-Boot's saved environment — the
-// loglevel variable U-Boot builds the command line from — to 1, and back.
-// Nothing else in the bootloader, the kernel or the partitions changes, and the
-// kernel's message buffer (dmesg) still gets every message. The write is
-// narrower than the boot logo's:
+// loglevel variable U-Boot builds the command line from — to 1, and back. It
+// also removes slow kernel debug options from that command line while it is on
+// (earlycon, earlyprintk, initcall_debug and slub_debug: each costs time on a
+// normal start), and puts them back when it is switched off. Nothing else in
+// the bootloader, the kernel or the partitions changes, and the kernel's
+// message buffer (dmesg) still gets every message. The write is narrower than
+// the boot logo's:
 //
 //   - The environment is found by partition NAME with bootlogo_linux.go's
 //     finder: env and env-redund, both on the internal eMMC, never a card.
@@ -40,8 +43,10 @@ package main
 //   - The next boot's /proc/cmdline is the proof: a bootloader that still
 //     passes another level shows "No effect" and is offered the way back.
 //
-// Settings → General → Silent boot switches it (A twice); `JukaHub silent-boot
-// [status|on|off]` does the same from an SSH shell.
+// Silent boot is turned on automatically at the first start on supported
+// TrimUI firmware, and is put back after a firmware update unless the user
+// switched it off. Settings → General → Silent boot switches it (A twice);
+// `JukaHub silent-boot [status|on|off]` does the same from an SSH shell.
 
 import (
 	"bytes"
@@ -82,6 +87,18 @@ const (
 
 // bootEnvSizes are the environment sizes tried, U-Boot's usual one first.
 var bootEnvSizes = []int{0x20000, 0x10000, 0x8000, 0x4000, 0x2000, 0x40000, 0x80000, 0x100000}
+
+// bootEnvSlowArgs are kernel arguments that only cost time on a normal start:
+// earlycon and earlyprintk send early messages to the unused serial port,
+// initcall_debug times every start-up call and slub_debug checks allocations.
+var bootEnvSlowArgs = []string{"earlycon", "earlyprintk", "initcall_debug", "slub_debug"}
+
+// The user's choice recorded in state.json. An empty choice is a record from
+// an older build and is left as it was.
+const (
+	bootEnvChoiceOn  = "on"
+	bootEnvChoiceOff = "off"
+)
 
 // The statuses the Settings row shows.
 const (
@@ -218,32 +235,59 @@ func bootEnvActive(valid [2]bool, serial [2]byte) int {
 	return 0
 }
 
-// bootEnvRewrite is c with the value of e (one of its settings) replaced by
-// value — the same length, so every other byte stays where it was — the serial
-// set and the checksum recomputed: the bytes for the other copy's partition.
-// It parses the result again and refuses unless it holds the same settings in
-// the same places with only that one changed.
-func bootEnvRewrite(c bootEnvCopy, e bootEnvEntry, value string, serial byte) ([]byte, error) {
-	switch {
-	case value == e.Value:
-		return nil, errors.New("nothing to change")
-	case len(value) != len(e.Value) || strings.IndexByte(value, 0) >= 0:
-		return nil, fmt.Errorf("%w (the new value must be as long as %q)", errBootEnvFormat, e.Value)
-	case len(c.Raw) != c.Size || e.At < bootEnvHeader || e.At+len(e.Value) > c.Size ||
-		string(c.Raw[e.At:e.At+len(e.Value)]) != e.Value:
-		return nil, fmt.Errorf("%w (the setting is not where it was read)", errBootEnvFormat)
-	}
-	out := append([]byte(nil), c.Raw...)
-	copy(out[e.At:], value)
-	out[4] = serial
-	binary.LittleEndian.PutUint32(out[:4], crc32.ChecksumIEEE(out[bootEnvHeader:]))
-	back, ok := bootEnvParseCopy(out)
-	if !ok || back.Size != c.Size || back.Serial != serial {
-		return nil, errors.New("the new settings do not check out")
+// bootEnvChange is one setting's new value, by its place in the settings list.
+type bootEnvChange struct {
+	Index int
+	Value string
+}
+
+// bootEnvRewriteMany is c with the values in changes replaced, the serial set
+// and the checksum recomputed: the bytes for the other copy's partition. The
+// values may have new lengths. It parses the result again and refuses unless
+// it holds the same settings in the same order with only those changed.
+func bootEnvRewriteMany(c bootEnvCopy, changes []bootEnvChange, serial byte) ([]byte, error) {
+	if len(c.Raw) != c.Size || c.Size <= bootEnvHeader {
+		return nil, fmt.Errorf("%w (no settings to read)", errBootEnvFormat)
 	}
 	before, err := bootEnvEntries(c)
 	if err != nil {
 		return nil, err
+	}
+	byIndex := make(map[int]string, len(changes))
+	for _, ch := range changes {
+		if ch.Index < 0 || ch.Index >= len(before) {
+			return nil, fmt.Errorf("%w (setting %d is not there)", errBootEnvFormat, ch.Index)
+		}
+		if strings.IndexByte(ch.Value, 0) >= 0 {
+			return nil, fmt.Errorf("%w (a value holds a zero byte)", errBootEnvFormat)
+		}
+		byIndex[ch.Index] = ch.Value
+	}
+	if len(byIndex) == 0 {
+		return nil, errors.New("nothing to change")
+	}
+	body := make([]byte, 0, c.Size-bootEnvHeader)
+	for i, e := range before {
+		value := e.Value
+		if newValue, ok := byIndex[i]; ok {
+			value = newValue
+		}
+		body = append(body, e.Name...)
+		body = append(body, '=')
+		body = append(body, value...)
+		body = append(body, 0)
+	}
+	body = append(body, 0)
+	if len(body) > c.Size-bootEnvHeader {
+		return nil, fmt.Errorf("%w (the settings are too long for their %d bytes)", errBootEnvFormat, c.Size)
+	}
+	out := make([]byte, c.Size)
+	out[4] = serial
+	copy(out[bootEnvHeader:], body)
+	binary.LittleEndian.PutUint32(out[:4], crc32.ChecksumIEEE(out[bootEnvHeader:]))
+	back, ok := bootEnvParseCopy(out)
+	if !ok || back.Size != c.Size || back.Serial != serial {
+		return nil, errors.New("the new settings do not check out")
 	}
 	after, err := bootEnvEntries(back)
 	if err != nil {
@@ -255,21 +299,102 @@ func bootEnvRewrite(c bootEnvCopy, e bootEnvEntry, value string, serial byte) ([
 	changed := 0
 	for i := range before {
 		b, a := before[i], after[i]
-		if a.Name != b.Name || a.At != b.At {
+		if a.Name != b.Name {
 			return nil, errors.New("the new settings moved a setting")
 		}
-		if a.Value == b.Value {
+		want, ok := byIndex[i]
+		if !ok {
+			if a.Value != b.Value {
+				return nil, fmt.Errorf("the new settings changed %s", b.Name)
+			}
 			continue
 		}
-		if b.At != e.At || a.Value != value {
+		if a.Value != want {
 			return nil, fmt.Errorf("the new settings changed %s", b.Name)
 		}
-		changed++
+		if want != b.Value {
+			changed++
+		}
 	}
-	if changed != 1 {
-		return nil, errors.New("the new settings did not change the log level")
+	if changed == 0 {
+		return nil, errors.New("nothing to change")
 	}
 	return out, nil
+}
+
+// bootEnvRewrite is bootEnvRewriteMany for one setting found in c.
+func bootEnvRewrite(c bootEnvCopy, e bootEnvEntry, value string, serial byte) ([]byte, error) {
+	if value == e.Value {
+		return nil, errors.New("nothing to change")
+	}
+	entries, err := bootEnvEntries(c)
+	if err != nil {
+		return nil, err
+	}
+	for i, cur := range entries {
+		if cur.At == e.At && cur.Name == e.Name {
+			return bootEnvRewriteMany(c, []bootEnvChange{{Index: i, Value: value}}, serial)
+		}
+	}
+	return nil, fmt.Errorf("%w (the setting is not where it was read)", errBootEnvFormat)
+}
+
+// bootEnvSlowArg reports whether a kernel argument is one of the slow debug
+// options Silent boot removes.
+func bootEnvSlowArg(word string) bool {
+	key := word
+	if i := strings.IndexByte(word, '='); i >= 0 {
+		key = word[:i]
+	}
+	return slices.Contains(bootEnvSlowArgs, key)
+}
+
+// bootEnvStripSlowArgs removes the slow debug options from a kernel command
+// line, keeping the other arguments in order.
+func bootEnvStripSlowArgs(args string) string {
+	words := strings.Fields(args)
+	out := make([]string, 0, len(words))
+	for _, w := range words {
+		if !bootEnvSlowArg(w) {
+			out = append(out, w)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// bootEnvQuietValue returns value with slow debug options removed from a
+// setting that builds the kernel command line (bootargs itself or a
+// "setenv bootargs …" step in another setting).
+func bootEnvQuietValue(name, value string) (string, bool) {
+	if name == "bootargs" {
+		stripped := bootEnvStripSlowArgs(value)
+		return stripped, stripped != value
+	}
+	segments := strings.Split(value, ";")
+	changed := false
+	for i, seg := range segments {
+		trimmed := strings.TrimLeft(seg, " \t")
+		words := strings.Fields(trimmed)
+		if len(words) < 2 || words[0] != "setenv" || words[1] != "bootargs" {
+			continue
+		}
+		args := ""
+		if len(words) > 2 {
+			args = strings.Join(words[2:], " ")
+		}
+		stripped := bootEnvStripSlowArgs(args)
+		if stripped == args {
+			continue
+		}
+		lead := seg[:len(seg)-len(trimmed)]
+		if stripped == "" {
+			segments[i] = lead + "setenv bootargs"
+		} else {
+			segments[i] = lead + "setenv bootargs " + stripped
+		}
+		changed = true
+	}
+	return strings.Join(segments, ";"), changed
 }
 
 // bootEnvPassesLevel reports whether a kernel command line the environment
@@ -370,9 +495,11 @@ type bootEnvPlan struct {
 	Size   int
 	Active int // the copy U-Boot loads
 	// Level is the loglevel setting in the loaded copy; Passes, whether a
-	// bootargs step hands it on.
-	Level  bootEnvEntry
-	Passes bool
+	// bootargs step hands it on; SlowArgs, whether the command line still
+	// carries a slow debug option Silent boot removes.
+	Level    bootEnvEntry
+	Passes   bool
+	SlowArgs bool
 	// The running kernel's command line: its console level, the last
 	// loglevel= value and how many there were (bootEnvKernelLevel).
 	Kernel     int
@@ -435,6 +562,12 @@ func bootEnvPlanFrom(names, devs [2]string, raw0, raw1 []byte, cmdline string, c
 		return p, fmt.Errorf("%w (%d loglevel settings in %s)", errBootEnvNotDriving, found, p.Names[p.Active])
 	}
 	p.Passes = bootEnvPassesLevel(entries)
+	for _, e := range entries {
+		if _, changed := bootEnvQuietValue(e.Name, e.Value); changed {
+			p.SlowArgs = true
+			break
+		}
+	}
 	p.Kernel = -1
 	if cmdlineOK {
 		p.Kernel, p.KernelLast, p.KernelN = bootEnvKernelLevel(cmdline)
@@ -487,6 +620,20 @@ func bootEnvCanSwitchOn(p bootEnvPlan, st bootEnvState, bootID string) error {
 	return nil
 }
 
+// bootEnvCanStrip is the stricter check for changing a bootloader that already
+// passes loglevel=1: the running kernel must be quiet from this setting.
+func bootEnvCanStrip(p bootEnvPlan) error {
+	switch {
+	case p.KernelLast != bootEnvQuiet:
+		return fmt.Errorf("%w (the running kernel's level %q is not 1)", errBootEnvNotDriving, p.KernelLast)
+	case !p.Passes:
+		return fmt.Errorf("%w (no bootargs step passes ${loglevel} on)", errBootEnvNotDriving)
+	case p.Image:
+		return fmt.Errorf("%w (the kernel image's own command line names a level)", errBootEnvNotDriving)
+	}
+	return nil
+}
+
 // bootEnvClassify names the row's status. err explains Unavailable; for On it
 // is errBootEnvAlreadyQuiet when the kernel was quiet without the setting.
 func bootEnvClassify(p bootEnvPlan, st bootEnvState, bootID string) (string, error) {
@@ -527,15 +674,27 @@ var errBootEnvAlreadyQuiet = errors.New("the kernel already starts quietly")
 // itself, for the log of a write a power cut stopped (harmless: U-Boot kept
 // loading the other copy).
 type bootEnvState struct {
-	Version   int       `json:"version"`
-	Original  string    `json:"original,omitempty"`
-	Model     string    `json:"model,omitempty"`
-	Parts     []string  `json:"parts,omitempty"`
-	Size      int       `json:"size,omitempty"`
-	Backups   []string  `json:"backups,omitempty"`
-	WroteBoot string    `json:"wroteBoot,omitempty"`
-	Writing   string    `json:"writing,omitempty"`
-	ChangedAt time.Time `json:"changedAt"`
+	Version   int            `json:"version"`
+	Original  string         `json:"original,omitempty"`
+	Model     string         `json:"model,omitempty"`
+	Parts     []string       `json:"parts,omitempty"`
+	Size      int            `json:"size,omitempty"`
+	Backups   []string       `json:"backups,omitempty"`
+	WroteBoot string         `json:"wroteBoot,omitempty"`
+	Writing   string         `json:"writing,omitempty"`
+	ChangedAt time.Time      `json:"changedAt"`
+	Choice    string         `json:"choice,omitempty"`
+	Restore   []bootEnvSaved `json:"restore,omitempty"`
+}
+
+// bootEnvSaved is one setting Silent boot changed: where it is, its value
+// before the change and the value JukaHub wrote, so switching off puts the
+// bootloader's own setting back only if it still holds what was written.
+type bootEnvSaved struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Wrote string `json:"wrote"`
 }
 
 // Overridable for tests and the other platforms: whether this device has a
@@ -660,9 +819,29 @@ func bootEnvWriteBackup(dir, part string, data []byte) (string, error) {
 
 // ── Switching ────────────────────────────────────────────────────────────
 
-// bootEnvSwitch sets the bootloader's level to 1 (on) or back to the level it
-// had (off), and returns the message for the toast. See the file comment for
-// what is checked; the copy U-Boot loads is never written.
+// bootEnvQuietChanges lists the settings to change for a quieter boot: the
+// loglevel setting when its index is given, and any kernel command line that
+// still carries a slow debug option.
+func bootEnvQuietChanges(entries []bootEnvEntry, levelIdx int) []bootEnvChange {
+	var changes []bootEnvChange
+	if levelIdx >= 0 {
+		changes = append(changes, bootEnvChange{Index: levelIdx, Value: bootEnvQuiet})
+	}
+	for i, e := range entries {
+		if i == levelIdx {
+			continue
+		}
+		if value, changed := bootEnvQuietValue(e.Name, e.Value); changed {
+			changes = append(changes, bootEnvChange{Index: i, Value: value})
+		}
+	}
+	return changes
+}
+
+// bootEnvSwitch sets the bootloader's level to 1 and removes slow kernel debug
+// options (on), or puts the bootloader's own settings back (off), and returns
+// the message for the toast. See the file comment for what is checked; the
+// copy U-Boot loads is never written.
 func bootEnvSwitch(on bool) (string, error) {
 	if !bootEnvSupportedFn() {
 		return "", errBootEnvUnsupported
@@ -677,22 +856,95 @@ func bootEnvSwitch(on bool) (string, error) {
 	}
 	model := string(DetectDevice())
 	bootID := strings.TrimSpace(bootOSBootIDFn())
-	value := bootEnvQuiet
+	entries, err := bootEnvEntries(p.Copies[p.Active])
+	if err != nil {
+		return "", err
+	}
+	levelIdx := -1
+	for i, e := range entries {
+		if e.Name == bootEnvVar && e.At == p.Level.At {
+			levelIdx = i
+			break
+		}
+	}
+	if levelIdx < 0 {
+		return "", fmt.Errorf("%w (the loglevel setting is not where it was read)", errBootEnvFormat)
+	}
+	var changes []bootEnvChange
+	saved := append([]bootEnvSaved(nil), st.Restore...)
 	if on {
 		if p.Level.Value == bootEnvQuiet {
-			return "Silent boot is already on", nil
+			if !p.SlowArgs {
+				return "Silent boot is already on", nil
+			}
+			if err := bootEnvCanStrip(p); err != nil {
+				return "", err
+			}
+			// An older record has no level entry in its restore list yet.
+			haveLevel := false
+			for _, sv := range saved {
+				if sv.Index == levelIdx {
+					haveLevel = true
+					break
+				}
+			}
+			if !haveLevel {
+				if !bootEnvLevelOK(st.Original) {
+					return "", errors.New("JukaHub did not switch it on here, so it has no level of its own to put back")
+				}
+				saved = append(saved, bootEnvSaved{Index: levelIdx, Name: bootEnvVar, Value: st.Original, Wrote: bootEnvQuiet})
+			}
+		} else {
+			if err := bootEnvCanSwitchOn(p, st, bootID); err != nil {
+				return "", err
+			}
+			// The bootloader is back to stock (a firmware update may have
+			// changed it), so old restore records no longer apply.
+			st.Original = p.Level.Value
+			saved = nil
 		}
-		if err := bootEnvCanSwitchOn(p, st, bootID); err != nil {
-			return "", err
+		changes = bootEnvQuietChanges(entries, levelIdx)
+		have := map[int]int{}
+		for i, sv := range saved {
+			have[sv.Index] = i
+		}
+		for _, ch := range changes {
+			if entries[ch.Index].Value == ch.Value {
+				continue
+			}
+			if j, ok := have[ch.Index]; ok {
+				saved[j].Wrote = ch.Value
+				continue
+			}
+			have[ch.Index] = len(saved)
+			saved = append(saved, bootEnvSaved{Index: ch.Index, Name: entries[ch.Index].Name,
+				Value: entries[ch.Index].Value, Wrote: ch.Value})
 		}
 	} else {
 		if p.Level.Value != bootEnvQuiet {
 			return "Silent boot is already off", nil
 		}
-		if !bootEnvLevelOK(st.Original) || (st.Model != "" && st.Model != model) {
+		if st.Model != "" && st.Model != model {
 			return "", errors.New("JukaHub did not switch it on here, so it has no level of its own to put back")
 		}
-		value = st.Original
+		if len(saved) > 0 {
+			for _, sv := range saved {
+				if sv.Index < 0 || sv.Index >= len(entries) || entries[sv.Index].Name != sv.Name || entries[sv.Index].Value != sv.Wrote {
+					return "", fmt.Errorf("%w (the settings no longer hold what JukaHub wrote)", errBootEnvChanged)
+				}
+				if entries[sv.Index].Value != sv.Value {
+					changes = append(changes, bootEnvChange{Index: sv.Index, Value: sv.Value})
+				}
+			}
+			if len(changes) == 0 {
+				return "Silent boot is already off", nil
+			}
+		} else {
+			if !bootEnvLevelOK(st.Original) {
+				return "", errors.New("JukaHub did not switch it on here, so it has no level of its own to put back")
+			}
+			changes = append(changes, bootEnvChange{Index: levelIdx, Value: st.Original})
+		}
 	}
 	dir, err := bootEnvDataDirFn()
 	if err != nil {
@@ -707,23 +959,23 @@ func bootEnvSwitch(on bool) (string, error) {
 			st.Backups = append(st.Backups, name)
 		}
 	}
-	if on {
-		st.Original = p.Level.Value
-	}
 	op := bootEnvOpOff
+	wantLevel := st.Original
 	if on {
 		op = bootEnvOpOn
+		wantLevel = bootEnvQuiet
+		st.Restore = saved
 	}
 	st.Model, st.Parts, st.Size, st.Writing = model, []string{p.Names[0], p.Names[1]}, p.Size, op
 	target := 1 - p.Active
-	data, err := bootEnvRewrite(p.Copies[p.Active], p.Level, value, p.Copies[p.Active].Serial+1)
+	data, err := bootEnvRewriteMany(p.Copies[p.Active], changes, p.Copies[p.Active].Serial+1)
 	if err != nil {
 		return "", err
 	}
 	if err := bootEnvSaveState(st); err != nil {
 		return "", fmt.Errorf("could not record the change, so nothing was written: %w", err)
 	}
-	logInfo("bootenv", "writing loglevel=%s to %s (U-Boot loads %s): %s", value, p.Names[target], p.Names[p.Active], bootEnvDescribe(p))
+	logInfo("bootenv", "writing loglevel=%s to %s (U-Boot loads %s): %s", wantLevel, p.Names[target], p.Names[p.Active], bootEnvDescribe(p))
 	touched, werr := bootEnvWriteFn(p, target, p.Raw[target], data)
 	if werr == nil {
 		// U-Boot's own rule must now load the new copy, with the new value.
@@ -731,7 +983,7 @@ func bootEnvSwitch(on bool) (string, error) {
 		switch {
 		case lerr != nil:
 			werr = fmt.Errorf("the settings could not be read again: %w", lerr)
-		case q.Active != target || q.Level.Value != value:
+		case q.Active != target || q.Level.Value != wantLevel:
 			werr = fmt.Errorf("U-Boot would still load %s", q.Names[q.Active])
 		}
 	}
@@ -755,14 +1007,22 @@ func bootEnvSwitch(on bool) (string, error) {
 	}
 	st.WroteBoot = bootID
 	st.ChangedAt = bootEnvNow()
+	st.Choice = bootEnvChoiceOn
+	if !on {
+		st.Choice = bootEnvChoiceOff
+		st.Restore = nil
+	}
 	if err := bootEnvSaveState(st); err != nil {
 		logWarn("bootenv", "the change stands, but recording it failed: %v", err)
 	}
-	logInfo("bootenv", "loglevel=%s written to %s and read back; U-Boot loads it from the next start", value, p.Names[target])
+	logInfo("bootenv", "loglevel=%s written to %s and read back; U-Boot loads it from the next start", wantLevel, p.Names[target])
 	if on {
+		if p.Level.Value == bootEnvQuiet {
+			return "Silent boot is on: slow start-up options are off from the next power-on", nil
+		}
 		return "Silent boot is on: the next power-on starts Linux quietly", nil
 	}
-	return "Silent boot is off: the bootloader's own log level is back from the next power-on", nil
+	return "Silent boot is off: the bootloader's own settings are back from the next power-on", nil
 }
 
 // ── Probe ────────────────────────────────────────────────────────────────
@@ -772,6 +1032,7 @@ type bootEnvProbe struct {
 	Status   string
 	Reason   string // why it is unavailable, or a note on On
 	Settable bool   // A twice switches it
+	SlowArgs bool   // a kernel command line still has a slow debug option
 	Detail   string // bootEnvDescribe, for the command line
 	Why      string // the whole error behind Reason, for the command line
 }
@@ -804,7 +1065,7 @@ func bootEnvRunProbe() bootEnvProbe {
 	status, cerr := bootEnvClassify(p, st, strings.TrimSpace(bootOSBootIDFn()))
 	detail := bootEnvDescribe(p)
 	logInfo("bootenv", "%s → %s", detail, status)
-	pr := bootEnvProbe{Status: status, Detail: detail, Settable: cerr == nil}
+	pr := bootEnvProbe{Status: status, Detail: detail, Settable: cerr == nil, SlowArgs: p.SlowArgs}
 	if cerr != nil {
 		logInfo("bootenv", "%v", cerr)
 		pr.Reason, pr.Why = bootEnvReason(cerr), cerr.Error()
@@ -997,19 +1258,31 @@ func bootEnvRowOpen(*Config) {
 	})
 }
 
+// bootEnvAutoApply reports whether the automatic Silent boot should run:
+// on the first start, after a firmware update reset the bootloader settings
+// while the user still wants it on, and to finish removing slow debug options
+// from a bootloader that already passes loglevel=1. A choice the user made
+// to switch it off is never undone.
+func bootEnvAutoApply(st bootEnvState, probe bootEnvProbe) bool {
+	if st.Version == bootEnvStateVersion && st.Choice == bootEnvChoiceOff {
+		return false
+	}
+	if probe.Status == bootEnvStatusOff && probe.Settable {
+		return st.Version != bootEnvStateVersion || st.Choice == bootEnvChoiceOn
+	}
+	return probe.Status == bootEnvStatusOn && probe.Reason == "" && probe.SlowArgs && bootEnvLevelOK(st.Original)
+}
+
 // bootEnvAutoOn switches Silent boot on the first run on a supported TrimUI
-// running stock firmware, when the bootloader's settings allow it. It runs once:
-// once state.json exists, the user's (or a previous) choice stands. It never
-// overwrites a setting the user put back.
+// running stock firmware, when the bootloader's settings allow it. It keeps
+// it on by default after a firmware update unless the user turned it off.
 func bootEnvAutoOn() {
 	if !bootEnvSupportedFn() || jukaosNativeActive() {
 		return
 	}
-	if st := bootEnvLoadState(); st.Version == bootEnvStateVersion {
-		return
-	}
+	st := bootEnvLoadState()
 	probe := bootEnvSafeProbe()
-	if probe.Status != bootEnvStatusOff || !probe.Settable {
+	if !bootEnvAutoApply(st, probe) {
 		return
 	}
 	msg, err := bootEnvSwitch(true)
@@ -1019,7 +1292,6 @@ func bootEnvAutoOn() {
 	}
 	logInfo("bootenv", "auto silent boot: %s", msg)
 }
-
 
 // handleSilentBootCommand runs `JukaHub silent-boot [status|on|off]` for an
 // SSH shell: the same check and switch as Settings → General → Silent boot.

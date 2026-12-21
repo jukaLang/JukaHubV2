@@ -77,6 +77,7 @@ extern void androidrt_canvas_frameMark(int l, int t, int r, int b);
 extern void androidrt_activity_pumpFrameNow(void);
 extern void androidrt_activity_pumpInput(void);
 extern void androidrt_jobsPump(void);
+extern void androidrt_activityStartPending(void);
 extern int androidrt_activity_viewRectByText(const char *text, int *l, int *t, int *r, int *b);
 extern int androidrt_activity_viewRectByClass(const char *simple, int nth, int *l, int *t, int *r, int *b);
 extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
@@ -612,6 +613,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     limit = seconds == 0 ? -1 : (long)seconds * 100;
     if (jcfg && jcfg->panelW > 0 && jcfg->panelH > 0) androidrt_canvas_resize(jcfg->panelW, jcfg->panelH);
     runner->running = 1;
+    apak_jniMarkActivityThread();
     fprintf(stderr, "[androidrt] lifecycle: Java activity, running onCreate through the DEX interpreter\n");
     failed = apak_dexvmStartActivity() != 0;
     if (failed)
@@ -630,6 +632,7 @@ static int runJavaActivity(ActivityRunner *runner) {
         apak_jniZoneDrain();
         apak_jniPump();
         androidrt_jobsPump();
+        androidrt_activityStartPending();
         /* Input first, then the Choreographer callbacks: a game's doFrame()
          * reads the input state the events just set, as Android's VSYNC
          * dispatch does. */

@@ -14,9 +14,43 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+// cardReadErrorReader stands in for a file the card cannot read.
+type cardReadErrorReader struct{ err error }
+
+func (r cardReadErrorReader) ReadAt([]byte, int64) (int, error) { return 0, r.err }
+
+// A card input/output error is reported as a card problem, not as a damaged
+// core file, and the diagnosis does not promise a replacement.
+func TestCoreCardReadErrorIsNotDamage(t *testing.T) {
+	err := &os.PathError{Op: "read", Path: "/mnt/SDCARD/RetroArch/.retroarch/cores/mgba_libretro.so", Err: syscall.EIO}
+	got := elfDamageProblem(cardReadErrorReader{err})
+	if !coreProblemCardRead(got) {
+		t.Fatalf("card read error = %q, want the card problem", got)
+	}
+	if strings.Contains(got, "its file is damaged") {
+		t.Fatalf("card read error called damaged: %q", got)
+	}
+	issue := gameDiagCoreLoadIssue("mgba", err.Path, got)
+	if issue.Level != int(gameDiagSure) || !strings.Contains(issue.Title, "SD card could not read") {
+		t.Errorf("issue = %+v", issue)
+	}
+	if strings.Contains(issue.Title, "cannot load on this device") {
+		t.Errorf("card error would start a core fix: %+v", issue)
+	}
+	if !strings.Contains(issue.Detail, "repair its filesystem") {
+		t.Errorf("detail lacks card advice: %s", issue.Detail)
+	}
+	if errors.Is(err, syscall.EIO) == false {
+		t.Fatal("test error lost EIO")
+	}
+}
 
 // damageTestELF zeroes the type of the section header that names the section
 // table's strings, which is exactly what Go's ELF reader refused on the card.

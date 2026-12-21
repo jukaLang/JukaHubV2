@@ -900,7 +900,7 @@ func renderStatusBar(renderer *sdl.Renderer, config *Config) {
 		w := sw + pad*2
 		x := tb.startRect.X + tb.startRect.W + SpaceSM
 		y := (barH - sh) / 2
-		warn := sdl.Color{R: 235, G: 170, B: 60, A: 255}
+		warn := ColorWarning
 		fillRoundedRect(renderer, x, y, w, sh, sh/2, WithAlpha(warn, 40))
 		strokeRoundedRect(renderer, x, y, w, sh, sh/2, 1, WithAlpha(warn, 210))
 		renderText(renderer, config, chipFont, label, warn, x+pad, y+(sh-int32(chipFont.Height()))/2)

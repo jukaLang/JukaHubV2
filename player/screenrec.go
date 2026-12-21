@@ -679,8 +679,7 @@ func screenRecQSToggles(toggles []qsToggle) []qsToggle {
 			return toggles
 		}
 	}
-	return append(toggles, qsToggle{Label: "Record screen", Icon: "[C]", Action: qsActionScreenRec,
-		OnColor: sdl.Color{R: 235, G: 80, B: 90, A: 255}})
+	return append(toggles, qsToggle{Label: "Record screen", Icon: "[C]", Action: qsActionScreenRec})
 }
 
 // screenRecQSApply is the switch: on starts recording (a game started
@@ -802,9 +801,9 @@ func screenRecDrawIndicator(renderer *sdl.Renderer) {
 	}
 	y := scaleY(6, screenHeight)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, x, y, w, h, h/2, sdl.Color{R: 18, G: 18, B: 22, A: 215})
+	fillRoundedRect(renderer, x, y, w, h, h/2, WithAlpha(ColorBackground, 215))
 	fillCircle(renderer, x+padX+dot/2, y+h/2, dot/2, ColorDanger)
-	drawText(renderer, font, label, x+padX+dot+gap, y+(h-th)/2, sdl.Color{R: 255, G: 255, B: 255, A: 255}, textAlignLeft)
+	drawText(renderer, font, label, x+padX+dot+gap, y+(h-th)/2, ColorTextPrimary(), textAlignLeft)
 }
 
 func init() {

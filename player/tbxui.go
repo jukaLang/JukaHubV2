@@ -947,7 +947,9 @@ func tbxDrawToggle(renderer *sdl.Renderer, right, cy int32, on bool) sdl.Rect {
 	if on {
 		knobX = r.X + r.W - 15
 	}
-	fillCircle(renderer, knobX, cy, 11, sdl.Color{R: 255, G: 255, B: 255, A: 255})
+	// The knob wears the ink that reads on whichever track it sits on, so the
+	// switch flips cleanly on a light theme's pale glass too.
+	fillCircle(renderer, knobX, cy, 11, contrastText(track))
 	return r
 }
 

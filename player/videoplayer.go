@@ -2530,7 +2530,7 @@ func drawVideoFrameAreaSized(renderer *sdl.Renderer, currentTex *sdl.Texture, vw
 		renderer.Copy(currentTex, src, &dst)
 		return
 	}
-	renderer.SetDrawColor(8, 10, 16, 220)
+	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 220)
 	renderer.FillRect(&sdl.Rect{X: x, Y: y, W: w, H: h})
 	renderSpinner(renderer, x+w/2, y+h/2, 40, ColorTextPrimary())
 }

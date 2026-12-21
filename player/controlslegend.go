@@ -330,7 +330,7 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 		for _, h := range s.Rows {
 			renderText(renderer, config, font, hintKeyFor(h.Button, h.Label), accentColor, x, y)
 			renderText(renderer, config, font, ellipsize(font, h.Label, labelW),
-				sdl.Color{R: 200, G: 210, B: 230, A: 220}, labelX, y)
+				WithAlpha(ColorTextSecondary(), 220), labelX, y)
 			y += rowH
 		}
 	}
@@ -342,6 +342,6 @@ func renderControlsLegend(renderer *sdl.Renderer, config *Config) {
 	}
 	hw, _, _ := measureUIText(font, hint)
 	renderText(renderer, config, font, hint,
-		sdl.Color{R: 90, G: 100, B: 125, A: 190},
+		WithAlpha(ColorTextMuted(), 190),
 		cardX+(cardW-int32(hw))/2, cardY+cardH-fontH-12)
 }

@@ -1,9 +1,10 @@
 #!/bin/sh
 APP=@APP_DIR@
-[ -f "$APP/os/os.json" ] && grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$APP/os/os.json" 2>/dev/null || exit 0
+[ -f /mnt/SDCARD/System/starts/jukahub-autostart.sh ] || exit 0
 [ ! -e "$APP/.autostart-pending" ] || exit 0
 [ ! -e "$APP/.autostart-keep-menu" ] || exit 0
-grep -q '"fastBoot"[[:space:]]*:[[:space:]]*false' "$APP/os/os.json" 2>/dev/null && exit 0
+grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$APP/os/os.json" 2>/dev/null &&
+    grep -q '"fastBoot"[[:space:]]*:[[:space:]]*false' "$APP/os/os.json" 2>/dev/null && exit 0
 (
     trap '' HUP
     CPU=/sys/devices/system/cpu/cpufreq/policy0

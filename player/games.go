@@ -153,7 +153,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 		if covered {
 			bandH := min(74, cardH-8)
 			bandY := cy + cardH - 4 - bandH
-			fillRoundedRect(renderer, cx+4, bandY, cardW-8, bandH, 0, WithAlpha(sdl.Color{R: 8, G: 12, B: 22, A: 255}, 200))
+			fillRoundedRect(renderer, cx+4, bandY, cardW-8, bandH, 0, WithAlpha(ColorBackground, 200))
 			textY = bandY + 10
 		}
 
@@ -172,8 +172,9 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 			nameCol := ColorTextPrimary()
 			nameX := cx + 80
 			if covered {
-				// White on the dark band, light theme or not.
-				nameCol, nameX = sdl.Color{R: 245, G: 248, B: 255, A: 255}, cx+20
+				// The band's own ink, so the name still reads when the page
+				// is light and the band a pale wash.
+				nameCol, nameX = ColorTextPrimary(), cx+20
 			}
 			if focused {
 				nameCol = getAccentColor(config)
@@ -185,7 +186,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 		if smallFont != nil {
 			descX, descCol := cx+80, ColorTextSecondary()
 			if covered {
-				descX, descCol = cx+20, sdl.Color{R: 214, G: 222, B: 236, A: 255}
+				descX, descCol = cx+20, ColorTextSecondary()
 			}
 			desc := ellipsize(smallFont, g.desc, cardW-(descX-cx)-20)
 			drawText(renderer, smallFont, desc, descX, textY+32, descCol, textAlignLeft)
@@ -619,7 +620,7 @@ func renderSnake(renderer *sdl.Renderer, config *Config) {
 	foodX := offsetX + int32(snakeFood.x)*snakeCellSz
 	foodY := offsetY + int32(snakeFood.y)*snakeCellSz
 	fillRoundedRect(renderer, foodX+2, foodY+2, int32(snakeCellSz)-4, int32(snakeCellSz)-4, 6,
-		FocusInk(sdl.Color{R: 220, G: 50, B: 50, A: 255}))
+		FocusInk(ColorDanger))
 
 	// Snake body
 	for i, s := range snakeBody {
@@ -903,7 +904,7 @@ func renderTetris(renderer *sdl.Renderer, config *Config) {
 				cx := offsetX + int32(x)*tetrisCell
 				cy := offsetY + int32(y)*tetrisCell
 				fillRoundedRect(renderer, cx+1, cy+1, int32(tetrisCell)-2, int32(tetrisCell)-2, 3,
-					sdl.Color{R: 100, G: 120, B: 160, A: 255})
+					ColorSurfaceRaised)
 			}
 		}
 	}
@@ -1192,17 +1193,18 @@ func render2048(renderer *sdl.Renderer, config *Config) {
 
 			bg := g2048Colors[val]
 			if bg == (sdl.Color{}) {
-				bg = sdl.Color{R: 60, G: 53, B: 46, A: 255}
+				// An empty cell is the page's own raised surface rather than a
+				// fixed brown, so the board sits in the theme like the rest.
+				bg = ColorSurfaceRaised
 			}
 			fillRoundedRect(renderer, cx+2, cy+2, int32(g2048Cell)-4, int32(g2048Cell)-4, 6, bg)
 
 			if val != 0 && font != nil {
 				text := fmt.Sprintf("%d", val)
 				tw, th, _ := font.SizeUTF8(text) // i18n-raw-content
-				textCol := sdl.Color{R: 249, G: 246, B: 242, A: 255}
-				if val <= 4 {
-					textCol = sdl.Color{R: 119, G: 110, B: 101, A: 255}
-				}
+				// The tile's own ink: dark on the pale low tiles, light on the
+				// deep high ones, whichever way the palette runs.
+				textCol := contrastText(bg)
 				drawTextRaw(renderer, font, text,
 					cx+(int32(g2048Cell)-int32(tw))/2,
 					cy+(int32(g2048Cell)-int32(th))/2,
@@ -1350,7 +1352,7 @@ func renderPong(renderer *sdl.Renderer, config *Config) {
 	// Ball
 	bx := offsetX + int32(pongBall.x)
 	by := offsetY + int32(pongBall.y)
-	ball := FocusInk(sdl.Color{R: 255, G: 255, B: 255, A: 255})
+	ball := ColorTextPrimary()
 	renderer.SetDrawColor(ball.R, ball.G, ball.B, ball.A)
 	renderer.FillRect(&sdl.Rect{X: bx - pongBallR, Y: by - pongBallR, W: pongBallR * 2, H: pongBallR * 2})
 
@@ -1869,7 +1871,7 @@ func renderMinesweeper(renderer *sdl.Renderer, config *Config) {
 			} else if msFlagged[y][x] && small != nil {
 				fw, fh, _ := measureUIText(small, "F")
 				drawText(renderer, small, "F", px+(msCellSz-int32(fw))/2, py+(msCellSz-int32(fh))/2,
-					sdl.Color{R: 240, G: 190, B: 80, A: 255}, textAlignLeft)
+					FocusInk(ColorWarning), textAlignLeft)
 			}
 		}
 	}

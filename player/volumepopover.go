@@ -366,7 +366,9 @@ func renderVolumePopover(renderer *sdl.Renderer, config *Config) {
 	}
 	cx, cy := t.X+fw, t.Y+t.H/2
 	r := volumeKnobR
-	fillRoundedRect(renderer, cx-r, cy-r, 2*r, 2*r, r, sdl.Color{R: 245, G: 248, B: 252, A: 255})
+	// The knob is the ink that reads on the accent track, not a fixed white
+	// that sat pale on the Light preset's own track.
+	fillRoundedRect(renderer, cx-r, cy-r, 2*r, 2*r, r, contrastText(accent))
 	strokeRoundedRect(renderer, cx-r-3, cy-r-3, 2*r+6, 2*r+6, r+3, 2, accent)
 
 	muteLabel := "Mute"

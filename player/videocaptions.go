@@ -652,8 +652,11 @@ func capRender(renderer *sdl.Renderer, config *Config, x, y, w, h int32, seconds
 	}
 	radius := min32(lineH/2, max32(4, fh/5))
 	edge := max32(1, fh/24)
-	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
-	shade := sdl.Color{R: 0, G: 0, B: 0, A: 210}
+	// The caption ink follows the theme, with an outline of its opposite, so a
+	// light theme's dark captions get a pale halo over a bright frame instead
+	// of the fixed white-on-black that ignored the palette.
+	white := ColorTextPrimary()
+	shade := contrastText(ColorTextPrimary())
 	noteSide, _ := capNoteSize(font)
 	for i, line := range lines {
 		ly := top + int32(i)*step
@@ -662,22 +665,23 @@ func capRender(renderer *sdl.Renderer, config *Config, x, y, w, h int32, seconds
 			lx = x + padX + 2
 		}
 		if boxed {
-			fillRoundedRect(renderer, lx-padX, ly, line.w+2*padX, lineH, radius, sdl.Color{R: 8, G: 8, B: 8, A: 190})
+			fillRoundedRect(renderer, lx-padX, ly, line.w+2*padX, lineH, radius, WithAlpha(ColorBackground, 190))
 		}
 		tx, ty := lx, ly+padY
 		for _, r := range line.runs {
 			tx += r.lead
 			if r.note > 0 {
-				capDrawNotes(renderer, r.note, tx, ty+(fh-noteSide)/2, noteSide, boxed, edge)
+				capDrawNotes(renderer, r.note, tx, ty+(fh-noteSide)/2, noteSide, boxed, edge, white)
 				tx += r.w
 				continue
 			}
 			ry := ty + asc - int32(r.face.Ascent())
 			if !boxed {
-				// An outline all round keeps white letters readable over snow
+				// An outline all round keeps the letters readable over snow
 				// or a white wall: eight offsets, not four.
+				outline := WithAlpha(shade, 210)
 				for _, d := range [8][2]int32{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}} {
-					drawTextRaw(renderer, r.face, r.text, tx+d[0]*edge, ry+d[1]*edge, shade, textAlignLeft)
+					drawTextRaw(renderer, r.face, r.text, tx+d[0]*edge, ry+d[1]*edge, outline, textAlignLeft)
 				}
 			}
 			drawTextRaw(renderer, r.face, r.text, tx, ry, white, textAlignLeft)
@@ -688,14 +692,15 @@ func capRender(renderer *sdl.Renderer, config *Config, x, y, w, h int32, seconds
 
 // capDrawNotes draws count music notes from x, the icon set's note side px
 // square: Inter has no ♪.
-func capDrawNotes(renderer *sdl.Renderer, count int, x, y, side int32, boxed bool, edge int32) {
+func capDrawNotes(renderer *sdl.Renderer, count int, x, y, side int32, boxed bool, edge int32, ink sdl.Color) {
 	room := max32(1, side/6)
 	for i := 0; i < count; i++ {
 		r := sdl.Rect{X: x + int32(i)*(side+room), Y: y, W: side, H: side}
 		if !boxed {
-			drawHomeGlyphTinted(renderer, "music", sdl.Rect{X: r.X + edge, Y: r.Y + edge, W: side, H: side}, sdl.Color{A: 210})
+			// The same halo the letters wear, in the outline's own colour.
+			drawHomeGlyphTinted(renderer, "music", sdl.Rect{X: r.X + edge, Y: r.Y + edge, W: side, H: side}, WithAlpha(contrastText(ink), 210))
 		}
-		drawHomeGlyphTinted(renderer, "music", r, sdl.Color{R: 255, G: 255, B: 255, A: 255})
+		drawHomeGlyphTinted(renderer, "music", r, ink)
 	}
 }
 
@@ -715,8 +720,8 @@ func capDrawPending(renderer *sdl.Renderer, config *Config, msg string, cx, bott
 	glyph := th
 	pw, ph := 14+glyph+8+tw+14, th+12
 	px0, py0 := cx-pw/2, bottom-ph
-	fillRoundedRect(renderer, px0, py0, pw, ph, ph/2, sdl.Color{R: 8, G: 8, B: 8, A: 150})
-	ink := sdl.Color{R: 210, G: 220, B: 228, A: 230}
+	fillRoundedRect(renderer, px0, py0, pw, ph, ph/2, WithAlpha(ColorBackground, 150))
+	ink := WithAlpha(ColorTextPrimary(), 230)
 	drawHomeGlyphTinted(renderer, "subtitles", sdl.Rect{X: px0 + 14, Y: py0 + (ph-glyph)/2, W: glyph, H: glyph}, ink)
 	drawText(renderer, font, msg, px0+14+glyph+8, py0+(ph-th)/2, ink, textAlignLeft)
 	requestFrameEvery(250)

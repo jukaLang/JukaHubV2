@@ -532,7 +532,7 @@ func gmPickDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, 2, accent)
 		}
 		box := sdl.Rect{X: row.X + pad/2, Y: row.Y + pad/2, W: thumbW, H: thumbH}
-		well := sdl.Color{R: 0, G: 0, B: 0, A: 90}
+		well := WithAlpha(ColorBackground, 90)
 		fillRoundedRect(renderer, box.X, box.Y, box.W, box.H, 6, well)
 		if tex := gmPick.tex[i]; tex != nil {
 			dst := gaFit(gmPick.texW[i], gmPick.texH[i], box.W, box.H)

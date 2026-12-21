@@ -661,7 +661,7 @@ func renderMusicPEQPanel(renderer *sdl.Renderer, config *Config) {
 	musicPEQLayout.hint = sdl.Rect{X: panel.X, Y: hintY, W: panel.W, H: int32(font.Height())}
 
 	midY := panel.Y + 96 + 84
-	renderer.SetDrawColor(255, 255, 255, 26)
+	renderer.SetDrawColor(ColorTextPrimary().R, ColorTextPrimary().G, ColorTextPrimary().B, 26)
 	renderer.FillRect(&sdl.Rect{X: panel.X + 24, Y: midY, W: panel.W - 48, H: 1})
 
 	for band := 0; band < musicPEQBands; band++ {

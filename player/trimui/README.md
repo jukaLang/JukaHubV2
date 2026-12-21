@@ -164,9 +164,10 @@ identical — a test rejects the build if they differ.
 libraries for games, drivers built for this kernel, a few system values) in a
 private mount namespace and a RAM journal. The power card's Exit becomes
 **Return to CrossMix**, and holding **Select or B** through the boot animation
-starts the stock menu for that boot. On verified stock Smart Pro firmware,
-**Boot into JukaHub OS** also installs reversible speed hooks in the writable
-startup files; turning it off restores them. The stock bootloader and kernel
+starts the stock menu for that boot. On verified stock Smart Pro and Smart Pro S
+firmware, **Start JukaHub at login** (also turned on by **Boot into JukaHub OS**)
+installs reversible speed hooks in the writable startup files; switching it off
+restores them. The stock bootloader and kernel
 remain. Layer format, what is touched, and recovery:
 [docs/JUKAHUB_OS.md](../../docs/JUKAHUB_OS.md).
 

@@ -30,9 +30,9 @@ package main
 // Voice command page, Chat's microphone or voice shortcuts (micOpen calls
 // hjYield), Juka speaking, an alarm, sleep, the screensaver or a dark
 // screen, a video or music playing, the keyboard open, the first-run tour,
-// and memory under sttServeStartAvail. The stick lights' Microphone mode
-// (ledmic.go) follows the wake word's own reading while it holds the
-// microphone.
+// Battery Saver (the power mode or the low-battery one), and memory under
+// sttServeStartAvail. The stick lights' Microphone mode (ledmic.go) follows
+// the wake word's own reading while it holds the microphone.
 //
 // Cost on the Smart Pro (estimates, see docs/VOICE.md): the recognizer stays
 // loaded while the wake word is on (about 100-150 MB of the 1 GB); in a quiet
@@ -256,6 +256,8 @@ func hjBlocked(config *Config, inGame bool, now time.Time) string {
 		return "media is playing"
 	case virtualKeyboardActive, onboarding.active, startupLocked():
 		return "a screen needs the buttons"
+	case currentPowerMode(config) == PowerModeBatterySaver || batterySaverActive:
+		return "battery saver is on"
 	case !hj.memOK:
 		return "memory is low"
 	}

@@ -32,13 +32,8 @@ const appDir = cardDir + "/Apps/JukaHub"
 
 // runLauncher runs JukaHub until it quits for good; then process 1 shuts down.
 func (b *booter) runLauncher() {
-	// JukaHub needs the writable /etc.
-	if b.rwDone != nil {
-		select {
-		case <-b.rwDone:
-		case <-time.After(5 * time.Second):
-		}
-	}
+	// JukaHub only reads /etc before its first frame. The writable copies
+	// finish beside it; the hardware daemons and radios wait for them.
 	logPath := dataDir + "/boot.log"
 	launchUp := bootNow()
 	// The folders exist after the first boot.

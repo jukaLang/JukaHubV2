@@ -691,10 +691,10 @@ func saverDrawWakeHints(renderer *sdl.Renderer, config *Config, tick uint64, now
 	switch {
 	case screensaverBackdropNotice(now):
 		icon = "check"
-		lineInk = sdl.Color{R: 96, G: 206, B: 140, A: 255}
+		lineInk = TextInk(ColorSuccess)
 	case screensaverBackdropArmed(now):
 		icon = "warning"
-		lineInk = sdl.Color{R: 236, G: 178, B: 74, A: 255}
+		lineInk = TextInk(ColorWarning)
 	}
 	m := saverChipSize()
 	font := saverChipFont(config)

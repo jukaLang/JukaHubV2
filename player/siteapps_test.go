@@ -69,18 +69,33 @@ func TestSiteAppMobileIdentity(t *testing.T) {
 	facebook, _ := url.Parse("https://m.facebook.com/")
 	other, _ := url.Parse("https://example.com/")
 
-	for _, target := range []*url.URL{instagram, facebook} {
+	for _, target := range []*url.URL{instagram} {
 		h := http.Header{}
 		browserChromePageIdentity(h, nil, target)
 		if h.Get("User-Agent") != browserChromeMobileUserAgent || h.Get("Sec-CH-UA-Mobile") != "?1" {
 			t.Errorf("%s identity = UA %q, Mobile %q; want mobile", target, h.Get("User-Agent"), h.Get("Sec-CH-UA-Mobile"))
 		}
 	}
-	// A subresource from an Instagram page to its image host stays mobile too.
 	h := http.Header{}
+	browserChromePageIdentity(h, nil, facebook)
+	if h.Get("User-Agent") != browserFacebookMobileUserAgent || h.Get("Sec-CH-UA") != "" || h.Get("Sec-CH-UA-Mobile") != "" || h.Get("Sec-CH-UA-Platform") != "" {
+		t.Errorf("%s identity = UA %q, hints %q/%q/%q; want classic mobile Chrome without client hints", facebook, h.Get("User-Agent"), h.Get("Sec-CH-UA"), h.Get("Sec-CH-UA-Mobile"), h.Get("Sec-CH-UA-Platform"))
+	}
+	// A subresource from an Instagram page to its image host stays mobile too.
+	h = http.Header{}
 	browserChromePageIdentity(h, instagram, other)
 	if h.Get("User-Agent") != browserChromeMobileUserAgent {
 		t.Errorf("subresource of Instagram page got desktop UA")
+	}
+	h = http.Header{}
+	browserChromePageIdentity(h, facebook, other)
+	if h.Get("User-Agent") != browserFacebookMobileUserAgent {
+		t.Errorf("subresource of Facebook page got UA %q, want classic mobile Chrome", h.Get("User-Agent"))
+	}
+	h = http.Header{}
+	browserChromePageIdentity(h, instagram, facebook)
+	if h.Get("User-Agent") != browserChromeMobileUserAgent {
+		t.Errorf("Instagram request to Facebook got UA %q, want Instagram mobile Chrome", h.Get("User-Agent"))
 	}
 	h = http.Header{}
 	browserChromePageIdentity(h, other, other)
@@ -92,12 +107,14 @@ func TestSiteAppMobileIdentity(t *testing.T) {
 func TestSiteAppScriptEnvironment(t *testing.T) {
 	instagram, _ := url.Parse("https://www.instagram.com/")
 	other, _ := url.Parse("https://example.com/")
+	facebook, _ := url.Parse("https://m.facebook.com/")
 	for _, tc := range []struct {
 		u        *url.URL
 		wantUA   string
 		wantPlat string
 	}{
 		{instagram, browserChromeMobileUserAgent, "Linux armv8l"},
+		{facebook, browserFacebookMobileUserAgent, "Linux armv8l"},
 		{other, webJSUserAgent, webJSPlatform()},
 	} {
 		s := &webJSSession{page: tc.u}

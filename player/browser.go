@@ -184,6 +184,15 @@ func browserSceneElements(config *Config) []Element {
 		// security headers (brw_siteinfo.go). The padlock in the address bar,
 		// `i` and the Select menu's Site info open the same sheet.
 		{"Info", "browser_site_info"},
+		// Print writes the page on screen to a PDF in Downloads.
+		{"Print", "browser_print"},
+		{"Reader", "browser_reader_mode"},
+		{"Copy", "browser_copy_text"},
+		{"Offline", "browser_save_offline"},
+		{"Read", "browser_read_aloud"},
+		{"Auto", "browser_auto_scroll"},
+		{"Night", "browser_night_mode"},
+		{"URL", "browser_copy_url"},
 	}
 	// The chips share the content width, but not equally: each one is as wide
 	// as its own word needs to be at this panel's size — measured with the font
@@ -2081,6 +2090,11 @@ func browserSubmitFormValues(config *Config, elem Element, ctrl *webControl, typ
 	if hasSecret && strings.HasPrefix(strings.ToLower(nav.URL), "http://") {
 		showToast("This sign-in form needs an encrypted HTTPS address", ToastWarn())
 		return false
+	}
+	// A sign-in that is being sent is worth remembering, so the next visit can
+	// fill itself instead of making the user type it again on the D-pad.
+	if hasSecret {
+		browserSaveFormPasswords(elem)
 	}
 	PlayActivateSound()
 	browserLoadNavigation(config, elem, nav, true, !post)

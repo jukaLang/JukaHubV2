@@ -1010,7 +1010,7 @@ func gaDrawBackdrop(renderer *sdl.Renderer, dim bool) {
 	full := sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight}
 	_ = renderer.SetClipRect(nil)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
-	setDrawColor(renderer, sdl.Color{R: 8, G: 9, B: 14, A: 255})
+	setDrawColor(renderer, ColorBackground)
 	_ = renderer.FillRect(&full)
 	gaEnsureTexture(renderer)
 	if gaOverlay.tex != nil {
@@ -1019,7 +1019,9 @@ func gaDrawBackdrop(renderer *sdl.Renderer, dim bool) {
 	}
 	if dim {
 		_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-		setDrawColor(renderer, sdl.Color{R: 0, G: 0, B: 0, A: 150})
+		// Washed toward the page rather than blacked out, so a light theme's
+		// dark orb words still read over the picture.
+		setDrawColor(renderer, WithAlpha(ColorBackground, 150))
 		_ = renderer.FillRect(&full)
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)

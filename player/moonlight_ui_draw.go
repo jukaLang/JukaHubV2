@@ -684,7 +684,7 @@ func mlDrawAppsPage(renderer *sdl.Renderer, config *Config, font, medium *ttf.Fo
 			dot := max32(3, smallH/6)
 			badge := sdl.Rect{X: art.X + 6, Y: art.Y + 6, W: lw + 20 + 2*dot, H: smallH + 8}
 			fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, WithAlpha(ColorSurfaceRow, 235))
-			fillCircle(renderer, badge.X+10+dot, badge.Y+badge.H/2, dot, sdl.Color{R: 52, G: 211, B: 153, A: 255})
+			fillCircle(renderer, badge.X+10+dot, badge.Y+badge.H/2, dot, ColorSuccess)
 			renderText(renderer, config, font, label, ToastSuccessInk(), badge.X+14+2*dot, badge.Y+4)
 		}
 		title := ellipsize(font, app.Title, tileW)
@@ -733,7 +733,7 @@ func mlDrawCard(renderer *sdl.Renderer, config *Config, font, medium *ttf.Font, 
 	h += 22
 	box := sdl.Rect{X: card.X + (card.W-w)/2, Y: card.Y + (card.H-h)/2, W: w, H: h}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, sdl.Color{R: 0, G: 0, B: 0, A: 120})
+	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, 18, WithAlpha(ColorBackground, 120))
 	drawOverlayCard(renderer, box)
 	y := box.Y + 24
 	for _, line := range titleLines {

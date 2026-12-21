@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the optional Smart Pro text model in build-root.sh's Ubuntu 20.04 arm64
-# root. The source, model and both licenses are pinned and verified.
+# root. The source, model and their licenses are pinned and verified.
 # llama-server keeps the model loaded between questions (offline_ai_server.go);
 # llama-cli stays in the package as the one-shot fallback.
 #
@@ -17,11 +17,14 @@ set -eu
 
 LLAMA_COMMIT=4762ad7316dcdec20016ab5985fb46a27902204d
 SOURCE_SHA=06b6a3a1c2d12becc05d02c701274ab1f6d033399b4a20a166b919289e19233c
-MODEL_REV=09816acd5d99df7be770d85ea30822623dab342c
-MODEL_NAME=SmolLM2-135M-Instruct-Q4_0.gguf
-MODEL_SHA=bcc3af2849ad6095af57e9b5cd43775256efdc66e306acb529172f92d0c04b03
-MODEL_SIZE=91893088
-APACHE_SHA=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+MODEL_REV=578d134817c19bc48991ccff9a14709d664261cc
+MODEL_NAME=Falcon-H1-Tiny-90M-Instruct-Q4_K_S.gguf
+MODEL_SHA=ae380dab5e4aa3cb32b73809ea4ad610fd89cad66eed4e434075501e1218570a
+MODEL_SIZE=57361024
+# The Falcon 3 TII Falcon License (December 2024), the license the model card
+# links to, kept beside this script so the package always carries it.
+MODEL_LICENSE_SHA=625019e1813724da1c1a29b6878e4da44d882cc388b013815a07fa198487ec75
+MODEL_LICENSE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/Falcon-LLM-License.txt
 
 WORK=$(mktemp -d /tmp/jukahub-llm.XXXXXXXX)
 SERVER_PID=
@@ -57,13 +60,13 @@ SRC="$WORK/llama.cpp-$LLAMA_COMMIT"
 # wrong pin fails the run before the compile instead of after it.
 phase "model $MODEL_NAME"
 MODEL="$WORK/$MODEL_NAME"
-fetch "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/$MODEL_REV/$MODEL_NAME?download=true" \
+fetch "https://huggingface.co/tiiuae/Falcon-H1-Tiny-90M-Instruct-GGUF/resolve/$MODEL_REV/$MODEL_NAME?download=true" \
     "$MODEL" 900
 test "$(wc -c < "$MODEL")" -eq "$MODEL_SIZE"
 printf '%s  %s\n' "$MODEL_SHA" "$MODEL" | sha256sum -c -
 
-fetch 'https://www.apache.org/licenses/LICENSE-2.0.txt' "$WORK/MODEL_LICENSE.txt" 120
-printf '%s  %s\n' "$APACHE_SHA" "$WORK/MODEL_LICENSE.txt" | sha256sum -c -
+test -s "$MODEL_LICENSE"
+printf '%s  %s\n' "$MODEL_LICENSE_SHA" "$MODEL_LICENSE" | sha256sum -c -
 
 phase "configure"
 # Static and CPU-only: the handheld gets two self-contained executables that
@@ -193,7 +196,7 @@ install -m 755 "$BIN" "$OUT/llama-cli"
 install -m 755 "$SERVER" "$OUT/llama-server"
 install -m 644 "$MODEL" "$OUT/$MODEL_NAME"
 install -m 644 "$SRC/LICENSE" "$OUT/LLAMA_LICENSE.txt"
-install -m 644 "$WORK/MODEL_LICENSE.txt" "$OUT/MODEL_LICENSE.txt"
+install -m 644 "$MODEL_LICENSE" "$OUT/MODEL_LICENSE.txt"
 printf 'llama.cpp %s\nmodel %s\nmodel name %s\nsource sha256 %s\nmodel sha256 %s\n' \
     "$LLAMA_COMMIT" "$MODEL_REV" "$MODEL_NAME" "$SOURCE_SHA" "$MODEL_SHA" > "$OUT/BUILDINFO.txt"
 printf 'binary sha256 %s\n' "$(sha256sum "$OUT/llama-cli" | cut -d' ' -f1)" >> "$OUT/BUILDINFO.txt"

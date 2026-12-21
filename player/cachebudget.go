@@ -239,7 +239,7 @@ func (s *byteOrderedStore[K, V]) clear() {
 		}
 	}
 	s.entries = make(map[K]V)
-	s.order = s.order[:0]
+	s.order = nil
 	s.bytes = 0
 }
 

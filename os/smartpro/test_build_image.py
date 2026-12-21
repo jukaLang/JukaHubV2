@@ -296,9 +296,11 @@ class EnvTests(unittest.TestCase):
         self.assertGreater(builder.check_cmdline_length(env, new, STOCK_CMDLINE, extra), len(STOCK_CMDLINE))
         # Never taken over from a stock line, only added when asked for.
         plain = builder.rewrite_args("root=/dev/x initcall_debug log_buf_len=4M "
-                                     "earlyprintk=sunxi-uart,0x05000000", "u", "ext4").split()
+                                     "earlyprintk=sunxi-uart,0x05000000 earlycon slub_debug=1", "u", "ext4").split()
         self.assertNotIn("initcall_debug", plain)
         self.assertFalse(any(word.startswith("earlyprintk=") for word in plain))
+        self.assertNotIn("earlycon", plain)
+        self.assertFalse(any(word.startswith("slub_debug") for word in plain))
         self.assertIn("init=/jukahub/init", plain)
         for bad in ("a b", "x;reboot", "init=/bin/sh", "a,a", ","):
             with self.assertRaises(builder.BuildError):

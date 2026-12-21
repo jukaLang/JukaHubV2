@@ -985,7 +985,7 @@ func castDrawLiveIndicator(renderer *sdl.Renderer) {
 	y := scaleY(6, screenHeight)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	fillRoundedRect(renderer, x, y, w, h, h/2, WithAlpha(ColorDanger, 235))
-	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	white := contrastText(ColorDanger)
 	fillCircle(renderer, x+padX+dot/2, y+h/2, dot/2, white)
 	drawText(renderer, font, label, x+padX+dot+scaleX(6, screenWidth), y+(h-th)/2, white, textAlignLeft)
 }

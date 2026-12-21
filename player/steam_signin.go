@@ -311,7 +311,7 @@ func (s *companionServer) handleSteamReturn(w http.ResponseWriter, r *http.Reque
 	logInfo("steam", "signed in through Steam as %s", id)
 	tbxPost(func() { steamSignedIn("Signed in to Steam") })
 	steamSignInPage(w, http.StatusOK, "Signed in to Steam",
-		"JukaHub is checking your library. If Steam requires a login to show its games, use the Steam app sign-in or add a Web API key on the companion page. JukaHub only keeps your Steam ID, never your password.")
+		"JukaHub is checking your library. If Steam requires a login to show its games, add a Web API key on the companion page or set Game details to Public. JukaHub only keeps your Steam ID, never your password.")
 }
 
 var (

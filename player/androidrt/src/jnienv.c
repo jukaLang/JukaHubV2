@@ -114,6 +114,7 @@ struct ApakJClass {
     int superResolved;
     int phantom;     /* nothing implements it                         */
     int fromApk;     /* the APK's DEX defines it                       */
+    int bootOwned;   /* a Java/Android boot class the runtime already implements */
     char **ifaces;   /* the interfaces the APK's class_def lists        */
     int nifaces, capIfaces;
     int ifacesLoaded;
@@ -2453,6 +2454,12 @@ static void fieldSet(void *o, void *fid, ApakJValue v) {
     if (slot) {
         if (f->type == 'L') {
             ApakJObject *old = (ApakJObject *)slot->l, *nv = obj(v.l);
+            if (old && (uintptr_t)old < 4096) {
+                fprintf(stderr, "[androidrt][jni] BAD field write %s.%s:%s on %s (slot %d old %p nv %p)\n",
+                        f->cls ? f->cls->name : "?", f->name, f->sig, p->cls ? p->cls->name : "?",
+                        f->slot, (void *)old, (void *)nv);
+                old = NULL;
+            }
             retainLocked(nv);
             slot->l = nv;
             releaseLocked(old);
@@ -3383,6 +3390,21 @@ void *apak_jniMainEnv(void) { return g_mainEnv; }
 void *apak_jniThreadEnv(void) { return threadEnv(1); }
 ApakJObject *apak_jniActivity(void) { return g_activity; }
 
+/* The thread that runs the Java activity's lifecycle and frame loop. Android
+ * starts activities on its main thread only; a callback on another thread (a
+ * Handler worker, a helper) posts the start instead of racing the window. */
+static pthread_t g_activityThread;
+static int g_activityThreadSet;
+void apak_jniMarkActivityThread(void) {
+    if (!g_activityThreadSet) {
+        g_activityThread = pthread_self();
+        g_activityThreadSet = 1;
+    }
+}
+int apak_jniOnActivityThread(void) {
+    return g_activityThreadSet && pthread_equal(pthread_self(), g_activityThread);
+}
+
 /* Another screen of this app starts: a new activity object of that class becomes
  * the one the app runs, and the launch's activity class follows it, so the DEX
  * tier's onCreate for it lands on that class. One screen runs at a time; the
@@ -4101,6 +4123,13 @@ int apak_jniCallNative(void *env, ApakJObject *self, const char *className, cons
 
 /* ── the bytecode VM's declarations (dexvm.c) ───────────────────────── */
 
+static int bootClassName(const char *n) {
+    if (!n) return 0;
+    if (strncmp(n, "java/", 5) == 0) return 1;
+    if (strncmp(n, "android/", 8) == 0 && strncmp(n, "android/support/", 16) != 0 && strncmp(n, "android/arch/", 13) != 0)
+        return 1;
+    return 0;
+}
 void *apak_jniVmDeclareClass(const char *name, const char *superName) {
     ApakJClass *c;
     if (!name || !*name) return NULL;
@@ -4108,10 +4137,13 @@ void *apak_jniVmDeclareClass(const char *name, const char *superName) {
     c = findClassLocked(name, 0);
     if (!c) {
         c = newClassLocked(name, superName && *superName ? superName : "java/lang/Object");
+        if (c) c->fromApk = 1;
     } else {
+        int boot = !c->phantom && !c->fromApk && bootClassName(name);
+        if (boot) c->bootOwned = 1;
         c->phantom = 0;
         c->fromApk = 1;
-        if (superName && *superName && (!c->superName || strcmp(c->superName, superName) != 0)) {
+        if (!boot && superName && *superName && (!c->superName || strcmp(c->superName, superName) != 0)) {
             free(c->superName);
             c->superName = strdup(superName);
             c->superResolved = 0;
@@ -4121,6 +4153,10 @@ void *apak_jniVmDeclareClass(const char *name, const char *superName) {
     }
     unlock();
     return c;
+}
+int apak_jniVmClassIsBoot(void *clsObj) {
+    ApakJClass *c = cls(clsObj);
+    return c && c->bootOwned;
 }
 
 /* Attach the interfaces a class declares. The DEX bind reads them from the
@@ -4210,19 +4246,22 @@ int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int
             break;
         }
     }
-    if (!m) m = newMethodLocked(k, name, sig, isStatic ? 1 : 0, impl, 0);
-    if (!m) {
-        unlock();
-        return -1;
+    {
+        int existed = m != NULL;
+        if (!m) m = newMethodLocked(k, name, sig, isStatic ? 1 : 0, impl, 0);
+        if (!m) {
+            unlock();
+            return -1;
+        }
+        m->phantom = 0;
+        m->access = accessFlags;
+        if (existed && m->impl && impl && keepShimImpl(k->name, name)) {
+            unlock();
+            return 0;
+        }
+        m->impl = impl;
+        m->vmData = vmData;
     }
-    m->phantom = 0;
-    m->access = accessFlags;
-    if (m->impl && impl && keepShimImpl(k->name, name)) {
-        unlock();
-        return 0;
-    }
-    m->impl = impl;
-    m->vmData = vmData;
     unlock();
     return 0;
 }

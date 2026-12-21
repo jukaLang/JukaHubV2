@@ -297,8 +297,10 @@ func magnifierDraw(renderer *sdl.Renderer, config *Config, dst sdl.Rect) {
 		W: int32(w) + 16,
 		H: int32(h) + 8,
 	}
-	fillRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, chip.H/2, sdl.Color{R: 12, G: 16, B: 26, A: 210})
-	renderText(renderer, config, font, label, sdl.Color{R: 255, G: 255, B: 255, A: 235}, chip.X+8, chip.Y+4)
+	// The chip carries its own surface so the zoom factor reads over any part
+	// of the picture, in the theme's own pair rather than fixed near-blacks.
+	fillRoundedRect(renderer, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 210))
+	renderText(renderer, config, font, label, WithAlpha(ColorTextPrimary(), 235), chip.X+8, chip.Y+4)
 }
 
 // magnifierReset drops the cached copy, for the switch turning off and for the

@@ -5,8 +5,8 @@ TrimUI (Smart Pro, Brick, Brick Pro, Smart Pro S) it can run **as** the OS:
 **Settings → JukaHub OS**.
 It is a session mode on top of the app and keeps the stock bootloader and
 kernel. Leaving the session brings back the stock menu, and a reboot clears
-the session's driver and library changes. On verified stock Smart Pro
-firmware, *Boot into JukaHub OS* also saves and changes writable startup files
+the session's driver and library changes. On verified stock Smart Pro and
+Smart Pro S firmware, *Start JukaHub at login* (also turned on by *Boot into JukaHub OS*) saves and changes writable startup files
 to make later boots faster; switching it off restores them.
 
 ## Modes
@@ -102,8 +102,9 @@ firmware has not started it, and obtains an address without opening Wi-Fi
 Settings. These changes apply to OS sessions started through `launch.sh`,
 including the OS package's boot path.
 
-On the verified stock Smart Pro TG5040 firmware, **Boot into JukaHub OS** also
-installs a reversible speed path. The first startup service (`S01`) stops the
+On the verified stock Smart Pro TG5040 and Smart Pro S TG5050 firmware (1.0.1 and
+1.0.2), **Start JukaHub at login** installs a reversible speed path, in app
+and OS mode. The first startup service (`S01`) stops the
 kernel printing to the board's unused serial port (the stock `loglevel=8`
 makes every driver wait while its messages go out at 115200 baud; `dmesg`
 still gets them) and expedites RCU grace periods for the rest of the boot. An early init hook mounts the SD card; the
@@ -116,19 +117,28 @@ JukaHub's first frame; and a brief CPU boost ends at that frame or after a
 timeout. Pending firmware updates still run before JukaHub, and a previous
 failed JukaHub start leaves this boot on the stock menu. The installer accepts
 only the inspected stock startup files, saves originals, and restores them
-when OS boot is switched off. For an OS package installed with boot already on,
-the hooks are installed after its first Home and apply from the next power-on.
+when **Start JukaHub at login** is switched off. For an existing card that
+already starts JukaHub at login, the hooks are installed after its first Home and
+apply from the next power-on.
 Its manual recovery command is
 `sh /mnt/SDCARD/Apps/JukaHub/stock_fastboot/stock-fastboot.sh restore` (use
 `Apps/JukaHub-Trimui` for an app installed under that name). It changes the
 firmware's writable startup overlay and the SD card, not U-Boot or the kernel.
+On the TG5050, the script accepts only the inspected stock `runtrimui.sh`,
+`S88runtrimui`, `S20mdev`, `mdev.conf`, `sdcard_insert` and `rcS` files. It
+skips the stock 5-second splash draw, defers Bluetooth setup until after
+JukaHub's first frame, adds an early prefetch and a two-cluster CPU boost, and
+restores the stock launcher when **Start JukaHub at login** is switched off. The TG5050 path is
+not hardware-tested yet.
 The kernel's own start, before any of these hooks, is the part only the
-bootloader decides: **Settings → General → Silent boot** sets the one value
-that matters for it, the bootloader's `loglevel`, to 1 — in U-Boot's spare
-copy of its settings, the way U-Boot's own `saveenv` writes, backed up first
-and put back with the same two presses ([BOOT.md](BOOT.md#silent-boot)). It is
-not switched on by **Boot into JukaHub OS**; the hardware check of it is
-pending.
+bootloader decides: **Settings → General → Silent boot** sets the bootloader's
+`loglevel` to 1 and removes slow kernel debug options (`earlycon`,
+`earlyprintk`, `initcall_debug`, `slub_debug`) from its kernel command line —
+in U-Boot's spare copy of its settings, the way U-Boot's own `saveenv` writes,
+backed up first and put back with the same two presses
+([BOOT.md](BOOT.md#silent-boot)). It is turned on automatically at the first
+start on supported TrimUI stock firmware, and again after a firmware update,
+unless the user switches it off; the hardware check of it is pending.
 On one device, six optimized boots showed Home 9.31–10.42 seconds after the
 **kernel** began. On a fresh 2026-11-19 reboot, the A133's generic timer
 measured 3.806 seconds before the kernel; the stock kernel mounted its root
@@ -205,8 +215,8 @@ fan setting's, not a layer's.
 | `Apps/JukaHub/os/os.json` | `{"enabled": true, "edition": "os"}`: OS mode on (Settings → JukaHub OS's status names the edition) |
 | `Apps/JukaHub/os/layers/README.txt` | where layers go |
 | `Apps/JukaHub/os/layers/speed`, `drivers-a133`, `drivers-a523` | the shipped layers, all switched on (each driver layer acts only on its own family) |
-| `Apps/JukaHub/stock_fastboot/` | version-checked stock Smart Pro startup acceleration and its restore command; inactive on other handhelds |
-| `System/starts/jukahub-autostart.sh` | the boot hook, already installed: the exact file *Start JukaHub at login* writes, for `/mnt/SDCARD/Apps/JukaHub`; in OS mode it skips the stock menu (above) |
+| `Apps/JukaHub/stock_fastboot/` | version-checked stock Smart Pro and Smart Pro S startup acceleration and its restore command; inactive on other handhelds |
+| `System/starts/jukahub-autostart.sh` | the boot hook, already installed: the exact file *Start JukaHub at login* writes, for `/mnt/SDCARD/Apps/JukaHub`; it skips the stock menu unless that switch is off (above) |
 | `JukaHub-OS-README.txt` | install and the ways back to the stock menu |
 
 **The Speed layer.** The package ships one layer, switched on:
@@ -244,9 +254,9 @@ optional: a failure warns and the app packages still ship.
 
 | | |
 |---|---|
-| Bootloader, kernel, firmware base files in `/usr` and `/lib` | Kept as shipped; the bootloader picture is a separately restorable image, and **Silent boot** (Settings → General, off unless switched on) changes one value of the bootloader's saved settings, the kernel's log level, in their spare copy, with backups. |
-| Writable `/etc` startup overlay on verified stock Smart Pro | A first-service hook that quiets the kernel console and expedites RCU, an early SD hook and a one-line splash skip are installed with backups, then restored when OS boot is turned off. |
-| SD card startup files on verified stock Smart Pro | A backed-up `TRIMUI_EX` script is wrapped to defer routine work, and a short CPU boost hook is added. Both are restored when OS boot is turned off. |
+| Bootloader, kernel, firmware base files in `/usr` and `/lib` | Kept as shipped; the bootloader picture is a separately restorable image, and **Silent boot** (Settings → General; on by default on supported stock firmware) changes one value of the bootloader's saved settings, the kernel's log level, in their spare copy, with backups. |
+| Writable `/etc` startup overlay on verified stock Smart Pro and Smart Pro S | On TG5040: a first-service hook that quiets the kernel console and expedites RCU, an early SD hook and a one-line splash skip. On TG5050: quiet-boot and early read-ahead services, plus a backed-up `runtrimui.sh` that skips the stock splash and defers Bluetooth setup. All are restored when Start JukaHub at login is switched off. |
+| SD card startup files on verified stock Smart Pro and Smart Pro S | A backed-up `TRIMUI_EX` script is wrapped to defer routine work, and a short CPU boost hook is added. Both are restored when Start JukaHub at login is switched off. On TG5050 a two-cluster CPU boost hook is added and restored. |
 | Files a layer replaces (libraries, configs) | Bind mounts in a **private mount namespace**: only JukaHub and the programs it starts see them. MainUI, the firmware's services and everything outside never do, and the namespace disappears with the last program in it. `/` is made a *slave* mount, so new SD/USB mounts still appear inside, while the session's mounts never leak out. |
 | Libraries for games (`libs`) | Put first on `LD_LIBRARY_PATH` for JukaHub (and, with `"children": true`, for the games it starts). An environment variable — gone with the process. |
 | Kernel drivers (`modules`) | Loaded into the running kernel **only if built for exactly this kernel**, written to a journal in `/tmp/jukaos/journal.json` (RAM) and unloaded when the session ends. |

@@ -56,15 +56,27 @@ func steamShortcutBlock(index, appid int, name, exe, icon string) []byte {
 	return b.Bytes()
 }
 
-// steamNextShortcutIndex reads the existing file's block names so a new
-// shortcut never overwrites one already there.
+// steamShortcutsHeader opens the file: a block named "shortcuts" inside the
+// anonymous root. A real shortcuts.vdf is that header, the numbered entries,
+// then two 0x08 bytes: the first closes "shortcuts", the second the root.
+const steamShortcutsHeader = "\x00shortcuts\x00"
+
+// steamHasShortcutsHeader reports whether data opens with the shortcuts block
+// (Steam compares keys case-insensitively).
+func steamHasShortcutsHeader(data []byte) bool {
+	return len(data) >= len(steamShortcutsHeader) &&
+		strings.EqualFold(string(data[:len(steamShortcutsHeader)]), steamShortcutsHeader)
+}
+
+// steamNextShortcutIndex reads the numbered entries inside the "shortcuts"
+// block so a new shortcut never overwrites one already there.
 func steamNextShortcutIndex(data []byte) int {
-	root := parseBinaryVDF(data)
-	if root == nil || root.Kids == nil {
+	list := parseBinaryVDF(data).child("shortcuts")
+	if list == nil {
 		return 0
 	}
 	next := 0
-	for key := range root.Kids {
+	for key := range list.Kids {
 		n, err := strconv.Atoi(key)
 		if err == nil && n >= next {
 			next = n + 1
@@ -73,26 +85,48 @@ func steamNextShortcutIndex(data []byte) int {
 	return next
 }
 
-// steamAppendShortcut inserts a new entry just before the root block's end.
-// A missing or corrupt file starts a fresh one.
+// steamHasShortcutExe reports whether an entry already launches exe, so
+// running the command twice does not add JukaHub twice.
+func steamHasShortcutExe(data []byte, exe string) bool {
+	list := parseBinaryVDF(data).child("shortcuts")
+	if list == nil {
+		return false
+	}
+	for _, key := range list.Order {
+		if list.child(key).get("exe") == exe {
+			return true
+		}
+	}
+	return false
+}
+
+// steamAppendShortcut adds a new entry at the end of the "shortcuts" block,
+// leaving every existing byte alone. An empty file starts a fresh one. A file
+// that is not in Steam's layout is refused rather than overwritten. When exe
+// is already listed the data comes back unchanged.
 func steamAppendShortcut(data []byte, exe, icon string) ([]byte, error) {
 	if len(data) > steamShortcutsLimit {
 		return nil, errors.New("shortcuts.vdf is too large")
 	}
+	var body []byte // the file without its two closing bytes
+	switch {
+	case len(data) == 0:
+		body = []byte(steamShortcutsHeader)
+	case steamHasShortcutsHeader(data) && bytes.HasSuffix(data, []byte{0x08, 0x08}):
+		body = data[:len(data)-2]
+	default:
+		return nil, errors.New("shortcuts.vdf is not in the format Steam writes, so it was left unchanged")
+	}
+	if steamHasShortcutExe(data, exe) {
+		return data, nil
+	}
 	index := steamNextShortcutIndex(data)
 	appid := steamShortcutLegacyID(exe, "JukaHub")
 	block := steamShortcutBlock(index, appid, "JukaHub", exe, icon)
-	out := make([]byte, 0, len(data)+len(block)+1)
-	out = append(out, data...)
-	// Binary VDF ends with 0x08; strip the root terminator, append our block,
-	// then put the terminator back. An unreadable file has no terminator and
-	// starts with the block.
-	end := bytes.LastIndexByte(out, 0x08)
-	if end >= 0 {
-		out = out[:end]
-	}
+	out := make([]byte, 0, len(body)+len(block)+2)
+	out = append(out, body...)
 	out = append(out, block...)
-	out = append(out, 0x08)
+	out = append(out, 0x08, 0x08)
 	return out, nil
 }
 
@@ -113,8 +147,12 @@ func steamAddShortcut(steamID string) error {
 	}
 	account := steamAccountIDFor(steamID)
 	if strings.TrimSpace(steamID) != "" && account == "" {
-		// A hand-entered 32-bit account id is the userdata folder name.
+		// A hand-entered 32-bit account id is the userdata folder name. It must
+		// be a plain number: it becomes part of a path.
 		account = strings.TrimSpace(steamID)
+		if _, err := strconv.ParseUint(account, 10, 32); err != nil {
+			return fmt.Errorf("%q is not a Steam account ID", account)
+		}
 	}
 	if account == "" {
 		// Only numeric userdata folders are real accounts; pick the first one
@@ -137,15 +175,34 @@ func steamAddShortcut(steamID string) error {
 	if account == "" {
 		return errors.New("no Steam account found on this computer — pass its ID")
 	}
-	dir := steamShortcutConfigDir(dirRoot, account)
+	// account is already the 32-bit userdata folder name here (the helper
+	// steamShortcutConfigDir takes a SteamID64 and would not find it).
+	userDir := filepath.Join(dirRoot, "userdata", account)
+	if st, err := os.Stat(userDir); err != nil || !st.IsDir() {
+		return fmt.Errorf("Steam has no account %s on this computer", account)
+	}
+	dir := filepath.Join(userDir, "config")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, "shortcuts.vdf")
-	old, _ := os.ReadFile(path)
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err // never replace a file that could not be read
+	}
 	data, err := steamAppendShortcut(old, exe, exe)
 	if err != nil {
 		return err
+	}
+	if bytes.Equal(old, data) {
+		return nil // JukaHub is already in Steam
+	}
+	if len(old) > 0 {
+		// Keep the first untouched copy: this file holds the user's own
+		// non-Steam games.
+		if bak := path + ".jukahub-backup"; !regularFile(bak) {
+			_ = AtomicWrite(bak, old, 0o644)
+		}
 	}
 	return AtomicWrite(path, data, 0o644)
 }

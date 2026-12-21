@@ -579,8 +579,8 @@ func hqDrawBadge(renderer *sdl.Renderer, badge sdl.Rect, look hqLook, focused, b
 		fill, edge, ink = WithAlpha(accent, 110), WithAlpha(accent, 170), ColorTextPrimary()
 	case focused:
 		// drawIconBadge's focused badge: a tinted well with the glyph in the
-		// accent.
-		fill, edge, ink = sdl.Color{R: 6, G: 32, B: 42, A: 140}, homeGlass(40), ColorAccent
+		// accent, in the palette's own accent rather than one fixed teal.
+		fill, edge, ink = WithAlpha(ColorAccent, 120), homeGlass(40), ColorAccent
 	}
 	if look.danger && focused {
 		ink = DangerInk()

@@ -183,10 +183,7 @@ func uiT(s string) string {
 	if strings.Contains(s, uiTranslatedStart) {
 		return c.translateMarked(s)
 	}
-	if t, ok := c.exact[s]; ok {
-		return t
-	}
-	return c.translateSlow(s)
+	return c.translatePlain(s)
 }
 
 // uiTranslatedMark wraps text that fitTextCached has already translated and
@@ -247,10 +244,16 @@ func (c *uiCatalog) translatePlain(s string) string {
 	if s == "" {
 		return s
 	}
+	var out string
 	if t, ok := c.exact[s]; ok {
-		return t
+		out = t
+	} else {
+		out = c.translateSlow(s)
 	}
-	return c.translateSlow(s)
+	if c.code == "ar" {
+		out = uiArabicVisual(out)
+	}
+	return out
 }
 
 // uiLanguageCode is the language in force ("en" when none is set).

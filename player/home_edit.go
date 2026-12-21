@@ -1887,7 +1887,7 @@ func (h *HomeLayout) drawEditBadges(renderer *sdl.Renderer, fonts HomeFonts, t h
 	resizing := withSize && homeEdit.resizing
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	cx, cy, r := remove.X+remove.W/2, remove.Y+remove.H/2, remove.W/2
-	fillCircle(renderer, cx, cy, r+1, sdl.Color{R: 0, G: 0, B: 0, A: 70})
+	fillCircle(renderer, cx, cy, r+1, WithAlpha(ColorBackground, 70))
 	fillCircle(renderer, cx, cy, r, WithAlpha(ColorDanger, 235))
 	g := remove.W * 11 / 20
 	drawHomeGlyphTinted(renderer, "minus", sdl.Rect{X: cx - g/2, Y: cy - g/2, W: g, H: g}, contrastText(ColorDanger))
@@ -1895,7 +1895,7 @@ func (h *HomeLayout) drawEditBadges(renderer *sdl.Renderer, fonts HomeFonts, t h
 		// The handle: a glass disc with the expand arrows on the bottom-right
 		// corner, on an opaque sheet like the chip.
 		hx, hy, hr := handle.X+handle.W/2, handle.Y+handle.H/2, handle.W/2
-		fillCircle(renderer, hx, hy, hr+1, sdl.Color{R: 0, G: 0, B: 0, A: 70})
+		fillCircle(renderer, hx, hy, hr+1, WithAlpha(ColorBackground, 70))
 		fillCircle(renderer, hx, hy, hr, glassSheetFill())
 		ink := glassChipInk()
 		if resizing {

@@ -20,6 +20,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -49,6 +50,14 @@ type browserFindState struct {
 }
 
 var browserFind browserFindState
+
+// browserFindCaseSensitive, when true, makes the search match case. The default
+// is a case-insensitive search, the way a reader expects to type a half-
+// remembered word.
+var browserFindCaseSensitive bool
+
+// browserFindWholeWord, when true, matches only whole words.
+var browserFindWholeWord bool
 
 // browserFindReset clears an in-page search. It runs on navigation and on a
 // test reset, so a stale match list cannot be drawn over a new page.
@@ -90,6 +99,35 @@ func browserFindRowText(row webRow) string {
 	return sb.String()
 }
 
+// browserFindRowMatches reports whether rowText contains query under the current
+// case/whole-word flags.
+func browserFindRowMatches(rowText, query string) bool {
+	if browserFindCaseSensitive {
+		if browserFindWholeWord {
+			return browserFindWholeWordContains(rowText, query)
+		}
+		return strings.Contains(rowText, query)
+	}
+	lower := strings.ToLower(rowText)
+	needle := strings.ToLower(query)
+	if browserFindWholeWord {
+		return browserFindWholeWordContains(lower, needle)
+	}
+	return strings.Contains(lower, needle)
+}
+
+func browserFindWholeWordContains(text, word string) bool {
+	// Simple word-boundary check using strings.Fields.
+	for _, w := range strings.Fields(text) {
+		// strip punctuation
+		w = strings.Trim(w, ".,;:!?()[]{}\"'")
+		if w == word {
+			return true
+		}
+	}
+	return false
+}
+
 // browserFindScan collects the rows matching a query, case-insensitively. It
 // returns at most browserFindMaxMatches rows in ascending order, so stepping
 // is always down the page and wraps cleanly.
@@ -98,10 +136,9 @@ func browserFindScan(layout *webLayout, query string) []int {
 	if layout == nil || query == "" {
 		return nil
 	}
-	needle := strings.ToLower(query)
 	rows := make([]int, 0, 8)
 	for i := range layout.Rows {
-		if strings.Contains(strings.ToLower(browserFindRowText(layout.Rows[i])), needle) {
+		if browserFindRowMatches(browserFindRowText(layout.Rows[i]), query) {
 			rows = append(rows, i)
 			if len(rows) >= browserFindMaxMatches {
 				break
@@ -122,7 +159,7 @@ func browserFindScan(layout *webLayout, query string) []int {
 			if len(rows) >= browserFindMaxMatches || layout.RowH <= 0 {
 				break
 			}
-			if !strings.Contains(strings.ToLower(browserFindRowText(row)), needle) {
+			if !browserFindRowMatches(browserFindRowText(row), query) {
 				continue
 			}
 			if pageRow := int((f.Y + row.Y) / layout.RowH); pageRow >= 0 && pageRow < len(layout.Rows) {
@@ -143,7 +180,8 @@ func browserFindScan(layout *webLayout, query string) []int {
 // (the text is already in memory), but doing it on every D-pad press would
 // still be waste on a 1 GB handheld.
 func browserFindMatches(elem Element, layout *webLayout) []int {
-	key := browserFindPageKey(elem) + "\x00" + strings.ToLower(strings.TrimSpace(browserFind.query))
+	key := browserFindPageKey(elem) + "\x00" + strings.ToLower(strings.TrimSpace(browserFind.query)) +
+		"\x00" + strconv.FormatBool(browserFindCaseSensitive) + strconv.FormatBool(browserFindWholeWord)
 	if browserFind.key == key {
 		return browserFind.rows
 	}
@@ -319,6 +357,49 @@ func browserFindChipLabel() string {
 		return "Find: " + truncate(browserFind.query, 18)
 	}
 	return truncate(browserFind.query, 18) + "  " + itoa(browserFind.index+1) + "/" + itoa(len(browserFind.rows))
+}
+
+// Helpers and setters for tests / UI.
+func browserFindIsActive() bool {
+	return browserFind.active
+}
+
+func browserFindQuery() string {
+	return browserFind.query
+}
+
+func browserFindMatchCount() int {
+	return len(browserFind.rows)
+}
+
+func browserFindCurrentIndex() int {
+	return browserFind.index
+}
+
+func browserFindSetCaseSensitive(v bool) {
+	browserFindCaseSensitive = v
+	browserFind.key = ""
+}
+
+func browserFindSetWholeWord(v bool) {
+	browserFindWholeWord = v
+	browserFind.key = ""
+}
+
+func browserFindCaseSensitiveEnabled() bool {
+	return browserFindCaseSensitive
+}
+
+func browserFindWholeWordEnabled() bool {
+	return browserFindWholeWord
+}
+
+// browserFindSetQuery arms a search with the given query without UI.
+func browserFindSetQuery(q string) {
+	browserFind.query = strings.TrimSpace(q)
+	browserFind.active = strings.TrimSpace(q) != ""
+	browserFind.key = ""
+	browserFind.index = 0
 }
 
 // browserDrawPageFind paints the match highlights over the page: a band on

@@ -948,7 +948,9 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, 14, 2, WithAlpha(color, 170))
 		}
 		if padsUI.drum && !inPair {
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 14, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+			// Washed toward the page rather than blacked out: a fixed black
+			// dim read as a highlight on the light presets.
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 14, WithAlpha(ColorSurface, 150))
 		}
 		if small != nil {
 			name := padsPadName(d)
@@ -1102,7 +1104,7 @@ func padsDrawWave(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 	if whole {
 		for _, f := range []float64{d.Start, d.End} {
 			x := rect.X + 8 + int32(f*float64(rect.W-16))
-			_ = renderer.SetDrawColor(255, 255, 255, 200)
+			_ = renderer.SetDrawColor(contrastText(color).R, contrastText(color).G, contrastText(color).B, 200)
 			_ = renderer.FillRect(&sdl.Rect{X: x, Y: rect.Y + 4, W: 2, H: rect.H - 8})
 		}
 	}
@@ -1132,7 +1134,7 @@ func padsDrawBeat(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 	top := rect.Y + infoH
 	if showHead {
 		col := synthStepRect(gx, top-2, pitch, groupGap, rowH*padsPerBank+2, live.step%16)
-		fillRoundedRect(renderer, col.X-2, col.Y, col.W+4, col.H, 6, sdl.Color{R: 255, G: 255, B: 255, A: 26})
+		fillRoundedRect(renderer, col.X-2, col.Y, col.W+4, col.H, 6, glassA(26))
 	}
 	for row := 0; row < padsPerBank; row++ {
 		idx := bank*padsPerBank + row
@@ -1167,7 +1169,7 @@ func padsDrawBeat(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 				if s%4 == 0 {
 					a = 26
 				}
-				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 5, sdl.Color{R: 255, G: 255, B: 255, A: a})
+				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 5, glassA(a))
 			} else {
 				a := uint8(180)
 				if h.Accent || (showHead && live.step == abs) {
@@ -1178,7 +1180,7 @@ func padsDrawBeat(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 				}
 				fillRoundedRect(renderer, c.X, c.Y, c.W, c.H, 5, WithAlpha(color, a))
 				if h.Accent {
-					fillCircle(renderer, c.X+c.W-6, c.Y+6, 3, sdl.Color{R: 255, G: 255, B: 255, A: 230})
+					fillCircle(renderer, c.X+c.W-6, c.Y+6, 3, WithAlpha(contrastText(color), 230))
 				}
 				if h.Note != 0 && font != nil {
 					txt := strconv.Itoa(h.Note)
@@ -1293,7 +1295,7 @@ func padsDrawRow(renderer *sdl.Renderer, config *Config, font *ttf.Font, box sdl
 		if tw > 30 {
 			th := int32(6)
 			tyy := box.Y + box.H/2 - th/2
-			fillRoundedRect(renderer, tx, tyy, tw, th, th/2, sdl.Color{R: 255, G: 255, B: 255, A: 30})
+			fillRoundedRect(renderer, tx, tyy, tw, th, th/2, glassA(30))
 			fw := int32(float64(tw) * padsClamp01(r.get(p)))
 			if fw > 0 {
 				fillRoundedRect(renderer, tx, tyy, fw, th, th/2, WithAlpha(color, 230))
@@ -1371,7 +1373,7 @@ func padsDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 		case playing:
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, WithAlpha(glassAccent(), 200))
 		case !p.Patterns[i].empty():
-			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, sdl.Color{R: 255, G: 255, B: 255, A: 40})
+			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, glassA(40))
 		default:
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, 10, glassFill())
 		}
@@ -1407,7 +1409,7 @@ func padsDrawStrip(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 // padsDrawBrowser draws the sample browser over the page.
 func padsDrawBrowser(renderer *sdl.Renderer, config *Config, small, medium *ttf.Font, body sdl.Rect) {
 	b := &padsUI.br
-	fillRoundedRect(renderer, body.X, body.Y, body.W, body.H, 0, sdl.Color{R: 0, G: 0, B: 0, A: 150})
+	fillRoundedRect(renderer, body.X, body.Y, body.W, body.H, 0, WithAlpha(ColorOverlay, 150))
 	panel := sdl.Rect{X: body.X + body.W/10, Y: body.Y + 10, W: body.W * 8 / 10, H: body.H - 20}
 	drawGlassSurface(renderer, panel, 16, glassState{NoLift: true})
 	if small == nil || medium == nil {

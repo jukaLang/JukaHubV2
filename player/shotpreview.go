@@ -309,7 +309,7 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	cardA := uint8(255 * alpha * fly)
 	if cardA > 0 {
-		shadow := sdl.Color{R: 0, G: 0, B: 0, A: uint8(70 * alpha * fly)}
+		shadow := WithAlpha(ColorBackground, uint8(70*alpha*fly))
 		fillRoundedRect(renderer, x+2, y+4, cardW, cardH, 14, shadow)
 		fill := glassSheetFill()
 		fill.A = uint8(int(fill.A) * int(cardA) / 255)

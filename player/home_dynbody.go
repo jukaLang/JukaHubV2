@@ -1215,7 +1215,7 @@ func (h *HomeLayout) dynPaintTile(renderer *sdl.Renderer, fonts HomeFonts, data 
 		grow := scaleX(6, h.Width)
 		shadow := sdl.Rect{X: item.Rect.X - grow + scaleX(4, h.Width), Y: item.Rect.Y - grow + scaleY(10, h.Height),
 			W: item.Rect.W + 2*grow, H: item.Rect.H + 2*grow}
-		fillRoundedRectAt(renderer, item.Rect, shadow, homeTileRadius, sdl.Color{R: 0, G: 0, B: 0, A: 80})
+		fillRoundedRectAt(renderer, item.Rect, shadow, homeTileRadius, WithAlpha(ColorBackground, 80))
 	}
 	// Continue and Media paint themselves from item.Rect and the lift, so a
 	// carried one is not grown again here: its badges must sit on its corner.

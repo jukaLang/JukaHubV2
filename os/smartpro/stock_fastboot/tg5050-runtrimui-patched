@@ -1,0 +1,345 @@
+#!/bin/sh
+
+#passwd -d root
+#echo 0 > /sys/class/graphics/fbcon/cursor_blink                                 
+#echo 0 > /sys/class/vtconsole/vtcon1/bind
+export HOME=/mnt/UDISK
+export PATH=/usr/trimui/bin:$PATH
+chmod a+x /usr/bin/notify
+UPDATE_FILE_NAME=/tmp/.try_upgrade_file
+UPDATE_DEST=/mnt/UDISK/trimui.img
+UPDATE_LOG=/mnt/SDCARD/update.log
+UDISK_TRIMUI_DIR=/mnt/UDISK/trimui
+
+SDCARD_TRIMUI_DIR=/mnt/SDCARD/trimui
+
+SDCARD_START_SCRIPTS_DIR=/mnt/SDCARD/System/starts
+
+INPUTD_SETTING_DIR_NAME=/tmp/trimui_inputd
+
+# JukaHub OS: U-Boot already showed the boot logo; skip the 5 second stock splash.
+# /usr/trimui/bin/pic2fb_drm /usr/trimui/bin/splash.png 5000
+
+#5V enable
+# echo 335 > /sys/class/gpio/export
+# echo -n out > /sys/class/gpio/gpio335/direction
+# echo -n 1 > /sys/class/gpio/gpio335/value
+
+#fan off
+echo 0 > /sys/class/thermal/cooling_device0/cur_state 
+
+#rumble motor PH12
+echo 236 > /sys/class/gpio/export
+echo -n out > /sys/class/gpio/gpio236/direction
+echo -n 0 > /sys/class/gpio/gpio236/value
+
+#Left/Right Pad PK12/PK16 , run in trimui_inputd
+# echo 332 > /sys/class/gpio/export
+# echo -n out > /sys/class/gpio/gpio332/direction
+# echo -n 1 > /sys/class/gpio/gpio332/value
+
+# echo 336 > /sys/class/gpio/export
+# echo -n out > /sys/class/gpio/gpio336/direction
+# echo -n 1 > /sys/class/gpio/gpio336/value
+
+#DIP Switch PL11 , run in trimui_inputd
+# echo 363 > /sys/class/gpio/export
+# echo -n in > /sys/class/gpio/gpio363/direction
+
+#mute first, recover in app
+echo 1 > /sys/class/speaker/mute
+#alsa mic path init
+tinymix set 23 1
+#alsa lineout gain
+tinymix set 18 23
+
+export LD_LIBRARY_PATH=/usr/trimui/lib
+#/usr/trimui/bin/sdl2display /usr/trimui/res/skin/bootlogo.png &
+echo before modprobe `cat /proc/uptime` >> /tmp/trimui_script_boottime
+modprobe aic8800_fdrv.ko
+modprobe aic8800_btlpm.ko
+echo after modprobe `cat /proc/uptime` >> /tmp/trimui_script_boottime
+
+#TODO
+#fix gpt backup table for app level update
+if [ -f /etc/tg5050.gpt ]; then
+    echo "recover gpt"
+    /usr/trimui/bin/sgdisk -l /etc/tg5050.gpt /dev/mmcblk0
+    rm /etc/tg5050.gpt
+    umount /dev/by-name/UDISK
+    mkfs.ext4  /dev/by-name/UDISK
+    reboot
+fi
+
+killprocess(){
+   #pid=`ps | grep $1 | grep -v grep | cut -d' ' -f3`
+   pid=`pgrep $1`
+   while [ "$pid" != "" ] ; do
+      echo kill -9 $pid
+      kill -9 $pid
+      sleep 1
+      pid=`pgrep $1`
+   done
+}
+
+runifnecessary(){
+    #a=`ps | grep $1 | grep -v grep`
+    a=`pgrep $1`
+    if [ "$a" == "" ] ; then
+        $2 &
+    fi
+}
+
+echo before mount `cat /proc/uptime` >> /tmp/trimui_script_boottime
+#wait for SDCARD mounted
+if [ -f /dev/mmcblk1 ] ; then 
+    mounted=`cat /proc/mounts | grep sdcard`
+    cnt=0
+    while [ "$mounted" == "" ] && [ $cnt -lt 6 ] ; do
+       sleep 0.5
+       cnt=`expr $cnt + 1`
+       mounted=`cat /proc/mounts | grep sdcard`
+    done
+    echo after mount `cat /proc/uptime` >> /tmp/trimui_script_boottime 
+fi
+
+if [ -d $SDCARD_START_SCRIPTS_DIR ] ; then
+   for f in `ls $SDCARD_START_SCRIPTS_DIR/*.sh` ; do
+       chmod a+x $f
+       $f
+   done
+fi
+
+mkdir $INPUTD_SETTING_DIR_NAME
+
+echo 1 > /sys/class/led_anim/effect_enable 
+echo "FFFFFF" > /sys/class/led_anim/effect_rgb_hex_lr
+echo 1 > /sys/class/led_anim/effect_cycles_lr
+echo 1000 > /sys/class/led_anim/effect_duration_lr
+echo 1 >  /sys/class/led_anim/effect_lr
+
+#splash rumble
+echo 32768 > /sys/class/motor/level 
+sleep 0.2
+echo 0 > /sys/class/motor/level 
+
+#syslogd -S
+
+btenable=`/usr/trimui/bin/systemval bluetooth`
+
+# JukaHub boot: Bluetooth setup sleeps for about three seconds. Let the first
+# JukaHub frame come first; any other boot keeps the stock timing.
+JUKAHUB_DEFER_BT=0
+for juka_app in /mnt/SDCARD/Apps/JukaHub /mnt/SDCARD/Apps/JukaHub-Trimui; do
+    [ -f /mnt/SDCARD/System/starts/jukahub-autostart.sh ] || continue
+    [ -f "$juka_app/JukaHub" ] && [ -f "$juka_app/launch.sh" ] || continue
+    [ ! -e "$juka_app/.autostart-keep-menu" ] && [ ! -e "$juka_app/.autostart-pending" ] || continue
+    if grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$juka_app/os/os.json" 2>/dev/null &&
+       grep -q '"fastBoot"[[:space:]]*:[[:space:]]*false' "$juka_app/os/os.json" 2>/dev/null; then
+        continue
+    fi
+    JUKAHUB_DEFER_BT=1
+    break
+done
+if [ "$btenable" == "1" ] ; then
+    if [ "$JUKAHUB_DEFER_BT" = 1 ]; then
+        (
+            trap '' HUP
+            n=0
+            while [ ! -s /tmp/jukahub-first-frame ] && [ "$n" -lt 150 ]; do
+                sleep 0.1
+                n=$((n + 1))
+            done
+            /etc/bluetooth/bt_init.sh start
+            hpid=`pgrep hciattach`
+            if [ "$hpid" == "" ] ; then
+                hciattach -n ttyAS1 aic &
+            fi
+            /etc/bluetooth/bluetoothd start
+        ) </dev/null >/dev/null 2>&1 &
+    else
+        /etc/bluetooth/bt_init.sh start
+        hpid=`pgrep hciattach`
+        if [ "$hpid" == "" ] ; then
+            hciattach -n ttyAS1 aic &
+        fi
+        /etc/bluetooth/bluetoothd start
+    fi
+fi
+
+#/usr/bin/bluealsa -p a2dp-source&
+#touch /tmp/bluetooth_ready
+echo before ui scripts `cat /proc/uptime` >> /tmp/trimui_script_boottime 
+#touch /tmp/sdl2display_exit
+
+while [ 1 ]; do
+  if [ -f $UPDATE_FILE_NAME ] ; then
+      upfile=`cat $UPDATE_FILE_NAME`
+      if [ -f ${upfile} ] ; then
+           killprocess keymon
+           cd /
+           umount  "$UDISK_TRIMUI_DIR"
+           sleep 1
+           mounted=`mount | grep "$UDISK_TRIMUI_DIR"`
+           echo mounted is $mounted
+
+           cat /proc/mounts 
+           echo start updating $upfile $? | tee $UPDATE_LOG
+       updateui >> $UPDATE_LOG &
+       sleep 1
+           notify 0 extracting package
+           cp $upfile $UPDATE_DEST
+           notify 100 quit
+           sleep 1
+           killprocess updateui
+      else
+           echo $upfile not found | tee $UPDATE_LOG            
+          fi
+      rm -f $UPDATE_FILE_NAME
+      rm -f /tmp/state.json
+  else
+      #exit 0
+      udiskOK=0
+      uiRunned=0
+      ls /dev/mmcblk1* > /tmp/imgrun.log
+      cat /proc/mounts >> /tmp/imgrun.log      
+      if [ -d $SDCARD_TRIMUI_DIR ] ; then
+          echo "run from sdcard" >> /tmp/imgrun.log
+          export LD_LIBRARY_PATH=${SDCARD_TRIMUI_DIR}/lib
+
+          cd ${SDCARD_TRIMUI_DIR}/app/
+          runifnecessary "inputd" ${SDCARD_TRIMUI_DIR}/app/trimui_inputd
+          runifnecessary "thermald" ${SDCARD_TRIMUI_DIR}/app/thermald
+          runifnecessary "keymon" ${SDCARD_TRIMUI_DIR}/app/keymon          
+          runifnecessary "scened" ${SDCARD_TRIMUI_DIR}/app/trimui_scened
+          runifnecessary "trimui_btmanager" ${SDCARD_TRIMUI_DIR}/app/trimui_btmanager
+          runifnecessary "hardwareservice" ${SDCARD_TRIMUI_DIR}/app/hardwareservice
+          runifnecessary "musicserver" ${SDCARD_TRIMUI_DIR}/app/musicserver
+
+          cd ${SDCARD_TRIMUI_DIR}/osd/
+          runifnecessary "trimui_osdd" ${SDCARD_TRIMUI_DIR}/osd/trimui_osdd
+
+          #absolute path for ps
+          cd ${SDCARD_TRIMUI_DIR}/app/
+          ${SDCARD_TRIMUI_DIR}/app/premainui.sh
+          ${SDCARD_TRIMUI_DIR}/app/MainUI
+          if [ $? -eq 0 ] || [ $? -eq 137 ] || [ $? -eq 143 ] ; then
+              uiRunned=1
+          else
+              uiRunned=0
+          fi
+          ${SDCARD_TRIMUI_DIR}/app/preload.sh
+
+          #check whether osdd need rotate or not
+          cd ${SDCARD_TRIMUI_DIR}/osd/
+          runifnecessary "trimui_osdd" ${SDCARD_TRIMUI_DIR}/osd/trimui_osdd
+     else
+          echo "no $SDCARD_TRIMUI_DIR" >> /tmp/imgrun.log	
+     fi 
+            
+      
+      if [ $uiRunned -eq 0 ] ; then
+          if [ -f $UPDATE_DEST ] ; then
+              mkdir -p $UDISK_TRIMUI_DIR
+              mounted=`mount | grep $UDISK_TRIMUI_DIR`
+              if [ "$mounted" == "" ] ; then
+                  mount -o loop $UPDATE_DEST $UDISK_TRIMUI_DIR
+                  if [ $? -eq 0 ] ; then
+                      echo "new img mounted" >> /tmp/imgrun.log
+                      udiskOK=1
+                   fi
+              else
+                  echo "img mounted" >> /tmp/imgrun.log
+                    udiskOK=1
+              fi
+          else
+          mkdir -p $UDISK_TRIMUI_DIR
+          echo "$UPDATE_DEST exists" >> /tmp/imgrun.log
+          fi
+      fi
+
+      #alsa dmix path init
+      tinymix set 26 1
+      tinymix set 27 1
+      tinymix set 28 1
+      tinymix set 29 1
+    
+      if [ $udiskOK -eq 1 ] && [ -d $UDISK_TRIMUI_DIR ] ; then
+          echo "run from img" >> /tmp/imgrun.log
+          export LD_LIBRARY_PATH=${UDISK_TRIMUI_DIR}/lib
+
+          cd ${UDISK_TRIMUI_DIR}/bin/
+          runifnecessary "inputd" ${UDISK_TRIMUI_DIR}/bin/trimui_inputd
+          runifnecessary "thermald" ${SDCARD_TRIMUI_DIR}/bin/thermald
+          runifnecessary "keymon" ${UDISK_TRIMUI_DIR}/bin/keymon          
+          runifnecessary "scened" ${UDISK_TRIMUI_DIR}/bin/trimui_scened
+          runifnecessary "trimui_btmanager" ${UDISK_TRIMUI_DIR}/bin/trimui_btmanager
+          runifnecessary "hardwareservice" ${UDISK_TRIMUI_DIR}/bin/hardwareservice
+          runifnecessary "musicserver" ${UDISK_TRIMUI_DIR}/bin/musicserver
+	  
+          cd ${UDISK_TRIMUI_DIR}/osd/
+          runifnecessary "trimui_osdd" ${UDISK_TRIMUI_DIR}/osd/trimui_osdd
+
+          cd ${UDISK_TRIMUI_DIR}/bin/
+          #absolute path for ps
+          ${UDISK_TRIMUI_DIR}/app/premainui.sh
+          ${UDISK_TRIMUI_DIR}/bin/MainUI
+          if [ $? -eq 0 ] || [ $? -eq 137 ] || [ $? -eq 143 ] ; then
+              uiRunned=1
+          else
+              uiRunned=0
+          fi
+          ${UDISK_TRIMUI_DIR}/bin/preload.sh
+
+          #check whether osdd need rotate or not
+          cd ${UDISK_TRIMUI_DIR}/osd/
+          runifnecessary "trimui_osdd" ${UDISK_TRIMUI_DIR}/osd/trimui_osdd          
+      fi
+
+
+      if [ $uiRunned -eq 0 ] ; then
+          export LD_LIBRARY_PATH=/usr/trimui/lib
+          cd /usr/trimui/bin
+          runifnecessary "inputd" trimui_inputd
+          runifnecessary "thermald" thermald
+          runifnecessary "keymon" keymon          
+          runifnecessary "scened" trimui_scened
+          runifnecessary "trimui_btmanager" trimui_btmanager
+          runifnecessary "hardwareservice" hardwareservice
+          runifnecessary "musicserver" musicserver
+
+          cd /usr/trimui/osd
+          runifnecessary "trimui_osdd" /usr/trimui/osd/trimui_osdd
+
+          cd /usr/trimui/bin
+          ./premainui.sh
+          ./MainUI
+          ./preload.sh
+
+          #check whether osdd need rotate or not
+          cd /usr/trimui/osd
+          runifnecessary "trimui_osdd" /usr/trimui/osd/trimui_osdd          
+      fi
+
+      if [ -f /tmp/trimui_inputd_restart ] ; then
+         #restart before emulator run
+         killall -9 trimui_inputd
+         sleep 0.2
+         runifnecessary "inputd" trimui_inputd
+         rm /tmp/trimui_inputd_restart 
+      fi
+
+      if [ -f /tmp/.cmdenc ] ; then                                                                                   
+          /root/gameloader                                                                                             
+      elif [ -f /tmp/cmd_to_run.sh ] ; then                                                                           
+         chmod a+x /tmp/cmd_to_run.sh                                                                                 
+         udpbcast -f /tmp/host_msg &
+         /tmp/cmd_to_run.sh                                                                                           
+         rm /tmp/cmd_to_run.sh
+         rm /tmp/host_msg
+         killall -9 udpbcast
+      fi   
+  fi
+
+done
+

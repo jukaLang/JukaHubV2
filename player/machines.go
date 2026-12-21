@@ -292,10 +292,12 @@ func machinesFillRotatedBox(renderer *sdl.Renderer, cx, cy, w, h, angle float64,
 
 func renderMachines(renderer *sdl.Renderer, config *Config) {
 	machinesUpdate()
-	renderer.SetDrawColor(24, 28, 36, 255)
+	// The sandbox sits on the theme's page, with the grid and the ground line
+	// drawn from its border tokens, so a light preset gets a light board with
+	// dark rules instead of the fixed dark one.
+	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 255)
 	renderer.Clear()
-	// Light grid so the sandbox has a sense of scale.
-	renderer.SetDrawColor(32, 36, 44, 255)
+	renderer.SetDrawColor(ColorBorderSubtle.R, ColorBorderSubtle.G, ColorBorderSubtle.B, 255)
 	for x := int32(0); x <= int32(screenWidth); x += 40 {
 		renderer.DrawLine(x, 0, x, int32(screenHeight))
 	}
@@ -303,7 +305,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		renderer.DrawLine(0, y, int32(screenWidth), y)
 	}
 	// Ground line.
-	renderer.SetDrawColor(80, 90, 110, 255)
+	renderer.SetDrawColor(ColorBorderDefault.R, ColorBorderDefault.G, ColorBorderDefault.B, 255)
 	ground := int32(screenHeight) - 80
 	renderer.DrawLine(0, ground, int32(screenWidth), ground)
 
@@ -311,7 +313,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		if font, _ := getCachedFont(config, "small"); font != nil {
 			msg := "No bodies. Press Space or A to spawn one."
 			tw, th := measureText(font, msg)
-			renderText(renderer, config, font, msg, sdl.Color{R: 200, G: 206, B: 220, A: 255},
+			renderText(renderer, config, font, msg, ColorTextSecondary(),
 				(int32(screenWidth)-int32(tw))/2, (int32(screenHeight)-int32(th))/2)
 		}
 	}
@@ -320,7 +322,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		b := machinesBodies[i]
 		if i == machinesSelected {
 			// Selection outline.
-			renderer.SetDrawColor(255, 230, 120, 255)
+			renderer.SetDrawColor(FocusInk(ColorAccent).R, FocusInk(ColorAccent).G, FocusInk(ColorAccent).B, 255)
 			if b.box {
 				r := sdl.Rect{X: int32(b.x) - 3, Y: int32(b.y) - 3, W: int32(b.w) + 6, H: int32(b.h) + 6}
 				renderer.DrawRect(&r)
@@ -339,13 +341,14 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			}
 			if b.pinned {
 				// Clearer pinned feedback: a bright outline around the whole body.
-				renderer.SetDrawColor(255, 230, 120, 255)
+				renderer.SetDrawColor(FocusInk(ColorWarning).R, FocusInk(ColorWarning).G, FocusInk(ColorWarning).B, 255)
 				r := sdl.Rect{X: int32(b.x) - 2, Y: int32(b.y) - 2, W: int32(b.w) + 4, H: int32(b.h) + 4}
 				renderer.DrawRect(&r)
 				r2 := sdl.Rect{X: int32(b.x) - 4, Y: int32(b.y) - 4, W: int32(b.w) + 8, H: int32(b.h) + 8}
 				renderer.DrawRect(&r2)
-				// Pin glyph.
-				renderer.SetDrawColor(255, 255, 255, 255)
+				// Pin glyph: the ink that reads on the body's own colour.
+				glyph := contrastText(b.color)
+				renderer.SetDrawColor(glyph.R, glyph.G, glyph.B, glyph.A)
 				cx := int32(b.x + b.w/2)
 				cy := int32(b.y + b.h/2)
 				renderer.DrawLine(cx-5, cy, cx+5, cy)
@@ -355,10 +358,11 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r))
 			if b.pinned {
 				// Clearer pinned feedback: a bright ring around the body.
-				renderer.SetDrawColor(255, 230, 120, 255)
+				renderer.SetDrawColor(FocusInk(ColorWarning).R, FocusInk(ColorWarning).G, FocusInk(ColorWarning).B, 255)
 				machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r)+3)
 				machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r)+5)
-				renderer.SetDrawColor(255, 255, 255, 255)
+				glyph := contrastText(b.color)
+				renderer.SetDrawColor(glyph.R, glyph.G, glyph.B, glyph.A)
 				renderer.DrawLine(int32(b.x-5), int32(b.y), int32(b.x+5), int32(b.y))
 				renderer.DrawLine(int32(b.x), int32(b.y-5), int32(b.x), int32(b.y+5))
 			}
@@ -387,7 +391,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			}
 			hud += "  |  Selected: " + kind + pin
 		}
-		renderText(renderer, config, font, hud, sdl.Color{R: 220, G: 226, B: 236, A: 255}, 12, 12)
+		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, 12)
 		// Control hints, wrapped on narrow widths.
 		hints := "Arrows: move  Space: spawn  Tab: select  Q/E: rotate  F: pin  P: pause  G: gravity  D: delete  C: clear  R: reset  B: back"
 		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 3)
@@ -395,7 +399,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
 		for i, line := range lines {
 			tw, _ := measureText(font, line)
-			renderText(renderer, config, font, line, sdl.Color{R: 160, G: 170, B: 190, A: 255}, int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
+			renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
 		}
 	}
 	renderStatusBar(renderer, config)

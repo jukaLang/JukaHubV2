@@ -526,7 +526,7 @@ func renderPatchModal(renderer *sdl.Renderer, config *Config, font, medium *ttf.
 
 	// Scrim.
 	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	renderer.SetDrawColor(6, 8, 14, 190)
+	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 190)
 	renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
 
 	fillRoundedRect(renderer, x, y, w, h, RadiusLG, ColorCard)

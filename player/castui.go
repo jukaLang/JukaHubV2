@@ -619,7 +619,7 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 	castPanelCard = l.card
 
 	drawOverlayScrim(renderer)
-	fillRoundedRect(renderer, l.card.X+3, l.card.Y+8, l.card.W, l.card.H, OverlayCardRadius, sdl.Color{R: 0, G: 0, B: 0, A: 90})
+	fillRoundedRect(renderer, l.card.X+3, l.card.Y+8, l.card.W, l.card.H, OverlayCardRadius, WithAlpha(ColorBackground, 90))
 	drawOverlayCard(renderer, l.card)
 
 	const pad = int32(26)

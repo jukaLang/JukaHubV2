@@ -1070,7 +1070,8 @@ func drawDownloadAddRow(renderer *sdl.Renderer, config *Config, small, medium *t
 	if arm < 6 {
 		arm = 6
 	}
-	renderer.SetDrawColor(255, 255, 255, 220)
+	plusInk := contrastText(accentColor)
+	renderer.SetDrawColor(plusInk.R, plusInk.G, plusInk.B, 220)
 	renderer.FillRect(&sdl.Rect{X: gx + glyph/2 - plus/2, Y: gy + (glyph-arm)/2, W: plus, H: arm})
 	renderer.FillRect(&sdl.Rect{X: gx + (glyph-arm)/2, Y: gy + glyph/2 - plus/2, W: arm, H: plus})
 

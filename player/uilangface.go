@@ -29,6 +29,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // uiScriptFaces maps a language Inter cannot draw to the catalogue face
@@ -248,6 +249,152 @@ func uiLanguageNativeText(code, native string) string {
 		shaped[i], shaped[j] = shaped[j], shaped[i]
 	}
 	return string(shaped)
+}
+
+// uiArabicVisual lays out a translated Arabic string the way SDL_ttf must be
+// given it: Arabic letters are joined into their presentation forms, each
+// right-to-left run is reversed, and Latin words, numbers and placeholders keep
+// their own order. A string already in presentation forms (a language name
+// shaped by uiLanguageNativeText) is returned as it is. Pure.
+func uiArabicVisual(s string) string {
+	if s == "" {
+		return s
+	}
+	hasRTL := false
+	for _, r := range s {
+		if r >= 0xFB50 && r <= 0xFEFC {
+			return s // already shaped
+		}
+		if webRTLLetter(r) {
+			hasRTL = true
+		}
+	}
+	if !hasRTL {
+		return s
+	}
+	// Catalogue text in Arabic reads right to left even when it starts with a
+	// placeholder or a Latin word such as JukaHub.
+	return uiArabicShapeRuns(s, true)
+}
+
+type uiArChunk struct {
+	dir byte // 'r' Arabic, 'l' Latin/digit/placeholder, 'n' neutral
+	rs  []rune
+}
+
+// uiArabicShapeRuns classifies s into Arabic, Latin and neutral chunks, joins
+// and reverses the Arabic runs, and (when rtlBase is set) puts the runs in
+// right-to-left visual order.
+func uiArabicShapeRuns(s string, rtlBase bool) string {
+	classOf := func(r rune) byte {
+		switch {
+		case webRTLLetter(r) || r == 0x0640:
+			return 'r'
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '%':
+			return 'l'
+		case unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Cf, r):
+			// Attach marks and joiners to the letter before them.
+			return 0
+		}
+		return 'n'
+	}
+	var chunks []uiArChunk
+	for _, r := range s {
+		d := classOf(r)
+		if d == 0 {
+			if len(chunks) > 0 {
+				d = chunks[len(chunks)-1].dir
+			} else {
+				d = 'n'
+			}
+		}
+		if n := len(chunks); n > 0 && chunks[n-1].dir == d {
+			chunks[n-1].rs = append(chunks[n-1].rs, r)
+			continue
+		}
+		chunks = append(chunks, uiArChunk{dir: d, rs: []rune{r}})
+	}
+	if !rtlBase {
+		var b strings.Builder
+		for _, c := range chunks {
+			if c.dir == 'r' {
+				b.WriteString(uiArabicRun(c.rs))
+			} else {
+				b.WriteString(string(c.rs))
+			}
+		}
+		return b.String()
+	}
+	// Neutral chunks take the direction of the strong text around them:
+	// between two Latin runs (a number and its unit) they stay left to right;
+	// next to Arabic they belong to the Arabic run.
+	strong := func(from, step int) byte {
+		for i := from; i >= 0 && i < len(chunks); i += step {
+			if chunks[i].dir != 'n' {
+				return chunks[i].dir
+			}
+		}
+		return 0
+	}
+	for i := range chunks {
+		if chunks[i].dir != 'n' {
+			continue
+		}
+		prev, next := strong(i-1, -1), strong(i+1, 1)
+		if prev == 'l' && next == 'l' {
+			chunks[i].dir = 'l'
+		} else if prev == 'l' || next == 'l' {
+			if prev == 'r' || next == 'r' {
+				chunks[i].dir = 'r'
+			} else {
+				chunks[i].dir = 'l'
+			}
+		} else {
+			chunks[i].dir = 'r'
+		}
+	}
+	var runs []uiArChunk
+	for _, c := range chunks {
+		if n := len(runs); n > 0 && runs[n-1].dir == c.dir {
+			runs[n-1].rs = append(runs[n-1].rs, c.rs...)
+			continue
+		}
+		runs = append(runs, c)
+	}
+	var b strings.Builder
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].dir == 'r' {
+			b.WriteString(uiArabicRun(runs[i].rs))
+		} else {
+			b.WriteString(string(runs[i].rs))
+		}
+	}
+	return b.String()
+}
+
+// uiArabicRun joins Arabic letters in rs and reverses the result letter by
+// letter, each letter's combining marks after it, which is how SDL_ttf draws
+// it right to left.
+func uiArabicRun(rs []rune) string {
+	shaped := webShapeArabic(rs)
+	type cluster struct{ from, to int }
+	var clusters []cluster
+	for i := 0; i < len(shaped); i++ {
+		r := shaped[i]
+		if unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if unicode.Is(unicode.Mn, r) && len(clusters) > 0 && clusters[len(clusters)-1].to == i {
+			clusters[len(clusters)-1].to = i + 1
+			continue
+		}
+		clusters = append(clusters, cluster{i, i + 1})
+	}
+	out := make([]rune, 0, len(shaped))
+	for k := len(clusters) - 1; k >= 0; k-- {
+		out = append(out, shaped[clusters[k].from:clusters[k].to]...)
+	}
+	return string(out)
 }
 
 // uiLanguageWordsDrawable keeps the words the interface's face can draw: the

@@ -124,6 +124,11 @@ func TestTelemetryIssueReportExcludesPrivateConfig(t *testing.T) {
 		!strings.Contains(report.Diagnostics, "1 scene, 1 element, schema 2") {
 		t.Fatalf("bad informational report: %+v", report)
 	}
+	for _, fact := range []string{"CPU cores:", "Channel:", "Storage free:", "Network:", "Safe mode:", "Last crash:"} {
+		if !strings.Contains(report.Diagnostics, fact) {
+			t.Fatalf("informational report lacks %q: %s", fact, report.Diagnostics)
+		}
+	}
 	for _, secret := range []string{"Alice", "secret-token", "private scene", "private text"} {
 		if strings.Contains(report.Diagnostics+report.Description+report.Title, secret) {
 			t.Fatalf("informational report leaked %q", secret)

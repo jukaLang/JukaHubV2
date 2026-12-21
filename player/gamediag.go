@@ -1262,6 +1262,19 @@ func gameDiagHWContextRequest(lower string) (isRequest, desktop bool) {
 }
 
 func gameDiagCoreLoadIssue(core, path, problem string) launchIssue {
+	// A storage read error is the card, not the core build. No replacement is
+	// promised: a failing card cannot be repaired by putting another file in
+	// the core's place (JH-PBPVMC: mgba read with input/output error while the
+	// card also failed its swap write and many cores were unreadable).
+	if coreProblemCardRead(problem) {
+		return launchIssue{
+			Level: int(gameDiagSure),
+			Title: "The SD card could not read the " + coreConfigDisplayName(core) + " core",
+			Where: path,
+			Detail: problem + ". RetroArch stops as soon as it opens the core — every game this core plays, not only this one. " +
+				"Check the SD card on a computer (repair its filesystem, or copy its files to another card), then start the game again.",
+		}
+	}
 	// A core file that is not the whole program is certain, and it is not a
 	// build made for another device: it is a copy that stopped halfway
 	// (JH-YV9AEC, swanstation). The title keeps its "cannot load on this

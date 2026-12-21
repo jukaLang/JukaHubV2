@@ -169,8 +169,11 @@ The service files a public `[Info] Anonymous device diagnostics` issue with
 `non-issue` and `from-device` labels when those labels exist and its GitHub
 account can apply them. The title and body also clearly say that no bug is
 being reported. It contains the build, device model, platform, OS/architecture,
-CPU core count, config scene/element/schema counts and safe-mode state. It
-contains no log or full diagnostics bundle. A failed report retries on a later
+update channel, device identification evidence, CPU core count, config
+scene/element/schema counts, free storage, known SD-card and battery health,
+network state, config health counts, failed-start and safe-mode state, whether
+the last session crashed, and the update target and readiness. It contains no
+log or full diagnostics bundle. A failed report retries on a later
 launch with the same reference; turning the switch off deletes the pending
 report and launch count. No Discord notification is sent for these issues.
 

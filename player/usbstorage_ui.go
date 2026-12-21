@@ -66,7 +66,7 @@ func usbStorageRender(renderer *sdl.Renderer, config *Config) {
 	// Frames keep coming while the card waits for its picture to be read.
 	requestFrameEvery(16)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
-	setDrawColor(renderer, sdl.Color{R: 9, G: 13, B: 24, A: 255})
+	setDrawColor(renderer, ColorBackground)
 	renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
 	fonts, ok := tbxLoadFonts(config)
 	if ok {

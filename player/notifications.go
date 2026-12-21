@@ -1046,7 +1046,7 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 			nc.clearRect = sdl.Rect{X: clearX - 8, Y: by + 6, W: int32(cw) + 16, H: int32(ch) + 12}
 			titleRight = clearX - 12
 			renderText(renderer, config, font, clearStr,
-				sdl.Color{R: 220, G: 100, B: 100, A: 200},
+				WithAlpha(TextInk(ColorDanger), 200),
 				clearX, by+12)
 		}
 		title := ellipsize(font, "Notifications", titleRight-(bx+16))
@@ -1121,14 +1121,14 @@ func renderNotifDropdown(renderer *sdl.Renderer, config *Config) {
 			}
 
 			// Priority dot, aligned with the first message line.
-			dotCol := sdl.Color{R: 80, G: 160, B: 255, A: 220}
+			dotCol := WithAlpha(ColorAccent, 220)
 			switch n.Priority {
 			case notifSuccess:
-				dotCol = sdl.Color{R: 80, G: 200, B: 120, A: 220}
+				dotCol = WithAlpha(ColorSuccess, 220)
 			case notifWarning:
-				dotCol = sdl.Color{R: 240, G: 180, B: 60, A: 220}
+				dotCol = WithAlpha(ColorWarning, 220)
 			case notifError:
-				dotCol = sdl.Color{R: 220, G: 70, B: 70, A: 220}
+				dotCol = WithAlpha(ColorDanger, 220)
 			}
 			fillCircle(renderer, bx+20, ry+notifRowPad+lineH/2, 4, dotCol)
 
