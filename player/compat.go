@@ -44,6 +44,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"jukahub/JukaHub/internal/preflight"
 )
 
 const (
@@ -171,7 +173,12 @@ type compatEntry struct {
 	CoreVersion   string         `json:"coreVersion,omitempty"`
 	Notes         string         `json:"notes,omitempty"`
 	Settings      compatSettings `json:"settings,omitempty"`
-	Source        string         `json:"-"`
+	// RequiredFiles and BadDumps are optional, additive fields read by the
+	// launch preflight (internal/preflight): files the game needs beside it,
+	// and signatures of dumps known to be broken.
+	RequiredFiles []preflight.ManifestFile `json:"requiredFiles,omitempty"`
+	BadDumps      []preflight.BadDump      `json:"badDumps,omitempty"`
+	Source        string                   `json:"-"`
 }
 
 type compatCatalogFile struct {
@@ -628,6 +635,19 @@ func validateCompatEntry(entry *compatEntry) error {
 	}
 	if len(entry.Notes) > 2000 {
 		return errors.New("notes are longer than 2000 characters")
+	}
+	if len(entry.RequiredFiles) > 64 || len(entry.BadDumps) > 64 {
+		return errors.New("more than 64 requiredFiles or badDumps")
+	}
+	for _, f := range entry.RequiredFiles {
+		if strings.TrimSpace(f.Path) == "" || f.MinSize < 0 {
+			return errors.New("a requiredFiles entry needs a path and a non-negative minSize")
+		}
+	}
+	for _, b := range entry.BadDumps {
+		if (b.Size == 0 && b.SHA1 == "") || strings.TrimSpace(b.Reason) == "" {
+			return errors.New("a badDumps entry needs a size or sha1, and a reason")
+		}
 	}
 	if entry.Settings.FrameSkip < 0 || entry.Settings.FrameSkip > 9 {
 		return errors.New("frameSkip must be between 0 and 9")
