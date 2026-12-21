@@ -11,7 +11,9 @@ package main
 // (liquidbg_motion.go), and now and then a drop of rain keeps an untouched
 // screen alive. It is off until switched on; once on it is behind every
 // screen, and R2 — on any screen where R2 has no job of its own, W on Home's
-// keyboard — steps its level Off → Slight → Medium → Lively (liquidCycle).
+// keyboard — steps its mode: Off → Water Slight → Water Medium → Water Lively
+// → Fire Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish
+// Lively → Off (liquidCycle).
 //
 // The water is a height field on a grid — a node every 10 px or so, 129×73
 // nodes on the Smart Pro (97×55 under Low Power) — stepped with the textbook
@@ -89,11 +91,11 @@ import (
 
 // Settings: Custom keys and the values the level is stored as.
 const (
-	liquidKey              = "liquidBg"
-	liquidResumeKey        = "liquidBgResume"
-	liquidStyleKey         = "liquidStyle"
-	liquidResumeStyleKey   = "liquidBgResumeStyle"
-	liquidTiltKey          = "liquidTilt"
+	liquidKey            = "liquidBg"
+	liquidResumeKey      = "liquidBgResume"
+	liquidStyleKey       = "liquidStyle"
+	liquidResumeStyleKey = "liquidBgResumeStyle"
+	liquidTiltKey        = "liquidTilt"
 )
 
 // liquidLevel is how lively the effect is.
@@ -114,17 +116,18 @@ var (
 	liquidLevelLabels = [...]string{"Off", "Slight", "Medium", "Lively"}
 )
 
-// liquidStyle is what the ripples are made of: water or fire.
+// liquidStyle is what the ripples are made of: water, fire or swimming fish.
 type liquidStyle int
 
 const (
 	liquidStyleWater liquidStyle = iota
 	liquidStyleFire
+	liquidStyleFish
 )
 
 var (
-	liquidStyleValues = [...]string{"water", "fire"}
-	liquidStyleLabels = [...]string{"Water", "Fire"}
+	liquidStyleValues = [...]string{"water", "fire", "fish"}
+	liquidStyleLabels = [...]string{"Water", "Fire", "Fish"}
 )
 
 const (
@@ -309,11 +312,17 @@ func parseLiquidLevel(v interface{}) liquidLevel {
 	return liquidLevelOff
 }
 
-// parseLiquidStyle reads the stored style. Anything but "fire" is water.
+// parseLiquidStyle reads the stored style. Anything unknown is water.
 func parseLiquidStyle(v interface{}) liquidStyle {
 	s, ok := v.(string)
-	if ok && strings.EqualFold(strings.TrimSpace(s), "fire") {
+	if !ok {
+		return liquidStyleWater
+	}
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "fire":
 		return liquidStyleFire
+	case "fish":
+		return liquidStyleFish
 	}
 	return liquidStyleWater
 }
@@ -332,8 +341,11 @@ func liquidStyleOf(config *Config) liquidStyle {
 
 // liquidStyleLabel names the style in a toast or label.
 func liquidStyleLabel(style liquidStyle) string {
-	if style == liquidStyleFire {
+	switch style {
+	case liquidStyleFire:
 		return liquidStyleLabels[liquidStyleFire]
+	case liquidStyleFish:
+		return liquidStyleLabels[liquidStyleFish]
 	}
 	return liquidStyleLabels[liquidStyleWater]
 }
@@ -344,7 +356,7 @@ func liquidModeLabel(style liquidStyle, level liquidLevel) string {
 	if level == liquidLevelOff {
 		return liquidLevelLabels[liquidLevelOff]
 	}
-	if style == liquidStyleFire {
+	if style != liquidStyleWater {
 		return liquidStyleLabel(style) + " " + liquidLevelLabels[level]
 	}
 	return liquidLevelLabels[level]
@@ -362,7 +374,8 @@ const liquidLevelFirstOn = liquidLevelMedium
 // liquidCycle is R2 on any screen where R2 has no job of its own
 // (shoulders.go), and W on Home's keyboard: the next mode, Off → Water
 // Slight → Water Medium → Water Lively → Fire Slight → Fire Medium → Fire
-// Lively → Off, saved at once, with a toast naming it.
+// Lively → Fish Slight → Fish Medium → Fish Lively → Off, saved at once,
+// with a toast naming it.
 func liquidCycle(config *Config) {
 	if config == nil {
 		return
@@ -374,6 +387,8 @@ func liquidCycle(config *Config) {
 		style, level = liquidStyleWater, liquidLevelSlight
 	case level == liquidLevelLively && style == liquidStyleWater:
 		style, level = liquidStyleFire, liquidLevelSlight
+	case level == liquidLevelLively && style == liquidStyleFire:
+		style, level = liquidStyleFish, liquidLevelSlight
 	case level == liquidLevelLively:
 		level = liquidLevelOff
 	default:
@@ -1084,12 +1099,12 @@ type liquidPoolState struct {
 	last      float64 // clock of the last step, seconds
 	acc       float64
 	firePhase uint32 // fire animation step; changes rebuild the mesh
-	dirty     bool // the water changed since the mesh was built
-	calm     bool
-	lastStir float64 // clock of the last disturbance
-	lastUser float64 // clock of the user's last stir
-	nextRain float64
-	lastDrew liquidDrew
+	dirty     bool   // the water changed since the mesh was built
+	calm      bool
+	lastStir  float64 // clock of the last disturbance
+	lastUser  float64 // clock of the user's last stir
+	nextRain  float64
+	lastDrew  liquidDrew
 
 	focusCur, focusDone liquidFocusNote
 	focusUsed           uint64
@@ -1150,6 +1165,13 @@ type liquidPoolState struct {
 	litFailed        bool
 	lit              bool
 
+	// Fish: the swimming fish of the Fish style and their small texture.
+	fish      []liquidFish
+	fishLevel liquidLevel
+	fishW     int32
+	fishH     int32
+	fishTex   *sdl.Texture
+
 	renderer    *sdl.Renderer
 	baked       *sdl.Texture
 	bakedKey    liquidBakeKey
@@ -1205,13 +1227,18 @@ func liquidPoolOff() {
 // buffers: that path is markUnsupported, not this.)
 func (p *liquidPoolState) release(renderer *sdl.Renderer) {
 	if p.baked == nil && p.sim == nil && p.verts == nil && p.idx == nil &&
-		p.glowTex == nil && p.darkTex == nil && p.glowPix == nil {
+		p.glowTex == nil && p.darkTex == nil && p.glowPix == nil && p.fishTex == nil && len(p.fish) == 0 {
 		return
 	}
 	mine := p.renderer != nil && p.renderer == renderer
 	if p.baked != nil && mine {
 		_ = p.baked.Destroy()
 	}
+	if p.fishTex != nil && mine {
+		_ = p.fishTex.Destroy()
+	}
+	p.fishTex = nil
+	p.fish, p.fishW, p.fishH, p.fishLevel = nil, 0, 0, 0
 	p.baked, p.bakedKey, p.bakeFailed = nil, liquidBakeKey{}, false
 	p.dropLitTextures(mine)
 	p.glowPix, p.darkPix = nil, nil
@@ -1326,6 +1353,9 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 			p.dirty = true
 		}
 	}
+	if p.style == liquidStyleFish {
+		p.ensureFish()
+	}
 	if p.sim == nil || p.w != w || p.h != h || p.low != low || p.coarse != p.degraded {
 		cols, rows := liquidGridSize(w, h, low, p.degraded)
 		p.sim = newLiquidSim(cols, rows, liquidWaveKFor(w, cols))
@@ -1349,6 +1379,9 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 		}
 	}
 	p.last = now
+	if p.style == liquidStyleFish && dt > 0 {
+		p.updateFish(now, dt)
+	}
 
 	p.updateFocus(now)
 	p.updateNav(now)
@@ -1891,6 +1924,223 @@ func (p *liquidPoolState) noteCost(now float64) {
 	}
 }
 
+// ── Fish ─────────────────────────────────────────────────────────────────
+
+// A few fish swim across the backdrop in the Fish style. They are small
+// procedurally drawn sprites, tinted per fish and flipped to face the way they
+// swim; the water ripples under them still answer the controls.
+const (
+	liquidFishTexW = 48
+	liquidFishTexH = 24
+)
+
+var liquidFishTints = [...]sdl.Color{
+	{R: 255, G: 138, B: 60, A: 255},
+	{R: 86, G: 196, B: 255, A: 255},
+	{R: 255, G: 214, B: 88, A: 255},
+	{R: 238, G: 112, B: 194, A: 255},
+	{R: 118, G: 224, B: 166, A: 255},
+}
+
+// liquidFish is one swimmer. y0 is its lane centre; y bobs around it.
+type liquidFish struct {
+	x, y0, y    float64
+	vx          float64
+	wobbleAmp   float64
+	wobbleSpeed float64
+	phase       float64
+	size        float64
+	color       int
+}
+
+// liquidFishCount is how many fish a level puts in the water.
+func liquidFishCount(level liquidLevel) int {
+	switch level {
+	case liquidLevelSlight:
+		return 2
+	case liquidLevelMedium:
+		return 4
+	case liquidLevelLively:
+		return 7
+	}
+	return 0
+}
+
+// fishReset gives one fish a fresh lane and direction. besideEdge places it
+// just outside the screen so it swims in after wrapping.
+func (f *liquidFish) reset(level liquidLevel, w, h float64, besideEdge bool, dir float64) {
+	scale := math.Max(0.55, w/1280)
+	if dir == 0 {
+		dir = 1
+		if rand.Intn(2) == 0 {
+			dir = -1
+		}
+	}
+	speedFactor := 1.0
+	switch level {
+	case liquidLevelSlight:
+		speedFactor = 0.75
+	case liquidLevelLively:
+		speedFactor = 1.35
+	}
+	f.vx = dir * (34 + rand.Float64()*28) * scale * speedFactor
+	f.x = rand.Float64() * w
+	if besideEdge {
+		if dir > 0 {
+			f.x = -60 * scale
+		} else {
+			f.x = w + 60*scale
+		}
+	}
+	f.y0 = h * (0.12 + 0.76*rand.Float64())
+	f.y = f.y0
+	f.wobbleAmp = (8 + rand.Float64()*18) * scale
+	f.wobbleSpeed = 0.6 + rand.Float64()*0.8
+	f.phase = rand.Float64() * 2 * math.Pi
+	f.size = 0.85 + rand.Float64()*0.4
+	f.color = rand.Intn(len(liquidFishTints))
+}
+
+// ensureFish builds the fish when the style is new, or when the level or the
+// screen size changed.
+func (p *liquidPoolState) ensureFish() {
+	if p.w <= 0 || p.h <= 0 {
+		return
+	}
+	if p.fishW == p.w && p.fishH == p.h && p.fishLevel == p.level && len(p.fish) > 0 {
+		return
+	}
+	p.fishW, p.fishH, p.fishLevel = p.w, p.h, p.level
+	n := liquidFishCount(p.level)
+	p.fish = make([]liquidFish, n)
+	for i := range p.fish {
+		p.fish[i].reset(p.level, float64(p.w), float64(p.h), false, 0)
+	}
+}
+
+// updateFish moves the fish across the screen and wraps them round.
+func (p *liquidPoolState) updateFish(now, dt float64) {
+	if dt <= 0 || len(p.fish) == 0 {
+		return
+	}
+	w, h := float64(p.w), float64(p.h)
+	margin := math.Max(60, w/1280*90)
+	for i := range p.fish {
+		f := &p.fish[i]
+		f.x += f.vx * dt
+		f.y = f.y0 + math.Sin(now*f.wobbleSpeed+f.phase)*f.wobbleAmp
+		var wrap bool
+		if f.vx > 0 && f.x > w+margin {
+			f.x = -margin
+			wrap = true
+		} else if f.vx < 0 && f.x < -margin {
+			f.x = w + margin
+			wrap = true
+		}
+		if wrap {
+			f.y0 = h * (0.12 + 0.76*rand.Float64())
+			f.y = f.y0 + math.Sin(now*f.wobbleSpeed+f.phase)*f.wobbleAmp
+		}
+	}
+}
+
+// liquidFishTexture draws the shared fish sprite once: white body and fins
+// (tinted per fish), with a dark eye that stays dark under the tint.
+func liquidFishTexture(renderer *sdl.Renderer) *sdl.Texture {
+	pix := make([]byte, liquidFishTexW*liquidFishTexH*4)
+	put := func(x, y int, r, g, b, a uint8) {
+		if x < 0 || x >= liquidFishTexW || y < 0 || y >= liquidFishTexH {
+			return
+		}
+		o := (y*liquidFishTexW + x) * 4
+		pix[o], pix[o+1], pix[o+2], pix[o+3] = r, g, b, a
+	}
+	// Tail, a triangle widening toward the body.
+	for x := 2; x <= 17; x++ {
+		half := int(math.Round(float64(x-2) * 8 / 14))
+		if half < 1 {
+			half = 1
+		}
+		for y := 12 - half; y <= 12+half; y++ {
+			put(x, y, 235, 235, 235, 255)
+		}
+	}
+	// Dorsal fin.
+	for x := 18; x <= 34; x++ {
+		top := 2 + int(math.Round(math.Abs(float64(x-26))*0.45))
+		for y := top; y <= 11; y++ {
+			put(x, y, 225, 225, 225, 255)
+		}
+	}
+	// Body oval, head on the right.
+	for y := 0; y < liquidFishTexH; y++ {
+		for x := 14; x <= 42; x++ {
+			dx := (float64(x) - 28) / 14
+			dy := (float64(y) - 12) / 7.5
+			if dx*dx+dy*dy <= 1 {
+				put(x, y, 255, 255, 255, 255)
+			}
+		}
+	}
+	// Eye near the nose.
+	for y := 7; y <= 12; y++ {
+		for x := 34; x <= 38; x++ {
+			dx, dy := float64(x)-36, float64(y)-9.5
+			if dx*dx+dy*dy <= 2.6 {
+				put(x, y, 18, 18, 18, 255)
+			}
+		}
+	}
+	tex, err := renderer.CreateTexture(sdl.PIXELFORMAT_ABGR8888, sdl.TEXTUREACCESS_STATIC, liquidFishTexW, liquidFishTexH)
+	if err != nil || tex == nil {
+		return nil
+	}
+	_ = tex.SetBlendMode(sdl.BLENDMODE_BLEND)
+	if err := tex.Update(nil, unsafe.Pointer(&pix[0]), liquidFishTexW*4); err != nil {
+		_ = tex.Destroy()
+		return nil
+	}
+	return tex
+}
+
+// liquidDrawFish draws the Fish style's swimmers over the finished backdrop.
+func liquidDrawFish(renderer *sdl.Renderer) {
+	p := &liquidPool
+	if !p.on || p.style != liquidStyleFish || renderer == nil || renderer != p.renderer ||
+		p.w <= 0 || p.h <= 0 || len(p.fish) == 0 {
+		return
+	}
+	if p.fishTex == nil {
+		p.fishTex = liquidFishTexture(renderer)
+		if p.fishTex == nil {
+			return
+		}
+	}
+	scale := math.Max(0.55, float64(p.w)/1280)
+	tex := p.fishTex
+	start := time.Now()
+	for i := range p.fish {
+		f := &p.fish[i]
+		c := liquidFishTints[f.color%len(liquidFishTints)]
+		_ = tex.SetColorMod(c.R, c.G, c.B)
+		_ = tex.SetAlphaMod(205)
+		fw := float32(liquidFishTexW * scale * f.size)
+		fh := float32(liquidFishTexH * scale * f.size)
+		vy := math.Cos(p.updatedAt*f.wobbleSpeed+f.phase) * f.wobbleAmp * f.wobbleSpeed
+		angle := math.Atan2(vy, math.Abs(f.vx)) * 180 / math.Pi
+		flip := sdl.FLIP_NONE
+		if f.vx < 0 {
+			angle = -angle
+			flip = sdl.FLIP_HORIZONTAL
+		}
+		dst := sdl.FRect{X: float32(f.x) - fw/2, Y: float32(f.y) - fh/2, W: fw, H: fh}
+		_ = renderer.CopyExF(tex, nil, &dst, angle, nil, flip)
+	}
+	_ = tex.SetColorMod(255, 255, 255)
+	_ = tex.SetAlphaMod(255)
+	p.frameCost += time.Since(start)
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────
 
 // liquidBackdropBase paints the bottom of the backdrop through the water: the
@@ -1930,6 +2180,8 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 		p.bakedKey = liquidBakeKey{}
 		p.bakeFailed = false
 		p.dropLitTextures(false)
+		// The fish texture belonged to the old renderer and died with it.
+		p.fishTex = nil
 		p.unsupported = false
 		p.meshOK = false
 	}
@@ -1950,6 +2202,9 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	p.on = true
 	p.level = level
 	p.style = style
+	if style == liquidStyleFish {
+		p.ensureFish()
+	}
 	if now := liquidClock(); liquidUpdateDue(p.framed, p.frame, frameCount, p.updatedAt, now) {
 		p.framed, p.frame, p.updatedAt = true, frameCount, now
 		p.epoch++
@@ -1992,6 +2247,10 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	p.lastDrew = drew
 	liquidFull = sdl.Rect{X: 0, Y: 0, W: w, H: h}
 	if (p.calm && p.style != liquidStyleFire) || p.sim == nil {
+		if p.style == liquidStyleFish {
+			// Even a calm pool keeps the fish swimming, so ask for frames.
+			liquidRequestMovingFrames(config)
+		}
 		_ = renderer.Copy(src, srcRect, &liquidFull)
 		return drew
 	}
@@ -2001,11 +2260,7 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	// and the water at its 24 fps cap was the tester's "slow framerate" — it
 	// still asks for 30 fps; Battery Saver (the low battery's, or the power
 	// mode) keeps the cap.
-	if effectiveLowPower(config) && !batterySaverActive && currentPowerMode(config) != PowerModeBatterySaver {
-		requestFrameEveryPastLowPower(liquidLowPowerFrameMSFor(DetectDevice()))
-	} else {
-		requestFrameEvery(1)
-	}
+	liquidRequestMovingFrames(config)
 	u0, v0, u1, v1 := liquidTexWindow(src, srcRect)
 	if p.buildMesh(w, h, u0, v0, u1, v1) && p.lit {
 		// Flat water has nothing to light, and nothing is drawn from the
@@ -2036,6 +2291,17 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 		_ = renderer.Copy(src, srcRect, &liquidFull)
 	}
 	return drew
+}
+
+// liquidRequestMovingFrames asks for the moving backdrop's cadence. Under the
+// Low Power setting — the handheld's default — it still asks for 30 fps;
+// Battery Saver keeps the cap.
+func liquidRequestMovingFrames(config *Config) {
+	if effectiveLowPower(config) && !batterySaverActive && currentPowerMode(config) != PowerModeBatterySaver {
+		requestFrameEveryPastLowPower(liquidLowPowerFrameMSFor(DetectDevice()))
+	} else {
+		requestFrameEvery(1)
+	}
 }
 
 // liquidUpdateDue reports whether this backdrop draw should update the water:
@@ -2634,7 +2900,7 @@ func liquidCycleWords(keyboard bool) string {
 // liquidR2Taken reports whether a screen's footer row gives R2 a job of its
 // own ("R2 More", "L2/R2 Zoom", "L2/R2 Stores"…): R2 is then that screen's,
 // and only where it is not does R2 step the water (shoulders.go). The footer
-// is the screen's contract with the user, so the "R2 Water" hint and the
+// is the screen's contract with the user, so the "R2 Effects" hint and the
 // press always agree.
 func liquidR2Taken(hints []FooterHint) bool {
 	for _, h := range hints {
@@ -2645,7 +2911,7 @@ func liquidR2Taken(hints []FooterHint) bool {
 	return false
 }
 
-// liquidFooterHint adds "R2 Water" to a screen's shared footer row
+// liquidFooterHint adds "R2 Effects" to a screen's shared footer row
 // (renderFooter) when R2 would step the water there: nothing drawn over the
 // screen and nothing in it owns R2. It goes right after the three navigation
 // hints, which a narrow canvas keeps, so the key stays on screen. A keyboard
@@ -2664,7 +2930,7 @@ func liquidFooterHint(config *Config, hints []FooterHint) []FooterHint {
 	at := min(3, len(hints))
 	out := make([]FooterHint, 0, len(hints)+1)
 	out = append(out, hints[:at]...)
-	out = append(out, FooterHint{Button: "R2", Label: "Fire/Water"})
+	out = append(out, FooterHint{Button: "R2", Label: "Effects"})
 	return append(out, hints[at:]...)
 }
 

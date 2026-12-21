@@ -12,6 +12,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -730,6 +731,12 @@ func chatReactionLine(msg ChatMessage) string {
 	}
 	if dislikes > 0 {
 		parts = append(parts, "👎 "+pluralizeCount(dislikes, "dislike", "dislikes"))
+	}
+	// Extra emoji reactions beyond like/dislike.
+	for emoji, count := range msg.Reactions {
+		if count > 0 && emoji != "👍" && emoji != "👎" {
+			parts = append(parts, emoji+" "+strconv.Itoa(count))
+		}
 	}
 	return strings.Join(parts, " · ")
 }

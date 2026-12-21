@@ -21,6 +21,8 @@ func TestPMCodecCoversLibs(t *testing.T) {
 		{[]string{"libmpg123.so.0", "libtheoradec.so.1"}, false},
 		{[]string{"libSDL2-2.0.so.0"}, false},
 		{[]string{"libmodplug.so.1"}, true},
+		{[]string{"libjpeg.so.8"}, true},
+		{[]string{"libjpeg.so.8", "libc.so.6"}, false},
 	}
 	for _, c := range cases {
 		if got := pmCodecCoversLibs(c.names); got != c.want {
@@ -46,7 +48,7 @@ func TestPMCodecPackagesPinned(t *testing.T) {
 			t.Errorf("%s: member %q is not that library", p.name, p.member)
 		}
 	}
-	for _, want := range []string{"libmpg123.so.0", "libvorbis.so.0", "libvorbisfile.so.3", "libmodplug.so.1"} {
+	for _, want := range []string{"libmpg123.so.0", "libvorbis.so.0", "libvorbisfile.so.3", "libmodplug.so.1", "libjpeg.so.8"} {
 		if !names[want] {
 			t.Errorf("the bundle does not install %s", want)
 		}

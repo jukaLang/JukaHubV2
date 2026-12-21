@@ -785,6 +785,12 @@ func deactivateScreensaver() {
 	// The uploaded photo is several megabytes of texture; its scaled rendition
 	// stays cached, so the next idle screen uploads it again without decoding.
 	releaseScreenlockTexture()
+	// Reset the slideshow position so the next idle spell starts from the
+	// first picture instead of repeating the last one forever.
+	ssImage.index = 0
+	ssImage.path = ""
+	ssImage.stamp = ""
+	ssImage.checked = time.Time{}
 	// A game video's decoder stops and the slideshow's pictures go
 	// (saverslides.go).
 	saverSlidesWake()

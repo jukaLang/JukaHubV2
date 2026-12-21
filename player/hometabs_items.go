@@ -323,6 +323,13 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	add(homeTabsProblemsRow())
 	// Pinned games stay on Main, just below the fixed five.
 	out = append(out, gamePinTabItems(c)...)
+	// Telegram: sign in with a real account, join chats and people, and send
+	// messages (telegram_ui.go). It sits after the pinned games so the fixed
+	// five and the first pin keep their places.
+	out = append(out, homeTabItem{
+		Key: "x:telegram", Title: "Telegram", Sub: "Sign in, join chats and people", Glyph: "chat",
+		Activate: func(c *Config) { telegramOpenScreen(c) },
+	})
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+mailcalAppEntryName, "", "Your inbox", "mail"))
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))

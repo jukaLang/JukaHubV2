@@ -146,7 +146,7 @@ var helpTips = [...]helpTip{
 	{"In a game, hold [Select + L2] for the in-game menu: save states, rewind, sleep", "In-game menu (hold Select + L2)", tipPadOnly | tipHandheld},
 	{"With Game assistant on, hold [Select + R2] in a game to ask Juka about it", "Ask Juka in a game (hold Select + R2)", tipPadOnly | tipHandheld},
 	{"On Home, [L2 / Q] opens Edit Home; [L2 / Q] again is Done", "Edit Home", tipKeyboardOK},
-	{"On Home, [R2 / W] steps the liquid background: Off, Slight, Medium, Lively", "Liquid background", tipKeyboardOK},
+	{"On Home, [R2 / W] steps the liquid background: Off, Water, Fire and Fish at Slight/Medium/Lively", "Liquid background", tipKeyboardOK},
 	{"With the liquid background on, tilt the left stick to stir the water round the focused tile", "Liquid background", tipPadOnly},
 	{"Home's power button asks before quitting — Exit is the focused answer", "The power card", tipKeyboardOK},
 	{"Favourites keep the games and apps you open most one press from Home", "Favorites", tipKeyboardOK},

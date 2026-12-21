@@ -214,6 +214,26 @@ func (d *wgDevice) Start() {
 // network change it refreshes the NAT mapping and proves the path again.
 func (d *wgDevice) Kick() { d.sendPacket(nil, nil) }
 
+// Reconnect starts a new handshake at once, even when a session exists. A
+// keepalive alone cannot recover after a sleep or a Wi-Fi reconnect: the old
+// session or path may be dead, and the server only proves a new path on a
+// fresh handshake.
+func (d *wgDevice) Reconnect() {
+	if d.closed.Load() {
+		return
+	}
+	now := d.now()
+	d.mu.Lock()
+	d.lastInitiation = time.Time{}
+	d.retransmitAt = time.Time{}
+	d.attemptsSince = time.Time{}
+	d.gaveUp = false
+	init := d.initiateLocked(now, false)
+	ep := d.endpoint
+	d.mu.Unlock()
+	d.writeInit(init, ep)
+}
+
 // Close stops the loops; the owner then closes the TUN and the socket, which
 // ends the reads they are blocked in.
 func (d *wgDevice) Close() {
@@ -298,10 +318,10 @@ func (d *wgDevice) initiateLocked(now time.Time, retry bool) []byte {
 		d.logf("handshake: %v", err)
 		return nil
 	}
-	if d.attemptsSince.IsZero() {
+	if !retry {
 		d.attemptsSince = now
-	}
-	if d.unansweredSince.IsZero() {
+		d.unansweredSince = now
+	} else if d.unansweredSince.IsZero() {
 		d.unansweredSince = now
 	}
 	d.lastInitiation = now

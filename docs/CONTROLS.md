@@ -334,7 +334,7 @@ they used to do nothing in JukaHub. Now, by default:
 | Start | The Start menu: every scene, game and tool |
 | Select + Start (hold both) | Quit JukaHub |
 | Select + L1 (hold) | Mouse mode: the D-pad moves a pointer and A clicks (see Virtual cursor) |
-| L2 / R2 (the small top buttons) | On Home L2 edits Home; R2 steps the liquid background (Off, Slight, Medium, Lively) on any screen that has no R2 job of its own; L2 jumps to the top of a list |
+| L2 / R2 (the small top buttons) | On Home L2 edits Home; R2 steps the liquid background (Off, Water Slight/Medium/Lively, Fire Slight/Medium/Lively, Fish Slight/Medium/Lively) on any screen that has no R2 job of its own; L2 jumps to the top of a list |
 
 F1 and F2 do this on every screen: no JukaHub screen gives the stick clicks a
 job of its own (lyrics and the sleep timer are in the music player's
@@ -385,7 +385,7 @@ save manager, a download list…) it does nothing until B closes it.
 | X | Secondary action — delete, toggle, search, depending on the screen |
 | Y | Tertiary action — new/create, save, submit in the chat keyboard |
 | L1 / R1 | Previous / next page of the focused list, or a −10/+10 s skip in the player |
-| L2 / R2 | Bigger jump: previous / next page (fetching the next page of Media results), previous / next video in the player, first / last row in a list; on Home L2 edits Home; on every screen whose footer names no R2 job (it shows **R2 Water** instead) R2 steps the liquid background Off → Slight → Medium → Lively, in place of the old jump to the last row |
+| L2 / R2 | Bigger jump: previous / next page (fetching the next page of Media results), previous / next video in the player, first / last row in a list; on Home L2 edits Home; on every screen whose footer names no R2 job (it shows **R2 Effects** instead) R2 steps the liquid background Off → Water Slight → Water Medium → Water Lively → Fire Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish Lively, in place of the old jump to the last row |
 | Start | Open the Start menu (scenes, games, tools, device) |
 | Back / Select | Back one screen, falling back to Home |
 | Select + Start (hold both) | Quit JukaHub and return to the launcher |
@@ -895,7 +895,7 @@ behaves the same in a menu as it does in a media grid.
 | Notification centre, clipboard history, global search | One window of rows | First / last row |
 | Quick Settings | ±5 on a focused slider; on Tiles and Compact the previous / next value of a focused mode row; on the List, five rows. While editing: the layout | L2: Edit Quick Settings (L2 again is Done) · R2: the last button |
 | Start menu | One window of the open group | First / last row of the open group |
-| Home | — | L2: Edit Home (L2 again is Done) · R2: liquid background Off → Slight → Medium → Lively |
+| Home | — | L2: Edit Home (L2 again is Done) · R2: liquid background Off → Water Slight/Medium/Lively → Fire Slight/Medium/Lively → Fish Slight/Medium/Lively |
 
 ### Liquid background
 
@@ -1009,7 +1009,7 @@ it.
 | Left (from the bell) | Move onto the update offer while a release is advertised; **A** installs it |
 | Right (from the PS5 pill), Down (from the bell) | Move onto the pairing QR while it is shown; **A** (or a click or tap) shows it full screen at full brightness with the PIN and address under it, and **A** or **B** closes it |
 | L2 | Edit Home, in any layout; L2 again is Done ([Edit Home](#edit-home)) |
-| R2 | The liquid background: Off → Slight → Medium → Lively (a toast names the level; the footer shows **R2 Water**, **W** on a keyboard). R2 does the same on every other screen whose footer shows **R2 Water** |
+| R2 | The liquid background: Off → Water Slight/Medium/Lively → Fire Slight/Medium/Lively → Fish Slight/Medium/Lively (a toast names the style and level; the footer shows **R2 Effects**, **W** on a keyboard). R2 does the same on every other screen whose footer shows **R2 Effects** |
 
 ### Game switcher
 

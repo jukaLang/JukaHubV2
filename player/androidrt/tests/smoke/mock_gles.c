@@ -668,3 +668,83 @@ NOOP(glVertexAttrib3fv)
 NOOP(glVertexAttrib4fv)
 NOOP(glVertexAttribPointer)
 NOOP(glViewport)
+
+/* GLES 3.0/3.1 entry points Godot 3.x/4.x import. */
+EXPORT void glReadBuffer(unsigned mode) { (void)mode; }
+EXPORT void glVertexAttribI4ui(unsigned index, unsigned x, unsigned y, unsigned z, unsigned w) {
+    (void)index; (void)x; (void)y; (void)z; (void)w;
+}
+EXPORT void glInvalidateFramebuffer(unsigned target, int count, const void *attachments) {
+    (void)target; (void)count; (void)attachments;
+}
+EXPORT void glClearBufferfv(unsigned buffer, int drawbuffer, const float *value) {
+    (void)buffer; (void)drawbuffer; (void)value;
+}
+EXPORT void glTexImage3D(unsigned target, int level, int internalformat, int width, int height, int depth, int border,
+                         unsigned format, unsigned type, const void *pixels) {
+    (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)depth; (void)border;
+    (void)format; (void)type; (void)pixels;
+}
+EXPORT void glCompressedTexSubImage3D(unsigned target, int level, int x, int y, int z, int width, int height,
+                                      int depth, unsigned format, int imageSize, const void *data) {
+    (void)target; (void)level; (void)x; (void)y; (void)z; (void)width; (void)height; (void)depth;
+    (void)format; (void)imageSize; (void)data;
+}
+EXPORT void glTexSubImage3D(unsigned target, int level, int x, int y, int z, int width, int height, int depth,
+                            unsigned format, unsigned type, const void *pixels) {
+    (void)target; (void)level; (void)x; (void)y; (void)z; (void)width; (void)height; (void)depth;
+    (void)format; (void)type; (void)pixels;
+}
+EXPORT void glFramebufferTextureLayer(unsigned target, unsigned attachment, unsigned texture, int level, int layer) {
+    (void)target; (void)attachment; (void)texture; (void)level; (void)layer;
+}
+EXPORT void glBeginTransformFeedback(unsigned mode) { (void)mode; }
+EXPORT void glEndTransformFeedback(void) {}
+EXPORT void glUniform1ui(int location, unsigned v0) { (void)location; (void)v0; }
+EXPORT void glUniform1uiv(int location, int count, const unsigned *value) {
+    (void)location; (void)count; (void)value;
+}
+EXPORT void glRenderbufferStorageMultisample(unsigned target, int samples, unsigned internalformat, int width,
+                                             int height) {
+    (void)target; (void)samples; (void)internalformat; (void)width; (void)height;
+}
+EXPORT void glProgramBinary(unsigned program, unsigned format, const void *binary, int length) {
+    (void)program; (void)format; (void)binary; (void)length;
+}
+EXPORT void glGetProgramBinary(unsigned program, int bufSize, int *length, unsigned *format, void *binary) {
+    (void)program; (void)bufSize; (void)format; (void)binary;
+    if (length) *length = 0;
+}
+EXPORT void glUniformBlockBinding(unsigned program, unsigned blockIndex, unsigned binding) {
+    (void)program; (void)blockIndex; (void)binding;
+}
+EXPORT void glTransformFeedbackVaryings(unsigned program, int count, const char *const *varyings,
+                                        unsigned bufferMode) {
+    (void)program; (void)count; (void)varyings; (void)bufferMode;
+}
+EXPORT void glProgramParameteri(unsigned program, unsigned pname, int value) {
+    (void)program; (void)pname; (void)value;
+}
+EXPORT void glGetShaderSource(unsigned shader, int bufSize, int *length, char *source) {
+    (void)shader; (void)bufSize; (void)source;
+    if (length) *length = 0;
+}
+EXPORT void glVertexAttribI4i(unsigned index, int x, int y, int z, int w) {
+    (void)index; (void)x; (void)y; (void)z; (void)w;
+}
+EXPORT void glUniform2ui(int location, unsigned v0, unsigned v1) { (void)location; (void)v0; (void)v1; }
+EXPORT void glUniform3ui(int location, unsigned v0, unsigned v1, unsigned v2) {
+    (void)location; (void)v0; (void)v1; (void)v2;
+}
+EXPORT void glUniform4ui(int location, unsigned v0, unsigned v1, unsigned v2, unsigned v3) {
+    (void)location; (void)v0; (void)v1; (void)v2; (void)v3;
+}
+EXPORT void glUniform2uiv(int location, int count, const unsigned *value) {
+    (void)location; (void)count; (void)value;
+}
+EXPORT void glUniform3uiv(int location, int count, const unsigned *value) {
+    (void)location; (void)count; (void)value;
+}
+EXPORT void glUniform4uiv(int location, int count, const unsigned *value) {
+    (void)location; (void)count; (void)value;
+}

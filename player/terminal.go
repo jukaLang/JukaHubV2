@@ -564,6 +564,9 @@ func termRunExternal(line string) {
 		if err != nil {
 			cancel()
 			termAppend("Command not found: "+fields[0], termKindError)
+			// Auto-run "fuck" to try to correct the command.
+			termAppend("Running 'fuck' to find a correction...", termKindSystem)
+			termRunExternal("fuck")
 			return
 		}
 		cmd = hiddenCommandContext(ctx, binPath, fields[1:]...)
@@ -1145,6 +1148,10 @@ func termExecute(input string) {
 	case "clear", "cls":
 		termClearScreen()
 
+	case "fuck":
+		// thefuck: corrects the last failed command. Installed via pip.
+		termRunExternal("fuck")
+
 	case "sysinfo":
 		termSysInfo()
 
@@ -1195,6 +1202,7 @@ func termHelp() {
 		"  echo <text>        print text",
 		"  history            recent commands (Y opens the picker)",
 		"  clear              clear the screen (Ctrl+L)",
+		"  fuck               correct the last failed command (thefuck)",
 		"  date · uptime · whoami · hostname · sysinfo · neofetch",
 		"  calc <expression>  evaluate maths, e.g. calc 2+2*3",
 		"  ssh [on|off|status]  SFTP server for PC file access",

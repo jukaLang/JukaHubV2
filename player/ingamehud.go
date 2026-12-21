@@ -42,6 +42,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -74,6 +75,8 @@ const (
 	ingameHUDLevelMS   = 1500
 	ingameHUDBatteryMS = 4500
 	ingameHUDToastMS   = 3000
+	// ingameHUDLaunchHintMS is how long the launch hint stays over a new game.
+	ingameHUDLaunchHintMS = 5000
 	// ingameHUDBatteryEvery is how often the battery is read under a game.
 	ingameHUDBatteryEvery = 5 * time.Second
 )
@@ -110,7 +113,7 @@ func ingameHUDSettingsRow() setRow {
 			if ingameHUDEnabled(c) {
 				return "Volume, brightness, low battery and notifications over RetroArch and PPSSPP games"
 			}
-			return "Off: the game's picture is left alone"
+			return "Off: only the Select + L2 / R2 launch hint is drawn"
 		},
 		Visible: func(*Config) bool { return gameAssistSupported() },
 		Get:     ingameHUDEnabled,
@@ -148,6 +151,7 @@ var ingameHUD struct {
 	seq     uint32
 	pending bool // the launch is prepared; the first tick reads the levels
 	active  bool
+	hudOn   bool // the In-game indicators setting is on for this launch
 	// The last readings, and the battery's last announced level.
 	vol, bri, bat       int
 	volKnown, briKnown  bool
@@ -162,7 +166,10 @@ var ingameHUD struct {
 // ingameHUDPrepareLaunch is launchLibraryGame's line, last before the start
 // (after the child's environment is settled): the hook and its file.
 func ingameHUDPrepareLaunch(launcher, system string, cmd *exec.Cmd) {
-	if cmd == nil || IsWindows() || !ingameHUDEnabled(appConfig) || !ingameHUDTarget(launcher, system) {
+	// The hook is also loaded when In-game indicators is off, so the short
+	// launch hint (Select + L2 / Select + R2, CPU and free RAM) reaches every
+	// supported game. hudOn still decides whether the other cards are drawn.
+	if cmd == nil || IsWindows() || !gameAssistSupported() || !ingameHUDTarget(launcher, system) {
 		return
 	}
 	lib := ingameHUDLibPath()
@@ -189,6 +196,7 @@ func ingameHUDPrepareLaunch(launcher, system string, cmd *exec.Cmd) {
 	}
 	ingameHUD.file, ingameHUD.path, ingameHUD.seq = f, path, 0
 	ingameHUD.pending, ingameHUD.active = true, false
+	ingameHUD.hudOn = ingameHUDEnabled(appConfig)
 	ingameHUD.mu.Lock()
 	ingameHUD.toasts = nil
 	ingameHUD.mu.Unlock()
@@ -212,15 +220,47 @@ func ingameHUDEnd() {
 		_ = os.Remove(ingameHUD.path)
 	}
 	ingameHUD.file, ingameHUD.path = nil, ""
-	ingameHUD.pending, ingameHUD.active = false, false
+	ingameHUD.pending, ingameHUD.active, ingameHUD.hudOn = false, false, false
 	ingameHUD.mu.Lock()
 	ingameHUD.toasts = nil
+	ingameHUD.mu.Unlock()
+}
+
+// gameLaunchHintMessage is the short launch card: the two Select chords in
+// one line, then the CPU speed and free RAM in the second line.
+func gameLaunchHintMessage() string {
+	controls := "Hold Select+L2: JukaHub menu · Hold Select+R2: Juka AI"
+	var stats []string
+	if mhz := sysToolCPUFreqMHz(); mhz > 0 {
+		stats = append(stats, fmt.Sprintf("CPU %d MHz", mhz))
+	}
+	if mb := memAvailNowMB(); mb > 0 {
+		stats = append(stats, fmt.Sprintf("%d MB RAM free", mb))
+	}
+	if len(stats) == 0 {
+		return controls
+	}
+	return controls + "\n" + strings.Join(stats, " · ")
+}
+
+// ingameHUDQueueLaunchHint queues the launch hint for this game's screen.
+func ingameHUDQueueLaunchHint() {
+	if ingameHUD.file == nil {
+		return
+	}
+	msg := gameLaunchHintMessage()
+	if msg == "" {
+		return
+	}
+	ingameHUD.mu.Lock()
+	ingameHUD.toasts = append([]ingameHUDNote{{msg: msg, kind: ToastKindInfo, showMS: ingameHUDLaunchHintMS, launchHint: true}}, ingameHUD.toasts...)
 	ingameHUD.mu.Unlock()
 }
 
 func init() {
 	gameLaunchRegisterStarted(func(game libraryGame, _ string, _ *exec.Cmd) {
 		ingameHUD.gamePath = game.Path
+		ingameHUDQueueLaunchHint()
 	})
 	gameLaunchRegisterExited(func(libraryGame, string, time.Duration, error) {
 		tbxPost(func() {
@@ -232,8 +272,10 @@ func init() {
 
 // ingameHUDNote is a notification waiting for the game's screen.
 type ingameHUDNote struct {
-	msg  string
-	kind ToastKind
+	msg        string
+	kind       ToastKind
+	showMS     int
+	launchHint bool
 }
 
 // ingameHUDToast queues a notification for the game's screen. Any goroutine.
@@ -280,39 +322,41 @@ func ingameHUDTick(config *Config) {
 	if !ingameHUD.active {
 		return
 	}
-	switch {
-	case volOK && ingameHUD.volKnown && vol != ingameHUD.vol:
-		label := "Volume " + strconv.Itoa(vol) + "%"
-		icon := "volume"
-		if vol == 0 {
-			label, icon = "Muted", "volume-mute"
+	if ingameHUD.hudOn {
+		switch {
+		case volOK && ingameHUD.volKnown && vol != ingameHUD.vol:
+			label := "Volume " + strconv.Itoa(vol) + "%"
+			icon := "volume"
+			if vol == 0 {
+				label, icon = "Muted", "volume-mute"
+			}
+			ingameHUDShow(config, icon, label, vol, ingameHUDLevelMS, now)
+		case briOK && ingameHUD.briKnown && bri != ingameHUD.bri:
+			ingameHUDShow(config, "sun", "Brightness "+strconv.Itoa(bri)+"%", bri, ingameHUDLevelMS, now)
 		}
-		ingameHUDShow(config, icon, label, vol, ingameHUDLevelMS, now)
-	case briOK && ingameHUD.briKnown && bri != ingameHUD.bri:
-		ingameHUDShow(config, "sun", "Brightness "+strconv.Itoa(bri)+"%", bri, ingameHUDLevelMS, now)
-	}
-	if volOK {
-		ingameHUD.vol, ingameHUD.volKnown = vol, true
-	}
-	if briOK {
-		ingameHUD.bri, ingameHUD.briKnown = bri, true
-	}
-	if now.Sub(ingameHUD.batReadAt) >= ingameHUDBatteryEvery {
-		ingameHUD.batReadAt = now
-		if pct := getBatteryPercent(); pct >= 0 {
-			if level, ok := ingameHUDBatteryDue(pct, getBatteryCharging(), ingameHUD.batAnnounced); ok {
-				ingameHUD.batAnnounced = level
-				label := "Battery " + strconv.Itoa(pct) + "%"
-				if pct <= 5 {
-					label += " · plug in now"
+		if volOK {
+			ingameHUD.vol, ingameHUD.volKnown = vol, true
+		}
+		if briOK {
+			ingameHUD.bri, ingameHUD.briKnown = bri, true
+		}
+		if now.Sub(ingameHUD.batReadAt) >= ingameHUDBatteryEvery {
+			ingameHUD.batReadAt = now
+			if pct := getBatteryPercent(); pct >= 0 {
+				if level, ok := ingameHUDBatteryDue(pct, getBatteryCharging(), ingameHUD.batAnnounced); ok {
+					ingameHUD.batAnnounced = level
+					label := "Battery " + strconv.Itoa(pct) + "%"
+					if pct <= 5 {
+						label += " · plug in now"
+					}
+					ingameHUDShow(config, "battery", label, pct, ingameHUDBatteryMS, now)
 				}
-				ingameHUDShow(config, "battery", label, pct, ingameHUDBatteryMS, now)
+				if getBatteryCharging() {
+					// A charger resets the thresholds: the next drain says them again.
+					ingameHUD.batAnnounced = 101
+				}
+				ingameHUD.bat = pct
 			}
-			if getBatteryCharging() {
-				// A charger resets the thresholds: the next drain says them again.
-				ingameHUD.batAnnounced = 101
-			}
-			ingameHUD.bat = pct
 		}
 	}
 	if now.Before(ingameHUD.busyUntil) {
@@ -320,7 +364,7 @@ func ingameHUDTick(config *Config) {
 	}
 	ingameHUD.mu.Lock()
 	var note ingameHUDNote
-	if len(ingameHUD.toasts) > 0 {
+	if len(ingameHUD.toasts) > 0 && (ingameHUD.hudOn || ingameHUD.toasts[0].launchHint) {
 		note = ingameHUD.toasts[0]
 		ingameHUD.toasts = ingameHUD.toasts[1:]
 	}
@@ -329,8 +373,14 @@ func ingameHUDTick(config *Config) {
 		icon := "bell"
 		if note.kind == ToastKindError || note.kind == ToastKindWarning {
 			icon = "warning"
+		} else if note.launchHint {
+			icon = "info"
 		}
-		ingameHUDShow(config, icon, note.msg, -1, ingameHUDToastMS, now)
+		showMS := ingameHUDToastMS
+		if note.showMS > 0 {
+			showMS = note.showMS
+		}
+		ingameHUDShow(config, icon, note.msg, -1, showMS, now)
 	}
 }
 
@@ -373,11 +423,36 @@ func ingameHUDCard(config *Config, icon, text string, level int) *image.RGBA {
 	if font == nil {
 		return nil
 	}
-	const h, pad, glyph, barW, barH = 60, 16, 30, 150, 8
-	textImg := ingameHUDText(font, text, ingameHUDMaxW-2*pad-glyph-12-barW-16)
-	tw := 0
-	if textImg != nil {
-		tw = textImg.Rect.Dx()
+	const pad, glyph, barW, barH, lineGap = 16, 30, 150, 8, 4
+	maxTextW := ingameHUDMaxW - 2*pad - glyph - 12
+	if level >= 0 {
+		maxTextW -= 16 + barW
+	}
+	var textImgs []*image.NRGBA
+	tw, textH := 0, 0
+	for _, line := range strings.Split(text, "\n") {
+		if len(textImgs) >= 3 {
+			break
+		}
+		ti := ingameHUDText(font, line, maxTextW)
+		if ti == nil {
+			continue
+		}
+		if len(textImgs) > 0 {
+			textH += lineGap
+		}
+		textImgs = append(textImgs, ti)
+		if w := ti.Rect.Dx(); w > tw {
+			tw = w
+		}
+		textH += ti.Rect.Dy()
+	}
+	h := 60
+	if textH+2*pad > h {
+		h = textH + 2*pad
+	}
+	if h > ingameHUDMaxH {
+		h = ingameHUDMaxH
 	}
 	w := pad + glyph + 12 + tw + pad
 	if level >= 0 {
@@ -398,12 +473,13 @@ func ingameHUDCard(config *Config, icon, text string, level int) *image.RGBA {
 	iconRasterize(icon, glyph, mask, &cv, &vp)
 	ingameHUDBlendMask(img, mask, glyph, glyph, pad, (h-glyph)/2, ink)
 	x := pad + glyph + 12
-	if textImg != nil {
-		ingameHUDBlendImage(img, textImg, x, (h-textImg.Rect.Dy())/2)
-		x += tw
+	ty := (h - textH) / 2
+	for _, ti := range textImgs {
+		ingameHUDBlendImage(img, ti, x, ty)
+		ty += ti.Rect.Dy() + lineGap
 	}
 	if level >= 0 {
-		x += 16
+		x += tw + 16
 		y := (h - barH) / 2
 		track := color.NRGBA{R: ColorTextPrimary().R, G: ColorTextPrimary().G, B: ColorTextPrimary().B, A: 60}
 		ingameHUDFillRounded(img, image.Rect(x, y, x+barW, y+barH), barH/2, track)

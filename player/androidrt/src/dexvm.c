@@ -3131,6 +3131,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 void *o = OBJ(b);
                 if (!o) {
                     char why[160];
+                    if (getenv("ANDROIDPAK_DEX_DEBUG") && fidx < m->file->nfields) {
+                        DexField *df = &m->file->fields[fidx];
+                        fprintf(stderr, DEX_TAG "    NPE read at %s.%s%s pc=%u field %s.%s reg v%u\n",
+                                m->cls ? m->cls : "?", m->name ? m->name : "?", m->sig ? m->sig : "",
+                                pc0, df->cls ? df->cls : "?", df->name ? df->name : "?", b);
+                    }
                     snprintf(why, sizeof why, "read of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
                     throwNew(env, "java/lang/NullPointerException", why);
@@ -3160,6 +3166,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 void *o = OBJ(b);
                 if (!o) {
                     char why[160];
+                    if (getenv("ANDROIDPAK_DEX_DEBUG") && fidx < m->file->nfields) {
+                        DexField *df = &m->file->fields[fidx];
+                        fprintf(stderr, DEX_TAG "    NPE write at %s.%s%s pc=%u field %s.%s reg v%u\n",
+                                m->cls ? m->cls : "?", m->name ? m->name : "?", m->sig ? m->sig : "",
+                                pc0, df->cls ? df->cls : "?", df->name ? df->name : "?", b);
+                    }
                     snprintf(why, sizeof why, "write of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
                     throwNew(env, "java/lang/NullPointerException", why);

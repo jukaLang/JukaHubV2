@@ -91,6 +91,7 @@ func probeResetUi(c *Config) {
 		title       string
 		placeholder string
 		submit      func(string)
+		secret      bool
 	}{}
 	partyUI = partyUIState{}
 	qs.open = false

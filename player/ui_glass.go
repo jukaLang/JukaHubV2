@@ -325,6 +325,8 @@ func drawAppBackdrop(renderer *sdl.Renderer, config *Config, w, h int32) {
 	}
 	// The light the ripples catch goes over everything the backdrop drew.
 	liquidBackdropLight(renderer)
+	// Swimming fish go on top so they stay crisp in the Fish style.
+	liquidDrawFish(renderer)
 }
 
 // drawAppBackdropBand repaints the backdrop inside one band of the screen. The

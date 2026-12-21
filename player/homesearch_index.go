@@ -248,6 +248,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Converter", where: "Tools", icon: "calculator", keys: "unit converter convert units calculator math length weight mass temperature volume speed time data area metric imperial", scene: "UnitConverter"},
 		{title: "Tickers", where: "Tools", icon: "list", keys: "tickers stocks crypto finance market prices", scene: "Tickers"},
 		{title: "Chat", where: "Apps", icon: "chat", keys: "chat messages ai assistant discord groq", scene: "Chat"},
+		{title: "Telegram", where: "Apps", icon: "chat", keys: "telegram tg messenger messaging chats groups channels join people login sign in messages", open: telegramOpenScreen},
 		{title: "Browser", where: "Apps", icon: "browser", keys: "browser web internet www website pages", open: openBrowserHome},
 		{title: "Browser settings", where: "Settings", icon: "browser", keys: "browser search engine default engine home page homepage start page google duckduckgo bing startpage", open: brwOpenSettings},
 		{title: "Synth", where: "Apps", icon: "synth", keys: "synth synthesizer music maker beat beats drum machine groovebox sequencer piano keyboard instrument make music hum pads pad sampler sample samples drum pads mpc chop slice slices loop loops song grainbrick", scene: synthSceneName},

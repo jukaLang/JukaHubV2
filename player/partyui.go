@@ -38,6 +38,7 @@ var tbxPrompt struct {
 	title       string
 	placeholder string
 	submit      func(string)
+	secret      bool
 }
 
 // tbxOpenPrompt opens the on-screen keyboard for one text field of a tool
@@ -48,9 +49,17 @@ func tbxOpenPrompt(title, placeholder, seed string, submit func(string)) {
 	tbxPrompt.title = title
 	tbxPrompt.placeholder = placeholder
 	tbxPrompt.submit = submit
+	tbxPrompt.secret = false
 	partyUI.inputMode = partyInputPrompt
 	partyUI.input = seed
 	vkOpenPartyInput()
+}
+
+// tbxOpenSecretPrompt is tbxOpenPrompt for a password or API secret: the field
+// is masked, copied and learned never, and its seed is always empty.
+func tbxOpenSecretPrompt(title, placeholder string, submit func(string)) {
+	tbxOpenPrompt(title, placeholder, "", submit)
+	tbxPrompt.secret = true
 }
 
 // partyVKTitle is the keyboard's field title for the party target.

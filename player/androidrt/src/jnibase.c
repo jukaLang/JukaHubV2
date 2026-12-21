@@ -2337,9 +2337,9 @@ static uint32_t activityTheme(void) {
  * Theme.applyStyle() land there, which is how a splash screen switches to the
  * app's real theme — and otherwise the manifest's / setTheme() theme. */
 static uint32_t themedStyleId(void);
-static int themeItem(uint32_t attrId, ApakResValue *out, int hops) {
+static uint32_t themeGlobalBaseId(void);
+static int themeItemFrom(uint32_t themeId, uint32_t attrId, ApakResValue *out, int hops) {
     ApakRes *res = layoutTable();
-    uint32_t themeId = themedStyleId();
     while (themeId && hops <= 8) {
         const FwTheme *fw;
         ApakResValue v;
@@ -2361,12 +2361,20 @@ static int themeItem(uint32_t attrId, ApakResValue *out, int hops) {
     }
     return -1;
 }
+static int themeItem(uint32_t attrId, ApakResValue *out, int hops) {
+    uint32_t sid = themedStyleId();
+    uint32_t base = themeGlobalBaseId();
+    if (themeItemFrom(sid, attrId, out, hops) == 0) return 0;
+    if (base && base != sid && themeItemFrom(base, attrId, out, hops) == 0) return 0;
+    if (sid) {
+        uint32_t act = activityTheme();
+        if (act && act != sid && act != base && themeItemFrom(act, attrId, out, hops) == 0) return 0;
+    }
+    return -1;
+}
 
-/* themeItem before a reference is followed: a @layout item keeps its
- * reference type and id, so resolveAttribute reports resourceId. */
-static int themeItemRaw(uint32_t attrId, ApakResValue *out, int hops) {
+static int themeItemRawFrom(uint32_t themeId, uint32_t attrId, ApakResValue *out, int hops) {
     ApakRes *res = layoutTable();
-    uint32_t themeId = themedStyleId();
     while (themeId && hops <= 8) {
         const FwTheme *fw;
         ApakResValue v;
@@ -2385,6 +2393,20 @@ static int themeItemRaw(uint32_t attrId, ApakResValue *out, int hops) {
             themeId = end;
         }
         hops++;
+    }
+    return -1;
+}
+
+/* themeItem before a reference is followed: a @layout item keeps its
+ * reference type and id, so resolveAttribute reports resourceId. */
+static int themeItemRaw(uint32_t attrId, ApakResValue *out, int hops) {
+    uint32_t sid = themedStyleId();
+    uint32_t base = themeGlobalBaseId();
+    if (themeItemRawFrom(sid, attrId, out, hops) == 0) return 0;
+    if (base && base != sid && themeItemRawFrom(base, attrId, out, hops) == 0) return 0;
+    if (sid) {
+        uint32_t act = activityTheme();
+        if (act && act != sid && act != base && themeItemRawFrom(act, attrId, out, hops) == 0) return 0;
     }
     return -1;
 }
@@ -18816,6 +18838,7 @@ IMPL(ta_getDimensionPx) {
  * obtainStyledAttributes over it resolves through that chain. */
 typedef struct ThData {
     uint32_t styleId;
+    uint32_t baseId;   /* the style under an overlay; 0 falls back to the activity theme */
 } ThData;
 static void thDataFree(void *p) { free(p); }
 static ApakJObject *g_themeObj;
@@ -18823,11 +18846,19 @@ static uint32_t themeStyleId(ApakJObject *th) {
     ThData *d = apak_jniPayload(th);
     return d ? d->styleId : 0;
 }
+static uint32_t themeBaseId(ApakJObject *th) {
+    ThData *d = apak_jniPayload(th);
+    return d ? d->baseId : 0;
+}
+static uint32_t themeGlobalBaseId(void) {
+    return themeBaseId(g_themeObj);
+}
 static ApakJObject *newThemeObject(uint32_t styleId) {
     ApakJObject *th;
     ThData *d = calloc(1, sizeof *d);
     if (!d) return NULL;
     d->styleId = styleId;
+    d->baseId = 0;
     th = apak_jniNewInstance("android/content/res/Resources$Theme");
     if (!th) {
         free(d);
@@ -18846,13 +18877,21 @@ IMPL(theme_obtain_ids) { RETO(newTypedArrayFor(ARG(0), themeStyleId(c->self), NU
 IMPL(theme_obtain_style_ids) { RETO(newTypedArrayFor(ARG(1), (uint32_t)c->args[0].i, NULL)); }
 IMPL(theme_applyStyle) {
     ThData *d = apak_jniPayload(c->self);
-    if (d && c->args[0].i) d->styleId = (uint32_t)c->args[0].i;
+    if (d && c->args[0].i) {
+        uint32_t overlay = (uint32_t)c->args[0].i;
+        if (d->styleId && d->styleId != overlay) d->baseId = d->styleId;
+        d->styleId = overlay;
+    }
     if (themeDebugOn())
         fprintf(stderr, "[androidrt][theme] the app applied style 0x%08x to its theme\n", (uint32_t)c->args[0].i);
 }
 IMPL(theme_setTo) {
     ThData *d = apak_jniPayload(c->self);
-    if (d) d->styleId = themeStyleId(ARG(0));
+    ThData *src = apak_jniPayload(ARG(0));
+    if (d) {
+        d->styleId = themeStyleId(ARG(0));
+        d->baseId = src ? src->baseId : 0;
+    }
 }
 IMPL(theme_getResources) { RETO(g_resources); }
 /* resolveAttribute(id, TypedValue, resolveRefs): fills the TypedValue the way
@@ -18863,7 +18902,13 @@ IMPL(theme_getResources) { RETO(g_resources); }
 IMPL(theme_resolveAttr) {
     TaItem it;
     ApakJObject *tv = ARG(1);
-    taResolveId((uint32_t)c->args[0].i, themeStyleId(c->self), &it);
+    uint32_t sid = themeStyleId(c->self);
+    taResolveId((uint32_t)c->args[0].i, sid, &it);
+    if (!it.has && sid) {
+        uint32_t base = themeBaseId(c->self);
+        if (base) taResolveId((uint32_t)c->args[0].i, base, &it);
+        if (!it.has) taResolveId((uint32_t)c->args[0].i, 0, &it);
+    }
     if (!tv) {
         RETZ(0);
         return;
@@ -19171,6 +19216,7 @@ void apak_jniResetActivityTheme(void) {
     if (g_themeObj && apak_jniPayload(g_themeObj)) {
         ThData *d = apak_jniPayload(g_themeObj);
         d->styleId = 0;
+        d->baseId = 0;
     }
 }
 void apak_jniResetActivityWindow(void) {

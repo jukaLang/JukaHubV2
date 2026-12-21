@@ -159,6 +159,7 @@ type vpnDaemon struct {
 	bindFailed  string // the uplink a bind last failed on, reported once
 	uplink      string
 	uplinkIndex int
+	uplinkAddr  string
 	uplinkUp    bool
 	endpoint6   bool
 	lock        *os.File
@@ -248,6 +249,7 @@ func (d *vpnDaemon) run(raw []byte) int {
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	prevClock, haveClock := wakeClocks()
 	for n := 1; ; n++ {
 		select {
 		case <-sigs:
@@ -263,7 +265,17 @@ func (d *vpnDaemon) run(raw []byte) int {
 			d.setState("stopped")
 			return 0
 		}
-		if n%3 == 0 {
+		woke := false
+		if cur, ok := wakeClocks(); ok {
+			if haveClock {
+				if gap, suspend := wakeGap(prevClock, cur, time.Second, 0); suspend && gap >= wakeMinGap {
+					woke = true
+					d.uplinkUp = false
+				}
+			}
+			prevClock, haveClock = cur, true
+		}
+		if woke || n%3 == 0 {
 			d.checkUplink()
 		}
 		if n%5 == 0 {
@@ -620,24 +632,29 @@ func (d *vpnDaemon) writeStatus() {
 
 // checkUplink follows the default route. The socket is bound again when the
 // interface changes — by index: a Wi-Fi driver that comes back registers a new
-// interface under the old name — and whenever the network returns, and a
-// handshake then proves the path, so the tunnel recovers in seconds.
+// interface under the old name — and whenever the link loses its carrier or
+// address and comes back. A fresh handshake then proves the path, so the
+// tunnel recovers in seconds even when a stale route stayed in the table.
 func (d *vpnDaemon) checkUplink() {
 	if d.conn == nil {
 		return
 	}
 	name := vpndUplink(d.endpoint6, vpndTUNName)
-	index := 0
+	index, addr := 0, ""
 	if name != "" {
 		if ifc, err := net.InterfaceByName(name); err == nil {
-			index = ifc.Index
+			if addrs, err := ifc.Addrs(); err == nil {
+				if ip := vpndUplinkIPv4(ifc.Flags, addrs); ip != "" {
+					index, addr = ifc.Index, ip
+				}
+			}
 		}
 	}
 	if index == 0 {
 		d.uplinkUp = false
 		return
 	}
-	if index != d.uplinkIndex || !d.uplinkUp {
+	if index != d.uplinkIndex || addr != d.uplinkAddr || !d.uplinkUp {
 		if err := vpndBindToDevice(d.conn, name); err != nil {
 			if key := fmt.Sprintf("%s/%d", name, index); key != d.bindFailed {
 				d.bindFailed = key
@@ -646,15 +663,40 @@ func (d *vpnDaemon) checkUplink() {
 			return
 		}
 		d.bindFailed = ""
-		if d.uplink != "" && d.uplink != name {
+		switch {
+		case d.uplink != "" && d.uplink != name:
 			d.event(fmt.Sprintf("the network moved from %s to %s; reconnecting", d.uplink, name), false)
+		case d.uplink != "" && !d.uplinkUp:
+			d.event(fmt.Sprintf("the network is back on %s; reconnecting the tunnel", name), false)
+		case d.uplinkAddr != "" && d.uplinkAddr != addr:
+			d.event(fmt.Sprintf("the address on %s changed; reconnecting the tunnel", name), false)
 		}
-		d.uplink, d.uplinkIndex, d.uplinkUp = name, index, true
+		d.uplink, d.uplinkIndex, d.uplinkAddr, d.uplinkUp = name, index, addr, true
 		if d.dev != nil {
-			d.dev.Kick()
+			d.dev.Reconnect()
 		}
 	}
 	d.keepCastLocal()
+}
+
+// vpndUplinkIPv4 returns the interface's routable IPv4 address, or "" when
+// the link is down or has no usable address. A carrier-less Wi-Fi interface
+// can leave a stale default route behind; this keeps that from looking like
+// a working uplink.
+func vpndUplinkIPv4(flags net.Flags, addrs []net.Addr) string {
+	if flags&net.FlagUp == 0 || flags&net.FlagRunning == 0 {
+		return ""
+	}
+	for _, a := range addrs {
+		ipn, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if ip4 := ipn.IP.To4(); ip4 != nil && !ip4.IsLinkLocalUnicast() && !ip4.IsLoopback() {
+			return ip4.String()
+		}
+	}
+	return ""
 }
 
 // checkDNS sets the VPN's DNS servers once resolv.conf can take them, and puts

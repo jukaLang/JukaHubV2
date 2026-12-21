@@ -57,6 +57,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -603,6 +604,11 @@ func pnInstall(ctx context.Context, gen uint64, zipPath, zipName string) (res pn
 		items = append(items, d+"/")
 	}
 	res.PortsDir = dirs.ports
+	// If the port's script names a GAMEDIR that points somewhere the files
+	// were not installed (for example because PortMaster's $directory resolves
+	// to a folder JukaHub did not pick), link that folder to the one that
+	// holds the port data, so the script can find its files.
+	pnLinkGameDataDirs(plan, dirs.ports, portMasterSDRoot)
 	// harbourmaster's status block, in the port's own port.json.
 	manifest := plan.manifest
 	if manifest == "" && len(plan.dirs) == 1 {
@@ -644,6 +650,208 @@ func pnInstall(ctx context.Context, gen uint64, zipPath, zipName string) (res pn
 	}
 	logInfo("portsstore", "%s installed by JukaHub: %d files to %s, scripts %s", zipName, len(plan.files), dirs.ports, strings.Join(res.Scripts, ", "))
 	return res, nil
+}
+
+// pnLinkGameDataDirs makes sure a port's GAMEDIR folder exists where the
+// script expects it. When JukaHub installed the port to a different folder
+// than the one the script's GAMEDIR points at, it links the expected folder
+// to the installed one. Pure-ish: only creates symlinks, never copies files.
+func pnLinkGameDataDirs(plan pnPlan, portsDir, sdRoot string) {
+	// Try to read $directory from PortMaster's control.txt by sourcing it.
+	directories := []string{}
+	if control := portRealControlFolder(); control != "" {
+		// Try sourcing control.txt with bash to get the actual $directory.
+		cmd := exec.Command("/bin/bash", "-c", "source "+filepath.Join(control, "control.txt")+" 2>/dev/null; printf '%s' \"$directory\"")
+		if out, err := cmd.Output(); err == nil {
+			if d := strings.TrimSpace(string(out)); d != "" {
+				directories = append(directories, d)
+			}
+		}
+		// Also try reading the file for a simple assignment.
+		if raw, err := os.ReadFile(filepath.Join(control, "control.txt")); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				line = strings.TrimSpace(line)
+				line = strings.TrimPrefix(line, "export ")
+				name, val, ok := strings.Cut(line, "=")
+				if !ok || strings.TrimSpace(name) != "directory" {
+					continue
+				}
+				val = strings.TrimSpace(val)
+				if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+					val = val[1 : len(val)-1]
+				}
+				if val != "" {
+					directories = append(directories, val)
+				}
+			}
+		}
+	}
+	// Common TrimUI defaults.
+	directories = append(directories, filepath.Join(sdRoot, "Data"), sdRoot)
+	// Deduplicate.
+	seenDirs := map[string]bool{}
+	var uniqueDirs []string
+	for _, d := range directories {
+		d = strings.TrimSpace(d)
+		if d == "" || seenDirs[d] {
+			continue
+		}
+		seenDirs[d] = true
+		uniqueDirs = append(uniqueDirs, d)
+	}
+	directories = uniqueDirs
+	seen := map[string]bool{}
+	for _, sf := range plan.scripts {
+		rc, err := sf.f.Open()
+		if err != nil {
+			continue
+		}
+		head := make([]byte, 64*1024)
+		n, _ := rc.Read(head)
+		rc.Close()
+		head = head[:n]
+		m := gameDiagGameDirRe.FindSubmatch(head)
+		if m == nil {
+			continue
+		}
+		value := string(m[1])
+		portDir := ""
+		// Try each possible $directory value.
+		for _, dir := range directories {
+			expanded := value
+			expanded = strings.ReplaceAll(expanded, "${directory}", dir)
+			expanded = strings.ReplaceAll(expanded, "$directory", dir)
+			if strings.Contains(expanded, "$") {
+				continue
+			}
+			expanded = filepath.Clean(filepath.FromSlash(expanded))
+			if expanded == "" || expanded == "." {
+				continue
+			}
+			// Only link when the expected folder does not exist yet.
+			if info, err := os.Lstat(expanded); err == nil {
+				if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+			}
+			if portDir == "" {
+				portDir = filepath.Base(expanded)
+			}
+			installed := filepath.Join(portsDir, portDir)
+			if !dirExists(installed) {
+				for _, root := range portRoots(sdRoot) {
+					if dirExists(filepath.Join(root, portDir)) {
+						installed = filepath.Join(root, portDir)
+						break
+					}
+				}
+			}
+			if !dirExists(installed) {
+				continue
+			}
+			if installed == expanded {
+				continue
+			}
+			if seen[expanded] {
+				continue
+			}
+			seen[expanded] = true
+			// Create parent directories.
+			if err := os.MkdirAll(filepath.Dir(expanded), 0o755); err != nil {
+				continue
+			}
+			// Remove a stale empty directory if present.
+			if info, err := os.Lstat(expanded); err == nil && info.IsDir() {
+				entries, _ := os.ReadDir(expanded)
+				if len(entries) == 0 {
+					_ = os.Remove(expanded)
+				} else {
+					continue
+				}
+			}
+			if err := os.Symlink(installed, expanded); err != nil {
+				// Best effort; log and move on.
+				continue
+			}
+		}
+	}
+}
+
+// pnEnsureGameDataDir makes sure a port's GAMEDIR folder exists where the
+// script expects it. Called at launch time for ports installed before the
+// symlink logic existed. Best effort; never blocks the launch.
+func pnEnsureGameDataDir(scriptPath, sdRoot string) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	head, err := gameDiagReadHead(scriptPath)
+	if err != nil {
+		return
+	}
+	m := gameDiagGameDirRe.FindSubmatch(head)
+	if m == nil {
+		return
+	}
+	value := string(m[1])
+	// Common $directory values on TrimUI.
+	directories := []string{filepath.Join(sdRoot, "Data"), sdRoot}
+	// Try sourcing control.txt.
+	if control := portRealControlFolder(); control != "" {
+		cmd := exec.Command("/bin/bash", "-c", "source "+filepath.Join(control, "control.txt")+" 2>/dev/null; printf '%s' \"$directory\"")
+		if out, err := cmd.Output(); err == nil {
+			if d := strings.TrimSpace(string(out)); d != "" {
+				directories = append([]string{d}, directories...)
+			}
+		}
+	}
+	seen := map[string]bool{}
+	portDir := ""
+	for _, dir := range directories {
+		expanded := strings.ReplaceAll(value, "${directory}", dir)
+		expanded = strings.ReplaceAll(expanded, "$directory", dir)
+		if strings.Contains(expanded, "$") {
+			continue
+		}
+		expanded = filepath.Clean(filepath.FromSlash(expanded))
+		if expanded == "" || expanded == "." {
+			continue
+		}
+		if info, err := os.Lstat(expanded); err == nil {
+			if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+		}
+		if portDir == "" {
+			portDir = filepath.Base(expanded)
+		}
+		installed := ""
+		for _, root := range portRoots(sdRoot) {
+			if dirExists(filepath.Join(root, portDir)) {
+				installed = filepath.Join(root, portDir)
+				break
+			}
+		}
+		if installed == "" {
+			continue
+		}
+		if installed == expanded {
+			continue
+		}
+		if seen[expanded] {
+			continue
+		}
+		seen[expanded] = true
+		_ = os.MkdirAll(filepath.Dir(expanded), 0o755)
+		if info, err := os.Lstat(expanded); err == nil && info.IsDir() {
+			entries, _ := os.ReadDir(expanded)
+			if len(entries) == 0 {
+				_ = os.Remove(expanded)
+			} else {
+				continue
+			}
+		}
+		_ = os.Symlink(installed, expanded)
+	}
 }
 
 // pnPathWithin reports whether p is dir or inside it, compared without case

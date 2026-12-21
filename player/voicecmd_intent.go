@@ -405,7 +405,7 @@ var (
 // voiceOpenVerbs introduce a name. Longest first, so "go to" wins over "go".
 var voiceOpenVerbs = [...]string{
 	"navigate to", "take me to", "bring up", "switch to", "show me", "let me play", "i want to play",
-	"connect to", "go to", "goto", "open up", "open", "launch", "start", "run", "show", "load", "play",
+	"connect to", "call up", "go to", "goto", "open up", "open", "launch", "start", "run", "show", "load", "play", "call",
 }
 
 // voiceTargetFillers are dropped from either end of a name: "open the

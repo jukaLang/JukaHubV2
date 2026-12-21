@@ -312,7 +312,7 @@ func pmRuntimeGate(master bool, retry func()) error {
 		return errors.New(pmRuntimePythonMissing(online))
 	}
 	if needCodecs && pmRuntimeWarnCodecs() {
-		msg := "PortMaster's LÖVE games need libraries this firmware does not have, or has in a build it cannot load — connect to Wi-Fi once so JukaHub can add them"
+		msg := "PortMaster games need libraries this firmware does not have, or has in a build it cannot load — connect to Wi-Fi once so JukaHub can add them"
 		if online {
 			msg = "Could not add PortMaster's LÖVE libraries (" + firstLine(pmRuntimeLastError()) + ") — the port may not start"
 		}
@@ -721,7 +721,7 @@ func pmRuntimeNotes(master bool) []string {
 		}
 	}
 	if dir := pmCodecDir(); dir != "" && pmCodecDirReady() {
-		notes = append(notes, "audio codecs: JukaHub's "+strings.Join(pmCodecInstalledNames(), ", ")+" for PortMaster's LÖVE runtime")
+		notes = append(notes, "port libraries: JukaHub's "+strings.Join(pmCodecInstalledNames(), ", ")+" for PortMaster ports")
 	}
 	return notes
 }

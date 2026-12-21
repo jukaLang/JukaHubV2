@@ -277,6 +277,60 @@ func TestWGDeviceRoundTrip(t *testing.T) {
 	}
 }
 
+// TestWGReconnectStartsANewHandshake: after a network loss or sleep, a
+// reconnect must start a fresh handshake even when an old session exists and
+// earlier attempts had given up; a keepalive would not prove the new path.
+func TestWGReconnectStartsANewHandshake(t *testing.T) {
+	idA, errA := newWGIdentity(wgTranscriptKey(t, "client_static"), wgTranscriptKey(t, "server_public"), [32]byte{})
+	idB, errB := newWGIdentity(wgTranscriptKey(t, "server_static"), wgTranscriptKey(t, "client_public"), [32]byte{})
+	if errA != nil || errB != nil {
+		t.Fatal(errA, errB)
+	}
+	epA, epB := netip.MustParseAddrPort("192.0.2.1:40000"), netip.MustParseAddrPort("198.51.100.7:51820")
+	all := []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}
+	stamp := func() [12]byte { return wgTAI64N(time.Now()) }
+	wireA, wireB, tunA, tunB := &wgTestWire{}, &wgTestWire{}, &wgTestTUN{}, &wgTestTUN{}
+	a := newWGDevice(wgDeviceConfig{Identity: idA, Endpoint: epB, Allowed: all, MTU: wgDefaultMTU, Timestamp: stamp}, tunA, wireA, crand.Reader)
+	b := newWGDevice(wgDeviceConfig{Identity: idB, Endpoint: epA, Allowed: all, MTU: wgDefaultMTU, Timestamp: stamp}, tunB, wireB, crand.Reader)
+	take := func(w *wgTestWire) [][]byte {
+		s := w.sent
+		w.sent = nil
+		return s
+	}
+	deliver := func(msgs [][]byte, to *wgDevice, src netip.AddrPort) {
+		for _, m := range msgs {
+			to.receive(m, src, make([]byte, 0, wgBufSize))
+		}
+	}
+
+	a.sendPacket(wgTestPacket("10.99.0.2", "10.99.0.1", "ping"), nil)
+	deliver(take(wireA), b, epA)
+	deliver(take(wireB), a, epB)
+	take(wireA) // the data queued behind the handshake
+
+	a.mu.Lock()
+	a.gaveUp = true
+	a.unansweredSince = time.Now().Add(-2 * time.Minute)
+	a.lastInitiation = time.Now()
+	a.mu.Unlock()
+	a.Reconnect()
+
+	sent := take(wireA)
+	if len(sent) == 0 {
+		t.Fatal("reconnect sent no packet")
+	}
+	if got := binary.LittleEndian.Uint32(sent[0][:4]); got != wgMsgInitiation {
+		t.Fatalf("reconnect sent message type %d, want a handshake initiation (%d)", got, wgMsgInitiation)
+	}
+	st := a.Stats()
+	if st.GaveUp {
+		t.Fatal("reconnect kept the gave-up state")
+	}
+	if st.UnansweredSince.Before(time.Now().Add(-time.Second)) {
+		t.Fatalf("reconnect kept an old unanswered timer: %s", time.Since(st.UnansweredSince))
+	}
+}
+
 // TestWGAmneziaWG: an AmneziaWG file (1.0 keys, a 1.5 decoy, 2.0 ranges and
 // padding) parses and keeps its keys for wg-quick; the mistakes are refused;
 // and two devices with it talk through junk, decoys, padding and the custom

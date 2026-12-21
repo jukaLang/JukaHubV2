@@ -44,18 +44,51 @@ func TestLiquidMenuToggleRestoresLastActiveLevel(t *testing.T) {
 		t.Fatalf("re-enabling should restore Lively: %+v", config.Variables.Custom)
 	}
 
-	// R2 walks Off → Slight → Medium → Lively → Off.
-	for _, want := range []liquidLevel{liquidLevelOff, liquidLevelSlight, liquidLevelMedium, liquidLevelLively} {
+	// From Water Lively, R2 walks fire, then fish, then Off, then starts on
+	// water again: Off → Water Slight → Water Medium → Water Lively → Fire
+	// Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish
+	// Lively → Off.
+	steps := []struct {
+		style liquidStyle
+		level liquidLevel
+	}{
+		{liquidStyleFire, liquidLevelSlight},
+		{liquidStyleFire, liquidLevelMedium},
+		{liquidStyleFire, liquidLevelLively},
+		{liquidStyleFish, liquidLevelSlight},
+		{liquidStyleFish, liquidLevelMedium},
+		{liquidStyleFish, liquidLevelLively},
+		{liquidStyleWater, liquidLevelOff},
+		{liquidStyleWater, liquidLevelSlight},
+		{liquidStyleWater, liquidLevelMedium},
+		{liquidStyleWater, liquidLevelLively},
+	}
+	for _, want := range steps {
 		liquidCycle(config)
-		if got := liquidLevelOf(config); got != want {
-			t.Fatalf("R2 cycle: got %v, want %v", got, want)
+		if gotStyle, gotLevel := liquidStyleOf(config), liquidLevelOf(config); gotStyle != want.style || gotLevel != want.level {
+			t.Fatalf("R2 cycle: got style=%v level=%v, want style=%v level=%v", gotStyle, gotLevel, want.style, want.level)
+		}
+		if want.level == liquidLevelOff && config.Variables.Custom[liquidResumeStyleKey] != "fish" {
+			t.Fatalf("R2 after fish should switch off and remember Fish: %+v", config.Variables.Custom)
 		}
 	}
+	if parseLiquidStyle("fish") != liquidStyleFish {
+		t.Fatal(`"fish" should read as Fish`)
+	}
+
+	// The Start menu switch restores the fire style it had when switched off.
+	liquidSetMode(config, liquidStyleFire, liquidLevelLively)
+	row.action(config)
+	row.action(config)
+	if liquidStyleOf(config) != liquidStyleFire || liquidLevelOf(config) != liquidLevelLively {
+		t.Fatalf("switch should restore Fire Lively: %+v", config.Variables.Custom)
+	}
+
 	// A config saved before the rename keeps its water.
 	if parseLiquidLevel("gentle") != liquidLevelMedium {
 		t.Fatal(`"gentle" should read as Medium`)
 	}
-	// R2 is the water's only where the screen's footer gives it no job.
+	// R2 is the effect's only where the screen's footer gives it no job.
 	if liquidR2Taken([]FooterHint{{Button: "L1/R1", Label: "Tabs"}}) ||
 		!liquidR2Taken([]FooterHint{{Button: "L2/R2 / - / +", Label: "Zoom"}}) {
 		t.Fatal("liquidR2Taken misread a footer row")

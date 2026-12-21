@@ -443,7 +443,7 @@ func init() {
 func profilesPrefKeys() []string {
 	keys := append([]string(nil), xpackStateKeys()...)
 	return append(keys, xpackUndoKey,
-		uiLanguageKey, uiFontKey, menuColourKey, glassStyleKey, liquidKey, liquidTiltKey,
+		uiLanguageKey, uiFontKey, menuColourKey, glassStyleKey, liquidKey, liquidStyleKey, liquidTiltKey,
 		colourBackgroundKey, colourSurfaceKey, colourTextKey, colourFocusKey, glassOpacityKey, animSpeedKey,
 		homeTilesKey, homeTabsViewsKey, homeTabsViewsLibraryKey, homeTabsShownKey, homeTabsRememberKey, homeTabsPositionKey,
 		homeTabsStartKey, shutdownScreenKey, shutdownPictureKey,

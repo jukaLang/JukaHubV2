@@ -76,6 +76,7 @@ func effectResetUI(c *Config) {
 		title       string
 		placeholder string
 		submit      func(string)
+		secret      bool
 	}{}
 }
 

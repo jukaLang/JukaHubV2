@@ -2329,8 +2329,8 @@ var (
 		{button: "D-Pad", label: "Navigate"},
 		{button: "A", label: "Open"},
 		{button: "Y", label: "Search"},
-		{button: "L2", label: "Edit"},  // Edit Home (home_edit.go homeEditTrigger)
-		{button: "R2", label: "Water"}, // liquid background level (liquidbg.go liquidCycle)
+		{button: "L2", label: "Edit"},    // Edit Home (home_edit.go homeEditTrigger)
+		{button: "R2", label: "Effects"}, // liquid background level and style (liquidbg.go liquidCycle)
 		{button: "Start", label: "Menu"},
 		{button: "Select+Start", label: "Quit"},
 		{}, // homeFooterVoiceSlot: Menu/F4 Talk to Juka, when available

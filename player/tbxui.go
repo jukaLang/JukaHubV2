@@ -47,7 +47,7 @@ const (
 )
 
 // tbxSceneNames is the list tbxEnsureScenes walks, in Tools-hub order.
-var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, libFoldersSceneName}
+var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, telegramSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, libFoldersSceneName}
 
 // tbxEnsureScenes gives each tool screen a scene. The edit is in memory and
 // idempotent; the user's config file is never rewritten for it. The scenes have
@@ -159,6 +159,8 @@ func tbxDisplayName(name string) string {
 		return "Email & calendar"
 	case mailSceneName:
 		return "Mail"
+	case telegramSceneName:
+		return "Telegram"
 	case linuxPkgSceneName:
 		return "Linux packages"
 	case javaSceneName:
@@ -1507,6 +1509,8 @@ func tbxSceneMouse(mx, my int32, config *Config) bool {
 		return mailcalSceneClick(mx, my, config)
 	case mailSceneName:
 		return mailSceneClick(mx, my, config)
+	case telegramSceneName:
+		return telegramSceneClick(mx, my, config)
 	case linuxPkgSceneName:
 		return linuxPkgSceneClick(mx, my, config)
 	case javaSceneName:
@@ -1593,6 +1597,8 @@ func tbxSceneNav(name string) *tbxNav {
 		return &mailcalScreen.nav
 	case mailSceneName:
 		return mailActiveNav()
+	case telegramSceneName:
+		return &telegramUI.nav
 	case linuxPkgSceneName:
 		return &linuxPkgScreen.nav
 	case javaSceneName:
@@ -1665,6 +1671,8 @@ func tbxFooterHints(config *Config, name string) ([]FooterHint, bool) {
 		return mailcalSceneHints(), true
 	case mailSceneName:
 		return mailSceneHints(), true
+	case telegramSceneName:
+		return telegramSceneHints(), true
 	case linuxPkgSceneName:
 		return linuxPkgSceneHints(), true
 	case javaSceneName:

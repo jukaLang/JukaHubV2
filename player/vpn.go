@@ -405,6 +405,7 @@ func vpnImportToast(name string, err error) {
 func vpnWorker() {
 	vpnLoadProfile()
 	vpnPlatformRecover()
+	wake := subscribeWake()
 	for {
 		wait := vpnReconcile()
 		vpnMgr.mu.Lock()
@@ -412,9 +413,37 @@ func vpnWorker() {
 		vpnMgr.mu.Unlock()
 		select {
 		case <-ch:
+		case <-wake:
+			vpnRestartAfterWake()
 		case <-time.After(wait):
 		}
 	}
+}
+
+// vpnRestartAfterWake restarts the handheld's tunnel after a real suspend.
+// The daemon recovers a network change on its own, but a restart discards any
+// stale session, socket and DNS state at once, so the wake never leaves the
+// VPN showing connected while traffic goes nowhere.
+func vpnRestartAfterWake() {
+	ev, ok := wakeLast()
+	if !ok {
+		return
+	}
+	vpnMgr.mu.Lock()
+	restart := vpnRestartOnWake(ev, vpnPlatformAuto(), vpnMgr.enabled, vpnMgr.safe, vpnMgr.held, vpnMgr.parsed != nil)
+	if restart {
+		vpnMgr.explicit = true
+	}
+	vpnMgr.mu.Unlock()
+	if restart {
+		logInfo("vpn", "the handheld woke from sleep; restarting the tunnel")
+	}
+}
+
+// vpnRestartOnWake says whether a wake should rebuild the tunnel. On Windows
+// the WireGuard service owns its own wake behavior. Pure.
+func vpnRestartOnWake(ev wakeEvent, auto, enabled, safe, held, hasProfile bool) bool {
+	return auto && ev.Suspend && enabled && !safe && !held && hasProfile
 }
 
 // vpnReconcile makes the tunnel match the settings once and says when to look

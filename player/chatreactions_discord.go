@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"sync"
 )
 
@@ -89,7 +88,5 @@ func chatReactionDiscord(msgID, emoji string, added bool, reactor string) {
 			})
 		}
 	}
-	// Avoid unused import.
-	_ = strings.TrimSpace
 	_ = msg
 }

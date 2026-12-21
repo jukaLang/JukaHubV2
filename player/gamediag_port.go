@@ -711,8 +711,8 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		switch {
 		case pmRuntimeApplies() && pmCodecCoversLibs(libs):
 			add(gameDiagSure, "A library it needs is not on this handheld",
-				"PortMaster's LÖVE runtime loads this one from the firmware, and this firmware does not have it. "+
-					"JukaHub installs Ubuntu's copy (about 200 KB) when a port starts with Wi-Fi on; without a connection the port cannot start.",
+				"This firmware does not have this library. "+
+					"JukaHub installs Ubuntu's compatible copy (about 100 KB) when a port starts with Wi-Fi on; without a connection the port cannot start.",
 				lib, gameDiagListFiles(libs, 6))
 		case len(missing) == 0:
 			found = append(found, gameDiagPortFound{issue: launchIssue{
@@ -734,7 +734,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		}
 	}
 	if execLine != "" {
-		detail := "The program is missing from the port's folder, or it is built for another processor or C library (a 32-bit ARM build, for one), which this firmware cannot run. Reinstall the port; if it stays, this build does not suit this handheld."
+		detail := "The program is missing from the port's folder (the folder itself may be missing — check that the port was installed to its expected data folder), or it is built for another processor or C library (a 32-bit ARM build, for one), which this firmware cannot run. Reinstall the port (Update in its details); if it stays, this build does not suit this handheld."
 		add(gameDiagSure, "Its game program could not be run", detail, execLine, gameDiagListFiles(progs, 4))
 	}
 	if hubEnd != "" || gameCode != "" {

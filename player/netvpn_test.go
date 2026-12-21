@@ -37,6 +37,30 @@ func TestGatewayFromRoutesTakesTheLowestMetric(t *testing.T) {
 	}
 }
 
+func TestVPNRestartOnWake(t *testing.T) {
+	suspend := wakeEvent{Suspend: true}
+	if !vpnRestartOnWake(suspend, true, true, false, false, true) {
+		t.Fatal("a suspend did not restart the handheld tunnel")
+	}
+	tests := []struct {
+		name                                  string
+		ev                                    wakeEvent
+		auto, enabled, safe, held, hasProfile bool
+	}{
+		{"stopped process", wakeEvent{Suspend: false}, true, true, false, false, true},
+		{"Windows service owns wake", suspend, false, true, false, false, true},
+		{"VPN off", suspend, true, false, false, false, true},
+		{"safe mode", suspend, true, true, true, false, true},
+		{"erase holds it", suspend, true, true, false, true, true},
+		{"no profile", suspend, true, true, false, false, false},
+	}
+	for _, c := range tests {
+		if vpnRestartOnWake(c.ev, c.auto, c.enabled, c.safe, c.held, c.hasProfile) {
+			t.Errorf("%s: tunnel restarted, want no restart", c.name)
+		}
+	}
+}
+
 func TestNetIfaceIsTunnel(t *testing.T) {
 	for _, name := range []string{"tun0", "wg0", "tailscale0", "utun3", "ppp0", "nordlynx", "ztabc123"} {
 		if !netIfaceIsTunnel(name) {

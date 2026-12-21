@@ -71,6 +71,11 @@ type ChatMessage struct {
 	// liked or disliked, never both at once (chatactions.go).
 	Dislikes int  `json:"dislikes,omitempty"`
 	Disliked bool `json:"disliked,omitempty"`
+	// Reactions holds extra emoji reactions beyond like/dislike: emoji to
+	// count. Reacted lists the emojis this device has used, so toggling
+	// stays in step.
+	Reactions map[string]int `json:"reactions,omitempty"`
+	Reacted  []string        `json:"reacted,omitempty"`
 }
 
 // chatImageTexture is one decoded chat image with the footprint it occupies.

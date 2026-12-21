@@ -130,6 +130,14 @@
   {
     "device": "Development build",
     "kind": "sequential",
+    "write": 708.0791478545777,
+    "read": 2011.7955388765458,
+    "at": "2026-12-21T20:36:35Z",
+    "version": "0.4.0"
+  },
+  {
+    "device": "Development build",
+    "kind": "sequential",
     "write": 706.2087990538768,
     "read": 3228.3147478802734,
     "at": "2026-12-06T08:44:51Z",

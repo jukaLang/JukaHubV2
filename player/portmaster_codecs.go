@@ -1,8 +1,8 @@
 package main
 
-// portmaster_codecs.go — the audio libraries PortMaster's LÖVE runtime loads
-// from the firmware, installed beside JukaHub's private C runtime when the
-// firmware does not have them.
+// portmaster_codecs.go — libraries PortMaster and its ports load from the
+// firmware, installed beside JukaHub's private C runtime when the firmware
+// does not have them.
 //
 // PortMaster's LÖVE 11.5 runtime (runtimes/love_11.5/) carries liblove-11.5.so,
 // LuaJIT, libogg, libmodplug and libtheoradec in libs.aarch64, and libs.aarch64
@@ -20,9 +20,16 @@ package main
 // (funcs.txt appends PM_LIBRARY_PATH after the system's own), so a firmware
 // that has a usable library keeps using its copy. Each package is pinned by
 // size and SHA-256 and only its one expected ELF member is extracted, never a
-// symbolic link; the download is about 350 KB and only what is missing is
+// symbolic link; the download is about 450 KB and only what is missing is
 // fetched. No firmware file is touched, and a card whose firmware has the
 // libraries downloads nothing.
+//
+// The bundle also carries libjpeg.so.8 for ports that link the libjpeg 8 ABI
+// the stock TrimUI firmware does not have (Minetest's Luanti stopped at
+// "./bin/luanti: error while loading shared libraries: libjpeg.so.8",
+// JH-6X4Q8S). That library is needed by any PortMaster port that asks for it,
+// not only the LÖVE runtime; the LÖVE audio libraries stay gated on that
+// runtime being on the card.
 //
 // A copy that is there but built for a newer C library than the firmware's
 // counts as missing, and the bundle then goes FIRST on the port's library path
@@ -54,7 +61,7 @@ const (
 	// pmCodecMarker records what the folder was built from (support only).
 	pmCodecMarker = "ready.txt"
 	// pmCodecVersion is written into the marker after every library landed.
-	pmCodecVersion = "ubuntu-love-codecs-2026-11-27-v1"
+	pmCodecVersion = "ubuntu-port-libs-2026-12-21-v1"
 	// pmLoveRuntimeFolder is PortMaster's LÖVE runtime.
 	pmLoveRuntimeFolder = "love_11.5"
 	// pmLoveRuntimeLib is the library that needs these three.
@@ -65,9 +72,12 @@ const (
 
 // pmCodecPackage is one library: the SONAME the loader looks for, the pinned
 // Ubuntu package it comes from, the one member taken out of it, and both sizes.
+// loveOnly marks a library needed only when PortMaster's LÖVE runtime is on
+// the card; the others are for every PortMaster port.
 type pmCodecPackage struct {
 	name, archive, member, sha string
 	size, expanded             int64
+	loveOnly                   bool
 }
 
 // The packages are Ubuntu's arm64 builds whose glibc symbols are older than
@@ -79,17 +89,17 @@ var pmCodecPackages = []pmCodecPackage{
 	{
 		name: "libmpg123.so.0", archive: "pool/universe/m/mpg123/libmpg123-0_1.22.4-1_arm64.deb",
 		member: "libmpg123.so.0.41.2", sha: "c2a42cb0c631e90fd44f85e4671e95295d55ab6fd81350f1b030ca68415acbed",
-		size: 111140, expanded: 241360,
+		size: 111140, expanded: 241360, loveOnly: true,
 	},
 	{
 		name: "libvorbis.so.0", archive: "pool/main/libv/libvorbis/libvorbis0a_1.3.6-2ubuntu1_arm64.deb",
 		member: "libvorbis.so.0.4.8", sha: "196da1a94c8499b149d33eb3be6b89eb7ed9cc9b0ac5c98c980dde0860657c84",
-		size: 79536, expanded: 165736,
+		size: 79536, expanded: 165736, loveOnly: true,
 	},
 	{
 		name: "libvorbisfile.so.3", archive: "pool/main/libv/libvorbis/libvorbisfile3_1.3.6-2ubuntu1_arm64.deb",
 		member: "libvorbisfile.so.3.3.7", sha: "b55509f1b24bbb6bbbf3c69b4b41504d1b1c5a629a22b3f54b2ab7b7e51009d9",
-		size: 15300, expanded: 34616,
+		size: 15300, expanded: 34616, loveOnly: true,
 	},
 	// liblove-11.5.so needs libmodplug.so.1 for tracker music, and a card
 	// may hold a copy built for a newer glibc (CrossMix's needs GLIBC_2.38,
@@ -97,7 +107,15 @@ var pmCodecPackages = []pmCodecPackage{
 	{
 		name: "libmodplug.so.1", archive: "pool/universe/libm/libmodplug/libmodplug1_0.8.9.0-2build1_arm64.deb",
 		member: "libmodplug.so.1.0.0", sha: "5a8ae9e17512f569ea1853d8e9e6fc98f4440aa8f36467b3ca8c10e722cc5bc5",
-		size: 140408, expanded: 277064,
+		size: 140408, expanded: 277064, loveOnly: true,
+	},
+	// Luanti (Minetest) links the libjpeg 8 ABI, which the stock TrimUI
+	// firmware does not have (JH-6X4Q8S). Focal's libjpeg-turbo8 needs
+	// GLIBC_2.17 at most on the firmware's 2.33.
+	{
+		name: "libjpeg.so.8", archive: "pool/main/libj/libjpeg-turbo/libjpeg-turbo8_2.0.3-0ubuntu1.20.04.3_arm64.deb",
+		member: "libjpeg.so.8.2.2", sha: "9cd60a19f70399f4a828c7849bc7f18e53c059112100264e568486774eefcc17",
+		size: 100920, expanded: 260824,
 	},
 }
 
@@ -231,17 +249,27 @@ func pmCodecCopyLoads(dirs []string, name string, loadProblem func(string) strin
 }
 
 // pmCodecsNeeded is what a port launch still has to fetch: nothing unless this
-// is an ARM64 TrimUI whose PortMaster has the LÖVE runtime and one of the
-// libraries the runtime loads from the card is missing or unusable here.
+// is an ARM64 TrimUI with PortMaster and one of the libraries a port may load
+// from the card is missing or unusable here. The LÖVE-only audio libraries
+// count only when PortMaster's LÖVE runtime is on the card; the common ones,
+// such as libjpeg.so.8, count for every port.
 func pmCodecsNeeded() []pmCodecPackage {
 	if !pmRuntimeApplies() {
 		return nil
 	}
 	control := portRealControlFolder()
-	if control == "" || pmLoveRuntimeDir(control) == "" {
+	if control == "" {
 		return nil
 	}
-	return pmCodecMissing(control)
+	love := pmLoveRuntimeDir(control) != ""
+	var out []pmCodecPackage
+	for _, p := range pmCodecMissing(control) {
+		if p.loveOnly && !love {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // pmCodecEnv puts the installed bundle on a port's library path, when it has
@@ -295,7 +323,7 @@ func pmCodecRepairEnv(env []string, portDirs []string) ([]string, string) {
 	if len(broken) == 0 {
 		return env, ""
 	}
-	note := "audio codecs: JukaHub's " + strings.Join(broken, ", ") +
+	note := "port libraries: JukaHub's " + strings.Join(broken, ", ") +
 		" first on LD_LIBRARY_PATH — the copy this card has cannot load here"
 	if value == cur {
 		return env, note
@@ -445,7 +473,7 @@ func pmCodecEnsure(ctx context.Context, gen uint64) error {
 	if len(pmCodecsNeeded()) > 0 {
 		return errors.New("the libraries did not finish installing")
 	}
-	logInfo("portmaster", "LÖVE audio libraries ready in %s: %s", dir, strings.Join(pmCodecInstalledNames(), " "))
+	logInfo("portmaster", "port libraries ready in %s: %s", dir, strings.Join(pmCodecInstalledNames(), " "))
 	return nil
 }
 

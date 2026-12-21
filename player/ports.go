@@ -895,6 +895,10 @@ func launchPortScript(name, path string) {
 // the launch log, a diagnosis when it quits at once, and afterwards the
 // helpers it left behind are ended and the lists are read again. Main thread.
 func startPortScript(name, path string) error {
+	// Make sure the port's data folder exists where its script expects it
+	// (a mismatch between where JukaHub installed it and where PortMaster's
+	// $directory points can leave the folder missing).
+	pnEnsureGameDataDir(path, portMasterSDRoot)
 	// For now every OldBits launch opens OldBits Hub, the app, and nothing
 	// else: a game's own launcher is swapped for the Hub's script before the
 	// checks that belong to the game, and the launcher file on the card is

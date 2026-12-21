@@ -475,6 +475,9 @@ func vkSecretTarget() bool {
 	case osPromptVKTarget:
 		// A prompt opened for a password (osPromptOpenSecret).
 		return osPrompt.secret
+	case vkTargetParty:
+		// A tool prompt opened as a secret (a password or API hash).
+		return partyUI.inputMode == partyInputPrompt && tbxPrompt.secret
 	}
 	return false
 }
@@ -509,8 +512,13 @@ func vkStripBaseMode() vkStripMode {
 			return vkStripHidden
 		}
 		return vkStripQuickURL
+	case vkTargetParty:
+		if partyUI.inputMode == partyInputPrompt && tbxPrompt.secret {
+			return vkStripHidden
+		}
+		return vkStripQuickURL
 	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoSearch,
-		vkTargetPodcast, vkTargetToolsURL, vkTargetParty, vkTargetBrowserURL:
+		vkTargetPodcast, vkTargetToolsURL, vkTargetBrowserURL:
 		return vkStripQuickURL
 	case vkTargetVideoDomain, vkTargetDNS, vkTargetNetwork, vkTargetNetplay, mlAddrVKTarget:
 		return vkStripQuickHost
