@@ -938,7 +938,7 @@ int main(int argc, char **argv) {
     static ApakManifest manifest;
     const char *data;
     const char *javaHelper = NULL;
-    int gameActivity = 0, sdl2 = 0, sdl1 = 0, gameMaker = 0;
+    int gameActivity = 0, sdl2 = 0, sdl1 = 0, gameMaker = 0, godot = 0;
     int javaTier = 0;
 #endif
 
@@ -1106,7 +1106,7 @@ int main(int argc, char **argv) {
                  * version. Ask the library's own symbols BEFORE choosing the
                  * Java tier: a native shell must keep its native start, even
                  * when its Java class is runnable. */
-                int hasSdlMain = 0;
+                int hasSdlMain = 0, hasGodotMain = 0;
                 if (runner.mainLib[0] || javaHelper[0]) {
                     void *probe = apak_ldOpen(libPath);
                     /* Two shapes of the same thing: SDL compiled as its own
@@ -1116,9 +1116,18 @@ int main(int argc, char **argv) {
                      * shell this runtime can play. */
                     hasSdlMain = probe && (apak_ldSymSelf(probe, "SDL_main") != NULL ||
                                            apak_ldSymSelf(probe, "Java_org_libsdl_app_SDLActivity_nativeRunMain") != NULL);
+                    /* Godot's Java shell calls the static natives on GodotLib;
+                     * a library exporting them is a Godot engine AndroidRT can
+                     * drive directly instead of interpreting the Java shell. */
+                    hasGodotMain = probe && apak_ldSymSelf(probe, "Java_org_godotengine_godot_GodotLib_initialize") != NULL &&
+                                   apak_ldSymSelf(probe, "Java_org_godotengine_godot_GodotLib_setup") != NULL &&
+                                   apak_ldSymSelf(probe, "Java_org_godotengine_godot_GodotLib_step") != NULL;
                     if (hasSdlMain) {
                         if (!runner.mainLib[0]) runner.mainLib = javaHelper;
                         launchKind = APAK_LAUNCH_SDL2;
+                    } else if (hasGodotMain) {
+                        if (!runner.mainLib[0]) runner.mainLib = javaHelper;
+                        launchKind = APAK_LAUNCH_GODOT;
                     } else {
                         launchKind = 2;
                     }
@@ -1154,11 +1163,18 @@ int main(int argc, char **argv) {
                             "[androidrt]   this runtime starts SDL_main through its own SDLActivity side\n"
                             "[androidrt]   instead of refusing the APK.\n",
                             manifest.package, manifest.activity, runner.mainLib);
+                } else if (launchKind == APAK_LAUNCH_GODOT) {
+                    fprintf(stderr,
+                            "[androidrt] %s: activity %s is a Godot shell, and %s exports GodotLib's\n"
+                            "[androidrt]   natives — this runtime plays the shell in C and drives the engine\n"
+                            "[androidrt]   directly instead of interpreting the Java shell.\n",
+                            manifest.package, manifest.activity, runner.mainLib);
                 }
             }
             gameActivity = launchKind == 1;
             sdl2 = launchKind == 3;
             gameMaker = launchKind == APAK_LAUNCH_GAMEMAKER;
+            godot = launchKind == APAK_LAUNCH_GODOT;
             /* GameMaker's Java class is not always visible through the APK's
              * superclass chain, but its native runner always carries these
              * natives. The library is the stronger fact. */
@@ -1293,6 +1309,30 @@ int main(int argc, char **argv) {
                 runner.mainLib = sdlMainName;
             }
         }
+    }
+    if (godot) {
+        int status;
+        fprintf(stderr, "[androidrt] %s: activity %s is Godot — driving libgodot_android.so's "
+                        "GodotLib natives through this runtime's Java and EGL layers.\n",
+                manifest.package, manifest.activity);
+#ifdef JUKAHUB_EVDEV
+        {
+            const char *inputOpt = getenv("ANDROIDPAK_INPUT");
+            if (!inputOpt || strcmp(inputOpt, "off") != 0) android_inputStartEvdev(manifest.package);
+        }
+#endif
+        if (apak_jniEnabled()) apak_ldForEachInitOrder(game, callOnLoad, NULL);
+        runner.running = 1;
+        status = runGodotActivity(&runner, libPath);
+        fprintf(stderr, "[androidrt] lifecycle: done, exit status %d\n", status);
+        apak_jniReport();
+        apak_prefsFlush();
+        apak_dbFlush();
+        apak_vkBridgeReport();
+        apak_presentShutdown();
+        fflush(stdout);
+        fflush(stderr);
+        _exit(status);
     }
     if (gameMaker) {
         int status;

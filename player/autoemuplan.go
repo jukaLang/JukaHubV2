@@ -7,7 +7,6 @@ package main
 // file never writes a core.
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -116,7 +115,7 @@ func autoEmuTryOnce(path string, now time.Time) bool {
 // autoEmuCoreFileFromLauncher reads just the head of a launch script for a
 // literal <core>_libretro.so reference, the same cheap read Game Ready uses.
 func autoEmuCoreFileFromLauncher(launcher string) string {
-	head, err := os.ReadFile(launcher)
+	head, err := gameDiagReadHead(launcher)
 	if err != nil {
 		return ""
 	}

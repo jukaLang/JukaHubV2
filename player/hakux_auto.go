@@ -265,7 +265,7 @@ func hakuxAutoReadyNote() string {
 	if n := hakuxCountGames(dir); n > 0 {
 		return "hakuX now plays your " + pluralizeCount(n, "Xbox game", "Xbox games") + " in Games"
 	}
-	return "hakuX now plays Xbox games: put .iso (XISO) files in Roms/" + filepath.Base(dir)
+	return "hakuX now plays Xbox games: put .iso (XISO) or .sqfs files in Roms/" + filepath.Base(dir)
 }
 
 // ── A on an Xbox game ──────────────────────────────────────────────────────

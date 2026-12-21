@@ -1472,19 +1472,23 @@ static void *findNativeLocked(ApakJClass *c, const char *name, const char *sig, 
     return NULL;
 }
 
-typedef uint64_t (*FfiInt)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double,
-                           double, double, double, double, double, double, double);
-typedef float (*FfiFloat)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double,
-                          double, double, double, double, double, double, double);
-typedef double (*FfiDouble)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double,
-                            double, double, double, double, double, double, double);
+typedef uint64_t (*FfiInt)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
+                           double, double, double, double, double);
+typedef float (*FfiFloat)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
+                          double, double, double, double, double);
+typedef double (*FfiDouble)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
+                            double, double, double, double, double);
 
 /* Call fn(env, thisOrClass, args...) with each argument in the register the
- * ABI assigns it: integer-class values in x0-x7 / rdi..r9 (+2 stack slots),
- * float/double in v0-v7 / xmm0-7 (a float travels in the low 32 bits). */
+ * ABI assigns it: the first 8 integer-class values in x0-x7 / rdi..r9, the
+ * rest on the stack; float/double in v0-v7 / xmm0-7 (a float travels in the
+ * low 32 bits). */
 static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, int nargs, const ApakJValue *args,
                    char ret, ApakJValue *out) {
-    uint64_t gp[8] = { 0 };
+    uint64_t gp[16] = { 0 };
     double fp[8] = { 0 };
     int ngp = 0, nfp = 0, i;
     gp[ngp++] = (uint64_t)(uintptr_t)e;
@@ -1504,7 +1508,7 @@ static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, 
             fp[nfp++] = u.d;
         } else {
             uint64_t v;
-            if (ngp >= 8) return -1;
+            if (ngp >= 16) return -1;
             switch (t) {
                 case 'Z': v = args[i].z; break;
                 case 'B': v = (uint64_t)(int64_t)args[i].b; break;
@@ -1519,14 +1523,17 @@ static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, 
     }
     memset(out, 0, sizeof *out);
     if (ret == 'F') {
-        out->f = ((FfiFloat)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], fp[0], fp[1], fp[2], fp[3],
-                                fp[4], fp[5], fp[6], fp[7]);
+        out->f = ((FfiFloat)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
+                                gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
+                                fp[7]);
     } else if (ret == 'D') {
-        out->d = ((FfiDouble)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], fp[0], fp[1], fp[2], fp[3],
-                                 fp[4], fp[5], fp[6], fp[7]);
+        out->d = ((FfiDouble)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
+                                 gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
+                                 fp[7]);
     } else {
-        uint64_t r = ((FfiInt)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], fp[0], fp[1], fp[2], fp[3],
-                                  fp[4], fp[5], fp[6], fp[7]);
+        uint64_t r = ((FfiInt)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
+                                  gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
+                                  fp[7]);
         switch (ret) {
             case 'Z': out->z = (uint8_t)(r & 0xff) ? 1 : 0; break;
             case 'B': out->b = (int8_t)r; break;
@@ -4063,6 +4070,13 @@ int apak_jniHasNative(const char *className, const char *name, const char *sig) 
     fn = c ? findNativeLocked(c, name, sig, NULL) : NULL;
     unlock();
     return fn != NULL;
+}
+
+void *apak_jniDirectBuffer(ApakJObject *o, int32_t *cap) {
+    if (cap) *cap = -1;
+    if (!o || o->kind != K_DBUF) return NULL;
+    if (cap) *cap = (int32_t)o->u.d.cap;
+    return o->u.d.addr;
 }
 
 const char *apak_jniNativeSig(const char *className, const char *name) {

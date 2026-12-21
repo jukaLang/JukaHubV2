@@ -39,6 +39,16 @@ const audioHotplugSettle = 700 * time.Millisecond
 // again, say), so the outputs would stay on the speaker without this check.
 const audioHotplugPollEvery = time.Second
 
+// audioHotplugRetryEvery and audioHotplugFollowTries retry the move after the
+// settle wait. A freshly connected Bluetooth endpoint can refuse its first
+// opens for a few seconds; an output that stays on the old speaker would keep
+// the sound there until the next device change. The retries cover the same
+// window SDL's WASAPI endpoint lookup waits on Windows (about eight seconds).
+const (
+	audioHotplugRetryEvery  = 900 * time.Millisecond
+	audioHotplugFollowTries = 8
+)
+
 // audioHotplugWatch is the last default output name seen on Windows.
 var audioHotplugWatch struct {
 	at   time.Time
@@ -114,22 +124,37 @@ func audioHotplugFollowSoon() {
 	audioHotplugFollow.mu.Unlock()
 	go func() {
 		time.Sleep(audioHotplugSettle)
-		audioHotplugFollow.mu.Lock()
-		latest := audioHotplugFollow.gen
-		audioHotplugFollow.mu.Unlock()
-		if latest != gen {
-			return
+		for attempt := 0; attempt < audioHotplugFollowTries; attempt++ {
+			if attempt > 0 {
+				time.Sleep(audioHotplugRetryEvery)
+			}
+			audioHotplugFollow.mu.Lock()
+			latest := audioHotplugFollow.gen
+			audioHotplugFollow.mu.Unlock()
+			if latest != gen {
+				return
+			}
+			if audioFollowSystemDefaultOnce(attempt == audioHotplugFollowTries-1) {
+				return
+			}
 		}
-		audioFollowSystemDefault()
 	}()
 }
 
 // audioFollowSystemDefault reopens every open output on the system's default
-// playback device. A new device opens before its old one closes, so a caller
-// queueing during the move still has a device to write to; the few frames the
-// old device had left are lost, which is shorter than the gap of closing
-// first. The caller holds outRouteMu: a game's handoff and this must not cross.
+// playback device.
 func audioFollowSystemDefault() {
+	audioFollowSystemDefaultOnce(true)
+}
+
+// audioFollowSystemDefaultOnce reopens every open output on the system's
+// default playback device and reports whether every output moved (or there
+// was nothing to move). A new device opens before its old one closes, so a
+// caller queueing during the move still has a device to write to; the few
+// frames the old device had left are lost, which is shorter than the gap of
+// closing first. The caller holds outRouteMu: a game's handoff and this must
+// not cross.
+func audioFollowSystemDefaultOnce(logFailure bool) bool {
 	defer func() {
 		if r := recover(); r != nil {
 			logWarn("audio", "system output change failed: %v", r)
@@ -147,7 +172,7 @@ func audioFollowSystemDefault() {
 	outAudio.mu.Lock()
 	if outAudio.suspended || outAudio.exclusive || outAudio.mixDev != 0 {
 		outAudio.mu.Unlock()
-		return
+		return false
 	}
 	moves := make([]move, 0, len(outAudio.devs))
 	for id, d := range outAudio.devs {
@@ -168,7 +193,7 @@ func audioFollowSystemDefault() {
 	}
 	outAudio.mu.Unlock()
 	if len(moves) == 0 {
-		return
+		return true
 	}
 
 	moved := 0
@@ -180,7 +205,7 @@ func audioFollowSystemDefault() {
 		// framing is in them.
 		id, err := outOpenReal(&m.spec, &got, sdl.AUDIO_ALLOW_FREQUENCY_CHANGE, "")
 		if err != nil || id == 0 {
-			// The old endpoint still plays; the next change tries again.
+			// The follow loop tries again while the new endpoint settles.
 			if err != nil && firstErr == nil {
 				firstErr = err
 			}
@@ -207,10 +232,11 @@ func audioFollowSystemDefault() {
 		sdl.CloseAudioDevice(m.old)
 		moved++
 	}
-	if firstErr != nil {
+	if firstErr != nil && logFailure {
 		logWarn("audio", "system output change: the new default would not open: %v", firstErr)
 	}
 	if moved > 0 {
 		logInfo("audio", "system output changed; moved %d JukaHub outputs to the new default", moved)
 	}
+	return moved == len(moves)
 }

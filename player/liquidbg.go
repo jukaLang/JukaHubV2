@@ -89,12 +89,14 @@ import (
 
 // Settings: Custom keys and the values the level is stored as.
 const (
-	liquidKey       = "liquidBg"
-	liquidResumeKey = "liquidBgResume"
-	liquidTiltKey   = "liquidTilt"
+	liquidKey              = "liquidBg"
+	liquidResumeKey        = "liquidBgResume"
+	liquidStyleKey         = "liquidStyle"
+	liquidResumeStyleKey   = "liquidBgResumeStyle"
+	liquidTiltKey          = "liquidTilt"
 )
 
-// liquidLevel is how lively the water is.
+// liquidLevel is how lively the effect is.
 type liquidLevel int
 
 const (
@@ -110,6 +112,19 @@ const (
 var (
 	liquidLevelValues = [...]string{"off", "slight", "medium", "lively"}
 	liquidLevelLabels = [...]string{"Off", "Slight", "Medium", "Lively"}
+)
+
+// liquidStyle is what the ripples are made of: water or fire.
+type liquidStyle int
+
+const (
+	liquidStyleWater liquidStyle = iota
+	liquidStyleFire
+)
+
+var (
+	liquidStyleValues = [...]string{"water", "fire"}
+	liquidStyleLabels = [...]string{"Water", "Fire"}
 )
 
 const (
@@ -294,6 +309,47 @@ func parseLiquidLevel(v interface{}) liquidLevel {
 	return liquidLevelOff
 }
 
+// parseLiquidStyle reads the stored style. Anything but "fire" is water.
+func parseLiquidStyle(v interface{}) liquidStyle {
+	s, ok := v.(string)
+	if ok && strings.EqualFold(strings.TrimSpace(s), "fire") {
+		return liquidStyleFire
+	}
+	return liquidStyleWater
+}
+
+// liquidStyleOf is config's style (appConfig's when config is nil), water
+// when none is stored.
+func liquidStyleOf(config *Config) liquidStyle {
+	if config == nil {
+		config = appConfig
+	}
+	if config == nil || config.Variables.Custom == nil {
+		return liquidStyleWater
+	}
+	return parseLiquidStyle(config.Variables.Custom[liquidStyleKey])
+}
+
+// liquidStyleLabel names the style in a toast or label.
+func liquidStyleLabel(style liquidStyle) string {
+	if style == liquidStyleFire {
+		return liquidStyleLabels[liquidStyleFire]
+	}
+	return liquidStyleLabels[liquidStyleWater]
+}
+
+// liquidModeLabel names the active style and level, e.g. "Fire Medium".
+// Water keeps the old level-only wording.
+func liquidModeLabel(style liquidStyle, level liquidLevel) string {
+	if level == liquidLevelOff {
+		return liquidLevelLabels[liquidLevelOff]
+	}
+	if style == liquidStyleFire {
+		return liquidStyleLabel(style) + " " + liquidLevelLabels[level]
+	}
+	return liquidLevelLabels[level]
+}
+
 // liquidLevelDefault is the level of a setup that never chose one: off. The
 // water was on by default for a while; its owner asked for it off by default,
 // switched on and stepped with R2 (liquidCycle), on every screen once on.
@@ -304,19 +360,31 @@ const liquidLevelDefault = liquidLevelOff
 const liquidLevelFirstOn = liquidLevelMedium
 
 // liquidCycle is R2 on any screen where R2 has no job of its own
-// (shoulders.go), and W on Home's keyboard: the next level, Off → Slight →
-// Medium → Lively → Off, saved at once, with a toast naming it.
+// (shoulders.go), and W on Home's keyboard: the next mode, Off → Water
+// Slight → Water Medium → Water Lively → Fire Slight → Fire Medium → Fire
+// Lively → Off, saved at once, with a toast naming it.
 func liquidCycle(config *Config) {
 	if config == nil {
 		return
 	}
-	next := (liquidLevelOf(config) + 1) % liquidLevel(len(liquidLevelValues))
-	liquidSetLevel(config, next)
-	if next != liquidLevelOff && liquidUnsupportedSeen {
+	level := liquidLevelOf(config)
+	style := liquidStyleOf(config)
+	switch {
+	case level == liquidLevelOff:
+		style, level = liquidStyleWater, liquidLevelSlight
+	case level == liquidLevelLively && style == liquidStyleWater:
+		style, level = liquidStyleFire, liquidLevelSlight
+	case level == liquidLevelLively:
+		level = liquidLevelOff
+	default:
+		level++
+	}
+	liquidSetMode(config, style, level)
+	if level != liquidLevelOff && liquidUnsupportedSeen {
 		setToast("Liquid background is not supported by this renderer")
 		return
 	}
-	setToast("Liquid background: " + liquidLevelLabels[next])
+	setToast("Liquid background: " + liquidModeLabel(style, level))
 }
 
 // liquidLevelOf is config's level (appConfig's when config is nil): the
@@ -339,19 +407,37 @@ func liquidLevelOf(config *Config) liquidLevel {
 	return parseLiquidLevel(v)
 }
 
+// liquidSetMode saves a style and level together.
+func liquidSetMode(config *Config, style liquidStyle, level liquidLevel) {
+	if config == nil {
+		return
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	if level != liquidLevelOff {
+		setStoreString(config, liquidStyleKey, liquidStyleValues[style])
+	}
+	liquidSetLevel(config, level)
+}
+
 // liquidSetLevel saves a level and remembers the active one when switching
-// off, so the Start menu's one-press switch can restore the level it had.
+// off, so the Start menu's one-press switch can restore the level and style it
+// had. Off resets the current style to water so the next R2 cycle starts on
+// water; the saved style is restored by the Start menu switch.
 func liquidSetLevel(config *Config, level liquidLevel) {
 	if config == nil {
 		return
 	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
 	if level == liquidLevelOff {
 		if previous := liquidLevelOf(config); previous != liquidLevelOff {
-			if config.Variables.Custom == nil {
-				config.Variables.Custom = map[string]interface{}{}
-			}
 			config.Variables.Custom[liquidResumeKey] = liquidLevelValues[previous]
+			config.Variables.Custom[liquidResumeStyleKey] = liquidStyleValues[liquidStyleOf(config)]
 		}
+		setStoreString(config, liquidStyleKey, liquidStyleValues[liquidStyleWater])
 	}
 	setStoreString(config, liquidKey, liquidLevelValues[level])
 }
@@ -363,19 +449,20 @@ func liquidToggle(config *Config) {
 	if config == nil {
 		return
 	}
-	next := liquidLevelOff
+	next, style := liquidLevelOff, liquidStyleWater
 	if liquidLevelOf(config) == liquidLevelOff {
 		next = parseLiquidLevel(config.Variables.Custom[liquidResumeKey])
+		style = parseLiquidStyle(config.Variables.Custom[liquidResumeStyleKey])
 		if next == liquidLevelOff {
-			next = liquidLevelFirstOn
+			next, style = liquidLevelFirstOn, liquidStyleWater
 		}
 	}
-	liquidSetLevel(config, next)
+	liquidSetMode(config, style, next)
 	if next != liquidLevelOff && liquidUnsupportedSeen {
 		setToast("Liquid background is not supported by this renderer")
 		return
 	}
-	setToast("Liquid background: " + liquidLevelLabels[next])
+	setToast("Liquid background: " + liquidModeLabel(style, next))
 }
 
 // liquidTiltOn reports the tilt switch (on unless turned off). It reads the
@@ -958,6 +1045,8 @@ type liquidMeshKey struct {
 	lx, ly         float32 // the light's tilt shift
 	tint           sdl.Color
 	light          bool // light theme
+	style          liquidStyle
+	phase          uint32 // fire animation step
 }
 
 // liquidBakeKey is what the baked backdrop picture was made from.
@@ -978,6 +1067,7 @@ type liquidPoolState struct {
 	preview bool
 
 	level  liquidLevel
+	style  liquidStyle
 	tuning liquidTuning
 	sim    *liquidSim
 	w, h   int32
@@ -991,9 +1081,10 @@ type liquidPoolState struct {
 	framed    bool
 	updatedAt float64
 
-	last     float64 // clock of the last step, seconds
-	acc      float64
-	dirty    bool // the water changed since the mesh was built
+	last      float64 // clock of the last step, seconds
+	acc       float64
+	firePhase uint32 // fire animation step; changes rebuild the mesh
+	dirty     bool // the water changed since the mesh was built
 	calm     bool
 	lastStir float64 // clock of the last disturbance
 	lastUser float64 // clock of the user's last stir
@@ -1226,6 +1317,15 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 
 	low := effectiveLowPower(config) || p.degraded
 	p.tuning = liquidTuningFor(p.level, effectiveReducedMotion(config), low)
+	if p.style == liquidStyleFire {
+		// Fire breathes even when the height field is still, so it never
+		// falls back to the plain backdrop copy.
+		p.calm = false
+		if phase := uint32(now * liquidStepHz); phase != p.firePhase {
+			p.firePhase = phase
+			p.dirty = true
+		}
+	}
 	if p.sim == nil || p.w != w || p.h != h || p.low != low || p.coarse != p.degraded {
 		cols, rows := liquidGridSize(w, h, low, p.degraded)
 		p.sim = newLiquidSim(cols, rows, liquidWaveKFor(w, cols))
@@ -1272,7 +1372,7 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 		}
 		if steps > 0 {
 			p.dirty = true
-			if p.sim.maxAbs < liquidCalmLevel && now-p.lastStir > liquidCalmHold && !p.sim.pressing() &&
+			if p.style != liquidStyleFire && p.sim.maxAbs < liquidCalmLevel && now-p.lastStir > liquidCalmHold && !p.sim.pressing() &&
 				p.swellAmp < liquidSwellRest {
 				p.sim.reset()
 				p.calm = true
@@ -1809,6 +1909,7 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 		requestFrameEvery(liquidLivingFrameMS)
 	}
 	level := liquidLevelOf(config)
+	style := liquidStyleOf(config)
 	if level == liquidLevelOff || renderer == nil || w <= 0 || h <= 0 {
 		if p.on || p.motionOn {
 			liquidPoolOff()
@@ -1839,12 +1940,16 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 		p.lastDrew = liquidDrewNothing
 		return liquidDrewNothing
 	}
-	// A level just switched on, or changed (R2), shows itself with a splash.
-	if !p.on || p.level != level {
+	// A level or style just switched on, or changed (R2), shows itself with a
+	// splash.
+	if !p.on || p.level != level || p.style != style {
 		p.preview = true
+		p.meshOK = false
+		p.dirty = true
 	}
 	p.on = true
 	p.level = level
+	p.style = style
 	if now := liquidClock(); liquidUpdateDue(p.framed, p.frame, frameCount, p.updatedAt, now) {
 		p.framed, p.frame, p.updatedAt = true, frameCount, now
 		p.epoch++
@@ -1886,7 +1991,7 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	}
 	p.lastDrew = drew
 	liquidFull = sdl.Rect{X: 0, Y: 0, W: w, H: h}
-	if p.calm || p.sim == nil {
+	if (p.calm && p.style != liquidStyleFire) || p.sim == nil {
 		_ = renderer.Copy(src, srcRect, &liquidFull)
 		return drew
 	}
@@ -2003,7 +2108,7 @@ func liquidLitRect(w, h int32, cols, rows int) sdl.FRect {
 // repaint) the GPU fills only the band.
 func liquidBackdropLight(renderer *sdl.Renderer) {
 	p := &liquidPool
-	if !p.on || p.lastDrew == liquidDrewNothing || p.calm || !p.lit || renderer == nil ||
+	if !p.on || p.lastDrew == liquidDrewNothing || (p.calm && p.style != liquidStyleFire) || !p.lit || renderer == nil ||
 		renderer != p.renderer || p.glowTex == nil || p.darkTex == nil || p.sim == nil {
 		return
 	}
@@ -2195,12 +2300,16 @@ func (p *liquidPoolState) buildMesh(w, h int32, u0, v0, u1, v1 float32) bool {
 	m := liquidMeshStep(cols, rows, p.degraded)
 	mcols, mrows := cols/m, rows/m
 	light := glassLightTheme()
-	tint := glassMix(sdl.Color{R: 255, G: 255, B: 255, A: 255}, glassAccent(), 0.3)
+	fire := p.style == liquidStyleFire
+	tint := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	if !fire {
+		tint = glassMix(tint, glassAccent(), 0.3)
+	}
 	key := liquidMeshKey{
 		w: w, h: h, cols: cols, rows: rows, step: m,
 		u0: u0, v0: v0, u1: u1, v1: v1,
 		lx: float32(p.lightTX), ly: float32(p.lightTY),
-		tint: tint, light: light,
+		tint: tint, light: light, style: p.style, phase: p.firePhase,
 	}
 	if p.meshOK && !p.dirty && key == p.meshKey {
 		return false
@@ -2325,14 +2434,51 @@ func (p *liquidPoolState) buildMesh(w, h int32, u0, v0, u1, v1 float32) bool {
 			glow = liquidSoftKnee(glow, 255)
 			dark = liquidSoftKnee(dark, shadowMax)
 			o := k * 4
-			p.glowPix[o] = uint8(glow*tr + 0.5)
-			p.glowPix[o+1] = uint8(glow*tg + 0.5)
-			p.glowPix[o+2] = uint8(glow*tb + 0.5)
-			p.glowPix[o+3] = 255
-			p.darkPix[o], p.darkPix[o+1], p.darkPix[o+2] = 0, 0, 0
-			p.darkPix[o+3] = uint8(255*dark + 0.5)
-			if glow >= 1 || dark >= 1.0/255 {
+			if fire {
+				// Fire: warm flame tongues drift over the backdrop, and the
+				// ripple's own crests, glints and slopes feed the heat so a
+				// focus step or a splash sends up brighter orange-yellow fire.
+				t := float64(p.firePhase) / liquidStepHz
+				fx64, fy64 := float64(fx), float64(fy)
+				a := math.Sin(fx64*11.0 + t*1.4 + 2.1*math.Sin(fy64*6.5-t*1.2))
+				b := math.Sin(fx64*23.0 - t*2.2 + fy64*12.0 + 1.3*math.Sin(t*0.8+fx64*3.0))
+				c := math.Sin((fy64+t*0.24)*15.0 + fx64*5.0 + 1.4*math.Sin(fx64*8.0+t*1.1))
+				ambient := 0.5 + 0.5*(0.42*a+0.33*b+0.25*c)
+				if ambient < 0 {
+					ambient = 0
+				}
+				ambient = math.Pow(ambient, 1.3)
+				i := 0.10 + 0.52*ambient + math.Min(1, glow/255)*0.62
+				if i > 1 {
+					i = 1
+				}
+				i *= 1 - math.Min(0.35, dark*0.35)
+				r := 255 * math.Min(1, i*1.5)
+				g := 255 * math.Min(1, math.Max(0, (i-0.24)*1.65))
+				bcol := 255 * math.Min(1, math.Max(0, (i-0.68)*2.4))
+				dim := math.Min(1, 0.35+i*0.85)
+				p.glowPix[o] = uint8(r*dim + 0.5)
+				p.glowPix[o+1] = uint8(g*dim + 0.5)
+				p.glowPix[o+2] = uint8(bcol*dim + 0.5)
+				p.glowPix[o+3] = 255
+				darkA := dark
+				if ambDark := (1 - ambient) * 0.28; ambDark > darkA {
+					darkA = ambDark
+				}
+				darkA = liquidSoftKnee(darkA, shadowMax)
+				p.darkPix[o], p.darkPix[o+1], p.darkPix[o+2] = 38, 7, 1
+				p.darkPix[o+3] = uint8(255*darkA + 0.5)
 				seen = true
+			} else {
+				p.glowPix[o] = uint8(glow*tr + 0.5)
+				p.glowPix[o+1] = uint8(glow*tg + 0.5)
+				p.glowPix[o+2] = uint8(glow*tb + 0.5)
+				p.glowPix[o+3] = 255
+				p.darkPix[o], p.darkPix[o+1], p.darkPix[o+2] = 0, 0, 0
+				p.darkPix[o+3] = uint8(255*dark + 0.5)
+				if glow >= 1 || dark >= 1.0/255 {
+					seen = true
+				}
 			}
 		}
 	}
@@ -2518,7 +2664,7 @@ func liquidFooterHint(config *Config, hints []FooterHint) []FooterHint {
 	at := min(3, len(hints))
 	out := make([]FooterHint, 0, len(hints)+1)
 	out = append(out, hints[:at]...)
-	out = append(out, FooterHint{Button: "R2", Label: "Water"})
+	out = append(out, FooterHint{Button: "R2", Label: "Fire/Water"})
 	return append(out, hints[at:]...)
 }
 
@@ -2553,7 +2699,7 @@ func liquidLevelRow() setRow {
 				setToast("Liquid background is not supported by this renderer")
 				return
 			}
-			setToast("Liquid background: " + liquidLevelLabels[level])
+			setToast("Liquid background: " + liquidModeLabel(liquidStyleOf(c), level))
 		},
 	}
 }

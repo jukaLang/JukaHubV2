@@ -129,6 +129,51 @@ func TestBtSystemReadings(t *testing.T) {
 	}
 }
 
+// A connected headset is still recognized when BlueZ leaves the A2DP UUID out
+// of `bluetoothctl info`: its icon names a headset, earphones or speaker, while
+// a pad, phone or keyboard is not taken for an audio output.
+func TestBluetoothAudioDeviceIconsFallback(t *testing.T) {
+	cases := []struct {
+		name string
+		info string
+		want bool
+	}{
+		{"A2DP sink", "UUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)", true},
+		{"headset icon only", "Connected: yes\nIcon: audio-headset", true},
+		{"headphones icon only", "Connected: yes\nIcon: audio-headphones", true},
+		{"speaker icon only", "Connected: yes\nIcon: audio-card", true},
+		{"game pad", "Connected: yes\nIcon: input-gaming", false},
+		{"phone", "Connected: yes\nIcon: phone", false},
+		{"empty", "", false},
+	}
+	for _, tc := range cases {
+		if got := bluetoothInfoIsAudioSink(tc.info); got != tc.want {
+			t.Errorf("%s: bluetoothInfoIsAudioSink = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	devices := "Device AA:BB:CC:DD:EE:01 Controller\nDevice AA:BB:CC:DD:EE:02 Headphones\n"
+	selectionCases := []struct {
+		name     string
+		headset  string
+		wantAddr string
+	}{
+		{"headset icon only", "Connected: yes\nIcon: audio-headset", "AA:BB:CC:DD:EE:02"},
+		{"A2DP sink UUID", "Connected: yes\nUUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)", "AA:BB:CC:DD:EE:02"},
+		{"controller only", "Connected: yes\nIcon: input-gaming", ""},
+	}
+	for _, tc := range selectionCases {
+		d := bluetoothAudioDevice(devices, func(addr string) string {
+			if addr == "AA:BB:CC:DD:EE:02" {
+				return tc.headset
+			}
+			return "Connected: yes\nIcon: input-gaming"
+		})
+		if d.addr != tc.wantAddr {
+			t.Errorf("%s: bluetoothAudioDevice chose %q, want %q", tc.name, d.addr, tc.wantAddr)
+		}
+	}
+}
+
 // Nothing but a Bluetooth address is typed into a session after a command
 // word: a line break or a second command inside what claims to be an address
 // is refused before any session starts.

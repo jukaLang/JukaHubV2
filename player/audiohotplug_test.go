@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -45,5 +46,20 @@ func TestAudioHotplugDefaultChange(t *testing.T) {
 		if got := audioHotplugDefaultChanged(tc.prev, tc.cur); got != tc.wantChanged {
 			t.Errorf("%s: changed = %v, want %v", tc.name, got, tc.wantChanged)
 		}
+	}
+}
+
+// The follow retries cover the time a freshly connected endpoint can refuse
+// opens, instead of leaving the outputs on the old speaker after one try.
+func TestAudioHotplugFollowRetryWindow(t *testing.T) {
+	if audioHotplugFollowTries < 2 {
+		t.Fatalf("follow tries = %d, want retries", audioHotplugFollowTries)
+	}
+	window := audioHotplugSettle + time.Duration(audioHotplugFollowTries-1)*audioHotplugRetryEvery
+	if window < 5*time.Second {
+		t.Fatalf("follow retry window = %s, want at least 5s", window)
+	}
+	if audioHotplugRetryEvery <= 0 {
+		t.Fatalf("retry delay = %s, want positive", audioHotplugRetryEvery)
 	}
 }

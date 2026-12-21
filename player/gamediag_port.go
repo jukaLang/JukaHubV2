@@ -1153,13 +1153,19 @@ func gameDiagPortPulseSymlink(line string) bool {
 // setterm). Such a line is no cause, no missing file and nothing the card
 // shows.
 func gameDiagPortHarmless(line string) bool {
+	lower := strings.ToLower(line)
+	// The firmware's on-screen display slider (trimui_osd) is not the port's:
+	// its rm and mkdir fail on every TrimUI launch (JH-SRTZ9V).
+	if strings.Contains(lower, "/tmp/trimui_osd/") {
+		return true
+	}
 	if gameDiagPortPulseSymlink(line) {
 		return true
 	}
 	if gameDiagPortEngineConfigRe.MatchString(strings.TrimSpace(line)) {
 		return true
 	}
-	if strings.Contains(strings.ToLower(line), "ex_config") &&
+	if strings.Contains(lower, "ex_config") &&
 		strings.EqualFold(filepath.Base(gameDiagPortLineFile(line)), "control.txt") {
 		return true
 	}

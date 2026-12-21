@@ -537,27 +537,39 @@ func activateChatSelectionAction(kind string, config *Config) {
 		openChatProfile(msg.Sender, msg.UserID)
 	case "like":
 		clearChatSelection()
+		wasDisliked := msg.Disliked
 		if chatToggleLike(tab, msg.ID) {
 			PlayActivateSound()
 			showToast("Liked", ToastInfo())
+			if wasDisliked {
+				chatReactionSyncDiscord(msg.ID, "👎", false)
+			}
+			chatReactionSyncDiscord(msg.ID, "👍", true)
 		}
 	case "unlike":
 		clearChatSelection()
 		if chatToggleLike(tab, msg.ID) {
 			PlayBackSound()
 			showToast("Like removed", ToastInfo())
+			chatReactionSyncDiscord(msg.ID, "👍", false)
 		}
 	case "dislike":
 		clearChatSelection()
+		wasLiked := msg.Liked
 		if chatToggleDislike(tab, msg.ID) {
 			PlayActivateSound()
 			showToast("Disliked", ToastInfo())
+			if wasLiked {
+				chatReactionSyncDiscord(msg.ID, "👍", false)
+			}
+			chatReactionSyncDiscord(msg.ID, "👎", true)
 		}
 	case "undislike":
 		clearChatSelection()
 		if chatToggleDislike(tab, msg.ID) {
 			PlayBackSound()
 			showToast("Dislike removed", ToastInfo())
+			chatReactionSyncDiscord(msg.ID, "👎", false)
 		}
 	case "delete":
 		deleteChatMessage(msg.ID)
@@ -714,10 +726,10 @@ func chatReactionLine(msg ChatMessage) string {
 	likes, dislikes := chatLikeCount(msg), chatDislikeCount(msg)
 	var parts []string
 	if likes > 0 {
-		parts = append(parts, pluralizeCount(likes, "like", "likes"))
+		parts = append(parts, "👍 "+pluralizeCount(likes, "like", "likes"))
 	}
 	if dislikes > 0 {
-		parts = append(parts, pluralizeCount(dislikes, "dislike", "dislikes"))
+		parts = append(parts, "👎 "+pluralizeCount(dislikes, "dislike", "dislikes"))
 	}
 	return strings.Join(parts, " · ")
 }

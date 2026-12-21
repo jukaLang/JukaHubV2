@@ -1046,6 +1046,16 @@ static const ApakSym kEglOverrides[] = {
     { NULL, NULL },
 };
 
+/* A runner that owns the game's EGL context (an engine whose Java side would
+ * otherwise create it through GLSurfaceView) calls these same overrides, not
+ * the raw EGL library, so its window and swaps go through the present layer. */
+void *apak_presentEglProc(const char *name) {
+    size_t i;
+    for (i = 0; name && kEglOverrides[i].name; i++)
+        if (strcmp(kEglOverrides[i].name, name) == 0) return kEglOverrides[i].addr;
+    return P.gpu.eglGetProcAddress ? P.gpu.eglGetProcAddress(name) : NULL;
+}
+
 static pthread_once_t g_glesProcsOnce = PTHREAD_ONCE_INIT;
 static void *g_glesProcs;
 

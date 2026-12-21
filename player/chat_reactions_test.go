@@ -10,11 +10,11 @@ func TestChatReactionLine(t *testing.T) {
 		want string
 	}{
 		{ChatMessage{}, ""},
-		{ChatMessage{Likes: 1}, "1 like"},
-		{ChatMessage{Likes: 3}, "3 likes"},
-		{ChatMessage{Dislikes: 1}, "1 dislike"},
-		{ChatMessage{Dislikes: 2}, "2 dislikes"},
-		{ChatMessage{Likes: 3, Dislikes: 1, Liked: true}, "3 likes · 1 dislike"},
+		{ChatMessage{Likes: 1}, "👍 1 like"},
+		{ChatMessage{Likes: 3}, "👍 3 likes"},
+		{ChatMessage{Dislikes: 1}, "👎 1 dislike"},
+		{ChatMessage{Dislikes: 2}, "👎 2 dislikes"},
+		{ChatMessage{Likes: 3, Dislikes: 1, Liked: true}, "👍 3 likes · 👎 1 dislike"},
 		{ChatMessage{Likes: -4, Dislikes: -1}, ""},
 	}
 	for _, c := range cases {

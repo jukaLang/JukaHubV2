@@ -207,10 +207,11 @@ var romFileExtensions = map[string]bool{
 // opens only a few formats. Xenia Canary starts an Xbox 360 disc image, an
 // extracted game's default.xex and a ZArchive (.zar, Canary since 2023); a
 // .zip, .7z, .bin or .chd in Roms/XBOX360 was a game it could not open. The
-// original Xbox's emulators (hakuX on the Smart Pro, xemu on a PC) boot an
-// Xbox disc image (XISO) only, as hakuxGameFile counts them.
+// original Xbox's emulators boot an Xbox disc image (XISO); on the Smart Pro
+// hakuX also opens a .sqfs container that holds one on a FAT32 card, as
+// hakuxGameFile counts them.
 var romSystemExtensions = map[string]map[string]bool{
-	"Xbox":     {".iso": true, ".xiso": true},
+	"Xbox":     {".iso": true, ".xiso": true, ".sqfs": true},
 	"Xbox 360": {".iso": true, ".xiso": true, ".xex": true, ".zar": true},
 
 	// Dolphin opens disc images in its own formats (RVZ, WIA, GCZ, CISO,

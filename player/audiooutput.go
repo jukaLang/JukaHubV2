@@ -152,7 +152,19 @@ func looksLikeBluetoothAddress(addr string) bool {
 // can receive audio (the A2DP sink service). Without this check a connected
 // game controller or phone would be advertised as the output.
 func bluetoothInfoIsAudioSink(info string) bool {
-	return strings.Contains(info, "Audio Sink") || strings.Contains(strings.ToLower(info), "0000110b-")
+	lower := strings.ToLower(info)
+	if strings.Contains(info, "Audio Sink") || strings.Contains(lower, "0000110b-") {
+		return true
+	}
+	// Some firmware BlueZ builds leave the UUID list out of `info` (or read
+	// it before service discovery finishes). The device icon then still
+	// names a headset, earphones or speaker; a controller or phone does not.
+	for _, icon := range []string{"audio-headset", "audio-headphones", "audio-card", "audio-speakers"} {
+		if strings.Contains(lower, "icon: "+icon) {
+			return true
+		}
+	}
+	return false
 }
 
 // bluetoothInfoAudioServices names the audio services `bluetoothctl info`

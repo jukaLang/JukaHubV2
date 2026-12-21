@@ -88,13 +88,14 @@ func hakuxRomsDir(romsRoot string) string {
 	return filepath.Join(romsRoot, hakuxRomsFolder)
 }
 
-// hakuxGameFile reports a disc image hakuX plays: an Xbox ISO (XISO).
+// hakuxGameFile reports a disc image hakuX plays: an Xbox ISO (XISO), or a
+// .sqfs container holding one for a FAT32 card.
 func hakuxGameFile(name string) bool {
 	if skipScanEntryName(name) {
 		return false
 	}
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".iso", ".xiso":
+	case ".iso", ".xiso", ".sqfs":
 		return true
 	}
 	return false
@@ -136,7 +137,7 @@ func hakuxGamesNote(n int) string {
 	case n > 1:
 		return fmt.Sprintf("%d games", n)
 	}
-	return "no games yet — put .iso files in Roms/" + hakuxRomsFolder
+	return "no games yet — put .iso or .sqfs files in Roms/" + hakuxRomsFolder
 }
 
 // ── Tile ────────────────────────────────────────────────────────────────────
@@ -258,7 +259,7 @@ func hakuxActivate(e emuEntry) {
 func hakuxOpenGames() {
 	// The shelf is picked when the library's scan lands: the first open after
 	// boot has no list yet (openGameLibraryOnSystem).
-	openGameLibraryOnSystem(emuXboxEntryName, "No Xbox games yet — put .iso (XISO) images in "+hakuxRomsDir(deviceRomsRoot))
+	openGameLibraryOnSystem(emuXboxEntryName, "No Xbox games yet — put .iso (XISO) or .sqfs images in "+hakuxRomsDir(deviceRomsRoot))
 }
 
 // hakuxStartInstall installs or updates hakuX off the event thread, reporting
@@ -713,7 +714,7 @@ func hakuxSheetReport() emuXboxReport {
 		pkg.Want = support.Reason
 	}
 	romsDir := hakuxRomsDir(deviceRomsRoot)
-	games := emuXboxFile{Key: "games", Label: "Xbox games", Want: "Put .iso (XISO) images in " + romsDir, Required: true}
+	games := emuXboxFile{Key: "games", Label: "Xbox games", Want: "Put .iso (XISO) or .sqfs images in " + romsDir, Required: true}
 	if n := hakuxCountGames(romsDir); n > 0 {
 		games.Path = romsDir
 		games.Note = hakuxGamesNote(n)

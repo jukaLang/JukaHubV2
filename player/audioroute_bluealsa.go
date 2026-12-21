@@ -63,6 +63,11 @@ const (
 	// connect.
 	a2dpConnectEvery = 15 * time.Second
 	a2dpConnectMax   = 3
+	// a2dpConnectResetAfter lets a connected headset that still has no A2DP
+	// stream be asked again later: a profile that failed to attach at connect
+	// time (or a reconnect with the same address) must not stay on the
+	// speaker for the rest of the session.
+	a2dpConnectResetAfter = 2 * time.Minute
 	// bluealsaPrestartMax caps the starts ahead of a headset per run.
 	bluealsaPrestartMax = 3
 	// a2dpSinkUUID is the headset's side of A2DP (Audio Sink, 0x110B).
@@ -374,7 +379,7 @@ func bluealsaEnsure(addr string) bool {
 			audioDiagSet(func() {
 				audioDiag.bluealsa = fmt.Sprintf("pid %d: %s — no a2dp-source, and a restart with it did not hold", pid, cmdline)
 			})
-			return true
+			return false
 		}
 		path := args[0]
 		if exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")); err == nil && filepath.IsAbs(exe) {
@@ -1278,6 +1283,9 @@ func a2dpConnect(addr, why string) {
 	audioDiagMu.Lock()
 	if !strings.EqualFold(audioDiag.a2dpAddr, addr) {
 		audioDiag.a2dpAddr, audioDiag.a2dpN = addr, 0
+	}
+	if audioDiag.a2dpN >= a2dpConnectMax && !audioDiag.a2dpAt.IsZero() && time.Since(audioDiag.a2dpAt) >= a2dpConnectResetAfter {
+		audioDiag.a2dpN = 0
 	}
 	if audioDiag.a2dpN >= a2dpConnectMax || (!audioDiag.a2dpAt.IsZero() && time.Since(audioDiag.a2dpAt) < a2dpConnectEvery) {
 		audioDiagMu.Unlock()

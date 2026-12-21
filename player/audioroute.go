@@ -689,6 +689,9 @@ func audioRouteLinkChanged() {
 	outAudio.mu.Lock()
 	outAudio.failedPCM, outAudio.failedTries, outAudio.holdUntil = "", 0, time.Time{}
 	outAudio.mu.Unlock()
+	// A reconnect keeps the same address, so the old connection's spent
+	// A2DP requests must not stop the new stream from being asked for.
+	audioDiagSet(func() { audioDiag.a2dpN, audioDiag.a2dpAt = 0, time.Time{} })
 	audioRouteKick()
 }
 

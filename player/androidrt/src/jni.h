@@ -219,6 +219,8 @@ int apak_jniStaticSet(const char *className, const char *name, ApakJValue v);
 int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v);
 void apak_jniSetPayload(ApakJObject *obj, void *payload, void (*freeFn)(void *));
 void *apak_jniPayload(ApakJObject *obj);
+/* A JNI NewDirectByteBuffer's address and capacity (NULL/-1 otherwise). */
+void *apak_jniDirectBuffer(ApakJObject *obj, int32_t *cap);
 
 ApakJClass *apak_jniFindClass(const char *name);     /* registered or APK class */
 int apak_jniClassIsDefined(const char *name);       /* exists in runtime or APK DEX */

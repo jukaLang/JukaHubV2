@@ -62,7 +62,7 @@ APP_LIBS="libc.so libm.so libdl.so liblog.so libandroid.so libOpenSLES.so libEGL
 # The sources build-tsp.sh links into `loader`.
 SRCS="runner.c activity.c androidshim.c inputshim.c looper.c
 jnienv.c jnibase.c proc_v8.c jregex.c apkres.c webview.c videoplay.c canvaswindow.c
-jnipack_minecraft.c gameactivity.c sdlrun.c gamerunner.c gminput.c
+jnipack_minecraft.c gameactivity.c sdlrun.c gamerunner.c gminput.c godotrun.c
 dexvm.c apkzip.c inflate.c apkpng.c apkdraw.c apkmeta.c launchkind.c
 wavmix.c oggvorbis.c device.c evdev.c gamepadmap.c logshim.c openslessim.c
 aaudiosim.c surface.c eglpath.c eglpresent.c dlport.c virtualmouse.c

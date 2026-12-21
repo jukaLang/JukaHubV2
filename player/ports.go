@@ -28,6 +28,11 @@ const (
 	portMasterEntryName   = "PortMaster Ports"
 	portMasterAppName     = "PortMaster"
 	portMasterInstallSize = "about 24 MB"
+	// hakuxDiscWrapperName is the hakuX package's SquashFS disc wrapper at
+	// Data/ports/hakux-disc.sh. Emus/XBOX/launch.sh runs it with the launcher
+	// and game as arguments; started alone from Ports it has no arguments and
+	// stops at $1 under set -u (JH-JFZXSU), so it is not a port row.
+	hakuxDiscWrapperName = "hakux-disc.sh"
 )
 
 // portOnScreen is the port on screen and the script it started from: the
@@ -153,7 +158,8 @@ func scanPortLaunchers(roots []string) []portEntry {
 			if item.IsDir() || !strings.EqualFold(filepath.Ext(name), ".sh") {
 				continue
 			}
-			if strings.HasPrefix(name, ".") || strings.EqualFold(name, "PortMaster.sh") {
+			if strings.HasPrefix(name, ".") || strings.EqualFold(name, "PortMaster.sh") ||
+				strings.EqualFold(name, hakuxDiscWrapperName) {
 				continue
 			}
 			label := strings.TrimSuffix(name, filepath.Ext(name))

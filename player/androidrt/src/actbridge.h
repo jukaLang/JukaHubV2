@@ -175,6 +175,14 @@ int runSdl1Activity(ActivityRunner *runner, const char *libPath);
  * shell around the RunnerJNILib natives. The runtime creates an SDL GLES2
  * window and calls Startup/Process itself. Returns the exit status. */
 int runGameMakerActivity(ActivityRunner *runner, const char *libPath);
+/* godotrun.c: drive a Godot game's libgodot_android.so without its Java shell.
+ * Detected by the exported GodotLib natives; the runtime creates the EGL
+ * window/context and calls GodotLib.initialize/setup/newcontext/resize/step.
+ * Returns the exit status. */
+int runGodotActivity(ActivityRunner *runner, const char *libPath);
+/* eglpresent.c: the present layer's EGL entry points, for a runner that owns
+ * the game's EGL context (godotrun.c). */
+void *apak_presentEglProc(const char *name);
 
 /* ── android shim exports (libandroid.so) used by the runner ─────────── */
 void android_activityInit(ANativeActivity *activity, ActivityRunner *runner);

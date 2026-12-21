@@ -31,7 +31,10 @@ enum {
     /* com.yoyogames.runner.RunnerActivity: a Java shell whose native
      * libyoyo.so exports RunnerJNILib's natives. The runtime calls those
      * directly (gamerunner.c), not the shell's bytecode. */
-    APAK_LAUNCH_GAMEMAKER = 4
+    APAK_LAUNCH_GAMEMAKER = 4,
+    /* A Godot game: its Java shell drives libgodot_android.so's GodotLib
+     * natives, and the runtime plays that shell in C (godotrun.c). */
+    APAK_LAUNCH_GODOT = 5
 };
 
 /* `activity` is the manifest's activity in either spelling ("a.b.C" or

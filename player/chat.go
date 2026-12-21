@@ -1675,7 +1675,7 @@ func discordConnectWith(tok, ch, tokenType string) error {
 		discordStatus = "Discord: " + err.Error()
 		return err
 	}
-	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent
+	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent | discordgo.IntentsGuildMessageReactions
 	dg.AddHandler(func(_ *discordgo.Session, r *discordgo.Ready) {
 		if r != nil && r.User != nil {
 			discordSetSelf(r.User.ID)
@@ -1707,6 +1707,21 @@ func discordConnectWith(tok, ch, tokenType string) error {
 				chatNotifyIncoming(entry.Sender, chatMessagePreview(entry))
 			}
 		}
+	})
+	// Reaction events: keep JukaHub's like/dislike counts in step with
+	// Discord, so a reaction added by a Discord user (or by another
+	// JukaHub device through the shared bot) shows up on this device too.
+	dg.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionAdd) {
+		if r == nil || r.ChannelID != ch || r.MessageID == "" {
+			return
+		}
+		chatReactionDiscord(r.MessageID, r.Emoji.Name, true, r.UserID)
+	})
+	dg.AddHandler(func(_ *discordgo.Session, r *discordgo.MessageReactionRemove) {
+		if r == nil || r.ChannelID != ch || r.MessageID == "" {
+			return
+		}
+		chatReactionDiscord(r.MessageID, r.Emoji.Name, false, r.UserID)
 	})
 	if err := dg.Open(); err != nil {
 		discordStatus = "Discord: " + err.Error()
