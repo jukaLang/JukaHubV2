@@ -148,6 +148,38 @@ func fillRoundedGradient(renderer *sdl.Renderer, rect sdl.Rect, radius int32, fr
 	}
 }
 
+// homeWash ramps a tint down a rect in alpha bands. The console and phone
+// styles stand over whatever wallpaper and bloom are behind Home, so the wash
+// lights that surface instead of covering it: twenty-four bands keep the ramp
+// smooth for the fills it costs, and the alpha reaches zero at the far edge so
+// the page keeps its own colour where nothing needs lighting.
+func homeWash(renderer *sdl.Renderer, rect sdl.Rect, c sdl.Color, topAlpha, bottomAlpha uint8) {
+	if renderer == nil || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	const bands = 24
+	bandH := rect.H / bands
+	if bandH < 1 {
+		bandH = 1
+	}
+	span := int(bottomAlpha) - int(topAlpha)
+	for i := 0; i < bands; i++ {
+		t := float32(i) / float32(bands-1)
+		a := int(topAlpha) + int(float32(span)*t)
+		y := rect.Y + int32(i)*bandH
+		h := bandH
+		if i == bands-1 || y+h > rect.Y+rect.H {
+			h = rect.Y + rect.H - y
+		}
+		if h <= 0 {
+			break
+		}
+		setDrawColor(renderer, WithAlpha(c, uint8(max(0, min(255, a)))))
+		_ = renderer.FillRect(&sdl.Rect{X: rect.X, Y: y, W: rect.W, H: h})
+	}
+}
+
 // drawHomeFocusGlow paints the soft cyan bloom behind a focused tile. It is
 // drawn before the card's own art, so the artwork stays readable and the light
 // reads as coming from behind the control.

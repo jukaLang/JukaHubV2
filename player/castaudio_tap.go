@@ -61,6 +61,44 @@ var castTapRx struct {
 	err  string
 }
 
+// castTapEnsure starts the receiver once and returns its port, 0 when it
+// could not listen.
+func castTapEnsure() int {
+	castTapRx.mu.Lock()
+	defer castTapRx.mu.Unlock()
+	if p := castTapRx.port.Load(); p > 0 {
+		return int(p)
+	}
+	conn, err := castTapListen()
+	if err != nil {
+		if castTapRx.err != err.Error() {
+			castTapRx.err = err.Error()
+			logWarn("cast", "game sound for Screen Share: cannot listen on the loopback address: %v", err)
+		}
+		return 0
+	}
+	castTapRx.conn = conn
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	castTapRx.port.Store(int32(port))
+	go castTapReadLoop(conn, castAudioTapFeed)
+	return port
+}
+
+// castTapListen binds the loopback address, the preferred port first.
+func castTapListen() (*net.UDPConn, error) {
+	lo := net.IPv4(127, 0, 0, 1)
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: lo, Port: castTapPreferredPort})
+	if err != nil {
+		conn, err = net.ListenUDP("udp4", &net.UDPAddr{IP: lo})
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A burst while the mix is busy waits in the kernel, not on the floor.
+	_ = conn.SetReadBuffer(256 << 10)
+	return conn, nil
+}
+
 // castTapReadLoop hands every well-formed datagram to feed until conn closes.
 func castTapReadLoop(conn *net.UDPConn, feed func(stream uint32, rate, channels int, data []byte)) {
 	defer func() {

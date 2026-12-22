@@ -66,3 +66,10 @@ player/synth.json
 player/notes.json
 player/jukaalarm.json
 /.tmp-gopath
+
+logs/
+
+.freebuff_runner.pid
+.daily_evolve_done
+ROADMAP_LOG.md
+scripts/daily-evolve.ps1

@@ -230,6 +230,10 @@ ApakJClass *apak_jniSuperclass(ApakJClass *cls);
 const char *apak_jniClassName(const ApakJClass *cls);
 int apak_jniIsInstance(ApakJObject *obj, const char *className);
 const char *apak_jniObjectClassName(ApakJObject *obj);
+/* 1 when the object's class has no C-side implementation of its own methods
+ * (an APK/interpreted or phantom class), so calling its methods via JNI only
+ * creates phantom members. */
+int apak_jniObjectIsApkOrPhantom(ApakJObject *obj);
 /* Class.isAssignableFrom's relation: sub is sup, or a subclass/subinterface of
  * it (arrays included). */
 int apak_jniIsSubclass(ApakJClass *sub, ApakJClass *sup);

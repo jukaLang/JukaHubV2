@@ -4009,6 +4009,10 @@ const char *apak_jniObjectClassName(ApakJObject *o) {
     if (!o || o->magic != OBJ_MAGIC || o->kind != K_INSTANCE || !o->cls) return "?";
     return o->cls->name ? o->cls->name : "?";
 }
+int apak_jniObjectIsApkOrPhantom(ApakJObject *o) {
+    if (!o || o->magic != OBJ_MAGIC || o->kind != K_INSTANCE || !o->cls) return 0;
+    return o->cls->fromApk || o->cls->phantom;
+}
 
 int apak_jniIsInstance(ApakJObject *o, const char *className) {
     ApakJClass *c;

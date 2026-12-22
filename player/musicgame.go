@@ -53,6 +53,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -420,6 +421,27 @@ func musicGameWriteFiles(p *musicGamePlan, slave, card string, sysdefault bool) 
 	return nil
 }
 
+// musicGameNoteChild drops the launch's plan for a 32-bit program
+// (spatialLaunchLooks32, screengroup_unix.go, before both env steps): its own
+// alsa-lib may not find the 64-bit one's dmix definition or share its memory
+// layout, and a game without sound is worse than paused music. The child's
+// environment then stays exactly what it was.
+func musicGameNoteChild(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	p := musicGamePlanNow()
+	if p == nil || !spatialLaunchLooks32(cmd) {
+		return
+	}
+	musicGame.mu.Lock()
+	if p.canMix {
+		p.why = "a 32-bit program cannot share the music's mix"
+		p.canMix = false
+	}
+	musicGame.mu.Unlock()
+}
+
 // musicGameSpatialSlave is spatial audio's way in (spatialALSALaunchConf): the
 // PCM its chain should end in and the file that defines it, ok false when the
 // music does not stay for this launch.
@@ -429,6 +451,47 @@ func musicGameSpatialSlave() (slave, file string, ok bool) {
 		return "", "", false
 	}
 	return musicGameOutPCM, p.outFile, true
+}
+
+// musicGameChildEnv is the route step for a screen-taking child (the first
+// thing audioRouteChildEnv does): with a plan whose music stays, the child's
+// "default" and AUDIODEV become jhgameout — unless spatial audio already put
+// it at the end of its chain, or the child names its own ALSA setup, in which
+// case the music pauses at the hand-off. ok reports that env is final.
+func musicGameChildEnv(env []string) ([]string, bool) {
+	p := musicGamePlanNow()
+	if p == nil || !p.canMix || p.outFile == "" {
+		return env, false
+	}
+	if v, set := childEnvLookup(env, "ALSA_CONFIG_PATH"); set && v != "" {
+		applied := strings.Contains(v, p.outFile)
+		musicGameMarkApplied(p, applied)
+		return env, applied
+	}
+	if v, set := childEnvLookup(env, "AUDIODEV"); set && v != "" && v != "default" {
+		musicGameMarkApplied(p, false)
+		return env, false
+	}
+	base := spatialALSABaseConf()
+	if base == "" {
+		musicGameMarkApplied(p, false)
+		return env, false
+	}
+	env = childEnvWithout(env, "AUDIODEV")
+	env = append(env, "ALSA_CONFIG_PATH="+base+":"+p.outFile+":"+p.hookFile, "AUDIODEV="+musicGameOutPCM)
+	musicGameMarkApplied(p, true)
+	audioDiagSet(func() {
+		audioDiag.child = fmt.Sprintf("%s (music mix %s) at %s", musicGameOutPCM, p.mixPCM, time.Now().Format("15:04:05"))
+	})
+	return env, true
+}
+
+// musicGameMarkApplied records whether the launch's environment carries the
+// plan, which the hand-off reads.
+func musicGameMarkApplied(p *musicGamePlan, applied bool) {
+	musicGame.mu.Lock()
+	p.applied = applied
+	musicGame.mu.Unlock()
 }
 
 // musicGameHold pauses music that plays at a launch for the hand-off

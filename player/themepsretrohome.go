@@ -34,9 +34,12 @@ const (
 	homePS3Reach  = 2
 )
 
+// homeRetroStyle reports a style that composes Home itself: the PlayStation
+// menus (themepsretrohome.go) and the Wii's channel row (themewiimenu.go).
+// Each one draws its own body, tile rects and focus steps.
 func homeRetroStyle(style string) bool {
 	switch style {
-	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP:
+	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP, homeCarouselWii:
 		return true
 	}
 	return false
@@ -101,6 +104,8 @@ func (h *HomeLayout) retroTileRect(i int) (sdl.Rect, bool) {
 			return sdl.Rect{}, false
 		}
 		return r, true
+	case homeCarouselWii:
+		return h.wiiTileRect(i)
 	}
 	return sdl.Rect{}, false
 }
@@ -183,6 +188,10 @@ func (h *HomeLayout) retroStepFrom(cur HomeFocusID, i int, direction FocusDirect
 			return "", false
 		}
 		return cur, true
+	case homeCarouselWii:
+		// The channel row steps along itself and leaves the body at either
+		// edge of it (themewiimenu.go).
+		return h.wiiStepFrom(cur, i, direction)
 	}
 	return cur, true
 }
@@ -190,6 +199,11 @@ func (h *HomeLayout) retroStepFrom(cur HomeFocusID, i int, direction FocusDirect
 func (h *HomeLayout) retroDrawHeading(renderer *sdl.Renderer, fonts HomeFonts) bool {
 	if !h.retroActive() {
 		return false
+	}
+	if homeConsoleLook.carousel == homeCarouselWii {
+		// The channel page's own heading and clock chip (themewiimenu.go).
+		h.wiiDrawHeading(renderer, fonts)
+		return true
 	}
 	heading := ""
 	switch homeConsoleLook.carousel {
@@ -220,6 +234,8 @@ func (h *HomeLayout) retroRender(renderer *sdl.Renderer, fonts HomeFonts, data H
 		h.retroDrawPS3(renderer, fonts, data, focused)
 	case homeCarouselPSP:
 		h.retroDrawPSP(renderer, fonts, data, focused)
+	case homeCarouselWii:
+		h.wiiRender(renderer, fonts, data, focused)
 	}
 }
 
@@ -594,6 +610,8 @@ func drawRetroHomeSketch(renderer *sdl.Renderer, style string, x, y, w, h int32,
 			_ = renderer.SetDrawColor(accent.R, accent.G, accent.B, uint8(75-i*18))
 			_ = renderer.DrawLine(x+w/10, y+h*68/100+i*h/11, x+w*9/10, y+h*75/100+i*h/13)
 		}
+	case homeCarouselWii:
+		return drawWiiHomeSketch(renderer, x, y, w, h, ink, accent)
 	}
 	return true
 }

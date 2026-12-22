@@ -41928,6 +41928,10 @@ static void rvSync(RvState *s) {
 static int rvAdapterCount(ApakJObject *a) {
     ApakJValue r;
     if (!a) return 0;
+    /* Adapters whose methods are not in the C table (APK/interpreted or
+     * phantom classes) have no callable RecyclerView adapter methods, so
+     * calling them only creates phantom members; they contribute no rows. */
+    if (apak_jniObjectIsApkOrPhantom(a)) return 0;
     memset(&r, 0, sizeof r);
     if (apak_jniCallMethod(NULL, a, "getItemCount", "()I", NULL, &r) != 0) return 0;
     return r.i > 0 ? r.i : 0;
@@ -41988,6 +41992,9 @@ static void rvBuild(RvState *s) {
     if (!s || !s->list || s->building) return;
     g = jview_get(s->list);
     if (!g) return;
+    /* Adapters whose methods are not in the C table (APK/interpreted or
+     * phantom classes) are not built here. */
+    if (s->adapter && apak_jniObjectIsApkOrPhantom(s->adapter)) return;
     s->building = 1;
     s->dirty = 0;
     rvRowsDrop(g, s);

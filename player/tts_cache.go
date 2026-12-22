@@ -235,3 +235,29 @@ func ttsCachePruneLocked(dir string) {
 		}
 	}
 }
+
+// ttsCacheSeedNext is a common line voiceID has not made yet, as the line's
+// one chunk, and marks it tried. false: every one is kept or was tried.
+func ttsCacheSeedNext(voiceID string) (string, bool) {
+	ttsCacheState.mu.Lock()
+	defer ttsCacheState.mu.Unlock()
+	if ttsCacheState.tried == nil {
+		ttsCacheState.tried = map[string]bool{}
+	}
+	for _, line := range ttsCacheSeedLines {
+		chunks := ttsPrepare(line)
+		if len(chunks) != 1 || !ttsCacheable(chunks[0]) {
+			continue
+		}
+		key := voiceID + "\x00" + chunks[0]
+		if ttsCacheState.tried[key] {
+			continue
+		}
+		ttsCacheState.tried[key] = true
+		if ttsCacheHas(voiceID, chunks[0]) {
+			continue
+		}
+		return chunks[0], true
+	}
+	return "", false
+}

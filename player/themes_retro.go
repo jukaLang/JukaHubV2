@@ -335,8 +335,8 @@ var themeRetroConversions = []themeRetroConversion{
 		summary: "Tile row · white and swirl orange", carousel: homeCarouselStrip, radius: 16, ring: "#c94a08", ring2: "#e0600c"},
 	{key: "convert-xbox360", name: "Xbox 360 Style", palette: "xbox360", arrangement: homeArrangementGrid,
 		summary: "Dashboard · white panels and green", radius: 8, ring: "#107c10", ring2: "#7cc400"},
-	{key: "convert-wii", name: "Wii Style", palette: "wii", arrangement: homeArrangementWidgets,
-		summary: "Widgets · light grey and blue", radius: 14, ring: "#4a90d9", ring2: "#a0c8f0"},
+	{key: "convert-wii", name: "Wii Style", palette: "wii", arrangement: homeArrangementCarousel,
+		summary: "Channel menu · pale blue row and select blue", carousel: homeCarouselWii, radius: 14, ring: "#4a90d9", ring2: "#a0c8f0"},
 	{key: "convert-atari2600", name: "Atari 2600 Style", palette: "atari2600", arrangement: homeArrangementCarousel,
 		summary: "Carousel · wood grain and amber", carousel: homeCarouselShelf, radius: 4, ring: "#e89040"},
 }

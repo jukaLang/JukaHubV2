@@ -184,6 +184,16 @@ func audioChannelsRouteText(name, slave string, ch int) string {
 		"}\n"
 }
 
+// audioChannelsDefaultText is the headset "default" of a Bluetooth launch
+// (audioChildALSAConfig): a plug onto the headset, through jhchannels when
+// the setting asks for it.
+func audioChannelsDefaultText(pcm string) string {
+	if route := audioChannelsRouteText(audioChannelsPCM, pcm, audioChannelsGameNow()); route != "" {
+		return route + audioChannelsPlugText("!default")
+	}
+	return "pcm.!default {\n\ttype plug\n\tslave.pcm \"" + pcm + "\"\n}\n"
+}
+
 // audioChannelsPlugText is the plug named name in front of jhchannels. It
 // hands the route two channels: without "channels 2" the plug passes a mono
 // program's one channel straight through (the route takes any count), and

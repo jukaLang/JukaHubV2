@@ -25,6 +25,9 @@ package main
 //     row without the console's chrome.
 //   - Xbox Style: charcoal with green highlights on the Widgets grid of
 //     rounded-rectangle tiles, a white focus ring over a green glow.
+//   - Wii Style: the console's channel menu (themewiimenu.go): a row of white
+//     channel panels on a lit page, the selected one framed in the console's
+//     blue, and the row's place in the list on a hairline under it.
 //
 // A preset asks for these through optional ThemePreset fields (CarouselStyle,
 // TileRadius, FocusRing, FocusRing2). Their zero values are the shipped look,
@@ -142,6 +145,8 @@ func normalizeCarouselStyle(s string) string {
 		return homeCarouselPS3
 	case homeCarouselPSP:
 		return homeCarouselPSP
+	case homeCarouselWii, "nintendo":
+		return homeCarouselWii
 	case homeCarouselText, "minimal", "list":
 		return homeCarouselText
 	}
@@ -341,7 +346,7 @@ func (h *HomeLayout) carStyleRect(i int, o float64) (sdl.Rect, bool) {
 		return h.hubRowRect(o)
 	case homeCarouselText:
 		return h.textRowRect(i)
-	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP:
+	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP, homeCarouselWii:
 		return h.retroTileRect(i)
 	}
 	if math.Abs(o) > homeCarReach {
@@ -365,6 +370,8 @@ func homeCarBaseSize() (float64, float64) {
 		return homeHubBig, homeHubBig
 	case homeCarouselText:
 		return homeTextW, homeTextRow
+	case homeCarouselWii:
+		return homeWiiChannelW, homeWiiChannelH
 	}
 	return homeCarW, homeCarH
 }
@@ -441,6 +448,11 @@ func (h *HomeLayout) carDrawConsoleLabels(renderer *sdl.Renderer, fonts HomeFont
 	}
 	if homeMobileStyle(style) {
 		// The phone styles draw their icons, labels and page dots themselves.
+		return true
+	}
+	if style == homeCarouselWii {
+		// The channel menu writes each panel's name under its icon and the
+		// focused channel's line under the row (themewiimenu.go).
 		return true
 	}
 	if homeConsoleLook.switchHome && style == homeCarouselStrip {

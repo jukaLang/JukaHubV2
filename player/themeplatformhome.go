@@ -19,6 +19,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -402,7 +403,13 @@ func (h *HomeLayout) mobileDrawDock(renderer *sdl.Renderer, spec homeMobileSpec,
 	if spec.style == homeCarouselAndroid {
 		alpha = 120
 	}
-	fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, bar.H/3, WithAlpha(ColorSurfaceRaised, alpha))
+	// Frosted glass, not a grey bar: the surface is lighter where the page's
+	// light lands on it at the top and settles to the plain fill at the bottom.
+	top := alpha + 62
+	if top > 255 {
+		top = 255
+	}
+	fillRoundedGradient(renderer, bar, bar.H/3, WithAlpha(ColorSurfaceRaised, top), WithAlpha(ColorSurfaceRaised, alpha), false)
 	strokeRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, bar.H/3, 1, WithAlpha(ColorTextPrimary(), 24))
 }
 
@@ -444,8 +451,34 @@ func (h *HomeLayout) mobileDrawHomeIndicator(renderer *sdl.Renderer, spec homeMo
 	fillRoundedRect(renderer, x, y, w, hh, hh/2, WithAlpha(ColorTextPrimary(), 130))
 }
 
-// mobileRender draws the phone home screens: the dock shelf, the app grid
-// with its labels, the page dots and the home indicator.
+// mobileBackdrop is the surface the phone styles stand on: a wash of the
+// theme's own colour down the page and two soft blooms, so the grid reads over
+// a lit wallpaper instead of the flat canvas. Android pulls the accent into
+// the page the way Material You pulls a wallpaper's colour into its surfaces;
+// iOS lights it from the top with the theme's bloom pair, the way its own
+// wallpaper glows behind the glass. Both reach zero before the dock, so the
+// dock and the footer keep the palette's own contrast.
+func (h *HomeLayout) mobileBackdrop(renderer *sdl.Renderer, spec homeMobileSpec) {
+	if renderer == nil || h.Height <= 0 {
+		return
+	}
+	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	page := sdl.Rect{X: 0, Y: 0, W: h.Width, H: h.Height}
+	bloom, bloom2 := themeBackdropBlooms(nil)
+	switch spec.style {
+	case homeCarouselAndroid:
+		homeWash(renderer, page, ColorAccent, 74, 4)
+		homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: 40, Y: 20, W: 840, H: 470}, h.Width, h.Height), ColorInfo, 40)
+		homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: 540, Y: 300, W: 780, H: 450}, h.Width, h.Height), bloom2, 46)
+	default:
+		homeWash(renderer, page, bloom, 68, 4)
+		homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: 220, Y: -60, W: 940, H: 480}, h.Width, h.Height), bloom2, 54)
+		homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: -100, Y: 330, W: 760, H: 440}, h.Width, h.Height), ColorAccent, 38)
+	}
+}
+
+// mobileRender draws the phone home screens: the wallpaper's light, the dock
+// shelf, the app grid with its labels, the page dots and the home indicator.
 func (h *HomeLayout) mobileRender(renderer *sdl.Renderer, fonts HomeFonts, data HomeViewData, focused HomeFocusID, lift float64) {
 	n := len(h.dyn.tiles)
 	if renderer == nil || n == 0 {
@@ -453,9 +486,7 @@ func (h *HomeLayout) mobileRender(renderer *sdl.Renderer, fonts HomeFonts, data 
 	}
 	spec := homeMobileSpecFor(homeConsoleLook.carousel)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	if spec.style == homeCarouselAndroid {
-		homeGlowBlob(renderer, ScaleHomeRect(sdl.Rect{X: 160, Y: 130, W: 960, H: 560}, h.Width, h.Height), ColorInfo, 44)
-	}
+	h.mobileBackdrop(renderer, spec)
 	h.mobileDrawDock(renderer, spec, n)
 	for i, t := range h.dyn.tiles {
 		item := h.Items[t.ID]
@@ -479,23 +510,37 @@ func (h *HomeLayout) platformDrawHeading(renderer *sdl.Renderer, fonts HomeFonts
 	case homeCarouselIOS:
 		return true
 	case homeCarouselAndroid:
-		pill := ScaleHomeRect(sdl.Rect{X: 32, Y: 60, W: 560, H: 44}, h.Width, h.Height)
-		if pill.W <= 0 || pill.H <= 0 {
+		// The at-a-glance widget: a Material card with the greeting on the
+		// left and the day's date and time closing it on the right, the way
+		// the launcher heads its home screen.
+		card := ScaleHomeRect(sdl.Rect{X: 32, Y: 56, W: 760, H: 60}, h.Width, h.Height)
+		if card.W <= 0 || card.H <= 0 {
 			return true
 		}
-		fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, WithAlpha(ColorSurfaceRaised, 130))
-		strokeRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, 1, WithAlpha(ColorTextPrimary(), 22))
-		iconSide := pill.H * 52 / 100
-		icon := sdl.Rect{X: pill.X + pill.H/4, Y: pill.Y + (pill.H-iconSide)/2, W: iconSide, H: iconSide}
+		radius := min32(card.H/2, scaleX(20, h.Width))
+		fillRoundedGradient(renderer, card, radius, WithAlpha(ColorSurfaceRaised, 178), WithAlpha(ColorSurfaceRaised, 118), false)
+		strokeRoundedRect(renderer, card.X, card.Y, card.W, card.H, radius, 1, WithAlpha(ColorTextPrimary(), 24))
+		iconSide := card.H * 46 / 100
+		icon := sdl.Rect{X: card.X + card.H/3, Y: card.Y + (card.H-iconSide)/2, W: iconSide, H: iconSide}
 		drawHomeGlyphTinted(renderer, "sun", icon, ColorWarning)
 		text := strings.TrimSpace(data.Greeting)
 		if text == "" {
 			text = "At a glance"
 		}
+		edge := card.X + card.W - scaleX(18, h.Width)
+		clockW := int32(0)
+		if fonts.Small != nil {
+			clock := time.Now().Format("Mon 2 Jan  15:04")
+			drawText(renderer, fonts.Small, clock, edge, card.Y+(card.H-int32(fonts.Small.Height()))/2, ColorTextSecondary(), textAlignRight)
+			clockW, _ = measureText(fonts.Small, clock)
+			clockW += scaleX(28, h.Width)
+		}
 		if fonts.Card != nil {
-			x := icon.X + icon.W + scaleX(10, h.Width)
-			maxW := pill.X + pill.W - x - scaleX(18, h.Width)
-			drawText(renderer, fonts.Card, ellipsize(fonts.Card, text, maxW), x, pill.Y+(pill.H-int32(fonts.Card.Height()))/2, ColorTextPrimary(), textAlignLeft)
+			x := icon.X + icon.W + scaleX(12, h.Width)
+			maxW := edge - x - clockW
+			if maxW > 0 {
+				drawText(renderer, fonts.Card, ellipsize(fonts.Card, text, maxW), x, card.Y+(card.H-int32(fonts.Card.Height()))/2, ColorTextPrimary(), textAlignLeft)
+			}
 		}
 		return true
 	case homeCarouselPS4:
