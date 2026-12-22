@@ -36,6 +36,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"jukahub/JukaHub/internal/cardstamp"
 )
 
 const (
@@ -54,6 +56,16 @@ const (
 	// cardTidyMarker, in the temporary folder (emptied by a reboot), holds
 	// the boot id of the boot the card was tidied in.
 	cardTidyMarker = "jukahub-cardtidy.boot"
+	// cardTidyStampFile, in the data folder, holds the card fingerprint and
+	// time of the last complete walk (internal/cardstamp). A start whose
+	// fingerprint matches skips the walk: litter only arrives when a computer
+	// writes to the card, and that moves the fingerprint. ZyperOS made the same
+	// change for the same reason: its per-start scan "took minutes" on a full
+	// card (rc.7 release notes).
+	cardTidyStampFile = "cardtidy.stamp"
+	// cardTidyFullEvery is the longest a card goes without a complete walk,
+	// for litter below the fingerprint's depth.
+	cardTidyFullEvery = 7 * 24 * time.Hour
 )
 
 // cardTidyTrees are the content folders at the card's top that are tidied,
@@ -137,9 +149,30 @@ func cardTidyOnce(root string) {
 		logInfo("cardtidy", "skipped: the card is mounted read-only")
 		return
 	}
+	stampPath := ""
+	if dir, err := P().DataDir(); err == nil && dir != "" {
+		stampPath = filepath.Join(dir, cardTidyStampFile)
+	}
+	if stampPath != "" {
+		if cur, err := cardstamp.Compute(root, cardTidyIsTree); err == nil &&
+			!cardstamp.ShouldWalk(cardstamp.Load(stampPath), cur, time.Now(), cardTidyFullEvery) {
+			if boot != "" {
+				_ = os.WriteFile(marker, []byte(boot+"\n"), 0o644)
+			}
+			logDebug("cardtidy", "skipped the walk: no computer has written to the card since the last one")
+			return
+		}
+	}
 	res := cardTidyRun(root, time.Now().Add(cardTidyBudget))
 	if boot != "" {
 		_ = os.WriteFile(marker, []byte(boot+"\n"), 0o644)
+	}
+	// Save the fingerprint of the card as the walk left it, but only for a
+	// walk that finished cleanly: one that hit its budget, entry cap or failed removals tries again.
+	if stampPath != "" && !res.stopped && res.failed == 0 {
+		if cur, err := cardstamp.Compute(root, cardTidyIsTree); err == nil {
+			_ = cardstamp.Save(stampPath, cardstamp.State{Stamp: cur, At: time.Now()})
+		}
 	}
 	if res.total() == 0 && !res.stopped {
 		logDebug("cardtidy", "nothing to remove (%d names looked at)", res.seen)
