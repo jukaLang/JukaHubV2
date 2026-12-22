@@ -2006,7 +2006,38 @@ func renderLabelShadowed(renderer *sdl.Renderer, config *Config, elem Element) {
 }
 
 // --- Tool path resolution ---
-func getToolPath(tool string, config *Config) string {
+var getToolPathCache struct {
+	sync.Mutex
+	m map[string]string
+}
+
+func getToolPath(tool string, config *Config) (result string) {
+	// Cache the (slow) PATH scan: on the handheld, exec.LookPath walks every
+	// PATH entry and stats each one, which can block the UI thread for over a
+	// second (timelapse encoder lookup at port launch).
+	key := tool
+	if config != nil {
+		key += "|" + strings.TrimSpace(config.Variables.ToolsPath)
+	}
+	getToolPathCache.Lock()
+	if getToolPathCache.m == nil {
+		getToolPathCache.m = map[string]string{}
+	}
+	if v, ok := getToolPathCache.m[key]; ok {
+		getToolPathCache.Unlock()
+		return v
+	}
+	getToolPathCache.Unlock()
+
+	defer func() {
+		getToolPathCache.Lock()
+		if getToolPathCache.m == nil {
+			getToolPathCache.m = map[string]string{}
+		}
+		getToolPathCache.m[key] = result
+		getToolPathCache.Unlock()
+	}()
+
 	exeName := tool
 	if IsWindows() {
 		exeName += ".exe"

@@ -211,6 +211,20 @@ func btPadSlots(devs []bzInputDev, wordBits int) map[string]int {
 	return out
 }
 
+// btPadEventNode is the event node of the controller with address mac
+// ("/dev/input/event7"), "" when it has none.
+func btPadEventNode(devs []bzInputDev, mac string, wordBits int) string {
+	for _, d := range bzExternalPads(devs, wordBits) {
+		if btNormMAC(d.Uniq) != mac {
+			continue
+		}
+		if n := btEventNumber(d.Handlers); n >= 0 {
+			return "/dev/input/event" + strconv.Itoa(n)
+		}
+	}
+	return ""
+}
+
 // parseBluealsaCodec finds the codec of addr's A2DP stream in a dbus-send
 // --print-reply answer of BlueALSA's GetManagedObjects or GetPCMs: the
 // "Codec" property of the PCM whose path names the address. BlueALSA 4 sends

@@ -129,8 +129,18 @@ func prepareForPortLaunch() {
 	time.Sleep(portLaunchSettle)
 	debug.FreeOSMemory()
 	// Writing dirty pages out and dropping the clean cache turns MemAvailable's
-	// promise into free pages now; it needs root, which the handheld has.
-	m.kernel = memFreeKernel()
+	// promise into free pages now; it needs root, which the handheld has. It can
+	// stall the UI thread, so run it with a 500 ms cap.
+	type kres struct{ ok bool }
+	kch := make(chan kres, 1)
+	go func() { kch <- kres{ok: memFreeKernel()} }()
+	select {
+	case r := <-kch:
+		m.kernel = r.ok
+	case <-time.After(500 * time.Millisecond):
+		logWarn("prelaunch", "memFreeKernel timed out")
+		m.kernel = false
+	}
 	m.after = portMemNow()
 
 	portLaunchOldLimit.Store(debug.SetMemoryLimit(portLaunchHeapLimit))

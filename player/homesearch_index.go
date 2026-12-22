@@ -204,7 +204,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Theme presets", where: "Settings", icon: "theme", keys: "theme themes presets skins colors colours dark mode light mode total conversion consoles console retro playstation ps1 ps2 psp nintendo snes n64 gamecube sega mega drive dreamcast", scene: "ThemePresets"},
 		// The Settings row that used to carry this word is gone (setmodel.go):
 		// the packs are the Themes gallery's Experience tab now.
-		{title: "Experience packs", where: "Settings", icon: "sparkles", keys: "experience pack packs xpack setup bundle theme home layout sounds start screen undo", open: xpackOpenGallery},
+		{title: "Themes", where: "Settings", icon: "sparkles", keys: "experience pack packs xpack setup bundle theme home layout sounds start screen undo", open: xpackOpenGallery},
 		{title: "Plugins", where: "Settings", icon: "plugin", keys: "plugins extensions addons add ons mods", scene: "Plugins"},
 		{title: "Update and repair", where: "Settings", icon: "update", keys: "update upgrade patch repair version release reinstall", scene: "Patch"},
 		{title: "About", where: "Settings", icon: "info", keys: "about version credits license build", scene: "About"},

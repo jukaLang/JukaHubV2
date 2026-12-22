@@ -604,7 +604,7 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	// (xpack.go, cfgdoc.go, bkup.go).
 	packs := toolsHubTile{
 		id: "xpack", section: "Your setup", sectionIcon: "sparkles",
-		label: "Experience packs", icon: "sparkles",
+		label: "Themes", icon: "sparkles",
 		value: "Retro Arcade, Movie Night and more in one switch",
 	}
 	if name := xpackLabelCache; name != "" {

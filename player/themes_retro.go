@@ -218,11 +218,86 @@ var themeRetroPalettes = map[string]ThemePreset{
 		Info:          "#c94a08",
 		Overlay:       "#f2f2f0cc",
 	},
+	// xbox360: the white console's dashboard — white panels, the Xbox green
+	// accent and the guide's grey-blue.
+	"xbox360": {
+		Name:          "Xbox 360",
+		Bloom:         "#7cc400",
+		Bloom2:        "#4a7a1a",
+		Background:    "#e8e8e8",
+		ButtonColor:   "#ffffff",
+		LabelColor:    "#1a1a1a",
+		InputColor:    "#d0d0d0",
+		Surface:       "#ffffff",
+		SurfaceAlt:    "#f4f4f4",
+		SurfaceRaised: "#ffffff",
+		TextPrimary:   "#1a1a1a",
+		TextSecondary: "#3d3d3d",
+		TextTertiary:  "#666666",
+		BorderSubtle:  "#00000012",
+		BorderDefault: "#00000024",
+		BorderFocus:   "#107c10",
+		Success:       "#107c10",
+		Warning:       "#8a5a00",
+		Danger:        "#d0101c",
+		Info:          "#107c10",
+		Overlay:       "#e8e8e8cc",
+	},
+	// wii: the console's light grey menu and the blue of its select cursor.
+	"wii": {
+		Name:          "Wii",
+		Bloom:         "#4a90d9",
+		Bloom2:        "#a0c8f0",
+		Background:    "#e0e0e0",
+		ButtonColor:   "#ffffff",
+		LabelColor:    "#333333",
+		InputColor:    "#c8c8c8",
+		Surface:       "#f0f0f0",
+		SurfaceAlt:    "#e8e8e8",
+		SurfaceRaised: "#ffffff",
+		TextPrimary:   "#333333",
+		TextSecondary: "#555555",
+		TextTertiary:  "#777777",
+		BorderSubtle:  "#00000010",
+		BorderDefault: "#00000020",
+		BorderFocus:   "#4a90d9",
+		Success:       "#2b8a3e",
+		Warning:       "#8a5a00",
+		Danger:        "#d0101c",
+		Info:          "#4a90d9",
+		Overlay:       "#e0e0e0cc",
+	},
+	// atari2600: the wood-grain front panel and the copper-orange of its
+	// switches — brown, cream and a warm amber accent.
+	"atari2600": {
+		Name:          "Atari 2600",
+		Bloom:         "#d4762a",
+		Bloom2:        "#8a5a2a",
+		Background:    "#1a1410",
+		ButtonColor:   "#2e2418",
+		LabelColor:    "#e8d8b0",
+		InputColor:    "#221a10",
+		Surface:       "#221a10",
+		SurfaceAlt:    "#2a2014",
+		SurfaceRaised: "#352a1c",
+		TextPrimary:   "#e8d8b0",
+		TextSecondary: "#c0b088",
+		TextTertiary:  "#908060",
+		BorderSubtle:  "#d4762a14",
+		BorderDefault: "#d4762a28",
+		BorderFocus:   "#e89040",
+		Success:       "#60c060",
+		Warning:       "#e8b040",
+		Danger:        "#d04030",
+		Info:          "#4090c0",
+		Overlay:       "#1a1410cc",
+	},
 }
 
 // themeRetroPaletteOrder is the palettes' place in the Colour tab, by maker.
 var themeRetroPaletteOrder = []string{
 	"ps1", "ps2", "psp", "snes", "n64", "gamecube", "megadrive", "dreamcast",
+	"xbox360", "wii", "atari2600",
 }
 
 // themeRetroConversion is one console's total conversion: a palette above,
@@ -258,6 +333,12 @@ var themeRetroConversions = []themeRetroConversion{
 		summary: "Dashboard · black, red and gold", radius: 4, ring: "#ff3b3b"},
 	{key: "convert-dreamcast", name: "Dreamcast Style", palette: "dreamcast", arrangement: homeArrangementCarousel,
 		summary: "Tile row · white and swirl orange", carousel: homeCarouselStrip, radius: 16, ring: "#c94a08", ring2: "#e0600c"},
+	{key: "convert-xbox360", name: "Xbox 360 Style", palette: "xbox360", arrangement: homeArrangementGrid,
+		summary: "Dashboard · white panels and green", radius: 8, ring: "#107c10", ring2: "#7cc400"},
+	{key: "convert-wii", name: "Wii Style", palette: "wii", arrangement: homeArrangementWidgets,
+		summary: "Widgets · light grey and blue", radius: 14, ring: "#4a90d9", ring2: "#a0c8f0"},
+	{key: "convert-atari2600", name: "Atari 2600 Style", palette: "atari2600", arrangement: homeArrangementCarousel,
+		summary: "Carousel · wood grain and amber", carousel: homeCarouselShelf, radius: 4, ring: "#e89040"},
 }
 
 // themeStyleTabOrder puts distinct looks first, grouped by maker, with Minimal
@@ -267,8 +348,10 @@ var themeStyleTabOrder = []string{
 	"convert-ios", "convert-android",
 	"convert-switch", "convert-switch-dark", "convert-snes", "convert-n64",
 	"convert-gamecube",
-	"convert-xbox", "convert-xboxone",
+	"convert-xbox", "convert-xboxone", "convert-xbox360",
 	"convert-megadrive", "convert-dreamcast",
+	"convert-wii", "convert-atari2600",
+	"convert-pipboy",
 	"convert-library", "convert-essentials", "convert-minimal",
 }
 

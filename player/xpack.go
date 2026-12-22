@@ -1332,7 +1332,7 @@ func xpackQSStep(config *Config, dir int) {
 		ShowToast("Experience pack: "+err.Error(), ToastKindWarning)
 		return
 	}
-	msg := entries[next].Manifest.Name + " is on · undo it in Experience packs"
+	msg := entries[next].Manifest.Name + " is on · undo it in Themes"
 	if note != "" {
 		msg += " · skipped " + note
 	}

@@ -155,6 +155,13 @@ func menuHoldGameSync(c *Config) bool {
 	return act != menuHoldGameOff
 }
 
+// menuHoldSwitchRequest is an armed hold let go with the switcher chosen: the
+// main loop is told. The pad watcher's goroutine.
+func menuHoldSwitchRequest(pad string) {
+	logInfo("gameassist", "Menu held in %q: quitting to the game switcher", pad)
+	menuHoldLive.switchAt.Store(time.Now().UnixNano())
+}
+
 // menuHoldGameTick acts on a fresh request: the in-game menu's Game switcher
 // row without the menu. Not over the overlay (its own row is there), during a
 // quit already under way, a sleep or an alarm, nor with the switcher turned

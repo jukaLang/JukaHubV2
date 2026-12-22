@@ -66,6 +66,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
@@ -287,6 +288,18 @@ const (
 	idleStageExtended
 )
 
+// idleWatchStageFor is the whole timing decision, kept pure: dim after dim
+// without input, the action after dim+after (after 0: never).
+func idleWatchStageFor(idleFor, dim, after time.Duration) idleStage {
+	switch {
+	case dim <= 0 || idleFor < dim:
+		return idleStageActive
+	case after > 0 && idleFor >= dim+after:
+		return idleStageExtended
+	}
+	return idleStageDimmed
+}
+
 // idleWatchSession is one game's watcher. The settings are copied in when
 // the game starts: the goroutine never reads the config.
 type idleWatchSession struct {
@@ -359,6 +372,89 @@ func idleWatchExited(game libraryGame, _ string, ranFor time.Duration, _ error) 
 	}
 }
 
+// idleWatchGamePaused reports a game held by the in-game menu, the game
+// assistant or a ringing alarm: in use, whatever the reader sees (the
+// overlay grabs the pad). Any goroutine.
+func idleWatchGamePaused() bool {
+	return gaLink.live.Load() || gaLink.held.Load() || alarmFiringActive()
+}
+
+// idleWatchActBlocker names what keeps the second stage from acting now, or
+// "" when nothing does. Any goroutine: every check is atomic or locked.
+func idleWatchActBlocker() string {
+	switch {
+	case exitRequested.Load():
+		return "JukaHub is quitting"
+	case powerSleepActive():
+		return "a sleep is already running"
+	case alarmFiringActive():
+		return "an alarm is ringing"
+	case batteryHoldingCharge():
+		return "the battery is charging"
+	case quickMusicPlaying():
+		return "music is playing"
+	}
+	return ""
+}
+
+// idleWatchAct is the second stage: the extended scripts first (bounded), then
+// the sleep or the power off. stillIdle is asked once the scripts are done:
+// someone who came back meanwhile keeps the game, and false is returned. The
+// watcher's goroutine.
+func idleWatchAct(s *idleWatchSession, stillIdle func() bool) bool {
+	action := s.action
+	if action == idleActionPowerOff && powerSleepNextAlarm.Load() > 0 {
+		// The sleep's RTC wakes the device for the alarm; a power off would not.
+		logInfo("idle", "an alarm is set: sleeping instead of powering off")
+		action = idleActionSleep
+	}
+	idle := idleWatchMinutesLabel(int((s.dim + s.after) / time.Minute))
+	idleHooksFireWait(idleStateExtended, idleWhereGame, "idle "+idle+" in a game: "+action, idleHookActionWait)
+	if s.stopped() || exitRequested.Load() {
+		return true
+	}
+	if !stillIdle() {
+		logInfo("idle", "%s is in use again: no %s", idleGameName(s.game), action)
+		return false
+	}
+	if why := idleWatchActBlocker(); why != "" {
+		logInfo("idle", "no %s after the idle scripts: %s", action, why)
+		return false
+	}
+	if action == idleActionPowerOff {
+		logInfo("idle", "%s idle for %s: saving and powering off", idleGameName(s.game), idle)
+		s.poweringOff.Store(true)
+		devPowerRequest(devPowerPoweroff)
+		return true
+	}
+	logInfo("idle", "%s idle for %s: sleeping", idleGameName(s.game), idle)
+	if !devSleepNow("idle in a game") {
+		logInfo("idle", "the sleep did not start (another one is running, or this device cannot sleep)")
+	}
+	return true
+}
+
+// stopped reports whether the session was ended.
+func (s *idleWatchSession) stopped() bool {
+	select {
+	case <-s.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// idleGameName is the game for the log.
+func idleGameName(g libraryGame) string {
+	if t := strings.TrimSpace(g.DisplayTitle); t != "" {
+		return t
+	}
+	if t := strings.TrimSpace(g.Title); t != "" {
+		return t
+	}
+	return filepath.Base(g.Path)
+}
+
 // idleWatchNoteWake is a wake: the light back to the level it had before the
 // dim, and the idle clock started again. Any goroutine.
 func idleWatchNoteWake() {
@@ -369,6 +465,25 @@ func idleWatchNoteWake() {
 		s.poke.Store(true)
 	}
 	idleWatchUndim("wake")
+}
+
+// idleInputWanted reports whether a device from /proc/bus/input/devices is
+// read for input: one with keys or buttons, axes or relative motion, but not
+// a motion sensor (an accelerometer reports axes all the time). Pure.
+func idleInputWanted(d evdevDevice) bool {
+	if !evdevHandlerOK(d.Handler) {
+		return false
+	}
+	if !evdevHas(d.EV, evdevEvKey) && !evdevHas(d.EV, evdevEvAbs) && !evdevHas(d.EV, evdevEvRel) {
+		return false
+	}
+	name := strings.ToLower(d.Name)
+	for _, w := range []string{"accel", "gyro", "sensor", "imu", "compass", "magnet"} {
+		if strings.Contains(name, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // ── Hooks ────────────────────────────────────────────────────────────────
@@ -390,6 +505,16 @@ var idleHooks struct {
 
 // idleHooksSupported reports whether hook scripts run here: /bin/sh on Linux.
 func idleHooksSupported() bool { return runtime.GOOS == "linux" }
+
+// idleHooksDir is the folder of one state's scripts, or "" without a data
+// folder.
+func idleHooksDir(state string) string {
+	dir, err := P().DataDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "hooks", state)
+}
 
 // idleHooksReset marks a place as in use without announcing it.
 func idleHooksReset(where string) {

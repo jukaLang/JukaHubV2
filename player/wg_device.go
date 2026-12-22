@@ -200,6 +200,20 @@ func (d *wgDevice) logf(format string, args ...any) {
 	}
 }
 
+// Start runs the loops and starts a handshake at once, so a wrong key or an
+// unreachable server shows up when the VPN is switched on, not at the first
+// page load.
+func (d *wgDevice) Start() {
+	go d.tunLoop()
+	go d.udpLoop()
+	go d.timerLoop()
+	d.sendPacket(nil, nil)
+}
+
+// Kick sends a keepalive (a handshake when there is no session): after a
+// network change it refreshes the NAT mapping and proves the path again.
+func (d *wgDevice) Kick() { d.sendPacket(nil, nil) }
+
 // Reconnect starts a new handshake at once, even when a session exists. A
 // keepalive alone cannot recover after a sleep or a Wi-Fi reconnect: the old
 // session or path may be dead, and the server only proves a new path on a
@@ -218,6 +232,15 @@ func (d *wgDevice) Reconnect() {
 	ep := d.endpoint
 	d.mu.Unlock()
 	d.writeInit(init, ep)
+}
+
+// Close stops the loops; the owner then closes the TUN and the socket, which
+// ends the reads they are blocked in.
+func (d *wgDevice) Close() {
+	if d.closed.Swap(true) {
+		return
+	}
+	close(d.done)
 }
 
 // Stats is a snapshot for the status line.
@@ -601,7 +624,105 @@ func (d *wgDevice) dataReceivedLocked(now time.Time) {
 	}
 }
 
+// tick runs the timers that are due.
+func (d *wgDevice) tick() {
+	now := d.now()
+	var init []byte
+	keepalive := false
+	d.mu.Lock()
+	if !d.retransmitAt.IsZero() && !now.Before(d.retransmitAt) {
+		d.retransmitAt = time.Time{}
+		if now.Sub(d.attemptsSince) >= wgRekeyAttemptTime {
+			d.logf("no answer from %s for %d seconds; trying again when there is something to send",
+				d.endpoint, int(wgRekeyAttemptTime/time.Second))
+			d.attemptsSince = time.Time{}
+			d.queue = nil
+			d.gaveUp = true
+			if d.zeroKeysAt.IsZero() {
+				d.zeroKeysAt = now.Add(3 * wgRejectAfterTime)
+			}
+		} else {
+			d.lastInitiation = time.Time{}
+			init = d.initiateLocked(now, true)
+		}
+	}
+	if !d.keepaliveAt.IsZero() && !now.Before(d.keepaliveAt) {
+		d.keepaliveAt = time.Time{}
+		keepalive = true
+	}
+	if !d.newHandshakeAt.IsZero() && !now.Before(d.newHandshakeAt) {
+		d.newHandshakeAt = time.Time{}
+		if init == nil {
+			init = d.initiateLocked(now, false)
+		}
+	}
+	if !d.persistentAt.IsZero() && !now.Before(d.persistentAt) {
+		d.persistentAt = time.Time{}
+		keepalive = true
+	}
+	if !d.zeroKeysAt.IsZero() && !now.Before(d.zeroKeysAt) {
+		d.zeroKeysAt = time.Time{}
+		d.current, d.previous, d.next = nil, nil, nil
+		d.noise.zero()
+	}
+	ep := d.endpoint
+	d.mu.Unlock()
+	d.writeInit(init, ep)
+	if keepalive {
+		d.sendPacket(nil, nil)
+	}
+}
+
 // ── Loops ────────────────────────────────────────────────────────────────
+
+func (d *wgDevice) timerLoop() {
+	t := time.NewTicker(wgTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.done:
+			return
+		case <-t.C:
+			d.tick()
+		}
+	}
+}
+
+func (d *wgDevice) tunLoop() {
+	buf := make([]byte, wgBufSize)
+	out := make([]byte, 0, d.cfg.AWG.pad(wgMsgData)+wgBufSize+wgDataHeaderSize+wgTagSize+16)
+	for {
+		n, err := d.tun.Read(buf)
+		if d.closed.Load() {
+			return
+		}
+		if err != nil {
+			d.logf("tunnel read failed: %v", err)
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		pkt := buf[:n]
+		if d.outboundOK(pkt) {
+			d.sendPacket(pkt, out)
+		}
+	}
+}
+
+func (d *wgDevice) udpLoop() {
+	buf := make([]byte, wgBufSize)
+	plain := make([]byte, 0, wgBufSize)
+	for {
+		n, src, err := d.conn.ReadFromUDPAddrPort(buf)
+		if d.closed.Load() {
+			return
+		}
+		if err != nil {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		d.receive(buf[:n], netip.AddrPortFrom(src.Addr().Unmap(), src.Port()), plain)
+	}
+}
 
 // receive dispatches one datagram from the network.
 func (d *wgDevice) receive(msg []byte, src netip.AddrPort, buf []byte) {
@@ -745,4 +866,45 @@ func wgPrefixesContain(prefixes []netip.Prefix, a netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// outboundOK reports whether a packet the system routed into the tunnel goes
+// to the peer: an IP packet for an address the peer takes, that is not our
+// own UDP traffic to the server finding its way back in. (A family the tunnel
+// has no address for never gets here: the daemon routes it to "unreachable".)
+func (d *wgDevice) outboundOK(pkt []byte) bool {
+	_, dst, _, ok := wgPacketAddrs(pkt)
+	if !ok || !wgPrefixesContain(d.cfg.Allowed, dst) {
+		return false
+	}
+	d.mu.Lock()
+	ep := d.endpoint
+	d.mu.Unlock()
+	return !wgOwnTraffic(pkt, ep, d.cfg.LocalPort)
+}
+
+// wgOwnTraffic reports whether pkt is a UDP datagram from our WireGuard port to
+// the server — the tunnel's own traffic routed back into it, which would loop.
+func wgOwnTraffic(pkt []byte, ep netip.AddrPort, localPort uint16) bool {
+	_, dst, _, ok := wgPacketAddrs(pkt)
+	if !ok || localPort == 0 || dst != ep.Addr() {
+		return false
+	}
+	var udp []byte
+	switch pkt[0] >> 4 {
+	case 4:
+		ihl := int(pkt[0]&0x0f) * 4
+		if pkt[9] != 17 || ihl < 20 || len(pkt) < ihl+8 {
+			return false
+		}
+		udp = pkt[ihl:]
+	case 6:
+		if pkt[6] != 17 || len(pkt) < 48 {
+			return false
+		}
+		udp = pkt[40:]
+	default:
+		return false
+	}
+	return binary.BigEndian.Uint16(udp[0:2]) == localPort && binary.BigEndian.Uint16(udp[2:4]) == ep.Port()
 }

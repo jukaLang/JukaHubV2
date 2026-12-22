@@ -58,11 +58,25 @@ func usbNetSetStatus(state int, kind, reason string) {
 	usbNet.mu.Unlock()
 }
 
+// usbNetSetUnavailable: no link this run, and nothing of it on the port.
+func usbNetSetUnavailable(reason string) {
+	usbNet.mu.Lock()
+	usbNet.state, usbNet.kind, usbNet.reason, usbNet.final = usbNetNone, "", reason, true
+	usbNet.host = false
+	usbNet.mu.Unlock()
+}
+
 // usbNetUnavailable reports usbNetSetUnavailable's state.
 func usbNetUnavailable() bool {
 	usbNet.mu.Lock()
 	defer usbNet.mu.Unlock()
 	return usbNet.state == usbNetNone && usbNet.final
+}
+
+func usbNetSetHost(on bool) {
+	usbNet.mu.Lock()
+	usbNet.host = on && usbNet.state == usbNetUp
+	usbNet.mu.Unlock()
 }
 
 // usbNetEnabled reports the Settings switch (main thread): on unless turned

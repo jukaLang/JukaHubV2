@@ -140,6 +140,12 @@ func (t *stageTrack) snapshotInto(dst *stageSnapshot) {
 	}
 }
 
+func (t *stageTrack) snapshot() stageSnapshot {
+	var snap stageSnapshot
+	t.snapshotInto(&snap)
+	return snap
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────
 
 const (

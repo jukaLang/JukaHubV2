@@ -1646,6 +1646,35 @@ func feExtractFinish(out, dest, stem, archive string, mode feExtractMode, st *fe
 	return "", fmt.Errorf("no free name for %q could be kept", name)
 }
 
+// feRenameByReserving moves from to to by first taking the name with an empty
+// placeholder of the same kind (a folder, or a file made with O_EXCL) and then
+// renaming over it, so a name another program takes in between makes the
+// placeholder fail instead of being replaced. It is the way without
+// renameat2's RENAME_NOREPLACE.
+func feRenameByReserving(from, to string) error {
+	info, err := os.Lstat(from)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		err = os.Mkdir(to, 0o700)
+	} else {
+		var f *os.File
+		if f, err = os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+			err = f.Close()
+		}
+	}
+	if err != nil {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: err}
+	}
+	if err := os.Rename(from, to); err != nil {
+		// The placeholder is the empty one made above.
+		_ = os.Remove(to)
+		return err
+	}
+	return nil
+}
+
 // feMergeStep is one move Extract here makes.
 type feMergeStep struct {
 	from, to string

@@ -456,14 +456,14 @@ func aiRunCommand(ctx context.Context, a aiArgs) aiStep {
 	cmd := strings.TrimSpace(a.str("command"))
 	// The card must show the exact command: one line, short enough to be
 	// shown whole (a longer one cut at 160 hid its tail from the user).
-	if cmd == "" || len(cmd) > 160 || strings.ContainsAny(cmd, "\x00\r\n") {
-		return aiFail("give one command line under 160 characters")
+	if cmd == "" || len(cmd) > 240 || strings.ContainsAny(cmd, "\x00\r\n") {
+		return aiFail("give one command line under 240 characters")
 	}
 	return aiStep{
 		Confirm: "Run this command on the device?\n" + cmd,
 		Apply: func(ctx context.Context) string {
 			logInfo("aitools", "running a terminal command at the user's OK")
-			out, err := runPowerScript(cmd, 20*time.Second)
+			out, err := runPowerScript(cmd, 60*time.Second)
 			res := strings.TrimSpace(out)
 			if res == "" {
 				res = "(no output)"

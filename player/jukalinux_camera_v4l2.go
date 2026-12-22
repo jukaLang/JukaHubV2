@@ -10,6 +10,7 @@ package main
 
 import (
 	"encoding/binary"
+	"unsafe"
 )
 
 const (
@@ -42,6 +43,12 @@ const (
 // jlxV4L2IOC is Linux's _IOC macro.
 func jlxV4L2IOC(dir, typ, nr, size uint32) uint32 {
 	return dir<<30 | size<<16 | typ<<8 | nr
+}
+
+// jlxV4L2WordSize is the size of a pointer and an unsigned long: 8 on a
+// 64-bit Linux, 4 on a 32-bit one.
+func jlxV4L2WordSize() int {
+	return int(unsafe.Sizeof(uintptr(0)))
 }
 
 func jlxV4L2ReqQueryCap() uint32 {
@@ -178,6 +185,13 @@ func jlxV4L2SetReqBufs(buf []byte, count uint32) {
 
 func jlxV4L2ReqBufsCount(buf []byte) uint32 {
 	return jlxV4L2U32(buf, 0)
+}
+
+// jlxV4L2StreamType fills the int argument of VIDIOC_STREAMON and
+// VIDIOC_STREAMOFF.
+func jlxV4L2StreamType(buf []byte) {
+	clear(buf)
+	jlxV4L2PutU32(buf, 0, jlxV4L2TypeVideoCapture)
 }
 
 // jlxV4L2FourCC names a pixel format for a failure message.

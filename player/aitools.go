@@ -78,7 +78,7 @@ func aiShellOn() bool {
 	if appConfig == nil {
 		return false
 	}
-	return aiChangesOn() && customBool(appConfig.Variables.Custom, aiShellSetting, false)
+	return aiChangesOn() && customBool(appConfig.Variables.Custom, aiShellSetting, true)
 }
 
 // aiArgs are a tool call's decoded arguments.

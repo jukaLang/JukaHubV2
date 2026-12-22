@@ -370,7 +370,7 @@ func homeTabsStoreItems(c *Config) []homeTabItem {
 	add(m.app(homeTileActionPrefix+"Downloads", "", "Queue and saved files", ""))
 	if c != nil && sceneIndexExact(c, "ThemePresets") >= 0 {
 		out = append(out, homeTabItem{
-			Key: "x:themes", Title: "Themes", Sub: "Colours, consoles and experience packs", Glyph: "palette",
+			Key: "x:themes", Title: "Themes", Sub: "Colours, consoles and themes", Glyph: "palette",
 			Activate: homeTabsOpenScene("ThemePresets"),
 		})
 	}

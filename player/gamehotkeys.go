@@ -43,6 +43,10 @@ package main
 // again (or Home's Continue) carries on from the auto state.
 
 import (
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,6 +136,17 @@ func gameHotkeysPrepare(launcher string, game libraryGame) {
 	gameHotkeysLaunch.rom, gameHotkeysLaunch.system = game.Path, game.System
 	gameHotkeysLaunch.launcher = launcher
 	gameHotkeysLaunch.mu.Unlock()
+}
+
+// gameHotkeysLauncherOf is the launcher of the launch of rom ("" when
+// unknown). Any goroutine.
+func gameHotkeysLauncherOf(rom string) string {
+	gameHotkeysLaunch.mu.Lock()
+	defer gameHotkeysLaunch.mu.Unlock()
+	if rom == "" || gameHotkeysLaunch.rom != rom {
+		return ""
+	}
+	return gameHotkeysLaunch.launcher
 }
 
 // gameHotkeysSystemOf is the system of the launch of rom ("" when unknown).
@@ -299,7 +314,73 @@ func gameHotkeysTarget() (rom string, port int, rewind, ok bool) {
 	return rom, port, rewind && !raachHardcoreRunning(), true
 }
 
+// gameHotkeysSync runs on the main thread from the parked loop (gaPadSync):
+// it mirrors what the game on screen allows for the watcher, acts on a Menu +
+// Select the watcher saw, and reports whether the watcher is wanted for them.
+// can: a game JukaHub started owns the screen of an awake handheld and
+// nothing else holds the pad (the force-quit hold's own condition).
+func gameHotkeysSync(config *Config, can bool) bool {
+	keys, rewind, saveQuit, port := gameHotkeysNone, false, false, 0
+	if can {
+		if rom, p, rw, ok := gameHotkeysTarget(); ok {
+			keys = gameHotkeysForGame(config, rom)
+			rewind = rw && keys != gameHotkeysNone
+			saveQuit = gameSaveQuitAllowed(config)
+			port = p
+		}
+	}
+	gameHotkeysLive.port.Store(int32(port))
+	gameHotkeysLive.keys.Store(uint32(keys))
+	gameHotkeysLive.rewind.Store(rewind)
+	gameHotkeysLive.saveQuit.Store(saveQuit)
+	if !rewind {
+		gameHotkeysLive.rewinding.Store(false)
+	}
+	if at := gameHotkeysLive.saveQuitAt.Swap(0); at != 0 && saveQuit && time.Since(time.Unix(0, at)) < time.Second {
+		gameSaveQuitStart(config, port)
+	}
+	return keys != gameHotkeysNone || saveQuit
+}
+
 // ── Rewind and fast forward ──────────────────────────────────────────────
+
+// gameHotkeysRewindRun starts the REWIND loop for a key just held: one
+// command per gameHotkeyRewindEvery for as long as the watcher keeps
+// gameHotkeysLive.rewinding set, over one socket. A command RetroArch did not
+// take (it quit: the port refuses) ends it. Any goroutine.
+func gameHotkeysRewindRun(port int) {
+	if port <= 0 || port > 65535 || !gameHotkeysLive.rewindBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer gameHotkeysLive.rewindBusy.Store(false)
+		defer func() {
+			if r := recover(); r != nil {
+				logWarn("hotkeys", "rewind stopped after a fault: %v", r)
+			}
+		}()
+		if !retroArchRunning() {
+			// A NextUI pak or another emulator behind a RetroArch launcher.
+			return
+		}
+		conn, err := net.DialTimeout("udp", "127.0.0.1:"+strconv.Itoa(port), lowBatteryNetCmdTimeout)
+		if err != nil {
+			logWarn("hotkeys", "rewind: cannot reach RetroArch: %v", err)
+			return
+		}
+		defer conn.Close()
+		msg := []byte("REWIND\n")
+		end := time.Now().Add(gameHotkeyRewindCap)
+		for gameHotkeysLive.rewinding.Load() && time.Now().Before(end) {
+			_ = conn.SetWriteDeadline(time.Now().Add(lowBatteryNetCmdTimeout))
+			if _, err := conn.Write(msg); err != nil {
+				logWarn("hotkeys", "rewind command failed: %v", err)
+				return
+			}
+			time.Sleep(gameHotkeyRewindEvery)
+		}
+	}()
+}
 
 // gameHotkeysFastToggle switches fast forward for the game on port, keeping
 // the in-game menu's row (retroTransport.fast) in step, and buzzes when
@@ -343,6 +424,99 @@ func gameHotkeysFastToggle(port int) {
 }
 
 // ── Save and quit ────────────────────────────────────────────────────────
+
+// gameSaveQuitStart acts on Menu + Select (main thread, gameHotkeysSync):
+// not over the in-game menu, a quit already under way, a sleeping handheld or
+// a ringing alarm. gmQuitting keeps every chord and overlay away until the
+// game is gone.
+func gameSaveQuitStart(config *Config, port int) {
+	if port <= 0 || gaOverlay.active || gmQuitting.Load() || powerSleepActive() || alarmFiringActive() {
+		return
+	}
+	cmds := liveScreenChildren()
+	if len(cmds) == 0 {
+		return
+	}
+	gmQuitting.Store(true)
+	logInfo("hotkeys", "Menu + Select: saving the game and quitting to JukaHub")
+	resume := true
+	if config != nil {
+		if v, ok := customValue(config.Variables.Custom, savestateResumeConfigKey); ok && !coerceBool(v) {
+			resume = false
+		}
+	}
+	go gameSaveQuitRun(port, cmds, resume)
+}
+
+// gameSaveQuitAutoState reports whether RetroArch writes the game's auto
+// state as it quits and loads it at the next start: the config this launch's
+// RetroArch reads — the first of the files the launch scoped Continue's
+// switches into (savestate_resume.go), as the command port was read from
+// (prepareGameMenuStates) — says so. Not retroArchConfig(): a core started
+// directly runs the RetroArch that owns its cores folder, whose config may
+// not be the firmware's. Off the main thread: it reads the card.
+func gameSaveQuitAutoState(launcher string) bool {
+	for _, path := range raScopeTargets(raLaunchCandidates(launcher, savestateResumeCandidates())) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		v, found := retroArchConfigValue(string(raw), savestateAutoSaveKey)
+		return found && (strings.EqualFold(v, "true") || v == "1")
+	}
+	return false
+}
+
+// gameSaveQuitRun saves and quits the game through RetroArch's command port
+// and waits for it to go; JukaHub's Home then says so. A game that is not
+// RetroArch after all is left alone. resume: Continue (savestateResume) is
+// on. Its own goroutine.
+func gameSaveQuitRun(port int, cmds []*exec.Cmd, resume bool) {
+	defer gmQuitting.Store(false)
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("hotkeys", "save and quit failed: %v", r)
+		}
+	}()
+	if !retroArchRunning() {
+		logInfo("hotkeys", "Menu + Select: the game is not running in RetroArch; nothing done")
+		return
+	}
+	// Read while the game runs: the launch's scoped values are put back when
+	// it exits (racfgscope.go).
+	retroTransport.Lock()
+	rom := retroTransport.rom
+	retroTransport.Unlock()
+	auto := resume && gameSaveQuitAutoState(gameHotkeysLauncherOf(rom))
+	playHaptic(hapticSuccessPulse)
+	if !auto {
+		if err := sendRetroArchNetCmd(port, "SAVE_STATE"); err != nil {
+			logWarn("hotkeys", "Menu + Select: RetroArch did not take the save: %v", err)
+			playHaptic(hapticErrorPulse)
+			return
+		}
+		time.Sleep(lowBatterySaveDelay)
+	}
+	// JukaHub ends the game here, not the game itself (gamelaunch_watch.go).
+	gameLaunchNoteStopAll()
+	_ = sendRetroArchNetCmd(port, "QUIT")
+	exited := waitForRetroArchExit(gameSaveQuitConfirmWait)
+	if !exited {
+		_ = sendRetroArchNetCmd(port, "QUIT")
+		exited = waitForRetroArchExit(lowBatteryQuitWait)
+	}
+	if !exited {
+		logWarn("hotkeys", "Menu + Select: RetroArch did not quit")
+		playHaptic(hapticErrorPulse)
+		return
+	}
+	quickAwaitGameCleanup()
+	if auto {
+		ShowToast("Saved — it continues where you left off", ToastKindSuccess)
+		return
+	}
+	ShowToast("Saved to a save state — Load state brings it back", ToastKindSuccess)
+}
 
 // ── Words ────────────────────────────────────────────────────────────────
 

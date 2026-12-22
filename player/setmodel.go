@@ -995,7 +995,7 @@ func setBuildSections() []setSection {
 					// which also has a Quick Settings tile and a Tools entry; the
 					// separate "Experience pack" row it replaced was a second door
 					// to the same place.
-					Detail: setStatic("Colours, total conversions, consoles and experience packs"),
+					Detail: setStatic("Colours, total conversions, consoles and themes"),
 					Value:  setThemeName,
 					Open:   setOpenScene("ThemePresets"),
 				},

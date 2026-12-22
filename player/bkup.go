@@ -92,7 +92,7 @@ func bkupCategoryLabel(cat string) string {
 	case bkupCatInput:
 		return "Input profiles"
 	case bkupCatPacks:
-		return "Experience packs"
+		return "Themes"
 	case bkupCatSaves:
 		return "Game saves"
 	}

@@ -282,6 +282,15 @@ var gaLink struct {
 	menuAt atomic.Int64
 }
 
+// gaPush queues a press for the main loop. Any goroutine.
+func gaPush(b gaButton) {
+	gaLink.mu.Lock()
+	if len(gaLink.presses) < gaPressQueue {
+		gaLink.presses = append(gaLink.presses, b)
+	}
+	gaLink.mu.Unlock()
+}
+
 // gaTakePresses empties the queue.
 func gaTakePresses() []gaButton {
 	gaLink.mu.Lock()

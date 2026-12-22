@@ -216,8 +216,7 @@ func clearThumbnailDataKeys(keys map[string]struct{}) {
 func PrefetchThumbnail(url string) {
 	if url == "" || cardWritersStopped() {
 		// A nearly full card takes no background pictures; the render path
-		// still fetches one it needs (cardspace.go). Lite mode also stops
-		// prefetch: visible pictures still load, but no lookahead work runs.
+		// still fetches one it needs (cardspace.go).
 		return
 	}
 	url = normalizeThumbnailURL(url)
@@ -468,6 +467,15 @@ func (c *thumbnailTextureCache) Len() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.entries)
+}
+
+// Bytes returns the approximated texture memory held by the cache.
+// budget reports the byte ceiling in force, for the diagnostics line and the
+// session probe that pins it.
+func (c *thumbnailTextureCache) budget() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxBytes
 }
 
 func (c *thumbnailTextureCache) Bytes() int64 {

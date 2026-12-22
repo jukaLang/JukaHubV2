@@ -319,9 +319,24 @@ func startTimelapseWith(config *Config, title string, settings timelapseSettings
 		return nil
 	}
 	// Check capture prerequisites once. A machine without a readable framebuffer
-	// must not start a ticker that fails throughout the whole session.
-	if _, _, err := timelapseCapture(config, filepath.Join(os.TempDir(), "timelapse-probe.jpg")); err != nil {
-		logWarn("timelapse", "not recording: %v", err)
+	// must not start a ticker that fails throughout the whole session. The probe
+	// runs ffmpeg and can stall the UI thread, so cap it at 500 ms.
+	type probeRes struct {
+		err error
+	}
+	probeCh := make(chan probeRes, 1)
+	go func() {
+		_, _, err := timelapseCapture(config, filepath.Join(os.TempDir(), "timelapse-probe.jpg"))
+		probeCh <- probeRes{err: err}
+	}()
+	select {
+	case r := <-probeCh:
+		if r.err != nil {
+			logWarn("timelapse", "not recording: %v", r.err)
+			return nil
+		}
+	case <-time.After(500 * time.Millisecond):
+		logWarn("timelapse", "probe timed out; not recording")
 		return nil
 	}
 	root := timelapseRootDir()

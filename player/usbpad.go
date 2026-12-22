@@ -43,6 +43,8 @@ package main
 // usbPadSubmit with each state, usbPadStopAsync to end.
 
 import (
+	"encoding/binary"
+	"math"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -119,6 +121,193 @@ type usbPadEngine struct {
 	chordLatch bool // Select + Start went down together: both held back until both are up
 }
 
+// keyBit is the controller button behind an evdev key, 0 for none.
+func (e *usbPadEngine) keyBit(code uint16) uint32 {
+	switch code {
+	case evdevBtnSouth:
+		if e.printed {
+			return usbPadB
+		}
+		return usbPadA
+	case evdevBtnEast:
+		if e.printed {
+			return usbPadA
+		}
+		return usbPadB
+	case evdevBtnNorth:
+		if e.printed {
+			return usbPadY
+		}
+		return usbPadX
+	case evdevBtnWest:
+		if e.printed {
+			return usbPadX
+		}
+		return usbPadY
+	case evdevBtnTL:
+		return usbPadLB
+	case evdevBtnTR:
+		return usbPadRB
+	case evdevBtnSelect:
+		return usbPadBack
+	case evdevBtnStart:
+		return usbPadStart
+	case evdevBtnMode:
+		return usbPadGuide
+	case usbPadEvThumbL:
+		return usbPadLS
+	case usbPadEvThumbR:
+		return usbPadRS
+	case usbPadEvDpadUp:
+		return usbPadUp
+	case usbPadEvDpadDown:
+		return usbPadDown
+	case usbPadEvDpadLeft:
+		return usbPadLeft
+	case usbPadEvDpadRight:
+		return usbPadRight
+	}
+	return 0
+}
+
+// setKeys loads the keys held now from an EVIOCGKEY bitmap.
+func (e *usbPadEngine) setKeys(bitmap []byte) {
+	e.keys = 0
+	for code := uint16(evdevBtnSouth); code <= usbPadEvDpadRight; code++ {
+		if !evdevKeyBit(bitmap, code) {
+			continue
+		}
+		e.keys |= e.keyBit(code)
+	}
+	e.ltKey = evdevKeyBit(bitmap, usbPadEvTL2)
+	e.rtKey = evdevKeyBit(bitmap, usbPadEvTR2)
+}
+
+// setAxis loads an axis's range and value.
+func (e *usbPadEngine) setAxis(axis uint16, r evdevAbsRange, value int32) {
+	if int(axis) < len(e.ranges) {
+		e.ranges[axis], e.abs[axis] = r, value
+	}
+}
+
+// feed takes one event and reports whether a whole report (SYN_REPORT) is
+// complete, which is when the state is worth sending.
+func (e *usbPadEngine) feed(ev evdevEvent) bool {
+	switch ev.Type {
+	case evdevEvKey:
+		down := ev.Value != 0
+		switch ev.Code {
+		case usbPadEvTL2:
+			e.ltKey = down
+			return false
+		case usbPadEvTR2:
+			e.rtKey = down
+			return false
+		}
+		if bit := e.keyBit(ev.Code); bit != 0 {
+			if down {
+				e.keys |= bit
+			} else {
+				e.keys &^= bit
+			}
+		}
+	case evdevEvAbs:
+		if int(ev.Code) < len(e.abs) {
+			e.abs[ev.Code] = ev.Value
+		}
+	case evdevEvSyn:
+		return ev.Code == evdevSynReport
+	}
+	return false
+}
+
+// releaseEvents appends what is written into the pad just before it is
+// grabbed: a release for every key held and every axis back at rest (a
+// trigger at the bottom, the hat at 0, a stick in the middle), so JukaHub,
+// which stops seeing the pad, is not left with a button, the D-pad or a stick
+// held. The engine's own view follows at once, as the games bridge's does
+// (mbridgeEngine.releaseEvents).
+func (e *usbPadEngine) releaseEvents(out []evdevEvent) []evdevEvent {
+	for code := uint16(evdevBtnSouth); code <= usbPadEvDpadRight; code++ {
+		if bit := e.keyBit(code); bit != 0 && e.keys&bit != 0 {
+			out = append(out, evdevEvent{Type: evdevEvKey, Code: code, Value: 0})
+		}
+	}
+	if e.ltKey {
+		out = append(out, evdevEvent{Type: evdevEvKey, Code: usbPadEvTL2, Value: 0})
+	}
+	if e.rtKey {
+		out = append(out, evdevEvent{Type: evdevEvKey, Code: usbPadEvTR2, Value: 0})
+	}
+	e.keys, e.ltKey, e.rtKey = 0, false, false
+	for i, r := range e.ranges {
+		if !r.valid() {
+			continue
+		}
+		axis := uint16(i)
+		rest := int32((int64(r.min) + int64(r.max)) / 2)
+		switch axis {
+		case evdevAbsZ, evdevAbsRZ:
+			rest = r.min
+		case evdevAbsHat0X, evdevAbsHat0Y:
+			rest = 0
+		}
+		if e.abs[axis] != rest {
+			out = append(out, evdevEvent{Type: evdevEvAbs, Code: axis, Value: rest})
+			e.abs[axis] = rest
+		}
+	}
+	return out
+}
+
+// usbPadStick turns -1..1 into a signed 16-bit stick value.
+func usbPadStick(v float64) int16 {
+	return int16(math.Round(clampFloat(v, -1, 1) * 32767))
+}
+
+// snapshot is the pad now: phys is what is held (the screen's tester), sent
+// what the computer gets (Select and Start held back while the leave chord
+// is down), and both whether Select and Start are both held right now.
+func (e *usbPadEngine) snapshot() (phys, sent usbPadState, both bool) {
+	s := usbPadState{buttons: e.keys}
+	switch evdevHatDir(e.abs[evdevAbsHat0X]) {
+	case -1:
+		s.buttons |= usbPadLeft
+	case 1:
+		s.buttons |= usbPadRight
+	}
+	switch evdevHatDir(e.abs[evdevAbsHat0Y]) {
+	case -1:
+		s.buttons |= usbPadUp
+	case 1:
+		s.buttons |= usbPadDown
+	}
+	s.lx = usbPadStick(e.ranges[evdevAbsX].stick(e.abs[evdevAbsX]))
+	s.ly = usbPadStick(-e.ranges[evdevAbsY].stick(e.abs[evdevAbsY]))
+	s.rx = usbPadStick(e.ranges[evdevAbsRX].stick(e.abs[evdevAbsRX]))
+	s.ry = usbPadStick(-e.ranges[evdevAbsRY].stick(e.abs[evdevAbsRY]))
+	s.lt = uint8(math.Round(e.ranges[evdevAbsZ].trigger(e.abs[evdevAbsZ]) * 255))
+	s.rt = uint8(math.Round(e.ranges[evdevAbsRZ].trigger(e.abs[evdevAbsRZ]) * 255))
+	if e.ltKey {
+		s.lt = 255
+	}
+	if e.rtKey {
+		s.rt = 255
+	}
+	const chord = usbPadBack | usbPadStart
+	both = s.buttons&chord == chord
+	if both {
+		e.chordLatch = true
+	} else if s.buttons&chord == 0 {
+		e.chordLatch = false
+	}
+	sent = s
+	if e.chordLatch {
+		sent.buttons &^= chord
+	}
+	return s, sent, both
+}
+
 // ── Xbox 360 (XInput) ─────────────────────────────────────────────────────
 
 // usbPadXInputLen is the wired Xbox 360 pad's input report: type 0, length
@@ -137,10 +326,83 @@ var usbPadXInputBits = [...]struct {
 	{usbPadA, 3, 4}, {usbPadB, 3, 5}, {usbPadX, 3, 6}, {usbPadY, 3, 7},
 }
 
+// usbPadXInputReport packs s the way the wired pad sends it.
+func usbPadXInputReport(s usbPadState) []byte {
+	r := make([]byte, usbPadXInputLen)
+	r[0], r[1] = 0x00, usbPadXInputLen
+	for _, b := range usbPadXInputBits {
+		if s.buttons&b.mask != 0 {
+			r[b.at] |= 1 << b.bit
+		}
+	}
+	r[4], r[5] = s.lt, s.rt
+	binary.LittleEndian.PutUint16(r[6:], uint16(s.lx))
+	binary.LittleEndian.PutUint16(r[8:], uint16(s.ly))
+	binary.LittleEndian.PutUint16(r[10:], uint16(s.rx))
+	binary.LittleEndian.PutUint16(r[12:], uint16(s.ry))
+	return r
+}
+
+// usbPadParseRumble reads an output report from the computer: 00 08 00
+// <big motor> <small motor> 00 00 00 is rumble; anything else (the ring
+// light's 01 03 xx) is not.
+func usbPadParseRumble(b []byte) (big, small uint8, ok bool) {
+	if len(b) < 5 || b[0] != 0x00 || b[1] < 5 {
+		return 0, 0, false
+	}
+	return b[3], b[4], true
+}
+
 // usbPadXUSBDescriptor is the vendor descriptor (type 0x21) the wired pad
 // carries after interface 0 ([MS-XUSBI] "XUSB Interface Device Descriptor":
 // XUSB 1.00, wired controller, the report sizes per endpoint).
 var usbPadXUSBDescriptor = []byte{0x11, 0x21, 0x00, 0x01, 0x01, 0x25, 0x81, 0x14, 0x00, 0x00, 0x00, 0x00, 0x13, 0x01, 0x08, 0x00, 0x00}
+
+// usbPadEndpoint is one endpoint descriptor.
+func usbPadEndpoint(addr, attr byte, maxp uint16, interval byte) []byte {
+	return []byte{7, 5, addr, attr, byte(maxp), byte(maxp >> 8), interval}
+}
+
+// usbPadFFSBlob wraps full- and high-speed descriptor sets in FunctionFS's
+// v2 header (as usbmtp_linux.go does), count descriptors in each.
+func usbPadFFSBlob(fs, hs []byte, count uint32) []byte {
+	const magicV2, hasFS, hasHS = 3, 1, 2
+	head := make([]byte, 20)
+	binary.LittleEndian.PutUint32(head[0:], magicV2)
+	binary.LittleEndian.PutUint32(head[4:], uint32(len(head)+len(fs)+len(hs)))
+	binary.LittleEndian.PutUint32(head[8:], hasFS|hasHS)
+	binary.LittleEndian.PutUint32(head[12:], count)
+	binary.LittleEndian.PutUint32(head[16:], count)
+	out := append(head, fs...)
+	return append(out, hs...)
+}
+
+// usbPadXboxFFSDescriptors is the Xbox 360 interface: class FF/5D/01, the
+// XUSB descriptor when withXUSB (FunctionFS refuses class descriptors after
+// a vendor interface on most kernels, so a second try goes without it), an
+// interrupt pipe in (every 1 ms) and out (every 8 ms). FunctionFS names the
+// endpoint files ep1 and ep2 in descriptor order; the addresses the computer
+// sees are the ones the port's controller hands out, whatever is written
+// here (so the XUSB descriptor's 0x81/0x01 may not match them exactly).
+func usbPadXboxFFSDescriptors(withXUSB bool) []byte {
+	iface := []byte{9, 4, 0, 0, 2, 0xFF, 0x5D, 0x01, 0}
+	build := func(inEvery, outEvery byte) []byte {
+		var d []byte
+		d = append(d, iface...)
+		if withXUSB {
+			d = append(d, usbPadXUSBDescriptor...)
+		}
+		d = append(d, usbPadEndpoint(0x81, 3, 32, inEvery)...)
+		return append(d, usbPadEndpoint(0x02, 3, 32, outEvery)...)
+	}
+	count := uint32(3)
+	if withXUSB {
+		count = 4
+	}
+	// High speed counts in 125 µs microframes, 2^(n-1) of them: 4 is 1 ms,
+	// 7 is 8 ms.
+	return usbPadFFSBlob(build(1, 8), build(4, 7), count)
+}
 
 // ── Generic HID ───────────────────────────────────────────────────────────
 
@@ -156,6 +418,133 @@ const usbPadHIDReportLen = 7
 var usbPadHIDButtons = [16]uint32{
 	usbPadA, usbPadB, 0, usbPadX, usbPadY, 0, usbPadLB, usbPadRB,
 	0, 0, usbPadBack, usbPadStart, usbPadGuide, usbPadLS, usbPadRS, 0,
+}
+
+// usbPadHIDReportDescriptor describes usbPadHIDReport.
+func usbPadHIDReportDescriptor() []byte {
+	return []byte{
+		0x05, 0x01, // Usage Page (Generic Desktop)
+		0x09, 0x05, // Usage (Game Pad)
+		0xA1, 0x01, // Collection (Application)
+		0x05, 0x09, //   Usage Page (Button)
+		0x19, 0x01, //   Usage Minimum (1)
+		0x29, 0x10, //   Usage Maximum (16)
+		0x15, 0x00, //   Logical Minimum (0)
+		0x25, 0x01, //   Logical Maximum (1)
+		0x75, 0x01, //   Report Size (1)
+		0x95, 0x10, //   Report Count (16)
+		0x81, 0x02, //   Input (Data, Variable, Absolute)
+		0x05, 0x01, //   Usage Page (Generic Desktop)
+		0x09, 0x39, //   Usage (Hat switch)
+		0x15, 0x00, //   Logical Minimum (0)
+		0x25, 0x07, //   Logical Maximum (7)
+		0x35, 0x00, //   Physical Minimum (0)
+		0x46, 0x3B, 0x01, //   Physical Maximum (315)
+		0x65, 0x14, //   Unit (degrees)
+		0x75, 0x04, //   Report Size (4)
+		0x95, 0x01, //   Report Count (1)
+		0x81, 0x42, //   Input (Data, Variable, Absolute, Null state)
+		0x65, 0x00, //   Unit (none)
+		0x45, 0x00, //   Physical Maximum (0: the axes use their logical range)
+		0x75, 0x04, //   Report Size (4)
+		0x95, 0x01, //   Report Count (1)
+		0x81, 0x03, //   Input (Constant): padding
+		0x09, 0x30, //   Usage (X)
+		0x09, 0x31, //   Usage (Y)
+		0x09, 0x32, //   Usage (Z)
+		0x09, 0x35, //   Usage (Rz)
+		0x15, 0x00, //   Logical Minimum (0)
+		0x26, 0xFF, 0x00, //   Logical Maximum (255)
+		0x75, 0x08, //   Report Size (8)
+		0x95, 0x04, //   Report Count (4)
+		0x81, 0x02, //   Input (Data, Variable, Absolute)
+		0xC0, // End Collection
+	}
+}
+
+// usbPadHIDDescriptor is the HID class descriptor (type 0x21) that names the
+// report descriptor and its length.
+func usbPadHIDDescriptor() []byte {
+	n := len(usbPadHIDReportDescriptor())
+	return []byte{9, 0x21, 0x11, 0x01, 0x00, 0x01, 0x22, byte(n), byte(n >> 8)}
+}
+
+// usbPadHIDFFSDescriptors is the HID interface for FunctionFS: class 3, no
+// boot protocol, the HID descriptor, one interrupt pipe in every 1 ms.
+func usbPadHIDFFSDescriptors() []byte {
+	build := func(every byte) []byte {
+		d := []byte{9, 4, 0, 0, 1, 3, 0, 0, 0}
+		d = append(d, usbPadHIDDescriptor()...)
+		return append(d, usbPadEndpoint(0x81, 3, 8, every)...)
+	}
+	return usbPadFFSBlob(build(1), build(4), 3)
+}
+
+// usbPadFFSNoStrings is an empty FunctionFS string table: the interfaces
+// name no strings.
+func usbPadFFSNoStrings() []byte {
+	b := make([]byte, 16)
+	binary.LittleEndian.PutUint32(b[0:], 2) // FUNCTIONFS_STRINGS_MAGIC
+	binary.LittleEndian.PutUint32(b[4:], 16)
+	return b
+}
+
+// usbPadAxis8 maps a signed 16-bit axis to 0..255 with 128 at rest.
+func usbPadAxis8(v int) byte {
+	v = (v + 32768) >> 8
+	if v < 0 {
+		v = 0
+	}
+	if v > 255 {
+		v = 255
+	}
+	return byte(v)
+}
+
+// usbPadHat is the hat value for the D-pad bits: 0 up, clockwise to 7 up-left,
+// 8 (outside the logical range) centred.
+func usbPadHat(b uint32) byte {
+	up, down := b&usbPadUp != 0, b&usbPadDown != 0
+	left, right := b&usbPadLeft != 0, b&usbPadRight != 0
+	switch {
+	case up && right:
+		return 1
+	case down && right:
+		return 3
+	case down && left:
+		return 5
+	case up && left:
+		return 7
+	case up:
+		return 0
+	case right:
+		return 2
+	case down:
+		return 4
+	case left:
+		return 6
+	}
+	return 8
+}
+
+// usbPadHIDReport packs s as the generic report (HID's Y grows downwards).
+func usbPadHIDReport(s usbPadState) []byte {
+	var btn uint16
+	for i, m := range usbPadHIDButtons {
+		if m != 0 && s.buttons&m != 0 {
+			btn |= 1 << uint(i)
+		}
+	}
+	if s.lt > 127 {
+		btn |= 1 << 8
+	}
+	if s.rt > 127 {
+		btn |= 1 << 9
+	}
+	return []byte{
+		byte(btn), byte(btn >> 8), usbPadHat(s.buttons),
+		usbPadAxis8(int(s.lx)), usbPadAxis8(-int(s.ly)), usbPadAxis8(int(s.rx)), usbPadAxis8(-int(s.ry)),
+	}
 }
 
 // ── What the kernel offers ────────────────────────────────────────────────
@@ -365,6 +754,12 @@ var usbPadSink struct {
 	fn func(usbPadState)
 }
 
+func usbPadSetSink(fn func(usbPadState)) {
+	usbPadSink.mu.Lock()
+	usbPadSink.fn = fn
+	usbPadSink.mu.Unlock()
+}
+
 // usbPadSubmit hands an external session the pad's state (any goroutine;
 // never blocks: the newest state is packed and the sender writes it when the
 // computer polls). Sticks are up and right positive (XInput's convention),
@@ -536,6 +931,89 @@ func usbPadLiveReset() {
 	usbPadLive.gen++
 	usbPadLive.lastInput, usbPadLive.waitSince = now, now
 	usbPadLive.mu.Unlock()
+}
+
+// usbPadPublish records the pad's state for the screen (any goroutine) and
+// times the leave chord: Select + Start held for usbPadLeaveHold ends
+// controller mode.
+func usbPadPublish(phys usbPadState, both bool) {
+	now := time.Now()
+	usbPadLive.mu.Lock()
+	if phys != usbPadLive.state {
+		usbPadLive.state = phys
+		usbPadLive.gen++
+		usbPadLive.lastInput = now
+	}
+	if both && !usbPadLive.chord {
+		usbPadLive.chordGen++
+		gen := usbPadLive.chordGen
+		time.AfterFunc(usbPadLeaveHold, func() { usbPadChordCheck(gen) })
+	}
+	usbPadLive.chord = both
+	usbPadLive.mu.Unlock()
+}
+
+// usbPadChordCheck fires when the chord has been held long enough.
+func usbPadChordCheck(gen uint64) {
+	usbPadLive.mu.Lock()
+	fire := usbPadLive.chord && usbPadLive.chordGen == gen
+	usbPadLive.mu.Unlock()
+	if !fire {
+		return
+	}
+	playHaptic(hapticBackPulse)
+	logInfo("usbpad", "Select + Start held: leaving controller mode")
+	tbxPost(func() {
+		if usbPadStopAsync() {
+			ShowToast("USB controller off — the USB port is the handheld's again", ToastKindInfo)
+		}
+	})
+}
+
+// usbPadSetConnected follows the computer (any goroutine).
+func usbPadSetConnected(on bool) {
+	usbPadLive.mu.Lock()
+	if usbPadLive.connected != on {
+		usbPadLive.connected = on
+		usbPadLive.gen++
+		if !on {
+			usbPadLive.waitSince = time.Now()
+			usbPadLive.rumble = 0
+		}
+	}
+	usbPadLive.mu.Unlock()
+}
+
+// usbPadSetRumble records the rumble level the computer asked for.
+func usbPadSetRumble(level uint8) {
+	usbPadLive.mu.Lock()
+	if usbPadLive.rumble != level {
+		usbPadLive.rumble = level
+		usbPadLive.gen++
+	}
+	usbPadLive.mu.Unlock()
+}
+
+// usbPadMotor drives the handheld's vibration motor for the computer's rumble
+// (0 stops it). Only the TrimUI's GPIO motor is driven here — it is the one
+// a goroutine may touch — and the Vibration switch in Settings silences it
+// too. A pulse lasts 300 ms; the caller renews it while rumble goes on.
+func usbPadMotor(level uint8) {
+	// Under hapticsMu, as playHaptic drives it from the main thread: the
+	// motor's own fields are not guarded against two callers otherwise.
+	hapticsMu.Lock()
+	defer hapticsMu.Unlock()
+	m, _ := hapticDev.(*sysfsMotor)
+	if m == nil {
+		return
+	}
+	if level == 0 || !hapticOn.Load() {
+		_ = m.stop()
+		return
+	}
+	// A coin motor does not spin at the bottom of its range.
+	strength := 0.35 + 0.65*float32(level)/255
+	_ = m.play(strength, 300)
 }
 
 // usbPadModeLabel names a mode the way the screen does.

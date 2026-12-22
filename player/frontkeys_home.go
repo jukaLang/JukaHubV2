@@ -111,6 +111,42 @@ func frontHomeStart() {
 	})
 }
 
+// frontHomePickDevices chooses the devices to read the Home key from (their
+// "eventN" nodes) and the code it sends there: the first code of the list
+// that a device declares wins. override > 0 is the only code tried, on any
+// device but JukaHub's mouse. Pure.
+func frontHomePickDevices(devs []evdevDevice, override int) ([]string, int) {
+	codes := []int{frontHomeKeyHomepage, frontHomeKeyHome}
+	if override > 0 {
+		codes = []int{override}
+	}
+	for _, code := range codes {
+		var out []string
+		for _, d := range devs {
+			if d.Handler == "" || d.Name == mbridgeMouseName || !evdevHas(d.Key, code) {
+				continue
+			}
+			if override <= 0 && evdevHas(d.Key, frontHomeKeyA) {
+				continue // a keyboard's Home key is not the handheld's
+			}
+			out = append(out, d.Handler)
+		}
+		if len(out) > 0 {
+			return out, code
+		}
+	}
+	return nil, 0
+}
+
+// frontHomeTap is a tap a reader saw. Any goroutine.
+func frontHomeTap() {
+	now := time.Now().UnixNano()
+	if prev := frontHome.lastTap.Swap(now); prev != 0 && now-prev < int64(frontHomeDebounce) {
+		return
+	}
+	frontHome.tapAt.Store(now)
+}
+
 // frontHomeKeyTick acts on a fresh tap. Main thread, every frame and every
 // parked iteration (powerKeyTick); parked: a game owns the screen.
 func frontHomeKeyTick(config *Config, parked bool) {
@@ -208,6 +244,13 @@ func frontHomeAskGameMenu(config *Config) {
 	}
 	logInfo("controls", "Home key: asking for the in-game menu")
 	frontHome.menuAt.Store(time.Now().UnixNano())
+}
+
+// frontHomeMenuWanted takes a fresh in-game menu request. The pad watcher's
+// goroutine (gameassist_linux.go).
+func frontHomeMenuWanted() bool {
+	at := frontHome.menuAt.Swap(0)
+	return at != 0 && time.Since(time.Unix(0, at)) < frontHomeFresh
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────

@@ -831,7 +831,7 @@ func xpackRender(renderer *sdl.Renderer, c *Config) {
 		xpackKitFinish(renderer, c)
 		return
 	}
-	header := UIPanelHeader("Experience packs", "Theme, Home, sounds and start screen, switched together — and undone in one press", "sparkles")
+	header := UIPanelHeader("Themes", "Theme, Home, sounds and start screen, switched together — and undone in one press", "sparkles")
 	header.Status = xpackUI.status
 	contentY, bottom, margin := xpackKitFrame(renderer, c, xpackSceneName, header)
 	// The Themes tabs, Experience lit: this screen is that gallery's last tab

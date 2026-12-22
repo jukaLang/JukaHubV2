@@ -137,7 +137,7 @@ func trophySetTwo() []playtimeAchievement {
 		t2Screen("visit_report_bug", bugrepSceneName, "Bug Spotter", "Open Report a bug", trophyVisitSeconds),
 		t2Screen("visit_keyboard", vkSettingsSceneName, "Key Change", "Open the keyboard settings", trophyVisitSeconds),
 		t2Screen("visit_voice", voiceSceneName, "Say Something", "Open Voice command", trophyVisitSeconds),
-		t2Screen("visit_packs", xpackSceneName, "Pack Leader", "Open Experience packs", trophyVisitSeconds),
+		t2Screen("visit_packs", xpackSceneName, "Pack Leader", "Open Themes", trophyVisitSeconds),
 		t2Screen("visit_nearby", nearbySceneName, "Neighbourhood Watch", "Open Nearby", trophyVisitSeconds),
 		t2Screen("visit_party", partySceneName, "Party Starter", "Open Watch Party", trophyVisitSeconds),
 		t2Screen("visit_devices", peerSceneName, "Device Whisperer", "Open Devices", trophyVisitSeconds),

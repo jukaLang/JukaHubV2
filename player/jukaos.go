@@ -1435,6 +1435,29 @@ func jukaosChildEnv(environ []string) []string {
 	return out
 }
 
+// jukaosSplitIDs reads JUKAHUB_OS_LAYERS.
+func jukaosSplitIDs(v string) []string {
+	var out []string
+	for _, id := range strings.Split(v, ",") {
+		if id = strings.TrimSpace(id); jukaosValidID(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// jukaosEnabledLayers is the layers of all that state switches on and that
+// are usable.
+func jukaosEnabledLayers(all []jukaosLayer, s jukaosState) []jukaosLayer {
+	var out []jukaosLayer
+	for _, l := range all {
+		if s.Layers[l.ID] && l.Problem == "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // jukaosBuiltinLayer is the generated layer "JukaHub libraries for games":
 // the libs/ folder beside JukaHub (where launch.sh already looks first for
 // JukaHub itself) handed to the games and apps it starts as well, so a newer

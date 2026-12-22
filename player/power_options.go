@@ -131,6 +131,19 @@ func powerOptTileOff(config *Config) bool {
 	return true
 }
 
+// powerOptKeyHoldOff is a held power key (powerkey.go powerKeyLongDue,
+// after its own game and sleep checks): with "Ask before power off" Off it
+// asks the main loop for the power off and reports true, so no card opens.
+// The key's goroutine.
+func powerOptKeyHoldOff() bool {
+	if !powerOptSkipAsk.Load() || !devPowerSupported() {
+		return false
+	}
+	logInfo("power", "power key held: powering off (Ask before power off is Off)")
+	powerOptOffAsked.Store(true)
+	return true
+}
+
 // powerOptKeyMirrorAt throttles powerOptKeyTick's mirror (the row's
 // Set mirrors at once). Main thread.
 var powerOptKeyMirrorAt time.Time

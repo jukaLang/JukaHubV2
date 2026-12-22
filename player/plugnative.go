@@ -525,7 +525,7 @@ func plugNativeClassicPack(action string, _ map[string]interface{}, _ string) (s
 	if action != "about" {
 		return "", plugUnknown(action, "about, apply, undo")
 	}
-	return "Pocket Classic is in Tools › Experience packs: press Apply it now to try it.\n" +
+	return "Pocket Classic is in Tools › Themes: press Apply it now to try it.\n" +
 		"The Game Boy palette, the hero-tile Home, the Gaming controls and an Arcade Corner screen.\n" +
 		"Undo puts your previous look back.", nil
 }

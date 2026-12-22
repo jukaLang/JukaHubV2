@@ -512,6 +512,21 @@ func (d *spatialDSP) reset() {
 	d.carryN = 0
 }
 
+// active reports whether process changes anything.
+func (d *spatialDSP) active() bool {
+	return d.mode != spatialDSPOff && d.strength > 0
+}
+
+// process runs one stereo frame through the DSP and the limiter (the
+// reference's process()).
+func (d *spatialDSP) process(xl, xr float64) (float64, float64) {
+	if !d.active() {
+		return xl, xr
+	}
+	ol, or := d.processRaw(xl, xr)
+	return spatialLimit(ol), spatialLimit(or)
+}
+
 // processRaw is process without the limiter, so the S16 path can apply the
 // player volume first.
 func (d *spatialDSP) processRaw(xl, xr float64) (float64, float64) {

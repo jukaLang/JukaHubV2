@@ -278,6 +278,26 @@ func vfoChildReaped(cmd *exec.Cmd) {
 	}
 }
 
+// vfoNotePadEvent counts a press of the built-in pad while a game has the
+// screen: a button going down or the D-pad leaving the middle. Presses while
+// JukaHub holds the pad for its overlay are the overlay's. The pad watcher's
+// goroutine (gameassist_linux.go).
+func vfoNotePadEvent(ev evdevEvent, held bool) {
+	if held {
+		return
+	}
+	switch ev.Type {
+	case evdevEvKey:
+		if ev.Value == 1 {
+			vfoPadPresses.Add(1)
+		}
+	case evdevEvAbs:
+		if (ev.Code == evdevAbsHat0X || ev.Code == evdevAbsHat0Y) && ev.Value != 0 {
+			vfoPadPresses.Add(1)
+		}
+	}
+}
+
 // vfoBeforeSleep writes what is waiting to be written, in case the handheld
 // never wakes (the power-off deadline, a flat battery). The write runs beside
 // the sleep, so the before-sleep budget is not spent on the card.

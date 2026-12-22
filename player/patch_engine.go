@@ -2972,18 +2972,32 @@ func DiagnosticsText(config *Config) string {
 	if tag := availableUpdateTag(); tag != "" {
 		sb.WriteString("Update ready : " + availableUpdateLabel() + "\n")
 	}
-	usable, unusable, listed := 0, 0, 0
-	for _, e := range emulatorEntries() {
-		listed++
-		switch e.Status {
-		case emuAvailable:
-			usable++
-		case emuBroken:
-			unusable++
-		}
+	// Counting emulators scans the card and can take over a second on the
+	// first call; do it off the UI thread so a launch report cannot freeze.
+	type emuCounts struct {
+		usable, unusable, listed int
 	}
-	if listed > 0 {
-		sb.WriteString(fmt.Sprintf("Emulators    : %d usable, %d unusable, %d listed\n", usable, unusable, listed))
+	emuCh := make(chan emuCounts, 1)
+	go func() {
+		c := emuCounts{}
+		for _, e := range emulatorEntries() {
+			c.listed++
+			switch e.Status {
+			case emuAvailable:
+				c.usable++
+			case emuBroken:
+				c.unusable++
+			}
+		}
+		emuCh <- c
+	}()
+	select {
+	case c := <-emuCh:
+		if c.listed > 0 {
+			sb.WriteString(fmt.Sprintf("Emulators    : %d usable, %d unusable, %d listed\n", c.usable, c.unusable, c.listed))
+		}
+	case <-time.After(500 * time.Millisecond):
+		// Skip the line rather than freeze.
 	}
 	// Where the handheld's RetroArch is, as the last search found it — the
 	// first question about "could not find RetroArch" (JH-RT2AJY had none of

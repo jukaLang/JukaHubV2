@@ -507,6 +507,12 @@ func (s *liveBuilderServer) Running() bool {
 	return s.srv != nil
 }
 
+func (s *liveBuilderServer) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
+}
+
 // LANURL is what the user types into the builder: the device's network
 // address, or localhost when the receiver listens on this computer only.
 // Looking up the address walks the network interfaces, so the answer is kept

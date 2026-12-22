@@ -274,6 +274,14 @@ func (s frameTimeSnapshot) cumulativeShare(bound float64) float64 {
 	return float64(under) / float64(s.Frames)
 }
 
+// fps is the average frame rate of the sample.
+func (s frameTimeSnapshot) fps() float64 {
+	if s.Elapsed <= 0 || s.Frames == 0 {
+		return 0
+	}
+	return float64(s.Frames) / s.Elapsed.Seconds()
+}
+
 // interactiveSnapshot is the interactive subset, or an empty reading when the
 // sample has none.
 func (s frameTimeSnapshot) interactiveSnapshot() frameTimeSnapshot {

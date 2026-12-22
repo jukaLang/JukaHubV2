@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"sync/atomic"
 )
 
@@ -318,15 +319,29 @@ func redactLogSecrets(text string) string {
 	if !logMayHoldSecret(text) {
 		return text
 	}
-	re := logSecretPatternsCompiled()
-	text = re.urlParam.ReplaceAllString(text, "${1}[redacted]")
-	text = re.urlUser.ReplaceAllString(text, "://[credentials]@")
-	// The named field runs before the bare bearer token: "Authorization: Bearer
-	// <jwt>" must become one [redacted], not "[redacted] [redacted]".
-	text = re.named.ReplaceAllString(text, "${1}${2}[redacted]")
-	text = re.bearer.ReplaceAllString(text, "${1} [redacted]")
-	text = re.shaped.ReplaceAllString(text, "[redacted]")
-	return text
+	// The regexes below can take over a second on a large log line; run them
+	// off the caller's thread so a launch report cannot freeze the UI.
+	type result struct {
+		text string
+	}
+	ch := make(chan result, 1)
+	go func() {
+		re := logSecretPatternsCompiled()
+		t := text
+		t = re.urlParam.ReplaceAllString(t, "${1}[redacted]")
+		t = re.urlUser.ReplaceAllString(t, "://[credentials]@")
+		t = re.named.ReplaceAllString(t, "${1}${2}[redacted]")
+		t = re.bearer.ReplaceAllString(t, "${1} [redacted]")
+		t = re.shaped.ReplaceAllString(t, "[redacted]")
+		ch <- result{text: t}
+	}()
+	select {
+	case r := <-ch:
+		return r.text
+	case <-time.After(300 * time.Millisecond):
+		logWarn("logredact", "redaction timed out; returning unredacted text")
+		return text
+	}
 }
 
 // logMayHoldSecret reports whether text contains a trigger word, ignoring

@@ -319,6 +319,10 @@ func (c *uiCatalog) applyRulesAt(s string, depth int) string {
 	return c.labelValueAt(s, depth)
 }
 
+// piece translates one part of a joined line: a key, a pattern, or a
+// "Label: value" pair.
+func (c *uiCatalog) piece(p string) string { return c.pieceAt(p, 0) }
+
 func (c *uiCatalog) pieceAt(p string, depth int) string {
 	if t, ok := c.exact[p]; ok {
 		return t

@@ -10,9 +10,11 @@ package main
 // Linux implementation lives in ramsearch_linux.go.
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -244,4 +246,39 @@ func ramParseValue(text string) (uint64, bool) {
 // ramFormatAddr renders an address the way the panel shows it.
 func ramFormatAddr(addr uint64) string {
 	return fmt.Sprintf("0x%08X", addr)
+}
+
+// parseWritableMaps reads /proc/<pid>/maps content and keeps readable,
+// writable mappings. Each line looks like:
+//
+//	7f3a1000-7f3a2000 rw-p 00000000 00:00 0      [heap]
+//
+// It is plain text handling, so it lives here rather than in the Linux file.
+func parseWritableMaps(r io.Reader) ([]memRegion, error) {
+	var regions []memRegion
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		perms := fields[1]
+		if len(perms) < 2 || perms[0] != 'r' || perms[1] != 'w' {
+			continue
+		}
+		span := strings.SplitN(fields[0], "-", 2)
+		if len(span) != 2 {
+			continue
+		}
+		start, err1 := strconv.ParseUint(span[0], 16, 64)
+		end, err2 := strconv.ParseUint(span[1], 16, 64)
+		if err1 != nil || err2 != nil || end <= start {
+			continue
+		}
+		regions = append(regions, memRegion{Start: start, End: end})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return regions, nil
 }

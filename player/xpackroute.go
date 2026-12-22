@@ -14,7 +14,7 @@ func xpackEnsurePlatformScenes(config *Config) {
 		return
 	}
 	for _, s := range []struct{ name, description string }{
-		{xpackSceneName, "Experience packs"},
+		{xpackSceneName, "Themes"},
 		{cfgdocSceneName, "Config inspector"},
 		{bkupSceneName, "Backup & restore"},
 	} {
@@ -83,7 +83,7 @@ func xpackRouteFooterHints(scene SceneConfig) ([]FooterHint, bool) {
 func xpackDisplayName(name string) string {
 	switch name {
 	case xpackSceneName:
-		return "Experience packs"
+		return "Themes"
 	case cfgdocSceneName:
 		return "Config"
 	case bkupSceneName:

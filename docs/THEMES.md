@@ -16,8 +16,9 @@ you want in plain words and Juka changes it:
   values work too, and "call it Midnight" names the theme.
 - **Home layout:** `tabs`, `dashboard`, `grid`, `carousel` or `widgets`.
 - **Styles:** console and launcher looks such as PS5, PS4, PS3, PS2, PS1, PSP,
-  Switch, Xbox, Xbox One, GameCube, SNES, N64, Dreamcast, Mega Drive, Game Boy,
-  iOS, Android, Library, Minimal, and the colour presets.
+  Switch, Xbox, Xbox One, Xbox 360, Wii, Atari 2600, GameCube, SNES, N64,
+  Dreamcast, Mega Drive, Game Boy, iOS, Android, Library, Minimal, and the
+  colour presets.
 - **Shape and size:** corner roundness (`tileRadius` 0–32), focus ring colour,
   and text size (85–145 %).
 - **Reset:** "reset the theme" goes back to the default look.
@@ -148,9 +149,36 @@ above for what steps aside).
 | Essentials | Essentials | keeps the Home layout you have | A quiet slate that takes the extras away while it is on: Home's secondary tabs and optional tiles, the Start menu's other ways to stream, install and tinker, and the daily tip all step aside. Continue, games, media, apps, Files, Settings and anything you added yourself stay. Choose another theme and every row comes back — nothing is stored or rewritten. |
 | Mega Drive Style | Mega Drive | Dashboard | Black, red and gold, square 4 px tiles. |
 | Dreamcast Style | Dreamcast | Carousel, `strip` | White with the swirl's orange, 16 px tiles. |
+| Xbox 360 Style | Xbox 360 | Hero grid | White dashboard panels with Xbox green accents and 8 px corners. |
+| Wii Style | Wii | Widgets | Light grey menu with blue select cursor and 14 px corners. |
+| Atari 2600 Style | Atari 2600 | Carousel, `shelf` | Wood-grain brown and copper-orange switches, 4 px corners. |
 
 Game Boy and Sega Blue remain available as colour palettes. Choose Hero grid
 separately to recreate their previous Home layout.
+
+### Game and brand themes
+
+JukaHub also ships game-inspired colour palettes in the Colour tab. These
+recolour the interface to match the mood of a game or brand — no logos or
+artwork, just colour:
+
+| Theme | Mood |
+|-------|------|
+| Pip-Boy | Vault-Tec terminal green phosphor with amber warnings |
+| Fallout | Vault-Tec olive-black with amber phosphor |
+| Koi Pond | Deep blue water with warm orange accents |
+| Zelda | Hyrule forest green with Triforce gold |
+| Minecraft | Earthy grass green, dirt brown and sky blue |
+| DOOM | Hellish red and brown on dark metal |
+| Halo | Master Chief green and Forerunner cyan on dark steel |
+| Sonic | Sonic blue with gold ring accents |
+| Pokemon | Pokeball red and white on night blue |
+| Portal | Aperture orange and blue on test-chamber grey |
+| Stardew Valley | Cozy farm greens, golden wheat and soft browns |
+| Animal Crossing | Island leaf green, sky blue and warm white |
+| Among Us | Space crew red and cyan on starship dark |
+| Terraria | Sky blue, grass green and underground brown |
+| Final Fantasy | Crystal blue and gold on midnight |
 
 The third tab, Experience, is the Experience packs screen: a pack switches the
 theme, Home, sounds and start screen together, with Undo. That screen shows the
@@ -167,13 +195,13 @@ from their own palettes and glows, and a theme that has one brings it along:
 
 | Wallpaper | Themes |
 | --- | --- |
-| Neon Horizon — a synthwave sun over a neon grid | Synthwave, Vaporwave, Cyberpunk, Arcade |
-| Midnight Aurora — northern lights over dark ridges | Midnight, Aurora, Nord, Dracula |
-| Deep Ocean — light shafts and bubbles over a reef | Ocean, Ocean Glass, Cobalt, Blue |
-| Misty Forest — pines in layered mist, fireflies | Forest, Green, Gruvbox |
-| Ember Glow — sparks rising from a fire | Ember, Sunset, Amber CRT, Ruby, Red |
-| Paper Garden — watercolour sprigs on warm paper | Paper, E-Ink, Sand, Solarized Light, Moss |
-| Sakura Dusk — cherry blossom over a far mountain | Sakura, Cute, Girly, Lavender, Orchid |
+| Neon Horizon — a synthwave sun over a neon grid | Synthwave, Vaporwave, Cyberpunk, Arcade, Sonic, Among Us |
+| Midnight Aurora — northern lights over dark ridges | Midnight, Aurora, Nord, Dracula, Halo, Portal, Final Fantasy |
+| Deep Ocean — light shafts and bubbles over a reef | Ocean, Ocean Glass, Cobalt, Blue, Koi Pond, Terraria |
+| Misty Forest — pines in layered mist, fireflies | Forest, Green, Gruvbox, Zelda, Minecraft |
+| Ember Glow — sparks rising from a fire | Ember, Sunset, Amber CRT, Ruby, Red, Pip-Boy, DOOM |
+| Paper Garden — watercolour sprigs on warm paper | Paper, E-Ink, Sand, Solarized Light, Moss, Stardew Valley, Animal Crossing |
+| Sakura Dusk — cherry blossom over a far mountain | Sakura, Cute, Girly, Lavender, Orchid, Pokemon |
 | Arctic Light — snowy ranges under a pale sky | Arctic, Light |
 
 A style built on one of those palettes (the Styles tab) brings the same

@@ -16,6 +16,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -54,6 +55,37 @@ type castFBGeom struct {
 // valid reports whether the reader can use the geometry.
 func (g castFBGeom) valid() bool {
 	return g.W > 0 && g.H > 0 && (g.BPP == 32 || g.BPP == 16) && g.Stride >= g.W*g.BPP/8
+}
+
+// castFBGeomFromInfo decodes struct fb_var_screeninfo and fb_fix_screeninfo as
+// the kernel lays them out on a little-endian machine. line_length follows an
+// unsigned long, so its offset depends on the pointer size.
+func castFBGeomFromInfo(v, fix []byte, ptrSize int) castFBGeom {
+	u := func(b []byte, off int) int {
+		if off < 0 || off+4 > len(b) {
+			return 0
+		}
+		return int(binary.LittleEndian.Uint32(b[off:]))
+	}
+	g := castFBGeom{
+		W: u(v, 0), H: u(v, 4), VW: u(v, 8), VH: u(v, 12),
+		XOff: u(v, 16), YOff: u(v, 20), BPP: u(v, 24),
+	}
+	lineOff := 44
+	if ptrSize == 8 {
+		lineOff = 48
+	}
+	g.Stride = u(fix, lineOff)
+	if g.Stride <= 0 && g.VW > 0 {
+		g.Stride = g.VW * g.BPP / 8
+	}
+	g.Layout = castLayoutBGRA
+	red, green, blue := u(v, 32), u(v, 44), u(v, 56)
+	if g.BPP == 32 && red%8 == 0 && green%8 == 0 && blue%8 == 0 &&
+		red <= 24 && green <= 24 && blue <= 24 && red != green && green != blue && red != blue {
+		g.Layout = castPixLayout{bpp: 4, r: red / 8, g: green / 8, b: blue / 8}
+	}
+	return g
 }
 
 // castParseInt reads one sysfs number ("32\n").
