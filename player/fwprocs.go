@@ -130,19 +130,6 @@ func fwProcLabel(comm string, argv []string, exe string) (string, bool) {
 	return launchRoomServerLabel(comm, argv, exe)
 }
 
-// fwProcsCommCandidate reports whether a process's name in the kernel (comm,
-// 15 characters at most) can be one of the processes above, so the scan reads
-// a command line only for these. Pure.
-func fwProcsCommCandidate(comm string) bool {
-	lower := strings.ToLower(strings.TrimSpace(comm))
-	for _, r := range fwProcExtraRules {
-		if closeAllRuleMatch(r, lower) {
-			return true
-		}
-	}
-	return launchRoomCommCandidate(comm)
-}
-
 // fwProcsLoadSaved reads the restart record an earlier pause wrote. Only
 // entries that are one of the processes JukaHub stops are kept.
 func fwProcsLoadSaved() []fwProcSaved {

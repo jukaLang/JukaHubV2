@@ -260,13 +260,6 @@ func captureScanRecordings(dirs []string) []captureRecording {
 	return found
 }
 
-func captureScan(config *Config) captureCollection {
-	return captureCollection{
-		pictures:   captureScanPictures(capturePictureDirs()),
-		recordings: captureScanRecordings(captureRecordingDirs(config)),
-	}
-}
-
 func captureRecordingAllowed(path string, dirs []string) (os.FileInfo, error) {
 	path = filepath.Clean(path)
 	allowed := false

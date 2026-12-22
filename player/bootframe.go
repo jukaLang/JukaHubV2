@@ -101,13 +101,6 @@ func bootFrameStart() {
 	}()
 }
 
-// bootFrameOnScreen reports a start whose launcher already put the boot frame
-// on the panel (JUKAHUB_BOOTFRAME=1): Home is showing, so the start should go
-// straight to it rather than play a hello over it.
-func bootFrameOnScreen() bool {
-	return jukaosNativeActive() && os.Getenv("JUKAHUB_BOOTFRAME") == "1"
-}
-
 // bootFrameLockOn reports a start that must not open on the kept Home picture:
 // a startup lock that is set (up or not), or a boot animation the player chose
 // (the picture would show Home, then the animation, then Home again).

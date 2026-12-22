@@ -56,11 +56,8 @@ package main
 
 import (
 	"encoding/binary"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -210,13 +207,6 @@ func memSwapSettingDetail(c *Config) string {
 	return "Room for the AI and big games on 1 GB: compressed memory, or a swap file on the card"
 }
 
-// memSwapSetStatus sets the row's line. Any goroutine.
-func memSwapSetStatus(s string) {
-	memSwap.mu.Lock()
-	memSwap.status = s
-	memSwap.mu.Unlock()
-}
-
 // memSwapTick starts the setup once, at the first poll memSwapQuietAfter
 // after start with no game on screen. The monitor's goroutine (memWatchTick);
 // the switch is read on the main thread, which owns the config.
@@ -272,12 +262,6 @@ func memSwapApply(on bool) {
 		defer memSwap.runMu.Unlock()
 		memSwapRun(memSwap.want.Load())
 	}()
-}
-
-// memSwapShouldStop tells a swap file's write to stop: the switch went off,
-// or a game took the screen (it needs the card and the memory).
-func memSwapShouldStop() bool {
-	return !memSwap.want.Load() || gameScreenSuspended()
 }
 
 // ── /proc/swaps and the credit ──────────────────────────────────────────
@@ -398,12 +382,6 @@ func memSwapPartResume(head []byte, length, page int64) (have, planned int64) {
 	return length / memSwapResumeStep * memSwapResumeStep, planned
 }
 
-// memSwapFileSizeMB is the swap file's size for a card with freeMB free: 0
-// when the card cannot spare it and memSwapReserveMB beside it. Pure.
-func memSwapFileSizeMB(freeMB uint64) uint64 {
-	return memSwapFileSizeMBFor(freeMB, deviceRAMMB())
-}
-
 // memSwapFileSizeMBFor picks the file size from free card space and RAM. A
 // 1 GB handheld gets the 3.8 GB file whenever the card can spare the reserve:
 // ARMSX2 and the other heavy cores can address far more than the device's
@@ -448,87 +426,4 @@ type memSwapState struct {
 	Zram       string `json:"zram,omitempty"`
 	Boot       string `json:"boot,omitempty"` // boot_id when Zram was set up
 	Swappiness int    `json:"swappinessBefore,omitempty"`
-}
-
-// memSwapDir is JukaHub's data folder ("" when unknown).
-func memSwapDir() string {
-	dir, err := P().DataDir()
-	if err != nil {
-		return ""
-	}
-	return dir
-}
-
-func memSwapLoadState() memSwapState {
-	var st memSwapState
-	if dir := memSwapDir(); dir != "" {
-		if data, err := os.ReadFile(filepath.Join(dir, memSwapStateName)); err == nil {
-			_ = json.Unmarshal(data, &st)
-		}
-	}
-	return st
-}
-
-func memSwapSaveState(st memSwapState) {
-	dir := memSwapDir()
-	if dir == "" {
-		return
-	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return
-	}
-	p := filepath.Join(dir, memSwapStateName)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		logWarn("mem", "swap: could not save %s: %v", memSwapStateName, err)
-		return
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
-		logWarn("mem", "swap: could not save %s: %v", memSwapStateName, err)
-	}
-}
-
-// memSwapSizeText is a size in kB for the row: "512 MB". Pure.
-func memSwapSizeText(kb uint64) string {
-	return memShort(kb * 1024)
-}
-
-// memSwapOnText is the row's line for active swap areas JukaHub set up
-// (ours) or found. Pure.
-func memSwapOnText(list []memSwapEntry, ours bool) string {
-	var total, zramKB, cardKB uint64
-	for _, e := range list {
-		total += e.sizeKB
-		if e.zram() {
-			zramKB += e.sizeKB
-		} else {
-			cardKB += e.sizeKB
-		}
-	}
-	size := memSwapSizeText(total)
-	switch {
-	case !ours:
-		return fmt.Sprintf("Swap already on: %s", size)
-	case zramKB > 0 && cardKB > 0:
-		return fmt.Sprintf("On: %s compressed in RAM + %s swap file on the card", memSwapSizeText(zramKB), memSwapSizeText(cardKB))
-	case zramKB > 0:
-		return fmt.Sprintf("On: %s compressed in RAM (zram)", size)
-	}
-	return fmt.Sprintf("On: %s swap file on the card", size)
-}
-
-// memSwapOnlyZram reports a swap list made only of compressed RAM devices.
-// Pure.
-func memSwapOnlyZram(list []memSwapEntry) bool {
-	if len(list) == 0 {
-		return false
-	}
-	for _, e := range list {
-		if !e.zram() {
-			return false
-		}
-	}
-	return true
 }

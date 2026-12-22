@@ -16,7 +16,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -159,17 +158,4 @@ func uiStallDiagnostics() string {
 			s.At.Format("15:04:05"), s.Label, s.Duration.Round(time.Millisecond), s.StackHash))
 	}
 	return sb.String()
-}
-
-// uiStallStackHash returns a hash of the current main goroutine stack, for
-// tests that need a deterministic value.
-func uiStallStackHash() string {
-	return uiStallHash(uiStallStack())
-}
-
-// Sort stalls by duration descending (for diagnostics display).
-func sortStallsByDuration(s []uiStall) {
-	sort.Slice(s, func(i, j int) bool {
-		return s[i].Duration > s[j].Duration
-	})
 }

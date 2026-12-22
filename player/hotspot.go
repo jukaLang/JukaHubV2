@@ -35,7 +35,6 @@ package main
 import (
 	"crypto/rand"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"math/big"
 	"net"
@@ -67,10 +66,6 @@ const (
 	hotspotChannel   = 6
 	hotspotLeaseSecs = 12 * 60 * 60
 )
-
-// hotspotRunDir holds the configs, pid files and leases JukaHub writes. tmpfs
-// on the handheld, so a reboot (which also ends the processes) clears it.
-func hotspotRunDir() string { return filepath.Join(os.TempDir(), "jukahub-hotspot") }
 
 // hotspotStockConfs are where a firmware's own hostapd config can live; the
 // first that names an ssid gives the hotspot's defaults.
@@ -767,65 +762,10 @@ func hotspotWiFiQR(ssid, pass string) string {
 
 // ── Config files ─────────────────────────────────────────────────────────
 
-// hotspotHostapdConf is the hostapd config for a WPA2-PSK access point on
-// iface. ctrlDir enables hostapd_cli; ht adds 802.11n and WMM, which the retry
-// leaves out for a driver or an old hostapd that refuses them. Pure.
-func hotspotHostapdConf(iface, ssid, pass, ctrlDir string, ht bool) string {
-	var b strings.Builder
-	b.WriteString("# Written by JukaHub (hotspot.go); removed when the hotspot turns off.\n")
-	b.WriteString("interface=" + iface + "\n")
-	b.WriteString("driver=nl80211\n")
-	if ctrlDir != "" {
-		b.WriteString("ctrl_interface=" + ctrlDir + "\n")
-	}
-	// hostapd reads an ssid= value that starts with a quote (or P") as a
-	// quoted or printf string, so such a name goes as ssid2 in hex (hostapd
-	// 2.0 and later); every other name stays plain ssid=, which any hostapd
-	// reads.
-	if strings.HasPrefix(ssid, `"`) || strings.HasPrefix(ssid, `P"`) {
-		b.WriteString("ssid2=" + hex.EncodeToString([]byte(ssid)) + "\n")
-	} else {
-		b.WriteString("ssid=" + ssid + "\n")
-	}
-	b.WriteString("hw_mode=g\n")
-	b.WriteString("channel=" + strconv.Itoa(hotspotChannel) + "\n")
-	if ht {
-		b.WriteString("ieee80211n=1\n")
-		b.WriteString("wmm_enabled=1\n")
-	}
-	b.WriteString("auth_algs=1\n")
-	b.WriteString("ignore_broadcast_ssid=0\n")
-	b.WriteString("wpa=2\n")
-	b.WriteString("wpa_key_mgmt=WPA-PSK\n")
-	b.WriteString("rsn_pairwise=CCMP\n")
-	if len(pass) == 64 {
-		b.WriteString("wpa_psk=" + pass + "\n")
-	} else {
-		b.WriteString("wpa_passphrase=" + pass + "\n")
-	}
-	return b.String()
-}
-
 // hotspotPoolIP is the n-th address of the hotspot's /24.
 func hotspotPoolIP(n int) string {
 	ip := net.ParseIP(hotspotIP).To4()
 	return net.IPv4(ip[0], ip[1], ip[2], byte(n)).String()
-}
-
-// hotspotUdhcpdConf is busybox udhcpd's config: the pool, no router and no DNS
-// (there is no internet behind the hotspot, so a phone keeps its mobile data
-// for that), leases and pid file in the run dir. Pure.
-func hotspotUdhcpdConf(iface, dir string) string {
-	var b strings.Builder
-	b.WriteString("start " + hotspotPoolIP(hotspotPoolFirst) + "\n")
-	b.WriteString("end " + hotspotPoolIP(hotspotPoolLast) + "\n")
-	b.WriteString("interface " + iface + "\n")
-	b.WriteString("max_leases " + strconv.Itoa(hotspotPoolLast-hotspotPoolFirst+1) + "\n")
-	b.WriteString("lease_file " + filepath.Join(dir, "udhcpd.leases") + "\n")
-	b.WriteString("pidfile " + filepath.Join(dir, "udhcpd.pid") + "\n")
-	b.WriteString("opt subnet " + hotspotNetmask + "\n")
-	b.WriteString("opt lease " + strconv.Itoa(hotspotLeaseSecs) + "\n")
-	return b.String()
 }
 
 // ── Who has joined ───────────────────────────────────────────────────────
@@ -849,29 +789,6 @@ func hotspotParseARP(text, iface string) []hotspotClient {
 	}
 	hotspotSortClients(out)
 	return out
-}
-
-// hotspotParseDnsmasqLeases reads dnsmasq's lease file ("expiry mac ip
-// hostname clientid") into MAC → name; "*" means no name. Pure.
-func hotspotParseDnsmasqLeases(text string) map[string]string {
-	names := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 || f[3] == "*" {
-			continue
-		}
-		names[strings.ToLower(f[1])] = f[3]
-	}
-	return names
-}
-
-// hotspotNameClients fills each client's name from names (by MAC). Pure.
-func hotspotNameClients(clients []hotspotClient, names map[string]string) {
-	for i := range clients {
-		if n := strings.TrimSpace(names[clients[i].MAC]); n != "" && clients[i].Name == "" {
-			clients[i].Name = n
-		}
-	}
 }
 
 func hotspotSortClients(c []hotspotClient) {

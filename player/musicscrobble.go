@@ -903,13 +903,3 @@ func musicProxyVideoReport(addr string) proxyVideoReport {
 	}
 	return proxyVideoReport{}
 }
-
-// musicProxyVideoItem is the Jellyfin item id in a proxy video address, ""
-// for any other address. Pure.
-func musicProxyVideoItem(addr string) string {
-	ref := musicProxyVideoReport(addr)
-	if ref.Src != "jellyfin" {
-		return ""
-	}
-	return ref.ID
-}

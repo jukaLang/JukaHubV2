@@ -647,24 +647,6 @@ func (fe *FocusEngine) Persist(sceneName string) {
 	fe.persistFocus[sceneName] = fe.graph.Nodes[fe.current].Index
 }
 
-// Restore reloads persisted focus for the given scene name (no-op if graph not set).
-func (fe *FocusEngine) Restore(sceneName string) {
-	fe.mu.Lock()
-	defer fe.mu.Unlock()
-	if fe.graph == nil || len(fe.graph.Nodes) == 0 {
-		return
-	}
-	if persisted, ok := fe.persistFocus[sceneName]; ok {
-		for i, node := range fe.graph.Nodes {
-			if node.Index == persisted {
-				fe.current = i
-				return
-			}
-		}
-	}
-	fe.current = 0
-}
-
 // Clear removes all persisted focus state.
 func (fe *FocusEngine) Clear() {
 	fe.mu.Lock()

@@ -106,11 +106,6 @@ func ttsManagedPath() string {
 	return filepath.Join(P().RequiredDir(), ttsManagedDirName)
 }
 
-func ttsManagedVoice() (ttsLocalVoice, bool) {
-	v, _, ok := ttsManagedVoiceState()
-	return v, ok
-}
-
 // ttsManagedVoiceState is the installed voice, and whether it is the older,
 // slower Kristin (legacy: the faster Lessac is due, ttsRunVoiceUpgrade).
 // Lessac wins when both are there.

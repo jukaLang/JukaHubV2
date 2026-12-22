@@ -307,13 +307,6 @@ func raConfigUnset(cfg, key string) (string, bool) {
 
 // ── The pure scope rules ─────────────────────────────────────────────────
 
-// raScopePlan lists the edits a launch makes to one config: the values that
-// differ from what the file holds now, with what it holds (or that it holds
-// nothing) as the value to put back.
-func raScopePlan(cfg, path string, values []raScopeValue) []raScopeEdit {
-	return raScopePlanFormat(cfg, path, values, raFormatRetroArch)
-}
-
 // raScopePlanFormat is raScopePlan for one config syntax.
 func raScopePlanFormat(cfg, path string, values []raScopeValue, format raConfigFormat) []raScopeEdit {
 	var edits []raScopeEdit

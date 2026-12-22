@@ -28,23 +28,3 @@ func browserReadAloud(config *Config) bool {
 	showToast("Reading page aloud", ToastSuccess())
 	return true
 }
-
-// browserStopReading stops any ongoing speech.
-func browserStopReading() {
-	// Best-effort: TTS queue control is origin-scoped; speaking an empty
-	// string is a no-op, so we rely on the TTS engine's own stop. If a
-	// dedicated stop exists it is used here.
-}
-
-// Aliases
-func browserReadPageAloud(config *Config) bool {
-	return browserReadAloud(config)
-}
-
-func browserSpeakPage(config *Config) bool {
-	return browserReadAloud(config)
-}
-
-func browserReadAloudPage(config *Config) bool {
-	return browserReadAloud(config)
-}

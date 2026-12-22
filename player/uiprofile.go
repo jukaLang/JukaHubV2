@@ -25,6 +25,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 const (
@@ -74,7 +76,67 @@ func applyDeviceUIProfile(config *Config) bool {
 	if profile, label, ok := tvModeStartProfile(config, device); ok {
 		return applyScreenProfile(config, profile, label)
 	}
+	if applyPanelShapeProfile(config, device) {
+		return true
+	}
 	return applyUIProfileForDevice(config, device)
+}
+
+// applyPanelShapeProfile reconciles the model's canvas with the shape of the
+// display SDL actually draws on. A canvas whose aspect differs from the panel
+// is letterboxed: black bars above and below, or on the left and right. The
+// model can name the wrong family (a shared launcher image, JUKAHUB_DEVICE_MODEL)
+// while the display cannot lie about its own size, so the panel's family wins
+// here. TV mode Off on a model with a video output deliberately keeps its 4:3
+// canvas on a 16:9 screen (tvmode.go), and is left alone.
+func applyPanelShapeProfile(config *Config, device DeviceModel) bool {
+	modelProfile, ok := deviceScreenProfileFor(device)
+	if !ok || config == nil {
+		return false
+	}
+	// The framebuffer's own mode is the hardware answer; SDL's display mode
+	// is the fallback where there is no fbdev node (KMSDRM on the Smart Pro S).
+	panelW, panelH := readPanelSize()
+	if panelW <= 0 || panelH <= 0 {
+		if mode, err := sdl.GetCurrentDisplayMode(0); err == nil {
+			panelW, panelH = mode.W, mode.H
+		}
+	}
+	if panelW <= 0 || panelH <= 0 {
+		return false
+	}
+	if modelProfile.Compact && deviceHardware(device).VideoOut != "" && tvModeSetting(config) == tvModeOff {
+		return false
+	}
+	profile, ok := profileForPanelShape(modelProfile, panelW, panelH)
+	if !ok {
+		return false
+	}
+	label := fmt.Sprintf("display %dx%d does not match %s", panelW, panelH, deviceDisplayName(device))
+	return applyScreenProfile(config, profile, label)
+}
+
+// profileForPanelShape returns the canvas profile for the display's own shape
+// when it contradicts the model's profile: a 4:3 panel gets the compact canvas
+// and a 16:9 panel the wide one. It is false when both already agree.
+func profileForPanelShape(modelProfile deviceScreenProfile, panelW, panelH int32) (deviceScreenProfile, bool) {
+	if modelProfile.Compact {
+		if !panelIsSixteenNine(panelW, panelH) {
+			return deviceScreenProfile{}, false
+		}
+		return deviceScreenProfile{
+			NativeW: panelW, NativeH: panelH,
+			CanvasW: uiCanvasWideWidth, CanvasH: uiCanvasWideHeight,
+		}, true
+	}
+	if !panelIsFourThree(panelW, panelH) {
+		return deviceScreenProfile{}, false
+	}
+	return deviceScreenProfile{
+		NativeW: panelW, NativeH: panelH,
+		CanvasW: uiCanvasCompactW, CanvasH: uiCanvasCompactH,
+		Compact: true,
+	}, true
 }
 
 // applyUIProfileForDevice is the testable core of applyDeviceUIProfile.
@@ -93,7 +155,21 @@ func applyUIProfileForDevice(config *Config, device DeviceModel) bool {
 // model did. Only the shipped 16:9 design is remapped — a canvas that is
 // already 4:3 or narrower is left exactly as authored.
 func applyPanelCanvas(config *Config, panelW, panelH int32) bool {
-	if config == nil || !panelIsFourThree(panelW, panelH) {
+	if config == nil {
+		return false
+	}
+	// A 16:9 panel (Smart Pro / Smart Pro S, or a TV on a Brick Pro's
+	// USB-C port) gets the wide canvas instead of staying on a saved compact
+	// one: otherwise the UI is letterboxed with black bars on the sides.
+	if panelIsSixteenNine(panelW, panelH) {
+		profile, ok := deviceScreenProfileFor(DeviceTrimuiSmartPro)
+		if !ok {
+			return false
+		}
+		return applyScreenProfile(config, profile,
+			fmt.Sprintf("panel %dx%d (16:9, device not identified)", panelW, panelH))
+	}
+	if !panelIsFourThree(panelW, panelH) {
 		return false
 	}
 	if designW, designH := canvasDimensionsOf(config); designW > 0 && designH > 0 {
@@ -118,6 +194,15 @@ func panelIsFourThree(w, h int32) bool {
 	}
 	diff := float64(w)/float64(h) - 4.0/3.0
 	return diff > -0.0134 && diff < 0.0134
+}
+
+// panelIsSixteenNine reports whether a panel is 16:9 within 1% of rounding.
+func panelIsSixteenNine(w, h int32) bool {
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	diff := float64(w)/float64(h) - 16.0/9.0
+	return diff > -0.018 && diff < 0.018
 }
 
 // canvasDimensionsOf is the design size the config declares, falling back to

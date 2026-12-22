@@ -124,14 +124,6 @@ func (w *pmSplashWatch) stop() (int, string) {
 	return w.kind, w.note
 }
 
-// set records what the watch did (and keeps it for the reports).
-func (w *pmSplashWatch) set(kind int, note string) {
-	w.mu.Lock()
-	w.kind, w.note = kind, note
-	w.mu.Unlock()
-	pmSplashRecord(kind, note)
-}
-
 // pmSplashRecord keeps what JukaHub did about a splash and logs it.
 func pmSplashRecord(kind int, note string) {
 	if kind == pmSplashNone || note == "" {
@@ -291,23 +283,6 @@ type portOrphan struct {
 	outKids   int
 }
 
-// portSameProcs reports whether two picks name the same processes. Pure.
-func portSameProcs(a, b []closeAllProc) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	seen := make(map[closeAllProc]bool, len(a))
-	for _, p := range a {
-		seen[closeAllProc{pid: p.pid, start: p.start}] = true
-	}
-	for _, p := range b {
-		if !seen[closeAllProc{pid: p.pid, start: p.start}] {
-			return false
-		}
-	}
-	return true
-}
-
 // portOrphanPick decides, all or nothing, what to end once a launcher has
 // ended: every process left must be a helper (portHelperLabel) whose own
 // children here are helpers too, or a shell with children here that all are
@@ -370,18 +345,6 @@ func portOrphanPick(left []portOrphan) ([]closeAllProc, []string) {
 	return procs, labels
 }
 
-// pmDisplayDevice reports a device file a program draws through: the
-// framebuffer, DRM/KMS, a GPU driver's own node (PowerVR on the A133, Mali,
-// Vivante) or Allwinner's display engine. Pure.
-func pmDisplayDevice(p string) bool {
-	for _, pre := range []string{"/dev/fb", "/dev/dri/", "/dev/pvr", "/dev/mali", "/dev/galcore", "/dev/disp"} {
-		if strings.HasPrefix(p, pre) {
-			return true
-		}
-	}
-	return false
-}
-
 // pmFdInfoCloexec reports a /proc/PID/fdinfo text whose flags have
 // O_CLOEXEC. Unreadable flags count as not close-on-exec. Pure.
 func pmFdInfoCloexec(info []byte) bool {
@@ -392,21 +355,6 @@ func pmFdInfoCloexec(info []byte) bool {
 		}
 	}
 	return false
-}
-
-// pmLaunchProcName is a short name for a program of a launch, for the notes:
-// pugwash for PortMaster's menu (it runs as python3 ./pugwash), else its
-// name. Pure.
-func pmLaunchProcName(comm string, argv []string) string {
-	for i, a := range argv {
-		if i > 3 {
-			break
-		}
-		if b := pmProcBase(a); b == "pugwash" || b == "pugwash.py" {
-			return "PortMaster's menu (pugwash)"
-		}
-	}
-	return setOr(comm, "a program")
 }
 
 // portOrphanNote is the launch log's and JukaHub log's line for helpers

@@ -650,17 +650,6 @@ func homeTitleAlias(title string) HomeFocusID {
 	return ""
 }
 
-func (h *HomeLayout) CurrentItem() HomeItem {
-	if h == nil {
-		return HomeItem{}
-	}
-	return h.Items[h.Focus.Current()]
-}
-
-func (h *HomeLayout) CurrentAction() HomeAction {
-	return h.CurrentItem().Action
-}
-
 // Move moves focus in the given direction. The hand-tuned graph
 // (homeFocusGraph) describes the dashboard composition; the Hero grid
 // arrangement puts the same cards in other cells, so there a step inside the

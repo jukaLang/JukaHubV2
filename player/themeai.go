@@ -68,6 +68,7 @@ type themeAISpec struct {
 	FocusRing     string `json:"focusRing"`
 	FocusRing2    string `json:"focusRing2"`
 	TextScale     *int   `json:"textScale"`
+	BubbleStyle   string `json:"bubbleStyle"`
 	Reset         bool   `json:"reset"`
 }
 
@@ -105,7 +106,7 @@ func themeAISystemPrompt() string {
 	b.WriteString("The theme object may contain any of these keys: ")
 	b.WriteString(`preset (built-in look id), name, summary, background, surface, surfaceAlt, surfaceRaised, text, textSecondary, textTertiary, accent, focus, button, label, input, borderSubtle, borderDefault, borderFocus, bloom, bloom2, success, warning, danger, info (all #rrggbb colours), overlay (#rrggbb or #rrggbbaa), `)
 	b.WriteString(`layout ("tabs","dashboard","grid","carousel","widgets"), carousel ("hub","ps4","ps1","ps2","ps3","psp","ios","android","strip","switch","text","library"), `)
-	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), reset (true restores the default theme). `)
+	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), bubbleStyle ("rounded", "square", "soft", "pill"), reset (true restores the default theme). `)
 	b.WriteString("Leave out anything the user did not ask to change; to change many things at once, set every key the user asks for in one answer. ")
 	b.WriteString("A bare theme object without the reply wrapper is also accepted. ")
 	b.WriteString("Built-in preset ids: ")
@@ -1037,8 +1038,22 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if spec.TextScale != nil {
 		themeAISetTextScale(config, *spec.TextScale)
 	}
+	if spec.BubbleStyle != "" {
+		style := strings.ToLower(strings.TrimSpace(spec.BubbleStyle))
+		switch style {
+		case "rounded", "square", "soft", "pill":
+			config.Variables.Custom["chatBubbleStyle"] = style
+		}
+	}
 
 	var parts []string
+	if spec.BubbleStyle != "" {
+		style := strings.ToLower(strings.TrimSpace(spec.BubbleStyle))
+		switch style {
+		case "rounded", "square", "soft", "pill":
+			parts = append(parts, "bubbles "+style)
+		}
+	}
 	parts = append(parts, "Applied "+file.Name)
 	if baseName != themeAIThemeID && baseName != "" {
 		parts = append(parts, "based on "+base.Name)

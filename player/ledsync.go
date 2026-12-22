@@ -227,16 +227,6 @@ func hsvToRGB(h, s, v float64) (uint8, uint8, uint8) {
 	return uint8(math.Round(r * 255)), uint8(math.Round(g * 255)), uint8(math.Round(b * 255))
 }
 
-// ledColorFor turns one audio sample into the colour the LEDs should show. A
-// silent sample is black, which the writer treats as "off". Pure.
-func ledColorFor(level, hz float64) (uint8, uint8, uint8) {
-	if level <= 0 {
-		return 0, 0, 0
-	}
-	// Keep a floor of 25% so a quiet passage still shows its band colour.
-	return hsvToRGB(hueForFrequency(hz), 1, 0.25+0.75*level)
-}
-
 const (
 	// ledMusicRest is the Music mode's glow with nothing playing. The mode
 	// used to go dark between sounds, so every menu click lit the sticks for

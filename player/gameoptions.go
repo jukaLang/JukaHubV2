@@ -34,7 +34,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 )
@@ -465,35 +464,6 @@ func parseGameEnv(text string) (map[string]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// validateGameEnv reports whether text parses as a valid environment field.
-func validateGameEnv(text string) error {
-	_, err := parseGameEnv(text)
-	return err
-}
-
-// gameEnvString turns a parsed environment map back into the field's text form,
-// sorted by name, for storage and display.
-func gameEnvString(env map[string]string) string {
-	if len(env) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(env))
-	for name := range env {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var b strings.Builder
-	for _, name := range names {
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(name)
-		b.WriteByte('=')
-		b.WriteString(env[name])
-	}
-	return b.String()
 }
 
 // normaliseGameOptions trims and validates what came from a file or the panel.

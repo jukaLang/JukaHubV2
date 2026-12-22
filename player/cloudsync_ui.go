@@ -74,16 +74,6 @@ func cloudShortURL(u string) string {
 	return strings.TrimPrefix(u, "www.")
 }
 
-// cloudShortClientID is a client ID short enough for a row: its project
-// number and the first letters after it.
-func cloudShortClientID(id string) string {
-	id = strings.TrimSuffix(id, gdriveClientIDSuffix)
-	if len(id) > 22 {
-		id = id[:22] + "…"
-	}
-	return id
-}
-
 // cloudDrawSignInCard draws the code, the address and the QR code.
 func cloudDrawSignInCard(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame tbxFrame, top, y int32) int32 {
 	const qrSide = 196

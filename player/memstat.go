@@ -115,5 +115,8 @@ func memoryReportLine() string {
 	if used, total, ok := sysToolMemory(); ok && total > used {
 		parts = append(parts, "system "+memShort(total-used)+" free of "+memShort(total))
 	}
+	if peak := peakRSSMB(); peak > 0 {
+		parts = append(parts, fmt.Sprintf("peak RSS %d MB", peak))
+	}
 	return "memory: " + strings.Join(parts, ", ")
 }

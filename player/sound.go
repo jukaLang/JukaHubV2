@@ -619,14 +619,6 @@ func bootSfxScale(pcm []byte, level int) []byte {
 	return out
 }
 
-// bootSfxPlayPcm queues one UI sound already rendered (mono S16 at the device's
-// rate) at the user's volume, through the same queue, level, TTS mix and LED
-// sync as the synthesized tocks — so a sound chosen from the family plays
-// exactly like an error or success tock does.
-func bootSfxPlayPcm(pcm []byte) {
-	bootSfxPlayPcmAt(pcm, bootSfxVolume())
-}
-
 // bootSfxPlayPcmAt is bootSfxPlayPcm at a level of its own: the shared queue,
 // level, TTS mix and LED sync, scaled to percent of full scale.
 func bootSfxPlayPcmAt(pcm []byte, percent int) {

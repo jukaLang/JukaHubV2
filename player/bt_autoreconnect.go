@@ -78,15 +78,6 @@ func startBluetoothAutoReconnect() {
 	btAuto.once.Do(func() { go btAutoLoop() })
 }
 
-// btAutoKick starts a fresh set of rounds (the radio was just switched on
-// from Quick Settings, for instance). Never blocks.
-func btAutoKick() {
-	select {
-	case btAutoKicks <- struct{}{}:
-	default:
-	}
-}
-
 // btAutoNotePage is called by every frame of the Bluetooth page.
 func btAutoNotePage() { btAutoPageAt.Store(time.Now().UnixNano()) }
 

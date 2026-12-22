@@ -173,17 +173,6 @@ func startPartyBeacon(info func() (partyBeaconInfo, bool)) (*partyBeacon, error)
 	return b, nil
 }
 
-// Port is the UDP port the beacon listens on.
-func (b *partyBeacon) Port() int {
-	if b == nil || b.conn == nil {
-		return 0
-	}
-	if ua, ok := b.conn.LocalAddr().(*net.UDPAddr); ok {
-		return ua.Port
-	}
-	return 0
-}
-
 func (b *partyBeacon) serve() {
 	defer close(b.done)
 	buf := make([]byte, 64)

@@ -134,18 +134,6 @@ func (m *sceneWorkManager) shutdown() {
 	}
 }
 
-// wait blocks until every task of the active generation has returned. The
-// event loop never calls it; it exists for shutdown tests and for code that
-// needs to observe completion.
-func (m *sceneWorkManager) wait() {
-	m.mu.Lock()
-	gen := m.current
-	m.mu.Unlock()
-	if gen != nil {
-		gen.wg.Wait()
-	}
-}
-
 // ── Global entry points ────────────────────────────────────────────────
 
 // enterSceneWork starts the task scope for a newly active scene.

@@ -121,16 +121,3 @@ func browserSavePageOfflineAction(config *Config) bool {
 	showToast("Saved offline: "+filepath.Base(path), ToastSuccess())
 	return true
 }
-
-// Aliases
-func browserSaveOfflinePage(v interface{}, dir ...string) (string, error) {
-	return browserSavePageOffline(v, dir...)
-}
-
-func browserSavePageForOffline(v interface{}, dir ...string) (string, error) {
-	return browserSavePageOffline(v, dir...)
-}
-
-func browserOfflineSave(v interface{}, dir ...string) (string, error) {
-	return browserSavePageOffline(v, dir...)
-}

@@ -20,18 +20,6 @@ func otherVideosOpen(site videoSite) {
 	siteVideosOpen(site)
 }
 
-// otherVideosOpenSearch and otherVideosOpenPlay make a typed domain behave
-// like a video service: its own search and its own play field.
-func otherVideosOpenSearch(site videoSite) {
-	otherVideosSite = site
-	vkOpenVideoSearch()
-}
-
-func otherVideosOpenPlay(site videoSite) {
-	otherVideosSite = site
-	vkOpenOtherVideosPlay()
-}
-
 // otherVideosPlaceholder is the keyboard's field hint.
 func otherVideosPlaceholder() string {
 	if host := strings.TrimSpace(otherVideosSite.Host); host != "" {
@@ -102,27 +90,6 @@ func otherVideosSearchHost() string {
 		return host
 	}
 	return videoLastDomain(appConfig)
-}
-
-// otherVideosSearchSubmit opens a site's own search in the browser. The
-// query is typed on the virtual keyboard, not baked into a settings list.
-func otherVideosSearchSubmit(raw string) {
-	query := strings.TrimSpace(raw)
-	if query == "" {
-		return
-	}
-	if !IsOnline() {
-		ShowToast("Connect to the internet to search", ToastKindWarning)
-		return
-	}
-	link := otherVideosSearchURL(otherVideosSearchHost(), query)
-	if link == "" {
-		ShowToast("Pick a site first, or type its domain in Other Videos", ToastKindInfo)
-		return
-	}
-	if !browserOpenURL(appConfig, link) {
-		ShowToast("Could not open the video site in the browser", ToastKindError)
-	}
 }
 
 // otherVideosPlaySubmit plays a pasted link without saving it first.

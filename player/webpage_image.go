@@ -343,15 +343,6 @@ func webSrcsetHasWidth(srcset string) bool {
 	return false
 }
 
-// webSizesLength resolves one entry of an img sizes attribute. The reader has
-// a real CSS viewport for media queries, so viewport units can be used here
-// even though the styled reader's layout rejects them elsewhere. calc() is
-// evaluated with those same viewport dimensions, not merely stripped down to
-// its px/em operands.
-func webSizesLength(value string, vw, vh float64) (float64, bool) {
-	return webSizesLengthIn(value, vw, vh, vw, vh)
-}
-
 // webSizesLengthIn is webSizesLength with the dimensions of the nearest query
 // container. With no container, callers pass the viewport, which is the CSS
 // fallback for container-relative units.
@@ -450,14 +441,6 @@ func webSizesEntry(entry string) (condition, value string, ok bool) {
 		}
 	}
 	return "", "", false
-}
-
-// webSizesTarget picks the rendered image width from a sizes attribute: the
-// first media condition that matches wins, and a bare length is the fallback
-// when no condition does. Zero means no usable size was supplied.
-// Test seam (ARCH-8): only tests call it.
-func webSizesTarget(sizes string, vw, vh float64) float64 {
-	return webSizesTargetIn(sizes, vw, vh, vw, vh)
 }
 
 // webSizesTargetIn evaluates sizes with viewport dimensions for media
@@ -2077,13 +2060,6 @@ func webObjectPositionFraction(value string, boxW, boxH int32) (float64, float64
 		}
 	}
 	return x, y
-}
-
-// webObjectFitBox fits a source size inside a box for contain. The returned
-// rectangle is centred, so a wide photo leaves equal bars above and below.
-// Test seam (ARCH-8): only tests call it.
-func webObjectFitBox(box sdl.Rect, tw, th int32, cover bool) sdl.Rect {
-	return webObjectFitBoxAt(box, tw, th, cover, 0.5, 0.5)
 }
 
 func webObjectFitBoxAt(box sdl.Rect, tw, th int32, cover bool, posX, posY float64) sdl.Rect {

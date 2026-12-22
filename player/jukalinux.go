@@ -695,14 +695,6 @@ func jlxNavByID(id string) (jlxHit, bool) {
 	return jlxHit{}, false
 }
 
-func jlxFocusExists() bool {
-	if jlx.focusID == "" {
-		return false
-	}
-	_, ok := jlxNavByID(jlx.focusID)
-	return ok
-}
-
 func jlxSetFocus(id string) {
 	if id == "" || id == jlx.focusID {
 		return
@@ -712,15 +704,6 @@ func jlxSetFocus(id string) {
 	}
 	jlx.focusID = id
 	PlayNavSound()
-}
-
-func jlxFirstNav(prefix string) string {
-	for _, h := range jlx.nav {
-		if prefix == "" || strings.HasPrefix(h.id, prefix) {
-			return h.id
-		}
-	}
-	return ""
 }
 
 // jlxNavScope is which controls the D-pad may reach right now: the open
@@ -1109,19 +1092,6 @@ func jlxSetFocusDefault() {
 	if w := jlxActiveWindow(); w != nil {
 		jlx.focusID = w.focus
 	}
-}
-
-func jlxOpenAgain(config *Config) {
-	jlxNotifyLive.Store(true)
-	jlx.startOpen = false
-	jlx.taskView = false
-	jlx.notifyPanel = false
-	jlx.controlCenter = false
-	jlx.screen = jlxScreenDesktop
-	jlxRefreshApps(config)
-	jlxSetFocusDefault()
-	jlxNotice(jlxName()+" shell restarted", false)
-	PlaySuccessSound()
 }
 
 func jlxSaveState() {

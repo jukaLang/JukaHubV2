@@ -278,19 +278,3 @@ func toolsShowInFiles(config *Config, path string, dir bool) {
 	}
 	chatShowInFiles(config, path)
 }
-
-// toolsPagesTone is the pill tone of a row whose work is running, failed,
-// warned or passed (in that order of precedence), or neutral.
-func toolsPagesTone(ok, warn, bad, busy bool) tbxTone {
-	switch {
-	case busy:
-		return tbxToneAccent
-	case bad:
-		return tbxToneBad
-	case warn:
-		return tbxToneWarn
-	case ok:
-		return tbxToneGood
-	}
-	return tbxToneNeutral
-}

@@ -877,23 +877,6 @@ func dlLibraryFindPath(path string) (dlLibraryEntry, bool) {
 	return dlLibraryEntry{}, false
 }
 
-// dlLibrarySourceSet returns the match keys of every page downloaded as a
-// video, for a view that badges many video cards at once.
-func dlLibrarySourceSet() map[string]bool {
-	dlLibrary.mu.Lock()
-	defer dlLibrary.mu.Unlock()
-	set := make(map[string]bool, len(dlLibrary.entries))
-	for _, e := range dlLibrary.entries {
-		if !e.Video {
-			continue
-		}
-		if key := dlLibraryKey(e.Source); key != "" {
-			set[key] = true
-		}
-	}
-	return set
-}
-
 // dlLibraryAdd records a finished file, newest first. A row for the same path
 // is replaced (a download saved over an older one of the same name).
 func dlLibraryAdd(e dlLibraryEntry) {

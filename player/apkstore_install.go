@@ -5,7 +5,6 @@ package main
 // been checked. The APK remains on the card; Games uses that file directly.
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -49,23 +48,4 @@ func apkStoreCheckInstall(e apkStoreCatalogEntry, info apkStoreInfo) error {
 		return errors.New("the APK has no native entry library")
 	}
 	return nil
-}
-
-// apkStoreInstallCatalogAPK downloads an APK with the catalogue's SHA-256,
-// inspects the actual package and creates the Games profile. A compatibility
-// failure leaves the verified APK in Your APKs so the user can inspect it.
-func apkStoreInstallCatalogAPK(ctx context.Context, e apkStoreCatalogEntry) (apkStoreInfo, GameProfile, error) {
-	if !e.installable() || !apkStoreCatalogDownloadValid(e) {
-		return apkStoreInfo{}, GameProfile{}, errors.New("this store entry has no verified native APK to install")
-	}
-	path, err := apkStoreDownload(ctx, e)
-	if err != nil {
-		return apkStoreInfo{}, GameProfile{}, err
-	}
-	info := apkStoreAnalyze(path, true)
-	if err := apkStoreCheckInstall(e, info); err != nil {
-		return info, GameProfile{}, err
-	}
-	p, err := apkStoreAddProfile(info)
-	return info, p, err
 }

@@ -35,14 +35,6 @@ package main
 // while a game runs, so the two never meet.
 
 import (
-	"bytes"
-	"errors"
-	"fmt"
-	"image"
-	"image/png"
-	"io"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -235,25 +227,6 @@ func menuShotDrainNotices() {
 	}
 }
 
-// gameShotTell reports a game's screenshot: into the "While you were
-// playing" summary while the game still has the screen, else (it ended
-// while the file was written) as a toast of its own. Any goroutine.
-func gameShotTell(path string, err error) {
-	kind := awayKindScreenshot
-	if err != nil {
-		kind = awayKindScreenshotFailed
-	}
-	if gameScreenSuspended() {
-		noteAwayEvent(kind, filepath.Base(path))
-		return
-	}
-	if err != nil {
-		menuShotNotice("Game screenshot not saved: "+err.Error(), ToastKindError)
-		return
-	}
-	// Saved: the preview card shows the picture itself (shotpreview.go).
-}
-
 // ── A game's screenshot: the framebuffer ─────────────────────────────────
 
 // gameShotLive is what the pad watcher's goroutine needs from the config and
@@ -276,136 +249,4 @@ func gameShotSync(config *Config) {
 type gameShotFrame struct {
 	raw  []byte
 	geom castFBGeom
-}
-
-// gameShotGrab reads the picture on the panel now into buf (grown as needed).
-// The pad watcher's goroutine.
-func gameShotGrab(buf []byte) (gameShotFrame, error) {
-	f, err := os.Open(castFBDevice)
-	if err != nil {
-		return gameShotFrame{}, err
-	}
-	defer f.Close()
-	geom, err := castProbeFB(f, int(gameShotLive.canvasW.Load()), int(gameShotLive.canvasH.Load()))
-	if err != nil {
-		return gameShotFrame{}, err
-	}
-	bpp := geom.BPP / 8
-	need := geom.Stride*(geom.H-1) + geom.W*bpp
-	if need <= 0 {
-		return gameShotFrame{}, errors.New("the framebuffer has no pixels")
-	}
-	if cap(buf) < need {
-		buf = make([]byte, need)
-	}
-	buf = buf[:need]
-	x, y := castFBPan(f, geom)
-	n, err := f.ReadAt(buf, int64(y)*int64(geom.Stride)+int64(x*bpp))
-	if n < need {
-		if n == 0 {
-			if err == nil || errors.Is(err, io.EOF) {
-				err = errors.New("the framebuffer read returned nothing")
-			}
-			return gameShotFrame{}, err
-		}
-		clear(buf[n:])
-	}
-	return gameShotFrame{raw: buf, geom: geom}, nil
-}
-
-// gameShotImage turns a framebuffer picture into an upright RGBA image.
-func gameShotImage(fr gameShotFrame, deg, canvasW, canvasH int) (*image.RGBA, error) {
-	g := fr.geom
-	w, h := g.W, g.H
-	if w <= 0 || h <= 0 || len(fr.raw) < g.Stride*(h-1)+w*(g.BPP/8) {
-		return nil, errors.New("the picture has no pixels")
-	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	if g.BPP == 16 {
-		castRGB565ToRGBA(img.Pix, fr.raw, w, h, g.Stride)
-	} else {
-		lay := g.Layout
-		if lay.bpp != 4 {
-			lay = castLayoutBGRA
-		}
-		for y := 0; y < h; y++ {
-			row := fr.raw[y*g.Stride : y*g.Stride+w*4]
-			out := img.Pix[y*img.Stride : y*img.Stride+w*4]
-			for x := 0; x < w; x++ {
-				i := x * 4
-				out[i] = row[i+lay.r]
-				out[i+1] = row[i+lay.g]
-				out[i+2] = row[i+lay.b]
-				out[i+3] = 255
-			}
-		}
-	}
-	if deg < 0 {
-		deg = castAutoRotate(w, h, canvasW, canvasH)
-	}
-	switch deg {
-	case 90, 270:
-		turned := image.NewRGBA(image.Rect(0, 0, h, w))
-		castRotateRGBA(turned, img, deg)
-		return turned, nil
-	case 180:
-		turned := image.NewRGBA(image.Rect(0, 0, w, h))
-		castRotateRGBA(turned, img, deg)
-		return turned, nil
-	}
-	return img, nil
-}
-
-// gameShotSave writes a game's picture as a PNG, counts it for the toast
-// back in JukaHub and tells the app holding the panel to flash it. Its own
-// goroutine: it owns fr.
-func gameShotSave(fr gameShotFrame, at time.Time) {
-	var gen uint64 // the preview card's number (shotpreview.go)
-	fail := func(err error) {
-		shotPreviewFailed(gen)
-		logWarn("screenshot", "game screenshot not saved: %v", err)
-		playHaptic(hapticErrorPulse)
-		gameShotTell("", err)
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			fail(fmt.Errorf("%v", r))
-		}
-	}()
-	img, err := gameShotImage(fr, int(gameShotLive.rotate.Load()),
-		int(gameShotLive.canvasW.Load()), int(gameShotLive.canvasH.Load()))
-	if err != nil {
-		fail(err)
-		return
-	}
-	// The preview card waits for JukaHub to have the screen again: nothing
-	// of JukaHub's is drawn while the game runs. The flash does not wait —
-	// it is drawn by the app on the panel itself (shotFlashNotify).
-	maxW, maxH := shotThumbLimits(gameShotLive.canvasW.Load(), gameShotLive.canvasH.Load())
-	gen = shotPreviewPark(shotThumb(img.Pix, img.Stride, img.Rect.Dx(), img.Rect.Dy(), maxW, maxH))
-	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&buf, img); err != nil {
-		fail(err)
-		return
-	}
-	path, err := screenshotPath(gameScreenshotPrefix(), at)
-	if err == nil {
-		err = os.WriteFile(path, buf.Bytes(), 0o644)
-	}
-	if err != nil {
-		fail(err)
-		return
-	}
-	trophyEvent(tkScreenshot)
-	playHaptic(hapticSuccessPulse)
-	logInfo("screenshot", "saved the game's screen to %s", path)
-	shotPreviewSaved(gen, path)
-	// The panel still belongs to the app, so the confirmation is drawn into
-	// the app's own frame: JukaHub announces the path and the runtime
-	// flashes it (launchscripts_linux.go shotFlashNotify, androidrt
-	// src/shotflash.c). The preview card keeps waiting for JukaHub to have
-	// the screen back.
-	shotFlashNotify(path)
-	gameShotTell(path, nil)
 }

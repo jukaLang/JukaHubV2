@@ -333,7 +333,7 @@ func qsRefreshAvailability() {
 		qsActionLowPower:           true,
 		qsActionReducedMotion:      true,
 		qsActionQuiet:              true,
-		qsActionFullscreen:         true,
+		qsActionFullscreen:         !P().IsHandheld(), // the Settings row is hidden on handhelds too
 		qsActionNetplay:            true,
 		qsActionMagnifier:          true,
 		qsActionReduceTransparency: true,

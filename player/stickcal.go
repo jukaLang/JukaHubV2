@@ -338,32 +338,6 @@ func stickNavLimit(cal stickCal) float64 {
 	return cal.DZ + stickNavThreshold*(cal.Reach-cal.DZ)
 }
 
-// stickNavButton is the D-pad direction one left-stick axis value points to,
-// measured from where the stick rests, past stickNavLimit.
-func stickNavButton(config *Config, axis uint8, value int16) (uint8, bool) {
-	if axis != sdl.CONTROLLER_AXIS_LEFTX && axis != sdl.CONTROLLER_AXIS_LEFTY {
-		return 0, false
-	}
-	cal := stickCalFor(config, stickLeft)
-	centre := cal.CX
-	if axis == sdl.CONTROLLER_AXIS_LEFTY {
-		centre = cal.CY
-	}
-	d := stickNorm(value) - centre
-	limit := stickNavLimit(cal)
-	switch {
-	case d > limit && axis == sdl.CONTROLLER_AXIS_LEFTX:
-		return sdl.CONTROLLER_BUTTON_DPAD_RIGHT, true
-	case d < -limit && axis == sdl.CONTROLLER_AXIS_LEFTX:
-		return sdl.CONTROLLER_BUTTON_DPAD_LEFT, true
-	case d > limit:
-		return sdl.CONTROLLER_BUTTON_DPAD_DOWN, true
-	case d < -limit:
-		return sdl.CONTROLLER_BUTTON_DPAD_UP, true
-	}
-	return 0, false
-}
-
 // stickNavDirection is the direction the left stick is pushed right now, from
 // its latest axis samples and calibration. It is 0,0 at rest or inside the
 // step threshold, and follows the axis pushed further past the threshold when

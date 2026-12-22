@@ -115,17 +115,6 @@ func homeStillFrameCapture(renderer *sdl.Renderer, config *Config) {
 	homeStill.kind = kind
 }
 
-// homeStillFrameReset drops the cached frame (theme, canvas or renderer
-// changes).
-func homeStillFrameReset() {
-	homeStill.valid = false
-	homeStill.kind = quietScreenNone
-	homeStill.tex = nil
-	homeStill.texW, homeStill.texH = 0, 0
-	homeStill.pix = nil
-	quietOverlay.armed = false
-}
-
 // homeStillDirty is set by any goroutine that must force a redraw (a toast
 // from a worker, a settings change). It exists because homeStill.valid belongs
 // to the frame loop: a worker writing it directly was a data race under -race.

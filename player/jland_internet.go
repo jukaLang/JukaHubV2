@@ -38,20 +38,6 @@ var jlandInternet struct {
 	port int
 }
 
-// jlandInternetActive reports whether this device's own relay is up.
-func jlandInternetActive() bool {
-	jlandInternet.mu.Lock()
-	defer jlandInternet.mu.Unlock()
-	return jlandInternet.on
-}
-
-// jlandInternetLink is the public address of the relay ("" while off).
-func jlandInternetLink() string {
-	jlandInternet.mu.Lock()
-	defer jlandInternet.mu.Unlock()
-	return jlandInternet.url
-}
-
 // jlandInternetPossible reports whether this device could publish a relay:
 // it needs the Tailscale command line the funnel runs through.
 func jlandInternetPossible() bool {

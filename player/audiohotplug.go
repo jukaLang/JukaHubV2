@@ -141,12 +141,6 @@ func audioHotplugFollowSoon() {
 	}()
 }
 
-// audioFollowSystemDefault reopens every open output on the system's default
-// playback device.
-func audioFollowSystemDefault() {
-	audioFollowSystemDefaultOnce(true)
-}
-
 // audioFollowSystemDefaultOnce reopens every open output on the system's
 // default playback device and reports whether every output moved (or there
 // was nothing to move). A new device opens before its old one closes, so a

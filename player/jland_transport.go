@@ -1124,9 +1124,3 @@ func (c *jlandClient) Err() string {
 	defer c.mu.Unlock()
 	return c.lastErr
 }
-
-func (c *jlandClient) LastOK() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lastOK
-}

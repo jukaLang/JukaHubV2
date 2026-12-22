@@ -441,19 +441,6 @@ func sessionScreenTimeoutOverride() (d time.Duration, never bool, ok bool) {
 	return d, d <= 0, true
 }
 
-// sessionEffectiveScreensaverTimeout applies the session screen-timeout action
-// to the configured base timeout. allow=false means no timeout (never).
-func sessionEffectiveScreensaverTimeout(base time.Duration) (time.Duration, bool) {
-	d, never, ok := sessionScreenTimeoutOverride()
-	if !ok {
-		return base, base > 0
-	}
-	if never || d <= 0 {
-		return 0, false
-	}
-	return d, true
-}
-
 func sessionSuspendBlocked() bool {
 	sessionPolicy.mu.Lock()
 	defer sessionPolicy.mu.Unlock()

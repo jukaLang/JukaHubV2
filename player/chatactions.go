@@ -653,11 +653,6 @@ func chatLikeCount(msg ChatMessage) int {
 	return msg.Likes
 }
 
-// chatMessageLiked reports whether this device has liked msg.
-func chatMessageLiked(msg ChatMessage) bool {
-	return msg.Liked
-}
-
 // chatToggleLike flips this device's like on a message and keeps the count in
 // step. It accepts flexible arguments: an id, a ChatMessage, an index, or a
 // tab followed by one of those. It reports whether the message was found.
@@ -739,83 +734,6 @@ func chatReactionLine(msg ChatMessage) string {
 		}
 	}
 	return strings.Join(parts, " · ")
-}
-
-// chatLikeMessage likes (toggles) a message. Flexible arguments, see
-// chatLikeResolve.
-func chatLikeMessage(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// chatLikeMessageTab is an alias that names the tab explicitly.
-func chatLikeMessageTab(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// likeChatMessage is another spelling callers and tests may use.
-func likeChatMessage(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// likeChatMessageTab is another spelling callers and tests may use.
-func likeChatMessageTab(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// chatLikeMessageByID finds a message by id in the active tab and likes it.
-func chatLikeMessageByID(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// chatLike is a short alias.
-func chatLike(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// likeMessage is a short alias.
-func likeMessage(args ...any) bool {
-	return chatToggleLike(args...)
-}
-
-// chatUnlikeMessage removes this device's like from a message.
-func chatUnlikeMessage(args ...any) bool {
-	tab, id, ok := chatLikeResolve(args...)
-	if !ok {
-		return false
-	}
-	msgs := chatTabMessages(tab)
-	for _, msg := range msgs {
-		if msg.ID == id && msg.Liked {
-			return chatToggleLike(tab, id)
-		}
-	}
-	return false
-}
-
-// chatAddLike increments a message's like count (idempotent-ish).
-func chatAddLike(args ...any) bool {
-	tab, id, ok := chatLikeResolve(args...)
-	if !ok {
-		return false
-	}
-	return chatUpdateMessage(tab, id, func(m *ChatMessage) {
-		m.Liked = true
-		m.Likes++
-	})
-}
-
-// chatRemoveLike decrements a message's like count.
-func chatRemoveLike(args ...any) bool {
-	tab, id, ok := chatLikeResolve(args...)
-	if !ok {
-		return false
-	}
-	return chatUpdateMessage(tab, id, func(m *ChatMessage) {
-		m.Liked = false
-		if m.Likes > 0 {
-			m.Likes--
-		}
-	})
 }
 
 // deleteChatMessage removes a message from the tab on screen: in the shared

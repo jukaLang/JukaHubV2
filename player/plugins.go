@@ -18,13 +18,17 @@ type PluginInfo struct {
 	// SchemaVersion is the manifest schema the plugin was written for. A
 	// manifest without it is schema 1; a newer schema is listed as a problem
 	// instead of being half-read by an older JukaHub.
-	SchemaVersion int                    `json:"schemaVersion,omitempty"`
-	Version       string                 `json:"version"`
-	Description   string                 `json:"description"`
-	Author        string                 `json:"author"`
-	Entry         string                 `json:"entry"`
-	Enabled       bool                   `json:"enabled"`
-	Config        map[string]interface{} `json:"config"`
+	SchemaVersion int    `json:"schemaVersion,omitempty"`
+	Version       string `json:"version"`
+	Description   string `json:"description"`
+	Author        string `json:"author"`
+	Entry         string `json:"entry"`
+	// Entrypoint is the additive SDK manifest field; older scripts use Entry.
+	Entrypoint   string                 `json:"entrypoint,omitempty"`
+	SDKVersion   int                    `json:"sdk_version,omitempty"`
+	Capabilities []string               `json:"capabilities,omitempty"`
+	Enabled      bool                   `json:"enabled"`
+	Config       map[string]interface{} `json:"config"`
 	// Title is the name the Plugins page shows; the folder name stays the id.
 	Title string `json:"title,omitempty"`
 	// Icon names a shared glyph (DrawHomeIcon) for the plugin's row.
@@ -68,6 +72,7 @@ func LoadPlugins(config *Config) {
 	if !safeModeAllows(SafeFeaturePlugins) {
 		plugins = make(map[string]*PluginInfo)
 		plugSetCatalog(nil)
+		plugSDKUnloadAll()
 		plugxInstall(config, nil, nil)
 		return
 	}
@@ -75,13 +80,11 @@ func LoadPlugins(config *Config) {
 		if err := os.MkdirAll(pluginDir, 0755); err != nil {
 			plugins = make(map[string]*PluginInfo)
 			plugSetCatalog(nil)
+			plugSDKUnloadAll()
 			plugxInstall(config, nil, nil)
 			return
 		}
 	}
-	// The plugins that ship with JukaHub are copied in once (plugbundle.go),
-	// so a fresh install has something to try.
-	plugSeedBundled(config, pluginDir)
 	entries, err := os.ReadDir(pluginDir)
 	if err != nil {
 		return
@@ -133,6 +136,9 @@ func LoadPlugins(config *Config) {
 		copied := info
 		loaded[entry.Name()] = &copied
 	}
+	// Load or unload Go SDK plugins after the permission pass: a revoked or
+	// missing permission unloads the old plugin and loads a restricted one.
+	plugSDKApplyCatalog(config, catalog, loaded)
 	sort.SliceStable(catalog, func(i, j int) bool {
 		return strings.ToLower(catalog[i].Title) < strings.ToLower(catalog[j].Title)
 	})
@@ -167,13 +173,14 @@ func plugExecute(plugin PluginInfo, action string, vars map[string]interface{}) 
 	if plugPreferNative(plugin, pluginRoot) {
 		return plugRunNative(plugNativeFor(plugin), action, vars, pluginRoot)
 	}
-	entryPath, err := resolveWithinRoot(pluginRoot, plugin.Entry)
+	entry := plugManifestEntry(plugin)
+	entryPath, err := resolveWithinRoot(pluginRoot, entry)
 	if err != nil {
 		return fmt.Sprintf("Plugin %q has an unsafe entry path", pluginName)
 	}
 	info, statErr := os.Stat(entryPath)
 	if statErr != nil || !info.Mode().IsRegular() {
-		return fmt.Sprintf("Plugin entry %q not found", plugin.Entry)
+		return fmt.Sprintf("Plugin entry %q not found", entry)
 	}
 	if strings.HasSuffix(entryPath, ".py") || strings.HasSuffix(entryPath, ".sh") {
 		// The child runs from the entry's directory, so a relative path from

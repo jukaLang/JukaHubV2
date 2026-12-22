@@ -352,15 +352,6 @@ func resolveWineRT(lookPath func(string) (string, error)) (wineRT, error) {
 	return rt, nil
 }
 
-// windowsWineCommand builds the Wine (or Box64 + Wine) command for an exe.
-func windowsWineCommand(exe string, args []string, lookPath func(string) (string, error)) (string, []string, error) {
-	rt, err := resolveWineRT(lookPath)
-	if err != nil {
-		return "", nil, err
-	}
-	return rt.Command, rt.args(append([]string{exe}, args...)...), nil
-}
-
 // hostRunsX86 reports whether this device runs an x86 program of the given
 // ELF machine (3 = i386, 62 = x86-64) without Box64: an x86-64 PC runs both,
 // a 32-bit x86 one only its own.
@@ -788,25 +779,4 @@ func applyWineCompatibilityEnv(env map[string]string) (dxvk string, vulkan bool)
 	}
 	wineSetEnv(env, "WINEDLLOVERRIDES", wineDefaultDLLOverrides+";"+list)
 	return dxvk, vulkan
-}
-
-// ensureWinePrefix sets WINEPREFIX to the shared prefix unless the caller
-// supplied one. It only chooses the place; planWineRuntime also creates the
-// prefix, and is the only way to use one that lives in a mounted image.
-func ensureWinePrefix(env map[string]string) error {
-	if hasEnvKey(env, "WINEPREFIX") {
-		return nil
-	}
-	place := chooseWinePrefix(env, true)
-	switch {
-	case place.Problem != "":
-		return withLaunchFailureKind(launchFailureRuntimeMissing, fmt.Errorf("%s", place.Problem))
-	case place.Image != "":
-		return fmt.Errorf("the Windows folder lives in %s, which only a planned launch mounts", place.Image)
-	}
-	if err := os.MkdirAll(place.Dir, 0o755); err != nil {
-		return fmt.Errorf("create wine prefix: %w", err)
-	}
-	env["WINEPREFIX"] = place.Dir
-	return nil
 }

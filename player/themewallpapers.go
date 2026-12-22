@@ -131,10 +131,6 @@ func themeWallpaperDir() string {
 	return filepath.Join("data", "wallpapers")
 }
 
-func themeWallpaperPath(w themeWallpaper) string {
-	return filepath.Join(themeWallpaperDir(), w.name+".jpg")
-}
-
 // themeWallpaperRecord is one copy in the marker.
 type themeWallpaperRecord struct {
 	Build string `json:"build"`

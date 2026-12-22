@@ -6841,6 +6841,11 @@ IMPL(str_valueOfObj) {
 }
 /* ── java.lang.Throwable ──────────────────────────────────────────── */
 IMPL(thr_init) { (void)c; }
+/* Throwable(Throwable cause): Java keeps the cause so getCause() answers it;
+ * Navigation reads it to retry an argument type after ClassNotFoundException. */
+IMPL(thr_initCauseOnly) {
+    if (ARG(0)) apak_jniFieldSet(c->self, "cause", c->args[0]);
+}
 IMPL(thr_initMsg) {
     const char *m = ARGS(0);
     apak_jniSetPayload(c->self, m ? strdup(m) : NULL, free);
@@ -17432,6 +17437,7 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/lang/Class", "java/lang/reflect/AnnotatedElement" },
     { "java/lang/Class", "java/lang/reflect/GenericDeclaration" },
     { "java/lang/Class", "java/io/Serializable" },
+    { "java/lang/Throwable", "java/io/Serializable" },
     { "java/lang/reflect/Method", "java/lang/reflect/Member" },
     { "java/lang/reflect/Method", "java/lang/reflect/AnnotatedElement" },
     { "java/lang/reflect/Method", "java/lang/reflect/GenericDeclaration" },
@@ -28661,7 +28667,7 @@ static const ApakJMethodDef kString[] = {
 static const ApakJMethodDef kThrowable[] = {
     M("<init>", "()V", thr_init), M("<init>", "(Ljava/lang/String;)V", thr_initMsg),
     M("<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", thr_initMsgCause),
-    M("<init>", "(Ljava/lang/Throwable;)V", thr_init), M("getMessage", "()Ljava/lang/String;", thr_getMessage),
+    M("<init>", "(Ljava/lang/Throwable;)V", thr_initCauseOnly), M("getMessage", "()Ljava/lang/String;", thr_getMessage),
     M("getLocalizedMessage", "()Ljava/lang/String;", thr_getMessage),
     M("toString", "()Ljava/lang/String;", thr_toString), M("printStackTrace", "()V", thr_print),
     M("printStackTrace", "(Ljava/io/PrintWriter;)V", thr_print_pw),
@@ -31443,6 +31449,13 @@ IMPL(view_setId) {
     if (g) g->base.viewId = (int)c->args[0].i;
 }
 IMPL(view_getId) { RETI(jview_get(c->self)->base.viewId); }
+/* View's own constructor reads android:id from the AttributeSet, as Android's
+ * View(Context, AttributeSet, ...) does. FragmentContainerView asks getId()
+ * inside its constructor (before the inflater applies layout attributes), so
+ * without this the fragment it creates gets mFragmentId 0 and a later
+ * findFragmentById(R.id.nav_host_fragment) answers null. */
+static void viewInitSetAttrs(ApakJObject *self, ApakJObject *attrs);
+IMPL(view_initAttrs) { viewInitSetAttrs(c->self, (ApakJObject *)c->args[1].l); }
 /* View.setForeground/getForeground: a drawable over the view's content. The
  * object is kept and answered back. */
 IMPL(view_setForeground) {
@@ -32094,8 +32107,8 @@ static const ApakJMethodDef kView[] = {
       view_getOnApplyWindowInsetsListener),
     M("computeFitSystemWindows", "(Landroid/graphics/Rect;Landroid/graphics/Rect;)V", view_computeFitSystemWindows),
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
-    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
-    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", view_initAttrs),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", view_initAttrs),
     /* The framework's own onFinishInflate is empty, for a View and a ViewGroup
      * alike: the inflater calls it on every root it finishes, and a compound
      * view binds the children it looks after there. It is a declared member so
@@ -49855,6 +49868,14 @@ static const ApakXmlNode *xmlPullNode(ApakXmlPull *x) {
     if (x->node) return x->node;
     if (!x->doc || x->cur < 0) return NULL;
     return apak_xmlAt(x->doc, x->cur);
+}
+static void viewInitSetAttrs(ApakJObject *self, ApakJObject *attrs) {
+    RtViewGroup *g = jview_get(self);
+    ApakXmlPull *x = xmlPullOf(attrs);
+    const ApakXmlNode *n = xmlPullNode(x);
+    const ApakXmlAttr *a = n ? apak_xmlAttr(n, A_ATTR_ID, "id") : NULL;
+    if (g && a && (a->type == 0x01 || a->type == 0x10 || a->type == 0x11))
+        g->base.viewId = (int)a->data;
 }
 static void attrSetFree(void *p) {
     ApakXmlPull *x = p;

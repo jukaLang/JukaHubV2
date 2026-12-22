@@ -196,12 +196,6 @@ func webApplyFilterToTexture(r *sdl.Renderer, tex *sdl.Texture, w, h int32, filt
 	_ = tex.Update(nil, unsafe.Pointer(&buf[0]), int(w*4))
 }
 
-// webApplyCSSFilter applies one or more CSS filter functions to an ARGB8888
-// pixel buffer in place. Functions are applied left to right, as CSS does.
-func webApplyCSSFilter(buf []byte, w, h int32, filter string) {
-	webApplyCSSFilterColor(buf, w, h, filter, sdl.Color{R: 0, G: 0, B: 0, A: 255}, 1)
-}
-
 // webApplyCSSFilterColor is webApplyCSSFilter with the element's text colour
 // for a drop-shadow() that names none, and the page's CSS px scale (the
 // factor a CSS length is drawn with, as webCssPixelScale gives it).

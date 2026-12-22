@@ -2239,13 +2239,6 @@ func feTrashDir(config *Config) string {
 	return filepath.Join(root, ".trash")
 }
 
-func feTrashVolumeRoot(config *Config) string {
-	if config != nil {
-		return feRoot(config)
-	}
-	return "."
-}
-
 func feMoveToTrash(config *Config, resolved string) error {
 	dir := feTrashDir(config)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

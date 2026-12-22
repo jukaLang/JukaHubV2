@@ -146,11 +146,6 @@ func javaDescribe(rt javaRuntime) string {
 	return "Java " + version + " (" + javaKindLabel(kind) + ") · " + where
 }
 
-// javaEnvSet reports whether an environment variable has a value.
-func javaEnvSet(name string) bool {
-	return strings.TrimSpace(os.Getenv(name)) != ""
-}
-
 // javaScanNote is why a system Java that was found was not usable, or "".
 func javaScanNote() string {
 	javaState.mu.Lock()

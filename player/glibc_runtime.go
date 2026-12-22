@@ -1043,10 +1043,6 @@ func privateGlibcInstallPinned(ctx context.Context) error {
 	return nil
 }
 
-// privateGlibcInstall makes sure some verified runtime is installed: the
-// newest signed build, else the pinned fallback.
-func privateGlibcInstall(ctx context.Context) error { return privateGlibcInstallFor(ctx, false) }
-
 // privateGlibcInstallFor is privateGlibcInstall; cxx asks for the C++ runtime
 // as well, which only the signed build carries. A pinned glibc-only fallback
 // already installed (GreenOvercast's first install, an index that could not be

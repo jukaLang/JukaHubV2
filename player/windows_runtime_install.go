@@ -234,14 +234,6 @@ func windowsRuntimeFailed(target string) string {
 	return windowsRuntimeState.failed[target]
 }
 
-// windowsWineInstallFailed reports whether the last runtime install ended with
-// an error, so the setup page can label the row "failed" rather than
-// "missing".
-func windowsWineInstallFailed() bool { return windowsRuntimeFailed("wine") != "" }
-
-// windowsWestonInstallFailed is the display-runtime counterpart.
-func windowsWestonInstallFailed() bool { return windowsRuntimeFailed("weston") != "" }
-
 // windowsDXVKInstallFailed reports whether the last DXVK install ended with an
 // error, so the setup page can say so on the row.
 func windowsDXVKInstallFailed() bool { return windowsRuntimeFailed("dxvk") != "" }

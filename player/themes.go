@@ -793,16 +793,16 @@ var themePresets = map[string]ThemePreset{
 		Surface:       "#282828",
 		SurfaceAlt:    "#3c3c3c",
 		SurfaceRaised: "#5a5a5a",
-		TextPrimary:   "#00ff7f",          // bright green phosphor
+		TextPrimary:   "#00ff7f", // bright green phosphor
 		TextSecondary: "#00cc66",
 		TextTertiary:  "#008000",
 		BorderSubtle:  "#00ff7f14",
 		BorderDefault: "#00ff7f22",
 		BorderFocus:   "#00ff7f",
 		Success:       "#00ff7f",
-		Warning:       "#ffcc00",          // amber warning
-		Danger:        "#ff6600",          // orange/red danger
-		Info:          "#89b4fa",          // keep blue info for contrast
+		Warning:       "#ffcc00", // amber warning
+		Danger:        "#ff6600", // orange/red danger
+		Info:          "#89b4fa", // keep blue info for contrast
 		Overlay:       "#1e1e1ecc",
 	},
 	// cyberpunk: neon magenta and cyan over a violet-black shell.

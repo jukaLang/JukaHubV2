@@ -170,41 +170,6 @@ func gmqOpen(direct bool) {
 	PlayActivateSound()
 }
 
-// gameQuickOpen opens the card from anywhere, for a button chooser (Hold
-// Menu, a front key) or a control profile: over the in-game menu at once;
-// over a running game by asking the pad watcher for the in-game menu, as the
-// Smart Pro S Home key does (frontHomeAskGameMenu), and opening the card on
-// it; and on JukaHub's own screens as Quick Settings. It reports whether
-// something opens. Main thread.
-func gameQuickOpen() bool {
-	config := appConfig
-	if gaOverlay.active {
-		if !gameMenuEnabled(config) {
-			return false
-		}
-		if gaOverlay.mode != gaModeMenu {
-			gmShowMenu()
-		}
-		if !gmQuickActive() {
-			gmqOpen(false)
-		}
-		return true
-	}
-	if gameScreenSuspended() && len(liveScreenChildren()) > 0 {
-		if gmQuitting.Load() || powerSleepActive() || !gameAssistSupported() || !gameMenuEnabled(config) {
-			logInfo("gamemenu", "quick settings over the game: the in-game menu is off or cannot open now")
-			return false
-		}
-		gmq.pendingAt = time.Now()
-		frontHomeAskGameMenu(config)
-		return true
-	}
-	if !qs.open {
-		qsToggleOpen()
-	}
-	return qs.open
-}
-
 // gmQuickLabel is the menu row's words: the levels it holds.
 func gmQuickLabel() (string, string) {
 	parts := []string{}

@@ -96,15 +96,6 @@ func jlxWallpaperForTheme(theme string) string {
 	return "midnight-aurora"
 }
 
-// jlxWallpaperTheme is the theme the backdrop follows: Evergreen keeps its
-// fixed green skin, everything else uses the signed-in user's theme.
-func jlxWallpaperTheme() string {
-	if jlxIsEvergreen() {
-		return jlxThemeEvergreen
-	}
-	return jlxThemeName()
-}
-
 // jlxWallpaperID is the shipped picture the desktop draws now, or "" for the
 // palette's own gradient (Plain, and High Contrast's flat black).
 func jlxWallpaperID() string {

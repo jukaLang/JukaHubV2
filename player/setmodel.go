@@ -1991,6 +1991,8 @@ func setBuildSections() []setSection {
 				// "Free memory for apps & games": idle servers and JukaHub's
 				// helpers stop while an app or game runs (launchroom.go).
 				launchRoomSettingsRow(),
+				// Manual Free memory action (membudget.go).
+				freeMemorySettingsRow(),
 				// "Heavy-game boost": the whole handheld for Xbox, GameCube, Wii and
 				// PS2 games, Xbox streams, and the A133P's heavy consoles (xboxboost.go).
 				xboxBoostSettingsRow(),
@@ -2609,6 +2611,43 @@ func setPluginRows(*Config) []setRow {
 				}
 				plugSetEnabled(c, name, on)
 				plugAfterToggle(c, name, on)
+			},
+		})
+	}
+	for _, ref := range plugSDKPages() {
+		plugin, page := ref.Plugin, ref.Page
+		if strings.TrimSpace(page.Title) == "" {
+			continue
+		}
+		rows = append(rows, setRow{
+			ID: "pluginUI:" + plugin + ":" + page.ID, Label: page.Title, Kind: setKindAction,
+			Detail: setStatic("Settings page from " + plugTitle(plugin, "")),
+			Open: func(c *Config) {
+				plugSDKOpenPage(c, plugin, page.ID)
+			},
+		})
+	}
+	for _, e := range entries {
+		if e.Bundled || len(e.Granted) == 0 {
+			continue
+		}
+		name, title := e.Name, e.Title
+		rows = append(rows, setRow{
+			ID: "pluginRevoke:" + name, Label: "Revoke permissions for " + title, Kind: setKindAction,
+			Detail: setStatic("Removes allowed permissions; the next load denies them"),
+			Open: func(c *Config) {
+				tbxOpenSheet(c, tbxSheetSpec{
+					title: "Revoke permissions?", subtitle: title, icon: "shield",
+					body: "The plugin keeps its files. Its next load starts without the allowed permissions.\n\n• " + title + ": " + strings.Join(e.Granted, ", "),
+					buttons: []tbxSheetButton{
+						{label: "Revoke", run: func() {
+							plugPermsRevokeAll(c, name)
+							setToast(title + ": permissions revoked")
+						}},
+						{label: "Cancel", primary: true},
+					},
+					focus: 1,
+				})
 			},
 		})
 	}

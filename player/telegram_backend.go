@@ -1604,16 +1604,3 @@ func telegramErrorText(err error) string {
 	}
 	return "Telegram could not finish that. Try again."
 }
-
-// telegramUserFromResolved finds a user in a resolved peer result.
-func telegramUserFromResolved(res *tg.ContactsResolvedPeer, id int64) *tg.User {
-	if res == nil {
-		return nil
-	}
-	for _, u := range res.Users {
-		if uu, ok := u.(*tg.User); ok && uu.ID == id {
-			return uu
-		}
-	}
-	return nil
-}

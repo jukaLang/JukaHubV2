@@ -23,11 +23,3 @@ func browserCopyPageURL(config *Config) bool {
 	showToast("URL copied", ToastSuccess())
 	return true
 }
-
-func browserCopyURL(config *Config) bool {
-	return browserCopyPageURL(config)
-}
-
-func browserCopyLink(config *Config) bool {
-	return browserCopyPageURL(config)
-}

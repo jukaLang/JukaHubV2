@@ -1,5 +1,9 @@
 # Plugins: authoring and execution
 
+> Go plugins that use the permission-checking SDK and the new manifest fields
+> (`entrypoint`, `sdk_version`, `capabilities`, `permissions`) are described in
+> [plugin-sdk.md](plugin-sdk.md). The legacy script model below still works.
+
 Plugins are small programs invoked by buttons in a JukaHub configuration. Each
 plugin needs a directory containing a `plugin.json` manifest and an entry script.
 The runner captures the script's output and shows it as a toast. It does **not**

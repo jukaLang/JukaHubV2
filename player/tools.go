@@ -905,19 +905,6 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// ensureDir ensures dir exists.
-func ensureDir(dir string) error {
-	return os.MkdirAll(dir, 0o755)
-}
-
-// absPath returns the absolute form of path.
-func absPath(path string) (string, error) {
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path), nil
-	}
-	return filepath.Abs(path)
-}
-
 // fileSize returns the size of path in bytes, or -1 on error.
 func fileSize(path string) int64 {
 	info, err := os.Stat(path)

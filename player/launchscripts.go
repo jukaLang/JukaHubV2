@@ -524,13 +524,3 @@ const launchScriptOutputMax = 8 << 10
 type launchScriptOutput struct {
 	b []byte
 }
-
-func (o *launchScriptOutput) Write(p []byte) (int, error) {
-	if room := launchScriptOutputMax - len(o.b); room > 0 {
-		if len(p) < room {
-			room = len(p)
-		}
-		o.b = append(o.b, p[:room]...)
-	}
-	return len(p), nil
-}

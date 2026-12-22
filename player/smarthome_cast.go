@@ -30,8 +30,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grandcat/zeroconf"
 	"github.com/tidwall/gjson"
+
 )
 
 const (
@@ -95,24 +95,15 @@ func gcastDiscover(ctx context.Context, wait time.Duration) (found []gcastFound)
 			logWarn("smarthome", "Google Cast browse failed: %v", r)
 		}
 	}()
-	resolver, err := zeroconf.NewResolver(zeroconf.SelectIPTraffic(zeroconf.IPv4))
+	bctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	entries, err := browseMDNS(bctx, gcastService, "local.", true)
 	if err != nil {
 		logInfo("smarthome", "Google Cast browse not possible here: %v", err)
 		return nil
 	}
-	bctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	entries := make(chan *zeroconf.ServiceEntry, 16)
-	if err := resolver.Browse(bctx, gcastService, "local.", entries); err != nil {
-		logInfo("smarthome", "Google Cast browse failed: %v", err)
-		return nil
-	}
 	byID := map[string]gcastFound{}
-	// The resolver closes entries when bctx ends.
 	for e := range entries {
-		if e == nil {
-			continue
-		}
 		txt := gcastTXT(e.Text)
 		id := strings.ToLower(strings.ReplaceAll(txt["id"], "-", ""))
 		if id == "" {

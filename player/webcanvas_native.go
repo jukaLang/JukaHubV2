@@ -1,3 +1,4 @@
+
 package main
 
 // webcanvas_native.go — the Go natives and session registry behind the DOM

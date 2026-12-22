@@ -1835,11 +1835,3 @@ func jlxDrawLoginMethod(r *sdl.Renderer, config *Config, L jlxPalette, u *jlxUse
 		jlxButton(r, config, L, "login:go", sdl.Rect{X: x, Y: cy, W: goW, H: m.btnH}, "Sign in", true, func(c *Config) { jlxLoginSubmit(c) })
 	}
 }
-
-// jlxSetupStepLabel is used by the audit and by the brand rail.
-func jlxSetupStepLabel(step int) string {
-	if step < 0 || step >= len(jlxSetupStepNames) {
-		return ""
-	}
-	return jlxSetupStepNames[step]
-}

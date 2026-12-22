@@ -323,13 +323,6 @@ func startJlandRelayHost(relay string, srv *jlandServer) (*jlandRelayHost, error
 // Code is the relay's code for this session: what a friend types.
 func (h *jlandRelayHost) Code() string { return h.code }
 
-// LastError is the last thing that went wrong with the relay ("" while fine).
-func (h *jlandRelayHost) LastError() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.lastErr
-}
-
 func (h *jlandRelayHost) note(err error) {
 	h.mu.Lock()
 	if err != nil {
@@ -475,23 +468,4 @@ func (h *jlandRelayHost) answer(id string, ans jlandrelay.Answer) {
 	if err == nil {
 		resp.Body.Close()
 	}
-}
-
-// jlandRelayReachable asks the relay who it is, for the session sheet's hint:
-// it separates "the address is wrong" from "the friend is not hosting".
-func jlandRelayReachable(relay string) error {
-	relay = strings.TrimRight(strings.TrimSpace(relay), "/")
-	if relay == "" {
-		return errors.New("no relay is set")
-	}
-	resp, err := (&http.Client{Timeout: 6 * time.Second}).Get(relay + "/v1/rooms")
-	if err != nil {
-		return fmt.Errorf("could not reach the relay: %w", netErrSentence(err))
-	}
-	defer resp.Body.Close()
-	// The create endpoint answers 405 to a GET: that is a relay answering.
-	if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the relay answered %s", resp.Status)
-	}
-	return nil
 }

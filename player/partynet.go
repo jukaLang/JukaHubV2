@@ -166,12 +166,6 @@ func (s *partyServer) Port() int {
 	return s.port
 }
 
-func (s *partyServer) Running() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.srv != nil
-}
-
 func (s *partyServer) Stop() {
 	s.mu.Lock()
 	srv := s.srv

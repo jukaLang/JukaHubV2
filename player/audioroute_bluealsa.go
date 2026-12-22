@@ -37,7 +37,6 @@ package main
 // the diagnostics block only reads what the probes recorded.
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1352,53 +1351,6 @@ func audioRouteSDLDriverOK() bool {
 
 // ── Games ────────────────────────────────────────────────────────────────────
 
-// audioRouteChildEnv is env for a screen-taking child (a game, an emulator,
-// an app). While the headset is routed it gets AUDIODEV (SDL programs) and
-// ALSA_CONFIG_PATH = the system's alsa.conf plus a JukaHub file redefining
-// "default" as the headset (programs that open "default", RetroArch among
-// them), unless its environment names either already. On the speaker route a
-// LIBASOUND_THREAD_SAFE that JukaHub set for itself is taken out again, so the
-// child runs as the firmware's menu would have started it.
-func audioRouteChildEnv(env []string) []string {
-	// JukaHub's own ALSA_CONFIG_PATH (bluealsaPCMDefine) is not the child's
-	// setting: it goes, and a headset child gets it back inside its own path.
-	env = audioOwnALSAEnvStrip(env)
-	// Music that keeps playing under the game (musicgame.go): the child plays
-	// through the mix it shares, on the speaker card or the USB DAC.
-	if out, ok := musicGameChildEnv(env); ok {
-		if audioThreadSafeSetByUs {
-			out = childEnvWithout(out, "LIBASOUND_THREAD_SAFE")
-		}
-		return out
-	}
-	pcm := audioRouteChildPCM()
-	if pcm == "" {
-		if audioThreadSafeSetByUs {
-			env = childEnvWithout(env, "LIBASOUND_THREAD_SAFE")
-		}
-		return env
-	}
-	given := []string{}
-	if _, set := childEnvLookup(env, "AUDIODEV"); !set {
-		env = append(env, "AUDIODEV="+pcm)
-		given = append(given, "AUDIODEV")
-	}
-	if _, set := childEnvLookup(env, "ALSA_CONFIG_PATH"); !set {
-		if path, err := audioChildALSAConfig(pcm); err == nil {
-			env = append(env, "ALSA_CONFIG_PATH="+path)
-			given = append(given, "ALSA_CONFIG_PATH="+path)
-		} else {
-			given = append(given, "no ALSA default ("+err.Error()+")")
-		}
-	}
-	if _, set := childEnvLookup(env, "LIBASOUND_THREAD_SAFE"); !set {
-		env = append(env, "LIBASOUND_THREAD_SAFE=0")
-	}
-	note := fmt.Sprintf("%s at %s: %s", pcm, time.Now().Format("15:04:05"), strings.Join(given, ", "))
-	audioDiagSet(func() { audioDiag.child = note })
-	return env
-}
-
 // childEnvWithout is env without any entry for name.
 func childEnvWithout(env []string, name string) []string {
 	out := env[:0:0]
@@ -1415,53 +1367,6 @@ func childEnvWithout(env []string, name string) []string {
 // name first: it loads /etc/asound.conf, ~/.asoundrc and the conf.d files
 // (BlueALSA's PCM definition among them).
 var audioSystemALSAConf = []string{"/usr/share/alsa/alsa.conf", "/usr/local/share/alsa/alsa.conf"}
-
-// audioChildALSAConfig writes the file that makes "default" the headset and
-// returns the ALSA_CONFIG_PATH value naming it after the system's alsa.conf.
-func audioChildALSAConfig(pcm string) (string, error) {
-	if strings.ContainsAny(pcm, "\"\n\\") {
-		return "", errors.New("odd PCM name")
-	}
-	base := ""
-	for _, p := range audioSystemALSAConf {
-		if _, err := os.Stat(p); err == nil {
-			base = p
-			break
-		}
-	}
-	if base == "" {
-		return "", errors.New("no system alsa.conf")
-	}
-	if err := os.MkdirAll(audioChildConfDir, 0o755); err != nil {
-		return "", err
-	}
-	// alsa-lib reads every ALSA_CONFIG_PATH file first and only then runs
-	// alsa.conf's @hooks, which load /etc/asound.conf and ~/.asoundrc: a
-	// "default" written straight into a path file would be overridden by the
-	// firmware's (or, without its "!", merged into it and broken). So the path
-	// file only adds a second load hook, run after the system's hook 0, and
-	// that hook loads the file redefining "default".
-	def := filepath.Join(audioChildConfDir, "asound-headset-default.conf")
-	if err := audioWriteFileAtomic(def, "# Written by JukaHub: ALSA's \"default\" is the Bluetooth headset for the\n"+
-		"# game it starts while one is routed. Rewritten on every launch; safe to delete.\n"+
-		audioChannelsDefaultText(pcm)); err != nil { // through Audio channels' downmix when set (audiochannels.go)
-		return "", err
-	}
-	path := filepath.Join(audioChildConfDir, "asound-headset.conf")
-	if err := audioWriteFileAtomic(path, "# Written by JukaHub for the game it starts while a Bluetooth headset is\n"+
-		"# connected: ALSA_CONFIG_PATH names it after the system's alsa.conf, so only\n"+
-		"# that game reads it. Hook 1 runs after alsa.conf's hook 0 (asound.conf,\n"+
-		"# .asoundrc), so the headset \"default\" is loaded last. Safe to delete.\n"+
-		"@hooks.1 {\n\tfunc load\n\tfiles [ \""+def+"\" ]\n\terrors false\n}\n"); err != nil {
-		return "", err
-	}
-	if bluealsaOwnALSAPath() != "" && regularFile(bluealsaPCMFile) {
-		// The firmware does not define "bluealsa"; JukaHub's definition goes
-		// along (bluealsaPCMDefine).
-		return base + ":" + bluealsaPCMFile + ":" + path, nil
-	}
-	return base + ":" + path, nil
-}
 
 // audioWriteFileAtomic writes body to path through a temporary file, so a game
 // starting at that moment never reads half a file.

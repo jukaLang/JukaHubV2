@@ -165,30 +165,6 @@ func raMasteryPad(e *sdl.ControllerButtonEvent) bool {
 	return false
 }
 
-func raMasteryMouse(x, y int32) bool {
-	if !raMasteryUI.open {
-		return false
-	}
-	for _, h := range raMasteryUI.hits {
-		if x >= h.rect.X && x < h.rect.X+h.rect.W && y >= h.rect.Y && y < h.rect.Y+h.rect.H {
-			if h.kind == "row" {
-				raMasteryUI.cursor = h.index
-				it := raMasteryUI.items[h.index]
-				launcher := strings.TrimSpace(resolveGameLauncherFor(it.game))
-				if err := launchLibraryGame(it.game, launcher); err != nil {
-					gameLaunchErrorToast(it.game.Label(), err)
-				}
-				raMasteryClose()
-			}
-			if h.kind == "close" {
-				raMasteryClose()
-			}
-			return true
-		}
-	}
-	return true
-}
-
 func raMasteryRender(renderer *sdl.Renderer, config *Config) {
 	if !raMasteryUI.open || renderer == nil {
 		return

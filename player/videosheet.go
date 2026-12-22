@@ -539,17 +539,6 @@ func videoSettingsActivate(idx int) {
 	}
 }
 
-// videoPageSaved reports whether the page on screen is in the Downloads
-// library already, as a video or as a track.
-func videoPageSaved(video bool) bool {
-	page := strings.TrimSpace(playbackPageURL())
-	if page == "" || !isNetworkSource(page) {
-		return false
-	}
-	_, ok := dlLibraryFindSource(page, video)
-	return ok
-}
-
 // videoSessionWillBeKept reports a stream that had to be downloaded whole
 // before it could play and that the Downloads library keeps when it closes
 // ("Keep watched videos", dl_library.go): downloading it again would fetch the

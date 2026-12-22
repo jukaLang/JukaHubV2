@@ -147,11 +147,6 @@ func calEventToGraphEvent(ev calEvent) map[string]any {
 	}
 }
 
-// calsyncGraphWritable reports whether a source accepts writes via Graph.
-func calsyncGraphWritable(src calSource) bool {
-	return src.kind == "graph"
-}
-
 // calsyncPushGraph creates or updates one event on a Microsoft account.
 func calsyncPushGraph(ctx context.Context, src calSource, ev calEvent) (calEvent, error) {
 	token, err := mailMSGraphAccessToken(ctx, src.msAccount)

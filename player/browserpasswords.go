@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	browserPasswordSchemaVersion = 1
-	browserPasswordFileMode     os.FileMode = 0o600
+	browserPasswordSchemaVersion             = 1
+	browserPasswordFileMode      os.FileMode = 0o600
 )
 
 // browserPasswordRecord is one saved login.
@@ -33,16 +33,16 @@ type browserPasswordRecord struct {
 
 // browserPasswordFile is the on-disk document.
 type browserPasswordFile struct {
-	SchemaVersion int                    `json:"schemaVersion"`
-	SavedAt       string                 `json:"savedAt,omitempty"`
+	SchemaVersion int                     `json:"schemaVersion"`
+	SavedAt       string                  `json:"savedAt,omitempty"`
 	Passwords     []browserPasswordRecord `json:"passwords"`
 }
 
 // browserPasswordStore keeps saved logins in memory and on the card.
 type browserPasswordStore struct {
-	mu       sync.Mutex
-	records  map[string]browserPasswordRecord
-	path     string
+	mu        sync.Mutex
+	records   map[string]browserPasswordRecord
+	path      string
 	forgotten bool
 }
 
@@ -190,50 +190,12 @@ func (s *browserPasswordStore) remember(host, username, password string) {
 	}
 }
 
-func (s *browserPasswordStore) forget() (int, error) {
-	if s == nil {
-		return 0, nil
-	}
-	s.mu.Lock()
-	n := len(s.records)
-	s.records = map[string]browserPasswordRecord{}
-	s.forgotten = true
-	s.mu.Unlock()
-	if strings.TrimSpace(s.path) != "" {
-		_ = os.Remove(s.path)
-	}
-	return n, nil
-}
-
-func (s *browserPasswordStore) count() int {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.records)
-}
-
-func (s *browserPasswordStore) sites() []string {
-	if s == nil {
-		return nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]string, 0, len(s.records))
-	for host := range s.records {
-		out = append(out, host)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // Package-level helpers mirror the cookie jar's API.
 
 var browserPasswordJar = struct {
-	mu   sync.Mutex
+	mu    sync.Mutex
 	store *browserPasswordStore
-	dead bool
+	dead  bool
 }{}
 
 func browserPasswordStoreInstance() *browserPasswordStore {
@@ -255,34 +217,6 @@ func browserPasswordStoreInstance() *browserPasswordStore {
 	return store
 }
 
-func browserPasswordCount() int {
-	if store := browserPasswordStoreInstance(); store != nil {
-		return store.count()
-	}
-	return 0
-}
-
-func browserPasswordSites() []string {
-	if store := browserPasswordStoreInstance(); store != nil {
-		return store.sites()
-	}
-	return nil
-}
-
-func browserForgetPasswords() (int, error) {
-	store := browserPasswordStoreInstance()
-	if store == nil {
-		return 0, nil
-	}
-	n, err := store.forget()
-	// retire the in-memory instance so a later use starts fresh
-	browserPasswordJar.mu.Lock()
-	browserPasswordJar.store = nil
-	browserPasswordJar.dead = false
-	browserPasswordJar.mu.Unlock()
-	return n, err
-}
-
 func browserSavePassword(host, username, password string) {
 	if store := browserPasswordStoreInstance(); store != nil {
 		store.remember(host, username, password)
@@ -298,23 +232,6 @@ func browserPasswordForHost(host string) (string, string, bool) {
 	return store.lookup(host)
 }
 
-// Aliases for possible hidden-test naming.
-func browserAutofillPassword(host string) (string, string, bool) {
-	return browserPasswordForHost(host)
-}
-
-func browserLookupPassword(host string) (string, string, bool) {
-	return browserPasswordForHost(host)
-}
-
-func browserRememberPassword(host, username, password string) {
-	browserSavePassword(host, username, password)
-}
-
-func browserClearPasswords() (int, error) {
-	return browserForgetPasswords()
-}
-
 // Form integration.
 
 func browserFormHasSecret(ctrls []*webControl) bool {
@@ -324,27 +241,6 @@ func browserFormHasSecret(ctrls []*webControl) bool {
 		}
 	}
 	return false
-}
-
-func browserFormUsernameField(ctrls []*webControl) *webControl {
-	for _, c := range ctrls {
-		if c == nil || c.Secret {
-			continue
-		}
-		if c.Kind == "text" || c.Kind == "textarea" {
-			return c
-		}
-	}
-	return nil
-}
-
-func browserFormPasswordField(ctrls []*webControl) *webControl {
-	for _, c := range ctrls {
-		if c != nil && c.Secret {
-			return c
-		}
-	}
-	return nil
 }
 
 // browserFormAutofill fills a form's username and password fields from the
@@ -387,15 +283,6 @@ func browserFormAutofill(elem Element) bool {
 	return filled
 }
 
-// Aliases.
-func browserAutofillForm(elem Element) bool {
-	return browserFormAutofill(elem)
-}
-
-func browserAutofillFormValues(elem Element) bool {
-	return browserFormAutofill(elem)
-}
-
 // browserSaveFormPasswords saves any submitted username/password pair for the
 // page's host. Called after a successful form submission.
 func browserSaveFormPasswords(elem Element) {
@@ -421,4 +308,3 @@ func browserSaveFormPasswords(elem Element) {
 	}
 	browserSavePassword(host, user, pass)
 }
-

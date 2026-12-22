@@ -452,27 +452,6 @@ func procRouteHasDefault(table, iface string) bool {
 	return false
 }
 
-// supplicantServes reports whether a process command line (argv, from
-// /proc/<pid>/cmdline) is wpa_supplicant for iface: "-i wlan0", "-iwlan0" or
-// "--interface=wlan0" anywhere in it. Pure.
-func supplicantServes(argv []string, iface string) bool {
-	if len(argv) == 0 || iface == "" || path.Base(argv[0]) != "wpa_supplicant" {
-		return false
-	}
-	args := argv[1:]
-	for i, a := range args {
-		switch a {
-		case "-i", "--interface":
-			if i+1 < len(args) && args[i+1] == iface {
-				return true
-			}
-		case "-i" + iface, "--interface=" + iface:
-			return true
-		}
-	}
-	return false
-}
-
 // udhcpcServes reports whether a process command line (argv, from
 // /proc/<pid>/cmdline) is busybox's udhcpc for iface: "udhcpc -i wlan0 …",
 // "busybox udhcpc -iwlan0 …" or "--interface=wlan0". Pure.

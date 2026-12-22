@@ -1297,18 +1297,6 @@ func subtitlesFetchFromSource(config *Config) (subtitleToggle, string) {
 	return subtitleEnableLocked(config, true)
 }
 
-// subtitleTextAt returns the caption covering the given playback position,
-// from the track's timeline (videocaptions.go: overlapping cues together,
-// short pauses bridged).
-func subtitleTextAt(seconds float64) string {
-	videoSubs.mu.Lock()
-	defer videoSubs.mu.Unlock()
-	if !videoSubs.enabled || len(videoSubs.cues) == 0 {
-		return ""
-	}
-	return capTimelineText(videoSubs.cues, seconds)
-}
-
 // renderVideoSubtitles draws the caption at seconds over the player at (x, y,
 // w, h), its last line bottomInset above the player's foot. seconds is media
 // time (progress × duration), which videoAdvanceProgress already moves at the

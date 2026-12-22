@@ -16,6 +16,11 @@ import "github.com/veandco/go-sdl2/sdl"
 // keeping config.Variables.Fullscreen in step with what is on screen so the next
 // start (and the settings row) reads the same value.
 func applyFullscreen(config *Config, on bool) {
+	// A handheld has no window manager: leaving fullscreen there only shrinks
+	// the UI into a window over black.
+	if P().IsHandheld() {
+		on = true
+	}
 	wasFullscreen := mainWindow != nil && mainWindow.GetFlags()&sdl.WINDOW_FULLSCREEN != 0
 	if config != nil {
 		config.Variables.Fullscreen = on

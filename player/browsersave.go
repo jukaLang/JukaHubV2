@@ -228,23 +228,3 @@ func browserSavePageAsHTMLAction(config *Config) bool {
 	showToast("Saved "+filepath.Base(path), ToastSuccess())
 	return true
 }
-
-// Aliases
-func browserSavePageAsTextFile(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsText(v, dir...)
-}
-func browserExportPageAsText(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsText(v, dir...)
-}
-func browserSavePageText(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsText(v, dir...)
-}
-func browserSavePageAsHTMLFile(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsHTML(v, dir...)
-}
-func browserExportPageAsHTML(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsHTML(v, dir...)
-}
-func browserSavePageHTML(v interface{}, dir ...string) (string, error) {
-	return browserSavePageAsHTML(v, dir...)
-}

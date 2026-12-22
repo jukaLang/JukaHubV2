@@ -896,12 +896,6 @@ func (x *linuxPkgIndex) Get(name string) (linuxPkgEntry, bool) {
 	return linuxPkgParseTSV(line)
 }
 
-// Has reports a real package of that name.
-func (x *linuxPkgIndex) Has(name string) bool {
-	_, ok := x.refs[name]
-	return ok
-}
-
 // Providers are the packages whose Provides names name, in index order (main
 // before universe).
 func (x *linuxPkgIndex) Providers(name string) []string { return x.provides[name] }

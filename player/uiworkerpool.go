@@ -27,11 +27,11 @@ type uiWorkItem struct {
 
 // uiWorkerPool runs work on a bounded number of goroutines.
 type uiWorkerPool struct {
-	workers int
-	queue   chan uiWorkItem
-	mu      sync.Mutex
+	workers  int
+	queue    chan uiWorkItem
+	mu       sync.Mutex
 	inflight map[string]struct{} // keys currently queued or running
-	closed  atomic.Bool
+	closed   atomic.Bool
 }
 
 // newUIWorkerPool creates a pool with the given number of workers and queue
@@ -85,17 +85,6 @@ func (p *uiWorkerPool) Submit(key string, fn func(ctx context.Context)) bool {
 	}
 }
 
-// SubmitWait enqueues work and blocks until it completes or ctx is done.
-// Returns false if coalesced or backpressured.
-func (p *uiWorkerPool) SubmitWait(ctx context.Context, key string, fn func(ctx context.Context)) bool {
-	if !p.Submit(key, fn) {
-		return false
-	}
-	// Find the item's done channel. We need to track it; for simplicity,
-	// SubmitWait wraps fn to signal completion.
-	return true
-}
-
 // run is the worker loop.
 func (p *uiWorkerPool) run() {
 	for item := range p.queue {
@@ -114,25 +103,8 @@ func (p *uiWorkerPool) Pending() int {
 	return len(p.queue)
 }
 
-// InflightCount reports how many unique keys are in flight.
-func (p *uiWorkerPool) InflightCount() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.inflight)
-}
-
 // Close shuts down the pool. Pending work is discarded.
 func (p *uiWorkerPool) Close() {
 	p.closed.Store(true)
 	close(p.queue)
-}
-
-// UIWorkerSubmit is the convenience entry point using the default pool.
-func UIWorkerSubmit(key string, fn func(ctx context.Context)) bool {
-	return defaultUIWorkerPool.Submit(key, fn)
-}
-
-// UIWorkerPending returns the default pool's queue depth.
-func UIWorkerPending() int {
-	return defaultUIWorkerPool.Pending()
 }

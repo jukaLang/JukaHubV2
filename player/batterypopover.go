@@ -33,7 +33,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/process"
+	sysinfo "jukahub/JukaHub/sysinfo"
+
 	"github.com/veandco/go-sdl2/sdl"
 )
 
@@ -344,7 +345,7 @@ func batteryPopoverLayoutFor(screenW, screenH int32, anchor sdl.Rect, titleH, la
 var batteryPowerSample = readBatteryPowerSample
 
 func readBatteryPowerSample() (map[int32]powerProcTimes, error) {
-	procs, err := process.Processes()
+	procs, err := sysinfo.Processes()
 	if err != nil {
 		return nil, err
 	}

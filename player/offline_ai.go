@@ -291,10 +291,6 @@ func offlineAIEndsInSpace(raw []byte) bool {
 	return false
 }
 
-func offlineAIAnswer(ctx context.Context, question string, unmatchedAction bool, onPartial func(string)) (string, error) {
-	return offlineAIAnswerPrompt(ctx, offlineAIPrompt(question, unmatchedAction), onPartial)
-}
-
 // offlineAIAnswerWithActions is offlineAIAnswer with the settings the model may
 // propose changing; whatever it proposes still waits for the user.
 func offlineAIAnswerWithActions(ctx context.Context, question string, unmatchedAction bool, actions string, onPartial func(string)) (string, error) {

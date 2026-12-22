@@ -5479,17 +5479,6 @@ type webCalcParser struct {
 	percentBase float64
 }
 
-func webEvalCalc(expr string, em float64) (float64, bool) {
-	return webEvalCalcViewport(expr, em, 0, 0)
-}
-
-// webEvalCalcViewport evaluates calc() with the page viewport available for
-// vw/vh/vmin/vmax. Sizes attributes use this form because their lengths are
-// resolved against the same viewport as their media conditions.
-func webEvalCalcViewport(expr string, em, vw, vh float64) (float64, bool) {
-	return webEvalCalcContainer(expr, em, vw, vh, vw, vh)
-}
-
 // webEvalCalcContainer is webEvalCalcViewport with the nearest query container
 // dimensions available for cqw/cqh/cqi/cqb/cqmin/cqmax.
 func webEvalCalcContainer(expr string, em, vw, vh, cw, ch float64) (float64, bool) {
@@ -6963,25 +6952,6 @@ func webDeclsReveal(decls map[string]string) bool {
 	return false
 }
 
-// matches reports whether the selector matches the last element of chain; the
-// elements before it are its open ancestors, outermost first.
-//
-// hiding is set for a rule whose declarations would hide what it matches. Such
-// a rule must not match on a guess: an undecidable test counts against it, `>`
-// is checked against the real parent, and `+` or `~` fail it (the previous
-// sibling is long gone in a streaming parse). Every other rule keeps the
-// reader's old leniency — an undecidable test is assumed to hold and every
-// combinator is read as a descendant one. A colour or a margin applied a little
-// too widely costs nothing, and the open-element stack of a page that leaves
-// its <p> and <li> unclosed is deeper than the real tree, which an exact `>`
-// would punish.
-func (sel *webSelector) matches(chain []webElement, hiding bool) bool {
-	if hiding {
-		return sel.matchesIn(chain, webSelStrict)
-	}
-	return sel.matchesIn(chain, webSelLenient)
-}
-
 // matchesIn is matches for a rule's own mode (webRule.mode): strict for a rule
 // that hides, lenient otherwise, with the pointer and focus states answered
 // "maybe" for a rule that reveals.
@@ -8452,20 +8422,6 @@ func webBackgroundShorthandLayer(segment string) webBackgroundLayerStyle {
 		}
 	}
 	return layer
-}
-
-// webBackgroundLayerRect resolves background-size against the block's paint
-// box. A cover layer keeps the full box and lets object-fit crop the image;
-// contain and explicit sizes produce a smaller layer, and background-position
-// anchors that layer inside the box. Gradients have no intrinsic pixels, so
-// they keep the box unless an explicit size was declared.
-// Test seam (ARCH-8): only tests call it.
-func webBackgroundLayerRect(box sdl.Rect, style webStyle, doc *webDocument, scale float64) (sdl.Rect, int) {
-	layer := webBackgroundLayerStyle{Image: style.BackgroundImage, Size: style.BackgroundSize, Position: style.BackgroundPosition}
-	if style.BackgroundLayerCount > 0 {
-		layer = style.BackgroundLayers[0]
-	}
-	return webBackgroundLayerGeometry(box, layer, doc, scale)
 }
 
 func webBackgroundLayerGeometry(box sdl.Rect, layer webBackgroundLayerStyle, doc *webDocument, scale float64) (sdl.Rect, int) {
@@ -11151,28 +11107,6 @@ func webGridFr(track string) float64 {
 	return factor
 }
 
-// webGridTrackMin extracts the first argument of minmax(), or a plain length.
-// A percentage cannot be resolved here (the container width is a layout-time
-// fact), so it falls back to the width-based wrapping path.
-func webGridTrackMin(track string) float64 {
-	track = strings.ToLower(strings.TrimSpace(track))
-	if strings.HasPrefix(track, "minmax(") {
-		open := len("minmax")
-		if end := webCSSParenEnd(track, open); end > open {
-			parts := webSplitTopLevel(track[open+1:end], ',')
-			if len(parts) >= 1 {
-				track = strings.TrimSpace(parts[0])
-			} else {
-				return 0
-			}
-		}
-	}
-	if track == "" || strings.HasSuffix(track, "%") || track == "auto" || track == "min-content" || track == "max-content" {
-		return 0
-	}
-	return webLength(track, 16)
-}
-
 // webGridLine reads one grid placement line: `3`, `-1`, `auto`, or
 // `span 2`. A span returns (0, n); a line returns (n, 0).
 func webGridLine(value string) (line, span int) {
@@ -11955,27 +11889,11 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 	return doc
 }
 
-// fetchWebStylesheets pulls the page's linked stylesheets. External CSS is what
-// makes most real pages look like themselves; a sheet or set of sheets past the
-// budget contributes its complete leading rules. Tests use the combined CSS
-// result to check fetching separately from the document renderer.
-func fetchWebStylesheets(source string, base *url.URL) string {
-	var out strings.Builder
-	for _, sheet := range fetchWebStylesheetBlocks(source, base) {
-		out.WriteString(sheet.css)
-	}
-	return out.String()
-}
-
 // webFetchedSheet keeps a linked sheet at its source position so it can be
 // combined with inline style blocks in the same cascade order as the page.
 type webFetchedSheet struct {
 	start int
 	css   string
-}
-
-func fetchWebStylesheetBlocks(source string, base *url.URL) []webFetchedSheet {
-	return fetchWebStylesheetBlocksContext(context.Background(), source, base)
 }
 
 func fetchWebStylesheetBlocksContext(parent context.Context, source string, base *url.URL) []webFetchedSheet {
@@ -12809,15 +12727,6 @@ func webInlineCSSBlocks(source string) []webInlineCSSBlock {
 		}
 	}
 	return blocks
-}
-
-// webExpandInlineCSSImports rewrites each inline <style> body with its imported
-// sheets in front. Every block is expanded independently, so an import in a
-// later block cannot move ahead of an earlier block's rules. The imported
-// sheets themselves go through the linked-sheet fetcher.
-// Test seam (ARCH-8): only tests call it.
-func webExpandInlineCSSImports(source string, pageURL *url.URL) string {
-	return webExpandInlineCSSImportsContext(context.Background(), source, pageURL)
 }
 
 func webExpandInlineCSSImportsContext(ctx context.Context, source string, pageURL *url.URL) string {
@@ -21017,18 +20926,18 @@ func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
 		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
 			continue
 		}
-				rect, found := l.blockClip[id]
-			if !found {
-				rect, found = l.boxFlowRect(id)
-			}
-			if !found {
-				continue
-			}
-			left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
-			right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
-			if right <= left || bottom <= top {
-				return sdl.Rect{}, true
-			}
+		rect, found := l.blockClip[id]
+		if !found {
+			rect, found = l.boxFlowRect(id)
+		}
+		if !found {
+			continue
+		}
+		left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
+		right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
+		if right <= left || bottom <= top {
+			return sdl.Rect{}, true
+		}
 		clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
 		has = true
 	}

@@ -321,21 +321,6 @@ func (m *Manager) Profiles() Profiles {
 	return MergeProfiles(m.profiles, nil)
 }
 
-// SetProfiles replaces the effective declarations (for a config hot reload)
-// without disturbing the active profile or its undo closures.
-func (m *Manager) SetProfiles(profiles Profiles) error {
-	p := MergeProfiles(DefaultProfiles(), profiles)
-	for _, name := range []string{ProfileIdle, ProfileBrowse, ProfileMedia, ProfileGame} {
-		if _, ok := p[name]; !ok {
-			return fmt.Errorf("session: profile %q is missing", name)
-		}
-	}
-	m.mu.Lock()
-	m.profiles = p
-	m.mu.Unlock()
-	return nil
-}
-
 // Active is the current profile name.
 func (m *Manager) Active() string {
 	m.mu.Lock()
@@ -382,30 +367,6 @@ func (m *Manager) Enter(name string) error {
 		return undoErr
 	}
 	return nil
-}
-
-// Leave unwinds the active profile's actions in reverse order and removes the
-// marker on success. It is used when no profile applies (for example when the
-// user turns Game Mode off). The active profile becomes "".
-func (m *Manager) Leave() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var err error
-	if len(m.applied) > 0 {
-		m.unwindLocked()
-		if len(m.lastUndoFailed) > 0 {
-			err = fmt.Errorf("session: could not undo %s", strings.Join(m.lastUndoFailed, ", "))
-			m.lastErr = err.Error()
-		}
-	}
-	m.active = ""
-	m.applied = nil
-	if err == nil {
-		m.removeMarkerLocked()
-	} else {
-		m.writeMarkerLocked(marker{Active: "", Target: "", Previous: m.dirtyFrom, PID: os.Getpid(), StartedAt: m.now(), UpdatedAt: m.now()})
-	}
-	return err
 }
 
 // Reconcile is the startup check. If a crash marker exists, it applies the
@@ -647,47 +608,6 @@ func SummarizeAction(a Action) string {
 		return kind
 	}
 	return kind + "=" + val
-}
-
-func summarizeRecord(r ActionRecord) string {
-	a := Action{Kind: r.Kind, Value: r.Value, Services: r.Services}
-	s := SummarizeAction(a)
-	if r.Status != "" && r.Status != "applied" {
-		s += " [" + r.Status + "]"
-	}
-	return s
-}
-
-// DiagnosticsLines renders the active profile and the last applied/undo sets.
-func (m *Manager) DiagnosticsLines() []string {
-	s := m.Snapshot()
-	active := s.Active
-	if active == "" {
-		active = "none"
-	}
-	line := "Session      : active=" + active
-	if s.Dirty {
-		line += " (dirty marker from " + s.DirtyFrom + ")"
-	}
-	lines := []string{line}
-	if len(s.LastApplied) == 0 {
-		lines = append(lines, "Session acts : none")
-	} else {
-		parts := make([]string, 0, len(s.LastApplied))
-		for _, r := range s.LastApplied {
-			parts = append(parts, summarizeRecord(r))
-		}
-		lines = append(lines, "Session acts : "+strings.Join(parts, ", "))
-	}
-	if len(s.LastUndo) == 0 {
-		lines = append(lines, "Session undo : none")
-	} else {
-		lines = append(lines, "Session undo : "+strings.Join(s.LastUndo, ", "))
-	}
-	if s.LastError != "" {
-		lines = append(lines, "Session err  : "+s.LastError)
-	}
-	return lines
 }
 
 // LastUndoSummary is the compact one-line form Settings shows.

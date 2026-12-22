@@ -660,30 +660,6 @@ func nextuiPrepareLaunch(launcher, romPath string, cmd *exec.Cmd) {
 	logInfo("nextui", "starting %s through %s (resume %v)", filepath.Base(romPath), nextuiPakLabel(launcher), resume)
 }
 
-// nextuiLaunchCommand is the command NextUI would run for romPath — its pak's
-// launch.sh with the ROM, in the pak's folder, with NextUI's environment —
-// for a caller that starts the game itself. resume arms minarch's slot-9
-// state (nextuiArmResumeSlot) right away. The caller still owns process
-// groups and screen hand-off (screenChildGroupConfigure, screenChildStart).
-func nextuiLaunchCommand(romPath string, resume bool) (*exec.Cmd, error) {
-	pak := nextuiPakFor(romPath)
-	if pak == "" {
-		return nil, fmt.Errorf("no NextUI pak plays %s", filepath.Base(romPath))
-	}
-	if !regularFile(romPath) {
-		return nil, fmt.Errorf("ROM is missing: %s", filepath.Base(romPath))
-	}
-	name, args := gameLaunchCommand(pak, romPath)
-	name, args = firmwareScriptCommand(pak, name, args)
-	cmd := hiddenCommand(name, args...)
-	cmd.Dir = filepath.Dir(pak)
-	if resume {
-		nextuiRequestResume(romPath)
-	}
-	nextuiPrepareLaunch(pak, romPath, cmd)
-	return cmd, nil
-}
-
 // nextuiResumeStatePresent reports whether minarch left an auto-resume state
 // (slot 9) for romPath: .userdata/shared/<TAG>-<core>/<rom file>.st9.
 func nextuiResumeStatePresent(romPath string) bool {
@@ -714,22 +690,6 @@ func nextuiResumeStateTime(romPath string) (time.Time, bool) {
 		}
 	}
 	return newest, found
-}
-
-// nextuiTakeAutoResume reads NextUI's one-shot auto-resume marker
-// (.userdata/shared/.minui/auto_resume.txt, the game's path from the card
-// root, written when minarch powers the device off in a game) and removes it,
-// exactly as NextUI does when it acts on it. ok is false when there is none
-// or the game is gone; the marker is then left alone.
-func nextuiTakeAutoResume() (romPath string, ok bool) {
-	romPath, marker, ok := nextuiPeekAutoResume()
-	if !ok {
-		return "", false
-	}
-	if err := os.Remove(marker); err != nil {
-		logWarn("nextui", "could not remove the auto-resume marker: %v", err)
-	}
-	return romPath, true
 }
 
 // nextuiPeekAutoResume is nextuiTakeAutoResume without the removal: the game

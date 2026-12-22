@@ -232,21 +232,6 @@ func sleepNow(source string) {
 // or being undone).
 func powerSleepActive() bool { return powerSleep.active.Load() }
 
-// powerSleepWakeFromPress is the power key during a sleep: once the kernel has
-// refused a suspend (screenOff) the press is the wake. It reports whether the
-// press was taken as the wake.
-func powerSleepWakeFromPress() bool {
-	powerSleep.pressAt.Store(int64(powerMonoNow()))
-	if !powerSleep.screenOff.Load() {
-		return false
-	}
-	select {
-	case powerSleep.wake <- struct{}{}:
-	default:
-	}
-	return true
-}
-
 // powerSleepJustWoke reports whether the device woke from a JukaHub sleep
 // within d.
 func powerSleepJustWoke(d time.Duration) bool {

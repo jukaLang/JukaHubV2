@@ -359,49 +359,6 @@ func browserFindChipLabel() string {
 	return truncate(browserFind.query, 18) + "  " + itoa(browserFind.index+1) + "/" + itoa(len(browserFind.rows))
 }
 
-// Helpers and setters for tests / UI.
-func browserFindIsActive() bool {
-	return browserFind.active
-}
-
-func browserFindQuery() string {
-	return browserFind.query
-}
-
-func browserFindMatchCount() int {
-	return len(browserFind.rows)
-}
-
-func browserFindCurrentIndex() int {
-	return browserFind.index
-}
-
-func browserFindSetCaseSensitive(v bool) {
-	browserFindCaseSensitive = v
-	browserFind.key = ""
-}
-
-func browserFindSetWholeWord(v bool) {
-	browserFindWholeWord = v
-	browserFind.key = ""
-}
-
-func browserFindCaseSensitiveEnabled() bool {
-	return browserFindCaseSensitive
-}
-
-func browserFindWholeWordEnabled() bool {
-	return browserFindWholeWord
-}
-
-// browserFindSetQuery arms a search with the given query without UI.
-func browserFindSetQuery(q string) {
-	browserFind.query = strings.TrimSpace(q)
-	browserFind.active = strings.TrimSpace(q) != ""
-	browserFind.key = ""
-	browserFind.index = 0
-}
-
 // browserDrawPageFind paints the match highlights over the page: a band on
 // every matching row, brighter on the one the reader is currently on. It runs
 // after the page and after the link focus, so the current match is never

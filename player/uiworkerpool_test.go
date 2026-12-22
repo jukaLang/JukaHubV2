@@ -63,6 +63,8 @@ func TestUIWorkerPoolBackpressure(t *testing.T) {
 		t.Fatal("worker did not start")
 	}
 
+	// Fill the queue (capacity 1).
+	pool.Submit("filler", func(ctx context.Context) {})
 	// Queue is full (capacity 1, worker busy). Next submit should fail.
 	ok := pool.Submit("b", func(ctx context.Context) {})
 	if ok {

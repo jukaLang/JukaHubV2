@@ -46,13 +46,6 @@ func machinesEnsureScene(config *Config) {
 	})
 }
 
-func machinesCenter(b machinesBody) (float64, float64) {
-	if b.box {
-		return b.x + b.w/2, b.y + b.h/2
-	}
-	return b.x, b.y
-}
-
 func machinesUpdate() {
 	if machinesPaused {
 		return

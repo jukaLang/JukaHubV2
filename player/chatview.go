@@ -23,6 +23,7 @@ package main
 
 import (
 	"math"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -469,14 +470,33 @@ type chatMetrics struct {
 	introH    int32
 }
 
-func chatMetricsFor(fonts chatFonts, list sdl.Rect) chatMetrics {
+// chatBubbleRadius returns the bubble corner radius for the chosen style.
+func chatBubbleRadius(config *Config) int32 {
+	style := "rounded"
+	if config != nil && config.Variables.Custom != nil {
+		if v, ok := config.Variables.Custom["chatBubbleStyle"]; ok {
+			style = strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+		}
+	}
+	switch style {
+	case "square":
+		return chatPx(4)
+	case "soft":
+		return chatPx(10)
+	case "pill":
+		return chatPx(999)
+	}
+	return chatPx(18)
+}
+
+func chatMetricsFor(config *Config, fonts chatFonts, list sdl.Rect) chatMetrics {
 	m := chatMetrics{
 		side:      chatPx(6),
 		avatar:    chatPx(34),
 		avatarGap: chatPx(10),
 		padX:      chatPx(14),
 		padY:      chatPx(9),
-		radius:    chatPx(18),
+		radius:    chatBubbleRadius(config),
 		lineH:     chatLineHeight(fonts.body),
 		metaH:     int32(fonts.meta.Height()),
 		groupGap:  chatPx(16),
@@ -1215,7 +1235,7 @@ var chatStreamLayout struct {
 // chatDrawHistory lays out and draws the message list.
 func chatDrawHistory(renderer *sdl.Renderer, config *Config, fonts chatFonts, list sdl.Rect, tab chatTab, now uint64) {
 	view := &chatViews[tab]
-	m := chatMetricsFor(fonts, list)
+	m := chatMetricsFor(config, fonts, list)
 
 	chatMutex.Lock()
 	if view.atBottom && chatWasVisible && chatTabs[tab].unread > 0 {

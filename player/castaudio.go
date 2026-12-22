@@ -222,29 +222,6 @@ func castAudioOwnClear(id sdl.AudioDeviceID) {
 
 // ── A game's streams (castaudio_tap.go) ───────────────────────────────────
 
-// castAudioTapFeed adds one datagram of a game's stream: 16-bit little-endian
-// samples, channels of them a frame (only the first two are heard).
-func castAudioTapFeed(stream uint32, rate, channels int, data []byte) {
-	if !castAudioLive.Load() || rate < 8000 || rate > 192000 || channels < 1 || channels > 8 {
-		return
-	}
-	now := time.Now()
-	castAudio.mu.Lock()
-	defer castAudio.mu.Unlock()
-	s := castAudioSourceLocked(castAudioTapKeyBit|uint64(stream), rate, true)
-	if s == nil {
-		return
-	}
-	s.last = now
-	castAudio.lastGame = now
-	s.append(data, channels)
-	if keep := 2 * int(float64(rate)*castAudioTapKeep.Seconds()); len(s.pcm)-s.head > keep {
-		s.head = len(s.pcm) - 2*int(float64(rate)*castAudioTapTrim.Seconds())
-		s.phase = 0
-		s.compact()
-	}
-}
-
 // castAudioSourceLocked finds or makes the source under key. A source whose
 // rate changed starts again.
 func castAudioSourceLocked(key uint64, rate int, tap bool) *castAudioSource {

@@ -397,14 +397,6 @@ func jpadOpen(sk, pkt []byte, t byte, n int) ([]byte, bool) {
 	return body[4:], true
 }
 
-// jpadPacketSID is the session id of a session packet (0 when too short).
-func jpadPacketSID(pkt []byte) uint32 {
-	if len(pkt) < 8 {
-		return 0
-	}
-	return binary.LittleEndian.Uint32(pkt[4:8])
-}
-
 func jpadPackState(sk []byte, sid, seq uint32, st ctlPadState) []byte {
 	b := make([]byte, 0, jpadStateLen)
 	b = append(b, jpadHeader(jpadState)...)

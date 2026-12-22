@@ -43,17 +43,27 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
+
+	"jukahub/JukaHub/pkg/sdk"
 )
 
 // The permissions a manifest can ask for, in the order they are shown.
 const (
-	plugPermNetwork  = "network"
-	plugPermFiles    = "files"
-	plugPermPrograms = "programs"
-	plugPermSettings = "settings"
+	plugPermNetwork       = "network"
+	plugPermController    = "controller"
+	plugPermMicrophone    = "microphone"
+	plugPermNotifications = "notifications"
+	plugPermBackground    = "background"
+	plugPermFiles         = "files"
+	plugPermPrograms      = "programs"
+	plugPermSettings      = "settings"
 )
 
-var plugPermOrder = []string{plugPermNetwork, plugPermFiles, plugPermPrograms, plugPermSettings}
+var plugPermOrder = []string{
+	plugPermNetwork, plugPermController, plugPermMicrophone,
+	plugPermNotifications, plugPermBackground,
+	plugPermFiles, plugPermPrograms, plugPermSettings,
+}
 
 // plugPermsKey is the Custom key of the answers: {"<folder>": "network,files"}.
 const plugPermsKey = "pluginPermissions"
@@ -67,12 +77,26 @@ func plugPermLabel(p string) (title, detail string) {
 	switch p {
 	case plugPermNetwork:
 		return "The internet and your network", "Sends and receives data"
+	case plugPermController:
+		return "Controller", "Reads buttons and sticks while a plugin runs"
+	case plugPermMicrophone:
+		return "Microphone", "Opens the microphone and reads sound"
+	case plugPermNotifications:
+		return "Notifications", "Shows messages on screen"
+	case plugPermBackground:
+		return "Background work", "Keeps working after its button returns"
 	case plugPermFiles:
 		return "Files outside its own folder", "Reads and changes games, saves and other files"
 	case plugPermPrograms:
 		return "Other programs", "Starts programs and tools on the system"
 	case plugPermSettings:
 		return "JukaHub's look and controls", "Switches the theme, an experience pack or a control profile"
+	}
+	if strings.HasPrefix(p, "fs.read:") {
+		return "Read files: " + strings.TrimPrefix(p, "fs.read:"), "Reads files in this path only"
+	}
+	if strings.HasPrefix(p, "fs.write:") {
+		return "Write files: " + strings.TrimPrefix(p, "fs.write:"), "Creates and changes files in this path only"
 	}
 	return p, ""
 }
@@ -89,14 +113,21 @@ var plugSettingsActions = map[string]bool{
 // names are returned apart. Pure.
 func plugPermsDeclared(info PluginInfo) (perms, unknown []string) {
 	asked := map[string]bool{}
-	for _, p := range info.Permissions {
-		p = strings.ToLower(strings.TrimSpace(p))
-		switch p {
-		case "":
-		case plugPermNetwork, plugPermFiles, plugPermPrograms, plugPermSettings:
-			asked[p] = true
-		default:
-			unknown = append(unknown, p)
+	for _, raw := range info.Permissions {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		switch lower {
+		case plugPermFiles, plugPermPrograms, plugPermSettings:
+			asked[lower] = true
+			continue
+		}
+		if norm, ok := sdk.NormalizePermission(trimmed); ok {
+			asked[norm] = true
+		} else {
+			unknown = append(unknown, lower)
 		}
 	}
 	for _, a := range info.Actions {
@@ -109,6 +140,14 @@ func plugPermsDeclared(info PluginInfo) (perms, unknown []string) {
 			perms = append(perms, p)
 		}
 	}
+	var pathPerms []string
+	for p := range asked {
+		if strings.HasPrefix(p, "fs.read:") || strings.HasPrefix(p, "fs.write:") {
+			pathPerms = append(pathPerms, p)
+		}
+	}
+	sort.Strings(pathPerms)
+	perms = append(perms, pathPerms...)
 	sort.Strings(unknown)
 	return perms, unknown
 }
@@ -150,6 +189,10 @@ func plugPermsMissing(declared, granted []string) []string {
 // plugPermsGrant stores the owner's OK for perms. The nested map is replaced,
 // not edited: the saver may be encoding the old one. Main thread.
 func plugPermsGrant(config *Config, name string, perms []string) {
+	plugPermsSet(config, name, perms)
+}
+
+func plugPermsSet(config *Config, name string, perms []string) {
 	if config == nil || name == "" {
 		return
 	}
@@ -162,9 +205,47 @@ func plugPermsGrant(config *Config, name string, perms []string) {
 			next[k] = v
 		}
 	}
-	next[name] = strings.Join(perms, ",")
+	if len(perms) == 0 {
+		delete(next, name)
+	} else {
+		next[name] = strings.Join(perms, ",")
+	}
 	config.Variables.Custom[plugPermsKey] = next
 	saveUserConfigDebounced(userConfigFromVariables(config))
+}
+
+// plugPermsRevoke removes some or all allowed permissions for a plugin and
+// rescans, so the change takes effect at the next load. Main thread.
+func plugPermsRevoke(config *Config, name string, revoke ...string) {
+	if config == nil || name == "" {
+		return
+	}
+	if len(revoke) == 0 {
+		plugPermsSet(config, name, nil)
+		LoadPlugins(config)
+		return
+	}
+	drop := map[string]bool{}
+	for _, p := range revoke {
+		if norm, ok := sdk.NormalizePermission(p); ok {
+			drop[norm] = true
+		} else {
+			drop[strings.ToLower(strings.TrimSpace(p))] = true
+		}
+	}
+	var keep []string
+	for _, p := range plugPermsGranted(config, name) {
+		if !drop[p] {
+			keep = append(keep, p)
+		}
+	}
+	plugPermsSet(config, name, keep)
+	LoadPlugins(config)
+}
+
+// plugPermsRevokeAll removes every allowed permission for a plugin.
+func plugPermsRevokeAll(config *Config, name string) {
+	plugPermsRevoke(config, name)
 }
 
 // plugHasPerm reports whether perms holds p. Pure.
@@ -202,39 +283,6 @@ func plugPermsApply(config *Config, info *PluginInfo, row *plugEntry) {
 	info.Granted = row.Granted
 }
 
-// plugPermsCardLines are the Plugins page's lines about a plugin's
-// permissions.
-func plugPermsCardLines(e plugEntry) []string {
-	var out []string
-	if e.Bundled {
-		out = append(out, "Comes with JukaHub")
-	} else {
-		out = append(out, "Added by you: JukaHub has not checked this plugin")
-	}
-	if len(e.Permissions) == 0 {
-		out = append(out, "Asks for nothing beyond its own folder")
-	}
-	for _, p := range e.Permissions {
-		title, _ := plugPermLabel(p)
-		state := "allowed"
-		if !plugHasPerm(e.Granted, p) {
-			state = "asks when switched on"
-		}
-		out = append(out, title+" · "+state)
-	}
-	if !plugHasPerm(e.Granted, plugPermNetwork) {
-		if plugNetworkBlockable() {
-			out = append(out, "No network: blocked while its script runs")
-		} else {
-			out = append(out, "No network asked for (not blocked on this system)")
-		}
-	}
-	if len(e.UnknownPerms) > 0 {
-		out = append(out, "Unknown permissions ignored: "+strings.Join(e.UnknownPerms, ", "))
-	}
-	return out
-}
-
 // plugAskEnable switches a plugin on, first asking for what it needs when
 // that was not allowed yet; after runs once it is on (the toast and the
 // onEnable action). Main thread.
@@ -261,7 +309,7 @@ func plugAskEnable(c *Config, name string, after func()) {
 		title, detail := plugPermLabel(p)
 		b.WriteString("• " + title + " — " + detail + "\n")
 	}
-	b.WriteString("\nYou can switch it off at any time. Without \"network\", its script cannot reach the network on the handheld; files, programs and settings are its promise, not a wall.")
+	b.WriteString("\nYou can switch it off or revoke permissions at any time. SDK plugins get a clear error when they call a capability without permission; legacy scripts still run with JukaHub's rights apart from the network wall on the handheld.")
 	declared := append([]string(nil), e.Permissions...)
 	PlayActivateSound()
 	tbxOpenSheet(c, tbxSheetSpec{

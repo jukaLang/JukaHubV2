@@ -405,14 +405,6 @@ func activityStripClick(mx, my int32) bool {
 	return false
 }
 
-// activityFocusInstall returns to the scene the running install was launched
-// from, wherever the user navigated to since. Already being on that scene (or a
-// run that began with no scene up, like a boot-time update) keeps the tap
-// silent rather than re-fading to the screen that is already drawn.
-func activityFocusInstall() {
-	activityFocusScene(installBarSource())
-}
-
 // activityFocusScene changes to the scene named src: the one a run on the
 // install card was launched from.
 func activityFocusScene(src string) {

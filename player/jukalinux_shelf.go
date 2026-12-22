@@ -297,17 +297,6 @@ func jlxShelfItems(config *Config) []jlxShelfItem {
 	return items
 }
 
-// jlxShelfTaskApp is the icon and name a window's task entry draws. A window
-// whose app is in the catalogue uses that app's icon; anything else uses the
-// window's own title-bar icon and title.
-func jlxShelfTaskApp(config *Config, w *jlxWindow) jlxApp {
-	byKey := map[string]jlxApp{}
-	for _, app := range jlxAllApps(config) {
-		byKey[jlxAppKey(app)] = app
-	}
-	return jlxShelfTaskAppIn(byKey, w)
-}
-
 // jlxShelfTaskAppIn is jlxShelfTaskApp against a catalogue already built for
 // this frame, so a shelf with several open windows does not rebuild the app
 // list once per task entry.

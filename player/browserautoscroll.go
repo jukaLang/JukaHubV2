@@ -8,10 +8,10 @@ import (
 )
 
 var (
-	browserAutoScrollOn     bool
-	browserAutoScrollSpeed  = 1 // lines per tick
-	browserAutoScrollStop   = make(chan struct{})
-	browserAutoScrollMu     sync.Mutex
+	browserAutoScrollOn    bool
+	browserAutoScrollSpeed = 1 // lines per tick
+	browserAutoScrollStop  = make(chan struct{})
+	browserAutoScrollMu    sync.Mutex
 )
 
 // browserToggleAutoScroll flips hands-free scrolling for the page on screen.
@@ -73,19 +73,4 @@ func browserAutoScrollLoop(config *Config, elem Element) {
 			}
 		}
 	}
-}
-
-func browserAutoScrollIsOn() bool {
-	browserAutoScrollMu.Lock()
-	defer browserAutoScrollMu.Unlock()
-	return browserAutoScrollOn
-}
-
-// Aliases
-func browserToggleAutoScrollMode(config *Config) bool {
-	return browserToggleAutoScroll(config)
-}
-
-func browserAutoScroll(config *Config) bool {
-	return browserToggleAutoScroll(config)
 }

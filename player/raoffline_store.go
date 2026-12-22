@@ -508,15 +508,6 @@ func raoCacheGet(key string) ([]byte, bool) {
 	return body, true
 }
 
-// raoCacheHas reports whether key is cached, without reading it.
-func raoCacheHas(key string) bool {
-	rao.mu.Lock()
-	defer rao.mu.Unlock()
-	raoLoadLocked()
-	_, ok := rao.index.Entries[key]
-	return ok
-}
-
 // raoEvictLocked drops the least recently used entries over the bounds.
 func raoEvictLocked() {
 	var total int64

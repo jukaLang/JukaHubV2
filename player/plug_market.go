@@ -48,6 +48,8 @@ type plugMarketEntry struct {
 	Author      string
 	Description string
 	Source      string
+	Permissions []string
+	SDKVersion  int
 	Installed   bool
 	Problem     string
 }
@@ -97,12 +99,20 @@ func plugMarketScan() []plugMarketEntry {
 		if len([]rune(item.Description)) > plugMarketNameMaxChars*4 {
 			item.Description = string([]rune(item.Description)[:plugMarketNameMaxChars*4])
 		}
+		declared, _ := plugPermsDeclared(info)
+		item.Permissions = declared
+		item.SDKVersion = info.SDKVersion
+		entry := plugManifestEntry(info)
 		if !plugMarketIDRe.MatchString(item.ID) {
 			item.Problem = "the folder name is not a safe plugin id"
-		} else if strings.TrimSpace(info.Entry) == "" {
-			item.Problem = "the manifest names no entry script"
-		} else if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(info.Entry))); err != nil {
-			item.Problem = "the entry script is missing"
+		} else if entry == "" {
+			if info.SDKVersion > 0 {
+				item.Problem = "the manifest names no entrypoint"
+			} else {
+				item.Problem = "the manifest names no entry script"
+			}
+		} else if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(entry))); err != nil {
+			item.Problem = "the entry file is missing"
 		}
 		if _, err := os.Stat(filepath.Join(pluginDir, item.ID, "plugin.json")); err == nil {
 			item.Installed = true
@@ -201,6 +211,66 @@ func plugMarketInstall(id string) error {
 // plugMarketUI is the card's own focus, separate from the catalogue scan.
 var plugMarketUI struct{ cursor int }
 
+// plugMarketConsent is the permission consent card shown before install. Focus
+// 0 is "Install and allow"; focus 1 is the safe "Cancel".
+var plugMarketConsent struct {
+	open  bool
+	item  plugMarketEntry
+	focus int
+}
+
+func plugMarketConsentOpen(item plugMarketEntry) {
+	plugMarketConsent = struct {
+		open  bool
+		item  plugMarketEntry
+		focus int
+	}{open: true, item: item, focus: 1}
+}
+
+func plugMarketConsentClose() {
+	plugMarketConsent.open = false
+	plugMarketConsent.item = plugMarketEntry{}
+	plugMarketConsent.focus = 0
+}
+
+func plugMarketConsentMove(delta int) {
+	next := (plugMarketConsent.focus + delta + 2) % 2
+	if next != plugMarketConsent.focus {
+		plugMarketConsent.focus = next
+		PlayNavSound()
+	}
+}
+
+// plugMarketConsentLines is the consent card's text. Pure.
+func plugMarketConsentLines(item plugMarketEntry, focus int) []string {
+	lines := []string{
+		"Install " + item.Title + "?",
+		"",
+	}
+	if len(item.Permissions) == 0 {
+		lines = append(lines, "It asks for no permissions beyond its own folder.")
+	} else {
+		lines = append(lines, "It asks for these permissions:")
+		for _, p := range item.Permissions {
+			title, detail := plugPermLabel(p)
+			line := "• " + title
+			if detail != "" {
+				line += " — " + detail
+			}
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, "", "You can revoke permissions later in Settings → Plugins.")
+	allow := "  Install and allow"
+	cancel := "  Cancel"
+	if focus == 0 {
+		allow = "› Install and allow"
+	} else {
+		cancel = "› Cancel"
+	}
+	return append(lines, "", allow, cancel)
+}
+
 func plugMarketMove(delta int) {
 	items := plugMarketScan()
 	if len(items) == 0 {
@@ -210,8 +280,9 @@ func plugMarketMove(delta int) {
 	PlayNavSound()
 }
 
-// plugMarketActivate installs the highlighted plugin, or says why it cannot.
-func plugMarketActivate() {
+// plugMarketActivate opens the permission consent card for the highlighted
+// plugin, or says why it cannot be installed.
+func plugMarketActivate(c *Config) {
 	items := plugMarketScan()
 	if plugMarketUI.cursor < 0 || plugMarketUI.cursor >= len(items) {
 		return
@@ -225,11 +296,34 @@ func plugMarketActivate() {
 		ShowToast("Cannot install "+item.Title+": "+item.Problem, ToastKindError)
 		return
 	}
-	if err := plugMarketInstall(item.ID); err != nil {
-		ShowToast("Could not install "+item.Title+": "+firstLine(err.Error()), ToastKindError)
+	PlayActivateSound()
+	plugMarketConsentOpen(item)
+}
+
+// plugMarketConsentConfirm installs the plugin and stores the permissions the
+// user agreed to. The plugin is not switched on here; Settings → Plugins asks
+// for any missing permission when it is switched on.
+func plugMarketConsentConfirm(c *Config) {
+	if !plugMarketConsent.open {
 		return
 	}
+	item := plugMarketConsent.item
+	if err := plugMarketInstall(item.ID); err != nil {
+		ShowToast("Could not install "+item.Title+": "+firstLine(err.Error()), ToastKindError)
+		plugMarketConsentClose()
+		return
+	}
+	if c != nil && len(item.Permissions) > 0 {
+		plugPermsGrant(c, item.ID, item.Permissions)
+	}
+	plugMarketConsentClose()
+	PlayActivateSound()
 	ShowToast(item.Title+" installed — switch it on in Settings → Plugins", ToastKindSuccess)
+}
+
+func plugMarketConsentCancel() {
+	plugMarketConsentClose()
+	PlayBackSound()
 }
 
 // plugMarketLines is the card's text, with the trust warning always on top.
@@ -237,6 +331,7 @@ func plugMarketLines(items []plugMarketEntry, cursor int) []string {
 	lines := []string{
 		"Plugins run with JukaHub's permissions. They are not sandboxed.",
 		"Install only code you trust. Nothing here is downloaded automatically.",
+		"You see what a plugin asks for and allow it before install.",
 		"Put plugin folders in <data>/" + plugMarketDirRel + ", then open this card again.",
 		"",
 	}

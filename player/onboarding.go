@@ -1232,7 +1232,17 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 		// blocks give up lines (onbTextCuts) rather than spill.
 		status := onboardingStatus(config, step.kind)
 		blocks = onboardingTextBlocks(step, status, onboarding.info, bodyFont, smallFont, textW, maxH-band-bodyTop)
-		cardH = max(cardH, bodyTop+blocks.height(bodyFont, smallFont)+band)
+		extraH := int32(0)
+		if step.kind == "" {
+			// "Move around JukaHub" shows a button-mapping picture.
+			imgW := textW
+			if imgW > 480 {
+				imgW = 480
+			}
+			// 16:9 source.
+			extraH = imgW*9/16 + 12
+		}
+		cardH = max(cardH, bodyTop+blocks.height(bodyFont, smallFont)+extraH+band)
 	}
 	cardH = min(cardH, maxH)
 
@@ -1298,6 +1308,14 @@ func renderOnboarding(renderer *sdl.Renderer, config *Config) {
 	default:
 		onboarding.bodyLines = blocks.body
 		blocks.draw(renderer, config, textX, cy+bodyTop, bodyFont, smallFont, accent)
+		if step.kind == "" {
+			imgY := cy + bodyTop + blocks.height(bodyFont, smallFont) + 12
+			imgW := textW
+			if imgW > 480 {
+				imgW = 480
+			}
+			onboardingDrawButtonsImage(renderer, textX, imgY, imgW)
+		}
 	}
 
 	// Progress dots.

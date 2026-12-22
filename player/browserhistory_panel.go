@@ -131,43 +131,6 @@ func ctrlBrowserHistory(e *sdl.ControllerButtonEvent, config *Config) bool {
 	return true
 }
 
-func handleBrowserHistoryKey(e *sdl.KeyboardEvent, config *Config) bool {
-	if e == nil || e.Type != sdl.KEYDOWN || !browserHistoryPanel.open {
-		return false
-	}
-	switch e.Keysym.Sym {
-	case sdl.K_UP:
-		browserHistoryPanelMove(-1)
-	case sdl.K_DOWN:
-		browserHistoryPanelMove(1)
-	case sdl.K_RETURN, sdl.K_SPACE:
-		if e.Repeat == 0 {
-			browserHistoryPanelActivate(config)
-		}
-	case sdl.K_ESCAPE, sdl.K_BACKSPACE:
-		closeBrowserHistoryPanel()
-	}
-	return true
-}
-
-func handleBrowserHistoryMouse(mx, my int32, config *Config) bool {
-	if !browserHistoryPanel.open {
-		return false
-	}
-	for _, hit := range browserHistoryRowHits {
-		if pointInRect(mx, my, hit.rect) {
-			browserHistoryPanel.cursor = hit.index
-			browserHistoryPanelActivate(config)
-			return true
-		}
-	}
-	if browserHistoryPanelRect.W > 0 && pointInRect(mx, my, browserHistoryPanelRect) {
-		return true
-	}
-	closeBrowserHistoryPanel()
-	return true
-}
-
 func renderBrowserHistoryPanel(renderer *sdl.Renderer, config *Config) {
 	if renderer == nil || !browserHistoryPanel.open {
 		return

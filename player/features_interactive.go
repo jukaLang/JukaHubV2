@@ -28,17 +28,6 @@ func saveStateLoad(id string) (SaveStateEntry, bool) {
 	return SaveStateEntry{}, false
 }
 
-func saveStateSetNote(id, note string) bool {
-	for i := range saveStateEntries {
-		if saveStateEntries[i].ID == id {
-			saveStateEntries[i].Note = note
-			saveStatePersist()
-			return true
-		}
-	}
-	return false
-}
-
 // saveStateStageAndLaunch makes the chosen state the game's auto state and
 // starts the game, so the normal resume path loads exactly that slot. It uses
 // the state's own game path and system: a state whose ROM was moved simply

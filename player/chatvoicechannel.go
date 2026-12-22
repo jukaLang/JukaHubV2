@@ -261,8 +261,6 @@ func (c *chatVoiceCall) setPeople(people []chatVoicePerson, own uint8) {
 	c.mu.Unlock()
 }
 
-func chatVoiceInCall() bool { return chatVoiceCurrent != nil }
-
 // chatVoiceRelayBase allows encrypted Internet calls and plain sockets only
 // to local/private addresses. An invitation never carries credentials.
 func chatVoiceRelayBase(raw string) (string, error) {

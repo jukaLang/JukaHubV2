@@ -189,6 +189,7 @@ func openCommunityPanel(config *Config, page communityPage) {
 	communityPanel.page = page
 	communityPanel.cursor = 0
 	communityPanel.scroll = 0
+	plugMarketConsentClose()
 	communityRowRects = nil
 	communityPanelRect = sdl.Rect{}
 	if page == communityPageChangelog {
@@ -198,6 +199,7 @@ func openCommunityPanel(config *Config, page communityPage) {
 
 func closeCommunityPanel() {
 	communityPanel.open = false
+	plugMarketConsentClose()
 	PlayBackSound()
 }
 
@@ -561,13 +563,30 @@ func handleCommunityKey(e *sdl.KeyboardEvent, config *Config) bool {
 		return true
 	}
 	if communityPanel.page == communityPagePluginMarket {
+		if plugMarketConsent.open {
+			switch e.Keysym.Sym {
+			case sdl.K_LEFT, sdl.K_UP:
+				plugMarketConsentMove(-1)
+			case sdl.K_RIGHT, sdl.K_DOWN:
+				plugMarketConsentMove(1)
+			case sdl.K_RETURN, sdl.K_SPACE, sdl.K_a:
+				if plugMarketConsent.focus == 0 {
+					plugMarketConsentConfirm(config)
+				} else {
+					plugMarketConsentCancel()
+				}
+			case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
+				plugMarketConsentCancel()
+			}
+			return true
+		}
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
 			plugMarketMove(-1)
 		case sdl.K_DOWN:
 			plugMarketMove(1)
 		case sdl.K_RETURN, sdl.K_SPACE, sdl.K_a:
-			plugMarketActivate()
+			plugMarketActivate(config)
 		case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
 			communityPanel.page = communityPageHome
 			communityPanel.cursor = 0
@@ -797,13 +816,30 @@ func ctrlCommunity(e *sdl.ControllerButtonEvent, config *Config) bool {
 		return true
 	}
 	if communityPanel.page == communityPagePluginMarket {
+		if plugMarketConsent.open {
+			switch e.Button {
+			case sdl.CONTROLLER_BUTTON_DPAD_LEFT, sdl.CONTROLLER_BUTTON_DPAD_UP:
+				plugMarketConsentMove(-1)
+			case sdl.CONTROLLER_BUTTON_DPAD_RIGHT, sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+				plugMarketConsentMove(1)
+			case sdl.CONTROLLER_BUTTON_A:
+				if plugMarketConsent.focus == 0 {
+					plugMarketConsentConfirm(config)
+				} else {
+					plugMarketConsentCancel()
+				}
+			case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
+				plugMarketConsentCancel()
+			}
+			return true
+		}
 		switch e.Button {
 		case sdl.CONTROLLER_BUTTON_DPAD_UP:
 			plugMarketMove(-1)
 		case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
 			plugMarketMove(1)
 		case sdl.CONTROLLER_BUTTON_A:
-			plugMarketActivate()
+			plugMarketActivate(config)
 		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 			communityPanel.page = communityPageHome
 			communityPanel.cursor = 0
@@ -918,6 +954,12 @@ func ctrlCommunity(e *sdl.ControllerButtonEvent, config *Config) bool {
 func handleCommunityMouse(mx, my int32, config *Config) bool {
 	if !communityPanel.open {
 		return false
+	}
+	if communityPanel.page == communityPagePluginMarket && plugMarketConsent.open {
+		if communityPanelRect.W > 0 && !pointInRect(mx, my, communityPanelRect) {
+			plugMarketConsentCancel()
+		}
+		return true
 	}
 	if communityPanel.page != communityPageHome {
 		if communityPanel.page == communityPagePluginMarket || communityPanel.page == communityPageOfflineRef ||

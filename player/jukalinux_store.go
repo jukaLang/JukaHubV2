@@ -825,16 +825,6 @@ func jlxInstallApp(p jlxPaths, src string) (jlxApp, error) {
 	return app, nil
 }
 
-func jlxRemoveInstalled(p jlxPaths, path string) error {
-	var keep []string
-	for _, existing := range jlxReadInstalledPaths(p) {
-		if existing != path {
-			keep = append(keep, existing)
-		}
-	}
-	return jlxWriteInstalledPaths(p, keep)
-}
-
 func jlxSafeFileStem(s string) string {
 	s = strings.TrimSpace(strings.ToLower(s))
 	var b strings.Builder
@@ -938,16 +928,6 @@ func jlxCustomBootSoundPath(p jlxPaths) string {
 		return ""
 	}
 	return candidates[0].path
-}
-
-// jlxFirstExisting returns the first path that exists, or "".
-func jlxFirstExisting(paths ...string) string {
-	for _, path := range paths {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path
-		}
-	}
-	return ""
 }
 
 // jlxNowSeconds is a small seam for tests.

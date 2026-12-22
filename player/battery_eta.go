@@ -1425,9 +1425,6 @@ func batteryETA() batteryEstimate {
 // 3 h left"; "" when there is no estimate yet.
 func batteryETAPhrase() string { return batteryETAPhraseFor(batteryETA()) }
 
-// batteryETALine is the same as a sentence: "About 3 h 10 min left".
-func batteryETALine() string { return batteryETACapitalize(batteryETAPhrase()) }
-
 // batteryETAShort is the compact form: "3h 10m left", "full in 40m", "~3h left".
 func batteryETAShort() string { return batteryETAShortFor(batteryETA()) }
 

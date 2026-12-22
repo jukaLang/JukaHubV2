@@ -1,3 +1,4 @@
+
 package main
 
 // webpage_canvas_test.go — headless render tests for script-drawn <canvas> 2D

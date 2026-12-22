@@ -44,10 +44,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/veandco/go-sdl2/sdl"
 	"github.com/veandco/go-sdl2/ttf"
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 const (
@@ -1367,7 +1366,7 @@ func termUptimeText() (out string) {
 			out = "JukaHub has been running for " + termDurationText(time.Since(term.started).Round(time.Second))
 		}
 	}()
-	secs, err := host.Uptime()
+	secs, err := sysinfo.Uptime()
 	if err != nil || secs == 0 {
 		return "JukaHub has been running for " + termDurationText(time.Since(term.started).Round(time.Second))
 	}
@@ -1393,7 +1392,7 @@ func termMemoryText() (out string) {
 			out = ""
 		}
 	}()
-	vm, err := mem.VirtualMemory()
+	vm, err := sysinfo.VirtualMemory()
 	if err != nil || vm == nil || vm.Total == 0 {
 		return ""
 	}

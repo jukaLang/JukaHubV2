@@ -217,13 +217,6 @@ func prepareRecordings(launcher string) bool {
 	return configured
 }
 
-// scanRecordings lists the captures in dir, newest first. Zero-byte files are
-// skipped: a capture that is still being written has nothing to play yet, and
-// listing it would only produce a failed open.
-func scanRecordings(dir string) []FileEntry {
-	return scanRecordingDirs(dir)
-}
-
 // scanRecordingDirs is scanRecordings over several folders merged into one
 // list, newest first: JukaHub's own and CrossMix's Screen Recorder output.
 // The clip JukaHub is recording right now waits until it is finished

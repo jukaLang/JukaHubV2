@@ -1,3 +1,4 @@
+
 package main
 
 // browser_load_speed_test.go covers the first-paint contract of a real load:

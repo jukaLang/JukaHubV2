@@ -163,6 +163,9 @@ func startCompanionMDNS(port int) {
 	if port <= 0 || testing.Testing() {
 		return
 	}
+	if sessionServiceIsPaused("zeroconf") {
+		return
+	}
 	stopCompanionMDNS()
 	ifaces, err := net.Interfaces()
 	if err != nil {

@@ -226,17 +226,6 @@ func installBarStopsRun(gen uint64) bool {
 	return true
 }
 
-// installBarBeginParallel starts a run beside the others instead of retiring
-// the primary one, and returns its number and token. Only for flows that
-// report through the run's number alone (installBarUpdateRun, installBarDoneRun,
-// installBarFailRun, installBarAbortRun); the calls without one act on the
-// primary run. It does not wait for room: installBarAwaitParallel does.
-func installBarBeginParallel(tool, label string) (uint64, context.Context) {
-	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
-	return installBarBeginParallelLocked(tool, label)
-}
-
 // installBarBeginParallelLocked is installBarBeginParallel with the lock held.
 func installBarBeginParallelLocked(tool, label string) (uint64, context.Context) {
 	var r installRun
@@ -321,14 +310,6 @@ func installSourceSceneName(config *Config) string {
 		return ""
 	}
 	return config.Scenes[currentSceneIndex].Name
-}
-
-// installBarSource returns the source scene of the run the card is showing.
-// Like the run token, it is read back through the card's lock.
-func installBarSource() string {
-	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
-	return installBar.source
 }
 
 // installBarPhase updates the status line ("Downloading", "Installing", ...).

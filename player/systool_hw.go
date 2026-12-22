@@ -22,10 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/veandco/go-sdl2/sdl"
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 // sysToolHWEvery is the sampling period: live enough to watch a game load,
@@ -105,7 +103,7 @@ func sysToolGopsutilCPU() (pct float64, ok bool) {
 			pct, ok = 0, false
 		}
 	}()
-	vals, err := cpu.Percent(0, false)
+	vals, err := sysinfo.CPUPercent(0, false)
 	if err != nil || len(vals) == 0 {
 		return 0, false
 	}
@@ -146,7 +144,7 @@ func sysToolGopsutilMemory() (used, total uint64, ok bool) {
 			used, total, ok = 0, 0, false
 		}
 	}()
-	vm, err := mem.VirtualMemory()
+	vm, err := sysinfo.VirtualMemory()
 	if err != nil || vm == nil || vm.Total == 0 {
 		return 0, 0, false
 	}
@@ -177,7 +175,7 @@ func sysToolGopsutilUptime() (d time.Duration, ok bool) {
 			d, ok = 0, false
 		}
 	}()
-	secs, err := host.Uptime()
+	secs, err := sysinfo.Uptime()
 	if err != nil || secs == 0 {
 		return 0, false
 	}
@@ -274,10 +272,10 @@ func sysToolGopsutilInfo() (osName, model string) {
 			osName, model = "", ""
 		}
 	}()
-	if hi, err := host.Info(); err == nil && hi != nil {
+	if hi, err := sysinfo.HostInfo(); err == nil && hi != nil {
 		osName = strings.TrimSpace(hi.Platform + " " + hi.PlatformVersion)
 	}
-	if ci, err := cpu.Info(); err == nil && len(ci) > 0 {
+	if ci, err := sysinfo.CPUInfo(); err == nil && len(ci) > 0 {
 		model = strings.TrimSpace(ci[0].ModelName)
 	}
 	return osName, model

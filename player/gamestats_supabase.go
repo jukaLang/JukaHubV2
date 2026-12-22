@@ -82,33 +82,6 @@ func gameStatsSupabasePost(path string, body any, prefer string) {
 	}()
 }
 
-func gameStatsSupabasePatch(path string, body any) {
-	go func() {
-		if !gameStatsSupabaseEnabled.Load() {
-			return
-		}
-		b, err := json.Marshal(body)
-		if err != nil {
-			return
-		}
-		req, err := http.NewRequest("PATCH", gameStatsSupabaseBase+path, bytes.NewReader(b))
-		if err != nil {
-			return
-		}
-		gameStatsSupabaseHeaders(req)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			logWarn("gamestats", "supabase patch %s failed: %v", path, err)
-			return
-		}
-		defer resp.Body.Close()
-		io.Copy(io.Discard, resp.Body)
-		if resp.StatusCode >= 400 {
-			logWarn("gamestats", "supabase patch %s status %d", path, resp.StatusCode)
-		}
-	}()
-}
-
 // gameStatsRecordPlay increments the play count for a game on Supabase.
 func gameStatsRecordPlay(game string) {
 	if game == "" {
@@ -118,19 +91,5 @@ func gameStatsRecordPlay(game string) {
 		"game":      game,
 		"plays":     1,
 		"last_play": time.Now().UTC().Format(time.RFC3339),
-	}, "resolution=merge-duplicates,return=minimal")
-}
-
-// gameStatsUpsert stores a rating, description, and device compatibility note.
-func gameStatsUpsert(game, description string, rating int, deviceCompat string) {
-	if game == "" {
-		return
-	}
-	gameStatsSupabasePost("/rest/v1/game_stats", map[string]any{
-		"game":          game,
-		"description":   description,
-		"rating":        rating,
-		"device_compat": deviceCompat,
-		"updated_at":    time.Now().UTC().Format(time.RFC3339),
 	}, "resolution=merge-duplicates,return=minimal")
 }

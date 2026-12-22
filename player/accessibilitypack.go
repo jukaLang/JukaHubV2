@@ -41,13 +41,6 @@ func a11yPackSave() {
 	_ = os.WriteFile(a11yPackPath, data, 0o644)
 }
 
-func a11yHitScale() int32 {
-	if a11yPack.LargeHitTargets {
-		return 2
-	}
-	return 1
-}
-
 // a11yPackSyncFromSettings mirrors the existing Accessibility settings into
 // the feature screen's fields. Those settings are the source of truth; the
 // pack is the one-screen shortcut over them.

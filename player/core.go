@@ -829,38 +829,6 @@ func loadRoleFont(config *Config, fontName string, size int) *ttf.Font {
 	return loadCachedFont(homeUIFontForRole(fontPath), size)
 }
 
-// getFontSizedStyled opens a logical face with a synthetic SDL_ttf style
-// (italic/oblique for the reader), cached separately from the regular face.
-func getFontSizedStyled(config *Config, fontName string, size, style int) *ttf.Font {
-	fontPath := homeUIFontFile
-	for k, p := range config.Variables.Fonts {
-		if strings.EqualFold(k, fontName) {
-			fontPath = homeUIFontPath(p)
-			break
-		}
-	}
-	fontPath = homeUIFontForRole(fontPath)
-	key := fontPath + "\n" + strconv.Itoa(size) + "\n" + strconv.Itoa(style)
-	if font, ok := fontStyleCache[key]; ok {
-		return font
-	}
-	font, err := openHomeUIFont(fontPath, size)
-	opened := fontPath
-	if err != nil && fontPath != homeUIFontFile {
-		if f, e2 := openUIFontFile(homeUIFontFile, size); e2 == nil {
-			font, err, opened = f, nil, homeUIFontFile
-		}
-	}
-	if err != nil {
-		logWarn("core", "Error loading styled font %s: %v", fontPath, err)
-		return nil
-	}
-	font.SetStyle(style)
-	registerFontPath(font, opened)
-	fontStyleCache[key] = font
-	return font
-}
-
 // fontRoleSize is the size a logical font role is authored at on this canvas,
 // before accessibility scaling.
 func fontRoleSize(config *Config, fontName string) int {
@@ -2139,23 +2107,6 @@ func decryptCustomString(config *Config, key string) string {
 		return ""
 	}
 	return decrypted
-}
-
-// decryptCustomStringResult is like decryptCustomString, but now that
-// DecryptAPIToken already distinguishes "not encrypted" from decryption
-// failure, this helper is kept only as a thin backward-compatible wrapper.
-func decryptCustomStringResult(config *Config, key string) (string, error) {
-	if config == nil {
-		return "", fmt.Errorf("config is nil")
-	}
-	v, ok := config.Variables.Custom[key].(string)
-	if !ok || v == "" {
-		return "", fmt.Errorf("%s: missing or non-string config value", key)
-	}
-	if !strings.HasPrefix(v, "ENC:") {
-		return v, nil
-	}
-	return DecryptAPIToken(v, key)
 }
 
 // sanitizeURL removes sensitive query parameters from URLs for safe logging.
@@ -5463,6 +5414,12 @@ var stockTrimuiSwapsSelectStart = sync.OnceValue(func() bool {
 // it off, and an Accessibility "Select button: Swapped" remap on top of it
 // would swap them a second time and is not needed.
 func selectStartSwapped(config *Config) bool {
+	// If the Accessibility layer already swaps Select and Start, do not also
+	// swap them at the firmware level: that would swap them a second time and
+	// make both buttons open the Start menu.
+	if a11ySelectKeyMode() == a11ySelectSwapped {
+		return false
+	}
 	if config != nil {
 		if v, ok := customValue(config.Variables.Custom, "swapSelectStart"); ok {
 			return coerceBool(v)

@@ -21,8 +21,6 @@ func backoffDelay(attempt int, base, max time.Duration, jitter float64, rnd func
 	return jhretry.BackoffDelay(attempt, base, max, jitter, rnd)
 }
 
-func retryableStatus(code int) bool { return jhretry.RetryableStatus(code) }
-
 // Tests use this alias to check Retry-After parsing directly.
 func retryAfterDelay(value string, now time.Time) time.Duration {
 	return jhretry.RetryAfterDelay(value, now)

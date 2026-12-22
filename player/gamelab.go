@@ -308,16 +308,6 @@ func gameLabPeek(path string) (gameLabEntry, bool) {
 	return e.clone(), true
 }
 
-// gameLabWinnerName is the page's chip: the setup the player applied. Main
-// thread, memory only.
-func gameLabWinnerName(path string) string {
-	e, ok := gameLabPeek(path)
-	if !ok || e.Winner == "" {
-		return ""
-	}
-	return e.WinnerName
-}
-
 // gameLabUpdate changes a game's Lab in memory (creating it when create is
 // set) and writes the file on a goroutine. false when the store is not read
 // yet or there is no such Lab. Any thread.

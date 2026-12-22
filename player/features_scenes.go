@@ -73,20 +73,6 @@ func ensureFeatureSceneEntries(config *Config) {
 	}
 }
 
-func simpleScene(config *Config, name, title string, lines []string) {
-	if sceneByName(config, name) != nil {
-		return
-	}
-	elems := []Element{{Type: "label", Text: title, X: 40, Y: 40, Color: "$labelColor", Font: "big"}}
-	y := int32(110)
-	for _, line := range lines {
-		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
-		y += 40
-	}
-	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: y + 20, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
-	upsertScene(config, name, elems)
-}
-
 func upsertScene(config *Config, name string, elems []Element) {
 	if idx := sceneIndexExact(config, name); idx >= 0 {
 		config.Scenes[idx].Elements = elems

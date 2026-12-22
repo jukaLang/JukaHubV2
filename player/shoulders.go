@@ -27,20 +27,6 @@ const (
 	padR2
 )
 
-func (s padShoulder) String() string {
-	switch s {
-	case padL1:
-		return "L1"
-	case padR1:
-		return "R1"
-	case padL2:
-		return "L2"
-	case padR2:
-		return "R2"
-	}
-	return "?"
-}
-
 const (
 	padTriggerDownThreshold = 16000
 	padTriggerUpThreshold   = 6000

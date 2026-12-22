@@ -17,7 +17,6 @@ package main
 // chord (vcursor_mode.go), so the pad feels the same in a game as in JukaHub.
 
 import (
-	"encoding/binary"
 	"math/bits"
 	"strconv"
 	"strings"
@@ -156,18 +155,6 @@ var (
 	evdevUISetRelBit = evdevIOC(evdevIOCWrite, 'U', 102, 4)
 )
 
-// evdevGetAbs is EVIOCGABS(axis) = _IOR('E', 0x40 + axis, struct
-// input_absinfo): one axis's value and range.
-func evdevGetAbs(axis uint16) uint32 {
-	return evdevIOC(evdevIOCRead, 'E', 0x40+uint32(axis), evdevAbsInfoSize)
-}
-
-// evdevGetKey is EVIOCGKEY(len) = _IOC(_IOC_READ, 'E', 0x18, len): the keys
-// held right now, as a bitmap of len bytes.
-func evdevGetKey(n uint32) uint32 {
-	return evdevIOC(evdevIOCRead, 'E', 0x18, n)
-}
-
 // ── Events ────────────────────────────────────────────────────────────────
 
 // evdevEvent is one struct input_event without its time stamp, which the
@@ -178,36 +165,6 @@ type evdevEvent struct {
 	Value int32
 }
 
-// evdevEncode appends ev the way the kernel reads it from a write(): the time
-// stamp zero, then type, code and value, little-endian like every Linux
-// device JukaHub runs on.
-func evdevEncode(dst []byte, ev evdevEvent) []byte {
-	n := len(dst)
-	for i := 0; i < evdevEventSize; i++ {
-		dst = append(dst, 0)
-	}
-	rec := dst[n+evdevEventSize-8:]
-	binary.LittleEndian.PutUint16(rec[0:], ev.Type)
-	binary.LittleEndian.PutUint16(rec[2:], ev.Code)
-	binary.LittleEndian.PutUint32(rec[4:], uint32(ev.Value))
-	return dst
-}
-
-// evdevDecode appends the whole events in b (what a read() returned) to out;
-// a short tail is left out.
-func evdevDecode(b []byte, out []evdevEvent) []evdevEvent {
-	for len(b) >= evdevEventSize {
-		rec := b[evdevEventSize-8 : evdevEventSize]
-		out = append(out, evdevEvent{
-			Type:  binary.LittleEndian.Uint16(rec[0:]),
-			Code:  binary.LittleEndian.Uint16(rec[2:]),
-			Value: int32(binary.LittleEndian.Uint32(rec[4:])),
-		})
-		b = b[evdevEventSize:]
-	}
-	return out
-}
-
 // evdevBool is a key event's value for down / up.
 func evdevBool(down bool) int32 {
 	if down {
@@ -216,55 +173,12 @@ func evdevBool(down bool) int32 {
 	return 0
 }
 
-// evdevSetupBytes is struct uinput_setup for UI_DEV_SETUP: the input_id, the
-// name (cut to fit, always NUL-terminated) and no force feedback.
-func evdevSetupBytes(name string, bus, vendor, product, version uint16) []byte {
-	b := make([]byte, evdevSetupSize)
-	binary.LittleEndian.PutUint16(b[0:], bus)
-	binary.LittleEndian.PutUint16(b[2:], vendor)
-	binary.LittleEndian.PutUint16(b[4:], product)
-	binary.LittleEndian.PutUint16(b[6:], version)
-	copy(b[8:8+evdevNameSize-1], name)
-	return b
-}
-
-// evdevUserDevBytes is the legacy struct uinput_user_dev with the same
-// content; the axis arrays stay zero (the mouse has no absolute axes).
-func evdevUserDevBytes(name string, bus, vendor, product, version uint16) []byte {
-	b := make([]byte, evdevUserDevSize)
-	copy(b[:evdevNameSize-1], name)
-	binary.LittleEndian.PutUint16(b[evdevNameSize:], bus)
-	binary.LittleEndian.PutUint16(b[evdevNameSize+2:], vendor)
-	binary.LittleEndian.PutUint16(b[evdevNameSize+4:], product)
-	binary.LittleEndian.PutUint16(b[evdevNameSize+6:], version)
-	return b
-}
-
-// evdevKeyBit reports whether code is set in an EVIOCGKEY bitmap (bit code%8
-// of byte code/8: the kernel's longs, little-endian, read byte by byte).
-func evdevKeyBit(bitmap []byte, code uint16) bool {
-	i := int(code) / 8
-	return i < len(bitmap) && bitmap[i]&(1<<(code%8)) != 0
-}
-
 // ── Axes ──────────────────────────────────────────────────────────────────
 
 // evdevAbsRange is the part of an axis's struct input_absinfo the bridge
 // uses. A zero range is an axis the pad does not have (the Brick's sticks).
 type evdevAbsRange struct {
 	min, max int32
-}
-
-// evdevParseAbsInfo reads an EVIOCGABS answer: the axis's value now and its
-// range; ok is false for a short answer or an empty range.
-func evdevParseAbsInfo(b []byte) (value int32, r evdevAbsRange, ok bool) {
-	if len(b) < evdevAbsInfoSize {
-		return 0, evdevAbsRange{}, false
-	}
-	value = int32(binary.LittleEndian.Uint32(b[0:]))
-	r.min = int32(binary.LittleEndian.Uint32(b[4:]))
-	r.max = int32(binary.LittleEndian.Uint32(b[8:]))
-	return value, r, r.valid()
 }
 
 // valid reports a usable range.
@@ -394,27 +308,6 @@ func evdevParseDevices(text string) []evdevDevice {
 	return out
 }
 
-// evdevPickPad chooses the pad to lend: the firmware's own by name, else the
-// first device that looks like a gamepad (keys and axes, with BTN_SOUTH and
-// BTN_SELECT). The bridge's own mouse is never chosen.
-func evdevPickPad(devs []evdevDevice) (evdevDevice, bool) {
-	for _, d := range devs {
-		if d.Name == evdevPadName && d.Handler != "" {
-			return d, true
-		}
-	}
-	for _, d := range devs {
-		if d.Handler == "" || d.Name == mbridgeMouseName {
-			continue
-		}
-		if evdevHas(d.EV, evdevEvKey) && evdevHas(d.EV, evdevEvAbs) &&
-			evdevHas(d.Key, evdevBtnSouth) && evdevHas(d.Key, evdevBtnSelect) {
-			return d, true
-		}
-	}
-	return evdevDevice{}, false
-}
-
 // ── The engine ────────────────────────────────────────────────────────────
 
 // mbridgeParams is what the games bridge takes from the settings, read on the
@@ -505,65 +398,10 @@ type mbridgeEngine struct {
 	quit   bool
 }
 
-// setRange records an axis's range and value (EVIOCGABS when the pad opens).
-func (g *mbridgeEngine) setRange(axis uint16, r evdevAbsRange, value int32) {
-	if int(axis) < len(g.ranges) {
-		g.ranges[axis] = r
-		g.abs[axis] = value
-	}
-}
-
 // key reports whether a pad button is held.
 func (g *mbridgeEngine) key(code uint16) bool {
 	i := int(code) - mbridgeKeyBase
 	return i >= 0 && i < len(g.keys) && g.keys[i]
-}
-
-// setKeys loads the buttons held now (EVIOCGKEY when the pad opens, and after
-// the kernel dropped events). A chord already held does not fire from it: it
-// has to be pressed again.
-func (g *mbridgeEngine) setKeys(bitmap []byte) {
-	for i := range g.keys {
-		g.keys[i] = evdevKeyBit(bitmap, uint16(mbridgeKeyBase+i))
-	}
-	sel, l1 := g.key(evdevBtnSelect), g.key(evdevBtnTL)
-	g.chord = vcursorChordState{held: [2]bool{sel, l1}, fired: sel && l1}
-}
-
-// reconcileButtons lets go of every mouse button whose pad button is no
-// longer held (after setKeys read the pad whole: the release was among the
-// events the kernel dropped).
-func (g *mbridgeEngine) reconcileButtons(out []evdevEvent) []evdevEvent {
-	for b, code := range [3]uint16{g.p.codeA, g.p.codeB, g.p.codeX} {
-		if g.btn[b] && !g.key(code) {
-			g.btn[b] = false
-			out = append(out, evdevEvent{Type: evdevEvKey, Code: evdevMouseButtons[b], Value: 0})
-		}
-	}
-	if g.p.keys && g.on {
-		out = g.reconcileKeys(out)
-	}
-	return out
-}
-
-// reconcileKeys is reconcileButtons for the Windows-app layout: a key whose
-// button is no longer held is let go, Alt+F4 never stays down, and the arrows
-// follow the D-pad as it is now.
-func (g *mbridgeEngine) reconcileKeys(out []evdevEvent) []evdevEvent {
-	for _, src := range [...]struct {
-		key  int
-		code uint16
-	}{{mbKeyEsc, g.p.codeY}, {mbKeyTab, evdevBtnTL}, {mbKeyEnter, evdevBtnStart}, {mbKeyF12, evdevBtnStart}, {mbKeySpace, evdevBtnTR}} {
-		if g.kbd[src.key] && !g.key(src.code) {
-			out = g.keyEvent(src.key, false, out)
-		}
-	}
-	out = g.keyEvent(mbKeyF4, false, out)
-	out = g.keyEvent(mbKeyAlt, false, out)
-	if g.combo && !(g.key(evdevBtnSelect) && g.key(evdevBtnStart)) {
-		g.combo, g.quitAt = false, time.Time{}
-	}
-	return g.syncArrows(out)
 }
 
 // keyEvent puts one of the layout's keys down or up, adding the event only
@@ -592,22 +430,6 @@ func (g *mbridgeEngine) syncArrows(out []evdevEvent) []evdevEvent {
 	out = g.keyEvent(mbKeyRight, on && x > 0, out)
 	out = g.keyEvent(mbKeyUp, on && y < 0, out)
 	return g.keyEvent(mbKeyDown, on && y > 0, out)
-}
-
-// letGo appends a release for every mouse button and key the virtual device
-// holds down, for the moment the pad is given back.
-func (g *mbridgeEngine) letGo(out []evdevEvent) []evdevEvent {
-	for i, held := range g.btn {
-		if held {
-			out = append(out, evdevEvent{Type: evdevEvKey, Code: evdevMouseButtons[i], Value: 0})
-		}
-	}
-	for i, held := range g.kbd {
-		if held {
-			out = append(out, evdevEvent{Type: evdevEvKey, Code: mbridgeKeyCodes[i], Value: 0})
-		}
-	}
-	return out
 }
 
 // layoutKey is the Windows-app layout for one button while the pad is the
@@ -1006,43 +828,6 @@ func evdevWheelNotch(side int) evdevEvent {
 		v = -1
 	}
 	return evdevEvent{Type: evdevEvRel, Code: evdevRelWheel, Value: v}
-}
-
-// restOf is where an axis sits untouched: a trigger at the bottom of its
-// range, the D-pad hat at 0, a stick in the middle.
-func (g *mbridgeEngine) restOf(axis uint16) int32 {
-	r := g.ranges[axis]
-	switch axis {
-	case evdevAbsZ, evdevAbsRZ:
-		return r.min
-	case evdevAbsHat0X, evdevAbsHat0Y:
-		return 0
-	}
-	return int32((int64(r.min) + int64(r.max)) / 2)
-}
-
-// releaseEvents appends what the bridge writes into the pad just before it
-// grabs it: a release for every button held and every axis back at rest, so
-// the game is not left with a button stuck down or a stick still tilted while
-// it cannot see the pad. The engine's own view follows at once.
-func (g *mbridgeEngine) releaseEvents(out []evdevEvent) []evdevEvent {
-	for i, held := range g.keys {
-		if held {
-			out = append(out, evdevEvent{Type: evdevEvKey, Code: uint16(mbridgeKeyBase + i), Value: 0})
-			g.keys[i] = false
-		}
-	}
-	for i, r := range g.ranges {
-		if !r.valid() {
-			continue
-		}
-		axis := uint16(i)
-		if rest := g.restOf(axis); g.abs[axis] != rest {
-			out = append(out, evdevEvent{Type: evdevEvAbs, Code: axis, Value: rest})
-			g.abs[axis] = rest
-		}
-	}
-	return out
 }
 
 // setOn records the mouse coming on or going. Coming on starts from a clean

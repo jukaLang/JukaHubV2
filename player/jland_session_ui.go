@@ -109,9 +109,6 @@ var jlandUI struct {
 // jlandSheetOpen reports whether a sheet owns the screen's input.
 func jlandSheetOpen() bool { return jlandUI.sheet != jlandSheetNone }
 
-// jlandSheetOpenChat reports whether the chat sheet is up.
-func jlandSheetOpenChat() bool { return jlandUI.sheet == jlandSheetChat }
-
 // vkOpenJLandJoin opens the keyboard on the session invite: an address and a
 // five-character code, or just the code when the session is listed nearby.
 func vkOpenJLandJoin() {
@@ -191,27 +188,6 @@ func jlandDeviceName(config *Config) string {
 	return partyMemberName(name)
 }
 
-// jlandSheetMessage is the one-line hint under a sheet's rows: what is wrong,
-// or what to try next.
-func jlandSheetMessage() string {
-	if jlandNet.err != "" {
-		return jlandNet.err
-	}
-	if jlandNet.active() {
-		if n := jlandSessionCount(jlandNet.hosting, len(jlandNet.players)); n != "" {
-			return n
-		}
-		return "In the session"
-	}
-	if rooms := jlandNearbySnapshot(); len(rooms) > 0 {
-		return "Sessions found on this Wi-Fi"
-	}
-	if jlandNearbyBusy() {
-		return "Looking for sessions nearby…"
-	}
-	return "Host a world for friends on this Wi-Fi"
-}
-
 // jlandSessionCount is how many people the session sheet's hint and the
 // world's chip both name: a host on their own is waiting for friends rather
 // than "1 in the world" — the room seats the host — and a joiner on their own
@@ -234,13 +210,6 @@ func jlandSessionCount(hosting bool, players int) string {
 // is this less OverlayPadX each side.
 func jlandSheetCardWidth(view sdl.Rect) int32 {
 	return min(int32(640), view.W-32)
-}
-
-// jlandNearbyBusy reports whether a scan has been started and is still going.
-func jlandNearbyBusy() bool {
-	jlandNearby.mu.Lock()
-	defer jlandNearby.mu.Unlock()
-	return jlandNearby.cancel != nil && jlandNearby.scans == 0
 }
 
 // jlandSessionRows builds the session sheet's rows from the live state.

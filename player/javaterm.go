@@ -39,15 +39,6 @@ const javaTermTimeout = 6 * time.Hour
 // javaRemoveTimeout bounds `java remove` (deleting a JDK from a slow card).
 const javaRemoveTimeout = 10 * time.Minute
 
-// javaTermTool reports whether command is one of the Terminal's Java tools.
-func javaTermTool(command string) bool {
-	switch command {
-	case "java", "javac", "jshell", "jar", "javaw":
-		return true
-	}
-	return false
-}
-
 // javaTermProps are the options every java run from the Terminal or Files
 // gets: UTF-8 output (stdout.encoding is Java 19's name, sun.* the older
 // one) and no windows where there is no desktop.

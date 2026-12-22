@@ -481,13 +481,6 @@ func psPanelApplyOptsEdit(edit psPanelEdit, text string) {
 // "host:port" usually names.
 const psRemotePortStream = 9295
 
-// psCleanRemoteHost takes what people paste for an address: a URL's host part,
-// without a scheme, path or the Remote Play port.
-func psCleanRemoteHost(text string) string {
-	host, _ := psSplitRemoteHost(text)
-	return host
-}
-
 // psSplitRemoteHost is psCleanRemoteHost that also returns the port it left
 // out ("" when none was typed), so the panel can say when it was not 9295. An
 // IPv4-mapped IPv6 address comes back as plain IPv4.

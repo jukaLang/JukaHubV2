@@ -1827,14 +1827,6 @@ func bzExternalPads(devs []bzInputDev, wordBits int) []bzInputDev {
 	return out
 }
 
-// bzPadMACs is the set of Bluetooth addresses that have a controller over
-// Bluetooth right now (the kernel records a Bluetooth pad's address as its
-// Uniq; a PlayStation pad on a USB cable carries it too, so the bus decides).
-func bzPadMACs(devs []bzInputDev, wordBits int) map[string]bool {
-	macs, _ := bzPadReading(devs, wordBits)
-	return macs
-}
-
 // bzPadReading is bzPadMACs, plus how many Bluetooth controllers carry no
 // address the kernel recorded: they cannot be matched to a device by address,
 // but they are there.

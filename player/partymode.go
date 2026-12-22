@@ -1451,13 +1451,6 @@ func (r *pmodeRoom) State(token string, now time.Time) (pmodeStateJSON, bool) {
 	return s, true
 }
 
-// PlayerCount is the number of seats taken.
-func (r *pmodeRoom) PlayerCount() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.players)
-}
-
 // PresentPhones is the number of phones still polling: the handheld's own
 // seat and phones gone quiet do not keep the screen awake.
 func (r *pmodeRoom) PresentPhones(now time.Time) int {

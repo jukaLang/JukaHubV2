@@ -84,30 +84,6 @@ func (s *semaphore) Release(weight int) {
 	}
 }
 
-// TryAcquire takes permits only if they are free right now, without blocking.
-func (s *semaphore) TryAcquire(weight int) bool {
-	if s == nil {
-		return true
-	}
-	if weight < 1 {
-		weight = 1
-	}
-	if weight > cap(s.slots) {
-		weight = cap(s.slots)
-	}
-	for i := 0; i < weight; i++ {
-		select {
-		case s.slots <- struct{}{}:
-		default:
-			for j := 0; j < i; j++ {
-				<-s.slots
-			}
-			return false
-		}
-	}
-	return true
-}
-
 // imageDecodeJobs is how many images may be decoded at once. Two keeps a grid
 // or a busy chat filling progressively without starving the render loop of
 // memory; desktop decodes get more headroom.

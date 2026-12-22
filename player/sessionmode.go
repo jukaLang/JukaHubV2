@@ -96,6 +96,19 @@ func sessionLog(level, format string, args ...any) {
 	}
 }
 
+// sessionEnter changes the active profile and emits session.profile_changed
+// for SDK plugins when the active profile actually changed.
+func sessionEnter(m *sessionpkg.Manager, profile string) error {
+	before := m.Active()
+	err := m.Enter(profile)
+	if err == nil {
+		if after := m.Active(); after != before {
+			plugSDKEmitSessionProfile(before, after)
+		}
+	}
+	return err
+}
+
 func sessionManagerFor(c *Config) *sessionpkg.Manager {
 	sessionManagerState.mu.Lock()
 	defer sessionManagerState.mu.Unlock()
@@ -136,18 +149,6 @@ func sessionStartup(c *Config) {
 	}
 }
 
-// sessionReloadProfiles applies edited profile declarations after a config hot
-// reload without disturbing the active profile or its undo set.
-func sessionReloadProfiles(c *Config) {
-	m := sessionManagerFor(c)
-	if m == nil {
-		return
-	}
-	if err := m.SetProfiles(sessionProfilesFromConfig(c)); err != nil {
-		logWarn("session", "could not apply reloaded profiles: %v", err)
-	}
-}
-
 // sessionShutdown restores browse on a clean quit so no marker is left behind.
 func sessionShutdown() {
 	m := sessionManagerFor(nil)
@@ -155,7 +156,7 @@ func sessionShutdown() {
 		return
 	}
 	if m.Active() != sessionpkg.ProfileBrowse {
-		if err := m.Enter(sessionpkg.ProfileBrowse); err != nil {
+		if err := sessionEnter(m, sessionpkg.ProfileBrowse); err != nil {
 			logWarn("session", "could not restore browse on exit: %v", err)
 		}
 	}
@@ -261,7 +262,7 @@ func sessionGameStarted(game libraryGame) {
 		return
 	}
 	profile := sessionGameProfileFor(game, m, appConfig)
-	if err := m.Enter(profile); err != nil {
+	if err := sessionEnter(m, profile); err != nil {
 		logWarn("session", "Game Mode could not enter %s for %s: %v", profile, game.Title, err)
 	}
 }
@@ -274,69 +275,12 @@ func sessionGameExited(game libraryGame) {
 	if m.Active() == sessionpkg.ProfileBrowse {
 		return
 	}
-	if err := m.Enter(sessionpkg.ProfileBrowse); err != nil {
+	if err := sessionEnter(m, sessionpkg.ProfileBrowse); err != nil {
 		logWarn("session", "Game Mode could not restore browse after %s: %v", game.Title, err)
 	}
 }
 
-// sessionMediaActiveNow reports whether JukaHub is playing video or music.
-func sessionMediaActiveNow() bool {
-	return videoHoldsScreenAwake() || quickMusicPlaying()
-}
-
-// sessionNoteMediaStart enters the media profile when playback begins.
-func sessionNoteMediaStart() {
-	if !sessionGameModeEnabled(appConfig) {
-		return
-	}
-	m := sessionManagerFor(appConfig)
-	if m == nil {
-		return
-	}
-	if m.Active() == sessionpkg.ProfileGame || m.Active() == sessionpkg.ProfileMedia {
-		return
-	}
-	if err := m.Enter(sessionpkg.ProfileMedia); err != nil {
-		logWarn("session", "media profile failed: %v", err)
-	}
-}
-
-// sessionNoteMediaStop returns to browse when media playback ends.
-func sessionNoteMediaStop() {
-	m := sessionManagerFor(appConfig)
-	if m == nil {
-		return
-	}
-	if m.Active() != sessionpkg.ProfileMedia {
-		return
-	}
-	if err := m.Enter(sessionpkg.ProfileBrowse); err != nil {
-		logWarn("session", "could not restore browse after media: %v", err)
-	}
-}
-
 var sessionMediaCheckAt time.Time
-
-// sessionMediaTick follows playback state from the main loop so a video that
-// ends by itself, or music that runs out, returns to browse without needing
-// a hook on every stop path.
-func sessionMediaTick(c *Config, now time.Time) {
-	if !sessionMediaCheckAt.IsZero() && now.Sub(sessionMediaCheckAt) < 200*time.Millisecond {
-		return
-	}
-	sessionMediaCheckAt = now
-	if gameScreenSuspended() {
-		return
-	}
-	if c != nil {
-		appConfig = c
-	}
-	if sessionMediaActiveNow() {
-		sessionNoteMediaStart()
-	} else {
-		sessionNoteMediaStop()
-	}
-}
 
 // ── Settings ──────────────────────────────────────────────────────────────
 
@@ -373,7 +317,7 @@ func sessionGameModeSettingsRow() setRow {
 			setStoreBool(c, sessionGameModeKey, on)
 			if !on {
 				if m := sessionManagerFor(c); m != nil && m.Active() != sessionpkg.ProfileBrowse {
-					if err := m.Enter(sessionpkg.ProfileBrowse); err != nil {
+					if err := sessionEnter(m, sessionpkg.ProfileBrowse); err != nil {
 						logWarn("session", "could not restore browse when Game Mode turned off: %v", err)
 					}
 				}
@@ -384,15 +328,3 @@ func sessionGameModeSettingsRow() setRow {
 }
 
 // ── Diagnostics ───────────────────────────────────────────────────────────
-
-func sessionDiagnosticsLines(c *Config) []string {
-	m := sessionManagerFor(c)
-	if m == nil {
-		return []string{"Session      : unavailable"}
-	}
-	return m.DiagnosticsLines()
-}
-
-func sessionDiagnosticsText(c *Config) string {
-	return strings.Join(sessionDiagnosticsLines(c), "\n") + "\n"
-}

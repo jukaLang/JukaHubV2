@@ -39,6 +39,8 @@ type plugEntry struct {
 	Author      string
 	Description string
 	Entry       string
+	Entrypoint  string
+	SDKVersion  int
 	Icon        string
 	Actions     []plugAction
 	Default     bool // the manifest's "enabled"
@@ -123,7 +125,9 @@ func plugEntryFor(config *Config, info PluginInfo) plugEntry {
 		Version:     strings.TrimSpace(info.Version),
 		Author:      strings.TrimSpace(info.Author),
 		Description: strings.TrimSpace(info.Description),
-		Entry:       info.Entry,
+		Entry:       plugManifestEntry(info),
+		Entrypoint:  strings.TrimSpace(info.Entrypoint),
+		SDKVersion:  info.SDKVersion,
 		Icon:        strings.TrimSpace(info.Icon),
 		Actions:     plugCleanActions(info.Actions),
 		Default:     info.Enabled,
@@ -160,6 +164,15 @@ func plugCleanActions(in []plugAction) []plugAction {
 // plugLookPath is exec.LookPath, replaceable by tests.
 var plugLookPath = exec.LookPath
 
+// plugManifestEntry returns the entry file a manifest names: entrypoint for
+// SDK plugins, or legacy entry when entrypoint is absent.
+func plugManifestEntry(info PluginInfo) string {
+	if p := strings.TrimSpace(info.Entrypoint); p != "" {
+		return p
+	}
+	return strings.TrimSpace(info.Entry)
+}
+
 // plugProblem reports what stops a plugin from running on this system: an
 // entry that is not a script the runner knows, or the interpreter it needs
 // missing from PATH (Windows has no sh unless Git for Windows or similar is
@@ -169,7 +182,19 @@ func plugProblem(info PluginInfo) string {
 	if plugNativeFor(info) != nil {
 		return ""
 	}
-	entry := strings.TrimSpace(info.Entry)
+	if info.SDKVersion > 0 {
+		if strings.TrimSpace(plugManifestEntry(info)) == "" {
+			return "plugin.json names no SDK entrypoint"
+		}
+		if info.SDKVersion > 1 {
+			return "needs a newer plugin SDK"
+		}
+		if plugSDKFactory(info.Name) == nil {
+			return "Go SDK plugin: no matching build in this JukaHub"
+		}
+		return ""
+	}
+	entry := strings.TrimSpace(plugManifestEntry(info))
 	if entry == "" {
 		return "plugin.json names no entry script"
 	}

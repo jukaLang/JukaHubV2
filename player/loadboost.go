@@ -95,16 +95,6 @@ func fastLoadEnabled(c *Config) bool {
 	return customBool(c.Variables.Custom, fastLoadKey, true)
 }
 
-// fastLoadHead is the disc-image head the warm-up asks for at now: the
-// fastLoadDiscHead when the setting is on, 0 (skip big images as before)
-// when it is off. Pure apart from the config read.
-func fastLoadHead(c *Config) int64 {
-	if !fastLoadEnabled(c) {
-		return 0
-	}
-	return fastLoadDiscHead
-}
-
 // fastLoadHeadForMemory is fastLoadHead with the free-memory answer: the
 // larger head when at least fastLoadLargeMemoryMB is free, else the base
 // head, and 0 when the setting is off. Pure.

@@ -660,14 +660,6 @@ func devCheckUpdateResult(f devCheckFacts) devCheckResult {
 	return res
 }
 
-// devCheckResultFor is step id's result in the run on screen.
-func devCheckResultFor(id string) devCheckResult {
-	if run := devCheckRunNow(); run != nil {
-		return run.Steps[id]
-	}
-	return devCheckResult{}
-}
-
 // devCheckSetEvidence stores what a probe measured for step id of run runID
 // (0 is the run on screen). auto, when not "", is the state the measurement
 // decides; it never replaces the player's own answer. Main thread.

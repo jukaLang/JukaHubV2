@@ -698,16 +698,6 @@ func ShadowFill(alpha uint8) sdl.Color {
 	return WithAlpha(ColorShadow, alpha)
 }
 
-// TextPrimary returns the primary text color.
-func TextPrimary() sdl.Color {
-	return ColorTextPrimary()
-}
-
-// TextSecondary returns the secondary text color.
-func TextSecondary() sdl.Color {
-	return ColorTextSecondary()
-}
-
 // --- Home screen color helpers ---
 
 // HomeCardColor returns the opaque card background color for Home tiles.
@@ -718,11 +708,6 @@ func HomeCardColor() sdl.Color {
 // HomeBorderColor returns the border color for Home cards.
 func HomeBorderColor() sdl.Color {
 	return ColorBorder
-}
-
-// TextTertiary returns the tertiary / placeholder text color.
-func TextTertiary() sdl.Color {
-	return ColorTextTertiary()
 }
 
 // ToastError returns the semantic error toast color.
@@ -736,9 +721,6 @@ func ToastInfo() sdl.Color { return ColorToastInfo }
 
 // ToastSuccess returns the semantic success toast color.
 func ToastSuccess() sdl.Color { return ColorToastSuccess }
-
-// Danger returns the danger/error color.
-func Danger() sdl.Color { return ColorDanger }
 
 // GlossFill returns a white specular highlight at the given low alpha,
 // used for subtle top-edge sheen on cards and panels.

@@ -57,11 +57,9 @@ import (
 	"math"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,19 +115,6 @@ var castTapApplies = sync.OnceValue(func() bool {
 var castTapLogged struct {
 	mu   sync.Mutex
 	seen map[string]bool
-}
-
-func castTapLogOnce(key, format string, args ...any) {
-	castTapLogged.mu.Lock()
-	if castTapLogged.seen == nil {
-		castTapLogged.seen = map[string]bool{}
-	}
-	first := !castTapLogged.seen[key]
-	castTapLogged.seen[key] = true
-	castTapLogged.mu.Unlock()
-	if first {
-		logInfo("cast", format, args...)
-	}
 }
 
 // ── The check ─────────────────────────────────────────────────────────────
@@ -379,57 +364,6 @@ func castTapSystemDefaultFiles(home string) []string {
 	return out
 }
 
-// castTapPriorHooks reads the hooks the earlier steps' path files add
-// ("@hooks.N { … files [ "<file>" ] … }", the form every JukaHub step writes):
-// the files they load, in hook order, and the highest index used.
-func castTapPriorHooks(paths []string) (files []string, last int) {
-	type hook struct {
-		idx  int
-		file string
-	}
-	var hooks []hook
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil || len(raw) > 1<<20 {
-			continue
-		}
-		text := spatialALSAStripComments(string(raw))
-		for {
-			at := strings.Index(text, "@hooks.")
-			if at < 0 {
-				break
-			}
-			text = text[at+len("@hooks."):]
-			end := 0
-			for end < len(text) && text[end] >= '0' && text[end] <= '9' {
-				end++
-			}
-			idx, err := strconv.Atoi(text[:end])
-			if err != nil {
-				continue
-			}
-			block := text[end:]
-			if cl := strings.Index(block, "}"); cl >= 0 {
-				block = block[:cl]
-			}
-			if f := strings.Index(block, "files"); f >= 0 {
-				rest := block[f:]
-				if q := strings.Index(rest, "\""); q >= 0 {
-					if q2 := strings.Index(rest[q+1:], "\""); q2 >= 0 {
-						hooks = append(hooks, hook{idx, rest[q+1 : q+1+q2]})
-					}
-				}
-			}
-			last = max(last, idx)
-		}
-	}
-	sort.SliceStable(hooks, func(i, j int) bool { return hooks[i].idx < hooks[j].idx })
-	for _, h := range hooks {
-		files = append(files, h.file)
-	}
-	return files, last
-}
-
 // castTapIncludable reports whether path can be named in an ALSA include.
 func castTapIncludable(path string) bool {
 	return filepath.IsAbs(path) && spatialALSAQuotable(path) && !strings.ContainsAny(path, "<>")
@@ -491,112 +425,4 @@ func castTapConfText(prevFiles []string, end, extra string, port int, defaultFil
 		fmt.Fprintf(&b, "@hooks.%d {\n\tfunc load\n\tfiles [ \"%s\" ]\n\terrors false\n}\n", hookIdx, defaultFile)
 	}
 	return b.String(), nil
-}
-
-// castTapLaunchConf writes a launch's files and returns the ALSA_CONFIG_PATH
-// value, and the AUDIODEV to give the program ("" to leave it as it is).
-func castTapLaunchConf(env []string) (path, audiodev string, err error) {
-	base := spatialALSABaseConf()
-	if base == "" {
-		return "", "", errors.New("no system alsa.conf")
-	}
-	var prior []string
-	if v, set := childEnvLookup(env, "ALSA_CONFIG_PATH"); set && v != "" {
-		parts := strings.Split(v, ":")
-		if parts[0] != base {
-			return "", "", errors.New("the program brings its own ALSA setup")
-		}
-		for _, p := range parts[1:] {
-			if p == "" {
-				continue
-			}
-			if filepath.Dir(p) != audioChildConfDir {
-				return "", "", errors.New("the program brings its own ALSA setup")
-			}
-			prior = append(prior, p)
-		}
-	}
-	hookFiles, lastHook := castTapPriorHooks(prior)
-	home, _ := childEnvLookup(env, "HOME")
-	prev := append(castTapSystemDefaultFiles(home), hookFiles...)
-	end, capture := "sysdefault", "sysdefault"
-	if len(prev) > 0 {
-		end = castTapPrevNS + ".pcm.default"
-		capture = end
-	} else if !spatialALSAHasSysdefault(base) {
-		return "", "", errors.New("this system's ALSA has no sysdefault")
-	}
-	port := castTapEnsure()
-	if port == 0 {
-		return "", "", errors.New("no loopback port to send the sound to")
-	}
-	def, err := spatialALSAWriteConf(castTapDefaultName, "# Written by JukaHub (castaudio_alsa.go): ALSA's \"default\" also sends its\n"+
-		"# sound to Screen Share, for the program it starts. Safe to delete.\n"+
-		"pcm.!default {\n\ttype asym\n\tplayback.pcm \""+castTapPCM+"\"\n\tcapture.pcm \""+capture+"\"\n}\n")
-	if err != nil {
-		return "", "", err
-	}
-	text, err := castTapConfText(prev, end, "", port, def, lastHook+1)
-	if err != nil {
-		return "", "", err
-	}
-	conf, err := spatialALSAWriteConf(castTapConfName, text)
-	if err != nil {
-		return "", "", err
-	}
-	// An earlier step that took "default" over pointed AUDIODEV at the same
-	// chain; it now starts at the tap. Otherwise AUDIODEV stays: unset or
-	// "default" is the tap already, a chain ending in "default" reaches it,
-	// and a program's own device is its own.
-	if v, set := childEnvLookup(env, "AUDIODEV"); set && v != "" && v != "default" && len(hookFiles) > 0 {
-		audiodev = castTapPCM
-	}
-	parts := append([]string{base}, prior...)
-	return strings.Join(append(parts, conf), ":"), audiodev, nil
-}
-
-// castAudioChildEnv is env for the screen-taking child cmd (screengroup_unix.go,
-// after the other audio steps): with Screen Share on, its sound on and the
-// route proven, the program's sound also goes to the viewers. Anything else
-// returns env as it was: a launch never waits for or fails on the share.
-func castAudioChildEnv(cmd *exec.Cmd, env []string) []string {
-	if !castTapApplies() || !castIsEnabled() || !castLive.sound.Load() {
-		return env
-	}
-	if castGamesSupported() && !castLive.games.Load() {
-		// Games too is off: viewers see a pause card, and hear nothing of
-		// the game either.
-		return env
-	}
-	ok, why, known := castTapProbeState()
-	if !known {
-		castTapProbeKick()
-		castTapLogOnce("pending", "game sound for Screen Share: the sound route is still being checked; this program's sound stays on the handheld")
-		return env
-	}
-	if !ok {
-		castTapLogOnce("no", "game sound for Screen Share is not available: %s", why)
-		return env
-	}
-	if cmd != nil && spatialLaunchLooks32(cmd) {
-		castTapLogOnce("32:"+strings.Join(cmd.Args, " "), "game sound for Screen Share skips %s: a 32-bit program", strings.Join(cmd.Args, " "))
-		return env
-	}
-	if cmd != nil {
-		if lib := spatialLaunchBundledALSA(cmd); lib != "" {
-			castTapLogOnce("lib:"+lib, "game sound for Screen Share skips %s: it brings its own ALSA library (%s)", strings.Join(cmd.Args, " "), lib)
-			return env
-		}
-	}
-	path, audiodev, err := castTapLaunchConf(env)
-	if err != nil {
-		castTapLogOnce("err:"+err.Error(), "game sound for Screen Share skips this program: %v", err)
-		return env
-	}
-	env = append(spatialEnvWithout(env, "ALSA_CONFIG_PATH"), "ALSA_CONFIG_PATH="+path)
-	if audiodev != "" {
-		env = append(spatialEnvWithout(env, "AUDIODEV"), "AUDIODEV="+audiodev)
-	}
-	logInfo("cast", "this program's sound also goes to Screen Share (%s)", path)
-	return env
 }

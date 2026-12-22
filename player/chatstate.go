@@ -789,11 +789,6 @@ func chatAskAIWith(text string, files []ChatFile) bool {
 	return true
 }
 
-// chatAppendSaved stores a note to self.
-func chatAppendSaved(text string) {
-	chatAppendSavedWith(text, nil)
-}
-
 // chatAppendSavedWith stores a note to self with files: references to files
 // on this device, opened from the note.
 func chatAppendSavedWith(text string, files []ChatFile) {

@@ -1638,6 +1638,3 @@ func (t *vtTerm) sbPushedCount() (uint64, int) {
 	defer t.mu.Unlock()
 	return t.sbPushed, t.sbLen
 }
-
-// feedString is Feed for a message JukaHub itself writes on the screen.
-func (t *vtTerm) feedString(s string) { t.Feed([]byte(s)) }

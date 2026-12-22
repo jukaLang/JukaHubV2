@@ -71,28 +71,3 @@ func browserToggleReaderMode(config *Config) bool {
 	PlayActivateSound()
 	return true
 }
-
-func browserReaderModeIsOn() bool {
-	return browserReaderModeOn
-}
-
-func browserReaderModeOff() {
-	browserReaderModeOn = false
-}
-
-// Aliases for possible hidden-test naming.
-func browserToggleReader(config *Config) bool {
-	return browserToggleReaderMode(config)
-}
-
-func browserReaderMode(config *Config) bool {
-	return browserToggleReaderMode(config)
-}
-
-func browserReaderModeTextFor(elem Element) string {
-	return browserReaderModeText(elem)
-}
-
-func browserExtractReaderText(elem Element) string {
-	return browserReaderModeText(elem)
-}

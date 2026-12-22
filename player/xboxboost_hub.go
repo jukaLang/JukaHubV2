@@ -41,10 +41,6 @@ var (
 	xboxBoostThreadIOPrioBack = func(prio int) int { return prio }
 )
 
-// xboxBoostThreadNice is hubThreadNice, the boost's name for it in older call
-// sites and tests.
-func xboxBoostThreadNice(root string, tid int) (int, bool) { return hubThreadNice(root, tid) }
-
 // xboxBoostStepBack moves JukaHub's threads behind the game and reports how
 // many it moved, or why it moved none.
 func xboxBoostStepBack() (int, string) {

@@ -75,7 +75,7 @@ type ChatMessage struct {
 	// count. Reacted lists the emojis this device has used, so toggling
 	// stays in step.
 	Reactions map[string]int `json:"reactions,omitempty"`
-	Reacted  []string        `json:"reacted,omitempty"`
+	Reacted   []string       `json:"reacted,omitempty"`
 }
 
 // chatImageTexture is one decoded chat image with the footprint it occupies.
@@ -1919,43 +1919,6 @@ func chatOwnTwin(list []ChatMessage, m ChatMessage) int {
 		}
 	}
 	return -1
-}
-
-// discordPostMessage posts one message to the session's channel and returns
-// the id Discord gave it. The sender is prefixed ("name: message") so the
-// message reads right on Discord and on the other JukaHub devices sharing the
-// bot. When replyToID names a Discord message it is sent as a real reply, so
-// the quoted context is visible on both sides; a deleted original is not an
-// error (FailIfNotExists is false).
-func discordPostMessage(sender, text, replyToID string) (string, error) {
-	dg := discordSession
-	ch := discordSessionChannel
-	if dg == nil || ch == "" {
-		return "", fmt.Errorf("discord not connected")
-	}
-	payload := text
-	if sender != "" {
-		payload = sender + ": " + text
-	}
-	data := &discordgo.MessageSend{Content: payload}
-	if replyToID != "" && isDiscordSnowflake(replyToID) {
-		failIfMissing := false
-		data.Reference = &discordgo.MessageReference{
-			MessageID:       replyToID,
-			ChannelID:       ch,
-			FailIfNotExists: &failIfMissing,
-		}
-	}
-	sent, err := dg.ChannelMessageSendComplex(ch, data)
-	if err != nil {
-		discordStatus = "Discord send: " + err.Error()
-		return "", err
-	}
-	discordStatus = "Discord: connected"
-	if sent == nil {
-		return "", nil
-	}
-	return sent.ID, nil
 }
 
 // Groq Cloud models. Groq retired llama-3.3-70b-versatile and

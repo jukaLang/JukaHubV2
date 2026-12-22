@@ -91,10 +91,6 @@ func (s *jlandNetSession) active() bool { return s.client != nil || s.room != ni
 // community channel's, oldest first.
 func (s *jlandNetSession) feedLines() []jlandChatLine { return s.feed }
 
-// lastChatAt is when the newest line arrived, in SDL ticks, for the fading
-// corner feed.
-func (s *jlandNetSession) lastChatAt() uint64 { return s.lastChat }
-
 // players is a copy of everyone in the session, the host first.
 func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 	if len(s.players) == 0 {

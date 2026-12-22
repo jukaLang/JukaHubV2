@@ -30,7 +30,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -166,17 +165,6 @@ func ytRequestInfo(id string) {
 			ytTube.gen++
 		})
 	}()
-}
-
-// ytRelatedFor is the list of videos shown beside id, when it is known. It
-// asks for it otherwise (ok false: the list is on its way, or cannot be had
-// right now).
-func ytRelatedFor(id string) ([]VideoInfo, bool) {
-	if e := ytExtrasPeek(id); e != nil && e.infoState == ytLoaded {
-		return e.info.Related, true
-	}
-	ytRequestInfo(id)
-	return nil, false
 }
 
 // ── Workers ──────────────────────────────────────────────────────────────
@@ -386,17 +374,4 @@ func ytFetchChannelVideos(ctx context.Context, channelID string) (string, []Vide
 	}
 	logDebug("youtube", "channel %s: Videos tab not read (%v); using its feed", channelID, err)
 	return ytFetchFeed(ctx, channelID)
-}
-
-// ytChannelOfVideo finds the channel a video belongs to when its card did not
-// say (a card saved before cards carried it): the watch page names it.
-func ytChannelOfVideo(videoID string) (id, name string, err error) {
-	info, err := ytLoadWatchInfo(videoID)
-	if err != nil {
-		return "", "", err
-	}
-	if !ytChannelIDValid(info.ChannelID) {
-		return "", "", errors.New("the watch page did not name the channel")
-	}
-	return info.ChannelID, strings.TrimSpace(info.Channel), nil
 }

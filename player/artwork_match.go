@@ -1299,11 +1299,6 @@ var artworkIndexDir = func() string {
 	return filepath.Join(dir, artworkIndexDirName)
 }
 
-// artworkIndexCachePath is one console's list file, "" with no data folder.
-func artworkIndexCachePath(collection string) string {
-	return artworkIndexCachePathOf(collection, artworkBoxarts)
-}
-
 // artworkIndexCachePathOf is artworkIndexCachePath for one of the picture
 // folders: the box-art list keeps its old name, the others get a suffix.
 func artworkIndexCachePathOf(collection, kind string) string {

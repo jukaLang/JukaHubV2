@@ -1,3 +1,4 @@
+
 package main
 
 // webdom_promise_test.go — unhandled promise rejections reach the page as

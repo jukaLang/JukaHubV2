@@ -354,16 +354,6 @@ func gameReviewsRefresh() {
 	}()
 }
 
-// gameReviewsSummaryFor returns the loaded average for game, if this page
-// has it.
-func gameReviewsSummaryFor(game libraryGame) (gameReviewSummary, bool) {
-	ui := &gameReviewsUI
-	if !ui.loaded || ui.key == "" || ui.key != gameReviewKey(game) {
-		return gameReviewSummary{}, false
-	}
-	return ui.summary, true
-}
-
 func gameReviewsPlural(n int, one, many string) string {
 	if n == 1 {
 		return one

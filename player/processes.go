@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/process"
 	"github.com/veandco/go-sdl2/sdl"
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 // procRow is one process as the panel and the Hardware text show it.
@@ -78,7 +78,7 @@ func processIsProtected(pid int32) bool {
 // processKillFn performs the termination. Tests replace it so nothing is ever
 // killed during a test run.
 var processKillFn = func(pid int32) error {
-	p, err := process.NewProcess(pid)
+	p, err := sysinfo.NewProcess(pid)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func killProcess(pid int32) error {
 // breaks ties, which is what a fresh sample looks like on Linux). Callers
 // refresh on a timer instead of every frame.
 func collectProcesses(limit int) ([]procRow, error) {
-	procs, err := process.Processes()
+	procs, err := sysinfo.Processes()
 	if err != nil {
 		return nil, err
 	}

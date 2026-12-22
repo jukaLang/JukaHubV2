@@ -106,13 +106,6 @@ func vkOpenGroqKeyKeyboardFor(p aiProvider) {
 	vkEnsureLayout()
 }
 
-// vkSaveGroqKey stores a typed key for the provider answering now — the row
-// under "AI provider" — in that provider's setting (aiproviders.go). An empty
-// submit keeps the old key rather than erasing it.
-func vkSaveGroqKey(config *Config, key string) {
-	vkSaveProviderKey(config, aiProviderNow(), key)
-}
-
 // vkSaveProviderKey stores one provider's key, sealed with the device key
 // before it reaches the config. A key is never written in plain text, and a
 // paste that cannot be a key (empty, a line break, control characters) or

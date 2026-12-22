@@ -47,12 +47,3 @@ func browserDrawNightOverlay(renderer *sdl.Renderer, x, y, w, h int32) {
 	rect := &sdl.Rect{X: x, Y: y, W: w, H: h}
 	drawRect(renderer, rect, 20, 12, 4, 110)
 }
-
-// Aliases
-func browserToggleDarkMode(config *Config) bool {
-	return browserToggleNightMode(config)
-}
-
-func browserNightMode(config *Config) bool {
-	return browserToggleNightMode(config)
-}

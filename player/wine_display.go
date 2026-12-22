@@ -136,17 +136,6 @@ func currentWineHost() wineHost {
 	return host
 }
 
-// resolveWestonPack is where WestonPack is on this device, without mounting
-// anything: an unpacked westonwrap.sh, else the image a launch mounts. It is
-// kept for callers that only show the path.
-func resolveWestonPack() (string, error) {
-	host := currentWineHost()
-	if host.westonErr != "" {
-		return host.westonPath(), errors.New(host.westonErr)
-	}
-	return host.westonPath(), nil
-}
-
 // resolveWineDisplay picks a display. "auto" prefers a real desktop session,
 // then WestonPack. It refuses to pretend that a bare framebuffer is enough for
 // a Win32 window. On Windows the answer is always the desktop.

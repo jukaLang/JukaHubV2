@@ -177,24 +177,6 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 	}, nil
 }
 
-// netplayPluginInviteLink is netplayInviteLink for a room whose plan is not
-// resolved yet (the panel's Share row), with the same validation.
-func netplayRoomInviteLink(room netplayRoom) string {
-	core := strings.TrimSuffix(filepath.Base(room.Core), filepath.Ext(room.Core))
-	q := url.Values{}
-	q.Set("host", room.Host)
-	q.Set("port", strconv.Itoa(room.Port))
-	q.Set("game", filepath.Base(room.File))
-	q.Set("core", core)
-	if room.Nick != "" {
-		q.Set("nick", room.Nick)
-	}
-	if room.Relay != "" {
-		q.Set("relay", room.Relay)
-	}
-	return netplayInviteScheme + "://netplay?" + q.Encode()
-}
-
 // netplayPasswordConfigText is the one-launch overlay that gives RetroArch a
 // room's password. A quote or line break cannot be stored in its config
 // format, so it is refused rather than written wrong.

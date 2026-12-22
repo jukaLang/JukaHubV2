@@ -2104,23 +2104,6 @@ func vkOpenDownloadLink() {
 	vkEnsureLayout()
 }
 
-// vkOpenOtherVideosLink opens the keyboard for a video link entered from
-// Entertainment → Other Videos. The queue and validation are shared with the
-// Downloads panel; only the submit target differs.
-func vkOpenOtherVideosLink() {
-	chatInputActive = false
-	unitInputActive = false
-	downloadLinkInput = ""
-	vkTarget = vkTargetOtherVideos
-	vkLayer = vkLayerLetters
-	vkLayoutSig = ""
-	keyboardPosY, keyboardPosX = 0, 0
-	virtualKeyboardActive = true
-	vkAnimStart = sdl.GetTicks64()
-	sdl.StartTextInput()
-	vkEnsureLayout()
-}
-
 // vkOpenVideoTarget opens the keyboard for one of the Other Videos actions.
 // They share the link buffer but use different submit paths.
 func vkOpenVideoTarget(target vkTargetKind) {

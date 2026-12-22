@@ -50,14 +50,6 @@ func (cw *ConfigWatcher) SetOnReload(fn func(*Config)) {
 	cw.onReload = fn
 }
 
-// SetOnSource sets an optional callback invoked with the path the config was
-// loaded from (useful for diagnostics and UI hints).
-func (cw *ConfigWatcher) SetOnSource(fn func(string)) {
-	cw.mu.Lock()
-	defer cw.mu.Unlock()
-	cw.onSource = fn
-}
-
 // NotifyWritten records freshly written files and requests an immediate reload.
 // The live builder saves through AtomicWrite and then calls this, so a push is
 // visible on the handheld in well under a second instead of waiting for the

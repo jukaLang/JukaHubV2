@@ -113,48 +113,6 @@ func ttsFailOf(err error) (ttsFail, time.Duration, bool) {
 	return ttsFailServer, 0, false
 }
 
-// ttsGroqSpeak asks Groq's voice to say text and returns the samples and their
-// rate. A per-minute limit of a second or two is waited out once.
-func ttsGroqSpeak(ctx context.Context, key, voice, text string) ([]int16, int, error) {
-	samples, rate, err := ttsGroqRequest(ctx, key, voice, text)
-	if fail, wait, daily := ttsFailOf(err); err != nil && fail == ttsFailLimit && !daily && wait <= ttsGroqShortWait {
-		if wait <= 0 {
-			wait = time.Second
-		}
-		select {
-		case <-ctx.Done():
-			return nil, 0, ctx.Err()
-		case <-time.After(wait):
-		}
-		samples, rate, err = ttsGroqRequest(ctx, key, voice, text)
-	}
-	return samples, rate, err
-}
-
-// ttsGroqRequest is one request.
-func ttsGroqRequest(ctx context.Context, key, voice, text string) ([]int16, int, error) {
-	resp, err := ttsGroqOpen(ctx, key, voice, text)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, ttsGroqMaxBytes+1))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
-		}
-		return nil, 0, &ttsError{fail: ttsFailServer, msg: "Groq's voice stopped mid-answer", err: err}
-	}
-	if len(raw) > ttsGroqMaxBytes {
-		return nil, 0, &ttsError{fail: ttsFailServer, msg: "Groq's voice sent too much audio"}
-	}
-	samples, rate, err := ttsDecodeWAV(raw, true)
-	if err != nil {
-		return nil, 0, &ttsError{fail: ttsFailServer, msg: "Groq's voice sent unplayable audio", err: err}
-	}
-	return samples, rate, nil
-}
-
 // ttsGroqStream asks for a chunk and decodes the WAV as the response arrives,
 // handing each PCM block to sink (SND-14). A limit of a second or two is not
 // retried here: the caller falls back to the device voice once a block has

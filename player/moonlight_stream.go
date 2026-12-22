@@ -384,18 +384,6 @@ func mlWriteSessionFile(content string) (string, error) {
 	return path, nil
 }
 
-// mlStartStream starts the game on the PC and streams it. On a handheld it
-// launches it (or resumes it, when the PC's current game is this one) with a
-// fresh remote-input key, writes the session file, hands the screen to
-// moonlight-stream and asks JukaHub to exit (launch.sh brings it back after
-// the stream); on a computer it starts Moonlight PC with `stream <host>
-// <app>`. It blocks up to ~50 s (Apollo may make a virtual display first):
-// call it from a goroutine. errMLOtherAppRunning: another game runs on the PC
-// (mlCancelApp quits it); errMLHelperMissing: nothing here can stream.
-func mlStartStream(h mlHost, info mlServerInfo, app mlApp, addr string) error {
-	return mlStartStreamCtx(context.Background(), h, info, app, addr)
-}
-
 // mlStartStreamCtx is mlStartStream that ctx can call off: every network step
 // (the serverinfo check, /launch or /resume, the host name lookup) runs
 // within ctx as well as within its own time limit, and a ctx that ends before

@@ -297,20 +297,6 @@ func acPlaceApps(place string) []*acApp {
 	return append(inst, other...)
 }
 
-// acPlaceRun is a place's press: an installed app starts, one that is not
-// opens the App Center on it.
-func acPlaceRun(config *Config, a *acApp) {
-	if a == nil {
-		acOpenCenter(config, "")
-		return
-	}
-	if in, ok := acInstalledFor(a.ID); ok && acHandheld() {
-		acLaunch(in, "")
-		return
-	}
-	acOpenCenter(config, a.ID)
-}
-
 // ── Recordings ───────────────────────────────────────────────────────────
 
 // acRecordingsButtonText starts the button the Recordings page gains.

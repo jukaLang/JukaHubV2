@@ -6,5 +6,3 @@ package main
 // DetectDevice on exactly the images that need the extra sources — a Brick whose
 // tree names only the SoC. It now records the same answer the rest of the app
 // uses.
-
-import ()

@@ -86,13 +86,12 @@ func TestUIStallMeasure(t *testing.T) {
 	old := uiStallThresholdValue()
 	defer uiStallSetThreshold(old)
 	uiStallSetThreshold(1 * time.Millisecond)
-	before := len(uiStallRecent(100))
 	uiStallMeasure("measure-test", func() {
 		time.Sleep(10 * time.Millisecond)
 	})
-	after := len(uiStallRecent(100))
-	if after != before+1 {
-		t.Fatalf("measure did not record stall: %d -> %d", before, after)
+	last := uiStallRecent(1)[0]
+	if last.Label != "measure-test" {
+		t.Fatalf("measure did not record stall: last label = %q", last.Label)
 	}
 }
 

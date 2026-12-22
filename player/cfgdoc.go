@@ -285,7 +285,7 @@ var cfgdocDeviceKeys = map[string]bool{
 // cfgdocRuntimeKeys are Custom entries the app writes as it runs — counters,
 // caches, status lines, bookkeeping — which are not settings anyone chose.
 var cfgdocRuntimeKeys = map[string]bool{
-	"playtime_v1": true, "recently_played": true, plugSeededKey: true, plugRetiredKey: true,
+	"playtime_v1": true, "recently_played": true,
 	"weatherUnitAuto": true, "screensaverTimeoutMigrated": true, xpackUndoKey: true, xpackActiveFileKey: true,
 	xpackWallpaperKey: true, "chat_input": true, "local_ip": true, "plugin_list": true,
 	"batterySaverRestore": true, "media_recent_searches": true, "weather_screen_text": true,

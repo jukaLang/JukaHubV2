@@ -365,13 +365,6 @@ func (fc *FrameRateController) Delay() uint32 {
 	return fc.profile.backdropDelay(delay, backdrop, capped && !backdropPast, backdropBurst)
 }
 
-// CurrentMode returns the current frame rate mode (for diagnostics).
-func (fc *FrameRateController) CurrentMode() FrameRateMode {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	return fc.currentMode
-}
-
 // Pace returns how long the loop should sleep after a frame that took spent.
 //
 // While the user is pressing buttons, something animates, a video plays or
@@ -627,13 +620,6 @@ func (mm *MemoryMonitor) Level() MemoryPressureLevel {
 	mm.mu.Lock()
 	defer mm.mu.Unlock()
 	return mm.level
-}
-
-// AvailableMB returns the estimated available memory in MB.
-func (mm *MemoryMonitor) AvailableMB() uint64 {
-	mm.mu.Lock()
-	defer mm.mu.Unlock()
-	return mm.info.MemAvail / 1024
 }
 
 // Stop terminates the background polling goroutine.
@@ -917,6 +903,12 @@ func LogDeviceDiagnostics() {
 		info := readProcMeminfo()
 		logInfo("device", "RAM: %d MB total, %d MB available",
 			info.MemTotal/1024, info.MemAvail/1024)
+		if r := readMemBudgetSample(info); r.HasCgroupLimit {
+			logInfo("mem", "cgroup memory limit: %d MB, used %d MB, effective free %d MB", r.CgroupLimitMB, r.CgroupUsedMB, r.AvailMB)
+		}
+	}
+	if peak := peakRSSMB(); peak > 0 {
+		logInfo("mem", "peak RSS at startup: %d MB", peak)
 	}
 
 	if IsTrimuiDevice() {

@@ -148,16 +148,6 @@ func elfLibStampsCurrent(libs []elfLibStamp) bool {
 	return true
 }
 
-// nativeLoadProblemData is nativeLoadProblemWith for a binary still in memory —
-// a download that has passed its checksum and is not on the card yet, so a
-// build that cannot load is never written anywhere.
-func nativeLoadProblemData(data []byte, extraLibDirs []string) string {
-	if runtime.GOOS != "linux" || len(data) > elfCheckMaxSize {
-		return ""
-	}
-	return elfLoadProblemFrom(bytes.NewReader(data), elfHostEnv(extraLibDirs))
-}
-
 // elfResultCache remembers the answers that found no problem, by the binary's
 // path, size and time and the extra folders, with the size and time of every
 // library the answer relied on: a library replaced under an unchanged binary (a

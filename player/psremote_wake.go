@@ -829,15 +829,6 @@ func psWakeSetStage(run *psWakeRun, stage psWakeStage) {
 	psWakeState.mu.Unlock()
 }
 
-// psWakeFinish lets go of run, unless a newer one has taken its place.
-func psWakeFinish(run *psWakeRun) {
-	psWakeState.mu.Lock()
-	if psWakeState.run == run {
-		psWakeState.run = nil
-	}
-	psWakeState.mu.Unlock()
-}
-
 // psWakeClaim lets go of run for its result and reports whether that result
 // still counts: false when B stopped the run first. The check and the release
 // share psWakeState.mu with psWakeCancelRunning, so a stop and a result are

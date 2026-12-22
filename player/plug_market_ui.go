@@ -10,6 +10,12 @@ import (
 
 func renderCommunityPluginMarket(renderer *sdl.Renderer, config *Config, font *ttf.Font,
 	panelX, panelY, panelW, panelH, padX, headerH int32) {
+	if plugMarketConsent.open {
+		renderReportCard(renderer, config, font, panelX, panelY, panelW, panelH, padX, headerH,
+			plugMarketConsentLines(plugMarketConsent.item, plugMarketConsent.focus),
+			[]FooterHint{{"Left/Right", "Pick"}, {"A", "Confirm"}, {"B", "Cancel"}})
+		return
+	}
 	renderReportCard(renderer, config, font, panelX, panelY, panelW, panelH, padX, headerH,
 		plugMarketLines(plugMarketScan(), plugMarketUI.cursor),
 		[]FooterHint{{"Up/Down", "Pick"}, {"A", "Install"}, {"B", "Back"}})

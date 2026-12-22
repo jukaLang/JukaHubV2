@@ -23,17 +23,14 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"math/rand/v2"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 // plugNativeAuthor is the author every bundled manifest carries. A user's own
@@ -87,19 +84,8 @@ func plugPreferNative(info PluginInfo, root string) bool {
 // plugScriptIsStock reports whether the plugin's entry script on disk is the
 // one built into this binary.
 func plugScriptIsStock(info PluginInfo, root string) bool {
-	entry := strings.TrimSpace(info.Entry)
-	if entry == "" || strings.ContainsAny(entry, `/\`) {
-		return false
-	}
-	shipped, err := fs.ReadFile(plugBundleFS, path.Join("plugins", info.Name, entry))
-	if err != nil {
-		return false
-	}
-	onDisk, err := os.ReadFile(filepath.Join(root, entry))
-	if err != nil {
-		return false
-	}
-	return plugSameText(shipped, onDisk)
+	// No bundled legacy plugins remain, so a script is never "stock".
+	return false
 }
 
 // plugSameText compares two text files ignoring CR, since a checkout or an
@@ -399,7 +385,7 @@ func plugMemory() (free, total uint64) {
 			free, total = 0, 0
 		}
 	}()
-	vm, err := mem.VirtualMemory()
+	vm, err := sysinfo.VirtualMemory()
 	if err != nil || vm == nil {
 		return 0, 0
 	}
@@ -422,7 +408,7 @@ func plugUptime() (d time.Duration, err error) {
 			d, err = 0, fmt.Errorf("uptime: %v", r)
 		}
 	}()
-	secs, err := host.Uptime()
+	secs, err := sysinfo.Uptime()
 	if err != nil {
 		return 0, err
 	}

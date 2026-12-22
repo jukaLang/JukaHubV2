@@ -106,15 +106,6 @@ func mlSelfTestSessionFile(volume int, motor psStreamMotor, status string) strin
 	return b.String()
 }
 
-// mlStartSelfTest hands the screen to moonlight-stream for the handheld
-// check and asks JukaHub to exit (launch.sh brings it back when the check
-// ends, in about 20 s). errMLHelperMissing: the helper is not installed
-// (mlEnsureHelper). It blocks for the helper's preflight: call it from a
-// goroutine.
-func mlStartSelfTest() error {
-	return mlStartSelfTestCtx(context.Background())
-}
-
 // mlStartSelfTestCtx is mlStartSelfTest that ctx can call off until the
 // hand-off starts.
 func mlStartSelfTestCtx(ctx context.Context) error {

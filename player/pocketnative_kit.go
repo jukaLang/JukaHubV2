@@ -348,11 +348,6 @@ func pocketNativeKitInstallTo(ctx context.Context, client *http.Client, dir stri
 	return dest, nil
 }
 
-// pocketNativeKitInstall downloads the common kit for this platform into dir.
-func pocketNativeKitInstall(ctx context.Context, client *http.Client, dir string, progress emuWinProgress) (string, error) {
-	return pocketNativeKitInstallTo(ctx, client, dir, pocketNativeKitAuto, progress)
-}
-
 // pocketNativeRomDirs are the folders this card keeps 3DS games in, in the order
 // the frontends name them.
 func pocketNativeRomDirs(sdRoot string) []string {

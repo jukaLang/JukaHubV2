@@ -140,13 +140,6 @@ func connCheckSnapshot() connRun {
 	return connCheck.run
 }
 
-// connCheckRunning reports whether a check is under way.
-func connCheckRunning() bool {
-	connCheck.mu.Lock()
-	defer connCheck.mu.Unlock()
-	return connCheck.run.running
-}
-
 // connCheckStart starts a fresh check on the current scene's task scope. A
 // run still going is superseded: its late answers are dropped by seq.
 func connCheckStart() bool {

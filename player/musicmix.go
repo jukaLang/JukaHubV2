@@ -441,13 +441,3 @@ func musicCrossfadePreload(gen, next int, path string, rate int32, speed float64
 		frames: len(head) / 4,
 	}
 }
-
-// musicCrossfadeFor returns the ready preload for this decode generation.
-func musicCrossfadeFor(gen int) *musicCrossfadeState {
-	music.mu.Lock()
-	defer music.mu.Unlock()
-	if music.crossfade == nil || music.crossfade.gen != gen {
-		return nil
-	}
-	return music.crossfade
-}

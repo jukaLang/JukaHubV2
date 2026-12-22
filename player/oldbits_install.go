@@ -562,11 +562,6 @@ func oldBitsUnzip(archive, out string) error {
 	return nil
 }
 
-// oldBitsLaunchScriptPath is the launcher to pass to startPortScript.
-func oldBitsLaunchScriptPath(config *Config) (string, error) {
-	return oldBitsEnsureInstalled(config)
-}
-
 // oldBitsHubProgramDir finds the hub's program folder: the archive puts it in
 // "oldbits-hub" next to "OldBits Hub.sh", and the launcher also accepts a copy
 // one or two folders deeper (a zip extracted into its own folder). The two can

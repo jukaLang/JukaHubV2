@@ -104,16 +104,6 @@ func headerSlotByID(id string) (headerSlot, bool) {
 	return 0, false
 }
 
-// headerOrderIndex is where slot s stands in a, or -1.
-func headerOrderIndex(a *headerArrangement, s headerSlot) int {
-	for i, o := range a.order {
-		if o == s {
-			return i
-		}
-	}
-	return -1
-}
-
 // parseHeaderArrangement reads the stored text (see the file comment).
 func parseHeaderArrangement(raw string) headerArrangement {
 	var a headerArrangement

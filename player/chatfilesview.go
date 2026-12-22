@@ -77,11 +77,6 @@ func chatPercentIndex(frac float64) int {
 	return i
 }
 
-// chatPercentLabel is a 0..1 fraction as a percentage.
-func chatPercentLabel(frac float64) string {
-	return chatPercentLabels[chatPercentIndex(frac)]
-}
-
 // chatMoreLabels are the tray's "+1" … "+10".
 var chatMoreLabels = func() [chatFilesMax + 1]string {
 	var out [chatFilesMax + 1]string

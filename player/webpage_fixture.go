@@ -12,7 +12,7 @@ import (
 // matches the format already used under testdata/bigsites so a fixture saved
 // here can be loaded by loadBigSiteFixtures without conversion.
 type webLayoutFixtureManifest struct {
-	BaseURL string              `json:"baseURL"`
+	BaseURL string                  `json:"baseURL"`
 	Sheets  []webLayoutFixtureSheet `json:"sheets"`
 }
 

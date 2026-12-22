@@ -586,15 +586,6 @@ func jlxBrowserTogglePanel(w *jlxWindow, name string) {
 	frameMarkDirty()
 }
 
-func jlxBrowserClosePanel(w *jlxWindow) {
-	if w == nil || w.browser == nil {
-		return
-	}
-	w.browser.panel = ""
-	w.browser.findEdit = false
-	frameMarkDirty()
-}
-
 func jlxBrowserToggleBookmark(config *Config, w *jlxWindow) {
 	if w == nil || w.browser == nil {
 		return
@@ -857,46 +848,6 @@ func jlxBrowserEnter(w *jlxWindow, config *Config) {
 		jlxBrowserCommitField(config, w)
 	}
 	frameMarkDirty()
-}
-
-// jlxBrowserBack is B / Esc inside the Browser: close a panel, stop a load,
-// or go back a page in the tab.
-func jlxBrowserBack(w *jlxWindow, config *Config) bool {
-	if w == nil || w.browser == nil {
-		return false
-	}
-	b := w.browser
-	if b.panel != "" {
-		b.panel = ""
-		jlxBrowserEndEdit(b)
-		PlayBackSound()
-		return true
-	}
-	if b.addrEdit || b.findEdit {
-		jlxBrowserEndEdit(b)
-		PlayBackSound()
-		return true
-	}
-	tab := b.activeTab()
-	if tab == nil {
-		return false
-	}
-	if tab.field != nil {
-		tab.field = nil
-		tab.fieldText = ""
-		PlayBackSound()
-		return true
-	}
-	if tab.loading {
-		jlxBrowserStopLoad(tab)
-		jlxNotice("Loading stopped", false)
-		return true
-	}
-	if tab.histIdx > 0 {
-		jlxBrowserHistoryStep(config, w, -1)
-		return true
-	}
-	return false
 }
 
 func jlxBrowserScroll(w *jlxWindow, rows int32) {

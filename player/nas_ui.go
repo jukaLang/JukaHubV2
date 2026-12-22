@@ -32,8 +32,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grandcat/zeroconf"
 	"github.com/veandco/go-sdl2/sdl"
+
 )
 
 // nasSceneName is the scene Settings opens.
@@ -1121,24 +1121,15 @@ func nasFindServers() {
 // nasDiscoverSMB lists the servers that announce shared folders.
 func nasDiscoverSMB(timeout time.Duration) []nasFound {
 	found := []nasFound{}
-	resolver, err := zeroconf.NewResolver(zeroconf.SelectIPTraffic(zeroconf.IPv4))
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	entries, err := browseMDNS(ctx, "_smb._tcp", "local.", true)
 	if err != nil {
 		logInfo("nas", "mDNS browse not possible here: %v", err)
 		return found
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	entries := make(chan *zeroconf.ServiceEntry, 16)
-	if err := resolver.Browse(ctx, "_smb._tcp", "local.", entries); err != nil {
-		logInfo("nas", "mDNS browse failed: %v", err)
-		return found
-	}
 	seen := map[string]bool{}
-	// The resolver closes entries when ctx ends.
 	for e := range entries {
-		if e == nil {
-			continue
-		}
 		name := mlMDNSName(e.Instance, e.HostName)
 		for _, ip := range e.AddrIPv4 {
 			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || seen[ip.String()] {

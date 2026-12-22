@@ -1711,12 +1711,6 @@ func webContainingBlockProperty(name, value string) bool {
 
 // container drops an empty item, and the layer falls back to that corner.
 
-func (p *webParser) layerMarker(layer, seq int) {
-
-	p.layerMarkerSized(layer, seq, 0)
-
-}
-
 // layerMarkerSized leaves the marker a layer needs in the flow, and gives it
 // the height a group layer still occupies: a group's blocks move into its
 // layer, and CSS keeps the element's box in the flow, so without this the text
@@ -8014,13 +8008,6 @@ func webPaintHasBoxEdges(layout *webLayout, boxID int) bool {
 	}
 	return false
 }
-
-// webPaintHasBox reports whether a layer's paint already carries anything the
-// box declared itself.
-func webPaintHasBox(layout *webLayout, boxID int) bool {
-	return webPaintHasBoxBackgrounds(layout, boxID) || webPaintHasBoxEdges(layout, boxID)
-}
-
 
 func (l *webLayouter) reanchorLayerFlex(b *webBlock, info webLayerInfo) {
 	// Keep the chain before peeling: a streamed chunk's rebase can leave

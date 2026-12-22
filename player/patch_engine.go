@@ -3022,6 +3022,10 @@ func DiagnosticsText(config *Config) string {
 				", " + pluralizeCount(saveErrs, "save error", "save errors") + "\n")
 		}
 	}
+	// Memory budget, Lite mode and peak RSS (membudget.go).
+	for _, line := range liteDiagnosticsLines() {
+		sb.WriteString(line + "\n")
+	}
 	// Frame cost as the device measured it. The desktop benchmarks answer "is
 	// this slower than before"; only this line answers "does it hold 60 fps on
 	// the hardware", which is what a stutter report is really about.

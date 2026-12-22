@@ -132,6 +132,10 @@ var vpnMgr struct {
 	// ever changes the tunnel then, and a profile that failed for good is
 	// tried again.
 	explicit bool
+	// restart is the wake's request to rebuild the tunnel even when the one
+	// that runs still matches the settings: its session and socket are stale
+	// after a sleep.
+	restart bool
 	// held: an erase is under way (factoryreset.go sets and clears it): the
 	// tunnel stays down whatever the switch says, until it is released.
 	held bool
@@ -433,6 +437,7 @@ func vpnRestartAfterWake() {
 	restart := vpnRestartOnWake(ev, vpnPlatformAuto(), vpnMgr.enabled, vpnMgr.safe, vpnMgr.held, vpnMgr.parsed != nil)
 	if restart {
 		vpnMgr.explicit = true
+		vpnMgr.restart = true
 	}
 	vpnMgr.mu.Unlock()
 	if restart {
@@ -461,6 +466,8 @@ func vpnReconcile() time.Duration {
 	want := m.enabled && !m.held && (!m.safe || !auto) && m.parsed != nil
 	explicit := m.explicit
 	m.explicit = false
+	restart := m.restart
+	m.restart = false
 	remove := m.removeReq
 	m.removeReq = false
 	var payload []byte
@@ -492,7 +499,7 @@ func vpnReconcile() time.Duration {
 	if probe.Fatal && probe.Hash != "" {
 		m.fatalHash = probe.Hash
 	}
-	if explicit {
+	if explicit || restart {
 		m.failures, m.retryAt, m.fatalHash = 0, time.Time{}, ""
 	}
 	if probe.Running || probe.State == vpnStateError || now.Sub(m.applying) > time.Minute {
@@ -506,7 +513,7 @@ func vpnReconcile() time.Duration {
 		m.recovered = probe.Instance
 	}
 	m.wasRunning = probe.Running
-	due := explicit || (auto && !now.Before(m.retryAt))
+	due := explicit || restart || (auto && !now.Before(m.retryAt))
 	fatal := m.fatalHash
 	m.probe = probe
 	m.looks++
@@ -529,7 +536,7 @@ func vpnReconcile() time.Duration {
 	}
 
 	switch {
-	case want && probe.Running && probe.Hash == hash:
+	case want && probe.Running && probe.Hash == hash && !restart:
 		// Running what the settings say.
 	case want && due && (probe.Running || hash != fatal):
 		vpnApply(payload)

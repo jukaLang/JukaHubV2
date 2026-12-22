@@ -386,15 +386,6 @@ func fnSwitchActionsOf(c *Config) []string {
 	return out
 }
 
-// fnSwitchModeOf is the first function, for the lines that name one;
-// fnSwitchActionsOf is the real answer.
-func fnSwitchModeOf(c *Config) string {
-	if actions := fnSwitchActionsOf(c); len(actions) > 0 {
-		return actions[0]
-	}
-	return fnSwitchNothing
-}
-
 // fnSwitchHasAction reports one function being switched on.
 func fnSwitchHasAction(c *Config, action string) bool {
 	if action == fnSwitchTravel {

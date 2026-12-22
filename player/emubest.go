@@ -581,33 +581,6 @@ func emuBestUpgrade(system string, entries []emuEntry) (cand emuBestCandidate, t
 	return emuBestCandidate{}, -1, installed, false
 }
 
-// emuBestInstalledFor names the best emulator installed for a library system
-// ("DraStic"), or ok=false when none of the installed ones is recognised. It
-// builds the emulator catalog when it is not built yet (a card scan): call it
-// off the render thread, or after the Emulators page or the library built it.
-func emuBestInstalledFor(system string) (name string, ok bool) {
-	cands := emuBestCandidatesFor(system)
-	if len(cands) == 0 {
-		return "", false
-	}
-	if r := emuBestInstalledRank(system, emulatorEntries(), cands); r < len(cands) {
-		return cands[r].Name, true
-	}
-	return "", false
-}
-
-// emuBestMissingFor names a better emulator for a library system that this
-// device can install from the Emulators page ("melonDS"), or ok=false: one
-// that ranks above every installed emulator (or any, when none is installed)
-// and has an install tile there. Same cost note as emuBestInstalledFor.
-func emuBestMissingFor(system string) (name string, ok bool) {
-	cand, _, _, found := emuBestUpgrade(system, emulatorEntries())
-	if !found {
-		return "", false
-	}
-	return cand.Name, true
-}
-
 // emuBestSystemsWithGames lists the ranked systems that have a game on the
 // card or the PC: a Roms folder of theirs with at least one file in it.
 // CrossMix ships every Roms folder empty, so the folder alone says nothing.

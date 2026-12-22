@@ -129,16 +129,6 @@ func bootLogoPlace(w, h, lineH int32) bootLogoLayout {
 	return l
 }
 
-// bootLogoTileRect is the visible tile inside the artwork's square, and its
-// corner radius.
-func bootLogoTileRect(sprite sdl.Rect) (sdl.FRect, float64) {
-	s := float64(sprite.W)
-	m := s * bootLogoTileMargin
-	side := s - 2*m
-	return sdl.FRect{X: float32(float64(sprite.X) + m), Y: float32(float64(sprite.Y) + m), W: float32(side), H: float32(side)},
-		side * bootLogoTileCorner
-}
-
 // bootLogoPaneRect is the glass pane inside the tile — the rounded square whose
 // cyan-to-violet rim the boot animation runs its light around — and its corner
 // radius.

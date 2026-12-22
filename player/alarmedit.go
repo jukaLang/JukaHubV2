@@ -71,9 +71,6 @@ var alarmDigits struct {
 	at  time.Time
 }
 
-// alarmEditing reports whether the editor (not the list) is open.
-func alarmEditing() bool { return alarmUI.tab != alarmTabList }
-
 // alarmEditNow is the editor's current values.
 func alarmEditNow() alarmEditValues {
 	return alarmEditValues{hour: alarmUI.editHour, minute: alarmUI.editMin,

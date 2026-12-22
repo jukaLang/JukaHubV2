@@ -383,14 +383,6 @@ func (c *vecCanvas) Reset(w, h int) {
 	}
 }
 
-// Coverage is the composited mask value at (x, y), 0 outside the canvas.
-func (c *vecCanvas) Coverage(x, y int) float64 {
-	if x < 0 || y < 0 || x >= c.w || y >= c.h {
-		return 0
-	}
-	return float64(c.alpha[y*c.w+x])
-}
-
 // AlphaBytes writes the mask as 8-bit alpha, row-major, into dst, which must
 // hold at least w*h bytes.
 func (c *vecCanvas) AlphaBytes(dst []uint8) {

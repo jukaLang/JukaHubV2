@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/veandco/go-sdl2/sdl"
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 // sysToolDiskRefresh is how often the open Storage screen re-reads the
@@ -76,7 +76,7 @@ func sysToolGopsutilUsage(path string) (total, free uint64, err error) {
 			total, free, err = 0, 0, fmt.Errorf("disk usage: %v", r)
 		}
 	}()
-	u, err := disk.Usage(path)
+	u, err := sysinfo.DiskUsage(path)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -115,7 +115,7 @@ func sysToolWindowsVolumes(appDir string) (out []sysToolVolume) {
 			out = nil
 		}
 	}()
-	parts, err := disk.Partitions(false)
+	parts, err := sysinfo.DiskPartitions(false)
 	if err != nil {
 		return nil
 	}

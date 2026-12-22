@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
 )
 
 // frameRateCtrl owns the adaptive render cadence. It is assigned in main()
@@ -675,6 +676,7 @@ func main() {
 	// packs (plugx.go), so their folder is scanned once after the first frame
 	// rather than only when the Plugins page opens; safe mode skips the scan.
 	deferStartupTask("plugins", func() { LoadPlugins(config) })
+	deferStartupTask("plugin-sdk-events", func() { plugSDKEmitAppLaunched() })
 	// The experience pack's start screen, the weekly backup when it is due and
 	// the check for newly shipped defaults (Tools → Your setup).
 	deferStartupTask("xpack-start", func() { xpackOpenStartScene(config) })
@@ -801,8 +803,16 @@ func main() {
 	}
 	// The saved choice wins on every platform: F11 and Settings write it, so a
 	// Windows session left fullscreen comes back that way instead of being
-	// gated behind the platform default.
+	// gated behind the platform default. A handheld has no window manager and
+	// no Fullscreen row (it is hidden there), so it always fills the panel: a
+	// stale windowed value from the card must not put the UI in a window.
 	fullscreen := config.Variables.Fullscreen
+	if P().IsHandheld() && !fullscreen {
+		fullscreen = true
+		config.Variables.Fullscreen = true
+		dropCustomMirror(config, "fullscreen")
+		logInfo("ui", "fullscreen was off on a handheld; forcing it on to fill the panel")
+	}
 
 	windowFlags := sdl.WINDOW_SHOWN
 	if fullscreen {

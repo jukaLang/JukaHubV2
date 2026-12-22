@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/grandcat/zeroconf"
+
 )
 
 const (
@@ -66,24 +66,15 @@ func mlDiscover(ctx context.Context, timeout time.Duration) (found []mlDiscovere
 	}
 	// IPv4 only: a handheld without IPv6 cannot join the IPv6 group, and the
 	// resolver gives up on both when one fails.
-	resolver, err := zeroconf.NewResolver(zeroconf.SelectIPTraffic(zeroconf.IPv4))
+	bctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	entries, err := browseMDNS(bctx, mlMDNSService, "local.", true)
 	if err != nil {
 		logInfo("moonlight", "mDNS browse not possible here: %v", err)
 		return nil
 	}
-	bctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	entries := make(chan *zeroconf.ServiceEntry, 16)
-	if err := resolver.Browse(bctx, mlMDNSService, "local.", entries); err != nil {
-		logInfo("moonlight", "mDNS browse failed: %v", err)
-		return nil
-	}
 	seen := map[string]bool{}
-	// The resolver closes entries when bctx ends.
 	for e := range entries {
-		if e == nil {
-			continue
-		}
 		name := mlMDNSName(e.Instance, e.HostName)
 		for _, ip := range e.AddrIPv4 {
 			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {

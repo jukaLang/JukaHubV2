@@ -193,10 +193,6 @@ func webCanvasColor(s string) (float64, float64, float64, float64) {
 	return 0, 0, 0, 1
 }
 
-// (eval paints one device pixel at device coordinates dx, dy: it maps the
-// pixel center back into user space for gradients, which are defined there.)
-func (p *webCanvasPaint) solid() bool { return p == nil || p.grad == nil }
-
 func (p *webCanvasPaint) eval(dx, dy float64, inv webCanvasMat, hasInv bool) (r, g, b, a float64) {
 	if p == nil {
 		return 0, 0, 0, 1

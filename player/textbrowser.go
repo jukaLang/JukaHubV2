@@ -23,15 +23,11 @@ import (
 	"time"
 
 	"github.com/grandcat/zeroconf"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/disk"
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
-	gopsutilnet "github.com/shirou/gopsutil/v4/net"
-	"github.com/shirou/gopsutil/v4/process"
 	"github.com/tidwall/gjson"
 	"github.com/veandco/go-sdl2/sdl"
 	"github.com/veandco/go-sdl2/ttf"
+
+	sysinfo "jukahub/JukaHub/sysinfo"
 )
 
 // textBrowserSource constants
@@ -2642,7 +2638,7 @@ func browseSystemInfo(element Element) (result string) {
 	var sb strings.Builder
 	sb.WriteString("=== System Information ===\n")
 
-	hostInfo, err := host.Info()
+	hostInfo, err := sysinfo.HostInfo()
 	if err == nil {
 		sb.WriteString(fmt.Sprintf("Hostname    : %s\n", hostInfo.Hostname))
 		sb.WriteString(fmt.Sprintf("OS          : %s %s\n", hostInfo.OS, hostInfo.Platform))
@@ -2652,7 +2648,7 @@ func browseSystemInfo(element Element) (result string) {
 		sb.WriteString(fmt.Sprintf("Procs       : %d\n", hostInfo.Procs))
 	}
 
-	cpuInfo, err := cpu.Info()
+	cpuInfo, err := sysinfo.CPUInfo()
 	if err == nil && len(cpuInfo) > 0 {
 		sb.WriteString("\n=== CPU ===\n")
 		c := cpuInfo[0]
@@ -2661,7 +2657,7 @@ func browseSystemInfo(element Element) (result string) {
 		sb.WriteString(fmt.Sprintf("MHz         : %.0f\n", c.Mhz))
 	}
 
-	vm, err := mem.VirtualMemory()
+	vm, err := sysinfo.VirtualMemory()
 	if err == nil {
 		sb.WriteString("\n=== Memory ===\n")
 		sb.WriteString(fmt.Sprintf("Total       : %s\n", formatBytes(vm.Total)))
@@ -2669,11 +2665,11 @@ func browseSystemInfo(element Element) (result string) {
 		sb.WriteString(fmt.Sprintf("Used        : %s (%0.1f%%)\n", formatBytes(vm.Used), vm.UsedPercent))
 	}
 
-	parts, err := disk.Partitions(true)
+	parts, err := sysinfo.DiskPartitions(true)
 	if err == nil {
 		sb.WriteString("\n=== Disk ===\n")
 		for _, p := range parts {
-			usage, err := disk.Usage(p.Mountpoint)
+			usage, err := sysinfo.DiskUsage(p.Mountpoint)
 			if err != nil {
 				continue
 			}
@@ -2704,7 +2700,7 @@ func browseSystemInfo(element Element) (result string) {
 				}
 			}
 
-			ioStats, err := gopsutilnet.IOCounters(true)
+			ioStats, err := sysinfo.IOCounters(true)
 			if err == nil {
 				sb.WriteString("\n=== Network I/O ===\n")
 				for _, s := range ioStats {
@@ -2717,7 +2713,7 @@ func browseSystemInfo(element Element) (result string) {
 		}
 
 		if mode == textBrowserModeProcesses || mode == textBrowserModeDetails {
-			procs, err := process.Processes()
+			procs, err := sysinfo.Processes()
 			if err == nil {
 				sb.WriteString("\n=== Top Processes ===\n")
 				type procEntry struct {
@@ -2788,39 +2784,21 @@ func browseZeroconfServicesWithTimeout(timeout time.Duration) (result string) {
 		"_sftp-ssh._tcp.local.",
 	}
 
-	resolver, err := zeroconf.NewResolver(nil)
-	if err != nil {
-		return fmt.Sprintf("Zeroconf resolver error: %v\n", err)
-	}
-
-	entries := make(chan *zeroconf.ServiceEntry)
-	done := make(chan bool)
 	var foundEntries []*zeroconf.ServiceEntry
 
-	go func(results <-chan *zeroconf.ServiceEntry, done chan<- bool, found *[]*zeroconf.ServiceEntry) {
-		for entry := range results {
-			*found = append(*found, entry)
-		}
-		done <- true
-	}(entries, done, &foundEntries)
-
+	deadline := time.Now().Add(timeout)
 	for _, st := range serviceTypes {
+		if time.Now().After(deadline) {
+			break
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		err = resolver.Browse(ctx, st, "", entries)
+		entries, err := browseMDNS(ctx, st, "", false)
+		if err == nil {
+			for entry := range entries {
+				foundEntries = append(foundEntries, entry)
+			}
+		}
 		cancel()
-		if err != nil {
-			continue
-		}
-		select {
-		case <-done:
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-
-	close(entries)
-	select {
-	case <-done:
-	case <-time.After(timeout):
 	}
 
 	if len(foundEntries) > 0 {

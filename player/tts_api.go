@@ -83,14 +83,6 @@ var (
 	ttsFed      atomic.Bool   // a session has audio in the UI device's queue
 )
 
-// jukaSpeak speaks text in Juka's voice when the user has turned the voice on
-// for answers of this kind; otherwise it does nothing. It returns at once
-// (main thread safe; from another goroutine too) and replaces whatever Juka
-// was saying.
-func jukaSpeak(kind ttsKind, text string) {
-	ttsSpeakFrom(ttsFromOther, kind, text)
-}
-
 // jukaSpeakStop silences Juka at once (a new question, the orb going away, a
 // video starting). Any goroutine; nothing happens when Juka is quiet.
 func jukaSpeakStop() {

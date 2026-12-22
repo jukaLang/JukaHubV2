@@ -57,8 +57,6 @@ func plexReady() bool {
 	return c.URL != "" && c.Token != ""
 }
 
-func plexConfigured() bool { return musicServersGet().Plex.URL != "" }
-
 func plexNewClient() (*plexClient, error) {
 	conf := musicServersGet().Plex
 	if conf.URL == "" || conf.Token == "" {

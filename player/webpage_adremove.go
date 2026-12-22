@@ -1394,8 +1394,31 @@ const webConsentCSS = `#onetrust-consent-sdk,#onetrust-banner-sdk,.onetrust-pc-d
 // hidden, unless the user turned filtering off for the site (the same switch
 // as the ad cut, webRemoveAds).
 func webReaderCleanCSS(pageURL string) string {
-	if browserAdBlockOff(pageURL) {
-		return ""
+	css := ""
+	if !browserAdBlockOff(pageURL) {
+		css = webConsentCSS
 	}
-	return webConsentCSS
+	if u, err := url.Parse(pageURL); err == nil && browserFacebookPage(u, nil) {
+		css += webFacebookCleanCSS
+	}
+	return css
 }
+
+// webFacebookCleanCSS adapts Facebook's classic mobile login page to the
+// reader's layout. That page clips its form inside "#viewport" with
+// overflow:hidden, but the container's measured height stops at the logo, and
+// its Log in and Create new account buttons paint their colour with ::before,
+// which the reader draws as text only. This sheet removes the stale clip and
+// puts the button colours, field borders and spacing on the real elements.
+const webFacebookCleanCSS = `
+*{overflow:visible !important}
+._9omz{margin-bottom:0 !important}
+._56be{border:1px solid #dddfe2 !important;border-radius:6px !important}
+._56be input,#m_login_email,#m_login_password{background-color:#f5f6f7 !important;color:#1c1e21 !important;height:40px !important;line-height:40px !important;padding:0 12px !important;box-sizing:border-box !important}
+#login_password_step_element button,button[name="login"]{background-color:#1877f2 !important;color:#ffffff !important;border:0 !important;border-radius:6px !important;display:block !important;width:100% !important;height:40px !important;line-height:40px !important;padding:0 16px !important;margin:8px 0 0 0 !important;font-size:17px !important;font-weight:700 !important;text-align:center !important;box-sizing:border-box !important}
+#login_password_step_element button *{color:#ffffff !important}
+#signup-button{background-color:#00a400 !important;color:#ffffff !important;border:0 !important;border-radius:6px !important;display:block !important;width:100% !important;height:40px !important;line-height:40px !important;padding:0 16px !important;margin:12px 0 0 0 !important;font-size:15px !important;font-weight:700 !important;text-align:center !important;text-decoration:none !important;box-sizing:border-box !important}
+#forgot-password-link{color:#1877f2 !important;display:inline-block !important;padding:6px 0 !important}
+._55wr{padding:12px 8px !important}
+#locale-selector{text-align:center !important}
+`

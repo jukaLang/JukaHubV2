@@ -433,23 +433,6 @@ func solitaireFlush() {
 	solSaveNow(true)
 }
 
-// solitaireHubValue is a line for a tile that opens Solitaire: the game in
-// progress, else the wins so far. It reads the saved game once per run.
-func solitaireHubValue() (string, bool) {
-	solitaireEnsureLoaded()
-	g := sol.game
-	if g != nil && g.counted && !g.won {
-		if g.moves == 1 {
-			return "Game in progress · 1 move", true
-		}
-		return fmt.Sprintf("Game in progress · %d moves", g.moves), true
-	}
-	if sol.stats.Won > 0 {
-		return fmt.Sprintf("%d won of %d", sol.stats.Won, sol.stats.Played), true
-	}
-	return "", false
-}
-
 // solitaireWheel: the table does not scroll.
 func solitaireWheel(y int32) bool { return false }
 

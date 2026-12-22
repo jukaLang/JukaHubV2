@@ -1046,25 +1046,3 @@ func ytdlpSweepStale(dir, base string, now time.Time) {
 		}
 	}
 }
-
-// ForceUpdateYTDLP bypasses the version and age gates and downloads the
-// latest yt-dlp. It blocks until the update finishes or ctx ends.
-func ForceUpdateYTDLP(ctx context.Context) error {
-	if appConfig == nil {
-		return errors.New("no config")
-	}
-	done := make(chan ytdlpUpdateOutcome, 1)
-	state := requestYtDlpUpdate(appConfig, ytdlpTriggerManual, func(o ytdlpUpdateOutcome) { done <- o })
-	if state != ytUpdateStarted {
-		return fmt.Errorf("yt-dlp update not started: %v", state)
-	}
-	select {
-	case o := <-done:
-		if o == ytdlpOutcomeFailed {
-			return errors.New("yt-dlp update failed")
-		}
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	return nil
-}

@@ -1038,37 +1038,6 @@ func apkStorePlayAnyway(config *Config, info apkStoreInfo, memAnyway bool) {
 	}()
 }
 
-// apkStoreDownloadEntry fetches a catalogue entry's verified APK.
-func apkStoreDownloadEntry(e apkStoreCatalogEntry) {
-	if _, busy := apkStoreUI.busy[e.ID]; busy {
-		return
-	}
-	if !IsOnline() {
-		PlayErrorSound()
-		ShowToast("Downloading needs internet", ToastKindWarning)
-		return
-	}
-	apkStoreSetBusy(e.ID, "Downloading…")
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), patchDownloadTimeout)
-		defer cancel()
-		dest, err := apkStoreDownload(ctx, e)
-		tbxPost(func() {
-			apkStoreSetBusy(e.ID, "")
-			if err != nil {
-				PlayErrorSound()
-				ShowToast("Download failed: "+err.Error(), ToastKindError)
-				return
-			}
-			PlaySuccessSound()
-			ShowToast("Saved "+e.Title+" to "+filepath.Dir(dest)+" (checked against its SHA-256)", ToastKindSuccess)
-			if tbxCurrentScene(appConfig) == apkStoreSceneName {
-				apkStoreStartScan()
-			}
-		})
-	}()
-}
-
 // apkStoreDownloadAndInspectEntry downloads a catalogue entry's APK, triages it,
 // and shows a sheet with the verdict and an Add to Games button if it is a native
 // candidate. This is the Store tab's equivalent of the F-Droid "Download & check"

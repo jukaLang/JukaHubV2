@@ -370,13 +370,6 @@ func voiceOrbSettingsReply(gen int, reply string, err error, local bool) (string
 	return voiceSettingsAIApply(appConfig, reply)
 }
 
-// aiLiteIsChange reports whether a question is itself a change command ("turn
-// off Wi-Fi", "set the volume to 40") rather than a question about one. Pure.
-func aiLiteIsChange(question string) bool {
-	ask, ok := voiceSettingParse(voiceNormalize(question))
-	return ok && !ask.op.reads()
-}
-
 // voiceSettingsGameCommand runs what was said over a paused game when it is
 // plainly a command for the handheld — the volume, the brightness, a setting
 // named outright — rather than a question about the game. Anything that would

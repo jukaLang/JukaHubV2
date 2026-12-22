@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,13 +37,6 @@ type captureOrganizerState struct {
 }
 
 var captureOrganizer captureOrganizerState
-
-func captureOrganizerOpenScreen(config *Config) { tbxOpenScene(config, captureOrganizerSceneName) }
-
-func captureOrganizerHubTile() toolsHubTile {
-	return toolsHubTile{id: "captures", label: "Capture organizer", icon: "image",
-		value: "Screenshots by game · play, trim and rename recordings"}
-}
 
 type captureOrganizerScene struct{ sceneBase }
 
@@ -250,24 +242,6 @@ func captureOrganizerAction(config *Config, act tbxAction) bool {
 		return false
 	}
 	return tbxNavAction(&captureOrganizer.nav, act)
-}
-
-func captureOrganizerSceneClick(mx, my int32, config *Config) bool {
-	item, ok := captureOrganizer.nav.hit(mx, my)
-	if !ok {
-		return false
-	}
-	captureOrganizer.nav.focus = item.id
-	captureOrganizerActivate(config, item.id)
-	return true
-}
-
-func captureOrganizerSceneHints() []FooterHint {
-	hints := []FooterHint{{Button: "D-Pad", Label: "Navigate"}, {Button: "A", Label: "Open"}}
-	if _, ok := captureOrganizerClip(captureOrganizer.nav.focus); ok {
-		hints = append(hints, FooterHint{Button: "X", Label: "Rename"}, FooterHint{Button: "Y", Label: "Trim"})
-	}
-	return append(hints, FooterHint{Button: "B", Label: "Back"})
 }
 
 func captureOrganizerClip(id string) (captureRecording, bool) {
@@ -520,11 +494,4 @@ func captureOrganizerRunTrim(config *Config, path string, start, end float64) {
 			captureOrganizerRescan(config)
 		})
 	}()
-}
-
-// Keep the import of os meaningful: the detail sheet checks whether a clip
-// still exists before offering it after a refresh race.
-func captureOrganizerRecordingStillExists(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode().IsRegular()
 }

@@ -201,9 +201,6 @@ func (b *nearbyBloom) addNorm(norm string) {
 	}
 }
 
-// add adds a title.
-func (b *nearbyBloom) add(title string) { b.addNorm(nearbyNormTitle(title)) }
-
 // hasNorm reports whether a normalised title may be in the set.
 func (b *nearbyBloom) hasNorm(norm string) bool {
 	if b == nil || norm == "" || b.m == 0 {
@@ -218,9 +215,6 @@ func (b *nearbyBloom) hasNorm(norm string) bool {
 	}
 	return true
 }
-
-// has reports whether a title may be in the set.
-func (b *nearbyBloom) has(title string) bool { return b.hasNorm(nearbyNormTitle(title)) }
 
 // fill is the share of bits set.
 func (b *nearbyBloom) fill() float64 {

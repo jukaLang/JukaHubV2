@@ -1,3 +1,4 @@
+
 package main
 
 // webdom_runtime.go — the built-in browser's JavaScript pass, with a real DOM.

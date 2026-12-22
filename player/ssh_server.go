@@ -231,15 +231,6 @@ func (s *sshService) ReadOnly() bool {
 	return s.readOnly
 }
 
-func (s *sshService) LastError() string {
-	if s == nil {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastErr
-}
-
 // Address is what a user types into an SFTP client. It follows WiFi changes.
 func (s *sshService) Address() string {
 	if !s.Running() {

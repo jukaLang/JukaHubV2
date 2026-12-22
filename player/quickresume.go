@@ -1036,17 +1036,6 @@ func quickMusicPowerKey() bool {
 	return true
 }
 
-// quickMusicDarkPress is the power key's press while the music screen is
-// dark (powerkey.go): the wake, at once, without the firmware wait. Any
-// goroutine.
-func quickMusicDarkPress() bool {
-	if !quickDark.active.Load() {
-		return false
-	}
-	quickDark.wakeReq.Store(true)
-	return true
-}
-
 // quickDarkTick runs the dark screen: entering and waking on request,
 // noticing another wake, and the sleep once the music has been quiet for
 // quickDarkQuietGrace. Main thread.

@@ -31,24 +31,3 @@ func browserCopyPageText(config *Config) bool {
 	showToast("Page text copied", ToastSuccess())
 	return true
 }
-
-// Aliases
-func browserCopyPage(config *Config) bool {
-	return browserCopyPageText(config)
-}
-
-func browserCopyText(config *Config) bool {
-	return browserCopyPageText(config)
-}
-
-func browserCopyPageToClipboard(config *Config) bool {
-	return browserCopyPageText(config)
-}
-
-func browserPageTextFor(elem Element) string {
-	return browserPageText(elem)
-}
-
-func browserExtractPageText(elem Element) string {
-	return browserPageText(elem)
-}
