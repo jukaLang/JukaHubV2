@@ -201,10 +201,7 @@ func renderThemeAmbientBackground(renderer *sdl.Renderer, config *Config) bool {
 	if config == nil {
 		config = appConfig
 	}
-	name := ""
-	if config.Variables != nil && config.Variables.Custom != nil {
-		name, _ = config.Variables.Custom["theme_preset"].(string)
-	}
+	name, _ := customString(config.Variables.Custom, "theme_preset")
 	fx := themeAmbientFor(name)
 	if fx == nil {
 		return false
@@ -285,11 +282,11 @@ func drawThemeStreaks(renderer *sdl.Renderer, t float64, blobs []themeBlob) {
 			x -= float64(screenWidth) + 600
 		}
 		// One long thin glow per streak, bright at its head.
-		d := int32(18 * scaleX(1, int(screenWidth)))
+		d := 18 * scaleX(1, screenWidth)
 		_ = renderer.SetDrawColor(b.color.R, b.color.G, b.color.B, b.alpha/3)
 		_ = renderer.FillRect(&sdl.Rect{X: int32(x - 550), Y: int32(y0), W: 600, H: int32(y1 - y0)})
 		_ = renderer.SetDrawColor(b.color.R, b.color.G, b.color.B, b.alpha)
-		_ = renderer.FillRect(&sdl.Rect{X: int32(x - d/2), Y: int32(y0), W: d, H: int32(y1 - y0)})
+		_ = renderer.FillRect(&sdl.Rect{X: int32(x) - d/2, Y: int32(y0), W: d, H: int32(y1 - y0)})
 	}
 }
 
@@ -310,7 +307,7 @@ func drawThemeRipples(renderer *sdl.Renderer, t float64, blobs []themeBlob) {
 		if a == 0 {
 			continue
 		}
-		thickness := max32(2, int32(6*scaleX(1, int(screenWidth))*(1-p)))
+		thickness := max32(2, int32(6*float64(scaleX(1, screenWidth))*(1-p)))
 		_ = renderer.SetDrawColor(b.color.R, b.color.G, b.color.B, a)
 		drawThemeRing(renderer, int32(cx), int32(cy), int32(r), thickness)
 	}
@@ -331,6 +328,6 @@ func drawThemeRing(renderer *sdl.Renderer, cx, cy, r, thick int32) {
 		y0 := cy + int32(math.Sin(a0)*float64(r))
 		x1 := cx + int32(math.Cos(a1)*float64(r))
 		y1 := cy + int32(math.Sin(a1)*float64(r))
-		_ = renderer.FillRect(&sdl.Rect{X: min32(x0, x1), Y: min32(y0, y1), W: abs32(x1-x0) + thick, H: abs32(y1-y0) + thick})
+		_ = renderer.FillRect(&sdl.Rect{X: min32(x0, x1), Y: min32(y0, y1), W: absI32(x1-x0) + thick, H: absI32(y1-y0) + thick})
 	}
 }

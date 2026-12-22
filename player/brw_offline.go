@@ -52,6 +52,9 @@ const (
 	// brwFailWall is a search engine's verification page instead of results.
 	// browser_engines.go builds the card's words and buttons.
 	brwFailWall
+	// brwFailTelegram is Telegram's web app, which needs a full browser.
+	// browser_telegram.go builds the card's words and buttons.
+	brwFailTelegram
 )
 
 // brwOfflineTitle and brwOfflineDetail are the offline card's words.
@@ -131,6 +134,12 @@ func brwNewFailure(kind brwFailKind, address, detail string) brwFailure {
 	case brwFailContent:
 		f.Title = "Can't show this file"
 		f.Detail = detail
+	case brwFailTelegram:
+		f.Title = "Telegram Web needs a full browser"
+		f.Detail = detail
+		if f.Detail == "" {
+			f.Detail = "Open Telegram on this device instead."
+		}
 	default:
 		f.Title = "This page couldn't load"
 		f.Detail = detail
@@ -318,6 +327,8 @@ const (
 	brwActWallBrowser
 	// A video, a song or a live stream plays in the player (brw_stream.go).
 	brwActStream
+	// Open Telegram on this device instead of Telegram Web (browser_telegram.go).
+	brwActTelegram
 )
 
 type brwCardButton struct {
@@ -364,6 +375,8 @@ func brwButtonsFor(f brwFailure, offline bool) []brwCardButton {
 		// The built-in browser's own way out: another search engine (and,
 		// on a PC, the desktop's browser). Nothing hands the page to WPE.
 		return brwWallButtonsFor(brwSearchQueryOf(f.URL) != "", f.AltEngine)
+	case f.Kind == brwFailTelegram:
+		return brwTelegramWebButtons()
 	}
 	return brwErrorButtons
 }
@@ -452,6 +465,9 @@ func brwCardActivate(config *Config, elem Element, f brwFailure, i int) {
 		browserStartDownload(f.URL, "")
 	case brwActStream:
 		brwPlayStreamCard(config, f)
+	case brwActTelegram:
+		PlayActivateSound()
+		telegramOpenScreen(config)
 	case brwActWallSearch, brwActWallAlways, brwActWallEngines, brwActWallBrowser:
 		brwWallActivate(config, elem, f, buttons[i].action)
 	}

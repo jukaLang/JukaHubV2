@@ -109,6 +109,8 @@ type jlxUI struct {
 	// workspace, so a window stays open while another workspace is shown.
 	workspace int
 	taskView  bool
+	// quickLook is the Files preview card (jukalinux_quicklook.go).
+	quickLook jlxQuickLook
 	// The notification center and quick settings (jukalinux_notifications.go):
 	// whether the panel is up and the first notification row it shows.
 	notifyPanel  bool
