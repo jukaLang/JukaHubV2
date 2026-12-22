@@ -352,3 +352,7 @@ headphones and volume; brightness; a RetroArch game with BIOS, save and
 resume; Wi-Fi joining and surviving a restart; Bluetooth; sleep and wake;
 clean power-off and restart from JukaHub; battery level and charging; and the
 stock system still booting with the card out.
+
+## Trimming stock startup services (experimental, off)
+
+`stock_fastboot/boot-profile.sh` is read-only: run it once on a Smart Pro after a normal boot and it writes `jukahub-boot-profile.txt` to the card (the firmware's startup order with each script's SHA-256, when each process started, memory, and the kernel log). `stock_fastboot/boot-trim.sh status|apply|restore` can park a stock `/etc/rc.d` link on the card, so the firmware does not start that service, and `restore` moves it back. It only acts on a service listed in `boot-trim.list` with the SHA-256 of the script it points at (a firmware update changes that hash, so an uninspected firmware is left alone), never on storage, device, input, display, audio, network, launcher or JukaHub names, and only on the verified TG5040. **The shipped list is empty, so nothing is trimmed.** The kernel and bootloader are never touched, and `stock-fastboot.sh` does not call this script. Test it without a device with `sh stock_fastboot/test_boot_trim.sh`.

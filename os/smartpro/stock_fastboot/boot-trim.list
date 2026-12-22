@@ -1,0 +1,4 @@
+# Services boot-trim.sh may park, one per line:  <rc.d link name> <sha256 of the script it points at>
+# EMPTY ON PURPOSE. Fill it only from a boot-profile.sh capture of the verified
+# firmware, after checking on a device that the handheld boots and works with
+# the service parked (boot-trim.sh restore undoes it).
