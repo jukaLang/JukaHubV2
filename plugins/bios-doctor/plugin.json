@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "bios-doctor",
+  "title": "BIOS doctor",
+  "version": "1.0.0",
+  "description": "Audit the card's BIOS folder and the Arcade system folder, and fix Linux filename case mismatches.",
+  "author": "JukaHub",
+  "entry": "bios-doctor.sh",
+  "icon": "check",
+  "enabled": true,
+  "permissions": ["files", "programs"],
+  "actions": [
+    {"id": "check", "label": "Check BIOS folders"},
+    {"id": "fixcase", "label": "Fix filename case"}
+  ],
+  "onEnable": "check",
+  "quick": ["check"]
+}

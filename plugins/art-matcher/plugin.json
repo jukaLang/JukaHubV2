@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "art-matcher",
+  "title": "Boxart matcher",
+  "version": "1.0.0",
+  "description": "Clean the region/revision tag groups from local boxart file names when matching local boxart files, and report missing covers.",
+  "author": "JukaHub",
+  "entry": "art-matcher.sh",
+  "icon": "check",
+  "enabled": true,
+  "permissions": ["files"],
+  "actions": [
+    {"id": "check", "label": "Check boxart tags"},
+    {"id": "clean", "label": "Clean boxart tags"}
+  ],
+  "onEnable": "check",
+  "quick": ["check"]
+}
