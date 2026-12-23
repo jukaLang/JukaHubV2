@@ -166,6 +166,12 @@ type sysfsMotor struct {
 	// losing feedback over a cosmetic setting. A level that drives the motor
 	// has no such fallback: its write failing is the pulse failing.
 	levelBlocked bool
+
+	// The driver's strength limit (rumblescale.go): its node, the value found
+	// there, and the percent in force (0 when the limit is not used or is Off).
+	scalePath string
+	scaleWas  string
+	scalePct  int
 }
 
 // motorLevelFor is the value a pulse of strength writes to the level node.
@@ -173,8 +179,14 @@ type sysfsMotor struct {
 func motorLevelFor(m *sysfsMotor, strength float32) int {
 	span := float64(m.levelMax - m.levelMin)
 	share := float64(strength)
-	if m.levelDrives && share > 0 && share < trimuiMotorLevelFloor {
-		share = trimuiMotorLevelFloor
+	floor := trimuiMotorLevelFloor
+	if m.scalePct > 0 {
+		// The limit applies on top of the level: the floor is what has to
+		// reach the motor after it.
+		floor = math.Min(1, floor*100/float64(m.scalePct))
+	}
+	if m.levelDrives && share > 0 && share < floor {
+		share = floor
 	}
 	return m.levelMin + int(math.Round(span*share))
 }
@@ -453,7 +465,11 @@ func detectSysfsMotor(root string) *sysfsMotor {
 		}
 	}
 	if tryLevel {
-		return detectLevelMotor(root)
+		m := detectLevelMotor(root)
+		if m != nil && model == DeviceTrimuiSmartProS {
+			m.attachStrengthLimit(root)
+		}
+		return m
 	}
 	return nil
 }
@@ -572,6 +588,7 @@ func hapticsRelease() {
 	if m.levelDrives {
 		_ = m.switchOff()
 	}
+	m.restoreStrengthLimit()
 }
 
 // hapticsDriverStatus is the Rumble line of Settings → Drivers & hardware. It
@@ -727,6 +744,7 @@ func hapticsSetLevel(config *Config, idx int) hapticLevel {
 	}
 	level := hapticLevels[idx]
 	hapticStep.Store(int32(idx))
+	hapticsSyncStrength()
 	if config == nil {
 		return level
 	}
@@ -776,6 +794,7 @@ func detectPadHaptics() hapticBackend {
 	if runtime.GOOS == "linux" {
 		if motor := detectSysfsMotor("/"); motor != nil {
 			capMotorForDevice(motor, device)
+			motor.setStrengthLimit(hapticScalePercent(hapticOn.Load(), hapticsLevelNow().key))
 			if hapticWatchStop != nil {
 				hapticWatchStop() // a motor found again: one watch only
 			}
@@ -847,6 +866,7 @@ func hapticsConfiguredOn(config *Config) bool {
 func hapticsBind(config *Config) {
 	hapticOn.Store(hapticsConfiguredOn(config))
 	hapticStep.Store(int32(hapticsConfiguredLevel(config)))
+	defer hapticsSyncStrength() // after the unlock below
 	hapticsMu.Lock()
 	defer hapticsMu.Unlock()
 	if !hapticTried {
@@ -871,6 +891,7 @@ func hapticsAvailable() bool {
 // already running, so switching feedback off is felt immediately.
 func hapticsSetEnabled(on bool) {
 	hapticOn.Store(on)
+	hapticsSyncStrength()
 	if on {
 		return
 	}
@@ -921,7 +942,9 @@ func playHaptic(p hapticPulse) {
 	if hapticDev == nil {
 		return
 	}
-	p = scaleHaptic(p)
+	if m, ok := hapticDev.(*sysfsMotor); !ok || !m.strengthLimited() {
+		p = scaleHaptic(p)
+	}
 	now := time.Now()
 	if p.ms <= hapticNavPulse.ms && !hapticLastAt.IsZero() && now.Sub(hapticLastAt) < hapticNavGap {
 		return
