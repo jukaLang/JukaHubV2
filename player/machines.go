@@ -1,11 +1,24 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
+)
+
+var (
+	machinesAnaglyphTex *sdl.Texture
+	machinesAnaglyphW  int32
+	machinesAnaglyphH  int32
 )
 
 const machinesSceneName = "Machines"
@@ -545,6 +558,7 @@ func machinesSimulate(ground float64) {
 }
 
 func machinesUpdate() {
+	machinesAIDrain()
 	machinesPointerUpdate()
 	if machinesPaused {
 		return
@@ -785,7 +799,209 @@ func machinesSpawn() {
 
 // machinesAIGenerate builds a scene from a short text description. It clears the
 // current bodies and lays out boxes and balls according to the prompt.
+var (
+	machinesAIPending   = make(chan []machinesBody, 1)
+	machinesAIFallback  = make(chan struct{}, 1)
+	machinesAIBusy      atomic.Bool
+)
+
 func machinesAIGenerate(prompt string) {
+	p := strings.ToLower(strings.TrimSpace(prompt))
+	if p == "" {
+		p = machinesAIPrompt
+	}
+	// If no AI key, fall back to local parser immediately.
+	provider := aiProviderNow()
+	key := aiKeyFrom(appConfig, provider)
+	if strings.TrimSpace(key) == "" {
+		machinesAIGenerateLocal(prompt)
+		return
+	}
+	if machinesAIBusy.Load() {
+		ShowToast("AI design already generating…", ToastKindInfo)
+		return
+	}
+	machinesAIBusy.Store(true)
+	ShowToast("Generating AI design…", ToastKindInfo)
+	go func() {
+		bodies, ok := machinesAIGenerateAI(prompt)
+		if ok {
+			select {
+			case machinesAIPending <- bodies:
+			default:
+			}
+		} else {
+			select {
+			case machinesAIFallback <- struct{}{}:
+			default:
+			}
+		}
+		machinesAIBusy.Store(false)
+	}()
+}
+
+// machinesAIDrain applies a finished AI result on the main thread.
+func machinesAIDrain() {
+	select {
+	case bodies := <-machinesAIPending:
+		machinesBodies = machinesBodies[:0]
+		machinesSelected = 0
+		machinesDragIndex = -1
+		machinesBodies = append(machinesBodies, bodies...)
+		ground := float64(screenHeight) - 80
+		machinesFitAllInBounds(ground)
+		ShowToast("AI design generated", ToastKindInfo)
+	default:
+	}
+	select {
+	case <-machinesAIFallback:
+		machinesAIGenerateLocal(machinesAIPrompt)
+	default:
+	}
+}
+
+func machinesAIGenerateAI(prompt string) ([]machinesBody, bool) {
+	p := strings.ToLower(strings.TrimSpace(prompt))
+	if p == "" {
+		p = machinesAIPrompt
+	}
+	provider := aiProviderNow()
+	key := aiKeyFrom(appConfig, provider)
+	if strings.TrimSpace(key) == "" {
+		return nil, false
+	}
+	model := aiModelFrom(appConfig, provider)
+	if strings.TrimSpace(model) == "" {
+		model = provider.DefaultModel
+	}
+
+	system := "You design a 2D physics scene. Reply with ONLY a JSON object: {\"bodies\":[{\"shape\":\"box\"|\"circle\",\"x\":number,\"y\":number,\"w\":number,\"h\":number,\"r\":number,\"angle\":number,\"pinned\":boolean}]}. " +
+		"Use a ground at y=" + strconv.Itoa(int(screenHeight)-80) + ". Keep bodies inside 0.." + strconv.Itoa(int(screenWidth)) + " x 0.." + strconv.Itoa(int(screenHeight)) + ". " +
+		"Default box 50x50, circle radius 20. No markdown, no prose."
+
+	messages := []map[string]string{
+		{"role": "system", "content": system},
+		{"role": "user", "content": prompt},
+	}
+	payload := map[string]any{
+		"model":       model,
+		"messages":    messages,
+		"temperature": 0.7,
+		"max_tokens":  1024,
+		"stream":       false,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client := &http.Client{Timeout: 25 * time.Second}
+	resp, err := aiChatPost(ctx, client, key, provider, body)
+	if err != nil {
+		logWarn("machines", "AI request failed: %v", err)
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		logWarn("machines", "AI status %d: %s", resp.StatusCode, string(raw))
+		return nil, false
+	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, false
+	}
+	var completion struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(raw, &completion); err != nil || len(completion.Choices) == 0 {
+		return nil, false
+	}
+	content := strings.TrimSpace(completion.Choices[0].Message.Content)
+	// Extract JSON object.
+	start := strings.Index(content, "{")
+	end := strings.LastIndex(content, "}")
+	if start < 0 || end <= start {
+		return nil, false
+	}
+	content = content[start : end+1]
+
+	var scene struct {
+		Bodies []struct {
+			Shape  string  `json:"shape"`
+			X, Y   float64 `json:"x"`
+			W, H   float64 `json:"w"`
+			R      float64 `json:"r"`
+			Angle  float64 `json:"angle"`
+			Pinned bool    `json:"pinned"`
+			Color  string  `json:"color"`
+		} `json:"bodies"`
+	}
+	if err := json.Unmarshal([]byte(content), &scene); err != nil || len(scene.Bodies) == 0 {
+		return nil, false
+	}
+
+	bodies := make([]machinesBody, 0, len(scene.Bodies))
+	ground := float64(screenHeight) - 80
+	_ = ground
+	for _, b := range scene.Bodies {
+		body := machinesBody{}
+		shape := strings.ToLower(strings.TrimSpace(b.Shape))
+		if shape == "circle" || shape == "ball" {
+			body.box = false
+			if b.R <= 0 {
+				b.R = 20
+			}
+			body.r = b.R
+			body.x = b.X
+			body.y = b.Y
+		} else {
+			body.box = true
+			if b.W <= 0 {
+				b.W = 50
+			}
+			if b.H <= 0 {
+				b.H = 50
+			}
+			body.w = b.W
+			body.h = b.H
+			body.x = b.X
+			body.y = b.Y
+			body.angle = b.Angle
+		}
+		body.pinned = b.Pinned
+		if b.Color != "" {
+			body.color = machinesParseColor(b.Color)
+		} else if body.box {
+			body.color = sdl.Color{R: 120, G: 180, B: 255, A: 255}
+		} else {
+			body.color = sdl.Color{R: 255, G: 220, B: 120, A: 255}
+		}
+		bodies = append(bodies, body)
+	}
+	return bodies, true
+}
+
+func machinesParseColor(s string) sdl.Color {
+	// support #RRGGBB
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "#") {
+		s = s[1:]
+	}
+	if len(s) == 6 {
+		var r, g, b int
+		fmt.Sscanf(s, "%02x%02x%02x", &r, &g, &b)
+		return sdl.Color{R: uint8(r), G: uint8(g), B: uint8(b), A: 255}
+	}
+	return sdl.Color{R: 120, G: 180, B: 255, A: 255}
+}
+
+func machinesAIGenerateLocal(prompt string) {
 	p := strings.ToLower(strings.TrimSpace(prompt))
 	if p == "" {
 		p = machinesAIPrompt
@@ -871,7 +1087,56 @@ func machinesFitAllInBounds(ground float64) {
 type machinesScene struct{ sceneBase }
 
 func (machinesScene) render(r *sdl.Renderer, c *Config) bool {
+	// When the global (whole-UI) anaglyph is on, the whole frame is already
+	// composited as red-cyan, so Machines just renders normally. Machines
+	// does its own anaglyph only when the global is off but its own flag is on.
+	if anaglyphEnabled(c) {
+		renderMachines(r, c)
+		return true
+	}
+	if !machinesAnaglyphEnabled(c) {
+		renderMachines(r, c)
+		return true
+	}
+	// Render the sandbox to a texture, then composite it as red-cyan.
+	if machinesAnaglyphTex == nil || machinesAnaglyphW != screenWidth || machinesAnaglyphH != screenHeight {
+		if machinesAnaglyphTex != nil {
+			machinesAnaglyphTex.Destroy()
+		}
+		tex, err := r.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, screenWidth, screenHeight)
+		if err != nil {
+			renderMachines(r, c)
+			return true
+		}
+		machinesAnaglyphTex = tex
+		machinesAnaglyphW = screenWidth
+		machinesAnaglyphH = screenHeight
+	}
+	if err := r.SetRenderTarget(machinesAnaglyphTex); err != nil {
+		renderMachines(r, c)
+		return true
+	}
+	r.SetDrawColor(0, 0, 0, 255)
+	r.Clear()
 	renderMachines(r, c)
+	if err := r.SetRenderTarget(nil); err != nil {
+		return true
+	}
+	r.SetDrawColor(0, 0, 0, 255)
+	r.Clear()
+	eyeW := screenWidth - 2*anaglyphOffset
+	if eyeW < 1 {
+		eyeW = 1
+	}
+	leftX := (screenWidth-eyeW)/2 - anaglyphOffset
+	rightX := (screenWidth-eyeW)/2 + anaglyphOffset
+	machinesAnaglyphTex.SetColorMod(255, 0, 0)
+	r.Copy(machinesAnaglyphTex, nil, &sdl.Rect{X: leftX, Y: 0, W: eyeW, H: screenHeight})
+	machinesAnaglyphTex.SetColorMod(0, 255, 255)
+	r.SetDrawBlendMode(sdl.BLENDMODE_ADD)
+	r.Copy(machinesAnaglyphTex, nil, &sdl.Rect{X: rightX, Y: 0, W: eyeW, H: screenHeight})
+	r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	machinesAnaglyphTex.SetColorMod(255, 255, 255)
 	return true
 }
 

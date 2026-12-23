@@ -2339,6 +2339,37 @@ func main() {
 						if e.Keysym.Sym == sdl.K_F11 || (e.Keysym.Sym == sdl.K_RETURN && (e.Keysym.Mod&sdl.KMOD_ALT) != 0) {
 							applyFullscreen(config, !config.Variables.Fullscreen)
 						}
+						// Video 3D anaglyph toggle (F8): converts side-by-side /
+						// over-under videos to red-cyan during playback.
+						if e.Keysym.Sym == sdl.K_F8 {
+							if config.Variables.Custom == nil {
+								config.Variables.Custom = map[string]interface{}{}
+							}
+							enabled := true
+							if v, ok := config.Variables.Custom["videoAnaglyph3d"].(bool); ok {
+								enabled = !v
+							}
+							config.Variables.Custom["videoAnaglyph3d"] = enabled
+							if enabled {
+								ShowToast("Video 3D anaglyph on (F8)", ToastKindInfo)
+							} else {
+								ShowToast("Video 3D anaglyph off", ToastKindInfo)
+							}
+						}
+						// 3D anaglyph toggle (F9).
+						if e.Keysym.Sym == sdl.K_F9 {
+							if config.Variables.Custom == nil {
+								config.Variables.Custom = map[string]interface{}{}
+							}
+							enabled := !anaglyphEnabled(config)
+							config.Variables.Custom["anaglyph3d"] = enabled
+							if enabled {
+								ShowToast("3D anaglyph on (F9)", ToastKindInfo)
+							} else {
+								ShowToast("3D anaglyph off", ToastKindInfo)
+								anaglyphCleanup()
+							}
+						}
 					}
 					focusEngine.SyncSelected()
 				}
@@ -4372,6 +4403,8 @@ func main() {
 		// when its scene is not the one on screen (the flag used to wait for a
 		// repaint of a scene the user had already left).
 		videoSyncPlaybackEnd()
+		// 3D anaglyph: capture this frame to a texture when enabled.
+		anaglyphBegin(renderer, config)
 		// Frame textures a stopped video left behind are destroyed here, on the
 		// render thread (videoplayer.go).
 		mediaReleaseRetiredFrames()
@@ -5006,10 +5039,13 @@ func main() {
 		// A screen child may also have started from a queued/background action
 		// while this frame was being assembled. Never present it over the game.
 		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+			// Make sure a 3D anaglyph frame cannot leave the render target
+			// set to its texture when the frame is suspended.
+			_ = renderer.SetRenderTarget(nil)
 			panelPaintEnd()
 			continue
 		}
-		renderer.Present()
+		anaglyphEnd(renderer, config)
 		panelPaintEnd()
 		// Measured after Present, so the idle delay at the end of the loop is
 		// not counted as frame cost — and tagged with why it was drawn, so the

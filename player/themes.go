@@ -98,6 +98,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#e74c3c",
 		Info:          "#3498db",
 		Overlay:       "#0c0e1440",
+		FocusRing:     "#3498db",
+		FocusRing2:    "#f5f8ff",
+		TileRadius:    8,
 	},
 	"light": {
 		Name:          "Light",
@@ -119,6 +122,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#c0392b",
 		Info:          "#2980b9",
 		Overlay:       "#f0f2f599",
+		FocusRing:     "#2980b9",
+		FocusRing2:    "#1a1d26",
+		TileRadius:    8,
 	},
 	"oled": {
 		Name:          "OLED",
@@ -140,6 +146,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff3333",
 		Info:          "#00aaff",
 		Overlay:       "#000000cc",
+		FocusRing:     "#00aaff",
+		FocusRing2:    "#ffffff",
+		TileRadius:    4,
 	},
 	"midnight": {
 		Name:          "Midnight",
@@ -161,6 +170,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff647c",
 		Info:          "#6ee7ff",
 		Overlay:       "#05060bcc",
+		FocusRing:     "#6ee7ff",
+		FocusRing2:    "#f5f7ff",
+		TileRadius:    10,
 	},
 	// hub matches the shipped home-screen palette so the whole app stays
 	// coherent with the TSP home design (dark blue background, cyan accent).
@@ -186,6 +198,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#FF7A88",
 		Info:          "#55D6FF",
 		Overlay:       "#070B12cc",
+		FocusRing:     "#55D6FF",
+		FocusRing2:    "#F6F8FC",
+		TileRadius:    8,
 	},
 	// ocean is a deep blue palette with a cyan accent, built for long
 	// reading sessions on the TSP screen.
@@ -209,6 +224,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#FF6B7A",
 		Info:          "#4FC3FF",
 		Overlay:       "#0B1526cc",
+		FocusRing:     "#4FC3FF",
+		FocusRing2:    "#F0F6FF",
+		TileRadius:    10,
 	},
 	// sunset is a warm dark palette with a coral accent; it keeps the deep
 	// background for contrast while giving the UI a warmer personality.
@@ -232,6 +250,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#FF6B7A",
 		Info:          "#FF9E7D",
 		Overlay:       "#1A0F14cc",
+		FocusRing:     "#FF9E7D",
+		FocusRing2:    "#FFF5F7",
+		TileRadius:    10,
 	},
 	// highcontrast is the accessibility preset: pure black, pure white text
 	// and a yellow accent, so every edge clears WCAG AAA at the TSP's size.
@@ -255,6 +276,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff2d2d",
 		Info:          "#ffee00",
 		Overlay:       "#000000e6",
+		FocusRing:     "#ffee00",
+		FocusRing2:    "#ffffff",
+		TileRadius:    2,
 	},
 	// The three colour-blind palettes below are built from the Okabe–Ito set,
 	// whose colours stay distinguishable under each dichromacy. They are
@@ -281,6 +305,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#d55e00",
 		Info:          "#56b4e9",
 		Overlay:       "#0b0f14cc",
+		FocusRing:     "#56b4e9",
+		FocusRing2:    "#f2f6ff",
+		TileRadius:    6,
 	},
 	"cb-protanopia": {
 		Name:          "Protanopia Safe",
@@ -302,6 +329,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#cc79a7",
 		Info:          "#56b4e9",
 		Overlay:       "#0c0f14cc",
+		FocusRing:     "#56b4e9",
+		FocusRing2:    "#f6f5ec",
+		TileRadius:    6,
 	},
 	"cb-tritanopia": {
 		Name:          "Tritanopia Safe",
@@ -323,6 +353,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#d55e00",
 		Info:          "#cc79a7",
 		Overlay:       "#0c0f12cc",
+		FocusRing:     "#cc79a7",
+		FocusRing2:    "#f4f6f5",
+		TileRadius:    6,
 	},
 	// Colour-first presets keep the dark shell but tint every surface, so the
 	// theme reads as "red" or "green" without losing legibility.
@@ -346,6 +379,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff3b3b",
 		Info:          "#ff6b6b",
 		Overlay:       "#140708cc",
+		FocusRing:     "#ff6b6b",
+		FocusRing2:    "#fff0f0",
+		TileRadius:    8,
 	},
 	"green": {
 		Name:          "Green",
@@ -367,6 +403,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#f87171",
 		Info:          "#4ade80",
 		Overlay:       "#07120ccc",
+		FocusRing:     "#4ade80",
+		FocusRing2:    "#effff5",
+		TileRadius:    8,
 	},
 	"blue": {
 		Name:          "Blue",
@@ -388,6 +427,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#fb7185",
 		Info:          "#60a5fa",
 		Overlay:       "#071426cc",
+		FocusRing:     "#60a5fa",
+		FocusRing2:    "#f2f8ff",
+		TileRadius:    8,
 	},
 	// anime: deep indigo shell with a hot-pink accent, the look of a late-night
 	// anime OP title card.
@@ -411,6 +453,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6b81",
 		Info:          "#ff5fa2",
 		Overlay:       "#12091fcc",
+		FocusRing:     "#ff5fa2",
+		FocusRing2:    "#fbf3ff",
+		TileRadius:    16,
 	},
 	// cute: a light pastel shell with strawberry-milk accents.
 	"cute": {
@@ -433,9 +478,12 @@ var themePresets = map[string]ThemePreset{
 		// A deep red, not another pink: the old danger sat 5 degrees from
 		// the palette's accent after both were darkened for the light page,
 		// so an error and a now-playing highlight read as the same state.
-		Danger:  "#b3261e",
-		Info:    "#ff7aa8",
-		Overlay: "#fff7fb99",
+		Danger:     "#b3261e",
+		Info:       "#ff7aa8",
+		Overlay:    "#fff7fb99",
+		FocusRing:  "#ff7aa8",
+		FocusRing2: "#3d2230",
+		TileRadius: 18,
 	},
 	// girly: hot pink and rose on a warm white shell.
 	"girly": {
@@ -458,6 +506,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#d7263d",
 		Info:          "#e0457b",
 		Overlay:       "#fff0f799",
+		FocusRing:     "#e0457b",
+		FocusRing2:    "#3a1226",
+		TileRadius:    18,
 	},
 	// sakura: soft blossom tones for long reading sessions in daylight.
 	"sakura": {
@@ -479,9 +530,12 @@ var themePresets = map[string]ThemePreset{
 		Warning:       "#d99b2b",
 		// Deep red against the blossom accent, for the same reason as Cute:
 		// the two pinks converged once adjusted for the light page.
-		Danger:  "#b3261e",
-		Info:    "#ff7f9c",
-		Overlay: "#fff6f499",
+		Danger:     "#b3261e",
+		Info:       "#ff7f9c",
+		Overlay:    "#fff6f499",
+		FocusRing:  "#ff7f9c",
+		FocusRing2: "#3b2523",
+		TileRadius: 14,
 	},
 	// lavender: gentle violet in the light range, easier on the eyes than white.
 	"lavender": {
@@ -504,6 +558,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#d64560",
 		Info:          "#7c5cff",
 		Overlay:       "#f4f1fb99",
+		FocusRing:     "#7c5cff",
+		FocusRing2:    "#241a3a",
+		TileRadius:    14,
 	},
 	// sand: warm paper tones, built for daylight reading.
 	"sand": {
@@ -524,10 +581,13 @@ var themePresets = map[string]ThemePreset{
 		Success:       "#3f8f63",
 		// A clearer golden warning: the old value sat one hue step from the
 		// amber accent, so warning and now-playing looked identical.
-		Warning: "#c28a00",
-		Danger:  "#b23f38",
-		Info:    "#b4762e",
-		Overlay: "#f6efe499",
+		Warning:    "#c28a00",
+		Danger:     "#b23f38",
+		Info:       "#b4762e",
+		Overlay:    "#f6efe499",
+		FocusRing:  "#b4762e",
+		FocusRing2: "#2f2618",
+		TileRadius: 12,
 	},
 	// nord: the muted arctic blue-grey palette.
 	"nord": {
@@ -550,6 +610,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#bf616a",
 		Info:          "#88c0d0",
 		Overlay:       "#2e3440cc",
+		FocusRing:     "#88c0d0",
+		FocusRing2:    "#eceff4",
+		TileRadius:    10,
 	},
 	// gruvbox: the warm, high-contrast retro terminal palette.
 	"gruvbox": {
@@ -572,6 +635,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#fb4934",
 		Info:          "#83a598",
 		Overlay:       "#282828cc",
+		FocusRing:     "#83a598",
+		FocusRing2:    "#fbf1c7",
+		TileRadius:    6,
 	},
 	"dracula": {
 		Name:          "Dracula",
@@ -593,6 +659,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff5555",
 		Info:          "#8be9fd",
 		Overlay:       "#282a36cc",
+		FocusRing:     "#8be9fd",
+		FocusRing2:    "#f8f8f2",
+		TileRadius:    8,
 	},
 	// catppuccin: the Mocha variant of the Catppuccin palette — warm pastels
 	// on a blue-black base, with mauve as the focus edge.
@@ -618,6 +687,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#f38ba8",
 		Info:          "#89b4fa",
 		Overlay:       "#1e1e2ecc",
+		FocusRing:     "#89b4fa",
+		FocusRing2:    "#cdd6f4",
+		TileRadius:    12,
 	},
 	// tokyonight: Tokyo Night's Storm scheme — indigo-black page, sky-blue
 	// accent, and the rose / amber / green status trio.
@@ -643,6 +715,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#f7768e",
 		Info:          "#7aa2f7",
 		Overlay:       "#16161ecc",
+		FocusRing:     "#7aa2f7",
+		FocusRing2:    "#c0caf5",
+		TileRadius:    10,
 	},
 	// rosepine: Rosé Pine Moon — a deep violet base with rose, gold and foam.
 	"rosepine": {
@@ -667,6 +742,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#eb6f92",
 		Info:          "#c4a7e7",
 		Overlay:       "#191724cc",
+		FocusRing:     "#c4a7e7",
+		FocusRing2:    "#e0def4",
+		TileRadius:    12,
 	},
 	// everforest: Everforest Dark — mossy greens on a cool grey-green shell.
 	"everforest": {
@@ -691,6 +769,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#e67e80",
 		Info:          "#7fbbb3",
 		Overlay:       "#2d353bcc",
+		FocusRing:     "#7fbbb3",
+		FocusRing2:    "#d3c6aa",
+		TileRadius:    8,
 	},
 	// solarized-dark: the other half of Solarized — base03 teal-black with
 	// the same muted status colours as its light sibling.
@@ -716,6 +797,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#dc322f",
 		Info:          "#2aa198",
 		Overlay:       "#002b36cc",
+		FocusRing:     "#2aa198",
+		FocusRing2:    "#eee8d5",
+		TileRadius:    4,
 	},
 	// candlelight: a low-blue night palette — warm amber light on dark wood,
 	// for reading and browsing after sunset without a cold screen.
@@ -741,6 +825,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff7a66",
 		Info:          "#7fd1c0",
 		Overlay:       "#17110ccc",
+		FocusRing:     "#7fd1c0",
+		FocusRing2:    "#f6e7d2",
+		TileRadius:    6,
 	},
 	// matrix: green phosphor on black, for people who want the terminal look.
 	"matrix": {
@@ -763,6 +850,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff3d3d",
 		Info:          "#00ff66",
 		Overlay:       "#000600cc",
+		FocusRing:     "#00ff66",
+		FocusRing2:    "#c8ffc8",
+		TileRadius:    4,
 	},
 	// fallout: a Vault-Tec terminal — olive-black glass with amber phosphor.
 	"fallout": {
@@ -785,6 +875,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#e05252",
 		Info:          "#ffb642",
 		Overlay:       "#0d0f07cc",
+		FocusRing:     "#ffb642",
+		FocusRing2:    "#ffd98f",
+		TileRadius:    6,
 	},
 	// pipboy: the Vault‑Tec Pip-Boy terminal – dark charcoal, green phosphor text, amber warning
 	"pipboy": {
@@ -831,6 +924,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff4d6d",
 		Info:          "#ff2e97",
 		Overlay:       "#0a0416cc",
+		FocusRing:     "#ff2e97",
+		FocusRing2:    "#f7f2ff",
+		TileRadius:    8,
 	},
 	// mono: paper-grey monochrome, no hue at all.
 	"mono": {
@@ -853,6 +949,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6b6b",
 		Info:          "#e0e0e0",
 		Overlay:       "#101010cc",
+		FocusRing:     "#e0e0e0",
+		FocusRing2:    "#f2f2f2",
+		TileRadius:    2,
 	},
 	// essentials: a quiet, low-chroma slate with no glow of its own. It is
 	// the palette under the Essentials look (themeessentials.go), which keeps
@@ -879,8 +978,11 @@ var themePresets = map[string]ThemePreset{
 		Overlay:       "#20242bcc",
 		// The two backdrop lights are only just above the background: this
 		// look has no bloom to look at.
-		Bloom:  "#2a303a",
-		Bloom2: "#2d2b36",
+		Bloom:      "#2a303a",
+		Bloom2:     "#2d2b36",
+		FocusRing:  "#a9bfd1",
+		FocusRing2: "#e9edf2",
+		TileRadius: 10,
 	},
 	// vaporwave: sunset gradients in neon pink, cyan and lilac.
 	"vaporwave": {
@@ -903,6 +1005,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff4d6d",
 		Info:          "#ff71ce",
 		Overlay:       "#140b26cc",
+		FocusRing:     "#ff71ce",
+		FocusRing2:    "#fff0ff",
+		TileRadius:    12,
 	},
 	// copper: warm bronze on a dark forge — a new character palette.
 	"copper": {
@@ -925,6 +1030,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff5252",
 		Info:          "#ff9966",
 		Overlay:       "#1a120ccc",
+		FocusRing:     "#ff9966",
+		FocusRing2:    "#fff1e6",
+		TileRadius:    6,
 	},
 	// The palettes below carry their own backdrop glows (Bloom/Bloom2), and each
 	// has a total conversion of the same name. Every one clears the readability
@@ -954,6 +1062,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6b8b",
 		Info:          "#6aa8ff",
 		Overlay:       "#070a18cc",
+		FocusRing:     "#6aa8ff",
+		FocusRing2:    "#f2f5ff",
+		TileRadius:    14,
 	},
 	// segablue: a late-90s console blue with the swirl's orange as the accent.
 	"segablue": {
@@ -978,6 +1089,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff5a5a",
 		Info:          "#ff7a1a",
 		Overlay:       "#06122ecc",
+		FocusRing:     "#ff7a1a",
+		FocusRing2:    "#f5f8ff",
+		TileRadius:    6,
 	},
 	// dmg: the original handheld's four greens, darkest as the page and the
 	// pale pea green for text, so it reads like a lit DMG screen at night.
@@ -1003,6 +1117,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff8a5c",
 		Info:          "#c4f04a",
 		Overlay:       "#0f380fcc",
+		FocusRing:     "#c4f04a",
+		FocusRing2:    "#e0f8d0",
+		TileRadius:    4,
 	},
 	// synthwave: a violet night under a pink-and-orange sunset.
 	"synthwave": {
@@ -1027,6 +1144,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff5470",
 		Info:          "#ff4fd8",
 		Overlay:       "#14071fcc",
+		FocusRing:     "#ff4fd8",
+		FocusRing2:    "#fff2fb",
+		TileRadius:    12,
 	},
 	// solarized-light: the classic cream base with its blue accent, the inks
 	// nudged a step darker so body text clears WCAG AA on the cream.
@@ -1052,6 +1172,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#c42b28",
 		Info:          "#1f74b0",
 		Overlay:       "#fdf6e399",
+		FocusRing:     "#1f74b0",
+		FocusRing2:    "#073642",
+		TileRadius:    6,
 	},
 	// paper: an e-ink page — warm grey paper, ink-black type and an ink focus
 	// ring, with no colour anywhere it is not needed.
@@ -1077,6 +1200,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#a23a2a",
 		Info:          "#2b2b28",
 		Overlay:       "#f2efe699",
+		FocusRing:     "#2b2b28",
+		FocusRing2:    "#1c1c1a",
+		TileRadius:    4,
 	},
 	// forest: a pine-dark page, moss and lichen greens, a gold glow at dusk.
 	"forest": {
@@ -1101,6 +1227,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#f07a6a",
 		Info:          "#8fd694",
 		Overlay:       "#0b1510cc",
+		FocusRing:     "#8fd694",
+		FocusRing2:    "#effaf1",
+		TileRadius:    8,
 	},
 	// amber: a monochrome amber-phosphor CRT on true black.
 	"amber": {
@@ -1123,10 +1252,13 @@ var themePresets = map[string]ThemePreset{
 		Success:       "#ffd27a",
 		// Darker orange so warning, success and danger stay three states in
 		// an all-amber palette instead of three nearly equal pale yellows.
-		Warning: "#ff7b00",
-		Danger:  "#ff6a3d",
-		Info:    "#ffb000",
-		Overlay: "#0c0700cc",
+		Warning:    "#ff7b00",
+		Danger:     "#ff6a3d",
+		Info:       "#ffb000",
+		Overlay:    "#0c0700cc",
+		FocusRing:  "#ffb000",
+		FocusRing2: "#ffc861",
+		TileRadius: 6,
 	},
 	// oceanglass: deep water under frosted glass, cyan on teal-black.
 	"oceanglass": {
@@ -1151,6 +1283,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6b7a",
 		Info:          "#3ee0d0",
 		Overlay:       "#031821cc",
+		FocusRing:     "#3ee0d0",
+		FocusRing2:    "#ecfcff",
+		TileRadius:    12,
 	},
 	// arcade: cabinet glass in near-black violet, with electric cyan and pink.
 	"arcade": {
@@ -1175,6 +1310,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6688",
 		Info:          "#57dfff",
 		Overlay:       "#100b1dcc",
+		FocusRing:     "#57dfff",
+		FocusRing2:    "#fff2fb",
+		TileRadius:    8,
 	},
 	// eink: a restrained, high-contrast page with warm paper and charcoal ink.
 	"eink": {
@@ -1199,6 +1337,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#a3342c",
 		Info:          "#304d64",
 		Overlay:       "#eeece5cc",
+		FocusRing:     "#304d64",
+		FocusRing2:    "#171815",
+		TileRadius:    2,
 	},
 	// ember: charcoal and smoked plum lit by a restrained copper accent.
 	"ember": {
@@ -1223,6 +1364,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#f07868",
 		Info:          "#82c4d2",
 		Overlay:       "#17100ecc",
+		FocusRing:     "#82c4d2",
+		FocusRing2:    "#fff1e7",
+		TileRadius:    8,
 	},
 	// moss: a calm sage interface with deep green text and warm brass focus.
 	"moss": {
@@ -1247,6 +1391,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#a93e35",
 		Info:          "#315f72",
 		Overlay:       "#e8ede3cc",
+		FocusRing:     "#315f72",
+		FocusRing2:    "#17251b",
+		TileRadius:    8,
 	},
 	// arctic: clear winter light, deep navy type and a crisp glacier-blue focus.
 	"arctic": {
@@ -1271,6 +1418,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ad3938",
 		Info:          "#176a9b",
 		Overlay:       "#eaf2f9cc",
+		FocusRing:     "#176a9b",
+		FocusRing2:    "#14283c",
+		TileRadius:    10,
 	},
 	// ruby: dark wine surfaces with a bright ruby-red accent and rose glow.
 	"ruby": {
@@ -1295,6 +1445,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6c72",
 		Info:          "#79bce8",
 		Overlay:       "#190b12cc",
+		FocusRing:     "#79bce8",
+		FocusRing2:    "#fff0f3",
+		TileRadius:    8,
 	},
 	// cobalt: deep blue-black panels and bright cobalt controls, like a night sky.
 	"cobalt": {
@@ -1319,6 +1472,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff7180",
 		Info:          "#63c9ed",
 		Overlay:       "#071426cc",
+		FocusRing:     "#63c9ed",
+		FocusRing2:    "#f0f6ff",
+		TileRadius:    8,
 	},
 	// tangerine: sunlit cream, ink-dark text and lively citrus-orange controls.
 	"tangerine": {
@@ -1343,6 +1499,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#a8342a",
 		Info:          "#315d7b",
 		Overlay:       "#fff2e3cc",
+		FocusRing:     "#315d7b",
+		FocusRing2:    "#2b1b11",
+		TileRadius:    8,
 	},
 	// orchid: pale lilac panels, plum text and a confident violet focus ring.
 	"orchid": {
@@ -1367,6 +1526,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#a63849",
 		Info:          "#365e8c",
 		Overlay:       "#f2ecf8cc",
+		FocusRing:     "#365e8c",
+		FocusRing2:    "#251b31",
+		TileRadius:    14,
 	},
 	// terminal: phosphor-green type and controls on a nearly black monitor.
 	"terminal": {
@@ -1391,6 +1553,9 @@ var themePresets = map[string]ThemePreset{
 		Danger:        "#ff6f63",
 		Info:          "#68d9cf",
 		Overlay:       "#050d08cc",
+		FocusRing:     "#68d9cf",
+		FocusRing2:    "#dcffe0",
+		TileRadius:    4,
 	},
 	// The console palettes (themeconsole.go). As colours they only repaint;
 	// their "Style" conversions add the console's row, corners and ring.

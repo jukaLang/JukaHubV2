@@ -2515,17 +2515,83 @@ func drawVideoFrameArea(renderer *sdl.Renderer, currentTex *sdl.Texture, x, y, w
 	drawVideoFrameAreaSized(renderer, currentTex, vw, vh, x, y, w, h)
 }
 
+func videoAnaglyphEnabled() bool {
+	// Video anaglyph is opt-in only: it must be enabled explicitly, never
+	// inferred from the global (whole-UI) anaglyph toggle, so normal wide
+	// videos are not converted by accident.
+	if appConfig == nil || appConfig.Variables.Custom == nil {
+		return false
+	}
+	v, ok := appConfig.Variables.Custom["videoAnaglyph3d"]
+	if !ok {
+		return false
+	}
+	b, _ := v.(bool)
+	return b
+}
+
+// video3DLayout returns "sbs" for side-by-side, "ou" for over-under, or ""
+// for a normal (non-3D) frame, based on the frame dimensions.
+func video3DLayout(vw, vh int32) string {
+	if vw <= 0 || vh <= 0 {
+		return ""
+	}
+	aspect := float64(vw) / float64(vh)
+	// side-by-side: two frames placed horizontally, so the combined frame is
+	// much wider than a single frame (aspect > 2.0).
+	if aspect > 2.0 {
+		return "sbs"
+	}
+	// over-under: two frames stacked vertically, so the combined frame is
+	// taller than a single frame. Common OU 3D videos are ~16:18 (aspect
+	// ~0.89); keep the range tight (0.75..1.0) so portrait phone videos
+	// are not mistaken for 3D.
+	if aspect >= 0.75 && aspect < 1.0 {
+		return "ou"
+	}
+	return ""
+}
+
 func drawVideoFrameAreaSized(renderer *sdl.Renderer, currentTex *sdl.Texture, vw, vh, x, y, w, h int32) {
 	if currentTex != nil {
-		// The picture keeps its own shape: a Short (9:16) or a 4:3 clip used
-		// to be stretched to the width of the player, which on the Media
-		// screen's wide element squashed every face. Picture: Fill crops its
-		// middle to the frame instead (videopicture.go).
 		box := sdl.Rect{X: x, Y: y, W: w, H: h}
 		dst, src := videoFrameRects(box, vw, vh, videoPictureFill())
 		if dst != box {
 			renderer.SetDrawColor(0, 0, 0, 255)
 			renderer.FillRect(&box)
+		}
+		// 3D anaglyph: if the video is side-by-side (very wide aspect) and the
+		// user enabled anaglyph, split the frame into left/right eyes and
+		// composite them as red + cyan instead of copying the whole frame.
+		if videoAnaglyphEnabled() && vw > 0 && vh > 0 {
+			layout := video3DLayout(vw, vh)
+			if layout == "" {
+				// not a 3D layout; fall through to normal copy
+				renderer.Copy(currentTex, src, &dst)
+				return
+			}
+			logInfo("video", "anaglyph layout detected: %s (%dx%d)", layout, vw, vh)
+			var leftSrc, rightSrc sdl.Rect
+			if layout == "sbs" {
+				// side-by-side
+				halfW := vw / 2
+				leftSrc = sdl.Rect{X: 0, Y: 0, W: halfW, H: vh}
+				rightSrc = sdl.Rect{X: halfW, Y: 0, W: vw - halfW, H: vh}
+			} else {
+				// over-under
+				halfH := vh / 2
+				leftSrc = sdl.Rect{X: 0, Y: 0, W: vw, H: halfH}
+				rightSrc = sdl.Rect{X: 0, Y: halfH, W: vw, H: vh - halfH}
+			}
+			renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
+			currentTex.SetColorMod(255, 0, 0)
+			renderer.Copy(currentTex, &leftSrc, &dst)
+			renderer.SetDrawBlendMode(sdl.BLENDMODE_ADD)
+			currentTex.SetColorMod(0, 255, 255)
+			renderer.Copy(currentTex, &rightSrc, &dst)
+			renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+			currentTex.SetColorMod(255, 255, 255)
+			return
 		}
 		renderer.Copy(currentTex, src, &dst)
 		return

@@ -180,6 +180,8 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "ledsync", Kind: qsKindToggle, Toggle: qsActionLedSync, Glyph: "sync"},
 	{ID: "motion", Kind: qsKindToggle, Toggle: qsActionReducedMotion, Glyph: "speed"},
 	{ID: "fullscreen", Kind: qsKindToggle, Toggle: qsActionFullscreen, Glyph: "fullscreen"},
+	{ID: "anaglyph", Kind: qsKindToggle, Toggle: qsActionAnaglyph3D, Glyph: "glasses"},
+	{ID: "videoanaglyph", Kind: qsKindToggle, Toggle: qsActionVideoAnaglyph3D, Glyph: "video"},
 	{ID: "lanplay", Kind: qsKindToggle, Toggle: qsActionNetplay, Glyph: "users"},
 	{ID: "experience", Kind: qsKindCycle, Cycle: qsCycleRowXPack, Glyph: "theme", Size: homeTileSize{W: 2, H: 1}},
 	{ID: "autooff", Kind: qsKindCycle, Cycle: qsCycleRowAutoOff, Glyph: "clock", Size: homeTileSize{W: 2, H: 1}},

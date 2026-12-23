@@ -6624,6 +6624,18 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		// Settings → General and Quick Settings share this step list.
 		next := applyScreensaverTimeout(config, nextScreenTimeout(config.Variables.ScreensaverTimeout))
 		showToast("Lock screen after "+screenTimeoutLabel(next), ToastInfo())
+	case "toggle_anaglyph3d":
+		if config.Variables.Custom == nil {
+			config.Variables.Custom = map[string]interface{}{}
+		}
+		cur := anaglyphEnabled(config)
+		config.Variables.Custom["anaglyph3d"] = !cur
+		config.Variables.Custom["anaglyphLabel"] = anaglyphSettingLabel(config)
+		if !cur {
+			anaglyphCleanup()
+		}
+		saveConfig(config)
+		showToast("3D anaglyph "+anaglyphSettingLabel(config), ToastInfo())
 	case "cycle_cookie_retention":
 		// Choosing a window also drops what is already older than it, so the
 		// count on the Browser's Forget chip never promises something the

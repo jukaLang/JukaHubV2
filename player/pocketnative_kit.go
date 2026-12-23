@@ -23,10 +23,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -197,12 +200,81 @@ func pocketNativeKitBuildDir(dir string) string {
 	if dirs := pocketNativeKitDirs(dir); len(dirs) > 0 {
 		return dirs[0]
 	}
+	// On an ARM Linux handheld (Trimui) the kit arrives as an x86_64 AppImage.
+	// Extract it once so its build.sh and bin/ are available; the x86 binaries
+	// inside run through box64 (binfmt_misc must route x86_64 to box64).
+	if pocketNativeIsARMLinux() {
+		if app := pocketNativeAppImageInDir(dir); app != "" {
+			if extracted, err := pocketNativeExtractAppImage(app, dir); err == nil && pocketNativeKitHasScripts(extracted) {
+				return extracted
+			}
+		}
+	}
 	return ""
 }
 
 // pocketNativeKitOnCard is the kit already downloaded into dir: an .AppImage or
 // .exe on the card, the kit's .exe inside an unpacked PC folder, or the folder
 // itself when it holds no named executable. "" when dir has no kit.
+// pocketNativeIsARMLinux reports whether JukaHub runs on an ARM Linux device
+// (such as a Trimui handheld) where x86_64 kit binaries need box64.
+func pocketNativeIsARMLinux() bool {
+	return runtime.GOOS == "linux" && (runtime.GOARCH == "arm64" || runtime.GOARCH == "arm")
+}
+
+// pocketNativeBox64Path returns the path to box64, or "" when it is missing.
+func pocketNativeBox64Path() string {
+	if p, err := exec.LookPath("box64"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// pocketNativeAppImageInDir returns the first x86_64 AppImage in dir, or "".
+func pocketNativeAppImageInDir(dir string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, it := range items {
+		if it.IsDir() {
+			continue
+		}
+		name := strings.ToLower(it.Name())
+		if strings.HasSuffix(name, ".appimage") && strings.Contains(name, "x86_64") {
+			return filepath.Join(dir, it.Name())
+		}
+	}
+	return ""
+}
+
+// pocketNativeExtractAppImage extracts appImage into parentDir/squashfs-root
+// using --appimage-extract, and returns that folder. It skips extraction when
+// the folder already has the kit's build scripts.
+func pocketNativeExtractAppImage(appImage, parentDir string) (string, error) {
+	extracted := filepath.Join(parentDir, "squashfs-root")
+	if pocketNativeKitHasScripts(extracted) {
+		return extracted, nil
+	}
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return "", err
+	}
+	_ = os.RemoveAll(extracted)
+	cmd := exec.Command(appImage, "--appimage-extract")
+	cmd.Dir = parentDir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("appimage extract failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if !pocketNativeKitHasScripts(extracted) {
+		return "", errors.New("extracted kit has no build scripts")
+	}
+	return extracted, nil
+}
+
 func pocketNativeKitOnCard(dir string) string {
 	if dir == "" {
 		return ""
@@ -731,6 +803,7 @@ func pocketNativeOpenRomSheet() {
 		}
 		sb.WriteString("\nThe kit leaves a \"" + pocketNativeAppName + "\" folder: copy it into Roms/Ports, ")
 		sb.WriteString("and the games appear in Ports → " + pocketNativeAppName + " and in this library.\n")
+		sb.WriteString("\nOn an ARM handheld with box64 installed, JukaHub can also extract the kit's AppImage and build here: press \"Build games\" on the Pocket Native card.\n")
 	}
 	tbxOpenSheet(appConfig, tbxSheetSpec{
 		title:   "Convert a 3DS game",
