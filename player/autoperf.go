@@ -566,7 +566,8 @@ func autoPerfWritablePolicyDirs(dirs []string) []string {
 // the level table, and every other policy (the A523's second cluster) follows
 // it at the same share of its own range (autoPerfWriteLocked).
 func autoPerfPolicyDirs() []string {
-	dirs := cpufreqFastestFirst(cpufreqPolicyDirs(cpufreqRoot))
+	// A cluster JukaHub has parked takes no writes.
+	dirs := corePark.visible(cpufreqFastestFirst(cpufreqPolicyDirs(cpufreqRoot)))
 	if writable := autoPerfWritablePolicyDirs(dirs); len(writable) > 0 {
 		return writable
 	}
@@ -609,6 +610,9 @@ func autoPerfFollowLocked(now time.Time, maxBusy, allBusy float64, sampled bool)
 	case autoPerf.denied:
 		// Refused once this run: nothing more to try.
 	case saverLowPowerEngaged() || voiceBoostActive():
+		if voiceBoostActive() {
+			corePark.release()
+		}
 		// Their turn: the idle screen or Juka's boost own the clock and put
 		// Auto's value back when they are done.
 		autoPerf.sess.adapt.DownRun = 0
@@ -634,6 +638,7 @@ func autoPerfFollowLocked(now time.Time, maxBusy, allBusy float64, sampled bool)
 		default:
 			autoPerfAdaptLocked(now, maxBusy, allBusy, sampled)
 		}
+		autoPerfParkLocked(allBusy, sampled, wait)
 	}
 }
 
@@ -1228,6 +1233,8 @@ func autoPerfEndLocked(now time.Time) { autoPerfFinishLocked(now, false) }
 func autoPerfFinishLocked(now time.Time, keep bool) []saverSysfsWrite {
 	s := &autoPerf.sess
 	if !keep {
+		// Parked cores come back first: their clock files are restored below.
+		corePark.release()
 		// The menus' boost ends with the session: the restore below puts its
 		// floor and ceiling back with the rest (uiboost.go).
 		uiBoostFinishLocked()
@@ -1397,6 +1404,7 @@ func autoPerfRemoveMarker() {
 // marker is in the temp directory, which is shared: only the files
 // autoPerfMarkerEntrySafe allows are ever written.
 func autoPerfRecover() {
+	coreParkRecover()
 	if !autoPerfMarkerOn() {
 		return
 	}
