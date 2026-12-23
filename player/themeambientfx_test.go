@@ -17,7 +17,7 @@ func TestThemeAmbientMapsEveryGameTheme(t *testing.T) {
 		{"doom", "ember", 4},
 		{"final-fantasy", "sparkle", 4},
 		{"zelda", "petal", 4},
-		{"minecraft", "streak", 3},
+		{"minecraft", "streak", 4},
 		{"sonic", "streak", 3},
 		{"pokemon", "sparkle", 4},
 		{"portal", "ripple", 2},

@@ -65,8 +65,9 @@ package main
 // except behind the startup lock, which is about to own the screen; the unlock
 // gives that one back (bootlock.go).
 //
-// Wi-Fi is only switched off for a sleep whose suspend was refused (above);
-// otherwise the driver handles the suspend itself. Either way wake_resume.go
+// Wi-Fi is switched off before the suspend on the Smart Pro S
+// (powerSleepRadioFirst), and on the others only for a sleep whose suspend was
+// refused (above); otherwise the driver handles the suspend itself. Either way wake_resume.go
 // notices the gap and gets the network back (wifi_resume.go nudges a slow
 // radio). Bluetooth is not touched: restarting it on a wake made the Brick
 // Pro's stick reads time out and the kernel panic (nx-redux #258). The
@@ -311,6 +312,7 @@ func powerSleepRun(source string) {
 		sleepWakeStep("let the input daemon run again", powerInputWakeCheck)
 		// The stick lights come back with the screen (ledsleep.go).
 		sleepWakeStep("give the stick lights back", ledSleepWake)
+		sleepWakeStep("leave the motor off", hapticsSilence)
 		sleepWakeStep("start the game again", func() { powerSleepRelease(held) })
 		powerSleep.screenOff.Store(false)
 		powerSleep.wokeAt.Store(int64(powerMonoNow()))
@@ -359,6 +361,8 @@ func powerSleepRun(source string) {
 	// "Lock after sleep" goes up now, before the screen comes back (bootlock.go).
 	bootLockNoteSleep()
 	held = powerSleepHold()
+	// A game stopped mid-rumble leaves the motor running (haptics.go).
+	hapticsSilence()
 	// A screen recording ends here (screenrec.go; never waits): ffmpeg is not
 	// a held child, and across a suspend its wall-clock frames would jump.
 	screenRecStop("the handheld went to sleep")
@@ -379,6 +383,13 @@ func powerSleepRun(source string) {
 	// A hotspot ends before the sleep, with the screen already dark, and Wi-Fi
 	// comes back with the wake (hotspotAfterSleep above; a no-op while off).
 	hotspotBeforeSleep()
+	// On the Smart Pro S the radio goes down before the first try, as for
+	// every stock sleep, not only after a refused one: left up it can wake
+	// the handheld by itself, which lights the screen again. The wake brings
+	// it back (powerSleepRadioPending above).
+	if powerSleepRadioFirst(DetectDevice()) {
+		powerSleepRadioOff()
+	}
 	if err := syncDisks(); err != nil {
 		logWarn("sleep", "sync before sleep failed: %v", err)
 	}
@@ -864,6 +875,12 @@ func powerSleepRadioOff() {
 	}
 	logInfo("sleep", "Wi-Fi station and radio quieted for the sleep; they come back with the wake")
 	time.Sleep(powerSleepRadioSettle)
+}
+
+// powerSleepRadioFirst reports a model whose Wi-Fi is switched off before
+// the first suspend try. Pure.
+func powerSleepRadioFirst(model DeviceModel) bool {
+	return model == DeviceTrimuiSmartProS
 }
 
 // powerSleepRadioState is what JukaHub found before it touched the station.
