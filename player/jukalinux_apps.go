@@ -363,6 +363,39 @@ type jlxCalc struct {
 	// fresh: the next digit starts a new number instead of adding to the
 	// one on the display.
 	fresh bool
+	// history is the tape: the sums finished with "=", oldest first. It
+	// outlives C and an error.
+	history []string
+}
+
+// jlxCalcTape is how many sums Calculator keeps, and its History menu lists.
+const jlxCalcTape = 10
+
+// jlxCalcRecall puts the answer of sum i back on the display, as the number
+// to use next.
+func jlxCalcRecall(c *jlxCalc, i int) {
+	if c == nil || i < 0 || i >= len(c.history) {
+		return
+	}
+	_, answer, ok := strings.Cut(c.history[i], " = ")
+	if !ok {
+		return
+	}
+	if c.display == "Error" {
+		c.op = ""
+	}
+	c.display, c.fresh = answer, c.op == ""
+	frameMarkDirty()
+}
+
+// jlxCalcHistoryMenu lists the tape, newest first.
+func jlxCalcHistoryMenu(w *jlxWindow) {
+	c := w.calc
+	var items []jlxMenuItem
+	for i := len(c.history) - 1; i >= 0; i-- {
+		items = append(items, jlxMenuItem{label: c.history[i], raw: true, act: func(*Config) { jlxCalcRecall(c, i) }})
+	}
+	jlxMenuOpen("History", w.rect.X+2*jlxM().pad, w.rect.Y+2*jlxM().pad, items)
 }
 
 func jlxOpenCalc(config *Config) {
@@ -384,7 +417,7 @@ func jlxCalcFormat(v float64) string {
 }
 
 func jlxCalcFail(c *jlxCalc) {
-	*c = jlxCalc{display: "Error", fresh: true}
+	*c = jlxCalc{display: "Error", fresh: true, history: c.history}
 }
 
 // jlxCalcApply folds the number on the display into the running total with
@@ -424,7 +457,7 @@ func jlxCalcPress(c *jlxCalc, key string) {
 	failed := c.display == "Error"
 	switch {
 	case key == "C":
-		*c = jlxCalc{display: "0", fresh: true}
+		*c = jlxCalc{display: "0", fresh: true, history: c.history}
 	case key == "Del":
 		if c.fresh || failed || len(c.display) <= 1 {
 			c.display = "0"
@@ -472,8 +505,20 @@ func jlxCalcPress(c *jlxCalc, key string) {
 			c.fresh = true
 		}
 	case key == "=":
+		// Only a sum goes on the tape, not "=" on a lone number.
+		// "5 + =" adds nothing: there is no right side until one is entered.
+		sum := ""
+		if c.op != "" && !c.fresh {
+			sum = jlxCalcFormat(c.acc) + " " + c.op + " " + c.display
+		}
 		jlxCalcApply(c)
 		if c.display != "Error" {
+			if sum != "" {
+				c.history = append(c.history, sum+" = "+c.display)
+				if len(c.history) > jlxCalcTape {
+					c.history = c.history[len(c.history)-jlxCalcTape:]
+				}
+			}
 			c.op = ""
 			c.fresh = true
 		}

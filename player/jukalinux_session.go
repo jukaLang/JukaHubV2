@@ -169,6 +169,7 @@ func jlxSessionSnapshot() jlxSession {
 			}
 		case w.kind == jlxWinCalc && w.calc != nil:
 			sw.Display = w.calc.display
+			sw.History = append([]string(nil), w.calc.history...)
 		}
 		if w.id == jlx.activeWin && !w.minimized {
 			s.Active = len(s.Windows)
@@ -353,8 +354,11 @@ func jlxSessionRestore(config *Config) {
 			}
 		case "calc":
 			jlxOpenCalc(config)
-			if w := jlxSessionOpened(before); w != nil && w.calc != nil && sw.Display != "" {
-				w.calc.display = sw.Display
+			if w := jlxSessionOpened(before); w != nil && w.calc != nil {
+				if sw.Display != "" {
+					w.calc.display = sw.Display
+				}
+				w.calc.history = append([]string(nil), sw.History[max(0, len(sw.History)-jlxCalcTape):]...)
 			}
 		case "settings":
 			jlxOpenSettings(config)

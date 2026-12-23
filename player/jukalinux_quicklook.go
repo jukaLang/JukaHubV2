@@ -66,7 +66,7 @@ func jlxQuickLookOpen(w *jlxWindow, entry jlxFileEntry) {
 		win:         w.id,
 		dir:         dir,
 		name:        entry.name,
-		returnFocus: jlx.focusID,
+		returnFocus: jlxQuickLookReturn(),
 		icon:        jlxFileIcon(entry),
 		title:       entry.name,
 		info:        formatBytes(uint64(entry.size)) + " · " + entry.mod.Format("2006-01-02 15:04"),
@@ -131,6 +131,15 @@ func jlxQuickLookOpen(w *jlxWindow, entry jlxFileEntry) {
 	jlx.navFocus = true
 	PlayToggleSound()
 	frameMarkDirty()
+}
+
+// jlxQuickLookReturn is the focus to give back on close: not a menu row,
+// which is gone by then.
+func jlxQuickLookReturn() string {
+	if strings.HasPrefix(jlx.focusID, "menu:") {
+		return ""
+	}
+	return jlx.focusID
 }
 
 // jlxQuickLookText is the text a preview shows: the first jlxQuickLookMaxLines
