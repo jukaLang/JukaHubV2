@@ -679,7 +679,7 @@ func main() {
 	deferStartupTask("plugin-sdk-events", func() { plugSDKEmitAppLaunched() })
 	// The experience pack's start screen, the weekly backup when it is due and
 	// the check for newly shipped defaults (Tools → Your setup).
-	deferStartupTask("xpack-start", func() { xpackOpenStartScene(config) })
+	xpackPlanStartScene(config)
 	deferStartupTask("bkup-auto", func() { bkupMaybeAutoBackup(config) })
 	deferStartupTask("cfgdoc-upstream", cfgdocCheckUpstreamAsync)
 	// Box art for games without a cover, found in the background when online;

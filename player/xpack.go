@@ -1281,6 +1281,20 @@ func xpackEnsure(config *Config) {
 	lookpackEnsure(config)
 }
 
+// xpackPlanStartScene queues the pack's start screen for a fresh start of the
+// device only. The restart an update makes, and any other relaunch within the
+// same boot, stays on Home.
+func xpackPlanStartScene(config *Config) {
+	if updateAppliedThisStart {
+		return
+	}
+	state, ok := loadStartupState(startupStatePath())
+	if ok && !launchPredatesBoot(state.LastLaunch, state.BootID, time.Now()) {
+		return
+	}
+	deferStartupTask("xpack-start", func() { xpackOpenStartScene(config) })
+}
+
 // xpackOpenStartScene opens the pack's start screen once the first frame is up
 // (main.go defers it). It stands down when anything else already holds the
 // screen — the welcome tour, a resumed game — or the screen does not exist.

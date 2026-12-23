@@ -1438,6 +1438,10 @@ func writeSwapScriptFor(goos, scriptPath, exePath string, files []stagedInstallF
 	return os.WriteFile(scriptPath, []byte(b.String()), 0o700)
 }
 
+// updateAppliedThisStart is set when this start is the first one of a newly
+// installed release.
+var updateAppliedThisStart bool
+
 // confirmAppliedUpdate clears a staged marker once the running installation is
 // the staged release (the swap helper copied release-info.json last). It runs
 // at startup, after interrupted journals have been rolled back.
@@ -1467,6 +1471,7 @@ func confirmAppliedUpdate() {
 	patchState.AvailableUpdateDigest = ""
 	patchState.AvailableUpdateSize = 0
 	patchStateMu.Unlock()
+	updateAppliedThisStart = true
 	_ = savePatchState()
 	if dir, err := PatchStateDir(); err == nil {
 		staging := filepath.Join(dir, "staging", "app-"+sanitizeFileName(tag))

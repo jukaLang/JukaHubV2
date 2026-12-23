@@ -2009,7 +2009,7 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 
 // ── PortMaster ports ─────────────────────────────────────────────────────
 
-var gameDiagGameDirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?GAMEDIR\s*=\s*["']?([^"'\s]+)`)
+var gameDiagGameDirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?(?i:gamedir)\s*=\s*["']?([^"'\s]+)`)
 
 // gameDiagPortSelfDirRe finds the folder a port's script looks for beside
 // itself: `for p in "$SELF_DIR/grimvalor" …`. Such a script builds GAMEDIR in
@@ -2222,6 +2222,18 @@ func diagnosePort(name, script string, started time.Time) (gameDiagReport, bool)
 		return report, failed
 	}
 	dir, rel := gameDiagPortDir(script)
+	// The folder is somewhere else than the script looks. A launch that bound
+	// it there is diagnosed in the folder that holds the files; otherwise the
+	// two folders are the finding (gameDiagPortAddOutput), and what that
+	// folder lacks is beside the point.
+	wanted, elsewhere, moved := gameDiagPortFolderElsewhere(script)
+	if moved && gameDiagPortBound(output) {
+		dir, moved = elsewhere, false
+	}
+	if moved {
+		logWarn("portmaster", "%s looks for %s; its folder is %s", filepath.Base(script), wanted, elsewhere)
+		return finish(elsewhere)
+	}
 	if dir == "" {
 		if rel != "" {
 			report.Issues = append(report.Issues, launchIssue{
@@ -2636,6 +2648,18 @@ func gameDiagPortAddOutput(report *gameDiagReport, notes, output []string, scrip
 	excerpt, failed := gameDiagExcerpt(output)
 	found, evidence, fromOutput := gameDiagPortLogFindings(notes, output, script)
 	failed = failed || fromOutput
+	missingAssembly, dataMissing := gameDiagPortAssemblyFinding(report, output, script, dir)
+	if dataMissing {
+		failed = true
+		evidence = append(evidence, missingAssembly)
+		kept := found[:0]
+		for _, is := range found {
+			if is.Title != "Its graphics did not start" {
+				kept = append(kept, is)
+			}
+		}
+		found = kept
+	}
 	// The log's causes go first, so within a level they come before a data
 	// folder that may only look empty.
 	report.Issues = append(found, report.Issues...)

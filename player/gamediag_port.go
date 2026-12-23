@@ -733,7 +733,15 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 			add(gameDiagSure, "A library it needs is not on this handheld", detail, lib, gameDiagListFiles(missing, 6))
 		}
 	}
-	if execLine != "" {
+	wanted, elsewhere, moved := gameDiagPortFolderElsewhere(script)
+	if moved && (gameDiagPortBound(lines) || gameDiagPortBound(notes)) {
+		moved = false
+	}
+	if moved {
+		found = append(found, gameDiagPortFound{issue: gameDiagPortFolderIssue(wanted, elsewhere), line: execLine})
+	}
+	// With the folder elsewhere the program was not looked for where it is.
+	if execLine != "" && !moved {
 		detail := "The program is missing from the port's folder (the folder itself may be missing — check that the port was installed to its expected data folder), or it is built for another processor or C library (a 32-bit ARM build, for one), which this firmware cannot run. Reinstall the port (Update in its details); if it stays, this build does not suit this handheld."
 		add(gameDiagSure, "Its game program could not be run", detail, execLine, gameDiagListFiles(progs, 4))
 	}

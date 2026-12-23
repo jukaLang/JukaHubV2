@@ -104,6 +104,10 @@ var jlandUI struct {
 	chatAt    uint64
 	shownAt   int64
 	lastFeedN int
+	// The top-left chat's last reading (jland_overlay.go).
+	overlayAt    uint64
+	overlaySig   string
+	overlayLines []jlandChatLine
 }
 
 // jlandSheetOpen reports whether a sheet owns the screen's input.
@@ -1083,61 +1087,28 @@ func jlandChatLineLabel(text string, line jlandChatLine) string {
 	return text
 }
 
-// jlandDrawChatFeed paints the last few lines of session chat in the corner of
-// the world, so what friends say is readable without opening a sheet. It fades
-// away when nothing new has been said for a while.
+// jlandDrawChatFeed paints the chat in the corner of the world, so what
+// people say is readable without opening a sheet (jland_overlay.go).
 func jlandDrawChatFeed(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
-	if r == nil || config == nil || !jlandNet.active() || jlandUI.sheet != jlandSheetNone {
-		return
-	}
-	feed := jlandNet.feedLines()
-	if len(feed) == 0 {
+	if r == nil || config == nil || jlandUI.sheet != jlandSheetNone {
 		return
 	}
 	font, _ := getCachedFont(config, "small")
 	if font == nil {
 		return
 	}
-	// The feed is always on screen while a session runs (Juka, 2026-12-05).
-	// It used to fade away twenty seconds after the last line, so a friend's
-	// message could land on a screen with nothing on it; hiding it is the
-	// player's own choice now — hold L2 (jlandToggleChatFeed).
+	// The chat stays on screen (Juka, 2026-12-05); hiding it is the player's
+	// own choice — hold L2 (jlandToggleChatFeed).
 	if jlandUI.chatHidden {
 		hint := "Chat hidden · hold L2"
 		if jlandRT.keyboard {
 			hint = "Chat hidden · press H"
 		}
 		tw, th := measureText(font, hint)
-		chip := sdl.Rect{X: view.X + 10, Y: hudBottom - th - 12, W: tw + 16, H: th + 6}
-		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatBoxFill())
-		strokeRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, 1, glassSheetEdge())
+		chip := sdl.Rect{X: view.X + jlandOverlayMargin, Y: view.Y + jlandOverlayMargin, W: tw + 16, H: th + 6}
+		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatOverlayFill())
 		renderText(r, config, font, hint, ColorTextSecondary(), chip.X+8, chip.Y+3)
 		return
 	}
-	n := min(len(feed), 4)
-	lineH := int32(font.Height()) + 6
-	width := min(int32(420), view.W/2)
-	y := hudBottom - int32(n)*(lineH+4) - 8
-	for i := len(feed) - n; i < len(feed); i++ {
-		line := feed[i]
-		name := line.Name
-		if name == "" {
-			name = "Guest"
-		}
-		text := name + ": " + line.Text
-		if line.Source == "discord" {
-			text = "# " + name + ": " + line.Text
-		}
-		text = ellipsize(font, jlandChatLineLabel(text, line), width-16)
-		tw, th := measureText(font, text)
-		chip := sdl.Rect{X: view.X + 10, Y: y, W: tw + 16, H: th + 6}
-		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, jlandChatBoxFill())
-		strokeRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, 1, glassSheetEdge())
-		ink := ColorTextPrimary()
-		if line.Source == "discord" {
-			ink = glassAccent()
-		}
-		renderText(r, config, font, text, ink, chip.X+8, chip.Y+3)
-		y += lineH + 4
-	}
+	jlandDrawChatOverlay(r, config, font, view)
 }

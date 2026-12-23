@@ -651,7 +651,15 @@ func ps2VulkanWarm() {
 	if !ps2Busy.CompareAndSwap(false, true) {
 		return
 	}
-	defer ps2Busy.Store(false)
+	defer tbxPost(func() {
+		ps2Busy.Store(false)
+		// A game pressed while the loader was coming in goes through the
+		// whole check again.
+		if w := ps2Waiter; w != nil {
+			ps2WaitDrop()
+			ps2LauncherForGame(w.game, w.launch)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	err := ps2VulkanInstall(ctx, func(string, string) {}, nil)

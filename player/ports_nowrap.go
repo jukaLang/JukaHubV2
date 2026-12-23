@@ -252,9 +252,9 @@ func portNativeShell() string {
 // nothing; before this, master launches got the /bin/bash cover and no
 // /usr/bin/retroarch, so every port started from inside PortMaster was left
 // without one.
-func portLaunchNamespace(config *Config, plan portLaunchPlan) (*pmNsPlan, []string) {
+func portLaunchNamespace(config *Config, plan portLaunchPlan, binds ...pmNsBind) (*pmNsPlan, []string) {
 	if plan.NoWrap {
 		return nil, nil
 	}
-	return pmNsPrepare(config, true)
+	return pmNsPrepare(config, true, binds...)
 }

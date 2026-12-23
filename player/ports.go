@@ -1019,7 +1019,11 @@ func startPortScript(name, path string) error {
 	// real bash, and a port that starts this firmware's RetroArch the card's
 	// (portmaster_binbash.go, portmaster_retroarch.go). A port that checks for
 	// that cover gets none (ports_nowrap.go). Applied just before the start.
-	nsPlan, nsNotes := portLaunchNamespace(appConfig, plan)
+	var binds []pmNsBind
+	if !master {
+		binds = portGameDirBinds(path)
+	}
+	nsPlan, nsNotes := portLaunchNamespace(appConfig, plan, binds...)
 	plan.Notes = append(plan.Notes, nsNotes...)
 	logFile, logPath := portLogOpen(name, path, plan)
 	if logFile != nil {
@@ -1561,4 +1565,21 @@ func portsRowNameWidth(rowW, badgeW, statusW int32) int32 {
 		return 0
 	}
 	return w
+}
+
+// portGameDirBinds binds a port's folder where its script looks for it, when
+// pnEnsureGameDataDir could not link the two (a FAT card takes no links).
+func portGameDirBinds(script string) []pmNsBind {
+	if !pmRuntimeAppliesFn() {
+		return nil
+	}
+	wanted, found, ok := gameDiagPortFolderElsewhere(script)
+	if !ok {
+		return nil
+	}
+	if err := os.MkdirAll(wanted, 0o755); err != nil {
+		logWarn("portmaster", "the port's folder cannot be made at %s: %v", wanted, err)
+		return nil
+	}
+	return []pmNsBind{{src: found, dst: wanted, what: "the port's folder " + filepath.Base(found)}}
 }

@@ -215,8 +215,8 @@ func TestPortMissingAssemblyNamesGameDataFolder(t *testing.T) {
 	gameDiagPortAddOutput(&report, nil,
 		[]string{"error while loading shared libraries: libfoo.so: cannot open shared object file: No such file or directory"},
 		script, portDir)
-	if len(report.Issues) != 1 || report.Issues[0].Title != "The port is missing files" {
-		t.Fatalf("missing library finding = %+v, want the generic missing-file finding", report.Issues)
+	if len(report.Issues) != 1 || report.Issues[0].Title != "A library it needs is not on this handheld" {
+		t.Fatalf("missing library finding = %+v, want the missing-library finding", report.Issues)
 	}
 }
 

@@ -39,6 +39,26 @@ import (
 // setHubSceneNames are the scenes the hub answers to.
 var setHubSceneNames = [...]string{"Settings", "SettingsGeneral", "SettingsAppearance", "SettingsSmart"}
 
+// setHubSceneSections is the section each old page name became.
+var setHubSceneSections = map[string]string{
+	"SettingsGeneral":    "general",
+	"SettingsAppearance": "display",
+	"SettingsSmart":      "power",
+}
+
+// setHubSectionForVisit is the section a visit to scene opens: an old page
+// name's own, otherwise the last one. A deep link already chose.
+func setHubSectionForVisit(scene string, last int, deepLink bool) int {
+	if !deepLink {
+		if id, ok := setHubSceneSections[scene]; ok {
+			if i := setSectionIndex(id); i >= 0 {
+				return i
+			}
+		}
+	}
+	return last
+}
+
 // setIsHubScene reports whether name is drawn by the hub.
 func setIsHubScene(name string) bool {
 	for _, n := range setHubSceneNames {
@@ -179,8 +199,8 @@ func setHubEnter(c *Config, ctx context.Context, scene string) {
 	setHub.visit = ctx
 	setHub.scene = scene
 	setHub.cfg = c
-	section := setHub.lastSection
 	deep := setHub.deepLink
+	section := setHubSectionForVisit(scene, setHub.lastSection, deep)
 	pendingRow, pendingLabel := setHub.pendingRow, setHub.pendingLabel
 	setHub.pendingRow, setHub.pendingLabel = "", ""
 	setHub.deepLink = false
