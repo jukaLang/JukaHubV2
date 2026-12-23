@@ -57,6 +57,55 @@ type toolsHubSlowValues struct {
 	at           time.Time
 }
 
+// toolsHubDiskValues are the card values read from the card: the toolbox and
+// audit counts.
+type toolsHubDiskValues struct {
+	toolbox      string
+	toolboxReady bool
+	audit        string
+	auditReady   bool
+}
+
+// toolsHubDisk holds the last card read and the read in flight. The read stats
+// every tool path and walks PATH for every audit tool: done on the UI thread
+// it held the screen for 1.6 s when the hub opened (tmp/scenes-final.log), so
+// it runs on a goroutine; the hub shows the last values until it lands.
+var toolsHubDisk struct {
+	mu       sync.Mutex
+	values   toolsHubDiskValues
+	inFlight bool
+}
+
+// toolsHubReadDiskFn reads the card-backed values; tests replace it.
+var toolsHubReadDiskFn = toolsHubReadDisk
+
+// toolsHubReadDisk is the card read: the toolbox summary and the security
+// audit count.
+func toolsHubReadDisk() toolsHubDiskValues {
+	var v toolsHubDiskValues
+	v.toolbox = toolboxSummaryValue()
+	v.toolboxReady = toolboxInstalledCount() > 0
+	installed := secAuditInstalledCount()
+	v.audit = strconv.Itoa(installed) + " of " + strconv.Itoa(len(secAuditCatalog())) + " installed"
+	v.auditReady = installed > 0
+	return v
+}
+
+// toolsHubDiskSnapshot is the last published card read.
+func toolsHubDiskSnapshot() toolsHubDiskValues {
+	toolsHubDisk.mu.Lock()
+	defer toolsHubDisk.mu.Unlock()
+	return toolsHubDisk.values
+}
+
+// toolsHubDiskNewer reports whether a card read published values the hub has
+// not shown yet.
+func toolsHubDiskNewer() bool {
+	v := toolsHubDiskSnapshot()
+	s := &toolsHub.slow
+	return v.toolbox != s.toolbox || v.toolboxReady != s.toolboxReady || v.audit != s.audit || v.auditReady != s.auditReady
+}
+
 // toolsHub is the hub's state: its tiles, its focus and the slow values.
 var toolsHub = struct {
 	page    toolsHubPage
@@ -312,14 +361,28 @@ func toolsHubEnter(config *Config) {
 	toolsHub.page.follow = true
 }
 
-// toolsHubRefreshSlow reads the values that touch the disk.
+// toolsHubRefreshSlow reads the values that touch the disk. The card values
+// are read on a background task (toolsHubDisk): the report takes the last
+// ones at once and starts a read when none runs, and the new values reach the
+// hub when it finishes (toolsHubDiskNewer).
 func toolsHubRefreshSlow(config *Config) {
 	s := &toolsHub.slow
-	s.toolbox = toolboxSummaryValue()
-	s.toolboxReady = toolboxInstalledCount() > 0
-	installed := secAuditInstalledCount()
-	s.audit = strconv.Itoa(installed) + " of " + strconv.Itoa(len(secAuditCatalog())) + " installed"
-	s.auditReady = installed > 0
+	toolsHubDisk.mu.Lock()
+	if !toolsHubDisk.inFlight {
+		toolsHubDisk.inFlight = true
+		go func() {
+			v := toolsHubReadDiskFn()
+			toolsHubDisk.mu.Lock()
+			toolsHubDisk.values = v
+			toolsHubDisk.inFlight = false
+			toolsHubDisk.mu.Unlock()
+			frameMarkDirty()
+		}()
+	}
+	v := toolsHubDisk.values
+	toolsHubDisk.mu.Unlock()
+	s.toolbox, s.toolboxReady = v.toolbox, v.toolboxReady
+	s.audit, s.auditReady = v.audit, v.auditReady
 	s.security, s.securityWarn = securityPostureValue(config)
 	s.at = time.Now()
 }
@@ -673,9 +736,10 @@ func toolsHubHeader(net toolsHubNet) UIPageHeader {
 // status bar and footer on top.
 func renderToolsHub(renderer *sdl.Renderer, config *Config) {
 	drawAppBackdrop(renderer, config, screenWidth, screenHeight)
-	// A letter typed into the search rebuilds at once (toolsearch.go).
-	if toolsHub.tiles == nil || time.Since(toolsHub.builtAt) > time.Second || toolsHubFindStale() {
-		if time.Since(toolsHub.slow.at) > 15*time.Second {
+	// A letter typed into the search rebuilds at once (toolsearch.go), and a
+	// finished card read (toolsHubDisk) shows on the next frame.
+	if toolsHub.tiles == nil || time.Since(toolsHub.builtAt) > time.Second || toolsHubFindStale() || toolsHubDiskNewer() {
+		if time.Since(toolsHub.slow.at) > 15*time.Second || toolsHubDiskNewer() {
 			toolsHubRefreshSlow(config)
 		}
 		toolsHubRebuild(config)

@@ -1179,11 +1179,14 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 	// A page outside the site app the Browser was opened as leaves that
 	// container; a page inside it stays (siteapps.go).
 	siteAppNoteNavigation(address)
-	// A search result's click-tracking link opens the page it names
-	// (browser_engines.go): Bing's is a script the reader cannot run, and the
-	// others cost a request that only reports the click.
 	post := nav.Method == http.MethodPost
 	if !post {
+		// Inside the Instagram app, the site's own Home link opens Explore
+		// instead of the signed-out sign-up splash (siteapps.go).
+		address = siteAppHomeRedirect(siteAppActiveID(), address)
+		// A search result's click-tracking link opens the page it names
+		// (browser_engines.go): Bing's is a script the reader cannot run, and the
+		// others cost a request that only reports the click.
 		if target, ok := brwSearchClickTarget(address); ok {
 			address = target
 		}

@@ -3217,6 +3217,9 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
     if (apak_jniIsInstance(o, "android/webkit/WebView")) {
         jview_setKind(o, APAK_VIEW_WEBVIEW);
         if (!rv->kind) rv->kind = APAK_KIND_PLAIN;
+    } else if (apak_jniIsInstance(o, "android/widget/VideoView")) {
+        androidrt_view_bindVideo(o);
+        if (!rv->kind) rv->kind = APAK_KIND_PLAIN;
     } else if (apak_jniIsInstance(o, "android/widget/TextView")) {
         rv->kind = APAK_KIND_TEXT;
     }
@@ -9375,8 +9378,8 @@ IMPL(env_rootDir) { RETO(dirFile("/", NULL)); }
  * uses — into one mixer sample, and start() plays that sample as a looping
  * voice into the same ALSA device as the effects. That is why getDuration(),
  * getCurrentPosition() and seekTo() can answer exactly: the whole track is
- * decoded, so position is a frame offset, not an estimate. MP3 is still not
- * decoded, and says so once.
+ * decoded, so position is a frame offset, not an estimate. MP3 decodes through
+ * mp3dec.c too (the vendored dr_mp3), into the same 48 kHz stereo sample.
  */
 IMPL(ret_zeroI) { RETI(0); }
 /* A pool owns the sample ids it loaded, so release() can unload exactly
@@ -9501,8 +9504,8 @@ IMPL(snd_load) {
     if (id <= 0) {
         snprintf(key, sizeof key, "SoundPool.wav %s", path);
         apak_jniLogOnce(key,
-                        "SoundPool.load(\"%.120s\") -> 0: not a PCM WAV (8- or 16-bit, mono or stereo) or an Ogg "
-                        "Vorbis stream this decoder reads",
+                        "SoundPool.load(\"%.120s\") -> 0: not a PCM WAV (8- or 16-bit, mono or stereo), an Ogg "
+                        "Vorbis or an MP3 stream this decoder reads",
                         path);
         RETI(0);
         return;
@@ -9574,6 +9577,15 @@ typedef struct {
     ApakVideo *video;
     int isVideo;
     int hasDisplay; /* setDisplay()/setSurface() gave the player a surface */
+    /* The app's listeners: prepare()/prepareAsync() calls onPrepared once the
+     * movie or track is ready, and an unreadable source calls onError. They
+     * are the app's own Java objects (or C classes in a test), held with a
+     * reference of the player's own. */
+    ApakJObject *onPrepared;
+    ApakJObject *onCompletion;
+    ApakJObject *onError;
+    ApakJObject *onInfo;
+    ApakJObject *onBuffering;
 } mediaPlayer;
 static ApakVideo *g_mpVideo; /* the player whose frames the frame pass draws */
 static int g_mpVideoFramePixels(int *w, int *h, const uint32_t **px) {
@@ -9587,27 +9599,43 @@ static void mpFree(void *ptr) {
         if (g_mpVideo == st->video) g_mpVideo = NULL;
         apak_videoClose(st->video);
     }
+    if (st->onPrepared) apak_jniRelease(st->onPrepared);
+    if (st->onCompletion) apak_jniRelease(st->onCompletion);
+    if (st->onError) apak_jniRelease(st->onError);
+    if (st->onInfo) apak_jniRelease(st->onInfo);
+    if (st->onBuffering) apak_jniRelease(st->onBuffering);
     free(st);
 }
-/* The container names a video decoder needs; sound files keep the mixer. */
+/* The container names a video decoder needs; sound files keep the mixer. A
+ * stream page is a video too: a YouTube watch, shorts, embed or live address
+ * has no container extension, and an app hands one straight to
+ * MediaPlayer.setDataSource or VideoView.setVideoURI. */
 static int mpIsVideoName(const char *path) {
-    static const char *const ext[] = {"mp4",  "mkv", "webm", "avi", "mov", "m4v", "3gp",
-                                      "ts",   "m2ts", "mpg",  "mpeg", "flv", "wmv", "ogv", NULL};
-    const char *dot = strrchr(path ? path : "", '.');
+    static const char *const ext[] = {"mp4",  "mkv", "webm", "avi", "mov", "m4v", "3gp", "3g2", "ts",
+                                      "m2ts", "mpg", "mpeg", "flv", "wmv", "ogv", "m3u8", NULL};
+    static const char *const pages[] = {"youtube.com/watch", "youtube.com/shorts", "youtube.com/embed",
+                                        "youtube.com/live",  "youtu.be/",         "vimeo.com/",
+                                        "dailymotion.com/video", "twitch.tv/videos", "streamable.com/",
+                                        "bilibili.com/video", NULL};
+    const char *base, *dot;
+    char tail[16];
     int i;
+    if (!path || !*path) return 0;
+    for (i = 0; pages[i]; i++)
+        if (strcasestr(path, pages[i])) return 1;
+    /* The name after the last folder: a dot in a host name ("youtube.com") is
+     * not a file extension. */
+    base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    dot = strrchr(base, '.');
     if (!dot) return 0;
-    dot++;
-    for (i = 0; ext[i]; i++) {
-        const char *a = dot, *b = ext[i];
-        while (*a && *b) {
-            int ca = (*a >= 'A' && *a <= 'Z') ? *a + 32 : *a;
-            int cb = (*b >= 'A' && *b <= 'Z') ? *b + 32 : *b;
-            if (ca != cb) break;
-            a++;
-            b++;
-        }
-        if (!*a && !*b) return 1;
+    for (i = 0; dot[1 + i] && dot[1 + i] != '?' && dot[1 + i] != '#' && i < (int)sizeof tail - 1; i++) {
+        char ch = dot[1 + i];
+        tail[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
     }
+    tail[i] = '\0';
+    for (i = 0; ext[i]; i++)
+        if (strcmp(tail, ext[i]) == 0) return 1;
     return 0;
 }
 static void mpDropVideo(mediaPlayer *st) {
@@ -9672,6 +9700,56 @@ IMPL(mp_setDataSourceUri) {
         apak_jniLogOnce("MediaPlayer.setDataSource.uri",
                         "MediaPlayer.setDataSource(Context, Uri): the URI did not answer a path, so nothing "
                         "plays; setDataSource(String) with the file's path does work");
+    else
+        st->isVideo = mpIsVideoName(st->path);
+}
+/* Each listener slot owns one reference: the app keeps its own object, and the
+ * player's reference is dropped when the slot is replaced or the player dies. */
+static void mpKeep(ApakJObject **slot, ApakJObject *v) {
+    if (*slot == v) return;
+    if (*slot) apak_jniRelease(*slot);
+    *slot = v ? apak_jniRetain(v) : NULL;
+}
+static void mpFirePrepared(mediaPlayer *st, ApakJObject *self) {
+    ApakJValue a[1];
+    if (!st || !st->onPrepared) return;
+    memset(a, 0, sizeof a);
+    a[0].l = self;
+    apak_jniCallMethod(apak_jniMainEnv(), st->onPrepared, "onPrepared",
+                       "(Landroid/media/MediaPlayer;)V", a, NULL);
+}
+static int mpFireError(mediaPlayer *st, ApakJObject *self, int what, int extra) {
+    ApakJValue a[3], r;
+    int handled = 0;
+    if (!st || !st->onError) return 0;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = self;
+    a[1].i = what;
+    a[2].i = extra;
+    if (apak_jniCallMethod(apak_jniMainEnv(), st->onError, "onError", "(Landroid/media/MediaPlayer;II)Z", a, &r) == 0)
+        handled = r.z != 0;
+    return handled;
+}
+IMPL(mp_setOnPrepared) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpKeep(&st->onPrepared, ARG(0));
+}
+IMPL(mp_setOnCompletion) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpKeep(&st->onCompletion, ARG(0));
+}
+IMPL(mp_setOnError) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpKeep(&st->onError, ARG(0));
+}
+IMPL(mp_setOnInfo) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpKeep(&st->onInfo, ARG(0));
+}
+IMPL(mp_setOnBuffering) {
+    mediaPlayer *st = mpState(c->self);
+    if (st) mpKeep(&st->onBuffering, ARG(0));
 }
 IMPL(mp_setDataSourceFd) {
     mediaPlayer *st = mpState(c->self);
@@ -9696,10 +9774,10 @@ IMPL(mp_prepare) {
         /* The decoder is opened by start(), when the panel size and a surface
          * are known; prepare() only records what will be played. */
         st->prepared = 1;
-        fprintf(stderr,
+                fprintf(stderr,
                 "[androidrt][jni] MediaPlayer: %.150s is a video — ffmpeg decodes it into the app's surface when "
-                "start() runs (%s)\n",
-                st->path, apak_videoSupported() ? apak_videoTool() : "no decoder on this platform");
+                "start() runs (%s)\n", st->path, apak_videoSupported() ? apak_videoTool() : "no decoder on this platform");
+        mpFirePrepared(st, c->self);
         return;
     }
     bytes = soundBytes(st->path, &len, why, sizeof why);
@@ -9707,6 +9785,7 @@ IMPL(mp_prepare) {
         snprintf(key, sizeof key, "MediaPlayer.prepare %.150s", st->path);
         apak_jniLogOnce(key, "MediaPlayer.prepare(\"%.150s\") -> nothing to play: %s", st->path,
                         why[0] ? why : "unreadable");
+        mpFireError(st, c->self, 1, 0);
         return;
     }
     st->sample = apak_wavmixLoadMemory(bytes, len);
@@ -9714,15 +9793,17 @@ IMPL(mp_prepare) {
     if (!st->sample) {
         snprintf(key, sizeof key, "MediaPlayer.decode %.150s", st->path);
         apak_jniLogOnce(key,
-                        "MediaPlayer.prepare(\"%.150s\") -> nothing to play: not a WAV or an Ogg Vorbis stream "
-                        "this decoder reads (MP3 is not decoded)",
+                        "MediaPlayer.prepare(\"%.150s\") -> nothing to play: not a WAV, an Ogg Vorbis or "
+                        "an MP3 stream this decoder reads",
                         st->path);
+        mpFireError(st, c->self, 1, 0);
         return;
     }
     st->durationMs = (int)((long long)apak_wavmixSampleFrames(st->sample) * 1000 / APAK_WAVMIX_RATE);
     st->prepared = 1;
     fprintf(stderr, "[androidrt][jni] MediaPlayer: decoded %.150s — %.1f s of 48 kHz stereo, sink: %s\n", st->path,
             (double)st->durationMs / 1000.0, apak_wavmixSink());
+    mpFirePrepared(st, c->self);
 }
 IMPL(mp_start) {
     mediaPlayer *st = mpState(c->self);
@@ -9735,6 +9816,7 @@ IMPL(mp_start) {
             apak_jniLogOnce("MediaPlayer.video.open", "MediaPlayer.start(\"%.150s\") -> no video: %s", st->path,
                             why[0] ? why : "the decoder did not start");
             st->playing = 0;
+            mpFireError(st, c->self, 1, 0);
             return;
         }
         g_mpVideo = st->video;
@@ -9793,20 +9875,29 @@ IMPL(mp_seekTo) { /* (I)V, milliseconds */
 }
 IMPL(mp_isPlaying) {
     mediaPlayer *st = apak_jniPayload(c->self);
-    if (st && st->isVideo) RETZ(st->playing && apak_videoRunning(st->video));
+    if (st && st->isVideo) {
+        RETZ(st->playing && apak_videoRunning(st->video));
+        return;
+    }
     RETZ(st && st->playing && apak_wavmixStreamPlaying(st->stream));
 }
 IMPL(mp_duration) {
     mediaPlayer *st = apak_jniPayload(c->self);
     /* A video's length is the container's; the runtime does not probe it, so
      * Android's own "unknown" (-1) is answered rather than a made-up time. */
-    if (st && st->isVideo) RETI(-1);
+    if (st && st->isVideo) {
+        RETI(-1);
+        return;
+    }
     RETI(st && st->prepared ? st->durationMs : -1); /* -1 is Android's "unknown" */
 }
 IMPL(mp_position) {
     mediaPlayer *st = apak_jniPayload(c->self);
     double pos;
-    if (!st) RETI(0);
+    if (!st) {
+        RETI(0);
+        return;
+    }
     pos = apak_wavmixStreamPosition(st->stream);
     RETI((int)(pos * 1000.0 / (double)APAK_WAVMIX_RATE));
 }
@@ -9822,6 +9913,117 @@ IMPL(mp_setVolume) {
     st->left = c->args[0].f;
     st->right = c->args[1].f;
     if (st->stream) apak_wavmixSetVolume(st->stream, st->left, st->right);
+}
+/* ── android.widget.VideoView: the framework's view around a MediaPlayer ──
+ *
+ * VideoView is what most video apps put in their layout. It owns one
+ * MediaPlayer, hands it the app's listeners, and forwards start/pause/stop,
+ * the position and the duration to it. Its pixels are the decoder's frames
+ * drawn in the view's own rectangle (APAK_VIEW_VIDEO above, videoplay.c), so
+ * a movie plays in the bounds the app laid out. The player is made on first
+ * use: a VideoView inflated from XML never runs a framework constructor. */
+typedef struct {
+    ApakJObject *mp;
+} videoView;
+static void vvFree(void *ptr) {
+    videoView *vv = (videoView *)ptr;
+    if (!vv) return;
+    if (vv->mp) apak_jniRelease(vv->mp);
+    free(vv);
+}
+static ApakJObject *vvMP(ApakJObject *self) {
+    videoView *vv = apak_jniPayload(self);
+    if (!vv) {
+        vv = (videoView *)calloc(1, sizeof *vv);
+        if (!vv) return NULL;
+        apak_jniSetPayload(self, vv, vvFree);
+    }
+    if (!vv->mp) vv->mp = apak_jniNewInstance("android/media/MediaPlayer");
+    return vv->mp;
+}
+static void vvCall(ApakJObject *self, const char *name, const char *sig, ApakJValue *args, ApakJValue *ret) {
+    ApakJObject *mp = vvMP(self);
+    if (mp) apak_jniCallMethod(apak_jniMainEnv(), mp, name, sig, args, ret);
+}
+IMPL(vv_init) {
+    vvMP(c->self);
+    androidrt_view_bindVideo(c->self);
+}
+IMPL(vv_setVideoPath) {
+    ApakJValue a[1];
+    ApakJObject *mp = vvMP(c->self);
+    if (!mp) return;
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    apak_jniCallMethod(apak_jniMainEnv(), mp, "setDataSource", "(Ljava/lang/String;)V", a, NULL);
+    apak_jniCallMethod(apak_jniMainEnv(), mp, "prepare", "()V", NULL, NULL);
+}
+/* The Context half of setDataSource(Context, Uri) is not read: the URI's text
+ * is the source either way. prepare() runs right after, as Android's
+ * openVideo() prepares the movie once it has a source. */
+IMPL(vv_setVideoURI) {
+    ApakJValue a[2];
+    ApakJObject *mp = vvMP(c->self);
+    if (!mp) return;
+    memset(a, 0, sizeof a);
+    a[1].l = ARG(0);
+    apak_jniCallMethod(apak_jniMainEnv(), mp, "setDataSource", "(Landroid/content/Context;Landroid/net/Uri;)V", a, NULL);
+    apak_jniCallMethod(apak_jniMainEnv(), mp, "prepare", "()V", NULL, NULL);
+}
+IMPL(vv_start) { vvCall(c->self, "start", "()V", NULL, NULL); }
+IMPL(vv_pause) { vvCall(c->self, "pause", "()V", NULL, NULL); }
+IMPL(vv_stopPlayback) { vvCall(c->self, "stop", "()V", NULL, NULL); }
+IMPL(vv_seekTo) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].i = c->args[0].i;
+    vvCall(c->self, "seekTo", "(I)V", a, NULL);
+}
+IMPL(vv_isPlaying) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    vvCall(c->self, "isPlaying", "()Z", NULL, &r);
+    RETZ(r.z != 0);
+}
+IMPL(vv_getDuration) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    vvCall(c->self, "getDuration", "()I", NULL, &r);
+    RETI((int)r.i);
+}
+IMPL(vv_getCurrentPosition) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    vvCall(c->self, "getCurrentPosition", "()I", NULL, &r);
+    RETI((int)r.i);
+}
+IMPL(vv_canPause) { RETZ(1); }
+IMPL(vv_canSeekForward) { RETZ(1); }
+IMPL(vv_canSeekBackward) { RETZ(1); }
+IMPL(vv_buffer) { RETI(100); }
+IMPL(vv_setOnPrepared) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    vvCall(c->self, "setOnPreparedListener", "(Landroid/media/MediaPlayer$OnPreparedListener;)V", a, NULL);
+}
+IMPL(vv_setOnCompletion) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    vvCall(c->self, "setOnCompletionListener", "(Landroid/media/MediaPlayer$OnCompletionListener;)V", a, NULL);
+}
+IMPL(vv_setOnError) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    vvCall(c->self, "setOnErrorListener", "(Landroid/media/MediaPlayer$OnErrorListener;)V", a, NULL);
+}
+IMPL(vv_setOnInfo) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0);
+    vvCall(c->self, "setOnInfoListener", "(Landroid/media/MediaPlayer$OnInfoListener;)V", a, NULL);
 }
 /* ── android.webkit.WebView: the app's page, drawn by JukaHub ─────────
  *
@@ -36857,11 +37059,36 @@ static const ApakJMethodDef kMediaPlayer[] = {
     M("setAudioStreamType", "(I)V", obj_noop),
     M("setAudioAttributes", "(Landroid/media/AudioAttributes;)V", obj_noop),
     M("getAudioSessionId", "()I", ret_zeroI),
-    M("setOnPreparedListener", "(Landroid/media/MediaPlayer$OnPreparedListener;)V", obj_noop),
-    M("setOnCompletionListener", "(Landroid/media/MediaPlayer$OnCompletionListener;)V", obj_noop),
-    M("setOnErrorListener", "(Landroid/media/MediaPlayer$OnErrorListener;)V", obj_noop),
-    M("setOnInfoListener", "(Landroid/media/MediaPlayer$OnInfoListener;)V", obj_noop),
-    M("setOnBufferingUpdateListener", "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V", obj_noop), END,
+    M("setOnPreparedListener", "(Landroid/media/MediaPlayer$OnPreparedListener;)V", mp_setOnPrepared),
+    M("setOnCompletionListener", "(Landroid/media/MediaPlayer$OnCompletionListener;)V", mp_setOnCompletion),
+    M("setOnErrorListener", "(Landroid/media/MediaPlayer$OnErrorListener;)V", mp_setOnError),
+    M("setOnInfoListener", "(Landroid/media/MediaPlayer$OnInfoListener;)V", mp_setOnInfo),
+    M("setOnBufferingUpdateListener", "(Landroid/media/MediaPlayer$OnBufferingUpdateListener;)V", mp_setOnBuffering), END,
+};
+/* VideoView forwards every call to the MediaPlayer it owns. The listener
+ * setters keep the app's listener on that player, so the prepared callback
+ * arrives with the player itself, as Android's contract promises. */
+static const ApakJMethodDef kVideoView[] = {
+    M("<init>", "()V", vv_init), M("<init>", "(Landroid/content/Context;)V", vv_init),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", vv_init),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", vv_init),
+    M("setVideoPath", "(Ljava/lang/String;)V", vv_setVideoPath),
+    M("setVideoURI", "(Landroid/net/Uri;)V", vv_setVideoURI),
+    M("setVideoURI", "(Landroid/net/Uri;Ljava/util/Map;)V", vv_setVideoURI),
+    M("start", "()V", vv_start), M("pause", "()V", vv_pause),
+    M("stopPlayback", "()V", vv_stopPlayback), M("suspend", "()V", vv_pause),
+    M("resume", "()V", vv_start), M("seekTo", "(I)V", vv_seekTo),
+    M("isPlaying", "()Z", vv_isPlaying), M("getDuration", "()I", vv_getDuration),
+    M("getCurrentPosition", "()I", vv_getCurrentPosition),
+    M("canPause", "()Z", vv_canPause), M("canSeekForward", "()Z", vv_canSeekForward),
+    M("canSeekBackward", "()Z", vv_canSeekBackward),
+    M("getBufferPercentage", "()I", vv_buffer),
+    M("setOnPreparedListener", "(Landroid/media/MediaPlayer$OnPreparedListener;)V", vv_setOnPrepared),
+    M("setOnCompletionListener", "(Landroid/media/MediaPlayer$OnCompletionListener;)V", vv_setOnCompletion),
+    M("setOnErrorListener", "(Landroid/media/MediaPlayer$OnErrorListener;)V", vv_setOnError),
+    M("setOnInfoListener", "(Landroid/media/MediaPlayer$OnInfoListener;)V", vv_setOnInfo),
+    M("setMediaController", "(Landroid/widget/MediaController;)V", obj_noop),
+    END,
 };
 static const ApakJMethodDef kEnvironment[] = {
     S("getExternalStorageDirectory", "()Ljava/io/File;", env_externalDir),
@@ -43653,7 +43880,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
     { "android/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
-    { "android/widget/VideoView", "android/view/SurfaceView", kObject, NULL },
+    { "android/widget/VideoView", "android/view/SurfaceView", kVideoView, NULL },
     { "android/widget/MediaController", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TabHost", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TabWidget", "android/widget/LinearLayout", kObject, NULL },
@@ -44308,7 +44535,7 @@ static const ApakJClassDef kBase[] = {
     { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
     { "android/widget/ViewPager", "android/view/ViewGroup", kObject, NULL },
     { "android/widget/SearchView", "android/widget/LinearLayout", kObject, NULL },
-    { "android/widget/VideoView", "android/view/SurfaceView", kObject, NULL },
+    { "android/widget/VideoView", "android/view/SurfaceView", kVideoView, NULL },
     { "android/widget/MediaController", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TabHost", "android/widget/FrameLayout", kObject, NULL },
     { "android/widget/TabWidget", "android/widget/LinearLayout", kObject, NULL },

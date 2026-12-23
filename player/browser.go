@@ -894,6 +894,19 @@ func extractBrowserLinks(source string, base *url.URL) []browserLink {
 		if href == "" || strings.HasPrefix(href, "#") {
 			continue
 		}
+		// Telegram app links (tg: resolve/join) stay in the list so the browser
+		// can hand them to the Telegram screen (browser_telegram.go).
+		if browserTelegramHref(href) {
+			if !seen[href] {
+				seen[href] = true
+				label = strings.Join(strings.Fields(label), " ")
+				if label == "" {
+					label = href
+				}
+				links = append(links, browserLink{Text: truncate(label, 100), URL: href})
+			}
+			continue
+		}
 		// No scheme blocklist here: url.Parse below decides, and only http and
 		// https survive the allowlist. A HasPrefix list missed the spellings a
 		// browser tolerates ("java\tscript:", leading whitespace, upper case in
@@ -909,6 +922,16 @@ func extractBrowserLinks(source string, base *url.URL) []browserLink {
 		}
 		if parsed.Hostname() == "" || parsed.User != nil {
 			continue
+		}
+		// A click-tracking hop opens the page it names, not the warning page
+		// between them (browser_youtube.go, browser_facebook.go).
+		tracked := parsed.String()
+		if unwrappedAddress := brwUnwrapTracking(tracked); unwrappedAddress != tracked {
+			unwrapped, err := url.Parse(unwrappedAddress)
+			if err != nil || (unwrapped.Scheme != "http" && unwrapped.Scheme != "https") || unwrapped.Hostname() == "" || unwrapped.User != nil {
+				continue
+			}
+			parsed = unwrapped
 		}
 		// A YouTube link keeps its #t= start time (browser_youtube.go).
 		if _, video := brwYouTubeVideo(parsed.String()); !video {
@@ -1584,6 +1607,19 @@ func browserResolveLink(baseURL, href string) (string, bool) {
 	if target.Hostname() == "" || target.User != nil {
 		return "", false
 	}
+	// A click-tracking hop (a search engine's or Facebook's and Instagram's
+	// leaving-the-site wrapper) opens the page it names (browser_youtube.go,
+	// browser_facebook.go).
+	if tracked := target.String(); true {
+		unwrappedAddress := brwUnwrapTracking(tracked)
+		if unwrappedAddress != tracked {
+			unwrapped, err := url.Parse(unwrappedAddress)
+			if err != nil || (unwrapped.Scheme != "http" && unwrapped.Scheme != "https") || unwrapped.Hostname() == "" || unwrapped.User != nil {
+				return "", false
+			}
+			target = unwrapped
+		}
+	}
 	// A YouTube link keeps its #t= start time (browser_youtube.go); any other
 	// fragment only names a place in a page the reader lays out itself.
 	if _, video := brwYouTubeVideo(target.String()); !video {
@@ -2180,7 +2216,9 @@ func browserFormNavigation(form webForm, base string, values url.Values) (browse
 		if strings.HasPrefix(action, "#") {
 			// A fragment-only action submits back to this page.
 		} else if resolved, ok := browserResolveLink(base, action); ok {
-			address = resolved
+			// A site app's script-only form endpoint (Facebook's login) posts
+			// to the server's plain form endpoint instead (siteapps.go).
+			address = siteAppFormAction(resolved)
 		} else {
 			return browserNavigation{}, fmt.Errorf("unsupported form action %q", action)
 		}

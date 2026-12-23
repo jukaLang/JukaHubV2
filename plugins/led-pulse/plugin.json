@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "led-pulse",
+  "title": "LED pulse",
+  "version": "1.0.0",
+  "description": "Show the stick and bar LEDs under /sys/class/leds, set one LED's colour or brightness, and turn the colour LEDs red when the battery is below 15%.",
+  "author": "JukaHub",
+  "entry": "led-pulse.sh",
+  "icon": "power",
+  "enabled": true,
+  "permissions": ["files"],
+  "actions": [
+    {"id": "status", "label": "Show LED status"},
+    {"id": "setcolor", "label": "Set LED color"},
+    {"id": "setbrightness", "label": "Set LED brightness"},
+    {"id": "lowbat", "label": "Low-battery LED warning"}
+  ],
+  "onEnable": "status",
+  "quick": ["status", "lowbat"]
+}

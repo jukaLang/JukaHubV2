@@ -13381,6 +13381,11 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			return
 		}
 		kind := strings.ToLower(strings.TrimSpace(htmlTagAttribute(attrs, "type")))
+		if kind == "button" && p.form.ID != 0 {
+			// A site app's script-driven form button (Facebook's Log in) is
+			// read as a submit button so the form has a button to press.
+			kind = siteAppButtonType(p.doc.URL, kind, attrs)
+		}
 		if kind == "" || kind == "submit" {
 			p.beginFlexLeaf(style)
 			p.startButton(attrs, style)
@@ -21017,18 +21022,18 @@ func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
 		if !ok || (box.style.OverflowX == 0 && box.style.OverflowY == 0 && !box.style.ContainPaint) {
 			continue
 		}
-				rect, found := l.blockClip[id]
-			if !found {
-				rect, found = l.boxFlowRect(id)
-			}
-			if !found {
-				continue
-			}
-			left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
-			right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
-			if right <= left || bottom <= top {
-				return sdl.Rect{}, true
-			}
+		rect, found := l.blockClip[id]
+		if !found {
+			rect, found = l.boxFlowRect(id)
+		}
+		if !found {
+			continue
+		}
+		left, top := max(clip.X, rect.X), max(clip.Y, rect.Y)
+		right, bottom := min(clip.X+clip.W, rect.X+rect.W), min(clip.Y+clip.H, rect.Y+rect.H)
+		if right <= left || bottom <= top {
+			return sdl.Rect{}, true
+		}
 		clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
 		has = true
 	}

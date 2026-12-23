@@ -568,7 +568,10 @@ still switches PSP games to the firmware's PPSSPP for the next game;
 choosing JukaHub's PPSSPP on the PSP tile switches back.
 
 In a PSP game, **Menu** also opens PPSSPP's own pause menu, whose **Exit**
-comes back to JukaHub.
+comes back to JukaHub. JukaHub's PPSSPP 2.0 build leaves the Menu button to
+its launcher and opens its pause menu on SIGUSR2: in a game, JukaHub sends
+that when Menu goes down (the 1.20.3 builds read Menu through `controls.ini`,
+as before).
 
 #### In-game menu (hold Select + L2)
 

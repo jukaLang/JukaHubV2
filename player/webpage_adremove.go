@@ -1398,11 +1398,26 @@ func webReaderCleanCSS(pageURL string) string {
 	if !browserAdBlockOff(pageURL) {
 		css = webConsentCSS
 	}
-	if u, err := url.Parse(pageURL); err == nil && browserFacebookPage(u, nil) {
-		css += webFacebookCleanCSS
+	if u, err := url.Parse(pageURL); err == nil {
+		if browserFacebookPage(u, nil) {
+			css += webFacebookCleanCSS
+		}
+		if browserInstagramPage(u, nil) {
+			css += webInstagramCleanCSS
+		}
 	}
 	return css
 }
+
+// webInstagramCleanCSS adapts Instagram's sign-in page built by Bloks scripts.
+// The page is nested flex boxes. Its language selector row carries a huge
+// Bloks max-height and the sign-in card after it says flex-shrink:100, so the
+// reader shrinks the card to a thin column: the fields show only "…" and the
+// button is a dot. The selector is not needed to sign in, so this sheet hides
+// it and the card keeps its width.
+const webInstagramCleanCSS = `
+div[aria-label^="Select language"]{display:none !important}
+`
 
 // webFacebookCleanCSS adapts Facebook's classic mobile login page to the
 // reader's layout. That page clips its form inside "#viewport" with

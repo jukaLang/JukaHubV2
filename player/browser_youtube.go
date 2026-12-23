@@ -55,11 +55,12 @@ func brwWebLink(s string) bool {
 	return strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://")
 }
 
-// brwUnwrapTracking returns where a search engine's click-tracking link leads
-// — DuckDuckGo's /l/?uddg= (relative, protocol-relative or absolute), Google's
-// /url?q= or url= — and any other link unchanged. YouTube's consent wall is
-// unwrapped the same way: in the EU a redirect to a watch page ends on
-// consent.youtube.com with the watch page in its continue= parameter.
+// brwUnwrapTracking returns where a click-tracking link leads — a search
+// engine's (DuckDuckGo's /l/?uddg=, Google's /url?q= or url=) or Facebook's,
+// Messenger's and Instagram's leaving-the-site hop — and any other link
+// unchanged. YouTube's consent wall is unwrapped the same way: in the EU a
+// redirect to a watch page ends on consent.youtube.com with the watch page in
+// its continue= parameter.
 func brwUnwrapTracking(raw string) string {
 	cur := strings.TrimSpace(raw)
 	for i := 0; i < brwUnwrapLimit; i++ {
@@ -70,7 +71,12 @@ func brwUnwrapTracking(raw string) string {
 		host := strings.ToLower(u.Hostname())
 		path := strings.TrimSuffix(u.Path, "/")
 		next := ""
+		social := brwSocialClickTarget(u)
 		switch {
+		case social != "":
+			// Facebook's and Instagram's leaving-the-site hop
+			// (browser_facebook.go).
+			next = social
 		case (host == "" || brwHostIs(host, "duckduckgo.com")) && path == "/l":
 			next = u.Query().Get("uddg")
 		case brwIsGoogleHost(host) && path == "/url":

@@ -925,13 +925,22 @@ static void destroyLocked(ApakJObject *o) {
     g_deadPos = (g_deadPos + 1) % QUARANTINE;
 }
 
+/* A permanent object is rooted, not exempt from counting. While an activity is
+ * the running screen every reference taken on it (the window's view tags, the
+ * layout inflater's context, ...) is counted as usual, because the screen stops
+ * being permanent when another screen starts: the releases that then happen
+ * (androidx replaces the four view-tree owner tags, the inflater switches
+ * context) must land on counts that exist. Skipping the count while rooted made
+ * the first screen die under its own startActivity()'s finish() call. */
 static void retainLocked(ApakJObject *o) {
-    if (o && o->magic == OBJ_MAGIC && !(o->flags & F_PERMANENT)) o->refs++;
+    if (o && o->magic == OBJ_MAGIC) o->refs++;
 }
 
 static void releaseLocked(ApakJObject *o) {
-    if (!o || o->magic != OBJ_MAGIC || (o->flags & F_PERMANENT)) return;
-    if (--o->refs <= 0) {
+    if (!o || o->magic != OBJ_MAGIC) return;
+    if (o->refs > 0) o->refs--;
+    if (o->flags & F_PERMANENT) return; /* rooted: kept alive, its count still moves */
+    if (o->refs <= 0) {
         o->refs = 0;
         destroyLocked(o);
     }
@@ -3459,7 +3468,11 @@ int apak_jniSetActivityClass(const char *clsName) {
          * reference ("no method TutorialActivity.finish()V (receiver class )",
          * NoSuchMethodError in a posted callback). */
         g_activity->flags &= ~(unsigned)F_PERMANENT;
-        retainLocked(g_activity);
+        /* The runtime's own reference is the one the object was created with
+         * (refs = 1); every retain taken while it was rooted was counted, so
+         * its count is already the sum of its real owners. Never let it sit at
+         * zero now that releases can reach it. */
+        if (g_activity->refs < 1) g_activity->refs = 1;
     }
     g_activity = a;
     g_cfg.activityClass = strdup(name);

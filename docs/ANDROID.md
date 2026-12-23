@@ -445,11 +445,30 @@ MediaCodec: the launcher passes the hub's own binary as `ANDROIDPAK_FFMPEG`
 (`gameprofiles.go`), the runtime starts it with `-i <file> -an -vf scale=w:h
 -pix_fmt rgba -f rawvideo -r 30 -`, and a reader thread swaps complete frames
 into a double buffer the frame pass draws. `setDataSource` recognises the
-usual containers (mp4, mkv, webm, avi, mov, m4v, 3gp, ts, mpg, flv, wmv), and
+usual containers (mp4, mkv, webm, avi, mov, m4v, 3gp, 3g2, ts, mpg, flv, wmv,
+ogv, m3u8) and stream pages (a YouTube watch, shorts, embed or live address,
+`youtu.be`, Vimeo, Dailymotion, Twitch videos, Streamable, Bilibili), and
 `setDisplay`/`setSurface` are recorded so the app's own calls keep working.
 Sound is still the mixer's job (`SoundPool`, `MediaPlayer` audio, OpenSL ES),
 so a movie's audio track is not played alongside its picture yet, and
 `getDuration()` answers Android's "unknown" (-1) rather than inventing one.
+
+`android.widget.VideoView` is a real class around that player: it owns one
+`MediaPlayer`, forwards `setVideoPath`/`setVideoURI` (which prepare the
+movie), `start`, `pause`, `stopPlayback`, `seekTo`, the position, duration and
+`isPlaying`, and keeps the app's prepared/completion/error/info listeners on
+the player. Its frames are drawn in the view's own rectangle, so a video plays
+in the bounds the app laid out. `MediaPlayer.prepare()`/
+`prepareAsync()` now calls the app's `OnPreparedListener.onPrepared(this)`
+with the player itself, and an unreadable source calls
+`OnErrorListener.onError(this, what, extra)`; the completion listener is kept
+but no end-of-stream signal fires it yet. `isPlaying()`, `getDuration()` and
+`getCurrentPosition()` on a video used to fall through to the audio branch
+(the video `RETZ`/`RETI` had no `return`, and `getCurrentPosition` read the
+play state of a player that had none), so a prepared video answered a
+duration of 0 and `getCurrentPosition` could dereference null; all three
+answer per their branch now. `tests/smoke/videoview_test.c` pins 22 answers
+with no runner and no device.
 
 ## Android Translation Layer: launching an app, not just its startup
 
@@ -773,9 +792,10 @@ can be interpreted. AndroidRT answers those calls itself (`src/jni.h`,
   `stop`/`pause`/`resume` act on the voice, with silence-at-real-time pacing
   when the firmware has no sound device. Ogg Vorbis decodes too — the format
   every title's music ships in — through the same entry point
-  (`src/oggvorbis.c` + the public-domain `src/stb_vorbis.c`), so a sound or
-  music file in either format lands as one 48 kHz stereo sample. MP3 is not
-  decoded and says so once. `android.media.MediaPlayer` is the music path:
+  (`src/oggvorbis.c` + the public-domain `src/stb_vorbis.c`), and so does MP3
+  (`src/mp3dec.c` + the vendored public-domain `src/dr_mp3.h`), so a sound or
+  music file in any of the three formats lands as one 48 kHz stereo sample.
+  `android.media.MediaPlayer` is the music path:
   `setDataSource(String)` takes the path the app passes — including the
   absolute `<dataDir>/assets/…` form an engine builds for itself, which is
   resolved into the APK's own entry — `prepare()` decodes it, `start()` plays
@@ -1804,7 +1824,7 @@ WSL (tried NotADistro)` → 48 passed, 0 failed, 1 skipped, exit 2.
   `tests/smoke/gbaudio_test.c` reads the title's `assets/bounce.wav` out of
   the APK, decodes and mixes it, then pushes the same samples through an
   oboe-shaped player; the RIFF header's own 180 ms is the expectation
-  throughout. MP3/AAC still have no decoder.
+  throughout. AAC still has no decoder; MP3 decodes since round forty-three.
 * **AAudio, the library modern titles look for first.** SDL2 from 2.0.22,
   oboe, cpal and miniaudio all reach for `libaaudio.so` before OpenSL ES, and
   a title that names it in `DT_NEEDED` did not load at all while the runtime
@@ -5836,6 +5856,125 @@ Checks: arm64 runtime cross-build (`build-tsp.sh`) passed; host loader build
 (`build-loader.sh` in WSL) passed. All game runs were on the WSL host with
 `qemu-aarch64` and mock GPU libraries; no screen, controls or handheld were
 tested.
+
+## Round forty-two: VideoView and the player's video listeners (2026-12-22)
+
+Mission: "Keep improving AndroidRT". Video played through `MediaPlayer` was
+being decoded into the full window, but the framework view most apps put on
+screen — `android.widget.VideoView` — had no methods at all (a `kObject`
+row), and `MediaPlayer`'s `OnPreparedListener`/`OnCompletionListener`/
+`OnErrorListener` setters were `obj_noop`, so an app that waited for
+`onPrepared` before starting never started. This round closes both.
+
+* **`android.widget.VideoView` is a real class** (`src/jnibase.c`, `kVideoView`).
+  It owns one `MediaPlayer` made on first use (an inflated `VideoView` never
+  runs a framework constructor), binds the view to the video draw path
+  (`APAK_VIEW_VIDEO`, so the decoder's frames go in the view's own rectangle),
+  and forwards `setVideoPath`, `setVideoURI` (both prepare the movie), `start`,
+  `pause`, `stopPlayback`, `suspend`, `resume`, `seekTo`, `isPlaying`,
+  `getDuration`, `getCurrentPosition`, `canPause`, `canSeekForward`,
+  `canSeekBackward`, `getBufferPercentage` and the prepared/completion/error/
+  info listener setters to that player. The XML inflater binds a
+  `<VideoView>` to the video kind too.
+* **`MediaPlayer`'s listeners are real.** The five setters keep the app's
+  listener (one reference of the player's own, released when replaced or when
+  the player dies). `prepare()`/`prepareAsync()` calls
+  `onPrepared(this)` once a video is ready or a track is decoded; an
+  unreadable source and a video the decoder cannot open call
+  `onError(this, what, extra)`, with what = 1 (`MEDIA_ERROR_UNKNOWN`). The
+  completion listener is stored but no end-of-stream signal fires it yet.
+* **A stream page is a video.** `setDataSource(String)` and
+  `setDataSource(Context, Uri)` recognise YouTube watch/shorts/embed/live
+  addresses, `youtu.be`, Vimeo, Dailymotion, Twitch videos, Streamable and
+  Bilibili (the URI overload used to skip the video check entirely, so a
+  URI source always went down the sound path). The extension check now reads
+  the last path segment only, so a dot in a host name (`youtube.com/watch?v=…`)
+  is not an extension, a `?query` after `.mp4` is ignored, and `3g2` and
+  `m3u8` are on the list.
+* **Three fall-through bugs in the `MediaPlayer` getters.** `mp_isPlaying`,
+  `mp_duration` and `mp_position` set their return value with `RETZ`/`RETI`
+  but had no `return`, so the video branch's answer was overwritten by the
+  audio branch's: a prepared video reported `getDuration()` = 0 instead of
+  Android's "unknown" (-1) and `isPlaying()` = false even while decoding.
+  `getCurrentPosition()` on a player with no payload yet dereferenced null.
+  Each branch now returns its own answer.
+* **Test.** `tests/smoke/videoview_test.c` drives `VideoView` and
+  `MediaPlayer` with no runner and no device: 22 checks, including the
+  `onPrepared` callback receiving the `VideoView`'s own `MediaPlayer`, a
+  YouTube page URL prepared as a video through both `setVideoPath` and
+  `setVideoURI`,
+  duration -1, `canPause`, `pause`/`stopPlayback` and `release`. It is a
+  section of `tests/smoke/run-smoke.sh`.
+
+Checks: the new section passes on the WSL host (`SUCCESS: every VideoView
+check passed`, 22 PASS); `run-smoke.sh` parses (`sh -n`). No handheld run and
+no real video APK were played; the decoder itself (`tests/smoke/videoplay_test.c`)
+is unchanged.
+
+## Round forty-three: MP3 playback and a clean smoke suite (2026-12-23)
+
+Mission: "continue to improve AndroidRT make sure it runs well". Two things:
+the one common audio format the mixer did not read, and the two checks the full
+smoke suite still failed.
+
+* **MP3 is decoded.** The mixer's sample decoder took RIFF/WAVE and Ogg Vorbis,
+  so a title's `.mp3` effect or track was refused ("not a WAV or an Ogg Vorbis
+  stream this decoder reads") and played silence. `src/mp3dec.c` (with
+  `src/mp3dec.h` over the vendored public-domain/MIT-0 `src/dr_mp3.h`, based on
+  minimp3, no stdio) decodes an MP3 byte stream into the same 48 kHz stereo
+  signed-16-bit PCM the mixer uses, with the linear resampler `oggvorbis.c`
+  uses for 44.1 kHz or mono, capped at the music length. It is the third
+  fallback in `apak_wavmixLoadMemory` (WAV → Ogg Vorbis → MP3), so SoundPool
+  and MediaPlayer take `.mp3` files the same way they take the other two;
+  the "MP3 is not decoded" log line and comments are gone. `mp3dec.c` is in
+  every build list: `run-smoke.sh` (every test compile line and `RUNTIME_SRCS`),
+  `build-tsp.sh`, `ndk-check.sh` and `tests/store-fixtures/build.sh`.
+* **Test.** `tests/smoke/fixture_mp3.h` is a real MP3 stream built with ffmpeg
+  (0.5 s of 440 Hz sine, 44,100 Hz, mono, 32 kbps, 19 MPEG-1 Layer III frames,
+  no ID3 tag, no Xing header), so the test needs no file at run time.
+  `tests/smoke/mp3_test.c` (23 checks) decodes it through `apak_mp3Decode`
+  (source rate and channels 44100/1, 26,332 output frames resampled to 48 kHz,
+  RMS 2625, mono centred), through `apak_wavmixLoadMemory` (a sample that mixes
+  audibly), refuses bytes with no MP3 frame, and plays a `.mp3` file through
+  `android.media.MediaPlayer` over JNI: `prepare()` decodes it, `getDuration()`
+  answers 548 ms (the frame count includes the encoder's delay and padding
+  because the fixture carries no Xing header), `getCurrentPosition()` is 500 ms
+  after 0.5 s of mixing, and the mix is audible (RMS 2680). It is a section of
+  `run-smoke.sh`.
+* **The previous screen is not destroyed under its own `startActivity()`.** The
+  suite's Sudoku check failed with `the game used a JNI reference after
+  deleting it` and `NoSuchMethodError: TutorialActivity.finish()V` in a posted
+  callback. Root cause: an activity was rooted with `F_PERMANENT` while it was
+  the running screen, and `retainLocked()` did not count a reference on a rooted
+  object. So the references the window takes on the activity — androidx's four
+  view-tree owner tags on the decor view (`View.setTag(int, Object)`) and the
+  layout inflater's context — were uncounted. When another screen started,
+  `apak_jniSetActivityClass` cleared `F_PERMANENT` and added one reference, but
+  MainActivity's own tags then released all four old ones (and the inflater
+  switched context), dropping TutorialActivity to zero and destroying it while
+  its `launchHomeScreen` callback called `finish()` on the dead object.
+  `jnienv.c` now counts every retain on a permanent object; `releaseLocked`
+  still moves the count while an object is rooted but never destroys a rooted
+  object; clearing permanence keeps the creator's reference (`refs` ≥ 1) as the
+  runtime's own.
+* **Sudoku menu button golden updated.** The other failure of that run was a
+  stale pinned coordinate: (960,217) → (960,225). The CoordinatorLayout (from
+  the earlier layout work) now places the content child with
+  `app:layout_behavior` below the AppBarLayout (8 px tall with the runtime's
+  text metrics) as Android does, instead of overlapping it; the button
+  rectangle itself is unchanged at 444x56.
+
+Checks: the full `run-smoke.sh` suite passes on the WSL host after these edits:
+`1119 passed, 0 failed, 0 skipped, 1 optional fixture(s) absent` (the Meritous
+APK, which is not on this host). The run before them was 1113 passed, 2 failed
+— the two Sudoku checks fixed above. The log now shows the MP3 section passing
+(23 checks in `mp3_test`), the VideoView section passing, and the Sudoku checks
+`the menu's own 444x56 button is pressed` and `no drawable was used after its
+JNI reference was deleted` passing, with no dead-reference or
+`NoSuchMethodError` line. `wavmix_test` and `jniservices_test` pass with the
+new sources, and the changed files compile without warnings. No handheld run;
+no real app's MP3 was played (the embedded sine is the fixture); AAC still has
+no decoder.
 
 ## Related
 

@@ -35,9 +35,12 @@ const (
 	// siteAppPrecacheDelay lets the first screen and its deferred work settle
 	// before the background fetch starts.
 	siteAppPrecacheDelay = 4 * time.Second
-	// siteAppPrecacheTimeout bounds one site's page load (scripts included),
-	// so a slow or walled site cannot hold the background task for long.
-	siteAppPrecacheTimeout = 20 * time.Second
+	// siteAppPrecacheTimeout bounds one site's page load (scripts included).
+	// It is the open path's own limit for a site app page: the fetch timeout
+	// plus the longer script wait (textbrowser.go siteAppScriptWait). A shorter
+	// limit cut slow pages off while their scripts were still building them,
+	// so the app opened without the warm page.
+	siteAppPrecacheTimeout = 55 * time.Second
 )
 
 // siteApp is one website shown in its own Browser container.
@@ -52,9 +55,12 @@ type siteApp struct {
 
 var siteApps = []siteApp{
 	{
-		ID:    siteAppIDInstagram,
-		Name:  siteAppNameInstagram,
-		Home:  "https://www.instagram.com/",
+		ID:   siteAppIDInstagram,
+		Name: siteAppNameInstagram,
+		// The site's root page is only a sign-up splash in the reader: its
+		// posts are built on the client after a sign-in. Explore is public
+		// and loads topics, profiles and reels signed out.
+		Home:  "https://www.instagram.com/explore/",
 		Glyph: "instagram",
 		Note:  "Photos and stories",
 		Hosts: []string{"instagram.com"},
@@ -144,6 +150,79 @@ func siteAppSetActive(id string) {
 	siteAppState.mu.Lock()
 	siteAppState.active = id
 	siteAppState.mu.Unlock()
+}
+
+// siteAppFormAction rewrites a site's script-only form endpoint to the plain
+// form endpoint its server accepts. Facebook's phone login page points its
+// form at /login/device-based/login/async/ from page script; a normal POST
+// there only gets a ServerJS script payload for the page to run, not a page or
+// a redirect. The same server handles that POST at
+// /login/device-based/regular/login/ — the address of its no-script form —
+// answering with the login page and its error, or with the signed-in page.
+// resolved is the absolute action address; any other action is left alone.
+func siteAppFormAction(resolved string) string {
+	u, err := url.Parse(strings.TrimSpace(resolved))
+	if err != nil || u.Hostname() == "" {
+		return resolved
+	}
+	app, ok := siteAppForHost(u.Hostname())
+	if !ok || app.ID != siteAppIDFacebook {
+		return resolved
+	}
+	const asyncPath, regularPath = "/login/device-based/login/async", "/login/device-based/regular/login/"
+	path := strings.TrimSuffix(u.Path, "/")
+	if !strings.HasSuffix(path, asyncPath) {
+		return resolved
+	}
+	u.Path = strings.TrimSuffix(path, asyncPath) + regularPath
+	return u.String()
+}
+
+// siteAppButtonType adapts a script-driven button of a site app to the
+// reader. The reader runs a page's scripts when it loads the page, but it
+// does not fire the click handler a button would run. Facebook's phone login
+// page writes its Log in button as type="button": page script posts the form.
+// The reader drew that button as a plain label, so the login form had no
+// button to press. On a Facebook page, a type="button" button that carries a
+// name or a value (the attributes a submit button sends with the form) is
+// read as a submit button; the press then sends the form's fields. Every
+// other button and every other site keeps its declared type.
+func siteAppButtonType(pageURL, kind, attrs string) string {
+	if kind != "button" {
+		return kind
+	}
+	u, err := url.Parse(strings.TrimSpace(pageURL))
+	if err != nil || u.Hostname() == "" || !browserFacebookPage(u, nil) {
+		return kind
+	}
+	if htmlAttrValue(htmlTagAttribute(attrs, "name")) == "" && htmlAttrValue(htmlTagAttribute(attrs, "value")) == "" {
+		return kind
+	}
+	return "submit"
+}
+
+// siteAppHomeRedirect sends the active site app's own Home link to the app's
+// start page. Instagram's signed-out root page (https://www.instagram.com/ and
+// the /?nb=l Home link of its bottom bar) is only a sign-up splash, while
+// Explore is the public page the app opens on: inside the Instagram app, Home
+// goes to Explore instead of the splash. Every other address and app is left
+// alone. Pure.
+func siteAppHomeRedirect(active, address string) string {
+	if active != siteAppIDInstagram {
+		return address
+	}
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Hostname() == "" {
+		return address
+	}
+	app, ok := siteAppForHost(u.Hostname())
+	if !ok || app.ID != siteAppIDInstagram {
+		return address
+	}
+	if u.Path != "" && u.Path != "/" {
+		return address
+	}
+	return app.Home
 }
 
 // siteAppNoteNavigation keeps or drops the container when the browser moves

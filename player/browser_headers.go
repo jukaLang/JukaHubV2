@@ -98,6 +98,17 @@ func browserFacebookPage(page, target *url.URL) bool {
 	return facebookHost(page) || (page == nil && facebookHost(target))
 }
 
+func browserInstagramPage(page, target *url.URL) bool {
+	instagramHost := func(u *url.URL) bool {
+		if u == nil {
+			return false
+		}
+		host := strings.ToLower(u.Hostname())
+		return host == "instagram.com" || strings.HasSuffix(host, ".instagram.com")
+	}
+	return instagramHost(page) || (page == nil && instagramHost(target))
+}
+
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 	browserChromeIdentity(h)
 	if browserFacebookPage(page, target) {

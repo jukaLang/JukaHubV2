@@ -985,17 +985,44 @@ lines never include the query string, where tokens and search terms live.
 Browser as a small container for one site. Find them on the Tabs Home **Main**
 tab and in **Start → Tools**.
 
-* Each app opens on its own start page: `https://www.instagram.com/` for
-  Instagram and `https://m.facebook.com/` for Facebook. mbasic now redirects to
-  Facebook's phone sign-in page, the same page www.facebook.com opens on a
-  phone. The home and Start menu use each site's own glyph: the Instagram
-  camera square and the Facebook "f".
+* Each app opens on its own start page: `https://www.instagram.com/explore/`
+  for Instagram and `https://m.facebook.com/` for Facebook. Instagram's root
+  page is a sign-up splash in the reader (its posts are built after a
+  sign-in), while Explore loads topics, profiles and reels without an account;
+  its Home, Direct, Reels and Profile links stay in the app. mbasic now
+  redirects to Facebook's phone sign-in page, the same page www.facebook.com
+  opens on a phone. The home and Start menu use each site's own glyph: the
+  Instagram camera square and the Facebook "f".
 * Facebook's sign-in page loads with the phone identity: the browser sends the
   Fetch Metadata headers Chrome sends (`Sec-Fetch-Mode: navigate` and its
   siblings), so the server does not answer with its "Error Facebook" page.
   The page shows its phone sign-in screen with the email and password fields.
-  Facebook signs in from page script, not from an HTML form, so this reader
-  cannot send the sign-in yet (see [What it cannot do](#what-it-cannot-do)).
+  Its page script points the form at an XHR-only address
+  (`/login/device-based/login/async/`), which answers a plain POST with a
+  script payload instead of a page. The reader sends the same fields to
+  Facebook's regular login address (`/login/device-based/regular/login/`, the
+  one its no-script form uses), so the server handles the sign-in and its
+  answer — the login page with its error, or the next page after a sign-in —
+  loads like any other page (`siteapps.go siteAppFormAction`).
+  The page writes its **Log in** button as `type="button"`, because its page
+  script sends the form, and the reader does not run a button's click handler.
+  The reader drew that button as a plain label, so the form had nothing to
+  press. Inside a Facebook form, a `type="button"` button that carries a
+  `name` or `value` is read as a submit button (`siteapps.go
+  siteAppButtonType`), so the page has three controls: email, password and
+  **Log in**. The press sends the typed fields, the page's hidden inputs and
+  the button's own name and value.
+* Instagram's sign-in page is built by its Bloks scripts as nested flex boxes.
+  Its language selector row carries a very large Bloks height, and the sign-in
+  card behind it says `flex-shrink:100`, so the reader shrank the card to a
+  thin column: the fields showed only “…” and **Log in** was a dot. The
+  reader's sheet for Instagram pages hides the language selector
+  (`webpage_adremove.go webInstagramCleanCSS`), and the card shows its two
+  fields, the blue **Log in** button, **Forgot password?** and **Create new
+  account**. The page has no `<form>`: **Log in**, **Forgot password?** and
+  **Create new account** are script-drawn `div` buttons, and the reader does
+  not press a script button. So the reader cannot sign in from this page yet;
+  the two fields accept typing.
 * Inside the container, requests for the site and its pictures and scripts,
   and the `navigator` identity page scripts read, are a phone's, so the site
   serves its mobile layout and its scripts take the phone path. Other pages
@@ -1008,12 +1035,17 @@ tab and in **Start → Tools**.
   the built page replaces it when the scripts finish.
 * **Home** in the Select menu returns to the app's start page while the page on
   screen belongs to the site. Opening a page on another site leaves the
-  container, and Home goes to the Browser home page again.
+  container, and Home goes to the Browser home page again. Inside the Instagram
+  app, the site's own **Home** link (its root page, a sign-up splash when
+  signed out) opens Explore instead (`siteapps.go siteAppHomeRedirect`), so the
+  page's bottom bar stays on content the reader can show.
 * After the first frame, a background task waits 4 seconds, then fetches each
   app's start page into the Browser page cache and HTTP cache, one at a time
-  and only while online. Each fetch has a 20-second limit. A page that
-  redirects off the site is not cached. Opening the app then shows the cached
-  start page at once.
+  and only while online. Each fetch has a 55-second limit, the same as opening
+  a site app page (the 20-second fetch timeout plus the 35-second script wait),
+  so a slow script pass still finishes into the cache. A page that redirects
+  off the site is not cached. Opening the app then shows the cached start page
+  at once.
 * Sign-ins stay in the Browser's normal cookie jar, so **Signed-in sites** and
   **Forget sign-ins** work as they do for other sites.
 
@@ -1160,7 +1192,13 @@ Google's `/url?q=`, Bing's `/ck/a?u=a1…` (the address in base64) and Yahoo's
 not told which result was chosen. Bing's hop is a script page this reader could
 not follow at all, so on Bing this is what makes a result open. A destination
 that is not an `http` or `https` page with a host (a `javascript:` link) is not
-followed, and a wrapped YouTube link still plays in Media.
+followed, and a wrapped YouTube link still plays in Media. Facebook's,
+Messenger's and Instagram's leaving-the-site hops (`l.facebook.com/l.php?u=`,
+`lm.facebook.com/l.php?u=`, `l.messenger.com/l.php?u=`, `l.instagram.com/?u=`)
+are unwrapped the same way, so a wrapped link opens the page it names instead
+of the site's script-drawn "Leaving Facebook" warning (`browser_facebook.go`).
+A `tg:` link (Telegram's "View in Telegram") stays in the page's link list so
+the browser hands it to the Telegram screen (`browser_telegram.go`).
 
 ## Taking a page elsewhere
 

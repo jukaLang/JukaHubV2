@@ -429,7 +429,9 @@ func brwSearchClickNext(raw string) string {
 	host := strings.ToLower(u.Hostname())
 	path := strings.TrimSuffix(u.Path, "/")
 	next := ""
-	switch {
+	switch social := brwSocialClickTarget(u); {
+	case social != "":
+		next = social
 	case brwHostIs(host, "duckduckgo.com") && path == "/l":
 		next = u.Query().Get("uddg")
 	case brwIsGoogleHost(host) && path == "/url":

@@ -4,10 +4,11 @@
  * once, then play() it any number of times at any volume and rate. The
  * runtime carries no general audio decoder, but the effects a game ships are
  * almost always plain RIFF/WAVE PCM, which is small enough to decode in a few
- * dozen lines, and their music is Ogg Vorbis, which src/oggvorbis.c decodes
- * with the vendored public-domain stb_vorbis. So this decodes either format
- * at load time into the mixer's own format — 48 kHz, stereo, signed 16-bit —
- * and then mixes every playing voice into that format.
+ * dozen lines, and their music is Ogg Vorbis (src/oggvorbis.c over the
+ * vendored public-domain stb_vorbis) or MP3 (src/mp3dec.c over the vendored
+ * public-domain dr_mp3). So this decodes any of the three formats at load time
+ * into the mixer's own format — 48 kHz, stereo, signed 16-bit — and then mixes
+ * every playing voice into that format.
  *
  * The output is the same path the OpenSL ES engine uses: ALSA's "default"
  * device through dlopen("libasound.so.2"). Without ALSA (a desktop host, or a
@@ -34,10 +35,10 @@
  * than the longest piece any shipped title carries. */
 #define APAK_WAVMIX_MAX_MUSIC_FRAMES (APAK_WAVMIX_RATE * 180)
 
-/* Decode RIFF/WAVE bytes or an Ogg Vorbis stream into a mixable sample.
- * Returns a sample id > 0, or 0 when the bytes are neither a PCM WAV this
- * decoder reads nor a Vorbis stream (a longer track than the music cap is
- * decoded up to the cap and still loads). */
+/* Decode RIFF/WAVE bytes, an Ogg Vorbis stream or an MP3 stream into a
+ * mixable sample. Returns a sample id > 0, or 0 when the bytes are none of
+ * those three formats (a longer track than the music cap is decoded up to
+ * the cap and still loads). */
 int apak_wavmixLoadMemory(const void *data, size_t len);
 
 /* Start a voice for a sample. left/right are clamped to 0..1, rate to

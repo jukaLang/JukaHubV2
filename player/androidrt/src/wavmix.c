@@ -1,9 +1,10 @@
 /* wavmix.c — decode a title's samples and mix them for SoundPool/MediaPlayer.
  *
  * See wavmix.h for what this is and why. The short version: SoundPool's
- * effects are WAV and its music is Ogg Vorbis, so those two decoders plus a
- * voice mixer are all that stands between a title's audio calls and real
- * sound on the handheld. The
+ * effects are WAV and its music is Ogg Vorbis or MP3 (the three decoders:
+ * RIFF/WAVE here, stb_vorbis in oggvorbis.c, dr_mp3 in mp3dec.c), so those
+ * decoders plus a voice mixer are all that stands between a title's audio
+ * calls and real sound on the handheld. The
  * output is ALSA's "default" device through dlopen("libasound.so.2") — the
  * same device the OpenSL ES engine writes to — and without ALSA the mixer
  * paces silently at the right rate, so behaviour is identical on a host.
@@ -17,6 +18,7 @@
 #include <time.h>
 
 #include "dlport.h"
+#include "mp3dec.h"
 #include "oggvorbis.h"
 #include "wavmix.h"
 
@@ -203,12 +205,13 @@ static double clampRate(double v) {
 int apak_wavmixLoadMemory(const void *data, size_t len) {
     int16_t *pcm = NULL;
     int frames = 0, i;
-    /* WAV first (effects), then Vorbis (music) — both land in the same
+    /* WAV first (effects), then Vorbis, then MP3 — all land in the same
      * 48 kHz stereo buffer every voice plays from, so an engine cannot tell
      * which decoder produced a sample. */
     if (!data || !len) return 0;
     if (!decodeWav((const unsigned char *)data, len, &pcm, &frames) &&
-        !apak_oggDecode(data, len, &pcm, &frames))
+        !apak_oggDecode(data, len, &pcm, &frames) &&
+        !apak_mp3Decode(data, len, &pcm, &frames))
         return 0;
     alsaInit();
     pthread_mutex_lock(&g_mu);

@@ -42,7 +42,9 @@ package main
 //
 // It also reads Menu held alone, without taking the pad, for Hold Menu:
 // screenshot (menushot.go): the game keeps Menu (its menu still opens), and
-// the screen read at the press is saved when the hold lands. Select + R1
+// the screen read at the press is saved when the hold lands. JukaHub's PPSSPP
+// 2.0 build leaves Menu to the OS and opens its pause menu on SIGUSR2, which
+// is sent when Menu goes down (ppsspp_menu_signal.go). Select + R1
 // pressed together saves the screen at once, read the moment the pair is
 // down (Select + R1: screenshot, menushot.go); the game sees that press too.
 //
@@ -521,6 +523,13 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			}
 			s.shotKey(ev.Code, down)
 			s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
+			if ev.Code == evdevBtnMode && down {
+				// JukaHub's PPSSPP 2.0 build leaves Menu (SDL's Guide button)
+				// to the OS and opens its pause menu on SIGUSR2: sent after the
+				// press's screen read (shotKey), so a held Menu saves the
+				// game's picture (ppsspp_menu_signal.go).
+				ppssppPauseMenuSignal()
+			}
 		}
 		if !s.held || down == was {
 			return

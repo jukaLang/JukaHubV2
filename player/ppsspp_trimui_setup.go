@@ -17,7 +17,10 @@ import (
 // NKCODE_BACK (4), so Menu opens PPSSPP's pause menu, whose Exit comes back to
 // JukaHub (--pause-menu-exit). It was 10-109 (KEYCODE_BUTTON_SELECT), a code
 // the SDL front end never sends, so nothing on the pad paused the game or left
-// it (Juka, 2026-11-15: "the screen went black and I had to restart").
+// it (Juka, 2026-11-15: "the screen went black and I had to restart"). The
+// 1.20.3 builds read it; JukaHub's PPSSPP 2.0 build is compiled with
+// HANDHELD_SIGNALS, leaves the Guide button to the OS and opens its pause menu
+// on SIGUSR2, which JukaHub sends when Menu goes down (ppsspp_menu_signal.go).
 var ppssppTrimuiButtons = [...]struct{ key, mapping string }{
 	{"Up", "10-19"}, {"Down", "10-20"}, {"Left", "10-21"}, {"Right", "10-22"},
 	{"Circle", "10-190"}, {"Cross", "10-189"}, {"Square", "10-191"}, {"Triangle", "10-188"},

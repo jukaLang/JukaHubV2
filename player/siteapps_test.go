@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -145,8 +144,8 @@ func TestSiteAppScriptEnvironment(t *testing.T) {
 }
 
 func TestSiteAppContainerHome(t *testing.T) {
-	app, ok := siteAppContainerHome(siteAppIDInstagram, "https://www.instagram.com/explore/")
-	if !ok || app.ID != siteAppIDInstagram || app.Home != "https://www.instagram.com/" {
+	app, ok := siteAppContainerHome(siteAppIDInstagram, "https://www.instagram.com/reels/")
+	if !ok || app.ID != siteAppIDInstagram || app.Home != "https://www.instagram.com/explore/" {
 		t.Errorf("container home in Instagram = %+v, %v", app, ok)
 	}
 	if _, ok := siteAppContainerHome(siteAppIDFacebook, "https://www.instagram.com/"); ok {
@@ -160,6 +159,30 @@ func TestSiteAppContainerHome(t *testing.T) {
 	}
 	if _, ok := siteAppContainerHome("unknown", "https://www.instagram.com/"); ok {
 		t.Errorf("unknown active container returned a home")
+	}
+}
+
+func TestSiteAppHomeRedirect(t *testing.T) {
+	tests := []struct {
+		name, active, address, want string
+	}{
+		{"Instagram Home link opens Explore", siteAppIDInstagram, "https://www.instagram.com/?nb=l", "https://www.instagram.com/explore/"},
+		{"Instagram root opens Explore", siteAppIDInstagram, "https://www.instagram.com/", "https://www.instagram.com/explore/"},
+		{"Instagram subdomain root opens Explore", siteAppIDInstagram, "https://m.instagram.com/", "https://www.instagram.com/explore/"},
+		{"Instagram Explore stays", siteAppIDInstagram, "https://www.instagram.com/explore/", "https://www.instagram.com/explore/"},
+		{"Instagram login stays", siteAppIDInstagram, "https://www.instagram.com/accounts/login/", "https://www.instagram.com/accounts/login/"},
+		{"Instagram reels stay", siteAppIDInstagram, "https://www.instagram.com/reels/", "https://www.instagram.com/reels/"},
+		{"Facebook root stays", siteAppIDFacebook, "https://m.facebook.com/", "https://m.facebook.com/"},
+		{"ordinary browser root stays", "", "https://www.instagram.com/", "https://www.instagram.com/"},
+		{"another site stays", siteAppIDInstagram, "https://example.com/", "https://example.com/"},
+		{"unparseable address stays", siteAppIDInstagram, "not a url", "not a url"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := siteAppHomeRedirect(tc.active, tc.address); got != tc.want {
+				t.Errorf("siteAppHomeRedirect(%q, %q) = %q, want %q", tc.active, tc.address, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -186,6 +209,148 @@ func TestSiteAppStartAddress(t *testing.T) {
 	}
 	if got := siteAppStartAddress(app, ""); got != app.Home {
 		t.Errorf("start address empty = %q, want %q", got, app.Home)
+	}
+}
+
+func TestSiteAppFormAction(t *testing.T) {
+	tests := []struct {
+		name, base, action, want string
+	}{
+		{
+			name:   "Facebook script-only login posts to the regular login",
+			base:   "https://m.facebook.com/",
+			action: "/login/device-based/login/async/?refsrc=deprecated&lwv=100",
+			want:   "https://m.facebook.com/login/device-based/regular/login/?refsrc=deprecated&lwv=100",
+		},
+		{
+			name:   "absolute Facebook login address",
+			base:   "https://www.facebook.com/",
+			action: "https://www.facebook.com/login/device-based/login/async/",
+			want:   "https://www.facebook.com/login/device-based/regular/login/",
+		},
+		{
+			name:   "another Facebook form is left alone",
+			base:   "https://m.facebook.com/",
+			action: "/search/top/",
+			want:   "https://m.facebook.com/search/top/",
+		},
+		{
+			name:   "the same path on another site is left alone",
+			base:   "https://example.com/",
+			action: "/login/device-based/login/async/",
+			want:   "https://example.com/login/device-based/login/async/",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			nav, err := browserFormNavigation(webForm{Action: tc.action, Method: http.MethodPost}, tc.base,
+				url.Values{"email": {"user@example.com"}, "pass": {"secret"}})
+			if err != nil {
+				t.Fatalf("browserFormNavigation: %v", err)
+			}
+			if nav.URL != tc.want {
+				t.Errorf("form action %q -> %q, want %q", tc.action, nav.URL, tc.want)
+			}
+			body := string(nav.Body)
+			if !strings.Contains(body, "email=user%40example.com") || !strings.Contains(body, "pass=secret") {
+				t.Errorf("form body = %q, want the typed sign-in fields", body)
+			}
+		})
+	}
+}
+
+func TestSiteAppButtonType(t *testing.T) {
+	login := `type="button" name="login" value="Log in"`
+	tests := []struct {
+		name, pageURL, kind, attrs, want string
+	}{
+		{"Facebook login button becomes a submit button", "https://m.facebook.com/login/?refsrc=deprecated", "button", login, "submit"},
+		{"Facebook value-only button becomes a submit button", "https://m.facebook.com/login/", "button", `type="button" value="Log in"`, "submit"},
+		{"Facebook unnamed script button keeps its type", "https://m.facebook.com/login/", "button", `type="button" aria-label="Menu"`, "button"},
+		{"Facebook submit button is unchanged", "https://m.facebook.com/login/", "submit", login, "submit"},
+		{"Facebook reset button is unchanged", "https://m.facebook.com/login/", "reset", login, "reset"},
+		{"Instagram button is unchanged", "https://www.instagram.com/accounts/login/", "button", login, "button"},
+		{"another site keeps its button", "https://example.com/login", "button", login, "button"},
+		{"empty address keeps its button", "", "button", login, "button"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := siteAppButtonType(tc.pageURL, tc.kind, tc.attrs); got != tc.want {
+				t.Errorf("siteAppButtonType(%q, %q) = %q, want %q", tc.pageURL, tc.kind, got, tc.want)
+			}
+		})
+	}
+}
+
+// siteAppFacebookLoginHTML is the form Facebook's phone login page draws: the
+// Log in button is type="button" because page script posts the form.
+const siteAppFacebookLoginHTML = `<form method="post" action="/login/device-based/login/async/?refsrc=deprecated&amp;lwv=100" id="login_form">
+<input type="hidden" name="lsd" value="AVabc">
+<input type="text" name="email" id="m_login_email">
+<input type="password" name="pass" id="m_login_password">
+<button type="button" name="login" value="Log in" data-sigil="touchable login_button_block m_login_button">Log in</button>
+<button type="button" aria-label="Menu"></button>
+</form>`
+
+func TestSiteAppFacebookLoginButton(t *testing.T) {
+	const variable = "siteapp_fb_login_button_test"
+	parse := func(pageURL string) []*webControl {
+		doc := parseWebPage(siteAppFacebookLoginHTML, "", pageURL)
+		if doc == nil {
+			t.Fatal("login form did not parse")
+		}
+		setBrowserDocument(variable, doc)
+		t.Cleanup(func() { setBrowserDocument(variable, nil) })
+		return browserFormControls(Element{Variable: variable})
+	}
+
+	var submit *webControl
+	var fields []*webControl
+	for _, ctrl := range parse("https://m.facebook.com/login/?refsrc=deprecated&lwv=100") {
+		switch ctrl.Kind {
+		case "submit":
+			submit = ctrl
+		case "text":
+			fields = append(fields, ctrl)
+		}
+	}
+	if submit == nil {
+		t.Fatalf("Facebook Log in button is not a form control")
+	}
+	if submit.Name != "login" || submit.Value != "Log in" || strings.TrimSpace(submit.Display()) != "Log in" {
+		t.Errorf("Log in control = name %q value %q label %q", submit.Name, submit.Value, submit.Display())
+	}
+	if !strings.EqualFold(submit.Form.Method, http.MethodPost) || submit.Form.Action != "/login/device-based/login/async/?refsrc=deprecated&lwv=100" {
+		t.Errorf("Log in control form = %+v", submit.Form)
+	}
+	if len(fields) != 2 {
+		t.Fatalf("login text fields = %d, want email and pass", len(fields))
+	}
+	// Pressing the button sends its own name and value with the typed fields.
+	values := url.Values{"login": {submit.Value}, "email": {"user@example.com"}, "pass": {"secret"}}
+	nav, err := browserFormNavigation(submit.Form, "https://m.facebook.com/login/", values)
+	if err != nil {
+		t.Fatalf("browserFormNavigation: %v", err)
+	}
+	if nav.URL != "https://m.facebook.com/login/device-based/regular/login/?refsrc=deprecated&lwv=100" {
+		t.Errorf("Log in press URL = %q", nav.URL)
+	}
+	if body := string(nav.Body); !strings.Contains(body, "login=Log+in") || !strings.Contains(body, "email=user%40example.com") || !strings.Contains(body, "pass=secret") {
+		t.Errorf("Log in press body = %q", body)
+	}
+
+	// The same type="button" button on another site is still only a label.
+	for _, ctrl := range parse("https://example.com/login") {
+		if ctrl.Kind == "submit" {
+			t.Errorf("another site's type=button button became a submit control: %+v", ctrl)
+		}
+	}
+}
+
+func TestSiteAppPrecacheTimeoutCoversScripts(t *testing.T) {
+	want := textBrowserFetchTimeout + siteAppScriptWait
+	if siteAppPrecacheTimeout < want {
+		t.Errorf("siteAppPrecacheTimeout = %v, want at least %v (fetch timeout plus site app script wait)", siteAppPrecacheTimeout, want)
 	}
 }
 
@@ -310,5 +475,45 @@ func TestSiteAppEntriesOnHomeAndStartMenu(t *testing.T) {
 			missing = append(missing, ref)
 		}
 		t.Errorf("Main tab is missing site app items: %s", strings.Join(missing, ", "))
+	}
+}
+
+func TestBrowserInstagramPageHosts(t *testing.T) {
+	cases := []struct {
+		address string
+		want    bool
+	}{
+		{"https://www.instagram.com/accounts/login/", true},
+		{"https://instagram.com/", true},
+		{"https://notinstagram.com/", false},
+		{"https://example.com/", false},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.address)
+		if err != nil {
+			t.Fatalf("parse %q: %v", tc.address, err)
+		}
+		if got := browserInstagramPage(u, nil); got != tc.want {
+			t.Errorf("browserInstagramPage(%q) = %v, want %v", tc.address, got, tc.want)
+		}
+	}
+}
+
+func TestWebReaderCleanCSSInstagram(t *testing.T) {
+	// Instagram's script-built sign-in page crushes its sign-in card into a
+	// thin column behind the language selector; the reader's sheet hides the
+	// selector on Instagram pages only (webpage_adremove.go).
+	const rule = `div[aria-label^="Select language"]{display:none !important}`
+	got := webReaderCleanCSS("https://www.instagram.com/accounts/login/")
+	if !strings.Contains(got, rule) {
+		t.Errorf("Instagram page sheet is missing the sign-in selector rule: %q", got)
+	}
+	if strings.Contains(got, webFacebookCleanCSS) {
+		t.Errorf("Instagram page sheet carries Facebook's rules")
+	}
+	for _, address := range []string{"https://www.facebook.com/", "https://example.com/"} {
+		if strings.Contains(webReaderCleanCSS(address), rule) {
+			t.Errorf("%s: sheet carries Instagram's rule", address)
+		}
 	}
 }
