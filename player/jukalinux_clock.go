@@ -37,6 +37,7 @@ func jlxClockOpenFrom(src string) {
 	jlx.clockReturn = src
 	now := shotClock(time.Now())
 	jlx.clockOpen = true
+	jlxQuickLookReset()
 	jlx.clockYear, jlx.clockMonth = now.Year(), now.Month()
 	jlx.startOpen = false
 	jlx.taskbarMenu = false

@@ -723,6 +723,8 @@ func jlxNavScope() func(string) bool {
 		return func(string) bool { return true }
 	case jlx.pendingApp != nil:
 		prefix = "confirm:"
+	case jlx.quickLook.open:
+		prefix = "ql:"
 	case jlx.clockOpen:
 		prefix = "clock:"
 	case jlx.notifyPanel:
@@ -952,6 +954,7 @@ func jlxOpenMode(config *Config, mode string, boot bool) {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.pendingApp = nil
 	jlx.notice = ""
 	jlxInputReset()
@@ -1014,6 +1017,7 @@ func jlxClose(config *Config) {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.pendingApp = nil
 	jlx.kb.active = false
 	jlxInputReset()
@@ -1047,6 +1051,7 @@ func jlxDesktopStart(config *Config) {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.taskView = false
 	jlx.workspace = 0
 	jlx.kb.active = false
@@ -1161,6 +1166,7 @@ func jlxSignOut(config *Config) {
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.controlCenter = false
 	jlx.notifyPanel = false
 	jlx.taskView = false
@@ -1283,6 +1289,7 @@ func jlxToggleStart(config *Config) {
 	jlx.controlCenter = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.taskView = false
 	jlx.switcher.open = false
 	jlxAdjustEnd(false)
@@ -2087,6 +2094,9 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 		}
 		if jlx.clockOpen {
 			jlxDrawClock(r, config, L)
+		}
+		if jlx.quickLook.open {
+			jlxDrawQuickLook(r, config, L)
 		}
 		if jlx.switcher.open {
 			jlxDrawSwitcher(r, config, L)

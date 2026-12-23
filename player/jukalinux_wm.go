@@ -524,6 +524,9 @@ func jlxWinClose(w *jlxWindow, config *Config) {
 	if w.kind == jlxWinView {
 		jlxViewRelease()
 	}
+	if jlx.quickLook.win == w.id {
+		jlxQuickLookReset()
+	}
 	jlxWinRemove(w)
 	PlayBackSound()
 }
@@ -1112,6 +1115,7 @@ func jlxMenuOpen(title string, x, y int32, items []jlxMenuItem) {
 		return
 	}
 	jlx.menu = jlxMenu{open: true, title: title, x: x, y: y, items: items}
+	jlxQuickLookReset()
 	jlx.startOpen = false
 	jlx.taskbarMenu = false
 	jlx.controlCenter = false
@@ -1148,6 +1152,10 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 				jlx.focusID = jlxWinID(w, "in")
 			}})
 		}
+	case w.kind == jlxWinCalc && w.calc != nil:
+		if len(w.calc.history) > 0 {
+			items = append(items, jlxMenuItem{label: "History", icon: "list", act: func(*Config) { jlxCalcHistoryMenu(w) }})
+		}
 	case w.kind == jlxWinEdit && w.edit != nil:
 		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
 	case w.kind == jlxWinFiles && w.files != nil:
@@ -1159,6 +1167,7 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 			jlxMenuItem{label: "New file", icon: "edit", act: func(c *Config) { jlxOpenEditorIn(c, dir) }},
 		)
 		if entry, ok := jlxFilesFocusedEntry(w); ok {
+			items = append(items, jlxMenuItem{label: "Quick Look", icon: "search", act: func(*Config) { jlxQuickLookOpen(w, entry) }})
 			items = append(items, jlxMenuItem{label: "Actions", icon: "files", act: func(*Config) {
 				jlxFilesMenu(w, entry, x, y)
 			}})

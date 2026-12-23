@@ -30,7 +30,7 @@ import (
 // jlxModalOpen reports whether one of the shell's own menus or cards is in
 // front of the windows.
 func jlxModalOpen() bool {
-	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.clockOpen || jlx.taskView || jlx.notifyPanel || jlx.controlCenter || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0
+	return jlx.startOpen || jlx.taskbarMenu || jlx.menu.open || jlx.clockOpen || jlx.taskView || jlx.notifyPanel || jlx.controlCenter || jlx.pendingApp != nil || jlx.switcher.open || jlx.adjust.win != 0 || jlx.quickLook.open
 }
 
 // jlxInputWindow is the window that takes keys and pad buttons right now:
@@ -143,6 +143,23 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 				return true
 			}
 		}
+		// Quick Look is modal too: Space or Esc closes it, the arrows and
+		// Enter work its two buttons, and nothing else gets through.
+		if jlx.quickLook.open {
+			switch sym {
+			case sdl.K_ESCAPE, sdl.K_SPACE:
+				if e.Repeat == 0 {
+					jlxQuickLookClose()
+				}
+			case sdl.K_LEFT, sdl.K_UP:
+				jlxMoveFocusIn(-1, 0, jlxNavScope())
+			case sdl.K_RIGHT, sdl.K_DOWN, sdl.K_TAB:
+				jlxMoveFocusIn(1, 0, jlxNavScope())
+			case sdl.K_RETURN, sdl.K_KP_ENTER:
+				jlxActivateFocused(config)
+			}
+			return true
+		}
 		// The Task view is modal: its cards take the D-pad, Enter and Delete,
 		// and the window shortcuts wait until it closes.
 		if jlx.taskView {
@@ -251,6 +268,13 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 		// A number after Super goes straight to that workspace; the chords
 		// come before the snap shortcuts so a Super+Ctrl arrow switches
 		// workspace, not the window.
+		// Super+Shift+3, as on a Mac: a screenshot, not workspace 3.
+		case gui && shift && sym == sdl.K_3:
+			if e.Repeat == 0 {
+				screenshotRequested = true
+				frameMarkDirty()
+			}
+			return true
 		case gui && sym >= sdl.K_1 && sym <= sdl.K_4:
 			jlxWorkspaceGo(int(sym - sdl.K_1))
 			return true
@@ -855,8 +879,8 @@ func jlxPadDown(e *sdl.ControllerButtonEvent, config *Config) {
 // highlight is on, which is how a pad closes, moves or pins something without
 // leaving Start.
 func jlxPadMenuButton(config *Config, w *jlxWindow) {
-	if jlx.screen != jlxScreenDesktop || jlx.clockOpen {
-		// The clock card has no menu of its own; X does nothing there.
+	if jlx.screen != jlxScreenDesktop || jlx.clockOpen || jlx.quickLook.open {
+		// The clock and Quick Look cards have no menu of their own.
 		return
 	}
 	if jlx.notifyPanel {
@@ -1604,6 +1628,8 @@ func jlxBack(config *Config) {
 		jlxControlCenterClose()
 	case jlx.clockOpen:
 		jlxClockClose()
+	case jlx.quickLook.open:
+		jlxQuickLookClose()
 	case jlx.taskView:
 		jlxTaskViewClose()
 	case jlx.switcher.open:

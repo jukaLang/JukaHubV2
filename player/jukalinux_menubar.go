@@ -290,6 +290,7 @@ func jlxControlCenterOpen() {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.taskView = false
 	jlx.switcher.open = false
 	jlx.adjust = jlxAdjust{}
