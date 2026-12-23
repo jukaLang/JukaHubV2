@@ -587,20 +587,27 @@ func parseHexColor(s string) (sdl.Color, bool) {
 // value wins over a non-string one when both spellings are present, because the
 // string form is the real value.
 func customValue(m map[string]interface{}, name string) (interface{}, bool) {
+	if m == nil {
+		return nil, false
+	}
 	if v, ok := m[name]; ok {
 		return v, true
 	}
+	var fallback interface{}
+	hasFallback := false
 	for k, v := range m {
 		if strings.EqualFold(k, name) {
 			if _, isStr := v.(string); isStr {
 				return v, true
 			}
+			if !hasFallback {
+				fallback = v
+				hasFallback = true
+			}
 		}
 	}
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return v, true
-		}
+	if hasFallback {
+		return fallback, true
 	}
 	return nil, false
 }

@@ -78,6 +78,11 @@ func noteAwayEvent(kind, title string) {
 	if strings.TrimSpace(kind) == "" {
 		return
 	}
+	// Fast path: no screen-taking child means nothing is recorded. Check before
+	// taking the ledger lock so the common (hub on screen) case stays lock-free.
+	if !gameScreenSuspended() {
+		return
+	}
 	whileAway.mu.Lock()
 	defer whileAway.mu.Unlock()
 	if !gameScreenSuspended() {

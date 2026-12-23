@@ -1271,6 +1271,7 @@ type recentGame struct {
 	System   string    `json:"system"`
 	Title    string    `json:"title"`
 	PlayedAt time.Time `json:"played_at"`
+	Hidden   bool      `json:"-"`
 }
 
 var (

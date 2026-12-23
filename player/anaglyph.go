@@ -28,9 +28,8 @@ func machinesAnaglyphEnabled(config *Config) bool {
 	}
 	v, ok := config.Variables.Custom["machinesAnaglyph3d"]
 	if !ok {
-		// Default on so Machines renders in anaglyph even when the whole-UI
-		// toggle is off.
-		return true
+		// Default off: 3D anaglyph is opt-in.
+		return false
 	}
 	b, _ := v.(bool)
 	return b
@@ -39,7 +38,7 @@ func machinesAnaglyphEnabled(config *Config) bool {
 // anaglyphBegin switches rendering to an off-screen texture when 3D is on,
 // so the frame can be composited as red-cyan later.
 func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
-	if !anaglyphEnabled(config) {
+	if !anaglyphEnabled(config) || screenWidth <= 0 || screenHeight <= 0 {
 		// Make sure no stale texture target survives when 3D is off.
 		if renderer != nil {
 			_ = renderer.SetRenderTarget(nil)
@@ -59,24 +58,61 @@ func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
 		tex, err := renderer.CreateTexture(sdl.PIXELFORMAT_ARGB8888, sdl.TEXTUREACCESS_TARGET, screenWidth, screenHeight)
 		if err != nil {
 			logWarn("anaglyph", "texture create failed: %v", err)
+			// Self-heal: disable anaglyph so the UI keeps rendering normally.
+			if config != nil {
+				if config.Variables.Custom == nil {
+					config.Variables.Custom = map[string]interface{}{}
+				}
+				config.Variables.Custom["anaglyph3d"] = false
+			}
+			anaglyphCleanup()
+			if renderer != nil {
+				_ = renderer.SetRenderTarget(nil)
+			}
 			return
 		}
 		anaglyphTex = tex
 	}
 	if err := renderer.SetRenderTarget(anaglyphTex); err != nil {
 		logWarn("anaglyph", "set target failed: %v", err)
+		// Do not leave a render target set; fall back to normal rendering.
+		_ = renderer.SetRenderTarget(nil)
+		anaglyphTex.Destroy()
+		anaglyphTex = nil
 	}
 }
 
 // anaglyphEnd composites the captured frame into red/cyan anaglyph channels.
 func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
-	if !anaglyphEnabled(config) {
+	if !anaglyphEnabled(config) || screenWidth <= 0 || screenHeight <= 0 {
+		if renderer != nil {
+			_ = renderer.SetRenderTarget(nil)
+		}
 		return
 	}
 	if anaglyphTex == nil {
+		if renderer != nil {
+			_ = renderer.SetRenderTarget(nil)
+		}
+		// Texture missing while enabled: turn off to avoid a stuck black screen.
+		if config != nil && anaglyphEnabled(config) {
+			if config.Variables.Custom == nil {
+				config.Variables.Custom = map[string]interface{}{}
+			}
+			config.Variables.Custom["anaglyph3d"] = false
+			anaglyphCleanup()
+		}
 		return
 	}
 	if err := renderer.SetRenderTarget(nil); err != nil {
+		logWarn("anaglyph", "reset target failed: %v", err)
+		if config != nil {
+			if config.Variables.Custom == nil {
+				config.Variables.Custom = map[string]interface{}{}
+			}
+			config.Variables.Custom["anaglyph3d"] = false
+		}
+		anaglyphCleanup()
 		return
 	}
 	renderer.SetDrawColor(0, 0, 0, 255)

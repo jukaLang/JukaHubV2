@@ -466,17 +466,17 @@ func clearAvailableUpdate() {
 
 // availableUpdateTag returns the advertised release tag, if any.
 func availableUpdateTag() string {
-	patchStateMu.Lock()
-	defer patchStateMu.Unlock()
+	patchStateMu.RLock()
+	defer patchStateMu.RUnlock()
 	return patchState.AvailableUpdateTag
 }
 
 // availableUpdateLabel is the short human label for an advertised release
 // ("2026-10-18", falling back to the tag).
 func availableUpdateLabel() string {
-	patchStateMu.Lock()
+	patchStateMu.RLock()
 	tag, at := patchState.AvailableUpdateTag, patchState.AvailableUpdateAt
-	patchStateMu.Unlock()
+	patchStateMu.RUnlock()
 	if t, ok := parseReleaseTimestamp(at); ok {
 		return t.Format("2006-01-02")
 	}

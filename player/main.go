@@ -4463,6 +4463,9 @@ func main() {
 			// usual cadence; a press raised a dirty flag above and draws at
 			// once, and the 1 Hz safety redraw catches everything else. No GL
 			// comes after this point on this path, so a sleep may park now.
+			// Drop any render target anaglyph left set so a later path never
+			// draws into the texture.
+			_ = renderer.SetRenderTarget(nil)
 			panelPaintEnd()
 			powerKeyTick(config, false)
 			hwKeysTick(config, false)
@@ -5046,6 +5049,7 @@ func main() {
 			continue
 		}
 		anaglyphEnd(renderer, config)
+		renderer.Present()
 		panelPaintEnd()
 		// Measured after Present, so the idle delay at the end of the loop is
 		// not counted as frame cost — and tagged with why it was drawn, so the

@@ -1094,7 +1094,7 @@ func (machinesScene) render(r *sdl.Renderer, c *Config) bool {
 		renderMachines(r, c)
 		return true
 	}
-	if !machinesAnaglyphEnabled(c) {
+	if !machinesAnaglyphEnabled(c) || screenWidth <= 0 || screenHeight <= 0 {
 		renderMachines(r, c)
 		return true
 	}

@@ -19188,6 +19188,7 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/util/ArrayList", "java/util/RandomAccess" },
     { "java/util/LinkedList", "java/util/List" },
     { "java/util/LinkedList", "java/util/Deque" },
+    { "java/util/LinkedList", "java/util/AbstractSequentialList" },
     { "java/util/HashSet", "java/util/Set" },
     { "java/util/EnumSet", "java/util/Set" },
     { "java/util/LinkedHashSet", "java/util/Set" },
