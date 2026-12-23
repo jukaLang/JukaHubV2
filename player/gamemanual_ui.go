@@ -112,6 +112,22 @@ func init() {
 	})
 }
 
+// manProgressLabel returns the remembered reading progress for the game's first
+// manual or guide, so the Manual row can show "Page 12 of 48".
+func manProgressLabel(docs []manDoc) string {
+	for _, d := range docs {
+		if label := readerProgressLabel(d.Path); label != "" {
+			return label
+		}
+		for _, p := range d.Pages {
+			if label := readerProgressLabel(p); label != "" {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
 // manMoreRow is the More sheet's row: every game with a file has one.
 func manMoreRow(game libraryGame) (string, string, bool) {
 	if !manGameHasFile(game) {
@@ -122,9 +138,17 @@ func manMoreRow(game libraryGame) (string, string, bool) {
 	case !known:
 		return "Manual & guide", "Controls · looking for manuals…", true
 	case len(docs) == 1:
-		return "Manual & guide", "Controls · 1 document", true
+		detail := "Controls · 1 document"
+		if p := manProgressLabel(docs); p != "" {
+			detail += " · " + p
+		}
+		return "Manual & guide", detail, true
 	case len(docs) > 1:
-		return "Manual & guide", "Controls · " + strconv.Itoa(len(docs)) + " documents", true
+		detail := "Controls · " + strconv.Itoa(len(docs)) + " documents"
+		if p := manProgressLabel(docs); p != "" {
+			detail += " · " + p
+		}
+		return "Manual & guide", detail, true
 	}
 	return "Manual & guide", "Controls · add a manual or guide", true
 }

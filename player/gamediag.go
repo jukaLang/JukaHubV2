@@ -2544,14 +2544,106 @@ func gameDiagPortRetargetNote(inst, dir string) string {
 	}
 	where := gameDiagPortCardPath(dir)
 	base := filepath.Base(dir)
-	if where == "" || base == "" || base == "." || base == string(filepath.Separator) || strings.Contains(inst, where) {
+	if where == "" || base == "" || base == "." || base == string(filepath.Separator) || gameDiagPortRetargetContains(inst, where) {
 		return inst
 	}
 	const mark = "\x00"
-	for _, p := range []string{"/roms/ports/" + base, "/ports/" + base, "roms/ports/" + base, "ports/" + base} {
-		inst = strings.ReplaceAll(inst, p, mark)
+	// Longer, more specific prefixes come first so a folder such as
+	// romsData/ports/<name> is replaced whole instead of being split by the
+	// shorter generic "/ports/<name>" pattern (which would leave a broken
+	// path such as "romsDataData/ports/<name>"). A generic pattern is only
+	// applied where it is not part of a longer path name: the character before
+	// it must not be a path-name character, so "romsData/ports/<name>" is
+	// never touched by the "/ports/<name>" rule.
+	patterns := []string{
+		"/romsData/ports/" + base,
+		"romsData/ports/" + base,
+		"/roms/ports/" + base,
+		"roms/ports/" + base,
+		"/roms2/ports/" + base,
+		"roms2/ports/" + base,
+		"/ports/" + base,
+		"ports/" + base,
+	}
+	for _, p := range patterns {
+		inst = gameDiagPortRetargetReplace(inst, p, mark)
 	}
 	return strings.ReplaceAll(inst, mark, where)
+}
+
+// gameDiagPortRetargetContains reports whether path already appears in inst as
+// a standalone path token, so an already-retargeted note is not retargeted
+// again. A boundary check keeps "Data/ports/gta3" from matching inside
+// "romsData/ports/gta3".
+func gameDiagPortRetargetContains(inst, path string) bool {
+	if path == "" {
+		return false
+	}
+	i := 0
+	for {
+		j := strings.Index(inst[i:], path)
+		if j < 0 {
+			return false
+		}
+		j += i
+		// Left boundary: start or a non-path-name character before.
+		leftBoundary := j == 0
+		if !leftBoundary {
+			prev := inst[j-1]
+			if prev == ' ' || prev == '"' || prev == '\'' || prev == '(' || prev == ',' ||
+				prev == '\n' || prev == '\t' || prev == ':' {
+				leftBoundary = true
+			}
+		}
+		// Right boundary: end or a non-path-name character after.
+		rightIdx := j + len(path)
+		rightBoundary := rightIdx >= len(inst)
+		if !rightBoundary {
+			c := inst[rightIdx]
+			if c == ' ' || c == '"' || c == '\'' || c == ')' || c == ',' || c == '.' ||
+				c == '\n' || c == '\t' || c == ':' {
+				rightBoundary = true
+			}
+		}
+		if leftBoundary && rightBoundary {
+			return true
+		}
+		i = j + 1
+	}
+}
+
+// gameDiagPortRetargetReplace replaces every occurrence of p in inst with
+// repl, but only where p is not embedded in a longer path token: the byte
+// before p must not be a letter, digit, underscore or hyphen. This keeps a
+// generic "/ports/<name>" rule from corrupting "romsData/ports/<name>".
+func gameDiagPortRetargetReplace(inst, p, repl string) string {
+	if p == "" || !strings.Contains(inst, p) {
+		return inst
+	}
+	var b strings.Builder
+	i := 0
+	for {
+		j := strings.Index(inst[i:], p)
+		if j < 0 {
+			b.WriteString(inst[i:])
+			break
+		}
+		j += i
+		// Boundary check: do not replace inside a longer token.
+		if j > 0 {
+			prev := inst[j-1]
+			if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') ||
+				(prev >= '0' && prev <= '9') || prev == '_' || prev == '-' || prev == '/' {
+				b.WriteString(inst[i : j+len(p)])
+				i = j + len(p)
+				continue
+			}
+		}
+		b.WriteString(inst[i:j])
+		b.WriteString(repl)
+		i = j + len(p)
+	}
+	return b.String()
 }
 
 // gameDiagPortLaunchReport is the launch card's report for a port: the

@@ -21,5 +21,8 @@
   "summary": "Sonic blue with gold ring accents and red speed",
   "arrangement": "",
   "bloom": "#2050c0",
-  "bloom2": "#c09020"
+  "bloom2": "#c09020",
+  "tileRadius": 8,
+  "focusRing": "#4080ff",
+  "focusRing2": "#f0c030"
 }

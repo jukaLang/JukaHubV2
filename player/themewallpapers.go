@@ -90,15 +90,15 @@ var themeWallpaperList = []themeWallpaper{
 // their own.
 var themeWallpaperPairs = map[string]string{
 	"synthwave": "neon-horizon", "vaporwave": "neon-horizon", "cyberpunk": "neon-horizon", "arcade": "neon-horizon",
-	"sonic": "neon-horizon", "among-us": "neon-horizon",
+	"sonic": "neon-horizon", "among-us": "neon-horizon", "tetris": "neon-horizon",
 	"midnight": "midnight-aurora", "aurora": "midnight-aurora", "nord": "midnight-aurora", "dracula": "midnight-aurora",
-	"halo": "midnight-aurora", "portal": "midnight-aurora", "final-fantasy": "midnight-aurora",
+	"halo": "midnight-aurora", "portal": "midnight-aurora", "final-fantasy": "midnight-aurora", "metroid": "midnight-aurora",
 	"ocean": "deep-ocean", "oceanglass": "deep-ocean", "cobalt": "deep-ocean", "blue": "deep-ocean",
 	"koi-pond": "deep-ocean", "terraria": "deep-ocean",
 	"forest": "misty-forest", "green": "misty-forest", "gruvbox": "misty-forest",
 	"zelda": "misty-forest", "minecraft": "misty-forest",
 	"ember": "ember-glow", "sunset": "ember-glow", "amber": "ember-glow", "ruby": "ember-glow", "red": "ember-glow", "pipboy": "ember-glow",
-	"doom":  "ember-glow",
+	"doom": "ember-glow", "fallout": "ember-glow", "resident-evil": "ember-glow",
 	"paper": "paper-garden", "eink": "paper-garden", "sand": "paper-garden", "solarized-light": "paper-garden", "moss": "paper-garden",
 	"stardew": "paper-garden", "animal-crossing": "paper-garden",
 	"sakura": "sakura-dusk", "cute": "sakura-dusk", "girly": "sakura-dusk", "lavender": "sakura-dusk", "orchid": "sakura-dusk",

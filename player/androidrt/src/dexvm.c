@@ -1357,7 +1357,7 @@ static int arrayPut(void *env, void *arr, int32_t idx, uint64_t v) {
 static char g_trace[DEX_TRACE_RING][200];
 static int g_traceN;
 void apak_dexvmDumpTrace(void) {
-    int i, start = g_traceN > 12 ? g_traceN - 12 : 0;
+    int i, start = g_traceN > 24 ? g_traceN - 24 : 0;
     for (i = start; i < g_traceN; i++) fprintf(stderr, "[exc]   %s\n", g_trace[i % DEX_TRACE_RING]);
 }
 static void arithDbg(DexMethod *m, uint32_t pc, const char *msg) {

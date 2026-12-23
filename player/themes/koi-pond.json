@@ -21,5 +21,8 @@
   "summary": "Deep blue water with koi fish swimming — orange and white accents on dark teal",
   "arrangement": "",
   "bloom": "#1a60a0",
-  "bloom2": "#0a3060"
+  "bloom2": "#0a3060",
+  "tileRadius": 16,
+  "focusRing": "#40b0ff",
+  "focusRing2": "#ffcc40"
 }

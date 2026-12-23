@@ -21,5 +21,8 @@
   "summary": "Crystal blue and gold on midnight — adventure awaits",
   "arrangement": "",
   "bloom": "#3060c0",
-  "bloom2": "#c0a030"
+  "bloom2": "#c0a030",
+  "tileRadius": 12,
+  "focusRing": "#5090ff",
+  "focusRing2": "#e0c040"
 }

@@ -3630,3 +3630,7 @@ picture. A swipe anywhere else does nothing. A touchpad only moves the pointer.
 - [Dock & ambient](AMBIENT.md) — the idle clock, slideshow, sleep timer and screen-off audio
 - [Performance & compatibility](COMPATIBILITY.md) — per-game reports, boost plans and core builds
 - [Building](BUILDING.md) — running a desktop build to use the keyboard bindings
+
+## Per-system key repeat & scroll speed
+
+The D-pad repeat delay and rate can be set per screen type (list menus vs. library grids) via `a11y_repeat_delay_ms_list` / `_grid` and `a11y_repeat_rate_ms_list` / `_grid` in the config Custom map; a value of 0 falls back to the global `a11y_repeat_delay_ms` / `a11y_repeat_rate_ms`. Setting either to 0 effectively turns repeat off for that screen. `a11ySetRepeatScreen("list"|"grid")` selects which set applies.

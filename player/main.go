@@ -813,6 +813,11 @@ func main() {
 		dropCustomMirror(config, "fullscreen")
 		logInfo("ui", "fullscreen was off on a handheld; forcing it on to fill the panel")
 	}
+	// On Windows (a developer/PC build, not a handheld) start windowed so the
+	// UI is reachable; the user can press F11 or use Settings to go fullscreen.
+	if IsWindows() && !P().IsHandheld() {
+		fullscreen = false
+	}
 
 	windowFlags := sdl.WINDOW_SHOWN
 	if fullscreen {

@@ -21,5 +21,8 @@
   "summary": "Aperture Science — orange and blue portals on test chamber grey",
   "arrangement": "",
   "bloom": "#ff7020",
-  "bloom2": "#2080ff"
+  "bloom2": "#2080ff",
+  "tileRadius": 10,
+  "focusRing": "#ff9030",
+  "focusRing2": "#30a0ff"
 }

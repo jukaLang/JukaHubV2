@@ -76,6 +76,56 @@ func TestThemeAILocalParse(t *testing.T) {
 	}
 }
 
+// TestThemeAILocalParseGameThemes recognises the shipped game themes by
+// their own phrases. The game themes are files, and a file only reaches
+// themePresets through a load — the app does one at startup — so this test
+// does one too and puts the preset registry back afterwards. It checks the
+// presets it needs landed rather than every load result, since themes/ may
+// carry a work-in-progress palette of the developer's own.
+func TestThemeAILocalParseGameThemes(t *testing.T) {
+	savedPresets := make(map[string]ThemePreset, len(themePresets))
+	for id, p := range themePresets {
+		savedPresets[id] = p
+	}
+	savedOrder := append([]string(nil), themePresetOrder...)
+	t.Cleanup(func() {
+		for id := range themePresets {
+			if _, ok := savedPresets[id]; !ok {
+				delete(themePresets, id)
+			}
+		}
+		for id, p := range savedPresets {
+			themePresets[id] = p
+		}
+		themePresetOrder = savedOrder
+	})
+	_, failed := LoadThemeFiles(themeDir)
+	for path, err := range failed {
+		t.Logf("load %s: %v", path, err)
+	}
+
+	for _, c := range []struct {
+		req    string
+		preset string
+	}{
+		{"make it a Halo theme", "halo"},
+		{"zelda theme", "zelda"},
+		{"resident evil theme", "resident-evil"},
+		{"tetris theme", "tetris"},
+		{"fallout theme", "fallout"},
+		{"metroid theme", "metroid"},
+		{"make it gta6", "gta6"},
+	} {
+		if _, ok := themePresets[c.preset]; !ok {
+			t.Fatalf("%s: preset not registered by the load", c.preset)
+		}
+		spec, ok := themeAIParseLocal(c.req)
+		if !ok || spec.Preset != c.preset {
+			t.Errorf("%q -> preset %q (ok=%v), want %q", c.req, spec.Preset, ok, c.preset)
+		}
+	}
+}
+
 // TestThemeAIAdjustPalette covers relative changes and keeps 8-digit border
 // colours in their alpha form.
 func TestThemeAIAdjustPalette(t *testing.T) {

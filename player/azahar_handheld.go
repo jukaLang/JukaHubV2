@@ -120,8 +120,8 @@ func azaharPlaysSystemHere(system string) bool {
 // carries it, and RetroArch reads the cores folder. The core asks for 2 GB of
 // RAM and a Vulkan driver, so the sentence says what to expect.
 func azaharInstallHint() string {
-	return "Azahar's libretro core is the one 3DS emulator that can run on this chip: copy " +
-		azaharCoreFile + " from " + coreFixReleaseBase + " (cores-aarch64) into RetroArch's cores " +
-		"folder and light 3DS games start from this shelf — experimental: it expects 2 GB of RAM " +
-		"and a Vulkan driver, and the Smart Pro has 1 GB"
+	return "Azahar's libretro core is the one 3DS emulator that can run on this chip: Emulators → Nintendo 3DS → Install " +
+		"puts " + azaharCoreFile + " on the card (or copy it from " + coreFixReleaseBase + " cores-aarch64), " +
+		"and light 3DS games start from this shelf — experimental: it expects 2 GB of RAM and a Vulkan driver, " +
+		"and the Smart Pro has 1 GB"
 }

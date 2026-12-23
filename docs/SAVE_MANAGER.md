@@ -231,3 +231,7 @@ Tapping a row activates it; tapping outside closes the panel.
   RetroArch and the Save Manager agree.
 - Restores copy files; they do not merge save states from different emulator
   versions.
+
+## Save state slot labels
+
+A saved state slot can carry a player-chosen label ("Before final boss") via `saveStateRename(id, label)`; the label is stored beside the slot in `save-states.json` and shown in the save-state browser, and never touches the save files themselves. An empty label clears it.

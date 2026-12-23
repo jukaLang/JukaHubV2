@@ -52,6 +52,10 @@ const (
 	a11yKeyLongPress          = "a11y_long_press_ms"
 	a11yKeyRepeatDelay        = "a11y_repeat_delay_ms"
 	a11yKeyRepeatRate         = "a11y_repeat_rate_ms"
+	a11yKeyRepeatDelayList    = "a11y_repeat_delay_ms_list"
+	a11yKeyRepeatDelayGrid    = "a11y_repeat_delay_ms_grid"
+	a11yKeyRepeatRateList     = "a11y_repeat_rate_ms_list"
+	a11yKeyRepeatRateGrid     = "a11y_repeat_rate_ms_grid"
 	a11yKeyToastDuration      = "a11y_toast_duration_pct"
 	a11yKeyStickyChords       = "a11y_sticky_chords"
 	a11yKeyMagnifier          = "a11y_magnifier"
@@ -112,8 +116,13 @@ type a11ySettings struct {
 	// Timing: long-press, held-direction cadence and toast lifetime, plus a
 	// sticky one-handed chord that stays armed across several directions.
 	longPressMs   int
-	repeatDelayMs int
-	repeatRateMs  int
+	repeatDelayMs      int
+	repeatRateMs      int
+	// Per-screen-type overrides (0 = use the global value above).
+	repeatDelayMsList int
+	repeatDelayMsGrid int
+	repeatRateMsList  int
+	repeatRateMsGrid  int
 	toastPercent  int
 	stickyChords  bool
 	// legibleFont draws the UI in the best readable face for the language
@@ -178,6 +187,7 @@ type a11yChordRuntime struct {
 var a11y = a11ySettings{captionSize: 1, captionBackground: true,
 	longPressMs: 450, repeatDelayMs: 320, repeatRateMs: 70, toastPercent: 100,
 	magnifierZoom: 2, switchMode: a11ySwitchOff, switchIntervalMs: a11ySwitchDefaultIntervalMS}
+var a11yRepeatScreen string
 var a11yChordState a11yChordRuntime
 
 var a11yPanelRect sdl.Rect
@@ -239,6 +249,10 @@ func a11yLoad(config *Config) {
 	a11y.longPressMs = a11yInt(config, a11yKeyLongPress, 450, 250, 1000)
 	a11y.repeatDelayMs = a11yInt(config, a11yKeyRepeatDelay, 320, 100, 800)
 	a11y.repeatRateMs = a11yInt(config, a11yKeyRepeatRate, 70, 30, 200)
+	a11y.repeatDelayMsList = a11yInt(config, a11yKeyRepeatDelayList, 0, 0, 800)
+	a11y.repeatDelayMsGrid = a11yInt(config, a11yKeyRepeatDelayGrid, 0, 0, 800)
+	a11y.repeatRateMsList = a11yInt(config, a11yKeyRepeatRateList, 0, 0, 200)
+	a11y.repeatRateMsGrid = a11yInt(config, a11yKeyRepeatRateGrid, 0, 0, 200)
 	a11y.toastPercent = a11yInt(config, a11yKeyToastDuration, 100, 50, 200)
 	a11y.stickyChords = a11yCustomBool(config, a11yKeyStickyChords)
 	a11y.magnifier = a11yCustomBool(config, a11yKeyMagnifier)
@@ -318,6 +332,18 @@ func a11yStore(config *Config) {
 	config.Variables.Custom[a11yKeyLongPress] = a11y.longPressMs
 	config.Variables.Custom[a11yKeyRepeatDelay] = a11y.repeatDelayMs
 	config.Variables.Custom[a11yKeyRepeatRate] = a11y.repeatRateMs
+	if a11y.repeatDelayMsList > 0 {
+		config.Variables.Custom[a11yKeyRepeatDelayList] = a11y.repeatDelayMsList
+	}
+	if a11y.repeatDelayMsGrid > 0 {
+		config.Variables.Custom[a11yKeyRepeatDelayGrid] = a11y.repeatDelayMsGrid
+	}
+	if a11y.repeatRateMsList > 0 {
+		config.Variables.Custom[a11yKeyRepeatRateList] = a11y.repeatRateMsList
+	}
+	if a11y.repeatRateMsGrid > 0 {
+		config.Variables.Custom[a11yKeyRepeatRateGrid] = a11y.repeatRateMsGrid
+	}
 	config.Variables.Custom[a11yKeyToastDuration] = a11y.toastPercent
 	config.Variables.Custom[a11yKeyStickyChords] = a11y.stickyChords
 	config.Variables.Custom[a11yKeyMagnifier] = a11y.magnifier
@@ -915,8 +941,44 @@ func a11yRepeatMs(base int64) int64 {
 }
 
 func a11yLongPressMs() uint64  { return uint64(clampInt(a11y.longPressMs, 250, 1000)) }
-func a11yRepeatDelayMs() int64 { return a11yRepeatMs(int64(clampInt(a11y.repeatDelayMs, 100, 800))) }
-func a11yRepeatRateMs() int64  { return a11yRepeatMs(int64(clampInt(a11y.repeatRateMs, 30, 200))) }
+func a11yRepeatDelayMs() int64 {
+	ms := a11y.repeatDelayMs
+	switch a11yRepeatScreen {
+	case "list":
+		if a11y.repeatDelayMsList > 0 {
+			ms = a11y.repeatDelayMsList
+		}
+	case "grid":
+		if a11y.repeatDelayMsGrid > 0 {
+			ms = a11y.repeatDelayMsGrid
+		}
+	}
+	if ms <= 0 {
+		return 1 << 30 // repeat effectively off
+	}
+	return a11yRepeatMs(int64(clampInt(ms, 100, 800)))
+}
+// a11ySetRepeatScreen names the kind of screen whose repeat settings apply
+// ("list" or "grid"); an empty name uses the global values.
+func a11ySetRepeatScreen(kind string) { a11yRepeatScreen = kind }
+
+func a11yRepeatRateMs() int64 {
+	ms := a11y.repeatRateMs
+	switch a11yRepeatScreen {
+	case "list":
+		if a11y.repeatRateMsList > 0 {
+			ms = a11y.repeatRateMsList
+		}
+	case "grid":
+		if a11y.repeatRateMsGrid > 0 {
+			ms = a11y.repeatRateMsGrid
+		}
+	}
+	if ms <= 0 {
+		return 1 << 30
+	}
+	return a11yRepeatMs(int64(clampInt(ms, 30, 200)))
+}
 
 func a11yToastMs(base uint64) uint64 {
 	pct := clampInt(a11y.toastPercent, 50, 200)
@@ -1281,6 +1343,10 @@ func a11yResetDefaults(config *Config) {
 	a11y.longPressMs = 450
 	a11y.repeatDelayMs = 320
 	a11y.repeatRateMs = 70
+	a11y.repeatDelayMsList = 0
+	a11y.repeatDelayMsGrid = 0
+	a11y.repeatRateMsList = 0
+	a11y.repeatRateMsGrid = 0
 	a11y.toastPercent = 100
 	a11y.stickyChords = false
 	a11y.magnifier = false

@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -22,8 +23,39 @@ type machinesBody struct {
 
 var machinesBodies []machinesBody
 var machinesSelected int
+// machinesAIPrompt is the text used by the AI generate key (I).
+var machinesAIPrompt = "a tower of 5 boxes and 2 balls"
+var machinesAIPrompts = []string{
+	"a tower of 5 boxes and 2 balls",
+	"a wall of 6 boxes",
+	"4 boxes and 4 balls",
+	"a stack of 8 boxes",
+}
+var machinesAIPromptIndex int
 var machinesPaused bool
 var machinesGravity = 0.5
+
+// Pointer state. A left press on a body grabs it and turns mouse motion into
+// velocity, so a body can be picked up and thrown; a right press rotates the
+// box under the pointer.
+var (
+	machinesMouseSeen  bool
+	machinesMouseLeft  bool
+	machinesMouseRight bool
+	machinesDragIndex  = -1
+	machinesDragOffX   float64
+	machinesDragOffY   float64
+	machinesDragX      int32
+	machinesDragY      int32
+)
+
+const (
+	machinesRest       = 0.25
+	machinesFriction   = 0.25
+	machinesSlop       = 0.005
+	machinesCorrect    = 0.85
+	machinesIterations = 5
+)
 
 func machinesReset() {
 	machinesBodies = []machinesBody{
@@ -33,6 +65,7 @@ func machinesReset() {
 		{x: 520, y: 140, r: 18, box: false, color: sdl.Color{R: 255, G: 160, B: 200, A: 255}},
 	}
 	machinesSelected = 0
+	machinesDragIndex = -1
 }
 
 func machinesEnsureScene(config *Config) {
@@ -46,202 +79,477 @@ func machinesEnsureScene(config *Config) {
 	})
 }
 
+// center is the body's rotation pivot: the middle of a box, the centre of a
+// circle.
+func (b *machinesBody) center() (float64, float64) {
+	if b.box {
+		return b.x + b.w/2, b.y + b.h/2
+	}
+	return b.x, b.y
+}
+
+func (b *machinesBody) setCenter(cx, cy float64) {
+	if b.box {
+		b.x = cx - b.w/2
+		b.y = cy - b.h/2
+		return
+	}
+	b.x, b.y = cx, cy
+}
+
+// extents is half the axis-aligned box around the body, including a rotated
+// box's corners. Floor and wall collision use it so no corner sinks through.
+func (b *machinesBody) extents() (float64, float64) {
+	if !b.box {
+		return b.r, b.r
+	}
+	c, s := math.Abs(math.Cos(b.angle)), math.Abs(math.Sin(b.angle))
+	return (c*b.w + s*b.h) / 2, (s*b.w + c*b.h) / 2
+}
+
+func (b *machinesBody) invMass() float64 {
+	if b.pinned {
+		return 0
+	}
+	return 1
+}
+
+// contains reports whether a point in scene space is on the body.
+func (b *machinesBody) contains(px, py float64) bool {
+	cx, cy := b.center()
+	if !b.box {
+		return math.Hypot(px-cx, py-cy) <= b.r+4
+	}
+	rx, ry := px-cx, py-cy
+	c, s := math.Cos(b.angle), math.Sin(b.angle)
+	lx := rx*c + ry*s
+	ly := -rx*s + ry*c
+	return math.Abs(lx) <= b.w/2+4 && math.Abs(ly) <= b.h/2+4
+}
+
+func machinesBodyAt(px, py float64) int {
+	for i := len(machinesBodies) - 1; i >= 0; i-- {
+		if machinesBodies[i].contains(px, py) {
+			return i
+		}
+	}
+	return -1
+}
+
+// machinesFitInBounds pushes a body back inside the board without changing
+// its velocity. It is used after a rotation, when the new corners can reach
+// past the floor or a wall.
+func machinesFitInBounds(b *machinesBody, ground float64) {
+	cx, cy := b.center()
+	ex, ey := b.extents()
+	if cx-ex < 0 {
+		cx = ex
+	}
+	if cx+ex > float64(screenWidth) {
+		cx = float64(screenWidth) - ex
+	}
+	if cy-ey < 0 {
+		cy = ey
+	}
+	if cy+ey > ground {
+		cy = ground - ey
+	}
+	b.setCenter(cx, cy)
+}
+
+// machinesRotatedCorners returns the four world-space corners of a box.
+func machinesRotatedCorners(b *machinesBody) [4][2]float64 {
+	cx, cy := b.center()
+	hw, hh := b.w/2, b.h/2
+	c, s := math.Cos(b.angle), math.Sin(b.angle)
+	pts := [4][2]float64{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}}
+	var out [4][2]float64
+	for i, p := range pts {
+		out[i][0] = cx + p[0]*c - p[1]*s
+		out[i][1] = cy + p[0]*s + p[1]*c
+	}
+	return out
+}
+
+// machinesClampBody resolves a body against the floor, walls and ceiling,
+// reflecting the velocity that points into the surface. For rotated boxes it
+// checks every corner, so no corner can sink through the floor or a wall.
+func machinesClampBody(b *machinesBody, ground float64) {
+	cx, cy := b.center()
+	ex, ey := b.extents()
+	hitGround := false
+	if !b.box {
+		// circle
+		if cx-b.r < 0 {
+			cx = b.r
+			if !b.pinned && b.vx < 0 {
+				b.vx = -b.vx * machinesRest
+			}
+		}
+		if cx+b.r > float64(screenWidth) {
+			cx = float64(screenWidth) - b.r
+			if !b.pinned && b.vx > 0 {
+				b.vx = -b.vx * machinesRest
+			}
+		}
+		if cy-b.r < 0 {
+			cy = b.r
+			if !b.pinned && b.vy < 0 {
+				b.vy = -b.vy * machinesRest
+			}
+		}
+		if cy+b.r > ground {
+			cy = ground - b.r
+			hitGround = true
+			if !b.pinned && b.vy > 0 {
+				b.vy = -b.vy * machinesRest
+				if math.Abs(b.vy) < 0.8 {
+					b.vy = 0
+				}
+			}
+		}
+	} else {
+		// rotated box: push out based on actual corners
+		corners := machinesRotatedCorners(b)
+		minX, maxX := corners[0][0], corners[0][0]
+		minY, maxY := corners[0][1], corners[0][1]
+		for _, c := range corners {
+			if c[0] < minX {
+				minX = c[0]
+			}
+			if c[0] > maxX {
+				maxX = c[0]
+			}
+			if c[1] < minY {
+				minY = c[1]
+			}
+			if c[1] > maxY {
+				maxY = c[1]
+			}
+		}
+		if minX < 0 {
+			cx -= minX
+			if !b.pinned && b.vx < 0 {
+				b.vx = -b.vx * machinesRest
+			}
+		}
+		if maxX > float64(screenWidth) {
+			cx -= maxX - float64(screenWidth)
+			if !b.pinned && b.vx > 0 {
+				b.vx = -b.vx * machinesRest
+			}
+		}
+		if minY < 0 {
+			cy -= minY
+			if !b.pinned && b.vy < 0 {
+				b.vy = -b.vy * machinesRest
+			}
+		}
+		if maxY > ground {
+			cy -= maxY - ground
+			hitGround = true
+			if !b.pinned && b.vy > 0 {
+				b.vy = -b.vy * machinesRest
+				if math.Abs(b.vy) < 0.8 {
+					b.vy = 0
+				}
+			}
+		}
+		_ = ex
+		_ = ey
+	}
+	if hitGround && !b.pinned {
+		b.vx *= 0.94
+		if math.Abs(b.vx) < 0.03 {
+			b.vx = 0
+		}
+	}
+	b.setCenter(cx, cy)
+}
+
+// machinesPointerUpdate reads the mouse and updates selection, dragging and
+// right-click rotation. A left drag grabs the body under the pointer and
+// throws it with the pointer's velocity on release.
+func machinesPointerUpdate() {
+	ground := float64(screenHeight) - 80
+	mx, my, state := sdl.GetMouseState()
+	lx, ly := physicalToLogical(mx, my)
+	left := state&sdl.ButtonLMask() != 0
+	right := state&sdl.ButtonRMask() != 0
+	leftPress := left && !machinesMouseLeft
+	rightPress := right && !machinesMouseRight
+	machinesMouseSeen = true
+	machinesMouseLeft, machinesMouseRight = left, right
+
+	if !left && machinesDragIndex >= 0 {
+		machinesDragIndex = -1
+	}
+	if leftPress {
+		if idx := machinesBodyAt(float64(lx), float64(ly)); idx >= 0 {
+			machinesSelected = idx
+			machinesDragIndex = idx
+			cx, cy := machinesBodies[idx].center()
+			machinesDragOffX = float64(lx) - cx
+			machinesDragOffY = float64(ly) - cy
+			machinesDragX, machinesDragY = lx, ly
+			machinesBodies[idx].vx, machinesBodies[idx].vy = 0, 0
+		}
+	}
+	if rightPress {
+		if idx := machinesBodyAt(float64(lx), float64(ly)); idx >= 0 {
+			machinesSelected = idx
+			if machinesBodies[idx].box {
+				machinesBodies[idx].angle += 0.2
+				machinesFitInBounds(&machinesBodies[idx], ground)
+			}
+		}
+	}
+	if machinesDragIndex >= 0 && left {
+		if machinesDragIndex >= len(machinesBodies) {
+			machinesDragIndex = -1
+		} else {
+			b := &machinesBodies[machinesDragIndex]
+			dx := float64(lx - machinesDragX)
+			dy := float64(ly - machinesDragY)
+			machinesDragX, machinesDragY = lx, ly
+			b.setCenter(float64(lx)-machinesDragOffX, float64(ly)-machinesDragOffY)
+			const maxV = 60.0
+			b.vx = math.Max(-maxV, math.Min(maxV, dx))
+			b.vy = math.Max(-maxV, math.Min(maxV, dy))
+			machinesFitInBounds(b, ground)
+		}
+	}
+}
+
+// machinesManifold is a contact normal from a to b and how deep they overlap.
+type machinesManifold struct {
+	nx, ny float64
+	pen    float64
+}
+
+func machinesBoxAxes(b *machinesBody) (ux, uy, vx, vy float64) {
+	c, s := math.Cos(b.angle), math.Sin(b.angle)
+	return c, s, -s, c
+}
+
+func machinesBoxBox(a, b *machinesBody) (machinesManifold, bool) {
+	acx, acy := a.center()
+	bcx, bcy := b.center()
+	dx, dy := bcx-acx, bcy-acy
+	aux, auy, avx, avy := machinesBoxAxes(a)
+	bux, buy, bvx, bvy := machinesBoxAxes(b)
+	axes := [4][2]float64{{aux, auy}, {avx, avy}, {bux, buy}, {bvx, bvy}}
+	best := math.Inf(1)
+	var nx, ny float64
+	for _, ax := range axes {
+		ra := math.Abs(ax[0]*aux+ax[1]*auy)*a.w/2 + math.Abs(ax[0]*avx+ax[1]*avy)*a.h/2
+		rb := math.Abs(ax[0]*bux+ax[1]*buy)*b.w/2 + math.Abs(ax[0]*bvx+ax[1]*bvy)*b.h/2
+		dist := dx*ax[0] + dy*ax[1]
+		overlap := ra + rb - math.Abs(dist)
+		if overlap <= 0 {
+			return machinesManifold{}, false
+		}
+		if overlap < best {
+			best = overlap
+			if dist < 0 {
+				nx, ny = -ax[0], -ax[1]
+			} else {
+				nx, ny = ax[0], ax[1]
+			}
+		}
+	}
+	return machinesManifold{nx: nx, ny: ny, pen: best}, true
+}
+
+// machinesCircleBox returns the normal from the box to the circle. A circle
+// fully inside the box is pushed out through the nearest face instead of being
+// ignored (the old closest-point test produced a zero vector there).
+func machinesCircleBox(circ, box *machinesBody) (float64, float64, float64, bool) {
+	cx, cy := circ.center()
+	bx, by := box.center()
+	ux, uy, vx, vy := machinesBoxAxes(box)
+	rx, ry := cx-bx, cy-by
+	lx := rx*ux + ry*uy
+	ly := rx*vx + ry*vy
+	hw, hh := box.w/2, box.h/2
+	qx := math.Max(-hw, math.Min(hw, lx))
+	qy := math.Max(-hh, math.Min(hh, ly))
+	ddx, ddy := lx-qx, ly-qy
+	dist2 := ddx*ddx + ddy*ddy
+	if dist2 > circ.r*circ.r {
+		return 0, 0, 0, false
+	}
+	var nlx, nly, pen float64
+	if dist2 > 1e-12 {
+		dist := math.Sqrt(dist2)
+		nlx, nly = ddx/dist, ddy/dist
+		pen = circ.r - dist
+	} else {
+		dxEdge := hw - math.Abs(lx)
+		dyEdge := hh - math.Abs(ly)
+		if dxEdge < dyEdge {
+			nlx = 1
+			if lx < 0 {
+				nlx = -1
+			}
+			pen = circ.r + dxEdge
+		} else {
+			nly = 1
+			if ly < 0 {
+				nly = -1
+			}
+			pen = circ.r + dyEdge
+		}
+	}
+	nx := nlx*ux + nly*vx
+	ny := nlx*uy + nly*vy
+	return nx, ny, pen, true
+}
+
+// machinesSolvePair separates two overlapping bodies and applies an impulse
+// along the contact normal. Both bodies move in proportion to inverse mass, so
+// a pinned body stays fixed while the other is pushed out.
+func machinesSolvePair(a, b *machinesBody) {
+	var m machinesManifold
+	switch {
+	case !a.box && !b.box:
+		dx, dy := b.x-a.x, b.y-a.y
+		dist := math.Hypot(dx, dy)
+		min := a.r + b.r
+		if dist >= min {
+			return
+		}
+		if dist < 1e-9 {
+			m = machinesManifold{nx: 0, ny: 1, pen: min}
+		} else {
+			m = machinesManifold{nx: dx / dist, ny: dy / dist, pen: min - dist}
+		}
+	case a.box && b.box:
+		var ok bool
+		m, ok = machinesBoxBox(a, b)
+		if !ok {
+			return
+		}
+	case a.box && !b.box:
+		nx, ny, pen, ok := machinesCircleBox(b, a)
+		if !ok {
+			return
+		}
+		m = machinesManifold{nx: nx, ny: ny, pen: pen}
+	default:
+		nx, ny, pen, ok := machinesCircleBox(a, b)
+		if !ok {
+			return
+		}
+		m = machinesManifold{nx: -nx, ny: -ny, pen: pen}
+	}
+
+	invA, invB := a.invMass(), b.invMass()
+	total := invA + invB
+	if total <= 0 {
+		return
+	}
+	corr := math.Max(m.pen-machinesSlop, 0) * machinesCorrect / total
+	acx, acy := a.center()
+	bcx, bcy := b.center()
+	a.setCenter(acx-m.nx*corr*invA, acy-m.ny*corr*invA)
+	b.setCenter(bcx+m.nx*corr*invB, bcy+m.ny*corr*invB)
+
+	rvx := b.vx - a.vx
+	rvy := b.vy - a.vy
+	vn := rvx*m.nx + rvy*m.ny
+	if vn >= 0 {
+		return
+	}
+	e := machinesRest
+	if -vn < 1.2 {
+		e = 0
+	}
+	j := -(1 + e) * vn / total
+	a.vx -= m.nx * j * invA
+	a.vy -= m.ny * j * invA
+	b.vx += m.nx * j * invB
+	b.vy += m.ny * j * invB
+
+	// Tangential friction keeps stacked boxes from sliding off each other.
+	tx, ty := -m.ny, m.nx
+	vt := (b.vx-a.vx)*tx + (b.vy-a.vy)*ty
+	jt := -vt / total
+	maxF := machinesFriction * math.Abs(j)
+	jt = math.Max(-maxF, math.Min(maxF, jt))
+	a.vx -= tx * jt * invA
+	a.vy -= ty * jt * invA
+	b.vx += tx * jt * invB
+	b.vy += ty * jt * invB
+}
+
+// machinesSimulate advances the sandbox in small substeps and solves contacts
+// repeatedly, so fast bodies cannot tunnel through each other or the floor.
+func machinesSimulate(ground float64) {
+	if len(machinesBodies) == 0 {
+		return
+	}
+	maxDisp := 0.0
+	for i := range machinesBodies {
+		b := &machinesBodies[i]
+		if b.pinned || i == machinesDragIndex {
+			continue
+		}
+		if d := math.Hypot(b.vx, b.vy+machinesGravity); d > maxDisp {
+			maxDisp = d
+		}
+	}
+	// Smaller substeps keep fast bodies and rotated corners from tunneling.
+	steps := int(math.Ceil(maxDisp / 2))
+	if steps < 1 {
+		steps = 1
+	}
+	if steps > 16 {
+		steps = 16
+	}
+	sub := 1 / float64(steps)
+	for s := 0; s < steps; s++ {
+		for i := range machinesBodies {
+			b := &machinesBodies[i]
+			if b.pinned || i == machinesDragIndex {
+				continue
+			}
+			b.vy += machinesGravity * sub
+			cx, cy := b.center()
+			b.setCenter(cx+b.vx*sub, cy+b.vy*sub)
+		}
+		for iter := 0; iter < 8; iter++ {
+			for i := 0; i < len(machinesBodies); i++ {
+				for j := i + 1; j < len(machinesBodies); j++ {
+					machinesSolvePair(&machinesBodies[i], &machinesBodies[j])
+				}
+			}
+			for i := range machinesBodies {
+				machinesClampBody(&machinesBodies[i], ground)
+			}
+		}
+	}
+	for i := range machinesBodies {
+		b := &machinesBodies[i]
+		if b.pinned || i == machinesDragIndex {
+			continue
+		}
+		b.vx *= 0.99
+		if math.Abs(b.vx) < 0.02 {
+			b.vx = 0
+		}
+		if math.Abs(b.vy) < 0.05 {
+			b.vy = 0
+		}
+	}
+}
+
 func machinesUpdate() {
+	machinesPointerUpdate()
 	if machinesPaused {
 		return
 	}
-	ground := float64(screenHeight) - 80
-	for i := range machinesBodies {
-		b := &machinesBodies[i]
-		if b.pinned {
-			continue
-		}
-		b.vy += machinesGravity
-		b.x += b.vx
-		b.y += b.vy
-		// Ground.
-		bottom := b.y
-		if b.box {
-			bottom += b.h
-		} else {
-			bottom += b.r
-		}
-		if bottom > ground {
-			if b.box {
-				b.y = ground - b.h
-			} else {
-				b.y = ground - b.r
-			}
-			b.vy = -b.vy * 0.5
-			if math.Abs(b.vy) < 1 {
-				b.vy = 0
-			}
-			b.vx *= 0.9
-		}
-		// Walls.
-		left := b.x
-		right := b.x
-		if b.box {
-			right += b.w
-		} else {
-			left -= b.r
-			right += b.r
-		}
-		if left < 0 {
-			if b.box {
-				b.x = 0
-			} else {
-				b.x = b.r
-			}
-			b.vx = -b.vx * 0.5
-		}
-		if right > float64(screenWidth) {
-			if b.box {
-				b.x = float64(screenWidth) - b.w
-			} else {
-				b.x = float64(screenWidth) - b.r
-			}
-			b.vx = -b.vx * 0.5
-		}
-		b.vx *= 0.99
-	}
-	// Body collisions.
-	for i := 0; i < len(machinesBodies); i++ {
-		for j := i + 1; j < len(machinesBodies); j++ {
-			a := &machinesBodies[i]
-			c := &machinesBodies[j]
-			// Circle-circle.
-			if !a.box && !c.box {
-				dx := c.x - a.x
-				dy := c.y - a.y
-				dist := math.Hypot(dx, dy)
-				min := a.r + c.r
-				if dist > 0 && dist < min {
-					overlap := min - dist
-					nx, ny := dx/dist, dy/dist
-					if !a.pinned {
-						a.x -= nx * overlap / 2
-						a.y -= ny * overlap / 2
-					}
-					if !c.pinned {
-						c.x += nx * overlap / 2
-						c.y += ny * overlap / 2
-					}
-					va := a.vx*nx + a.vy*ny
-					vc := c.vx*nx + c.vy*ny
-					avg := (va + vc) / 2
-					if !a.pinned {
-						a.vx += (avg - va) * nx
-						a.vy += (avg - va) * ny
-					}
-					if !c.pinned {
-						c.vx += (avg - vc) * nx
-						c.vy += (avg - vc) * ny
-					}
-				}
-				continue
-			}
-			// Box-box AABB.
-			if a.box && c.box {
-				ax1, ay1 := a.x, a.y
-				ax2, ay2 := a.x+a.w, a.y+a.h
-				cx1, cy1 := c.x, c.y
-				cx2, cy2 := c.x+c.w, c.y+c.h
-				if ax1 < cx2 && ax2 > cx1 && ay1 < cy2 && ay2 > cy1 {
-					ox := math.Min(ax2, cx2) - math.Max(ax1, cx1)
-					oy := math.Min(ay2, cy2) - math.Max(ay1, cy1)
-					if ox < oy {
-						if ax1 < cx1 {
-							if !a.pinned {
-								a.x -= ox / 2
-							}
-							if !c.pinned {
-								c.x += ox / 2
-							}
-						} else {
-							if !a.pinned {
-								a.x += ox / 2
-							}
-							if !c.pinned {
-								c.x -= ox / 2
-							}
-						}
-						if !a.pinned && !c.pinned {
-							a.vx, c.vx = c.vx*0.5, a.vx*0.5
-						} else if !a.pinned {
-							a.vx = 0
-						} else if !c.pinned {
-							c.vx = 0
-						}
-					} else {
-						if ay1 < cy1 {
-							if !a.pinned {
-								a.y -= oy / 2
-							}
-							if !c.pinned {
-								c.y += oy / 2
-							}
-						} else {
-							if !a.pinned {
-								a.y += oy / 2
-							}
-							if !c.pinned {
-								c.y -= oy / 2
-							}
-						}
-						if !a.pinned && !c.pinned {
-							a.vy, c.vy = c.vy*0.5, a.vy*0.5
-						} else if !a.pinned {
-							a.vy = 0
-						} else if !c.pinned {
-							c.vy = 0
-						}
-					}
-				}
-				continue
-			}
-			// Circle-box.
-			var circ, box *machinesBody
-			if a.box {
-				box, circ = a, c
-			} else {
-				box, circ = c, a
-			}
-			cx := math.Max(box.x, math.Min(circ.x, box.x+box.w))
-			cy := math.Max(box.y, math.Min(circ.y, box.y+box.h))
-			dx := circ.x - cx
-			dy := circ.y - cy
-			dist := math.Hypot(dx, dy)
-			if dist > 0 && dist < circ.r {
-				overlap := circ.r - dist
-				nx, ny := dx/dist, dy/dist
-				if a == circ {
-					if !circ.pinned {
-						circ.x += nx * overlap
-						circ.y += ny * overlap
-					}
-				} else {
-					if !circ.pinned {
-						circ.x += nx * overlap
-						circ.y += ny * overlap
-					}
-				}
-				if a == circ {
-					if !circ.pinned {
-						vn := circ.vx*nx + circ.vy*ny
-						circ.vx -= 2 * vn * nx * 0.3
-						circ.vy -= 2 * vn * ny * 0.3
-					}
-				} else {
-					if !circ.pinned {
-						vn := circ.vx*nx + circ.vy*ny
-						circ.vx -= 2 * vn * nx * 0.3
-						circ.vy -= 2 * vn * ny * 0.3
-					}
-				}
-			}
-		}
-	}
+	machinesSimulate(float64(screenHeight) - 80)
 }
 
 func machinesDrawCircle(renderer *sdl.Renderer, cx, cy int32, r int32) {
@@ -317,8 +625,13 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			// Selection outline.
 			renderer.SetDrawColor(FocusInk(ColorAccent).R, FocusInk(ColorAccent).G, FocusInk(ColorAccent).B, 255)
 			if b.box {
-				r := sdl.Rect{X: int32(b.x) - 3, Y: int32(b.y) - 3, W: int32(b.w) + 6, H: int32(b.h) + 6}
-				renderer.DrawRect(&r)
+				if b.angle == 0 {
+					r := sdl.Rect{X: int32(b.x) - 3, Y: int32(b.y) - 3, W: int32(b.w) + 6, H: int32(b.h) + 6}
+					renderer.DrawRect(&r)
+				} else {
+					// Rotated selection outline follows the same scanline box.
+					machinesOutlineRotatedBox(renderer, b.x+b.w/2, b.y+b.h/2, b.w+6, b.h+6, b.angle)
+				}
 			} else {
 				machinesDrawCircle(renderer, int32(b.x), int32(b.y), int32(b.r)+4)
 			}
@@ -335,10 +648,15 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			if b.pinned {
 				// Clearer pinned feedback: a bright outline around the whole body.
 				renderer.SetDrawColor(FocusInk(ColorWarning).R, FocusInk(ColorWarning).G, FocusInk(ColorWarning).B, 255)
-				r := sdl.Rect{X: int32(b.x) - 2, Y: int32(b.y) - 2, W: int32(b.w) + 4, H: int32(b.h) + 4}
-				renderer.DrawRect(&r)
-				r2 := sdl.Rect{X: int32(b.x) - 4, Y: int32(b.y) - 4, W: int32(b.w) + 8, H: int32(b.h) + 8}
-				renderer.DrawRect(&r2)
+				if b.angle == 0 {
+					r := sdl.Rect{X: int32(b.x) - 2, Y: int32(b.y) - 2, W: int32(b.w) + 4, H: int32(b.h) + 4}
+					renderer.DrawRect(&r)
+					r2 := sdl.Rect{X: int32(b.x) - 4, Y: int32(b.y) - 4, W: int32(b.w) + 8, H: int32(b.h) + 8}
+					renderer.DrawRect(&r2)
+				} else {
+					machinesOutlineRotatedBox(renderer, b.x+b.w/2, b.y+b.h/2, b.w+4, b.h+4, b.angle)
+					machinesOutlineRotatedBox(renderer, b.x+b.w/2, b.y+b.h/2, b.w+8, b.h+8, b.angle)
+				}
 				// Pin glyph: the ink that reads on the body's own colour.
 				glyph := contrastText(b.color)
 				renderer.SetDrawColor(glyph.R, glyph.G, glyph.B, glyph.A)
@@ -386,8 +704,9 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		}
 		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, 12)
 		// Control hints, wrapped on narrow widths.
-		hints := "Arrows: move  Space: spawn  Tab: select  Q/E: rotate  F: pin  P: pause  G: gravity  D: delete  C: clear  R: reset  B: back"
-		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 3)
+		hints := "Arrows/WASD: move  Drag: pick up  Right-click/Q/E: rotate  Space: spawn  I: AI design  Tab: select  F: pin  P: pause  G: gravity  Del/X: delete  C: clear  R: reset  B: back\n" +
+			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Start reset  B back"
+		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 		lh := int32(font.Height()) + 2
 		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
 		for i, line := range lines {
@@ -397,6 +716,50 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 	}
 	renderStatusBar(renderer, config)
 	renderFooter(renderer, config)
+}
+
+// machinesOutlineRotatedBox outlines a rotated rectangle with scanline edges.
+func machinesOutlineRotatedBox(renderer *sdl.Renderer, cx, cy, w, h, angle float64) {
+	hw, hh := w/2, h/2
+	cos := math.Cos(angle)
+	sin := math.Sin(angle)
+	pts := [4][2]float64{{-hw, -hh}, {hw, -hh}, {hw, hh}, {-hw, hh}}
+	var world [4][2]int32
+	for i, p := range pts {
+		x := cx + p[0]*cos - p[1]*sin
+		y := cy + p[0]*sin + p[1]*cos
+		world[i] = [2]int32{int32(math.Round(x)), int32(math.Round(y))}
+	}
+	for i := 0; i < 4; i++ {
+		j := (i + 1) % 4
+		renderer.DrawLine(world[i][0], world[i][1], world[j][0], world[j][1])
+	}
+}
+
+func machinesRotateSelected(delta float64) {
+	if machinesSelected < 0 || machinesSelected >= len(machinesBodies) {
+		return
+	}
+	b := &machinesBodies[machinesSelected]
+	if !b.box {
+		return
+	}
+	b.angle += delta
+	machinesFitInBounds(b, float64(screenHeight)-80)
+}
+
+func machinesTogglePin() {
+	if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
+		machinesBodies[machinesSelected].pinned = !machinesBodies[machinesSelected].pinned
+	}
+}
+
+func machinesToggleGravity() {
+	if machinesGravity == 0 {
+		machinesGravity = 0.5
+	} else {
+		machinesGravity = 0
+	}
 }
 
 func machinesMoveSelected(dx, dy float64) {
@@ -420,12 +783,94 @@ func machinesSpawn() {
 	}
 }
 
+// machinesAIGenerate builds a scene from a short text description. It clears the
+// current bodies and lays out boxes and balls according to the prompt.
+func machinesAIGenerate(prompt string) {
+	p := strings.ToLower(strings.TrimSpace(prompt))
+	if p == "" {
+		p = machinesAIPrompt
+	}
+	machinesBodies = machinesBodies[:0]
+	machinesSelected = 0
+	machinesDragIndex = -1
+
+	// Extract a count (default 4).
+	n := 4
+	for i := 0; i < len(p); i++ {
+		if p[i] >= '0' && p[i] <= '9' {
+			j := i
+			for j < len(p) && p[j] >= '0' && p[j] <= '9' {
+				j++
+			}
+			if v, err := strconv.Atoi(p[i:j]); err == nil && v > 0 && v <= 20 {
+				n = v
+			}
+			break
+		}
+	}
+
+	tower := strings.Contains(p, "tower") || strings.Contains(p, "stack")
+	wall := strings.Contains(p, "wall") || strings.Contains(p, "row")
+	balls := strings.Contains(p, "ball") || strings.Contains(p, "circle")
+	boxes := strings.Contains(p, "box") || strings.Contains(p, "square") || !balls
+
+	ground := float64(screenHeight) - 80
+	boxSize := 50.0
+	if tower {
+		for i := 0; i < n; i++ {
+			machinesBodies = append(machinesBodies, machinesBody{
+				x: 200, y: ground - boxSize - float64(i)*boxSize, w: boxSize, h: boxSize,
+				box: true, color: sdl.Color{R: 120, G: 180, B: 255, A: 255},
+			})
+		}
+	} else if wall {
+		for i := 0; i < n; i++ {
+			machinesBodies = append(machinesBodies, machinesBody{
+				x: 60 + float64(i)*boxSize, y: ground - boxSize, w: boxSize, h: boxSize,
+				box: true, color: sdl.Color{R: 200, G: 160, B: 120, A: 255},
+			})
+		}
+	} else {
+		// mixed playground
+		cols := 3
+		for i := 0; i < n; i++ {
+			if boxes && (i%2 == 0 || !balls) {
+				machinesBodies = append(machinesBodies, machinesBody{
+					x: 80 + float64(i%cols)*70, y: ground - boxSize - float64(i/cols)*70,
+					w: boxSize, h: boxSize, box: true,
+					color: sdl.Color{R: 120, G: 180, B: 255, A: 255},
+				})
+			} else {
+				machinesBodies = append(machinesBodies, machinesBody{
+					x: 80 + float64(i%cols)*70, y: ground - 30 - float64(i/cols)*70,
+					r: 20, box: false,
+					color: sdl.Color{R: 255, G: 220, B: 120, A: 255},
+				})
+			}
+		}
+	}
+	// add balls if requested and not already added
+	if balls && !strings.Contains(p, "box") && !tower && !wall {
+		for i := 0; i < n; i++ {
+			machinesBodies = append(machinesBodies, machinesBody{
+				x: 80 + float64(i)*50, y: ground - 30, r: 18, box: false,
+				color: sdl.Color{R: 180, G: 255, B: 160, A: 255},
+			})
+		}
+	}
+	machinesFitAllInBounds(ground)
+}
+
+// machinesFitAllInBounds keeps every body inside the board.
+func machinesFitAllInBounds(ground float64) {
+	for i := range machinesBodies {
+		machinesFitInBounds(&machinesBodies[i], ground)
+	}
+}
+
 type machinesScene struct{ sceneBase }
 
 func (machinesScene) render(r *sdl.Renderer, c *Config) bool {
-	if len(machinesBodies) == 0 {
-		machinesReset()
-	}
 	renderMachines(r, c)
 	return true
 }
@@ -435,27 +880,24 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 		return true
 	}
 	switch e.Keysym.Sym {
-	case sdl.K_LEFT:
+	case sdl.K_LEFT, sdl.K_a:
 		machinesMoveSelected(-4, 0)
-	case sdl.K_RIGHT:
+	case sdl.K_RIGHT, sdl.K_d:
 		machinesMoveSelected(4, 0)
-	case sdl.K_UP:
+	case sdl.K_UP, sdl.K_w:
 		machinesMoveSelected(0, -4)
-	case sdl.K_DOWN:
+	case sdl.K_DOWN, sdl.K_s:
 		machinesMoveSelected(0, 4)
 	case sdl.K_SPACE:
 		machinesSpawn()
 	case sdl.K_p:
 		machinesPaused = !machinesPaused
 	case sdl.K_g:
-		if machinesGravity == 0 {
-			machinesGravity = 0.5
-		} else {
-			machinesGravity = 0
-		}
-	case sdl.K_d, sdl.K_DELETE:
+		machinesToggleGravity()
+	case sdl.K_DELETE, sdl.K_x:
 		if len(machinesBodies) > 0 && machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
 			machinesBodies = append(machinesBodies[:machinesSelected], machinesBodies[machinesSelected+1:]...)
+			machinesDragIndex = -1
 			if machinesSelected >= len(machinesBodies) {
 				machinesSelected = len(machinesBodies) - 1
 			}
@@ -466,24 +908,25 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	case sdl.K_c:
 		machinesBodies = machinesBodies[:0]
 		machinesSelected = 0
+		machinesDragIndex = -1
 	case sdl.K_q:
-		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
-			machinesBodies[machinesSelected].angle -= 0.2
-		}
+		machinesRotateSelected(-0.2)
 	case sdl.K_e:
-		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
-			machinesBodies[machinesSelected].angle += 0.2
-		}
+		machinesRotateSelected(0.2)
 	case sdl.K_f:
-		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
-			machinesBodies[machinesSelected].pinned = !machinesBodies[machinesSelected].pinned
-		}
+		machinesTogglePin()
 	case sdl.K_TAB:
 		if len(machinesBodies) > 0 {
 			machinesSelected = (machinesSelected + 1) % len(machinesBodies)
 		}
 	case sdl.K_r:
 		machinesReset()
+	case sdl.K_i:
+		machinesAIGenerate(machinesAIPrompt)
+	case sdl.K_o:
+		machinesAIPromptIndex = (machinesAIPromptIndex + 1) % len(machinesAIPrompts)
+		machinesAIPrompt = machinesAIPrompts[machinesAIPromptIndex]
+		ShowToast("AI prompt: "+machinesAIPrompt, ToastKindInfo)
 	case sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 		goBackScene(c)
 	default:
@@ -510,6 +953,7 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 	case sdl.CONTROLLER_BUTTON_X:
 		if len(machinesBodies) > 0 && machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
 			machinesBodies = append(machinesBodies[:machinesSelected], machinesBodies[machinesSelected+1:]...)
+			machinesDragIndex = -1
 			if machinesSelected >= len(machinesBodies) {
 				machinesSelected = len(machinesBodies) - 1
 			}
@@ -520,13 +964,15 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 	case sdl.CONTROLLER_BUTTON_Y:
 		machinesPaused = !machinesPaused
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
-		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
-			machinesBodies[machinesSelected].angle -= 0.2
-		}
+		machinesRotateSelected(-0.2)
 	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
-		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
-			machinesBodies[machinesSelected].angle += 0.2
-		}
+		machinesRotateSelected(0.2)
+	case sdl.CONTROLLER_BUTTON_LEFTSTICK:
+		machinesTogglePin()
+	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
+		machinesToggleGravity()
+	case sdl.CONTROLLER_BUTTON_START:
+		machinesReset()
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 		goBackScene(c)
 	default:

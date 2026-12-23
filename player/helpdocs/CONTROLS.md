@@ -92,6 +92,14 @@ While a charger is connected the gauge turns green with a bolt over the cell;
 on the Smart Pro and the Brick the charger input decides, because the
 battery's own status is not reliable there.
 
+When a controller with a battery is connected, a small **controller badge**
+sits right of the battery gauge: a gamepad glyph, the controller's charge in
+percent and, on a Bluetooth pad, a small signal meter (4 bars above -55 dBm,
+3 down to -67, 2 down to -78, 1 below that). Quick Settings → **Controllers**
+shows the same figure for every connected pad in seat order, with the player
+number and *N/4 bars* for a Bluetooth pad. A pad that drops to 15% or less
+shows a warning toast once, and again only after it was charged.
+
 The **media chip** closes that cluster. While something is playing it shows a
 headphone glyph and the name of the audio track, or the video in the embedded
 player. With nothing playing it names the output instead: the connected
@@ -396,6 +404,16 @@ save manager, a download list…) it does nothing until B closes it.
 | Power (hold 1.5 s) on a JukaHub screen | The power card below — or, with Settings → Power & battery → **Ask before power off** off, power off at once |
 | FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode, Fast forward (a running RetroArch game plays fast), Night mode (a warmer screen), or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
 
+### Sleep auto-save and wake guard
+
+Before a sleep freezes the running game, JukaHub asks RetroArch (through its
+network command port, when enabled) to write a save state (`SAVE_STATE`), so a
+long sleep does not lose recent play even with the game's own auto-save off.
+When no game holds the sound hardware, JukaHub releases its own audio outputs
+before the suspend and reopens them on wake, so the wake does not leave
+crackle or half-played tones behind. A game that owns the outputs is frozen
+and continued by the sleep itself.
+
 ### Virtual cursor
 
 The **right stick** is a mouse pointer (handy on the TrimUI Smart Pro, which
@@ -550,6 +568,14 @@ only place the confirmation can appear — the preview card still waits until
 JukaHub has the screen back. Games rendering through Vulkan are the one gap:
 the flash is composited into the EGL and SDL present paths only.
 
+**Settings → Controls → Info stamp on screenshots** (off by default) adds a
+small card in the bottom-right corner of saved screenshots with the game
+title, its console and how long the session had run when the picture was
+taken. JukaHub screens stamp JukaHub and the app's running time instead. The
+stamp is drawn into the picture before the same PNG save path, for Hold Menu,
+Select + R1 and a script's screenshot request; it does not touch ROMs, BIOS or
+saves.
+
 #### End a stuck game (hold Select + Start)
 
 On a TrimUI handheld, hold **Select + Start** for three seconds in any game,
@@ -568,7 +594,10 @@ still switches PSP games to the firmware's PPSSPP for the next game;
 choosing JukaHub's PPSSPP on the PSP tile switches back.
 
 In a PSP game, **Menu** also opens PPSSPP's own pause menu, whose **Exit**
-comes back to JukaHub.
+comes back to JukaHub. JukaHub's PPSSPP 2.0 build leaves the Menu button to
+its launcher and opens its pause menu on SIGUSR2: in a game, JukaHub sends
+that when Menu goes down (the 1.20.3 builds read Menu through `controls.ini`,
+as before).
 
 #### In-game menu (hold Select + L2)
 
@@ -580,7 +609,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Row | What it does |
 |-----|--------------|
 | Resume game | The game carries on where it was |
-| Save state / Load state | For a RetroArch game started from the library: choose one of six slots, shown three at a time with screenshots and dates |
+| Save state / Load state | For a RetroArch game started from the library: choose one of six slots, shown three at a time with screenshots and dates. After a load, **Undo load** appears below Load and goes back to the moment before the load |
 | Rewind | On lighter RetroArch systems, step back through recent gameplay; the launch enables RetroArch's rewind only for that game |
 | Fast forward / Normal speed | Toggle RetroArch's faster play, then return to normal speed from the same row |
 | Disc | For a multi-disc RetroArch game started from the library: "Disc 1 of 3"; Left/Right pick another disc, A puts it in and the game carries on ([Games library](GAME_LIBRARY.md#which-disc-a-game-starts-on)) |

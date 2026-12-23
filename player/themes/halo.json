@@ -21,5 +21,8 @@
   "summary": "Master Chief green and Forerunner cyan on dark steel",
   "arrangement": "",
   "bloom": "#20a080",
-  "bloom2": "#1060a0"
+  "bloom2": "#1060a0",
+  "tileRadius": 10,
+  "focusRing": "#40e0b0",
+  "focusRing2": "#40a0e0"
 }

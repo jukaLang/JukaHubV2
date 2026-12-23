@@ -202,7 +202,10 @@ separately to recreate their previous Home layout.
 
 JukaHub also ships game-inspired colour palettes in the Colour tab. These
 recolour the interface to match the mood of a game or brand — no logos or
-artwork, just colour:
+artwork, just colour. Each one carries a two-tone focus ring — two neons of
+its own palette, so the ring swings to the second colour after a move — and
+card corners cut to its own character: blocky 2 px for Minecraft, hard 4 px
+for DOOM and Tetris, soft 18 px for Animal Crossing:
 
 | Theme | Mood |
 |-------|------|
@@ -221,11 +224,19 @@ artwork, just colour:
 | Among Us | Space crew red and cyan on starship dark |
 | Terraria | Sky blue, grass green and underground brown |
 | Final Fantasy | Crystal blue and gold on midnight |
-| GTA6 | Vice City neon pink and cyan over a tropical sunset purple |
+| GTA6 | Vice City neon pink and cyan over a tropical sunset purple: a hot-pink focus ring that swings cyan after each move, 14 px card corners, and per-console neon accents (pink NES, violet SNES, mint Game Boy, orange Dreamcast…) that ease across the Games library |
+| Metroid | Zebes night: acid green and visor orange on deep space navy, with an acid-green focus ring that swings to ice-beam blue |
+| Resident Evil | Raccoon City horror: blood red and green herb on a near-black ward, with a blood-red focus ring that swings to warning amber |
+| Tetris | Block-stacking neon: seven piece colours on a dark board, 4 px corners and a cyan focus ring that swings to O-piece yellow |
 
 Several of these themes also animate their backdrop: a slow drift of glows
 in the theme's own colours — Forerunner energy under Halo, hellfire embers
-under DOOM, and a tropical sun setting on the water under GTA6. The motion
+under DOOM, vault dust turning amber under Fallout, phazon sparkles under
+Metroid, rings spreading like blood in water under Resident Evil, rows of
+piece colour rushing under Tetris, and under GTA6 a tropical night: stars
+twinkling over a sun
+setting on the water, with neon signs sputtering along the coast and their
+reflections shaking in the sea. The motion
 is computed from the clock, costs a handful of texture copies a frame, and
 stops entirely when Reduced Motion or Low Power is on.
 
@@ -286,11 +297,11 @@ from their own palettes and glows, and a theme that has one brings it along:
 
 | Wallpaper | Themes |
 | --- | --- |
-| Neon Horizon — a synthwave sun over a neon grid | Synthwave, Vaporwave, Cyberpunk, Arcade, Sonic, Among Us |
-| Midnight Aurora — northern lights over dark ridges | Midnight, Aurora, Nord, Dracula, Halo, Portal, Final Fantasy |
+| Neon Horizon — a synthwave sun over a neon grid | Synthwave, Vaporwave, Cyberpunk, Arcade, Sonic, Among Us, Tetris |
+| Midnight Aurora — northern lights over dark ridges | Midnight, Aurora, Nord, Dracula, Halo, Portal, Final Fantasy, Metroid |
 | Deep Ocean — light shafts and bubbles over a reef | Ocean, Ocean Glass, Cobalt, Blue, Koi Pond, Terraria |
 | Misty Forest — pines in layered mist, fireflies | Forest, Green, Gruvbox, Zelda, Minecraft |
-| Ember Glow — sparks rising from a fire | Ember, Sunset, Amber CRT, Ruby, Red, Pip-Boy, DOOM |
+| Ember Glow — sparks rising from a fire | Ember, Sunset, Amber CRT, Ruby, Red, Pip-Boy, DOOM, Resident Evil |
 | Paper Garden — watercolour sprigs on warm paper | Paper, E-Ink, Sand, Solarized Light, Moss, Stardew Valley, Animal Crossing |
 | Sakura Dusk — cherry blossom over a far mountain | Sakura, Cute, Girly, Lavender, Orchid, Pokemon |
 | Arctic Light — snowy ranges under a pale sky | Arctic, Light |

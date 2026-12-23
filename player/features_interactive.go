@@ -19,6 +19,21 @@ func saveStateDelete(id string) bool {
 	return false
 }
 
+// saveStateRename sets a player-chosen label ("Before final boss") on a saved
+// state slot. The label is stored beside the slot in save-states.json and
+// never touches the save files themselves; an empty label clears it.
+func saveStateRename(id, label string) bool {
+	label = strings.TrimSpace(label)
+	for i := range saveStateEntries {
+		if saveStateEntries[i].ID == id {
+			saveStateEntries[i].Note = label
+			saveStatePersist()
+			return true
+		}
+	}
+	return false
+}
+
 func saveStateLoad(id string) (SaveStateEntry, bool) {
 	for _, e := range saveStateEntries {
 		if e.ID == id {

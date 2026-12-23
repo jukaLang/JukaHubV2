@@ -1827,6 +1827,9 @@ page means one was found (`gamemanual*.go`). Names are matched loosely, so
 
 PDF and EPUB open in the Reader, TXT and Markdown in the text viewer, scanned
 pages in the picture viewer and links in the Browser; Back returns to the
+
+The Manual row also shows the remembered reading position for the first manual
+or guide ("Page 12 of 48"), and opening it again continues where it was left.
 game's page. **Add a manual or guide** opens Files on the game's folder, where
 **Y → Use as this game's manual** copies a file into
 `data/game-manuals/<console>/<game>/`; **Add a guide link** keeps a web page
@@ -2341,3 +2344,7 @@ pieces that fit the same data:
 | Create and manage save states in JukaHub | The game page lists RetroArch's existing auto and numbered states and can start from one. Saving a new state or stepping to an exact frame still uses RetroArch's own menu. |
 | Curated collections | Favorites and custom tags already filter the library. A separate collection editor with its own saved order is not included. |
 | Managed emulator overlays and hotkey profiles | Per-game extra arguments, the player-order setting and the named control layouts (docs/CONTROLS.md) cover button layouts, but JukaHub does not create or manage RetroArch overlay layouts and named hotkey profiles. |
+
+## Game note and rating
+
+A personal note and 1-5 star rating can be stored per game via `setLibraryGameNote(key, note)` and `setLibraryGameRating(key, rating)` in `game-library.json` (fields `note` and `rating`); read them back with `libraryGameNote(key)` and `libraryGameRating(key)`. They never touch `Roms/` or the game files.

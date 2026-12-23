@@ -70,8 +70,15 @@ var librarySortChoices = []struct {
 
 // libraryGameView is what the user changed about one cartridge.
 type libraryGameView struct {
-	Hidden       bool   `json:"hidden,omitempty"`
-	DisplayTitle string `json:"display_title,omitempty"`
+	Hidden        bool   `json:"hidden,omitempty"`
+	DisplayTitle  string `json:"display_title,omitempty"`
+	// CoverOverride is a player-chosen image used as this game's cover in
+	// place of the discovered box art; empty means "use discovered art".
+	CoverOverride string `json:"cover_override,omitempty"`
+	// Note is a personal note the player wrote about this game.
+	Note string `json:"note,omitempty"`
+	// Rating is the player's 1-5 star rating (0 = unrated).
+	Rating int `json:"rating,omitempty"`
 }
 
 type libraryViewFile struct {
@@ -293,6 +300,96 @@ func setLibraryGameDisplayTitle(key, title string) {
 	libraryViewStore.data.Games[key] = view
 	libraryViewNormalize(&libraryViewStore.data)
 	libraryViewSaveLocked()
+}
+
+// setLibraryGameCoverOverride stores a player-chosen image path as this game's
+// cover in game-library.json. An empty path clears the override so discovered
+// box art is used again. It never touches Roms/ or the game files.
+func setLibraryGameCoverOverride(key, path string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	path = strings.TrimSpace(path)
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.CoverOverride = path
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameCoverOverride returns the player-chosen cover path for a game, or
+// "" when none is set.
+func libraryGameCoverOverride(key string) string {
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].CoverOverride
+}
+
+// setLibraryGameNote stores a personal note for a game in game-library.json.
+// An empty note clears it. It never touches Roms/ or the game files.
+func setLibraryGameNote(key, note string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	note = strings.TrimSpace(note)
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Note = note
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameNote returns the personal note for a game, or "" when none.
+func libraryGameNote(key string) string {
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Note
+}
+
+// setLibraryGameRating stores a 1-5 star rating for a game (0 = unrated).
+func setLibraryGameRating(key string, rating int) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	if rating < 0 {
+		rating = 0
+	}
+	if rating > 5 {
+		rating = 5
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Rating = rating
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameRating returns the player's rating for a game (0 = unrated).
+func libraryGameRating(key string) int {
+	if strings.TrimSpace(key) == "" {
+		return 0
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Rating
 }
 
 func librarySortMode() string {

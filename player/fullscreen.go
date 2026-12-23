@@ -41,6 +41,11 @@ func applyFullscreen(config *Config, on bool) {
 			rememberWindowRect(config, mainWindow)
 		}
 	}
+	// Refresh the mouse/graphics scale so clicks land on the right UI in the
+	// new mode (fullscreen desktop changes the physical size).
+	if ww, wh := mainWindow.GetSize(); ww > 0 && wh > 0 {
+		updateWindowScale(ww, wh)
+	}
 	if config != nil {
 		syncVariableOverrides(config)
 	}

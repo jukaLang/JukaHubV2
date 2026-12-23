@@ -79,7 +79,6 @@ import (
 // emuCoreInfo knows.
 var coreTrimuiNever = map[string]string{
 	"cemu":                   "Wii U emulation needs a desktop-class CPU and GPU",
-	"azahar":                 "3DS emulation needs far more than the TrimUI chips: Azahar's libretro core is built for this chip and plays the lightest games when copied onto the card by hand (azahar_handheld.go), and Pocket Native builds play 3DS games smoothly (pocketnative.go)",
 	"lime3ds":                "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
 	"panda3ds":               "3DS emulation needs far more than the TrimUI chips (3DS games play here as Pocket Native builds: pocketnative.go)",
 	"kronos":                 "Kronos draws with desktop OpenGL 4.3, which these GPUs do not have",
@@ -167,6 +166,12 @@ func coreTrimuiMisfit(core, crc string) string {
 		if ps2SoC() != "" && !ps2PlaysHere() {
 			return "PlayStation 2 is off on this handheld"
 		}
+		return ""
+	case core == azaharCoreName:
+		// Azahar's libretro core is JukaHub's own build for this chip in the
+		// cores-aarch64 release (native/build-cores.sh); installing it makes the
+		// 3DS shelf playable (azahar_handheld.go). It is not a desktop console's
+		// core to refuse here.
 		return ""
 	case coreTrimuiPS2Others[core]:
 		return "PS2 games play in ARMSX2 here; this core needs far more CPU, or an x86-64 one"
