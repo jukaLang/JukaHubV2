@@ -248,7 +248,7 @@ func TestMotorWatchSilencesAStrayMotor(t *testing.T) {
 	if m == nil {
 		t.Fatal("no motor")
 	}
-	stop := m.watch(10 * time.Millisecond)
+	stop := m.watch(10*time.Millisecond, nil)
 	defer stop()
 
 	if err := os.WriteFile(level, []byte("30000"), 0o644); err != nil {

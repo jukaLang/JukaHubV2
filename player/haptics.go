@@ -275,27 +275,43 @@ func (m *sysfsMotor) driveNow() int {
 // small sysfs read: the cost is not measurable.
 const motorWatchEvery = 2 * time.Second
 
+// motorWatchGameLooks is how many looks in a row must find the motor driven
+// before it is switched off while a game owns the screen. The game's own
+// rumble drives the same node, so one look cannot tell it from a stuck motor.
+const motorWatchGameLooks = 3
+
 // watch silences a motor that runs while JukaHub has no pulse going. Something
 // else can leave it on: RetroArch killed mid-rumble, the firmware's own
 // service, a run of JukaHub that died. JukaHub used to write 0 only when one
 // of its own pulses ended, so the Smart Pro S kept vibrating, and each click
 // just changed how, until the app was restarted. The returned function stops
 // the watch.
-func (m *sysfsMotor) watch(every time.Duration) (stop func()) {
+//
+// gameOwns reports that a running game may be rumbling: then only a motor
+// still driven after motorWatchGameLooks looks is switched off. nil means no
+// game ever does.
+func (m *sysfsMotor) watch(every time.Duration, gameOwns func() bool) (stop func()) {
 	done := make(chan struct{})
 	var once sync.Once
 	go func() {
 		t := time.NewTicker(every)
 		defer t.Stop()
-		fought := 0
+		fought, lit := 0, 0
 		for {
 			select {
 			case <-done:
 				return
 			case <-t.C:
 			}
+			game := gameOwns != nil && gameOwns()
 			m.mu.Lock()
 			if !m.on && m.driveNow() > 0 {
+				lit++
+				if game && lit < motorWatchGameLooks {
+					m.mu.Unlock()
+					continue
+				}
+				lit = 0
 				m.silenceLocked()
 				fought++
 				if fought == 1 {
@@ -305,12 +321,37 @@ func (m *sysfsMotor) watch(every time.Duration) (stop func()) {
 					logWarn("haptic", "something keeps starting the vibration motor; still switching it off")
 				}
 			} else {
-				fought = 0
+				fought, lit = 0, 0
 			}
 			m.mu.Unlock()
 		}
 	}()
 	return func() { once.Do(func() { close(done) }) }
+}
+
+// silence switches the motor off now, whoever started it.
+func (m *sysfsMotor) silence() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.on = false
+	m.gen++
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	m.silenceLocked()
+}
+
+// hapticsSilence stops the handheld's motor around a sleep. A pulse is ended
+// by a timer, which does not run while the device is suspended, and a game
+// stopped mid-rumble never writes its own "off". It opens no motor.
+func hapticsSilence() {
+	hapticsMu.Lock()
+	dev := hapticDev
+	hapticsMu.Unlock()
+	if m, ok := dev.(*sysfsMotor); ok {
+		m.silence()
+	}
 }
 
 // switchOff writes the motor's "off": 0 to its switch, and 0 to a level node
@@ -738,7 +779,10 @@ func detectPadHaptics() hapticBackend {
 			if hapticWatchStop != nil {
 				hapticWatchStop() // a motor found again: one watch only
 			}
-			hapticWatchStop = motor.watch(motorWatchEvery)
+			hapticWatchStop = motor.watch(motorWatchEvery, func() bool {
+				// A sleep has the game stopped: nothing is rumbling on purpose.
+				return gameScreenSuspended() && !powerSleepActive()
+			})
 			logDebug("haptic", "vibration ready on the %s motor (%s)", deviceDisplayName(device), motor.gpio)
 			return motor
 		}
@@ -863,7 +907,9 @@ func hapticsPadAttached() {
 // playHaptic fires one pulse unless feedback is off, no motor answered, or the
 // pulse is a navigation tick arriving faster than the gap allows.
 func playHaptic(p hapticPulse) {
-	if !hapticOn.Load() {
+	// No new pulse on the way into a sleep: the suspend would freeze its
+	// "off" timer with the motor running.
+	if !hapticOn.Load() || powerSleepActive() {
 		return
 	}
 	hapticsMu.Lock()
