@@ -841,7 +841,7 @@ func gmetaTagAction(act tbxAction) {
 // gmetaOpenFilterPicker is the library menu's "Show only a tag" (Select, or T
 // on a keyboard): choose a tag to show only its games, or All games.
 func gmetaOpenFilterPicker() bool {
-	if gameOptsUI.open || gameRandomUI.open || gmetaUI.open {
+	if gameOptsUI.open || gameRandomUI.open || hiddenItemsUI.open || playNextUI.open || gmetaUI.open {
 		return false
 	}
 	counts := gmetaTagCounts(gameLib.lib.Systems)

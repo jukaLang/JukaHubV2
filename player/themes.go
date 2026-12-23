@@ -51,6 +51,11 @@ type ThemePreset struct {
 	TileRadius    int32
 	FocusRing     string
 	FocusRing2    string
+	// ConsoleAccents maps canonical console names ("SNES", "PlayStation") to
+	// accent colours (#rrggbb). The Games library eases its focused highlight
+	// and focus rings to the accent of the console under the focus
+	// (consoleaccents.go). Empty keeps the theme accent everywhere.
+	ConsoleAccents map[string]string
 
 	Background    string
 	ButtonColor   string

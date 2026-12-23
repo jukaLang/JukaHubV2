@@ -419,6 +419,8 @@ func openGameLibraryPanel() {
 	gameLib.logoAt = 0
 	resetGameRandomPicker()
 	resetGameLibMenu()
+	resetHiddenItemsManager()
+	resetPlayNextManager()
 	// A fresh visit shows every game, and the per-game data loads in the
 	// background so a game's page opens without a read.
 	gmetaLibraryOpened()
@@ -508,6 +510,8 @@ func closeGameLibraryPanel() {
 	gameOptsUI.rowHits = nil
 	resetGameRandomPicker()
 	resetGameLibMenu()
+	resetHiddenItemsManager()
+	resetPlayNextManager()
 	// So can a game's page, its tag sheet and the tag filter's chooser; the
 	// page's screenshots are textures and go with it.
 	gmetaCloseAll()
@@ -684,8 +688,13 @@ func gameLibraryStatus() string {
 		}
 		return "No games yet — copy ROMs or HTML5 games to the card, then press Y"
 	}
-	if hidden := libraryHiddenCount(gameLib.lib); hidden > 0 && len(currentGameSystems()) == 0 {
-		return pluralizeCount(hidden, "hidden game", "hidden games") + " — Game options → Show hidden reveals them"
+	if len(currentGameSystems()) == 0 {
+		if hidden := libraryHiddenCount(gameLib.lib); hidden > 0 {
+			return pluralizeCount(hidden, "hidden game", "hidden games") + " — Game options → Show hidden reveals them"
+		}
+		if hidden := libraryConsoleHiddenCount(); hidden > 0 {
+			return pluralizeCount(hidden, "hidden console", "hidden consoles") + " — Game options → Show hidden reveals them"
+		}
 	}
 	onCard, onNet := nasLibraryStatusSplit(gameLib.lib.Total) // network drives' games apart (nas_index.go)
 	status := pluralizeCount(onCard, "game", "games") + " in " + pluralizeCount(len(gameLib.lib.Systems), "system", "systems") + onNet
@@ -706,6 +715,9 @@ func gameLibraryStatus() string {
 	}
 	if hidden := libraryHiddenCount(gameLib.lib); hidden > 0 {
 		status += " · " + itoa(hidden) + " hidden"
+	}
+	if hidden := libraryConsoleHiddenCount(); hidden > 0 {
+		status += " · " + pluralizeCount(hidden, "console hidden", "consoles hidden")
 	}
 	if len(gameLib.recents) > 0 {
 		status += " · " + itoa(len(gameLib.recents)) + " recent"
@@ -888,6 +900,12 @@ func handleGameLibraryKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if gameLibMenu.open {
 		return handleGameLibMenuKey(e)
 	}
+	if hiddenItemsUI.open {
+		return handleHiddenItemsKey(e)
+	}
+	if playNextUI.open {
+		return handlePlayNextKey(e)
+	}
 	// A game's page, its tag sheet and the tag filter (gmeta_ui.go).
 	if gmetaSheetOpen() {
 		return gmetaHandleKey(e, config)
@@ -963,6 +981,12 @@ func ctrlGameLibrary(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if gameLibMenu.open {
 		return ctrlGameLibMenu(e)
 	}
+	if hiddenItemsUI.open {
+		return ctrlHiddenItems(e)
+	}
+	if playNextUI.open {
+		return ctrlPlayNext(e)
+	}
 	// A game's page, its tag sheet and the tag filter (gmeta_ui.go).
 	if gmetaSheetOpen() {
 		return gmetaHandlePad(e, config)
@@ -1032,6 +1056,12 @@ func handleGameLibraryMouse(mx, my int32, config *Config) bool {
 	}
 	if gameLibMenu.open {
 		return handleGameLibMenuMouse(mx, my)
+	}
+	if hiddenItemsUI.open {
+		return handleHiddenItemsMouse(mx, my)
+	}
+	if playNextUI.open {
+		return handlePlayNextMouse(mx, my)
 	}
 	if gmetaSheetOpen() {
 		return gmetaHandleMouse(mx, my, config)
@@ -1709,6 +1739,9 @@ func renderGameLibraryGrid(renderer *sdl.Renderer, config *Config, systems []lib
 		if hidden := libraryHiddenCount(gameLib.lib); hidden > 0 {
 			message = "All games are hidden"
 			detail = "Game options → Show hidden reveals them again."
+		} else if hidden := libraryConsoleHiddenCount(); hidden > 0 {
+			message = "All consoles are hidden"
+			detail = "Game options → Show hidden reveals them again."
 		}
 		if gameLib.scanning {
 			message = "Scanning the card…"
@@ -2026,6 +2059,13 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	if !hasSystem {
 		gameLib.focus = 0
 	}
+	// Ease the library's highlight to the focused console's accent
+	// (consoleaccents.go).
+	consoleName := ""
+	if hasSystem {
+		consoleName = system.Name
+	}
+	libraryConsoleAccentUpdate(config, consoleName)
 	// A console's background, and the Background art style's picture (artstyle.go).
 	artStyleDrawLibraryBackdrop(renderer, config, system, hasSystem && gameLib.focus == 1, sdl.Rect{X: 0, Y: top, W: screenWidth, H: screenHeight - top})
 
@@ -2096,6 +2136,8 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	// library, under the random and options sheets they can open.
 	gmetaRender(renderer, config)
 	renderGameLibMenu(renderer, config)
+	renderHiddenItemsManager(renderer, config)
+	renderPlayNextManager(renderer, config)
 	renderGameRandomPicker(renderer, config)
 	renderGameOptionsPanel(renderer, config)
 }

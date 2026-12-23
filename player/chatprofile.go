@@ -314,10 +314,11 @@ func chatProfileSource(p chatMemberProfile) string {
 
 // --- Overlay open/close ---------------------------------------------------
 
-// chatOverlayOpen reports whether a chat profile, the member list or a
-// message's file list is up. All three are modal over the scene.
+// chatOverlayOpen reports whether a chat profile, the member list, a
+// message's file list or Plug AI's Share/Download sheet is up. All are modal
+// over the scene.
 func chatOverlayOpen() bool {
-	return chatProfile.open || chatMembers.open || chatFileSheet.open
+	return chatProfile.open || chatMembers.open || chatFileSheet.open || chatPlugSheet.open
 }
 
 // chatOverlayOwnsInput reports whether the member list or the profile card
@@ -333,6 +334,8 @@ func chatOverlayOwnsInput(config *Config) bool {
 		chatMembers = chatMembersPanel{}
 		chatFileSheet.open = false
 		chatFileSheet.choose = nil
+		chatPlugSheet.open = false
+		chatPlugSheet.choose = nil
 		return false
 	}
 	return true
@@ -449,6 +452,14 @@ func handleChatOverlayKey(e *sdl.KeyboardEvent, config *Config) bool {
 		setSheetKey(&chatFileSheet, e.Keysym.Sym)
 		return true
 	}
+	if chatPlugSheet.open {
+		if e.Keysym.Sym == sdl.K_b {
+			setSheetClose(&chatPlugSheet)
+			return true
+		}
+		setSheetKey(&chatPlugSheet, e.Keysym.Sym)
+		return true
+	}
 	if chatProfile.open {
 		switch e.Keysym.Sym {
 		case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
@@ -506,6 +517,10 @@ func ctrlChatOverlay(e *sdl.ControllerButtonEvent, config *Config) bool {
 	}
 	if chatFileSheet.open {
 		setSheetPad(&chatFileSheet, e.Button)
+		return true
+	}
+	if chatPlugSheet.open {
+		setSheetPad(&chatPlugSheet, e.Button)
 		return true
 	}
 	if chatProfile.open {
@@ -578,6 +593,10 @@ func chatOverlayClick(mx, my int32, config *Config) bool {
 	}
 	if chatFileSheet.open {
 		setSheetMouse(&chatFileSheet, mx, my)
+		return true
+	}
+	if chatPlugSheet.open {
+		setSheetMouse(&chatPlugSheet, mx, my)
 		return true
 	}
 	if chatProfile.open {

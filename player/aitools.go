@@ -136,6 +136,12 @@ func (a aiArgs) list(k string) []string {
 				out = append(out, strings.TrimSpace(s))
 			}
 		}
+	case []string:
+		for _, s := range v {
+			if strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
 	case string:
 		if strings.TrimSpace(v) != "" {
 			out = append(out, strings.TrimSpace(v))
@@ -175,6 +181,7 @@ func aiToolRegistry() []aiTool {
 	aiToolOnce.Do(func() {
 		aiToolList = append(aiToolList, aiDeviceTools()...)
 		aiToolList = append(aiToolList, aiFileTools()...)
+		aiToolList = append(aiToolList, aiOpenTools()...)
 		aiToolList = append(aiToolList, aiGameTools()...)
 		aiToolList = append(aiToolList, aiSettingTools()...)
 		aiToolList = append(aiToolList, aiMailCalTools()...)

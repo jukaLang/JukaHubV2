@@ -187,6 +187,10 @@ func captureScreenshot(renderer *sdl.Renderer) {
 	// scene on screen is the one being captured: the goroutine below may
 	// finish after the player has already left for another screen.
 	share := jlandScreenshotOnScreen()
+	// The optional info stamp (screenshot_stamp.go), read on the main thread
+	// and drawn into this buffer before the encode.
+	stampOn := screenshotStampEnabled(appConfig)
+	stampInfo := screenshotStampNow(now)
 	maxW, maxH := shotThumbLimits(screenWidth, screenHeight)
 	go func() {
 		var gen uint64
@@ -196,6 +200,9 @@ func captureScreenshot(renderer *sdl.Renderer) {
 				menuShotNotice("Screenshot failed", ToastKindError)
 			}
 		}()
+		if stampOn {
+			stampRGBA(pix, stride, int(w), int(h), stampInfo)
+		}
 		gen = shotPreviewPark(shotThumb(pix, stride, int(w), int(h), maxW, maxH))
 		data, err := castPNG(pix, stride, int(w), int(h))
 		if err != nil {

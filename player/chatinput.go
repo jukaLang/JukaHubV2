@@ -251,8 +251,9 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 		}
 	case sdl.K_TAB:
 		chatCycleTab(chatTabStep(shift))
-	case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4:
-		// Number keys follow the tab strip order: Chat, Voice, Juka AI, Notes.
+	case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4, sdl.K_5, sdl.K_6:
+		// Number keys follow the tab strip order: Chat, Voice, Juka AI,
+		// Theme AI, Plug AI, Notes.
 		if slot := int(sym - sdl.K_1); slot >= 0 && slot < len(chatTabSlots) {
 			target := chatTabSlots[slot]
 			if target.voice {
@@ -607,6 +608,8 @@ func chatTabAction(config *Config) {
 			clearChatSelection()
 			chatJumpToLatest()
 		}
+	case chatTabPlug:
+		plugShareOpenMenu()
 	}
 }
 
@@ -986,6 +989,10 @@ func chatSceneWheel(config *Config, dy int32) bool {
 		setSheetWheel(&chatFileSheet, dy)
 		return true
 	}
+	if chatPlugSheet.open {
+		setSheetWheel(&chatPlugSheet, dy)
+		return true
+	}
 	if chatOverlayOpen() {
 		return true
 	}
@@ -1136,6 +1143,14 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 		chatShareScreen(config)
 		return true
 	}
+	if chatPlugShareRect.W > 0 && pointInRect(mx, my, chatPlugShareRect) {
+		plugShareOpenShare()
+		return true
+	}
+	if chatPlugDownloadRect.W > 0 && pointInRect(mx, my, chatPlugDownloadRect) {
+		plugShareOpenDownload()
+		return true
+	}
 	if handleChatTrayClick(mx, my) {
 		return true
 	}
@@ -1190,6 +1205,13 @@ func chatFooterHints() []FooterHint {
 		return []FooterHint{
 			{Button: "D-Pad", Label: "Choose"},
 			{Button: "A", Label: "Open"},
+			{Button: "B", Label: "Close"},
+		}
+	case chatPlugSheet.open:
+		// Plug AI's Share or Download picker is up (plugshare.go).
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Choose"},
+			{Button: "A", Label: "Select"},
 			{Button: "B", Label: "Close"},
 		}
 	case chatSelectionBar.open:
@@ -1276,6 +1298,8 @@ func chatFooterHints() []FooterHint {
 		} else {
 			hints = append(hints, FooterHint{Button: "Y", Label: "Add key"})
 		}
+	case chatTabPlug:
+		hints = append(hints, FooterHint{Button: "Y", Label: "Share / Download"})
 	}
 	return hints
 }

@@ -614,3 +614,66 @@ func updateGameOptions(path string, change func(gameOptions) gameOptions) gameOp
 	}
 	return opts
 }
+
+// updateGameOptionsDeferred is updateGameOptions for a row that must answer
+// the press at once: the in-memory store changes before it returns (so the
+// row's label shows the new value on the next frame) and the file is written
+// off the main thread. AtomicWrite fsyncs twice on the card, which took long
+// enough on the handheld that holding Left or Right on the in-game menu's
+// Performance row froze the menu for seconds.
+func updateGameOptionsDeferred(path string, change func(gameOptions) gameOptions) gameOptions {
+	opts := normaliseGameOptions(change(gameOptionsFor(path)))
+	key := gameOptionsKey(path)
+	if key == "" {
+		return opts
+	}
+	gameOptionsMu.Lock()
+	ensureGameOptionsLocked()
+	if opts.empty() {
+		delete(gameOptionsStore, key)
+	} else {
+		gameOptionsStore[key] = opts
+	}
+	next := make(map[string]gameOptions, len(gameOptionsStore))
+	for k, v := range gameOptionsStore {
+		next[k] = v
+	}
+	gameOptionsMu.Unlock()
+	saveGameOptionsBehind(next)
+	return opts
+}
+
+// gameOptionsSaver writes options snapshots off the main thread. One writer
+// runs at a time; a newer snapshot replaces one still waiting.
+var gameOptionsSaver struct {
+	mu      sync.Mutex
+	pending map[string]gameOptions
+	running bool
+}
+
+func saveGameOptionsBehind(next map[string]gameOptions) {
+	gameOptionsSaver.mu.Lock()
+	gameOptionsSaver.pending = next
+	if gameOptionsSaver.running {
+		gameOptionsSaver.mu.Unlock()
+		return
+	}
+	gameOptionsSaver.running = true
+	gameOptionsSaver.mu.Unlock()
+	go func() {
+		for {
+			gameOptionsSaver.mu.Lock()
+			snap := gameOptionsSaver.pending
+			gameOptionsSaver.pending = nil
+			if snap == nil {
+				gameOptionsSaver.running = false
+				gameOptionsSaver.mu.Unlock()
+				return
+			}
+			gameOptionsSaver.mu.Unlock()
+			if err := saveGameOptionsFile(gameOptionsPath(), snap); err != nil {
+				logWarn("library", "cannot save game options: %v", err)
+			}
+		}
+	}()
+}

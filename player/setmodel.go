@@ -1009,6 +1009,7 @@ func setBuildSections() []setSection {
 				colourOverrideRow(colourSlotSurface),
 				colourOverrideRow(colourSlotText),
 				colourOverrideRow(colourSlotFocus),
+				themeContrastRow(),
 				colourResetRow(),
 				// Console names by region and icon packs from the card
 				// (consolenames.go, iconpacks.go).
@@ -1924,6 +1925,9 @@ func setBuildSections() []setSection {
 					Current: coreUpdateModeIndex,
 					Choose:  func(c *Config, value string) { setToast(coreUpdateModeChoose(c, value)) },
 				},
+				// "Download quiet hours" (background_quiet.go): pause artwork,
+				// theme and emulator updates during a nightly window.
+				backgroundQuietHoursRow(),
 				// RetroArch on JukaHub's private glibc for the newest cores
 				// (ra_glibc.go); 64-bit TrimUI handhelds only.
 				raGlibcSettingsRow(),

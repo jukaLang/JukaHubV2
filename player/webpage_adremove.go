@@ -1409,14 +1409,19 @@ func webReaderCleanCSS(pageURL string) string {
 	return css
 }
 
-// webInstagramCleanCSS adapts Instagram's sign-in page built by Bloks scripts.
-// The page is nested flex boxes. Its language selector row carries a huge
-// Bloks max-height and the sign-in card after it says flex-shrink:100, so the
-// reader shrinks the card to a thin column: the fields show only "…" and the
-// button is a dot. The selector is not needed to sign in, so this sheet hides
-// it and the card keeps its width.
+// webInstagramCleanCSS adapts Instagram's pages to the reader.
+//
+//   - The sign-in page is nested Bloks flex boxes. Its language selector row
+//     carries a huge Bloks max-height and the sign-in card after it says
+//     flex-shrink:100, so the reader shrinks the card to a thin column: the
+//     fields show only "…" and the button is a dot. The selector is not needed
+//     to sign in, so it is hidden and the card keeps its width.
+//   - The site's fixed bars (the phone header, the bottom tab bar and the
+//     loading bars) are app chrome that the reader drew as a narrow strip over
+//     the page's top-left corner. Hiding them leaves the page content alone.
 const webInstagramCleanCSS = `
 div[aria-label^="Select language"]{display:none !important}
+.xixxii4{display:none !important}
 `
 
 // webFacebookCleanCSS adapts Facebook's classic mobile login page to the

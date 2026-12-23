@@ -281,6 +281,9 @@ func vkLiveFilterTarget() bool {
 	case notesVKTarget:
 		// The note being typed shows above the sheet (notes_keyboard.go).
 		return true
+	case synthAIVKTarget:
+		// The prompt card stays readable above the sheet (synthai.go).
+		return true
 	}
 	return false
 }

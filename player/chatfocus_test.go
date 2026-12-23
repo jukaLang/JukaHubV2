@@ -11,12 +11,14 @@ import (
 func chatFocusTestReset(t *testing.T) func() {
 	t.Helper()
 	oldShare, oldPeople, oldName := chatHeaderShareRect, chatHeaderMembersRect, chatNameRect
+	oldPlugShare, oldPlugDownload := chatPlugShareRect, chatPlugDownloadRect
 	oldChip := chatHeaderChipFocus
 	oldSelected, oldSuggest, oldTray, oldAI := chatSelected, chatSuggestFocus, chatTrayFocus, aiStripFocus
 	oldInline, oldVK := chatComposerInline, virtualKeyboardActive
 	oldTab := chatActiveTabID()
 	oldScene := currentSceneIndex
 	chatHeaderShareRect, chatHeaderMembersRect, chatNameRect = chatHeaderTestRect(10, 20, 80, 32), chatHeaderTestRect(100, 20, 90, 32), chatHeaderTestRect(200, 20, 70, 32)
+	chatPlugShareRect, chatPlugDownloadRect = sdl.Rect{}, sdl.Rect{}
 	chatHeaderClear()
 	chatClearComposerFocus()
 	chatSelected, chatSuggestFocus, chatTrayFocus, aiStripFocus = -1, -1, -1, -1
@@ -25,6 +27,7 @@ func chatFocusTestReset(t *testing.T) func() {
 	focusEngine.ClearFocus()
 	return func() {
 		chatHeaderShareRect, chatHeaderMembersRect, chatNameRect = oldShare, oldPeople, oldName
+		chatPlugShareRect, chatPlugDownloadRect = oldPlugShare, oldPlugDownload
 		chatHeaderChipFocus = oldChip
 		chatSelected, chatSuggestFocus, chatTrayFocus, aiStripFocus = oldSelected, oldSuggest, oldTray, oldAI
 		chatComposerInline, virtualKeyboardActive = oldInline, oldVK
@@ -150,10 +153,10 @@ func TestChatDpadArrowsDoNotSwitchTabs(t *testing.T) {
 	}
 }
 
-// The tab strip is ordered Chat, Voice, Juka AI, Theme AI, Notes, and the
-// Saved tab is called Notes to users.
+// The tab strip is ordered Chat, Voice, Juka AI, Theme AI, Plug AI, Notes,
+// and the Saved tab is called Notes to users.
 func TestChatTabStripOrder(t *testing.T) {
-	want := []chatTabSlot{{tab: chatTabCommunity}, {voice: true}, {tab: chatTabAI}, {tab: chatTabTheme}, {tab: chatTabSaved}}
+	want := []chatTabSlot{{tab: chatTabCommunity}, {voice: true}, {tab: chatTabAI}, {tab: chatTabTheme}, {tab: chatTabPlug}, {tab: chatTabSaved}}
 	if len(chatTabSlots) != len(want) {
 		t.Fatalf("chatTabSlots has %d slots, want %d", len(chatTabSlots), len(want))
 	}
@@ -162,9 +165,9 @@ func TestChatTabStripOrder(t *testing.T) {
 			t.Fatalf("slot %d = %+v, want %+v", i, chatTabSlots[i], w)
 		}
 	}
-	if chatTabSlotFor(chatTabCommunity) != 0 || chatTabSlotFor(chatTabAI) != 2 || chatTabSlotFor(chatTabTheme) != 3 || chatTabSlotFor(chatTabSaved) != 4 || chatVoiceSlotIndex() != 1 {
-		t.Fatalf("slot indexes = Chat %d, Voice %d, AI %d, Theme %d, Notes %d; want 0, 1, 2, 3, 4",
-			chatTabSlotFor(chatTabCommunity), chatVoiceSlotIndex(), chatTabSlotFor(chatTabAI), chatTabSlotFor(chatTabTheme), chatTabSlotFor(chatTabSaved))
+	if chatTabSlotFor(chatTabCommunity) != 0 || chatTabSlotFor(chatTabAI) != 2 || chatTabSlotFor(chatTabTheme) != 3 || chatTabSlotFor(chatTabPlug) != 4 || chatTabSlotFor(chatTabSaved) != 5 || chatVoiceSlotIndex() != 1 {
+		t.Fatalf("slot indexes = Chat %d, Voice %d, AI %d, Theme %d, Plug %d, Notes %d; want 0, 1, 2, 3, 4, 5",
+			chatTabSlotFor(chatTabCommunity), chatVoiceSlotIndex(), chatTabSlotFor(chatTabAI), chatTabSlotFor(chatTabTheme), chatTabSlotFor(chatTabPlug), chatTabSlotFor(chatTabSaved))
 	}
 	if got := chatTabSlotStep(chatVoiceSlotIndex(), -1); got != 0 {
 		t.Fatalf("Left from Voice goes to slot %d, want Chat", got)
@@ -172,10 +175,10 @@ func TestChatTabStripOrder(t *testing.T) {
 	if got := chatTabSlotStep(chatVoiceSlotIndex(), 1); got != 2 {
 		t.Fatalf("Right from Voice goes to slot %d, want Juka AI", got)
 	}
-	if got := chatTabSlotStep(4, 1); got != 0 {
+	if got := chatTabSlotStep(5, 1); got != 0 {
 		t.Fatalf("Right from Notes wraps to slot %d, want Chat", got)
 	}
-	if got := chatTabSlotStep(0, -1); got != 4 {
+	if got := chatTabSlotStep(0, -1); got != 5 {
 		t.Fatalf("Left from Chat wraps to slot %d, want Notes", got)
 	}
 	if got := chatTabLabel(chatTabTheme); got != "Theme AI" {
@@ -183,6 +186,12 @@ func TestChatTabStripOrder(t *testing.T) {
 	}
 	if got := chatTabShortName(chatTabTheme); got != "Theme AI" {
 		t.Fatalf("Files picker tab name = %q, want Theme AI", got)
+	}
+	if got := chatTabLabel(chatTabPlug); got != "Plug AI" {
+		t.Fatalf("Plug AI tab label = %q, want Plug AI", got)
+	}
+	if got := chatTabShortName(chatTabPlug); got != "Plug AI" {
+		t.Fatalf("Files picker tab name = %q, want Plug AI", got)
 	}
 	if got := chatTabLabel(chatTabSaved); got != "Notes" {
 		t.Fatalf("Notes tab label = %q, want Notes", got)

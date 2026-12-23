@@ -122,6 +122,11 @@ func emuDesktopTick(now time.Time) (ran, waiting bool) {
 		// first look after it decides.
 		return false, true
 	}
+	if backgroundQuietNow(now) || backgroundMeteredPause() {
+		// Download quiet hours (background_quiet.go) or a metered network:
+		// resume after the window or on another network.
+		return false, true
+	}
 	coresDir := emuDesktopCoresDir()
 	last := coreAutoUpdateLastCheck()
 	coresDue := coresDir != "" && coreAutoUpdateDue(last, now) && !coreAutoUpdateRanRecently()

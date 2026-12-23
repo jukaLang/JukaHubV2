@@ -74,7 +74,10 @@ func resumeInterruptedUpdates() {
 	if err != nil {
 		return
 	}
-	resumeInterruptedUpdatesFor(self)
+	if resumeInterruptedUpdatesFor(self) > 0 {
+		// The swap was finished here: this start is the restart the update makes.
+		updateAppliedThisStart = true
+	}
 }
 
 // resumeInterruptedUpdatesFor is resumeInterruptedUpdates for a given running

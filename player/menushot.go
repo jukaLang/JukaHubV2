@@ -262,6 +262,7 @@ var gameShotLive struct {
 	rotate  atomic.Int32 // castRotate: -1 decides from the framebuffer's shape
 	canvasW atomic.Int32
 	canvasH atomic.Int32
+	stamp   atomic.Bool // Settings → Controls → Info stamp on screenshots
 }
 
 // gameShotSync publishes it. Main thread (the parked loop, gaPadSync).
@@ -269,6 +270,7 @@ func gameShotSync(config *Config) {
 	gameShotLive.rotate.Store(int32(castRotateFor(config)))
 	gameShotLive.canvasW.Store(screenWidth)
 	gameShotLive.canvasH.Store(screenHeight)
+	gameShotLive.stamp.Store(screenshotStampEnabled(config))
 }
 
 // gameShotFrame is one framebuffer picture: the visible rows as the panel
@@ -377,6 +379,9 @@ func gameShotSave(fr gameShotFrame, at time.Time) {
 	if err != nil {
 		fail(err)
 		return
+	}
+	if gameShotLive.stamp.Load() {
+		stampRGBA(img.Pix, img.Stride, img.Rect.Dx(), img.Rect.Dy(), screenshotStampGame(at))
 	}
 	// The preview card waits for JukaHub to have the screen again: nothing
 	// of JukaHub's is drawn while the game runs. The flash does not wait —

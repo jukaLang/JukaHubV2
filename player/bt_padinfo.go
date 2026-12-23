@@ -21,12 +21,14 @@ package main
 // low-battery warning (bt_autoreconnect.go).
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // btPowerSupplyRoot is where the kernel lists power supplies; tests replace
@@ -84,6 +86,34 @@ func btLevelPercent(level string) int {
 		return 5
 	}
 	return -1
+}
+
+// btPadSignal is one connected Bluetooth device's link strength as BlueZ
+// reports it. RSSI is in dBm (negative); a connected device with no reading
+// is left out.
+type btPadSignal struct {
+	MAC  string
+	Name string
+	RSSI int
+}
+
+// btPadSignals asks BlueZ for the RSSI of every connected device. It runs
+// bluetoothctl, so screen paths use the cached form (padSignalsCached).
+func btPadSignals() []btPadSignal {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	devs, err := bzList(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []btPadSignal
+	for _, d := range devs {
+		if !d.Connected || d.RSSI >= 0 {
+			continue
+		}
+		out = append(out, btPadSignal{MAC: btNormMAC(d.MAC), Name: cleanAudioOutputName(d.Name), RSSI: d.RSSI})
+	}
+	return out
 }
 
 // btPadBatteries reads every controller battery the kernel lists.

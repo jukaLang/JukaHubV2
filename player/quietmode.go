@@ -34,6 +34,8 @@ func quietModeBind(config *Config) {
 	// Quiet hours and Notifications while playing ride along
 	// (notifications_actions.go).
 	notifPrefsBind(config)
+	// Download quiet hours (background_quiet.go).
+	backgroundQuietBind(config)
 }
 
 // quietModeSet applies the switch and writes it into the live config. The

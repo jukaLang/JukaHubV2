@@ -9,14 +9,15 @@ import (
 // themeAmbient is one game theme's animated backdrop feeling: tinted glows
 // drifting on slow orbits in the theme's own colours, so Halo's page lights
 // up with Forerunner cyan, Doom's simmers in hellfire embers, Final Fantasy's
-// glows with crystal sparkle, Zelda's drifts in forest green motes, and so
-// on. None of it draws when Reduced Motion or Low Power is on, every position
+// glows with crystal sparkle, Zelda's drifts in forest green motes, and
+// GTA6's sets a tropical sun on the water behind the neon. None of it draws
+// when Reduced Motion or Low Power is on, every position
 // is computed straight from the clock so there is no per-particle state to
 // keep or reset, and the per-frame cost is a handful of tinted texture
 // copies on top of the backdrop the theme already owns.
 type themeAmbient struct {
 	// kind is the visual language: "orbit", "sparkle", "ember", "scan",
-	// "ripple", "streak", "petal".
+	// "ripple", "streak", "petal", "tropic".
 	kind string
 	// blobs are the orbiting glows; nil when kind draws its own shapes.
 	blobs []themeBlob
@@ -176,6 +177,20 @@ func themeAmbientFor(name string) *themeAmbient {
 				{0.70, 0.62, 0.00, 0.00, 0.00, 0.0, 0, ambientHex("#0a3060"), 24},
 			},
 		}
+	case "gta6":
+		return &themeAmbient{
+			kind: "tropic",
+			blobs: []themeBlob{
+				// Vice City night: neon signs drifting on Ocean Drive —
+				// hot pink on the left, cyan further out to sea.
+				{0.24, 0.34, 0.10, 0.07, 0.06, 0.0, 760, ambientHex("#ff3ea5"), 44},
+				{0.72, 0.44, 0.11, 0.08, -0.05, 2.1, 700, ambientHex("#2ff0d0"), 40},
+				// The sunset's warm heart hangs low over the water.
+				{0.54, 0.74, 0.05, 0.03, 0.04, 4.0, 880, ambientHex("#ff8a3c"), 34},
+				// A palm-shadowed violet wash between them.
+				{0.40, 0.58, 0.07, 0.05, -0.07, 5.2, 640, ambientHex("#b64cff"), 30},
+			},
+		}
 	}
 	return nil
 }
@@ -229,6 +244,12 @@ func renderThemeAmbientBackground(renderer *sdl.Renderer, config *Config) bool {
 	case "ripple":
 		// Expanding rings bloom and fade, one per blob centre.
 		drawThemeRipples(renderer, t, fx.blobs)
+	case "tropic":
+		// A sunset on the water first, then the neon glows over it.
+		drawThemeSunset(renderer, g, t, scale)
+		for _, b := range fx.blobs {
+			drawThemeBlob(renderer, g, t, scale, b)
+		}
 	}
 	// Restore texture state so later draws are not tinted.
 	_ = g.SetColorMod(255, 255, 255)
@@ -239,8 +260,8 @@ func renderThemeAmbientBackground(renderer *sdl.Renderer, config *Config) bool {
 // drawThemeBlob paints one glowing orbit: its centre drifts on an ellipse,
 // its size pulses gently and its alpha breathes.
 func drawThemeBlob(renderer *sdl.Renderer, g *sdl.Texture, t, scale float64, b themeBlob) {
-	cx := float64(screenWidth)*(b.ox+b.rx*math.Cos(t*b.speed+b.phase))
-	cy := float64(screenHeight)*(b.oy+b.ry*math.Sin(t*b.speed*0.8+b.phase))
+	cx := float64(screenWidth) * (b.ox + b.rx*math.Cos(t*b.speed+b.phase))
+	cy := float64(screenHeight) * (b.oy + b.ry*math.Sin(t*b.speed*0.8+b.phase))
 	pulse := 1.0 + 0.14*math.Sin(t*1.1+b.phase)
 	d := int32(b.size * scale * pulse)
 	if d < 16 {
@@ -258,6 +279,91 @@ func drawThemeBlob(renderer *sdl.Renderer, g *sdl.Texture, t, scale float64, b t
 		W: d,
 		H: d,
 	})
+}
+
+// themeSunsetStops are the four colour stops of the tropical sky: night
+// violet at the top of the band, through magenta, to sunset orange on the
+// water.
+var themeSunsetStops = []sdl.Color{
+	{R: 0x2a, G: 0x0f, B: 0x4d},
+	{R: 0x7a, G: 0x1f, B: 0x6b},
+	{R: 0xd6, G: 0x3a, B: 0x7a},
+	{R: 0xff, G: 0x8a, B: 0x3c},
+}
+
+// themeSunsetGlints are the neon reflections sliding over the sea: a row
+// down the water (as a fraction of the screen) and its colour, one each
+// for the pink, cyan and orange of the palette.
+var themeSunsetGlints = []struct {
+	row float64
+	c   sdl.Color
+}{
+	{0.80, ambientHex("#ff3ea5")},
+	{0.86, ambientHex("#2ff0d0")},
+	{0.93, ambientHex("#ff8a3c")},
+}
+
+// themeSunsetStop walks the sky's colour stops. p is 0..1 down the band.
+func themeSunsetStop(p float64) sdl.Color {
+	stops := themeSunsetStops
+	if p <= 0 {
+		return stops[0]
+	}
+	if p >= 1 {
+		return stops[len(stops)-1]
+	}
+	seg := p * float64(len(stops)-1)
+	i := int(seg)
+	return lerpColorF64(stops[i], stops[i+1], seg-float64(i))
+}
+
+// drawThemeSunset paints the tropical horizon behind the GTA6 glows: a warm
+// band fading up into the night, a sun half-sunk on the waterline and a few
+// neon glints sliding across the sea. Every position comes from the clock,
+// so it keeps no state and stops the moment motion is off.
+func drawThemeSunset(renderer *sdl.Renderer, g *sdl.Texture, t, scale float64) {
+	w, h := float64(screenWidth), float64(screenHeight)
+	top, horizon := h*0.44, h*0.72
+	// The sky in bands, brightest at the waterline.
+	const bands = 32
+	bandH := int32((horizon-top)/bands) + 1
+	for i := 0; i < bands; i++ {
+		p := float64(i) / float64(bands-1)
+		c := themeSunsetStop(p)
+		_ = renderer.SetDrawColor(c.R, c.G, c.B, uint8(10+70*p*p))
+		_ = renderer.FillRect(&sdl.Rect{X: 0, Y: int32(top + (horizon-top)*p), W: int32(w), H: bandH})
+	}
+	// The sun sits on the horizon: a warm glow with a hotter pink core,
+	// both breathing slowly.
+	if g != nil {
+		sun := int32(430 * scale * (1 + 0.03*math.Sin(t*0.6)))
+		_ = g.SetColorMod(255, 150, 70)
+		_ = g.SetAlphaMod(96)
+		_ = renderer.Copy(g, nil, &sdl.Rect{X: int32(w*0.5) - sun/2, Y: int32(horizon) - sun/2, W: sun, H: sun})
+		core := sun / 2
+		_ = g.SetColorMod(255, 90, 170)
+		_ = g.SetAlphaMod(72)
+		_ = renderer.Copy(g, nil, &sdl.Rect{X: int32(w*0.5) - core/2, Y: int32(horizon) - core/2, W: core, H: core})
+	}
+	// The sea below: deep violet water, darker toward the bottom edge.
+	for i := 0; i < 16; i++ {
+		p := float64(i) / 16
+		_ = renderer.SetDrawColor(0x14, 0x09, 0x30, uint8(110-50*p))
+		_ = renderer.FillRect(&sdl.Rect{X: 0, Y: int32(horizon + (h-horizon)*p), W: int32(w), H: int32((h-horizon)/16) + 1})
+	}
+	// Neon reflections on the water: thin bands that brighten and drift
+	// on their own phase, one colour each.
+	glints := themeSunsetGlints
+	for i, glint := range glints {
+		a := uint8(46 + 70*(0.5+0.5*math.Sin(t*0.8+float64(i)*2.1)))
+		_ = renderer.SetDrawColor(glint.c.R, glint.c.G, glint.c.B, a)
+		x := float64(screenWidth)*(0.10+0.14*float64(i)) +
+			math.Sin(t*0.22+float64(i)*2.0)*float64(screenWidth)*0.05
+		_ = renderer.FillRect(&sdl.Rect{
+			X: int32(x), Y: int32(float64(screenHeight) * glint.row),
+			W: int32(float64(screenWidth) * 0.30), H: max32(2, int32(3*scale)),
+		})
+	}
 }
 
 // drawThemeStreaks draws horizontal speed streaks rushing across the page.

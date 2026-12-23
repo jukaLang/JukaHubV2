@@ -11,25 +11,45 @@ you want in plain words and Juka changes it:
   warning, danger, info (all `#rrggbb`), and overlay (`#rrggbb` or
   `#rrggbbaa`). Surfaces and text shades are still mixed from the main colours
   the same way the manual colour rows do when only those are given.
+- **Colour names and shades:** common colour words plus shade words such as
+  "dark blue", "pale pink", "pastel mint", "neon cyan" and "muted red".
+- **Two-tone colours:** "pink and cyan" sets the accent to pink and the glow
+  to cyan.
+- **Whole moods:** "cozy", "pastel", "neon", "space", "tropical",
+  "autumn", "winter", "candy", "vintage", "royal", "mocha",
+  "halloween", "holiday", "blueprint", "sunrise" and "calm" make a full
+  palette, even offline.
 - **Several changes at once:** each colour phrase gets its own slot, so
   "dark blue background with pink accent and a cyan glow" sets all three. Hex
   values work too, and "call it Midnight" names the theme.
+- **Wallpapers:** a shipped wallpaper by name (`Neon Horizon`, `Midnight
+  Aurora`, `Deep Ocean`, `Misty Forest`, `Ember Glow`, `Paper Garden`,
+  `Sakura Dusk`, `Arctic Light`, `Vice Sunset`), a mood word with "wallpaper"
+  ("forest wallpaper"), or "no wallpaper" to remove it.
+- **Relative changes:** "darker", "lighter", "brighter", "more vivid",
+  "muted", "warmer", "cooler", "more contrast" and "less contrast" adjust
+  the current palette. `brighten`, `saturate`, `warmth` and `contrast`
+  (-100 to 100) do the same in a model answer.
 - **Home layout:** `tabs`, `dashboard`, `grid`, `carousel` or `widgets`.
 - **Styles:** console and launcher looks such as PS5, PS4, PS3, PS2, PS1, PSP,
   Switch, Xbox, Xbox One, Xbox 360, Wii, Atari 2600, GameCube, SNES, N64,
-  Dreamcast, Mega Drive, Game Boy, iOS, Android, Library, Minimal, and the
-  colour presets.
+  Dreamcast, Mega Drive, Game Boy, iOS, Android, Library, Minimal, every
+  built-in palette by name ("ruby theme", "tokyo night", "solarized light"),
+  the Experience looks ("Pixel Rain", "Moonbase", "Neon Raceway"), and
+  "surprise me" for a random look.
 - **Shape and size:** corner roundness (`tileRadius` 0–32), focus ring colour,
-  and text size (85–145 %).
+  and text size (85–145 %), including "text size 130".
 - **Reset:** "reset the theme" goes back to the default look.
 
 The request is answered by the AI provider chosen in Settings (Groq or
 another connected AI) when a key and internet are available. The model may
 answer with `{"reply":...,"theme":{...}}` or a bare theme object, with prose
-or markdown around it; a reply with no theme change applies nothing. Without a
-key or internet, a built-in keyword parser handles common requests (a console
-style, several colours, a layout, round corners, bigger text, a name, reset),
-and the installed offline model answers freer requests.
+or markdown around it; a reply with no theme change applies nothing. The
+prompt also lists the current preset and palette, the wallpapers and the
+optional `consoleAccents` object. Without a key or internet, the built-in
+keyword parser handles the requests above (presets, moods, colours, shades,
+wallpapers, layout, shape, text size, relative tweaks, a random look, a name
+and reset), and the installed offline model answers freer requests.
 
 The result is saved as a normal theme file, `themes/ai-theme.json`, applied
 at once, and listed in the theme gallery like any other custom theme. Each
@@ -75,6 +95,7 @@ fields accept only opaque `#RRGGBB` colors.
 | `tileRadius` | Optional corner radius of Home's tiles and the shared cards, in 1280x720 design pixels, `0` to `32`. `0` or missing keeps 20. |
 | `focusRing` | Optional `#RRGGBB` color for the ring around a focused Home tile. Missing uses `info`. |
 | `focusRing2` | Optional `#RRGGBB` color the ring pulses toward for about two seconds after each move. Needs `focusRing`; the pulse stays off with reduced motion. |
+| `consoleAccents` | Optional object mapping canonical console names (`SNES`, `Mega Drive`, `PlayStation`, `Game Boy Advance`, ...) to `#RRGGBB` colors. In the Games library the focused highlight and focus rings ease to the console's color as the focus moves across consoles or opens a console page. Missing keeps `info` everywhere. See **Per-console accents** below. |
 
 Example:
 
@@ -105,6 +126,27 @@ Example:
   "bloom2": "#c78c66"
 }
 ```
+
+### Per-console accents
+
+An optional `consoleAccents` object gives each console its own accent color:
+
+```json
+"consoleAccents": {
+  "SNES": "#8f6bff",
+  "PlayStation": "#3b82f6",
+  "Game Boy Advance": "#22c55e"
+}
+```
+
+Names are the library's canonical console names, matched without case. In the
+Games library the focused highlight and focus rings ease from the previous
+console's color to the focused console's color when you move across the grid or
+open a console page. The same object in `jukaconfig.json` under
+`variables.Custom.consoleAccents` overrides the theme's entries. Invalid names
+or colors are rejected in theme files and ignored in the config. Reduced motion
+and Low Power snap the change instead of blending; without a mapping the
+theme's `info` accent is used everywhere.
 
 ## Styles and layouts
 
@@ -179,6 +221,55 @@ artwork, just colour:
 | Among Us | Space crew red and cyan on starship dark |
 | Terraria | Sky blue, grass green and underground brown |
 | Final Fantasy | Crystal blue and gold on midnight |
+| GTA6 | Vice City neon pink and cyan over a tropical sunset purple |
+
+Several of these themes also animate their backdrop: a slow drift of glows
+in the theme's own colours — Forerunner energy under Halo, hellfire embers
+under DOOM, and a tropical sun setting on the water under GTA6. The motion
+is computed from the clock, costs a handful of texture copies a frame, and
+stops entirely when Reduced Motion or Low Power is on.
+
+### Home layout presets
+
+Two theme files in `themes/` ship complete Home presets using the existing
+Carousel compositions:
+
+| Theme file | Look |
+|---|---|
+| `charcoal-switch.json` | **Charcoal Switch** — a Switch-style Home on charcoal: `arrangement` `carousel`, `carouselStyle` `switch`, 12 px card corners, a red focus ring (`focusRing` `#ff4554`) that flashes pink (`focusRing2` `#ffb3b8`), the shared top status bar with clock and battery, and per-console accents (#e60012 NES, #8f6bff SNES, #22c55e Game Boy Advance, #3b82f6 PlayStation, #ff4d4d Arcade) for the Games library. The engine draws the big rounded cards, the smooth D-pad focus scaling and the round action row. |
+| `pure-focus.json` | **Pure Focus** — a typography-first Minimal UI Home: pure black page, no glows, `arrangement` `carousel`, `carouselStyle` `text`, 2 px corners and a white thin-bar focus ring (`focusRing` `#ffffff`). The shared top bar keeps the clock and battery subtle, the list walks by name with Up and Down, and the Games library keeps its `L2`/`R2` letter jump on every console page. |
+
+Both files are complete theme files, so they load from the card's `themes/`
+folder like any other theme. The built-in gallery also offers similar looks as
+**Switch 2 Style Dark** and **Minimal UI**; these files add their own palettes
+and, for Charcoal Switch, per-console accents. Keep the same `arrangement`,
+`carouselStyle`, `tileRadius`, `focusRing`, `focusRing2` and `consoleAccents`
+keys when you copy them into your own theme.
+
+### OLED deep-black and pixel-grid presets
+
+Two theme files in `themes/` pair the pure `#000000` OLED palette with a crisp
+pixel-grid look, for the TrimUI Brick (1024 × 768, 4:3) and the Smart Pro
+(1280 × 720, 16:9):
+
+| Theme file | Look |
+|---|---|
+| `oled-deep-black.json` | **OLED Deep Black** — every surface is pure `#000000` or almost black, so the panel only lights the text and the focus ring. No bloom, and Battery Saver's OLED keeps the wallpaper away, for the longest battery life. |
+| `oled-pixel-grid.json` | **OLED Pixel Grid** — the same black palette with a Hero grid Home, square 0 px tiles and a lime focus ring (`focusRing` `#39ff14`) that flashes cyan (`focusRing2` `#00e5ff`). |
+
+For crisp scanlines over the games, pair them with **Settings → Emulation →
+Look** (see [LOOKS.md](LOOKS.md)):
+
+- **Pixel perfect** turns on integer scaling (`video_scale_integer`), so every
+  game pixel is a whole number of screen pixels. On the Brick (1024 × 768)
+  240 × 160 Game Boy games fill 960 × 640 at 4× and 320 × 240 games fit 3×
+  (960 × 720); on the Smart Pro (1280 × 720) the same 4× and 3× scales leave a
+  black frame around the picture.
+- **CRT**, **LCD grid** and **Scanlines** draw the scanline or pixel-grid
+  overlay. Pick one per console under **Adjust for**, or leave **Auto** to pick
+  CRT for the TV consoles, LCD grid for the handhelds and Pixel transparency
+  for the Game Boys. **Tune look** changes scanline strength and grid darkness.
+- A grid overlay and a grid shader together draw the grid twice: choose one.
 
 The third tab, Experience, is the Experience packs screen: a pack switches the
 theme, Home, sounds and start screen together, with Undo. That screen shows the
@@ -190,7 +281,7 @@ keys from the table above.
 
 ## Theme wallpapers
 
-JukaHub ships eight wallpapers, each drawn for a family of colour presets
+JukaHub ships nine wallpapers, each drawn for a family of colour presets
 from their own palettes and glows, and a theme that has one brings it along:
 
 | Wallpaper | Themes |
@@ -203,6 +294,7 @@ from their own palettes and glows, and a theme that has one brings it along:
 | Paper Garden — watercolour sprigs on warm paper | Paper, E-Ink, Sand, Solarized Light, Moss, Stardew Valley, Animal Crossing |
 | Sakura Dusk — cherry blossom over a far mountain | Sakura, Cute, Girly, Lavender, Orchid, Pokemon |
 | Arctic Light — snowy ranges under a pale sky | Arctic, Light |
+| Vice Sunset — a tropical sunset over the bay, palms in silhouette | GTA6 |
 
 A style built on one of those palettes (the Styles tab) brings the same
 picture. The defaults, OLED, the high-contrast and colour-blind palettes, the
@@ -282,6 +374,22 @@ does on Menu colour and on Button, Label and Input colour too:
 
 The colours stay through everything that repaints the theme, like Menu colour.
 High contrast keeps its own black-and-white palette while it is on.
+
+## Contrast check
+
+Settings → Theme & look → **Contrast check** reads the colours on screen now
+(the theme, your colour overrides, high contrast and the colour-blind palette)
+and reports weak pairs. The row shows the summary (*All pairs pass* or the
+count of weak pairs); A opens the list, with each weak pair's ratio and the
+ratio it needs.
+
+- **Text** (primary, secondary and tertiary) against the background, surface,
+  surface alt and surface raised must reach 4.5:1, or 7:1 while Increase
+  Contrast is on.
+- **Focus ring** against the same four surfaces must reach 3:1, both for
+  normal vision and as protanopia, deuteranopia and tritanopia see the
+  colours (Machado et al. simulation). A pair that passes for normal vision can
+  still read weakly in one of the colour-blind views; the row names that view.
 
 ## Colour palettes
 

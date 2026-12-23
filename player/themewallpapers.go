@@ -4,7 +4,7 @@ package main
 // 2026-11-25: "Generate a few wallpapers for people to use to customize (apply
 // to certain themes)").
 //
-// Eight pictures drawn by branding/mkwallpapers.py from the palettes of the
+// Nine pictures drawn by branding/mkwallpapers.py from the palettes of the
 // theme families they belong to (themeWallpaperPairs), embedded from
 // builtin_wallpapers/ and copied — the first time the wallpaper picker opens,
 // or a theme needs one — into the data folder's wallpapers folder, where the
@@ -80,6 +80,7 @@ var themeWallpaperList = []themeWallpaper{
 	{"paper-garden", "Paper Garden"},
 	{"sakura-dusk", "Sakura Dusk"},
 	{"arctic-light", "Arctic Light"},
+	{"vice-sunset", "Vice Sunset"},
 }
 
 // themeWallpaperPairs names, for a colour preset, the picture made for it.
@@ -103,6 +104,7 @@ var themeWallpaperPairs = map[string]string{
 	"sakura": "sakura-dusk", "cute": "sakura-dusk", "girly": "sakura-dusk", "lavender": "sakura-dusk", "orchid": "sakura-dusk",
 	"pokemon": "sakura-dusk",
 	"arctic":  "arctic-light", "light": "arctic-light",
+	"gta6": "vice-sunset",
 }
 
 // themeWallpaperFor is the picture made for preset: a colour preset's own, or

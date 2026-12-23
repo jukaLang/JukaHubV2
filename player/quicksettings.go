@@ -268,7 +268,9 @@ func qsRefreshPads() {
 			padSetPlayerLED(s.Index, port)
 		}
 	}
-	detail := padStatusLine(padStatuses(scanned, btPadBatteries(), hotseatPlayerIndex))
+	rows := padStatusesWithSignals(scanned, btPadBatteries(), padSignalsCached(), hotseatPlayerIndex)
+	padBadgeStore(rows)
+	detail := padStatusLine(rows)
 	for i := range qs.links {
 		if qs.links[i].Action != qsLinkPads {
 			continue
@@ -730,6 +732,7 @@ func qsToggleOpen() {
 			qsRefreshAvailability()
 		}
 		qsRefreshPads()
+		qsRefreshWiFiDetail()
 		// The first button of this layout's arrangement takes the focus.
 		qsLay.slots = qsLay.slots[:0]
 		qsLayoutSync(appConfig)

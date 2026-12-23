@@ -639,18 +639,25 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	inner := w - 2*pad
 	title = ellipsize(fonts.body, title, inner)
 
+	// Each row's words are read once per frame: gmLabel reads settings,
+	// files (Music, Video, Stopwatch) and the battery, and asking in both the
+	// height pass and the draw pass doubled that work on every scroll step.
+	labels := make([]string, len(items))
+	subsText := make([]string, len(items))
+	for i, it := range items {
+		labels[i], subsText[i] = gmLabel(it)
+	}
 	subs := true
-	rowH := func(it gmItem) int32 {
-		_, sub := gmLabel(it)
+	rowH := func(i int) int32 {
 		h := fonts.bodyH + 2*pad
-		if sub != "" && subs {
+		if subsText[i] != "" && subs {
 			h += 2 + fonts.smallH
 		}
 		return h
 	}
 	h := pad + fonts.tinyH + 2 + fonts.bodyH + pad
-	for _, it := range items {
-		h += rowH(it) + rowGap
+	for i := range items {
+		h += rowH(i) + rowGap
 	}
 	h += pad/2 + fonts.smallH + pad
 	if hotkeys != "" {
@@ -663,8 +670,8 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		// Every row (save slots, Ask Juka, Close background apps) on a short
 		// screen: the rows drop their smaller lines so the card fits.
 		subs = false
-		for _, it := range items {
-			if _, sub := gmLabel(it); sub != "" {
+		for _, sub := range subsText {
+			if sub != "" {
 				h -= 2 + fonts.smallH
 			}
 		}
@@ -718,12 +725,12 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		ay := y - pad/2 - arrowR
 		fillTriangleFilled(renderer, pt{arrowX - arrowR, ay + arrowR}, pt{arrowX + arrowR, ay + arrowR}, pt{arrowX, ay - arrowR/2}, ColorTextSecondary())
 	}
-	for i, it := range items {
+	for i := range items {
 		if i < first || i >= first+visible {
 			continue
 		}
-		label, sub := gmLabel(it)
-		rh := rowH(it)
+		label, sub := labels[i], subsText[i]
+		rh := rowH(i)
 		row := sdl.Rect{X: card.X + pad/2, Y: y, W: card.W - pad, H: rh}
 		if i == gaOverlay.sel {
 			f := accent

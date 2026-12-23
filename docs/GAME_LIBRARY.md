@@ -209,7 +209,12 @@ are retried after half an hour (doubling, at most a day). What leaves the device
 is what **L1** / **F** sends: game titles, as plain GET requests to
 `thumbnails.libretro.com`. Nothing is uploaded. **Settings → Games & emulators →
 Find box art automatically** turns it off (`artAutoFetch`, on by default), and
-safe mode skips it for that launch.
+safe mode skips it for that launch. **Settings → Games & emulators → Download
+quiet hours** (`backgroundQuietHours`) pauses the automatic box-art pass,
+theme updates and the emulator-update pass during a chosen nightly window
+(for example 22:00 – 07:00). A pass that was running stops after the cover or
+update it is on; the work already done is kept and the next idle or charger
+look after the window resumes it.
 
 ### Covers from gameplay
 
@@ -1480,6 +1485,10 @@ cover* above):
 - **Visibility** — hide this game, or make it visible again. Hidden games are
   left out of the console lists, Continue, search and tag filters until
   **Show hidden** is on.
+- **Console visibility** — hide every game of this game's console from the
+  library, or show the console again. The folder on the card is not deleted;
+  with **Show hidden** on, the console and its games come back so this row can
+  put them back. A console with no games is hidden on its own.
 - **Library sort** — Title, Last played, Recently added, Playtime, Rating or Year. The order is
   saved and applies to every console. Games with no value for the chosen sort
   (never played, unrated, no year) come last.
@@ -1500,8 +1509,27 @@ cover* above):
   its log after the game, which needs about a minute of play and threaded
   video off. A game that ends with a new verdict says it in a toast once
   JukaHub is back. **Unavailable** says why instead of guessing.
-- **Show hidden** — reveal the games hidden from the library; turn it off to
-  tuck them away again.
+- **Show hidden** — reveal the games and consoles hidden from the library;
+  turn it off to tuck them away again.
+
+**Select → Hidden games and consoles…** opens the Hidden items manager when
+anything is hidden: one sheet lists every hidden console and every hidden game
+with its console and game count. **A** puts the highlighted console or game
+back, **X** puts all of them back, and **B** closes the sheet. On a keyboard,
+the library menu key is **M**, **Enter** unhides one and **X** or **U** unhides
+all. Hidden records for ROMs no longer on the card stay in
+`data/game-library.json`; the sheet lists what the current scan can show.
+
+**Select → Play next queue…** opens the Play next queue. A short ordered list
+of up to 8 library games, saved in `data/play-next.json`. Add or remove the
+game on screen from its page: **More → Add to Play next** (**Remove from Play
+next** when it is queued). In the queue sheet, Up / Down choose a row, Left /
+Right move it earlier or later, **A** starts it, **X** removes it and **B**
+closes. While the queue is not empty, Home's Continue card shows its first
+game with a **Play next** chip and **Play** starts it; returning from a game
+also names the next queued game in the "While you were playing" banner. A
+queued game leaves the queue when it starts from anywhere, so the list moves
+on by itself.
 - **CPU limit** — `Auto`, then 2.0, 1.8, 1.6, 1.4 and 1.2 GHz. `Auto` follows the
 global `powerProfileMaxFreq`; any other value caps the clock for this game's  launch and nothing else. **A** and **Right** step one rung cooler, **Left** warms
   back up. A cap can only lower the chip's top OPP, never invent a faster one, and

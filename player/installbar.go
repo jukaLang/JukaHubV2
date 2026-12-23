@@ -952,6 +952,10 @@ func colorLuma(c sdl.Color) float64 {
 // construction. The result always stands out on ColorPanelRaised.
 func installHighlight() sdl.Color {
 	panel := ColorPanelRaised
+	if c, ok := libraryConsoleAccentOverride(); ok &&
+		math.Abs(colorLuma(c)-colorLuma(panel)) >= 55 {
+		return c
+	}
 	if math.Abs(colorLuma(accentColor)-colorLuma(panel)) >= 55 {
 		return accentColor
 	}

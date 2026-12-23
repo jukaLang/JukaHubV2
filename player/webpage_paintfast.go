@@ -252,7 +252,11 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 		x, textY := x0+run.X, y+run.VerticalOffset
 		restore := webClipPaint(r, rect, run.Clip, run.HasClip, clipX, clipY)
 		if run.BoxW > 0 && run.BoxH > 0 && run.Font != nil {
-			x += 6
+			pad := run.BoxPad
+			if pad < 6 {
+				pad = 6
+			}
+			x += pad
 			textY += (run.BoxH - int32(run.Font.Height())) / 2
 		}
 		if run.HasShadow {

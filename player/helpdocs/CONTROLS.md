@@ -3338,15 +3338,15 @@ screen like any other key.
 A pocket groovebox (Start menu → Synth, Apps → Synth or Tools → Synth): seven
 lanes of a 16-step sequencer — kick, snare, hat, clap, bass, lead and chords —
 eight patterns, and every sound synthesized on the device. Start plays and
-stops on every page. L1 / R1 change the page in one press from anywhere on these four pages, and
-the D-pad reaches every control on the screen too: up past the top of a page it
-stands on the five page tabs, down past the bottom on the eight pattern slots,
-and on Play and Sound up once more on the instrument chips. Left / Right pick a
-tab, an instrument or a pattern there, A or Down returns to the page, and the
-footer names the band the D-pad is on. The fifth page is **Pads**, the sampler
-below, whose own keys take over while it is on show — its own tab bar is a band
-the D-pad reaches the same way, up from the first row — and Back returns to
-these pages, Back again leaves the app.
+stops on every page. L1 / R1 change the page in one press from anywhere on these
+pages, and the D-pad reaches every control on the screen too: up past the top
+of a page it stands on the six page tabs, down past the bottom on the eight
+pattern slots, and on Play and Sound up once more on the instrument chips.
+Left / Right pick a tab, an instrument or a pattern there, A or Down returns to
+the page, and the footer names the band the D-pad is on. The last page is
+**Pads**, the sampler below, whose own keys take over while it is on show — its
+own tab bar is a band the D-pad reaches the same way, up from the first row —
+and Back returns to these pages, Back again leaves the app.
 
 | Page | Buttons |
 |------|---------|
@@ -3354,6 +3354,7 @@ these pages, Back again leaves the app.
 | Play | The D-pad walks the seven pads of the song's key and scale (the drums: kick, snare, hat, clap and three accented hits) — four on the top row, three under them — and each sounds as the ring lands on it · A plays the pad under the ring · L2 / R2 change the instrument. With Mix → Record from Play on, what you play while the pattern runs is written into it |
 | Sound | D-pad up from the first setting: the instrument chips · Up / Down choose a setting · Left / Right adjust · X / Y big steps · A listens (on Surprise me: a random sound) |
 | Mix | Tempo (A taps it), swing, key, scale, steps, pattern chaining, echo, volume, Record from Play; actions: copy, clear (press twice), random beat, the demo (press twice), Export to WAV |
+| JukaHub AI | D-pad chooses the prompt, Create music, Surprise me or one of the style pills (Lofi, Synthwave, Techno, Hip hop, Ambient, House, Trap, DnB) · A on the prompt opens the keyboard to type an idea and Create makes the song · A on Create music makes the typed song, A on Surprise me picks a random style, A on a style pill makes that style · the reply card names the source (the provider online, or the offline maker/model) and the new song starts playing. Works offline; add an AI key in Settings → General for Groq and freer requests |
 | Pads | The 64-pad sampler (below), with its own buttons while it is on show · up from its first row (on Play and Beat: from the first bank) reaches its own six page tabs · B leaves it for the Synth's pages |
 
 Keyboard: Space plays, Tab / Shift+Tab change the page, `[` `]` are L2 / R2,

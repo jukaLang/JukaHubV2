@@ -1453,6 +1453,8 @@ func confirmAppliedUpdate() {
 	if info.Tag != tag {
 		return
 	}
+	// This start is the restart the update makes: a relaunch, not a fresh start.
+	updateAppliedThisStart = true
 	patchStateMu.Lock()
 	patchState.InstalledReleaseTag = tag
 	patchState.InstalledReleaseAt = info.Date

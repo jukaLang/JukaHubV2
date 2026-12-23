@@ -32,6 +32,9 @@ type padStatus struct {
 	Player  int  // 0-based seat from hotseat.go; -1 when the pad has no seat
 	Battery int  // 0..100, or -1 when no source knows
 	Wired   bool // no battery: the pad runs off its cable
+	// Signal is the Bluetooth link's RSSI in dBm (always negative), or 0
+	// when the pad is not on Bluetooth or BlueZ reports no RSSI.
+	Signal int
 }
 
 // The levels SDL reports (SDL_JoystickPowerLevel). They are repeated here as
@@ -82,17 +85,25 @@ type padScanRow struct {
 // seat order with unseated pads after them, so the list reads P1, P2, … and
 // then whatever else is plugged in.
 func padStatuses(scanned []padScanRow, bats []btPadBattery, portOf func(sdl.JoystickID) int) []padStatus {
+	return padStatusesWithSignals(scanned, bats, nil, portOf)
+}
+
+// padStatusesWithSignals is padStatuses plus the Bluetooth link readings: a
+// pad's RSSI is copied from the BlueZ list where the name matches. A pad with
+// no reading keeps Signal 0.
+func padStatusesWithSignals(scanned []padScanRow, bats []btPadBattery, sigs []btPadSignal, portOf func(sdl.JoystickID) int) []padStatus {
 	out := make([]padStatus, 0, len(scanned))
 	for _, p := range scanned {
 		pct, wired := padLevelBattery(p.Level)
 		if k, ok := padKernelBattery(p.Name, bats); ok {
 			pct, wired = k, false
 		}
+		signal, _ := padKernelSignal(p.Name, sigs)
 		player := -1
 		if portOf != nil {
 			player = portOf(p.ID)
 		}
-		out = append(out, padStatus{Name: p.Name, Player: player, Battery: pct, Wired: wired})
+		out = append(out, padStatus{Name: p.Name, Player: player, Battery: pct, Wired: wired, Signal: signal})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].Player, out[j].Player
@@ -140,8 +151,51 @@ func padBatteryText(p padStatus) string {
 	return ""
 }
 
+// padKernelSignal finds the Bluetooth link reading for a pad by name. Only a
+// negative RSSI is a measurement; 0 means BlueZ had none.
+func padKernelSignal(name string, sigs []btPadSignal) (int, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, false
+	}
+	for _, s := range sigs {
+		if s.RSSI >= 0 {
+			continue
+		}
+		if s.Name != "" && strings.EqualFold(strings.TrimSpace(s.Name), name) {
+			return s.RSSI, true
+		}
+	}
+	return 0, false
+}
+
+// padSignalBars maps a controller link's RSSI (dBm) onto four bars: 4 above
+// -55 dBm, 3 down to -67, 2 down to -78, otherwise 1.
+func padSignalBars(rssi int) int {
+	switch {
+	case rssi >= 0:
+		return 0
+	case rssi >= -55:
+		return 4
+	case rssi >= -67:
+		return 3
+	case rssi >= -78:
+		return 2
+	}
+	return 1
+}
+
+// padSignalText is the signal as the panel writes it: "3/4 bars", "" when
+// there is no Bluetooth reading.
+func padSignalText(p padStatus) string {
+	if p.Signal >= 0 {
+		return ""
+	}
+	return strconv.Itoa(padSignalBars(p.Signal)) + "/4 bars"
+}
+
 // padStatusLine is the whole list on one line, which is what the panel's row
-// has room for: "P1 Wireless Controller 80% · P2 8BitDo Pro 2 wired".
+// has room for: "P1 Wireless Controller 80% 3/4 bars · P2 8BitDo Pro 2 wired".
 func padStatusLine(rows []padStatus) string {
 	parts := make([]string, 0, len(rows))
 	for _, p := range rows {
@@ -154,6 +208,9 @@ func padStatusLine(rows []padStatus) string {
 		}
 		if b := padBatteryText(p); b != "" {
 			part += " " + b
+		}
+		if s := padSignalText(p); s != "" {
+			part += " " + s
 		}
 		parts = append(parts, part)
 	}

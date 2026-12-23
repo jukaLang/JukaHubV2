@@ -11,6 +11,30 @@ func TestStillPollBacksOffAfterALongIdle(t *testing.T) {
 	}
 }
 
+// TestGaPushWakesTheStillGate checks that a press queued for the in-game menu
+// (which never arrives through SDL) wakes a parked main loop at once and asks
+// for the next frame, instead of waiting for the safety redraw.
+func TestGaPushWakesTheStillGate(t *testing.T) {
+	gaTakePresses()
+	stillDirty.Store(false)
+	frameDirtyFlag.Store(false)
+	t.Cleanup(func() {
+		gaTakePresses()
+		stillDirty.Store(false)
+		frameDirtyFlag.Store(false)
+	})
+	gaPush(gaBtnDown)
+	if !stillDirty.Load() {
+		t.Fatal("gaPush did not wake the still-frame gate")
+	}
+	if !frameDirtyFlag.Load() {
+		t.Fatal("gaPush did not mark the frame dirty")
+	}
+	if got := gaTakePresses(); len(got) != 1 || got[0] != gaBtnDown {
+		t.Fatalf("queued presses = %v, want [gaBtnDown]", got)
+	}
+}
+
 func TestFramePressPollSlowsOnlyForTheDeepIdleFrame(t *testing.T) {
 	p := frameProfileFor(true)
 	for _, ms := range []uint32{p.Burst, p.Active, p.Idle} {

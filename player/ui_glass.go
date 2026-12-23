@@ -102,6 +102,9 @@ func glassA(alpha uint8) sdl.Color {
 // as dark as its own background; the ring then falls back to the shared focus
 // colour, so focus never disappears.
 func glassAccent() sdl.Color {
+	if c, ok := libraryConsoleAccentOverride(); ok {
+		return c
+	}
 	c := ColorAccent
 	if c.A == 0 {
 		return sdl.Color{R: 85, G: 216, B: 255, A: 255}
@@ -321,7 +324,12 @@ func drawAppBackdrop(renderer *sdl.Renderer, config *Config, w, h int32) {
 	case config != nil && config.Variables.DynamicBg:
 		renderDynamicBackground(renderer)
 	default:
-		renderAmbientBackground(renderer)
+		// The active theme's own backdrop feeling (themeambientfx.go) takes
+		// the shared ambient background's place when it has one — Halo's
+		// Forerunner glows, Doom's embers, the GTA6 sunset on the water.
+		if !renderThemeAmbientBackground(renderer, config) {
+			renderAmbientBackground(renderer)
+		}
 	}
 	// The light the ripples catch goes over everything the backdrop drew.
 	liquidBackdropLight(renderer)

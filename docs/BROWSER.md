@@ -1005,7 +1005,9 @@ tab and in **Start → Tools**.
   answer — the login page with its error, or the next page after a sign-in —
   loads like any other page (`siteapps.go siteAppFormAction`).
   The page writes its **Log in** button as `type="button"`, because its page
-  script sends the form, and the reader does not run a button's click handler.
+  script sends the form, and the reader does not run a `<button>`'s click
+  handler (a script-drawn `div` button on an app page is pressed through its
+  handler; see the Instagram bullet below).
   The reader drew that button as a plain label, so the form had nothing to
   press. Inside a Facebook form, a `type="button"` button that carries a
   `name` or `value` is read as a submit button (`siteapps.go
@@ -1020,9 +1022,38 @@ tab and in **Start → Tools**.
   (`webpage_adremove.go webInstagramCleanCSS`), and the card shows its two
   fields, the blue **Log in** button, **Forgot password?** and **Create new
   account**. The page has no `<form>`: **Log in**, **Forgot password?** and
-  **Create new account** are script-drawn `div` buttons, and the reader does
-  not press a script button. So the reader cannot sign in from this page yet;
-  the two fields accept typing.
+  **Create new account** are script-drawn `div` buttons (`role="button"`).
+  The script pass marks such buttons for taps: it writes `data-jh-node="n"` on
+  the element (`webdom/90_host.js hostNodeAttrs`), the reader makes the
+  element's text a tap target (`webclick.go collectWebClicks`), and a press
+  (tap or **A**) runs the page's own script session again with `mousedown`,
+  `mouseup` and `click` events on that element for up to 4 seconds
+  (`webclick.go browserClickPageNode`). The page's script updates the page and
+  the reader shows the result; a handler that sends the page to another
+  address opens that address. On the real sign-in page the script pass marks
+  **Log in**, **Forgot password?** and **Create new account**, and pressing
+  **Log in** runs its handler and updates the page. The two fields accept
+  typing.
+* A page's script session (its DOM, timers and script state) stays in memory
+  only after a finished script pass on a site app page (`siteapps.go
+  siteAppForURL`), one at a time; a load of another page, or stopping the page,
+  closes it. Only a site app's page gets script-button hits (`webpage.go`,
+  next to `collectWebClicks`): on any other page the marked words stay plain
+  text, and its links, buttons and fields keep the hits they had before. On
+  a site app page, when the session is gone, a press on a marked button shows
+  a short "not ready yet" note and the page stays as loaded. `<a href>` links,
+  `<button>` controls and form fields keep their normal reader behaviour.
+* Explore's sideways rows (the topic pills and the “Pop culture moments”,
+  “Profiles to look out for” cards) are plain flex rows inside a div with
+  `overflow-x:auto`. The reader used to squeeze them onto one line, cut every
+  pill to “P…” and pile the cards over each other. A plain flex row directly
+  inside a sideways scroller now keeps each item's own width and wraps its
+  items into lines (`webpage.go webFlexRowInScroller`, `webpage_flow.go
+  scrollWrapItemWidth`), so the pills read whole across a few lines and the
+  cards sit side by side and wrap to the next line. The Instagram sheet also
+  hides the site's fixed bars — the phone header and the bottom tab bar
+  (`webpage_adremove.go webInstagramCleanCSS`) — which used to paint as a
+  narrow strip over the page's top-left corner.
 * Inside the container, requests for the site and its pictures and scripts,
   and the `navigator` identity page scripts read, are a phone's, so the site
   serves its mobile layout and its scripts take the phone path. Other pages

@@ -37,10 +37,14 @@ type chatSeg struct {
 	token   string // the whole @name when it had to be split across lines
 }
 
-// chatLine is one wrapped line of a bubble.
+// chatLine is one wrapped line of a bubble. kind, marker and markerX are set
+// only for Juka AI answers (chatformat.go); plain chat leaves them zero.
 type chatLine struct {
-	segs []chatSeg
-	w    int32
+	segs    []chatSeg
+	w       int32
+	kind    chatLineKind
+	marker  string
+	markerX int32
 }
 
 // chatTextLayout is a message body wrapped for one font and width.
@@ -515,8 +519,13 @@ func chatLayoutFor(font *ttf.Font, msg *ChatMessage, maxW int32) *chatBubbleLayo
 // chatBuildLayout computes a layout without caching it (the streamed answer
 // changes every few frames and is laid out on its own).
 func chatBuildLayout(font *ttf.Font, msg *ChatMessage, maxW int32, twelve bool) *chatBubbleLayout {
+	body := chatWrapText(font, msg.Text, maxW, chatMaxLines)
+	if chatIsAI(*msg) {
+		// Juka answers read as structure: headings, bullets and steps.
+		body = chatWrapStructuredText(font, msg.Text, maxW, chatMaxLines)
+	}
 	l := &chatBubbleLayout{
-		body:      chatWrapText(font, msg.Text, maxW, chatMaxLines),
+		body:      body,
 		imageFile: chatInlineImageIndex(*msg),
 		clock:     chatClockLabel(msg.Timestamp, twelve),
 		initials:  chatInitials(msg.Sender),

@@ -644,6 +644,8 @@ func stickCalSettingsRows() []setRow {
 	out = append(out, menuHoldGameSettingsRow())
 	// "Select + R1: screenshot" in a game (menushot.go), a TrimUI's row.
 	out = append(out, gameShotChordSettingsRow())
+	// "Info stamp on screenshots" (screenshot_stamp.go), off by default.
+	out = append(out, screenshotStampSettingsRow())
 	// "F1 key" / "F2 key" on a Brick, "Home key" / "Home key in a game" on a
 	// Smart Pro S (frontkeys.go, frontkeys_home.go).
 	out = append(out, frontKeySettingsRows()...)

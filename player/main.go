@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-
 )
 
 // frameRateCtrl owns the adaptive render cadence. It is assigned in main()
@@ -677,9 +676,10 @@ func main() {
 	// rather than only when the Plugins page opens; safe mode skips the scan.
 	deferStartupTask("plugins", func() { LoadPlugins(config) })
 	deferStartupTask("plugin-sdk-events", func() { plugSDKEmitAppLaunched() })
-	// The experience pack's start screen, the weekly backup when it is due and
-	// the check for newly shipped defaults (Tools → Your setup).
-	deferStartupTask("xpack-start", func() { xpackOpenStartScene(config) })
+	// The experience pack's start screen (only on a fresh device start, not on a
+	// relaunch or an update restart), the weekly backup when it is due and the
+	// check for newly shipped defaults (Tools → Your setup).
+	xpackPlanStartScene(config)
 	deferStartupTask("bkup-auto", func() { bkupMaybeAutoBackup(config) })
 	deferStartupTask("cfgdoc-upstream", cfgdocCheckUpstreamAsync)
 	// Box art for games without a cover, found in the background when online;
@@ -4838,6 +4838,10 @@ func main() {
 			// A message's list of files (chatfiles.go).
 			if chatFileSheet.open {
 				setSheetDraw(renderer, config, &chatFileSheet)
+			}
+			// Plug AI's Share and Download pickers (plugshare.go).
+			if chatPlugSheet.open {
+				setSheetDraw(renderer, config, &chatPlugSheet)
 			}
 
 			// Update prompt is the topmost modal.

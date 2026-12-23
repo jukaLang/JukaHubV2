@@ -208,6 +208,7 @@ func wifiApplySnapshot(snap wifiSnapshot) {
 		prevSSID = wifiPanel.networks[wifiPanel.cursor].SSID
 	}
 	wifiPanel.status = snap.Status
+	wifiMeteredNoteStatus(snap.Status)
 	wifiPanel.saved = snap.Saved
 	wifiPanel.networks = snap.Networks
 	wifiPanel.radioOn = snap.RadioOn

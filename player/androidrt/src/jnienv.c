@@ -608,7 +608,14 @@ static void defineClass(const ApakJClassDef *def, int fillOnly) {
         return;
     }
     c->phantom = 0;
-    if (def->super) {
+    /* A fill row (kObject) only adds missing members. It must not replace the
+     * superclass or members a real row already gave the class: java.util.List is
+     * declared with super Collection and its methods, then a later kObject row
+     * saying "List exists" used to reset its super to Object and hide every
+     * List method. */
+    if (def->super && (!fillOnly || !c->superName ||
+                       (strcmp(c->superName, "java/lang/Object") == 0 &&
+                        strcmp(def->super, "java/lang/Object") != 0))) {
         free(c->superName);
         c->superName = strdup(def->super);
         c->superResolved = 0;
@@ -1252,6 +1259,8 @@ static ApakJObject *newThrowableLocked(ApakJClass *c, const char *message) {
 void apak_jniThrow(void *env, const char *className, const char *message) {
     ApakJEnv *e = E(env);
     ApakJObject *t;
+    if (getenv("ANDROIDRT_EXC_DEBUG"))
+        fprintf(stderr, "[exc] throw %s: %s\n", className ? className : "?", message ? message : "");
     lock();
     t = newThrowableLocked(findClassLocked(className, 1), message);
     unlock();
@@ -2035,6 +2044,8 @@ static uint8_t jni_IsAssignableFrom(void *env, void *a, void *b) {
 static int32_t jni_Throw(void *env, void *t) {
     ApakJObject *o = obj(t);
     if (!o) return APAK_JNI_ERR;
+    if (getenv("ANDROIDRT_EXC_DEBUG"))
+        fprintf(stderr, "[exc] JNIThrow %s\n", apak_jniClassName(apak_jniClassOf(o)));
     setPending(E(env), o);
     return APAK_JNI_OK;
 }
@@ -2042,6 +2053,8 @@ static int32_t jni_Throw(void *env, void *t) {
 static int32_t jni_ThrowNew(void *env, void *c, const char *message) {
     ApakJClass *k = cls(c);
     ApakJObject *t;
+    if (getenv("ANDROIDRT_EXC_DEBUG"))
+        fprintf(stderr, "[exc] JNIThrowNew %s: %s\n", k && k->name ? k->name : "?", message ? message : "");
     lock();
     t = newThrowableLocked(k, message);
     unlock();
@@ -2493,6 +2506,15 @@ static ApakJValue staticGet(ApakJEnv *e, void *fid) {
     if (!f) return v;
     lock();
     v = f->value;
+    /* R8 keeps a few static final Charset constants on Glide's own classes;
+     * the runtime's class view for an APK class did not pre-seed the value,
+     * so answer the UTF-8 charset a Charset.forName("UTF-8") would build. */
+    if (f->type == 'L' && !v.l && f->name && strcmp(f->name, "CHARSET") == 0 && f->cls && f->cls->name &&
+        strstr(f->cls->name, "bumptech/glide")) {
+        ApakJClass *sc = findClassLocked("java/nio/charset/StandardCharsets", 0);
+        ApakJField *uf = sc ? findFieldLocked(sc, "UTF_8", "Ljava/nio/charset/Charset;", 1) : NULL;
+        if (uf && uf->value.l) v = uf->value;
+    }
     if (f->type == 'L' && v.l) localRef(e, (ApakJObject *)v.l);
     unlock();
     return v;

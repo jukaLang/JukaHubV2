@@ -147,6 +147,59 @@ function hostPromiseEvents(list) {
   } catch (e) { /* nothing */ }
 }
 
+// Script-built buttons: elements that look interactive (a role=button div, an onclick handler, a
+// tabindex) but are not a link or a form control the reader already draws. The serialisation marks
+// them with data-jh-node="k"; a tap on one comes back through host.click(k) and runs the page's own
+// click handler here, where the page's DOM and script state still live.
+var hostClickNodes = [];
+var hostClickSeq = 0;
+var HOST_CLICK_ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, menuitemcheckbox: 1, menuitemradio: 1, option: 1, checkbox: 1, radio: 1, switch: 1, treeitem: 1 };
+
+function hostClickCandidate(r) {
+  if (!r || r.t !== 1 || r.ns !== 0) return false;
+  var ln = r.ln;
+  // A link and the elements the reader already draws as text fields or buttons keep their own path.
+  if (ln === 'a' && getAttrRaw(r, 'href') !== null) return false;
+  if (ln === 'input' || ln === 'select' || ln === 'textarea' || ln === 'label' || ln === 'button' || ln === 'summary' || ln === 'option') return false;
+  var role = asciiLower(stripWS(getAttrRaw(r, 'role') || ''));
+  if (HOST_CLICK_ROLES[role] === 1) return true;
+  if (getAttrRaw(r, 'onclick') !== null) return true;
+  var ti = getAttrRaw(r, 'tabindex');
+  if (ti !== null) {
+    ti = stripWS(ti);
+    if (ti !== '' && ti !== '-1') return true;
+  }
+  return false;
+}
+
+// hostNodeAttrs adds data-jh-node="k" to a clickable element and keeps the record so host.click(k)
+// can click it. The same element keeps its id across serialisations of the page.
+function hostNodeAttrs(r, attrs) {
+  if (!hostClickCandidate(r)) return attrs;
+  var id = r.jhNode;
+  if (!id) {
+    if (hostClickSeq >= 1024) return attrs;
+    id = ++hostClickSeq;
+    r.jhNode = id;
+    hostClickNodes[id] = r;
+  }
+  return attrsWith(attrs, 'data-jh-node', String(id));
+}
+
+// hostClickNode clicks one marked element the way a mouse does: mousedown, mouseup, then clickElement
+// (a bubbling click event plus the activation behaviour a browser gives a button or a link).
+function hostClickNode(r) {
+  if (!r || r.t !== 1) return false;
+  try {
+    var down = createEvent(MouseEvent, 'mousedown', { bubbles: true, cancelable: true, composed: true, view: global, detail: 1, button: 0, buttons: 1 });
+    dispatchEvent(wrap(r), down);
+    var up = createEvent(MouseEvent, 'mouseup', { bubbles: true, cancelable: true, composed: true, view: global, detail: 1, button: 0, buttons: 0 });
+    dispatchEvent(wrap(r), up);
+  } catch (e) { reportException(e); }
+  try { clickElement(r); } catch (e) { reportException(e); return false; }
+  return true;
+}
+
 function hostReady(state) {
   hostEnter();
   hostReadyStep(state);
@@ -221,6 +274,15 @@ defineProperty(global, '__jhHost', {
       hostEnter();
       hostTextAfter = hostTextLength(mainDoc);
       return hostLeave(serializeForRenderer(mainDoc));
+    },
+    click: function (id) {
+      hostEnter();
+      var ok = false;
+      try {
+        loopResetBudgets();
+        ok = hostClickNode(hostClickNodes[id]);
+      } catch (e) { reportException(e); }
+      return hostLeave(ok);
     },
     stats: function () {
       return JSON.stringify({

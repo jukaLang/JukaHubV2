@@ -22,8 +22,8 @@ package main
 // per bubble size.
 
 import (
-	"math"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -393,8 +393,8 @@ type chatBanner struct {
 // chatSuggestions are the starter questions an empty Juka AI tab offers.
 var chatSuggestions = [3]string{
 	"What can JukaHub do?",
-	"Suggest a retro game for tonight",
 	"How do I set a wallpaper?",
+	"Plan a retro game night",
 }
 
 const chatSuggestionCount = len(chatSuggestions)
@@ -538,6 +538,8 @@ func chatResetHits() {
 	chatHeaderMembersRect = sdl.Rect{}
 	chatHeaderVoiceRect = sdl.Rect{}
 	chatHeaderShareRect = sdl.Rect{}
+	chatPlugShareRect = sdl.Rect{}
+	chatPlugDownloadRect = sdl.Rect{}
 	chatJumpRect = sdl.Rect{}
 	chatReplyCancelRect = sdl.Rect{}
 	chatReplyStrip = sdl.Rect{}
@@ -704,6 +706,8 @@ func chatTabIcon(tab chatTab) string {
 		return "sparkles"
 	case chatTabTheme:
 		return "palette"
+	case chatTabPlug:
+		return "plugin"
 	case chatTabSaved:
 		return "star"
 	}
@@ -717,13 +721,16 @@ func chatTabLabel(tab chatTab) string {
 		return "Juka AI"
 	case chatTabTheme:
 		return "Theme AI"
+	case chatTabPlug:
+		return "Plug AI"
 	case chatTabSaved:
 		return "Notes"
 	}
 	return chatCommunityTitle()
 }
 
-// chatDrawTabs draws the tab strip in order (Chat, Voice, Juka AI, Notes) and
+// chatDrawTabs draws the tab strip in order (Chat, Voice, Juka AI, Theme AI,
+// Plug AI, Notes) and
 // the status chips at its right end. voiceActive is true on the Voice page.
 func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect sdl.Rect, active chatTab, voiceActive bool) {
 	h := rect.H - chatPx(2)
@@ -810,6 +817,44 @@ func chatDrawTabChips(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	chatTextCentered(renderer, config, fonts.meta, name, ink, r.X+pad, r)
 	DrawHomeIcon(renderer, "edit", sdl.Rect{X: r.X + pad + nw + chatPx(6), Y: r.Y + (h-pencil)/2, W: pencil, H: pencil}, false)
 	right = r.X - gap
+
+	if tab == chatTabPlug {
+		// Download: lists the plugins shared on Supabase.
+		label := "Download"
+		lw, _ := measureText(fonts.meta, label)
+		icon := chatPx(16)
+		cw := pad + icon + chatPx(6) + lw + pad
+		if right-cw >= minX {
+			c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
+			chatPlugDownloadRect = c
+			focused := chatHeaderChipFocus == chatHeaderPlugDownload
+			chatDrawChip(renderer, c, chatHover(c), focused)
+			DrawHomeIcon(renderer, "download", sdl.Rect{X: c.X + pad, Y: c.Y + (h-icon)/2, W: icon, H: icon}, false)
+			ink := ColorTextSecondary()
+			if focused {
+				ink = ColorTextPrimary()
+			}
+			chatTextCentered(renderer, config, fonts.meta, label, ink, c.X+pad+icon+chatPx(6), c)
+			right = c.X - gap
+		}
+		// Share: uploads one of this device's plugins.
+		label = "Share"
+		lw, _ = measureText(fonts.meta, label)
+		cw = pad + icon + chatPx(6) + lw + pad
+		if right-cw >= minX {
+			c := sdl.Rect{X: right - cw, Y: y, W: cw, H: h}
+			chatPlugShareRect = c
+			focused := chatHeaderChipFocus == chatHeaderPlugShare
+			chatDrawChip(renderer, c, chatHover(c), focused)
+			DrawHomeIcon(renderer, "upload", sdl.Rect{X: c.X + pad, Y: c.Y + (h-icon)/2, W: icon, H: icon}, false)
+			ink := ColorTextSecondary()
+			if focused {
+				ink = ColorTextPrimary()
+			}
+			chatTextCentered(renderer, config, fonts.meta, label, ink, c.X+pad+icon+chatPx(6), c)
+			right = c.X - gap
+		}
+	}
 
 	if tab == chatTabCommunity {
 		count := chatCommunityMemberCount()
@@ -930,6 +975,11 @@ func chatStatusLine(tab chatTab) (string, sdl.Color) {
 			return "Customizing…", WithAlpha(glassAccent(), 220)
 		}
 		return "AI theme maker", sdl.Color{}
+	case chatTabPlug:
+		if chatStreamSnapshot().active {
+			return "Building…", WithAlpha(glassAccent(), 220)
+		}
+		return "AI plugin maker", sdl.Color{}
 	case chatTabSaved:
 		return "Only on this device", sdl.Color{}
 	}
@@ -1644,9 +1694,13 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 		if lineY+m.lineH < clipTop || lineY > clipBottom {
 			continue
 		}
+		if ai {
+			chatDrawAnswerStructure(renderer, config, fonts.body, line, bubble.X+m.padX, lineY, m.lineH)
+		}
+		lineCol := chatAnswerLineInk(line, ai, textCol)
 		for si := range line.segs {
 			seg := &line.segs[si]
-			col := textCol
+			col := lineCol
 			if seg.url != "" {
 				col = linkCol
 			}
@@ -1837,12 +1891,48 @@ func chatDrawStream(renderer *sdl.Renderer, config *Config, fonts chatFonts, m c
 	}
 	cy := bubble.Y + m.padY
 	for li := range lay.body.lines {
+		line := &lay.body.lines[li]
 		lineY := cy + int32(li)*m.lineH
 		if lineY+m.lineH < list.Y || lineY > list.Y+list.H {
 			continue
 		}
-		for _, seg := range lay.body.lines[li].segs {
-			drawTextRun(renderer, config, fonts.body, seg.text, ColorTextPrimary(), bubble.X+m.padX+seg.x, lineY)
+		chatDrawAnswerStructure(renderer, config, fonts.body, line, bubble.X+m.padX, lineY, m.lineH)
+		lineCol := chatAnswerLineInk(line, true, ColorTextPrimary())
+		for _, seg := range line.segs {
+			drawTextRun(renderer, config, fonts.body, seg.text, lineCol, bubble.X+m.padX+seg.x, lineY)
+		}
+	}
+}
+
+// chatAnswerLineInk is the text colour of a Juka AI answer line: headings in
+// the accent, code in secondary ink, everything else as given.
+func chatAnswerLineInk(line *chatLine, ai bool, base sdl.Color) sdl.Color {
+	if !ai {
+		return base
+	}
+	switch line.kind {
+	case chatLineHeading:
+		return glassAccent()
+	case chatLineCode:
+		return ColorTextSecondary()
+	}
+	return base
+}
+
+// chatDrawAnswerStructure draws a Juka answer line's gutter: an accent bar by
+// a heading, and a bullet or number before a list point.
+func chatDrawAnswerStructure(renderer *sdl.Renderer, config *Config, font *ttf.Font, line *chatLine, x, lineY, lineH int32) {
+	if line == nil || font == nil {
+		return
+	}
+	switch line.kind {
+	case chatLineHeading:
+		barH := max32(chatPx(4), lineH-chatPx(8))
+		bar := sdl.Rect{X: x + chatPx(1), Y: lineY + (lineH-barH)/2, W: chatPx(3), H: barH}
+		chatFillRound(renderer, bar, bar.W/2, WithAlpha(glassAccent(), 190))
+	case chatLineBullet, chatLineNumber:
+		if line.marker != "" {
+			chatText(renderer, config, font, line.marker, glassAccent(), x+line.markerX, lineY)
 		}
 	}
 }
@@ -1875,7 +1965,9 @@ func chatIntroText(tab chatTab) (string, string) {
 		}
 		return "Juka AI", "Answers come from " + name + ". Juka only sees this conversation."
 	case chatTabTheme:
-		return "Theme AI", "Describe the look you want and Juka changes it: colours, layout, console styles and text size."
+		return "Theme AI", "Describe the look you want and Juka changes it: colours, wallpapers, styles, backgrounds and more."
+	case chatTabPlug:
+		return "Plug AI", "Describe a plugin and Juka builds it. Ask for several buttons, or share and install community plugins."
 	case chatTabSaved:
 		return "Notes", "Save links, files and ideas for yourself. Only this device sees them."
 	}
@@ -1888,12 +1980,14 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 	title, body := "Say hi to the community", "Messages and files from the JukaHub Discord show up here."
 	switch tab {
 	case chatTabAI:
-		title, body = "Ask Juka anything", "Tips, help with settings — or attach a picture, a video or a log."
+		title, body = "Ask Juka anything", "Get steps, tips or ideas — Juka answers with short points and steps. Attach a picture, video or log too."
 		if aiToolsOn() {
-			body = "Juka can check games, storage, logs, Wi-Fi and settings — and fix them with your OK."
+			body = "Juka checks games, storage, logs, Wi-Fi and settings — and fixes them with your OK. Answers come as short steps."
 		}
 	case chatTabTheme:
 		title, body = "Describe your theme", "Try: make it a PS5 style, dark blue with pink accent, carousel layout, or bigger text."
+	case chatTabPlug:
+		title, body = "Describe a plugin", "Try: a battery checker plugin, a clock plugin, or one that shows free card space."
 	case chatTabSaved:
 		title, body = "Notes to self", "Save links, files and ideas. Only this device can see them."
 	default:
@@ -1973,6 +2067,8 @@ func chatPlaceholder(tab chatTab) string {
 		return "Ask Juka anything…"
 	case chatTabTheme:
 		return "Describe the theme you want…"
+	case chatTabPlug:
+		return "Describe the plugin you want…"
 	case chatTabSaved:
 		return "Save a note or a link…"
 	}

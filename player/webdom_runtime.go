@@ -1,4 +1,3 @@
-
 package main
 
 // webdom_runtime.go — the built-in browser's JavaScript pass, with a real DOM.
@@ -36,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io/fs"
 	"math"
 	"net/url"
@@ -50,6 +50,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
 )
 
 //go:embed webdom/*.js
@@ -270,6 +271,7 @@ var errWebJSSuperseded = errors.New("a newer page load began")
 // a pass that registers after the loop below sees it and stops itself.
 func webJSStopRunning() {
 	webJSGeneration.Add(1)
+	webJSLiveClear()
 	webJSRunning.Lock()
 	defer webJSRunning.Unlock()
 	for s := range webJSRunning.sessions {
@@ -518,14 +520,25 @@ func runWebDOMPage(source string, base *url.URL, gen uint64, budget time.Duratio
 		return webJSPageResult{}, fmt.Errorf("page has more than %d nodes", webDOMMaxNodes)
 	}
 	s := newWebJSSession(base, gen, budget)
-	defer s.close()
+	// keep is set when the session is held live for clicks on script-built
+	// buttons (webJSLiveHold in webclick.go); otherwise the pass closes it.
+	keep := false
+	defer func() {
+		if !keep {
+			s.close()
+		}
+	}()
 	if err := s.start(prog); err != nil {
 		if stopped, ok := s.stoppedResult(source, err); ok {
 			return stopped, nil
 		}
 		return webJSPageResult{}, err
 	}
-	return s.runPage(tree, source)
+	res, err := s.runPage(tree, source)
+	if err == nil && webJSLiveHold(s, res, base) {
+		keep = true
+	}
+	return res, err
 }
 
 // stoppedResult is the result of a pass that was stopped before its page ran:
@@ -557,6 +570,7 @@ type webJSHost struct {
 	fetchDone          goja.Callable
 	scriptLoaded       goja.Callable
 	serialize          goja.Callable
+	click              goja.Callable
 	stats              goja.Callable
 	promiseEvents      goja.Callable
 }
@@ -654,6 +668,9 @@ type webJSSession struct {
 	rejectionEvents    []webJSPromiseEvent
 	flushingRejections bool
 
+	// interactMu serialises clicks on a live session (webclick.go).
+	interactMu sync.Mutex
+
 	// Canvas bitmaps and decoded drawImage sources for the 2D canvas API
 	// (webcanvas.go); touched only on the runtime goroutine.
 	canvases      map[int]*webCanvas
@@ -698,6 +715,7 @@ func newWebJSSession(page *url.URL, gen uint64, budget time.Duration) *webJSSess
 // requests behind them are cancelled.
 func (s *webJSSession) close() {
 	s.closeOnce.Do(func() {
+		webJSLiveForget(s)
 		webJSRunning.Lock()
 		delete(webJSRunning.sessions, s)
 		webJSRunning.Unlock()
@@ -754,6 +772,7 @@ func (s *webJSSession) start(prog *goja.Program) error {
 		{"fetchDone", &s.host.fetchDone},
 		{"scriptLoaded", &s.host.scriptLoaded},
 		{"serialize", &s.host.serialize},
+		{"click", &s.host.click},
 		{"stats", &s.host.stats},
 		{"promiseEvents", &s.host.promiseEvents},
 	} {
@@ -914,7 +933,7 @@ func (s *webJSSession) runScripts(next goja.Callable) {
 			_, _ = s.call(s.host.execScript, id, goja.Null(), s.rt.ToValue(webJSOr(resp.URL, src)), s.rt.ToValue(resp.Err))
 			continue
 		}
-		_, _ = s.call(s.host.execScript, id, s.rt.ToValue(webJSDecodeScript(resp)), s.rt.ToValue(webJSOr(resp.URL, src)), goja.Null())
+		_, _ = s.call(s.host.execScript, id, s.rt.ToValue(resp.scriptSource()), s.rt.ToValue(webJSOr(resp.URL, src)), goja.Null())
 	}
 }
 
@@ -1045,7 +1064,7 @@ func (s *webJSSession) deliver(ev webJSDone) {
 			_, _ = s.call(s.host.scriptLoaded, id, goja.Null(), s.rt.ToValue(ev.resp.URL), s.rt.ToValue(ev.resp.Err))
 			return
 		}
-		_, _ = s.call(s.host.scriptLoaded, id, s.rt.ToValue(webJSDecodeScript(ev.resp)), s.rt.ToValue(ev.resp.URL), goja.Null())
+		_, _ = s.call(s.host.scriptLoaded, id, s.rt.ToValue(ev.resp.scriptSource()), s.rt.ToValue(ev.resp.URL), goja.Null())
 	}
 }
 
@@ -1287,6 +1306,19 @@ func (s *webJSSession) prefetchScript(rawURL string, module bool) *webJSScriptFe
 			}
 		}()
 		f.resp = s.net.fetchScript(s.ctx, rawURL, module)
+		// Compile the downloaded script now, beside whatever the runtime is
+		// doing, so its parse and compile cost is not on the page's critical
+		// path. A module, or a classic script the pass rewrites before it
+		// runs (async generators, import()), is compiled under the rewritten
+		// text by nRunScript instead.
+		if f.resp.Err == "" {
+			// Decode the source once here, in the download's own goroutine: the
+			// precompile below and the run both read it.
+			f.resp.Source = webJSDecodeScript(f.resp)
+		}
+		if f.resp.Err == "" && !module && len(f.resp.Body) >= webJSProgramCacheMinSource {
+			webJSProgramPrecompile(webJSOr(f.resp.URL, rawURL), f.resp.Source)
+		}
 	}()
 	return f
 }
@@ -1467,6 +1499,143 @@ func (s *webJSSession) nParseFragment(call goja.FunctionCall) goja.Value {
 	return s.rt.ToValue(tree)
 }
 
+// ── Compiled scripts ─────────────────────────────────────────────────────
+//
+// A page's scripts are the same source on every pass: Instagram's sign-in
+// page runs one 5.8 MB bundle whose top level weighs a few hundred
+// milliseconds, while its parse and compile in goja cost about half a second
+// more — the largest single cost of that pass. A goja Program is immutable
+// and any runtime can run it, so a compiled script is kept by its source and
+// run again without compiling. A library script is compiled as soon as it is
+// downloaded, in the download's own goroutine, so the compile runs beside the
+// scripts before it instead of holding them up. A kept program runs exactly as
+// a fresh goja.Compile(name, code, false) would: the only thing left out is
+// goja's source-map tail scan, and a remote script's source map is never
+// loaded anyway.
+const (
+	// webJSProgramCacheMinSource: a smaller script compiles in a millisecond
+	// or two, so keeping it would only cost memory and bookkeeping.
+	webJSProgramCacheMinSource = 64 << 10
+	// webJSProgramCacheSourceMax bounds the source text of the kept programs.
+	webJSProgramCacheSourceMax = 9 << 20
+)
+
+// webJSProgramKey names one compiled script: the name goja reports in stack
+// traces, the source length and two 64-bit hashes of the source (two seeds,
+// so a collision cannot run another script's program).
+type webJSProgramKey struct {
+	name   string
+	size   int
+	h1, h2 uint64
+}
+
+var (
+	webJSProgramSeed1 = maphash.MakeSeed()
+	webJSProgramSeed2 = maphash.MakeSeed()
+)
+
+func webJSProgramKeyFor(name, code string) webJSProgramKey {
+	var a, b maphash.Hash
+	a.SetSeed(webJSProgramSeed1)
+	b.SetSeed(webJSProgramSeed2)
+	_, _ = a.WriteString(code)
+	_, _ = b.WriteString(code)
+	return webJSProgramKey{name: name, size: len(code), h1: a.Sum64(), h2: b.Sum64()}
+}
+
+// webJSProgramCache keeps compiled scripts, the least recently used first out.
+var webJSProgramCache struct {
+	mu    sync.Mutex
+	order []webJSProgramKey // oldest first
+	items map[webJSProgramKey]*goja.Program
+	bytes int
+}
+
+// webJSProgramCached returns the compiled program for code run under name, or
+// nil. A hit counts as a use for the eviction order.
+func webJSProgramCached(name, code string) *goja.Program {
+	if len(code) < webJSProgramCacheMinSource {
+		return nil
+	}
+	key := webJSProgramKeyFor(name, code)
+	webJSProgramCache.mu.Lock()
+	defer webJSProgramCache.mu.Unlock()
+	prog := webJSProgramCache.items[key]
+	if prog == nil {
+		return nil
+	}
+	for i, k := range webJSProgramCache.order {
+		if k == key {
+			copy(webJSProgramCache.order[i:], webJSProgramCache.order[i+1:])
+			webJSProgramCache.order[len(webJSProgramCache.order)-1] = key
+			break
+		}
+	}
+	return prog
+}
+
+// webJSCompileProgram compiles one script the way goja.Compile does.
+func webJSCompileProgram(name, code string) (*goja.Program, error) {
+	ast, err := goja.Parse(name, code, parser.WithDisableSourceMaps)
+	if err != nil {
+		return nil, err
+	}
+	return goja.CompileAST(ast, false)
+}
+
+// webJSProgramKeep stores a compiled script for the next run. The oldest
+// programs go first when the kept source text would pass
+// webJSProgramCacheSourceMax; a script larger than the whole budget is not
+// kept.
+func webJSProgramKeep(name, code string, prog *goja.Program) {
+	if prog == nil || len(code) < webJSProgramCacheMinSource || len(code) > webJSProgramCacheSourceMax {
+		return
+	}
+	key := webJSProgramKeyFor(name, code)
+	webJSProgramCache.mu.Lock()
+	defer webJSProgramCache.mu.Unlock()
+	if webJSProgramCache.items == nil {
+		webJSProgramCache.items = make(map[webJSProgramKey]*goja.Program)
+	}
+	if _, ok := webJSProgramCache.items[key]; ok {
+		return
+	}
+	for webJSProgramCache.bytes+key.size > webJSProgramCacheSourceMax && len(webJSProgramCache.order) > 0 {
+		old := webJSProgramCache.order[0]
+		webJSProgramCache.order = webJSProgramCache.order[1:]
+		if _, ok := webJSProgramCache.items[old]; ok {
+			delete(webJSProgramCache.items, old)
+			webJSProgramCache.bytes -= old.size
+		}
+	}
+	webJSProgramCache.items[key] = prog
+	webJSProgramCache.order = append(webJSProgramCache.order, key)
+	webJSProgramCache.bytes += key.size
+}
+
+// webJSProgramPrecompile compiles a downloaded classic script into the cache
+// so the pass runs it without compiling. A module, or a script the pass
+// rewrites before it runs (async generators, import()), is left to nRunScript,
+// which sees the rewritten text. A panic here must not fail the download:
+// nRunScript then compiles the script on its own path, where a panic is
+// handled as before.
+func webJSProgramPrecompile(name, src string) {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("browser", "script precompile failed: %v", r)
+		}
+	}()
+	if len(src) < webJSProgramCacheMinSource || len(src) > webJSProgramCacheSourceMax ||
+		webJSMaybeAsyncGen(src) || strings.Contains(src, "import(") ||
+		strings.Contains(src, "import (") || strings.Contains(src, "import.") ||
+		webJSProgramCached(name, src) != nil {
+		return
+	}
+	if prog, err := webJSCompileProgram(name, src); err == nil {
+		webJSProgramKeep(name, src, prog)
+	}
+}
+
 // nRunScript runs code as a classic script in the global scope and returns its
 // completion value (the module loader reads the factory a rewritten module
 // evaluates to). Scripts share one global lexical scope, so a `const` one
@@ -1492,7 +1661,23 @@ func (s *webJSSession) nRunScript(call goja.FunctionCall) goja.Value {
 			}
 		}
 	}
-	v, err := s.rt.RunScript(name, code)
+	var v goja.Value
+	var err error
+	switch prog := webJSProgramCached(name, code); {
+	case prog != nil:
+		v, err = s.rt.RunProgram(prog)
+	case len(code) >= webJSProgramCacheMinSource:
+		if p, cerr := webJSCompileProgram(name, code); cerr == nil {
+			webJSProgramKeep(name, code, p)
+			v, err = s.rt.RunProgram(p)
+		} else {
+			// A script that does not compile takes RunScript's own path: it
+			// reports the SyntaxError the way the page's scripts expect.
+			v, err = s.rt.RunScript(name, code)
+		}
+	default:
+		v, err = s.rt.RunScript(name, code)
+	}
 	if err == nil {
 		return webJSValue(v)
 	}
@@ -1651,7 +1836,7 @@ func (s *webJSSession) nFetchScriptSync(call goja.FunctionCall) goja.Value {
 		_ = o.Set("error", resp.Err)
 		return o
 	}
-	_ = o.Set("code", webJSDecodeScript(resp))
+	_ = o.Set("code", resp.scriptSource())
 	_ = o.Set("error", goja.Null())
 	return o
 }
@@ -2023,6 +2208,16 @@ func webJSDecodeScript(resp webJSResponse) string {
 	}
 	text, _ := webJSDecodeText(resp.Body, label, false, false)
 	return text
+}
+
+// scriptSource is a downloaded script's source text: the decoded text a
+// script download carries, or the decode of the body for a response built
+// elsewhere (a test fixture, a cached page).
+func (r webJSResponse) scriptSource() string {
+	if r.Source != "" || len(r.Body) == 0 {
+		return r.Source
+	}
+	return webJSDecodeScript(r)
 }
 
 // webJSHeaderCharset is the charset parameter of a response's Content-Type.

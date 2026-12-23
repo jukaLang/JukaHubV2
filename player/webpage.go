@@ -792,6 +792,11 @@ type webStyle struct {
 	// label still knows where it points and the browser can walk links with
 	// the D-pad.
 	Href string
+	// ClickNode is the script-built button this text belongs to: the DOM node
+	// id the script pass marked for the reader (data-jh-node), or 0. Elements
+	// inside it inherit it; a tap runs the page's own click handler
+	// (webclick.go).
+	ClickNode int
 	// PointerEventsNone is `pointer-events: none`: the element and the text it
 	// draws are not tap targets. It is inherited, so an overlay that switches
 	// it on hides its whole subtree from hit testing, while `auto` on a
@@ -1442,7 +1447,11 @@ type webDocument struct {
 	FlexItemBoxDepth map[int]map[int]int
 	// FlexScrollX marks a horizontally scrolling row. This reader scrolls
 	// vertically, so fixed cards in such a row flow into readable rows.
-	FlexScrollX       map[int]bool
+	FlexScrollX map[int]bool
+	// FlexScrollWrap marks a plain flex row directly inside a block that
+	// scrolls sideways (Instagram's Explore topic and card rows). The row's
+	// items keep their own width and wrap into lines, like a flex-wrap row.
+	FlexScrollWrap    map[int]bool
 	HasContainerUnits bool
 	Paper             sdl.Color
 	// PaperGradient is a body/html background ramp: the page under the text is
@@ -1637,6 +1646,10 @@ type webRunPos struct {
 	// Href is set when this run is part of a link, so the browser can outline
 	// and follow it without re-parsing the page.
 	Href string
+	// ClickNode is the script-built button this run belongs to: the DOM node
+	// id the script pass marked (data-jh-node), or 0. A tap on the run runs
+	// the page's click handler (webclick.go).
+	ClickNode int
 	// Inline backgrounds (a <code> chip inside a paragraph) are per run; a
 	// block-level background is painted once for the whole block instead.
 	HasBg bool
@@ -1651,6 +1664,9 @@ type webRunPos struct {
 	// drawn for, or an ancestor, declares `pointer-events: none`.
 	PointerEventsNone bool
 	BoxW, BoxH        int32
+	// BoxPad is the inset of a field's text from its box's left edge: the
+	// page's own horizontal padding when it sets one, else the old 6 px.
+	BoxPad int32
 	// Field is a text field's own border and corner radius from the page's
 	// CSS (webPaintField); nil leaves the plain filled box.
 	Field *webInlineChip
@@ -2009,6 +2025,10 @@ type webLinkHit struct {
 	// Control marks a hit generated from a form control: activation opens the
 	// keyboard and submits what is typed, rather than following a link.
 	Control *webControl
+	// ClickNode marks a script-built button the script pass marked with
+	// data-jh-node: activation runs the page's own click handler
+	// (browserClickPageNode in webclick.go).
+	ClickNode int
 	// Layer marks a hit inside a layer or float (webpage_layers.go). Its Box
 	// is where it is painted, and a tap prefers it to a flow hit under it.
 	// Pinned is the layer's index in Floats plus one when that layer is
@@ -5328,6 +5348,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 	applyWebDecls(&st, decls)
 	webResolvePercentageHeights(&st, decls, ctx.parentHeight)
 	st.Href, st.Link, st.Hidden, st.Control = current.Href, current.Link, current.Hidden, current.Control
+	st.ClickNode = current.ClickNode
 	// Facts computeStyle settled beyond the declarations (the inherited
 	// baseline shift, `inherit` on weight, slant and alignment) do not depend
 	// on the container's size.
@@ -10163,6 +10184,12 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 					st.BorderSideColor[side], st.BorderSideHasColor[side] = c, true
 				}
 			}
+			// `outline: none` is an outline reset, not a border one: writing its
+			// style into BorderStyle turned every bordered button whose inline
+			// style also reset the outline into a borderless box.
+			if key == "outline" {
+				continue
+			}
 			if style := webBorderStyleInValue(v); style >= 0 {
 				st.BorderStyle = style
 				for _, side := range sides {
@@ -10222,11 +10249,14 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 		}
 	}
 	if v, ok := decls["border"]; ok && webBorderPaints(v) {
-		st.BoxBorder = true
-		st.BorderWidth = webMaxAbs(st.BorderWidth, webBorderWidthInValue(v, st.FontPx))
-		w := webBorderWidthInValue(v, st.FontPx)
-		for i := range st.BorderSideWidth {
-			st.BorderSideWidth[i] = webMaxAbs(st.BorderSideWidth[i], w)
+		// `border: 0px solid #111` paints nothing: a zero width is no border,
+		// not a default-thickness one.
+		if w := webBorderWidthInValue(v, st.FontPx); w > 0 {
+			st.BoxBorder = true
+			st.BorderWidth = webMaxAbs(st.BorderWidth, w)
+			for i := range st.BorderSideWidth {
+				st.BorderSideWidth[i] = webMaxAbs(st.BorderSideWidth[i], w)
+			}
 		}
 	}
 	if v, ok := decls["border-width"]; ok {
@@ -13995,6 +14025,28 @@ func (p *webParser) endTag(name string) {
 	}
 }
 
+// webFlexRowInScroller reports whether the parent block of a flex container
+// scrolls sideways. Instagram's Explore topic and card rows are plain flex rows
+// whose parent div has overflow-x:auto, so the row itself carries no scroll
+// style; without this the row was squeezed to one line and every pill cut to
+// "P…". Only the flex row directly inside the scroller counts: a flex box
+// nested in a card inside the scroller is that card's own layout, not a second
+// carousel. The document's own root (html, body) is not a scroller for this
+// purpose. Pure.
+func webFlexRowInScroller(stack []webFrame) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		f := stack[i]
+		if f.kind != "block" && f.kind != "list" {
+			continue
+		}
+		if f.el.tag == "html" || f.el.tag == "body" {
+			return false
+		}
+		return f.style.ScrollX
+	}
+	return false
+}
+
 func (p *webParser) push(el webElement, style webStyle, kind string, attrs string) {
 	depth := len(p.stack)
 	p.treeSeq++
@@ -14172,6 +14224,12 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 		}
 		p.doc.FlexBoxDepth[group] = boxDepth
 		p.doc.FlexScrollX[group] = style.ScrollX
+		if !style.ScrollX && webFlexRowInScroller(p.stack) {
+			if p.doc.FlexScrollWrap == nil {
+				p.doc.FlexScrollWrap = make(map[int]bool)
+			}
+			p.doc.FlexScrollWrap[group] = true
+		}
 		if layer != 0 && layer <= len(p.doc.Layers) {
 			p.doc.Layers[layer-1].flexGroup = group
 		}
@@ -15076,6 +15134,14 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 			p.doc.DownloadLinks[st.Href] = htmlAttrValue(htmlTagAttribute(attrs, "download"))
 		}
 	}
+	// A script-built button (a role=button div, an element with an onclick
+	// handler or a tabindex): the script pass marked it with the DOM node id
+	// a tap sends back to the page's live scripts (webclick.go).
+	if v := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "data-jh-node"))); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			st.ClickNode = n
+		}
+	}
 	// Decorative icon fonts and aria-hidden helpers render as short words like
 	// "navigate_next" or "menu" in a text engine; hide them.
 	if strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "aria-hidden")), "true") {
@@ -15923,7 +15989,7 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 	}
 	name := htmlAttrValue(htmlTagAttribute(attrs, "name"))
 	value := htmlAttrValue(htmlTagAttribute(attrs, "value"))
-	placeholder := htmlAttrValue(htmlTagAttribute(attrs, "placeholder"))
+	placeholder := webFieldPlaceholder(attrs)
 	checked := htmlTagAttributeHas(attrs, "checked")
 	id := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "id")))
 
@@ -15977,6 +16043,18 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 		p.emitControl(ctrl, style, true)
 		return
 	}
+}
+
+// webFieldPlaceholder is a field's prompt: the placeholder attribute, or the
+// aria-label when no placeholder is given. A field whose visible label is a
+// floating text element (Instagram's sign-in fields) has neither placeholder
+// text nor readable label markup, and the aria-label is the only name it has.
+func webFieldPlaceholder(attrs string) string {
+	ph := htmlAttrValue(htmlTagAttribute(attrs, "placeholder"))
+	if strings.TrimSpace(ph) == "" {
+		ph = htmlAttrValue(htmlTagAttribute(attrs, "aria-label"))
+	}
+	return ph
 }
 
 // noteControlID remembers a control under its element id, so a <label for=
@@ -16160,7 +16238,7 @@ func (p *webParser) startTextarea(attrs string, style webStyle) {
 	p.textarea = &webControl{
 		Kind:        "textarea",
 		Name:        htmlAttrValue(htmlTagAttribute(attrs, "name")),
-		Placeholder: htmlAttrValue(htmlTagAttribute(attrs, "placeholder")),
+		Placeholder: webFieldPlaceholder(attrs),
 		Form:        p.form,
 	}
 	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.textarea)
@@ -16979,6 +17057,14 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	// drew and the D-pad walks the page top to bottom.
 	layout.Links = append(layout.Links, collectWebVideoLinks(layout)...)
 	layout.Links = append(layout.Links, collectWebControls(layout)...)
+	// Script-built buttons are hits only on a site app's page (Instagram,
+	// Facebook), whose script session stays live after the load, so a press
+	// can run the page's click handler (webclick.go). On every other page the
+	// marked words stay plain text and links, buttons and fields keep their
+	// own hits, exactly as they did before the script pass marked anything.
+	if _, ok := siteAppForURL(d.URL); ok {
+		layout.Links = append(layout.Links, collectWebClicks(layout)...)
+	}
 	// So are the links and fields inside layers and floats, unless the flow
 	// already reaches the same destination.
 	seen := make(map[string]bool, len(layout.Links))
@@ -17281,6 +17367,10 @@ type webLayouter struct {
 	// fallback boxFlow scan during flow layout starts at that row instead of
 	// rescanning the whole page for every wrapper that just opened.
 	openBoxStart map[int]int32
+	// boxTopReserved records the wrapper boxes whose top margin/padding rows
+	// this flow already reserved, so a wrapper shared by the items of a flex
+	// column or nested flex row reserves them once instead of once per item.
+	boxTopReserved map[int]bool
 	// blockClip is the overflow clip a block's own box gave its content, by
 	// box ID. A nested block's video or picture is cut by it, and the box may
 	// paint no text or picture of its own for boxFlowRect to measure.
@@ -18580,8 +18670,21 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				// margin, so skipping here too put two blank rows above an indented
 				// or painted first paragraph and made every card a row too tall.
 				if info, ok := d.Boxes[id]; ok && id != ownBox {
+					// A wrapper box that encloses a flex column or a nested flex row
+					// appears in the block chain of every one of its items, and the
+					// items are laid out by separate layoutBlocks calls on this same
+					// flow. Its top inset is due once per flow, not once per item:
+					// re-adding it put two blank rows (the page's own two 24px
+					// wrapper paddings) above every section of Instagram's Explore
+					// page, eleven rows before its first heading.
 					if rows := marginRows(info.style.MarginTop); rows > 0 {
-						skipRows(rows)
+						if l.boxTopReserved == nil {
+							l.boxTopReserved = make(map[int]bool, 8)
+						}
+						if !l.boxTopReserved[id] {
+							l.boxTopReserved[id] = true
+							skipRows(rows)
+						}
 					}
 				}
 				openStart[id] = int32(len(layout.Rows))
@@ -19797,6 +19900,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						}
 					}
 					boxW, boxH := int32(0), int32(0)
+					boxPad := int32(6)
 					if ctrl := run.Style.Control; ctrl != nil && (ctrl.Kind == "text" || ctrl.Kind == "textarea") {
 						boxW = int32(ctrl.Width * baseSize / 16)
 						if ctrl.WidthPct > 0 {
@@ -19823,8 +19927,17 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						if boxW < 16 {
 							boxW = 16
 						}
-						if wordW > boxW-12 {
-							text = ellipsize(font, text, boxW-12)
+						// A field's text sits inside the padding its page gives the
+						// input (Facebook's is 12 px); the 6 px inset stays the floor
+						// for pages that set none.
+						if p := int32(math.Round(run.Style.PadLeft * baseSize / 16)); p > boxPad {
+							boxPad = p
+						}
+						if boxPad > boxW/3 {
+							boxPad = boxW / 3
+						}
+						if wordW > boxW-boxPad-6 {
+							text = ellipsize(font, text, boxW-boxPad-6)
 						}
 						wordW = boxW
 					}
@@ -19975,12 +20088,13 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						TextClipX:           padX + indent,
 						TextClipW:           blockW,
 						Href:                run.Style.Href,
+						ClickNode:           run.Style.ClickNode,
 						HasBg:               run.Style.HasBg && (!block.HasBg || boxW > 0 || run.Style.Background != block.Background),
 						Bg:                  run.Style.Background,
 						Control:             run.Style.Control,
 						TapControl:          run.TapControl,
 						PointerEventsNone:   run.Style.PointerEventsNone,
-						BoxW:                boxW, BoxH: boxH,
+						BoxW:                boxW, BoxH: boxH, BoxPad: boxPad,
 						// color: transparent keeps the words' room and paints none.
 						Invisible:      run.Style.Invisible || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),
 						VerticalOffset: webVerticalOffset(run.Style, font, baseSize),
@@ -20384,7 +20498,11 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if block.Style.OverflowY != 0 {
 				clip.Y, clip.H = l.baseY+startGrid*rowH, height
 			}
-			hasClip = true
+			// A box the flow measured at zero size (an Instagram caption in
+			// a flex item) would otherwise clip away the very rows it laid
+			// out and leave the tile blank. A zero-area clip hides nothing
+			// the reader can use.
+			hasClip = clip.W > 0 && clip.H > 0
 		}
 		// A video or picture laid out as its own block is cut by an
 		// overflow: hidden ancestor too. The block's own pass only sees the
@@ -20392,14 +20510,24 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// to paint past the frame.
 		anc, ancOK := l.webAncestorOverflowClip(block)
 		if ancOK {
+			// An ancestor clip in another pass's coordinates can sit away
+			// from this block's rows (Instagram's tile captions are clipped
+			// to the image box). A clip that touches none of the rows is not
+			// this block's frame; leave the rows as laid out instead of
+			// erasing them.
+			rowTop := l.baseY + startGrid*rowH
+			rowBot := l.baseY + endGrid*rowH
+			if anc.Y+anc.H <= rowTop || anc.Y >= rowBot {
+				ancOK = false
+			}
+		}
+		if ancOK {
 			if !hasClip {
 				clip, hasClip = anc, true
 			} else {
 				left, top := max(clip.X, anc.X), max(clip.Y, anc.Y)
 				right, bottom := min(clip.X+clip.W, anc.X+anc.W), min(clip.Y+clip.H, anc.Y+anc.H)
-				if right <= left || bottom <= top {
-					clip = sdl.Rect{}
-				} else {
+				if right > left && bottom > top {
 					clip = sdl.Rect{X: left, Y: top, W: right - left, H: bottom - top}
 				}
 			}

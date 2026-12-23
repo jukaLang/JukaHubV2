@@ -31,6 +31,7 @@ var aiStarters = []string{
 	"Check my Wi-Fi",
 	"What's draining battery?",
 	"Clean up duplicate ROMs",
+	"What can JukaHub do?",
 }
 
 // aiChip is one chip: a question to ask, or a screen to open.

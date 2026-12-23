@@ -389,6 +389,8 @@ func vkActionLabel() string {
 		return "Play"
 	case gameFileNameVKTarget:
 		return "Rename"
+	case synthAIVKTarget:
+		return "Create"
 	case osPromptVKTarget:
 		// An everyday app's field names its own Done (osapps.go).
 		return osPromptActionLabel()
@@ -1001,6 +1003,8 @@ func vkCurrentText() string {
 		return jlandUI.draft
 	case vkTargetJLandRelay:
 		return jlandUI.relayInput
+	case synthAIVKTarget:
+		return synthAI.prompt
 	}
 	return inputTextBuffer
 }
@@ -1032,6 +1036,9 @@ func vkSetText(text string, config *Config) {
 		jlandUI.draft = text
 	case vkTargetJLandRelay:
 		jlandUI.relayInput = text
+	case synthAIVKTarget:
+		// The prompt is edited live so the page behind the keyboard shows it.
+		synthAI.prompt = synthAITrimPrompt(text)
 	case vkTargetRA:
 		raPanel.input = text
 	case vkTargetMusic:
@@ -1188,8 +1195,11 @@ const vkMaxTextLen = 2000
 // vkMaxLen is the longest text the active field takes, in bytes: vkMaxTextLen,
 // or a note's own limits (notes_keyboard.go).
 func vkMaxLen() int {
-	if vkTarget == notesVKTarget {
+	switch vkTarget {
+	case notesVKTarget:
 		return notesVKMaxLen()
+	case synthAIVKTarget:
+		return synthAIMaxPromptLen
 	}
 	return vkMaxTextLen
 }
@@ -1325,6 +1335,8 @@ func vkTitle() string {
 		return "SESSION CHAT"
 	case vkTargetJLandRelay:
 		return "INTERNET RELAY"
+	case synthAIVKTarget:
+		return "JUKAHUB AI"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "WEB API KEY"
@@ -1507,6 +1519,8 @@ func vkPlaceholder() string {
 		return "Say something to the world"
 	case vkTargetJLandRelay:
 		return "https://relay.example.com"
+	case synthAIVKTarget:
+		return "Warm lofi beat at 82 BPM in A minor"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "32 letters or digits"
@@ -3015,6 +3029,10 @@ func vkSubmit(config *Config, askAI bool) {
 	case vkTargetJLandRelay:
 		vkCloseKeyboard()
 		jlandRelaySubmit(text)
+	case synthAIVKTarget:
+		// The prompt stays as typed; Create starts the song.
+		vkCloseKeyboard()
+		synthAIInputSubmit(text)
 	case vkTargetMusic:
 		vkCloseKeyboard()
 		if !musicSearchPlay() {
