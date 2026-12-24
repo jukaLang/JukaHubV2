@@ -224,7 +224,8 @@ func ps2LauncherForGame(game libraryGame, launch func(launcher string)) bool {
 		return true
 	}
 	if ps2Busy.Load() {
-		ShowToast("ARMSX2 is still being set up — start "+game.Label()+" again when that is done", ToastKindInfo)
+		ps2WaitKeep(game, launch)
+		ShowToast(game.Label()+" starts when ARMSX2 is set up", ToastKindInfo)
 		return true
 	}
 	need := ps2Inspect("", game.Path)
@@ -427,6 +428,12 @@ func ps2BeginSetup(label, launcher, romPath string, pressed time.Time, update, s
 		}
 		tbxPost(func() {
 			ps2Busy.Store(false)
+			if err != nil {
+				ps2WaitDrop()
+			} else if ps2WaitRun(core) {
+				// The latest press wins over the one that began the setup.
+				return
+			}
 			switch {
 			case err != nil && cancelled:
 				// Stopped from the card: the player chose not to wait.

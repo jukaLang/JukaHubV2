@@ -328,3 +328,32 @@ func sessionGameModeSettingsRow() setRow {
 }
 
 // ── Diagnostics ───────────────────────────────────────────────────────────
+
+// sessionDiagnosticsLines are Game Mode's lines in the diagnostics report: the
+// active profile, what was last applied and what was last undone.
+func sessionDiagnosticsLines(c *Config) []string {
+	m := sessionManagerFor(c)
+	if m == nil {
+		return nil
+	}
+	s := m.Snapshot()
+	line := "Session      : active=" + setOr(s.Active, "none")
+	if s.Dirty {
+		line += " (dirty marker from " + s.DirtyFrom + ")"
+	}
+	var acts []string
+	for _, r := range s.LastApplied {
+		a := sessionpkg.SummarizeAction(sessionpkg.Action{Kind: r.Kind, Value: r.Value, Services: r.Services})
+		if r.Status != "applied" {
+			a += " [" + r.Status + "]"
+		}
+		acts = append(acts, a)
+	}
+	lines := []string{line,
+		"Session acts : " + setOr(strings.Join(acts, ", "), "none"),
+		"Session undo : " + setOr(s.LastUndoSummary(), "none")}
+	if s.LastError != "" {
+		lines = append(lines, "Session err  : "+s.LastError)
+	}
+	return lines
+}

@@ -61,6 +61,14 @@ var ssImage struct {
 	logged  string
 	shownAt time.Time
 	index   int
+	// shown is the picture whose upload is in texture: during a change it is
+	// still the old one, while path names the one being decoded.
+	shown string
+	// prev is the picture before shown, kept under it for the cross-fade.
+	prev         *sdl.Texture
+	prevW, prevH int32
+	// dead are the pictures this round of the slideshow could not show.
+	dead map[string]bool
 }
 
 // screenlockPathCache keeps the resolved path off the render loop. The idle
@@ -276,18 +284,28 @@ func screenlockImageIsCurrent(config *Config, path string) bool {
 	return false
 }
 
-// releaseScreenlockTexture frees the uploaded picture but keeps what is known
+// releaseScreenlockTexture frees the uploaded pictures but keeps what is known
 // about the file — its version, a decode failure, the last check — which the
 // retry and logging logic still needs. The rendition stays cached, so the next
 // idle screen uploads it again without decoding.
 func releaseScreenlockTexture() {
+	releaseScreenlockPrev()
 	if ssImage.texture != nil {
 		ssImage.texture.Destroy()
 	}
 	ssImage.texture = nil
 	ssImage.owner = nil
+	ssImage.shown = ""
 	ssImage.width, ssImage.height = 0, 0
 	ssImage.shownAt = time.Time{}
+}
+
+// releaseScreenlockPrev frees the picture under the cross-fade.
+func releaseScreenlockPrev() {
+	if ssImage.prev != nil {
+		ssImage.prev.Destroy()
+	}
+	ssImage.prev = nil
 }
 
 // resetScreenlockState forgets the cached picture and the failure memory, so
@@ -299,6 +317,45 @@ func resetScreenlockState() {
 	ssImage.failed = false
 	ssImage.checked = time.Time{}
 	ssImage.logged = ""
+	ssImage.dead = nil
+}
+
+// screenlockForgetCheck makes the next look at the target ask the disk again.
+func screenlockForgetCheck() {
+	ssImage.stamp = ""
+	ssImage.failed = false
+	ssImage.checked = time.Time{}
+	ssImage.logged = ""
+}
+
+// screenlockSkip marks the target as one that cannot be shown and moves the
+// slideshow to the next that might be. It reports whether there is one.
+func screenlockSkip(paths []string) bool {
+	if len(paths) < 2 {
+		return false
+	}
+	if ssImage.dead == nil {
+		ssImage.dead = map[string]bool{}
+	}
+	ssImage.dead[ssImage.path] = true
+	return screenlockAdvance(paths)
+}
+
+// screenlockAdvance makes the next picture not marked dead the target.
+func screenlockAdvance(paths []string) bool {
+	for step := 1; step <= len(paths); step++ {
+		i := (ssImage.index + step) % len(paths)
+		// A new round: a restored or replaced file gets another try.
+		if i == 0 {
+			ssImage.dead = nil
+		}
+		if !ssImage.dead[paths[i]] {
+			ssImage.index, ssImage.path = i, paths[i]
+			screenlockForgetCheck()
+			return true
+		}
+	}
+	return false
 }
 
 func screenlockContains(list []string, s string) bool {
@@ -354,28 +411,27 @@ func screenlockTexture(renderer *sdl.Renderer, config *Config) (*sdl.Texture, in
 		resetScreenlockState()
 		ssImage.path = paths[0]
 	}
-	// Advance to the next chosen picture once the current one has been shown
-	// long enough. The current texture stays up until the next one is ready,
-	// so there is no flash of the default screen in between.
-	if len(paths) > 1 && ssImage.texture != nil && !ssImage.shownAt.IsZero() &&
-		time.Since(ssImage.shownAt) >= screenlockSlideInterval {
-		ssImage.index = (ssImage.index + 1) % len(paths)
-		ssImage.path = paths[ssImage.index]
-		releaseScreenlockTexture()
-		ssImage.stamp = ""
-		ssImage.failed = false
-		ssImage.checked = time.Time{}
-		ssImage.logged = ""
-		// Keep the old texture alive a little longer by storing it? Simpler:
-		// release now; default screen shows briefly while decoding.
-	}
-	path := ssImage.path
 	if ssImage.texture != nil && ssImage.owner != renderer {
 		// A texture belongs to the renderer that made it. Another renderer's
 		// handle is dropped, never destroyed through this one.
-		ssImage.texture, ssImage.owner = nil, nil
+		ssImage.texture, ssImage.owner, ssImage.prev = nil, nil, nil
+		ssImage.shown = ""
 		ssImage.width, ssImage.height = 0, 0
 	}
+	// Move on once the current picture has been up long enough. It stays up
+	// until the next one is ready, so the default screen never shows between.
+	if len(paths) > 1 && ssImage.texture != nil && ssImage.shown == ssImage.path &&
+		time.Since(ssImage.shownAt) >= screenlockSlideInterval {
+		screenlockAdvance(paths)
+	}
+	// held is what to draw while the target is not on screen.
+	held := func() (*sdl.Texture, int32, int32) {
+		if ssImage.texture == nil {
+			return nil, 0, 0
+		}
+		return ssImage.texture, ssImage.width, ssImage.height
+	}
+	path := ssImage.path
 
 	// The file is looked at again at most every screenlockRetryInterval: one
 	// stat notices a replaced, removed or restored picture.
@@ -384,53 +440,60 @@ func screenlockTexture(renderer *sdl.Renderer, config *Config) (*sdl.Texture, in
 		ssImage.checked = now
 		stamp := screenlockStamp(path)
 		if stamp == "" {
+			saverLockLogOnce(path, "Screen lock image %q is unavailable", path)
+			if screenlockSkip(paths) {
+				return held()
+			}
 			releaseScreenlockTexture()
 			ssImage.stamp = ""
 			ssImage.failed = false
-			saverLockLogOnce(path, "Screen lock image %q is unavailable; using the default idle screen", path)
 			return nil, 0, 0
 		}
 		if stamp != ssImage.stamp {
-			// A new version: drop the old upload and any failure of the old
-			// file, so restoring or replacing the picture brings it back.
-			releaseScreenlockTexture()
+			// A new version: drop any failure of the old file, so restoring
+			// or replacing the picture brings it back. Its upload stays on
+			// screen until the new one is decoded.
+			if ssImage.stamp != "" && ssImage.shown == path {
+				ssImage.shown = ""
+			}
 			ssImage.stamp = stamp
 			ssImage.failed = false
 		}
 	}
 	if ssImage.stamp == "" || ssImage.failed {
-		return nil, 0, 0
+		return held()
 	}
 
 	w, h := screenWidth, screenHeight
 	if w <= 0 || h <= 0 {
 		return nil, 0, 0
 	}
-	if ssImage.texture != nil && ssImage.width == w && ssImage.height == h {
+	if ssImage.texture != nil && ssImage.shown == path && ssImage.width == w && ssImage.height == h {
 		return ssImage.texture, w, h
 	}
 
 	pix, done, err := saverPicRequest(saverPicKey{path: path, stamp: ssImage.stamp, w: int(w), h: int(h)})
 	if !done {
-		return nil, 0, 0
+		return held()
+	}
+	var texture *sdl.Texture
+	if err == nil {
+		texture, err = saverPicTexture(renderer, pix)
 	}
 	if err != nil {
 		// The setting is left alone, so fixing or replacing the file brings
-		// the picture back on the next check.
+		// the picture back on a later round or check.
+		saverLockLogOnce(path+ssImage.stamp, "Screen lock image %q cannot be shown (%v)", path, err)
+		if screenlockSkip(paths) {
+			return held()
+		}
 		releaseScreenlockTexture()
 		ssImage.failed = true
-		saverLockLogOnce(path+ssImage.stamp, "Screen lock image %q cannot be decoded (%v); using the default idle screen", path, err)
 		return nil, 0, 0
 	}
-	texture, upErr := saverPicTexture(renderer, pix)
-	if upErr != nil {
-		releaseScreenlockTexture()
-		ssImage.failed = true
-		saverLockLogOnce(path+ssImage.stamp, "Screen lock image %q cannot be uploaded (%v); using the default idle screen", path, upErr)
-		return nil, 0, 0
-	}
-	releaseScreenlockTexture()
-	ssImage.texture, ssImage.owner = texture, renderer
+	releaseScreenlockPrev()
+	ssImage.prev, ssImage.prevW, ssImage.prevH = ssImage.texture, ssImage.width, ssImage.height
+	ssImage.texture, ssImage.owner, ssImage.shown = texture, renderer, path
 	ssImage.width, ssImage.height = w, h
 	ssImage.shownAt = now
 	return texture, w, h
@@ -448,7 +511,10 @@ func saverBackdropFading(now time.Time) bool {
 // starfield and the quote stay out of a photo's way; a broken picture leaves
 // them exactly as the default screen has them.
 func saverLockShowing(config *Config) bool {
-	return len(screenlockImagePaths(config)) > 0 && ssImage.path != "" && ssImage.stamp != "" && !ssImage.failed
+	if len(screenlockImagePaths(config)) == 0 {
+		return false
+	}
+	return ssImage.texture != nil || (ssImage.path != "" && ssImage.stamp != "" && !ssImage.failed)
 }
 
 // drawScreenlockImage paints the chosen picture across the whole idle screen.
@@ -468,10 +534,16 @@ func drawScreenlockImage(renderer *sdl.Renderer, config *Config, alpha uint8) bo
 	if alpha < a {
 		a = alpha
 	}
-	if a == 0 {
-		return true
-	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	// The picture before stays under the new one until that one has faded in.
+	if ssImage.prev != nil {
+		if time.Since(ssImage.shownAt) < saverLockFadeIn {
+			_ = ssImage.prev.SetAlphaMod(alpha)
+			renderer.Copy(ssImage.prev, nil, &sdl.Rect{X: 0, Y: 0, W: ssImage.prevW, H: ssImage.prevH})
+		} else {
+			releaseScreenlockPrev()
+		}
+	}
 	_ = texture.SetAlphaMod(a)
 	renderer.Copy(texture, nil, &sdl.Rect{X: 0, Y: 0, W: w, H: h})
 	_ = texture.SetAlphaMod(255)

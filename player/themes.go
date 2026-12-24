@@ -1890,8 +1890,8 @@ var themeConversionSpecs = []struct {
 	{"convert-android", "Android Style", "androidlight", homeArrangementCarousel, "Launcher · app grid, dock and gesture pill", "", ""},
 	{"convert-switch", "Switch 2 Style", "switch", homeArrangementCarousel, "Console home · light grey and cyan", "", ""},
 	{"convert-switch-dark", "Switch 2 Style Dark", "switch-dark", homeArrangementCarousel, "Console home · charcoal and cyan", "", ""},
-	{"convert-xbox", "Xbox Style", "xbox", homeArrangementWidgets, "Tile grid · charcoal and green", "", ""},
-	{"convert-xboxone", "Xbox One Style", "xboxone", homeArrangementGrid, "Metro dashboard · square green tiles", "#107c10", "#52b043"},
+	{"convert-xbox", "Xbox Style", "xbox", homeArrangementCarousel, "Featured tile and small grid · charcoal and green", "", ""},
+	{"convert-xboxone", "Xbox One Style", "xboxone", homeArrangementCarousel, "Metro dashboard · wide green tiles", "#107c10", "#52b043"},
 	{"convert-minimal", "Minimal UI", "minimal", homeArrangementCarousel, "Just text · no tiles, no art", "#000000", "#000000"},
 	// The Library style dresses the Tabs Home (themelibrary.go).
 	{"convert-library", "Library", "library", homeArrangementTabs, "Featured banner · posters on a boardwalk", "", ""},

@@ -150,6 +150,10 @@ type pmNsAsk struct {
 	desc string
 }
 
+// pmNsBind is one folder of the card a launch sees at a second place, for this
+// launch only (gamediag_port_gamedir.go). Writes go to the folder itself.
+type pmNsBind struct{ src, dst, what string }
+
 // pmNsCover is one folder of a launch's namespace: the firmware's folder bound
 // read-only at orig, the folder of links bound over it, and the log's words.
 // adds is used only while the cover is made.
@@ -317,11 +321,14 @@ func pmNsFarmComplete(farm string, adds []pmNsEntry, entries int) bool {
 // covers. JukaHub's own mount namespace comes in pmNsHostEnv; the arguments
 // are the launch's command. Whatever fails, that command runs, and a folder is
 // never left covered by a writable bind.
-func pmNsSetupText(mountBin, umountBin, readlinkBin string, covers []pmNsCover) string {
+func pmNsSetupText(mountBin, umountBin, readlinkBin string, covers []pmNsCover, binds ...pmNsBind) string {
 	m, u := shellQuote(mountBin), shellQuote(umountBin)
 	var whats []string
 	for _, c := range covers {
 		whats = append(whats, c.what)
+	}
+	for _, bind := range binds {
+		whats = append(whats, bind.what)
 	}
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
@@ -362,6 +369,13 @@ func pmNsSetupText(mountBin, umountBin, readlinkBin string, covers []pmNsCover) 
 		b.WriteString("else\n")
 		b.WriteString("\t" + u + " -n " + o + " 2>/dev/null\n")
 		b.WriteString("\techo " + shellQuote("jukahub: "+c.what+" stays the firmware's: binding "+c.dir+" read-only failed") + " >&2\n")
+		b.WriteString("fi\n")
+	}
+	for _, bind := range binds {
+		b.WriteString("if " + m + " -n -o bind " + shellQuote(bind.src) + " " + shellQuote(bind.dst) + "; then\n")
+		b.WriteString("\techo " + shellQuote("jukahub: "+bind.what+gameDiagPortBoundMark+" for this launch") + " >&2\n")
+		b.WriteString("else\n")
+		b.WriteString("\techo " + shellQuote("jukahub: "+bind.what+" could not be bound at "+bind.dst) + " >&2\n")
 		b.WriteString("fi\n")
 	}
 	b.WriteString("exec \"$@\"\n")
@@ -446,18 +460,18 @@ var (
 	pmRuntimeSnapshotFn = pmRuntimeSnapshot
 )
 
-func pmNsPrepare(config *Config, wantRetroArch bool) (*pmNsPlan, []string) {
+func pmNsPrepare(config *Config, wantRetroArch bool, binds ...pmNsBind) (*pmNsPlan, []string) {
 	if !pmRuntimeAppliesFn() {
 		return nil, nil
 	}
-	return pmNsPrepareFor(config, wantRetroArch, pmRuntimeSnapshotFn())
+	return pmNsPrepareFor(config, wantRetroArch, pmRuntimeSnapshotFn(), binds...)
 }
 
 // pmNsPrepareFor is the planning pmNsPrepare does, with the firmware's answers
 // given by the caller: no platform gate and no probe of its own, so a test can
 // drive the real covers with a handheld's answers (its /bin/bash is BusyBox's,
 // its /usr/bin/retroarch is missing) on any host that has the folders.
-func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck) (*pmNsPlan, []string) {
+func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck, binds ...pmNsBind) (*pmNsPlan, []string) {
 	var notes []string
 	var asks []pmNsAsk
 	add := func(a pmNsAsk, why string, ok bool) {
@@ -474,7 +488,7 @@ func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck) (*pmNs
 	if wantRetroArch {
 		add(portRetroArchAsk(config))
 	}
-	if len(asks) == 0 {
+	if len(asks) == 0 && len(binds) == 0 {
 		return nil, notes
 	}
 	covers, groupNotes := pmNsGroup(asks, pmNsRealDir)
@@ -489,10 +503,10 @@ func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck) (*pmNs
 		}
 		made = append(made, done)
 	}
-	if len(made) == 0 {
+	if len(made) == 0 && len(binds) == 0 {
 		return nil, notes
 	}
-	plan, err := pmNsMake(made)
+	plan, err := pmNsMake(made, binds...)
 	if err != nil {
 		logWarn("portmaster", "the launch keeps the firmware's folders: %v", err)
 		return nil, append(notes, "JukaHub could not give this launch its own mount namespace: "+err.Error())
@@ -502,8 +516,8 @@ func pmNsPrepareFor(config *Config, wantRetroArch bool, c pmRuntimeCheck) (*pmNs
 
 // pmNsMake writes the setup script that makes the covers and returns the plan
 // that starts a launch through it (apply).
-func pmNsMake(covers []pmNsCover) (*pmNsPlan, error) {
-	if len(covers) == 0 {
+func pmNsMake(covers []pmNsCover, binds ...pmNsBind) (*pmNsPlan, error) {
+	if len(covers) == 0 && len(binds) == 0 {
 		return nil, errors.New("nothing to cover")
 	}
 	host, err := os.Readlink("/proc/self/ns/mnt")
@@ -518,7 +532,7 @@ func pmNsMake(covers []pmNsCover) (*pmNsPlan, error) {
 		return nil, errors.New("a launch cannot have a mount namespace of its own here")
 	}
 	base := filepath.Join(os.TempDir(), pmTmpDirName, "ns")
-	setup, err := pmBinBashWriteSetup(base, pmNsSetupText(mountBin, umountBin, readlinkBin, covers))
+	setup, err := pmBinBashWriteSetup(base, pmNsSetupText(mountBin, umountBin, readlinkBin, covers, binds...))
 	if err != nil {
 		return nil, fmt.Errorf("writing the setup script: %w", err)
 	}
