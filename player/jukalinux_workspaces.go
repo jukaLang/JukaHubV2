@@ -105,6 +105,7 @@ func jlxWorkspaceGo(n int) {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.switcher.open = false
 	jlx.taskView = false
 	jlx.adjust = jlxAdjust{}
@@ -165,6 +166,7 @@ func jlxTaskViewOpen() {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.notifyPanel = false
 	jlx.controlCenter = false
 	jlx.switcher.open = false

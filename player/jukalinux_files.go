@@ -582,6 +582,13 @@ func jlxFilesKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_BACKSPACE:
 		jlxFilesUp(w)
 		return true
+	case sdl.K_SPACE:
+		// While the filter is up a space belongs to its text.
+		if entry, ok := jlxFilesFocusedEntry(w); ok && !filterOn {
+			jlxQuickLookOpen(w, entry)
+			return true
+		}
+		return false
 	case sdl.K_F2:
 		if entry, ok := jlxFilesFocusedEntry(w); ok {
 			jlxFilesBeginRename(w, entry)

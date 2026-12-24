@@ -52,7 +52,10 @@ const aiAgentPrompt = " You run on the user's handheld and have tools to look at
 	"Tools that change something show the user an Allow/Deny card themselves: when the user asked for the change, call the tool directly instead of asking in text. " +
 	"If a change was declined, accept it. Never say something was changed unless the tool result says so. " +
 	"Prefer the safe fix: settings and moving files to the trash before permanent deletes. When a fix is a screen the user should see, call open_screen. " +
-	"Answer in short plain text (no tables, no markdown headings). " +
+	"To open a video, song, picture, book or other file the user asks for, use open_file: pass path when known, or pass query (part of the name); use find_files first when you need to find it. Use open_now for a screen such as Music, Files or Settings. Never say a file is open unless open_file succeeded. " +
+	"Make the answer useful and easy to scan: start with a short direct answer in the first line, then use short section headings ending with ':' on their own line and '- ' bullets or '1. ' numbered steps for details. " +
+	"Base every fact on tool results; if a check failed or was skipped, say so. Keep to the point (about 120 words unless asked for more). " +
+	"Use plain text only: no **, #, backticks, tables or markdown headings. " +
 	"Finally, on its own last line, write FOLLOWUPS: then up to 3 short next requests the user might tap, separated by |, each under 40 characters, written as the user speaking."
 
 // aiAgentVoicePrompt replaces the follow-ups for the voice orb.
@@ -341,6 +344,12 @@ func aiGroqRound(ctx context.Context, key, model string, messages []map[string]a
 	return out, nil
 }
 
+// jukaChatSystemPrompt is the system prompt for Chat answers outside the
+// agent loop, with the device and local time so replies fit this handheld.
+func jukaChatSystemPrompt() string {
+	return jukaSystemPrompt() + fmt.Sprintf(" Device: %s (%s). Time: %s.", deviceDisplayName(DetectDevice()), runtime.GOOS, time.Now().Format("Mon 2 Jan 15:04"))
+}
+
 // aiSystemFor is the system prompt of a run.
 func aiSystemFor(run *aiRun) string {
 	s := jukaSystemPrompt() + aiAgentPrompt
@@ -587,13 +596,27 @@ func aiLiteRoute(question string) []struct {
 		}
 		return false
 	}
-	// "Open Wi-Fi", "start Dino Game": the two things JukaHub can actually
-	// start. Both tools ask on the card before they run (aitools_*).
-	if name, ok := aiLiteOpenArgs(question); ok {
+	// "Open Wi-Fi", "start Dino Game", "play vacation.mp4": the things
+	// JukaHub can start. All of them ask on the card before they run.
+	fileTarget, fileAsk := aiLiteFileArgs(question)
+	if fileAsk {
+		if strings.HasPrefix(fileTarget, "/") || (len(fileTarget) > 1 && fileTarget[1] == ':') || strings.HasPrefix(fileTarget, "~") {
+			add("open_file", aiArgs{"path": fileTarget})
+		} else {
+			add("open_file", aiArgs{"query": fileTarget})
+		}
+	} else if name, ok := aiLiteOpenArgs(question); ok {
 		add("open_now", aiArgs{"screen": name})
 	}
-	if title, ok := aiLiteLaunchArgs(question); ok {
-		add("launch_game", aiArgs{"title": title})
+	if !fileAsk {
+		if title, ok := aiLiteLaunchArgs(question); ok {
+			add("launch_game", aiArgs{"title": title})
+		}
+		if !has("game", "rom") {
+			if screen, ok := aiLitePlayMediaArgs(question); ok {
+				add("open_now", aiArgs{"screen": screen})
+			}
+		}
 	}
 	if has("duplicate", "copies", "twice") {
 		add("find_files", aiArgs{"duplicates": true})
@@ -624,6 +647,16 @@ func aiLiteRoute(question string) []struct {
 	}
 	if has("game", "rom") && len(out) == 0 {
 		add("list_games", aiArgs{})
+	}
+	if len(out) == 0 {
+		switch {
+		case has("video", "videos", "movie", "movies", "film", "films"):
+			add("find_files", aiArgs{"ext": []string{"mp4", "mkv", "avi", "mov", "webm", "m4v", "3gp", "ts", "mpg", "mpeg", "flv", "wmv"}, "limit": float64(20)})
+		case has("photo", "photos", "picture", "pictures", "image", "images"):
+			add("find_files", aiArgs{"ext": []string{"jpg", "jpeg", "png", "gif", "webp", "bmp"}, "limit": float64(20)})
+		case has("music", "song", "songs", "audio", "mp3", "playlist"):
+			add("find_files", aiArgs{"ext": []string{"mp3", "wav", "ogg", "m4a", "flac", "aac", "opus"}, "limit": float64(20)})
+		}
 	}
 	if has("setting", "turn on", "turn off", "enable", "disable") {
 		add("search_settings", aiArgs{"query": aiLiteSettingWords(q)})
@@ -718,6 +751,130 @@ func aiLiteLaunchArgs(question string) (title string, ok bool) {
 		return "", false
 	}
 	return title, true
+}
+
+// aiLiteScreenWords are screen names that "open …" should treat as a screen
+// rather than a file to search for.
+var aiLiteScreenWords = map[string]bool{
+	"wifi": true, "wi-fi": true, "settings": true, "setting": true, "storage": true,
+	"disk": true, "files": true, "file": true, "downloads": true, "music": true,
+	"videos": true, "video": true, "photos": true, "pictures": true, "images": true,
+	"bluetooth": true, "display": true, "screen": true, "theme": true, "themes": true,
+	"games": true, "emulators": true, "network": true, "battery": true, "media": true,
+	"media hub": true, "video player": true, "music player": true,
+	"file manager": true, "file explorer": true,
+}
+
+// aiLiteLooksLikeFile reports whether a name ends in a short letter extension.
+func aiLiteLooksLikeFile(name string) bool {
+	base := name
+	if i := strings.LastIndexAny(base, `/\`); i >= 0 {
+		base = base[i+1:]
+	}
+	i := strings.LastIndexByte(base, '.')
+	if i <= 0 || i >= len(base)-1 {
+		return false
+	}
+	ext := strings.ToLower(base[i+1:])
+	if len(ext) < 1 || len(ext) > 6 {
+		return false
+	}
+	for _, r := range ext {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// aiLiteFileArgs reads an open/play command that names a file or media item,
+// so offline Juka can route it to open_file. A screen name ("open wifi",
+// "open settings") and a game title ("play Tetris") return false. Pure.
+func aiLiteFileArgs(question string) (string, bool) {
+	fields := aiLiteCommandWords(question)
+	if len(fields) < 2 || aiLiteQuestionStarts[fields[0]] {
+		return "", false
+	}
+	verb := fields[0]
+	switch verb {
+	case "open", "show", "play", "watch", "view":
+	default:
+		return "", false
+	}
+	rest := fields[1:]
+	skip := map[string]bool{"the": true, "a": true, "an": true, "my": true, "our": true, "me": true, "that": true, "this": true, "please": true, "now": true, "file": true, "folder": true}
+	for len(rest) > 0 && skip[rest[0]] {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return "", false
+	}
+	if joined := strings.ToLower(strings.Join(rest, " ")); (verb == "open" || verb == "show") && aiLiteScreenWords[joined] {
+		return "", false
+	}
+	generic := map[string]bool{
+		"video": true, "videos": true, "movie": true, "movies": true, "film": true, "films": true,
+		"photo": true, "photos": true, "picture": true, "pictures": true, "image": true, "images": true,
+		"song": true, "songs": true, "music": true, "audio": true, "track": true, "tracks": true,
+		"book": true, "books": true, "document": true, "documents": true, "pdf": true, "epub": true,
+	}
+	media := false
+	kept := make([]string, 0, len(rest))
+	for _, w := range rest {
+		if generic[w] {
+			media = true
+			continue
+		}
+		kept = append(kept, w)
+	}
+	if len(kept) == 0 {
+		return "", false
+	}
+	name := strings.Join(kept, " ")
+	hasExt := aiLiteLooksLikeFile(name)
+	pathy := strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, "~") || (len(name) > 1 && name[1] == ':')
+	switch verb {
+	case "open", "show":
+		if !hasExt && !media && !pathy && aiLiteScreenWords[strings.ToLower(name)] {
+			return "", false
+		}
+		return name, true
+	default: // play, watch, view
+		if !hasExt && !media && !pathy {
+			return "", false
+		}
+		return name, true
+	}
+}
+
+// aiLitePlayMediaArgs maps "play music" or "watch videos" to the player screen
+// when no particular file is named. Pure.
+func aiLitePlayMediaArgs(question string) (string, bool) {
+	fields := aiLiteCommandWords(question)
+	if len(fields) < 2 || aiLiteQuestionStarts[fields[0]] {
+		return "", false
+	}
+	switch fields[0] {
+	case "play", "watch", "view":
+	default:
+		return "", false
+	}
+	words := map[string]bool{}
+	for _, w := range fields[1:] {
+		if w == "the" || w == "a" || w == "an" || w == "my" || w == "some" || w == "our" || w == "please" {
+			continue
+		}
+		words[w] = true
+	}
+	switch {
+	case words["music"] || words["songs"] || words["song"] || words["audio"]:
+		return "music", true
+	case words["video"] || words["videos"] || words["movie"] || words["movies"] || words["film"] || words["films"]:
+		return "video", true
+	case words["photo"] || words["photos"] || words["picture"] || words["pictures"] || words["images"]:
+		return "photos", true
+	}
+	return "", false
 }
 
 // aiLiteChangeArgs reads a change sentence offline: the words that name the

@@ -186,12 +186,16 @@ func shotRequestSave() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	now := time.Now()
+	if gameShotLive.stamp.Load() {
+		stampRGBA(img.Pix, img.Stride, img.Rect.Dx(), img.Rect.Dy(), screenshotStampGame(now))
+	}
 	var buf bytes.Buffer
 	enc := png.Encoder{CompressionLevel: png.BestSpeed}
 	if err := enc.Encode(&buf, img); err != nil {
 		return "", err
 	}
-	path, err := screenshotPath(gameScreenshotPrefix(), time.Now())
+	path, err := screenshotPath(gameScreenshotPrefix(), now)
 	if err != nil {
 		return "", err
 	}

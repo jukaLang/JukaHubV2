@@ -4,8 +4,10 @@ package main
 //
 // The tab works with any answering provider (Groq or whichever is chosen in
 // Settings) and, without a key or internet, with the installed offline model
-// and a small built-in keyword parser for common requests (a console style, a
-// colour, a Home layout, a text size, or a reset).
+// and a built-in keyword parser for common requests: console and colour
+// presets, moods and whole palettes, colour shades, two-tone colours, wallpapers,
+// Home layouts, shapes, text size, relative tweaks (darker, warmer, and so on),
+// a random look, or a reset.
 //
 // A theme the AI builds is saved as a normal theme file, themes/ai-theme.json,
 // and applied with applyThemePreset, so it survives a restart, shows up in the
@@ -17,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,39 +40,50 @@ const themeAIHelperSender = chatAISender
 // themeAISpec is what the model (or the local parser) asks to change. Every
 // field is optional; an empty one leaves that part of the theme alone.
 type themeAISpec struct {
-	Name          string `json:"name"`
-	Summary       string `json:"summary"`
-	Preset        string `json:"preset"`
-	Background    string `json:"background"`
-	Surface       string `json:"surface"`
-	SurfaceAlt    string `json:"surfaceAlt"`
-	SurfaceRaised string `json:"surfaceRaised"`
-	Text          string `json:"text"`
-	TextSecondary string `json:"textSecondary"`
-	TextTertiary  string `json:"textTertiary"`
-	Accent        string `json:"accent"`
-	Focus         string `json:"focus"`
-	Button        string `json:"button"`
-	Label         string `json:"label"`
-	Input         string `json:"input"`
-	BorderSubtle  string `json:"borderSubtle"`
-	BorderDefault string `json:"borderDefault"`
-	BorderFocus   string `json:"borderFocus"`
-	Bloom         string `json:"bloom"`
-	Bloom2        string `json:"bloom2"`
-	Success       string `json:"success"`
-	Warning       string `json:"warning"`
-	Danger        string `json:"danger"`
-	Info          string `json:"info"`
-	Overlay       string `json:"overlay"`
-	Layout        string `json:"layout"`
-	Carousel      string `json:"carousel"`
-	TileRadius    *int   `json:"tileRadius"`
-	FocusRing     string `json:"focusRing"`
-	FocusRing2    string `json:"focusRing2"`
-	TextScale     *int   `json:"textScale"`
-	BubbleStyle   string `json:"bubbleStyle"`
-	Reset         bool   `json:"reset"`
+	Name           string            `json:"name"`
+	Summary        string            `json:"summary"`
+	Preset         string            `json:"preset"`
+	Background     string            `json:"background"`
+	Surface        string            `json:"surface"`
+	SurfaceAlt     string            `json:"surfaceAlt"`
+	SurfaceRaised  string            `json:"surfaceRaised"`
+	Text           string            `json:"text"`
+	TextSecondary  string            `json:"textSecondary"`
+	TextTertiary   string            `json:"textTertiary"`
+	Accent         string            `json:"accent"`
+	Focus          string            `json:"focus"`
+	Button         string            `json:"button"`
+	Label          string            `json:"label"`
+	Input          string            `json:"input"`
+	BorderSubtle   string            `json:"borderSubtle"`
+	BorderDefault  string            `json:"borderDefault"`
+	BorderFocus    string            `json:"borderFocus"`
+	Bloom          string            `json:"bloom"`
+	Bloom2         string            `json:"bloom2"`
+	Success        string            `json:"success"`
+	Warning        string            `json:"warning"`
+	Danger         string            `json:"danger"`
+	Info           string            `json:"info"`
+	Overlay        string            `json:"overlay"`
+	Wallpaper      string            `json:"wallpaper"`
+	ConsoleAccents map[string]string `json:"consoleAccents,omitempty"`
+	Layout         string            `json:"layout"`
+	Carousel       string            `json:"carousel"`
+	TileRadius     *int              `json:"tileRadius"`
+	FocusRing      string            `json:"focusRing"`
+	FocusRing2     string            `json:"focusRing2"`
+	TextScale      *int              `json:"textScale"`
+	BubbleStyle    string            `json:"bubbleStyle"`
+	// Relative changes to the current palette, in percent (-100..100):
+	// brighten moves the background and surfaces lighter (+) or darker (-),
+	// saturate adds or removes colour, warmth shifts warm (+) or cool (-), and
+	// contrast deepens (+) or softens (-) the difference between background and
+	// text.
+	Brighten *int `json:"brighten"`
+	Saturate *int `json:"saturate"`
+	Warmth   *int `json:"warmth"`
+	Contrast *int `json:"contrast"`
+	Reset    bool `json:"reset"`
 }
 
 // themeAIEnvelope is the JSON shape the model is asked to answer with.
@@ -104,9 +118,13 @@ func themeAISystemPrompt() string {
 	b.WriteString("You customize the JukaHub user interface. Answer with ONE JSON object only, no markdown: ")
 	b.WriteString(`{"reply":"one short sentence for the user","theme":{...}}. `)
 	b.WriteString("The theme object may contain any of these keys: ")
-	b.WriteString(`preset (built-in look id), name, summary, background, surface, surfaceAlt, surfaceRaised, text, textSecondary, textTertiary, accent, focus, button, label, input, borderSubtle, borderDefault, borderFocus, bloom, bloom2, success, warning, danger, info (all #rrggbb colours), overlay (#rrggbb or #rrggbbaa), `)
+	b.WriteString(`preset (built-in look id or a mood look), name, summary, background, surface, surfaceAlt, surfaceRaised, text, textSecondary, textTertiary, accent, focus, button, label, input, borderSubtle, borderDefault, borderFocus, bloom, bloom2, success, warning, danger, info (all #rrggbb colours), overlay (#rrggbb or #rrggbbaa), `)
+	b.WriteString(`wallpaper ("none" or one of: ` + themeAIWallpaperNames() + `), `)
+	b.WriteString(`consoleAccents (optional object, for example {"SNES":"#8f6bff","PlayStation":"#3b82f6"}), `)
+	b.WriteString(`brighten, saturate, warmth, contrast (whole numbers -100..100 for relative changes to the current palette), `)
 	b.WriteString(`layout ("tabs","dashboard","grid","carousel","widgets"), carousel ("hub","ps4","ps1","ps2","ps3","psp","ios","android","strip","switch","text","library"), `)
 	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), bubbleStyle ("rounded", "square", "soft", "pill"), reset (true restores the default theme). `)
+	b.WriteString("For a mood or description such as cozy, pastel, neon, space or retro, design a whole readable palette (background, surface, text, accent and glow) instead of only picking a preset. ")
 	b.WriteString("Leave out anything the user did not ask to change; to change many things at once, set every key the user asks for in one answer. ")
 	b.WriteString("A bare theme object without the reply wrapper is also accepted. ")
 	b.WriteString("Built-in preset ids: ")
@@ -121,6 +139,9 @@ func themeAISystemPrompt() string {
 		b.WriteString(name)
 		b.WriteString(", layout ")
 		b.WriteString(homeArrangement(c))
+		if p, ok := themePresets[name]; ok {
+			b.WriteString(", background " + p.Background + ", surface " + p.Surface + ", text " + p.TextPrimary + ", accent " + p.Info)
+		}
 		if c.Variables.Custom != nil {
 			if menu := menuColourValue(c); menu != menuColourTheme {
 				b.WriteString(", accent " + menu)
@@ -296,14 +317,16 @@ var themeAIJSONObject = regexp.MustCompile(`(?s)\{.*\}`)
 
 // themeAISpecHasChange reports whether the spec asks to change anything.
 func themeAISpecHasChange(t themeAISpec) bool {
-	if t.Reset || t.TileRadius != nil || t.TextScale != nil {
+	if t.Reset || t.TileRadius != nil || t.TextScale != nil ||
+		t.Brighten != nil || t.Saturate != nil || t.Warmth != nil || t.Contrast != nil ||
+		len(t.ConsoleAccents) > 0 {
 		return true
 	}
 	for _, v := range []string{
 		t.Name, t.Summary, t.Preset, t.Background, t.Surface, t.SurfaceAlt, t.SurfaceRaised,
 		t.Text, t.TextSecondary, t.TextTertiary, t.Accent, t.Focus, t.Button, t.Label, t.Input,
 		t.BorderSubtle, t.BorderDefault, t.BorderFocus, t.Bloom, t.Bloom2,
-		t.Success, t.Warning, t.Danger, t.Info, t.Overlay,
+		t.Success, t.Warning, t.Danger, t.Info, t.Overlay, t.Wallpaper,
 		t.Layout, t.Carousel, t.FocusRing, t.FocusRing2,
 	} {
 		if strings.TrimSpace(v) != "" {
@@ -370,17 +393,86 @@ var themeAINamedColours = []struct {
 }{
 	{[]string{"magenta", "fuchsia"}, "#d946ef"},
 	{[]string{"purple", "violet", "lavender"}, "#8b5cf6"},
-	{[]string{"blue", "navy", "sapphire"}, "#3b82f6"},
+	{[]string{"indigo"}, "#6366f1"},
+	{[]string{"blue", "navy", "sapphire", "cobalt"}, "#3b82f6"},
 	{[]string{"cyan", "teal", "aqua", "turquoise"}, "#14b8a6"},
-	{[]string{"green", "emerald", "lime", "forest"}, "#22c55e"},
+	{[]string{"green", "emerald", "forest", "sage"}, "#22c55e"},
+	{[]string{"lime"}, "#84cc16"},
+	{[]string{"mint"}, "#34d399"},
 	{[]string{"yellow", "gold", "amber"}, "#eab308"},
 	{[]string{"orange", "tangerine"}, "#f97316"},
+	{[]string{"peach"}, "#fdba74"},
+	{[]string{"coral", "salmon"}, "#fb7185"},
 	{[]string{"red", "crimson", "ruby"}, "#ef4444"},
+	{[]string{"maroon", "burgundy", "wine"}, "#7f1d1d"},
 	{[]string{"pink", "rose", "sakura"}, "#ec4899"},
+	{[]string{"brown", "coffee", "wood", "bronze"}, "#92400e"},
+	{[]string{"beige", "tan", "sand"}, "#d8c3a5"},
+	{[]string{"cream", "ivory"}, "#f5f0dc"},
+	{[]string{"olive"}, "#6b7f3a"},
 	{[]string{"white", "snow"}, "#ffffff"},
 	{[]string{"black", "midnight"}, "#000000"},
 	{[]string{"grey", "gray", "silver"}, "#6b7280"},
-	{[]string{"brown", "coffee", "wood"}, "#92400e"},
+}
+
+// themeAIHasWord reports whether s contains any of words as a whole word.
+func themeAIHasWord(s string, words ...string) bool {
+	for _, w := range words {
+		if themeAIWordIndex(s, w) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// themeAISaturateColor adds colour (t > 0) or takes it away (t < 0), keeping
+// the colour's brightness and alpha.
+func themeAISaturateColor(c sdl.Color, t float64) sdl.Color {
+	if t > 1 {
+		t = 1
+	}
+	if t < -1 {
+		t = -1
+	}
+	lum := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	f := func(v float64) uint8 {
+		n := lum + (v-lum)*(1+t)
+		if n < 0 {
+			n = 0
+		}
+		if n > 255 {
+			n = 255
+		}
+		return uint8(n + 0.5)
+	}
+	return sdl.Color{R: f(float64(c.R)), G: f(float64(c.G)), B: f(float64(c.B)), A: c.A}
+}
+
+// themeAIShadeColor applies shade words around a named colour: "dark blue",
+// "pastel pink", "neon cyan", "pale green", "muted red", and so on.
+func themeAIShadeColor(hex, seg string) string {
+	c, ok := parseHexColor(hex)
+	if !ok {
+		return hex
+	}
+	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	black := sdl.Color{R: 0, G: 0, B: 0, A: 255}
+	lower := strings.ToLower(seg)
+	switch {
+	case themeAIHasWord(lower, "pastel"):
+		c = glassMix(c, white, 0.62)
+	case themeAIHasWord(lower, "pale", "light", "soft", "baby", "powder"):
+		c = glassMix(c, white, 0.38)
+	case themeAIHasWord(lower, "dark", "deep", "night", "midnight"):
+		c = glassMix(c, black, 0.32)
+	case themeAIHasWord(lower, "neon", "vivid", "electric", "bright", "vibrant", "fluorescent"):
+		c = themeAISaturateColor(c, 0.35)
+		c = glassMix(c, white, 0.06)
+	case themeAIHasWord(lower, "muted", "dusty", "desaturated", "faded"):
+		c = themeAISaturateColor(c, -0.45)
+	}
+	c.A = 255
+	return colourHexOf(c)
 }
 
 // themeAIColourIn returns the first named colour in s.
@@ -431,20 +523,171 @@ func themeAIWordIndex(s, w string) int {
 }
 
 // themeAIColourSegment finds one colour in a phrase: a hex value or a named
-// colour, whichever comes first.
+// colour, whichever comes first. Shade words around a named colour make it
+// darker, lighter, pastel, neon or muted.
 func themeAIColourSegment(seg string) (string, bool) {
 	bestPos, bestHex := len(seg)+1, ""
+	bestNamed := false
 	if loc := themeAIHexPattern.FindStringIndex(seg); loc != nil {
 		bestPos, bestHex = loc[0], strings.ToLower(seg[loc[0]:loc[1]])
 	}
 	for _, c := range themeAINamedColours {
 		for _, w := range c.words {
 			if idx := themeAIWordIndex(seg, w); idx >= 0 && idx < bestPos {
-				bestPos, bestHex = idx, c.hex
+				bestPos, bestHex, bestNamed = idx, c.hex, true
 			}
 		}
 	}
+	if bestHex != "" && bestNamed {
+		bestHex = themeAIShadeColor(bestHex, seg)
+	}
 	return bestHex, bestHex != ""
+}
+
+// ── Wallpapers ──────────────────────────────────────────────────────────
+
+var themeAIAccentReplacer = strings.NewReplacer(
+	"á", "a", "à", "a", "â", "a", "ä", "a", "ã", "a", "å", "a",
+	"é", "e", "è", "e", "ê", "e", "ë", "e",
+	"í", "i", "ì", "i", "î", "i", "ï", "i",
+	"ó", "o", "ò", "o", "ô", "o", "ö", "o", "õ", "o",
+	"ú", "u", "ù", "u", "û", "u", "ü", "u",
+	"ñ", "n", "ç", "c", "ý", "y", "ÿ", "y",
+)
+
+// themeAIStripAccents lowercases s and removes common accents, so "rosé pine"
+// matches "rose pine".
+func themeAIStripAccents(s string) string {
+	return themeAIAccentReplacer.Replace(strings.ToLower(s))
+}
+
+// themeAIWallpaperNames lists the shipped wallpapers for the model prompt.
+func themeAIWallpaperNames() string {
+	names := make([]string, 0, len(themeWallpaperList)+1)
+	names = append(names, "none")
+	for _, w := range themeWallpaperList {
+		names = append(names, w.name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// themeAIWallpaperID turns a wallpaper id, name or phrase into its id.
+func themeAIWallpaperID(value string) string {
+	vn := strings.TrimSpace(themeAIStripAccents(value))
+	if vn == "" {
+		return ""
+	}
+	for _, w := range themeWallpaperList {
+		idn := themeAIStripAccents(w.id)
+		name := themeAIStripAccents(w.name)
+		idWords := strings.ReplaceAll(idn, "-", " ")
+		idJoined := strings.ReplaceAll(idn, "-", "")
+		if vn == idn || vn == idWords || vn == idJoined || vn == name {
+			return w.id
+		}
+		if themeAIWordIndex(vn, name) >= 0 || themeAIWordIndex(vn, idWords) >= 0 {
+			return w.id
+		}
+	}
+	return ""
+}
+
+// themeAIWallpaperResolve reads a wallpaper wish from a request. It returns a
+// shipped wallpaper id, "none" to remove the wallpaper, or "" when the request
+// says nothing about a wallpaper.
+func themeAIWallpaperResolve(request string) string {
+	qn := themeAIStripAccents(request)
+	trigger := false
+	for _, t := range []string{"wallpaper", "wall paper", "background image", "background picture", "backdrop image", "backdrop picture", "background photo"} {
+		if themeAIWordIndex(qn, t) >= 0 {
+			trigger = true
+			break
+		}
+	}
+	if !trigger {
+		return ""
+	}
+	for _, t := range []string{
+		"no wallpaper", "remove wallpaper", "clear wallpaper", "without wallpaper",
+		"wallpaper off", "wallpaper none", "none wallpaper",
+		"no background image", "remove background image", "clear background image",
+		"no background picture", "remove background picture", "no backdrop image", "remove backdrop image",
+	} {
+		if themeAIWordIndex(qn, t) >= 0 {
+			return "none"
+		}
+	}
+	if themeAIHasWord(qn, "remove", "clear", "without", "off", "none", "no") {
+		return "none"
+	}
+	if id := themeAIWallpaperID(qn); id != "" {
+		return id
+	}
+	switch {
+	case themeAIHasWord(qn, "neon", "synthwave", "cyberpunk", "vaporwave", "retro", "arcade"):
+		return "neon-horizon"
+	case themeAIHasWord(qn, "ocean", "sea", "water", "reef", "cobalt", "blue"):
+		return "deep-ocean"
+	case themeAIHasWord(qn, "forest", "tree", "trees", "moss", "green", "woodland"):
+		return "misty-forest"
+	case themeAIHasWord(qn, "ember", "fire", "sunset", "red", "volcano"):
+		return "ember-glow"
+	case themeAIHasWord(qn, "paper", "garden", "ink", "cream", "e-ink", "eink"):
+		return "paper-garden"
+	case themeAIHasWord(qn, "sakura", "pink", "blossom", "cherry", "cute"):
+		return "sakura-dusk"
+	case themeAIHasWord(qn, "arctic", "ice", "icy", "winter", "frost", "snow", "white"):
+		return "arctic-light"
+	case themeAIHasWord(qn, "vice", "miami", "gta", "tropical", "palm", "sun"):
+		return "vice-sunset"
+	case themeAIHasWord(qn, "aurora", "nord", "midnight", "night", "galaxy", "space", "stars"):
+		return "midnight-aurora"
+	}
+	return ""
+}
+
+// ── Moods ───────────────────────────────────────────────────────────────
+
+// themeAIMoodPreset is a complete ready-made palette the local parser offers
+// for a plain mood word, so "cozy" or "pastel" makes a whole theme offline.
+type themeAIMoodPreset struct {
+	words      []string
+	name       string
+	base       string
+	background string
+	surface    string
+	text       string
+	accent     string
+	bloom      string
+	bloom2     string
+}
+
+var themeAIMoods = []themeAIMoodPreset{
+	{[]string{"pastel"}, "Pastel", "light", "#fdf2f8", "#fff7fb", "#3b2b3f", "#f472b6", "#f9a8d4", "#c4b5fd"},
+	{[]string{"neon"}, "Neon", "midnight", "#070512", "#141029", "#f5f1ff", "#ff2bd6", "#00e5ff", "#ff2bd6"},
+	{[]string{"cozy", "cosy", "cabin"}, "Cozy", "midnight", "#1a1210", "#261b17", "#f6eadf", "#e8a05c", "#c96f4a", "#ffd28a"},
+	{[]string{"galaxy", "space", "cosmic", "starry", "nebula"}, "Galaxy", "midnight", "#070818", "#11132e", "#eef1ff", "#8b9cff", "#7c3aed", "#22d3ee"},
+	{[]string{"tropical", "beach", "island", "palm"}, "Tropical", "light", "#e6fbf7", "#ffffff", "#0d3b3a", "#0d9488", "#5eead4", "#fb923c"},
+	{[]string{"autumn", "harvest", "fall leaves"}, "Autumn", "midnight", "#1c120b", "#2a1c12", "#fbead6", "#f59e0b", "#b45309", "#dc2626"},
+	{[]string{"winter", "icy", "frost", "frozen"}, "Winter", "light", "#eef7fb", "#ffffff", "#16324a", "#3b82f6", "#93c5fd", "#c7d2fe"},
+	{[]string{"candy", "sweet", "bubblegum"}, "Candy", "light", "#fff0f7", "#fff8fc", "#42203a", "#ec4899", "#a78bfa", "#67e8f9"},
+	{[]string{"vintage", "sepia", "antique", "old paper"}, "Vintage", "paper", "#f2e8d5", "#fbf5e8", "#3d2f1f", "#a16207", "#d6b17a", "#9a6b4f"},
+	{[]string{"royal", "regal"}, "Royal", "midnight", "#0b0820", "#171233", "#f3efff", "#d4af37", "#6d28d9", "#b45309"},
+	{[]string{"mocha", "latte", "espresso"}, "Mocha", "midnight", "#191310", "#261d18", "#f5ebe2", "#c08457", "#8b5e3c", "#d9a373"},
+	{[]string{"halloween", "spooky"}, "Halloween", "dark", "#0e0a08", "#1b130f", "#fff4e6", "#ff7518", "#7c3aed", "#f97316"},
+	{[]string{"christmas", "holiday", "festive"}, "Holiday", "dark", "#07140f", "#0f2119", "#f3fff8", "#ef4444", "#22c55e", "#facc15"},
+	{[]string{"blueprint", "technical"}, "Blueprint", "midnight", "#0a1b2e", "#102a44", "#e6f1ff", "#38bdf8", "#1d4ed8", "#22d3ee"},
+	{[]string{"sunrise", "dawn", "morning"}, "Sunrise", "light", "#fff1e6", "#fff9f2", "#3a2418", "#f97316", "#fda4af", "#fcd34d"},
+	{[]string{"calm", "zen", "serene", "tranquil"}, "Calm", "dark", "#0f1512", "#18211d", "#e8f0ec", "#7fb69a", "#4b7f6b", "#b8d8c8"},
+}
+
+// themeAIMoodSpec turns a mood into a full theme spec.
+func themeAIMoodSpec(m themeAIMoodPreset) themeAISpec {
+	return themeAISpec{
+		Name: m.name, Summary: "Theme AI · " + m.name, Preset: m.base,
+		Background: m.background, Surface: m.surface, Text: m.text,
+		Accent: m.accent, Bloom: m.bloom, Bloom2: m.bloom2,
+	}
 }
 
 // themeAISlotForSegment maps the words around a colour to the spec field.
@@ -510,18 +753,127 @@ func themeAISlotForSegment(seg string) string {
 	return ""
 }
 
-// themeAIParseLocal understands simple requests without a model.
+// themeAITextScalePattern finds an exact text size in a request, such as
+// "text size 130" or "font 110%".
+var themeAITextScalePattern = regexp.MustCompile(`(?i)\b(?:text|font)(?:\s+size)?(?:\s+(?:to|at)\s+|\s+)(\d{2,3})\s*%?`)
+
+// themeAIRemovePhrase removes phrase from s as a whole phrase.
+func themeAIRemovePhrase(s, phrase string) string {
+	phrase = strings.TrimSpace(phrase)
+	if phrase == "" {
+		return s
+	}
+	for {
+		i := themeAIWordIndex(s, phrase)
+		if i < 0 {
+			return s
+		}
+		s = s[:i] + " " + s[i+len(phrase):]
+	}
+}
+
+// themeAIStripPresetWords removes the chosen preset's name from a request, so
+// "midnight theme" or "sakura style" does not also count as a named colour.
+func themeAIStripPresetWords(s, id string) string {
+	if id == "" {
+		return s
+	}
+	if p, ok := themePresets[id]; ok {
+		s = themeAIRemovePhrase(s, themeAIStripAccents(p.Name))
+	}
+	idWords := strings.ReplaceAll(strings.ToLower(id), "-", " ")
+	s = themeAIRemovePhrase(s, idWords)
+	s = themeAIRemovePhrase(s, strings.ToLower(id))
+	return s
+}
+
+// themeAIHasLookWord reports whether a request names a kind of look, which lets
+// a single-word preset name such as "ruby" mean the preset instead of a colour.
+func themeAIHasLookWord(q string) bool {
+	return themeAIHasWord(q, "theme", "style", "look", "palette", "preset", "vibe", "skin", "mode", "aesthetic") ||
+		themeAIHasWord(q, "colours", "colors")
+}
+
+// themeAIMatchPresetName finds a built-in preset by its display name: any
+// multi-word name matches directly, and a single-word name needs a look word.
+func themeAIMatchPresetName(q string) string {
+	q = themeAIStripAccents(q)
+	look := themeAIHasLookWord(q)
+	best, bestLen := "", 0
+	for _, id := range themePresetOrder {
+		if id == themeAIThemeID {
+			continue
+		}
+		if builtinThemeIDs != nil && !builtinThemeIDs[id] {
+			continue
+		}
+		p, ok := themePresets[id]
+		if !ok {
+			continue
+		}
+		name := strings.TrimSpace(themeAIStripAccents(p.Name))
+		if name == "" || name == "ai theme" {
+			continue
+		}
+		candidates := []string{name}
+		idWords := strings.ReplaceAll(strings.ToLower(id), "-", " ")
+		if idWords != name && len(idWords) >= 4 {
+			candidates = append(candidates, idWords)
+		}
+		for _, cand := range candidates {
+			if cand == "" {
+				continue
+			}
+			if !look && !strings.Contains(cand, " ") {
+				continue
+			}
+			if themeAIWordIndex(q, cand) >= 0 && len(cand) > bestLen {
+				best, bestLen = id, len(cand)
+			}
+		}
+	}
+	return best
+}
+
+// themeAISurprisePresets are the looks "surprise me" picks from.
+var themeAISurprisePresets = []string{
+	"midnight", "ocean", "sunset", "synthwave", "cyberpunk", "vaporwave",
+	"aurora", "forest", "paper", "sakura", "dracula", "nord", "arcade",
+	"ember", "matrix", "gta6", "metroid", "resident-evil", "tetris",
+	"convert-ps5", "convert-ios", "convert-android",
+	"convert-switch", "convert-xbox", "convert-library",
+}
+
+// themeAISurpriseSpec picks a random mood or preset for "surprise me" requests.
+func themeAISurpriseSpec() themeAISpec {
+	if rand.Intn(2) == 0 {
+		return themeAIMoodSpec(themeAIMoods[rand.Intn(len(themeAIMoods))])
+	}
+	valid := make([]string, 0, len(themeAISurprisePresets))
+	for _, id := range themeAISurprisePresets {
+		if _, ok := themePresets[id]; ok {
+			valid = append(valid, id)
+		}
+	}
+	if len(valid) == 0 {
+		return themeAIMoodSpec(themeAIMoods[rand.Intn(len(themeAIMoods))])
+	}
+	return themeAISpec{Preset: valid[rand.Intn(len(valid))]}
+}
+
+// themeAIParseLocal understands requests without a model.
 func themeAIParseLocal(request string) (themeAISpec, bool) {
-	q := strings.ToLower(strings.TrimSpace(request))
+	q := themeAIStripAccents(strings.TrimSpace(request))
 	if q == "" {
 		return themeAISpec{}, false
 	}
 	var spec themeAISpec
 	recognised := false
+	namePhrase := ""
 
 	// Reset / default.
 	for _, w := range []string{"reset", "default theme", "restore the theme", "original theme"} {
-		if strings.Contains(q, w) {
+		if themeAIWordIndex(q, w) >= 0 {
 			spec.Reset = true
 			return spec, true
 		}
@@ -546,6 +898,7 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 			}
 			spec.Name = strings.TrimSpace(string(r))
 			recognised = spec.Name != ""
+			namePhrase = themeAIStripAccents(spec.Name)
 		}
 	}
 
@@ -554,7 +907,19 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		words []string
 		id    string
 	}{
+		// Experience and colour style conversions first, so a specific phrase
+		// such as "pixel rain" wins over "pixel".
+		{[]string{"neon raceway", "neonraceway"}, "convert-neonraceway"},
+		{[]string{"pixel rain", "pixelrain"}, "convert-pixelrain"},
+		{[]string{"velvet arcade", "velvetarcade"}, "convert-velvetarcade"},
+		{[]string{"radioactive vault", "radio vault", "radiovault"}, "convert-radiovault"},
+		{[]string{"sakura night market", "sakura market", "sakuramarket"}, "convert-sakuramarket"},
+		{[]string{"sunset strip", "sunsetstrip"}, "convert-sunsetstrip"},
+		{[]string{"deep reef", "deepreef"}, "convert-deepreef"},
+		{[]string{"moonbase", "lunar station"}, "convert-moonbase"},
+		{[]string{"fallout pip-boy", "fallout pipboy", "pip-boy", "pipboy"}, "convert-pipboy"},
 		{[]string{"xbox one", "xboxone"}, "convert-xboxone"},
+		{[]string{"xbox 360", "xbox360"}, "convert-xbox360"},
 		{[]string{"xbox"}, "convert-xbox"},
 		{[]string{"ps5", "playstation 5", "playstation5"}, "convert-ps5"},
 		{[]string{"ps4", "playstation 4", "playstation4"}, "convert-ps4"},
@@ -562,32 +927,79 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		{[]string{"ps2", "playstation 2", "playstation2"}, "convert-ps2"},
 		{[]string{"ps1", "playstation 1", "playstation"}, "convert-ps1"},
 		{[]string{"psp"}, "convert-psp"},
-		{[]string{"switch"}, "convert-switch"},
+		{[]string{"switch 2 dark", "switch dark", "switch-dark"}, "convert-switch-dark"},
+		{[]string{"switch 2", "switch"}, "convert-switch"},
 		{[]string{"gamecube", "game cube"}, "convert-gamecube"},
 		{[]string{"super nintendo", "snes"}, "convert-snes"},
 		{[]string{"nintendo 64", "n64"}, "convert-n64"},
 		{[]string{"dreamcast"}, "convert-dreamcast"},
 		{[]string{"mega drive", "megadrive", "genesis"}, "convert-megadrive"},
 		{[]string{"game boy", "gameboy"}, "convert-dmg"},
+		{[]string{"wii"}, "convert-wii"},
+		{[]string{"atari 2600", "atari"}, "convert-atari2600"},
 		{[]string{"ios", "iphone", "apple"}, "convert-ios"},
 		{[]string{"android", "pixel", "material"}, "convert-android"},
 		{[]string{"library"}, "convert-library"},
 		{[]string{"minimal", "text only", "text list"}, "convert-minimal"},
 		{[]string{"synthwave"}, "convert-synthwave"},
+		{[]string{"arcade cabinet", "arcade"}, "convert-arcade"},
+		{[]string{"essentials"}, "convert-essentials"},
 		{[]string{"cyberpunk"}, "cyberpunk"},
 		{[]string{"vaporwave"}, "vaporwave"},
+		{[]string{"gta6", "gta 6", "vice city", "miami"}, "gta6"},
+		{[]string{"metroid", "zebes", "phazon"}, "metroid"},
+		{[]string{"resident evil", "raccoon city", "umbrella", "survival horror", "zombie", "zombies"}, "resident-evil"},
+		{[]string{"tetris", "falling blocks", "block puzzle"}, "tetris"},
+		{[]string{"halo", "master chief", "forerunner"}, "halo"},
+		{[]string{"doom", "rip and tear"}, "doom"},
+		{[]string{"zelda", "legend of zelda", "hyrule", "triforce"}, "zelda"},
+		{[]string{"minecraft", "mine craft", "block game"}, "minecraft"},
+		{[]string{"sonic", "sonic the hedgehog", "green hill"}, "sonic"},
+		{[]string{"pokemon", "pokémon", "pokeball", "pokéball", "gotta catch"}, "pokemon"},
+		{[]string{"portal", "aperture", "companion cube"}, "portal"},
+		{[]string{"stardew", "stardew valley"}, "stardew"},
+		{[]string{"animal crossing", "animalcrossing"}, "animal-crossing"},
+		{[]string{"among us", "amongus", "impostor", "imposter"}, "among-us"},
+		{[]string{"terraria"}, "terraria"},
+		{[]string{"final fantasy", "finalfantasy"}, "final-fantasy"},
+		{[]string{"koi pond", "koi"}, "koi-pond"},
+		{[]string{"fallout", "vault boy", "vault 111"}, "fallout"},
 		{[]string{"sakura"}, "sakura"},
+		{[]string{"sunset"}, "sunset"},
 		{[]string{"forest"}, "forest"},
 		{[]string{"ocean"}, "ocean"},
 		{[]string{"paper"}, "paper"},
 		{[]string{"nord"}, "nord"},
 		{[]string{"dracula"}, "dracula"},
 		{[]string{"matrix"}, "matrix"},
-		{[]string{"essentials"}, "convert-essentials"},
+		{[]string{"tokyo night", "tokyonight"}, "tokyonight"},
+		{[]string{"rose pine", "rosepine"}, "rosepine"},
+		{[]string{"everforest", "ever forest"}, "everforest"},
+		{[]string{"solarized light", "solarized-light"}, "solarized-light"},
+		{[]string{"solarized dark", "solarized-dark", "solarized"}, "solarized-dark"},
+		{[]string{"catppuccin"}, "catppuccin"},
+		{[]string{"gruvbox"}, "gruvbox"},
+		{[]string{"candlelight"}, "candlelight"},
+		{[]string{"fallout"}, "fallout"},
+		{[]string{"monochrome", "mono", "grayscale", "greyscale", "black and white"}, "mono"},
+		{[]string{"copper"}, "copper"},
+		{[]string{"aurora", "northern lights"}, "aurora"},
+		{[]string{"sega blue", "segablue", "sega"}, "segablue"},
+		{[]string{"dmg"}, "dmg"},
+		{[]string{"e-ink", "eink"}, "eink"},
+		{[]string{"ember"}, "ember"},
+		{[]string{"moss"}, "moss"},
+		{[]string{"arctic"}, "arctic"},
+		{[]string{"orchid"}, "orchid"},
+		{[]string{"terminal"}, "terminal"},
+		{[]string{"anime"}, "anime"},
+		{[]string{"cute", "kawaii"}, "cute"},
+		{[]string{"girly"}, "girly"},
+		{[]string{"high contrast", "highcontrast"}, "highcontrast"},
 	}
 	for _, st := range styles {
 		for _, w := range st.words {
-			if strings.Contains(q, w) {
+			if themeAIWordIndex(q, w) >= 0 {
 				if _, ok := themePresets[st.id]; ok {
 					if spec.Preset == "" {
 						spec.Preset = st.id
@@ -599,19 +1011,38 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		}
 	}
 
+	// A built-in preset called by its own name: any multi-word name, or a
+	// single-word name with a look word ("ruby theme", "tokyo night").
+	if spec.Preset == "" {
+		if id := themeAIMatchPresetName(q); id != "" {
+			spec.Preset = id
+			recognised = true
+		}
+	}
+
 	// Plain dark / light / OLED palettes.
 	if spec.Preset == "" {
 		switch {
-		case strings.Contains(q, "oled"):
+		case themeAIWordIndex(q, "oled") >= 0:
 			spec.Preset = "oled"
 			recognised = true
-		case strings.Contains(q, "light mode") || strings.Contains(q, "make it light") || strings.Contains(q, "light theme") || strings.Contains(q, "bright theme"):
+		case themeAIHasWord(q, "light mode", "make it light", "light theme", "bright theme"):
 			spec.Preset = "light"
 			recognised = true
-		case strings.Contains(q, "dark mode") || strings.Contains(q, "make it dark") || strings.Contains(q, "dark theme"):
+		case themeAIHasWord(q, "dark mode", "make it dark", "dark theme"):
 			spec.Preset = "dark"
 			recognised = true
 		}
+	}
+
+	// The chosen preset's own name and the theme's own name are not colour
+	// requests.
+	colourText := q
+	if namePhrase != "" {
+		colourText = themeAIRemovePhrase(colourText, namePhrase)
+	}
+	if spec.Preset != "" {
+		colourText = themeAIStripPresetWords(colourText, spec.Preset)
 	}
 
 	// Layout words.
@@ -627,7 +1058,7 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 	}
 	for _, l := range layouts {
 		for _, w := range l.words {
-			if strings.Contains(q, w) {
+			if themeAIWordIndex(q, w) >= 0 {
 				spec.Layout = l.value
 				recognised = true
 				break
@@ -639,41 +1070,100 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 	}
 
 	// Corner roundness.
-	if strings.Contains(q, "square") || strings.Contains(q, "sharp corner") {
+	if themeAIHasWord(q, "square", "sharp corner", "sharp corners") {
 		v := 2
 		spec.TileRadius = &v
 		recognised = true
-	} else if strings.Contains(q, "pill") || strings.Contains(q, "very round") {
+	} else if themeAIHasWord(q, "pill", "very round", "fully round") {
 		v := 32
 		spec.TileRadius = &v
 		recognised = true
-	} else if strings.Contains(q, "round") || strings.Contains(q, "rounded") {
+	} else if themeAIHasWord(q, "round", "rounded", "soft corners") {
 		v := 24
 		spec.TileRadius = &v
 		recognised = true
 	}
 
-	// Text size.
-	if strings.Contains(q, "huge text") || strings.Contains(q, "huge font") || strings.Contains(q, "biggest text") {
-		v := 140
-		spec.TextScale = &v
+	// Text size: an exact number wins, then common words.
+	if m := themeAITextScalePattern.FindStringSubmatch(q); len(m) > 1 {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			v := clampInt(n, 85, 145)
+			spec.TextScale = &v
+			recognised = true
+		}
+	}
+	if spec.TextScale == nil {
+		if themeAIHasWord(q, "huge text", "huge font", "biggest text", "biggest font") {
+			v := 140
+			spec.TextScale = &v
+			recognised = true
+		} else if themeAIHasWord(q, "bigger text", "larger text", "big text", "larger font", "bigger font", "bigger letters", "increase text", "larger letters") {
+			v := 120
+			spec.TextScale = &v
+			recognised = true
+		} else if themeAIHasWord(q, "smaller text", "small text", "smaller font", "small font", "decrease text", "smaller letters") {
+			v := 90
+			spec.TextScale = &v
+			recognised = true
+		}
+	}
+
+	// Relative changes to the current palette.
+	if themeAIWordIndex(q, "much darker") >= 0 || themeAIWordIndex(q, "very dark") >= 0 {
+		v := -35
+		spec.Brighten = &v
 		recognised = true
-	} else if strings.Contains(q, "bigger text") || strings.Contains(q, "larger text") || strings.Contains(q, "big text") ||
-		strings.Contains(q, "larger font") || strings.Contains(q, "bigger font") || strings.Contains(q, "bigger letters") ||
-		strings.Contains(q, "increase text") {
-		v := 120
-		spec.TextScale = &v
+	} else if themeAIHasWord(q, "darker", "dim it", "less bright") {
+		v := -18
+		spec.Brighten = &v
 		recognised = true
-	} else if strings.Contains(q, "smaller text") || strings.Contains(q, "small text") || strings.Contains(q, "smaller font") ||
-		strings.Contains(q, "decrease text") {
-		v := 90
-		spec.TextScale = &v
+	} else if themeAIHasWord(q, "much lighter", "much brighter") {
+		v := 35
+		spec.Brighten = &v
+		recognised = true
+	} else if themeAIHasWord(q, "lighter", "brighter", "more bright") {
+		v := 18
+		spec.Brighten = &v
+		recognised = true
+	}
+	if themeAIHasWord(q, "more vivid", "more vibrant", "more saturated", "more colourful", "more colorful", "vivid look", "vibrant look", "make it vivid", "make it vibrant", "vivid theme", "vibrant theme") {
+		v := 25
+		spec.Saturate = &v
+		recognised = true
+	} else if themeAIHasWord(q, "less saturated", "desaturated", "less colourful", "less colorful", "make it muted", "muted colours", "muted colors", "muted theme", "softer colours", "softer colors") {
+		v := -30
+		spec.Saturate = &v
+		recognised = true
+	}
+	if themeAIHasWord(q, "warmer", "more warm", "warm tones", "make it warm", "warm it up", "warm colours", "warm colors", "warm theme", "warm look") {
+		v := 30
+		spec.Warmth = &v
+		recognised = true
+	} else if themeAIHasWord(q, "cooler", "colder", "more cool", "cool tones", "make it cool", "cool it down", "cool colours", "cool colors", "cool theme", "cool look") {
+		v := -30
+		spec.Warmth = &v
+		recognised = true
+	}
+	if themeAIHasWord(q, "more contrast", "higher contrast", "increase contrast", "stronger contrast") {
+		v := 20
+		spec.Contrast = &v
+		recognised = true
+	} else if themeAIHasWord(q, "less contrast", "lower contrast", "softer contrast", "soft contrast", "reduce contrast", "low contrast") {
+		v := -20
+		spec.Contrast = &v
+		recognised = true
+	}
+
+	// Wallpaper: a shipped picture by name or mood, or "none".
+	if wp := themeAIWallpaperResolve(request); wp != "" {
+		spec.Wallpaper = wp
 		recognised = true
 	}
 
 	// Colours: each phrase gets its own colour and slot, so "dark blue
-	// background with pink accent" sets both. A bare colour becomes the accent.
-	for _, seg := range themeAISegmentSplit.Split(q, -1) {
+	// background with pink accent" sets both. The first bare colour becomes the
+	// accent, the second the glow, the third the second glow.
+	for _, seg := range themeAISegmentSplit.Split(colourText, -1) {
 		hex, ok := themeAIColourSegment(seg)
 		if !ok {
 			continue
@@ -721,8 +1211,96 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 			spec.Info = hex
 		case "overlay":
 			spec.Overlay = hex
-		default:
+		case "accent":
 			spec.Accent = hex
+		default:
+			switch {
+			case spec.Accent == "":
+				spec.Accent = hex
+			case spec.Bloom == "":
+				spec.Bloom = hex
+			case spec.Bloom2 == "":
+				spec.Bloom2 = hex
+			default:
+				spec.Accent = hex
+			}
+		}
+		recognised = true
+	}
+
+	// A mood word makes a whole palette when no preset was named. Explicit
+	// colours above win over the mood's defaults.
+	if spec.Preset == "" {
+		for _, m := range themeAIMoods {
+			matched := false
+			for _, w := range m.words {
+				if themeAIWordIndex(q, w) >= 0 {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			ms := themeAIMoodSpec(m)
+			if spec.Name == "" {
+				spec.Name = ms.Name
+			}
+			if spec.Summary == "" {
+				spec.Summary = ms.Summary
+			}
+			spec.Preset = ms.Preset
+			if spec.Background == "" {
+				spec.Background = ms.Background
+			}
+			if spec.Surface == "" {
+				spec.Surface = ms.Surface
+			}
+			if spec.Text == "" {
+				spec.Text = ms.Text
+			}
+			if spec.Accent == "" {
+				spec.Accent = ms.Accent
+			}
+			if spec.Bloom == "" {
+				spec.Bloom = ms.Bloom
+			}
+			if spec.Bloom2 == "" {
+				spec.Bloom2 = ms.Bloom2
+			}
+			recognised = true
+			break
+		}
+	}
+
+	// "Surprise me" picks a random mood or built-in look. Any explicit request
+	// above still wins over the random defaults.
+	if spec.Preset == "" && themeAIHasWord(q, "surprise me", "surprise", "random theme", "random look", "random style", "pick a theme", "pick for me", "you pick", "you choose", "shuffle theme") {
+		r := themeAISurpriseSpec()
+		if spec.Name == "" {
+			spec.Name = r.Name
+		}
+		if spec.Summary == "" {
+			spec.Summary = r.Summary
+		}
+		spec.Preset = r.Preset
+		if spec.Background == "" {
+			spec.Background = r.Background
+		}
+		if spec.Surface == "" {
+			spec.Surface = r.Surface
+		}
+		if spec.Text == "" {
+			spec.Text = r.Text
+		}
+		if spec.Accent == "" {
+			spec.Accent = r.Accent
+		}
+		if spec.Bloom == "" {
+			spec.Bloom = r.Bloom
+		}
+		if spec.Bloom2 == "" {
+			spec.Bloom2 = r.Bloom2
 		}
 		recognised = true
 	}
@@ -737,9 +1315,10 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 // themeAIHelpText is what Theme AI says when it did not understand a request
 // and no model could answer.
 func themeAIHelpText() string {
-	return "I couldn't turn that into a theme change. Try something like \"make it a PS5 style\", " +
-		"\"dark blue background with pink accent and a cyan glow\", \"call it Midnight, carousel layout with round corners\", " +
-		"\"bigger text\", or \"reset the theme\". Add an AI key in Settings → General for freer requests."
+	return "I couldn't turn that into a theme change. Try something like \"make it cozy\", " +
+		"\"pastel pink theme\", \"neon synthwave with a cyan glow\", \"darker and warmer\", " +
+		"\"use the Neon Horizon wallpaper\", \"make it a PS5 style\", \"surprise me\", " +
+		"\"carousel layout with round corners\", or \"reset the theme\". Add an AI key in Settings → General for freer requests."
 }
 
 // ── Applying ─────────────────────────────────────────────────────────────
@@ -755,7 +1334,7 @@ func themeAIHexNormalize(v string) string {
 		if len(v) == 6 {
 			v = "#" + v
 		} else {
-			if hex, ok := themeAIColourIn(v); ok {
+			if hex, ok := themeAIColourSegment(v); ok {
 				return hex
 			}
 			return ""
@@ -789,35 +1368,242 @@ func themeFileFromPreset(p ThemePreset, name string) themeFile {
 	if strings.TrimSpace(name) == "" {
 		name = p.Name
 	}
-	return themeFile{
-		Name:          name,
-		Background:    p.Background,
-		ButtonColor:   p.ButtonColor,
-		LabelColor:    p.LabelColor,
-		InputColor:    p.InputColor,
-		Surface:       p.Surface,
-		SurfaceAlt:    p.SurfaceAlt,
-		SurfaceRaised: p.SurfaceRaised,
-		TextPrimary:   p.TextPrimary,
-		TextSecondary: p.TextSecondary,
-		TextTertiary:  p.TextTertiary,
-		BorderSubtle:  p.BorderSubtle,
-		BorderDefault: p.BorderDefault,
-		BorderFocus:   p.BorderFocus,
-		Success:       p.Success,
-		Warning:       p.Warning,
-		Danger:        p.Danger,
-		Info:          p.Info,
-		Overlay:       p.Overlay,
-		Summary:       "Customized with Theme AI",
-		Arrangement:   p.Arrangement,
-		Bloom:         p.Bloom,
-		Bloom2:        p.Bloom2,
-		CarouselStyle: p.CarouselStyle,
-		TileRadius:    p.TileRadius,
-		FocusRing:     p.FocusRing,
-		FocusRing2:    p.FocusRing2,
+	var accents map[string]string
+	if len(p.ConsoleAccents) > 0 {
+		accents = make(map[string]string, len(p.ConsoleAccents))
+		for k, v := range p.ConsoleAccents {
+			accents[k] = v
+		}
 	}
+	return themeFile{
+		Name:           name,
+		Background:     p.Background,
+		ButtonColor:    p.ButtonColor,
+		LabelColor:     p.LabelColor,
+		InputColor:     p.InputColor,
+		Surface:        p.Surface,
+		SurfaceAlt:     p.SurfaceAlt,
+		SurfaceRaised:  p.SurfaceRaised,
+		TextPrimary:    p.TextPrimary,
+		TextSecondary:  p.TextSecondary,
+		TextTertiary:   p.TextTertiary,
+		BorderSubtle:   p.BorderSubtle,
+		BorderDefault:  p.BorderDefault,
+		BorderFocus:    p.BorderFocus,
+		Success:        p.Success,
+		Warning:        p.Warning,
+		Danger:         p.Danger,
+		Info:           p.Info,
+		Overlay:        p.Overlay,
+		Summary:        "Customized with Theme AI",
+		Arrangement:    p.Arrangement,
+		Bloom:          p.Bloom,
+		Bloom2:         p.Bloom2,
+		CarouselStyle:  p.CarouselStyle,
+		TileRadius:     p.TileRadius,
+		FocusRing:      p.FocusRing,
+		FocusRing2:     p.FocusRing2,
+		ConsoleAccents: accents,
+	}
+}
+
+// themeAIColourWithAlpha writes c in the same shape as orig (#rrggbb or
+// #rrggbbaa) and keeps orig's alpha.
+func themeAIColourWithAlpha(c sdl.Color, orig string) string {
+	if strings.TrimSpace(orig) == "" {
+		return ""
+	}
+	h := strings.TrimPrefix(strings.TrimSpace(orig), "#")
+	c.A = hexRGBA(orig).A
+	if len(h) == 8 {
+		return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
+	}
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+// themeAIMapPalette applies fn to the main theme colours (not the semantic
+// success, warning and danger colours).
+func themeAIMapPalette(f *themeFile, fn func(string) string) {
+	f.Background = fn(f.Background)
+	f.ButtonColor = fn(f.ButtonColor)
+	f.LabelColor = fn(f.LabelColor)
+	f.InputColor = fn(f.InputColor)
+	f.Surface = fn(f.Surface)
+	f.SurfaceAlt = fn(f.SurfaceAlt)
+	f.SurfaceRaised = fn(f.SurfaceRaised)
+	f.TextPrimary = fn(f.TextPrimary)
+	f.TextSecondary = fn(f.TextSecondary)
+	f.TextTertiary = fn(f.TextTertiary)
+	f.BorderSubtle = fn(f.BorderSubtle)
+	f.BorderDefault = fn(f.BorderDefault)
+	f.BorderFocus = fn(f.BorderFocus)
+	f.Info = fn(f.Info)
+	f.Bloom = fn(f.Bloom)
+	f.Bloom2 = fn(f.Bloom2)
+	f.FocusRing = fn(f.FocusRing)
+	f.FocusRing2 = fn(f.FocusRing2)
+	f.Overlay = fn(f.Overlay)
+}
+
+// themeAIAdjustPalette applies relative changes (brighter/darker, vivid/muted,
+// warmer/cooler, more/less contrast) to a theme file before explicit colours
+// are laid over it.
+func themeAIAdjustPalette(f *themeFile, spec themeAISpec) {
+	if f == nil {
+		return
+	}
+	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	black := sdl.Color{R: 0, G: 0, B: 0, A: 255}
+
+	if spec.Brighten != nil {
+		v := clampInt(*spec.Brighten, -100, 100)
+		if v != 0 {
+			apply := func(hex string) string {
+				c := hexRGBA(hex)
+				if v > 0 {
+					c = glassMix(c, white, float64(v)/100*0.55)
+				} else {
+					c = glassMix(c, black, float64(-v)/100*0.45)
+				}
+				return themeAIColourWithAlpha(c, hex)
+			}
+			// Only the background and surfaces move with brightness: text keeps
+			// its contrast against them.
+			f.Background = apply(f.Background)
+			f.Surface = apply(f.Surface)
+			f.SurfaceAlt = apply(f.SurfaceAlt)
+			f.SurfaceRaised = apply(f.SurfaceRaised)
+			f.InputColor = apply(f.InputColor)
+			f.ButtonColor = apply(f.ButtonColor)
+			f.Bloom = apply(f.Bloom)
+			f.Bloom2 = apply(f.Bloom2)
+			f.Overlay = apply(f.Overlay)
+		}
+	}
+	if spec.Saturate != nil {
+		t := float64(clampInt(*spec.Saturate, -100, 100)) / 100
+		if t != 0 {
+			themeAIMapPalette(f, func(hex string) string {
+				return themeAIColourWithAlpha(themeAISaturateColor(hexRGBA(hex), t), hex)
+			})
+		}
+	}
+	if spec.Warmth != nil {
+		v := clampInt(*spec.Warmth, -100, 100)
+		if v != 0 {
+			av := v
+			if av < 0 {
+				av = -av
+			}
+			// Shift red against blue by a share of the colour's brightness and
+			// balance green, so warming or cooling does not change contrast.
+			themeAIMapPalette(f, func(hex string) string {
+				c := hexRGBA(hex)
+				lum := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+				d := lum * 0.35 * float64(av) / 100
+				clamp := func(x float64) uint8 {
+					if x < 0 {
+						x = 0
+					}
+					if x > 255 {
+						x = 255
+					}
+					return uint8(x + 0.5)
+				}
+				if v > 0 {
+					c.R = clamp(float64(c.R) + d)
+					c.G = clamp(float64(c.G) - 0.32*d)
+					c.B = clamp(float64(c.B) - d)
+				} else {
+					c.R = clamp(float64(c.R) - d)
+					c.G = clamp(float64(c.G) + 0.32*d)
+					c.B = clamp(float64(c.B) + d)
+				}
+				return themeAIColourWithAlpha(c, hex)
+			})
+		}
+	}
+	if spec.Contrast != nil {
+		v := clampInt(*spec.Contrast, -100, 100)
+		if v != 0 {
+			t := float64(v) / 100
+			dark := wcagLuminance(hexRGBA(f.Background)) <= 0.45
+			if t > 0 {
+				bgInk, txtInk := black, white
+				if !dark {
+					bgInk, txtInk = white, black
+				}
+				bg := func(hex string) string {
+					return themeAIColourWithAlpha(glassMix(hexRGBA(hex), bgInk, t*0.35), hex)
+				}
+				f.Background = bg(f.Background)
+				f.Surface = bg(f.Surface)
+				f.SurfaceAlt = bg(f.SurfaceAlt)
+				f.SurfaceRaised = bg(f.SurfaceRaised)
+				f.InputColor = bg(f.InputColor)
+				f.ButtonColor = bg(f.ButtonColor)
+				tx := func(hex string) string {
+					return themeAIColourWithAlpha(glassMix(hexRGBA(hex), txtInk, t*0.35), hex)
+				}
+				f.TextPrimary = tx(f.TextPrimary)
+				f.TextSecondary = tx(f.TextSecondary)
+				f.TextTertiary = tx(f.TextTertiary)
+				f.LabelColor = tx(f.LabelColor)
+			} else {
+				a := -t
+				page := hexRGBA(f.Background)
+				textInk := hexRGBA(f.TextPrimary)
+				bg := func(hex string) string {
+					return themeAIColourWithAlpha(glassMix(hexRGBA(hex), textInk, a*0.12), hex)
+				}
+				f.Background = bg(f.Background)
+				f.Surface = bg(f.Surface)
+				f.SurfaceAlt = bg(f.SurfaceAlt)
+				f.SurfaceRaised = bg(f.SurfaceRaised)
+				f.InputColor = bg(f.InputColor)
+				f.ButtonColor = bg(f.ButtonColor)
+				tx := func(hex string) string {
+					return themeAIColourWithAlpha(glassMix(hexRGBA(hex), page, a*0.18), hex)
+				}
+				f.TextPrimary = tx(f.TextPrimary)
+				f.TextSecondary = tx(f.TextSecondary)
+				f.TextTertiary = tx(f.TextTertiary)
+				f.LabelColor = tx(f.LabelColor)
+			}
+		}
+	}
+}
+
+// themeAIWallpaperApply puts a shipped wallpaper on, or takes the wallpaper
+// away for "none", after the theme is applied. It returns the name used in the
+// reply summary.
+func themeAIWallpaperApply(config *Config, value string) string {
+	if config == nil {
+		return ""
+	}
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" {
+		return ""
+	}
+	if id := themeAIWallpaperID(v); id != "" {
+		path, err := themeWallpaperEnsure(id)
+		if err != nil || path == "" {
+			return ""
+		}
+		themeWallpaperSet(config, path)
+		for _, w := range themeWallpaperList {
+			if w.id == id {
+				return w.name
+			}
+		}
+		return id
+	}
+	switch v {
+	case "none", "no", "off", "remove", "clear", "glass", "default":
+		themeWallpaperClear(config)
+		return "none"
+	}
+	return ""
 }
 
 // themeAIApplySpec writes the spec as themes/ai-theme.json and applies it.
@@ -857,6 +1643,9 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if file.Name == "" {
 		file.Name = "AI Theme"
 	}
+	// Relative tweaks (darker, warmer, and so on) shape the base palette;
+	// explicit colours below win over them.
+	themeAIAdjustPalette(&file, spec)
 
 	// Colours, with the surfaces and text shades mixed from them the same way
 	// the manual colour rows do (colourpick_theme.go).
@@ -1005,6 +1794,30 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if ring2 := themeAIHexNormalize(spec.FocusRing2); ring2 != "" {
 		file.FocusRing2 = ring2
 	}
+	accentCount := 0
+	if len(spec.ConsoleAccents) > 0 {
+		if file.ConsoleAccents == nil {
+			file.ConsoleAccents = map[string]string{}
+		}
+		for name, value := range spec.ConsoleAccents {
+			key := strings.TrimSpace(name)
+			if key == "" || len(key) > 64 {
+				continue
+			}
+			hex := themeAIHexNormalize(value)
+			if hex == "" {
+				continue
+			}
+			for existing := range file.ConsoleAccents {
+				if strings.EqualFold(existing, key) {
+					key = existing
+					break
+				}
+			}
+			file.ConsoleAccents[key] = hex
+			accentCount++
+		}
+	}
 
 	if _, err := file.toPreset(); err != nil {
 		return "", err
@@ -1038,6 +1851,7 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if spec.TextScale != nil {
 		themeAISetTextScale(config, *spec.TextScale)
 	}
+	appliedWallpaper := themeAIWallpaperApply(config, spec.Wallpaper)
 	if spec.BubbleStyle != "" {
 		style := strings.ToLower(strings.TrimSpace(spec.BubbleStyle))
 		switch style {
@@ -1063,6 +1877,17 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	}
 	if spec.TextScale != nil {
 		parts = append(parts, "text "+strconv.Itoa(clampInt(*spec.TextScale, 85, 145))+"%")
+	}
+	if appliedWallpaper == "none" {
+		parts = append(parts, "no wallpaper")
+	} else if appliedWallpaper != "" {
+		parts = append(parts, "wallpaper "+appliedWallpaper)
+	}
+	if accentCount > 0 {
+		parts = append(parts, strconv.Itoa(accentCount)+" console accents")
+	}
+	if spec.Brighten != nil || spec.Saturate != nil || spec.Warmth != nil || spec.Contrast != nil {
+		parts = append(parts, "adjusted colours")
 	}
 	summary := strings.Join(parts, " · ") + ". It is saved in the theme gallery, so you can pick it again."
 	showToast("Theme AI: "+file.Name, ToastInfo())

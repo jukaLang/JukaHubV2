@@ -21,5 +21,8 @@
   "summary": "Cozy farm life — warm greens, golden wheat and soft browns",
   "arrangement": "",
   "bloom": "#50a040",
-  "bloom2": "#c0a030"
+  "bloom2": "#c0a030",
+  "tileRadius": 14,
+  "focusRing": "#70c050",
+  "focusRing2": "#e0b030"
 }

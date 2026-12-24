@@ -1640,6 +1640,12 @@ func browserOpenFocusedPageLink(config *Config, elem Element) bool {
 	if cursor < 0 {
 		return false
 	}
+	// A script-built button (a role=button div): pressing A runs its click
+	// handler in the page's live scripts (webclick.go).
+	if node := layout.Links[cursor].ClickNode; node > 0 {
+		browserClickPageNode(config, elem, node)
+		return true
+	}
 	base := textBrowserAddress(config)
 	if doc := browserDocumentFor(elem.Variable); doc != nil && strings.TrimSpace(doc.URL) != "" {
 		base = doc.URL
@@ -2836,6 +2842,13 @@ func browserTapPageHit(renderer *sdl.Renderer, config *Config, elem Element, lay
 		if ctrl := layout.Links[i].Control; ctrl != nil {
 			PlayActivateSound()
 			browserActivatePageControl(renderer, config, elem, ctrl)
+			return true
+		}
+		// A script-built button: the tap runs the page's own click handler
+		// (webclick.go).
+		if node := layout.Links[i].ClickNode; node > 0 {
+			PlayActivateSound()
+			browserClickPageNode(config, elem, node)
 			return true
 		}
 		base := textBrowserAddress(config)

@@ -686,10 +686,16 @@ func chatSyncAI(now time.Time) {
 	if chatAIBusy.Load() {
 		return
 	}
-	// Theme AI requests go to the same queue, one answer at a time.
+	// Theme AI and Plug AI requests go to the same queue, one answer at a
+	// time.
 	if tp, ok := chatNextPromptTab(chatTabTheme); ok {
 		chatAIBusy.Store(true)
 		go themeAIRun(tp)
+		return
+	}
+	if pp, ok := chatNextPromptTab(chatTabPlug); ok {
+		chatAIBusy.Store(true)
+		go plugAIRun(pp)
 		return
 	}
 	prompt, ok := chatNextPrompt()

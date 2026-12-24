@@ -2,8 +2,10 @@
 
 Juka AI (Chat → **Juka AI**) is more than a chatbot: it can look at the
 handheld to answer, and — when you say OK on screen — fix things. Ask "Why
-won't my last game start?", "Free up space" or "Make games run smoother" and
-Juka checks the device first instead of guessing.
+won't my last game start?", "Free up space", "Play my vacation video" or
+"Open that PDF" and Juka checks the device first instead of guessing. It can
+open files the way Files does: videos in the video player, music in the music
+player, images in the viewer, PDF/EPUB in the reader, and other files in Files.
 
 Code: `player/aitools*.go` (the tools), `player/aiagent.go` (the loop),
 `player/aiagent_view.go` (chips, the confirmation card, the voice orb).
@@ -21,6 +23,7 @@ Unverified on device as of 2026-11-17: built and checked statically only.
 | `list_games` | Consoles and game counts, or games matching a title | read |
 | `list_dir`, `find_files`, `disk_usage` | Folders, name search, identical copies (duplicate ROMs), what fills a folder | read |
 | `read_text_file` | A text file (configs, logs, scripts); binary files and files with keys or passwords are refused | read |
+| `open_file` | Opens a video, music file, image, PDF/EPUB or other file the way Files does, after you agree. Give a path or part of the file name | change |
 | `search_settings`, `get_setting` | Settings rows, their values and choices | read |
 | `retroarch_get` | RetroArch options, globally or in a core's override file | read |
 | `performance_get` | Power mode, automatic CPU speed, CPU frequency set by hand and its choices, faster menus, faster game starts, CPU boost in games, heat limit, clock, temperature | read |
@@ -116,11 +119,27 @@ The key expires: when Perchance says it needs a fresh one, repeat these steps.
 Perchance answers text only. It cannot take Juka's device tools or look at
 pictures; choose Groq, OpenAI, Claude or Google Gemini for those.
 
+## How answers read
+
+Juka AI starts with a short direct answer, then uses section labels ending
+with `:` and `- ` bullet lines or `1. ` numbered steps when there is more to
+say. The answer bubble draws each heading with an accent bar and accent text,
+puts bullets and numbers in a small gutter (wrapped lines align under the
+text), and shows code blocks in secondary ink. Light markdown a model adds
+(`**bold**`, `#` headings, backticks, `[label](url)` links) is cleaned before
+drawing. The prompt asks for exact JukaHub menu names, says what is uncertain,
+keeps answers under about 150 words unless more detail is asked for, and tells
+Juka to check the device with tools first when an answer depends on it.
+Other people's messages stay plain text as typed.
+
 ## Using it without typing
 
-- Chips above the composer: six starters, then after each answer up to three
+- Chips above the composer: seven starters, then after each answer up to three
   follow-ups the model suggests, plus "Open …" when Juka points at a screen.
   Up from the composer reaches them; Left/Right; A asks.
+- Offline, commands such as "open vacation.mp4" or "play my video" route
+  to `open_file`; "open music" or "play videos" opens the player screen;
+  "open files" opens Files. Each asks on the card before it opens anything.
 - **R2** (keyboard **M**) on the Juka AI tab opens the keyboard already
   listening: speak, then Start sends.
 - The voice orb sends device questions ("why won't my game start", "what's

@@ -1281,18 +1281,39 @@ func xpackEnsure(config *Config) {
 	lookpackEnsure(config)
 }
 
+// updateAppliedThisStart is set when this start finished installing a JukaHub
+// update or saved version: the swap helper replaced the files by the time the
+// new build started, or update_resume.go finished the swap here. That start is
+// a relaunch inside the boot, not a fresh start of the device.
+var updateAppliedThisStart bool
+
 // xpackPlanStartScene queues the pack's start screen for a fresh start of the
-// device only. The restart an update makes, and any other relaunch within the
-// same boot, stays on Home.
+// device. The restart that finishes an update, and any other relaunch inside
+// the same boot, stays on Home: a pack's start screen can be Media (Tube), and
+// its yt-dlp search must not start just because JukaHub came back from an
+// update. A start with no marker yet counts as the first start.
 func xpackPlanStartScene(config *Config) {
-	if updateAppliedThisStart {
+	if config == nil || config.Variables.Custom == nil {
 		return
 	}
-	state, ok := loadStartupState(startupStatePath())
-	if ok && !launchPredatesBoot(state.LastLaunch, state.BootID, time.Now()) {
+	name, _ := config.Variables.Custom[xpackStartSceneKey].(string)
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	if updateAppliedThisStart || !xpackStartSceneFreshBoot(time.Now()) {
 		return
 	}
 	deferStartupTask("xpack-start", func() { xpackOpenStartScene(config) })
+}
+
+// xpackStartSceneFreshBoot reports whether the last recorded start was in an
+// earlier boot of the device (launchPredatesBoot).
+func xpackStartSceneFreshBoot(now time.Time) bool {
+	state, ok := loadStartupState(startupStatePath())
+	if !ok {
+		return true
+	}
+	return launchPredatesBoot(state.LastLaunch, state.BootID, now)
 }
 
 // xpackOpenStartScene opens the pack's start screen once the first frame is up

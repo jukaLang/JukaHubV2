@@ -198,7 +198,7 @@ func libraryQuietReady(config *Config) bool {
 	if gameLib.scanning || artworkFetchRunning() || libraryArtDecodeBusy() || snapPreviewActive() {
 		return false
 	}
-	if gameLibMenu.open || gameOptsUI.open || gameRandomUI.open || gmetaSheetOpen() {
+	if gameLibMenu.open || gameOptsUI.open || gameRandomUI.open || hiddenItemsUI.open || playNextUI.open || gmetaSheetOpen() {
 		return false
 	}
 	if gameLib.focus != 0 && snapPreviewEnabled(config) {

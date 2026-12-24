@@ -172,9 +172,13 @@ func uiFontMirrors(repo, path string) []string {
 	if repo == uiFontRepoNotoCJK {
 		ref = "Sans2.004"
 	}
+	// Bracketed names (the Noto Sans Arabic variable font ships as
+	// "NotoSansArabic[wdth,wght].ttf") are not legal unescaped in a URL
+	// path, so encode them; the mirrors then resolve the same file.
+	enc := strings.NewReplacer("[", "%5B", "]", "%5D").Replace(path)
 	return []string{
-		"https://raw.githubusercontent.com/" + repo + "/" + ref + "/" + path,
-		"https://cdn.jsdelivr.net/gh/" + repo + "@" + ref + "/" + path,
+		"https://raw.githubusercontent.com/" + repo + "/" + ref + "/" + enc,
+		"https://cdn.jsdelivr.net/gh/" + repo + "@" + ref + "/" + enc,
 	}
 }
 
@@ -1013,7 +1017,15 @@ func uiFontFetchCut(ctx context.Context, client *http.Client, e uiFontEntry, bol
 	}
 	dest := filepath.Join(uiFontDir(), uiFontInstallName(e, bold))
 	var lastErr error
-	for _, address := range uiFontMirrors(e.Repo, src) {
+	addresses := uiFontMirrors(e.Repo, src)
+	// A static cut as a last-resort fallback for the Arabic variable font,
+	// which is the one face the interface downloads on its own.
+	if e.ID == "notosansarabic" && !bold {
+		addresses = append(addresses,
+			"https://cdn.jsdelivr.net/gh/notofonts/noto-fonts@main/hinted/ttf/NotoSansArabic/NotoSansArabic-Regular.ttf",
+			"https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansArabic/NotoSansArabic-Regular.ttf")
+	}
+	for _, address := range addresses {
 		if ctx.Err() != nil {
 			break
 		}

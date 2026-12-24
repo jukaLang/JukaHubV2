@@ -62,6 +62,8 @@ available from Start → Tools even when auto-start is off.
 | F2 | Quick switch dark/light (on a Files row: Rename) |
 | Alt+F7 / Alt+F8 | Move / Resize the focused window from the keyboard |
 | Alt+F9 / Alt+F10 | Minimize / maximize or restore the focused window |
+| Super+Shift+3 | Take a screenshot |
+| Space (in Files) | Quick Look: preview the selected file or folder. Also in the Files window menu |
 | Super+Shift+arrows | Resize the focused window from its lower-right corner: Left and Up smaller, Right and Down larger |
 
 The buttons are the ones Settings → Accessibility gives you: a remapped
@@ -302,7 +304,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Files** | A folder browser. Opens pictures in JukaHub's picture viewer, text files in the Text Editor and starts `.jlx` apps. **Terminal here** opens a terminal in the folder shown. Each Files window is its own. |
 | **Terminal** | Runs commands through the system shell (`sh`, or `cmd.exe` on Windows) and shows their output as it arrives. One command per window; open more terminals to run more at once. |
 | **Text Editor** | A plain text editor with a caret, line numbers and Save. Files up to 512 KB. |
-| **Calculator** | Four operations, percent, sign. Types from the keyboard too. |
+| **Calculator** | Four operations, percent, sign. Types from the keyboard too. Window menu → **History** lists the last ten sums; picking one puts its answer back. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
 | **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ and OpenOffice through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
@@ -310,7 +312,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
 | **Wallpapers** | The shipped desktop backgrounds as a grid of live previews: Auto, Plain and the eight bundled pictures. **A** applies one at once and saves it. Also in **Settings → Wallpaper gallery**. |
 | **Camera** | Shows a live picture from a camera on `/dev/video*`. **Next camera** switches, **Capture** saves a JPEG in `Pictures`. |
-| **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. |
+| **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. Type a sum (`2+3*4`) and the first row is its answer; it opens Calculator. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
 
 **Camera** finds the cameras on `/dev/video*` and shows the first one's live

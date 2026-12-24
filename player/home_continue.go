@@ -151,6 +151,12 @@ func homePersistFavorites() {
 // homeContinueResume plays what the card shows. It reports false when there is
 // nothing to resume, and the card then opens Media instead.
 func homeContinueResume(config *Config) bool {
+	// A queued Play next game is the card's first choice (play_next.go).
+	if e, ok := playNextNext(); ok {
+		homeContinueInvalidate()
+		playNextLaunch(e)
+		return true
+	}
 	it, ok := homeContinueItem()
 	// With nothing in progress the card shows today's challenge (game_daily.go)
 	// and Play starts that game.
@@ -186,6 +192,12 @@ func homeContinueSnapshot() HomeContinueState {
 	now := sdl.GetTicks64()
 	if homeContinueCache.valid && now-homeContinueCache.at < homeContinueRefreshMs {
 		return homeContinueCache.state
+	}
+	// The Play next queue shows its head on the Home card while it is not
+	// empty (play_next.go).
+	if st, ok := playNextHomeState(); ok {
+		homeContinueCache.state, homeContinueCache.at, homeContinueCache.valid = st, now, true
+		return st
 	}
 	homeNoteMusicSession()
 	st := homeContinueEmptyState()

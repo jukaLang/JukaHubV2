@@ -695,6 +695,7 @@ func ensureSettingsWidgets(config *Config) {
 	sysToolMigrateScenes(config)
 	ensureScreensaverTimeoutSetting(config)
 	ensureCookieRetentionSetting(config)
+	ensureAnaglyphSetting(config)
 	ensureSnapPreviewSetting(config)
 	ensureOSDPresetSetting(config)
 }
@@ -762,6 +763,52 @@ func ensureScreensaverTimeoutSetting(config *Config) {
 			Color: "$theme_text_secondary",
 		},
 	)
+}
+
+// ensureAnaglyphSetting puts a 3D anaglyph toggle in Settings → General so the
+// red/cyan view can be turned on without the keyboard or Quick Settings.
+func ensureAnaglyphSetting(config *Config) {
+	scene := settingsGeneralScene(config)
+	if scene == nil {
+		return
+	}
+	for _, el := range scene.Elements {
+		if strings.EqualFold(strings.TrimSpace(el.Trigger), "toggle_anaglyph3d") {
+			return
+		}
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	config.Variables.Custom["anaglyphLabel"] = anaglyphSettingLabel(config)
+	scene.Elements = append(scene.Elements,
+		Element{
+			Type:    "button",
+			Text:    "3D anaglyph · $anaglyphLabel",
+			X:       340,
+			Y:       680,
+			Width:   "300",
+			Height:  "48",
+			Trigger: "toggle_anaglyph3d",
+			Color:   "$labelColor",
+			BgColor: "$buttonColor",
+		},
+		Element{
+			Type: "label",
+			Text: "Red-cyan 3D view of the whole UI. Tap to toggle.",
+			Font: "small",
+			X:    340,
+			Y:    736,
+			Color: "$theme_text_secondary",
+		},
+	)
+}
+
+func anaglyphSettingLabel(config *Config) string {
+	if anaglyphEnabled(config) {
+		return "On"
+	}
+	return "Off"
 }
 
 // ensureCookieRetentionSetting puts the saved-session age policy in Settings →

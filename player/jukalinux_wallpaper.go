@@ -3,11 +3,11 @@ package main
 // jukalinux_wallpaper.go — the desktop's backdrop pictures.
 //
 // JukaLinux used to paint the backdrop from its palette alone: two blooms and
-// a gradient. The project already ships eight wallpapers for JukaHub's themes
+// a gradient. The project already ships nine wallpapers for JukaHub's themes
 // (builtin_wallpapers/, embedded in themewallpapers.go), so the desktop now
 // draws one of them behind its windows. Auto follows the theme (Midnight
 // Aurora on Dark, Arctic Light on Light, Misty Forest on Evergreen, and so on);
-// Settings → Wallpaper walks Auto, Plain and the eight pictures.
+// Settings → Wallpaper walks Auto, Plain and the nine pictures.
 //
 // The picture is decoded once per renderer and kept as one texture; the scrim
 // drawn over it keeps desktop icons and window shadows readable on a busy

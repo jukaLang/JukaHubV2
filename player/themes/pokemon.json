@@ -21,5 +21,8 @@
   "summary": "Pokeball red and white on night blue — catch them all",
   "arrangement": "",
   "bloom": "#c03030",
-  "bloom2": "#3050a0"
+  "bloom2": "#3050a0",
+  "tileRadius": 16,
+  "focusRing": "#ff4040",
+  "focusRing2": "#4080e0"
 }

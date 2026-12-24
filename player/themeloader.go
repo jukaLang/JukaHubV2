@@ -73,6 +73,9 @@ type themeFile struct {
 	TileRadius    int32  `json:"tileRadius,omitempty"`
 	FocusRing     string `json:"focusRing,omitempty"`
 	FocusRing2    string `json:"focusRing2,omitempty"`
+	// ConsoleAccents maps console names to #rrggbb accents for the Games
+	// library (consoleaccents.go). Optional.
+	ConsoleAccents map[string]string `json:"consoleAccents,omitempty"`
 }
 
 // toPreset validates every colour and converts the file into a ThemePreset.
@@ -109,36 +112,58 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 	if f.TileRadius < 0 || f.TileRadius > homeTileRadiusMax {
 		return ThemePreset{}, fmt.Errorf("tileRadius: %d is not 0..%d", f.TileRadius, homeTileRadiusMax)
 	}
+	var consoleAccents map[string]string
+	if len(f.ConsoleAccents) > 0 {
+		consoleAccents = make(map[string]string, len(f.ConsoleAccents))
+		seen := make(map[string]string, len(f.ConsoleAccents))
+		for name, value := range f.ConsoleAccents {
+			key := strings.TrimSpace(name)
+			if key == "" || len(key) > 64 {
+				return ThemePreset{}, fmt.Errorf("consoleAccents: invalid console name %q", name)
+			}
+			value = strings.TrimSpace(value)
+			if _, ok := parseHexColor(value); !ok || !strings.HasPrefix(value, "#") {
+				return ThemePreset{}, fmt.Errorf("consoleAccents[%s]: %q is not #rrggbb", key, value)
+			}
+			lower := strings.ToLower(key)
+			if prev, dup := seen[lower]; dup {
+				return ThemePreset{}, fmt.Errorf("consoleAccents: %q and %q name the same console", prev, key)
+			}
+			seen[lower] = key
+			consoleAccents[key] = value
+		}
+	}
 	// Written out rather than converted: the preset carries the gallery's own
 	// fields (kind, arrangement) that a theme file does not set directly, and
 	// a field added to one type alone must be a decision, not a silent zero.
 	preset := ThemePreset{
-		Name:          f.Name,
-		Summary:       strings.TrimSpace(f.Summary),
-		Bloom:         f.Bloom,
-		Bloom2:        f.Bloom2,
-		CarouselStyle: homeThemeFileCarouselStyle(f.CarouselStyle),
-		TileRadius:    f.TileRadius,
-		FocusRing:     f.FocusRing,
-		FocusRing2:    f.FocusRing2,
-		Background:    f.Background,
-		ButtonColor:   f.ButtonColor,
-		LabelColor:    f.LabelColor,
-		InputColor:    f.InputColor,
-		Surface:       f.Surface,
-		SurfaceAlt:    f.SurfaceAlt,
-		SurfaceRaised: f.SurfaceRaised,
-		TextPrimary:   f.TextPrimary,
-		TextSecondary: f.TextSecondary,
-		TextTertiary:  f.TextTertiary,
-		BorderSubtle:  f.BorderSubtle,
-		BorderDefault: f.BorderDefault,
-		BorderFocus:   f.BorderFocus,
-		Success:       f.Success,
-		Warning:       f.Warning,
-		Danger:        f.Danger,
-		Info:          f.Info,
-		Overlay:       f.Overlay,
+		Name:           f.Name,
+		Summary:        strings.TrimSpace(f.Summary),
+		Bloom:          f.Bloom,
+		Bloom2:         f.Bloom2,
+		CarouselStyle:  homeThemeFileCarouselStyle(f.CarouselStyle),
+		TileRadius:     f.TileRadius,
+		FocusRing:      f.FocusRing,
+		FocusRing2:     f.FocusRing2,
+		ConsoleAccents: consoleAccents,
+		Background:     f.Background,
+		ButtonColor:    f.ButtonColor,
+		LabelColor:     f.LabelColor,
+		InputColor:     f.InputColor,
+		Surface:        f.Surface,
+		SurfaceAlt:     f.SurfaceAlt,
+		SurfaceRaised:  f.SurfaceRaised,
+		TextPrimary:    f.TextPrimary,
+		TextSecondary:  f.TextSecondary,
+		TextTertiary:   f.TextTertiary,
+		BorderSubtle:   f.BorderSubtle,
+		BorderDefault:  f.BorderDefault,
+		BorderFocus:    f.BorderFocus,
+		Success:        f.Success,
+		Warning:        f.Warning,
+		Danger:         f.Danger,
+		Info:           f.Info,
+		Overlay:        f.Overlay,
 	}
 	if strings.TrimSpace(f.Arrangement) != "" {
 		if arrangement := normalizeHomeArrangement(f.Arrangement); arrangement != homeArrangementCustom {

@@ -18,6 +18,8 @@ type chatHeaderChip int
 
 const (
 	chatHeaderShare chatHeaderChip = iota
+	chatHeaderPlugShare
+	chatHeaderPlugDownload
 	chatHeaderPeople
 	chatHeaderName
 )
@@ -34,6 +36,12 @@ func chatHeaderClear() { chatHeaderChipFocus = -1 }
 // chatHeaderChips lists the chips drawn in the tab strip now, left to right.
 func chatHeaderChips() []chatHeaderChip {
 	var out []chatHeaderChip
+	if chatPlugShareRect.W > 0 {
+		out = append(out, chatHeaderPlugShare)
+	}
+	if chatPlugDownloadRect.W > 0 {
+		out = append(out, chatHeaderPlugDownload)
+	}
 	if chatHeaderShareRect.W > 0 {
 		out = append(out, chatHeaderShare)
 	}
@@ -120,6 +128,10 @@ func chatHeaderActivate(config *Config) {
 	case chatHeaderShare:
 		PlayActivateSound()
 		chatShareScreen(config)
+	case chatHeaderPlugShare:
+		plugShareOpenShare()
+	case chatHeaderPlugDownload:
+		plugShareOpenDownload()
 	case chatHeaderPeople:
 		PlayActivateSound()
 		openChatMembers()

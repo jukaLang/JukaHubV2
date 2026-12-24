@@ -466,17 +466,17 @@ func clearAvailableUpdate() {
 
 // availableUpdateTag returns the advertised release tag, if any.
 func availableUpdateTag() string {
-	patchStateMu.Lock()
-	defer patchStateMu.Unlock()
+	patchStateMu.RLock()
+	defer patchStateMu.RUnlock()
 	return patchState.AvailableUpdateTag
 }
 
 // availableUpdateLabel is the short human label for an advertised release
 // ("2026-10-18", falling back to the tag).
 func availableUpdateLabel() string {
-	patchStateMu.Lock()
+	patchStateMu.RLock()
 	tag, at := patchState.AvailableUpdateTag, patchState.AvailableUpdateAt
-	patchStateMu.Unlock()
+	patchStateMu.RUnlock()
 	if t, ok := parseReleaseTimestamp(at); ok {
 		return t.Format("2006-01-02")
 	}
@@ -1438,10 +1438,6 @@ func writeSwapScriptFor(goos, scriptPath, exePath string, files []stagedInstallF
 	return os.WriteFile(scriptPath, []byte(b.String()), 0o700)
 }
 
-// updateAppliedThisStart is set when this start is the first one of a newly
-// installed release.
-var updateAppliedThisStart bool
-
 // confirmAppliedUpdate clears a staged marker once the running installation is
 // the staged release (the swap helper copied release-info.json last). It runs
 // at startup, after interrupted journals have been rolled back.
@@ -1457,6 +1453,8 @@ func confirmAppliedUpdate() {
 	if info.Tag != tag {
 		return
 	}
+	// This start is the restart the update makes: a relaunch, not a fresh start.
+	updateAppliedThisStart = true
 	patchStateMu.Lock()
 	patchState.InstalledReleaseTag = tag
 	patchState.InstalledReleaseAt = info.Date
@@ -1471,7 +1469,6 @@ func confirmAppliedUpdate() {
 	patchState.AvailableUpdateDigest = ""
 	patchState.AvailableUpdateSize = 0
 	patchStateMu.Unlock()
-	updateAppliedThisStart = true
 	_ = savePatchState()
 	if dir, err := PatchStateDir(); err == nil {
 		staging := filepath.Join(dir, "staging", "app-"+sanitizeFileName(tag))

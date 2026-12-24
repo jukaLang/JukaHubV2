@@ -38,13 +38,33 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <dirent.h>
 #include <sys/stat.h>
+
+/* Host builds (Cygwin) lack strcasestr; provide it. NDK builds get the
+ * real one from <string.h> but this definition is identical in behaviour. */
+static char *apak_strcasestr(const char *haystack, const char *needle) {
+    if (!haystack || !needle) return NULL;
+    if (!*needle) return (char *)haystack;
+    size_t nlen = strlen(needle);
+    for (; *haystack; haystack++) {
+        if (strncasecmp(haystack, needle, nlen) == 0) return (char *)haystack;
+    }
+    return NULL;
+}
+#define strcasestr apak_strcasestr
 #include <time.h>
 #include <utime.h>
 extern struct tm *localtime_r(const time_t *, struct tm *);
 extern struct tm *gmtime_r(const time_t *, struct tm *);
 extern char *strptime(const char *, const char *, struct tm *);
 #include "jregex.h"
+#define STBI_NO_STDIO
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 #if !defined(_WIN32)
 #define NET_HAVE_POSIX 1
 #include <arpa/inet.h>
@@ -410,6 +430,7 @@ typedef struct {
     int bgWantW, bgWantH;
     void *fontFace;          /* the TTF face a Typeface gave this view */
     int textStyle;           /* android:textStyle bits: 1 bold, 2 italic */
+    void *parentView;        /* the RtViewGroup this node is a child of, or NULL */
 } RtView;
 /* A TrueType face parsed from the APK's own font asset (see the font
  * section further down); a paint or view that names one draws with it. */
@@ -456,7 +477,7 @@ static void rt_view_measure(RtView *v, int w, int h) { if(!v) return; v->measure
 static void rt_view_layout(RtView *v, int l, int t, int r, int b) { if(!v) return; v->left=l; v->top=t; v->right=r; v->bottom=b; v->needsLayout=0; }
 static void rt_view_requestLayout(RtView *v) { if(v) v->needsLayout=1; }
 static void rt_view_invalidate(RtView *v) { if(v) v->needsLayout=1; }
-static void rt_viewgroup_add(RtViewGroup *g, RtView *c) { if(!g||!c) return; if(g->childCount==g->childCap){g->childCap=g->childCap?g->childCap*2:4; g->children=realloc(g->children,g->childCap*sizeof(RtView*));} g->children[g->childCount++]=c; }
+static void rt_viewgroup_add(RtViewGroup *g, RtView *c) { if(!g||!c) return; if(g->childCount==g->childCap){g->childCap=g->childCap?g->childCap*2:4; g->children=realloc(g->children,g->childCap*sizeof(RtView*));} c->parentView = &g->base; g->children[g->childCount++]=c; }
 /* The C-level view API (androidrt_viewgroup_*) keeps its documented behaviour:
  * children split their parent evenly. The JNI path below measures and lays out
  * the way an Android layout does, honouring the attributes an XML layout set. */
@@ -2967,6 +2988,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
         if (vis == 1) vis = 4;
         else if (vis == 2) vis = 8;
         v->visible = vis;
+        if (vis && getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] xml visibility=%d\n", vis);
     }
     /* android:alpha is the view's own opacity, clamped as Android clamps it
      * when it composites; android:scaleType is ImageView.ScaleType's ordinal
@@ -4018,7 +4040,176 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawText(const char *s, int x, int y) {
 }
 static ApakJObject *g_canvas = NULL;
 static ApakJObject *keep_canvas(void) { return keep(&g_canvas, "android/graphics/Canvas"); }
-IMPL(canvas_drawColor) { int color = (int)c->args[0].i; for (int y=g_cvs.clipT;y<g_cvs.clipB;y++) for (int x=g_cvs.clipL;x<g_cvs.clipR;x++) g_fb[y*g_fb_w+x]=(uint32_t)color; }
+/* ── Matrix: affine transforms used by Glide and image scaling ─────── */
+typedef struct { float a, b, c, d, e, f; } MatrixState;
+static void matrixFree(void *p) { free(p); }
+static MatrixState matrixIdentity(void) {
+    MatrixState m = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    return m;
+}
+static MatrixState *matrixOf(ApakJObject *o) {
+    MatrixState *m = o ? (MatrixState *)apak_jniPayload(o) : NULL;
+    if (!m && o) {
+        m = calloc(1, sizeof *m);
+        if (m) {
+            *m = matrixIdentity();
+            apak_jniSetPayload(o, m, matrixFree);
+        }
+    }
+    return m;
+}
+static void matrixMul(MatrixState *out, const MatrixState *l, const MatrixState *r) {
+    MatrixState t;
+    t.a = l->a * r->a + l->c * r->b;
+    t.b = l->b * r->a + l->d * r->b;
+    t.c = l->a * r->c + l->c * r->d;
+    t.d = l->b * r->c + l->d * r->d;
+    t.e = l->a * r->e + l->c * r->f + l->e;
+    t.f = l->b * r->e + l->d * r->f + l->f;
+    *out = t;
+}
+IMPL(matrix_init) { MatrixState *m = matrixOf(c->self); if (m) *m = matrixIdentity(); }
+IMPL(matrix_initCopy) {
+    MatrixState *m = matrixOf(c->self), *s = matrixOf(ARG(0));
+    if (m) *m = s ? *s : matrixIdentity();
+}
+IMPL(matrix_reset) { MatrixState *m = matrixOf(c->self); if (m) *m = matrixIdentity(); }
+IMPL(matrix_set) {
+    MatrixState *m = matrixOf(c->self), *s = matrixOf(ARG(0));
+    if (m) *m = s ? *s : matrixIdentity();
+}
+IMPL(matrix_setScale2) {
+    MatrixState *m = matrixOf(c->self);
+    float sx = (float)c->args[0].f, sy = (float)c->args[1].f;
+    if (m) { *m = matrixIdentity(); m->a = sx; m->d = sy; }
+}
+IMPL(matrix_setScale4) {
+    MatrixState *m = matrixOf(c->self);
+    float sx = (float)c->args[0].f, sy = (float)c->args[1].f, px = (float)c->args[2].f, py = (float)c->args[3].f;
+    if (m) { *m = matrixIdentity(); m->a = sx; m->d = sy; m->e = px * (1.0f - sx); m->f = py * (1.0f - sy); }
+}
+IMPL(matrix_setTranslate) {
+    MatrixState *m = matrixOf(c->self);
+    if (m) { *m = matrixIdentity(); m->e = (float)c->args[0].f; m->f = (float)c->args[1].f; }
+}
+static void matrixSetRotate(MatrixState *m, float deg) {
+    float r = deg * 0.0174532925f;
+    float cs = cosf(r), sn = sinf(r);
+    *m = matrixIdentity();
+    m->a = cs; m->c = -sn; m->b = sn; m->d = cs;
+}
+IMPL(matrix_setRotate1) { MatrixState *m = matrixOf(c->self); if (m) matrixSetRotate(m, (float)c->args[0].f); }
+IMPL(matrix_setRotate3) {
+    MatrixState *m = matrixOf(c->self);
+    float deg = (float)c->args[0].f, px = (float)c->args[1].f, py = (float)c->args[2].f;
+    if (!m) return;
+    MatrixState r; matrixSetRotate(&r, deg);
+    MatrixState pre = matrixIdentity(); pre.e = px; pre.f = py;
+    MatrixState post = matrixIdentity(); post.e = -px; post.f = -py;
+    MatrixState tmp; matrixMul(&tmp, &pre, &r); matrixMul(m, &tmp, &post);
+}
+IMPL(matrix_postScale) {
+    MatrixState *m = matrixOf(c->self);
+    if (!m) return;
+    MatrixState s = matrixIdentity(); s.a = (float)c->args[0].f; s.d = (float)c->args[1].f;
+    matrixMul(m, &s, m); c->ret.z = 1;
+}
+IMPL(matrix_preScale) {
+    MatrixState *m = matrixOf(c->self);
+    if (!m) return;
+    MatrixState s = matrixIdentity(); s.a = (float)c->args[0].f; s.d = (float)c->args[1].f;
+    matrixMul(m, m, &s); c->ret.z = 1;
+}
+IMPL(matrix_postTranslate) {
+    MatrixState *m = matrixOf(c->self);
+    if (!m) return;
+    MatrixState t = matrixIdentity(); t.e = (float)c->args[0].f; t.f = (float)c->args[1].f;
+    matrixMul(m, &t, m); c->ret.z = 1;
+}
+IMPL(matrix_preTranslate) {
+    MatrixState *m = matrixOf(c->self);
+    if (!m) return;
+    MatrixState t = matrixIdentity(); t.e = (float)c->args[0].f; t.f = (float)c->args[1].f;
+    matrixMul(m, m, &t); c->ret.z = 1;
+}
+IMPL(matrix_postRotate1) {
+    MatrixState *m = matrixOf(c->self), r;
+    if (!m) return;
+    matrixSetRotate(&r, (float)c->args[0].f); matrixMul(m, &r, m); c->ret.z = 1;
+}
+IMPL(matrix_preRotate1) {
+    MatrixState *m = matrixOf(c->self), r;
+    if (!m) return;
+    matrixSetRotate(&r, (float)c->args[0].f); matrixMul(m, m, &r); c->ret.z = 1;
+}
+IMPL(matrix_postConcat) {
+    MatrixState *m = matrixOf(c->self), *o = matrixOf(ARG(0));
+    if (m && o) { matrixMul(m, o, m); }
+    c->ret.z = 1;
+}
+IMPL(matrix_preConcat) {
+    MatrixState *m = matrixOf(c->self), *o = matrixOf(ARG(0));
+    if (m && o) { matrixMul(m, m, o); }
+    c->ret.z = 1;
+}
+IMPL(matrix_isIdentity) {
+    MatrixState *m = matrixOf(c->self);
+    c->ret.z = m && m->a == 1.0f && m->b == 0.0f && m->c == 0.0f && m->d == 1.0f && m->e == 0.0f && m->f == 0.0f;
+}
+static float matrixRectFGet(ApakJObject *o, const char *n) {
+    ApakJValue v; memset(&v, 0, sizeof v);
+    if (!o || apak_jniFieldGet(o, n, &v) != 0) return 0.0f;
+    return v.f;
+}
+IMPL(matrix_mapRect) {
+    MatrixState *m = matrixOf(c->self);
+    ApakJObject *r = ARG(0);
+    if (!m || !r) { c->ret.z = 0; return; }
+    float l = matrixRectFGet(r, "left"), t = matrixRectFGet(r, "top");
+    float rr = matrixRectFGet(r, "right"), b = matrixRectFGet(r, "bottom");
+    float xs[4] = { l, rr, rr, l }, ys[4] = { t, t, b, b };
+    float minx = 1e30f, miny = 1e30f, maxx = -1e30f, maxy = -1e30f;
+    for (int i = 0; i < 4; i++) {
+        float x = m->a * xs[i] + m->c * ys[i] + m->e;
+        float y = m->b * xs[i] + m->d * ys[i] + m->f;
+        if (x < minx) { minx = x; }
+        if (x > maxx) { maxx = x; }
+        if (y < miny) { miny = y; }
+        if (y > maxy) { maxy = y; }
+    }
+    setFloat(r, "left", minx); setFloat(r, "top", miny); setFloat(r, "right", maxx); setFloat(r, "bottom", maxy);
+    c->ret.z = 1;
+}
+IMPL(matrix_mapPoints) {
+    MatrixState *m = matrixOf(c->self);
+    ApakJObject *arr = ARG(0);
+    int len = 0; char et = 0;
+    float *p = arr ? (float *)apak_jniArrayData(arr, &len, &et) : NULL;
+    if (m && p) for (int i = 0; i + 1 < len; i += 2) {
+        float x = p[i], y = p[i+1];
+        p[i] = m->a * x + m->c * y + m->e;
+        p[i+1] = m->b * x + m->d * y + m->f;
+    }
+}
+/* Canvas can draw into a Bitmap instead of the screen framebuffer. */
+static BmpState *cvsTargetBmp(ApakJCall *c) {
+    ApakJObject *t = (ApakJObject *)apak_jniPayload(c->self);
+    if (!t) return NULL;
+    BmpState *b = (BmpState *)apak_jniPayload(t);
+    return (b && b->px && b->w > 0 && b->h > 0) ? b : NULL;
+}
+static void cvsPutBmp(BmpState *b, int x, int y, uint32_t col) {
+    if (b && b->px && x >= 0 && y >= 0 && x < b->w && y < b->h) b->px[y * b->w + x] = col;
+}
+IMPL(canvas_init0) { apak_jniSetPayload(c->self, NULL, NULL); }
+IMPL(canvas_initBitmap) { apak_jniSetPayload(c->self, ARG(0), NULL); }
+IMPL(canvas_setBitmap) { apak_jniSetPayload(c->self, ARG(0), NULL); }
+IMPL(canvas_drawColor) {
+    int color = (int)c->args[0].i;
+    BmpState *tb = cvsTargetBmp(c);
+    if (tb) { for (int i = 0; i < tb->w * tb->h; i++) tb->px[i] = (uint32_t)color; return; }
+    for (int y=g_cvs.clipT;y<g_cvs.clipB;y++) for (int x=g_cvs.clipL;x<g_cvs.clipR;x++) g_fb[y*g_fb_w+x]=(uint32_t)color;
+}
 /* One rectangle filled with a paint: the body every drawRect overload shares. */
 static void cvsFillRectPaint(int l, int t, int r, int b, ApakJObject *paint) {
     uint32_t color = (uint32_t)paint_color(paint);
@@ -4090,13 +4281,14 @@ IMPL(bitmap_createBitmap) {
     if (h < 1) { h = (c->nargs >= 3 && !srcArr) ? (int)c->args[1].i : (h < 1 ? 1 : h); }
     if (w < 1) w = 1;
     if (h < 1) h = 1;
-    if (w > 256) w = 256;
-    if (h > 256) h = 256;
+    /* Glide pools bitmaps up to the target size (often 535x301 or larger); a
+     * small cap made createBitmap return a tiny bitmap and broke transforms. */
+    if (w > 4096) w = 4096;
+    if (h > 4096) h = 4096;
     ApakJObject *o = apak_jniNewInstance("android/graphics/Bitmap");
     if (!o) { RETO(NULL); return; }
     BmpState *b = calloc(1, sizeof *b);
     b->w = w; b->h = h; b->px = calloc((size_t)w*h, sizeof(uint32_t));
-    for (int i = 0; i < w*h; i++) if (b->px) b->px[i] = 0xFFFF0000u;
     if (srcArr) {
         int len = 0; char et = 0;
         int *data = (int*)apak_jniArrayData(srcArr, &len, &et);
@@ -4115,7 +4307,15 @@ IMPL(bitmap_createBitmap) {
 }
 IMPL(bitmap_getWidth) { BmpState *b = bmp_of(c->self); RETI(b ? b->w : 0); }
 IMPL(bitmap_getHeight) { BmpState *b = bmp_of(c->self); RETI(b ? b->h : 0); }
+IMPL(bitmap_getByteCount) { BmpState *b = bmp_of(c->self); RETI(b ? b->w * b->h * 4 : 0); }
+IMPL(bitmap_getRowBytes) { BmpState *b = bmp_of(c->self); RETI(b ? b->w * 4 : 0); }
 IMPL(bitmap_getAlpha) { RETI(255); }
+IMPL(bitmap_getConfig) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (apak_jniStaticGet("android/graphics/Bitmap$Config", "ARGB_8888", &v) == 0 && v.l) RETO((ApakJObject *)v.l);
+    RETO(NULL);
+}
 /* Resources.getDrawable answers a Bitmap for a plain image drawable; android
  * callers treat it as a Drawable and read its bounds (TabLayout's indicator
  * did). Answer a real Rect, as the framework's own BitmapDrawable does. */
@@ -4135,6 +4335,14 @@ IMPL(bitmap_getPixel) { BmpState *b = bmp_of(c->self); int x = (int)c->args[0].i
 IMPL(bitmap_setPixel) { BmpState *b = bmp_of(c->self); int x=(int)c->args[0].i, y=(int)c->args[1].i, col=(int)c->args[2].i; if (!b||!b->px||x<0||y<0||x>=b->w||y>=b->h) return; b->px[y*b->w+x]=(uint32_t)col; }
 IMPL(bitmap_eraseColor) { BmpState *b = bmp_of(c->self); int col = (int)c->args[0].i; if (!b||!b->px) return; for (int i=0;i<b->w*b->h;i++) b->px[i]=(uint32_t)col; }
 IMPL(bitmap_recycle) { BmpState *b = (BmpState*)apak_jniPayload(c->self); if (b) { free(b->px); b->px=NULL; b->recycled=1; } }
+IMPL(bitmap_reconfigure) {
+    BmpState *b = (BmpState*)apak_jniPayload(c->self);
+    int w = (int)c->args[0].i, h = (int)c->args[1].i;
+    if (!b || w < 1 || h < 1 || w > 8192 || h > 8192) return;
+    free(b->px);
+    b->w = w; b->h = h; b->recycled = 0;
+    b->px = calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+}
 IMPL(bitmap_isRecycled) { BmpState *b = (BmpState*)apak_jniPayload(c->self); RETZ(b ? b->recycled : 0); }
 IMPL(bitmap_copyPixelsToBuffer) {
     BmpState *b = bmp_of(c->self);
@@ -4159,6 +4367,126 @@ IMPL(bitmap_copyPixelsFromBuffer) {
         if (n > len) n = len;
         memcpy(b->px, data, (size_t)n * sizeof(uint32_t));
     }
+}
+/* PNG encoder for Bitmap.compress(PNG): a minimal zlib stream with stored
+ * (uncompressed) deflate blocks. It needs no external library and produces a
+ * valid PNG that any decoder, including Android's own, reads back. */
+static uint32_t pngCrc32(const unsigned char *b, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    size_t i;
+    int k;
+    for (i = 0; i < n; i++) {
+        c ^= b[i];
+        for (k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+static uint32_t pngAdler32(const unsigned char *b, size_t n) {
+    uint32_t a = 1, s = 0;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        a = (a + b[i]) % 65521u;
+        s = (s + a) % 65521u;
+    }
+    return (s << 16) | a;
+}
+static void pngPut32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16);
+    p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v;
+}
+static unsigned char *pngEncodeRGBA(const uint32_t *px, int w, int h, size_t *outLen) {
+    size_t stride = (size_t)w * 4u + 1u;
+    size_t rawLen = stride * (size_t)h;
+    size_t blocks = rawLen ? (rawLen + 65534u) / 65535u : 1u;
+    size_t zLen = 2u + rawLen + blocks * 5u + 4u;
+    size_t pngLen = 8u + 25u + 12u + zLen + 12u;
+    unsigned char *out = calloc(1, pngLen ? pngLen : 1u);
+    unsigned char *raw, *z;
+    size_t i, off, zoff = 0;
+    int y, x;
+    if (!out) return NULL;
+    raw = malloc(rawLen ? rawLen : 1u);
+    if (!raw) { free(out); return NULL; }
+    for (y = 0; y < h; y++) {
+        unsigned char *row = raw + (size_t)y * stride;
+        row[0] = 0;
+        for (x = 0; x < w; x++) {
+            uint32_t p = px[(size_t)y * (size_t)w + (size_t)x];
+            size_t q = 1u + (size_t)x * 4u;
+            row[q + 0] = (unsigned char)(p >> 16);
+            row[q + 1] = (unsigned char)(p >> 8);
+            row[q + 2] = (unsigned char)p;
+            row[q + 3] = (unsigned char)(p >> 24);
+        }
+    }
+    z = out + 8u + 25u + 8u;
+    z[zoff++] = 0x78; z[zoff++] = 0x01;
+    off = 0;
+    do {
+        size_t n = rawLen - off;
+        int last;
+        if (n > 65535u) n = 65535u;
+        last = (off + n >= rawLen);
+        z[zoff++] = (unsigned char)(last ? 1 : 0);
+        z[zoff++] = (unsigned char)(n & 0xff);
+        z[zoff++] = (unsigned char)((n >> 8) & 0xff);
+        z[zoff++] = (unsigned char)((~n) & 0xff);
+        z[zoff++] = (unsigned char)(((~n) >> 8) & 0xff);
+        if (n) memcpy(z + zoff, raw + off, n);
+        zoff += n;
+        off += n;
+    } while (off < rawLen);
+    pngPut32(z + zoff, pngAdler32(raw, rawLen));
+    zoff += 4u;
+    free(raw);
+    memcpy(out, "\x89PNG\r\n\x1a\n", 8);
+    {
+        unsigned char *ch = out + 8u;
+        pngPut32(ch, 13);
+        memcpy(ch + 4, "IHDR", 4);
+        pngPut32(ch + 8, (uint32_t)w); pngPut32(ch + 12, (uint32_t)h);
+        ch[16] = 8; ch[17] = 6; ch[18] = 0; ch[19] = 0; ch[20] = 0;
+        pngPut32(ch + 21, pngCrc32(ch + 4, 17));
+        ch += 25u;
+        pngPut32(ch, (uint32_t)zLen);
+        memcpy(ch + 4, "IDAT", 4);
+        memcpy(ch + 8, z, zLen);
+        pngPut32(ch + 8 + zLen, pngCrc32(ch + 4, 4u + zLen));
+        ch += 12u + zLen;
+        pngPut32(ch, 0);
+        memcpy(ch + 4, "IEND", 4);
+        pngPut32(ch + 8, pngCrc32(ch + 4, 4));
+    }
+    *outLen = pngLen;
+    return out;
+}
+IMPL(bitmap_compress) {
+    BmpState *b = bmp_of(c->self);
+    ApakJObject *os = ARG(2);
+    unsigned char *png;
+    size_t len = 0;
+    int ok = 0;
+    if (!b || !b->px || b->w <= 0 || b->h <= 0 || !os) { RETZ(0); return; }
+    png = pngEncodeRGBA(b->px, b->w, b->h, &len);
+    if (!png) { RETZ(0); return; }
+    {
+        ApakJObject *arr = apak_jniNewArray('B', (int32_t)len, NULL);
+        if (arr) {
+            int32_t total = 0; char ty = 0;
+            unsigned char *d = (unsigned char *)apak_jniArrayData(arr, &total, &ty);
+            if (d && total >= (int32_t)len) {
+                ApakJValue a[3], r;
+                memcpy(d, png, len);
+                memset(a, 0, sizeof a);
+                a[0].l = arr;
+                memset(&r, 0, sizeof r);
+                if (apak_jniCallMethod(c->env, os, "write", "([B)V", a, &r) == 0) ok = 1;
+                else if (apak_jniCallMethod(c->env, os, "write", "([BII)V", a, &r) == 0) ok = 1;
+            }
+        }
+    }
+    free(png);
+    RETZ(ok);
 }
 IMPL(paint_setColor) { PaintState *p = paint_of(c->self); if (p) p->color = (int)c->args[0].i; }
 /* Paint.setTypeface(Typeface) answers the typeface it replaced, which is what
@@ -4567,11 +4895,19 @@ IMPL(canvas_drawPath) {
         }
     }
 }
-IMPL(canvas_drawBitmap) {
+IMPL(canvas_drawBitmapXY) {
     ApakJObject *bmp = (ApakJObject*)c->args[0].l;
     BmpState *b = bmp ? (BmpState*)apak_jniPayload(bmp) : NULL;
     if (!b) b = bmp_of(bmp);
     int x = (int)c->args[1].f, y = (int)c->args[2].f;
+    BmpState *tb = cvsTargetBmp(c);
+    if (tb) {
+        BmpState *src = (b && b->px) ? b : NULL;
+        if (!src) return;
+        for (int by = 0; by < src->h; by++) for (int bx = 0; bx < src->w; bx++)
+            cvsPutBmp(tb, x + bx, y + by, src->px[by * src->w + bx]);
+        return;
+    }
     int tx, ty; cvs_transform((float)x, (float)y, &tx, &ty);
     if (!b || !b->px) {
         if (g_bmp_w<=0||g_bmp_h<=0) return;
@@ -4579,6 +4915,59 @@ IMPL(canvas_drawBitmap) {
         return;
     }
     for (int by=0;by<b->h;by++) for (int bx=0;bx<b->w;bx++) { int px=tx+bx, py=ty+by; if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=b->px[by*b->w+bx]; }
+}
+IMPL(canvas_drawBitmapMatrix) {
+    ApakJObject *bmp = ARG(0);
+    BmpState *src = bmp ? (BmpState *)apak_jniPayload(bmp) : NULL;
+    MatrixState *m = ARG(1) ? matrixOf(ARG(1)) : NULL;
+    BmpState *dst = cvsTargetBmp(c);
+    if (!src || !src->px || !m || !dst) return;
+    float det = m->a * m->d - m->b * m->c;
+    if (fabsf(det) < 1e-12f) return;
+    float ia = m->d / det, ib = -m->b / det, ic = -m->c / det, id = m->a / det;
+    float ie = -(ia * m->e + ic * m->f), iff = -(ib * m->e + id * m->f);
+    for (int ty = 0; ty < dst->h; ty++) for (int tx = 0; tx < dst->w; tx++) {
+        float x = (float)tx + 0.5f, y = (float)ty + 0.5f;
+        float sx = ia * x + ic * y + ie;
+        float sy = ib * x + id * y + iff;
+        int ix = (int)floorf(sx), iy = (int)floorf(sy);
+        if (ix < 0 || iy < 0 || ix >= src->w || iy >= src->h) continue;
+        uint32_t col = src->px[iy * src->w + ix];
+        if ((col >> 24) == 0) continue;
+        dst->px[ty * dst->w + tx] = col;
+    }
+}
+static float rectObjEdge(ApakJObject *o, const char *name) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (!o || apak_jniFieldGet(o, name, &v) != 0) return 0.0f;
+    const char *cn = apak_jniObjectClassName(o);
+    if (cn && strstr(cn, "RectF")) return v.f;
+    return (float)v.i;
+}
+IMPL(canvas_drawBitmapRects) {
+    ApakJObject *bmp = ARG(0), *sr = ARG(1), *dr = ARG(2);
+    BmpState *src = bmp ? (BmpState *)apak_jniPayload(bmp) : NULL;
+    BmpState *dst = cvsTargetBmp(c);
+    if (!src || !src->px || !dr || !dst) return;
+    int sl = sr ? (int)rectObjEdge(sr, "left") : 0;
+    int st = sr ? (int)rectObjEdge(sr, "top") : 0;
+    int sr2 = sr ? (int)rectObjEdge(sr, "right") : src->w;
+    int sb = sr ? (int)rectObjEdge(sr, "bottom") : src->h;
+    float dl = rectObjEdge(dr, "left"), dt = rectObjEdge(dr, "top");
+    float drr = rectObjEdge(dr, "right"), db = rectObjEdge(dr, "bottom");
+    int x0 = (int)floorf(dl), y0 = (int)floorf(dt), x1 = (int)ceilf(drr), y1 = (int)ceilf(db);
+    float sw = (float)(sr2 - sl), sh = (float)(sb - st), dw = drr - dl, dh = db - dt;
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        if (x < 0 || y < 0 || x >= dst->w || y >= dst->h) continue;
+        int sx = sl + (int)((x + 0.5f - dl) * sw / dw);
+        int sy = st + (int)((y + 0.5f - dt) * sh / dh);
+        if (sx < sl || sy < st || sx >= sr2 || sy >= sb) continue;
+        uint32_t col = src->px[sy * src->w + sx];
+        if ((col >> 24) == 0) continue;
+        dst->px[y * dst->w + x] = col;
+    }
 }
 static const unsigned char kGlyphDigits[10][7] = {
     /* 0 */ {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
@@ -6011,6 +6400,14 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
     unsigned savedAlpha255 = g_viewAlpha255;
     int savedClipL = g_cvs.clipL, savedClipT = g_cvs.clipT;
     int savedClipR = g_cvs.clipR, savedClipB = g_cvs.clipB;
+    if (getenv("ANDROIDRT_IMG_DEBUG") && v->srcPx && v->srcPxW > 100) {
+        static int visitedLogs;
+        if (visitedLogs < 12) {
+            visitedLogs++;
+            fprintf(stderr, "[img] visit %s rect=%d,%d..%d,%d vis=%d\n",
+                    apak_jniObjectClassName(g->owner) ? apak_jniObjectClassName(g->owner) : "?", l, t, r, b, v->visible);
+        }
+    }
     if (v->visible == 8 || v->visible == 4) return;
     if (r<=l || b<=t) {
         /* a view laid out to nothing draws nothing (an icon-sized button
@@ -6120,6 +6517,10 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         jview_loadSource(v);
         if (v->srcPx) {
             int innerW = r - l - v->padL - v->padR, innerH = b - t - v->padT - v->padB;
+            if (getenv("ANDROIDRT_IMG_DEBUG")) {
+                static int drawLogs;
+                if (drawLogs < 8) { drawLogs++; fprintf(stderr, "[img] draw srcPx %dx%d inner=%dx%d scale=%d\n", v->srcPxW, v->srcPxH, innerW, innerH, (int)v->scaleType); }
+            }
             int bx = l + v->padL, by = t + v->padT;
             if (innerW > 0 && innerH > 0) {
                 int iw = v->srcPxW, ih = v->srcPxH;
@@ -6168,6 +6569,17 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
                 }
                 fbBlitScaled(v->srcPx, iw, ih, sx, sy, sw, sh, dx, dy, dw, dh, bx, by, bx + innerW, by + innerH,
                              g_viewAlpha255);
+                if (getenv("ANDROIDRT_IMG_DEBUG") && v->srcPxW > 100) {
+                    static int tdLogs;
+                    if (tdLogs < 12) {
+                        int mx = dx + dw / 2, my = dy + dh / 2;
+                        uint32_t mpx = (mx >= 0 && my >= 0 && mx < g_fb_w && my < g_fb_h) ? g_fb[my * g_fb_w + mx] : 0;
+                        tdLogs++;
+                        fprintf(stderr, "[img] td view=%d,%d..%d,%d inner=%dx%d scale=%d dst=%d,%d %dx%d fbmid=%08x clip=%d,%d..%d,%d\n",
+                                l, t, r, b, innerW, innerH, (int)v->scaleType, dx, dy, dw, dh, (unsigned)mpx,
+                                g_cvs.clipL, g_cvs.clipT, g_cvs.clipR, g_cvs.clipB);
+                    }
+                }
             }
         }
     }
@@ -6467,7 +6879,14 @@ IMPL(class_getComponentType) {
 IMPL(class_isAssignableFrom) {
     ApakJClass *self = apak_jniAsClass(c->self);
     ApakJClass *other = ARG(0) ? apak_jniAsClass(ARG(0)) : NULL;
-    RETZ(self && other && apak_jniIsSubclass(other, self));
+    int r = self && other && apak_jniIsSubclass(other, self);
+    if (getenv("ANDROIDRT_IMG_DEBUG") && self && other) {
+        const char *sn = apak_jniClassName(self), *on = apak_jniClassName(other);
+        if ((sn && (strstr(sn, "Drawable") || strstr(sn, "Bitmap"))) ||
+            (on && (strstr(on, "Drawable") || strstr(on, "Bitmap"))))
+            fprintf(stderr, "[img] isAssignableFrom %s <- %s = %d\n", sn ? sn : "?", on ? on : "?", r);
+    }
+    RETZ(r);
 }
 /* A primitive's Class answers isPrimitive(): Gson and kotlinx.serialization
  * ask, and a false answer made them take the reflective path for an int. */
@@ -7028,11 +7447,36 @@ static uint64_t doubleBitsOf(double d) {
     return b;
 }
 IMPL(int_equals) { RETZ(boxedIs(ARG(0), "java/lang/Integer") && unbox(ARG(0)).i == unbox(c->self).i); }
+IMPL(int_compareTo) {
+    int a = unbox(c->self).i, b = boxedIs(ARG(0), "java/lang/Integer") ? unbox(ARG(0)).i : 0;
+    RETI((a > b) - (a < b));
+}
+IMPL(long_compareTo) {
+    int64_t a = unbox(c->self).j, b = boxedIs(ARG(0), "java/lang/Long") ? unbox(ARG(0)).j : 0;
+    RETI((a > b) - (a < b));
+}
+IMPL(float_compareTo) {
+    float a = unbox(c->self).f, b = boxedIs(ARG(0), "java/lang/Float") ? unbox(ARG(0)).f : 0;
+    RETI(a < b ? -1 : (a > b ? 1 : 0));
+}
+IMPL(double_compareTo) {
+    double a = unbox(c->self).d, b = boxedIs(ARG(0), "java/lang/Double") ? unbox(ARG(0)).d : 0;
+    RETI(a < b ? -1 : (a > b ? 1 : 0));
+}
+IMPL(chr_compareTo) {
+    int a = unbox(c->self).c, b = boxedIs(ARG(0), "java/lang/Character") ? unbox(ARG(0)).c : 0;
+    RETI((a > b) - (a < b));
+}
 IMPL(int_hash) { RETI(unbox(c->self).i); }
 IMPL(long_equals) { RETZ(boxedIs(ARG(0), "java/lang/Long") && unbox(ARG(0)).j == unbox(c->self).j); }
 IMPL(long_hash) {
     uint64_t v = (uint64_t)unbox(c->self).j;
     RETI((int32_t)(v ^ (v >> 32)));
+}
+IMPL(bool_compareTo) {
+    int x = unbox(c->self).z != 0;
+    int y = boxedIs(ARG(0), "java/lang/Boolean") && unbox(ARG(0)).z != 0;
+    RETI(x - y);
 }
 IMPL(bool_equals) {
     RETZ(boxedIs(ARG(0), "java/lang/Boolean") &&
@@ -7716,6 +8160,8 @@ IMPL(sys_arraycopy) {
         return;
     }
     if (n < 0 || sp < 0 || dp < 0 || sp > sl - n || dp > dl - n) {
+        if (getenv("ANDROIDRT_EXC_DEBUG")) { extern void apak_dexvmDumpTrace(void); fprintf(stderr, "[copy] OOB src=%s/%d@%d dst=%s/%d@%d n=%d st=%c dt=%c\n",
+            src ? apak_jniObjectClassName(src) : "null", sl, sp, dst ? apak_jniObjectClassName(dst) : "null", dl, dp, n, st, dt); apak_dexvmDumpTrace(); }
         apak_jniThrow(c->env, "java/lang/ArrayIndexOutOfBoundsException", "arraycopy");
         return;
     }
@@ -7832,6 +8278,7 @@ IMPL(file_parentFile) {
 }
 IMPL(file_exists) {
     struct stat st;
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] File.exists %s\n", filePath(c->self));
     RETZ(stat(filePath(c->self), &st) == 0);
 }
 IMPL(file_isDir) {
@@ -7845,6 +8292,10 @@ IMPL(file_isFile) {
 IMPL(file_length) {
     struct stat st;
     RETJ(stat(filePath(c->self), &st) == 0 ? (int64_t)st.st_size : 0);
+}
+IMPL(file_lastModified) {
+    struct stat st;
+    RETJ(stat(filePath(c->self), &st) == 0 ? (int64_t)st.st_mtime * 1000 : 0);
 }
 IMPL(file_mkdirs) {
     struct stat st;
@@ -7908,7 +8359,8 @@ IMPL(reader_noop_read) { RETI(-1); }
 IMPL(writer_noop_write) { (void)c; }
 typedef struct { FILE *f; } Fis;
 IMPL(fis_init_str) { Fis *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
-IMPL(fis_init_file) { Fis *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "rb"); apak_jniSetPayload(c->self, s, free); }
+int androidrt_io_trace_active;
+IMPL(fis_init_file) { Fis *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] FIS %s\n", p ? p : "(null)"); if (p) s->f = fopen(p, "rb"); if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] FIS opened %p\n", s->f); if (p && strstr(p, "image_manager_disk_cache/journal") && getenv("ANDROIDRT_IO_TRACE")) androidrt_io_trace_active = 1; apak_jniSetPayload(c->self, s, free); }
 IMPL(fis_read) { Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETI(-1); return; } int c2 = fgetc(s->f); RETI(c2); }
 /* A stream read whose window does not fit the array it was handed: name the
  * stream, the window and the array, so the log says which read it was instead
@@ -7935,6 +8387,9 @@ IMPL(fis_read_bytes) {
     if (c->nargs < 3) len = total;
     if (!dst || off < 0 || len < 0 || off + len > total) { ioReadBoundsNote(c, off, len, dst ? total : 0); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     size_t n = fread(dst + off, 1, (size_t)len, s->f);
+    /* Java's read(byte[],off,len) returns -1 at EOF when len > 0; returning 0
+     * made Glide's StrictLineReader spin on the empty cache journal forever. */
+    if (n == 0 && len > 0) { RETI(-1); return; }
     RETI((int32_t)n);
 }
 IMPL(fis_available) {
@@ -7948,7 +8403,7 @@ typedef struct { FILE *f; } Fos;
 IMPL(fos_init_str) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
 IMPL(fos_init_str_bool) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
 IMPL(fos_init_file) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
-IMPL(fos_init_file_bool) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_file_bool) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); const char *mode = c->args[1].z ? "ab" : "wb"; if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] FOS %s mode=%s\n", p ? p : "(null)", mode); if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
 IMPL(fos_write_int) { Fos *s = apak_jniPayload(c->self); if (s && s->f) fputc(c->args[0].i, s->f); }
 IMPL(fos_write_bytes) {
     Fos *s = apak_jniPayload(c->self); if (!s || !s->f) return;
@@ -7983,6 +8438,7 @@ static void isrFree(void *p) {
 }
 static void isrInit(ApakJCall *c) {
     Isr *s = calloc(1, sizeof *s);
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] ISR init\n");
     if (!s) return;
     s->in = apak_jniRetain(ARG(0));
     apak_jniSetPayload(c->self, s, isrFree);
@@ -7994,6 +8450,19 @@ IMPL(isr_init_stream_charset) {
         Isr *s = apak_jniPayload(c->self);
         const char *cs = c->nargs > 1 ? ARGS(1) : NULL;
         if (s && cs) s->latin1 = isLatin1(cs);
+    }
+}
+IMPL(isr_init_stream_charsetObj) {
+    isrInit(c);
+    {
+        Isr *s = apak_jniPayload(c->self);
+        ApakJObject *cs = c->nargs > 1 ? ARG(1) : NULL;
+        ApakJValue v;
+        memset(&v, 0, sizeof v);
+        if (s && cs && apak_jniFieldGet(cs, "name", &v) == 0 && v.l) {
+            const char *nm = apak_jniStringUtf((ApakJObject *)v.l);
+            if (nm) s->latin1 = isLatin1(nm);
+        }
     }
 }
 static int isrFill(ApakJCall *c, Isr *s) {
@@ -8118,6 +8587,7 @@ IMPL(osw_write_int) {
 IMPL(osw_write_str) {
     Osw *s = apak_jniPayload(c->self); if (!s || !s->out) return;
     const char *t = ARGS(0); if (!t) return;
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] OSW write %.*s\n", 80, t);
     size_t l = strlen(t);
     unsigned char *b = malloc(l ? l : 1);
     memcpy(b, t, l);
@@ -8374,10 +8844,12 @@ IMPL(bais_read) {
 IMPL(bais_read_bytes) {
     Bais *s = apak_jniPayload(c->self);
     if (!s) { RETI(-1); return; }
-    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    int32_t total;
     char type;
     unsigned char *dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
     if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0;
+    int32_t len = c->nargs >= 3 ? c->args[2].i : total;
     if (off < 0 || len < 0 || off > total - len) { ioReadBoundsNote(c, off, len, total); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     if (s->pos >= s->len) { RETI(-1); return; }
     size_t avail = s->len - s->pos;
@@ -8415,10 +8887,12 @@ IMPL(sr_read) {
 IMPL(sr_read_chars) {
     Sr *s = apak_jniPayload(c->self);
     if (!s) { RETI(-1); return; }
-    int32_t off = c->args[1].i, len = c->args[2].i, total;
+    int32_t total;
     char type;
     uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(0), &total, &type);
     if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
+    int32_t off = c->nargs >= 3 ? c->args[1].i : 0;
+    int32_t len = c->nargs >= 3 ? c->args[2].i : total;
     if (off < 0 || len < 0 || off > total - len) { ioReadBoundsNote(c, off, len, total); apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "read"); RETI(-1); return; }
     size_t avail = s->len - s->pos;
     size_t n = (size_t)len < avail ? (size_t)len : avail;
@@ -8518,7 +8992,9 @@ static int readOneChar(ApakJCall *c, ApakJObject *r) {
 }
 typedef struct { ApakJObject *in; char *buf; size_t bufPos, bufLen, bufCap; size_t mark; int marked, marklimit; } Br;
 IMPL(br_init) {
-    Br *b = calloc(1, sizeof *b); b->in = apak_jniRetain(ARG(0)); b->bufCap = 8192;
+    Br *b;
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] BR init\n");
+    b = calloc(1, sizeof *b); b->in = apak_jniRetain(ARG(0)); b->bufCap = 8192;
     b->buf = malloc(b->bufCap);
     apak_jniSetPayload(c->self, b, free);
 }
@@ -8578,6 +9054,7 @@ IMPL(br_read_chars) {
 }
 IMPL(br_readLine) {
     Br *b = apak_jniPayload(c->self);
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] readLine\n");
     if (!b) { RETO(NULL); return; }
     char *line = NULL; size_t lcap = 0, llen = 0;
     int eof = 0;
@@ -8657,6 +9134,38 @@ IMPL(bw_newLine) {
 }
 IMPL(bw_flush) { Bw *w = apak_jniPayload(c->self); if (w) bwFlush(w, c); }
 IMPL(bw_close) { Bw *w = apak_jniPayload(c->self); if (w) { bwFlush(w, c); apak_jniRelease(w->out); w->out = NULL; } }
+IMPL(bw_append_csq) {
+    Bw *w = apak_jniPayload(c->self);
+    ApakJObject *cs = ARG(0);
+    const char *t = NULL;
+    if (!w || !cs) { RETO(c->self); return; }
+    t = apak_jniStringUtf(cs);
+    if (!t) {
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(c->env, cs, "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            t = apak_jniStringUtf((ApakJObject *)r.l);
+    }
+    if (t) {
+        int32_t st = c->nargs >= 3 ? c->args[1].i : 0;
+        int32_t en = c->nargs >= 3 ? c->args[2].i : (int32_t)strlen(t);
+        int32_t n = (int32_t)strlen(t);
+        if (st < 0) st = 0;
+        if (en > n) en = n;
+        if (en < st) en = st;
+        if ((size_t)w->pos + (size_t)(en - st) >= w->cap) bwFlush(w, c);
+        if (w && w->buf && en > st) { memcpy(w->buf + w->pos, t + st, (size_t)(en - st)); w->pos += (size_t)(en - st); }
+    }
+    RETO(c->self);
+}
+IMPL(bw_append_char) {
+    Bw *w = apak_jniPayload(c->self);
+    if (w) {
+        if (w->pos + 1 >= w->cap) bwFlush(w, c);
+        if (w->buf) w->buf[w->pos++] = (char)c->args[0].i;
+    }
+    RETO(c->self);
+}
 /* ── method tables ─────────────────────────────────────────────────── */
 /* ── android.content ──────────────────────────────────────────────── */
 static ApakJObject *g_holder;
@@ -9621,8 +10130,13 @@ static int mpIsVideoName(const char *path) {
     char tail[16];
     int i;
     if (!path || !*path) return 0;
-    for (i = 0; pages[i]; i++)
-        if (strcasestr(path, pages[i])) return 1;
+    for (i = 0; pages[i]; i++) {
+        size_t plen = strlen(pages[i]);
+        const char *p = path;
+        for (; *p; p++) {
+            if (strncasecmp(p, pages[i], plen) == 0) { return 1; }
+        }
+    }
     /* The name after the last folder: a dot in a host name ("youtube.com") is
      * not a file extension. */
     base = strrchr(path, '/');
@@ -11242,6 +11756,228 @@ IMPL(bf_decodeResource) {
 }
 IMPL(bf_decodeResourceOpts) {
     RETO(bitmapFromResId((int)c->args[1].i));
+}
+static ApakJObject *bitmapFromBytesInfo(const unsigned char *data, int len) {
+    int w = 0, h = 0, comp = 0;
+    BmpState *b;
+    ApakJObject *o;
+    unsigned char *rgba;
+    int i;
+    if (!data || len <= 0) return NULL;
+    rgba = stbi_load_from_memory(data, len, &w, &h, &comp, 4);
+    if (!rgba || w <= 0 || h <= 0) {
+        if (rgba) stbi_image_free(rgba);
+        return NULL;
+    }
+    o = apak_jniNewInstance("android/graphics/Bitmap");
+    b = o ? (BmpState *)calloc(1, sizeof *b) : NULL;
+    if (!o || !b) {
+        free(b);
+        stbi_image_free(rgba);
+        return NULL;
+    }
+    b->w = w; b->h = h;
+    b->px = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    if (!b->px) {
+        free(b);
+        stbi_image_free(rgba);
+        return NULL;
+    }
+    for (i = 0; i < w * h; i++) {
+        unsigned r = rgba[i * 4], g = rgba[i * 4 + 1], bl = rgba[i * 4 + 2], a = rgba[i * 4 + 3];
+        b->px[i] = ((uint32_t)a << 24) | (r << 16) | (g << 8) | bl;
+    }
+    stbi_image_free(rgba);
+    apak_jniSetPayload(o, b, bmp_free);
+    return o;
+}
+static const char *imageMimeOf(const unsigned char *d, int len) {
+    if (len > 3 && d[0] == 0xFF && d[1] == 0xD8) return "image/jpeg";
+    if (len > 8 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return "image/png";
+    return "image/*";
+}
+static void bfFillOptions(ApakJObject *opts, int w, int h, const char *mime) {
+    if (!opts) return;
+    setInt(opts, "outWidth", w);
+    setInt(opts, "outHeight", h);
+    if (mime) setStr(opts, "outMimeType", mime);
+}
+static ApakJObject *bitmapFromMemory(const unsigned char *data, int len, ApakJObject *opts) {
+    int iw = 0, ih = 0, ic = 0;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] decode len=%d magic=%02x%02x\n", len, len > 1 ? data[0] : 0, len > 1 ? data[1] : 0);
+    int just = opts ? (int)getInt(opts, "inJustDecodeBounds") : 0;
+    int sample = opts ? (int)getInt(opts, "inSampleSize") : 1;
+    ApakJObject *bmp;
+    if (!data || len <= 0) return NULL;
+    {
+        int ok = stbi_info_from_memory(data, len, &iw, &ih, &ic);
+        if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] info ok=%d %dx%d just=%d sample=%d opts=%p\n", ok, iw, ih, just, sample, (void *)opts);
+        if (ok) bfFillOptions(opts, iw, ih, imageMimeOf(data, len));
+        if (getenv("ANDROIDRT_IMG_DEBUG") && opts) fprintf(stderr, "[img] opts out=%dx%d\n", (int)getInt(opts, "outWidth"), (int)getInt(opts, "outHeight"));
+    }
+    if (just) return NULL;
+    bmp = bitmapFromBytesInfo(data, len);
+    if (bmp && sample > 1) {
+        BmpState *b = bmp_of(bmp);
+        if (b && b->px && b->w > 0 && b->h > 0) {
+            int nw = b->w / sample, nh = b->h / sample;
+            if (nw < 1) nw = 1;
+            if (nh < 1) nh = 1;
+            uint32_t *np = (uint32_t *)malloc((size_t)nw * (size_t)nh * sizeof(uint32_t));
+            if (np) {
+                int x, y;
+                for (y = 0; y < nh; y++)
+                    for (x = 0; x < nw; x++)
+                        np[y * nw + x] = b->px[(y * sample) * b->w + (x * sample)];
+                free(b->px);
+                b->px = np; b->w = nw; b->h = nh;
+            }
+        }
+    }
+    if (bmp && opts) {
+        BmpState *b = bmp_of(bmp);
+        bfFillOptions(opts, b ? b->w : 0, b ? b->h : 0, imageMimeOf(data, len));
+    }
+    return bmp;
+}
+IMPL(bf_decodeByteArray) {
+    ApakJObject *arr = ARG(0);
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] decodeByteArray\n");
+    int off = (int)c->args[1].i, len = (int)c->args[2].i;
+    ApakJObject *opts = c->nargs > 3 ? ARG(3) : NULL;
+    int32_t alen = 0; char et = 0;
+    unsigned char *d = arr ? (unsigned char *)apak_jniArrayData(arr, &alen, &et) : NULL;
+    if (!d || off < 0 || len <= 0 || off + len > alen) RETO(NULL);
+    else RETO(bitmapFromMemory(d + off, len, opts));
+}
+IMPL(bf_decodeFile) {
+    const char *path = ARGS(0);
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] decodeFile %s\n", path ? path : "(null)");
+    ApakJObject *opts = c->nargs > 1 ? ARG(1) : NULL;
+    FILE *f;
+    long n;
+    unsigned char *buf;
+    ApakJObject *bmp;
+    if (!path) RETO(NULL);
+    f = fopen(path, "rb");
+    if (!f) RETO(NULL);
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n <= 0) { fclose(f); RETO(NULL); }
+    buf = (unsigned char *)malloc((size_t)n);
+    if (!buf) { fclose(f); RETO(NULL); }
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); fclose(f); RETO(NULL); }
+    fclose(f);
+    bmp = bitmapFromMemory(buf, (int)n, opts);
+    free(buf);
+    RETO(bmp);
+}
+static ApakJObject *bfDecodeStream(ApakJObject *is, ApakJObject *opts) {
+    ApakJObject *chunk;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] stream %s\n", is ? apak_jniObjectClassName(is) : "(null)");
+    int32_t clen = 0; char et = 0;
+    unsigned char *cp, *buf = NULL;
+    size_t cap = 65536, len = 0;
+    if (!is) return NULL;
+    chunk = apak_jniNewArray('B', 16384, NULL);
+    if (!chunk) return NULL;
+    cp = (unsigned char *)apak_jniArrayData(chunk, &clen, &et);
+    if (!cp || clen <= 0) return NULL;
+    buf = (unsigned char *)malloc(cap);
+    if (!buf) return NULL;
+    for (;;) {
+        ApakJValue a[3], r;
+        int got;
+        memset(a, 0, sizeof a); memset(&r, 0, sizeof r);
+        a[0].l = chunk; a[1].i = 0; a[2].i = clen;
+        if (apak_jniCallMethod(apak_jniMainEnv(), is, "read", "([BII)I", a, &r) != 0) break;
+        got = r.i;
+        if (got <= 0) break;
+        if (got > clen) got = clen;
+        if (len + (size_t)got > cap) {
+            size_t ncap = cap * 2;
+            unsigned char *nb;
+            while (ncap < len + (size_t)got) ncap *= 2;
+            nb = (unsigned char *)realloc(buf, ncap);
+            if (!nb) break;
+            buf = nb; cap = ncap;
+        }
+        memcpy(buf + len, cp, (size_t)got);
+        len += (size_t)got;
+    }
+    {
+        ApakJObject *bmp = len ? bitmapFromMemory(buf, (int)len, opts) : NULL;
+        free(buf);
+        return bmp;
+    }
+}
+IMPL(bf_decodeStream) {
+    ApakJObject *opts = c->nargs > 2 ? ARG(2) : NULL;
+    RETO(bfDecodeStream(ARG(0), opts));
+}
+IMPL(bf_decodeStreamSimple) {
+    RETO(bfDecodeStream(ARG(0), NULL));
+}
+IMPL(bitmap_createScaled) {
+    ApakJObject *src = ARG(0);
+    int dw = (int)c->args[1].i, dh = (int)c->args[2].i;
+    BmpState *s = bmp_of(src), *b;
+    ApakJObject *o;
+    int x, y;
+    if (!s || !s->px || s->w <= 0 || s->h <= 0 || dw <= 0 || dh <= 0) RETO(src);
+    o = apak_jniNewInstance("android/graphics/Bitmap");
+    b = o ? (BmpState *)calloc(1, sizeof *b) : NULL;
+    if (!o || !b) { free(b); RETO(NULL); }
+    b->w = dw; b->h = dh;
+    b->px = (uint32_t *)malloc((size_t)dw * (size_t)dh * sizeof(uint32_t));
+    if (!b->px) { free(b); RETO(NULL); }
+    for (y = 0; y < dh; y++) {
+        int sy = (int)((long long)y * s->h / dh);
+        if (sy < 0) sy = 0; if (sy >= s->h) sy = s->h - 1;
+        for (x = 0; x < dw; x++) {
+            int sx = (int)((long long)x * s->w / dw);
+            if (sx < 0) sx = 0; if (sx >= s->w) sx = s->w - 1;
+            b->px[y * dw + x] = s->px[sy * s->w + sx];
+        }
+    }
+    apak_jniSetPayload(o, b, bmp_free);
+    RETO(o);
+}
+IMPL(bitmap_crop) {
+    ApakJObject *src = ARG(0);
+    int x = (int)c->args[1].i, y = (int)c->args[2].i, w = (int)c->args[3].i, h = (int)c->args[4].i;
+    BmpState *s = bmp_of(src), *b;
+    ApakJObject *o;
+    int xx, yy;
+    if (!s || !s->px || s->w <= 0 || s->h <= 0) RETO(NULL);
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > s->w) w = s->w - x;
+    if (y + h > s->h) h = s->h - y;
+    if (w <= 0 || h <= 0) RETO(NULL);
+    o = apak_jniNewInstance("android/graphics/Bitmap");
+    b = o ? (BmpState *)calloc(1, sizeof *b) : NULL;
+    if (!o || !b) { free(b); RETO(NULL); }
+    b->w = w; b->h = h;
+    b->px = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    if (!b->px) { free(b); RETO(NULL); }
+    for (yy = 0; yy < h; yy++)
+        memcpy(b->px + (size_t)yy * w, s->px + (size_t)(y + yy) * s->w + x, (size_t)w * sizeof(uint32_t));
+    apak_jniSetPayload(o, b, bmp_free);
+    RETO(o);
+}
+IMPL(bitmap_copy) {
+    ApakJObject *src = ARG(0);
+    BmpState *s = bmp_of(src), *b;
+    ApakJObject *o;
+    if (!s || !s->px || s->w <= 0 || s->h <= 0) RETO(NULL);
+    o = apak_jniNewInstance("android/graphics/Bitmap");
+    b = o ? (BmpState *)calloc(1, sizeof *b) : NULL;
+    if (!o || !b) { free(b); RETO(NULL); }
+    b->w = s->w; b->h = s->h;
+    b->px = (uint32_t *)malloc((size_t)s->w * (size_t)s->h * sizeof(uint32_t));
+    if (b->px) memcpy(b->px, s->px, (size_t)s->w * (size_t)s->h * sizeof(uint32_t));
+    apak_jniSetPayload(o, b, bmp_free);
+    RETO(o);
 }
 typedef struct LayerState {
     ApakJObject **layers;
@@ -14153,10 +14889,30 @@ static int jobjEquals(ApakJCall *c, ApakJObject *a, ApakJObject *b) {
     return 0;
 }
 
+/* Java List/HashSet equality must call equals(Object) for app value objects:
+ * Glide's EngineJob looks up its callback wrapper with List.contains, and an
+ * identity-only compare skipped every onResourceReady delivery. */
+static int jobjEqualsMain(ApakJObject *a, ApakJObject *b) {
+    ApakJValue av, rv;
+    if (a == b) return 1;
+    if (!a || !b) return 0;
+    if (jsetSame(a, b)) return 1;
+    memset(&av, 0, sizeof av);
+    memset(&rv, 0, sizeof rv);
+    av.l = b;
+    if (apak_jniCallMethod(apak_jniMainEnv(), a, "equals", "(Ljava/lang/Object;)Z", &av, &rv) == 0 && rv.z) {
+        if (getenv("ANDROIDRT_IMG_DEBUG") && a && apak_jniObjectClassName(a) && strstr(apak_jniObjectClassName(a), "ResourceCallbackAndExecutor"))
+            fprintf(stderr, "[eq] %s equals true\n", apak_jniObjectClassName(a));
+        return 1;
+    }
+    if (getenv("ANDROIDRT_IMG_DEBUG") && a && apak_jniObjectClassName(a) && strstr(apak_jniObjectClassName(a), "ResourceCallbackAndExecutor"))
+        fprintf(stderr, "[eq] %s equals false r=%d z=%d a=%p b=%p\n", apak_jniObjectClassName(a), (int)0, (int)rv.z, (void *)a, (void *)b);
+    return 0;
+}
 static int jsetIndex(jset *s, ApakJObject *v) {
     size_t i;
     for (i = 0; i < s->count; i++)
-        if (jsetSame(s->items[i], v)) return (int)i;
+        if (jobjEqualsMain(s->items[i], v)) return (int)i;
     return -1;
 }
 static int jsetReserve(jset *s, size_t want) {
@@ -14510,16 +15266,16 @@ static const ApakJMethodDef kByteArrayOutputStream[] = {
 };
 static const ApakJMethodDef kByteArrayInputStream[] = {
     M("<init>", "([B)V", bais_init_bytes), M("<init>", "([BII)V", bais_init_bytes_off_len),
-    M("read", "()I", bais_read), M("read", "([B)V", bais_read_bytes),
-    M("read", "([BII)V", bais_read_bytes),
+    M("read", "()I", bais_read), M("read", "([B)I", bais_read_bytes),
+    M("read", "([BII)I", bais_read_bytes),
     M("available", "()I", bais_available), M("skip", "(J)J", bais_skip),
     M("reset", "()V", bais_reset), M("mark", "(I)V", bais_mark),
     M("markSupported", "()Z", bais_markSupported), M("close", "()V", bais_close), END,
 };
 static const ApakJMethodDef kStringReader[] = {
     M("<init>", "(Ljava/lang/String;)V", sr_init),
-    M("read", "()I", sr_read), M("read", "([C)V", sr_read_chars),
-    M("read", "([CII)V", sr_read_chars),
+    M("read", "()I", sr_read), M("read", "([C)I", sr_read_chars),
+    M("read", "([CII)I", sr_read_chars),
     M("ready", "()Z", sr_ready), M("skip", "(J)J", sr_skip),
     M("reset", "()V", sr_reset), M("mark", "(I)V", sr_mark),
     M("markSupported", "()Z", sr_markSupported), M("close", "()V", sr_close), END,
@@ -14550,8 +15306,131 @@ static const ApakJMethodDef kBufferedWriter[] = {
     M("<init>", "(Ljava/io/Writer;I)V", bw_init_int),
     M("write", "(I)V", bw_write_int), M("write", "(Ljava/lang/String;)V", bw_write_str),
     M("write", "([C)V", bw_write_chars), M("write", "([CII)V", bw_write_chars),
+    M("append", "(Ljava/lang/CharSequence;)Ljava/io/Writer;", bw_append_csq),
+    M("append", "(Ljava/lang/CharSequence;II)Ljava/io/Writer;", bw_append_csq),
+    M("append", "(C)Ljava/io/Writer;", bw_append_char),
     M("newLine", "()V", bw_newLine), M("flush", "()V", bw_flush),
     M("close", "()V", bw_close), END,
+};
+/* Real FilterInputStream / FilterOutputStream: Glide wraps HTTP responses in
+ * ExifOrientationStream extends FilterInputStream, whose super constructor
+ * and inherited read() used to be no-ops/returns-null, hiding every image. */
+typedef struct { ApakJObject *io; } FiltStream;
+static void filtFree(void *p) {
+    FiltStream *s = p;
+    if (!s) return;
+    if (s->io) apak_jniRelease(s->io);
+    free(s);
+}
+IMPL(filtin_init) {
+    FiltStream *s = calloc(1, sizeof *s);
+    if (!s) return;
+    s->io = ARG(0) ? apak_jniRetain(ARG(0)) : NULL;
+    if (ARG(0)) apak_jniFieldSet(c->self, "in", c->args[0]);
+    apak_jniSetPayload(c->self, s, filtFree);
+}
+IMPL(filtin_read) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!s || !s->io) { RETI(-1); return; }
+    if (apak_jniCallMethod(c->env, s->io, "read", "()I", NULL, &r) == 0) RETI(r.i); else RETI(-1);
+}
+IMPL(filtin_read_bytes) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue a[3], r;
+    int32_t total = 0, off = 0, len = 0;
+    char ty;
+    if (!s || !s->io) { RETI(-1); return; }
+    (void)apak_jniArrayData(ARG(0), &total, &ty);
+    if (c->nargs >= 3) { off = c->args[1].i; len = c->args[2].i; } else len = total;
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0); a[1].i = off; a[2].i = len;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(c->env, s->io, "read", "([BII)I", a, &r) == 0) RETI(r.i); else RETI(-1);
+}
+IMPL(filtin_skip) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue a, r;
+    if (!s || !s->io) { RETJ(0); return; }
+    memset(&a, 0, sizeof a); a.j = c->args[0].j;
+    memset(&r, 0, sizeof r);
+    if (apak_jniCallMethod(c->env, s->io, "skip", "(J)J", &a, &r) == 0) RETJ(r.j); else RETJ(0);
+}
+IMPL(filtin_available) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (s && s->io && apak_jniCallMethod(c->env, s->io, "available", "()I", NULL, &r) == 0) RETI(r.i); else RETI(0);
+}
+IMPL(filtin_close) {
+    FiltStream *s = apak_jniPayload(c->self);
+    if (s && s->io) { apak_jniCallMethod(c->env, s->io, "close", "()V", NULL, NULL); apak_jniRelease(s->io); s->io = NULL; }
+}
+IMPL(filtin_mark) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue a;
+    if (!s || !s->io) return;
+    memset(&a, 0, sizeof a); a.i = c->args[0].i;
+    apak_jniCallMethod(c->env, s->io, "mark", "(I)V", &a, NULL);
+}
+IMPL(filtin_reset) {
+    FiltStream *s = apak_jniPayload(c->self);
+    if (s && s->io) apak_jniCallMethod(c->env, s->io, "reset", "()V", NULL, NULL);
+}
+IMPL(filtin_markSupported) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (s && s->io && apak_jniCallMethod(c->env, s->io, "markSupported", "()Z", NULL, &r) == 0) RETZ(r.z); else RETZ(0);
+}
+IMPL(filtout_init) {
+    FiltStream *s = calloc(1, sizeof *s);
+    if (!s) return;
+    s->io = ARG(0) ? apak_jniRetain(ARG(0)) : NULL;
+    if (ARG(0)) apak_jniFieldSet(c->self, "out", c->args[0]);
+    apak_jniSetPayload(c->self, s, filtFree);
+}
+IMPL(filtout_write_int) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue a;
+    if (!s || !s->io) return;
+    memset(&a, 0, sizeof a); a.i = c->args[0].i;
+    apak_jniCallMethod(c->env, s->io, "write", "(I)V", &a, NULL);
+}
+IMPL(filtout_write_bytes) {
+    FiltStream *s = apak_jniPayload(c->self);
+    ApakJValue a[3];
+    int32_t total = 0, off = 0, len = 0;
+    char ty;
+    if (!s || !s->io) return;
+    (void)apak_jniArrayData(ARG(0), &total, &ty);
+    if (c->nargs >= 3) { off = c->args[1].i; len = c->args[2].i; } else len = total;
+    memset(a, 0, sizeof a);
+    a[0].l = ARG(0); a[1].i = off; a[2].i = len;
+    apak_jniCallMethod(c->env, s->io, "write", "([BII)V", a, NULL);
+}
+IMPL(filtout_flush) {
+    FiltStream *s = apak_jniPayload(c->self);
+    if (s && s->io) apak_jniCallMethod(c->env, s->io, "flush", "()V", NULL, NULL);
+}
+IMPL(filtout_close) {
+    FiltStream *s = apak_jniPayload(c->self);
+    if (s && s->io) { apak_jniCallMethod(c->env, s->io, "close", "()V", NULL, NULL); apak_jniRelease(s->io); s->io = NULL; }
+}
+static const ApakJMethodDef kFilterInputStream[] = {
+    M("<init>", "(Ljava/io/InputStream;)V", filtin_init),
+    M("read", "()I", filtin_read), M("read", "([B)I", filtin_read_bytes),
+    M("read", "([BII)I", filtin_read_bytes), M("skip", "(J)J", filtin_skip),
+    M("available", "()I", filtin_available), M("close", "()V", filtin_close),
+    M("mark", "(I)V", filtin_mark), M("reset", "()V", filtin_reset),
+    M("markSupported", "()Z", filtin_markSupported), END,
+};
+static const ApakJMethodDef kFilterOutputStream[] = {
+    M("<init>", "(Ljava/io/OutputStream;)V", filtout_init),
+    M("write", "(I)V", filtout_write_int), M("write", "([B)V", filtout_write_bytes),
+    M("write", "([BII)V", filtout_write_bytes), M("flush", "()V", filtout_flush),
+    M("close", "()V", filtout_close), END,
 };
 /* base no-op tables */
 IMPL(is_noop_read_bytes) { (void)c; RETI(-1); }
@@ -15221,7 +16100,7 @@ static int netWriteData(NetConn *n, const void *buf, int len, char *err, size_t 
         }
     }
     if (netDbg()) { static int wd; if (wd++ < 20) fprintf(stderr, "[net] write done %d\n", off); }
-    return off;
+    return 0;
 }
 static int netConnect(NetConn *n, const char *ip, int port, int timeoutMs, char *err, size_t cap) {
     int fam, fd, flags, r;
@@ -15835,7 +16714,7 @@ static const ApakJMethodDef kSSLSockets[] = {
 /* CloseGuard / CookieManager */
 static const ApakJMethodDef kCloseGuardClass[] = {
     NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
-    M("open", "(Ljava/lang/String;)V", ssl_noop),
+    NETS("open", "(Ljava/lang/String;)V", ssl_noop),
     M("close", "()V", ssl_noop),
     M("warnIfOpen", "()V", ssl_noop), END,
 };
@@ -16040,7 +16919,512 @@ static const ApakJMethodDef kCRC32[] = {
     M("reset", "()V", crc_reset),
     END,
 };
+/* ── URL / HttpURLConnection over the runtime's own socket and TLS ───────
+ * Glide fetches thumbnails with new URL(url).openConnection(); the old URL
+ * stub answered null, so its HttpUrlFetcher threw before any image arrived. */
+typedef struct HttpState {
+    char *url;
+    char method[16];
+    char *headers;
+    char *respHeaders;
+    char reason[160];
+    unsigned char *body;
+    int bodyLen;
+    int status;
+    int done;
+    int connectTimeout, readTimeout;
+    int followRedirects;
+} HttpState;
+static void httpStateFree(void *p) {
+    HttpState *s = (HttpState *)p;
+    if (!s) return;
+    free(s->url); free(s->headers); free(s->respHeaders); free(s->body); free(s);
+}
+static HttpState *httpStateOf(ApakJObject *o, int create) {
+    HttpState *s = o ? (HttpState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = (HttpState *)calloc(1, sizeof *s);
+        if (s) {
+            snprintf(s->method, sizeof s->method, "GET");
+            s->followRedirects = 1;
+            s->connectTimeout = 15000;
+            s->readTimeout = 20000;
+            apak_jniSetPayload(o, s, httpStateFree);
+        }
+    }
+    return s;
+}
+static void httpParseUrl(const char *url, char *scheme, size_t scap, char *host, size_t hcap,
+                         int *port, char *path, size_t pcap) {
+    const char *p = strstr(url ? url : "", "://");
+    const char *h, *slash, *end;
+    int defaultPort = 80;
+    scheme[0] = host[0] = 0; path[0] = 0; *port = 80;
+    if (!p) return;
+    snprintf(scheme, scap, "%.*s", (int)(p - url), url);
+    if (strcasecmp(scheme, "https") == 0) defaultPort = 443;
+    h = p + 3;
+    if (strncasecmp(h, "https", 5) == 0) defaultPort = 443;
+    slash = strpbrk(h, "/?#");
+    end = slash ? slash : h + strlen(h);
+    {
+        const char *colon = memchr(h, ':', (size_t)(end - h));
+        if (colon) {
+            snprintf(host, hcap, "%.*s", (int)(colon - h), h);
+            *port = atoi(colon + 1);
+        } else {
+            snprintf(host, hcap, "%.*s", (int)(end - h), h);
+            *port = defaultPort;
+        }
+    }
+    if (*port <= 0) *port = defaultPort;
+    if (slash && *slash == '/') {
+        const char *hash = strchr(slash, '#');
+        size_t n = hash ? (size_t)(hash - slash) : strlen(slash);
+        snprintf(path, pcap, "%.*s", (int)n, slash);
+    } else if (slash && *slash == '?') {
+        const char *hash = strchr(slash, '#');
+        size_t n = hash ? (size_t)(hash - slash) : strlen(slash);
+        snprintf(path, pcap, "/%.*s", (int)n, slash);
+    } else {
+        snprintf(path, pcap, "/");
+    }
+}
+static const char *httpHeaderFind(const char *headers, const char *name, char *out, size_t cap) {
+    const char *p = headers;
+    size_t nlen = strlen(name);
+    if (out && cap) out[0] = 0;
+    while (p && *p) {
+        const char *eol = strstr(p, "\r\n");
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        if (len > nlen && strncasecmp(p, name, nlen) == 0 && p[nlen] == ':') {
+            const char *v = p + nlen + 1;
+            while (v < p + len && (*v == ' ' || *v == '\t')) v++;
+            if (out && cap) snprintf(out, cap, "%.*s", (int)(p + len - v), v);
+            return v;
+        }
+        p = eol ? eol + 2 : NULL;
+    }
+    return NULL;
+}
+static unsigned char *httpDechunk(const unsigned char *b, int len, int *outLen) {
+    unsigned char *out = (unsigned char *)malloc((size_t)len + 1);
+    int pos = 0, o = 0;
+    if (!out) return NULL;
+    while (pos < len) {
+        char *endp;
+        long sz = strtol((const char *)b + pos, &endp, 16);
+        int skip;
+        if (endp == (const char *)b + pos || sz < 0) break;
+        skip = (int)(endp - ((const char *)b + pos));
+        while (pos + skip < len && b[pos + skip] != '\n') skip++;
+        pos += skip + 1;
+        if (sz == 0 || pos + sz > len) break;
+        memcpy(out + o, b + pos, (size_t)sz);
+        o += (int)sz; pos += (int)sz;
+        if (pos < len && b[pos] == '\r') pos++;
+        if (pos < len && b[pos] == '\n') pos++;
+    }
+    *outLen = o;
+    return out;
+}
+static int httpFetch(HttpState *st, char *err, size_t cap) {
+    char scheme[16], host[256], path[2048];
+    int port, status = 0, hdrLen = 0;
+    NetConn *n = NULL;
+    struct addrinfo hints, *res = NULL, *ai;
+    char portstr[16];
+    char *req = NULL;
+    unsigned char *raw = NULL;
+    size_t rawLen = 0, rawCap = 0, reqLen = 0;
+    int ok = 0;
+    if (!st || !st->url) return -1;
+    if (st->done) return st->status;
+    httpParseUrl(st->url, scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    if (!host[0]) { snprintf(err, cap, "bad URL %s", st->url); return -1; }
+    if (netDbg()) fprintf(stderr, "[net] fetch %s\n", st->url);
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+    snprintf(portstr, sizeof portstr, "%d", port);
+    if (getaddrinfo(host, portstr, &hints, &res) != 0 || !res) {
+        snprintf(err, cap, "cannot resolve %s", host);
+        return -1;
+    }
+    n = netConnNew();
+    if (!n) { freeaddrinfo(res); snprintf(err, cap, "out of memory"); return -1; }
+    snprintf(n->host, sizeof n->host, "%s", host);
+    for (ai = res; ai; ai = ai->ai_next) {
+        char ip[INET6_ADDRSTRLEN] = "";
+        void *src = ai->ai_family == AF_INET ? (void *)&((struct sockaddr_in *)ai->ai_addr)->sin_addr
+                                             : (void *)&((struct sockaddr_in6 *)ai->ai_addr)->sin6_addr;
+        int ct = st->connectTimeout > 0 ? st->connectTimeout : 15000;
+        if (!inet_ntop(ai->ai_family, src, ip, sizeof ip)) continue;
+        if (ct > 6000) ct = 6000;
+        if (netDbg()) fprintf(stderr, "[net] connecting %s (%s):%d\n", host, ip, port);
+        if (netConnect(n, ip, port, ct, err, cap) == 0) { ok = 1; break; }
+        if (netDbg()) fprintf(stderr, "[net] connect failed %s: %s\n", ip, err);
+    }
+    freeaddrinfo(res);
+    if (!ok) { netConnUnref(n); return -1; }
+    if (strcasecmp(scheme, "https") == 0) {
+        if (netDbg()) fprintf(stderr, "[net] starting TLS %s\n", host);
+        if (netTlsStart(n, err, cap) != 0) { netConnUnref(n); return -1; }
+    }
+    {
+        size_t hcap = 8192 + (st->headers ? strlen(st->headers) : 0);
+        size_t rcap;
+        req = (char *)malloc(hcap + 4096);
+        if (!req) { netConnUnref(n); snprintf(err, cap, "out of memory"); return -1; }
+        {
+            int defPort = strcasecmp(scheme, "https") == 0 ? 443 : 80;
+            if (port != defPort)
+                reqLen += (size_t)snprintf(req + reqLen, hcap + 4096 - reqLen,
+                    "%s %s HTTP/1.1\r\nHost: %s:%d\r\n", st->method[0] ? st->method : "GET", path, host, port);
+            else
+                reqLen += (size_t)snprintf(req + reqLen, hcap + 4096 - reqLen,
+                    "%s %s HTTP/1.1\r\nHost: %s\r\n", st->method[0] ? st->method : "GET", path, host);
+        }
+        reqLen += (size_t)snprintf(req + reqLen, hcap + 4096 - reqLen,
+            "User-Agent: Dalvik/2.1.0 (Linux; U; Android 9; AndroidRT)\r\n"
+            "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n");
+        if (st->headers) {
+            const char *p = st->headers;
+            while (*p) {
+                const char *eol = strstr(p, "\r\n");
+                size_t len = eol ? (size_t)(eol - p) : strlen(p);
+                int skip = (len > 16 && strncasecmp(p, "Accept-Encoding:", 16) == 0) ||
+                           (len > 6 && strncasecmp(p, "Host:", 5) == 0) ||
+                           (len > 12 && strncasecmp(p, "Connection:", 11) == 0);
+                if (!skip && len > 0 && reqLen + len + 2 < hcap + 4096) {
+                    memcpy(req + reqLen, p, len); reqLen += len;
+                    req[reqLen++] = '\r'; req[reqLen++] = '\n';
+                }
+                p = eol ? eol + 2 : p + len;
+            }
+        }
+        req[reqLen++] = '\r'; req[reqLen++] = '\n';
+        if (netWriteData(n, req, (int)reqLen, err, cap) != 0) { free(req); netConnUnref(n); return -1; }
+        free(req); req = NULL;
+    }
+    rawCap = 65536;
+    raw = (unsigned char *)malloc(rawCap + 1);
+    if (!raw) { netConnUnref(n); snprintf(err, cap, "out of memory"); return -1; }
+    if (n->timeoutMs <= 0) n->timeoutMs = st->readTimeout;
+    for (;;) {
+        int r;
+        if (rawLen + 16384 > rawCap) {
+            unsigned char *nb;
+            rawCap *= 2;
+            nb = (unsigned char *)realloc(raw, rawCap + 1);
+            if (!nb) break;
+            raw = nb;
+        }
+        r = netReadData(n, raw + rawLen, 16384, err, cap);
+        if (r > 0) { rawLen += (size_t)r; continue; }
+        if (r == 0) break;
+        if (r == -2 && rawLen > 0) break;
+        break;
+    }
+    raw[rawLen] = 0;
+    if (netDbg()) fprintf(stderr, "[net] read total %zu err='%s'\n", rawLen, err && err[0] ? err : "-");
+    netConnClose(n);
+    netConnUnref(n);
+    {
+        unsigned char *hdrEnd = (unsigned char *)strstr((const char *)raw, "\r\n\r\n");
+        if (!hdrEnd || (size_t)(hdrEnd - raw) > rawLen) {
+            snprintf(err, cap, "bad HTTP response");
+            free(raw);
+            return -1;
+        }
+        hdrLen = (int)(hdrEnd - raw);
+        if (hdrLen > 7 && strncmp((const char *)raw, "HTTP/", 5) == 0) {
+            const char *sp = strchr((const char *)raw, ' ');
+            if (sp) {
+                status = atoi(sp + 1);
+                {
+                    const char *rs = strchr(sp + 1, ' ');
+                    if (rs) snprintf(st->reason, sizeof st->reason, "%.*s", (int)(hdrEnd - (unsigned char *)rs - 1), rs + 1);
+                }
+            }
+        }
+        free(st->respHeaders);
+        st->respHeaders = (char *)malloc((size_t)hdrLen + 2);
+        if (st->respHeaders) {
+            memcpy(st->respHeaders, raw, (size_t)hdrLen);
+            st->respHeaders[hdrLen] = 0;
+        }
+        {
+            const unsigned char *bp = hdrEnd + 4;
+            int blen = (int)rawLen - (hdrLen + 4);
+            char te[64] = "", cl[64] = "";
+            httpHeaderFind(st->respHeaders, "Transfer-Encoding", te, sizeof te);
+            httpHeaderFind(st->respHeaders, "Content-Length", cl, sizeof cl);
+            if (strcasestr(te, "chunked")) {
+                int dl = 0;
+                unsigned char *d = httpDechunk(bp, blen, &dl);
+                free(st->body);
+                st->body = d; st->bodyLen = dl;
+            } else {
+                int want = cl[0] ? atoi(cl) : blen;
+                if (want < 0 || want > blen) want = blen;
+                free(st->body);
+                st->body = (unsigned char *)malloc((size_t)want + 1);
+                if (st->body) { memcpy(st->body, bp, (size_t)want); st->body[want] = 0; st->bodyLen = want; }
+            }
+        }
+    }
+    free(raw);
+    st->status = status;
+    st->done = 1;
+    if (netDbg()) fprintf(stderr, "[net] HTTP %d %s (%d bytes) %s\n", status, host, st->bodyLen, path);
+    if (status <= 0) { snprintf(err, cap, "HTTP request failed"); return -1; }
+    return status;
+}
+static ApakJObject *httpStreamObj(HttpState *st) {
+    ApakJObject *arr, *o;
+    ApakJValue a[1];
+    int32_t alen = 0; char et = 0; unsigned char *d;
+    if (!st) return NULL;
+    arr = apak_jniNewArray('B', st->bodyLen, NULL);
+    if (!arr) return NULL;
+    d = (unsigned char *)apak_jniArrayData(arr, &alen, &et);
+    if (d && st->body && st->bodyLen > 0) memcpy(d, st->body, (size_t)st->bodyLen);
+    o = apak_jniNewInstance("java/io/ByteArrayInputStream");
+    if (!o) return NULL;
+    memset(a, 0, sizeof a);
+    a[0].l = arr;
+    apak_jniCallMethod(apak_jniMainEnv(), o, "<init>", "([B)V", a, NULL);
+    return o;
+}
+static const char *urlText(ApakJObject *o) {
+    const char *s = o ? (const char *)apak_jniPayload(o) : NULL;
+    return s ? s : "";
+}
+IMPL(url_init) {
+    const char *s = ARGS(0);
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] URL %s\n", s ? s : "(null)");
+    apak_jniSetPayload(c->self, strdup(s ? s : ""), free);
+}
+IMPL(url_init_rel) {
+    const char *base = urlText(ARG(0));
+    const char *rel = ARGS(1);
+    char buf[4096];
+    if (!rel) rel = "";
+    if (strstr(rel, "://")) snprintf(buf, sizeof buf, "%s", rel);
+    else if (rel[0] == '/') {
+        const char *p = strstr(base, "://");
+        const char *slash = p ? strchr(p + 3, '/') : NULL;
+        if (p && slash) snprintf(buf, sizeof buf, "%.*s%s", (int)(slash - base), base, rel);
+        else snprintf(buf, sizeof buf, "%s%s", base, rel);
+    } else {
+        const char *p = strrchr(base, '/');
+        const char *scheme = strstr(base, "://");
+        if (p && (!scheme || p > scheme + 2)) snprintf(buf, sizeof buf, "%.*s/%s", (int)(p - base), base, rel);
+        else snprintf(buf, sizeof buf, "%s/%s", base, rel);
+    }
+    apak_jniSetPayload(c->self, strdup(buf), free);
+}
+IMPL(url_toString) { RETS(urlText(c->self)); }
+IMPL(url_openConnection) {
+    ApakJObject *u = c->self;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] openConnection %s\n", urlText(u));
+    ApakJObject *conn = apak_jniNewInstance("java/net/HttpURLConnection");
+    HttpState *st;
+    if (!conn) RETO(NULL);
+    st = httpStateOf(conn, 1);
+    if (st) st->url = strdup(urlText(u));
+    RETO(conn);
+}
+IMPL(url_openStream) {
+    HttpState st;
+    memset(&st, 0, sizeof st);
+    st.url = strdup(urlText(c->self));
+    st.followRedirects = 1; st.connectTimeout = 15000; st.readTimeout = 20000;
+    {
+        char err[256] = "";
+        int r = httpFetch(&st, err, sizeof err);
+        ApakJObject *s = r > 0 ? httpStreamObj(&st) : NULL;
+        if (r <= 0) apak_jniThrow(c->env, "java/io/IOException", err[0] ? err : "openStream failed");
+        httpStateFree(&st);
+        RETO(s);
+    }
+}
+IMPL(url_getProtocol) {
+    const char *u = urlText(c->self);
+    const char *p = strstr(u, "://");
+    char b[24];
+    if (!p) RETS("https");
+    snprintf(b, sizeof b, "%.*s", (int)(p - u), u);
+    RETS(b);
+}
+IMPL(url_getHost) {
+    char scheme[16], host[256], path[2048]; int port;
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    RETS(host);
+}
+IMPL(url_getPort) {
+    char scheme[16], host[256], path[2048]; int port;
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    RETI(port);
+}
+IMPL(url_getPath) {
+    char scheme[16], host[256], path[2048]; int port;
+    const char *u = urlText(c->self);
+    httpParseUrl(u, scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    { char *q = strchr(path, '?'); if (q) *q = 0; }
+    RETS(path[0] ? path : "/");
+}
+IMPL(url_getQuery) {
+    char scheme[16], host[256], path[2048]; int port;
+    const char *q;
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    q = strchr(path, '?');
+    RETS(q ? q + 1 : NULL);
+}
+IMPL(url_getFile) {
+    char scheme[16], host[256], path[2048]; int port;
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    RETS(path[0] ? path : "/");
+}
+IMPL(url_getAuthority) {
+    char scheme[16], host[256], path[2048]; int port, def;
+    char out[300];
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    def = strcasecmp(scheme, "https") == 0 ? 443 : 80;
+    if (port != def) snprintf(out, sizeof out, "%s:%d", host, port); else snprintf(out, sizeof out, "%s", host);
+    RETS(out);
+}
+IMPL(url_equals) {
+    const char *a = urlText(c->self), *b = ARG(0) ? urlText(ARG(0)) : "";
+    RETZ(strcmp(a, b) == 0);
+}
+IMPL(url_hashCode) {
+    const char *s = urlText(c->self); unsigned h = 0;
+    while (s && *s) h = h * 31 + (unsigned char)*s++;
+    RETI((int32_t)h);
+}
+IMPL(http_connect) {
+    HttpState *st = httpStateOf(c->self, 1);
+    char err[256] = "";
+    if (st && !st->done && httpFetch(st, err, sizeof err) <= 0 && err[0])
+        apak_jniThrow(c->env, "java/io/IOException", err);
+}
+IMPL(http_getResponseCode) {
+    HttpState *st = httpStateOf(c->self, 1);
+    char err[256] = "";
+    if (st && !st->done) httpFetch(st, err, sizeof err);
+    RETI(st ? st->status : 0);
+}
+IMPL(http_getResponseMessage) { HttpState *st = httpStateOf(c->self, 0); RETS(st ? st->reason : ""); }
+IMPL(http_getInputStream) {
+    HttpState *st = httpStateOf(c->self, 1);
+    char err[256] = "";
+    if (st && !st->done) httpFetch(st, err, sizeof err);
+    RETO(st && st->status > 0 ? httpStreamObj(st) : NULL);
+}
+IMPL(http_getErrorStream) {
+    HttpState *st = httpStateOf(c->self, 0);
+    RETO(st && st->status >= 400 ? httpStreamObj(st) : NULL);
+}
+IMPL(http_setRequestProperty) {
+    HttpState *st = httpStateOf(c->self, 1);
+    const char *k = ARGS(0), *v = ARGS(1);
+    if (st && k && v) {
+        size_t cur = st->headers ? strlen(st->headers) : 0;
+        size_t need = cur + strlen(k) + strlen(v) + 8;
+        char *nh = (char *)realloc(st->headers, need);
+        if (nh) { st->headers = nh; snprintf(nh + cur, need - cur, "%s: %s\r\n", k, v); }
+    }
+}
+IMPL(http_getHeaderField) {
+    HttpState *st = httpStateOf(c->self, 0);
+    const char *v = st && st->respHeaders ? httpHeaderFind(st->respHeaders, ARGS(0) ? ARGS(0) : "", NULL, 0) : NULL;
+    RETO(v ? apak_jniNewString(v) : NULL);
+}
+IMPL(http_getContentEncoding) {
+    HttpState *st = httpStateOf(c->self, 0);
+    char val[64] = "";
+    if (st && st->respHeaders) httpHeaderFind(st->respHeaders, "Content-Encoding", val, sizeof val);
+    RETO(val[0] ? apak_jniNewString(val) : NULL);
+}
+IMPL(http_getContentLength) { HttpState *st = httpStateOf(c->self, 0); RETI(st ? st->bodyLen : -1); }
+IMPL(http_getContentLengthLong) { HttpState *st = httpStateOf(c->self, 0); RETJ(st ? st->bodyLen : -1); }
+IMPL(url_defaultPort) {
+    char scheme[16], host[256], path[2048]; int port;
+    httpParseUrl(urlText(c->self), scheme, sizeof scheme, host, sizeof host, &port, path, sizeof path);
+    RETI(strcasecmp(scheme, "https") == 0 ? 443 : 80);
+}
+IMPL(http_getConnectTimeout) { HttpState *st = httpStateOf(c->self, 0); RETI(st ? st->connectTimeout : 0); }
+IMPL(http_getReadTimeout) { HttpState *st = httpStateOf(c->self, 0); RETI(st ? st->readTimeout : 0); }
+IMPL(http_setRequestMethod) { HttpState *st = httpStateOf(c->self, 1); if (st && ARGS(0)) snprintf(st->method, sizeof st->method, "%s", ARGS(0)); }
+IMPL(http_getRequestMethod) { HttpState *st = httpStateOf(c->self, 0); RETS(st ? st->method : "GET"); }
+IMPL(http_setTimeout) { HttpState *st = httpStateOf(c->self, 1); if (st) st->connectTimeout = c->args[0].i; }
+IMPL(http_setReadTimeout) { HttpState *st = httpStateOf(c->self, 1); if (st) st->readTimeout = c->args[0].i; }
+IMPL(http_setFollow) { HttpState *st = httpStateOf(c->self, 1); if (st) st->followRedirects = c->args[0].z ? 1 : 0; }
+IMPL(http_getFollow) { HttpState *st = httpStateOf(c->self, 0); RETZ(st ? st->followRedirects : 1); }
+IMPL(http_disconnect) { HttpState *st = httpStateOf(c->self, 0); if (st) st->done = 1; }
+IMPL(http_getURL) {
+    HttpState *st = httpStateOf(c->self, 0);
+    ApakJObject *u = apak_jniNewInstance("java/net/URL");
+    ApakJValue a[1];
+    if (!u) RETO(NULL);
+    memset(a, 0, sizeof a); a[0].l = apak_jniNewString(st && st->url ? st->url : "");
+    apak_jniCallMethod(apak_jniMainEnv(), u, "<init>", "(Ljava/lang/String;)V", a, NULL);
+    RETO(u);
+}
+IMPL(http_emptyMap) { RETO(apak_jniNewInstance("java/util/HashMap")); }
+IMPL(http_false) { (void)c; RETZ(0); }
+static const ApakJMethodDef kURLLate[] = {
+    M("<init>", "(Ljava/lang/String;)V", url_init), M("<init>", "(Ljava/net/URL;Ljava/lang/String;)V", url_init_rel),
+    M("openConnection", "()Ljava/net/URLConnection;", url_openConnection),
+    M("openConnection", "(Ljava/net/Proxy;)Ljava/net/URLConnection;", url_openConnection),
+    M("openStream", "()Ljava/io/InputStream;", url_openStream),
+    M("toString", "()Ljava/lang/String;", url_toString), M("toExternalForm", "()Ljava/lang/String;", url_toString),
+    M("getHost", "()Ljava/lang/String;", url_getHost), M("getPort", "()I", url_getPort),
+    M("getDefaultPort", "()I", url_defaultPort),
+    M("getProtocol", "()Ljava/lang/String;", url_getProtocol),
+    M("getPath", "()Ljava/lang/String;", url_getPath), M("getQuery", "()Ljava/lang/String;", url_getQuery),
+    M("getFile", "()Ljava/lang/String;", url_getFile), M("getAuthority", "()Ljava/lang/String;", url_getAuthority),
+    M("getRef", "()Ljava/lang/String;", ret_null),
+    M("equals", "(Ljava/lang/Object;)Z", url_equals), M("hashCode", "()I", url_hashCode), END,
+};
+static const ApakJMethodDef kURLConnectionLate[] = {
+    M("connect", "()V", http_connect),
+    M("getInputStream", "()Ljava/io/InputStream;", http_getInputStream),
+    M("getOutputStream", "()Ljava/io/OutputStream;", ret_null),
+    M("setDoInput", "(Z)V", obj_noop), M("setDoOutput", "(Z)V", obj_noop),
+    M("setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", http_setRequestProperty),
+    M("addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", http_setRequestProperty),
+    M("getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;", http_getHeaderField),
+    M("getContentLength", "()I", http_getContentLength), M("getContentLengthLong", "()J", http_getContentLengthLong),
+    M("getURL", "()Ljava/net/URL;", http_getURL), M("setUseCaches", "(Z)V", obj_noop),
+    M("setConnectTimeout", "(I)V", http_setTimeout), M("setReadTimeout", "(I)V", http_setReadTimeout),
+    M("getConnectTimeout", "()I", http_getConnectTimeout), M("getReadTimeout", "()I", http_getReadTimeout),
+    M("getHeaderFields", "()Ljava/util/Map;", http_emptyMap),
+    M("getContentEncoding", "()Ljava/lang/String;", http_getContentEncoding), END,
+};
+static const ApakJMethodDef kHttpURLConnectionLate[] = {
+    M("connect", "()V", http_connect),
+    M("getInputStream", "()Ljava/io/InputStream;", http_getInputStream),
+    M("getErrorStream", "()Ljava/io/InputStream;", http_getErrorStream),
+    M("getResponseCode", "()I", http_getResponseCode), M("getResponseMessage", "()Ljava/lang/String;", http_getResponseMessage),
+    M("setRequestMethod", "(Ljava/lang/String;)V", http_setRequestMethod),
+    M("getRequestMethod", "()Ljava/lang/String;", http_getRequestMethod),
+    M("setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", http_setRequestProperty),
+    M("addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V", http_setRequestProperty),
+    M("getHeaderField", "(Ljava/lang/String;)Ljava/lang/String;", http_getHeaderField),
+    M("getContentEncoding", "()Ljava/lang/String;", http_getContentEncoding),
+    M("getContentLength", "()I", http_getContentLength), M("getContentLengthLong", "()J", http_getContentLengthLong),
+    M("setInstanceFollowRedirects", "(Z)V", http_setFollow),
+    M("getInstanceFollowRedirects", "()Z", http_getFollow),
+    M("disconnect", "()V", http_disconnect), M("usingProxy", "()Z", http_false),
+    M("getURL", "()Ljava/net/URL;", http_getURL), M("setUseCaches", "(Z)V", obj_noop),
+    M("setConnectTimeout", "(I)V", http_setTimeout), M("setReadTimeout", "(I)V", http_setReadTimeout), END,
+};
 #else
+static const ApakJMethodDef kURLLate[] = { M("<init>", "(Ljava/lang/String;)V", obj_noop), END };
+static const ApakJMethodDef kURLConnectionLate[] = { M("<init>", "()V", obj_noop), END };
+static const ApakJMethodDef kHttpURLConnectionLate[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kInetAddress[] = {
     M("<init>", "()V", obj_noop),
     NETS("getByName", "(Ljava/lang/String;)Ljava/net/InetAddress;", ret_null),
@@ -16057,7 +17441,10 @@ static const ApakJMethodDef kSSLSession[] = { M("getProtocol", "()Ljava/lang/Str
 static const ApakJMethodDef kX509Certificate[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kCertificate[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kSSLSockets[] = { NETS("isSupportedSocket", "(Ljavax/net/ssl/SSLSocket;)Z", disp_zero), END };
-static const ApakJMethodDef kCloseGuardClass[] = { M("open", "(Ljava/lang/String;)V", obj_noop), END };
+static const ApakJMethodDef kCloseGuardClass[] = {
+    NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
+    NETS("open", "(Ljava/lang/String;)V", obj_noop),
+    M("close", "()V", obj_noop), M("warnIfOpen", "()V", obj_noop), END };
 static const ApakJMethodDef kCookieManagerClass[] = { NETS("getInstance", "()Landroid/webkit/CookieManager;", ret_null), END };
 static const ApakJMethodDef kProxyClass[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kProxyType[] = { M("<init>", "()V", obj_noop), END };
@@ -16091,36 +17478,53 @@ static void jbisInit(ApakJCall *c, int cap) {
 }
 IMPL(jbis_init) { jbisInit(c, 8192); }
 IMPL(jbis_init_size) { jbisInit(c, c->args[1].i); }
-IMPL(jbis_read_byte) {
-    JBis *s = jbisOf(c->self);
-    unsigned char b = 0;
+static int jbisFill(JBis *s, void *env) {
     ApakJValue a[3], ret;
     ApakJObject *arr;
-    if (!s || !s->in) { RETI(-1); return; }
-    arr = apak_jniNewArray('B', 1, NULL);
+    int32_t total = 0;
+    char type = 0;
+    unsigned char *d;
+    int got;
+    if (!s || !s->in || !s->buf || s->cap <= 0) return 0;
+    if (s->pos < s->len) return 1;
+    if (s->mark >= 0 && s->mark <= s->len) {
+        int keep = s->len - s->mark;
+        if (keep > 0 && s->mark < s->len) memmove(s->buf, s->buf + s->mark, (size_t)keep);
+        s->len = keep;
+        s->pos = keep;
+        s->mark = 0;
+        if (s->len >= s->cap) { s->len = 0; s->pos = 0; s->mark = -1; }
+    } else {
+        s->len = 0;
+        s->pos = 0;
+        s->mark = -1;
+    }
+    arr = apak_jniNewArray('B', s->cap - s->len, NULL);
+    if (!arr) return 0;
     memset(a, 0, sizeof a);
     a[0].l = arr;
     a[1].i = 0;
-    a[2].i = 1;
-    if (apak_jniCallMethod(c->env, s->in, "read", "([BII)I", a, &ret) != 0 || ret.i <= 0) {
-        apak_jniRelease(arr);
-        RETI(-1);
-        return;
-    }
-    {
-        int32_t total; char type;
-        unsigned char *d = (unsigned char *)apak_jniArrayData(arr, &total, &type);
-        if (d && total > 0) b = d[0];
-    }
+    a[2].i = s->cap - s->len;
+    memset(&ret, 0, sizeof ret);
+    got = (apak_jniCallMethod(env, s->in, "read", "([BII)I", a, &ret) == 0 && ret.i > 0) ? ret.i : 0;
+    if (got > s->cap - s->len) got = s->cap - s->len;
+    d = (unsigned char *)apak_jniArrayData(arr, &total, &type);
+    if (d && got > 0 && total >= got) memcpy(s->buf + s->len, d, (size_t)got);
+    s->len += got;
     apak_jniRelease(arr);
-    RETI(b);
+    return got > 0;
+}
+IMPL(jbis_read_byte) {
+    JBis *s = jbisOf(c->self);
+    if (!s || !s->in) { RETI(-1); return; }
+    if (s->pos >= s->len && !jbisFill(s, c->env)) { RETI(-1); return; }
+    RETI((int)s->buf[s->pos++]);
 }
 IMPL(jbis_read_bytes) {
     JBis *s = jbisOf(c->self);
-    int32_t total, off, len;
+    int32_t total, off, len, done = 0;
     char type;
     unsigned char *dst;
-    ApakJValue a[3], ret;
     if (!s || !s->in) { RETI(-1); return; }
     dst = (unsigned char *)apak_jniArrayData(ARG(0), &total, &type);
     if (!dst) { apak_jniThrow(c->env, "java/lang/NullPointerException", "read"); RETI(-1); return; }
@@ -16132,15 +17536,16 @@ IMPL(jbis_read_bytes) {
         return;
     }
     if (len == 0) { RETI(0); return; }
-    memset(a, 0, sizeof a);
-    a[0].l = ARG(0);
-    a[1].i = off;
-    a[2].i = len;
-    if (apak_jniCallMethod(c->env, s->in, "read", "([BII)I", a, &ret) != 0) {
-        RETI(-1);
-        return;
+    while (done < len) {
+        int n;
+        if (s->pos >= s->len && !jbisFill(s, c->env)) break;
+        n = s->len - s->pos;
+        if (n > len - done) n = len - done;
+        memcpy(dst + off + done, s->buf + s->pos, (size_t)n);
+        s->pos += n;
+        done += n;
     }
-    RETI(ret.i);
+    RETI(done > 0 ? done : -1);
 }
 IMPL(jbis_available) {
     JBis *s = jbisOf(c->self);
@@ -16148,9 +17553,30 @@ IMPL(jbis_available) {
 }
 IMPL(jbis_skip) {
     JBis *s = jbisOf(c->self);
-    long n = (long)c->args[0].j;
+    long n = (long)c->args[0].j, done = 0;
     if (!s || n <= 0) { RETJ(0); return; }
-    RETJ(n);
+    while (done < n) {
+        int k;
+        if (s->pos >= s->len && !jbisFill(s, c->env)) break;
+        k = s->len - s->pos;
+        if ((long)k > n - done) k = (int)(n - done);
+        s->pos += k;
+        done += k;
+    }
+    RETJ(done);
+}
+IMPL(jbis_markSupported) { RETZ(1); }
+IMPL(jbis_mark) {
+    JBis *s = jbisOf(c->self);
+    if (s) s->mark = s->pos;
+}
+IMPL(jbis_reset) {
+    JBis *s = jbisOf(c->self);
+    if (!s || s->mark < 0 || s->mark > s->len) {
+        apak_jniThrow(c->env, "java/io/IOException", "BufferedInputStream.reset: mark not set");
+        return;
+    }
+    s->pos = s->mark;
 }
 IMPL(jbis_close) {
     JBis *s = jbisOf(c->self);
@@ -16169,6 +17595,8 @@ static const ApakJMethodDef kBis[] = {
     M("read", "([BII)I", jbis_read_bytes),
     M("available", "()I", jbis_available),
     M("skip", "(J)J", jbis_skip),
+    M("markSupported", "()Z", jbis_markSupported),
+    M("mark", "(I)V", jbis_mark), M("reset", "()V", jbis_reset),
     M("close", "()V", jbis_close),
     END,
 };
@@ -16312,6 +17740,28 @@ static const ApakJMethodDef kArrayBlockingQueue[] = {
     M("clear", "()V", abq_clear), M("drainTo", "(Ljava/util/Collection;)I", abq_drainTo),
     END,
 };
+IMPL(clq_init) {
+    Abq *q = calloc(1, sizeof *q);
+    int cap = 4096;
+    if (!q) return;
+    q->cap = cap;
+    q->items = calloc((size_t)cap, sizeof *q->items);
+    pthread_mutex_init(&q->mu, NULL);
+    pthread_cond_init(&q->cv, NULL);
+    apak_jniSetPayload(c->self, q, abqFree);
+}
+static const ApakJMethodDef kConcurrentLinkedQueue[] = {
+    M("<init>", "()V", clq_init),
+    M("offer", "(Ljava/lang/Object;)Z", abq_offer),
+    M("add", "(Ljava/lang/Object;)Z", abq_offer),
+    M("put", "(Ljava/lang/Object;)V", abq_put),
+    M("take", "()Ljava/lang/Object;", abq_take),
+    M("poll", "()Ljava/lang/Object;", abq_poll),
+    M("remove", "()Ljava/lang/Object;", abq_poll),
+    M("peek", "()Ljava/lang/Object;", abq_peek),
+    M("size", "()I", abq_size), M("isEmpty", "()Z", abq_size),
+    M("clear", "()V", abq_clear), END,
+};
 static const ApakJMethodDef kCloseable[] = { M("close", "()V", io_close), END };
 static const ApakJMethodDef kFlushable[] = { M("flush", "()V", io_flush), END };
 static const ApakJMethodDef kAutoCloseable[] = { M("close", "()V", io_close), END };
@@ -16353,7 +17803,7 @@ static const ApakJMethodDef kFileOutputStream[] = {
 static const ApakJMethodDef kInputStreamReader[] = {
     M("<init>", "(Ljava/io/InputStream;)V", isr_init_stream),
     M("<init>", "(Ljava/io/InputStream;Ljava/lang/String;)V", isr_init_stream_charset),
-    M("<init>", "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V", isr_init_stream_charset),
+    M("<init>", "(Ljava/io/InputStream;Ljava/nio/charset/Charset;)V", isr_init_stream_charsetObj),
     M("read", "()I", isr_read),
     M("read", "([C)I", isr_read_chars),
     M("read", "([CII)I", isr_read_chars),
@@ -16364,6 +17814,7 @@ static const ApakJMethodDef kInputStreamReader[] = {
 static const ApakJMethodDef kOutputStreamWriter[] = {
     M("<init>", "(Ljava/io/OutputStream;)V", osw_init_stream),
     M("<init>", "(Ljava/io/OutputStream;Ljava/lang/String;)V", osw_init_stream_charset),
+    M("<init>", "(Ljava/io/OutputStream;Ljava/nio/charset/Charset;)V", osw_init_stream_charset),
     M("write", "(I)V", osw_write_int),
     M("write", "(Ljava/lang/String;)V", osw_write_str),
     M("write", "([C)V", osw_write_chars),
@@ -16853,6 +18304,39 @@ IMPL(sb_insertDouble) {
     }
     RETO(c->self);
 }
+IMPL(sb_delete) {
+    jsb *s = jsbOf(c->self);
+    int32_t st = c->args[0].i, en = c->args[1].i;
+    if (!s) { RETO(c->self); return; }
+    if (st < 0 || st > (int32_t)s->len || en < 0 || en > (int32_t)s->len || st > en) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "StringBuilder.delete");
+        RETO(c->self);
+        return;
+    }
+    if (en > st) {
+        memmove(s->buf + st, s->buf + en, (s->len - (size_t)en) * sizeof *s->buf);
+        s->len -= (size_t)(en - st);
+    }
+    RETO(c->self);
+}
+IMPL(sb_replace) {
+    jsb *s = jsbOf(c->self);
+    int32_t st = c->args[0].i, en = c->args[1].i;
+    ApakJObject *str = ARG(2);
+    if (!s) { RETO(c->self); return; }
+    if (st < 0 || st > (int32_t)s->len || en < 0 || en > (int32_t)s->len || st > en) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "StringBuilder.replace");
+        RETO(c->self);
+        return;
+    }
+    if (en > st) {
+        memmove(s->buf + st, s->buf + en, (s->len - (size_t)en) * sizeof *s->buf);
+        s->len -= (size_t)(en - st);
+    }
+    if (str) jsbInsertText(s, (size_t)st, apak_jniStringChars(str), (size_t)apak_jniStringLength(str));
+    else jsbInsertText(s, (size_t)st, (const uint16_t *)u"null", 4);
+    RETO(c->self);
+}
 IMPL(sb_deleteCharAt) {
     jsb *s = jsbOf(c->self);
     int32_t at = c->args[0].i;
@@ -16974,7 +18458,7 @@ static int jlistIndex(jlist *l, ApakJObject *v) {
     size_t i;
     if (!l) return -1;
     for (i = 0; i < l->count; i++)
-        if (jsetSame(l->items[i], v)) return (int)i;
+        if (jobjEqualsMain(l->items[i], v)) return (int)i;
     return -1;
 }
 /* Remove one element, keeping the value alive for the caller's return. */
@@ -17263,15 +18747,73 @@ IMPL(listiter_set) {
     M("length", "()I", sb_length), M("charAt", "(I)C", sb_charAt),                                   \
     M("setLength", "(I)V", sb_setLength), M("reverse", "()L" T ";", sb_reverse),                    \
     M("deleteCharAt", "(I)L" T ";", sb_deleteCharAt),                                                \
+    M("delete", "(II)L" T ";", sb_delete),                                                            \
+    M("replace", "(IILjava/lang/String;)L" T ";", sb_replace),                                        \
     M("substring", "(I)Ljava/lang/String;", sb_substring1),                                            \
     M("substring", "(II)Ljava/lang/String;", sb_substring2),                                           \
     M("indexOf", "(Ljava/lang/String;)I", sb_indexOf),                                                 \
     M("indexOf", "(Ljava/lang/String;I)I", sb_indexOfFrom),                                            \
     M("lastIndexOf", "(Ljava/lang/String;)I", sb_lastIndexOf),                                         \
-    M("lastIndexOf", "(Ljava/lang/String;I)I", sb_lastIndexOfFrom),                                    \
-    M("toString", "()Ljava/lang/String;", sb_toString), END
-static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder") };
-static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer") };
+        M("lastIndexOf", "(Ljava/lang/String;I)I", sb_lastIndexOfFrom),                                               \
+    M("toString", "()Ljava/lang/String;", sb_toString)
+static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder"), END };
+static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer"), END };
+IMPL(ssb_noop) { (void)c; }
+IMPL(ssb_spanStart) { RETI(-1); }
+IMPL(ssb_spanFlags) { RETI(0); }
+IMPL(ssb_getSpans) { RETO(apak_jniNewArray('L', 0, "java/lang/Object")); }
+IMPL(ssb_nextSpan) { RETI(c->args[1].i); }
+IMPL(ssb_clear) { jsb *s = jsbOf(c->self); if (s) s->len = 0; }
+IMPL(ssb_delete) {
+    jsb *s = jsbOf(c->self);
+    int32_t st = c->args[0].i, en = c->args[1].i;
+    if (!s) return;
+    if (st < 0) st = 0;
+    if (en > (int32_t)s->len) en = (int32_t)s->len;
+    if (st < en) {
+        memmove(s->buf + st, s->buf + en, (s->len - (size_t)en) * sizeof *s->buf);
+        s->len -= (size_t)(en - st);
+    }
+    RETO(c->self);
+}
+IMPL(ssb_replace) {
+    jsb *s = jsbOf(c->self);
+    jsb tmp = { 0, 0, 0 };
+    int32_t st = c->args[0].i, en = c->args[1].i;
+    if (!s) return;
+    jsbPutValue(c, &tmp, ARG(2));
+    if (st < 0) st = 0;
+    if (en > (int32_t)s->len) en = (int32_t)s->len;
+    if (st < en) {
+        memmove(s->buf + st, s->buf + en, (s->len - (size_t)en) * sizeof *s->buf);
+        s->len -= (size_t)(en - st);
+    }
+    if (tmp.len && jsbReserve(s, s->len + tmp.len)) {
+        memmove(s->buf + st + tmp.len, s->buf + st, (s->len - (size_t)st) * sizeof *s->buf);
+        memcpy(s->buf + st, tmp.buf, tmp.len * sizeof *s->buf);
+        s->len += tmp.len;
+    }
+    free(tmp.buf);
+    RETO(c->self);
+}
+static const ApakJMethodDef kSpannableStringBuilder[] = {
+    SB_MEMBERS("android/text/SpannableStringBuilder"),
+    M("setSpan", "(Ljava/lang/Object;III)V", ssb_noop),
+    M("setSpan", "(Ljava/lang/Object;IIII)V", ssb_noop),
+    M("removeSpan", "(Ljava/lang/Object;)V", ssb_noop),
+    M("getSpanStart", "(Ljava/lang/Object;)I", ssb_spanStart),
+    M("getSpanEnd", "(Ljava/lang/Object;)I", ssb_spanStart),
+    M("getSpanFlags", "(Ljava/lang/Object;)I", ssb_spanFlags),
+    M("getSpans", "(IILjava/lang/Class;)[Ljava/lang/Object;", ssb_getSpans),
+    M("nextSpanTransition", "(IILjava/lang/Class;)I", ssb_nextSpan),
+    M("clear", "()V", ssb_clear),
+    M("clearSpans", "()V", ssb_clear),
+    M("delete", "(II)Landroid/text/SpannableStringBuilder;", ssb_delete),
+    M("delete", "(II)Landroid/text/Editable;", ssb_delete),
+    M("replace", "(IILjava/lang/CharSequence;)Landroid/text/SpannableStringBuilder;", ssb_replace),
+    M("replace", "(IILjava/lang/CharSequence;)Landroid/text/Editable;", ssb_replace),
+    END,
+};
 /* new ArrayList(collection), and the List methods that take a Collection.
  * addAll appends in the source's own order; removeAll and retainAll compare
  * with jsetSame, so an equal-but-distinct String or boxed value is the element
@@ -17631,6 +19173,8 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "android/animation/AnimatorListenerAdapter", "android/animation/Animator$AnimatorListener" },
     { "android/animation/AnimatorListenerAdapter", "android/animation/Animator$AnimatorPauseListener" },
     { "com/androidrt/ParameterizedTypeImpl", "java/lang/reflect/ParameterizedType" },
+    { "java/util/regex/Matcher", "java/util/regex/MatchResult" },
+    { "com/androidrt/TypeVariableImpl", "java/lang/reflect/TypeVariable" },
     { "java/lang/reflect/ParameterizedType", "java/lang/reflect/Type" },
     { "java/lang/reflect/TypeVariable", "java/lang/reflect/Type" },
     { "java/lang/reflect/WildcardType", "java/lang/reflect/Type" },
@@ -17668,6 +19212,7 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/util/ArrayList", "java/util/RandomAccess" },
     { "java/util/LinkedList", "java/util/List" },
     { "java/util/LinkedList", "java/util/Deque" },
+    { "java/util/LinkedList", "java/util/AbstractSequentialList" },
     { "java/util/HashSet", "java/util/Set" },
     { "java/util/EnumSet", "java/util/Set" },
     { "java/util/LinkedHashSet", "java/util/Set" },
@@ -17759,6 +19304,14 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/lang/String", "java/lang/Comparable" },
     { "java/lang/StringBuilder", "java/lang/CharSequence" },
     { "java/lang/StringBuilder", "java/lang/Appendable" },
+    { "java/lang/StringBuffer", "java/lang/CharSequence" },
+    { "java/lang/StringBuffer", "java/lang/Appendable" },
+    { "android/text/SpannableStringBuilder", "java/lang/CharSequence" },
+    { "android/text/SpannableStringBuilder", "android/text/Editable" },
+    { "android/text/SpannableStringBuilder", "android/text/Spannable" },
+    { "android/text/SpannableStringBuilder", "android/text/Spanned" },
+    { "android/text/SpannableString", "android/text/Spanned" },
+    { "android/text/SpannableString", "android/text/Spannable" },
     { "java/lang/StringBuilder", "java/io/Serializable" },
     { "java/lang/Integer", "java/lang/Comparable" },
     { "java/lang/Long", "java/lang/Comparable" },
@@ -17882,9 +19435,40 @@ static uint32_t hmapHash(ApakJObject *k) {
     } else if (strcmp(cn, "java/lang/Character") == 0) {
         h = hmapMix(h ^ (uint32_t)unbox(k).i);
     } else {
-        h = hmapMix(h ^ (uint32_t)(((uintptr_t)k) >> 4));
+        /* A key with its own hashCode (Gson's TypeToken, app value objects)
+         * must give the same hash for equal-but-distinct instances, or the
+         * map never finds its key. */
+        ApakJValue rv;
+        memset(&rv, 0, sizeof rv);
+        if (apak_jniCallMethod(apak_jniMainEnv(), k, "hashCode", "()I", NULL, &rv) == 0)
+            h = hmapMix((uint32_t)rv.i);
+        else
+            h = hmapMix(h ^ (uint32_t)(((uintptr_t)k) >> 4));
     }
     return h;
+}
+static int hmapKeyIsValue(const char *cn) {
+    return cn && (strcmp(cn, "java/lang/String") == 0 || strcmp(cn, "java/lang/Integer") == 0 ||
+                  strcmp(cn, "java/lang/Long") == 0 || strcmp(cn, "java/lang/Boolean") == 0 ||
+                  strcmp(cn, "java/lang/Float") == 0 || strcmp(cn, "java/lang/Double") == 0 ||
+                  strcmp(cn, "java/lang/Character") == 0);
+}
+static int hmapKeySame(ApakJObject *a, ApakJObject *b) {
+    if (jsetSame(a, b)) return 1;
+    if (!a || !b) return 0;
+    {
+        const char *ca = apak_jniClassName(apak_jniClassOf(a));
+        const char *cb = apak_jniClassName(apak_jniClassOf(b));
+        ApakJValue av, rv;
+        if (!ca || !cb || hmapKeyIsValue(ca) || hmapKeyIsValue(cb)) return 0;
+        if (strcmp(ca, cb) != 0) {
+            /* keep the fast identity path for classes without their own equals */
+        }
+        memset(&av, 0, sizeof av);
+        memset(&rv, 0, sizeof rv);
+        av.l = b;
+        return apak_jniCallMethod(apak_jniMainEnv(), a, "equals", "(Ljava/lang/Object;)Z", &av, &rv) == 0 && rv.z;
+    }
 }
 static void hmapFree(void *p) {
     hmap *m = p;
@@ -17939,7 +19523,7 @@ static int hmapFind(hmap *m, ApakJObject *key, uint32_t hash, size_t *at) {
             }
             continue;
         }
-        if (m->slots[i].hash == hash && jsetSame(m->slots[i].key, key)) {
+        if (m->slots[i].hash == hash && hmapKeySame(m->slots[i].key, key)) {
             if (at) *at = i;
             return 1;
         }
@@ -18497,6 +20081,132 @@ IMPL(hmap_init3) {
     hmap *m = hmapOf(c->self);
     if (m && c->nargs > 0 && c->args[0].i > 0) hmapReserve(m, (size_t)c->args[0].i);
 }
+/* TreeMap keeps its entries in the HashMap table and orders them through
+ * the comparator field; apps ask for the first key and for ceiling/floor
+ * lookups far more often than they iterate a sorted view. */
+enum { TM_CEIL, TM_FLOOR, TM_HIGHER, TM_LOWER, TM_FIRST, TM_LAST };
+static ApakJObject *tmComparatorOf(ApakJObject *o) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (o && apak_jniFieldGet(o, "comparator", &v) == 0) return (ApakJObject *)v.l;
+    return NULL;
+}
+static int tmCompare(ApakJCall *c, ApakJObject *map, ApakJObject *a, ApakJObject *b) {
+    ApakJObject *cmp = tmComparatorOf(map);
+    ApakJValue args[2], rv;
+    if (a == b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    memset(args, 0, sizeof args);
+    memset(&rv, 0, sizeof rv);
+    args[0].l = a;
+    args[1].l = b;
+    if (cmp && apak_jniCallMethod(c->env, cmp, "compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", args, &rv) == 0)
+        return rv.i;
+    memset(args, 0, sizeof args);
+    memset(&rv, 0, sizeof rv);
+    /* compareTo takes the other key as its one argument; passing a as well
+     * compared every key with itself and turned TreeMap ceiling/floor into
+     * random picks (Glide's array pool then handed out a too-small buffer). */
+    args[0].l = b;
+    if (apak_jniCallMethod(c->env, a, "compareTo", "(Ljava/lang/Object;)I", args, &rv) == 0) return rv.i;
+    return a < b ? -1 : 1;
+}
+IMPL(tm_initCmp) {
+    ApakJValue v;
+    hmapOf(c->self);
+    memset(&v, 0, sizeof v);
+    v.l = ARG(0);
+    apak_jniFieldSet(c->self, "comparator", v);
+}
+IMPL(tm_comparator) { RETO(tmComparatorOf(c->self)); }
+static int tmPick(ApakJCall *c, int mode, ApakJObject *probe, size_t *out) {
+    hmap *m = hmapOf(c->self);
+    size_t i, best = 0;
+    int have = 0;
+    if (!m) return 0;
+    for (i = 0; i < m->cap; i++) {
+        ApakJObject *k;
+        int cmp;
+        if (m->slots[i].used != HMAP_LIVE) continue;
+        k = m->slots[i].key;
+        if (probe && mode <= TM_LOWER) {
+            cmp = tmCompare(c, c->self, k, probe);
+            if (mode == TM_CEIL && cmp < 0) continue;
+            if (mode == TM_FLOOR && cmp > 0) continue;
+            if (mode == TM_HIGHER && cmp <= 0) continue;
+            if (mode == TM_LOWER && cmp >= 0) continue;
+        }
+        if (!have) { best = i; have = 1; continue; }
+        cmp = tmCompare(c, c->self, k, m->slots[best].key);
+        if (mode == TM_CEIL || mode == TM_HIGHER || mode == TM_FIRST) {
+            if (cmp < 0) best = i;
+        } else {
+            if (cmp > 0) best = i;
+        }
+    }
+    if (have && out) *out = best;
+    return have;
+}
+static void tmEntryReturn(ApakJCall *c, hmap *m, size_t at) {
+    ApakJObject *e = apak_jniNewInstance("java/util/AbstractMap$SimpleEntry");
+    ApakJValue kv, vv;
+    if (!e || !m || at >= m->cap) { RETO(NULL); return; }
+    memset(&kv, 0, sizeof kv);
+    kv.l = m->slots[at].key;
+    memset(&vv, 0, sizeof vv);
+    vv.l = m->slots[at].value;
+    apak_jniFieldSet(e, "key", kv);
+    apak_jniFieldSet(e, "value", vv);
+    RETO(e);
+}
+IMPL(tm_firstKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_FIRST, NULL, &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_lastKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_LAST, NULL, &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_firstEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_FIRST, NULL, &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+IMPL(tm_lastEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_LAST, NULL, &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+IMPL(tm_ceilingKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_CEIL, ARG(0), &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_floorKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_FLOOR, ARG(0), &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_higherKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_HIGHER, ARG(0), &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_lowerKey) { hmap *m = hmapOf(c->self); size_t at = 0; RETO(tmPick(c, TM_LOWER, ARG(0), &at) && m ? m->slots[at].key : NULL); }
+IMPL(tm_ceilingEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_CEIL, ARG(0), &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+IMPL(tm_floorEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_FLOOR, ARG(0), &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+IMPL(tm_higherEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_HIGHER, ARG(0), &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+IMPL(tm_lowerEntry) { hmap *m = hmapOf(c->self); size_t at = 0; if (!tmPick(c, TM_LOWER, ARG(0), &at)) { RETO(NULL); return; } tmEntryReturn(c, m, at); }
+/* Range views return a real TreeMap with the entries in range. AppUpdateChecker
+ * walks headMap(currentVersion).entrySet() to list changelogs. */
+static void tmRangeReturn(ApakJCall *c, int mode, ApakJObject *a, int aInc, ApakJObject *b, int bInc) {
+    ApakJObject *out = apak_jniNewInstance("java/util/TreeMap");
+    hmap *src = hmapOf(c->self), *dst;
+    ApakJValue v;
+    size_t i;
+    if (!out) { RETO(NULL); return; }
+    dst = hmapOf(out);
+    memset(&v, 0, sizeof v);
+    v.l = tmComparatorOf(c->self);
+    apak_jniFieldSet(out, "comparator", v);
+    for (i = 0; src && i < src->cap; i++) {
+        ApakJObject *k;
+        int ok = 1;
+        if (src->slots[i].used != HMAP_LIVE) continue;
+        k = src->slots[i].key;
+        if (a) {
+            int cmp = tmCompare(c, c->self, k, a);
+            if (cmp < 0 || (!aInc && cmp == 0)) ok = 0;
+        }
+        if (ok && b) {
+            int cmp = tmCompare(c, c->self, k, b);
+            if (cmp > 0 || (!bInc && cmp == 0)) ok = 0;
+        }
+        if (ok) hmapPutPair(dst, k, src->slots[i].value);
+    }
+    RETO(out);
+}
+IMPL(tm_headMap1) { tmRangeReturn(c, 0, NULL, 0, ARG(0), 0); }
+IMPL(tm_headMap2) { tmRangeReturn(c, 0, NULL, 0, ARG(0), c->args[1].z != 0); }
+IMPL(tm_tailMap1) { tmRangeReturn(c, 1, ARG(0), 1, NULL, 0); }
+IMPL(tm_tailMap2) { tmRangeReturn(c, 1, ARG(0), c->args[1].z != 0, NULL, 0); }
+IMPL(tm_subMap2) { tmRangeReturn(c, 2, ARG(0), 1, ARG(1), 0); }
+IMPL(tm_subMap4) { tmRangeReturn(c, 2, ARG(0), c->args[2].z != 0, ARG(1), c->args[3].z != 0); }
 IMPL(hmap_putIfAbsent) {
     hmap *m = hmapOf(c->self);
     size_t at = 0;
@@ -18533,7 +20243,31 @@ static const ApakJMethodDef kHashMap[] = {
     M("entrySet", "()Ljava/util/Set;", hmap_entrySet),
     M("toString", "()Ljava/lang/String;", hmap_toString),
     M("equals", "(Ljava/lang/Object;)Z", hmap_equals),
-    M("hashCode", "()I", hmap_hashCode), END,
+    M("hashCode", "()I", hmap_hashCode),
+    M("<init>", "(Ljava/util/Comparator;)V", tm_initCmp),
+    M("comparator", "()Ljava/util/Comparator;", tm_comparator),
+    M("firstKey", "()Ljava/lang/Object;", tm_firstKey),
+    M("lastKey", "()Ljava/lang/Object;", tm_lastKey),
+    M("firstEntry", "()Ljava/util/Map$Entry;", tm_firstEntry),
+    M("lastEntry", "()Ljava/util/Map$Entry;", tm_lastEntry),
+    M("ceilingEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", tm_ceilingEntry),
+    M("ceilingKey", "(Ljava/lang/Object;)Ljava/lang/Object;", tm_ceilingKey),
+    M("floorEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", tm_floorEntry),
+    M("floorKey", "(Ljava/lang/Object;)Ljava/lang/Object;", tm_floorKey),
+    M("higherEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", tm_higherEntry),
+    M("higherKey", "(Ljava/lang/Object;)Ljava/lang/Object;", tm_higherKey),
+    M("lowerEntry", "(Ljava/lang/Object;)Ljava/util/Map$Entry;", tm_lowerEntry),
+    M("lowerKey", "(Ljava/lang/Object;)Ljava/lang/Object;", tm_lowerKey),
+    M("headMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;", tm_headMap1),
+    M("headMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;", tm_headMap2),
+    M("tailMap", "(Ljava/lang/Object;)Ljava/util/SortedMap;", tm_tailMap1),
+    M("tailMap", "(Ljava/lang/Object;Z)Ljava/util/NavigableMap;", tm_tailMap2),
+    M("subMap", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/SortedMap;", tm_subMap2),
+    M("subMap", "(Ljava/lang/Object;ZLjava/lang/Object;Z)Ljava/util/NavigableMap;", tm_subMap4),
+    END,
+};
+static const ApakJFieldDef kTreeMapFields[] = {
+    { "comparator", "Ljava/util/Comparator;", 0 }, { NULL, NULL, 0 },
 };
 /* keySet()/values()/entrySet().removeAll(c): androidx's LiveData and the
  * fragment cache clear their maps through a view, not through the map. */
@@ -18926,6 +20660,19 @@ IMPL(ta_getValue) {
         }
     }
     RETZ(1);
+}
+IMPL(ta_getFraction) {
+    TaItem *it = taAt(c->self, c->args[0].i);
+    float base = c->args[1].f, parentBase = c->args[2].f, def = c->args[3].f;
+    if (it && it->has && it->type == 0x06) {
+        int32_t mant = ((int32_t)it->data) >> 8;
+        int radix = (it->data >> 4) & 3;
+        float mult = base != 0.0f ? base : parentBase;
+        if (mult == 0.0f) mult = 1.0f;
+        c->ret.f = ((float)mant / (float)(1 << radix)) * mult;
+        return;
+    }
+    c->ret.f = def;
 }
 IMPL(ta_getFloat) {
     TaItem *it = taAt(c->self, c->args[0].i);
@@ -20043,11 +21790,17 @@ static long sqlEnsureRowId(SqlTable *t, char **row) {
  * cell is written as a NULL, because the app's own isNull() reads it. */
 #define SQL_FILE_MAX (64 * 1024 * 1024)
 static int sqlDbPath(SqlDb *d, char *out, size_t cap) {
-    const char *root = cfg()->dataRoot, *p;
-    size_t rl;
+    const char *root = cfg()->dataRoot, *p, *base;
+    size_t rl, bl;
     if (!d || !d->name) return 0;
+    /* Some apps pass a full path to openOrCreateDatabase. Android accepts
+     * that; keep the last component as the file name in the databases folder. */
+    base = d->name;
     for (p = d->name; *p; p++)
-        if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    if (!*base) return 0;
+    for (p = base; *p; p++)
+        if (*p == ':' || (unsigned char)*p < 0x20 || (unsigned char)*p == 0x7f) {
             apak_jniLogOnce("db.badname",
                             "SQLite: the database name \"%s\" is not a file name; its rows are kept for this "
                             "run only",
@@ -20060,13 +21813,14 @@ static int sqlDbPath(SqlDb *d, char *out, size_t cap) {
         return 0;
     }
     rl = strlen(root);
-    if (rl + 11 + strlen(d->name) + 1 > cap) {
+    bl = strlen(base);
+    if (rl + 11 + bl + 1 > cap) {
         apak_jniLogOnce("db.pathlen", "SQLite: the data folder path is too long to hold a database");
         return 0;
     }
     memcpy(out, root, rl);
     memcpy(out + rl, "/databases/", 11);
-    strcpy(out + rl + 11, d->name);
+    memcpy(out + rl + 11, base, bl + 1);
     return 1;
 }
 /* One cell of a loaded row, by its index: the columns are the file's own order. */
@@ -23600,6 +25354,7 @@ static const ApakJMethodDef kSQLiteCursor[] = {
     M("getColumnNames", "()[Ljava/lang/String;", cursor_getColumnNames),
     M("deactivate", "()V", sqlite_noop), M("requery", "()Z", sqlite_false), END,
 };
+static void sql_attachedDbs(ApakJCall *c);
 static const ApakJMethodDef kSQLiteDatabase[] = {
     M("query",
       "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
@@ -23642,8 +25397,10 @@ static const ApakJMethodDef kSQLiteDatabase[] = {
     M("yieldIfContendedSafely", "()Z", sqlite_false), M("getPath", "()Ljava/lang/String;", sqlite_emptystr),
     M("getMaximumSize", "()J", sqlite_zero_long),
     M("isWriteAheadLoggingEnabled", "()Z", sqlite_false),
-    M("enableWriteAheadLogging", "()Z", sqlite_true), END,
+    M("enableWriteAheadLogging", "()Z", sqlite_true),
+    M("getAttachedDbs", "()Ljava/util/List;", sql_attachedDbs), END,
 };
+IMPL(sql_attachedDbs) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
 static const ApakJMethodDef kSQLiteOpenHelper[] = {
     M("<init>",
       "(Landroid/content/Context;Ljava/lang/String;Landroid/database/sqlite/SQLiteDatabase$CursorFactory;I)V",
@@ -23681,6 +25438,7 @@ static void class_getConstructor(ApakJCall *c);
 static void class_getConstructors(ApakJCall *c);
 static void class_getDeclaredMethodsReal(ApakJCall *c);
 static void class_getInterfacesReal(ApakJCall *c);
+static void class_getGenericInterfacesReal(ApakJCall *c);
 static void class_getGenericSuperclassReal(ApakJCall *c);
 static void class_getAnnotationsReal(ApakJCall *c);
 static void class_getAnnotationReal(ApakJCall *c);
@@ -23904,7 +25662,10 @@ IMPL(str_regionMatches) {
 /* ThreadLocal: the runtime's threads each get their own slot, so a lazy or a
  * formatting helper that keeps its state per thread sees the value it stored
  * instead of null. */
-#define TLS_SLOTS 128
+/* Gson keeps one ThreadLocal per Gson instance and relies on get()/set()
+ * round-tripping its cycle-detection map; when the fixed table filled with
+ * null slots Gson lost that map and recursed forever in getBoundFields. */
+#define TLS_SLOTS 4096
 static struct {
     pthread_t owner;
     ApakJObject *tl;
@@ -23921,6 +25682,8 @@ static void tlsStore(ApakJObject *tl, ApakJObject *v) {
         if (!g_tls[i].tl && slot < 0) slot = i;
     }
     if (slot < 0) return;
+    if (getenv("ANDROIDRT_TLS_DEBUG"))
+        fprintf(stderr, "[tls] set %p slot=%d val=%p\n", (void *)tl, slot, (void *)v);
     if (g_tls[slot].val) apak_jniRelease(g_tls[slot].val);
     g_tls[slot].val = v ? apak_jniRetain(v) : NULL;
     g_tls[slot].tl = tl;
@@ -23931,9 +25694,12 @@ IMPL(tls_get) {
     pthread_t me = pthread_self();
     for (i = 0; i < TLS_SLOTS; i++)
         if (g_tls[i].tl && g_tls[i].owner == me && g_tls[i].tl == c->self) {
+            if (getenv("ANDROIDRT_TLS_DEBUG"))
+                fprintf(stderr, "[tls] get %p slot=%d val=%p\n", (void *)c->self, i, (void *)g_tls[i].val);
             RETO(g_tls[i].val);
             return;
         }
+    if (getenv("ANDROIDRT_TLS_DEBUG")) fprintf(stderr, "[tls] get %p MISS\n", (void *)c->self);
     /* Java's ThreadLocal.get() calls initialValue() the first time this thread
      * reads the slot; a subclass overrides it (Kotlin's
      * FallbackThreadLocalRandom returns a Random). Answering null made
@@ -23948,7 +25714,7 @@ IMPL(tls_get) {
             return;
         }
         v = (ApakJObject *)r.l;
-        tlsStore(c->self, v);
+        if (v) tlsStore(c->self, v);
         RETO(v);
         return;
     }
@@ -24151,10 +25917,61 @@ static const ApakJMethodDef kThreadLocal[] = {
 };
 /* The classes this pass added that the big tables above have no row for: each
  * one is a real Android class with the members the Fossify apps asked for. */
+IMPL(os_writeInt) {
+    unsigned char b[4];
+    uint32_t v = (uint32_t)c->args[0].i;
+    b[0] = (unsigned char)(v >> 24); b[1] = (unsigned char)(v >> 16);
+    b[2] = (unsigned char)(v >> 8); b[3] = (unsigned char)v;
+    if (ARG(0) != NULL) { /* unused: method has no stream arg */ }
+    (void)b;
+}
+IMPL(os_noop) { (void)c; }
+static const ApakJMethodDef kObjectOutputStream[] = {
+    M("<init>", "(Ljava/io/OutputStream;)V", obj_noop),
+    M("writeInt", "(I)V", os_noop), M("writeLong", "(J)V", os_noop),
+    M("writeBoolean", "(Z)V", os_noop), M("writeUTF", "(Ljava/lang/String;)V", os_noop),
+    M("writeObject", "(Ljava/lang/Object;)V", os_noop),
+    M("flush", "()V", os_noop), M("close", "()V", os_noop), END,
+};
+IMPL(urlutil_isValid) {
+    const char *s = ARGS(0);
+    if (!s || !*s) RETZ(0);
+    RETZ(strncmp(s, "http://", 7) == 0 || strncmp(s, "https://", 8) == 0 ||
+         strncmp(s, "file://", 7) == 0 || strncmp(s, "content://", 10) == 0 ||
+         strncmp(s, "rtsp://", 7) == 0 || s[0] == '/');
+}
+static const ApakJMethodDef kURLUtil[] = {
+    S("isValidUrl", "(Ljava/lang/String;)Z", urlutil_isValid),
+    S("isHttpUrl", "(Ljava/lang/String;)Z", urlutil_isValid),
+    S("isHttpsUrl", "(Ljava/lang/String;)Z", urlutil_isValid), END,
+};
+IMPL(webview_update_pkg) { RETS("com.android.webview"); }
+static const ApakJMethodDef kWebViewUpdateService[] = {
+    S("getCurrentWebViewPackageName", "()Ljava/lang/String;", webview_update_pkg),
+    S("getCurrentWebViewPackageName", "()Ljava/lang/Object;", webview_update_pkg), END,
+};
+static const ApakJMethodDef kNetCallback[] = {
+    M("<init>", "()V", obj_noop),
+    M("onAvailable", "(Landroid/net/Network;)V", obj_noop),
+    M("onLosing", "(Landroid/net/Network;I)V", obj_noop),
+    M("onLost", "(Landroid/net/Network;)V", obj_noop),
+    M("onUnavailable", "()V", obj_noop),
+    M("onCapabilitiesChanged", "(Landroid/net/Network;Landroid/net/NetworkCapabilities;)V", obj_noop),
+    M("onLinkPropertiesChanged", "(Landroid/net/Network;Landroid/net/LinkProperties;)V", obj_noop), END,
+};
 static const ApakJFieldDef kThreadLocalFields[] = { F("threadLocalHashCode", "I"), FEND };
 static const ApakJClassDef kExtras[] = {
     { "java/lang/Package", "java/lang/Object", kPackage, NULL },
     { "java/lang/ThreadLocal", "java/lang/Object", kThreadLocal, kThreadLocalFields },
+    { "java/util/concurrent/ThreadFactory", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/ConcurrentMap", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/ConcurrentNavigableMap", "java/lang/Object", kObject, NULL },
+    { "android/net/ConnectivityManager$NetworkCallback", "java/lang/Object", kNetCallback, NULL },
+    { "android/webkit/URLUtil", "java/lang/Object", kURLUtil, NULL },
+    { "android/webkit/WebViewUpdateService", "java/lang/Object", kWebViewUpdateService, NULL },
+    { "android/text/Spanned", "java/lang/Object", kObject, NULL },
+    { "android/text/Spannable", "java/lang/Object", kObject, NULL },
+    { "android/text/Editable", "java/lang/Object", kObject, NULL },
     { "android/os/UserManager", "java/lang/Object", kUserManager, NULL },
     { "android/app/job/JobScheduler", "java/lang/Object", kJobScheduler, NULL },
     { "android/app/job/JobInfo", "java/lang/Object", kJobInfo, NULL },
@@ -24213,7 +26030,7 @@ static const ApakJMethodDef kClass[] = {
     M("getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", class_getTypeParametersReal),
     M("getMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethodsReal),
     M("getInterfaces", "()[Ljava/lang/Class;", class_getInterfacesReal),
-    M("getGenericInterfaces", "()[Ljava/lang/reflect/Type;", class_getInterfacesReal),
+    M("getGenericInterfaces", "()[Ljava/lang/reflect/Type;", class_getGenericInterfacesReal),
     M("getEnumConstants", "()[Ljava/lang/Object;", class_getEnumConstants),
     M("getConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", class_getConstructor),
     M("getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", class_getConstructor),
@@ -24440,7 +26257,9 @@ typedef struct FieldData {
     char *owner;
     char *name;
     char *sig;
+    int mods;
 } FieldData;
+static int fieldModsFromDex(const char *owner, const char *name);
 static void fieldDataFree(void *p) {
     FieldData *f = (FieldData *)p;
     if (!f) return;
@@ -24461,6 +26280,8 @@ static ApakJObject *fieldObject(const char *owner, const char *name) {
     }
     fd->owner = strdup(owner);
     fd->name = strdup(name);
+    fd->mods = fieldModsFromDex(owner, name);
+    if (!fd->mods) fd->mods = 1;
     {
         char sig[512];
         if (apak_jniFieldSig(owner, name, sig, sizeof sig) == 0) fd->sig = strdup(sig);
@@ -24618,10 +26439,39 @@ static const char *dexMFieldDesc(DexMeta *m, uint32_t idx) {
     if (!m || idx >= m->nfields) return "";
     return dexMType(m, dmU2(m->d + m->fieldOff + 8u * idx + 2));
 }
+/* A field's access flags from the DEX class_data (synthetic, transient,
+ * static, final, visibility): Gson and other serializers read them through
+ * Field.getModifiers/isSynthetic. 0 when the class has no metadata. */
+static int fieldModsFromDex(const char *owner, const char *name) {
+    DexMeta m;
+    uint32_t dataOff, n, i, idx;
+    const uint8_t *p, *end;
+    if (!owner || !name || !dexMetaLoad(owner, &m) || m.classDefOff + 32 > m.len) return 0;
+    dataOff = dmU4(m.d + m.classDefOff + 24);
+    if (!dataOff || dataOff >= m.len) return 0;
+    p = m.d + dataOff;
+    end = m.d + m.len;
+    {
+        uint32_t nstatic = dmUleb(&p, end), ninst = dmUleb(&p, end);
+        (void)dmUleb(&p, end);
+        (void)dmUleb(&p, end);
+        for (int pass = 0; pass < 2; pass++) {
+            n = pass == 0 ? nstatic : ninst;
+            idx = 0;
+            for (i = 0; i < n; i++) {
+                uint32_t diff = dmUleb(&p, end), acc = dmUleb(&p, end);
+                idx += diff;
+                if (idx < m.nfields && strcmp(dexMFieldName(&m, idx), name) == 0) return (int)acc;
+            }
+        }
+    }
+    return 0;
+}
 
 #define RF_KIND_PROXY 1
 #define RF_KIND_ANN   2
 #define RF_KIND_PTYPE 3
+#define RF_KIND_TVAR  4
 typedef struct {
     int kind;
     ApakJObject *handler;
@@ -24872,6 +26722,40 @@ static void impl_trampoline(ApakJCall *c) {
             ApakJObject *arr = apak_jniNewArray('L', p->nargs, "java/lang/reflect/Type");
             for (i = 0; arr && i < p->nargs; i++) apak_jniArraySet(arr, i, p->args[i]);
             c->ret.l = arr;
+            return;
+        }
+    }
+    if (p->kind == RF_KIND_TVAR) {
+        if (!strcmp(name, "getName")) {
+            c->ret.l = apak_jniNewString(p->type ? p->type : "T");
+            return;
+        }
+        if (!strcmp(name, "getGenericDeclaration")) {
+            c->ret.l = p->raw;
+            return;
+        }
+        if (!strcmp(name, "getBounds") || !strcmp(name, "getAnnotatedBounds")) {
+            ApakJObject *arr = apak_jniNewArray('L', 1, "java/lang/reflect/Type");
+            if (arr) apak_jniArraySet(arr, 0, (ApakJObject *)apak_jniFindClass("java/lang/Object"));
+            c->ret.l = arr;
+            return;
+        }
+        if (!strcmp(name, "equals")) {
+            ApakJObject *o = ARG(0);
+            RfPayload *q = o && o != c->self ? (RfPayload *)apak_jniPayload(o) : NULL;
+            c->ret.z = q && q->kind == RF_KIND_TVAR && q->raw == p->raw && p->type && q->type &&
+                       strcmp(p->type, q->type) == 0;
+            return;
+        }
+        if (!strcmp(name, "hashCode")) {
+            const char *s = p->type ? p->type : "T";
+            uint32_t h = (uint32_t)((uintptr_t)p->raw >> 3);
+            while (*s) h = h * 31u + (uint8_t)*s++;
+            c->ret.i = (int32_t)h;
+            return;
+        }
+        if (!strcmp(name, "toString")) {
+            c->ret.l = apak_jniNewString(p->type ? p->type : "T");
             return;
         }
     }
@@ -25333,10 +27217,84 @@ static ApakJObject *rfMakeParamType(ApakJObject *raw, ApakJObject **args, int na
     p->nargs = nargs;
     p->args = nargs ? (ApakJObject **)calloc(nargs, sizeof *p->args) : NULL;
     for (i = 0; p->args && i < nargs; i++) p->args[i] = rfHold(args[i]);
+    if (getenv("ANDROIDRT_RF_DEBUG")) {
+        ApakJClass *rc = raw ? apak_jniAsClass(raw) : NULL;
+        fprintf(stderr, "[rf] makeParamType raw=%s nargs=%d", rc ? apak_jniClassName(rc) : "(null)", nargs);
+        for (i = 0; i < nargs; i++) {
+            ApakJClass *ac = args[i] ? apak_jniAsClass(args[i]) : NULL;
+            fprintf(stderr, " arg[%d]=%s", i, ac ? apak_jniClassName(ac) : "(nonclass)");
+        }
+        fprintf(stderr, "\n");
+    }
     apak_jniSetPayload(o, p, rfPayloadFree);
     return o;
 }
 
+/* A minimal TypeVariable: Gson's $Gson$Types.resolve() maps a variable back to
+ * the real type argument of the enclosing ParameterizedType through
+ * getGenericDeclaration().getTypeParameters() and equals(). */
+static ApakJObject *rfMakeTypeVar(const char *name, const char *declName) {
+    ApakJObject *o = apak_jniNewInstance("com/androidrt/TypeVariableImpl");
+    RfPayload *p = o ? (RfPayload *)calloc(1, sizeof *p) : NULL;
+    if (!o || !p) {
+        free(p);
+        return NULL;
+    }
+    p->kind = RF_KIND_TVAR;
+    p->type = strdup(name ? name : "T");
+    if (declName) p->raw = rfHold((ApakJObject *)apak_jniFindClass(declName));
+    apak_jniSetPayload(o, p, rfPayloadFree);
+    return o;
+}
+/* Type parameters of the framework's generic containers and of the app's
+ * classes whose DEX Signature names them. Gson needs these to resolve
+ * List<Foo> through Collection<E>; without it every element fell back to
+ * Object and became a LinkedTreeMap. */
+static int rfFwTypeParamNames(const char *cls, const char **out, int max) {
+    static const char *const one[] = {
+        "java/lang/Iterable", "java/util/Collection", "java/util/List", "java/util/Set",
+        "java/util/Queue", "java/util/Deque", "java/util/SortedSet", "java/util/NavigableSet",
+        "java/util/Iterator", "java/util/ListIterator", "java/util/AbstractCollection",
+        "java/util/AbstractList", "java/util/AbstractSequentialList", "java/util/AbstractSet",
+        "java/util/AbstractQueue", "java/util/ArrayList", "java/util/LinkedList",
+        "java/util/HashSet", "java/util/TreeSet", "java/util/LinkedHashSet", "java/util/Vector",
+        "java/util/Stack", "java/util/ArrayDeque", "java/util/PriorityQueue",
+        "java/util/concurrent/CopyOnWriteArrayList", "java/util/concurrent/CopyOnWriteArraySet",
+        "java/util/Optional", "java/lang/Class", "java/util/Comparator", NULL };
+    static const char *const two[] = {
+        "java/util/Map", "java/util/SortedMap", "java/util/NavigableMap", "java/util/Map$Entry",
+        "java/util/AbstractMap", "java/util/HashMap", "java/util/TreeMap",
+        "java/util/LinkedHashMap", "java/util/Hashtable", "java/util/EnumMap",
+        "java/util/Properties", "java/util/concurrent/ConcurrentHashMap", NULL };
+    int i;
+    if (!cls || max < 2) return 0;
+    for (i = 0; two[i]; i++)
+        if (strcmp(cls, two[i]) == 0) {
+            out[0] = "K";
+            out[1] = "V";
+            return 2;
+        }
+    for (i = 0; one[i]; i++)
+        if (strcmp(cls, one[i]) == 0) {
+            out[0] = "E";
+            return 1;
+        }
+    return 0;
+}
+static int rfFwIfaceParamCount(const char *iface) {
+    if (!iface) return 0;
+    if (!strcmp(iface, "java/util/Map") || !strcmp(iface, "java/util/SortedMap") ||
+        !strcmp(iface, "java/util/NavigableMap") || !strcmp(iface, "java/util/Map$Entry"))
+        return 2;
+    if (!strcmp(iface, "java/util/Collection") || !strcmp(iface, "java/util/List") ||
+        !strcmp(iface, "java/util/Set") || !strcmp(iface, "java/util/Queue") ||
+        !strcmp(iface, "java/util/Deque") || !strcmp(iface, "java/util/SortedSet") ||
+        !strcmp(iface, "java/util/NavigableSet") || !strcmp(iface, "java/lang/Iterable") ||
+        !strcmp(iface, "java/util/Iterator") || !strcmp(iface, "java/util/ListIterator") ||
+        !strcmp(iface, "java/util/Comparator"))
+        return 1;
+    return 0;
+}
 static ApakJObject *rfParseGenericType(const char **pp, const char *end) {
     char c;
     if (!pp || *pp >= end) return NULL;
@@ -25481,7 +27439,48 @@ IMPL(class_isAnnotationPresentReal) {
     return;
 }
 IMPL(class_getTypeParametersReal) {
-    RETO(apak_jniNewArray('L', 0, "java/lang/reflect/TypeVariable"));
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    const char *names[4] = {NULL, NULL, NULL, NULL};
+    int n = owner ? rfFwTypeParamNames(owner, names, 4) : 0, i;
+    ApakJObject *arr;
+    if (owner) {
+        DexMeta m;
+        if (n == 0 && dexMetaLoad(owner, &m) && rfClassAnnSet(&m)) {
+            char sig[1024];
+            if (rfMethodSignatureFromSet(&m, rfClassAnnSet(&m), sig, sizeof sig) && sig[0] == '<') {
+                const char *p = sig + 1;
+                while (*p && *p != '>' && n < 4) {
+                    char vn[32];
+                    int vnlen = 0;
+                    while (*p && *p != ':' && *p != '>' && vnlen < 31) vn[vnlen++] = *p++;
+                    vn[vnlen] = 0;
+                    while (*p && *p != '>' && *p != ':') p++;
+                    while (*p == ':') {
+                        p++;
+                        if (*p == 'L' || *p == '[') {
+                            const char *q = p;
+                            rfParseGenericType(&q, q + strlen(q));
+                            p = q;
+                        } else if (*p == 'T') {
+                            while (*p && *p != ';') p++;
+                            if (*p == ';') p++;
+                        } else p++;
+                        while (*p && *p != ':' && *p != '>' ) p++;
+                    }
+                    if (vnlen) {
+                        static char *saved[64];
+                        static int nSaved;
+                        char *copy = strdup(vn);
+                        if (nSaved < 64) saved[nSaved++] = copy;
+                        names[n++] = copy;
+                    }
+                }
+            }
+        }
+    }
+    arr = apak_jniNewArray('L', n, "java/lang/reflect/TypeVariable");
+    for (i = 0; arr && i < n; i++) apak_jniArraySet(arr, i, rfMakeTypeVar(names[i], owner));
+    RETO(arr);
 }
 /* Class.getGenericSuperclass(): Gson's TypeToken checks that its anonymous
  * subclass extends TypeToken<...> as a ParameterizedType; a null here threw
@@ -25558,6 +27557,37 @@ IMPL(class_getInterfacesReal) {
     ApakJObject *arr = apak_jniNewArray('L', n, "java/lang/Class");
     for (i = 0; arr && i < n; i++) {
         if (ifaces && ifaces[i]) apak_jniArraySet(arr, i, (ApakJObject *)apak_jniFindClass(ifaces[i]));
+    }
+    RETO(arr);
+}
+/* Class.getGenericInterfaces(): same list as getInterfaces, with the generic
+ * parameters resolved (List<E> -> Collection<E>). */
+IMPL(class_getGenericInterfacesReal) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    const char **ifaces = NULL;
+    int n = owner ? apak_jniClassIfaces(owner, &ifaces) : 0, i;
+    const char *op[4] = {NULL, NULL, NULL, NULL};
+    int on = owner ? rfFwTypeParamNames(owner, op, 4) : 0;
+    ApakJObject *arr = apak_jniNewArray('L', n, "java/lang/reflect/Type");
+    for (i = 0; arr && i < n; i++) {
+        ApakJObject *cls;
+        int want;
+        if (!ifaces || !ifaces[i]) continue;
+        cls = (ApakJObject *)apak_jniFindClass(ifaces[i]);
+        want = rfFwIfaceParamCount(ifaces[i]);
+        if (cls && want > 0 && on >= want) {
+            ApakJObject *args[2];
+            int k;
+            for (k = 0; k < want; k++) args[k] = rfMakeTypeVar(op[k], owner);
+            {
+                ApakJObject *pt = rfMakeParamType(cls, args, want, NULL);
+                if (pt) {
+                    apak_jniArraySet(arr, i, pt);
+                    continue;
+                }
+            }
+        }
+        if (cls) apak_jniArraySet(arr, i, cls);
     }
     RETO(arr);
 }
@@ -25824,6 +27854,16 @@ static const ApakJMethodDef kParamTypeImpl[] = {
     M("getOwnerType", "()Ljava/lang/reflect/Type;", impl_trampoline),
     END,
 };
+static const ApakJMethodDef kTypeVarImpl[] = {
+    M("getName", "()Ljava/lang/String;", impl_trampoline),
+    M("getGenericDeclaration", "()Ljava/lang/reflect/GenericDeclaration;", impl_trampoline),
+    M("getBounds", "()[Ljava/lang/reflect/Type;", impl_trampoline),
+    M("getAnnotatedBounds", "()[Ljava/lang/reflect/AnnotatedType;", impl_trampoline),
+    M("equals", "(Ljava/lang/Object;)Z", impl_trampoline),
+    M("hashCode", "()I", impl_trampoline),
+    M("toString", "()Ljava/lang/String;", impl_trampoline),
+    END,
+};
 
 /* Class.getInterfaces(): androidx Lifecycling walks this array to look for
  * lifecycle annotations on parent interfaces. Null made its for-each throw. */
@@ -25933,27 +27973,78 @@ IMPL(field_getType) {
     FieldData *fd = (FieldData *)apak_jniPayload(c->self);
     const char *s = fd && fd->sig ? fd->sig : "";
     char name[512];
+    ApakJObject *cls = NULL;
     if (s[0] == 'L') {
         size_t n = strcspn(s + 1, ";");
         if (n >= sizeof name) n = sizeof name - 1;
         memcpy(name, s + 1, n);
         name[n] = 0;
-        RETO((ApakJObject *)apak_jniFindClass(name));
+        cls = (ApakJObject *)apak_jniFindClass(name);
+        if (!cls && getenv("ANDROIDRT_RF_DEBUG"))
+            fprintf(stderr, "[rf] Field.getType: %s.%s sig=%s -> class %s not found\n",
+                    fd && fd->owner ? fd->owner : "?", fd && fd->name ? fd->name : "?", s, name);
+        RETO(cls);
+        return;
     }
-    if (s[0] == '[') RETO((ApakJObject *)apak_jniFindClass(s));
+    if (s[0] == '[') {
+        cls = (ApakJObject *)apak_jniFindClass(s);
+        if (!cls && getenv("ANDROIDRT_RF_DEBUG"))
+            fprintf(stderr, "[rf] Field.getType: %s.%s sig=%s -> array class not found\n",
+                    fd && fd->owner ? fd->owner : "?", fd && fd->name ? fd->name : "?", s);
+        RETO(cls);
+        return;
+    }
     switch (s[0]) {
-    case 'Z': RETO((ApakJObject *)apak_jniFindClass("boolean"));
-    case 'B': RETO((ApakJObject *)apak_jniFindClass("byte"));
-    case 'C': RETO((ApakJObject *)apak_jniFindClass("char"));
-    case 'S': RETO((ApakJObject *)apak_jniFindClass("short"));
-    case 'I': RETO((ApakJObject *)apak_jniFindClass("int"));
-    case 'J': RETO((ApakJObject *)apak_jniFindClass("long"));
-    case 'F': RETO((ApakJObject *)apak_jniFindClass("float"));
-    case 'D': RETO((ApakJObject *)apak_jniFindClass("double"));
-    default: RETO(NULL);
+    case 'Z': cls = (ApakJObject *)apak_jniFindClass("boolean"); break;
+    case 'B': cls = (ApakJObject *)apak_jniFindClass("byte"); break;
+    case 'C': cls = (ApakJObject *)apak_jniFindClass("char"); break;
+    case 'S': cls = (ApakJObject *)apak_jniFindClass("short"); break;
+    case 'I': cls = (ApakJObject *)apak_jniFindClass("int"); break;
+    case 'J': cls = (ApakJObject *)apak_jniFindClass("long"); break;
+    case 'F': cls = (ApakJObject *)apak_jniFindClass("float"); break;
+    case 'D': cls = (ApakJObject *)apak_jniFindClass("double"); break;
+    default:
+        if (getenv("ANDROIDRT_RF_DEBUG"))
+            fprintf(stderr, "[rf] Field.getType: %s.%s sig=%s -> no class\n",
+                    fd && fd->owner ? fd->owner : "?", fd && fd->name ? fd->name : "?", s);
+        break;
     }
+    RETO(cls);
 }
-IMPL(field_getModifiers) { RETI(1); }
+IMPL(field_getModifiers) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    RETI(fd && fd->mods ? fd->mods : 1);
+}
+IMPL(field_isSynthetic) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    RETZ(fd && (fd->mods & 0x1000) != 0);
+}
+/* Field.getGenericType(): the field's generic type signature when the DEX
+ * carries one (Gson parses responses into List<X>/Map<K,V> fields), else the
+ * plain field type. */
+IMPL(field_getGenericTypeReal) {
+    FieldData *fd = (FieldData *)apak_jniPayload(c->self);
+    DexMeta m;
+    uint32_t setOff = 0;
+    char gsig[2048];
+    if (fd && fd->owner && fd->name && dexMetaLoad(fd->owner, &m) &&
+        rfFindFieldAnn(&m, fd->name, &setOff) && setOff &&
+        rfMethodSignatureFromSet(&m, setOff, gsig, sizeof gsig)) {
+        const char *p = gsig, *end = gsig + strlen(gsig);
+        ApakJObject *t = rfParseGenericType(&p, end);
+        if (getenv("ANDROIDRT_RF_DEBUG"))
+            fprintf(stderr, "[rf] Field.getGenericType: %s.%s gsig=%s parsed=%p\n",
+                    fd->owner, fd->name, gsig, (void *)t);
+        if (t) {
+            RETO(t);
+            return;
+        }
+    } else if (getenv("ANDROIDRT_RF_DEBUG") && fd && fd->owner && fd->name) {
+        fprintf(stderr, "[rf] Field.getGenericType: %s.%s no signature (sig=%s)\n",
+                fd->owner, fd->name, fd->sig ? fd->sig : "?");
+    }
+    field_getType(c);
+}
 /* Field.set(Object, Object): the write side of Field.get. A primitive field's
  * value arrives boxed (Integer.valueOf(1), Boolean.TRUE); it is unboxed from
  * the wrapper's own `value` field, the way Constructor.newInstance does with
@@ -26205,6 +28296,7 @@ IMPL(ctor_getParameterTypes) {
 /* The runtime does not store access flags on its constructors, so every one it
  * hands back is public (Modifier.PUBLIC = 1). */
 IMPL(ctor_getModifiers) { RETI(1); }
+IMPL(ctor_isAccessible) { RETZ(1); }
 IMPL(ctor_getDeclaringClass) {
     CtorData *cd = (CtorData *)apak_jniPayload(c->self);
     RETO(cd && cd->owner ? (ApakJObject *)apak_jniFindClass(cd->owner) : NULL);
@@ -26213,6 +28305,8 @@ static const ApakJMethodDef kField[] = {
     M("get", "(Ljava/lang/Object;)Ljava/lang/Object;", field_get),
     M("getName", "()Ljava/lang/String;", field_getName),
     M("getType", "()Ljava/lang/Class;", field_getType),
+    M("getGenericType", "()Ljava/lang/reflect/Type;", field_getGenericTypeReal),
+    M("isSynthetic", "()Z", field_isSynthetic),
     M("getModifiers", "()I", field_getModifiers),
     M("getAnnotations", "()[Ljava/lang/annotation/Annotation;", field_getAnnotationsReal),
     M("getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", field_getAnnotationsReal),
@@ -26227,9 +28321,11 @@ static const ApakJMethodDef kConstructor[] = {
     M("getParameterTypes", "()[Ljava/lang/Class;", ctor_getParameterTypes),
     M("getModifiers", "()I", ctor_getModifiers),
     M("getDeclaringClass", "()Ljava/lang/Class;", ctor_getDeclaringClass),
+    M("isAccessible", "()Z", ctor_isAccessible),
     M("setAccessible", "(Z)V", obj_noop_v), END,
 };
 IMPL(mod_isPublic) { RETZ((c->args[0].i & 0x1) != 0); }
+IMPL(mod_isInterface) { RETZ((c->args[0].i & 0x200) != 0); }
 IMPL(mod_isPrivate) { RETZ((c->args[0].i & 0x2) != 0); }
 IMPL(mod_isProtected) { RETZ((c->args[0].i & 0x4) != 0); }
 IMPL(mod_isStatic) { RETZ((c->args[0].i & 0x8) != 0); }
@@ -26238,7 +28334,8 @@ IMPL(mod_isAbstract) { RETZ((c->args[0].i & 0x400) != 0); }
 static const ApakJMethodDef kModifier[] = {
     S("isPublic", "(I)Z", mod_isPublic), S("isPrivate", "(I)Z", mod_isPrivate),
     S("isProtected", "(I)Z", mod_isProtected), S("isStatic", "(I)Z", mod_isStatic),
-    S("isFinal", "(I)Z", mod_isFinal), S("isAbstract", "(I)Z", mod_isAbstract), END,
+    S("isFinal", "(I)Z", mod_isFinal), S("isAbstract", "(I)Z", mod_isAbstract),
+    S("isInterface", "(I)Z", mod_isInterface), END,
 };
 static void class_getResourceAsStream(ApakJCall *c);
 static const ApakJMethodDef kLoader[] = {
@@ -26404,6 +28501,11 @@ IMPL(str_compareTo) {
         return;
     }
     y = apak_jniStringChars(a);
+    if (!y) {
+        apak_jniThrow(c->env, "java/lang/ClassCastException", "String.compareTo");
+        RETI(0);
+        return;
+    }
     yn = apak_jniStringLength(a);
     for (i = 0; i < xn && i < yn; i++)
         if (x[i] != y[i]) {
@@ -27137,6 +29239,7 @@ static const ApakJMethodDef kHandler[] = {
     M("sendMessage", "(Landroid/os/Message;)Z", handler_sendMessage),
     M("sendMessageDelayed", "(Landroid/os/Message;J)Z", act_true),
     M("obtainMessage", "()Landroid/os/Message;", ret_null),
+    M("handleMessage", "(Landroid/os/Message;)V", obj_noop),
     M("getLooper", "()Landroid/os/Looper;", ret_null), END,
 };
 static const ApakJMethodDef kLooper[] = {
@@ -28106,6 +30209,8 @@ IMPL(chr_valueOf) {
     RETO(box("java/lang/Character", v));
 }
 IMPL(chr_charValue) { RETI(unbox(c->self).i); }
+static void chr_isHighSurrogate(ApakJCall *c), chr_isLowSurrogate(ApakJCall *c), chr_isSurrogate(ApakJCall *c),
+    chr_isSurrogatePair(ApakJCall *c);
 static const ApakJMethodDef kCharacter[] = {
     S("isDigit", "(C)Z", chr_isDigit), S("isLetter", "(C)Z", chr_isLetter),
     S("isLetterOrDigit", "(C)Z", chr_isLetterOrDigit), S("isAlphabetic", "(C)Z", chr_isAlphabetic),
@@ -28116,8 +30221,21 @@ static const ApakJMethodDef kCharacter[] = {
     S("toString", "(C)Ljava/lang/String;", chr_toStringC),
     S("valueOf", "(C)Ljava/lang/Character;", chr_valueOf),
     S("charCount", "(I)I", chr_charCount), S("toChars", "(I)[C", chr_toChars),
+    S("getDirectionality", "(C)B", disp_zero), S("getDirectionality", "(I)B", disp_zero),
+    S("isHighSurrogate", "(C)Z", chr_isHighSurrogate),
+    S("isLowSurrogate", "(C)Z", chr_isLowSurrogate),
+    S("isSurrogate", "(C)Z", chr_isSurrogate),
+    S("isSurrogatePair", "(CC)Z", chr_isSurrogatePair),
+    M("compareTo", "(Ljava/lang/Character;)I", chr_compareTo),
+    M("compareTo", "(Ljava/lang/Object;)I", chr_compareTo),
     M("charValue", "()C", chr_charValue), END,
 };
+IMPL(chr_isHighSurrogate) { RETZ(c->args[0].c >= 0xD800 && c->args[0].c <= 0xDBFF); }
+IMPL(chr_isLowSurrogate) { RETZ(c->args[0].c >= 0xDC00 && c->args[0].c <= 0xDFFF); }
+IMPL(chr_isSurrogate) { RETZ(c->args[0].c >= 0xD800 && c->args[0].c <= 0xDFFF); }
+IMPL(chr_isSurrogatePair) {
+    RETZ(c->args[0].c >= 0xD800 && c->args[0].c <= 0xDBFF && c->args[1].c >= 0xDC00 && c->args[1].c <= 0xDFFF);
+}
 /* ── the number types' format helpers ────────────────────────────────── */
 IMPL(int_toBinary) {
     char b[40];
@@ -28546,6 +30664,63 @@ ARR_COPYRANGE(arr_rangeShort, int16_t)
 /* Arrays.copyOfRange(Object[], int, int): the same element class as the source,
  * so a StackTraceElement[] stays one (Kotlin's Intrinsics trims a stack trace
  * this way, and the member answered null before). */
+IMPL(arr_rangeObjClass) {
+    int32_t len = 0, from = c->args[1].i, to = c->args[2].i, i, n;
+    ApakJObject **src, *out;
+    const char *cls = NULL;
+    char elem[400];
+    if (!ARG(0)) { arrNpe(c, "Arrays.copyOfRange"); return; }
+    src = (ApakJObject **)apak_jniArrayData(ARG(0), &len, NULL);
+    if (from < 0 || from > len) { apak_jniThrow(c->env, "java/lang/ArrayIndexOutOfBoundsException", "copyOfRange"); return; }
+    if (from > to) { apak_jniThrow(c->env, "java/lang/IllegalArgumentException", "copyOfRange"); return; }
+    if (ARG(3)) {
+        const char *cn = apak_jniClassName(apak_jniAsClass(ARG(3)));
+        if (cn && cn[0] == '[' && cn[1] == 'L') {
+            const char *semi = strrchr(cn, ';');
+            if (semi && semi > cn + 2 && (size_t)(semi - cn - 2) < sizeof elem) {
+                memcpy(elem, cn + 2, (size_t)(semi - cn - 2));
+                elem[semi - cn - 2] = '\0';
+                cls = elem;
+            }
+        } else if (cn && *cn && cn[0] != '[') {
+            cls = cn;
+        }
+    }
+    if (!cls) { RETO(NULL); return; }
+    n = to - from;
+    out = apak_jniNewArray('L', n, cls);
+    if (!out) return;
+    for (i = 0; src && i < n && from + i < len; i++) apak_jniArraySet(out, i, src[from + i]);
+    RETO(out);
+}
+IMPL(arr_copyObjClass) {
+    int32_t len = 0, to = c->args[1].i, i, n;
+    ApakJObject **src, *out;
+    const char *cls = NULL;
+    char elem[400];
+    if (!ARG(0)) { arrNpe(c, "Arrays.copyOf"); return; }
+    src = (ApakJObject **)apak_jniArrayData(ARG(0), &len, NULL);
+    if (to < 0) to = 0;
+    if (ARG(2)) {
+        const char *cn = apak_jniClassName(apak_jniAsClass(ARG(2)));
+        if (cn && cn[0] == '[' && cn[1] == 'L') {
+            const char *semi = strrchr(cn, ';');
+            if (semi && semi > cn + 2 && (size_t)(semi - cn - 2) < sizeof elem) {
+                memcpy(elem, cn + 2, (size_t)(semi - cn - 2));
+                elem[semi - cn - 2] = '\0';
+                cls = elem;
+            }
+        } else if (cn && *cn && cn[0] != '[') {
+            cls = cn;
+        }
+    }
+    if (!cls) { RETO(NULL); return; }
+    n = to;
+    out = apak_jniNewArray('L', n, cls);
+    if (!out) return;
+    for (i = 0; src && i < n && i < len; i++) apak_jniArraySet(out, i, src[i]);
+    RETO(out);
+}
 IMPL(arr_rangeObj) {
     int32_t len = 0, from = c->args[1].i, to = c->args[2].i, i, n;
     ApakJObject **src;
@@ -28787,6 +30962,8 @@ static const ApakJMethodDef kArrays[] = {
     S("copyOfRange", "([BII)[B", arr_rangeByte), S("copyOfRange", "([SII)[S", arr_rangeShort),
     S("copyOfRange", "([FII)[F", arr_rangeFloat), S("copyOfRange", "([DII)[D", arr_rangeDouble),
     S("copyOfRange", "([Ljava/lang/Object;II)[Ljava/lang/Object;", arr_rangeObj),
+    S("copyOfRange", "([Ljava/lang/Object;IILjava/lang/Class;)[Ljava/lang/Object;", arr_rangeObjClass),
+    S("copyOf", "([Ljava/lang/Object;ILjava/lang/Class;)[Ljava/lang/Object;", arr_copyObjClass),
     S("equals", "([I[I)Z", arr_eqInt), S("equals", "([J[J)Z", arr_eqLong),
     S("equals", "([C[C)Z", arr_eqChar), S("equals", "([Z[Z)Z", arr_eqBool),
     S("equals", "([B[B)Z", arr_eqByte), S("equals", "([S[S)Z", arr_eqShort),
@@ -28840,6 +31017,7 @@ static const ApakJMethodDef kString[] = {
       str_replaceSeq),
     M("concat", "(Ljava/lang/String;)Ljava/lang/String;", str_concat),
     M("compareTo", "(Ljava/lang/String;)I", str_compareTo),
+    M("compareTo", "(Ljava/lang/Object;)I", str_compareTo),
     M("compareToIgnoreCase", "(Ljava/lang/String;)I", str_compareToIgnoreCase),
     M("equalsIgnoreCase", "(Ljava/lang/String;)Z", str_equalsIgnoreCase),
     M("repeat", "(I)Ljava/lang/String;", str_repeat),
@@ -28925,6 +31103,8 @@ static const ApakJFieldDef kProxyTypeFields[] = {
     FS("DIRECT", "Ljava/net/Proxy$Type;"), FEND
 };
 static const ApakJFieldDef kVoidFields[] = { FS("TYPE", "Ljava/lang/Class;"), FEND };
+static const ApakJFieldDef kFilterInputStreamFields[] = { F("in", "Ljava/io/InputStream;"), FEND };
+static const ApakJFieldDef kFilterOutputStreamFields[] = { F("out", "Ljava/io/OutputStream;"), FEND };
 
 static const ApakJFieldDef kObjectStreamFields[] = { F("name", "Ljava/lang/String;"), F("type", "Ljava/lang/Class;"), F("unshared", "Z"), FEND };
 static const ApakJFieldDef kAtomicRefArrayFields[] = { F("array", "[Ljava/lang/Object;"), FEND };
@@ -29099,6 +31279,7 @@ static const ApakJMethodDef kInteger[] = {
     M("floatValue", "()F", int_floatValue), M("doubleValue", "()D", int_doubleValue),
     M("byteValue", "()B", int_byteValue), M("shortValue", "()S", int_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", int_equals), M("hashCode", "()I", int_hash),
+    M("compareTo", "(Ljava/lang/Integer;)I", int_compareTo), M("compareTo", "(Ljava/lang/Object;)I", int_compareTo),
     S("parseInt", "(Ljava/lang/String;)I", int_parse), S("parseInt", "(Ljava/lang/String;I)I", int_parseRadix),
     S("valueOf", "(Ljava/lang/String;)Ljava/lang/Integer;", int_fromText),
     S("decode", "(Ljava/lang/String;)Ljava/lang/Integer;", int_decode),
@@ -29120,6 +31301,7 @@ static const ApakJMethodDef kLong[] = {
     M("floatValue", "()F", long_floatValue), M("doubleValue", "()D", long_doubleValue),
     M("byteValue", "()B", long_byteValue), M("shortValue", "()S", long_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", long_equals), M("hashCode", "()I", long_hash),
+    M("compareTo", "(Ljava/lang/Long;)I", long_compareTo), M("compareTo", "(Ljava/lang/Object;)I", long_compareTo),
     M("toString", "()Ljava/lang/String;", long_toStringSelf),
     S("parseLong", "(Ljava/lang/String;)J", long_parse),
     S("parseLong", "(Ljava/lang/String;I)J", long_parseRadix),
@@ -29139,6 +31321,8 @@ static const ApakJMethodDef kBoolean[] = {
     S("valueOf", "(Z)Ljava/lang/Boolean;", bool_valueOf), M("<init>", "(Z)V", int_init),
     M("booleanValue", "()Z", bool_value),
     M("equals", "(Ljava/lang/Object;)Z", bool_equals), M("hashCode", "()I", bool_hash),
+    M("compareTo", "(Ljava/lang/Boolean;)I", bool_compareTo),
+    M("compareTo", "(Ljava/lang/Object;)I", bool_compareTo),
     M("toString", "()Ljava/lang/String;", bool_toStringSelf),
     S("parseBoolean", "(Ljava/lang/String;)Z", bool_parse),
     S("getBoolean", "(Ljava/lang/String;)Z", bool_getBoolean),
@@ -29174,6 +31358,7 @@ static const ApakJMethodDef kFloat[] = {
     M("doubleValue", "()D", float_doubleValue), M("byteValue", "()B", float_byteValue),
     M("shortValue", "()S", float_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", float_equals), M("hashCode", "()I", float_hash),
+    M("compareTo", "(Ljava/lang/Float;)I", float_compareTo), M("compareTo", "(Ljava/lang/Object;)I", float_compareTo),
     M("toString", "()Ljava/lang/String;", float_toStringSelf),
     S("parseFloat", "(Ljava/lang/String;)F", float_parse),
     S("toString", "(F)Ljava/lang/String;", float_toStringF),
@@ -29188,6 +31373,7 @@ static const ApakJMethodDef kDouble[] = {
     M("floatValue", "()F", double_floatValue), M("byteValue", "()B", double_byteValue),
     M("shortValue", "()S", double_shortValue),
     M("equals", "(Ljava/lang/Object;)Z", double_equals), M("hashCode", "()I", double_hash),
+    M("compareTo", "(Ljava/lang/Double;)I", double_compareTo), M("compareTo", "(Ljava/lang/Object;)I", double_compareTo),
     M("toString", "()Ljava/lang/String;", double_toStringSelf),
     S("parseDouble", "(Ljava/lang/String;)D", double_parse),
     S("toString", "(D)Ljava/lang/String;", double_toStringD),
@@ -29238,7 +31424,11 @@ IMPL(sys_getenvAll) {
         char *name;
         ApakJObject *k, *v, *old;
         if (!eq || eq == environ[i]) continue;
-        name = strndup(environ[i], (size_t)(eq - environ[i]));
+        {
+            size_t _n = (size_t)(eq - environ[i]);
+            name = (char *)malloc(_n + 1);
+            if (name) { memcpy(name, environ[i], _n); name[_n] = 0; }
+        }
         if (!name) continue;
         k = apak_jniNewString(name);
         free(name);
@@ -29346,6 +31536,7 @@ static const ApakJMethodDef kFile[] = {
     M("getParent", "()Ljava/lang/String;", file_parent), M("getParentFile", "()Ljava/io/File;", file_parentFile),
     M("exists", "()Z", file_exists), M("isDirectory", "()Z", file_isDir), M("isFile", "()Z", file_isFile),
     M("canRead", "()Z", file_exists), M("canWrite", "()Z", file_exists), M("length", "()J", file_length),
+    M("lastModified", "()J", file_lastModified),
     M("mkdirs", "()Z", file_mkdirs), M("mkdir", "()Z", file_mkdirs), M("delete", "()Z", file_delete),
     M("renameTo", "(Ljava/io/File;)Z", file_renameTo),
     M("createNewFile", "()Z", file_createNewFile),
@@ -29407,23 +31598,24 @@ static void bufWrite(BufData *b, int32_t at, int n, uint32_t v, int little) {
 static int bufCheck(BufData *b, int32_t n) { return b && n >= 0 && b->pos + n <= b->lim; }
 IMPL(buf_capacity) { BufData *b = bufData(c->self); RETI(b ? b->cap : 0); }
 IMPL(buf_position) { BufData *b = bufData(c->self); RETI(b ? b->pos : 0); }
-IMPL(buf_position_set) { BufData *b = bufData(c->self); if (b) b->pos = c->args[0].i < 0 ? 0 : (c->args[0].i > b->lim ? b->lim : c->args[0].i); }
+IMPL(buf_position_set) { BufData *b = bufData(c->self); if (b) b->pos = c->args[0].i < 0 ? 0 : (c->args[0].i > b->lim ? b->lim : c->args[0].i); RETO(c->self); }
 IMPL(buf_limit) { BufData *b = bufData(c->self); RETI(b ? b->lim : 0); }
-IMPL(buf_limit_set) { BufData *b = bufData(c->self); if (b) { b->lim = c->args[0].i < 0 ? 0 : (c->args[0].i > b->cap ? b->cap : c->args[0].i); if (b->pos > b->lim) b->pos = b->lim; } }
+IMPL(buf_limit_set) { BufData *b = bufData(c->self); if (b) { b->lim = c->args[0].i < 0 ? 0 : (c->args[0].i > b->cap ? b->cap : c->args[0].i); if (b->pos > b->lim) b->pos = b->lim; } RETO(c->self); }
 IMPL(buf_remaining) { BufData *b = bufData(c->self); RETI(b ? b->lim - b->pos : 0); }
 IMPL(buf_hasRemaining) { BufData *b = bufData(c->self); RETZ(b && b->pos < b->lim); }
-IMPL(buf_flip) { BufData *b = bufData(c->self); if (b) { b->lim = b->pos; b->pos = 0; b->mark = -1; } }
-IMPL(buf_rewind) { BufData *b = bufData(c->self); if (b) { b->pos = 0; b->mark = -1; } }
-IMPL(buf_clear) { BufData *b = bufData(c->self); if (b) { b->pos = 0; b->lim = b->cap; b->mark = -1; } }
-IMPL(buf_mark) { BufData *b = bufData(c->self); if (b) b->mark = b->pos; }
-IMPL(buf_reset) { BufData *b = bufData(c->self); if (b && b->mark >= 0) b->pos = b->mark; }
+IMPL(buf_flip) { BufData *b = bufData(c->self); if (b) { b->lim = b->pos; b->pos = 0; b->mark = -1; } RETO(c->self); }
+IMPL(buf_rewind) { BufData *b = bufData(c->self); if (b) { b->pos = 0; b->mark = -1; } RETO(c->self); }
+IMPL(buf_clear) { BufData *b = bufData(c->self); if (b) { b->pos = 0; b->lim = b->cap; b->mark = -1; } RETO(c->self); }
+IMPL(buf_mark) { BufData *b = bufData(c->self); if (b) b->mark = b->pos; RETO(c->self); }
+IMPL(buf_reset) { BufData *b = bufData(c->self); if (b && b->mark >= 0) b->pos = b->mark; RETO(c->self); }
 IMPL(buf_compact) {
     BufData *b = bufData(c->self);
     int32_t n;
-    if (!b) return;
+    if (!b) { RETO(c->self); return; }
     n = b->lim - b->pos;
     if (n > 0) memmove(b->data, b->data + b->pos, (size_t)n);
     b->pos = n; b->lim = b->cap; b->mark = -1;
+    RETO(c->self);
 }
 IMPL(buf_get) {
     BufData *b = bufData(c->self);
@@ -29442,22 +31634,24 @@ IMPL(buf_get_bytes) {
     int32_t len = c->nargs > 2 ? c->args[2].i : (a ? apak_jniArrayCount(a) : 0);
     int32_t alen = 0;
     void *ad;
-    if (!b || !a || !bufCheck(b, len)) { RETI(-1); return; }
+    if (!b || !a || !bufCheck(b, len)) { RETO(NULL); return; }
     ad = apak_jniArrayData(a, &alen, NULL);
-    if (!ad || off < 0 || len < 0 || off + len > alen) { RETI(-1); return; }
+    if (!ad || off < 0 || len < 0 || off + len > alen) { RETO(NULL); return; }
     memcpy((unsigned char *)ad + off, b->data + b->pos, (size_t)len);
     b->pos += len;
-    RETI(len);
+    RETO(c->self);
 }
 IMPL(buf_put) {
     BufData *b = bufData(c->self);
-    if (!bufCheck(b, 1)) return;
+    if (!bufCheck(b, 1)) { RETO(c->self); return; }
     b->data[b->pos++] = (unsigned char)c->args[0].i;
+    RETO(c->self);
 }
 IMPL(buf_put_abs) {
     BufData *b = bufData(c->self);
     int32_t i = c->args[0].i;
     if (b && i >= 0 && i < b->cap) b->data[i] = (unsigned char)c->args[1].i;
+    RETO(c->self);
 }
 IMPL(buf_put_bytes) {
     BufData *b = bufData(c->self);
@@ -29466,20 +31660,22 @@ IMPL(buf_put_bytes) {
     int32_t len = c->nargs > 2 ? c->args[2].i : (a ? apak_jniArrayCount(a) : 0);
     int32_t alen = 0;
     void *ad;
-    if (!b || !a || !bufCheck(b, len)) return;
+    if (!b || !a || !bufCheck(b, len)) { RETO(c->self); return; }
     ad = apak_jniArrayData(a, &alen, NULL);
-    if (!ad || off < 0 || len < 0 || off + len > alen) return;
+    if (!ad || off < 0 || len < 0 || off + len > alen) { RETO(c->self); return; }
     memcpy(b->data + b->pos, (unsigned char *)ad + off, (size_t)len);
     b->pos += len;
+    RETO(c->self);
 }
 IMPL(buf_put_buffer) {
     BufData *b = bufData(c->self), *s = bufData(ARG(0));
     int32_t n;
-    if (!b || !s) return;
+    if (!b || !s) { RETO(c->self); return; }
     n = s->lim - s->pos;
-    if (!bufCheck(b, n)) return;
+    if (!bufCheck(b, n)) { RETO(c->self); return; }
     memcpy(b->data + b->pos, s->data + s->pos, (size_t)n);
     b->pos += n; s->pos = s->lim;
+    RETO(c->self);
 }
 #define BUF_GET_INT(name, n) \
     IMPL(name) { BufData *b = bufData(c->self); int32_t at = c->nargs ? c->args[0].i : (b ? b->pos : 0); \
@@ -29490,11 +31686,11 @@ IMPL(buf_put_buffer) {
 #define BUF_PUT_INT(name, n) \
     IMPL(name) { BufData *b = bufData(c->self); int32_t at = c->nargs > 1 ? c->args[0].i : (b ? b->pos : 0); \
         uint32_t v = (uint32_t)(c->nargs > 1 ? c->args[1].i : c->args[0].i); bufWrite(b, at, n, v, b ? b->little : 0); \
-        if (b && c->nargs == 1) b->pos += n; }
+        if (b && c->nargs == 1) b->pos += n; RETO(c->self); }
 #define BUF_PUT_LONG(name, n) \
     IMPL(name) { BufData *b = bufData(c->self); int32_t at = c->nargs > 1 ? c->args[0].i : (b ? b->pos : 0); \
         uint64_t v = (uint64_t)(c->nargs > 1 ? c->args[1].j : c->args[0].j); bufWrite(b, at, n, (uint32_t)v, b ? b->little : 0); \
-        if (b && c->nargs == 1) b->pos += n; }
+        if (b && c->nargs == 1) b->pos += n; RETO(c->self); }
 BUF_GET_INT(buf_getShort, 2)
 BUF_GET_INT(buf_getChar, 2)
 BUF_GET_INT(buf_getInt, 4)
@@ -29588,6 +31784,11 @@ static const ApakJMethodDef kByteOrder[] = {
     M("equals", "(Ljava/lang/Object;)Z", byteOrder_equals),
     M("hashCode", "()I", byteOrder_hashCode), END,
 };
+static const ApakJFieldDef kMapModeFields[] = {
+    FS("READ_ONLY", "Ljava/nio/channels/FileChannel$MapMode;"),
+    FS("READ_WRITE", "Ljava/nio/channels/FileChannel$MapMode;"),
+    FS("PRIVATE", "Ljava/nio/channels/FileChannel$MapMode;"), FEND,
+};
 static const ApakJMethodDef kBuffer[] = {
     M("capacity", "()I", buf_capacity), M("position", "()I", buf_position),
     M("position", "(I)Ljava/nio/Buffer;", buf_position_set),
@@ -29628,7 +31829,10 @@ static const ApakJMethodDef kBuffer[] = {
     S("wrap", "([B)Ljava/nio/ByteBuffer;", buf_wrap),
     S("wrap", "([BII)Ljava/nio/ByteBuffer;", buf_wrap),
     S("allocate", "(I)Ljava/nio/ByteBuffer;", buf_allocate),
-    S("allocateDirect", "(I)Ljava/nio/ByteBuffer;", buf_allocateDirect), END,
+    S("allocateDirect", "(I)Ljava/nio/ByteBuffer;", buf_allocateDirect),
+    M("load", "()Ljava/nio/MappedByteBuffer;", obj_ret_self),
+    M("force", "()Ljava/nio/MappedByteBuffer;", obj_ret_self),
+    M("isLoaded", "()Z", act_true), END,
 };
 /* ── java.nio.file: Path, Paths, Files, FileSystem ──────────────────
  * Android apps use NIO for file metadata and directory walks. A Path here is
@@ -30614,6 +32818,7 @@ static const ApakJMethodDef kPackageManager[] = {
     M("getPackageInfo",
       "(Ljava/lang/String;Landroid/content/pm/PackageManager$PackageInfoFlags;)Landroid/content/pm/PackageInfo;",
       pm_getPackageInfo),
+    M("getPackageArchiveInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", pm_getPackageInfo),
     M("getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;",
       pm_getActivityInfo),
     M("getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;", pm_getApplicationInfo),
@@ -30645,7 +32850,9 @@ static const ApakJMethodDef kPackageManager[] = {
     M("getProviderInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ProviderInfo;", pm_getProviderInfo),
     M("getProviderInfo",
       "(Landroid/content/ComponentName;Landroid/content/pm/PackageManager$ComponentInfoFlags;)Landroid/content/pm/ProviderInfo;",
-      pm_getProviderInfo), END,
+      pm_getProviderInfo),
+    M("getComponentEnabledSetting", "(Landroid/content/ComponentName;)I", obj_zero),
+    M("setComponentEnabledSetting", "(Landroid/content/ComponentName;II)V", obj_noop_v), END,
 };
 static const ApakJFieldDef kPackageInfoFields[] = {
     F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
@@ -30989,7 +33196,9 @@ static const ApakJMethodDef kDisplay[] = {
     M("getMetrics", "(Landroid/util/DisplayMetrics;)V", disp_metrics),
     M("getRealMetrics", "(Landroid/util/DisplayMetrics;)V", disp_metrics),
     M("getSize", "(Landroid/graphics/Point;)V", disp_size), M("getRealSize", "(Landroid/graphics/Point;)V", disp_size),
-    M("getSupportedRefreshRates", "()[F", disp_rates), END,
+    M("getSupportedRefreshRates", "()[F", disp_rates),
+    M("getCutout", "()Landroid/view/DisplayCutout;", ret_null),
+    M("getMode", "()Landroid/view/Display$Mode;", ret_null), END,
 };
 static const ApakJMethodDef kPoint[] = { M("<init>", "()V", obj_noop), M("<init>", "(II)V", point_init2), END };
 static const ApakJFieldDef kPointFields[] = { F("x", "I"), F("y", "I"), FEND };
@@ -31993,6 +34202,8 @@ IMPL(sla_setState) {
 IMPL(sla_jump) { slaApply(slaOf(c->self, 1)); }
 IMPL(executor_execute) {
     ApakJObject *r = ARG(0);
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[exec] executor_execute %s\n", r ? apak_jniObjectClassName(r) : "(null)");
     if (!r) return;
     apak_jniCallMethod(apak_jniMainEnv(), r, "run", "()V", NULL, NULL);
 }
@@ -32369,6 +34580,7 @@ static const ApakJMethodDef kView[] = {
     M("getLeft", "()I", view_left), M("getTop", "()I", view_top),
     M("getRight", "()I", view_right), M("getBottom", "()I", view_bottom),
     M("getRootView", "()Landroid/view/View;", view_self), M("requestFocus", "()Z", act_true),
+    M("hasFocus", "()Z", act_true), M("isFocused", "()Z", act_false),
     M("getContext", "()Landroid/content/Context;", view_context), M("post", "(Ljava/lang/Runnable;)Z", view_post),
     M("setBackgroundColor", "(I)V", view_setBgColor), M("setBackgroundResource", "(I)V", view_setBackgroundResource),
     M("setPadding", "(IIII)V", view_setPadding), M("setVisibility", "(I)V", view_setVisibility),
@@ -32395,6 +34607,10 @@ static const ApakJMethodDef kView[] = {
     M("setOnClickListener", "(Landroid/view/View$OnClickListener;)V", view_setOnClick),
     M("setOnLongClickListener", "(Landroid/view/View$OnLongClickListener;)V", obj_noop),
     M("setOnFocusChangeListener", "(Landroid/view/View$OnFocusChangeListener;)V", obj_noop),
+    M("getOnFocusChangeListener", "()Landroid/view/View$OnFocusChangeListener;", ret_null),
+    M("setTextDirection", "(I)V", obj_noop), M("getTextDirection", "()I", disp_zero),
+    M("onSizeChanged", "(IIII)V", obj_noop),
+    M("setLayerType", "(ILandroid/graphics/Paint;)V", obj_noop),
     M("setOnKeyListener", "(Landroid/view/View$OnKeyListener;)V", obj_noop),
     M("getViewTreeObserver", "()Landroid/view/ViewTreeObserver;", view_viewTreeObserver),
     M("removeCallbacks", "(Ljava/lang/Runnable;)Z", act_true),
@@ -32480,9 +34696,17 @@ IMPL(conststate_newDrawable) {
     RETO(st && st->drawable ? apak_jniRetain(st->drawable) : NULL);
 }
 static const ApakJMethodDef kBitmap[] = {
+    S("createBitmap", "(Landroid/graphics/Bitmap;IIII)Landroid/graphics/Bitmap;", bitmap_crop),
+    S("createBitmap", "(Landroid/graphics/Bitmap;IIIILandroid/graphics/Matrix;Z)Landroid/graphics/Bitmap;", bitmap_crop),
+    S("createBitmap", "(Landroid/graphics/Bitmap;)Landroid/graphics/Bitmap;", bitmap_copy),
+    S("createScaledBitmap", "(Landroid/graphics/Bitmap;IIZ)Landroid/graphics/Bitmap;", bitmap_createScaled),
+    M("getByteCount", "()I", bitmap_getByteCount), M("getAllocationByteCount", "()I", bitmap_getByteCount),
+    M("getRowBytes", "()I", bitmap_getRowBytes), M("isMutable", "()Z", act_true),
+    M("hasAlpha", "()Z", act_true), M("prepareToDraw", "()V", obj_noop),
+    M("getDensity", "()I", disp_zero), M("setDensity", "(I)V", obj_noop),
     S("createBitmap", "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
     S("createBitmap", "([IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
-    S("createBitmap", "(IIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
+    S("createBitmap", "([IIIIILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", bitmap_createBitmap),
     M("getWidth", "()I", bitmap_getWidth), M("getHeight", "()I", bitmap_getHeight),
     M("getIntrinsicWidth", "()I", bitmap_getWidth), M("getIntrinsicHeight", "()I", bitmap_getHeight),
     M("getBounds", "()Landroid/graphics/Rect;", bitmap_bounds),
@@ -32494,7 +34718,11 @@ static const ApakJMethodDef kBitmap[] = {
     M("getPixel", "(II)I", bitmap_getPixel), M("setPixel", "(III)V", bitmap_setPixel),
     M("eraseColor", "(I)V", bitmap_eraseColor),
     M("recycle", "()V", bitmap_recycle), M("isRecycled", "()Z", bitmap_isRecycled),
-    M("getConfig", "()Landroid/graphics/Bitmap$Config;", ret_null),
+    M("reconfigure", "(IILandroid/graphics/Bitmap$Config;)V", bitmap_reconfigure),
+    M("setPremultiplied", "(Z)V", obj_noop),
+    M("getConfig", "()Landroid/graphics/Bitmap$Config;", bitmap_getConfig),
+    M("compress", "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z", bitmap_compress),
+    M("setHasAlpha", "(Z)V", obj_noop), M("hasAlpha", "()Z", act_true),
     M("copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", bitmap_copyPixelsToBuffer),
     M("copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V", bitmap_copyPixelsFromBuffer),
     M("getConstantState", "()Landroid/graphics/drawable/Drawable$ConstantState;", draw_getConstantState),
@@ -32505,15 +34733,19 @@ static const ApakJMethodDef kBitmap[] = {
     M("<init>", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kCanvas[] = {
-    M("<init>", "()V", obj_noop),
-    M("<init>", "(Landroid/graphics/Bitmap;)V", obj_noop),
+    M("<init>", "()V", canvas_init0),
+    M("<init>", "(Landroid/graphics/Bitmap;)V", canvas_initBitmap),
+    M("setBitmap", "(Landroid/graphics/Bitmap;)V", canvas_setBitmap),
     M("drawColor", "(I)V", canvas_drawColor),
     M("drawRect", "(FFFFLandroid/graphics/Paint;)V", canvas_drawRectFloats),
     M("drawRect", "(FFFFI)V", canvas_drawRectFloatsColor),
     M("drawRect", "(Landroid/graphics/Rect;Landroid/graphics/Paint;)V", canvas_drawRectRect),
     M("drawRect", "(Landroid/graphics/RectF;Landroid/graphics/Paint;)V", canvas_drawRectRectF),
-    M("drawBitmap", "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V", canvas_drawBitmap),
-    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Rect;Landroid/graphics/Paint;)V", canvas_drawBitmap),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V", canvas_drawBitmapXY),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Matrix;Landroid/graphics/Paint;)V", canvas_drawBitmapMatrix),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/Rect;Landroid/graphics/Paint;)V", canvas_drawBitmapRects),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V", canvas_drawBitmapRects),
+    M("drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/RectF;Landroid/graphics/RectF;Landroid/graphics/Paint;)V", canvas_drawBitmapRects),
     M("drawText", "(Ljava/lang/String;FFLandroid/graphics/Paint;)V", canvas_drawText),
     M("drawLine", "(FFFFLandroid/graphics/Paint;)V", canvas_drawLine),
     M("drawCircle", "(FFFLandroid/graphics/Paint;)V", canvas_drawCircle),
@@ -32590,6 +34822,8 @@ static const ApakJFieldDef kBitmapConfigFields[] = {
 };
 static void defineBitmapConfigs(void) {
     static const char *const names[6] = {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE"};
+    static const char *const tnames[3] = {"CLAMP", "REPEAT", "MIRROR"};
+    static const char *const cnames[3] = {"JPEG", "PNG", "WEBP"};
     int i;
     for (i = 0; i < 6; i++) {
         ApakJValue a[2], r, v;
@@ -32604,7 +34838,111 @@ static void defineBitmapConfigs(void) {
         v.l = c;
         apak_jniStaticSet("android/graphics/Bitmap$Config", names[i], v);
     }
+    for (i = 0; i < 3; i++) {
+        ApakJValue a[2], r, v;
+        ApakJObject *t = apak_jniNewInstance("android/graphics/Shader$TileMode");
+        if (t) {
+            memset(a, 0, sizeof a); memset(&r, 0, sizeof r);
+            a[0].l = apak_jniNewString(tnames[i]); a[1].i = i;
+            apak_jniCallMethod(apak_jniMainEnv(), t, "<init>", "(Ljava/lang/String;I)V", a, &r);
+            memset(&v, 0, sizeof v); v.l = t;
+            apak_jniStaticSet("android/graphics/Shader$TileMode", tnames[i], v);
+        }
+        t = apak_jniNewInstance("android/graphics/Bitmap$CompressFormat");
+        if (t) {
+            memset(a, 0, sizeof a); memset(&r, 0, sizeof r);
+            a[0].l = apak_jniNewString(cnames[i]); a[1].i = i;
+            apak_jniCallMethod(apak_jniMainEnv(), t, "<init>", "(Ljava/lang/String;I)V", a, &r);
+            memset(&v, 0, sizeof v); v.l = t;
+            apak_jniStaticSet("android/graphics/Bitmap$CompressFormat", cnames[i], v);
+        }
+    }
 }
+static ApakJObject *enumArrayOfStatics(const char *cls, const char *const *names, int n) {
+    ApakJObject *arr = apak_jniNewArray('L', n, cls);
+    int i;
+    for (i = 0; arr && i < n; i++) {
+        ApakJValue v;
+        memset(&v, 0, sizeof v);
+        if (apak_jniStaticGet(cls, names[i], &v) == 0 && v.l) apak_jniArraySet(arr, i, v.l);
+    }
+    return arr;
+}
+static void enumValueOfStatics(ApakJCall *c, const char *cls, const char *const *names, int n) {
+    const char *name = ARGS(0);
+    int i;
+    for (i = 0; i < n; i++)
+        if (name && strcmp(name, names[i]) == 0) {
+            ApakJValue v;
+            memset(&v, 0, sizeof v);
+            if (apak_jniStaticGet(cls, names[i], &v) == 0 && v.l) {
+                c->ret.l = v.l;
+                return;
+            }
+        }
+    apak_jniThrow(c->env, "java/lang/IllegalArgumentException", name ? name : "no enum constant");
+    c->ret.l = NULL;
+}
+IMPL(bmconfig_values) {
+    static const char *const names[6] = {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE"};
+    RETO(enumArrayOfStatics("android/graphics/Bitmap$Config", names, 6));
+}
+IMPL(bmconfig_valueOf) {
+    static const char *const names[6] = {"ALPHA_8", "RGB_565", "ARGB_4444", "ARGB_8888", "RGBA_F16", "HARDWARE"};
+    enumValueOfStatics(c, "android/graphics/Bitmap$Config", names, 6);
+}
+IMPL(tilemode_values) {
+    static const char *const names[3] = {"CLAMP", "REPEAT", "MIRROR"};
+    RETO(enumArrayOfStatics("android/graphics/Shader$TileMode", names, 3));
+}
+IMPL(tilemode_valueOf) {
+    static const char *const names[3] = {"CLAMP", "REPEAT", "MIRROR"};
+    enumValueOfStatics(c, "android/graphics/Shader$TileMode", names, 3);
+}
+IMPL(compress_values) {
+    static const char *const names[3] = {"JPEG", "PNG", "WEBP"};
+    RETO(enumArrayOfStatics("android/graphics/Bitmap$CompressFormat", names, 3));
+}
+IMPL(compress_valueOf) {
+    static const char *const names[3] = {"JPEG", "PNG", "WEBP"};
+    enumValueOfStatics(c, "android/graphics/Bitmap$CompressFormat", names, 3);
+}
+static const ApakJFieldDef kTileModeFields[] = {
+    FS("CLAMP", "Landroid/graphics/Shader$TileMode;"), FS("REPEAT", "Landroid/graphics/Shader$TileMode;"),
+    FS("MIRROR", "Landroid/graphics/Shader$TileMode;"), FEND,
+};
+static const ApakJFieldDef kCompressFormatFields[] = {
+    FS("JPEG", "Landroid/graphics/Bitmap$CompressFormat;"), FS("PNG", "Landroid/graphics/Bitmap$CompressFormat;"),
+    FS("WEBP", "Landroid/graphics/Bitmap$CompressFormat;"), FEND,
+};
+static const ApakJMethodDef kBitmapConfig[] = {
+    S("values", "()[Landroid/graphics/Bitmap$Config;", bmconfig_values),
+    S("valueOf", "(Ljava/lang/String;)Landroid/graphics/Bitmap$Config;", bmconfig_valueOf), END,
+};
+static const ApakJMethodDef kTileMode[] = {
+    S("values", "()[Landroid/graphics/Shader$TileMode;", tilemode_values),
+    S("valueOf", "(Ljava/lang/String;)Landroid/graphics/Shader$TileMode;", tilemode_valueOf), END,
+};
+static const ApakJMethodDef kCompressFormat[] = {
+    S("values", "()[Landroid/graphics/Bitmap$CompressFormat;", compress_values),
+    S("valueOf", "(Ljava/lang/String;)Landroid/graphics/Bitmap$CompressFormat;", compress_valueOf), END,
+};
+static const ApakJMethodDef kLinearGradient[] = {
+    M("<init>", "(FFFFIILandroid/graphics/Shader$TileMode;)V", obj_noop),
+    M("<init>", "(FFFFFF)V", obj_noop),
+    M("<init>", "(FFFFFFFFI[I[F)V", obj_noop),
+    M("setLocalMatrix", "(Landroid/graphics/Matrix;)V", obj_noop), END,
+};
+static const ApakJMethodDef kTimeAnimator[] = {
+    M("<init>", "()V", obj_noop), M("setTimeListener", "(Landroid/animation/TimeAnimator$TimeListener;)V", obj_noop),
+    M("setTimeListener", "(Landroid/animation/Animator$AnimatorListener;)V", obj_noop),
+    M("setStartDelay", "(J)V", obj_noop), M("start", "()V", obj_noop), M("end", "()V", obj_noop),
+    M("cancel", "()V", obj_noop), M("isStarted", "()Z", act_false), M("isRunning", "()Z", act_false),
+    M("addListener", "(Landroid/animation/Animator$AnimatorListener;)V", obj_noop),
+    M("removeListener", "(Landroid/animation/Animator$AnimatorListener;)V", obj_noop),
+    M("removeAllListeners", "()V", obj_noop), M("setDuration", "(J)Landroid/animation/Animator;", obj_ret_self),
+    M("setCurrentPlayTime", "(J)V", obj_noop), M("reverse", "()V", obj_noop), END,
+};
 static const ApakJFieldDef kPaintCapFields[] = {
     FS("BUTT", "Landroid/graphics/Paint$Cap;"), FS("ROUND", "Landroid/graphics/Paint$Cap;"),
     FS("SQUARE", "Landroid/graphics/Paint$Cap;"), FEND,
@@ -32705,8 +35043,27 @@ IMPL(viewGroup_getChildAt) {
     child = (RtViewGroup *)g->children[i];
     RETO(child ? (ApakJObject *)child->owner : NULL);
 }
+IMPL(viewGroup_indexOfChild) {
+    RtViewGroup *g = jview_get(c->self);
+    ApakJObject *child = ARG(0);
+    int i;
+    if (!g || !child) {
+        RETI(-1);
+        return;
+    }
+    for (i = 0; i < g->childCount; i++) {
+        RtViewGroup *ch = (RtViewGroup *)g->children[i];
+        if (ch && (ApakJObject *)ch->owner == child) {
+            RETI(i);
+            return;
+        }
+    }
+    RETI(-1);
+}
 static const ApakJMethodDef kViewGroup[] = {
     M("getOverlay", "()Landroid/view/ViewGroupOverlay;", view_getOverlay),
+    M("indexOfChild", "(Landroid/view/View;)I", viewGroup_indexOfChild),
+    M("setTransitionGroup", "(Z)V", obj_noop), M("isTransitionGroup", "()Z", act_false),
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("addView", "(Landroid/view/View;)V", view_addView),
     M("addView", "(Landroid/view/View;I)V", view_addViewIndex),
@@ -33452,9 +35809,120 @@ static const ApakJMethodDef kDrawable[] = {
     M("setState", "([I)Z", draw_setState), M("getState", "()[I", draw_getState),
     M("jumpToCurrentState", "()V", obj_noop), END,
 };
+static void bdrawable_free(void *p) {
+    if (p) apak_jniRelease((ApakJObject *)p);
+}
+IMPL(bdrawable_init_bmp) {
+    ApakJObject *bm = ARG(0);
+    if (bm) apak_jniSetPayload(c->self, apak_jniRetain(bm), bdrawable_free);
+}
+IMPL(bdrawable_init_res_bmp) {
+    ApakJObject *bm = c->nargs > 1 ? ARG(1) : NULL;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] bdrawable_init_res_bmp self=%p bm=%p nargs=%d\n", (void *)(intptr_t)c->self ? (void *)c->self : NULL, bm ? (void *)bm : NULL, (int)c->nargs);
+    if (bm) apak_jniSetPayload(c->self, apak_jniRetain(bm), bdrawable_free);
+}
+IMPL(bdrawable_init_bmp_dbg) {
+    ApakJObject *bm = ARG(0);
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] bdrawable_init_bmp bm=%p\n", bm ? (void *)bm : NULL);
+    if (bm) apak_jniSetPayload(c->self, apak_jniRetain(bm), bdrawable_free);
+}
+IMPL(bdrawable_getBitmap) { RETO((ApakJObject *)apak_jniPayload(c->self)); }
 static const ApakJMethodDef kBitmapDrawable[] = {
-    M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/Bitmap;)V", obj_noop),
-    M("getBitmap", "()Landroid/graphics/Bitmap;", ret_null), END,
+    M("<init>", "()V", obj_noop), M("<init>", "(Landroid/graphics/Bitmap;)V", bdrawable_init_bmp),
+    M("<init>", "(Landroid/content/res/Resources;Landroid/graphics/Bitmap;)V", bdrawable_init_res_bmp),
+    M("getBitmap", "()Landroid/graphics/Bitmap;", bdrawable_getBitmap),
+    M("setTargetDensity", "(Landroid/util/DisplayMetrics;)V", obj_noop),
+    M("setTargetDensity", "(I)V", obj_noop), M("setFilterBitmap", "(Z)V", obj_noop),
+    M("setAntiAlias", "(Z)V", obj_noop), END,
+};
+static const ApakJFieldDef kBitmapOptionsFields[] = {
+    F("inJustDecodeBounds", "Z"), F("outWidth", "I"), F("outHeight", "I"),
+    F("outMimeType", "Ljava/lang/String;"), F("inSampleSize", "I"), F("inPreferredConfig", "Landroid/graphics/Bitmap$Config;"),
+    F("outConfig", "Landroid/graphics/Bitmap$Config;"), F("inMutable", "Z"), F("inDither", "Z"),
+    F("inScaled", "Z"), F("inDensity", "I"), F("inTargetDensity", "I"), F("inScreenDensity", "I"),
+    F("inPremultiplied", "Z"), F("inPurgeable", "Z"), F("inInputShareable", "Z"),
+    F("inPreferQualityOverSpeed", "Z"), F("outColorSpace", "Landroid/graphics/ColorSpace;"),
+    F("inPreferredColorSpace", "Landroid/graphics/ColorSpace;"),
+    F("inTempStorage", "[B"), F("inBitmap", "Landroid/graphics/Bitmap;"), FEND,
+};
+static const ApakJFieldDef kColorSpaceNamedFields[] = {
+    FS("SRGB", "Landroid/graphics/ColorSpace$Named;"),
+    FS("LINEAR_SRGB", "Landroid/graphics/ColorSpace$Named;"),
+    FS("EXTENDED_SRGB", "Landroid/graphics/ColorSpace$Named;"),
+    FS("DISPLAY_P3", "Landroid/graphics/ColorSpace$Named;"),
+    FS("ACES", "Landroid/graphics/ColorSpace$Named;"),
+    FS("ACES_CG", "Landroid/graphics/ColorSpace$Named;"),
+    FS("ADOBE_RGB", "Landroid/graphics/ColorSpace$Named;"),
+    FS("DCI_P3", "Landroid/graphics/ColorSpace$Named;"),
+    FS("PRO_PHOTO_RGB", "Landroid/graphics/ColorSpace$Named;"),
+    FS("BT2020", "Landroid/graphics/ColorSpace$Named;"),
+    FS("BT709", "Landroid/graphics/ColorSpace$Named;"),
+    FS("XYZ", "Landroid/graphics/ColorSpace$Named;"),
+    FS("NTSC_1953", "Landroid/graphics/ColorSpace$Named;"),
+    FS("SMPTE_C", "Landroid/graphics/ColorSpace$Named;"), FEND,
+};
+IMPL(colorspace_get) { RETO(apak_jniNewInstance("android/graphics/ColorSpace")); }
+static const ApakJMethodDef kColorSpace[] = {
+    S("get", "(Landroid/graphics/ColorSpace$Named;)Landroid/graphics/ColorSpace;", colorspace_get),
+    M("getId", "()I", disp_zero), M("getModel", "()I", disp_zero), END,
+};
+IMPL(mmr_setDataSource) { (void)c; }
+IMPL(mmr_extractMetadata) {
+    int key = c->nargs ? (int)c->args[0].i : 0;
+    switch (key) {
+    case 9: RETS("1000"); break;
+    case 4: RETS("1280"); break;
+    case 5: RETS("720"); break;
+    case 12: RETS("yes"); break;
+    case 13: RETS("no"); break;
+    case 10: RETS("video/mp4"); break;
+    default: RETS("0"); break;
+    }
+}
+IMPL(mmr_getFrameAtTime) { RETO(NULL); }
+IMPL(mmr_release) { (void)c; }
+static const ApakJMethodDef kMediaMetadataRetriever[] = {
+    M("<init>", "()V", obj_noop),
+    M("setDataSource", "(Landroid/content/Context;Landroid/net/Uri;)V", mmr_setDataSource),
+    M("setDataSource", "(Ljava/lang/String;)V", mmr_setDataSource),
+    M("setDataSource", "(Ljava/io/FileDescriptor;)V", mmr_setDataSource),
+    M("setDataSource", "(Landroid/media/MediaDataSource;)V", mmr_setDataSource),
+    M("extractMetadata", "(I)Ljava/lang/String;", mmr_extractMetadata),
+    M("getFrameAtTime", "(J)Landroid/graphics/Bitmap;", mmr_getFrameAtTime),
+    M("getFrameAtTime", "(JI)Landroid/graphics/Bitmap;", mmr_getFrameAtTime),
+    M("getFrameAtTime", "(JII)Landroid/graphics/Bitmap;", mmr_getFrameAtTime),
+    M("getScaledFrameAtTime", "(JIII)Landroid/graphics/Bitmap;", mmr_getFrameAtTime),
+    M("release", "()V", mmr_release), END,
+};
+static void defineMapModesAndColorSpaces(void) {
+    static const char *const modes[3] = {"READ_ONLY", "READ_WRITE", "PRIVATE"};
+    static const char *const spaces[14] = {"SRGB", "LINEAR_SRGB", "EXTENDED_SRGB", "DISPLAY_P3",
+        "ACES", "ACES_CG", "ADOBE_RGB", "DCI_P3", "PRO_PHOTO_RGB", "BT2020", "BT709",
+        "XYZ", "NTSC_1953", "SMPTE_C"};
+    int i;
+    for (i = 0; i < 3; i++) {
+        ApakJValue a[2], r, v;
+        ApakJObject *m = apak_jniNewInstance("java/nio/channels/FileChannel$MapMode");
+        if (!m) continue;
+        memset(a, 0, sizeof a); memset(&r, 0, sizeof r);
+        a[0].l = apak_jniNewString(modes[i]); a[1].i = i;
+        apak_jniCallMethod(apak_jniMainEnv(), m, "<init>", "(Ljava/lang/String;I)V", a, &r);
+        memset(&v, 0, sizeof v); v.l = m;
+        apak_jniStaticSet("java/nio/channels/FileChannel$MapMode", modes[i], v);
+    }
+    for (i = 0; i < 14; i++) {
+        ApakJValue a[2], r, v;
+        ApakJObject *s = apak_jniNewInstance("android/graphics/ColorSpace$Named");
+        if (!s) continue;
+        memset(a, 0, sizeof a); memset(&r, 0, sizeof r);
+        a[0].l = apak_jniNewString(spaces[i]); a[1].i = i;
+        apak_jniCallMethod(apak_jniMainEnv(), s, "<init>", "(Ljava/lang/String;I)V", a, &r);
+        memset(&v, 0, sizeof v); v.l = s;
+        apak_jniStaticSet("android/graphics/ColorSpace$Named", spaces[i], v);
+    }
+}
+static const ApakJMethodDef kBitmapOptions[] = {
+    M("<init>", "()V", obj_noop), M("requestCancelDecode", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kConstantState[] = {
     M("newDrawable", "()Landroid/graphics/drawable/Drawable;", conststate_newDrawable), END,
@@ -33884,6 +36352,284 @@ IMPL(res_getColorStateList) {
 }
 IMPL(res_getColorStateList_theme) { res_getColorStateList(c); }
 static void res_getColorStateList(ApakJCall *c);
+IMPL(formatter_formatFileSize) {
+    long long bytes = (long long)c->args[1].j;
+    char buf[64];
+    double v = (double)bytes;
+    const char *unit = "B";
+    if (bytes >= 1024LL * 1024 * 1024) { v /= 1073741824.0; unit = "GB"; }
+    else if (bytes >= 1024LL * 1024) { v /= 1048576.0; unit = "MB"; }
+    else if (bytes >= 1024LL) { v /= 1024.0; unit = "kB"; }
+    snprintf(buf, sizeof buf, "%.2f %s", v, unit);
+    RETS(buf);
+}
+static const ApakJMethodDef kFormatter[] = {
+    S("formatFileSize", "(Landroid/content/Context;J)Ljava/lang/String;", formatter_formatFileSize),
+    S("formatShortFileSize", "(Landroid/content/Context;J)Ljava/lang/String;", formatter_formatFileSize),
+    S("formatShortElapsedTime", "(Landroid/content/Context;J)Ljava/lang/String;", formatter_formatFileSize), END,
+};
+/* MessageDigest: SHA-256, SHA-1 and MD5 over the bytes update() was given.
+ * Glide hashes thumbnail URLs with MessageDigest.getInstance("SHA-256") for its
+ * disk cache key; a null digest made its DecodeJob throw before decoding. */
+typedef struct { char alg[32]; unsigned char *buf; size_t len, cap; } MdState;
+static void mdFree(void *p) {
+    MdState *s = (MdState *)p;
+    if (s) { free(s->buf); free(s); }
+}
+static MdState *mdOf(ApakJObject *o, int create) {
+    MdState *s = o ? (MdState *)apak_jniPayload(o) : NULL;
+    if (!s && create && o) {
+        s = (MdState *)calloc(1, sizeof *s);
+        if (s) { snprintf(s->alg, sizeof s->alg, "SHA-256"); apak_jniSetPayload(o, s, mdFree); }
+    }
+    return s;
+}
+static void sha256Bytes(const unsigned char *data, size_t len, unsigned char out[32]) {
+    static const uint32_t K[64] = {
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    };
+    uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    size_t total = ((len + 9 + 63) / 64) * 64;
+    unsigned char *m = (unsigned char *)calloc(1, total);
+    uint32_t w[64];
+    size_t off;
+    int i;
+    if (!m) { memset(out, 0, 32); return; }
+    memcpy(m, data, len);
+    m[len] = 0x80;
+    {
+        uint64_t bits = (uint64_t)len * 8;
+        for (i = 0; i < 8; i++) m[total - 1 - i] = (unsigned char)(bits >> (8 * i));
+    }
+    for (off = 0; off < total; off += 64) {
+        for (i = 0; i < 16; i++)
+            w[i] = ((uint32_t)m[off + i*4] << 24) | ((uint32_t)m[off + i*4+1] << 16) |
+                   ((uint32_t)m[off + i*4+2] << 8) | (uint32_t)m[off + i*4+3];
+        for (i = 16; i < 64; i++) {
+            uint32_t s0 = (w[i-15] >> 7 | w[i-15] << 25) ^ (w[i-15] >> 18 | w[i-15] << 14) ^ (w[i-15] >> 3);
+            uint32_t s1 = (w[i-2] >> 17 | w[i-2] << 15) ^ (w[i-2] >> 19 | w[i-2] << 13) ^ (w[i-2] >> 10);
+            w[i] = w[i-16] + s0 + w[i-7] + s1;
+        }
+        {
+            uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+            for (i = 0; i < 64; i++) {
+                uint32_t S1 = (e >> 6 | e << 26) ^ (e >> 11 | e << 21) ^ (e >> 25 | e << 7);
+                uint32_t ch = (e & f) ^ (~e & g);
+                uint32_t t1 = hh + S1 + ch + K[i] + w[i];
+                uint32_t S0 = (a >> 2 | a << 30) ^ (a >> 13 | a << 19) ^ (a >> 22 | a << 10);
+                uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+                uint32_t t2 = S0 + maj;
+                hh=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2;
+            }
+            h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+        }
+    }
+    free(m);
+    for (i = 0; i < 8; i++) {
+        out[i*4] = (unsigned char)(h[i] >> 24); out[i*4+1] = (unsigned char)(h[i] >> 16);
+        out[i*4+2] = (unsigned char)(h[i] >> 8); out[i*4+3] = (unsigned char)h[i];
+    }
+}
+static void sha1Bytes(const unsigned char *data, size_t len, unsigned char out[20]) {
+    uint32_t h0=0x67452301, h1=0xEFCDAB89, h2=0x98BADCFE, h3=0x10325476, h4=0xC3D2E1F0;
+    size_t total = ((len + 9 + 63) / 64) * 64;
+    unsigned char *m = (unsigned char *)calloc(1, total);
+    uint32_t w[80];
+    size_t off;
+    int i;
+    if (!m) { memset(out, 0, 20); return; }
+    memcpy(m, data, len); m[len] = 0x80;
+    {
+        uint64_t bits = (uint64_t)len * 8;
+        for (i = 0; i < 8; i++) m[total - 1 - i] = (unsigned char)(bits >> (8 * i));
+    }
+    for (off = 0; off < total; off += 64) {
+        for (i = 0; i < 16; i++)
+            w[i] = ((uint32_t)m[off+i*4]<<24)|((uint32_t)m[off+i*4+1]<<16)|((uint32_t)m[off+i*4+2]<<8)|m[off+i*4+3];
+        for (i = 16; i < 80; i++) w[i] = (w[i-3]^w[i-8]^w[i-14]^w[i-16]) << 1 | (w[i-3]^w[i-8]^w[i-14]^w[i-16]) >> 31;
+        {
+            uint32_t a=h0,b=h1,c=h2,d=h3,e=h4;
+            for (i = 0; i < 80; i++) {
+                uint32_t f, k;
+                if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+                else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+                else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+                else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+                uint32_t t = ((a << 5) | (a >> 27)) + f + e + k + w[i];
+                e=d; d=c; c=(b<<30)|(b>>2); b=a; a=t;
+            }
+            h0+=a; h1+=b; h2+=c; h3+=d; h4+=e;
+        }
+    }
+    free(m);
+    {
+        uint32_t h[5] = {h0,h1,h2,h3,h4};
+        for (i = 0; i < 5; i++) {
+            out[i*4]=(unsigned char)(h[i]>>24); out[i*4+1]=(unsigned char)(h[i]>>16);
+            out[i*4+2]=(unsigned char)(h[i]>>8); out[i*4+3]=(unsigned char)h[i];
+        }
+    }
+}
+static void md5Bytes(const unsigned char *data, size_t len, unsigned char out[16]) {
+    static const uint32_t K[64] = {
+        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391
+    };
+    static const int S[64] = {
+        7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+        4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+    };
+    uint32_t a0=0x67452301, b0=0xefcdab89, c0=0x98badcfe, d0=0x10325476;
+    size_t total = ((len + 9 + 63) / 64) * 64;
+    unsigned char *m = (unsigned char *)calloc(1, total);
+    uint32_t w[16];
+    size_t off;
+    int i;
+    if (!m) { memset(out, 0, 16); return; }
+    memcpy(m, data, len); m[len] = 0x80;
+    {
+        uint64_t bits = (uint64_t)len * 8;
+        for (i = 0; i < 8; i++) m[total - 8 + i] = (unsigned char)(bits >> (8 * i));
+    }
+    for (off = 0; off < total; off += 64) {
+        for (i = 0; i < 16; i++)
+            w[i] = (uint32_t)m[off+i*4] | ((uint32_t)m[off+i*4+1]<<8) | ((uint32_t)m[off+i*4+2]<<16) | ((uint32_t)m[off+i*4+3]<<24);
+        {
+            uint32_t A=a0, B=b0, C=c0, D=d0;
+            for (i = 0; i < 64; i++) {
+                uint32_t F; int g;
+                if (i < 16) { F = (B & C) | (~B & D); g = i; }
+                else if (i < 32) { F = (D & B) | (~D & C); g = (5*i + 1) & 15; }
+                else if (i < 48) { F = B ^ C ^ D; g = (3*i + 5) & 15; }
+                else { F = C ^ (B | ~D); g = (7*i) & 15; }
+                F = F + A + K[i] + w[g];
+                A = D; D = C; C = B;
+                B = B + ((F << S[i]) | (F >> (32 - S[i])));
+            }
+            a0 += A; b0 += B; c0 += C; d0 += D;
+        }
+    }
+    free(m);
+    {
+        uint32_t h[4] = {a0,b0,c0,d0};
+        for (i = 0; i < 4; i++) {
+            out[i*4]=(unsigned char)h[i]; out[i*4+1]=(unsigned char)(h[i]>>8);
+            out[i*4+2]=(unsigned char)(h[i]>>16); out[i*4+3]=(unsigned char)(h[i]>>24);
+        }
+    }
+}
+static int mdCompute(MdState *s, unsigned char out[64]) {
+    if (!s) return 0;
+    if (strstr(s->alg, "MD5")) { md5Bytes(s->buf, s->len, out); return 16; }
+    if (strstr(s->alg, "SHA-1") || strstr(s->alg, "SHA1")) { sha1Bytes(s->buf, s->len, out); return 20; }
+    sha256Bytes(s->buf, s->len, out); return 32;
+}
+IMPL(md_getInstance) {
+    const char *alg = ARGS(0);
+    ApakJObject *o = apak_jniNewInstance("java/security/MessageDigest");
+    MdState *s;
+    if (!o) RETO(NULL);
+    s = mdOf(o, 1);
+    if (s && alg) { snprintf(s->alg, sizeof s->alg, "%s", alg); }
+    RETO(o);
+}
+IMPL(md_getInstance2) { md_getInstance(c); }
+IMPL(md_update) {
+    ApakJObject *arr = ARG(0);
+    int off = c->nargs > 1 ? (int)c->args[1].i : 0;
+    int n, alen = 0; char et = 0;
+    unsigned char *d = arr ? (unsigned char *)apak_jniArrayData(arr, &alen, &et) : NULL;
+    MdState *s = mdOf(c->self, 1);
+    if (!s || !d) return;
+    n = c->nargs > 2 ? (int)c->args[2].i : alen;
+    if (off < 0 || n <= 0 || off + n > alen) return;
+    if (s->len + (size_t)n > s->cap) {
+        size_t ncap = s->cap ? s->cap * 2 : 256;
+        unsigned char *nb;
+        while (ncap < s->len + (size_t)n) ncap *= 2;
+        nb = (unsigned char *)realloc(s->buf, ncap);
+        if (!nb) return;
+        s->buf = nb; s->cap = ncap;
+    }
+    memcpy(s->buf + s->len, d + off, (size_t)n);
+    s->len += (size_t)n;
+}
+IMPL(md_updateByte) {
+    unsigned char b = (unsigned char)c->args[0].i;
+    ApakJObject *arr = apak_jniNewArray('B', 1, NULL);
+    if (arr) {
+        int32_t alen = 0; char et = 0;
+        unsigned char *d = (unsigned char *)apak_jniArrayData(arr, &alen, &et);
+        if (d) {
+            d[0] = b;
+            {
+                ApakJValue a, r;
+                memset(&a, 0, sizeof a);
+                a.l = arr;
+                apak_jniCallMethod(c->env, c->self, "update", "([B)V", &a, &r);
+            }
+        }
+    }
+}
+IMPL(md_digest) {
+    MdState *s = mdOf(c->self, 1);
+    unsigned char raw[64];
+    int n = mdCompute(s, raw);
+    ApakJObject *arr = apak_jniNewArray('B', n, NULL);
+    if (arr && n) {
+        int32_t alen = 0; char et = 0;
+        unsigned char *d = (unsigned char *)apak_jniArrayData(arr, &alen, &et);
+        if (d) memcpy(d, raw, (size_t)n);
+    }
+    if (s) s->len = 0;
+    RETO(arr);
+}
+IMPL(md_digestInto) {
+    ApakJObject *arr = ARG(0);
+    MdState *s = mdOf(c->self, 1);
+    unsigned char raw[64];
+    int n = mdCompute(s, raw), off = c->nargs > 1 ? (int)c->args[1].i : 0;
+    int32_t alen = 0; char et = 0;
+    unsigned char *d = arr ? (unsigned char *)apak_jniArrayData(arr, &alen, &et) : NULL;
+    if (d && off >= 0 && off + n <= alen) memcpy(d + off, raw, (size_t)n);
+    if (s) s->len = 0;
+    RETI(d ? n : 0);
+}
+IMPL(md_reset) { MdState *s = mdOf(c->self, 1); if (s) s->len = 0; }
+IMPL(md_getAlgorithm) { MdState *s = mdOf(c->self, 1); RETS(s ? s->alg : "SHA-256"); }
+IMPL(md_getDigestLength) { MdState *s = mdOf(c->self, 0); RETI(s && strstr(s->alg, "MD5") ? 16 : s && strstr(s->alg, "SHA-1") ? 20 : 32); }
+IMPL(md_isEqual) {
+    ApakJObject *a = ARG(0), *b = ARG(1);
+    int32_t al = 0, bl = 0; char ae = 0, be = 0;
+    unsigned char *ad = a ? (unsigned char *)apak_jniArrayData(a, &al, &ae) : NULL;
+    unsigned char *bd = b ? (unsigned char *)apak_jniArrayData(b, &bl, &be) : NULL;
+    RETZ(ad && bd && al == bl && al > 0 && memcmp(ad, bd, (size_t)al) == 0);
+}
+static const ApakJMethodDef kMessageDigest[] = {
+    M("<init>", "()V", obj_noop),
+    S("getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;", md_getInstance),
+    S("getInstance", "(Ljava/lang/String;Ljava/lang/String;)Ljava/security/MessageDigest;", md_getInstance2),
+    M("update", "([B)V", md_update), M("update", "([BII)V", md_update),
+    M("update", "(B)V", md_updateByte), M("update", "(Ljava/nio/ByteBuffer;)V", obj_noop),
+    M("digest", "()[B", md_digest), M("digest", "([B)I", md_digestInto),
+    M("digest", "([BII)I", md_digestInto),
+    M("reset", "()V", md_reset), M("getAlgorithm", "()Ljava/lang/String;", md_getAlgorithm),
+    M("getDigestLength", "()I", md_getDigestLength),
+    S("isEqual", "([B[B)Z", md_isEqual), END,
+};
 static const ApakJMethodDef kTypedArray[] = {
     M("getString", "(I)Ljava/lang/String;", ta_getString),
     M("getTextArray", "(I)[Ljava/lang/CharSequence;", ta_getTextArray),
@@ -33903,14 +36649,11 @@ static const ApakJMethodDef kTypedArray[] = {
      * copies. This runtime's array holds one item for every id the caller
      * asked about, so the index count and length() agree. */
     M("getIndexCount", "()I", ta_length), M("getIndex", "(I)I", ta_getIndex),
+    M("getFraction", "(IIIF)F", ta_getFraction),
     M("getResources", "()Landroid/content/res/Resources;", theme_getResources),
     M("recycle", "()V", obj_noop), END,
 };
-static const ApakJMethodDef kMatrix[] = {
-    M("<init>", "()V", obj_noop), M("set", "(Landroid/graphics/Matrix;)V", obj_noop),
-    M("reset", "()V", obj_noop), M("postTranslate", "(FF)Z", act_true),
-    M("postScale", "(FF)Z", act_true), M("postRotate", "(F)Z", act_true), END,
-};
+
 static const ApakJFieldDef kRectFFields[] = { F("left", "F"), F("top", "F"), F("right", "F"), F("bottom", "F"), FEND };
 /* A RectF holds the four edges it was built with: an app that makes
  * `new RectF(left, top, right, bottom)` and hands it to canvas.drawRect paints
@@ -33932,6 +36675,20 @@ IMPL(rectf_init4) { rectfPut4(c->self, c->args[0].f, c->args[1].f, c->args[2].f,
 IMPL(rectf_set4) { rectfPut4(c->self, c->args[0].f, c->args[1].f, c->args[2].f, c->args[3].f); }
 IMPL(rectf_width) { RETF(rectfGet(c->self, "right") - rectfGet(c->self, "left")); }
 IMPL(rectf_height) { RETF(rectfGet(c->self, "bottom") - rectfGet(c->self, "top")); }
+static const ApakJMethodDef kMatrix[] = {
+    M("<init>", "()V", matrix_init), M("<init>", "(Landroid/graphics/Matrix;)V", matrix_initCopy),
+    M("set", "(Landroid/graphics/Matrix;)V", matrix_set), M("reset", "()V", matrix_reset),
+    M("setScale", "(FF)V", matrix_setScale2), M("setScale", "(FFFF)V", matrix_setScale4),
+    M("setTranslate", "(FF)V", matrix_setTranslate), M("setRotate", "(F)V", matrix_setRotate1),
+    M("setRotate", "(FFF)V", matrix_setRotate3),
+    M("postScale", "(FF)Z", matrix_postScale), M("preScale", "(FF)Z", matrix_preScale),
+    M("postTranslate", "(FF)Z", matrix_postTranslate), M("preTranslate", "(FF)Z", matrix_preTranslate),
+    M("postRotate", "(F)Z", matrix_postRotate1), M("preRotate", "(F)Z", matrix_preRotate1),
+    M("postConcat", "(Landroid/graphics/Matrix;)Z", matrix_postConcat),
+    M("preConcat", "(Landroid/graphics/Matrix;)Z", matrix_preConcat),
+    M("isIdentity", "()Z", matrix_isIdentity), M("mapRect", "(Landroid/graphics/RectF;)Z", matrix_mapRect),
+    M("mapPoints", "([F)V", matrix_mapPoints), END,
+};
 static const ApakJMethodDef kRectF[] = {
     M("<init>", "()V", obj_noop), M("<init>", "(FFFF)V", rectf_init4),
     M("set", "(FFFF)V", rectf_set4), M("width", "()F", rectf_width), M("height", "()F", rectf_height),
@@ -33965,9 +36722,17 @@ static const ApakJMethodDef kTextureView[] = {
     M("getSurfaceTexture", "()Landroid/graphics/SurfaceTexture;", ret_null), END,
 };
 static const ApakJMethodDef kTextWatcher[] = { END };
+static ApakJObject *textAsString(ApakJCall *c, ApakJObject *o);
 IMPL(text_isEmpty) {
     ApakJObject *s = ARG(0);
     RETZ(!s || apak_jniStringLength(s) <= 0);
+}
+IMPL(text_trimmedLength) {
+    ApakJObject *str = textAsString(c, ARG(0));
+    const uint16_t *ch = str ? apak_jniStringChars(str) : NULL;
+    int32_t n = str ? apak_jniStringLength(str) : 0;
+    while (n > 0 && ch && (ch[n - 1] == ' ' || ch[n - 1] == '\t' || ch[n - 1] == '\n' || ch[n - 1] == '\r')) n--;
+    RETI(n);
 }
 static ApakJObject *textAsString(ApakJCall *c, ApakJObject *o) {
     if (!o) return NULL;
@@ -34019,6 +36784,8 @@ static const ApakJMethodDef kTextUtils[] = {
     S("isEmpty", "(Ljava/lang/CharSequence;)Z", text_isEmpty),
     S("equals", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z", text_equals),
     S("concat", "([Ljava/lang/CharSequence;)Ljava/lang/CharSequence;", text_concat),
+    S("getLayoutDirectionFromLocale", "(Ljava/util/Locale;)I", disp_zero),
+    S("getTrimmedLength", "(Ljava/lang/CharSequence;)I", text_trimmedLength),
     END,
 };
 static const ApakJMethodDef kSpannableString[] = {
@@ -34032,6 +36799,7 @@ static const ApakJFieldDef kEditorInfoFields[] = {
 };
 static const ApakJMethodDef kEditable[] = { END };
 static const ApakJMethodDef kViewTreeObserver[] = {
+    M("isAlive", "()Z", act_true),
     M("addOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
     M("removeOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
     M("addOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop),
@@ -34609,6 +37377,12 @@ static const ApakJMethodDef kContentProvider[] = {
 static const ApakJMethodDef kBitmapFactory[] = {
     S("decodeResource", "(Landroid/content/res/Resources;I)Landroid/graphics/Bitmap;", bf_decodeResource),
     S("decodeResource", "(Landroid/content/res/Resources;ILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;", bf_decodeResourceOpts),
+    S("decodeByteArray", "([BII)Landroid/graphics/Bitmap;", bf_decodeByteArray),
+    S("decodeByteArray", "([BIILandroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;", bf_decodeByteArray),
+    S("decodeFile", "(Ljava/lang/String;)Landroid/graphics/Bitmap;", bf_decodeFile),
+    S("decodeFile", "(Ljava/lang/String;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;", bf_decodeFile),
+    S("decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;", bf_decodeStreamSimple),
+    S("decodeStream", "(Ljava/io/InputStream;Landroid/graphics/Rect;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;", bf_decodeStream),
     END,
 };
 static const ApakJClassDef kCorpusClasses[] = {
@@ -34749,17 +37523,88 @@ static const ApakJMethodDef kStrictModeVmBuilder[] = {
     M("build", "()Landroid/os/StrictMode$VmPolicy;", strict_builder_build),
     M("<init>", "()V", obj_noop), END,
 };
+IMPL(strict_thread_build) { RETO(apak_jniNewInstance("android/os/StrictMode$ThreadPolicy")); }
+static const ApakJMethodDef kStrictModeThreadBuilder[] = {
+    M("<init>", "()V", obj_noop),
+    M("<init>", "(Landroid/os/StrictMode$ThreadPolicy;)V", obj_noop),
+    M("penaltyDeath", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("penaltyLog", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("penaltyDialog", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectAll", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectDiskReads", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectDiskWrites", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectNetwork", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectCustomSlowCalls", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectResourceMismatches", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("detectUnbufferedIo", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitAll", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitDiskReads", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitDiskWrites", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitNetwork", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitCustomSlowCalls", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitUnbufferedIo", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("permitResourceMismatches", "()Landroid/os/StrictMode$ThreadPolicy$Builder;", strict_builder_self),
+    M("build", "()Landroid/os/StrictMode$ThreadPolicy;", strict_thread_build), END,
+};
 static const ApakJMethodDef kStrictMode[] = {
     S("setVmPolicy", "(Landroid/os/StrictMode$VmPolicy;)V", obj_noop_v),
     S("setThreadPolicy", "(Landroid/os/StrictMode$ThreadPolicy;)V", obj_noop_v),
     S("getVmPolicy", "()Landroid/os/StrictMode$VmPolicy;", ret_null),
     S("getThreadPolicy", "()Landroid/os/StrictMode$ThreadPolicy;", ret_null), END,
 };
+IMPL(uri_encode) {
+    const char *s = ARGS(0);
+    const char *allow = c->nargs > 1 ? ARGS(1) : NULL;
+    char *out;
+    size_t i, n = 0;
+    static const char hex[] = "0123456789ABCDEF";
+    if (!s) RETS("");
+    out = (char *)malloc(strlen(s) * 3 + 1);
+    if (!out) RETS("");
+    for (i = 0; s[i]; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == '!' || ch == '(' || ch == ')' || ch == '*' ||
+            (ch == '\'' ) || (ch == '/' && (!allow || strchr(allow, '/'))) ||
+            (allow && ch < 0x80 && ch > 0x20 && strchr(allow, ch))) out[n++] = (char)ch;
+        else { out[n++] = '%'; out[n++] = hex[ch >> 4]; out[n++] = hex[ch & 15]; }
+    }
+    out[n] = 0;
+    {
+        ApakJObject *r = apak_jniNewString(out);
+        free(out);
+        RETO(r);
+    }
+}
+IMPL(uri_decode) {
+    const char *s = ARGS(0);
+    char *out;
+    size_t i, n = 0;
+    if (!s) RETS("");
+    out = (char *)malloc(strlen(s) + 1);
+    if (!out) RETS("");
+    for (i = 0; s[i]; i++) {
+        if (s[i] == '%' && s[i+1] && s[i+2]) {
+            char h[3] = { s[i+1], s[i+2], 0 };
+            char *endp = NULL;
+            long v = strtol(h, &endp, 16);
+            if (endp && *endp == 0 && v >= 0 && v < 256) { out[n++] = (char)v; i += 2; continue; }
+        }
+        out[n++] = s[i];
+    }
+    out[n] = 0;
+    { ApakJObject *r = apak_jniNewString(out); free(out); RETO(r); }
+}
 /* A TextView's text, size, colour and gravity are what an inflated layout
  * sets and what the draw pass needs, so they are stored on the View node. */
 IMPL(tv_setText) {
     RtView *v = &jview_get(c->self)->base;
-    const char *s = ARGS(0);
+    ApakJObject *cs = ARG(0);
+    const char *s = cs ? apak_jniStringUtf(cs) : NULL;
+    if (cs && !s) {
+        ApakJObject *str = textAsString(c, cs);
+        s = str ? apak_jniStringUtf(str) : NULL;
+    }
     snprintf(v->text, sizeof v->text, "%s", s ? s : "");
     v->kind = APAK_KIND_TEXT;
     v->needsLayout = 1;
@@ -34778,6 +37623,10 @@ IMPL(tv_setTextRes) {
 IMPL(tv_getText) {
     RtView *v = &jview_get(c->self)->base;
     RETS(v->text);
+}
+IMPL(tv_getMaxWidth) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->measuredW > 0 ? v->measuredW : (v->right - v->left));
 }
 /* Toolbar title/subtitle/navigation icon: kept in the toolbar state table and
  * painted by fbDrawToolbar in the draw pass. */
@@ -34934,6 +37783,13 @@ IMPL(view_setVisibility) {
     RtView *v = &jview_get(c->self)->base;
     v->visible = (int)c->args[0].i;
     v->needsLayout = 1;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) {
+        const char *cn = apak_jniObjectClassName(c->self);
+        if ((cn && (strstr(cn, "ImageView") || strstr(cn, "ComplexImage"))) || v->visible) {
+            static int visLogs;
+            if (visLogs < 200) { visLogs++; fprintf(stderr, "[img] setVisibility=%d class=%s\n", v->visible, cn ? cn : "?"); }
+        }
+    }
 }
 /* View.setAlpha/getAlpha: the value the view draws with, clamped to 0..1 the
  * way Android's compositor clamps it, so a fade in (a value above 1 on an
@@ -35449,7 +38305,10 @@ static const ApakJMethodDef kTextView[] = {
     M("setShadowLayer", "(FFFI)V", tv_noop), M("setPaintFlags", "(I)V", tv_noop),
     M("setText", "(Ljava/lang/CharSequence;Landroid/widget/TextView$BufferType;)V", tv_setText),
     M("append", "(Ljava/lang/CharSequence;)V", tv_noop),
-    M("setOnEditorActionListener", "(Landroid/widget/TextView$OnEditorActionListener;)V", tv_noop), END,
+    M("setOnEditorActionListener", "(Landroid/widget/TextView$OnEditorActionListener;)V", tv_noop),
+    M("setLayerType", "(ILandroid/graphics/Paint;)V", tv_noop),
+    M("setMaxWidth", "(I)V", tv_noop), M("getMaxWidth", "()I", tv_getMaxWidth),
+    M("setTextAlignment", "(I)V", tv_noop), END,
 };
 static const ApakJMethodDef kButton[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
@@ -35566,6 +38425,24 @@ static const ApakJFieldDef kScaleTypeFields[] = {
  * so the app may recycle its bitmap afterwards, as Android's ImageView keeps
  * its own drawable. */
 static void requestWindowLayout(void);
+/* Leanback's BaseCardView makes its main image visible in its own onMeasure
+ * (findChildrenViews), which the native layout pass does not call. Mirror
+ * that for an ImageView inside a card: a loaded picture makes it visible. */
+static int rtvInBaseCard(const RtView *v) {
+    const RtView *p = v ? v->parentView : NULL;
+    while (p) {
+        RtViewGroup *pg = (RtViewGroup *)p;
+        ApakJClass *cl = pg->owner ? apak_jniClassOf((ApakJObject *)pg->owner) : NULL;
+        int guard = 0;
+        while (cl && guard++ < 32) {
+            const char *n = apak_jniClassName(cl);
+            if (n && strstr(n, "leanback/widget/BaseCardView")) return 1;
+            cl = apak_jniSuperclass(cl);
+        }
+        p = p->parentView;
+    }
+    return 0;
+}
 static void imageDropPicture(RtView *v) {
     free(v->srcPx);
     v->srcPx = NULL;
@@ -35593,6 +38470,7 @@ IMPL(image_getScaleType) {
 }
 IMPL(image_setImageBitmap) {
     RtView *v = &jview_get(c->self)->base;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] setImageBitmap %p\n", (void *)(intptr_t)c->args[0].l);
     ApakJObject *bm = ARG(0);
     BmpState *s = bm ? (BmpState *)apak_jniPayload(bm) : NULL;
     imageDropPicture(v);
@@ -35611,6 +38489,14 @@ IMPL(image_setImageBitmap) {
  * way a bitmap is. */
 IMPL(image_setImageDrawable) {
     RtView *v = &jview_get(c->self)->base;
+    if (getenv("ANDROIDRT_IMG_DEBUG")) {
+        fprintf(stderr, "[img] setImageDrawable %s\n", ARG(0) ? apak_jniObjectClassName(ARG(0)) : "(null)");
+        if (!ARG(0)) { extern void apak_dexvmDumpTrace(void); apak_dexvmDumpTrace(); }
+        if (ARG(0) && apak_jniObjectClassName(ARG(0)) && strstr(apak_jniObjectClassName(ARG(0)), "BitmapDrawable")) {
+            static int bmTrace;
+            if (bmTrace < 1) { extern void apak_dexvmDumpTrace(void); bmTrace++; apak_dexvmDumpTrace(); }
+        }
+    }
     ApakJObject *d = ARG(0);
     const char *cn = d ? apak_jniObjectClassName(d) : NULL;
     BmpState *s = NULL;
@@ -35638,9 +38524,18 @@ IMPL(image_setImageDrawable) {
         size_t n = (size_t)s->w * (size_t)s->h;
         v->srcPx = (uint32_t *)malloc(n * sizeof *v->srcPx);
         if (v->srcPx) {
+            long nz = 0;
             memcpy(v->srcPx, s->px, n * sizeof *v->srcPx);
             v->srcPxW = s->w;
             v->srcPxH = s->h;
+            if (getenv("ANDROIDRT_IMG_DEBUG")) {
+                for (size_t i = 0; i < n; i += 97) if (s->px[i]) nz++;
+                fprintf(stderr, "[img] setDrawable px %dx%d nonzero~%ld first=%08x scale=%d\n", s->w, s->h, nz, (unsigned)s->px[0], (int)v->scaleType);
+            }
+            if (v->visible == 4 && rtvInBaseCard(v)) {
+                v->visible = 0;
+                v->needsLayout = 1;
+            }
         }
     }
     requestWindowLayout();
@@ -35947,6 +38842,8 @@ static const ApakJMethodDef kWebView[] = {
     M("getUrl", "()Ljava/lang/String;", webview_getUrl),
     M("getTitle", "()Ljava/lang/String;", webview_getTitle),
     M("setWebViewClient", "(Landroid/webkit/WebViewClient;)V", webview_setClient),
+    M("setWebChromeClient", "(Landroid/webkit/WebChromeClient;)V", obj_noop),
+    M("setWebChromeClient", "(Landroid/webkit/WebChromeClient;)V", obj_noop),
     M("getSettings", "()Landroid/webkit/WebSettings;", webview_getSettings),
     M("addJavascriptInterface", "(Ljava/lang/Object;Ljava/lang/String;)V", webview_addJavascriptInterface),
     M("removeJavascriptInterface", "(Ljava/lang/String;)V", obj_noop),
@@ -35958,7 +38855,9 @@ static const ApakJMethodDef kWebView[] = {
     M("clearHistory", "()V", obj_noop), M("clearCache", "(Z)V", obj_noop),
     M("setInitialScale", "(I)V", obj_noop), M("setBackgroundColor", "(I)V", obj_noop),
     M("scrollTo", "(II)V", webview_scrollTo), M("scrollBy", "(II)V", webview_scrollTo),
-    M("destroy", "()V", webview_destroy), END,
+    M("destroy", "()V", webview_destroy),
+    S("getCurrentWebViewPackage", "()Landroid/content/pm/PackageInfo;", ret_null),
+    S("clearClientCertPreferences", "(Ljava/lang/Runnable;)V", obj_noop), END,
 };
 static const ApakJMethodDef kWebViewClient[] = {
     M("<init>", "()V", obj_noop),
@@ -35971,7 +38870,17 @@ static const ApakJMethodDef kWebSettings[] = {
     M("setJavaScriptEnabled", "(Z)V", obj_noop), M("setDomStorageEnabled", "(Z)V", obj_noop),
     M("setLoadWithOverviewMode", "(Z)V", obj_noop), M("setUseWideViewPort", "(Z)V", obj_noop),
     M("setBuiltInZoomControls", "(Z)V", obj_noop), M("setDisplayZoomControls", "(Z)V", obj_noop),
-    M("setSupportZoom", "(Z)V", obj_noop), M("setCacheMode", "(I)V", obj_noop), END,
+    M("setSupportZoom", "(Z)V", obj_noop), M("setCacheMode", "(I)V", obj_noop),
+    M("setSafeBrowsingEnabled", "(Z)V", obj_noop), M("setUserAgentString", "(Ljava/lang/String;)V", obj_noop),
+    M("setBlockNetworkLoads", "(Z)V", obj_noop), M("setMediaPlaybackRequiresUserGesture", "(Z)V", obj_noop),
+    M("setAllowFileAccess", "(Z)V", obj_noop), M("setAllowContentAccess", "(Z)V", obj_noop),
+    M("setMixedContentMode", "(I)V", obj_noop), M("setJavaScriptCanOpenWindowsAutomatically", "(Z)V", obj_noop),
+    M("setTextZoom", "(I)V", obj_noop), M("setDatabaseEnabled", "(Z)V", obj_noop),
+    M("getUserAgentString", "()Ljava/lang/String;", ret_null), END,
+};
+static const ApakJMethodDef kWebChromeClient[] = {
+    M("<init>", "()V", obj_noop),
+    M("onProgressChanged", "(Landroid/webkit/WebView;I)V", obj_noop), END,
 };
 /* ── android.content.Intent's extras ──────────────────────────────── */
 IMPL(intent_init) { hmapOf(c->self); }
@@ -36246,6 +39155,9 @@ IMPL(uri_withAppendedPath) {
 }
 static const ApakJMethodDef kUri[] = {
     S("parse", "(Ljava/lang/String;)Landroid/net/Uri;", uri_parse),
+    S("encode", "(Ljava/lang/String;)Ljava/lang/String;", uri_encode),
+    S("encode", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", uri_encode),
+    S("decode", "(Ljava/lang/String;)Ljava/lang/String;", uri_decode),
     S("fromFile", "(Ljava/io/File;)Landroid/net/Uri;", uri_fromFile),
     S("withAppendedPath", "(Landroid/net/Uri;Ljava/lang/String;)Landroid/net/Uri;", uri_withAppendedPath),
     M("toString", "()Ljava/lang/String;", uri_toString),
@@ -38314,8 +41226,16 @@ static const ApakJMethodDef kMatcher[] = {
     M("regionStart", "()I", mat_regionStart), M("regionEnd", "()I", mat_regionEnd),
     M("region", "(II)Ljava/util/regex/Matcher;", mat_region),
     M("pattern", "()Ljava/util/regex/Pattern;", ret_null),
+    M("toMatchResult", "()Ljava/util/regex/MatchResult;", mat_self),
     M("toString", "()Ljava/lang/String;", mat_toString),
     END,
+};
+static const ApakJMethodDef kMatchResult[] = {
+    M("group", "()Ljava/lang/String;", mat_group),
+    M("group", "(I)Ljava/lang/String;", mat_group),
+    M("groupCount", "()I", mat_groupCount),
+    M("start", "()I", mat_start), M("start", "(I)I", mat_start),
+    M("end", "()I", mat_end), M("end", "(I)I", mat_end), END,
 };
 /* ── java.util.TimeZone ──────────────────────────────────────────── */
 typedef struct { char *id; int32_t rawOffset; } Tz;
@@ -38538,6 +41458,7 @@ IMPL(cal_getTimeZone) { Cal *c2 = calOf(c->self); RETO(c2 ? c2->tz : defaultTz);
 IMPL(cal_setTimeZone) { Cal *c2 = calOf(c->self); if (c2) { if (c2->tz) apak_jniRelease(c2->tz); c2->tz = apak_jniRetain(ARG(0)); } }
 IMPL(cal_isLenient) { Cal *c2 = calOf(c->self); RETZ(c2 ? c2->lenient : 1); }
 IMPL(cal_setLenient) { Cal *c2 = calOf(c->self); if (c2) c2->lenient = c->args[0].z; }
+static void tz_getOffsetLong(ApakJCall *c), tz_getOffsetParts(ApakJCall *c);
 static const ApakJMethodDef kTimeZone[] = {
     M("<init>", "()V", tz_getID),
     S("getDefault", "()Ljava/util/TimeZone;", tz_getDefault),
@@ -38553,8 +41474,12 @@ static const ApakJMethodDef kTimeZone[] = {
     M("useDaylightTime", "()Z", tz_useDaylightTime),
     M("clone", "()Ljava/lang/Object;", tz_clone),
     M("hasSameRules", "(Ljava/util/TimeZone;)Z", tz_hasSameRules),
+    M("getOffset", "(J)I", tz_getOffsetLong),
+    M("getOffset", "(IIIII)I", tz_getOffsetParts),
     END,
 };
+IMPL(tz_getOffsetLong) { Tz *t = tzOf(c->self); RETI(t ? t->rawOffset : 0); }
+IMPL(tz_getOffsetParts) { Tz *t = tzOf(c->self); RETI(t ? t->rawOffset : 0); }
 static const ApakJMethodDef kCalendar[] = {
     M("<init>", "()V", cal_init),
     M("<init>", "(Ljava/util/TimeZone;)V", cal_init_tz),
@@ -39017,6 +41942,7 @@ static const ApakJMethodDef kDataOutputStream[] = {
     END,
 };
 /* ── java.io.RandomAccessFile ────────────────────────────────────── */
+static ApakJObject *newFileChannel(ApakJObject *stream);
 typedef struct { FILE *f; char *path; char mode[8]; int64_t len; } Raf;
 static void rafFree(void *p){ if(p){ Raf*r=p; if(r->f) fclose(r->f); free(r->path); free(r);} }
 static Raf *rafOf(ApakJObject *o){ Raf*r=apak_jniPayload(o); if(!r){r=calloc(1,sizeof*r); if(r) apak_jniSetPayload(o,r,rafFree);} return r; }
@@ -39133,6 +42059,7 @@ IMPL(raf_setLength) {
 IMPL(raf_close) { Raf*r=rafOf(c->self); if(r&&r->f){ fclose(r->f); r->f=NULL;} }
 IMPL(raf_available) { Raf*r=rafOf(c->self); if(!r||!r->f){RETI(0);return;} long cur=ftell(r->f); fseek(r->f,0,SEEK_END); long end=ftell(r->f); fseek(r->f,cur,SEEK_SET); RETI((int)(end-cur)); }
 IMPL(raf_flush) { /* no-op for file */ }
+IMPL(raf_getChannel) { RETO(newFileChannel(c->self)); }
 static const ApakJMethodDef kRandomAccessFile[] = {
     M("<init>", "(Ljava/lang/String;Ljava/lang/String;)V", raf_init),
     M("<init>", "(Ljava/io/File;Ljava/lang/String;)V", raf_init),
@@ -39174,6 +42101,7 @@ static const ApakJMethodDef kRandomAccessFile[] = {
     M("setLength", "(J)V", raf_setLength),
     M("close", "()V", raf_close),
     M("available", "()I", raf_available),
+    M("getChannel", "()Ljava/nio/channels/FileChannel;", raf_getChannel),
     M("flush", "()V", raf_flush),
     END,
 };
@@ -42155,10 +45083,6 @@ static void rvSync(RvState *s) {
 static int rvAdapterCount(ApakJObject *a) {
     ApakJValue r;
     if (!a) return 0;
-    /* Adapters whose methods are not in the C table (APK/interpreted or
-     * phantom classes) have no callable RecyclerView adapter methods, so
-     * calling them only creates phantom members; they contribute no rows. */
-    if (apak_jniObjectIsApkOrPhantom(a)) return 0;
     memset(&r, 0, sizeof r);
     if (apak_jniCallMethod(NULL, a, "getItemCount", "()I", NULL, &r) != 0) return 0;
     return r.i > 0 ? r.i : 0;
@@ -42219,9 +45143,6 @@ static void rvBuild(RvState *s) {
     if (!s || !s->list || s->building) return;
     g = jview_get(s->list);
     if (!g) return;
-    /* Adapters whose methods are not in the C table (APK/interpreted or
-     * phantom classes) are not built here. */
-    if (s->adapter && apak_jniObjectIsApkOrPhantom(s->adapter)) return;
     s->building = 1;
     s->dirty = 0;
     rvRowsDrop(g, s);
@@ -43464,8 +46385,8 @@ static const ApakJClassDef kBase[] = {
     { "java/io/Flushable", "java/lang/Object", kFlushable, NULL },
     { "java/lang/AutoCloseable", "java/lang/Object", kAutoCloseable, NULL },
     { "java/io/Serializable", "java/lang/Object", NULL, NULL },
-    { "java/io/FilterInputStream", "java/io/InputStream", kObject, NULL },
-    { "java/io/FilterOutputStream", "java/io/OutputStream", kObject, NULL },
+    { "java/io/FilterInputStream", "java/io/InputStream", kFilterInputStream, kFilterInputStreamFields },
+    { "java/io/FilterOutputStream", "java/io/OutputStream", kFilterOutputStream, kFilterOutputStreamFields },
     { "java/io/BufferedInputStream", "java/io/InputStream", kBis, NULL },
     { "java/io/BufferedOutputStream", "java/io/FilterOutputStream", kObject, NULL },
     { "java/io/ByteArrayInputStream", "java/io/InputStream", kByteArrayInputStream, NULL },
@@ -43512,11 +46433,11 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Collection", "java/lang/Object", NULL, NULL },
     { "java/util/AbstractCollection", "java/util/Collection", kAbstractCollection, NULL },
     { "java/util/AbstractSet", "java/util/AbstractCollection", NULL, NULL },
-    { "java/util/Set", "java/util/AbstractSet", NULL, NULL },
+    { "java/util/Set", "java/util/AbstractSet", kHashSet, NULL },
     { "java/util/HashSet", "java/util/Set", kHashSet, NULL },
     { "java/util/EnumSet", "java/util/HashSet", kEnumSet, NULL },
     { "java/util/LinkedHashSet", "java/util/HashSet", NULL, NULL },
-    { "java/util/List", "java/util/Collection", NULL, NULL },
+    { "java/util/List", "java/util/Collection", kArrayList, NULL },
     { "java/util/AbstractList", "java/util/AbstractCollection", kAbstractList, NULL },
     { "java/util/AbstractList$Iterator", "java/util/Iterator", kAbstractListIter, NULL },
     { "java/util/AbstractList$ListIterator", "java/util/ListIterator", kAbstractListListIter, NULL },
@@ -43529,7 +46450,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/HashSet$Iterator", "java/util/Iterator", kHashSetIterator, NULL },
     { "java/util/ArrayList$Iterator", "java/util/Iterator", kArrayListIterator, NULL },
     { "java/util/ListIterator", "java/util/Iterator", kListIterator, NULL },
-    { "java/util/Map", "java/lang/Object", NULL, NULL },
+    { "java/util/Map", "java/lang/Object", kHashMap, NULL },
     { "java/util/AbstractMap", "java/util/Map", NULL, NULL },
     { "java/util/HashMap", "java/util/AbstractMap", kHashMap, NULL },
     { "java/util/Map$Entry", "java/lang/Object", NULL, NULL },
@@ -43540,6 +46461,8 @@ static const ApakJClassDef kBase[] = {
     { "java/io/File", "java/lang/Object", kFile, kFileFields },
     { "java/nio/Buffer", "java/lang/Object", NULL, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/MappedByteBuffer", "java/nio/ByteBuffer", kBuffer, NULL },
+    { "java/nio/channels/FileChannel$MapMode", "java/lang/Enum", kObject, kMapModeFields },
     { "java/nio/CharBuffer", "java/nio/Buffer", kBuffer, NULL },
     { "java/nio/IntBuffer", "java/nio/Buffer", kBuffer, NULL },
     { "java/nio/FloatBuffer", "java/nio/Buffer", kBuffer, NULL },
@@ -43635,7 +46558,7 @@ static const ApakJClassDef kBase[] = {
     { "java/io/ByteArrayInputStream", "java/io/InputStream", kObject, NULL },
     { "java/io/DataOutputStream", "java/io/FilterOutputStream", kObject, NULL },
     { "java/io/ObjectInputStream", "java/io/InputStream", kObject, NULL },
-    { "java/io/ObjectOutputStream", "java/io/OutputStream", kObject, NULL },
+    { "java/io/ObjectOutputStream", "java/io/OutputStream", kObjectOutputStream, NULL },
     { "java/io/PrintWriter", "java/io/Writer", kObject, NULL },
     { "java/io/RandomAccessFile", "java/lang/Object", kObject, NULL },
     { "java/util/zip/ZipFile", "java/lang/Object", kObject, NULL },
@@ -43951,7 +46874,7 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Color", "java/lang/Object", kObject, NULL },
     { "android/text/TextUtils", "java/lang/Object", kObject, NULL },
     { "android/text/SpannableString", "java/lang/Object", kObject, NULL },
-    { "android/text/SpannableStringBuilder", "java/lang/Object", kObject, NULL },
+    { "android/text/SpannableStringBuilder", "java/lang/Object", kSpannableStringBuilder, NULL },
     { "android/text/Editable", "java/lang/CharSequence", kObject, NULL },
     /* Interfaces as classes: a name an app tests or casts to must exist, or
      * `instanceof java.util.Set` answers false for a real Set simply because
@@ -44001,7 +46924,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/ArrayList", "java/util/AbstractList", kArrayList, NULL },
     { "java/util/LinkedList", "java/util/AbstractSequentialList", kObject, NULL },
     { "java/util/HashMap", "java/util/AbstractMap", kHashMap, NULL },
-    { "java/util/TreeMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/TreeMap", "java/util/AbstractMap", kHashMap, kTreeMapFields },
     { "java/util/HashSet", "java/util/AbstractSet", kObject, NULL },
     { "java/util/TreeSet", "java/util/AbstractSet", kTreeSet, NULL },
     { "java/util/LinkedHashMap", "java/util/HashMap", kLinkedHashMap, NULL },
@@ -44020,7 +46943,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Deque", "java/util/Queue", kObject, NULL },
     { "java/util/concurrent/BlockingQueue", "java/util/Queue", kObject, NULL },
     { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
-    { "java/util/concurrent/ConcurrentLinkedQueue", "java/util/AbstractQueue", kObject, NULL },
+    { "java/util/concurrent/ConcurrentLinkedQueue", "java/util/AbstractQueue", kConcurrentLinkedQueue, NULL },
     { "java/util/concurrent/ArrayBlockingQueue", "java/lang/Object", kArrayBlockingQueue, NULL },
     { "java/util/concurrent/LinkedBlockingQueue", "java/util/AbstractQueue", kObject, NULL },
     { "java/util/concurrent/CopyOnWriteArrayList", "java/util/AbstractList", kObject, NULL },
@@ -45377,6 +48300,7 @@ static const ApakJMethodDef kThreadLocalRandom[] = {
  * main looper, so androidx's main-thread check compares real loopers. */
 typedef struct {
     ApakJObject *looper;
+    ApakJObject *callback;
 } HandlerState;
 static ApakJObject *mainThreadObj(void) {
     static ApakJObject *one;
@@ -45414,6 +48338,7 @@ static void handlerFreeLate(void *p) {
     HandlerState *h = p;
     if (!h) return;
     apak_jniRelease(h->looper);
+    apak_jniRelease(h->callback);
     free(h);
 }
 static HandlerState *handlerOfLate(ApakJObject *o) {
@@ -45432,7 +48357,27 @@ static void handlerPutLooperLate(ApakJObject *self, ApakJObject *looper) {
     h->looper = looper;
 }
 IMPL(handler_init) { handlerPutLooperLate(c->self, mainLooperObj()); }
-IMPL(handler_initLooper) { handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : mainLooperObj()); }
+IMPL(handler_initCallback) {
+    HandlerState *h = handlerOfLate(c->self);
+    handlerPutLooperLate(c->self, mainLooperObj());
+    if (h) {
+        ApakJObject *cb = ARG(0);
+        if (cb) apak_jniRetain(cb);
+        apak_jniRelease(h->callback);
+        h->callback = cb;
+    }
+}
+IMPL(handler_initLooper) {
+    HandlerState *h = handlerOfLate(c->self);
+    handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : mainLooperObj());
+    if (h && c->nargs >= 2) {
+        ApakJObject *cb = ARG(1);
+        if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[handler] init looper+cb nargs=%d cb=%s\n", (int)c->nargs, cb ? (apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?") : "(null)");
+        if (cb) apak_jniRetain(cb);
+        apak_jniRelease(h->callback);
+        h->callback = cb;
+    }
+}
 IMPL(handler_getLooper) {
     HandlerState *h = handlerOfLate(c->self);
     RETO((h && h->looper) ? h->looper : mainLooperObj());
@@ -45554,7 +48499,7 @@ static ApakJObject *msgNew(ApakJObject *target) {
 }
 static void loopDrain(void) {
     int budget = 256;
-    long long now = nowMs();
+    long long now = monoMs();
     while (budget-- > 0) {
         LoopMsg *q, *before = NULL, *pick = NULL;
         ApakJValue a;
@@ -45569,6 +48514,10 @@ static void loopDrain(void) {
         else g_loopQ = pick->next;
         memset(&a, 0, sizeof a);
         run = msgFieldObj(pick->msg, "callback");
+        if (getenv("ANDROIDRT_EXEC_DEBUG"))
+            fprintf(stderr, "[loop] pick run=%s arg1=%d due=%lld now=%lld\n",
+                    run ? (apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?") : "(msg)",
+                    msgFieldInt(pick->msg, "arg1"), pick->when, now);
         {
             /* Executor work is background work on Android. It is pumped on the
              * runtime's loop, but Thread.currentThread() must not look like the
@@ -45576,25 +48525,42 @@ static void loopDrain(void) {
             ApakJObject *savedThread = g_currentThreadObj;
             if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = workerThreadObj();
             if (run) {
+                if (msgFieldInt(pick->msg, "arg1") == 1 && getenv("ANDROIDRT_EXEC_DEBUG"))
+                    fprintf(stderr, "[exec] run %s\n", apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?");
                 /* A Callable (RxJava's ScheduledDirectTask) has call(), not run(). */
                 if (apak_jniIsInstance(run, "java/util/concurrent/Callable")) {
                     apak_jniCallMethod(apak_jniMainEnv(), run, "call", "()Ljava/lang/Object;", NULL, NULL);
                     apak_jniExceptionReport(apak_jniMainEnv(), "a Callable's call");
-                } else
+                } else {
                     apak_jniCallMethod(apak_jniMainEnv(), run, "run", "()V", NULL, NULL);
+                    apak_jniExceptionReport(apak_jniMainEnv(), "a Runnable's run");
+                }
             } else {
+                HandlerState *hs = handlerOfLate(pick->handler);
+                ApakJObject *cb = hs ? hs->callback : NULL;
+                int handled = 0;
                 a.l = pick->msg;
-                if (dbgDb()) fprintf(stderr, "[androidrt][loop] dispatching handleMessage%s", "\n");
-                apak_jniCallMethod(apak_jniMainEnv(), pick->handler, "handleMessage", "(Landroid/os/Message;)V", &a,
-                                   NULL);
-                apak_jniExceptionReport(apak_jniMainEnv(), "a Handler's handleMessage");
+                if (cb) {
+                    ApakJValue rv;
+                    memset(&rv, 0, sizeof rv);
+                    if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[loop] cb=%s what=%d when=%lld now=%lld\n", apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?", msgFieldInt(pick->msg, "what"), pick->when, now);
+                    apak_jniCallMethod(apak_jniMainEnv(), cb, "handleMessage", "(Landroid/os/Message;)Z", &a, &rv);
+                    apak_jniExceptionReport(apak_jniMainEnv(), "a Handler$Callback's handleMessage");
+                    handled = rv.z != 0;
+                }
+                if (!handled) {
+                    if (dbgDb()) fprintf(stderr, "[androidrt][loop] dispatching handleMessage%s", "\n");
+                    apak_jniCallMethod(apak_jniMainEnv(), pick->handler, "handleMessage", "(Landroid/os/Message;)V", &a,
+                                       NULL);
+                    apak_jniExceptionReport(apak_jniMainEnv(), "a Handler's handleMessage");
+                }
             }
             if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = savedThread;
         }
         apak_jniRelease(pick->handler);
         apak_jniRelease(pick->msg);
         free(pick);
-        now = nowMs();
+        now = monoMs();
     }
     loopCallsDrain();
 }
@@ -45616,12 +48582,12 @@ static void postRunnable(ApakJObject *self, ApakJObject *run, long long when) {
 }
 IMPL(handlerLate_post) {
     if (dbgDb()) fprintf(stderr, "[androidrt][loop] post(runnable)%s", "\n");
-    postRunnable(c->self, ARG(0), nowMs());
+    postRunnable(c->self, ARG(0), monoMs());
     c->ret.z = 1;
     return;
 }
 IMPL(handlerLate_postDelayed) {
-    postRunnable(c->self, ARG(0), nowMs() + (long long)c->args[1].j);
+    postRunnable(c->self, ARG(0), monoMs() + (long long)c->args[1].j);
     c->ret.z = 1;
     return;
 }
@@ -45636,12 +48602,12 @@ static void sendMessageNow(ApakJObject *self, ApakJObject *m, long long when) {
     loopQueue(self, m, when);
 }
 IMPL(handlerLate_sendMessage) {
-    sendMessageNow(c->self, ARG(0), nowMs());
+    sendMessageNow(c->self, ARG(0), monoMs());
     c->ret.z = 1;
     return;
 }
 IMPL(handlerLate_sendMessageDelayed) {
-    sendMessageNow(c->self, ARG(0), nowMs() + (long long)c->args[1].j);
+    sendMessageNow(c->self, ARG(0), monoMs() + (long long)c->args[1].j);
     c->ret.z = 1;
     return;
 }
@@ -45657,7 +48623,7 @@ IMPL(handlerLate_sendEmpty) {
         return;
     }
     msgSetInt(m, "what", (int32_t)c->args[0].i);
-    loopQueue(c->self, m, nowMs());
+    loopQueue(c->self, m, monoMs());
     apak_jniRelease(m);
     c->ret.z = 1;
     return;
@@ -45669,7 +48635,7 @@ IMPL(handlerLate_sendEmptyDelayed) {
         return;
     }
     msgSetInt(m, "what", (int32_t)c->args[0].i);
-    loopQueue(c->self, m, nowMs() + (long long)c->args[1].j);
+    loopQueue(c->self, m, monoMs() + (long long)c->args[1].j);
     apak_jniRelease(m);
     c->ret.z = 1;
     return;
@@ -45736,11 +48702,13 @@ IMPL(handlerLate_obtainObjFull) {
     c->ret.l = m;
     return;
 }
-static void loopRemove(ApakJObject *match, int byWhat, int what) {
+static void loopRemove(ApakJObject *handler, ApakJObject *match, int byWhat, int what) {
     LoopMsg *q = g_loopQ, *prev = NULL;
     while (q) {
         int drop;
-        if (byWhat)
+        if (handler && q->handler != handler)
+            drop = 0;
+        else if (byWhat)
             drop = msgFieldInt(q->msg, "what") == what;
         else if (match)
             drop = msgFieldObj(q->msg, "callback") == match;
@@ -45760,9 +48728,9 @@ static void loopRemove(ApakJObject *match, int byWhat, int what) {
         q = q->next;
     }
 }
-IMPL(handlerLate_removeCallbacks) { loopRemove(ARG(0), 0, 0); }
-IMPL(handlerLate_removeCallbacksAll) { loopRemove(NULL, 0, 0); }
-IMPL(handlerLate_removeMessages) { loopRemove(NULL, 1, (int32_t)c->args[0].i); }
+IMPL(handlerLate_removeCallbacks) { loopRemove(c->self, ARG(0), 0, 0); }
+IMPL(handlerLate_removeCallbacksAll) { loopRemove(c->self, NULL, 0, 0); }
+IMPL(handlerLate_removeMessages) { loopRemove(c->self, NULL, 1, (int32_t)c->args[0].i); }
 IMPL(handlerLate_hasMessages) {
     LoopMsg *q;
     int what = (int32_t)c->args[0].i, found = 0;
@@ -45782,6 +48750,7 @@ IMPL(handlerLate_dispatch) {
 }
 static const ApakJMethodDef kHandlerLate[] = {
     M("<init>", "()V", handler_init), M("<init>", "(Landroid/os/Looper;)V", handler_initLooper),
+    M("<init>", "(Landroid/os/Handler$Callback;)V", handler_initCallback),
     M("<init>", "(Landroid/os/Looper;Landroid/os/Handler$Callback;)V", handler_initLooper),
     M("getLooper", "()Landroid/os/Looper;", handler_getLooper),
     M("post", "(Ljava/lang/Runnable;)Z", handlerLate_post),
@@ -45805,7 +48774,8 @@ static const ApakJMethodDef kHandlerLate[] = {
     M("removeCallbacks", "(Ljava/lang/Runnable;Ljava/lang/Object;)V", handlerLate_removeCallbacks),
     M("removeMessages", "(I)V", handlerLate_removeMessages),
     M("removeCallbacksAndMessages", "(Ljava/lang/Object;)V", handlerLate_removeCallbacksAll),
-    M("hasMessages", "(I)Z", handlerLate_hasMessages), END,
+    M("hasMessages", "(I)Z", handlerLate_hasMessages),
+    M("handleMessage", "(Landroid/os/Message;)V", obj_noop), END,
 };
 /* Message: obtain()/sendToTarget() are what a service's dispatch rides on. */
 IMPL(msg_obtain0) { c->ret.l = msgNew(NULL); return; }
@@ -45819,7 +48789,7 @@ IMPL(msg_obtainHR) {
 IMPL(msg_sendToTarget) {
     ApakJObject *t = msgFieldObj(c->self, "target");
     if (dbgDb()) fprintf(stderr, "[androidrt][loop] sendToTarget target=%s%s", t ? "yes" : "no", "\n");
-    loopQueue(t, c->self, nowMs());
+    loopQueue(t, c->self, monoMs());
 }
 IMPL(msg_setTarget) { msgSetObj(c->self, "target", ARG(0)); }
 IMPL(msg_getTarget) { c->ret.l = msgFieldObj(c->self, "target"); return; }
@@ -46863,8 +49833,10 @@ static const ApakJMethodDef kLooperLate[] = {
  * null back from the factory. */
 IMPL(exec_poolLate) {
     ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ThreadPoolExecutor");
+    if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[exec] new pool\n");
     RETO(o);
 }
+IMPL(exec_debug_noop) { (void)c; }
 /* A worker's execute()/submit() hands the Runnable to the runtime's own
  * Handler loop, so RxJava and coroutine work really runs between frames. */
 /* OkHttp's ConnectionPool cleanup task waits forever in a loop; on this
@@ -46888,13 +49860,18 @@ static int isPoolCleanupTask(ApakJObject *run) {
 IMPL(exec_executeRun) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *run = ARG(0);
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[exec] execute %s\n", run ? apak_jniObjectClassName(run) : "(null)");
     if (isPoolCleanupTask(run)) return;
-    if (h && run) postRunnableFlag(h, run, nowMs(), 1);
+    if (h && run) postRunnableFlag(h, run, monoMs(), 1);
 }
 IMPL(exec_submitRun) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *run = ARG(0);
-    if (!isPoolCleanupTask(run) && h && run) postRunnableFlag(h, run, nowMs(), 1);
+    int skip = isPoolCleanupTask(run);
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[exec] submit %s skip=%d h=%p\n", run ? apak_jniObjectClassName(run) : "(null)", skip, (void *)h);
+    if (!skip && h && run) postRunnableFlag(h, run, monoMs(), 1);
     RETO(apak_jniNewInstance("java/util/concurrent/FutureTask"));
 }
 IMPL(exec_schedPoolLate) {
@@ -46918,33 +49895,30 @@ static long long execDelayMs(ApakJCall *c, int arg) {
 IMPL(exec_scheduleLate) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *run = (ApakJObject *)c->args[0].l;
-    long long delay = c->args[1].j * execDelayMs(c, 1);
+    long long delay = execDelayMs(c, 1);
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[exec] schedule %s delay=%lld\n", run ? apak_jniObjectClassName(run) : "(null)", delay);
     if (delay < 0) delay = 0;
-    if (h && run) postRunnableFlag(h, run, nowMs() + delay, 1);
+    if (h && run) postRunnableFlag(h, run, monoMs() + delay, 1);
     RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
 }
 IMPL(exec_scheduleCallableLate) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *task = (ApakJObject *)c->args[0].l;
-    long long delay = c->args[1].j * execDelayMs(c, 1);
+    long long delay = execDelayMs(c, 1);
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[exec] scheduleCallable %s delay=%lld\n", task ? apak_jniObjectClassName(task) : "(null)", delay);
     if (delay < 0) delay = 0;
     /* RxJava's ScheduledDirectTask is a Callable; loopDrain calls call(). */
-    if (h && task) postRunnableFlag(h, task, nowMs() + delay, 1);
+    if (h && task) postRunnableFlag(h, task, monoMs() + delay, 1);
     RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
 }
 IMPL(exec_scheduleRepeatLate) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *run = (ApakJObject *)c->args[0].l;
-    long long initial = c->args[1].j;
-    long long unitMs = 1;
-    ApakJValue a, r;
-    memset(&a, 0, sizeof a);
-    memset(&r, 0, sizeof r);
-    a.j = 1;
-    if (apak_jniCallMethod(c->env, (ApakJObject *)c->args[3].l, "toMillis", "(J)J", &a, &r) == 0 && r.j > 0)
-        unitMs = r.j;
+    long long initial = timeUnitConvert(timeUnitName((ApakJObject *)c->args[3].l), c->args[1].j, "MILLISECONDS");
     if (initial < 0) initial = 0;
-    if (h && run) postRunnableFlag(h, run, nowMs() + initial * unitMs, 1);
+    if (h && run) postRunnableFlag(h, run, monoMs() + initial, 1);
     RETO(apak_jniNewInstance("java/util/concurrent/ScheduledFuture"));
 }
 IMPL(exec_schedNoop) { RETZ(0); }
@@ -46959,7 +49933,7 @@ static const ApakJMethodDef kScheduledExecutorLate[] = {
     M("setExecuteExistingDelayedTasksAfterShutdownPolicy", "(Z)V", obj_noop),
     M("setContinueExistingPeriodicTasksAfterShutdownPolicy", "(Z)V", obj_noop),
     M("getQueue", "()Ljava/util/concurrent/BlockingQueue;", exec_schedGetQueue),
-    END,
+    M("purge", "()V", obj_noop), END,
 };
 static const ApakJMethodDef kFutureTaskLate[] = {
     M("<init>", "(Ljava/lang/Runnable;Ljava/lang/Object;)V", obj_noop),
@@ -47029,6 +50003,10 @@ IMPL(atomic_getLongLate) {
     RETJ(a ? a->v : 0);
 }
 IMPL(atomic_getObjLate) {
+    if (getenv("ANDROIDRT_ATOMIC_DEBUG")) {
+        AtomicState *dbg = atomicOfLate(c->self);
+        fprintf(stderr, "[atomic] get %p -> %p\n", (void *)c->self, dbg ? (void *)dbg->obj : NULL);
+    }
     AtomicState *a = atomicOfLate(c->self);
     RETO(a ? a->obj : NULL);
 }
@@ -47043,6 +50021,8 @@ IMPL(atomic_setLongLate) {
 IMPL(atomic_setObjLate) {
     AtomicState *a = atomicOfLate(c->self);
     ApakJObject *o = ARG(0);
+    if (getenv("ANDROIDRT_ATOMIC_DEBUG"))
+        fprintf(stderr, "[atomic] set %p <- %p\n", (void *)c->self, (void *)o);
     if (!a) return;
     if (o) apak_jniRetain(o);
     apak_jniRelease(a->obj);
@@ -47113,6 +50093,9 @@ IMPL(atomic_getAndSetObjLate) {
 IMPL(atomic_compareAndSetObjLate) {
     AtomicState *a = atomicOfLate(c->self);
     int ok = a && a->obj == ARG(0);
+    if (getenv("ANDROIDRT_ATOMIC_DEBUG"))
+        fprintf(stderr, "[atomic] cas %p old=%p cur=%p new=%p ok=%d\n", (void *)c->self,
+                a ? (void *)a->obj : NULL, (void *)ARG(0), (void *)ARG(1), ok);
     if (ok) atomic_setObjLate(c);
     RETZ(ok);
 }
@@ -48888,7 +51871,7 @@ static ApakJObject *newFileChannel(ApakJObject *stream) {
     const char *cn = stream ? apak_jniClassName(apak_jniClassOf(stream)) : NULL;
     ApakJObject *o;
     ChanState *ch;
-    if (!stream || !cn || (!strstr(cn, "FileOutputStream") && !strstr(cn, "FileInputStream"))) return NULL;
+    if (!stream || !cn || (!strstr(cn, "FileOutputStream") && !strstr(cn, "FileInputStream") && !strstr(cn, "RandomAccessFile"))) return NULL;
     {
         FILE **fp = (FILE **)apak_jniPayload(stream);
         if (fp) f = *fp;
@@ -48948,6 +51931,7 @@ static const ApakJMethodDef kFileLock[] = {
 };
 IMPL(fc_lock) {
     ChanState *ch = chanOf(c->self);
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] fc_lock nargs=%d\n", (int)c->nargs);
     int shared = c->nargs >= 3 ? (int)c->args[2].i : (c->nargs >= 1 ? (int)c->args[0].i : 0);
     if (c->nargs >= 4) shared = 0;
     if (!ch || ch->closed || !ch->f) RETO(NULL);
@@ -49005,6 +51989,38 @@ IMPL(fc_readBuf) {
     b->pos += n;
     RETI(n);
 }
+IMPL(fc_map) {
+    ChanState *ch = chanOf(c->self);
+    long long pos = c->nargs >= 3 ? (long long)c->args[1].j : 0;
+    long long size = c->nargs >= 3 ? (long long)c->args[2].j : 0;
+    ApakJObject *o;
+    BufData *b;
+    if (!ch || !ch->f) RETO(NULL);
+    if (size <= 0) {
+        struct stat sb;
+        fflush(ch->f);
+        if (fstat(fileno(ch->f), &sb) == 0 && sb.st_size > pos) size = (long long)sb.st_size - pos;
+        if (size < 0) size = 0;
+    }
+    if (size > 64 * 1024 * 1024) size = 64 * 1024 * 1024;
+    if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] fc_map pos=%lld size=%lld\n", pos, size);
+    o = apak_jniNewInstance("java/nio/MappedByteBuffer");
+    b = o ? (BufData *)calloc(1, sizeof *b) : NULL;
+    if (!o || !b) { free(b); RETO(NULL); }
+    b->cap = (int32_t)size;
+    b->lim = b->cap;
+    b->own = 1;
+    b->readonly = 1;
+    b->data = (unsigned char *)calloc(1, (size_t)(b->cap ? b->cap : 1));
+    if (b->data && b->cap > 0 && ch->f) {
+        long cur = ftell(ch->f);
+        fflush(ch->f);
+        if (fseek(ch->f, (long)pos, SEEK_SET) == 0) fread(b->data, 1, (size_t)b->cap, ch->f);
+        fseek(ch->f, cur, SEEK_SET);
+    }
+    apak_jniSetPayload(o, b, bufDataFree);
+    RETO(o);
+}
 static const ApakJMethodDef kFileChannel[] = {
     M("lock", "()Ljava/nio/channels/FileLock;", fc_lock),
     M("lock", "(JJZ)Ljava/nio/channels/FileLock;", fc_lock),
@@ -49015,6 +52031,7 @@ static const ApakJMethodDef kFileChannel[] = {
     M("position", "(J)Ljava/nio/channels/FileChannel;", fc_position_set),
     M("truncate", "(J)Ljava/nio/channels/FileChannel;", fc_truncate),
     M("write", "(Ljava/nio/ByteBuffer;)I", fc_writeBuf), M("read", "(Ljava/nio/ByteBuffer;)I", fc_readBuf),
+    M("map", "(Ljava/nio/channels/FileChannel$MapMode;JJ)Ljava/nio/MappedByteBuffer;", fc_map),
     END,
 };
 IMPL(fos_getChannelDecl) { RETO(newFileChannel(c->self)); }
@@ -49367,7 +52384,13 @@ static const ApakJMethodDef kThreadPoolExecutor[] = {
     M("setRejectedExecutionHandler", "(Ljava/util/concurrent/RejectedExecutionHandler;)V", obj_noop),
     M("allowCoreThreadTimeOut", "(Z)V", obj_noop), M("prestartAllCoreThreads", "()I", disp_zero),
     M("getPoolSize", "()I", disp_zero), M("getActiveCount", "()I", disp_zero),
-    M("getQueue", "()Ljava/util/concurrent/BlockingQueue;", ret_null), END,
+    M("getQueue", "()Ljava/util/concurrent/BlockingQueue;", ret_null),
+    M("purge", "()V", obj_noop), M("isTerminating", "()Z", act_false),
+    M("getTaskCount", "()J", disp_zero), M("getCompletedTaskCount", "()J", disp_zero),
+    M("getLargestPoolSize", "()I", disp_zero), M("getMaximumPoolSize", "()I", disp_zero),
+    M("getCorePoolSize", "()I", disp_zero), M("setCorePoolSize", "(I)V", obj_noop),
+    M("setMaximumPoolSize", "(I)V", obj_noop), M("setKeepAliveTime", "(JLjava/util/concurrent/TimeUnit;)V", obj_noop),
+    M("getKeepAliveTime", "(Ljava/util/concurrent/TimeUnit;)J", disp_zero), END,
 };
 /* ── late runtime classes: crypto, resources, wrappers and widgets ─── */
 static uint64_t g_secrandState = 0x9e3779b97f4a7c15ULL;
@@ -49870,7 +52893,26 @@ static const ApakJMethodDef kCurrencyLate[] = {
     S("getInstance", "(Ljava/util/Locale;)Ljava/util/Currency;", curr_getInstanceL),
     S("getAvailableCurrencies", "()Ljava/util/Set;", curr_available), END,
 };
+static const ApakJMethodDef kTransitionLate[] = {
+    M("<init>", "()V", obj_noop),
+    M("addListener", "(Landroid/transition/Transition$TransitionListener;)Landroid/transition/Transition;", obj_ret_self),
+    M("removeListener", "(Landroid/transition/Transition$TransitionListener;)Landroid/transition/Transition;", obj_ret_self),
+    M("setDuration", "(J)Landroid/transition/Transition;", obj_ret_self),
+    M("setStartDelay", "(J)Landroid/transition/Transition;", obj_ret_self), END,
+};
+static const ApakJMethodDef kTransitionManagerLate[] = {
+    M("<init>", "()V", obj_noop),
+    S("go", "(Landroid/transition/Scene;Landroid/transition/Transition;)V", obj_noop),
+    S("go", "(Landroid/transition/Scene;)V", obj_noop),
+    S("beginDelayedTransition", "(Landroid/view/ViewGroup;)V", obj_noop),
+    S("beginDelayedTransition", "(Landroid/view/ViewGroup;Landroid/transition/Transition;)V", obj_noop),
+    S("endTransitions", "(Landroid/view/ViewGroup;)V", obj_noop), END,
+};
 static const ApakJClassDef kLate[] = {
+    { "android/webkit/WebChromeClient", "java/lang/Object", kWebChromeClient, NULL },
+    { "java/util/regex/MatchResult", "java/lang/Object", kMatchResult, NULL },
+    { "android/transition/Transition", "java/lang/Object", kTransitionLate, NULL },
+    { "android/transition/TransitionManager", "java/lang/Object", kTransitionManagerLate, NULL },
     { "android/database/sqlite/SQLiteProgram", "java/lang/Object", kSQLiteProgram, NULL },
     { "android/database/sqlite/SQLiteStatement", "android/database/sqlite/SQLiteProgram", kSQLiteStatement, NULL },
     { "java/util/concurrent/locks/ReadWriteLock", "java/lang/Object", kReentrantReadWriteLock, NULL },
@@ -49879,6 +52921,8 @@ static const ApakJClassDef kLate[] = {
     { "java/util/concurrent/locks/ReentrantReadWriteLock$WriteLock", "java/lang/Object", kReentrantLock, NULL },
     { "java/lang/Object", "java/lang/Object", kObjectLate, NULL },
     { "java/nio/ByteBuffer", "java/nio/Buffer", kBuffer, NULL },
+    { "java/nio/MappedByteBuffer", "java/nio/ByteBuffer", kBuffer, NULL },
+    { "java/nio/channels/FileChannel$MapMode", "java/lang/Enum", kObject, kMapModeFields },
     { "java/nio/Buffer", "java/lang/Object", kBuffer, NULL },
     { "java/nio/ByteOrder", "java/lang/Object", kByteOrder, kByteOrderFields },
     { "java/nio/file/Path", "java/lang/Object", kNioPath, NULL },
@@ -49962,6 +53006,7 @@ static const ApakJClassDef kLate[] = {
     { "java/lang/reflect/WildcardType", "java/lang/Object", kObject, NULL },
     { "java/lang/reflect/GenericArrayType", "java/lang/Object", kObject, NULL },
     { "com/androidrt/ParameterizedTypeImpl", "java/lang/Object", kParamTypeImpl, NULL },
+    { "com/androidrt/TypeVariableImpl", "java/lang/Object", kTypeVarImpl, NULL },
 
     { "java/util/EnumMap", "java/util/AbstractMap", kHashMap, NULL },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThreadLate, NULL },
@@ -49999,6 +53044,34 @@ static const ApakJClassDef kLate[] = {
     { "java/lang/invoke/MethodHandle", "java/lang/Object", NULL, NULL },
     { "java/io/FileReader", "java/io/InputStreamReader", kFileReader, NULL },
     { "android/view/View", "java/lang/Object", NULL, kViewPropertyFields },
+    { "android/graphics/Bitmap$Config", "java/lang/Enum", kBitmapConfig, kBitmapConfigFields },
+    { "android/graphics/Bitmap$CompressFormat", "java/lang/Enum", kCompressFormat, kCompressFormatFields },
+    { "android/graphics/ColorSpace$Named", "java/lang/Enum", kObject, kColorSpaceNamedFields },
+    { "android/graphics/ColorSpace", "java/lang/Object", kColorSpace, NULL },
+    { "android/media/MediaMetadataRetriever", "java/lang/Object", kMediaMetadataRetriever, NULL },
+    { "android/graphics/Shader$TileMode", "java/lang/Enum", kTileMode, kTileModeFields },
+    { "android/graphics/LinearGradient", "android/graphics/Shader", kLinearGradient, NULL },
+    { "android/animation/TimeAnimator", "android/animation/ValueAnimator", kTimeAnimator, NULL },
+    { "android/animation/TimeAnimator$TimeListener", "java/lang/Object", kObject, NULL },
+    { "java/net/URL", "java/lang/Object", kURLLate, NULL },
+    { "java/net/URLConnection", "java/lang/Object", kURLConnectionLate, NULL },
+    { "java/net/HttpURLConnection", "java/net/URLConnection", kHttpURLConnectionLate, NULL },
+    { "javax/net/ssl/HttpsURLConnection", "java/net/HttpURLConnection", kHttpURLConnectionLate, NULL },
+    { "java/security/MessageDigest", "java/lang/Object", kMessageDigest, NULL },
+    { "android/os/StrictMode$ThreadPolicy$Builder", "java/lang/Object", kStrictModeThreadBuilder, NULL },
+    { "android/net/Uri", "java/lang/Object", kUri, NULL },
+    { "android/graphics/BitmapFactory$Options", "java/lang/Object", kBitmapOptions, kBitmapOptionsFields },
+    { "android/text/format/Formatter", "java/lang/Object", kFormatter, NULL },
+    { "java/net/Inet6Address", "java/net/InetAddress", kObject, NULL },
+    { "java/sql/Date", "java/util/Date", kObject, NULL },
+    { "java/sql/Time", "java/util/Date", kObject, NULL },
+    { "java/sql/Timestamp", "java/util/Date", kObject, NULL },
+    { "java/lang/AssertionError", "java/lang/Error", kObject, NULL },
+    { "java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException", kObject, NULL },
+    { "java/lang/reflect/AnnotatedElement", "java/lang/Object", kObject, NULL },
+    { "java/lang/reflect/GenericDeclaration", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/CompletableFuture", "java/lang/Object", kObject, NULL },
+    { "android/transition/Transition$TransitionListener", "java/lang/Object", kObject, NULL },
     { "android/text/TextPaint", "android/graphics/Paint", kTextPaint, NULL },
     { "android/graphics/drawable/RippleDrawable", "android/graphics/drawable/Drawable", kRippleDrawable, NULL },
     { "android/graphics/drawable/InsetDrawable", "android/graphics/drawable/Drawable", kInsetDrawable, NULL },
@@ -50541,8 +53614,9 @@ static void defineBackDispatcherStatics(void) {
 static void defineStateSetStatics(void) {
     ApakJValue v;
     ApakJObject *a = apak_jniNewArray('I', 1, NULL);
+    int32_t *ad;
     memset(&v, 0, sizeof v);
-    if (a) apak_jniArraySet(a, 0, &(ApakJValue){ .i = 0 });
+    if (a && (ad = (int32_t *)apak_jniArrayData(a, NULL, NULL))) ad[0] = 0;
     v.l = a;
     apak_jniStaticSet("android/util/StateSet", "NOTHING", v);
 }
@@ -50588,6 +53662,7 @@ void apak_jniDefineBase(void) {
     defineTruncateAts();
     defineScaleTypes();
     definePathFillTypes();
+    defineMapModesAndColorSpaces();
     defineBuild();
     definePorterDuff();
     defineOutlineProviders();

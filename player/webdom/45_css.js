@@ -79,27 +79,31 @@ var CSS_IMPORTANT = /!\s*important\s*$/i;
 function parseDeclarations(text) {
   var out = [];
   if (!text) return out;
-  var depth = 0, quote = '', start = 0;
+  var depth = 0, quote = 0, start = 0;
   var parts = [];
-  for (var i = 0; i < text.length; i++) {
-    var ch = text.charAt(i);
+  var n = text.length;
+  for (var i = 0; i < n; i++) {
+    var c = text.charCodeAt(i);
     if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = '';
+      if (c === 92) i++;
+      else if (c === quote) quote = 0;
       continue;
     }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (ch === ';' && depth === 0) {
+    if (c === 34 || c === 39) quote = c;
+    else if (c === 40) depth++;
+    else if (c === 41) { if (depth > 0) depth--; }
+    else if (c === 59 && depth === 0) {
       parts.push(text.slice(start, i));
       start = i + 1;
-    } else if (ch === '/' && text.charAt(i + 1) === '*') {
+    } else if (c === 47 && text.charCodeAt(i + 1) === 42) {
       var end = text.indexOf('*/', i + 2);
-      i = end < 0 ? text.length : end + 1;
+      i = end < 0 ? n : end + 1;
     }
   }
   parts.push(text.slice(start));
+  // A block with many declarations (the common case in a page's style sheet)
+  // looks each name up in a map instead of scanning the list again.
+  var seen = null;
   for (var j = 0; j < parts.length; j++) {
     var p = parts[j];
     var colon = p.indexOf(':');
@@ -117,7 +121,22 @@ function parseDeclarations(text) {
       value = stripWS(value.slice(0, m.index));
     }
     if (value === '') continue;
+    if (seen) {
+      var at = seen[name];
+      if (at !== undefined) {
+        out[at].v = value;
+        out[at].imp = imp;
+      } else {
+        seen[name] = out.length;
+        out.push({ n: name, v: value, imp: imp });
+      }
+      continue;
+    }
     setDecl(out, name, value, imp);
+    if (out.length >= 8) {
+      seen = objCreate(null);
+      for (var k = 0; k < out.length; k++) seen[out[k].n] = k;
+    }
   }
   return out;
 }
@@ -256,7 +275,7 @@ mix(CSSStyleDeclaration.prototype, {
     declSet(this, name, null);
     return old;
   },
-  get parentRule() { var s = declState(this); return s.rule ? s.rule.obj : null; },
+  get parentRule() { var s = declState(this); return s.rule ? ruleObj(s.rule) : null; },
   get cssFloat() { return declGet(this, 'float'); },
   set cssFloat(v) { declSet(this, 'float', v); }
 });
@@ -524,8 +543,14 @@ function cascadeAddRules(index, rules, depth) {
   }
 }
 
-function cascadeAddStyleRule(index, rec) {
-  var decls = null;
+// cascadeEntries: the rule's cascade declarations and its selector entries
+// (compiled matcher, specificity, bucket key), computed once per rule record
+// and kept until the rule changes. A page that injects style sheets one at a
+// time rebuilds the index for each insertion; before, every rebuild split the
+// selectors again and counted their specificity again.
+function cascadeEntries(rec) {
+  if (rec.cas) return rec.cas;
+  var decls = null, display = false;
   var list = rec.decls || [];
   for (var i = 0; i < list.length; i++) {
     var n = list[i].n;
@@ -537,17 +562,30 @@ function cascadeAddStyleRule(index, rec) {
       decls.push({ n: 'overflow-y', v: parts[1] || parts[0] || '', imp: list[i].imp });
     }
     decls.push(list[i]);
-    if (n === 'display') index.display = true;
+    if (n === 'display') display = true;
   }
-  if (!decls) return;
-  var sels = splitSelectorList(rec.sel || '');
-  for (var j = 0; j < sels.length; j++) {
-    var sel = sels[j];
-    if (sel === '' || CASCADE_PSEUDO_ELEMENT.test(sel)) continue;
-    var m;
-    try { m = compileSelector(sel); } catch (e) { continue; }
-    var entry = { m: m, spec: selectorSpecificity(sel), order: index.order++, decls: decls };
-    var key = rightmostKey(sel);
+  var entries = [];
+  if (decls) {
+    var sels = splitSelectorList(rec.sel || '');
+    for (var j = 0; j < sels.length; j++) {
+      var sel = sels[j];
+      if (sel === '' || CASCADE_PSEUDO_ELEMENT.test(sel)) continue;
+      var m;
+      try { m = compileSelector(sel); } catch (e) { continue; }
+      entries.push({ m: m, spec: selectorSpecificity(sel), order: 0, decls: decls, key: rightmostKey(sel) });
+    }
+  }
+  rec.cas = { entries: entries, display: display };
+  return rec.cas;
+}
+function cascadeAddStyleRule(index, rec) {
+  var cas = cascadeEntries(rec);
+  if (cas.display) index.display = true;
+  var entries = cas.entries;
+  for (var i = 0; i < entries.length; i++) {
+    var entry = entries[i];
+    entry.order = index.order++;
+    var key = entry.key;
     var bucket;
     if (key.charAt(0) === '#') bucket = index.byId[key.slice(1)] || (index.byId[key.slice(1)] = []);
     else if (key.charAt(0) === '.') bucket = index.byClass[key.slice(1)] || (index.byClass[key.slice(1)] = []);
@@ -1006,26 +1044,27 @@ function o_mediaText(o) { return mediaItems(o).join(', '); }
 // Splits a stylesheet into top-level rules (text), respecting strings, comments and nesting.
 function splitRules(text) {
   var out = [];
-  var depth = 0, quote = '', start = 0;
-  for (var i = 0; i < text.length; i++) {
-    var ch = text.charAt(i);
+  var depth = 0, quote = 0, start = 0;
+  var n = text.length;
+  for (var i = 0; i < n; i++) {
+    var c = text.charCodeAt(i);
     if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = '';
+      if (c === 92) i++;
+      else if (c === quote) quote = 0;
       continue;
     }
-    if (ch === '/' && text.charAt(i + 1) === '*') {
+    if (c === 47 && text.charCodeAt(i + 1) === 42) {
       var end = text.indexOf('*/', i + 2);
       if (depth === 0) {
         var before = text.slice(start, i);
-        if (stripWS(before) === '') start = end < 0 ? text.length : end + 2;
+        if (stripWS(before) === '') start = end < 0 ? n : end + 2;
       }
-      i = end < 0 ? text.length : end + 1;
+      i = end < 0 ? n : end + 1;
       continue;
     }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '{') depth++;
-    else if (ch === '}') {
+    if (c === 34 || c === 39) quote = c;
+    else if (c === 123) depth++;
+    else if (c === 125) {
       depth--;
       if (depth <= 0) {
         depth = 0;
@@ -1033,7 +1072,7 @@ function splitRules(text) {
         if (rule) out.push(rule);
         start = i + 1;
       }
-    } else if (ch === ';' && depth === 0) {
+    } else if (c === 59 && depth === 0) {
       var stmt = stripWS(text.slice(start, i + 1));
       if (stmt && stmt.charAt(0) === '@') out.push(stmt);
       start = i + 1;
@@ -1059,7 +1098,7 @@ var CSSLayerBlockRule = iface('CSSLayerBlockRule', CSSGroupingRule);
 var CSSRuleList = iface('CSSRuleList', null);
 
 function makeRule(text, sheet) {
-  var rec = { text: text, sheet: sheet, obj: null, decls: null, sel: null, kind: 0 };
+  var rec = { text: text, sheet: sheet, obj: null, decls: null, sel: null, kind: 0, cas: null, inner: null };
   var t = text;
   if (t.charAt(0) === '@') {
     var kw = asciiLower((/^@([\w-]+)/.exec(t) || ['', ''])[1]);
@@ -1072,18 +1111,27 @@ function makeRule(text, sheet) {
     var body = brace < 0 ? '' : t.slice(brace + 1, t.lastIndexOf('}') > brace ? t.lastIndexOf('}') : t.length);
     rec.decls = parseDeclarations(body);
   }
+  return rec;
+}
+// ruleObj: the script-visible CSSRule wrapper of a rule record, built on first
+// use. The cascade only needs the record; a page with thousands of rules never
+// asks for most wrappers.
+function ruleObj(rec) {
+  if (rec.obj) return rec.obj;
   var proto = rec.kind === 1 ? CSSStyleRule.prototype : rec.kind === 4 ? CSSMediaRule.prototype : rec.kind === 3 ? CSSImportRule.prototype :
     rec.kind === 5 ? CSSFontFaceRule.prototype : rec.kind === 7 ? CSSKeyframesRule.prototype : rec.kind === 12 ? CSSSupportsRule.prototype : CSSRule.prototype;
   var o = objCreate(proto);
   defineProperty(o, RU, { value: rec, configurable: true });
   rec.obj = o;
-  return rec;
+  return o;
 }
 function ruleText(rec) {
   if (rec.kind === 1) return rec.sel + ' { ' + serializeDeclarations(rec.decls) + ' }';
   return rec.text;
 }
 function ruleChanged(rec) {
+  rec.cas = null;
+  rec.inner = null;
   if (rec.sheet) rec.sheet.dirty = true;
   cssVersion++;
 }
@@ -1133,14 +1181,15 @@ mix(CSSImportRule.prototype, {
   get media() { return makeMediaList(function () { return ''; }, function () {}); }
 });
 function innerRules(rec) {
+  if (rec.inner) return rec.inner;
   var t = rec.text;
   var a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a < 0 || b <= a) return [];
-  return splitRules(t.slice(a + 1, b)).map(function (x) { return makeRule(x, null); });
+  rec.inner = a < 0 || b <= a ? [] : splitRules(t.slice(a + 1, b)).map(function (x) { return makeRule(x, null); });
+  return rec.inner;
 }
 function ruleListOf(recs) {
   var o = objCreate(CSSRuleList.prototype);
-  for (var i = 0; i < recs.length; i++) defineProperty(o, i, { value: recs[i].obj, enumerable: true, configurable: true });
+  for (var i = 0; i < recs.length; i++) defineProperty(o, i, { value: ruleObj(recs[i]), enumerable: true, configurable: true });
   defineProperty(o, 'length', { value: recs.length, configurable: true });
   return o;
 }

@@ -92,6 +92,14 @@ While a charger is connected the gauge turns green with a bolt over the cell;
 on the Smart Pro and the Brick the charger input decides, because the
 battery's own status is not reliable there.
 
+When a controller with a battery is connected, a small **controller badge**
+sits right of the battery gauge: a gamepad glyph, the controller's charge in
+percent and, on a Bluetooth pad, a small signal meter (4 bars above -55 dBm,
+3 down to -67, 2 down to -78, 1 below that). Quick Settings → **Controllers**
+shows the same figure for every connected pad in seat order, with the player
+number and *N/4 bars* for a Bluetooth pad. A pad that drops to 15% or less
+shows a warning toast once, and again only after it was charged.
+
 The **media chip** closes that cluster. While something is playing it shows a
 headphone glyph and the name of the audio track, or the video in the embedded
 player. With nothing playing it names the output instead: the connected
@@ -396,6 +404,16 @@ save manager, a download list…) it does nothing until B closes it.
 | Power (hold 1.5 s) on a JukaHub screen | The power card below — or, with Settings → Power & battery → **Ask before power off** off, power off at once |
 | FN switch (Smart Pro) | Runs what Settings → Power & battery → **Fn key setting** checks — CPU performance, Mute, Stick lights off, Airplane mode, Fast forward (a running RetroArch game plays fast), Night mode (a warmer screen), or Travel lock (which locks the power button: no wake, and a power-on turns straight back off) — and the top of the screen says **FN on**/**FN off** on every move |
 
+### Sleep auto-save and wake guard
+
+Before a sleep freezes the running game, JukaHub asks RetroArch (through its
+network command port, when enabled) to write a save state (`SAVE_STATE`), so a
+long sleep does not lose recent play even with the game's own auto-save off.
+When no game holds the sound hardware, JukaHub releases its own audio outputs
+before the suspend and reopens them on wake, so the wake does not leave
+crackle or half-played tones behind. A game that owns the outputs is frozen
+and continued by the sleep itself.
+
 ### Virtual cursor
 
 The **right stick** is a mouse pointer (handy on the TrimUI Smart Pro, which
@@ -549,6 +567,14 @@ shots give). JukaHub itself draws nothing while a game runs, so this is the
 only place the confirmation can appear — the preview card still waits until
 JukaHub has the screen back. Games rendering through Vulkan are the one gap:
 the flash is composited into the EGL and SDL present paths only.
+
+**Settings → Controls → Info stamp on screenshots** (off by default) adds a
+small card in the bottom-right corner of saved screenshots with the game
+title, its console and how long the session had run when the picture was
+taken. JukaHub screens stamp JukaHub and the app's running time instead. The
+stamp is drawn into the picture before the same PNG save path, for Hold Menu,
+Select + R1 and a script's screenshot request; it does not touch ROMs, BIOS or
+saves.
 
 #### End a stuck game (hold Select + Start)
 
@@ -3341,15 +3367,15 @@ screen like any other key.
 A pocket groovebox (Start menu → Synth, Apps → Synth or Tools → Synth): seven
 lanes of a 16-step sequencer — kick, snare, hat, clap, bass, lead and chords —
 eight patterns, and every sound synthesized on the device. Start plays and
-stops on every page. L1 / R1 change the page in one press from anywhere on these four pages, and
-the D-pad reaches every control on the screen too: up past the top of a page it
-stands on the five page tabs, down past the bottom on the eight pattern slots,
-and on Play and Sound up once more on the instrument chips. Left / Right pick a
-tab, an instrument or a pattern there, A or Down returns to the page, and the
-footer names the band the D-pad is on. The fifth page is **Pads**, the sampler
-below, whose own keys take over while it is on show — its own tab bar is a band
-the D-pad reaches the same way, up from the first row — and Back returns to
-these pages, Back again leaves the app.
+stops on every page. L1 / R1 change the page in one press from anywhere on these
+pages, and the D-pad reaches every control on the screen too: up past the top
+of a page it stands on the six page tabs, down past the bottom on the eight
+pattern slots, and on Play and Sound up once more on the instrument chips.
+Left / Right pick a tab, an instrument or a pattern there, A or Down returns to
+the page, and the footer names the band the D-pad is on. The last page is
+**Pads**, the sampler below, whose own keys take over while it is on show — its
+own tab bar is a band the D-pad reaches the same way, up from the first row —
+and Back returns to these pages, Back again leaves the app.
 
 | Page | Buttons |
 |------|---------|
@@ -3357,6 +3383,7 @@ these pages, Back again leaves the app.
 | Play | The D-pad walks the seven pads of the song's key and scale (the drums: kick, snare, hat, clap and three accented hits) — four on the top row, three under them — and each sounds as the ring lands on it · A plays the pad under the ring · L2 / R2 change the instrument. With Mix → Record from Play on, what you play while the pattern runs is written into it |
 | Sound | D-pad up from the first setting: the instrument chips · Up / Down choose a setting · Left / Right adjust · X / Y big steps · A listens (on Surprise me: a random sound) |
 | Mix | Tempo (A taps it), swing, key, scale, steps, pattern chaining, echo, volume, Record from Play; actions: copy, clear (press twice), random beat, the demo (press twice), Export to WAV |
+| JukaHub AI | D-pad chooses the prompt, Create music, Surprise me or one of the style pills (Lofi, Synthwave, Techno, Hip hop, Ambient, House, Trap, DnB) · A on the prompt opens the keyboard to type an idea and Create makes the song · A on Create music makes the typed song, A on Surprise me picks a random style, A on a style pill makes that style · the reply card names the source (the provider online, or the offline maker/model) and the new song starts playing. Works offline; add an AI key in Settings → General for Groq and freer requests |
 | Pads | The 64-pad sampler (below), with its own buttons while it is on show · up from its first row (on Play and Beat: from the first bank) reaches its own six page tabs · B leaves it for the Synth's pages |
 
 Keyboard: Space plays, Tab / Shift+Tab change the page, `[` `]` are L2 / R2,
@@ -3603,3 +3630,7 @@ picture. A swipe anywhere else does nothing. A touchpad only moves the pointer.
 - [Dock & ambient](AMBIENT.md) — the idle clock, slideshow, sleep timer and screen-off audio
 - [Performance & compatibility](COMPATIBILITY.md) — per-game reports, boost plans and core builds
 - [Building](BUILDING.md) — running a desktop build to use the keyboard bindings
+
+## Per-system key repeat & scroll speed
+
+The D-pad repeat delay and rate can be set per screen type (list menus vs. library grids) via `a11y_repeat_delay_ms_list` / `_grid` and `a11y_repeat_rate_ms_list` / `_grid` in the config Custom map; a value of 0 falls back to the global `a11y_repeat_delay_ms` / `a11y_repeat_rate_ms`. Setting either to 0 effectively turns repeat off for that screen. `a11ySetRepeatScreen("list"|"grid")` selects which set applies.

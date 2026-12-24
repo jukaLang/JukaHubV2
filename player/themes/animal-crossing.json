@@ -21,5 +21,8 @@
   "summary": "Island paradise — leaf green, sky blue and warm white",
   "arrangement": "",
   "bloom": "#80d080",
-  "bloom2": "#60a0e0"
+  "bloom2": "#60a0e0",
+  "tileRadius": 18,
+  "focusRing": "#30a040",
+  "focusRing2": "#3080d0"
 }

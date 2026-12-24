@@ -375,6 +375,114 @@ func (l *webLayouter) mergeFlexSubLayoutAtY(sub *webLayout, x, y int32) {
 // align-items/align-self center or end, or a top auto margin, room to drop it.
 // It reports false, having done nothing, when the item simply fills the row,
 // as every single item used to.
+// noteFlexItemBox records a single flex item's wrapper box at the width of
+// the row when the item keeps the whole measure.
+func (l *webLayouter) noteFlexItemBox(b webBlock, x, w int32) {
+	if l == nil || l.doc == nil || w <= 0 || b.FlexGroup == 0 || b.FlexItem == 0 {
+		return
+	}
+	d, ok := l.doc.FlexItemBoxDepth[b.FlexGroup][b.FlexItem]
+	if !ok || d <= 0 || d > len(b.Boxes) {
+		return
+	}
+	id := b.Boxes[d-1]
+	info, ok := l.doc.Boxes[id]
+	if !ok || !info.visual || info.direct || info.anchor {
+		return
+	}
+	// A single item laid out flat fills the row: its wrapper box (a pill
+	// button, a card) is as wide as the row, not as wide as its text. The
+	// item sub-layout skips the wrapper's own width constraints, so the
+	// width has to be recorded here or the box shrinks round its label.
+	l.noteBoxGeom(id, x, w)
+}
+
+// singleItemCenterShift lays one item out across the row and, when its ink
+// width is narrower than the row, merges it moved to the centre (or the end)
+// the container's justify-content asks for. It reports whether a shift was
+// made and merged.
+func (l *webLayouter) singleItemCenterShift(blocks []webBlock, justify int, padX, contentW int32) (int32, bool) {
+	if len(blocks) == 0 || l.baseSize <= 0 || l.rowH <= 0 || contentW <= 0 {
+		return 0, false
+	}
+	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
+	sl := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
+		spaceWidths: l.spaceWidths, sanitized: l.sanitized, boxOverride: l.boxOverride,
+		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+	sl.primeItemContainerWidths(blocks, contentW)
+	sl.layoutBlocksFlat(blocks, 0, contentW)
+	minX, maxX, ok := webLayoutInkExtent(sub)
+	if !ok || maxX <= minX {
+		return 0, false
+	}
+	inkW := maxX - minX
+	if inkW >= contentW {
+		return 0, false
+	}
+	target := padX + (contentW-inkW)/2
+	if justify == webJustifyEnd {
+		target = padX + contentW - inkW
+	}
+	dx := target - minX
+	if dx == 0 {
+		return 0, false
+	}
+	l.absorbContainerRows(sl.containerRows)
+	baseRow := int32(len(l.layout.Rows))
+	need := baseRow + int32(len(sub.Rows))
+	for int32(len(l.layout.Rows)) < need && len(l.layout.Rows) < webMaxRows {
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+	}
+	l.mergeFlexSubLayoutShift(sub, dx, baseRow, 0)
+	return dx, true
+}
+
+// webLayoutInkExtent is the left and right edge of the text and pictures a
+// layout drew, ignoring its background boxes: what a centred flex item's
+// content occupies across.
+func webLayoutInkExtent(layout *webLayout) (int32, int32, bool) {
+	if layout == nil {
+		return 0, 0, false
+	}
+	minX, maxX := int32(1<<30-1), int32(0)
+	seen := false
+	for i := range layout.Rows {
+		for j := range layout.Rows[i].Runs {
+			run := &layout.Rows[i].Runs[j]
+			if run.Font == nil || run.Text == "" {
+				continue
+			}
+			w, _, err := webTextSize(run.Font, run.Text)
+			if err != nil {
+				continue
+			}
+			if run.X < minX {
+				minX = run.X
+			}
+			if run.X+int32(w) > maxX {
+				maxX = run.X + int32(w)
+			}
+			seen = true
+		}
+	}
+	for i := range layout.Images {
+		im := &layout.Images[i]
+		if im.Rect.W <= 0 {
+			continue
+		}
+		if im.Rect.X < minX {
+			minX = im.Rect.X
+		}
+		if im.Rect.X+im.Rect.W > maxX {
+			maxX = im.Rect.X + im.Rect.W
+		}
+		seen = true
+	}
+	return minX, maxX, seen
+}
+
+// layoutFlexSingle lays out the only item of a flex row. Returns false when
+// the item keeps the whole measure and the ordinary flat pass can lay it.
 func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, contentW int32) bool {
 	if len(item.blocks) == 0 || l.baseSize <= 0 || l.rowH <= 0 {
 		return false
@@ -413,6 +521,16 @@ func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, c
 	}
 	crossStart, _ := flexAutoCross(b)
 	crossMoves := first.FlexHeight > 0 && (align == webItemCenter || align == webItemEnd || crossStart)
+	if x == padX && w == contentW && !crossMoves && b.FlexGrow <= 0 && (justify == webJustifyCenter || justify == webJustifyEnd) {
+		// A centred item whose width cannot be predicted (a nested flex
+		// wrapper around a short label, like a "Forgot password?" link) is
+		// still centred on what it paints: lay it out across the row, then
+		// move its ink to the middle. A row that already sits centred moves
+		// by nothing and takes the plain path below.
+		if dx, ok := l.singleItemCenterShift(item.blocks, justify, padX, contentW); ok && dx != 0 {
+			return true
+		}
+	}
 	if x == padX && w == contentW && !crossMoves {
 		return false
 	}
@@ -1175,6 +1293,101 @@ func (l *webLayouter) intrinsicContainerWidth(blocks []webBlock) int32 {
 	return widest + int32(24*scale)
 }
 
+// scrollWrapItemBoxWidth is a fixed pixel width on a wrapper box that holds
+// every block of the item: Instagram's 166px Explore card and 256px topic
+// tile. The text inside such a card wraps at that width; measuring the title
+// instead made every card a different width and broke the column grid. 0
+// when the item has no such wrapper (a topic pill sized by its label).
+func (l *webLayouter) scrollWrapItemBoxWidth(blocks []webBlock, scale float64) int32 {
+	if l.doc == nil || len(blocks) == 0 {
+		return 0
+	}
+	first := blocks[0]
+	start := l.doc.FlexBoxDepth[first.FlexGroup]
+	if d := l.doc.FlexItemBoxDepth[first.FlexGroup][first.FlexItem]; d > start {
+		start = d
+	}
+	if start >= len(first.Boxes) {
+		return 0
+	}
+	for k := start; k < len(first.Boxes); k++ {
+		id := first.Boxes[k]
+		info, ok := l.doc.Boxes[id]
+		if !ok || info.anchor || info.style.Width <= 0 || info.style.WidthPct > 0 {
+			continue
+		}
+		holdsAll := true
+		for i := range blocks {
+			if !webBoxesHave(blocks[i].Boxes, id) {
+				holdsAll = false
+				break
+			}
+		}
+		if holdsAll {
+			return int32(math.Round(info.style.Width * scale))
+		}
+	}
+	return 0
+}
+
+// scrollWrapItemWidth is the width one item of a sideways-scrolling row needs
+// to keep its text on one line: each block's runs side by side (a topic pill
+// made of two spans, "Trumpaccounts" and " • 8K posts", is as wide as both
+// together, not the wider span alone), plus the same small breathing room
+// intrinsicContainerWidth adds. It returns 0 when nothing could be measured.
+func (l *webLayouter) scrollWrapItemWidth(blocks []webBlock) int32 {
+	if l.fontAt == nil || l.baseSize <= 0 {
+		return 0
+	}
+	scale := l.baseSize / 16
+	if fixed := l.scrollWrapItemBoxWidth(blocks, scale); fixed > 0 {
+		return fixed
+	}
+	widest := int32(0)
+	for i := range blocks {
+		b := &blocks[i]
+		padding := int32((b.Indent + b.Style.IndentRight) * scale)
+		if b.Image {
+			if width := l.intrinsicImageWidth(b) + padding; width > widest {
+				widest = width
+			}
+			continue
+		}
+		line, measured := int32(0), false
+		for _, run := range b.Runs {
+			if run.Image != nil {
+				if width := l.intrinsicImageWidth(run.Image); width > 0 {
+					line += width
+					measured = true
+				}
+				continue
+			}
+			if strings.TrimSpace(run.Text) == "" {
+				continue
+			}
+			font := l.styledFont(run.Style)
+			if font == nil {
+				continue
+			}
+			w, _, err := webTextSize(font, run.Text)
+			if err != nil {
+				continue
+			}
+			line += int32(w) + webInlineInsets(&run, l.baseSize)
+			measured = true
+		}
+		if measured {
+			if width := line + padding; width > widest {
+				widest = width
+			}
+		}
+	}
+	if widest <= 0 {
+		return 0
+	}
+	return widest + int32(40*scale)
+}
+
 // intrinsicMinContentWidth measures the narrowest width at which an item's
 // text can still wrap without breaking a word. It is the min-content floor a
 // flex item's automatic minimum size asks for. The measurement reuses the same
@@ -1665,7 +1878,7 @@ func (l *webLayouter) applyBoxConstraintsAfter(block webBlock, padX, contentW in
 	end := len(block.Boxes)
 	nestedItemPadding := false
 	if depth, ok := l.doc.FlexBoxDepth[block.FlexGroup]; ok && depth < end {
-		if start < depth {
+		if start <= depth {
 			end = depth
 		} else if len(block.Runs) > 0 {
 			// A flex/grid item already received its root width from the track.
@@ -3653,7 +3866,8 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	}
 	n := int32(len(grouped))
 	gridMode := first.GridCols > 0 || first.GridMin > 0
-	keepRow := !first.FlexWrap && l.flexInFixedHeightBox(first)
+	scrollWrap := !gridMode && l.doc != nil && l.doc.FlexScrollWrap[first.FlexGroup]
+	keepRow := !first.FlexWrap && !scrollWrap && l.flexInFixedHeightBox(first)
 	autoCount := flexAutoCount(grouped)
 	// A one-cell table row still has to go through the row machinery: laying
 	// its only cell out flat skipped the row's own height, so a table whose
@@ -3662,6 +3876,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	if singleFull && n == 1 && autoCount == 0 && first.Style.TableRole != webTableRoleCell {
 		if !l.layoutFlexSingle(grouped[0], first, padX, contentW) {
 			l.layoutBlocksFlat(grouped[0].blocks, padX, contentW)
+			l.noteFlexItemBox(first, padX, contentW)
 		}
 		return
 	}
@@ -3759,14 +3974,20 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 				break
 			}
 		}
-	} else if first.FlexWrap {
+	} else if first.FlexWrap || scrollWrap {
 		// Flex wrapping uses the items' own basis. Counting only a fixed
 		// minimum number of columns shrank 200px cards into 100px slivers
-		// just to keep every card on one line.
+		// just to keep every card on one line. A row inside a sideways
+		// scroller wraps the same way (Instagram's Explore topic and card
+		// rows): its items keep their width and the reader scrolls down
+		// instead of sideways.
 		rowWidth := int32(0)
 		for i, item := range grouped {
 			basis := l.itemWidth(item.blocks[0], contentW)
-			if basis <= 0 && inlineRow {
+			if basis <= 0 && scrollWrap {
+				basis = l.scrollWrapItemWidth(item.blocks)
+			}
+			if basis <= 0 && (inlineRow || scrollWrap) {
 				basis = l.intrinsicContainerWidth(item.blocks)
 			}
 			if minWidths[i] > basis {

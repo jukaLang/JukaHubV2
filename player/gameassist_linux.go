@@ -37,8 +37,10 @@ package main
 // pad the same way and asks for the menu instead — resume, ask Juka, quit to
 // JukaHub — over any game or emulator (RetroArch, PPSSPP, a port), since it
 // never asks the game for anything. While the pad is held for either, the
-// D-pad's up and down go to the main loop too, and either chord pressed again
-// (no hold) is passed on: the overlay decides what it means there.
+// D-pad goes to the main loop too — one press, then hold-to-repeat at the
+// accessibility repeat delay and rate, as in every other menu (gaDpadHold) —
+// and either chord pressed again (no hold) is passed on: the overlay decides
+// what it means there.
 //
 // It also reads Menu held alone, without taking the pad, for Hold Menu:
 // screenshot (menushot.go): the game keeps Menu (its menu still opens), and
@@ -242,6 +244,14 @@ type gaPadSession struct {
 	menuDown   bool
 	menuVolume int64
 
+	// The D-pad while the pad is held: the D-pad sent as buttons (dpadBtnX,
+	// dpadBtnY) and the direction held now with its hold-to-repeat clock
+	// (gameassist.go gaDpadHold), so a kept-down direction keeps moving the
+	// in-game menu's highlight like the D-pad in every other menu
+	// (navrepeat.go).
+	dpadBtnX, dpadBtnY int
+	dpad               gaDpadHold
+
 	// Menu held alone while the game plays: a screenshot (menushot.go).
 	// shotAt is when Menu went down (zero: not down, or the hold was spoiled
 	// by another button or a volume key), shotArmed that the hold lasted (the
@@ -401,6 +411,11 @@ func (s *gaPadSession) resync(now time.Time) {
 	s.l2Axis = s.eng.ranges[evdevAbsZ].trigger(s.eng.abs[evdevAbsZ]) >= mbridgeTrigDown
 	s.l2 = s.l2Axis || s.eng.key(gaEvdevBtnTL2)
 	s.chord(now)
+	// The events that were dropped may have let go of the D-pad: follow what
+	// the pad holds now, with a fresh repeat delay.
+	s.dpadBtnX, s.dpadBtnY = 0, 0
+	s.dpad.clear()
+	s.dpadSync(now)
 }
 
 // step reads what the pad sent since the last step, follows the buttons, and
@@ -478,18 +493,36 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 		if ev.Code >= gaEvdevBtnDpadUp && ev.Code <= gaEvdevBtnDpadRight {
 			// A D-pad sent as buttons: outside the pad's button range, read
 			// only to move the menu's highlight (and the Music row's track)
-			// while the pad is held.
-			if s.held && ev.Value == 1 && !now.Before(s.quiet) {
+			// while the pad is held, and to follow the held direction for
+			// hold-to-repeat. A key repeat (ev.Value 2) is not a new press.
+			if s.held && ev.Value != 2 && !now.Before(s.quiet) {
+				down := 0
+				if ev.Value == 1 {
+					down = 1
+				}
 				switch ev.Code {
 				case gaEvdevBtnDpadUp:
-					gaPush(gaBtnUp)
+					s.dpadBtnY = -down
+					if down != 0 {
+						gaPush(gaBtnUp)
+					}
 				case gaEvdevBtnDpadDown:
-					gaPush(gaBtnDown)
+					s.dpadBtnY = down
+					if down != 0 {
+						gaPush(gaBtnDown)
+					}
 				case gaEvdevBtnDpadLeft:
-					gaPush(gaBtnLeft)
+					s.dpadBtnX = -down
+					if down != 0 {
+						gaPush(gaBtnLeft)
+					}
 				default:
-					gaPush(gaBtnRight)
+					s.dpadBtnX = down
+					if down != 0 {
+						gaPush(gaBtnRight)
+					}
 				}
+				s.dpadSync(now)
 			}
 			if ev.Value == 1 {
 				// Menu + the D-pad is a hotkey, no screenshot.
@@ -562,28 +595,52 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 				s.shotCancel() // Menu + the D-pad: a hotkey
 			}
 			// Left or right while the pad is held: the Music row's track.
-			if d := evdevHatDir(ev.Value); s.held && d != 0 && d != evdevHatDir(prev) && !now.Before(s.quiet) {
-				if d < 0 {
-					gaPush(gaBtnLeft)
-				} else {
-					gaPush(gaBtnRight)
+			if s.held && !now.Before(s.quiet) {
+				if d := evdevHatDir(ev.Value); d != 0 && d != evdevHatDir(prev) {
+					if d < 0 {
+						gaPush(gaBtnLeft)
+					} else {
+						gaPush(gaBtnRight)
+					}
 				}
+				s.dpadSync(now)
 			}
 		case evdevAbsHat0Y:
 			if ev.Value != 0 {
 				s.shotCancel()
 			}
 			// The D-pad leaving the middle, up or down, while the pad is held:
-			// the menu's highlight moves once per press.
-			if d := evdevHatDir(ev.Value); s.held && d != 0 && d != evdevHatDir(prev) && !now.Before(s.quiet) {
-				if d < 0 {
-					gaPush(gaBtnUp)
-				} else {
-					gaPush(gaBtnDown)
+			// one press, then heldTick repeats the direction while it stays
+			// down (dpadSync, gaDpadHold).
+			if s.held && !now.Before(s.quiet) {
+				if d := evdevHatDir(ev.Value); d != 0 && d != evdevHatDir(prev) {
+					if d < 0 {
+						gaPush(gaBtnUp)
+					} else {
+						gaPush(gaBtnDown)
+					}
 				}
+				s.dpadSync(now)
 			}
 		}
 	}
+}
+
+// dpadSync reads the D-pad held now — the hat and a D-pad sent as buttons —
+// and records it for hold-to-repeat (gameassist.go gaDpadHold). The pad not
+// held holds no direction.
+func (s *gaPadSession) dpadSync(now time.Time) {
+	dx, dy := 0, 0
+	if s.held {
+		dx, dy = s.dpadBtnX, s.dpadBtnY
+		if dx == 0 {
+			dx = evdevHatDir(s.eng.abs[evdevAbsHat0X])
+		}
+		if dy == 0 {
+			dy = evdevHatDir(s.eng.abs[evdevAbsHat0Y])
+		}
+	}
+	s.dpad.set(uint64(now.UnixMilli()), dx, dy)
 }
 
 // press is a button going down while the pad is held.
@@ -942,6 +999,8 @@ func (s *gaPadSession) take(now time.Time, mode gaMode, byVoice bool) {
 	s.drain()
 	s.held, s.heldAt, s.quiet, s.giveBackAt = true, now, now.Add(mbridgeQuiet), time.Time{}
 	s.menuDown = false
+	s.dpadBtnX, s.dpadBtnY = 0, 0
+	s.dpad.clear()
 	s.shotCancel()
 	// R2 still held from the Select + R2 hold must come up before it sends;
 	// after Select + L2 it was never down, so its first press counts.
@@ -1000,6 +1059,12 @@ func (s *gaPadSession) heldTick(now time.Time) {
 		if s.menu.due(now, gaChordCloseHold) {
 			gaPush(gaBtnMenuChord)
 		}
+		// A held D-pad repeats: the in-game menu's highlight keeps moving,
+		// as the D-pad does in every other menu (navrepeat.go). The press
+		// already moved once; the repeat waits the delay first.
+		if b, ok := s.dpad.tick(uint64(now.UnixMilli())); ok {
+			gaPush(b)
+		}
 	}
 	switch {
 	case gaLink.release.Load():
@@ -1040,6 +1105,8 @@ func (s *gaPadSession) giveBack() {
 		_ = mbridgeIoctl(s.fd, evdevGrab, 0)
 	}
 	s.held, s.giveBackAt, s.menuDown = false, time.Time{}, false
+	s.dpadBtnX, s.dpadBtnY = 0, 0
+	s.dpad.clear()
 	// A chord still held must be let go before it counts again.
 	s.resetChords()
 	gaLink.held.Store(false)
@@ -1082,6 +1149,8 @@ func (s *gaPadSession) close() {
 	s.r2Axis, s.r2, s.r2Latched = false, false, false
 	s.l2Axis, s.l2 = false, false
 	s.menuDown = false
+	s.dpadBtnX, s.dpadBtnY = 0, 0
+	s.dpad.clear()
 	s.shotCancel()
 	s.shotFrame, s.shotBuf = gameShotFrame{}, nil
 	s.shotPair, s.shotPairFrame = false, gameShotFrame{}

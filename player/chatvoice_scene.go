@@ -27,7 +27,7 @@ func (chatVoiceScene) render(r *sdl.Renderer, c *Config) bool {
 }
 func (chatVoiceScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	// Chat's tab keys keep working on its Voice tab, in strip order:
-	// Chat, Voice, Juka AI, Notes.
+	// Chat, Voice, Juka AI, Theme AI, Plug AI, Notes.
 	if e != nil && e.Type == sdl.KEYDOWN && !tbxSheetVisible(c) && chatVoiceAsTab(c) {
 		mod := e.Keysym.Mod
 		if mod&sdl.KMOD_ALT == 0 {
@@ -37,7 +37,7 @@ func (chatVoiceScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 			case sdl.K_TAB:
 				chatVoiceStepTab(c, chatTabStep(shift))
 				return true
-			case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4:
+			case sdl.K_1, sdl.K_2, sdl.K_3, sdl.K_4, sdl.K_5, sdl.K_6:
 				if !ctrl {
 					if slot := int(e.Keysym.Sym - sdl.K_1); slot >= 0 && slot < len(chatTabSlots) {
 						chatVoiceGoSlot(c, chatTabSlots[slot])

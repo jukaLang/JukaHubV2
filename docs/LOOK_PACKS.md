@@ -44,7 +44,7 @@ name):
 | `iconPack` | `"Burst!"` | A folder name in `<SD>/Icons`, or `"jukahub"` for the vector glyphs. |
 | `bootLogo` | `"bootlogo.png"` | A PNG or JPEG in the pack (up to 8 MB, 4096×4096). See below. |
 | `preview` | `"card.png"` | The card picture, when it is not `preview.png`. |
-| `startScene`, `pinned`, `favorites`, `inputProfile`, `screensaver`, `scenes` | `"Games"` | The screen JukaHub opens on, Start-menu pins (up to 8), favourites (up to 16 streams or pack files), a control profile by name, the idle screen (`dock` or `stars`) and up to 4 extra screens. |
+| `startScene`, `pinned`, `favorites`, `inputProfile`, `screensaver`, `scenes` | `"Games"` | The screen JukaHub opens on at a fresh start of the device (a relaunch in the same boot, and the restart that finishes an update, stay on Home), Start-menu pins (up to 8), favourites (up to 16 streams or pack files), a control profile by name, the idle screen (`dock` or `stars`) and up to 4 extra screens. |
 
 A field that does not check out — a file outside the pack, an unknown name, a
 picture that is too big — is dropped and listed on the pack's card; the rest of

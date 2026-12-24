@@ -297,6 +297,7 @@ func jlxNotifyPanelOpen() {
 	jlx.taskbarMenu = false
 	jlx.menu.open = false
 	jlx.clockOpen = false
+	jlxQuickLookReset()
 	jlx.controlCenter = false
 	jlx.taskView = false
 	jlx.switcher.open = false
@@ -704,7 +705,7 @@ func jlxNotifyDrawRow(r *sdl.Renderer, config *Config, L jlxPalette, n jlxNotifi
 
 func jlxNotifyDrawBanners(r *sdl.Renderer, config *Config, L jlxPalette) {
 	if r == nil || jlx.notifyPanel || jlx.controlCenter || jlx.startOpen || jlx.taskbarMenu || jlx.menu.open ||
-		jlx.clockOpen || jlx.switcher.open || jlx.adjust.win != 0 || jlx.pendingApp != nil {
+		jlx.clockOpen || jlx.quickLook.open || jlx.switcher.open || jlx.adjust.win != 0 || jlx.pendingApp != nil {
 		return
 	}
 	items := jlxNc.banners(time.Now())

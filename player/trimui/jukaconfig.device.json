@@ -435,6 +435,41 @@
           "width": "116",
           "x": "48",
           "y": "674"
+        },
+        {
+          "type": "button",
+          "text": "Terminal",
+          "color": "#F8FAFC",
+          "x": 186,
+          "y": 652,
+          "font": "",
+          "bgColor": "#171F2E",
+          "trigger": "change_scene:Terminal",
+          "triggerTarget": "Terminal",
+          "triggerValue": "",
+          "image": "",
+          "width": "116",
+          "height": "58",
+          "video": "",
+          "variable": "",
+          "command": "",
+          "listVariable": "",
+          "columns": 0,
+          "rows": 0,
+          "placeholder": "Command line",
+          "style": "tile",
+          "icon": "terminal",
+          "jsonPath": "",
+          "source": "",
+          "autoRefresh": false,
+          "externalAppPath": "",
+          "externalAppReturn": "",
+          "variableChange": "",
+          "variableChangeValue": "",
+          "sceneChange": "",
+          "opacity": null,
+          "mediaVariable": "",
+          "videoVariable": ""
         }
       ],
       "icon": "*",
@@ -785,7 +820,7 @@
           "y": 128
         }
       ],
-      "icon": "\u003e\u003e",
+      "icon": ">>",
       "layout": "",
       "name": "IPStream"
     },
@@ -1576,7 +1611,7 @@
           "y": 72
         }
       ],
-      "icon": "\u003e_",
+      "icon": ">_",
       "layout": "",
       "name": "Terminal"
     },

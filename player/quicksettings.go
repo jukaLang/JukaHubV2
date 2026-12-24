@@ -54,6 +54,10 @@ const (
 	// Extract audio (which installed ffmpeg, so "My music" could finally
 	// play) and could not find what was playing or how to stop it.
 	qsActionBgMusic
+	// 3D anaglyph (red/cyan) view of the whole UI.
+	qsActionAnaglyph3D
+	// Video 3D anaglyph: converts side-by-side / over-under videos.
+	qsActionVideoAnaglyph3D
 )
 
 type qsToggle struct {
@@ -268,7 +272,9 @@ func qsRefreshPads() {
 			padSetPlayerLED(s.Index, port)
 		}
 	}
-	detail := padStatusLine(padStatuses(scanned, btPadBatteries(), hotseatPlayerIndex))
+	rows := padStatusesWithSignals(scanned, btPadBatteries(), padSignalsCached(), hotseatPlayerIndex)
+	padBadgeStore(rows)
+	detail := padStatusLine(rows)
 	for i := range qs.links {
 		if qs.links[i].Action != qsLinkPads {
 			continue
@@ -339,6 +345,8 @@ func qsRefreshAvailability() {
 		qsActionReduceTransparency: true,
 		qsActionIncreaseContrast:   true,
 		qsActionBgMusic:            true,
+		qsActionAnaglyph3D:         true,
+		qsActionVideoAnaglyph3D:    true,
 		qsActionScreenRec:          true,                                        // only added where it works (screenRecQSToggles)
 		qsActionVPN:                vpnQSAvailable() || vpnEnabledIn(appConfig), // on can always go off
 	}
@@ -550,6 +558,10 @@ func qsSyncFromConfig(config *Config) {
 				qs.toggles[i].Value = vpnSettingOn(config)
 			case qsActionBgMusic:
 				qs.toggles[i].Value = bgmEnabledIn(config)
+			case qsActionAnaglyph3D:
+				qs.toggles[i].Value = anaglyphEnabled(config)
+			case qsActionVideoAnaglyph3D:
+				qs.toggles[i].Value = videoAnaglyphEnabled()
 			case qsActionScreenRec:
 				qs.toggles[i].Value = screenRecActive()
 			}
@@ -730,6 +742,7 @@ func qsToggleOpen() {
 			qsRefreshAvailability()
 		}
 		qsRefreshPads()
+		qsRefreshWiFiDetail()
 		// The first button of this layout's arrangement takes the focus.
 		qsLay.slots = qsLay.slots[:0]
 		qsLayoutSync(appConfig)
@@ -1151,6 +1164,25 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 		// within the loop's next block.
 		if appConfig != nil {
 			bgmSetPrefs(appConfig, want, bgmSourceIn(appConfig), bgmVolumeIn(appConfig))
+		}
+		return nil
+	case qsActionAnaglyph3D:
+		if appConfig != nil {
+			if appConfig.Variables.Custom == nil {
+				appConfig.Variables.Custom = map[string]interface{}{}
+			}
+			appConfig.Variables.Custom["anaglyph3d"] = want
+			if !want {
+				anaglyphCleanup()
+			}
+		}
+		return nil
+	case qsActionVideoAnaglyph3D:
+		if appConfig != nil {
+			if appConfig.Variables.Custom == nil {
+				appConfig.Variables.Custom = map[string]interface{}{}
+			}
+			appConfig.Variables.Custom["videoAnaglyph3d"] = want
 		}
 		return nil
 	case qsActionNetplay:

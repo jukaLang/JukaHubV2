@@ -1212,6 +1212,8 @@ func pdfvMenuRows() {
 		{ID: "last", Label: "Last page", Enabled: pdfPageCount() > 1},
 		{ID: "fit", Label: "Page size", Value: pdfvFitLabel(), Enabled: paged && !pdfvView.textMode},
 		{ID: "zoom", Label: "Zoom", Value: pdfvZoomLabel(), Adjust: true, Enabled: true},
+		{ID: "readvoice", Label: "Read-aloud voice", Value: ttsVoiceLabel(readerTTSVoiceOf(appConfig)), Adjust: true, Enabled: true},
+		{ID: "readlang", Label: "Read-aloud language", Value: readerTTSLanguageLabel(), Adjust: true, Enabled: true},
 		{ID: "text", Label: view, Enabled: pdf.doc.Format == "PDF" && pdf.doc.Error == ""},
 	}
 	if len(pdf.bookmarks) > 0 {
@@ -1268,6 +1270,18 @@ func pdfvMenuApply(in filesMenuInput) {
 			step = 1
 		}
 		pdfvZoomStep(step)
+	case "readvoice":
+		step := in.adjust
+		if step == 0 {
+			step = 1
+		}
+		readerCycleTTSVoice(step, appConfig)
+	case "readlang":
+		step := in.adjust
+		if step == 0 {
+			step = 1
+		}
+		readerCycleTTSLanguage(step)
 	case "text":
 		pdfvView.menu.open = false
 		pdfvToggleText()

@@ -650,6 +650,12 @@ func coreAutoUpdateTick(now time.Time) (ran, waiting bool) {
 		// look after it decides, a minute at most after the game ends.
 		return false, true
 	}
+	if backgroundQuietNow(now) || backgroundMeteredPause() {
+		// Download quiet hours or a metered network: wait for the window
+		// to end (or another network) without stamping anything, so the
+		// pass resumes at the next look.
+		return false, true
+	}
 	last := coreAutoUpdateLastCheck()
 	coresDue := coreAutoUpdateDue(last, now) && !coreAutoUpdateRanRecently()
 	extras := emuRuntimesForPass(now, coresDue)
@@ -789,6 +795,12 @@ func emuAutoGameWatch() (pass context.Context, stop context.CancelFunc, stopped 
 			case <-ticker.C:
 				if gameScreenSuspended() {
 					logPatch("emulator auto-update: a game started, stopping")
+					stopped.Store(true)
+					cancel()
+					return
+				}
+				if backgroundQuietNow(time.Now()) || backgroundMeteredPause() {
+					logPatch("emulator auto-update: download quiet hours or metered network, stopping")
 					stopped.Store(true)
 					cancel()
 					return

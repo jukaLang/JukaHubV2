@@ -45,6 +45,7 @@ type ttsOrigin int
 
 const (
 	ttsFromOther   ttsOrigin = iota // a jukaSpeak caller
+	ttsFromReader                   // the document reader's read-aloud
 	ttsFromOrb                      // the voice orb
 	ttsFromPage                     // the Voice command page
 	ttsFromChat                     // Chat's AI tab
@@ -247,6 +248,9 @@ func ttsBegin(gen uint64, kind ttsKind, origin ttsOrigin, text string, src *ttsS
 	s.local, s.hasLocal = ttsLocal()
 	pre := ttsFailNone
 	voice := ttsVoiceOf(cfg)
+	if origin == ttsFromReader {
+		voice = readerTTSVoiceOf(cfg)
+	}
 	// The launch greeting prefers the device's voice, which needs no network,
 	// unless the chosen Groq voice already has this line kept (byevoice.go).
 	if origin == ttsFromStartup && s.hasLocal &&

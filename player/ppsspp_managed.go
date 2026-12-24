@@ -4320,6 +4320,9 @@ func ppssppAutoUpdateTick(now time.Time) (ran, waiting bool) {
 	if !IsOnline() {
 		return false, true
 	}
+	if backgroundQuietNow(now) || backgroundMeteredPause() {
+		return false, true
+	}
 	busy := installBarActive() || videoHoldsScreenAwake()
 	if !coreAutoUpdateMoment(gameScreenSuspended(), busy, getBatteryCharging(),
 		userInputAge(now), emuWaitBeganOnStart(waited) || coreAutoUpdateOverdueFor(st.CheckedAt, now, waited)) {

@@ -1359,7 +1359,7 @@ func jlxDrawDesktop(r *sdl.Renderer, config *Config, L jlxPalette) {
 			}
 		}
 	}
-	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.clockOpen && !jlx.switcher.open && !jlx.notifyPanel && !jlx.controlCenter {
+	if jlxWinTop() == nil && !jlx.startOpen && !jlx.taskbarMenu && !jlx.menu.open && !jlx.clockOpen && !jlx.quickLook.open && !jlx.switcher.open && !jlx.notifyPanel && !jlx.controlCenter {
 		jlxDrawHint(r, config, L, sdl.Rect{X: area.X, Y: area.Y + area.H - hintH - m.gap, W: area.W, H: hintH}, jlxDesktopHints()...)
 	}
 }

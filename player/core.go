@@ -587,20 +587,27 @@ func parseHexColor(s string) (sdl.Color, bool) {
 // value wins over a non-string one when both spellings are present, because the
 // string form is the real value.
 func customValue(m map[string]interface{}, name string) (interface{}, bool) {
+	if m == nil {
+		return nil, false
+	}
 	if v, ok := m[name]; ok {
 		return v, true
 	}
+	var fallback interface{}
+	hasFallback := false
 	for k, v := range m {
 		if strings.EqualFold(k, name) {
 			if _, isStr := v.(string); isStr {
 				return v, true
 			}
+			if !hasFallback {
+				fallback = v
+				hasFallback = true
+			}
 		}
 	}
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return v, true
-		}
+	if hasFallback {
+		return fallback, true
 	}
 	return nil, false
 }
@@ -6624,6 +6631,18 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		// Settings → General and Quick Settings share this step list.
 		next := applyScreensaverTimeout(config, nextScreenTimeout(config.Variables.ScreensaverTimeout))
 		showToast("Lock screen after "+screenTimeoutLabel(next), ToastInfo())
+	case "toggle_anaglyph3d":
+		if config.Variables.Custom == nil {
+			config.Variables.Custom = map[string]interface{}{}
+		}
+		cur := anaglyphEnabled(config)
+		config.Variables.Custom["anaglyph3d"] = !cur
+		config.Variables.Custom["anaglyphLabel"] = anaglyphSettingLabel(config)
+		if !cur {
+			anaglyphCleanup()
+		}
+		saveConfig(config)
+		showToast("3D anaglyph "+anaglyphSettingLabel(config), ToastInfo())
 	case "cycle_cookie_retention":
 		// Choosing a window also drops what is already older than it, so the
 		// count on the Browser's Forget chip never promises something the
@@ -6757,6 +6776,10 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		browserToggleAutoScroll(config)
 	case "browser_autoscroll":
 		browserToggleAutoScroll(config)
+	case "reader_auto_scroll", "reader_autoscroll":
+		pdfToggleAutoScroll(config)
+	case "reader_read_aloud", "reader_speak", "reader_read_page":
+		pdfReadAloud(config)
 	case "browser_night_mode":
 		browserToggleNightMode(config)
 	case "browser_dark_mode":

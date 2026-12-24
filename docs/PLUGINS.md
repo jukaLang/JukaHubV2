@@ -185,6 +185,68 @@ To check the script from a terminal, run it from its own folder
 [`player/plugins/`](../player/plugins) are plain POSIX `sh` and make good
 starting points.
 
+## Plug AI (Chat → Plug AI)
+
+Chat has a **Plug AI** tab, after Theme AI. Describe a plugin in plain words
+and Juka writes it into `plugins/`: a `plugin.json`, a POSIX `sh` entry script
+and a `README.md`. The plugin then shows up in Settings → Plugins and the
+Start menu's Plugins group like any other.
+
+The request is answered by the AI provider chosen in Settings (Groq or
+another connected AI) when a key and internet are available. The model
+answers with `{"reply":...,"plugin":{...}}` or a bare plugin object whose
+`files` map holds the script texts; the plugin name must be lower-case
+letters, digits, `-` or `_` (at most 32 characters), the entry must be a `.sh`
+or `.py` file in `files`, each file is at most 64 KB and the whole plugin at
+most 256 KB. Plug AI never overwrites an existing plugin folder. The prompt
+now spells out the action contract (`$1` is the action, `--name=value` custom
+variables, line 1 becomes the toast), the handheld's Linux paths and valid JSON
+(escaped newlines, no trailing commas or fences), with a complete example
+plugin. The writer also fixes common model mistakes: a title or upper-case
+name becomes a safe slug, a missing entry picks `main.sh` or the first script,
+a single `script` or `code` field becomes `main.sh`, and a bundled
+`plugin.json` is replaced by the real manifest. Script files are cleaned
+before writing: code fences and BOM are removed, CRLF becomes LF, `.sh` files
+start with `#!/bin/sh` (a bash shebang is replaced), and a final newline is
+added. If a model returns a fenced shell script instead of JSON, Plug AI still
+builds the plugin from it. If the action list is empty, Plug AI reads the
+script's `case "$1"` branches (or `if [ "$1" = ... ]` checks) and makes one
+button per action. While the model works, the bubble shows a short building
+status instead of streaming raw JSON.
+
+Without a key or internet, built-in templates make single plugins (battery,
+clock, free card space, free memory, uptime, chip temperature, Wi-Fi or IP
+address, screen brightness, device info, dice, coin flip, hello) and can join
+several into one plugin with a button for each part: "a plugin with buttons for
+battery, memory and card space" makes three actions, and "a system monitor
+plugin" makes battery, card space, memory, uptime and temperature buttons. The
+network template asks for the `network` permission. The installed offline model
+answers freer requests.
+
+### Sharing plugins on Supabase
+
+The Plug AI tab has two chips in its tab strip, and **Y** opens both actions
+in one picker (so they stay reachable on narrow screens):
+
+- **Share** (`upload` chip): pick an installed plugin, confirm, and its
+  manifest and text files are uploaded to the `community_plugins` table in
+  Supabase.
+- **Download** (`download` chip): lists the plugins other people
+  shared, newest first. **A** fetches the chosen plugin, shows what permissions
+  it asks for, and installs it into `plugins/` only after **Install and allow**.
+  It never overwrites an installed plugin, refuses unsafe paths and files over
+  the size limits, and refuses Go SDK plugins. Like the local catalogue,
+  installed plugins are not sandboxed: install only code you trust.
+
+Both actions need internet and use the same public Supabase project as the
+other JukaHub community features. Create the table once by running
+[`player/plugin_shares.sql`](../player/plugin_shares.sql) in the Supabase SQL
+editor; if you ran an older copy, run the new file again. It adds limits on the
+plugin id, text fields and file sizes, stamps `updated_at` on the server, and
+lets the public key read, insert and update rows but not delete them. Go SDK
+plugins and plugins with unknown permissions are not shared, so every upload
+can be installed. Results appear as a message in the Plug AI conversation.
+
 ## Scaffold a plugin
 
 `JukaHub --new-plugin <name>` writes the smallest plugin that loads:

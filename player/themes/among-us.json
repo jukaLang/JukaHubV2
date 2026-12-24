@@ -21,5 +21,8 @@
   "summary": "Space crew red and cyan on starship dark",
   "arrangement": "",
   "bloom": "#c03030",
-  "bloom2": "#30a0c0"
+  "bloom2": "#30a0c0",
+  "tileRadius": 16,
+  "focusRing": "#ff4040",
+  "focusRing2": "#40a0e0"
 }

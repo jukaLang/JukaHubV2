@@ -46,7 +46,7 @@ func TestSynthDPadReachesEveryPageTab(t *testing.T) {
 		t.Fatalf("Up from the top lane left the page in zone %d, want the tab bar", synthUI.zone)
 	}
 	// Right walks the pages in order and keeps the ring on the bar.
-	for want := synthTabPlay; want <= synthTabMix; want++ {
+	for want := synthTabPlay; want <= synthTabAI; want++ {
 		synthDo(synthInRight, config)
 		if synthUI.zone != synthZoneTabs {
 			t.Fatalf("Right on the tab bar left it for zone %d", synthUI.zone)
@@ -65,22 +65,23 @@ func TestSynthDPadReachesEveryPageTab(t *testing.T) {
 		t.Fatalf("the Pads page was opened in zone %d, want its own controls", synthUI.zone)
 	}
 	synthLeavePads()
-	if synthUI.tab != synthTabMix || synthUI.zone != synthZoneContent {
+	if synthUI.tab != synthTabAI || synthUI.zone != synthZoneContent {
 		t.Fatalf("leaving the Pads page came back to %q in zone %d", synthTabNames[synthUI.tab], synthUI.zone)
 	}
 	// Back on the page, Up returns to the bar; Left walks it the other way.
-	synthUI.mixRow = 0
+	synthUI.aiRow = synthAIRowPrompt
 	synthDo(synthInUp, config)
 	synthDo(synthInLeft, config)
-	if synthUI.tab != synthTabSound {
-		t.Fatalf("Left on the tab bar reached %q, want Sound", synthTabNames[synthUI.tab])
+	if synthUI.tab != synthTabMix {
+		t.Fatalf("Left on the tab bar reached %q, want Mix", synthTabNames[synthUI.tab])
 	}
 	// Down returns to the page, not out of the app.
 	synthDo(synthInDown, config)
-	if synthUI.zone != synthZoneContent || synthUI.tab != synthTabSound {
+	if synthUI.zone != synthZoneContent || synthUI.tab != synthTabMix {
 		t.Fatalf("Down on the tab bar went to zone %d, page %q", synthUI.zone, synthTabNames[synthUI.tab])
 	}
-	// A is the same way back.
+	// A is the same way back, and the Sound page still reaches its chips.
+	synthUI.tab = synthTabSound
 	synthUI.soundRow = 0
 	synthDo(synthInUp, config)
 	if synthUI.zone != synthZoneChips {

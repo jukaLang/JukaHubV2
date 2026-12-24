@@ -1356,6 +1356,19 @@ static int arrayPut(void *env, void *arr, int32_t idx, uint64_t v) {
 #define DEX_TRACE_RING 24
 static char g_trace[DEX_TRACE_RING][200];
 static int g_traceN;
+void apak_dexvmDumpTrace(void) {
+    int i, start = g_traceN > 24 ? g_traceN - 24 : 0;
+    for (i = start; i < g_traceN; i++) fprintf(stderr, "[exc]   %s\n", g_trace[i % DEX_TRACE_RING]);
+}
+static void arithDbg(DexMethod *m, uint32_t pc, const char *msg) {
+    int i, start;
+    fprintf(stderr, "[exc] arith %s in %s.%s%s pc=%u\n", msg,
+            m && m->owner ? m->owner->name : "?", m && m->name ? m->name : "?",
+            m && m->sig ? m->sig : "?", pc);
+    start = g_traceN > 16 ? g_traceN - 16 : 0;
+    for (i = start; i < g_traceN; i++) fprintf(stderr, "[exc]   %s\n", g_trace[i % DEX_TRACE_RING]);
+}
+#define THROW_ARITH(msg) do { if (getenv("ANDROIDRT_EXC_DEBUG")) arithDbg(f.m, pc0, msg); throwNew(env, "java/lang/ArithmeticException", msg); } while (0)
 
 static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_t *regs, int count) {
     DexMethod *dm;
@@ -1370,6 +1383,10 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
     snprintf(g_trace[g_traceN++ % DEX_TRACE_RING], sizeof g_trace[0], "%s.%s -> %s.%s%s",
              f->m->owner ? f->m->owner->name : "?", f->m->name, dm->cls ? dm->cls : "?",
              dm->name ? dm->name : "?", dm->sig ? dm->sig : "?");
+    {
+        extern int androidrt_io_trace_active;
+        if (androidrt_io_trace_active) fprintf(stderr, "[iotrace] %s\n", g_trace[(g_traceN - 1) % DEX_TRACE_RING]);
+    }
     memset(a, 0, sizeof a);
     /* The opcode settles staticness for a framework method: its method_id has
      * no access flags, so dm->isStatic is only known for the APK's own
@@ -2960,6 +2977,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 if (!o) {
                     throwNew(env, "java/lang/NullPointerException", "throw of a null exception");
                 } else {
+                    if (getenv("ANDROIDRT_EXC_DEBUG")) {
+                        const char *cn = apak_jniClassName(apak_jniClassOf(o));
+                        fprintf(stderr, "[exc] athrow %s\n", cn ? cn : "?");
+                    }
                     JFF(env, J_Throw, FnThrow, env, o);
                 }
                 if (handlePending(&f, env) < 0) goto done;
@@ -3374,7 +3395,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 SETW(A, (uint64_t)floatToLong(f32((uint32_t)R(B))));
                 NEXT(1);
                 break;
-            case 0x89: R(A) = f32bits((float)f64(WIDE(B))); NEXT(1); break;
+            case 0x89: SETW(A, f64bits((double)f32((uint32_t)R(B)))); NEXT(1); break; /* float-to-double */
             case 0x8a:
                 R(A) = (uint32_t)floatToInt(f64(WIDE(B)));
                 NEXT(1);
@@ -3383,7 +3404,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 SETW(A, (uint64_t)floatToLong(f64(WIDE(B))));
                 NEXT(1);
                 break;
-            case 0x8c: SETW(A, f64bits((double)f32((uint32_t)R(B)))); NEXT(1); break;
+            case 0x8c: R(A) = f32bits((float)f64(WIDE(B))); NEXT(1); break; /* double-to-float */
             case 0x8d: R(A) = (uint32_t)(int32_t)(int8_t)R(B); NEXT(1); break;
             case 0x8e: R(A) = (uint32_t)(uint16_t)R(B); NEXT(1); break;
             case 0x8f: R(A) = (uint32_t)(int32_t)(int16_t)R(B); NEXT(1); break;
@@ -3397,7 +3418,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0x92: R(a) = (uint32_t)(x * y); break;
                     case 0x93:
                         if (y == 0) {
-                            throwNew(env, "java/lang/ArithmeticException", "/ by zero");
+                            THROW_ARITH("/ by zero");
                             if (handlePending(&f, env) < 0) goto done;
                             continue; /* pc is the handler now */
                         }
@@ -3405,7 +3426,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                         break;
                     case 0x94:
                         if (y == 0) {
-                            throwNew(env, "java/lang/ArithmeticException", "% by zero");
+                            THROW_ARITH("% by zero");
                             if (handlePending(&f, env) < 0) goto done;
                             continue;
                         }
@@ -3431,7 +3452,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0x9d: SETW(a, (uint64_t)(x * y)); break;
                     case 0x9e:
                         if (y == 0) {
-                            throwNew(env, "java/lang/ArithmeticException", "/ by zero");
+                            THROW_ARITH("/ by zero");
                             if (handlePending(&f, env) < 0) goto done;
                             continue;
                         }
@@ -3440,7 +3461,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                         break;
                     case 0x9f:
                         if (y == 0) {
-                            throwNew(env, "java/lang/ArithmeticException", "% by zero");
+                            THROW_ARITH("% by zero");
                             if (handlePending(&f, env) < 0) goto done;
                             continue;
                         }
@@ -3490,11 +3511,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xb1: R(A) = (uint32_t)(x - y); break;
                     case 0xb2: R(A) = (uint32_t)(x * y); break;
                     case 0xb3:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(A) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xb4:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(A) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xb5: R(A) = (uint32_t)(x & y); break;
@@ -3515,11 +3536,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xbc: SETW(A, (uint64_t)(x - y)); break;
                     case 0xbd: SETW(A, (uint64_t)(x * y)); break;
                     case 0xbe:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         SETW(A, (x == (int64_t)0x8000000000000000ULL && y == -1) ? (uint64_t)x : (uint64_t)(x / y));
                         break;
                     case 0xbf:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         SETW(A, (x == (int64_t)0x8000000000000000ULL && y == -1) ? 0 : (uint64_t)(x % y));
                         break;
                     case 0xc0: SETW(A, (uint64_t)(x & y)); break;
@@ -3564,11 +3585,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xd1: R(a) = (uint32_t)(y - x); break;
                     case 0xd2: R(a) = (uint32_t)(x * y); break;
                     case 0xd3:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xd4:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xd5: R(a) = (uint32_t)(x & y); break;
@@ -3592,11 +3613,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 0xd9: R(a) = (uint32_t)(y - x); break;
                     case 0xda: R(a) = (uint32_t)(x * y); break;
                     case 0xdb:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xdc:
-                        if (y == 0) { throwNew(env, "java/lang/ArithmeticException", "% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xdd: R(a) = (uint32_t)(x & y); break;

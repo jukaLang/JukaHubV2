@@ -14,25 +14,30 @@ function eventState(e) {
 
 // Extra fields per Event subclass, filled from the init dictionary (field: default).
 var EVENT_FIELDS = new Map();
+// EVENT_PLANS: per event class, its own and its ancestors' field names and
+// defaults in one list, so constructing an event reads the fields straight
+// from the init dictionary without walking the class chain or running for-in
+// over every field table.
+var EVENT_PLANS = new Map();
 
 function initEventState(e, type, init, Ctor) {
   init = init === undefined || init === null ? {} : init;
   if (typeof init !== 'object' && typeof init !== 'function') throw new TypeError("The provided value is not of type 'EventInit'.");
+  var x = {};
+  var plan = EVENT_PLANS.get(Ctor);
+  if (plan) {
+    var names = plan.names, defs = plan.defaults;
+    for (var i = 0; i < names.length; i++) {
+      var v = init[names[i]];
+      x[names[i]] = v === undefined ? defs[i] : v;
+    }
+  }
   var s = {
     type: str(type), bubbles: !!init.bubbles, cancelable: !!init.cancelable, composed: !!init.composed,
     trusted: false, ts: performanceNow(), target: null, rt: null, cur: null, phase: 0, stop: false, stopImm: false,
-    canceled: false, passiveNow: false, dispatching: false, initialized: true, path: null, x: {}
+    canceled: false, passiveNow: false, dispatching: false, initialized: true, path: null, x: x
   };
   defineProperty(e, ES, { value: s, configurable: true });
-  for (var C = Ctor; C && C !== Event; C = getProto(C)) {
-    var fields = EVENT_FIELDS.get(C);
-    if (!fields) continue;
-    for (var k in fields) {
-      if (hasOwn.call(s.x, k)) continue;
-      var v = init[k];
-      s.x[k] = v === undefined ? fields[k] : v;
-    }
-  }
   return s;
 }
 
@@ -99,8 +104,19 @@ function makeEventClass(name, Parent, fields, extra) {
     initEventState(this, type, init, new.target);
   };
   iface(name, Parent, C);
+  var names = [], defaults = [];
   if (fields) {
     EVENT_FIELDS.set(C, fields);
+    for (var fk in fields) { names.push(fk); defaults.push(fields[fk]); }
+  }
+  var pplan = EVENT_PLANS.get(Parent);
+  if (pplan) {
+    for (var pi = 0; pi < pplan.names.length; pi++) {
+      if (names.indexOf(pplan.names[pi]) < 0) { names.push(pplan.names[pi]); defaults.push(pplan.defaults[pi]); }
+    }
+  }
+  if (names.length) EVENT_PLANS.set(C, { names: names, defaults: defaults });
+  if (fields) {
     Object.keys(fields).forEach(function (k) {
       defineProperty(C.prototype, k, {
         get: function () { return eventState(this).x[k]; },

@@ -710,6 +710,8 @@ func chatTabShortName(tab chatTab) string {
 		return "Juka AI"
 	case chatTabTheme:
 		return "Theme AI"
+	case chatTabPlug:
+		return "Plug AI"
 	case chatTabSaved:
 		return "Notes"
 	}

@@ -158,6 +158,7 @@ func btAutoLoop() {
 		if !gameScreenSuspended() && time.Since(batteryAt) >= btBatteryEvery {
 			batteryAt = time.Now()
 			btCheckPadBatteries()
+			padBadgeRefresh()
 		}
 		if round >= len(btAutoBackoff) || time.Now().Before(nextAt) || btAutoBusy() {
 			continue

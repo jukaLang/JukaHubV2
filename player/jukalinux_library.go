@@ -269,6 +269,17 @@ func jlxLibraryRows(w *jlxWindow, config *Config) []jlxApp {
 		return apps
 	}
 	out := make([]jlxApp, 0, len(apps))
+	// A sum is answered in the first row, which opens Calculator
+	// (jukalinux_math.go).
+	if v, ok := jlxSearchMath(w.library.query); ok {
+		for _, app := range apps {
+			if app.Internal == "calc" {
+				app.Name = "= " + v
+				out = append(out, app)
+				break
+			}
+		}
+	}
 	for _, app := range apps {
 		hay := strings.ToLower(app.Name + " " + app.Description + " " + app.Scene + " " + jlxAppSource(app))
 		matches := true

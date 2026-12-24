@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,8 +70,15 @@ var librarySortChoices = []struct {
 
 // libraryGameView is what the user changed about one cartridge.
 type libraryGameView struct {
-	Hidden       bool   `json:"hidden,omitempty"`
-	DisplayTitle string `json:"display_title,omitempty"`
+	Hidden        bool   `json:"hidden,omitempty"`
+	DisplayTitle  string `json:"display_title,omitempty"`
+	// CoverOverride is a player-chosen image used as this game's cover in
+	// place of the discovered box art; empty means "use discovered art".
+	CoverOverride string `json:"cover_override,omitempty"`
+	// Note is a personal note the player wrote about this game.
+	Note string `json:"note,omitempty"`
+	// Rating is the player's 1-5 star rating (0 = unrated).
+	Rating int `json:"rating,omitempty"`
 }
 
 type libraryViewFile struct {
@@ -79,6 +87,10 @@ type libraryViewFile struct {
 	Layout     string                     `json:"layout,omitempty"`
 	ShowHidden bool                       `json:"show_hidden,omitempty"`
 	Games      map[string]libraryGameView `json:"games,omitempty"`
+
+	// HiddenConsoles lists the consoles the user hid from the library. Empty
+	// consoles are hidden on their own (filterHiddenLibrarySystems).
+	HiddenConsoles []string `json:"hidden_consoles,omitempty"`
 
 	// ConsoleLook is how the consoles grid draws a console: covers,
 	// pixel_names or pixel_cards (game_library_pixel_look.go).
@@ -114,6 +126,7 @@ func libraryViewNormalize(data *libraryViewFile) {
 	if data.Games == nil {
 		data.Games = map[string]libraryGameView{}
 	}
+	data.HiddenConsoles = libraryCleanConsoleList(data.HiddenConsoles)
 	for key, view := range data.Games {
 		if strings.TrimSpace(key) == "" {
 			delete(data.Games, key)
@@ -231,6 +244,7 @@ func libraryViewCopy(data libraryViewFile) libraryViewFile {
 	for key, view := range data.Games {
 		out.Games[key] = view
 	}
+	out.HiddenConsoles = append([]string(nil), data.HiddenConsoles...)
 	return out
 }
 
@@ -288,6 +302,96 @@ func setLibraryGameDisplayTitle(key, title string) {
 	libraryViewSaveLocked()
 }
 
+// setLibraryGameCoverOverride stores a player-chosen image path as this game's
+// cover in game-library.json. An empty path clears the override so discovered
+// box art is used again. It never touches Roms/ or the game files.
+func setLibraryGameCoverOverride(key, path string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	path = strings.TrimSpace(path)
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.CoverOverride = path
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameCoverOverride returns the player-chosen cover path for a game, or
+// "" when none is set.
+func libraryGameCoverOverride(key string) string {
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].CoverOverride
+}
+
+// setLibraryGameNote stores a personal note for a game in game-library.json.
+// An empty note clears it. It never touches Roms/ or the game files.
+func setLibraryGameNote(key, note string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	note = strings.TrimSpace(note)
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Note = note
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameNote returns the personal note for a game, or "" when none.
+func libraryGameNote(key string) string {
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Note
+}
+
+// setLibraryGameRating stores a 1-5 star rating for a game (0 = unrated).
+func setLibraryGameRating(key string, rating int) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	if rating < 0 {
+		rating = 0
+	}
+	if rating > 5 {
+		rating = 5
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Rating = rating
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameRating returns the player's rating for a game (0 = unrated).
+func libraryGameRating(key string) int {
+	if strings.TrimSpace(key) == "" {
+		return 0
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Rating
+}
+
 func librarySortMode() string {
 	libraryViewStore.mu.Lock()
 	defer libraryViewStore.mu.Unlock()
@@ -340,6 +444,108 @@ func setLibraryShowHidden(show bool) {
 	defer libraryViewStore.mu.Unlock()
 	libraryViewEnsureLocked()
 	libraryViewStore.data.ShowHidden = show
+	libraryViewSaveLocked()
+}
+
+// libraryUnhideAll shows every hidden console and hidden game again in one
+// pass, for the Hidden items manager (hidden_items.go).
+func libraryUnhideAll() {
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	for key, view := range libraryViewStore.data.Games {
+		if view.Hidden {
+			view.Hidden = false
+			libraryViewStore.data.Games[key] = view
+		}
+	}
+	libraryViewStore.data.HiddenConsoles = nil
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryCleanConsoleName is a console name with its outer blanks gone and
+// runs of blanks folded to one space.
+func libraryCleanConsoleName(name string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(name)), " ")
+}
+
+// libraryCleanConsoleList keeps each console once, without blanks or
+// duplicates, in a stable order.
+func libraryCleanConsoleList(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		clean := libraryCleanConsoleName(name)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
+// libraryConsoleHidden reports whether the library hides a console.
+func libraryConsoleHidden(name string) bool {
+	name = libraryCleanConsoleName(name)
+	if name == "" {
+		return false
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	for _, hidden := range libraryViewStore.data.HiddenConsoles {
+		if strings.EqualFold(hidden, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// libraryConsoleHiddenCount is how many consoles the view hides.
+func libraryConsoleHiddenCount() int {
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return len(libraryViewStore.data.HiddenConsoles)
+}
+
+// setLibraryConsoleHidden hides or shows a console without touching the card.
+func setLibraryConsoleHidden(name string, hidden bool) {
+	name = libraryCleanConsoleName(name)
+	if name == "" {
+		return
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	kept := make([]string, 0, len(libraryViewStore.data.HiddenConsoles)+1)
+	found := false
+	for _, existing := range libraryViewStore.data.HiddenConsoles {
+		if strings.EqualFold(existing, name) {
+			found = true
+			if !hidden {
+				continue
+			}
+		}
+		kept = append(kept, existing)
+	}
+	if hidden && !found {
+		kept = append(kept, name)
+	}
+	libraryViewStore.data.HiddenConsoles = libraryCleanConsoleList(kept)
 	libraryViewSaveLocked()
 }
 
@@ -677,6 +883,36 @@ func toggleGameHidden() {
 	}
 }
 
+// consoleHiddenChange applies one console visibility choice for the options
+// sheet, closing the sheet when the console disappears from under it.
+func consoleHiddenChange(system string, hidden bool) {
+	system = libraryCleanConsoleName(system)
+	if system == "" || libraryConsoleHidden(system) == hidden {
+		return
+	}
+	setLibraryConsoleHidden(system, hidden)
+	refreshLibraryView()
+	if hidden && !libraryShowHidden() {
+		closeGameOptions()
+		ShowToast("Hidden "+system+" — Game options → Show hidden brings it back", ToastKindInfo)
+		return
+	}
+	if hidden {
+		ShowToast("Hidden "+system, ToastKindInfo)
+	} else {
+		ShowToast(system+" is visible again", ToastKindSuccess)
+	}
+}
+
+// toggleConsoleHidden hides or shows every game of the options sheet's console.
+func toggleConsoleHidden() {
+	if !gameOptsUI.open {
+		return
+	}
+	system := libraryCleanConsoleName(gameOptsUI.game.System)
+	consoleHiddenChange(system, !libraryConsoleHidden(system))
+}
+
 // applyGameDisplayTitle commits the keyboard's title for the options sheet's
 // game. An empty field, or the file-derived title itself, clears the override;
 // the ROM on disk is never renamed.
@@ -713,6 +949,9 @@ func filterHiddenLibrarySystems(systems []librarySystem, showHidden bool) []libr
 	out := make([]librarySystem, 0, len(systems))
 	for _, system := range systems {
 		if len(system.Games) == 0 {
+			continue
+		}
+		if libraryConsoleHidden(system.Name) {
 			continue
 		}
 		games := make([]libraryGame, 0, len(system.Games))

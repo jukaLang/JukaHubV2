@@ -21,5 +21,8 @@
   "summary": "Hyrule forest green with Triforce gold accents",
   "arrangement": "",
   "bloom": "#208040",
-  "bloom2": "#a08020"
+  "bloom2": "#a08020",
+  "tileRadius": 12,
+  "focusRing": "#e0c040",
+  "focusRing2": "#60d080"
 }

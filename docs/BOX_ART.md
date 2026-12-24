@@ -73,3 +73,7 @@ the game details and the ROM manager, and a Game Boy game in a `.7z` is
 checked for the Game Boy Color flag by unpacking only its first 336 bytes.
 This works for archives packed with LZMA, LZMA2 or no compression (what 7-Zip
 uses by default); others are listed as before and simply not looked into.
+
+## Per-game box art override
+
+A player-chosen image can be stored as a game's cover via `setLibraryGameCoverOverride(key, path)` in `game-library.json` (field `cover_override`); an empty path clears it and discovered box art is used again. It never touches `Roms/` or the game files. Read it back with `libraryGameCoverOverride(key)`.

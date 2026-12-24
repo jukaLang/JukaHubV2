@@ -240,6 +240,9 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 		// A load that ended on a YouTube video plays it in Media, and coming
 		// back from the player puts the page where it was (browser_youtube.go).
 		brwTakeLanding(config, element)
+		// A script-built button whose click handler asked for another page
+		// (webclick.go).
+		brwTakeClickNav(config, element)
 		brwRestoreReturn(config)
 	}
 
@@ -2435,9 +2438,49 @@ func youtubeFeedNudgeText(source string) string {
 	return strings.Join(uniq, " ")
 }
 
+// textBrowserOpen is one open element of the plain-text walk. skip marks an
+// element whose text the page does not show (a suppressed tag, or one hidden
+// by an inline display:none or the hidden attribute). A depth count rather
+// than a list length keeps nested hidden elements hidden until their own
+// outer element closes.
+type textBrowserOpen struct {
+	name string
+	skip bool
+}
+
+func isTextBrowserVoidTag(name string) bool {
+	switch name {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
+		return true
+	default:
+		return false
+	}
+}
+
+// isTextBrowserHiddenTag reports an opening tag whose element is hidden by its
+// own attributes: an inline style saying display:none (Facebook's SHOW/HIDE
+// password toggle, its "Try again" card and its parked search bar) or the
+// hidden attribute. The reader's text should hold only what the page shows.
+func isTextBrowserHiddenTag(tag, attrs, name string) bool {
+	if isTextBrowserVoidTag(name) {
+		return false
+	}
+	if style := strings.ToLower(htmlTagAttribute(tag, "style")); strings.Contains(style, "display") {
+		compact := strings.Join(strings.Fields(style), "")
+		if strings.Contains(compact, "display:none") {
+			return true
+		}
+	}
+	if htmlTagAttributeHas(attrs, "hidden") {
+		return !strings.EqualFold(strings.TrimSpace(htmlTagAttribute(tag, "hidden")), "until-found")
+	}
+	return false
+}
+
 func extractTextBrowserHTML(source string) (string, string) {
 	var body, title strings.Builder
-	var skipped []string
+	var stack []textBrowserOpen
+	skipDepth := 0
 	inTitle := false
 	for i := 0; i < len(source); {
 		if source[i] != '<' {
@@ -2450,7 +2493,7 @@ func extractTextBrowserHTML(source string) (string, string) {
 			text := source[i:end]
 			if inTitle {
 				title.WriteString(text)
-			} else if len(skipped) == 0 {
+			} else if skipDepth == 0 {
 				body.WriteString(text)
 			}
 			i = end
@@ -2466,7 +2509,7 @@ func extractTextBrowserHTML(source string) (string, string) {
 		}
 		end := findTextBrowserTagEnd(source, i+1)
 		if end < 0 {
-			if len(skipped) == 0 && !inTitle {
+			if skipDepth == 0 && !inTitle {
 				body.WriteByte(source[i])
 			}
 			i++
@@ -2479,24 +2522,45 @@ func extractTextBrowserHTML(source string) (string, string) {
 		}
 		nameEnd := strings.IndexAny(tag, " \t\r\n/>")
 		name := strings.ToLower(tag)
+		attrs := ""
 		if nameEnd >= 0 {
 			name = strings.ToLower(tag[:nameEnd])
+			attrs = tag[nameEnd:]
 		}
 		if name == "title" {
-			inTitle = !closing
+			// Only the document's own title names the page; an SVG icon's
+			// <title> ("Dismiss", "Verified", "Home") is part of the
+			// image subtree, not the page title.
+			inSvg := false
+			for _, open := range stack {
+				if open.name == "svg" {
+					inSvg = true
+					break
+				}
+			}
+			inTitle = !closing && !inSvg
 		} else if closing {
-			for j := len(skipped) - 1; j >= 0; j-- {
-				if skipped[j] == name {
-					skipped = skipped[:j]
+			for j := len(stack) - 1; j >= 0; j-- {
+				if stack[j].name == name {
+					for k := j; k < len(stack); k++ {
+						if stack[k].skip {
+							skipDepth--
+						}
+					}
+					stack = stack[:j]
 					break
 				}
 			}
 		}
-		if len(skipped) == 0 && !inTitle && isTextBrowserBlockTag(name) {
+		if skipDepth == 0 && !inTitle && isTextBrowserBlockTag(name) {
 			body.WriteByte('\n')
 		}
-		if !closing && isTextBrowserSuppressedTag(name) && !strings.HasSuffix(tag, "/") {
-			skipped = append(skipped, name)
+		if !closing && !strings.HasSuffix(tag, "/") && !isTextBrowserVoidTag(name) {
+			skip := isTextBrowserSuppressedTag(name) || isTextBrowserHiddenTag(tag, attrs, name)
+			if skip {
+				skipDepth++
+			}
+			stack = append(stack, textBrowserOpen{name: name, skip: skip})
 		}
 		i = end + 1
 	}

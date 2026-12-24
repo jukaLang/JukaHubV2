@@ -26,6 +26,11 @@ func TestThemeAmbientMapsEveryGameTheme(t *testing.T) {
 		{"among-us", "sparkle", 4},
 		{"terraria", "ripple", 2},
 		{"koi-pond", "ripple", 2},
+		{"gta6", "tropic", 4},
+		{"metroid", "sparkle", 4},
+		{"resident-evil", "ripple", 3},
+		{"tetris", "streak", 4},
+		{"fallout", "sparkle", 4},
 	} {
 		fx := themeAmbientFor(theme.key)
 		if fx == nil {
@@ -84,5 +89,15 @@ func TestThemeAmbientDrawsOnRenderer(t *testing.T) {
 	cfg = &Config{Variables: Variables{Custom: map[string]interface{}{"theme_preset": "final-fantasy"}}}
 	if !renderThemeAmbientBackground(renderer, cfg) {
 		t.Error("final-fantasy should draw its ambient backdrop")
+	}
+	cfg = &Config{Variables: Variables{Custom: map[string]interface{}{"theme_preset": "gta6"}}}
+	if !renderThemeAmbientBackground(renderer, cfg) {
+		t.Error("gta6 should draw its ambient backdrop")
+	}
+	for _, key := range []string{"metroid", "resident-evil", "tetris", "fallout"} {
+		cfg = &Config{Variables: Variables{Custom: map[string]interface{}{"theme_preset": key}}}
+		if !renderThemeAmbientBackground(renderer, cfg) {
+			t.Errorf("%s should draw its ambient backdrop", key)
+		}
 	}
 }

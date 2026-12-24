@@ -968,6 +968,19 @@ static pid_t v8TrySpawn(V8Rt *rt, const char *exe, int *errOut) {
     if (pid == 0) {
         dup2(inp[0], 0); dup2(outp[1], 1);
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]); close(ep[0]);
+        /* A Windows node.exe started from a WSL /mnt/<drive> path sees the
+         * working directory as a UNC share and fails its own package lookup
+         * before running -e. Move to the drive's mount root, which Windows
+         * node opens by a normal drive path. */
+        if (strncmp(exe, "/mnt/", 5) == 0) {
+            char root[16];
+            const char *slash = strchr(exe + 5, '/');
+            size_t n = slash ? (size_t)(slash - exe) : strlen(exe);
+            if (n >= sizeof root) n = sizeof root - 1;
+            memcpy(root, exe, n);
+            root[n] = 0;
+            if (chdir(root) != 0) { /* keep the inherited directory */ }
+        }
         if (strchr(exe, '/')) execl(exe, exe, "-e", kNodeDriver, (char *)NULL);
         else execlp(exe, exe, "-e", kNodeDriver, (char *)NULL);
         { int e = errno; (void)!write(ep[1], &e, sizeof e); }
@@ -1105,6 +1118,14 @@ static int v8Call(V8Rt *rt, const char *req, V8Res *res) {
     res->text = jsonStrField(line, "text");
     res->val = jsonStrField(line, "val");
     res->err = jsonStrField(line, "error");
+    if (getenv("ANDROIDRT_V8_DEBUG")) {
+        char rq[240];
+        size_t i;
+        snprintf(rq, sizeof rq, "%s", req ? req : "");
+        for (i = 0; rq[i]; i++) if (rq[i] == '\n' || rq[i] == '\r') rq[i] = ' ';
+        fprintf(stderr, "[v8dbg] ok=%d req=%.200s -> err=%.300s text=%.120s\n", res->ok, rq,
+                res->err ? res->err : "", res->text ? res->text : "");
+    }
     res->hid = jsonIntField(line, "hid", 0);
     res->num = jsonNumField(line, "val", 0);
     res->b = jsonBoolField(line, "val", 0);

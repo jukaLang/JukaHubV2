@@ -233,6 +233,12 @@ func stillQuiet(config *Config, now time.Time) bool {
 		return false
 	case still.animating, uiAnimating(), transitionPhase != "none", html5GameActive():
 		return false
+	case gameAssistOverlayActive():
+		// The in-game menu or the assistant over a paused game: its presses
+		// come from the pad watcher's queue, not SDL's events, so a parked
+		// loop never sees a press until the safety redraw (gameassist.go,
+		// gaPush wakes it as well).
+		return false
 	case ambientIsActive(), ss.active, voiceOrbActive(), saverToastShowing(),
 		toastOnScreen(toastNow()), volumeHUDVisible(), powerKeyCardRequested.Load(),
 		installBarProgressing(), activityBusyActive(now), fnHUDVisible():

@@ -351,6 +351,31 @@ the scan, the saved profiles, the join and the signal meter all come from
   `update_config=0`, `save_config` fails; the panel still reports the connection
   but warns that it will not survive a reboot.
 
+## Metered networks and data use
+
+A saved network can be marked **metered** so background downloads do not
+spend its data. Open the network's details on the Wi-Fi page and choose
+**Mark metered** (the pill toggles to **Mark unmetered**); the list is kept
+in `data/metered-wifi.json` and follows the card.
+
+While the handheld is connected to a metered network, the background
+downloads that already respect Download quiet hours wait the same way:
+
+- automatic box art (`boxart_auto.go`),
+- the community theme updater (`themeupdate.go`),
+- the emulator core, runtime and PPSSPP updates (`emulatorautoupdate.go`,
+  `emuautoupdate_desktop.go`, `ppsspp_managed.go`).
+
+A running pass stops after its current item and resumes at the next look once
+the handheld is on an unmetered network (and the usual idle or charger
+conditions hold). Nothing is stamped while it waits.
+
+The connected network's details sheet shows **Metered: Yes/No** and the
+bytes sent and received on the wireless interface this session (**Data used**),
+read from `/proc/net/dev` against the reading taken when JukaHub started.
+Quick Settings' **Wi-Fi Networks** row shows the same on one line: network
+name, *Metered* when set, signal bars and the session data use.
+
 ## Diagnostics
 
 The sheet behind **L1** / `i` / the **Diagnostics** pill answers "why is Wi-Fi

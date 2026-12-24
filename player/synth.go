@@ -2,7 +2,7 @@ package main
 
 // synth.go — the Synth page: a pocket groovebox for the handheld.
 //
-// Five pages, switched with L1 / R1 (Tab on a keyboard) or from the page tabs
+// Six pages, switched with L1 / R1 (Tab on a keyboard) or from the page tabs
 // with the D-pad:
 //
 //   - Pattern: a 16-step grid of seven lanes (four drums, bass, lead and
@@ -25,6 +25,10 @@ package main
 //   - Mix: tempo (A taps it), swing, key, scale, pattern length, chaining,
 //     echo, volume, and the actions — copy, clear, a random beat, the demo
 //     and Export to WAV (Downloads/music, where the Music player finds it).
+//   - JukaHub AI: describe the music you want and the AI makes a song into
+//     the project. It uses the chosen provider (Groq by default) when online
+//     with a key, and built-in style makers (plus the installed offline
+//     model) without one (synthai.go).
 //   - Pads: the 64-pad sampler (pads.go) as a page of this app, so the Synth
 //     and the Pads are one app in the Apps list, the built-in games, search,
 //     the Start menu and the Tools Hub. The Pads draw the whole screen and
@@ -72,13 +76,14 @@ const (
 	synthTabPlay
 	synthTabSound
 	synthTabMix
+	synthTabAI
 	// synthTabPads is the Pads page (pads.go): the sampler app lives inside
 	// this one, so there is a single Synth to list, search and open.
 	synthTabPads
 	synthTabCount
 )
 
-var synthTabNames = [synthTabCount]string{"Pattern", "Play", "Sound", "Mix", "Pads"}
+var synthTabNames = [synthTabCount]string{"Pattern", "Play", "Sound", "Mix", "JukaHub AI", "Pads"}
 
 // synthLaneColors tint each lane's steps, pads and sliders.
 var synthLaneColors = [synthLanes]sdl.Color{
@@ -138,6 +143,8 @@ var synthUI struct {
 	failShow bool
 	// padsFrom is the page the Pads page returns to with Back.
 	padsFrom int
+	// aiRow is the focus row on the JukaHub AI page (synthai.go).
+	aiRow int
 }
 
 var (
@@ -1078,6 +1085,8 @@ func synthDo(in int, config *Config) {
 			return
 		}
 		synthDoRows(in, rows, &synthUI.mixRow, nil)
+	case synthTabAI:
+		synthDoAI(in)
 	}
 }
 
@@ -1588,6 +1597,21 @@ func synthFooterHints() []FooterHint {
 			{Button: "A", Label: "Run / tap"},
 			pages, play, back,
 		}
+	case synthTabAI:
+		aLabel := "Type"
+		switch {
+		case synthUI.aiRow == synthAIRowCreate:
+			aLabel = "Create music"
+		case synthUI.aiRow == synthAIRowSurprise:
+			aLabel = "Surprise me"
+		case synthUI.aiRow >= synthAIRowStyles:
+			aLabel = "Make this style"
+		}
+		return []FooterHint{
+			{Button: "D-Pad", Label: "Choose"},
+			{Button: "A", Label: aLabel},
+			pages, play, back,
+		}
 	}
 	if synthUI.step < 0 {
 		return []FooterHint{
@@ -1688,6 +1712,8 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 			synthDrawRows(renderer, config, small, content, &p, synthSoundRows(synthUI.inst), synthUI.soundRow, synthInstColor(synthUI.inst), true)
 		case synthTabMix:
 			synthDrawRows(renderer, config, small, content, &p, synthMixRows(), synthUI.mixRow, glassAccent(), false)
+		case synthTabAI:
+			synthDrawAI(renderer, config, small, medium, content)
 		}
 	}
 	synthDrawStrip(renderer, config, small, sdl.Rect{X: body.X, Y: body.Y + body.H - stripH, W: body.W, H: stripH}, &p, &live)
@@ -1695,12 +1721,13 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	synthMaybeSave(false)
 }
 
-// synthDrawTabs draws the page tabs: five pills, the page on show filled with
-// the accent, and the D-pad's ring around it while the tab bar has the focus.
-// The shoulders are the same move from anywhere, named at the row's end.
+// synthDrawTabs draws the page tabs: one pill per page, the page on show
+// filled with the accent, and the D-pad's ring around it while the tab bar has
+// the focus. The shoulders are the same move from anywhere, named at the
+// row's end when it fits.
 func synthDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect sdl.Rect) {
 	gap := int32(10)
-	w := min32((rect.W-4*gap)/synthTabCount, 190)
+	w := min32((rect.W-int32(synthTabCount-1)*gap)/int32(synthTabCount), 190)
 	for i := 0; i < synthTabCount; i++ {
 		r := sdl.Rect{X: rect.X + int32(i)*(w+gap), Y: rect.Y, W: w, H: rect.H}
 		ink := ColorTextSecondary()
@@ -1715,7 +1742,7 @@ func synthDrawTabs(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect 
 			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, r.H/2, 1, glassEdge())
 		}
 		if font != nil {
-			label := synthTabNames[i]
+			label := fitTextCached(font, synthTabNames[i], r.W-16)
 			tw := synthTextW(font, label)
 			renderText(renderer, config, font, label, ink, r.X+(r.W-tw)/2, r.Y+(r.H-synthFontH(font))/2)
 		}

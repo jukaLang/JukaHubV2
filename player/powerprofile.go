@@ -86,9 +86,68 @@ type powerProfileConfig struct {
 
 // loadPowerProfileConfig reads the custom keys. The feature is on by default:
 // when the governor is not writable it does nothing, so being on costs nothing.
+//
+// The result is memoised by the config's Custom map: autoPerfFrame calls this
+// every ~500 ms on the UI thread, and scanning the whole Custom map (case-
+// insensitively, for every key) on each call is what stalled the frame on
+// Trimui. The fingerprint covers both the exact and the capitalised spellings
+// the web builder writes, so an edit to any of these keys invalidates it.
+var loadPowerProfileConfigCache struct {
+	mu     sync.Mutex
+	config *Config
+	custom map[string]interface{}
+	fp     string
+	result powerProfileConfig
+	valid  bool
+}
+
+func loadPowerProfileConfigFingerprint(custom map[string]interface{}) string {
+	if custom == nil {
+		return "nil"
+	}
+	keys := []string{"powerProfiles", "powerProfilePerf", "powerProfileBattery", "powerProfileMaxFreq", "powerProfileOnBattery", "powerProfileOnCharger", "powerProfileSystems"}
+	fp := fmt.Sprintf("%p|%d", custom, len(custom))
+	for _, k := range keys {
+		// Exact lookup first (cheap); fall back to the capitalised spelling the
+		// web builder uses, also by exact lookup.
+		capK := k
+		if len(capK) > 0 {
+			capK = strings.ToUpper(capK[:1]) + capK[1:]
+		}
+		for _, kk := range []string{k, capK} {
+			if v, ok := custom[kk]; ok {
+				fp += "|" + k + "=" + fmt.Sprintf("%v", v)
+				break
+			}
+		}
+	}
+	return fp
+}
+
 func loadPowerProfileConfig(config *Config) powerProfileConfig {
+	var custom map[string]interface{}
+	if config != nil {
+		custom = config.Variables.Custom
+	}
+	fp := loadPowerProfileConfigFingerprint(custom)
+	loadPowerProfileConfigCache.mu.Lock()
+	if loadPowerProfileConfigCache.valid && loadPowerProfileConfigCache.config == config && loadPowerProfileConfigCache.fp == fp {
+		res := loadPowerProfileConfigCache.result
+		loadPowerProfileConfigCache.mu.Unlock()
+		return res
+	}
+	loadPowerProfileConfigCache.mu.Unlock()
+
 	cfg := powerProfileConfig{Enabled: true}
 	if config == nil {
+		// cache
+		loadPowerProfileConfigCache.mu.Lock()
+		loadPowerProfileConfigCache.config = config
+		loadPowerProfileConfigCache.custom = custom
+		loadPowerProfileConfigCache.fp = fp
+		loadPowerProfileConfigCache.result = cfg
+		loadPowerProfileConfigCache.valid = true
+		loadPowerProfileConfigCache.mu.Unlock()
 		return cfg
 	}
 	if v, ok := customValue(config.Variables.Custom, "powerProfiles"); ok {
@@ -112,6 +171,14 @@ func loadPowerProfileConfig(config *Config) powerProfileConfig {
 	if v, ok := customValue(config.Variables.Custom, "powerProfileSystems"); ok {
 		cfg.SystemProfiles = parsePowerProfileSystems(v)
 	}
+
+	loadPowerProfileConfigCache.mu.Lock()
+	loadPowerProfileConfigCache.config = config
+	loadPowerProfileConfigCache.custom = custom
+	loadPowerProfileConfigCache.fp = fp
+	loadPowerProfileConfigCache.result = cfg
+	loadPowerProfileConfigCache.valid = true
+	loadPowerProfileConfigCache.mu.Unlock()
 	return cfg
 }
 

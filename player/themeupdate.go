@@ -464,7 +464,7 @@ func startThemeUpdateScheduler() {
 
 // themeUpdateFetchDue is the scheduler's gate.
 func themeUpdateFetchDue(now, lastTry time.Time) bool {
-	if !IsOnline() || gameScreenSuspended() {
+	if !IsOnline() || gameScreenSuspended() || backgroundQuietNow(now) || backgroundMeteredPause() {
 		return false
 	}
 	if !lastTry.IsZero() && now.Sub(lastTry) < themeUpdateRetryAfter {

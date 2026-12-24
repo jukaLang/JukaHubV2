@@ -15,6 +15,8 @@ package main
 // through here, so the two always show the same number.
 
 import (
+	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -240,6 +242,7 @@ func volumeApplyLevel(pct int) int {
 // jukauser.json like a Quick Settings change. Main thread only (it touches the
 // Quick Settings state). It returns the level set.
 func volumeSetLevel(config *Config, pct int) int {
+	pct = volumeCurveApply(volumeCurveName(config), pct)
 	pct = volumeApplyLevel(volumeSnap(pct))
 	if len(qs.sliders) > 0 && qs.sliders[0].Action == "volume" {
 		qs.sliders[0].Value = float64(pct) / 100
@@ -390,6 +393,43 @@ func volumeSnapAudible(pct int) int {
 		return volumeStep
 	}
 	return snapped
+}
+
+// volumeCurveKey is the Custom setting that picks how the user-facing level
+// maps to the hardware level: "linear" (default), "loudness" (boosts low
+// levels, for quiet listening) or "night" (compresses high levels).
+const volumeCurveKey = "volumeCurve"
+
+// volumeCurveName reads the chosen curve, defaulting to linear.
+func volumeCurveName(config *Config) string {
+	if config == nil {
+		return "linear"
+	}
+	if v, ok := customValue(config.Variables.Custom, volumeCurveKey); ok {
+		if s, ok := v.(string); ok {
+			s = strings.TrimSpace(strings.ToLower(s))
+			if s == "loudness" || s == "night" {
+				return s
+			}
+		}
+	}
+	return "linear"
+}
+
+// volumeCurveApply maps a user-facing percentage (0..100) to the hardware
+// percentage for the chosen curve. Linear is identity.
+func volumeCurveApply(curve string, pct int) int {
+	pct = volumeClamp(pct)
+	switch strings.TrimSpace(strings.ToLower(curve)) {
+	case "loudness":
+		// Boost quiet levels: hardware = 100 * sqrt(user/100).
+		return volumeClamp(int(math.Round(100 * math.Sqrt(float64(pct)/100.0))))
+	case "night":
+		// Compress highs: hardware = 100 * (user/100)^2.
+		return volumeClamp(int(math.Round(100 * (float64(pct)/100.0) * (float64(pct)/100.0))))
+	default:
+		return pct
+	}
 }
 
 // volumeReadingCurrent decides whether a reading started with the counters gen

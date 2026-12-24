@@ -56,3 +56,7 @@ to where it was a moment later.
 `battery_warn_pct`, `battery_blink_pct`, `battery_save_pct` (`auto` or a
 percent), `battery_warn_games`, `menu_volume_brightness` (`auto`, `on`, `off`),
 `led_battery_chord`, `led_ind_charging_bar`.
+
+## Battery health log
+
+Charge readings are remembered in `data/battery-health-log.json` (up to 200 entries, one an hour) so a slow loss of capacity shows as a trend, and `batteryHealthChargingReminder()` says when the handheld has sat at 100% on the charger for 30 minutes or more.

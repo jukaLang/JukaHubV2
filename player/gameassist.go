@@ -112,6 +112,62 @@ const (
 	gaBtnRight                     // the D-pad right: next track
 )
 
+// gaDpadStep turns a held D-pad direction (each of dx, dy: -1, 0 or 1) into
+// the press a repeat sends: sideways first, then up or down, as
+// padDirectionButton sends the other screens' repeats (navrepeat.go).
+func gaDpadStep(dx, dy int) (gaButton, bool) {
+	switch {
+	case dx < 0:
+		return gaBtnLeft, true
+	case dx > 0:
+		return gaBtnRight, true
+	case dy < 0:
+		return gaBtnUp, true
+	case dy > 0:
+		return gaBtnDown, true
+	}
+	return 0, false
+}
+
+// gaDpadHold follows the D-pad held while the pad is held for the overlay:
+// the direction down now and the repeat clock (navrepeat.go). The press
+// typed by the pad is the press itself; after the accessibility repeat delay
+// the same direction repeats at its rate, like the D-pad in every other menu:
+// a new direction starts the delay again and a release stops it.
+type gaDpadHold struct {
+	dx, dy int
+	repeat navRepeatTracker
+}
+
+// set records the direction held now. The first step after a change only
+// starts the delay and returns nothing.
+func (h *gaDpadHold) set(nowMs uint64, dx, dy int) {
+	if dx == h.dx && dy == h.dy {
+		return
+	}
+	h.dx, h.dy = dx, dy
+	h.repeat = navRepeatTracker{}
+	if dx != 0 || dy != 0 {
+		h.repeat.step(nowMs, dx, dy)
+	}
+}
+
+// clear forgets the held direction: the pad is not held, or it was given back.
+func (h *gaDpadHold) clear() { *h = gaDpadHold{} }
+
+// tick advances the repeat clock; it returns the button a repeat press sends
+// when one is due.
+func (h *gaDpadHold) tick(nowMs uint64) (gaButton, bool) {
+	if h.dx == 0 && h.dy == 0 {
+		return 0, false
+	}
+	dx, dy := h.repeat.step(nowMs, h.dx, h.dy)
+	if dx == 0 && dy == 0 {
+		return 0, false
+	}
+	return gaDpadStep(dx, dy)
+}
+
 // gaMode is what the overlay is for: the assistant listening (Select + R2) or
 // the in-game menu (Select + L2, gamemenu.go).
 type gaMode int32
@@ -289,6 +345,10 @@ func gaPush(b gaButton) {
 		gaLink.presses = append(gaLink.presses, b)
 	}
 	gaLink.mu.Unlock()
+	// These presses do not arrive through SDL: wake a parked (still-frame)
+	// main loop and ask for the next frame now (stillframes.go, dirtyframe.go).
+	stillWake()
+	frameMarkDirty()
 }
 
 // gaTakePresses empties the queue.
@@ -835,6 +895,11 @@ func gaTick(config *Config) {
 		screensaverNotifyInput()
 	}
 	for _, b := range gaTakePresses() {
+		// A press on the overlay's pad is input like any other: keep the
+		// loop at its active cadence while the menu is worked.
+		if frameRateCtrl != nil {
+			frameRateCtrl.NotifyInput()
+		}
 		gaPress(config, b)
 		if !gaOverlay.active {
 			return

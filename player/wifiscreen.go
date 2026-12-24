@@ -45,6 +45,7 @@ type wifiScrSheetKey struct {
 	active    bool
 	saved     bool
 	armed     bool
+	metered   bool
 	busy      bool
 	detailsAt time.Time
 	diagAt    time.Time
@@ -810,7 +811,17 @@ func wifiScrDetailsText(n wifiNetwork, status wifiStatus, d wifiScrDetailsSample
 	} else {
 		b.WriteString("Saved:      No\n")
 	}
+	if n.Saved {
+		if meteredWifiIs(n.SSID) {
+			b.WriteString("Metered:    Yes — background downloads wait for another network\n")
+		} else {
+			b.WriteString("Metered:    No\n")
+		}
+	}
 	if active {
+		if used, ok := wifiSessionDataBytes(); ok {
+			b.WriteString("Data used:  " + wifiDataSizeText(used) + " this session\n")
+		}
 		ip := status.IP
 		if ip == "" {
 			ip = toolsIPAddress()
@@ -910,6 +921,7 @@ func wifiScrSyncSheet() {
 			active:    n.Active && wifiPanel.status.Connected,
 			saved:     n.Saved,
 			armed:     wifiPanel.confirmForget == n.SSID,
+			metered:   meteredWifiIs(n.SSID),
 			busy:      wifiPanel.busy,
 			detailsAt: d.at,
 			keys:      hintStampNow(),
@@ -946,19 +958,27 @@ func wifiScrSyncSheet() {
 		if key.armed {
 			forget = "Forget? Press again"
 		}
+		meteredPill := "Mark metered"
+		if key.metered {
+			meteredPill = "Mark unmetered"
+		}
 		s.pills = s.pills[:0]
 		switch {
 		case key.active:
 			s.pills = append(s.pills,
 				toolsHubPill{id: "reconnect", label: "Reconnect", accent: true},
 				toolsHubPill{id: "disconnect", label: "Disconnect"},
+				toolsHubPill{id: "metered", label: meteredPill},
 				toolsHubPill{id: "forget", label: forget, danger: true})
 		case n.Saved && ok:
 			s.pills = append(s.pills,
 				toolsHubPill{id: "connect", label: "Connect", accent: true},
+				toolsHubPill{id: "metered", label: meteredPill},
 				toolsHubPill{id: "forget", label: forget, danger: true})
 		case n.Saved:
-			s.pills = append(s.pills, toolsHubPill{id: "forget", label: forget, danger: true})
+			s.pills = append(s.pills,
+				toolsHubPill{id: "metered", label: meteredPill},
+				toolsHubPill{id: "forget", label: forget, danger: true})
 		case ok:
 			s.pills = append(s.pills, toolsHubPill{id: "connect", label: "Connect", accent: true})
 		}
@@ -1017,6 +1037,17 @@ func wifiScrSheetAction(action string) {
 	case "disconnect":
 		wifiScrCloseSheet()
 		wifiDisconnectSelected()
+	case "metered":
+		ssid := wifiScr.sheetSSID
+		if ssid != "" {
+			if meteredWifiToggle(ssid) {
+				ShowToast(ssid+" is metered — background downloads wait for another network", ToastKindInfo)
+			} else {
+				ShowToast(ssid+" is not metered", ToastKindInfo)
+			}
+			wifiScr.sheetKey = wifiScrSheetKey{}
+			qsRefreshWiFiDetail()
+		}
 	case "forget":
 		wifiForgetSelected()
 		if wifiPanel.confirmForget == "" {

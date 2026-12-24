@@ -126,6 +126,7 @@ func pdfvOpenDocumentHere(config *Config, path string) bool {
 // pdfvSceneLeft releases the reader's textures when another scene takes over:
 // a zoomed page holds several megabytes of tiles.
 func pdfvSceneLeft() {
+	pdfStopAutoScroll()
 	pdfSaveReadingState()
 	pdfvReleaseTextures()
 	pdfvView.menu.open = false
@@ -737,9 +738,23 @@ func handlePDFInput(e *sdl.KeyboardEvent, config *Config) {
 	case sdl.K_END:
 		pdfGoToPage(pdfPageCount())
 	case sdl.K_LEFTBRACKET:
-		pdfJumpChapter(-1)
+		if readerAutoScrollOn {
+			pdfAutoScrollSpeedStep(-1)
+		} else {
+			pdfJumpChapter(-1)
+		}
 	case sdl.K_RIGHTBRACKET:
-		pdfJumpChapter(1)
+		if readerAutoScrollOn {
+			pdfAutoScrollSpeedStep(1)
+		} else {
+			pdfJumpChapter(1)
+		}
+	case sdl.K_p:
+		if readerAutoScrollOn {
+			pdfPauseAutoScroll()
+		} else {
+			pdfToggleAutoScroll(config)
+		}
 	case sdl.K_PLUS, sdl.K_EQUALS, sdl.K_KP_PLUS:
 		pdfvZoomStep(1)
 	case sdl.K_MINUS, sdl.K_KP_MINUS:

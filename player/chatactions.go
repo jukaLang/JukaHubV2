@@ -58,6 +58,8 @@ var (
 	chatHeaderMembersRect sdl.Rect
 	chatHeaderVoiceRect   sdl.Rect
 	chatHeaderShareRect   sdl.Rect
+	chatPlugShareRect     sdl.Rect
+	chatPlugDownloadRect  sdl.Rect
 	chatJumpRect          sdl.Rect
 	chatReplyCancelRect   sdl.Rect
 	chatReplyStrip        sdl.Rect

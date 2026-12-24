@@ -286,7 +286,41 @@ func pocketNativeKitBuildReady(kitDir string) error {
 	if !fileExists(filepath.Join(kitDir, "scripts", "build.sh")) {
 		return errors.New("the kit is missing scripts/build.sh — download the kit again")
 	}
+	if pocketNativeIsARMLinux() {
+		if pocketNativeBox64Path() == "" {
+			return errors.New("box64 is not installed; install it to build 3DS games on this handheld")
+		}
+		if !pocketNativeBinfmtMiscOK() {
+			return errors.New("box64 is not registered with binfmt_misc, so the kit's x86_64 tools cannot run. Register box64 with binfmt_misc (or install the handheld's box64 pack) before building")
+		}
+	}
 	return nil
+}
+
+// pocketNativeBinfmtMiscOK reports whether binfmt_misc routes x86_64 binaries
+// to box64 on this ARM Linux handheld. Without it the kit's tools fail with
+// an exec-format error instead of running.
+func pocketNativeBinfmtMiscOK() bool {
+	if !pocketNativeIsARMLinux() {
+		return true
+	}
+	entries, err := os.ReadDir("/proc/sys/fs/binfmt_misc")
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("/proc/sys/fs/binfmt_misc", e.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(data), "box64") {
+			return true
+		}
+	}
+	return false
 }
 
 // pocketNativeBuildCommand is the kit's build script for these roms, with the
@@ -395,6 +429,47 @@ func pocketNativeShortError(err error) string {
 	return s
 }
 
+// pocketNativeErrorReportPath is where a failed build writes its report, so the
+// player can read it and submit it (Settings → Browser → Report issue).
+func pocketNativeErrorReportPath() string {
+	if d, err := P().DataDir(); err == nil && strings.TrimSpace(d) != "" {
+		return filepath.Join(d, "pocket-native-build-error.txt")
+	}
+	return ""
+}
+
+// pocketNativeWriteErrorReport saves the error and the build log's tail to a
+// file, so a failed automatic build can be reported. It returns the path
+// written, or "" when it could not write.
+func pocketNativeWriteErrorReport(err error, logPath string) string {
+	path := pocketNativeErrorReportPath()
+	if path == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Pocket Native build failed\n")
+	b.WriteString("Time: " + time.Now().Format(time.RFC3339) + "\n")
+	b.WriteString("GOOS/GOARCH: " + runtime.GOOS + "/" + runtime.GOARCH + "\n")
+	if err != nil {
+		b.WriteString("Error: " + err.Error() + "\n")
+	}
+	if tail := pocketNativeLogLastLine(logPath); tail != "" {
+		b.WriteString("Last log line: " + tail + "\n")
+	}
+	b.WriteString("\n--- build log tail ---\n")
+	if data, rerr := os.ReadFile(logPath); rerr == nil && len(data) > 0 {
+		const tail = 4096
+		if len(data) > tail {
+			data = data[len(data)-tail:]
+		}
+		b.Write(data)
+	}
+	if werr := os.WriteFile(path, []byte(b.String()), 0o644); werr != nil {
+		return ""
+	}
+	return path
+}
+
 // pocketNativeRunBuild runs one group's build script, writes its output to
 // logPath, and checks the kit left a "Pocket Native" folder in out.
 func pocketNativeRunBuild(ctx context.Context, kitDir, out, keys string, precache bool, roms []string, logPath string) error {
@@ -452,13 +527,19 @@ func pocketNativeRunBuild(ctx context.Context, kitDir, out, keys string, precach
 // thread, reporting through the install bar and a toast.
 func pocketNativeStartBuild(roms []string) {
 	kitDir := pocketNativeKitDir()
-	buildDir := pocketNativeKitBuildDir(kitDir)
-	if err := pocketNativeKitBuildReady(buildDir); err != nil {
-		ShowToast("Pocket Native: "+pocketNativeShortError(err), ToastKindError)
-		return
-	}
 	if len(roms) == 0 {
 		ShowToast("Pocket Native: no 3DS files found in Roms/3DS", ToastKindInfo)
+		return
+	}
+	installBarBeginLabelled(pocketNativeAppName, "Building 3DS games with the Pocket Native kit")
+	installBarPhase("Preparing the Pocket Native kit")
+	buildDir := pocketNativeKitBuildDir(kitDir)
+	if err := pocketNativeKitBuildReady(buildDir); err != nil {
+		installBarFail(installCardDetail(pocketNativeShortError(err)))
+		ShowToast("Pocket Native: "+pocketNativeShortError(err), ToastKindError)
+		if rp := pocketNativeWriteErrorReport(err, ""); rp != "" {
+			ShowToast("Report saved: "+rp+" — submit via Settings → Browser → Report issue", ToastKindInfo)
+		}
 		return
 	}
 	keys := pocketNativeKeysFor(roms, buildDir)
@@ -468,15 +549,16 @@ func pocketNativeStartBuild(roms []string) {
 	}
 	groups, err := pocketNativeBuildGroups(roms)
 	if err != nil {
+		installBarFail(installCardDetail(pocketNativeShortError(err)))
 		ShowToast("Pocket Native: "+pocketNativeShortError(err), ToastKindError)
 		return
 	}
 	if !tryBeginPatchOp() {
+		installBarFail(installCardDetail("Another download is already running"))
 		ShowToast("Another download is already running", ToastKindInfo)
 		return
 	}
 	tbxCloseSheet()
-	installBarBeginLabelled(pocketNativeAppName, "Building 3DS games with the Pocket Native kit")
 	go func() {
 		defer endPatchOp()
 		ctx, cancel := context.WithTimeout(installBarRunContext(), pocketNativeBuildTimeout)
@@ -494,6 +576,9 @@ func pocketNativeStartBuild(roms []string) {
 				msg := pocketNativeShortError(err)
 				installBarFail(installCardDetail(msg))
 				ShowToast("Pocket Native: "+msg, ToastKindError)
+				if rp := pocketNativeWriteErrorReport(err, logPath); rp != "" {
+					ShowToast("Report saved: "+rp+" — submit via Settings → Browser → Report issue", ToastKindInfo)
+				}
 				logWarn("pocketnative", "build failed: %v", err)
 				return
 			}

@@ -718,10 +718,12 @@ type ChatSection struct {
 	// Name is the display name the local user chats under. Empty uses the
 	// device name followed by "'s user".
 	Name string `json:"name,omitempty"`
-	// AI is the Juka AI conversation, Theme the Theme AI conversation and
-	// Saved the notes-to-self tab; all stay on this device.
+	// AI is the Juka AI conversation, Theme the Theme AI conversation, Plug
+	// the Plug AI conversation and Saved the notes-to-self tab; all stay on
+	// this device.
 	AI    []ChatMessage `json:"ai,omitempty"`
 	Theme []ChatMessage `json:"theme,omitempty"`
+	Plug  []ChatMessage `json:"plug,omitempty"`
 	Saved []ChatMessage `json:"saved,omitempty"`
 	// Tab is the tab the chat reopens on.
 	Tab string `json:"tab,omitempty"`
@@ -1931,8 +1933,15 @@ const (
 	groqThirdModel    = "qwen/qwen3.8-27b"
 
 	groqSystemPrompt = "You are Juka, the built-in assistant on JukaHub, a handheld media launcher. " +
-		"Answer briefly and concretely in a few short sentences of plain text. " +
-		"Help with device features, media and search ideas, settings and general questions."
+		"Give useful, accurate answers about device features, games, media, settings and general questions. " +
+		"Start with a short direct answer on the first line. " +
+		"When there is more to say, structure it: a short section heading ending with ':' on its own line, " +
+		"then '- ' bullet lines for points or '1. ' numbered lines for steps. " +
+		"Put a blank line between sections, keep one idea per line, and stay under about 150 words unless the user asks for detail. " +
+		"Use plain text only: no markdown symbols such as **, #, backticks or tables. " +
+		"Name the exact JukaHub menu, setting or file when you know it. Do not invent features or steps. " +
+		"If something is uncertain, say so briefly or ask one short clarifying question. " +
+		"When an answer depends on this device and tools are available, check the device instead of guessing."
 )
 
 // groqRetiredModels maps ids that no longer answer on Groq Cloud to the
@@ -2066,7 +2075,7 @@ func groqErrorFromResponse(status int, body []byte) *groqError {
 // buildGroqMessagesFrom builds the request from a history: the system prompt,
 // the exchanges since the last "New conversation" divider, and the question.
 func buildGroqMessagesFrom(history []ChatMessage, userText string) []map[string]string {
-	messages := []map[string]string{{"role": "system", "content": jukaSystemPrompt()}}
+	messages := []map[string]string{{"role": "system", "content": jukaChatSystemPrompt()}}
 
 	for i := len(history) - 1; i >= 0; i-- {
 		if chatIsSystem(history[i]) {

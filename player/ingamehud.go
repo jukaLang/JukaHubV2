@@ -695,31 +695,78 @@ func gmPerfLabel() (string, string) {
 	return "Performance: " + gameCPUProfileLabel(cur), "Left / Right change it · kept for this game"
 }
 
-// gmPerfStep moves the game's CPU profile one stop and applies it at once;
-// the launch's own restore puts the hub's governor and clock back when the
-// game ends.
+// gmPerfStep moves the game's CPU profile one stop; the launch's own restore
+// puts the hub's governor and clock back when the game ends. The row answers
+// at once: the option changes in memory and the sound plays now, while the
+// options file is written and the CPU profile is applied off the main thread
+// (the card fsync and the sysfs writes stalled the menu on the render thread
+// when Left or Right was held on this row).
 func gmPerfStep(config *Config, delta int) {
 	path := ingameHUD.gamePath
 	if path == "" {
 		return
 	}
-	opts := updateGameOptions(path, func(o gameOptions) gameOptions {
+	opts := updateGameOptionsDeferred(path, func(o gameOptions) gameOptions {
 		o.CPUProfile = cycleGameCPUProfile(o.CPUProfile, delta)
 		return o
 	})
 	cfg := gameLaunchPowerConfig(loadPowerProfileConfig(config), opts)
+	gmPerfApplyAsync(cfg)
+	logInfo("gamemenu", "performance profile for %s: %s", filepath.Base(path), gameCPUProfileLabel(opts.CPUProfile))
+	PlayNavSound()
+}
+
+// gmPerfApply applies the running game's CPU profile behind the menu. One
+// writer runs at a time; a newer choice replaces one still waiting, so a held
+// arrow key lands on the last profile instead of applying every step.
+var gmPerfApply struct {
+	mu      sync.Mutex
+	pending *powerProfileConfig
+	running bool
+}
+
+func gmPerfApplyAsync(cfg powerProfileConfig) {
+	gmPerfApply.mu.Lock()
+	gmPerfApply.pending = &cfg
+	if gmPerfApply.running {
+		gmPerfApply.mu.Unlock()
+		return
+	}
+	gmPerfApply.running = true
+	gmPerfApply.mu.Unlock()
+	go func() {
+		for {
+			gmPerfApply.mu.Lock()
+			next := gmPerfApply.pending
+			gmPerfApply.pending = nil
+			if next == nil {
+				gmPerfApply.running = false
+				gmPerfApply.mu.Unlock()
+				return
+			}
+			gmPerfApply.mu.Unlock()
+			gmPerfApplyOne(*next)
+		}
+	}()
+}
+
+// gmPerfApplyOne writes one profile's governor and clock ceiling. Recover on
+// this goroutine keeps a fault from stopping the worker above.
+func gmPerfApplyOne(cfg powerProfileConfig) {
+	defer func() {
+		if r := recover(); r != nil {
+			logWarn("gamemenu", "performance profile failed: %v", r)
+		}
+	}()
 	profile := powerProfilePerformance
 	if cfg.Balanced {
 		profile = powerProfileBalanced
 	}
 	if _, err := applyPowerProfile(profile, cfg); err != nil {
 		logWarn("gamemenu", "performance profile: %v", err)
-		PlayErrorSound()
 		return
 	}
 	if _, _, err := applyFrequencyCeiling(cfg); err != nil {
 		logWarn("gamemenu", "performance profile ceiling: %v", err)
 	}
-	logInfo("gamemenu", "performance profile for %s: %s", filepath.Base(path), gameCPUProfileLabel(opts.CPUProfile))
-	PlayNavSound()
 }

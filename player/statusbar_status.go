@@ -410,6 +410,10 @@ func statusClusterPartWidth(font *ttf.Font, part string) int32 {
 		if statusBatteryTextShown(pct) {
 			w += statusChipTextGap + statusWidth(font, statusBatteryLabel(pct))
 		}
+		// The controller badge beside it (padbadge.go), when a pad is connected.
+		if bw := padBadgeWidth(font, iconH); bw > 0 {
+			w += statusChipTextGap + bw
+		}
 		return w
 	case isChipStatusPart(part):
 		// The now-playing title and the idle output name share the same glyph
@@ -670,10 +674,16 @@ func drawStatusBatteryChip(renderer *sdl.Renderer, font *ttf.Font, part string, 
 	if charging {
 		drawStatusChargingBolt(renderer, sdl.Rect{X: x, Y: cellY, W: statusBatteryIconWidth(iconH), H: iconH})
 	}
+	used := x + gaugeW
 	if draw != nil && statusBatteryTextShown(pct) {
 		// The label is text, not a gauge: the raw fill green would sit at
 		// 1.9:1 on a light theme, so it takes the readable ink of the token.
-		draw(statusBatteryLabel(pct), StatusInk(col), x+gaugeW+statusChipTextGap, textTop)
+		label := statusBatteryLabel(pct)
+		draw(label, StatusInk(col), used+statusChipTextGap, textTop)
+		used += statusChipTextGap + statusWidth(font, label)
+	}
+	if padBadgeWidth(font, iconH) > 0 {
+		drawStatusPadBadge(renderer, font, used+statusChipTextGap, textTop, iconH, draw)
 	}
 	return statusClusterPartWidth(font, part)
 }

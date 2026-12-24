@@ -21,5 +21,8 @@
   "summary": "Hellish red and brown — demons and dark metal",
   "arrangement": "",
   "bloom": "#a02020",
-  "bloom2": "#601010"
+  "bloom2": "#601010",
+  "tileRadius": 4,
+  "focusRing": "#ff5030",
+  "focusRing2": "#e0a030"
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkwallpapers.py: draw the wallpapers JukaHub ships for its themes.
 
-Eight pictures, each made for a family of theme presets (themes.go) and
+Nine pictures, each made for a family of theme presets (themes.go) and
 coloured from their palettes and backdrop glows, so a theme that brings its
 wallpaper along still looks like itself under the glass:
 
@@ -13,6 +13,7 @@ wallpaper along still looks like itself under the glass:
     Paper Garden     paper, e-ink, sand, solarized light, moss
     Sakura Dusk      sakura, cute, girly, lavender, orchid
     Arctic Light     arctic, light
+    Vice Sunset      gta6
 
 The player draws a wallpaper under the theme's background colour at about 60 %
 (ui_glass.go drawAppBackdrop), so the dark ones are vivid and the light ones
@@ -601,6 +602,120 @@ def arctic_light():
     return finish(img, 81)
 
 
+# ── Vice Sunset (GTA6 / Vice City) ───────────────────────────────────────
+
+def vice_sunset():
+    rng = random.Random(31)
+    nrng = np.random.default_rng(31)
+    hz = 0.63  # the waterline, as a fraction of the height
+    img = vgrad([
+        (0, "#12062e"), (0.24, "#2c0f52"), (0.44, "#6a1a68"),
+        (0.56, "#c2337a"), (hz, "#ff8a3c"), (hz + 0.001, "#2a1150"),
+        (0.86, "#1b0d40"), (1, "#120830"),
+    ])
+    x, y = grid()
+    xs, ys = x * SW, y * SH
+    # A few early stars in the violet above the sunset.
+    img = stars(img, nrng, 80, 0.30, 0.7)
+    # The sun: a warm disc hanging just above the water, with a wide halo.
+    cx, cy, r = 0.5 * SW, (hz - 0.055) * SH, 0.135 * SH
+    t = np.clip((ys - (cy - r)) / (2 * r), 0, 1)
+    sun = hexc("#ffd98a")[None, None, :] * (1 - t[..., None]) + hexc("#ff7a5c")[None, None, :] * t[..., None]
+    disc = np.clip(1 - (((xs - cx) ** 2 + (ys - cy) ** 2) / (r * r)), 0, 1) ** 0.4
+    img = img * (1 - disc[..., None] * 0.98) + sun * (disc[..., None] * 0.98)
+    img += np.exp(-(((xs - cx) ** 2 + (ys - cy) ** 2) / (r * 2.2) ** 2))[..., None] * hexc("#ff9a4d") * 0.5
+    # The far shore: a skyline of towers in silhouette against the glow.
+    towers = []
+
+    def skyline(d):
+        xcur = 0
+        while xcur < SW:
+            w = rng.randint(26, 90) * S
+            hgt = rng.randint(10, 86) * S
+            if rng.random() < 0.18:
+                hgt += rng.randint(40, 120) * S  # a hotel tower
+            top = hz * SH - hgt
+            d.rectangle([xcur, top, xcur + w, hz * SH + 2 * S], fill=255)
+            towers.append((xcur, top, w, hgt))
+            if rng.random() < 0.25:
+                ax = xcur + w // 2
+                d.line([(ax, top), (ax, top - rng.randint(10, 34) * S)], fill=255, width=max(1, S))
+            xcur += w + rng.randint(4, 22) * S
+
+    img = over(img, "#1d0b3e", mask_from(skyline, blur=0.6) * 0.96)
+    # Lit windows: warm dots scattered through the towers.
+
+    def windows(d):
+        for tx, ty, tw, th in towers:
+            cols, rows = max(1, tw // (12 * S)), max(1, th // (14 * S))
+            for ci in range(cols):
+                for ri in range(rows):
+                    if rng.random() < 0.4:
+                        wx = tx + 4 * S + ci * (tw - 8 * S) / cols
+                        wy = ty + 6 * S + ri * (th - 10 * S) / rows
+                        d.rectangle([wx, wy, wx + 2.4 * S, wy + 3 * S], fill=255)
+
+    wm = mask_from(windows, blur=0.5)
+    img = screen_blend(img, np.broadcast_to(hexc("#ffcf7a"), img.shape), (wm * 0.8)[..., None])
+    # The sun's reflection: a rippled column of light down the water.
+    refl = np.exp(-((xs - cx) / (r * 0.55)) ** 2)
+    refl = refl * np.clip((ys - hz * SH) / (SH - hz * SH), 0, 1) ** 0.5
+    refl = refl * (0.55 + 0.45 * np.sin(ys * 0.16)) ** 2
+    img = img + refl[..., None] * hexc("#ff9a5c") * 0.75
+    # Wave lines catching the last light.
+
+    def waves(d):
+        for _ in range(46):
+            wy = hz * SH + (rng.random() ** 1.4) * (SH - hz * SH)
+            wx = rng.random() * SW
+            wlen = rng.uniform(0.04, 0.16) * SW
+            d.line([(wx, wy), (wx + wlen, wy)], fill=255, width=max(1, int(S * rng.uniform(0.8, 2.0))))
+
+    wv = mask_from(waves, blur=1.0)
+    fade = np.clip((y - hz) / (1 - hz), 0, 1)
+    img = img + (wv * (1 - fade * 0.6))[..., None] * hexc("#ffb37a") * 0.5
+    # Palms in silhouette, leaning in from both edges.
+
+    def palm(d, bx, by, hgt, lean, seed):
+        rr = random.Random(seed)
+        tx, ty = bx + lean, by - hgt
+        cxp, cyp = bx + lean * 0.25, by - hgt * 0.55
+        pts = []
+        for i in range(21):
+            u = i / 20
+            px = (1 - u) ** 2 * bx + 2 * (1 - u) * u * cxp + u ** 2 * tx
+            py = (1 - u) ** 2 * by + 2 * (1 - u) * u * cyp + u ** 2 * ty
+            pts.append((px, py))
+        for i in range(len(pts) - 1):
+            u = i / (len(pts) - 1)
+            d.line([pts[i], pts[i + 1]], fill=255, width=max(2, int(10 * S * (1 - 0.6 * u))))
+        for k in range(7):
+            ang = -math.pi * (0.12 + 0.76 * k / 6) + rr.uniform(-0.07, 0.07)
+            length = hgt * rr.uniform(0.42, 0.58)
+            dx, dy = math.cos(ang), math.sin(ang)
+            fpts = [(tx, ty)]
+            for s in range(1, 15):
+                u = s / 14
+                fpts.append((tx + dx * length * u, ty + dy * length * u + (u ** 2) * length * 0.6))
+            for i in range(len(fpts) - 1):
+                u = i / (len(fpts) - 1)
+                d.line([fpts[i], fpts[i + 1]], fill=255, width=max(2, int(8 * S * (1 - 0.75 * u))))
+                if 2 <= i <= 11 and i % 2 == 0:
+                    px, py = fpts[i]
+                    ll = 18 * S * (1 - 0.55 * u)
+                    d.line([(px, py), (px + dx * ll * 0.4, py + dy * ll * 0.3 + ll)], fill=255,
+                           width=max(1, int(3 * S * (1 - 0.5 * u))))
+
+    palms = mask_from(lambda d: (
+        palm(d, 0.08 * SW, SH * 1.02, 0.64 * SH, 0.10 * SW, 7),
+        palm(d, 0.94 * SW, SH * 1.03, 0.55 * SH, -0.12 * SW, 8),
+    ), blur=0.8)
+    img = over(img, "#140630", palms * 0.97)
+    # Warm haze sitting on the waterline.
+    img += np.exp(-((y - hz) / 0.03) ** 2)[..., None] * hexc("#ff9a5c") * 0.4
+    return finish(img, 31)
+
+
 WALLPAPERS = [
     ("neon-horizon", neon_horizon),
     ("midnight-aurora", midnight_aurora),
@@ -610,6 +725,7 @@ WALLPAPERS = [
     ("paper-garden", paper_garden),
     ("sakura-dusk", sakura_dusk),
     ("arctic-light", arctic_light),
+    ("vice-sunset", vice_sunset),
 ]
 
 

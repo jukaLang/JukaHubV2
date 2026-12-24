@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
-
 )
 
 // frameRateCtrl owns the adaptive render cadence. It is assigned in main()
@@ -677,8 +676,9 @@ func main() {
 	// rather than only when the Plugins page opens; safe mode skips the scan.
 	deferStartupTask("plugins", func() { LoadPlugins(config) })
 	deferStartupTask("plugin-sdk-events", func() { plugSDKEmitAppLaunched() })
-	// The experience pack's start screen, the weekly backup when it is due and
-	// the check for newly shipped defaults (Tools → Your setup).
+	// The experience pack's start screen (only on a fresh device start, not on a
+	// relaunch or an update restart), the weekly backup when it is due and the
+	// check for newly shipped defaults (Tools → Your setup).
 	xpackPlanStartScene(config)
 	deferStartupTask("bkup-auto", func() { bkupMaybeAutoBackup(config) })
 	deferStartupTask("cfgdoc-upstream", cfgdocCheckUpstreamAsync)
@@ -812,6 +812,11 @@ func main() {
 		config.Variables.Fullscreen = true
 		dropCustomMirror(config, "fullscreen")
 		logInfo("ui", "fullscreen was off on a handheld; forcing it on to fill the panel")
+	}
+	// On Windows (a developer/PC build, not a handheld) start windowed so the
+	// UI is reachable; the user can press F11 or use Settings to go fullscreen.
+	if IsWindows() && !P().IsHandheld() {
+		fullscreen = false
 	}
 
 	windowFlags := sdl.WINDOW_SHOWN
@@ -2333,6 +2338,37 @@ func main() {
 						// Fullscreen toggle (F11 / Alt+Enter).
 						if e.Keysym.Sym == sdl.K_F11 || (e.Keysym.Sym == sdl.K_RETURN && (e.Keysym.Mod&sdl.KMOD_ALT) != 0) {
 							applyFullscreen(config, !config.Variables.Fullscreen)
+						}
+						// Video 3D anaglyph toggle (F8): converts side-by-side /
+						// over-under videos to red-cyan during playback.
+						if e.Keysym.Sym == sdl.K_F8 {
+							if config.Variables.Custom == nil {
+								config.Variables.Custom = map[string]interface{}{}
+							}
+							enabled := true
+							if v, ok := config.Variables.Custom["videoAnaglyph3d"].(bool); ok {
+								enabled = !v
+							}
+							config.Variables.Custom["videoAnaglyph3d"] = enabled
+							if enabled {
+								ShowToast("Video 3D anaglyph on (F8)", ToastKindInfo)
+							} else {
+								ShowToast("Video 3D anaglyph off", ToastKindInfo)
+							}
+						}
+						// 3D anaglyph toggle (F9).
+						if e.Keysym.Sym == sdl.K_F9 {
+							if config.Variables.Custom == nil {
+								config.Variables.Custom = map[string]interface{}{}
+							}
+							enabled := !anaglyphEnabled(config)
+							config.Variables.Custom["anaglyph3d"] = enabled
+							if enabled {
+								ShowToast("3D anaglyph on (F9)", ToastKindInfo)
+							} else {
+								ShowToast("3D anaglyph off", ToastKindInfo)
+								anaglyphCleanup()
+							}
 						}
 					}
 					focusEngine.SyncSelected()
@@ -4367,6 +4403,8 @@ func main() {
 		// when its scene is not the one on screen (the flag used to wait for a
 		// repaint of a scene the user had already left).
 		videoSyncPlaybackEnd()
+		// 3D anaglyph: capture this frame to a texture when enabled.
+		anaglyphBegin(renderer, config)
 		// Frame textures a stopped video left behind are destroyed here, on the
 		// render thread (videoplayer.go).
 		mediaReleaseRetiredFrames()
@@ -4425,6 +4463,9 @@ func main() {
 			// usual cadence; a press raised a dirty flag above and draws at
 			// once, and the 1 Hz safety redraw catches everything else. No GL
 			// comes after this point on this path, so a sleep may park now.
+			// Drop any render target anaglyph left set so a later path never
+			// draws into the texture.
+			_ = renderer.SetRenderTarget(nil)
 			panelPaintEnd()
 			powerKeyTick(config, false)
 			hwKeysTick(config, false)
@@ -4839,6 +4880,10 @@ func main() {
 			if chatFileSheet.open {
 				setSheetDraw(renderer, config, &chatFileSheet)
 			}
+			// Plug AI's Share and Download pickers (plugshare.go).
+			if chatPlugSheet.open {
+				setSheetDraw(renderer, config, &chatPlugSheet)
+			}
 
 			// Update prompt is the topmost modal.
 			if updatePrompt.open {
@@ -4997,9 +5042,13 @@ func main() {
 		// A screen child may also have started from a queued/background action
 		// while this frame was being assembled. Never present it over the game.
 		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+			// Make sure a 3D anaglyph frame cannot leave the render target
+			// set to its texture when the frame is suspended.
+			_ = renderer.SetRenderTarget(nil)
 			panelPaintEnd()
 			continue
 		}
+		anaglyphEnd(renderer, config)
 		renderer.Present()
 		panelPaintEnd()
 		// Measured after Present, so the idle delay at the end of the loop is

@@ -367,6 +367,8 @@ type boxArtConditions struct {
 	ClockSet     bool          // the clock is past minSaneClock
 	ClockTrusted bool          // boxArtClockTrusted, or boxArtClockWaitOver gave up waiting
 	InGame       bool          // a game or emulator owns the screen
+	Quiet        bool          // download quiet hours hold now
+	Metered      bool          // the connected Wi-Fi network is marked metered
 	Fetching     bool          // an artwork fetch is running
 	Installing   bool          // the install bar shows a working install
 	Handheld     bool          // battery rules apply even when the level is unknown
@@ -388,6 +390,8 @@ func boxArtConditionsAt(now time.Time) boxArtConditions {
 		ClockSet:     !now.Before(minSaneClock),
 		ClockTrusted: boxArtClockTrusted(now) || boxArtClockWaitOver(online),
 		InGame:       gameScreenSuspended(),
+		Quiet:        backgroundQuietNow(now),
+		Metered:      backgroundMeteredPause(),
 		Fetching:     artworkFetchRunning(),
 		Installing:   installBarActive(),
 		Handheld:     P().IsHandheld(),
@@ -425,6 +429,10 @@ func boxArtMomentOK(c boxArtConditions, starting bool) (bool, string) {
 		return false, "waiting for network time to set the clock"
 	case c.InGame:
 		return false, "a game has the screen"
+	case c.Quiet:
+		return false, "download quiet hours"
+	case c.Metered:
+		return false, "metered Wi-Fi network"
 	case starting && c.Fetching:
 		return false, "another artwork fetch is running"
 	case starting && c.Installing && !c.FirstPass:
@@ -605,6 +613,8 @@ const (
 	boxArtStopSlow
 	boxArtStopMoment
 	boxArtStopBusy
+	boxArtStopQuiet
+	boxArtStopMetered
 )
 
 // boxArtRun is what the batches of one pass came to.
@@ -914,6 +924,12 @@ func boxArtWaitBatch(gen uint64) boxArtStop {
 		case gameScreenSuspended():
 			logInfo("art", "automatic box art: a game started, stopping")
 			asked = boxArtStopGame
+		case backgroundQuietNow(time.Now()):
+			logInfo("art", "automatic box art: download quiet hours started, stopping")
+			asked = boxArtStopQuiet
+		case backgroundMeteredPause():
+			logInfo("art", "automatic box art: the Wi-Fi network is metered, stopping")
+			asked = boxArtStopMetered
 		case boxArtAutoOff.Load():
 			asked = boxArtStopOff
 		case time.Now().After(deadline):
@@ -941,6 +957,10 @@ func boxArtStopWords(stop boxArtStop) string {
 		return "paused"
 	case boxArtStopBusy:
 		return "another fetch took over"
+	case boxArtStopQuiet:
+		return "download quiet hours"
+	case boxArtStopMetered:
+		return "metered Wi-Fi network"
 	}
 	return "finished"
 }

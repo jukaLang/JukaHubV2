@@ -51,6 +51,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -141,6 +142,7 @@ type webJSResponse struct {
 	Redirected bool        // at least one redirect was followed
 	Header     [][2]string // lower-case names; Set-Cookie never; cross-origin "cors": only safelisted + exposed
 	Body       []byte      // nil for "opaque", "opaqueredirect" and HEAD
+	Source     string      // decoded script source; filled once for a script download
 }
 
 // webJSNet is one page's network: its address, its rules and its counters. It
@@ -153,7 +155,7 @@ type webJSNet struct {
 	site     string        // scheme + registrable domain, "" when cookies do not apply
 	referrer string        // what a request to the page's own origin sends as Referer
 	guard    webJSNetGuard // how far the page's scripts may reach
-	deadline time.Time     // end of the script pass (zero = none)
+	deadline atomic.Int64  // end of the script pass as UnixNano; 0 = none (setDeadline moves it)
 	sem      chan struct{} // webJSNetMaxParallel slots
 
 	mu         sync.Mutex
@@ -213,16 +215,30 @@ func newWebJSNet(page *url.URL, deadline time.Time) *webJSNet {
 		p = webJSNetBareURL(page)
 	}
 	origin := webJSNetOrigin(p)
-	return &webJSNet{
+	n := &webJSNet{
 		page:     p,
 		pageText: p.String(),
 		origin:   origin,
 		site:     webJSNetSite(p),
 		referrer: webJSNetReferrerText(p, origin),
 		guard:    webJSNetPageGuard(p),
-		deadline: deadline,
 		sem:      make(chan struct{}, webJSNetMaxParallel),
 	}
+	if !deadline.IsZero() {
+		n.deadline.Store(deadline.UnixNano())
+	}
+	return n
+}
+
+// setDeadline moves the end of the page's network time: a click on a script
+// button runs the page's scripts again for a few seconds after the load's own
+// window has closed.
+func (n *webJSNet) setDeadline(d time.Time) {
+	if d.IsZero() {
+		n.deadline.Store(0)
+		return
+	}
+	n.deadline.Store(d.UnixNano())
 }
 
 // do runs one fetch() or XMLHttpRequest. It never panics, and an Err response
@@ -314,8 +330,10 @@ func (n *webJSNet) fetch(ctx context.Context, req webJSRequest, kind webJSNetKin
 	browserChromeFetch(header, mode, n.page, u)
 
 	until := time.Now().Add(webJSNetMaxWait)
-	if !n.deadline.IsZero() && n.deadline.Before(until) {
-		until = n.deadline
+	if d := n.deadline.Load(); d != 0 {
+		if dl := time.Unix(0, d); dl.Before(until) {
+			until = dl
+		}
 	}
 	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()

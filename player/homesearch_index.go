@@ -820,8 +820,20 @@ func homeSearchRefreshIndex(config *Config) {
 			}
 		}
 		var games []recentGame
+		view := libraryViewSnapshot()
+		hiddenConsoles := make(map[string]bool, len(view.HiddenConsoles))
+		for _, c := range view.HiddenConsoles {
+			hiddenConsoles[strings.ToLower(strings.TrimSpace(c))] = true
+		}
 		for _, rom := range libIndexScan(romRoots).Games { // through the library index (libindex.go)
-			games = append(games, recentGame{Path: rom.Path, System: rom.System, Title: gameDisplayTitle(rom.Path)})
+			hidden := hiddenConsoles[strings.ToLower(strings.TrimSpace(rom.System))]
+			if !hidden {
+				key := libraryContentKey(rom.Path)
+				if v, ok := view.Games[key]; ok && v.Hidden {
+					hidden = true
+				}
+			}
+			games = append(games, recentGame{Path: rom.Path, System: rom.System, Title: gameDisplayTitle(rom.Path), Hidden: hidden})
 			if len(games) >= homeSearchMaxIndexedFiles {
 				break
 			}
@@ -833,6 +845,27 @@ func homeSearchRefreshIndex(config *Config) {
 		homeSearchIdx.mu.Unlock()
 		homeSearchIdx.gen.Add(1)
 	}()
+}
+
+// homeSearchUnhideGame unhides a game found through search: if its console was
+// hidden, show the console; otherwise unhide the game itself.
+func homeSearchUnhideGame(g recentGame) {
+	key := libraryContentKey(g.Path)
+	view := libraryViewSnapshot()
+	consoleHidden := false
+	for _, c := range view.HiddenConsoles {
+		if strings.EqualFold(strings.TrimSpace(c), strings.TrimSpace(g.System)) {
+			consoleHidden = true
+			break
+		}
+	}
+	if consoleHidden {
+		setLibraryConsoleHidden(g.System, false)
+	} else if key != "" {
+		setLibraryGameHidden(key, false)
+	}
+	// Refresh the index so the (hidden) tag disappears.
+	homeSearchIdx.builtAt = time.Time{}
 }
 
 // homeSearchIndexSnapshot copies the scanned slices' headers under the lock;
@@ -964,6 +997,9 @@ func homeSearchResults(raw string, src homeSearchSources) []gsResult {
 		if title == "" {
 			title = gameDisplayTitle(g.Path)
 		}
+		if g.Hidden {
+			title = title + " (hidden)"
+		}
 		score := homeSearchMatch(q, title, g.System)
 		if score == 0 {
 			continue
@@ -974,8 +1010,15 @@ func homeSearchResults(raw string, src homeSearchSources) []gsResult {
 		if g.System != "" {
 			sub = consoleDisplayName(g.System)
 		}
+		if g.Hidden {
+			sub = sub + " · hidden"
+		}
+		action := func(*Config) { playRecentGame(game) }
+		if g.Hidden {
+			action = func(*Config) { homeSearchUnhideGame(game) }
+		}
 		apps = append(apps, homeSearchScored{result: gsResult{Title: title, Subtitle: sub, Icon: "gamepad",
-			Category: homeSearchGroupApps, Action: func(*Config) { playRecentGame(game) }}, score: score - 1})
+			Category: homeSearchGroupApps, Action: action}, score: score - 1})
 	}
 	out = append(out, homeSearchTop(apps, homeSearchMaxApps)...)
 

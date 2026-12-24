@@ -367,7 +367,7 @@ type PatchState struct {
 }
 
 var (
-	patchStateMu  sync.Mutex
+	patchStateMu  sync.RWMutex
 	patchState    = &PatchState{Schema: 1}
 	patchStateDir string
 )

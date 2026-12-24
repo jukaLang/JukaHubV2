@@ -31,6 +31,8 @@ const (
 	glmAudit
 	glmNextUp
 	glmJournal
+	glmHidden
+	glmPlayNext
 	glmLook
 )
 
@@ -88,6 +90,16 @@ func gameLibMenuRows() []gameLibMenuRow {
 		gameLibMenuRow{id: glmAudit, title: "Audit the library (DAT)", detail: "No-Intro/Redump: missing games, bad dumps, duplicates, renames"},
 		gameLibMenuRow{id: glmJournal, title: "Play Journal", detail: "Sessions, statuses, most-played and your year in games"},
 		nextUp)
+	if n := hiddenItemsCount(); n > 0 {
+		rows = append(rows, gameLibMenuRow{id: glmHidden, title: "Hidden games and consoles…",
+			detail: pluralizeCount(n, "hidden item", "hidden items") + " · unhide one or all"})
+	}
+	nextQueue := gameLibMenuRow{id: glmPlayNext, title: "Play next queue…",
+		detail: "No games queued — add from a game's page → More"}
+	if items := playNextList(); len(items) > 0 {
+		nextQueue.detail = "Next: " + items[0].Title + " · " + pluralizeCount(len(items), "game", "games")
+	}
+	rows = append(rows, nextQueue)
 	if gameLib.focus == 0 {
 		// X steps the look on the grid only; on a console's page X is LAN Play.
 		rows = append(rows, gameLibMenuRow{id: glmLook, title: "Next console look",
@@ -99,7 +111,7 @@ func gameLibMenuRows() []gameLibMenuRow {
 // openGameLibMenu shows the menu over the library, on the row used last. It
 // reports false when a sheet already owns the library.
 func openGameLibMenu() bool {
-	if !gameLib.open || gameLibMenu.open || gameOptsUI.open || gameRandomUI.open || gmetaSheetOpen() {
+	if !gameLib.open || gameLibMenu.open || gameOptsUI.open || gameRandomUI.open || hiddenItemsUI.open || playNextUI.open || gmetaSheetOpen() {
 		return false
 	}
 	gameLibMenu.rows = gameLibMenuRows()
@@ -191,6 +203,10 @@ func gameLibMenuChoose(i int) {
 		ShowToast("Next up: "+game.Label()+" · "+gameWaitLabel(days), ToastKindInfo)
 	case glmJournal:
 		openCommunityPanel(appConfig, communityPageJournal)
+	case glmHidden:
+		openHiddenItemsManager()
+	case glmPlayNext:
+		openPlayNextManager()
 	case glmLook:
 		gameLibraryLookPress()
 	}

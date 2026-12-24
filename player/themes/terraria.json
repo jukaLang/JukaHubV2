@@ -21,5 +21,8 @@
   "summary": "2D sandbox — sky blue, grass green and underground brown",
   "arrangement": "",
   "bloom": "#30a060",
-  "bloom2": "#4080b0"
+  "bloom2": "#4080b0",
+  "tileRadius": 6,
+  "focusRing": "#50c050",
+  "focusRing2": "#e0b030"
 }

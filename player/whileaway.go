@@ -78,6 +78,11 @@ func noteAwayEvent(kind, title string) {
 	if strings.TrimSpace(kind) == "" {
 		return
 	}
+	// Fast path: no screen-taking child means nothing is recorded. Check before
+	// taking the ledger lock so the common (hub on screen) case stays lock-free.
+	if !gameScreenSuspended() {
+		return
+	}
 	whileAway.mu.Lock()
 	defer whileAway.mu.Unlock()
 	if !gameScreenSuspended() {
@@ -218,6 +223,16 @@ func whileAwayNotify() {
 		}
 	}
 	text := awaySummaryText(events)
+	// The end of a session also names the next queued game (play_next.go), so
+	// the queue is visible without opening Home first.
+	if next, ok := playNextNext(); ok && strings.TrimSpace(next.Title) != "" {
+		line := "Play next: " + next.Title
+		if text == "" {
+			text = line
+		} else {
+			text += " · " + line
+		}
+	}
 	if text == "" {
 		return
 	}

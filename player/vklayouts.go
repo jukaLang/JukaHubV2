@@ -157,6 +157,23 @@ var vkLayouts = []vkLayout{
 		Rows: [3]string{vkRowQwerty1, vkRowQwerty2, vkRowQwerty3}, Compose: "kana", NonLatin: true},
 	{ID: "zh", Name: "Chinese (pinyin)", Native: "Chinese", Short: "ZH", Lang: "zh",
 		Rows: [3]string{vkRowQwerty1, vkRowQwerty2, vkRowQwerty3}, Compose: "pinyin", NonLatin: true},
+	{ID: "ar", Name: "Arabic", Native: "العربية", Short: "AR", Lang: "ar",
+		Rows: [3]string{
+			"ض ص ث ق ف غ ع ه خ ح",
+			"ج د ذ ر ز س ش ط ظ",
+			"ك ل م ن و ي ء ة ى",
+		},
+		Currency: "﷼",
+		Accents: map[string]string{
+			"ا": "آ أ إ",
+			"و": "ؤ",
+			"ي": "ئ ى",
+			"ة": "ه",
+			"ه": "ة",
+			"ر": "ز",
+			"ك": "ق",
+		},
+		NonLatin: true},
 }
 
 // vkLatinAccents is the shared long-press set for Latin letters, so a French

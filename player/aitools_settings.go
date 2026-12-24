@@ -470,6 +470,21 @@ func aiOpenTarget(a aiArgs) (label string, open func(c *Config), problem string)
 			}
 		}
 		if idx < 0 {
+			// Plain names for the screens people ask for by meaning.
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "music", "music player", "audio player", "songs":
+				return "Open Music", openMusicPlayerScene, ""
+			case "files", "file manager", "file browser", "file explorer":
+				if i := sceneIndexExact(c, "FileExplorer"); i >= 0 {
+					return "Open Files", setOpenScene("FileExplorer"), ""
+				}
+			case "video", "videos", "video player", "media", "media hub", "movies", "photo", "photos", "picture", "pictures", "images":
+				for _, n := range []string{"Media", "Tube"} {
+					if i := sceneIndexExact(c, n); i >= 0 {
+						return "Open " + n, setOpenScene(n), ""
+					}
+				}
+			}
 			return "", nil, "no screen called " + strconvQuote(name)
 		}
 		return "Open " + name, setOpenScene(name), ""
