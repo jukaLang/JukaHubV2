@@ -104,8 +104,8 @@ var themeConsoleSpecs = map[string]themeConsoleSpec{
 	"convert-android":     {carousel: homeCarouselAndroid, radius: 32, ring: "#1a73e8", ring2: "#34a853"},
 	"convert-switch":      {carousel: homeCarouselSwitchHome, radius: 6, ring: "#00a3d9", ring2: "#3c64ff"},
 	"convert-switch-dark": {carousel: homeCarouselSwitchHome, radius: 6, ring: "#00c3e3", ring2: "#8ef0ff"},
-	"convert-xbox":        {radius: 8, ring: "#ffffff"},
-	"convert-xboxone":     {radius: 2, ring: "#ffffff"},
+	"convert-xbox":        {carousel: homeCarouselXbox, radius: 8, ring: "#ffffff"},
+	"convert-xboxone":     {carousel: homeCarouselXboxOne, radius: 2, ring: "#ffffff"},
 	"convert-minimal":     {carousel: homeCarouselText, radius: 2, ring: "#ffffff"},
 	"convert-pipboy":      {carousel: homeCarouselShelf, radius: 10, ring: "#00ff7f", ring2: "#b8ffb8"},
 	// Library: the Tabs Home's media-library look (themelibrary.go).
@@ -149,6 +149,9 @@ func normalizeCarouselStyle(s string) string {
 		return homeCarouselWii
 	case homeCarouselText, "minimal", "list":
 		return homeCarouselText
+	}
+	if style := strings.ToLower(strings.TrimSpace(s)); consoleClassicStyle(style) {
+		return style
 	}
 	return homeCarouselCentred
 }
@@ -349,6 +352,9 @@ func (h *HomeLayout) carStyleRect(i int, o float64) (sdl.Rect, bool) {
 	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP, homeCarouselWii:
 		return h.retroTileRect(i)
 	}
+	if consoleClassicStyle(homeConsoleLook.carousel) {
+		return h.retroTileRect(i)
+	}
 	if math.Abs(o) > homeCarReach {
 		return sdl.Rect{}, false
 	}
@@ -372,6 +378,9 @@ func homeCarBaseSize() (float64, float64) {
 		return homeTextW, homeTextRow
 	case homeCarouselWii:
 		return homeWiiChannelW, homeWiiChannelH
+	}
+	if spec, ok := consoleHomeSpecs[homeConsoleLook.carousel]; ok {
+		return spec.w, spec.h
 	}
 	return homeCarW, homeCarH
 }
@@ -445,6 +454,10 @@ func (h *HomeLayout) carDrawConsoleLabels(renderer *sdl.Renderer, fonts HomeFont
 	style := homeConsoleLook.carousel
 	if style == homeCarouselCentred {
 		return false
+	}
+	if consoleClassicStyle(style) {
+		// These write each tile's name themselves (themeconsoleclassic.go).
+		return true
 	}
 	if homeMobileStyle(style) {
 		// The phone styles draw their icons, labels and page dots themselves.

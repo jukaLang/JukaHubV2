@@ -91,7 +91,7 @@ func TestPlugMarketConsentBeforeInstall(t *testing.T) {
 		t.Fatal("plugin was installed before consent")
 	}
 	lines := strings.Join(plugMarketConsentLines(plugMarketConsent.item, plugMarketConsent.focus), "\n")
-	for _, want := range []string{"Hello", "internet and your network", "fs.read:data", "Cancel"} {
+	for _, want := range []string{"Hello", "internet and your network", "Read files: data", "Cancel"} {
 		if !strings.Contains(lines, want) {
 			t.Fatalf("consent card missing %q:\n%s", want, lines)
 		}
