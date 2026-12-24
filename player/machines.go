@@ -931,11 +931,18 @@ func machinesAIGenerateAI(prompt string) ([]machinesBody, bool) {
 	}
 	content = content[start : end+1]
 
+	return machinesParseScene(content)
+}
+
+// machinesParseScene turns the model's {"bodies": [...]} JSON into bodies.
+func machinesParseScene(content string) ([]machinesBody, bool) {
 	var scene struct {
 		Bodies []struct {
 			Shape  string  `json:"shape"`
-			X, Y   float64 `json:"x"`
-			W, H   float64 `json:"w"`
+			X      float64 `json:"x"`
+			Y      float64 `json:"y"`
+			W      float64 `json:"w"`
+			H      float64 `json:"h"`
 			R      float64 `json:"r"`
 			Angle  float64 `json:"angle"`
 			Pinned bool    `json:"pinned"`
@@ -1130,12 +1137,14 @@ func (machinesScene) render(r *sdl.Renderer, c *Config) bool {
 	}
 	leftX := (screenWidth-eyeW)/2 - anaglyphOffset
 	rightX := (screenWidth-eyeW)/2 + anaglyphOffset
+	// Add both eyes onto black. The blend mode belongs to the texture: the
+	// renderer's draw blend mode does not apply to Copy, so without this the
+	// second eye overwrites the first.
+	machinesAnaglyphTex.SetBlendMode(sdl.BLENDMODE_ADD)
 	machinesAnaglyphTex.SetColorMod(255, 0, 0)
 	r.Copy(machinesAnaglyphTex, nil, &sdl.Rect{X: leftX, Y: 0, W: eyeW, H: screenHeight})
 	machinesAnaglyphTex.SetColorMod(0, 255, 255)
-	r.SetDrawBlendMode(sdl.BLENDMODE_ADD)
 	r.Copy(machinesAnaglyphTex, nil, &sdl.Rect{X: rightX, Y: 0, W: eyeW, H: screenHeight})
-	r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	machinesAnaglyphTex.SetColorMod(255, 255, 255)
 	return true
 }

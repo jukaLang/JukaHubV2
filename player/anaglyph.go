@@ -24,7 +24,7 @@ func anaglyphEnabled(config *Config) bool {
 // machinesAnaglyphEnabled reports whether Machines renders its own anaglyph.
 func machinesAnaglyphEnabled(config *Config) bool {
 	if config == nil || config.Variables.Custom == nil {
-		return true
+		return false
 	}
 	v, ok := config.Variables.Custom["machinesAnaglyph3d"]
 	if !ok {
@@ -79,7 +79,11 @@ func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
 		_ = renderer.SetRenderTarget(nil)
 		anaglyphTex.Destroy()
 		anaglyphTex = nil
+		return
 	}
+	// Start opaque: the additive composite scales each pixel by its alpha.
+	_ = renderer.SetDrawColor(0, 0, 0, 255)
+	_ = renderer.Clear()
 }
 
 // anaglyphEnd composites the captured frame into red/cyan anaglyph channels.
@@ -123,12 +127,14 @@ func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
 	}
 	leftX := (screenWidth - eyeW) / 2 - anaglyphOffset
 	rightX := (screenWidth - eyeW) / 2 + anaglyphOffset
+	// Add both eyes onto black. The blend mode belongs to the texture: the
+	// renderer's draw blend mode does not apply to Copy, so without this the
+	// second eye overwrites the first.
+	anaglyphTex.SetBlendMode(sdl.BLENDMODE_ADD)
 	anaglyphTex.SetColorMod(255, 0, 0)
 	renderer.Copy(anaglyphTex, nil, &sdl.Rect{X: leftX, Y: 0, W: eyeW, H: screenHeight})
 	anaglyphTex.SetColorMod(0, 255, 255)
-	renderer.SetDrawBlendMode(sdl.BLENDMODE_ADD)
 	renderer.Copy(anaglyphTex, nil, &sdl.Rect{X: rightX, Y: 0, W: eyeW, H: screenHeight})
-	renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	anaglyphTex.SetColorMod(255, 255, 255)
 }
 
