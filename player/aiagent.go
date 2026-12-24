@@ -49,6 +49,8 @@ const (
 // aiAgentPrompt is what the model is told about its tools.
 const aiAgentPrompt = " You run on the user's handheld and have tools to look at it and, with the user's OK, change it. " +
 	"For questions about this device (games not starting, storage, battery, Wi-Fi, settings, files, errors) call tools first; never guess what a tool can tell you. " +
+	"You can also help with theming and plugin development: themes are JSON files under the themes folder, plugins are folders under plugins/ with a launch.sh; use list_dir, read_text_file and write_text_file to create or edit them, then ask the user to reload. " +
+	"For 3DS on a TrimUI handheld, Pocket Native is the way: pocket_native_status reports what is installed, and the user builds games from Ports. " +
 	"Tools that change something show the user an Allow/Deny card themselves: when the user asked for the change, call the tool directly instead of asking in text. " +
 	"If a change was declined, accept it. Never say something was changed unless the tool result says so. " +
 	"Prefer the safe fix: settings and moving files to the trash before permanent deletes. When a fix is a screen the user should see, call open_screen. " +
@@ -365,12 +367,42 @@ func aiSystemFor(run *aiRun) string {
 	return s
 }
 
+
+// aiCompactAgentMessages trims tool results in older messages when the total
+// content exceeds budget chars, keeping the last two rounds intact.
+func aiCompactAgentMessages(messages []map[string]any, budget int) {
+	total := 0
+	for _, m := range messages {
+		if c, ok := m["content"].(string); ok {
+			total += len(c)
+		}
+	}
+	if total <= budget {
+		return
+	}
+	// Compact tool results beyond the last 4 messages.
+	cutoff := len(messages) - 4
+	if cutoff < 0 {
+		cutoff = 0
+	}
+	for i := 0; i < cutoff; i++ {
+		m := messages[i]
+		if c, ok := m["content"].(string); ok && len(c) > 300 {
+			m["content"] = c[:300] + "\r\n… (compacted)"
+		}
+	}
+}
+
 // aiAgentLoop runs the model with tools until it answers. It returns the
 // answer text (follow-ups not yet cut).
 func aiAgentLoop(ctx context.Context, run *aiRun, key string, models []string, messages []map[string]any) (string, error) {
 	tools := aiToolSpecs(run.readOnly)
 	modelIdx := 0
 	for step := 0; step < aiMaxSteps; step++ {
+		// Auto-compact: when the run's accumulated messages are near the
+		// token budget, trim older tool results so the model keeps room for
+		// the answer.
+		aiCompactAgentMessages(messages, 40000)
 		if modelIdx >= len(models) {
 			return "", errors.New("no " + aiProviderName() + " model could use the tools")
 		}
@@ -644,6 +676,9 @@ func aiLiteRoute(question string) []struct {
 	// through the settings tool, which asks before it changes anything.
 	if q, v, ok := aiLiteChangeArgs(question); ok {
 		add("change_setting", aiArgs{"query": q, "value": v})
+	}
+	if has("3ds", "pocket native", "pocket-native") {
+		add("pocket_native_status", aiArgs{})
 	}
 	if has("game", "rom") && len(out) == 0 {
 		add("list_games", aiArgs{})

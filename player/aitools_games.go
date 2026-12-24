@@ -18,6 +18,13 @@ import (
 func aiGameTools() []aiTool {
 	return []aiTool{
 		{
+			Name: "pocket_native_status",
+			Desc: "Status of Pocket Native on this handheld: whether the runtime is installed, how many 3DS games are ready, whether box64 is available, and whether the kit is on the card. Read-only.",
+			Params: aiObj(nil),
+			Risk:   aiRiskRead,
+			Run:    aiPocketNativeStatus,
+		},
+		{
 			Name: "list_games",
 			Desc: "The game library: with no arguments, the consoles and how many games each has; with query and/or system, the matching games with their file paths.",
 			Params: aiObj(map[string]any{
@@ -129,6 +136,35 @@ func aiLaunchGame(ctx context.Context, a aiArgs) aiStep {
 			return "Started " + game.Title + "."
 		},
 	}
+}
+
+// aiPocketNativeStatus reports Pocket Native's state on this handheld.
+func aiPocketNativeStatus(ctx context.Context, a aiArgs) aiStep {
+	var b strings.Builder
+	if pocketNativeRuntimePresent() {
+		b.WriteString("Runtime: installed\n")
+	} else {
+		b.WriteString("Runtime: missing (download from Ports → Pocket Native)\n")
+	}
+	fmt.Fprintf(&b, "3DS games ready: %d\n", pocketNativeGameCount())
+	if p := pocketNativeBox64Path(); p != "" {
+		fmt.Fprintf(&b, "box64: %s\n", p)
+	} else {
+		b.WriteString("box64: missing (install via Windows Apps → Setup or PortMaster)\n")
+	}
+	if kitDir := pocketNativeKitDir(); kitDir != "" {
+		if buildDir := pocketNativeKitBuildDir(kitDir); buildDir != "" {
+			fmt.Fprintf(&b, "Kit: ready (%s)\n", buildDir)
+		} else {
+			b.WriteString("Kit: downloaded but not unpacked\n")
+		}
+	} else {
+		b.WriteString("Kit: not on the card\n")
+	}
+	if !pocketNativeBinfmtMiscOK() && pocketNativeBox64Path() != "" {
+		b.WriteString("binfmt_misc: box64 not registered\n")
+	}
+	return aiStep{Result: b.String(), Status: "Checked Pocket Native status"}
 }
 
 // ── The library ──────────────────────────────────────────────────────────

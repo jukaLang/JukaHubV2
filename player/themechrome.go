@@ -44,6 +44,23 @@ func themeChromeValid(style string) bool {
 	return ok
 }
 
+// themePatternValues are the backdrop patterns a theme (or theme file) can
+// ask for in its "pattern" key.
+var themePatternValues = map[string]bool{
+	"scanlines": true,
+	"grid":      true,
+	"dots":      true,
+	"grain":     true,
+}
+
+// themePatternValid reports whether pattern is a known backdrop pattern.
+func themePatternValid(pattern string) bool {
+	if pattern == "" {
+		return true
+	}
+	return themePatternValues[strings.ToLower(strings.TrimSpace(pattern))] == true
+}
+
 // applyThemeChrome installs the active theme's surface recipe.
 func applyThemeChrome(style string) {
 	p, ok := themeChromeStyles[strings.ToLower(strings.TrimSpace(style))]
@@ -53,18 +70,14 @@ func applyThemeChrome(style string) {
 	themeChrome = p
 }
 
-// themeChromeAlpha scales a glass token for the active style. Strength tokens
-// (filled buttons, accent rings) and Reduce Transparency's solid surfaces are
-// left alone so the style never breaks readability or the opacity setting.
-func themeChromeAlpha(alpha uint8, strength bool) uint8 {
-	if strength || a11y.reduceTransparency {
+// themeChromeSurfaceAlpha scales a surface fill's alpha for the active style.
+// Reduce Transparency's solid surfaces are left alone so the style never
+// breaks the opacity setting or readability rules.
+func themeChromeSurfaceAlpha(alpha uint8) uint8 {
+	if a11y.reduceTransparency || themeChrome.fillScale == 1 {
 		return alpha
 	}
-	scale := themeChrome.fillScale
-	if scale == 1 {
-		return alpha
-	}
-	v := int(float64(alpha)*scale + 0.5)
+	v := int(float64(alpha)*themeChrome.fillScale + 0.5)
 	if v < 0 {
 		return 0
 	}
@@ -77,7 +90,10 @@ func themeChromeAlpha(alpha uint8, strength bool) uint8 {
 // themeFocusRingWidth is the focus ring's width for the active style. Increase
 // Contrast always widens the ring for legibility, whatever the style asks.
 func themeFocusRingWidth() int32 {
-	if !a11y.increaseContrast && themeChrome.ringWidth > 0 {
+	if a11y.increaseContrast {
+		return max32(glassFocusRingWidth, 5)
+	}
+	if themeChrome.ringWidth > 0 {
 		return themeChrome.ringWidth
 	}
 	return glassFocusRingWidth

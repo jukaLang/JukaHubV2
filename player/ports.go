@@ -136,6 +136,10 @@ type portEntry struct {
 	Launch  string
 	Compat  portCompat     // whether the port's own manifest can run on this chip
 	Install bool           // the PortMaster install action
+	// PocketNativeRuntimeDownload is a one-tap download of the Pocket Native
+	// handheld runtime (pocketnative_download.go), offered when no runtime is
+	// present on the card.
+	PocketNativeRuntimeDownload bool
 	Master  bool           // the PortMaster app itself
 	Info    bool           // a hint row with no status label
 	Catalog mcCatalogEntry // a downloadable entry from PortMaster's live catalogue
@@ -208,7 +212,17 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		// A Pocket Native install carries its own games and needs nothing of
 		// PortMaster's: its 3DS games are rows on a card without it too
 		// (pocketnative.go).
-		return append(entries, pocketNativeLaunchers(roots)...)
+		pn := pocketNativeLaunchers(roots)
+		if !pocketNativeRuntimePresent() {
+			pn = append([]portEntry{{
+				Name:                    "Download Pocket Native runtime",
+				Detail:                  "Needed to run 3DS games on this handheld",
+				Status:                  emuMissing,
+				Info:                    true,
+				PocketNativeRuntimeDownload: true,
+			}}, pn...)
+		}
+		return append(entries, pn...)
 	}
 	entries = append(entries, portEntry{
 		Name:   portMasterAppName,
@@ -250,7 +264,25 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 			Master: true,
 			Info:   true,
 		})
+		if !pocketNativeRuntimePresent() {
+			entries = append(entries, portEntry{
+				Name:                    "Download Pocket Native runtime",
+				Detail:                  "Needed to run 3DS games on this handheld",
+				Status:                  emuMissing,
+				Info:                    true,
+				PocketNativeRuntimeDownload: true,
+			})
+		}
 		return entries
+	}
+	if !pocketNativeRuntimePresent() {
+		ports = append(ports, portEntry{
+			Name:                    "Download Pocket Native runtime",
+			Detail:                  "Needed to run 3DS games on this handheld",
+			Status:                  emuMissing,
+			Info:                    true,
+			PocketNativeRuntimeDownload: true,
+		})
 	}
 	return append(entries, ports...)
 }
@@ -732,6 +764,10 @@ func portsPanelActivate() {
 		} else if portsPanel.catalogErr != "" {
 			portsPanelLoadCatalog()
 		}
+		return
+	}
+	if e.PocketNativeRuntimeDownload {
+		pocketNativeStartRuntimeDownload()
 		return
 	}
 	if e.Install {

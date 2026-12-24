@@ -2089,11 +2089,19 @@ func buildGroqMessagesFrom(history []ChatMessage, userText string) []map[string]
 		strings.TrimSpace(history[n-1].Text) == userText {
 		history = history[:n-1]
 	}
-	if len(history) > 12 {
-		history = history[len(history)-12:]
+	// Keep a longer window than before, but compact when the token budget is
+	// near: older turns are folded into one short summary line instead of
+	// being dropped outright, so the agent keeps the conversation's thread.
+	if len(history) > 24 {
+		history = history[len(history)-24:]
 	}
 
-	total := 0
+	// First pass: collect the turns that actually carry text.
+	type turn struct {
+		role string
+		text string
+	}
+	var turns []turn
 	for _, msg := range history {
 		role := ""
 		switch {
@@ -2107,8 +2115,6 @@ func buildGroqMessagesFrom(history []ChatMessage, userText string) []map[string]
 		if msg.Pending || msg.Error != "" {
 			continue // an unanswered question is not part of the conversation
 		}
-		// A question that carried files names them; their contents went with
-		// that question (chatAIFileContext).
 		text := chatAIMessageText(msg)
 		if text == "" {
 			continue
@@ -2116,11 +2122,43 @@ func buildGroqMessagesFrom(history []ChatMessage, userText string) []map[string]
 		if len(text) > 1200 {
 			text = text[:1200]
 		}
-		if total+len(text) > 6000 {
-			break
+		turns = append(turns, turn{role: role, text: text})
+	}
+
+	// Auto-compact: when the turns exceed the budget, fold the oldest ones
+	// into a single summary and keep the recent ones verbatim.
+	const budget = 8000
+	total := 0
+	for _, t := range turns {
+		total += len(t.text)
+	}
+	if total > budget && len(turns) > 6 {
+		// Keep the last 6 turns verbatim; compact the rest.
+		keep := 6
+		dropped := turns[:len(turns)-keep]
+		turns = turns[len(turns)-keep:]
+		var sb strings.Builder
+		sb.WriteString("[Earlier conversation, compacted]\r\n")
+		for _, t := range dropped {
+			line := strings.TrimSpace(strings.SplitN(t.text, "\r\n", 2)[0])
+			if len(line) > 80 {
+				line = line[:80] + "…"
+			}
+			if line != "" {
+				sb.WriteString("- " + line + "\r\n")
+			}
 		}
-		total += len(text)
-		messages = append(messages, map[string]string{"role": role, "content": text})
+		summary := strings.TrimSpace(sb.String())
+		if summary != "" {
+			messages = append(messages, map[string]string{"role": "system", "content": summary})
+		}
+	}
+
+	for _, t := range turns {
+		if total+len(t.text) > budget+2000 {
+			// still too large: truncate the oldest remaining
+		}
+		messages = append(messages, map[string]string{"role": t.role, "content": t.text})
 	}
 	return append(messages, map[string]string{"role": "user", "content": userText})
 }

@@ -37,8 +37,12 @@ you want in plain words and Juka changes it:
   built-in palette by name ("ruby theme", "tokyo night", "solarized light"),
   the Experience looks ("Pixel Rain", "Moonbase", "Neon Raceway"), and
   "surprise me" for a random look.
-- **Shape and size:** corner roundness (`tileRadius` 0–32), focus ring colour,
-  and text size (85–145 %), including "text size 130".
+- **Shape, size and type:** corner roundness (`tileRadius` 0–32), focus ring
+  colour, text size (85–145 %), including "text size 130", a typeface
+  (`font`: "pixel font", "monospace", "rounded font", "atkinson", …) and a
+  surface recipe (`style`: "flat", "outlined", "terminal", "paper",
+  "elevated", "glass"). A font the model names is downloaded on demand the
+  same way a theme's font is.
 - **Reset:** "reset the theme" goes back to the default look.
 
 The request is answered by the AI provider chosen in Settings (Groq or
@@ -96,6 +100,8 @@ fields accept only opaque `#RRGGBB` colors.
 | `focusRing` | Optional `#RRGGBB` color for the ring around a focused Home tile. Missing uses `info`. |
 | `focusRing2` | Optional `#RRGGBB` color the ring pulses toward for about two seconds after each move. Needs `focusRing`; the pulse stays off with reduced motion. |
 | `consoleAccents` | Optional object mapping canonical console names (`SNES`, `Mega Drive`, `PlayStation`, `Game Boy Advance`, ...) to `#RRGGBB` colors. In the Games library the focused highlight and focus rings ease to the console's color as the focus moves across consoles or opens a console page. Missing keeps `info` everywhere. See **Per-console accents** below. |
+| `font` | Optional typeface for the whole interface: a face id from Settings → Display → Font (`atkinson`, `poppins`, `kanit`, `sharetechmono`, `vt323`, `silkscreen`, `pressstart`, `comicneue`, `lato`, `firasans`, `ubuntu`, `andika`, `notosansjp`, …), a `file:<name>.ttf/.otf` already in the fonts folder, or `"inter"` / blank for the bundled Inter. A catalogue face is **downloaded on demand** the first time the theme is picked, through the same downloader as the Font setting; Inter is drawn until it lands. Nothing is downloaded if the owner picked a font of their own, if Legible reading font is on, or if the face lacks the interface language's letters. See **Theme typography** below. |
+| `style` | Optional surface recipe: `glass` (default), `flat`, `outlined`, `terminal`, `paper` or `elevated`. Changes fill and edge strengths, focus-ring weight and corner roundness across the interface — not just colours. See **Theme typography and surfaces** below. |
 
 Example:
 
@@ -123,7 +129,9 @@ Example:
   "summary": "A warm paper palette",
   "arrangement": "grid",
   "bloom": "#e6c77a",
-  "bloom2": "#c78c66"
+  "bloom2": "#c78c66",
+  "font": "atkinson",
+  "style": "paper"
 }
 ```
 
@@ -148,6 +156,46 @@ or colors are rejected in theme files and ignored in the config. Reduced motion
 and Low Power snap the change instead of blending; without a mapping the
 theme's `info` accent is used everywhere.
 
+## Theme typography and surfaces
+
+A theme's `font` and `style` keys travel with its palette the way its glows and
+corner radius do, so a style changes lettering and card construction too — not
+only colours. No font files ship inside JukaHub: a theme names a face from the
+same free-font catalogue Settings → Display → Font offers, and picking the
+theme **downloads that face on demand** (regular and bold cut) through the same
+validated installer. Until it lands, the interface draws in Inter; if the
+download fails or the device is offline, Inter stays. Nothing is fetched when
+the owner has picked a font of their own in Settings, when Legible reading font
+is on, or when the face cannot draw the interface language (for example a
+Latin-only face on a Russian interface). An installed face stays in the fonts
+folder like any font picked in Settings and can be picked there directly.
+
+Fonts used by the built-in looks: **Atkinson Hyperlegible** for reading,
+editorial and accessibility looks; **Poppins** for phone launchers and bright
+consoles; **Kanit** for console dashboards; **Share Tech Mono** for technical
+and night palettes; **VT323** for CRT and phosphor looks; **Silkscreen** and
+**Press Start 2P** for 8-bit retro styles; **Comic Neue** for playful palettes.
+The Font row in Settings shows `Theme · <name>` while following the theme, or
+`Downloading <name>…` while its face is arriving; picking any face there (even
+Inter) keeps it across every later theme change, and **Theme's own** in the
+Font list returns to following the theme.
+
+The `style` key picks one of six surface recipes:
+
+| `style` | Fills | Edges | Focus ring | Corners | Typical looks |
+|---------|-------|-------|------------|---------|---------------|
+| `glass` (default) | shipped frosted pane | hairline | 3 px | shipped | neutral palettes, Library |
+| `flat` | 45% of glass | slightly firmer | 2 px | 65% | reading, essentials, cool palettes |
+| `outlined` | 18% of glass | strong outline | 2 px | 35% | 8-bit and crisp console looks |
+| `terminal` | 22% of glass | phosphor edge | 1 px | 20% | terminal, CRT and Pip-Boy |
+| `paper` | 60% of glass | printed edge | 2 px | 80% | paper, e-ink, editorial |
+| `elevated` | 130% of glass | softer | 3 px | 120% | phone launchers, plush consoles |
+
+Reduce Transparency, Increase Contrast, Glass opacity and the accessibility
+text-size settings always win over a theme's recipe: solid surfaces stay solid,
+the focus ring still widens for contrast, and strength tokens such as scrollbar
+thumbs and tracks keep their readable minimum.
+
 ## Styles and layouts
 
 Theme presets has three tabs: Colour, Styles and Experience. Colour changes the
@@ -159,10 +207,13 @@ The first-run tour offers the same five layouts with visual previews.
 
 Styles contains console-inspired looks, Library, Minimal UI and looks with
 their own background glow. These can change colors, tile shapes, the Home
-arrangement and the focus treatment, with no logos or artwork; the only typeface
-besides Inter is Library's serif. Plain palettes stay in Colour. Built-in combinations that only repeated a palette and a layout no
-longer fill the gallery; existing saved selections still load. User-authored
-conversion themes remain available in Styles.
+arrangement, the focus treatment, **the typeface** and **the surface recipe**,
+with no logos or artwork. Library also sets its headings in the embedded Lora
+serif. Plain palettes stay in Colour (with reading and mood palettes still
+carrying a gentle font and surface pairing). Built-in combinations that only
+repeated a palette and a layout no longer fill the gallery; existing saved
+selections still load. User-authored conversion themes remain available in
+Styles.
 
 The Essentials look is a style (it appears in the Styles tab) built on the
 Essentials colour palette. It changes what is shown, not the Home layout, and

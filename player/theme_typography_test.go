@@ -79,10 +79,10 @@ func TestThemeChromeRecipesAreDistinct(t *testing.T) {
 	}()
 	a11y.increaseContrast = false
 	applyThemeChrome("glass")
-	glassFill, glassEdge, glassRing, glassRadius := themeChromeAlpha(20, false), themeChromeEdgeInk(20).A, themeFocusRingWidth(), themeChromeRadius(20)
+	glassFill, glassEdge, glassRing, glassRadius := themeChromeSurfaceAlpha(20), themeChromeEdgeInk(20).A, themeFocusRingWidth(), themeChromeRadius(20)
 	for _, style := range []string{"flat", "outlined", "terminal", "paper", "elevated"} {
 		applyThemeChrome(style)
-		fill, edge, ring, radius := themeChromeAlpha(20, false), themeChromeEdgeInk(20).A, themeFocusRingWidth(), themeChromeRadius(20)
+		fill, edge, ring, radius := themeChromeSurfaceAlpha(20), themeChromeEdgeInk(20).A, themeFocusRingWidth(), themeChromeRadius(20)
 		if fill == glassFill && edge == glassEdge && ring == glassRing && radius == glassRadius {
 			t.Errorf("%s has the same surface recipe as glass", style)
 		}

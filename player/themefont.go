@@ -17,6 +17,9 @@ package main
 import (
 	"path/filepath"
 	"strings"
+	"testing"
+
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 // uiFontThemeEnsure downloads a theme's catalogue face when it is not on the
@@ -24,7 +27,7 @@ import (
 // choice ("" when the interface follows the theme), gen the font generation at
 // the time the theme was installed. Main thread.
 func uiFontThemeEnsure(choice, explicit string, gen int) {
-	if choice == "" || explicit != "" || a11y.legibleFont {
+	if testing.Testing() || choice == "" || explicit != "" || a11y.legibleFont {
 		return
 	}
 	e, ok := uiFontEntryFor(choice)
@@ -64,6 +67,10 @@ func uiFontThemeEnsure(choice, explicit string, gen int) {
 			return
 		}
 		uiFontThemeSet(choice)
+		// The face was not on the card when the theme was installed, so the
+		// cached Inter labels have to go now that it is.
+		a11yRefreshFonts()
+		fontStyleCache = make(map[string]*ttf.Font)
 		ShowToast("Theme font: "+e.Name, ToastKindSuccess)
 	})
 }
@@ -88,6 +95,13 @@ func themeFontValid(choice string) bool {
 // themeFontName is the display name of a theme's font choice.
 func themeFontName(choice string) string {
 	return uiFontChoiceName(uiFontNormalize(choice))
+}
+
+// uiFontThemeChoice is the active theme's font choice, "" for Inter.
+func uiFontThemeChoice() string {
+	uiFontState.Lock()
+	defer uiFontState.Unlock()
+	return uiFontState.themeChoice
 }
 
 // themeFontWantedName reports the name of the face the interface would draw

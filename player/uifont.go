@@ -68,7 +68,11 @@ const (
 	// uiFontKey is the Custom key holding the choice.
 	uiFontKey = "uiFont"
 	// uiFontDefaultValue names the bundled Inter in the rows' option lists.
+	// Stored literally ("inter") it is an explicit pick that wins over a
+	// theme's font; an empty uiFontKey means "follow the theme's font".
 	uiFontDefaultValue = "inter"
+	// uiFontThemeValue is the option for going back to following the theme.
+	uiFontThemeValue = "theme"
 	// uiFontFilePrefix marks a face copied into the fonts folder by hand.
 	uiFontFilePrefix = "file:"
 	// uiFontGetPrefix marks a sheet entry that downloads its face: only the
@@ -446,7 +450,9 @@ func uiFontLoad(c *Config) {
 	choice := ""
 	if c != nil {
 		if s, ok := customString(c.Variables.Custom, uiFontKey); ok {
-			choice = uiFontNormalize(s)
+			// Keep a literal "inter": it is an explicit override of a themed
+			// face, whereas "" follows the theme.
+			choice = strings.TrimSpace(s)
 		}
 	}
 	uiFontSetChoice(choice)
@@ -505,7 +511,10 @@ func uiFontThemeSet(choice string) {
 	uiFontState.themeChoice = choice
 	uiFontState.resolved = false
 	uiFontState.logged = ""
-	uiFontState.gen++
+	if changed {
+		// A download started for an earlier theme font must not take over.
+		uiFontState.gen++
+	}
 	gen := uiFontState.gen
 	explicit := uiFontState.choice
 	uiFontState.Unlock()
@@ -535,7 +544,7 @@ func uiFontResolveLocked() {
 	uiFontState.regular, uiFontState.bold, uiFontState.scale = "", "", 1
 	uiFontState.fallback = ""
 	choice := uiFontActiveChoiceLocked()
-	if choice == "" {
+	if choice == "" || strings.EqualFold(choice, uiFontDefaultValue) {
 		return
 	}
 	regular, bold, scale := uiFontChoiceFiles(choice)
@@ -719,8 +728,11 @@ func uiFontScaledSize(path string, size int) int {
 // uiFontChoiceName names the face the choice means, for the row and toasts.
 func uiFontChoiceName(choice string) string {
 	choice = uiFontNormalize(choice)
-	if choice == "" {
+	if choice == "" || strings.EqualFold(choice, uiFontDefaultValue) {
 		return "Inter"
+	}
+	if choice == uiFontThemeValue {
+		return "Theme's own"
 	}
 	if name, ok := strings.CutPrefix(choice, uiFontFilePrefix); ok {
 		return uiFontCardLabel(name)
@@ -784,15 +796,21 @@ func uiFontChoiceInstalled(choice string) bool {
 	return false
 }
 
-// uiFontApply stores and shows a choice. Main thread: it drops every
-// font-dependent cache (a11yRefreshFonts).
+// uiFontApply stores and shows a choice. An empty choice means "follow the
+// theme's font"; picking Inter explicitly stores "inter" so it wins over a
+// themed face. Main thread: it drops every font-dependent cache.
 func uiFontApply(c *Config, choice string) {
+	followTheme := choice == uiFontThemeValue || uiFontNormalize(choice) == ""
 	choice = uiFontNormalize(choice)
+	if !followTheme && choice == "" {
+		// An explicit Inter pick overrides the theme's font.
+		choice = uiFontDefaultValue
+	}
 	if c != nil {
 		if c.Variables.Custom == nil {
 			c.Variables.Custom = map[string]interface{}{}
 		}
-		if choice == "" {
+		if followTheme {
 			delete(c.Variables.Custom, uiFontKey)
 		} else {
 			c.Variables.Custom[uiFontKey] = choice
@@ -803,6 +821,9 @@ func uiFontApply(c *Config, choice string) {
 	uiFontState.logged = ""
 	uiFontState.gen++
 	uiFontState.Unlock()
+	if followTheme {
+		choice = ""
+	}
 	uiFontSetChoice(choice)
 	// A file replaced on the card under the same name is read again, not
 	// drawn from the bytes kept from before (home_fonts.go).
@@ -831,9 +852,18 @@ func uiFontApply(c *Config, choice string) {
 // a file deleted meanwhile — only says so, so Left/Right never download.
 func uiFontChoose(c *Config, value string) {
 	id, get := strings.CutPrefix(strings.TrimSpace(value), uiFontGetPrefix)
+	if id == uiFontThemeValue {
+		uiFontApply(c, "")
+		setToast("Font: Theme's own")
+		return
+	}
 	choice := uiFontNormalize(id)
+	if choice == "" {
+		// The Inter option is an explicit pick so it wins over a themed face.
+		choice = uiFontDefaultValue
+	}
 	if uiFontChoiceInstalled(choice) {
-		if choice != "" {
+		if choice != uiFontDefaultValue {
 			if msg := uiFontLanguageRefusal(choice); msg != "" {
 				ShowToast(msg, ToastKindWarning)
 				return
@@ -899,7 +929,8 @@ func uiFontRemove(c *Config, value string) {
 	inUse := choice == uiFontChoice()
 	if inUse {
 		// Even when a cut would not go: half a face is no face to draw in.
-		uiFontApply(c, "")
+		// Explicit Inter so a themed face is not fetched straight back.
+		uiFontApply(c, uiFontDefaultValue)
 	}
 	if failed != nil {
 		logWarn("font", "could not remove %s: %v", name, failed)

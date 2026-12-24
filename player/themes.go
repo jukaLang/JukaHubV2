@@ -24,6 +24,11 @@ type ThemePreset struct {
 	// Kind groups the preset in the gallery. The zero value is a colour
 	// preset, so every entry below stays a palette unless it says otherwise.
 	Kind ThemePresetKind
+	// Pattern is an optional backdrop pattern ("scanlines", "grid", "dots",
+	// "grain") drawn behind the backdrop blooms and above the base colour.
+	// Empty means no pattern (the shipped look). It uses a cached tile
+	// texture and respects accessibility overrides.
+	Pattern string
 	// Summary is what a conversion card says under its name, and what its
 	// toast adds: a conversion is a claim about the layout, so it has to name
 	// the layout.

@@ -396,6 +396,12 @@ func aiFileRoots() []string {
 		cands = append(cands, filesDefaultRoot(appConfig))
 	}
 	cands = append(cands, romLibraryRoots()...)
+	// Themes and plugins are editable content for the AI agent.
+	for _, d := range []string{pluginDir, themeDir} {
+		if abs, err := filepath.Abs(d); err == nil {
+			cands = append(cands, abs)
+		}
+	}
 	if dir, err := P().DataDir(); err == nil {
 		cands = append(cands, dir)
 	}
@@ -558,6 +564,13 @@ func aiSecretFile(p string) bool {
 // protected like them (deleting `Desktop\JukaHubV2` deletes JukaHub).
 func aiProtectedForChange(p string, roots []string) string {
 	clean := filepath.Clean(p)
+	// Themes and plugins are editable content: allow writes there even though
+	// they sit inside JukaHub's own folders.
+	for _, d := range []string{pluginDir, themeDir} {
+		if abs, err := filepath.Abs(d); err == nil && (aiPathCovers(abs, clean) || aiPathCovers(clean, abs)) && !aiSamePath(abs, clean) {
+			return ""
+		}
+	}
 	for _, r := range roots {
 		if aiPathCovers(clean, r) {
 			return "that is (or holds) a whole storage root"

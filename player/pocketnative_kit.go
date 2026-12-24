@@ -223,7 +223,13 @@ func pocketNativeIsARMLinux() bool {
 }
 
 // pocketNativeBox64Path returns the path to box64, or "" when it is missing.
+// It checks the common TrimUI install locations (PortMaster, Apps/Box64) and
+// JukaHub's own pack, not just PATH, so a handheld that has box64 installed
+// but not on PATH is still detected.
 func pocketNativeBox64Path() string {
+	if p, err := resolveBox64(nil); err == nil && p != "" {
+		return p
+	}
 	if p, err := exec.LookPath("box64"); err == nil {
 		return p
 	}
@@ -850,6 +856,10 @@ func pocketNativeOpenKitChoiceSheet() {
 	})
 }
 
+// pocketNativePendingBuildRom is the 3DS game waiting on a kit download on a
+// handheld: when the kit finishes downloading, the build starts for it.
+var pocketNativePendingBuildRom string
+
 // pocketNativeStartKitInstall downloads the kit this platform wants, reporting
 // through the install bar and a toast. On a PC the kit folder is unpacked so
 // the build can run there; on the handheld it is only carried to a PC.
@@ -890,8 +900,25 @@ func pocketNativeStartKitInstallChoice(choice pocketNativeKitKind) {
 		invalidateEmulatorCache()
 		installBarPhase(installPhaseDone)
 		installBarDone()
+		// On a handheld, if a game was waiting on the kit, start building it now.
+		if pocketNativeIsARMLinux() && pocketNativePendingBuildRom != "" {
+			rom := pocketNativePendingBuildRom
+			pocketNativePendingBuildRom = ""
+			buildDir := pocketNativeKitBuildDir(dir)
+			if err := pocketNativeKitBuildReady(buildDir); err == nil {
+				pocketNativeStartBuild([]string{rom})
+				ShowToast("Building this 3DS game for the handheld now — watch the install bar, then start it from Ports → " + pocketNativeAppName, ToastKindSuccess)
+				return
+			}
+		}
 		if IsWindows() && pocketNativeKitBuildDir(dir) != "" {
 			ShowToast("Pocket Native kit on this PC — press Build games to make your 3DS dumps", ToastKindSuccess)
+		} else if pocketNativeIsARMLinux() {
+			if pocketNativeBox64Path() == "" {
+				ShowToast("Kit on the card — install Box64 via Windows Apps → Setup or PortMaster, then reopen the game to build it here", ToastKindWarning)
+			} else {
+				ShowToast("Kit on the card — reopen the game to build it here", ToastKindSuccess)
+			}
 		} else {
 			ShowToast("Kit on the card: "+filepath.Base(path)+" — run it on your PC to build a game", ToastKindSuccess)
 		}

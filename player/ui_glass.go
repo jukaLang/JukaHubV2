@@ -82,7 +82,6 @@ func glassA(alpha uint8) sdl.Color {
 		}
 		alpha = uint8(boosted)
 	}
-	alpha = themeChromeAlpha(alpha, false)
 	if a11y.reduceTransparency {
 		// Blend the ink into the backdrop at the token's own weight and return
 		// an opaque colour. This keeps the token's hierarchy — a 13/255 tile is
@@ -157,18 +156,27 @@ const (
 // is read by every focusable's draw call rather than baked into one screen.
 var glassFocusRingWidth int32 = 3
 
+// glassSurfaceA is glassA for surface fills: it applies the active theme's
+// chrome recipe (themechrome.go) without touching strength tokens such as
+// scrollbar thumbs, tracks or text ink, whose contrast is fixed by readability
+// rules.
+func glassSurfaceA(alpha uint8) sdl.Color {
+	return glassA(themeChromeSurfaceAlpha(alpha))
+}
+
 // The fills follow Theme & look → Glass opacity (glassOpacityA,
-// colourpick_theme.go); the edges stay, so a pane keeps its outline.
-func glassFill() sdl.Color        { return glassA(glassOpacityA(13)) }
-func glassFillHover() sdl.Color   { return glassA(glassOpacityA(17)) }
-func glassFillFocus() sdl.Color   { return glassA(glassOpacityA(20)) }
-func glassFillPressed() sdl.Color { return glassA(glassOpacityA(26)) }
+// colourpick_theme.go) and the theme's surface recipe; the edges stay, so a
+// pane keeps its outline.
+func glassFill() sdl.Color        { return glassSurfaceA(glassOpacityA(13)) }
+func glassFillHover() sdl.Color   { return glassSurfaceA(glassOpacityA(17)) }
+func glassFillFocus() sdl.Color   { return glassSurfaceA(glassOpacityA(20)) }
+func glassFillPressed() sdl.Color { return glassSurfaceA(glassOpacityA(26)) }
 func glassEdge() sdl.Color        { return themeChromeEdgeInk(20) }
 func glassEdgeHover() sdl.Color   { return themeChromeEdgeInk(40) }
 
 // glassChipFill / glassChipEdge / glassChipInk are Home's footer badge: the
 // button name in a small glass pill.
-func glassChipFill() sdl.Color { return glassA(16) }
+func glassChipFill() sdl.Color { return glassSurfaceA(16) }
 func glassChipEdge() sdl.Color { return themeChromeEdgeInk(45) }
 func glassChipInk() sdl.Color  { return glassA(210) }
 
@@ -509,7 +517,7 @@ func drawGlassSurface(renderer *sdl.Renderer, rect sdl.Rect, radius int32, st gl
 	fill, edge := glassFill(), glassEdge()
 	switch {
 	case st.Disabled:
-		fill, edge = glassA(8), glassA(14)
+		fill, edge = glassSurfaceA(8), themeChromeEdgeInk(14)
 	case st.Pressed:
 		fill = glassFillPressed()
 	case st.Focused:

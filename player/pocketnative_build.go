@@ -288,10 +288,10 @@ func pocketNativeKitBuildReady(kitDir string) error {
 	}
 	if pocketNativeIsARMLinux() {
 		if pocketNativeBox64Path() == "" {
-			return errors.New("box64 is not installed; install it to build 3DS games on this handheld")
+			return errors.New("box64 is not installed. Install it via Windows Apps → Setup or PortMaster, then reopen this game")
 		}
 		if !pocketNativeBinfmtMiscOK() {
-			return errors.New("box64 is not registered with binfmt_misc, so the kit's x86_64 tools cannot run. Register box64 with binfmt_misc (or install the handheld's box64 pack) before building")
+			return errors.New("box64 is not registered with binfmt_misc, so the kit's tools cannot run. Run Windows Apps → Setup, or install the handheld's box64 pack, then reopen this game")
 		}
 	}
 	return nil

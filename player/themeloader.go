@@ -73,6 +73,9 @@ type themeFile struct {
 	TileRadius    int32  `json:"tileRadius,omitempty"`
 	FocusRing     string `json:"focusRing,omitempty"`
 	FocusRing2    string `json:"focusRing2,omitempty"`
+	// Pattern is an optional backdrop pattern ("scanlines", "grid", "dots",
+	// "grain") drawn behind the backdrop blooms and above the base colour.
+	Pattern string `json:"pattern,omitempty"`
 	// ConsoleAccents maps console names to #rrggbb accents for the Games
 	// library (consoleaccents.go). Optional.
 	ConsoleAccents map[string]string `json:"consoleAccents,omitempty"`
@@ -124,6 +127,10 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 	if !themeChromeValid(style) {
 		return ThemePreset{}, fmt.Errorf("style: %q is not a known surface style", f.Style)
 	}
+	pattern := strings.ToLower(strings.TrimSpace(f.Pattern))
+	if !themePatternValid(pattern) {
+		return ThemePreset{}, fmt.Errorf("pattern: %q is not a known backdrop pattern", f.Pattern)
+	}
 	var consoleAccents map[string]string
 	if len(f.ConsoleAccents) > 0 {
 		consoleAccents = make(map[string]string, len(f.ConsoleAccents))
@@ -160,6 +167,7 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 		ConsoleAccents: consoleAccents,
 		Font:           font,
 		Style:          style,
+		Pattern:        pattern,
 		Background:     f.Background,
 		ButtonColor:    f.ButtonColor,
 		LabelColor:     f.LabelColor,

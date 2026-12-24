@@ -66,6 +66,17 @@ func aiFileTools() []aiTool {
 			Run:  aiDiskUsage,
 		},
 		{
+			Name: "write_text_file",
+			Desc: "Create or overwrite a text file (a theme JSON, a plugin script, a config). Parent folders are created if needed. The user is asked first. Use read_text_file first to edit an existing file.",
+			Params: aiObj(map[string]any{
+				"path":    aiStrP("The file to write"),
+				"content": aiStrP("The full text to write"),
+				"append":  aiBoolP("Append to the file instead of replacing it"),
+			}, "path", "content"),
+			Risk: aiRiskChange,
+			Run:  aiWriteTextFile,
+		},
+		{
 			Name: "read_text_file",
 			Desc: "Read a text file (a config, a log, a script). Binary files and files with keys or passwords are refused.",
 			Params: aiObj(map[string]any{
@@ -541,6 +552,58 @@ func aiReadTextFile(ctx context.Context, a aiArgs) aiStep {
 		text = "…\n" + text[len(text)-(aiResultMax-200):]
 	}
 	return aiStep{Result: fmt.Sprintf("%s (%s):\n%s", p, aiSize(info.Size()), text), Status: "Read " + filepath.Base(p)}
+}
+
+// ── write_text_file ─────────────────────────────────────────────────────
+
+func aiWriteTextFile(ctx context.Context, a aiArgs) aiStep {
+	roots := aiFileRoots()
+	p, err := aiResolvePath(a.str("path"), roots)
+	if err != nil {
+		return aiFail("%v", err)
+	}
+	if aiSecretFile(p) {
+		return aiFail("that file holds keys or passwords; Juka won't overwrite it")
+	}
+	if why := aiProtectedForChange(p, roots); why != "" {
+		return aiFail("%s", why)
+	}
+	content := a.str("content")
+	appendMode := a.flag("append")
+	preview := content
+	if len(preview) > 200 {
+		preview = preview[:200] + "…"
+	}
+	action := "Write"
+	if appendMode {
+		action = "Append to"
+	}
+	return aiStep{
+		Confirm: action + " “" + filepath.Base(p) + "” (" + aiSize(int64(len(content))) + ")?\n" + preview,
+		Apply: func(ctx context.Context) string {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return "Error: " + err.Error()
+			}
+			flag := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+			if appendMode {
+				flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+			}
+			f, err := os.OpenFile(p, flag, 0o644)
+			if err != nil {
+				return "Error: " + err.Error()
+			}
+			_, werr := f.WriteString(content)
+			cerr := f.Close()
+			if werr != nil {
+				return "Error: " + werr.Error()
+			}
+			if cerr != nil {
+				return "Error: " + cerr.Error()
+			}
+			logInfo("aitools", "wrote a text file at the user's OK")
+			return action + " done: " + p
+		},
+	}
 }
 
 // ── changes ──────────────────────────────────────────────────────────────

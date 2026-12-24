@@ -18,7 +18,11 @@ import (
 // uiFontInstalledOptions are the faces that apply without a download: Inter,
 // then the downloaded catalogue faces, then the copied ones.
 func uiFontInstalledOptions(*Config) []setOption {
-	out := []setOption{{Value: uiFontDefaultValue, Label: "Inter"}}
+	out := []setOption{}
+	if uiFontThemeChoice() != "" {
+		out = append(out, setOption{Value: uiFontThemeValue, Label: "Theme's own"})
+	}
+	out = append(out, setOption{Value: uiFontDefaultValue, Label: "Inter"})
 	for _, e := range uiFontCatalog {
 		if ok, _ := uiFontInstalled(e); ok {
 			out = append(out, setOption{Value: e.ID, Label: e.Name})
@@ -52,7 +56,12 @@ func uiFontSizeLabel(kb int) string {
 func uiFontSheetOptions(*Config) []setOption {
 	busy, pct := uiFontDownloadStatus()
 	russian := uiLanguageCode() == "ru"
-	out := []setOption{{Value: uiFontDefaultValue, Label: "Inter", Note: "Built in · the default"}}
+	out := []setOption{}
+	if theme := uiFontThemeChoice(); theme != "" {
+		out = append(out, setOption{Value: uiFontThemeValue, Label: "Theme's own",
+			Note: "Follows " + themeFontName(theme)})
+	}
+	out = append(out, setOption{Value: uiFontDefaultValue, Label: "Inter", Note: "Built in · the default"})
 	for _, e := range uiFontCatalog {
 		note := ""
 		value := e.ID
@@ -93,6 +102,9 @@ func uiFontSheetOptions(*Config) []setOption {
 func uiFontCurrentValue(*Config) string {
 	if choice := uiFontChoice(); choice != "" {
 		return choice
+	}
+	if uiFontThemeChoice() != "" {
+		return uiFontThemeValue
 	}
 	return uiFontDefaultValue
 }

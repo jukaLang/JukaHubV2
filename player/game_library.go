@@ -897,6 +897,12 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if !IsWindows() && azaharIsSystem(game.System) {
 		if build := pocketNativeBuildForRom(game.Path); build != "" {
 			if problem := pocketNativeLaunchProblem(build); problem != "" {
+				// The game folder is here but its program folder is missing:
+				// offer to download the runtime instead of only saying "copy again".
+				if !pocketNativeRuntimePresent() && IsOnline() {
+					pocketNativeStartRuntimeDownload()
+					return launchRefusal(errors.New("Downloading the Pocket Native runtime — when it finishes, reopen this game"))
+				}
 				return launchRefusal(errors.New(problem))
 			}
 			title := strings.TrimSuffix(filepath.Base(build), filepath.Ext(build))
@@ -907,16 +913,32 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// On a TrimUI with box64 registered, kick off the build for this dump
 		// instead of leaving the player with a "not supported" message.
 		if pocketNativeTrimui() {
+			// No runtime on the card yet: offer a one-tap download before
+			// anything else, so a 3DS game can run here.
+			if !pocketNativeRuntimePresent() {
+				if IsOnline() {
+					pocketNativeStartRuntimeDownload()
+					return launchRefusal(errors.New("Downloading the Pocket Native runtime — when it finishes, reopen this game"))
+				}
+				return launchRefusal(errors.New("Pocket Native runtime is missing and there is no internet connection"))
+			}
 			if kitDir := pocketNativeKitDir(); kitDir != "" {
 				buildDir := pocketNativeKitBuildDir(kitDir)
 				if err := pocketNativeKitBuildReady(buildDir); err == nil {
 					pocketNativeStartBuild([]string{game.Path})
 					return launchRefusal(errors.New("Building this 3DS game for the handheld now — watch the install bar, then start it from Ports → " + pocketNativeAppName))
+				} else {
+					msg := pocketNativeShortError(err)
+					if !strings.Contains(strings.ToLower(msg), "kit") {
+						// box64 or binfmt missing: don't re-download the kit
+						return launchRefusal(errors.New(msg + " — install Box64 via Windows Apps → Setup, or PortMaster, then reopen this game"))
+					}
 				}
 			}
 			if IsOnline() {
+				pocketNativePendingBuildRom = game.Path
 				pocketNativeStartKitInstall()
-				return launchRefusal(errors.New("Downloading the Pocket Native kit — when it finishes, reopen this game to build it"))
+				return launchRefusal(errors.New("Downloading the Pocket Native kit — it will build this game when it finishes"))
 			}
 		}
 	}

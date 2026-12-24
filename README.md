@@ -311,8 +311,10 @@ so the labels can move.
 ### Make it yours
 
 - **49 themes**, animated GIF wallpapers, a **liquid background** that ripples
-  where the focus lands, font scaling and high-contrast or colour-blind-safe
-  palettes. [docs/THEMES.md](docs/THEMES.md) ·
+  where the focus lands, per-theme **typefaces downloaded on demand**, surface
+  styles beyond colour (glass, flat, outlined, terminal, paper, elevated), font
+  scaling and high-contrast or colour-blind-safe palettes.
+  [docs/THEMES.md](docs/THEMES.md) ·
   [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
 - **Smart Widgets** — battery saver (slower cadence, less motion, an OLED theme
   below 20%), light/dark themes that switch at times you pick, and start at

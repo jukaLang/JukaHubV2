@@ -35,7 +35,7 @@ var homeTileRadius = homeTileRadiusDefault
 // (glassA in ui_glass.go): white-on-white tiles made every light preset's Home
 // a page of invisible cards.
 func homeGlass(alpha uint8) sdl.Color {
-	return glassA(alpha)
+	return glassA(themeChromeSurfaceAlpha(alpha))
 }
 
 // homeCardFill is the resting tile fill (white 5%) and homeCardEdge its 8%
@@ -45,8 +45,8 @@ func homeGlass(alpha uint8) sdl.Color {
 // Glass opacity (glassOpacityA, colourpick_theme.go).
 func homeCardFill() sdl.Color      { return homeGlass(glassOpacityA(13)) }
 func homeCardFillFocus() sdl.Color { return homeGlass(glassOpacityA(26)) }
-func homeCardEdge() sdl.Color      { return homeGlass(20) }
-func homeCardEdgeFocus() sdl.Color { return homeGlass(40) }
+func homeCardEdge() sdl.Color      { return themeChromeEdgeInk(20) }
+func homeCardEdgeFocus() sdl.Color { return themeChromeEdgeInk(40) }
 
 // The focus ring stands off the card, the design sheet's outline: 3px of
 // accent with a 4px gap (outline-offset) between it and the card. Drawn on the
