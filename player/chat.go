@@ -2133,20 +2133,50 @@ func buildGroqMessagesFrom(history []ChatMessage, userText string) []map[string]
 		total += len(t.text)
 	}
 	if total > budget && len(turns) > 6 {
-		// Keep the last 6 turns verbatim; compact the rest.
+		// Keep the last 6 turns verbatim; compact the rest into a real
+		// summary that keeps decisions and file paths, not just first lines.
 		keep := 6
 		dropped := turns[:len(turns)-keep]
 		turns = turns[len(turns)-keep:]
 		var sb strings.Builder
 		sb.WriteString("[Earlier conversation, compacted]\r\n")
+		// Collect file paths mentioned so they survive compaction.
+		var paths []string
+		pathSeen := map[string]bool{}
 		for _, t := range dropped {
-			line := strings.TrimSpace(strings.SplitN(t.text, "\r\n", 2)[0])
-			if len(line) > 80 {
-				line = line[:80] + "…"
+			for _, field := range strings.Fields(t.text) {
+				if strings.Contains(field, "/") || strings.Contains(field, ".go") || strings.Contains(field, ".py") || strings.Contains(field, ".json") {
+					if !pathSeen[field] {
+						pathSeen[field] = true
+						paths = append(paths, field)
+					}
+				}
 			}
-			if line != "" {
+			// A line that looks like a decision or outcome is kept.
+			for _, raw := range strings.Split(t.text, "\n") {
+				line := strings.TrimSpace(raw)
+				if line == "" {
+					continue
+				}
+				lower := strings.ToLower(line)
+				keepLine := false
+				for _, kw := range []string{"will ", "changed", "added", "fixed", "created", "removed", "decided", "chose", "use ", "instead"} {
+					if strings.Contains(lower, kw) {
+						keepLine = true
+						break
+					}
+				}
+				if !keepLine {
+					continue
+				}
+				if len(line) > 120 {
+					line = line[:120] + "\u2026"
+				}
 				sb.WriteString("- " + line + "\r\n")
 			}
+		}
+		if len(paths) > 0 {
+			sb.WriteString("Files touched: " + strings.Join(paths, ", ") + "\r\n")
 		}
 		summary := strings.TrimSpace(sb.String())
 		if summary != "" {

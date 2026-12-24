@@ -213,6 +213,8 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		// PortMaster's: its 3DS games are rows on a card without it too
 		// (pocketnative.go).
 		pn := pocketNativeLaunchers(roots)
+		// Status row so the user sees why 3DS games will or will not start.
+		pn = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, pn...)
 		if !pocketNativeRuntimePresent() {
 			pn = append([]portEntry{{
 				Name:                    "Download Pocket Native runtime",
@@ -257,6 +259,7 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		return strings.ToLower(ports[i].Name) < strings.ToLower(ports[j].Name)
 	})
 	if len(ports) == 0 {
+		entries = append(entries, portEntry{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true})
 		entries = append(entries, portEntry{
 			Name:   "No ports installed",
 			Detail: "Open PortMaster to install one",
@@ -275,6 +278,8 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		}
 		return entries
 	}
+	// Status row so the user sees why 3DS games will or will not start.
+	ports = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, ports...)
 	if !pocketNativeRuntimePresent() {
 		ports = append(ports, portEntry{
 			Name:                    "Download Pocket Native runtime",

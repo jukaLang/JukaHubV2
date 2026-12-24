@@ -1778,6 +1778,8 @@ func windowsProvisionLoop() {
 		windowsStepFailed("wine", "Preparing Windows", err)
 		return
 	}
+	// Register box64 with binfmt_misc on ARM Linux handhelds.
+	_ = pocketNativeRegisterBox64Binfmt()
 	setWindowsRuntimeStatus("Windows runtime ready", "", false)
 	ShowToast("Windows runtime ready", ToastKindSuccess)
 	ready = true

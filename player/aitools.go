@@ -158,6 +158,8 @@ type aiStep struct {
 	Result  string
 	Status  string
 	Confirm string
+	// Recap is a short "what changed" line (before -> after) shown after a successful change.
+	Recap   string
 	Apply   func(ctx context.Context) string
 	// Destructive raises one call of a change tool to the destructive class
 	// (delete_files with permanent set): it always asks.

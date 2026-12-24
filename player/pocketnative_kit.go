@@ -901,11 +901,13 @@ func pocketNativeStartKitInstallChoice(choice pocketNativeKitKind) {
 		installBarPhase(installPhaseDone)
 		installBarDone()
 		// On a handheld, if a game was waiting on the kit, start building it now.
+		// End the kit download's patch op first, so the build can take its own.
 		if pocketNativeIsARMLinux() && pocketNativePendingBuildRom != "" {
 			rom := pocketNativePendingBuildRom
 			pocketNativePendingBuildRom = ""
 			buildDir := pocketNativeKitBuildDir(dir)
 			if err := pocketNativeKitBuildReady(buildDir); err == nil {
+				endPatchOp()
 				pocketNativeStartBuild([]string{rom})
 				ShowToast("Building this 3DS game for the handheld now — watch the install bar, then start it from Ports → " + pocketNativeAppName, ToastKindSuccess)
 				return

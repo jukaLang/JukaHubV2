@@ -323,6 +323,37 @@ func pocketNativeBinfmtMiscOK() bool {
 	return false
 }
 
+// pocketNativeRegisterBox64Binfmt registers box64 with binfmt_misc on ARM Linux
+// handhelds, so x86_64 binaries run through box64 automatically. It is called
+// after the Windows app runtime installs, and is a no-op when already
+// registered or when not on an ARM Linux handheld.
+func pocketNativeRegisterBox64Binfmt() error {
+	if !pocketNativeIsARMLinux() {
+		return nil
+	}
+	if pocketNativeBinfmtMiscOK() {
+		return nil
+	}
+	box := pocketNativeBox64Path()
+	if box == "" {
+		return errors.New("box64 not found")
+	}
+	// Make sure binfmt_misc is mounted.
+	if _, err := os.Stat("/proc/sys/fs/binfmt_misc/register"); err != nil {
+		_ = exec.Command("mount", "-t", "binfmt_misc", "none", "/proc/sys/fs/binfmt_misc").Run()
+	}
+	f, err := os.OpenFile("/proc/sys/fs/binfmt_misc/register", os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	reg := ":box64:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x3e\\x00:\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:" + box + ":OCF"
+	if _, err := f.WriteString(reg); err != nil {
+		return err
+	}
+	return nil
+}
+
 // pocketNativeBuildCommand is the kit's build script for these roms, with the
 // output folder, keys file and precache switch passed on its command line so
 // no prompt opens. It uses the same arguments as upstream's kit.
@@ -523,6 +554,10 @@ func pocketNativeRunBuild(ctx context.Context, kitDir, out, keys string, precach
 	return nil
 }
 
+// pocketNativePendingStartRom is the game to auto-start after a build finishes
+// on a handheld, set by the game-start flow.
+var pocketNativePendingStartRom string
+
 // pocketNativeStartBuild builds roms with the kit on this PC, off the event
 // thread, reporting through the install bar and a toast.
 func pocketNativeStartBuild(roms []string) {
@@ -588,6 +623,17 @@ func pocketNativeStartBuild(roms []string) {
 		invalidateEmulatorCache()
 		installBarPhase(installPhaseDone)
 		installBarDone()
+		// Auto-start the game that was being built, if the game flow asked for it.
+		if pocketNativePendingStartRom != "" {
+			rom := pocketNativePendingStartRom
+			pocketNativePendingStartRom = ""
+			if build := pocketNativeBuildForRom(rom); build != "" {
+				title := strings.TrimSuffix(filepath.Base(build), filepath.Ext(build))
+				tbxPost(func() {
+					launchPortScript(title, build)
+				})
+			}
+		}
 		msg := "Built " + pluralizeCount(built, "Pocket Native game", "Pocket Native games")
 		if dest := pocketNativeBuildDestSummary(groups); dest != "" {
 			msg += " in " + dest

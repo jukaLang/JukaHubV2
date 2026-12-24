@@ -76,6 +76,8 @@ type aiRun struct {
 	statuses  []string
 	openLabel string
 	open      func(c *Config)
+	// toolCache memoises read-only tool results within one run.
+	toolCache map[string]string
 }
 
 type aiRunKey struct{}
@@ -200,12 +202,50 @@ func aiConfirmAsk(ctx context.Context, text string, destructive bool) aiDecision
 	aiConfirm.pending, aiConfirm.text, aiConfirm.destructive, aiConfirm.reply = true, text, destructive, reply
 	aiConfirm.mu.Unlock()
 	chatDirty.Store(true)
+	// Show the confirmation on the device too: on a handheld the chat tab
+	// may not be visible, so a toast keeps the user from missing it.
+	toastMsg := "Juka is waiting for your OK in Chat → Juka AI"
+	if destructive {
+		toastMsg = "DESTRUCTIVE: " + toastMsg
+	}
 	tbxPost(func() {
 		if !chatSceneActive(appConfig) || chatActiveTabID() != chatTabAI {
-			showToast("Juka is waiting for your OK in Chat → Juka AI", ToastInfo())
+			if destructive {
+				ShowToast(toastMsg, ToastKindWarning)
+			} else {
+				showToast(toastMsg, ToastInfo())
+			}
 		}
 		PlayNavSound()
 	})
+	// Repeat the toast while waiting, so a user on another tab notices.
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				aiConfirm.mu.Lock()
+				pending := aiConfirm.pending
+				aiConfirm.mu.Unlock()
+				if !pending {
+					return
+				}
+				tbxPost(func() {
+					if !chatSceneActive(appConfig) || chatActiveTabID() != chatTabAI {
+						if destructive {
+							ShowToast(toastMsg, ToastKindWarning)
+						} else {
+							showToast(toastMsg, ToastInfo())
+						}
+					}
+				})
+			}
+		}
+	}()
 	t := time.NewTimer(aiConfirmWait)
 	defer t.Stop()
 	d := aiDeny
@@ -214,6 +254,7 @@ func aiConfirmAsk(ctx context.Context, text string, destructive bool) aiDecision
 	case <-ctx.Done():
 	case <-t.C:
 	}
+	close(done)
 	aiConfirm.mu.Lock()
 	if aiConfirm.reply == reply {
 		aiConfirm.pending, aiConfirm.reply = false, nil
@@ -474,6 +515,20 @@ func aiExecCall(ctx context.Context, run *aiRun, call aiToolCall) (result string
 			return "Error: the arguments were not valid JSON."
 		}
 	}
+	// Cache read-only results within this run.
+	cacheKey := ""
+	if tool.Risk == aiRiskRead {
+		cacheKey = tool.Name + "|" + strings.TrimSpace(call.Function.Arguments)
+		run.mu.Lock()
+		if run.toolCache == nil {
+			run.toolCache = map[string]string{}
+		}
+		if v, ok := run.toolCache[cacheKey]; ok {
+			run.mu.Unlock()
+			return v
+		}
+		run.mu.Unlock()
+	}
 	tctx, cancel := context.WithTimeout(ctx, aiToolTimeout)
 	defer cancel()
 	tctx = context.WithValue(tctx, aiRunKey{}, run)
@@ -483,7 +538,16 @@ func aiExecCall(ctx context.Context, run *aiRun, call aiToolCall) (result string
 		if step.Status != "" {
 			run.note(step.Status)
 		}
-		return aiFinish(step.Result)
+		res := aiFinish(step.Result)
+		if cacheKey != "" {
+			run.mu.Lock()
+			if run.toolCache == nil {
+				run.toolCache = map[string]string{}
+			}
+			run.toolCache[cacheKey] = res
+			run.mu.Unlock()
+		}
+		return res
 	}
 	if run.readOnly {
 		return "Error: this conversation can only look; tell the user how to do it."
@@ -510,6 +574,14 @@ func aiExecCall(ctx context.Context, run *aiRun, call aiToolCall) (result string
 		run.note("A change failed")
 	} else {
 		run.note(aiFirstLine(step.Confirm, "Changed"))
+		// Append a short "what changed" recap (before -> after).
+		recap := step.Recap
+		if recap == "" {
+			recap = strings.TrimSpace(strings.TrimSuffix(strings.SplitN(step.Confirm, "\n", 2)[0], "?"))
+		}
+		if recap != "" {
+			out = out + "\nChanged: " + recap
+		}
 	}
 	return aiFinish(out)
 }

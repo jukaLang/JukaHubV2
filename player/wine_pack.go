@@ -956,6 +956,9 @@ func installWindowsRuntimeCore(ctx context.Context, client *http.Client, refresh
 	}
 	wineBox64Wrapper()
 	wineRemoveOldTrees(layout.Tree)
+	// Register box64 with binfmt_misc on ARM Linux handhelds, so x86_64 kit
+	// binaries run through box64 without a separate step.
+	_ = pocketNativeRegisterBox64Binfmt()
 	return nil
 }
 

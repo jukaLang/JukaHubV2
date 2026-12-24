@@ -1,5 +1,7 @@
 package main
 
+import "context"
+
 // game_library.go — the console-by-console game front end.
 //
 // romsetup.go already scans Roms/<system>/ folders and can download box art
@@ -925,18 +927,36 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 			if kitDir := pocketNativeKitDir(); kitDir != "" {
 				buildDir := pocketNativeKitBuildDir(kitDir)
 				if err := pocketNativeKitBuildReady(buildDir); err == nil {
-					pocketNativeStartBuild([]string{game.Path})
-					return launchRefusal(errors.New("Building this 3DS game for the handheld now — watch the install bar, then start it from Ports → " + pocketNativeAppName))
+					pocketNativePendingStartRom = game.Path
+				pocketNativeStartBuild([]string{game.Path})
+					return launchRefusal(errors.New("Building this 3DS game for the handheld now — it will start when the build finishes → " + pocketNativeAppName))
 				} else {
 					msg := pocketNativeShortError(err)
 					if !strings.Contains(strings.ToLower(msg), "kit") {
 						// box64 or binfmt missing: don't re-download the kit
+						// Auto-download the Windows app runtime (Box64 + Wine) on ARM Linux.
+						if pocketNativeIsARMLinux() && windowsRuntimeInstallable() && strings.Contains(strings.ToLower(msg), "box64") {
+							go func() {
+								ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+								defer cancel()
+								if err := installWindowsRuntimeCore(ctx, nil, false, func(line string) {
+									setWindowsRuntimeStatus(line, "", true)
+								}); err != nil {
+									ShowToast("Box64 download failed: "+err.Error(), ToastKindError)
+									return
+								}
+								_ = pocketNativeRegisterBox64Binfmt()
+								ShowToast("Box64 ready — reopen the game to build", ToastKindSuccess)
+							}()
+							return launchRefusal(errors.New("Downloading Box64 + Wine runtime now — reopen the game when it finishes"))
+						}
 						return launchRefusal(errors.New(msg + " — install Box64 via Windows Apps → Setup, or PortMaster, then reopen this game"))
 					}
 				}
 			}
 			if IsOnline() {
 				pocketNativePendingBuildRom = game.Path
+				pocketNativePendingStartRom = game.Path
 				pocketNativeStartKitInstall()
 				return launchRefusal(errors.New("Downloading the Pocket Native kit — it will build this game when it finishes"))
 			}

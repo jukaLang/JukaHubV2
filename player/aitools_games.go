@@ -25,6 +25,15 @@ func aiGameTools() []aiTool {
 			Run:    aiPocketNativeStatus,
 		},
 		{
+			Name: "build_3ds_game",
+			Desc: "Build (or run) a 3DS game with Pocket Native on a TrimUI handheld: downloads the kit/runtime if needed, builds the game, and starts it when done. Give the game's title (list_games finds titles).",
+			Params: aiObj(map[string]any{
+				"title": aiStrP("The 3DS game's title (or part of it)"),
+			}, "title"),
+			Risk: aiRiskChange,
+			Run:  aiBuild3DSGame,
+		},
+		{
 			Name: "list_games",
 			Desc: "The game library: with no arguments, the consoles and how many games each has; with query and/or system, the matching games with their file paths.",
 			Params: aiObj(map[string]any{
@@ -167,6 +176,42 @@ func aiPocketNativeStatus(ctx context.Context, a aiArgs) aiStep {
 	return aiStep{Result: b.String(), Status: "Checked Pocket Native status"}
 }
 
+func aiBuild3DSGame(ctx context.Context, a aiArgs) aiStep {
+	title := a.str("title")
+	if title == "" {
+		return aiFail("give the game's title (list_games finds titles)")
+	}
+	game, ok := aiFindGame(title, "")
+	if !ok {
+		return aiFail("no game called %q in the library (list_games finds titles)", title)
+	}
+	if !azaharIsSystem(game.System) {
+		return aiFail("%s is not a 3DS game", game.Label())
+	}
+	if _, err := os.Stat(game.Path); err != nil {
+		return aiFail("%s is not on the card any more", game.Label())
+	}
+	if IsWindows() {
+		return aiFail("3DS builds run on the TrimUI handheld, not on Windows")
+	}
+	g := libraryGame{Path: game.Path, System: game.System, Title: game.Label()}
+	var msg string
+	if err := aiOnMain(ctx, func() {
+		err := launchLibraryGame(g, "")
+		if err != nil {
+			msg = err.Error()
+		} else {
+			msg = "Started " + g.Title + "."
+		}
+	}); err != nil {
+		return aiFail("error: %v", err)
+	}
+	if msg == "" {
+		msg = "Triggered the 3DS build."
+	}
+	return aiStep{Result: msg, Status: "Triggered 3DS build for " + g.Title}
+}
+
 // ── The library ──────────────────────────────────────────────────────────
 
 // aiLibCache keeps one scan for a few minutes: an answer may call the
@@ -294,6 +339,12 @@ func aiDiagnoseGame(ctx context.Context, a aiArgs) aiStep {
 	}
 	if game.System == androidLibrarySystem {
 		return aiStep{Result: game.Label() + " is an Android game: it starts through its game profile; there is nothing to check here.", Status: "Checked " + game.Label()}
+	}
+	if azaharIsSystem(game.System) {
+		// 3DS on a TrimUI handheld runs through Pocket Native, not RetroArch:
+		// report its status instead of the emulator/BIOS checks.
+		st := aiPocketNativeStatus(ctx, aiArgs{})
+		return aiStep{Result: "Game: " + game.Label() + " [" + game.System + "]\nFile: " + game.Path + "\n" + st.Result, Status: "Checked " + game.Label()}
 	}
 	launcher := resolveGameLauncherFor(game)
 	gameDiagState.mu.Lock()
