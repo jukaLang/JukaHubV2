@@ -216,12 +216,13 @@ func webReaderFaceFiles(config *Config, role string) (regular, bold string) {
 	return regular, homeUIFontBoldFile
 }
 
-// webUIFontBoldCut is the bold file of the face picked in Settings → Display →
-// Font, "" when it ships none. uiFontFile has resolved the choice just before.
+// webUIFontBoldCut is the bold file of the active UI face (the owner's pick, or
+// the theme's font while none was picked), "" when it ships none. uiFontFile
+// has resolved the choice just before.
 func webUIFontBoldCut() string {
 	uiFontState.Lock()
 	defer uiFontState.Unlock()
-	if uiFontState.choice == "" || !uiFontState.resolved {
+	if uiFontActiveChoiceLocked() == "" || !uiFontState.resolved {
 		return ""
 	}
 	return uiFontState.bold

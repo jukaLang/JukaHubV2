@@ -125,6 +125,9 @@ func uiFontSettingsRows() []setRow {
 				if a11y.legibleFont {
 					return "Legible reading text is on (Accessibility), so it picks the face"
 				}
+				if theme := themeFontWantedName(); theme != "" {
+					return "Following the theme's " + theme + " · pick a font to keep your own"
+				}
 				return "Inter is built in · only the fonts you pick are downloaded"
 			},
 			Options:    uiFontInstalledOptions,
@@ -134,7 +137,7 @@ func uiFontSettingsRows() []setRow {
 			// No stop while a download runs or while the stored face is not
 			// what the screen draws: the read-out (Value) says which.
 			Current: func(c *Config) int {
-				if busy, _ := uiFontDownloadStatus(); busy != "" || uiFontFallbackNote() != "" {
+				if busy, _ := uiFontDownloadStatus(); busy != "" || uiFontFallbackNote() != "" || themeFontWantedName() != "" {
 					return -1
 				}
 				return ledOptionIndex(uiFontInstalledOptions(c), uiFontCurrentValue(c))
@@ -145,6 +148,9 @@ func uiFontSettingsRows() []setRow {
 				}
 				if note := uiFontFallbackNote(); note != "" {
 					return note
+				}
+				if theme := themeFontWantedName(); theme != "" {
+					return "Theme · " + theme
 				}
 				return uiFontChoiceName(uiFontChoice())
 			},

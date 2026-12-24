@@ -565,6 +565,7 @@ func UIListRow(renderer *sdl.Renderer, rect sdl.Rect, radius int32, selected, ho
 	if radius <= 0 {
 		radius = glassRowRadius
 	}
+	radius = themeChromeRadius(radius)
 	if selected {
 		// The wash goes under the glass and the ring over it, so the ring stays
 		// the brightest edge on a dim handheld panel.
@@ -572,7 +573,7 @@ func UIListRow(renderer *sdl.Renderer, rect sdl.Rect, radius int32, selected, ho
 		_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, radius, WithAlpha(accent, 36))
 		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, radius, glassFillFocus())
-		strokeRoundedRectAt(renderer, rect, homeFocusGlide.apply(rect), radius, glassFocusRingWidth, accent)
+		strokeRoundedRectAt(renderer, rect, homeFocusGlide.apply(rect), radius, themeFocusRingWidth(), accent)
 		return
 	}
 	drawGlassSurface(renderer, rect, radius, glassState{Hovered: hovered, NoLift: true})

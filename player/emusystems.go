@@ -261,6 +261,11 @@ func emuDesktopSystemFor(name string) (emuDesktopSystem, bool) {
 		if dolphinPlaysSystemHere(sys.System) || ps2PlaysSystemHere(sys.System) || azaharPlaysSystemHere(sys.System) {
 			return emuDesktopSystem{}, false
 		}
+		// On a TrimUI handheld the 3DS route is Pocket Native, not Azahar, so
+		// the desktop 3DS entry (and its "install Azahar" tile) does not apply.
+		if IsTrimuiDevice() && azaharIsSystem(sys.System) {
+			return emuDesktopSystem{}, false
+		}
 		return sys, true
 	}
 	return emuDesktopSystem{}, false

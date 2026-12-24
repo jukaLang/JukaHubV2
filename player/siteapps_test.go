@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
 	"net/http"
 	"net/url"
 	"strings"
@@ -630,16 +632,23 @@ func TestWebInstagramLoginLayout(t *testing.T) {
 func TestWebInstagramLoginLogoSpacing(t *testing.T) {
 	h := newHeadlessBrowser(t)
 	address := "https://www.instagram.com/accounts/login/"
+	pic := image.NewNRGBA(image.Rect(0, 0, 40, 30))
+	for y := 0; y < 30; y++ {
+		for x := 0; x < 40; x++ {
+			pic.SetNRGBA(x, y, color.NRGBA{R: 220, G: 30, B: 30, A: 255})
+		}
+	}
 	html := `<style>` + webReaderCleanCSS(address) + `
 	body{margin:0}div{box-sizing:border-box}
 	</style>
 	<div style="display:flex;flex-direction:column;">
 		<div style="display:flex;flex-direction:column;margin-top: 0px; margin-bottom: 20px; flex-grow: 1; flex-shrink: 100;">
-			<div style="display:flex;flex-direction:row;width: 100%; align-items: center; justify-content: center;"><img alt="Instagram from Meta" width="60" height="60" src="meta.webp" style="max-height: 60px; min-height: 0px; object-fit: contain; overflow: hidden;"></div>
+			<div style="display:flex;flex-direction:row;width: 100%; align-items: center; justify-content: center;"><img alt="Instagram from Meta" src="` + headlessImageURI(pic) + `" style="max-height: 60px; min-height: 0px; object-fit: contain; overflow: hidden;"></div>
 		</div>
 		<div style="display:flex;flex-direction:column;"><div style="display:block;line-height:1.3;">Username, email or mobile number</div></div>
 	</div>`
 	_, layout := h.loadAt("igloginlogo", html, address)
+	raster := h.rasterize("igloginlogo")
 	if len(layout.Images) == 0 {
 		t.Fatal("the wordmark did not lay out")
 	}
@@ -652,6 +661,30 @@ func TestWebInstagramLoginLogoSpacing(t *testing.T) {
 	}
 	if logo.X < 420 || logo.X > 460 {
 		t.Errorf("wordmark box x=%d, want it centred in the 1000px page (about 440)", logo.X)
+	}
+	// The 4:3 picture paints 120x90 inside the 120x162 box, centred, so the
+	// red pixels start 36px below the top of the page and are 90px tall.
+	redTop, redBottom := int32(-1), int32(-1)
+	bounds := raster.Bounds()
+	for y := 0; y < bounds.Dy(); y++ {
+		for x := 0; x < bounds.Dx(); x++ {
+			c := raster.NRGBAAt(x, y)
+			if c.R > 150 && c.G < 100 && c.B < 100 {
+				if redTop < 0 {
+					redTop = int32(y)
+				}
+				redBottom = int32(y)
+			}
+		}
+	}
+	if redTop < 0 {
+		t.Fatal("the wordmark picture did not paint")
+	}
+	if redTop < 30 || redTop > 42 {
+		t.Errorf("wordmark picture starts at y=%d, want about 36 (24 CSS px of room above it)", redTop)
+	}
+	if band := redBottom - redTop + 1; band < 86 || band > 94 {
+		t.Errorf("wordmark picture band height = %d px, want about 90 (60 CSS px, not stretched)", band)
 	}
 	_, row, ok := headlessFindRun(layout, "Username")
 	if !ok {

@@ -986,6 +986,8 @@ func webImageDimsFromBlock(b webBlock, doc *webDocument, scale float64, contentW
 	// visible shape. The HTML width/height attributes often describe the
 	// source file (a square CNN thumbnail), while CSS crops it into a 16:9
 	// card. Reserving the source ratio instead leaves a huge blank square.
+	// That wrapper already reserves the picture's height in the flow.
+	framed := false
 	if aspect <= 0 && b.Style.WidthPct >= 99 && doc != nil {
 		for i := len(b.Boxes) - 1; i >= 0; i-- {
 			info, ok := doc.Boxes[b.Boxes[i]]
@@ -995,6 +997,25 @@ func webImageDimsFromBlock(b webBlock, doc *webDocument, scale float64, contentW
 			st := info.style
 			if st.AspectRatio > 0 && (st.OverflowX != 0 || st.OverflowY != 0) {
 				aspect = st.AspectRatio
+				framed = true
+				break
+			}
+		}
+	}
+	// A picture inside an aspect-ratio frame that declares the same ratio and
+	// a fixed width (Instagram's 166px 9:16 Explore card wrapper) already has
+	// its height reserved in the flow too. Keep that height; the portrait cap
+	// below still cuts every other picture, including a lone one whose only
+	// ratio is its own CSS aspect-ratio.
+	if aspect > 0 && !framed && doc != nil {
+		for i := len(b.Boxes) - 1; i >= 0; i-- {
+			info, ok := doc.Boxes[b.Boxes[i]]
+			if !ok {
+				continue
+			}
+			st := info.style
+			if st.Width > 0 && st.AspectRatio > 0 && math.Abs(st.AspectRatio-aspect) < 0.01 {
+				framed = true
 				break
 			}
 		}
@@ -1101,17 +1122,20 @@ func webImageDimsFromBlock(b webBlock, doc *webDocument, scale float64, contentW
 	}
 	// A portrait photograph taller than a couple of screens pushes a hundred
 	// blank rows onto a page the reader scrolls through empty. Cap the box
-	// and keep the ratio. A picture with a CSS aspect ratio already has a box
-	// the page reserved for it (a 9:16 Explore card in its aspect-ratio
-	// wrapper): shrinking it to the cap leaves its caption a few blank rows
-	// away and makes the picture narrower than the card.
+	// and keep the ratio. A picture whose height an aspect-ratio frame already
+	// reserves (a 9:16 Explore card in its fixed-width wrapper) keeps its full
+	// height: cutting it to the cap leaves its caption blank rows away and
+	// makes the picture narrower than the card.
 	maxH := contentW * 4 / 3
 	if maxH < 360 {
 		maxH = 360
 	}
-	if h > maxH && aspect <= 0 {
+	if h > maxH && !framed {
 		h = maxH
-		if ratio > 0 {
+		switch {
+		case aspect > 0:
+			w = int32(float64(h) * aspect)
+		case ratio > 0:
 			w = int32(float64(h) / ratio)
 		}
 		if w > contentW {

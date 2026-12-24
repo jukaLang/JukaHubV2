@@ -265,13 +265,24 @@ func pocketNativeLauncherHint(system string) string {
 		return "3DS games play on this handheld through " + pocketNativeAppName + ": " +
 			pluralizeCount(n, "game", "games") + " in Ports → " + pocketNativeAppName + ", ready to start. " +
 			"Build another with " + pocketNativeAppName + "'s kit on a PC, then copy its folder to the card again. " +
-			azaharInstallHint()
+			pocketNativeAzaharHint()
 	}
 	return "3DS games play on this handheld through " + pocketNativeAppName +
 		" (github.com/whovian64/pocket-native): its kit rebuilds your own game dump into a program for this chip. " +
 		"Open Ports → " + pocketNativeAppName + " (3DS) to download the kit and Build games (needs box64 registered with binfmt_misc). " +
 		"The " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
-		azaharInstallHint()
+		pocketNativeAzaharHint()
+}
+
+// pocketNativeAzaharHint is the optional pointer to Azahar's libretro core,
+// which is not offered on a TrimUI handheld (the 3DS route there is Pocket
+// Native), so it stays empty there. On a PC or a non-TrimUI handheld it names
+// the core and where to get it.
+func pocketNativeAzaharHint() string {
+	if IsTrimuiDevice() {
+		return ""
+	}
+	return azaharInstallHint()
 }
 
 // pocketNativeTrimui is IsTrimuiDevice behind a seam, for the plan test: the

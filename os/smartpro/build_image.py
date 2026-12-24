@@ -432,6 +432,43 @@ def patch_dtb_properties(lead: bytearray, package_len: int, patches: list) -> li
         check_package(bytes(lead))
     return applied_all
 
+
+def fdt_node_path(lead: bytes, base: int, target: str) -> str | None:
+    """Full slash path of the first FDT node whose name (unit address stripped)
+    equals target, or None. Used to build a U-Boot 'fdt set' command that works
+    even when the property is absent from the on-disk tree."""
+    total_size = struct.unpack_from(">I", lead, base + 4)[0]
+    off_struct = struct.unpack_from(">I", lead, base + 8)[0]
+    node_stack: list[str] = []
+    pos = base + off_struct
+    limit = base + total_size
+    while pos < limit:
+        token = struct.unpack_from(">I", lead, pos)[0]
+        pos += 4
+        if token == 1:  # FDT_BEGIN_NODE
+            name_end = lead.index(0, pos)
+            name = bytes(lead[pos:name_end]).decode("ascii", "replace")
+            node_stack.append(name)
+            if name.split("@")[0] == target:
+                return "/" + "/".join(n for n in node_stack if n != "")
+            pos = (name_end + 4) & ~3
+            if pos < base + off_struct:
+                pos = base + off_struct
+        elif token == 2:  # FDT_END_NODE
+            if node_stack:
+                node_stack.pop()
+        elif token == 3:  # FDT_PROP
+            length, _ = struct.unpack_from(">II", lead, pos)
+            pos += 8
+            pos = (pos + length + 3) & ~3
+        elif token == 4:  # FDT_NOP
+            continue
+        elif token == 9:  # FDT_END
+            break
+        else:
+            break
+    return None
+
 @dataclass
 class Env:
     data_offset: int
@@ -1349,13 +1386,35 @@ def build_image(args: argparse.Namespace) -> None:
     # asked: marking ehci1/ohci1/sdc1 late without their bring-up modules
     # would leave USB/Wi-Fi down.
     dtb_patches: list[tuple[str, str, bytes]] = []
-    dtb_patches.append(("powerkey", "pmu_powkey_on_time", struct.pack(">I", 0)))
+    # PMIC tap-to-power-on is NOT done as an in-place DTB property edit: the
+    # property is optional and often absent on disk, so a same-size edit would
+    # silently no-op. It is applied at boot by the U-Boot 'fdt set' injected
+    # into the card's environment (preboot), which creates the property.
     if getattr(args, "defer_dt_nodes", False):
         dtb_patches.append(("ehci1", "status", b"late\0"))
         dtb_patches.append(("ohci1", "status", b"late\0"))
         dtb_patches.append(("sdc1", "status", b"late\0"))
     dtb_applied = patch_dtb_properties(lead, package["length"], dtb_patches)
     package = check_package(bytes(lead))
+    # Discover the powerkey node's full path for the runtime fdt set. Deferred
+    # nodes (ehci1/ohci1/sdc1) keep their build-time status=late edit, which
+    # only works when their bring-up modules (a133_late_usb.ko, a133_late_sdc1.ko)
+    # are present at boot; without them USB/Wi-Fi stay down (see README).
+    pmic_path = None
+    pos = PACKAGE_OFFSET
+    limit = PACKAGE_OFFSET + package["length"]
+    while True:
+        at = bytes(lead).find(b"\xd0\x0d\xfe\xed", pos, limit)
+        if at < 0:
+            break
+        total_size = struct.unpack_from(">I", lead, at + 4)[0]
+        if total_size < 64 or at + total_size > limit:
+            break
+        found = fdt_node_path(bytes(lead), at, "powerkey")
+        if found is not None:
+            pmic_path = found
+            break
+        pos = at + total_size
     patched_lead_sha = hashlib.sha256(bytes(lead)).hexdigest()
     lead = bytes(lead)
     if package["panel"] is not None and not experimental:
@@ -1413,7 +1472,7 @@ def build_image(args: argparse.Namespace) -> None:
         need(config is not None and "CONFIG_BLK_DEV_INITRD=y" in config.splitlines() and
              "CONFIG_RD_GZIP=y" in config.splitlines(),
              "the stock kernel cannot start a gzip SD initramfs")
-    boot_extra = extra + (("rdinit=/rdinit",) if sdinit is not None else ())
+    boot_extra = extra + SPEEDER_CMDLINE_ARGS + (("rdinit=/rdinit",) if sdinit is not None else ())
 
     with tempfile.TemporaryDirectory(prefix="jukahub-smartpro-") as tmp:
         work = Path(tmp)
@@ -1455,6 +1514,18 @@ def build_image(args: argparse.Namespace) -> None:
                     raise
                 env_control_proven = False
             new_env = rewrite_env(env, new_root.partuuid, root_fs, board_lpj(facts), init_path, boot_extra)
+            # PMIC tap-to-power-on: create pmu_powkey_on_time at boot via U-Boot's
+            # fdt set, since the property is optional and often absent on disk.
+            if pmic_path is not None:
+                preboot_cmd = (f"fdt addr ${{fdtcontroladdr}}; "
+                               f"fdt set {pmic_path} pmu_powkey_on_time <0>")
+                values = dict(new_env.values)
+                names = list(new_env.names)
+                existing = values.get("preboot", "")
+                values["preboot"] = ((existing + "; ") if existing else "") + preboot_cmd
+                if "preboot" not in names:
+                    names = names + ["preboot"]
+                new_env = replace(new_env, names=names, values=values)
             cmdline_bytes = max(cmdline_bytes, check_cmdline_length(env, new_env, cmdline, boot_extra))
             envs[part.name] = env_bytes(new_env, raw)
         need(bool(envs), "no U-Boot environment to point at the card")
@@ -1517,6 +1588,14 @@ def build_image(args: argparse.Namespace) -> None:
         "root_partuuid": new_root.partuuid,
         "card_filesystem": data_fs,
         "boot_package_checksum_ok": package["checksum_ok"],
+        "lead_sha256_before": original_lead_sha,
+        "lead_sha256_after": patched_lead_sha,
+        "boot0_serial_off": boot0_patch,
+        "pmic_tap_to_power_on": {"node_path": pmic_path,
+                                 "runtime_fdt_set_injected": pmic_path is not None},
+        "speeder_cmdline_args": list(SPEEDER_CMDLINE_ARGS),
+        "dtb_patches_applied": dtb_applied,
+        "deferred_dt_nodes": bool(getattr(args, "defer_dt_nodes", False)),
         "boot_image_ramdisk_dropped": boot_info["ramdisk_size"] > 0 and sdinit is None,
         "stock_boot_image_ramdisk_replaced": boot_info["ramdisk_size"] > 0 and sdinit is not None,
         "boot_image_sd_initramfs": sdinit is not None,
@@ -1550,6 +1629,14 @@ def build_image(args: argparse.Namespace) -> None:
             print("note: this firmware rewrites root= at boot; SD boot still needs a hardware test")
     if extra:
         print("kernel arguments added: " + " ".join(extra))
+    print("speeder-upper phase 1 (card chain only): boot0 serial off = "
+          + str(boot0_patch["applied"]) + ", DTB patches = " + (", ".join(dtb_applied) or "none")
+          + ", PMIC tap-to-power-on runtime fdt set = " + str(pmic_path is not None))
+    if pmic_path is not None:
+        print("note: PMIC tap-to-power-on is applied at boot via U-Boot 'fdt set' "
+              "(the on-disk property is optional and often absent)")
+    if dtb_applied:
+        print("note: the boot package's checksum was recomputed for the DTB patches")
     print("daemons started at boot: " + (", ".join(line.rsplit("|", 1)[1] for line in plan["daemons"]) or "none"))
     if plan["processes_not_started"]:
         print("stock processes NOT started (add with --start-daemon NAME if the hardware needs one): "
@@ -1601,6 +1688,8 @@ def verify_image(raw: Path, lead: bytes, boot0_len: int, package_len: int, parts
     need(head[PACKAGE_OFFSET:PACKAGE_OFFSET + package_len] ==
          lead[PACKAGE_OFFSET:PACKAGE_OFFSET + package_len], "the boot package was not written intact")
     check_boot0(head)
+    pkg = check_package(head)
+    need(pkg["checksum_ok"], "the boot package checksum does not match after the build")
     gpt = parse_gpt(head)
     need([(p.index, p.name, p.first, p.last) for p in gpt.parts] ==
          [(p.index, p.name, p.first, p.last) for p in parts], "the written GPT differs from the plan")
@@ -1644,6 +1733,11 @@ def main() -> int:
     parser.add_argument("--experimental-model", action="store_true",
                         help="accept a board dump from another model than the Smart Pro (TG5040); "
                              "development only, its boot chain is unverified")
+    parser.add_argument("--defer-dt-nodes", action="store_true",
+                        help="mark ehci1/ohci1/sdc1 as status=late in the card's device tree "
+                             "(experimental: needs the late bring-up modules a133_late_usb.ko and "
+                             "a133_late_sdc1.ko to start them afterwards; without those modules "
+                             "USB and Wi-Fi stay down; off by default)")
     args = parser.parse_args()
     try:
         build_image(args)

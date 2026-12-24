@@ -186,7 +186,10 @@ func applyThemeConsoleLook(p ThemePreset) {
 	l.carousel = normalizeCarouselStyle(p.CarouselStyle)
 	l.switchHome = homeIsSwitchHomeStyle(p.CarouselStyle)
 	l.library = homeIsLibraryStyle(p.CarouselStyle)
-	homeTileRadius = homeTileRadiusDefault
+	homeTileRadius = themeChrome.tileRadius
+	if homeTileRadius <= 0 {
+		homeTileRadius = homeTileRadiusDefault
+	}
 	if p.TileRadius > 0 {
 		homeTileRadius = min32(max32(p.TileRadius, 2), homeTileRadiusMax)
 	}

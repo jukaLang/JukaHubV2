@@ -76,6 +76,10 @@ type themeFile struct {
 	// ConsoleAccents maps console names to #rrggbb accents for the Games
 	// library (consoleaccents.go). Optional.
 	ConsoleAccents map[string]string `json:"consoleAccents,omitempty"`
+	// Font and Style give a theme its own typeface and surface recipe beyond
+	// its palette (themefont.go, themechrome.go). Both optional.
+	Font  string `json:"font,omitempty"`
+	Style string `json:"style,omitempty"`
 }
 
 // toPreset validates every colour and converts the file into a ThemePreset.
@@ -112,6 +116,14 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 	if f.TileRadius < 0 || f.TileRadius > homeTileRadiusMax {
 		return ThemePreset{}, fmt.Errorf("tileRadius: %d is not 0..%d", f.TileRadius, homeTileRadiusMax)
 	}
+	font := uiFontNormalize(f.Font)
+	if !themeFontValid(font) {
+		return ThemePreset{}, fmt.Errorf("font: %q is not a font id or file:<name>.ttf", f.Font)
+	}
+	style := strings.ToLower(strings.TrimSpace(f.Style))
+	if !themeChromeValid(style) {
+		return ThemePreset{}, fmt.Errorf("style: %q is not a known surface style", f.Style)
+	}
 	var consoleAccents map[string]string
 	if len(f.ConsoleAccents) > 0 {
 		consoleAccents = make(map[string]string, len(f.ConsoleAccents))
@@ -146,6 +158,8 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 		FocusRing:      f.FocusRing,
 		FocusRing2:     f.FocusRing2,
 		ConsoleAccents: consoleAccents,
+		Font:           font,
+		Style:          style,
 		Background:     f.Background,
 		ButtonColor:    f.ButtonColor,
 		LabelColor:     f.LabelColor,

@@ -568,7 +568,8 @@ func homeTabsResolve(c *Config, ref, title string) (homeTabItem, bool) {
 		name := strings.TrimPrefix(ref, homeTabRefSystem)
 		for _, system := range homeTabsLibrary().Systems {
 			if system.Name == name {
-				return homeTabsConsoleItem(system, homeTabsPlayable(name)), true
+				playable := homeTabsPlayable(name) || azaharIsSystem(name)
+				return homeTabsConsoleItem(system, playable), true
 			}
 		}
 		for _, r := range homeTabsLib.runnable {

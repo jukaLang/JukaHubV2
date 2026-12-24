@@ -477,6 +477,11 @@ func ApplyThemeColors(p ThemePreset) {
 	// Derive soft sheen colors so cards and panels share one highlight look.
 	surfaceHighlightColor = sdl.Color{R: 255, G: 255, B: 255, A: 14}
 	topSheenColor = sdl.Color{R: 255, G: 255, B: 255, A: 12}
+	// A theme's style and typeface travel with its palette, so picking a style
+	// changes surfaces and lettering as well as colour (themefont.go,
+	// themechrome.go). Presets without one keep the shipped glass and Inter.
+	applyThemeChrome(p.Style)
+	uiFontThemeSet(p.Font)
 	// The console look (tile radius, focus ring, carousel style) travels with
 	// the palette; a preset without one puts the shipped look back.
 	applyThemeConsoleLook(p)

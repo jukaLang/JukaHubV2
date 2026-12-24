@@ -56,6 +56,16 @@ type ThemePreset struct {
 	// and focus rings to the accent of the console under the focus
 	// (consoleaccents.go). Empty keeps the theme accent everywhere.
 	ConsoleAccents map[string]string
+	// Font is an optional uiFontCatalog id (or "file:<name>") the theme draws
+	// in when the owner has not picked a font of their own. It is installed on
+	// demand through the same downloader as Settings → Display → Font
+	// (themefont.go); empty keeps Inter.
+	Font string
+	// Style is the surface recipe (themechrome.go): "flat", "outlined",
+	// "terminal", "paper" or "elevated", with "" / "glass" for the shipped
+	// frosted-pane look. It changes fill/edge strength, ring weight and corner
+	// roundness, not just colour.
+	Style string
 
 	Background    string
 	ButtonColor   string
@@ -1920,6 +1930,8 @@ func init() {
 	}
 	// The classic consoles' palettes and conversions (themes_retro.go).
 	registerRetroThemes()
+	// Fonts and surface recipes for the distinctive styles and moods.
+	applyThemeLookProfiles()
 }
 
 // GetThemePreset returns a theme preset by name, or the dark preset if not found.
@@ -2157,6 +2169,9 @@ func applyThemePreset(config *Config, presetName string, notify bool) {
 		}
 		if wallpaper != "" {
 			message += " · " + wallpaper + " wallpaper"
+		}
+		if preset.Font != "" && uiFontChoice() == "" {
+			message += " · " + themeFontName(preset.Font)
 		}
 		showToast(message, ToastInfo())
 	}

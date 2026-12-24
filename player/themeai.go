@@ -74,6 +74,8 @@ type themeAISpec struct {
 	FocusRing2     string            `json:"focusRing2"`
 	TextScale      *int              `json:"textScale"`
 	BubbleStyle    string            `json:"bubbleStyle"`
+	Font           string            `json:"font"`
+	Style          string            `json:"style"`
 	// Relative changes to the current palette, in percent (-100..100):
 	// brighten moves the background and surfaces lighter (+) or darker (-),
 	// saturate adds or removes colour, warmth shifts warm (+) or cool (-), and
@@ -123,7 +125,9 @@ func themeAISystemPrompt() string {
 	b.WriteString(`consoleAccents (optional object, for example {"SNES":"#8f6bff","PlayStation":"#3b82f6"}), `)
 	b.WriteString(`brighten, saturate, warmth, contrast (whole numbers -100..100 for relative changes to the current palette), `)
 	b.WriteString(`layout ("tabs","dashboard","grid","carousel","widgets"), carousel ("hub","ps4","ps1","ps2","ps3","psp","ios","android","strip","switch","text","library"), `)
-	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), bubbleStyle ("rounded", "square", "soft", "pill"), reset (true restores the default theme). `)
+	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), bubbleStyle ("rounded", "square", "soft", "pill"), `)
+	b.WriteString(`font ("inter", "atkinson", "poppins", "kanit", "sharetechmono", "vt323", "silkscreen", "pressstart", "comicneue"; downloaded on demand when not installed), `)
+	b.WriteString(`style ("glass", "flat", "outlined", "terminal", "paper", "elevated" — the surface recipe, not a colour), reset (true restores the default theme). `)
 	b.WriteString("For a mood or description such as cozy, pastel, neon, space or retro, design a whole readable palette (background, surface, text, accent and glow) instead of only picking a preset. ")
 	b.WriteString("Leave out anything the user did not ask to change; to change many things at once, set every key the user asks for in one answer. ")
 	b.WriteString("A bare theme object without the reply wrapper is also accepted. ")
@@ -327,7 +331,7 @@ func themeAISpecHasChange(t themeAISpec) bool {
 		t.Text, t.TextSecondary, t.TextTertiary, t.Accent, t.Focus, t.Button, t.Label, t.Input,
 		t.BorderSubtle, t.BorderDefault, t.BorderFocus, t.Bloom, t.Bloom2,
 		t.Success, t.Warning, t.Danger, t.Info, t.Overlay, t.Wallpaper,
-		t.Layout, t.Carousel, t.FocusRing, t.FocusRing2,
+		t.Layout, t.Carousel, t.FocusRing, t.FocusRing2, t.Font, t.Style,
 	} {
 		if strings.TrimSpace(v) != "" {
 			return true
@@ -1084,6 +1088,47 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		recognised = true
 	}
 
+	// Typeface and surface recipe. Both travel with the AI theme file.
+	fonts := []struct {
+		words []string
+		id    string
+	}{
+		{[]string{"atkinson", "hyperlegible", "legible font", "readable font", "accessibility font"}, "atkinson"},
+		{[]string{"poppins", "rounded font", "geometric font", "round letters"}, "poppins"},
+		{[]string{"kanit", "sporty font", "console font"}, "kanit"},
+		{[]string{"share tech mono", "sharetechmono", "monospace", "mono font", "tech font"}, "sharetechmono"},
+		{[]string{"vt323", "crt font", "terminal font", "phosphor font"}, "vt323"},
+		{[]string{"silkscreen", "small pixel font", "tiny pixel letters"}, "silkscreen"},
+		{[]string{"press start", "pressstart", "8-bit font", "8 bit font", "arcade font", "pixel font"}, "pressstart"},
+		{[]string{"comic", "handwritten font", "playful font"}, "comicneue"},
+		{[]string{"inter font", "default font"}, "inter"},
+	}
+	for _, f := range fonts {
+		if themeAIHasWord(q, f.words...) {
+			spec.Font = f.id
+			recognised = true
+			break
+		}
+	}
+	chromeStyles := []struct {
+		words []string
+		id    string
+	}{
+		{[]string{"flat style", "flat surfaces", "flat cards", "minimal chrome"}, "flat"},
+		{[]string{"outlined style", "outline style", "outlined cards", "crisp borders"}, "outlined"},
+		{[]string{"terminal style", "crt style", "phosphor style"}, "terminal"},
+		{[]string{"paper style", "editorial style", "print style"}, "paper"},
+		{[]string{"elevated style", "plush cards", "soft elevated"}, "elevated"},
+		{[]string{"glass style", "frosted glass", "liquid glass"}, "glass"},
+	}
+	for _, s := range chromeStyles {
+		if themeAIHasWord(q, s.words...) {
+			spec.Style = s.id
+			recognised = true
+			break
+		}
+	}
+
 	// Text size: an exact number wins, then common words.
 	if m := themeAITextScalePattern.FindStringSubmatch(q); len(m) > 1 {
 		if n, err := strconv.Atoi(m[1]); err == nil {
@@ -1404,6 +1449,8 @@ func themeFileFromPreset(p ThemePreset, name string) themeFile {
 		FocusRing:      p.FocusRing,
 		FocusRing2:     p.FocusRing2,
 		ConsoleAccents: accents,
+		Font:           p.Font,
+		Style:          p.Style,
 	}
 }
 
@@ -1794,6 +1841,12 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if ring2 := themeAIHexNormalize(spec.FocusRing2); ring2 != "" {
 		file.FocusRing2 = ring2
 	}
+	if font := uiFontNormalize(spec.Font); themeFontValid(font) {
+		file.Font = font
+	}
+	if style := strings.ToLower(strings.TrimSpace(spec.Style)); themeChromeValid(style) {
+		file.Style = style
+	}
 	accentCount := 0
 	if len(spec.ConsoleAccents) > 0 {
 		if file.ConsoleAccents == nil {
@@ -1874,6 +1927,12 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	}
 	if spec.Layout != "" {
 		parts = append(parts, "layout "+homeArrangementLabel(normalizeHomeArrangement(spec.Layout)))
+	}
+	if file.Font != "" && base.Font != file.Font {
+		parts = append(parts, "font "+themeFontName(file.Font))
+	}
+	if file.Style != "" && base.Style != file.Style {
+		parts = append(parts, file.Style+" surfaces")
 	}
 	if spec.TextScale != nil {
 		parts = append(parts, "text "+strconv.Itoa(clampInt(*spec.TextScale, 85, 145))+"%")

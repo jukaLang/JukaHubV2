@@ -171,7 +171,11 @@ func coreTrimuiMisfit(core, crc string) string {
 		// Azahar's libretro core is JukaHub's own build for this chip in the
 		// cores-aarch64 release (native/build-cores.sh); installing it makes the
 		// 3DS shelf playable (azahar_handheld.go). It is not a desktop console's
-		// core to refuse here.
+		// core to refuse here — except on a TrimUI handheld, where the 3DS route
+		// is Pocket Native, so Azahar is not offered.
+		if IsTrimuiDevice() {
+			return "3DS games play as Pocket Native builds on this handheld"
+		}
 		return ""
 	case coreTrimuiPS2Others[core]:
 		return "PS2 games play in ARMSX2 here; this core needs far more CPU, or an x86-64 one"

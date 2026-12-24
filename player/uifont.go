@@ -412,12 +412,13 @@ func uiFontInstalled(e uiFontEntry) (bool, int64) {
 // asks (homeUIFontForRole), so the resolution is computed once per change.
 var uiFontState struct {
 	sync.Mutex
-	choice   string
-	resolved bool
-	regular  string
-	bold     string
-	scale    float64
-	logged   string // the missing choice already logged
+	choice      string // the owner's explicit pick in Settings → Display → Font
+	themeChoice string // the active theme's face, used while choice is empty
+	resolved    bool
+	regular     string
+	bold        string
+	scale       float64
+	logged      string // the missing choice already logged
 	// lang is the interface language the resolution was made for; a change
 	// resolves again (a face may not draw the new one).
 	lang string
@@ -484,11 +485,44 @@ func uiFontSetChoice(choice string) {
 	uiFontState.Unlock()
 }
 
-// uiFontChoice is the stored choice, "" for Inter.
+// uiFontChoice is the stored choice, "" for following the theme's font (or
+// Inter when the theme asks for none).
 func uiFontChoice() string {
 	uiFontState.Lock()
 	defer uiFontState.Unlock()
 	return uiFontState.choice
+}
+
+// uiFontThemeSet installs the active theme's font. An explicit pick in Settings
+// still wins; this only takes effect while choice is empty. Called from
+// ApplyThemeColors whenever a theme changes, at startup and on every switch.
+// A catalogue face the theme asks for is downloaded on demand the same way the
+// Font row does (themefont.go).
+func uiFontThemeSet(choice string) {
+	choice = uiFontNormalize(choice)
+	uiFontState.Lock()
+	changed := uiFontState.themeChoice != choice
+	uiFontState.themeChoice = choice
+	uiFontState.resolved = false
+	uiFontState.logged = ""
+	uiFontState.gen++
+	gen := uiFontState.gen
+	explicit := uiFontState.choice
+	uiFontState.Unlock()
+	if changed {
+		a11yRefreshFonts()
+		fontStyleCache = make(map[string]*ttf.Font)
+	}
+	uiFontThemeEnsure(choice, explicit, gen)
+}
+
+// uiFontActiveChoiceLocked is the choice to resolve: the owner's pick when
+// there is one, otherwise the active theme's face. The caller holds the lock.
+func uiFontActiveChoiceLocked() string {
+	if uiFontState.choice != "" {
+		return uiFontState.choice
+	}
+	return uiFontState.themeChoice
 }
 
 // uiFontResolveLocked turns the choice into files. The caller holds the lock.
@@ -500,7 +534,7 @@ func uiFontResolveLocked() {
 	uiFontState.lang = uiLanguageCode()
 	uiFontState.regular, uiFontState.bold, uiFontState.scale = "", "", 1
 	uiFontState.fallback = ""
-	choice := uiFontState.choice
+	choice := uiFontActiveChoiceLocked()
 	if choice == "" {
 		return
 	}
@@ -640,7 +674,7 @@ func uiFontLanguageRefusal(choice string) string {
 func uiFontFile() string {
 	uiFontState.Lock()
 	defer uiFontState.Unlock()
-	if uiFontState.choice == "" {
+	if uiFontActiveChoiceLocked() == "" {
 		return ""
 	}
 	if uiFontState.resolved && uiFontState.lang != uiLanguageCode() {
@@ -664,7 +698,7 @@ func uiFontFile() string {
 func uiFontScaledSize(path string, size int) int {
 	uiFontState.Lock()
 	defer uiFontState.Unlock()
-	if uiFontState.choice == "" || !uiFontState.resolved || path == "" {
+	if uiFontActiveChoiceLocked() == "" || !uiFontState.resolved || path == "" {
 		return size
 	}
 	if path != uiFontState.regular && path != uiFontState.bold {
@@ -704,17 +738,20 @@ func uiFontChoiceName(choice string) string {
 // what the screen draws: "Inter (Lato missing)", or "" when it is.
 func uiFontFallbackNote() string {
 	uiFontState.Lock()
-	if uiFontState.choice != "" && uiFontState.resolved && uiFontState.lang != uiLanguageCode() {
+	if uiFontActiveChoiceLocked() != "" && uiFontState.resolved && uiFontState.lang != uiLanguageCode() {
 		uiFontState.resolved = false
 	}
 	uiFontResolveLocked()
-	choice, why := uiFontState.choice, uiFontState.fallback
+	choice, why, theme := uiFontActiveChoiceLocked(), uiFontState.fallback, uiFontState.choice == ""
 	uiFontState.Unlock()
 	switch {
 	case choice == "" || why == "":
 		return ""
 	case why == "letters":
 		return "Inter (" + uiFontChoiceName(choice) + " lacks these letters)"
+	}
+	if theme {
+		return "Inter (theme's " + uiFontChoiceName(choice) + " missing)"
 	}
 	return "Inter (" + uiFontChoiceName(choice) + " missing)"
 }

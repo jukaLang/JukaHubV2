@@ -333,6 +333,38 @@ most:
    the hardware needs can stop the card from booting: the handheld itself is
    not touched, so take the card out, or write the image again without it.
 
+## Speeder-upper phase 1 (experimental, card chain only)
+
+The image can carry a port of the [Startup Speeder Upper](https://github.com/pvaibhav/nextui-startup-speeder-upper-pak)
+phase-1 tweaks on the card's copied boot chain only. Nothing is written to the
+internal eMMC; taking the card out boots the stock system. Phase 2 (internal
+storage writes, watchdog/latch/escape hatch) is not implemented.
+
+What is applied:
+
+- **boot0 serial off**: header byte 0x34 from 8 to 0 in the primary boot0 only
+  (sector 16); the backup (sector 256) is never touched. The checksum is
+  recomputed and re-verified.
+- **Kernel command line**: `SPEEDER_CMDLINE_ARGS` (`rcupdate.rcu_expedited=1`,
+  `rcupdate.rcu_normal_after_boot=1`, `brd.rd_nr=1`, `slub_debug=-`, `panic=5`)
+  are appended to every card boot command line.
+- **PMIC tap-to-power-on**: applied solely at boot via a U-Boot `fdt set`
+  injected into the card's environment (`preboot`), which creates
+  `pmu_powkey_on_time = <0>` on the `powerkey@0` node. The stock
+  `axp20x-pek` driver then writes 128 ms instead of 1000 ms to AXP2202 REG
+  0x26H bits 1:0. The on-disk property is optional and often absent, so no
+  best-effort in-place DTB edit is attempted; the property is created at boot.
+  The node path is discovered at build time and recorded in `.build.json`.
+- **Deferred DT nodes** (`--defer-dt-nodes`, off by default): marks `ehci1`,
+  `ohci1` and `sdc1` as `status = "late"` in the card's device tree. **Bring-up
+  requirement**: these nodes are only brought up later by the speeder-upper's
+  late modules `a133_late_usb.ko` and `a133_late_sdc1.ko`. This image does not
+  ship those modules, so enabling `--defer-dt-nodes` without arranging their
+  late loading leaves USB and Wi-Fi down. It is experimental and off by default.
+
+The `.build.json` records `boot0_serial_off`, `dtb_patches_applied`,
+`pmic_tap_to_power_on` and `deferred_dt_nodes`.
+
 ## Release gate
 
 The first boots belong on a Smart Pro with a serial console on its RX/TX/GND

@@ -82,6 +82,7 @@ func glassA(alpha uint8) sdl.Color {
 		}
 		alpha = uint8(boosted)
 	}
+	alpha = themeChromeAlpha(alpha, false)
 	if a11y.reduceTransparency {
 		// Blend the ink into the backdrop at the token's own weight and return
 		// an opaque colour. This keeps the token's hierarchy — a 13/255 tile is
@@ -162,17 +163,17 @@ func glassFill() sdl.Color        { return glassA(glassOpacityA(13)) }
 func glassFillHover() sdl.Color   { return glassA(glassOpacityA(17)) }
 func glassFillFocus() sdl.Color   { return glassA(glassOpacityA(20)) }
 func glassFillPressed() sdl.Color { return glassA(glassOpacityA(26)) }
-func glassEdge() sdl.Color        { return glassA(20) }
-func glassEdgeHover() sdl.Color   { return glassA(40) }
+func glassEdge() sdl.Color        { return themeChromeEdgeInk(20) }
+func glassEdgeHover() sdl.Color   { return themeChromeEdgeInk(40) }
 
 // glassChipFill / glassChipEdge / glassChipInk are Home's footer badge: the
 // button name in a small glass pill.
 func glassChipFill() sdl.Color { return glassA(16) }
-func glassChipEdge() sdl.Color { return glassA(45) }
+func glassChipEdge() sdl.Color { return themeChromeEdgeInk(45) }
 func glassChipInk() sdl.Color  { return glassA(210) }
 
 // glassHairline is a divider or track line.
-func glassHairline() sdl.Color { return glassA(16) }
+func glassHairline() sdl.Color { return themeChromeEdgeInk(16) }
 
 // glassSheetFill is an overlay card's surface: the colour a Home tile has over
 // the backdrop, made opaque. A translucent card over a dimmed screen let the
@@ -200,7 +201,7 @@ func glassRaisedFill() sdl.Color {
 }
 
 // glassSheetEdge is the hairline around an overlay card.
-func glassSheetEdge() sdl.Color { return glassA(26) }
+func glassSheetEdge() sdl.Color { return themeChromeEdgeInk(26) }
 
 // glassFooterFill is the scene footer band: Home's black wash over the
 // backdrop, made opaque so a list scrolled under it cannot show through.
@@ -468,7 +469,7 @@ func drawGlassFocusRingInk(renderer *sdl.Renderer, rect sdl.Rect, radius int32, 
 	// On Home the ring glides between controls (homefocusglide.go); elsewhere
 	// apply returns rect. The shape stays keyed to rect's size, so the cache
 	// gains no entry per frame of the move.
-	strokeRoundedRectAt(renderer, rect, homeFocusGlide.apply(rect), radius, glassFocusRingWidth, ink)
+	strokeRoundedRectAt(renderer, rect, homeFocusGlide.apply(rect), radius, themeFocusRingWidth(), ink)
 }
 
 // drawGlassFocusHalo rings a control the D-pad stands on just outside it, in
@@ -500,6 +501,7 @@ func drawGlassSurface(renderer *sdl.Renderer, rect sdl.Rect, radius int32, st gl
 	if renderer == nil || rect.W <= 0 || rect.H <= 0 {
 		return
 	}
+	radius = themeChromeRadius(radius)
 	// Settings → Display & theme → Glass: Realistic (glass_real.go).
 	if glassRealSurface(renderer, rect, radius, st) {
 		return
@@ -534,9 +536,9 @@ func drawGlassSurface(renderer *sdl.Renderer, rect sdl.Rect, radius int32, st gl
 // header-sized, the control radius otherwise.
 func glassButtonRadius(h int32) int32 {
 	if h <= 40 {
-		return h / 2
+		return themeChromeRadius(h / 2)
 	}
-	return glassControlRadius
+	return themeChromeRadius(glassControlRadius)
 }
 
 // drawGlassText draws a label with whichever text path the caller can use:

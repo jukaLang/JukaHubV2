@@ -262,6 +262,15 @@ func homeTabsSystemPlayable(system string) bool {
 			return true
 		}
 	}
+	// A 3DS shelf opens its game list like any other console: a game with a
+	// Pocket Native build starts that build, one with an installed Azahar core
+	// starts in RetroArch, and one with neither shows how to add it. The
+	// console is therefore not treated as a desktop-only "install an emulator"
+	// tile (homeTabsOfferInstall), which would open the Emulators page and a
+	// toast instead of the games.
+	if azaharIsSystem(system) {
+		return true
+	}
 	return resolveGameLauncher(system) != ""
 }
 
@@ -743,7 +752,11 @@ func homeTabsConsoles(c *Config) []homeTabItem {
 	})
 	out := make([]homeTabItem, 0, len(list))
 	for _, e := range list {
-		out = append(out, homeTabsConsoleItem(e.system, len(e.system.Games) == 0 || homeTabsPlayable(e.system.Name)))
+		// A 3DS shelf opens its game list on every handheld, even before the
+	// launcher check has run, so it never behaves as an "install an
+	// emulator" tile (homeTabsOfferInstall).
+	playable := len(e.system.Games) == 0 || homeTabsPlayable(e.system.Name) || azaharIsSystem(e.system.Name)
+	out = append(out, homeTabsConsoleItem(e.system, playable))
 	}
 	return out
 }

@@ -107,6 +107,12 @@ func azaharIsSystem(system string) bool {
 // route (emu_azahar.go); a RetroArch core there plays the games too, and the
 // core's own entry is what starts them.
 func azaharPlaysHere() bool {
+	// On a TrimUI handheld the 3DS route is Pocket Native, not Azahar: the
+	// core is not offered or installed there, so the shelf is never playable
+	// through it (coretrimui.go refuses the core on TrimUI).
+	if IsTrimuiDevice() {
+		return false
+	}
 	return azaharCorePath() != ""
 }
 

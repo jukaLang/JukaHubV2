@@ -138,6 +138,42 @@ func TestBrowserHeadlessEmptyBoxWithoutSizeStaysATightNoOp(t *testing.T) {
 	}
 }
 
+// TestBrowserHeadlessPortraitImageCap pins both sides of the portrait height
+// cap: a tall picture with no CSS frame is cut to the page-width cap and keeps
+// its shape, and a lone picture with its own CSS aspect-ratio is cut the same
+// way (not left to add hundreds of rows). A picture inside a fixed-width
+// aspect-ratio frame keeps its frame's height; the Explore card test covers
+// that case (TestWebSideScrollerCardsKeepBoxWidthAndCaption).
+func TestBrowserHeadlessPortraitImageCap(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>body{margin:0}</style>
+	<img width="300" height="900" src="a.jpg" alt="natural">
+	<img style="width:400px;aspect-ratio:1/10" src="b.jpg" alt="aspect">`
+	_, layout := h.load("portrait-cap", html)
+	if len(layout.Images) != 2 {
+		t.Fatalf("want 2 image boxes, got %d: %+v", len(layout.Images), layout.Images)
+	}
+	natural, cssAspect := layout.Images[0].Rect, layout.Images[1].Rect
+	if natural.H > 1500 || natural.W > 500 {
+		t.Errorf("natural 300x900 picture was not capped: %+v", natural)
+	}
+	if natural.H < 900 || natural.W < 280 {
+		t.Errorf("natural 300x900 picture was capped too far: %+v", natural)
+	}
+	if ratio := float64(natural.W) / float64(natural.H); ratio < 0.3 || ratio > 0.37 {
+		t.Errorf("capped natural picture lost its 1:3 shape: %+v", natural)
+	}
+	if cssAspect.H > 1500 {
+		t.Errorf("lone 1:10 CSS aspect-ratio picture was not capped: %+v", cssAspect)
+	}
+	if cssAspect.H < 900 || cssAspect.W < 100 {
+		t.Errorf("lone 1:10 CSS aspect-ratio picture was capped too far: %+v", cssAspect)
+	}
+	if ratio := float64(cssAspect.W) / float64(cssAspect.H); ratio < 0.085 || ratio > 0.115 {
+		t.Errorf("capped CSS aspect-ratio picture lost its 1:10 shape: %+v", cssAspect)
+	}
+}
+
 // headlessBoxRect returns the painted rectangle of the first box whose own
 // style background is want, or a zero rect when no such box painted.
 func headlessBoxRect(doc *webDocument, layout *webLayout, want sdl.Color) sdl.Rect {

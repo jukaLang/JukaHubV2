@@ -103,26 +103,29 @@ func TestWebRowInsideSideScrollerWrapsToLines(t *testing.T) {
 }
 
 // TestWebSideScrollerCardsKeepBoxWidthAndCaption covers Instagram's Explore
-// cards: a sideways scroller of fixed 166px cards whose thumbnail wrapper has
-// aspect-ratio 9/16. Every card keeps the wrapper's width (not the title's),
-// the tall thumbnail fills the card instead of being cut to the portrait cap
-// (which left three blank rows above the caption), and the caption starts
-// right under the picture.
+// cards: a sideways scroller whose flex items are wrappers around a 166px card
+// with an 8px end margin; the card column wraps a 166px 9:16 thumbnail
+// wrapper. Every card keeps that wrapper's width (not the title's), the item
+// pitch is the wrapper's 166 CSS px, the thumbnails fill the 158px content box
+// (so they sit 8 CSS px apart), the tall picture keeps the wrapper's height
+// instead of being cut to the 360px portrait cap (which made it narrower and
+// left three blank rows above the caption), and the caption starts right
+// under the picture.
 func TestWebSideScrollerCardsKeepBoxWidthAndCaption(t *testing.T) {
 	h := newHeadlessBrowser(t)
 	html := `<style>
 		body{margin:0;font-size:16px;line-height:1.5}
 		.scroller{overflow-x:auto;overflow-y:hidden;width:auto;padding:8px}
-		.cards{display:flex;flex-direction:row;gap:8px;position:relative}
-		.card{flex-shrink:0;width:166px;margin-right:8px}
+		.cards{display:flex;flex-direction:row;position:relative}
+		.card{width:166px;margin-right:8px}
 		.media{width:166px;aspect-ratio:9/16;background:#dddddd;overflow:hidden;position:relative}
 		.media img{width:166px;aspect-ratio:9/16;object-fit:cover}
 		.body{padding-top:4px}
 	</style>
 	<div class="scroller"><div class="cards">
-		<div class="card"><div class="media"><img width="166" src="a.jpg" alt="A"></div><div class="body"><div>A much longer caption title here</div><div>25 posts</div></div></div>
-		<div class="card"><div class="media"><img width="166" src="b.jpg" alt="B"></div><div class="body"><div>Short</div><div>25 posts</div></div></div>
-		<div class="card"><div class="media"><img width="166" src="c.jpg" alt="C"></div><div class="body"><div>Third caption</div><div>25 posts</div></div></div>
+		<div class="item"><div class="card"><div class="media"><img width="166" src="a.jpg" alt="A"></div><div class="body"><div>A much longer caption title here</div><div>25 posts</div></div></div></div>
+		<div class="item"><div class="card"><div class="media"><img width="166" src="b.jpg" alt="B"></div><div class="body"><div>Short</div><div>25 posts</div></div></div></div>
+		<div class="item"><div class="card"><div class="media"><img width="166" src="c.jpg" alt="C"></div><div class="body"><div>Third caption</div><div>25 posts</div></div></div></div>
 	</div></div>`
 	_, layout := h.load("scrollrowcards", html)
 	if len(layout.Images) != 3 {
@@ -131,17 +134,25 @@ func TestWebSideScrollerCardsKeepBoxWidthAndCaption(t *testing.T) {
 	imgs := append([]webImagePos(nil), layout.Images...)
 	sort.Slice(imgs, func(i, j int) bool { return imgs[i].Rect.X < imgs[j].Rect.X })
 	scale := layout.BaseSize / 16
-	wantW := int32(math.Round(166 * scale))
+	wantW := int32(math.Round(158 * scale)) // 166px card minus the 8px end margin
 	wantH := int32(math.Round(float64(wantW) / 0.5625))
+	pitch := int32(math.Round(166 * scale))
+	gapWant := int32(math.Round(8 * scale))
 	for i, im := range imgs {
 		if d := im.Rect.W - wantW; d < -2 || d > 2 {
-			t.Errorf("card %d thumbnail width = %d, want %d (166 CSS px): %+v", i, im.Rect.W, wantW, im.Rect)
+			t.Errorf("card %d thumbnail width = %d, want %d (158 CSS px): %+v", i, im.Rect.W, wantW, im.Rect)
 		}
 		if d := im.Rect.H - wantH; d < -3 || d > 3 {
-			t.Errorf("card %d thumbnail height = %d, want %d (9:16 at 166 CSS px): %+v", i, im.Rect.H, wantH, im.Rect)
+			t.Errorf("card %d thumbnail height = %d, want %d (9:16 at 158 CSS px): %+v", i, im.Rect.H, wantH, im.Rect)
 		}
-		if i > 0 && im.Rect.X < imgs[i-1].Rect.X+imgs[i-1].Rect.W+int32(8*scale)-2 {
-			t.Errorf("card %d starts at x=%d, want 8 CSS px after the previous card ending at %d: %+v", i, im.Rect.X, imgs[i-1].Rect.X+imgs[i-1].Rect.W, im.Rect)
+		if i == 0 {
+			continue
+		}
+		if got := im.Rect.X - imgs[i-1].Rect.X; got < pitch-1 || got > pitch+1 {
+			t.Errorf("card %d starts %d px after card %d, want the wrapper pitch %d (166 CSS px): %+v", i, got, i-1, pitch, im.Rect)
+		}
+		if gap := im.Rect.X - (imgs[i-1].Rect.X + imgs[i-1].Rect.W); gap < gapWant-2 || gap > gapWant+2 {
+			t.Errorf("card %d gap = %d px, want %d (8 CSS px): %+v", i, gap, gapWant, im.Rect)
 		}
 	}
 	captionRow := int32(-1)
@@ -162,7 +173,9 @@ func TestWebSideScrollerCardsKeepBoxWidthAndCaption(t *testing.T) {
 	if captionRow < bottom {
 		t.Errorf("caption row y=%d sits on the thumbnail ending at %d", captionRow, bottom)
 	}
-	if captionRow-bottom > layout.RowH {
-		t.Errorf("caption row y=%d is %d px below the thumbnail ending at %d, want it in the next row (row height %d)", captionRow, captionRow-bottom, bottom, layout.RowH)
+	// The 4px padding above the caption can snap it to the row after the
+	// thumbnail's last row; the old 360px cap left it more than two rows down.
+	if captionRow-bottom > 2*layout.RowH {
+		t.Errorf("caption row y=%d is %d px below the thumbnail ending at %d, want it within two rows (row height %d)", captionRow, captionRow-bottom, bottom, layout.RowH)
 	}
 }

@@ -1068,10 +1068,10 @@ tab and in **Start → Tools**.
   cards sit side by side and wrap to the next line. A card whose wrapper box
   declares a fixed width keeps that width (`scrollWrapItemBoxWidth`), so the
   166px Explore cards line up in an even row with an 8px gap; a thumbnail
-  that carries its own CSS aspect ratio keeps its full ratio height instead
-  of the portrait cap (`webpage_image.go webImageDimsFromBlock`), so the
-  9:16 picture fills its card and the caption follows right below it. The
-  Instagram sheet also
+  whose thumbnail sits in a fixed-width aspect-ratio frame keeps the frame's
+  height instead of the portrait cap (`webpage_image.go
+  webImageDimsFromBlock`), so the 9:16 picture fills its card and the caption
+  follows right below it. The Instagram sheet also
   hides the site's fixed bars — the phone header and the bottom tab bar
   (`webpage_adremove.go webInstagramCleanCSS`) — which used to paint as a
   narrow strip over the page's top-left corner.
