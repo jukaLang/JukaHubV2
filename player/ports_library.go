@@ -173,6 +173,12 @@ func portDataDirCandidates(script string) []string {
 	if stem != "" {
 		out = append(out, filepath.Join(filepath.Dir(script), stem))
 		for _, root := range portRoots(portMasterSDRoot) {
+			// A port's folder is often spelled in another case than its
+			// script (Data/ports/grimvalor for Grimvalor.sh).
+			if found, ok := gameDiagFileIn(root, stem); ok {
+				out = append(out, found)
+				continue
+			}
 			out = append(out, filepath.Join(root, stem))
 		}
 	}

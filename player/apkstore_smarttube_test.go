@@ -87,6 +87,25 @@ func writeSmartTubeFixtureAPK(t *testing.T, dir, pkg, label string) string {
 		map[string][]byte{"classes.dex": []byte("dex\n035\x00")})
 }
 
+// writeScreenlessFixtureAPK is a Java-tier APK the launch gate still stops: a
+// Unity game, whose player needs a Java GL surface. (SmartTube itself starts
+// now, so it no longer serves.)
+func writeScreenlessFixtureAPK(t *testing.T, dir string) string {
+	return writeFixtureAPK(t, filepath.Join(dir, "unity.apk"), axEl("manifest", []axAttr{
+		{name: "package", typ: apkxTypeString, str: "com.example.unitygame"},
+		axInt("versionCode", axIDVersionCode, 1),
+	},
+		axEl("application", []axAttr{axBool("hasCode", axIDHasCode, true), axString("label", axIDLabel, "Unity Game")},
+			axEl("activity", []axAttr{axString("name", axIDName, "com.unity3d.player.UnityPlayerActivity")},
+				axEl("intent-filter", nil,
+					axEl("action", []axAttr{axString("name", axIDName, "android.intent.action.MAIN")}),
+					axEl("category", []axAttr{axString("name", axIDName, "android.intent.category.LAUNCHER")}),
+				),
+			),
+		),
+	), map[string][]byte{"classes.dex": []byte("dex\n035\x00")})
+}
+
 // scanFixture puts dir on the store's own root list (JUKAHUB_APK_DIRS is the
 // documented way to add a folder, apkStoreScanRoots reads it) and runs the
 // production scan there. want names the APK file to return.
@@ -197,8 +216,8 @@ func TestSmartTubeLaunchAttemptShowsTheHonestSheet(t *testing.T) {
 // process, claim or log before Start it anyway is pressed.
 func TestJavaTierProfileNoticeGatesLibraryAndPanel(t *testing.T) {
 	dir := t.TempDir()
-	writeSmartTubeFixtureAPK(t, dir, smartTubeFixturePackage, "SmartTube")
-	info := scanFixture(t, dir, "smarttube.apk")
+	writeScreenlessFixtureAPK(t, dir)
+	info := scanFixture(t, dir, "unity.apk")
 
 	prevDir, prevRoots := gameProfilesDirOverride, gameProfileRootsOverride
 	gameProfilesDirOverride = t.TempDir()
@@ -212,10 +231,10 @@ func TestJavaTierProfileNoticeGatesLibraryAndPanel(t *testing.T) {
 
 	profile, err := apkStoreBuildProfile(info, []string{dir})
 	if err != nil {
-		t.Fatalf("build the store's SmartTube profile: %v", err)
+		t.Fatalf("build the store's Unity profile: %v", err)
 	}
 	if !profile.JavaOnly {
-		t.Fatalf("SmartTube profile is not marked Java-only: %+v", profile)
+		t.Fatalf("Unity profile is not marked Java-only: %+v", profile)
 	}
 
 	config := &Config{Scenes: []SceneConfig{{Name: apkStoreSceneName}}}
@@ -237,11 +256,11 @@ func TestJavaTierProfileNoticeGatesLibraryAndPanel(t *testing.T) {
 		t.Fatalf("a launch log was written before the notice was acknowledged: %s", logPath)
 	}
 
-	if got := tbxSheet.spec.title; got != "No screen for SmartTube yet" {
-		t.Fatalf("gate sheet title %q, want %q", got, "No screen for SmartTube yet")
+	if got := tbxSheet.spec.title; got != "No screen for Unity Game yet" {
+		t.Fatalf("gate sheet title %q, want %q", got, "No screen for Unity Game yet")
 	}
 	body := tbxSheet.spec.body
-	for _, want := range []string{"SmartTube", "Leanback TV framework", "hardware video decoder", "YouTube screen (Start → Media)"} {
+	for _, want := range []string{"no native code", "OpenGL surface", "Unity"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("gate sheet does not mention %q:\n%s", want, body)
 		}

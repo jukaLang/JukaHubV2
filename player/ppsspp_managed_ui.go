@@ -51,12 +51,20 @@ func ppssppPSPTileIndex(entries []emuEntry) int {
 		if e.Pinned || strings.TrimSpace(e.Core) != "" {
 			continue
 		}
-		switch normaliseLauncherName(e.Name) {
-		case "psp", "ppsspp", "playstationportable":
+		if ppssppPSPName(e.Name) {
 			return i
 		}
 	}
 	return -1
+}
+
+// ppssppPSPName reports whether an emulator tile's name is the PSP's.
+func ppssppPSPName(name string) bool {
+	switch normaliseLauncherName(name) {
+	case "psp", "ppsspp", "playstationportable":
+		return true
+	}
+	return false
 }
 
 // ppssppTileLine is the answer the PSP tile leads with: which PPSSPP plays PSP
@@ -211,7 +219,9 @@ func ppssppTileStart(e emuEntry, launcher string) (start string, args []string, 
 		// empty one (its "$*" with nothing given) makes it quit with
 		// "File not found:". Hand it the menu argument so it opens its own
 		// menu instead (JH-NH3ZCD).
-		if launcherShellScript(launcher) && !retroArchLauncher(launcher) {
+		// Only PPSSPP reads it: another console's launcher takes it for a
+		// game (JH-4BGXN8).
+		if ppssppPSPName(e.Name) && launcherShellScript(launcher) && !retroArchLauncher(launcher) {
 			return launcher, []string{ppssppMenuArg}, false
 		}
 		return launcher, nil, false

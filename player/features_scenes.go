@@ -81,6 +81,12 @@ func upsertScene(config *Config, name string, elems []Element) {
 	config.Scenes = append(config.Scenes, SceneConfig{Name: name, Background: "#0B0F17", Elements: elems})
 }
 
+// featureGridY is where a feature page's action buttons start. It is fixed:
+// the lines above them are drawn in the summary card (featurepage.go), and
+// placing the buttons under them pushed the grid off the screen once a list
+// grew long.
+const featureGridY int32 = 150
+
 func featureButtons(y int32, buttons []struct {
 	text    string
 	trigger string
@@ -123,7 +129,7 @@ func ensureSaveStateBrowserScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -165,7 +171,7 @@ func ensureNetplayLobbyScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -188,7 +194,7 @@ func ensureOfflineCacheScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -216,7 +222,7 @@ func ensureAccessibilityPackScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -249,7 +255,7 @@ func ensureParentalScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -277,7 +283,7 @@ func ensurePerfProfileScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -301,7 +307,7 @@ func ensureROMOrganizerScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -339,7 +345,7 @@ func ensureSDGuardrailScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -360,7 +366,7 @@ func ensureThermalScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string
@@ -388,7 +394,7 @@ func ensureResumeAnywhereScene(config *Config) {
 		elems = append(elems, Element{Type: "label", Text: line, X: 40, Y: y, Color: "$labelColor"})
 		y += 40
 	}
-	btnY := y + 10
+	btnY := featureGridY
 	elems = append(elems, featureButtons(btnY, []struct {
 		text    string
 		trigger string

@@ -118,7 +118,9 @@ func TestRecordGameLaunchDedupesAndPersists(t *testing.T) {
 		t.Errorf("recents order = %q, %q; want the last played first", got[0].Path, got[1].Path)
 	}
 
-	// The file must survive a restart: reload it from disk.
+	// The file must survive a restart: reload it from disk, once the
+	// background save has finished.
+	atomicWritesDrain()
 	reloaded := loadGameRecentsFile(path)
 	if len(reloaded) != 2 || reloaded[0].Title != "Zelda" {
 		t.Fatalf("reloaded recents = %+v, want Zelda first", reloaded)

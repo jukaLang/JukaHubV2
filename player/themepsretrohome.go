@@ -42,7 +42,7 @@ func homeRetroStyle(style string) bool {
 	case homeCarouselPS1, homeCarouselPS2, homeCarouselPS3, homeCarouselPSP, homeCarouselWii:
 		return true
 	}
-	return false
+	return consoleClassicStyle(style)
 }
 
 func (h *HomeLayout) retroActive() bool {
@@ -107,7 +107,7 @@ func (h *HomeLayout) retroTileRect(i int) (sdl.Rect, bool) {
 	case homeCarouselWii:
 		return h.wiiTileRect(i)
 	}
-	return sdl.Rect{}, false
+	return h.consoleClassicTileRect(i)
 }
 
 // PS1 pages advance at their edge. The PS2 browser walks vertically; the PSP
@@ -193,6 +193,9 @@ func (h *HomeLayout) retroStepFrom(cur HomeFocusID, i int, direction FocusDirect
 		// edge of it (themewiimenu.go).
 		return h.wiiStepFrom(cur, i, direction)
 	}
+	if consoleClassicStyle(homeConsoleLook.carousel) {
+		return h.consoleClassicStepFrom(cur, i, direction)
+	}
 	return cur, true
 }
 
@@ -205,7 +208,7 @@ func (h *HomeLayout) retroDrawHeading(renderer *sdl.Renderer, fonts HomeFonts) b
 		h.wiiDrawHeading(renderer, fonts)
 		return true
 	}
-	heading := ""
+	heading, _ := consoleClassicHeading(homeConsoleLook.carousel)
 	switch homeConsoleLook.carousel {
 	case homeCarouselPS1:
 		heading = "System menu"
@@ -236,6 +239,8 @@ func (h *HomeLayout) retroRender(renderer *sdl.Renderer, fonts HomeFonts, data H
 		h.retroDrawPSP(renderer, fonts, data, focused)
 	case homeCarouselWii:
 		h.wiiRender(renderer, fonts, data, focused)
+	default:
+		h.consoleClassicRender(renderer, fonts, data, focused)
 	}
 }
 

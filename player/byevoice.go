@@ -27,6 +27,12 @@ package main
 // installed or upgraded later is noticed by the next look (byeVoiceRecheck).
 // Nothing is made while a game runs or Juka is speaking: the line waits.
 //
+// With a Groq voice chosen and its key set, the lines are Groq's instead (one
+// speech request a line, kept the same way), so the goodbye is in the voice
+// Juka answers in. The name then goes to Groq. When Groq cannot be asked
+// (offline, a refusal, the allowance used up) a line already kept stays, and a
+// missing one is made by the device's voice until Groq can be asked again.
+//
 // Nothing is made or said while Juka's voice is Off, and nothing is said in
 // Quiet Mode, on a stop from outside (a signal) or on a long sleep's silent
 // power off. A sound made for another name is never played — a goodbye to the
@@ -39,6 +45,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,6 +155,19 @@ type byeVoiceClip struct {
 type byeVoiceWant struct {
 	name string
 	on   bool
+	// groqKey and groqVoice are set while Juka answers in a Groq voice, and
+	// gender is that voice's.
+	groqKey   string
+	groqVoice string
+	gender    string
+}
+
+// byeVoiceWantFor reads what c asks for. Main thread: it reads the config.
+func byeVoiceWantFor(c *Config) byeVoiceWant {
+	w := byeVoiceWant{name: userName(c), on: ttsModeAllows(c, ttsKindVoice)}
+	w.groqKey, w.groqVoice = ttsGroqVoice(c)
+	w.gender = ttsVoiceGender(w.groqVoice)
+	return w
 }
 
 // byeVoice is the worker's state. Any goroutine, under mu.
@@ -180,7 +200,7 @@ func byeVoiceTick(c *Config) {
 		return
 	}
 	byeVoiceTickAt = now
-	w := byeVoiceWant{name: userName(c), on: ttsModeAllows(c, ttsKindVoice)}
+	w := byeVoiceWantFor(c)
 	byeVoice.mu.Lock()
 	if byeVoice.wake == nil {
 		ctx, stop := context.WithCancel(context.Background())
@@ -258,35 +278,58 @@ func byeVoiceSync(ctx context.Context, w byeVoiceWant, quiet bool) bool {
 		return true
 	}
 	v, ok := ttsLocal()
-	voice := ""
+	localVoice, localID := "", ""
 	if ok {
-		voice = byeVoiceHash(ttsCacheLocalID(v, ""))
+		localID = ttsCacheLocalID(v, "")
+		localVoice = byeVoiceHash(localID)
 	}
-	// The launch says its greeting only with offline answers installed
-	// (bootVoiceGreetingReady): without them the greetings are not made.
-	greet := offlineAIReady()
+	useGroq := w.groqKey != ""
+	groqID := ttsCacheGroqID(w.groqVoice)
+	// The launch says its greeting with Groq's voice, or with the offline
+	// voice and offline answers installed (bootVoiceGreetingReady): without
+	// either the greetings are not made.
+	greet := useGroq || offlineAIReady()
 	done := true
 	for kind := 0; kind < byeVoiceKinds && ctx.Err() == nil; kind++ {
 		text := byeVoiceText(kind, w.name)
 		if byeVoiceGreeting(kind) && (!greet || byeVoiceChunk(text) == "") {
 			continue
 		}
+		voice, cacheID := localVoice, localID
+		if useGroq {
+			voice, cacheID = byeVoiceHash(groqID), groqID
+		}
 		byeVoice.mu.Lock()
 		have, stale := byeVoice.clips[kind], byeVoice.want != w
 		byeVoice.mu.Unlock()
 		if stale {
-			// A newer name came in meanwhile: the wake it sent brings it.
+			// A newer name or voice came in meanwhile: the wake it sent
+			// brings it.
 			return true
 		}
 		if have.text != text {
 			have, _ = byeVoiceLoad(kind, text, voice)
 			byeVoiceKeep(kind, have)
 		}
-		if !ok {
-			// No voice to make it with.
-			continue
+		askGroq := useGroq && IsOnline() && ttsGateCheck(ttsKeyID(w.groqKey)) == ttsFailNone
+		if useGroq && !askGroq && have.text != text {
+			// Nothing kept and Groq cannot be asked: the device's voice.
+			voice, cacheID = localVoice, localID
 		}
 		if have.text != text || have.voice != voice {
+			var synth byeVoiceSynth
+			engine := v.kind
+			switch {
+			case askGroq:
+				synth, engine = byeVoiceGroqSynth(w.groqKey, w.groqVoice), "Groq"
+			case ok && (!useGroq || have.text != text):
+				synth = func(ctx context.Context, spoken string) ([]int16, int, error) {
+					return ttsLocalSynth(ctx, v, spoken, "")
+				}
+			default:
+				// No voice to make it with now.
+				continue
+			}
 			if quiet || byeVoiceBusy() {
 				done = false
 				continue
@@ -298,9 +341,11 @@ func byeVoiceSync(ctx context.Context, w byeVoiceWant, quiet bool) bool {
 			if time.Now().Before(until) {
 				continue
 			}
-			made, again := byeVoiceMake(ctx, v, voice, kind, text)
+			made, again := byeVoiceMake(ctx, synth, engine, voice, kind, text)
 			if !made {
-				if ctx.Err() == nil {
+				refused := askGroq && ttsGateCheck(ttsKeyID(w.groqKey)) != ttsFailNone
+				// A refusal is the gate's to remember; it says how long.
+				if ctx.Err() == nil && !refused {
 					// A line that came out silent or too long would come out
 					// the same again: not this run.
 					wait := byeVoiceRetry
@@ -320,44 +365,74 @@ func byeVoiceSync(ctx context.Context, w byeVoiceWant, quiet bool) bool {
 			have = byeVoice.clips[kind]
 			byeVoice.mu.Unlock()
 		}
-		if byeVoiceGreeting(kind) {
-			byeVoiceCacheGreeting(v, have)
+		// Only a line in the voice the cache key names goes under it.
+		if byeVoiceGreeting(kind) && have.voice == voice {
+			byeVoiceCacheGreeting(cacheID, have)
 		}
 	}
 	return done
 }
 
-// byeVoiceCacheGreeting puts a greeting made in the current voice into Juka's
-// voice cache under the launch's own key: the start-up session speaks with the
-// device's voice and no gender (ttsBegin), and asks for the one chunk
-// ttsPrepare makes of the line (byeVoiceChunk). Already there: nothing to do.
-func byeVoiceCacheGreeting(v ttsLocalVoice, clip byeVoiceClip) {
-	chunk := byeVoiceChunk(clip.text)
-	if chunk == "" || len(clip.samples) == 0 || clip.rate <= 0 {
-		return
-	}
-	if id := ttsCacheLocalID(v, ""); !ttsCacheHas(id, chunk) {
-		ttsCacheStore(id, chunk, clip.samples, clip.rate)
+// byeVoiceSynth makes the sound of one line.
+type byeVoiceSynth func(ctx context.Context, spoken string) ([]int16, int, error)
+
+// byeVoiceGroqSynth asks Groq's voice for a line. A refusal is noted in the
+// gate Juka's answers use, so it is not met again until it has passed.
+func byeVoiceGroqSynth(key, voice string) byeVoiceSynth {
+	return func(ctx context.Context, spoken string) ([]int16, int, error) {
+		resp, err := ttsGroqOpen(ctx, key, voice, spoken)
+		if err != nil {
+			if fail, wait, daily := ttsFailOf(err); ctx.Err() == nil {
+				ttsGateNote(ttsKeyID(key), fail, wait, daily)
+			}
+			return nil, 0, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(resp.Body, ttsGroqMaxBytes))
+		if err != nil {
+			return nil, 0, err
+		}
+		return ttsDecodeWAV(data, false)
 	}
 }
 
-// byeVoiceUncache takes name's greetings out of Juka's voice cache (the
-// current voice's), when the name changes or is cleared: the cache would
+// byeVoiceCacheGreeting puts a greeting into Juka's voice cache under the
+// launch's own key: voiceID names the voice (the start-up session asks the
+// device's with no gender, ttsBegin), and the chunk is the one ttsPrepare
+// makes of the line (byeVoiceChunk). Already there: nothing to do.
+func byeVoiceCacheGreeting(voiceID string, clip byeVoiceClip) {
+	chunk := byeVoiceChunk(clip.text)
+	if chunk == "" || voiceID == "" || len(clip.samples) == 0 || clip.rate <= 0 {
+		return
+	}
+	if !ttsCacheHas(voiceID, chunk) {
+		ttsCacheStore(voiceID, chunk, clip.samples, clip.rate)
+	}
+}
+
+// byeVoiceUncache takes name's greetings out of Juka's voice cache (every
+// voice's), when the name changes or is cleared: the cache would
 // otherwise keep saying an old name until it pushed it out. The worker only.
 func byeVoiceUncache(name string) {
 	if name == "" {
 		return
 	}
-	v, ok := ttsLocal()
-	if !ok {
-		return
+	var ids []string
+	if v, ok := ttsLocal(); ok {
+		ids = append(ids, ttsCacheLocalID(v, ""))
 	}
-	id := ttsCacheLocalID(v, "")
+	for _, g := range ttsGroqVoices {
+		ids = append(ids, ttsCacheGroqID(g))
+	}
 	for kind := 0; kind < byeVoiceKinds; kind++ {
 		if !byeVoiceGreeting(kind) {
 			continue
 		}
-		if chunk := byeVoiceChunk(byeVoiceText(kind, name)); chunk != "" {
+		chunk := byeVoiceChunk(byeVoiceText(kind, name))
+		if chunk == "" {
+			continue
+		}
+		for _, id := range ids {
 			if p := ttsCachePath(id, chunk); p != "" {
 				_ = os.Remove(p)
 			}
@@ -496,10 +571,10 @@ func byeVoiceKeep(kind int, clip byeVoiceClip) {
 	byeVoice.mu.Unlock()
 }
 
-// byeVoiceMake has the device's voice say kind's line text, keeps it in its
+// byeVoiceMake has synth say kind's line text, keeps it in its
 // file (replacing that line's older files) and in memory. It reports whether
 // the line was made and, when not, whether trying again could help.
-func byeVoiceMake(parent context.Context, v ttsLocalVoice, voice string, kind int, text string) (made, again bool) {
+func byeVoiceMake(parent context.Context, synth byeVoiceSynth, engine, voice string, kind int, text string) (made, again bool) {
 	path := byeVoiceFile(kind, text, voice)
 	if path == "" {
 		return false, false
@@ -519,7 +594,7 @@ func byeVoiceMake(parent context.Context, v ttsLocalVoice, voice string, kind in
 	defer cancel()
 	began := time.Now()
 	again = true
-	samples, rate, err := ttsLocalSynth(ctx, v, spoken, "")
+	samples, rate, err := synth(ctx, spoken)
 	if err == nil && rate > 0 {
 		// Kept as it will play: no silence around it, soft ends.
 		if samples = ttsTrim(samples, rate); len(samples) == 0 {
@@ -533,7 +608,7 @@ func byeVoiceMake(parent context.Context, v ttsLocalVoice, voice string, kind in
 	if err != nil {
 		// Not when the app is quitting; a line that ran out of time is.
 		if parent.Err() == nil {
-			logWarn("tts", "the %s line could not be made (%s): %v", byeVoiceKindNames[kind], v.kind, err)
+			logWarn("tts", "the %s line could not be made (%s): %v", byeVoiceKindNames[kind], engine, err)
 		}
 		return false, again
 	}
@@ -565,7 +640,7 @@ func byeVoiceMake(parent context.Context, v ttsLocalVoice, voice string, kind in
 		}
 	}
 	byeVoiceKeep(kind, byeVoiceClip{text: text, voice: voice, samples: samples, rate: rate})
-	logInfo("tts", "the %s line was made by %s in %d ms (%d ms of sound)", byeVoiceKindNames[kind], v.kind,
+	logInfo("tts", "the %s line was made by %s in %d ms (%d ms of sound)", byeVoiceKindNames[kind], engine,
 		time.Since(began).Milliseconds(), int64(len(samples))*1000/int64(rate))
 	return true, false
 }

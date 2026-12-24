@@ -584,7 +584,7 @@ func gameReviewsRender(renderer *sdl.Renderer, config *Config) {
 			ColorTextPrimary(), end+6, y)
 		y += fonts.smallH + 8
 	} else {
-		msg := "No Jukahub ratings yet — press A to give this game stars"
+		msg := hintSentence("No Jukahub ratings yet — press %s to give this game stars", "A", "Rate")
 		if ui.loading {
 			msg = "Loading Jukahub ratings…"
 		} else if ui.err != "" {

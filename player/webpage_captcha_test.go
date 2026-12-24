@@ -254,6 +254,7 @@ func TestInvisibleWidgetGetsANoteAndNoBox(t *testing.T) {
 		wantLink bool
 	}{
 		{"form", "https://example.com/form", false},
+		// A DuckDuckGo check sends the words to Bing (brwCaptchaAltEngine).
 		{"challenged-search", "https://duckduckgo.com/?q=passport+renewal", true},
 	}
 	for _, c := range cases {
@@ -275,7 +276,7 @@ func TestInvisibleWidgetGetsANoteAndNoBox(t *testing.T) {
 					if strings.Contains(run.Text, webCaptchaPlainWayOut) {
 						wayOut = true
 					}
-					if run.Style.Href != "" && strings.Contains(run.Style.Href, "duckduckgo") {
+					if run.Style.Href != "" && strings.Contains(run.Style.Href, "bing") {
 						link = true
 					}
 				}
@@ -284,7 +285,7 @@ func TestInvisibleWidgetGetsANoteAndNoBox(t *testing.T) {
 				t.Fatalf("the invisible widget's note is missing (blocks=%d)", len(doc.Blocks))
 			}
 			if c.wantLink && !link {
-				t.Fatalf("a challenged search got no DuckDuckGo way out (blocks=%d)", len(doc.Blocks))
+				t.Fatalf("a challenged search got no way out on another engine (blocks=%d)", len(doc.Blocks))
 			}
 			if !c.wantLink && (link || !wayOut) {
 				t.Fatalf("an ordinary form got link=%v and the plain way out=%v, want the plain sentence alone", link, wayOut)

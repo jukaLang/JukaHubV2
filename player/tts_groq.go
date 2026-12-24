@@ -66,6 +66,49 @@ const (
 // the first is the default.
 var ttsGroqVoices = []string{"hannah", "autumn", "diana", "austin", "daniel", "troy"}
 
+// ttsGroqVoice is the Groq key and voice Juka answers in under c, or "", ""
+// when there is no key or the device's own voice is chosen. Main thread.
+func ttsGroqVoice(c *Config) (key, voice string) {
+	if c == nil {
+		return "", ""
+	}
+	key = ttsGroqKeyOf(c)
+	if key == "" {
+		return "", ""
+	}
+	voice = ttsVoiceOf(c)
+	if voice == ttsVoiceDevice {
+		return "", ""
+	}
+	return key, voice
+}
+
+// ttsGroqKeyRead is the last encrypted key opened: ttsGroqVoice is read often.
+// Main thread only.
+var ttsGroqKeyRead struct{ stored, key string }
+
+// ttsGroqKeyOf is c's Groq key, as groqAPIKey reads appConfig's.
+func ttsGroqKeyOf(c *Config) string {
+	for _, name := range []string{"groq_api_key", "GroqApiKey"} {
+		v := strings.TrimSpace(customStringValue(c.Variables.Custom, name))
+		if v == "" {
+			continue
+		}
+		if !strings.HasPrefix(v, "ENC:") {
+			return v
+		}
+		if ttsGroqKeyRead.stored != v {
+			key, err := DecryptAPIToken(v, name)
+			if err != nil {
+				key = ""
+			}
+			ttsGroqKeyRead.stored, ttsGroqKeyRead.key = v, strings.TrimSpace(key)
+		}
+		return ttsGroqKeyRead.key
+	}
+	return ""
+}
+
 // ttsGroqHTTP is the voice's client: its own timeout, the default transport.
 var ttsGroqHTTP = &http.Client{Timeout: ttsGroqTimeout}
 

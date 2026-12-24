@@ -251,7 +251,10 @@ func ttsBegin(gen uint64, kind ttsKind, origin ttsOrigin, text string, src *ttsS
 	if origin == ttsFromReader {
 		voice = readerTTSVoiceOf(cfg)
 	}
-	if origin == ttsFromStartup && s.hasLocal {
+	// The launch greeting prefers the device's voice, which needs no network,
+	// unless the chosen Groq voice already has this line kept (byevoice.go).
+	if origin == ttsFromStartup && s.hasLocal &&
+		(voice == ttsVoiceDevice || !ttsCacheHas(ttsCacheGroqID(voice), byeVoiceChunk(text))) {
 		voice = ttsVoiceDevice
 	}
 	if voice != ttsVoiceDevice {

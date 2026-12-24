@@ -3067,6 +3067,9 @@ func DiagnosticsText(config *Config) string {
 	// PortMaster's state and its last launch's logs (portmaster_report.go): a
 	// report sent right after it failed carries why (JH-QCKJ9M had nothing).
 	sb.WriteString(portMasterDiagnosticsText(config))
+	for _, line := range sessionDiagnosticsLines(config) {
+		sb.WriteString(line + "\n")
+	}
 	backups, _ := ListBackupSets()
 	sb.WriteString("Backups      : " + pluralizeCount(len(backups), "set", "sets") + "\n")
 	for _, b := range backups {
