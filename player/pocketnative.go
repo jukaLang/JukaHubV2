@@ -258,7 +258,7 @@ func pocketNativeCardReads() int {
 // when that core is not on the card — and it is named here, after the hint's
 // own route, so a player who wants an emulator knows what to install.
 func pocketNativeLauncherHint(system string) string {
-	if IsWindows() || !strings.EqualFold(strings.TrimSpace(system), emu3DSSystem) {
+	if IsWindows() || !azaharIsSystem(system) {
 		return ""
 	}
 	if n := pocketNativeGameCount(); n > 0 {

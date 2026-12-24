@@ -38,7 +38,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <dirent.h>
 #include <sys/stat.h>
+
+/* Host builds (Cygwin) lack strcasestr; provide it. NDK builds get the
+ * real one from <string.h> but this definition is identical in behaviour. */
+static char *apak_strcasestr(const char *haystack, const char *needle) {
+    if (!haystack || !needle) return NULL;
+    if (!*needle) return (char *)haystack;
+    size_t nlen = strlen(needle);
+    for (; *haystack; haystack++) {
+        if (strncasecmp(haystack, needle, nlen) == 0) return (char *)haystack;
+    }
+    return NULL;
+}
+#define strcasestr apak_strcasestr
 #include <time.h>
 #include <utime.h>
 extern struct tm *localtime_r(const time_t *, struct tm *);
@@ -4129,11 +4144,13 @@ IMPL(matrix_preRotate1) {
 }
 IMPL(matrix_postConcat) {
     MatrixState *m = matrixOf(c->self), *o = matrixOf(ARG(0));
-    if (m && o) matrixMul(m, o, m); c->ret.z = 1;
+    if (m && o) { matrixMul(m, o, m); }
+    c->ret.z = 1;
 }
 IMPL(matrix_preConcat) {
     MatrixState *m = matrixOf(c->self), *o = matrixOf(ARG(0));
-    if (m && o) matrixMul(m, m, o); c->ret.z = 1;
+    if (m && o) { matrixMul(m, m, o); }
+    c->ret.z = 1;
 }
 IMPL(matrix_isIdentity) {
     MatrixState *m = matrixOf(c->self);
@@ -4155,8 +4172,10 @@ IMPL(matrix_mapRect) {
     for (int i = 0; i < 4; i++) {
         float x = m->a * xs[i] + m->c * ys[i] + m->e;
         float y = m->b * xs[i] + m->d * ys[i] + m->f;
-        if (x < minx) minx = x; if (x > maxx) maxx = x;
-        if (y < miny) miny = y; if (y > maxy) maxy = y;
+        if (x < minx) { minx = x; }
+        if (x > maxx) { maxx = x; }
+        if (y < miny) { miny = y; }
+        if (y > maxy) { maxy = y; }
     }
     setFloat(r, "left", minx); setFloat(r, "top", miny); setFloat(r, "right", maxx); setFloat(r, "bottom", maxy);
     c->ret.z = 1;
@@ -10111,8 +10130,13 @@ static int mpIsVideoName(const char *path) {
     char tail[16];
     int i;
     if (!path || !*path) return 0;
-    for (i = 0; pages[i]; i++)
-        if (strcasestr(path, pages[i])) return 1;
+    for (i = 0; pages[i]; i++) {
+        size_t plen = strlen(pages[i]);
+        const char *p = path;
+        for (; *p; p++) {
+            if (strncasecmp(p, pages[i], plen) == 0) { return 1; }
+        }
+    }
     /* The name after the last folder: a dot in a host name ("youtube.com") is
      * not a file extension. */
     base = strrchr(path, '/');
@@ -17418,8 +17442,8 @@ static const ApakJMethodDef kX509Certificate[] = { M("<init>", "()V", obj_noop),
 static const ApakJMethodDef kCertificate[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kSSLSockets[] = { NETS("isSupportedSocket", "(Ljavax/net/ssl/SSLSocket;)Z", disp_zero), END };
 static const ApakJMethodDef kCloseGuardClass[] = {
-    S("get", "()Ldalvik/system/CloseGuard;", ret_null),
-    S("open", "(Ljava/lang/String;)V", obj_noop),
+    NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
+    NETS("open", "(Ljava/lang/String;)V", obj_noop),
     M("close", "()V", obj_noop), M("warnIfOpen", "()V", obj_noop), END };
 static const ApakJMethodDef kCookieManagerClass[] = { NETS("getInstance", "()Landroid/webkit/CookieManager;", ret_null), END };
 static const ApakJMethodDef kProxyClass[] = { M("<init>", "()V", obj_noop), END };
@@ -31400,7 +31424,11 @@ IMPL(sys_getenvAll) {
         char *name;
         ApakJObject *k, *v, *old;
         if (!eq || eq == environ[i]) continue;
-        name = strndup(environ[i], (size_t)(eq - environ[i]));
+        {
+            size_t _n = (size_t)(eq - environ[i]);
+            name = (char *)malloc(_n + 1);
+            if (name) { memcpy(name, environ[i], _n); name[_n] = 0; }
+        }
         if (!name) continue;
         k = apak_jniNewString(name);
         free(name);
@@ -38442,7 +38470,7 @@ IMPL(image_getScaleType) {
 }
 IMPL(image_setImageBitmap) {
     RtView *v = &jview_get(c->self)->base;
-    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] setImageBitmap %p\n", (void *)(intptr_t)(int)c->args[0].l);
+    if (getenv("ANDROIDRT_IMG_DEBUG")) fprintf(stderr, "[img] setImageBitmap %p\n", (void *)(intptr_t)c->args[0].l);
     ApakJObject *bm = ARG(0);
     BmpState *s = bm ? (BmpState *)apak_jniPayload(bm) : NULL;
     imageDropPicture(v);
@@ -53586,8 +53614,9 @@ static void defineBackDispatcherStatics(void) {
 static void defineStateSetStatics(void) {
     ApakJValue v;
     ApakJObject *a = apak_jniNewArray('I', 1, NULL);
+    int32_t *ad;
     memset(&v, 0, sizeof v);
-    if (a) apak_jniArraySet(a, 0, &(ApakJValue){ .i = 0 });
+    if (a && (ad = (int32_t *)apak_jniArrayData(a, NULL, NULL))) ad[0] = 0;
     v.l = a;
     apak_jniStaticSet("android/util/StateSet", "NOTHING", v);
 }

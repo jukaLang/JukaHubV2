@@ -751,6 +751,11 @@ func uiLanguageApply(config *Config) {
 	// (uiSetLanguageDrawable reopens the fonts when the face changes.)
 	if code := uiNormalizeLanguage(coerceString(v)); !uiSetLanguageDrawable(code) {
 		uiLanguageFaceKeep(config, code, false)
+	} else if code == "ar" && config != nil {
+		// Arabic is right to left and needs its own keys: turn the Arabic
+		// layout on and make it the one in use when Arabic is the language.
+		vkEnableLayout(config, "ar")
+		vkSetCurrentLayout(config, "ar")
 	}
 	// The clock and the date order, for the dates written off the main
 	// thread (dateSeen in clockformat.go), follow the same settings.

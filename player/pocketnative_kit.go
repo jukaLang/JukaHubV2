@@ -255,6 +255,9 @@ func pocketNativeAppImageInDir(dir string) string {
 // using --appimage-extract, and returns that folder. It skips extraction when
 // the folder already has the kit's build scripts.
 func pocketNativeExtractAppImage(appImage, parentDir string) (string, error) {
+	if pocketNativeIsARMLinux() && !pocketNativeBinfmtMiscOK() {
+		return "", errors.New("box64 is not registered with binfmt_misc, so the kit's AppImage cannot be extracted")
+	}
 	extracted := filepath.Join(parentDir, "squashfs-root")
 	if pocketNativeKitHasScripts(extracted) {
 		return extracted, nil
@@ -765,11 +768,13 @@ func pocketNativeOpenSheet() {
 			}
 		}
 	} else {
-		buttons = []tbxSheetButton{
-			{label: "Convert a game…", primary: true, run: pocketNativeOpenRomSheet},
-			{label: "Get kit…", run: pocketNativeOpenKitChoiceSheet},
-			{label: "Close"},
+		if buildDir != "" && len(roms) > 0 {
+			batch := append([]string(nil), roms...)
+			buttons = append(buttons, tbxSheetButton{label: "Build games…", primary: true, run: func() { pocketNativeStartBuild(batch) }})
 		}
+		buttons = append(buttons, tbxSheetButton{label: "Convert a game…", run: pocketNativeOpenRomSheet})
+		buttons = append(buttons, tbxSheetButton{label: "Get kit…", run: pocketNativeOpenKitChoiceSheet})
+		buttons = append(buttons, tbxSheetButton{label: "Close"})
 	}
 	tbxOpenSheet(appConfig, tbxSheetSpec{
 		title:    pocketNativeTileName,

@@ -894,7 +894,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// return to the library (pocketnative.go). Before the ROM gates and the
 	// emulator machinery, as a Ports row's own start bypasses them, and
 	// before the advice this start would otherwise end in.
-	if !IsWindows() && strings.EqualFold(strings.TrimSpace(game.System), emu3DSSystem) {
+	if !IsWindows() && azaharIsSystem(game.System) {
 		if build := pocketNativeBuildForRom(game.Path); build != "" {
 			if problem := pocketNativeLaunchProblem(build); problem != "" {
 				return launchRefusal(errors.New(problem))

@@ -286,10 +286,41 @@ func pocketNativeKitBuildReady(kitDir string) error {
 	if !fileExists(filepath.Join(kitDir, "scripts", "build.sh")) {
 		return errors.New("the kit is missing scripts/build.sh — download the kit again")
 	}
-	if pocketNativeIsARMLinux() && pocketNativeBox64Path() == "" {
-		return errors.New("box64 is not installed; install it to build 3DS games on this handheld")
+	if pocketNativeIsARMLinux() {
+		if pocketNativeBox64Path() == "" {
+			return errors.New("box64 is not installed; install it to build 3DS games on this handheld")
+		}
+		if !pocketNativeBinfmtMiscOK() {
+			return errors.New("box64 is not registered with binfmt_misc, so the kit's x86_64 tools cannot run. Register box64 with binfmt_misc (or install the handheld's box64 pack) before building")
+		}
 	}
 	return nil
+}
+
+// pocketNativeBinfmtMiscOK reports whether binfmt_misc routes x86_64 binaries
+// to box64 on this ARM Linux handheld. Without it the kit's tools fail with
+// an exec-format error instead of running.
+func pocketNativeBinfmtMiscOK() bool {
+	if !pocketNativeIsARMLinux() {
+		return true
+	}
+	entries, err := os.ReadDir("/proc/sys/fs/binfmt_misc")
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("/proc/sys/fs/binfmt_misc", e.Name()))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(data), "box64") {
+			return true
+		}
+	}
+	return false
 }
 
 // pocketNativeBuildCommand is the kit's build script for these roms, with the
