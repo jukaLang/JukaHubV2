@@ -336,7 +336,101 @@ def protective_mbr(old: bytes, total: int) -> bytes:
     return bytes(mbr)
 
 
-# ------------------------------------------------------------ U-Boot env
+SPEEDER_CMDLINE_ARGS = ("rcupdate.rcu_expedited=1", "rcupdate.rcu_normal_after_boot=1",
+                      "brd.rd_nr=1", "slub_debug=-", "panic=5")
+
+
+def patch_boot0_serial_off(lead: bytearray) -> dict:
+    """Turn off boot0's serial output: header byte 0x34 from 8 to 0, then
+    recompute Allwinner's add-sum so boot0 still validates. The backup boot0
+    (sector 256) is never touched: only the primary at BOOT0_OFFSET changes.
+    Applied only when the byte is the stock value (8); otherwise left alone."""
+    length = check_boot0(bytes(lead))
+    off = BOOT0_OFFSET + 0x34
+    original = lead[off]
+    info = {"applied": False, "original_byte": original, "byte_offset": off}
+    if original == 8:
+        lead[off] = 0
+        body = bytearray(lead[BOOT0_OFFSET:BOOT0_OFFSET + length])
+        struct.pack_into("<I", body, 12, STAMP)
+        total = sum(w for (w,) in struct.iter_unpack("<I", bytes(body))) & 0xFFFFFFFF
+        struct.pack_into("<I", body, 12, total)
+        lead[BOOT0_OFFSET:BOOT0_OFFSET + length] = body
+        info["applied"] = True
+    check_boot0(bytes(lead))
+    return info
+
+
+def _patch_one_fdt(lead: bytearray, base: int, patches: list) -> list:
+    """Apply in-place property updates to one FDT. Only properties whose
+    existing value has the same length as the new value are changed, so the
+    FDT (and the boot package's TOC) keeps its size."""
+    applied: list[str] = []
+    total_size = struct.unpack_from(">I", lead, base + 4)[0]
+    off_struct = struct.unpack_from(">I", lead, base + 8)[0]
+    off_strings = struct.unpack_from(">I", lead, base + 12)[0]
+    node_stack: list[str] = []
+    pos = base + off_struct
+    limit = base + total_size
+    while pos < limit:
+        token = struct.unpack_from(">I", lead, pos)[0]
+        pos += 4
+        if token == 1:  # FDT_BEGIN_NODE
+            name_end = lead.index(0, pos)
+            name = bytes(lead[pos:name_end]).decode("ascii", "replace")
+            node_stack.append(name.split("@")[0])
+            pos = (name_end + 4) & ~3
+            if pos < base + off_struct:
+                pos = base + off_struct
+        elif token == 2:  # FDT_END_NODE
+            if node_stack:
+                node_stack.pop()
+        elif token == 3:  # FDT_PROP
+            length, name_off = struct.unpack_from(">II", lead, pos)
+            pos += 8
+            data_start = pos
+            prop_name_end = lead.index(0, base + off_strings + name_off)
+            prop_name = bytes(lead[base + off_strings + name_off:prop_name_end]).decode("ascii", "replace")
+            node_name = node_stack[-1] if node_stack else ""
+            for tnode, tprop, tval in patches:
+                if node_name == tnode and prop_name == tprop and length == len(tval):
+                    lead[data_start:data_start + length] = tval
+                    applied.append(f"{node_name}.{prop_name}")
+            pos = (pos + length + 3) & ~3
+        elif token == 4:  # FDT_NOP
+            continue
+        elif token == 9:  # FDT_END
+            break
+        else:
+            break
+    return applied
+
+
+def patch_dtb_properties(lead: bytearray, package_len: int, patches: list) -> list[str]:
+    """Patch every FDT inside the boot package. Recompute the package's
+    add-sum only when something changed. The package (and boot0) backups are
+    never touched."""
+    applied_all: list[str] = []
+    magic = b"\xd0\x0d\xfe\xed"
+    pos = PACKAGE_OFFSET
+    limit = PACKAGE_OFFSET + package_len
+    while True:
+        at = bytes(lead).find(magic, pos, limit)
+        if at < 0:
+            break
+        total_size = struct.unpack_from(">I", lead, at + 4)[0]
+        if total_size < 64 or at + total_size > limit:
+            break
+        applied_all.extend(_patch_one_fdt(lead, at, patches))
+        pos = at + total_size
+    if applied_all:
+        body = bytearray(lead[PACKAGE_OFFSET:PACKAGE_OFFSET + package_len])
+        struct.pack_into("<I", body, 20, STAMP)
+        total = sum(w for (w,) in struct.iter_unpack("<I", bytes(body))) & 0xFFFFFFFF
+        struct.pack_into("<I", body, 20, total)
+        lead[PACKAGE_OFFSET:PACKAGE_OFFSET + package_len] = body
+        check_package(bytes(lead))
+    return applied_all
 
 @dataclass
 class Env:
@@ -1243,9 +1337,27 @@ def build_image(args: argparse.Namespace) -> None:
     experimental = bool(getattr(args, "experimental_model", False))
     facts = load_board(board, experimental)
     lead_path = board / "lead.bin"
-    lead = lead_path.read_bytes()
-    boot0_len = check_boot0(lead)
-    package = check_package(lead)
+    lead = bytearray(lead_path.read_bytes())
+    boot0_len = check_boot0(bytes(lead))
+    package = check_package(bytes(lead))
+    original_lead_sha = hashlib.sha256(bytes(lead)).hexdigest()
+    # Phase 1 speeder-upper port: card's copied boot chain only, never the
+    # device's own. boot0 serial output off (primary only; backup untouched).
+    boot0_patch = patch_boot0_serial_off(lead)
+    # PMIC tap-to-power-on + deferred DT nodes are best-effort in-place DTB
+    # edits (same-size property updates only). Deferred nodes stay off unless
+    # asked: marking ehci1/ohci1/sdc1 late without their bring-up modules
+    # would leave USB/Wi-Fi down.
+    dtb_patches: list[tuple[str, str, bytes]] = []
+    dtb_patches.append(("powerkey", "pmu_powkey_on_time", struct.pack(">I", 0)))
+    if getattr(args, "defer_dt_nodes", False):
+        dtb_patches.append(("ehci1", "status", b"late\0"))
+        dtb_patches.append(("ohci1", "status", b"late\0"))
+        dtb_patches.append(("sdc1", "status", b"late\0"))
+    dtb_applied = patch_dtb_properties(lead, package["length"], dtb_patches)
+    package = check_package(bytes(lead))
+    patched_lead_sha = hashlib.sha256(bytes(lead)).hexdigest()
+    lead = bytes(lead)
     if package["panel"] is not None and not experimental:
         need(smartpro_panel(package["panel"]),
              f"the device tree describes a {package['panel'][0]}x{package['panel'][1]} panel, not the Smart Pro's")

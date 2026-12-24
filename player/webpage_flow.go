@@ -726,7 +726,13 @@ func (l *webLayouter) flexColumnCross(blocks []webBlock, padX, contentW int32) (
 	if align == webItemStart && !b.HasBg && !b.HasGradient && !b.BoxBorder && !b.Style.HasBoxShadow {
 		return padX, contentW
 	}
-	w := l.shrinkToFitWidth(blocks, contentW)
+	w := int32(0)
+	if b.Style.AspectRatio > 0 && b.Style.Height > 0 {
+		w = int32(math.Round(b.Style.Height * b.Style.AspectRatio * l.baseSize / 16))
+	}
+	if w <= 0 {
+		w = l.shrinkToFitWidth(blocks, contentW)
+	}
 	if w <= 0 || w >= contentW {
 		return padX, contentW
 	}
@@ -4059,6 +4065,12 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 			continue
 		}
 		w := l.itemWidth(b, avail)
+		if w <= 0 && scrollWrap {
+			// A card of a sideways scroller keeps the fixed width its wrapper
+			// box declares (Instagram's 166px Explore cards). Measuring the
+			// title instead gave each card a different width.
+			w = l.scrollWrapItemBoxWidth(item.blocks, l.baseSize/16)
+		}
 		if cardCap > 0 && w > cardCap {
 			w = cardCap
 		}

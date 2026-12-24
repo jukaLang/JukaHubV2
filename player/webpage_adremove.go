@@ -1404,6 +1404,9 @@ func webReaderCleanCSS(pageURL string) string {
 		}
 		if browserInstagramPage(u, nil) {
 			css += webInstagramCleanCSS
+			if strings.Contains(u.Path, "accounts/login") {
+				css += webInstagramLoginCleanCSS
+			}
 		}
 	}
 	return css
@@ -1424,6 +1427,25 @@ div[aria-label^="Select language"]{display:none !important}
 .xixxii4{display:none !important}
 `
 
+// webInstagramLoginCleanCSS repairs the sign-in form's nested Bloks boxes.
+// The reader's flex layout fixes a definite button height to the text row, and
+// the field wrapper's padding is painted outside its flow height, so the two
+// fields overlap and button labels sit at the top of their pills. Letting the
+// button box take its height from its padding centres the label, giving the
+// field wrapper its real 56px height keeps the fields apart, centring the
+// forgot link puts it under the fields, and giving the Meta mark its 60x12 box
+// keeps the absolutely positioned logo from stretching across the page. The
+// wordmark sits in a taller 80x108 box with object-fit:contain, so the picture
+// stays its own size in the middle and the page keeps room above it and before
+// the first field.
+const webInstagramLoginCleanCSS = `
+div[style*="min-width: 44px"][style*="height: 44px"]{height:auto !important;min-height:44px !important;padding-top:10px !important;padding-bottom:10px !important}
+div[style*="border-radius: 16px"][style*="padding-top: 10px"]{height:56px !important}
+div[style*="padding-top: 12px"][style*="padding-bottom: 0px"] div[style*="text-align: start"]{text-align:center !important}
+div[style*="aspect-ratio: 5"]{width:60px !important}
+img[alt="Instagram from Meta"]{width:80px !important;height:108px !important;max-height:108px !important;object-fit:contain !important}
+`
+
 // webFacebookCleanCSS adapts Facebook's classic mobile login page to the
 // reader's layout. That page clips its form inside "#viewport" with
 // overflow:hidden, but the container's measured height stops at the logo, and
@@ -1441,4 +1463,5 @@ const webFacebookCleanCSS = `
 #forgot-password-link{color:#1877f2 !important;display:inline-block !important;padding:6px 0 !important}
 ._55wr{padding:12px 8px !important}
 #locale-selector{text-align:center !important}
+._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}
 `

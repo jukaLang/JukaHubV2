@@ -1014,6 +1014,10 @@ tab and in **Start → Tools**.
   siteAppButtonType`), so the page has three controls: email, password and
   **Log in**. The press sends the typed fields, the page's hidden inputs and
   the button's own name and value.
+  Facebook's blue wordmark is an SVG whose size arrives after layout. The
+  Facebook sheet gives the logo image a 37px height and a contain fit
+  (`webpage_adremove.go webFacebookCleanCSS`), so the wordmark keeps its full
+  width and is not cropped while the SVG size is unknown.
 * Instagram's sign-in page is built by its Bloks scripts as nested flex boxes.
   Its language selector row carries a very large Bloks height, and the sign-in
   card behind it says `flex-shrink:100`, so the reader shrank the card to a
@@ -1034,6 +1038,17 @@ tab and in **Start → Tools**.
   **Log in**, **Forgot password?** and **Create new account**, and pressing
   **Log in** runs its handler and updates the page. The two fields accept
   typing.
+  On the sign-in address (`accounts/login`), the reader's sheet also repairs the
+  nested boxes the reader's flex layout leaves off (`webpage_adremove.go
+  webInstagramLoginCleanCSS`): the 44px buttons take their height from 10px top
+  and bottom padding so the labels sit centred in the pills, the field
+  wrappers keep their 56px height so the two fields no longer overlap,
+  **Forgot password?** is centred, the Meta mark box is 60px wide, and the
+  wordmark gets an 80x108 box with `object-fit: contain`, so the picture keeps
+  its own size with room above it and before the first field. A flex column
+  item with a height and an aspect ratio now takes its width from that
+  ratio (`webpage_flow.go flexColumnCross`), so the absolutely positioned Meta
+  picture stays 90x18 instead of stretching across the page.
 * A page's script session (its DOM, timers and script state) stays in memory
   only after a finished script pass on a site app page (`siteapps.go
   siteAppForURL`), one at a time; a load of another page, or stopping the page,
@@ -1050,7 +1065,13 @@ tab and in **Start → Tools**.
   inside a sideways scroller now keeps each item's own width and wraps its
   items into lines (`webpage.go webFlexRowInScroller`, `webpage_flow.go
   scrollWrapItemWidth`), so the pills read whole across a few lines and the
-  cards sit side by side and wrap to the next line. The Instagram sheet also
+  cards sit side by side and wrap to the next line. A card whose wrapper box
+  declares a fixed width keeps that width (`scrollWrapItemBoxWidth`), so the
+  166px Explore cards line up in an even row with an 8px gap; a thumbnail
+  that carries its own CSS aspect ratio keeps its full ratio height instead
+  of the portrait cap (`webpage_image.go webImageDimsFromBlock`), so the
+  9:16 picture fills its card and the caption follows right below it. The
+  Instagram sheet also
   hides the site's fixed bars — the phone header and the bottom tab bar
   (`webpage_adremove.go webInstagramCleanCSS`) — which used to paint as a
   narrow strip over the page's top-left corner.

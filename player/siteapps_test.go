@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 func swapSiteAppFetcher(t *testing.T, fn func(browserNavigation, uint64, ...browserPageProgress) browserPage) {
@@ -504,16 +506,177 @@ func TestWebReaderCleanCSSInstagram(t *testing.T) {
 	// thin column behind the language selector; the reader's sheet hides the
 	// selector on Instagram pages only (webpage_adremove.go).
 	const rule = `div[aria-label^="Select language"]{display:none !important}`
+	const loginRule = `div[style*="min-width: 44px"][style*="height: 44px"]`
+	const logoRule = `img[alt="Instagram from Meta"]`
 	got := webReaderCleanCSS("https://www.instagram.com/accounts/login/")
 	if !strings.Contains(got, rule) {
 		t.Errorf("Instagram page sheet is missing the sign-in selector rule: %q", got)
 	}
+	if !strings.Contains(got, loginRule) {
+		t.Errorf("Instagram login sheet is missing the button centring rule")
+	}
+	if !strings.Contains(got, logoRule) {
+		t.Errorf("Instagram login sheet is missing the logo spacing rule")
+	}
 	if strings.Contains(got, webFacebookCleanCSS) {
 		t.Errorf("Instagram page sheet carries Facebook's rules")
+	}
+	explore := webReaderCleanCSS("https://www.instagram.com/explore/")
+	for _, loginOnly := range []string{loginRule, logoRule, `div[style*="border-radius: 16px"]`, `div[style*="padding-top: 12px"]`, `div[style*="aspect-ratio: 5"]`} {
+		if strings.Contains(explore, loginOnly) {
+			t.Errorf("Instagram Explore sheet carries sign-in-only rule %q", loginOnly)
+		}
+	}
+	if fb := webReaderCleanCSS("https://m.facebook.com/"); !strings.Contains(fb, `._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}`) {
+		t.Errorf("Facebook sheet is missing the scoped logo rule")
 	}
 	for _, address := range []string{"https://www.facebook.com/", "https://example.com/"} {
 		if strings.Contains(webReaderCleanCSS(address), rule) {
 			t.Errorf("%s: sheet carries Instagram's rule", address)
 		}
 	}
+}
+
+func TestWebInstagramLoginLayout(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	address := "https://www.instagram.com/accounts/login/"
+	html := `<style>` + webReaderCleanCSS(address) + `
+	body{margin:0}div{box-sizing:border-box}
+	</style>
+	<div>top</div>
+	<div style="display:flex;flex-direction:row;align-items:center;justify-content:center;min-width: 44px; height: 44px; flex-grow:1; background: rgba(0,100,224,1.0000); padding-left:20px;padding-right:20px;"><div style="display:flex;flex-direction:row;align-items:center;justify-content:center;"><div style="display:block;line-height:1.3;text-align:start;">Log in</div></div></div>
+	<div style="display:flex;flex-direction:row;align-items:center;justify-content:center;min-width: 44px; height: 44px; flex-grow:1; background: rgba(255,255,255,0.2000); border: 1px solid rgba(0,100,224,1.0000); padding-left:20px;padding-right:20px;"><div style="display:flex;flex-direction:row;align-items:center;justify-content:center;"><div style="display:block;line-height:1.3;text-align:start;">Create new account</div></div></div>
+	<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top: 12px;padding-bottom: 0px;"><div style="display:flex;flex-direction:row;justify-content:center;"><div style="display:block;line-height:1.3;text-align: start;">Forgot password?</div></div></div>
+	<div style="display:flex;flex-direction:row;align-items:center;background: rgba(255,255,255,0.2000);border:1px solid rgba(224,226,228,1.0000);border-radius: 16px;padding-top: 10px;padding-bottom: 10px;padding-left:16px;padding-right:16px;"><div style="display:flex;flex-direction:column;flex-grow:1;"><div style="min-height:22px;">Username, email or mobile number</div></div></div>
+	<div style="display:flex;flex-direction:row;align-items:center;background: rgba(255,255,255,0.2000);border:1px solid rgba(224,226,228,1.0000);border-radius: 16px;padding-top: 10px;padding-bottom: 10px;padding-left:16px;padding-right:16px;"><div style="display:flex;flex-direction:column;flex-grow:1;"><div style="min-height:22px;">Password</div></div></div>
+	<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding-top:20px;padding-bottom:20px;"><div style="display:flex;flex-direction:row;height: 12px; aspect-ratio: 5;align-items:stretch;background:#111111;">Meta</div></div>`
+	_, layout := h.loadAt("iglogin", html, address)
+	var fields, buttons []sdl.Rect
+	var mark sdl.Rect
+	var markSeen bool
+	for _, bg := range layout.Backgrounds {
+		switch {
+		case bg.Color.R == 0 && bg.Color.G == 100 && bg.Color.B == 224 && bg.Color.A == 255:
+			buttons = append(buttons, bg.Rect)
+		case bg.Color.R == 255 && bg.Color.G == 255 && bg.Color.B == 255 && bg.Color.A == 51:
+			if bg.Rect.H <= 70 {
+				buttons = append(buttons, bg.Rect)
+			} else {
+				fields = append(fields, bg.Rect)
+			}
+		case bg.Color.R == 17 && bg.Color.G == 17 && bg.Color.B == 17:
+			mark, markSeen = bg.Rect, true
+		}
+	}
+	if len(fields) != 2 {
+		t.Fatalf("field backgrounds = %d, want 2: %+v (all: %+v)", len(fields), fields, layout.Backgrounds)
+	}
+	if fields[0].Y+fields[0].H > fields[1].Y {
+		t.Errorf("login fields overlap: first=%+v second=%+v", fields[0], fields[1])
+	}
+	if len(buttons) != 2 {
+		t.Fatalf("button backgrounds = %d, want 2: %+v", len(buttons), buttons)
+	}
+	for _, label := range []string{"Log in", "Create new account"} {
+		rowY := int32(-1)
+		for _, row := range layout.Rows {
+			for _, run := range row.Runs {
+				if strings.Contains(run.Text, strings.Split(label, " ")[0]) {
+					rowY = row.Y
+					break
+				}
+			}
+			if rowY >= 0 {
+				break
+			}
+		}
+		if rowY < 0 {
+			t.Fatalf("no row for %q", label)
+		}
+		centred := false
+		for _, b := range buttons {
+			if d := rowY - b.Y; d >= 12 && d <= 18 {
+				centred = true
+			}
+		}
+		if !centred {
+			t.Errorf("%q row y=%d is not centred in the button boxes %+v", label, rowY, buttons)
+		}
+	}
+	forgotX := int32(-1)
+	for _, row := range layout.Rows {
+		for _, run := range row.Runs {
+			if strings.Contains(run.Text, "Forgot") {
+				forgotX = run.X
+			}
+		}
+	}
+	if forgotX < 250 || forgotX > 500 {
+		t.Errorf("Forgot password x=%d is not centred in the 1000px page", forgotX)
+	}
+	if !markSeen {
+		t.Fatal("Meta mark box was not painted")
+	}
+	if mark.W < 80 || mark.W > 100 {
+		t.Errorf("Meta mark width = %+v, want about 90", mark)
+	}
+}
+
+// TestWebInstagramLoginLogoSpacing proves the sign-in page keeps room above
+// the wordmark and between the wordmark and the first field: the login sheet
+// gives the wordmark a taller 80x108 box with object-fit:contain, so the
+// picture stays centred inside it and the first field still starts below the
+// box, not on top of it. The box stays centred in the page.
+func TestWebInstagramLoginLogoSpacing(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	address := "https://www.instagram.com/accounts/login/"
+	html := `<style>` + webReaderCleanCSS(address) + `
+	body{margin:0}div{box-sizing:border-box}
+	</style>
+	<div style="display:flex;flex-direction:column;">
+		<div style="display:flex;flex-direction:column;margin-top: 0px; margin-bottom: 20px; flex-grow: 1; flex-shrink: 100;">
+			<div style="display:flex;flex-direction:row;width: 100%; align-items: center; justify-content: center;"><img alt="Instagram from Meta" width="60" height="60" src="meta.webp" style="max-height: 60px; min-height: 0px; object-fit: contain; overflow: hidden;"></div>
+		</div>
+		<div style="display:flex;flex-direction:column;"><div style="display:block;line-height:1.3;">Username, email or mobile number</div></div>
+	</div>`
+	_, layout := h.loadAt("igloginlogo", html, address)
+	if len(layout.Images) == 0 {
+		t.Fatal("the wordmark did not lay out")
+	}
+	logo := layout.Images[0].Rect
+	if logo.W < 117 || logo.W > 123 {
+		t.Errorf("wordmark box width = %d, want 120 (80 CSS px)", logo.W)
+	}
+	if logo.H < 159 || logo.H > 165 {
+		t.Errorf("wordmark box height = %d, want 162 (108 CSS px): the picture has no room above or below it", logo.H)
+	}
+	if logo.X < 420 || logo.X > 460 {
+		t.Errorf("wordmark box x=%d, want it centred in the 1000px page (about 440)", logo.X)
+	}
+	_, row, ok := headlessFindRun(layout, "Username")
+	if !ok {
+		t.Fatalf("the first field label did not lay out: %v", headlessRunTexts(layout))
+	}
+	if row.Y < logo.Y+logo.H {
+		t.Errorf("first field row y=%d sits on the wordmark box ending at %d", row.Y, logo.Y+logo.H)
+	}
+	if row.Y-(logo.Y+logo.H) > layout.RowH {
+		t.Errorf("first field row y=%d is %d px below the wordmark box ending at %d, want it in the next row", row.Y, row.Y-(logo.Y+logo.H), logo.Y+logo.H)
+	}
+}
+
+func TestWebFlexAspectRatioWidth(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>body{margin:0}div{box-sizing:border-box}</style>
+	<div style="display:flex;flex-direction:column;align-items:center;"><div style="height:12px;aspect-ratio:5;background:#111111;">Meta</div></div>`
+	_, layout := h.load("flexaspect", html)
+	for _, bg := range layout.Backgrounds {
+		if bg.Color.R == 17 && bg.Color.G == 17 && bg.Color.B == 17 {
+			if bg.Rect.W < 80 || bg.Rect.W > 100 {
+				t.Errorf("aspect-ratio flex item = %+v, want width about 90", bg.Rect)
+			}
+			return
+		}
+	}
+	t.Fatal("aspect-ratio flex item was not painted")
 }

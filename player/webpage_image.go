@@ -1101,17 +1101,17 @@ func webImageDimsFromBlock(b webBlock, doc *webDocument, scale float64, contentW
 	}
 	// A portrait photograph taller than a couple of screens pushes a hundred
 	// blank rows onto a page the reader scrolls through empty. Cap the box
-	// and keep the ratio.
+	// and keep the ratio. A picture with a CSS aspect ratio already has a box
+	// the page reserved for it (a 9:16 Explore card in its aspect-ratio
+	// wrapper): shrinking it to the cap leaves its caption a few blank rows
+	// away and makes the picture narrower than the card.
 	maxH := contentW * 4 / 3
 	if maxH < 360 {
 		maxH = 360
 	}
-	if h > maxH {
+	if h > maxH && aspect <= 0 {
 		h = maxH
-		switch {
-		case aspect > 0:
-			w = int32(float64(h) * aspect)
-		case ratio > 0:
+		if ratio > 0 {
 			w = int32(float64(h) / ratio)
 		}
 		if w > contentW {
