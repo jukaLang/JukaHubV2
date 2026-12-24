@@ -339,9 +339,25 @@ func redactLogSecrets(text string) string {
 	case r := <-ch:
 		return r.text
 	case <-time.After(300 * time.Millisecond):
-		logWarn("logredact", "redaction timed out; returning unredacted text")
-		return text
+		// Fail closed: this text can end up in a public bug report.
+		logWarn("logredact", "redaction timed out; withholding the lines that may hold a credential")
+		return logWithholdSuspectLines(text)
 	}
+}
+
+// logWithholdSuspectLines replaces each line that holds a trigger word, and
+// the line after it (a value can wrap), for text the patterns did not finish.
+func logWithholdSuspectLines(text string) string {
+	lines := strings.Split(text, "\n")
+	wrapped := false
+	for i, line := range lines {
+		suspect := logMayHoldSecret(line)
+		if suspect || wrapped {
+			lines[i] = "[line withheld: redaction timed out]"
+		}
+		wrapped = suspect
+	}
+	return strings.Join(lines, "\n")
 }
 
 // logMayHoldSecret reports whether text contains a trigger word, ignoring
