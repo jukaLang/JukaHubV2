@@ -389,7 +389,6 @@ var intentionallyNotWritten = map[string]string{
 	"dolphin_main_load_game_into_memory":        "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
 	"dolphin_widescreen_hack":                   "a picture choice, not frames",
 	"dolphin_efb_access_tile_size":              "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
-	"dolphin_disc_based_games_boot_to_wii_menu": "disabled by default: a disc game boots straight into it",
 	// Off by default and not a frames win from that state.
 	"dolphin_load_custom_textures":  "off by default; custom textures would only add work",
 	"dolphin_cache_custom_textures": "off by default; it exists to serve custom textures",

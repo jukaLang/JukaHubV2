@@ -69,15 +69,15 @@ const (
 // gapY; the feature style uses cols/rows for its small grid and w/h for the
 // featured tile.
 type consoleHomeSpec struct {
-	mode     int
-	cols     int
-	rows     int
-	slots    int
-	w, h     float64
-	gapX     float64
-	gapY     float64
-	y        float64
-	heading  string
+	mode    int
+	cols    int
+	rows    int
+	slots   int
+	w, h    float64
+	gapX    float64
+	gapY    float64
+	y       float64
+	heading string
 	// wood marks the Atari shelf line and dots the page indicator (0 none).
 	wood bool
 }

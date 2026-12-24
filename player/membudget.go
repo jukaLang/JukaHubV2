@@ -225,6 +225,8 @@ func freeMemorySettingsRow() setRow {
 			return "Pause background services and drop JukaHub's caches · never touches a running game"
 		},
 		Open: func(*Config) {
+			// The work takes a moment; the press answers at once.
+			ShowToast("Freeing memory…", ToastKindInfo)
 			go func() {
 				msg := liteFreeMemoryManual()
 				if tbmAvailable() {

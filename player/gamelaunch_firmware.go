@@ -340,6 +340,9 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 		if gameDiagPortHarmlessCmds[strings.ToLower(path.Base(found))] {
 			continue
 		}
+		if strings.HasPrefix(found, "-") {
+			continue // an option a program took for a file (JH-4BGXN8)
+		}
 		if missing == "" || launcherRetroArchName(found) {
 			missing, missingLine = found, line
 		}

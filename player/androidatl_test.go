@@ -82,11 +82,11 @@ func TestATLFromLibraryAndStoreSheets(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	writeSmartTubeFixtureAPK(t, dir, smartTubeFixturePackage, "SmartTube")
-	info := scanFixture(t, dir, "smarttube.apk")
+	writeScreenlessFixtureAPK(t, dir)
+	info := scanFixture(t, dir, "unity.apk")
 	profile, err := apkStoreBuildProfile(info, []string{dir})
 	if err != nil {
-		t.Fatalf("build the SmartTube profile: %v", err)
+		t.Fatalf("build the Unity profile: %v", err)
 	}
 
 	config := &Config{Scenes: []SceneConfig{{Name: apkStoreSceneName}}}
@@ -165,11 +165,11 @@ func TestATLWithoutADisplayIsNotOffered(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	writeSmartTubeFixtureAPK(t, dir, smartTubeFixturePackage, "SmartTube")
-	info := scanFixture(t, dir, "smarttube.apk")
+	writeScreenlessFixtureAPK(t, dir)
+	info := scanFixture(t, dir, "unity.apk")
 	profile, err := apkStoreBuildProfile(info, []string{dir})
 	if err != nil {
-		t.Fatalf("build the SmartTube profile: %v", err)
+		t.Fatalf("build the Unity profile: %v", err)
 	}
 
 	config := &Config{Scenes: []SceneConfig{{Name: apkStoreSceneName}}}

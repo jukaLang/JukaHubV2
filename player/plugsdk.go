@@ -105,6 +105,9 @@ func plugSDKApplyCatalog(config *Config, catalog []plugEntry, loaded map[string]
 		if row.SDKVersion <= 0 {
 			continue
 		}
+		if len(row.Missing) > 0 {
+			delete(loaded, row.Name) // a permission it needs is not granted
+		}
 		if !row.Enabled || row.Problem != "" || len(row.Missing) > 0 {
 			continue
 		}
