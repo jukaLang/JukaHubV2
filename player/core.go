@@ -6776,6 +6776,10 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		browserToggleAutoScroll(config)
 	case "browser_autoscroll":
 		browserToggleAutoScroll(config)
+	case "reader_auto_scroll", "reader_autoscroll":
+		pdfToggleAutoScroll(config)
+	case "reader_read_aloud", "reader_speak", "reader_read_page":
+		pdfReadAloud(config)
 	case "browser_night_mode":
 		browserToggleNightMode(config)
 	case "browser_dark_mode":

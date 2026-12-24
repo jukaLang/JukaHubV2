@@ -268,8 +268,9 @@ func pocketNativeLauncherHint(system string) string {
 			azaharInstallHint()
 	}
 	return "3DS games play on this handheld through " + pocketNativeAppName +
-		" (github.com/whovian64/pocket-native): its kit on a PC rebuilds your own game dump into a program for this " +
-		"chip, and the " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
+		" (github.com/whovian64/pocket-native): its kit rebuilds your own game dump into a program for this chip. " +
+		"Open Ports → " + pocketNativeAppName + " (3DS) to download the kit and Build games (needs box64 registered with binfmt_misc). " +
+		"The " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
 		azaharInstallHint()
 }
 

@@ -904,6 +904,21 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 			launchPortScript(title, build)
 			return nil
 		}
+		// On a TrimUI with box64 registered, kick off the build for this dump
+		// instead of leaving the player with a "not supported" message.
+		if pocketNativeTrimui() {
+			if kitDir := pocketNativeKitDir(); kitDir != "" {
+				buildDir := pocketNativeKitBuildDir(kitDir)
+				if err := pocketNativeKitBuildReady(buildDir); err == nil {
+					pocketNativeStartBuild([]string{game.Path})
+					return launchRefusal(errors.New("Building this 3DS game for the handheld now — watch the install bar, then start it from Ports → " + pocketNativeAppName))
+				}
+			}
+			if IsOnline() {
+				pocketNativeStartKitInstall()
+				return launchRefusal(errors.New("Downloading the Pocket Native kit — when it finishes, reopen this game to build it"))
+			}
+		}
 	}
 	// A check that may hold the launch with a card of its own, such as Game
 	// Ready (gamelaunch_hooks.go). launcher may still be "" here.

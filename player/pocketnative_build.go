@@ -527,16 +527,19 @@ func pocketNativeRunBuild(ctx context.Context, kitDir, out, keys string, precach
 // thread, reporting through the install bar and a toast.
 func pocketNativeStartBuild(roms []string) {
 	kitDir := pocketNativeKitDir()
+	if len(roms) == 0 {
+		ShowToast("Pocket Native: no 3DS files found in Roms/3DS", ToastKindInfo)
+		return
+	}
+	installBarBeginLabelled(pocketNativeAppName, "Building 3DS games with the Pocket Native kit")
+	installBarPhase("Preparing the Pocket Native kit")
 	buildDir := pocketNativeKitBuildDir(kitDir)
 	if err := pocketNativeKitBuildReady(buildDir); err != nil {
+		installBarFail(installCardDetail(pocketNativeShortError(err)))
 		ShowToast("Pocket Native: "+pocketNativeShortError(err), ToastKindError)
 		if rp := pocketNativeWriteErrorReport(err, ""); rp != "" {
 			ShowToast("Report saved: "+rp+" — submit via Settings → Browser → Report issue", ToastKindInfo)
 		}
-		return
-	}
-	if len(roms) == 0 {
-		ShowToast("Pocket Native: no 3DS files found in Roms/3DS", ToastKindInfo)
 		return
 	}
 	keys := pocketNativeKeysFor(roms, buildDir)
@@ -546,15 +549,16 @@ func pocketNativeStartBuild(roms []string) {
 	}
 	groups, err := pocketNativeBuildGroups(roms)
 	if err != nil {
+		installBarFail(installCardDetail(pocketNativeShortError(err)))
 		ShowToast("Pocket Native: "+pocketNativeShortError(err), ToastKindError)
 		return
 	}
 	if !tryBeginPatchOp() {
+		installBarFail(installCardDetail("Another download is already running"))
 		ShowToast("Another download is already running", ToastKindInfo)
 		return
 	}
 	tbxCloseSheet()
-	installBarBeginLabelled(pocketNativeAppName, "Building 3DS games with the Pocket Native kit")
 	go func() {
 		defer endPatchOp()
 		ctx, cancel := context.WithTimeout(installBarRunContext(), pocketNativeBuildTimeout)
