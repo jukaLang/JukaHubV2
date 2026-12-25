@@ -915,15 +915,26 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// On a TrimUI with box64 registered, kick off the build for this dump
 		// instead of leaving the player with a "not supported" message.
 		if pocketNativeTrimui() {
-			// No runtime on the card yet: offer a one-tap download before
-			// anything else, so a 3DS game can run here.
-			if !pocketNativeRuntimePresent() {
-				if IsOnline() {
-					pocketNativeStartRuntimeDownload()
-					return launchRefusal(errors.New("Downloading the Pocket Native runtime — when it finishes, reopen this game"))
-				}
-				return launchRefusal(errors.New("Pocket Native runtime is missing and there is no internet connection"))
+			// 0.7.5's handheld app adds and builds games itself: open it so the
+			// player can tick this game and press Start (pocketnative.go).
+			if app := pocketNativeAppLauncher(pocketNativePortRoots()); app != "" {
+				logInfo("pocketnative", "opening %s to add %s", app, filepath.Base(game.Path))
+				launchPortScript(pocketNativeAppName, app)
+				return nil
 			}
+			// No 0.7.5 app on the card yet: nothing installed, or an older
+			// install left its folders behind. Fetch the handheld zip; it
+			// unpacks over what is there and moves old games into the new
+			// folders. The PC kit needs Box64 here and used to loop instead.
+			if IsOnline() {
+				pocketNativeStartRuntimeDownload()
+				return launchRefusal(errors.New("Downloading the Pocket Native 0.7.5 app — when it finishes, press Play again or open the Pocket Native row in Ports"))
+			}
+			if !pocketNativeRuntimePresent() {
+				return launchRefusal(errors.New("Pocket Native is missing and there is no internet connection"))
+			}
+			// Offline with an older runtime: the PC kit on the card can still
+			// run the build here when Box64 is ready.
 			if kitDir := pocketNativeKitDir(); kitDir != "" {
 				buildDir := pocketNativeKitBuildDir(kitDir)
 				if err := pocketNativeKitBuildReady(buildDir); err == nil {
@@ -953,12 +964,6 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 						return launchRefusal(errors.New(msg + " — install Box64 via Windows Apps → Setup, or PortMaster, then reopen this game"))
 					}
 				}
-			}
-			if IsOnline() {
-				pocketNativePendingBuildRom = game.Path
-				pocketNativePendingStartRom = game.Path
-				pocketNativeStartKitInstall()
-				return launchRefusal(errors.New("Downloading the Pocket Native kit — it will build this game when it finishes"))
 			}
 		}
 	}

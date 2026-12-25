@@ -6,6 +6,8 @@ package main
 // start skips PortMaster's files (pocketnative.go).
 
 import (
+	"archive/zip"
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -225,6 +227,108 @@ func TestPocketNativePickRuntimeAsset(t *testing.T) {
 	}
 	if _, ok := pocketNativePickRuntimeAsset(assets[:1]); ok {
 		t.Fatal("the kit's bin tar.gz must not be chosen as the handheld runtime")
+	}
+}
+
+func TestPocketNativeHandheldZipLayout(t *testing.T) {
+	// The 0.7.5 handheld zip: "Pocket Native/" and "Pocket Native.sh" at its
+	// top, so it unpacks straight into Ports.
+	archive := filepath.Join(t.TempDir(), "handheld.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, body := range map[string]string{
+		"Pocket Native.sh":                    "#!/bin/bash\nd=\"$(dirname \"$0\")\"; [ ! -f \"$d/Pocket Native/engine/run\" ] || d=\"$d/Pocket Native\"\nexec bash \"$d/engine/run\" manage\n",
+		"Pocket Native/engine/run":            "#!/bin/bash\n",
+		"Pocket Native/engine/pocket-native":  "bin",
+		"Pocket Native/Pokémon Omega Ruby.sh": "#!/bin/bash\nexec bash \"$(dirname \"$0\")/engine/run\" 000400000011E000\n",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := extractZipSafe(context.Background(), archive, root, 1000, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	programDir := filepath.Join(root, pocketNativeAppName)
+	if !pocketNativeProgramIn(programDir) {
+		t.Fatal("engine folder was not recognised as the program")
+	}
+	app := pocketNativeAppLauncher([]string{root})
+	wantApp := filepath.Join(root, pocketNativeAppName+".sh")
+	if app != wantApp {
+		t.Fatalf("app launcher = %q, want %q", app, wantApp)
+	}
+	if !pocketNativeLauncher(app) {
+		t.Fatal("the app launcher was not recognised as Pocket Native")
+	}
+	if entry, ok := pocketNativeAppEntry([]string{root}); !ok || entry.Name != pocketNativeAppName || entry.Launch != wantApp {
+		t.Fatalf("app entry = %+v ok=%v, want the app row", entry, ok)
+	}
+	rows := buildPortEntries("", []string{root})
+	foundApp, foundGame := false, false
+	for _, r := range rows {
+		if r.Name == pocketNativeAppName && r.Launch == wantApp {
+			foundApp = true
+		}
+		if r.Name == "Pokémon Omega Ruby" {
+			foundGame = true
+		}
+	}
+	if !foundApp || !foundGame {
+		t.Fatalf("Ports rows = %+v, want the app row and the game row", rows)
+	}
+}
+
+func TestPocketNativeOldInstallNeedsThe075App(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, pocketNativeAppName)
+	if err := os.MkdirAll(filepath.Join(dir, pocketNativeProgramFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An older install has its program folder but no 0.7.5 app or engine.
+	if pocketNativeAppLauncher([]string{root}) != "" {
+		t.Fatal("an older install without the 0.7.5 app was taken for the app")
+	}
+	if !pocketNativeDownloadOffered([]string{root}) {
+		t.Fatal("an older install did not offer the 0.7.5 download")
+	}
+	rows := buildPortEntries("", []string{root})
+	offered := false
+	for _, r := range rows {
+		if r.PocketNativeRuntimeDownload {
+			offered = true
+		}
+	}
+	if !offered {
+		t.Fatalf("Ports rows = %+v, want the 0.7.5 download row for an older install", rows)
+	}
+	// The 0.7.5 zip adds engine/ and Pocket Native.sh over it.
+	if err := os.MkdirAll(filepath.Join(dir, pocketNativeEngineFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	appPath := filepath.Join(root, pocketNativeAppName+".sh")
+	if err := os.WriteFile(appPath, []byte("#!/bin/bash\nd=\"$(dirname \"$0\")\"; [ ! -f \"$d/Pocket Native/engine/run\" ] || d=\"$d/Pocket Native\"\nexec bash \"$d/engine/run\" manage\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if app := pocketNativeAppLauncher([]string{root}); app != appPath {
+		t.Fatalf("app = %q, want %q", app, appPath)
+	}
+	if pocketNativeDownloadOffered([]string{root}) {
+		t.Fatal("the installed 0.7.5 app still offered the download")
 	}
 }
 

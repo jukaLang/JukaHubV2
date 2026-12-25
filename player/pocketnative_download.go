@@ -19,7 +19,6 @@ import (
 	"time"
 )
 
-
 const (
 	pocketNativeGitHubOwner = "whovian64"
 	pocketNativeGitHubRepo  = "pocket-native"
@@ -29,7 +28,12 @@ const (
 // exists on the card, i.e. the runtime is installed. Current builds use the
 // engine folder inside "Pocket Native"; older ones used pocket-native.
 func pocketNativeRuntimePresent() bool {
-	for _, root := range pocketNativePortRoots() {
+	return pocketNativeRuntimePresentIn(pocketNativePortRoots())
+}
+
+// pocketNativeRuntimePresentIn is pocketNativeRuntimePresent over roots.
+func pocketNativeRuntimePresentIn(roots []string) bool {
+	for _, root := range roots {
 		if pocketNativeProgramIn(filepath.Join(root, pocketNativeAppName)) {
 			return true
 		}
@@ -44,13 +48,20 @@ func pocketNativeRuntimePresent() bool {
 	return false
 }
 
+// pocketNativeDownloadOffered reports whether Ports should offer the 0.7.5
+// handheld download over roots: the 0.7.5 app is not on the card, or no
+// runtime is present at all.
+func pocketNativeDownloadOffered(roots []string) bool {
+	return pocketNativeAppLauncher(roots) == "" || !pocketNativeRuntimePresentIn(roots)
+}
+
 type pocketNativeGitHubReleaseAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
 type pocketNativeGitHubRelease struct {
-	TagName string              `json:"tag_name"`
+	TagName string                           `json:"tag_name"`
 	Assets  []pocketNativeGitHubReleaseAsset `json:"assets"`
 }
 
@@ -158,7 +169,13 @@ func pocketNativeDownloadRuntime(ctx context.Context, progress func(done, total 
 		}
 	}
 	pocketNativeGameCountInvalidate()
-	if !pocketNativeRuntimePresent() {
+	if isZip {
+		// The 0.7.5 zip must leave the app beside its engine; an older runtime
+		// folder alone is not enough for the app workflow.
+		if pocketNativeAppLauncher(roots) == "" {
+			return "", fmt.Errorf("%s did not install the %s app (%s/%s and %s.sh)", tag, pocketNativeAppName, pocketNativeAppName, pocketNativeEngineFolder, pocketNativeAppName)
+		}
+	} else if !pocketNativeRuntimePresent() {
 		return "", fmt.Errorf("%s did not install the Pocket Native %s folder", tag, pocketNativeEngineFolder)
 	}
 	return filepath.Join(root, pocketNativeAppName), nil
@@ -198,7 +215,7 @@ func pocketNativeStartRuntimeDownload() {
 		pocketNativeGameCountInvalidate()
 		installBarPhase(installPhaseDone)
 		installBarDone()
-		ShowToast("Pocket Native runtime installed in "+dest+" — reopen the game to start it", ToastKindSuccess)
+		ShowToast("Pocket Native 0.7.5 installed in "+dest+" — open the Pocket Native row in Ports, or press Play again", ToastKindSuccess)
 		logInfo("pocketnative", "runtime installed in %s", dest)
 	}()
 }
@@ -206,12 +223,14 @@ func pocketNativeStartRuntimeDownload() {
 // pocketNativeCheckStatus is a short human-readable status string used by the
 // hint and by Settings → Tools.
 func pocketNativeCheckStatus() string {
-	if pocketNativeRuntimePresent() {
+	if pocketNativeAppLauncher(pocketNativePortRoots()) != "" {
 		if n := pocketNativeGameCount(); n > 0 {
-			return fmt.Sprintf("Pocket Native runtime installed; %d game(s) ready.", n)
+			return fmt.Sprintf("Pocket Native 0.7.5 app installed; %d game(s) ready.", n)
 		}
-		return "Pocket Native runtime installed; build games on a PC or download more."
+		return "Pocket Native 0.7.5 app installed; open it in Ports to add and build 3DS games."
+	}
+	if pocketNativeRuntimePresent() {
+		return "Pocket Native needs the 0.7.5 update: press Play on a 3DS game or tap \"Download Pocket Native runtime\"."
 	}
 	return "Pocket Native runtime missing: download it or build games on a PC."
 }
-

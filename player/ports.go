@@ -210,15 +210,18 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 			Install: true,
 		})
 		// A Pocket Native install carries its own games and needs nothing of
-		// PortMaster's: its 3DS games are rows on a card without it too
+		// PortMaster's: its app and 3DS games are rows on a card without it too
 		// (pocketnative.go).
+		if app, ok := pocketNativeAppEntry(roots); ok {
+			entries = append(entries, app)
+		}
 		pn := pocketNativeLaunchers(roots)
 		// Status row so the user sees why 3DS games will or will not start.
 		pn = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, pn...)
-		if !pocketNativeRuntimePresent() {
+		if pocketNativeDownloadOffered(roots) {
 			pn = append([]portEntry{{
 				Name:                    "Download Pocket Native runtime",
-				Detail:                  "Needed to run 3DS games on this handheld",
+				Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
 				Status:                  emuMissing,
 				Info:                    true,
 				PocketNativeRuntimeDownload: true,
@@ -255,6 +258,19 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		}
 		ports = append(ports, p)
 	}
+	// The app row, when the scan did not already pick up its script in Ports.
+	if app, ok := pocketNativeAppEntry(roots); ok {
+		found := false
+		for _, p := range ports {
+			if strings.EqualFold(strings.TrimSpace(p.Name), pocketNativeAppName) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			ports = append(ports, app)
+		}
+	}
 	sort.Slice(ports, func(i, j int) bool {
 		return strings.ToLower(ports[i].Name) < strings.ToLower(ports[j].Name)
 	})
@@ -267,10 +283,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 			Master: true,
 			Info:   true,
 		})
-		if !pocketNativeRuntimePresent() {
+		if pocketNativeDownloadOffered(roots) {
 			entries = append(entries, portEntry{
 				Name:                    "Download Pocket Native runtime",
-				Detail:                  "Needed to run 3DS games on this handheld",
+				Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
 				Status:                  emuMissing,
 				Info:                    true,
 				PocketNativeRuntimeDownload: true,
@@ -280,10 +296,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 	}
 	// Status row so the user sees why 3DS games will or will not start.
 	ports = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, ports...)
-	if !pocketNativeRuntimePresent() {
+	if pocketNativeDownloadOffered(roots) {
 		ports = append(ports, portEntry{
 			Name:                    "Download Pocket Native runtime",
-			Detail:                  "Needed to run 3DS games on this handheld",
+			Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
 			Status:                  emuMissing,
 			Info:                    true,
 			PocketNativeRuntimeDownload: true,

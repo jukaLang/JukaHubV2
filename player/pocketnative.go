@@ -131,7 +131,7 @@ func pocketNativeLaunchers(roots []string) []portEntry {
 			for _, game := range games {
 				name := game.Name()
 				if game.IsDir() || !strings.EqualFold(filepath.Ext(name), ".sh") ||
-					strings.HasPrefix(name, ".") {
+					strings.HasPrefix(name, ".") || strings.EqualFold(name, pocketNativeAppName+".sh") {
 					continue
 				}
 				path := filepath.Join(dir, name)
@@ -209,6 +209,45 @@ func pocketNativeLauncher(path string) bool {
 		strings.Contains(string(data), pocketNativeEngineFolder+"/run")
 }
 
+// pocketNativeAppLauncher returns the Pocket Native app's script when the app
+// is on the card: "Pocket Native.sh" beside the "Pocket Native" folder (the
+// 0.7.5 zip puts it in Ports), inside the folder, or beside a program folder
+// at Ports itself. "" when the card has none. Any goroutine: it reads the card.
+func pocketNativeAppLauncher(roots []string) string {
+	for _, root := range roots {
+		dir := filepath.Join(root, pocketNativeAppName)
+		rootApp := filepath.Join(root, pocketNativeAppName+".sh")
+		if pocketNativeProgramIn(dir) {
+			if regularFile(rootApp) {
+				return rootApp
+			}
+			if inner := filepath.Join(dir, pocketNativeAppName+".sh"); regularFile(inner) {
+				return inner
+			}
+		}
+		if regularFile(rootApp) && pocketNativeProgramIn(root) {
+			return rootApp
+		}
+	}
+	return ""
+}
+
+// pocketNativeAppEntry is the Ports row that opens the Pocket Native app
+// (0.7.5's "open Pocket Native in your list"): the place to add, update and
+// start games on the handheld.
+func pocketNativeAppEntry(roots []string) (portEntry, bool) {
+	path := pocketNativeAppLauncher(roots)
+	if path == "" {
+		return portEntry{}, false
+	}
+	return portEntry{
+		Name:   pocketNativeAppName,
+		Detail: path + " · Open the " + pocketNativeAppName + " app to add and start 3DS games",
+		Status: emuAvailable,
+		Launch: path,
+	}, true
+}
+
 // pocketNativeCountTTL is how long the games count stands before the card is
 // read again. The hints are asked for every frame the tile or a 3DS game is on
 // screen, and each answer used to walk every Ports root: on the handheld that
@@ -276,13 +315,17 @@ func pocketNativeLauncherHint(system string) string {
 	if n := pocketNativeGameCount(); n > 0 {
 		return "3DS games play on this handheld through " + pocketNativeAppName + ": " +
 			pluralizeCount(n, "game", "games") + " in Ports → " + pocketNativeAppName + ", ready to start. " +
-			"Build another with " + pocketNativeAppName + "'s kit on a PC, then copy its folder to the card again. " +
+			"Add more in the " + pocketNativeAppName + " app: open it, tick the games and press Start. " +
+			pocketNativeAzaharHint()
+	}
+	if pocketNativeAppLauncher(pocketNativePortRoots()) != "" {
+		return "3DS games play on this handheld through " + pocketNativeAppName + ": open Ports → " +
+			pocketNativeAppName + ", tick your games and press Start to add them. " +
 			pocketNativeAzaharHint()
 	}
 	return "3DS games play on this handheld through " + pocketNativeAppName +
-		" (github.com/whovian64/pocket-native): its kit rebuilds your own game dump into a program for this chip. " +
-		"Open Ports → " + pocketNativeAppName + " (3DS): tap \"Download Pocket Native runtime\" if it is missing, then download the kit and Build games (needs box64 registered with binfmt_misc). " +
-		"The " + pocketNativeAppName + " folder it leaves in Ports shows up here once copied to the card. " +
+		" (github.com/whovian64/pocket-native). Open Ports → " + pocketNativeAppName +
+		" to add and build your 3DS games; tap \"Download Pocket Native runtime\" in Ports if the app is missing. " +
 		pocketNativeAzaharHint()
 }
 
