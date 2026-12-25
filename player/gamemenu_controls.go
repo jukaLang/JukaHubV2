@@ -240,7 +240,7 @@ func gmControlsDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 			f := accent
 			f.A = 56
 			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, f)
-			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, 2, accent)
+			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		on := ab
 		label := "Swap A and B"

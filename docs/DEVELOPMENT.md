@@ -570,7 +570,7 @@ larger screens; corner radii match the same scale (`RadiusSM` … `RadiusXXL`).
 ### Typography
 
 One type scale, used everywhere through `FontForRole` in `player/design.go`:
-Caption 14, Label 16, Body 18, Heading 22, Title 28 px. Raw
+Caption 15, Label 17, Body 19, Heading 22, Title 28 px. Raw
 `getFontSized(...)` calls are not allowed; page titles come from one pattern
 (`statusBarCaption`, which ignores the scene name) so every screen agrees.
 User-facing copy never uses `(s)` or `N/A` readouts — pluralise with

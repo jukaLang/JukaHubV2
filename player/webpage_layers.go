@@ -2080,32 +2080,45 @@ func (l *webLayouter) layoutLayers(blocks []webBlock, padX, contentW int32) {
 
 		pageH := int32(len(l.layout.Rows)) * l.rowH
 
-		var groups []webLayerGroup
-
-		index := make(map[int]int, 8)
-
-		for _, b := range blocks {
-
+		// Count each layer's float blocks first, so every group's block slice
+		// is allocated at its exact size once. Appending a large webBlock one
+		// at a time made append grow and re-copy the slice, which spent both
+		// allocation and GC time on a heavy page.
+		counts := make(map[int]int, 16)
+		lone := 0
+		for i := range blocks {
+			b := &blocks[i]
+			if b.Hidden() || !b.Float {
+				continue
+			}
 			if b.Layer == 0 {
-
-				groups = append(groups, webLayerGroup{blocks: []webBlock{b}})
-
+				lone++
 				continue
-
 			}
-
+			counts[b.Layer]++
+		}
+		var groups []webLayerGroup
+		groups = make([]webLayerGroup, 0, len(counts)+lone)
+		index := make(map[int]int, len(counts)+8)
+		for i := range blocks {
+			b := &blocks[i]
+			if b.Hidden() || !b.Float {
+				continue
+			}
+			if b.Layer == 0 {
+				g := webLayerGroup{blocks: make([]webBlock, 1)}
+				g.blocks[0] = *b
+				groups = append(groups, g)
+				continue
+			}
 			if gi, ok := index[b.Layer]; ok {
-
-				groups[gi].blocks = append(groups[gi].blocks, b)
-
+				groups[gi].blocks = append(groups[gi].blocks, *b)
 				continue
-
 			}
-
 			index[b.Layer] = len(groups)
-
-			groups = append(groups, webLayerGroup{layer: b.Layer, blocks: []webBlock{b}})
-
+			g := webLayerGroup{layer: b.Layer, blocks: make([]webBlock, 0, counts[b.Layer])}
+			g.blocks = append(g.blocks, *b)
+			groups = append(groups, g)
 		}
 
 		// A layer whose box emits no paint blocks at all — an isolating ancestor
@@ -2379,16 +2392,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 	if scale <= 0 {
 		scale = 1
 	}
-	if len(g.blocks) == 0 {
-		// A layer that emitted no paint blocks of its own: build the one block
-		// that carries its root box, so the layer is placed and its own
-		// background/border paints exactly as a non-isolating box's would.
-		g.blocks = l.syntheticLayerBlocks(g.layer)
-		if len(g.blocks) == 0 {
-			return 0
-		}
-	}
-	first := g.blocks[0]
+	first := &g.blocks[0]
 
 	var info webLayerInfo
 
@@ -2446,11 +2450,11 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 
 	// whole box chain (a table's row marker or a rule carries none).
 
-	for _, b := range g.blocks {
+	for i := range g.blocks {
 
-		if len(b.Boxes) >= info.outerBoxes {
+		if len(g.blocks[i].Boxes) >= info.outerBoxes {
 
-			first = b
+			first = &g.blocks[i]
 
 			break
 
@@ -3234,7 +3238,7 @@ func webViewHeightPx(scale float64, fallback int32) int32 {
 
 // cut to, when hasClip (layerClip).
 
-func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, contentW, pageH int32, contain *sdl.Rect) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip, contained bool) {
+func (l *webLayouter) layerAnchor(first *webBlock, info webLayerInfo, padX, contentW, pageH int32, contain *sdl.Rect) (anchor sdl.Rect, onPage bool, clip sdl.Rect, hasClip, contained bool) {
 
 	if info.style.Position == webPositionFixed {
 
@@ -3318,7 +3322,7 @@ func (l *webLayouter) layerAnchor(first webBlock, info webLayerInfo, padX, conte
 
 // contained wrapper the page fixed the box to, with its rectangle.
 
-func (l *webLayouter) containmentAnchor(first webBlock, info webLayerInfo) (sdl.Rect, int, bool) {
+func (l *webLayouter) containmentAnchor(first *webBlock, info webLayerInfo) (sdl.Rect, int, bool) {
 
 	if l.doc == nil {
 
@@ -6265,9 +6269,6 @@ func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *web
 		// with the box's own geometry); the surface does not draw them again.
 		return
 	}
-	if st.BorderStyle == webBorderNone || st.BorderStyle == webBorderHidden {
-		return
-	}
 	if !(st.BorderLeft || st.BorderRight || st.BorderTop || st.BorderBottom || st.BoxBorder) {
 		return
 	}
@@ -6291,9 +6292,9 @@ func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *web
 		if thickness < 1 {
 			thickness = 1
 		}
-		style := st.BorderStyle
-		if st.BorderSideStyleSet[side] && st.BorderSideStyle[side] != webBorderNone && st.BorderSideStyle[side] != webBorderHidden {
-			style = st.BorderSideStyle[side]
+		style := webBorderSideStyle(&st, side)
+		if style == webBorderNone || style == webBorderHidden {
+			continue
 		}
 		edge := color
 		if st.BorderSideHasColor[side] {
@@ -7933,10 +7934,15 @@ func webStyleHasOwnPaint(st *webStyle) bool {
 	if st.HasBg && (st.Background.A > 0 || st.HasGradient || st.BackgroundImage != "") {
 		return true
 	}
-	if st.BorderStyle == webBorderNone || st.BorderStyle == webBorderHidden {
-		return false
+	if st.BoxBorder && st.BorderStyle != webBorderNone && st.BorderStyle != webBorderHidden {
+		return true
 	}
-	return st.BorderLeft || st.BorderRight || st.BorderTop || st.BorderBottom || st.BoxBorder
+	for side, drawn := range []bool{st.BorderLeft, st.BorderRight, st.BorderTop, st.BorderBottom} {
+		if drawn && webBorderSidePaints(st, side) {
+			return true
+		}
+	}
+	return false
 }
 
 // syntheticLayerBlocks builds the paint block a layer needs when its own box

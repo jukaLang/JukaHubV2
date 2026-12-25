@@ -587,7 +587,7 @@ func renderPlayNextManager(renderer *sdl.Renderer, config *Config) {
 			}
 			fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, bg)
 			if selected {
-				strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, 2, focusColor)
+				strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, themeFocusRingWidth(), focusColor)
 			}
 			title := fmt.Sprintf("%d. %s", i+1, item.Title)
 			renderText(renderer, config, medium, ellipsize(medium, title, rect.W-28), ColorTextPrimary(), rect.X+14, rect.Y+8)

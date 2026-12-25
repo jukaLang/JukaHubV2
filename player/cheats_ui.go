@@ -616,7 +616,7 @@ func renderCheatsSheet(renderer *sdl.Renderer, config *Config) {
 		}
 		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, bg)
 		if selected {
-			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, 2, focusColor)
+			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, themeFocusRingWidth(), focusColor)
 		}
 		name, detail, value := cheatsRowText(idx)
 		nameRoom := rect.W - 28

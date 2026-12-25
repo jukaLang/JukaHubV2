@@ -753,9 +753,9 @@ const (
 // pixel size of its own (UX-1). The legibility floor still lifts this scale on
 // the compact canvas, and the accessibility text size still scales it.
 const (
-	typeCaptionSize = 14
-	typeLabelSize   = 16
-	typeBodySize    = 18
+	typeCaptionSize = 15
+	typeLabelSize   = 17
+	typeBodySize    = 19
 	typeHeadingSize = 22
 	typeTitleSize   = 28
 )
@@ -777,7 +777,7 @@ func (r TypeRole) FontName() string {
 	return "medium"
 }
 
-// Size returns the role's design size in px: Caption 14, Label 16, Body 18,
+// Size returns the role's design size in px: Caption 15, Label 17, Body 19,
 // Heading 22, Title 28.
 func (r TypeRole) Size() int32 {
 	switch r {

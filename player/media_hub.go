@@ -217,12 +217,31 @@ const (
 	mediaRowMtvFilms
 )
 
+// mediaCardTitleMaxLines is how many lines a card's title may take: long video
+// titles are the norm, so a card gives them two lines instead of cutting them
+// to one.
+const mediaCardTitleMaxLines = 2
+
+// mediaCardTitleWrap is a card's title as last wrapped for drawing. Wrapping
+// walks the text word by word, so it is kept per title and width instead of
+// running every frame.
+type mediaCardTitleWrap struct {
+	title string
+	w     int32
+	lines [mediaCardTitleMaxLines]string
+	n     int
+	ready bool
+}
+
 // mediaCard is one thumbnail card, with every string it draws measured out of
 // the frame loop: the strings are built when the list changes, never per frame.
 type mediaCard struct {
 	video VideoInfo
 	title string
 	meta  string
+	// titleWrap caches the title wrapped to the card's width (mediaDrawCard
+	// fills it; render thread only).
+	titleWrap mediaCardTitleWrap
 	// metaShort says the same thing in fewer glyphs, for a card too narrow
 	// for meta (mediaCardLine). It drops nothing unless meta cannot be said
 	// whole; "2 seasons · 2 eps · 1h 57m" for a narrow show card.

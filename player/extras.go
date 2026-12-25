@@ -1563,7 +1563,7 @@ func renderFooter(renderer *sdl.Renderer, config *Config) {
 // footerHintSize is the hint row's type size in design pixels: Home's footer
 // size. The row used to start at the theme's "small" role, which is 24px on a
 // config that does not set it — half again the size of the same hints on Home.
-const footerHintSize = 16
+const footerHintSize = 17
 
 // footerPlan is one hint row laid out for a specific width: the font and
 // spacing that fit, the hints that survived, and every measured badge so
@@ -1785,10 +1785,11 @@ var volatileCustomVars = map[string]bool{
 var userConfigCache *UserConfig
 
 type UserConfig struct {
-	Variables UserVariables   `json:"variables"`
-	Favorites *FavoritesStore `json:"favorites,omitempty"`
-	Chat      *ChatSection    `json:"chat,omitempty"`
-	JukaLand  *JukaLandState  `json:"jukaland,omitempty"`
+	Variables       UserVariables    `json:"variables"`
+	Favorites       *FavoritesStore  `json:"favorites,omitempty"`
+	Chat            *ChatSection     `json:"chat,omitempty"`
+	JukaLand        *JukaLandState   `json:"jukaland,omitempty"`
+	JukaLandArchive []*JukaLandState `json:"jukalandArchive,omitempty"`
 }
 
 type UserVariables struct {
@@ -2027,9 +2028,10 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) error {
 	// those it was queued with, and a newer one may have been written since.
 	if sections && userConfigCache != nil {
 		userCopy.Favorites, userCopy.Chat, userCopy.JukaLand = userConfigCache.Favorites, userConfigCache.Chat, userConfigCache.JukaLand
+		userCopy.JukaLandArchive = userConfigCache.JukaLandArchive
 	}
-	// Preserve sections (favorites / chat / jukaland) the caller didn't
-	// supply, so a settings-only save never drops user data.
+	// Preserve sections (favorites / chat / jukaland / archived worlds) the
+	// caller didn't supply, so a settings-only save never drops user data.
 	if userConfigCache != nil {
 		if userCopy.Favorites == nil {
 			userCopy.Favorites = userConfigCache.Favorites
@@ -2040,12 +2042,16 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) error {
 		if userCopy.JukaLand == nil {
 			userCopy.JukaLand = userConfigCache.JukaLand
 		}
+		if userCopy.JukaLandArchive == nil {
+			userCopy.JukaLandArchive = userConfigCache.JukaLandArchive
+		}
 	}
 	// Keep the in-memory cache in sync with what we just persisted.
 	if userConfigCache != nil {
 		userConfigCache.Favorites = userCopy.Favorites
 		userConfigCache.Chat = userCopy.Chat
 		userConfigCache.JukaLand = userCopy.JukaLand
+		userConfigCache.JukaLandArchive = userCopy.JukaLandArchive
 	}
 	// While someone else plays, the file stays the owner's (profiles_switch.go).
 	profilesFilterUserConfig(&userCopy, sections)

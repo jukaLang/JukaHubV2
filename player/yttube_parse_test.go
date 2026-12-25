@@ -237,3 +237,20 @@ func TestYTCountsAndAgesRoundTrip(t *testing.T) {
 		t.Errorf("a time in the future read %q", got)
 	}
 }
+
+// TestVideoWatchInfoText: the line under the title joins the channel and the
+// views, and still says something when only one half is known.
+func TestVideoWatchInfoText(t *testing.T) {
+	cases := []struct{ channel, views, want string }{
+		{"Channel", "1.2M views", "Channel · 1.2M views"},
+		{" Channel ", " 1.2M views ", "Channel · 1.2M views"},
+		{"Channel", "", "Channel"},
+		{"", "1.2M views", "1.2M views"},
+		{"", "", ""},
+	}
+	for _, tc := range cases {
+		if got := videoWatchInfoText(tc.channel, tc.views); got != tc.want {
+			t.Errorf("videoWatchInfoText(%q, %q) = %q, want %q", tc.channel, tc.views, got, tc.want)
+		}
+	}
+}

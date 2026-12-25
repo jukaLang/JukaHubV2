@@ -524,6 +524,14 @@ func TestWebReaderCleanCSSInstagram(t *testing.T) {
 		t.Errorf("Instagram page sheet carries Facebook's rules")
 	}
 	explore := webReaderCleanCSS("https://www.instagram.com/explore/")
+	if strings.Contains(explore, "\n.xixxii4{display:none") {
+		t.Errorf("Instagram sheet still hides every fixed element by its position utility class")
+	}
+	for _, chromeRule := range []string{`div.xixxii4 > div.xixxii4{display:none !important}`, `._abpb{display:none !important}`, `.xstkc06{display:none !important}`, `div[role="dialog"][aria-label="Watch this reel in the app"]{display:none !important}`} {
+		if !strings.Contains(explore, chromeRule) {
+			t.Errorf("Instagram sheet is missing the scoped app chrome rule %q", chromeRule)
+		}
+	}
 	for _, loginOnly := range []string{loginRule, logoRule, `div[style*="border-radius: 16px"]`, `div[style*="padding-top: 12px"]`, `div[style*="aspect-ratio: 5"]`} {
 		if strings.Contains(explore, loginOnly) {
 			t.Errorf("Instagram Explore sheet carries sign-in-only rule %q", loginOnly)

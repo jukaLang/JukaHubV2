@@ -126,8 +126,8 @@ type vcGeom struct {
 var vcNoRects = videoControlRects
 
 // vcLast is this frame's layout and where it was placed, for the live layer,
-// and the height Up Next's line took above the bar (the subtitles sit over
-// it, videomotion.go).
+// and the height the lines above the bar took (the chapter and Up Next; the
+// subtitles sit over them, videomotion.go).
 var vcLast struct {
 	geom    vcGeom
 	x, y    int32
@@ -733,6 +733,10 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	if bottom, drawn := vcDrawChip(renderer, vcFont(config, 12), x+20, ty+18, state); drawn {
 		titleY = bottom + 10
 	}
+	metaMaxW := vcOffset(g.minimize, x, ty).X - 24 - (x + 20)
+	if g.minimize.W <= 0 {
+		metaMaxW = w - 40
+	}
 	titleBottom := titleY
 	if titleFont := vcFont(config, 19); titleFont != nil {
 		if title, ok := currentMediaTitle(); ok && strings.TrimSpace(title) != "" {
@@ -749,15 +753,19 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	// The crowd's like and dislike counts sit under the title, as SmartTube
 	// shows them. They are left out until the service answers, so the title
 	// never carries a "Loadingâ€¦" line (videodislikes.go).
-	if votes := videoVotesLine(); votes != "" {
+	// Under the title: who made the video and the view count from its watch
+	// page, then the crowd's like and dislike counts. Each line is left out
+	// until its answer is here, so the title never carries a loading line.
+	metaY := titleBottom + 2
+	if info := videoWatchInfoLine(); info != "" && metaMaxW > 40 {
+		if f := vcFont(config, 13); f != nil {
+			vcText(renderer, f, ellipsize(f, info, metaMaxW), x+20, metaY, vcInk2(), textAlignLeft)
+			metaY += int32(f.Height()) + 2
+		}
+	}
+	if votes := videoVotesLine(); votes != "" && metaMaxW > 40 {
 		if f := vcFont(config, 12); f != nil {
-			maxW := vcOffset(g.minimize, x, ty).X - 24 - (x + 20)
-			if g.minimize.W <= 0 {
-				maxW = w - 40
-			}
-			if maxW > 40 {
-				vcText(renderer, f, ellipsize(f, votes, maxW), x+20, titleBottom+2, vcInk3(), textAlignLeft)
-			}
+			vcText(renderer, f, ellipsize(f, votes, metaMaxW), x+20, metaY, vcInk3(), textAlignLeft)
 		}
 	}
 	vcRoundButton(renderer, vcOffset(g.minimize, x, ty), "chevron-down", videoControlFocus == vcBack)
@@ -802,15 +810,52 @@ func vcDrawChrome(renderer *sdl.Renderer, config *Config, state videoStateSnapsh
 	}
 	vcButton(renderer, vcOffset(g.fullscreen, x, by), fsIcon, 24, videoControlFocus == vcFullscreen, videoFullscreen, false)
 
-	// Up Next's line sits just above the bar (the subtitles go over it). In
-	// the last seconds its card stands in for it (vcDrawUpNextCard).
+	// Above the bar: the chapter playing sits over its left end, where the
+	// chapter notches are drawn, and Up Next's line keeps the middle (the
+	// subtitles sit over both). In the last seconds Up Next's card stands in
+	// for its line (vcDrawUpNextCard).
 	vcLast.upNextH = 0
-	if _, card := vcUpNextCountdown(state); !card && timeFont != nil && bar.W > 0 {
-		if line := upNextSummary(); line != "" {
-			_, lh := measureText(timeFont, line)
-			vcLast.upNextH = lh + 10
-			vcText(renderer, timeFont, ellipsize(timeFont, line, bar.W-40), x+w/2, bar.Y-8-lh, vcInk2(), textAlignCenter)
+	if timeFont != nil && bar.W > 0 {
+		_, card := vcUpNextCountdown(state)
+		chapterLine := ""
+		if !live {
+			chapterLine = videoChapterOverlayLine(vcShownProgress(state)*state.duration, state.duration)
 		}
+		upNext := ""
+		if !card {
+			upNext = upNextSummary()
+		}
+		band := int32(0)
+		if chapterLine != "" {
+			_, lh := measureText(timeFont, chapterLine)
+			band = lh + 10
+			maxW := bar.W - 8
+			if upNext != "" {
+				// Up Next's centred line starts at the bar's quarter, so the
+				// chapter keeps the room to the left of it.
+				maxW = bar.W/4 - 12
+			}
+			if maxW > 60 {
+				markH := lh - 6
+				if markH < 8 {
+					markH = 8
+				}
+				fillRoundedRect(renderer, bar.X+2, bar.Y-8-lh+(lh-markH)/2, 3, markH, 1, WithAlpha(vcAccent(), 210))
+				vcText(renderer, timeFont, ellipsize(timeFont, chapterLine, maxW), bar.X+12, bar.Y-8-lh, vcInk2(), textAlignLeft)
+			}
+		}
+		if upNext != "" {
+			_, lh := measureText(timeFont, upNext)
+			if h2 := lh + 10; h2 > band {
+				band = h2
+			}
+			maxW := bar.W - 40
+			if chapterLine != "" {
+				maxW = bar.W/2 - 8
+			}
+			vcText(renderer, timeFont, ellipsize(timeFont, upNext, maxW), x+w/2, bar.Y-8-lh, vcInk2(), textAlignCenter)
+		}
+		vcLast.upNextH = band
 	}
 }
 
@@ -998,9 +1043,25 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		if i := strings.Index(text, ": "); i > 0 {
 			name, value = text[:i], text[i+2:]
 		}
+		// The row's glyph sits left of its name, in the accent on the
+		// selected row and quiet otherwise, so the list reads by shape.
+		iconW := int32(0)
+		if icon := videoSheetRowIcon(id); icon != "" {
+			g := min32(20, row.H-12)
+			if g < 12 {
+				g = 12
+			}
+			iconInk := vcInk2()
+			if selected {
+				iconInk = acc
+			}
+			drawHomeGlyphTinted(renderer, icon, sdl.Rect{X: row.X + 18, Y: row.Y + (row.H-g)/2, W: g, H: g}, iconInk)
+			iconW = g + 10
+		}
+		textX := row.X + 14 + iconW
 		// The name keeps its width (up to half the row); the value takes
 		// the rest, right-aligned.
-		name = ellipsize(font, name, (row.W-28)/2)
+		name = ellipsize(font, name, (row.W-28-iconW)/2)
 		nameW, th := measureText(font, name)
 		ty := row.Y + (row.H-th)/2
 		nameInk := vcInk()
@@ -1009,7 +1070,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 		}
 		if value != "" {
 			meaning := value
-			value = ellipsize(font, value, row.W-28-nameW-16)
+			value = ellipsize(font, value, row.W-44-iconW-nameW)
 			valueInk := vcInk3()
 			switch {
 			case selected:
@@ -1022,7 +1083,7 @@ func vcDrawSettingsSheet(renderer *sdl.Renderer, config *Config, g vcGeom, ox, o
 			}
 			drawText(renderer, font, value, row.X+row.W-14, ty, valueInk, textAlignRight)
 		}
-		drawText(renderer, font, name, row.X+14, ty, nameInk, textAlignLeft)
+		drawText(renderer, font, name, textX, ty, nameInk, textAlignLeft)
 	}
 	if small := vcFont(config, 13); small != nil {
 		ruleY := sheet.Y + videoSettingsTopPad + int32(len(ids))*rowH

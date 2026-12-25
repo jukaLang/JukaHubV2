@@ -119,10 +119,15 @@ func pocketNativeLaunchers(roots []string) []portEntry {
 			continue
 		}
 		for _, item := range items {
-			if !item.IsDir() || !pocketNativeFolderName(item.Name()) {
+			if !item.IsDir() {
 				continue
 			}
 			dir := filepath.Join(root, item.Name())
+			// Its usual folder names, or any folder holding the engine: a copy
+			// unpacked under another name still lists its games.
+			if !pocketNativeFolderName(item.Name()) && !pocketNativeEngineDir(dir) {
+				continue
+			}
 			games, err := os.ReadDir(dir)
 			if err != nil {
 				continue
@@ -229,6 +234,32 @@ func pocketNativeAppLauncher(roots []string) string {
 			return rootApp
 		}
 	}
+	// Its folder was unpacked under another name or case: look beside the
+	// engine that was found for its "Pocket Native.sh".
+	if root := pocketNativeEngineRootIn(roots); root != "" {
+		dirs := []string{root}
+		if parent := filepath.Dir(root); parent != "" && parent != root && parent != "." {
+			dirs = append(dirs, parent)
+		}
+		for _, dir := range dirs {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".sh") {
+					continue
+				}
+				if !strings.EqualFold(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())), pocketNativeAppName) {
+					continue
+				}
+				path := filepath.Join(dir, e.Name())
+				if regularFile(path) {
+					return path
+				}
+			}
+		}
+	}
 	return ""
 }
 
@@ -315,7 +346,11 @@ func pocketNativeLauncherHint(system string) string {
 	if n := pocketNativeGameCount(); n > 0 {
 		return "3DS games play on this handheld through " + pocketNativeAppName + ": " +
 			pluralizeCount(n, "game", "games") + " in Ports → " + pocketNativeAppName + ", ready to start. " +
-			"Add more in the " + pocketNativeAppName + " app: open it, tick the games and press Start. " +
+			"Press Play on a 3DS file in this library and JukaHub builds it from Roms/3DS with Pocket Native's own recompiler, without opening the app. " +
+			pocketNativeAzaharHint()
+	}
+	if pocketNativeEngineRootIn(pocketNativePortRoots()) != "" {
+		return "3DS games play on this handheld through " + pocketNativeAppName + ": press Play on a 3DS file in this library and JukaHub builds it from Roms/3DS with its own recompiler, without opening the app; built games also start from Ports → " + pocketNativeAppName + ". " +
 			pocketNativeAzaharHint()
 	}
 	if pocketNativeAppLauncher(pocketNativePortRoots()) != "" {
@@ -431,6 +466,10 @@ func pocketNativeBuildForRomIn(romPath string, roots []string) string {
 			continue
 		}
 		for _, row := range rows {
+			// A build with no game profile names its launcher after the title ID.
+			if strings.EqualFold(strings.TrimSpace(row.Name), id) {
+				return row.Launch
+			}
 			data, err := os.ReadFile(row.Launch)
 			if err != nil || len(data) > 64<<10 {
 				continue
@@ -455,5 +494,5 @@ func pocketNativeBuildForRomIn(romPath string, roots []string) string {
 // pocketNativeBuildForRom is pocketNativeBuildForRomIn over this card's
 // Ports roots, for a 3DS file the library is about to start.
 func pocketNativeBuildForRom(romPath string) string {
-	return pocketNativeBuildForRomIn(romPath, portRoots(portMasterSDRoot))
+	return pocketNativeBuildForRomIn(romPath, pocketNativePortRoots())
 }

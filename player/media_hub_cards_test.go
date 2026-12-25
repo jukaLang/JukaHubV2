@@ -58,6 +58,35 @@ func TestMediaCardLineChoosesACompleteShorterWording(t *testing.T) {
 	}
 }
 
+// TestMediaCardTitleWrapsToTwoLines: a long title fills two lines that fit
+// the card, a short one stays on one line, and the wrap is reused between
+// frames instead of running again.
+func TestMediaCardTitleWrapsToTwoLines(t *testing.T) {
+	legibleTestInitFonts(t)
+	font := FontForRole(&Config{}, TypeLabel)
+	if font == nil {
+		t.Fatal("the label font did not load")
+	}
+	short := mediaCard{title: "Short title"}
+	if lines := mediaCardTitleLines(&short, font, 220); len(lines) != 1 || lines[0] != "Short title" {
+		t.Errorf("short title lines = %q, want one line", lines)
+	}
+	long := mediaCard{title: "A very long title that keeps going about a machine and how it works"}
+	lines := mediaCardTitleLines(&long, font, 220)
+	if len(lines) != 2 {
+		t.Fatalf("long title lines = %q, want 2", lines)
+	}
+	for _, line := range lines {
+		if !textFitsWidth(font, line, 220) {
+			t.Errorf("title line %q does not fit 220px", line)
+		}
+	}
+	again := mediaCardTitleLines(&long, font, 220)
+	if len(again) != 2 || &again[0] != &lines[0] {
+		t.Error("the wrapped title was not reused between frames")
+	}
+}
+
 // TestMlibShowCardKeepsItsRuntimeWhenNarrow checks the show card's narrow
 // wording: the runtime and both counts survive in fewer glyphs.
 func TestMlibShowCardKeepsItsRuntimeWhenNarrow(t *testing.T) {

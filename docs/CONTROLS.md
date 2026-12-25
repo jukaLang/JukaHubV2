@@ -313,7 +313,7 @@ no footer names may have no key.
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Confirmation card: Left / Right chooses Confirm or Cancel, A activates (hold A on a risky step), B cancels | Left / Right chooses, Enter activates (hold on a risky step), Esc cancels |
 | Controller test | SELECT opens the footer menu; Left / Right picks Map / Reset, A acts; hold SELECT closes | Esc closes, Enter or R resets, M maps |
-| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, T chat, M session, P pause, Esc back |
+| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, Q blocks, Ctrl+Z / Ctrl+Y undo / redo, T chat, M session, P pause, Esc back |
 
 
 
@@ -1634,6 +1634,15 @@ description), read once with the video's watch page; a video with none says
 **Chapters: None**, an offline card says the list is unavailable, and a live
 stream has none. The row is left out of a file on the card that is not a YouTube
 video.
+
+Under the title, the line above the votes names the channel and the view count
+once the watch page has answered ("Channel · 1.2M views"). The line is left out
+until then, so the title never carries a loading line. While the controls are
+up, the chapter playing also sits above the left end of the seek bar
+("Chapter 2 · Build"), beside the notches that mark where each chapter starts.
+
+Each row of the settings sheet now has a small icon beside its name, in the
+accent colour on the selected row, so a row is found by shape as well as text.
 
 The crowd's dislike count sits under the title while the controls are up:
 "1.2K likes · 340 dislikes", from the Return YouTube Dislike service, which keeps
@@ -3572,8 +3581,9 @@ The block game, shared with friends on the same Wi-Fi; see
 | L1 / R1 | Previous / next block |
 | Left stick | Walk (click puts the aim dial back) |
 | Right stick | Move the aim cursor |
-| R3 | Session sheet: host, join, chat |
-| Start | Pause sheet: Resume, Multiplayer, New world, Leave |
+| R3 (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
+| R2 | Session sheet: host, join, chat |
+| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Leave |
 | B | Leave JukaLand |
 
 ## Smart Pro Compatibility

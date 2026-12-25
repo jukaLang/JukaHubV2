@@ -10646,12 +10646,82 @@ static ApakJObject *contentHit(float x, float y) {
     ApakJObject *hit = viewHitOwner(cg, x, y);
     return hit ? hit : g_contentView;
 }
+/* The view owners under (x,y) in hit order: the deepest view first, then each
+ * ancestor up to (not including) the content view. Android's ViewGroup tries
+ * the deepest child and bubbles a touch the child does not consume up to the
+ * parent that is clickable, so a card's label or image inside a clickable card
+ * still presses the card. Without this a tap on a video card's thumbnail hit
+ * the ImageView (no listener) and was dropped before reaching the card. */
+static int viewHitChain(RtViewGroup *g, float x, float y, ApakJObject **out, int cap) {
+    int n = 0, i;
+    if (!g || g->base.visible == 8) return 0;
+    for (i = g->childCount - 1; i >= 0; i--) {
+        RtViewGroup *ch = (RtViewGroup *)g->children[i];
+        if (!ch) continue;
+        if (x < ch->base.left || x >= ch->base.right || y < ch->base.top || y >= ch->base.bottom) continue;
+        n = viewHitChain(ch, x, y, out, cap);
+        if (ch->owner && n < cap && (n == 0 || out[n - 1] != ch->owner)) out[n++] = ch->owner;
+        if (n > 0) return n;
+    }
+    return 0;
+}
 /* The view that consumed the ACTION_DOWN of the gesture in flight, the way a
  * ViewGroup keeps mFirstTouchTarget: only that view is sent the MOVE and UP
  * events that follow. Cleared on UP/CANCEL. */
 static ApakJObject *g_touchTarget;
 static void dialogWindowHide(void);
 static int dialogWindowIsShowing(void);
+/* Hand a touch/motion event to the content view's tree: the view under the
+ * point first, then each ancestor up to the content view (Android's ViewGroup
+ * bubbling), and finally the content view itself. This is the window side of
+ * Activity.dispatchTouchEvent, so an app whose Activity overrides
+ * dispatchTouchEvent and calls super still reaches the clickable card under
+ * the finger (SmartTube's MotherActivity does exactly that). */
+static int dispatchContentViews(ApakJObject *ev, const char *viewName, const char *sig, int isTouch,
+                                ApakJObject **consumedBy) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = ev;
+    if (!g_contentView) return 0;
+    {
+        ApakJObject *hit = g_contentView;
+        if (isTouch) {
+            const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
+            if (d) {
+                RtViewGroup *cg = jview_get(g_contentView);
+                ApakJObject *chain[64];
+                int cn = viewHitChain(cg, d->axes[0], d->axes[1], chain, 64), ci;
+                for (ci = 0; ci < cn; ci++) {
+                    int got;
+                    if (!chain[ci] || chain[ci] == g_contentView) continue;
+                    got = callViewBool(chain[ci], viewName, sig, a);
+                    if (getenv("ANDROIDPAK_LAYOUT_DEBUG")) {
+                        RtView *cr = &jview_get(chain[ci])->base;
+                        fprintf(stderr, "[androidrt][layout] touch chain %d %s%s%s -> %d\n", ci,
+                                apak_jniClassName(apak_jniClassOf(chain[ci])),
+                                cr->onClick ? " (click listener)" : "",
+                                cr->onTouch ? " (touch listener)" : "", got);
+                    }
+                    if (got) {
+                        if (consumedBy) *consumedBy = chain[ci];
+                        return 1;
+                    }
+                }
+                hit = contentHit(d->axes[0], d->axes[1]);
+                if (hit == g_contentView) hit = NULL;
+            }
+        }
+        if (hit && callViewBool(hit, viewName, sig, a)) {
+            if (consumedBy) *consumedBy = hit;
+            return 1;
+        }
+        if (callViewBool(g_contentView, viewName, sig, a)) {
+            if (consumedBy) *consumedBy = g_contentView;
+            return 1;
+        }
+    }
+    return 0;
+}
 static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const char *viewName,
                                  const char *sig, int isTouch, ApakJObject **consumedBy) {
     if (isTouch && layoutDebugOn()) {
@@ -10668,33 +10738,21 @@ static int dispatchMotionToViews(ApakJObject *ev, const char *actName, const cha
                     hr ? hr->bottom - hr->top : 0);
         }
     }
-    ApakJValue a[1];
-    ApakJObject *act = apak_jniActivity();
-    memset(a, 0, sizeof a);
-    a[0].l = ev;
-    if (act && hasDexOverride(act, actName, sig)) return callViewBool(act, actName, sig, a);
-    if (g_contentView) {
-        ApakJObject *hit = g_contentView;
-        if (isTouch) {
-            const ApakMotionEventData *d = (const ApakMotionEventData *)apak_jniPayload(ev);
-            if (d) hit = contentHit(d->axes[0], d->axes[1]);
+    {
+        ApakJValue a[1];
+        ApakJObject *act = apak_jniActivity();
+        memset(a, 0, sizeof a);
+        a[0].l = ev;
+        if (act && hasDexOverride(act, actName, sig)) return callViewBool(act, actName, sig, a);
+        if (dispatchContentViews(ev, viewName, sig, isTouch, consumedBy)) return 1;
+        /* Activity.dispatchTouchEvent gives the window first chance; only an
+         * unhandled event reaches Activity.onTouchEvent. */
+        if (act) {
+            if (isTouch && hasDexOverride(act, "onTouchEvent", sig))
+                return callViewBool(act, "onTouchEvent", sig, a);
+            if (!isTouch && hasDexOverride(act, "onGenericMotionEvent", sig))
+                return callViewBool(act, "onGenericMotionEvent", sig, a);
         }
-        if (hit && callViewBool(hit, viewName, sig, a)) {
-            if (consumedBy) *consumedBy = hit;
-            return 1;
-        }
-        if (hit != g_contentView && callViewBool(g_contentView, viewName, sig, a)) {
-            if (consumedBy) *consumedBy = g_contentView;
-            return 1;
-        }
-    }
-    /* Activity.dispatchTouchEvent gives the window first chance; only an
-     * unhandled event reaches Activity.onTouchEvent. */
-    if (act) {
-        if (isTouch && hasDexOverride(act, "onTouchEvent", sig))
-            return callViewBool(act, "onTouchEvent", sig, a);
-        if (!isTouch && hasDexOverride(act, "onGenericMotionEvent", sig))
-            return callViewBool(act, "onGenericMotionEvent", sig, a);
     }
     return 0;
 }
@@ -10889,6 +10947,11 @@ static int runViewClick(ApakJObject *self, RtView *rv) {
     ApakJValue a[1];
     memset(a, 0, sizeof a);
     a[0].l = self;
+    if (getenv("ANDROIDPAK_LAYOUT_DEBUG") && (rv->onClick || rv->onClickName[0]))
+        fprintf(stderr, "[androidrt][layout] click on %s%s%s\n",
+                apak_jniClassName(apak_jniClassOf(self)),
+                rv->onClick ? " listener " : "",
+                rv->onClick ? apak_jniClassName(apak_jniClassOf(rv->onClick)) : rv->onClickName);
     if (rv->onClick) {
         apak_jniCallMethod(apak_jniMainEnv(), rv->onClick, "onClick", "(Landroid/view/View;)V", a, NULL);
         return 1;
@@ -10973,7 +11036,8 @@ IMPL(view_setOnGeneric) {
  * (or super.onKeyDown()) from its override: they hand the event to the
  * window's content view, which is where this runtime keeps the tree. */
 IMPL(act_superTouch) {
-    RETZ(callViewBool(g_contentView, "dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", c->args));
+    RETZ(dispatchContentViews((ApakJObject *)c->args[0].l, "dispatchTouchEvent",
+                              "(Landroid/view/MotionEvent;)Z", 1, NULL));
 }
 IMPL(act_superGeneric) {
     RETZ(callViewBool(g_contentView, "dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", c->args));
@@ -12315,6 +12379,9 @@ IMPL(disp_width) { RETI(cfg()->panelW); }
 IMPL(disp_height) { RETI(cfg()->panelH); }
 IMPL(disp_zero) { RETI(0); }
 IMPL(disp_refresh) { RETF(60.0f); }
+/* Display.getSupportedModes(): an empty Mode[] means the app keeps its default
+ * mode; answering null made ExoPlayer's UhdHelper log a null array-length. */
+IMPL(disp_modes) { RETO(apak_jniNewArray('L', 0, "android/view/Display$Mode")); }
 IMPL(disp_metrics) { fillMetrics(ARG(0)); }
 IMPL(disp_size) {
     ApakJObject *p = ARG(0);
@@ -17750,6 +17817,7 @@ IMPL(clq_init) {
     pthread_cond_init(&q->cv, NULL);
     apak_jniSetPayload(c->self, q, abqFree);
 }
+static void clq_iterator(ApakJCall *c); /* defined after the snapshot iterator struct */
 static const ApakJMethodDef kConcurrentLinkedQueue[] = {
     M("<init>", "()V", clq_init),
     M("offer", "(Ljava/lang/Object;)Z", abq_offer),
@@ -17760,7 +17828,8 @@ static const ApakJMethodDef kConcurrentLinkedQueue[] = {
     M("remove", "()Ljava/lang/Object;", abq_poll),
     M("peek", "()Ljava/lang/Object;", abq_peek),
     M("size", "()I", abq_size), M("isEmpty", "()Z", abq_size),
-    M("clear", "()V", abq_clear), END,
+    M("clear", "()V", abq_clear),
+    M("iterator", "()Ljava/util/Iterator;", clq_iterator), END,
 };
 static const ApakJMethodDef kCloseable[] = { M("close", "()V", io_close), END };
 static const ApakJMethodDef kFlushable[] = { M("flush", "()V", io_flush), END };
@@ -19119,6 +19188,31 @@ IMPL(cow_iter_remove) {
      * neighbour: the array the iterator walks is not the list's. */
     apak_jniThrow(c->env, "java/lang/UnsupportedOperationException", "remove");
 }
+/* ConcurrentLinkedQueue.iterator(): a snapshot of the queue's elements at the
+ * moment the iterator is made, as Java's weakly consistent iterator allows.
+ * RxJava's IoScheduler evicts expired workers by walking this queue; a phantom
+ * iterator returned null and the first hasNext() was a null receiver. */
+IMPL(clq_iterator) {
+    Abq *q = apak_jniPayload(c->self);
+    ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ConcurrentLinkedQueue$Iterator");
+    cowIter *it;
+    int i, n;
+    if (!o) { RETO(NULL); return; }
+    it = calloc(1, sizeof *it);
+    if (!it) { apak_jniRelease(o); RETO(NULL); return; }
+    if (q && q->items && q->count > 0) {
+        pthread_mutex_lock(&q->mu);
+        n = q->count;
+        it->items = calloc((size_t)n, sizeof *it->items);
+        if (it->items) {
+            for (i = 0; i < n; i++)
+                it->items[it->count++] = apak_jniRetain(q->items[(q->head + i) % q->cap]);
+        }
+        pthread_mutex_unlock(&q->mu);
+    }
+    apak_jniSetPayload(o, it, cowIterFree);
+    RETO(o);
+}
 static const ApakJMethodDef kCopyOnWriteArrayList[] = {
     M("<init>", "()V", list_init), M("<init>", "(Ljava/util/Collection;)V", list_initColl),
     M("<init>", "([Ljava/lang/Object;)V", list_initColl),
@@ -19296,8 +19390,9 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/util/concurrent/locks/ReentrantReadWriteLock", "java/util/concurrent/locks/ReadWriteLock" },
     { "java/io/File", "java/io/Serializable" },
     { "java/io/File", "java/lang/Comparable" },
-    /* the one iterator the runtime built without Iterator as its parent */
+    /* the iterators the runtime built without Iterator as their parent */
     { "java/util/concurrent/CopyOnWriteArrayList$Iterator", "java/util/Iterator" },
+    { "java/util/concurrent/ConcurrentLinkedQueue$Iterator", "java/util/Iterator" },
     /* String and the boxed numbers: what an app casts or tests before use */
     { "java/lang/String", "java/lang/CharSequence" },
     { "java/lang/String", "java/io/Serializable" },
@@ -22809,6 +22904,42 @@ IMPL(cursor_getString) {
     if (!cur->rows[cur->row][i]) { c->ret.l = NULL; return; }
     { c->ret.l = apak_jniNewString(cur->rows[cur->row][i]); return; }
 }
+/* Cursor.getBlob(int): SQLiteStatement.bindBlob kept a bound blob as a
+ * "blob:" hex string, so decode that back to the byte[] the app stored (plain
+ * text is returned as its bytes). Room's BLOB columns read this way. */
+IMPL(cursor_getBlob) {
+    SqlCur *cur = curOf(c->self, 0);
+    int i = (int)c->args[0].i;
+    const char *s;
+    ApakJObject *arr;
+    size_t n, k;
+    unsigned char *d;
+    int32_t alen = 0;
+    char et = 0;
+    if (!cur || cur->row < 0 || cur->row >= cur->nrows || i < 0 || i >= cur->ncols) { c->ret.l = NULL; return; }
+    s = cur->rows[cur->row][i];
+    if (!s) { c->ret.l = NULL; return; }
+    if (strncmp(s, "blob:", 5) == 0) {
+        const char *h = s + 5;
+        n = strlen(h) / 2;
+        arr = apak_jniNewArray('B', (int32_t)n, NULL);
+        if (!arr) { c->ret.l = NULL; return; }
+        d = (unsigned char *)apak_jniArrayData(arr, &alen, &et);
+        if (d) for (k = 0; k < n; k++) {
+            char b[3];
+            b[0] = h[k * 2]; b[1] = h[k * 2 + 1]; b[2] = 0;
+            d[k] = (unsigned char)strtol(b, NULL, 16);
+        }
+        c->ret.l = arr;
+        return;
+    }
+    n = strlen(s);
+    arr = apak_jniNewArray('B', (int32_t)n, NULL);
+    if (!arr) { c->ret.l = NULL; return; }
+    d = (unsigned char *)apak_jniArrayData(arr, &alen, &et);
+    if (d && n) memcpy(d, s, n);
+    c->ret.l = arr;
+}
 IMPL(cursor_getLong) {
     if (dbgDb()) fprintf(stderr, "[androidrt][db] getLong(%d) cursor=%s%s", (int)c->args[0].i, c->self ? "yes" : "no", "\n");
     SqlCur *cur = curOf(c->self, 0);
@@ -24755,6 +24886,24 @@ IMPL(stmt_bindDouble) {
     sqlStmtSet(sqlStmtOf(c->self, 0), (int)c->args[0].i, buf);
 }
 IMPL(stmt_bindNull) { sqlStmtSet(sqlStmtOf(c->self, 0), (int)c->args[0].i, NULL); }
+/* bindBlob(index, byte[]): the runtime's SQLite stores bound values as text,
+ * so a blob is kept as a hex string (prefixed "blob:") instead of being
+ * dropped; SmartTube's Room insert path called this and got a phantom. */
+IMPL(stmt_bindBlob) {
+    ApakJObject *arr = ARG(1);
+    int32_t alen = 0; char et = 0;
+    unsigned char *d = arr ? (unsigned char *)apak_jniArrayData(arr, &alen, &et) : NULL;
+    char *buf;
+    int i;
+    if (!d || alen < 0) { sqlStmtSet(sqlStmtOf(c->self, 0), (int)c->args[0].i, NULL); return; }
+    buf = (char *)malloc((size_t)alen * 2 + 6);
+    if (!buf) return;
+    memcpy(buf, "blob:", 5);
+    for (i = 0; i < alen; i++) sprintf(buf + 5 + i * 2, "%02x", d[i]);
+    buf[5 + (size_t)alen * 2] = 0;
+    sqlStmtSet(sqlStmtOf(c->self, 0), (int)c->args[0].i, buf);
+    free(buf);
+}
 IMPL(stmt_clearBindings) {
     SqlStmtState *s = sqlStmtOf(c->self, 0);
     int i;
@@ -24809,6 +24958,7 @@ static const ApakJMethodDef kSQLiteProgram[] = {
     M("bindLong", "(IJ)V", stmt_bindLong),
     M("bindDouble", "(ID)V", stmt_bindDouble),
     M("bindNull", "(I)V", stmt_bindNull),
+    M("bindBlob", "(I[B)V", stmt_bindBlob),
     M("clearBindings", "()V", stmt_clearBindings),
     M("close", "()V", stmt_close), END,
 };
@@ -25346,6 +25496,7 @@ static const ApakJMethodDef kSQLiteCursor[] = {
     M("getString", "(I)Ljava/lang/String;", cursor_getString), M("getInt", "(I)I", cursor_getInt),
     M("getLong", "(I)J", cursor_getLong), M("getDouble", "(I)D", cursor_getDouble),
     M("getFloat", "(I)F", cursor_getFloat), M("getShort", "(I)S", cursor_getInt),
+    M("getBlob", "(I)[B", cursor_getBlob),
     M("isNull", "(I)Z", cursor_isNull),
     M("getColumnIndex", "(Ljava/lang/String;)I", cursor_getColumnIndex),
     M("getColumnIndexOrThrow", "(Ljava/lang/String;)I", cursor_getColumnIndex),
@@ -25932,6 +26083,18 @@ static const ApakJMethodDef kObjectOutputStream[] = {
     M("writeBoolean", "(Z)V", os_noop), M("writeUTF", "(Ljava/lang/String;)V", os_noop),
     M("writeObject", "(Ljava/lang/Object;)V", os_noop),
     M("flush", "()V", os_noop), M("close", "()V", os_noop), END,
+};
+/* ObjectInputStream: WorkManager's Data.fromByteArray reads a count then that
+ * many (key, value) pairs. The stream is not decoded here, so readInt answers 0
+ * (an empty map) and the other reads answer empty values; without the ctor and
+ * readInt even that empty map failed with unimplemented-member reports. */
+IMPL(ois_readInt) { RETI(0); }
+IMPL(ois_emptyString) { RETS(""); }
+static const ApakJMethodDef kObjectInputStream[] = {
+    M("<init>", "(Ljava/io/InputStream;)V", obj_noop),
+    M("readInt", "()I", ois_readInt), M("readUTF", "()Ljava/lang/String;", ois_emptyString),
+    M("readObject", "()Ljava/lang/Object;", ret_null),
+    M("close", "()V", obj_noop), END,
 };
 IMPL(urlutil_isValid) {
     const char *s = ARGS(0);
@@ -33040,6 +33203,10 @@ IMPL(pm_getProviderInfo) {
     apak_xmlClose(doc);
     RETO(out);
 }
+IMPL(am_myMemoryState) {
+    ApakJObject *p = ARG(0);
+    if (p) setInt(p, "importance", 100); /* IMPORTANCE_FOREGROUND */
+}
 static const ApakJMethodDef kActivityManager[] = {
     M("getMemoryInfo", "(Landroid/app/ActivityManager$MemoryInfo;)V", am_memoryInfo),
     M("getMemoryClass", "()I", am_memoryClass), M("getLargeMemoryClass", "()I", am_largeMemoryClass),
@@ -33047,10 +33214,16 @@ static const ApakJMethodDef kActivityManager[] = {
     M("getRunningServices", "(I)Ljava/util/List;", am_emptyList),
     M("getRunningAppProcesses", "()Ljava/util/List;", am_emptyList),
     M("getRunningTasks", "(I)Ljava/util/List;", am_emptyList),
+    M("getHistoricalProcessExitReasons", "(Ljava/lang/String;II)Ljava/util/List;", am_emptyList),
+    S("getMyMemoryState", "(Landroid/app/ActivityManager$RunningAppProcessInfo;)V", am_myMemoryState),
     M("isUserAMonkey", "()Z", act_false), END,
 };
 static const ApakJFieldDef kMemoryInfoFields[] = {
     F("availMem", "J"), F("totalMem", "J"), F("threshold", "J"), F("lowMemory", "Z"), FEND,
+};
+static const ApakJFieldDef kRunningAppProcessFields[] = {
+    F("importance", "I"), F("pid", "I"), F("uid", "I"),
+    F("processName", "Ljava/lang/String;"), FEND,
 };
 static const ApakJMethodDef kAudioManager[] = {
     M("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", audio_property),
@@ -33197,6 +33370,8 @@ static const ApakJMethodDef kDisplay[] = {
     M("getRealMetrics", "(Landroid/util/DisplayMetrics;)V", disp_metrics),
     M("getSize", "(Landroid/graphics/Point;)V", disp_size), M("getRealSize", "(Landroid/graphics/Point;)V", disp_size),
     M("getSupportedRefreshRates", "()[F", disp_rates),
+    M("getSupportedModes", "()[Landroid/view/Display$Mode;", disp_modes),
+    M("getSupportedModes", "()Ljava/lang/Object;", disp_modes),
     M("getCutout", "()Landroid/view/DisplayCutout;", ret_null),
     M("getMode", "()Landroid/view/Display$Mode;", ret_null), END,
 };
@@ -34640,6 +34815,8 @@ static const ApakJMethodDef kView[] = {
     M("getPivotX", "()F", view_getPivotX), M("getPivotY", "()F", view_getPivotY),
     M("setScaleX", "(F)V", view_setScaleX), M("setScaleY", "(F)V", view_setScaleY),
     M("getScaleX", "()F", view_getScaleX), M("getScaleY", "()F", view_getScaleY),
+    M("getRotation", "()F", mot_zeroF), M("getRotationX", "()F", mot_zeroF),
+    M("getRotationY", "()F", mot_zeroF),
     M("setClipToOutline", "(Z)V", view_setClipToOutline), M("getClipToOutline", "()Z", view_getClipToOutline),
     M("isInEditMode", "()Z", view_ret_false),
     M("getLayoutTransition", "()Landroid/animation/LayoutTransition;", view_getLayoutTransition),
@@ -35073,6 +35250,7 @@ static const ApakJMethodDef kViewGroup[] = {
     M("removeViewAt", "(I)V", view_removeViewAt),
     M("removeAllViews", "()V", view_removeAllViews),     M("getChildCount", "()I", view_realChildCount),
     M("setChildrenDrawingOrderEnabled", "(Z)V", obj_noop),
+    M("isChildrenDrawingOrderEnabled", "()Z", act_false),
     M("getChildAt", "(I)Landroid/view/View;", viewGroup_getChildAt),
     M("checkLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)Z", view_checkLayoutParams),
     M("generateDefaultLayoutParams", "()Landroid/view/ViewGroup$LayoutParams;",
@@ -36941,6 +37119,7 @@ typedef struct ValueAnimData {
     int nends;
     float value;
     int started;
+    int isInt;   /* ofInt/ofArgb: getAnimatedValue answers an Integer, as Android does */
 } ValueAnimData;
 static void valueAnimFree(void *p) {
     ValueAnimData *d = p;
@@ -36977,6 +37156,7 @@ IMPL(va_ofInt) {
     int32_t *v = c->nargs > 0 ? (int32_t *)apak_jniArrayData(ARG(0), &len, &et) : NULL;
     if (!o || !d) { free(d); RETO(NULL); return; }
     d->value = (v && len > 0) ? (float)v[len - 1] : 0.0f;
+    d->isInt = 1;
     apak_jniSetPayload(o, d, valueAnimFree);
     RETO(o);
 }
@@ -37010,10 +37190,18 @@ IMPL(va_getAnimatedValue) {
     ValueAnimData *d = apak_jniPayload(c->self);
     ApakJValue v;
     memset(&v, 0, sizeof v);
+    /* Heavier/Leanback's PlaybackSupportFragment$7 casts the animated value to
+     * Integer; an ofInt or inflated animator answers Integer as Android does. */
+    if (d && d->isInt) {
+        v.i = (int32_t)d->value;
+        RETO(box("java/lang/Integer", v));
+        return;
+    }
     v.f = d ? d->value : 0.0f;
     RETO(box("java/lang/Float", v));
 }
 IMPL(va_getFraction) { RETF(1.0f); }
+IMPL(va_getDuration) { RETJ(300); }
 static const ApakJMethodDef kValueAnimator[] = {
     S("ofFloat", "([F)Landroid/animation/ValueAnimator;", va_ofFloat),
     S("ofInt", "([I)Landroid/animation/ValueAnimator;", va_ofInt),
@@ -37031,6 +37219,7 @@ static const ApakJMethodDef kValueAnimator[] = {
     M("getAnimatedFraction", "()F", va_getFraction),
     M("setDuration", "(J)Landroid/animation/ValueAnimator;", obj_ret_self),
     M("setDuration", "(J)Landroid/animation/Animator;", obj_ret_self),
+    M("getDuration", "()J", va_getDuration),
     M("setRepeatCount", "(I)V", obj_noop), M("setRepeatMode", "(I)V", obj_noop),
     M("setStartDelay", "(J)V", obj_noop),
     M("setInterpolator", "(Landroid/animation/TimeInterpolator;)V", obj_noop),
@@ -38671,7 +38860,26 @@ IMPL(anim_loadStateListAnimator) {
     }
     RETO(sla);
 }
+/* AnimatorInflater.loadAnimator(Context, id): Leanback's PlaybackSupportFragment
+ * loads its background fade animator this way and immediately calls
+ * getDuration()/setDuration() on the returned ValueAnimator; answering null
+ * stopped PlaybackActivity.onCreate before the player was ever created. */
+IMPL(anim_loadAnimator) {
+    ApakJObject *o = apak_jniNewInstance("android/animation/ValueAnimator");
+    ValueAnimData *d = o ? (ValueAnimData *)calloc(1, sizeof *d) : NULL;
+    if (!o || !d) {
+        if (o) apak_jniRelease(o);
+        free(d);
+        RETO(NULL);
+        return;
+    }
+    d->value = 1.0f;
+    d->isInt = 1;
+    apak_jniSetPayload(o, d, valueAnimFree);
+    RETO(o);
+}
 static const ApakJMethodDef kAnimatorInflater[] = {
+    S("loadAnimator", "(Landroid/content/Context;I)Landroid/animation/Animator;", anim_loadAnimator),
     S("loadStateListAnimator", "(Landroid/content/Context;I)Landroid/animation/StateListAnimator;",
       anim_loadStateListAnimator),
     END,
@@ -39952,6 +40160,18 @@ static const ApakJMethodDef kSoundPool[] = {
     M("setPriority", "(II)V", obj_noop), M("setRate", "(IF)V", snd_setRate),
     M("unload", "(I)Z", snd_unload), M("release", "()V", snd_release),
     M("setOnLoadCompleteListener", "(Landroid/media/SoundPool$OnLoadCompleteListener;)V", snd_listener), END,
+};
+/* android.media.MediaCodecList: ExoPlayer enumerates decoders through it
+ * before choosing one. This runtime has no MediaCodec, so the list is an empty
+ * array (a real array, not a phantom null): the lookup finishes and the player
+ * reports that no decoder exists instead of dying on a null array. */
+IMPL(mc_getCodecInfos) { RETO(apak_jniNewArray('L', 0, "android/media/MediaCodecInfo")); }
+IMPL(mc_getCodecCount) { RETI(0); }
+static const ApakJMethodDef kMediaCodecList[] = {
+    M("<init>", "(I)V", obj_noop),
+    M("getCodecInfos", "()[Landroid/media/MediaCodecInfo;", mc_getCodecInfos),
+    S("getCodecCount", "()I", mc_getCodecCount),
+    S("getCodecInfoAt", "(I)Landroid/media/MediaCodecInfo;", ret_null), END,
 };
 static const ApakJMethodDef kMediaPlayer[] = {
     M("<init>", "()V", mp_ctor), M("<init>", "(Landroid/content/Context;)V", mp_ctor),
@@ -45028,6 +45248,7 @@ typedef struct {
     ApakJObject *adapter;
     ApakJObject *lm;
     ApakJObject **rows;
+    ApakJObject **holders;   /* the RecyclerView.ViewHolder behind each row */
     int rowN, rowCap;
     int dirty;
     int building;
@@ -45038,6 +45259,11 @@ static int g_rvN, g_rvCap;
 static RvState *rvFor(void *owner, int create) {
     int i;
     if (!owner) return NULL;
+    /* Only a RecyclerView is laid out as a RecyclerView. A ViewPager also has
+     * an mAdapter field (a PagerAdapter with getCount, not getItemCount);
+     * treating every view with mAdapter as a RecyclerView asked the tutorial's
+     * PagerAdapter for getItemCount and hijacked the pager's layout. */
+    if (!apak_jniIsInstance((ApakJObject *)owner, "androidx/recyclerview/widget/RecyclerView")) return NULL;
     for (i = 0; i < g_rvN; i++)
         if ((void *)g_rvState[i].list == owner) return &g_rvState[i];
     if (!create) return NULL;
@@ -45118,10 +45344,14 @@ static void rvRowsDrop(RtViewGroup *g, RvState *s) {
         g->childCount = w;
     }
     if (s) {
-        for (i = 0; i < s->rowN; i++)
+        for (i = 0; i < s->rowN; i++) {
             if (s->rows[i]) apak_jniRelease(s->rows[i]);
+            if (s->holders && s->holders[i]) apak_jniRelease(s->holders[i]);
+        }
         free(s->rows);
+        free(s->holders);
         s->rows = NULL;
+        s->holders = NULL;
         s->rowN = s->rowCap = 0;
     }
 }
@@ -45199,11 +45429,16 @@ static void rvBuild(RvState *s) {
             apak_jniRetain(row);
             if (s->rowN == s->rowCap) {
                 int cap = s->rowCap ? s->rowCap * 2 : 8;
-                ApakJObject **grown = realloc(s->rows, (size_t)cap * sizeof *grown);
-                if (grown) { s->rows = grown; s->rowCap = cap; }
+                ApakJObject **gr = realloc(s->rows, (size_t)cap * sizeof *gr);
+                ApakJObject **gh = realloc(s->holders, (size_t)cap * sizeof *gh);
+                if (gr) s->rows = gr;
+                if (gh) s->holders = gh;
+                if (gr && gh) s->rowCap = cap;
             }
             if (s->rowN < s->rowCap) {
-                s->rows[s->rowN++] = row;
+                s->rows[s->rowN] = row;
+                s->holders[s->rowN] = apak_jniRetain(holder);
+                s->rowN++;
                 addChildView(s->list, row);
             } else {
                 apak_jniRelease(row);
@@ -45331,6 +45566,25 @@ IMPL(rv_getLayoutManager) {
     RETO(s ? s->lm : NULL);
 }
 IMPL(rv_setHasFixedSize) { (void)c; }
+/* RecyclerView.getChildViewHolder(View): Leanback's item click listener asks
+ * the grid which ViewHolder a clicked child belongs to. The DEX RecyclerView
+ * reads it from LayoutParams.mViewHolder, which the C layout never created,
+ * so it answered null and ListRowPresenter's click handler threw on
+ * holder.mItem before OnItemViewClickedListener could open the video. */
+IMPL(rv_getChildViewHolder) {
+    RvState *s = rvFor(c->self, 0);
+    ApakJObject *v = ARG(0);
+    RtView *vr = v ? jview_get(v) : NULL;
+    int i;
+    if (!s || !vr) { RETO(NULL); return; }
+    for (i = 0; i < s->rowN; i++) {
+        if (s->rows[i] && jview_get(s->rows[i]) == vr && s->holders) {
+            RETO(s->holders[i]);
+            return;
+        }
+    }
+    RETO(NULL);
+}
 static const ApakJMethodDef kRecyclerView[] = {
     M("setAdapter", "(Landroidx/recyclerview/widget/RecyclerView$Adapter;)V", rv_setAdapter),
     M("getAdapter", "()Landroidx/recyclerview/widget/RecyclerView$Adapter;", rv_getAdapter),
@@ -45338,6 +45592,7 @@ static const ApakJMethodDef kRecyclerView[] = {
     M("getLayoutManager", "()Landroidx/recyclerview/widget/RecyclerView$LayoutManager;", rv_getLayoutManager),
     M("swapAdapter", "(Landroidx/recyclerview/widget/RecyclerView$Adapter;Z)V", rv_setAdapter),
     M("setHasFixedSize", "(Z)V", rv_setHasFixedSize),
+    M("getChildViewHolder", "(Landroid/view/View;)Landroidx/recyclerview/widget/RecyclerView$ViewHolder;", rv_getChildViewHolder),
     END,
 };
 /* The list whose rectangle holds the point, or NULL. */
@@ -46557,7 +46812,7 @@ static const ApakJClassDef kBase[] = {
     { "java/io/StringReader", "java/io/Reader", kObject, NULL },
     { "java/io/ByteArrayInputStream", "java/io/InputStream", kObject, NULL },
     { "java/io/DataOutputStream", "java/io/FilterOutputStream", kObject, NULL },
-    { "java/io/ObjectInputStream", "java/io/InputStream", kObject, NULL },
+    { "java/io/ObjectInputStream", "java/io/InputStream", kObjectInputStream, NULL },
     { "java/io/ObjectOutputStream", "java/io/OutputStream", kObjectOutputStream, NULL },
     { "java/io/PrintWriter", "java/io/Writer", kObject, NULL },
     { "java/io/RandomAccessFile", "java/lang/Object", kObject, NULL },
@@ -46943,6 +47198,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/Deque", "java/util/Queue", kObject, NULL },
     { "java/util/concurrent/BlockingQueue", "java/util/Queue", kObject, NULL },
     { "java/util/concurrent/ConcurrentHashMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/AbstractQueue", "java/util/AbstractCollection", kObject, NULL },
     { "java/util/concurrent/ConcurrentLinkedQueue", "java/util/AbstractQueue", kConcurrentLinkedQueue, NULL },
     { "java/util/concurrent/ArrayBlockingQueue", "java/lang/Object", kArrayBlockingQueue, NULL },
     { "java/util/concurrent/LinkedBlockingQueue", "java/util/AbstractQueue", kObject, NULL },
@@ -47703,6 +47959,8 @@ static const ApakJClassDef kBase[] = {
     { "android/content/pm/PackageInfo", "java/lang/Object", NULL, kPackageInfoFields },
     { "android/app/ActivityManager", "java/lang/Object", kActivityManager, NULL },
     { "android/app/ActivityManager$MemoryInfo", "java/lang/Object", NULL, kMemoryInfoFields },
+    { "android/app/ActivityManager$RunningAppProcessInfo", "java/lang/Object", NULL,
+      kRunningAppProcessFields },
     { "android/media/AudioManager", "java/lang/Object", kAudioManager, NULL },
     { "android/media/AudioDeviceInfo", "java/lang/Object", kAudioDeviceInfo, kAudioDeviceInfoFields },
     { "android/media/AudioTrack", "java/lang/Object", kAudioTrack, NULL },
@@ -47824,6 +48082,7 @@ static const ApakJClassDef kBase[] = {
     { "android/media/SoundPool", "java/lang/Object", kSoundPool, NULL },
     { "android/media/SoundPool$Builder", "java/lang/Object", kSoundPoolBuilder, NULL },
     { "android/media/MediaPlayer", "java/lang/Object", kMediaPlayer, NULL },
+    { "android/media/MediaCodecList", "java/lang/Object", kMediaCodecList, NULL },
     { "android/content/SharedPreferences", "java/lang/Object", kSharedPreferences, NULL },
     { "android/content/SharedPreferences$Editor", "java/lang/Object", kPrefsEditor, NULL },
     { "android/content/SharedPreferences$OnSharedPreferenceChangeListener", "java/lang/Object", NULL, NULL },
@@ -48382,7 +48641,11 @@ IMPL(handler_getLooper) {
     HandlerState *h = handlerOfLate(c->self);
     RETO((h && h->looper) ? h->looper : mainLooperObj());
 }
-/* Class.newInstance(): a real instance, or InstantiationException. */
+/* Class.newInstance(): a real instance, or InstantiationException. Runs the
+ * class's no-argument constructor in the DEX interpreter: Room creates its
+ * generated database class (WorkDatabase_Impl) this way, and an object made
+ * without its constructor had every field null (suspendingTransactionId made
+ * assertNotSuspendingTransaction throw on ThreadLocal.get). */
 IMPL(class_newInstanceLate) {
     /* self is the Class object; the class record is its first member. */
     const char *n = apak_jniClassName((const ApakJClass *)c->self);
@@ -48391,6 +48654,11 @@ IMPL(class_newInstanceLate) {
         apak_jniThrow(c->env, "java/lang/InstantiationException", n ? n : "?");
         RETO(NULL);
         return;
+    }
+    if (n) {
+        /* -1 when the class has no DEX no-arg constructor (a runtime/base
+         * class whose C constructor already did its work). */
+        (void)apak_dexvmRunCtorSig(o, n, "()V", NULL, 0);
     }
     RETO(o);
 }
@@ -52952,6 +53220,7 @@ static const ApakJClassDef kLate[] = {
     { "java/util/concurrent/CopyOnWriteArrayList", "java/util/List", kCopyOnWriteArrayList, NULL },
     { "java/util/concurrent/CopyOnWriteArraySet", "java/util/Set", kCopyOnWriteArraySet, NULL },
     { "java/util/concurrent/CopyOnWriteArrayList$Iterator", "java/lang/Object", kCopyOnWriteIterator, NULL },
+    { "java/util/concurrent/ConcurrentLinkedQueue$Iterator", "java/lang/Object", kCopyOnWriteIterator, NULL },
     { "android/widget/ImageView$ScaleType", "java/lang/Enum", kScaleType, kScaleTypeFields },
     { "android/os/Bundle", "java/lang/Object", kBundleLate, NULL },
     { "android/os/Looper", "java/lang/Object", kLooperLate, NULL },

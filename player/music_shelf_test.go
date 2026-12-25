@@ -76,7 +76,7 @@ func TestMusicShelfTracksAndFolders(t *testing.T) {
 
 	folders := musicShelfBuildRows(m, musicShelfTabFolders, "", "", "", "")
 	musicShelfWantTitles(t, folders, "Album 2", "Album 10", "Other")
-	if folders[0].kind != "folder" || folders[0].sub != "2 track(s)" {
+	if folders[0].kind != "folder" || folders[0].sub != "2 tracks" {
 		t.Fatalf("first folder = %+v, want Album 2 with two tracks", folders[0])
 	}
 
@@ -130,7 +130,7 @@ func TestMusicShelfSearchOnLargeLibrary(t *testing.T) {
 	rows := musicShelfBuildRows(m, musicShelfTabTracks, "", "", "", "song 1999")
 	musicShelfWantTitles(t, rows, "Song 1999")
 	folders := musicShelfBuildRows(m, musicShelfTabFolders, "", "", "", "album 199")
-	if len(folders) != 1 || folders[0].title != "Album 199" || folders[0].sub != "10 track(s)" {
+	if len(folders) != 1 || folders[0].title != "Album 199" || folders[0].sub != "10 tracks" {
 		t.Fatalf("folders matching album 199 = %+v, want Album 199 with ten tracks", folders)
 	}
 }

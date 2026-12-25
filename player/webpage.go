@@ -3943,6 +3943,14 @@ var webSupportedProperties = map[string]bool{
 	"border-inline-width": true, "border-block-width": true,
 	"border-inline-start-width": true, "border-inline-end-width": true,
 	"border-block-start-width": true, "border-block-end-width": true,
+	"border-inline-color": true, "border-block-color": true,
+	"border-inline-style": true, "border-block-style": true,
+	"border-inline-start-color": true, "border-inline-end-color": true,
+	"border-block-start-color": true, "border-block-end-color": true,
+	"border-inline-start-style": true, "border-inline-end-style": true,
+	"border-block-start-style": true, "border-block-end-style": true,
+	"border-left-style": true, "border-right-style": true,
+	"border-top-style": true, "border-bottom-style": true,
 	"border-start-start-radius": true, "border-start-end-radius": true,
 	"border-end-start-radius": true, "border-end-end-radius": true,
 	"text-underline-offset": true, "font-variant": true, "font-variant-caps": true,
@@ -4155,7 +4163,7 @@ func webSupportsValue(name, value string) bool {
 	switch lower {
 	case "none":
 		switch name {
-		case "display", "background", "background-image", "border", "border-left", "border-right", "border-top", "border-bottom", "text-decoration", "text-decoration-line", "grid-template-columns", "flex", "container", "container-name":
+		case "display", "background", "background-image", "border", "border-left", "border-right", "border-top", "border-bottom", "border-left-style", "border-right-style", "border-top-style", "border-bottom-style", "border-style", "text-decoration", "text-decoration-line", "grid-template-columns", "flex", "container", "container-name":
 			return true
 		}
 		return false
@@ -9292,10 +9300,22 @@ func webLogicalBorderDecls(decls map[string]string) map[string]string {
 		{"border-block-end", [2]string{"border-bottom", ""}},
 		{"border-inline-width", [2]string{"border-left-width", "border-right-width"}},
 		{"border-block-width", [2]string{"border-top-width", "border-bottom-width"}},
+		{"border-inline-style", [2]string{"border-left-style", "border-right-style"}},
+		{"border-block-style", [2]string{"border-top-style", "border-bottom-style"}},
+		{"border-inline-color", [2]string{"border-left-color", "border-right-color"}},
+		{"border-block-color", [2]string{"border-top-color", "border-bottom-color"}},
 		{"border-inline-start-width", [2]string{"border-left-width", ""}},
 		{"border-inline-end-width", [2]string{"border-right-width", ""}},
 		{"border-block-start-width", [2]string{"border-top-width", ""}},
 		{"border-block-end-width", [2]string{"border-bottom-width", ""}},
+		{"border-inline-start-style", [2]string{"border-left-style", ""}},
+		{"border-inline-end-style", [2]string{"border-right-style", ""}},
+		{"border-block-start-style", [2]string{"border-top-style", ""}},
+		{"border-block-end-style", [2]string{"border-bottom-style", ""}},
+		{"border-inline-start-color", [2]string{"border-left-color", ""}},
+		{"border-inline-end-color", [2]string{"border-right-color", ""}},
+		{"border-block-start-color", [2]string{"border-top-color", ""}},
+		{"border-block-end-color", [2]string{"border-bottom-color", ""}},
 		{"border-start-start-radius", [2]string{"border-top-left-radius", ""}},
 		{"border-start-end-radius", [2]string{"border-top-right-radius", ""}},
 		{"border-end-start-radius", [2]string{"border-bottom-left-radius", ""}},
@@ -9325,9 +9345,12 @@ func webLogicalBorderDecls(decls map[string]string) map[string]string {
 			continue
 		}
 		first, second := value, value
-		if entry.physical[1] != "" && strings.Contains(entry.logical, "width") {
-			// An axis width shorthand takes one value for both sides or two in
-			// inline/block start-then-end order.
+		isAxisLonghand := strings.HasSuffix(entry.logical, "-width") ||
+			strings.HasSuffix(entry.logical, "-style") || strings.HasSuffix(entry.logical, "-color")
+		if entry.physical[1] != "" && isAxisLonghand {
+			// An axis longhand takes one value for both sides or two in
+			// inline/block start-then-end order. The border-inline/border-block
+			// shorthands are not split: `1px solid` is one border, not two.
 			if fields := webCSSSpaceFields(value); len(fields) == 2 {
 				first, second = fields[0], fields[1]
 			}
@@ -10151,7 +10174,6 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 		if v, ok := decls[side.key]; ok {
 			if c, valid := webColorInValue(v); valid {
 				st.BorderSideColor[side.slot], st.BorderSideHasColor[side.slot] = c, true
-				st.BorderColor, st.HasBorderColor = c, true
 			}
 		}
 	}
@@ -10195,6 +10217,23 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 				for _, side := range sides {
 					st.BorderSideStyle[side], st.BorderSideStyleSet[side] = style, true
 				}
+			}
+		}
+	}
+	// Per-side border styles: `border-top-style:none` on a link or card edge
+	// overrides the shorthand, and `border-left-style:dashed` draws only that
+	// edge in its own pattern. Logical side styles arrive here rewritten to
+	// these names by webLogicalBorderDecls.
+	for _, side := range []struct {
+		key  string
+		slot int
+	}{
+		{"border-left-style", 0}, {"border-right-style", 1},
+		{"border-top-style", 2}, {"border-bottom-style", 3},
+	} {
+		if v, ok := decls[side.key]; ok {
+			if style := webBorderStyleInValue(v); style >= 0 {
+				st.BorderSideStyle[side.slot], st.BorderSideStyleSet[side.slot] = style, true
 			}
 		}
 	}
@@ -16859,15 +16898,15 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 				floatCount++
 			}
 		}
+		// Only the flow needs its own mutable copy: layoutBlocks edits its
+		// blocks in place. Float blocks stay in the merged slice and
+		// layoutLayers copies each one once into its layer's group, instead
+		// of copying every float block into an intermediate slice first (a
+		// webBlock is large, so that extra copy cost both allocation and GC).
 		flow := make([]webBlock, 0, max(len(blocks)-floatCount, 0))
-		floats := make([]webBlock, 0, floatCount)
 		for i := range blocks {
 			b := &blocks[i]
-			if b.Hidden() {
-				continue
-			}
-			if b.Float {
-				floats = append(floats, *b)
+			if b.Hidden() || b.Float {
 				continue
 			}
 			flow = append(flow, *b)
@@ -16882,7 +16921,7 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 			layout.Rows = append(layout.Rows, webRow{Y: l.baseY + idx*rowH})
 		}
 		layout.Height = l.baseY + int32(len(layout.Rows))*rowH
-		l.layoutLayers(floats, padX, contentW)
+		l.layoutLayers(blocks, padX, contentW)
 		l.paintContainerBoxes()
 		l.finishContainerSizes(layout)
 		return layout, sizes
@@ -17581,6 +17620,29 @@ func webDeclaredBoxHeight(st *webStyle, scale float64, padTop, padBot, bTop, bBo
 // way every other length is, and zero on an edge the element does not draw.
 // Chrome adds these to the declared width — content-box sizing is the default —
 // so `width:40px; border:4px` is a 48 CSS px box.
+// webBorderSideStyle is the border style an edge uses: its own declared
+// style, or the box's shorthand style when the page did not name the side.
+func webBorderSideStyle(st *webStyle, side int) int {
+	if st == nil {
+		return webBorderSolid
+	}
+	if st.BorderSideStyleSet[side] {
+		return st.BorderSideStyle[side]
+	}
+	return st.BorderStyle
+}
+
+// webBorderSidePaints reports whether an edge has a style that draws a line.
+// A side whose style is none or hidden draws nothing, even when a width is
+// set, as in `border-top: 4px solid; border-top-style: none`.
+func webBorderSidePaints(st *webStyle, side int) bool {
+	switch webBorderSideStyle(st, side) {
+	case webBorderNone, webBorderHidden:
+		return false
+	}
+	return true
+}
+
 func webBorderBoxSides(st *webStyle, scale float64) (top, right, bottom, left int32) {
 	if st == nil {
 		return 0, 0, 0, 0
@@ -17589,7 +17651,7 @@ func webBorderBoxSides(st *webStyle, scale float64) (top, right, bottom, left in
 		scale = 1
 	}
 	px := func(side int, drawn bool) int32 {
-		if !drawn {
+		if !drawn || !webBorderSidePaints(st, side) {
 			return 0
 		}
 		w := st.BorderSideWidth[side]
@@ -20405,7 +20467,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				})
 			}
 		}
-		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && ((borderPaint && (block.BorderLeft || block.BorderRight || block.BoxBorder || block.BorderTop || block.BorderBottom)) || block.Outline) {
+		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && ((borderPaint && block.BoxBorder) || block.BorderLeft || block.BorderRight || block.BorderTop || block.BorderBottom || block.Outline) {
 			// One colour for every edge the block draws: what the sheet asked
 			// for — a `border-left: 4px solid #c00` quote used to render a grey
 			// bar, which is the one thing the author definitely decided — or,
@@ -20417,6 +20479,18 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// A border is a surface too: inside a translucent group its stroke is
 			// painted at the group's alpha over whatever is behind it.
 			color = webOpacityColor(color, block.Style)
+			// A longhand side colour (`border-left-color:#f00`) belongs to that
+			// edge only; the other edges keep the box colour or currentColor.
+			sideColor := func(side int) sdl.Color {
+				if block.BorderSideHasColor[side] {
+					return webOpacityColor(block.BorderSideColor[side], block.Style)
+				}
+				return color
+			}
+			leftPaints := block.BorderLeft && webBorderSidePaints(&block.Style, 0)
+			rightPaints := block.BorderRight && webBorderSidePaints(&block.Style, 1)
+			topPaints := block.BorderTop && webBorderSidePaints(&block.Style, 2)
+			bottomPaints := block.BorderBottom && webBorderSidePaints(&block.Style, 3)
 			// Each edge is drawn at its own declared width on the border box,
 			// which is where Chrome puts it: `border:4px` takes 4 CSS px outside
 			// the padding box (6 layout px at 1.5× text), never inside the
@@ -20425,23 +20499,23 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if barW <= 0 {
 				barW = 3
 			}
-			if borderPaint && block.BorderLeft {
+			if leftPaints {
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: box.X, Y: box.Y, W: max(bLeft, 1), H: box.H},
-					Color:       color,
+					Color:       sideColor(0),
 					Z:           block.ZIndex,
 					IsBorder:    true,
-					BorderStyle: block.BorderStyle,
+					BorderStyle: webBorderSideStyle(&block.Style, 0),
 				})
 			}
-			if borderPaint && block.BorderRight {
+			if rightPaints {
 				w := max(bRight, 1)
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: box.X + box.W - w, Y: box.Y, W: w, H: box.H},
-					Color:       color,
+					Color:       sideColor(1),
 					Z:           block.ZIndex,
 					IsBorder:    true,
-					BorderStyle: block.BorderStyle,
+					BorderStyle: webBorderSideStyle(&block.Style, 1),
 				})
 			}
 			if borderPaint && block.BoxBorder {
@@ -20456,23 +20530,23 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					BorderStyle: block.BorderStyle,
 				})
 			} else {
-				if borderPaint && block.BorderTop {
+				if topPaints {
 					layout.Rects = append(layout.Rects, webRect{
 						Rect:        sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: max(bTop, 1)},
-						Color:       color,
+						Color:       sideColor(2),
 						Z:           block.ZIndex,
 						IsBorder:    true,
-						BorderStyle: block.BorderStyle,
+						BorderStyle: webBorderSideStyle(&block.Style, 2),
 					})
 				}
-				if borderPaint && block.BorderBottom {
+				if bottomPaints {
 					h := max(bBot, 1)
 					layout.Rects = append(layout.Rects, webRect{
 						Rect:        sdl.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h},
-						Color:       color,
+						Color:       sideColor(3),
 						Z:           block.ZIndex,
 						IsBorder:    true,
-						BorderStyle: block.BorderStyle,
+						BorderStyle: webBorderSideStyle(&block.Style, 3),
 					})
 				}
 			}

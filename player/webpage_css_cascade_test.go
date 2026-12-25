@@ -631,8 +631,9 @@ func TestWebCSSAcceptedPropertiesHaveCoverage(t *testing.T) {
 		// Read as containing blocks for positioned descendants (2026-11-30):
 		// containment properties anchor a layer without `position`.
 		"translate", "rotate", "scale", "-webkit-transform", "-webkit-filter", "content-visibility",
-		// Per-side colours are rendered by the border edge painter.
+		// Per-side colours and styles are rendered by the border edge painter.
 		"border-left-color", "border-right-color", "border-top-color", "border-bottom-color",
+		"border-left-style", "border-right-style", "border-top-style", "border-bottom-style",
 	} {
 		classified[name] = true
 	}
@@ -895,6 +896,9 @@ func TestWebSupportsConditions(t *testing.T) {
 		{"@supports (margin-top: made-up)", false},
 		{"@supports (border: made-up)", false},
 		{"@supports (border: 1px solid #123456)", true},
+		{"@supports (border-inline-end-color: #0000001a)", true},
+		{"@supports (border-inline-start-style: solid)", true},
+		{"@supports (border-top-style: none)", true},
 		{"@supports (line-height: made-up)", false},
 		{"@supports (opacity: made-up)", false},
 		{"@supports (grid-template-columns: repeat(nope, 1fr))", false},

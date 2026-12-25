@@ -158,16 +158,22 @@ func jlandPersist(config *Config) {
 	}
 	if user := userConfigFromVariables(config); user != nil {
 		user.JukaLand = snap
+		if userConfigCache != nil {
+			user.JukaLandArchive = userConfigCache.JukaLandArchive
+		}
 		saveUserConfigDebounced(user)
 	}
 }
 
-// jlandNewWorld replaces the world with a fresh one and saves it.
+// jlandNewWorld replaces the world with a fresh one and saves it. The world
+// being replaced goes into the Worlds archive first, so nothing built is lost
+// (jland_worlds.go).
 func jlandNewWorld(config *Config) {
 	// A new world cannot be shared: everyone else is standing in the old one.
 	if jlandNet.active() {
 		jlandNetLeave()
 	}
+	jlandArchiveCurrent(config)
 	jlandRT.game = newJlandGame(time.Now().UnixNano())
 	trophyEvent(tkJlandWorld) // only the pause sheet's New world calls this
 	jlandRT.camReady = false
@@ -631,6 +637,7 @@ func jlandMine(repeat bool) {
 	tx, ty := g.target()
 	was, res := g.breakAt(tx, ty)
 	if res == jlandOK {
+		g.recordChange(tx, ty, was, jlandAir)
 		jlandBurst(tx, ty, was)
 		jlandNetLocalEdit(tx, ty, jlandAir)
 		if jlandDef(was).Ore > 0 {
@@ -653,7 +660,9 @@ func jlandBuild(repeat bool) {
 		return
 	}
 	tx, ty := g.target()
+	before := g.World.at(tx, ty)
 	if g.placeAt(tx, ty) == jlandOK {
+		g.recordChange(tx, ty, before, g.selected())
 		jlandNetLocalEdit(tx, ty, g.selected())
 		jlandPlaySfx(bootSfxPlace)
 		return
@@ -661,6 +670,68 @@ func jlandBuild(repeat bool) {
 	jlandRT.invalidUntil = sdl.GetTicks64() + 250
 	if !repeat {
 		PlayBackSound()
+	}
+}
+
+// jlandUndo reverses this player's last block edit. Undo works alone and as
+// host; a joiner's screen world belongs to the host, so it is refused there.
+func jlandUndo() {
+	g := jlandSession()
+	if g == nil {
+		return
+	}
+	if jlandNet.client != nil {
+		ShowToast("Undo is for your own world — leave the session to undo", ToastKindInfo)
+		return
+	}
+	ch, res := g.undoChange()
+	switch res {
+	case jlandOK:
+		jlandNetLocalEdit(ch.X, ch.Y, ch.From)
+		jlandSupabaseSaveTile(g.Seed, ch.X, ch.Y, ch.From)
+		burst := ch.To
+		if jlandDef(burst).Replace {
+			burst = ch.From
+		}
+		jlandBurst(ch.X, ch.Y, burst)
+		jlandRT.invalidUntil = 0
+		PlayBackSound()
+	case jlandInTheWay:
+		ShowToast("Move out of the way before undoing that block", ToastKindInfo)
+	default:
+		ShowToast("Nothing to undo", ToastKindInfo)
+	}
+}
+
+// jlandRedo applies the last undone edit again. Like undo, it is refused for a
+// joiner.
+func jlandRedo() {
+	g := jlandSession()
+	if g == nil {
+		return
+	}
+	if jlandNet.client != nil {
+		ShowToast("Redo is for your own world — leave the session to redo", ToastKindInfo)
+		return
+	}
+	ch, res := g.redoChange()
+	switch res {
+	case jlandOK:
+		jlandNetLocalEdit(ch.X, ch.Y, ch.To)
+		jlandSupabaseSaveTile(g.Seed, ch.X, ch.Y, ch.To)
+		burst := ch.From
+		if jlandDef(burst).Replace {
+			burst = ch.To
+		}
+		jlandBurst(ch.X, ch.Y, burst)
+		jlandRT.invalidUntil = 0
+		PlayActivateSound()
+	case jlandOccupied:
+		ShowToast("That cell changed since — redo is not possible", ToastKindInfo)
+	case jlandInTheWay:
+		ShowToast("Move out of the way before redoing that block", ToastKindInfo)
+	default:
+		ShowToast("Nothing to redo", ToastKindInfo)
 	}
 }
 
@@ -800,6 +871,8 @@ func jlandHandlePadMain(config *Config, e *sdl.ControllerButtonEvent) jlandOutco
 	case sdl.CONTROLLER_BUTTON_LEFTSTICK:
 		g.AimMode = jlandAimArc
 		g.Aim = jlandArcDefault
+	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
+		jlandOpenBlockSheet()
 	}
 	return jlandHandled
 }
@@ -851,6 +924,16 @@ func jlandHandleKeyMain(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 			jlandBuild(false)
 			rt.buildNext = now + 300
 		}
+	case (e.Keysym.Mod&(sdl.KMOD_CTRL|sdl.KMOD_GUI)) != 0 && sym == sdl.K_z:
+		if (e.Keysym.Mod & sdl.KMOD_SHIFT) != 0 {
+			jlandRedo()
+		} else {
+			jlandUndo()
+		}
+	case (e.Keysym.Mod&(sdl.KMOD_CTRL|sdl.KMOD_GUI)) != 0 && sym == sdl.K_y:
+		jlandRedo()
+	case sym == sdl.K_q:
+		jlandOpenBlockSheet()
 	case sym == sdl.K_z || sym == sdl.K_LEFTBRACKET:
 		jlandStepSlot(-1)
 	case sym == sdl.K_c || sym == sdl.K_RIGHTBRACKET:
@@ -879,12 +962,13 @@ var (
 	jlandPadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Back"},
-		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "L2", Label: "Discord chat"},
+		{Button: "R3", Label: "Blocks"}, {Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "L2", Label: "Discord chat"},
 		{Button: "Hold L2", Label: "Hide chat"}, {Button: "R2", Label: "Session"},
 	}
 	jlandKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Back"},
+		{Button: "Q", Label: "Blocks"}, {Button: "Ctrl+Z", Label: "Undo"},
 		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"}, {Button: "T", Label: "Discord chat"},
 		{Button: "H", Label: "Hide chat"}, {Button: "M", Label: "Session"},
 	}

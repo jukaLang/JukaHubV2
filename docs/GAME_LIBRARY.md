@@ -1421,7 +1421,22 @@ nothing is translated while it plays. The kit leaves one folder; copy it into
 `Roms/Ports`, and its games appear in **Ports → Pocket Native**. Starting the
 game's own file in this library (`Roms/3DS`) starts its build when one is on
 the card: the match is the ROM header's title ID against the ID the build's
-launcher carries, with the game name as the fallback. A build starts like any
+launcher carries, with the game name as the fallback. When no build is on the
+card yet and Pocket Native 0.7.5's engine is there, the same Play press builds
+the file from `Roms/3DS` directly, without opening the app: JukaHub finds the
+engine by its `engine/tools/3dsrecomp` and `tools/llvm` files in any Ports root
+(even when the folder has another name or a half-installed copy sits beside
+it), makes its tools runnable, then runs
+`engine/tools/3dsrecomp add <Pocket Native folder> <rom>` with the environment
+the app itself uses. It shows the build's steps in the install bar, keeps the
+original ROM in place, and starts the new game when it finishes. A build that
+makes `games/<title ID>` but leaves no launcher script gets one written in the
+same form upstream uses, so JukaHub always has a launcher to start. Its log is
+`Pocket Native/config/pocket-native-build.log`. The app's own ROM folder setting
+(`config/settings.toml`) is pointed at the card's `Roms/3DS` (when that folder
+exists), so opening the app by hand lists the same games instead of
+`Data/ports`. A `.cia`, `.zcia` or encrypted dump still needs `aes_keys.txt`
+beside the dump or in the Pocket Native folder. A build starts like any
 other port, with the heavy-game boost, and on a Smart Pro it carries
 `ZAKURO_FBDEV_NULL_WINDOW=1`: the PowerVR GE8300's framebuffer driver takes no
 window for the screen, which upstream added for this chip. Tick the kit's

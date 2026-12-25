@@ -47,10 +47,11 @@ func downloadTabLabel(t downloadTab) string {
 // downloadRow is one line of the panel: either the "Add a link" affordance or
 // one queued/saved track.
 type downloadRow struct {
-	add     bool
-	item    downloadItem
-	browser bool   // item is from the browser download registry
-	section string // section heading drawn above this row, when non-empty
+	add      bool
+	retryAll bool // action row: retry every failed row in the group
+	item     downloadItem
+	browser  bool   // item is from the browser download registry
+	section  string // section heading drawn above this row, when non-empty
 }
 
 // downloadLinkInput is the field the on-screen keyboard edits for this panel.
@@ -176,6 +177,12 @@ func downloadRowsForItems(tab downloadTab, items []downloadItem) []downloadRow {
 			name = fmt.Sprintf("%s · %d", g.name, n)
 		}
 		first := true
+		if g.status == downloadFailed && n > 0 {
+			// One row heads the failed group and retries every row in it, so a
+			// stuck queue clears with one press instead of one press per row.
+			rows = append(rows, downloadRow{retryAll: true, section: name})
+			first = false
+		}
 		for _, it := range items {
 			if it.Status != g.status {
 				continue
@@ -202,7 +209,7 @@ func downloadPanelItems() []downloadItem {
 func downloadRowCount(rows []downloadRow) int {
 	n := 0
 	for _, r := range rows {
-		if !r.add {
+		if !r.add && !r.retryAll {
 			n++
 		}
 	}
@@ -280,6 +287,10 @@ func downloadPanelActivate(config *Config) {
 	row := rows[dlPanel.cursor]
 	if row.add {
 		vkOpenDownloadLink()
+		return
+	}
+	if row.retryAll {
+		downloadPanelRetryAll()
 		return
 	}
 	if row.browser {
@@ -369,6 +380,18 @@ func downloadPanelActivate(config *Config) {
 	}
 }
 
+// downloadPanelRetryAll retries every failed row in the panel with one press.
+func downloadPanelRetryAll() {
+	n := downloadRetryAllFailed()
+	if n > 0 {
+		ShowToast("Retrying "+pluralizeCount(n, "download", "downloads"), ToastKindInfo)
+		PlayNavSound()
+	} else {
+		ShowToast("Nothing failed to retry", ToastKindInfo)
+	}
+	downloadCursorRows()
+}
+
 // downloadPanelRemove forgets the focused media row (and deletes its file). A
 // running browser save is canceled instead; a finished browser row is only
 // forgotten, because its file belongs to the user's Downloads folder.
@@ -378,7 +401,7 @@ func downloadPanelRemove() {
 		return
 	}
 	row := rows[dlPanel.cursor]
-	if row.add {
+	if row.add || row.retryAll {
 		return
 	}
 	if row.item.libraryID != "" {
@@ -432,7 +455,7 @@ func downloadPanelTogglePriority() {
 		return
 	}
 	row := rows[dlPanel.cursor]
-	if row.add || row.browser || row.item.libraryID != "" {
+	if row.add || row.retryAll || row.browser || row.item.libraryID != "" {
 		ShowToast("Only queued downloads can be prioritised", ToastKindInfo)
 		return
 	}
@@ -765,6 +788,10 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 			drawDownloadAddRow(renderer, config, small, medium, rect, i == dlPanel.cursor)
 			continue
 		}
+		if row.retryAll {
+			drawDownloadRetryAllRow(renderer, config, small, medium, rect, i == dlPanel.cursor)
+			continue
+		}
 		drawDownloadItemRow(renderer, config, small, medium, rect, row.item, i == dlPanel.cursor)
 	}
 	renderer.SetClipRect(nil)
@@ -793,9 +820,15 @@ func renderDownloadsPanel(renderer *sdl.Renderer, config *Config) {
 		if row.browser && (row.item.Status == downloadActive || row.item.Status == downloadQueued) {
 			removeLabel = "Cancel"
 		}
-		// The action line names what A does to this row, so Restart, Resume
-		// and Cancel are found without a manual.
-		if !row.browser {
+		// The action line names what A does to this row, so Restart, Resume,
+		// Retry and Retry all are found without a manual.
+		if row.retryAll {
+			openLabel = "Retry all"
+		} else if row.browser {
+			if row.item.Status == downloadFailed {
+				openLabel = "Retry"
+			}
+		} else {
 			switch {
 			case row.item.Status == downloadActive:
 				openLabel, removeLabel = "Restart", "Cancel"
@@ -1116,6 +1149,40 @@ func drawDownloadAddRow(renderer *sdl.Renderer, config *Config, small, medium *t
 	renderText(renderer, config, medium, "Add a link", ColorTextPrimary(), textX, rect.Y+6)
 	renderText(renderer, config, small, "Paste a link to save its audio for offline listening",
 		ColorTextTertiary(), textX, rect.Y+6+lineH)
+	if focused {
+		drawDownloadFocusRing(renderer, rect)
+	}
+}
+
+// drawDownloadRetryAllRow is the action row at the head of the failed group:
+// one press restarts every failed download in the panel.
+func drawDownloadRetryAllRow(renderer *sdl.Renderer, config *Config, small, medium *ttf.Font, rect sdl.Rect, focused bool) {
+	UIListRow(renderer, rect, RadiusMD, focused, false)
+	lineH := int32(medium.Height())
+	twoLines := rect.H >= lineH+int32(small.Height())+8
+
+	glyph := int32(30)
+	if rect.H < lineH+8 {
+		glyph = rect.H - 12
+	}
+	if glyph < 16 {
+		glyph = 16
+	}
+	gx := rect.X + 18
+	gy := rect.Y + (rect.H-glyph)/2
+	fillRoundedRect(renderer, gx, gy, glyph, glyph, 8, WithAlpha(accentColor, 90))
+	iconDraw(renderer, "retry", sdl.Rect{X: gx + glyph/4, Y: gy + glyph/4, W: glyph / 2, H: glyph / 2}, contrastText(accentColor))
+
+	textX := gx + glyph + 16
+	titleY := rect.Y + (rect.H-lineH)/2
+	if twoLines {
+		titleY = rect.Y + 6
+	}
+	renderText(renderer, config, medium, "Retry all failed", ColorTextPrimary(), textX, titleY)
+	if twoLines {
+		renderText(renderer, config, small, "Start every failed download again",
+			ColorTextTertiary(), textX, rect.Y+6+lineH)
+	}
 	if focused {
 		drawDownloadFocusRing(renderer, rect)
 	}

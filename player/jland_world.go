@@ -92,12 +92,34 @@ func jlandDef(t jlandTile) jlandTileDef {
 	return jlandTiles[t]
 }
 
-// jlandHotbar is what the player builds with, in the order the slots are drawn
-// and the number keys pick them. Building is creative: every block is always
-// available, so the game is about what you make, not about grinding for it.
-var jlandHotbar = [...]jlandTile{
+// jlandHotbarSlots is how many blocks the hotbar holds, in the order the slots
+// are drawn and the number keys pick them.
+const jlandHotbarSlots = 10
+
+// jlandHotbar is the default hotbar: what the player builds with until they
+// put another block from the Blocks sheet into a slot. Building is creative:
+// every block is always available, so the game is about what you make, not
+// about grinding for it.
+var jlandHotbar = [jlandHotbarSlots]jlandTile{
 	jlandGrass, jlandDirt, jlandStone, jlandCobble, jlandSand,
 	jlandPlanks, jlandLog, jlandBrick, jlandGlass, jlandTorch,
+}
+
+// jlandPaletteTiles are the blocks the Blocks sheet offers, in the order it
+// draws them: every block a player may place, scenery and ores included.
+var jlandPaletteTiles = [...]jlandTile{
+	jlandGrass, jlandDirt, jlandStone, jlandCobble, jlandSand, jlandSnow,
+	jlandPlanks, jlandLog, jlandTrunk, jlandLeaves, jlandBrick, jlandGlass, jlandTorch,
+	jlandCoal, jlandIron, jlandGold, jlandDiamond,
+}
+
+// jlandValidBlock reports whether t is a block that can sit in a hotbar slot:
+// a real tile that is not air, water or bedrock.
+func jlandValidBlock(t jlandTile) bool {
+	if int(t) <= int(jlandAir) || int(t) >= int(jlandTileCount) {
+		return false
+	}
+	return t != jlandWater && t != jlandBedrock
 }
 
 // jlandOreNames names the four ore counters in the order jlandStats.Ores keeps
@@ -575,12 +597,23 @@ var jlandArc = [...][2]int{{0, -2}, {1, -2}, {1, -1}, {1, 0}, {1, 1}, {0, 1}}
 
 const jlandArcDefault = 3
 
+// jlandChange is one block edit in the undo history: the cell, what it held
+// before and what it held after.
+type jlandChange struct {
+	X, Y     int
+	From, To jlandTile
+}
+
+// jlandHistoryMax is how many edits the undo and redo stacks keep.
+const jlandHistoryMax = 64
+
 // jlandGame is one world being played.
 type jlandGame struct {
 	World   *jlandWorld
 	P       jlandPlayer
 	Seed    int64
 	Slot    int
+	Hotbar  [jlandHotbarSlots]jlandTile
 	Aim     int
 	AimMode int
 	RelX    int
@@ -589,6 +622,8 @@ type jlandGame struct {
 	PtrY    int
 	Clock   float64
 	Stats   jlandStats
+	undo    []jlandChange
+	redo    []jlandChange
 	dirty   bool
 	acc     float64
 }
@@ -596,10 +631,11 @@ type jlandGame struct {
 // newJlandGame makes a fresh world from seed and stands the player on it.
 func newJlandGame(seed int64) *jlandGame {
 	g := &jlandGame{
-		World: jlandGenerate(seed, jlandWorldW, jlandWorldH),
-		Seed:  seed,
-		Aim:   jlandArcDefault,
-		Clock: jlandDayLength * 0.08,
+		World:  jlandGenerate(seed, jlandWorldW, jlandWorldH),
+		Seed:   seed,
+		Hotbar: jlandHotbar,
+		Aim:    jlandArcDefault,
+		Clock:  jlandDayLength * 0.08,
 	}
 	g.P.X, g.P.Y = g.World.spawnPoint()
 	g.P.Facing = 1
@@ -610,10 +646,106 @@ func newJlandGame(seed int64) *jlandGame {
 
 // selected is the block the hotbar slot builds with.
 func (g *jlandGame) selected() jlandTile {
-	if g.Slot < 0 || g.Slot >= len(jlandHotbar) {
+	if g.Slot < 0 || g.Slot >= jlandHotbarSlots {
 		g.Slot = 0
 	}
+	if t := g.Hotbar[g.Slot]; jlandValidBlock(t) {
+		return t
+	}
 	return jlandHotbar[g.Slot]
+}
+
+// setHotbarBlock puts a block from the Blocks sheet into the current hotbar
+// slot. Invalid blocks are refused.
+func (g *jlandGame) setHotbarBlock(i int, t jlandTile) bool {
+	if g == nil || i < 0 || i >= jlandHotbarSlots || !jlandValidBlock(t) {
+		return false
+	}
+	g.Hotbar[i] = t
+	g.dirty = true
+	return true
+}
+
+// ── Undo history ─────────────────────────────────────────────────────────
+
+// recordChange remembers one applied edit. A new edit drops the redo stack,
+// and the oldest undo entry falls off past jlandHistoryMax.
+func (g *jlandGame) recordChange(x, y int, from, to jlandTile) {
+	if g == nil || from == to {
+		return
+	}
+	g.undo = append(g.undo, jlandChange{X: x, Y: y, From: from, To: to})
+	if len(g.undo) > jlandHistoryMax {
+		g.undo = append([]jlandChange(nil), g.undo[len(g.undo)-jlandHistoryMax:]...)
+	}
+	g.redo = nil
+}
+
+// adjustHistoryStats keeps the mined, placed and ore tallies in step with an
+// edit being undone (forward false) or redone (forward true).
+func (g *jlandGame) adjustHistoryStats(ch jlandChange, forward bool) {
+	// What the edit did: breaking put a block to air, building put a block
+	// into air or water. Undo takes those counts back; redo adds them again.
+	broken := ch.To == jlandAir && !jlandDef(ch.From).Replace
+	placed := jlandDef(ch.From).Replace && ch.To != jlandAir && ch.To != jlandWater
+	sign := 1
+	if !forward {
+		sign = -1
+	}
+	if broken {
+		g.Stats.Mined = max(0, g.Stats.Mined+sign)
+		if ore := jlandDef(ch.From).Ore; ore >= 1 && ore <= len(g.Stats.Ores) {
+			g.Stats.Ores[ore-1] = max(0, g.Stats.Ores[ore-1]+sign)
+		}
+	}
+	if placed {
+		g.Stats.Placed = max(0, g.Stats.Placed+sign)
+	}
+}
+
+// undoChange reverses the last edit. It fails when nothing is left to undo,
+// or when putting a solid block back would trap the player inside it.
+func (g *jlandGame) undoChange() (jlandChange, jlandResult) {
+	if g == nil || len(g.undo) == 0 {
+		return jlandChange{}, jlandNothing
+	}
+	ch := g.undo[len(g.undo)-1]
+	if jlandDef(ch.From).Solid && g.overlapsPlayer(ch.X, ch.Y) {
+		return ch, jlandInTheWay
+	}
+	g.World.set(ch.X, ch.Y, ch.From)
+	g.adjustHistoryStats(ch, false)
+	g.undo = g.undo[:len(g.undo)-1]
+	g.redo = append(g.redo, ch)
+	if len(g.redo) > jlandHistoryMax {
+		g.redo = append([]jlandChange(nil), g.redo[len(g.redo)-jlandHistoryMax:]...)
+	}
+	g.dirty = true
+	return ch, jlandOK
+}
+
+// redoChange applies the last undone edit again. It fails when nothing is left
+// to redo, or when the cell holds something other than the edit's old block.
+func (g *jlandGame) redoChange() (jlandChange, jlandResult) {
+	if g == nil || len(g.redo) == 0 {
+		return jlandChange{}, jlandNothing
+	}
+	ch := g.redo[len(g.redo)-1]
+	if g.World.at(ch.X, ch.Y) != ch.From {
+		return ch, jlandOccupied
+	}
+	if jlandDef(ch.To).Solid && g.overlapsPlayer(ch.X, ch.Y) {
+		return ch, jlandInTheWay
+	}
+	g.World.set(ch.X, ch.Y, ch.To)
+	g.adjustHistoryStats(ch, true)
+	g.redo = g.redo[:len(g.redo)-1]
+	g.undo = append(g.undo, ch)
+	if len(g.undo) > jlandHistoryMax {
+		g.undo = append([]jlandChange(nil), g.undo[len(g.undo)-jlandHistoryMax:]...)
+	}
+	g.dirty = true
+	return ch, jlandOK
 }
 
 // cycleSlot steps the hotbar, wrapping at both ends.
@@ -1084,6 +1216,51 @@ func (g *jlandGame) lightGrid(x0, y0, x1, y1 int, daylight float64, lights []jla
 	return out
 }
 
+// ── Weather ──────────────────────────────────────────────────────────────
+
+// Weather kinds: clear sky, rain and snow.
+const (
+	jlandWeatherClear = iota
+	jlandWeatherRain
+	jlandWeatherSnow
+)
+
+// jlandWeatherAt is the world's weather at a point of its clock: a kind and
+// a strength 0..1. Each day picks its own weather from the world's seed, and
+// the strength fades in and out over the first and last minutes of the day so
+// the change never snaps from dry to pouring. The same seed and clock always
+// give the same weather. Pure.
+func jlandWeatherAt(seed int64, clock float64) (kind int, strength float64) {
+	day := int(math.Floor(clock / jlandDayLength))
+	h := jlandHash(int(seed)^int(seed>>32), day, 0x5711)
+	switch roll := h % 100; {
+	case roll < 58:
+		kind = jlandWeatherClear
+	case roll < 80:
+		kind = jlandWeatherRain
+	default:
+		kind = jlandWeatherSnow
+	}
+	if kind == jlandWeatherClear {
+		return kind, 0
+	}
+	t := jlandWrap(clock, jlandDayLength) / jlandDayLength
+	fade := math.Min(math.Min(t, 1-t)/0.025, 1)
+	strength = (0.65 + float64((h/100)%30)/100) * fade
+	return kind, strength
+}
+
+// jlandWeatherName names a weather kind for the HUD and the tests.
+func jlandWeatherName(kind int) string {
+	switch kind {
+	case jlandWeatherRain:
+		return "Rain"
+	case jlandWeatherSnow:
+		return "Snow"
+	}
+	return "Clear"
+}
+
 // ── Save format ──────────────────────────────────────────────────────────
 
 // JukaLandState is the world as jukauser.json keeps it (the "jukaland"
@@ -1100,6 +1277,7 @@ type JukaLandState struct {
 	Y       float64 `json:"y"`
 	Facing  int     `json:"facing"`
 	Slot    int     `json:"slot"`
+	Hotbar  []byte  `json:"hotbar,omitempty"`
 	Clock   float64 `json:"clock"`
 	Mined   int     `json:"mined"`
 	Placed  int     `json:"placed"`
@@ -1128,6 +1306,14 @@ func (g *jlandGame) snapshot() *JukaLandState {
 		Mined:   g.Stats.Mined,
 		Placed:  g.Stats.Placed,
 		Ores:    g.Stats.Ores,
+	}
+	s.Hotbar = make([]byte, jlandHotbarSlots)
+	for i := 0; i < jlandHotbarSlots; i++ {
+		t := g.Hotbar[i]
+		if !jlandValidBlock(t) {
+			t = jlandHotbar[i]
+		}
+		s.Hotbar[i] = byte(t)
 	}
 	for i, t := range w.Tiles {
 		s.Tiles[i] = byte(t)
@@ -1165,12 +1351,20 @@ func jlandFromState(s *JukaLandState) *jlandGame {
 	}
 	w.rebuildSky()
 	g := &jlandGame{
-		World: w,
-		Seed:  s.Seed,
-		Slot:  s.Slot,
-		Aim:   jlandArcDefault,
-		Clock: s.Clock,
-		Stats: jlandStats{Mined: s.Mined, Placed: s.Placed, Ores: s.Ores},
+		World:  w,
+		Seed:   s.Seed,
+		Slot:   s.Slot,
+		Hotbar: jlandHotbar,
+		Aim:    jlandArcDefault,
+		Clock:  s.Clock,
+		Stats:  jlandStats{Mined: s.Mined, Placed: s.Placed, Ores: s.Ores},
+	}
+	if len(s.Hotbar) == jlandHotbarSlots {
+		for i, b := range s.Hotbar {
+			if t := jlandTile(b); jlandValidBlock(t) {
+				g.Hotbar[i] = t
+			}
+		}
 	}
 	g.selected() // clamps a slot from a longer hotbar
 	g.P = jlandPlayer{X: s.X, Y: s.Y, Facing: s.Facing}

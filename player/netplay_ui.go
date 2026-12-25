@@ -838,7 +838,7 @@ func renderNetplayPanel(renderer *sdl.Renderer, config *Config) {
 		}
 		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 12, bg)
 		if selected {
-			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 12, 2, focusColor)
+			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 12, themeFocusRingWidth(), focusColor)
 		}
 		labelColor := ColorTextPrimary()
 		detailColor := ColorTextTertiary()

@@ -239,6 +239,44 @@ func moveVideoSettingsItem(delta int) {
 	videoSettingsItem = ((videoSettingsItem+delta)%n + n) % n
 }
 
+// videoSheetRowIcon is the glyph drawn beside a row's name: the same icon the
+// bar's own button wears, so a row is found at a glance down the list.
+func videoSheetRowIcon(id videoSheetRowID) string {
+	switch id {
+	case vsRowSubtitles, vsRowGetSubtitles:
+		return "subtitles"
+	case vsRowAudioTrack, vsRowSaveAudio, vsRowExtractAudio:
+		return "music"
+	case vsRowFullscreen:
+		return "fullscreen"
+	case vsRowSpeed:
+		return "speed"
+	case vsRowQuality:
+		return "video"
+	case vsRowPicture:
+		return "image"
+	case vsRowRepeat:
+		return "refresh"
+	case vsRowChapter:
+		return "list"
+	case vsRowSponsor:
+		return "skip-forward"
+	case vsRowBlockChannel:
+		return "block"
+	case vsRowContinue:
+		return "continue"
+	case vsRowUpNext:
+		return "rows"
+	case vsRowSave, vsRowSaveVideo:
+		return "download"
+	case vsRowClose:
+		return "close"
+	case vsRowBack:
+		return "back"
+	}
+	return ""
+}
+
 // vsOnOff is a switch row's value.
 func vsOnOff(on bool) string {
 	if on {

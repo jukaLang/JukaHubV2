@@ -21,6 +21,8 @@ const (
 	jlandSheetNone = iota
 	jlandSheetSession
 	jlandSheetChat
+	jlandSheetWorlds
+	jlandSheetBlocks
 )
 
 // jlandSheetAction is what a row does when it is pressed.
@@ -41,6 +43,7 @@ const (
 	jlandActRetry                         // post the last unsent line again
 	jlandActClose                         // close the sheet
 	jlandActHostInternet                  // host through a relay this device runs
+	jlandActWorld                         // switch to an archived world
 )
 
 type jlandSheetRow struct {
@@ -48,6 +51,7 @@ type jlandSheetRow struct {
 	detail string
 	action jlandSheetAction
 	invite string
+	world  int // archive index for jlandActWorld
 }
 
 // jlandQuickPhrases are what a pad can say without a keyboard.
@@ -69,7 +73,7 @@ var jlandUI struct {
 	sheet int
 	focus int
 	rows  []jlandSheetRow
-	rects [14]sdl.Rect
+	rects [24]sdl.Rect
 	count int
 
 	// The view the sheet was last laid out in and the card it filled: the hit
@@ -214,6 +218,27 @@ func jlandSessionCount(hosting bool, players int) string {
 // is this less OverlayPadX each side.
 func jlandSheetCardWidth(view sdl.Rect) int32 {
 	return min(int32(640), view.W-32)
+}
+
+// jlandWorldsRows builds the Worlds sheet's rows: one per archived world,
+// newest first, then Close. The world on screen is named in the header (see
+// jlandSheetInfo); the archive never holds it twice.
+func jlandWorldsRows() []jlandSheetRow {
+	entries := jlandArchiveEntries()
+	rows := make([]jlandSheetRow, 0, len(entries)+1)
+	for i, w := range entries {
+		if w == nil {
+			continue
+		}
+		rows = append(rows, jlandSheetRow{
+			label:  fmt.Sprintf("Saved world %d", i+1),
+			detail: jlandWorldDetail(w),
+			action: jlandActWorld,
+			world:  i,
+		})
+	}
+	rows = append(rows, jlandSheetRow{label: "Close", action: jlandActClose})
+	return rows
 }
 
 // jlandSessionRows builds the session sheet's rows from the live state.
@@ -449,6 +474,11 @@ func jlandSheetSignature() string {
 	fmt.Fprintf(&b, "%d|%v|%v|%d|%v|%d|%s|%s|%s|%d|%d|", jlandUI.sheet, jlandNet.hosting, jlandNet.client != nil,
 		len(jlandNet.players), jlandNet.bridgeDiscord, len(rooms), unsent, jlandSavedInvite(), jlandFailedInvite,
 		jlandUI.view.H, jlandUI.view.W)
+	seed, mined, placed := int64(0), 0, 0
+	if g := jlandRT.game; g != nil {
+		seed, mined, placed = g.Seed, g.Stats.Mined, g.Stats.Placed
+	}
+	fmt.Fprintf(&b, "archive|%d|%d|%d|%d|", len(jlandArchiveEntries()), seed, mined, placed)
 	for _, r := range rooms {
 		b.WriteString(r.Addr)
 		b.WriteString(r.Code)
@@ -478,9 +508,16 @@ func jlandSheetRefresh(now uint64) {
 		return
 	}
 	jlandUI.rowSig = sig
-	if jlandUI.sheet == jlandSheetChat {
+	switch jlandUI.sheet {
+	case jlandSheetChat:
 		jlandUI.rows = jlandChatRows()
-	} else {
+	case jlandSheetWorlds:
+		jlandUI.rows = jlandWorldsRows()
+	case jlandSheetBlocks:
+		jlandUI.rows = nil
+		jlandUI.count = 0
+		return
+	default:
 		jlandUI.rows = jlandSessionRows()
 	}
 	if jlandUI.focus >= len(jlandUI.rows) {
@@ -521,6 +558,97 @@ func jlandOpenChatSheet() {
 	chatWakeSync()
 	jlandSheetRefresh(sdl.GetTicks64())
 	PlayActivateSound()
+}
+
+// jlandOpenWorldsSheet opens the Worlds sheet: the archived worlds to switch
+// to, with this world's seed and tally in the header.
+func jlandOpenWorldsSheet() {
+	jlandUI.sheet = jlandSheetWorlds
+	jlandUI.resumePause = false
+	jlandUI.focus = 0
+	jlandUI.rows = nil
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	jlandSheetRefresh(sdl.GetTicks64())
+	PlayActivateSound()
+}
+
+// jlandBlockSheetCols is how many columns the Blocks sheet draws.
+func jlandBlockSheetCols() int { return 3 }
+
+// jlandOpenBlockSheet opens the Blocks sheet (R3 on a pad, Q on a keyboard,
+// or Start → Blocks…): every placeable block, to put into the selected
+// hotbar slot.
+func jlandOpenBlockSheet() {
+	if virtualKeyboardActive {
+		return
+	}
+	if jlandSheetOpen() {
+		return
+	}
+	g := jlandSession()
+	if g == nil {
+		return
+	}
+	jlandUI.sheet = jlandSheetBlocks
+	jlandUI.resumePause = false
+	jlandUI.focus = 0
+	for i, t := range jlandPaletteTiles {
+		if t == g.selected() {
+			jlandUI.focus = i
+			break
+		}
+	}
+	jlandUI.rows = nil
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	jlandUI.count = 0
+	PlayActivateSound()
+}
+
+// jlandPickBlockFromPalette puts a block into the current hotbar slot.
+func jlandPickBlockFromPalette(t jlandTile) {
+	g := jlandSession()
+	if g == nil || !g.setHotbarBlock(g.Slot, t) {
+		return
+	}
+	jlandRT.slotShownAt = sdl.GetTicks64()
+	PlayActivateSound()
+	ShowToast(fmt.Sprintf("Slot %d: %s", g.Slot+1, jlandDef(t).Name), ToastKindSuccess)
+}
+
+// jlandBlockSheetMove moves the Blocks sheet's focus, clamped to the grid.
+func jlandBlockSheetMove(delta int) {
+	n := len(jlandPaletteTiles)
+	if n == 0 {
+		return
+	}
+	next := jlandUI.focus + delta
+	if next < 0 {
+		next = 0
+	}
+	if next >= n {
+		next = n - 1
+	}
+	if next == jlandUI.focus {
+		return
+	}
+	jlandUI.focus = next
+	PlayNavSound()
+}
+
+// jlandPickPaletteFocus puts the focused Blocks sheet cell into the hotbar and
+// closes the sheet.
+func jlandPickPaletteFocus() {
+	if jlandUI.focus < 0 || jlandUI.focus >= len(jlandPaletteTiles) {
+		return
+	}
+	tile := jlandPaletteTiles[jlandUI.focus]
+	jlandUI.resumePause = false
+	jlandPickBlockFromPalette(tile)
+	jlandUI.sheet = jlandSheetNone
+	jlandUI.rows = nil
+	jlandUI.count = 0
 }
 
 // jlandCloseSheet closes whichever sheet is up.
@@ -622,6 +750,14 @@ func jlandSheetActivate(config *Config, i int) {
 	case jlandActClose:
 		jlandCloseSheet()
 		return
+	case jlandActWorld:
+		jlandUI.resumePause = false
+		if jlandSwitchWorld(row.world, config) {
+			jlandUI.sheet = jlandSheetNone
+			jlandUI.rows = nil
+			jlandUI.count = 0
+		}
+		return
 	}
 	jlandUI.rowsAt = 0
 	jlandSheetRefresh(sdl.GetTicks64())
@@ -639,6 +775,23 @@ func jlandSayFromSheet(text string) {
 
 // jlandSheetPad answers a pad press while a sheet is up.
 func jlandSheetPad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
+	if jlandUI.sheet == jlandSheetBlocks {
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_DPAD_UP:
+			jlandBlockSheetMove(-jlandBlockSheetCols())
+		case sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			jlandBlockSheetMove(jlandBlockSheetCols())
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
+			jlandBlockSheetMove(-1)
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
+			jlandBlockSheetMove(1)
+		case sdl.CONTROLLER_BUTTON_A:
+			jlandPickPaletteFocus()
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK, sdl.CONTROLLER_BUTTON_START:
+			jlandCloseSheet()
+		}
+		return jlandHandled
+	}
 	if jlandUI.sheet == jlandSheetChat {
 		switch e.Button {
 		case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
@@ -672,6 +825,23 @@ func jlandSheetPad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 
 // jlandSheetKey answers a key press while a sheet is up.
 func jlandSheetKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
+	if jlandUI.sheet == jlandSheetBlocks {
+		switch e.Keysym.Sym {
+		case sdl.K_UP:
+			jlandBlockSheetMove(-jlandBlockSheetCols())
+		case sdl.K_DOWN:
+			jlandBlockSheetMove(jlandBlockSheetCols())
+		case sdl.K_LEFT:
+			jlandBlockSheetMove(-1)
+		case sdl.K_RIGHT:
+			jlandBlockSheetMove(1)
+		case sdl.K_RETURN, sdl.K_SPACE:
+			jlandPickPaletteFocus()
+		case sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b, sdl.K_q:
+			jlandCloseSheet()
+		}
+		return jlandHandled
+	}
 	if jlandUI.sheet == jlandSheetChat {
 		switch e.Keysym.Sym {
 		case sdl.K_PAGEUP:
@@ -735,6 +905,16 @@ func jlandSheetTapMain(config *Config, mx, my int32) bool {
 	if jlandUI.sheet == jlandSheetNone {
 		return false
 	}
+	if jlandUI.sheet == jlandSheetBlocks {
+		for i := 0; i < jlandUI.count && i < len(jlandUI.rects); i++ {
+			if pointInRect(mx, my, jlandUI.rects[i]) {
+				jlandUI.focus = i
+				jlandPickPaletteFocus()
+				return true
+			}
+		}
+		return true
+	}
 	for i := 0; i < jlandUI.count && i < len(jlandUI.rects); i++ {
 		if pointInRect(mx, my, jlandUI.rects[i]) {
 			jlandUI.focus = i
@@ -750,6 +930,16 @@ func jlandSheetTapMain(config *Config, mx, my int32) bool {
 // jlandSheetInfo is the two lines under a sheet's title: the invite while
 // hosting, the host while joining, and who else is in the world.
 func jlandSheetInfo() (string, string) {
+	switch jlandUI.sheet {
+	case jlandSheetWorlds:
+		detail := jlandWorldSummary(jlandRT.game)
+		if detail == "" {
+			detail = "A new world keeps the old one here"
+		}
+		return "Worlds", detail
+	case jlandSheetBlocks:
+		return "Blocks", "Pick a block for the selected hotbar slot"
+	}
 	switch {
 	case jlandNet.hosting:
 		title := "Session " + jlandNet.code
@@ -775,6 +965,10 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	}
 	if jlandUI.sheet == jlandSheetChat {
 		jlandDrawChatBox(r, config, view)
+		return
+	}
+	if jlandUI.sheet == jlandSheetBlocks {
+		jlandDrawBlockSheet(r, config, view)
 		return
 	}
 	jlandUI.chatAt = sdl.GetTicks64()
@@ -881,6 +1075,101 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	}
 	hw, _ := measureText(hintFont, hint)
 	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+6)
+}
+
+// jlandDrawBlockSheet paints the Blocks sheet: every placeable block in a
+// grid, each cell with its icon and name. The focused cell carries the same
+// ring as a focused hotbar slot, and every cell keeps its hit rectangle so a
+// tap picks it.
+func jlandDrawBlockSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
+	font := FontForRole(config, TypeBody)
+	hintFont, _ := getCachedFont(config, "small")
+	if font == nil || hintFont == nil {
+		return
+	}
+	jlandUI.view = view
+	g := jlandRT.game
+	selected := jlandAir
+	detail := "Pick a block for the selected hotbar slot"
+	if g != nil {
+		selected = g.selected()
+		detail = fmt.Sprintf("Slot %d · %s", g.Slot+1, jlandDef(selected).Name)
+	}
+	header := UIPanelHeader("Blocks", detail, "gamepad")
+	headerH := UIPanelHeaderBand(config, header, 14)
+	hintH := int32(hintFont.Height()) + 18
+	cardW := min(int32(640), view.W-32)
+	n := len(jlandPaletteTiles)
+	cols := jlandBlockSheetCols()
+	rows := (n + cols - 1) / cols
+	pad := OverlayPadX
+	innerW := cardW - 2*pad
+	gapX, gapY := int32(8), int32(8)
+	cellW := (innerW - gapX*int32(cols-1)) / int32(cols)
+	avail := view.H - 16 - headerH - hintH - 8
+	cellH := int32(54)
+	if rows > 0 {
+		if fit := (avail - gapY*int32(rows-1)) / int32(rows); fit < cellH {
+			cellH = max(int32(30), fit)
+		}
+	}
+	gridH := int32(rows)*cellH + int32(max(0, rows-1))*gapY
+	cardH := headerH + gridH + hintH + 8
+	if cardH > view.H-8 {
+		cardH = view.H - 8
+	}
+	card := sdl.Rect{X: view.X + (view.W-cardW)/2, Y: view.Y + (view.H-cardH)/2, W: cardW, H: cardH}
+	jlandUI.card = card
+
+	drawOverlayScrim(r)
+	drawOverlayCard(r, card)
+	drawOverlayCardAccent(r, card.X, card.Y, card.W)
+	UIPageHeaderDraw(r, config, overlayHeaderOnCard(header, card))
+
+	atlas := jlandAtlasFor(r)
+	jlandUI.count = 0
+	x0 := card.X + pad
+	y0 := card.Y + headerH
+	for i, t := range jlandPaletteTiles {
+		col, row := i%cols, i/cols
+		rect := sdl.Rect{X: x0 + int32(col)*(cellW+gapX), Y: y0 + int32(row)*(cellH+gapY), W: cellW, H: cellH}
+		if i == jlandUI.focus {
+			fillRoundedRect(r, rect.X, rect.Y, rect.W, rect.H, 12, glassA(34))
+			strokeRoundedRectAt(r, rect, homeFocusGlide.apply(rect), 12, glassFocusRingWidth, glassAccent())
+		} else {
+			fillRoundedRect(r, rect.X, rect.Y, rect.W, rect.H, 12, glassA(14))
+			if t == selected {
+				strokeRoundedRect(r, rect.X, rect.Y, rect.W, rect.H, 12, 1, glassEdge())
+			}
+		}
+		icon := min(cellH-12, int32(32))
+		if icon < 12 {
+			icon = 12
+		}
+		iy := rect.Y + (rect.H-icon)/2
+		ix := rect.X + 10
+		if atlas != nil {
+			jlandCopyCell(r, atlas, int(t), ix, iy, icon)
+		} else {
+			jlandFill(r, ix, iy, icon, icon, jlandTileColor(t))
+		}
+		name := jlandDef(t).Name
+		tw, th := measureText(font, name)
+		tx := ix + icon + 8
+		if room := rect.X + rect.W - 8 - tx; int32(tw) > room {
+			name = ellipsize(font, name, max(int32(12), room))
+			tw, th = measureText(font, name)
+		}
+		renderText(r, config, font, name, ColorTextPrimary(), tx, rect.Y+(rect.H-int32(th))/2)
+		if i < len(jlandUI.rects) {
+			jlandUI.rects[i] = rect
+			jlandUI.count++
+		}
+	}
+
+	hint := hintLine(FooterHint{Button: "A", Label: "Select"}, FooterHint{Button: "B", Label: "Close"})
+	hw, _ := measureText(hintFont, hint)
+	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-int32(hw))/2, card.Y+card.H-hintH+6)
 }
 
 // jlandChatBoxFill is the opaque surface of the chat box and the corner feed

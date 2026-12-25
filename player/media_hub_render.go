@@ -117,16 +117,40 @@ const (
 	mediaCardRound = int32(14)
 )
 
-// mediaCardHeights are the text rows under a card's artwork.
+// mediaCardTextH are the text rows under a card's artwork: room for a
+// two-line title and one metadata line.
 func mediaCardTextH(titleFont, metaFont *ttf.Font) int32 {
 	h := int32(8)
 	if titleFont != nil {
-		h += int32(titleFont.Height())
+		h += mediaCardTitleMaxLines * int32(titleFont.Height())
 	}
 	if metaFont != nil {
 		h += 2 + int32(metaFont.Height())
 	}
 	return h + 10
+}
+
+// mediaCardTitleLines wraps a card's title to the card's width, up to two
+// lines with an ellipsis on the last. The result is cached on the card, so the
+// wrap runs once per title and width rather than on every frame.
+func mediaCardTitleLines(card *mediaCard, font *ttf.Font, textW int32) []string {
+	if card == nil || font == nil || textW <= 0 || card.title == "" {
+		return nil
+	}
+	w := &card.titleWrap
+	if !w.ready || w.title != card.title || w.w != textW {
+		lines := wrapTextLines(font, card.title, textW, mediaCardTitleMaxLines)
+		w.title, w.w, w.n = card.title, textW, len(lines)
+		for i := 0; i < mediaCardTitleMaxLines; i++ {
+			if i < len(lines) {
+				w.lines[i] = lines[i]
+			} else {
+				w.lines[i] = ""
+			}
+		}
+		w.ready = true
+	}
+	return w.lines[:w.n]
 }
 
 // mediaRowCardW is a For you card's width: a little over four per row, so the
@@ -542,8 +566,11 @@ func mediaDrawCard(renderer *sdl.Renderer, card *mediaCard, rect sdl.Rect, focus
 	textW := art.W - 4
 	y := art.Y + art.H + 8
 	if titleFont != nil {
-		drawText(renderer, titleFont, ellipsize(titleFont, card.title, textW), textX, y, ColorTextPrimary(), textAlignLeft)
-		y += int32(titleFont.Height()) + 2
+		for _, line := range mediaCardTitleLines(card, titleFont, textW) {
+			drawText(renderer, titleFont, line, textX, y, ColorTextPrimary(), textAlignLeft)
+			y += int32(titleFont.Height())
+		}
+		y += 2
 	}
 	if metaFont != nil {
 		line := mediaCardLine(card, metaFont, textW)

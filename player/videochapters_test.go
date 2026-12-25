@@ -163,6 +163,17 @@ func TestVideoChapterMarks(t *testing.T) {
 	}
 }
 
+// TestVideoChapterOverlayText: the line above the seek bar numbers the
+// chapter and names it, and an unnamed marker still says where it is.
+func TestVideoChapterOverlayText(t *testing.T) {
+	if got := videoChapterOverlayText(1, " Build "); got != "Chapter 2 · Build" {
+		t.Errorf("overlay text = %q", got)
+	}
+	if got := videoChapterOverlayText(0, ""); got != "Chapter 1" {
+		t.Errorf("unnamed overlay text = %q", got)
+	}
+}
+
 // TestVideoChapterToast: a press names the chapter it moved to.
 func TestVideoChapterToast(t *testing.T) {
 	if got := videoChapterToast(testChapters(), 1); got != "Chapter 2: Build" {

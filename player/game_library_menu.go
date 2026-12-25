@@ -385,7 +385,7 @@ func renderGameLibMenu(renderer *sdl.Renderer, config *Config) {
 		}
 		fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, bg)
 		if selected {
-			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, 2, focusColor)
+			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, themeFocusRingWidth(), focusColor)
 		}
 		titleW := rect.W - 28
 		if key := gameLibMenuKey(row.button, row.title); key != "" {

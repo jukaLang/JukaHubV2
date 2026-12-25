@@ -213,6 +213,7 @@ func pocketNativeStartRuntimeDownload() {
 		}
 		invalidatePortsCache()
 		pocketNativeGameCountInvalidate()
+		pocketNativeEnsureRomFolder(dest)
 		installBarPhase(installPhaseDone)
 		installBarDone()
 		ShowToast("Pocket Native 0.7.5 installed in "+dest+" — open the Pocket Native row in Ports, or press Play again", ToastKindSuccess)

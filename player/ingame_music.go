@@ -356,7 +356,7 @@ func ingameMusicDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 		}
 		fillRoundedRect(renderer, bx, y, bw, btnH, orbBubbleRadius-4, f)
 		if i == 1 {
-			strokeRoundedRect(renderer, bx, y, bw, btnH, orbBubbleRadius-4, 2, accent)
+			strokeRoundedRect(renderer, bx, y, bw, btnH, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		drawText(renderer, fonts.body, ellipsize(fonts.body, label, bw-pad/2), bx+bw/2, y+(btnH-fonts.bodyH)/2, ColorTextPrimary(), textAlignCenter)
 	}

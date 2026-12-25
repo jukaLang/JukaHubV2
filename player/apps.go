@@ -85,6 +85,8 @@ var builtinApplets = []struct {
 	{"Paint", paintSceneName, ""},
 	{"Stopwatch", stopwatchSceneName, ""},
 	{"Solitaire", solitaireSceneName, ""},
+	// Machines (machines.go): the physics sandbox.
+	{"Machines", machinesSceneName, ""},
 	{"Steam", "", "steam"},
 	{mailcalAppEntryName, "", "mail"},
 	{"PS Remote Play", "", "chiaki"},

@@ -585,7 +585,7 @@ func (h *HomeLayout) tabsDrawStrip(renderer *sdl.Renderer, fonts HomeFonts, focu
 		_ = renderer.SetClipRect(nil)
 	}
 	if focused {
-		strokeRoundedRectAt(renderer, base, homeFocusGlide.apply(pill), strip.H/2, 2, homeFocusRingColor())
+		strokeRoundedRectAt(renderer, base, homeFocusGlide.apply(pill), strip.H/2, themeFocusRingWidth(), homeFocusRingColor())
 	}
 	item := h.Items[homeTabsStripID]
 	item.Rect = strip

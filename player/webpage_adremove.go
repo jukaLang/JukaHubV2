@@ -1419,12 +1419,22 @@ func webReaderCleanCSS(pageURL string) string {
 //     flex-shrink:100, so the reader shrinks the card to a thin column: the
 //     fields show only "…" and the button is a dot. The selector is not needed
 //     to sign in, so it is hidden and the card keeps its width.
-//   - The site's fixed bars (the phone header, the bottom tab bar and the
-//     loading bars) are app chrome that the reader drew as a narrow strip over
-//     the page's top-left corner. Hiding them leaves the page content alone.
+//   - The site's fixed bars (the loading bars and the bottom tab bar) are app
+//     chrome that the reader drew as a narrow strip over the page's top-left
+//     corner. Hiding them leaves the page content alone. The old rule hid the
+//     position:fixed utility class itself, which also hid the full-screen
+//     Reels player and other fixed viewers; these rules hide only the nested
+//     loading bar, its spacer, and the `_abpb` mobile tab bar. The logged-out
+//     Reels page puts a "Watch this reel in the app" dialog and its backdrop
+//     over the first reel; that prompt is an app-install dead end here, so the
+//     portal is hidden and the reel under it is usable.
 const webInstagramCleanCSS = `
 div[aria-label^="Select language"]{display:none !important}
-.xixxii4{display:none !important}
+div.xixxii4 > div.xixxii4{display:none !important}
+._abpb{display:none !important}
+.xstkc06{display:none !important}
+div[role="dialog"][aria-label="Watch this reel in the app"]{display:none !important}
+div.xixxii4.x1355qak{display:none !important}
 `
 
 // webInstagramLoginCleanCSS repairs the sign-in form's nested Bloks boxes.

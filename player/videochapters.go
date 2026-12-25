@@ -157,6 +157,50 @@ func videoChapterLabel(chapters []ytChapter, state ytLoadState, seconds, duratio
 	return "Chapter: " + title
 }
 
+// videoChapterOverlayText is the chapter line drawn above the seek bar:
+// "Chapter 2 · Build", or "Chapter 2" for an unnamed marker.
+func videoChapterOverlayText(idx int, title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Sprintf("Chapter %d", idx+1)
+	}
+	return fmt.Sprintf("Chapter %d · %s", idx+1, title)
+}
+
+// videoChapterOverlayCache keeps the chapter line built once per change: the
+// chrome is drawn every frame while it is up.
+var videoChapterOverlayCache struct {
+	id, title, text string
+	idx             int
+	ready           bool
+}
+
+// videoChapterOverlayLine is the chapter playing, drawn above the left end of
+// the seek bar while the controls are up. It is empty when the video has no
+// loaded chapter list, is live, or is still in its opening seconds before a
+// late first chapter.
+func videoChapterOverlayLine(seconds, duration float64) string {
+	if duration <= 0 {
+		return ""
+	}
+	id := videoPageID()
+	chapters, state := videoChapterRead(id)
+	if id == "" || state != ytLoaded || len(chapters) == 0 {
+		return ""
+	}
+	ch, idx := videoChapterAt(chapters, seconds)
+	if idx < 0 {
+		return ""
+	}
+	title := strings.TrimSpace(ch.Title)
+	c := &videoChapterOverlayCache
+	if !c.ready || c.id != id || c.idx != idx || c.title != title {
+		c.id, c.idx, c.title = id, idx, title
+		c.text, c.ready = videoChapterOverlayText(idx, title), true
+	}
+	return c.text
+}
+
 // videoChapterNote is the quiet line under the sheet: what the row's presses
 // do, or why they cannot do it.
 func videoChapterNote(chapters []ytChapter, state ytLoadState, seconds, duration float64) string {
