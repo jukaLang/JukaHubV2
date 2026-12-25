@@ -302,7 +302,7 @@
     ]
    },
    "citra_factor_3d": {
-    "default": "0",
+    "default": "50",
     "values": [
      "0",
      "10",
@@ -315,6 +315,13 @@
      "80",
      "90",
      "100"
+    ]
+   },
+   "citra_frontend_layout": {
+    "default": "auto",
+    "values": [
+     "auto",
+     "off"
     ]
    },
    "citra_graphics_api": {
@@ -456,6 +463,13 @@
     ]
    },
    "citra_shaders_accurate_mul": {
+    "default": "enabled",
+    "values": [
+     "enabled",
+     "disabled"
+    ]
+   },
+   "citra_shaders_fast_precision": {
     "default": "enabled",
     "values": [
      "enabled",
@@ -2105,7 +2119,7 @@
    "table": "kCoreVariables (the legacy retro_variable list the core registers)"
   },
   "azahar": {
-   "commit": "1de79fa088ea986ee61227d4168fa8af777b7302",
+   "commit": "254ac1800a2c1995523eb6dfb7fa255b549e9e80",
    "file": "src/citra_libretro/core_settings.cpp",
    "repo": "https://github.com/azahar-emu/azahar",
    "table": "option_definitions (retro_core_option_v2_definition, keys are \"citra_\" + BaseKeys::name)"

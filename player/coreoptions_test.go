@@ -383,12 +383,12 @@ var perfOption = regexp.MustCompile(`cycle|skip|thread|vu|disc|scale|resolution|
 // alone on purpose, each with the reason. The check below fails on a lever that
 // is neither written nor here, so a new core option is a decision.
 var intentionallyNotWritten = map[string]string{
-	"armsx2_upscale":                            "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
-	"armsx2_anisotropic_filtering":              "0 by default; a texture-quality choice, not frames",
-	"armsx2_fxaa":                               "off by default; a picture choice",
-	"dolphin_main_load_game_into_memory":        "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
-	"dolphin_widescreen_hack":                   "a picture choice, not frames",
-	"dolphin_efb_access_tile_size":              "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
+	"armsx2_upscale":                     "the internal resolution stays at the core's 1x: a picture choice, and 1x is already the cheapest",
+	"armsx2_anisotropic_filtering":       "0 by default; a texture-quality choice, not frames",
+	"armsx2_fxaa":                        "off by default; a picture choice",
+	"dolphin_main_load_game_into_memory": "needs the disc image to fit in RAM; on a 1 GB handheld it fails for the games this matters for",
+	"dolphin_widescreen_hack":            "a picture choice, not frames",
+	"dolphin_efb_access_tile_size":       "64 by default; only used when EFB access is on (written enabled by the crash fallback)",
 	// Off by default and not a frames win from that state.
 	"dolphin_load_custom_textures":  "off by default; custom textures would only add work",
 	"dolphin_cache_custom_textures": "off by default; it exists to serve custom textures",
@@ -401,11 +401,12 @@ var intentionallyNotWritten = map[string]string{
 	// are not frames levers on this chip: the shader cache is a start-up
 	// saving the app cannot rely on with a hand-installed core whose cache
 	// folder the card may not be able to write.
-	"citra_resolution_factor":     "1x (the core's Native default) is already the cheapest picture; the app does not raise it",
-	"citra_texture_filter":        "a filter preset changes the look and costs work; the app leaves the core's none",
-	"citra_custom_textures":       "off by default; custom textures would only add work",
-	"citra_dump_textures":         "off by default; dumping textures is a debugging job, not frames",
-	"citra_use_disk_shader_cache": "a start-up saving, not a frame lever, and a hand-installed core may not have a writable cache folder",
+	"citra_shaders_fast_precision": "the core enables it by default, which is already the fast setting",
+	"citra_resolution_factor":      "1x (the core's Native default) is already the cheapest picture; the app does not raise it",
+	"citra_texture_filter":         "a filter preset changes the look and costs work; the app leaves the core's none",
+	"citra_custom_textures":        "off by default; custom textures would only add work",
+	"citra_dump_textures":          "off by default; dumping textures is a debugging job, not frames",
+	"citra_use_disk_shader_cache":  "a start-up saving, not a frame lever, and a hand-installed core may not have a writable cache folder",
 }
 
 // TestPerformanceLeversAreDecided is the inverse check: every declared
