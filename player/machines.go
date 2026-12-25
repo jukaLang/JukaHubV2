@@ -31,8 +31,6 @@ const machinesSceneName = "Machines"
 
 // Tuning constants. machinesStepMS fixes the physics step to roughly 60 Hz.
 const (
-	machinesRest         = 0.25
-	machinesFriction     = 0.25
 	machinesSlop         = 0.005
 	machinesCorrect      = 0.85
 	machinesIterations   = 8
@@ -71,6 +69,8 @@ var machinesAIPrompts = []string{
 var machinesAIPromptIndex int
 var machinesPaused bool
 var machinesGravity = 0.5
+var machinesRest = 0.25
+var machinesFriction = 0.25
 
 // Pointer state. A left press on a body grabs it and turns mouse motion into
 // velocity, so a body can be picked up and thrown; a right press rotates the

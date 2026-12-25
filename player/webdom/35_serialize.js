@@ -124,7 +124,7 @@ function serializeWalk(out, parent, render, self) {
         var name = serName(k);
         out.push('<', name);
         var attrs = render ? renderAttrs(k) : k.a
-        if (render) attrs = hostNodeAttrs(k, attrs);
+        if (render && typeof hostNodeAttrs === 'function') attrs = hostNodeAttrs(k, attrs);
         serAttrs(out, attrs, render);
         out.push('>');
         if (k.ns === 0 && VOID_ELEMENTS[k.ln]) break;

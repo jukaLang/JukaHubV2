@@ -1055,19 +1055,26 @@ type webCQContext struct {
 }
 
 // webVarScope is one element's view of the custom properties: the ones it
-// inherited plus the ones it declares, all expanded to plain text.
+// inherited plus the ones it declares, all expanded to plain text. A scope
+// keeps a pointer to the parent instead of copying all inherited properties.
 type webVarScope struct {
-	props map[string]string
+	parent *webVarScope
+	own    map[string]string
+	// usesCQ is set when any property this scope or an ancestor defines can
+	// carry a container unit. It lets the style pass skip scanning inherited
+	// properties on pages without cq units.
+	usesCQ bool
 }
 
 // lookup returns a property already expanded past var(). A nil scope is the
 // document before any `--name` was seen.
 func (s *webVarScope) lookup(name string) (string, bool) {
-	if s == nil {
-		return "", false
+	for scope := s; scope != nil; scope = scope.parent {
+		if value, ok := scope.own[name]; ok {
+			return value, true
+		}
 	}
-	value, ok := s.props[name]
-	return value, ok
+	return "", false
 }
 
 // webRun is a styled span inside a block.
@@ -4921,7 +4928,8 @@ func webDropImportant(value string) (string, bool) {
 // --- Custom properties, var() and calc() ----------------------------------
 
 // webVarScopeFor builds the scope one element sees. Inherited properties are
-// already expanded, so only the element's own ones are resolved here.
+// already expanded in the parent scope, so only the element's own ones are
+// resolved here and the parent stays shared instead of being copied.
 func webVarScopeFor(parent *webVarScope, decls map[string]string) *webVarScope {
 	var own map[string]string
 	for name, value := range decls {
@@ -4936,42 +4944,45 @@ func webVarScopeFor(parent *webVarScope, decls map[string]string) *webVarScope {
 	if len(own) == 0 {
 		return parent
 	}
-	props := make(map[string]string, len(own)+4)
-	if parent != nil {
-		for name, value := range parent.props {
-			props[name] = value
-		}
-	}
+	scope := &webVarScope{parent: parent, own: make(map[string]string, len(own))}
 	visiting := make(map[string]bool, len(own))
+	usesCQ := parent != nil && parent.usesCQ
 	for name := range own {
-		if value, ok := webResolveCustomProperty(name, own, props, visiting, 0); ok {
-			props[name] = value
+		if value, ok := webResolveCustomProperty(name, own, parent, visiting, 0); ok {
+			scope.own[name] = value
+			if !usesCQ && webValueUsesContainerUnit(value) {
+				usesCQ = true
+			}
 		}
 	}
-	return &webVarScope{props: props}
+	if len(scope.own) == 0 {
+		return parent
+	}
+	scope.usesCQ = usesCQ
+	return scope
 }
 
 // webResolveCustomProperty expands one `--name` to text with no var() left in
 // it. A cycle (`--a: var(--b); --b: var(--a)`) is invalid at computed-value
 // time, so it reports false and the property leaves the scope, which is what
 // makes a later `var(--a, 12px)` fall back to 12px.
-func webResolveCustomProperty(name string, own, props map[string]string, visiting map[string]bool, depth int) (string, bool) {
+func webResolveCustomProperty(name string, own map[string]string, parent *webVarScope, visiting map[string]bool, depth int) (string, bool) {
 	if depth > 8 || visiting[name] {
 		return "", false
 	}
 	raw, ok := own[name]
-	if !ok {
-		raw, ok = props[name]
+	if !ok && parent != nil {
+		raw, ok = parent.lookup(name)
 	}
 	if !ok {
 		return "", false
 	}
-	if !strings.Contains(strings.ToLower(raw), "var(") {
+	if webIndexFold(raw, "var(") < 0 {
 		return raw, true
 	}
 	visiting[name] = true
 	defer delete(visiting, name)
-	value, changed := webReplaceVarRefs(raw, own, props, visiting, depth)
+	value, changed := webReplaceVarRefs(raw, own, parent, visiting, depth)
 	if !changed {
 		return "", false
 	}
@@ -4983,19 +4994,15 @@ func webResolveCustomProperty(name string, own, props map[string]string, visitin
 // computed-value time: the whole declaration is then left as authored and the
 // property parsers ignore it, which is how a browser drops it too.
 func webSubstituteVars(value string, scope *webVarScope) string {
-	if !strings.Contains(strings.ToLower(value), "var(") {
+	if webIndexFold(value, "var(") < 0 {
 		return value
-	}
-	var props map[string]string
-	if scope != nil {
-		props = scope.props
 	}
 	current := value
 	for pass := 0; pass < 8; pass++ {
-		if !strings.Contains(strings.ToLower(current), "var(") {
+		if webIndexFold(current, "var(") < 0 {
 			return current
 		}
-		next, changed := webReplaceVarRefs(current, nil, props, map[string]bool{}, 0)
+		next, changed := webReplaceVarRefs(current, nil, scope, map[string]bool{}, 0)
 		if !changed {
 			return value
 		}
@@ -5007,13 +5014,12 @@ func webSubstituteVars(value string, scope *webVarScope) string {
 // webReplaceVarRefs substitutes the var() calls in one value. It reports false
 // when a reference cannot be resolved at all, so the caller can drop the
 // declaration instead of leaving a half-substituted string behind.
-func webReplaceVarRefs(value string, own, props map[string]string, visiting map[string]bool, depth int) (string, bool) {
+func webReplaceVarRefs(value string, own map[string]string, parent *webVarScope, visiting map[string]bool, depth int) (string, bool) {
 	var out strings.Builder
 	out.Grow(len(value))
-	lower := asciiLower(value)
 	changed := false
 	for i := 0; i < len(value); {
-		idx := strings.Index(lower[i:], "var(")
+		idx := webIndexFold(value[i:], "var(")
 		if idx < 0 {
 			out.WriteString(value[i:])
 			break
@@ -5025,14 +5031,14 @@ func webReplaceVarRefs(value string, own, props map[string]string, visiting map[
 			return "", false
 		}
 		name, fallback, hasFallback := webVarArgs(value[idx+4 : end])
-		replacement, ok := webResolveCustomProperty(name, own, props, visiting, depth+1)
+		replacement, ok := webResolveCustomProperty(name, own, parent, visiting, depth+1)
 		if !ok {
 			if !hasFallback {
 				return "", false
 			}
 			// A fallback may itself hold var() calls, but plain text is the
 			// common case and has nothing to expand.
-			if nested, nestedChanged := webReplaceVarRefs(fallback, own, props, visiting, depth+1); nestedChanged {
+			if nested, nestedChanged := webReplaceVarRefs(fallback, own, parent, visiting, depth+1); nestedChanged {
 				replacement = nested
 			} else {
 				replacement = fallback
@@ -5123,7 +5129,7 @@ func webCSSParenEnd(src string, open int) int {
 // substituted first, then any calc() that can be reduced to a px length.
 func webResolveValue(value string, scope *webVarScope, em float64) string {
 	value = webWrapMathFunctions(webSubstituteVars(value, scope))
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalc(value, em)
 	}
 	return value
@@ -5316,7 +5322,7 @@ func (p *webParser) webResolveStyleValueIn(value string, scope *webVarScope, em,
 		value = webSubstituteRootEm(value, p.rootFontPx)
 	}
 	value = webWrapMathFunctions(webSubstituteContainerUnits(value, cw, ch))
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalcContainer(value, em, 0, 0, cw, ch)
 	}
 	return value
@@ -5349,7 +5355,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 	}
 	for name, value := range decls {
 		decls[name] = webSubstituteContainerUnits(value, cw, ch)
-		if strings.Contains(strings.ToLower(value), "calc(") {
+		if webIndexFold(value, "calc(") >= 0 {
 			decls[name] = webSubstituteCalcContainer(decls[name], em, 0, 0, cw, ch)
 		}
 	}
@@ -5369,7 +5375,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 // small helper so resolve does not duplicate the substitution order.
 func declsValueAt(decls map[string]string, name, value string, em, cw, ch float64) string {
 	value = webSubstituteContainerUnits(value, cw, ch)
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalcContainer(value, em, 0, 0, cw, ch)
 	}
 	return value
@@ -7336,16 +7342,35 @@ func (s *webSelSimple) pseudoTest(chain []webElement, idx int, mode webSelMode) 
 }
 
 // webSelAnyArg answers the argument list of :is() or :not(): yes as soon as one
-// argument matches. Each argument is matched against the same element and full
-// ancestor chain, so a complex argument such as `.card .title` checks both
-// compounds instead of only its subject. An invalid argument follows the
-// forgiving-list rules set by the caller.
+// argument matches. Each argument is matched against the element the simple
+// selector sits on (chain[idx]) and its ancestors, so a complex argument such
+// as `.card .title` checks both compounds there and an ancestor :not() tests
+// its own compound's element, not the rule's final subject. An invalid
+// argument follows the forgiving-list rules set by the caller.
 func webSelAnyArg(args []*webSelector, chain []webElement, idx int, invalid webSelTri, mode webSelMode) webSelTri {
+	if idx < 0 || idx >= len(chain) {
+		return webSelNo
+	}
 	result := webSelNo
 	for _, arg := range args {
 		r := invalid
 		if arg != nil && !arg.never {
-			r = webSelBool(arg.matchesIn(chain, mode))
+			// A single-compound argument (the common `:is(.a, .b)` /
+			// `:not(.a)` case) sits on the element itself and needs no
+			// ancestor scan. Test the compound there directly; a complex
+			// argument still goes through the full match.
+			if len(arg.compounds) == 1 {
+				tri := webSelCompoundTest(&arg.compounds[0], chain, idx, mode)
+				if mode == webSelStrict {
+					if tri == webSelYes {
+						return webSelYes
+					}
+				} else if tri != webSelNo {
+					return webSelYes
+				}
+			} else {
+				r = webSelBool(arg.matchesIn(chain[:idx+1], mode))
+			}
 		}
 		if r == webSelYes {
 			return webSelYes
@@ -7643,14 +7668,21 @@ func webSelTypePosition(el *webElement) (position, siblings int, ok bool) {
 // typeOnly is set, siblings of another tag are skipped first, which is how
 // :nth-of-type(An+B of S) combines type and selector filtering.
 func webSelFilteredPosition(el *webElement, chain []webElement, filter []*webSelector, typeOnly bool, mode webSelMode) (position, siblings int, ok bool) {
-	if el == nil || el.parent == nil {
+	if el == nil || el.parent == nil || len(chain) == 0 {
 		return 0, 0, false
 	}
+	// The filter runs with each sibling as the subject at the end of the
+	// ancestor chain. Swapping the last chain element in place avoids copying
+	// the whole chain for every sibling.
+	last := len(chain) - 1
+	saved := chain[last]
+	defer func() { chain[last] = saved }()
 	for _, sibling := range el.parent.children {
 		if typeOnly && sibling.tag != el.tag {
 			continue
 		}
-		if !webSelNthFilterMatches(filter, chain, sibling, mode) {
+		chain[last] = *sibling
+		if !webSelNthFilterMatches(filter, chain, mode) {
 			continue
 		}
 		siblings++
@@ -7662,15 +7694,13 @@ func webSelFilteredPosition(el *webElement, chain []webElement, filter []*webSel
 }
 
 // webSelNthFilterMatches tests one sibling against the `of S` selector list.
-// The sibling replaces the subject at the end of the ancestor chain, so class,
-// tag, attribute and nested pseudo-class filters all see the right element.
-func webSelNthFilterMatches(filter []*webSelector, chain []webElement, sibling *webElement, mode webSelMode) bool {
-	if len(chain) == 0 || sibling == nil {
+// The sibling is already the subject at the end of the ancestor chain, so
+// class, tag, attribute and nested pseudo-class filters all see the right
+// element.
+func webSelNthFilterMatches(filter []*webSelector, path []webElement, mode webSelMode) bool {
+	if len(path) == 0 {
 		return false
 	}
-	path := make([]webElement, len(chain))
-	copy(path, chain)
-	path[len(path)-1] = *sibling
 	for _, arg := range filter {
 		if arg != nil && !arg.never && arg.matchesIn(path, mode) {
 			return true
@@ -11753,18 +11783,21 @@ type webLabelTarget struct {
 }
 
 type webParser struct {
-	doc     *webDocument
-	rules   []webRule
-	ruleIx  *webRuleIndex
-	css     strings.Builder
-	stack   []webFrame
-	blocks  []webBlock
-	current *webBlock
-	lists   []webListState
-	inHead  bool
-	textLen int
-	trunc   bool
-	space   bool
+	doc    *webDocument
+	rules  []webRule
+	ruleIx *webRuleIndex
+	css    strings.Builder
+	stack  []webFrame
+	// chainBuf is the ancestor chain reused for selector matching, so each
+	// element does not allocate and copy the open element stack again.
+	chainBuf []webElement
+	blocks   []webBlock
+	current  *webBlock
+	lists    []webListState
+	inHead   bool
+	textLen  int
+	trunc    bool
+	space    bool
 	// pseudoMask is the set of generated boxes (webPseudoElem*) this sheet
 	// has rules for. It keeps the common page, with no pseudo-element rules,
 	// from scanning every rule set once more per element.
@@ -12620,8 +12653,45 @@ func webRebaseCSSURLs(css string, base *url.URL) string {
 }
 
 func webIndexFold(source, sub string) int {
+	if len(sub) == 0 {
+		return 0
+	}
+	first := sub[0]
+	if first >= 'A' && first <= 'Z' {
+		first += 'a' - 'A'
+	}
+	if first >= 0x80 {
+		for i := 0; i+len(sub) <= len(source); i++ {
+			if strings.EqualFold(source[i:i+len(sub)], sub) {
+				return i
+			}
+		}
+		return -1
+	}
 	for i := 0; i+len(sub) <= len(source); i++ {
-		if strings.EqualFold(source[i:i+len(sub)], sub) {
+		c := source[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < len(sub); j++ {
+			b := source[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			s := sub[j]
+			if s >= 'A' && s <= 'Z' {
+				s += 'a' - 'A'
+			}
+			if b != s {
+				match = false
+				break
+			}
+		}
+		if match {
 			return i
 		}
 	}
@@ -14810,6 +14880,21 @@ func webValueUsesContainerUnit(value string) bool {
 	return false
 }
 
+// matchChain returns the open ancestor chain ending in el, reusing the
+// parser's scratch buffer. Callers only read it during selector matching.
+func (p *webParser) matchChain(el webElement) []webElement {
+	chain := p.chainBuf[:0]
+	if cap(chain) < len(p.stack)+1 {
+		chain = make([]webElement, 0, len(p.stack)+1)
+	}
+	for _, frame := range p.stack {
+		chain = append(chain, frame.el)
+	}
+	chain = append(chain, el)
+	p.chainBuf = chain
+	return chain
+}
+
 func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	st := p.topStyle()
 	// Non-inherited properties start clean for every element.
@@ -14842,11 +14927,7 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		st.HasColor = false
 	}
 
-	chain := make([]webElement, 0, len(p.stack)+1)
-	for _, frame := range p.stack {
-		chain = append(chain, frame.el)
-	}
-	chain = append(chain, el)
+	chain := p.matchChain(el)
 	// A rule that would hide the element is matched strictly, so a selector
 	// the reader cannot fully decide never blanks the page, and one that would
 	// reveal it also reaches what a page opens on :hover (webSelMode). The
@@ -14938,13 +15019,8 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 			break
 		}
 	}
-	if !needsCQ && st.Vars != nil {
-		for _, value := range st.Vars.props {
-			if webValueUsesContainerUnit(value) {
-				needsCQ = true
-				break
-			}
-		}
+	if !needsCQ && st.Vars != nil && st.Vars.usesCQ {
+		needsCQ = true
 	}
 	// rawDecls is the cascade before container units resolve, which only the
 	// container-query context reads: a page without `cq` units (nearly every
@@ -15182,9 +15258,15 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		}
 	}
 	// Decorative icon fonts and aria-hidden helpers render as short words like
-	// "navigate_next" or "menu" in a text engine; hide them.
+	// "navigate_next" or "menu" in a text engine; hide them. A heading that
+	// carries aria-hidden is usually the page's own visible title (Facebook
+	// draws its page name as an aria-hidden <h1>), and browsers still paint it.
 	if strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "aria-hidden")), "true") {
-		st.Hidden = true
+		switch el.tag {
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+		default:
+			st.Hidden = true
+		}
 	}
 	// The hidden attribute is the UA stylesheet's [hidden] { display: none }.
 	// Pages park dialogs, templates and not-yet-loaded panels behind it, and the
@@ -15344,11 +15426,7 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 	// A generated box is not a form control, even on a <button>.
 	st.Control = nil
 
-	chain := make([]webElement, 0, len(p.stack)+1)
-	for _, frame := range p.stack {
-		chain = append(chain, frame.el)
-	}
-	chain = append(chain, el)
+	chain := p.matchChain(el)
 
 	var matched []*webRule
 	for _, i := range p.ruleIx.candidates(&el) {
@@ -15384,6 +15462,15 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 	}
 	for _, rule := range webImportantCascade(matched) {
 		cascade(rule.important)
+	}
+	// ::before and ::after only draw when a matched rule sets `content`.
+	// Catch-all resets (`*, *::before, *::after { box-sizing: border-box }`)
+	// match every element, so without this check each element would pay for
+	// a full style pass whose result the caller discards.
+	if pseudo == webPseudoElemBefore || pseudo == webPseudoElemAfter {
+		if _, ok := merged["content"]; !ok {
+			return webPseudoResult{Matched: true}
+		}
 	}
 	// Custom properties inherit from the originating element, and a pseudo
 	// rule may add its own. Resolve var() before the declarations are parsed.

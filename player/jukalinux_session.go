@@ -139,6 +139,8 @@ func jlxSessionKind(w *jlxWindow) string {
 		return "installer"
 	case jlxWinWallpapers:
 		return "wallpapers"
+	case jlxWinClockApp:
+		return "clock"
 	}
 	return ""
 }
@@ -378,6 +380,8 @@ func jlxSessionRestore(config *Config) {
 			jlxOpenInstaller(config)
 		case "wallpapers":
 			jlxOpenWallpapers(config)
+		case "clock":
+			jlxOpenClockApp(config)
 		}
 		w := jlxSessionOpened(before)
 		if w == nil {

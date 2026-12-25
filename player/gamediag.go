@@ -1461,6 +1461,9 @@ func gameDiagROMIssues(system, romPath string) []launchIssue {
 	case ".m3u":
 		out = append(out, gameDiagM3UIssues(romPath)...)
 	}
+	if azaharIsSystem(system) && pocketNativeRomEncrypted(romPath) {
+		out = append(out, gameDiagEncrypted3DSIssue(romPath))
+	}
 	if known && !arcade && ext != "" && ext != ".zip" && ext != ".7z" && !gameDiagHasExt(exts, ext) {
 		out = append(out, launchIssue{
 			Level:  int(gameDiagMaybe),
@@ -1470,6 +1473,22 @@ func gameDiagROMIssues(system, romPath string) []launchIssue {
 		})
 	}
 	return out
+}
+
+// gameDiagEncrypted3DSIssue names a 3DS dump whose NCSD header still says
+// encrypted, so Azahar refuses it at once. The file's name ("Decrypted") is
+// only a hint: the header decides.
+func gameDiagEncrypted3DSIssue(romPath string) launchIssue {
+	return launchIssue{
+		Level: int(gameDiagSure),
+		Title: "The 3DS ROM is still encrypted",
+		Files: []string{filepath.Base(romPath)},
+		Where: filepath.Dir(romPath),
+		Detail: "Its NCSD header marks the dump as encrypted, so Azahar refuses it at once. " +
+			"A file name that says \"Decrypted\" does not change the header: decrypt the dump, " +
+			"or use a dump whose header is really decrypted. " + pocketNativeAppName +
+			" can build an encrypted dump when aes_keys.txt is beside it.",
+	}
 }
 
 func gameDiagHasExt(exts []string, ext string) bool {
@@ -1855,6 +1874,7 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 	}
 	coreProblem := ""
 	var unpack, unpackArchive, unpackMember string
+	encrypted3DS := false
 	for _, line := range lines {
 		if m := gameDiagFBNeoSearch.FindStringSubmatch(line); m != nil {
 			searched[strings.ToLower(m[2])] = m[3]
@@ -1909,6 +1929,8 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 					unpackArchive, unpackMember = m[1], m[2]
 				}
 			}
+		case strings.Contains(lower, "encrypted and must be decrypted"):
+			encrypted3DS = true
 		case (strings.Contains(lower, "bios") || strings.Contains(lower, "firmware")) &&
 			gameDiagHasAny(lower, []string{"missing", "not found", "required", "fail", "could not", "cannot", "unable", "error"}):
 			// ARMSX2's resources folder lives under RetroArch's system/BIOS
@@ -1998,6 +2020,10 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 			Title:  "RetroArch could not open the core",
 			Detail: coreProblem,
 		})
+	}
+	if encrypted3DS {
+		issues = append(issues, gameDiagEncrypted3DSIssue(romPath))
+		failed = true
 	}
 	// A core built for desktop OpenGL, named first: it is the whole answer.
 	if gpu, ok := gameDiagGPULogIssue(lines); ok {

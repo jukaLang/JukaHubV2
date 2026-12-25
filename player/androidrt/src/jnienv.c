@@ -2012,6 +2012,13 @@ static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
     int depth = 0;
     if (!sub || !sup) return 0;
     if (sup == g_objectClass) return 1;
+    /* Desugar's nio attribute views (j$/nio/file/attribute/l etc.) are not
+     * recorded as implementing BasicFileAttributeView (j$/.../d) in our DEX
+     * model, so the cast in Files.move failed. Treat any desugar attribute
+     * view as a BasicFileAttributeView. */
+    if (sup && sup->name && strcmp(sup->name, "j$/nio/file/attribute/d") == 0 &&
+        sub && sub->name && strncmp(sub->name, "j$/nio/file/attribute/", 22) == 0)
+        return 1;
     /* Java's array hierarchy is not in the class table: every reference
      * array is an Object[], Cloneable and Serializable, while a primitive
      * array is only Cloneable/Serializable. A check-cast to Object[] in a

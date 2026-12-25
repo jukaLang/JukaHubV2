@@ -70,8 +70,8 @@ var librarySortChoices = []struct {
 
 // libraryGameView is what the user changed about one cartridge.
 type libraryGameView struct {
-	Hidden        bool   `json:"hidden,omitempty"`
-	DisplayTitle  string `json:"display_title,omitempty"`
+	Hidden       bool   `json:"hidden,omitempty"`
+	DisplayTitle string `json:"display_title,omitempty"`
 	// CoverOverride is a player-chosen image used as this game's cover in
 	// place of the discovered box art; empty means "use discovered art".
 	CoverOverride string `json:"cover_override,omitempty"`
@@ -942,6 +942,50 @@ func applyGameDisplayTitle(text string) {
 // filterHiddenLibrarySystems drops hidden games (and consoles left empty) when
 // the user has not asked to see them. The Continue row is a view over the same
 // games, so it is filtered too.
+// libraryHiddenFilteredSystems is the hidden-aware view filter used by the
+// library and its search. With no query it hides hidden games and consoles
+// (unless showHidden is set); with a query it keeps them so a search can find
+// and unhide them.
+func libraryHiddenFilteredSystems(systems []librarySystem, query string, showHidden bool) []librarySystem {
+	if showHidden {
+		return systems
+	}
+	if strings.TrimSpace(query) == "" {
+		return filterHiddenLibrarySystems(systems, false)
+	}
+	out := make([]librarySystem, len(systems))
+	copy(out, systems)
+	return out
+}
+
+// libraryGameHiddenTag reports whether a game is hidden on its own or lives in
+// a hidden console, so search results can mark it "(hidden)".
+func libraryGameHiddenTag(game libraryGame) bool {
+	if game.Hidden {
+		return true
+	}
+	return libraryConsoleHidden(game.System)
+}
+
+// libraryUnhideSearchGame restores a game found through search: the game
+// itself if it was hidden, otherwise its console. It reports whether anything
+// was restored.
+func libraryUnhideSearchGame(game libraryGame) (string, bool) {
+	if game.Hidden && strings.TrimSpace(game.ContentKey) != "" {
+		setLibraryGameHidden(game.ContentKey, false)
+		title := strings.TrimSpace(game.Label())
+		if title == "" {
+			title = game.Title
+		}
+		return title + " is visible again", true
+	}
+	if libraryConsoleHidden(game.System) {
+		setLibraryConsoleHidden(game.System, false)
+		return strings.TrimSpace(game.System) + " is visible again", true
+	}
+	return "", false
+}
+
 func filterHiddenLibrarySystems(systems []librarySystem, showHidden bool) []librarySystem {
 	if showHidden {
 		return systems

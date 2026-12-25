@@ -483,6 +483,9 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 	}
 	var hubEnd, hubEndCode, hubEndAfter, gameCode string
 	var image string
+	// A Pocket Native launcher: its own engine log and words, not PortMaster's.
+	pn := pocketNativeDiagScript(script)
+	var pnMissing, pnDamaged, pnCrash string
 	addOnce := func(list []string, s string) []string {
 		for _, have := range list {
 			if strings.EqualFold(have, s) {
@@ -499,6 +502,12 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		lower := strings.ToLower(line)
 		missing, broken := gameDiagPortControlLine(line, lower)
 		switch {
+		case pn && pnMissing == "" && pocketNativeDiagMissingEngineLine(lower):
+			pnMissing = line
+		case pn && pnDamaged == "" && pocketNativeDiagDamagedLine(lower):
+			pnDamaged = line
+		case pn && pnCrash == "" && pocketNativeDiagEngineExitRe.MatchString(line):
+			pnCrash = line
 		case gameDiagPortRetroArchRe.MatchString(line):
 			if ra == "" {
 				ra = line
@@ -825,9 +834,27 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		add(gameDiagSure, "System SSH is on",
 			"Turn off SSH in the firmware settings (or stop the SSH service) to play this port; the port refuses to start while it is on.", ssh, nil)
 	}
-	if crash != "" {
-		add(gameDiagLikely, "The game crashed",
-			"The game's program stopped with an error of its own. A newer build of the port may fix it; PortMaster's Discord (#port-help) can read the log.", crash, nil)
+	if pnMissing != "" {
+		add(gameDiagSure, "Pocket Native's engine folder is missing",
+			"The Pocket Native launcher could not find its engine folder beside it, so it cannot start. Copy the whole "+pocketNativeAppName+
+				" folder to the card again (its "+pocketNativeEngineFolder+" folder was left out), or download the runtime again in Ports.", pnMissing, nil)
+	}
+	if pnDamaged != "" {
+		add(gameDiagSure, "Pocket Native's engine files are damaged",
+			"Pocket Native's own check found one of its engine files damaged, so its program stops at once. Copy the whole "+pocketNativeAppName+
+				" folder to the card again, or download the runtime again in Ports.", pnDamaged, nil)
+	}
+	if crash != "" || pnCrash != "" {
+		line := crash
+		if line == "" {
+			line = pnCrash
+		}
+		if pn {
+			add(gameDiagLikely, "Pocket Native crashed", gameDiagPocketNativeCrashDetail(script), line, nil)
+		} else {
+			add(gameDiagLikely, "The game crashed",
+				"The game's program stopped with an error of its own. A newer build of the port may fix it; PortMaster's Discord (#port-help) can read the log.", line, nil)
+		}
 	}
 	if pad := gameDiagPortPadGone(lines); pad != "" {
 		add(gameDiagLikely, gameDiagPortPadGoneTitle, gameDiagPortPadGoneDetail, pad, nil)

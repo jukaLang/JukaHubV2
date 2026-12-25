@@ -1456,14 +1456,25 @@ div[style*="aspect-ratio: 5"]{width:60px !important}
 img[alt="Instagram from Meta"]{width:80px !important;height:108px !important;max-height:108px !important;object-fit:contain !important}
 `
 
-// webFacebookCleanCSS adapts Facebook's classic mobile login page to the
-// reader's layout. That page clips its form inside "#viewport" with
+// webFacebookCleanCSS adapts Facebook's phone pages to the reader.
+//
+// Classic phone pages (the signed-out sign-in page m.facebook.com serves the
+// phone identity): the page clips its form inside "#viewport" with
 // overflow:hidden, but the container's measured height stops at the logo, and
 // its Log in and Create new account buttons paint their colour with ::before,
-// which the reader draws as text only. This sheet removes the stale clip and
-// puts the button colours, field borders and spacing on the real elements.
+// which the reader draws as text only. This sheet removes the stale clip on
+// #viewport alone, hides the app banner, and puts the button colours, field
+// borders and spacing on the real elements.
+//
+// Modern MComponents pages (m.facebook.com/watch and the signed-in pages):
+// #screen-root containers carry pointer-events:none until hydration, fixed
+// Bloks heights, a bottom fixed bar, a tab strip and sideways card scrollers.
+// The reader cannot run that hydration, so taps are allowed again, container
+// heights follow their content, the bottom bar is hidden, and tabs and cards
+// wrap into rows that fit the handheld screen.
 const webFacebookCleanCSS = `
-*{overflow:visible !important}
+#viewport,#viewport *{overflow:visible !important}
+#login_top_banner,a[href*="fb_app_banner"]{display:none !important}
 ._9omz{margin-bottom:0 !important}
 ._56be{border:1px solid #dddfe2 !important;border-radius:6px !important}
 ._56be input,#m_login_email,#m_login_password{background-color:#f5f6f7 !important;color:#1c1e21 !important;height:40px !important;line-height:40px !important;padding:0 12px !important;box-sizing:border-box !important}
@@ -1474,4 +1485,12 @@ const webFacebookCleanCSS = `
 ._55wr{padding:12px 8px !important}
 #locale-selector{text-align:center !important}
 ._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}
+#screen-root,#screen-root *{pointer-events:auto !important}
+#screen-root .native-text{font-size:11px !important;line-height:1.3 !important}
+#screen-root [data-mcomponent="MContainer"]{height:auto !important;max-height:none !important}
+#screen-root .m{margin-top:0 !important}
+#screen-root [role="tablist"]{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important}
+#screen-root .fixed-container.bottom{display:none !important}
+#screen-root .hscroller{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important}
+#screen-root .hscroller > .m[style*="height:240px"]{width:48% !important}
 `

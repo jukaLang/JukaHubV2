@@ -54,6 +54,9 @@ const (
 	// jlxWinWallpapers is the Wallpapers gallery window (jukalinux_wallpaper.go):
 	// the shipped backgrounds shown as previews.
 	jlxWinWallpapers
+	// jlxWinClockApp is the Clock window (jukalinux_clockapp.go): a live
+	// analog face with the digital time and date, plus a focus timer.
+	jlxWinClockApp
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -113,6 +116,9 @@ type jlxWindow struct {
 	// browser is the Browser window's tabs and page state
 	// (jukalinux_browser.go); nil on every other kind.
 	browser *jlxBrowser
+	// clockApp is the Clock window's timer state (jukalinux_clockapp.go);
+	// nil on every other kind.
+	clockApp *jlxClockApp
 }
 
 // jlxDrag is a title bar, an edge or a corner being pulled.
@@ -1576,6 +1582,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawBrowser(r, config, L, w, body)
 	case jlxWinWallpapers:
 		jlxDrawWallpapers(r, config, L, w, body)
+	case jlxWinClockApp:
+		jlxDrawClockApp(r, config, L, w, body)
 	}
 }
 

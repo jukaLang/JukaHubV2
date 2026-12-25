@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/veandco/go-sdl2/img"
@@ -180,6 +181,7 @@ var homeContinueCache struct {
 	at    uint64
 	state HomeContinueState
 	valid bool
+	dirty atomic.Bool
 }
 
 // homeContinueRefreshMs is how stale the card may be: progress and "2m ago"
@@ -246,6 +248,24 @@ func homeContinueEmptyState() HomeContinueState {
 // homeContinueInvalidate makes the next frame rebuild the card.
 func homeContinueInvalidate() {
 	homeContinueCache.valid = false
+}
+
+// homeContinueGameExited drops the cached preview for a game that just exited
+// and asks the Continue card to rebuild.
+func homeContinueGameExited(path string) {
+	homeContinueCache.dirty.Store(true)
+	homeContinueInvalidate()
+	s := &homeDashShots
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if shot, ok := s.m[path]; ok {
+		if s.cleared == nil {
+			s.cleared = map[string]int{}
+		}
+		s.cleared[path] = shot.seq
+	}
+	delete(s.m, path)
+	delete(s.busy, path)
 }
 
 // homeIsLocalMedia reports whether a source is a file on this device rather
