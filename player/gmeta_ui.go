@@ -1399,6 +1399,30 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 		renderText(renderer, config, fonts.tiny, t, ColorTextPrimary(), x+10, cy-th/2)
 		x += w + 8
 	}
+	// Region chip: a small chip after the tags.
+	if region := romRegionTag(gmetaUI.game.Path); region != "" {
+		tw, th := measureText(fonts.tiny, region)
+		w := tw + 16
+		if x+w <= r.X+r.W {
+			h := th + 8
+			fillRoundedRect(renderer, x, cy-h/2, w, h, h/2, WithAlpha(glassAccent(), 30))
+			strokeRoundedRect(renderer, x, cy-h/2, w, h, h/2, 1, WithAlpha(glassAccent(), 90))
+			renderText(renderer, config, fonts.tiny, region, ColorTextPrimary(), x+8, cy-th/2)
+			x += w + 8
+		}
+	}
+	// Finished badge: a small chip after the tags.
+	if libraryGameFinished(gmetaUI.game.ContentKey) {
+		label := "Finished"
+		tw, th := measureText(fonts.tiny, label)
+		w := tw + 16
+		if x+w <= r.X+r.W {
+			h := th + 8
+			fillRoundedRect(renderer, x, cy-h/2, w, h, h/2, WithAlpha(glassAccent(), 60))
+			strokeRoundedRect(renderer, x, cy-h/2, w, h, h/2, 1, WithAlpha(glassAccent(), 140))
+			renderText(renderer, config, fonts.tiny, label, ColorTextPrimary(), x+8, cy-th/2)
+		}
+	}
 	y += rowH + 6
 	// The average of every Jukahub user's stars for this game.
 	y += gameReviewsDrawAverage(renderer, config, fonts, r.X, y, r.W)

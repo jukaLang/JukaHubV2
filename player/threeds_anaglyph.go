@@ -42,7 +42,7 @@ func threeDSAnaglyphEnabled(c *Config) bool {
 // threeDSAnaglyphDepth is Azahar's 3D depth (0–100) for the 3D depth setting.
 // The emulator's own default is 0, which shows no depth at all.
 func threeDSAnaglyphDepth(c *Config) int {
-	return []int{30, 60, 100}[anaglyphDepthCurrent(c)]
+	return []int{20, 40, 60, 80, 100}[anaglyphDepthCurrent(c)]
 }
 
 func threeDSAnaglyphSettingsRow() setRow {

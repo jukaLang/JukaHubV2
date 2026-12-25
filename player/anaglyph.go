@@ -91,10 +91,14 @@ func anaglyphDepthCurrent(c *Config) int {
 	switch depth {
 	case "slight":
 		return 0
-	case "strong":
-		return 2
-	default:
+	case "low":
 		return 1
+	case "high":
+		return 3
+	case "strong":
+		return 4
+	default:
+		return 2
 	}
 }
 
@@ -111,6 +115,21 @@ func anaglyphOffsetForConfig(w int32, c *Config) int32 {
 	switch depth {
 	case "slight":
 		v := (base + 1) / 2
+		if v < 1 {
+			v = 1
+		}
+		return v
+	case "low":
+		v := base - 1
+		if v < 1 {
+			v = 1
+		}
+		return v
+	case "high":
+		v := base + base/3
+		if v > 8 {
+			v = 8
+		}
 		if v < 1 {
 			v = 1
 		}
@@ -287,7 +306,9 @@ func anaglyphDepthSettingsRow() setRow {
 		Options: func(*Config) []setOption {
 			return []setOption{
 				{Value: "slight", Label: "Slight"},
+				{Value: "low", Label: "Low"},
 				{Value: "normal", Label: "Normal"},
+				{Value: "high", Label: "High"},
 				{Value: "strong", Label: "Strong"},
 			}
 		},
@@ -296,7 +317,9 @@ func anaglyphDepthSettingsRow() setRow {
 			if c == nil {
 				return
 			}
-			if value != "slight" && value != "strong" {
+			switch value {
+			case "slight", "low", "normal", "high", "strong":
+			default:
 				value = "normal"
 			}
 			if c.Variables.Custom == nil {

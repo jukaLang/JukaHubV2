@@ -270,6 +270,12 @@ func renderLibraryCoverFlow(renderer *sdl.Renderer, config *Config, system libra
 	if game.Hidden {
 		line += " · Hidden"
 	}
+	if libraryGameFinished(game.ContentKey) {
+		line += " · Finished"
+	}
+	if r := romRegionTag(game.Path); r != "" {
+		line += " · " + r
+	}
 	drawText(renderer, font, ellipsize(font, line, w-48), cx, titleY+medH+4, ColorTextTertiary(), textAlignCenter)
 }
 

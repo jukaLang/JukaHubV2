@@ -25,6 +25,7 @@ const (
 	gameOptionsRowTitle = iota
 	gameOptionsRowFileName
 	gameOptionsRowHidden
+	gameOptionsRowFinished // mark this game as finished (game_library_view.go)
 	gameOptionsRowConsoleHidden // hide every game of the console (game_library_view.go)
 	// gamepin.go: Pin to Home, Add to collection…, Remove from recents.
 	gameOptionsRowPin
@@ -159,6 +160,8 @@ func gameOptionsRowName(row int) string {
 		return "Rename file"
 	case gameOptionsRowHidden:
 		return "Visibility"
+	case gameOptionsRowFinished:
+		return "Finished"
 	case gameOptionsRowConsoleHidden:
 		return "Console visibility"
 	case gameOptionsRowPin, gameOptionsRowAddCollection, gameOptionsRowForgetRecent:
@@ -250,6 +253,8 @@ func gameOptionsRowHint(row int) string {
 		return "Renames the ROM on the card with its saves, states and covers"
 	case gameOptionsRowHidden:
 		return "Hide this game; Show hidden brings it back"
+	case gameOptionsRowFinished:
+		return "Mark this game as finished; shown as a badge on the page and in the library"
 	case gameOptionsRowConsoleHidden:
 		return "Hide every " + gameOptsUI.game.System + " game; Show hidden brings them back"
 	case gameOptionsRowPin, gameOptionsRowAddCollection, gameOptionsRowForgetRecent:
@@ -358,6 +363,11 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 			return "Hidden"
 		}
 		return "Visible"
+	case gameOptionsRowFinished:
+		if libraryGameFinished(gameOptsUI.game.ContentKey) {
+			return "Finished"
+		}
+		return "Not finished"
 	case gameOptionsRowConsoleHidden:
 		if libraryConsoleHidden(gameOptsUI.game.System) {
 			return "Hidden"
@@ -744,7 +754,7 @@ func gameOptionsRows() int {
 // view. Its files belong to its folder (no Rename file or Delete game), and
 // emulator launch options and reset controls do not apply to it.
 var gameOptionsHTML5Rows = [...]int{
-	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
+	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowFinished, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
 	gameOptionsRowConsoleLook, gameOptionsRowShowHidden,
 }
 
@@ -756,7 +766,7 @@ var gameOptionsHTML5Rows = [...]int{
 // its own engine and reads none of them. Its files belong to its folder, so
 // Rename file and Delete game are not offered; Remove cover is.
 var gameOptionsPortRows = [...]int{
-	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
+	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowFinished, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
 	gameOptionsRowConsoleLook, gameOptionsRowShowHidden, gameOptionsRowCPUProfile, gameOptionsRowCeiling,
 	gameOptionsRowDiagnose, gameOptionsRowRemoveCover, gameOptionsRowCovers,
 }
@@ -927,6 +937,9 @@ func adjustGameOptions(delta int) {
 			return
 		}
 		consoleHiddenChange(gameOptsUI.game.System, hidden)
+	case gameOptionsRowFinished:
+		// toggle on any press
+		toggleGameFinished()
 	default:
 		return
 	}
@@ -956,6 +969,8 @@ func activateGameOptionsRow() {
 		toggleGameHidden()
 	case gameOptionsRowConsoleHidden:
 		toggleConsoleHidden()
+	case gameOptionsRowFinished:
+		toggleGameFinished()
 	case gameOptionsRowPin, gameOptionsRowAddCollection, gameOptionsRowForgetRecent:
 		gamePinSheetActivate(gameOptionsRowAt(gameOptsUI.cursor), gameOptsUI.game) // gamepin.go
 	case gameOptionsRowSort:
@@ -1382,6 +1397,9 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 		if idx == gameOptionsRowConsoleHidden && libraryConsoleHidden(gameOptsUI.game.System) {
 			valueColor = focusColor
 		}
+		if idx == gameOptionsRowFinished && libraryGameFinished(gameOptsUI.game.ContentKey) {
+			valueColor = focusColor
+		}
 		if idx == gameOptionsRowRemoveCover && gameOptionsNoCover() {
 			valueColor = focusColor
 		}
@@ -1422,7 +1440,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 		if selected && (buttonsRow || gameOptionsMapButtonIndex(idx) >= 0 || idx == gameOptionsRowCeiling || idx == gameOptionsRowCPUProfile ||
 			idx == gameOptionsRowBrightness || idx == gameOptionsRowVideo || idx == gameOptionsRowSort || idx == gameOptionsRowLayout ||
 			idx == gameOptionsRowConsoleLook || idx == gameOptionsRowShowHidden || idx == gameOptionsRowHidden ||
-			idx == gameOptionsRowConsoleHidden || idx == gameOptionsRowEmulator || raSheetRow(idx) || extrasRow) {
+			idx == gameOptionsRowConsoleHidden || idx == gameOptionsRowFinished || idx == gameOptionsRowEmulator || raSheetRow(idx) || extrasRow) {
 			value = "‹  " + value + "  ›"
 		}
 		value = ellipsize(font, value, innerW/2)

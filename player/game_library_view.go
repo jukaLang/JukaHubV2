@@ -79,6 +79,10 @@ type libraryGameView struct {
 	Note string `json:"note,omitempty"`
 	// Rating is the player's 1-5 star rating (0 = unrated).
 	Rating int `json:"rating,omitempty"`
+	// Finished marks a game the player has completed.
+	Finished bool `json:"finished,omitempty"`
+	// Pinned marks a game the user pinned to a Home row.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 type libraryViewFile struct {
@@ -91,6 +95,10 @@ type libraryViewFile struct {
 	// HiddenConsoles lists the consoles the user hid from the library. Empty
 	// consoles are hidden on their own (filterHiddenLibrarySystems).
 	HiddenConsoles []string `json:"hidden_consoles,omitempty"`
+
+	// ConsoleOrder is the user's preferred order of consoles in the library
+	// grid. Empty means "use the discovered order".
+	ConsoleOrder []string `json:"console_order,omitempty"`
 
 	// ConsoleLook is how the consoles grid draws a console: covers,
 	// pixel_names or pixel_cards (game_library_pixel_look.go).
@@ -127,13 +135,16 @@ func libraryViewNormalize(data *libraryViewFile) {
 		data.Games = map[string]libraryGameView{}
 	}
 	data.HiddenConsoles = libraryCleanConsoleList(data.HiddenConsoles)
+	data.ConsoleOrder = libraryCleanConsoleOrder(data.ConsoleOrder)
 	for key, view := range data.Games {
 		if strings.TrimSpace(key) == "" {
 			delete(data.Games, key)
 			continue
 		}
 		view.DisplayTitle = libraryCleanDisplayTitle(view.DisplayTitle)
-		if !view.Hidden && view.DisplayTitle == "" {
+		if !view.Hidden && view.DisplayTitle == "" && view.Note == "" &&
+			view.Rating == 0 && view.CoverOverride == "" && !view.Finished &&
+			!view.Pinned {
 			delete(data.Games, key)
 			continue
 		}
@@ -392,6 +403,72 @@ func libraryGameRating(key string) int {
 	return libraryViewStore.data.Games[key].Rating
 }
 
+// setLibraryGameFinished marks a game finished (or not).
+func setLibraryGameFinished(key string, finished bool) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Finished = finished
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGameFinished reports whether a game is marked finished.
+func libraryGameFinished(key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Finished
+}
+
+// setLibraryGamePinned pins or unpins a game to a Home row.
+func setLibraryGamePinned(key string, pinned bool) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	view := libraryViewStore.data.Games[key]
+	view.Pinned = pinned
+	libraryViewStore.data.Games[key] = view
+	libraryViewNormalize(&libraryViewStore.data)
+	libraryViewSaveLocked()
+}
+
+// libraryGamePinned reports whether a game is pinned.
+func libraryGamePinned(key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	return libraryViewStore.data.Games[key].Pinned
+}
+
+// libraryPinnedGames returns the keys of all pinned games, in storage order.
+func libraryPinnedGames() []string {
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	out := []string{}
+	for key, view := range libraryViewStore.data.Games {
+		if view.Pinned {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 func librarySortMode() string {
 	libraryViewStore.mu.Lock()
 	defer libraryViewStore.mu.Unlock()
@@ -497,6 +574,32 @@ func libraryCleanConsoleList(names []string) []string {
 	return out
 }
 
+// libraryCleanConsoleOrder keeps each console once, without blanks or
+// duplicates, preserving the given order (no sort).
+func libraryCleanConsoleOrder(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		clean := libraryCleanConsoleName(name)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // libraryConsoleHidden reports whether the library hides a console.
 func libraryConsoleHidden(name string) bool {
 	name = libraryCleanConsoleName(name)
@@ -546,6 +649,29 @@ func setLibraryConsoleHidden(name string, hidden bool) {
 		kept = append(kept, name)
 	}
 	libraryViewStore.data.HiddenConsoles = libraryCleanConsoleList(kept)
+	libraryViewSaveLocked()
+}
+
+// libraryConsoleOrder returns the user's preferred console order, or nil when
+// none is saved (the discovered order is used).
+func libraryConsoleOrder() []string {
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	if len(libraryViewStore.data.ConsoleOrder) == 0 {
+		return nil
+	}
+	out := make([]string, len(libraryViewStore.data.ConsoleOrder))
+	copy(out, libraryViewStore.data.ConsoleOrder)
+	return out
+}
+
+// setLibraryConsoleOrder stores the user's preferred console order.
+func setLibraryConsoleOrder(order []string) {
+	libraryViewStore.mu.Lock()
+	defer libraryViewStore.mu.Unlock()
+	libraryViewEnsureLocked()
+	libraryViewStore.data.ConsoleOrder = libraryCleanConsoleOrder(order)
 	libraryViewSaveLocked()
 }
 
@@ -880,6 +1006,25 @@ func toggleGameHidden() {
 		ShowToast("Hidden "+game.Label(), ToastKindInfo)
 	} else {
 		ShowToast(game.Label()+" is visible again", ToastKindSuccess)
+	}
+}
+
+// toggleGameFinished flips the finished mark for the options sheet's game.
+func toggleGameFinished() {
+	if !gameOptsUI.open {
+		return
+	}
+	game := gameOptsUI.game
+	if game.ContentKey == "" {
+		libraryDecorateGame(&game)
+		gameOptsUI.game.ContentKey = game.ContentKey
+	}
+	next := !libraryGameFinished(game.ContentKey)
+	setLibraryGameFinished(game.ContentKey, next)
+	if next {
+		ShowToast(game.Label()+" marked finished", ToastKindSuccess)
+	} else {
+		ShowToast(game.Label()+" unmarked", ToastKindInfo)
 	}
 }
 

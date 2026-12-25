@@ -109,8 +109,8 @@ func TestAnaglyphDepthScalesOffset(t *testing.T) {
 	if got := anaglyphOffsetForConfig(1024, nil); got != 3 {
 		t.Errorf("nil config offset = %d, want 3", got)
 	}
-	if got := anaglyphDepthCurrent(nil); got != 1 {
-		t.Errorf("default depth index = %d, want 1 (Normal)", got)
+	if got := anaglyphDepthCurrent(nil); got != 2 {
+		t.Errorf("default depth index = %d, want 2 (Normal)", got)
 	}
 }
 
@@ -132,18 +132,18 @@ func TestAnaglyphDepthRowAndMachinesMenuToggle(t *testing.T) {
 	}
 	c := &Config{}
 	c.Variables.Custom = map[string]interface{}{}
-	if opts := depth.Options(c); len(opts) != 3 {
-		t.Fatalf("3D depth options = %d, want 3", len(opts))
+	if opts := depth.Options(c); len(opts) != 5 {
+		t.Fatalf("3D depth options = %d, want 5", len(opts))
 	}
-	if depth.Current(c) != 1 {
-		t.Fatalf("3D depth starts at %d, want 1 (Normal)", depth.Current(c))
+	if depth.Current(c) != 2 {
+		t.Fatalf("3D depth starts at %d, want 2 (Normal)", depth.Current(c))
 	}
 	depth.Choose(c, "strong")
-	if depth.Current(c) != 2 || anaglyphOffsetForConfig(1280, c) != 6 {
+	if depth.Current(c) != 4 || anaglyphOffsetForConfig(1280, c) != 6 {
 		t.Fatalf("3D depth strong not applied: current=%d offset=%d", depth.Current(c), anaglyphOffsetForConfig(1280, c))
 	}
 	depth.Choose(c, "bogus")
-	if depth.Current(c) != 1 {
+	if depth.Current(c) != 2 {
 		t.Fatalf("bad 3D depth value moved the row to %d, want Normal", depth.Current(c))
 	}
 
