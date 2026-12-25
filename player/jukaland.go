@@ -26,8 +26,13 @@ func initJukaLand() {
 	jukalandInited = true
 }
 
-// jlandPauseItems are the pause sheet's rows.
-var jlandPauseItems = [...]string{"Resume", "Multiplayer", "New world", "Leave JukaLand"}
+// jlandPauseItems are the pause sheet's rows. Multiplayer stays at index 1
+// (the session sheet returns here when closed); the builder tools follow the
+// world rows, before Leave.
+var jlandPauseItems = [...]string{
+	"Resume", "Multiplayer", "New world", "Worlds…",
+	"Blocks…", "Undo last change", "Redo last change", "Leave JukaLand",
+}
 
 // jlandSceneView is the game's rectangle on the JukaLand screen: everything
 // under the header.
@@ -214,7 +219,7 @@ func jlandSetPaused(on bool) {
 }
 
 // jlandPauseActivate runs a pause-sheet row. New world asks twice: the world is
-// the player's work.
+// the player's work (it now goes to the Worlds archive first).
 func jlandPauseActivate(config *Config, i int) {
 	switch i {
 	case 0:
@@ -234,8 +239,22 @@ func jlandPauseActivate(config *Config, i int) {
 		}
 		jlandNewWorld(config)
 		jlandSetPaused(false)
-		ShowToast("A new world is ready", ToastKindSuccess)
+		ShowToast("A new world is ready — the old one stays in Worlds", ToastKindSuccess)
 	case 3:
+		jlandSetPaused(false)
+		jlandOpenWorldsSheet()
+		jlandUI.resumePause = true
+	case 4:
+		jlandSetPaused(false)
+		jlandOpenBlockSheet()
+		jlandUI.resumePause = true
+	case 5:
+		jlandSetPaused(false)
+		jlandUndo()
+	case 6:
+		jlandSetPaused(false)
+		jlandRedo()
+	case 7:
 		jlandLeave(config)
 	}
 }
@@ -286,11 +305,22 @@ func jlandDrawPause(r *sdl.Renderer, config *Config) {
 	}
 	header := UIPanelHeader("Paused", "Your world is saved as you play", "gamepad")
 	headerH := UIPanelHeaderBand(config, header, 14)
-	rowH := int32(56)
-	gap := int32(12)
 	hintH := int32(hintFont.Height()) + 20
 	cardW := min(int32(560), screenWidth-48)
-	cardH := headerH + int32(len(jlandPauseItems))*rowH + int32(len(jlandPauseItems)-1)*gap + hintH + 8
+	// The rows shrink on a short screen (or with large accessibility text)
+	// instead of the card running past the bottom edge.
+	n := int32(len(jlandPauseItems))
+	rowH, gap := int32(56), int32(12)
+	if avail := screenHeight - 24 - headerH - hintH - 8; n > 0 {
+		if fit := (avail - gap*(n-1)) / n; fit < rowH {
+			gap = 8
+			rowH = max(int32(32), (avail-gap*(n-1))/n)
+		}
+	}
+	cardH := headerH + n*rowH + (n-1)*gap + hintH + 8
+	if cardH > screenHeight-16 {
+		cardH = screenHeight - 16
+	}
 	card := sdl.Rect{X: (screenWidth - cardW) / 2, Y: (screenHeight - cardH) / 2, W: cardW, H: cardH}
 
 	drawOverlayScrim(r)

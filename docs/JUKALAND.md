@@ -5,11 +5,28 @@ world of grass, stone, caves and ore that you walk around, dig into and build
 on. It is also what the browser shows when a page will not load, so there is
 something to do while the Wi-Fi comes back.
 
-- **The world** is one 160 × 64 tile world per device, generated from a seed and
-  saved in `jukauser.json` as you play (every few seconds after a change, when
-  you leave the screen, and when the app shuts down).
+- **The world** is a 160 × 64 tile world generated from a seed and saved in
+  `jukauser.json` as you play (every few seconds after a change, when you leave
+  the screen, and when the app shuts down).
+- **Several worlds.** **Start → Worlds…** lists the last five worlds you left
+  behind; **New world** puts the world you are in there first, so a new world
+  never costs an old build. Pick one to switch to: the world you leave takes
+  its place in the archive, so both stay. The archive is saved in
+  `jukauser.json` as `jukalandArchive`.
 - **Building is creative** — every block is always available — so the game is
-  about what you make, not about grinding for it.
+  about what you make, not about grinding for it. The hotbar has ten slots;
+  **Blocks…** (R3, Q, or Start → Blocks…) shows all seventeen placeable blocks
+  (grass, dirt, stone, cobblestone, sand, snow, planks, log, tree, leaves,
+  brick, glass, torch and the four ores) and puts the one you pick into the
+  selected hotbar slot. The hotbar is saved with the world.
+- **Undo and redo.** Ctrl+Z takes back your last block change and Ctrl+Y (or
+  Ctrl+Shift+Z) puts it back again — up to 64 changes. **Start → Undo last
+  change** and **Redo last change** do the same on a pad. Undo works alone and
+  as host; a joiner's screen world belongs to the host, so it is refused there.
+- **Weather.** Each day of a world's clock picks clear sky, rain or snow from
+  the world's seed, fading in and out over the first and last minutes of the
+  day. Rain streaks and snowflakes are drawn over the world and the sky darkens
+  under them; the weather never changes blocks or saves.
 - **A session** shares the host's world with up to seven friends — on the same
   Wi-Fi, or from anywhere through a small relay — with block changes and
   positions live, and a chat that can also reach the JukaHub Discord channel.
@@ -34,7 +51,8 @@ something to do while the Wi-Fi comes back.
 | **L2** (tap) | Chat: opens the virtual keyboard on a message |
 | **L2** (hold) | Hide or show the chat feed |
 | **R2** | The session sheet: host, join, chat |
-| Start | Pause sheet (Resume, Multiplayer, New world, Leave) |
+| **R3** (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
+| Start | Pause sheet (Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Leave) |
 | B | Leave JukaLand |
 
 | Key | Action |
@@ -46,6 +64,8 @@ something to do while the Wi-Fi comes back.
 | 1–0 | Pick a block |
 | Up / Down | Aim |
 | Z / C | Previous / next block |
+| Q | Blocks sheet: all placeable blocks |
+| Ctrl+Z / Ctrl+Y | Undo / redo (Ctrl+Shift+Z also redoes) |
 | Tab | Mine / Build for the mouse's left button |
 | **T** | Session chat (the keyboard, without opening a sheet) |
 | **H** | Hide or show the chat feed |

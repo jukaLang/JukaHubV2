@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -62,7 +63,7 @@ func TestThemeFromImage(t *testing.T) {
 	if theme.Background != theme.Overlay && theme.Background == theme.TextPrimary {
 		t.Fatal("background and text are the same colour")
 	}
-	if again := themeFromImage(img, "Sample"); again != theme {
+	if again := themeFromImage(img, "Sample"); !reflect.DeepEqual(again, theme) {
 		t.Fatal("the same image produced two different themes")
 	}
 
@@ -109,7 +110,7 @@ func TestThemeFromImageCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fromFile != theme {
+	if !reflect.DeepEqual(fromFile, theme) {
 		t.Fatalf("file route = %+v, CLI route = %+v", fromFile, theme)
 	}
 	if _, err := themeFromImageFile(filepath.Join(dir, "missing.png"), "x"); err == nil {

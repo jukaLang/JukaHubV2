@@ -1376,14 +1376,40 @@ static ApakJMethod *lookupMethod(ApakJClass *c, const char *name, const char *si
     return m;
 }
 
+/* A field an interface declares is visible through a class that implements
+ * it: Glide's CenterCrop.CHARSET is really Key.CHARSET. Java searches the
+ * superinterfaces after the superclass chain. */
+static ApakJField *findFieldInIfacesLocked(ApakJClass *k, const char *name, const char *sig, int isStatic, int depth) {
+    int i;
+    if (!k || depth > 16) return NULL;
+    loadIfacesLocked(k);
+    for (i = 0; i < k->nifaces; i++) {
+        ApakJClass *ik = findClassLocked(k->ifaces[i], 1);
+        size_t j;
+        if (!ik || ik == k) continue;
+        for (j = 0; j < ik->nfields; j++) {
+            ApakJField *f = ik->fields[j];
+            if (f->isStatic == isStatic && strcmp(f->name, name) == 0 && (!sig || strcmp(f->sig, sig) == 0)) return f;
+        }
+        {
+            ApakJField *sub = findFieldInIfacesLocked(ik, name, sig, isStatic, depth + 1);
+            if (sub) return sub;
+        }
+    }
+    return NULL;
+}
+
 static ApakJField *findFieldLocked(ApakJClass *c, const char *name, const char *sig, int isStatic) {
     int depth = 0;
     while (c && depth++ < 64) {
         size_t i;
+        ApakJField *ifield;
         for (i = 0; i < c->nfields; i++) {
             ApakJField *f = c->fields[i];
             if (f->isStatic == isStatic && strcmp(f->name, name) == 0 && (!sig || strcmp(f->sig, sig) == 0)) return f;
         }
+        ifield = findFieldInIfacesLocked(c, name, sig, isStatic, 0);
+        if (ifield) return ifield;
         c = superOfLocked(c);
     }
     return NULL;
@@ -1986,6 +2012,13 @@ static int isSubclassLocked(ApakJClass *sub, ApakJClass *sup) {
     int depth = 0;
     if (!sub || !sup) return 0;
     if (sup == g_objectClass) return 1;
+    /* Desugar's nio attribute views (j$/nio/file/attribute/l etc.) are not
+     * recorded as implementing BasicFileAttributeView (j$/.../d) in our DEX
+     * model, so the cast in Files.move failed. Treat any desugar attribute
+     * view as a BasicFileAttributeView. */
+    if (sup && sup->name && strcmp(sup->name, "j$/nio/file/attribute/d") == 0 &&
+        sub && sub->name && strncmp(sub->name, "j$/nio/file/attribute/", 22) == 0)
+        return 1;
     /* Java's array hierarchy is not in the class table: every reference
      * array is an Object[], Cloneable and Serializable, while a primitive
      * array is only Cloneable/Serializable. A check-cast to Object[] in a
@@ -4282,7 +4315,8 @@ static int keepShimImpl(const char *cls, const char *name) {
     if (strcmp(cls, "androidx/recyclerview/widget/RecyclerView") == 0)
         return strcmp(name, "setAdapter") == 0 || strcmp(name, "getAdapter") == 0 ||
                strcmp(name, "setLayoutManager") == 0 || strcmp(name, "getLayoutManager") == 0 ||
-               strcmp(name, "swapAdapter") == 0 || strcmp(name, "setHasFixedSize") == 0;
+               strcmp(name, "swapAdapter") == 0 || strcmp(name, "setHasFixedSize") == 0 ||
+               strcmp(name, "getChildViewHolder") == 0;
     return 0;
 }
 int apak_jniVmDeclareMethod(void *clsObj, const char *name, const char *sig, int isStatic, int accessFlags,

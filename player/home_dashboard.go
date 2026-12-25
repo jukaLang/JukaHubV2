@@ -59,13 +59,17 @@ type homeDashShot struct {
 	mod   int64
 	at    time.Time
 	stamp time.Time
+	busy  bool
+	seq   int
 }
 
 var homeDashShots = struct {
-	mu   sync.Mutex
-	m    map[string]homeDashShot
-	busy map[string]bool
-}{m: map[string]homeDashShot{}, busy: map[string]bool{}}
+	mu      sync.Mutex
+	m       map[string]homeDashShot
+	busy    map[string]bool
+	next    int
+	cleared map[string]int
+}{m: map[string]homeDashShot{}, busy: map[string]bool{}, cleared: map[string]int{}}
 
 // homeDashShotFor is the game's newest state picture as last looked up, and
 // starts a look when that is stale. Cheap; any goroutine.
@@ -76,14 +80,16 @@ func homeDashShotFor(path string) (string, int64) {
 	defer s.mu.Unlock()
 	have, ok := s.m[path]
 	if (!ok || !have.stamp.Equal(stamp) || time.Since(have.at) >= homeDashShotTTL) && !s.busy[path] {
+		s.next++
+		seq := s.next
 		s.busy[path] = true
-		go homeDashShotLook(path, stamp)
+		go homeDashShotLook(path, stamp, seq)
 	}
 	return have.file, have.mod
 }
 
 // homeDashShotLook lists a game's states (a worker).
-func homeDashShotLook(path string, stamp time.Time) {
+func homeDashShotLook(path string, stamp time.Time, seq int) {
 	shot, mod := "", int64(0)
 	// Recorded even when the listing panics, so the game is never left
 	// "being looked up" for good.
@@ -96,10 +102,14 @@ func homeDashShotLook(path string, stamp time.Time) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.busy, path)
+		if gen, ok := s.cleared[path]; ok && gen >= seq {
+			delete(s.cleared, path)
+			return
+		}
 		if len(s.m) > 64 {
 			clear(s.m)
 		}
-		s.m[path] = homeDashShot{file: shot, mod: mod, at: time.Now(), stamp: stamp}
+		s.m[path] = homeDashShot{file: shot, mod: mod, at: time.Now(), stamp: stamp, seq: seq}
 	}()
 	_, shot = gswStates(path)
 	if shot != "" {

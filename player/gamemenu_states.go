@@ -529,7 +529,7 @@ func gmPickDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 			f := accent
 			f.A = 56
 			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, f)
-			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, 2, accent)
+			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		box := sdl.Rect{X: row.X + pad/2, Y: row.Y + pad/2, W: thumbW, H: thumbH}
 		well := WithAlpha(ColorBackground, 90)

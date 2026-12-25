@@ -69,6 +69,10 @@ const homeSearchVKTarget vkTargetKind = 64
 // homeSearchMaxQuery bounds the field; nothing worth finding needs more.
 const homeSearchMaxQuery = 96
 
+// homeSearchRecentKey stores the last queries that led somewhere in the user
+// config (jukauser.json), so the one-press rows survive a restart.
+const homeSearchRecentKey = "home_recent_searches"
+
 // homeSearchSession is the open sheet's state.
 type homeSearchSession struct {
 	config  *Config
@@ -130,12 +134,13 @@ func homeSearchBegin(config *Config) {
 	homeSearch.hits = homeSearch.hits[:0]
 	homeSearch.screens = homeSearchSheetScreens(config)
 	homeSearchRefreshIndex(config)
+	homeSearchLoadRecent(config)
 	homeSearchRun()
 }
 
-// homeSearchClose hides the sheet and drops its keyboard. The session history
-// stays (homeSearchActivate records a query that led somewhere), so the next
-// search can repeat it.
+// homeSearchClose hides the sheet and drops its keyboard. The history stays
+// (homeSearchActivate records a query that led somewhere and saves it), so the
+// next search can repeat it, even after a restart.
 func homeSearchClose() {
 	if homeSearchKeyboardUp() {
 		vkCloseKeyboard()
@@ -276,8 +281,9 @@ func homeSearchRefreshIfIndexed() {
 }
 
 // homeSearchRemember puts a query that led somewhere at the top of the
-// session's history.
-func homeSearchRemember(query string) {
+// history and saves the list in the user config, so the one-press rows are
+// there after a restart too.
+func homeSearchRemember(config *Config, query string) {
 	q := strings.TrimSpace(query)
 	if q == "" {
 		return
@@ -294,6 +300,82 @@ func homeSearchRemember(query string) {
 		next = append(next, h)
 	}
 	homeSearch.history = next
+	if config == nil {
+		config = appConfig
+	}
+	if config == nil {
+		return
+	}
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = make(map[string]interface{})
+	}
+	stored := make([]interface{}, 0, len(next))
+	for _, s := range next {
+		stored = append(stored, s)
+	}
+	config.Variables.Custom[homeSearchRecentKey] = stored
+	syncVariableOverrides(config)
+}
+
+// homeSearchParseRecent accepts the saved list as it comes back from JSON
+// ([]interface{}) or as a test wrote it ([]string). It trims, drops repeats
+// without regard to case, and keeps at most homeSearchMaxRecent entries.
+func homeSearchParseRecent(v interface{}) []string {
+	out := make([]string, 0, homeSearchMaxRecent)
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || len(out) >= homeSearchMaxRecent {
+			return
+		}
+		for _, h := range out {
+			if strings.EqualFold(h, s) {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	switch list := v.(type) {
+	case []string:
+		for _, s := range list {
+			add(s)
+		}
+	case []interface{}:
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				add(s)
+			}
+		}
+	}
+	return out
+}
+
+// homeSearchLoadRecent brings the saved queries into this session's history.
+// Queries already in the session stay first; saved ones fill the rest.
+func homeSearchLoadRecent(config *Config) {
+	if config == nil {
+		return
+	}
+	stored := homeSearchParseRecent(config.Variables.Custom[homeSearchRecentKey])
+	if len(stored) == 0 {
+		return
+	}
+	next := append([]string(nil), homeSearch.history...)
+	for _, q := range stored {
+		if len(next) >= homeSearchMaxRecent {
+			break
+		}
+		seen := false
+		for _, h := range next {
+			if strings.EqualFold(h, q) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			next = append(next, q)
+		}
+	}
+	homeSearch.history = next
 }
 
 // homeSearchActivate runs the result at index i: a recent search refills the
@@ -302,6 +384,9 @@ func homeSearchRemember(query string) {
 func homeSearchActivate(config *Config, i int) {
 	if i < 0 || i >= len(gsResults) {
 		return
+	}
+	if config == nil {
+		config = appConfig
 	}
 	r := gsResults[i]
 	if r.Keep {
@@ -314,16 +399,13 @@ func homeSearchActivate(config *Config, i int) {
 		showToast(r.Blocked, ToastWarn())
 		return
 	}
-	homeSearchRemember(gsQuery)
+	homeSearchRemember(config, gsQuery)
 	if strings.TrimSpace(gsQuery) != "" {
 		trophyEvent(tkSearch) // a typed query led to a result (once: the sheet closes)
 	}
 	homeSearchClose()
 	PlayActivateSound()
 	if r.Action != nil {
-		if config == nil {
-			config = appConfig
-		}
 		r.Action(config)
 	}
 }

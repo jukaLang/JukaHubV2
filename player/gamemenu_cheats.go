@@ -609,7 +609,7 @@ func gmCheatsDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 			f := accent
 			f.A = 56
 			fillRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, f)
-			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, 2, accent)
+			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		ty := row.Y + (row.H-fonts.bodyH)/2
 		label := ellipsize(fonts.body, it.Label, row.W-3*pad-stateW)

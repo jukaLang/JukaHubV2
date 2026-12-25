@@ -363,7 +363,7 @@ func gmTextPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 			f := accent
 			f.A = 56
 			fillRoundedRect(renderer, r.X, r.Y, r.W, r.H, orbBubbleRadius-4, f)
-			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, orbBubbleRadius-4, 2, accent)
+			strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		ty := r.Y + (r.H-fonts.bodyH)/2
 		label := e.Name

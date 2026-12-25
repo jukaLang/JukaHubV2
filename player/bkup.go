@@ -1420,6 +1420,7 @@ func bkupMergeUser(current, backup *UserConfig, cats map[string]bool, m bkupMani
 	}
 	if cats[bkupCatLibrary] {
 		out.Favorites, out.Chat, out.JukaLand = backup.Favorites, backup.Chat, backup.JukaLand
+		out.JukaLandArchive = backup.JukaLandArchive
 		for _, k := range bkupLibraryKeys {
 			if v, ok := backup.Variables.Custom[k]; ok {
 				out.Variables.Custom[k] = v
@@ -1472,6 +1473,7 @@ func bkupCurrentUserConfig(config *Config) *UserConfig {
 	delete(current.Variables.Custom, playtimeCustomKey)
 	if cached != nil {
 		current.Favorites, current.Chat, current.JukaLand = cached.Favorites, cached.Chat, cached.JukaLand
+		current.JukaLandArchive = cached.JukaLandArchive
 	}
 	// A backup is the owner's, whoever is playing (profiles_switch.go).
 	profilesOwnerView(current)
@@ -1525,6 +1527,7 @@ func bkupCommit(config *Config, res bkupRestoreResult) error {
 		// it is not given from the cache.
 		userConfigCache.Variables = merged.Variables
 		userConfigCache.Favorites, userConfigCache.Chat, userConfigCache.JukaLand = merged.Favorites, merged.Chat, merged.JukaLand
+		userConfigCache.JukaLandArchive = merged.JukaLandArchive
 		saveUserConfig(merged)
 	}
 	if res.Next != nil {

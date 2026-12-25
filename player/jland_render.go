@@ -571,6 +571,11 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 
 	daylight := jlandDaylight(g.Clock)
 	jlandDrawSky(r, view, daylight, g.Clock, jlandRT.camX)
+	// Weather darkens the sky under its rain or snow, before the ground is
+	// painted over it.
+	if _, wx := jlandWeatherAt(g.Seed, g.Clock); wx > 0 {
+		jlandFill(r, view.X, view.Y, view.W, view.H, jlandRGBA(24, 30, 52, uint8(76*wx)))
+	}
 
 	tx0, ty0 := jlandFloorDiv(vp.camPX, T), jlandFloorDiv(vp.camPY, T)
 	tx1, ty1 := jlandFloorDiv(vp.camPX+view.W, T), jlandFloorDiv(vp.camPY+view.H, T)
@@ -624,6 +629,7 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 	}
 
 	jlandDrawDarkness(r, g, vp, daylight, tx0, ty0, tx1, ty1)
+	jlandDrawWeather(r, view, g)
 	jlandDrawCursor(r, g, atlas, vp)
 	jlandDrawParticles(r, vp)
 
@@ -848,6 +854,49 @@ func jlandDrawPlayer(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 		}
 		fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 170))
 		renderText(r, appConfig, font, name, WithAlpha(glassAccent(), 235), chip.X+5, chip.Y+2)
+	}
+}
+
+// jlandDrawWeather paints the day's rain or snow over the world: slanted
+// rain streaks, or slow drifting flakes. It is all drawn from the seed, the
+// clock and the cell hashes, so the same moment always looks the same, and
+// nothing here changes the world or the save.
+func jlandDrawWeather(r *sdl.Renderer, view sdl.Rect, g *jlandGame) {
+	if g == nil || view.W <= 0 || view.H <= 0 {
+		return
+	}
+	kind, strength := jlandWeatherAt(g.Seed, g.Clock)
+	if kind == jlandWeatherClear || strength <= 0 {
+		return
+	}
+	t := g.Clock
+	camX := jlandRT.camX
+	switch kind {
+	case jlandWeatherRain:
+		n := 40 + int(60*strength)
+		alpha := uint8(80 + 90*strength)
+		for i := 0; i < n; i++ {
+			h := jlandHash(i, 11, 0x7a1)
+			spread := float64(view.W) + 160
+			x := float64(view.X) + jlandWrap(float64(h%4096)+t*float64(520+int(h%180))-camX*float64(view.W)*0.9, spread) - 80
+			speed := 620 + float64((h/7)%260)
+			y := float64(view.Y) + jlandWrap(float64((h/13)%4096)+t*speed, float64(view.H)+60) - 30
+			length := int32(9 + h%10)
+			jlandFill(r, int32(x), int32(y), 2, length, jlandRGBA(176, 208, 244, alpha))
+		}
+	case jlandWeatherSnow:
+		n := 30 + int(50*strength)
+		alpha := uint8(150 + 80*strength)
+		for i := 0; i < n; i++ {
+			h := jlandHash(i, 17, 0x5e2)
+			spread := float64(view.W) + 80
+			drift := math.Sin(t*float64(1+h%3)+float64(i)) * 14
+			x := float64(view.X) + jlandWrap(float64(h%4096)+t*float64(26+int(h%22))+drift-camX*float64(view.W)*0.9, spread) - 40
+			speed := 58 + float64((h/5)%60)
+			y := float64(view.Y) + jlandWrap(float64((h/11)%4096)+t*speed, float64(view.H)+30)
+			size := int32(2 + h%2)
+			jlandFill(r, int32(x), int32(y), size, size, jlandRGBA(244, 248, 255, alpha))
+		}
 	}
 }
 
@@ -1111,7 +1160,10 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 	rt.hotbarSlot, rt.hotbarGap = slot, gap
 	fillRoundedRect(r, bar.X, bar.Y, bar.W, bar.H, 16, WithAlpha(ColorBackground, 178))
 	strokeRoundedRect(r, bar.X, bar.Y, bar.W, bar.H, 16, 1, glassEdge())
-	for i, t := range jlandHotbar {
+	for i, t := range g.Hotbar {
+		if !jlandValidBlock(t) {
+			t = jlandHotbar[i]
+		}
 		s := jlandSlotRect(bar, slot, gap, i)
 		if i == g.Slot {
 			lift := glassLifted(s)

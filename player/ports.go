@@ -1213,6 +1213,7 @@ func startPortScript(name, path string) error {
 		screenChildReaped(cmd)
 		portLogWatchDone(logDone)
 		portLogNoteEnd(logPath, waitErr, time.Since(launchedAt), endNote)
+		pocketNativeDiagAppend(logPath, path, launchedAt)
 		stopped := gameLaunchWatchEnd(cmd)
 		diag.noteEnd(time.Now(), stopped)
 		// The hub may grow again, and a port that left it frozen for a while

@@ -203,3 +203,47 @@ pass, as do `TestBrowserHeavyJSFrames`, `TestBrowserHeavyJSGuardThreshold` and
 the full layering suite (`ok jukahub/JukaHub 34.256s`). `gofmt` is clean on the
 changed files. **Not checked on a handheld or a live heavy JS site**: timings
 are headless software-renderer numbers on this PC.
+
+## Further pass: fewer copies of large layer blocks
+
+A memory profile of the same heavy-JS harness showed the layout pass was still
+copying every large `webBlock` twice on its way into the layer pass:
+
+- `computeLayoutAt`'s `layoutOnce` split the page into a `flow` slice and a
+  `floats` slice, copying every float block into `floats` first. `layoutLayers`
+  then copied each float block again into its layer group, one block at a time
+  (`[]webBlock{b}` plus repeated `append` growth of the large struct). With 940
+  float blocks per frame this spent about 62 MB on the intermediate `floats`
+  copy and grew each group's slice several times.
+- `layoutLayers` ranged over `blocks` by value (`for _, b := range blocks`),
+  copying each `webBlock` into the loop variable; `layoutLayer` did the same
+  while looking for the block that carries the root's box chain, and
+  `layerAnchor`/`containmentAnchor` took `first` by value, copying it again.
+
+The pass now:
+
+- keeps float blocks in the merged slice and gives `layoutLayers` that slice;
+  `layoutLayers` skips hidden and non-float blocks and copies each float block
+  exactly once into its layer group;
+- counts each layer's float blocks first, so each group's block slice is
+  allocated at its exact size once (no append growth), and lone (`Layer == 0`)
+  blocks still get a one-block group;
+- loops over blocks by index and passes the carrier block to `layerAnchor` by
+  pointer, so no loop iteration or anchor call copies a `webBlock`.
+
+Allocation profile (`-test.memprofile`, `-alloc_space`) for the heavy test:
+
+```
+before: 817.00 MB total; computeLayoutAt.func4 flat 210.86 MB (flow 148.37 + floats 62.34)
+after:  755.22 MB total; computeLayoutAt.func4 flat 148.52 MB (flow only)
+```
+
+Total allocated bytes fell by about 62 MB (-7.6%), all of it the removed
+intermediate float-block copy. Wall times on this PC are noisy (the same build
+measured 84.83 / 121.20 / 93.29 / 148.81 ms layout and 44.07 / 68.22 / 49.05 /
+64.78 ms paint across runs, with `avgFrame` 128.90 to 213.59 ms), so no
+speedup is claimed from these runs; the removal is verified by the allocation
+counts and by the tests. `TestBrowserHeavyJSFrames`,
+`TestBrowserHeavyJSGuardThreshold` and the 114 layering, stacking, opacity,
+blend, transform, mask, filter, clip-path, containment, sticky, inset and group
+tests all pass.

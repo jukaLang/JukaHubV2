@@ -536,10 +536,6 @@ func launchReportFiles(b *strings.Builder, rec *launchRecord, line func(key, val
 		raMax -= len(text)
 	}
 	launchReportLog(b, section, "RetroArch's log for this launch", rec.RALog, launchReportRALines, raMax)
-	// Before the port's own log: a long report is cut from its early lines.
-	for _, path := range pocketNativeEngineLogs(rec.Launcher, rec.Started) {
-		launchReportLog(b, section, "The program's own log", path, launchReportOutputLines, launchReportOutputMax)
-	}
 	launchReportLog(b, section, "Log "+filepath.Base(rec.LogPath), rec.LogPath, launchReportOutputLines, launchReportOutputMax)
 }
 

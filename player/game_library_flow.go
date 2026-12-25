@@ -365,7 +365,9 @@ func flowDrawCover(renderer *sdl.Renderer, system librarySystem, idx, lo int, po
 		DrawHomeIcon(renderer, glyph, sdl.Rect{X: rect.X + (rect.W-icon)/2, Y: rect.Y + (rect.H-icon)/2, W: icon, H: icon}, false)
 	}
 	if focused {
-		strokeRoundedRect(renderer, rect.X-3, rect.Y-3, rect.W+6, rect.H+6, 4, 2, installHighlight())
+		ringW := themeFocusRingWidth()
+		out := ringW + 1
+		strokeRoundedRect(renderer, rect.X-out, rect.Y-out, rect.W+2*out, rect.H+2*out, 4, ringW, installHighlight())
 		nasLibraryArtBadge(renderer, game, rect) // a network drive's game (nas_index.go)
 	}
 }

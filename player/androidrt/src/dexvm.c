@@ -1081,15 +1081,37 @@ static int64_t floatToLong(double x) {
 }
 
 /* The class that declares a field, for a field id from another DEX file (its
- * DexField is not the declaring class's own, so it has no owner yet). */
+ * DexField is not the declaring class's own, so it has no owner yet). An
+ * interface's static field (Glide's Key.CHARSET reached as CenterCrop.CHARSET)
+ * is declared by the interface the class implements, so the superinterfaces
+ * are searched after the superclass chain, as the JVM resolves fields. */
+static DexClass *findFieldOwnerInIfaces(DexClass *c, const char *name, const char *type, int depth) {
+    int i, j;
+    if (!c || depth > 16) return NULL;
+    for (i = 0; i < c->nifaces; i++) {
+        DexClass *ic = findClassModel(c->ifaces[i]);
+        DexClass *sub;
+        if (!ic || ic == c) continue;
+        for (j = 0; j < ic->nfields; j++) {
+            DexField *fd = ic->fields[j];
+            if (fd->declared && strcmp(fd->name, name) == 0 && strcmp(fd->type, type) == 0) return ic;
+        }
+        sub = findFieldOwnerInIfaces(ic, name, type, depth + 1);
+        if (sub) return sub;
+    }
+    return NULL;
+}
 static DexClass *findFieldOwner(DexClass *c, const char *name, const char *type) {
     int depth = 0;
     while (c && depth++ < 64) {
         int i;
+        DexClass *ic;
         for (i = 0; i < c->nfields; i++) {
             DexField *fd = c->fields[i];
             if (fd->declared && strcmp(fd->name, name) == 0 && strcmp(fd->type, type) == 0) return c;
         }
+        ic = findFieldOwnerInIfaces(c, name, type, 0);
+        if (ic) return ic;
         c = findClassModel(c->superName);
     }
     return NULL;

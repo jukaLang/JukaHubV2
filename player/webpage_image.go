@@ -32,6 +32,7 @@ import (
 	"image"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -687,6 +688,12 @@ func (d *webDocument) fetchLazyImage(key string) {
 	if d == nil || key == "" {
 		return
 	}
+	// An inline <svg> has no address to fetch: the image pass rasterises it
+	// locally. A painter that asks before that pass lands must not send the
+	// synthetic key to the network.
+	if strings.HasPrefix(key, webSVGInlinePrefix) {
+		return
+	}
 	d.lazyFetchMu.Lock()
 	if d.lazyFetching == nil {
 		d.lazyFetching = make(map[string]bool)
@@ -1318,10 +1325,19 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 	seen := make(map[string]bool)
 	srcs := make([]string, 0, webMaxImagesPerPage)
 	for _, b := range doc.Blocks {
-		if b.Image && b.ImageSrc != "" && (lazySrc[b.ImageSrc] || !eagerSrc[b.ImageSrc]) {
+		if !b.Image || b.ImageSrc == "" || seen[b.ImageSrc] {
 			continue
 		}
-		if !b.Image || b.ImageSrc == "" || seen[b.ImageSrc] {
+		// Inline <svg> keys are local raster jobs, not addresses: they cost
+		// no network fetch and no page byte budget, and every icon on the page
+		// needs them, including the ones below the first screen. Treating them
+		// like lazy <img> left every below-fold icon (verified badges, dismiss
+		// buttons, footer chevrons) as a placeholder after a failed fetch of
+		// its jhsvg: key.
+		if strings.HasPrefix(b.ImageSrc, webSVGInlinePrefix) {
+			continue
+		}
+		if lazySrc[b.ImageSrc] || !eagerSrc[b.ImageSrc] {
 			continue
 		}
 		if len(srcs) >= webMaxImagesPerPage {
@@ -1329,6 +1345,17 @@ func fetchWebImagesPass(parent context.Context, doc *webDocument, preview bool) 
 		}
 		seen[b.ImageSrc] = true
 		srcs = append(srcs, b.ImageSrc)
+	}
+	inlineKeys := make([]string, 0, len(doc.SVGInline))
+	for key := range doc.SVGInline {
+		if !seen[key] {
+			inlineKeys = append(inlineKeys, key)
+		}
+	}
+	sort.Strings(inlineKeys)
+	for _, key := range inlineKeys {
+		seen[key] = true
+		srcs = append(srcs, key)
 	}
 	addBackground := func(st webStyle) {
 		add := func(src string) {

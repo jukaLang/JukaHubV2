@@ -526,6 +526,48 @@ type raTunePlan struct {
 	What []string
 }
 
+// raTuneRotateValues are the keys a (global or per-game) arcade rotation
+// choice writes: retroarch.cfg values, core-option values, and a short label
+// for the log. Pure.
+func raTuneRotateValues(cfg *Config, console, core string, gameOverride string) ([]raScopeValue, []raScopeValue, string) {
+	if !raTuneArcade(console, core) {
+		return nil, nil, ""
+	}
+	hasOverride := strings.TrimSpace(gameOverride) != ""
+	var rot string
+	fromGame := false
+	if hasOverride {
+		rot = normaliseGameArcadeRotation(gameOverride)
+		fromGame = true
+	} else {
+		rot = raTuneRotateSetting(cfg)
+	}
+	switch rot {
+	case raTuneOwn, "":
+		return nil, nil, ""
+	}
+	cfgVals := []raScopeValue{{Key: "video_allow_rotate", Value: "true"}}
+	explicit := fromGame
+	if !fromGame {
+		if strings.TrimSpace(raTuneRaw(cfg, raTuneRotateKey)) != "" {
+			explicit = true
+		}
+	}
+	var coreVals []raScopeValue
+	if key, ok := raTuneTateOptions[core]; ok {
+		if rot == raTuneTate {
+			coreVals = append(coreVals, raScopeValue{Key: key, Value: "enabled"})
+		} else if rot == raTuneUpright && explicit {
+			coreVals = append(coreVals, raScopeValue{Key: key, Value: "disabled"})
+		}
+	}
+	what := "rotation " + rot
+	if fromGame {
+		what += " (game)"
+	}
+	return cfgVals, coreVals, what
+}
+
 // raTuneArcade reports whether a launch is an arcade one: rotation applies.
 func raTuneArcade(system, core string) bool {
 	if _, ok := raTuneTateOptions[core]; ok {

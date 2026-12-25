@@ -1055,19 +1055,26 @@ type webCQContext struct {
 }
 
 // webVarScope is one element's view of the custom properties: the ones it
-// inherited plus the ones it declares, all expanded to plain text.
+// inherited plus the ones it declares, all expanded to plain text. A scope
+// keeps a pointer to the parent instead of copying all inherited properties.
 type webVarScope struct {
-	props map[string]string
+	parent *webVarScope
+	own    map[string]string
+	// usesCQ is set when any property this scope or an ancestor defines can
+	// carry a container unit. It lets the style pass skip scanning inherited
+	// properties on pages without cq units.
+	usesCQ bool
 }
 
 // lookup returns a property already expanded past var(). A nil scope is the
 // document before any `--name` was seen.
 func (s *webVarScope) lookup(name string) (string, bool) {
-	if s == nil {
-		return "", false
+	for scope := s; scope != nil; scope = scope.parent {
+		if value, ok := scope.own[name]; ok {
+			return value, true
+		}
 	}
-	value, ok := s.props[name]
-	return value, ok
+	return "", false
 }
 
 // webRun is a styled span inside a block.
@@ -3943,6 +3950,14 @@ var webSupportedProperties = map[string]bool{
 	"border-inline-width": true, "border-block-width": true,
 	"border-inline-start-width": true, "border-inline-end-width": true,
 	"border-block-start-width": true, "border-block-end-width": true,
+	"border-inline-color": true, "border-block-color": true,
+	"border-inline-style": true, "border-block-style": true,
+	"border-inline-start-color": true, "border-inline-end-color": true,
+	"border-block-start-color": true, "border-block-end-color": true,
+	"border-inline-start-style": true, "border-inline-end-style": true,
+	"border-block-start-style": true, "border-block-end-style": true,
+	"border-left-style": true, "border-right-style": true,
+	"border-top-style": true, "border-bottom-style": true,
 	"border-start-start-radius": true, "border-start-end-radius": true,
 	"border-end-start-radius": true, "border-end-end-radius": true,
 	"text-underline-offset": true, "font-variant": true, "font-variant-caps": true,
@@ -4155,7 +4170,7 @@ func webSupportsValue(name, value string) bool {
 	switch lower {
 	case "none":
 		switch name {
-		case "display", "background", "background-image", "border", "border-left", "border-right", "border-top", "border-bottom", "text-decoration", "text-decoration-line", "grid-template-columns", "flex", "container", "container-name":
+		case "display", "background", "background-image", "border", "border-left", "border-right", "border-top", "border-bottom", "border-left-style", "border-right-style", "border-top-style", "border-bottom-style", "border-style", "text-decoration", "text-decoration-line", "grid-template-columns", "flex", "container", "container-name":
 			return true
 		}
 		return false
@@ -4913,7 +4928,8 @@ func webDropImportant(value string) (string, bool) {
 // --- Custom properties, var() and calc() ----------------------------------
 
 // webVarScopeFor builds the scope one element sees. Inherited properties are
-// already expanded, so only the element's own ones are resolved here.
+// already expanded in the parent scope, so only the element's own ones are
+// resolved here and the parent stays shared instead of being copied.
 func webVarScopeFor(parent *webVarScope, decls map[string]string) *webVarScope {
 	var own map[string]string
 	for name, value := range decls {
@@ -4928,42 +4944,45 @@ func webVarScopeFor(parent *webVarScope, decls map[string]string) *webVarScope {
 	if len(own) == 0 {
 		return parent
 	}
-	props := make(map[string]string, len(own)+4)
-	if parent != nil {
-		for name, value := range parent.props {
-			props[name] = value
-		}
-	}
+	scope := &webVarScope{parent: parent, own: make(map[string]string, len(own))}
 	visiting := make(map[string]bool, len(own))
+	usesCQ := parent != nil && parent.usesCQ
 	for name := range own {
-		if value, ok := webResolveCustomProperty(name, own, props, visiting, 0); ok {
-			props[name] = value
+		if value, ok := webResolveCustomProperty(name, own, parent, visiting, 0); ok {
+			scope.own[name] = value
+			if !usesCQ && webValueUsesContainerUnit(value) {
+				usesCQ = true
+			}
 		}
 	}
-	return &webVarScope{props: props}
+	if len(scope.own) == 0 {
+		return parent
+	}
+	scope.usesCQ = usesCQ
+	return scope
 }
 
 // webResolveCustomProperty expands one `--name` to text with no var() left in
 // it. A cycle (`--a: var(--b); --b: var(--a)`) is invalid at computed-value
 // time, so it reports false and the property leaves the scope, which is what
 // makes a later `var(--a, 12px)` fall back to 12px.
-func webResolveCustomProperty(name string, own, props map[string]string, visiting map[string]bool, depth int) (string, bool) {
+func webResolveCustomProperty(name string, own map[string]string, parent *webVarScope, visiting map[string]bool, depth int) (string, bool) {
 	if depth > 8 || visiting[name] {
 		return "", false
 	}
 	raw, ok := own[name]
-	if !ok {
-		raw, ok = props[name]
+	if !ok && parent != nil {
+		raw, ok = parent.lookup(name)
 	}
 	if !ok {
 		return "", false
 	}
-	if !strings.Contains(strings.ToLower(raw), "var(") {
+	if webIndexFold(raw, "var(") < 0 {
 		return raw, true
 	}
 	visiting[name] = true
 	defer delete(visiting, name)
-	value, changed := webReplaceVarRefs(raw, own, props, visiting, depth)
+	value, changed := webReplaceVarRefs(raw, own, parent, visiting, depth)
 	if !changed {
 		return "", false
 	}
@@ -4975,19 +4994,15 @@ func webResolveCustomProperty(name string, own, props map[string]string, visitin
 // computed-value time: the whole declaration is then left as authored and the
 // property parsers ignore it, which is how a browser drops it too.
 func webSubstituteVars(value string, scope *webVarScope) string {
-	if !strings.Contains(strings.ToLower(value), "var(") {
+	if webIndexFold(value, "var(") < 0 {
 		return value
-	}
-	var props map[string]string
-	if scope != nil {
-		props = scope.props
 	}
 	current := value
 	for pass := 0; pass < 8; pass++ {
-		if !strings.Contains(strings.ToLower(current), "var(") {
+		if webIndexFold(current, "var(") < 0 {
 			return current
 		}
-		next, changed := webReplaceVarRefs(current, nil, props, map[string]bool{}, 0)
+		next, changed := webReplaceVarRefs(current, nil, scope, map[string]bool{}, 0)
 		if !changed {
 			return value
 		}
@@ -4999,13 +5014,12 @@ func webSubstituteVars(value string, scope *webVarScope) string {
 // webReplaceVarRefs substitutes the var() calls in one value. It reports false
 // when a reference cannot be resolved at all, so the caller can drop the
 // declaration instead of leaving a half-substituted string behind.
-func webReplaceVarRefs(value string, own, props map[string]string, visiting map[string]bool, depth int) (string, bool) {
+func webReplaceVarRefs(value string, own map[string]string, parent *webVarScope, visiting map[string]bool, depth int) (string, bool) {
 	var out strings.Builder
 	out.Grow(len(value))
-	lower := asciiLower(value)
 	changed := false
 	for i := 0; i < len(value); {
-		idx := strings.Index(lower[i:], "var(")
+		idx := webIndexFold(value[i:], "var(")
 		if idx < 0 {
 			out.WriteString(value[i:])
 			break
@@ -5017,14 +5031,14 @@ func webReplaceVarRefs(value string, own, props map[string]string, visiting map[
 			return "", false
 		}
 		name, fallback, hasFallback := webVarArgs(value[idx+4 : end])
-		replacement, ok := webResolveCustomProperty(name, own, props, visiting, depth+1)
+		replacement, ok := webResolveCustomProperty(name, own, parent, visiting, depth+1)
 		if !ok {
 			if !hasFallback {
 				return "", false
 			}
 			// A fallback may itself hold var() calls, but plain text is the
 			// common case and has nothing to expand.
-			if nested, nestedChanged := webReplaceVarRefs(fallback, own, props, visiting, depth+1); nestedChanged {
+			if nested, nestedChanged := webReplaceVarRefs(fallback, own, parent, visiting, depth+1); nestedChanged {
 				replacement = nested
 			} else {
 				replacement = fallback
@@ -5115,7 +5129,7 @@ func webCSSParenEnd(src string, open int) int {
 // substituted first, then any calc() that can be reduced to a px length.
 func webResolveValue(value string, scope *webVarScope, em float64) string {
 	value = webWrapMathFunctions(webSubstituteVars(value, scope))
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalc(value, em)
 	}
 	return value
@@ -5308,7 +5322,7 @@ func (p *webParser) webResolveStyleValueIn(value string, scope *webVarScope, em,
 		value = webSubstituteRootEm(value, p.rootFontPx)
 	}
 	value = webWrapMathFunctions(webSubstituteContainerUnits(value, cw, ch))
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalcContainer(value, em, 0, 0, cw, ch)
 	}
 	return value
@@ -5341,7 +5355,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 	}
 	for name, value := range decls {
 		decls[name] = webSubstituteContainerUnits(value, cw, ch)
-		if strings.Contains(strings.ToLower(value), "calc(") {
+		if webIndexFold(value, "calc(") >= 0 {
 			decls[name] = webSubstituteCalcContainer(decls[name], em, 0, 0, cw, ch)
 		}
 	}
@@ -5361,7 +5375,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 // small helper so resolve does not duplicate the substitution order.
 func declsValueAt(decls map[string]string, name, value string, em, cw, ch float64) string {
 	value = webSubstituteContainerUnits(value, cw, ch)
-	if strings.Contains(strings.ToLower(value), "calc(") {
+	if webIndexFold(value, "calc(") >= 0 {
 		value = webSubstituteCalcContainer(value, em, 0, 0, cw, ch)
 	}
 	return value
@@ -7328,16 +7342,35 @@ func (s *webSelSimple) pseudoTest(chain []webElement, idx int, mode webSelMode) 
 }
 
 // webSelAnyArg answers the argument list of :is() or :not(): yes as soon as one
-// argument matches. Each argument is matched against the same element and full
-// ancestor chain, so a complex argument such as `.card .title` checks both
-// compounds instead of only its subject. An invalid argument follows the
-// forgiving-list rules set by the caller.
+// argument matches. Each argument is matched against the element the simple
+// selector sits on (chain[idx]) and its ancestors, so a complex argument such
+// as `.card .title` checks both compounds there and an ancestor :not() tests
+// its own compound's element, not the rule's final subject. An invalid
+// argument follows the forgiving-list rules set by the caller.
 func webSelAnyArg(args []*webSelector, chain []webElement, idx int, invalid webSelTri, mode webSelMode) webSelTri {
+	if idx < 0 || idx >= len(chain) {
+		return webSelNo
+	}
 	result := webSelNo
 	for _, arg := range args {
 		r := invalid
 		if arg != nil && !arg.never {
-			r = webSelBool(arg.matchesIn(chain, mode))
+			// A single-compound argument (the common `:is(.a, .b)` /
+			// `:not(.a)` case) sits on the element itself and needs no
+			// ancestor scan. Test the compound there directly; a complex
+			// argument still goes through the full match.
+			if len(arg.compounds) == 1 {
+				tri := webSelCompoundTest(&arg.compounds[0], chain, idx, mode)
+				if mode == webSelStrict {
+					if tri == webSelYes {
+						return webSelYes
+					}
+				} else if tri != webSelNo {
+					return webSelYes
+				}
+			} else {
+				r = webSelBool(arg.matchesIn(chain[:idx+1], mode))
+			}
 		}
 		if r == webSelYes {
 			return webSelYes
@@ -7635,14 +7668,21 @@ func webSelTypePosition(el *webElement) (position, siblings int, ok bool) {
 // typeOnly is set, siblings of another tag are skipped first, which is how
 // :nth-of-type(An+B of S) combines type and selector filtering.
 func webSelFilteredPosition(el *webElement, chain []webElement, filter []*webSelector, typeOnly bool, mode webSelMode) (position, siblings int, ok bool) {
-	if el == nil || el.parent == nil {
+	if el == nil || el.parent == nil || len(chain) == 0 {
 		return 0, 0, false
 	}
+	// The filter runs with each sibling as the subject at the end of the
+	// ancestor chain. Swapping the last chain element in place avoids copying
+	// the whole chain for every sibling.
+	last := len(chain) - 1
+	saved := chain[last]
+	defer func() { chain[last] = saved }()
 	for _, sibling := range el.parent.children {
 		if typeOnly && sibling.tag != el.tag {
 			continue
 		}
-		if !webSelNthFilterMatches(filter, chain, sibling, mode) {
+		chain[last] = *sibling
+		if !webSelNthFilterMatches(filter, chain, mode) {
 			continue
 		}
 		siblings++
@@ -7654,15 +7694,13 @@ func webSelFilteredPosition(el *webElement, chain []webElement, filter []*webSel
 }
 
 // webSelNthFilterMatches tests one sibling against the `of S` selector list.
-// The sibling replaces the subject at the end of the ancestor chain, so class,
-// tag, attribute and nested pseudo-class filters all see the right element.
-func webSelNthFilterMatches(filter []*webSelector, chain []webElement, sibling *webElement, mode webSelMode) bool {
-	if len(chain) == 0 || sibling == nil {
+// The sibling is already the subject at the end of the ancestor chain, so
+// class, tag, attribute and nested pseudo-class filters all see the right
+// element.
+func webSelNthFilterMatches(filter []*webSelector, path []webElement, mode webSelMode) bool {
+	if len(path) == 0 {
 		return false
 	}
-	path := make([]webElement, len(chain))
-	copy(path, chain)
-	path[len(path)-1] = *sibling
 	for _, arg := range filter {
 		if arg != nil && !arg.never && arg.matchesIn(path, mode) {
 			return true
@@ -9292,10 +9330,22 @@ func webLogicalBorderDecls(decls map[string]string) map[string]string {
 		{"border-block-end", [2]string{"border-bottom", ""}},
 		{"border-inline-width", [2]string{"border-left-width", "border-right-width"}},
 		{"border-block-width", [2]string{"border-top-width", "border-bottom-width"}},
+		{"border-inline-style", [2]string{"border-left-style", "border-right-style"}},
+		{"border-block-style", [2]string{"border-top-style", "border-bottom-style"}},
+		{"border-inline-color", [2]string{"border-left-color", "border-right-color"}},
+		{"border-block-color", [2]string{"border-top-color", "border-bottom-color"}},
 		{"border-inline-start-width", [2]string{"border-left-width", ""}},
 		{"border-inline-end-width", [2]string{"border-right-width", ""}},
 		{"border-block-start-width", [2]string{"border-top-width", ""}},
 		{"border-block-end-width", [2]string{"border-bottom-width", ""}},
+		{"border-inline-start-style", [2]string{"border-left-style", ""}},
+		{"border-inline-end-style", [2]string{"border-right-style", ""}},
+		{"border-block-start-style", [2]string{"border-top-style", ""}},
+		{"border-block-end-style", [2]string{"border-bottom-style", ""}},
+		{"border-inline-start-color", [2]string{"border-left-color", ""}},
+		{"border-inline-end-color", [2]string{"border-right-color", ""}},
+		{"border-block-start-color", [2]string{"border-top-color", ""}},
+		{"border-block-end-color", [2]string{"border-bottom-color", ""}},
 		{"border-start-start-radius", [2]string{"border-top-left-radius", ""}},
 		{"border-start-end-radius", [2]string{"border-top-right-radius", ""}},
 		{"border-end-start-radius", [2]string{"border-bottom-left-radius", ""}},
@@ -9325,9 +9375,12 @@ func webLogicalBorderDecls(decls map[string]string) map[string]string {
 			continue
 		}
 		first, second := value, value
-		if entry.physical[1] != "" && strings.Contains(entry.logical, "width") {
-			// An axis width shorthand takes one value for both sides or two in
-			// inline/block start-then-end order.
+		isAxisLonghand := strings.HasSuffix(entry.logical, "-width") ||
+			strings.HasSuffix(entry.logical, "-style") || strings.HasSuffix(entry.logical, "-color")
+		if entry.physical[1] != "" && isAxisLonghand {
+			// An axis longhand takes one value for both sides or two in
+			// inline/block start-then-end order. The border-inline/border-block
+			// shorthands are not split: `1px solid` is one border, not two.
 			if fields := webCSSSpaceFields(value); len(fields) == 2 {
 				first, second = fields[0], fields[1]
 			}
@@ -10151,7 +10204,6 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 		if v, ok := decls[side.key]; ok {
 			if c, valid := webColorInValue(v); valid {
 				st.BorderSideColor[side.slot], st.BorderSideHasColor[side.slot] = c, true
-				st.BorderColor, st.HasBorderColor = c, true
 			}
 		}
 	}
@@ -10195,6 +10247,23 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 				for _, side := range sides {
 					st.BorderSideStyle[side], st.BorderSideStyleSet[side] = style, true
 				}
+			}
+		}
+	}
+	// Per-side border styles: `border-top-style:none` on a link or card edge
+	// overrides the shorthand, and `border-left-style:dashed` draws only that
+	// edge in its own pattern. Logical side styles arrive here rewritten to
+	// these names by webLogicalBorderDecls.
+	for _, side := range []struct {
+		key  string
+		slot int
+	}{
+		{"border-left-style", 0}, {"border-right-style", 1},
+		{"border-top-style", 2}, {"border-bottom-style", 3},
+	} {
+		if v, ok := decls[side.key]; ok {
+			if style := webBorderStyleInValue(v); style >= 0 {
+				st.BorderSideStyle[side.slot], st.BorderSideStyleSet[side.slot] = style, true
 			}
 		}
 	}
@@ -11714,18 +11783,21 @@ type webLabelTarget struct {
 }
 
 type webParser struct {
-	doc     *webDocument
-	rules   []webRule
-	ruleIx  *webRuleIndex
-	css     strings.Builder
-	stack   []webFrame
-	blocks  []webBlock
-	current *webBlock
-	lists   []webListState
-	inHead  bool
-	textLen int
-	trunc   bool
-	space   bool
+	doc    *webDocument
+	rules  []webRule
+	ruleIx *webRuleIndex
+	css    strings.Builder
+	stack  []webFrame
+	// chainBuf is the ancestor chain reused for selector matching, so each
+	// element does not allocate and copy the open element stack again.
+	chainBuf []webElement
+	blocks   []webBlock
+	current  *webBlock
+	lists    []webListState
+	inHead   bool
+	textLen  int
+	trunc    bool
+	space    bool
 	// pseudoMask is the set of generated boxes (webPseudoElem*) this sheet
 	// has rules for. It keeps the common page, with no pseudo-element rules,
 	// from scanning every rule set once more per element.
@@ -12581,8 +12653,45 @@ func webRebaseCSSURLs(css string, base *url.URL) string {
 }
 
 func webIndexFold(source, sub string) int {
+	if len(sub) == 0 {
+		return 0
+	}
+	first := sub[0]
+	if first >= 'A' && first <= 'Z' {
+		first += 'a' - 'A'
+	}
+	if first >= 0x80 {
+		for i := 0; i+len(sub) <= len(source); i++ {
+			if strings.EqualFold(source[i:i+len(sub)], sub) {
+				return i
+			}
+		}
+		return -1
+	}
 	for i := 0; i+len(sub) <= len(source); i++ {
-		if strings.EqualFold(source[i:i+len(sub)], sub) {
+		c := source[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < len(sub); j++ {
+			b := source[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			s := sub[j]
+			if s >= 'A' && s <= 'Z' {
+				s += 'a' - 'A'
+			}
+			if b != s {
+				match = false
+				break
+			}
+		}
+		if match {
 			return i
 		}
 	}
@@ -14771,6 +14880,21 @@ func webValueUsesContainerUnit(value string) bool {
 	return false
 }
 
+// matchChain returns the open ancestor chain ending in el, reusing the
+// parser's scratch buffer. Callers only read it during selector matching.
+func (p *webParser) matchChain(el webElement) []webElement {
+	chain := p.chainBuf[:0]
+	if cap(chain) < len(p.stack)+1 {
+		chain = make([]webElement, 0, len(p.stack)+1)
+	}
+	for _, frame := range p.stack {
+		chain = append(chain, frame.el)
+	}
+	chain = append(chain, el)
+	p.chainBuf = chain
+	return chain
+}
+
 func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	st := p.topStyle()
 	// Non-inherited properties start clean for every element.
@@ -14803,11 +14927,7 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		st.HasColor = false
 	}
 
-	chain := make([]webElement, 0, len(p.stack)+1)
-	for _, frame := range p.stack {
-		chain = append(chain, frame.el)
-	}
-	chain = append(chain, el)
+	chain := p.matchChain(el)
 	// A rule that would hide the element is matched strictly, so a selector
 	// the reader cannot fully decide never blanks the page, and one that would
 	// reveal it also reaches what a page opens on :hover (webSelMode). The
@@ -14899,13 +15019,8 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 			break
 		}
 	}
-	if !needsCQ && st.Vars != nil {
-		for _, value := range st.Vars.props {
-			if webValueUsesContainerUnit(value) {
-				needsCQ = true
-				break
-			}
-		}
+	if !needsCQ && st.Vars != nil && st.Vars.usesCQ {
+		needsCQ = true
 	}
 	// rawDecls is the cascade before container units resolve, which only the
 	// container-query context reads: a page without `cq` units (nearly every
@@ -15143,9 +15258,15 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		}
 	}
 	// Decorative icon fonts and aria-hidden helpers render as short words like
-	// "navigate_next" or "menu" in a text engine; hide them.
+	// "navigate_next" or "menu" in a text engine; hide them. A heading that
+	// carries aria-hidden is usually the page's own visible title (Facebook
+	// draws its page name as an aria-hidden <h1>), and browsers still paint it.
 	if strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "aria-hidden")), "true") {
-		st.Hidden = true
+		switch el.tag {
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+		default:
+			st.Hidden = true
+		}
 	}
 	// The hidden attribute is the UA stylesheet's [hidden] { display: none }.
 	// Pages park dialogs, templates and not-yet-loaded panels behind it, and the
@@ -15305,11 +15426,7 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 	// A generated box is not a form control, even on a <button>.
 	st.Control = nil
 
-	chain := make([]webElement, 0, len(p.stack)+1)
-	for _, frame := range p.stack {
-		chain = append(chain, frame.el)
-	}
-	chain = append(chain, el)
+	chain := p.matchChain(el)
 
 	var matched []*webRule
 	for _, i := range p.ruleIx.candidates(&el) {
@@ -15345,6 +15462,15 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 	}
 	for _, rule := range webImportantCascade(matched) {
 		cascade(rule.important)
+	}
+	// ::before and ::after only draw when a matched rule sets `content`.
+	// Catch-all resets (`*, *::before, *::after { box-sizing: border-box }`)
+	// match every element, so without this check each element would pay for
+	// a full style pass whose result the caller discards.
+	if pseudo == webPseudoElemBefore || pseudo == webPseudoElemAfter {
+		if _, ok := merged["content"]; !ok {
+			return webPseudoResult{Matched: true}
+		}
 	}
 	// Custom properties inherit from the originating element, and a pseudo
 	// rule may add its own. Resolve var() before the declarations are parsed.
@@ -16859,15 +16985,15 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 				floatCount++
 			}
 		}
+		// Only the flow needs its own mutable copy: layoutBlocks edits its
+		// blocks in place. Float blocks stay in the merged slice and
+		// layoutLayers copies each one once into its layer's group, instead
+		// of copying every float block into an intermediate slice first (a
+		// webBlock is large, so that extra copy cost both allocation and GC).
 		flow := make([]webBlock, 0, max(len(blocks)-floatCount, 0))
-		floats := make([]webBlock, 0, floatCount)
 		for i := range blocks {
 			b := &blocks[i]
-			if b.Hidden() {
-				continue
-			}
-			if b.Float {
-				floats = append(floats, *b)
+			if b.Hidden() || b.Float {
 				continue
 			}
 			flow = append(flow, *b)
@@ -16882,7 +17008,7 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 			layout.Rows = append(layout.Rows, webRow{Y: l.baseY + idx*rowH})
 		}
 		layout.Height = l.baseY + int32(len(layout.Rows))*rowH
-		l.layoutLayers(floats, padX, contentW)
+		l.layoutLayers(blocks, padX, contentW)
 		l.paintContainerBoxes()
 		l.finishContainerSizes(layout)
 		return layout, sizes
@@ -17581,6 +17707,29 @@ func webDeclaredBoxHeight(st *webStyle, scale float64, padTop, padBot, bTop, bBo
 // way every other length is, and zero on an edge the element does not draw.
 // Chrome adds these to the declared width — content-box sizing is the default —
 // so `width:40px; border:4px` is a 48 CSS px box.
+// webBorderSideStyle is the border style an edge uses: its own declared
+// style, or the box's shorthand style when the page did not name the side.
+func webBorderSideStyle(st *webStyle, side int) int {
+	if st == nil {
+		return webBorderSolid
+	}
+	if st.BorderSideStyleSet[side] {
+		return st.BorderSideStyle[side]
+	}
+	return st.BorderStyle
+}
+
+// webBorderSidePaints reports whether an edge has a style that draws a line.
+// A side whose style is none or hidden draws nothing, even when a width is
+// set, as in `border-top: 4px solid; border-top-style: none`.
+func webBorderSidePaints(st *webStyle, side int) bool {
+	switch webBorderSideStyle(st, side) {
+	case webBorderNone, webBorderHidden:
+		return false
+	}
+	return true
+}
+
 func webBorderBoxSides(st *webStyle, scale float64) (top, right, bottom, left int32) {
 	if st == nil {
 		return 0, 0, 0, 0
@@ -17589,7 +17738,7 @@ func webBorderBoxSides(st *webStyle, scale float64) (top, right, bottom, left in
 		scale = 1
 	}
 	px := func(side int, drawn bool) int32 {
-		if !drawn {
+		if !drawn || !webBorderSidePaints(st, side) {
 			return 0
 		}
 		w := st.BorderSideWidth[side]
@@ -20405,7 +20554,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				})
 			}
 		}
-		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && ((borderPaint && (block.BorderLeft || block.BorderRight || block.BoxBorder || block.BorderTop || block.BorderBottom)) || block.Outline) {
+		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && ((borderPaint && block.BoxBorder) || block.BorderLeft || block.BorderRight || block.BorderTop || block.BorderBottom || block.Outline) {
 			// One colour for every edge the block draws: what the sheet asked
 			// for — a `border-left: 4px solid #c00` quote used to render a grey
 			// bar, which is the one thing the author definitely decided — or,
@@ -20417,6 +20566,18 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// A border is a surface too: inside a translucent group its stroke is
 			// painted at the group's alpha over whatever is behind it.
 			color = webOpacityColor(color, block.Style)
+			// A longhand side colour (`border-left-color:#f00`) belongs to that
+			// edge only; the other edges keep the box colour or currentColor.
+			sideColor := func(side int) sdl.Color {
+				if block.BorderSideHasColor[side] {
+					return webOpacityColor(block.BorderSideColor[side], block.Style)
+				}
+				return color
+			}
+			leftPaints := block.BorderLeft && webBorderSidePaints(&block.Style, 0)
+			rightPaints := block.BorderRight && webBorderSidePaints(&block.Style, 1)
+			topPaints := block.BorderTop && webBorderSidePaints(&block.Style, 2)
+			bottomPaints := block.BorderBottom && webBorderSidePaints(&block.Style, 3)
 			// Each edge is drawn at its own declared width on the border box,
 			// which is where Chrome puts it: `border:4px` takes 4 CSS px outside
 			// the padding box (6 layout px at 1.5× text), never inside the
@@ -20425,23 +20586,23 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if barW <= 0 {
 				barW = 3
 			}
-			if borderPaint && block.BorderLeft {
+			if leftPaints {
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: box.X, Y: box.Y, W: max(bLeft, 1), H: box.H},
-					Color:       color,
+					Color:       sideColor(0),
 					Z:           block.ZIndex,
 					IsBorder:    true,
-					BorderStyle: block.BorderStyle,
+					BorderStyle: webBorderSideStyle(&block.Style, 0),
 				})
 			}
-			if borderPaint && block.BorderRight {
+			if rightPaints {
 				w := max(bRight, 1)
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: box.X + box.W - w, Y: box.Y, W: w, H: box.H},
-					Color:       color,
+					Color:       sideColor(1),
 					Z:           block.ZIndex,
 					IsBorder:    true,
-					BorderStyle: block.BorderStyle,
+					BorderStyle: webBorderSideStyle(&block.Style, 1),
 				})
 			}
 			if borderPaint && block.BoxBorder {
@@ -20456,23 +20617,23 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					BorderStyle: block.BorderStyle,
 				})
 			} else {
-				if borderPaint && block.BorderTop {
+				if topPaints {
 					layout.Rects = append(layout.Rects, webRect{
 						Rect:        sdl.Rect{X: box.X, Y: box.Y, W: box.W, H: max(bTop, 1)},
-						Color:       color,
+						Color:       sideColor(2),
 						Z:           block.ZIndex,
 						IsBorder:    true,
-						BorderStyle: block.BorderStyle,
+						BorderStyle: webBorderSideStyle(&block.Style, 2),
 					})
 				}
-				if borderPaint && block.BorderBottom {
+				if bottomPaints {
 					h := max(bBot, 1)
 					layout.Rects = append(layout.Rects, webRect{
 						Rect:        sdl.Rect{X: box.X, Y: box.Y + box.H - h, W: box.W, H: h},
-						Color:       color,
+						Color:       sideColor(3),
 						Z:           block.ZIndex,
 						IsBorder:    true,
-						BorderStyle: block.BorderStyle,
+						BorderStyle: webBorderSideStyle(&block.Style, 3),
 					})
 				}
 			}

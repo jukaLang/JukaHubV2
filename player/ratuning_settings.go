@@ -540,6 +540,18 @@ func raTuneRumbleOptions(*Config) []setOption {
 	}
 }
 
+func raTuneRotateLabel(v string) string {
+	switch v {
+	case raTuneUpright:
+		return "Upright"
+	case raTuneTate:
+		return "Sideways (TATE)"
+	case raTuneOwn:
+		return "RetroArch's own"
+	}
+	return "Upright"
+}
+
 func raTuneRotateOptions(*Config) []setOption {
 	return []setOption{
 		{Value: raTuneUpright, Label: "Upright", Note: "Vertical games stand upright, with bars at the sides"},

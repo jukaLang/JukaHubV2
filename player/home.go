@@ -1058,9 +1058,9 @@ func loadHomeFonts() HomeFonts {
 			Subtitle: openHomeFont(uiLegibleFontSize(19)),
 			Card:     openHomeFont(uiLegibleFontSize(23)),
 			Tile:     openHomeFont(uiLegibleFontSize(20)),
-			Meta:     openHomeFont(uiLegibleFontSize(14)),
-			Helper:   openHomeFont(uiLegibleFontSize(17)),
-			Small:    openHomeFont(uiLegibleFontSize(16)),
+			Meta:     openHomeFont(uiLegibleFontSize(15)),
+			Helper:   openHomeFont(uiLegibleFontSize(18)),
+			Small:    openHomeFont(uiLegibleFontSize(17)),
 		}
 	})
 	return homeFontsCache

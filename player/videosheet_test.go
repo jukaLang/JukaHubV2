@@ -126,6 +126,16 @@ func TestVideoSheetFitsANarrowPlayer(t *testing.T) {
 	}
 }
 
+// TestVideoSheetRowIcons: every row of the sheet has a glyph to sit beside its
+// name, so no row is found by text alone.
+func TestVideoSheetRowIcons(t *testing.T) {
+	for id := videoSheetRowID(0); id <= vsRowAudioTrack; id++ {
+		if videoSheetRowIcon(id) == "" {
+			t.Errorf("row %v has no icon", id)
+		}
+	}
+}
+
 // TestVideoSheetStatusLine: the note under the list names what the selected
 // row does, and the Save offline page always says where saved files go.
 func TestVideoSheetStatusLine(t *testing.T) {

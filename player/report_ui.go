@@ -18,8 +18,7 @@ import (
 func drawTabUnderline(renderer *sdl.Renderer, rect sdl.Rect) {
 	ink := installHighlight()
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
-	renderer.SetDrawColor(ink.R, ink.G, ink.B, 210)
-	renderer.FillRect(&sdl.Rect{X: rect.X + 6, Y: rect.Y + rect.H - 3, W: max(rect.W-12, 8), H: 3})
+	fillRoundedRect(renderer, rect.X+6, rect.Y+rect.H-3, max(rect.W-12, 8), 3, 2, WithAlpha(ink, 210))
 }
 
 func renderReportCard(renderer *sdl.Renderer, config *Config, font *ttf.Font,

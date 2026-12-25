@@ -77,6 +77,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 		{Name: "Browser", Icon: "browser", Internal: "browser", Builtin: true, Description: "Browse the web in a window"},
+		{Name: "Clock", Icon: "clock", Internal: "clock", Builtin: true, Description: "A live clock and focus timer"},
 	}
 	// Evergreen is a fixed green skin: a theme picker there could only
 	// promise a look the mode does not keep, so it is left out.
@@ -457,6 +458,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		jlxOpenLibrary(config)
 	case "browser":
 		jlxOpenBrowser(config)
+	case "clock":
+		jlxOpenClockApp(config)
 	}
 	if app.Internal != "" {
 		return

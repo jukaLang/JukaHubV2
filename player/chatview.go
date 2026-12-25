@@ -36,8 +36,8 @@ import (
 // The type scale, in design pixels on the 1280-wide canvas.
 const (
 	chatBodyPx     = 19
-	chatMetaPx     = 14
-	chatTabPx      = 16
+	chatMetaPx     = 15
+	chatTabPx      = 18
 	chatComposerPx = 18
 	chatTitlePx    = 21
 )
@@ -2213,7 +2213,7 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	chatFillRound(renderer, input, h/2, glassA(12))
 	switch {
 	case typing:
-		strokeRoundedRect(renderer, input.X, input.Y, input.W, input.H, h/2, 2, accent)
+		strokeRoundedRect(renderer, input.X, input.Y, input.W, input.H, h/2, themeFocusRingWidth(), accent)
 	case focused:
 		drawGlassFocusRing(renderer, input, h/2)
 	default:

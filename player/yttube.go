@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -234,6 +235,46 @@ func ytLoadWatchInfo(id string) (ytWatchInfo, error) {
 		ytCacheWrite(key, raw, ytInfoCacheFor)
 	}
 	return info, nil
+}
+
+// videoWatchInfoText joins the channel and view count into the line under the
+// title: "Channel · 1.2M views". Either half may be missing.
+func videoWatchInfoText(channel, views string) string {
+	channel, views = strings.TrimSpace(channel), strings.TrimSpace(views)
+	switch {
+	case channel != "" && views != "":
+		return channel + " · " + views
+	case channel != "":
+		return channel
+	}
+	return views
+}
+
+// videoWatchInfoCache keeps the channel/view line built once per answer: the
+// chrome is drawn every frame while it is up.
+var videoWatchInfoCache struct {
+	id, channel, views, text string
+	ready                    bool
+}
+
+// videoWatchInfoLine is the quiet line under the player's title naming who
+// made the video and how many watched it, when the watch page has answered.
+// It stays empty until then, so the title never carries a "Loading…" label.
+func videoWatchInfoLine() string {
+	id := videoPageID()
+	if id == "" {
+		return ""
+	}
+	e := ytExtrasPeek(id)
+	if e == nil || e.infoState != ytLoaded {
+		return ""
+	}
+	c := &videoWatchInfoCache
+	if !c.ready || c.id != id || c.channel != e.info.Channel || c.views != e.info.Views {
+		c.id, c.channel, c.views = id, e.info.Channel, e.info.Views
+		c.text, c.ready = videoWatchInfoText(c.channel, c.views), true
+	}
+	return c.text
 }
 
 // ytDropVideo returns list without the video id: a video is not its own

@@ -915,9 +915,25 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// On a TrimUI with box64 registered, kick off the build for this dump
 		// instead of leaving the player with a "not supported" message.
 		if pocketNativeTrimui() {
-			// 0.7.5's handheld app adds and builds games itself: open it so the
-			// player can tick this game and press Start (pocketnative.go).
-			if app := pocketNativeAppLauncher(pocketNativePortRoots()); app != "" {
+			// 0.7.5's engine carries its own recompiler for this chip: run it
+			// on this dump from Roms/3DS directly, without opening the app
+			// (pocketnative_engine.go). It starts the game when the build ends.
+			app := pocketNativeAppLauncher(pocketNativePortRoots())
+			if root := pocketNativeEngineRootIn(pocketNativePortRoots()); root != "" {
+				// The recompiler in the app's engine builds the dump directly.
+				// A copy missing parts (an unfinished update or unpack) falls
+				// back to the app itself, which can repair its tools; with no
+				// app, the build is still tried and names the missing file.
+				if pocketNativeEngineBuildReady(root) == nil || app == "" {
+					if started := pocketNativeStartEngineBuild(game.Path, root); started {
+						logInfo("pocketnative", "building %s with the headless recompiler in %s", filepath.Base(game.Path), root)
+						return launchRefusal(errors.New("Building " + filepath.Base(game.Path) + " for the handheld from " + filepath.Dir(game.Path) + " — it will start when the build finishes"))
+					}
+					return nil
+				}
+			}
+			// No usable recompiler on the card: open the 0.7.5 app, when there is one.
+			if app != "" {
 				logInfo("pocketnative", "opening %s to add %s", app, filepath.Base(game.Path))
 				launchPortScript(pocketNativeAppName, app)
 				return nil

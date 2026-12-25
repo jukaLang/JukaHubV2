@@ -735,6 +735,25 @@ func downloadRetry(id int64) bool {
 	return true
 }
 
+// downloadRetryAllFailed retries every failed row with one call: media rows go
+// back through downloadRetry and browser saves through browserDownloadRetry. It
+// returns how many rows it restarted. A failed row whose page is already
+// waiting again is skipped, as a single retry skips it.
+func downloadRetryAllFailed() int {
+	n := 0
+	for _, it := range downloadsSnapshot() {
+		if it.Status == downloadFailed && downloadRetry(it.ID) {
+			n++
+		}
+	}
+	for _, it := range browserDownloadsSnapshot() {
+		if it.Status == downloadFailed && browserDownloadRetry(it.ID) {
+			n++
+		}
+	}
+	return n
+}
+
 // downloadRemove drops a row, cancels it when it is the running one (its
 // transfer, or the subtitle step of a video that just landed), and deletes the
 // saved file. Only files inside the app's own download folder are ever

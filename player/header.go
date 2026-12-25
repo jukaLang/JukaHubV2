@@ -36,7 +36,7 @@ const (
 	headerBrandSize = 26
 	// headerCaptionSize is the muted date or scene caption. It is also the
 	// size of every secondary label in the bar, so the bar reads as one row.
-	headerCaptionSize = 16
+	headerCaptionSize = 17
 	// headerBackFontSize is two steps larger than the caption: Back is the bar's
 	// primary control, and at 16px a word next to a chevron disappeared into
 	// the same weight as Menu. It is drawn twice, one pixel apart, because the
@@ -216,10 +216,15 @@ func drawHeaderBack(renderer *sdl.Renderer, config *Config, x, barH int32, focus
 		border = accent
 		text = contrastText(accent)
 	}
+	if focused {
+		drawGlassFocusGlow(renderer, rect)
+	}
 	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, h/2, fill)
 	strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, h/2, 1, border)
 	if focused {
-		strokeRoundedRect(renderer, rect.X-3, rect.Y-3, rect.W+6, rect.H+6, (h+6)/2, 2, accent)
+		ringW := themeFocusRingWidth()
+		out := ringW + 1
+		strokeRoundedRect(renderer, rect.X-out, rect.Y-out, rect.W+2*out, rect.H+2*out, (h+2*out)/2, ringW, accent)
 	}
 
 	arrowX := rect.X + pad
@@ -269,12 +274,17 @@ func drawHeaderMenu(renderer *sdl.Renderer, config *Config, x, barH int32, open,
 	if focused {
 		fill, border, text = accent, accent, contrastText(accent)
 	}
+	if focused {
+		drawGlassFocusGlow(renderer, rect)
+	}
 	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, h/2, fill)
 	strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, h/2, 1, border)
 	renderText(renderer, config, font, headerMenuLabel, text,
 		rect.X+pad, rect.Y+(h-int32(font.Height()))/2)
 	if focused {
-		strokeRoundedRect(renderer, rect.X-3, rect.Y-3, rect.W+6, rect.H+6, (h+6)/2, 2, accent)
+		ringW := themeFocusRingWidth()
+		out := ringW + 1
+		strokeRoundedRect(renderer, rect.X-out, rect.Y-out, rect.W+2*out, rect.H+2*out, (h+2*out)/2, ringW, accent)
 	}
 	return rect
 }

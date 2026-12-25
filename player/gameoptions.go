@@ -91,6 +91,10 @@ type gameOptions struct {
 	// SDL_GAMECONTROLLERCONFIG (portpadswap.go).
 	SwapAB string `json:"swap_ab,omitempty"`
 	SwapXY string `json:"swap_xy,omitempty"`
+
+	// ArcadeRotation is the per-game arcade rotation override ("upright",
+	// "tate" or "own"); empty follows Settings.
+	ArcadeRotation string `json:"arcade_rotation,omitempty"`
 }
 
 // gameSwapValue is a face-button switch as the stored word ("on" or "off").
@@ -136,7 +140,7 @@ func (o gameOptions) empty() bool {
 	return o.MaxFreqKHz <= 0 && strings.TrimSpace(o.Args) == "" &&
 		strings.TrimSpace(o.Env) == "" &&
 		o.CPUProfile == "" && o.VideoFilter == "" && o.Brightness == 0 && o.Emulator == "" && o.LastEmulator == "" &&
-		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == ""
+		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == "" && o.ArcadeRotation == ""
 }
 
 // ── CPU profile per game ─────────────────────────────────────────────────
@@ -149,6 +153,41 @@ func (o gameOptions) empty() bool {
 // game. The others map onto the same
 // machinery in powerprofile.go — a governor for the launch and a
 // scaling_max_freq ceiling, both put back when the game exits.
+
+// normaliseGameArcadeRotation keeps a stored arcade rotation this build knows.
+func normaliseGameArcadeRotation(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "upright":
+		return raTuneUpright
+	case "tate":
+		return raTuneTate
+	case "own":
+		return raTuneOwn
+	}
+	return ""
+}
+
+// cycleGameArcadeRotation moves one step along the arcade-rotation ladder
+// without wrapping.
+func cycleGameArcadeRotation(v string, delta int) string {
+	cur := normaliseGameArcadeRotation(v)
+	ladder := []string{"", raTuneUpright, raTuneTate, raTuneOwn}
+	idx := 0
+	for i, p := range ladder {
+		if p == cur {
+			idx = i
+		}
+	}
+	idx += delta
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(ladder) {
+		idx = len(ladder) - 1
+	}
+	return ladder[idx]
+}
 
 // gameCPUProfiles is the order of the options-sheet ladder.
 var gameCPUProfiles = []string{"", "battery", "balanced", "performance"}
@@ -502,6 +541,7 @@ func normaliseGameOptions(o gameOptions) gameOptions {
 	o.FailedEmulator = strings.TrimSpace(o.FailedEmulator)
 	o.SwapAB = normaliseGameSwap(o.SwapAB)
 	o.SwapXY = normaliseGameSwap(o.SwapXY)
+	o.ArcadeRotation = normaliseGameArcadeRotation(o.ArcadeRotation)
 	return o
 }
 
