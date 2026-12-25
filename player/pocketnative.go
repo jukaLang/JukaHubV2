@@ -362,6 +362,38 @@ func pocketNativePreparePlan(plan *portLaunchPlan, path string) {
 	plan.Notes = append(plan.Notes, "Pocket Native on this TrimUI's PowerVR screen: ZAKURO_FBDEV_NULL_WINDOW=1 (its fbdev driver takes no window for the screen)")
 }
 
+// pocketNativeEngineLogs are the logs a Pocket Native start at launcher wrote
+// since it began. The engine sends the program's output, and after a crash the
+// kernel's lines, to a log.txt of its own (engine/run): the port log only holds
+// the shell's "Segmentation fault", so a launch report carries these too.
+// The app's is config/manage/log.txt, a game's saves/<title id>/log.txt.
+func pocketNativeEngineLogs(launcher string, since time.Time) []string {
+	if !pocketNativeLauncher(launcher) {
+		return nil
+	}
+	root := filepath.Dir(launcher)
+	if inner := filepath.Join(root, pocketNativeAppName); pocketNativeProgramIn(inner) {
+		root = inner
+	}
+	paths := []string{filepath.Join(root, "config", "manage", "log.txt")}
+	saves := filepath.Join(root, "saves")
+	entries, _ := os.ReadDir(saves)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			paths = append(paths, filepath.Join(saves, entry.Name(), "log.txt"))
+		}
+	}
+	// A card's FAT times are two seconds coarse.
+	cutoff := since.Add(-3 * time.Second)
+	var written []string
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && !info.ModTime().Before(cutoff) {
+			written = append(written, path)
+		}
+	}
+	return written
+}
+
 // pocketNativeRomTitleIDs are the ROM header's title ID in the two spellings
 // a build's launcher may carry: the ID as the kit formats it (%016X of the
 // little-endian value at offset 264) and the header bytes in file order, as

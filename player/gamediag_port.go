@@ -826,8 +826,12 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 			"Turn off SSH in the firmware settings (or stop the SSH service) to play this port; the port refuses to start while it is on.", ssh, nil)
 	}
 	if crash != "" {
-		add(gameDiagLikely, "The game crashed",
-			"The game's program stopped with an error of its own. A newer build of the port may fix it; PortMaster's Discord (#port-help) can read the log.", crash, nil)
+		detail := "The game's program stopped with an error of its own. A newer build of the port may fix it; PortMaster's Discord (#port-help) can read the log."
+		if pocketNativeLauncher(script) {
+			// Not a PortMaster port: its makers have the fix (pocketnative.go).
+			detail = "Pocket Native stopped with an error of its own. Send this report: it carries Pocket Native's log, which says where it stopped. A newer Pocket Native may fix it (github.com/whovian64/pocket-native)."
+		}
+		add(gameDiagLikely, "The game crashed", detail, crash, nil)
 	}
 	if pad := gameDiagPortPadGone(lines); pad != "" {
 		add(gameDiagLikely, gameDiagPortPadGoneTitle, gameDiagPortPadGoneDetail, pad, nil)
