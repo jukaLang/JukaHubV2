@@ -82,6 +82,27 @@ func updateAvailable() bool {
 	return availableUpdateTag() != "" && !advertisedUpdateIsStale()
 }
 
+// checkForUpdatesNow asks GitHub for the latest release off the event thread,
+// then reports the result: the install prompt when there is a newer build, a
+// toast when the app is current or the check could not run. The Start menu
+// row and Home search share it.
+func checkForUpdatesNow(c *Config) {
+	ShowToast("Looking for a newer JukaHub…", ToastKindInfo)
+	go func() {
+		err := checkForUpdateOnce(c)
+		tbxPost(func() {
+			switch {
+			case err != nil:
+				ShowToast("Could not check for updates — "+plainNetworkError(err), ToastKindWarning)
+			case updateAvailable():
+				openUpdatePrompt()
+			default:
+				ShowToast("JukaHub is up to date", ToastKindSuccess)
+			}
+		})
+	}()
+}
+
 // openUpdatePrompt shows the modal (from a badge click or the automatic offer).
 func openUpdatePrompt() {
 	// Kiosk / Kid mode: no update is offered to whoever holds it (uimode.go).

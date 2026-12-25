@@ -668,6 +668,9 @@ func main() {
 	// "In Downloads" ask it directly, and an unread library made a restart
 	// look as if nothing had been saved.
 	deferStartupTask("downloads-library", dlLibraryEnsureLoaded)
+	// Resume the last played game after a short countdown, when the switch
+	// is on (resumelast.go).
+	deferStartupTask("resume-last-game", func() { resumeLastGameStartup(config) })
 	// RetroArch settings a launch changed and a crash or power cut left in
 	// retroarch.cfg go back to the user's (racfgscope.go; its own goroutine).
 	deferStartupTask("retroarch-scope", raScopeStartupRecover)
@@ -1507,6 +1510,7 @@ func main() {
 				}
 				if e.Type == sdl.KEYDOWN {
 					frameRateCtrl.NotifyInput()
+					resumeLastNoteInput()
 					// A real key press makes the hints name keys (inputhints.go).
 					inputHintsNoteKey(e)
 					// The key that opened an on-screen keyboard may still be held:
@@ -3663,6 +3667,7 @@ func main() {
 				// A pad press makes the hints name buttons again (inputhints.go).
 				if e.Type == sdl.CONTROLLERBUTTONDOWN {
 					inputHintsNotePad()
+					resumeLastNoteInput()
 				}
 				// A ringing alarm owns the pad before anything else: the dock, the
 				// first-run tour, a video's spinner and the wake filter below all

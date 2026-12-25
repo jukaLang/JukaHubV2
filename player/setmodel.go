@@ -875,10 +875,20 @@ func setBuildSections() []setSection {
 					Open:    bootEnvRowOpen,
 				},
 				{
+					// Pair the boot animation with the active theme
+					// (bootthemelink.go): A links it or removes the link.
+					ID: "bootStyleThemeLink", Label: "Link boot animation to theme", Kind: setKindAction,
+					Detail: bootStyleThemeLinkDetail,
+					Value:  bootStyleThemeLinkValue,
+					Open:   bootStyleThemeLinkOpen,
+				},
+				{
 					ID: "bootPreview", Label: "Watch the boot animation", Kind: setKindAction,
 					Detail: bootStylePreviewDetail,
 					Open:   bootOSPreviewOpen,
 				},
+				// Start the newest recent game after a countdown (resumelast.go).
+				resumeLastRow(),
 				{
 					ID: "fileRoot", Label: "Files start folder", Kind: setKindText, Field: "fileExplorerRoot",
 					Detail: setStatic("Where Files opens; empty uses the card"),
@@ -1159,6 +1169,7 @@ func setBuildSections() []setSection {
 			Subtitle: "Volume, interface sounds and vibration",
 			Rows: []setRow{
 				setSliderRow("volume", "Volume", "The device's speaker and headphone level", 0),
+				volumeNightCapRow(),
 				// Virtual surround for what JukaHub plays (spatial_ui.go).
 				spatialSettingsRow(),
 				{

@@ -27,7 +27,7 @@ device back exactly as it was.
 [Discord](https://discord.gg/R9qgJjh5jG)
 
 <p align="center">
-  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/home.png" alt="The JukaHub Home screen in Android Style: a 5 by 3 grid of colourful round app icons from Favorites to Wi-Fi, a five-icon dock, a greeting pill, a search bar, the phone-pairing QR code and the controller hints along the bottom">
+  <img src="https://github.com/jukaLang/JukaHubV2/raw/main/screenshots/home.png" alt="The JukaHub Home screen in the Tabs layout: a tab strip with Recent, Main, Games, Entertainment, Smart Home and Favourites above a search bar, and the Main tab in Grid view with a five-column grid of dark app tiles from Settings to Trophies, Telegram, Mail, Browser, Instagram and Facebook, with the controller hints along the bottom">
 </p>
 
 <p align="center">

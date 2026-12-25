@@ -65,6 +65,9 @@ type gameOptions struct {
 	Env         string `json:"env,omitempty"`
 	CPUProfile  string `json:"cpu_profile,omitempty"`
 	VideoFilter string `json:"video_filter,omitempty"`
+	// Brightness is the screen brightness for this game's launch, in percent
+	// (gamebrightness.go); 0 follows Settings.
+	Brightness int `json:"brightness,omitempty"`
 
 	// Emulator is the launcher this game always starts with ("Always use" in
 	// the emulator picker, or the options sheet's Emulator row); "" asks each
@@ -132,7 +135,7 @@ func gamePadSwapFor(o gameOptions, defAB, defXY bool) (bool, bool) {
 func (o gameOptions) empty() bool {
 	return o.MaxFreqKHz <= 0 && strings.TrimSpace(o.Args) == "" &&
 		strings.TrimSpace(o.Env) == "" &&
-		o.CPUProfile == "" && o.VideoFilter == "" && o.Emulator == "" && o.LastEmulator == "" &&
+		o.CPUProfile == "" && o.VideoFilter == "" && o.Brightness == 0 && o.Emulator == "" && o.LastEmulator == "" &&
 		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == ""
 }
 
@@ -493,6 +496,7 @@ func normaliseGameOptions(o gameOptions) gameOptions {
 	}
 	o.CPUProfile = normaliseGameCPUProfile(o.CPUProfile)
 	o.VideoFilter = normaliseGameVideoFilter(o.VideoFilter)
+	o.Brightness = normaliseGameBrightness(o.Brightness)
 	o.Emulator = strings.TrimSpace(o.Emulator)
 	o.LastEmulator = strings.TrimSpace(o.LastEmulator)
 	o.FailedEmulator = strings.TrimSpace(o.FailedEmulator)

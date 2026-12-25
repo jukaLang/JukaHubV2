@@ -243,6 +243,8 @@ func volumeApplyLevel(pct int) int {
 // Quick Settings state). It returns the level set.
 func volumeSetLevel(config *Config, pct int) int {
 	pct = volumeCurveApply(volumeCurveName(config), pct)
+	// The night volume cap holds every change through here (volumenight.go).
+	pct = volumeNightApply(config, pct)
 	pct = volumeApplyLevel(volumeSnap(pct))
 	if len(qs.sliders) > 0 && qs.sliders[0].Action == "volume" {
 		qs.sliders[0].Value = float64(pct) / 100

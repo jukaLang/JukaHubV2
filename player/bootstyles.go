@@ -302,15 +302,14 @@ func (s *bootStyleRun) animated() bool {
 // the one that was the default when they asked.
 func bootStyleSetting(c *Config) string {
 	if c != nil {
+		// A boot animation linked to the active theme (bootthemelink.go)
+		// wins over the global choice.
+		if linked := bootStyleLinkedForTheme(c, bootStyleActiveTheme(c)); linked != "" {
+			return linked
+		}
 		if v, ok := customString(c.Variables.Custom, bootStyleKey); ok {
-			switch s := strings.ToLower(strings.TrimSpace(v)); s {
-			case bootStyleCinematic, bootStyleRoll, bootStyleImage, bootStyleClassic, bootStyleRandom, bootStyleNone:
+			if s := bootStyleThemeChoice(v); s != "" {
 				return s
-			default:
-				// Several styles: the list, in order and each once.
-				if set := bootStyleParseSet(s); len(set) > 0 {
-					return bootStyleJoin(set)
-				}
 			}
 		}
 		if bootOSAnimationSetting(c) == bootOSAnimationAlways {
@@ -464,7 +463,7 @@ func bootStyleToggle(c *Config, value string) {
 			set = append(set, value)
 		}
 	}
-	setStoreString(c, bootStyleKey, bootStyleJoin(set))
+	bootStyleStore(c, bootStyleJoin(set))
 }
 
 // bootStyleCurrent is the stop the stored choice is.
@@ -486,7 +485,7 @@ func bootStyleChoose(c *Config, value string) {
 	v := strings.ToLower(strings.TrimSpace(value))
 	for _, o := range bootStyleOptions(c) {
 		if o.Value == v {
-			setStoreString(c, bootStyleKey, v)
+			bootStyleStore(c, v)
 			setToast("Boot animation: " + o.Label)
 			return
 		}
@@ -790,7 +789,14 @@ func (r *bootOSRun) prepareDropTextures() {
 	sdl.SetHint(sdl.HINT_RENDER_SCALE_QUALITY, "linear")
 	s.shadow = bootLiquidTexture(r.renderer, bootLiquidShadowPixels(n, n, tile, tile, tile*bootLogoTileCorner), n, n)
 	sdl.SetHint(sdl.HINT_RENDER_SCALE_QUALITY, prev)
-	if src := brandLogoSource(); src != nil && float64(src.Rect.Dx()) > bootDropBigFrom*s.side {
+	if src := r.customLogo; src != nil {
+		// The user's own boot picture (bootlogoimage.go): its own pixels up
+		// to the boot texture limit while the logo falls far bigger than it
+		// rests.
+		if float64(bootLogoCustomMaxDim(src)) > bootDropBigFrom*s.side {
+			s.big = brandLogoUpload(r.renderer, bootLogoCustomArt(src))
+		}
+	} else if src := brandLogoSource(); src != nil && float64(src.Rect.Dx()) > bootDropBigFrom*s.side {
 		s.big = brandLogoUpload(r.renderer, src)
 	}
 }
@@ -1267,7 +1273,7 @@ func (r *bootOSRun) drawLogoPose(x, y, sx, sy, angle, alpha, zoom float64) {
 	}
 	side := r.style.side * zoom
 	w, h := side*sx, side*sy
-	tex := brandLogoTexture(r.renderer, r.layout.Sprite.W)
+	tex := r.logoTexture(r.layout.Sprite.W)
 	if big := r.style.big; big != nil && math.Max(w, h) > bootDropBigFrom*r.style.side {
 		// Far bigger than at rest: the artwork's own pixels, not the resting
 		// size's blown up.

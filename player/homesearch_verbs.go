@@ -392,22 +392,7 @@ func homeSearchUpdateRow() gsResult {
 		return homeSearchCommand("Install JukaHub "+availableUpdateLabel(), "Downloads it, then JukaHub restarts",
 			"update", func(*Config) { startHeaderUpdate() })
 	}
-	row := homeSearchCommand("Check for updates", "You have "+versionString(appConfig), "update", func(c *Config) {
-		ShowToast("Looking for a newer JukaHub…", ToastKindInfo)
-		go func() {
-			err := checkForUpdateOnce(c)
-			tbxPost(func() {
-				switch {
-				case err != nil:
-					ShowToast("Could not check for updates — "+plainNetworkError(err), ToastKindWarning)
-				case updateAvailable():
-					openUpdatePrompt()
-				default:
-					ShowToast("JukaHub is up to date", ToastKindSuccess)
-				}
-			})
-		}()
-	})
+	row := homeSearchCommand("Check for updates", "You have "+versionString(appConfig), "update", checkForUpdatesNow)
 	if !IsOnline() {
 		row.Dimmed, row.Blocked, row.Badge = true, "Checking for updates needs internet", homeSearchNeedsInternet
 	}

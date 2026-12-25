@@ -527,6 +527,14 @@ Quick Settings (`Ctrl+Q`) writes these keys:
 | `lowPower`, `reducedMotion`, `fullscreen` | the remaining switches |
 | `ledSync` | audio-reactive stick/ring LEDs |
 
+Settings → Sound & haptics → **Night volume cap** writes three custom keys:
+`nightVolumeCap` (the cap in percent, `0` = off; the row picks Off or 10–80%),
+`nightVolumeStart` (start hour, default `22`) and `nightVolumeEnd` (end hour,
+default `7`). While the window is active, every volume change through
+Settings, Quick Settings and the volume card stops at the cap. A window that
+crosses midnight covers the night and morning; `start == end` turns the window
+off.
+
 The `*Set` flags separate "never touched" from a real 0, so a fresh install
 never overrides the device's own mixer or backlight on first launch. A level is
 only restored at startup when its flag is set. The brightness is restored only

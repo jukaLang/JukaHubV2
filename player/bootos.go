@@ -42,6 +42,7 @@ package main
 // rising with it).
 
 import (
+	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -867,6 +868,9 @@ type bootOSRun struct {
 	continuity bool
 	preview    bool
 	greet      string // "Welcome back, <name>", or "" (bootgreet.go)
+	// customLogo is the user's own boot picture (bootlogoimage.go), or nil
+	// to draw the built-in mark.
+	customLogo *image.NRGBA
 	deadlineMS float64
 	layout     bootLogoLayout
 	cx         float64
@@ -944,6 +948,7 @@ func bootOSPlay(renderer *sdl.Renderer, config *Config, allotted time.Duration, 
 	r.continuity = r.powerOn && !preview && bootOSContinuityReason(bootOS.reason) && bootLogoStateSaysOurs() &&
 		!trimuiAutostartMenuShown()
 	r.deadlineMS = float64((allotted + splashCheckGrace).Milliseconds())
+	r.customLogo = bootLogoCustomLoad(config)
 	// The style the logo enters with (bootstyles.go); a launch's hello plays
 	// its compressed version, and the still image moves nothing, the backdrop
 	// included.
@@ -969,6 +974,7 @@ func bootOSPlay(renderer *sdl.Renderer, config *Config, allotted time.Duration, 
 	r.cx = float64(screenWidth) / 2
 	bootOSKitPrepare(renderer, r.layout.Sprite.W)
 	defer bootOSKitRelease()
+	defer bootLogoCustomRelease()
 	r.styleGuard("preparing", r.stylePrepare)
 	defer func() { r.style.release() }()
 	logInfo("startup", "boot animation: %s", r.style.kind)
@@ -1305,7 +1311,7 @@ func (r *bootOSRun) drawLayer(f *bootOSFrame, fade, zoom float64) {
 	if halo := bootClamp01(f.halo) * logoA; halo > 0 && k.dot != nil {
 		r.drawHalo(cx, cy, side, halo)
 	}
-	if tex := brandLogoTexture(renderer, sp.W); tex != nil {
+	if tex := r.logoTexture(sp.W); tex != nil {
 		bootOSF = sdl.FRect{X: float32(cx - side/2), Y: float32(cy - side/2), W: float32(side), H: float32(side)}
 		_ = tex.SetAlphaMod(uint8(math.Round(255 * logoA)))
 		_ = renderer.CopyF(tex, nil, &bootOSF)
@@ -1323,6 +1329,17 @@ func (r *bootOSRun) drawLayer(f *bootOSFrame, fade, zoom float64) {
 		_ = k.dot.SetAlphaMod(255)
 		_ = k.dot.SetBlendMode(sdl.BLENDMODE_BLEND)
 	}
+}
+
+// logoTexture is the logo artwork at size×size: the user's own boot picture
+// when one was found (bootlogoimage.go), else the built-in mark.
+func (r *bootOSRun) logoTexture(size int32) *sdl.Texture {
+	if r.customLogo != nil {
+		if tex := bootLogoCustomTexture(r.renderer, r.customLogo, size); tex != nil {
+			return tex
+		}
+	}
+	return brandLogoTexture(r.renderer, size)
 }
 
 // drawHalo paints the logo's two blooms, spilled onto the screen behind an

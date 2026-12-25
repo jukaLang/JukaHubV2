@@ -1536,6 +1536,12 @@ global `powerProfileMaxFreq`; any other value caps the clock for this game's  la
   the firmware's own ceiling is written back when the emulator exits. With
   `powerProfiles: false` the value is still stored, but JukaHub leaves cpufreq
   alone, as that switch asks.
+- **Brightness** — `Follow settings` (the default) or 10–100% in 10% steps.
+  The level is set through the brightness controller just before the game
+  starts and the level from before the launch is put back when the emulator
+  exits; `jukauser.json` keeps the user's own brightness. Stored as
+  `brightness` in `data/game-options.json` (0 = follow settings). **A** and
+  **Right** raise it, **Left** lowers it.
 - **Extra arguments** — appended after the ROM path:
 
   ```sh

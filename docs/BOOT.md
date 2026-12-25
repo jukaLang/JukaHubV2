@@ -132,6 +132,50 @@ plays the chosen one (or the next of the ones picked), vibration included.
   revealed outwards from under the tile; `branding/mkbootcracks.py` draws the same cracks from the same seed on
   a PC, to preview a change before building.
 
+## Resume last game at startup
+
+**Settings → General → Resume last game at startup** (Custom switch
+`resumeLastGame`, off by default) starts the newest game in the recents list
+once Home is up. A toast counts down for five seconds
+("Resuming *game* in 5 s — press any button to cancel"), and any key or pad
+press cancels it. The launch is the same as pressing the game in Continue:
+the emulator picker, launch checks and recents behave the same. It is skipped
+when there is no recent game, when the game file is gone, or when a menu, the
+keyboard, the update prompt or the screensaver is open at that moment.
+
+## Linking a boot animation to a theme
+
+**Settings → General → Link boot animation to theme** pairs the boot animation
+with the theme that is active (saved as `bootStyleByTheme`, a JSON object in
+`variables.Custom`, keyed by theme preset name). The row shows **Not linked**
+or the linked style. Press **A** to link the current boot animation to the
+active theme. While the link exists, **Boot animation** edits the linked style
+instead of the global choice, and the linked style plays every start while
+that theme is active. Press **A** on the link row again to remove the link; the
+global **Boot animation** choice then applies again. Pick a theme preset first;
+without one the row links nothing.
+
+## Your own boot picture
+
+To show your own picture in the boot animation instead of the JukaHub tile,
+put an image file beside the app (`Apps/JukaHub/`) with one of these names:
+`boot-logo.png`, `boot-logo.jpg`, `boot-logo.jpeg`, `boot-logo.webp` or
+`boot-logo.gif` (the first one found is used). Or name any file in
+`jukauser.json` under `variables.Custom.bootLogoImage`; a relative path is
+looked up in the working folder and then beside the app.
+
+The picture is fitted inside the logo's square, centred, keeping its aspect
+ratio (transparent bars fill the rest), so a wide picture is not stretched.
+The wordmark, progress line and the chosen boot animation style stay the
+same. The file is read once per start. It must be at most 8 MiB, and each
+side must be between 16 and 4096 pixels.
+
+When no file is found, or the file cannot be read or is too large, the
+built-in JukaHub tile shows as before, and the log says why. This changes
+only the animation JukaHub draws: the firmware's own boot logo
+(**Settings → General → Boot logo**) and the mark on About and the top bar
+are not changed.
+
 ### Can the boot logo itself be animated?
 
 No. The picture a power-on shows first is drawn by the firmware's bootloader
@@ -471,6 +515,7 @@ was missing; **Tools → Logs** has the details for a report.
 | --- | --- |
 | `player/bootlogo_layout.go` | where the tile, name and progress line sit for full-screen pictures and the animation; the stock Smart Pro banner is laid out in `bootlogo.go` |
 | `player/bootos.go` | the boot sequence: power-on or app launch, the timeline, the chime's timing |
+| `player/bootlogoimage.go` | the user's own boot picture: file lookup, decode, square fit and texture cache, with the built-in mark as the fallback |
 | `player/bootstyles.go` | the boot animation styles: the drop, the floor and its cracks (grown into a render target), the particles, the roll, the buzzes and the knocks they add to the chime |
 | `player/bootarrive.go` | Home building itself out of the first screen's warm render |
 | `player/splash.go` | the startup entry point that hands over to the boot sequence |

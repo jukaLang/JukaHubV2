@@ -381,6 +381,9 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		// The five-minute guided check (devcheck.go), with a report that is
 		// reviewed before it can be sent.
 		{name: devCheckEntryName, icon: "H", action: func(c *Config) { devCheckOpenScreen(c) }},
+		// Check GitHub for a newer JukaHub and offer the install, without
+		// going through Settings → Updates or Tools → Patch.
+		{name: "Check for updates", icon: "U", glyph: "update", action: checkForUpdatesNow},
 		{name: "About", icon: "i", scene: "About"},
 		{name: "Quit JukaHub", icon: "X", action: func(*Config) { requestAppExit() }},
 	}
@@ -475,6 +478,7 @@ var (
 		"Stick Calibration": "controller", "Quick Settings": "preferences", "Liquid background": "sparkles", "Voice command": "mic",
 		"Wi-Fi Networks": "wifi", "Screenshot": "camera", "Sleep Screen": "moon",
 		"Ambient": "clock", "Wallpapers": "image", "Edit Home": "edit", "Quit JukaHub": "power",
+		"Check for updates": "update",
 		bugrepEntryName: "bug", phoneCompanionEntryName: "qr",
 		// The rail's groups.
 		"Screens": "grid", "Games": "games", "Tools": "tools", "Plugins": "plugin", "Device": "devices",

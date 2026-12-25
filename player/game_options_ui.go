@@ -38,6 +38,7 @@ const (
 	gameOptionsRowDisc // discpage.go: only for a game on more than one disc
 	gameOptionsRowCPUProfile
 	gameOptionsRowCeiling
+	gameOptionsRowBrightness // gamebrightness.go
 	gameOptionsRowVideo
 	gameOptionsRowSpeed
 	gameOptionsRowArgs
@@ -178,6 +179,8 @@ func gameOptionsRowName(row int) string {
 		return "CPU profile"
 	case gameOptionsRowCeiling:
 		return "CPU limit"
+	case gameOptionsRowBrightness:
+		return "Brightness"
 	case gameOptionsRowVideo:
 		return "Video filter"
 	case gameOptionsRowSpeed:
@@ -285,6 +288,8 @@ func gameOptionsRowHint(row int) string {
 		return "Battery saver, Balanced or Performance while this game runs"
 	case gameOptionsRowCeiling:
 		return "Clock ceiling for this game, over the profile's; restored on exit"
+	case gameOptionsRowBrightness:
+		return "Screen brightness while this game runs; put back on exit"
 	case gameOptionsRowVideo:
 		return "RetroArch's picture for this game; looks need shaders on the card"
 	case gameOptionsRowSpeed:
@@ -397,6 +402,8 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 		return gameOptionsCPUProfileValue(opts)
 	case gameOptionsRowCeiling:
 		return formatGameCeiling(opts.MaxFreqKHz)
+	case gameOptionsRowBrightness:
+		return gameBrightnessValue(opts.Brightness)
 	case gameOptionsRowVideo:
 		return gameVideoFilterValue(opts.VideoFilter)
 	case gameOptionsRowSpeed:
@@ -861,6 +868,15 @@ func adjustGameOptions(delta int) {
 			o.CPUProfile = next
 			return o
 		})
+	case gameOptionsRowBrightness:
+		next := cycleGameBrightness(gameOptsUI.opts.Brightness, delta)
+		if next == gameOptsUI.opts.Brightness {
+			return
+		}
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
+			o.Brightness = next
+			return o
+		})
 	case gameOptionsRowVideo:
 		next := cycleGameVideoFilter(gameOptsUI.opts.VideoFilter, delta)
 		if next == gameOptsUI.opts.VideoFilter {
@@ -960,7 +976,7 @@ func activateGameOptionsRow() {
 		} else {
 			ShowToast("Hidden games concealed", ToastKindInfo)
 		}
-	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowVideo, gameOptionsRowDisc:
+	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowVideo, gameOptionsRowDisc:
 		adjustGameOptions(1)
 	case gameOptionsRowEmulator:
 		// A walks the list and wraps back to "Ask each time" at its end, so
@@ -1373,6 +1389,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 			valueColor = focusColor
 		}
 		if (idx == gameOptionsRowCPUProfile && gameOptsUI.opts.CPUProfile != "") ||
+			(idx == gameOptionsRowBrightness && gameOptsUI.opts.Brightness != 0) ||
 			(idx == gameOptionsRowVideo && gameOptsUI.opts.VideoFilter != "") ||
 			(idx == gameOptionsRowEmulator && gameOptsUI.opts.Emulator != "") {
 			valueColor = focusColor
@@ -1403,7 +1420,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 		// Ladders and toggles show which way they move; a static value would
 		// leave Left/Right undiscoverable.
 		if selected && (buttonsRow || gameOptionsMapButtonIndex(idx) >= 0 || idx == gameOptionsRowCeiling || idx == gameOptionsRowCPUProfile ||
-			idx == gameOptionsRowVideo || idx == gameOptionsRowSort || idx == gameOptionsRowLayout ||
+			idx == gameOptionsRowBrightness || idx == gameOptionsRowVideo || idx == gameOptionsRowSort || idx == gameOptionsRowLayout ||
 			idx == gameOptionsRowConsoleLook || idx == gameOptionsRowShowHidden || idx == gameOptionsRowHidden ||
 			idx == gameOptionsRowConsoleHidden || idx == gameOptionsRowEmulator || raSheetRow(idx) || extrasRow) {
 			value = "‹  " + value + "  ›"
