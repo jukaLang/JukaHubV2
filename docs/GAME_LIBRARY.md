@@ -1404,6 +1404,14 @@ image ahead on the card.
   are still there when you ask for one. The Smart Pro's two sticks are the DualShock 2's; the Brick and Hammer
   have none, so a game that needs a stick is hard to play there.
 
+### Nintendo 3DS in red/cyan 3D
+
+**Settings → 3D → 3D anaglyph (3DS games)** shows a 3DS game's own 3D picture
+for red/cyan glasses. It works with the Azahar emulator on a PC and with the
+Azahar (or Citra) core in RetroArch; **3D depth** sets how strong it is. The
+emulator's own settings come back after the game. A game, or a scene, that
+draws no 3D stays flat. Pocket Native builds have no 3D output.
+
 ### Nintendo 3DS on the handheld
 
 A 3DS game plays here one of two ways. The smooth route is **Pocket Native**

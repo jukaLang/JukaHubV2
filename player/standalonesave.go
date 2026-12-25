@@ -263,6 +263,9 @@ func standaloneConfigUnset(cfg, key string, format raConfigFormat) (string, bool
 
 // configGetIn reads a key in any format the journal carries.
 func configGetIn(cfg, key string, format raConfigFormat) (string, bool) {
+	if format == raFormatQtLayout {
+		return qtLayoutGet(cfg, key)
+	}
 	if format == raFormatRetroArch {
 		return raConfigGet(cfg, key)
 	}
@@ -271,6 +274,9 @@ func configGetIn(cfg, key string, format raConfigFormat) (string, bool) {
 
 // configSetIn writes a key in any format the journal carries.
 func configSetIn(cfg, key, value string, format raConfigFormat) (string, bool) {
+	if format == raFormatQtLayout {
+		return qtLayoutSet(cfg, key, value)
+	}
 	if format == raFormatRetroArch {
 		return raConfigSet(cfg, key, value)
 	}
@@ -279,6 +285,9 @@ func configSetIn(cfg, key, value string, format raConfigFormat) (string, bool) {
 
 // configUnsetIn removes a key in any format the journal carries.
 func configUnsetIn(cfg, key string, format raConfigFormat) (string, bool) {
+	if format == raFormatQtLayout {
+		return qtLayoutUnset(cfg, key)
+	}
 	if format == raFormatRetroArch {
 		return raConfigUnset(cfg, key)
 	}

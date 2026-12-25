@@ -442,6 +442,14 @@ print(len(names))' /usr/include/libudev.h "$us_dir/udev-stub.c")"; then
 # FindLIBUDEV that is asked anyway links it in rather than searching.
 core_cmake_args() {
     case "$1" in
+        azahar)
+            # Azahar's 16-byte atomics live in GCC's libatomic, which the
+            # firmware may not have: link the static archive, after the
+            # objects (CMake's standard libraries), so the core needs no
+            # libatomic.so.1. Without it the core links and then fails to
+            # load: "undefined symbol: __atomic_store_16".
+            printf '%s\n' "-DCMAKE_CXX_STANDARD_LIBRARIES=$(g++-13 -print-file-name=libatomic.a)"
+            ;;
         dolphin)
             if [ -n "$2" ]; then
                 printf '%s\n' "-DLIBUDEV_LIBRARY=$2/libudev.a -DLIBUDEV_INCLUDE_DIR=/usr/include"

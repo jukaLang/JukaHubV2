@@ -2593,6 +2593,7 @@ func setBuildSections() []setSection {
 				anaglyphSettingsRow(),
 				videoAnaglyphSettingsRow(),
 				anaglyphDepthSettingsRow(),
+				threeDSAnaglyphSettingsRow(),
 			},
 		},
 	}
