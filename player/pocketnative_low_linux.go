@@ -31,7 +31,7 @@ func pocketNativeLowPossible() bool {
 	}
 	size := uintptr(pocketNativeLowTo - pocketNativeLowFrom)
 	flags := syscall.MAP_PRIVATE | syscall.MAP_ANONYMOUS | syscall.MAP_NORESERVE | mapFixedNoReplace
-	addr, _, errno := syscall.Syscall6(syscall.SYS_MMAP, uintptr(pocketNativeLowFrom), size, syscall.PROT_NONE, flags, ^uintptr(0), 0)
+	addr, _, errno := syscall.Syscall6(syscall.SYS_MMAP, uintptr(pocketNativeLowFrom), size, syscall.PROT_NONE, uintptr(flags), ^uintptr(0), 0)
 	if errno != 0 || addr != pocketNativeLowFrom {
 		if errno == 0 && addr != ^uintptr(0) {
 			_, _, _ = syscall.Syscall(syscall.SYS_MUNMAP, addr, size, 0)

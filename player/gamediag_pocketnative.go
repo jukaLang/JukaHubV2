@@ -35,6 +35,9 @@ const (
 	// pocketNativeDiagLogHeadLines is how many lines from the start of a long
 	// engine log are kept beside its last lines.
 	pocketNativeDiagLogHeadLines = 12
+	// pocketNativeDiagLineMaxRunes cuts one very long line, so it cannot push
+	// the rest out of a launch report.
+	pocketNativeDiagLineMaxRunes = 200
 )
 
 var (
@@ -118,6 +121,15 @@ func pocketNativeDiagLogs(script string, started time.Time) []string {
 	var cands []string
 	if strings.EqualFold(base, pocketNativeAppName) {
 		cands = append(cands, filepath.Join(root, "config", "manage", "log.txt"))
+		// The app starts games itself, and each writes its own log. Only a
+		// launch with a known start can tell them from earlier runs. Oldest
+		// first: the port log's end is what a report keeps.
+		if !started.IsZero() {
+			games := pocketNativeDiagLogsSince(root, started)
+			for i := len(games) - 1; i >= 0; i-- {
+				cands = append(cands, games[i])
+			}
+		}
 	} else if m := pocketNativeDiagTitleRe.FindStringSubmatch(string(body)); m != nil {
 		id := strings.ToUpper(m[1])
 		cands = append(cands,
@@ -191,26 +203,28 @@ func pocketNativeDiagLabel(script, logPath string) string {
 }
 
 // pocketNativeDiagLines keeps the engine log's non-empty lines, at most
-// pocketNativeDiagLogMaxLines: the head and the last lines of a longer log,
+// limit: the head and the last lines of a longer log,
 // since a crash puts the program's own words first and the kernel's lines
 // last.
-func pocketNativeDiagLines(all []string) []string {
+func pocketNativeDiagLines(all []string, limit int) []string {
 	lines := make([]string, 0, len(all))
 	for _, line := range all {
 		line = strings.TrimRight(line, " \t\r")
+		if runes := []rune(line); len(runes) > pocketNativeDiagLineMaxRunes {
+			line = string(runes[:pocketNativeDiagLineMaxRunes]) + "…"
+		}
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) <= pocketNativeDiagLogMaxLines {
+	if len(lines) <= limit {
 		return lines
 	}
-	head := pocketNativeDiagLogHeadLines
-	tail := pocketNativeDiagLogMaxLines - head - 1
-	out := make([]string, 0, pocketNativeDiagLogMaxLines)
+	head := min(pocketNativeDiagLogHeadLines, limit/3)
+	out := make([]string, 0, limit)
 	out = append(out, lines[:head]...)
 	out = append(out, "…")
-	out = append(out, lines[len(lines)-tail:]...)
+	out = append(out, lines[len(lines)-(limit-head-1):]...)
 	return out
 }
 
@@ -232,8 +246,10 @@ func pocketNativeDiagAppend(portLog, script string, started time.Time) {
 		return
 	}
 	defer func() { _ = f.Close() }()
+	// The logs share one budget, so more of them cannot crowd the report.
+	limit := pocketNativeDiagLogMaxLines / len(logs)
 	for _, logPath := range logs {
-		lines := pocketNativeDiagLines(gameDiagReadTail(logPath, started))
+		lines := pocketNativeDiagLines(gameDiagReadTail(logPath, started), limit)
 		if len(lines) == 0 {
 			continue
 		}
