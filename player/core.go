@@ -5440,7 +5440,7 @@ func selectStartButton(b uint8, swapped bool) uint8 {
 // input daemon names the pair, and JukaHub OS, which ships its own, do not.
 // Read once: the event loop asks on every press.
 var stockTrimuiSwapsSelectStart = sync.OnceValue(func() bool {
-	if !IsTrimuiDevice() || DetectDevice() != DeviceTrimuiSmartPro || jukaosNativeActive() {
+	if !IsTrimuiDevice() || (DetectDevice() != DeviceTrimuiSmartPro && DetectDevice() != DeviceTrimuiSmartProS) || jukaosNativeActive() {
 		return false
 	}
 	return jukaosFirmwareName() == "TrimUI"

@@ -44,10 +44,12 @@ func TestLiquidMenuToggleRestoresLastActiveLevel(t *testing.T) {
 		t.Fatalf("re-enabling should restore Lively: %+v", config.Variables.Custom)
 	}
 
-	// From Water Lively, R2 walks fire, then fish, then Off, then starts on
-	// water again: Off → Water Slight → Water Medium → Water Lively → Fire
-	// Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish
-	// Lively → Off.
+	// From Water Lively, R2 walks fire, fish, hurricane and winter snow,
+	// then Off, then starts on water again: Off → Water Slight → Water
+	// Medium → Water Lively → Fire Slight → Fire Medium → Fire Lively → Fish
+	// Slight → Fish Medium → Fish Lively → Hurricane Slight → Hurricane
+	// Medium → Hurricane Lively → Winter Snow Slight → Winter Snow Medium →
+	// Winter Snow Lively → Off.
 	steps := []struct {
 		style liquidStyle
 		level liquidLevel
@@ -58,6 +60,12 @@ func TestLiquidMenuToggleRestoresLastActiveLevel(t *testing.T) {
 		{liquidStyleFish, liquidLevelSlight},
 		{liquidStyleFish, liquidLevelMedium},
 		{liquidStyleFish, liquidLevelLively},
+		{liquidStyleHurricane, liquidLevelSlight},
+		{liquidStyleHurricane, liquidLevelMedium},
+		{liquidStyleHurricane, liquidLevelLively},
+		{liquidStyleWinter, liquidLevelSlight},
+		{liquidStyleWinter, liquidLevelMedium},
+		{liquidStyleWinter, liquidLevelLively},
 		{liquidStyleWater, liquidLevelOff},
 		{liquidStyleWater, liquidLevelSlight},
 		{liquidStyleWater, liquidLevelMedium},
@@ -68,12 +76,20 @@ func TestLiquidMenuToggleRestoresLastActiveLevel(t *testing.T) {
 		if gotStyle, gotLevel := liquidStyleOf(config), liquidLevelOf(config); gotStyle != want.style || gotLevel != want.level {
 			t.Fatalf("R2 cycle: got style=%v level=%v, want style=%v level=%v", gotStyle, gotLevel, want.style, want.level)
 		}
-		if want.level == liquidLevelOff && config.Variables.Custom[liquidResumeStyleKey] != "fish" {
-			t.Fatalf("R2 after fish should switch off and remember Fish: %+v", config.Variables.Custom)
+		if want.level == liquidLevelOff && config.Variables.Custom[liquidResumeStyleKey] != "winter" {
+			t.Fatalf("R2 after winter snow should switch off and remember Winter Snow: %+v", config.Variables.Custom)
 		}
 	}
 	if parseLiquidStyle("fish") != liquidStyleFish {
 		t.Fatal(`"fish" should read as Fish`)
+	}
+	if parseLiquidStyle("hurricane") != liquidStyleHurricane {
+		t.Fatal(`"hurricane" should read as Hurricane`)
+	}
+	for _, v := range []string{"winter", "winter snow", "snow"} {
+		if parseLiquidStyle(v) != liquidStyleWinter {
+			t.Fatalf(`%q should read as Winter Snow`, v)
+		}
 	}
 
 	// The Start menu switch restores the fire style it had when switched off.

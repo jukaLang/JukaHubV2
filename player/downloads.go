@@ -94,6 +94,10 @@ type downloadItem struct {
 	// (the panel's Cancel on a running row, A on a paused one). It is the
 	// row's own pause; downloads.paused stops every row at once.
 	Paused bool
+	// Priority marks a queued row as high priority: it jumps ahead of the
+	// other waiting rows when the worker picks the next transfer. It only
+	// affects queued rows; a running transfer finishes first.
+	Priority bool
 
 	Done  int64   // bytes written so far
 	Total int64   // bytes expected, 0 while unknown
@@ -499,6 +503,10 @@ func downloadsSnapshot() []downloadItem {
 		if ri != rj {
 			return ri < rj
 		}
+		// High-priority queued rows come first within the queued section.
+		if items[i].Status == downloadQueued && items[i].Priority != items[j].Priority {
+			return items[i].Priority
+		}
 		if items[i].Status == downloadDone && !items[i].finished.Equal(items[j].finished) {
 			return items[i].finished.After(items[j].finished)
 		}
@@ -608,6 +616,27 @@ func downloadSetPaused(paused bool) {
 	if !paused {
 		downloadsKick()
 	}
+}
+
+// downloadSetPriority marks a queued row as high priority (or clears it). Only
+// queued rows can be prioritised; running, failed or saved rows are left alone.
+// It returns false when the row cannot be found or is not queued. A change
+// kicks the worker so a newly prioritised row starts at once.
+func downloadSetPriority(id int64, priority bool) bool {
+	downloads.mu.Lock()
+	it := downloads.findLocked(id)
+	if it == nil || it.Status != downloadQueued || it.Paused {
+		downloads.mu.Unlock()
+		return false
+	}
+	if it.Priority == priority {
+		downloads.mu.Unlock()
+		return false
+	}
+	it.Priority = priority
+	downloads.mu.Unlock()
+	downloadsKick()
+	return true
 }
 
 // downloadPauseRow holds one row back (paused) or lets it go again. Pausing a
@@ -1119,14 +1148,22 @@ func downloadsSaveSubtitles(ctx context.Context, it downloadItem) error {
 }
 
 // nextQueuedLocked returns the first waiting row that is not held back, or nil
-// when the queue is dry.
+// when the queue is dry. High-priority rows jump ahead of the others; a
+// running transfer is never interrupted.
 func (d *downloadQueue) nextQueuedLocked() *downloadItem {
+	var first *downloadItem
 	for _, it := range d.items {
-		if it.Status == downloadQueued && !it.Paused {
+		if it.Status != downloadQueued || it.Paused {
+			continue
+		}
+		if it.Priority {
 			return it
 		}
+		if first == nil {
+			first = it
+		}
 	}
-	return nil
+	return first
 }
 
 func downloadsApplyProgress(id int64, p downloadProgress) {

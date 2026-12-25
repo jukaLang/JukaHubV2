@@ -23,19 +23,21 @@ import (
 const (
 	pocketNativeGitHubOwner = "whovian64"
 	pocketNativeGitHubRepo  = "pocket-native"
-	// pocketNativeRuntimeAssetToken is part of the handheld runtime asset name.
-	pocketNativeRuntimeAssetToken = "linux.tar.gz"
 )
 
 // pocketNativeRuntimePresent reports whether a Pocket Native program folder
-// exists on the card, i.e. the runtime is installed.
+// exists on the card, i.e. the runtime is installed. Current builds use the
+// engine folder inside "Pocket Native"; older ones used pocket-native.
 func pocketNativeRuntimePresent() bool {
 	for _, root := range pocketNativePortRoots() {
-		if dirExists(filepath.Join(root, pocketNativeAppName, pocketNativeProgramFolder)) {
+		if pocketNativeProgramIn(filepath.Join(root, pocketNativeAppName)) {
 			return true
 		}
 		// A frontend may put the program folder directly in Ports.
 		if dirExists(filepath.Join(root, pocketNativeProgramFolder)) {
+			return true
+		}
+		if fileExists(filepath.Join(root, pocketNativeAppName+".sh")) && pocketNativeProgramIn(root) {
 			return true
 		}
 	}
@@ -52,8 +54,33 @@ type pocketNativeGitHubRelease struct {
 	Assets  []pocketNativeGitHubReleaseAsset `json:"assets"`
 }
 
+// pocketNativePickRuntimeAsset chooses the handheld runtime asset from a
+// release: pocket-native-handheld-<version>-aarch64.zip. The bin tar.gz is the
+// kit's build tools, not the handheld runtime, so it is never chosen.
+func pocketNativePickRuntimeAsset(assets []pocketNativeGitHubReleaseAsset) (string, bool) {
+	var anyHandheld, legacy string
+	for _, a := range assets {
+		name := strings.ToLower(strings.TrimSpace(a.Name))
+		if strings.HasSuffix(name, ".zip") && strings.Contains(name, "handheld") {
+			if strings.Contains(name, "aarch64") || strings.Contains(name, "arm64") {
+				return a.BrowserDownloadURL, true
+			}
+			if anyHandheld == "" {
+				anyHandheld = a.BrowserDownloadURL
+			}
+		}
+		if legacy == "" && strings.HasSuffix(name, "linux.tar.gz") && !strings.Contains(name, "bin") {
+			legacy = a.BrowserDownloadURL
+		}
+	}
+	if anyHandheld != "" {
+		return anyHandheld, true
+	}
+	return legacy, legacy != ""
+}
+
 // pocketNativeLatestRuntimeURL asks GitHub for the latest release and returns
-// the download URL of the handheld runtime tar.gz, or "" when none is found.
+// the download URL of the handheld runtime, or "" when none is found.
 func pocketNativeLatestRuntimeURL(ctx context.Context) (string, string, error) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest",
 		pocketNativeGitHubOwner, pocketNativeGitHubRepo)
@@ -75,24 +102,18 @@ func pocketNativeLatestRuntimeURL(ctx context.Context) (string, string, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
 		return "", "", err
 	}
-	for _, a := range rel.Assets {
-		name := strings.ToLower(a.Name)
-		if strings.Contains(name, "bin") && strings.HasSuffix(name, pocketNativeRuntimeAssetToken) {
-			return a.BrowserDownloadURL, rel.TagName, nil
-		}
-	}
-	// Fall back to any tar.gz asset.
-	for _, a := range rel.Assets {
-		if strings.HasSuffix(strings.ToLower(a.Name), pocketNativeRuntimeAssetToken) {
-			return a.BrowserDownloadURL, rel.TagName, nil
-		}
+	if url, ok := pocketNativePickRuntimeAsset(rel.Assets); ok {
+		return url, rel.TagName, nil
 	}
 	return "", rel.TagName, fmt.Errorf("no handheld runtime asset in release %s", rel.TagName)
 }
 
 // pocketNativeDownloadRuntime fetches the latest handheld runtime and extracts
-// it into the first Ports root's "Pocket Native" folder. It reports progress
-// through progress (done, total bytes). Returns the folder it installed into.
+// it into the first Ports root. The current handheld zip holds "Pocket Native/"
+// and "Pocket Native.sh" at its top, so it unpacks straight into Ports; an
+// older tar.gz unpacks into the "Pocket Native" folder instead. It reports
+// progress through progress (done, total bytes). Returns the folder it
+// installed into, and an error when no runtime is present afterwards.
 func pocketNativeDownloadRuntime(ctx context.Context, progress func(done, total int64)) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -103,14 +124,17 @@ func pocketNativeDownloadRuntime(ctx context.Context, progress func(done, total 
 	}
 	root := roots[0]
 	dest := filepath.Join(root, pocketNativeAppName)
-	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return "", err
-	}
 	dlURL, tag, err := pocketNativeLatestRuntimeURL(ctx)
 	if err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp("", "pocket-native-runtime-*.tar.gz")
+	isZip := strings.HasSuffix(strings.ToLower(dlURL), ".zip")
+	pattern := "pocket-native-runtime-*.tar.gz"
+	if isZip {
+		pattern = "pocket-native-runtime-*.zip"
+		dest = root
+	}
+	tmp, err := os.CreateTemp("", pattern)
 	if err != nil {
 		return "", err
 	}
@@ -121,11 +145,23 @@ func pocketNativeDownloadRuntime(ctx context.Context, progress func(done, total 
 		return "", err
 	}
 	defer os.Remove(tmpPath)
-	if err := extractTarGzSafe(ctx, tmpPath, dest, 100000, 512<<20); err != nil {
-		return "", fmt.Errorf("extract %s: %w", tag, err)
+	if isZip {
+		if err := extractZipSafe(ctx, tmpPath, dest, 100000, 512<<20); err != nil {
+			return "", fmt.Errorf("extract %s: %w", tag, err)
+		}
+	} else {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return "", err
+		}
+		if err := extractTarGzSafe(ctx, tmpPath, dest, 100000, 512<<20); err != nil {
+			return "", fmt.Errorf("extract %s: %w", tag, err)
+		}
 	}
 	pocketNativeGameCountInvalidate()
-	return dest, nil
+	if !pocketNativeRuntimePresent() {
+		return "", fmt.Errorf("%s did not install the Pocket Native %s folder", tag, pocketNativeEngineFolder)
+	}
+	return filepath.Join(root, pocketNativeAppName), nil
 }
 
 // pocketNativeStartRuntimeDownload fetches the Pocket Native handheld runtime

@@ -73,9 +73,12 @@ const (
 	// pocketNativeAppName is what the folder is called in the Ports panel
 	// rows, and its name on the card as its START_HERE.md writes it.
 	pocketNativeAppName = "Pocket Native"
-	// pocketNativeProgramFolder is the program folder the build puts beside
+	// pocketNativeProgramFolder is the program folder older builds put beside
 	// the launchers; neither part works on its own.
 	pocketNativeProgramFolder = "pocket-native"
+	// pocketNativeEngineFolder is the program folder current builds (0.7.0+)
+	// put beside the launchers.
+	pocketNativeEngineFolder = "engine"
 	// pocketNativeRowNote is what a Ports row for one of its games says.
 	pocketNativeRowNote = pocketNativeAppName + " · Nintendo 3DS"
 )
@@ -124,7 +127,7 @@ func pocketNativeLaunchers(roots []string) []portEntry {
 			if err != nil {
 				continue
 			}
-			program := dirExists(filepath.Join(dir, pocketNativeProgramFolder))
+			program := pocketNativeProgramIn(dir)
 			for _, game := range games {
 				name := game.Name()
 				if game.IsDir() || !strings.EqualFold(filepath.Ext(name), ".sh") ||
@@ -143,8 +146,8 @@ func pocketNativeLaunchers(roots []string) []portEntry {
 				seen[key] = true
 				detail := path + " · " + pocketNativeRowNote
 				if !program {
-					detail = path + " · " + pocketNativeAppName + ": the " + pocketNativeProgramFolder +
-						" folder beside it is missing, so the game cannot start: copy the whole Pocket Native folder again"
+					detail = path + " · " + pocketNativeAppName + ": the " + pocketNativeEngineFolder +
+						" folder beside it is missing (" + pocketNativeProgramFolder + " in older builds), so the game cannot start: copy the whole Pocket Native folder again"
 				}
 				rows = append(rows, portEntry{
 					Name:   title,
@@ -172,12 +175,20 @@ func pocketNativeLaunchProblem(path string) string {
 	if !pocketNativeFolderName(filepath.Base(dir)) {
 		return "" // not one of its folders: nothing of ours to check
 	}
-	if dirExists(filepath.Join(dir, pocketNativeProgramFolder)) {
+	if pocketNativeProgramIn(dir) {
 		return ""
 	}
-	return pocketNativeAppName + " game cannot start: the " + pocketNativeProgramFolder +
-		" folder beside its launcher is missing. Copy the whole " + pocketNativeAppName +
+	return pocketNativeAppName + " game cannot start: the " + pocketNativeEngineFolder +
+		" folder beside its launcher is missing (" + pocketNativeProgramFolder +
+		" in older builds). Copy the whole " + pocketNativeAppName +
 		" folder to the card again"
+}
+
+// pocketNativeProgramIn reports whether dir holds a Pocket Native program:
+// the current engine folder or the pre-0.7 pocket-native folder.
+func pocketNativeProgramIn(dir string) bool {
+	return dirExists(filepath.Join(dir, pocketNativeEngineFolder)) ||
+		dirExists(filepath.Join(dir, pocketNativeProgramFolder))
 }
 
 // pocketNativeLauncher reports whether path is a Pocket Native game's launcher,
@@ -194,7 +205,8 @@ func pocketNativeLauncher(path string) bool {
 	if err != nil || len(data) > 64<<10 {
 		return false
 	}
-	return strings.Contains(string(data), pocketNativeProgramFolder)
+	return strings.Contains(string(data), pocketNativeProgramFolder) ||
+		strings.Contains(string(data), pocketNativeEngineFolder+"/run")
 }
 
 // pocketNativeCountTTL is how long the games count stands before the card is

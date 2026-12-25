@@ -13,7 +13,8 @@ package main
 // screen, and R2 — on any screen where R2 has no job of its own, W on Home's
 // keyboard — steps its mode: Off → Water Slight → Water Medium → Water Lively
 // → Fire Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish
-// Lively → Off (liquidCycle).
+// Lively → Hurricane Slight → Hurricane Medium → Hurricane Lively → Winter
+// Snow Slight → Winter Snow Medium → Winter Snow Lively → Off (liquidCycle).
 //
 // The water is a height field on a grid — a node every 10 px or so, 129×73
 // nodes on the Smart Pro (97×55 under Low Power) — stepped with the textbook
@@ -116,19 +117,29 @@ var (
 	liquidLevelLabels = [...]string{"Off", "Slight", "Medium", "Lively"}
 )
 
-// liquidStyle is what the ripples are made of: water, fire or swimming fish.
+// liquidStyle is what the ripples are made of: water, fire, swimming fish, a
+// hurricane or falling snow.
 type liquidStyle int
 
 const (
 	liquidStyleWater liquidStyle = iota
 	liquidStyleFire
 	liquidStyleFish
+	liquidStyleHurricane
+	liquidStyleWinter
 )
 
 var (
-	liquidStyleValues = [...]string{"water", "fire", "fish"}
-	liquidStyleLabels = [...]string{"Water", "Fire", "Fish"}
+	liquidStyleValues = [...]string{"water", "fire", "fish", "hurricane", "winter"}
+	liquidStyleLabels = [...]string{"Water", "Fire", "Fish", "Hurricane", "Winter Snow"}
 )
+
+// liquidStyleAlwaysMoving reports whether the style animates on its own and
+// never settles into the plain backdrop copy: Fire's flames, Hurricane's
+// swirling storm and Winter Snow's snowfall keep the frame clock running.
+func liquidStyleAlwaysMoving(style liquidStyle) bool {
+	return style == liquidStyleFire || style == liquidStyleHurricane || style == liquidStyleWinter
+}
 
 const (
 	liquidCellPx  = 10.0 // the grid's target cell size, canvas pixels
@@ -323,6 +334,10 @@ func parseLiquidStyle(v interface{}) liquidStyle {
 		return liquidStyleFire
 	case "fish":
 		return liquidStyleFish
+	case "hurricane":
+		return liquidStyleHurricane
+	case "winter", "winter snow", "wintersnow", "snow":
+		return liquidStyleWinter
 	}
 	return liquidStyleWater
 }
@@ -342,10 +357,8 @@ func liquidStyleOf(config *Config) liquidStyle {
 // liquidStyleLabel names the style in a toast or label.
 func liquidStyleLabel(style liquidStyle) string {
 	switch style {
-	case liquidStyleFire:
-		return liquidStyleLabels[liquidStyleFire]
-	case liquidStyleFish:
-		return liquidStyleLabels[liquidStyleFish]
+	case liquidStyleFire, liquidStyleFish, liquidStyleHurricane, liquidStyleWinter:
+		return liquidStyleLabels[style]
 	}
 	return liquidStyleLabels[liquidStyleWater]
 }
@@ -374,8 +387,9 @@ const liquidLevelFirstOn = liquidLevelMedium
 // liquidCycle is R2 on any screen where R2 has no job of its own
 // (shoulders.go), and W on Home's keyboard: the next mode, Off → Water
 // Slight → Water Medium → Water Lively → Fire Slight → Fire Medium → Fire
-// Lively → Fish Slight → Fish Medium → Fish Lively → Off, saved at once,
-// with a toast naming it.
+// Lively → Fish Slight → Fish Medium → Fish Lively → Hurricane Slight →
+// Hurricane Medium → Hurricane Lively → Winter Snow Slight → Winter Snow
+// Medium → Winter Snow Lively → Off, saved at once, with a toast naming it.
 func liquidCycle(config *Config) {
 	if config == nil {
 		return
@@ -389,6 +403,10 @@ func liquidCycle(config *Config) {
 		style, level = liquidStyleFire, liquidLevelSlight
 	case level == liquidLevelLively && style == liquidStyleFire:
 		style, level = liquidStyleFish, liquidLevelSlight
+	case level == liquidLevelLively && style == liquidStyleFish:
+		style, level = liquidStyleHurricane, liquidLevelSlight
+	case level == liquidLevelLively && style == liquidStyleHurricane:
+		style, level = liquidStyleWinter, liquidLevelSlight
 	case level == liquidLevelLively:
 		level = liquidLevelOff
 	default:
@@ -1344,13 +1362,15 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 
 	low := effectiveLowPower(config) || p.degraded
 	p.tuning = liquidTuningFor(p.level, effectiveReducedMotion(config), low)
-	if p.style == liquidStyleFire {
-		// Fire breathes even when the height field is still, so it never
-		// falls back to the plain backdrop copy.
+	if liquidStyleAlwaysMoving(p.style) {
+		// Fire, Hurricane and Winter Snow breathe even when the height field
+		// is still, so they never fall back to the plain backdrop copy.
 		p.calm = false
-		if phase := uint32(now * liquidStepHz); phase != p.firePhase {
-			p.firePhase = phase
-			p.dirty = true
+		if p.style == liquidStyleFire || p.style == liquidStyleHurricane {
+			if phase := uint32(now * liquidStepHz); phase != p.firePhase {
+				p.firePhase = phase
+				p.dirty = true
+			}
 		}
 	}
 	if p.style == liquidStyleFish {
@@ -1405,7 +1425,7 @@ func liquidUpdate(config *Config, w, h int32, now float64) {
 		}
 		if steps > 0 {
 			p.dirty = true
-			if p.style != liquidStyleFire && p.sim.maxAbs < liquidCalmLevel && now-p.lastStir > liquidCalmHold && !p.sim.pressing() &&
+			if !liquidStyleAlwaysMoving(p.style) && p.sim.maxAbs < liquidCalmLevel && now-p.lastStir > liquidCalmHold && !p.sim.pressing() &&
 				p.swellAmp < liquidSwellRest {
 				p.sim.reset()
 				p.calm = true
@@ -2141,6 +2161,40 @@ func liquidDrawFish(renderer *sdl.Renderer) {
 	p.frameCost += time.Since(start)
 }
 
+// liquidDrawWinter draws the Winter Snow style's falling snow over the
+// finished backdrop. Positions come from the clock, so it keeps no per-flake
+// state and stops when the style is off.
+func liquidDrawWinter(renderer *sdl.Renderer) {
+	p := &liquidPool
+	if !p.on || p.style != liquidStyleWinter || renderer == nil || renderer != p.renderer || p.w <= 0 || p.h <= 0 {
+		return
+	}
+	count := 28
+	switch p.level {
+	case liquidLevelMedium:
+		count = 48
+	case liquidLevelLively:
+		count = 84
+	}
+	scale := math.Max(0.55, float64(p.w)/1280)
+	tick := float64(sdl.GetTicks64())
+	start := time.Now()
+	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	for i := 0; i < count; i++ {
+		fi := float64(i)
+		speed := 0.035 + 0.02*math.Mod(fi*0.6180339, 1.0)
+		y := math.Mod(fi*37.0+tick*speed, float64(p.h))
+		x := math.Mod(fi*211.0+57.0+14.0*math.Sin(tick*0.0012+fi*0.7), float64(p.w))
+		radius := int32((1.2 + math.Mod(fi*0.37, 2.2)) * scale)
+		if radius < 1 {
+			radius = 1
+		}
+		alpha := uint8(110 + 90*math.Mod(fi*0.71, 1.0))
+		fillCircle(renderer, int32(x), int32(y), radius, sdl.Color{R: 232, G: 244, B: 255, A: alpha})
+	}
+	p.frameCost += time.Since(start)
+}
+
 // ── Drawing ──────────────────────────────────────────────────────────────
 
 // liquidBackdropBase paints the bottom of the backdrop through the water: the
@@ -2246,7 +2300,7 @@ func liquidBackdropBase(renderer *sdl.Renderer, config *Config, w, h int32) liqu
 	}
 	p.lastDrew = drew
 	liquidFull = sdl.Rect{X: 0, Y: 0, W: w, H: h}
-	if (p.calm && p.style != liquidStyleFire) || p.sim == nil {
+	if (p.calm && !liquidStyleAlwaysMoving(p.style)) || p.sim == nil {
 		if p.style == liquidStyleFish {
 			// Even a calm pool keeps the fish swimming, so ask for frames.
 			liquidRequestMovingFrames(config)
@@ -2374,7 +2428,7 @@ func liquidLitRect(w, h int32, cols, rows int) sdl.FRect {
 // repaint) the GPU fills only the band.
 func liquidBackdropLight(renderer *sdl.Renderer) {
 	p := &liquidPool
-	if !p.on || p.lastDrew == liquidDrewNothing || (p.calm && p.style != liquidStyleFire) || !p.lit || renderer == nil ||
+	if !p.on || p.lastDrew == liquidDrewNothing || (p.calm && !liquidStyleAlwaysMoving(p.style)) || !p.lit || renderer == nil ||
 		renderer != p.renderer || p.glowTex == nil || p.darkTex == nil || p.sim == nil {
 		return
 	}
@@ -2567,8 +2621,15 @@ func (p *liquidPoolState) buildMesh(w, h int32, u0, v0, u1, v1 float32) bool {
 	mcols, mrows := cols/m, rows/m
 	light := glassLightTheme()
 	fire := p.style == liquidStyleFire
+	hurricane := p.style == liquidStyleHurricane
 	tint := sdl.Color{R: 255, G: 255, B: 255, A: 255}
-	if !fire {
+	switch p.style {
+	case liquidStyleFire:
+	case liquidStyleWinter:
+		tint = sdl.Color{R: 200, G: 226, B: 255, A: 255}
+	case liquidStyleHurricane:
+		tint = sdl.Color{R: 170, G: 195, B: 225, A: 255}
+	default:
 		tint = glassMix(tint, glassAccent(), 0.3)
 	}
 	key := liquidMeshKey{
@@ -2733,6 +2794,44 @@ func (p *liquidPoolState) buildMesh(w, h int32, u0, v0, u1, v1 float32) bool {
 				}
 				darkA = liquidSoftKnee(darkA, shadowMax)
 				p.darkPix[o], p.darkPix[o+1], p.darkPix[o+2] = 38, 7, 1
+				p.darkPix[o+3] = uint8(255*darkA + 0.5)
+				seen = true
+			} else if hurricane {
+				// Hurricane: swirling storm bands around the centre and slanting
+				// wind gusts, in cold slate-blue and lightning white. The ripple's
+				// own lights and shadows feed the storm so a focus step or a
+				// splash sends a brighter swirl out.
+				t := float64(p.firePhase) / liquidStepHz
+				fx64, fy64 := float64(fx), float64(fy)
+				dx, dy := fx64-0.5, fy64-0.5
+				ang := math.Atan2(dy, dx)
+				rad := math.Hypot(dx*1.4, dy)
+				swirl := math.Sin(ang*3.0 + rad*16.0 - t*3.2 + 2.0*math.Sin(t*0.7))
+				gust := math.Sin((fx64*1.3+fy64)*9.0 - t*4.0 + 1.5*math.Sin(fy64*5.0+t*1.1))
+				ambient := 0.5 + 0.5*(0.6*swirl+0.4*gust)
+				if ambient < 0 {
+					ambient = 0
+				}
+				ambient = math.Pow(ambient, 1.4)
+				i := 0.06 + 0.55*ambient + math.Min(1, glow/255)*0.5
+				if i > 1 {
+					i = 1
+				}
+				i *= 1 - math.Min(0.4, dark*0.4)
+				r := 255 * math.Min(1, 0.35*ambient+i*0.55)
+				g := 255 * math.Min(1, 0.5*ambient+i*0.68)
+				bcol := 255 * math.Min(1, 0.7*ambient+i*0.85)
+				dim := math.Min(1, 0.3+i*0.9)
+				p.glowPix[o] = uint8(r*dim + 0.5)
+				p.glowPix[o+1] = uint8(g*dim + 0.5)
+				p.glowPix[o+2] = uint8(bcol*dim + 0.5)
+				p.glowPix[o+3] = 255
+				darkA := dark
+				if ambDark := (1 - ambient) * 0.35; ambDark > darkA {
+					darkA = ambDark
+				}
+				darkA = liquidSoftKnee(darkA, shadowMax)
+				p.darkPix[o], p.darkPix[o+1], p.darkPix[o+2] = 12, 20, 38
 				p.darkPix[o+3] = uint8(255*darkA + 0.5)
 				seen = true
 			} else {

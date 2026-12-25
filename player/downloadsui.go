@@ -424,6 +424,36 @@ func downloadPanelRemove() {
 	}
 }
 
+// downloadPanelTogglePriority marks the focused queued row as high priority, so it
+// jumps ahead of the other waiting rows. Pressing it again clears the flag.
+func downloadPanelTogglePriority() {
+	rows := downloadCursorRows()
+	if dlPanel.cursor < 0 || dlPanel.cursor >= len(rows) {
+		return
+	}
+	row := rows[dlPanel.cursor]
+	if row.add || row.browser || row.item.libraryID != "" {
+		ShowToast("Only queued downloads can be prioritised", ToastKindInfo)
+		return
+	}
+	it, ok := downloadFocused(row.item.ID)
+	if !ok || it.Status != downloadQueued {
+		ShowToast("Only queued downloads can be prioritised", ToastKindInfo)
+		return
+	}
+	if downloadSetPriority(it.ID, !it.Priority) {
+		if !it.Priority {
+			ShowToast("High priority: "+it.displayTitle(), ToastKindInfo)
+		} else {
+			ShowToast("Priority cleared: "+it.displayTitle(), ToastKindInfo)
+		}
+		PlayNavSound()
+		downloadCursorRows()
+		return
+	}
+	ShowToast("Could not change priority", ToastKindWarning)
+}
+
 // downloadPanelTogglePause is Y: one press stops the transfer and one resumes it.
 func downloadPanelTogglePause() {
 	paused := downloadsPaused()
@@ -528,6 +558,8 @@ func handleDownloadsKey(e *sdl.KeyboardEvent, config *Config) bool {
 		downloadPanelRemove()
 	case sdl.K_y:
 		downloadPanelTogglePause()
+	case sdl.K_p:
+		downloadPanelTogglePriority()
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
 		closeDownloadsPanel()
 	}
@@ -1209,6 +1241,9 @@ func downloadRowStatus(it downloadItem) (string, sdl.Color) {
 	case downloadQueued:
 		if it.Paused || downloadsPaused() {
 			return "Paused", ColorToastWarn
+		}
+		if it.Priority {
+			return "High priority", ColorAccent
 		}
 		return "Queued", ColorTextTertiary()
 	case downloadDone:

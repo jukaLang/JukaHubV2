@@ -176,6 +176,58 @@ func TestPocketNativePreparePlanSetsThePowerVRSurface(t *testing.T) {
 	}
 }
 
+func TestPocketNativeEngineLayoutRecognised(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, pocketNativeAppName)
+	if err := os.MkdirAll(filepath.Join(dir, pocketNativeEngineFolder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	game := filepath.Join(dir, "Pokémon Omega Ruby.sh")
+	body := "#!/bin/bash\nd=\"$(dirname \"$0\")\"; [ -f \"$d/engine/run\" ] || d=\"$d/Pocket Native\"\nexec bash \"$d/engine/run\" 000400000011E000\n"
+	if err := os.WriteFile(game, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !pocketNativeProgramIn(dir) {
+		t.Fatal("engine folder was not recognised as the program")
+	}
+	rows := pocketNativeLaunchers([]string{root})
+	if len(rows) != 1 || rows[0].Name != "Pokémon Omega Ruby" || rows[0].Launch != game {
+		t.Fatalf("rows = %+v, want the game in the engine layout", rows)
+	}
+	if strings.Contains(rows[0].Detail, "missing") {
+		t.Fatalf("row detail = %q, engine layout flagged as missing", rows[0].Detail)
+	}
+	if problem := pocketNativeLaunchProblem(game); problem != "" {
+		t.Fatalf("engine layout launch problem = %q, want none", problem)
+	}
+	if !pocketNativeLauncher(game) {
+		t.Fatal("launcher in the engine layout was not recognised")
+	}
+	// Its fallback: a launcher moved directly into Ports beside engine/run.
+	moved := filepath.Join(root, "Mario Kart 7.sh")
+	if err := os.WriteFile(moved, []byte("#!/bin/bash\nexec bash \"$(dirname \"$0\")/engine/run\" 0004000000030D00\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !pocketNativeLauncher(moved) {
+		t.Fatal("a launcher calling engine/run was not recognised")
+	}
+}
+
+func TestPocketNativePickRuntimeAsset(t *testing.T) {
+	assets := []pocketNativeGitHubReleaseAsset{
+		{Name: "pocket-native-bin-0.7.5-linux.tar.gz", BrowserDownloadURL: "https://example/bin.tgz"},
+		{Name: "pocket-native-handheld-0.7.5-aarch64.zip", BrowserDownloadURL: "https://example/handheld.zip"},
+		{Name: "pocket-native-kit-0.7.5.zip", BrowserDownloadURL: "https://example/kit.zip"},
+	}
+	got, ok := pocketNativePickRuntimeAsset(assets)
+	if !ok || got != "https://example/handheld.zip" {
+		t.Fatalf("asset = %q ok=%v, want the handheld zip", got, ok)
+	}
+	if _, ok := pocketNativePickRuntimeAsset(assets[:1]); ok {
+		t.Fatal("the kit's bin tar.gz must not be chosen as the handheld runtime")
+	}
+}
+
 func TestPocketNativeHintNamesTheRouteOnTheHandheld(t *testing.T) {
 	if hint := pocketNativeLauncherHint("Xbox"); hint != "" {
 		t.Fatalf("another console got the 3DS hint: %q", hint)

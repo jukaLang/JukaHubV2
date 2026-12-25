@@ -344,6 +344,8 @@ func drawAppBackdrop(renderer *sdl.Renderer, config *Config, w, h int32) {
 	liquidBackdropLight(renderer)
 	// Swimming fish go on top so they stay crisp in the Fish style.
 	liquidDrawFish(renderer)
+	// Winter Snow draws its falling flakes over the finished backdrop.
+	liquidDrawWinter(renderer)
 	// Time-of-day wallpaper tint: a soft colour wash that follows the hour,
 	// on by default, so Home feels different in the morning and at night.
 	// Disable with variables.Custom.wallpaperTimeTint = false.
