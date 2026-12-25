@@ -42,6 +42,7 @@ var hintSentenceAllowedExact = map[string]string{
 	"Hold B":         "a footer badge: hintKeyFor translates it when it is drawn",
 	"Press Start":    "a trophy's name",
 	"Press Start 2P": "a font's name, not a button",
+	"press start":    "a word a theme description is matched on (themeai.go)",
 	"Press A on a":   "hotseat's join prompt is pad-only; the next line finishes the sentence",
 	"Hold A for accents  ·  L1+X copy  ·  L1+Y paste": "the keyboard tip has its own line (vkui.go)",
 	"Hold Select to close the controller test.":       "the controller test reads the physical buttons",
@@ -52,6 +53,7 @@ var hintSentenceAllowedExact = map[string]string{
 // remap words and the profile help.
 var hintSentenceAllowedPart = map[string]string{
 	"press A, B, X or Y with one thumb":                 "the one-handed help names the pad's buttons",
+	"press Start to add them":                           "Pocket Native's own app reads its Start button",
 	"you press B there":                                 "the phone's page describes the handheld's pad",
 	"Press B on the handheld":                           "the phone's page describes the handheld's pad",
 	"hold Select and press R1 switches profiles":        "the remap diagnostics name the pad chord",

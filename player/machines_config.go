@@ -387,7 +387,7 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 
 	rows := int(machinesRowCount)
 	titleH := int32(46)
-	hintH := int32(30)
+	hintH := int32(font.Height()) + 10
 	rowH := int32(34)
 	if fit := (int32(screenHeight) - 24 - titleH - hintH - 12) / int32(rows); fit < rowH {
 		rowH = max(int32(20), fit)
