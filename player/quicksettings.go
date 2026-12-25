@@ -195,6 +195,8 @@ func qsInit() {
 			{Label: "Magnifier", Icon: "[+]", Action: qsActionMagnifier},
 			{Label: "Reduce transparency", Icon: "[T]", Action: qsActionReduceTransparency},
 			{Label: "Increase contrast", Icon: "[C]", Action: qsActionIncreaseContrast},
+			{Label: "3D Anaglyph", Icon: "[3]", Action: qsActionAnaglyph3D},
+			{Label: "Video 3D", Icon: "[V]", Action: qsActionVideoAnaglyph3D},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},

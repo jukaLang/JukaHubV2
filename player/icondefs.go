@@ -277,6 +277,9 @@ var iconDefs = [...]iconDef{
 	{"camera", `
 		D: M2 9 Q2 7 4 7 H7.5 L9 4.5 H15 L16.5 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z
 		s: O12 13 3.5`},
+	{"glasses", `
+		D: M2 9 Q2 7 4 7 H7.5 L9 4.5 H15 L16.5 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z
+		s: O12 13 3.5`},
 	{"instagram", `
 		D: R3 3 18 18 5
 		s: O12 12 4.2

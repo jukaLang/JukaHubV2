@@ -1,10 +1,18 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/veandco/go-sdl2/sdl"
 )
 
 const anaglyphOffset = 2
+
+const (
+	anaglyphKey         = "anaglyph3d"
+	machinesAnaglyphKey = "machinesAnaglyph3d"
+	anaglyphDepthKey    = "anaglyphDepth3d"
+)
 
 var anaglyphTex *sdl.Texture
 
@@ -13,12 +21,24 @@ func anaglyphEnabled(config *Config) bool {
 	if config == nil || config.Variables.Custom == nil {
 		return false
 	}
-	v, ok := config.Variables.Custom["anaglyph3d"]
+	v, ok := config.Variables.Custom[anaglyphKey]
 	if !ok {
 		return false
 	}
-	b, _ := v.(bool)
-	return b
+	switch val := v.(type) {
+	case bool:
+		return val
+	case string:
+		s := strings.ToLower(strings.TrimSpace(val))
+		return s == "true" || s == "1" || s == "on"
+	case int:
+		return val != 0
+	case int64:
+		return val != 0
+	case float64:
+		return val != 0
+	}
+	return false
 }
 
 // machinesAnaglyphEnabled reports whether Machines renders its own anaglyph.
@@ -26,13 +46,89 @@ func machinesAnaglyphEnabled(config *Config) bool {
 	if config == nil || config.Variables.Custom == nil {
 		return false
 	}
-	v, ok := config.Variables.Custom["machinesAnaglyph3d"]
+	v, ok := config.Variables.Custom[machinesAnaglyphKey]
 	if !ok {
 		// Default off: 3D anaglyph is opt-in.
 		return false
 	}
-	b, _ := v.(bool)
-	return b
+	switch val := v.(type) {
+	case bool:
+		return val
+	case string:
+		s := strings.ToLower(strings.TrimSpace(val))
+		return s == "true" || s == "1" || s == "on"
+	case int:
+		return val != 0
+	case int64:
+		return val != 0
+	case float64:
+		return val != 0
+	}
+	return false
+}
+
+// anaglyphOffsetFor returns the base red/cyan eye offset for a screen width.
+func anaglyphOffsetFor(w int32) int32 {
+	switch {
+	case w >= 1920:
+		return 4
+	case w >= 1280:
+		return 4
+	case w >= 1024:
+		return 3
+	default:
+		return 2
+	}
+}
+
+// anaglyphDepthCurrent returns the index (0 slight, 1 normal, 2 strong) of the
+// stored depth, defaulting to Normal (1).
+func anaglyphDepthCurrent(c *Config) int {
+	depth := ""
+	if c != nil && c.Variables.Custom != nil {
+		if v, ok := c.Variables.Custom[anaglyphDepthKey].(string); ok {
+			depth = v
+		}
+	}
+	switch depth {
+	case "slight":
+		return 0
+	case "strong":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// anaglyphOffsetForConfig returns the eye offset for width w at the configured
+// depth.
+func anaglyphOffsetForConfig(w int32, c *Config) int32 {
+	base := anaglyphOffsetFor(w)
+	depth := ""
+	if c != nil && c.Variables.Custom != nil {
+		if v, ok := c.Variables.Custom[anaglyphDepthKey].(string); ok {
+			depth = v
+		}
+	}
+	switch depth {
+	case "slight":
+		v := (base + 1) / 2
+		if v < 1 {
+			v = 1
+		}
+		return v
+	case "strong":
+		v := base + base/2
+		if v > 8 {
+			v = 8
+		}
+		if v < 1 {
+			v = 1
+		}
+		return v
+	default:
+		return base
+	}
 }
 
 // anaglyphBegin switches rendering to an off-screen texture when 3D is on,
@@ -63,7 +159,7 @@ func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
 				if config.Variables.Custom == nil {
 					config.Variables.Custom = map[string]interface{}{}
 				}
-				config.Variables.Custom["anaglyph3d"] = false
+				config.Variables.Custom[anaglyphKey] = false
 			}
 			anaglyphCleanup()
 			if renderer != nil {
@@ -103,7 +199,7 @@ func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
 			if config.Variables.Custom == nil {
 				config.Variables.Custom = map[string]interface{}{}
 			}
-			config.Variables.Custom["anaglyph3d"] = false
+			config.Variables.Custom[anaglyphKey] = false
 			anaglyphCleanup()
 		}
 		return
@@ -114,19 +210,20 @@ func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
 			if config.Variables.Custom == nil {
 				config.Variables.Custom = map[string]interface{}{}
 			}
-			config.Variables.Custom["anaglyph3d"] = false
+			config.Variables.Custom[anaglyphKey] = false
 		}
 		anaglyphCleanup()
 		return
 	}
 	renderer.SetDrawColor(0, 0, 0, 255)
 	renderer.Clear()
-	eyeW := screenWidth - 2*anaglyphOffset
+	off := anaglyphOffsetForConfig(screenWidth, config)
+	eyeW := screenWidth - 2*off
 	if eyeW < 1 {
 		eyeW = 1
 	}
-	leftX := (screenWidth - eyeW) / 2 - anaglyphOffset
-	rightX := (screenWidth - eyeW) / 2 + anaglyphOffset
+	leftX := (screenWidth-eyeW)/2 - off
+	rightX := (screenWidth-eyeW)/2 + off
 	// Add both eyes onto black. The blend mode belongs to the texture: the
 	// renderer's draw blend mode does not apply to Copy, so without this the
 	// second eye overwrites the first.
@@ -144,4 +241,88 @@ func anaglyphCleanup() {
 		anaglyphTex.Destroy()
 		anaglyphTex = nil
 	}
+}
+
+// ── Settings rows ─────────────────────────────────────────────────────────
+
+func anaglyphSettingsRow() setRow {
+	return setRow{
+		ID: "anaglyph3d", Label: "3D anaglyph", Kind: setKindToggle,
+		Detail: setStatic("Red/cyan 3D view of the whole UI"),
+		Get:    anaglyphEnabled,
+		Set: func(c *Config, on bool) {
+			if c == nil {
+				return
+			}
+			if c.Variables.Custom == nil {
+				c.Variables.Custom = map[string]interface{}{}
+			}
+			setStoreBool(c, anaglyphKey, on)
+			if !on {
+				anaglyphCleanup()
+			}
+		},
+	}
+}
+
+func videoAnaglyphSettingsRow() setRow {
+	return setRow{
+		ID: "videoAnaglyph3d", Label: "3D anaglyph (video)", Kind: setKindToggle,
+		Detail: setStatic("Convert side-by-side / over-under videos"),
+		Get:    videoAnaglyphEnabledIn,
+		Set: func(c *Config, on bool) {
+			if c == nil {
+				return
+			}
+			if c.Variables.Custom == nil {
+				c.Variables.Custom = map[string]interface{}{}
+			}
+			setStoreBool(c, "videoAnaglyph3d", on)
+		},
+	}
+}
+
+func anaglyphDepthSettingsRow() setRow {
+	return setRow{
+		ID: "anaglyphDepth3d", Label: "3D depth", Kind: setKindChoice,
+		Detail: setStatic("How far apart the two eyes sit"),
+		Options: func(*Config) []setOption {
+			return []setOption{
+				{Value: "slight", Label: "Slight"},
+				{Value: "normal", Label: "Normal"},
+				{Value: "strong", Label: "Strong"},
+			}
+		},
+		Current: anaglyphDepthCurrent,
+		Choose: func(c *Config, value string) {
+			if c == nil {
+				return
+			}
+			if value != "slight" && value != "normal" && value != "strong" {
+				return
+			}
+			if c.Variables.Custom == nil {
+				c.Variables.Custom = map[string]interface{}{}
+			}
+			setStoreString(c, anaglyphDepthKey, value)
+		},
+	}
+}
+
+// ── Machines quick menu ───────────────────────────────────────────────────
+
+const machinesMenuAnaglyph = 0
+
+func machinesMenuDo(item int) {
+	if item != machinesMenuAnaglyph {
+		return
+	}
+	if appConfig == nil {
+		return
+	}
+	if appConfig.Variables.Custom == nil {
+		appConfig.Variables.Custom = map[string]interface{}{}
+	}
+	cur := machinesAnaglyphEnabled(appConfig)
+	appConfig.Variables.Custom[machinesAnaglyphKey] = !cur
 }

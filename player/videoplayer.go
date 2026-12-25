@@ -2516,18 +2516,30 @@ func drawVideoFrameArea(renderer *sdl.Renderer, currentTex *sdl.Texture, x, y, w
 }
 
 func videoAnaglyphEnabled() bool {
-	// Video anaglyph is opt-in only: it must be enabled explicitly, never
-	// inferred from the global (whole-UI) anaglyph toggle, so normal wide
-	// videos are not converted by accident.
-	if appConfig == nil || appConfig.Variables.Custom == nil {
+	return videoAnaglyphEnabledIn(appConfig)
+}
+
+// videoAnaglyphEnabledIn reports whether video anaglyph is on for config c.
+func videoAnaglyphEnabledIn(c *Config) bool {
+	if c == nil || c.Variables.Custom == nil {
 		return false
 	}
-	v, ok := appConfig.Variables.Custom["videoAnaglyph3d"]
+	v, ok := c.Variables.Custom["videoAnaglyph3d"]
 	if !ok {
 		return false
 	}
-	b, _ := v.(bool)
-	return b
+	switch val := v.(type) {
+	case bool:
+		return val
+	case string:
+		s := strings.ToLower(strings.TrimSpace(val))
+		return s == "true" || s == "1" || s == "on"
+	case int:
+		return val != 0
+	case float64:
+		return val != 0
+	}
+	return false
 }
 
 // video3DLayout returns "sbs" for side-by-side, "ou" for over-under, or ""

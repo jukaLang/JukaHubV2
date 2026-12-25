@@ -2575,6 +2575,15 @@ func setBuildSections() []setSection {
 				},
 			},
 		},
+		{
+			ID: "anaglyph3d", Title: "3D", Glyph: "glasses",
+			Subtitle: "Red/cyan anaglyph view",
+			Rows: []setRow{
+				anaglyphSettingsRow(),
+				videoAnaglyphSettingsRow(),
+				anaglyphDepthSettingsRow(),
+			},
+		},
 	}
 }
 
