@@ -6,8 +6,6 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-const anaglyphOffset = 2
-
 const (
 	anaglyphKey         = "anaglyph3d"
 	machinesAnaglyphKey = "machinesAnaglyph3d"
@@ -298,8 +296,8 @@ func anaglyphDepthSettingsRow() setRow {
 			if c == nil {
 				return
 			}
-			if value != "slight" && value != "normal" && value != "strong" {
-				return
+			if value != "slight" && value != "strong" {
+				value = "normal"
 			}
 			if c.Variables.Custom == nil {
 				c.Variables.Custom = map[string]interface{}{}

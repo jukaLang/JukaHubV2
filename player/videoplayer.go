@@ -2595,14 +2595,21 @@ func drawVideoFrameAreaSized(renderer *sdl.Renderer, currentTex *sdl.Texture, vw
 				leftSrc = sdl.Rect{X: 0, Y: 0, W: vw, H: halfH}
 				rightSrc = sdl.Rect{X: 0, Y: halfH, W: vw, H: vh - halfH}
 			}
-			renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
+			// Add both eyes onto black. The blend mode belongs to the texture:
+			// the renderer's draw blend mode does not apply to Copy, so without
+			// this the right eye overwrites the left.
+			renderer.SetDrawColor(0, 0, 0, 255)
+			renderer.FillRect(&dst)
+			blend, blendErr := currentTex.GetBlendMode()
+			currentTex.SetBlendMode(sdl.BLENDMODE_ADD)
 			currentTex.SetColorMod(255, 0, 0)
 			renderer.Copy(currentTex, &leftSrc, &dst)
-			renderer.SetDrawBlendMode(sdl.BLENDMODE_ADD)
 			currentTex.SetColorMod(0, 255, 255)
 			renderer.Copy(currentTex, &rightSrc, &dst)
-			renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 			currentTex.SetColorMod(255, 255, 255)
+			if blendErr == nil {
+				currentTex.SetBlendMode(blend)
+			}
 			return
 		}
 		renderer.Copy(currentTex, src, &dst)

@@ -2345,10 +2345,8 @@ func main() {
 							if config.Variables.Custom == nil {
 								config.Variables.Custom = map[string]interface{}{}
 							}
-							enabled := true
-							if v, ok := config.Variables.Custom["videoAnaglyph3d"].(bool); ok {
-								enabled = !v
-							}
+							// Settings stores this switch as "true"/"false".
+							enabled := !videoAnaglyphEnabledIn(config)
 							config.Variables.Custom["videoAnaglyph3d"] = enabled
 							if enabled {
 								ShowToast("Video 3D anaglyph on (F8)", ToastKindInfo)

@@ -1131,12 +1131,13 @@ func (machinesScene) render(r *sdl.Renderer, c *Config) bool {
 	}
 	r.SetDrawColor(0, 0, 0, 255)
 	r.Clear()
-	eyeW := screenWidth - 2*anaglyphOffset
+	off := anaglyphOffsetForConfig(screenWidth, c)
+	eyeW := screenWidth - 2*off
 	if eyeW < 1 {
 		eyeW = 1
 	}
-	leftX := (screenWidth-eyeW)/2 - anaglyphOffset
-	rightX := (screenWidth-eyeW)/2 + anaglyphOffset
+	leftX := (screenWidth-eyeW)/2 - off
+	rightX := (screenWidth-eyeW)/2 + off
 	// Add both eyes onto black. The blend mode belongs to the texture: the
 	// renderer's draw blend mode does not apply to Copy, so without this the
 	// second eye overwrites the first.
