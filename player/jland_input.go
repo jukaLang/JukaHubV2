@@ -962,7 +962,9 @@ var (
 	jlandPadHints = []FooterHint{
 		{Button: "D-Pad", Label: "Move"}, {Button: "A", Label: "Jump"}, {Button: "Y", Label: "Mine"},
 		{Button: "X", Label: "Build"}, {Button: "L1/R1", Label: "Block"}, {Button: "B", Label: "Back"},
-		{Button: "R3", Label: "Blocks"}, {Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "L2", Label: "Discord chat"},
+		// Blocks has no hint: it is a stick click, which the handhelds lack
+		// (Start → Blocks… opens it there).
+		{Button: "Up/Down", Label: "Aim"}, {Button: "Start", Label: "Pause"}, {Button: "L2", Label: "Discord chat"},
 		{Button: "Hold L2", Label: "Hide chat"}, {Button: "R2", Label: "Session"},
 	}
 	jlandKeyHints = []FooterHint{

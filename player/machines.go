@@ -599,13 +599,15 @@ func machinesSimulate(ground float64) {
 	if len(machinesBodies) == 0 {
 		return
 	}
+	gx, gy := machinesGravityVector()
+	ax := gx + machinesWind
 	maxDisp := 0.0
 	for i := range machinesBodies {
 		b := &machinesBodies[i]
 		if !b.movable() {
 			continue
 		}
-		if d := math.Hypot(b.vx, b.vy+machinesGravity); d > maxDisp {
+		if d := math.Hypot(b.vx+ax, b.vy+gy); d > maxDisp {
 			maxDisp = d
 		}
 	}
@@ -624,7 +626,8 @@ func machinesSimulate(ground float64) {
 			if !b.movable() {
 				continue
 			}
-			b.vy += machinesGravity * sub
+			b.vx += ax * sub
+			b.vy += gy * sub
 			cx, cy := b.center()
 			b.setCenter(cx+b.vx*sub, cy+b.vy*sub)
 		}
@@ -644,7 +647,10 @@ func machinesSimulate(ground float64) {
 		if !b.movable() {
 			continue
 		}
-		b.vx *= 0.99
+		b.vx *= 1 - machinesDrag
+		// A fall keeps its speed in ordinary air; only thicker air than the
+		// default slows it.
+		b.vy *= 1 - math.Max(0, machinesDrag-0.01)
 		if math.Abs(b.vx) < 0.02 {
 			b.vx = 0
 		}
@@ -748,6 +754,9 @@ func machinesMovedSince() bool {
 // machinesNeedsFrames reports whether the sandbox still needs frames: a
 // pointer drag, held input, an AI request in flight or a moving body.
 func machinesNeedsFrames() bool {
+	if machinesPanelOpen {
+		return machinesAIBusy.Load()
+	}
 	if machinesDragIndex >= 0 || machinesHeldMove || machinesAIBusy.Load() {
 		return true
 	}
@@ -761,6 +770,13 @@ func machinesNeedsFrames() bool {
 // results and the fixed-step physics.
 func machinesUpdate(config *Config) {
 	machinesAIDrain()
+	if machinesPanelOpen {
+		// The settings panel freezes the scene and owns the input.
+		machinesMoving = false
+		machinesLastTick = 0
+		machinesAccumMS = 0
+		return
+	}
 	machinesPointerUpdate()
 	ground := machinesGround()
 	machinesFitAllInBounds(ground)
@@ -844,12 +860,14 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 	// dark rules instead of the fixed dark one.
 	renderer.SetDrawColor(ColorBackground.R, ColorBackground.G, ColorBackground.B, 255)
 	renderer.Clear()
-	renderer.SetDrawColor(ColorBorderSubtle.R, ColorBorderSubtle.G, ColorBorderSubtle.B, 255)
-	for x := int32(0); x <= int32(screenWidth); x += 40 {
-		renderer.DrawLine(x, 0, x, int32(screenHeight))
-	}
-	for y := int32(0); y <= int32(screenHeight); y += 40 {
-		renderer.DrawLine(0, y, int32(screenWidth), y)
+	if machinesShowGrid {
+		renderer.SetDrawColor(ColorBorderSubtle.R, ColorBorderSubtle.G, ColorBorderSubtle.B, 255)
+		for x := int32(0); x <= int32(screenWidth); x += 40 {
+			renderer.DrawLine(x, 0, x, int32(screenHeight))
+		}
+		for y := int32(0); y <= int32(screenHeight); y += 40 {
+			renderer.DrawLine(0, y, int32(screenWidth), y)
+		}
 	}
 	// Ground line.
 	renderer.SetDrawColor(ColorBorderDefault.R, ColorBorderDefault.G, ColorBorderDefault.B, 255)
@@ -925,6 +943,18 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			}
 		}
 	}
+	if machinesShowVectors {
+		ink := ColorTextPrimary()
+		renderer.SetDrawColor(ink.R, ink.G, ink.B, 255)
+		for i := range machinesBodies {
+			b := &machinesBodies[i]
+			if !b.movable() || (b.vx == 0 && b.vy == 0) {
+				continue
+			}
+			cx, cy := b.center()
+			renderer.DrawLine(int32(cx), int32(cy), int32(cx+b.vx*4), int32(cy+b.vy*4))
+		}
+	}
 	// Small HUD: state and controls summary.
 	if font, _ := getCachedFont(config, "small"); font != nil {
 		status := "Running"
@@ -935,7 +965,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		if machinesGravity == 0 {
 			grav = "Gravity off"
 		}
-		hud := status + "  |  " + grav + "  |  Bodies: " + strconv.Itoa(len(machinesBodies))
+		hud := status + "  |  " + machinesPresetLabel() + "  |  " + grav + "  |  Bodies: " + strconv.Itoa(len(machinesBodies))
 		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
 			b := machinesBodies[machinesSelected]
 			kind := "Ball"
@@ -948,15 +978,17 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			}
 			hud += "  |  Selected: " + kind + pin
 		}
-		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, 12)
+		// Below the header band, which is painted over the board's top.
+		hudY := headerBarHeight() + 6
+		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, hudY)
 		aiLine := "AI: " + machinesAIPrompt + "  (I: make it, O: next prompt)"
 		if machinesAIBusy.Load() {
 			aiLine = "AI: generating \"" + machinesAIPrompt + "\"…"
 		}
-		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, 12+int32(font.Height())+4)
+		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+int32(font.Height())+4)
 		// Control hints, wrapped on narrow widths.
-		hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  Del/X: delete  C: clear  R: reset  B: back\n" +
-			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Start reset  B back"
+		hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  M: settings  Del/X: delete  C: clear  R: reset  B: back\n" +
+			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Start reset  Select settings  B back"
 		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 		lh := int32(font.Height()) + 2
 		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
@@ -967,6 +999,9 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 	}
 	renderStatusBar(renderer, config)
 	renderFooter(renderer, config)
+	if machinesPanelOpen {
+		machinesDrawPanel(renderer, config)
+	}
 }
 
 // machinesOutlineRotatedBox outlines a rotated rectangle with scanline edges.
@@ -1012,10 +1047,12 @@ func machinesTogglePin() {
 
 func machinesToggleGravity() {
 	if machinesGravity == 0 {
-		machinesGravity = 0.5
+		machinesGravity = machinesGravityLast
 	} else {
+		machinesGravityLast = machinesGravity
 		machinesGravity = 0
 	}
+	machinesMarkCustom()
 }
 
 // machinesMoveSelected nudges the selected body: a velocity change while the
@@ -1073,7 +1110,7 @@ func machinesSpawn() {
 	cx := 80 + math.Mod(float64(n)*67, span)
 	cy := 80.0
 	b := machinesBody{color: machinesColorAt(n)}
-	if n%2 == 0 {
+	if machinesSpawnMode == 1 || (machinesSpawnMode == 0 && n%2 == 0) {
 		b.box = true
 		b.w, b.h = 50, 50
 	} else {
@@ -1549,12 +1586,18 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	// not repeat them.
 	if e.Repeat != 0 {
 		switch e.Keysym.Sym {
-		case sdl.K_p, sdl.K_g, sdl.K_r, sdl.K_c, sdl.K_f, sdl.K_i, sdl.K_o,
+		case sdl.K_p, sdl.K_g, sdl.K_r, sdl.K_c, sdl.K_f, sdl.K_i, sdl.K_o, sdl.K_m,
 			sdl.K_TAB, sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 			return true
 		}
 	}
+	if machinesPanelOpen {
+		machinesPanelKey(e)
+		return true
+	}
 	switch e.Keysym.Sym {
+	case sdl.K_m:
+		machinesOpenPanel()
 	case sdl.K_LEFT, sdl.K_a:
 		machinesMoveSelected(-4, 0)
 	case sdl.K_RIGHT, sdl.K_d:
@@ -1603,7 +1646,13 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return false
 	}
+	if machinesPanelOpen {
+		machinesPanelPad(e.Button)
+		return true
+	}
 	switch e.Button {
+	case sdl.CONTROLLER_BUTTON_BACK:
+		machinesOpenPanel()
 	case sdl.CONTROLLER_BUTTON_DPAD_LEFT:
 		machinesMoveSelected(-4, 0)
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
@@ -1628,7 +1677,7 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 		machinesToggleGravity()
 	case sdl.CONTROLLER_BUTTON_START:
 		machinesReset()
-	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
+	case sdl.CONTROLLER_BUTTON_B:
 		goBackScene(c)
 	default:
 		return false
