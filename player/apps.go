@@ -117,6 +117,9 @@ var deadAppPaths = map[string]bool{}
 // passes the live config, so a pruned config never lists an applet whose scene
 // it does not have.
 func builtinAppEntries(config *Config) []FileEntry {
+	if config != nil {
+		machinesEnsureScene(config)
+	}
 	entries := make([]FileEntry, 0, len(builtinApplets))
 	for _, a := range builtinApplets {
 		path := builtinScenePrefix + a.Scene

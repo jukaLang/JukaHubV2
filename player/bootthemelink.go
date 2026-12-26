@@ -194,5 +194,9 @@ func bootStyleStore(c *Config, value string) {
 		bootStyleThemeLinkSet(c, theme, value)
 		return
 	}
+	if console := bootStyleActiveConsole(c); console != "" && bootStyleLinkedForConsole(c, console) != "" {
+		bootStyleConsoleLinkSet(c, console, value)
+		return
+	}
 	setStoreString(c, bootStyleKey, value)
 }

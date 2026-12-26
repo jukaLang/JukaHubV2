@@ -384,7 +384,7 @@ void apak_compatRestoreGameSigaction(int sig);
 void apak_compatSigGuardEnable(void);
 
 static void crashReport(int sig, siginfo_t *si, void *ucp) {
-    char pcDesc[320] = "(unknown)", lrDesc[320] = "(unknown)", line[900];
+    char pcDesc[320] = "(unknown)", lrDesc[320] = "(unknown)", methodDesc[512] = "(none)", line[900];
     uintptr_t pc = 0, lr = 0;
     ucontext_t *uc = (ucontext_t *)ucp;
     int n;
@@ -397,6 +397,7 @@ static void crashReport(int sig, siginfo_t *si, void *ucp) {
 #endif
     apak_ldDescribeAddr((const void *)pc, pcDesc, sizeof pcDesc);
     apak_ldDescribeAddr((const void *)lr, lrDesc, sizeof lrDesc);
+    apak_dexvmCurrentMethod(methodDesc, sizeof methodDesc);
     /* ANDROIDPAK_BACKTRACE=1 asks for the C frames as well: a crash inside the
      * runtime (a null field read in a shim) has no Java frame to show. bionic's
      * <execinfo.h> declares backtrace() only from API 33 and this runtime
@@ -410,8 +411,8 @@ static void crashReport(int sig, siginfo_t *si, void *ucp) {
     }
 #endif
     n = snprintf(line, sizeof line,
-                 "[androidrt] crash: signal %d at pc 0x%llx (%s), lr 0x%llx (%s), fault address %p\n", sig,
-                 (unsigned long long)pc, pcDesc, (unsigned long long)lr, lrDesc, si ? si->si_addr : NULL);
+                 "[androidrt] crash: signal %d at pc 0x%llx (%s), lr 0x%llx (%s), fault address %p, method %s\n", sig,
+                 (unsigned long long)pc, pcDesc, (unsigned long long)lr, lrDesc, si ? si->si_addr : NULL, methodDesc);
 #if defined(__aarch64__)
     if (n > 0 && n < (int)sizeof line) {
         int m = snprintf(line + n, sizeof line - (size_t)n,

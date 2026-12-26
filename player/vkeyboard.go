@@ -391,6 +391,8 @@ func vkActionLabel() string {
 		return "Rename"
 	case synthAIVKTarget:
 		return "Create"
+	case machinesPromptVKTarget:
+		return "Generate"
 	case osPromptVKTarget:
 		// An everyday app's field names its own Done (osapps.go).
 		return osPromptActionLabel()
@@ -1005,6 +1007,8 @@ func vkCurrentText() string {
 		return jlandUI.relayInput
 	case synthAIVKTarget:
 		return synthAI.prompt
+	case machinesPromptVKTarget:
+		return machinesAIPrompt
 	}
 	return inputTextBuffer
 }
@@ -1039,6 +1043,8 @@ func vkSetText(text string, config *Config) {
 	case synthAIVKTarget:
 		// The prompt is edited live so the page behind the keyboard shows it.
 		synthAI.prompt = synthAITrimPrompt(text)
+	case machinesPromptVKTarget:
+		machinesAIPrompt = machinesTrimAIPrompt(text)
 	case vkTargetRA:
 		raPanel.input = text
 	case vkTargetMusic:
@@ -1200,6 +1206,8 @@ func vkMaxLen() int {
 		return notesVKMaxLen()
 	case synthAIVKTarget:
 		return synthAIMaxPromptLen
+	case machinesPromptVKTarget:
+		return machinesAIPromptMaxLen
 	}
 	return vkMaxTextLen
 }
@@ -1337,6 +1345,8 @@ func vkTitle() string {
 		return "INTERNET RELAY"
 	case synthAIVKTarget:
 		return "JUKAHUB AI"
+	case machinesPromptVKTarget:
+		return "MACHINES AI DESIGN"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "WEB API KEY"
@@ -1521,6 +1531,8 @@ func vkPlaceholder() string {
 		return "https://relay.example.com"
 	case synthAIVKTarget:
 		return "Warm lofi beat at 82 BPM in A minor"
+	case machinesPromptVKTarget:
+		return "a tower of 5 boxes and 2 balls"
 	case vkTargetRA:
 		if raPanel.edit == raEditAPIKey {
 			return "32 letters or digits"
@@ -3033,6 +3045,9 @@ func vkSubmit(config *Config, askAI bool) {
 		// The prompt stays as typed; Create starts the song.
 		vkCloseKeyboard()
 		synthAIInputSubmit(text)
+	case machinesPromptVKTarget:
+		vkCloseKeyboard()
+		machinesPromptSubmit(text)
 	case vkTargetMusic:
 		vkCloseKeyboard()
 		if !musicSearchPlay() {

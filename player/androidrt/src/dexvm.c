@@ -4076,6 +4076,16 @@ void apak_dexvmReport(void) {
             g_nclasses == 1 ? "" : "es", g_codeMethods, g_codeMethods == 1 ? "" : "s");
 }
 
+void apak_dexvmCurrentMethod(char *buf, size_t cap) {
+    const struct DexMethod *m = NULL;
+    if (cap == 0 || !buf) return;
+    if (g_depth > 0 && g_depth <= DEX_MAX_DEPTH) m = g_stackName[g_depth - 1];
+    if (m && m->owner && m->owner->name && m->name)
+        snprintf(buf, cap, "%s.%s%s", m->owner->name, m->name, m->sig ? m->sig : "");
+    else
+        snprintf(buf, cap, "(none)");
+}
+
 size_t apak_dexvmClassCount(void) { return (size_t)g_nclasses; }
 size_t apak_dexvmCodeCount(void) { return g_codeMethods; }
 

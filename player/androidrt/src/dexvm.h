@@ -97,6 +97,9 @@ void apak_dexvmActivityEvent(int event);
 /* The run's counters, one line to stderr (called at exit). */
 void apak_dexvmReport(void);
 void apak_dexvmTraceDump(void);
+/* Name of the interpreted method currently on top of the VM stack, or "?" when
+ * none. Written into buf; buf is always NUL-terminated when cap > 0. */
+void apak_dexvmCurrentMethod(char *buf, size_t cap);
 
 /* Classes read and methods with bytecode, for the runner's summary line. */
 size_t apak_dexvmClassCount(void);

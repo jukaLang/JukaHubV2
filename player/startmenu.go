@@ -267,6 +267,10 @@ func startMenuGroups(config *Config) []startMenuGroup {
 			})
 		}
 	}
+	// Machines (machines.go): the physics sandbox, also listed among the apps.
+	if config != nil && sceneIndexExact(config, machinesSceneName) >= 0 {
+		games = append(games, startMenuEntry{name: "Machines", icon: "M", scene: machinesSceneName, badge: "Built-in"})
+	}
 	// The recent games, each where it was left (gameswitcher.go).
 	if gameSwitcherEnabled(config) {
 		games = append(games, startMenuEntry{name: gameSwitcherEntryName, icon: "W", glyph: "games", action: func(c *Config) { gameSwitcherOpen(c) }})

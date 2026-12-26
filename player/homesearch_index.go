@@ -208,6 +208,8 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Plugins", where: "Settings", icon: "plugin", keys: "plugins extensions addons add ons mods", scene: "Plugins"},
 		{title: "Update and repair", where: "Settings", icon: "update", keys: "update upgrade patch repair version release reinstall", scene: "Patch"},
 		{title: "About", where: "Settings", icon: "info", keys: "about version credits license build", scene: "About"},
+		{title: "Quick start", where: "Help", icon: "info", keys: "manual help quick start getting started guide tutorial walkthrough basics controls how to use", open: helpOpenQuickStart},
+		{title: "Controls", where: "Help", icon: "gamepad", keys: "manual help controls buttons keys shortcuts gamepad pad keyboard reference", open: helpOpenControls},
 		{title: "Keyboard settings", where: "Settings", icon: "keyboard", keys: "keyboard languages layout typing suggestions autocorrect voice dictation", open: vkOpenSettings},
 		// The page itself (voiceshortcuts_ui.go), not Settings on its row: the
 		// row of the same name is pressed rather than focused (homeSearchScreens).

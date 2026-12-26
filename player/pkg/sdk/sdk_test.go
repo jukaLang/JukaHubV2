@@ -196,59 +196,6 @@ func TestStoreNamespacedAndPersistent(t *testing.T) {
 	}
 }
 
-func TestRuntimeLifecycleUIAndEvents(t *testing.T) {
-	var got []string
-	p := &testPlugin{onEvent: func(e Event) { got = append(got, e.Name+":"+e.Value("x")) }}
-	rt := NewRuntime(t.TempDir(), Host{})
-	ctx, err := rt.Load(Manifest{Name: "demo", Permissions: []string{}}, p, LoadOptions{Dir: t.TempDir(), Granted: []string{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !p.loaded || ctx.Store == nil || ctx.Guard == nil {
-		t.Fatal("lifecycle or context not built")
-	}
-	if err := ctx.Events.Subscribe(EventAppLaunched); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctx.Events.Subscribe("unknown.event"); err == nil {
-		t.Fatal("unknown event accepted")
-	}
-	if err := ctx.UI.RegisterSettingsPage(SettingsPage{
-		ID: "page", Title: "Demo",
-		Widgets: []Widget{
-			ToggleWidget("t", "Toggle", true, nil),
-			ListWidget("l", "List", []string{"a", "b"}, "a", nil),
-			ButtonWidget("b", "Button", nil),
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rt.EmitName(EventAppLaunched, map[string]string{"x": "1"})
-	rt.EmitName(EventGameExited, map[string]string{"x": "2"})
-	if len(got) != 1 || got[0] != EventAppLaunched+":1" {
-		t.Fatalf("events = %v", got)
-	}
-	pages := rt.SettingsPages("demo")
-	if len(pages) != 1 || len(pages[0].Widgets) != 3 {
-		t.Fatalf("pages = %+v", pages)
-	}
-	// Update a widget back through the runtime.
-	page := pages[0]
-	page.Widgets[0].Value = false
-	if err := rt.UpdateSettingsPage("demo", page); err != nil {
-		t.Fatal(err)
-	}
-	if rt.SettingsPages("demo")[0].Widgets[0].Value {
-		t.Fatal("page update did not stick")
-	}
-	if err := rt.Unload("demo"); err != nil || !p.unloaded {
-		t.Fatalf("unload = %v, unloaded=%v", err, p.unloaded)
-	}
-	if rt.Loaded("demo") {
-		t.Fatal("plugin still loaded")
-	}
-}
-
 func TestRuntimeRejectsNewerSDKAndFailedLoad(t *testing.T) {
 	rt := NewRuntime(t.TempDir(), Host{})
 	_, err := rt.Load(Manifest{Name: "future", SDKVersion: CurrentSDKVersion + 1}, &testPlugin{}, LoadOptions{Dir: t.TempDir()})

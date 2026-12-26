@@ -1238,6 +1238,10 @@ func footerHints(config *Config, scene SceneConfig) []FooterHint {
 	if hints, ok := battGraphFooterHints(scene.Name); ok {
 		return hints
 	}
+	// Machines names the sandbox's own controller bindings (machines_improve.go).
+	if hints, ok := machinesFooterHints(scene.Name); ok {
+		return hints
+	}
 	// The Artwork Manager: its console list, a console's games or a sheet (artmanager.go).
 	if hints, ok := artManagerFooterHints(config, scene.Name); ok {
 		return hints

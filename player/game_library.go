@@ -199,6 +199,7 @@ func buildGameLibraryWith(report romScanReport, artRoot string, playtimeSeconds 
 	// files when asked, never on a build (romorganize.go, JH-8V5CP8).
 	romOrganizeNoteScan(report.Games)
 	sortLibrarySystems(lib.Systems)
+	libraryApplyConsoleOrder(lib.Systems)
 	return lib
 }
 
@@ -802,6 +803,9 @@ func gameLaunchExec(launcher, name string, args []string) (*exec.Cmd, error) {
 // caller's toast (gameLaunchErrorToast) leaves it out. A launch that stops
 // within seconds gets the card from its diagnosis (gamediag.go).
 func launchLibraryGame(game libraryGame, launcher string) error {
+	// Remember the console behind this launch so the next boot can play its
+	// linked boot animation (bootconsolelink.go).
+	bootStyleConsoleOverrideSet(game.System)
 	rec := launchRecordForGame(game, launcher)
 	outer := launchAttempt
 	launchAttempt = rec

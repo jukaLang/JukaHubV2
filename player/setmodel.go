@@ -1699,6 +1699,8 @@ func setBuildSections() []setSection {
 					Detail: setStatic("Videos and music saved for offline"),
 					Open:   mediaOpenDownloads,
 				},
+				// Cap download bandwidth (downloadthrottle.go).
+				downloadSpeedLimitSettingsRow(),
 				{
 					ID: "videoSites", Label: "Video sites", Kind: setKindInfo,
 					Detail: setStatic("Sites yt-dlp is known to read. Links to other sites work too; this is just what JukaHub recognises for labels."),

@@ -300,8 +300,22 @@ func (s *bootStyleRun) animated() bool {
 // Someone who never picked a style but asked for the full boot on every start
 // (Startup animation → Full every time) asked for an animation, so they keep
 // the one that was the default when they asked.
-func bootStyleSetting(c *Config) string {
+func bootStyleSetting(c *Config, console ...string) string {
+	// Resolve the console in force: an explicit argument wins, otherwise the
+	// launch context / stored Custom key.
+	activeConsole := ""
+	if len(console) > 0 && strings.TrimSpace(console[0]) != "" {
+		activeConsole = strings.TrimSpace(console[0])
+	} else {
+		activeConsole = bootStyleActiveConsole(c)
+	}
 	if c != nil {
+		// A boot animation linked to the active console (bootconsolelink.go)
+		// wins over the global choice, so the console the game runs on gets
+		// its own style.
+		if linked := bootStyleLinkedForConsole(c, activeConsole); linked != "" {
+			return linked
+		}
 		// A boot animation linked to the active theme (bootthemelink.go)
 		// wins over the global choice.
 		if linked := bootStyleLinkedForTheme(c, bootStyleActiveTheme(c)); linked != "" {
@@ -391,8 +405,8 @@ func bootStyleJoin(set []string) string {
 
 // bootStyleSet is the styles a start may play: the one chosen, Surprise me's
 // three, or the ones picked; nothing for None.
-func bootStyleSet(c *Config) []string {
-	switch v := bootStyleSetting(c); v {
+func bootStyleSet(c *Config, console ...string) []string {
+	switch v := bootStyleSetting(c, console...); v {
 	case bootStyleNone:
 		return nil
 	case bootStyleRandom:
@@ -519,8 +533,8 @@ func bootStylePreviewDetail(c *Config) string {
 // or the ones picked) one at random but never the last start's, reduced
 // motion stills the moving ones, and none (which never reaches a boot:
 // bootOSPlanStartup skips it) plays as the still image.
-func bootStyleResolve(c *Config, motion, quick bool) bootStyleRun {
-	kind := bootStyleSetting(c)
+func bootStyleResolve(c *Config, motion, quick bool, console ...string) bootStyleRun {
+	kind := bootStyleSetting(c, console...)
 	switch set := bootStyleSet(c); {
 	case kind == bootStyleNone:
 		kind = bootStyleImage

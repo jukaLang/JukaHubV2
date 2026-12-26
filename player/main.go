@@ -768,8 +768,13 @@ func main() {
 	}()
 
 	// Initialize scene index early so logging and window setup can safely
-	// reference the first scene.
-	currentSceneIndex = 0
+	// reference the first scene. Prefer Home (Main) over whatever happens to
+	// be first in a (possibly reordered) config.
+	if idx := homeSceneIndex(config); idx >= 0 {
+		currentSceneIndex = idx
+	} else {
+		currentSceneIndex = 0
+	}
 	// "Open with JukaHub": a file association or shortcut can name a scene
 	// and/or a file to open on this start.
 	if openScene, openFile, err := parseOpenWithArgs(os.Args[1:]); err == nil {

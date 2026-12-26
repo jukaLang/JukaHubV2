@@ -910,9 +910,45 @@ func homeTabsJukaGames(c *Config) []homeTabItem {
 	return out
 }
 
+// homeTabsPinnedGames returns up to four pinned games as Home tiles.
+func homeTabsPinnedGames(c *Config) []homeTabItem {
+	gamePinMigrateOnce()
+	pinned := map[string]bool{}
+	for _, k := range libraryPinnedGames() {
+		pinned[k] = true
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	lib := homeTabsLibrary()
+	var pinnedGames []libraryGame
+	for _, sys := range lib.Systems {
+		for _, g := range sys.Games {
+			if pinned[g.ContentKey] {
+				pinnedGames = append(pinnedGames, g)
+			}
+		}
+	}
+	// Deterministic order: by title.
+	sort.Slice(pinnedGames, func(i, j int) bool {
+		return strings.ToLower(pinnedGames[i].Label()) < strings.ToLower(pinnedGames[j].Label())
+	})
+	if len(pinnedGames) > 4 {
+		pinnedGames = pinnedGames[:4]
+	}
+	out := make([]homeTabItem, 0, len(pinnedGames))
+	for _, g := range pinnedGames {
+		it := homeTabsGameItem(g)
+		it.Badge = "Pinned"
+		out = append(out, it)
+	}
+	return out
+}
+
 // homeTabsGamesItems is the Games tab (hometabs_model.go).
 func homeTabsGamesItems(c *Config) []homeTabItem {
-	out := homeTabsConsoles(c)
+	out := homeTabsPinnedGames(c)
+	out = append(out, homeTabsConsoles(c)...)
 	out = append(out, homeTabsJukaGames(c)...)
 	// Remote play, then the other places games come from, then the tools.
 	rows := []struct{ ref, sub string }{

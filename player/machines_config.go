@@ -27,8 +27,10 @@ var (
 	machinesGravityDir  = 0 // 0 down, 1 left, 2 up, 3 right
 	machinesGravityLast = 0.5
 	machinesSpawnMode   = 0 // 0 alternate, 1 box, 2 ball
+	machinesSpawnSize   = 1 // 0 small, 1 normal, 2 large
 	machinesShowGrid    = true
 	machinesShowVectors = false
+	machinesShowTrails  = true
 	machinesPreset      = 0
 	machinesPanelOpen   = false
 	machinesPanelRow    = 0
@@ -66,8 +68,16 @@ const (
 	machinesRowWind
 	machinesRowTime
 	machinesRowSpawn
+	machinesRowSize
 	machinesRowGrid
 	machinesRowVectors
+	machinesRowTrails
+	machinesRowLinkMode
+	machinesRowLink
+	machinesRowUndo
+	machinesRowShake
+	machinesRowSave
+	machinesRowLoad
 	machinesRowReset
 	machinesRowCount
 )
@@ -84,8 +94,11 @@ func machinesConfigDefaults() {
 	machinesTimeScale = 1
 	machinesGravityDir = 0
 	machinesSpawnMode = 0
+	machinesSpawnSize = 1
 	machinesShowGrid = true
 	machinesShowVectors = false
+	machinesShowTrails = true
+	machinesLinkMode = machinesLinkSpring
 	machinesPreset = 0
 }
 
@@ -162,6 +175,17 @@ func machinesSpawnModeName(mode int) string {
 	}
 }
 
+func machinesSpawnSizeName(size int) string {
+	switch size {
+	case 0:
+		return "Small"
+	case 2:
+		return "Large"
+	default:
+		return "Normal"
+	}
+}
+
 func machinesRoundTo(v, step float64) float64 {
 	if step <= 0 {
 		return v
@@ -194,10 +218,26 @@ func machinesPanelLabel(row int) string {
 		return "Time speed"
 	case machinesRowSpawn:
 		return "New body"
+	case machinesRowSize:
+		return "Body size"
 	case machinesRowGrid:
 		return "Grid"
 	case machinesRowVectors:
 		return "Velocity arrows"
+	case machinesRowTrails:
+		return "Motion trails"
+	case machinesRowLinkMode:
+		return "Link type"
+	case machinesRowLink:
+		return "Connect nearest link"
+	case machinesRowUndo:
+		return "Undo last change"
+	case machinesRowShake:
+		return "Shake the board"
+	case machinesRowSave:
+		return "Save scene"
+	case machinesRowLoad:
+		return "Load scene"
 	case machinesRowReset:
 		return "Reset to Earth defaults"
 	}
@@ -227,16 +267,22 @@ func machinesPanelValue(row int) string {
 		return fmt.Sprintf("%.2f×", machinesTimeScale)
 	case machinesRowSpawn:
 		return machinesSpawnModeName(machinesSpawnMode)
-	case machinesRowGrid, machinesRowVectors:
+	case machinesRowSize:
+		return machinesSpawnSizeName(machinesSpawnSize)
+	case machinesRowGrid, machinesRowVectors, machinesRowTrails:
 		on := machinesShowGrid
 		if row == machinesRowVectors {
 			on = machinesShowVectors
+		} else if row == machinesRowTrails {
+			on = machinesShowTrails
 		}
 		if on {
 			return "On"
 		}
 		return "Off"
-	case machinesRowReset:
+	case machinesRowLinkMode:
+		return machinesLinkModeName(machinesLinkMode)
+	case machinesRowLink, machinesRowUndo, machinesRowShake, machinesRowSave, machinesRowLoad, machinesRowReset:
 		return "Enter / A"
 	}
 	return ""
@@ -318,11 +364,52 @@ func machinesPanelAdjust(row, dir int) bool {
 	case machinesRowSpawn:
 		machinesSpawnMode = ((machinesSpawnMode+dir)%3 + 3) % 3
 		return true
+	case machinesRowSize:
+		machinesSpawnSize = clampInt(machinesSpawnSize+dir, 0, 2)
+		return true
 	case machinesRowGrid:
 		machinesShowGrid = !machinesShowGrid
 		return true
 	case machinesRowVectors:
 		machinesShowVectors = !machinesShowVectors
+		return true
+	case machinesRowTrails:
+		machinesShowTrails = !machinesShowTrails
+		if !machinesShowTrails {
+			for i := range machinesBodies {
+				machinesBodies[i].trail.clear()
+			}
+		}
+		return true
+	case machinesRowLinkMode:
+		machinesLinkMode = 1 - machinesLinkMode
+		return true
+	case machinesRowLink:
+		machinesClosePanel()
+		machinesLinkSelected(machinesLinkMode == machinesLinkRope)
+		return true
+	case machinesRowUndo:
+		if !machinesUndo() {
+			ShowToast("Nothing to undo", ToastKindInfo)
+		}
+		return true
+	case machinesRowShake:
+		machinesClosePanel()
+		machinesShake()
+		return true
+	case machinesRowSave:
+		if machinesSaveScene(appConfig) {
+			ShowToast("Machines scene saved", ToastKindInfo)
+		} else {
+			ShowToast("No config to save the scene to", ToastKindInfo)
+		}
+		return true
+	case machinesRowLoad:
+		if machinesLoadScene(appConfig) {
+			ShowToast("Machines scene loaded", ToastKindInfo)
+		} else {
+			ShowToast("No saved Machines scene yet", ToastKindInfo)
+		}
 		return true
 	case machinesRowReset:
 		machinesConfigDefaults()
@@ -390,7 +477,7 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 	hintH := int32(font.Height()) + 10
 	rowH := int32(34)
 	if fit := (int32(screenHeight) - 24 - titleH - hintH - 12) / int32(rows); fit < rowH {
-		rowH = max(int32(20), fit)
+		rowH = max(int32(16), fit)
 	}
 	panelW := min(int32(560), int32(screenWidth)-24)
 	panelH := titleH + int32(rows)*rowH + hintH + 12
@@ -434,7 +521,7 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 		renderText(r, config, font, value, valueColor, rx+rw-vw-10, ty)
 	}
 
-	hint := "W/S row · A/D change · Enter activate · M/Esc close   |   Pad: D-Pad, A change, X reset, B close"
+	hint := "W/S row · A/D change · Enter activate · F5 save · F9 load · M/Esc close   |   Pad: D-Pad, A change, X reset, B close"
 	if int32(len(hint))*fontH/2 > panelW-20 {
 		hint = "Up/Down row · Left/Right change · B close"
 	}

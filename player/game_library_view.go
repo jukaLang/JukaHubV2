@@ -455,7 +455,8 @@ func libraryGamePinned(key string) bool {
 	return libraryViewStore.data.Games[key].Pinned
 }
 
-// libraryPinnedGames returns the keys of all pinned games, in storage order.
+// libraryPinnedGames returns the keys of all pinned games, sorted for a
+// deterministic order (callers re-sort by title where they have it).
 func libraryPinnedGames() []string {
 	libraryViewStore.mu.Lock()
 	defer libraryViewStore.mu.Unlock()
@@ -466,6 +467,7 @@ func libraryPinnedGames() []string {
 			out = append(out, key)
 		}
 	}
+	sort.Strings(out)
 	return out
 }
 
@@ -664,6 +666,28 @@ func libraryConsoleOrder() []string {
 	out := make([]string, len(libraryViewStore.data.ConsoleOrder))
 	copy(out, libraryViewStore.data.ConsoleOrder)
 	return out
+}
+
+// libraryApplyConsoleOrder reorders a system list in place to follow the saved
+// console order; consoles not in the saved list keep their sorted position
+// after the saved ones.
+func libraryApplyConsoleOrder(systems []librarySystem) {
+	order := libraryConsoleOrder()
+	if len(order) == 0 {
+		return
+	}
+	rank := map[string]int{}
+	for i, name := range order {
+		rank[strings.ToLower(libraryCleanConsoleName(name))] = i
+	}
+	sort.SliceStable(systems, func(i, j int) bool {
+		ri, iok := rank[strings.ToLower(libraryCleanConsoleName(systems[i].Name))]
+		rj, jok := rank[strings.ToLower(libraryCleanConsoleName(systems[j].Name))]
+		if iok && jok {
+			return ri < rj
+		}
+		return iok && !jok
+	})
 }
 
 // setLibraryConsoleOrder stores the user's preferred console order.
@@ -1022,9 +1046,9 @@ func toggleGameFinished() {
 	next := !libraryGameFinished(game.ContentKey)
 	setLibraryGameFinished(game.ContentKey, next)
 	if next {
-		ShowToast(game.Label()+" marked finished", ToastKindSuccess)
+		ShowToast("Finished", ToastKindSuccess)
 	} else {
-		ShowToast(game.Label()+" unmarked", ToastKindInfo)
+		ShowToast("Not finished", ToastKindInfo)
 	}
 }
 

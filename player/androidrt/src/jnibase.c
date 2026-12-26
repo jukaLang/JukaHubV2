@@ -9767,6 +9767,19 @@ IMPL(net_empty) { RETS(""); }
 IMPL(net_activeInfo) { RETO(keep(&g_networkInfo, "android/net/NetworkInfo")); }
 IMPL(net_activeNetwork) { RETO(apak_jniNewInstance("android/net/Network")); }
 IMPL(net_connected) { RETZ(apak_jniNetworkUp()); }
+
+/* Real method tables for the four formerly-stub classes (corpus scan). */
+IMPL(dpd_init_ctx_lis_iii) { (void)c; }
+IMPL(dpd_init_ctx_i_lis_iii) { (void)c; }
+IMPL(dpd_getDatePicker) { RETO(apak_jniNewInstance("android/widget/DatePicker")); }
+IMPL(dpd_onCreate) { (void)c; }
+IMPL(net_bindSocket) { (void)c; }
+IMPL(net_getAllByName) { RETO(apak_jniNewArray('L', 0, "java/net/InetAddress")); }
+IMPL(net_getSocketFactory) { RETO(apak_jniNewInstance("javax/net/SocketFactory")); }
+IMPL(cipher_init) { (void)c; }
+IMPL(cipher_engineDoFinal_bb) { RETI(0); }
+IMPL(dh_init) { (void)c; }
+IMPL(dh_endDocument) { (void)c; }
 IMPL(net_type) { RETI(apak_jniNetworkUp() ? 1 : -1); } /* TYPE_WIFI : TYPE_NONE */
 IMPL(net_typeName) { RETS(apak_jniNetworkUp() ? "WIFI" : "none"); }
 /* PowerManager / WakeLock: the run keeps the screen on, so a wake lock has
@@ -45404,6 +45417,32 @@ static const ApakJMethodDef kDialog[] = {
     M("onBackPressed", "()V", dlg_backPressed), M("setContentView", "(Landroid/view/View;)V", obj_noop),
     END,
 };
+static const ApakJMethodDef kDatePickerDialog[] = {
+    M("<init>", "(Landroid/content/Context;Landroid/app/DatePickerDialog$OnDateSetListener;III)V", dpd_init_ctx_lis_iii),
+    M("<init>", "(Landroid/content/Context;ILandroid/app/DatePickerDialog$OnDateSetListener;III)V", dpd_init_ctx_i_lis_iii),
+    M("getDatePicker", "()Landroid/widget/DatePicker;", dpd_getDatePicker),
+    M("onCreate", "(Landroid/os/Bundle;)V", dpd_onCreate),
+    END,
+};
+static const ApakJMethodDef kNetwork[] = {
+    M("<init>", "()V", obj_noop),
+    M("bindSocket", "(Ljava/net/DatagramSocket;)V", net_bindSocket),
+    M("getAllByName", "(Ljava/lang/String;)[Ljava/net/InetAddress;", net_getAllByName),
+    M("getSocketFactory", "()Ljavax/net/SocketFactory;", net_getSocketFactory),
+    M("getType", "()I", net_type),
+    M("getTypeName", "()Ljava/lang/String;", net_typeName),
+    END,
+};
+static const ApakJMethodDef kCipherSpi[] = {
+    M("<init>", "()V", cipher_init),
+    M("engineDoFinal", "(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I", cipher_engineDoFinal_bb),
+    END,
+};
+static const ApakJMethodDef kDefaultHandler[] = {
+    M("<init>", "()V", dh_init),
+    M("endDocument", "()V", dh_endDocument),
+    END,
+};
 static const ApakJMethodDef kAlertDialog[] = {
     M("<init>", "(Landroid/content/Context;)V", dlg_init),
     M("onCreate", "(Landroid/os/Bundle;)V", obj_noop),
@@ -47621,10 +47660,10 @@ static const ApakJClassDef kBase[] = {
     { "android/app/AlertDialog", "android/app/Dialog", kAlertDialog, NULL },
     { "android/app/Dialog", "java/lang/Object", kDialog, NULL },
     { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
-    { "android/app/DatePickerDialog", "android/app/AlertDialog", kObject, NULL },
-    { "javax/crypto/CipherSpi", "java/lang/Object", kObject, NULL },
-    { "android/net/Network", "java/lang/Object", kObject, NULL },
-    { "org/xml/sax/helpers/DefaultHandler", "java/lang/Object", kObject, NULL },
+    { "android/app/DatePickerDialog", "android/app/AlertDialog", kDatePickerDialog, NULL },
+    { "javax/crypto/CipherSpi", "java/lang/Object", kCipherSpi, NULL },
+    { "android/net/Network", "java/lang/Object", kNetwork, NULL },
+    { "org/xml/sax/helpers/DefaultHandler", "java/lang/Object", kDefaultHandler, NULL },
     { "android/widget/Toast", "java/lang/Object", kObject, NULL },
     { "android/widget/PopupWindow", "java/lang/Object", kObject, NULL },
     { "android/widget/ListView", "android/widget/AbsListView", kListView, NULL },
@@ -47954,10 +47993,10 @@ static const ApakJClassDef kBase[] = {
     { "android/app/AlertDialog", "android/app/Dialog", kAlertDialog, NULL },
     { "android/app/Dialog", "java/lang/Object", kDialog, NULL },
     { "android/app/ProgressDialog", "android/app/AlertDialog", kProgressDialog, NULL },
-    { "android/app/DatePickerDialog", "android/app/AlertDialog", kObject, NULL },
-    { "javax/crypto/CipherSpi", "java/lang/Object", kObject, NULL },
-    { "android/net/Network", "java/lang/Object", kObject, NULL },
-    { "org/xml/sax/helpers/DefaultHandler", "java/lang/Object", kObject, NULL },
+    { "android/app/DatePickerDialog", "android/app/AlertDialog", kDatePickerDialog, NULL },
+    { "javax/crypto/CipherSpi", "java/lang/Object", kCipherSpi, NULL },
+    { "android/net/Network", "java/lang/Object", kNetwork, NULL },
+    { "org/xml/sax/helpers/DefaultHandler", "java/lang/Object", kDefaultHandler, NULL },
     { "android/app/Activity", "android/content/ContextThemeWrapper", kObject, NULL },
     { "android/app/Application", "android/content/Context", kObject, NULL },
     { "android/app/Service", "android/content/ContextWrapper", kService, NULL },

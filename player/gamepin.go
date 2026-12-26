@@ -29,6 +29,7 @@ package main
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -49,13 +50,44 @@ func gamePinPathOf(ref string) string {
 	return strings.TrimSpace(ref[len(homeTabRefGame):])
 }
 
-// gamePinned reports whether the game at path is on Home's tile list.
-// Render thread (homeTilesCurrent).
+// gamePinMigrateOnce moves the older path-based pins (homeTiles game refs)
+// into the content-keyed library pinned field once, so the library becomes
+// the single source of truth. Render thread.
+var gamePinMigrated bool
+
+func gamePinMigrateOnce() {
+	if gamePinMigrated {
+		return
+	}
+	gamePinMigrated = true
+	c := appConfig
+	if c == nil {
+		return
+	}
+	for _, t := range homeTilesCurrent(c) {
+		path := gamePinPathOf(t.Ref)
+		if strings.TrimSpace(path) == "" {
+			continue
+		}
+		key := libraryContentKey(path)
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		if !libraryGamePinned(key) {
+			setLibraryGamePinned(key, true)
+		}
+	}
+}
+
+// gamePinned reports whether the game at path is pinned to a Home row. The
+// content-keyed library pinned field is the source of truth.
 func gamePinned(c *Config, path string) bool {
-	if c == nil || strings.TrimSpace(path) == "" {
+	path = strings.TrimSpace(path)
+	if path == "" {
 		return false
 	}
-	return homeTilesIndex(homeTilesCurrent(c), gamePinRef(path)) >= 0
+	gamePinMigrateOnce()
+	return libraryGamePinned(libraryContentKey(path))
 }
 
 // gamePinWhere is the second half of the pin toast: where the pinned game
@@ -71,35 +103,46 @@ func gamePinWhere(c *Config) string {
 }
 
 // gamePinSet pins (on) or unpins the game at path, titled title for the
-// toast. A new pin goes to the end of the tile list at one cell.
+// toast. The content-keyed library pinned field is the source of truth; the
+// Home tile list is kept in sync for the Carousel and Widgets layouts.
 func gamePinSet(c *Config, path, title string, on bool) {
 	path = strings.TrimSpace(path)
+	if c == nil {
+		c = appConfig
+	}
 	if c == nil || path == "" {
 		return
 	}
 	if strings.TrimSpace(title) == "" {
 		title = gameDisplayTitle(path)
 	}
+	gamePinMigrateOnce()
+	key := libraryContentKey(path)
 	ref := gamePinRef(path)
 	cur := homeTilesCurrent(c)
 	at := homeTilesIndex(cur, ref)
-	if on == (at >= 0) {
+	onTile := at >= 0
+	// Already in the desired state in both stores.
+	if on == onTile && (key == "" || on == libraryGamePinned(key)) {
 		if on {
 			ShowToast(title+" is already pinned · "+gamePinWhere(c), ToastKindInfo)
 		}
 		return
 	}
-	next := make([]homeTile, 0, len(cur)+1)
-	if on {
-		if len(cur) >= homeTilesMax {
-			ShowToast("Home is full · remove a tile in Edit Home first", ToastKindWarning)
-			return
-		}
-		next = append(append(next, cur...), homeTile{Ref: ref, Size: homeTileDefaultSize(ref)})
-	} else {
-		next = append(append(next, cur[:at]...), cur[at+1:]...)
+	if on && !onTile && len(cur) >= homeTilesMax {
+		ShowToast("Home is full · remove a tile in Edit Home first", ToastKindWarning)
+		return
 	}
-	homeTilesSet(c, next)
+	if key != "" {
+		setLibraryGamePinned(key, on)
+	}
+	if on && !onTile {
+		next := append(append([]homeTile{}, cur...), homeTile{Ref: ref, Size: homeTileDefaultSize(ref)})
+		homeTilesSet(c, next)
+	} else if !on && onTile {
+		next := append(append([]homeTile{}, cur[:at]...), cur[at+1:]...)
+		homeTilesSet(c, next)
+	}
 	homeTabsTouch()
 	gamePinForget(path)
 	if on {
@@ -112,8 +155,11 @@ func gamePinSet(c *Config, path, title string, on bool) {
 
 // gamePinRepath moves a pin to a renamed file (newPath) or drops it (newPath
 // ""): game_rename.go and game_delete.go call it with their other records.
+// The content-keyed library pinned field follows the cartridge's bytes, so it
+// needs no move; only the Home tile ref (path-based) is updated.
 // Render thread.
 func gamePinRepath(oldPath, newPath string) {
+	gamePinMigrateOnce()
 	c := appConfig
 	if c == nil || strings.TrimSpace(oldPath) == "" {
 		return
@@ -239,19 +285,39 @@ func gamePinPlay(c *Config, path string) {
 }
 
 // gamePinTabItems are the pinned games as the Tabs Home's Main tab shows
-// with them, in the tile list's order.
+// with them, sorted by title so the selection is deterministic.
 func gamePinTabItems(c *Config) []homeTabItem {
+	if c == nil {
+		c = appConfig
+	}
 	if c == nil {
 		return nil
 	}
-	var out []homeTabItem
-	for _, t := range homeTilesCurrent(c) {
-		path := gamePinPathOf(t.Ref)
-		if path == "" {
-			continue
+	gamePinMigrateOnce()
+	pinned := map[string]bool{}
+	for _, k := range libraryPinnedGames() {
+		pinned[k] = true
+	}
+	if len(pinned) == 0 {
+		return nil
+	}
+	lib := homeTabsLibrary()
+	var pinnedGames []libraryGame
+	for _, sys := range lib.Systems {
+		for _, g := range sys.Games {
+			if pinned[g.ContentKey] {
+				pinnedGames = append(pinnedGames, g)
+			}
 		}
+	}
+	sort.Slice(pinnedGames, func(i, j int) bool {
+		return strings.ToLower(pinnedGames[i].Label()) < strings.ToLower(pinnedGames[j].Label())
+	})
+	var out []homeTabItem
+	for _, g := range pinnedGames {
+		path := g.Path
 		info := gamePinLookup(path)
-		ref := t.Ref
+		ref := gamePinRef(path)
 		it := homeTabItem{
 			Key: ref, Ref: ref, Title: info.title, Sub: info.sub, Glyph: info.glyph,
 			Badge: "Pinned", Dim: !info.ok,

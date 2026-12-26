@@ -34,6 +34,7 @@ const (
 	glmHidden
 	glmPlayNext
 	glmLook
+	glmConsoleOrder
 )
 
 // gameLibMenuRow is a row as drawn: its action, its title, a line about it,
@@ -90,6 +91,10 @@ func gameLibMenuRows() []gameLibMenuRow {
 		gameLibMenuRow{id: glmAudit, title: "Audit the library (DAT)", detail: "No-Intro/Redump: missing games, bad dumps, duplicates, renames"},
 		gameLibMenuRow{id: glmJournal, title: "Play Journal", detail: "Sessions, statuses, most-played and your year in games"},
 		nextUp)
+	if len(buildConsoleOrder()) >= 2 {
+		rows = append(rows, gameLibMenuRow{id: glmConsoleOrder, title: "Console order…",
+			detail: "Reorder the consoles in the library"})
+	}
 	if n := hiddenItemsCount(); n > 0 {
 		rows = append(rows, gameLibMenuRow{id: glmHidden, title: "Hidden games and consoles…",
 			detail: pluralizeCount(n, "hidden item", "hidden items") + " · unhide one or all"})
@@ -205,6 +210,8 @@ func gameLibMenuChoose(i int) {
 		openCommunityPanel(appConfig, communityPageJournal)
 	case glmHidden:
 		openHiddenItemsManager()
+	case glmConsoleOrder:
+		openConsoleOrder()
 	case glmPlayNext:
 		openPlayNextManager()
 	case glmLook:

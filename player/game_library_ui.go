@@ -903,6 +903,9 @@ func handleGameLibraryKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if hiddenItemsUI.open {
 		return handleHiddenItemsKey(e)
 	}
+	if consoleOrderUI.open {
+		return handleConsoleOrderKey(e)
+	}
 	if playNextUI.open {
 		return handlePlayNextKey(e)
 	}
@@ -984,6 +987,9 @@ func ctrlGameLibrary(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if hiddenItemsUI.open {
 		return ctrlHiddenItems(e)
 	}
+	if consoleOrderUI.open {
+		return ctrlConsoleOrder(e)
+	}
 	if playNextUI.open {
 		return ctrlPlayNext(e)
 	}
@@ -1059,6 +1065,9 @@ func handleGameLibraryMouse(mx, my int32, config *Config) bool {
 	}
 	if hiddenItemsUI.open {
 		return handleHiddenItemsMouse(mx, my)
+	}
+	if consoleOrderUI.open {
+		return handleConsoleOrderMouse(mx, my)
 	}
 	if playNextUI.open {
 		return handlePlayNextMouse(mx, my)
@@ -2137,6 +2146,7 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	gmetaRender(renderer, config)
 	renderGameLibMenu(renderer, config)
 	renderHiddenItemsManager(renderer, config)
+	renderConsoleOrder(renderer, config)
 	renderPlayNextManager(renderer, config)
 	renderGameRandomPicker(renderer, config)
 	renderGameOptionsPanel(renderer, config)

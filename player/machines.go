@@ -53,6 +53,7 @@ type machinesBody struct {
 	// kinematic: it pushes others but collisions cannot move it.
 	held  bool
 	color sdl.Color
+	trail machinesTrail
 }
 
 var machinesBodies []machinesBody
@@ -62,11 +63,15 @@ var machinesSelected int
 var machinesAIPrompt = "a tower of 5 boxes and 2 balls"
 var machinesAIPrompts = []string{
 	"a tower of 5 boxes and 2 balls",
+	"a pyramid of 6 boxes",
+	"an arch of 4 boxes and 2 balls",
+	"a bridge of 7 boxes",
 	"a wall of 6 boxes",
 	"4 boxes and 4 balls",
 	"a stack of 8 boxes",
 }
 var machinesAIPromptIndex int
+var machinesLastAIPrompt = machinesAIPrompt
 var machinesPaused bool
 var machinesGravity = 0.5
 var machinesRest = 0.25
@@ -90,9 +95,10 @@ var (
 var (
 	machinesLastTick uint64
 	machinesAccumMS  float64
-	machinesMoving   bool
-	machinesHeldMove bool
-	machinesPrevPos  []float64
+	machinesMoving    bool
+	machinesHeldMove  bool
+	machinesHeldRotate bool
+	machinesPrevPos   []float64
 )
 
 // machinesPalette is the colour rotation for spawned and generated bodies.
@@ -124,7 +130,11 @@ func machinesGround() float64 {
 }
 
 func machinesClear() {
+	if len(machinesBodies) > 0 {
+		machinesPushUndo()
+	}
 	machinesBodies = nil
+	machinesJoints = nil
 	machinesSelected = 0
 	machinesDragIndex = -1
 	machinesMouseLeft = false
@@ -192,11 +202,20 @@ func (b *machinesBody) movable() bool {
 	return !b.pinned && !b.held
 }
 
+// invMass is inverse mass: heavier (larger) bodies push lighter ones around
+// instead of bouncing off them as equals. 2500 px² (a 50×50 box) is mass 1.
 func (b *machinesBody) invMass() float64 {
 	if !b.movable() {
 		return 0
 	}
-	return 1
+	area := math.Pi * b.r * b.r
+	if b.box {
+		area = b.w * b.h
+	}
+	if area < 100 {
+		area = 100
+	}
+	return machinesClampFloat(2500/area, 0.2, 4)
 }
 
 // contains reports whether a point in scene space is on the body.
@@ -348,7 +367,9 @@ func machinesClampBody(b *machinesBody, ground float64) {
 		}
 	}
 	if hitGround && canMove {
-		b.vx *= 0.94
+		// Ground friction slows sliding: ice keeps a rolling body going,
+		// high friction stops it quickly.
+		b.vx *= math.Max(0, 1-machinesFriction*1.5)
 		if math.Abs(b.vx) < 0.03 {
 			b.vx = 0
 		}
@@ -631,6 +652,7 @@ func machinesSimulate(ground float64) {
 			cx, cy := b.center()
 			b.setCenter(cx+b.vx*sub, cy+b.vy*sub)
 		}
+		machinesSolveJoints(sub)
 		for iter := 0; iter < machinesIterations; iter++ {
 			for i := 0; i < len(machinesBodies); i++ {
 				for j := i + 1; j < len(machinesBodies); j++ {
@@ -658,6 +680,7 @@ func machinesSimulate(ground float64) {
 			b.vy = 0
 		}
 	}
+	machinesRecordTrails()
 }
 
 // machinesSanitize recovers any body that picked up a non-finite value, so a
@@ -683,7 +706,7 @@ func machinesSanitize() {
 // keeps moving while the key or D-pad is held. While paused the same input
 // places the selected body directly, which makes pause an editing mode.
 func machinesPollHeld(config *Config) {
-	dx, dy := 0.0, 0.0
+	dx, dy, rot := 0.0, 0.0, 0.0
 	if !virtualKeyboardActive {
 		keys := sdl.GetKeyboardState()
 		if len(keys) > int(sdl.SCANCODE_UP) {
@@ -698,6 +721,12 @@ func machinesPollHeld(config *Config) {
 			}
 			if keys[sdl.SCANCODE_DOWN] != 0 || keys[sdl.SCANCODE_S] != 0 {
 				dy = 1
+			}
+			if keys[sdl.SCANCODE_Q] != 0 {
+				rot -= 1
+			}
+			if keys[sdl.SCANCODE_E] != 0 {
+				rot += 1
 			}
 		}
 		if pad := gameController; pad != nil {
@@ -714,10 +743,20 @@ func machinesPollHeld(config *Config) {
 			if held[sdl.CONTROLLER_BUTTON_DPAD_DOWN] {
 				dy = 1
 			}
+			if held[sdl.CONTROLLER_BUTTON_LEFTSHOULDER] {
+				rot -= 1
+			}
+			if held[sdl.CONTROLLER_BUTTON_RIGHTSHOULDER] {
+				rot += 1
+			}
 		}
 	}
 	valid := machinesSelected >= 0 && machinesSelected < len(machinesBodies)
 	machinesHeldMove = (dx != 0 || dy != 0) && valid
+	machinesHeldRotate = rot != 0 && valid
+	if machinesHeldRotate {
+		machinesRotateSelected(rot * 0.05)
+	}
 	if !machinesHeldMove {
 		return
 	}
@@ -757,7 +796,7 @@ func machinesNeedsFrames() bool {
 	if machinesPanelOpen {
 		return machinesAIBusy.Load()
 	}
-	if machinesDragIndex >= 0 || machinesHeldMove || machinesAIBusy.Load() {
+	if machinesDragIndex >= 0 || machinesHeldMove || machinesHeldRotate || machinesAIBusy.Load() {
 		return true
 	}
 	if machinesPaused {
@@ -789,13 +828,20 @@ func machinesUpdate(config *Config) {
 		return
 	}
 	machinesRecordPositions()
-	now := sdl.GetTicks64()
+	machinesAdvance(sdl.GetTicks64(), ground)
+	machinesMoving = machinesMovedSince()
+}
+
+// machinesAdvance converts elapsed wall-clock milliseconds into fixed physics
+// steps at the configured time scale. Slow motion consumes less of the clock
+// and fast forward more, while the catch-up cap keeps long stalls bounded.
+func machinesAdvance(now uint64, ground float64) {
 	switch {
 	case machinesLastTick == 0 || now <= machinesLastTick:
 		machinesLastTick = now
 		machinesSimulate(ground)
 	default:
-		machinesAccumMS += float64(now - machinesLastTick)
+		machinesAccumMS += float64(now-machinesLastTick) * machinesTimeScale
 		machinesLastTick = now
 		if machinesAccumMS > machinesMaxCatchUpMS {
 			machinesAccumMS = machinesMaxCatchUpMS
@@ -806,7 +852,6 @@ func machinesUpdate(config *Config) {
 		}
 	}
 	machinesSanitize()
-	machinesMoving = machinesMovedSince()
 }
 
 func machinesDrawCircle(renderer *sdl.Renderer, cx, cy int32, r int32) {
@@ -883,6 +928,8 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		}
 	}
 
+	machinesDrawJoints(renderer)
+	machinesDrawTrails(renderer)
 	for i := range machinesBodies {
 		b := machinesBodies[i]
 		if i == machinesSelected {
@@ -966,6 +1013,9 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 			grav = "Gravity off"
 		}
 		hud := status + "  |  " + machinesPresetLabel() + "  |  " + grav + "  |  Bodies: " + strconv.Itoa(len(machinesBodies))
+		if len(machinesJoints) > 0 {
+			hud += "  |  Links: " + strconv.Itoa(len(machinesJoints))
+		}
 		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) {
 			b := machinesBodies[machinesSelected]
 			kind := "Ball"
@@ -987,8 +1037,8 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		}
 		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+int32(font.Height())+4)
 		// Control hints, wrapped on narrow widths.
-		hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  M: settings  Del/X: delete  C: clear  R: reset  B: back\n" +
-			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Start reset  Select settings  B back"
+		hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  V: duplicate  J/U: link/unlink  T: custom AI prompt  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  Z: undo  K: shake  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  B: back\n" +
+			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
 		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 		lh := int32(font.Height()) + 2
 		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
@@ -1082,7 +1132,9 @@ func machinesDeleteSelected() bool {
 		return false
 	}
 	idx := machinesSelected
+	machinesPushUndo()
 	machinesBodies = append(machinesBodies[:idx], machinesBodies[idx+1:]...)
+	machinesJointsAfterDelete(idx)
 	if machinesDragIndex == idx {
 		machinesDragIndex = -1
 	} else if machinesDragIndex > idx {
@@ -1097,26 +1149,72 @@ func machinesDeleteSelected() bool {
 	return true
 }
 
+// machinesBodyDimensions returns the box side and the ball radius for the
+// configured Body size setting.
+func machinesBodyDimensions() (boxSize, ballR float64) {
+	switch machinesSpawnSize {
+	case 0:
+		return 34, 14
+	case 2:
+		return 72, 30
+	default:
+		return 50, 20
+	}
+}
+
 func machinesSpawn() {
 	if len(machinesBodies) >= machinesMaxBodies {
 		ShowToast("Scene is full ("+strconv.Itoa(machinesMaxBodies)+" bodies)", ToastKindInfo)
 		return
 	}
 	n := len(machinesBodies)
-	span := float64(screenWidth) - 160
-	if span < 80 {
-		span = 80
-	}
-	cx := 80 + math.Mod(float64(n)*67, span)
-	cy := 80.0
+	boxSize, ballR := machinesBodyDimensions()
 	b := machinesBody{color: machinesColorAt(n)}
 	if machinesSpawnMode == 1 || (machinesSpawnMode == 0 && n%2 == 0) {
 		b.box = true
-		b.w, b.h = 50, 50
+		b.w, b.h = boxSize, boxSize
 	} else {
-		b.r = 20
+		b.r = ballR
 	}
-	b.setCenter(cx, cy)
+	ex, ey := b.extents()
+	// Keep new bodies below the header and HUD card, and spread them out so
+	// successive spawns never appear stacked on top of one another.
+	minY := float64(headerBarHeight()) + 40 + ey
+	maxY := machinesGround() - ey
+	if maxY < minY {
+		maxY = minY
+	}
+	const cols = 10
+	margin := ex + 16
+	span := float64(screenWidth) - 2*margin
+	if span < 1 {
+		span = 1
+		margin = float64(screenWidth) / 2
+	}
+	bestX, bestY, bestDist := margin, minY, math.Inf(-1)
+	for attempt := 0; attempt < 40; attempt++ {
+		slot := (n + attempt*3) % (cols * 3)
+		col := slot % cols
+		row := slot / cols
+		cx := margin + (float64(col)+0.5)*span/float64(cols)
+		cy := minY + float64(row)*((maxY-minY)/3)
+		cx = math.Max(ex, math.Min(float64(screenWidth)-ex, cx))
+		cy = math.Max(minY, math.Min(maxY, cy))
+		dist := math.Inf(1)
+		for _, o := range machinesBodies {
+			ox, oy := o.center()
+			if d := math.Hypot(cx-ox, cy-oy); d < dist {
+				dist = d
+			}
+		}
+		if dist > bestDist {
+			bestDist, bestX, bestY = dist, cx, cy
+		}
+		if dist >= 60 {
+			break
+		}
+	}
+	b.setCenter(bestX, bestY)
 	machinesBodies = append(machinesBodies, b)
 	machinesSelected = len(machinesBodies) - 1
 }
@@ -1130,10 +1228,11 @@ var (
 )
 
 func machinesAIGenerate(prompt string) {
-	p := strings.ToLower(strings.TrimSpace(prompt))
-	if p == "" {
-		p = machinesAIPrompt
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		prompt = machinesAIPrompt
 	}
+	machinesLastAIPrompt = prompt
 	// If no AI key, fall back to local parser immediately.
 	provider := aiProviderNow()
 	key := aiKeyFrom(appConfig, provider)
@@ -1168,8 +1267,11 @@ func machinesAIGenerate(prompt string) {
 func machinesAIDrain() {
 	select {
 	case bodies := <-machinesAIPending:
-		machinesClear()
-		machinesBodies = append(machinesBodies, bodies...)
+		machinesPushUndo()
+		machinesBodies = append([]machinesBody(nil), bodies...)
+		machinesJoints = nil
+		machinesSelected = 0
+		machinesDragIndex = -1
 		machinesFitAllInBounds(machinesGround())
 		machinesLastTick = 0
 		machinesAccumMS = 0
@@ -1178,7 +1280,7 @@ func machinesAIDrain() {
 	}
 	select {
 	case <-machinesAIFallback:
-		machinesAIGenerateLocal(machinesAIPrompt)
+		machinesAIGenerateLocal(machinesLastAIPrompt)
 	default:
 	}
 }
@@ -1421,12 +1523,126 @@ func machinesAIGenerateLocal(prompt string) {
 
 	tower := strings.Contains(p, "tower") || strings.Contains(p, "stack") || strings.Contains(p, "pile")
 	wall := strings.Contains(p, "wall") || strings.Contains(p, "row") || strings.Contains(p, "line")
+	pyramid := strings.Contains(p, "pyramid") || strings.Contains(p, "triangle")
+	arch := strings.Contains(p, "arch") || strings.Contains(p, "gate")
+	bridge := strings.Contains(p, "bridge")
 	ground := machinesGround()
 	boxSize := 50.0
 	blockTop := ground
 
 	if boxes > 0 {
 		switch {
+		case pyramid:
+			// Bottom row holds the widest count, each row above one shorter.
+			rows := int(math.Ceil((math.Sqrt(1+8*float64(boxes)) - 1) / 2))
+			if rows < 1 {
+				rows = 1
+			}
+			bottomCount := rows
+			if max := (ground - 20) / float64(rows); max < boxSize {
+				boxSize = math.Max(18, max)
+			}
+			if max := (float64(screenWidth) - 80) / float64(bottomCount); max < boxSize {
+				boxSize = math.Max(14, max)
+			}
+			placed := 0
+			for row := 0; placed < boxes; row++ {
+				count := bottomCount - row
+				if count < 1 || placed+count > boxes {
+					count = boxes - placed
+				}
+				if count <= 0 {
+					break
+				}
+				startX := (float64(screenWidth) - float64(count)*boxSize) / 2
+				y := ground - boxSize - float64(row)*boxSize
+				for col := 0; col < count; col++ {
+					machinesBodies = append(machinesBodies, machinesBody{
+						x: startX + float64(col)*boxSize, y: y, w: boxSize, h: boxSize,
+						box: true, color: machinesColorAt(placed),
+					})
+					placed++
+				}
+			}
+			blockTop = ground - float64(rows)*boxSize
+		case arch && boxes >= 4:
+			perSide := boxes / 4
+			if perSide < 1 {
+				perSide = 1
+			}
+			lintel := boxes - 2*perSide
+			if lintel < 1 {
+				perSide = (boxes - 1) / 2
+				lintel = boxes - 2*perSide
+			}
+			if perSide < 1 {
+				perSide, lintel = 1, boxes-2
+			}
+			opening := 40.0
+			totalW := float64(2*perSide+lintel)*boxSize + opening
+			if max := (float64(screenWidth) - 80 - opening) / float64(2*perSide+lintel); max < boxSize {
+				boxSize = math.Max(14, max)
+				totalW = float64(2*perSide+lintel)*boxSize + opening
+			}
+			if max := (ground - 20) / float64(perSide+1); max < boxSize {
+				boxSize = math.Max(14, max)
+				totalW = float64(2*perSide+lintel)*boxSize + opening
+			}
+			startX := (float64(screenWidth) - totalW) / 2
+			if startX < 20 {
+				startX = 20
+			}
+			idx := 0
+			for side := 0; side < 2; side++ {
+				for k := 0; k < perSide; k++ {
+					x := startX
+					if side == 1 {
+						x = startX + float64(perSide+lintel)*boxSize + opening
+					}
+					machinesBodies = append(machinesBodies, machinesBody{
+						x: x, y: ground - boxSize - float64(k)*boxSize, w: boxSize, h: boxSize,
+						box: true, pinned: true, color: machinesColorAt(idx),
+					})
+					idx++
+				}
+			}
+			topY := ground - boxSize - float64(perSide)*boxSize
+			for i := 0; i < lintel; i++ {
+				machinesBodies = append(machinesBodies, machinesBody{
+					x: startX + float64(perSide+i)*boxSize, y: topY, w: boxSize, h: boxSize,
+					box: true, color: machinesColorAt(idx),
+				})
+				idx++
+			}
+			blockTop = topY
+		case bridge && boxes >= 3:
+			deck := boxes - 2
+			if max := (float64(screenWidth) - 80) / float64(boxes); max < boxSize {
+				boxSize = math.Max(14, max)
+			}
+			if max := (ground - 20) / 2; max < boxSize {
+				boxSize = math.Max(14, max)
+			}
+			startX := (float64(screenWidth) - float64(boxes)*boxSize) / 2
+			if startX < 20 {
+				startX = 20
+			}
+			machinesBodies = append(machinesBodies, machinesBody{
+				x: startX, y: ground - boxSize, w: boxSize, h: boxSize,
+				box: true, pinned: true, color: machinesColorAt(0),
+			})
+			deckY := ground - 2*boxSize
+			for i := 0; i < deck; i++ {
+				machinesBodies = append(machinesBodies, machinesBody{
+					x: startX + float64(i+1)*boxSize, y: deckY, w: boxSize, h: boxSize,
+					box: true, color: machinesColorAt(i + 1),
+				})
+			}
+			machinesBodies = append(machinesBodies, machinesBody{
+				x: startX + float64(boxes-1)*boxSize, y: ground - boxSize, w: boxSize, h: boxSize,
+				box: true, pinned: true, color: machinesColorAt(boxes - 1),
+			})
+			blockTop = deckY
 		case tower:
 			// Keep the tower below the ceiling.
 			if max := (ground - 20) / float64(boxes); max < boxSize {
@@ -1587,6 +1803,7 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 	if e.Repeat != 0 {
 		switch e.Keysym.Sym {
 		case sdl.K_p, sdl.K_g, sdl.K_r, sdl.K_c, sdl.K_f, sdl.K_i, sdl.K_o, sdl.K_m,
+			sdl.K_z, sdl.K_k, sdl.K_j, sdl.K_u, sdl.K_v, sdl.K_t, sdl.K_F5, sdl.K_F9,
 			sdl.K_TAB, sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 			return true
 		}
@@ -1622,6 +1839,33 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 		machinesRotateSelected(0.2)
 	case sdl.K_f:
 		machinesTogglePin()
+	case sdl.K_z:
+		if !machinesUndo() {
+			ShowToast("Nothing to undo", ToastKindInfo)
+		}
+	case sdl.K_k:
+		machinesShake()
+	case sdl.K_j:
+		rope := machinesLinkMode == machinesLinkRope || e.Keysym.Mod&sdl.KMOD_SHIFT != 0
+		machinesLinkSelected(rope)
+	case sdl.K_u:
+		machinesUnlinkSelected()
+	case sdl.K_v:
+		machinesDuplicateSelected()
+	case sdl.K_t:
+		machinesOpenPromptKeyboard()
+	case sdl.K_F5:
+		if machinesSaveScene(c) {
+			ShowToast("Machines scene saved", ToastKindInfo)
+		} else {
+			ShowToast("No config to save the scene to", ToastKindInfo)
+		}
+	case sdl.K_F9:
+		if machinesLoadScene(c) {
+			ShowToast("Machines scene loaded", ToastKindInfo)
+		} else {
+			ShowToast("No saved Machines scene yet", ToastKindInfo)
+		}
 	case sdl.K_TAB:
 		if len(machinesBodies) > 0 {
 			machinesSelected = (machinesSelected + 1) % len(machinesBodies)
@@ -1675,6 +1919,8 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 		machinesTogglePin()
 	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
 		machinesToggleGravity()
+	case sdl.CONTROLLER_BUTTON_GUIDE:
+		machinesShake()
 	case sdl.CONTROLLER_BUTTON_START:
 		machinesReset()
 	case sdl.CONTROLLER_BUTTON_B:
