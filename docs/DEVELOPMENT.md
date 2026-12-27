@@ -148,7 +148,7 @@ Environment variables:
 | `JUKAHUB_BENCH_WARM=1` | with bench mode, use the warm path instead of forcing cold |
 | `JUKAHUB_STARTUP_STATE` | override the marker path (the bench uses a temp file) |
 | `JUKAHUB_BENCH_RUNS`, `JUKAHUB_BENCH_LIMIT_MS` | sample count and threshold for `startup-bench.sh` |
-| `JUKAHUB_BOOT_PREFETCH=0` | turn the recorded boot prefetch off (also: a `data/boot-prefetch.off` file); `=1` forces it on after `drop_caches` for a bench |
+| `JUKAHUB_BOOT_PREFETCH=0` | turn the recorded boot prefetch off (also: a `data/boot-prefetch.off` file); by default the first start since boot uses it; `=1` forces it on for every start, such as after `drop_caches` for a bench |
 | `JUKAHUB_FRAME_CACHE=0` | draw Home's first frame without `data/first-frame.cache` |
 | `JUKAHUB_DEVICE_PROBE_CACHE=0` | detect the model from scratch instead of `data/device-probe.json` |
 | `JUKAHUB_BOOTGUARD_SYNC=1` | flush the boot guard's record in line, as before 2026-11-18 |
