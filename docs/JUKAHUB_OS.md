@@ -168,6 +168,12 @@ one). Reaching that range on Smart Pro would require a separate bootloader, kern
 and tested for this board; the stock boot hook cannot skip the time before its
 own Linux kernel starts.
 
+**Settings → JukaHub OS → Save boot report** (TrimUI) writes
+`boot-report.txt` into JukaHub's folder: the last boot's times, `autostart.log`,
+the firmware's `runtrimui.sh` and, where `stock_fastboot/boot-profile.sh` is
+installed, what the firmware starts and when. IP and MAC addresses, Wi-Fi names
+and credentials are removed; read it before sharing it.
+
 When JukaHub starts it also checks the hook: on a card installed from this
 package (`"edition": "os"`) the package's hook is kept even if the settings
 already on the card had *Start JukaHub at login* off. (Before 2026-11-17 those
