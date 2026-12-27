@@ -285,6 +285,13 @@ func jukaosSettingsRows(*Config) []setRow {
 	if summary := startupBootSummary(); summary != "" {
 		rows = append(rows, jukaosBootTimeRow(summary))
 	}
+	if autostartIsTrimui() {
+		rows = append(rows, setRow{
+			ID: "jukaosBootReport", Label: "Save boot report", Kind: setKindAction,
+			Detail: setStatic("Writes boot-report.txt into JukaHub's folder: start-up times and what the firmware starts, with addresses and passwords removed"),
+			Open:   bootReportSave,
+		})
+	}
 	start := setRow{
 		ID: "jukaosStart", Label: "Start OS session now", Kind: setKindAction,
 		Detail: setStatic("Restart JukaHub as JukaHub OS with the layers switched on"),
