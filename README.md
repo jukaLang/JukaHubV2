@@ -44,7 +44,13 @@ Select+Start hold away whenever you want it back.
 - **Runs on** — TrimUI Smart Pro, Smart Pro S, Brick, Brick Pro and Hammer,
   plus a Windows PC if you want to try it out.
 - **Installed as** — one folder, `Apps/JukaHub`, on the SD card.
-- **Changes to the firmware** — none. Uninstall by deleting the folder.
+- **Changes to the firmware** — the quiet-start settings in
+  [BOOT.md](docs/BOOT.md#silent-boot), and on a stock Smart Pro or Smart Pro S
+  with Start JukaHub at login, a few [startup hooks](os/smartpro/README.md)
+  that switching the setting off removes; do that before uninstalling.
+  Otherwise, uninstall by deleting the folder. The
+  optional [Fast boot](docs/BOOT.md#fast-boot-brick-hammer-brick-pro) for Brick
+  models rewrites the bootloader: remove it before deleting the folder.
 - **Needs on the device** — nothing extra: no Python, no build tools, no SDL2
   download (the firmware already ships it).
 - **Needs once** — Wi-Fi on the first start, to fetch its two helper tools.

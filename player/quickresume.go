@@ -888,6 +888,10 @@ func quickPowerOnStart(config *Config) bool {
 // auto-resume may name a game (quickResumeNextUIPlan). The markers are only
 // read here; quickResumeBootCommit removes them. Main thread, once.
 func quickResumeBootPlan(config *Config, allotment time.Duration) time.Duration {
+	// The marker is left alone: a later start resumes it.
+	if fastBootTrialPending() {
+		return allotment
+	}
 	m, present, ok := quickResumeReadMarker()
 	if !present {
 		return quickResumeNextUIPlan(config, allotment)

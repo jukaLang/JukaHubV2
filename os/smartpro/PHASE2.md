@@ -1,6 +1,8 @@
 # Phase 2 — Internal eMMC Speed-Up (Design)
 
-Status: design only. No code writes to internal eMMC yet. Gated on an ARM selector port and a real Smart Pro boot test.
+Status: design only. `phase2.py` backs up, verifies and reverts; it has no apply step. Gated on an ARM selector port and a real Smart Pro boot test.
+
+The Brick, Hammer and Brick Pro are a different case: a tested patched boot chain exists for them, and JukaHub installs it from Settings → General → **Fast boot** ([BOOT.md](../../docs/BOOT.md#fast-boot-brick-hammer-brick-pro)). Do not use its files on a Smart Pro.
 
 ## Goal
 
@@ -50,7 +52,7 @@ Hold Vol+ and Vol- during boot → U-Boot ignores the patched chain and loads st
 
 ## Trial Revert Flow
 
-1. `phase2.py --apply` writes the patched U-Boot to /dev/mmcblk0p1.
+1. A future apply step writes the patched U-Boot (the boot package sectors, not a partition).
 2. On next boot, U-Boot reads GPR7 = 0 → trial boot 1: set GPR7 = 1, jump to patched code.
 3. If the kernel boots and reaches first frame, it sets GPR7 = 2 (via /dev/rtc or a small helper).
 4. If the watchdog fires before GPR7 = 2, the next boot sees GPR7 = 1 → restore backup from SD card, set GPR7 = 0.
@@ -61,7 +63,7 @@ Hold Vol+ and Vol- during boot → U-Boot ignores the patched chain and loads st
 - `backup_internal(out_dir)`: copy boot0, U-Boot, env partitions to SD card with SHA-256.
 - `verify_backup(backup_dir)`: check every file against its recorded hash.
 - `revert_plan(backup_dir, do_it)`: restore from backup (dry-run by default).
-- `apply_internal(uboot, backup_dir)`: apply patched U-Boot (requires verified backup + flag).
+- No apply function: see the status above.
 
 ## Gating Criteria (all must be true before apply is enabled)
 
@@ -78,7 +80,8 @@ Hold Vol+ and Vol- during boot → U-Boot ignores the patched chain and loads st
 3. Implement GPR7 latch in U-Boot.
 4. Implement Vol+/Vol- escape hatch.
 5. Build and test on a real Smart Pro.
-6. Only then enable `apply_internal` in phase2.py.
+6. Only then write an apply step.
+
 ## Building the binaries (requires Docker + stock boot_package.fex from device)
 
 The patched binaries cannot be built on this machine (no Docker/clang). On a
@@ -95,15 +98,6 @@ Linux machine with Docker:
 4. Build p8-baseos.sqfs:
    python3 tools/gen-p8.py
    Output: data/TG5040/p8-baseos.sqfs
-5. Copy the three files to the device (e.g. /tmp).
-6. On the device, back up first:
-   python3 phase2.py --backup /mnt/SDCARD/phase2-backup
-   python3 phase2.py --verify /mnt/SDCARD/phase2-backup
-7. Apply (dry-run first, then for real):
-   python3 phase2.py --apply-speeder /tmp/bootpkg-tweaked.fex /tmp/p8-baseos.sqfs /mnt/SDCARD/phase2-backup
-   python3 phase2.py --apply-speeder /tmp/bootpkg-tweaked.fex /tmp/p8-baseos.sqfs /mnt/SDCARD/phase2-backup --i-know-what-i-am-doing
-8. Reboot. Confirm within 120 s (press A) or it reverts. Hold Vol+ or Vol- at
-   boot at any time to force stock U-Boot with no watchdog.
-
-Vol+/- escape hatch is handled by the patched U-Boot ARM selector (verified
-in the gen-prelinux simulation for TG5040 using the Smart Pro LRADC path).
+5. Keep the three files for testing with serial or FEL recovery to hand.
+6. Stop here. `phase2.py` has no apply step, and these files have not booted
+   on a Smart Pro. Writing them by hand can leave the handheld unable to start.

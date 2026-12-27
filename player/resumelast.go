@@ -79,6 +79,10 @@ func resumeLastCountdownText(title string, left int) string {
 // resumeLastGameStartup arms the countdown when the switch is on and there is
 // a recent game to start. It is a deferred startup task: Home is up by now.
 func resumeLastGameStartup(c *Config) {
+	// An unconfirmed fast boot trial restarts the device, game and all.
+	if fastBootTrialPending() {
+		return
+	}
 	if !resumeLastGameEnabled(c) {
 		return
 	}

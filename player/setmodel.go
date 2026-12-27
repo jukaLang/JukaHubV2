@@ -875,6 +875,14 @@ func setBuildSections() []setSection {
 					Open:    bootEnvRowOpen,
 				},
 				{
+					// The patched boot chain for the Brick family (fastboot.go).
+					ID: "brickFastBoot", Label: "Fast boot", Kind: setKindAction,
+					Detail:  fastBootRowDetail,
+					Visible: fastBootRowVisible,
+					Value:   fastBootRowValue,
+					Open:    fastBootRowOpen,
+				},
+				{
 					// Pair the boot animation with the active theme
 					// (bootthemelink.go): A links it or removes the link.
 					ID: "bootStyleThemeLink", Label: "Link boot animation to theme", Kind: setKindAction,
