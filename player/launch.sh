@@ -831,9 +831,9 @@ sleep_leftovers() {
     fi
 }
 
-# JukaHub OS reads a large executable from the SD card before its first frame.
+# JukaHub reads a large executable from the SD card before its first frame.
 # The stock Smart Pro leaves that card at 128 KB read-ahead. Raise only the SD
-# disk (never the eMMC) while this OS session runs, then put its old value back
+# disk (never the eMMC) while JukaHub runs, then put its old value back
 # when the firmware's menu returns. The standalone image does the same in init.
 CARD_RA_PATH=""
 CARD_RA_OLD=""
@@ -860,7 +860,7 @@ card_readahead_start() {
     if printf '1024\n' >"$RA_PATH" 2>/dev/null; then
         CARD_RA_PATH="$RA_PATH"
         CARD_RA_OLD="$RA_OLD"
-        say "SD card read-ahead: $RA_DISK $RA_OLD -> 1024 KB for JukaHub OS"
+        say "SD card read-ahead: $RA_DISK $RA_OLD -> 1024 KB while JukaHub runs"
     fi
 }
 card_readahead_restore() {
@@ -1436,12 +1436,12 @@ while :; do
     # flag. The pattern is the boot hook's too (autostart.go): any spacing, and
     # a file saved on Windows (CRLF) still counts.
     quiet_firmware_osd
+    # Before either kind of start: both read the same large binary off the card.
+    card_readahead_start
     if [ -f "$APP_DIR/os/os.json" ] && grep -q '"enabled"[[:space:]]*:[[:space:]]*true' "$APP_DIR/os/os.json" 2>/dev/null; then
-        card_readahead_start
         say "starting JukaHub OS (os/os.json: OS mode on; what it applied follows as \"jukaos:\" lines)"
         "$APP_DIR/JukaHub" --os-session >>"$LOG" 2>&1 &
     else
-        card_readahead_restore
         # Why this start is the app, for a report from a card that should
         # have booted JukaHub OS.
         if [ -f "$APP_DIR/os/os.json" ]; then
