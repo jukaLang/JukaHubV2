@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -172,8 +171,8 @@ func telemetryIssueFact(value string, max int) string {
 	return value[:cut]
 }
 
-var telemetryVersionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
-var telemetryReleasePattern = regexp.MustCompile(`^(?:JukaHub-[0-9]{14}|v[0-9]+\.[0-9]+\.[0-9]+)$`)
+var telemetryVersionPattern = lazyRegexp(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+var telemetryReleasePattern = lazyRegexp(`^(?:JukaHub-[0-9]{14}|v[0-9]+\.[0-9]+\.[0-9]+)$`)
 
 func telemetryIssueVersion(version string) string {
 	if telemetryVersionPattern.MatchString(version) {

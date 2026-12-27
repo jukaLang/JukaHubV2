@@ -42,7 +42,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -107,10 +106,10 @@ func javaNewestMajor() int { return javaMajors[len(javaMajors)-1] }
 // The build part must start with a digit and has no "-" or "/": a release
 // build reads 25.0.1_8, 21.0.13.1_2 or 8u472b08, while early-access builds
 // read ea_21-0-1-12 and nightlies 2023-11-08-15-55.
-var javaAssetRe = regexp.MustCompile(`^OpenJDK(\d+)U-(jre|jdk)_(aarch64|x64)_(linux|windows)_hotspot_([0-9][0-9A-Za-z._+]*)\.(tar\.gz|zip)$`)
+var javaAssetRe = lazyRegexp(`^OpenJDK(\d+)U-(jre|jdk)_(aarch64|x64)_(linux|windows)_hotspot_([0-9][0-9A-Za-z._+]*)\.(tar\.gz|zip)$`)
 
 // javaTopRe is the archive's top folder: jdk-25.0.1+8-jre, jdk8u472-b08.
-var javaTopRe = regexp.MustCompile(`^jdk[0-9A-Za-z.+_-]*$`)
+var javaTopRe = lazyRegexp(`^jdk[0-9A-Za-z.+_-]*$`)
 
 // javaGHRelease is the part of GitHub's release list JukaHub reads.
 type javaGHRelease struct {

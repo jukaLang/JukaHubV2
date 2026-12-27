@@ -45,7 +45,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -137,7 +136,7 @@ func gbpScrapbookDir() string {
 	return filepath.Join(root, gbpScrapbookDirName)
 }
 
-var gbpIDPattern = regexp.MustCompile(`^p[0-9]{1,9}$`)
+var gbpIDPattern = lazyRegexp(`^p[0-9]{1,9}$`)
 
 // gbpSafeRel reports whether rel names a print file inside the scrapbook: a
 // clean, relative, slash-separated path of at most two plain names ending in
@@ -453,7 +452,7 @@ func gbpPrintishName(p string) bool {
 	return strings.Contains(strings.ToLower(p), "print")
 }
 
-var gbpRAShotPattern = regexp.MustCompile(`-[0-9]{6}-[0-9]{6}\.png$`)
+var gbpRAShotPattern = lazyRegexp(`-[0-9]{6}-[0-9]{6}\.png$`)
 
 // gbpRetroArchPicture reports RetroArch's own pictures: a screenshot
 // ("<game>-YYMMDD-HHMMSS.png") or a save-state thumbnail. Pure.

@@ -47,7 +47,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -79,8 +78,8 @@ type j2meIndexFile struct {
 }
 
 var (
-	j2meIndexFileRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*\.jar$`)
-	j2meIndexCoreRe = regexp.MustCompile(`^[a-z0-9_]+$`)
+	j2meIndexFileRe = lazyRegexp(`^[A-Za-z0-9_][A-Za-z0-9_.-]*\.jar$`)
+	j2meIndexCoreRe = lazyRegexp(`^[a-z0-9_]+$`)
 )
 
 // j2meParseIndexFiles reads the companion-file lines of the release's index

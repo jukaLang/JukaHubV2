@@ -165,7 +165,7 @@ func ffmpegCAFileUsable(path string) bool {
 
 // ffmpegCADirHashRe matches OpenSSL's hashed certificate names ("5ad8a5d6.0"):
 // a directory is only useful as SSL_CERT_DIR when it has them.
-var ffmpegCADirHashRe = regexp.MustCompile(`^[0-9a-f]{8}\.[0-9]+$`)
+var ffmpegCADirHashRe = lazyRegexp(`^[0-9a-f]{8}\.[0-9]+$`)
 
 // ffmpegCADirUsable reports whether dir holds OpenSSL-hashed certificates.
 func ffmpegCADirUsable(dir string) bool {

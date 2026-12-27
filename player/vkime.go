@@ -15,6 +15,7 @@ package main
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/veandco/go-sdl2/ttf"
@@ -708,8 +709,9 @@ chengji: 成绩
 qingwen: 请问
 `
 
-var vkPinyinSyllables, vkPinyinMaxSyl = parsePinyinTable(vkPinyinData)
-var vkPinyinPhrases = parsePinyinPhrases(vkPinyinPhraseData)
+// Parsed at the first pinyin keystroke: most starts never type Chinese.
+var vkPinyinTable = sync.OnceValues(func() (map[string][]string, int) { return parsePinyinTable(vkPinyinData) })
+var vkPinyinPhraseTable = sync.OnceValue(func() map[string]string { return parsePinyinPhrases(vkPinyinPhraseData) })
 
 func parsePinyinTable(data string) (map[string][]string, int) {
 	table := make(map[string][]string, 512)
@@ -763,15 +765,16 @@ func parsePinyinPhrases(data string) map[string]string {
 // vkPinyinSplit cuts raw into the longest complete syllables at its start and
 // returns the trailing letters that do not form one yet.
 func vkPinyinSplit(raw string) (segs []string, rest string) {
+	syllables, maxSyl := vkPinyinTable()
 	i := 0
 	for i < len(raw) {
 		max := len(raw) - i
-		if max > vkPinyinMaxSyl {
-			max = vkPinyinMaxSyl
+		if max > maxSyl {
+			max = maxSyl
 		}
 		matched := 0
 		for l := max; l >= 1; l-- {
-			if _, ok := vkPinyinSyllables[raw[i:i+l]]; ok {
+			if _, ok := syllables[raw[i:i+l]]; ok {
 				matched = l
 				break
 			}
@@ -799,17 +802,18 @@ func vkPinyinStateFor(raw string) (cands []vkIMECand, pending, preedit string) {
 		seen[text] = true
 		cands = append(cands, vkIMECand{text: text, clear: clear})
 	}
-	if phrase, ok := vkPinyinPhrases[raw]; ok {
+	if phrase, ok := vkPinyinPhraseTable()[raw]; ok {
 		add(phrase, true)
 	}
+	syllables, _ := vkPinyinTable()
 	prefix := ""
 	for _, s := range segs[:len(segs)-1] {
-		if list := vkPinyinSyllables[s]; len(list) > 0 {
+		if list := syllables[s]; len(list) > 0 {
 			prefix += list[0]
 		}
 	}
 	last := segs[len(segs)-1]
-	for _, ch := range vkPinyinSyllables[last] {
+	for _, ch := range syllables[last] {
 		add(prefix+ch, false)
 		if len(cands) >= vkIMEMaxCands {
 			break

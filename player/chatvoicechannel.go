@@ -32,7 +32,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,7 +68,7 @@ const (
 	chatVoiceMicGone = "Listening only — microphone unavailable"
 )
 
-var chatVoicePathRE = regexp.MustCompile(`^/voice/[0-9a-f]{32}$`)
+var chatVoicePathRE = lazyRegexp(`^/voice/[0-9a-f]{32}$`)
 
 type chatVoicePerson struct {
 	Slot uint8  `json:"slot"`

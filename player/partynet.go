@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +33,8 @@ const partyMaxBody = 16 << 10
 // partyRequestURLRE is deliberately narrow: the party transport only ever
 // speaks http to a host and an /api/party/ endpoint. Keeping the shape here
 // makes a malformed invite fail before it can reach the HTTP client.
-var partyRequestURLRE = regexp.MustCompile(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/party/[A-Za-z0-9._~/?=&%+-]*$`)
-var partyHostnameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,252}$`)
+var partyRequestURLRE = lazyRegexp(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/party/[A-Za-z0-9._~/?=&%+-]*$`)
+var partyHostnameRE = lazyRegexp(`^[a-z0-9][a-z0-9.-]{0,252}$`)
 
 // partyMetadataIPs are the cloud metadata services, which are deliberately
 // not treated as LAN even when they use a link-local or private address.

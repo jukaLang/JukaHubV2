@@ -44,7 +44,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -378,12 +377,12 @@ func artworkAsCoverPNG(ctx context.Context, data []byte) ([]byte, error) {
 // ── Reading the pages ───────────────────────────────────────────────────────
 
 var (
-	launchBoxDetailsRe   = regexp.MustCompile(`/games/details/([0-9]{1,10})(-[A-Za-z0-9-]{0,200})?`)
-	launchBoxImageRe     = regexp.MustCompile(`(?i)https://images\.launchbox-app\.com/[A-Za-z0-9_./-]{1,200}\.(?:jpg|jpeg|png|webp)`)
-	launchBoxTagRe       = regexp.MustCompile(`(?s)<[^>]{0,1000}>`) // RE2 counts stop at 1000
-	launchBoxTitleRe     = regexp.MustCompile(`(?is)<(h[1-6]|strong|b)\b[^>]{0,400}>(.{1,400}?)</(?:h[1-6]|strong|b)>`)
-	launchBoxAttrRe      = regexp.MustCompile(`(?i)\b(?:title|alt|data-title|aria-label)="([^"]{1,300})"`)
-	launchBoxPlatformPRe = regexp.MustCompile(`(?is)<p\b[^>]{0,400}>(.{1,400}?)</p>`)
+	launchBoxDetailsRe   = lazyRegexp(`/games/details/([0-9]{1,10})(-[A-Za-z0-9-]{0,200})?`)
+	launchBoxImageRe     = lazyRegexp(`(?i)https://images\.launchbox-app\.com/[A-Za-z0-9_./-]{1,200}\.(?:jpg|jpeg|png|webp)`)
+	launchBoxTagRe       = lazyRegexp(`(?s)<[^>]{0,1000}>`) // RE2 counts stop at 1000
+	launchBoxTitleRe     = lazyRegexp(`(?is)<(h[1-6]|strong|b)\b[^>]{0,400}>(.{1,400}?)</(?:h[1-6]|strong|b)>`)
+	launchBoxAttrRe      = lazyRegexp(`(?i)\b(?:title|alt|data-title|aria-label)="([^"]{1,300})"`)
+	launchBoxPlatformPRe = lazyRegexp(`(?is)<p\b[^>]{0,400}>(.{1,400}?)</p>`)
 )
 
 // errLaunchBoxUnexpectedPage is a 200 answer that is not a LaunchBox page
@@ -527,8 +526,8 @@ func launchBoxWordByte(c byte) bool {
 // (parseLaunchBoxImages leaves them out). launchBoxCaptionRe finds a caption
 // as text.
 var (
-	launchBoxFrontRe   = regexp.MustCompile(`Box - Front(?: Image)?(?: \(([^)]{1,60})\))?`)
-	launchBoxCaptionRe = regexp.MustCompile(`Box - Front[^<"]{0,80}`)
+	launchBoxFrontRe   = lazyRegexp(`Box - Front(?: Image)?(?: \(([^)]{1,60})\))?`)
+	launchBoxCaptionRe = lazyRegexp(`Box - Front[^<"]{0,80}`)
 )
 
 // launchBoxFrontRegion reads a front-box caption's region, "" for none, and

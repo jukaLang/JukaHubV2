@@ -33,7 +33,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -301,7 +300,7 @@ type tvDispOutput struct {
 }
 
 // tvDispSizeRe finds a size in a dump line: "1920x1080", " 1280x 720".
-var tvDispSizeRe = regexp.MustCompile(`(\d{3,5})\s*x\s*(\d{3,5})`)
+var tvDispSizeRe = lazyRegexp(`(\d{3,5})\s*x\s*(\d{3,5})`)
 
 // tvParseDispSys reads Allwinner's /sys/class/disp/disp/attr/sys: "screen N:"
 // starts a screen, and a line with "<kind> output" is that screen's output,

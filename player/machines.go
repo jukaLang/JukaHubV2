@@ -12,7 +12,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1448,8 +1447,8 @@ func machinesParseColor(s string) sdl.Color {
 }
 
 var (
-	machinesPromptCountRE  = regexp.MustCompile(`(\d+)\s*(boxes|box|cubes?|squares?|blocks?|balls?|circles?|spheres?)`)
-	machinesPromptDigitsRE = regexp.MustCompile(`\d+`)
+	machinesPromptCountRE  = lazyRegexp(`(\d+)\s*(boxes|box|cubes?|squares?|blocks?|balls?|circles?|spheres?)`)
+	machinesPromptDigitsRE = lazyRegexp(`\d+`)
 )
 
 // machinesPromptCounts reads "5 boxes", "2 balls" and similar counts from a

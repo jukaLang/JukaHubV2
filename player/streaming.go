@@ -25,7 +25,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -382,7 +381,7 @@ var (
 // streamMaxReadyWait bounds that wait, so a wrong value cannot hang a play.
 const streamMaxReadyWait = 30 * time.Second
 
-var streamEpochPattern = regexp.MustCompile(`\d{9,}`)
+var streamEpochPattern = lazyRegexp(`\d{9,}`)
 
 // rememberStreamReadyAt reads the "available_at=" line of an extraction.
 func rememberStreamReadyAt(videoURL, stdout string) {

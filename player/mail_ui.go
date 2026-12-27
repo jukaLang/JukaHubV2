@@ -25,7 +25,6 @@ import (
 	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -890,18 +889,18 @@ func mailSetShowImages(on bool) {
 }
 
 var (
-	mailHTMLScript = regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script\s*>`)
-	mailHTMLFrame  = regexp.MustCompile(`(?is)<(iframe|object|embed|form|video|audio|meta|base|link)\b[^>]*>.*?</(iframe|object|form|video|audio)\s*>`)
-	mailHTMLVoid   = regexp.MustCompile(`(?is)<(embed|meta|base|link)\b[^>]*>`)
-	mailHTMLImage  = regexp.MustCompile(`(?is)<img\b[^>]*>`)
-	mailHTMLSource = regexp.MustCompile(`(?is)<source\b[^>]*>`)
+	mailHTMLScript = lazyRegexp(`(?is)<script\b[^>]*>.*?</script\s*>`)
+	mailHTMLFrame  = lazyRegexp(`(?is)<(iframe|object|embed|form|video|audio|meta|base|link)\b[^>]*>.*?</(iframe|object|form|video|audio)\s*>`)
+	mailHTMLVoid   = lazyRegexp(`(?is)<(embed|meta|base|link)\b[^>]*>`)
+	mailHTMLImage  = lazyRegexp(`(?is)<img\b[^>]*>`)
+	mailHTMLSource = lazyRegexp(`(?is)<source\b[^>]*>`)
 	// mailHTMLRemoteSource drops the alternative sources a lazy loader or a
 	// responsive picture keeps beside a local src: leaving srcset or data-src
 	// on an embedded image would let it fetch a remote copy after all.
-	mailHTMLRemoteSource = regexp.MustCompile(`(?is)\s+(?:srcset|data-srcset|data-src|data-lazy-src|data-original|data-original-set)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	mailHTMLEvent        = regexp.MustCompile(`(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
-	mailHTMLJS           = regexp.MustCompile(`(?is)(href|src)\s*=\s*(["']?)\s*javascript\s*:`)
-	mailHTMLCSSURL       = regexp.MustCompile(`(?is)url\s*\([^)]*\)`)
+	mailHTMLRemoteSource = lazyRegexp(`(?is)\s+(?:srcset|data-srcset|data-src|data-lazy-src|data-original|data-original-set)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	mailHTMLEvent        = lazyRegexp(`(?is)\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	mailHTMLJS           = lazyRegexp(`(?is)(href|src)\s*=\s*(["']?)\s*javascript\s*:`)
+	mailHTMLCSSURL       = lazyRegexp(`(?is)url\s*\([^)]*\)`)
 )
 
 // mailSafeHTML makes an HTML body safe to hand to the browser engine: scripts

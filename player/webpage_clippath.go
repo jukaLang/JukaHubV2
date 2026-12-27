@@ -2,7 +2,6 @@ package main
 
 import (
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -10,7 +9,7 @@ import (
 	"github.com/veandco/go-sdl2/sdl"
 )
 
-var cssClipPathFuncRe = regexp.MustCompile(`([a-zA-Z-]+)\s*\((.*)\)`)
+var cssClipPathFuncRe = lazyRegexp(`([a-zA-Z-]+)\s*\((.*)\)`)
 
 // webClipPathKind is the parsed shape of a CSS clip-path value.
 type webClipPathKind uint8

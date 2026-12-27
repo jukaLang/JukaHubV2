@@ -13,7 +13,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -130,7 +129,7 @@ func gameDiagPortFolderIssue(wanted, found string) launchIssue {
 }
 
 // gameDiagPortAssemblyRe is mono's line for a game program it cannot open.
-var gameDiagPortAssemblyRe = regexp.MustCompile(`Cannot open assembly '([^']+)': No such file or directory`)
+var gameDiagPortAssemblyRe = lazyRegexp(`Cannot open assembly '([^']+)': No such file or directory`)
 
 // gameDiagPortAssemblyFinding names where the game's own files go when mono
 // could not open its program: the port's gamedata folder when it has one.

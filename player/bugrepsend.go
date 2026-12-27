@@ -210,11 +210,11 @@ var (
 	// shape the keeper and the hotspot log a network's name in ("online on
 	// %q", "joining saved %q", "starting %q"). A quoted tool path
 	// (softap_up="…") is not a name: a quote right after '=' is left alone.
-	bugrepWifiQuoted = regexp.MustCompile(`(^|[^=\w])"([^"\n]{1,64})"`)
+	bugrepWifiQuoted = lazyRegexp(`(^|[^=\w])"([^"\n]{1,64})"`)
 	// bugrepWifiBare matches the name in the log's bare shapes: "join of …
 	// still …", "join of … failed", "save_config failed: … will not be
 	// rejoined after a reboot".
-	bugrepWifiBare = regexp.MustCompile(`(?i)\b(join of |save_config failed: )([^\n,;(]+?)(\s(?:still|failed|will)\b)`)
+	bugrepWifiBare = lazyRegexp(`(?i)\b(join of |save_config failed: )([^\n,;(]+?)(\s(?:still|failed|will)\b)`)
 	bugrepUnix     = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?:^|[\s"'=(])(/(?:mnt|home|root|userdata|storage|media|tmp|var|opt|usr|etc|sdcard|data|Users|Volumes|private)(?:/[^\s"'<>)]*)?)`)
 	})

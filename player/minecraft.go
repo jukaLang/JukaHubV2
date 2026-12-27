@@ -38,7 +38,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -170,7 +169,7 @@ type mcPortState struct {
 
 // mcGameDirRe finds the port folder a PortMaster script works in:
 // GAMEDIR="/$directory/ports/minecraft" and the variations seen in ports.
-var mcGameDirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?GAMEDIR=["']?[^"'\n]*?/ports/([A-Za-z0-9._ -]+?)/?["']?\s*$`)
+var mcGameDirRe = lazyRegexp(`(?m)^\s*(?:export\s+)?GAMEDIR=["']?[^"'\n]*?/ports/([A-Za-z0-9._ -]+?)/?["']?\s*$`)
 
 // mcScriptGameDir reads a launcher's GAMEDIR folder name, "" when it has none.
 func mcScriptGameDir(script string) string {

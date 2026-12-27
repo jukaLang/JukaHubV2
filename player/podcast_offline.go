@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -177,7 +176,7 @@ func podcastMergeFeeds(feeds []string) int {
 
 // ── Podcasting 2.0 chapters ───────────────────────────────────────────────
 
-var podcastChaptersURLPattern = regexp.MustCompile(`(?is)<podcast:chapters\b[^>]*\burl\s*=\s*["']([^"']+)["']`)
+var podcastChaptersURLPattern = lazyRegexp(`(?is)<podcast:chapters\b[^>]*\burl\s*=\s*["']([^"']+)["']`)
 
 // podcastChaptersURL finds an episode's external chapters JSON. The list is
 // fetched when the episode plays, not while a feed refresh is running.

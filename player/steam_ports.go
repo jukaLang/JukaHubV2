@@ -44,7 +44,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -82,8 +81,8 @@ const (
 // ── Matching ─────────────────────────────────────────────────────────────
 
 var (
-	steamStoreAppRe  = regexp.MustCompile(`(?i)(?:store\.steampowered\.com|steamcommunity\.com)/app/([0-9]{1,10})`)
-	steamPortYearRe  = regexp.MustCompile(`[(\[]\s*((?:19|20)[0-9]{2})\s*[)\]]`)
+	steamStoreAppRe  = lazyRegexp(`(?i)(?:store\.steampowered\.com|steamcommunity\.com)/app/([0-9]{1,10})`)
+	steamPortYearRe  = lazyRegexp(`[(\[]\s*((?:19|20)[0-9]{2})\s*[)\]]`)
 	steamPortDenyKey = map[string]bool{
 		// Names Steam sells for an old game and its remake or reboot alike: a
 		// port of one must name its Steam app to match.

@@ -31,7 +31,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -84,7 +83,7 @@ func jlandNetDiscoveryPort() int {
 
 // jlandRequestURLRE is deliberately narrow: the session transport only ever
 // speaks http to a host and an /api/jland/ endpoint.
-var jlandRequestURLRE = regexp.MustCompile(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/jland/[A-Za-z0-9._~/?=&%+-]*$`)
+var jlandRequestURLRE = lazyRegexp(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/jland/[A-Za-z0-9._~/?=&%+-]*$`)
 
 // jlandSafeRequestURL refuses anything that is not a plain-HTTP request to a
 // local or LAN host under /api/jland/.

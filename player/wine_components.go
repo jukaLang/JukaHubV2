@@ -27,7 +27,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -40,8 +39,8 @@ const (
 	wineComponentMaxBytes = 512 << 20
 )
 
-var wineComponentFileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
-var wineComponentHashRe = regexp.MustCompile(`(?i)^[0-9a-f]{64}$`)
+var wineComponentFileRe = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+var wineComponentHashRe = lazyRegexp(`(?i)^[0-9a-f]{64}$`)
 
 // wineComponentsDir is replaceable in tests.
 var wineComponentsDir = func() string {

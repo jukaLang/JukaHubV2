@@ -18,7 +18,6 @@ package main
 // catalogue, and anything that looks like a marker in its answer is dropped.
 
 import (
-	"regexp"
 	"strings"
 )
 
@@ -246,7 +245,7 @@ func voiceSettingsAIPlan(c *Config, reply string) (clean, desc string, run func(
 }
 
 // voiceSettingsMarkRe is one change: [[set ID=VALUE]].
-var voiceSettingsMarkRe = regexp.MustCompile(`(?i)\[\[\s*set\s*:?\s*([A-Za-z0-9_.\-]+)\s*=\s*([^\]\n]{1,60})\]\]`)
+var voiceSettingsMarkRe = lazyRegexp(`(?i)\[\[\s*set\s*:?\s*([A-Za-z0-9_.\-]+)\s*=\s*([^\]\n]{1,60})\]\]`)
 
 // voiceSettingsHideMarks removes the markers from text that is shown or
 // spoken — a marker still arriving too, from its "[[" on. Pure.

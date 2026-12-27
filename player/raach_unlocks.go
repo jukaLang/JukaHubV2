@@ -36,7 +36,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,7 +55,7 @@ const (
 )
 
 // raachUnlockRe finds an unlock in a RetroArch log line.
-var raachUnlockRe = regexp.MustCompile(`(?i)\bawarding achievement\s+(\d+)`)
+var raachUnlockRe = lazyRegexp(`(?i)\bawarding achievement\s+(\d+)`)
 
 // raachWatch is one launch being watched. The start runs on the main
 // thread, the reads on their goroutine and the exit on the reaper, so the

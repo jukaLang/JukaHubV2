@@ -41,7 +41,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -825,7 +824,7 @@ func acInstalledFor(id string) (acInstalled, bool) {
 
 // acExtRE is what a declared extension may look like: a dot and up to ten
 // letters or digits.
-var acExtRE = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
+var acExtRE = lazyRegexp(`^\.[a-z0-9]{1,10}$`)
 
 // acDeclaredOpens reads "jukahub": {"opens": [".epub", ...]} from an app's
 // config.json. Anything that is not a plain extension is dropped.

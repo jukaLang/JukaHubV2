@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -106,7 +105,7 @@ const maxAppEntries = 300
 // as part of a filename. The path was already confined to an app folder; a
 // batch file's stricter `%`/quote check lives in winBatchCommand, so a portable
 // executable named "100%.exe" is not refused by this shared guard.
-var appLaunchPathRE = regexp.MustCompile(`^[^\x00\r\n]+$`)
+var appLaunchPathRE = lazyRegexp(`^[^\x00\r\n]+$`)
 
 // deadAppPaths remembers programs that failed to start in this session, so the
 // Refresh button cannot bring a row back that the user already saw fail.

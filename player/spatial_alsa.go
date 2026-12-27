@@ -78,7 +78,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -144,7 +143,7 @@ var (
 // spatialALSADefaultRE finds a system file that defines ALSA's "default" PCM
 // (pcm.default, pcm.!default; comments are stripped first). ctl.!default and
 // defaults.pcm.* do not match.
-var spatialALSADefaultRE = regexp.MustCompile(`(^|[^.\w])pcm\s*\.\s*!?\s*"?default\b`)
+var spatialALSADefaultRE = lazyRegexp(`(^|[^.\w])pcm\s*\.\s*!?\s*"?default\b`)
 
 // spatialSystemRouteAnswer is the route decision once the environment switch
 // has been read. A known TrimUI model answers yes from the device cache, with
@@ -994,9 +993,9 @@ var spatialArm32Possible = sync.OnceValue(func() bool {
 // spatialScriptAssignRE and spatialScriptCdRE read the two shell forms a
 // launch script names its program with: NAME=value and cd <dir>.
 var (
-	spatialScriptAssignRE = regexp.MustCompile(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;]*)`)
-	spatialScriptCdRE     = regexp.MustCompile(`(?:^|[;&|]\s*|\b(?:then|do|else)\s+)cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)`)
-	spatialScriptVarRE    = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+	spatialScriptAssignRE = lazyRegexp(`^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"]*"|'[^']*'|[^\s;]*)`)
+	spatialScriptCdRE     = lazyRegexp(`(?:^|[;&|]\s*|\b(?:then|do|else)\s+)cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)`)
+	spatialScriptVarRE    = lazyRegexp(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
 )
 
 // spatialLaunchLooks32 reports whether cmd runs a 32-bit ARM program: its own

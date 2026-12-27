@@ -14,7 +14,6 @@ import (
 	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -26,12 +25,12 @@ const (
 	offlineRefMaxCharLen = 400
 )
 
-var offlineRefHTMLTag = regexp.MustCompile(`<[^>]*>`)
-var offlineRefSpace = regexp.MustCompile(`[ \t]+`)
-var offlineRefSkipBlocks = []*regexp.Regexp{
-	regexp.MustCompile(`(?is)<head\b[^>]*>.*?</head>`),
-	regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>`),
-	regexp.MustCompile(`(?is)<style\b[^>]*>.*?</style>`),
+var offlineRefHTMLTag = lazyRegexp(`<[^>]*>`)
+var offlineRefSpace = lazyRegexp(`[ \t]+`)
+var offlineRefSkipBlocks = []*lazyRe{
+	lazyRegexp(`(?is)<head\b[^>]*>.*?</head>`),
+	lazyRegexp(`(?is)<script\b[^>]*>.*?</script>`),
+	lazyRegexp(`(?is)<style\b[^>]*>.*?</style>`),
 }
 
 // offlineRefDir is replaceable in tests.

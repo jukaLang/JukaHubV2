@@ -36,7 +36,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -68,9 +67,9 @@ var fwStockVersionFiles = []string{
 
 var (
 	// fwModelCodeRe finds a TrimUI model code in a file name.
-	fwModelCodeRe = regexp.MustCompile(`(?i)tg[0-9]{4}`)
+	fwModelCodeRe = lazyRegexp(`(?i)tg[0-9]{4}`)
 	// fwVersionNumberRe is a version number inside a line of text.
-	fwVersionNumberRe = regexp.MustCompile(`[0-9]+\.[0-9]+(\.[0-9]+)?`)
+	fwVersionNumberRe = lazyRegexp(`[0-9]+\.[0-9]+(\.[0-9]+)?`)
 )
 
 // fwImagePlace says where an update file was found.

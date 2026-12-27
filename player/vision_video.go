@@ -36,7 +36,6 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -89,8 +88,8 @@ type visionProbe struct {
 }
 
 var (
-	visionDurationRe = regexp.MustCompile(`Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)`)
-	visionSizeRe     = regexp.MustCompile(`\b(\d{2,5})x(\d{2,5})\b`)
+	visionDurationRe = lazyRegexp(`Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)`)
+	visionSizeRe     = lazyRegexp(`\b(\d{2,5})x(\d{2,5})\b`)
 )
 
 // visionFFmpegHint is the ffmpeg the main thread last resolved with the
