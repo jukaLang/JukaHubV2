@@ -85,7 +85,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -452,7 +451,7 @@ func (c *raGetCandidate) label() string {
 
 // raGetNotesRe finds a RetroArch version in release notes ("Update RetroArch
 // to version 1.20.0", "RetroArch 1.22.2 (ra64.trimui)").
-var raGetNotesRe = regexp.MustCompile(`(?i)retro\s?arch[^0-9\n]{0,24}?v?(1\.\d{1,2}\.\d{1,2})`)
+var raGetNotesRe = lazyRegexp(`(?i)retro\s?arch[^0-9\n]{0,24}?v?(1\.\d{1,2}\.\d{1,2})`)
 
 // raGetNotesVersion is the highest RetroArch version texts name.
 func raGetNotesVersion(texts ...string) string {

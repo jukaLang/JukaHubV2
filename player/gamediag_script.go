@@ -49,7 +49,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,21 +84,21 @@ var (
 	// "exec > /dev/null 2>&1" or "cmd > /dev/null 2>&1". A stderr-only
 	// redirect ("cmd 2>/dev/null") keeps the program's own output, so it does
 	// not count.
-	launcherNullOutRe = regexp.MustCompile(`(?:^|\s)(?:exec\s+)?(?:1|&)?>>?\s*/dev/null\b`)
+	launcherNullOutRe = lazyRegexp(`(?:^|\s)(?:exec\s+)?(?:1|&)?>>?\s*/dev/null\b`)
 	// launcherNullOutExecRe is the one that throws the whole script's output
 	// away ("exec > /dev/null 2>&1"); it says more than a single command's.
-	launcherNullOutExecRe = regexp.MustCompile(`^\s*exec\s+[0-9&]*>>?\s*/dev/null\b`)
+	launcherNullOutExecRe = lazyRegexp(`^\s*exec\s+[0-9&]*>>?\s*/dev/null\b`)
 	// launcherFuncDefRe finds a shell function definition ("name() {").
-	launcherFuncDefRe = regexp.MustCompile(`^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)`)
+	launcherFuncDefRe = lazyRegexp(`^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)`)
 	// launcherAssignRe finds a VAR=value word in front of a command.
-	launcherAssignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	launcherAssignRe = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	// launcherIdentRe is a plain shell variable name.
-	launcherIdentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	launcherIdentRe = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// launcherPpssppExitRe reads the note JukaHub's own PPSSPP launcher
 	// writes when its build exits early: "PPSSPP 1.20.3 exited with status
 	// 139 after 1s: …" (after "firmware PPSSPP: ") or "PPSSPP exited with
 	// status 139 after 1s".
-	launcherPpssppExitRe = regexp.MustCompile(`^(?:PPSSPP(?: ([0-9][0-9A-Za-z._-]*))? )?exited with status ([0-9]+) after ([0-9]+)s`)
+	launcherPpssppExitRe = lazyRegexp(`^(?:PPSSPP(?: ([0-9][0-9A-Za-z._-]*))? )?exited with status ([0-9]+) after ([0-9]+)s`)
 )
 
 // launcherScriptNullOutLine is the script line that sends output to

@@ -38,7 +38,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -421,19 +420,19 @@ func devCheckCleanDate(s string) string {
 // devCheckAddrRE finds what looks like a MAC or an IPv4 address. Evidence
 // lines quote error texts from elsewhere and notes are typed freely; the
 // page and the report never carry an address (devCheckScrub).
-var devCheckAddrRE = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}\b`)
+var devCheckAddrRE = lazyRegexp(`(?i)\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){2,7}\b`)
 
 // devCheckFileRE finds a file name with a game, emulator or support-file
 // extension. Absolute paths are removed by bugrepScrub; this catches a bare
 // name in a probe's error text or a note, because the report must carry no
 // file name from the device.
-var devCheckFileRE = regexp.MustCompile(`(?i)\b[^\s/\\|<>]+\.(?:zip|7z|rar|tar|gz|xz|bz2|nes|sfc|smc|gba|gbc|gb|nds|3ds|cia|iso|cso|chd|bin|cue|gdi|pbp|apk|ipa|deb|rpm|sh|elf|exe|dll|wad|rom|n64|z64|v64|gg|sms|pce|lnx|col|a26|a78|j64|jag|ws|wsc|ngp|ngc|dsk|tap|tzx|d64|prg|d81|m3u|json|txt|log|cfg|ini|conf|sav|srm|state|pak|pk3|rvz|wbfs|wia|gcm|dol|nkit|3dsx|md|mjs|html|css|js|ts|go|c|h|cpp|hpp|py|rs|java|kt|png|jpg|jpeg|gif|webp|bmp|svg|mp4|mkv|avi|mov|webm|mp3|flac|ogg|wav|m4a|opus|pdf|doc|docx|csv|yaml|yml|toml|db|sqlite|bak|tmp|part|old|new|lock|img|raw|dat)\b`)
+var devCheckFileRE = lazyRegexp(`(?i)\b[^\s/\\|<>]+\.(?:zip|7z|rar|tar|gz|xz|bz2|nes|sfc|smc|gba|gbc|gb|nds|3ds|cia|iso|cso|chd|bin|cue|gdi|pbp|apk|ipa|deb|rpm|sh|elf|exe|dll|wad|rom|n64|z64|v64|gg|sms|pce|lnx|col|a26|a78|j64|jag|ws|wsc|ngp|ngc|dsk|tap|tzx|d64|prg|d81|m3u|json|txt|log|cfg|ini|conf|sav|srm|state|pak|pk3|rvz|wbfs|wia|gcm|dol|nkit|3dsx|md|mjs|html|css|js|ts|go|c|h|cpp|hpp|py|rs|java|kt|png|jpg|jpeg|gif|webp|bmp|svg|mp4|mkv|avi|mov|webm|mp3|flac|ogg|wav|m4a|opus|pdf|doc|docx|csv|yaml|yml|toml|db|sqlite|bak|tmp|part|old|new|lock|img|raw|dat)\b`)
 
 // devCheckTimeRE finds a time of day ("21:42", "9:05:30 pm"), which a typed
 // note may carry. The character before it is kept (${1}), so the "T21:42:07Z"
 // of a timestamp counts too. It runs after devCheckAddrRE, which takes an
 // IPv6 address whole (and "21:42:07" as an address: scrubbed all the same).
-var devCheckTimeRE = regexp.MustCompile(`(?i)(^|[^0-9:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*[ap]\.?m\.?|z)?\b`)
+var devCheckTimeRE = lazyRegexp(`(?i)(^|[^0-9:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*[ap]\.?m\.?|z)?\b`)
 
 // devCheckScrub removes what must not leave the device from a note or an
 // evidence line: the bug report's redaction (credentials, account names, URL

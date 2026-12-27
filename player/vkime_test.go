@@ -150,6 +150,7 @@ func TestVKPinyinCandidates(t *testing.T) {
 // TestVKPinyinTablesWellFormed catches a phrase whose pinyin uses a syllable
 // the table does not have, and a syllable key that can never match ASCII input.
 func TestVKPinyinTablesWellFormed(t *testing.T) {
+	vkPinyinSyllables, _ := vkPinyinTable()
 	if len(vkPinyinSyllables) < 300 {
 		t.Fatalf("pinyin table has %d syllables, want at least 300", len(vkPinyinSyllables))
 	}
@@ -174,7 +175,7 @@ func TestVKPinyinTablesWellFormed(t *testing.T) {
 			seen[ch] = true
 		}
 	}
-	for key, phrase := range vkPinyinPhrases {
+	for key, phrase := range vkPinyinPhraseTable() {
 		segs, rest := vkPinyinSplit(key)
 		if rest != "" || len(segs) == 0 {
 			t.Errorf("phrase %q splits to %v with leftover %q", key, segs, rest)

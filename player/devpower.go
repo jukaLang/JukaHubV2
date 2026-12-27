@@ -79,6 +79,10 @@ func devPowerSupported() bool {
 // devPowerRequest quits through the normal clean exit, then restarts or powers
 // off the device.
 func devPowerRequest(a devPowerAction) {
+	if fastBootBusyWriting() {
+		ShowToast("Fast boot is writing the bootloader. Wait for it to finish", ToastKindWarning)
+		return
+	}
 	// A RetroArch game still running is saved first, for the next power-on
 	// to resume; the request comes back here once it is (quickresume.go).
 	if a == devPowerPoweroff && quickPowerOffSavesFirst() {

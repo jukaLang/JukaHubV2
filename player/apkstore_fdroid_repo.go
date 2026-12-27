@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -39,8 +38,8 @@ const (
 	fdroidMaxApps      = 10000
 )
 
-var fdroidAPKNamePattern = regexp.MustCompile(`^/[A-Za-z0-9._+-]+\.apk$`)
-var fdroidPackagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{1,199}$`)
+var fdroidAPKNamePattern = lazyRegexp(`^/[A-Za-z0-9._+-]+\.apk$`)
+var fdroidPackagePattern = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_.]{1,199}$`)
 
 type fdroidApp struct {
 	Package     string   `json:"package"`

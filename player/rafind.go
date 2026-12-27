@@ -35,7 +35,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -59,19 +58,19 @@ const (
 
 // raBinaryNameRe is a RetroArch binary's file name: the upstream name (and
 // 32/64 variants) or TrimUI's own builds, ra64.trimui and the like.
-var raBinaryNameRe = regexp.MustCompile(`(?i)^(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)$`)
+var raBinaryNameRe = lazyRegexp(`(?i)^(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)$`)
 
 // raScriptRefRe finds a RetroArch binary or folder named in a launch script:
 // an optional path, $VARS allowed, ending in such a name.
-var raScriptRefRe = regexp.MustCompile(`(?i)[A-Za-z0-9_./${}:~+-]*(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)`)
+var raScriptRefRe = lazyRegexp(`(?i)[A-Za-z0-9_./${}:~+-]*(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)`)
 
 // raScriptAssignRe is a plain assignment in a script: NAME=value, quoted or
 // not, optionally exported.
-var raScriptAssignRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+|local[ \t]+|readonly[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;#&|]*))`)
+var raScriptAssignRe = lazyRegexp(`(?m)^[ \t]*(?:export[ \t]+|local[ \t]+|readonly[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"\n]*)"|'([^'\n]*)'|([^\s;#&|]*))`)
 
 // raScriptVarRe is a variable use: ${NAME}, ${NAME:-default} / ${NAME-default}
 // (groups 1–3), or $NAME (group 4).
-var raScriptVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+var raScriptVarRe = lazyRegexp(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
 
 // raLocateSkipDirs are folders the card walk never enters: games, art, saves
 // and other bulk that never holds RetroArch (lower case).

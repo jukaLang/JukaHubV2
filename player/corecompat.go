@@ -60,7 +60,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -573,7 +572,7 @@ func coreSurveyRefusal(upd coreUpdate) string {
 // ── GLIBCXX in plain words ───────────────────────────────────────────────────
 
 // coreGLIBCXXRe finds a GLIBCXX version in a load problem.
-var coreGLIBCXXRe = regexp.MustCompile(`GLIBCXX_(3\.4\.\d+)`)
+var coreGLIBCXXRe = lazyRegexp(`GLIBCXX_(3\.4\.\d+)`)
 
 // coreGLIBCXXGCC is the GCC release whose libstdc++ first defines a GLIBCXX
 // version.

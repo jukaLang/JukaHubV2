@@ -44,7 +44,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -691,7 +690,7 @@ func pstoreInstalledFrom(scripts []string, sum string, since time.Time) bool {
 // $NAME / ${NAME} expansions, optionally in double quotes. Anything else
 // (command substitution, quotes inside, a backslash, spaces) is skipped, so
 // nothing from the file can change the wrapper's shape.
-var pstoreHMLine = regexp.MustCompile(`(?m)^[ \t]*export[ \t]+(HM_[A-Z0-9_]+)=("?)([A-Za-z0-9_./:@+${}-]*)("?)[ \t]*\r?$`)
+var pstoreHMLine = lazyRegexp(`(?m)^[ \t]*export[ \t]+(HM_[A-Z0-9_]+)=("?)([A-Za-z0-9_./:@+${}-]*)("?)[ \t]*\r?$`)
 
 // pstoreHMExports are the HM_* exports PortMaster's own launcher scripts make
 // (they tell harbourmaster where ports and scripts go on this firmware), in

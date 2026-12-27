@@ -45,7 +45,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -489,7 +488,7 @@ func acInstall(ctx context.Context, a *acApp, phase func(string), progress func(
 }
 
 // acVersionedRE finds a version in a folder name ("drop-1.1.0", "v2.0").
-var acVersionedRE = regexp.MustCompile(`\d+\.\d+`)
+var acVersionedRE = lazyRegexp(`\d+\.\d+`)
 
 // acFolderKnown reports whether folder is one of the entry's own names.
 func acFolderKnown(a *acApp, folder string) bool {

@@ -41,7 +41,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -1248,7 +1247,7 @@ func steamFetchPersonaAPI(ctx context.Context, id, key string) string {
 	return steamCleanText(body.Response.Players[0].Name, 64)
 }
 
-var steamXMLNameRe = regexp.MustCompile(`<steamID>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</steamID>`)
+var steamXMLNameRe = lazyRegexp(`<steamID>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</steamID>`)
 
 // steamFetchPersonaXML is the account's display name from the profile's XML
 // view, which names even a private profile; "" when it cannot be read.
@@ -1310,7 +1309,7 @@ func steamRawNumber(raw json.RawMessage) float64 {
 	return min(f, 1e12)
 }
 
-var steamRgGamesRe = regexp.MustCompile(`(?s)var\s+rgGames\s*=\s*(\[.*?\]);\s*\n`)
+var steamRgGamesRe = lazyRegexp(`(?s)var\s+rgGames\s*=\s*(\[.*?\]);\s*\n`)
 
 // steamParseProfileGames reads the games list out of the profile's games
 // page: the data-profile-gameslist attribute the current page carries, or the

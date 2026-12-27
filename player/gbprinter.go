@@ -51,7 +51,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -189,7 +188,7 @@ var gbpDefaultCoreOptions = map[string]string{"dcgb_emulated_gameboys": "1"}
 
 var (
 	gbpStateMu     sync.Mutex
-	gbpOptionKeyRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	gbpOptionKeyRe = lazyRegexp(`^[a-z0-9_]{1,64}$`)
 	// gbpBusy: an install or a save copy is running; gbpCountsLoaded: the
 	// scrapbook list is in memory, so the More row can count from it.
 	gbpBusy         atomic.Bool

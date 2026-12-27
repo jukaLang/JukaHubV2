@@ -17,7 +17,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -30,7 +29,7 @@ const (
 	plugMarketNameMaxChars = 40
 )
 
-var plugMarketIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
+var plugMarketIDRe = lazyRegexp(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
 // plugMarketDir is replaceable in tests.
 var plugMarketDir = func() string {

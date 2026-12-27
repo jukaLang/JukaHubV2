@@ -30,7 +30,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 )
 
@@ -40,7 +39,7 @@ var errWinBatchUnsafe = errors.New("contains a character cmd.exe would read as a
 // winBatchUnsafeChars cannot be made literal on a cmd.exe command line.
 const winBatchUnsafeChars = "\"%\r\n\x00"
 
-var winBatchSafeTextRE = regexp.MustCompile(`^[^"%\r\n\x00]*$`)
+var winBatchSafeTextRE = lazyRegexp(`^[^"%\r\n\x00]*$`)
 
 // winBatchComspec is the cmd.exe to start: comspec (%ComSpec%) when it is a
 // drive-rooted path quoting can hold, else cmd.exe in systemRoot's System32

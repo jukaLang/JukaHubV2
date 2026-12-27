@@ -227,6 +227,11 @@ func main() {
 	if handled, code := handleSilentBootCommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	// `JukaHub fast-boot [status|on|off|keep]`: Settings → General → Fast boot
+	// from an SSH shell (fastboot_ui.go).
+	if handled, code := handleFastBootCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// `JukaHub --new-plugin <name>`: write a versioned starter manifest, entry
 	// and README into plugins/ without opening a window (pluginscaffold.go).
 	if handled, code := handleNewPluginCommand(os.Args[1:]); handled {
@@ -512,7 +517,10 @@ func main() {
 	// state.json records the choice and the user's Settings row decides it.
 	if autostartIsTrimui() {
 		deferStartupTask("silent-boot-auto", func() {
-			go bootEnvAutoOn()
+			go func() {
+				fastBootSilentRestore()
+				bootEnvAutoOn()
+			}()
 		})
 	}
 	// The travel lock's power-on guard in System/starts follows its setting
@@ -670,6 +678,10 @@ func main() {
 	deferStartupTask("downloads-library", dlLibraryEnsureLoaded)
 	// Resume the last played game after a short countdown, when the switch
 	// is on (resumelast.go).
+	deferStartupTask("fast-boot-trial", func() {
+		fastBootTrialCardOpen()
+		go fastBootStartup()
+	})
 	deferStartupTask("resume-last-game", func() { resumeLastGameStartup(config) })
 	// RetroArch settings a launch changed and a crash or power cut left in
 	// retroarch.cfg go back to the user's (racfgscope.go; its own goroutine).

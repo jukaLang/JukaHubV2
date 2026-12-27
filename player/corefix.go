@@ -51,7 +51,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -544,7 +543,7 @@ func coreFixScanSure(problem string) bool {
 
 // coreFixGlibcGapRe matches elfVersionGap's sentence for a glibc library:
 // "needs GLIBC_2.35; this firmware's libm.so.6 has up to GLIBC_2.32".
-var coreFixGlibcGapRe = regexp.MustCompile(`needs GLIBC_[0-9A-Z_.]+(?:; this firmware's|, which this firmware's) (?:libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1) `)
+var coreFixGlibcGapRe = lazyRegexp(`needs GLIBC_[0-9A-Z_.]+(?:; this firmware's|, which this firmware's) (?:libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1) `)
 
 // coreFixFindBroken checks every active core outside the firmware's folders,
 // skipping the files that loaded last time and have not changed since. stop

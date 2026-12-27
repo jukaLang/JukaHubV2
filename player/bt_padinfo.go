@@ -24,7 +24,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +47,7 @@ type btPadBattery struct {
 }
 
 // btMACPattern finds a Bluetooth address in a power supply's name.
-var btMACPattern = regexp.MustCompile(`(?i)([0-9a-f]{2}[:_-]){5}[0-9a-f]{2}`)
+var btMACPattern = lazyRegexp(`(?i)([0-9a-f]{2}[:_-]){5}[0-9a-f]{2}`)
 
 // btNormMAC is an address upper case with colons, or "" when s is not one.
 func btNormMAC(s string) string {

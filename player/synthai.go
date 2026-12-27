@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -840,10 +839,10 @@ func synthAIIsMusicRequest(request string) bool {
 }
 
 var (
-	synthAIBPMRe      = regexp.MustCompile(`(?i)\b(\d{2,3})\s*(?:bpm|beats per minute)\b`)
-	synthAIAtBPMRe    = regexp.MustCompile(`(?i)\bat\s+(\d{2,3})\b`)
-	synthAIKeyInRe    = regexp.MustCompile(`(?i)\b(?:in|key of|key)\s+([a-g](?:#|b)?)\b`)
-	synthAIKeyScaleRe = regexp.MustCompile(`(?i)\b([a-g](?:#|b)?)\s+(harmonic minor|minor pentatonic|major pentatonic|minor|major|dorian|phrygian|mixolydian|blues)\b`)
+	synthAIBPMRe      = lazyRegexp(`(?i)\b(\d{2,3})\s*(?:bpm|beats per minute)\b`)
+	synthAIAtBPMRe    = lazyRegexp(`(?i)\bat\s+(\d{2,3})\b`)
+	synthAIKeyInRe    = lazyRegexp(`(?i)\b(?:in|key of|key)\s+([a-g](?:#|b)?)\b`)
+	synthAIKeyScaleRe = lazyRegexp(`(?i)\b([a-g](?:#|b)?)\s+(harmonic minor|minor pentatonic|major pentatonic|minor|major|dorian|phrygian|mixolydian|blues)\b`)
 )
 
 // synthAIKeyIndex parses a note name ("A", "F#", "Bb") to a pitch class.

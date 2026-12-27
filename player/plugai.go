@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -336,8 +335,8 @@ func plugAIEnvelopeReply(raw string) string {
 }
 
 var (
-	plugAIBranchPattern   = regexp.MustCompile(`^\(?([A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)`)
-	plugAIIfActionPattern = regexp.MustCompile(`"(?:\$1|\$\{1\})"\s*(?:=|==)\s*"?([A-Za-z0-9_-]+)"?|"?([A-Za-z0-9_-]+)"?\s*(?:=|==)\s*"(?:\$1|\$\{1\})"`)
+	plugAIBranchPattern   = lazyRegexp(`^\(?([A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)`)
+	plugAIIfActionPattern = lazyRegexp(`"(?:\$1|\$\{1\})"\s*(?:=|==)\s*"?([A-Za-z0-9_-]+)"?|"?([A-Za-z0-9_-]+)"?\s*(?:=|==)\s*"(?:\$1|\$\{1\})"`)
 )
 
 // plugAIExtractScript finds a shell script in a model answer that did not use
@@ -591,7 +590,7 @@ func plugAISanitizeScript(name, content string) string {
 }
 
 // plugAINamePattern picks a name out of phrases like "call it Battery Check".
-var plugAINamePattern = regexp.MustCompile(`(?i)\b(?:call it|called|name it|named|title)\s+["']?([^"'\n,.;]+)`)
+var plugAINamePattern = lazyRegexp(`(?i)\b(?:call it|called|name it|named|title)\s+["']?([^"'\n,.;]+)`)
 
 // plugAINameIn extracts the requested title, or "".
 func plugAINameIn(request string) string {
@@ -967,7 +966,7 @@ func plugAIHelpText() string {
 
 // ── Applying ─────────────────────────────────────────────────────────────
 
-var plugAIPathSegment = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var plugAIPathSegment = lazyRegexp(`^[A-Za-z0-9._-]+$`)
 
 // plugAICleanFiles checks the file map a plugin carries: safe relative paths,
 // text only, bounded sizes, and entry present with a known extension.

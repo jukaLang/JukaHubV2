@@ -26,7 +26,6 @@ package main
 // their setters: main thread only, like every voice action.
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -1149,7 +1148,7 @@ func voiceOptionLabel(o setOption) string {
 }
 
 // voiceShortTimeRe is a stop written as a short time: "30s", "5m", "1h".
-var voiceShortTimeRe = regexp.MustCompile(`^(\d+)([smh])$`)
+var voiceShortTimeRe = lazyRegexp(`^(\d+)([smh])$`)
 
 // voiceSettingChoicesLine lists a few stops: "Off, Slight, Medium or Lively".
 func voiceSettingChoicesLine(opts []setOption) string {
@@ -1331,7 +1330,7 @@ func voiceSettingLeadingNumber(s string) (float64, bool) {
 }
 
 // voiceSettingDurationRe reads "5m", "30s", "1m 30s", "5 minutes", "2 hours".
-var voiceSettingDurationRe = regexp.MustCompile(`(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b`)
+var voiceSettingDurationRe = lazyRegexp(`(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b`)
 
 // voiceSettingDuration reads a folded length of time in seconds, with spoken
 // numbers ("five minutes", "half an hour", "an hour") turned into digits first.

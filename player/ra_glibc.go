@@ -69,7 +69,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -564,7 +563,7 @@ func raGlibcStamp() string {
 
 // raGlibcGapRe matches elfVersionGap's sentence for a library the runtime
 // brings: "needs GLIBC_2.35; this firmware's libm.so.6 has up to GLIBC_2.32".
-var raGlibcGapRe = regexp.MustCompile(`needs ((?:GLIBC|GLIBCXX|CXXABI|GCC)_[0-9.]+)(?:; this firmware's|, which this firmware's) (?:libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libresolv\.so\.2|libstdc\+\+\.so\.6|libgcc_s\.so\.1) `)
+var raGlibcGapRe = lazyRegexp(`needs ((?:GLIBC|GLIBCXX|CXXABI|GCC)_[0-9.]+)(?:; this firmware's|, which this firmware's) (?:libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libresolv\.so\.2|libstdc\+\+\.so\.6|libgcc_s\.so\.1) `)
 
 // raGlibcCeilings are the newest versions of each family Ubuntu 24.04's
 // runtime defines (glibc 2.39, libstdc++ and libgcc_s of GCC 14): a gap above
@@ -950,8 +949,8 @@ func raGlibcRunProbe(name string, args, env []string, dir string, namespace bool
 }
 
 var (
-	raGlibcAddrRe = regexp.MustCompile(`\s*\(0x[0-9a-fA-F]+\)`)
-	raGlibcPathRe = regexp.MustCompile("/[^\\s:'\"()`]+")
+	raGlibcAddrRe = lazyRegexp(`\s*\(0x[0-9a-fA-F]+\)`)
+	raGlibcPathRe = lazyRegexp("/[^\\s:'\"()`]+")
 )
 
 // raGlibcTraceProblems reads a loader's listing (LD_TRACE_LOADED_OBJECTS with

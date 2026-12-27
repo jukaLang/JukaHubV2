@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ var romOrganizeState struct {
 
 // romDiscSuffix matches the usual ways a multi-disc dump names its discs:
 // "(Disc 1)", "[Disk 2]", " - CD3", "_cd4" or a bare trailing "disc 1".
-var romDiscSuffix = regexp.MustCompile(`(?i)(?:[\s._-]*)(?:\(|\[)?(?:disc|disk|cd)[\s._-]*([0-9]+)(?:\)|\])?\s*$`)
+var romDiscSuffix = lazyRegexp(`(?i)(?:[\s._-]*)(?:\(|\[)?(?:disc|disk|cd)[\s._-]*([0-9]+)(?:\)|\])?\s*$`)
 
 // romDiscTitle returns the title without its disc marker and the disc number.
 // A title with no marker is returned unchanged with disc 0.

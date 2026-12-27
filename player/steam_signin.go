@@ -30,7 +30,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -48,7 +47,7 @@ const (
 	phoneCardSteam phoneCardKind = "steam"
 )
 
-var steamClaimedRe = regexp.MustCompile(`^https://steamcommunity\.com/openid/id/(7656119[0-9]{10})/?$`)
+var steamClaimedRe = lazyRegexp(`^https://steamcommunity\.com/openid/id/(7656119[0-9]{10})/?$`)
 
 // steamSignedFields must all be covered by Steam's signature.
 var steamSignedFields = []string{"op_endpoint", "claimed_id", "identity", "return_to", "response_nonce", "assoc_handle"}
@@ -320,11 +319,11 @@ var (
 	// path, query or fragment. "evil.example/?steamcommunity.com/id/x" is no
 	// match. steamResolveProfile tries each word of the paste, so a link
 	// shared with text around it still counts.
-	steamProfileIDRe   = regexp.MustCompile(`^(?:https?://)?(?:www\.|m\.)?steamcommunity\.com/profiles/(7656119[0-9]{10})(?:[/?#].*)?$`)
-	steamProfileNameRe = regexp.MustCompile(`^(?:https?://)?(?:www\.|m\.)?steamcommunity\.com/id/([A-Za-z0-9_-]{2,32})(?:[/?#].*)?$`)
-	steamVanityRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{2,32}$`)
-	steamXMLIDRe       = regexp.MustCompile(`<steamID64>\s*(7656119[0-9]{10})\s*</steamID64>`)
-	steamAPIKeyRe      = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)
+	steamProfileIDRe   = lazyRegexp(`^(?:https?://)?(?:www\.|m\.)?steamcommunity\.com/profiles/(7656119[0-9]{10})(?:[/?#].*)?$`)
+	steamProfileNameRe = lazyRegexp(`^(?:https?://)?(?:www\.|m\.)?steamcommunity\.com/id/([A-Za-z0-9_-]{2,32})(?:[/?#].*)?$`)
+	steamVanityRe      = lazyRegexp(`^[A-Za-z0-9_-]{2,32}$`)
+	steamXMLIDRe       = lazyRegexp(`<steamID64>\s*(7656119[0-9]{10})\s*</steamID64>`)
+	steamAPIKeyRe      = lazyRegexp(`^[0-9A-Fa-f]{32}$`)
 )
 
 // steamResolveProfile turns what a phone pasted — a SteamID64, a profile

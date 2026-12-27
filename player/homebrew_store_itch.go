@@ -46,7 +46,6 @@ import (
 	"html"
 	"net/url"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -136,7 +135,7 @@ func hbParseFeed(raw []byte) ([]hbFeedItem, error) {
 }
 
 // hbTitleTag is one "[Free] " group at the start of a feed title.
-var hbTitleTag = regexp.MustCompile(`^\s*\[[^\]]{0,40}\]\s*`)
+var hbTitleTag = lazyRegexp(`^\s*\[[^\]]{0,40}\]\s*`)
 
 // hbStripTitleTags drops itch's "[Free] [Puzzle] [Windows]" prefixes. Pure.
 func hbStripTitleTags(s string) string {

@@ -41,7 +41,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -156,7 +155,7 @@ func pmPythonSiteCheck(bin string) {
 
 // pmPythonAssetRe matches an aarch64 glibc install-only archive in SHA256SUMS:
 // minor, patch, release date, stripped.
-var pmPythonAssetRe = regexp.MustCompile(`^cpython-3\.(\d+)\.(\d+)\+(\d{8})-aarch64-unknown-linux-gnu-install_only(_stripped)?\.tar\.gz$`)
+var pmPythonAssetRe = lazyRegexp(`^cpython-3\.(\d+)\.(\d+)\+(\d{8})-aarch64-unknown-linux-gnu-install_only(_stripped)?\.tar\.gz$`)
 
 // pmPythonMinorRank orders the Python versions JukaHub accepts, best first.
 var pmPythonMinorRank = map[int]int{11: 0, 12: 1, 13: 2}

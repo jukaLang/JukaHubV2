@@ -168,6 +168,9 @@ func bootToPlan(config *Config) {
 		return
 	}
 	switch {
+	case fastBootTrialPending():
+		logInfo("startup", "start in %s: not during a fast boot trial", startInLabel(target))
+		return
 	case quickBoot.pending:
 		logInfo("startup", "start in %s: a game resumes at power on instead", startInLabel(target))
 		return

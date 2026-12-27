@@ -38,7 +38,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -182,27 +181,27 @@ func (o *launcherOutput) watch() {
 // launcherMissingRe finds what a shell could not run, open or enter:
 // busybox ash's "x: not found", "can't open 'x'", "can't cd to x" and the
 // kernel's "x: No such file or directory".
-var launcherMissingRe = regexp.MustCompile(`(?i)(?:can't (?:open|cd to) '?([^'\s:]+)'?|([^\s:'"]+): (?:not found|no such file or directory))`)
+var launcherMissingRe = lazyRegexp(`(?i)(?:can't (?:open|cd to) '?([^'\s:]+)'?|([^\s:'"]+): (?:not found|no such file or directory))`)
 
 // launcherLoaderRe finds the library the dynamic loader could not open.
-var launcherLoaderRe = regexp.MustCompile(`(?i)error while loading shared libraries: ([^\s:]+)`)
+var launcherLoaderRe = lazyRegexp(`(?i)error while loading shared libraries: ([^\s:]+)`)
 
 // launcherPermRe is a shell's report that the program its script ran could not
 // be executed: bash's "./mgba: Permission denied", busybox's
 // "sh: ./mgba: Permission denied" and a script's own "launch.sh: line 9:
 // ./mgba: Permission denied". The name is read by launcherRefusedProgram,
 // which keeps only a program of the emulator's own (see there).
-var launcherPermRe = regexp.MustCompile(`(?i)^(.*): permission denied$`)
+var launcherPermRe = lazyRegexp(`(?i)^(.*): permission denied$`)
 
 // launcherExecRe is a program the kernel refused to load: a build for another
 // processor, a script whose "#!" line names something that is not there, or
 // an ELF whose loader this firmware lacks ("cannot execute: required file not
 // found").
-var launcherExecRe = regexp.MustCompile(`(?i)^(.+?): (?:cannot execute binary file: exec format error|cannot execute binary file|exec format error|cannot execute: required file not found)$`)
+var launcherExecRe = lazyRegexp(`(?i)^(.+?): (?:cannot execute binary file: exec format error|cannot execute binary file|exec format error|cannot execute: required file not found)$`)
 
 // launcherLinePrefixRe strips what a shell puts in front of the name it
 // reports ("sh: ", "launch.sh: line 9: ", "line 9: ") so the rest is the path.
-var launcherLinePrefixRe = regexp.MustCompile(`^(?:(?:sh|ash|bash|dash|busybox): |.+?: line \d+: |line \d+: )*`)
+var launcherLinePrefixRe = lazyRegexp(`^(?:(?:sh|ash|bash|dash|busybox): |.+?: line \d+: |line \d+: )*`)
 
 // launcherRefusedProgram is the program a shell's refusal names, when it is a
 // file that is there. progOnly is set for a "Permission denied", which a shell
@@ -250,14 +249,14 @@ func launcherRefusedProgram(named, launcher string, progOnly bool) string {
 // for an argument that does not start with "-" (it takes that for the game to
 // boot) and names no file. The name is empty when a launch script started
 // with no game passed "$*" or "$1" on: one empty argument.
-var launcherBootFileRe = regexp.MustCompile(`^File not found:\s*(.*)$`)
+var launcherBootFileRe = lazyRegexp(`^File not found:\s*(.*)$`)
 
 // launcherNoGameRe is RetroArch's refusal of a start with a core and no game:
 // "[ERROR] [Content]: Libretro core requires content, but nothing was
 // provided." A launch script written for games makes that of no game at all:
 // its "$*" is one empty argument, which RetroArch reads as the content path
 // (JH-DMFR6X, the ARCADE tile).
-var launcherNoGameRe = regexp.MustCompile(`(?i)libretro core requires content`)
+var launcherNoGameRe = lazyRegexp(`(?i)libretro core requires content`)
 
 // launcherOutputFindings reads a launch script's output: an issue for what
 // it could not find (RetroArch when that is among them, else the first),

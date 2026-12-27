@@ -36,7 +36,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -407,7 +406,7 @@ func aboutRAVersionFromLog(binMod time.Time) string {
 // "RetroArch 1.19.1 (Git …)", "Version: 1.19.1", "RetroArch: Frontend for
 // libretro -- v1.19.1". The word must stand alone, so "GL_VERSION: OpenGL ES
 // 3.2" in the same log is not taken.
-var aboutRAVersionRe = regexp.MustCompile(`(?i)\b(?:retroarch|version)\b[^0-9\n]{0,40}?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
+var aboutRAVersionRe = lazyRegexp(`(?i)\b(?:retroarch|version)\b[^0-9\n]{0,40}?v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
 
 // aboutRAVersionInText is the first plausible RetroArch version in text (the
 // build lines come first in RetroArch's log). Pure.

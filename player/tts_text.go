@@ -22,7 +22,6 @@ package main
 // fetched, and a short request comes back sooner. Everything here is pure.
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -60,14 +59,14 @@ const (
 )
 
 var (
-	ttsFenceRe      = regexp.MustCompile("(?s)```.*?(?:```|$)")
-	ttsInlineCodeRe = regexp.MustCompile("`([^`\n]*)`")
-	ttsLinkRe       = regexp.MustCompile(`!?\[([^\]\n]*)\]\([^)\n]*\)`)
-	ttsURLRe        = regexp.MustCompile(`(?i)\b(?:https?://|www\.)[^\s<>()\[\]]+`)
-	ttsTagRe        = regexp.MustCompile(`</?[A-Za-z][^<>\n]*>`)
-	ttsBulletRe     = regexp.MustCompile(`^(?:[-*+•>]+|\d{1,3}[.)])\s+`)
-	ttsHeadingRe    = regexp.MustCompile(`^#{1,6}\s*`)
-	ttsTableRuleRe  = regexp.MustCompile(`^[\s|:\-]+$`)
+	ttsFenceRe      = lazyRegexp("(?s)```.*?(?:```|$)")
+	ttsInlineCodeRe = lazyRegexp("`([^`\n]*)`")
+	ttsLinkRe       = lazyRegexp(`!?\[([^\]\n]*)\]\([^)\n]*\)`)
+	ttsURLRe        = lazyRegexp(`(?i)\b(?:https?://|www\.)[^\s<>()\[\]]+`)
+	ttsTagRe        = lazyRegexp(`</?[A-Za-z][^<>\n]*>`)
+	ttsBulletRe     = lazyRegexp(`^(?:[-*+•>]+|\d{1,3}[.)])\s+`)
+	ttsHeadingRe    = lazyRegexp(`^#{1,6}\s*`)
+	ttsTableRuleRe  = lazyRegexp(`^[\s|:\-]+$`)
 )
 
 // ttsSymbols are the symbols a voice should say as words, or skip. Longer

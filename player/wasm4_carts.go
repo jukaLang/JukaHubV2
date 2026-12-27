@@ -51,7 +51,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -118,7 +117,7 @@ type wasm4InstalledFile struct {
 // wasm4Files guards the two JSON files; every read and write holds it.
 var wasm4Files sync.Mutex
 
-var wasm4SlugRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+var wasm4SlugRe = lazyRegexp(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // wasm4SlugOK reports an id that is safe in a URL and a file name (the
 // screenshot cache is named after it: no Windows device name such as "con").

@@ -342,6 +342,9 @@ func bootEnvRewrite(c bootEnvCopy, e bootEnvEntry, value string, serial byte) ([
 // bootEnvSlowArg reports whether a kernel argument is one of the slow debug
 // options Silent boot removes.
 func bootEnvSlowArg(word string) bool {
+	if word == "slub_debug=-" {
+		return false // switches the checks off; removing it would slow the boot
+	}
 	key := word
 	if i := strings.IndexByte(word, '='); i >= 0 {
 		key = word[:i]
@@ -637,6 +640,9 @@ func bootEnvCanStrip(p bootEnvPlan) error {
 // bootEnvClassify names the row's status. err explains Unavailable; for On it
 // is errBootEnvAlreadyQuiet when the kernel was quiet without the setting.
 func bootEnvClassify(p bootEnvPlan, st bootEnvState, bootID string) (string, error) {
+	if entries, err := bootEnvEntries(p.Copies[p.Active]); err == nil && bootEnvFastBootManaged(entries) {
+		return bootEnvStatusUnavailable, errBootEnvFastBoot
+	}
 	quiet := p.Kernel >= 0 && p.Kernel <= 1
 	thisBoot := st.WroteBoot != "" && st.WroteBoot == bootID
 	if p.Level.Value == bootEnvQuiet {
@@ -661,6 +667,15 @@ func bootEnvClassify(p bootEnvPlan, st bootEnvState, bootID string) (string, err
 		return bootEnvStatusUnavailable, err
 	}
 	return bootEnvStatusOff, nil
+}
+
+// errBootEnvFastBoot is a bootloader fast boot (fastboot.go, or the same tool
+// installed from NextUI or a computer) has taken over: it checks its settings
+// word for word, so changing one would strand the install.
+var errBootEnvFastBoot = errors.New("Fast boot manages the bootloader settings; remove it first")
+
+func bootEnvFastBootManaged(entries []bootEnvEntry) bool {
+	return slices.ContainsFunc(entries, func(e bootEnvEntry) bool { return e.Name == "bo_baseos" && e.Value != "" })
 }
 
 // errBootEnvAlreadyQuiet is a kernel that starts quietly without Silent boot.
@@ -860,6 +875,9 @@ func bootEnvSwitch(on bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if bootEnvFastBootManaged(entries) {
+		return "", errBootEnvFastBoot
+	}
 	levelIdx := -1
 	for i, e := range entries {
 		if e.Name == bootEnvVar && e.At == p.Level.At {
@@ -1040,7 +1058,7 @@ type bootEnvProbe struct {
 // bootEnvReason turns a failure into the row's short reason; the full error
 // goes to the log.
 func bootEnvReason(err error) string {
-	for _, known := range []error{errBootEnvUnsupported, errBootEnvNoStore, errBootEnvOneCopy, errBootEnvFormat, errBootEnvNotDriving, errBootEnvAlreadyQuiet} {
+	for _, known := range []error{errBootEnvUnsupported, errBootEnvNoStore, errBootEnvOneCopy, errBootEnvFormat, errBootEnvNotDriving, errBootEnvAlreadyQuiet, errBootEnvFastBoot} {
 		if errors.Is(err, known) {
 			return bootLogoSentence(known.Error())
 		}

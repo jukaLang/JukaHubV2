@@ -68,7 +68,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -147,20 +146,20 @@ var (
 	// illegal option -f` (bash's own form is "invalid option"), which is how a
 	// bash port script ends at once when something runs it with BusyBox
 	// (JH-AN6U7W: OldBits Hub).
-	gameDiagPortShRe = regexp.MustCompile(`(?i)syntax error: |bad substitution|(?:^|[\s:])(?:\[\[|declare|shopt|mapfile|readarray|pushd|popd|typeset|compgen): (?:command )?not found|(?:^|[\s:])(?:export|readonly|local|declare|typeset|unset|shift|set|source|trap|ulimit|alias|printf|test|read): (?:line \d+: )?illegal option`)
+	gameDiagPortShRe = lazyRegexp(`(?i)syntax error: |bad substitution|(?:^|[\s:])(?:\[\[|declare|shopt|mapfile|readarray|pushd|popd|typeset|compgen): (?:command )?not found|(?:^|[\s:])(?:export|readonly|local|declare|typeset|unset|shift|set|source|trap|ulimit|alias|printf|test|read): (?:line \d+: )?illegal option`)
 	// gameDiagPortLineFileRe is the file a shell error names first: `file: line
 	// 5: …`, `file: 5: …` and BusyBox's `file: export: line 75: …`. The name
 	// may hold spaces, as a card path does ("…/OldBits Hub.sh").
-	gameDiagPortLineFileRe = regexp.MustCompile(`^(.+?):\s*(?:(?:line\s+)?\d+:|[^\s:]+:\s*line\s+\d+:)`)
+	gameDiagPortLineFileRe = lazyRegexp(`^(.+?):\s*(?:(?:line\s+)?\d+:|[^\s:]+:\s*line\s+\d+:)`)
 	// The loader's "version `GLIBC_2.34' not found (required by ./game)".
-	gameDiagPortGlibcRe = regexp.MustCompile("(GLIBC(?:XX)?_[0-9][0-9.]*)['`]? not found(?: \\(required by ([^)]+)\\))?")
-	gameDiagPortLibRe   = regexp.MustCompile(`error while loading shared libraries: ([^:\s]+):`)
+	gameDiagPortGlibcRe = lazyRegexp("(GLIBC(?:XX)?_[0-9][0-9.]*)['`]? not found(?: \\(required by ([^)]+)\\))?")
+	gameDiagPortLibRe   = lazyRegexp(`error while loading shared libraries: ([^:\s]+):`)
 	// gameDiagPortCmdRe is `name: not found` (BusyBox) or `name: command not
 	// found` (bash).
-	gameDiagPortCmdRe = regexp.MustCompile(`(?:^|[\s:])([A-Za-z0-9_.+\-/]+): (?:command )?not found`)
+	gameDiagPortCmdRe = lazyRegexp(`(?:^|[\s:])([A-Za-z0-9_.+\-/]+): (?:command )?not found`)
 	// gameDiagPortKilledRe is the shell's report of a program the system
 	// killed ("line 40:  1234 Killed  ./game").
-	gameDiagPortKilledRe = regexp.MustCompile(`(?:^|\s)Killed(?:\s|$)`)
+	gameDiagPortKilledRe = lazyRegexp(`(?:^|\s)Killed(?:\s|$)`)
 	// gameDiagPortKilledKeyMapperRe is that report about PortMaster's own key
 	// mapper, which its pm_finish stops as the port ends (the shell prints the
 	// command as written: "$GPTOKEYB \"game.aarch64\" -c ./game.gptk"). A
@@ -170,13 +169,13 @@ var (
 	// calls it ("$GPTOKEYB2 \"$BINARY\" -c ./game.ini", JH-V4AXSJ: the card
 	// blamed memory for a port that started and ended with status 0), so the
 	// name is matched with any suffix and no word boundary after it.
-	gameDiagPortKilledKeyMapperRe = regexp.MustCompile(`(?i)\bKilled\b\s+\S*gptokeyb\S*`)
+	gameDiagPortKilledKeyMapperRe = lazyRegexp(`(?i)\bKilled\b\s+\S*gptokeyb\S*`)
 	// gameDiagPortEngineConfigRe is a Quake-lineage engine saying that a config
 	// it writes itself is not there yet ("couldn't exec config.cfg"). The
 	// engine uses its built-in defaults and writes the file, so a first run
 	// prints it; it is no error (JH-D8RETD: the card offered it as the failure
 	// line of a port that had started).
-	gameDiagPortEngineConfigRe = regexp.MustCompile(`(?i)^couldn['’]?t exec \S+\.cfg$`)
+	gameDiagPortEngineConfigRe = lazyRegexp(`(?i)^couldn['’]?t exec \S+\.cfg$`)
 	// gameDiagPortPadFoundRe / gameDiagPortPadGoneRe are a Quake-lineage
 	// engine's own report of the controller it opened and then lost:
 	// "Found new controller (0): Xbox 360 Controller" and
@@ -185,43 +184,43 @@ var (
 	// is NZ:P's engine, source/platform/sdl/{in_sdl,sys_sdl}.c). Both handlers
 	// only open or close the SDL handle — the engine's main loop goes on — so
 	// the line says the pad went away, not why the game ended (JH-D8RETD).
-	gameDiagPortPadFoundRe = regexp.MustCompile(`(?i)\bfound new (?:controller|joystick)\b`)
-	gameDiagPortPadGoneRe  = regexp.MustCompile(`(?i)\b(?:controller|joystick) unplugged\b`)
+	gameDiagPortPadFoundRe = lazyRegexp(`(?i)\bfound new (?:controller|joystick)\b`)
+	gameDiagPortPadGoneRe  = lazyRegexp(`(?i)\b(?:controller|joystick) unplugged\b`)
 	// gameDiagPortNoProgRe is bash failing to start a program the script runs
 	// from its folder ("line 38: ./game: No such file or directory"): the
 	// file, or its loader (a 32-bit one), is not there.
-	gameDiagPortNoProgRe = regexp.MustCompile(`line \d+: (\./[^\s:]+): No such file or directory`)
+	gameDiagPortNoProgRe = lazyRegexp(`line \d+: (\./[^\s:]+): No such file or directory`)
 	// gameDiagPortRetroArchRe is a port script starting a RetroArch the
 	// firmware does not keep where it looks: `…: line 55: /usr/bin/retroarch:
 	// No such file or directory` (2048 on a stock Smart Pro, JH-SGEFJ2), or
 	// the same name reported as not found.
-	gameDiagPortRetroArchRe = regexp.MustCompile(`(?i)((?:/[^\s:]*/)?(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)): (?:no such file or directory|not found|command not found)`)
+	gameDiagPortRetroArchRe = lazyRegexp(`(?i)((?:/[^\s:]*/)?(?:retroarch(?:64|32)?|ra(?:64|32)\.[a-z0-9_]+)): (?:no such file or directory|not found|command not found)`)
 	// gameDiagPortUnsetRe is a shell's own report of a variable nothing had
 	// set: bash's `script: line 5: $1: unbound variable` (the script runs
 	// with `set -u`) and BusyBox's or dash's `script: 5: $1: parameter not
 	// set`. Bash names a positional parameter with its `$` ($1) and any other
 	// variable without one (XDG_DATA_HOME); the group is the name it used.
-	gameDiagPortUnsetRe = regexp.MustCompile(`(?:^|[\s:])(\$[0-9@*#?$!-]+|\$?[A-Za-z_][A-Za-z0-9_]*): (?:unbound variable|parameter not set)`)
+	gameDiagPortUnsetRe = lazyRegexp(`(?:^|[\s:])(\$[0-9@*#?$!-]+|\$?[A-Za-z_][A-Za-z0-9_]*): (?:unbound variable|parameter not set)`)
 	// gameDiagPortMissingObjRe is a file's line that could not open
 	// something: "control.txt: line 9: /x/ex_config: No such file or
 	// directory" (the file, then the thing its line wanted).
-	gameDiagPortMissingObjRe = regexp.MustCompile(`(?i)^([^\s:]+):\s*(?:line\s+)?\d+:\s*(.+?):\s*(?:no such file|cannot open|can't open)`)
+	gameDiagPortMissingObjRe = lazyRegexp(`(?i)^([^\s:]+):\s*(?:line\s+)?\d+:\s*(.+?):\s*(?:no such file|cannot open|can't open)`)
 	// gameDiagPortHubEndRe is OldBits Hub's own per-game launcher reporting
 	// what became of the game it started: "[launcher] game ended rc=1 after
 	// 0s". A non-zero status there is the game leaving by itself, not JukaHub
 	// stopping it, and the card used to say the opposite (JH-W242BR).
-	gameDiagPortHubEndRe = regexp.MustCompile(`^\[launcher\]\s+game ended rc=(-?\d+) after (\d+)s`)
+	gameDiagPortHubEndRe = lazyRegexp(`^\[launcher\]\s+game ended rc=(-?\d+) after (\d+)s`)
 	// gameDiagPortOldBitsCodeRe is an OldBits game's own failed-start code:
 	// Futurama's ARM64 binary writes "#5532" to stderr when it cannot start,
 	// the same "#<number>" convention the Hub's launcher documents as "#7915"
 	// for LD_PRELOAD (JH-EPWS95, JH-W242BR).
-	gameDiagPortOldBitsCodeRe = regexp.MustCompile(`^#[0-9]{2,6}$`)
+	gameDiagPortOldBitsCodeRe = lazyRegexp(`^#[0-9]{2,6}$`)
 	// gameDiagPortImageFailRe is a game engine's own image loader failing:
 	// pygame_sdl2/Ren'Py's "Couldn't allocate memory for PNG file or
 	// incompatible PNG dll" and "Could not load image 'gui/window_icon.png'"
 	// (JH-3FW283). The picture's name holds "window", and the card used to
 	// report this as the screen or OpenGL ES failing to open.
-	gameDiagPortImageFailRe = regexp.MustCompile(`(?i)(?:pygame_sdl2|pygame2|sdl2?_image).*(?:image|png|jpe?g|webp)|could not load image|couldn't (?:allocate memory for|load) (?:a )?png|incompatible png`)
+	gameDiagPortImageFailRe = lazyRegexp(`(?i)(?:pygame_sdl2|pygame2|sdl2?_image).*(?:image|png|jpe?g|webp)|could not load image|couldn't (?:allocate memory for|load) (?:a )?png|incompatible png`)
 )
 
 // gameDiagPortBashOwnErrors are bash's own syntax errors that also say
@@ -1039,7 +1038,7 @@ func foundLibPaths(places map[string]string, libs []string) []string {
 
 // gameDiagPortGuardRe is a port script's own check that a file of the game's
 // is there: `if [[ ! -f "${GAMEDIR}/valve/halflife.wad" ]]; then`.
-var gameDiagPortGuardRe = regexp.MustCompile(`^\s*if\s+(?:\[\[|\[)\s*!\s+-([fde])\s+(\S+?)\s*(?:\]\]|\])\s*(?:;.*)?$`)
+var gameDiagPortGuardRe = lazyRegexp(`^\s*if\s+(?:\[\[|\[)\s*!\s+-([fde])\s+(\S+?)\s*(?:\]\]|\])\s*(?:;.*)?$`)
 
 // gameDiagPortGameDataWords say what a script prints when such a check fails
 // and the message is about the game's own files.

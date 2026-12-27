@@ -364,7 +364,7 @@ like any other logo.
 
 ## Silent boot
 
-**Settings → General → Silent boot** is the one bootloader setting JukaHub
+**Settings → General → Silent boot** is the bootloader setting JukaHub
 changes, aimed at the longest stretch of a stock power-on: the kernel's own
 start. TrimUI's bootloader starts Linux with `loglevel=8`: every kernel
 message, debug ones included, goes out of the serial port on the board's test
@@ -382,6 +382,10 @@ again after a firmware update resets the bootloader's settings unless you
 switched it off. How much it saves on a given handheld is
 what the first boots after switching it on will show (Settings → JukaHub OS
 → **Last boot**, `autostart.log`'s boot times).
+
+Brick models can also install [Fast boot](#fast-boot-brick-hammer-brick-pro),
+which changes more than this. While it is installed, however it got there,
+Silent boot reads **Unavailable** and writes nothing.
 
 | Value | Meaning |
 | --- | --- |
@@ -449,6 +453,54 @@ bootloader keeps no timings of its own (the stock firmware): the seconds
 before the kernel starts — about 3.8 on one Smart Pro — are not in that
 number. The JukaHub OS cards' bootloader records them, and there it says
 **Power to Home**.
+
+## Fast boot (Brick, Hammer, Brick Pro)
+
+**Settings → General → Fast boot** starts these models in about 2.5 seconds
+instead of 15. It installs
+[Startup Speeder Upper](https://github.com/pvaibhav/nextui-startup-speeder-upper-pak)
+2.0.1 by pvaibhav (MIT); the timing is that project's measurement, not ours.
+**The JukaHub integration has not been run on a handheld yet.**
+
+It is off until you ask for it, and unlike everything else on this page it
+rewrites the boot chain:
+
+| Where | Change | Untouched |
+| --- | --- | --- |
+| sector 16 | `boot0` with its serial output off | the backup at sector 256 |
+| sector 32800 | U-Boot with the speed patches | the backup at sector 24576 |
+| U-Boot environment | quiet arguments and the fast boot command | `boot_normal` |
+| `recovery` partition (`p8`, unused by TrimUI) | a 1 MB boot system | TrimUI's system partitions |
+
+**Before you start:** TrimUI firmware 1.1.1, stock or CrossMix; **Start JukaHub
+at login** on; charger connected or at least 50% charge; Wi-Fi the first time.
+
+**Installing.** Press **A** twice. JukaHub downloads the pinned release and
+checks every file, switches Silent boot off (both edit the same settings),
+saves a copy of the boot areas under
+`Apps/JukaHub/data/fastboot/backup/`, installs and
+restarts. Do not power off while it installs. That start is a trial: once Home
+is up a card asks whether to keep it. **Pick Keep fast boot within two minutes
+of power-on** (the card starts on *Not now*, so a button pressed out of habit
+keeps nothing), or later use the same row and press **A** twice, still inside
+the two minutes. Otherwise the factory boot is put back and the handheld
+restarts.
+
+**Getting back**, from the gentlest:
+
+1. The same row, **A** twice; or over SSH `JukaHub fast-boot off`. Silent boot
+   comes back at a later start if it was on.
+2. Hold **Vol+** or **Vol-** while powering on: that one start takes TrimUI's
+   own boot path.
+3. A start that hangs or fails its health check falls back to the factory
+   system by itself.
+4. If JukaHub will not run, use upstream's
+   [web installer](https://pvaibhav.github.io/nextui-startup-speeder-upper-pak/)
+   from a computer over USB.
+5. Last resort: reflash TrimUI's firmware. The SD backup is for someone
+   repairing sectors by hand.
+
+Deleting the JukaHub folder does **not** remove fast boot: remove it first.
 
 ## Flashing by hand
 
@@ -521,6 +573,7 @@ was missing; **Tools → Logs** has the details for a report.
 | `player/splash.go` | the startup entry point that hands over to the boot sequence |
 | `player/autostart.go` | the boot hook (in its template): the queue, closing the menu, the black hand-over, `trimuiAutostartMenuShown` |
 | `player/bootlogo.go`, `bootlogo_linux.go`, `bootlogo_other.go` | the installer: finding the partition, the BMP rewrite, backups, Restore, the Settings row |
+| `player/fastboot.go`, `fastboot_ui.go` | Fast boot: the pinned release, its checks, the SD backup, trial, keep and remove, `JukaHub fast-boot` |
 | `player/bootenv.go`, `bootenv_linux.go`, `bootenv_other.go` | Silent boot: the two-copy U-Boot environment, U-Boot's rule for the copy it loads, the one-value rewrite, backups, the Settings row and `JukaHub silent-boot` |
 | `player/startup_kerneltune_linux.go` | the console level and expedited RCU for JukaHub's own start, put back at exit |
 | `branding/mkbootlogo.py` | the reference pictures above |

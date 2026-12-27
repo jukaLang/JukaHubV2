@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -44,12 +43,12 @@ var (
 	// pocketNativeDiagTitleRe finds the title id a game launcher passes to
 	// engine/run: exec bash "$d/engine/run" 000400000011E000 (older builds:
 	// pocket-native/run.sh <id>).
-	pocketNativeDiagTitleRe = regexp.MustCompile(`(?:engine/run|pocket-native/run(?:\.sh)?)["']?\s+([0-9A-Fa-f]{16})\b`)
+	pocketNativeDiagTitleRe = lazyRegexp(`(?:engine/run|pocket-native/run(?:\.sh)?)["']?\s+([0-9A-Fa-f]{16})\b`)
 	// pocketNativeDiagEngineExitRe is the engine's record of its program
 	// ending on a signal that is a crash: 128 + SIGSEGV (11), SIGILL (4),
 	// SIGBUS (7) or SIGABRT (6). SIGKILL (137) is left out: that is the
 	// system stopping it.
-	pocketNativeDiagEngineExitRe = regexp.MustCompile(`(?i)^exit status (?:139|132|135|134)$`)
+	pocketNativeDiagEngineExitRe = lazyRegexp(`(?i)^exit status (?:139|132|135|134)$`)
 )
 
 // pocketNativeDiagScript reports whether script is a Pocket Native launcher:

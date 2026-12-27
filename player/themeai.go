@@ -22,7 +22,6 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -317,7 +316,7 @@ func themeAIDrainUI() {
 
 // ── Parsing ──────────────────────────────────────────────────────────────
 
-var themeAIJSONObject = regexp.MustCompile(`(?s)\{.*\}`)
+var themeAIJSONObject = lazyRegexp(`(?s)\{.*\}`)
 
 // themeAISpecHasChange reports whether the spec asks to change anything.
 func themeAISpecHasChange(t themeAISpec) bool {
@@ -492,14 +491,14 @@ func themeAIColourIn(s string) (string, bool) {
 }
 
 // themeAIHexPattern finds a #rrggbb or #rrggbbaa colour in a request.
-var themeAIHexPattern = regexp.MustCompile(`(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b`)
+var themeAIHexPattern = lazyRegexp(`(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6})\b`)
 
 // themeAISegmentSplit breaks a request into colour phrases: punctuation and
 // joining words start a new slot-colour pair.
-var themeAISegmentSplit = regexp.MustCompile(`(?i)[,.;:]|\bwith\b|\band\b|\bon\b|\bfor\b|\busing\b|\bplus\b`)
+var themeAISegmentSplit = lazyRegexp(`(?i)[,.;:]|\bwith\b|\band\b|\bon\b|\bfor\b|\busing\b|\bplus\b`)
 
 // themeAINamePattern picks a name out of phrases like "call it Midnight".
-var themeAINamePattern = regexp.MustCompile(`(?i)\b(?:call it|name it|name the theme|theme name|named)\s+["']?([^"'\n,.;]+)`)
+var themeAINamePattern = lazyRegexp(`(?i)\b(?:call it|name it|name the theme|theme name|named)\s+["']?([^"'\n,.;]+)`)
 
 func themeAIAlphaNum(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
@@ -759,7 +758,7 @@ func themeAISlotForSegment(seg string) string {
 
 // themeAITextScalePattern finds an exact text size in a request, such as
 // "text size 130" or "font 110%".
-var themeAITextScalePattern = regexp.MustCompile(`(?i)\b(?:text|font)(?:\s+size)?(?:\s+(?:to|at)\s+|\s+)(\d{2,3})\s*%?`)
+var themeAITextScalePattern = lazyRegexp(`(?i)\b(?:text|font)(?:\s+size)?(?:\s+(?:to|at)\s+|\s+)(\d{2,3})\s*%?`)
 
 // themeAIRemovePhrase removes phrase from s as a whole phrase.
 func themeAIRemovePhrase(s, phrase string) string {
@@ -1393,7 +1392,7 @@ func themeAIHexNormalize(v string) string {
 }
 
 // themeAIHexAlphaPattern accepts #rrggbb and #rrggbbaa for the overlay.
-var themeAIHexAlphaPattern = regexp.MustCompile(`^#(?:[0-9a-f]{6}|[0-9a-f]{8})$`)
+var themeAIHexAlphaPattern = lazyRegexp(`^#(?:[0-9a-f]{6}|[0-9a-f]{8})$`)
 
 // themeAIHexWithAlpha keeps an 8-digit colour for the overlay field; a
 // 6-digit colour goes through themeAIHexNormalize as usual.

@@ -91,7 +91,8 @@ On stock Smart Pro firmware, the boot hook was reached about 7.9 seconds after
 kernel start in a hardware check. `launch.sh` raises read-ahead on the mounted
 SD card from the stock 128 KB to 1024 KB before loading the JukaHub binary,
 then restores the old value when JukaHub exits. It leaves internal eMMC
-untouched. This read-ahead change alone helps after the firmware reaches the
+untouched. It does the same for a start as the plain app (not yet timed on
+hardware). This read-ahead change alone helps after the firmware reaches the
 card. The launcher also
 closes the verified TrimUI quick-menu service (`trimui_osdd`) while JukaHub OS
 owns the screen, so ordinary pad buttons cannot bring up TrimUI's menu over

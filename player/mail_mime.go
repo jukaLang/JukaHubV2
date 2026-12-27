@@ -31,7 +31,6 @@ import (
 	"net/mail"
 	"net/textproto"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"unicode"
@@ -424,7 +423,7 @@ func mailExtractAttachment(raw []byte, index int) ([]byte, bool) {
 // mailCIDRef finds a cid: URL in markup. Quoted attributes, CSS url(...) and
 // srcset entries all end at whitespace, a quote, a bracket or a comma, so those
 // delimit the Content-ID without needing an HTML parser here.
-var mailCIDRef = regexp.MustCompile(`(?i)cid:([^"'\s<>()]+)`)
+var mailCIDRef = lazyRegexp(`(?i)cid:([^"'\s<>()]+)`)
 
 // mailNormalizeCID turns a Content-ID header or a cid: reference into the key
 // both sides share: no angle brackets, no scheme, lower case, and a

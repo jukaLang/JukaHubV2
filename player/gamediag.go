@@ -1063,7 +1063,7 @@ func gameDiagCoreIssueTitle(title string) bool {
 
 // gameDiagLogCoreRe finds the core RetroArch loaded, or could not open, in its
 // log: `Loading dynamic libretro core from: "/…/mupen64plus_next_libretro.so"`.
-var gameDiagLogCoreRe = regexp.MustCompile(`(?i)(?:loading dynamic libretro core from|failed to open libretro core)[^"/\\\r\n]*"?([^"\r\n]*?_libretro\.(?:so|dll))`)
+var gameDiagLogCoreRe = lazyRegexp(`(?i)(?:loading dynamic libretro core from|failed to open libretro core)[^"/\\\r\n]*"?([^"\r\n]*?_libretro\.(?:so|dll))`)
 
 // coreUsed is the core a library launch ran, and its file when that is known:
 // the one RetroArch's log names, else the core file itself, else — only when
@@ -1627,8 +1627,8 @@ func gameDiagFileIsEmpty(path string) bool {
 }
 
 var (
-	gameDiagCueFileRe = regexp.MustCompile(`(?i)^\s*FILE\s+(?:"([^"]+)"|(\S+))`)
-	gameDiagGdiLineRe = regexp.MustCompile(`^\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))`)
+	gameDiagCueFileRe = lazyRegexp(`(?i)^\s*FILE\s+(?:"([^"]+)"|(\S+))`)
+	gameDiagGdiLineRe = lazyRegexp(`^\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))`)
 )
 
 // gameDiagListedProblems reads an index file and returns the files it names
@@ -1671,7 +1671,7 @@ func gameDiagSheetIssues(path string) []launchIssue {
 	if strings.EqualFold(filepath.Ext(path), ".gdi") {
 		re = gameDiagGdiLineRe
 	}
-	missing, empty, named := gameDiagListedProblems(path, re)
+	missing, empty, named := gameDiagListedProblems(path, re.Regexp())
 	var out []launchIssue
 	if len(missing) > 0 {
 		out = append(out, gameDiagTracksIssue(path, missing))
@@ -1788,12 +1788,12 @@ var gameDiagFailMarkers = []string{
 }
 
 var (
-	gameDiagFBNeoNamedRe = regexp.MustCompile(`(?i)with name (\S+) and CRC 0x([0-9a-f]+) is required`)
-	gameDiagFBNeoIndexRe = regexp.MustCompile(`(?i)ROM at index (\d+) with CRC 0x([0-9a-f]+) is required`)
-	gameDiagFBNeoSearch  = regexp.MustCompile(`(?i)index (\d+) with CRC 0x([0-9a-f]+) and name (\S+)`)
-	gameDiagMAMEMissRe   = regexp.MustCompile(`(\S+)\s+NOT FOUND(?:\s*\(tried in ([^)]*)\))?`)
-	gameDiagFirmwareRe   = regexp.MustCompile(`(?i)[A-Za-z0-9_\-+.]+\.(?:bin|rom|zip|img|pce|bios|dat|zim)\b`)
-	gameDiagPathTokenRe  = regexp.MustCompile(`[^\s'"\[\]()<>,;]+\.[A-Za-z0-9]{1,5}\b`)
+	gameDiagFBNeoNamedRe = lazyRegexp(`(?i)with name (\S+) and CRC 0x([0-9a-f]+) is required`)
+	gameDiagFBNeoIndexRe = lazyRegexp(`(?i)ROM at index (\d+) with CRC 0x([0-9a-f]+) is required`)
+	gameDiagFBNeoSearch  = lazyRegexp(`(?i)index (\d+) with CRC 0x([0-9a-f]+) and name (\S+)`)
+	gameDiagMAMEMissRe   = lazyRegexp(`(\S+)\s+NOT FOUND(?:\s*\(tried in ([^)]*)\))?`)
+	gameDiagFirmwareRe   = lazyRegexp(`(?i)[A-Za-z0-9_\-+.]+\.(?:bin|rom|zip|img|pce|bios|dat|zim)\b`)
+	gameDiagPathTokenRe  = lazyRegexp(`[^\s'"\[\]()<>,;]+\.[A-Za-z0-9]{1,5}\b`)
 )
 
 // gameDiagHasAny reports whether lower contains one of the markers.
@@ -1852,7 +1852,7 @@ func gameDiagListFiles(names []string, max int) []string {
 // gameDiagArchiveMemberRe finds the archive and the member RetroArch names when
 // a core wants the game uncompressed and it could not be extracted: the log
 // writes them as one quoted path, "…/[日]… .zip#J ħ… .sfc".
-var gameDiagArchiveMemberRe = regexp.MustCompile(`"([^"]+\.(?:zip|7z|rar|zipx))#([^"]*)"`)
+var gameDiagArchiveMemberRe = lazyRegexp(`"([^"]+\.(?:zip|7z|rar|zipx))#([^"]*)"`)
 
 // gameDiagLogFindings reads RetroArch's log: an arcade core's missing ROM
 // files and parent/BIOS sets, firmware a core reports missing, a core
@@ -2035,12 +2035,12 @@ func gameDiagLogFindings(lines []string, romPath, sysDir string) (issues []launc
 
 // ── PortMaster ports ─────────────────────────────────────────────────────
 
-var gameDiagGameDirRe = regexp.MustCompile(`(?m)^\s*(?:export\s+)?(?i:gamedir)\s*=\s*["']?([^"'\s]+)`)
+var gameDiagGameDirRe = lazyRegexp(`(?m)^\s*(?:export\s+)?(?i:gamedir)\s*=\s*["']?([^"'\s]+)`)
 
 // gameDiagPortSelfDirRe finds the folder a port's script looks for beside
 // itself: `for p in "$SELF_DIR/grimvalor" …`. Such a script builds GAMEDIR in
 // a loop and has no literal GAMEDIR= assignment (Grimvalor, JH-6V9CXX).
-var gameDiagPortSelfDirRe = regexp.MustCompile(`(?m)^\s*for\s+\w+\s+in\b[^\n]*["']?\$SELF_DIR/([A-Za-z0-9][A-Za-z0-9._-]*)`)
+var gameDiagPortSelfDirRe = lazyRegexp(`(?m)^\s*for\s+\w+\s+in\b[^\n]*["']?\$SELF_DIR/([A-Za-z0-9][A-Za-z0-9._-]*)`)
 
 // gameDiagPortSelfDirFolder is that folder's name, or "".
 func gameDiagPortSelfDirFolder(head []byte) string {
@@ -2134,8 +2134,8 @@ func gameDiagPortDir(script string) (dir, rel string) {
 // gameDiagPortVarRe finds a variable reference in a script line;
 // gameDiagPortVarNameRe is a variable's own name.
 var (
-	gameDiagPortVarRe     = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
-	gameDiagPortVarNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	gameDiagPortVarRe     = lazyRegexp(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
+	gameDiagPortVarNameRe = lazyRegexp(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // gameDiagPortVars reads a port script's simple assignments (NAME="value",
@@ -2402,7 +2402,7 @@ func gameDiagPortOwnLogs(dir string) []string {
 
 // gameDiagPortMissingNameRe finds a file a port's log says is missing:
 // "ERROR: ua_host64 is missing" or "ua_host64 not found".
-var gameDiagPortMissingNameRe = regexp.MustCompile(`(?i)\b([A-Za-z0-9][A-Za-z0-9._-]*)\s+(?:(?:is|are)\s+)?(?:missing|not found)\b`)
+var gameDiagPortMissingNameRe = lazyRegexp(`(?i)\b([A-Za-z0-9][A-Za-z0-9._-]*)\s+(?:(?:is|are)\s+)?(?:missing|not found)\b`)
 
 // gameDiagPortScriptStopsOn reports whether the script tests name at the port
 // root and stops when it is not there: `[ -f "$GAMEDIR/ua_host64" ] || … exit 1`

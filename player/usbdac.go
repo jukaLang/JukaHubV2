@@ -38,7 +38,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,7 +97,7 @@ var usbDAC struct {
 
 // asoundCardLineRE reads a /proc/asound/cards head line:
 // " 1 [Dongle         ]: USB-Audio - USB-C to 3.5mm Headphone Jack A".
-var asoundCardLineRE = regexp.MustCompile(`^\s*(\d+)\s+\[([^\]]+)\]:\s+(\S+)\s+-\s+(.*)$`)
+var asoundCardLineRE = lazyRegexp(`^\s*(\d+)\s+\[([^\]]+)\]:\s+(\S+)\s+-\s+(.*)$`)
 
 // asoundCard is one entry of /proc/asound/cards.
 type asoundCard struct {

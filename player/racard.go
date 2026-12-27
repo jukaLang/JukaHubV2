@@ -47,7 +47,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -388,7 +387,7 @@ func raScriptCalls(cards []string) (string, int) {
 }
 
 // raScriptCdRe is a cd in a script and the folder it goes to.
-var raScriptCdRe = regexp.MustCompile(`(?m)(?:^|[;&|(]|\s)cd[ \t]+["']?([^\s;&|"'()]+)`)
+var raScriptCdRe = lazyRegexp(`(?m)(?:^|[;&|(]|\s)cd[ \t]+["']?([^\s;&|"'()]+)`)
 
 // raScriptCallsText is every RetroArch binary a script's text calls by a path
 // — a TrimUI build (ra64.*, ra32.*) or a binary named retroarch, retroarch64

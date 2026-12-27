@@ -42,7 +42,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1200,7 +1199,7 @@ func audioOwnALSAEnvStrip(env []string) []string {
 // bluealsaPCMPath matches a BlueALSA playback PCM of the A2DP source role in
 // its D-Bus object paths: ".../dev_AA_BB_CC_DD_EE_FF/a2dpsrc/sink" (3.x and
 // 4.x alike).
-var bluealsaPCMPath = regexp.MustCompile(`/dev_((?:[0-9A-Fa-f]{2}_){5}[0-9A-Fa-f]{2})/a2dpsrc/sink`)
+var bluealsaPCMPath = lazyRegexp(`/dev_((?:[0-9A-Fa-f]{2}_){5}[0-9A-Fa-f]{2})/a2dpsrc/sink`)
 
 // parseBluealsaA2DPSinks reads the headset addresses out of a dbus-send reply
 // listing BlueALSA's PCMs (GetPCMs on 3.x, GetManagedObjects on 4.x),

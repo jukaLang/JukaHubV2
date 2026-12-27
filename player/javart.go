@@ -26,7 +26,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -430,7 +429,7 @@ func javaGlobJavas(pattern string) []string {
 
 // javaNameDigits finds the first number in a folder name ("jdk-21.0.5" → 21,
 // "java-1.8.0-openjdk" → 8, "zulu17" → 17).
-var javaNameDigits = regexp.MustCompile(`\d+(\.\d+)?`)
+var javaNameDigits = lazyRegexp(`\d+(\.\d+)?`)
 
 // javaNameNewer orders Java folder names by the feature version in them.
 func javaNameNewer(a, b string) bool {
@@ -547,8 +546,8 @@ func javaProbeVersion(ctx context.Context, java string, env []string) (int, stri
 }
 
 var (
-	javaVersionQuoted = regexp.MustCompile(`version "([^"]+)"`)
-	javaVersionBuild  = regexp.MustCompile(`\(build ([^)\s,]+)`)
+	javaVersionQuoted = lazyRegexp(`version "([^"]+)"`)
+	javaVersionBuild  = lazyRegexp(`\(build ([^)\s,]+)`)
 )
 
 // javaParseVersion reads `java -version` output: `openjdk version "25.0.1"
