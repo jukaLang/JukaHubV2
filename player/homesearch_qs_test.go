@@ -16,13 +16,13 @@ func TestHomeSearchQSScreens(t *testing.T) {
 		qsLay = prevLay
 	})
 	qs = qsState{
-		toggles: []qsToggle{{Label: "Quiet Mode", Action: qsActionQuiet, Available: true}},
-		sliders: []qsSlider{{Label: "Volume", Action: "volume", Available: true}},
+		toggles: []qsToggle{{Label: "Quiet Mode", Action: qsActionQuiet, Value: true, Available: true}},
+		sliders: []qsSlider{{Label: "Volume", Action: "volume", Value: 0.65, Available: true}},
 		cycles:  make([]qsCycle, qsCycleRowAutoOff+1),
 	}
 	qs.cycles[qsCycleRowSleepTimer].Label = "Sleep timer"
 
-	screens := homeSearchQSScreens()
+	screens := homeSearchQSScreens(nil)
 	find := func(title string) (homeSearchScreen, bool) {
 		for _, s := range screens {
 			if s.title == title {
@@ -33,7 +33,7 @@ func TestHomeSearchQSScreens(t *testing.T) {
 	}
 
 	vol, ok := find("Volume")
-	if !ok || vol.where != "Quick Settings" || vol.action == nil {
+	if !ok || vol.where != "Quick Settings · 65%" || vol.action == nil {
 		t.Fatalf("volume hit = %+v, ok=%v", vol, ok)
 	}
 	if !strings.Contains(vol.keys, "sound") {
@@ -43,12 +43,29 @@ func TestHomeSearchQSScreens(t *testing.T) {
 	if !ok {
 		t.Fatal("Quiet Mode hit missing")
 	}
+	if quiet.where != "Quick Settings · On" {
+		t.Fatalf("Quiet Mode subtitle = %q, want Quick Settings · On", quiet.where)
+	}
 	if !strings.Contains(quiet.keys, "night") {
 		t.Fatalf("Quiet Mode keys = %q, want night", quiet.keys)
 	}
 	sleep, ok := find("Sleep timer")
 	if !ok || !strings.Contains(sleep.keys, "bedtime") {
 		t.Fatalf("Sleep timer hit = %+v, ok=%v", sleep, ok)
+	}
+	if sleep.where != "Quick Settings · Off" {
+		t.Fatalf("Sleep timer subtitle = %q, want Quick Settings · Off", sleep.where)
+	}
+	// A row that is off shows Off, not On.
+	qs.toggles[0].Value = false
+	got := ""
+	for _, s := range homeSearchQSScreens(nil) {
+		if s.title == "Quiet Mode" {
+			got = s.where
+		}
+	}
+	if got != "Quick Settings · Off" {
+		t.Fatalf("Quiet Mode off subtitle = %q, want Quick Settings · Off", got)
 	}
 
 	// With the panel open, focusing a search hit moves the cursor to that row.

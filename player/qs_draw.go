@@ -1135,7 +1135,8 @@ func qsDrawFooter(renderer *sdl.Renderer, config *Config, f qsFonts, g qsGeom) {
 		// longest form that leaves the connectivity label its room.
 		netW, _ := measureText(font, "! Offline")
 		room := g.panel.W - 2*qsPadX - netW - 16
-		line := batteryETALevelLine(bat, getBatteryCharging(), "Charging", "On cable", batteryETA(), func(s string) bool {
+		charging := getBatteryCharging()
+		line := batteryETALevelLine(bat, charging, qsBatteryWord(bat, charging), "On cable", batteryETA(), func(s string) bool {
 			w, _, _ := measureUIText(font, s)
 			return int32(w) <= room
 		})

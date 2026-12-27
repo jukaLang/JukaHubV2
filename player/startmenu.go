@@ -279,6 +279,8 @@ func startMenuGroups(config *Config) []startMenuGroup {
 	games = append(games, startMenuEntry{name: randomPlayEntryName, icon: "R", glyph: "gamepad", action: randomPlayNow})
 	games = append(games, []startMenuEntry{
 		{name: "Emulators", icon: "E", action: func(*Config) { openEmulatorPanel() }},
+		// EmuDrop-style emulator download center (emustore.go).
+		{name: emuStoreEntryName, icon: "D", glyph: emuStoreGlyph, action: func(c *Config) { emuStoreOpen(c) }},
 		{name: gamesLibraryEntryName, icon: "L", action: func(*Config) { openGameLibraryPanel() }},
 		{name: gameProfilesEntryName, icon: "G", action: func(*Config) { openGameProfilePanel(false) }},
 		{name: "PS Remote Play", icon: "C", action: func(*Config) { openChiakiPanel() }},

@@ -994,13 +994,18 @@ func (h *HomeLayout) hwpDrawClock(renderer *sdl.Renderer, f hwpFonts, b hwpBox, 
 	}
 	in := b.inner
 	v := hwpClockValue(c)
+	chip := sleepTimerHomeChip()
 	switch {
 	case b.tall:
 		dayGap := scaleY(12, h.Height)
 		alarmGap := scaleY(16, h.Height)
+		chipGap := scaleY(8, h.Height)
 		below := dayGap + int32(f.card.Height())
 		if c.alarm != "" {
 			below += alarmGap + int32(f.small.Height())
+		}
+		if chip != "" {
+			below += chipGap + int32(f.small.Height())
 		}
 		cands := f.bigCands(true)
 		font := hwpPickPairs(f, cands[:], &v, in.W, in.H-below)
@@ -1011,14 +1016,26 @@ func (h *HomeLayout) hwpDrawClock(renderer *sdl.Renderer, f hwpFonts, b hwpBox, 
 		hwpDrawPairs(renderer, f, font, &v, cx-hwpPairsW(f, font, &v)/2, top, ColorTextPrimary(), ColorTextMuted())
 		y := top + figH + dayGap
 		drawText(renderer, f.card, ellipsize(f.card, c.long, in.W), cx, y, ColorTextMuted(), textAlignCenter)
+		nextY := y + int32(f.card.Height())
 		if c.alarm != "" {
-			h.hwpAlarmLine(renderer, f.small, c, cx, y+int32(f.card.Height())+alarmGap, in.W, focused, true)
+			h.hwpAlarmLine(renderer, f.small, c, cx, nextY+alarmGap, in.W, focused, true)
+			nextY += alarmGap + int32(f.small.Height())
+		}
+		if chip != "" {
+			h.hwpSleepTimerChip(renderer, f.small, chip, cx, nextY+chipGap, in.W, focused, 1)
 		}
 	case b.wide:
 		cands := f.bigCands(false)
 		font := hwpPickPairs(f, cands[:], &v, in.W*2/3, in.H-int32(f.tile.Height())-scaleY(10, h.Height))
 		hwpDrawPairs(renderer, f, font, &v, in.X, in.Y, ColorTextPrimary(), ColorTextMuted())
-		drawText(renderer, f.tile, ellipsize(f.tile, c.long, in.W), in.X, in.Y+in.H-int32(f.tile.Height()), ColorTextPrimary(), textAlignLeft)
+		dateW := in.W
+		if chip != "" {
+			dateW = in.W / 2
+		}
+		drawText(renderer, f.tile, ellipsize(f.tile, c.long, dateW), in.X, in.Y+in.H-int32(f.tile.Height()), ColorTextPrimary(), textAlignLeft)
+		if chip != "" {
+			h.hwpSleepTimerChip(renderer, f.small, chip, in.X+in.W, in.Y+in.H-int32(f.small.Height()), in.W/2, focused, 2)
+		}
 		if c.alarm != "" {
 			room := in.W - hwpPairsW(f, font, &v) - scaleX(16, h.Width)
 			h.hwpAlarmLine(renderer, f.small, c, in.X+in.W, in.Y, room, focused, false)
@@ -1028,8 +1045,44 @@ func (h *HomeLayout) hwpDrawClock(renderer *sdl.Renderer, f hwpFonts, b hwpBox, 
 		cands := f.bigCands(false)
 		font := hwpPickPairs(f, cands[:], &v, in.W, in.H-labels-scaleY(8, h.Height))
 		hwpDrawPairs(renderer, f, font, &v, in.X, in.Y, ColorTextPrimary(), ColorTextMuted())
-		h.hwpLabels(renderer, f.tile, f.meta, c.weekday, c.short, in.X, in.Y+in.H, in.W, ColorTextPrimary(), ColorTextMuted())
+		labelW := in.W
+		if chip != "" {
+			labelW = in.W * 58 / 100
+		}
+		h.hwpLabels(renderer, f.tile, f.meta, c.weekday, c.short, in.X, in.Y+in.H, labelW, ColorTextPrimary(), ColorTextMuted())
+		if chip != "" {
+			h.hwpSleepTimerChip(renderer, f.small, chip, in.X+in.W, in.Y+in.H-int32(f.small.Height()), in.W-labelW-scaleX(4, h.Width), focused, 2)
+		}
 	}
+}
+
+// hwpSleepTimerChip draws the moon glyph and minutes left on the clock card
+// while the sleep timer runs: left-aligned at x, centred on x, or ending at x.
+func (h *HomeLayout) hwpSleepTimerChip(renderer *sdl.Renderer, font *ttf.Font, label string, x, y, maxW int32, focused bool, align int) {
+	if label == "" || renderer == nil || font == nil || maxW <= 0 {
+		return
+	}
+	gs := int32(font.Height())
+	gap := scaleX(6, h.Width)
+	if maxW <= gs+gap {
+		return
+	}
+	label = ellipsize(font, label, maxW-gs-gap)
+	w, _ := measureText(font, label)
+	total := gs + gap + w
+	left := x
+	switch align {
+	case 1:
+		left = x - total/2
+	case 2:
+		left = x - total
+	}
+	ink := ColorTextMuted()
+	if focused {
+		ink = ColorAccent
+	}
+	hwpGlyph(renderer, "moon", left, y, gs, ink)
+	drawText(renderer, font, label, left+gs+gap, y, ColorTextMuted(), textAlignLeft)
 }
 
 // hwpAlarmLine draws the next alarm — the alarm glyph, then its time — ending

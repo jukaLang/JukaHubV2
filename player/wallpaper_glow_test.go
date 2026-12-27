@@ -23,6 +23,10 @@ func TestWallpaperBackdropGlow(t *testing.T) {
 	if got := wallpaperBackdropGlow(&Config{}, fallback); got != fallback {
 		t.Fatalf("no wallpaper: glow = %#v, want fallback %#v", got, fallback)
 	}
+	base := sdl.Color{R: 246, G: 248, B: 252, A: 255}
+	if gotInk := wallpaperClockInk(&Config{}, base); gotInk != base {
+		t.Fatalf("no wallpaper: clock ink = %#v, want base %#v", gotInk, base)
+	}
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wall.png")
@@ -62,10 +66,19 @@ func TestWallpaperBackdropGlow(t *testing.T) {
 		t.Fatalf("wallpaper glow = %#v, want %#v", got, want)
 	}
 
+	// The dock clock ink mixes the same colour toward its white ink.
+	wantInk := sdl.Color{R: 148, G: 226, B: 192, A: 255}
+	if gotInk := wallpaperClockInk(cfg, base); gotInk != wantInk {
+		t.Fatalf("wallpaper clock ink = %#v, want %#v", gotInk, wantInk)
+	}
+
 	// A video wallpaper has no single colour: the theme's second hue stands.
 	video := &Config{}
 	video.Variables.BackgroundImage = filepath.Join(dir, "clip.mp4")
 	if got := wallpaperBackdropGlow(video, fallback); got != fallback {
 		t.Fatalf("video wallpaper: glow = %#v, want fallback", got)
+	}
+	if gotInk := wallpaperClockInk(video, base); gotInk != base {
+		t.Fatalf("video wallpaper: clock ink = %#v, want base", gotInk)
 	}
 }

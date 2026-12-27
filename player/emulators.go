@@ -1146,6 +1146,9 @@ func emulatorEntries() []emuEntry {
 		Detail: biosDetail,
 		Status: emuAvailable,
 	}, "shield"))
+	// Get Emulators: the EmuDrop-style download center over the same
+	// allowlisted installers (emustore.go).
+	entries = append(entries, pin(emuStoreEmuEntry(), emuStoreGlyph))
 	entries = append(entries, pin(gamesLibraryEmuEntry(), "rom"))
 	entries = append(entries, pin(gameProfilesEmuEntry(), "list"))
 	entries = append(entries, pin(compatibilityEmuEntry(), "speed"))
@@ -1216,6 +1219,18 @@ func invalidateEmulatorCache() {
 	emuCache.built = false
 	emuCache.entries = nil
 	emuCache.mu.Unlock()
+}
+
+// emuStoreEmuEntry is the pinned door to Get Emulators (emustore.go). Like the
+// other pinned tool rows it reports no counts, so building the catalog stays
+// off the downloader and its own refresh.
+func emuStoreEmuEntry() emuEntry {
+	return emuEntry{
+		Name:   emuStoreEntryName,
+		Detail: "Browse and download emulators and cores by console",
+		Status: emuAvailable,
+		Pinned: true,
+	}
 }
 
 // gamesLibraryEmuEntry is the pinned door to the game browser. It deliberately
@@ -1728,6 +1743,11 @@ func emuPanelActivate(config *Config) {
 		openCompatPanel(true)
 		return
 	}
+	if e.Pinned && e.Name == emuStoreEntryName {
+		emuPanel.open = false
+		emuStoreOpen(config)
+		return
+	}
 	if e.Pinned && e.Name == emuMoreCoresEntryName {
 		// The page stays: the install bar shows the downloads and the tiles
 		// of the new cores appear when they are in.
@@ -1845,6 +1865,11 @@ func emuPanelInstall() {
 	// core — what X installed on this tile before.
 	if ppssppTileOpensCard(e) {
 		openPPSSPPCard(e)
+		return
+	}
+	if e.Pinned && e.Name == emuStoreEntryName {
+		emuPanel.open = false
+		emuStoreOpen(appConfig)
 		return
 	}
 	if e.Pinned && e.Name == emuMoreCoresEntryName {

@@ -131,6 +131,7 @@ func gswInfo(now uint64) {
 	for i := range gsw.cards {
 		cc := &gsw.cards[i]
 		cc.playLine, cc.lastLine = gswCardMeta(cc.playSecs, cc.game.PlayedAt, nowT)
+		cc.today = gswPlayedToday(cc.game.PlayedAt, nowT)
 	}
 }
 
@@ -245,7 +246,20 @@ func gswDrawCard(renderer *sdl.Renderer, fonts tbxFonts, c *gswCard, r sdl.Rect,
 		fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, max32(radius-inset-2, 2), sdl.Color{R: 8, G: 10, B: 14, A: 205})
 		ty := bar.Y + barPadY
 		if c.playLine != "" {
-			drawText(renderer, fonts.tiny, ellipsize(fonts.tiny, c.playLine, bar.W-2*barPadX), bar.X+barPadX, ty, gswMetaInk, textAlignLeft)
+			lineW := bar.W - 2*barPadX
+			if c.today {
+				// A small Today tag sits beside the play time, at the bar's right.
+				tw, _ := measureText(fonts.tiny, "Today")
+				pillW := tw + 12
+				pill := sdl.Rect{X: bar.X + bar.W - barPadX - pillW, Y: ty - 1, W: pillW, H: fonts.tinyH + 2}
+				fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, sdl.Color{R: 8, G: 10, B: 14, A: 180})
+				strokeRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pill.H/2, 1, glassAccent())
+				drawText(renderer, fonts.tiny, "Today", pill.X+6, ty, glassAccent(), textAlignLeft)
+				lineW -= pillW + 4
+			}
+			if lineW > 0 {
+				drawText(renderer, fonts.tiny, ellipsize(fonts.tiny, c.playLine, lineW), bar.X+barPadX, ty, gswMetaInk, textAlignLeft)
+			}
 			ty += fonts.tinyH + lineGap
 		}
 		if c.lastLine != "" {

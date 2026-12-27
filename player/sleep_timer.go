@@ -77,6 +77,15 @@ func sleepTimerActive() bool {
 	return sleepTimerState.active
 }
 
+// sleepTimerHomeChip is the Home clock card's chip text while a timer runs
+// ("15 min left"), or "" when none is armed. Render thread.
+func sleepTimerHomeChip() string {
+	if !sleepTimerActive() {
+		return ""
+	}
+	return qsSleepTimerLabel(0, true, sleepTimerRemaining())
+}
+
 // sleepTimerRemaining reports the time left before the power off. It is zero
 // when no timer is armed.
 func sleepTimerRemaining() time.Duration {

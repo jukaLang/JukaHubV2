@@ -51,8 +51,9 @@ static uint32_t rd32(const uint8_t *p) {
 
 #define TYPE_REFERENCE 0x01
 #define TYPE_STRING    0x03
-#define TYPE_INT_DEC   0x10
-#define TYPE_INT_HEX   0x11
+#define TYPE_INT_DEC     0x10
+#define TYPE_INT_HEX     0x11
+#define TYPE_INT_BOOLEAN 0x12
 
 typedef struct {
     const uint8_t *base; /* string pool chunk */
@@ -157,8 +158,11 @@ static void attrString(const Axml *a, const Attr *at, char *out, size_t cap) {
 
 static int64_t attrInt(const Axml *a, const Attr *at) {
     char buf[32];
-    if (at->type == TYPE_INT_DEC || at->type == TYPE_INT_HEX) return (int32_t)at->data;
+    if (at->type == TYPE_INT_DEC || at->type == TYPE_INT_HEX || at->type == TYPE_INT_BOOLEAN)
+        return (int32_t)at->data;
     attrString(a, at, buf, sizeof buf);
+    if (strcmp(buf, "true") == 0) return 1;
+    if (strcmp(buf, "false") == 0) return 0;
     return buf[0] ? strtoll(buf, NULL, 10) : 0;
 }
 

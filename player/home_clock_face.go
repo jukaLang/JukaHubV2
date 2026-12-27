@@ -100,7 +100,12 @@ func (h *HomeLayout) hwpDrawAnalogClock(renderer *sdl.Renderer, f hwpFonts, b hw
 	if c.alarm != "" {
 		alarmH = gap + int32(f.small.Height())
 	}
-	availH := in.H - dateH - gap - alarmH
+	chip := sleepTimerHomeChip()
+	chipH := int32(0)
+	if chip != "" {
+		chipH = gap + int32(f.small.Height())
+	}
+	availH := in.H - dateH - gap - alarmH - chipH
 	size := min32(in.W, availH)
 	if size < scaleY(28, h.Height) {
 		// Too small for a dial: keep the time readable rather than draw a
@@ -111,7 +116,7 @@ func (h *HomeLayout) hwpDrawAnalogClock(renderer *sdl.Renderer, f hwpFonts, b hw
 		hwpDrawPairs(renderer, f, font, &v, in.X, in.Y, ColorTextPrimary(), ColorTextMuted())
 		return
 	}
-	total := size + gap + dateH + alarmH
+	total := size + gap + dateH + alarmH + chipH
 	top := in.Y + (in.H-total)/2
 	cx := in.X + in.W/2
 	cy := top + size/2
@@ -141,7 +146,12 @@ func (h *HomeLayout) hwpDrawAnalogClock(renderer *sdl.Renderer, f hwpFonts, b hw
 
 	y := top + size + gap
 	drawText(renderer, dateFont, ellipsize(dateFont, date, in.W), cx, y, ColorTextMuted(), textAlignCenter)
+	nextY := y + dateH
 	if c.alarm != "" {
-		h.hwpAlarmLine(renderer, f.small, c, cx, y+dateH+gap, in.W, focused, true)
+		h.hwpAlarmLine(renderer, f.small, c, cx, nextY+gap, in.W, focused, true)
+		nextY += gap + int32(f.small.Height())
+	}
+	if chip != "" {
+		h.hwpSleepTimerChip(renderer, f.small, chip, cx, nextY+gap, in.W, focused, 1)
 	}
 }

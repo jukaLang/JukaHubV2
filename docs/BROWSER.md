@@ -1099,6 +1099,17 @@ tab and in **Start → Tools**.
   hides the site's fixed bars — the phone header and the bottom tab bar
   (`webpage_adremove.go webInstagramCleanCSS`) — which used to paint as a
   narrow strip over the page's top-left corner.
+* The logged-out profile shows its avatar. The picture sits inside
+  `<object type="nested/pressable">`, which the parser read as one opaque
+  replaced box. On Instagram pages that wrapper becomes a plain `div`
+  (`webpage_adremove.go webInstagramMarkup`), and the sheet shows the 96px
+  round picture, puts the verified mark next to the user name instead of at the
+  far right, and keeps a space between a count and its label ("684M
+  followers"). Each Reel's `<video>` has no `poster` attribute: its first-frame
+  picture is the `<img>` in the Video player group right after it. The same
+  repair copies that address to the video's `poster` attribute, so the image
+  pass fetches it and the play card shows the real frame instead of an empty
+  dark box.
 * Inside the container, requests for the site and its pictures and scripts,
   and the `navigator` identity page scripts read, are a phone's, so the site
   serves its mobile layout and its scripts take the phone path. Other pages

@@ -126,5 +126,62 @@ func TestWebInstagramCleanCSSKeepsFixedPlayers(t *testing.T) {
 		if strings.Contains(joined, hidden) {
 			t.Errorf("Instagram app chrome %q was not hidden: joined=%q runs=%v", hidden, joined, headlessRunTexts(layout))
 		}
-	} 
+	}
+}
+
+// Instagram markup repairs: the profile picture wrapper object becomes a plain
+// container, and a Reel's first-frame picture becomes the video's poster. Other
+// pages and real object embeds keep their markup.
+func TestWebInstagramMarkup(t *testing.T) {
+	reels := `https://www.instagram.com/reels/`
+	page := `<video preload="none" src="https://cdn.example/reel.mp4"></video>` +
+		`<div><div aria-label="Video player" role="group"><img alt="" src="https://cdn.example/frame.jpg?a=1&amp;b=2"></div></div>`
+	out, _ := webRemoveAds(page, reels)
+	if !strings.Contains(out, `<video preload="none" src="https://cdn.example/reel.mp4" poster="https://cdn.example/frame.jpg?a=1&amp;b=2">`) {
+		t.Errorf("Reel video did not get its first-frame poster: %s", out)
+	}
+	withPoster := `<video poster="https://cdn.example/own.jpg" src="https://cdn.example/reel.mp4"></video>` +
+		`<div><div aria-label="Video player"><img src="https://cdn.example/frame.jpg"></div></div>`
+	out, _ = webRemoveAds(withPoster, reels)
+	if strings.Count(out, "poster=") != 1 || !strings.Contains(out, `poster="https://cdn.example/own.jpg"`) {
+		t.Errorf("Reel video's own poster was changed: %s", out)
+	}
+	profile := `https://www.instagram.com/instagram/`
+	avatar := `<section><a href="/instagram/" style="height: 96px; width: 96px;"><object type="nested/pressable"><a href="/instagram/"><img alt="instagram's profile picture" src="https://cdn.example/avatar.jpg"></a></object></a></section>`
+	out, _ = webRemoveAds(avatar, profile)
+	if strings.Contains(out, "nested/pressable") || strings.Contains(out, "</object>") || !strings.Contains(out, `<div><a href="/instagram/"><img alt="instagram's profile picture"`) {
+		t.Errorf("profile picture wrapper object was not unwrapped: %s", out)
+	}
+	badge := `<h2><span>instagram</span></h2></div><div class="x"><svg aria-label="Verified" width="12" height="12"><path d="M0 0"></path></svg></div></div>`
+	out = webInstagramMarkup(badge)
+	if !strings.Contains(out, `<h2><span>instagram</span> <svg aria-label="Verified"`) || strings.Contains(out, `</h2></div><div class="x">`) {
+		t.Errorf("verified badge was not moved into the profile name heading: %s", out)
+	}
+	embed := `<object data="https://cdn.example/movie.swf"></object><object type="nested/pressable"><a href="/x">x</a></object>`
+	out, _ = webRemoveAds(embed, profile)
+	if strings.Contains(out, "<div>") || !strings.Contains(out, `object type="nested/pressable"`) {
+		t.Errorf("mixed object embeds were not handled safely: %s", out)
+	}
+	plain := `<object type="nested/pressable"><a href="/x">x</a></object>`
+	out, _ = webRemoveAds(plain, "https://example.com/")
+	if out != plain {
+		t.Errorf("non-Instagram page markup was changed: %s", out)
+	}
+}
+
+// The Instagram sheet shows the profile picture, puts the verified mark next
+// to the name, and keeps a space between a count and its label.
+func TestWebInstagramProfileCleanCSS(t *testing.T) {
+	css := webReaderCleanCSS("https://www.instagram.com/instagram/")
+	for _, rule := range []string{
+		`canvas.x1upo8f9{display:none !important}`,
+		`header.xrvj5dj section.x1cq0mwf{display:block !important;width:auto !important;margin:0 0 8px 0 !important}`,
+		`header.xrvj5dj a[style*="height: 96px"] img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}`,
+		`header.xrvj5dj h2 svg[aria-label="Verified"]{display:inline-block !important;width:16px !important;height:16px !important;vertical-align:middle !important;margin-left:4px !important}`,
+		`a[href="#"] > span.x5n08af{margin-right:4px !important}`,
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("Instagram sheet is missing profile rule %q", rule)
+		}
+	}
 }

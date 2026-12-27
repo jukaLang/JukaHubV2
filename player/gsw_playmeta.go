@@ -29,6 +29,17 @@ func gswCardMeta(secs int64, playedAt, now time.Time) (played, last string) {
 	return played, last
 }
 
+// gswPlayedToday reports whether playedAt falls on now's local calendar day,
+// so the card can wear its Today tag. Pure.
+func gswPlayedToday(playedAt, now time.Time) bool {
+	if playedAt.IsZero() {
+		return false
+	}
+	y1, m1, d1 := playedAt.Date()
+	y2, m2, d2 := now.Date()
+	return y1 == y2 && m1 == m2 && d1 == d2
+}
+
 // gswInfoLine is the sentence under the strip for the focused card: console,
 // time played, when it was last played, and when its auto save was written
 // (when the game has one).

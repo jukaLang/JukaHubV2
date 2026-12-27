@@ -484,7 +484,11 @@ func saverDrawClock(renderer *sdl.Renderer, config *Config, x, y int32, size int
 	}
 	bottom := y
 	if clockFont := getFontSized(config, "big", size); clockFont != nil {
-		_, h := renderText(renderer, config, clockFont, clockDigits(config, now), saverInkClock, x, y)
+		ink := saverInkClock
+		if config != nil {
+			ink = wallpaperClockInk(config, saverInkClock)
+		}
+		_, h := renderText(renderer, config, clockFont, clockDigits(config, now), ink, x, y)
 		bottom = y + h
 	}
 	if dateFont := getFontSized(config, "small", int(saverScaled(24, 15))); dateFont != nil {

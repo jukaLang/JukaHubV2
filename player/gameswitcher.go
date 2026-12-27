@@ -148,6 +148,8 @@ type gswCard struct {
 	playSecs int64
 	playLine string
 	lastLine string
+	// today marks a card last played on today's local date (gswInfo).
+	today bool
 	// The uploaded picture, render thread only; fromShot says which file it
 	// came from.
 	tex        *sdl.Texture

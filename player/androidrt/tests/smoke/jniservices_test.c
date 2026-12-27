@@ -68,6 +68,38 @@ static void *g_env;
 /* JNIEnv* points at a structure whose first member is the function table. */
 #define FN(slot, type) ((type)(*(void *const *const *)g_env)[slot])
 
+/* An Android 13 app's OnBackInvokedCallback objects and an Activity whose
+ * onBackPressed() counts the legacy fallback, all written in C. */
+static int g_backA, g_backB, g_backLegacy;
+static void t_backNoop(ApakJCall *c) { (void)c; }
+static void t_backA(ApakJCall *c) { (void)c; g_backA++; }
+static void t_backB(ApakJCall *c) { (void)c; g_backB++; }
+static void t_backLegacy(ApakJCall *c) { (void)c; g_backLegacy++; }
+static const ApakJMethodDef kBackA[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "onBackInvoked", "()V", 0, t_backA },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kBackADef = {
+    "com/example/utility/BackA", "java/lang/Object", kBackA, NULL,
+};
+static const ApakJMethodDef kBackB[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "onBackInvoked", "()V", 0, t_backB },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kBackBDef = {
+    "com/example/utility/BackB", "java/lang/Object", kBackB, NULL,
+};
+static const ApakJMethodDef kBackActivity[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "onBackPressed", "()V", 0, t_backLegacy },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kBackActivityDef = {
+    "com/example/utility/BackActivity", "android/app/Activity", kBackActivity, NULL,
+};
+
 static int failures;
 static void check(int ok, const char *what, const char *detail) {
     if (ok) {
@@ -393,6 +425,7 @@ int main(int argc, char **argv) {
     cfg.panelH = 720;
     cfg.dpi = 200.0f;
     cfg.sdkVersion = 28;
+    cfg.enableOnBackInvoked = 1;
     {
         /* One buffer per folder: the config keeps the pointers. */
         static char rootBuf[1024], filesBuf[1024], externalBuf[1024], obbBuf[1024], cacheBuf[1024];
@@ -409,6 +442,9 @@ int main(int argc, char **argv) {
     }
 
     apak_jniInit(&cfg);
+    apak_jniDefine(&kBackADef);
+    apak_jniDefine(&kBackBDef);
+    apak_jniDefine(&kBackActivityDef);
     g_env = apak_jniMainEnv();
     check(g_env != NULL, "the JNI environment starts", NULL);
     if (!g_env) return 1;
@@ -3079,6 +3115,71 @@ int main(int argc, char **argv) {
         memset(&r, 0, sizeof r);
         call(dlg, "isShowing", "()Z", NULL, &r);
         check(!r.z, "Back dismisses a cancelable dialog", NULL);
+    }
+
+    /* 13i. Android 13's OnBackInvokedDispatcher: an app that opted into
+     *      predictive back gets its registered callback on Back, highest
+     *      priority first; when none is left, Activity.onBackPressed runs. */
+    {
+        ApakJObject *act = NULL, *cb1, *cb2, *disp1 = NULL, *disp2 = NULL, *ev;
+        ApakKeyEventData k;
+        ApakJValue a[2], r;
+        g_backA = g_backB = g_backLegacy = 0;
+        check(apak_jniSetActivityClass("com.example.utility.BackActivity") == 0,
+              "the test switches the current activity to an Activity subclass", NULL);
+        act = apak_jniActivity();
+        cb1 = apak_jniNewInstance("com/example/utility/BackA");
+        cb2 = apak_jniNewInstance("com/example/utility/BackB");
+        memset(a, 0, sizeof a);
+        if (cb1) call(cb1, "<init>", "()V", NULL, NULL);
+        if (cb2) call(cb2, "<init>", "()V", NULL, NULL);
+        check(act && cb1 && cb2, "an activity and two OnBackInvokedCallback objects exist", NULL);
+        memset(&r, 0, sizeof r);
+        if (act) call(act, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;", NULL, &r);
+        disp1 = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        if (act) call(act, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;", NULL, &r);
+        disp2 = (ApakJObject *)r.l;
+        check(disp1 && disp1 == disp2, "Activity.getOnBackInvokedDispatcher answers one dispatcher", NULL);
+        memset(&k, 0, sizeof k);
+        k.action = AKEY_EVENT_ACTION_DOWN;
+        k.keyCode = AKEYCODE_BACK;
+        ev = apak_jniNewKeyEvent(&k);
+        if (disp1 && cb1 && cb2 && act && ev) {
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            a[1].l = cb1;
+            check(call(disp1, "registerOnBackInvokedCallback",
+                       "(ILandroid/window/OnBackInvokedCallback;)V", a, NULL) == 0,
+                  "registerOnBackInvokedCallback is answered", NULL);
+            androidrt_activity_dispatchKey(ev);
+            check(g_backA == 1 && g_backB == 0 && g_backLegacy == 0,
+                  "Back invokes the registered OnBackInvokedCallback, not Activity.onBackPressed", NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 1;
+            a[1].l = cb2;
+            call(disp1, "registerOnBackInvokedCallback",
+                 "(ILandroid/window/OnBackInvokedCallback;)V", a, NULL);
+            androidrt_activity_dispatchKey(ev);
+            check(g_backA == 1 && g_backB == 1 && g_backLegacy == 0,
+                  "the higher priority OnBackInvokedCallback wins", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = cb2;
+            check(call(disp1, "unregisterOnBackInvokedCallback",
+                       "(Landroid/window/OnBackInvokedCallback;)V", a, NULL) == 0,
+                  "unregisterOnBackInvokedCallback is answered", NULL);
+            androidrt_activity_dispatchKey(ev);
+            check(g_backA == 2 && g_backB == 1 && g_backLegacy == 0,
+                  "after the top callback unregisters, the next one handles Back", NULL);
+            a[0].l = cb1;
+            call(disp1, "unregisterOnBackInvokedCallback",
+                 "(Landroid/window/OnBackInvokedCallback;)V", a, NULL);
+            androidrt_activity_dispatchKey(ev);
+            check(g_backA == 2 && g_backB == 1 && g_backLegacy == 1,
+                  "with no callback left, Back falls back to Activity.onBackPressed", NULL);
+        } else {
+            check(0, "the dispatcher, callbacks and Back KeyEvent exist", NULL);
+        }
     }
 
     /* 14. String.matches reads the whole string, and a class registered a

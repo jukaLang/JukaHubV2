@@ -218,7 +218,97 @@ func webRemoveAds(source, pageURL string) (string, int) {
 	if !r.walk() {
 		return source, 0
 	}
-	return r.output()
+	out, cut := r.output()
+	if r.base != nil && browserInstagramPage(r.base, nil) {
+		out = webInstagramMarkup(out)
+	}
+	return out, cut
+}
+
+// webInstagramMarkup repairs the parts of Instagram's script-built DOM that
+// the reader's parser would otherwise drop:
+//
+//   - A profile picture sits inside <object type="nested/pressable">, which
+//     the parser reads as one opaque replaced box. The object wraps only an
+//     ordinary link and picture, so its tags become a <div> wrapper and the
+//     picture shows again. Other <object> elements are left alone.
+//   - A Reel's <video> has no poster attribute: its first-frame picture is the
+//     <img> in the Video player group just after it. Copying that address to
+//     the video's poster attribute lets the image pass fetch it and lets the
+//     play card show the real frame instead of an empty dark box.
+func webInstagramMarkup(markup string) string {
+	const open = `<object type="nested/pressable">`
+	if n := strings.Count(markup, open); n > 0 && strings.Count(markup, "<object") == n && strings.Count(markup, "</object>") == n {
+		markup = strings.ReplaceAll(markup, open, "<div>")
+		markup = strings.ReplaceAll(markup, "</object>", "</div>")
+	}
+	markup = webInstagramMoveVerified(markup)
+	if webIndexFold(markup, "<video") < 0 {
+		return markup
+	}
+	var out strings.Builder
+	i := 0
+	for i < len(markup) {
+		rel := webIndexFold(markup[i:], "<video")
+		if rel < 0 {
+			break
+		}
+		start := i + rel
+		after := start + len("<video")
+		if after < len(markup) {
+			switch markup[after] {
+			case ' ', '\t', '\r', '\n', '>', '/':
+			default:
+				out.WriteString(markup[i:after])
+				i = after
+				continue
+			}
+		}
+		tagEnd := findTextBrowserTagEnd(markup, start+1)
+		if tagEnd < 0 {
+			break
+		}
+		_, _, _, attrs := parseWebTag(markup[start+1 : tagEnd])
+		if htmlTagAttribute(attrs, "poster") != "" {
+			out.WriteString(markup[i : tagEnd+1])
+			i = tagEnd + 1
+			continue
+		}
+		closeRel := webIndexFold(markup[tagEnd+1:], "</video>")
+		if closeRel < 0 {
+			break
+		}
+		closeEnd := tagEnd + 1 + closeRel + len("</video>")
+		poster := ""
+		if imgRel := webIndexFold(markup[closeEnd:], "<img"); imgRel >= 0 && imgRel <= 512 {
+			imgStart := closeEnd + imgRel
+			afterImg := imgStart + len("<img")
+			between := markup[closeEnd:imgStart]
+			if afterImg < len(markup) && webIndexFold(between, "<video") < 0 &&
+				webIndexFold(between, "video player") >= 0 {
+				if imgEnd := findTextBrowserTagEnd(markup, imgStart+1); imgEnd >= 0 {
+					_, _, _, imgAttrs := parseWebTag(markup[imgStart+1 : imgEnd])
+					src := htmlTagAttribute(imgAttrs, "src")
+					if src != "" && !strings.ContainsAny(src, "\"<> ") {
+						poster = src
+					}
+				}
+			}
+		}
+		out.WriteString(markup[i:tagEnd])
+		if poster != "" {
+			out.WriteString(` poster="`)
+			out.WriteString(poster)
+			out.WriteString(`"`)
+		}
+		out.WriteString(markup[tagEnd:closeEnd])
+		i = closeEnd
+	}
+	if i == 0 {
+		return markup
+	}
+	out.WriteString(markup[i:])
+	return out.String()
 }
 
 // walk reads the markup as webParser.walk does and decides every element at
@@ -1412,6 +1502,46 @@ func webReaderCleanCSS(pageURL string) string {
 	return css
 }
 
+// webInstagramMoveVerified moves the verified badge SVG from the div after
+// the profile name into the name's heading. The reader laid the name and the
+// badge out as two row items that pushed the badge to the far right edge;
+// inside the heading the badge follows the name's text on the same line.
+func webInstagramMoveVerified(markup string) string {
+	lower := asciiLower(markup)
+	at := strings.Index(lower, `aria-label="verified"`)
+	if at < 0 {
+		return markup
+	}
+	svgStart := strings.LastIndex(lower[:at], "<svg")
+	if svgStart < 0 {
+		return markup
+	}
+	svgRel := strings.Index(lower[at:], "</svg>")
+	if svgRel < 0 {
+		return markup
+	}
+	svgEnd := at + svgRel + len("</svg>")
+	h2End := strings.LastIndex(lower[:svgStart], "</h2>")
+	wrapStart := strings.LastIndex(lower[:svgStart], "<div")
+	if h2End < 0 || wrapStart < h2End {
+		return markup
+	}
+	wrapOpenEnd := findTextBrowserTagEnd(markup, wrapStart+1)
+	if wrapOpenEnd < 0 || wrapOpenEnd >= svgStart {
+		return markup
+	}
+	rest := svgEnd
+	for rest < len(markup) && (markup[rest] == ' ' || markup[rest] == '\t' || markup[rest] == '\r' || markup[rest] == '\n') {
+		rest++
+	}
+	if !strings.HasPrefix(lower[rest:], "</div>") {
+		return markup
+	}
+	closeEnd := rest + len("</div>")
+	svg := markup[svgStart:svgEnd]
+	return markup[:h2End] + " " + svg + markup[h2End:wrapStart] + markup[closeEnd:]
+}
+
 // webInstagramCleanCSS adapts Instagram's pages to the reader.
 //
 //   - The sign-in page is nested Bloks flex boxes. Its language selector row
@@ -1451,7 +1581,15 @@ header._ab15._awih{display:none !important}
 div.xmz0i5r > div.xpqogu8{display:none !important}
 header.xrvj5dj{display:block !important;width:100% !important;padding:8px 16px !important}
 header.xrvj5dj section{display:block !important;width:100% !important;margin-left:0 !important;margin-right:0 !important}
-header.xrvj5dj section.x1cq0mwf{display:none !important}
+canvas.x1upo8f9{display:none !important}
+header.xrvj5dj section.x1cq0mwf{display:block !important;width:auto !important;margin:0 0 8px 0 !important}
+header.xrvj5dj a[style*="height: 96px"][style*="width: 96px"]{display:block !important;width:96px !important;height:96px !important;border-radius:50% !important;overflow:hidden !important}
+header.xrvj5dj a[style*="height: 96px"] img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}
+div.x1pha0wt,div.x1pha0wt > div{overflow:visible !important}
+header.xrvj5dj h2{display:block !important;line-clamp:99 !important;-webkit-line-clamp:99 !important;overflow:visible !important}
+header.xrvj5dj h2 svg[aria-label="Verified"]{display:inline-block !important;width:16px !important;height:16px !important;vertical-align:middle !important;margin-left:4px !important}
+header.xrvj5dj div[style*="--x-width: 34px"]{margin-left:auto !important}
+a[href="#"] > span.x5n08af{margin-right:4px !important}
 div.x124el2t{display:none !important}
 div._aagv{padding-bottom:0 !important;height:auto !important;aspect-ratio:1/1 !important;overflow:hidden !important}
 div._aagu img{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important;object-fit:cover !important}

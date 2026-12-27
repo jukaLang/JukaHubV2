@@ -743,6 +743,30 @@ func qsSpecLabel(spec qsTileSpec) string {
 	return ""
 }
 
+// qsBatteryWord is the charging word in the Quick Settings footer line:
+// "Full" at 100% on the cable, "Charging" while the battery fills.
+func qsBatteryWord(percent int, charging bool) string {
+	if charging && percent >= 100 {
+		return "Full"
+	}
+	return "Charging"
+}
+
+// qsSpecState is the state text a Quick Settings button currently shows ("On",
+// "Off", "65%", a cycle row's value), for the Home search hit's subtitle. An
+// unavailable row and a link row with no state text give "". Render thread.
+func qsSpecState(config *Config, spec qsTileSpec) string {
+	idx, ok := qsResolve(spec)
+	if !ok {
+		return ""
+	}
+	look := qsLookOf(config, qsSlot{ID: spec.ID, Kind: spec.Kind, Idx: idx, Glyph: spec.Glyph})
+	if !look.avail {
+		return ""
+	}
+	return look.state
+}
+
 // qsOpenRowFocus opens Quick Settings with the named row focused (Home search
 // hits, homesearch_index.go). If the panel is already open, the focus moves to
 // the row when this layout shows it.

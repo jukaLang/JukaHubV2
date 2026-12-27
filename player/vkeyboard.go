@@ -346,7 +346,7 @@ func vkActionLabel() string {
 	case setSearchVKTarget:
 		return "Search"
 	case vkTargetTV, vkTargetGameSearch, vkTargetPortsSearch, vkTargetMusic, vkTargetIPStream, homeSearchVKTarget, tzPickerVKTarget, steamSearchVKTarget, fdroidSearchVKTarget,
-		homebrewSearchVKTarget:
+		homebrewSearchVKTarget, emuStoreSearchVKTarget:
 		return "Search"
 	case vkTargetWiFi, vkTargetNetplay:
 		return "Join"
@@ -993,6 +993,8 @@ func vkCurrentText() string {
 		return screenScraperPassBuffer
 	case homebrewSearchVKTarget:
 		return hb.query
+	case emuStoreSearchVKTarget:
+		return emuStore.query
 	case bootLockVKTarget:
 		return bootLockBuffer
 	case feArchivePassVKTarget:
@@ -1179,6 +1181,9 @@ func vkSetText(text string, config *Config) {
 	case homebrewSearchVKTarget:
 		// Get Homebrew's grid narrows on every key.
 		homebrewSetQuery(text)
+	case emuStoreSearchVKTarget:
+		// Get Emulators' list narrows on every key.
+		emuStoreSetQuery(text)
 	case bootLockVKTarget:
 		// The startup lock's password: checked on submit only (bootlock.go).
 		bootLockBuffer = text
@@ -1480,6 +1485,8 @@ func vkTitle() string {
 		return "SCREENSCRAPER PASSWORD"
 	case homebrewSearchVKTarget:
 		return "SEARCH HOMEBREW"
+	case emuStoreSearchVKTarget:
+		return "SEARCH EMULATORS"
 	case bootLockVKTarget:
 		return bootLockKeyboardTitle()
 	case feArchivePassVKTarget:
@@ -1674,6 +1681,8 @@ func vkPlaceholder() string {
 		return "Your password on screenscraper.fr"
 	case homebrewSearchVKTarget:
 		return "Game or author: tobu"
+	case emuStoreSearchVKTarget:
+		return "Console or emulator: game boy"
 	case bootLockVKTarget:
 		return bootLockKeyboardPlaceholder()
 	case feArchivePassVKTarget:
@@ -2875,6 +2884,9 @@ func vkSubmit(config *Config, askAI bool) {
 		rommCloudApplyEdit(text)
 	case homebrewSearchVKTarget:
 		// Get Homebrew's grid narrowed while typing.
+		vkCloseKeyboard()
+	case emuStoreSearchVKTarget:
+		// Get Emulators' list narrowed while typing.
 		vkCloseKeyboard()
 	case homebrewKeyVKTarget:
 		// Read before closing: closing clears the buffer.

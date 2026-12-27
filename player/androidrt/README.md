@@ -522,8 +522,48 @@ in every map: the native map's `KEYCODE_BUTTON_B` becomes the Back key before
 the app sees it (`ANDROIDPAK_KEY_PAD_B_MS` injects it for a scripted run), and
 a dialog still takes the key first. `Activity.isDestroyed()` answers false
 while the screen is alive and true from `onDestroy` on, as Android does.
-Android 13's `OnBackInvokedDispatcher` is still a phantom, so an app that
-registers a back handler only through that API is not reached.
+Android 13's `OnBackInvokedDispatcher` is real too: an app that opts into
+predictive back with `android:enableOnBackInvokedCallback="true"` (in the
+manifest's `<application>` or launcher `<activity>`) has its registered
+`OnBackInvokedCallback` invoked on Back, highest priority first; without that
+opt-in the callbacks are stored but ignored, as Android 13 does, and
+`Activity.onBackPressed()` runs instead. It is covered by `jniservices_test`
+(Back reaches the callback, priority order, unregister, and fallback).
+
+The framework surface keeps filling from real APK runs. The startup batch adds
+`ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
+`gravity`, `RelativeLayout.LayoutParams.removeRule/getRule`, `OutputStream`
+byte-array writes, `TypedValue.complexToFloat`, the `Log.*(String, Throwable)`
+overloads, `Os.getenv`, `WebView.setWebContentsDebuggingEnabled`, a real WebView
+user agent, `ConnectivityManager.getNetworkInfo(Network)`,
+`TextUtils.join/split`, `TreeMap.descendingKeySet`, `TextView` auto-size
+getters/setters, `Field` primitive getters, `PackageManager.ResolveInfoFlags`,
+`Configuration.setLocale`, `BlendMode`, `Notification.AUDIO_ATTRIBUTES_DEFAULT`,
+`Settings.System` URI constants, `Bitmap.CompressFormat.WEBP_LOSSY`,
+`JSONArray(Collection)`, `File.createTempFile`, `Context.getFileStreamPath`,
+`ActivityManager.isUserAMonkey` as a static method, and the missing SQLite
+exception classes. The next batch adds `OsConstants` fields and values,
+`File.toPath`, full `GestureDetector`/`ScaleGestureDetector` touch settings,
+`StringBuilder.setCharAt`, `Paint.measureText(CharSequence,int,int)`,
+`StyleSpan`, `Notification.BigTextStyle`, `PackageInfo.lastUpdateTime`, and a
+basic `TextToSpeech` that calls `OnInitListener.onInit(SUCCESS)`. On the host
+loader Termux and Notes now report 0 unimplemented members; AnkiDroid reports
+only its app-specific collectors and `createConfigurationContext` override.
+A further batch adds `Resources.updateConfiguration`, `SpannableString` span
+methods, `ConnectivityManager` default/network callbacks, `FileDescriptor`
+fields, `ContentResolver` query stubs, `NetworkRequest.Builder`,
+`NotificationManager.getNotificationChannel`, `TelephonyManager` basics,
+`Paint.setColorFilter(ColorFilter)` returning the filter, and the `Class.get`
+String overload. Aegis and VLC now report 0 unimplemented members on the host
+loader. Another batch adds `ApplicationInfo.uid`, `Bundle.EMPTY`/`Uri.EMPTY`,
+`MediaStore.canManageMedia`, `MediaStore$Audio$Artists/Albums/Genres/Playlists`
+URI fields and `ContentResolver` observer registration, `SparseBooleanArray.append`,
+a real `ByteBuffer.asShortBuffer()` view, `ExecutionException`,
+`TextUtils$TruncateAt.MARQUEE`, `NotificationChannelGroup`/`NotificationChannel`
+getters, `NotificationManager.deleteNotificationChannel`, `Process.isIsolated`,
+`URLDecoder.decode`, `AccountManager.get`, `View.getHandler`, ShortcutInfo
+builder methods, and `File.isHidden`. On the host loader Gallery, Music Player,
+and Wikipedia now report 0 unimplemented members.
 
 **A dialog's listeners run.** `Dialog.setOnShowListener` fires once the window
 is up (from `Dialog.show()` and `AlertDialog.Builder.show()`), and

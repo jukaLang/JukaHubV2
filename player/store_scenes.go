@@ -46,19 +46,23 @@ func storeScenesEnsure(config *Config) {
 	// WASM-4 carts (wasm4_carts_ui.go).
 	homebrewEnsureScene(config)
 	wasm4CartsEnsureScene(config)
+	// Get Emulators (emustore.go): the EmuDrop-style emulator downloader.
+	emuStoreEnsureScene(config)
 }
 
 // storeScenesClick routes a click or tap on either screen; a miss is left for
 // the bars.
 func storeScenesClick(mx, my int32, config *Config) bool {
 	return portsStoreSceneClick(mx, my, config) || cloudGamingSceneClick(mx, my, config) ||
-		homebrewSceneClick(mx, my, config) || wasm4CartsSceneClick(mx, my, config)
+		homebrewSceneClick(mx, my, config) || wasm4CartsSceneClick(mx, my, config) ||
+		emuStoreSceneClick(mx, my, config)
 }
 
 // storeScenesWheel scrolls whichever of the two is on screen.
 func storeScenesWheel(config *Config, y int32) bool {
 	return portsStoreSceneWheel(config, y) || cloudGamingSceneWheel(config, y) ||
-		homebrewSceneWheel(config, y) || wasm4CartsSceneWheel(config, y)
+		homebrewSceneWheel(config, y) || wasm4CartsSceneWheel(config, y) ||
+		emuStoreSceneWheel(config, y)
 }
 
 // ── The shared port installer ────────────────────────────────────────────

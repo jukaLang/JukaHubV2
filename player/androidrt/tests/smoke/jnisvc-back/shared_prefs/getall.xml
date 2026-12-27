@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="name">Ada</string>
+    <int name="n" value="42" />
+    <long name="big" value="9000000000000" />
+    <float name="ratio" value="0.75" />
+    <boolean name="flag" value="true" />
+    <set name="tags">
+        <string>alpha</string>
+        <string>beta</string>
+    </set>
+</map>

@@ -972,7 +972,7 @@ footer names the scene the menu was opened over.
 | Group | Holds |
 |-------|-------|
 | Screens | **All apps**, then Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
-| Games | Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
+| Games | Emulators, Get Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
 | Tools | Downloads, Curation Hub, Audio settings, Smart Home, Screen Share, Voice command, Accessibility, Stick Calibration (when the install has one) |
 | Device | Quick Settings, Liquid background, Wi-Fi Networks, Screenshot, Sleep Screen, Ambient, Wallpapers, Edit Home, Phone Companion, About, Quit JukaHub |
 
@@ -1042,7 +1042,7 @@ it.
 
 ### Game switcher
 
-Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Each card also shows the game's recorded play time and when you last played it, and the line under the strip adds the console, play time, last play and auto-save time. Holding **A** on a card for about half a second opens that game's page in the library (details, tags, save states and options) without starting it; a short tap still resumes the game. Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
+Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Each card also shows the game's recorded play time and when you last played it; a game last played today wears a small `Today` tag beside its play time, and the line under the strip adds the console, play time, last play and auto-save time. Holding **A** on a card for about half a second opens that game's page in the library (details, tags, save states and options) without starting it; a short tap still resumes the game. Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
 
 **Settings → Controls → Hold Menu in a game → Game switcher** makes holding
 Menu for 0.7 s in a game (then letting go) quit it the way the in-game menu's
@@ -2031,6 +2031,36 @@ official releases. Whatever JukaHub installed — cores, hakuX, those Windows
 emulators — is also kept current without a press by the daily **Emulator
 updates** pass (Settings → Games & emulators; Install automatically by
 default), which keeps the replaced version for the same roll back.
+
+### Get Emulators
+
+**Get Emulators** is an EmuDrop-style download center for emulators and
+RetroArch cores, reached from the Emulators page, Start → Games → **Get
+Emulators**, or Home search ("emulators", "emudrop"). It uses JukaHub's own
+trusted installers: libretro buildbot cores, each project's official GitHub
+release on Windows, and the built-in Dolphin, ARMSX2, Xbox and other handheld
+setups. It never downloads games or ROMs and adds no new download sources.
+
+The page groups emulators and cores under console headings, with an
+Install / Update / Installed / Installing… pill on each row. The top chips
+filter by platform and search, and **Update all** appears when the background
+check found updates. Progress is the install bar's, with the same cancel and
+result toast as every other install.
+
+| Input | Action |
+|-------|--------|
+| D-pad | Move between chips and rows |
+| **A** | Next platform on the platform chip · open search · update all · open the highlighted emulator's details sheet |
+| **X** | Install or update the highlighted emulator or core straight from its row · clear the search on the search chip |
+| **L1** / **R1** | Previous / next platform filter (also Page Up / Page Down) |
+| **Y** | About: trusted sources and what this screen never downloads |
+| **B** / Esc | Back |
+| Touch / mouse | Tap a chip or row; the details sheet opens on row click |
+
+In the details sheet, **A** on **Install** or **Update** starts the same install
+as the Emulators page, and **Install** / **Update** is focused first. An already
+installed emulator shows **Open Emulators** instead. On-screen keyboard targets
+include the search chip, so typing narrows the list live.
 
 ### Xbox (hakuX on the Smart Pro, xemu on Windows) and Xbox 360 (Windows)
 

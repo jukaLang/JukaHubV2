@@ -770,6 +770,8 @@ func sceneDisplayName(name string) string {
 		return portsStoreEntryName
 	case homebrewSceneName:
 		return homebrewEntryName
+	case emuStoreSceneName:
+		return emuStoreEntryName
 	case cloudGamingSceneName:
 		return cloudGamingEntryName
 	case voiceSceneName:

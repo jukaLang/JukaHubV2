@@ -259,6 +259,7 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "App Center", where: "Apps", icon: "apps", keys: "app center app store trimui apps install update roll back crossmix koreader ritder screen recorder trimui drop gamepad bluetooth pad", open: func(c *Config) { acOpenCenter(c, "") }},
 		{title: "Packages", where: "Apps", icon: "packages", keys: "packages store install updates repository", scene: "Packages"},
 		{title: "Emulators", where: "Games", icon: "emulator", keys: "emulators emulator retroarch cores consoles", open: func(*Config) { openEmulatorPanel() }},
+		{title: emuStoreEntryName, where: "Games", icon: emuStoreGlyph, keys: "get emulators emulator download emulator downloader emudrop emulators store install emulators retroarch cores consoles", open: emuStoreOpen},
 		{title: "Games Library", where: "Games", icon: "gamepad", keys: "games game library roms play", open: func(*Config) { openGameLibraryPanel() }},
 		{title: "PS Remote Play", where: "Games", icon: "gamepad", keys: "ps5 ps4 playstation remote play chiaki stream console", open: func(*Config) { openChiakiPanel() }},
 		{title: xboxRemotePlayEntryName, where: "Games", icon: "gamepad", keys: "xbox x1 remote play xhome my console series one greenlight stream console", open: func(*Config) { x1TileActivate() }},
@@ -484,8 +485,9 @@ var homeSearchQSAliases = map[string]string{
 
 // homeSearchQSScreens are the Quick Settings rows this device and panel state
 // show. Choosing one opens the panel with that row focused instead of the row
-// last used. Render thread.
-func homeSearchQSScreens() []homeSearchScreen {
+// last used; its subtitle names the row's current state when it has one (for
+// example "Quick Settings · On" or "Quick Settings · 65%"). Render thread.
+func homeSearchQSScreens(config *Config) []homeSearchScreen {
 	out := make([]homeSearchScreen, 0, len(qsTileSpecs))
 	for _, spec := range qsTileSpecs {
 		label := qsSpecLabel(spec)
@@ -494,9 +496,13 @@ func homeSearchQSScreens() []homeSearchScreen {
 		}
 		id := spec.ID
 		keys := strings.TrimSpace(strings.Join([]string{label, id, "quick settings", homeSearchQSAliases[id]}, " "))
+		where := "Quick Settings"
+		if state := qsSpecState(config, spec); state != "" {
+			where += " · " + state
+		}
 		out = append(out, homeSearchScreen{
 			title: label,
-			where: "Quick Settings",
+			where: where,
 			icon:  spec.Glyph,
 			keys:  keys,
 			action: func(*Config) {
@@ -581,7 +587,7 @@ func homeSearchScreens(config *Config) []homeSearchScreen {
 	}
 	// Quick Settings rows are hits of their own ("Volume", "Quiet Mode"), so
 	// a search lands on the switch it named.
-	out = append(out, homeSearchQSScreens()...)
+	out = append(out, homeSearchQSScreens(config)...)
 	for _, e := range catalog {
 		switch {
 		case e.open != nil:

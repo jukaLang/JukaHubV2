@@ -31,6 +31,27 @@ func wallpaperGlowReset() {
 	s.mu.Unlock()
 }
 
+// wallpaperClockInk mixes the Home wallpaper's dominant colour into the clock
+// card's base ink, so the lock screen dock clock reads in the wallpaper's
+// palette while staying legible on the dark dock. With no picture, or while
+// the colour decodes, base comes back unchanged. Render thread.
+func wallpaperClockInk(config *Config, base sdl.Color) sdl.Color {
+	col := wallpaperBackdropGlow(config, base)
+	if col == base {
+		return base
+	}
+	const wallWeight = 45 // percent
+	mix := func(a, b uint8) uint8 {
+		return uint8((int(a)*wallWeight + int(b)*(100-wallWeight)) / 100)
+	}
+	return sdl.Color{
+		R: mix(col.R, base.R),
+		G: mix(col.G, base.G),
+		B: mix(col.B, base.B),
+		A: base.A,
+	}
+}
+
 // wallpaperBackdropGlow is the backdrop's second glow for this config: the
 // wallpaper picture's dominant colour when one is set and decoded, else
 // fallback. The first call for a new picture starts one background decode.

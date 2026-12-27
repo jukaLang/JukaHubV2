@@ -31,6 +31,27 @@ func TestGswCardMeta(t *testing.T) {
 	}
 }
 
+func TestGswPlayedToday(t *testing.T) {
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.Local)
+	if !gswPlayedToday(now.Add(-6*time.Hour), now) {
+		t.Fatal("earlier today must count as today")
+	}
+	if !gswPlayedToday(now.Add(-2*time.Minute), now) {
+		t.Fatal("two minutes ago must count as today")
+	}
+	if gswPlayedToday(now.Add(-24*time.Hour), now) {
+		t.Fatal("yesterday must not count as today")
+	}
+	if gswPlayedToday(time.Time{}, now) {
+		t.Fatal("zero time must not count as today")
+	}
+	// Just after midnight, a game played just before midnight is yesterday.
+	midnight := time.Date(2026, 12, 27, 0, 5, 0, 0, time.Local)
+	if gswPlayedToday(midnight.Add(-15*time.Minute), midnight) {
+		t.Fatal("previous local day must not count as today")
+	}
+}
+
 func TestGswInfoLine(t *testing.T) {
 	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.Local)
 	playedAt := now.Add(-30 * time.Minute)

@@ -6216,6 +6216,139 @@ at the new position before playback resumes.
 Checks: `videoplay_test` (23 PASS) and `videoview_test` (90 PASS) on the WSL
 host; no handheld run and the fake decoder stands in for ffmpeg.
 
+## Round fifty-two: Android 13 predictive-back callbacks (2026-12-27)
+
+Mission: make an app that registers its Back handler through Android 13's
+`OnBackInvokedDispatcher` reach that handler on Back.
+
+* **Real dispatcher.** `src/jnibase.c` keeps one
+  `android/window/OnBackInvokedDispatcher` for the screen; Activity, Window and
+  Dialog return that same object. `registerOnBackInvokedCallback(priority,
+  callback)` stores the callback (one entry per callback, the latest on a tie),
+  `unregisterOnBackInvokedCallback` removes it, and the class
+  `android/window/OnBackInvokedCallback` is no longer a phantom.
+* **Manifest opt-in.** `src/apkmeta.h/.c` read
+  `android:enableOnBackInvokedCallback` from the manifest's `<application>` and
+  launcher `<activity>` (activity overrides application; binary booleans are
+  parsed too), and `src/jni.h`/`src/runner.c` pass the result to the JNI layer.
+  When it is true, `activityBackPressed()` invokes the highest-priority
+  registered callback and logs `input: Back reaches
+  OnBackInvokedCallback.onBackInvoked()`. Without the opt-in the callbacks stay
+  registered but are ignored, as Android 13 does, and the existing
+  `Activity.onBackPressed()` chain runs unchanged (so androidx apps that do not
+  opt in keep the chain pinned by section 4i).
+* **Test.** `tests/smoke/jniservices_test.c` defines two callback classes and an
+  Activity subclass, gets the same dispatcher twice, checks Back reaches the
+  callback instead of `Activity.onBackPressed()`, checks priority order, checks
+  unregister falls to the next callback, and checks no callback falls back to
+  the Activity's own `onBackPressed()`. It adds 9 checks; the whole services
+  test passes (`SUCCESS: every service check passed`).
+* **Manifest check.** A synthetic aapt2-built manifest with
+  `android:enableOnBackInvokedCallback="true"` parses as `back=1` (the parser
+  now reads `TYPE_INT_BOOLEAN` values, which it previously answered as 0).
+
+Checks: `jniservices_test` (every service check passed, WSL host) and the
+synthetic manifest parse; no handheld run. The dispatcher is one per process
+rather than one per `Activity`/`Dialog` window, and callbacks registered by an
+app that did not opt in are still ignored, matching Android 13.
+
+## Round fifty-three: a wider framework surface from fresh corpus logs (2026-12-27)
+
+Mission: reduce the unimplemented-member reports of real corpus apps using
+fresh logs from the rebuilt debug loader.
+
+* **Shared startup members.** `src/jnibase.c` now defines
+  `ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
+  `gravity`, `RelativeLayout$LayoutParams.removeRule/getRule`, base
+  `OutputStream.write(byte[])`/`write(byte[],int,int)`, `TypedValue.complexToFloat`,
+  `Log` throwable overloads, `Os.getenv`, `WebView.setWebContentsDebuggingEnabled`,
+  `WebSettings.getDefaultUserAgent`/non-null `getUserAgentString`,
+  `ConnectivityManager.getNetworkInfo(Network)`, `TextUtils.join`/`split`,
+  `TreeMap.descendingKeySet`, `TextView` auto-size getters/setters, `Field`
+  primitive getters, `PackageManager$ResolveInfoFlags`, `Configuration.setLocale`,
+  `BlendMode` (with static constants), `Notification.AUDIO_ATTRIBUTES_DEFAULT`,
+  `Settings$System.DEFAULT_NOTIFICATION_URI` and the related URI constants,
+  `Bitmap$CompressFormat.WEBP_LOSSY`, `JSONArray(Collection)`, static
+  `File.createTempFile`, `Context.getFileStreamPath`, static
+  `ActivityManager.isUserAMonkey`, and five missing `SQLite*Exception` classes.
+* **Corpus check.** On the WSL host debug loader: NewPipe went to 2 misses (both
+  are APK subclass methods), AntennaPod reported 0 unimplemented members, and
+  AnkiDroid dropped from the earlier framework list to its own ACRA/collector
+  methods plus `TextToSpeech.<init>`.
+* **Regression check.** `jniservices_test` passes (`SUCCESS: every service check
+  passed`, 0 unimplemented members) with a fresh test root.
+
+Checks: host `jniservices_test` and the debug loader runs above; no handheld
+run.
+
+## Round fifty-four: Termux file and UI constants, TTS init, StyleSpan (2026-12-27)
+
+Mission: close the remaining framework gaps from a fresh Termux run and small
+Notes/AnkiDroid misses.
+
+* **Added in `src/jnibase.c`.** `android.system.OsConstants` integer fields and
+  values (open/stat/errno constants), `File.toPath()`, `GestureDetector`
+  four-argument constructor and `setOnDoubleTapListener`,
+  `ScaleGestureDetector.setQuickScaleEnabled`, `StringBuilder.setCharAt`,
+  `Paint.measureText(CharSequence,int,int)`, `StyleSpan`,
+  `Notification$BigTextStyle` methods, `PackageInfo.lastUpdateTime`, and a
+  minimal `TextToSpeech` that calls `OnInitListener.onInit(SUCCESS)` and accepts
+  the usual language/speak/stop/shutdown calls.
+* **Corpus check.** On the WSL host debug loader Termux and Simple Notes both
+  report 0 unimplemented members. AnkiDroid still reports only app-specific
+  ACRA collector methods and its own `createConfigurationContext` override.
+* **Regression check.** `jniservices_test` passes on a fresh test root
+  (`SUCCESS: every service check passed`, 0 unimplemented members).
+
+Checks: host `jniservices_test` and the debug loader runs above; no handheld
+run.
+
+## Round fifty-five: VLC/Aegis startup surfaces and spans (2026-12-27)
+
+Mission: close the framework gaps from a fresh corpus run of Aegis, VLC,
+Simple Calculator/File Manager/Keyboard, and check for regressions.
+
+* **Added in `src/jnibase.c`.** `Resources.updateConfiguration`,
+  `SpannableString.setSpan/removeSpan` and span getters with a stored string,
+  `ConnectivityManager.registerDefaultNetworkCallback`/`unregisterNetworkCallback`,
+  `FileDescriptor.descriptor` fields, `ContentResolver.query` stubs,
+  `NetworkRequest$Builder` with `build()`, `NotificationManager.getNotificationChannel(s)`,
+  `TelephonyManager` basic getters, `Paint.setColorFilter(ColorFilter)` returning
+  its argument, and the `Class.get(String,String)` String overload.
+* **Corpus check.** On the WSL host debug loader: Aegis 0, VLC 0, Simple
+  Calculator 0, Simple File Manager 0, Simple Keyboard 0 unimplemented members.
+  VLC still reports one APK class without implementation (not a framework
+  member).
+* **Regression check.** `jniservices_test` passes on a fresh test root
+  (`SUCCESS: every service check passed`, 0 unimplemented members).
+
+Checks: host `jniservices_test` and the debug loader runs above; no handheld
+run.
+
+## Round fifty-six: gallery/media requests, ShortBuffer, channels, URL decode (2026-12-27)
+
+Mission: close gaps from fresh Simple Gallery, Simple Music Player and Wikipedia
+runs.
+
+* **Added in `src/jnibase.c`.** `ApplicationInfo.uid`, static `Bundle.EMPTY` and
+  `Uri.EMPTY`, `MediaStore.canManageMedia` plus `MediaStore$Audio$Artists`,
+  `Albums`, `Genres` and `Playlists` content URIs and sort fields,
+  `ContentResolver` content-observer registration, `SparseBooleanArray.append`,
+  a real `ByteBuffer.asShortBuffer()` view with basic short read/write methods,
+  `ExecutionException`, `TextUtils$TruncateAt.MARQUEE`,
+  `NotificationChannelGroup.getChannels/isBlocked`, `NotificationChannel`
+  id/name/importance storage and getters, `NotificationManager.deleteNotificationChannel`,
+  `Process.isIsolated`, `URLDecoder.decode`, `AccountManager.get`, `View.getHandler`,
+  ShortcutInfo builder setters, and `File.isHidden`.
+* **Corpus check.** On the WSL host debug loader: Simple Gallery, Simple Music
+  Player and Wikipedia each report 0 unimplemented members. Simple Calendar,
+  Clock and Contacts also report 0.
+* **Regression check.** `jniservices_test` passes on a fresh test root
+  (`SUCCESS: every service check passed`, 0 unimplemented members).
+
+Checks: host `jniservices_test` and the debug loader runs above; no handheld
+run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.
