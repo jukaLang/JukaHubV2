@@ -1,0 +1,21 @@
+JukaHubV2 LICENSE NOTICE
+Copyright (c) 2026 JukaLang / JukaHub.
+
+This repository is licensed under the GNU Affero General Public License
+version 3 (AGPL-3.0) — see LICENSE. That file is the plain AGPL-3.0 text and
+is not changed.
+
+EXCEPTION: ANDROIDRT
+
+The AndroidRT directory (player/androidrt/ and everything under it) is NOT
+licensed under AGPL-3.0 and is NOT covered by LICENSE. AndroidRT has its own
+strict proprietary license in player/androidrt/LICENSE.
+
+AndroidRT is available only to JukaLang / JukaHub for use in JukaHub. No other
+emulator, runtime, fork, derivative or third party may use, copy, modify,
+distribute or relicense AndroidRT. See player/androidrt/LICENSE for the full
+terms.
+
+The AGPL-3.0 license applies only to the rest of JukaHubV2. It grants no right
+to AndroidRT. Vendored third-party files keep their own licenses as stated in
+those files and in player/androidrt/LICENSE.

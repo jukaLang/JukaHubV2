@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 #ifndef ANDROIDRT_TOUCHOVERLAY_H
 #define ANDROIDRT_TOUCHOVERLAY_H
 

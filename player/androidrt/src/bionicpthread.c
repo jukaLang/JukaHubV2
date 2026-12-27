@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bionicpthread.c — the pthread / semaphore / signal / setjmp half of the
  * bionic compatibility layer.
  *

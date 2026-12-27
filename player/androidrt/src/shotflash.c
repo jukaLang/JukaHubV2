@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* shotflash.c — see shotflash.h.
  *
  * The clock mirrors JukaHub's own flash (player/shotpreview.go shotFlashMs

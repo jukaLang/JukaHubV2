@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* eglpresent.c — Milestone 3: the present layer.
  *
  * An NDK game draws with EGL on the device's glibc GPU userspace, but it

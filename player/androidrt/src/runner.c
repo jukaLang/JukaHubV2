@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* runner.c — the AndroidRT "loader" executable.
  *
  *   loader <apk> [args]            run a staged game (ANDROIDPAK_* env, set by
@@ -1200,6 +1203,7 @@ int main(int argc, char **argv) {
         const ApakDevice *dev = apak_device();
         memset(&jcfg, 0, sizeof jcfg);
         jcfg.packageName = manifest.package;
+        jcfg.enableOnBackInvoked = manifest.enableOnBackInvoked;
         jcfg.activityClass = manifest.activity;
         jcfg.versionName = manifest.versionName;
         jcfg.apkPath = runner.apkPath;

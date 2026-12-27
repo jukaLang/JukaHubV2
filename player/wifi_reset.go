@@ -77,8 +77,9 @@ func wifiResetRadio() error {
 	return err
 }
 
-// wifiResetAndRejoin resets the radio and joins the strongest saved network in
-// range. joined is false when the radio is fine but nothing saved is in range.
+// wifiResetAndRejoin resets the radio and joins the preferred saved network in
+// range (the strongest when none is preferred). joined is false when the radio
+// is fine but nothing saved is in range.
 func wifiResetAndRejoin() (res wifiJoinResult, joined bool, err error) {
 	if err := wifiResetRadio(); err != nil {
 		return wifiJoinResult{}, false, err
@@ -91,7 +92,7 @@ func wifiResetAndRejoin() (res wifiJoinResult, joined bool, err error) {
 		return wifiJoinResult{}, false, nil
 	}
 	scanned, _ := wifiReadScanResults()
-	pick, found, _ := wifiKeeperPick(saved, scanned, nil)
+	pick, found, _ := wifiKeeperPick(saved, scanned, nil, preferredWifiOrder())
 	if !found {
 		return wifiJoinResult{}, false, nil
 	}

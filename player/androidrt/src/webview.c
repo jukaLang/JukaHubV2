@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* webview.c — the client side of the WebView bridge (see webview.h).
  *
  * Plain stdio on files in a directory both processes can see: no sockets, no

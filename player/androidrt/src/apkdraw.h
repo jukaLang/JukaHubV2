@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkdraw.h — an APK's drawables, turned into pixels.
  *
  * `android:background="@drawable/bg"` and `android:src="@drawable/icon"` name

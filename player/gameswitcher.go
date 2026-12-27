@@ -142,6 +142,12 @@ type gswCard struct {
 	// auto is when the auto state — what A resumes from — was written, zero
 	// for a game without one (a standalone emulator's, a port).
 	auto time.Time
+	// playSecs is the game's time on the playtime ledger, read on the render
+	// thread when the cards are taken (gswTake). playLine and lastLine are
+	// the card's caption lines, rebuilt by gswInfo.
+	playSecs int64
+	playLine string
+	lastLine string
 	// The uploaded picture, render thread only; fromShot says which file it
 	// came from.
 	tex        *sdl.Texture
@@ -172,6 +178,10 @@ var gsw struct {
 	stamp time.Time
 	// owner is the renderer the textures belong to.
 	owner *sdl.Renderer
+	// wantPath and wantStamp remember the card in view from the last visit so
+	// reopening returns to it, unless a new game was played since (gsw.stamp).
+	wantPath  string
+	wantStamp time.Time
 	// The words under the strip and the header's count, rebuilt when the
 	// card, the number of cards or the second changes (gswInfo).
 	infoFor   int
@@ -302,7 +312,7 @@ func gswRead(ctx context.Context, gen uint64) {
 			logWarn("switcher", "reading the recent games failed: %v", r)
 		}
 	}()
-	recents := uiModeKidRecents(recentGames()) // Kid mode: kids' games only (uimode_kids.go)
+	recents := uiModeKidRecents(recentGamesVisible()) // Kid mode: kids' games only (uimode_kids.go)
 	var stamp time.Time
 	if len(recents) > 0 {
 		stamp = recents[0].PlayedAt
@@ -350,10 +360,32 @@ func gswRead(ctx context.Context, gen uint64) {
 	}
 }
 
+// gswRestoreCursor picks the card to show when the cards arrive: the card last
+// looked at when the recents have not changed since (same newest PlayedAt),
+// otherwise the newest game at the front. Pure.
+func gswRestoreCursor(cards []gswCard, wantPath string, wantStamp, loadedStamp time.Time) int {
+	if wantPath == "" || !wantStamp.Equal(loadedStamp) {
+		return 0
+	}
+	for i := range cards {
+		if cards[i].game.Path == wantPath {
+			return i
+		}
+	}
+	return 0
+}
+
 // gswEnter starts a visit: everything is read again, the cursor on the game
-// played last.
+// played last — or on the card last looked at when no new game was played
+// since (gswRestoreCursor).
 func gswEnter() {
+	gswHold.cancel()
 	gswDropTextures()
+	gsw.wantPath, gsw.wantStamp = "", time.Time{}
+	if gsw.loaded && gsw.cursor >= 0 && gsw.cursor < len(gsw.cards) {
+		gsw.wantPath = gsw.cards[gsw.cursor].game.Path
+		gsw.wantStamp = gsw.stamp
+	}
 	gsw.gen++
 	gsw.loaded, gsw.cards, gsw.cursor, gsw.pos = false, nil, 0, 0
 	gsw.infoFor = -1
@@ -415,6 +447,19 @@ func gswTake(renderer *sdl.Renderer) {
 		}
 		gsw.cards, gsw.stamp, gsw.loaded = gswLoad.cards, gswLoad.stamp, true
 		gswLoad.cards = nil
+		// Return to the card last looked at when no new game was played since.
+		if gsw.wantPath != "" {
+			if i := gswRestoreCursor(gsw.cards, gsw.wantPath, gsw.wantStamp, gsw.stamp); i > 0 {
+				gsw.cursor, gsw.pos = i, float64(i)
+			}
+			gsw.wantPath, gsw.wantStamp = "", time.Time{}
+		}
+		// The ledger is owned by the render thread, so read it here rather
+		// than in the reader goroutine.
+		for i := range gsw.cards {
+			g := gsw.cards[i].game
+			gsw.cards[i].playSecs = playtimeGameSecondsFor(g.System, g.Title)
+		}
 	}
 	if len(gswLoad.pics) == 0 {
 		return
@@ -707,10 +752,22 @@ func (gswSceneModule) render(r *sdl.Renderer, c *Config) bool {
 }
 
 func (gswSceneModule) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
+	// A press on a card waits for its release: a short tap resumes the game,
+	// a hold opens the game's page (gsw_hold.go).
+	if e != nil && e.Type == sdl.KEYDOWN && tbxKeyAction(e) == tbxActConfirm {
+		if gswHoldPressA(uiClockMS(), gsw.cursor) {
+			return true
+		}
+	}
 	return tbxDispatch(c, tbxKeyAction(e), gswAction)
 }
 
 func (gswSceneModule) handleController(e *sdl.ControllerButtonEvent, c *Config) bool {
+	if e != nil && e.Type == sdl.CONTROLLERBUTTONDOWN && tbxPadAction(e) == tbxActConfirm {
+		if gswHoldPressA(uiClockMS(), gsw.cursor) {
+			return true
+		}
+	}
 	return tbxDispatch(c, tbxPadAction(e), gswAction)
 }
 

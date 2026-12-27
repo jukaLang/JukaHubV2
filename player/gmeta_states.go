@@ -360,6 +360,14 @@ func gmetaSwapFiles(a, b string) error {
 	return os.ErrNotExist
 }
 
+// gmetaStagedPath is the auto state path a stage just wrote, or "" when no
+// state is staged for the next launch (gmeta_autoload.go).
+func gmetaStagedPath() string {
+	gmetaStaged.mu.Lock()
+	defer gmetaStaged.mu.Unlock()
+	return gmetaStaged.path
+}
+
 // gmetaMarkStaged notes the auto state a stage just wrote (gmetaStaged).
 func gmetaMarkStaged(auto string) {
 	safe, err := safeAbsolutePath(auto)

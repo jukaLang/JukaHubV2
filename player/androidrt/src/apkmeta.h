@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkmeta.h — what the runtime needs to know about an APK besides its
  * native code: the binary AndroidManifest.xml (package, version, launcher
  * activity, the NativeActivity lib_name/func_name meta-data, SDK levels)
@@ -22,6 +25,7 @@ typedef struct ApakManifest {
     char activity[512];  /* launcher activity, fully qualified, dotted */
     char libName[128];   /* <meta-data android.app.lib_name>, "" if absent */
     char funcName[128];  /* <meta-data android.app.func_name> */
+    int enableOnBackInvoked; /* manifest android:enableOnBackInvokedCallback */
 } ApakManifest;
 
 /* Parse a binary (AXML) manifest. 0 on success. */

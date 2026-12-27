@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* mp3dec.h — MP3 → the mixer's own PCM format.
  *
  * MP3 is the one common audio format the runtime's mixer did not read: its

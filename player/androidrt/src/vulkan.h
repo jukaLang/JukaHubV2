@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* vulkan.h — the runner's Vulkan host binding (see vulkan.c).
  *
  * Call apak_vulkanPrepare() once before the game's libraries load: it binds

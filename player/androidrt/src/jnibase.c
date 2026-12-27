@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jnibase.c — the framework classes every JNI-using game reaches for,
  * implemented in C on top of jnienv.c's object model:
  *
@@ -10102,7 +10105,7 @@ IMPL(snd_listener) {
  * way SoundPool resolves an effect path, which is what makes an .ogg inside
  * the APK reachable at all: the app names the file, the runtime finds it.
  */
-typedef struct {
+typedef struct mediaPlayer {
     char path[1024];
     int sample;   /* mixer sample, 0 when nothing is prepared */
     int stream;   /* playing voice, 0 when nothing is playing */
@@ -10110,6 +10113,7 @@ typedef struct {
     int playing;  /* start() was called and nothing has stopped it */
     int looping;
     int durationMs;
+    int startMs;  /* video: where start() opens the movie (seekTo before start) */
     float left, right;
     /* Video: Android's MediaPlayer plays a movie into a Surface. There is no
      * MediaCodec here, so the frames come from ffmpeg (videoplay.c) and the
@@ -10126,14 +10130,98 @@ typedef struct {
     ApakJObject *onError;
     ApakJObject *onInfo;
     ApakJObject *onBuffering;
+    ApakJObject *self; /* the player object, passed to onCompletion */
+    int completed;     /* the movie ended and onCompletion was queued */
+    struct mediaPlayer *next;
 } mediaPlayer;
 static ApakVideo *g_mpVideo; /* the player whose frames the frame pass draws */
 static int g_mpVideoFramePixels(int *w, int *h, const uint32_t **px) {
     if (!g_mpVideo) return 0;
     return apak_videoFrame(g_mpVideo, w, h, px);
 }
+static mediaPlayer *g_mpPlayers;
+static pthread_mutex_t g_mpPlayersLock = PTHREAD_MUTEX_INITIALIZER;
+static int g_mpPumpHooked;
+
+typedef struct MpCompletionCall {
+    ApakJObject *self;
+    ApakJObject *listener;
+    struct MpCompletionCall *next;
+} MpCompletionCall;
+
+static void mpCompletionRun(void *arg) {
+    MpCompletionCall *cc = (MpCompletionCall *)arg;
+    ApakJValue a[1];
+    if (!cc) return;
+    if (cc->listener && cc->self) {
+        memset(a, 0, sizeof a);
+        a[0].l = cc->self;
+        apak_jniCallMethod(apak_jniMainEnv(), cc->listener, "onCompletion",
+                           "(Landroid/media/MediaPlayer;)V", a, NULL);
+    }
+    if (cc->listener) apak_jniRelease(cc->listener);
+    if (cc->self) apak_jniRelease(cc->self);
+    free(cc);
+}
+
+/* The main loop pump calls this: a movie whose picture and sound have played
+ * out, or a music track whose last frame was mixed, leaves the playing state
+ * and fires OnCompletionListener.onCompletion(this) once, as Android's
+ * PlaybackCompleted state does. A paused track is not finished. */
+static void mpCompletionPump(void) {
+    mediaPlayer *st;
+    MpCompletionCall *posts = NULL;
+    /* Lock order: the JNI lock, then the player-list lock. mpFree runs under
+     * the JNI lock (when a player object is released) and then takes the
+     * player-list lock; taking the locks in the same order here means a
+     * release from another thread cannot deadlock with the pump. The retain
+     * calls need the JNI lock, so it is held around the list walk. */
+    apak_jniLock();
+    pthread_mutex_lock(&g_mpPlayersLock);
+    for (st = g_mpPlayers; st; st = st->next) {
+        MpCompletionCall *cc;
+        if (!st->playing || st->completed) continue;
+        if (st->isVideo) {
+            if (!st->video || !apak_videoFinished(st->video)) continue;
+        } else {
+            if (!st->stream) continue;
+            if (apak_wavmixStreamPlaying(st->stream) || apak_wavmixStreamPaused(st->stream)) continue;
+            st->stream = 0; /* the voice slot is free again after its last frame */
+        }
+        st->playing = 0;
+        st->completed = 1;
+        st->startMs = 0;
+        if (!st->onCompletion || !st->self) continue;
+        cc = (MpCompletionCall *)calloc(1, sizeof *cc);
+        if (!cc) continue;
+        cc->self = apak_jniRetain(st->self);
+        cc->listener = apak_jniRetain(st->onCompletion);
+        cc->next = posts;
+        posts = cc;
+    }
+    pthread_mutex_unlock(&g_mpPlayersLock);
+    apak_jniUnlock();
+    /* Post outside both locks: the task runs later on the main loop pump. */
+    while (posts) {
+        MpCompletionCall *cc = posts;
+        posts = cc->next;
+        apak_jniPost(mpCompletionRun, cc);
+    }
+}
+
 static void mpFree(void *ptr) {
     mediaPlayer *st = (mediaPlayer *)ptr;
+    {
+        mediaPlayer **pp;
+        pthread_mutex_lock(&g_mpPlayersLock);
+        for (pp = &g_mpPlayers; *pp; pp = &(*pp)->next) {
+            if (*pp == st) {
+                *pp = st->next;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&g_mpPlayersLock);
+    }
     if (st->sample) apak_wavmixUnload(st->sample);
     if (st->video) {
         if (g_mpVideo == st->video) g_mpVideo = NULL;
@@ -10197,7 +10285,16 @@ static mediaPlayer *mpState(ApakJObject *self) {
         st = calloc(1, sizeof *st);
         if (st) {
             st->left = st->right = 1.0f;
+            st->self = self;
             apak_jniSetPayload(self, st, mpFree);
+            pthread_mutex_lock(&g_mpPlayersLock);
+            st->next = g_mpPlayers;
+            g_mpPlayers = st;
+            pthread_mutex_unlock(&g_mpPlayersLock);
+            if (!g_mpPumpHooked) {
+                g_mpPumpHooked = 1;
+                apak_jniAddPumpHook(mpCompletionPump);
+            }
         }
     }
     return st;
@@ -10212,6 +10309,8 @@ static void mpDrop(mediaPlayer *st) {
     st->prepared = 0;
     st->playing = 0;
     st->durationMs = 0;
+    st->startMs = 0;
+    st->completed = 0;
 }
 IMPL(mp_ctor) { mpState(c->self); }
 IMPL(mp_setDataSource) {
@@ -10316,8 +10415,12 @@ IMPL(mp_prepare) {
     why[0] = '\0';
     if (!st->path[0]) return; /* no data source: prepare keeps Android's "nothing to prepare" */
     if (st->isVideo) {
-        /* The decoder is opened by start(), when the panel size and a surface
-         * are known; prepare() only records what will be played. */
+        /* Probe the movie's length now (ffmpeg prints its Duration line), so
+         * getDuration() can answer it; a source with no readable Duration
+         * keeps Android's -1. The decoder itself is opened by start(), when
+         * the panel size and a surface are known. */
+        st->durationMs = apak_videoProbeDurationMs(st->path);
+        if (st->durationMs < 0) st->durationMs = 0;
         st->prepared = 1;
                 fprintf(stderr,
                 "[androidrt][jni] MediaPlayer: %.150s is a video — ffmpeg decodes it into the app's surface when "
@@ -10354,9 +10457,20 @@ IMPL(mp_start) {
     mediaPlayer *st = mpState(c->self);
     if (st && st->isVideo) {
         char why[200];
-        mpDropVideo(st);
+        if (st->video && st->playing) return; /* already playing */
+        if (st->video && apak_videoRunning(st->video)) {
+            /* Paused: resume the same picture and sound track where they
+             * stopped instead of opening the movie again from the start. */
+            g_mpVideo = st->video;
+            apak_videoPause(st->video, 0);
+            st->playing = 1;
+            return;
+        }
+        /* Ended (PlaybackCompleted) or failed: open again from the start, or
+         * from where a seek after the end put startMs. */
+        if (st->video) mpDropVideo(st);
         why[0] = '\0';
-        st->video = apak_videoOpen(st->path, g_fb_w, g_fb_h, 30, why, sizeof why);
+        st->video = apak_videoOpenAt(st->path, g_fb_w, g_fb_h, 30, st->startMs, why, sizeof why);
         if (!st->video) {
             apak_jniLogOnce("MediaPlayer.video.open", "MediaPlayer.start(\"%.150s\") -> no video: %s", st->path,
                             why[0] ? why : "the decoder did not start");
@@ -10365,25 +10479,47 @@ IMPL(mp_start) {
             return;
         }
         g_mpVideo = st->video;
+        /* The movie's sound track goes into the mixer feed the decoder opened;
+         * apply the volume the app set before start(), as Android does. */
+        apak_videoSetVolume(st->video, st->left, st->right);
         st->playing = 1;
         st->prepared = 1;
+        st->completed = 0;
         return;
     }
     if (!st || !st->sample) return; /* nothing prepared: start plays nothing */
+    if (st->stream && apak_wavmixStreamPaused(st->stream)) {
+        /* Paused: resume the same voice where it stopped instead of starting
+         * the track over. */
+        apak_wavmixPause(st->stream, 0);
+        st->playing = 1;
+        st->completed = 0;
+        return;
+    }
     if (apak_wavmixStreamPlaying(st->stream)) {
         st->playing = 1;
         return;
     }
+    /* Ended, stopped or never started: play from the beginning, or from where
+     * a seek put startMs. */
     st->stream = apak_wavmixPlay(st->sample, st->left, st->right, st->looping ? -1 : 0, 1.0f);
+    if (st->stream && st->startMs > 0)
+        apak_wavmixSetPosition(st->stream, (double)st->startMs * APAK_WAVMIX_RATE / 1000.0);
     st->playing = st->stream != 0;
+    if (st->playing) st->completed = 0;
 }
 IMPL(mp_pause) {
     mediaPlayer *st = mpState(c->self);
-    if (st && st->stream) apak_wavmixPause(st->stream, 1);
-    if (st) {
+    if (!st) return;
+    if (st->isVideo) {
+        /* The decoder stays open so start() resumes it; the mixer feed stops
+         * pulling, so the paused movie's sound is silent too. */
+        if (st->video) apak_videoPause(st->video, 1);
         st->playing = 0;
-        /* A paused video keeps its frames; stop() is what closes the decoder. */
+        return;
     }
+    if (st->stream) apak_wavmixPause(st->stream, 1);
+    st->playing = 0;
 }
 IMPL(mp_stop) {
     mediaPlayer *st = mpState(c->self);
@@ -10392,6 +10528,8 @@ IMPL(mp_stop) {
     st->stream = 0;
     mpDropVideo(st);
     st->playing = 0;
+    st->startMs = 0;
+    st->completed = 0;
 }
 /* setDisplay(SurfaceHolder)/setSurface(Surface): the player draws into the
  * app's window. The runtime presents one window, so the flag is all Android's
@@ -10414,8 +10552,58 @@ IMPL(mp_release) {
 IMPL(mp_seekTo) { /* (I)V, milliseconds */
     mediaPlayer *st = mpState(c->self);
     long long frames;
-    if (!st || !st->stream) return;
-    frames = (long long)c->args[0].i * APAK_WAVMIX_RATE / 1000;
+    int ms;
+    if (!st) return;
+    ms = c->args[0].i;
+    if (ms < 0) ms = 0;
+    if (st->isVideo) {
+        int wasPaused;
+        char why[200];
+        ApakVideo *nv;
+        if (st->durationMs > 0 && ms > st->durationMs) ms = st->durationMs;
+        if (!st->video) {
+            /* Prepared but not started: start() opens the movie here. */
+            st->startMs = ms;
+            st->completed = 0;
+            return;
+        }
+        /* Restart both decoders (ffmpeg -ss) at the requested position. Open
+         * the new movie first, so a seek that cannot start leaves the old one
+         * as it was. */
+        wasPaused = !st->playing;
+        why[0] = '\0';
+        /* A paused seek opens the decoder already paused: it publishes the
+         * frame at the new position so the view can show it, and reads no
+         * further frames until start() resumes playback. */
+        nv = wasPaused ? apak_videoOpenAtPaused(st->path, g_fb_w, g_fb_h, 30, ms, why, sizeof why)
+                       : apak_videoOpenAt(st->path, g_fb_w, g_fb_h, 30, ms, why, sizeof why);
+        if (!nv) {
+            apak_jniLogOnce("MediaPlayer.video.seek",
+                            "MediaPlayer.seekTo(%d) on \"%.150s\" -> no video: %s", ms, st->path,
+                            why[0] ? why : "the decoder did not start");
+            return;
+        }
+        if (g_mpVideo == st->video) g_mpVideo = NULL;
+        apak_videoClose(st->video);
+        st->video = nv;
+        st->startMs = ms;
+        st->completed = 0;
+        g_mpVideo = nv;
+        apak_videoSetVolume(nv, st->left, st->right);
+        st->playing = !wasPaused;
+        return;
+    }
+    if (st->durationMs > 0 && ms > st->durationMs) ms = st->durationMs;
+    if (!st->stream) {
+        /* Prepared but not started, or finished: remember where the next
+         * start() begins. */
+        if (st->prepared) {
+            st->startMs = ms;
+            st->completed = 0;
+        }
+        return;
+    }
+    frames = (long long)ms * APAK_WAVMIX_RATE / 1000;
     apak_wavmixSetPosition(st->stream, (double)frames);
 }
 IMPL(mp_isPlaying) {
@@ -10428,10 +10616,10 @@ IMPL(mp_isPlaying) {
 }
 IMPL(mp_duration) {
     mediaPlayer *st = apak_jniPayload(c->self);
-    /* A video's length is the container's; the runtime does not probe it, so
-     * Android's own "unknown" (-1) is answered rather than a made-up time. */
+    /* A video's length comes from prepare()'s probe of ffmpeg's Duration
+     * line; an unreadable source keeps Android's own "unknown" (-1). */
     if (st && st->isVideo) {
-        RETI(-1);
+        RETI(st->prepared && st->durationMs > 0 ? st->durationMs : -1);
         return;
     }
     RETI(st && st->prepared ? st->durationMs : -1); /* -1 is Android's "unknown" */
@@ -10441,6 +10629,23 @@ IMPL(mp_position) {
     double pos;
     if (!st) {
         RETI(0);
+        return;
+    }
+    if (st->isVideo) {
+        /* Before start() there is no decoder yet; a seek made after prepare()
+         * is where the movie will begin. */
+        RETI(st->video ? apak_videoPositionMs(st->video) : st->startMs);
+        return;
+    }
+    /* A finished track sits at its end (its voice slot is free again). */
+    if (st->completed) {
+        RETI(st->durationMs > 0 ? st->durationMs : 0);
+        return;
+    }
+    /* No voice yet (prepared but not started, or sought after the end): the
+     * seek position is where playback will begin. */
+    if (!st->stream) {
+        RETI(st->prepared ? st->startMs : 0);
         return;
     }
     pos = apak_wavmixStreamPosition(st->stream);
@@ -10458,6 +10663,7 @@ IMPL(mp_setVolume) {
     st->left = c->args[0].f;
     st->right = c->args[1].f;
     if (st->stream) apak_wavmixSetVolume(st->stream, st->left, st->right);
+    if (st->video) apak_videoSetVolume(st->video, st->left, st->right);
 }
 /* ── android.widget.VideoView: the framework's view around a MediaPlayer ──
  *

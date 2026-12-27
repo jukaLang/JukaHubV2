@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* vulkanbridge.h — the runner's Vulkan dispatch/surface bridge (see
  * vulkanbridge.c).
  *

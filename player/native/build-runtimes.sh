@@ -6,7 +6,8 @@
 #                                                      (../androidrt: loader,
 #                                                      launch.sh, surface-probe,
 #                                                      vulkan-probe,
-#                                                      props.txt.example)
+#                                                      props.txt.example,
+#                                                      JukaHub-AndroidRT-LICENSE.txt)
 #   JukaHub-Wine-linux-arm64.zip        wine-runtime/  Box64 for the Windows-app
 #                                                      runtime (box64/box64, the
 #                                                      x86_64 libraries it
@@ -84,7 +85,7 @@ WINE_ZIP=JukaHub-Wine-linux-arm64.zip
 
 # What AndroidRT's package is made from, the same list as ANDROIDRT_SOURCES in
 # .github/scripts/build-root.sh (its reuse key): keep the two the same.
-ANDROIDRT_SOURCES="player/androidrt/src player/androidrt/build-tsp.sh player/androidrt/launch.sh player/native/build-runtimes.sh .github/scripts/build-root.sh .gitattributes"
+ANDROIDRT_SOURCES="player/androidrt/src player/androidrt/build-tsp.sh player/androidrt/launch.sh player/androidrt/LICENSE player/native/build-runtimes.sh .github/scripts/build-root.sh .gitattributes"
 
 # Box64, the x86_64 emulator the Windows-app runtime runs Wine with. The newest
 # stable release, fetched by the full id of the commit its tag names,
@@ -470,7 +471,7 @@ verify_tree() {
         return 1
     fi
     case "$vt_kind" in
-        androidrt) vt_need="loader launch.sh surface-probe vulkan-probe props.txt.example BUILDINFO.txt" ;;
+        androidrt) vt_need="loader launch.sh surface-probe vulkan-probe props.txt.example JukaHub-AndroidRT-LICENSE.txt BUILDINFO.txt" ;;
         wine-runtime) vt_need="box64/box64 wine.json BUILDINFO.txt" ;;
         *) echo "unknown package folder $vt_kind"; return 1 ;;
     esac
@@ -654,7 +655,7 @@ build_androidrt() {
     cc_used="$(sed -n 's/^== AndroidRT .*(CC=\(.*\)) ==$/\1/p' "$LOG_DIR/androidrt-build.log" | sed -n 1p)"
 
     say "Checking AndroidRT"
-    for f in loader launch.sh surface-probe vulkan-probe props.txt.example; do
+    for f in loader launch.sh surface-probe vulkan-probe props.txt.example JukaHub-AndroidRT-LICENSE.txt; do
         [ -f "$tree/$f" ] || die "build-tsp.sh did not produce $f"
     done
     # NDK code reads its stack canary at tpidr_el0 + 0x28, which the runner
@@ -715,7 +716,7 @@ build_androidrt() {
         echo "$vk_probe_block"
     } > "$tree/BUILDINFO.txt"
     chmod 755 "$tree/loader" "$tree/launch.sh" "$tree/surface-probe" "$tree/vulkan-probe"
-    chmod 644 "$tree/props.txt.example" "$tree/BUILDINFO.txt"
+    chmod 644 "$tree/props.txt.example" "$tree/JukaHub-AndroidRT-LICENSE.txt" "$tree/BUILDINFO.txt"
 
     say "Packaging $ANDROIDRT_ZIP"
     write_sums "$tree"

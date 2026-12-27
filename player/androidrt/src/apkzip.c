@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkzip.c — see apkzip.h.
  *
  * The central directory is read once and reduced to an entry table plus a

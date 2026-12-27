@@ -134,6 +134,69 @@ func (p *webParser) addImageElement(style webStyle, src, alt string, attrW, attr
 	}
 }
 
+// addIconElement emits a mask-image icon box (webpage_icons.go) at the
+// parser's position: an empty inline-block span whose background colour is cut
+// to its mask's shape. It rides the image block path, inline on its line or as
+// a block item inside a flex row.
+func (p *webParser) addIconElement(style webStyle) {
+	iconBlock := webIconBlock(style, p.doc)
+	if iconBlock == nil || iconBlock.Icon == nil {
+		return
+	}
+	icon := iconBlock.Icon
+	inline := p.webImageInline(style)
+	group, space := 0, false
+	if inline {
+		group = p.inlineGroup
+		if group == 0 {
+			p.inlineSeq++
+			group = p.inlineSeq
+		}
+		space = p.space
+		if cur := p.current; cur != nil && webBlockHasText(cur) {
+			cur.InlineGroup = group
+			if n := len(cur.Runs); n > 0 && strings.HasSuffix(cur.Runs[n-1].Text, " ") {
+				space = true
+			}
+		}
+	}
+	p.flush()
+	p.beginFlexLeaf(style)
+	wasDirect := false
+	if ids := p.boxPath(); len(ids) > 0 {
+		wasDirect = p.doc.Boxes[ids[len(ids)-1]].direct
+	}
+	block := p.ensureBlock()
+	if block.OwnsBox && !wasDirect {
+		if info, ok := p.doc.Boxes[block.BoxOwner]; ok {
+			info.direct = false
+			p.doc.Boxes[block.BoxOwner] = info
+		}
+	}
+	lineStyle := block.Style
+	block.Image = true
+	block.Style = style
+	block.Icon = icon
+	if style.Position == webPositionAbsolute || style.Position == webPositionFixed {
+		block.Float = true
+		block.ZIndex = style.ZIndex
+		block.PosTop, block.PosRight = style.Top, style.Right
+		block.PosBottom, block.PosLeft = style.Bottom, style.Left
+		block.HasTop, block.HasRight = style.HasTop, style.HasRight
+		block.HasBottom, block.HasLeft = style.HasBottom, style.HasLeft
+	}
+	if inline {
+		block.InlineGroup = group
+		block.InlineSpace = space
+		block.LineStyle = &lineStyle
+	}
+	p.flush()
+	if inline {
+		p.inlineGroup = group
+		p.space = false
+	}
+}
+
 // webImageInline reports whether an image is inline-level: not display:block
 // (or a flex/grid/table box), not floated or positioned, not a direct item of
 // a flex or grid container, and not inside a form control's collected label.
@@ -252,6 +315,7 @@ func webMergeInlineChain(chain []webBlock) webBlock {
 		}
 		base.Image, base.ImageSrc, base.ImageAlt = false, "", ""
 		base.ImageW, base.ImageH = 0, 0
+		base.Icon = nil
 	}
 	base.InlineGroup, base.InlineSpace, base.LineStyle = 0, false, nil
 	runs := make([]webRun, 0, len(chain)*2)

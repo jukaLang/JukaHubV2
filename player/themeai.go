@@ -1448,6 +1448,7 @@ func themeFileFromPreset(p ThemePreset, name string) themeFile {
 		FocusRing:      p.FocusRing,
 		FocusRing2:     p.FocusRing2,
 		ConsoleAccents: accents,
+		BoxArtAccents:  p.BoxArtAccents,
 		Font:           p.Font,
 		Style:          p.Style,
 	}

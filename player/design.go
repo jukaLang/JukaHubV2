@@ -485,8 +485,10 @@ func ApplyThemeColors(p ThemePreset) {
 	// The console look (tile radius, focus ring, carousel style) travels with
 	// the palette; a preset without one puts the shipped look back.
 	applyThemeConsoleLook(p)
-	// Per-console accents travel with the palette too (consoleaccents.go).
+	// Per-console accents travel with the palette too (consoleaccents.go); a
+	// theme file can turn the box art accents off (boxartaccent.go).
 	setThemeConsoleAccents(p.ConsoleAccents)
+	setThemeBoxArtAccents(p.BoxArtAccents)
 	// Invalidate cached background/gradient textures so the new theme colors
 	// are picked up on the very next frame.
 	gradientTexture = nil

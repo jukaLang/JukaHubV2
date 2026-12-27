@@ -1982,6 +1982,37 @@ func TestPortNativeInstallPlan(t *testing.T) {
 	}
 }
 
+// A port whose declared runtime is missing cannot start offline: starting it
+// left the port's script to download the runtime, fail, and stop seconds
+// later with a missing program (JH-G546GQ: Do Not Take This Cat Home).
+func TestPortRuntimeGateDecision(t *testing.T) {
+	for _, tt := range []struct {
+		missing int
+		online  bool
+		busy    bool
+		running bool
+		want    pnGateAction
+	}{
+		{0, false, false, false, pnGateStart},
+		{1, true, false, false, pnGateDownload},
+		{1, true, true, false, pnGateWait},
+		{1, true, false, true, pnGateWait},
+		{1, false, false, false, pnGateRefuse},
+		{1, false, true, false, pnGateRefuse},
+	} {
+		if got := pnGateDecide(tt.missing, tt.online, tt.busy, tt.running); got != tt.want {
+			t.Errorf("missing=%d online=%v busy=%v running=%v: got %d, want %d",
+				tt.missing, tt.online, tt.busy, tt.running, got, tt.want)
+		}
+	}
+	if got := pnRuntimeNeedLabel("renpy_8.3.4.squashfs"); got != "renpy_8.3.4" {
+		t.Errorf("runtime label = %q", got)
+	}
+	if got := pnRuntimeNeedLabel("love_11.5"); got != "love_11.5" {
+		t.Errorf("runtime label without extension = %q", got)
+	}
+}
+
 // PortMaster's Python comes from python-build-standalone's SHA256SUMS: the
 // chosen line decides both the file and the hash it must match.
 func TestPortMasterPythonPick(t *testing.T) {

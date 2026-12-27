@@ -7,7 +7,8 @@ package main
 // state screenshot RetroArch wrote beside its save — letterboxed on a dark
 // "screen", or its box art, or for a game with neither a plain card with its
 // console's name. Under the strip: the title, the console and when the game
-// was auto-saved (or played, for an emulator that keeps no auto state).
+// was last played and auto-saved, and each card carries its own play time and
+// last-played caption along its bottom edge (gsw_playmeta.go).
 //
 // The strip slides: its position eases toward the cursor every frame (an
 // exponential follow, so a held direction or a jump to an end glides rather
@@ -44,6 +45,10 @@ var (
 	gswHints      = []FooterHint{{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Resume"}, {Button: "X", Label: "Remove"}, {Button: "B", Label: "Back"}}
 	gswHintsEmpty = []FooterHint{{Button: "B", Label: "Back"}}
 	gswScreenInk  = sdl.Color{R: 0, G: 0, B: 0, A: 210}
+	// Card captions sit on a dark bar, so they keep their own light ink
+	// whatever the theme's text colours are.
+	gswMetaInk    = sdl.Color{R: 244, G: 244, B: 248, A: 240}
+	gswMetaInkDim = sdl.Color{R: 205, G: 209, B: 218, A: 230}
 )
 
 // gswRender draws the screen. A fresh visit, or a game started since the
@@ -54,6 +59,7 @@ func gswRender(renderer *sdl.Renderer, config *Config) {
 		gswEnter()
 	}
 	gswStep(config, now)
+	gswHoldTick(config, now)
 	gswTake(renderer)
 	fonts, ok := tbxLoadFonts(config)
 	if !ok {
@@ -119,22 +125,13 @@ func gswInfo(now uint64) {
 		gsw.infoCount = strconv.Itoa(gsw.cursor+1) + " / " + strconv.Itoa(n)
 	}
 	c := &gsw.cards[gsw.cursor]
+	nowT := time.Now()
 	gsw.infoTitle = gswTitle(c.game)
-	line := c.game.System
-	when := ""
-	switch {
-	case !c.auto.IsZero():
-		when = "Auto-saved " + gmetaWhen(c.auto, time.Now())
-	case !c.game.PlayedAt.IsZero():
-		when = "Played " + gmetaWhen(c.game.PlayedAt, time.Now())
+	gsw.infoLine = gswInfoLine(c.game.System, c.playSecs, c.game.PlayedAt, c.auto, nowT)
+	for i := range gsw.cards {
+		cc := &gsw.cards[i]
+		cc.playLine, cc.lastLine = gswCardMeta(cc.playSecs, cc.game.PlayedAt, nowT)
 	}
-	if when != "" {
-		if line != "" {
-			line += " · "
-		}
-		line += when
-	}
-	gsw.infoLine = line
 }
 
 // gswCardRect places the card d positions from the strip's centre (d may be
@@ -233,6 +230,26 @@ func gswDrawCard(renderer *sdl.Renderer, fonts tbxFonts, c *gswCard, r sdl.Rect,
 		if c.game.System != "" {
 			drawText(renderer, fonts.small, ellipsize(fonts.small, c.game.System, inner.W-16),
 				inner.X+inner.W/2, iconY+size/2+8, ColorTextSecondary(), textAlignCenter)
+		}
+	}
+	// The card's own caption: time played and when it was last played,
+	// on a dark bar along the bottom so it stays readable over any picture.
+	if inner.W > 12 && inner.H > 12 && (c.playLine != "" || c.lastLine != "") {
+		barPadX, barPadY, lineGap := int32(8), int32(5), int32(2)
+		barW := inner.W - 12
+		barH := fonts.tinyH + 2*barPadY
+		if c.lastLine != "" {
+			barH += fonts.tinyH + lineGap
+		}
+		bar := sdl.Rect{X: inner.X + 6, Y: inner.Y + inner.H - barH - 6, W: barW, H: barH}
+		fillRoundedRect(renderer, bar.X, bar.Y, bar.W, bar.H, max32(radius-inset-2, 2), sdl.Color{R: 8, G: 10, B: 14, A: 205})
+		ty := bar.Y + barPadY
+		if c.playLine != "" {
+			drawText(renderer, fonts.tiny, ellipsize(fonts.tiny, c.playLine, bar.W-2*barPadX), bar.X+barPadX, ty, gswMetaInk, textAlignLeft)
+			ty += fonts.tinyH + lineGap
+		}
+		if c.lastLine != "" {
+			drawText(renderer, fonts.tiny, ellipsize(fonts.tiny, c.lastLine, bar.W-2*barPadX), bar.X+barPadX, ty, gswMetaInkDim, textAlignLeft)
 		}
 	}
 	strokeRoundedRect(renderer, r.X, r.Y, r.W, r.H, radius, 1, glassSheetEdge())

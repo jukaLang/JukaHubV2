@@ -257,13 +257,15 @@ func wifiKeeperBackoff(n int) time.Duration {
 }
 
 // wifiKeeperPick chooses the saved network to join from the last scan: the
-// strongest one in range that is not disabled — or, when every saved network
-// is disabled (what an earlier select_network + save_config leaves), the
-// strongest saved one in range. Left out, and counted in held: a network the
-// supplicant has TEMP-DISABLED after failed joins (it retries those itself,
-// and select_network would clear its back-off), and one whose attempts failed
-// wifiKeeperMaxFails times (failed, by SSID). Pure.
-func wifiKeeperPick(saved []savedNetwork, scanned []wifiNetwork, failed map[string]int) (pick wifiNetwork, ok bool, held int) {
+// first network in the preferred list (preferred, first to join first) that is
+// in range and not disabled; when none of those is in range, the strongest saved
+// one — or, when every saved network is disabled (what an earlier
+// select_network + save_config leaves), the strongest saved one in range. Left
+// out, and counted in held: a network the supplicant has TEMP-DISABLED after
+// failed joins (it retries those itself, and select_network would clear its
+// back-off), and one whose attempts failed wifiKeeperMaxFails times (failed, by
+// SSID). Pure.
+func wifiKeeperPick(saved []savedNetwork, scanned []wifiNetwork, failed map[string]int, preferred []string) (pick wifiNetwork, ok bool, held int) {
 	allDisabled := true
 	disabled := make(map[int]bool, len(saved))
 	tempDisabled := make(map[int]bool, len(saved))
@@ -277,6 +279,13 @@ func wifiKeeperPick(saved []savedNetwork, scanned []wifiNetwork, failed map[stri
 			tempDisabled[s.ID] = true
 		}
 	}
+	rank := make(map[string]int, len(preferred))
+	for i, ssid := range preferred {
+		if _, seen := rank[ssid]; !seen {
+			rank[ssid] = i + 1
+		}
+	}
+	bestRank := 0
 	for _, n := range mergeWiFiNetworks(scanned, saved, wifiStatus{}) {
 		if !n.Saved || (!allDisabled && disabled[n.SaveID]) {
 			continue
@@ -287,6 +296,13 @@ func wifiKeeperPick(saved []savedNetwork, scanned []wifiNetwork, failed map[stri
 		}
 		if !ok {
 			pick, ok = n, true
+			bestRank = rank[n.SSID]
+			continue
+		}
+		// A preferred network beats whatever was seen so far; among the
+		// preferred ones, the earlier place in the list wins.
+		if r := rank[n.SSID]; r > 0 && (bestRank == 0 || r < bestRank) {
+			pick, bestRank = n, r
 		}
 	}
 	return pick, ok, held
@@ -648,7 +664,7 @@ func (k *wifiKeeperState) attempt(now time.Time, st wifiStatus) {
 		return
 	}
 	scanned, _ := wifiReadScanResults()
-	pick, ok, held := wifiKeeperPick(saved, scanned, k.failed)
+	pick, ok, held := wifiKeeperPick(saved, scanned, k.failed, preferredWifiOrder())
 	if !ok {
 		// A fresh scan: the supplicant joins by itself when a saved network
 		// shows up in it, and the next attempt reads it. Not through

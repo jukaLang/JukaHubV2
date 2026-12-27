@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* wavmix.h — the tiny sample decoder and mixer behind android.media.SoundPool.
  *
  * Android's SoundPool is how NDK titles play short effects: load() a file
@@ -60,6 +63,8 @@ int apak_wavmixUnload(int sample);
 /* What a MediaPlayer asks about a voice: is it still running, and where is it
  * (in the sample's own 48 kHz frames)? */
 int apak_wavmixStreamPlaying(int stream);
+/* 1 while the voice is paused; 0 when it ended, was stopped or never played. */
+int apak_wavmixStreamPaused(int stream);
 void apak_wavmixSetPosition(int stream, double frame);
 
 /* ── pushed PCM: an app that decoded its own audio ─────────────────────
@@ -81,6 +86,11 @@ void apak_wavmixFeedSetPlaying(int feed, int playing);
 void apak_wavmixFeedClose(int feed);
 /* Frames the mixer has pulled from this feed since it opened. */
 double apak_wavmixFeedPosition(int feed);
+/* Frames the listener has heard by now: with the writer pacing the mix this
+ * ramps continuously through each 1024-frame block (48 kHz), so a picture that
+ * follows it is not snapped to 21 ms mixer period boundaries. Equal to
+ * apak_wavmixFeedPosition under WAVMIX_NO_THREAD (the caller owns the clock). */
+double apak_wavmixFeedPlayed(int feed);
 /* Feeds currently open (the mixer keeps pacing while one is). */
 int apak_wavmixFeedActive(void);
 

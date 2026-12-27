@@ -16,6 +16,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -29,7 +30,20 @@ const libraryAccentBlendMS = 240
 var (
 	themeConsoleAccentsMu sync.RWMutex
 	themeConsoleAccents   = map[string]sdl.Color{}
+	// themeBoxArtOff is true when the active theme's file says
+	// "boxArtAccents": false, turning off the box art accents.
+	themeBoxArtOff atomic.Bool
 )
+
+// setThemeBoxArtAccents records whether the active theme turns box art
+// accents off (a nil or true value keeps them on). Called by ApplyThemeColors.
+func setThemeBoxArtAccents(off *bool) {
+	themeBoxArtOff.Store(off != nil && !*off)
+}
+
+// boxArtAccentsEnabled reports whether the focused game's box art may give the
+// library its accent.
+func boxArtAccentsEnabled() bool { return !themeBoxArtOff.Load() }
 
 // setThemeConsoleAccents replaces the active theme's per-console accents.
 // Called by ApplyThemeColors on the main thread; entries that are not plain
@@ -142,24 +156,55 @@ var libraryAccentAnim struct {
 	to        sdl.Color
 	cur       sdl.Color
 	start     uint64
+	// last is the clock at the previous update: a new target starts its blend
+	// there, so the frame the change lands on already shows motion.
+	last uint64
+}
+
+// libraryAccentTarget resolves the library's accent for what is under the
+// focus: the console's own accent first (jukaconfig, then the theme file),
+// then the focused game's box art when the theme allows it.
+func libraryAccentTarget(config *Config, system, artPath string) (sdl.Color, bool) {
+	if c, ok := consoleAccentFor(config, system); ok {
+		return c, true
+	}
+	if !boxArtAccentsEnabled() {
+		return sdl.Color{}, false
+	}
+	return boxArtAccentFor(artPath)
 }
 
 // libraryConsoleAccentUpdate advances the accent transition toward the focused
 // console. Call once per library frame with the console on screen ("" when
 // there is none).
 func libraryConsoleAccentUpdate(config *Config, system string) {
+	libraryConsoleAccentUpdateFor(config, system, "")
+}
+
+// libraryConsoleAccentUpdateFor is libraryConsoleAccentUpdate with the
+// focused game's cover path: when the console has no accent of its own, the
+// cover's dominant colour becomes the target (boxartaccent.go).
+func libraryConsoleAccentUpdateFor(config *Config, system, artPath string) {
 	a := &libraryAccentAnim
 	if system == "" {
 		a.active, a.hasTarget, a.system = false, false, ""
+		a.last = 0
 		return
 	}
-	raw, ok := consoleAccentFor(config, system)
+	raw, ok := libraryAccentTarget(config, system, artPath)
 	if !ok {
 		a.active, a.hasTarget, a.system = false, false, system
+		a.last = uiClockMS()
 		return
 	}
 	target := consoleAccentInk(raw)
 	now := uiClockMS()
+	prev := a.last
+	a.last = now
+	start := now
+	if prev > 0 && prev < now {
+		start = prev
+	}
 	motion := uiMotionEnabled(config)
 	if !a.hasTarget || a.system == "" {
 		a.cur, a.from, a.to = target, target, target
@@ -174,13 +219,13 @@ func libraryConsoleAccentUpdate(config *Config, system string) {
 			a.from = a.cur
 		}
 		a.to = target
-		a.start = now
+		a.start = start
 		a.system = system
 		a.active = true
 	} else if a.to != target {
 		a.from = a.cur
 		a.to = target
-		a.start = now
+		a.start = start
 	}
 	if !motion {
 		a.cur = target

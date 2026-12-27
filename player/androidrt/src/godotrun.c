@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* godotrun.c — Godot's libgodot_android.so without its Java shell.
  *
  * A Godot Android APK is a Java activity (GodotApp / Godot) around

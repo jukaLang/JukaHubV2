@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jni.h — AndroidRT's Java Native Interface (internal API).
  *
  * There is no full Android Java VM in the runtime. jnienv.c implements the
@@ -103,6 +106,7 @@ typedef struct ApakJniConfig {
     int panelW, panelH;        /* the window the game draws into         */
     float dpi;                 /* physical dots per inch of the panel    */
     int sdkVersion;
+    int enableOnBackInvoked;  /* manifest android:enableOnBackInvokedCallback */
     int gameActivity;          /* the entry is GameActivity, not NativeActivity */
     void *assetManager;        /* AAssetManager* behind AssetManager objects */
     /* exported symbol of the game's loaded libraries (Java_* natives) */
@@ -337,6 +341,10 @@ const char *apak_jniNativeSig(const char *className, const char *name);
 
 /* Run fn(arg) on the main loop (Android's Handler.post). */
 void apak_jniPost(void (*fn)(void *arg), void *arg);
+/* Main-thread hooks run on every apak_jniPump tick (at most 8; duplicates are
+ * ignored). Used for things the framework would report on its own loop, such
+ * as a movie reaching its end while the app waits for onCompletion. */
+void apak_jniAddPumpHook(void (*fn)(void));
 
 /* ── the bytecode VM's side (dexvm.c) ────────────────────────────────── */
 /* Declare a class the APK's DEX defines as a real class: existing phantom

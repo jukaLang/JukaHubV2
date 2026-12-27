@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* device.h — which TrimUI handheld the runtime is on, and its panel.
  *
  * One answer for every layer that describes the device to a game: the

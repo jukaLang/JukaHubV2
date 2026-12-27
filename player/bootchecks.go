@@ -126,16 +126,27 @@ func bootCheckStorage(note func(string)) error {
 	}
 
 	free, err := freeBytes(".")
-	switch {
-	case err != nil || free <= 0:
-		note(noun + " is writable")
-	case free < bootLowSpaceBytes:
-		note("only " + bootFormatBytes(free) + " free")
-		ShowToast(fmt.Sprintf("The %s is almost full (%s free) — free space in Files: saves fail and the device can freeze", noun, bootFormatBytes(free)), ToastKindWarning)
-	default:
-		note(bootFormatBytes(free) + " free")
+	noteText, warning := bootStorageSpaceNote(noun, free, err)
+	note(noteText)
+	if warning != "" {
+		ShowToast(warning, ToastKindWarning)
 	}
 	return nil
+}
+
+// bootStorageSpaceNote is bootCheckStorage's free-space decision: the boot
+// card's note, and the once-per-boot warning toast when the card has less
+// than bootLowSpaceBytes free. It names the free space in both.
+func bootStorageSpaceNote(noun string, free int64, err error) (note, warning string) {
+	switch {
+	case err != nil || free <= 0:
+		return noun + " is writable", ""
+	case free < bootLowSpaceBytes:
+		return "only " + bootFormatBytes(free) + " free",
+			fmt.Sprintf("The %s is almost full (%s free) — free space in Files: saves fail and the device can freeze", noun, bootFormatBytes(free))
+	default:
+		return bootFormatBytes(free) + " free", ""
+	}
 }
 
 // bootCheckTools inventories the helper tools and starts the auto-install for

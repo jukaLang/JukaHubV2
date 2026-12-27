@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* vulkan_probe.c — Vulkan readiness probe for AndroidRT.
  *
  * Run on a TrimUI device to decide whether Vulkan games can realistically

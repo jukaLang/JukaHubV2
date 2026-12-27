@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jregex.c — see jregex.h. A backtracking matcher over the Java subset of the
  * syntax, with a step budget: the handheld must never hang on a page's or an
  * app's pattern, and the caller turns a spent budget into the exception a Java

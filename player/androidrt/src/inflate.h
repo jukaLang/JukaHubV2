@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* inflate.h — raw DEFLATE (RFC 1951), decoded here rather than by zlib.
  *
  * An APK is a zip, and nearly every entry in one is DEFLATE-compressed, so a

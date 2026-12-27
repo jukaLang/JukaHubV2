@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bioniccompat.h — the runner-internal API of the bionic compatibility
  * layer (Milestone 2, "Fill").
  *

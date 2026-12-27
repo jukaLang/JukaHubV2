@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bionicjmp.S — setjmp/longjmp for bionic-linked callers.
  *
  * glibc exports no `sigsetjmp` at all (its header turns it into a macro

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jnipack_minecraft.c — the Java side Minecraft: Bedrock Edition's native
  * library (libminecraftpe.so) calls on Android, for packages
  * com.mojang.minecraftpe / com.mojang.minecrafttrialpe.

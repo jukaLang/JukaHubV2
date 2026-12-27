@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jnienv.c — the JavaVM and JNIEnv AndroidRT hands to games (see jni.h).
  *
  * Object model
@@ -3584,7 +3587,25 @@ void apak_jniPost(void (*fn)(void *arg), void *arg) {
     pthread_mutex_unlock(&g_taskLock);
 }
 
+#define PUMP_HOOKS 8
+static void (*g_pumpHooks[PUMP_HOOKS])(void);
+
+void apak_jniAddPumpHook(void (*fn)(void)) {
+    int i;
+    if (!fn) return;
+    for (i = 0; i < PUMP_HOOKS; i++) {
+        if (g_pumpHooks[i] == fn) return;
+        if (!g_pumpHooks[i]) {
+            g_pumpHooks[i] = fn;
+            return;
+        }
+    }
+}
+
 void apak_jniPump(void) {
+    int h;
+    for (h = 0; h < PUMP_HOOKS; h++)
+        if (g_pumpHooks[h]) g_pumpHooks[h]();
     for (;;) {
         Task *t;
         pthread_mutex_lock(&g_taskLock);

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* surface.c — the Tier-1 surface stack: shared GPU-library loading plus the
  * milestone-3 measurement probe.
  *

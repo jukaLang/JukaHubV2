@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* logshim.c — liblog: __android_log_* to stderr.
  *
  * Every game calls these; every launch log becomes readable in

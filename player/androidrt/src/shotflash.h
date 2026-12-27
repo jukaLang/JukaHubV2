@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 #ifndef ANDROIDRT_SHOTFLASH_H
 #define ANDROIDRT_SHOTFLASH_H
 

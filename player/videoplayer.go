@@ -1084,9 +1084,9 @@ func videoLagging(clock *avSync, since *time.Time, from *float64, now time.Time)
 }
 
 // videoLightDecode is raised the first time the picture fell a second behind
-// the sound at a speed above 1× (the decoder could not keep up, startFFmpegDecoder):
-// from then on, until JukaHub restarts, a decoder at such a speed skips the
-// frames nothing refers to, which costs smoothness rather than sync.
+// the sound (the decoder could not keep up, startFFmpegDecoder), at any speed:
+// from then on, until JukaHub restarts, a decoder skips the frames nothing
+// refers to, which costs smoothness rather than sync.
 var videoLightDecode atomic.Bool
 
 // ffmpegDecoderArgs builds the rawvideo decoder command. When the source is
@@ -1103,18 +1103,18 @@ func ffmpegDecoderArgs(path string, inputOpts []string, width, height int32, sca
 	if startSec > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", startSec))
 	}
-	if avSpeedFactor(speed) > 1 {
-		if IsTrimuiDevice() || P().IsHandheld() {
-			// Faster, the handheld decodes speed × the frames per second.
-			// The deblocking of frames nothing refers to is skipped: no error
-			// can spread from them, and at 1.5–2× it is not visible.
-			args = append(args, "-skip_loop_filter", "noref")
-		}
-		if videoLightDecode.Load() {
-			// This device fell behind at such a speed: those frames are not
-			// decoded at all (the fps filter repeats a neighbour instead).
-			args = append(args, "-skip_frame", "noref")
-		}
+	if avSpeedFactor(speed) > 1 && (IsTrimuiDevice() || P().IsHandheld()) {
+		// Faster, the handheld decodes speed × the frames per second.
+		// The deblocking of frames nothing refers to is skipped: no error
+		// can spread from them, and at 1.5–2× it is not visible.
+		args = append(args, "-skip_loop_filter", "noref")
+	}
+	if videoLightDecode.Load() {
+		// This device fell behind: frames nothing refers to are not decoded
+		// at all (the fps filter repeats a neighbour instead). At any speed,
+		// not only above 1×: a 720p60 stream can fall behind at 1× and in
+		// slow motion too.
+		args = append(args, "-skip_frame", "noref")
 	}
 	args = append(args, inputOpts...)
 	args = append(args, "-i", path)
@@ -1154,6 +1154,9 @@ func ffmpegDecoderArgs(path string, inputOpts []string, width, height int32, sca
 // closes the session either way and hands a failure to mediaRecoverStream
 // (videorecover.go), which used to be a player that silently vanished.
 func startFFmpegDecoder(sess *playbackSession, ffmpegPath, path string, width, height int32, startSec float64) *mediaStreamFailure {
+	// The sound's first buffer waits for the first frame (avsync.go); an exit
+	// without one releases it at once.
+	defer sess.av.videoDone.Store(true)
 	embeddedPlayer.mu.Lock()
 	srcW, srcH := embeddedPlayer.sourceWidth, embeddedPlayer.sourceHeight
 	duration := embeddedPlayer.duration
@@ -1293,8 +1296,10 @@ func startFFmpegDecoder(sess *playbackSession, ffmpegPath, path string, width, h
 		}
 		frameCount++
 		if frameCount == 1 {
-			// The first frame waits for the sound's first buffer, so both
-			// start together, then starts the clock.
+			// The sound's first buffer waited for this frame; the frame now
+			// waits for the sound's first buffer, so both start together,
+			// then starts the clock.
+			clock.videoStarted.Store(true)
 			clock.awaitAudio(sess.ctx)
 			if sess.ctx.Err() != nil {
 				return nil // stopped or replaced while it waited
@@ -1314,17 +1319,19 @@ func startFFmpegDecoder(sess *playbackSession, ffmpegPath, path string, width, h
 			}
 		} else if !clock.wait(sess.ctx, float64(frameCount-1)/fps, isPaused) {
 			return nil
-		} else if speed != 1 && !lagNoted && videoLagging(clock, &lateSince, &lateFrom, time.Now()) {
-			// Faster, the decoder has more to do; once per session the log
-			// says whether this device keeps up at this speed.
+		} else if !lagNoted && videoLagging(clock, &lateSince, &lateFrom, time.Now()) {
+			// Once per session the log says the picture fell behind the sound
+			// and could not make it up: the decoder cannot keep up at this
+			// size and rate (a 720p60 stream falls behind at 1× and in slow
+			// motion too, not only above 1×).
 			lagNoted = true
 			logInfo("video", "at %sx the picture runs %.1f s behind the sound: the decoder cannot keep up (%dx%d, fps=%.2f)",
 				avNumArg(speed), clock.late, width, height, fps)
 			// The first time, the video starts again where the sound is with
 			// the lighter decode (videoLightDecode); a picture that cannot
 			// keep up would otherwise fall further behind for good.
-			if speed > 1 && sess.isCurrent() && !videoLightDecode.Swap(true) {
-				logInfo("video", "decoding lighter above 1x from now on (-skip_frame noref)")
+			if sess.isCurrent() && !videoLightDecode.Swap(true) {
+				logInfo("video", "decoding lighter from now on (-skip_frame noref)")
 				if videoRestartAt(sess, snapshotVideoState().progress, 0, true) {
 					return nil
 				}
@@ -1522,6 +1529,14 @@ func runFFmpegAudio(sess *playbackSession, ffmpegPath, path string, startSec flo
 		n, err := io.ReadFull(pipe, buf)
 		if n > 0 && sess.ctx.Err() == nil {
 			if !queued {
+				// The first buffer waits for the picture's first frame: a
+				// sound that started while a seeked picture was still opening
+				// ran seconds ahead of it, and a device that cannot decode
+				// faster than real time never made the gap up (avsync.go).
+				sess.av.awaitVideo(sess.ctx)
+				if sess.ctx.Err() != nil {
+					break
+				}
 				// A seek replaced a session whose sound is still queued (up
 				// to a second of it): played first, it put this sound that
 				// far behind the picture. The clock counts from here.

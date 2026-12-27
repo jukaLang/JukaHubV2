@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* looper.c — ALooper and AChoreographer with the NDK's real semantics.
  *
  * android_native_app_glue (inside nearly every NativeActivity game) runs

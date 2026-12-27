@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkzip.h — read-only access to the APK itself (a zip archive).
  *
  * The runtime reads three things straight out of the APK on the SD card

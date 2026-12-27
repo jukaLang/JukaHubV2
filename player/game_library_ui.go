@@ -145,6 +145,9 @@ func librarySystemsForUI(lib gameLibraryReport, recents []recentGame) []libraryS
 	if len(recents) > 0 {
 		recentGames := make([]libraryGame, 0, len(recents))
 		for _, it := range recents {
+			if gameHiddenFromRecents(it.Path) {
+				continue
+			}
 			title := strings.TrimSpace(it.Title)
 			if title == "" {
 				title = gameDisplayTitle(it.Path)
@@ -169,11 +172,13 @@ func librarySystemsForUI(lib gameLibraryReport, recents []recentGame) []libraryS
 			libraryDecorateGame(&game)
 			recentGames = append(recentGames, game)
 		}
-		systems = append(systems, librarySystem{
-			Name:    continueSystemName,
-			Games:   recentGames,
-			WithArt: countCoveredGames(recentGames),
-		})
+		if len(recentGames) > 0 {
+			systems = append(systems, librarySystem{
+				Name:    continueSystemName,
+				Games:   recentGames,
+				WithArt: countCoveredGames(recentGames),
+			})
+		}
 	}
 	systems = append(systems, lib.Systems...)
 	return systems
@@ -1660,9 +1665,9 @@ func gameLibraryTileMeta(system librarySystem) string {
 	return pluralizeCount(n, "game", "games")
 }
 
-// gameLibrarySystemStatus is a console page's subtitle: its count and cover
-// share, or the library's status line while a scan, search or tag filter is
-// what the page is showing.
+// gameLibrarySystemStatus is a console page's subtitle: its count, its total
+// play time and cover share, or the library's status line while a scan, search
+// or tag filter is what the page is showing.
 func gameLibrarySystemStatus(system librarySystem) string {
 	if gameLib.scanning || gameLib.query != "" || gmetaFilterTag() != "" {
 		return gameLibraryStatus()
@@ -1675,6 +1680,9 @@ func gameLibrarySystemStatus(system librarySystem) string {
 			status = "Auto · " + status
 		}
 		return status + " · sorted by " + strings.ToLower(librarySortLabel())
+	}
+	if secs := playtimeSystemSecondsFor(system); secs > 0 {
+		status += " · Played " + formatPlaytime(secs)
 	}
 	if n := len(system.Games); n > 0 && system.Name != builtInLibrarySystem {
 		status += " · " + itoa(coverPercent(system.WithArt, n)) + "% with covers"
@@ -2068,13 +2076,20 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	if !hasSystem {
 		gameLib.focus = 0
 	}
-	// Ease the library's highlight to the focused console's accent
-	// (consoleaccents.go).
+	// Ease the library's highlight to the focused console's accent or, when
+	// the console has none, the focused game's box art (consoleaccents.go,
+	// boxartaccent.go).
 	consoleName := ""
 	if hasSystem {
 		consoleName = system.Name
 	}
-	libraryConsoleAccentUpdate(config, consoleName)
+	artPath := ""
+	if hasSystem && gameLib.focus == 1 {
+		if g, ok := selectedLibraryGame(); ok {
+			artPath = g.Art
+		}
+	}
+	libraryConsoleAccentUpdateFor(config, consoleName, artPath)
 	// A console's background, and the Background art style's picture (artstyle.go).
 	artStyleDrawLibraryBackdrop(renderer, config, system, hasSystem && gameLib.focus == 1, sdl.Rect{X: 0, Y: top, W: screenWidth, H: screenHeight - top})
 

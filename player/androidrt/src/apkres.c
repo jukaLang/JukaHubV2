@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkres.c — see apkres.h.
  *
  * Two Android binary formats, read straight out of an APK:

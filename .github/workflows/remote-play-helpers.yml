@@ -167,8 +167,9 @@ jobs:
         # The same lookup for JukaHub-AndroidRT-linux-arm64.zip. Its key covers
         # what the package is made from: player/androidrt's sources,
         # build-tsp.sh and launch.sh (copied into the package), the script that
-        # checks and packages it, build-root.sh and .gitattributes; the smoke
-        # tests and the README stay out. A package is only taken when it still
+        # checks and packages it, its LICENSE (copied into the package as
+        # JukaHub-AndroidRT-LICENSE.txt), build-root.sh and .gitattributes;
+        # the smoke tests and the README stay out. A package is only taken when it still
         # verifies (one androidrt/ folder, every file listed in its SHA256SUMS
         # and matching). Like the step above, this one must not fail.
         continue-on-error: true

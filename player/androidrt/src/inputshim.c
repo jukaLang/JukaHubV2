@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* inputshim.c — the input shim: a faithful-enough AInputQueue.
  *
  * On Android, InputDispatcher owns the input pipeline and hands a filled

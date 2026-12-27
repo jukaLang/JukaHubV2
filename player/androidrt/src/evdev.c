@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* evdev.c — the device-side input producer for AndroidRT.
  *
  * The Smart Pro's controller shows up as /dev/input/event*: plain evdev,

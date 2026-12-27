@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* dexvm.h — the Dalvik bytecode VM behind AndroidRT's Tier 2.
  *
  * Tier 1 runs an APK's native library and plays its Java side in C. This is

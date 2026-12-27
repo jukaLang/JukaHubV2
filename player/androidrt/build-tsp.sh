@@ -10,6 +10,7 @@
 #     surface-probe           the milestone-3 GPU stack measurement
 #     vulkan-probe            the Vulkan readiness measurement
 #     props.txt.example       ro.* property overrides (copy to props.txt)
+#     JukaHub-AndroidRT-LICENSE.txt  AndroidRT's strict license (../LICENSE)
 #
 # Set CROSS to an aarch64-linux-gnu- prefixed toolchain (SDK or distro
 # cross-gcc); unset CROSS tries plain aarch64-linux-gnu-gcc on PATH, then
@@ -106,6 +107,8 @@ cat > "$OUT/props.txt.example" <<'EOF'
 #ro.build.version.sdk=28
 #persist.sys.locale=en-US
 EOF
+cp "$HERE/LICENSE" "$OUT/JukaHub-AndroidRT-LICENSE.txt"
+chmod 644 "$OUT/JukaHub-AndroidRT-LICENSE.txt"
 chmod +x "$OUT/loader" "$OUT/launch.sh" "$OUT/surface-probe" "$OUT/vulkan-probe"
 
 # NDK clang reads the stack-protector canary at tpidr_el0 + 0x28; the runner

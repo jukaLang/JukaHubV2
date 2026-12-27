@@ -117,8 +117,11 @@ type qsLink struct {
 }
 
 type qsState struct {
-	open    bool
-	cursor  int
+	open   bool
+	cursor int
+	// lastRow is the button id focused when the panel last closed, so
+	// reopening puts the focus back on the row last used.
+	lastRow string
 	toggles []qsToggle
 	sliders []qsSlider
 	links   []qsLink
@@ -232,6 +235,9 @@ func qsInit() {
 			// The experience pack in force; Left/Right apply the next one at
 			// once (xpack.go).
 			{Label: "Experience", Icon: "[X]"},
+			// The handheld sleep timer (qs_sleep_timer.go): A or Left/Right
+			// step through Off, 15, 30 and 60 minutes and arm it.
+			{Label: "Sleep timer", Icon: "[H]", Value: sleepTimerMinutes()},
 		},
 		// -1 means "nothing written yet", so the first move always applies.
 		lastVolume:     -1,
@@ -518,8 +524,9 @@ const (
 	qsCycleRowSpatialMode = 2
 	qsCycleRowLED         = 3
 	qsCycleRowXPack       = 4
+	qsCycleRowSleepTimer  = 5
 	// qsCycleRowAutoOff exists only where sleepPowerOffQuickAvailable.
-	qsCycleRowAutoOff = 5
+	qsCycleRowAutoOff = 6
 )
 
 // qsSyncFromConfig refreshes the rows whose truth lives in the config, then
@@ -716,17 +723,62 @@ func qsApplyProbe(r qsProbe) {
 	qsSyncBrightnessFromController()
 }
 
+// qsSpecLabel is the current label of a Quick Settings button, or "" when
+// this device or the panel's state does not have it. Render thread.
+func qsSpecLabel(spec qsTileSpec) string {
+	idx, ok := qsResolve(spec)
+	if !ok {
+		return ""
+	}
+	switch spec.Kind {
+	case qsKindToggle:
+		return qs.toggles[idx].Label
+	case qsKindSlider:
+		return qs.sliders[idx].Label
+	case qsKindLink:
+		return qs.links[idx].Label
+	case qsKindCycle:
+		return qs.cycles[idx].Label
+	}
+	return ""
+}
+
+// qsOpenRowFocus opens Quick Settings with the named row focused (Home search
+// hits, homesearch_index.go). If the panel is already open, the focus moves to
+// the row when this layout shows it.
+func qsOpenRowFocus(id string) {
+	if qs.open {
+		if id != "" {
+			qsFocusID(id)
+		}
+		return
+	}
+	if id != "" {
+		qs.lastRow = id
+	}
+	qsToggleOpen()
+}
+
 func qsToggleOpen() {
 	if !qs.open && startupLocked() { // not over the startup lock (bootlock.go)
 		return
 	}
+	if qs.open && !qsEd.open {
+		if f, ok := qsFocused(); ok {
+			qs.lastRow = f.ID
+		}
+	}
 	qs.open = !qs.open
+	// A held A that has not jumped yet belongs to the panel that just closed
+	// or opened again (qs_settings_jump.go).
+	qsHold = qsHoldState{}
 	// An edit left open when a screen closed the panel by clearing qs.open
 	// is saved and ended here, on the way in as on the way out (qs_edit.go).
 	qsEditClose(appConfig)
 	qsLay.adjusting = false
 	if qs.open {
 		trophyEvent(tkQuickSettings)
+		remember := qs.lastRow
 		qs.cursor = 0
 		qs.scroll = 0
 		qsLay.wantCol = 0
@@ -745,10 +797,12 @@ func qsToggleOpen() {
 		}
 		qsRefreshPads()
 		qsRefreshWiFiDetail()
-		// The first button of this layout's arrangement takes the focus.
+		// The row last used takes the focus again when this layout shows it;
+		// otherwise the first button of the arrangement does.
 		qsLay.slots = qsLay.slots[:0]
 		qsLayoutSync(appConfig)
-		qs.cursor = 0
+		qs.cursor = qsFocusIndexID(qsLay.slots, remember)
+		qsNoteCol()
 	}
 }
 
@@ -1296,6 +1350,11 @@ func qsStepCycle(row, dir int) {
 		return
 	}
 	switch row {
+	case qsCycleRowSleepTimer:
+		// Off, 15, 30 or 60 minutes: a stop arms the handheld sleep timer
+		// and Off cancels it (qs_sleep_timer.go).
+		qsSleepTimerStep(dir)
+		return
 	case qsCycleRowAutoOff:
 		// The next or previous delay, saved at once (quickresume.go).
 		if appConfig != nil {

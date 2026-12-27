@@ -351,6 +351,24 @@ the scan, the saved profiles, the join and the signal meter all come from
   `update_config=0`, `save_config` fails; the panel still reports the connection
   but warns that it will not survive a reboot.
 
+## Preferred networks
+
+A saved network can be marked **preferred** so the handheld joins it before
+other saved networks when both are in range — the home network over a phone
+hotspot, for example. Open the network's details on the Wi-Fi page and choose
+**Prefer** (the pill then reads **Preferred**; press it again to stop
+preferring); a preferred network also gets **Move up** and **Move down** pills
+to set which one comes first. The list is kept in `data/preferred-wifi.json` and
+follows the card.
+
+The keeper joins the first preferred network in range on boot, on Home and after
+a wake. A preferred network that is out of range, disabled, temporarily disabled
+by the supplicant or held back after repeated failed joins is skipped, and the
+next preferred one is tried. With no preferred network in range the strongest
+saved network is joined, as before. Forgetting a network removes it from the
+preferred list, and the details sheet shows **Preferred: Yes — #1 of 2 to
+join** (or **No**).
+
 ## Metered networks and data use
 
 A saved network can be marked **metered** so background downloads do not

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* oggvorbis.c — Ogg Vorbis → the mixer's own PCM format.
  *
  * The decoder is stb_vorbis: one public-domain file, no dependencies, and the

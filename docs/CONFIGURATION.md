@@ -62,11 +62,12 @@ settings such as `search_query` or `stream_url`.
 | Key | Type | Meaning |
 |-----|------|---------|
 | `buttonColor`, `labelColor`, `inputColor` | `"#rrggbb"` or `{r,g,b}` | palette. `buttonColor` is a light tint under each scene button's glass; focus rings, pills and highlights use the active theme's accent, not this colour |
-| `backgroundImage` | string | your own wallpaper, drawn on every screen (Home included) under the backdrop's dim and colour blooms so glass and text stay readable. Empty or the stock `background.jpg` means Home's procedural backdrop; the stock image is not loaded. A picked image is scaled once to the canvas when it loads. A `.gif` plays: it is decoded frame by frame off the render thread, cropped to the screen's shape and kept within a memory budget (40 MB of frames on the handheld), and pixel art stays sharp at a whole-number scale (see `wallpaperAnimate`) |
+| `backgroundImage` | string | your own wallpaper, drawn on every screen (Home included) under the backdrop's dim and colour blooms so glass and text stay readable. Empty or the stock `background.jpg` means Home's procedural backdrop; the stock image is not loaded. A picked image is scaled once to the canvas when it loads. A `.gif` plays: it is decoded frame by frame off the render thread, cropped to the screen's shape and kept within a memory budget (40 MB of frames on the handheld), and pixel art stays sharp at a whole-number scale (see `wallpaperAnimate`). While a wallpaper picture is set, the backdrop's and the lock screen dock's second corner glow take the picture's dominant colour, decoded off the render thread, so glass sits in its palette |
 | `wallpaper` | string | the picture picked in **Settings → Theme & look → Wallpaper** (or Start → Device → Wallpapers), kept in `jukauser.json` and put back at start when the design config names the stock `background.jpg`; `none` means no wallpaper. Whichever came last, the pick or an experience pack's wallpaper, wins; a wallpaper named in the design config itself still beats both |
 | `wallpaperAnimate` | bool | Settings → Theme & look → **Animate wallpaper** (on by default): a GIF wallpaper plays; off holds its first frame. Battery Saver holds it too. Plain Reduce Motion does not, because the handheld ships with it on |
 | `themeWallpapers` | bool | Settings → Theme & look → **Theme wallpapers** (on by default): a theme with a wallpaper made for it (Synthwave's Neon Horizon, Midnight's Midnight Aurora… [THEMES.md](THEMES.md#theme-wallpapers)) brings it along whenever it is put on, unless `wallpaper` holds a picture — or `none` — picked by hand. Off takes a theme's wallpaper away. `themeWallpaperAuto` (bookkeeping, not exported) remembers the wallpaper a theme put on, which is how it is told from yours |
 | `themeAutoUpdate` | bool | Settings → Theme & look → **Update themes automatically** (on by default): a theme installed from the gallery (Community themes) gets its author's new version when the gallery index is read — on opening the panel, and once a day in the background while online. A theme on screen repaints itself. A theme file you edited on the device is never replaced automatically: the panel tags it **Edited · A update**, and A asks once more, keeping your file as `themes/<id>.edited.json.bak`. Off: new versions are only tagged **A update** in the panel |
+| `homeClockFace` | `"digital"` / `"analog"` | Settings → Theme & look → **Home clock face** (default `digital`): `analog` draws a round dial with the date beneath on the Home clock widget (and the next alarm when one is armed); `digital` keeps the time-and-date face |
 | `fonts`, `fontSizes` | object | per-role font file and size (e.g. `small`, `medium`, `big`) |
 | `fullscreen` | bool | start in fullscreen |
 | `screenWidth`, `screenHeight` | int | window size on desktop. On supported TrimUI models the runtime uses the device's canvas: 1280×720 on the Smart Pro / Smart Pro S and the native 1024×768 of the Brick, Brick Pro and Hammer panels. Logical font sizes follow that canvas (0.8× on the compact one) so text keeps its proportion to the layout and is rasterised at the panel's own pixels. |
@@ -105,6 +106,7 @@ settings such as `search_query` or `stream_url`.
 | `battery_blink_pct` | `"auto"` or `3`–`15` | **Blink from** (default `auto`: half the warning level, at least 3; below 5% while the warning is Auto): the battery icon blinks at or below it, never above the red level |
 | `battery_warn_games` | bool | **Show over games** (default on): in RetroArch games, "Battery N%" on RetroArch's message line once per percent at or below the warning level (network command `SHOW_MSG`) plus a lights flash; stands down while **Battery in games** (`gameHudBattery`) shows its own line |
 | `battery_save_pct` | `"auto"` or `4`–`10` | **Save and suspend at** (default `auto` = 3%): where the low-battery guard saves the running game and puts the handheld to sleep (it never powers off) |
+| `chargeReminder` | bool | Settings → Power & battery → **Unplug reminder at 80%** (default on): one toast when charging passes 80% — *Battery N% — unplug to keep the battery healthy* — and one at 100% — *Battery full · 100% — unplug to keep the battery healthy* — each once per charge, until the cable is out and a later charge crosses the level again ([Battery warnings](BATTERY_WARNINGS.md)) |
 | `menu_volume_brightness` | `"auto"`/`"on"`/`"off"` | Settings → Display → **Menu + volume sets brightness** (handheld only; default `auto`: only on a JukaHub OS boot or when no stock `keymon` runs). The system's volume step for that press is put back |
 | `led_battery_chord` | bool | Settings → Stick lights → **L2 + R2 shows the battery** (default on): both triggers together on Home flash the charge on the lights for 2 s |
 | `led_ind_charging_bar` | bool | Settings → Stick lights → **Charging shows a filling bar** (default off): the charging light shows the charge as green quarters instead of the breath |
@@ -344,7 +346,8 @@ one-launch remap file as `input_player1_btn_up/down/left/right = "19"/"18"/
 is the strip of recent games with save-state pictures: X on
 Home (Standard and Hero layouts), Start → Games, search, and the in-game menu's
 **Game switcher** row (quits the game, then opens the strip). Off hides the
-rows and gives X on Home back.
+rows and gives X on Home back. Holding A on a card opens that game's page in the
+library without starting it; a short A still resumes the game. Reopening the switcher returns to the card you last looked at, unless a new game was played since.
 
 Settings → **Emulation** writes these custom keys; each value goes into
 `retroarch.cfg` (or the core-options file) for one library launch and is undone
@@ -517,7 +520,7 @@ and `layers/<id>/layer.json` (the layer format, see
 [JUKAHUB_OS.md](JUKAHUB_OS.md)). A running session writes `/tmp/jukaos/`
 (`session.json`, `journal.json`, `stock-once`), which a reboot clears.
 
-Quick Settings (`Ctrl+Q`) writes these keys:
+Quick Settings (`Ctrl+Q`) writes these keys (reopening the panel puts the focus back on the row last used; Home search lists each Quick Settings row as its own hit, such as "Volume" or "Quiet Mode" found by "night", and opens the panel on that row). The Sleep timer row steps Off, 15, 30 and 60 minutes; turning it Off keeps the last length on the row, and one press arms it again:
 
 | Key | Meaning |
 |-----|---------|
@@ -1411,7 +1414,9 @@ wifi;bluetooth;-airplane;vpn;volume@4x1;brightness@4x1;lowpower;quiet;music
 | `wifi`, `bluetooth`, `airplane`, `vpn` | the radio switches | 1×1 |
 | `volume`, `brightness` | the sliders | 2×1 |
 | `lowpower`, `quiet`, `music`, `magnifier`, `ledsync`, `motion`, `fullscreen`, `lanplay` | Low Power, Quiet Mode, Background music, Magnifier, LED Sync, Reduced Motion, Fullscreen, LAN Play | 1×1 |
-| `powermode`, `lock`, `spatial`, `ledmode`, `experience`, `autooff` | Power Mode, Lock screen, Spatial audio, LED Mode, Experience, Auto power off | 2×1 |
+| `powermode`, `lock`, `spatial`, `ledmode`, `experience`, `sleeptimer`, `autooff` | Power Mode, Lock screen, Spatial audio, LED Mode, Experience, Sleep timer, Auto power off | 2×1 |
+
+**Sleep timer** steps through Off, 15, 30 and 60 minutes with A or Left/Right (L1/R1 on the List): a non-zero stop arms the handheld sleep timer (which saves a running game and powers off at the end, `player/sleep_timer.go`) and Off cancels it. While it runs the row shows the minutes left and is tinted like a switch that is on.
 | `networks`, `btdevices`, `ledstyle`, `legend`, `closeall`, `power` | Wi-Fi Networks, Bluetooth Devices, LED Style, Controller Legend, Close all apps & games, Power | 1×1 |
 
 Sizes run from one cell (two across for the sliders) to six across and two

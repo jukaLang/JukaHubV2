@@ -76,6 +76,11 @@ class PlastronImageTests(unittest.TestCase):
             self.assertTrue((card / "RetroArch/.retroarch/cores/mgba_libretro.so").is_file())
             self.assertIn("--config", (card / "Emus/Game Boy/launch.sh").read_text())
             self.assertTrue((card / "Licenses/Libretro-cores.md").is_file())
+            agpl = (card / "Licenses/JukaHub-AGPL-3.0.txt").read_text(encoding="utf-8")
+            self.assertTrue(agpl.lstrip().startswith("GNU AFFERO GENERAL PUBLIC LICENSE"))
+            self.assertNotIn("ANDROIDRT", agpl)
+            self.assertTrue((card / "Licenses/JukaHub-NOTICE.txt").is_file())
+            self.assertTrue((card / "Licenses/JukaHub-AndroidRT-LICENSE.txt").is_file())
 
     def test_rejects_older_jukahub_package(self):
         with tempfile.TemporaryDirectory() as temp:

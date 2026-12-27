@@ -99,6 +99,8 @@ func qsCycleValue(config *Config, row int) (string, bool) {
 		return powerModeLabel(powerModeOrder[c.Value]), c.Value != powerModeIndex(PowerModeDefault)
 	case qsCycleRowSpatialMode:
 		return spatialModeValue(config), spatialSettingsFor(config).Mode != "off"
+	case qsCycleRowSleepTimer:
+		return qsSleepTimerValue(row)
 	case qsCycleRowAutoOff:
 		d := sleepPowerOffDelay(config)
 		return sleepPowerOffLabel(d), d > 0
@@ -181,6 +183,16 @@ func renderQuickSettings(renderer *sdl.Renderer, config *Config) {
 	qsDrainProbe()
 	qsSyncBrightnessFromController()
 	qsLayoutSync(config)
+	// Remember the focused row so reopening returns to it (qsToggleOpen).
+	if !qsEd.open {
+		if f, ok := qsFocused(); ok {
+			qs.lastRow = f.ID
+		}
+	}
+	// A held A on a row with a Settings target jumps there (qs_settings_jump.go).
+	if qsHoldTick(config, sdl.GetTicks64()) {
+		return
+	}
 
 	row, _ := getCachedFont(config, "small")
 	title, _ := getCachedFont(config, "medium")

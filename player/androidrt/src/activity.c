@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* activity.c — the NativeActivity lifecycle driver.
  *
  * After runner.c has loaded the game's library and resolved

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bionicld.c — see bionicld.h.
  *
  * Load order for one apak_ldOpen():

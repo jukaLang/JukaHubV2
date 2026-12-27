@@ -184,6 +184,8 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "videoanaglyph", Kind: qsKindToggle, Toggle: qsActionVideoAnaglyph3D, Glyph: "video"},
 	{ID: "lanplay", Kind: qsKindToggle, Toggle: qsActionNetplay, Glyph: "users"},
 	{ID: "experience", Kind: qsKindCycle, Cycle: qsCycleRowXPack, Glyph: "theme", Size: homeTileSize{W: 2, H: 1}},
+	// The handheld sleep timer (qs_sleep_timer.go).
+	{ID: "sleeptimer", Kind: qsKindCycle, Cycle: qsCycleRowSleepTimer, Glyph: "moon", Size: homeTileSize{W: 2, H: 1}},
 	{ID: "autooff", Kind: qsKindCycle, Cycle: qsCycleRowAutoOff, Glyph: "clock", Size: homeTileSize{W: 2, H: 1}},
 	{ID: "networks", Kind: qsKindLink, Link: qsLinkWiFi, Glyph: "network"},
 	{ID: "btdevices", Kind: qsKindLink, Link: qsLinkBluetooth, Glyph: "devices"},
@@ -580,6 +582,20 @@ func qsFocusID(id string) {
 	}
 }
 
+// qsFocusIndexID is the slot index of the button with this id, or 0 when this
+// layout does not show it.
+func qsFocusIndexID(slots []qsSlot, id string) int {
+	if id == "" {
+		return 0
+	}
+	for i, s := range slots {
+		if s.ID == id {
+			return i
+		}
+	}
+	return 0
+}
+
 // qsNoteCol makes the focused tile's column the one Up and Down aim for.
 func qsNoteCol() {
 	if qs.cursor >= 0 && qs.cursor < len(qsLay.cells) {
@@ -745,6 +761,11 @@ func qsPad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 		qsShoulderPress(padR1)
 	case sdl.CONTROLLER_BUTTON_A:
+		// A row with a Settings target waits for release or the hold
+		// (qs_settings_jump.go); every other row acts at once.
+		if qsHoldBegin(true, e.Which, sdl.GetTicks64()) {
+			break
+		}
 		qsSelect()
 		PlayActivateSound()
 	case sdl.CONTROLLER_BUTTON_B:
@@ -785,7 +806,11 @@ func qsKey(e *sdl.KeyboardEvent, config *Config) {
 	case sdl.K_RIGHT:
 		qsMove(FocusRight)
 	case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
-		// The same press and sound as the pad's A.
+		// The same press and sound as the pad's A, with the same hold on a
+		// row that has a Settings target (qs_settings_jump.go).
+		if e.Repeat == 0 && qsHoldBegin(false, 0, sdl.GetTicks64()) {
+			break
+		}
 		qsSelect()
 		PlayActivateSound()
 	case sdl.K_PAGEUP, sdl.K_PAGEDOWN, sdl.K_HOME, sdl.K_END:

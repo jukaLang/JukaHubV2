@@ -300,6 +300,20 @@ func editRetroArchConfigWith(path string, edit func(string) (string, bool), dura
 // down before the game draws (ps2_video.go). Its memory-card saves stay —
 // RetroArch's SRAM autosave below still applies — and the in-game menu's save
 // slots are still there for a state the player asks for.
+// savestateAutoLoadAllowed reports whether a launch's auto-load switch can be
+// trusted: ARMSX2 (PCSX2 snapshots) and cores with no .info system id turn it
+// off in prepareSavestateResume, so nothing should stage a state for them
+// (gmeta_autoload.go).
+func savestateAutoLoadAllowed(launcher, system string) bool {
+	if ps2LauncherPlays(launcher, system) {
+		return false
+	}
+	if coreFileIsCore(launcher) && coreInfoSystemID(launcher) == "" {
+		return false
+	}
+	return true
+}
+
 func prepareSavestateResume(launcher, system string) bool {
 	if !savestateResumeEnabled() || !retroArchLauncher(launcher) {
 		return false

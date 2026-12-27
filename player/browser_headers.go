@@ -15,10 +15,13 @@ import (
 // they serve their phone layouts. The low-entropy client hints are the headers
 // Chrome sends before a site asks for anything more.
 //
-// Facebook gets an older Android Chrome identity because its current mobile
-// login page omits MViewport.init from its boot list, so its own load handler
-// throws when it calls MViewport.scrollToHeader. The classic mobile login page
-// Facebook serves to that older Chrome includes the init and loads cleanly.
+// Facebook's sign-in page and root get an older Android Chrome identity
+// because its current mobile login page omits MViewport.init from its boot
+// list, so its own load handler throws when it calls MViewport.scrollToHeader.
+// The classic mobile login page Facebook serves to that older Chrome includes
+// the init and loads cleanly. Other Facebook pages (Watch, profiles, posts)
+// get the current mobile Chrome identity: with the older identity Facebook
+// serves a "This browser isn't supported" page instead of its content.
 //
 // Keep these values in step: a UA saying one version beside a hint saying
 // another is a stronger fingerprint than either header alone.
@@ -98,6 +101,21 @@ func browserFacebookPage(page, target *url.URL) bool {
 	return facebookHost(page) || (page == nil && facebookHost(target))
 }
 
+// browserFacebookClassicPage reports whether the Facebook page is the
+// signed-out root or login page that needs the older Chrome identity. A
+// subresource follows the page that asked for it, not the asset's own path.
+func browserFacebookClassicPage(page, target *url.URL) bool {
+	u := page
+	if u == nil || !browserFacebookPage(nil, u) {
+		u = target
+	}
+	if !browserFacebookPage(nil, u) {
+		return false
+	}
+	p := strings.TrimSuffix(strings.ToLower(u.Path), "/")
+	return p == "" || p == "/login"
+}
+
 func browserInstagramPage(page, target *url.URL) bool {
 	instagramHost := func(u *url.URL) bool {
 		if u == nil {
@@ -112,10 +130,16 @@ func browserInstagramPage(page, target *url.URL) bool {
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 	browserChromeIdentity(h)
 	if browserFacebookPage(page, target) {
-		h.Set("User-Agent", browserFacebookMobileUserAgent)
-		h.Del("Sec-CH-UA")
-		h.Del("Sec-CH-UA-Mobile")
-		h.Del("Sec-CH-UA-Platform")
+		if browserFacebookClassicPage(page, target) {
+			h.Set("User-Agent", browserFacebookMobileUserAgent)
+			h.Del("Sec-CH-UA")
+			h.Del("Sec-CH-UA-Mobile")
+			h.Del("Sec-CH-UA-Platform")
+		} else {
+			h.Set("User-Agent", browserChromeMobileUserAgent)
+			h.Set("Sec-CH-UA-Mobile", "?1")
+			h.Set("Sec-CH-UA-Platform", `"Android"`)
+		}
 		return
 	}
 	// Wikipedia's mobile host and the site apps' sites (Instagram, Facebook)

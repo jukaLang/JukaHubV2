@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* touchoverlay.c — see touchoverlay.h.
  *
  * The overlay is drawn with glScissor + glClear only: GLES 2.0 and 3.0 both

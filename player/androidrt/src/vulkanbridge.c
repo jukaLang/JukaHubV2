@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* vulkanbridge.c — PLAN Part B2: game-facing Vulkan dispatch and surfaces.
  *
  * The game's Vulkan calls come from the host libvulkan.so. The bridge

@@ -820,7 +820,10 @@ func launchLibraryGame(game libraryGame, launcher string) error {
 // that wants the real sequence calls it too rather than copying the list.
 func gameLaunchPrepareAll(launcher string, game libraryGame) {
 	shaderSpeedCancel()
-	prepareSavestateResume(launcher, game.System)
+	resumeConfigured := prepareSavestateResume(launcher, game.System)
+	// The newest save state for a game with Load newest save state on
+	// (gmeta_autoload.go), before the rotation below consumes its mark.
+	prepareGameAutoLoad(launcher, game, resumeConfigured)
 	// The previous auto save, and the in-game menu's save slots (savestate_resume.go).
 	prepareGameMenuStates(launcher, game.Path)
 	prepareRetroTransport(launcher, game.Path, game.System)

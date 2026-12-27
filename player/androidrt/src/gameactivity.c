@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* gameactivity.c — androidx GameActivity games without Java.
  *
  * A GameActivity game (Minecraft since 1.21.80, most AGDK titles) has no

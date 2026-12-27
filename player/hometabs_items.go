@@ -174,7 +174,7 @@ func homeTabsRecentItems(c *Config) ([]homeTabItem, bool) {
 		}))
 	}
 	now := time.Now()
-	for i, g := range uiModeKidRecents(recentGames()) { // Kid mode: kids' games only (uimode_kids.go)
+	for i, g := range uiModeKidRecents(recentGamesVisible()) { // Kid mode: kids' games only (uimode_kids.go)
 		if i >= homeTabsRecentGames {
 			break
 		}

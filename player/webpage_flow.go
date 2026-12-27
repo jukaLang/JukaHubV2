@@ -1336,6 +1336,24 @@ func (l *webLayouter) scrollWrapItemBoxWidth(blocks []webBlock, scale float64) i
 	return 0
 }
 
+// scrollWrapItemFitWidth is the width one item of a sideways-scrolling row
+// gets when it has no width of its own: its fixed wrapper box when it has one
+// (a 166px Explore card), else the measured one-line content width, else the
+// rougher text measurement. Row wrapping and item layout use the same number
+// so pills keep their one-line width and rows break where the pills end.
+func (l *webLayouter) scrollWrapItemFitWidth(blocks []webBlock, avail int32) int32 {
+	if l == nil || l.baseSize <= 0 || len(blocks) == 0 {
+		return 0
+	}
+	if fixed := l.scrollWrapItemBoxWidth(blocks, l.baseSize/16); fixed > 0 {
+		return fixed
+	}
+	if w := l.shrinkToFitWidth(blocks, avail); w > 0 {
+		return w
+	}
+	return l.scrollWrapItemWidth(blocks)
+}
+
 // scrollWrapItemWidth is the width one item of a sideways-scrolling row needs
 // to keep its text on one line: each block's runs side by side (a topic pill
 // made of two spans, "Trumpaccounts" and " • 8K posts", is as wide as both
@@ -3991,7 +4009,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		for i, item := range grouped {
 			basis := l.itemWidth(item.blocks[0], contentW)
 			if basis <= 0 && scrollWrap {
-				basis = l.scrollWrapItemWidth(item.blocks)
+				basis = l.scrollWrapItemFitWidth(item.blocks, contentW)
 			}
 			if basis <= 0 && (inlineRow || scrollWrap) {
 				basis = l.intrinsicContainerWidth(item.blocks)
@@ -4067,9 +4085,10 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		w := l.itemWidth(b, avail)
 		if w <= 0 && scrollWrap {
 			// A card of a sideways scroller keeps the fixed width its wrapper
-			// box declares (Instagram's 166px Explore cards). Measuring the
-			// title instead gave each card a different width.
-			w = l.scrollWrapItemBoxWidth(item.blocks, l.baseSize/16)
+			// box declares (Instagram's 166px Explore cards); a topic pill is as
+			// wide as its one-line label. Measuring only the title gave each
+			// card a different width and let a pill wrap its last word.
+			w = l.scrollWrapItemFitWidth(item.blocks, contentW)
 		}
 		if cardCap > 0 && w > cardCap {
 			w = cardCap

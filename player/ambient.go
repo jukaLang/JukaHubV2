@@ -1120,7 +1120,7 @@ func renderAmbient(renderer *sdl.Renderer, config *Config) bool {
 // whether the slideshow is what is showing (for the photo counter). A
 // screenshot keeps the plain backdrop: the photos are the user's own.
 func ambientDrawBackdrop(renderer *sdl.Renderer, config *Config, now time.Time) bool {
-	saverDockDrawBase(renderer)
+	saverDockDrawBase(renderer, config)
 	if shotModeOn() {
 		return false
 	}
@@ -1156,9 +1156,10 @@ func ambientDrawBackdrop(renderer *sdl.Renderer, config *Config, now time.Time) 
 
 // saverDockDrawBase is Home's backdrop, kept dark on every theme: a navy
 // base with the cyan bloom behind the clock and the violet one in the far
-// corner. It costs a clear and two copies of one cached glow, and it is static,
-// so the low-power frame rate shows no stepping.
-func saverDockDrawBase(renderer *sdl.Renderer) {
+// corner, tinted with the Home wallpaper picture's dominant colour when one is
+// set (wallpaper_glow.go). It costs a clear and two copies of one cached glow,
+// and it is static, so the low-power frame rate shows no stepping.
+func saverDockDrawBase(renderer *sdl.Renderer, config *Config) {
 	base := ColorBackground
 	if glassLightTheme() {
 		base = sdl.Color{R: 11, G: 15, B: 23, A: 255}
@@ -1169,7 +1170,8 @@ func saverDockDrawBase(renderer *sdl.Renderer) {
 	w, h := screenWidth, screenHeight
 	blob := scaleX(900, w)
 	homeGlowBlob(renderer, sdl.Rect{X: scaleX(60, w) - blob/2, Y: scaleY(300, h) - blob/2, W: blob, H: blob}, ColorAccent, 44)
-	homeGlowBlob(renderer, sdl.Rect{X: w - blob/2 - scaleX(60, w), Y: h - blob/2, W: blob, H: blob}, sdl.Color{R: 124, G: 58, B: 237, A: 255}, 36)
+	second := wallpaperBackdropGlow(config, sdl.Color{R: 124, G: 58, B: 237, A: 255})
+	homeGlowBlob(renderer, sdl.Rect{X: w - blob/2 - scaleX(60, w), Y: h - blob/2, W: blob, H: blob}, second, 36)
 }
 
 // ambientClockSize scales the dock clock to the panel, bounded so it still fits

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* elfdyn.c — see elfdyn.h. No allocation, no globals, no libc beyond
  * string.h/stdio.h: safe to run on any file before anything is mapped. */
 #include "elfdyn.h"

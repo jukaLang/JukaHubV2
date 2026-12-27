@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* aaudiosim.c — libaaudio.so: AAudio (API 26+) for NDK apps on the A133P.
  *
  * AAudio is the API every modern native audio stack asks for first: SDL2 from

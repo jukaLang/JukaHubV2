@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* canvaswindow.c — one SDL2 window with a streaming texture (see
  * canvaswindow.h). SDL2 is resolved at run time through apak_sdlLoad, the
  * same loader the GL present path uses, so this file adds no link dependency

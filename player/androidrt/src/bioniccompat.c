@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bioniccompat.c — the libc half of the bionic compatibility layer.
  *
  * Every function here exists because a bionic-linked caller and glibc

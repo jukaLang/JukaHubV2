@@ -73,6 +73,23 @@ var browserSubresMemory struct {
 // webLoadCachesKey is the context key of one page load's picture cache.
 type webLoadCachesKey struct{}
 
+// browserAssetContextKey carries the page-lifetime context for the picture
+// and web-font passes that run after the page is on screen. The download
+// context is canceled as soon as the load returns; these passes must keep
+// going until the reader opens another page or leaves the Browser.
+type browserAssetContextKey struct{}
+
+// browserAssetBase returns the page-lifetime context carried by ctx, or ctx
+// itself when there is none (tests and direct callers keep their own context).
+func browserAssetBase(ctx context.Context) context.Context {
+	if ctx != nil {
+		if asset, ok := ctx.Value(browserAssetContextKey{}).(context.Context); ok && asset != nil {
+			return asset
+		}
+	}
+	return ctx
+}
+
 // webLoadCaches is what one page load shares between the page drawn while
 // its scripts run and the page they build.
 type webLoadCaches struct {
@@ -96,8 +113,8 @@ func webWithLoadCaches(ctx context.Context, fresh bool) context.Context {
 }
 
 // webCarryLoadCaches returns parent carrying the load caches ctx has: the
-// finished page's pictures and fonts run on the navigation's own context, past
-// the load's deadline, but share what the load fetched.
+// finished page's pictures and fonts run on the page's own context, past the
+// load's deadline, but share what the load fetched.
 func webCarryLoadCaches(parent, ctx context.Context) context.Context {
 	if sheets, ok := ctx.Value(webSheetCacheKey{}).(*webSheetCache); ok {
 		parent = context.WithValue(parent, webSheetCacheKey{}, sheets)

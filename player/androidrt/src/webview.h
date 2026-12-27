@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* webview.h — Android's android.webkit.WebView, answered by JukaHub's browser.
  *
  * AndroidRT has no HTML engine and does not need its own: JukaHub already

@@ -1,0 +1,114 @@
+ANDROIDRT STRICT LICENSE
+Copyright (c) 2026 JukaLang / JukaHub. All rights reserved.
+
+This is a proprietary, source-available license. It is not an open source
+license. The Software is licensed, not sold. No rights are granted except
+those expressly stated in this License.
+
+1. DEFINITIONS
+
+"Owner" means JukaLang / JukaHub, the owner of the Software.
+
+"Software" means AndroidRT: all files under the AndroidRT directory in the
+JukaHubV2 repository, including source code, headers, assembly, tests, test
+data, scripts, layouts, documentation, build files and binaries, and every
+part, copy, modification and Derivative of them.
+
+"JukaHub" means the official JukaHubV2 project owned and distributed by the
+Owner, including its official source repository and official binaries.
+
+"Derivative" means any work that is based on, incorporates, adapts, ports,
+translates, links to, combines with, or is created from all or any part of
+the Software. This includes forks, modified versions, wrappers, libraries,
+loaders, ports, translations and combined works.
+
+2. LICENSE GRANT
+
+The Software is available only to the Owner for JukaHub. The Owner and
+contributors acting directly for the Owner on the official JukaHub project
+may use, copy, modify, build, test, run and distribute the Software solely
+as an integral part of JukaHub, for the operation and official distribution
+of JukaHub.
+
+No other person or entity receives any license or right, express or implied,
+to use, copy, modify, build, link, load, run, distribute, publish, sublicense
+or otherwise exploit the Software or any Derivative for any purpose.
+
+3. STRICT RESTRICTIONS
+
+You may not, and may not allow anyone to:
+
+  a) use, copy, modify, build, link, load, run, integrate or distribute the
+     Software or any Derivative in, with or for any other emulator, runtime,
+     compatibility layer, binary translator, loader, launcher, frontend,
+     operating system, game engine, toolkit, SDK, library, service, product
+     or application, whether open source or closed source;
+
+  b) create, use, publish or distribute any Derivative, fork, port or
+     modified version of the Software, or any fork or derivative of JukaHub
+     that includes the Software, except official JukaHub builds made by the
+     Owner;
+
+  c) distribute, publish, sublicense, sell, rent, lease, lend, host, offer
+     as a service, make available over a network, or otherwise provide the
+     Software or any Derivative to any third party, except as part of the
+     official JukaHub distribution by the Owner;
+
+  d) extract, separate, repackage, reuse or copy any part of the Software
+     for use outside JukaHub;
+
+  e) combine the Software with any code under the GNU Affero General Public
+     License or any other license, or relicense the Software or any
+     Derivative under any other license;
+
+  f) remove, alter, obscure or bypass this License, any copyright notice, or
+     any author, license or attribution notice in the Software, or claim
+     authorship or ownership of the Software;
+
+  g) use the names JukaHub or AndroidRT, or any associated logo or mark,
+     except as permitted in writing by the Owner.
+
+4. THIRD-PARTY COMPONENTS
+
+Vendored third-party files in the Software keep their own licenses and
+copyright notices: src/stb_vorbis.c and src/stb_image.h are offered under
+the public domain / MIT-0 terms stated in those files, and src/dr_mp3.h is
+offered under the public domain / MIT-0 terms stated in that file. Nothing
+in this License limits or replaces the rights granted by those third-party
+licenses for those files. This License applies to the rest of the Software,
+including every Derivative and every combined work that includes it.
+
+5. NO OTHER RIGHTS
+
+All rights not expressly granted in this License are reserved by the Owner.
+No title, ownership, trademark right, patent right or other intellectual
+property right is transferred to you. The Owner may grant an exception only
+by a written agreement signed by the Owner.
+
+6. TERMINATION
+
+This License and all rights granted by it end automatically if you breach
+any term of this License. On termination you must immediately stop using the
+Software and destroy all copies and Derivatives in your possession or
+control. Sections 3, 4, 5, 7 and 8 survive termination.
+
+7. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. THE ENTIRE
+RISK OF USING THE SOFTWARE IS WITH YOU.
+
+8. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE OWNER IS NOT LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL OR EXEMPLARY
+DAMAGES, OR FOR LOSS OF DATA, PROFITS OR GOODWILL, ARISING OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGES.
+
+9. ACCEPTANCE
+
+You accept this License by using, copying, modifying, building or
+distributing any part of the Software. If you do not accept this License,
+you have no right to use the Software and must destroy all copies of it.

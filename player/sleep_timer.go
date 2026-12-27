@@ -20,8 +20,11 @@ const (
 
 // sleepTimerState holds the armed timer. Access is guarded by mu.
 var sleepTimerState struct {
-	mu       sync.Mutex
-	minutes  int
+	mu      sync.Mutex
+	minutes int
+	// last is the length last chosen, kept while the timer is off so the row
+	// can offer the same bedtime timer again in one press.
+	last     int
 	deadline time.Time
 	active   bool
 	cancel   chan struct{}
@@ -46,7 +49,18 @@ func sleepTimerSetMinutes(m int) {
 	}
 	sleepTimerState.mu.Lock()
 	sleepTimerState.minutes = m
+	if m > 0 {
+		sleepTimerState.last = m
+	}
 	sleepTimerState.mu.Unlock()
+}
+
+// sleepTimerLastMinutes reports the last non-zero length chosen, even while
+// the timer is off; zero when none has been chosen.
+func sleepTimerLastMinutes() int {
+	sleepTimerState.mu.Lock()
+	defer sleepTimerState.mu.Unlock()
+	return sleepTimerState.last
 }
 
 // sleepTimerMinutes reports the chosen idle time in minutes.
@@ -93,6 +107,7 @@ func sleepTimerArm(minutes int) bool {
 	sleepTimerCancel()
 	sleepTimerState.mu.Lock()
 	sleepTimerState.minutes = minutes
+	sleepTimerState.last = minutes
 	sleepTimerState.deadline = sleepTimerState.now().Add(time.Duration(minutes) * time.Minute)
 	sleepTimerState.active = true
 	cancel := make(chan struct{})
@@ -188,6 +203,7 @@ func sleepTimerReset() {
 	sleepTimerCancel()
 	sleepTimerState.mu.Lock()
 	sleepTimerState.minutes = 0
+	sleepTimerState.last = 0
 	sleepTimerState.deadline = time.Time{}
 	sleepTimerState.active = false
 	sleepTimerState.cancel = nil

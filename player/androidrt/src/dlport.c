@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* See dlport.h.  POSIX builds sit directly on <dlfcn.h>; Windows builds use
  * LoadLibrary/GetProcAddress/FreeLibrary with FormatMessage error strings. */
 #include "dlport.h"

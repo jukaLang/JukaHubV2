@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* proc_v8.c — java.lang.Runtime.exec / java.lang.Process and the J2V8 bridge.
  *
  * Process support is real POSIX fork/exec: pipes for the child's stdin,

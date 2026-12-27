@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkmeta.c — see apkmeta.h.
  *
  * AXML ("binary XML", what aapt/aapt2 compile AndroidManifest.xml into) is
@@ -44,6 +47,7 @@ static uint32_t rd32(const uint8_t *p) {
 #define ATTR_MIN_SDK         0x0101020cu
 #define ATTR_TARGET_SDK      0x01010270u
 #define ATTR_TARGET_ACTIVITY 0x01010202u
+#define ATTR_ENABLE_ON_BACK_INVOKED 0x0101066cu
 
 #define TYPE_REFERENCE 0x01
 #define TYPE_STRING    0x03
@@ -172,6 +176,7 @@ int apak_manifestParse(const uint8_t *data, size_t len, ApakManifest *out, char 
     Axml a;
     size_t pos;
     int depth = 0, inActivity = 0, activityDepth = 0, haveLauncher = 0, sawMain = 0, sawLauncher = 0;
+    int appBack = 0, curBack = -1, firstBack = -1, libBack = -1, chosenBack = -1;
     char curActivity[512] = "", curLib[128] = "", curFunc[128] = "";
     char firstActivity[512] = "", firstLib[128] = "", firstFunc[128] = "";
     char libActivity[512] = "", libLib[128] = "", libFunc[128] = "";
@@ -236,13 +241,20 @@ int apak_manifestParse(const uint8_t *data, size_t len, ApakManifest *out, char 
                     else if (attrIs(&attrs[i], ATTR_TARGET_SDK, "targetSdkVersion"))
                         out->targetSdk = (int)attrInt(&a, &attrs[i]);
                 }
+            } else if (strcmp(elem, "application") == 0) {
+                for (i = 0; i < n; i++)
+                    if (attrIs(&attrs[i], ATTR_ENABLE_ON_BACK_INVOKED, "enableOnBackInvokedCallback"))
+                        appBack = attrInt(&a, &attrs[i]) != 0;
             } else if (!inActivity && (strcmp(elem, "activity") == 0 || strcmp(elem, "activity-alias") == 0)) {
                 char name[512] = "", target[512] = "";
                 int alias = elem[8] == '-';
+                curBack = -1;
                 for (i = 0; i < n; i++) {
                     if (attrIs(&attrs[i], ATTR_NAME, "name")) attrString(&a, &attrs[i], name, sizeof name);
                     else if (attrIs(&attrs[i], ATTR_TARGET_ACTIVITY, "targetActivity"))
                         attrString(&a, &attrs[i], target, sizeof target);
+                    else if (attrIs(&attrs[i], ATTR_ENABLE_ON_BACK_INVOKED, "enableOnBackInvokedCallback"))
+                        curBack = attrInt(&a, &attrs[i]) != 0;
                 }
                 inActivity = 1;
                 activityDepth = depth;
@@ -275,17 +287,20 @@ int apak_manifestParse(const uint8_t *data, size_t len, ApakManifest *out, char 
                     snprintf(firstActivity, sizeof firstActivity, "%s", curActivity);
                     snprintf(firstLib, sizeof firstLib, "%s", curLib);
                     snprintf(firstFunc, sizeof firstFunc, "%s", curFunc);
+                    firstBack = curBack;
                 }
                 if (!libActivity[0] && curLib[0]) {
                     snprintf(libActivity, sizeof libActivity, "%s", curActivity);
                     snprintf(libLib, sizeof libLib, "%s", curLib);
                     snprintf(libFunc, sizeof libFunc, "%s", curFunc);
+                    libBack = curBack;
                 }
                 if (!haveLauncher && sawMain && sawLauncher) {
                     haveLauncher = 1;
                     snprintf(out->activity, sizeof out->activity, "%s", curActivity);
                     snprintf(out->libName, sizeof out->libName, "%s", curLib);
                     snprintf(out->funcName, sizeof out->funcName, "%s", curFunc);
+                    chosenBack = curBack;
                 }
             }
             if (depth > 0) depth--;
@@ -301,7 +316,9 @@ int apak_manifestParse(const uint8_t *data, size_t len, ApakManifest *out, char 
         snprintf(out->activity, sizeof out->activity, "%s", act);
         snprintf(out->libName, sizeof out->libName, "%s", libActivity[0] ? libLib : firstLib);
         snprintf(out->funcName, sizeof out->funcName, "%s", libActivity[0] ? libFunc : firstFunc);
+        chosenBack = libActivity[0] ? libBack : firstBack;
     }
+    out->enableOnBackInvoked = chosenBack >= 0 ? chosenBack : appBack;
     return 0;
 }
 

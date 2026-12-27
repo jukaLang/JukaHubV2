@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* bionicld.h — AndroidRT's own ELF loader for bionic-linked libraries.
  *
  * glibc's ld.so cannot load a modern NDK library even when every symbol

@@ -100,6 +100,7 @@ fields accept only opaque `#RRGGBB` colors.
 | `focusRing` | Optional `#RRGGBB` color for the ring around a focused Home tile. Missing uses `info`. |
 | `focusRing2` | Optional `#RRGGBB` color the ring pulses toward for about two seconds after each move. Needs `focusRing`; the pulse stays off with reduced motion. |
 | `consoleAccents` | Optional object mapping canonical console names (`SNES`, `Mega Drive`, `PlayStation`, `Game Boy Advance`, ...) to `#RRGGBB` colors. In the Games library the focused highlight and focus rings ease to the console's color as the focus moves across consoles or opens a console page. Missing keeps `info` everywhere. See **Per-console accents** below. |
+| `boxArtAccents` | Optional boolean, on by default. Set `false` to keep the Games library on the theme accent instead of taking a color from the focused game's box art. A console with `consoleAccents` keeps its own color first. |
 | `font` | Optional typeface for the whole interface: a face id from Settings → Display → Font (`atkinson`, `poppins`, `kanit`, `sharetechmono`, `vt323`, `silkscreen`, `pressstart`, `comicneue`, `lato`, `firasans`, `ubuntu`, `andika`, `notosansjp`, …), a `file:<name>.ttf/.otf` already in the fonts folder, or `"inter"` / blank for the bundled Inter. A catalogue face is **downloaded on demand** the first time the theme is picked, through the same downloader as the Font setting; Inter is drawn until it lands. Nothing is downloaded if the owner picked a font of their own, if Legible reading font is on, or if the face lacks the interface language's letters. See **Theme typography** below. |
 | `style` | Optional surface recipe: `glass` (default), `flat`, `outlined`, `terminal`, `paper` or `elevated`. Changes fill and edge strengths, focus-ring weight and corner roundness across the interface — not just colours. See **Theme typography and surfaces** below. |
 
@@ -155,6 +156,11 @@ open a console page. The same object in `jukaconfig.json` under
 or colors are rejected in theme files and ignored in the config. Reduced motion
 and Low Power snap the change instead of blending; without a mapping the
 theme's `info` accent is used everywhere.
+
+When the focused console has no accent of its own, the library takes the
+focused game's box art colour instead (its dominant colour, read off the render
+thread and eased the same way), unless the theme file sets
+`"boxArtAccents": false`.
 
 ## Theme typography and surfaces
 
@@ -406,6 +412,10 @@ stored as `"menuColour": "theme" | "sky" | "mint" | "lime" | "amber" | "coral" |
 "rose" | "violet" | "indigo" | "teal" | "white"` in the custom variables, or as
 any `"#rrggbb"` picked with the colour picker (below). Look packs still take
 only the names.
+
+Below Menu colour, **Match wallpaper** takes the accent from the dominant
+colour of the Home wallpaper and saves it as a custom `menuColour` (`#rrggbb`);
+a video wallpaper or no wallpaper says so instead.
 
 ## Your own colours
 

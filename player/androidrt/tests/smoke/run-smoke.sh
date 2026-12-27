@@ -236,11 +236,29 @@ echo "== MediaPlayer video: the ffmpeg decode pipe =="
 VPBIN2="$WORK/videoplay"
 [ "$PLATFORM" = windows ] && VPBIN2="$VPBIN2.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/videoplay_test.c" "$SRC/videoplay.c" \
-    -o "$VPBIN2" -pthread -lm
+    "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/dlport.c" \
+    -o "$VPBIN2" $JNILIBS -pthread -lm
 run_to "$WORK/videoplay.log" "$VPBIN2"
 expect_rc "the ffmpeg video decoder" 0
 expect "every video check passed" "$WORK/videoplay.log" "SUCCESS: every video check passed"
 if grep -q '^FAIL: ' "$WORK/videoplay.log"; then grep '^FAIL: ' "$WORK/videoplay.log"; fi
+
+# ── 0d2. picture and sound stay in step while a movie plays ─────────
+# The same fake decoder, driven by the real mixer writer thread (no
+# WAVMIX_NO_THREAD): the test records the sound position and wall time as
+# each frame arrives and checks the sound is within a few milliseconds of
+# the picture's timestamp for the whole clip and does not drift away.
+echo "== MediaPlayer video: picture and sound stay in step =="
+AVBIN="$WORK/avsync"
+[ "$PLATFORM" = windows ] && AVBIN="$AVBIN.exe"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/avsync_test.c" "$SRC/videoplay.c" \
+    "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/dlport.c" \
+    -o "$AVBIN" $JNILIBS -pthread -lm
+run_to "$WORK/avsync.log" "$AVBIN"
+expect_rc "the audio/video sync test" 0
+expect "every audio/video sync check passed" "$WORK/avsync.log" \
+    "SUCCESS: every audio/video sync check passed"
+if grep -q '^FAIL: ' "$WORK/avsync.log"; then grep '^FAIL: ' "$WORK/avsync.log"; fi
 
 # ── 0e. the APK's own resources: resources.arsc and compiled XML ────
 # A Java app names its layout by id and its strings, colours and sizes by

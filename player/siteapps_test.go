@@ -80,13 +80,35 @@ func TestSiteAppMobileIdentity(t *testing.T) {
 			t.Errorf("%s identity = UA %q, Mobile %q; want mobile", target, h.Get("User-Agent"), h.Get("Sec-CH-UA-Mobile"))
 		}
 	}
-	h := http.Header{}
-	browserChromePageIdentity(h, nil, facebook)
-	if h.Get("User-Agent") != browserFacebookMobileUserAgent || h.Get("Sec-CH-UA") != "" || h.Get("Sec-CH-UA-Mobile") != "" || h.Get("Sec-CH-UA-Platform") != "" {
-		t.Errorf("%s identity = UA %q, hints %q/%q/%q; want classic mobile Chrome without client hints", facebook, h.Get("User-Agent"), h.Get("Sec-CH-UA"), h.Get("Sec-CH-UA-Mobile"), h.Get("Sec-CH-UA-Platform"))
+	for _, target := range []*url.URL{facebook} {
+		h := http.Header{}
+		browserChromePageIdentity(h, nil, target)
+		if h.Get("User-Agent") != browserFacebookMobileUserAgent || h.Get("Sec-CH-UA") != "" || h.Get("Sec-CH-UA-Mobile") != "" || h.Get("Sec-CH-UA-Platform") != "" {
+			t.Errorf("%s identity = UA %q, hints %q/%q/%q; want classic mobile Chrome without client hints", target, h.Get("User-Agent"), h.Get("Sec-CH-UA"), h.Get("Sec-CH-UA-Mobile"), h.Get("Sec-CH-UA-Platform"))
+		}
+	}
+	login, _ := url.Parse("https://m.facebook.com/login/")
+	for _, target := range []*url.URL{login} {
+		h := http.Header{}
+		browserChromePageIdentity(h, nil, target)
+		if h.Get("User-Agent") != browserFacebookMobileUserAgent || h.Get("Sec-CH-UA") != "" || h.Get("Sec-CH-UA-Mobile") != "" || h.Get("Sec-CH-UA-Platform") != "" {
+			t.Errorf("%s identity = UA %q, hints %q/%q/%q; want classic mobile Chrome without client hints", target, h.Get("User-Agent"), h.Get("Sec-CH-UA"), h.Get("Sec-CH-UA-Mobile"), h.Get("Sec-CH-UA-Platform"))
+		}
+	}
+	watch, _ := url.Parse("https://m.facebook.com/watch/")
+	profile, _ := url.Parse("https://m.facebook.com/@facebook/")
+	for _, target := range []*url.URL{watch, profile} {
+		h := http.Header{}
+		browserChromePageIdentity(h, nil, target)
+		if h.Get("User-Agent") != browserChromeMobileUserAgent || h.Get("Sec-CH-UA-Mobile") != "?1" || h.Get("Sec-CH-UA-Platform") != `"Android"` {
+			t.Errorf("%s identity = UA %q, Mobile %q, Platform %q; want current mobile Chrome with Android hints", target, h.Get("User-Agent"), h.Get("Sec-CH-UA-Mobile"), h.Get("Sec-CH-UA-Platform"))
+		}
+		if h.Get("Sec-CH-UA") == "" {
+			t.Errorf("%s identity dropped the low-entropy Chrome brand hints", target)
+		}
 	}
 	// A subresource from an Instagram page to its image host stays mobile too.
-	h = http.Header{}
+	h := http.Header{}
 	browserChromePageIdentity(h, instagram, other)
 	if h.Get("User-Agent") != browserChromeMobileUserAgent {
 		t.Errorf("subresource of Instagram page got desktop UA")
@@ -94,7 +116,17 @@ func TestSiteAppMobileIdentity(t *testing.T) {
 	h = http.Header{}
 	browserChromePageIdentity(h, facebook, other)
 	if h.Get("User-Agent") != browserFacebookMobileUserAgent {
-		t.Errorf("subresource of Facebook page got UA %q, want classic mobile Chrome", h.Get("User-Agent"))
+		t.Errorf("subresource of Facebook root got UA %q, want classic mobile Chrome", h.Get("User-Agent"))
+	}
+	h = http.Header{}
+	browserChromePageIdentity(h, login, other)
+	if h.Get("User-Agent") != browserFacebookMobileUserAgent {
+		t.Errorf("subresource of Facebook login got UA %q, want classic mobile Chrome", h.Get("User-Agent"))
+	}
+	h = http.Header{}
+	browserChromePageIdentity(h, watch, other)
+	if h.Get("User-Agent") != browserChromeMobileUserAgent || h.Get("Sec-CH-UA-Mobile") != "?1" {
+		t.Errorf("subresource of Facebook Watch got UA %q, Mobile %q; want current mobile Chrome", h.Get("User-Agent"), h.Get("Sec-CH-UA-Mobile"))
 	}
 	h = http.Header{}
 	browserChromePageIdentity(h, instagram, facebook)
@@ -112,6 +144,8 @@ func TestSiteAppScriptEnvironment(t *testing.T) {
 	instagram, _ := url.Parse("https://www.instagram.com/")
 	other, _ := url.Parse("https://example.com/")
 	facebook, _ := url.Parse("https://m.facebook.com/")
+	facebookLogin, _ := url.Parse("https://m.facebook.com/login/")
+	facebookWatch, _ := url.Parse("https://m.facebook.com/watch/")
 	for _, tc := range []struct {
 		u        *url.URL
 		wantUA   string
@@ -119,6 +153,8 @@ func TestSiteAppScriptEnvironment(t *testing.T) {
 	}{
 		{instagram, browserChromeMobileUserAgent, "Linux armv8l"},
 		{facebook, browserFacebookMobileUserAgent, "Linux armv8l"},
+		{facebookLogin, browserFacebookMobileUserAgent, "Linux armv8l"},
+		{facebookWatch, browserChromeMobileUserAgent, "Linux armv8l"},
 		{other, webJSUserAgent, webJSPlatform()},
 	} {
 		s := &webJSSession{page: tc.u}

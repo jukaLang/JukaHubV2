@@ -148,6 +148,9 @@ fi
 # beside the binary. Without it the card simply has no Android-app runtime.
 if [ -f native/bin/JukaHub-AndroidRT-linux-arm64.zip ]; then
     if sh native/build-runtimes.sh unpack native/bin/JukaHub-AndroidRT-linux-arm64.zip "$PKG/androidrt"; then
+        # AndroidRT's strict license beside the runtime and at the app root,
+        # named so it cannot be mistaken for the repository's AGPL-3.0.
+        cp -f "$PKG/androidrt/JukaHub-AndroidRT-LICENSE.txt" "$PKG/JukaHub-AndroidRT-LICENSE.txt"
         echo "    AndroidRT: $PKG/androidrt"
     else
         rm -rf "$PKG/androidrt"
@@ -194,6 +197,8 @@ cp -f background.jpg                         "$PKG/background.jpg"
 if [ -f ../SECURITY.md ]; then
     cp -f ../SECURITY.md "$PKG/SECURITY.md"
 fi
+# The repository license notice: JukaHub is AGPL-3.0, AndroidRT is not.
+cp -f ../NOTICE "$PKG/JukaHub-NOTICE.txt"
 chmod +x "$PKG/launch.sh" "$PKG/setterm" "$PKG/$APP_NAME"
 
 # ------------------------------------------------------------------ 3. tools

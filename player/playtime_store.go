@@ -238,6 +238,23 @@ func playtimeSessionNote(path, system, title string, start time.Time, seconds in
 	playtime.sessions = playtimeSessionsPrune(playtime.sessions, time.Now())
 }
 
+// playtimeLastSessionSeconds returns the length of the most recent finished
+// session for a game, matched by console and title like gmetaPlayDays. It is
+// zero when the log has no session for the game. Pure.
+func playtimeLastSessionSeconds(sessions []playtimeSession, system, title string) int64 {
+	var last time.Time
+	var secs int64
+	for _, s := range sessions {
+		if s.System != system || s.Title != title || s.Seconds <= 0 {
+			continue
+		}
+		if secs == 0 || s.Start.After(last) || s.Start.Equal(last) {
+			secs, last = s.Seconds, s.Start
+		}
+	}
+	return secs
+}
+
 // playtimeGameHash is a library game's content hash by path, computed only when
 // the library does not have one (a game launched from outside the scan). A
 // variable so a test can key its fixture sessions without a card to hash.

@@ -797,6 +797,54 @@ func playtimeGameSecondsFor(system, title string) int64 {
 	return playtimeGameSecondsWith(games, recentGames(), gameLib.lib.Systems, system, title)
 }
 
+// playtimeSystemSecondsWith is the total time recorded for a console's games
+// in games. Pure.
+func playtimeSystemSecondsWith(games map[string]int64, recents []recentGame, lib []librarySystem, system librarySystem) int64 {
+	var total int64
+	for _, g := range system.Games {
+		total += playtimeGameSecondsWith(games, recents, lib, g.System, g.Title)
+	}
+	return total
+}
+
+// playtimeSystemTotalCache holds the last console total read from the live
+// ledger, so the library header's per-frame status line does not sum a big
+// console's games every frame.
+var playtimeSystemTotalCache struct {
+	rev                 uint64
+	system, first, last string
+	n                   int
+	total               int64
+	valid               bool
+}
+
+// playtimeSystemSecondsFor is a console's total play time on the live ledger,
+// for the library's console page. It is summed again when the ledger
+// (playtime.rev) or the console's game list changes.
+func playtimeSystemSecondsFor(system librarySystem) int64 {
+	n := len(system.Games)
+	first, last := "", ""
+	if n > 0 {
+		first, last = system.Games[0].Title, system.Games[n-1].Title
+	}
+	c := &playtimeSystemTotalCache
+	if c.valid && c.rev == playtime.rev && c.system == system.Name && c.n == n && c.first == first && c.last == last {
+		return c.total
+	}
+	games := playtime.data.Games
+	var recents []recentGame
+	var lib []librarySystem
+	for _, g := range system.Games {
+		if _, bare := games[strings.TrimSpace(g.Title)]; bare {
+			recents, lib = recentGames(), gameLib.lib.Systems
+			break
+		}
+	}
+	total := playtimeSystemSecondsWith(games, recents, lib, system)
+	c.rev, c.system, c.n, c.first, c.last, c.total, c.valid = playtime.rev, system.Name, n, first, last, total, true
+	return total
+}
+
 // playtimeCreditGameGap records a game session for the gap that just ended.
 // The session counts toward the lifetime total and the day it ended on — the
 // trophies say "in JukaHub", and a game started from JukaHub is time spent in it

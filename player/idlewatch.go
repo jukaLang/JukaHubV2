@@ -149,6 +149,10 @@ func init() {
 // where JukaHub reads the input devices, moves the backlight and sleeps.
 func idleWatchSupported() bool { return devPowerSupported() }
 
+// idleWatchSupportedFn is what idleWatchStarted asks; a test swaps it so the
+// watcher can run on a PC (stayawake_test.go).
+var idleWatchSupportedFn = idleWatchSupported
+
 // idleWatchMinutes reads a minutes setting; 0 when off or unreadable.
 func idleWatchMinutes(c *Config, key string) int {
 	if c == nil {
@@ -327,8 +331,21 @@ var idleWatch struct {
 
 // idleWatchStarted starts the watcher for a library game. Main thread.
 func idleWatchStarted(game libraryGame, _ string, _ *exec.Cmd) {
+	// Stay awake: Dim when idle in games leaves this game alone. Stop any
+	// watcher left from the previous game (stayawake_test.go).
+	if gameOptionsFor(game.Path).StayAwake {
+		idleWatch.mu.Lock()
+		old := idleWatch.cur
+		idleWatch.cur = nil
+		idleWatch.mu.Unlock()
+		if old != nil {
+			old.end()
+		}
+		idleWatchUndim("stay awake")
+		return
+	}
 	dim := idleWatchMinutes(appConfig, idleWatchDimKey)
-	if dim <= 0 || !idleWatchSupported() {
+	if dim <= 0 || !idleWatchSupportedFn() {
 		return
 	}
 	s := &idleWatchSession{

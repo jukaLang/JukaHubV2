@@ -442,16 +442,32 @@ pixels come from the Browser's page path.
 
 `MediaPlayer` video is decoded by ffmpeg (`src/videoplay.c`), not by a
 MediaCodec: the launcher passes the hub's own binary as `ANDROIDPAK_FFMPEG`
-(`gameprofiles.go`), the runtime starts it with `-i <file> -an -vf scale=w:h
--pix_fmt rgba -f rawvideo -r 30 -`, and a reader thread swaps complete frames
-into a double buffer the frame pass draws. `setDataSource` recognises the
-usual containers (mp4, mkv, webm, avi, mov, m4v, 3gp, 3g2, ts, mpg, flv, wmv,
-ogv, m3u8) and stream pages (a YouTube watch, shorts, embed or live address,
-`youtu.be`, Vimeo, Dailymotion, Twitch videos, Streamable, Bilibili), and
-`setDisplay`/`setSurface` are recorded so the app's own calls keep working.
-Sound is still the mixer's job (`SoundPool`, `MediaPlayer` audio, OpenSL ES),
-so a movie's audio track is not played alongside its picture yet, and
-`getDuration()` answers Android's "unknown" (-1) rather than inventing one.
+(`gameprofiles.go`), the runtime starts the picture child with `-i <file>
+-an -vf scale=w:h -pix_fmt rgba -f rawvideo -r 30 -` and a second sound child
+with `-i <file> -vn -ac 2 -ar 48000 -f s16le -`, and reader threads swap
+complete frames into a double buffer the frame pass draws and push the
+movie's sound track into the mixer's pushed-PCM feed. The picture is paced on
+the sound's heard clock (`apak_wavmixFeedPlayed`): frame k is due when the
+listener has heard `k * 48000 / fps` frames. The mixer mixes in 1024-frame
+blocks (21.3 ms), so that clock ramps continuously through the block being
+played: the picture is not snapped to block boundaries and does not run
+against the sound by up to one mixer period. 30 fps is exactly 1600 sound
+frames per picture frame, not a rounded 33 ms; a movie without sound uses
+the same `k / fps` deadline on the monotonic nanosecond clock.
+`setDataSource` recognises the usual containers (mp4, mkv, webm, avi, mov,
+m4v, 3gp, 3g2, ts, mpg, flv, wmv, ogv, m3u8) and stream pages (a YouTube
+watch, shorts, embed or live address, `youtu.be`, Vimeo, Dailymotion, Twitch
+videos, Streamable, Bilibili), and `setDisplay`/`setSurface` are recorded so
+the app's own calls keep working. `MediaPlayer.prepare()` probes the movie's
+length from ffmpeg's `Duration:` line, so `getDuration()` answers it (and -1
+when no Duration is readable). `MediaPlayer.start()` opens both decoders,
+`pause()` suspends the picture and the feed, a later `start()` resumes them
+where they stopped, `stop()` closes both, `setVolume()` sets the feed's gain,
+`seekTo()` opens both decoders again at the requested position (ffmpeg `-ss`,
+clamped to the movie's length when it is known) with the same volume and
+pause state, and sets where a not-yet-started movie will begin, and
+`getCurrentPosition()` reports the played sound (or the paced frames when
+there is no sound).
 
 `android.widget.VideoView` is a real class around that player: it owns one
 `MediaPlayer`, forwards `setVideoPath`/`setVideoURI` (which prepare the
@@ -461,8 +477,14 @@ the player. Its frames are drawn in the view's own rectangle, so a video plays
 in the bounds the app laid out. `MediaPlayer.prepare()`/
 `prepareAsync()` now calls the app's `OnPreparedListener.onPrepared(this)`
 with the player itself, and an unreadable source calls
-`OnErrorListener.onError(this, what, extra)`; the completion listener is kept
-but no end-of-stream signal fires it yet. `isPlaying()`, `getDuration()` and
+`OnErrorListener.onError(this, what, extra)`; a movie that plays out, and a
+decoded music track that mixes its last frame, call
+`OnCompletionListener.onCompletion(this)` once on the main loop pump
+(`apak_jniAddPumpHook`), leave the playing state, and keep their final
+position; `start()` after that plays again from the beginning (or from a seek
+made after the end), a paused movie or track is never treated as finished,
+and resuming a paused track continues where it stopped instead of starting
+over. `isPlaying()`, `getDuration()` and
 `getCurrentPosition()` on a video used to fall through to the audio branch
 (the video `RETZ`/`RETI` had no `return`, and `getCurrentPosition` read the
 play state of a player that had none), so a prepared video answered a
@@ -686,7 +708,8 @@ framework features stay out of scope by design.
 
 * **Bundled.** Every TrimUI JukaHub package carries the runtime beside the app,
   in `Apps/JukaHub/androidrt/` (`loader`, `launch.sh`, `surface-probe`,
-  `vulkan-probe`, `props.txt.example`, `BUILDINFO.txt`, `SHA256SUMS`). It is replaced with
+  `vulkan-probe`, `props.txt.example`, `JukaHub-AndroidRT-LICENSE.txt`,
+  `BUILDINFO.txt`, `SHA256SUMS`). It is replaced with
   JukaHub itself, so nothing else updates it.
 * **Installed from JukaHub's releases.** Each release also carries
   `JukaHub-AndroidRT-linux-arm64.zip`. The Runtime tab's **Install** (or the
@@ -5975,6 +5998,223 @@ JNI reference was deleted` passing, with no dead-reference or
 new sources, and the changed files compile without warnings. No handheld run;
 no real app's MP3 was played (the embedded sine is the fixture); AAC still has
 no decoder.
+
+## Round forty-four: a movie's sound track in MediaPlayer (2026-12-27)
+
+Mission: "Keep working on AndroidRT: make a movie's sound track play
+alongside its picture in MediaPlayer, since that is still a documented gap."
+
+* **The movie's sound plays into the mixer.** `src/videoplay.c` opens a
+  second ffmpeg child for the sound track (`-vn -ac 2 -ar 48000 -f s16le -`)
+  and pushes its 48 kHz stereo PCM into a `wavmix` feed beside the picture
+  child. The picture reader paces frame k on the sound's clock: due when the
+  mixer has pulled `k * 48000 / fps` frames (30 fps is exactly 1600 sound
+  frames per picture frame); a movie without sound, or after its sound ends
+  and plays out, uses the same `k / fps` deadline on `CLOCK_MONOTONIC` in
+  nanoseconds. Deadlines are computed from the frame index, never added up,
+  so the picture does not drift against the sound.
+* **MediaPlayer controls both.** `MediaPlayer.start()` opens the movie with
+  the volume set before start applied to the feed, `pause()` pauses the
+  picture and the feed, a second `start()` resumes the same decoders where
+  they stopped, `stop()`/`release()` close them, `setVolume()` sets the
+  feed's gain, and `getCurrentPosition()` reports the played sound (or the
+  paced frames without sound). Video `getDuration()` still answers -1
+  (unknown). `src/wavmix.c`'s `FeedSetPlaying`/`FeedSetVolume` now check the
+  feed slot's `.live` flag (not `.used`, which is ring occupancy).
+* **Test.** `tests/smoke/videoview_test.c` stands in for ffmpeg (the test
+  binary writes one picture frame or 60,000 frames of stereo sound when run
+  as a child) and mixes with `WAVMIX_NO_THREAD=1`: starting a movie makes its
+  sound audible in the mixer (RMS 4000), the position advances, pause makes
+  the next mix silent and freezes the position, start resumes the sound, and
+  `setVolume(0, 0)` silences it again. The test grows from 24 to 39 checks.
+
+Checks: `videoview_test` compiles and passes on the WSL host (39 PASS,
+`SUCCESS: every VideoView check passed`), `videoplay_test` (18 PASS) and
+`sh -n run-smoke.sh`; no handheld run and no real movie APK was played.
+
+## Round forty-five: picture and sound measured in step (2026-12-27)
+
+Mission: "Check the new movie sound path for audio-video sync. The earlier
+diagnostic reported video late and audio ahead, so measure drift between
+picture and sound and tighten the pacing or add a host test that proves they
+stay in step."
+
+* **Measured first.** The new test `tests/smoke/avsync_test.c` plays the fake
+  movie with the real mixer writer thread (no `WAVMIX_NO_THREAD`: 46 frames at
+  30 fps, 2 s of stereo sound) and, when each frame k arrives, reads the
+  movie's sound position and the wall time. Against the old pacing (the frame
+  waits for the mixer's pulled counter, which jumps 1024 frames every 21.3 ms)
+  the sound position at each frame was ahead of the picture's timestamp by
+  10.6 ms on average and 32.7 ms at worst: the picture snapped to mixer block
+  boundaries, not to the sound being heard.
+* **Heard clock.** `src/wavmix.c` adds `apak_wavmixFeedPlayed(feed)`. When the
+  writer paces the mix, each block just pulled is scheduled to play over the
+  next frames/48000 s (after anything already queued), and the position ramps
+  continuously from the previous block's end to this block's end at 48 kHz.
+  When the feed is dry or paused it stops at the pulled position; under
+  `WAVMIX_NO_THREAD` it equals the pulled position, so tests that own the
+  clock are unchanged. `src/videoplay.c` now paces frames on this heard
+  position (frame k due when heard >= k * 48000 / fps), uses it for
+  `apak_videoPositionMs()`, and switches to the wall-clock deadline only when
+  every pushed frame has been heard.
+* **Result.** The same measurement now shows the sound within 0.3 ms of the
+  picture on average and 0.7 ms at worst over the whole 45-frame clip, with
+  no start-to-end drift (0.1 ms difference between the first and last ten
+  frames). The test asserts mean <= 4 ms, max <= 12 ms and start-to-end
+  change <= 4 ms, and is a section of `run-smoke.sh`.
+
+Checks: `avsync_test` (4 PASS), `videoplay_test` (18 PASS) and
+`videoview_test` (39 PASS) on the WSL host, and `sh -n run-smoke.sh`; no
+handheld run and no real sound device was used (WSL has no ALSA card, so the
+writer paces silently in real time).
+
+## Round forty-six: MediaPlayer video seeking and duration (2026-12-27)
+
+Mission: "Implement video seeking for MediaPlayer: make seekTo restart the
+picture and sound at the requested position, and probe the movie's duration
+instead of always answering -1."
+
+* **Duration.** `MediaPlayer.prepare()` on a video now calls
+  `apak_videoProbeDurationMs()` (ffmpeg's `Duration:` line) and keeps the
+  length; `getDuration()` returns it, or Android's "unknown" (-1) when the
+  source has no readable Duration. A movie's duration is also used to clamp
+  `seekTo()` past the end.
+* **Seeking.** `MediaPlayer.seekTo(msec)` on a video with an open decoder
+  opens a new movie at `msec` with `apak_videoOpenAt()` (both ffmpeg children
+  get `-ss`), applies the player's volume and ends in the same playing or
+  paused state as before; the new movie replaces the old only when the
+  decoder starts. `stop()`/`setDataSource()`/`reset()` reset the seek
+  position. `seekTo()` after `prepare()` but before `start()` records the
+  start time that `start()` opens at, and `getCurrentPosition()` reports it
+  until the decoder exists. `VideoView.seekTo()` already forwards to the
+  player, so it gains the same behaviour.
+* **Test.** The fake ffmpeg in `tests/smoke/videoview_test.c` now answers a
+  Duration of 2.50 s for a readable local movie and none for a missing file
+  or a YouTube page, and its seeked sound child (`-ss`) writes a lower level
+  (2000 instead of 4000). New checks: a prepared movie's `getDuration()` is
+  2500; `seekTo(1000)` while playing reports position 1000..1099, keeps
+  `isPlaying`, restarts the sound at the lower level, and the position
+  advances from the new start. The test grows from 39 to 45 checks.
+
+Checks: `videoview_test` compiles and passes on the WSL host (45 PASS,
+`SUCCESS: every VideoView check passed`); no handheld run, and the fake
+decoder stands in for ffmpeg (no real movie file was opened).
+
+## Round forty-seven: MediaPlayer video completion (2026-12-27)
+
+Mission: continue improving AndroidRT where the docs still listed a gap -
+MediaPlayer's completion listener never fired.
+
+* **Finished state.** `src/videoplay.c` gains `apak_videoFinished()`: both
+  readers ended, the sound pushed into the feed has been heard on the played
+  clock, and the last frame's 1/fps turn has passed (a paused movie is never
+  finished). `src/jni.h`/`src/jnienv.c` add `apak_jniAddPumpHook()`: main
+  thread hooks that `apak_jniPump()` runs on every loop tick.
+* **Completion.** `src/jnibase.c` registers a pump hook for MediaPlayer; when a
+  movie has played out it leaves the playing state, keeps the final position,
+  and posts `OnCompletionListener.onCompletion(this)` once on the main loop
+  (with the player object, like Android's PlaybackCompleted). Calling `start()`
+  after that opens the movie again from the beginning (or from a seek made
+  after the end); `stop()`, `reset()` and a new data source reset it.
+  `VideoView` gets this through its MediaPlayer.
+* **Test.** The fake sound in `tests/smoke/videoview_test.c` takes its frame
+  count from `VVTEST_AUDIO_FRAMES` (4800 for a 100 ms movie) and the test
+  defines an OnCompletionListener in C. New checks: the listener is stored,
+  fires once with the movie's MediaPlayer on `apak_jniPump()`, does not fire
+  again, the finished movie reports not playing, `start()` plays it again from
+  position 0 and its sound is audible again. The test grows from 45 to 56
+  checks.
+
+Checks: `videoview_test` (56 PASS), `videoplay_test` (18 PASS) and
+`avsync_test` (4 PASS) on the WSL host; no handheld run, and the fake decoder
+stands in for ffmpeg.
+
+## Round forty-eight: MediaPlayer music completion and pause (2026-12-27)
+
+Mission: "pick a task and work on AndroidRT" — close the rest of the
+documented completion gap: decoded music tracks did not fire onCompletion,
+and start() after pause restarted a track instead of resuming it.
+
+* **Music completion.** `src/wavmix.c/.h` add `apak_wavmixStreamPaused()`: a
+  paused voice is still in use, an ended one frees its slot. MediaPlayer's
+  main-loop pump hook now finishes a music track whose voice is neither
+  playing nor paused, sets it not playing, frees the stale stream id, and
+  fires `onCompletion(this)` once; `getCurrentPosition()` on a finished track
+  reports its length, and `start()` plays it again from the beginning (or
+  from a seek made after the end, which now stores where the next start
+  begins). `stop()`/`reset()` reset that state.
+* **Pause/resume.** `MediaPlayer.start()` on a paused voice now calls
+  `apak_wavmixPause(..., 0)` to continue from the same position instead of
+  starting a new voice at the beginning (which also left the paused slot
+  behind). A paused track is not treated as finished.
+* **Test.** `tests/smoke/videoview_test.c` writes a 100 ms 48 kHz stereo WAV
+  in the test folder and plays it through MediaPlayer: duration 100 ms,
+  `onCompletion` fires once with the MediaPlayer at the end, the finished
+  track reports not playing and position 100 ms, start() begins from 0,
+  pause mid-track fires no completion, resume continues at 20..99 ms and
+  completion then fires once more. The test grows from 56 to 75 checks.
+
+Checks: `videoview_test` (75 PASS) and `wavmix_test` (every mixer check
+passed) on the WSL host; no handheld run and no real device sound was used.
+
+## Round forty-nine: seeking an unstarted or finished music track (2026-12-27)
+
+Mission: fix `getCurrentPosition()` after `seekTo()` on a music track that has
+not started or has finished.
+
+* **Position.** `src/jnibase.c` `mp_position()` answered 0 for a track with no
+  voice yet (prepared, or sought after the end) and answered the track length
+  whenever the `completed` flag was set — even after `seekTo()` cleared it.
+  With no voice it now returns `startMs` when prepared, and the `completed`
+  branch stays only for a truly finished track (position = length).
+* **Test.** `tests/smoke/videoview_test.c` seeks the prepared, unstarted WAV
+  track to 40 ms and checks the position is 40 ms, then seeks back to 0; after
+  the track finishes it seeks to 30 ms and checks the position is 30 ms. The
+  test grows from 75 to 79 checks.
+
+Checks: `videoview_test` (79 PASS) on the WSL host; no handheld run.
+
+## Round fifty: looped and MP3 music completion checks (2026-12-27)
+
+Mission: add host checks for looped music and for completion on a non-WAV
+music track.
+
+* **Loop check.** `tests/smoke/videoview_test.c` sets `setLooping(true)` on a
+  100 ms WAV track, mixes 1.28 s (over twelve track lengths) with the pump
+  after each block, and checks `onCompletion` never fired and the player is
+  still playing.
+* **MP3 check.** The test writes the real 0.5 s MP3 fixture (`fixture_mp3.h`)
+  to a file, plays it through `MediaPlayer`, and checks it prepares, reports a
+  positive duration, fires `onCompletion` once after the track ends, and then
+  reports not playing.
+* **Test size.** `videoview_test.c` grows from 79 to 86 checks.
+
+Checks: `videoview_test` (86 PASS) on the WSL host; no handheld run.
+
+## Round fifty-one: a paused seek shows its frame before resume (2026-12-27)
+
+Mission: make `seekTo()` on a paused movie publish and show the picture frame
+at the new position before playback resumes.
+
+* **Paused open.** `src/videoplay.c/.h` add `apak_videoOpenAtPaused()`: the
+  decoder starts paused, and the video reader publishes the first frame at the
+  seek position without waiting for the sound or wall clock, then reads no
+  more frames until `apak_videoPause(v, 0)`. The sound reader and mixer feed
+  stay paused too.
+* **MediaPlayer seek.** `src/jnibase.c` `mp_seekTo()` uses the paused open for
+  a paused movie (instead of opening unpaused and pausing after), so the new
+  decoder's frame is published and the View draw pass shows it before
+  `start()` resumes playback.
+* **Tests.** `tests/smoke/videoplay_test.c` adds five checks: the paused seek
+  publishes its first frame, the frame is decoded from the sought position
+  (blue in the fake decoder), the position is the seek time, no further frames
+  are read while paused, and resuming continues to the next frame (18 to 23
+  checks). `tests/smoke/videoview_test.c` adds four checks: `seekTo()` on a
+  paused movie is answered, reports the sought position, keeps it paused, and
+  the drawn View frame is the seeked picture (86 to 90 checks).
+
+Checks: `videoplay_test` (23 PASS) and `videoview_test` (90 PASS) on the WSL
+host; no handheld run and the fake decoder stands in for ffmpeg.
 
 ## Related
 

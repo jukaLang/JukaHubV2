@@ -315,5 +315,9 @@ pull request.
 
 ## License
 
-JukaHub is AGPL-3.0 (see [LICENSE](LICENSE)). By contributing you agree your
-changes are released under the same license.
+JukaHub is AGPL-3.0 (see [LICENSE](LICENSE)), except AndroidRT
+(`player/androidrt/`), which is proprietary to JukaLang / JukaHub and available
+only to JukaHub (see [NOTICE](NOTICE) and
+[player/androidrt/LICENSE](player/androidrt/LICENSE)). By contributing you
+agree your changes are released under the license that covers the files you
+change: AGPL-3.0 for JukaHub, or the AndroidRT license for `player/androidrt/`.

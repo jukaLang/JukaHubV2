@@ -633,6 +633,12 @@ func widgetsTick(config *Config) {
 	batteryTrendNote(percent, cableIn)
 	// The same reading feeds the time-to-empty estimate (battery_eta.go).
 	batteryETANote(percent, cableIn)
+	// One toast when charging passes 80% (chargereminder.go).
+	chargeReminderTick(config, percent, cableIn)
+	// One short toast when the charger is plugged in or taken out (chargertoast.go).
+	chargerToastTick(percent, cableIn)
+	// One toast with the time left after a low-battery wake (wakebattery.go).
+	wakeBatteryTick(percent, cableIn)
 	// And the battery history graph (battgraph.go).
 	battGraphNote(percent, cableIn)
 	if batterySaverEnabled(config) {
@@ -794,11 +800,11 @@ func ensureAnaglyphSetting(config *Config) {
 			BgColor: "$buttonColor",
 		},
 		Element{
-			Type: "label",
-			Text: "Red-cyan 3D view of the whole UI. Tap to toggle.",
-			Font: "small",
-			X:    340,
-			Y:    736,
+			Type:  "label",
+			Text:  "Red-cyan 3D view of the whole UI. Tap to toggle.",
+			Font:  "small",
+			X:     340,
+			Y:     736,
 			Color: "$theme_text_secondary",
 		},
 	)

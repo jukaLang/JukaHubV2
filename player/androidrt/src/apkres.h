@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkres.h — an APK's own resources: resources.arsc and compiled (binary) XML.
  *
  * A Java app that builds its screen from an XML layout names that layout by

@@ -98,3 +98,45 @@ func TestBrowseKeepsTheShownPageWhenScriptsChangeNothing(t *testing.T) {
 		t.Fatalf("the kept page lost its content: %q", page.Text)
 	}
 }
+
+// TestBrowseCapsScriptsOnReadablePage checks that a page whose server markup
+// already carries a readable whole page stops waiting for a runaway script at
+// browserRichScriptWait, and keeps the page already on screen.
+func TestBrowseCapsScriptsOnReadablePage(t *testing.T) {
+	oldWait, oldRich := browserScriptWait, browserRichScriptWait
+	browserScriptWait = 5 * time.Second
+	browserRichScriptWait = 250 * time.Millisecond
+	defer func() { browserScriptWait, browserRichScriptWait = oldWait, oldRich }()
+
+	var body strings.Builder
+	for i := 0; i < browserRichPreviewBlocks+2; i++ {
+		fmt.Fprintf(&body, "<p>Readable paragraph %d with enough words for the reader to read it.</p>", i)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><head><title>Readable page</title></head><body>`+body.String()+
+			`<script>while (true) {}</script></body></html>`)
+	}))
+	defer srv.Close()
+
+	start := time.Now()
+	var partial browserPage
+	page := browseWebPageResult(browserNavigation{URL: srv.URL + "/"}, webJSLoadGeneration(), func(p browserPage) {
+		if partial.Doc == nil {
+			partial = p
+		}
+	})
+	elapsed := time.Since(start)
+	if partial.Doc == nil {
+		t.Fatal("no readable page was published")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the readable page waited %v for scripts capped at %v", elapsed, browserRichScriptWait)
+	}
+	if page.Doc != partial.Doc {
+		t.Fatal("the readable page was parsed and drawn again after the script cap")
+	}
+	if !strings.Contains(bigSiteText(page.Doc), "Readable paragraph 0") {
+		t.Fatalf("the kept page lost its content: %q", page.Text)
+	}
+}

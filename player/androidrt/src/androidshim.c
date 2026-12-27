@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* androidshim.c — libandroid for Tier 1: the subset NativeActivity NDK
  * games touch from a native entry —
  *   ANativeActivity_finish / getWindow / window-flag calls

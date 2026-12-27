@@ -30,7 +30,7 @@ func getRecentItems() []FavoriteItem {
 	out := append([]FavoriteItem{}, favoritesStore.Recent...)
 	favoritesMutex.Unlock()
 
-	for _, g := range recentGames() {
+	for _, g := range recentGamesVisible() {
 		out = append(out, gameRecentItem(g))
 	}
 	sort.SliceStable(out, func(i, j int) bool {

@@ -423,6 +423,7 @@ jobs:
           rm -rf JukaHub-Trimui/androidrt JukaHub-AndroidRT-linux-arm64.zip
           if [ -f runtime-packages/JukaHub-AndroidRT-linux-arm64.zip ]; then
             if sh player/native/build-runtimes.sh unpack runtime-packages/JukaHub-AndroidRT-linux-arm64.zip JukaHub-Trimui/androidrt &&
+              cp JukaHub-Trimui/androidrt/JukaHub-AndroidRT-LICENSE.txt JukaHub-Trimui/JukaHub-AndroidRT-LICENSE.txt &&
               cp runtime-packages/JukaHub-AndroidRT-linux-arm64.zip .; then
               echo "androidrt_package=true" >> "$GITHUB_OUTPUT"
               sed -n '1,4p' JukaHub-Trimui/androidrt/BUILDINFO.txt 2>/dev/null || true
@@ -433,6 +434,8 @@ jobs:
           else
             echo "::warning title=AndroidRT::not built for this run; JukaHub-Trimui.zip ships without androidrt/ (see the Remote Play helpers and AndroidRT job)"
           fi
+          # The repository license notice: JukaHub is AGPL-3.0, AndroidRT is not.
+          cp NOTICE JukaHub-Trimui/JukaHub-NOTICE.txt
           # Offline speech (about 120 MB) is NOT in JukaHub-Trimui.zip: the Smart
           # Pro downloads JukaHub-OfflineSpeech-linux-arm64.zip by itself once
           # ffmpeg is in (player/stt_install.go), so the app download stays

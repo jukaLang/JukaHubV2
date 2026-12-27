@@ -179,6 +179,9 @@ def transform_root(root: Path, app: Path, retroarch: Path,
     if core_notice.is_file():
         shutil.copy2(core_notice, notices / "Libretro-cores.md")
     shutil.copy2(REPO / "LICENSE", notices / "JukaHub-AGPL-3.0.txt")
+    shutil.copy2(REPO / "NOTICE", notices / "JukaHub-NOTICE.txt")
+    shutil.copy2(REPO / "player" / "androidrt" / "LICENSE",
+                 notices / "JukaHub-AndroidRT-LICENSE.txt")
     (card / "JukaHub-OS-SOURCES.txt").write_text(
         "JukaHub OS source: https://github.com/jukaLang/JukaHubV2\n"
         "plastron source: https://github.com/ericreinsmidt/plastron\n"

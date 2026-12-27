@@ -61,6 +61,10 @@ type ThemePreset struct {
 	// and focus rings to the accent of the console under the focus
 	// (consoleaccents.go). Empty keeps the theme accent everywhere.
 	ConsoleAccents map[string]string
+	// BoxArtAccents, when pointing at false, keeps the library from taking
+	// its accent from the focused game's box art (boxartaccent.go); nil or
+	// true keeps that on. ConsoleAccents wins when a console has its own.
+	BoxArtAccents *bool
 	// Font is an optional uiFontCatalog id (or "file:<name>") the theme draws
 	// in when the owner has not picked a font of their own. It is installed on
 	// demand through the same downloader as Settings → Display → Font

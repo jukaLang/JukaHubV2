@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* device.c — see device.h. */
 #define _GNU_SOURCE
 #include <ctype.h>

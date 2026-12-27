@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* oggvorbis.h — Ogg Vorbis bytes into the mixer's own PCM format.
  *
  * Android titles ship their music as Ogg Vorbis: it is what the platform's

@@ -76,6 +76,11 @@ type gmetaRecord struct {
 	// Seen is the game's playtime, in seconds, when its milestones were last
 	// checked: a later check celebrates only the hours crossed since.
 	Seen int64 `json:"seen,omitempty"`
+	// BacklogSeen records that the automatic Backlog pass considered this
+	// game; BacklogAuto marks a Backlog tag the pass added itself, so the
+	// first launch can take it away (backlog_auto.go).
+	BacklogSeen bool `json:"backlog_seen,omitempty"`
+	BacklogAuto bool `json:"backlog_auto,omitempty"`
 }
 
 // gmetaFile is the document on disk.
@@ -605,6 +610,11 @@ func gmetaSetTag(system, title, tag string, on bool) gmetaRecord {
 		if on && tag != "" {
 			rec.Tags = append(rec.Tags, tag)
 		}
+		// An explicit choice settles the automatic Backlog tag: confirming it
+		// by hand keeps it, and removing it stays removed (backlog_auto.go).
+		if strings.EqualFold(tag, gmetaTagBacklog) {
+			rec.BacklogAuto = false
+		}
 	})
 }
 
@@ -829,6 +839,8 @@ func gmetaNoteLaunch(game libraryGame) {
 			rec.Milestones[m.ID] = stamp
 		}
 		rec.Seen = secs
+		// A Backlog tag the automatic pass added goes on the first launch.
+		backlogAutoClearLocked(rec)
 	})
 	if celebrate {
 		if m, ok := gmetaMilestoneByID(gmetaMilestoneFirst); ok {

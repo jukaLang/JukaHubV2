@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* sdlrun.c — SDL2 games without SDL's Java activity.
  *
  * SDL2 on Android is split in two: the native library (libSDL2.so plus the

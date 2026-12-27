@@ -8,6 +8,7 @@
 | Blink from | Auto, 3–15% | Where the header's battery icon blinks. Auto is half the warning level, at least 3% |
 | Show over games | On (default) / Off | In a RetroArch game: "Battery 9%" on RetroArch's own message line, once for every percent the charge falls at or below the warning level, and the lights flash the level |
 | Save and suspend at | Auto (3%), 4–10% | Where a running game is saved and the device suspends (under "Save and suspend on low battery") |
+| Unplug reminder at 80% | On (default) / Off | One toast when the charger takes the battery past 80% — "Battery 81% — unplug to keep the battery healthy" — and one when the charger fills it: "Battery full · 100% — unplug to keep the battery healthy". Each shows once per charge, until the cable is out and a later charge crosses the level again |
 
 Auto keeps everything where it always was: the message at 5%, the lights at 10%
 (clear at 13%), the icon red below 15% and blinking below 5%, save and suspend
@@ -21,6 +22,27 @@ climbed back above the warning level. While Battery in games' lines run for the
 game, they are the ones RetroArch shows down to their 5% line and only the
 lights flash; below that the line speaks again. Nothing is ever drawn over a
 game's picture.
+
+## Low-battery wake summary
+
+When the handheld wakes from sleep with the battery under 20% and no charger,
+JukaHub shows one short toast: *Battery 15% — about 40 min left* (the measured
+time left at the current drain), or *Battery 15% — low, plug in soon* while
+there is no measured drain yet. It shows once per wake; a wake at 20% or more,
+on the charger, or with an unknown level stays quiet.
+
+## Charger connect and remove toast
+
+When the charger is plugged in or taken out, JukaHub shows one short toast with
+the battery level: *Charging · 64%* or *Charger removed · 64%*. The first
+reading after a start only sets the state, so booting on the charger stays
+quiet; a reading with an unknown level leaves the percentage out.
+
+Under the same Settings switch, one short toast says when the charger fills the
+battery: *Battery full · 100% — unplug to keep the battery healthy*. It shows
+once per charge and replaces the 80% toast when a device starts the day already
+full on the charger. It stays quiet after the cable comes out, then can show
+again on the next full charge.
 
 ## Menu + volume sets brightness (Settings → Display)
 
@@ -54,7 +76,7 @@ to where it was a moment later.
 ## Config keys
 
 `battery_warn_pct`, `battery_blink_pct`, `battery_save_pct` (`auto` or a
-percent), `battery_warn_games`, `menu_volume_brightness` (`auto`, `on`, `off`),
+percent), `chargeReminder`, `battery_warn_games`, `menu_volume_brightness` (`auto`, `on`, `off`),
 `led_battery_chord`, `led_ind_charging_bar`.
 
 ## Battery health log

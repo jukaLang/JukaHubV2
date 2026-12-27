@@ -25,7 +25,7 @@ const (
 	gameOptionsRowTitle = iota
 	gameOptionsRowFileName
 	gameOptionsRowHidden
-	gameOptionsRowFinished // mark this game as finished (game_library_view.go)
+	gameOptionsRowFinished      // mark this game as finished (game_library_view.go)
 	gameOptionsRowConsoleHidden // hide every game of the console (game_library_view.go)
 	// gamepin.go: Pin to Home, Add to collection…, Remove from recents.
 	gameOptionsRowPin
@@ -39,7 +39,10 @@ const (
 	gameOptionsRowDisc // discpage.go: only for a game on more than one disc
 	gameOptionsRowCPUProfile
 	gameOptionsRowCeiling
-	gameOptionsRowBrightness // gamebrightness.go
+	gameOptionsRowBrightness  // gamebrightness.go
+	gameOptionsRowStayAwake   // idlewatch.go: Dim when idle in games skips this game
+	gameOptionsRowAutoLoad    // gmeta_autoload.go: start from the newest save state
+	gameOptionsRowHideRecents // keep the game out of Continue and the recent lists
 	gameOptionsRowVideo
 	gameOptionsRowSpeed
 	gameOptionsRowArgs
@@ -184,6 +187,12 @@ func gameOptionsRowName(row int) string {
 		return "CPU limit"
 	case gameOptionsRowBrightness:
 		return "Brightness"
+	case gameOptionsRowStayAwake:
+		return "Stay awake"
+	case gameOptionsRowAutoLoad:
+		return "Load newest save state"
+	case gameOptionsRowHideRecents:
+		return "Hide from recents"
 	case gameOptionsRowVideo:
 		return "Video filter"
 	case gameOptionsRowSpeed:
@@ -295,6 +304,12 @@ func gameOptionsRowHint(row int) string {
 		return "Clock ceiling for this game, over the profile's; restored on exit"
 	case gameOptionsRowBrightness:
 		return "Screen brightness while this game runs; put back on exit"
+	case gameOptionsRowStayAwake:
+		return "Dim when idle in games leaves this game alone (cuts, rhythm games, streams)"
+	case gameOptionsRowAutoLoad:
+		return gameAutoLoadSheetHint(gameOptsUI.game)
+	case gameOptionsRowHideRecents:
+		return "Keep it out of the Home Continue card and the recent lists; saves and play time stay"
 	case gameOptionsRowVideo:
 		return "RetroArch's picture for this game; looks need shaders on the card"
 	case gameOptionsRowSpeed:
@@ -414,6 +429,21 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 		return formatGameCeiling(opts.MaxFreqKHz)
 	case gameOptionsRowBrightness:
 		return gameBrightnessValue(opts.Brightness)
+	case gameOptionsRowStayAwake:
+		if opts.StayAwake {
+			return "On"
+		}
+		return "Off"
+	case gameOptionsRowAutoLoad:
+		if opts.AutoLoadNewest {
+			return "On"
+		}
+		return "Off"
+	case gameOptionsRowHideRecents:
+		if opts.HideFromRecents {
+			return "On"
+		}
+		return "Off"
 	case gameOptionsRowVideo:
 		return gameVideoFilterValue(opts.VideoFilter)
 	case gameOptionsRowSpeed:
@@ -755,7 +785,7 @@ func gameOptionsRows() int {
 // emulator launch options and reset controls do not apply to it.
 var gameOptionsHTML5Rows = [...]int{
 	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowFinished, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
-	gameOptionsRowConsoleLook, gameOptionsRowShowHidden,
+	gameOptionsRowConsoleLook, gameOptionsRowShowHidden, gameOptionsRowHideRecents,
 }
 
 // gameOptionsPortRows are the rows a PortMaster port shows: the library's own,
@@ -767,7 +797,7 @@ var gameOptionsHTML5Rows = [...]int{
 // Rename file and Delete game are not offered; Remove cover is.
 var gameOptionsPortRows = [...]int{
 	gameOptionsRowTitle, gameOptionsRowHidden, gameOptionsRowFinished, gameOptionsRowConsoleHidden, gameOptionsRowSort, gameOptionsRowLayout,
-	gameOptionsRowConsoleLook, gameOptionsRowShowHidden, gameOptionsRowCPUProfile, gameOptionsRowCeiling,
+	gameOptionsRowConsoleLook, gameOptionsRowShowHidden, gameOptionsRowHideRecents, gameOptionsRowCPUProfile, gameOptionsRowCeiling,
 	gameOptionsRowDiagnose, gameOptionsRowRemoveCover, gameOptionsRowCovers,
 }
 
@@ -887,6 +917,24 @@ func adjustGameOptions(delta int) {
 			o.Brightness = next
 			return o
 		})
+	case gameOptionsRowStayAwake:
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
+			o.StayAwake = !o.StayAwake
+			return o
+		})
+	case gameOptionsRowAutoLoad:
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
+			o.AutoLoadNewest = !o.AutoLoadNewest
+			return o
+		})
+	case gameOptionsRowHideRecents:
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
+			o.HideFromRecents = !o.HideFromRecents
+			return o
+		})
+		homeContinueInvalidate()
+		homeTabsTouch()
+		invalidateGameLibrarySystemsCache()
 	case gameOptionsRowVideo:
 		next := cycleGameVideoFilter(gameOptsUI.opts.VideoFilter, delta)
 		if next == gameOptsUI.opts.VideoFilter {
@@ -991,7 +1039,7 @@ func activateGameOptionsRow() {
 		} else {
 			ShowToast("Hidden games concealed", ToastKindInfo)
 		}
-	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowVideo, gameOptionsRowDisc:
+	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowVideo, gameOptionsRowDisc, gameOptionsRowStayAwake, gameOptionsRowAutoLoad, gameOptionsRowHideRecents:
 		adjustGameOptions(1)
 	case gameOptionsRowEmulator:
 		// A walks the list and wraps back to "Ask each time" at its end, so

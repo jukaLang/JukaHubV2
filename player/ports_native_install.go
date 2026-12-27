@@ -1173,12 +1173,49 @@ var pnGate struct {
 	inflight map[string]bool // runtimes downloading now
 }
 
+// pnGateAction is what a port's start does about the runtimes its port.json
+// declares that PortMaster's libs/ lacks.
+type pnGateAction int
+
+const (
+	pnGateStart    pnGateAction = iota // nothing missing: start now
+	pnGateDownload                     // download first; the start runs again after
+	pnGateWait                         // another download is running; try again later
+	pnGateRefuse                       // offline: the port cannot start without it
+)
+
+// pnGateDecide is pnRuntimeGate's choice for missing runtimes. running is
+// JukaHub's own runtime download, busy another download or install on the
+// card, online the device. Offline the port is refused: starting it anyway
+// left its script to call harbourmaster's runtime_check, fail the download,
+// and stop seconds later with a missing program (JH-G546GQ: Do Not Take This
+// Cat Home). Pure.
+func pnGateDecide(missing int, online, busy, running bool) pnGateAction {
+	switch {
+	case missing == 0:
+		return pnGateStart
+	case running:
+		return pnGateWait
+	case !online:
+		return pnGateRefuse
+	case busy:
+		return pnGateWait
+	}
+	return pnGateDownload
+}
+
+// pnRuntimeNeedLabel names a runtime as the player knows it: "renpy_8.3.4"
+// for "renpy_8.3.4.squashfs". Pure.
+func pnRuntimeNeedLabel(rt string) string {
+	return strings.TrimSuffix(strings.TrimSpace(rt), ".squashfs")
+}
+
 // pnRuntimeGate runs on the main thread before a port starts: a runtime its
 // port.json declares that is not in PortMaster's libs/ is downloaded first
 // (its script would call harbourmaster's runtime_check, which needs Python),
-// and retry starts it afterwards (errPortPreparing). Each runtime is tried
-// once a session; offline, or while another download runs, the port starts
-// as it is.
+// and retry starts it afterwards (errPortPreparing). Offline the start is
+// refused by name: starting anyway left the port to fail seconds later with a
+// missing program (JH-G546GQ). Each runtime is tried once a session.
 func pnRuntimeGate(name, script string, retry func()) error {
 	if runtime.GOOS != "linux" || !IsTrimuiDevice() {
 		return nil
@@ -1187,6 +1224,7 @@ func pnRuntimeGate(name, script string, retry func()) error {
 	if control == "" {
 		return nil
 	}
+
 	pnGate.mu.Lock()
 	defer pnGate.mu.Unlock()
 	var missing []string
@@ -1196,19 +1234,24 @@ func pnRuntimeGate(name, script string, retry func()) error {
 			missing = append(missing, rt)
 		}
 	}
-	if len(missing) == 0 {
+	action := pnGateDecide(len(missing), IsOnline(), installBarActive(), pnGate.running)
+	switch action {
+	case pnGateStart:
 		return nil
-	}
-	if pnGate.running {
+	case pnGateWait:
 		// One download at a time; this port is not retried by itself.
-		ShowToast(name+" needs "+strings.TrimSuffix(missing[0], ".squashfs")+
-			" — start it again when the runtime download on the status strip has finished", ToastKindInfo)
+		when := "the download on the status strip has finished"
+		if pnGate.running {
+			when = "the runtime download on the status strip has finished"
+		}
+		ShowToast(name+" needs "+pnRuntimeNeedLabel(missing[0])+
+			" — start it again when "+when, ToastKindInfo)
 		return errPortPreparing
+	case pnGateRefuse:
+		return fmt.Errorf("%s needs %s, which is not on the card — connect to Wi-Fi and start it again",
+			name, pnRuntimeNeedLabel(missing[0]))
 	}
-	if !IsOnline() || installBarActive() {
-		return nil
-	}
-	label := strings.TrimSuffix(missing[0], ".squashfs")
+	label := pnRuntimeNeedLabel(missing[0])
 	gen, card := installBarBeginRun(label)
 	ShowToast(name+" needs "+label+" — downloading it first", ToastKindInfo)
 	if pnGate.inflight == nil {

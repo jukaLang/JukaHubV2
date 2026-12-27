@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* eglhost.h — the slice of the EGL, GBM and libdrm ABIs AndroidRT calls,
  * declared header-free (the TSP SDK sysroot has no EGL/GBM/DRM headers and
  * the host smoke builds have none either). Every function is resolved with

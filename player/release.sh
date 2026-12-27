@@ -228,6 +228,9 @@ for device in "${TRIMUI_DEVICES[@]}"; do
         cp ../SECURITY.md "$TARGET_DIR/SECURITY.md"
         PKG_FILES+=(SECURITY.md)
     fi
+    # The repository license notice: JukaHub is AGPL-3.0, AndroidRT is not.
+    cp ../NOTICE "$TARGET_DIR/JukaHub-NOTICE.txt"
+    PKG_FILES+=(JukaHub-NOTICE.txt)
     # Remote Play helpers (see HELPERS_DIR above).
     if [ -n "$HELPERS_DIR" ]; then
         mkdir -p "$TARGET_DIR/bin"
@@ -257,7 +260,10 @@ for device in "${TRIMUI_DEVICES[@]}"; do
     # AndroidRT beside the binary (see ANDROIDRT_ZIP above).
     if [ -n "$ANDROIDRT_ZIP" ]; then
         if sh native/build-runtimes.sh unpack "$ANDROIDRT_ZIP" "$TARGET_DIR/androidrt" > /dev/null; then
-            PKG_FILES+=(androidrt)
+            # AndroidRT's strict license beside the runtime and at the app root,
+            # named so it cannot be mistaken for the repository's AGPL-3.0.
+            cp "$TARGET_DIR/androidrt/JukaHub-AndroidRT-LICENSE.txt" "$TARGET_DIR/JukaHub-AndroidRT-LICENSE.txt"
+            PKG_FILES+=(androidrt JukaHub-AndroidRT-LICENSE.txt)
         else
             rm -rf "$TARGET_DIR/androidrt"
             echo "WARNING: ${device} ships without androidrt/ (the package did not unpack)" >&2

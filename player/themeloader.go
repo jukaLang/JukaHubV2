@@ -79,6 +79,9 @@ type themeFile struct {
 	// ConsoleAccents maps console names to #rrggbb accents for the Games
 	// library (consoleaccents.go). Optional.
 	ConsoleAccents map[string]string `json:"consoleAccents,omitempty"`
+	// BoxArtAccents, when false, keeps the library from taking its accent from
+	// the focused game's box art (boxartaccent.go). Absent means on.
+	BoxArtAccents *bool `json:"boxArtAccents,omitempty"`
 	// Font and Style give a theme its own typeface and surface recipe beyond
 	// its palette (themefont.go, themechrome.go). Both optional.
 	Font  string `json:"font,omitempty"`
@@ -165,6 +168,7 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 		FocusRing:      f.FocusRing,
 		FocusRing2:     f.FocusRing2,
 		ConsoleAccents: consoleAccents,
+		BoxArtAccents:  f.BoxArtAccents,
 		Font:           font,
 		Style:          style,
 		Pattern:        pattern,

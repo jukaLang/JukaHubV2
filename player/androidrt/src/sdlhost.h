@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* sdlhost.h — the slice of the SDL2 ABI the SDL-hosted present backend
  * (eglpresent.c, ANDROIDPAK_PRESENT=sdl) calls, declared header-free like
  * eglhost.h: the TSP SDK sysroot and the host smoke builds have no SDL

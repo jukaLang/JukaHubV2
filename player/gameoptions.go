@@ -95,6 +95,15 @@ type gameOptions struct {
 	// ArcadeRotation is the per-game arcade rotation override ("upright",
 	// "tate" or "own"); empty follows Settings.
 	ArcadeRotation string `json:"arcade_rotation,omitempty"`
+
+	// AutoLoadNewest makes a RetroArch start from the game's newest save
+	// state (gmeta_autoload.go). StayAwake keeps Dim when idle in games from
+	// dimming or sleeping this game (idlewatch.go). HideFromRecents keeps the
+	// game out of Home's Continue card and the recents lists without touching
+	// its saves or play time.
+	AutoLoadNewest  bool `json:"auto_load_newest,omitempty"`
+	StayAwake       bool `json:"stay_awake,omitempty"`
+	HideFromRecents bool `json:"hide_from_recents,omitempty"`
 }
 
 // gameSwapValue is a face-button switch as the stored word ("on" or "off").
@@ -140,7 +149,30 @@ func (o gameOptions) empty() bool {
 	return o.MaxFreqKHz <= 0 && strings.TrimSpace(o.Args) == "" &&
 		strings.TrimSpace(o.Env) == "" &&
 		o.CPUProfile == "" && o.VideoFilter == "" && o.Brightness == 0 && o.Emulator == "" && o.LastEmulator == "" &&
-		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == "" && o.ArcadeRotation == ""
+		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == "" && o.ArcadeRotation == "" &&
+		!o.AutoLoadNewest && !o.StayAwake && !o.HideFromRecents
+}
+
+// gameHiddenFromRecents reports whether the game at path is kept out of the
+// recents-driven screens: Home's Continue card, the Recent lists and the game
+// switcher (game-options.json "hide_from_recents"). Its saves, states and play
+// time are not touched.
+func gameHiddenFromRecents(path string) bool {
+	return gameOptionsFor(path).HideFromRecents
+}
+
+// recentGamesVisible is recentGames without the games hidden from recents. The
+// stored recents list is left whole, so game history and play time still see
+// every launch.
+func recentGamesVisible() []recentGame {
+	recents := recentGames()
+	out := make([]recentGame, 0, len(recents))
+	for _, g := range recents {
+		if !gameHiddenFromRecents(g.Path) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // ── CPU profile per game ─────────────────────────────────────────────────

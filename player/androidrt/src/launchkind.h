@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* launchkind.h — what kind of entry the manifest's activity has, decided from
  * the APK's own DEX rather than from a class list.
  *

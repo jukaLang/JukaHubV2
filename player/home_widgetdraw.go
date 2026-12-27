@@ -986,7 +986,12 @@ func hwpClockValue(c *hwpClockText) hwpStat {
 // the date bottom-left. Wide: the full day bottom-left and the next alarm in
 // the top-right corner. Tall: the time large, everything centred.
 func (h *HomeLayout) hwpDrawClock(renderer *sdl.Renderer, f hwpFonts, b hwpBox, now time.Time, focused bool) {
-	c := hwpClockUpdate(hwpConfig(), now)
+	config := hwpConfig()
+	c := hwpClockUpdate(config, now)
+	if homeClockAnalog(config) {
+		h.hwpDrawAnalogClock(renderer, f, b, c, now, focused)
+		return
+	}
 	in := b.inner
 	v := hwpClockValue(c)
 	switch {

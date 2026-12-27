@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* openslessim.c — libOpenSLES.so: real audio playback for NDK games on the
  * A133P, sized to the path games actually drive:
  *

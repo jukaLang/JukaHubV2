@@ -1428,6 +1428,18 @@ func webReaderCleanCSS(pageURL string) string {
 //     Reels page puts a "Watch this reel in the app" dialog and its backdrop
 //     over the first reel; that prompt is an app-install dead end here, so the
 //     portal is hidden and the reel under it is usable.
+//   - The phone top bar (`header._ab15._awih`) is fixed, so on a profile or
+//     Reels page it paints over the first rows of the page. The pages already
+//     keep space for it above their content; hiding it shows the profile name,
+//     followers and bio instead.
+//   - The logged-out profile puts a "Get the full experience" app-install
+//     panel (`div.xpqogu8`) over the photo grid. The grid is the useful part,
+//     so the panel is hidden.
+//   - Reels are a fixed full-height container of absolutely stacked slides,
+//     each offset only by its transform. The reader pinned every slide at the
+//     top of the page, so they covered each other. Making the container and
+//     its slides normal flow cards puts one reel under the next, and the
+//     overlay text gets the full card width instead of a one-letter column.
 const webInstagramCleanCSS = `
 div[aria-label^="Select language"]{display:none !important}
 div.xixxii4 > div.xixxii4{display:none !important}
@@ -1435,6 +1447,25 @@ div.xixxii4 > div.xixxii4{display:none !important}
 .xstkc06{display:none !important}
 div[role="dialog"][aria-label="Watch this reel in the app"]{display:none !important}
 div.xixxii4.x1355qak{display:none !important}
+header._ab15._awih{display:none !important}
+div.xmz0i5r > div.xpqogu8{display:none !important}
+header.xrvj5dj{display:block !important;width:100% !important;padding:8px 16px !important}
+header.xrvj5dj section{display:block !important;width:100% !important;margin-left:0 !important;margin-right:0 !important}
+header.xrvj5dj section.x1cq0mwf{display:none !important}
+div.x124el2t{display:none !important}
+div._aagv{padding-bottom:0 !important;height:auto !important;aspect-ratio:1/1 !important;overflow:hidden !important}
+div._aagu img{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important;object-fit:cover !important}
+div.xilefcg{position:static !important;height:auto !important;overflow:visible !important}
+div.xilefcg div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;background-color:#000000 !important;border-radius:8px !important}
+div.xilefcg div.x1winvzj{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important}
+div.xilefcg div.x5yr21d.x10l6tqk.x13vifvy.xh8yej3{top:0 !important;height:100% !important}
+div.xpqajaz.x1o0tod.x10l6tqk{top:0 !important;bottom:auto !important;height:100% !important;max-height:none !important;align-items:flex-end !important}
+div[style*="--x-maxHeight"]{max-height:none !important;flex:1 1 0% !important;width:auto !important;min-width:0 !important}
+div[style*="--x-maxHeight"] div.xbmvrgn{display:none !important}
+div[style*="--x-maxHeight"] div.x1c4vz4f{width:100% !important;flex:0 0 auto !important}
+div[style*="--x-maxHeight"] a{display:block !important;width:100% !important;min-width:0 !important}
+div[style*="--x-maxHeight"] a div{display:block !important;width:100% !important;flex:none !important;max-width:none !important}
+div[style*="--x-maxHeight"] a span{display:inline !important;width:auto !important;max-width:none !important;flex:none !important;white-space:nowrap !important;word-break:normal !important;overflow-wrap:normal !important;overflow:visible !important;text-overflow:clip !important}
 `
 
 // webInstagramLoginCleanCSS repairs the sign-in form's nested Bloks boxes.
@@ -1458,22 +1489,35 @@ img[alt="Instagram from Meta"]{width:80px !important;height:108px !important;max
 
 // webFacebookCleanCSS adapts Facebook's phone pages to the reader.
 //
-// Classic phone pages (the signed-out sign-in page m.facebook.com serves the
-// phone identity): the page clips its form inside "#viewport" with
-// overflow:hidden, but the container's measured height stops at the logo, and
-// its Log in and Create new account buttons paint their colour with ::before,
-// which the reader draws as text only. This sheet removes the stale clip on
-// #viewport alone, hides the app banner, and puts the button colours, field
-// borders and spacing on the real elements.
+// Classic phone pages (the signed-out root and sign-in page m.facebook.com
+// serves the older phone identity): the page clips its form inside "#viewport"
+// with overflow:hidden, but the container's measured height stops at the logo,
+// and its Log in and Create new account buttons paint their colour with
+// ::before, which the reader draws as text only. This sheet removes the stale
+// clip on #viewport and its login form, hides the app banner and the empty
+// language-picker icon, draws the blue "facebook" wordmark as text because
+// the SVG logo is a separate file that arrived as a gray placeholder, and puts
+// the button colours, field borders and spacing on the real elements.
 //
 // Modern MComponents pages (m.facebook.com/watch and the signed-in pages):
 // #screen-root containers carry pointer-events:none until hydration, fixed
-// Bloks heights, a bottom fixed bar, a tab strip and sideways card scrollers.
-// The reader cannot run that hydration, so taps are allowed again, container
-// heights follow their content, the bottom bar is hidden, and tabs and cards
-// wrap into rows that fit the handheld screen.
+// Bloks heights and widths, padding for a fixed top bar, a fixed bottom bar, a
+// tab strip and sideways card scrollers. The reader cannot run that hydration,
+// so taps are allowed again, fixed bars are hidden, containers flow at the
+// reader's width, icon-font glyphs (data-nosnippet spans, which the reader
+// draws as dots) are hidden, and sideways card scrollers wrap into a two-column
+// grid. Video boxes span the column with their picture cropped to fit.
+//
+// Bloks profile pages (m.facebook.com/@name): the logged-out page puts a "Get
+// the full experience" app-install dialog over everything and a fixed Log in /
+// Open app bar on top. Both are hidden. The cover photo's 3:2 box is capped so
+// it does not fill the screen, and the login overflow rule is scoped to the
+// login form so the page's own hidden measurement copies and clipped panels
+// stay hidden instead of repeating the whole page.
 const webFacebookCleanCSS = `
-#viewport,#viewport *{overflow:visible !important}
+#viewport{overflow:visible !important}
+#viewport > h1{display:none !important}
+#login_form,#login_form *{overflow:visible !important}
 #login_top_banner,a[href*="fb_app_banner"]{display:none !important}
 ._9omz{margin-bottom:0 !important}
 ._56be{border:1px solid #dddfe2 !important;border-radius:6px !important}
@@ -1484,13 +1528,37 @@ const webFacebookCleanCSS = `
 #forgot-password-link{color:#1877f2 !important;display:inline-block !important;padding:6px 0 !important}
 ._55wr{padding:12px 8px !important}
 #locale-selector{text-align:center !important}
-._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}
+#locale-selector a[href^="/language/"]{display:none !important}
+._4g34 img[alt="facebook"]{display:none !important}
+._4g34 a[href^="/login"]{display:inline-block !important}
+._4g34 a[href^="/login"]::before{content:"facebook" !important;color:#1877f2 !important;font-size:32px !important;font-weight:700 !important;line-height:1.1 !important}
+[data-nosnippet]{display:none !important}
+div[style*="height: 0px"][style*="visibility: hidden"]{display:none !important}
+img[alt=""][style*="mask-image"]{display:none !important}
 #screen-root,#screen-root *{pointer-events:auto !important}
-#screen-root .native-text{font-size:11px !important;line-height:1.3 !important}
-#screen-root [data-mcomponent="MContainer"]{height:auto !important;max-height:none !important}
+#screen-root [data-mcomponent="MScreen"]{width:100% !important;height:auto !important;min-height:0 !important}
+#screen-root [data-mcomponent="MContainer"]{width:100% !important;max-width:100% !important;height:auto !important;min-height:0 !important;padding:0 !important;margin:0 !important;overflow:visible !important;flex-shrink:1 !important}
+#screen-root [data-mcomponent="ServerTextArea"]{width:auto !important;max-width:100% !important}
+#screen-root [data-mcomponent="TextArea"]{display:none !important}
+#screen-root .native-text{font-size:14px !important;line-height:1.35 !important;width:auto !important}
 #screen-root .m{margin-top:0 !important}
 #screen-root [role="tablist"]{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important}
-#screen-root .fixed-container.bottom{display:none !important}
-#screen-root .hscroller{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important}
-#screen-root .hscroller > .m[style*="height:240px"]{width:48% !important}
+#screen-root .fixed-container{display:none !important}
+#screen-root .hscroller{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important;width:100% !important;height:auto !important;gap:10px !important}
+#screen-root .hscroller > .m{width:48% !important;height:auto !important;margin:0 !important}
+#screen-root [data-mcomponent="ServerImageArea"][style*="height:240px"]{width:100% !important;height:240px !important;margin:0 !important}
+#screen-root [data-mcomponent="ServerImageArea"][style*="height:240px"] img{position:static !important;width:100% !important;height:240px !important;object-fit:cover !important;display:block !important;border-radius:8px !important}
+#screen-root [data-mcomponent="ServerMVideo"]{width:100% !important;height:420px !important;margin:12px 0 !important;overflow:hidden !important;border-radius:8px !important}
+#screen-root [data-mcomponent="ServerMVideo"] img{position:static !important;width:100% !important;height:420px !important;object-fit:cover !important;display:block !important}
+#screen-root .inline-video-icon,#screen-root .inline-video-container{display:none !important}
+div[role="dialog"]{display:none !important}
+div[style*="aspect-ratio:1.5"]{height:260px !important;max-height:260px !important;overflow:hidden !important}
+div[role="img"][aria-label^="Cover photo"]{height:260px !important;max-height:260px !important;width:100% !important;overflow:hidden !important}
+div[role="img"][aria-label^="Cover photo"] .wbloks_126{display:none !important}
+div[role="img"][aria-label^="Cover photo"] .wbloks_127{position:static !important;height:260px !important;width:100% !important;overflow:hidden !important}
+div[role="img"][aria-label^="Cover photo"] img{width:100% !important;height:260px !important;object-fit:cover !important;object-position:center 20% !important;display:block !important}
+div[style*="aspect-ratio: 0.8"],div[style*="aspect-ratio: 1.2"]{height:420px !important;max-height:420px !important;overflow:hidden !important}
+div[style*="aspect-ratio: 0.8"] img,div[style*="aspect-ratio: 1.2"] img{height:100% !important;width:100% !important;object-fit:cover !important}
+.wbloks_123{display:none !important}
+[style*="width:max-content"]{max-width:100% !important;flex-wrap:wrap !important}
 `

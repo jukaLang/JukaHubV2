@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jregex.h — the regular-expression engine java.util.regex.Pattern is built on.
  *
  * AndroidRT used to hand Pattern.compile to the host's POSIX regcomp, which is

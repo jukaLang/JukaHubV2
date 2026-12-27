@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* eglpath.c — the libEGL search, shared by the present layer's loader
  * (surface.c) and vulkan-probe.
  *

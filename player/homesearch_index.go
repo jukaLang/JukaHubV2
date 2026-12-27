@@ -447,6 +447,66 @@ type homeSearchScreen struct {
 	action func(*Config)
 }
 
+// homeSearchQSAliases are extra words that find a Quick Settings row, beside
+// its own label and id. Quiet Mode is the panel's moon button, and the sleep
+// timer is the bedtime switch.
+var homeSearchQSAliases = map[string]string{
+	"wifi":       "wireless network internet hotspot",
+	"bluetooth":  "pair controller pads headphones",
+	"airplane":   "flight offline radios",
+	"vpn":        "wireguard",
+	"lowpower":   "battery saver",
+	"quiet":      "night night mode do not disturb dnd silent",
+	"music":      "background music bgm",
+	"magnifier":  "zoom lens",
+	"solidglass": "transparency reduce transparency glass",
+	"contrast":   "increase contrast accessibility",
+	"screenrec":  "record screen recording capture",
+	"powermode":  "power mode performance",
+	"lock":       "screensaver screen timeout lock screen",
+	"spatial":    "spatial audio surround",
+	"ledmode":    "stick lights led mode",
+	"ledsync":    "stick lights led sync",
+	"motion":     "animation reduced motion",
+	"fullscreen": "full screen",
+	"networks":   "wifi networks",
+	"btdevices":  "bluetooth devices",
+	"sleeptimer": "sleep timer bedtime auto power off",
+	"autooff":    "power off after sleeping",
+	"experience": "experience pack theme",
+	"volume":     "sound audio loud mute",
+	"brightness": "screen light display dim",
+	"legend":     "controller legend buttons",
+	"ctlmode":    "controller mode gamepad",
+	"stopwatch":  "watch timer clock",
+	"closeall":   "close all apps games memory",
+}
+
+// homeSearchQSScreens are the Quick Settings rows this device and panel state
+// show. Choosing one opens the panel with that row focused instead of the row
+// last used. Render thread.
+func homeSearchQSScreens() []homeSearchScreen {
+	out := make([]homeSearchScreen, 0, len(qsTileSpecs))
+	for _, spec := range qsTileSpecs {
+		label := qsSpecLabel(spec)
+		if label == "" {
+			continue
+		}
+		id := spec.ID
+		keys := strings.TrimSpace(strings.Join([]string{label, id, "quick settings", homeSearchQSAliases[id]}, " "))
+		out = append(out, homeSearchScreen{
+			title: label,
+			where: "Quick Settings",
+			icon:  spec.Glyph,
+			keys:  keys,
+			action: func(*Config) {
+				qsOpenRowFocus(id)
+			},
+		})
+	}
+	return out
+}
+
 // homeSearchScreens builds the screen index for this config: the catalog's
 // entries whose screen exists, then every Start menu row and config scene the
 // catalog does not already name. It runs once when the sheet opens, not per
@@ -519,6 +579,9 @@ func homeSearchScreens(config *Config) []homeSearchScreen {
 			seen[homeSearchFold(s.title)] = true
 		}
 	}
+	// Quick Settings rows are hits of their own ("Volume", "Quiet Mode"), so
+	// a search lands on the switch it named.
+	out = append(out, homeSearchQSScreens()...)
 	for _, e := range catalog {
 		switch {
 		case e.open != nil:

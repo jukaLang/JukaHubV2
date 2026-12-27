@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* canvaswindow.h — the window a Java activity draws into.
  *
  * Android games present through EGL (eglpresent.c). A Java activity in this

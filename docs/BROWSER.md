@@ -562,8 +562,12 @@ they were, and Select still opens the menu. The choice is the
 * Paint the page before its scripts. A load no longer holds the first paint
   until the script pass ends: the page as sent is published at once, its
   pictures and fonts start, and the pass runs beside it with a hard cap
-  (`browserScriptWait`, 3 s), stopped by `webJSStopGeneration` when the cap is
-  reached. The pass's result replaces the page only when the visible text or
+  (`browserScriptWait`, 30 s), stopped by `webJSStopGeneration` when the cap is
+  reached. When the preview is already a readable whole page (at least 48
+  blocks and 1,200 bytes of text) and is not a site app, the cap is 4 s from
+  the pass's start (`browserRichScriptWait`): pages such as BBC News and
+  GitHub stop waiting for a long hydrate and keep the readable preview. The
+  pass's result replaces the page only when the visible text or
   the number of pictures changed; a page whose scripts arrive at the same page
   (CNN) is never laid out twice. The legacy pass that re-parses
   `document.write` output is skipped when the page has no `document.write`
@@ -893,7 +897,7 @@ Everything is bounded for the handheld's 1 GB and four slow cores:
 
 | Limit | Value | Past it |
 |-------|-------|---------|
-| The whole script pass | 25 s of script work, up to 30 s (`browserScriptWait`) for the result, network waits included; less when the load's own deadline is near | the pass stops and the page stays as it was already painted |
+| The whole script pass | 25 s of script work, up to 30 s (`browserScriptWait`) for the result, network waits included; 4 s (`browserRichScriptWait`) when the server preview is already a readable whole page (site apps keep 30 s or 35 s); less when the load's own deadline is near | the pass stops and the page stays as it was already painted |
 | One script or task | 20 s | that script is stopped and the page goes on |
 | A slow request | 5 s | the pass stops waiting for it, so a long-poll that never answers cannot hold the page (script downloads are waited for until the pass ends) |
 | One regular-expression match | 2 s | the match throws a `RangeError` instead of freezing the load |
@@ -1014,10 +1018,30 @@ tab and in **Start → Tools**.
   siteAppButtonType`), so the page has three controls: email, password and
   **Log in**. The press sends the typed fields, the page's hidden inputs and
   the button's own name and value.
-  Facebook's blue wordmark is an SVG whose size arrives after layout. The
-  Facebook sheet gives the logo image a 37px height and a contain fit
-  (`webpage_adremove.go webFacebookCleanCSS`), so the wordmark keeps its full
-  width and is not cropped while the SVG size is unknown.
+  Facebook's blue wordmark is a separate SVG file that the reader drew as a
+  gray placeholder box. The Facebook sheet hides that logo image and draws the
+  wordmark as blue "facebook" text above the form, and hides the empty globe
+  button beside the language links
+  (`webpage_adremove.go webFacebookCleanCSS`).
+* Watch, profiles and posts open with the current mobile Chrome identity,
+  because the older identity that gets the classic sign-in page receives
+  Facebook's "This browser isn't supported" page on those addresses. The
+  signed-out Watch page is a Bloks MComponents screen: the sheet removes its
+  fixed bars, resets the fixed Bloks widths, heights and padding so the page
+  uses the handheld's width, hides the icon-font glyphs that draw as dots, and
+  wraps the sideways Reels scrollers into a two-column grid of cards with their
+  pictures and view counts. Video posts span the column with the picture
+  cropped to fit (`webFacebookCleanCSS`). The logged-out profile page
+  (`m.facebook.com/@name`) is a Bloks page with a "Get the full experience"
+  app-install dialog over it and a fixed Log in / Open app bar. The sheet
+  hides both, caps the cover photo at 260px so it does not fill the screen, and
+  keeps the login overflow rule on `#login_form` alone: applying it to every
+  `#viewport` child had shown the page's hidden measurement copies, repeating
+  the profile and tabs four times. It also hides the page's `visibility:
+  hidden` measurement copies and the mask-only icon images that drew as solid
+  squares, so action counts show once and the Follow and Message labels fit in
+  their buttons. The profile's name, followers, actions, intro, Photos and
+  Posts then show once in reading order.
 * Instagram's sign-in page is built by its Bloks scripts as nested flex boxes.
   Its language selector row carries a very large Bloks height, and the sign-in
   card behind it says `flex-shrink:100`, so the reader shrank the card to a
@@ -1818,6 +1842,10 @@ reader where they are:
   takes over what that pass fetched instead of fetching it again.
 * **What is on screen comes first.** The picture downloads follow the boxes the
   screen is drawing, then the page's order.
+* **Pictures keep arriving after the page result is in.** A page's picture
+  and web-font pass runs on the page's own lifetime, not on the download's: a
+  picture still on the wire when the page result is published finishes and
+  takes its box. Opening another page or leaving the Browser stops the pass.
 * **Recent pages' files are remembered.** A site's style sheets (8 MB in all)
   are kept for 15 minutes, so the next page of the same site does not fetch
   them again. Pictures and web font files live in the HTTP cache, which keeps

@@ -50,8 +50,13 @@ func TestWebAriaHiddenHeadingsStayVisible(t *testing.T) {
 func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 	classic := webReaderCleanCSS("https://m.facebook.com/login/")
 	for _, rule := range []string{
-		"#viewport,#viewport *{overflow:visible !important}",
+		"#viewport{overflow:visible !important}",
+		"#viewport > h1{display:none !important}",
+		"#login_form,#login_form *{overflow:visible !important}",
 		"#login_top_banner,a[href*=\"fb_app_banner\"]{display:none !important}",
+		"#locale-selector a[href^=\"/language/\"]{display:none !important}",
+		"._4g34 img[alt=\"facebook\"]{display:none !important}",
+		"._4g34 a[href^=\"/login\"]::before{content:\"facebook\" !important",
 		"#login_password_step_element button",
 		"#signup-button",
 	} {
@@ -59,22 +64,45 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 			t.Errorf("classic clean CSS is missing %q", rule)
 		}
 	}
+	// The old blanket rule made every hidden copy on a Bloks profile page
+	// visible, repeating the profile and its tabs four times.
+	if strings.Contains(classic, "#viewport,#viewport *{overflow") {
+		t.Error("the global #viewport overflow rule still reaches modern Facebook pages")
+	}
 	if strings.HasPrefix(strings.TrimSpace(webFacebookCleanCSS), "*{overflow") {
 		t.Error("the global overflow rule still reaches modern Facebook pages")
 	}
 	modern := webReaderCleanCSS("https://m.facebook.com/watch/")
 	for _, rule := range []string{
 		"#screen-root,#screen-root *{pointer-events:auto !important}",
-		"#screen-root .native-text{font-size:11px !important",
-		"#screen-root [data-mcomponent=\"MContainer\"]{height:auto !important",
+		"#screen-root [data-mcomponent=\"MScreen\"]{width:100% !important",
+		"#screen-root [data-mcomponent=\"MContainer\"]{width:100% !important",
+		"#screen-root [data-mcomponent=\"ServerTextArea\"]{width:auto !important",
+		"#screen-root [data-mcomponent=\"TextArea\"]{display:none !important}",
+		"#screen-root .native-text{font-size:14px !important",
 		"#screen-root .m{margin-top:0 !important}",
-		"#screen-root [role=\"tablist\"]{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important",
-		"#screen-root .fixed-container.bottom{display:none !important}",
+		"#screen-root [role=\"tablist\"]{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important}",
+		"#screen-root .fixed-container{display:none !important}",
 		"#screen-root .hscroller{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important",
-		"#screen-root .hscroller > .m[style*=\"height:240px\"]{width:48% !important}",
+		"#screen-root .hscroller > .m{width:48% !important",
+		"#screen-root [data-mcomponent=\"ServerMVideo\"]{width:100% !important;height:420px !important",
+		"[data-nosnippet]{display:none !important}",
+		"div[style*=\"height: 0px\"][style*=\"visibility: hidden\"]{display:none !important}",
+		"img[alt=\"\"][style*=\"mask-image\"]{display:none !important}",
+		"div[role=\"dialog\"]{display:none !important}",
+		"div[style*=\"aspect-ratio:1.5\"]{height:260px !important",
+		"div[role=\"img\"][aria-label^=\"Cover photo\"]{height:260px !important",
+		"div[role=\"img\"][aria-label^=\"Cover photo\"]{height:260px !important;max-height:260px !important;width:100% !important",
+		"div[role=\"img\"][aria-label^=\"Cover photo\"] .wbloks_127{position:static !important",
+		"div[style*=\"aspect-ratio: 0.8\"],div[style*=\"aspect-ratio: 1.2\"]{height:420px !important",
+		".wbloks_123{display:none !important}",
 	} {
 		if !strings.Contains(modern, rule) {
 			t.Errorf("modern clean CSS is missing %q", rule)
 		}
+	}
+	profile := webReaderCleanCSS("https://m.facebook.com/@facebook/")
+	if !strings.Contains(profile, "div[role=\"dialog\"]{display:none !important}") || !strings.Contains(profile, "div[style*=\"aspect-ratio:1.5\"]{height:260px !important") {
+		t.Error("profile page clean CSS does not hide the app dialog and cap the cover photo")
 	}
 }

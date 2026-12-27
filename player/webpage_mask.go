@@ -402,6 +402,15 @@ func webMaskCombine(composite int, fd, fs float64) float64 {
 // The surface's element box sits at (boxX, boxY) with size boxW×boxH inside
 // the texture; pixels outside the box are masked away, as mask-clip:
 // border-box does.
+// webApplyMaskToTextureScaled is webApplyMaskToTexture for a caller that has
+// the CSS-to-layout scale but no layout, such as an icon box (webpage_icons.go).
+func webApplyMaskToTextureScaled(r *sdl.Renderer, tex *sdl.Texture, tw, th, boxX, boxY, boxW, boxH int32, doc *webDocument, scale float64, spec webMaskSpec) {
+	if scale <= 0 || math.IsNaN(scale) || math.IsInf(scale, 0) {
+		scale = 1
+	}
+	webApplyMaskToTexture(r, tex, tw, th, boxX, boxY, boxW, boxH, doc, &webLayout{BaseSize: scale * 16}, spec)
+}
+
 func webApplyMaskToTexture(r *sdl.Renderer, tex *sdl.Texture, tw, th, boxX, boxY, boxW, boxH int32, doc *webDocument, layout *webLayout, spec webMaskSpec) {
 	if r == nil || tex == nil || tw <= 0 || th <= 0 || boxW <= 0 || boxH <= 0 || spec.count <= 0 {
 		return

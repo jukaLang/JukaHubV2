@@ -86,6 +86,12 @@ var textBrowserAutoRefreshMutex sync.Mutex
 var textBrowserRequestSequence = make(map[string]uint64)
 var textBrowserRequestCancels = make(map[string]context.CancelFunc)
 
+// textBrowserAssetCancels holds the page-lifetime cancel for the background
+// picture and web-font passes of the page on screen. It is canceled when the
+// reader opens another page in that variable or leaves the Browser, not when
+// the page download finishes.
+var textBrowserAssetCancels = make(map[string]context.CancelFunc)
+
 // browserNavigation is one top-level request. POST bodies live only for this
 // load; history, the address bar and the page cache retain just URL strings.
 type browserNavigation struct {
@@ -149,6 +155,10 @@ func stopTextBrowserRequest(variable string) {
 	if cancel := textBrowserRequestCancels[variable]; cancel != nil {
 		cancel()
 		delete(textBrowserRequestCancels, variable)
+	}
+	if cancel := textBrowserAssetCancels[variable]; cancel != nil {
+		cancel()
+		delete(textBrowserAssetCancels, variable)
 	}
 	textBrowserRequestMutex.Unlock()
 }
@@ -1250,11 +1260,16 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 
 	// Bumping the sequence here cancels anything still on the wire for this
 	// variable: a cached page must not be replaced a second later by an older
-	// request the user already navigated away from.
+	// request the user already navigated away from. It also stops the old
+	// page's picture and font pass, which outlives the finished download.
 	textBrowserRequestMutex.Lock()
 	if cancel := textBrowserRequestCancels[outputVariable]; cancel != nil {
 		cancel()
 		delete(textBrowserRequestCancels, outputVariable)
+	}
+	if cancel := textBrowserAssetCancels[outputVariable]; cancel != nil {
+		cancel()
+		delete(textBrowserAssetCancels, outputVariable)
 	}
 	textBrowserRequestSequence[outputVariable]++
 	requestID := textBrowserRequestSequence[outputVariable]
@@ -1315,12 +1330,18 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 		parent = context.Background()
 	}
 	loadCtx, cancel := context.WithCancel(parent)
-	nav.Context = loadCtx
+	// Pictures and web fonts outlive the download: they run on a context of
+	// their own, stopped only by a new page in this variable or leaving the
+	// Browser (stopTextBrowserRequest). Keeping them on loadCtx used to stop
+	// every picture still arriving the moment the page result was published.
+	assetCtx, assetCancel := context.WithCancel(parent)
+	nav.Context = context.WithValue(loadCtx, browserAssetContextKey{}, assetCtx)
 	// Reload and a form post fetch the page's sheets and pictures again
 	// (browser_subres.go).
 	nav.Fresh = !useCache
 	textBrowserRequestMutex.Lock()
 	textBrowserRequestCancels[outputVariable] = cancel
+	textBrowserAssetCancels[outputVariable] = assetCancel
 	textBrowserRequestMutex.Unlock()
 	browserFetches.Add(1)
 	go func(variable string, request browserNavigation, id uint64) {
@@ -1331,6 +1352,9 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 				delete(textBrowserRequestCancels, variable)
 			}
 			textBrowserRequestMutex.Unlock()
+			// Stop only the download work. assetCancel stays registered so the
+			// page's picture and font pass keeps running until the next page or
+			// leaving the Browser stops it.
 			cancel()
 		}()
 		pageURL := request.URL
@@ -1619,7 +1643,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	if challenge != "" {
 		scripted = challengeScriptsResult(html)
 	} else {
-		scripted, preview = browserRunScripts(ctx, parent, html, pageURL, gen, truncated, pageLimit, publishProgress)
+		scripted, preview = browserRunScripts(ctx, browserAssetBase(parent), html, pageURL, gen, truncated, pageLimit, publishProgress)
 	}
 	if preview != nil && scripted.Navigate == "" && webJSLoadGeneration() == gen && browserVisibleSame(html, scripted) {
 		// The reader already has the page as its server sent it, and the
@@ -1817,7 +1841,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// the document stays up while it runs, so a box still waiting for its
 	// picture asks for it at paint time instead (webDocument.awaitImage).
 	if doc != nil {
-		assets := webCarryLoadCaches(parent, ctx)
+		assets := webCarryLoadCaches(browserAssetBase(parent), ctx)
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -3246,6 +3270,30 @@ const browserScriptReserve = 7 * time.Second
 // budget ends it; the server's page is on screen the whole time.
 var browserScriptWait = 30 * time.Second
 
+// A page whose server markup already has this many blocks and this much
+// readable text is on screen as a whole page, not as a script splash shell.
+// Its scripts mostly add menus and handling; the reader does not run those,
+// and waiting for a long hydrate kept the load line up on pages such as BBC
+// and GitHub for 11 s on a PC and longer on the handheld. Such a page keeps
+// its script result when it finishes within browserRichScriptWait, and stops
+// the pass at that mark otherwise instead of holding the load for seconds.
+const (
+	browserRichPreviewBlocks    = 48
+	browserRichPreviewTextBytes = 1200
+)
+
+// browserRichScriptWait bounds the script pass of a page that is already
+// readable from its server markup. A variable so tests can shorten it.
+var browserRichScriptWait = 4 * time.Second
+
+// browserPreviewIsReadable reports whether the early page is already a whole
+// page: enough laid out blocks and readable text to read without its scripts.
+func browserPreviewIsReadable(page *browserPage) bool {
+	return page != nil && page.Doc != nil &&
+		len(page.Doc.Blocks) >= browserRichPreviewBlocks &&
+		len(page.Text) >= browserRichPreviewTextBytes
+}
+
 // siteAppScriptWait is how long a site app's start page may run its scripts
 // after the server's page (its splash screen) is on screen. Instagram's app
 // bundle is 5 MB of JavaScript and more than the usual wait on the handheld
@@ -3267,13 +3315,16 @@ func browserRunScripts(ctx, assets context.Context, html string, pageURL *url.UR
 			deadline = time.Now()
 		}
 	}
+	runStart := time.Now()
 	done := make(chan webJSPageResult, 1)
 	go func() {
 		done <- webJSRunPageFor(html, pageURL, gen, deadline)
 	}()
 	limit := browserScriptWait
+	isSiteApp := false
 	if _, ok := siteAppForURL(pageURL.String()); ok {
 		limit = siteAppScriptWait
+		isSiteApp = true
 	}
 	if publish == nil {
 		wait := time.NewTimer(limit)
@@ -3287,6 +3338,24 @@ func browserRunScripts(ctx, assets context.Context, html string, pageURL *url.UR
 		}
 	}
 	preview := browserPreview(ctx, assets, html, pageURL, truncated, pageLimit, publish)
+	// A whole readable page does not wait for a long script pass: take a
+	// result that is already in, and otherwise cap the pass at
+	// browserRichScriptWait from when it started. The preview then stays on
+	// screen (browserVisibleSame keeps it when the pass is stopped).
+	if preview != nil && !isSiteApp && browserPreviewIsReadable(preview) && browserRichScriptWait < limit {
+		select {
+		case res := <-done:
+			return res, preview
+		default:
+		}
+		left := browserRichScriptWait - time.Since(runStart)
+		if left <= 0 {
+			webJSStopGeneration(gen)
+			logDebug("browser", "readable preview of %s on screen; stopping its scripts", webJSLogURL(pageURL))
+			return webJSPageResult{HTML: html, Reason: "stopped: readable page already on screen"}, preview
+		}
+		limit = left
+	}
 	wait := time.NewTimer(limit)
 	defer wait.Stop()
 	select {

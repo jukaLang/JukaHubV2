@@ -272,7 +272,8 @@ so the labels can move.
   [docs/REMOTE_PLAY.md](docs/REMOTE_PLAY.md)
 - **PortMaster ports, Windows apps, Android apps and homebrew** — PortMaster's
   catalogue, Wine through the firmware's own SDL2 (with Box64), the APK Store
-  and AndroidRT for native Android games and Java apps — their own screens,
+  and AndroidRT for native Android games and Java apps (proprietary; see
+  [player/androidrt/LICENSE](player/androidrt/LICENSE)) — their own screens,
   lists, dialogs and Back behaviour included — plus itch.io homebrew, CHIP-8,
   WASM-4 and HTML5 demos. *(Android apps and Windows apps: Experimental)* [docs/PORTMASTER.md](docs/PORTMASTER.md) ·
   [docs/WINDOWS_APPS.md](docs/WINDOWS_APPS.md) ·
@@ -765,7 +766,13 @@ sheet are drawn diagrams, not captures of a device.
 
 ## License and thanks
 
-AGPL-3.0 — see [LICENSE](LICENSE).
+JukaHub is AGPL-3.0 — see [LICENSE](LICENSE).
+
+AndroidRT (`player/androidrt/`) is an exception to that license, stated in
+[NOTICE](NOTICE). AndroidRT is proprietary to JukaLang / JukaHub and is
+available only to JukaHub — see [player/androidrt/LICENSE](player/androidrt/LICENSE).
+The AGPL-3.0 license does not apply to AndroidRT. No other emulator, runtime,
+fork, derivative or third party may use, copy, modify or distribute AndroidRT.
 
 Thanks to Nevrdid for finding and documenting bugs, Arthur Gregorio for Go
 guidance, StarDrive and DigestPrism for supporting the app, @Dio for

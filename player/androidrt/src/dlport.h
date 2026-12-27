@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* rt_dlopen / rt_dlsym / rt_dlclose / rt_dlerror — the dlopen interface the
  * runner and the OpenSL ES shim need, ported to Windows (LoadLibrary) so the
  * exact device sources can be compiled and smoke-tested on the host.

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* wavmix.c — decode a title's samples and mix them for SoundPool/MediaPlayer.
  *
  * See wavmix.h for what this is and why. The short version: SoundPool's
@@ -72,6 +75,12 @@ static void ensureWriter(void);
 static int writerDisabled(void) {
     const char *v = getenv("WAVMIX_NO_THREAD");
     return v && *v && strcmp(v, "0") != 0;
+}
+
+static long long nowNs(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
 
 #define ALSA_STREAM_PLAYBACK   0
@@ -248,6 +257,10 @@ typedef struct {
     float left, right;
     int playing, live; /* live: this slot is in use; used: ring occupancy */
     double consumed; /* frames the mixer really pulled */
+    /* When the writer paces the mix, the block just pulled plays over the
+     * next frames/R seconds: endNs is the monotonic time when every frame
+     * pulled so far has been heard. */
+    long long endNs;
     pthread_cond_t room;
 } WavFeed;
 
@@ -350,7 +363,7 @@ int apak_wavmixFeedWrite(int feed, const int16_t *pcm, int frames) {
 void apak_wavmixFeedSetVolume(int feed, float left, float right) {
     if (feed < 1 || feed > APAK_WAVMIX_MAX_FEEDS) return;
     pthread_mutex_lock(&g_mu);
-    if (g_feeds[feed - 1].used) {
+    if (g_feeds[feed - 1].live) {
         g_feeds[feed - 1].left = clampUnit(left);
         g_feeds[feed - 1].right = clampUnit(right);
     }
@@ -360,7 +373,7 @@ void apak_wavmixFeedSetVolume(int feed, float left, float right) {
 void apak_wavmixFeedSetPlaying(int feed, int playing) {
     if (feed < 1 || feed > APAK_WAVMIX_MAX_FEEDS) return;
     pthread_mutex_lock(&g_mu);
-    if (g_feeds[feed - 1].used) g_feeds[feed - 1].playing = playing ? 1 : 0;
+    if (g_feeds[feed - 1].live) g_feeds[feed - 1].playing = playing ? 1 : 0;
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -388,6 +401,34 @@ double apak_wavmixFeedPosition(int feed) {
     return pos;
 }
 
+/* Frames the listener has heard by now. When the writer thread paces the
+ * mixer, the block it just pulled is not heard all at once: it plays over the
+ * next block time, so the position ramps continuously at 48 kHz from the end
+ * of the previous block to the end of the current one (and stops at consumed
+ * while the feed is dry or paused). Without the writer (WAVMIX_NO_THREAD
+ * tests) the caller owns the clock and frames count as heard as soon as they
+ * are mixed. */
+double apak_wavmixFeedPlayed(int feed) {
+    double played = 0.0;
+    if (feed < 1 || feed > APAK_WAVMIX_MAX_FEEDS) return 0.0;
+    pthread_mutex_lock(&g_mu);
+    {
+        WavFeed *f = &g_feeds[feed - 1];
+        if (f->live) {
+            if (writerDisabled()) {
+                played = f->consumed;
+            } else {
+                long long left = f->endNs - nowNs();
+                played = left > 0 ? f->consumed - (double)left * (double)APAK_WAVMIX_RATE / 1e9
+                                  : f->consumed;
+                if (played < 0.0) played = 0.0;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return played;
+}
+
 int apak_wavmixFeedActive(void) {
     int i, n = 0;
     pthread_mutex_lock(&g_mu);
@@ -404,6 +445,16 @@ int apak_wavmixStreamPlaying(int stream) {
     playing = g_voices[i].used && !g_voices[i].paused;
     pthread_mutex_unlock(&g_mu);
     return playing;
+}
+
+/* 1 while the voice is still there and paused (not playing and not ended). */
+int apak_wavmixStreamPaused(int stream) {
+    int i = clampVoiceIndex(stream), paused;
+    if (i < 0) return 0;
+    pthread_mutex_lock(&g_mu);
+    paused = g_voices[i].used && g_voices[i].paused;
+    pthread_mutex_unlock(&g_mu);
+    return paused;
 }
 
 void apak_wavmixSetPosition(int stream, double frame) {
@@ -577,7 +628,7 @@ static int mixLocked(int16_t *out, int frames) {
      * decoded audio and a decoded sample are one mix, not two devices. */
     for (v = 0; v < APAK_WAVMIX_MAX_FEEDS; v++) {
         WavFeed *f = &g_feeds[v];
-        int fr, dry = 0;
+        int fr, dry = 0, taken = 0;
         if (!f->live || !f->playing) continue;
         for (fr = 0; fr < frames; fr++) {
             int c;
@@ -593,6 +644,15 @@ static int mixLocked(int16_t *out, int frames) {
             f->tail = (f->tail + 1) % f->cap;
             f->used--;
             f->consumed += 1.0;
+            taken++;
+        }
+        if (taken > 0 && !writerDisabled()) {
+            /* Those frames are scheduled after whatever is already queued
+             * (or from now when queue is empty/dry) and play over taken/R
+             * seconds at 48 kHz. */
+            long long now = nowNs();
+            long long start = f->endNs > now ? f->endNs : now;
+            f->endNs = start + (long long)((double)taken * 1e9 / (double)APAK_WAVMIX_RATE + 0.5);
         }
         if (f->used < f->cap) pthread_cond_broadcast(&f->room);
         playing++;

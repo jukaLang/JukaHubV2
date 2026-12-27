@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* sysprops.c — __system_property_* for bionic callers.
  *
  * Android games read build properties to pick code paths (SDK level,

@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* jnistub.c — a JavaVM/JNIEnv with no Java behind it.
  *
  * NativeActivity hands every game activity->vm, ->env and ->clazz, and many
@@ -374,6 +377,7 @@ void apak_jniPump(void);
 void apak_jniExceptionReport(void *env, const char *where);
 void apak_jniEvent(int event) { (void)event; }
 void apak_jniPump(void) {}
+void apak_jniAddPumpHook(void (*fn)(void)) { (void)fn; }
 void apak_jniExceptionReport(void *env, const char *where) {
     (void)env;
     (void)where;

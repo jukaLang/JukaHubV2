@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* gminput.c — see gminput.h.
  *
  * libyoyo's input natives are the same ones gmloader-next resolves:

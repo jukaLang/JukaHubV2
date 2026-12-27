@@ -92,11 +92,12 @@ usage() {
 }
 
 # What AndroidRT's package is made from: its sources, build-tsp.sh and
-# launch.sh (copied into the package), the script that checks and packages it,
-# this file and .gitattributes; not its smoke tests or its README. Both its
-# reuse key (part_sources) and the commit it is named after (part_commit) read
-# this list.
-ANDROIDRT_SOURCES="player/androidrt/src player/androidrt/build-tsp.sh player/androidrt/launch.sh player/native/build-runtimes.sh .github/scripts/build-root.sh .gitattributes"
+# launch.sh (copied into the package), its LICENSE (copied into the package as
+# JukaHub-AndroidRT-LICENSE.txt), the script that checks and packages it, this
+# file and .gitattributes; not its smoke tests or its README. Both its reuse
+# key (part_sources) and the commit it is named after (part_commit) read this
+# list.
+ANDROIDRT_SOURCES="player/androidrt/src player/androidrt/build-tsp.sh player/androidrt/launch.sh player/androidrt/LICENSE player/native/build-runtimes.sh .github/scripts/build-root.sh .gitattributes"
 
 # in_root [NAME=VALUE...] CMD...: CMD inside the root, as root, with nothing
 # from the runner's environment but HOME, LANG, PATH and the pairs given.

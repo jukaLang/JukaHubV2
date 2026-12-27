@@ -1042,7 +1042,7 @@ it.
 
 ### Game switcher
 
-Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
+Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Each card also shows the game's recorded play time and when you last played it, and the line under the strip adds the console, play time, last play and auto-save time. Holding **A** on a card for about half a second opens that game's page in the library (details, tags, save states and options) without starting it; a short tap still resumes the game. Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
 
 **Settings → Controls → Hold Menu in a game → Game switcher** makes holding
 Menu for 0.7 s in a game (then letting go) quit it the way the in-game menu's
@@ -1053,7 +1053,7 @@ Game switcher** opens it when the handheld is switched on.
 |--------|--------|
 | Left / Right | Previous / next game |
 | L1 / R1 | First / last game |
-| A | Carry on from the auto save |
+| A | Carry on from the auto save; hold A for about half a second to open the game's page in the library without starting it |
 | X | Take it off the recent games (its saves stay) |
 | B | Back |
 
@@ -1258,7 +1258,7 @@ the card closes it. It has three layouts, which **L2** switches (below):
 - **Tiles** (the default): a four-column grid of tiles. A switch that is on
   lights up in its own colour, **Volume** and **Brightness** show their level
   as a bar, and the mode rows (Power Mode, Lock screen, Spatial audio, LED
-  Mode, Experience, Auto power off) show their value, in the accent while a
+  Mode, Experience, Sleep timer, Auto power off) show their value, in the accent while a
   named mode is in force;
 - **Compact**: a six-column grid of icon buttons that fits everything on one
   screen; the line under the title names the focused button and its state;
@@ -1267,7 +1267,7 @@ the card closes it. It has three layouts, which **L2** switches (below):
 | Pad | Keyboard | In Quick Settings |
 |-----|----------|-------------------|
 | D-pad | Arrow keys | Move between the buttons. On the List, Left / Right adjust the focused slider or mode row |
-| A | Enter | Switch, open, or step a mode row to its next value. On a Tiles or Compact slider: start adjusting it — Left / Right then move the level, and **A** or **B** stop |
+| A | Enter | Switch, open, or step a mode row to its next value (Sleep timer: Off → 15 → 30 → 60 min, arming or cancelling it). On a Tiles or Compact slider: start adjusting it — Left / Right then move the level, and **A** or **B** stop |
 | L1 / R1 | PgUp / PgDn | ±5 on a focused slider; on Tiles and Compact the previous / next value of a focused mode row (and nothing elsewhere, so a run of presses never lands on a setting and changes it); on the List, five rows back / forward |
 | L2 | Q or Home | [Edit Quick Settings](#edit-quick-settings) |
 | R2 | End | The last button |

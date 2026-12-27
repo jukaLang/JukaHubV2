@@ -2222,7 +2222,11 @@ func wifiReconnect() (wifiJoinResult, error) {
 // only refuses when the name is not actually saved.
 func wifiForget(ssid string) error {
 	if winWifiActive() {
-		return winWifiForget(ssid)
+		if err := winWifiForget(ssid); err != nil {
+			return err
+		}
+		preferredWifiForget(ssid)
+		return nil
 	}
 	if hotspotHoldsRadio() {
 		return errors.New(wifiUnavailableReason())
@@ -2254,6 +2258,7 @@ func wifiForget(ssid string) error {
 	if st, err := wifiReadStatus(); err == nil && st.SSID == ssid {
 		_, _ = wifiWPA("disconnect")
 	}
+	preferredWifiForget(ssid)
 	return nil
 }
 

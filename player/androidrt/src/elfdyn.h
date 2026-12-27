@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* elfdyn.h — a small, allocation-free ELF64 dynamic-section reader.
  *
  * AndroidRT reads every bionic library twice: once as a *file* (before

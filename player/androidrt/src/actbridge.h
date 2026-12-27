@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* actbridge.h — the subset of the Android NDK ABI AndroidRT implements,
  * plus the runner↔shim bridge declared here once for both sides.
  *

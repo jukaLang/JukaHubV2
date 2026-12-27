@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* inflate.c — see inflate.h.
  *
  * A direct implementation of RFC 1951 in the shape puff.c (zlib's reference

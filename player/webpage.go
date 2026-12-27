@@ -1269,6 +1269,10 @@ type webBlock struct {
 	ImageSrc string
 	ImageW   float64
 	ImageH   float64
+	// Icon is a mask-image icon box (webpage_icons.go): an empty inline-block
+	// span whose background colour is cut to the icon's shape by its mask
+	// stack, painted through the image box like a replaced element.
+	Icon *webIconPaint
 	// ImageLazy marks an <img loading="lazy">: it is not fetched during the
 	// page's initial image pass and is fetched on demand when it scrolls into
 	// view, so a long page does not download pictures the reader never sees.
@@ -13548,6 +13552,13 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 	if webVoidElement(name) {
 		return
 	}
+	if !p.inHead && webIconStyle(&style) {
+		p.addIconElement(style)
+		if selfClose {
+			p.endTag(name)
+		}
+		return
+	}
 	if name == "ul" || name == "ol" {
 		state := webListState{ordered: name == "ol"}
 		if style.DisplayInline && !p.flexItemBlockifies() {
@@ -15121,6 +15132,14 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	}
 	parentHeight := p.webContainingBlockHeight(el)
 	applyWebDecls(&st, merged)
+	// A table cell does not inherit a <center> parent's -webkit-center text
+	// alignment: the page centres the table, not the words inside its cells.
+	// A cell that sets its own text-align (CSS or the align attribute) keeps it.
+	if role := webTableRoleFor(el.tag, st.Display); role == webTableRoleCell && st.CenterBlocks {
+		if _, own := merged["text-align"]; !own {
+			st.Align, st.CenterBlocks = 0, false
+		}
+	}
 	p.applyWebFontFamily(&st, merged)
 	webResolvePercentageHeights(&st, merged, parentHeight)
 	// `inherit` on an inherited property is the parent's value even where the

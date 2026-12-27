@@ -11,14 +11,17 @@ shows the system's icon, its name, how many games it has, a cover meter and the
 first cover it has (the console's name in pixel letters until one is on the
 card). **A** — or a click — opens a console's page: its games (as a list, 3D
 shelf or cover column) beside a large preview of the highlighted game's box art
-or video snap. **B** goes back to the consoles, and **B** on the consoles
+or video snap. The console page's status line adds the total time recorded for
+that console's games (for example `Played 34h 10m`) when any game has play
+time. **B** goes back to the consoles, and **B** on the consoles
 closes the library.
 
 ### Game page
 
 **A** on a game opens its page rather than starting it. The page leads with the
 game's own art, the developer's description, a graph of the last two weeks'
-play, the playtime total and when it was last played, its RetroAchievements
+play, the playtime total with the last session's length (`Played 1h 30m · Last
+session 45m`) and when it was last played, its RetroAchievements
 progress and its local milestones, and the save states with their screenshots.
 The first three actions are **Play**, **Resume** and **Options**; then **More**
 (manual, guide, controls, saves, Game Lab), **Favorite**, **Tags**, **Rate**,
@@ -1534,6 +1537,11 @@ cover* above):
   JukaHub is back. **Unavailable** says why instead of guessing.
 - **Show hidden** — reveal the games and consoles hidden from the library;
   turn it off to tuck them away again.
+- **Hide from recents** — keep this game out of Home's Continue card, Home's
+  Recent tab, the library's Continue row and the game switcher, even after it
+  is played again. Its saves, states and play time stay, and it still starts
+  from the library. Stored as `hide_from_recents` in `data/game-options.json`
+  (off by default). **A** and **Left/Right** switch it on and off.
 
 **Select → Hidden games and consoles…** opens the Hidden items manager when
 anything is hidden: one sheet lists every hidden console and every hidden game

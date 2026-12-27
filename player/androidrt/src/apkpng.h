@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* apkpng.h — PNG images, decoded here rather than by a library.
  *
  * An APK's drawables are PNGs (bitmaps, nine-patch frames, icons) as often as

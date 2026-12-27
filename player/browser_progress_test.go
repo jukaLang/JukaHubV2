@@ -6,6 +6,7 @@ package main
 // card while a hero photograph crawls over Wi-Fi.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -69,6 +70,68 @@ func TestBrowsePublishesPageBeforeImages(t *testing.T) {
 	}
 	if got := imageRequests.Load(); got != 1 {
 		t.Fatalf("image pass ran %d times, want one", got)
+	}
+}
+
+// TestBrowsePicturePassOutlivesDownloadContext proves a page's pictures keep
+// arriving after its download context is canceled when the page result is
+// published. They run on the page-lifetime context carried beside the load
+// context, and stop only when a new page or leaving the Browser cancels it.
+func TestBrowsePicturePassOutlivesDownloadContext(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseImage := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseImage()
+	picture := pngBytes(t, 2, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<html><head><title>Slow picture</title></head><body>`+
+				`<img src="/slow.png" alt="A picture"><p>Body copy</p></body></html>`)
+		case "/slow.png":
+			close(started)
+			<-release
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(picture)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	parent := context.Background()
+	loadCtx, loadCancel := context.WithCancel(parent)
+	assetCtx, assetCancel := context.WithCancel(parent)
+	defer assetCancel()
+	navCtx := context.WithValue(loadCtx, browserAssetContextKey{}, assetCtx)
+	page := browseWebPageResult(browserNavigation{URL: srv.URL + "/", Context: navCtx}, webJSLoadGeneration(), func(browserPage) {})
+	if page.Doc == nil {
+		t.Fatal("page had no document")
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("picture pass never requested the slow picture")
+	}
+	// The download is over: this is what browserLoadNavigation does when the
+	// page result returns. The picture request already on the wire must finish.
+	loadCancel()
+	releaseImage()
+	key := srv.URL + "/slow.png"
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		page.Doc.imageMu.Lock()
+		_, have := page.Doc.Images[key]
+		page.Doc.imageMu.Unlock()
+		if have {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("picture was dropped when the page download context was canceled")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

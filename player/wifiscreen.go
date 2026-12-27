@@ -46,6 +46,8 @@ type wifiScrSheetKey struct {
 	saved     bool
 	armed     bool
 	metered   bool
+	preferred int // 1-based place in the preferred list, 0 when not preferred
+	preferAll int // length of the preferred list
 	busy      bool
 	detailsAt time.Time
 	diagAt    time.Time
@@ -817,6 +819,11 @@ func wifiScrDetailsText(n wifiNetwork, status wifiStatus, d wifiScrDetailsSample
 		} else {
 			b.WriteString("Metered:    No\n")
 		}
+		if rank := preferredWifiRank(n.SSID); rank > 0 {
+			b.WriteString("Preferred:  Yes — #" + strconv.Itoa(rank) + " of " + strconv.Itoa(len(preferredWifiOrder())) + " to join\n")
+		} else {
+			b.WriteString("Preferred:  No\n")
+		}
 	}
 	if active {
 		if used, ok := wifiSessionDataBytes(); ok {
@@ -922,6 +929,8 @@ func wifiScrSyncSheet() {
 			saved:     n.Saved,
 			armed:     wifiPanel.confirmForget == n.SSID,
 			metered:   meteredWifiIs(n.SSID),
+			preferred: preferredWifiRank(n.SSID),
+			preferAll: len(preferredWifiOrder()),
 			busy:      wifiPanel.busy,
 			detailsAt: d.at,
 			keys:      hintStampNow(),
@@ -962,20 +971,35 @@ func wifiScrSyncSheet() {
 		if key.metered {
 			meteredPill = "Mark unmetered"
 		}
+		var preferPills []toolsHubPill
+		if n.Saved {
+			label := "Prefer"
+			if key.preferred > 0 {
+				label = "Preferred"
+				preferPills = append(preferPills,
+					toolsHubPill{id: "preferup", label: "Move up"},
+					toolsHubPill{id: "preferdown", label: "Move down"})
+			}
+			preferPills = append([]toolsHubPill{{id: "prefer", label: label}}, preferPills...)
+		}
 		s.pills = s.pills[:0]
 		switch {
 		case key.active:
 			s.pills = append(s.pills,
 				toolsHubPill{id: "reconnect", label: "Reconnect", accent: true},
-				toolsHubPill{id: "disconnect", label: "Disconnect"},
+				toolsHubPill{id: "disconnect", label: "Disconnect"})
+			s.pills = append(s.pills, preferPills...)
+			s.pills = append(s.pills,
 				toolsHubPill{id: "metered", label: meteredPill},
 				toolsHubPill{id: "forget", label: forget, danger: true})
 		case n.Saved && ok:
+			s.pills = append(s.pills, toolsHubPill{id: "connect", label: "Connect", accent: true})
+			s.pills = append(s.pills, preferPills...)
 			s.pills = append(s.pills,
-				toolsHubPill{id: "connect", label: "Connect", accent: true},
 				toolsHubPill{id: "metered", label: meteredPill},
 				toolsHubPill{id: "forget", label: forget, danger: true})
 		case n.Saved:
+			s.pills = append(s.pills, preferPills...)
 			s.pills = append(s.pills,
 				toolsHubPill{id: "metered", label: meteredPill},
 				toolsHubPill{id: "forget", label: forget, danger: true})
@@ -1037,6 +1061,35 @@ func wifiScrSheetAction(action string) {
 	case "disconnect":
 		wifiScrCloseSheet()
 		wifiDisconnectSelected()
+	case "prefer":
+		ssid := wifiScr.sheetSSID
+		if ssid != "" {
+			if preferredWifiToggle(ssid) {
+				ShowToast(ssid+" is preferred — joined first when in range", ToastKindInfo)
+			} else {
+				ShowToast(ssid+" is no longer preferred", ToastKindInfo)
+			}
+			wifiKeeperKick()
+			wifiScr.sheetKey = wifiScrSheetKey{}
+			qsRefreshWiFiDetail()
+		}
+	case "preferup", "preferdown":
+		ssid := wifiScr.sheetSSID
+		if ssid != "" {
+			delta := -1
+			if action == "preferdown" {
+				delta = 1
+			}
+			if preferredWifiMove(ssid, delta) {
+				ShowToast(ssid+" is now #"+strconv.Itoa(preferredWifiRank(ssid))+" to join", ToastKindInfo)
+				wifiKeeperKick()
+				wifiScr.sheetKey = wifiScrSheetKey{}
+			} else if delta < 0 {
+				ShowToast(ssid+" is already first to join", ToastKindInfo)
+			} else {
+				ShowToast(ssid+" is already last to join", ToastKindInfo)
+			}
+		}
 	case "metered":
 		ssid := wifiScr.sheetSSID
 		if ssid != "" {

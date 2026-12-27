@@ -1213,6 +1213,9 @@ def stage_card(card: Path, app: Path, board: Path, stock_card: Path | None) -> d
     licenses = card / "Licenses"
     licenses.mkdir()
     shutil.copyfile(REPO / "LICENSE", licenses / "JukaHub-AGPL-3.0.txt")
+    shutil.copyfile(REPO / "NOTICE", licenses / "JukaHub-NOTICE.txt")
+    shutil.copyfile(REPO / "player" / "androidrt" / "LICENSE",
+                    licenses / "JukaHub-AndroidRT-LICENSE.txt")
     (card / "JukaHub-OS-README.txt").write_text(
         "JukaHub OS for the TrimUI Smart Pro\r\n\r\n"
         "This card boots the Smart Pro's own bootloader and kernel, copied from\r\n"

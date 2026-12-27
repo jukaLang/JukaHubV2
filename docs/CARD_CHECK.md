@@ -4,6 +4,10 @@ Is the SD card with your games healthy? **Tools → System → Card check** (or
 **Settings → About → Card check**) looks at the card that holds the games and
 writes a plain report. It is on the handheld only; a computer's drives have their own system's tools.
 
+At boot, when the storage holding JukaHub has under 256 MB free, JukaHub shows
+one warning toast naming the free space, so you know before a save or
+screenshot fails.
+
 It is new and **not yet checked on a TrimUI**: the device names, the kernel
 messages it looks for and the fsck programs it finds come from the Linux
 kernel and the file system specifications, not from a run on the handheld.

@@ -1474,10 +1474,11 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 		y += graphH
 	}
 	secs := playtimeGameSecondsFor(gmetaUI.game.System, gmetaUI.game.Title)
-	played := "Not played on this device yet"
-	if secs > 0 {
-		played = "Played " + formatPlaytime(secs)
+	lastSession := playtimeLastSessionSeconds(playtime.sessions, gmetaUI.game.System, gmetaUI.game.Title)
+	if secs <= 0 {
+		lastSession = 0
 	}
+	played := gmetaPlayedLine(secs, lastSession)
 	for _, it := range gameLib.recents {
 		if it.Path == gmetaUI.game.Path && !it.PlayedAt.IsZero() {
 			played += " · last played " + gmetaWhen(it.PlayedAt, time.Now())
@@ -1510,6 +1511,19 @@ func gmetaDrawInfo(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r sdl
 		}
 		x += 14 + tw + 16
 	}
+}
+
+// gmetaPlayedLine is the game page's play line: the total time and, when the
+// session log has one, how long the most recent session lasted. Pure.
+func gmetaPlayedLine(secs, lastSession int64) string {
+	if secs <= 0 {
+		return "Not played on this device yet"
+	}
+	line := "Played " + formatPlaytime(secs)
+	if lastSession > 0 {
+		line += " · Last session " + formatPlaytime(lastSession)
+	}
+	return line
 }
 
 // gmetaDrawPlayDays draws the page's playtime graph: one bar for each of the

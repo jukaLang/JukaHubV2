@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* gamerunner.c — GameMaker's libyoyo.so without its Java RunnerActivity.
  *
  * A GameMaker Android APK is a Java shell (com.yoyogames.runner.RunnerActivity)

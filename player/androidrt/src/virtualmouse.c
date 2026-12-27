@@ -1,3 +1,6 @@
+/* AndroidRT - proprietary to JukaLang / JukaHub.
+ * Licensed only under player/androidrt/LICENSE. Not open source.
+ */
 /* virtualmouse.c — see virtualmouse.h.
  *
  * The pointer is a touchscreen finger, not a mouse: Android apps answer the

@@ -27,7 +27,12 @@ package main
 //     audio still queued in the device. The queue is now cleared before the new
 //     sound's first buffer.
 //   - The two processes start at different speeds (a scaled picture opens
-//     slower), so the offset between them was whatever the race gave.
+//     slower), so the offset between them was whatever the race gave. A
+//     seeked stream or a slower URL can take seconds to show its first frame
+//     while the sound played on; the picture then began that far behind and,
+//     on a device that cannot decode faster than real time, never made it up.
+//     Now the sound's first buffer waits (briefly) for the picture's first
+//     frame, and the picture's first frame waits for the sound's first buffer.
 //
 // So the sound is the master clock: the picture waits for the sound's first
 // buffer (briefly), then shows frame n when the device has played n / fps
@@ -62,6 +67,9 @@ const (
 	avSyncSlewTau = 0.6
 	// avSyncAudioWait bounds how long the first frame waits for the sound.
 	avSyncAudioWait = 2 * time.Second
+	// avSyncVideoWait bounds how long the sound's first buffer waits for the
+	// picture's first frame (a picture that never comes must not silence it).
+	avSyncVideoWait = 4 * time.Second
 	// avSyncAudioStall is how long the device may take nothing before the
 	// picture stops following it (a stalled device must not freeze the video).
 	avSyncAudioStall = time.Second
@@ -94,6 +102,10 @@ type avSync struct {
 	// Set by the sound decoder.
 	audioStarted atomic.Bool // its first buffer is queued
 	audioDone    atomic.Bool // it ended (end of file, error, no sound)
+
+	// Set by the picture decoder.
+	videoStarted atomic.Bool // its first frame is in hand
+	videoDone    atomic.Bool // it ended (before or after its first frame)
 
 	// mark is the device clock's count where this session's sound begins
 	// (ClearVideoAudioQueueMark), stored before audioStarted is raised.
@@ -284,8 +296,21 @@ func avOutputDelay(chunk time.Duration) time.Duration {
 // awaitAudio holds the first frame until the sound has started, its decoder
 // gave up, or avSyncAudioWait passed.
 func (c *avSync) awaitAudio(ctx context.Context) {
-	deadline := time.Now().Add(avSyncAudioWait)
-	for !c.audioStarted.Load() && !c.audioDone.Load() && time.Now().Before(deadline) {
+	c.awaitFlag(ctx, &c.audioStarted, &c.audioDone, avSyncAudioWait)
+}
+
+// awaitVideo holds the sound's first buffer until the picture has its first
+// frame, its decoder gave up, or avSyncVideoWait passed, so the sound does not
+// play seconds ahead of a picture that is still opening.
+func (c *avSync) awaitVideo(ctx context.Context) {
+	c.awaitFlag(ctx, &c.videoStarted, &c.videoDone, avSyncVideoWait)
+}
+
+// awaitFlag waits for ready, gives up on failed or after limit, and returns at
+// once when ctx ended.
+func (c *avSync) awaitFlag(ctx context.Context, ready, failed *atomic.Bool, limit time.Duration) {
+	deadline := time.Now().Add(limit)
+	for !ready.Load() && !failed.Load() && time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return

@@ -208,6 +208,8 @@ type webImagePos struct {
 	// PointerEventsNone marks a picture taps pass through (pointer-events:
 	// none on it or on an ancestor).
 	PointerEventsNone bool
+	// Icon paints a mask-image icon box instead of a picture (webpage_icons.go).
+	Icon *webIconPaint
 }
 
 // webSrcsetTargetWidth is the design-pixel width a responsive image should
@@ -1729,7 +1731,9 @@ func (l *webLayouter) emitImageBox(b webBlock, box sdl.Rect) {
 			layout.Backgrounds[i].Inner = true
 		}
 	}()
-	if !b.Style.Invisible {
+	// An icon box fills its own box with its colour and mask, so it paints no
+	// surface of its own (webpage_icons.go).
+	if !b.Style.Invisible && b.Icon == nil {
 		l.emitBoxShadow(b.Style, box, radius, b.ZIndex)
 		if b.Style.HasBg {
 			layout.Backgrounds = append(layout.Backgrounds, webBackgroundPaint{
@@ -1760,6 +1764,13 @@ func (l *webLayouter) emitImageBox(b webBlock, box sdl.Rect) {
 			})
 		}
 	}
+	var icon *webIconPaint
+	if b.Icon != nil {
+		copy := *b.Icon
+		copy.Scale = scale
+		copy.Key = webIconCacheKey(&copy, box.W, box.H)
+		icon = &copy
+	}
 	layout.Images = append(layout.Images, webImagePos{
 		Key:               b.ImageSrc,
 		Rect:              box,
@@ -1772,6 +1783,7 @@ func (l *webLayouter) emitImageBox(b webBlock, box sdl.Rect) {
 		Opacity:           webPaintOpacity(b.Style),
 		Radius:            radius,
 		Boxes:             b.Boxes,
+		Icon:              icon,
 	})
 }
 
@@ -1800,6 +1812,10 @@ func htmlTagAttributeFloat(attrs, name string) float64 {
 // cache, and a missing image draws the same calm placeholder the layout
 // reserved a box for.
 func drawWebImage(r *sdl.Renderer, config *Config, doc *webDocument, im webImagePos, x, y int32) {
+	if im.Icon != nil {
+		webDrawIcon(r, config, doc, im, x, y)
+		return
+	}
 	rect := sdl.Rect{X: x, Y: y, W: im.Rect.W, H: im.Rect.H}
 	if rect.W <= 0 || rect.H <= 0 {
 		return

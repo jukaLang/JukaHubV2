@@ -1520,6 +1520,13 @@ func main() {
 					browserTextOpenerRepeat(e)
 					// F4 let go after a long hold sends the voice orb's clip.
 					voiceOrbKeyUp(e, config)
+					// Quick Settings' held A on a row with a Settings target:
+					// a short release does the row's normal action, a jump only
+					// clears the hold (qs_settings_jump.go).
+					qsHoldKeyUp(e)
+					// Game switcher: a short A release resumes, a hold already
+					// opened the game's page (gsw_hold.go).
+					gswHoldKeyUp(e, config)
 					// A Super key let go on its own opens JukaLinux's Start menu
 					// (jukalinux_input.go); a no-op while the desktop is down.
 					jlxKeyUp(e, config)
@@ -3800,6 +3807,17 @@ func main() {
 				// (recentswitch.go). After the control profile, so a press it
 				// rewrote is settled as what it became.
 				if e.Type == sdl.CONTROLLERBUTTONUP && recentStartRelease(e, config) {
+					continue
+				}
+				// Quick Settings' held A on a row with a Settings target: a
+				// short release does the row's normal action, a jump only
+				// clears the hold (qs_settings_jump.go).
+				if e.Type == sdl.CONTROLLERBUTTONUP && qsHoldPadRelease(e) {
+					continue
+				}
+				// Game switcher's held A on a card: a short release resumes the
+				// game, a hold opens its page (gsw_hold.go).
+				if e.Type == sdl.CONTROLLERBUTTONUP && gswHoldPadRelease(e, config) {
 					continue
 				}
 				if e.Type == sdl.CONTROLLERBUTTONDOWN && ambientHandleController(e) {

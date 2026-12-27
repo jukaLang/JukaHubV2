@@ -1019,6 +1019,8 @@ func setBuildSections() []setSection {
 				},
 				// The accent alone, over any theme (menucolour.go).
 				menuColourRow(),
+				// One press takes the accent from the Home wallpaper (wallpaper_accent.go).
+				matchWallpaperRow(),
 				// Palettes, the page / surface / text / ring colours over any
 				// theme, and Reset colours; A on each opens the RGB picker
 				// (colourpick_theme.go, colourpick.go).
@@ -1093,6 +1095,8 @@ func setBuildSections() []setSection {
 				},
 				// A GIF wallpaper plays unless this is off (gifwall.go).
 				wallpaperAnimateRow(),
+				// The Home clock widget's digital or analog face (home_clock_face.go).
+				homeClockFaceRow(),
 				// A theme brings the wallpaper made for it (themewallpapers.go).
 				themeWallpapersRow(),
 				// Glass or a picture as the device powers off (shutdownscreen.go).
@@ -2307,6 +2311,8 @@ func setBuildSections() []setSection {
 				},
 				// Its level, 3% under Auto (batterywarn.go).
 				batterySaveLevelRow(),
+				// One toast when charging passes 80% (chargereminder.go).
+				chargeReminderSettingsRow(),
 				// PPSSPP, DraStic, Flycast… at 3% and power off (sessionsafe.go).
 				sessionSafeSettingsRow(),
 				// Programs using the card closed, sync, read-only card (safepoweroff.go).
