@@ -59,7 +59,9 @@ func init() {
 			return
 		}
 	default:
-		if !coldStart() || startedBySelf() {
+		if startedBySelf() || sleepRestore(os.Args) ||
+			// The marker is claimed by every start, the boot's own included.
+			!(firstOfBoot(bootMarker, os.Getpid()) || coldStart()) {
 			status.stats.Why = "not a cold start"
 			close(loaded)
 			return
@@ -178,6 +180,31 @@ func coldStart() bool {
 	}
 	ticks, err := strconv.ParseUint(fields[startField], 10, 64)
 	return err == nil && ticks > 0 && ticks <= uint64(coldStartWithin/time.Second)*100
+}
+
+// bootMarker is on tmpfs on the handhelds, so it is gone at every boot.
+const bootMarker = "/tmp/jukahub-prefetch-boot"
+
+// firstOfBoot reports whether pid is the first JukaHub to start since the
+// marker was last cleared: opened from the menu ten minutes after power-on,
+// the executable is no more in memory than it was at the boot itself. The
+// process that made the marker stays the first across its own re-exec. A
+// marker that cannot be made reports false.
+func firstOfBoot(path string, pid int) bool {
+	me := strconv.Itoa(pid)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		data, ok := readList(path)
+		return ok && string(data) == me
+	}
+	_, werr := f.WriteString(me)
+	return f.Close() == nil && werr == nil
+}
+
+// sleepRestore reports whether this run is launch.sh putting back what a sleep
+// switched off: it draws nothing, and the start the list is for follows it.
+func sleepRestore(args []string) bool {
+	return len(args) > 1 && args[1] == "--sleep-restore"
 }
 
 // startedBySelf reports whether the parent process runs the same executable:

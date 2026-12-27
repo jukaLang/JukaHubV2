@@ -32,8 +32,9 @@
 // Nothing here can make a start fail: every error skips silently, all work is
 // on the goroutine, nothing runs under `go test`, and the reads are hints the
 // kernel may drop. JUKAHUB_BOOT_PREFETCH=0 (or a file named boot-prefetch.off
-// in the data folder) switches it off; =1 makes any start, not only one in
-// the first minute after the kernel booted, use the list.
+// in the data folder) switches it off; The list is used by the first start
+// since the device booted, and by any in the first minute after; =1 makes
+// every start use it.
 package bootprefetch
 
 import (
