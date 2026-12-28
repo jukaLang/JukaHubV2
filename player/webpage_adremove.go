@@ -243,6 +243,7 @@ func webInstagramMarkup(markup string) string {
 		markup = strings.ReplaceAll(markup, "</object>", "</div>")
 	}
 	markup = webInstagramMoveVerified(markup)
+	markup = webInstagramHomeArticle(markup)
 	if webIndexFold(markup, "<video") < 0 {
 		return markup
 	}
@@ -309,6 +310,36 @@ func webInstagramMarkup(markup string) string {
 	}
 	out.WriteString(markup[i:])
 	return out.String()
+}
+
+// webInstagramHomeArticle replaces the script-built home screen article with
+// a plain card that carries the same wordmark, headline, Open Instagram
+// button and Log in / or / sign up row. The page's own article is a stack of
+// utility boxes with fixed sizes and auto margins that the reader laid out
+// wider than the viewport; the card keeps the useful links and lets the home
+// sheet place it at the centre.
+func webInstagramHomeArticle(markup string) string {
+	lower := asciiLower(markup)
+	at := strings.Index(lower, "<article")
+	if at < 0 {
+		return markup
+	}
+	rel := strings.Index(lower[at:], "</article>")
+	if rel < 0 {
+		return markup
+	}
+	end := at + rel + len("</article>")
+	art := markup[at:end]
+	al := asciiLower(art)
+	if !strings.Contains(al, "open instagram") || !strings.Contains(al, "close friends") || !strings.Contains(al, `aria-label="instagram"`) {
+		return markup
+	}
+	card := `<article class="jh-ig-home">` +
+		`<div class="jh-ig-wordmark" role="img" aria-label="Instagram">Instagram</div>` +
+		`<h1>Share <span class="jh-ig-moments">everyday moments</span> with your close friends.</h1>` +
+		`<a class="jh-ig-open" href="/accounts/login/">Open Instagram</a>` +
+		`<div class="jh-ig-row"><a href="/accounts/login/">Log in</a><span>or</span><a href="/accounts/emailsignup/">sign up</a></div></article>`
+	return markup[:at] + card + markup[end:]
 }
 
 // walk reads the markup as webParser.walk does and decides every element at
@@ -1496,6 +1527,8 @@ func webReaderCleanCSS(pageURL string) string {
 			css += webInstagramCleanCSS
 			if strings.Contains(u.Path, "accounts/login") {
 				css += webInstagramLoginCleanCSS
+			} else if strings.Trim(u.Path, "/") == "" {
+				css += webInstagramHomeCleanCSS
 			}
 		}
 	}
@@ -1607,6 +1640,41 @@ div[style*="--x-maxHeight"] a div{display:block !important;width:100% !important
 div[style*="--x-maxHeight"] a span{display:inline !important;width:auto !important;max-width:none !important;flex:none !important;white-space:nowrap !important;word-break:normal !important;overflow-wrap:normal !important;overflow:visible !important;text-overflow:clip !important}
 `
 
+// webInstagramHomeCleanCSS lays out the logged-out Instagram home page as a
+// single centered card. Its script-built markup uses utility flex columns and
+// a max-width only the phone sheet sets; in the reader the article filled the
+// page, the logo sat at the left edge, the tagline ran on one line, the Open
+// Instagram button clipped its label, and Log in / or / sign up stacked.
+// webInstagramHomeArticle swaps that article for a plain card; this sheet
+// styles the card, centers the wordmark, tagline, full width pill button,
+// Log in / or / sign up row and the Meta footer under it.
+const webInstagramHomeCleanCSS = `
+html,body{background:#0a0a0a !important;color:#f5f5f5 !important}
+body div,main[role="main"]{background:#0a0a0a !important;background-color:#0a0a0a !important}
+main[role="main"]{display:block !important;width:100% !important}
+main[role="main"] > nav{display:flex !important;flex-direction:row !important;justify-content:center !important;align-items:center !important;width:100% !important;position:static !important;padding:14px 0 430px 0 !important;margin:0 !important}
+main[role="main"] > nav select{display:none !important}
+main[role="main"] > nav span{font-size:14px !important;line-height:16px !important;color:#f5f5f5 !important}
+main[role="main"] > nav svg{display:none !important}
+main[role="main"] > nav > span{display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:4px !important;width:auto !important;min-width:0 !important;flex:none !important;position:relative !important}
+main[role="main"] > nav > span > div{display:inline-flex !important;align-items:center !important;justify-content:flex-start !important;width:auto !important;min-width:0 !important;flex:none !important;gap:4px !important;margin:0 !important;padding:0 !important}
+main[role="main"] > nav > span > div > span{display:inline-flex !important;align-items:center !important;transform:none !important}
+main[role="main"] > nav > span{display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:2px !important;width:auto !important;min-width:0 !important;max-width:none !important;flex:0 0 auto !important;margin:0 !important;padding:0 !important;position:static !important}
+main[role="main"] > nav > span > div{display:inline-flex !important;align-items:center !important;justify-content:center !important;gap:2px !important;width:auto !important;min-width:0 !important;max-width:none !important;flex:0 0 auto !important;margin:0 !important;padding:0 !important;position:static !important}
+main[role="main"] > nav > span > div > div{display:inline-flex !important;align-items:center !important;justify-content:center !important;width:auto !important;min-width:0 !important;max-width:none !important;flex:0 0 auto !important;margin:0 !important;padding:0 !important;position:static !important}
+main[role="main"] > nav > span > div > div > span{display:inline-flex !important;align-items:center !important;transform:none !important}
+main[role="main"] > article.jh-ig-home{display:block !important;width:350px !important;max-width:100% !important;margin:0 auto !important;padding:32px 24px 28px 24px !important;border:1px solid #262626 !important;border-radius:4px !important;background:#0a0a0a !important;background-color:#0a0a0a !important;box-sizing:border-box !important;text-align:center !important}
+main[role="main"] > article.jh-ig-home div.jh-ig-wordmark{display:block !important;width:auto !important;margin:0 auto 22px auto !important;padding:0 !important;color:#f5f5f5 !important;font-family:"Segoe UI",Arial,Helvetica,sans-serif !important;font-size:27px !important;line-height:30px !important;font-weight:700 !important;font-style:italic !important;letter-spacing:-0.8px !important;text-align:center !important;background:transparent !important;border:0 !important}
+main[role="main"] > article.jh-ig-home h1{display:block !important;width:100% !important;margin:0 0 24px 0 !important;padding:0 !important;color:#f5f5f5 !important;font-size:19px !important;line-height:24px !important;font-weight:400 !important;text-align:center !important}
+main[role="main"] > article.jh-ig-home .jh-ig-moments{color:#e1306c !important}
+main[role="main"] > article.jh-ig-home a.jh-ig-open{display:flex !important;width:100% !important;min-height:44px !important;align-items:center !important;justify-content:center !important;margin:0 0 14px 0 !important;padding:10px 16px !important;background:#4f5bd5 !important;color:#ffffff !important;border-radius:10px !important;font-size:14px !important;font-weight:600 !important;text-align:center !important;text-decoration:none !important;box-sizing:border-box !important}
+main[role="main"] > article.jh-ig-home div.jh-ig-row{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important;justify-content:center !important;align-items:center !important;gap:6px !important;width:100% !important;margin:0 !important;padding:0 !important}
+main[role="main"] > article.jh-ig-home div.jh-ig-row a{display:inline !important;width:auto !important;margin:0 !important;padding:0 !important;color:#4f7cff !important;font-size:14px !important;line-height:18px !important;font-weight:400 !important;text-decoration:none !important}
+main[role="main"] > article.jh-ig-home div.jh-ig-row span{display:inline !important;width:auto !important;margin:0 !important;padding:0 !important;color:#a8a8a8 !important;font-size:14px !important;line-height:18px !important;font-weight:400 !important}
+main[role="main"] > div{margin-top:40px !important;padding:16px 0 24px 0 !important;text-align:center !important}
+main[role="main"] > div img{display:block !important;margin:0 auto !important;width:auto !important;height:26px !important;object-fit:contain !important}
+`
+
 // webInstagramLoginCleanCSS repairs the sign-in form's nested Bloks boxes.
 // The reader's flex layout fixes a definite button height to the text row, and
 // the field wrapper's padding is painted outside its flow height, so the two
@@ -1668,11 +1736,10 @@ const webFacebookCleanCSS = `
 ._55wr{padding:12px 8px !important}
 #locale-selector{text-align:center !important}
 #locale-selector a[href^="/language/"]{display:none !important}
-._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}
-._4g34 a[href^="/login"]{display:inline-block !important}
-._4g34 a[href^="/login"]::before{content:"facebook" !important;color:#1877f2 !important;font-size:32px !important;font-weight:700 !important;line-height:1.1 !important}
-[data-nosnippet]{display:none !important}
-div[style*="height: 0px"][style*="visibility: hidden"]{display:none !important}
+._4g34 img[alt="facebook"]{display:block !important;height:37px !important;width:auto !important;margin:0 auto !important;object-fit:contain !important}
+._96qv ._96qw{margin:0 5px !important}
+span[data-nosnippet]{display:none !important}
+div[style*="height: 0px"][style*="visibility: hidden"],div[style*="height:0px"][style*="visibility:hidden"],div[style*="height:0px"]{display:none !important}
 img[alt=""][style*="mask-image"]{display:none !important}
 #screen-root,#screen-root *{pointer-events:auto !important}
 #screen-root [data-mcomponent="MScreen"]{width:100% !important;height:auto !important;min-height:0 !important}

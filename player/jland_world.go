@@ -42,6 +42,26 @@ const (
 	jlandDiamond
 	jlandSnow
 	jlandBedrock
+	jlandMossy
+	jlandSandstone
+	jlandGravel
+	jlandIce
+	jlandLamp
+	jlandBookshelf
+	jlandLadder
+	jlandChest
+	jlandFlower
+	jlandCactus
+	jlandStoneBrick
+	jlandDungeonBrick
+	jlandPillar
+	jlandDoor
+	jlandFence
+	jlandCarpet
+	jlandCrate
+	jlandTNT
+	jlandBounce
+	jlandCloud
 	jlandTileCount
 )
 
@@ -53,8 +73,12 @@ type jlandTileDef struct {
 	Solid     bool
 	Breakable bool
 	Replace   bool
-	Light     float64
-	Ore       int // 1..4 indexes jlandStats.Ores; 0 = not an ore
+	Loot      bool    // a treasure chest: breakable, but not a building block
+	Climb     bool    // a player inside it can climb up
+	Slippery  bool    // walking on it slides
+	Bounce    bool    // landing on it springs the player high
+	Light     float64 // how far it lights the dark around it
+	Ore       int     // 1..4 indexes jlandStats.Ores; 0 = not an ore
 }
 
 // jlandTiles is the tile table. Tree trunks and leaves are scenery the player
@@ -79,8 +103,28 @@ var jlandTiles = [jlandTileCount]jlandTileDef{
 	jlandIron:    {Name: "Iron", Solid: true, Breakable: true, Ore: 2},
 	jlandGold:    {Name: "Gold", Solid: true, Breakable: true, Ore: 3},
 	jlandDiamond: {Name: "Diamond", Solid: true, Breakable: true, Ore: 4},
-	jlandSnow:    {Name: "Snow", Solid: true, Breakable: true},
-	jlandBedrock: {Name: "Bedrock", Solid: true},
+	jlandSnow:      {Name: "Snow", Solid: true, Breakable: true},
+	jlandBedrock:   {Name: "Bedrock", Solid: true},
+	jlandMossy:     {Name: "Mossy Cobble", Solid: true, Breakable: true},
+	jlandSandstone: {Name: "Sandstone", Solid: true, Breakable: true},
+	jlandGravel:    {Name: "Gravel", Solid: true, Breakable: true},
+	jlandIce:       {Name: "Ice", Solid: true, Breakable: true, Slippery: true},
+	jlandLamp:      {Name: "Lamp", Solid: true, Breakable: true, Light: 9},
+	jlandBookshelf: {Name: "Bookshelf", Solid: true, Breakable: true},
+	jlandLadder:    {Name: "Ladder", Breakable: true, Climb: true},
+	jlandChest:     {Name: "Chest", Loot: true},
+	jlandFlower:    {Name: "Flower", Breakable: true},
+		jlandCactus:     {Name: "Cactus", Solid: true, Breakable: true},
+	jlandStoneBrick:   {Name: "Stone Bricks", Solid: true, Breakable: true},
+	jlandDungeonBrick: {Name: "Dungeon Brick", Solid: true, Breakable: true},
+	jlandPillar:       {Name: "Pillar", Solid: true, Breakable: true},
+	jlandDoor:         {Name: "Wood Door", Breakable: true},
+	jlandFence:        {Name: "Fence", Breakable: true},
+	jlandCarpet:       {Name: "Carpet", Breakable: true},
+	jlandCrate:        {Name: "Crate", Solid: true, Breakable: true},
+	jlandTNT:          {Name: "TNT", Solid: true, Breakable: true},
+	jlandBounce:       {Name: "Bounce Block", Solid: true, Breakable: true, Bounce: true},
+	jlandCloud:        {Name: "Cloud", Breakable: true},
 }
 
 // jlandDef returns a tile's definition; a value no tile has (a damaged save)
@@ -111,6 +155,10 @@ var jlandPaletteTiles = [...]jlandTile{
 	jlandGrass, jlandDirt, jlandStone, jlandCobble, jlandSand, jlandSnow,
 	jlandPlanks, jlandLog, jlandTrunk, jlandLeaves, jlandBrick, jlandGlass, jlandTorch,
 	jlandCoal, jlandIron, jlandGold, jlandDiamond,
+	jlandMossy, jlandSandstone, jlandGravel, jlandIce, jlandLamp, jlandBookshelf, jlandLadder,
+	jlandFlower, jlandCactus, jlandStoneBrick, jlandDungeonBrick, jlandPillar,
+	jlandDoor, jlandFence, jlandCarpet, jlandCrate, jlandTNT,
+	jlandBounce, jlandCloud,
 }
 
 // jlandValidBlock reports whether t is a block that can sit in a hotbar slot:
@@ -119,7 +167,7 @@ func jlandValidBlock(t jlandTile) bool {
 	if int(t) <= int(jlandAir) || int(t) >= int(jlandTileCount) {
 		return false
 	}
-	return t != jlandWater && t != jlandBedrock
+	return t != jlandWater && t != jlandBedrock && !jlandDef(t).Loot
 }
 
 // jlandOreNames names the four ore counters in the order jlandStats.Ores keeps
@@ -144,7 +192,11 @@ const (
 	// jlandJumpSpeed clears a little over two tiles, so a two-high ledge can be
 	// climbed without building a step.
 	jlandJumpSpeed = 13.2
+	// jlandBounceSpeed clears about five tiles from a Bounce Block.
+	jlandBounceSpeed = 19.5
 	jlandSwimSpeed = 5.5
+	// jlandClimbSpeed is how fast a player climbs a ladder while holding jump.
+	jlandClimbSpeed = 4.6
 	// jlandReach is how far (tile centre to the player's middle) a block can be
 	// broken or placed.
 	jlandReach = 4.6
@@ -153,6 +205,8 @@ const (
 	jlandEps  = 1e-6
 	// jlandDayLength is one day and night, in seconds of play.
 	jlandDayLength = 600.0
+	// jlandMaxHearts is how many knocks a player can take before fainting.
+	jlandMaxHearts = 5
 )
 
 // ── World ────────────────────────────────────────────────────────────────
@@ -197,10 +251,16 @@ func (w *jlandWorld) set(x, y int, t jlandTile) bool {
 	return true
 }
 
-// firstSolid is the first solid row of a column from the top (H when the
+// firstSolid is the first solid row at or below the ground line (H when the
 // column is open all the way down, which the bedrock floor never allows).
+// Structures above the ground — a roof, a tower, a sky island — are ignored,
+// so they do not cast a dark stripe over the ground below them.
 func (w *jlandWorld) firstSolid(x int) int {
-	for y := 0; y < w.H; y++ {
+	y0 := 0
+	if len(w.Surface) == w.W && w.Surface[x] > 0 {
+		y0 = w.Surface[x]
+	}
+	for y := y0; y < w.H; y++ {
 		if jlandDef(w.Tiles[y*w.W+x]).Solid {
 			return y
 		}
@@ -280,6 +340,19 @@ func (w *jlandWorld) boxTouches(x, y float64, t jlandTile) bool {
 	return false
 }
 
+// boxTouchesClimb reports whether that box overlaps a cell a player can climb.
+func (w *jlandWorld) boxTouchesClimb(x, y float64) bool {
+	x0, y0, x1, y1 := jlandBoxRange(x-jlandPlayerW/2, y-jlandPlayerH, x+jlandPlayerW/2, y)
+	for ty := y0; ty <= y1; ty++ {
+		for tx := x0; tx <= x1; tx++ {
+			if jlandDef(w.at(tx, ty)).Climb {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // spawnPoint is where a player starts: on dry ground as close to the middle of
 // the world as there is room to stand.
 func (w *jlandWorld) spawnPoint() (float64, float64) {
@@ -290,7 +363,7 @@ func (w *jlandWorld) spawnPoint() (float64, float64) {
 				continue
 			}
 			y := w.firstSolid(x)
-			if y <= 2 || y >= w.H-1 || w.at(x, y-1) == jlandWater {
+			if y <= 2 || y >= w.H-1 || y < w.Surface[x] || w.at(x, y-1) == jlandWater || jlandDef(w.at(x, y-1)).Climb {
 				continue
 			}
 			px := float64(x) + 0.5
@@ -391,6 +464,8 @@ func jlandGenerate(seed int64, width, height int) *jlandWorld {
 				t = jlandGrass
 			case depth < dirtDepth && desert:
 				t = jlandSand
+			case desert && depth < dirtDepth+3:
+				t = jlandSandstone
 			case depth < dirtDepth:
 				t = jlandDirt
 			default:
@@ -454,20 +529,64 @@ func jlandGenerate(seed int64, width, height int) *jlandWorld {
 		}
 	}
 
+	// Gravel: small pockets scattered through the stone.
+	for i := 0; i < width/6; i++ {
+		x := 1 + rng.Intn(width-2)
+		room := height - w.Surface[x] - 6
+		if room < 1 {
+			continue
+		}
+		y := w.Surface[x] + 4 + rng.Intn(room)
+		if w.Tiles[y*width+x] == jlandStone {
+			w.vein(rng, x, y, jlandGravel)
+		}
+	}
+
+	// Mossy cobble: stone that a cave opened to the air, a few rows under the
+	// surface, wears moss.
+	for y := 2; y < height-1; y++ {
+		for x := 1; x < width-1; x++ {
+			if w.Tiles[y*width+x] != jlandStone {
+				continue
+			}
+			depth := y - w.Surface[x]
+			if depth < 3 || depth > 20 {
+				continue
+			}
+			if w.Tiles[(y-1)*width+x] != jlandAir && w.Tiles[(y+1)*width+x] != jlandAir &&
+				w.Tiles[y*width+x-1] != jlandAir && w.Tiles[y*width+x+1] != jlandAir {
+				continue
+			}
+			if rng.Float64() < 0.35 {
+				w.Tiles[y*width+x] = jlandMossy
+			}
+		}
+	}
+
 	// Lakes: every valley that dips below the sea line fills with water and
-	// gets a sandy bed.
+	// gets a sandy bed, with gravel here and there. A cold stretch (the same
+	// biome noise that makes snowy peaks) freezes the top of its lake into ice.
 	for x := 0; x < width; x++ {
 		s := w.Surface[x]
 		if s <= seaLevel {
 			continue
 		}
+		cold := biome.at(float64(x)) < -0.35
 		for y := seaLevel; y < s; y++ {
+			if cold && y == seaLevel {
+				w.Tiles[y*width+x] = jlandIce
+				continue
+			}
 			w.Tiles[y*width+x] = jlandWater
 		}
 		for y := s; y < s+3 && y < height-1; y++ {
 			switch w.Tiles[y*width+x] {
 			case jlandGrass, jlandDirt, jlandSnow:
-				w.Tiles[y*width+x] = jlandSand
+				if y == s+1 && x%3 == 0 {
+					w.Tiles[y*width+x] = jlandGravel
+				} else {
+					w.Tiles[y*width+x] = jlandSand
+				}
 			}
 		}
 	}
@@ -510,8 +629,451 @@ func jlandGenerate(seed int64, width, height int) *jlandWorld {
 		last = x
 	}
 
+	// Cacti on desert sand and flowers on grass.
+	for x := 3; x < width-3; x++ {
+		s := w.Surface[x]
+		if biome.at(float64(x)) > 0.45 && w.Tiles[s*width+x] == jlandSand && w.Tiles[(s-1)*width+x] == jlandAir {
+			if rng.Float64() < 0.2 {
+				h := 1 + rng.Intn(2)
+				if s-h-1 >= 1 {
+					for i := 1; i <= h; i++ {
+						w.Tiles[(s-i)*width+x] = jlandCactus
+					}
+				}
+			}
+		}
+	}
+	for x := 2; x < width-2; x++ {
+		s := w.Surface[x]
+		if w.Tiles[s*width+x] == jlandGrass && s-1 >= 1 && w.Tiles[(s-1)*width+x] == jlandAir && rng.Float64() < 0.14 {
+			w.Tiles[(s-1)*width+x] = jlandFlower
+		}
+	}
+
+	// Landmarks and treasure: cabins on the surface, dungeons below ground and
+	// chests in the caves.
+	w.placeCabins(rng)
+	w.placeDungeons(rng)
+	w.placeCaveChests(rng)
+	w.placeSkyIslands(rng)
+
 	w.rebuildSky()
 	return w
+}
+
+// placeCabins puts up to three small cabins on flat grass: planks walls, a
+// brick roof, a door on the right, a chest inside, bookshelves on the wall
+// and a lamp under the roof. Each one is a landmark to find while walking.
+func (w *jlandWorld) placeCabins(rng *rand.Rand) {
+	var cand []int
+	for x := 9; x < w.W-9; x++ {
+		s := w.Surface[x]
+		if s < 12 || s > w.H-10 {
+			continue
+		}
+		ok := true
+		for dx := -3; dx <= 3; dx++ {
+			sd := w.Surface[x+dx]
+			if w.Tiles[sd*w.W+x+dx] != jlandGrass || sd < s-1 || sd > s+1 {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			for dx := -3; dx <= 3 && ok; dx++ {
+				for dy := 1; dy <= 6; dy++ {
+					t := w.Tiles[(s-dy)*w.W+x+dx]
+					if t == jlandWater || t == jlandIce {
+						ok = false
+						break
+					}
+				}
+			}
+		}
+		if ok {
+			cand = append(cand, x)
+		}
+	}
+	rng.Shuffle(len(cand), func(i, j int) { cand[i], cand[j] = cand[j], cand[i] })
+	var placed []int
+	for _, x := range cand {
+		if len(placed) >= 3 {
+			break
+		}
+		near := false
+		for _, px := range placed {
+			d := x - px
+			if d < 0 {
+				d = -d
+			}
+			if d < 30 {
+				near = true
+				break
+			}
+		}
+		if near {
+			continue
+		}
+		s := w.Surface[x]
+		for dx := -3; dx <= 3; dx++ {
+			for dy := 1; dy <= 9; dy++ {
+				if s-dy >= 1 {
+					w.Tiles[(s-dy)*w.W+x+dx] = jlandAir
+				}
+			}
+			// Level the pad so the whole cabin stands on row s.
+			w.Tiles[s*w.W+x+dx] = jlandGrass
+			w.Surface[x+dx] = s
+		}
+		for dy := 1; dy <= 4; dy++ {
+			w.Tiles[(s-dy)*w.W+x-3] = jlandPlanks
+			w.Tiles[(s-dy)*w.W+x+3] = jlandPlanks
+		}
+		for dx := -3; dx <= 3; dx++ {
+			w.Tiles[(s-5)*w.W+x+dx] = jlandBrick
+		}
+		// The door on the right wall, two cells high.
+		w.Tiles[(s-1)*w.W+x+3] = jlandAir
+		w.Tiles[(s-2)*w.W+x+3] = jlandAir
+		// Inside: the chest on the floor, bookshelves up on the wall, a lamp
+		// under the roof.
+		w.Tiles[(s-1)*w.W+x-2] = jlandChest
+		w.Tiles[(s-3)*w.W+x+1] = jlandBookshelf
+		w.Tiles[(s-3)*w.W+x+2] = jlandBookshelf
+		w.Tiles[(s-4)*w.W+x-1] = jlandLamp
+		placed = append(placed, x)
+	}
+}
+
+// placeDungeons puts up to two hidden dungeons under the surface. Each has a
+// brick arch on the grass, a ladder shaft down through the rock, a main hall,
+// two side rooms linked by short corridors, lamps and torches, and three
+// chests: one in each side room and one in the hall.
+func (w *jlandWorld) placeDungeons(rng *rand.Rand) {
+	if w.W < 60 || w.H < 40 {
+		return
+	}
+	var placed []int
+	for attempt := 0; attempt < 240 && len(placed) < 2; attempt++ {
+		ex := 21 + rng.Intn(w.W-42)
+		s := w.Surface[ex]
+		if s < 10 || s+17 >= w.H-2 {
+			continue
+		}
+		ok := true
+		for dx := -2; dx <= 2 && ok; dx++ {
+			sd := w.Surface[ex+dx]
+			if sd < s-1 || sd > s+1 {
+				ok = false
+				break
+			}
+			tt := w.Tiles[sd*w.W+ex+dx]
+			if tt != jlandGrass && tt != jlandSand && tt != jlandSnow {
+				ok = false
+				break
+			}
+			for dy := 1; dy <= 6; dy++ {
+				t := w.Tiles[(s-dy)*w.W+ex+dx]
+				if t == jlandWater || t == jlandIce {
+					ok = false
+					break
+				}
+			}
+		}
+		if ok {
+			for dx := -3; dx <= 3 && ok; dx++ {
+				for dy := 1; dy <= 5; dy++ {
+					switch w.at(ex+dx, s-dy) {
+					case jlandWater, jlandIce, jlandPlanks, jlandBrick, jlandBookshelf, jlandChest, jlandLamp:
+						ok = false
+					}
+					if !ok {
+						break
+					}
+				}
+			}
+		}
+		for _, px := range placed {
+			if ex-px < 44 && px-ex < 44 {
+				ok = false
+				break
+			}
+		}
+		if !ok || !w.buildDungeon(rng, ex, s) {
+			continue
+		}
+		placed = append(placed, ex)
+	}
+}
+
+// buildDungeon carves one dungeon whose entrance ladder is at column ex, on
+// ground row s. It answers false when the rooms would not fit.
+func (w *jlandWorld) buildDungeon(rng *rand.Rand, ex, s int) bool {
+	y0 := s + 9 + rng.Intn(2)
+	y1 := y0 + 4
+	if y1+2 >= w.H-2 {
+		return false
+	}
+	put := func(x, y int, t jlandTile) {
+		if x >= 0 && y >= 0 && x < w.W && y < w.H {
+			w.Tiles[y*w.W+x] = t
+		}
+	}
+	top := w.Tiles[s*w.W+ex]
+	for dx := -2; dx <= 2; dx++ {
+		for dy := 1; dy <= 9; dy++ {
+			if s-dy >= 1 {
+				put(ex+dx, s-dy, jlandAir)
+			}
+		}
+		put(ex+dx, s, top)
+		w.Surface[ex+dx] = s
+	}
+
+	room := func(x0, x1, ry0, ry1 int) {
+		for y := ry0 - 1; y <= ry1+1; y++ {
+			for x := x0 - 1; x <= x1+1; x++ {
+				t := jlandDungeonBrick
+				if x >= x0 && x <= x1 && y >= ry0 && y <= ry1 {
+					t = jlandAir
+				}
+				put(x, y, t)
+			}
+		}
+	}
+	room(ex-6, ex+6, y0, y1)
+	room(ex-16, ex-11, y1-3, y1)
+	room(ex+11, ex+16, y1-3, y1)
+
+	corridor := func(xl, xr int) {
+		for x := xl - 1; x <= xr+1; x++ {
+			put(x, y1+1, jlandDungeonBrick)
+			put(x, y1-2, jlandDungeonBrick)
+		}
+		for x := xl; x <= xr; x++ {
+			put(x, y1-1, jlandAir)
+			put(x, y1, jlandAir)
+		}
+		for _, wx := range [2]int{xl - 1, xr + 1} {
+			put(wx, y1-1, jlandAir)
+			put(wx, y1, jlandAir)
+		}
+	}
+	corridor(ex-9, ex-8)
+	corridor(ex+8, ex+9)
+
+	// The ladder shaft: open at the surface, lined with brick below it and
+	// running down the middle of the main hall to its floor.
+	for y := s; y <= y1; y++ {
+		put(ex, y, jlandLadder)
+	}
+	for y := s + 1; y < y0-1; y++ {
+		put(ex-1, y, jlandDungeonBrick)
+		put(ex+1, y, jlandDungeonBrick)
+	}
+
+	// A small brick arch with a lamp marks the entrance on the surface.
+	for dy := 1; dy <= 5; dy++ {
+		for dx := -2; dx <= 2; dx++ {
+			put(ex+dx, s-dy, jlandAir)
+		}
+	}
+	put(ex-1, s-1, jlandDungeonBrick)
+	put(ex-1, s-2, jlandDungeonBrick)
+	put(ex+1, s-1, jlandDungeonBrick)
+	put(ex+1, s-2, jlandDungeonBrick)
+	put(ex-1, s-3, jlandDungeonBrick)
+	put(ex, s-3, jlandLamp)
+	put(ex+1, s-3, jlandDungeonBrick)
+
+	// Lamps hang from the hall ceiling, torches light the side rooms and the
+	// corridors, and the treasure waits at the far ends of the side rooms.
+	put(ex-4, y0-1, jlandLamp)
+	put(ex+4, y0-1, jlandLamp)
+	put(ex-9, y1, jlandTorch)
+	put(ex+9, y1, jlandTorch)
+	put(ex-15, y1, jlandTorch)
+	put(ex+15, y1, jlandTorch)
+	put(ex-16, y1, jlandChest)
+	put(ex+16, y1, jlandChest)
+	put(ex-4, y1, jlandChest)
+	put(ex-5, y1, jlandPillar)
+	put(ex+5, y1, jlandPillar)
+	return true
+}
+
+// placeCaveChests hides up to six chests on cave floors underground, so
+// exploring the caves and frozen lakes has a reward.
+func (w *jlandWorld) placeCaveChests(rng *rand.Rand) {
+	placed := 0
+	for attempt := 0; attempt < 240 && placed < 6; attempt++ {
+		x := 2 + rng.Intn(w.W-4)
+		s := w.Surface[x]
+		top := s + 5
+		bot := w.H - 5
+		if bot <= top {
+			continue
+		}
+		y := top + rng.Intn(bot-top)
+		floor := w.Tiles[y*w.W+x]
+		if floor != jlandStone && floor != jlandDirt && floor != jlandGravel {
+			continue
+		}
+		if w.Tiles[(y-1)*w.W+x] != jlandAir || w.Tiles[(y-2)*w.W+x] != jlandAir {
+			continue
+		}
+		near := false
+		for dy := -3; dy <= 3 && !near; dy++ {
+			for dx := -3; dx <= 3; dx++ {
+				if w.in(x+dx, y-1+dy) && w.at(x+dx, y-1+dy) == jlandChest {
+					near = true
+					break
+				}
+			}
+		}
+		if near {
+			continue
+		}
+		w.Tiles[(y-1)*w.W+x] = jlandChest
+		placed++
+	}
+}
+
+// placeSkyIslands puts up to two floating islands high above the hills. Each
+// is a grassy shelf on a dirt and cloud base with a chest, a lamp, flowers and
+// a ladder down to the ground, so a player can climb up without building.
+func (w *jlandWorld) placeSkyIslands(rng *rand.Rand) {
+	if w.W < 60 || w.H < 40 {
+		return
+	}
+	var placed []int
+	for attempt := 0; attempt < 180 && len(placed) < 2; attempt++ {
+		width := 9 + rng.Intn(5)
+		cx := 10 + rng.Intn(w.W-20)
+		x0, x1 := cx-width/2, cx+width/2
+		if x0 < 4 || x1 >= w.W-4 {
+			continue
+		}
+		ok := true
+		for _, px := range placed {
+			if cx-px < 44 && px-cx < 44 {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		highest := w.Surface[x0]
+		for x := x0; x <= x1; x++ {
+			if w.Surface[x] < highest {
+				highest = w.Surface[x]
+			}
+		}
+		yBottom := highest - (9 + rng.Intn(3))
+		y0 := yBottom - 2
+		if y0 < 6 {
+			continue
+		}
+		// Keep the sky box clear: trees go, but hills, water and builds stop
+		// the island from being placed here.
+		for y := y0 - 2; y <= yBottom+1 && ok; y++ {
+			for x := x0 - 1; x <= x1+1; x++ {
+				if !w.in(x, y) {
+					ok = false
+					break
+				}
+				switch w.Tiles[y*w.W+x] {
+				case jlandAir, jlandTrunk, jlandLeaves, jlandFlower, jlandCloud, jlandCactus:
+				default:
+					ok = false
+				}
+			}
+		}
+		if !ok {
+			continue
+		}
+		// A ladder near the middle goes from the ground through the island to
+		// one cell above its top, so the player can climb up and step off.
+		lx := -1
+		for _, off := range [5]int{0, -1, 1, -2, 2} {
+			c := cx + off
+			if c <= x0+1 || c >= x1-1 || w.Surface[c] <= y0+3 {
+				continue
+			}
+			clear := true
+			for y := w.Surface[c] - 1; y >= y0+3; y-- {
+				switch w.Tiles[y*w.W+c] {
+				case jlandAir, jlandTrunk, jlandLeaves, jlandFlower, jlandCloud:
+				default:
+					clear = false
+				}
+				if !clear {
+					break
+				}
+			}
+			if clear {
+				lx = c
+				break
+			}
+		}
+		if lx < 0 {
+			continue
+		}
+		put := func(x, y int, t jlandTile) {
+			if w.in(x, y) {
+				w.Tiles[y*w.W+x] = t
+			}
+		}
+		for y := y0 - 2; y <= yBottom+1; y++ {
+			for x := x0 - 1; x <= x1+1; x++ {
+				put(x, y, jlandAir)
+			}
+		}
+		// Grassy top, dirt core and a fluffy cloud bottom.
+		for x := x0; x <= x1; x++ {
+			put(x, y0+1, jlandDirt)
+		}
+		for x := x0 + 1; x <= x1-1; x++ {
+			put(x, y0, jlandGrass)
+			put(x, y0+2, jlandCloud)
+		}
+		put(x0, y0+1, jlandCloud)
+		put(x0, y0+2, jlandCloud)
+		put(x1, y0+1, jlandCloud)
+		put(x1, y0+2, jlandCloud)
+		// The ladder opens the island at its column and reaches the ground.
+		for y := y0 - 1; y < w.Surface[lx]; y++ {
+			put(lx, y, jlandLadder)
+		}
+		// Chest, lamp and flowers on top, clear of the ladder.
+		chestX := x0 + 2
+		if chestX == lx {
+			chestX = x1 - 2
+		}
+		put(chestX, y0-1, jlandChest)
+		lampX := x1 - 2
+		if lampX == lx || lampX == chestX {
+			lampX = x0 + 3
+		}
+		if lampX != lx && lampX != chestX && lampX > x0 && lampX < x1 {
+			put(lampX, y0-1, jlandLamp)
+		}
+		flowers := 0
+		for _, fx := range [4]int{x0 + 3, x1 - 3, x0 + 4, x1 - 4} {
+			if flowers >= 2 {
+				break
+			}
+			if fx <= x0 || fx >= x1 || fx == lx || fx == chestX || fx == lampX {
+				continue
+			}
+			if w.Tiles[(y0-1)*w.W+fx] == jlandAir {
+				put(fx, y0-1, jlandFlower)
+				flowers++
+			}
+		}
+		placed = append(placed, cx)
+	}
 }
 
 // carve hollows a disc of rock and dirt for a cave.
@@ -528,7 +1090,7 @@ func (w *jlandWorld) carve(cx, cy, r float64) {
 				continue
 			}
 			switch w.Tiles[y*w.W+x] {
-			case jlandDirt, jlandStone, jlandSand:
+			case jlandDirt, jlandStone, jlandSand, jlandSandstone:
 				w.Tiles[y*w.W+x] = jlandAir
 			}
 		}
@@ -557,6 +1119,7 @@ type jlandPlayer struct {
 	VX, VY    float64
 	OnGround  bool
 	InWater   bool
+	Bounced   bool
 	Facing    int
 	Lift      float64
 	WalkPhase float64
@@ -576,9 +1139,11 @@ type jlandControls struct {
 // jlandStats are the player's tallies. Ores counts the four ores found, in
 // jlandOreNames order.
 type jlandStats struct {
-	Mined  int
-	Placed int
-	Ores   [4]int
+	Mined    int
+	Placed   int
+	Ores     [4]int
+	Treasure int // chests opened
+	Slimes   int // slimes popped
 }
 
 // Aim modes: the arc around the player (pad Up/Down), an offset from the
@@ -613,6 +1178,7 @@ type jlandGame struct {
 	P       jlandPlayer
 	Seed    int64
 	Slot    int
+	Health  int
 	Hotbar  [jlandHotbarSlots]jlandTile
 	Aim     int
 	AimMode int
@@ -635,7 +1201,10 @@ func newJlandGame(seed int64) *jlandGame {
 		Seed:   seed,
 		Hotbar: jlandHotbar,
 		Aim:    jlandArcDefault,
-		Clock:  jlandDayLength * 0.08,
+		// A new world opens at the peak of sunrise, so the first morning is
+		// warm and the whole cycle is ahead.
+		Clock:  jlandDayLength * 0.94,
+		Health: jlandMaxHearts,
 	}
 	g.P.X, g.P.Y = g.World.spawnPoint()
 	g.P.Facing = 1
@@ -694,6 +1263,9 @@ func (g *jlandGame) adjustHistoryStats(ch jlandChange, forward bool) {
 	}
 	if broken {
 		g.Stats.Mined = max(0, g.Stats.Mined+sign)
+		if ch.From == jlandChest {
+			g.Stats.Treasure = max(0, g.Stats.Treasure+sign)
+		}
 		if ore := jlandDef(ch.From).Ore; ore >= 1 && ore <= len(g.Stats.Ores) {
 			g.Stats.Ores[ore-1] = max(0, g.Stats.Ores[ore-1]+sign)
 		}
@@ -894,7 +1466,7 @@ func (g *jlandGame) canBreak(tx, ty int) jlandResult {
 	switch {
 	case def.Replace:
 		return jlandNothing
-	case !def.Breakable:
+	case !def.Breakable && !def.Loot:
 		return jlandTooHard
 	}
 	return jlandOK
@@ -924,6 +1496,9 @@ func (g *jlandGame) breakAt(tx, ty int) (jlandTile, jlandResult) {
 	jlandSupabaseSaveTile(g.Seed, tx, ty, jlandAir)
 	g.Stats.Mined++
 	trophyEvent(tkJlandBreak)
+	if was == jlandChest {
+		g.Stats.Treasure++
+	}
 	if ore := jlandDef(was).Ore; ore >= 1 && ore <= len(g.Stats.Ores) {
 		g.Stats.Ores[ore-1]++
 		trophyEvent(tkJlandOre)
@@ -964,21 +1539,59 @@ func (g *jlandGame) advance(dt float64, c jlandControls) {
 	}
 }
 
-// stepPlayer is one physics step: walk, jump or swim, then move along each
-// axis and stop at whatever is solid. A one-tile step is climbed without a
-// jump, which is what makes rough ground walkable on a D-pad.
+// standingOnSlippery reports whether a block under the player's feet is
+// slippery (ice).
+func (g *jlandGame) standingOnSlippery() bool {
+	p := &g.P
+	row := int(math.Floor(p.Y + jlandEps))
+	x0 := int(math.Floor(p.X - jlandPlayerW/2))
+	x1 := int(math.Floor(p.X + jlandPlayerW/2 - jlandEps))
+	for x := x0; x <= x1; x++ {
+		if jlandDef(g.World.at(x, row)).Slippery {
+			return true
+		}
+	}
+	return false
+}
+
+// standingOnBounce reports whether a block under the player's feet is a
+// Bounce Block.
+func (g *jlandGame) standingOnBounce() bool {
+	p := &g.P
+	row := int(math.Floor(p.Y + jlandEps))
+	x0 := int(math.Floor(p.X - jlandPlayerW/2))
+	x1 := int(math.Floor(p.X + jlandPlayerW/2 - jlandEps))
+	for x := x0; x <= x1; x++ {
+		if jlandDef(g.World.at(x, row)).Bounce {
+			return true
+		}
+	}
+	return false
+}
+
+// stepPlayer is one physics step: walk, jump, swim or climb, then move along
+// each axis and stop at whatever is solid. A one-tile step is climbed without
+// a jump, which is what makes rough ground walkable on a D-pad.
 func (g *jlandGame) stepPlayer(c jlandControls, dt float64) {
 	p := &g.P
 	w := g.World
 	p.InWater = w.boxTouches(p.X, p.Y, jlandWater)
+	ladder := w.boxTouchesClimb(p.X, p.Y)
 
 	speed := jlandWalkSpeed
 	if p.InWater {
 		speed *= 0.55
+	} else if ladder {
+		speed *= 0.8
 	}
 	accel := 70.0
 	if !p.OnGround {
 		accel = 40
+	}
+	// Ice has little grip: the player eases up to speed and slides to a stop
+	// instead of stopping dead.
+	if !p.InWater && p.OnGround && g.standingOnSlippery() {
+		accel = 9
 	}
 	move := math.Max(-1, math.Min(1, c.MoveX))
 	p.VX = jlandApproach(p.VX, move*speed, accel*dt)
@@ -1007,6 +1620,17 @@ func (g *jlandGame) stepPlayer(c jlandControls, dt float64) {
 		p.VY += jlandGravity * 0.3 * dt
 		if p.VY > 3.5 {
 			p.VY = 3.5
+		}
+	} else if ladder {
+		// A ladder holds the player: holding jump climbs, and letting go
+		// slides down slowly instead of falling.
+		if c.JumpHeld || p.jumpBuf > 0 {
+			p.VY = -jlandClimbSpeed
+			p.jumpBuf = 0
+			p.coyote = 0
+			p.OnGround = false
+		} else {
+			p.VY = math.Min(p.VY+jlandGravity*0.25*dt, 2.2)
 		}
 	} else {
 		if p.jumpBuf > 0 && p.coyote > 0 {
@@ -1050,6 +1674,12 @@ func (g *jlandGame) stepPlayer(c jlandControls, dt float64) {
 		p.Y = math.Floor(ny - jlandEps)
 		p.VY = 0
 		p.OnGround = true
+		if g.standingOnBounce() {
+			p.VY = -jlandBounceSpeed
+			p.OnGround = false
+			p.coyote = 0
+			p.Bounced = true
+		}
 	default:
 		row := math.Floor(ny - jlandPlayerH)
 		p.Y = row + 1 + jlandPlayerH + 1e-4
@@ -1092,22 +1722,94 @@ func jlandSmooth(t float64) float64 {
 	return t * t * (3 - 2*t)
 }
 
-// jlandDaylight is how bright the sky is at a point of the day: full light
-// for most of it, a short dusk, a moonlit night and a dawn.
-func jlandDaylight(clock float64) float64 {
+// jlandNightAt reports whether the sky is dark enough that the lamps do the
+// work: past the dusk threshold.
+func jlandNightAt(clock float64) bool { return jlandDaylight(clock) < 0.6 }
+
+// jlandShiftDayNight moves clock forward to the next night (if it is day) or
+// the next morning (if it is night). Pure.
+func jlandShiftDayNight(clock float64) float64 {
+	day := math.Floor(clock / jlandDayLength)
+	if jlandNightAt(clock) {
+		// The next morning lands at the peak of sunrise, so the sun can be
+		// watched coming up without waiting.
+		return (day+1)*jlandDayLength + jlandDayLength*0.94
+	}
+	// The next night lands in the middle of sundown, so the sun can be
+	// watched going down without waiting.
+	night := day*jlandDayLength + jlandDayLength*0.60
+	if night <= clock {
+		night += jlandDayLength
+	}
+	return night
+}
+
+// jlandDayFraction is how far through the day's cycle the clock is, 0..1.
+// Pure.
+func jlandDayFraction(clock float64) float64 {
 	t := math.Mod(clock, jlandDayLength) / jlandDayLength
 	if t < 0 {
 		t += 1
 	}
+	return t
+}
+
+// jlandDaylight is how bright the sky is at a point of the day: full light
+// for most of it, a short dusk, a moonlit night and a dawn.
+func jlandDaylight(clock float64) float64 {
+	t := jlandDayFraction(clock)
 	switch {
-	case t < 0.55:
+	case t < 0.53:
 		return 1
 	case t < 0.62:
-		return 1 - 0.72*jlandSmooth((t-0.55)/0.07)
-	case t < 0.93:
+		return 1 - 0.72*jlandSmooth((t-0.53)/0.09)
+	case t < 0.90:
 		return 0.28
 	default:
-		return 0.28 + 0.72*jlandSmooth((t-0.93)/0.07)
+		return 0.28 + 0.72*jlandSmooth((t-0.90)/0.10)
+	}
+}
+
+// jlandSunriseAmount is how strong the sunrise glow is, 0..1. It builds
+// through the dark before dawn, peaks as the sun reaches the horizon and fades
+// as the morning light takes over. Pure.
+func jlandSunriseAmount(clock float64) float64 {
+	t := jlandDayFraction(clock)
+	switch {
+	case t >= 0.86 && t < 0.94:
+		return jlandSmooth((t - 0.86) / 0.08)
+	case t >= 0.94:
+		return 1 - jlandSmooth((t - 0.94) / 0.06)
+	}
+	return 0
+}
+
+// jlandSundownAmount is how strong the sundown glow is, 0..1. It builds as
+// the sun drops, peaks on the horizon and fades into night. Pure.
+func jlandSundownAmount(clock float64) float64 {
+	t := jlandDayFraction(clock)
+	switch {
+	case t >= 0.50 && t < 0.58:
+		return jlandSmooth((t - 0.50) / 0.08)
+	case t >= 0.58 && t < 0.66:
+		return 1 - jlandSmooth((t - 0.58) / 0.08)
+	}
+	return 0
+}
+
+// jlandDayPhase names the part of the cycle the clock is in: Sunrise, Day,
+// Sundown or Night. Pure.
+func jlandDayPhase(clock float64) string {
+	t := jlandDayFraction(clock)
+	switch {
+	case t >= 0.86:
+		return "Sunrise"
+	case t < 0.50:
+		return "Day"
+	case t < 0.66:
+		return "Sundown"
+	default:
+		return "Night"
 	}
 }
 
@@ -1278,10 +1980,13 @@ type JukaLandState struct {
 	Facing  int     `json:"facing"`
 	Slot    int     `json:"slot"`
 	Hotbar  []byte  `json:"hotbar,omitempty"`
-	Clock   float64 `json:"clock"`
-	Mined   int     `json:"mined"`
-	Placed  int     `json:"placed"`
-	Ores    [4]int  `json:"ores"`
+	Clock    float64 `json:"clock"`
+	Mined    int     `json:"mined"`
+	Placed   int     `json:"placed"`
+	Ores     [4]int  `json:"ores"`
+	Treasure int     `json:"treasure,omitempty"`
+	Slimes   int     `json:"slimes,omitempty"`
+	Health   int     `json:"health,omitempty"`
 }
 
 // snapshot copies the game into its save form. The copy shares nothing with
@@ -1302,10 +2007,13 @@ func (g *jlandGame) snapshot() *JukaLandState {
 		Y:       g.P.Y,
 		Facing:  g.P.Facing,
 		Slot:    g.Slot,
-		Clock:   math.Mod(g.Clock, jlandDayLength*1000),
-		Mined:   g.Stats.Mined,
-		Placed:  g.Stats.Placed,
-		Ores:    g.Stats.Ores,
+		Clock:    math.Mod(g.Clock, jlandDayLength*1000),
+		Mined:    g.Stats.Mined,
+		Placed:   g.Stats.Placed,
+		Ores:     g.Stats.Ores,
+		Treasure: g.Stats.Treasure,
+		Slimes:   g.Stats.Slimes,
+		Health:   g.Health,
 	}
 	s.Hotbar = make([]byte, jlandHotbarSlots)
 	for i := 0; i < jlandHotbarSlots; i++ {
@@ -1357,7 +2065,12 @@ func jlandFromState(s *JukaLandState) *jlandGame {
 		Hotbar: jlandHotbar,
 		Aim:    jlandArcDefault,
 		Clock:  s.Clock,
-		Stats:  jlandStats{Mined: s.Mined, Placed: s.Placed, Ores: s.Ores},
+		Health: s.Health,
+		Stats: jlandStats{Mined: s.Mined, Placed: s.Placed, Ores: s.Ores,
+			Treasure: s.Treasure, Slimes: s.Slimes},
+	}
+	if g.Health <= 0 || g.Health > jlandMaxHearts {
+		g.Health = jlandMaxHearts
 	}
 	if len(s.Hotbar) == jlandHotbarSlots {
 		for i, b := range s.Hotbar {

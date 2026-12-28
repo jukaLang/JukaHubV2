@@ -323,6 +323,13 @@ func startJlandRelayHost(relay string, srv *jlandServer) (*jlandRelayHost, error
 // Code is the relay's code for this session: what a friend types.
 func (h *jlandRelayHost) Code() string { return h.code }
 
+// Err is the last error the relay hook hit, "" while the hook is healthy.
+func (h *jlandRelayHost) Err() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastErr
+}
+
 func (h *jlandRelayHost) note(err error) {
 	h.mu.Lock()
 	if err != nil {

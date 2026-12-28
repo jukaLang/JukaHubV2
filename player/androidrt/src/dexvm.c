@@ -1231,6 +1231,7 @@ static void ensureInit(void *env, DexClass *c) {
         memset(&r, 0, sizeof r);
         if (execMethod(env, clinit, NULL, NULL, &r) != 0) {
             fprintf(stderr, DEX_TAG "static initialiser of %s failed\n", c->name);
+            apak_jniExceptionLogKeep(env, "a static initialiser");
             pthread_mutex_lock(&g_initMu);
             c->initState = 3;
             c->initOwner = NULL;

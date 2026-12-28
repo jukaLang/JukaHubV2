@@ -102,6 +102,16 @@ func jlandWorldDetail(s *JukaLandState) string {
 	b.WriteString(" mined · ")
 	b.WriteString(strconv.Itoa(s.Placed))
 	b.WriteString(" placed")
+	if s.Treasure > 0 {
+		b.WriteString(" · ")
+		b.WriteString(strconv.Itoa(s.Treasure))
+		b.WriteString(" chests")
+	}
+	if s.Slimes > 0 {
+		b.WriteString(" · ")
+		b.WriteString(strconv.Itoa(s.Slimes))
+		b.WriteString(" slimes")
+	}
 	return b.String()
 }
 
@@ -111,7 +121,14 @@ func jlandWorldSummary(g *jlandGame) string {
 	if g == nil || g.World == nil {
 		return ""
 	}
-	return fmt.Sprintf("Now playing: seed %d — %d mined, %d placed", g.Seed, g.Stats.Mined, g.Stats.Placed)
+	line := fmt.Sprintf("Now playing: seed %d — %d mined, %d placed", g.Seed, g.Stats.Mined, g.Stats.Placed)
+	if g.Stats.Treasure > 0 {
+		line += fmt.Sprintf(", %d chests", g.Stats.Treasure)
+	}
+	if g.Stats.Slimes > 0 {
+		line += fmt.Sprintf(", %d slimes", g.Stats.Slimes)
+	}
+	return line
 }
 
 // jlandSwitchWorld replaces the world on screen with archive entry index. The
@@ -142,6 +159,9 @@ func jlandSwitchWorld(index int, config *Config) bool {
 	jlandNetInstallWorld(next)
 	jlandRT.slotShownAt = 0
 	jlandRT.invalidUntil = 0
+	jlandRT.mobs = jlandRT.mobs[:0]
+	jlandRT.hurtUntil = 0
+	jlandRT.nextHealAt = 0
 	jlandUI.rowSig = ""
 	PlayActivateSound()
 	ShowToast("Switched world — the old one is kept in Worlds", ToastKindSuccess)

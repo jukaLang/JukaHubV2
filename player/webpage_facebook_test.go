@@ -55,8 +55,7 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 		"#login_form,#login_form *{overflow:visible !important}",
 		"#login_top_banner,a[href*=\"fb_app_banner\"]{display:none !important}",
 		"#locale-selector a[href^=\"/language/\"]{display:none !important}",
-		"._4g34 img[alt=\"facebook\"]{height:37px !important;object-fit:contain !important}",
-		"._4g34 a[href^=\"/login\"]::before{content:\"facebook\" !important",
+		"._4g34 img[alt=\"facebook\"]{display:block !important;height:37px !important;width:auto !important;margin:0 auto !important;object-fit:contain !important}",
 		"#login_password_step_element button",
 		"#signup-button",
 	} {
@@ -86,8 +85,8 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 		"#screen-root .hscroller{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important",
 		"#screen-root .hscroller > .m{width:48% !important",
 		"#screen-root [data-mcomponent=\"ServerMVideo\"]{width:100% !important;height:420px !important",
-		"[data-nosnippet]{display:none !important}",
-		"div[style*=\"height: 0px\"][style*=\"visibility: hidden\"]{display:none !important}",
+		"span[data-nosnippet]{display:none !important}",
+		"div[style*=\"height: 0px\"][style*=\"visibility: hidden\"],div[style*=\"height:0px\"][style*=\"visibility:hidden\"],div[style*=\"height:0px\"]{display:none !important}",
 		"img[alt=\"\"][style*=\"mask-image\"]{display:none !important}",
 		"div[role=\"dialog\"]{display:none !important}",
 		"div[style*=\"aspect-ratio:1.5\"]{height:260px !important",
@@ -104,5 +103,38 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 	profile := webReaderCleanCSS("https://m.facebook.com/@facebook/")
 	if !strings.Contains(profile, "div[role=\"dialog\"]{display:none !important}") || !strings.Contains(profile, "div[style*=\"aspect-ratio:1.5\"]{height:260px !important") {
 		t.Error("profile page clean CSS does not hide the app dialog and cap the cover photo")
+	}
+}
+
+// Facebook's Bloks profile pages write hidden measurement copies with no space
+// after the colon (height:0px, opacity:0) and mark the visible tab strip with
+// data-nosnippet on its <div> wrappers, while the modern Watch page marks only
+// its icon-font <span> glyphs. The hidden copies must stay hidden, the tabs
+// must stay visible, and the glyphs must stay hidden.
+func TestWebFacebookBloksHiddenCopiesStayHidden(t *testing.T) {
+	address := "https://m.facebook.com/@facebook/"
+	html := `<style>` + webReaderCleanCSS(address) + `
+		body{margin:0}div{box-sizing:border-box}
+	</style>
+	<div>
+		<div style="pointer-events:none;height:0px;overflow:hidden"><div style="height:0px"><div style="height:100%;width:100%;opacity:0"><span>All</span></div></div></div>
+		<div aria-label="All" data-nosnippet="true"><span>All</span></div>
+		<div aria-label="Photos" data-nosnippet="true"><span>Photos</span></div>
+		<div><span data-nosnippet="true">&#xF1858;</span><span>155M followers</span></div>
+	</div>`
+	h := newHeadlessBrowser(t)
+	_, layout := h.loadAt("fb-bloks-copies", html, address)
+	joined := strings.Join(headlessRunTexts(layout), " ")
+	if n := strings.Count(joined, "All"); n != 1 {
+		t.Errorf("hidden measurement copy was drawn: All appears %d times in %q", n, joined)
+	}
+	if !strings.Contains(joined, "Photos") {
+		t.Errorf("profile tab strip was hidden by the glyph rule: %q", joined)
+	}
+	if !strings.Contains(joined, "155M followers") {
+		t.Errorf("profile follower count missing: %q", joined)
+	}
+	if strings.Contains(joined, "\U000F1858") {
+		t.Errorf("icon-font glyph span was drawn: %q", joined)
 	}
 }

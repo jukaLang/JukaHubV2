@@ -15445,10 +15445,26 @@ func (p *webParser) pseudoContent(el webElement, attrs string, base webStyle, ps
 	// A generated box is not a form control, even on a <button>.
 	st.Control = nil
 
+	candidates := p.ruleIx.candidates(&el)
+	// Most elements have no candidate rule for a given generated box. Check
+	// that before building the ancestor chain: the chain is the expensive
+	// part of this function, and a page with one class-keyed ::before rule
+	// was paying for it on every element it does not match.
+	hasCandidate := false
+	for _, i := range candidates {
+		if p.rules[i].sel.pseudo == pseudo {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return result
+	}
+
 	chain := p.matchChain(el)
 
 	var matched []*webRule
-	for _, i := range p.ruleIx.candidates(&el) {
+	for _, i := range candidates {
 		rule := &p.rules[i]
 		if rule.sel.pseudo != pseudo {
 			continue

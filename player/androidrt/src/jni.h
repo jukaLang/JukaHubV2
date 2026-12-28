@@ -328,6 +328,8 @@ void apak_jniThrow(void *env, const char *className, const char *message);
 int apak_jniExceptionPending(void *env);
 /* Describe and clear a pending exception (runtime-initiated calls). */
 void apak_jniExceptionReport(void *env, const char *where);
+void apak_jniExceptionLogKeep(void *env, const char *where);
+int apak_jniHasMethod(const void *obj, const char *name, const char *sig);
 
 /* Call a native method of the game: RegisterNatives entries first, then the
  * exported Java_<class>_<method> symbols. self NULL = static. Returns 0 when

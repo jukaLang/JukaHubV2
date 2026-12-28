@@ -217,3 +217,53 @@ func TestSiteAppKeepsLinkAndControlHits(t *testing.T) {
 		}
 	}
 }
+
+// A live click bubbles to delegated listeners on document. A listener on the
+// page can read the clicked button, change the DOM, and send a custom event
+// whose listener changes it again; the next serialised page shows all of it.
+func TestScriptButtonClickRunsDelegatedEvents(t *testing.T) {
+	t.Cleanup(func() { webJSStopRunning() })
+	base, err := url.Parse("https://www.instagram.com/accounts/login/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `<!DOCTYPE html><html><body>
+<div role="button" id="go"><span>Open</span></div>
+<p id="out">before</p>
+<script>
+document.addEventListener('click', function (e) {
+  var btn = e.target.closest('[role=button]');
+  if (!btn) return;
+  var out = document.getElementById('out');
+  out.textContent = 'pressed';
+  out.setAttribute('data-by', btn.id);
+  out.dispatchEvent(new CustomEvent('jh-done', {bubbles:true, detail:{ok:1}}));
+});
+document.addEventListener('jh-done', function (e) {
+  var out = document.getElementById('out');
+  out.setAttribute('data-detail', String(e.detail.ok));
+  var b = document.createElement('b'); b.textContent = 'child'; out.appendChild(b);
+});
+</script></body></html>`
+	res := webJSRunPage(src, base)
+	if !res.Serialized {
+		t.Fatalf("script pass did not run: %q", res.Reason)
+	}
+	m := regexp.MustCompile(`data-jh-node="(\d+)"`).FindStringSubmatch(res.HTML)
+	if m == nil {
+		t.Fatalf("role=button is not marked for clicks: %s", res.HTML)
+	}
+	node, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	clicked, ok := webJSLiveClick(base.String(), node, 2*time.Second)
+	if !ok {
+		t.Fatal("live click produced no new page")
+	}
+	for _, want := range []string{`data-by="go"`, `data-detail="1"`, `pressed`, `<b>child</b>`} {
+		if !strings.Contains(clicked.HTML, want) {
+			t.Errorf("click result is missing %q: %s", want, clicked.HTML)
+		}
+	}
+}

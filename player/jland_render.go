@@ -20,6 +20,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -162,6 +163,38 @@ var jlandCobbleStones = [...][4]float64{
 	{8.0, 14.6, 5.5, 1.7},
 }
 
+// cobble paints the rounded stones shared by cobblestone and its mossy
+// cousin; the mossy one blends green into the stones and mortar.
+func (c *jlandCanvas) cobble(mossy bool) {
+	mortar := jlandRGB(78, 82, 90)
+	if mossy {
+		mortar = jlandRGB(56, 78, 54)
+	}
+	for y := 0; y < jlandArt; y++ {
+		for x := 0; x < jlandArt; x++ {
+			col := mortar
+			for i, s := range jlandCobbleStones {
+				dx := (float64(x) + 0.5 - s[0]) / s[2]
+				dy := (float64(y) + 0.5 - s[1]) / s[3]
+				if dx*dx+dy*dy > 1 {
+					continue
+				}
+				col = jlandShade(jlandRGB(124, 129, 138), 0.88+float64(i%3)*0.08)
+				if dy < -0.35 && dx < 0.2 {
+					col = jlandShade(col, 1.18)
+				} else if dy > 0.55 {
+					col = jlandShade(col, 0.82)
+				}
+				if mossy && jlandHash(x, y, 107)%100 < 46 {
+					col = jlandMix(col, jlandRGB(88, 154, 72), 0.62)
+				}
+				break
+			}
+			c.put(x, y, col)
+		}
+	}
+}
+
 // jlandPaintCell draws one atlas cell.
 func jlandPaintCell(c *jlandCanvas, cell int) {
 	switch cell {
@@ -189,27 +222,9 @@ func jlandPaintCell(c *jlandCanvas, cell int) {
 	case int(jlandStone):
 		c.stone(31)
 	case int(jlandCobble):
-		mortar := jlandRGB(78, 82, 90)
-		for y := 0; y < jlandArt; y++ {
-			for x := 0; x < jlandArt; x++ {
-				col := mortar
-				for i, s := range jlandCobbleStones {
-					dx := (float64(x) + 0.5 - s[0]) / s[2]
-					dy := (float64(y) + 0.5 - s[1]) / s[3]
-					if dx*dx+dy*dy > 1 {
-						continue
-					}
-					col = jlandShade(jlandRGB(124, 129, 138), 0.88+float64(i%3)*0.08)
-					if dy < -0.35 && dx < 0.2 {
-						col = jlandShade(col, 1.18)
-					} else if dy > 0.55 {
-						col = jlandShade(col, 0.82)
-					}
-					break
-				}
-				c.put(x, y, col)
-			}
-		}
+		c.cobble(false)
+	case int(jlandMossy):
+		c.cobble(true)
 	case int(jlandSand):
 		c.speckle(jlandRGB(222, 205, 140), jlandRGB(204, 186, 120), jlandRGB(236, 222, 166), 200, 150, 41)
 	case int(jlandWater), jlandAtlasWaterTop:
@@ -363,6 +378,427 @@ func jlandPaintCell(c *jlandCanvas, cell int) {
 				col := jlandRGB(242, 247, 255)
 				if jlandHash(x, y, 152)%100 < 25 {
 					col = jlandRGB(216, 228, 242)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandSandstone):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(214, 190, 128)
+				switch h := jlandHash(x, y, 201) % 100; {
+				case y%5 == 0:
+					col = jlandRGB(180, 154, 98)
+				case y%5 == 1:
+					col = jlandRGB(230, 208, 148)
+				case h < 12:
+					col = jlandRGB(198, 172, 112)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandGravel):
+		c.speckle(jlandRGB(118, 114, 108), jlandRGB(84, 80, 76), jlandRGB(162, 156, 148), 320, 180, 211)
+		for i := 0; i < 7; i++ {
+			x := int(jlandHash(i, 21, 212) % 14)
+			y := int(jlandHash(i, 22, 212) % 14)
+			col := jlandRGB(144, 136, 124)
+			if i%2 == 0 {
+				col = jlandRGB(96, 92, 88)
+			}
+			c.put(x, y, col)
+			c.put(x+1, y, jlandShade(col, 1.15))
+			c.put(x, y+1, jlandShade(col, 0.82))
+		}
+	case int(jlandIce):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(166, 214, 240)
+				switch h := jlandHash(x, y, 221) % 100; {
+				case x == 0 || y == 0 || x == jlandArt-1 || y == jlandArt-1:
+					col = jlandRGB(128, 184, 224)
+				case x+y == 5 || x+y == 6 || x+y == 16 || x+y == 17:
+					col = jlandRGB(226, 244, 255)
+				case h < 10:
+					col = jlandRGB(196, 232, 250)
+				case h > 94:
+					col = jlandRGB(232, 248, 255)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandLamp):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				dx, dy := float64(x)+0.5-8, float64(y)+0.5-8
+				d := math.Sqrt(dx*dx + dy*dy)
+				col := jlandRGB(255, 214, 110)
+				switch {
+				case x == 0 || y == 0 || x == jlandArt-1 || y == jlandArt-1:
+					col = jlandRGB(92, 74, 52)
+				case x == 1 || y == 1 || x == jlandArt-2 || y == jlandArt-2:
+					col = jlandRGB(154, 118, 66)
+				case x == 7 || x == 8 || y == 7 || y == 8:
+					col = jlandRGB(196, 140, 58)
+				case d < 2.6:
+					col = jlandRGB(255, 250, 220)
+				case d < 4.2:
+					col = jlandRGB(255, 232, 152)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandBookshelf):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(120, 84, 50)
+				switch {
+				case x == 0 || x == jlandArt-1:
+					col = jlandRGB(84, 56, 32)
+				case y == 0 || y == 7 || y == 8 || y == jlandArt-1:
+					col = jlandRGB(156, 112, 66)
+				default:
+					row := 0
+					if y > 8 {
+						row = 1
+					}
+					cols := [6]sdl.Color{
+						jlandRGB(176, 58, 52), jlandRGB(58, 112, 168), jlandRGB(214, 168, 62),
+						jlandRGB(78, 142, 84), jlandRGB(142, 84, 158), jlandRGB(198, 110, 62),
+					}
+					col = cols[((x+row*3)/2+row*2)%len(cols)]
+					if (x+row*3)%2 == 1 {
+						col = jlandShade(col, 0.8)
+					}
+					if y == 2 || y == 11 {
+						col = jlandShade(col, 1.25)
+					}
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandLadder):
+		wood := jlandRGB(158, 116, 70)
+		edge := jlandRGB(104, 74, 42)
+		for y := 0; y < jlandArt; y++ {
+			for _, x := range [4]int{2, 3, 12, 13} {
+				col := wood
+				if x == 2 || x == 12 {
+					col = edge
+				}
+				c.put(x, y, col)
+			}
+			if y%4 == 1 || y%4 == 2 {
+				for x := 4; x <= 11; x++ {
+					c.put(x, y, jlandShade(wood, 0.92))
+				}
+			}
+		}
+		for y := 0; y < jlandArt; y += 4 {
+			c.put(3, y, jlandRGB(96, 96, 104))
+			c.put(12, y, jlandRGB(96, 96, 104))
+		}
+	case int(jlandChest):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(150, 100, 54)
+				switch {
+				case x == 0 || x == jlandArt-1 || y == 0 || y == jlandArt-1:
+					col = jlandRGB(74, 48, 28)
+				case (x == 7 || x == 8) && y >= 4 && y <= 10:
+					col = jlandRGB(236, 198, 84)
+				case x == 7 && y >= 6 && y <= 8:
+					col = jlandRGB(96, 62, 32)
+				case y == 5 || y == 6:
+					col = jlandRGB(202, 160, 60)
+				case y == 9:
+					col = jlandRGB(110, 70, 38)
+				case jlandHash(x, y, 241)%100 < 12:
+					col = jlandRGB(172, 120, 68)
+				case jlandHash(x, y, 242)%100 < 10:
+					col = jlandRGB(126, 82, 44)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandFlower):
+		stem := jlandRGB(62, 140, 58)
+		leaf := jlandRGB(86, 172, 76)
+		for y := 8; y < jlandArt; y++ {
+			c.put(7, y, stem)
+			c.put(8, y, jlandShade(stem, 0.8))
+		}
+		c.put(5, 11, leaf)
+		c.put(6, 10, leaf)
+		c.put(9, 12, leaf)
+		c.put(10, 11, leaf)
+		petal := jlandRGB(232, 86, 96)
+		petal2 := jlandRGB(250, 148, 152)
+		for _, p := range [][2]int{{7, 3}, {8, 3}, {6, 4}, {9, 4}, {6, 5}, {9, 5}, {7, 6}, {8, 6}, {5, 5}, {10, 5}, {7, 4}, {8, 4}} {
+			c.put(p[0], p[1], petal)
+		}
+		c.put(7, 4, jlandRGB(252, 220, 96))
+		c.put(8, 4, jlandRGB(252, 220, 96))
+		c.put(6, 5, petal2)
+		c.put(9, 5, petal2)
+	case int(jlandCactus):
+		body := jlandRGB(76, 158, 84)
+		dark := jlandRGB(48, 118, 62)
+		spine := jlandRGB(224, 232, 180)
+		for y := 0; y < jlandArt; y++ {
+			for x := 4; x <= 11; x++ {
+				col := body
+				switch {
+				case x == 4 || x == 11:
+					col = dark
+				case x == 7 || x == 8:
+					col = jlandShade(body, 0.86)
+				case jlandHash(x, y, 251)%100 < 14:
+					col = jlandShade(body, 1.16)
+				}
+				c.put(x, y, col)
+			}
+			if y%4 == 1 {
+				c.put(3, y, spine)
+				c.put(12, y, spine)
+			}
+			if y%4 == 3 {
+				c.put(5, y, spine)
+				c.put(10, y, spine)
+			}
+		}
+	case int(jlandStoneBrick):
+		for y := 0; y < jlandArt; y++ {
+			row := y / 4
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(148, 152, 160)
+				switch h := jlandHash(x, y, 261) % 100; {
+				case y%4 == 3 || (x+(row%2)*4)%8 == 7:
+					col = jlandRGB(96, 100, 108)
+				case y%4 == 0:
+					col = jlandRGB(174, 178, 186)
+				case h < 14:
+					col = jlandRGB(132, 136, 144)
+				case h < 24:
+					col = jlandRGB(166, 170, 178)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandDungeonBrick):
+		for y := 0; y < jlandArt; y++ {
+			row := y / 4
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(72, 86, 104)
+				switch h := jlandHash(x, y, 271) % 100; {
+				case y%4 == 3 || (x+(row%2)*4)%8 == 7:
+					col = jlandRGB(38, 46, 58)
+				case y%4 == 0:
+					col = jlandRGB(96, 112, 132)
+				case h < 12:
+					col = jlandRGB(60, 110, 96)
+				case h < 24:
+					col = jlandRGB(88, 102, 120)
+				case h > 94:
+					col = jlandRGB(120, 140, 156)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandPillar):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(178, 170, 156)
+				switch h := jlandHash(x, y, 281) % 100; {
+				case y == 0 || y == 1 || y == jlandArt-2 || y == jlandArt-1:
+					col = jlandRGB(206, 198, 182)
+				case x == 0 || x == jlandArt-1:
+					col = jlandRGB(104, 98, 88)
+				case x%4 == 2:
+					col = jlandRGB(140, 134, 122)
+				case x%4 == 0:
+					col = jlandRGB(198, 190, 174)
+				case h < 8:
+					col = jlandRGB(160, 152, 138)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandDoor):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(150, 108, 64)
+				switch {
+				case x <= 1 || x >= jlandArt-2 || y <= 1 || y >= jlandArt-2:
+					col = jlandRGB(92, 62, 36)
+				case (x == 11 || x == 10) && y == 8:
+					col = jlandRGB(236, 198, 84)
+				case x == 4 || x == 11:
+					col = jlandRGB(122, 86, 50)
+				case y == 7 || y == 8:
+					col = jlandRGB(168, 126, 78)
+				case x >= 6 && x <= 9 && y >= 5 && y <= 10:
+					col = jlandRGB(122, 86, 50)
+				case jlandHash(x, y, 286)%100 < 10:
+					col = jlandRGB(166, 122, 76)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandFence):
+		wood := jlandRGB(176, 132, 82)
+		edge := jlandRGB(112, 80, 48)
+		for y := 0; y < jlandArt; y++ {
+			for _, x := range [4]int{2, 3, 12, 13} {
+				col := wood
+				if x == 2 || x == 12 {
+					col = edge
+				}
+				if y == 1 || y == 2 {
+					col = jlandRGB(204, 160, 104)
+				}
+				c.put(x, y, col)
+			}
+			if y == 5 || y == 6 || y == 10 || y == 11 {
+				for x := 0; x < jlandArt; x++ {
+					col := wood
+					if y == 6 || y == 11 {
+						col = edge
+					}
+					c.put(x, y, col)
+				}
+			}
+		}
+	case int(jlandCarpet):
+		for y := 11; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(172, 54, 62)
+				switch {
+				case y == 11:
+					col = jlandRGB(230, 186, 84)
+				case y == 12:
+					col = jlandRGB(204, 76, 82)
+				case y == 14 && x%2 == 0:
+					col = jlandRGB(230, 186, 84)
+				case y == jlandArt-1:
+					col = jlandRGB(118, 34, 42)
+				case jlandHash(x, y, 291)%100 < 14:
+					col = jlandRGB(146, 42, 50)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandCrate):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(166, 122, 72)
+				switch {
+				case x == 0 || y == 0 || x == jlandArt-1 || y == jlandArt-1:
+					col = jlandRGB(94, 64, 36)
+				case x == 1 || y == 1 || x == jlandArt-2 || y == jlandArt-2:
+					col = jlandRGB(198, 154, 98)
+				case x == y || x+y == jlandArt-1:
+					col = jlandRGB(130, 92, 54)
+				case x%5 == 2:
+					col = jlandRGB(148, 106, 62)
+				case y%5 == 3:
+					col = jlandRGB(180, 136, 84)
+				case jlandHash(x, y, 301)%100 < 10:
+					col = jlandRGB(154, 112, 66)
+				}
+				c.put(x, y, col)
+			}
+		}
+	case int(jlandTNT):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(190, 52, 46)
+				switch {
+				case x == 0 || x == jlandArt-1 || y == jlandArt-1:
+					col = jlandRGB(74, 32, 30)
+				case y == 0:
+					col = jlandRGB(230, 92, 76)
+				case x == 4 || x == 8 || x == 12:
+					col = jlandRGB(128, 34, 34)
+				case jlandHash(x, y, 311)%100 < 12:
+					col = jlandRGB(210, 66, 56)
+				}
+				c.put(x, y, col)
+			}
+		}
+		for y := 5; y <= 10; y++ {
+			for x := 1; x <= 14; x++ {
+				c.put(x, y, jlandRGB(238, 230, 214))
+			}
+		}
+		ink := jlandRGB(48, 34, 34)
+		for x := 2; x <= 4; x++ {
+			c.put(x, 6, ink)
+		}
+		for y := 6; y <= 9; y++ {
+			c.put(3, y, ink)
+			c.put(6, y, ink)
+			c.put(9, y, ink)
+			c.put(12, y, ink)
+		}
+		c.put(7, 7, ink)
+		c.put(8, 8, ink)
+		for x := 11; x <= 13; x++ {
+			c.put(x, 6, ink)
+		}
+		c.put(8, 4, jlandRGB(96, 84, 72))
+		c.put(9, 3, jlandRGB(120, 104, 86))
+		c.put(10, 2, jlandRGB(150, 120, 80))
+		c.put(11, 1, jlandRGB(255, 196, 70))
+		c.put(12, 1, jlandRGB(255, 140, 40))
+		c.put(11, 2, jlandRGB(255, 220, 100))
+	case int(jlandBounce):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(66, 194, 128)
+				switch {
+				case x == 0 || y == 0 || x == jlandArt-1 || y == jlandArt-1:
+					col = jlandRGB(28, 92, 74)
+				case y == 1 || y == 2:
+					col = jlandRGB(150, 240, 184)
+				case y == 13 || y == 14:
+					col = jlandRGB(40, 138, 96)
+				case (x == 3 || x == 12) && y >= 5 && y <= 10:
+					col = jlandRGB(238, 224, 112)
+				case jlandHash(x, y, 321)%100 < 12:
+					col = jlandRGB(96, 220, 152)
+				}
+				c.put(x, y, col)
+			}
+		}
+		// A pale arrow in the middle shows which way the pad throws you.
+		arrow := jlandRGB(240, 255, 244)
+		for y := 4; y <= 10; y++ {
+			c.put(7, y, arrow)
+			c.put(8, y, arrow)
+		}
+		for _, p := range [][2]int{{5, 6}, {6, 5}, {9, 5}, {10, 6}, {4, 7}, {11, 7}} {
+			c.put(p[0], p[1], arrow)
+		}
+	case int(jlandCloud):
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				fx, fy := float64(x)+0.5, float64(y)+0.5
+				puff := func(cx, cy, r float64) bool {
+					dx, dy := fx-cx, fy-cy
+					return dx*dx+dy*dy <= r*r
+				}
+				if !puff(5.5, 9.0, 4.0) && !puff(10.5, 9.0, 4.0) && !puff(8.0, 7.5, 4.4) && !puff(8.0, 10.5, 4.4) {
+					continue
+				}
+				col := jlandRGBA(255, 255, 255, 230)
+				switch {
+				case y >= 12:
+					col = jlandRGBA(204, 220, 240, 220)
+				case y <= 4 || (x >= 6 && x <= 9 && y <= 6):
+					col = jlandRGBA(255, 255, 255, 246)
+				case jlandHash(x, y, 331)%100 < 10:
+					col = jlandRGBA(226, 238, 250, 220)
 				}
 				c.put(x, y, col)
 			}
@@ -548,6 +984,21 @@ func jlandViewportFor(view sdl.Rect) jlandViewport {
 
 // ── Frame ────────────────────────────────────────────────────────────────
 
+// jlandViewUnderground reports whether every column of the view starts below
+// the ground it was made with: the sky, clouds and weather are then hidden
+// behind tiles and cave back walls, so the frame can skip them.
+func jlandViewUnderground(w *jlandWorld, tx0, tx1, ty0 int32) bool {
+	if w == nil {
+		return false
+	}
+	for tx := tx0; tx <= tx1; tx++ {
+		if int(ty0) <= w.surfaceRow(int(tx)) {
+			return false
+		}
+	}
+	return true
+}
+
 // jlandDraw paints the session into view. hudBottom is the y the hotbar sits
 // on (the standalone screen keeps it above its footer band).
 func jlandDraw(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int32) {
@@ -570,17 +1021,22 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 	_ = r.SetClipRect(&clip)
 
 	daylight := jlandDaylight(g.Clock)
-	jlandDrawSky(r, view, daylight, g.Clock, jlandRT.camX)
-	// Weather darkens the sky under its rain or snow, before the ground is
-	// painted over it.
-	if _, wx := jlandWeatherAt(g.Seed, g.Clock); wx > 0 {
-		jlandFill(r, view.X, view.Y, view.W, view.H, jlandRGBA(24, 30, 52, uint8(76*wx)))
-	}
-
 	tx0, ty0 := jlandFloorDiv(vp.camPX, T), jlandFloorDiv(vp.camPY, T)
 	tx1, ty1 := jlandFloorDiv(vp.camPX+view.W, T), jlandFloorDiv(vp.camPY+view.H, T)
 	tx0, ty0 = max(tx0, 0), max(ty0, 0)
 	tx1, ty1 = min(tx1, int32(w.W-1)), min(ty1, int32(w.H-1))
+	// Completely underground, the sky is never seen: skip the gradient, stars,
+	// clouds, far hills and weather. Keep it when there is no atlas to cover
+	// the view.
+	underground := atlas != nil && jlandViewUnderground(w, tx0, tx1, ty0)
+	if !underground {
+		jlandDrawSky(r, view, daylight, g.Clock, jlandRT.camX)
+		// Weather darkens the sky under its rain or snow, before the ground is
+		// painted over it.
+		if _, wx := jlandWeatherAt(g.Seed, g.Clock); wx > 0 {
+			jlandFill(r, view.X, view.Y, view.W, view.H, jlandRGBA(24, 30, 52, uint8(76*wx)))
+		}
+	}
 
 	waterSeen := false
 	if atlas != nil {
@@ -606,6 +1062,7 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 		}
 	}
 
+	jlandDrawMobs(r, g, vp)
 	jlandDrawPlayer(r, g, vp)
 	jlandDrawRemotePlayers(r, g, vp)
 
@@ -629,9 +1086,13 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 	}
 
 	jlandDrawDarkness(r, g, vp, daylight, tx0, ty0, tx1, ty1)
-	jlandDrawWeather(r, view, g)
+	if !underground {
+		jlandDrawWeather(r, view, g)
+		jlandDrawAmbient(r, view, g)
+	}
 	jlandDrawCursor(r, g, atlas, vp)
 	jlandDrawParticles(r, vp)
+	jlandDrawChatBubbles(r, config, g, vp)
 
 	if hadClip {
 		_ = r.SetClipRect(&prevClip)
@@ -720,6 +1181,142 @@ func jlandDrawRemotePlayers(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 	}
 }
 
+// jlandDrawChatBubbles draws a short speech bubble above each speaker's
+// character for a few seconds after they talk. Local lines sit above this
+// player and friends' lines above their own bodies; the bubble stays inside
+// the view and fades out at the end.
+func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlandViewport) {
+	if r == nil || g == nil || vp.tile <= 0 || !jlandNet.active() || len(jlandNet.bubbles) == 0 {
+		return
+	}
+	now := time.Now()
+	keep := jlandNet.bubbles[:0]
+	for _, b := range jlandNet.bubbles {
+		if b.Until.After(now) {
+			keep = append(keep, b)
+		}
+	}
+	jlandNet.bubbles = keep
+	if len(jlandNet.bubbles) == 0 {
+		return
+	}
+	if config == nil {
+		config = appConfig
+	}
+	font, _ := getCachedFont(config, "small")
+	if font == nil {
+		return
+	}
+	type speaker struct {
+		member, name, rawName string
+		cx, top                int32
+	}
+	unit := float64(vp.tile) / jlandArt
+	speakers := make([]speaker, 0, len(jlandNet.players)+1)
+	localName := strings.TrimSpace(jlandNet.name)
+	if localName == "" {
+		localName = chatDisplayName()
+	}
+	speakers = append(speakers, speaker{
+		member:  jlandNet.memberID,
+		name:    jlandBubbleName(localName),
+		rawName: localName,
+		cx:      vp.worldX(g.P.X),
+		top:     vp.worldY(g.P.Y+g.P.Lift) - int32(math.Round(27*unit)),
+	})
+	for _, p := range jlandNet.otherPlayers() {
+		speakers = append(speakers, speaker{
+			member:  p.ID,
+			name:    jlandBubbleName(p.Name),
+			rawName: p.Name,
+			cx:      vp.worldX(p.X),
+			top:     vp.worldY(p.Y) - int32(math.Round(27*unit)),
+		})
+	}
+	used := make([]bool, len(jlandNet.bubbles))
+	maxW := int32(math.Max(96, math.Min(200, float64(vp.tile)*6)))
+	for _, sp := range speakers {
+		best := -1
+		for i, b := range jlandNet.bubbles {
+			if used[i] || !jlandBubbleSameSpeaker(b.Member, b.Name, sp.member, sp.name) {
+				continue
+			}
+			if best < 0 || b.Until.After(jlandNet.bubbles[best].Until) {
+				best = i
+			}
+		}
+		if best < 0 {
+			continue
+		}
+		used[best] = true
+		b := jlandNet.bubbles[best]
+		alpha := 255
+		if rem := b.Until.Sub(now); rem < jlandBubbleFade {
+			alpha = int(255 * rem / jlandBubbleFade)
+			if alpha < 0 {
+				alpha = 0
+			}
+		}
+		if alpha <= 0 {
+			continue
+		}
+		lines := wrapLoadingText(font, b.Text, maxW, 3)
+		if len(lines) == 0 {
+			continue
+		}
+		_, th := measureText(font, lines[0])
+		if th <= 0 {
+			th = 12
+		}
+		textW := int32(0)
+		for _, ln := range lines {
+			if w, _ := measureText(font, ln); w > textW {
+				textW = w
+			}
+		}
+		bw := textW + 16
+		bh := int32(len(lines))*th + int32(len(lines)-1)*2 + 12
+		tipY := sp.top - 8
+		if strings.TrimSpace(sp.rawName) != "" {
+			_, nh := measureText(font, sp.rawName)
+			tipY = sp.top - nh - 10
+		}
+		bx := sp.cx - bw/2
+		if bx+bw > vp.view.X+vp.view.W-4 {
+			bx = vp.view.X + vp.view.W - 4 - bw
+		}
+		if bx < vp.view.X+4 {
+			bx = vp.view.X + 4
+		}
+		by := tipY - 6 - bh
+		if by < vp.view.Y+4 {
+			by = vp.view.Y + 4
+		}
+		bg := WithAlpha(ColorBackground, uint8(220*alpha/255))
+		edge := WithAlpha(glassEdge(), uint8(235*alpha/255))
+		ink := WithAlpha(ColorTextPrimary(), uint8(alpha))
+		fillRoundedRect(r, bx, by, bw, bh, 8, bg)
+		strokeRoundedRect(r, bx, by, bw, bh, 8, 1, edge)
+		if by+bh+6 <= tipY {
+			tailX := sp.cx
+			if tailX < bx+12 {
+				tailX = bx + 12
+			}
+			if tailX > bx+bw-12 {
+				tailX = bx + bw - 12
+			}
+			for i := int32(0); i < 3; i++ {
+				w := 8 - 2*i
+				jlandFill(r, tailX-w/2, by+bh+i*2, w, 2, bg)
+			}
+		}
+		for i, ln := range lines {
+			w, _ := measureText(font, ln)
+			renderText(r, config, font, ln, ink, bx+(bw-w)/2, by+6+int32(i)*(th+2))
+		}
+	}
+}
+
 // jlandSkyColors is the sky's top and horizon colour for the light of day,
 // with the horizon warming through dusk and dawn.
 func jlandSkyColors(daylight float64) (sdl.Color, sdl.Color) {
@@ -732,10 +1329,28 @@ func jlandSkyColors(daylight float64) (sdl.Color, sdl.Color) {
 	return top, bottom
 }
 
+// jlandSkyColorsAt is jlandSkyColors with the clock's sunrise and sundown
+// washes: peach and gold at sunrise, orange and violet at sundown.
+func jlandSkyColorsAt(daylight, clock float64) (sdl.Color, sdl.Color) {
+	top, bottom := jlandSkyColors(daylight)
+	if rise := jlandSunriseAmount(clock); rise > 0 {
+		top = jlandMix(top, jlandRGB(96, 84, 168), rise*0.60)
+		bottom = jlandMix(bottom, jlandRGB(255, 190, 118), rise*0.92)
+	}
+	if set := jlandSundownAmount(clock); set > 0 {
+		top = jlandMix(top, jlandRGB(72, 40, 116), set*0.68)
+		bottom = jlandMix(bottom, jlandRGB(255, 112, 68), set*0.95)
+	}
+	return top, bottom
+}
+
 // jlandDrawSky paints the gradient, the stars at night, the sun or the moon,
 // a few drifting clouds and the far hills.
 func jlandDrawSky(r *sdl.Renderer, view sdl.Rect, daylight, clock, camX float64) {
-	top, bottom := jlandSkyColors(daylight)
+	top, bottom := jlandSkyColorsAt(daylight, clock)
+	rise := jlandSunriseAmount(clock)
+	set := jlandSundownAmount(clock)
+	twilightGlow := math.Max(rise, set)
 	const bands = 14
 	for i := int32(0); i < bands; i++ {
 		y0 := view.Y + view.H*i/bands
@@ -752,19 +1367,44 @@ func jlandDrawSky(r *sdl.Renderer, view sdl.Rect, daylight, clock, camX float64)
 		}
 	}
 
-	// The sun crosses during the day and the moon at night, on the same arc.
+	// A warm band on the horizon while the sun rises or goes down.
+	if twilightGlow > 0.01 {
+		warm := jlandRGB(255, 176, 112)
+		if set > rise {
+			warm = jlandRGB(255, 108, 72)
+		}
+		for band := 0; band < 3; band++ {
+			y := view.Y + int32(float64(view.H)*(0.42+0.13*float64(band)))
+			h := view.Y + view.H - y
+			a := uint8(float64(34+30*band) * twilightGlow)
+			jlandFill(r, view.X, y, view.W, h, jlandRGBA(warm.R, warm.G, warm.B, a))
+		}
+	}
+
+	// The sun rises at the start of sunrise and sets at the end of sundown; the
+	// moon crosses the rest of the night, on the same arc.
 	phase := jlandWrap(clock, jlandDayLength) / jlandDayLength
-	isSun := phase < 0.58
-	progress := (phase - 0.58) / 0.42
+	sunSpan := ((phase + 0.14) - math.Floor(phase+0.14))
+	progress := 0.0
+	isSun := sunSpan <= 0.80
 	if isSun {
-		progress = phase / 0.58
+		progress = sunSpan / 0.80
+	} else {
+		progress = (sunSpan - 0.80) / 0.20
 	}
 	radius := max(10, view.H/18)
 	cx := view.X + int32(float64(view.W)*(0.08+0.84*progress))
 	cy := view.Y + int32(float64(view.H)*0.55) - int32(math.Sin(progress*math.Pi)*float64(view.H)*0.42)
 	if isSun {
-		homeGlowBlob(r, sdl.Rect{X: cx - radius*4, Y: cy - radius*4, W: radius * 8, H: radius * 8}, jlandRGB(255, 214, 120), 90)
-		fillCircle(r, cx, cy, radius, jlandRGB(255, 236, 160))
+		// Low on the horizon the sun is bigger and orange; high up it is pale
+		// yellow and smaller.
+		low := 1 - math.Sin(progress*math.Pi)
+		sunCol := jlandMix(jlandRGB(255, 236, 160), jlandRGB(255, 146, 86), math.Min(1, low*1.3)*0.9)
+		sunR := radius + int32(float64(radius)*0.25*low)
+		glowCol := jlandMix(jlandRGB(255, 214, 120), jlandRGB(255, 124, 80), math.Max(rise, set))
+		glowA := uint8(90 + 70*twilightGlow)
+		homeGlowBlob(r, sdl.Rect{X: cx - sunR*4, Y: cy - sunR*4, W: sunR * 8, H: sunR * 8}, glowCol, glowA)
+		fillCircle(r, cx, cy, sunR, sunCol)
 	} else {
 		homeGlowBlob(r, sdl.Rect{X: cx - radius*3, Y: cy - radius*3, W: radius * 6, H: radius * 6}, jlandRGB(170, 190, 255), 60)
 		fillCircle(r, cx, cy, radius, jlandRGB(228, 234, 246))
@@ -772,7 +1412,14 @@ func jlandDrawSky(r *sdl.Renderer, view sdl.Rect, daylight, clock, camX float64)
 	}
 
 	if day > 0.05 {
-		ink := jlandRGBA(255, 255, 255, uint8(205*math.Min(1, day)))
+		cloud := jlandRGB(255, 255, 255)
+		switch {
+		case rise > set:
+			cloud = jlandMix(cloud, jlandRGB(255, 206, 180), rise*0.8)
+		case set > 0:
+			cloud = jlandMix(cloud, jlandRGB(255, 166, 130), set*0.85)
+		}
+		ink := jlandRGBA(cloud.R, cloud.G, cloud.B, uint8(205*math.Min(1, day)))
 		span := float64(view.W + 360)
 		for i := 0; i < 5; i++ {
 			speed := 6 + float64(jlandHash(i, 4, 9)%8)
@@ -787,6 +1434,13 @@ func jlandDrawSky(r *sdl.Renderer, view sdl.Rect, daylight, clock, camX float64)
 
 	// Far hills: a soft silhouette between the sky and the ground.
 	hill := jlandMix(bottom, jlandRGB(40, 92, 70), 0.45*day+0.25)
+	if twilightGlow > 0 {
+		warm := jlandRGB(255, 168, 112)
+		if set > rise {
+			warm = jlandRGB(255, 112, 78)
+		}
+		hill = jlandMix(hill, warm, 0.30*twilightGlow)
+	}
 	for x := int32(0); x < view.W; x += 8 {
 		wx := float64(x) + camX*12
 		h := 0.36 + 0.12*math.Sin(wx*0.0062) + 0.07*math.Sin(wx*0.017+1.3)
@@ -900,8 +1554,93 @@ func jlandDrawWeather(r *sdl.Renderer, view sdl.Rect, g *jlandGame) {
 	}
 }
 
+// jlandDrawAmbient paints small non-interactive touches over the open air:
+// wind-blown leaves and a few butterflies on clear days, and blinking
+// fireflies low over the land on clear nights. Positions come from the clock,
+// camera and hashes only, so they never touch the world, the save or the
+// session, and they hold no per-frame state.
+func jlandDrawAmbient(r *sdl.Renderer, view sdl.Rect, g *jlandGame) {
+	if r == nil || g == nil || view.W <= 0 || view.H <= 0 {
+		return
+	}
+	day := jlandDaylight(g.Clock)
+	kind, strength := jlandWeatherAt(g.Seed, g.Clock)
+	clear := 1.0
+	if kind != jlandWeatherClear {
+		clear = 1 - 0.75*strength
+	}
+	dayAmt := (day - 0.35) / 0.45
+	if dayAmt < 0 {
+		dayAmt = 0
+	} else if dayAmt > 1 {
+		dayAmt = 1
+	}
+	dayAmt *= clear
+	nightAmt := (0.62 - day) / 0.35
+	if nightAmt < 0 {
+		nightAmt = 0
+	} else if nightAmt > 1 {
+		nightAmt = 1
+	}
+	nightAmt *= math.Max(0.35, clear)
+	t := g.Clock
+	camX := jlandRT.camX
+	span := float64(view.W) + 80
+	if dayAmt > 0.02 {
+		// Leaves drift across the view with the wind, with a slow sway.
+		for i := 0; i < 8; i++ {
+			h := jlandHash(i, 21, 0x1eaf)
+			speed := 18 + float64(h%22)
+			x := float64(view.X) + jlandWrap(t*speed+float64(h%97)*7-camX*float64(view.W)*0.6, span) - 40
+			y := float64(view.Y) + float64((h/17)%1000)/1000*float64(view.H)*0.8 + math.Sin(t*0.9+float64(i))*12
+			size := int32(3 + (h/7)%3)
+			col := jlandRGBA(118, 160, 86, uint8(dayAmt*float64(120+(h%60))))
+			if i%4 == 3 {
+				col = jlandRGBA(214, 170, 84, uint8(dayAmt*float64(120+(h%50))))
+			}
+			jlandFill(r, int32(x), int32(y), size, max(int32(1), size/2+1), col)
+		}
+		// Butterflies wander and flap on clearer days.
+		if clear > 0.5 {
+			alpha := uint8(dayAmt * 210)
+			s := max(int32(2), int32(math.Round(float64(jlandRT.tile)/10)))
+			for i := 0; i < 3; i++ {
+				h := jlandHash(i, 31, 0xb17)
+				fx := float64(view.X) + jlandWrap(float64(h%4096)+t*float64(9+int(h%7))-camX*float64(view.W)*0.5, span) - 40
+				fy := float64(view.Y) + float64(view.H)*(0.28+0.35*float64((h/11)%100)/100) + math.Sin(t*1.6+float64(i)*1.7)*18
+				col := jlandRGBA(250, 228, 150, alpha)
+				if i == 1 {
+					col = jlandRGBA(176, 216, 250, alpha)
+				}
+				jlandFill(r, int32(fx), int32(fy), s, s, col)
+				if math.Sin(t*16+float64(i)*2) > 0 {
+					jlandFill(r, int32(fx)-s, int32(fy)-s/2, s, s, col)
+					jlandFill(r, int32(fx)+s, int32(fy)-s/2, s, s, col)
+				}
+			}
+		}
+	}
+	if nightAmt > 0.02 {
+		// Fireflies blink and drift low over the land at night.
+		size := max(int32(2), int32(math.Round(float64(jlandRT.tile)/12)))
+		for i := 0; i < 12; i++ {
+			h := jlandHash(i, 41, 0xf1f1)
+			fx := float64(view.X) + jlandWrap(float64(h%4096)+t*float64(5+int(h%9))-camX*float64(view.W)*0.4, span) - 40
+			fy := float64(view.Y) + float64(view.H)*(0.35+0.55*float64((h/13)%100)/100) + math.Sin(t*1.1+float64(i)*0.8)*14
+			blink := 0.5 + 0.5*math.Sin(t*(1.6+float64(h%5)*0.25)+float64(i))
+			if blink < 0.15 {
+				continue
+			}
+			a := uint8(nightAmt * blink * 235)
+			jlandFill(r, int32(fx)-1, int32(fy)-1, size+2, size+2, jlandRGBA(190, 240, 110, uint8(float64(a)*0.28)))
+			jlandFill(r, int32(fx), int32(fy), size, size, jlandRGBA(242, 250, 150, a))
+		}
+	}
+}
+
 // jlandDrawDarkness shades caves, deep ground and night. Open sky is left to
-// the sky's own colours; torches and the player's glow push the dark back.
+// the sky's own colours; torches, lamps and the player's glow push the dark
+// back.
 func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight float64, tx0, ty0, tx1, ty1 int32) {
 	rt := &jlandRT
 	w := g.World
@@ -909,18 +1648,29 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 	rt.lights = rt.lights[:0]
 	for ty := ty0 - 8; ty <= ty1+8; ty++ {
 		for tx := tx0 - 8; tx <= tx1+8; tx++ {
-			if w.at(int(tx), int(ty)) == jlandTorch && len(rt.lights) < 96 {
+			if def := jlandDef(w.at(int(tx), int(ty))); def.Light > 0 && len(rt.lights) < 96 {
 				rt.lights = append(rt.lights, jlandLight{X: float64(tx) + 0.5, Y: float64(ty) + 0.5,
-					Radius: jlandDef(jlandTorch).Light, Power: 0.95})
+					Radius: def.Light, Power: 0.95})
 			}
 		}
 	}
-	torches := len(rt.lights)
+	lamps := len(rt.lights)
 	rt.lights = append(rt.lights, jlandLight{X: g.P.X, Y: g.P.Y - jlandPlayerH/2, Radius: 3.4, Power: 0.62})
+
+	// Cache each visible column's first solid row once for this pass instead of
+	// asking the world again for every shaded cell.
+	cols := int(tx1-tx0) + 1
+	if cap(rt.skyCols) < cols {
+		rt.skyCols = make([]int, cols)
+	} else {
+		rt.skyCols = rt.skyCols[:cols]
+	}
+	for tx := tx0; tx <= tx1; tx++ {
+		rt.skyCols[int(tx-tx0)] = w.skyRow(int(tx))
+	}
 
 	// The light map is built once per frame: every light walks its own radius
 	// into the grid, and the cell loop below is then a single read.
-	cols := int(tx1-tx0) + 1
 	rt.lightGrid = g.lightGrid(int(tx0), int(ty0), int(tx1), int(ty1), daylight, rt.lights, rt.lightGrid)
 	shade := jlandRGBA(4, 6, 16, 0)
 	for ty := ty0; ty <= ty1; ty++ {
@@ -930,7 +1680,7 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 			level := -1
 			if tx <= tx1 {
 				level = 0
-				open := w.at(int(tx), int(ty)) == jlandAir && int(ty) < w.skyRow(int(tx))
+				open := w.at(int(tx), int(ty)) == jlandAir && int(ty) < rt.skyCols[int(tx-tx0)]
 				if !open {
 					light := float64(rt.lightGrid[row+int(tx)])
 					if light > 1 {
@@ -950,10 +1700,10 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 		}
 	}
 
-	if daylight < 0.95 || torches > 0 {
+	if daylight < 0.95 || lamps > 0 {
 		glow := uint8(55 + 70*(1-daylight))
 		size := T * 5
-		for _, l := range rt.lights[:torches] {
+		for _, l := range rt.lights[:lamps] {
 			x, y := vp.worldX(l.X), vp.worldY(l.Y)
 			homeGlowBlob(r, sdl.Rect{X: x - size/2, Y: y - size/2, W: size, H: size}, jlandRGB(255, 186, 104), glow)
 		}
@@ -1223,9 +1973,11 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 		}
 	}
 
-	// Ore found so far, top left; nothing until the first one.
+	// Hearts and tallies, top left: the hearts first, then the ores found and
+	// the chests opened; the tallies stay hidden until the first one.
+	x, y := view.X+12, jlandChipsTop(view, chip)
+	y = jlandDrawHUDHearts(r, g, x, y) + 6
 	if font := FontForRole(config, TypeLabel); font != nil {
-		x, y := view.X+12, jlandChipsTop(view, chip)
 		for i, count := range g.Stats.Ores {
 			if count <= 0 {
 				continue
@@ -1236,13 +1988,27 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 			}
 			tw, th := measureText(font, rt.oreLabels[i])
 			icon := max(int32(18), th)
-			chip := sdl.Rect{X: x, Y: y, W: icon + tw + 22, H: icon + 10}
-			fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 178))
+			oreChip := sdl.Rect{X: x, Y: y, W: icon + tw + 22, H: icon + 10}
+			fillRoundedRect(r, oreChip.X, oreChip.Y, oreChip.W, oreChip.H, oreChip.H/2, WithAlpha(ColorBackground, 178))
 			if atlas != nil {
-				jlandCopyCell(r, atlas, int(jlandCoal)+i, chip.X+7, chip.Y+5, icon)
+				jlandCopyCell(r, atlas, int(jlandCoal)+i, oreChip.X+7, oreChip.Y+5, icon)
 			}
-			renderText(r, config, font, rt.oreLabels[i], ColorTextPrimary(), chip.X+icon+13, chip.Y+(chip.H-th)/2)
-			x += chip.W + 8
+			renderText(r, config, font, rt.oreLabels[i], ColorTextPrimary(), oreChip.X+icon+13, oreChip.Y+(oreChip.H-th)/2)
+			x += oreChip.W + 8
+		}
+		if g.Stats.Treasure > 0 {
+			if rt.chestCount != g.Stats.Treasure || rt.chestLabel == "" {
+				rt.chestCount = g.Stats.Treasure
+				rt.chestLabel = strconv.Itoa(g.Stats.Treasure)
+			}
+			tw, th := measureText(font, rt.chestLabel)
+			icon := max(int32(18), th)
+			chestChip := sdl.Rect{X: x, Y: y, W: icon + tw + 22, H: icon + 10}
+			fillRoundedRect(r, chestChip.X, chestChip.Y, chestChip.W, chestChip.H, chestChip.H/2, WithAlpha(ColorBackground, 178))
+			if atlas != nil {
+				jlandCopyCell(r, atlas, int(jlandChest), chestChip.X+7, chestChip.Y+5, icon)
+			}
+			renderText(r, config, font, rt.chestLabel, ColorTextPrimary(), chestChip.X+icon+13, chestChip.Y+(chestChip.H-th)/2)
 		}
 	}
 
@@ -1260,11 +2026,11 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 	buildW, _ := measureText(font, "Build")
 	h := th + 14
 	total := mineW + buildW + 52
-	x := bar.X + bar.W + 12
+	x = bar.X + bar.W + 12
 	if x+total > view.X+view.W-8 {
 		x = view.X + view.W - total - 8
 	}
-	y := bar.Y + (bar.H-h)/2
+	y = bar.Y + (bar.H-h)/2
 	if x < bar.X+bar.W {
 		y = bar.Y - h - 12
 	}

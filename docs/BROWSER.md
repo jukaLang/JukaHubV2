@@ -761,6 +761,13 @@ past that it stops.
   runs in the background with a few downloads at once and the page's own byte
   allowance; the placeholder is drawn until the bytes arrive. Scrolling back
   to a picture that already loaded draws it from memory.
+* **The first pictures start with the page.** The raw markup's first few
+  `<img>` pictures (up to 8, in document order, lazy and hidden ones left for
+  the scroll) start downloading as soon as the HTML arrives, beside the style
+  sheets and the script pass, as a browser's preload scanner does. The preview
+  and the finished page take those bytes from the load's picture cache instead
+  of fetching them again, so a hero picture is already on the wire while the
+  site's CSS is still arriving.
 * **Preconnect, dns-prefetch and preload hints start with the page.** A `<link
   rel="preconnect">` opens a connection to the host and keeps it in the
   browser's pooled transport; `rel="dns-prefetch"` resolves the name; a `rel="preload"`
@@ -768,6 +775,14 @@ past that it stops.
   first paint needs it. A preloaded image is also recorded on the page, so it
   is fetched even when its box is below the fold. Hints for blocked ad and
   tracker hosts are skipped, and a hint that fails never fails the page.
+* **Answers arrive compressed with Brotli when a site offers it.** Every
+  browser request — the page, its style sheets, its pictures and fonts, and
+  the fetches and scripts a page's own code asks for — offers `gzip, deflate,
+  br` and decodes the answer in process (`player/browser_compression.go`).
+  Sites that serve Brotli send less than with gzip alone (Instagram's Explore
+  HTML is 95 KB instead of 118 KB), so a page's document, sheets and scripts
+  spend less time on the wire. A request that sets its own `Accept-Encoding`, a
+  `Range` request and a `HEAD` keep their plain encoding rules.
 * **Subresources have an HTTP cache.** Pictures and web font files keep their
   `ETag`, `Last-Modified` and `Cache-Control` with the bytes; linked style
   sheets use it too once their 15-minute memory entry has expired. A fresh
@@ -1037,10 +1052,14 @@ tab and in **Start → Tools**.
   hides both, caps the cover photo at 260px so it does not fill the screen, and
   keeps the login overflow rule on `#login_form` alone: applying it to every
   `#viewport` child had shown the page's hidden measurement copies, repeating
-  the profile and tabs four times. It also hides the page's `visibility:
-  hidden` measurement copies and the mask-only icon images that drew as solid
-  squares, so action counts show once and the Follow and Message labels fit in
-  their buttons. The profile's name, followers, actions, intro, Photos and
+  the profile and tabs four times. It also hides the page's hidden measurement
+  copies — Bloks writes them inline with no space after the colon
+  (`height:0px`, `opacity:0`), as well as the older `visibility: hidden` form —
+  and the `data-nosnippet` icon-font `<span>` glyphs, while the profile's tab
+  strip, whose visible `All`, `Photos`, `Reels` and `Mentions` wrappers also
+  carry `data-nosnippet` on a `<div>`, stays visible. It hides the mask-only
+  icon images that drew as solid squares, so action counts show once and the
+  Follow and Message labels fit in their buttons. The profile's name, followers, actions, intro, Photos and
   Posts then show once in reading order.
 * Instagram's sign-in page is built by its Bloks scripts as nested flex boxes.
   Its language selector row carries a very large Bloks height, and the sign-in
@@ -1281,9 +1300,11 @@ not follow at all, so on Bing this is what makes a result open. A destination
 that is not an `http` or `https` page with a host (a `javascript:` link) is not
 followed, and a wrapped YouTube link still plays in Media. Facebook's,
 Messenger's and Instagram's leaving-the-site hops (`l.facebook.com/l.php?u=`,
-`lm.facebook.com/l.php?u=`, `l.messenger.com/l.php?u=`, `l.instagram.com/?u=`)
-are unwrapped the same way, so a wrapped link opens the page it names instead
-of the site's script-drawn "Leaving Facebook" warning (`browser_facebook.go`).
+`lm.facebook.com/l.php?u=`, `l.messenger.com/l.php?u=`, `l.instagram.com/?u=`,
+and Facebook's plain-host `www.facebook.com/l.php?u=`, which redirects to an
+`m.facebook.com/l.php` address that answers with HTTP 400) are unwrapped the
+same way, so a wrapped link opens the page it names instead of the site's
+script-drawn "Leaving Facebook" warning (`browser_facebook.go`).
 A `tg:` link (Telegram's "View in Telegram") stays in the page's link list so
 the browser hands it to the Telegram screen (`browser_telegram.go`).
 

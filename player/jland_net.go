@@ -108,6 +108,10 @@ type jlandChatLine struct {
 	Text   string `json:"text"`
 	At     int64  `json:"at_ms"`
 	Source string `json:"src,omitempty"`
+	// Member is the sender's member ID, so a message can sit above the right
+	// character even when two players share a display name. Older hosts leave
+	// it empty and the name is used instead.
+	Member string `json:"member,omitempty"`
 
 	// ChatID is this device's copy of the line in the community (Discord) tab
 	// while it is being sent there, so the feed can say when Discord has not
@@ -312,7 +316,7 @@ func (g *jlandGame) applyNetBreak(tx, ty int) bool {
 		return false
 	}
 	def := jlandDef(g.World.at(tx, ty))
-	if def.Replace || !def.Breakable {
+	if def.Replace || (!def.Breakable && !def.Loot) {
 		return false
 	}
 	g.World.set(tx, ty, jlandAir)
@@ -564,7 +568,7 @@ func (r *jlandRoom) Say(member, text string) error {
 		return errJlandTooFast
 	}
 	r.lastChat[member] = now
-	r.appendChatLocked(m.Name, text, "")
+	r.appendChatLocked(m.Name, text, "", member)
 	r.version++
 	return nil
 }
@@ -578,12 +582,12 @@ func (r *jlandRoom) SayAs(name, text, source string) {
 	if text == "" {
 		return
 	}
-	r.appendChatLocked(partyMemberName(name), text, source)
+	r.appendChatLocked(partyMemberName(name), text, source, "")
 	r.version++
 }
 
-func (r *jlandRoom) appendChatLocked(name, text, source string) jlandChatLine {
-	line := jlandChatLine{ID: r.nextChat, Name: name, Text: text, At: r.now().UnixMilli(), Source: source}
+func (r *jlandRoom) appendChatLocked(name, text, source, member string) jlandChatLine {
+	line := jlandChatLine{ID: r.nextChat, Name: name, Text: text, At: r.now().UnixMilli(), Source: source, Member: member}
 	r.nextChat++
 	r.chat = append(r.chat, line)
 	if len(r.chat) > jlandNetMaxChat {

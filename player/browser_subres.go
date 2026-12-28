@@ -15,6 +15,10 @@ package main
 //     it is here, beside the script pass (browserPrefetchSheets). The load's
 //     sheet cache (webCachedStylesheet) hands each one to whoever asks first
 //     and makes the others wait for that download instead of starting another.
+//   - The first pictures the raw markup names start downloading beside those
+//     sheets (browserPrefetchMarkupImages), like a browser's preload scanner
+//     starts a page's hero image before its CSS has arrived or its document
+//     has been parsed. The load's picture cache hands them to the parse.
 //   - The page drawn while its scripts run gets its pictures and web fonts
 //     too (browserPreview), the ones on screen first. Its pictures go through
 //     the load's picture cache (webLoadImageBytes), so the finished page takes
@@ -35,6 +39,7 @@ package main
 import (
 	"context"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +56,9 @@ const (
 	// browserPrefetchSheetsMax bounds the sheets started before the parse,
 	// six at a time.
 	browserPrefetchSheetsMax = 24
+	// browserPrefetchImagesMax bounds the pictures started from the raw
+	// markup before the parse, four at a time.
+	browserPrefetchImagesMax = 8
 )
 
 // browserMemEntry is one remembered sheet.
@@ -172,6 +180,153 @@ func browserPrefetchSheets(ctx context.Context, html string, pageURL *url.URL) {
 				}()
 				webCachedStylesheet(ctx, page, address)
 			}(sheet.url)
+		}
+	}()
+}
+
+// browserMarkupImageURL resolves an <img> source as the parser does: an
+// http(s) address relative to the page, with data: URIs left to the parser.
+func browserMarkupImageURL(base *url.URL, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(strings.ToLower(raw), "data:") {
+		return ""
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	abs := base.ResolveReference(ref)
+	if abs.Scheme != "http" && abs.Scheme != "https" || abs.Hostname() == "" {
+		return ""
+	}
+	return abs.String()
+}
+
+// browserScanMarkupImages lists the first pictures the raw markup shows, in
+// document order, as a browser's preload scanner finds them before the parse:
+// the same choice the parser makes between srcset, data-src and src. Lazy
+// pictures are left for the scroll, and scripts, styles, templates and other
+// raw-text elements are skipped so a string literal is never an image.
+func browserScanMarkupImages(source string, base *url.URL) []string {
+	if base == nil {
+		return nil
+	}
+	var srcs []string
+	seen := make(map[string]bool)
+	for pos := 0; pos < len(source) && len(srcs) < browserPrefetchImagesMax; {
+		lt := strings.IndexByte(source[pos:], '<')
+		if lt < 0 {
+			break
+		}
+		start := pos + lt
+		if strings.HasPrefix(source[start:], "<!--") {
+			end := strings.Index(source[start+4:], "-->")
+			if end < 0 {
+				pos = start + 4
+				continue
+			}
+			pos = start + 4 + end + 3
+			continue
+		}
+		i := start + 1
+		for i < len(source) && webSelectorNameByte(source[i]) {
+			i++
+		}
+		name := strings.ToLower(source[start+1 : i])
+		if name != "" && (name == "title" || name == "style" || webRawTextElement(name)) {
+			end := findTextBrowserTagEnd(source, start+1)
+			if end < 0 {
+				break
+			}
+			_, pos, _ = webRawElement(source, end+1, name)
+			continue
+		}
+		if name != "img" {
+			pos = start + 1
+			continue
+		}
+		end := findTextBrowserTagEnd(source, start+1)
+		if end < 0 {
+			break
+		}
+		tag := source[start+1 : end]
+		pos = end + 1
+		if strings.EqualFold(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "loading"))), "lazy") ||
+			htmlTagAttributeHas(strings.TrimSuffix(tag, "/"), "hidden") {
+			continue
+		}
+		raw := ""
+		if set := webImageAttrValue(tag, "data-srcset", "srcset"); set != "" {
+			if sizes := webImageAttrValue(tag, "data-sizes", "sizes"); sizes != "" {
+				raw = webSrcsetPickSized(set, sizes)
+			} else {
+				raw = webSrcsetPick(set, webSrcsetTargetWidth)
+			}
+		}
+		if raw == "" {
+			for _, attr := range []string{"data-src", "data-original", "data-lazy-src", "src"} {
+				if v := htmlAttrValue(htmlTagAttribute(tag, attr)); strings.TrimSpace(v) != "" {
+					raw = v
+					break
+				}
+			}
+		}
+		address := browserMarkupImageURL(base, raw)
+		if address == "" || seen[address] {
+			continue
+		}
+		seen[address] = true
+		srcs = append(srcs, address)
+	}
+	return srcs
+}
+
+// browserPrefetchMarkupImages starts the first pictures of the raw markup
+// downloading into the load's picture cache while the style sheets and the
+// script pass are still in flight, four at a time and under the preload byte
+// budget. The preview and the finished page take those bytes (or wait for
+// them) through webLoadImageBytes, so nothing is fetched twice; a Reload's
+// fresh load and the per-site ad filter still apply.
+func browserPrefetchMarkupImages(ctx context.Context, html string, pageURL *url.URL) {
+	if pageURL == nil {
+		return
+	}
+	srcs := browserScanMarkupImages(html, pageURL)
+	if len(srcs) == 0 {
+		return
+	}
+	page := pageURL.String()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logWarn("browser", "image prefetch failed: %v", r)
+			}
+		}()
+		var spent atomic.Int64
+		slots := make(chan struct{}, 4)
+		for _, src := range srcs {
+			if browserRequestBlocked(page, src) {
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			go func(address string) {
+				defer func() { <-slots }()
+				defer func() {
+					if r := recover(); r != nil {
+						logWarn("browser", "image prefetch failed: %v", r)
+					}
+				}()
+				if spent.Add(browserPreloadImageBytes) > browserPreloadTotalBytes {
+					spent.Add(-browserPreloadImageBytes)
+					return
+				}
+				body := webLoadImageBytes(ctx, page, address, browserPreloadImageBytes)
+				spent.Add(int64(len(body)) - browserPreloadImageBytes)
+			}(src)
 		}
 	}()
 }

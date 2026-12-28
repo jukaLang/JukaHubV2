@@ -58,6 +58,8 @@ type jlandNetSession struct {
 	chat    []jlandChatLine
 	feed    []jlandChatLine
 	pending []jlandChatLine
+	// bubbles are the recent lines shown above their speaker's character.
+	bubbles []jlandChatBubble
 
 	rev      int
 	chatSeen int
@@ -84,8 +86,87 @@ type jlandNetSession struct {
 
 var jlandNet jlandNetSession
 
+const (
+	jlandBubbleLife = 5 * time.Second
+	jlandBubbleFade = 500 * time.Millisecond
+	jlandBubbleMax  = 8
+)
+
+// jlandChatBubble is one recent line shown in a speech bubble above the
+// character who said it. The main thread owns the list with the rest of the
+// session state.
+type jlandChatBubble struct {
+	Member string
+	Name   string
+	Text   string
+	Until  time.Time
+}
+
+func jlandBubbleName(name string) string {
+	return partyCleanLabel(strings.Join(strings.Fields(name), " "), jlandChatNameLimit)
+}
+
+// jlandBubbleSameSpeaker reports whether a bubble and a character are the same
+// player. Member IDs decide when both sides have one; otherwise the cleaned
+// display name does, for hosts that do not send IDs.
+func jlandBubbleSameSpeaker(am, an, bm, bn string) bool {
+	if am != "" && bm != "" {
+		return am == bm
+	}
+	return an == bn
+}
+
+// jlandNetShowBubble puts a line above its speaker's character for a few
+// seconds. A newer line from the same speaker replaces the old one.
+func jlandNetShowBubble(member, name, text string) {
+	if !jlandNet.active() {
+		return
+	}
+	name = jlandBubbleName(name)
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if name == "" || text == "" {
+		return
+	}
+	now := time.Now()
+	keep := jlandNet.bubbles[:0]
+	for _, b := range jlandNet.bubbles {
+		if b.Until.After(now) && !jlandBubbleSameSpeaker(b.Member, b.Name, member, name) {
+			keep = append(keep, b)
+		}
+	}
+	jlandNet.bubbles = append(keep, jlandChatBubble{
+		Member: member,
+		Name:   name,
+		Text:   text,
+		Until:  now.Add(jlandBubbleLife),
+	})
+	if len(jlandNet.bubbles) > jlandBubbleMax {
+		jlandNet.bubbles = append([]jlandChatBubble(nil), jlandNet.bubbles[len(jlandNet.bubbles)-jlandBubbleMax:]...)
+	}
+}
+
 // active reports whether this device is in a session, hosting or joined.
 func (s *jlandNetSession) active() bool { return s.client != nil || s.room != nil }
+
+// jlandNetNoteErr records the session's connection error for the sheet and the
+// toast, and asks the sheet to rebuild when a Connection or Reconnect row must
+// appear or go away. The same error twice does nothing.
+func jlandNetNoteErr(err string) {
+	err = strings.TrimSpace(err)
+	if err == jlandNet.err {
+		return
+	}
+	had := jlandNet.err != ""
+	jlandNet.err = err
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	switch {
+	case err != "" && !had:
+		ShowToast("Session: "+err, ToastKindWarning)
+	case err == "" && had:
+		ShowToast("Session connection is back", ToastKindSuccess)
+	}
+}
 
 // feedLines is the chat as the game draws it: the session's own lines and the
 // community channel's, oldest first.
@@ -193,6 +274,7 @@ func jlandNetHostWith(config *Config, relayOverride string) error {
 	jlandNet.players = room.Players()
 	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil
+	jlandNet.bubbles = nil
 	jlandNet.chatSeen = 0
 	jlandNet.lastChat = sdl.GetTicks64()
 	// A new session always starts with the chat feed shown, even if it was
@@ -273,6 +355,7 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.chat = append([]jlandChatLine(nil), reply.State.Chat...)
 	jlandNet.pending = nil
+	jlandNet.bubbles = nil
 	jlandNet.err = ""
 	jlandNetSetDiscord(true)
 	jlandNet.lastChat = sdl.GetTicks64()
@@ -280,6 +363,98 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandUI.chatHidden = false
 	jlandRememberInvite(jlandNet.invite)
 	jlandNetRebuildFeed()
+	return nil
+}
+
+// jlandNetReconnect joins the session this device is in again with the same
+// invite, keeping the joiner's own world aside as it was. It is for when the
+// host restarted or quietly dropped this device after a pause, and it never
+// replaces the screen's world unless the join works.
+func jlandNetReconnect(config *Config) error {
+	if jlandNet.client == nil {
+		return errors.New("not in a session")
+	}
+	invite := strings.TrimSpace(jlandNet.invite)
+	if invite == "" {
+		return errors.New("there is no session invite to join again")
+	}
+	relayURL := jlandRelayConfigured(config)
+	if relay, rcode, ok := jlandRelayInvite(invite); ok {
+		relayURL = relay
+		invite = rcode
+	}
+	baseURL, code, err := jlandParseInvite(invite)
+	if err != nil {
+		return err
+	}
+	if code == "" {
+		return errors.New("the invite is missing its code")
+	}
+	if baseURL == "" && relayURL == "" {
+		near, ok := jlandNearbyByCode(code)
+		if !ok {
+			return errors.New("no session " + code + " is listed nearby — enter its address too")
+		}
+		baseURL, err = jlandNormalizeBase(near.Addr)
+		if err != nil {
+			return err
+		}
+	}
+	name := jlandDeviceName(config)
+	var client *jlandClient
+	if baseURL == "" && relayURL != "" {
+		client = jlandNewRelayClient(relayURL, code)
+	} else {
+		client = newJlandClient(baseURL, code, "")
+	}
+	reply, err := client.Join(name)
+	if err != nil {
+		client.Close()
+		return err
+	}
+	next := jlandGameFromNetWorld(&reply.World)
+	if next == nil {
+		client.Close()
+		return errors.New("the host's world is not one this build can play")
+	}
+	// Keep the player where they stand if the fresh world has room there.
+	if g := jlandRT.game; g != nil && g.World != nil && next.World != nil {
+		x, y := g.P.X, g.P.Y
+		if x > 0 && !next.World.boxHits(x, y) {
+			next.P.X, next.P.Y, next.P.OnGround = x, y, false
+		}
+	}
+	old := jlandNet.client
+	jlandNet.client = client
+	jlandNet.hosting = false
+	jlandNet.memberID, jlandNet.name = reply.MemberID, name
+	jlandNet.code, jlandNet.roomName = code, reply.State.Room
+	jlandNet.hostAddr = reply.State.HostAddr
+	if baseURL == "" && relayURL != "" {
+		jlandNet.invite = relayURL + " " + code
+	} else {
+		jlandNet.invite = strings.TrimSpace(baseURL + " " + code)
+	}
+	jlandNet.relayURL = relayURL
+	jlandNet.rev = reply.World.Rev
+	jlandNet.chatSeen = reply.State.NextChat - 1
+	jlandNet.players = reply.State.Players
+	jlandNetNotePlayers(jlandNet.players)
+	jlandNet.chat = append([]jlandChatLine(nil), reply.State.Chat...)
+	jlandNet.pending = nil
+	jlandNet.bubbles = nil
+	jlandNet.err = ""
+	jlandNet.lastPoll = time.Time{}
+	jlandNet.lastFeed = time.Time{}
+	jlandNetSetDiscord(true)
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	jlandNetInstallWorld(next)
+	jlandRememberInvite(jlandNet.invite)
+	jlandNetRebuildFeed()
+	if old != nil {
+		old.Close()
+	}
 	return nil
 }
 
@@ -350,6 +525,7 @@ func jlandNetLeave() {
 	jlandNet.hostID, jlandNet.memberID, jlandNet.code, jlandNet.roomName = "", "", "", ""
 	jlandNet.invite, jlandNet.hostAddr = "", ""
 	jlandNet.players, jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil, nil
+	jlandNet.bubbles = nil
 	jlandNet.rev, jlandNet.chatSeen = 0, 0
 	jlandNet.who, jlandNet.whoSet = nil, false
 	jlandNet.err = ""
@@ -413,17 +589,16 @@ func jlandNetTick(g *jlandGame) *jlandGame {
 	now := time.Now()
 	if jlandNet.client != nil {
 		g = jlandNetDrainUpdates(g)
-		if err := jlandNet.client.Err(); err != "" {
-			jlandNet.err = err
-		} else if jlandNet.err != "" {
-			jlandNet.err = ""
-		}
+		jlandNetNoteErr(jlandNet.client.Err())
 		if now.Sub(jlandNet.lastPoll) >= jlandPollEvery {
 			jlandNet.lastPoll = now
 			go jlandNet.client.Poll(g.P.X, g.P.Y, g.P.Facing, g.Slot)
 		}
 	}
 	if jlandNet.room != nil {
+		if jlandNet.relay != nil {
+			jlandNetNoteErr(jlandNet.relay.Err())
+		}
 		jlandNetDrainHostEdits(g)
 		if now.Sub(jlandNet.lastPresence) >= jlandPresenceEvery {
 			jlandNet.lastPresence = now
@@ -499,7 +674,7 @@ func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
 			continue
 		}
 		tile, ok := jlandNetTile(e.Tile)
-		if !ok || !g.applyNetPlace(e.X, e.Y, tile) {
+		if !ok || jlandDef(tile).Loot || !g.applyNetPlace(e.X, e.Y, tile) {
 			rejected++
 			continue
 		}
@@ -612,6 +787,7 @@ func jlandNetAppendChat(lines []jlandChatLine) {
 		matched := -1
 		for i, p := range jlandNet.pending {
 			if p.Text == line.Text && (p.Name == line.Name || p.Name == "") &&
+				(p.Member == "" || line.Member == "" || p.Member == line.Member) &&
 				jlandAbs64(line.At-p.At) < 8000 {
 				matched = i
 				break
@@ -623,6 +799,9 @@ func jlandNetAppendChat(lines []jlandChatLine) {
 			continue
 		}
 		jlandNet.chat = append(jlandNet.chat, line)
+		if line.Source == "" {
+			jlandNetShowBubble(line.Member, line.Name, line.Text)
+		}
 		jlandNet.lastChat = sdl.GetTicks64()
 		changed = true
 	}
@@ -714,7 +893,7 @@ func jlandNetSay(text string) error {
 	if err != nil {
 		return err
 	}
-	line := jlandChatLine{Name: jlandNet.name, Text: text, At: time.Now().UnixMilli()}
+	line := jlandChatLine{Name: jlandNet.name, Text: text, At: time.Now().UnixMilli(), Member: jlandNet.memberID}
 	if jlandNet.bridgeDiscord {
 		// The community tab queues the message and its own loop posts it. A
 		// message typed while Discord is down waits in the tab and goes out
@@ -734,6 +913,7 @@ func jlandNetSay(text string) error {
 	if len(jlandNet.chat) > jlandFeedChatMax {
 		jlandNet.chat = append([]jlandChatLine(nil), jlandNet.chat[len(jlandNet.chat)-jlandFeedChatMax:]...)
 	}
+	jlandNetShowBubble(line.Member, line.Name, line.Text)
 	jlandNet.lastChat = sdl.GetTicks64()
 	jlandNet.rebuildFeedNow()
 	return nil

@@ -751,6 +751,10 @@ type jlandClient struct {
 	lastErr string
 	lastOK  time.Time
 	tooOld  bool
+	// tooOldSeq counts resync requests, so a world fetched for an older one
+	// does not clear a newer refusal; fetching keeps one fetch in flight.
+	tooOldSeq int
+	fetching  bool
 
 	updates chan jlandNetUpdate
 	outbox  chan []jlandEdit
@@ -892,6 +896,7 @@ func (c *jlandClient) Poll(x, y float64, facing, slot int) {
 	}
 	if state.FirstRev > rev+1 || state.Rejected > 0 {
 		c.tooOld = true
+		c.tooOldSeq++
 	}
 	tooOld := c.tooOld
 	c.mu.Unlock()
@@ -926,40 +931,61 @@ func (c *jlandClient) getState(target string) (jlandNetState, error) {
 	return state, nil
 }
 
-// fetchWorld asks for the world again after a rejected edit or a long gap.
+// fetchWorld asks for the world again after a rejected edit or a long gap. A
+// failed fetch leaves the request standing, so the next poll tries again
+// instead of leaving the joiner out of step for good; one fetch runs at a time.
 func (c *jlandClient) fetchWorld() {
 	c.mu.Lock()
-	tooOld := c.tooOld
-	c.tooOld = false
-	member := c.memberID
-	c.mu.Unlock()
-	if !tooOld || member == "" {
+	if !c.tooOld || c.fetching || c.memberID == "" {
+		c.mu.Unlock()
 		return
 	}
+	c.fetching = true
+	seq := c.tooOldSeq
+	member := c.memberID
+	c.mu.Unlock()
+
+	done := func(ok bool) {
+		c.mu.Lock()
+		c.fetching = false
+		if ok && c.tooOldSeq == seq {
+			c.tooOld = false
+		}
+		c.mu.Unlock()
+	}
+
 	q := url.Values{}
 	q.Set("code", c.code)
 	q.Set("member", member)
 	target := c.baseURL + "/api/jland/world?" + q.Encode()
 	req, err := jlandNewRequest(c.ctx, http.MethodGet, target, nil)
 	if err != nil {
+		done(false)
 		return
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		done(false)
 		return
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
+		done(false)
 		return
 	}
 	var world jlandNetWorld
 	if err := json.Unmarshal(data, &world); err != nil || world.W < 32 {
+		done(false)
 		return
 	}
 	c.mu.Lock()
 	if world.Rev > c.rev {
 		c.rev = world.Rev
+	}
+	c.fetching = false
+	if c.tooOldSeq == seq {
+		c.tooOld = false
 	}
 	c.mu.Unlock()
 	c.push(jlandNetUpdate{world: &world, worldOnly: true})
@@ -1035,6 +1061,12 @@ func (c *jlandClient) SendEdits(edits []jlandEdit) {
 	select {
 	case c.outbox <- edits:
 	default:
+		// The queue is full: the block is already on the local screen, so ask
+		// for the host's world again instead of leaving the two quietly apart.
+		c.mu.Lock()
+		c.tooOld = true
+		c.tooOldSeq++
+		c.mu.Unlock()
 	}
 }
 
@@ -1055,9 +1087,19 @@ func (c *jlandClient) sendLoop() {
 		case <-c.ctx.Done():
 			return
 		case batch := <-c.outbox:
-			c.post("/api/jland/edit", map[string]interface{}{
-				"code": c.code, "member": c.memberID, "edits": batch,
-			})
+			all := append([]jlandEdit(nil), batch...)
+			// One request can carry several edits, so quick building through
+			// a relay does not need one round trip per block.
+		drain:
+			for len(all) < jlandNetMaxEditsPerRequest {
+				select {
+				case more := <-c.outbox:
+					all = append(all, more...)
+				default:
+					break drain
+				}
+			}
+			c.sendEditsBatch(all)
 		case text := <-c.chats:
 			c.post("/api/jland/chat", map[string]interface{}{
 				"code": c.code, "member": c.memberID, "text": text,
@@ -1066,32 +1108,83 @@ func (c *jlandClient) sendLoop() {
 	}
 }
 
-// post sends one message. Failures are remembered, not retried: the next poll
-// describes the session as it really is.
-func (c *jlandClient) post(path string, payload interface{}) {
+// sendEditsBatch sends edits in requests no larger than the host takes at
+// once, keeping their order.
+func (c *jlandClient) sendEditsBatch(batch []jlandEdit) {
+	for len(batch) > 0 {
+		n := len(batch)
+		if n > jlandNetMaxEditsPerRequest {
+			n = jlandNetMaxEditsPerRequest
+		}
+		c.post("/api/jland/edit", map[string]interface{}{
+			"code": c.code, "member": c.memberID, "edits": batch[:n],
+		})
+		batch = batch[n:]
+	}
+}
+
+// postRetry sends one message. It tries again after a short pause when the
+// connection drops or the host is busy; a 4xx answer (wrong member, throttle,
+// bad request) is final.
+func (c *jlandClient) postRetry(path string, payload interface{}) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
+		return err
+	}
+	delays := [...]time.Duration{150 * time.Millisecond, 300 * time.Millisecond}
+	var last error
+	for attempt := 0; attempt <= len(delays); attempt++ {
+		if c.ctx.Err() != nil {
+			return c.ctx.Err()
+		}
+		req, err := jlandNewRequest(c.ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.http.Do(req)
+		retry := true
+		if err != nil {
+			last = netErrSentence(err)
+		} else {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				c.mu.Lock()
+				c.lastErr = ""
+				c.mu.Unlock()
+				return nil
+			}
+			last = errors.New(jlandAnswerText(data, resp.Status))
+			retry = resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode >= 500
+		}
+		if !retry || attempt >= len(delays) {
+			break
+		}
+		select {
+		case <-c.ctx.Done():
+			return c.ctx.Err()
+		case <-time.After(delays[attempt]):
+		}
+	}
+	return last
+}
+
+// post sends one message and remembers a permanent failure. An edit that
+// never reached the host marks the joiner for a world resync, so the screen
+// and the host come back to the same world instead of drifting apart.
+func (c *jlandClient) post(path string, payload interface{}) {
+	err := c.postRetry(path, payload)
+	if err == nil || c.ctx.Err() != nil {
 		return
 	}
-	req, err := jlandNewRequest(c.ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
-	if err != nil {
-		return
+	c.mu.Lock()
+	c.lastErr = err.Error()
+	if path == "/api/jland/edit" {
+		c.tooOld = true
+		c.tooOldSeq++
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		c.mu.Lock()
-		c.lastErr = netErrSentence(err).Error()
-		c.mu.Unlock()
-		return
-	}
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		c.mu.Lock()
-		c.lastErr = jlandAnswerText(data, resp.Status)
-		c.mu.Unlock()
-	}
+	c.mu.Unlock()
 }
 
 // Close leaves the session and stops the sender. The goodbye is sent on its

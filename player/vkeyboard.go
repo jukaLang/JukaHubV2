@@ -1008,6 +1008,8 @@ func vkCurrentText() string {
 		return jlandUI.draft
 	case vkTargetJLandRelay:
 		return jlandUI.relayInput
+	case jlandAIVKTarget:
+		return jlandAI.prompt
 	case synthAIVKTarget:
 		return synthAI.prompt
 	case machinesPromptVKTarget:
@@ -1043,6 +1045,8 @@ func vkSetText(text string, config *Config) {
 		jlandUI.draft = text
 	case vkTargetJLandRelay:
 		jlandUI.relayInput = text
+	case jlandAIVKTarget:
+		jlandAI.prompt = jlandAITrimPrompt(text)
 	case synthAIVKTarget:
 		// The prompt is edited live so the page behind the keyboard shows it.
 		synthAI.prompt = synthAITrimPrompt(text)
@@ -1349,6 +1353,8 @@ func vkTitle() string {
 		return "SESSION CHAT"
 	case vkTargetJLandRelay:
 		return "INTERNET RELAY"
+	case jlandAIVKTarget:
+		return "JUKA AI BUILDER"
 	case synthAIVKTarget:
 		return "JUKAHUB AI"
 	case machinesPromptVKTarget:
@@ -1539,6 +1545,8 @@ func vkPlaceholder() string {
 		return "Say something to the world"
 	case vkTargetJLandRelay:
 		return "https://relay.example.com"
+	case jlandAIVKTarget:
+		return "Cozy wooden cabin with a lamp"
 	case synthAIVKTarget:
 		return "Warm lofi beat at 82 BPM in A minor"
 	case machinesPromptVKTarget:
@@ -3077,6 +3085,9 @@ func vkSubmit(config *Config, askAI bool) {
 	case vkTargetJLandRelay:
 		vkCloseKeyboard()
 		jlandRelaySubmit(text)
+	case jlandAIVKTarget:
+		vkCloseKeyboard()
+		jlandAIInputSubmit(text)
 	case synthAIVKTarget:
 		// The prompt stays as typed; Create starts the song.
 		vkCloseKeyboard()

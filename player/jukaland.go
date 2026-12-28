@@ -27,11 +27,11 @@ func initJukaLand() {
 }
 
 // jlandPauseItems are the pause sheet's rows. Multiplayer stays at index 1
-// (the session sheet returns here when closed); the builder tools follow the
-// world rows, before Leave.
+// (the session sheet returns here when closed); the builder tools and creative
+// tools follow the world rows, before Leave.
 var jlandPauseItems = [...]string{
 	"Resume", "Multiplayer", "New world", "Worlds…",
-	"Blocks…", "Undo last change", "Redo last change", "Leave JukaLand",
+	"Blocks…", "Undo last change", "Redo last change", "Tools…", "Leave JukaLand",
 }
 
 // jlandSceneView is the game's rectangle on the JukaLand screen: everything
@@ -175,6 +175,7 @@ func jlandForgetUI() {
 	jlandRT.jumpPressed = false
 	jlandRT.l2Down = 0
 	jlandRT.r2Down = false
+	jlandRT.mobs = jlandRT.mobs[:0]
 }
 
 // jlandSceneDeparture runs when any scene is left (core.go's transition): the
@@ -255,6 +256,10 @@ func jlandPauseActivate(config *Config, i int) {
 		jlandSetPaused(false)
 		jlandRedo()
 	case 7:
+		jlandSetPaused(false)
+		jlandOpenToolsSheet()
+		jlandUI.resumePause = true
+	case 8:
 		jlandLeave(config)
 	}
 }

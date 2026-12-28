@@ -185,3 +185,43 @@ func TestWebInstagramProfileCleanCSS(t *testing.T) {
 		}
 	}
 }
+
+// The logged-out Instagram root gets a plain home card: the script-built
+// article becomes one centered card with the wordmark, headline, pill button
+// and the Log in / or / sign up row, and only the root gets the home sheet.
+func TestWebInstagramHomeCleanCSS(t *testing.T) {
+	home := `https://www.instagram.com/`
+	page := `<main role="main"><nav><span>English</span></nav><article><div><svg aria-label="Instagram" viewBox="0 0 600 150"><path d="M0 0"></path></svg></div>` +
+		`<h1>Share everyday moments with your close friends.</h1><button>Open Instagram</button>` +
+		`<div><button>Log in</button><div>or</div><button>sign up</button></div></article></main>`
+	out, _ := webRemoveAds(page, home)
+	for _, want := range []string{`<article class="jh-ig-home">`, `<div class="jh-ig-wordmark" role="img" aria-label="Instagram">Instagram</div>`, `<span class="jh-ig-moments">everyday moments</span>`, `<a class="jh-ig-open" href="/accounts/login/">Open Instagram</a>`, `<a href="/accounts/login/">Log in</a><span>or</span><a href="/accounts/emailsignup/">sign up</a>`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("Instagram home article did not get %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, `<button>Open Instagram</button>`) || strings.Contains(out, `<svg`) || strings.Contains(out, ` class="`+"x") {
+		t.Errorf("Instagram home article kept the old script markup: %s", out)
+	}
+	profile := `https://www.instagram.com/instagram/`
+	other := `<article><h1>Share everyday moments with your close friends.</h1><button>Open Instagram</button></article>`
+	out, _ = webRemoveAds(other, profile)
+	if out != other {
+		t.Errorf("non-home Instagram page markup was changed: %s", out)
+	}
+	css := webReaderCleanCSS(home)
+	for _, rule := range []string{
+		`main[role="main"] > article.jh-ig-home{`,
+		`background:#0a0a0a !important`,
+		`main[role="main"] > article.jh-ig-home div.jh-ig-wordmark{`,
+		`main[role="main"] > article.jh-ig-home a.jh-ig-open{`,
+		`main[role="main"] > article.jh-ig-home div.jh-ig-row a{`,
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("Instagram home sheet is missing %q", rule)
+		}
+	}
+	if strings.Contains(webReaderCleanCSS(profile), `article.jh-ig-home{`) {
+		t.Errorf("Instagram profile sheet got the home card rules")
+	}
+}

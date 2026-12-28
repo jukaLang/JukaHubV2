@@ -573,7 +573,7 @@ func TestWebReaderCleanCSSInstagram(t *testing.T) {
 			t.Errorf("Instagram Explore sheet carries sign-in-only rule %q", loginOnly)
 		}
 	}
-	if fb := webReaderCleanCSS("https://m.facebook.com/"); !strings.Contains(fb, `._4g34 img[alt="facebook"]{display:none !important}`) {
+	if fb := webReaderCleanCSS("https://m.facebook.com/"); !strings.Contains(fb, `._4g34 img[alt="facebook"]{display:block !important;height:37px !important;width:auto !important;margin:0 auto !important;object-fit:contain !important}`) {
 		t.Errorf("Facebook sheet is missing the scoped logo rule")
 	}
 	for _, address := range []string{"https://www.facebook.com/", "https://example.com/"} {

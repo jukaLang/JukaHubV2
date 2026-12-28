@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +15,84 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/andybalholm/brotli"
 )
+
+// The browser offers Brotli beside gzip and decodes it in process, and the
+// decoded response carries no Content-Encoding or Content-Length so the fetch,
+// cache and size checks see the same shape net/http's own gzip answer has. A
+// request that sets its own Accept-Encoding is left alone.
+func TestBrowserCompressedResponsesDecode(t *testing.T) {
+	body := []byte(strings.Repeat("<html><body><p>compressible page text</p></body></html>", 40))
+	var brBuf bytes.Buffer
+	bw := brotli.NewWriter(&brBuf)
+	if _, err := bw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := bw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var gzBuf bytes.Buffer
+	zw := gzip.NewWriter(&gzBuf)
+	if _, err := zw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encoding := r.Header.Get("Accept-Encoding")
+		seen = append(seen, encoding)
+		switch encoding {
+		case browserAcceptEncoding:
+			w.Header().Set("Content-Encoding", "br")
+			w.Header().Set("Content-Length", strconv.Itoa(brBuf.Len()))
+			_, _ = w.Write(brBuf.Bytes())
+		case "gzip":
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = w.Write(gzBuf.Bytes())
+		default:
+			_, _ = w.Write(body)
+		}
+	}))
+	defer srv.Close()
+	client := browserHTTPClient(10 * time.Second)
+	for _, wantEnc := range []string{browserAcceptEncoding, "gzip"} {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantEnc != browserAcceptEncoding {
+			req.Header.Set("Accept-Encoding", wantEnc)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("request with %s: %v", wantEnc, err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read %s response: %v", wantEnc, err)
+		}
+		if wantEnc == browserAcceptEncoding {
+			if !bytes.Equal(got, body) {
+				t.Fatalf("brotli response decoded to %d bytes, want %d", len(got), len(body))
+			}
+			if resp.Header.Get("Content-Encoding") != "" || resp.Header.Get("Content-Length") != "" || resp.ContentLength != -1 || !resp.Uncompressed {
+				t.Errorf("decoded response kept encoding headers: encoding=%q length=%q ContentLength=%d Uncompressed=%v",
+					resp.Header.Get("Content-Encoding"), resp.Header.Get("Content-Length"), resp.ContentLength, resp.Uncompressed)
+			}
+		} else if !bytes.Equal(got, gzBuf.Bytes()) {
+			// A caller that set its own Accept-Encoding owns the decoding.
+			t.Fatalf("caller-set Accept-Encoding was decoded by the transport: got %d bytes, want %d compressed", len(got), gzBuf.Len())
+		}
+	}
+	if len(seen) != 2 || seen[0] != browserAcceptEncoding || seen[1] != "gzip" {
+		t.Errorf("server saw Accept-Encoding %v, want [%q gzip]", seen, browserAcceptEncoding)
+	}
+}
 
 func TestBrowserChromeNavigationHeaders(t *testing.T) {
 	h := http.Header{}

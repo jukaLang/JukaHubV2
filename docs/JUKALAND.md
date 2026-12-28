@@ -15,14 +15,71 @@ something to do while the Wi-Fi comes back.
   `jukauser.json` as `jukalandArchive`.
 - **Building is creative** — every block is always available — so the game is
   about what you make, not about grinding for it. The hotbar has ten slots;
-  **Blocks…** (R3, Q, or Start → Blocks…) shows all seventeen placeable blocks
-  (grass, dirt, stone, cobblestone, sand, snow, planks, log, tree, leaves,
-  brick, glass, torch and the four ores) and puts the one you pick into the
-  selected hotbar slot. The hotbar is saved with the world.
+  **Blocks…** (R3, Q, or Start → Blocks…) shows all thirty-six placeable
+  blocks (grass, dirt, stone, cobblestone, mossy cobble, sand, sandstone,
+  gravel, snow, ice, planks, log, tree, leaves, brick, glass, bookshelf,
+  ladder, flower, cactus, stone bricks, dungeon brick, pillar, wood door,
+  fence, carpet, crate, TNT, bounce block, cloud, torch, lamp and the four
+  ores) and puts the one
+  you pick into the selected hotbar slot. The hotbar is saved with the world.
+- **Adventure.** Every world has a few small cabins on the surface, hidden
+  chests on cave floors and up to two underground dungeons. A dungeon starts
+  at a brick arch with a lamp on the grass: a ladder shaft leads down to a lit
+  hall, two side rooms and three chests. Break a chest to open it, and it mends
+  a heart; a dungeon chest also gives a diamond and shows a diamond burst.
+  The top-left corner
+  shows the player's five hearts, the ores mined and the chests opened. By day
+  bunnies hop over the grass; caves and dungeons have fluttering bats; at night
+  slimes bounce after the player. A slime
+  that touches the player takes a heart and knocks them back, and landing on a
+  slime pops it and mends a heart. At zero hearts the player faints and wakes
+  at the spawn point with the world intact. Hearts come back on their own after
+  a quiet spell.
+  Up to two sky islands float high above the hills. Each has a long ladder down
+  to the ground, a lamp, flowers and a chest; a sky chest gives a diamond.
+- **Blocks that do something.** Ice is slippery — a player slides across it and
+  takes a moment to stop. A ladder holds a player who touches it: holding jump
+  climbs up, and letting go slides down slowly. Lamps light the dark around
+  them like torches, but with a wider glow. TNT is a block you place and then
+  break: the blast breaks nearby breakable blocks (not chests, water or
+  bedrock) and knocks the player back if they stand too close; undo takes the
+  changes back one cell at a time. Gravel, sandstone, mossy cobble and
+  frozen lakes follow the seed: sandstone sits under desert sand, gravel
+  pockets hide in the stone, mossy cobble lines caves, and a cold valley's lake
+  freezes over. A Bounce Block throws a player who lands on it about five tiles
+  high, so it is a quick lift to a roof or a sky island. Cloud is a soft,
+  see-through block that makes floating roofs and bright decorations.
+- **Juka AI Builder.** **Start → Tools… → AI Builder…** lets you describe a
+  small build, such as a cozy wooden cabin, a stone tower, a flower garden, a
+  sandstone pyramid, a shrine or a wall. Tap **What to build** to type a
+  request, or pick one of the four idea rows; Juka AI designs it and builds it
+  on flat dry ground near the player, a few tiles away. It uses your chosen AI
+  provider when a key is set and the device is online, the built-in builder
+  offline, and the installed offline model for freer requests; TNT is never
+  placed. The build goes through normal edits, so it is saved and undo works
+  on the last cells. A joiner cannot use the AI Builder.
+- **Creative tools.** **Start → Tools…** offers three tools that act at once
+  and a treasure compass: **Pick aimed block** copies the block you are aiming
+  at, if it is in reach and one you can build with, into the selected hotbar
+  slot (**G** or a middle mouse click does the same); **Nearest treasure**
+  shows how many tiles east or west and above or below the nearest unopened
+  chest is; **Switch day and night** moves the clock to the next night or
+  morning (**N** does the same); and **Return to spawn** puts you back where
+  you started.
 - **Undo and redo.** Ctrl+Z takes back your last block change and Ctrl+Y (or
   Ctrl+Shift+Z) puts it back again — up to 64 changes. **Start → Undo last
   change** and **Redo last change** do the same on a pad. Undo works alone and
   as host; a joiner's screen world belongs to the host, so it is refused there.
+- **Day and night.** Every world runs a ten-minute cycle of sunrise, day,
+  sundown and night; a new world opens at the peak of sunrise. The day is
+  about five minutes of full light; sundown lasts about a minute and a half
+  from 5:00, night about two minutes, and sunrise about a minute and a half
+  before the day begins again. A toast says "Sundown" and "Sunrise" when
+  each phase begins. The sun rises orange and large from a warm peach
+  horizon, turns pale red and violet at sundown, and gives way to stars and
+  the moon at night. Bats, slimes and lamps follow the dark. **N** or
+  **Start → Tools… → Switch day and night** jumps to the middle of sundown
+  or to the next sunrise.
 - **Weather.** Each day of a world's clock picks clear sky, rain or snow from
   the world's seed, fading in and out over the first and last minutes of the
   day. Rain streaks and snowflakes are drawn over the world and the sky darkens
@@ -30,6 +87,12 @@ something to do while the Wi-Fi comes back.
 - **A session** shares the host's world with up to seven friends — on the same
   Wi-Fi, or from anywhere through a small relay — with block changes and
   positions live, and a chat that can also reach the JukaHub Discord channel.
+  If the connection drops, a toast says so and the session sheet shows the
+  error. A joiner can pick **Reconnect** to join the same session again.
+  Block and chat sends retry briefly after a short drop, and a block send that
+  still fails asks for the world again so both sides stay in step.
+  What a player says also shows in a small bubble above their character for
+  a few seconds.
 
 ## Controls
 
@@ -52,7 +115,7 @@ something to do while the Wi-Fi comes back.
 | **L2** (hold) | Hide or show the chat feed |
 | **R2** | The session sheet: host, join, chat |
 | **R3** (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
-| Start | Pause sheet (Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Leave) |
+| Start | Pause sheet (Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave) |
 | B | Leave JukaLand |
 
 | Key | Action |
@@ -65,6 +128,8 @@ something to do while the Wi-Fi comes back.
 | Up / Down | Aim |
 | Z / C | Previous / next block |
 | Q | Blocks sheet: all placeable blocks |
+| **G** | Pick the aimed block into the selected hotbar slot |
+| **N** | Switch between day and night |
 | Ctrl+Z / Ctrl+Y | Undo / redo (Ctrl+Shift+Z also redoes) |
 | Tab | Mine / Build for the mouse's left button |
 | **T** | Session chat (the keyboard, without opening a sheet) |
@@ -74,9 +139,9 @@ something to do while the Wi-Fi comes back.
 | Esc | Leave |
 
 With a mouse or a finger: hovering aims, a left press mines (or builds while
-the **Build** switch is on), a right press builds, and a press out of reach
-walks the character there and jumps the steps on the way. The hotbar and the
-Mine / Build switch answer their own taps.
+the **Build** switch is on), a right press builds, a middle press picks the
+aimed block, and a press out of reach walks the character there and jumps the
+steps on the way. The hotbar and the Mine / Build switch answer their own taps.
 
 Digging, building and finding ore each have a sound of their own — an earthy
 thunk, a wooden tap and a two-note chime — rather than borrowing the menu's
@@ -301,6 +366,7 @@ cell against the old formula, so the picture does not change.
 | `player/jland_world.go` | the world, its generator, physics, lighting and save format — no SDL |
 | `player/jland_render.go` | the atlas and everything drawn |
 | `player/jland_input.go` | the session (input, camera, autosave) |
+| `player/jland_ai.go` | the Juka AI Builder: prompt, plan parsing, site picker and build shapes |
 | `player/jland_net.go` | the session's rules: players, the numbered edit log, chat |
 | `player/jland_transport.go` | the LAN server, client and discovery |
 | `player/jland_relay.go` | internet sessions: the relay client, the host's tunnel, the setting |
