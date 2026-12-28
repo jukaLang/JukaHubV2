@@ -810,6 +810,33 @@ def brickbreaker():
     return img.resize((W, H), Image.LANCZOS)
 
 
+# Machines: boxes and balls on a dark floor, the physics sandbox.
+def machines():
+    img = vgradient(W * S, H * S, (24, 30, 52), (10, 12, 24))
+    soft_spot(img, [80 * S, 40 * S, 400 * S, 220 * S], (120, 170, 255, 60), 50 * S)
+    d = ImageDraw.Draw(img, "RGBA")
+    # floor line
+    d.rectangle([0, 236 * S, W * S, H * S], fill=(18, 22, 36, 255))
+    d.line([(0, 236 * S), (W * S, 236 * S)], fill=(90, 110, 160, 255), width=2 * S)
+    # boxes and balls in the palette colours
+    palette = [(120, 180, 255), (255, 180, 120), (180, 255, 160), (255, 160, 200), (255, 220, 120)]
+    # boxes
+    for (x, y, w, h, c) in [(40, 150, 60, 60, 0), (110, 120, 50, 50, 1), (170, 170, 44, 44, 2),
+                             (260, 140, 70, 70, 3), (340, 180, 56, 56, 4), (400, 130, 48, 48, 0)]:
+        col = palette[c]
+        d.rounded_rectangle([x * S, y * S, (x + w) * S, (y + h) * S], radius=6 * S, fill=col + (255,))
+        d.rectangle([(x + 4) * S, (y + 4) * S, (x + w - 4) * S, (y + 8) * S], fill=(255, 255, 255, 70))
+    # balls
+    for (x, y, r, c) in [(70, 90, 24, 1), (200, 90, 18, 4), (300, 100, 22, 2), (380, 95, 16, 3)]:
+        col = palette[c]
+        d.ellipse([(x - r) * S, (y - r) * S, (x + r) * S, (y + r) * S], fill=col + (255,))
+        d.ellipse([(x - r // 2) * S, (y - r // 2) * S, (x) * S, (y) * S], fill=(255, 255, 255, 90))
+    # a pinned box (outline)
+    d.rounded_rectangle([195 * S, 60 * S, 255 * S, 120 * S], radius=6 * S, outline=(255, 255, 255, 180), width=3 * S)
+    title_pill(img, "MACHINES")
+    return img.resize((W, H), Image.LANCZOS)
+
+
 def write(name, img):
     os.makedirs(OUT, exist_ok=True)
     buf = io.BytesIO()
@@ -839,3 +866,4 @@ if __name__ == "__main__":
     write("minesweeper.png", minesweeper())
     write("flappy.png", flappy())
     write("brickbreaker.png", brickbreaker())
+    write("machines.png", machines())

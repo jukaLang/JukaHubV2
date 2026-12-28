@@ -400,6 +400,7 @@ func openBuiltInLibraryGame(game libraryGame, config *Config) bool {
 }
 
 func scanGameLibrary() gameLibraryReport {
+	machinesEnsureScene(appConfig)
 	// Its callers run off the render thread (the clip count's scene task,
 	// Nearby, the hand-off) and none shows playtime. A nil map would make the
 	// build read the live playtime ledger while the render thread writes it:
@@ -588,6 +589,7 @@ func startGameLibraryScan() {
 	html5Roots := append([]string(nil), html5LibraryRoots()...)
 	html5DemoRoot := html5DataRoot()
 	artRoot := libraryArtworkRoot()
+	machinesEnsureScene(appConfig)
 	builtInScenes := builtInScenesPresent(appConfig)
 	librarySortArticlesSync(appConfig) // the build sorts off this thread (libsort_articles.go)
 	// Copy the playtime map on the render thread; the background build must not

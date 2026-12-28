@@ -967,6 +967,11 @@ func homeTabsGamesItems(c *Config) []homeTabItem {
 	}
 	for _, r := range rows {
 		if it, ok := homeTabsAppItem(c, r.ref, r.sub); ok {
+			if r.ref == homeTileActionPrefix+"Emulators" {
+				if status := emuStoreStatusText(); status != "" {
+					it.Sub = status
+				}
+			}
 			out = append(out, it)
 		}
 	}

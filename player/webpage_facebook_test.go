@@ -55,7 +55,7 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 		"#login_form,#login_form *{overflow:visible !important}",
 		"#login_top_banner,a[href*=\"fb_app_banner\"]{display:none !important}",
 		"#locale-selector a[href^=\"/language/\"]{display:none !important}",
-		"._4g34 img[alt=\"facebook\"]{display:none !important}",
+		"._4g34 img[alt=\"facebook\"]{height:37px !important;object-fit:contain !important}",
 		"._4g34 a[href^=\"/login\"]::before{content:\"facebook\" !important",
 		"#login_password_step_element button",
 		"#signup-button",

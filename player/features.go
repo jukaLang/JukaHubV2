@@ -399,6 +399,11 @@ func feEnterFocused(config *Config) {
 		}
 	}
 	if entry.IsDir {
+		// A folder of pictures opens as an album instead of a file list.
+		if filesDirHasViewableImages(entry.Path) {
+			openPhotoAlbum(config, entry.Path)
+			return
+		}
 		// Only a directory that really lives below the active location's root
 		// is entered; one that cannot be read opens with the reason shown.
 		filesEnterDir(config, entry)
@@ -456,6 +461,17 @@ func feEnterFocused(config *Config) {
 		if javaFilesOpen(config, entry) {
 			return
 		}
+	}
+	// A comic (CBZ) opens in JukaHub's own page reader instead of the
+	// archive sheet, so its pages can be browsed like pictures.
+	if strings.EqualFold(filepath.Ext(entry.Path), ".cbz") {
+		comicPath, err := resolveExplorerEntry(config, entry.Path)
+		if err != nil {
+			showToast("Cannot open comic: "+filesFriendlyError(err), ToastError())
+			return
+		}
+		openComicViewer(config, comicPath)
+		return
 	}
 	if feArchiveKindOf(entry.Name) != feArchiveNone {
 		// A zipped game in a console folder (Roms/GBA/game.zip) is a game, not

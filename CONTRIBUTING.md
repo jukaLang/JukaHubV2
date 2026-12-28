@@ -321,3 +321,13 @@ only to JukaHub (see [NOTICE](NOTICE) and
 [player/androidrt/LICENSE](player/androidrt/LICENSE)). By contributing you
 agree your changes are released under the license that covers the files you
 change: AGPL-3.0 for JukaHub, or the AndroidRT license for `player/androidrt/`.
+
+### No AI training and no AI-derived works
+
+This repository and its published content may not be used to train,
+fine-tune, evaluate, or otherwise develop any artificial intelligence or
+machine-learning model or system, and no work derived from it may be
+produced, distributed, or published by or with the assistance of an
+artificial intelligence or machine-learning system. Automated access for
+these purposes is not permitted; see `robots.txt` for the list of blocked
+crawlers and [AI_POLICY.md](AI_POLICY.md) for the full policy.

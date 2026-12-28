@@ -1594,7 +1594,8 @@ div.x124el2t{display:none !important}
 div._aagv{padding-bottom:0 !important;height:auto !important;aspect-ratio:1/1 !important;overflow:hidden !important}
 div._aagu img{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important;object-fit:cover !important}
 div.xilefcg{position:static !important;height:auto !important;overflow:visible !important}
-div.xilefcg div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;background-color:#000000 !important;border-radius:8px !important}
+div.xilefcg div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;border-radius:8px !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important}
+div.xilefcg video{width:100% !important;height:100% !important;object-fit:cover !important}
 div.xilefcg div.x1winvzj{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important}
 div.xilefcg div.x5yr21d.x10l6tqk.x13vifvy.xh8yej3{top:0 !important;height:100% !important}
 div.xpqajaz.x1o0tod.x10l6tqk{top:0 !important;bottom:auto !important;height:100% !important;max-height:none !important;align-items:flex-end !important}
@@ -1667,7 +1668,7 @@ const webFacebookCleanCSS = `
 ._55wr{padding:12px 8px !important}
 #locale-selector{text-align:center !important}
 #locale-selector a[href^="/language/"]{display:none !important}
-._4g34 img[alt="facebook"]{display:none !important}
+._4g34 img[alt="facebook"]{height:37px !important;object-fit:contain !important}
 ._4g34 a[href^="/login"]{display:inline-block !important}
 ._4g34 a[href^="/login"]::before{content:"facebook" !important;color:#1877f2 !important;font-size:32px !important;font-weight:700 !important;line-height:1.1 !important}
 [data-nosnippet]{display:none !important}

@@ -145,6 +145,14 @@ func romConsoleFolderForURL(raw string) string {
 					return rs.Folder
 				}
 			}
+			// Systems that have no ROM-manager entry (PlayStation) still use
+			// the firmware's canonical folder name, not the alias spelling.
+			switch sys.Name {
+			case "PlayStation":
+				return "PS"
+			case "PlayStation 2":
+				return "PS2"
+			}
 			return strings.ToUpper(low)
 		}
 	}

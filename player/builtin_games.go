@@ -52,6 +52,7 @@ var builtInLibraryGames = []builtInLibraryGame{
 	{path: jukaLandLibraryPath, scene: "JukaLand", title: "JukaLand", detail: "Built-in JukaHub game", glyph: "jukaland", cover: "jukaland.png"},
 	{path: synthLibraryPath, scene: synthSceneName, title: "Synth", detail: "Built-in groovebox and pads: make music", glyph: "synth", cover: "synth.png"},
 	{path: solitaireLibraryPath, scene: solitaireSceneName, title: "Solitaire", detail: "Built-in card game: Klondike", glyph: "cards", cover: "solitaire.png"},
+	{path: "builtin:machines", scene: machinesSceneName, title: "Machines", detail: "Built-in physics sandbox: boxes and balls", glyph: "blocks", cover: "machines.png"},
 	{path: "builtin:snake", scene: "Games", arcade: gameSnake, title: "Snake", detail: "Built-in arcade game: eat, grow, survive", glyph: "arcade", cover: "snake.png"},
 	{path: "builtin:tetris", scene: "Games", arcade: gameTetris, title: "Tetris", detail: "Built-in arcade game: stack blocks, clear lines", glyph: "arcade", cover: "tetris.png"},
 	{path: "builtin:2048", scene: "Games", arcade: game2048, title: "2048", detail: "Built-in puzzle: merge tiles, reach 2048", glyph: "arcade", cover: "2048.png"},

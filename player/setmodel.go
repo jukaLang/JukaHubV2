@@ -1813,7 +1813,7 @@ func setBuildSections() []setSection {
 					Detail: setStatic("Built into JukaHub; nothing to install"),
 					Value:  setStatic("ffmpeg"),
 				},
-			}, contentBlockSettingsRows()...),
+			}, append(contentBlockSettingsRows(), incognitoSettingsRows()...)...),
 		},
 		{
 			ID: "games", Title: "Games & emulators", Glyph: "rom",

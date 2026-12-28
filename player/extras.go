@@ -348,6 +348,9 @@ func recordPlayed(config *Config, key string) {
 	if key == "" {
 		return
 	}
+	if incognitoOn(config) {
+		return
+	}
 	rpMutex.Lock()
 	recentlyPlayed[key] = true
 	var list []string

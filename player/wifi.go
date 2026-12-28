@@ -1967,10 +1967,6 @@ func wifiRunDHCP(iface string) (string, error) {
 // secured tells key_mgmt what to use, so an open network is not asked for a
 // password and a WPA network is never configured as open.
 func wifiJoin(ssid, passphrase string, secured bool) (wifiJoinResult, error) {
-	defer wifiRefreshConnectedSSID()
-	if winWifiActive() {
-		return winWifiJoin(ssid, passphrase, secured)
-	}
 	res := wifiJoinResult{SSID: ssid}
 	if err := validateWiFiSSID(ssid); err != nil {
 		return res, err
@@ -1979,6 +1975,10 @@ func wifiJoin(ssid, passphrase string, secured bool) (wifiJoinResult, error) {
 		if err := validateWiFiPassphrase(passphrase); err != nil {
 			return res, err
 		}
+	}
+	defer wifiRefreshConnectedSSID()
+	if winWifiActive() {
+		return winWifiJoin(ssid, passphrase, secured)
 	}
 	if !wifiControlAvailable() {
 		return res, errors.New(wifiUnavailableReason())

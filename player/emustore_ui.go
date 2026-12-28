@@ -92,7 +92,7 @@ func emuStoreRender(renderer *sdl.Renderer, config *Config) {
 			rect := sdl.Rect{X: frame.x, Y: y, W: frame.w, H: tbxRowHeight(fonts)}
 			screen := rect
 			screen.Y += top
-			pill, tone := emuStoreOfferPill(o, installing)
+			pill, tone := emuStoreOfferPill(o, installing, emuStoreQueueIndex(o.Key))
 			tbxDrawRow(renderer, config, fonts, screen, tbxRowSpec{
 				icon:     o.Glyph,
 				title:    o.Name,

@@ -11125,7 +11125,8 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchMotion(ApakJObject *ev) {
  * onBackPressed() that the app made itself reached a no-op default. */
 static int g_backHandled;   /* the Back key being dispatched already ran its action */
 static int dialogWindowBack(void);   /* with the dialog window, below */
-static int onBackInvokeRegistered(void);   /* the Android 13 dispatcher's callback, below */
+static ApakJObject *onBackGetDispatcher(ApakJObject *owner);   /* per-owner dispatcher, below */
+static int onBackInvokeRegistered(ApakJObject *disp);   /* the Android 13 dispatcher's callback, below */
 static int activityBackPressed(ApakJObject *act) {
     if (g_backHandled) return 1;
     g_backHandled = 1;
@@ -11135,7 +11136,7 @@ static int activityBackPressed(ApakJObject *act) {
      * OnBackInvokedCallback instead of Activity.onBackPressed(), as on an
      * Android 13 device. Without the opt-in the framework ignores those
      * callbacks and the legacy chain below still runs. */
-    if (onBackInvokeRegistered()) return 1;
+    if (onBackInvokeRegistered(onBackGetDispatcher(act))) return 1;
     fprintf(stderr, "[androidrt] input: Back reaches Activity.onBackPressed()\n");
     apak_jniCallMethod(apak_jniMainEnv(), act, "onBackPressed", "()V", NULL, NULL);
     return 1;
@@ -33113,8 +33114,8 @@ static const ApakJMethodDef kPrefsEditor[] = {
     M("clear", "()Landroid/content/SharedPreferences$Editor;", ed_clear),
     M("commit", "()Z", ed_commit), M("apply", "()V", ed_apply), END,
 };
-static ApakJObject *onBackGetDispatcher(void);
-IMPL(act_onBack) { RETO(onBackGetDispatcher()); }
+static ApakJObject *onBackGetDispatcher(ApakJObject *owner);
+IMPL(act_onBack) { RETO(onBackGetDispatcher(c->self)); }
 IMPL(act_splashScreen) { RETO(apak_jniNewInstance("android/window/SplashScreen")); }
 /* TypedValue.getDimension(DisplayMetrics): the value's data scaled by the
  * runtime's own density — dp into pixels, sp into scaled pixels. */
@@ -45855,6 +45856,7 @@ static int dialogWindowBack(void) {
     ApakJObject *dlg = g_dialogShown;
     DlgState *d = dlg ? dlg_state(dlg) : NULL;
     ApakJObject *cancel = d ? apak_jniRetain(d->cancelListener) : NULL;
+    if (onBackInvokeRegistered(onBackGetDispatcher(dlg))) return 1;
     if (d && !d->cancelable) {
         if (cancel) apak_jniRelease(cancel);
         fprintf(stderr, "[androidrt] input: Back: the dialog is not cancelable, so it stays\n");
@@ -48016,7 +48018,6 @@ typedef struct {
     int n;
     unsigned long nextSeq;
 } OnBackState;
-static ApakJObject *g_onBackDispatcher;
 static void onBackStateFree(void *p) {
     OnBackState *s = p;
     int i;
@@ -48025,12 +48026,24 @@ static void onBackStateFree(void *p) {
         if (s->e[i].cb) apak_jniRelease(s->e[i].cb);
     free(s);
 }
-static ApakJObject *onBackGetDispatcher(void) {
-    if (!g_onBackDispatcher) {
-        g_onBackDispatcher = apak_jniNewInstance("android/window/OnBackInvokedDispatcher");
-        if (g_onBackDispatcher) apak_jniRetain(g_onBackDispatcher);
+#define ONBACK_OWNER_CAP 64
+typedef struct { ApakJObject *owner; ApakJObject *disp; } OnBackOwner;
+static OnBackOwner g_onBackOwners[ONBACK_OWNER_CAP];
+static int g_onBackOwnerN;
+static ApakJObject *onBackGetDispatcher(ApakJObject *owner) {
+    int i;
+    for (i = 0; i < g_onBackOwnerN; i++)
+        if (g_onBackOwners[i].owner == owner) return g_onBackOwners[i].disp;
+    if (g_onBackOwnerN >= ONBACK_OWNER_CAP) return NULL;
+    {
+        ApakJObject *d = apak_jniNewInstance("android/window/OnBackInvokedDispatcher");
+        if (!d) return NULL;
+        apak_jniRetain(d);
+        g_onBackOwners[g_onBackOwnerN].owner = owner;
+        g_onBackOwners[g_onBackOwnerN].disp = d;
+        g_onBackOwnerN++;
+        return d;
     }
-    return g_onBackDispatcher;
 }
 static OnBackState *onBackStateOf(ApakJObject *d, int create) {
     OnBackState *s;
@@ -48073,11 +48086,11 @@ IMPL(onback_unreg) {
         return;
     }
 }
-static int onBackInvokeRegistered(void) {
+static int onBackInvokeRegistered(ApakJObject *disp) {
     OnBackState *s;
     int i, pick = -1;
-    if (!cfg() || !cfg()->enableOnBackInvoked || !g_onBackDispatcher) return 0;
-    s = onBackStateOf(g_onBackDispatcher, 0);
+    if (!cfg() || !cfg()->enableOnBackInvoked || !disp) return 0;
+    s = onBackStateOf(disp, 0);
     if (!s || s->n <= 0) return 0;
     for (i = 0; i < s->n; i++) {
         if (!s->e[i].cb) continue;
@@ -48873,6 +48886,7 @@ static const ApakJClassDef kBase[] = {
     { "android/gesture/GestureOverlayView", "android/view/View", kObject, NULL },
     { "android/speech/RecognizerIntent", "java/lang/Object", kObject, NULL },
     { "android/speech/tts/TextToSpeech", "java/lang/Object", kObject, NULL },
+    { "android/speech/tts/TextToSpeech$OnInitListener", "java/lang/Object", kObject, NULL },
     { "java/lang/Thread", "java/lang/Object", kObject, NULL },
     { "java/lang/Runnable", "java/lang/Object", kObject, NULL },
     { "java/lang/Comparable", "java/lang/Object", kObject, NULL },
@@ -51238,11 +51252,16 @@ static const ApakJMethodDef kNotificationBuilderLate[] = {
     M("setForegroundServiceBehavior", "(I)Landroid/app/Notification$Builder;", notifBuilder_self),
     M("build", "()Landroid/app/Notification;", notifBuilder_build), END,
 };
-IMPL(style_span_getStyle) { RETI(c->args[0].i); }
+IMPL(style_span_init_int) {
+    apak_jniSetPayload(c->self, (void *)(intptr_t)c->args[0].i, NULL);
+}
+IMPL(style_span_getStyle) {
+    RETI((int)(intptr_t)apak_jniPayload(c->self));
+}
 static const ApakJMethodDef kStyleSpan[] = {
-    M("<init>", "(I)V", obj_noop),
-    M("<init>", "(II)V", obj_noop),
-    M("getStyle", "()I", disp_zero), END,
+    M("<init>", "(I)V", style_span_init_int),
+    M("<init>", "(II)V", style_span_init_int),
+    M("getStyle", "()I", style_span_getStyle), END,
 };
 IMPL(tts_init) {
     ApakJObject *l = ARG(1);
