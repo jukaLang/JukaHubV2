@@ -1,11 +1,11 @@
 package main
 
-// videochapters.go â€” YouTube's chapters in the player, the way SmartTube shows
+// videochapters.go — YouTube's chapters in the player, the way SmartTube shows
 // them: notches on the seek bar where a chapter starts, and a settings sheet
 // row that names the chapter playing and jumps between them.
 //
 // The chapters are the watch page's own list, read by yttube.go into
-// ytWatchInfo.Chapters â€” the site's markers list, or the time list written in
+// ytWatchInfo.Chapters — the site's markers list, or the time list written in
 // the description. Nothing new is requested for them: the row and the notches
 // read that cached answer, and the first frames of a video ask for it once
 // (videoFactsTick, videodislikes.go). Drawing never starts a request: only the
@@ -134,7 +134,7 @@ func videoChapterLabel(chapters []ytChapter, state ytLoadState, seconds, duratio
 	case ytNotAsked:
 		return "Chapters: Not a YouTube video"
 	case ytLoading:
-		return "Chapters: Loadingâ€¦"
+		return "Chapters: Loading…"
 	case ytFailed:
 		return "Chapters: Unavailable"
 	}
@@ -208,9 +208,9 @@ func videoChapterNote(chapters []ytChapter, state ytLoadState, seconds, duration
 	case ytNotAsked:
 		return "Chapters are read from a YouTube watch page"
 	case ytLoading:
-		return "Reading this video's chaptersâ€¦"
+		return "Reading this video's chapters…"
 	case ytFailed:
-		return "The chapters could not be read â€” the video still plays"
+		return "The chapters could not be read — the video still plays"
 	}
 	if len(chapters) == 0 {
 		return "This video has no chapters"
@@ -220,9 +220,9 @@ func videoChapterNote(chapters []ytChapter, state ytLoadState, seconds, duration
 	}
 	_, idx := videoChapterAt(chapters, seconds)
 	if idx < 0 {
-		return "The first chapter starts at " + formatDuration(chapters[0].Start) + " Â· A jumps to it"
+		return "The first chapter starts at " + formatDuration(chapters[0].Start) + " · A jumps to it"
 	}
-	return fmt.Sprintf("Chapter %d of %d Â· Left/Right change chapter, A jumps to the next", idx+1, len(chapters))
+	return fmt.Sprintf("Chapter %d of %d · Left/Right change chapter, A jumps to the next", idx+1, len(chapters))
 }
 
 // videoChapterRowLabel is the sheet's row for the video on screen.
@@ -258,7 +258,7 @@ func videoChapterJump(dir int) {
 	chapters, state := videoChapterEnsure(id)
 	switch state {
 	case ytLoading:
-		ShowToast("Chapters are still loadingâ€¦", ToastKindInfo)
+		ShowToast("Chapters are still loading…", ToastKindInfo)
 		return
 	case ytFailed:
 		ShowToast("The chapters could not be read", ToastKindWarning)

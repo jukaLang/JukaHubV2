@@ -55,7 +55,10 @@ func readProcFirstMatch(path, prefix string) string {
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			// /proc/cpuinfo writes "model name\t: value", so the colon is
+			// still there when the prefix is the bare field name.
+			rest := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+			return strings.TrimSpace(strings.TrimPrefix(rest, ":"))
 		}
 	}
 	return hwUnknown

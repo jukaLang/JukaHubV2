@@ -103,6 +103,16 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 		return y + lineH
 	}
 
+	// Line pitch follows the font: fixed 21-22px pitches were shorter than the
+	// text on the handheld, so each line was printed into the one above it.
+	textH := int32(font.Height())
+	rowPitch := func(rect sdl.Rect, rows int) int32 {
+		if rows < 1 {
+			return textH
+		}
+		return max(int32(1), min(textH, (rect.H-54-8)/int32(rows)))
+	}
+
 	// System info.
 	y := cardTitle(buildRect, "System")
 	info := []struct{ label, value string }{
@@ -132,7 +142,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	for _, line := range info {
 		renderText(renderer, config, font, line.label, ColorTextTertiary(), buildRect.X+24, y)
 		renderText(renderer, config, font, ellipsize(font, line.value, valueW), ColorTextSecondary(), buildRect.X+24+labelW+18, y)
-		y = note(y, 21)
+		y = note(y, rowPitch(buildRect, len(info)))
 	}
 
 	// Credits.
@@ -150,7 +160,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 		// push it through the card border.
 		roleW := creditsRect.W - 48 - int32(nameW)
 		renderText(renderer, config, font, ellipsize(font, " - "+c.role, roleW), ColorTextSecondary(), creditsRect.X+24+int32(nameW), y)
-		y = note(y, 22)
+		y = note(y, rowPitch(creditsRect, len(credits)))
 	}
 
 	// Device identification: the evidence DetectDevice used, so a handheld that
@@ -168,13 +178,13 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	for _, row := range deviceRows {
 		renderText(renderer, config, font, row.label, ColorTextTertiary(), deviceRect.X+24, y)
 		renderText(renderer, config, font, ellipsize(font, row.value, devValueW), ColorTextSecondary(), deviceRect.X+24+devLabelW+18, y)
-		y = note(y, 21)
+		y = note(y, rowPitch(deviceRect, len(deviceRows)))
 	}
 
-	// Open source licences. One column now that the card shares its row: eight
-	// licences fit the row height on both canvases. renderWithClip is the hard
-	// guarantee — a future ninth licence can lose a line inside the card but can
-	// never paint over the border again, and the count that fits is measured.
+	// Open source licences. One column when the card is tall enough for all of
+	// them at the font's own height, else two in the tiny font. renderWithClip
+	// is the hard guarantee: a future entry can lose a line inside the card but
+	// can never paint over the border.
 	y = cardTitle(srcRect, "Open Source")
 	licenses := []string{
 		"Go - BSD License",
@@ -186,15 +196,46 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 		"gopsutil - BSD License",
 		"gjson - MIT License",
 	}
-	const colH = int32(20)
-	shown := aboutLicenceRows(licenses, srcRect.H, colH)
+	licFont, colH, cols := font, textH, 1
+	if int32(len(licenses))*textH > srcRect.H-54-8 {
+		if tiny, _ := getCachedFont(config, "tiny"); tiny != nil {
+			licFont = tiny
+		}
+		colH, cols = int32(licFont.Height()), 2
+	}
+	if cols == 2 {
+		// Half a card has no room for the word the heading already implies.
+		for i := range licenses {
+			licenses[i] = strings.TrimSuffix(licenses[i], " License")
+		}
+	}
+	// Rows one column holds, then as many entries as the columns take.
+	perCol := max(1, int((srcRect.H-54-8)/colH))
+	shown := aboutLicenceRows(licenses, 54+8+int32(perCol*cols)*colH, colH)
+	used := (len(shown) + cols - 1) / cols
+	// The first column is as wide as its longest entry, not half the card: an
+	// even split cut "SDL2_image - zlib License" short.
+	inner := srcRect.W - 48
+	firstW := inner
+	if cols == 2 {
+		widest := 0
+		for _, lic := range shown[:used] {
+			w, _, _ := measureUIText(licFont, lic)
+			widest = max(widest, w)
+		}
+		firstW = min(int32(widest)+24, inner*3/5)
+	}
 	renderWithClip(renderer, srcRect.X+1, srcRect.Y+1, srcRect.W-2, srcRect.H-2, func(_ *sdl.Renderer) {
 		for i, lic := range shown {
-			ly := y + int32(i)*colH
-			renderText(renderer, config, font, ellipsize(font, lic, srcRect.W-48), ColorTextTertiary(), srcRect.X+24, ly)
+			lx, w := srcRect.X+24, firstW
+			if i >= used {
+				lx, w = lx+firstW, inner-firstW
+			}
+			ly := y + int32(i%used)*colH
+			renderText(renderer, config, licFont, ellipsize(licFont, lic, w), ColorTextTertiary(), lx, ly)
 		}
 		// Account for every row the loop drew, clipped or not.
-		note(y+int32(len(shown)-1)*colH, colH)
+		note(y+int32(used-1)*colH, colH)
 	})
 
 	// The clip is reset below; record the card's own edge as the content bound

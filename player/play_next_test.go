@@ -9,7 +9,7 @@ import (
 func playNextTestGame(t *testing.T, dir, name, title string) libraryGame {
 	t.Helper()
 	p := filepath.Join(dir, name)
-	if err := os.WriteFile(p, []byte("rom"), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte("rom "+name), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return libraryGame{Path: p, System: "nes", Title: title}

@@ -1554,7 +1554,7 @@ PY
         "SUCCESS: every compiled-Java DEX check passed"
 fi
 
-# â”€â”€ 0b4. a compiled Android app: the launcher Activity hosts its XML â”€â”€â”€
+# ── 0b4. a compiled Android app: the launcher Activity hosts its XML ───
 # The Probe above is a plain class called by name. This is an app: aapt2
 # compiles javac/app/res (the layout and its strings) into binary XML and
 # resources.arsc and generates R, javac compiles javac/app's Activity against
