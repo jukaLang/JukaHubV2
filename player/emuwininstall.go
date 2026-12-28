@@ -1502,6 +1502,7 @@ func emuSetInstalling(name string) {
 	emuInstalling.mu.Lock()
 	emuInstalling.name = name
 	emuInstalling.mu.Unlock()
+	homeTabsTouch()
 }
 
 // emuInstallingName is the tile name being installed right now, or "".

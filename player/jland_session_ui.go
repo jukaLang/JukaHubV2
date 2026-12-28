@@ -12,6 +12,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -23,6 +24,8 @@ const (
 	jlandSheetChat
 	jlandSheetWorlds
 	jlandSheetBlocks
+	jlandSheetTools
+	jlandSheetAI
 )
 
 // jlandSheetAction is what a row does when it is pressed.
@@ -44,6 +47,15 @@ const (
 	jlandActClose                         // close the sheet
 	jlandActHostInternet                  // host through a relay this device runs
 	jlandActWorld                         // switch to an archived world
+	jlandActPick                          // copy the aimed block into the hotbar
+	jlandActTime                          // switch between day and night
+	jlandActSpawn                         // return to the spawn point
+	jlandActNone                          // an info row: nothing to press
+	jlandActAIOpen                        // open the AI Builder sheet
+	jlandActAIPrompt                      // type what the AI should build
+	jlandActAIBuild                       // ask the AI to build the prompt
+	jlandActAIQuick                       // ask the AI to build a quick idea
+	jlandActReconnect                     // join the current session again
 )
 
 type jlandSheetRow struct {
@@ -280,13 +292,24 @@ func jlandSessionRows() []jlandSheetRow {
 			jlandSheetRow{label: "Chat", detail: "Talk to everyone in the world", action: jlandActChat},
 			jlandSheetRow{label: "Stop hosting", detail: "The world stays on this card", action: jlandActStop},
 			jlandSheetRow{label: jlandDiscordLabel(), action: jlandActDiscord},
-			jlandSheetRow{label: "Close", action: jlandActClose},
 		)
+		if err := strings.TrimSpace(jlandNet.err); err != "" {
+			rows = append(rows, jlandSheetRow{label: "Connection", detail: err, action: jlandActNone})
+		}
+		rows = append(rows, jlandSheetRow{label: "Close", action: jlandActClose})
 		return rows
 	case jlandNet.client != nil:
 		rows = append(rows,
 			jlandSheetRow{label: "Chat", detail: "Talk to everyone in the world", action: jlandActChat},
 			jlandSheetRow{label: "Leave the session", detail: "Your own world comes back", action: jlandActLeave},
+		)
+		if err := strings.TrimSpace(jlandNet.err); err != "" {
+			rows = append(rows,
+				jlandSheetRow{label: "Connection", detail: err, action: jlandActNone},
+				jlandSheetRow{label: "Reconnect", detail: "Join this session again", action: jlandActReconnect},
+			)
+		}
+		rows = append(rows,
 			jlandSheetRow{label: jlandDiscordLabel(), action: jlandActDiscord},
 			jlandSheetRow{label: "Close", action: jlandActClose},
 		)
@@ -471,8 +494,8 @@ func jlandSheetSignature() string {
 	if line, ok := jlandChatUnsent(); ok {
 		unsent = line.ChatID
 	}
-	fmt.Fprintf(&b, "%d|%v|%v|%d|%v|%d|%s|%s|%s|%d|%d|", jlandUI.sheet, jlandNet.hosting, jlandNet.client != nil,
-		len(jlandNet.players), jlandNet.bridgeDiscord, len(rooms), unsent, jlandSavedInvite(), jlandFailedInvite,
+	fmt.Fprintf(&b, "%d|%v|%v|%d|%s|%v|%d|%s|%s|%s|%d|%d|", jlandUI.sheet, jlandNet.hosting, jlandNet.client != nil,
+		len(jlandNet.players), jlandNet.err, jlandNet.bridgeDiscord, len(rooms), unsent, jlandSavedInvite(), jlandFailedInvite,
 		jlandUI.view.H, jlandUI.view.W)
 	seed, mined, placed := int64(0), 0, 0
 	if g := jlandRT.game; g != nil {
@@ -484,6 +507,24 @@ func jlandSheetSignature() string {
 		b.WriteString(r.Code)
 		b.WriteString(r.Room)
 		fmt.Fprintf(&b, "%d", r.Players)
+	}
+	if jlandUI.sheet == jlandSheetTools {
+		when, aimed, slot, hint := "day", "", 0, ""
+		if g := jlandRT.game; g != nil && g.World != nil {
+			if jlandNightAt(g.Clock) {
+				when = "night"
+			}
+			tx, ty := g.target()
+			if t := g.World.at(tx, ty); jlandValidBlock(t) && g.inReach(tx, ty) {
+				aimed = jlandDef(t).Name
+			}
+			slot = g.Slot
+			hint = jlandNearestChestHint(g)
+		}
+		fmt.Fprintf(&b, "tools|%s|%s|%d|%s|", when, aimed, slot, hint)
+	}
+	if jlandUI.sheet == jlandSheetAI {
+		fmt.Fprintf(&b, "ai|%s|%v|%s|%s|", jlandAI.prompt, jlandAI.busy, jlandAI.reply, jlandAI.source)
 	}
 	return b.String()
 }
@@ -517,6 +558,10 @@ func jlandSheetRefresh(now uint64) {
 		jlandUI.rows = nil
 		jlandUI.count = 0
 		return
+	case jlandSheetTools:
+		jlandUI.rows = jlandToolsRows()
+	case jlandSheetAI:
+		jlandUI.rows = jlandAISheetRows()
 	default:
 		jlandUI.rows = jlandSessionRows()
 	}
@@ -574,7 +619,102 @@ func jlandOpenWorldsSheet() {
 }
 
 // jlandBlockSheetCols is how many columns the Blocks sheet draws.
-func jlandBlockSheetCols() int { return 3 }
+func jlandBlockSheetCols() int { return 4 }
+
+// jlandOpenToolsSheet opens the Tools sheet (Start → Tools…): creative tools
+// that act on the world at once.
+func jlandOpenToolsSheet() {
+	if virtualKeyboardActive || jlandSheetOpen() {
+		return
+	}
+	jlandUI.sheet = jlandSheetTools
+	jlandUI.resumePause = false
+	jlandUI.focus = 0
+	jlandUI.rows = nil
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
+	jlandSheetRefresh(sdl.GetTicks64())
+	PlayActivateSound()
+}
+
+// jlandNearestChestHint points from the player to the nearest unopened chest:
+// how many tiles east or west and below or above it is. When no chest is
+// left, it says so. It scans the grid only while the Tools sheet is open.
+func jlandNearestChestHint(g *jlandGame) string {
+	if g == nil || g.World == nil {
+		return "No chest left — try a new world"
+	}
+	w := g.World
+	px, py := int(g.P.X), int(g.P.Y)
+	best, bx, by := -1, 0, 0
+	for y := 0; y < w.H; y++ {
+		row := y * w.W
+		for x := 0; x < w.W; x++ {
+			if w.Tiles[row+x] != jlandChest {
+				continue
+			}
+			dx, dy := x-px, y-py
+			if d := dx*dx + dy*dy; best < 0 || d < best {
+				best, bx, by = d, x, y
+			}
+		}
+	}
+	if best < 0 {
+		return "No chest left — try a new world"
+	}
+	dx, dy := bx-px, by-py
+	axis := func(d int, pos, neg string) string {
+		if d < 0 {
+			return fmt.Sprintf("%d %s", -d, neg)
+		}
+		return fmt.Sprintf("%d %s", d, pos)
+	}
+	switch {
+	case dx == 0 && dy == 0:
+		return "Right here"
+	case dx == 0:
+		return axis(dy, "tiles below", "tiles above")
+	case dy == 0:
+		return axis(dx, "tiles east", "tiles west")
+	}
+	return axis(dx, "tiles east", "tiles west") + ", " + axis(dy, "below", "above")
+}
+
+// jlandToolsRows builds the Tools sheet's rows: copy the aimed block into the
+// hotbar, show where the nearest treasure is, switch between day and night,
+// and return to the spawn point.
+func jlandToolsRows() []jlandSheetRow {
+	pick := "Aim at a block to copy it"
+	when := "Bring on the night"
+	treasure := "No chest left — try a new world"
+	if g := jlandRT.game; g != nil && g.World != nil {
+		tx, ty := g.target()
+		if t := g.World.at(tx, ty); jlandValidBlock(t) && g.inReach(tx, ty) {
+			pick = jlandDef(t).Name + " into slot " + strconv.Itoa(g.Slot+1)
+		}
+		if jlandNightAt(g.Clock) {
+			when = "Bring on the morning"
+		}
+		treasure = jlandNearestChestHint(g)
+	}
+	return []jlandSheetRow{
+		{label: "Pick aimed block", detail: pick, action: jlandActPick},
+		{label: "Nearest treasure", detail: treasure, action: jlandActNone},
+		{label: "AI Builder…", detail: "Describe a build for Juka AI to add", action: jlandActAIOpen},
+		{label: "Switch day and night", detail: when, action: jlandActTime},
+		{label: "Return to spawn", detail: "Back to where you started", action: jlandActSpawn},
+		{label: "Close", action: jlandActClose},
+	}
+}
+
+// jlandResumeFromTools closes the Tools sheet and drops straight back into the
+// world, instead of returning to the pause sheet.
+func jlandResumeFromTools() {
+	jlandUI.sheet = jlandSheetNone
+	jlandUI.rows = nil
+	jlandUI.count = 0
+	jlandUI.resumePause = false
+}
 
 // jlandOpenBlockSheet opens the Blocks sheet (R3 on a pad, Q on a keyboard,
 // or Start → Blocks…): every placeable block, to put into the selected
@@ -722,6 +862,13 @@ func jlandSheetActivate(config *Config, i int) {
 	case jlandActLeave:
 		jlandNetLeave()
 		ShowToast("Left the session — your own world is back", ToastKindSuccess)
+	case jlandActReconnect:
+		if err := jlandNetReconnect(config); err != nil {
+			ShowToast(err.Error(), ToastKindWarning)
+			return
+		}
+		ShowToast("Rejoined the session", ToastKindSuccess)
+		return
 	case jlandActChat:
 		jlandOpenChatSheet()
 		return
@@ -749,6 +896,42 @@ func jlandSheetActivate(config *Config, i int) {
 		}
 	case jlandActClose:
 		jlandCloseSheet()
+		return
+	case jlandActPick:
+		if jlandPickAimedBlock() {
+			jlandResumeFromTools()
+		}
+		return
+	case jlandActTime:
+		jlandSwitchDayNight()
+		jlandResumeFromTools()
+		return
+	case jlandActSpawn:
+		jlandReturnToSpawn()
+		jlandResumeFromTools()
+		return
+	case jlandActNone:
+		PlayNavSound()
+		return
+	case jlandActAIOpen:
+		jlandOpenAISheet()
+		return
+	case jlandActAIPrompt:
+		vkOpenJLandAI()
+		return
+	case jlandActAIBuild:
+		jlandAISubmitPrompt()
+		return
+	case jlandActAIQuick:
+		if jlandAI.busy {
+			ShowToast("Juka AI is still building", ToastKindInfo)
+			return
+		}
+		if jlandNet.client != nil {
+			ShowToast("Leave the session to use AI Builder", ToastKindInfo)
+			return
+		}
+		jlandAIStart(row.invite)
 		return
 	case jlandActWorld:
 		jlandUI.resumePause = false
@@ -939,6 +1122,10 @@ func jlandSheetInfo() (string, string) {
 		return "Worlds", detail
 	case jlandSheetBlocks:
 		return "Blocks", "Pick a block for the selected hotbar slot"
+	case jlandSheetTools:
+		return "Tools", "Creative tools for this world"
+	case jlandSheetAI:
+		return "Juka AI Builder", "Describe a build and Juka AI adds it near you"
 	}
 	switch {
 	case jlandNet.hosting:
@@ -1083,9 +1270,13 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 // tap picks it.
 func jlandDrawBlockSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	font := FontForRole(config, TypeBody)
+	labelFont := FontForRole(config, TypeLabel)
 	hintFont, _ := getCachedFont(config, "small")
 	if font == nil || hintFont == nil {
 		return
+	}
+	if labelFont == nil {
+		labelFont = font
 	}
 	jlandUI.view = view
 	g := jlandRT.game
@@ -1110,7 +1301,14 @@ func jlandDrawBlockSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	cellH := int32(54)
 	if rows > 0 {
 		if fit := (avail - gapY*int32(rows-1)) / int32(rows); fit < cellH {
-			cellH = max(int32(30), fit)
+			cellH = fit
+		}
+		if cellH < 30 {
+			gapY = 6
+			cellH = (avail - gapY*int32(rows-1)) / int32(rows)
+		}
+		if cellH < 24 {
+			cellH = 24
 		}
 	}
 	gridH := int32(rows)*cellH + int32(max(0, rows-1))*gapY
@@ -1154,13 +1352,13 @@ func jlandDrawBlockSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 			jlandFill(r, ix, iy, icon, icon, jlandTileColor(t))
 		}
 		name := jlandDef(t).Name
-		tw, th := measureText(font, name)
+		tw, th := measureText(labelFont, name)
 		tx := ix + icon + 8
 		if room := rect.X + rect.W - 8 - tx; int32(tw) > room {
-			name = ellipsize(font, name, max(int32(12), room))
-			tw, th = measureText(font, name)
+			name = ellipsize(labelFont, name, max(int32(12), room))
+			tw, th = measureText(labelFont, name)
 		}
-		renderText(r, config, font, name, ColorTextPrimary(), tx, rect.Y+(rect.H-int32(th))/2)
+		renderText(r, config, labelFont, name, ColorTextPrimary(), tx, rect.Y+(rect.H-int32(th))/2)
 		if i < len(jlandUI.rects) {
 			jlandUI.rects[i] = rect
 			jlandUI.count++

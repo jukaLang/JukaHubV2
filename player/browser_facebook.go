@@ -17,6 +17,12 @@ import (
 
 // brwSocialClickTarget reads the destination out of a Facebook, Messenger or
 // Instagram click-tracking link, or returns "" when u is not one.
+//
+// Facebook serves the shim under its short hosts (l.facebook.com,
+// lm.facebook.com, l.messenger.com) and its plain hosts as well: a
+// facebook.com/l.php link redirects to m.facebook.com/l.php, which answers a
+// plain GET with HTTP 400, so the destination has to come out of the line
+// before the load starts.
 func brwSocialClickTarget(u *url.URL) string {
 	if u == nil {
 		return ""
@@ -25,10 +31,8 @@ func brwSocialClickTarget(u *url.URL) string {
 	path := strings.TrimSuffix(u.Path, "/")
 	shortHost := strings.HasPrefix(host, "l.") || strings.HasPrefix(host, "lm.")
 	switch {
-	case shortHost && (brwHostIs(host, "facebook.com") || brwHostIs(host, "messenger.com")):
-		if path == "/l.php" || path == "/l" {
-			return u.Query().Get("u")
-		}
+	case (brwHostIs(host, "facebook.com") || brwHostIs(host, "messenger.com")) && (path == "/l.php" || path == "/l"):
+		return u.Query().Get("u")
 	case shortHost && brwHostIs(host, "instagram.com"):
 		if path == "" || path == "/l.php" {
 			return u.Query().Get("u")

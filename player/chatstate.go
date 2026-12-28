@@ -554,6 +554,7 @@ func chatTick(config *Config) {
 	themeAIDrainUI()
 	plugMainDrainUI()
 	synthAIDrainUI()
+	jlandAIDrainUI()
 }
 
 // chatSyncVisibility runs the enter/leave work when the Chat scene appears or

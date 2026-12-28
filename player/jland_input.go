@@ -16,6 +16,7 @@ package main
 // Y on a TrimUI too.
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -38,6 +39,9 @@ type jlandRuntime struct {
 	lastTick       uint64
 	lastSave       uint64
 	lastPlayerSync uint64
+	// dayPhase is the part of the day and night cycle last seen, so a
+	// change to sunrise or sundown can say so once.
+	dayPhase string
 
 	// A jump press waiting for the next tick, and the hold-to-repeat clocks.
 	jumpPressed bool
@@ -51,6 +55,7 @@ type jlandRuntime struct {
 	ptrMovedAt  uint64
 	ptrLeft     bool
 	ptrRight    bool
+	ptrMid      bool
 	ptrCaptured bool
 	buildMode   bool
 	walking     bool
@@ -77,11 +82,18 @@ type jlandRuntime struct {
 	// The JukaLand screen's pause sheet.
 	paused     bool
 	pauseFocus int
-	pauseRects [8]sdl.Rect
+	pauseRects [10]sdl.Rect
 	newArmedAt uint64
 
 	invalidUntil uint64
 	slotShownAt  uint64
+
+	// Critters near the player, the hurt cooldown and heart recovery
+	// (jland_mobs.go).
+	mobs       []jlandMob
+	hurtUntil  uint64
+	nextHealAt uint64
+	mobSpawnAt uint64
 
 	// Render-thread scratch, reused every frame.
 	lights     []jlandLight
@@ -94,6 +106,9 @@ type jlandRuntime struct {
 	hotbarGap  int32
 	oreCounts  [4]int
 	oreLabels  [4]string
+	chestCount int
+	chestLabel string
+	skyCols    []int
 	toolMine   sdl.Rect
 	toolBuild  sdl.Rect
 }
@@ -178,6 +193,9 @@ func jlandNewWorld(config *Config) {
 	trophyEvent(tkJlandWorld) // only the pause sheet's New world calls this
 	jlandRT.camReady = false
 	jlandRT.parts = [96]jlandParticle{}
+	jlandRT.mobs = jlandRT.mobs[:0]
+	jlandRT.hurtUntil = 0
+	jlandRT.nextHealAt = 0
 	jlandRT.walking = false
 	jlandPersist(config)
 }
@@ -311,11 +329,13 @@ func jlandPointer(config *Config, g *jlandGame, view sdl.Rect, now uint64, mine,
 	x, y := physicalToLogical(px, py)
 	left := state&sdl.ButtonLMask() != 0
 	right := state&sdl.ButtonRMask() != 0
+	mid := state&sdl.ButtonMMask() != 0
 	first := !rt.ptrSeen
 	moved := x != rt.ptrX || y != rt.ptrY
 	pressedL := left && !rt.ptrLeft
 	pressedR := right && !rt.ptrRight
-	rt.ptrX, rt.ptrY, rt.ptrLeft, rt.ptrRight, rt.ptrSeen = x, y, left, right, true
+	pressedM := mid && !rt.ptrMid
+	rt.ptrX, rt.ptrY, rt.ptrLeft, rt.ptrRight, rt.ptrMid, rt.ptrSeen = x, y, left, right, mid, true
 	if first {
 		return
 	}
@@ -329,7 +349,7 @@ func jlandPointer(config *Config, g *jlandGame, view sdl.Rect, now uint64, mine,
 	if !inside && !rt.ptrCaptured {
 		return
 	}
-	if moved || pressedL || pressedR {
+	if moved || pressedL || pressedR || pressedM {
 		rt.ptrMovedAt = now
 		rt.keyboard = true
 	}
@@ -361,8 +381,14 @@ func jlandPointer(config *Config, g *jlandGame, view sdl.Rect, now uint64, mine,
 	vp := jlandViewportFor(view)
 	tx := int(jlandFloorDiv(x-view.X+vp.camPX, vp.tile))
 	ty := int(jlandFloorDiv(y-view.Y+vp.camPY, vp.tile))
-	if moved || pressedL || pressedR || g.AimMode == jlandAimPointer {
+	if moved || pressedL || pressedR || pressedM || g.AimMode == jlandAimPointer {
 		g.pointAt(tx, ty)
+	}
+	if pressedM {
+		// Middle click copies the aimed block into the selected slot.
+		jlandPickAimedBlock()
+		rt.ptrCaptured = false
+		return
 	}
 	if pressedL || pressedR {
 		buildPress := pressedR || rt.buildMode
@@ -488,6 +514,7 @@ func jlandSyncPointer() {
 	rt.ptrX, rt.ptrY, rt.ptrSeen = x, y, true
 	rt.ptrLeft = state&sdl.ButtonLMask() != 0
 	rt.ptrRight = state&sdl.ButtonRMask() != 0
+	rt.ptrMid = state&sdl.ButtonMMask() != 0
 	rt.ptrCaptured = false
 }
 
@@ -499,6 +526,7 @@ func jlandTick(config *Config, view sdl.Rect, paused bool) {
 }
 
 func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
+	jlandAIDrainUI()
 	g := jlandSession()
 	// The session may hand back another world (a joiner's first frame, or a
 	// resync after an edit the host refused), so the tick uses what it returns.
@@ -564,7 +592,19 @@ func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 
 	if !paused {
 		g.advance(dt, c)
+		if phase := jlandDayPhase(g.Clock); phase != rt.dayPhase {
+			if rt.dayPhase != "" && (phase == "Sunrise" || phase == "Sundown") {
+				ShowToast(phase, ToastKindInfo)
+			}
+			rt.dayPhase = phase
+		}
+		if g.P.Bounced {
+			g.P.Bounced = false
+			jlandBurst(int(math.Floor(g.P.X)), int(math.Floor(g.P.Y)), jlandBounce)
+			jlandPlaySfx(bootSfxPlace)
+		}
 		jlandStepParticles(dt)
+		jlandStepMobs(g, dt, now)
 		if mine {
 			if rt.mineNext == 0 || now >= rt.mineNext {
 				jlandMine(rt.mineNext != 0)
@@ -610,7 +650,7 @@ func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 	if g.dirty && now-rt.lastSave > 5000 {
 		jlandPersist(config)
 	}
-	if now-rt.lastPlayerSync > 2000 {
+	if now-rt.lastPlayerSync > 2000 && jlandSupabaseEnabled.Load() {
 		cfg := config
 		if cfg == nil {
 			cfg = appConfig
@@ -640,9 +680,40 @@ func jlandMine(repeat bool) {
 		g.recordChange(tx, ty, was, jlandAir)
 		jlandBurst(tx, ty, was)
 		jlandNetLocalEdit(tx, ty, jlandAir)
-		if jlandDef(was).Ore > 0 {
+		if was == jlandTNT {
+			jlandBlast(g, tx, ty)
+		}
+		if was == jlandChest {
+			dungeon, sky := false, false
+			for dy := -3; dy <= 3; dy++ {
+				for dx := -3; dx <= 3; dx++ {
+					switch g.World.at(tx+dx, ty+dy) {
+					case jlandDungeonBrick:
+						dungeon = true
+					case jlandCloud:
+						sky = true
+					}
+				}
+			}
+			if dungeon {
+				ShowToast("Dungeon treasure! Diamond found", ToastKindSuccess)
+				g.Stats.Ores[3]++
+				jlandBurst(tx, ty, jlandDiamond)
+			} else if sky {
+				ShowToast("Sky treasure! Diamond found", ToastKindSuccess)
+				g.Stats.Ores[3]++
+				jlandBurst(tx, ty, jlandDiamond)
+			} else {
+				ShowToast("Treasure! Chest opened", ToastKindSuccess)
+				jlandBurst(tx, ty, jlandGold)
+			}
+			if g.Health > 0 && g.Health < jlandMaxHearts {
+				g.Health++
+			}
+		}
+		if jlandDef(was).Ore > 0 || was == jlandChest {
 			jlandPlaySfx(bootSfxOre)
-		} else {
+		} else if was != jlandTNT {
 			jlandPlaySfx(bootSfxDig)
 		}
 		return
@@ -651,6 +722,48 @@ func jlandMine(repeat bool) {
 	if !repeat {
 		PlayBackSound()
 	}
+}
+
+// jlandBlast removes the breakable blocks near a mined TNT block and knocks
+// the player when they stand too close. Chests, water, air and bedrock are not
+// touched. Every removed cell goes through undo and the session, so the hole
+// matches for everyone.
+func jlandBlast(g *jlandGame, cx, cy int) {
+	if g == nil || g.World == nil {
+		return
+	}
+	w := g.World
+	now := sdl.GetTicks64()
+	for dy := -2; dy <= 2; dy++ {
+		for dx := -2; dx <= 2; dx++ {
+			if dx*dx+dy*dy > 5 || (dx == 0 && dy == 0) {
+				continue
+			}
+			x, y := cx+dx, cy+dy
+			t := w.at(x, y)
+			def := jlandDef(t)
+			if !def.Breakable {
+				continue
+			}
+			w.set(x, y, jlandAir)
+			g.recordChange(x, y, t, jlandAir)
+			jlandSupabaseSaveTile(g.Seed, x, y, jlandAir)
+			jlandNetLocalEdit(x, y, jlandAir)
+			g.Stats.Mined++
+			if def.Ore >= 1 && def.Ore <= len(g.Stats.Ores) {
+				g.Stats.Ores[def.Ore-1]++
+			}
+			jlandBurst(x, y, t)
+		}
+	}
+	jlandBurst(cx, cy, jlandTNT)
+	g.dirty = true
+	px, py := g.P.X, g.P.Y-jlandPlayerH/2
+	bx, by := float64(cx)+0.5, float64(cy)+0.5
+	if math.Abs(px-bx) < 2.8 && math.Abs(py-by) < 2.8 {
+		jlandHurtPlayer(g, &jlandMob{X: bx, Y: by}, now)
+	}
+	jlandPlaySfx(bootSfxOre)
 }
 
 // jlandBuild places the selected block on the aimed cell.
@@ -733,6 +846,67 @@ func jlandRedo() {
 	default:
 		ShowToast("Nothing to redo", ToastKindInfo)
 	}
+}
+
+// jlandPickAimedBlock copies the aimed block into the selected hotbar slot
+// (the pipette): the block under the cursor, if it is a block a player may
+// build with and is in reach.
+func jlandPickAimedBlock() bool {
+	g := jlandSession()
+	if g == nil || g.World == nil {
+		return false
+	}
+	tx, ty := g.target()
+	t := g.World.at(tx, ty)
+	if !g.inReach(tx, ty) {
+		ShowToast("Aim at a block in reach to pick it", ToastKindInfo)
+		PlayBackSound()
+		return false
+	}
+	if !jlandValidBlock(t) {
+		ShowToast("That is not a block you can build with", ToastKindInfo)
+		PlayBackSound()
+		return false
+	}
+	if !g.setHotbarBlock(g.Slot, t) {
+		return false
+	}
+	jlandRT.slotShownAt = sdl.GetTicks64()
+	PlayActivateSound()
+	ShowToast(fmt.Sprintf("Slot %d: %s", g.Slot+1, jlandDef(t).Name), ToastKindSuccess)
+	return true
+}
+
+// jlandSwitchDayNight moves the world's clock to the next night (if it is day)
+// or the next morning (if it is night), so the lamps and the sun can be seen
+// without waiting out a whole ten-minute day.
+func jlandSwitchDayNight() {
+	g := jlandSession()
+	if g == nil {
+		return
+	}
+	g.Clock = jlandShiftDayNight(g.Clock)
+	g.dirty = true
+	PlayActivateSound()
+	jlandRT.dayPhase = jlandDayPhase(g.Clock)
+	if jlandRT.dayPhase == "Sunrise" {
+		ShowToast("Morning comes", ToastKindInfo)
+	} else {
+		ShowToast("Night falls", ToastKindInfo)
+	}
+}
+
+// jlandReturnToSpawn puts the player back at the world's spawn point.
+func jlandReturnToSpawn() {
+	g := jlandSession()
+	if g == nil || g.World == nil {
+		return
+	}
+	g.respawn()
+	jlandRT.walking = false
+	jlandRT.camReady = false
+	PlayActivateSound()
+	ShowToast("Back at the spawn point", ToastKindSuccess)
 }
 
 // jlandSelectSlot picks a hotbar slot and shows the block's name.
@@ -934,6 +1108,10 @@ func jlandHandleKeyMain(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 		jlandRedo()
 	case sym == sdl.K_q:
 		jlandOpenBlockSheet()
+	case sym == sdl.K_g:
+		jlandPickAimedBlock()
+	case sym == sdl.K_n:
+		jlandSwitchDayNight()
 	case sym == sdl.K_z || sym == sdl.K_LEFTBRACKET:
 		jlandStepSlot(-1)
 	case sym == sdl.K_c || sym == sdl.K_RIGHTBRACKET:
@@ -970,7 +1148,7 @@ var (
 	jlandKeyHints = []FooterHint{
 		{Button: "A/D", Label: "Move"}, {Button: "Space", Label: "Jump"}, {Button: "F", Label: "Mine"},
 		{Button: "E", Label: "Build"}, {Button: "1-0", Label: "Block"}, {Button: "Esc", Label: "Back"},
-		{Button: "Q", Label: "Blocks"}, {Button: "Ctrl+Z", Label: "Undo"},
+		{Button: "Q", Label: "Blocks"}, {Button: "G", Label: "Pick block"}, {Button: "Ctrl+Z", Label: "Undo"},
 		{Button: "Up/Down", Label: "Aim"}, {Button: "P", Label: "Pause"}, {Button: "T", Label: "Discord chat"},
 		{Button: "H", Label: "Hide chat"}, {Button: "M", Label: "Session"},
 	}

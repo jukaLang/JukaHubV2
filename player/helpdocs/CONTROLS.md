@@ -313,7 +313,7 @@ no footer names may have no key.
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Confirmation card: Left / Right chooses Confirm or Cancel, A activates (hold A on a risky step), B cancels | Left / Right chooses, Enter activates (hold on a risky step), Esc cancels |
 | Controller test | SELECT opens the footer menu; Left / Right picks Map / Reset, A acts; hold SELECT closes | Esc closes, Enter or R resets, M maps |
-| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, T chat, M session, P pause, Esc back |
+| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, G pick block, N day/night, T chat, M session, P pause, Esc back |
 
 
 
@@ -3573,7 +3573,7 @@ The block game, shared with friends on the same Wi-Fi; see
 | Left stick | Walk (click puts the aim dial back) |
 | Right stick | Move the aim cursor |
 | R3 | Session sheet: host, join, chat |
-| Start | Pause sheet: Resume, Multiplayer, New world, Leave |
+| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave |
 | B | Leave JukaLand |
 
 ## Smart Pro Compatibility

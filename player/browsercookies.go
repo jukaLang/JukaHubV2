@@ -1044,7 +1044,7 @@ func browserCookieASCIILower(s string) string {
 // and they drew as grey placeholders. One pooled transport reuses the
 // connection (one HTTP/2 connection per host carries all of a CDN's images).
 func browserHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Jar: browserCookies(), Transport: browserSharedTransport()}
+	return &http.Client{Timeout: timeout, Jar: browserCookies(), Transport: browserCompressedTransport(browserSharedTransport())}
 }
 
 var browserSharedTransportState struct {

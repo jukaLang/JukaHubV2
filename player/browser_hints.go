@@ -294,7 +294,7 @@ func browserPreconnect(parent context.Context, pageURL *url.URL, origin string) 
 		return
 	}
 	browserChromeResource(req.Header, "empty", "*/*", pageURL, req.URL)
-	client := &http.Client{Transport: browserSharedTransport()}
+	client := &http.Client{Transport: browserCompressedTransport(browserSharedTransport())}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {

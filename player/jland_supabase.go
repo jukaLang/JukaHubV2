@@ -62,6 +62,9 @@ func jlandSupabaseHeaders(req *http.Request) {
 }
 
 func jlandSupabasePost(path string, body any, prefer string) {
+	if !jlandSupabaseEnabled.Load() {
+		return
+	}
 	go func() {
 		if !jlandSupabaseEnabled.Load() {
 			return
@@ -92,6 +95,9 @@ func jlandSupabasePost(path string, body any, prefer string) {
 }
 
 func jlandSupabaseDelete(path string) {
+	if !jlandSupabaseEnabled.Load() {
+		return
+	}
 	go func() {
 		if !jlandSupabaseEnabled.Load() {
 			return
@@ -120,6 +126,9 @@ func jlandSupabaseEnsureWorld(seed int64, w, h int) {
 }
 
 func jlandSupabaseSaveTile(seed int64, x, y int, tile jlandTile) {
+	if !jlandSupabaseEnabled.Load() {
+		return
+	}
 	jlandSupabasePost("/rest/v1/jukaland_blocks", map[string]any{
 		"world_id": seed,
 		"x":        x,
@@ -129,6 +138,9 @@ func jlandSupabaseSaveTile(seed int64, x, y int, tile jlandTile) {
 }
 
 func jlandSupabaseUpsertPlayer(seed int64, name string, x, y float64, facing int) {
+	if !jlandSupabaseEnabled.Load() {
+		return
+	}
 	jlandSupabasePost("/rest/v1/jukaland_players", map[string]any{
 		"id":         name,
 		"world_id":   seed,
@@ -140,5 +152,8 @@ func jlandSupabaseUpsertPlayer(seed int64, name string, x, y float64, facing int
 }
 
 func jlandSupabaseRemovePlayer(name string) {
+	if !jlandSupabaseEnabled.Load() {
+		return
+	}
 	jlandSupabaseDelete("/rest/v1/jukaland_players?id=eq." + url.QueryEscape(name))
 }

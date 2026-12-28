@@ -748,6 +748,7 @@ func emuStoreQueueRemove(key string) {
 	for i, k := range emuStoreQueue {
 		if k == key {
 			emuStoreQueue = append(emuStoreQueue[:i], emuStoreQueue[i+1:]...)
+			homeTabsTouch()
 			return
 		}
 	}
@@ -763,6 +764,7 @@ func emuStoreQueueEnqueue(o emuStoreOffer) {
 	}
 	emuStoreQueue = append(emuStoreQueue, o.Key)
 	emuStoreQueueMu.Unlock()
+	homeTabsTouch()
 	emuStoreDrainStart()
 }
 

@@ -1615,6 +1615,9 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// pass, as a browser's preload scanner starts them (browser_subres.go).
 	ctx = webWithLoadCaches(ctx, nav.Fresh)
 	browserPrefetchSheets(ctx, html, pageURL)
+	if challenge == "" {
+		browserPrefetchMarkupImages(webCarryLoadCaches(browserAssetBase(parent), ctx), html, pageURL)
+	}
 	// The head's preconnect, dns-prefetch and preload hints start now too,
 	// beside the script pass, as a browser's preload scanner reads them
 	// (browser_hints.go). The image preloads are recorded for the document

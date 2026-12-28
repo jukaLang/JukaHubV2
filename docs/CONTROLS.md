@@ -3618,7 +3618,7 @@ The block game, shared with friends on the same Wi-Fi; see
 | Right stick | Move the aim cursor |
 | R3 (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
 | R2 | Session sheet: host, join, chat |
-| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Leave |
+| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave |
 | B | Leave JukaLand |
 
 ## Smart Pro Compatibility

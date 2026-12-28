@@ -371,7 +371,7 @@ func (n *webJSNet) fetch(ctx context.Context, req webJSRequest, kind webJSNetKin
 	}
 	hreq.Header = header
 	call := &webJSNetCall{n: n, mode: mode, creds: creds, redirect: redirect, crossed: cross}
-	client := &http.Client{Transport: webJSNetTransport(n.guard), CheckRedirect: call.checkRedirect}
+	client := &http.Client{Transport: browserCompressedTransport(webJSNetTransport(n.guard)), CheckRedirect: call.checkRedirect}
 	if creds != "omit" {
 		client.Jar = call
 	}

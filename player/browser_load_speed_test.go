@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -67,6 +69,70 @@ func TestBrowsePaintsBeforeSlowScripts(t *testing.T) {
 			t.Fatalf("%d script pass(es) still running after the capped load returned", running)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestBrowseStartsMarkupImagesBesideSlowSheets proves the raw markup's first
+// pictures are fetched while a linked style sheet is still awaited, as a
+// browser's preload scanner does, and fetched once.
+func TestBrowseStartsMarkupImagesBesideSlowSheets(t *testing.T) {
+	var imageRequests atomic.Int32
+	imageRequested := make(chan struct{})
+	var once sync.Once
+	picture := pngBytes(t, 4, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprint(w, `<html><head><title>Slow sheet</title>`+
+				`<link rel="stylesheet" href="/slow.css"></head><body>`+
+				`<h1>Headline</h1><img src="/hero.png" alt="Hero" width="320" height="200">`+
+				`<p>Readable body copy.</p></body></html>`)
+		case "/slow.css":
+			// Without an early image start nothing asks for the picture until
+			// this sheet returns; with it, the picture request frees the sheet.
+			select {
+			case <-imageRequested:
+			case <-time.After(3 * time.Second):
+			}
+			w.Header().Set("Content-Type", "text/css")
+			_, _ = fmt.Fprint(w, "body { font-family: sans-serif; }")
+		case "/hero.png":
+			imageRequests.Add(1)
+			once.Do(func() { close(imageRequested) })
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(picture)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	start := time.Now()
+	page := browseWebPageResult(browserNavigation{URL: srv.URL + "/"}, webJSLoadGeneration(), nil)
+	elapsed := time.Since(start)
+	if imageRequests.Load() == 0 {
+		t.Fatal("the markup picture was not requested")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("the picture waited for the slow style sheet: load took %v", elapsed)
+	}
+	if page.Doc == nil {
+		t.Fatal("no page was parsed")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ok := page.Doc.imageMeta(srv.URL + "/hero.png"); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the picture never reached the document")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := imageRequests.Load(); got != 1 {
+		t.Fatalf("the markup picture was fetched %d times, want 1", got)
 	}
 }
 

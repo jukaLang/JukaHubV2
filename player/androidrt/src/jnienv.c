@@ -599,6 +599,26 @@ static ApakJField *newFieldLocked(ApakJClass *c, const char *name, const char *s
     return f;
 }
 
+/* A fill row (kObject) must not put Object's own equals/hashCode/toString on
+ * a class whose parent already answers them: LinkedHashSet was listed with a
+ * kObject row after java.util.HashSet, so the fill added obj_equals on the
+ * child and shadowed HashSet's set-comparing equals. Room compares its
+ * schema sets with LinkedHashSet.equals, so two equal sets came back false. */
+static int ancestorHasMethodLocked(ApakJClass *p, const char *name, const char *sig, int isStatic) {
+    int depth = 0;
+    while (p && depth++ < 32) {
+        size_t k;
+        if (p->name && strcmp(p->name, "java/lang/Object") == 0) break;
+        for (k = 0; k < p->nmethods; k++) {
+            ApakJMethod *m = p->methods[k];
+            if (m->isStatic == isStatic && strcmp(m->name, name) == 0 && strcmp(m->sig, sig) == 0 && m->impl)
+                return 1;
+        }
+        if (!p->superName) break;
+        p = registeredLocked(p->superName);
+    }
+    return 0;
+}
 static void defineClass(const ApakJClassDef *def, int fillOnly) {
     ApakJClass *c;
     size_t i;
@@ -634,6 +654,10 @@ static void defineClass(const ApakJClassDef *def, int fillOnly) {
                 existing = m;
         }
         if (existing && fillOnly && !existing->phantom) {
+            continue;
+        }
+        if (!existing && fillOnly && c->superName &&
+            ancestorHasMethodLocked(registeredLocked(c->superName), md->name, md->sig, md->isStatic)) {
             continue;
         }
         if (existing) {
@@ -1305,6 +1329,33 @@ void apak_jniExceptionReport(void *env, const char *where) {
     unlock();
 }
 
+/* Log the pending exception but leave it pending: a class whose static
+ * initialiser throws keeps that throwable for the caller to see, and the log
+ * still needs its class and message to say what went wrong. */
+void apak_jniExceptionLogKeep(void *env, const char *where) {
+    ApakJEnv *e = E(env);
+    ApakJObject *t;
+    lock();
+    t = e->pending;
+    unlock();
+    if (t) describe(t, where);
+}
+
+static ApakJMethod *findMethodLocked(ApakJClass *start, const char *name, const char *sig, int isStatic);
+/* Does the object's class (or a parent or interface) answer this member with
+ * real code? Used where a caller wants to try an optional method, such as
+ * Comparable.compareTo during a natural-order sort, without turning the
+ * absence into a phantom-member report. */
+int apak_jniHasMethod(const void *obj, const char *name, const char *sig) {
+    ApakJObject *o = (ApakJObject *)obj;
+    ApakJMethod *m;
+    if (!o || !o->cls) return 0;
+    lock();
+    m = findMethodLocked(o->cls, name, sig, 0);
+    unlock();
+    return m && m->impl != NULL;
+}
+
 /* ── members ─────────────────────────────────────────────────────────── */
 
 /* A default method is inherited exactly like a superclass method, and a
@@ -1351,7 +1402,19 @@ static ApakJMethod *findMethodLocked(ApakJClass *start, const char *name, const 
         }
         c = superOfLocked(c);
     }
-    if (!stub) stub = findIfaceMethodLocked(start, name, sig, isStatic, 0);
+    /* A default method can come from an interface implemented by any class in
+     * the chain, not only by the receiver class itself: ACRA's collectors
+     * inherit Collector.getOrder() through BaseReportFieldCollector, and an
+     * interface search on the receiver alone missed it. */
+    {
+        ApakJClass *walk = start;
+        int steps = 0;
+        while (walk && steps++ < 64) {
+            ApakJMethod *d = findIfaceMethodLocked(walk, name, sig, isStatic, 0);
+            if (d && d->impl) return d;
+            walk = superOfLocked(walk);
+        }
+    }
     return stub;
 }
 

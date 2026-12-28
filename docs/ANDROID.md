@@ -6248,9 +6248,10 @@ Mission: make an app that registers its Back handler through Android 13's
   now reads `TYPE_INT_BOOLEAN` values, which it previously answered as 0).
 
 Checks: `jniservices_test` (every service check passed, WSL host) and the
-synthetic manifest parse; no handheld run. The dispatcher is one per process
-rather than one per `Activity`/`Dialog` window, and callbacks registered by an
-app that did not opt in are still ignored, matching Android 13.
+synthetic manifest parse; no handheld run. The dispatcher was one per process
+rather than one per `Activity`/`Dialog` window; round fifty-seven below gives
+each owner its own dispatcher. Callbacks registered by an app that did not opt
+in are still ignored, matching Android 13.
 
 ## Round fifty-three: a wider framework surface from fresh corpus logs (2026-12-27)
 
@@ -6348,6 +6349,389 @@ runs.
 
 Checks: host `jniservices_test` and the debug loader runs above; no handheld
 run.
+
+## Round fifty-seven: corpus gaps, per-owner back dispatcher, value-correct members (2026-12-28)
+
+Mission: close the framework gaps fresh corpus runs report, and finish the
+in-progress fixes to the Back dispatcher, `StyleSpan` and `TextToSpeech`.
+
+* **Dispatchers per owner.** `src/jnibase.c` keeps one
+  `OnBackInvokedDispatcher` per `Activity` and per `Dialog` instead of one for
+  the whole process. `Activity.getOnBackInvokedDispatcher()` and a dialog's
+  own both answer their owner's dispatcher, and `dialogWindowBack()` runs a
+  callback registered on the dialog's dispatcher before it cancels or dismisses
+  the dialog, so a dialog's predictive-back handler is reached.
+* **Value-correct members.** `StyleSpan(int)` stores its style (the getters
+  returned 0); `Paint.getColor()` returns the colour `setColor` stored instead
+  of a constant, and `Paint.setColor(long)` (API 26) stores the low 32 bits;
+  `Arrays.sort(Object[])` orders non-String elements by their own
+  `compareTo` instead of refusing them as non-Strings; `ArrayDeque.addAll` and
+  `AbstractCollection.addAll` add the collection's elements (`AbstractCollection`
+  had no `addAll` at all); `TextToSpeech$OnInitListener` is a declared class,
+  so `TextToSpeech(Context, OnInitListener)` resolves.
+* **Added in `src/jnibase.c`.** `Paint.setColor(long)`; `View.getAutofillId()`
+  with a real `android/view/autofill/AutofillId`; `View.isFocusable()` (false
+  on a plain view); `View.removeOnAttachStateChangeListener`;
+  `Window.setEnterTransition`/`setExitTransition`/`setReturnTransition`/
+  `setReenterTransition` and `setTransitionBackgroundFadeDuration`;
+  `Handler.postAtFrontOfQueue`; `Bundle(Bundle)` and `Bundle.setClassLoader`;
+  `TextUtils.join(CharSequence, Object[])`; `PendingIntent.getForegroundService`;
+  `Service.stopSelf`/`stopSelfResult`; the range sorts
+  `Arrays.sort(Object[], int, int)` and `Arrays.sort(Object[], int, int,
+  Comparator)`; `StorageManager.getUuidForPath` (a stable UUID derived from the
+  path) and `getCacheQuotaBytes` (64 MiB); a real `android/widget/PopupMenu`
+  whose `getMenu()` answers one stable `android/view/Menu`; `ContentResolver.update`
+  and `delete` (0 rows, no provider attached); `android/database/SQLException`;
+  `android/content/pm/SigningInfo` and `Signature`, and
+  `PackageInfo.signingInfo` is a live `SigningInfo` instead of null;
+  `android/content/pm/ComponentInfo` with its shared fields;
+  `java/lang/Module` and `Class.getModule()` (an unnamed module);
+  `java/security/Key`/`PublicKey`/`PrivateKey` and real `KeyPair.getPublic`/
+  `getPrivate` over placeholder key bytes (RSA is not implemented; logged once);
+  `java/time/LocalDateTime` with real `MIN`/`MAX` boundary objects and the field
+  getters, `compareTo`, `isBefore`/`isAfter`, `equals`.
+* **Corpus check (rebuilt debug loader, 5 s per app).** Fossify Notes 1 → 0
+  unimplemented members, Markor 2 → 0, Audiobook 3 → 0, LibreTube 4 → 0 (the
+  activity now reaches the next app-level failure instead of stopping at
+  `PopupMenu`); KDE Connect closed `Paint.setColor(long)`, `KeyPair.getPublic`,
+  `Arrays.sort` range/Comparator, `View.getAutofillId` and
+  `removeOnAttachStateChangeListener` and moved on to `android.util.Base64`,
+  `CertificateFactory` and `StandardCharsets.UTF_16`; org.tasks closed
+  `Bundle.setClassLoader`, `ContentResolver.update` and `SQLException` and ran
+  402,324 interpreted calls (98,572 before) before its next gaps
+  (`StandardCopyOption`, `LogManager.getLogManager`, `Instant.now`); Fossify
+  Music Player got past its earlier stop into `MediaSession`/`MediaController`
+  (32,726 → 43,380 calls); Fossify Messages finished with no uncaught exception.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 362 PASS lines, 0 FAIL and
+  `0 unknown classes, 0 APK classes without implementation, 0 unimplemented
+  members`. Section 13k adds 25 checks pinning the new members by value
+  (`Paint.getColor`, `Bundle(Bundle)`, `TextUtils.join` on an array,
+  `ArrayDeque.addAll`, `Handler.postAtFrontOfQueue`, the storage UUID and
+  quota, `PopupMenu.getMenu` identity, `View.isFocusable`/`getAutofillId`,
+  `ContentResolver.update` = 0, `SQLException`, a module's `isNamed`, the
+  `LocalDateTime.MIN`/`MAX` values, `PackageInfo.signingInfo`/
+  `SigningInfo.hasMultipleSigners`, and `Arrays.sort(Object[])` and its range
+  form sorting a C-defined `compareTo` object to 1 2 3 4 and, on a range,
+  4 2 3 1). The debug loader rebuilds from the changed sources.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round fifty-eight: media session, Base64, Instant and the next corpus gaps (2026-12-28)
+
+Mission: close the gaps the round fifty-seven run uncovered, so each test app
+reaches its next app-level stop with no framework member missing.
+
+* **Added in `src/jnibase.c`.** `android.util.Base64` with real `encodeToString`,
+  `encode` placeholders and `decode`, honouring `NO_WRAP`/`CRLF` on encode and
+  ignoring non-alphabet characters on decode, plus the six flag constants;
+  `android.media.AudioAttributes` and `$Builder` (every setter returns the
+  builder, `build` answers an `AudioAttributes`); `android.media.audiofx.Equalizer`
+  (enabled, `usePreset` int and void forms, band stubs);
+  `android.media.metrics.LogSessionId` with static `LOG_SESSION_ID_NONE`;
+  `android.media.session.MediaSession` (with `$Token` and `$Callback`),
+  `PlaybackState` (with `$Builder`), `MediaController` (with
+  `$TransportControls` and `$Callback`); `android.os.RemoteCallbackList` with a
+  real callback list (`register`, `unregister`, `beginBroadcast`,
+  `getRegisteredCallbackCount`, `kill`); `java.security.cert.CertificateFactory`;
+  `java.nio.file.StandardCopyOption` with `REPLACE_EXISTING`, `COPY_ATTRIBUTES`,
+  `ATOMIC_MOVE`; `java.util.logging.LogManager` (`getLogManager` answers one
+  manager, `getLogger` answers a logged object); `java.time.Instant`
+  (`now`, `ofEpochMilli`, `ofEpochSecond`, ISO UTC `toString`, `toEpochMilli`,
+  `getEpochSecond`, `getNano`, `compareTo`, `isBefore`, `isAfter`, `equals`);
+  `java.time.ZoneId` (`of`, `systemDefault`, `getId`); `java.time.ZoneOffset.UTC`;
+  `LocalDateTime.ofInstant(Instant, ZoneId)` (UTC wall time; zone rules are not
+  implemented); `StandardCharsets.UTF_16`, `UTF_16BE`, `UTF_16LE`; `Logger.getHandlers`
+  (empty array) and `setFormatter`; `Locale(String, String, String)`;
+  `Vector.addElement` and `Vector.elementAt`; `X509EncodedKeySpec`;
+  `KeyFactory.generatePublic`/`generatePrivate`, which answer the same
+  placeholder keys as `KeyPairGenerator` (RSA is not implemented; logged once).
+  Two missing void/int overloads were added where a caller used the other
+  signature: `Equalizer.usePreset(S)V` and `KeyPairGenerator`'s keys via
+  `KeyFactory` (replaces the old null answer that crashed KDE Connect's
+  `RsaHelper`).
+* **Corpus check (rebuilt debug loader, 5 s per app).** KDE Connect: 0
+  unimplemented members and draws (15.6k interpreted calls, up from 9.7k; it
+  moved through `X509EncodedKeySpec`, `Locale` 3-arg, `Vector.addElement` and
+  `elementAt`); Fossify Music Player: 21 → 0 unimplemented members and draws;
+  org.tasks: framework gaps 0, the one entry left is the app's own
+  `KermitJulHandler`, and it draws; all eight extra Fossify apps (Calendar,
+  Clock, File Manager, Gallery, Messages, Music Player, Notes, Phone) draw with
+  0 unimplemented members; Markor, Audiobook, LibreTube and Notes report 0
+  unimplemented members. Other apps still stop on app-level failures (not
+  counted gaps): Markor `RecyclerView` layout on a null
+  parent, Audiobook `Application.onCreate` NPE, LibreTube okhttp static
+  initialiser, Wikipedia `FrameworkSQLiteOpenHelper` callback exception and the
+  coroutine `Handler.getLooper` null receiver, and fdroid still reports ACRA's
+  own `getOrder` plus `AccessController.checkPermission` (12 entries, as before).
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 413 PASS lines, 0 FAIL. Section 13l
+  adds 51 checks pinning the new members by value: Base64 round trip (`hello`
+  → `aGVsbG8=` → `hello`), `NO_WRAP` = 2, `StandardCharsets.UTF_16.name()` =
+  `UTF-16`, `StandardCopyOption.ATOMIC_MOVE.toString()`, `LogSessionId` empty
+  id, `AudioAttributes.Builder` self-return and `build`, `Equalizer` enabled/
+  preset answers, `MediaSession` token, `PlaybackState.Builder` and
+  `MediaController` children, `RemoteCallbackList` register/broadcast/unregister
+  count, one `LogManager` instance and its logger, `Instant.now()` ISO UTC text,
+  epoch text, `ofEpochSecond(1, 500000000)` = 1500 ms, epoch compares before
+  now, `ZoneId.of` keeps its id, `ZoneOffset.UTC` = 0 s,
+  `LocalDateTime.ofInstant(epoch, UTC)` = `1970-01-01T00:00:00`, `Locale`
+  3-arg language, `Vector.addElement`/`elementAt`, `X509EncodedKeySpec`,
+  placeholder keys from `KeyFactory`, empty `Logger.getHandlers`, and
+  `CertificateFactory.generateCertificate`. The debug loader rebuilds from the
+  changed sources.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round fifty-nine: View.getHandler answers a handler (2026-12-28)
+
+Mission: fix the coroutine and Compose crash that kept KDE Connect, Wikipedia and
+org.tasks logging `getLooper on a null receiver`.
+
+* **Root cause.** Kotlin coroutines' `HandlerContext` and Compose's Recomposer
+  build their main dispatcher from `view.getHandler()` and then call
+  `Handler.getLooper()` on the result. `View.getHandler()` answered null, so
+  every coroutine context made from a view had a null handler and its
+  `isDispatchNeeded` threw a `NullPointerException`.
+* **Changed in `src/jnibase.c`.** `View.getHandler()` now answers a real
+  `android.os.Handler` on the main looper: one shared, retained instance, which
+  is what the window's handler is in this runtime. The same run showed
+  `ViewConfiguration.getScrollFriction()` as missing; it now answers AOSP's
+  `0.015f`.
+* **Corpus check (rebuilt debug loader, 5 s per app).** KDE Connect: the
+  coroutine `getLooper` uncaught exception is gone (0 uncaught) and the run grew
+  from 15.6k to 35.2k interpreted calls; it still draws and now reports two
+  androidx-side members (`AndroidComposeView.getDisplay`,
+  `AndroidCompositionLocals_androidKt.getLocalSavedStateRegistryOwner`).
+  Wikipedia: the `Handler.getLooper` uncaught exception is gone and it runs
+  20.2k interpreted calls before it stops on Compose's `Modifier.then` null
+  receiver and the SQLite helper callback exception. org.tasks still draws and
+  runs 303k interpreted calls (156k before).
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 416 PASS lines, 0 FAIL. Section 13m
+  adds 3 checks: `View.getHandler()` answers one real `Handler`, its
+  `getLooper()` is non-null, and `ViewConfiguration.getScrollFriction()` is
+  between 0 and 0.05. The debug loader rebuilds from the changed sources.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round sixty: default interface methods, BigDecimal, MediaBrowserService (2026-12-28)
+
+Mission: make default interface methods resolve through the whole superclass
+chain, and close the next members fdroid, NewPipe, Wikipedia and org.tasks
+reported.
+
+* **Fixed in `src/jnienv.c`.** Method lookup searched default interface methods
+  only on the interfaces of the receiver class itself. A default method
+  inherited through a superclass was missed: ACRA's collectors inherit
+  `Collector.getOrder()` through `BaseReportFieldCollector`, and Compose's
+  `Modifier.then` default method is reached through a subclass chain too. Lookup
+  now walks every class in the superclass chain and asks each one's interfaces.
+* **Added in `src/jnibase.c`.** `java.math.BigDecimal` (double-backed) with
+  `valueOf(long)`, `valueOf(double)`, `valueOf(long, int)`, the constructors,
+  `add`/`subtract`/`multiply`/`divide`, `negate`/`abs`,
+  `movePointLeft`/`movePointRight`, `compareTo`/`equals`, `toString`,
+  `stripTrailingZeros`, `scale`/`setScale`, the numeric getters and the
+  `ZERO`/`ONE`/`TWO`/`TEN` constants; `java.math.RoundingMode` with its eight
+  constants; `AccessController.checkPermission` passes silently (apps have no
+  `SecurityManager`); `android.service.media.MediaBrowserService` registered as
+  an `android.app.Service` subclass with `$Result` and `$BrowserRoot`, so
+  `attachBaseContext`/`onCreate` resolve through `Service`; `Uri.getAuthority`,
+  `getEncodedAuthority`, `getHost`, `Uri$Builder.encodedAuthority`;
+  `PackageInfo.firstInstallTime` (the install time is the update time here).
+* **Corpus check (rebuilt debug loader, 5 s per app).** fdroid: 12 → 0
+  unimplemented members and draws (129k interpreted calls). NewPipe: draws with
+  26.9k interpreted calls (the media browser service's `attachBaseContext` and
+  `onCreate` now resolve; one entry remains, the platform-signature check in
+  its own service). Wikipedia: 0 unimplemented members (was 2), no uncaught
+  exception (was 1); one run reaches its activity and draws (38.3k interpreted
+  calls), another stops on the SQLite helper's callback exception. KDE Connect
+  still draws with 0 uncaught and 35.2k calls. All eight extra Fossify apps and
+  org.tasks still draw with 0 unimplemented members.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 426 PASS lines, 0 FAIL. Section 13n
+  adds 2 checks: a default interface method is found through a superclass chain
+  (interface on `SubBase`, called on `SubClass`), and
+  `AccessController.checkPermission(Permission)` returns without an exception.
+  Section 13o adds 6 checks: `Uri.getAuthority` keeps the port and `getHost`
+  drops it, `BigDecimal.valueOf(1500).subtract(valueOf(500))` is `1000`,
+  `valueOf(15, 1)` is `1.5`, `stripTrailingZeros` answers an object,
+  `RoundingMode.FLOOR.toString()` is `FLOOR`, and `MediaBrowserService.onCreate`
+  is inherited from `Service`. The debug loader rebuilds from the changed
+  sources.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round sixty-one: java.time LocalDate, LocalTime, LocalDateTime.of (2026-12-28)
+
+Mission: make the `java.time` types real that kotlinx-datetime (used by
+org.tasks and Wikipedia's date logging) aliases on the JVM.
+
+* **Added in `src/jnibase.c`.** `java.time.LocalDate` with `of(year, month,
+  day)`, `ofEpochDay`/`toEpochDay` (Howard Hinnant's civil/epoch algorithm),
+  `parse`, `now()`, `toString`, `getYear`/`getMonthValue`/`getDayOfMonth`/
+  `getDayOfYear`, `isLeapYear`, `lengthOfMonth`, `compareTo`, `isBefore`/
+  `isAfter`, `equals`, `plusDays`/`minusDays`, `plusMonths`, `atStartOfDay` and
+  the `MIN`/`MAX`/`EPOCH` constants. `java.time.LocalTime` with `of` (2, 3 and
+  4 arguments), `parse`, `toString`, the getters, `compareTo`, `equals`,
+  `toSecondOfDay`/`ofSecondOfDay`, `plusSeconds`/`minusSeconds` and
+  `MIN`/`MAX`/`MIDNIGHT`/`NOON`. `java.time.LocalDateTime` gains `of` (3, 5, 6
+  and 7 arguments, and `(LocalDate, LocalTime)`), `now()`, `toLocalDate`,
+  `toLocalTime`, `plusSeconds`/`minusSeconds`, and its `toString` now prints
+  the seconds (and nanoseconds when set).
+* **Corpus check (rebuilt debug loader, 5 s per app).** org.tasks: the
+  kotlinx-datetime `LocalDate` initialiser failure is gone, 0 uncaught
+  exceptions (was 1) and it draws at 238k interpreted calls. Wikipedia: draws
+  with 0 unimplemented members and 39.9k interpreted calls (the SQLite helper
+  callback exception is still there). KDE Connect: draws, 0 uncaught, two
+  androidx-side members left. fdroid and the extra Fossify apps still draw with
+  0 unimplemented members.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 433 PASS lines, 0 FAIL. Section 13p
+  adds 7 checks: `LocalDate.of(2026, 12, 28)` prints
+  `2026-12-28`; `LocalDate.of(1970, 1, 1).toEpochDay()` is 0; `MIN` and `MAX`
+  are real objects; `LocalTime.of(13, 45, 30)` prints `13:45:30`;
+  `LocalDateTime.of(2026, 12, 28, 9, 5, 0)` prints `2026-12-28T09:05:00`, and
+  its `toLocalDate`/`toLocalTime` print `2026-12-28` and `09:05`. The debug
+  loader rebuilds from the changed sources.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round sixty-two: collection equality, Comparable sort, initialiser logs (2026-12-28)
+
+Mission: close the framework problems that stopped Wikipedia at its Room database
+schema check and stopped okhttp's static initialiser in Wikipedia and LibreTube.
+
+* **Abstract collection equality in `src/jnibase.c`.** `java.util.AbstractCollection`,
+  `AbstractSet`, `AbstractList` and `AbstractMap` now have Java's own `equals`
+  and `hashCode` bodies over `iterator()`, `size()` and `entrySet()`. Kotlin's
+  `SetBuilder`/`MapBuilder` inherit equality from these classes; before, the
+  call fell to `Object.equals` (identity). `AbstractCollection.contains` also
+  looped forever after the iterator ended because `RETZ(0)` only sets the
+  return value; every exit now returns.
+* **Fill rows do not shadow parent methods in `src/jnienv.c`.** `LinkedHashSet`
+  had a `kObject` fill row after `java.util.HashSet`, which put `obj_equals` on
+  the child and hid `HashSet`'s set-comparing `equals`. A fill row now skips a
+  member that a non-Object ancestor already answers with real code. Room's
+  schema check compares `LinkedHashSet`s of foreign keys and indexes; it
+  reported "Pre-packaged database has an invalid schema" for two sets that
+  printed identically.
+* **Natural sort uses `Comparable.compareTo`.** `Collections.sort(List)` used
+  `toString()` strings for its natural order. okio's `Options$Companion.of`
+  sorted its BOM `ByteString`s, then `Collections.binarySearch` did not find
+  them, so `ArrayList.set(-2, ...)` threw `IndexOutOfBoundsException` from
+  `_UtilCommonKt`'s static initialiser in both Wikipedia and LibreTube.
+* **Failed static initialisers log the reason.** `dexvm.c` now prints the
+  pending exception class and message (`apak_jniExceptionLogKeep` in
+  `jnienv.c`, declared in `jni.h`) and keeps it pending for the caller.
+* **Corpus check (rebuilt debug loader, 6 s per app).** Wikipedia draws with
+  0 uncaught exceptions and 51.3k interpreted calls; the Room "invalid schema"
+  stop is gone and its one called member left is `java.text.Normalizer`
+  (returns null). org.tasks draws at 297k interpreted calls with 0 uncaught.
+  KDE Connect draws with 0 uncaught at 35.5k calls. fdroid draws at 129k calls
+  with 0 unimplemented members. LibreTube's `_UtilCommonKt` initialiser now
+  succeeds; the next stop is a null receiver in okhttp during
+  `RetrofitInstance`'s initialiser.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 440 PASS lines (was 433), 0 FAIL.
+  Section 13q adds 6 checks with C `AbstractSet`/`AbstractMap` subclasses
+  (`TestSet`, `TestMap`): equal sets ignore order, a different member is
+  unequal, equal sets hash alike, equal maps ignore insertion order, a missing
+  key is unequal, equal maps hash alike. Section 13r adds 1 check that
+  `Collections.sort` orders `Comparable` elements by `compareTo`.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round sixty-three: Normalizer, Month/DayOfWeek, SQL defaults, formatters (2026-12-28)
+
+* **`java.text.Normalizer`.** `normalize(CharSequence, Form)` and
+  `isNormalized` with the four `Normalizer$Form` constants. NFC and NFD are
+  real for the Latin-1 Supplement precomposed letters (53 pairs: vowels with
+  accents and diaeresis, c-cedilla, n-tilde, y-acute, y-diaeresis); other
+  characters pass through. NFKC and NFKD use the same canonical mapping.
+* **`java.time.Month` and `DayOfWeek`.** The 12 month and 7 day enum
+  constants are real objects with `name`, `toString`, `ordinal`, `getValue`,
+  `of`, `values`; `LocalDate.getMonth()` and `LocalDate.getDayOfWeek()` return
+  them (1970-01-01 is a Thursday, Monday = 0 internally).
+* **`java.time` conversions for kotlinx-datetime.**
+  `LocalTime.ofNanoOfDay(J)` and `toNanoOfDay()J`; `LocalDateTime.atZone(ZoneId)`
+  now returns a real `ZonedDateTime` with `toInstant()`, `toEpochSecond()`,
+  `getNano()`, `toLocalDateTime/Date/Time`, `getZone()`, `toString`, `now` and
+  `of`, and `LocalDate.atStartOfDay(ZoneId)` returns `ZonedDateTime`.
+  `ZoneId.getRules()` returns a `java.time.zone.ZoneRules` whose
+  `isFixedOffset()` is true and whose offset methods answer a `ZoneOffset`;
+  `ZoneId.normalized()` returns that `ZoneOffset`, so kotlinx-datetime's
+  `currentSystemDefault()` cast succeeds. Fixed-offset ids (`+02:00`, `-05:30`)
+  are parsed; named zone ids convert as UTC because there is no zone database.
+  `ZoneOffset.getTotalSeconds/getId/toString` read the offset, `ZoneId.equals`
+  compares ids, and `Instant.EPOCH/MIN/MAX` statics exist.
+* **`java.time.format`.** `DateTimeFormatter.ofPattern(String[, Locale])`,
+  `ofLocalizedDate/Time/DateTime`, and `format(TemporalAccessor)` on
+  `LocalDate`, `LocalTime`, `LocalDateTime`, `Instant` and `ZonedDateTime`
+  with tokens `y M d h H m s S a E D G`, quoted literals and English names.
+  `FormatStyle` has the four constants; `IsoChronology.INSTANCE` exists; and
+  `DateTimeFormatterBuilder.getLocalizedDateTimePattern` answers US patterns
+  (`M/d/yy`, `h:mm a`).
+* **Framework small gaps.** `IntentFilter.getAction(int)` returns the actions
+  in insertion order.
+* **SQL `CREATE TABLE` defaults.** Column definitions now reach the column
+  parser without `sqlTrimDup` stripping trailing quote characters, so
+  `DEFAULT x''` stays `x''` in `PRAGMA table_info`. This removes the Room
+  `WorkSpec` invalid-schema failure in tasks; the Application `onCreate` now
+  runs, `org/tasks/caldav/iCalendar` initialises, and tasks' coroutine workers
+  pass the kotlinx-datetime `TimeZone.currentSystemDefault()` and
+  `TimeFormatterKt.timeFormat` paths.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 454 PASS lines (was 440), 0 FAIL.
+  Section 13t adds 3 checks for Month/DayOfWeek; section 13u adds 7 checks:
+  `LocalTime.ofNanoOfDay`/`toNanoOfDay` round-trip,
+  `LocalDateTime.atZone(UTC).toEpochSecond()`, `ZonedDateTime.toInstant()`,
+  `ZoneId.getRules().isFixedOffset()`, `IntentFilter.getAction(0)`, the
+  `DEFAULT x''` PRAGMA value, and `DateTimeFormatter` formatting.
+* **Corpus.** With the rebuilt debug loader, org.tasks draws with 0 uncaught
+  exceptions at 260k interpreted calls (up from 135k, schema error gone; 2
+  called members left: `KermitJulHandler.setFormatter` and
+  `Intent.parseIntent`). Wikipedia draws at 41k calls with 0 unimplemented
+  members and 0 uncaught; fdroid draws at 130k calls with 0 unimplemented and
+  0 uncaught; Fossify Notes draws at 12k calls with 0 unimplemented and 0
+  uncaught; KDE Connect draws at 35.4k calls with 0 uncaught.
+
+Checks: host `jniservices_test`, the debug loader build and the corpus runs
+above; no handheld run.
+
+## Round sixty-four: SmartTube thumbnails (2026-12-28)
+
+* **Glide image cache reads.** SmartTube's Browse screen drew its labels and
+  cards but every thumbnail stayed black. Glide decodes a disk cache file by
+  opening `RandomAccessFile(File, "r")`, calling `getChannel().map(...)` and
+  reading the mapped `ByteBuffer`. `RandomAccessFile.<init>` only looked for a
+  path when the argument was a String, so a `File` argument left the path null,
+  the stream closed, and `FileChannel.map` returned a zero-filled buffer of the
+  right size. The constructor now accepts either form (String or `File` through
+  `getPath`/`toString`).
+* **FilterInputStream.read(byte[]).** The one-argument read now calls
+  `read(b, 0, b.length)` on the stream itself, as Java does, so a subclass
+  override (Glide's `RecyclableBufferedInputStream`) runs instead of being
+  bypassed by a direct call to the wrapped stream.
+* **SmartTube result.** With the debug loader, a 42 s SmartTube run draws 1318
+  frames at 1.7M interpreted calls with 0 unknown classes, 1 APK class without
+  implementation and 0 unimplemented members. All 48 image decodes succeed (24
+  PNG and 24 JPEG, 0 failures; before: 48 ok and 96 failed), and the last frame
+  shows the real video thumbnails beside the sidebar. JsChallenge/PoToken and
+  TV sign-in messages remain; no handheld run.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 456 PASS lines (was 454), 0 FAIL.
+  Section 15 adds 2 checks: `RandomAccessFile(File, "r").length()` and
+  `FileChannel.map` returning the cached file's first byte.
+
+Checks: host `jniservices_test`, the debug loader build and the SmartTube run
+above; no handheld run.
 
 ## Related
 
