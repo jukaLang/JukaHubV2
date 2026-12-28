@@ -366,7 +366,7 @@ func ensureSDGuardrailScene(config *Config) {
 }
 
 func ensureThermalScene(config *Config) {
-	lines := []string{fmt.Sprintf("Paused: %v", thermalSchedPaused), fmt.Sprintf("Temp: %.1f C", thermalTempC())}
+	lines := []string{fmt.Sprintf("Paused: %v", thermalSchedPaused), "Temperature: " + thermalTempText(thermalTempC())}
 	elems := []Element{{Type: "label", Text: "Thermal scheduling", X: 40, Y: 40, Color: "$labelColor", Font: "big"}}
 	y := int32(110)
 	for _, line := range lines {
@@ -380,7 +380,7 @@ func ensureThermalScene(config *Config) {
 	}{
 		{"Refresh", "thermal_sched_refresh"},
 		{"Toggle pause", "thermal_sched_toggle"},
-		{"Tick", "thermal_sched_tick"},
+		{"Check now", "thermal_sched_tick"},
 	})...)
 	btnY += 110
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})

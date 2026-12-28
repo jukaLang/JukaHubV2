@@ -92,12 +92,12 @@ var (
 
 // Frame pacing, held input and the last frame's positions (render thread).
 var (
-	machinesLastTick uint64
-	machinesAccumMS  float64
-	machinesMoving    bool
-	machinesHeldMove  bool
+	machinesLastTick   uint64
+	machinesAccumMS    float64
+	machinesMoving     bool
+	machinesHeldMove   bool
 	machinesHeldRotate bool
-	machinesPrevPos   []float64
+	machinesPrevPos    []float64
 )
 
 // machinesPalette is the colour rotation for spawned and generated bodies.
@@ -1030,20 +1030,26 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		// Below the header band, which is painted over the board's top.
 		hudY := headerBarHeight() + 6
 		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, hudY)
-		aiLine := "AI: " + machinesAIPrompt + "  (I: make it, O: next prompt)"
+		aiLine := "AI: " + machinesAIPrompt
+		if !hintOnHandheld() {
+			aiLine += "  (I: make it, O: next prompt)"
+		}
 		if machinesAIBusy.Load() {
 			aiLine = "AI: generating \"" + machinesAIPrompt + "\"…"
 		}
 		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+int32(font.Height())+4)
-		// Control hints, wrapped on narrow widths.
-		hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  V: duplicate  J/U: link/unlink  T: custom AI prompt  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  Z: undo  K: shake  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  B: back\n" +
-			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
-		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
-		lh := int32(font.Height()) + 2
-		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
-		for i, line := range lines {
-			tw, _ := measureText(font, line)
-			renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
+		// Keyboard and mouse help, for a PC. A handheld has neither, its footer
+		// already names the buttons, and this block was printed across it.
+		if !hintOnHandheld() {
+			hints := "Arrows/WASD: move  Mouse drag: pick up  Right-click/Q/E: rotate  Space: spawn  V: duplicate  J/U: link/unlink  T: custom AI prompt  I: AI design  O: next prompt  Tab: select  F: pin  P: pause  G: gravity  Z: undo  K: shake  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  B: back\n" +
+				"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
+			lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
+			lh := int32(font.Height()) + 2
+			baseY := int32(screenHeight) - int32(len(lines))*lh - 16
+			for i, line := range lines {
+				tw, _ := measureText(font, line)
+				renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
+			}
 		}
 	}
 	renderStatusBar(renderer, config)
