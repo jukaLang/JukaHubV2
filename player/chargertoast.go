@@ -40,6 +40,9 @@ func chargerToastTick(percent int, cableIn bool) {
 	show, message, have, cable := chargerToastStep(chargerToastState.have, chargerToastState.cableIn, percent, cableIn)
 	chargerToastState.have, chargerToastState.cableIn = have, cable
 	if show {
+		if eta := batteryETAChargerToast(); eta != "" {
+			message += " · " + eta
+		}
 		ShowToast(message, ToastKindInfo)
 	}
 }

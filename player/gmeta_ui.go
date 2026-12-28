@@ -239,6 +239,9 @@ func gmetaOpenSelected() bool {
 		return false
 	}
 	if gameLib.focus == 0 {
+		if s, ok := selectedLibrarySystem(); ok {
+			gameLibraryLastConsole = s.Name
+		}
 		gameLib.focus = 1
 		PlayNavSound()
 		return true

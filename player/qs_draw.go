@@ -1130,10 +1130,20 @@ func qsDrawFooter(renderer *sdl.Renderer, config *Config, f qsFonts, g qsGeom) {
 	smallH := int32(font.Height())
 	footerY := g.panel.Y + g.panel.H - smallH - 8
 	infoY := footerY - smallH - 8
+	netStr := "Online"
+	if !IsOnline() {
+		netStr = "! Offline"
+	} else if ssid := wifiConnectedSSID(); ssid != "" {
+		cand := "Online · " + ssid
+		minBatW, _ := measureText(font, "Battery 100%")
+		if cw, _ := measureText(font, cand); int(cw)+int(minBatW)+16+2*int(qsPadX) <= int(g.panel.W) {
+			netStr = cand
+		}
+	}
 	if bat := getBatteryPercent(); bat >= 0 {
 		// The level, the cable and the time left (battery_eta.go), in the
 		// longest form that leaves the connectivity label its room.
-		netW, _ := measureText(font, "! Offline")
+		netW, _ := measureText(font, netStr)
 		room := g.panel.W - 2*qsPadX - netW - 16
 		charging := getBatteryCharging()
 		line := batteryETALevelLine(bat, charging, qsBatteryWord(bat, charging), "On cable", batteryETA(), func(s string) bool {
@@ -1141,10 +1151,6 @@ func qsDrawFooter(renderer *sdl.Renderer, config *Config, f qsFonts, g qsGeom) {
 			return int32(w) <= room
 		})
 		renderText(renderer, config, font, line, WithAlpha(ColorTextSecondary(), 200), g.panel.X+qsPadX, infoY)
-	}
-	netStr := "Online"
-	if !IsOnline() {
-		netStr = "! Offline"
 	}
 	nw, _ := measureText(font, netStr)
 	renderText(renderer, config, font, netStr, WithAlpha(ColorTextSecondary(), 200), g.panel.X+g.panel.W-nw-qsPadX, infoY)

@@ -517,7 +517,7 @@ func vkStripBaseMode() vkStripMode {
 			return vkStripHidden
 		}
 		return vkStripQuickURL
-	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoSearch,
+	case vkTargetDownloads, vkTargetRomDownload, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoSearch,
 		vkTargetPodcast, vkTargetToolsURL, vkTargetBrowserURL:
 		return vkStripQuickURL
 	case vkTargetVideoDomain, vkTargetDNS, vkTargetNetwork, vkTargetNetplay, mlAddrVKTarget:

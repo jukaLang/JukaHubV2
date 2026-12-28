@@ -465,6 +465,7 @@ func (m *netMonitor) nextInterval(now time.Time) time.Duration {
 // from piling up when WiFi drops.
 func startNetworkMonitor() {
 	startWakeWatcher()
+	go wifiRefreshConnectedSSID()
 	winNetWatch()
 	go func() {
 		// First probe slightly delayed so startup isn't blocked.
@@ -532,6 +533,7 @@ func netNetworkSwitching() func() {
 			netMon.mu.Unlock()
 		}
 		netNudge()
+		wifiRefreshConnectedSSID()
 	}
 }
 

@@ -68,6 +68,7 @@ const (
 	vkTargetPortsSearch     // PortMaster catalogue search
 	vkTargetRommServer      // RomM server address or client API token
 	vkTargetDownloads       // Downloads panel: a link to save for offline use
+	vkTargetRomDownload     // ROMs tab: a link to download into a console folder
 	vkTargetOtherVideos     // Entertainment → Other Videos: a link to save as a video
 	vkTargetOtherVideosPlay // Entertainment → Other Videos: play a link now
 	vkTargetVideoDomain     // Entertainment → Other Videos: remember a domain
@@ -931,7 +932,7 @@ func vkCurrentText() string {
 		return vkRommServerBuffer
 	case vkTargetIPStream:
 		return ipPanelQuery
-	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoDomain, vkTargetVideoSearch:
+	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoDomain, vkTargetVideoSearch, vkTargetRomDownload:
 		return downloadLinkInput
 	case vkTargetGameArgs:
 		return gameArgsBuffer
@@ -1117,7 +1118,7 @@ func vkSetText(text string, config *Config) {
 	case mailComposeVKTarget:
 		// A Mail compose field changes on Done only (mail_compose.go).
 		mailComposeBuffer = text
-	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoDomain, vkTargetVideoSearch:
+	case vkTargetDownloads, vkTargetOtherVideos, vkTargetOtherVideosPlay, vkTargetVideoDomain, vkTargetVideoSearch, vkTargetRomDownload:
 		// The link is only used when the field is submitted, so a mistyped
 		// character cannot start a download.
 		downloadLinkInput = text
@@ -1398,6 +1399,8 @@ func vkTitle() string {
 		return mailComposeKeyboardTitle()
 	case vkTargetDownloads, vkTargetOtherVideos:
 		return "SAVE TO SD CARD"
+	case vkTargetRomDownload:
+		return "DOWNLOAD ROM"
 	case vkTargetOtherVideosPlay:
 		return "PLAY A VIDEO"
 	case vkTargetVideoDomain:
@@ -1586,6 +1589,8 @@ func vkPlaceholder() string {
 		return mailComposeKeyboardHint()
 	case vkTargetDownloads:
 		return "https://www.youtube.com/watch?v=…"
+	case vkTargetRomDownload:
+		return "https://example.com/rom.zip"
 	case vkTargetOtherVideos, vkTargetOtherVideosPlay:
 		return otherVideosPlaceholder()
 	case vkTargetVideoDomain:
@@ -2130,6 +2135,22 @@ func vkOpenDownloadLink() {
 	chatInputActive = false
 	unitInputActive = false
 	vkTarget = vkTargetDownloads
+	vkLayer = vkLayerLetters
+	vkLayoutSig = ""
+	keyboardPosY, keyboardPosX = 0, 0
+	virtualKeyboardActive = true
+	vkAnimStart = sdl.GetTicks64()
+	sdl.StartTextInput()
+	vkEnsureLayout()
+}
+
+// vkOpenRomDownloadURL opens the keyboard for a link to download as a ROM. The
+// chosen console folder stays selected behind it.
+func vkOpenRomDownloadURL() {
+	chatInputActive = false
+	unitInputActive = false
+	downloadLinkInput = ""
+	vkTarget = vkTargetRomDownload
 	vkLayer = vkLayerLetters
 	vkLayoutSig = ""
 	keyboardPosY, keyboardPosX = 0, 0
@@ -2998,6 +3019,9 @@ func vkSubmit(config *Config, askAI bool) {
 		// Submit before closing: closing is what clears the field, and an
 		// emptied link must not become a queued row.
 		downloadLinkSubmit(text)
+		vkCloseKeyboard()
+	case vkTargetRomDownload:
+		romDownloadFromURL(text)
 		vkCloseKeyboard()
 	case vkTargetOtherVideos:
 		otherVideosLinkSubmit(text)

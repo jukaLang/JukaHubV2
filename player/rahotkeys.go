@@ -312,11 +312,11 @@ func raHotkeyPlanFor(cfg, profile string, picks map[string]raHotkeyPick, reserve
 		// Menu.
 		clash := ""
 		if ok && !bind.same(firmware) {
-			except := ""
-			if pick.Button == "menu" {
-				except = "menu_toggle"
-			}
-			clash = raHotkeyProfileOn(cfg, profile, bind, except)
+			// The "menu" button no longer keeps RetroArch's stock menu on
+			// itself: pressing it alone does nothing, and the RetroArch menu
+			// is reached through Select + L2 instead. So menu_toggle is not
+			// exempted from the clash check.
+			clash = raHotkeyProfileOn(cfg, profile, bind, "")
 		}
 		switch {
 		case clash != "":
@@ -427,7 +427,7 @@ func raHotkeyPlanFor(cfg, profile string, picks map[string]raHotkeyPick, reserve
 		if kind == "axis" {
 			bind = raPadBind{Axis: strings.TrimSpace(v)}
 		}
-		clash := modMoved && modBind.same(bind) && !(modifier == "menu" && name == "menu_toggle")
+		clash := modMoved && modBind.same(bind)
 		for _, c := range codes {
 			clash = clash || c.same(bind)
 		}
