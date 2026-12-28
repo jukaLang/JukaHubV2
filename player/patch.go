@@ -259,8 +259,10 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 		subStr += "  ·  " + deviceDisplayName(patchSnap.Device)
 	}
 	renderText(renderer, config, medium, titleStr, ColorTextPrimary(), 24, contentTop+2)
-	renderText(renderer, config, font, subStr, ColorTextSecondary(), 24+int32(120), contentTop+10)
+	renderText(renderer, config, font, subStr, ColorTextSecondary(), 24+int32(120), contentTop+8)
 
+	// The second header line starts under the first, whatever the font size.
+	statusY := contentTop + 6 + max(int32(medium.Height()), int32(font.Height())+6)
 	statusLine := hintSentence("Local checks only · press %s on a row for details", "A", "Details")
 	if label := CurrentPatchBusyLabel(); label != "" {
 		statusLine = label
@@ -270,9 +272,9 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 	if patchState.LastCheckError != "" {
 		statusLine = patchState.LastCheckError
 	}
-	renderText(renderer, config, font, statusLine, ColorTextTertiary(), 24, contentTop+34)
+	renderText(renderer, config, font, statusLine, ColorTextTertiary(), 24, statusY)
 
-	listTop := contentTop + 60
+	listTop := statusY + int32(font.Height()) + 6
 	listH := contentBottom - listTop
 
 	// Build rows for the list (actions, update classes, packages, backups).
@@ -348,7 +350,10 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 
-	rowH := int32(64)
+	// A row holds two lines in the interface fonts, so it takes its height
+	// from them: a fixed 64 left the second line on the bottom border.
+	titleH, subH := int32(medium.Height()), int32(font.Height())
+	rowH := max(int32(64), titleH+subH+20)
 	rowGap := int32(10)
 	visible := int(listH / (rowH + rowGap))
 	if visible < 1 {
@@ -417,8 +422,8 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 			if !patchFocusEnabled(row.id) {
 				titleColor = ColorTextTertiary()
 			}
-			renderText(r, config, medium, row.title, titleColor, textX, y+10)
-			renderText(r, config, font, row.sub, ColorTextSecondary(), textX, y+38)
+			renderText(r, config, medium, row.title, titleColor, textX, y+9)
+			renderText(r, config, font, row.sub, ColorTextSecondary(), textX, y+11+titleH)
 			_ = row
 		}
 	})
@@ -446,7 +451,7 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 			statusColor = ColorTextTertiary()
 		}
 		sw, _, _ := measureUIText(font, row.right)
-		renderText(renderer, config, font, row.right, statusColor, screenWidth-24-int32(sw), y+22)
+		renderText(renderer, config, font, row.right, statusColor, screenWidth-24-int32(sw), y+(rowH-subH)/2)
 	}
 
 	// Scrollbar when the list overflows.

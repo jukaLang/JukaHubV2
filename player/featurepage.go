@@ -78,6 +78,11 @@ func featurePageRowFrom(text string) featurePageRow {
 			return featurePageRow{label: label, value: value}
 		}
 	}
+	// The label text arrives trimmed, so an empty value leaves "Label:" with
+	// no space for the split above to find.
+	if label, ok := strings.CutSuffix(text, ":"); ok && label != "" {
+		return featurePageRow{label: label, value: "None"}
+	}
 	return featurePageRow{label: text}
 }
 

@@ -46,7 +46,9 @@ func ensureFeatureSceneEntries(config *Config) {
 		{"Thermal scheduling", "ThermalScheduler"},
 		{"Resume anywhere", "ResumeAnywhere"},
 	}
-	y := int32(400)
+	// Same top as the feature pages: from 400 the fifth row ran under the
+	// footer hint bar.
+	y := featureGridY
 	for i, b := range buttons {
 		has := false
 		for _, el := range scene.Elements {
@@ -84,8 +86,13 @@ func upsertScene(config *Config, name string, elems []Element) {
 // featureGridY is where a feature page's action buttons start. It is fixed:
 // the lines above them are drawn in the summary card (featurepage.go), and
 // placing the buttons under them pushed the grid off the screen once a list
-// grew long.
-const featureGridY int32 = 150
+// grew long. It sits below the page header and its "ACTIONS" caption: at 150
+// the caption was printed across the first row of buttons.
+const featureGridY int32 = 184
+
+// featureButtonW fits the longest label ("Toggle high contrast") with both
+// columns left of the summary card at x=660.
+const featureButtonW int32 = 290
 
 func featureButtons(y int32, buttons []struct {
 	text    string
@@ -96,9 +103,9 @@ func featureButtons(y int32, buttons []struct {
 		out = append(out, Element{
 			Type:    "button",
 			Text:    b.text,
-			X:       40 + int32(i%2)*220,
+			X:       40 + int32(i%2)*(featureButtonW+12),
 			Y:       y + int32(i/2)*52,
-			Width:   "200",
+			Width:   StringOrInt(strconv.Itoa(int(featureButtonW))),
 			Height:  "44",
 			Trigger: b.trigger,
 			Color:   "$labelColor",
