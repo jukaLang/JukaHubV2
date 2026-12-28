@@ -55,16 +55,12 @@ var rommSystems = []rommSystem{
 	{ID: "sms", Name: "Master System", Folder: "MS", Exts: []string{".sms"}},
 	{ID: "gg", Name: "Game Gear", Folder: "GG", Exts: []string{".gg"}},
 	{ID: "pce", Name: "PC Engine", Folder: "PCE", Exts: []string{".pce"}},
-	{ID: "ps1", Name: "PlayStation", Folder: "PS"},
-	{ID: "ps2", Name: "PlayStation 2", Folder: "PS2"},
 	{ID: "psp", Name: "PlayStation Portable", Folder: "PSP", Exts: []string{".cso"}},
-	{ID: "saturn", Name: "Saturn", Folder: "SATURN"},
 	{ID: "dc", Name: "Dreamcast", Folder: "DC", Exts: []string{".cdi", ".gdi"}},
-	{ID: "gc", Name: "GameCube", Folder: "GC"},
 	{ID: "wii", Name: "Wii", Folder: "WII", Exts: []string{".wbfs"}},
-	{ID: "xbox", Name: "Xbox", Folder: "XBOX", Exts: []string{".xiso"}},
 	// Xenia Canary's ZArchive (.zar) is one file. An extracted game's
 	// default.xex is not listed: moved alone it leaves its game behind.
+	{ID: "xbox", Name: "Xbox", Folder: "XBOX", Exts: []string{".xiso"}},
 	{ID: "xbox360", Name: "Xbox 360", Folder: "XBOX360", Exts: []string{".zar"}},
 	{ID: "neogeo", Name: "Neo Geo", Folder: "NEOGEO"},
 }

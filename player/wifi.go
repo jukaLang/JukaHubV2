@@ -126,6 +126,42 @@ type wifiNetwork struct {
 	SaveID  int // network id in wpa_supplicant, 0 when not saved
 }
 
+// wifiConnectedSSIDCache holds the connected network's name so the Quick
+// Settings footer (and any other reader) does not have to query the radio on
+// the render path. wifiReadStatus refreshes it; callers that change the
+// network ask for a refresh through wifiRefreshConnectedSSID.
+var (
+	wifiConnectedSSIDMu    sync.Mutex
+	wifiConnectedSSIDCache string
+)
+
+// wifiConnectedSSID returns the connected network's name, or "" when none is
+// known or the radio is down.
+func wifiConnectedSSID() string {
+	wifiConnectedSSIDMu.Lock()
+	defer wifiConnectedSSIDMu.Unlock()
+	return wifiConnectedSSIDCache
+}
+
+// wifiRefreshConnectedSSID reads the radio once and updates the cache. It is
+// safe to call from any goroutine; network-changing code calls it after the
+// change has settled.
+func wifiRefreshConnectedSSID() {
+	// wifiReadStatus updates the cache itself.
+	wifiReadStatus()
+}
+
+// wifiSetConnectedSSID updates the cache from one status reading.
+func wifiSetConnectedSSID(st wifiStatus, err error) {
+	wifiConnectedSSIDMu.Lock()
+	defer wifiConnectedSSIDMu.Unlock()
+	if err != nil || !st.Connected {
+		wifiConnectedSSIDCache = ""
+		return
+	}
+	wifiConnectedSSIDCache = strings.TrimSpace(st.SSID)
+}
+
 // wifiStatus is the part of `wpa_cli status` the picker shows.
 type wifiStatus struct {
 	State     string
@@ -1611,14 +1647,20 @@ func wpaUnescape(s string) string {
 
 // wifiReadStatus returns the current association state.
 func wifiReadStatus() (wifiStatus, error) {
+	var st wifiStatus
+	var err error
 	if winWifiActive() {
-		return winWifiStatus()
+		st, err = winWifiStatus()
+	} else {
+		out, werr := wifiWPA("status")
+		if werr2 := wifiCommandError(out, werr); werr2 != nil {
+			wifiSetConnectedSSID(wifiStatus{}, werr2)
+			return wifiStatus{}, werr2
+		}
+		st = parseWPAStatus(out)
 	}
-	out, err := wifiWPA("status")
-	if err := wifiCommandError(out, err); err != nil {
-		return wifiStatus{}, err
-	}
-	return parseWPAStatus(out), nil
+	wifiSetConnectedSSID(st, err)
+	return st, err
 }
 
 // wifiReadSavedNetworks returns the networks wpa_supplicant remembers.
@@ -1925,9 +1967,6 @@ func wifiRunDHCP(iface string) (string, error) {
 // secured tells key_mgmt what to use, so an open network is not asked for a
 // password and a WPA network is never configured as open.
 func wifiJoin(ssid, passphrase string, secured bool) (wifiJoinResult, error) {
-	if winWifiActive() {
-		return winWifiJoin(ssid, passphrase, secured)
-	}
 	res := wifiJoinResult{SSID: ssid}
 	if err := validateWiFiSSID(ssid); err != nil {
 		return res, err
@@ -1936,6 +1975,10 @@ func wifiJoin(ssid, passphrase string, secured bool) (wifiJoinResult, error) {
 		if err := validateWiFiPassphrase(passphrase); err != nil {
 			return res, err
 		}
+	}
+	defer wifiRefreshConnectedSSID()
+	if winWifiActive() {
+		return winWifiJoin(ssid, passphrase, secured)
 	}
 	if !wifiControlAvailable() {
 		return res, errors.New(wifiUnavailableReason())
@@ -2163,6 +2206,7 @@ func wifiSelectSaved(id int) (wifiJoinResult, error) {
 
 // wifiDisconnect drops the current association but keeps the saved network.
 func wifiDisconnect() error {
+	defer wifiRefreshConnectedSSID()
 	if winWifiActive() {
 		return winWifiDisconnect()
 	}
@@ -2185,6 +2229,7 @@ func wifiDisconnect() error {
 // (associated but no address after a suspend, or a router that rebooted), so
 // the association is dropped first and the saved key does the joining.
 func wifiReconnect() (wifiJoinResult, error) {
+	defer wifiRefreshConnectedSSID()
 	if winWifiActive() {
 		return winWifiReconnect()
 	}
@@ -2221,6 +2266,7 @@ func wifiReconnect() (wifiJoinResult, error) {
 // wifiForget removes a saved network. The caller confirms first; this function
 // only refuses when the name is not actually saved.
 func wifiForget(ssid string) error {
+	defer wifiRefreshConnectedSSID()
 	if winWifiActive() {
 		if err := winWifiForget(ssid); err != nil {
 			return err

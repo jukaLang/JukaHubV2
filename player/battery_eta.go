@@ -1428,6 +1428,17 @@ func batteryETAPhrase() string { return batteryETAPhraseFor(batteryETA()) }
 // batteryETAShort is the compact form: "3h 10m left", "full in 40m", "~3h left".
 func batteryETAShort() string { return batteryETAShortFor(batteryETA()) }
 
+// batteryETAChargerToast is the compact time-to-full text for the charger
+// toast ("full in 40m"), or "" when the battery is not charging or there is
+// no estimate yet. The charger toast only promises a time while charging.
+func batteryETAChargerToast() string {
+	e := batteryETA()
+	if !e.OK || !e.Charging {
+		return ""
+	}
+	return batteryETAShortFor(e)
+}
+
 // batteryETALeft is only a measured time to empty ("about 25 min left"), for
 // the low-battery and saver toasts, which must never promise a full charge or
 // pass a guess off as a measurement.

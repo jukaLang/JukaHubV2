@@ -102,6 +102,13 @@ func glassA(alpha uint8) sdl.Color {
 // as dark as its own background; the ring then falls back to the shared focus
 // colour, so focus never disappears.
 func glassAccent() sdl.Color {
+	// The game page keeps the console's accent (consoleaccents.go) for its
+	// focus ring and chips, the same hue the library uses for that console.
+	if gmetaUI.open {
+		if raw, ok := libraryAccentTarget(appConfig, gmetaUI.game.System, gmetaUI.game.Art); ok {
+			return consoleAccentInk(raw)
+		}
+	}
 	if c, ok := libraryConsoleAccentOverride(); ok {
 		return c
 	}

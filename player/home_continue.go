@@ -100,6 +100,9 @@ func homeNoteMusicSession() {
 // homeRecordRecentAudio adds a song to the recent timeline (de-duplicated by
 // path, capped like the other recents) and persists it.
 func homeRecordRecentAudio(path, name string) {
+	if incognitoOn(appConfig) {
+		return
+	}
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return

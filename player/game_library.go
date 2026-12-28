@@ -1436,7 +1436,7 @@ func recordGameLaunch(game libraryGame) []recentGame {
 	trophyEventDistinct(tkGameTitles, game.Title)
 	trophyEventDistinct(tkGameSystems, game.System)
 	recent := recordGameRecent(game)
-	if appConfig != nil && playtime.loaded && len(recent) > 0 && game.System != html5LibrarySystem {
+	if !incognitoOn(appConfig) && appConfig != nil && playtime.loaded && len(recent) > 0 && game.System != html5LibrarySystem {
 		gameHistoryLaunch(game, recent[0].PlayedAt)
 	}
 	return recent
@@ -1446,6 +1446,16 @@ func recordGameLaunch(game libraryGame) []recentGame {
 // game's launch is counted where every game profile's is
 // (startGameProfileCommand), so its library launch only joins the recents.
 func recordGameRecent(game libraryGame) []recentGame {
+	if incognitoOn(appConfig) {
+		gameRecentsMu.Lock()
+		if !gameRecentsLoaded {
+			gameRecents = loadGameRecentsFile(gameRecentsFile())
+			gameRecentsLoaded = true
+		}
+		out := append([]recentGame{}, gameRecents...)
+		gameRecentsMu.Unlock()
+		return out
+	}
 	gameRecentsMu.Lock()
 	if !gameRecentsLoaded {
 		gameRecents = loadGameRecentsFile(gameRecentsFile())

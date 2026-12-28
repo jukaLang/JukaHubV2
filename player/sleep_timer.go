@@ -122,7 +122,8 @@ func sleepTimerArm(minutes int) bool {
 	cancel := make(chan struct{})
 	sleepTimerState.cancel = cancel
 	sleepTimerState.mu.Unlock()
-	ShowToast(fmt.Sprintf("Sleep timer: %d min", minutes), ToastKindInfo)
+	offAt := sleepTimerState.now().Add(time.Duration(minutes) * time.Minute).Format("15:04")
+	ShowToast(fmt.Sprintf("Sleep timer: %d min \u00b7 off at %s", minutes, offAt), ToastKindInfo)
 	go sleepTimerRun(cancel)
 	return true
 }

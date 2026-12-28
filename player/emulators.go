@@ -1225,9 +1225,13 @@ func invalidateEmulatorCache() {
 // other pinned tool rows it reports no counts, so building the catalog stays
 // off the downloader and its own refresh.
 func emuStoreEmuEntry() emuEntry {
+	detail := "Browse and download emulators and cores by console"
+	if status := emuStoreStatusText(); status != "" {
+		detail = status
+	}
 	return emuEntry{
 		Name:   emuStoreEntryName,
-		Detail: "Browse and download emulators and cores by console",
+		Detail: detail,
 		Status: emuAvailable,
 		Pinned: true,
 	}

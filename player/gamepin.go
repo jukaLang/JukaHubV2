@@ -294,28 +294,57 @@ func gamePinTabItems(c *Config) []homeTabItem {
 		return nil
 	}
 	gamePinMigrateOnce()
+	// Paths that are pinned, from both the content-keyed library store and
+	// the older homeTiles list (which gamePinMigrateOnce copies across when
+	// appConfig is available). Collecting them here keeps a pinned game on
+	// the Main tab even when its library entry is not loaded yet.
+	paths := []string{}
+	seen := map[string]bool{}
+	addPath := func(path string) {
+		path = strings.TrimSpace(path)
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
 	pinned := map[string]bool{}
 	for _, k := range libraryPinnedGames() {
 		pinned[k] = true
 	}
-	if len(pinned) == 0 {
-		return nil
-	}
 	lib := homeTabsLibrary()
-	var pinnedGames []libraryGame
 	for _, sys := range lib.Systems {
 		for _, g := range sys.Games {
 			if pinned[g.ContentKey] {
-				pinnedGames = append(pinnedGames, g)
+				addPath(g.Path)
 			}
 		}
 	}
-	sort.Slice(pinnedGames, func(i, j int) bool {
-		return strings.ToLower(pinnedGames[i].Label()) < strings.ToLower(pinnedGames[j].Label())
+	// Older path-based pins stored in the Home tile list.
+	for _, t := range homeTilesCurrent(c) {
+		if path := gamePinPathOf(t.Ref); path != "" {
+			addPath(path)
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	// Sort by display title for a deterministic order.
+	type pinnedPath struct {
+		path  string
+		title string
+	}
+	var sorted []pinnedPath
+	for _, path := range paths {
+		info := gamePinLookup(path)
+		sorted = append(sorted, pinnedPath{path: path, title: info.title})
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		return strings.ToLower(sorted[i].title) < strings.ToLower(sorted[j].title)
 	})
 	var out []homeTabItem
-	for _, g := range pinnedGames {
-		path := g.Path
+	for _, pp := range sorted {
+		path := pp.path
 		info := gamePinLookup(path)
 		ref := gamePinRef(path)
 		it := homeTabItem{

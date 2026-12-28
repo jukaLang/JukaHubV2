@@ -2974,6 +2974,26 @@ int main(int argc, char **argv) {
         check((void *)r.l == (void *)t2, "while getTypeface answers the one it now has", NULL);
     }
     {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJValue a[2];
+        memset(a, 0, sizeof a);
+        a[0].l = ctx;
+        a[1].l = NULL;
+        check(apak_jniNewInstance("android/speech/tts/TextToSpeech") != NULL,
+              "TextToSpeech can be created", NULL);
+    }
+    {
+        ApakJObject *ss = apak_jniNewInstance("android/text/style/StyleSpan");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].i = 3; /* BOLD */
+        memset(&r, 0, sizeof r);
+        call(ss, "<init>", "(I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        call(ss, "getStyle", "()I", NULL, &r);
+        check((int)r.i == 3, "StyleSpan stores the style its constructor was given", NULL);
+    }
+    {
         ApakJObject *l = apak_jniNewInstance("java/util/LinkedList");
         ApakJObject *src = apak_jniNewInstance("java/util/ArrayList");
         ApakJValue a[1], r;
@@ -3180,6 +3200,25 @@ int main(int argc, char **argv) {
         } else {
             check(0, "the dispatcher, callbacks and Back KeyEvent exist", NULL);
         }
+    }
+
+    /* 13j. Dialogs get their own OnBackInvokedDispatcher, distinct from the
+     *      Activity's, so dialog back callbacks do not mix with window ones. */
+    {
+        ApakJObject *act = apak_jniActivity();
+        ApakJObject *dlg = apak_jniNewInstance("android/app/Dialog");
+        ApakJValue a[1], r1, r2;
+        memset(a, 0, sizeof a);
+        if (dlg) {
+            a[0].l = apak_jniNewInstance("android/content/Context");
+            call(dlg, "<init>", "(Landroid/content/Context;)V", a, NULL);
+        }
+        memset(&r1, 0, sizeof r1);
+        if (act) call(act, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;", NULL, &r1);
+        memset(&r2, 0, sizeof r2);
+        if (dlg) call(dlg, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;", NULL, &r2);
+        check(r1.l && r2.l && r1.l != r2.l,
+              "Dialog.getOnBackInvokedDispatcher differs from Activity's", NULL);
     }
 
     /* 14. String.matches reads the whole string, and a class registered a

@@ -730,6 +730,10 @@ func tvToggleFavoriteFocused() (TVChannel, bool, bool) {
 // toggleTVFavorite is the input-facing wrapper: it saves the change and tells
 // the user what happened.
 func toggleTVFavorite() {
+	if incognitoOn(appConfig) {
+		ShowToast("Incognito mode is on - favorites are not saved", ToastKindInfo)
+		return
+	}
 	ch, nowFav, ok := tvToggleFavoriteFocused()
 	if !ok {
 		return

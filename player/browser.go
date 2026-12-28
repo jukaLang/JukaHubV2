@@ -808,6 +808,9 @@ func browserRecordURLMode(address string, force bool) {
 	if address == "" {
 		return
 	}
+	if incognitoOn(appConfig) {
+		return
+	}
 	browserState.mu.Lock()
 	defer browserState.mu.Unlock()
 	if !force && browserState.index >= 0 && browserState.index < len(browserState.history) &&
@@ -831,6 +834,9 @@ func browserRecordURLMode(address string, force bool) {
 func browserReplaceURL(from, to string) {
 	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
 	if from == "" || to == "" || from == to {
+		return
+	}
+	if incognitoOn(appConfig) {
 		return
 	}
 	browserState.mu.Lock()

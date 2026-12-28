@@ -159,6 +159,9 @@ func browserBookmarkKey(address string) string {
 // a user who presses Save twice means "keep this", not "keep two of this". It
 // reports whether the list changed.
 func browserBookmarkAdd(address, title string) bool {
+	if incognitoOn(appConfig) {
+		return false
+	}
 	address = strings.TrimSpace(address)
 	key := browserBookmarkKey(address)
 	if key == "" {

@@ -1238,6 +1238,9 @@ func mediaPushRecentSearch(list []string, query string) []string {
 
 // mediaHubRememberSearch records a query among the recent searches and saves it.
 func mediaHubRememberSearch(config *Config, query string) {
+	if incognitoOn(config) {
+		return
+	}
 	if looksLikeStreamURL(query) {
 		return
 	}

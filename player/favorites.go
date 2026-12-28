@@ -290,6 +290,9 @@ func saveFavoritesTo(path string) {
 }
 
 func addFavoriteVideo(v VideoInfo) {
+	if incognitoOn(appConfig) {
+		return
+	}
 	favoritesMutex.Lock()
 	defer favoritesMutex.Unlock()
 	favoritesStore.Videos = removeDuplicateFavorite(favoritesStore.Videos, v.GetURL(), "video", v)
@@ -301,6 +304,9 @@ func addFavoriteVideo(v VideoInfo) {
 // incoming VideoInfo keeps any Position it carries (the Continue card passes
 // the saved offset so resume survives a scene round-trip).
 func addRecentVideo(v VideoInfo) {
+	if incognitoOn(appConfig) {
+		return
+	}
 	favoritesMutex.Lock()
 	defer favoritesMutex.Unlock()
 	if v.GetURL() == "" {
@@ -319,6 +325,9 @@ func addRecentVideo(v VideoInfo) {
 // reset to 0 so the next play starts fresh.
 func updateRecentPosition(url string, positionSec float64) {
 	if url == "" || positionSec < 0 {
+		return
+	}
+	if incognitoOn(appConfig) {
 		return
 	}
 	favoritesMutex.Lock()
@@ -352,6 +361,9 @@ func updateRecentPosition(url string, positionSec float64) {
 func addRecentPodcast(ep podcastEpisode) {
 	url := strings.TrimSpace(ep.URL)
 	if url == "" {
+		return
+	}
+	if incognitoOn(appConfig) {
 		return
 	}
 	favoritesMutex.Lock()
@@ -717,6 +729,9 @@ func removeFavoriteVideo(url string) bool {
 func toggleFavoriteVideo(v VideoInfo) bool {
 	url := v.GetURL()
 	if url == "" {
+		return false
+	}
+	if incognitoOn(appConfig) {
 		return false
 	}
 	if favoriteVideoSaved(url) {

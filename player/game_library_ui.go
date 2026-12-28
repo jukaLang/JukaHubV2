@@ -133,6 +133,10 @@ type libraryArtDecodeState struct {
 }
 
 var gameLib gameLibraryPanel
+
+// gameLibraryLastConsole remembers the console page last browsed, so reopening
+// the library from Home returns to it instead of the console list.
+var gameLibraryLastConsole string
 var libraryArtDecode libraryArtDecodeState
 
 const continueSystemName = "Continue"
@@ -319,6 +323,7 @@ func gameLibraryFocusFiltered() {
 	}
 	if systems := currentGameSystems(); len(systems) == 1 && len(systems[0].Games) > 0 {
 		gameLib.focus = 1
+		gameLibraryLastConsole = systems[0].Name
 	}
 }
 
@@ -395,6 +400,7 @@ func openBuiltInLibraryGame(game libraryGame, config *Config) bool {
 }
 
 func scanGameLibrary() gameLibraryReport {
+	machinesEnsureScene(appConfig)
 	// Its callers run off the render thread (the clip count's scene task,
 	// Nearby, the hand-off) and none shows playtime. A nil map would make the
 	// build read the live playtime ledger while the render thread writes it:
@@ -434,6 +440,19 @@ func openGameLibraryPanel() {
 	gameLib.gameHits = nil
 	invalidateGameLibrarySystemsCache()
 	gameLib.recents = recentGames()
+	// Reopen on the console page last browsed, when it still has games; a
+	// console with no games (or an unknown one) falls back to the console list.
+	if gameLibraryLastConsole != "" {
+		for i, s := range currentGameSystems() {
+			if s.Name == gameLibraryLastConsole && len(s.Games) > 0 {
+				gameLib.system = i
+				gameLib.focus = 1
+				gameLib.cursor = 0
+				gameLib.scroll = 0
+				break
+			}
+		}
+	}
 	// Keep the previous scan on screen while the new one runs; first open shows
 	// the scanning state instead of freezing the render loop on the card walk.
 	startGameLibraryScan()
@@ -467,6 +486,9 @@ var gameLibraryShelfWant struct {
 func openGameLibraryOnSystem(system, empty string) bool {
 	openGameLibraryPanel()
 	found := gameLibrarySelectSystem(system)
+	if found {
+		gameLibraryLastConsole = system
+	}
 	if !gameLib.scanning {
 		if !found && empty != "" {
 			ShowToast(empty, ToastKindInfo)
@@ -567,6 +589,7 @@ func startGameLibraryScan() {
 	html5Roots := append([]string(nil), html5LibraryRoots()...)
 	html5DemoRoot := html5DataRoot()
 	artRoot := libraryArtworkRoot()
+	machinesEnsureScene(appConfig)
 	builtInScenes := builtInScenesPresent(appConfig)
 	librarySortArticlesSync(appConfig) // the build sorts off this thread (libsort_articles.go)
 	// Copy the playtime map on the render thread; the background build must not
@@ -604,6 +627,17 @@ func startGameLibraryScan() {
 				return
 			}
 			clampGameLibrarySelection()
+			// A remembered console with no games in the new scan falls back to
+			// the console list instead of an empty page.
+			if gameLib.focus == 1 {
+				if sys, ok := selectedLibrarySystem(); !ok || len(sys.Games) == 0 {
+					gameLib.focus = 0
+					gameLib.system = 0
+					gameLib.cursor = 0
+					gameLib.scroll = 0
+					gameLibraryLastConsole = ""
+				}
+			}
 			// The selected game stays selected in the refreshed list.
 			keep.restore()
 			// A search or tag set while the first scan ran (a phone hand-off, a

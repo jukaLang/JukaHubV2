@@ -26,9 +26,11 @@ package main
 // opens the row's sheet. Every install goes through startEmulatorInstall.
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -343,7 +345,26 @@ func emuStoreFilter(offers []emuStoreOffer, platform, query string) []emuStoreOf
 }
 
 // emuStoreOfferPill is the right-hand pill a row shows for its live state.
-func emuStoreOfferPill(o emuStoreOffer, installing string) (string, tbxTone) {
+func emuStoreOfferPill(o emuStoreOffer, installing string, queueState ...interface{}) (string, tbxTone) {
+	queued := false
+	if len(queueState) > 0 {
+		switch v := queueState[0].(type) {
+		case bool:
+			queued = v
+		case int:
+			queued = v >= 0
+		case int64:
+			queued = v >= 0
+		}
+	}
+	if !queued {
+		if emuStoreQueueIndex(o.Key) >= 0 {
+			queued = true
+		}
+	}
+	if queued {
+		return "Queued", tbxToneWarn
+	}
 	if installing != "" &&
 		(strings.EqualFold(installing, o.Entry.Name) || strings.EqualFold(installing, o.Name)) {
 		return "Installing…", tbxToneAccent
@@ -660,6 +681,130 @@ func emuStoreQuick(config *Config, id string) {
 	emuStoreInstall(*o)
 }
 
+// emuStore install queue: X on several rows queues them; they run one at a
+// time, each starting only after the previous install clears emuInstalling.
+var emuStoreQueueMu sync.Mutex
+var emuStoreQueue []string
+
+var emuStoreDrainMu sync.Mutex
+var emuStoreDraining bool
+
+func emuStoreQueueLen() int {
+	emuStoreQueueMu.Lock()
+	defer emuStoreQueueMu.Unlock()
+	return len(emuStoreQueue)
+}
+
+// emuStoreStatusText is the install queue's status for surfaces outside the
+// Emulators page (Home tile, start menu): it names the install in progress and
+// the queued count, or just the queued count, so both are visible at a glance.
+func emuStoreStatusText() string {
+	parts := []string{}
+	if name := emuInstallingName(); name != "" {
+		parts = append(parts, "Installing "+emuTileDisplayName(name)+"...")
+	}
+	if n := emuStoreQueueLen(); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d queued", n))
+	}
+	return strings.Join(parts, " - ")
+}
+
+// emuStoreStatusBadge is the compact start-menu badge form of the same status.
+func emuStoreStatusBadge() string {
+	installing := 0
+	if emuInstallingName() != "" {
+		installing = 1
+	}
+	queued := emuStoreQueueLen()
+	switch {
+	case installing > 0 && queued > 0:
+		return fmt.Sprintf("%d installing - %d queued", installing, queued)
+	case installing > 0:
+		return "Installing"
+	case queued > 0:
+		return fmt.Sprintf("%d queued", queued)
+	}
+	return ""
+}
+
+
+
+
+
+func emuStoreQueueIndex(key string) int {
+	emuStoreQueueMu.Lock()
+	defer emuStoreQueueMu.Unlock()
+	for i, k := range emuStoreQueue {
+		if k == key {
+			return i
+		}
+	}
+	return -1
+}
+
+func emuStoreQueueRemove(key string) {
+	emuStoreQueueMu.Lock()
+	defer emuStoreQueueMu.Unlock()
+	for i, k := range emuStoreQueue {
+		if k == key {
+			emuStoreQueue = append(emuStoreQueue[:i], emuStoreQueue[i+1:]...)
+			return
+		}
+	}
+}
+
+func emuStoreQueueEnqueue(o emuStoreOffer) {
+	emuStoreQueueMu.Lock()
+	for _, k := range emuStoreQueue {
+		if k == o.Key {
+			emuStoreQueueMu.Unlock()
+			return
+		}
+	}
+	emuStoreQueue = append(emuStoreQueue, o.Key)
+	emuStoreQueueMu.Unlock()
+	emuStoreDrainStart()
+}
+
+func emuStoreDrainStart() {
+	emuStoreDrainMu.Lock()
+	if emuStoreDraining {
+		emuStoreDrainMu.Unlock()
+		return
+	}
+	emuStoreDraining = true
+	emuStoreDrainMu.Unlock()
+	go func() {
+		defer func() {
+			emuStoreDrainMu.Lock()
+			emuStoreDraining = false
+			emuStoreDrainMu.Unlock()
+		}()
+		for {
+			for emuInstallingName() != "" {
+				time.Sleep(500 * time.Millisecond)
+			}
+			emuStoreQueueMu.Lock()
+			if len(emuStoreQueue) == 0 {
+				emuStoreQueueMu.Unlock()
+				return
+			}
+			key := emuStoreQueue[0]
+			emuStoreQueue = emuStoreQueue[1:]
+			emuStoreQueueMu.Unlock()
+			o := emuStoreOfferByKey(key)
+			if o == nil {
+				continue
+			}
+			startEmulatorInstall(o.Entry)
+			// wait for the install to register as running
+			for i := 0; i < 50 && emuInstallingName() == ""; i++ {
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}()
+}
+
 // emuStoreInstall starts the existing installer for one offer. Every source is
 // the Emulators page's own allowlisted source: buildbot cores, official
 // Windows releases, or JukaHub's built-in setup installers.
@@ -670,6 +815,17 @@ func emuStoreInstall(o emuStoreOffer) {
 	if cur := emuInstallingName(); cur != "" &&
 		(strings.EqualFold(cur, o.Entry.Name) || strings.EqualFold(cur, o.Name)) {
 		ShowToast(o.Name+" is already installing", ToastKindInfo)
+		return
+	}
+	if idx := emuStoreQueueIndex(o.Key); idx >= 0 {
+		ShowToast(o.Name+" is already queued", ToastKindInfo)
+		return
+	}
+	// If another install is running, queue this one instead of starting a
+	// second download over it.
+	if emuInstallingName() != "" {
+		emuStoreQueueEnqueue(o)
+		ShowToast(o.Name+" queued", ToastKindInfo)
 		return
 	}
 	// startEmulatorInstall checks the network, the shared patch lock, free
