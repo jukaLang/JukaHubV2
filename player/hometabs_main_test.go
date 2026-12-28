@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -76,12 +78,38 @@ func TestHomeTabsMainMenuFixedOrder(t *testing.T) {
 
 	// A pinned game must not take a slot in the fixed five; it follows them.
 	companion.qr = [][]bool{{true}}
-	config.Variables.Custom = map[string]interface{}{homeTilesKey: "game:/tmp/pinned.rom"}
+	// Pinned tiles come from the library's own pins, so the game has to be in
+	// the library.
+	rom := filepath.Join(t.TempDir(), "pinned.rom")
+	if err := os.WriteFile(rom, []byte("pinned"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	viewPath, prevPath := filepath.Join(t.TempDir(), "game-library.json"), libraryViewPath
+	libraryViewPath = func() string { return viewPath }
+	libraryViewStore.mu.Lock()
+	prevLoaded, prevData := libraryViewStore.loaded, libraryViewStore.data
+	libraryViewStore.loaded, libraryViewStore.data = false, libraryViewFile{}
+	libraryViewStore.mu.Unlock()
+	prevReport, prevByPath, prevReady, prevAt := homeTabsLib.report, homeTabsLib.byPath, homeTabsLib.ready, homeTabsLib.at
+	prevMigrated := gamePinMigrated
+	t.Cleanup(func() {
+		libraryViewPath, gamePinMigrated = prevPath, prevMigrated
+		libraryViewStore.mu.Lock()
+		libraryViewStore.loaded, libraryViewStore.data = prevLoaded, prevData
+		libraryViewStore.mu.Unlock()
+		homeTabsLib.report, homeTabsLib.byPath, homeTabsLib.ready, homeTabsLib.at = prevReport, prevByPath, prevReady, prevAt
+	})
+	gamePinMigrated = true
+	key := libraryContentKey(rom)
+	setLibraryGamePinned(key, true)
+	homeTabsInstallLibrary(gameLibraryReport{Total: 1, Systems: []librarySystem{{
+		Games: []libraryGame{{Path: rom, Title: "Pinned", System: "NES", ContentKey: key}},
+	}}})
 	items = homeTabsMainItems(config)
 	if got, want := labels(items, 5), []string{"Settings", "All Apps", "Companion App", "Chat", "Trophies"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("Main first five with a pinned game = %q, want %q", got, want)
 	}
-	if len(items) < 6 || items[5].Key != gamePinRef("/tmp/pinned.rom") {
+	if len(items) < 6 || items[5].Key != gamePinRef(rom) {
 		t.Fatalf("pinned game did not follow the fixed five: %+v", items)
 	}
 }

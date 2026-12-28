@@ -246,6 +246,8 @@ var devCheck struct {
 var devCheckWrite struct {
 	mu      sync.Mutex
 	written uint64
+	// pending counts saves that have not finished, started or not.
+	pending sync.WaitGroup
 }
 
 func init() { devCheck.cur = -1 }
@@ -959,7 +961,9 @@ func devCheckSave() {
 	devCheck.saveGen++
 	gen := devCheck.saveGen
 	path := devCheckPath()
+	devCheckWrite.pending.Add(1)
 	go func() {
+		defer devCheckWrite.pending.Done()
 		devCheckWrite.mu.Lock()
 		defer devCheckWrite.mu.Unlock()
 		if gen <= devCheckWrite.written {

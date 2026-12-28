@@ -216,10 +216,10 @@ func TestHTML5GameOptionsOnlyShowLibrarySettings(t *testing.T) {
 	t.Cleanup(func() { gameOptsUI.game, gameOptsUI.choice = priorGame, priorChoice })
 	gameOptsUI.game.System = html5LibrarySystem
 	gameOptsUI.choice = gameOptionsChoiceNone
-	if got := gameOptionsRows(); got != 7 {
-		t.Fatalf("HTML5 options show %d rows, want 7", got)
+	if got := gameOptionsRows(); got != 9 {
+		t.Fatalf("HTML5 options show %d rows, want 9", got)
 	}
-	for i, want := range []string{"Rename title", "Visibility", "Console visibility", "Library sort", "Library view", "Console look", "Show hidden"} {
+	for i, want := range []string{"Rename title", "Visibility", "Finished", "Console visibility", "Library sort", "Library view", "Console look", "Show hidden", "Hide from recents"} {
 		if got := gameOptionsRowName(gameOptionsRowAt(i)); got != want {
 			t.Errorf("HTML5 option %d is %q, want %q", i, got, want)
 		}
