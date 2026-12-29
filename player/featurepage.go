@@ -78,7 +78,8 @@ func featurePageRowFrom(text string) featurePageRow {
 			return featurePageRow{label: label, value: value}
 		}
 	}
-	return featurePageRow{label: text}
+	// A label with no value reads as "SD findings:" — drop the dangling colon.
+	return featurePageRow{label: strings.TrimSuffix(strings.TrimSpace(text), ":")}
 }
 
 // renderFeaturePage draws one generated feature screen: the shared page header,

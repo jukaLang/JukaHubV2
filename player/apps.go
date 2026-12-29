@@ -80,6 +80,7 @@ var builtinApplets = []struct {
 	{"Notes", "Notes", ""},
 	{"Text lab", textLabSceneName, ""},
 	{"Tasks", tasksSceneName, ""},
+	{"Calendar", calendarSceneName, ""},
 	{"Voice Memos", voiceMemoSceneName, ""},
 	{"Paint", paintSceneName, ""},
 	{"Stopwatch", stopwatchSceneName, ""},

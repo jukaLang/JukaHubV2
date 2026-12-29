@@ -1,6 +1,7 @@
 package main
 
 import (
+	"debug/elf"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,9 @@ func TestPMCodecCoversLibs(t *testing.T) {
 		{[]string{"libSDL2-2.0.so.0"}, false},
 		{[]string{"libmodplug.so.1"}, true},
 		{[]string{"libjpeg.so.8"}, true},
+		{[]string{"libcairo.so.2"}, true},
+		{[]string{"libcairo.so.2", "libavcodec.so.58"}, true},
+		{[]string{"libavcodec.so.58", "libavutil.so.56", "libpulse-simple.so.0"}, true},
 		{[]string{"libjpeg.so.8", "libc.so.6"}, false},
 	}
 	for _, c := range cases {
@@ -35,8 +39,30 @@ func TestPMCodecPackagesPinned(t *testing.T) {
 	names := map[string]bool{}
 	for _, p := range pmCodecPackages {
 		names[p.name] = true
+		if p.name == "libcairo.so.2" && !(p.loveOnly && p.portNeed) {
+			t.Errorf("libcairo.so.2 must serve both the LÖVE and port-need sets: %+v", p)
+		}
+		if strings.HasPrefix(p.name, "libav") || strings.Contains(p.name, "pulse") || strings.HasPrefix(p.name, "libswresample") ||
+			strings.HasPrefix(p.name, "libdav1d") || strings.HasPrefix(p.name, "libspeex") || strings.HasPrefix(p.name, "libasyncns") ||
+			strings.HasPrefix(p.name, "libsystemd") || strings.HasPrefix(p.name, "liblzma") || strings.HasPrefix(p.name, "libzstd") || strings.HasPrefix(p.name, "liblz4") {
+			if p.loveOnly || !p.portNeed {
+				t.Errorf("%s: FFmpeg/PulseAudio package must be gated on ports that need it, not LÖVE: %+v", p.name, p)
+			}
+		}
 		if len(p.sha) != 64 || strings.Trim(p.sha, "0123456789abcdef") != "" {
 			t.Errorf("%s: sha %q is not 64 lower-case hex digits", p.name, p.sha)
+		}
+		if p.url != "" {
+			if !strings.HasPrefix(p.url, pmCodecCrossMixBase) || !strings.HasSuffix(p.url, "/"+p.name) {
+				t.Errorf("%s: url %q is not the pinned CrossMix file for that library", p.name, p.url)
+			}
+			if p.archive != "" || p.member != "" || p.size <= 0 || p.expanded != p.size {
+				t.Errorf("%s: direct file has archive %q, member %q, sizes %d/%d", p.name, p.archive, p.member, p.size, p.expanded)
+			}
+			if !p.portNeed {
+				t.Errorf("%s: CrossMix Moonlight library is not marked portNeed", p.name)
+			}
+			continue
 		}
 		if !strings.HasSuffix(p.archive, "_arm64.deb") || !strings.HasPrefix(p.archive, "pool/") {
 			t.Errorf("%s: archive %q is not an Ubuntu arm64 .deb", p.name, p.archive)
@@ -48,10 +74,112 @@ func TestPMCodecPackagesPinned(t *testing.T) {
 			t.Errorf("%s: member %q is not that library", p.name, p.member)
 		}
 	}
-	for _, want := range []string{"libmpg123.so.0", "libvorbis.so.0", "libvorbisfile.so.3", "libmodplug.so.1", "libjpeg.so.8"} {
+	for _, want := range []string{"libmpg123.so.0", "libvorbis.so.0", "libvorbisfile.so.3", "libmodplug.so.1", "libjpeg.so.8",
+		"libcairo.so.2", "libavcodec.so.58", "libavutil.so.56", "libswresample.so.3", "libdav1d.so.5", "libspeex.so.1",
+		"libpulse-simple.so.0", "libpulse.so.0", "libpulsecommon-14.2.so", "libasyncns.so.0", "libsystemd.so.0",
+		"liblzma.so.5", "libzstd.so.1", "liblz4.so.1"} {
 		if !names[want] {
 			t.Errorf("the bundle does not install %s", want)
 		}
+	}
+}
+
+// A LÖVE card gets the LÖVE audio and cairo fix, not the 15 MB Moonlight
+// set. The Moonlight set is fetched only when a port that imports it is
+// present or is being launched.
+func TestPMCodecLoveAudioSetDoesNotFetchMoonlightSet(t *testing.T) {
+	love := pmCodecForSets(pmCodecPackages, true, false)
+	got := map[string]bool{}
+	for _, p := range love {
+		got[p.name] = true
+		if p.portNeed && !p.loveOnly {
+			t.Errorf("a LÖVE card without a port that needs it would fetch %s", p.name)
+		}
+	}
+	for _, want := range []string{"libmpg123.so.0", "libvorbis.so.0", "libvorbisfile.so.3", "libmodplug.so.1", "libcairo.so.2"} {
+		if !got[want] {
+			t.Errorf("the LÖVE fix lost %s", want)
+		}
+	}
+	if got["libavcodec.so.58"] || got["libpulse-simple.so.0"] {
+		t.Errorf("a plain LÖVE card was given the Moonlight set: %v", got)
+	}
+	withMoon := pmCodecForSets(pmCodecPackages, true, true)
+	if len(withMoon) != len(pmCodecPackages) {
+		t.Errorf("with a Moonlight port, got %d packages, want all %d", len(withMoon), len(pmCodecPackages))
+	}
+	moonOnly := pmCodecForSets(pmCodecPackages, false, true)
+	names := map[string]bool{}
+	for _, p := range moonOnly {
+		names[p.name] = true
+	}
+	if !names["libavcodec.so.58"] || !names["libcairo.so.2"] || names["libmpg123.so.0"] {
+		t.Errorf("a Moonlight port without LÖVE got %v", names)
+	}
+}
+
+// A Moonlight New install counts as a port that needs the Moonlight set, and a
+// LÖVE port that ships liblove does not unless its files import the set.
+func TestPMCodecMoonlightPortDetection(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	if pmMoonlightPortOnCard() {
+		t.Error("an empty card was said to need the Moonlight set")
+	}
+	// An ordinary LÖVE port with its own liblove does not need Moonlight.
+	loveDir := filepath.Join(portMasterSDRoot, "Data", "ports", "somegame", "libs")
+	if err := os.MkdirAll(loveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(loveDir, pmLoveRuntimeLib), []byte("\x7fELF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if pmMoonlightPortOnCard() || pmLoveOnCard(t.TempDir()) != true {
+		t.Fatal("an ordinary LÖVE port was counted as needing Moonlight")
+	}
+	// A port whose ELF imports one of the set's libraries needs it.
+	gameDir := filepath.Join(portMasterSDRoot, "Data", "ports", "streamer")
+	if err := os.MkdirAll(gameDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	game := buildTestELF(t, testELF{machine: elf.EM_AARCH64, needed: []string{"libavcodec.so.58"}})
+	if err := os.WriteFile(filepath.Join(gameDir, "game"), game, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !pmMoonlightPortOnCard() {
+		t.Error("a port importing libavcodec.so.58 was not detected")
+	}
+	if !pmPortNeedsMoonlight(filepath.Join(portMasterSDRoot, "Data", "ports", "Moonlight New.sh")) {
+		t.Error("the Moonlight New script was not detected as needing the set")
+	}
+	if pmPortNeedsMoonlight(filepath.Join(portMasterSDRoot, "Data", "ports", "Some Game.sh")) {
+		t.Error("a plain LÖVE script was said to need Moonlight")
+	}
+}
+
+// A port that ships its own liblove (Moonlight New) counts as a LÖVE card
+// even when PortMaster's runtimes folder has no love_11.5; its own launch must
+// still fetch the Moonlight set it imports.
+func TestPMCodecLoveOnCardCountsBundledLove(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	if pmLoveOnCard(t.TempDir()) {
+		t.Error("an empty card was called a LÖVE card")
+	}
+	libs := filepath.Join(portMasterSDRoot, "Data", "ports", "moonlightnew", "libs")
+	if err := os.MkdirAll(libs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libs, pmLoveRuntimeLib), []byte("\x7fELF"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !pmLoveOnCard(t.TempDir()) {
+		t.Error("a port with its own liblove was not counted as a LÖVE card")
+	}
+	if !pmMoonlightPortOnCard() {
+		t.Error("Moonlight New's bundled LÖVE install was not detected as needing the Moonlight set")
 	}
 }
 

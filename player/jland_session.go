@@ -661,7 +661,11 @@ func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
 	accepted := make([]jlandEdit, 0, len(req.edits))
 	rejected := 0
 	for _, e := range req.edits {
-		if !jlandInReachOf(req.x, req.y, e.X, e.Y) {
+		reached := jlandInReachOf(req.x, req.y, e.X, e.Y)
+		if e.Tile > int(jlandAir) {
+			reached = jlandInBuildReachOf(req.x, req.y, e.X, e.Y)
+		}
+		if !reached {
 			rejected++
 			continue
 		}
@@ -859,13 +863,22 @@ func (s *jlandNetSession) rebuildFeedNow() {
 // host the revision is handed out here, on the main thread, so the order of
 // everyone's edits is the order the world changed in.
 func jlandNetLocalEdit(tx, ty int, tile jlandTile) {
-	e := jlandEdit{X: tx, Y: ty, Tile: int(tile)}
+	jlandNetLocalEdits([]jlandEdit{{X: tx, Y: ty, Tile: int(tile)}})
+}
+
+// jlandNetLocalEdits tells the session about a batch of block changes from one
+// local action, such as a brush. The order is kept, and a joiner sends the
+// batch in as few requests as the host accepts.
+func jlandNetLocalEdits(edits []jlandEdit) {
+	if len(edits) == 0 {
+		return
+	}
 	switch {
 	case jlandNet.room != nil:
-		jlandNet.room.RecordEdits([]jlandEdit{e})
+		jlandNet.room.RecordEdits(edits)
 		jlandNet.lastPublish = time.Time{}
 	case jlandNet.client != nil:
-		jlandNet.client.SendEdits([]jlandEdit{e})
+		jlandNet.client.SendEdits(edits)
 	}
 }
 

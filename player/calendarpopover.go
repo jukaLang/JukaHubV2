@@ -18,8 +18,8 @@ package main
 // selected day's events — time, title, place — and one of them is picked:
 // Select steps through them, Y sets a one-time alarm for it (reminder minutes
 // before it starts), X syncs now. The mouse and touch do the same: a tapped
-// day is selected, a tapped event is picked and a second tap sets its alarm,
-// and "Sync" in the agenda's header syncs. The card grew by the agenda and a
+// day is selected, a tapped event opens its details in the Calendar app
+// (calendarapp.go), and "Sync" in the agenda's header syncs. The card grew by the agenda and a
 // second hint line, and still fits under the clock on 1280x720 and 1024x768.
 
 import (
@@ -878,7 +878,7 @@ func calEvRenderAgenda(renderer *sdl.Renderer, config *Config, smallFont, tinyFo
 // calendarPopoverNavigation consumes a click inside the card: the month
 // header, a day of the grid, an agenda row, or "Sync". It reports whether the
 // click was one of those targets.
-func calendarPopoverNavigation(mx, my int32) bool {
+func calendarPopoverNavigation(mx, my int32, config *Config) bool {
 	calendarButtonFocus = calBtnNone
 	if calendarPrevRect.W > 0 && pointInRect(mx, my, calendarPrevRect) {
 		shiftCalendarMonth(-1)
@@ -899,13 +899,10 @@ func calendarPopoverNavigation(mx, my int32) bool {
 	}
 	for _, hit := range calEvRowRects {
 		if pointInRect(mx, my, hit.rect) {
-			// A tap picks the event; a tap on the picked one sets its alarm.
-			// The picked row is the drawn one: idx clamped to the day's events.
-			if n := len(calEvDayEvents()); n > 0 && hit.idx == min(max(calEvSel.idx, 0), n-1) {
-				calEvAlarm()
-			} else {
-				calEvSel.idx = hit.idx
-				PlayNavSound()
+			// A tap opens the event's details in the Calendar app.
+			if n := len(calEvDayEvents()); n > 0 && config != nil {
+				y, m := currentCalendarMonth()
+				calendarOpenEvent(config, y, m, calEvSelectedDay(), min(max(hit.idx, 0), n-1))
 			}
 			return true
 		}

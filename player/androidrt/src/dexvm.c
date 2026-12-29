@@ -2600,24 +2600,26 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 R(cu[pc0 + 1]) = R(cu[pc0 + 2]);
                 NEXT(3);
                 break;
-            case 0x04: /* move-wide */
-                R(A) = R(B);
-                R(A + 1) = R(B + 1);
+            case 0x04: /* move-wide: read both halves before writing (the pairs can overlap) */
+            {
+                uint64_t w = wideGet(f.r, B);
+                wideSet(f.r, A, w);
                 NEXT(1);
                 break;
+            }
             case 0x05: {
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1];
                 if (b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                R(a) = R(b);
-                R(a + 1) = R(b + 1);
+                uint64_t w = wideGet(f.r, (int)b);
+                wideSet(f.r, (int)a, w);
                 NEXT(2);
                 break;
             }
             case 0x06: {
                 uint32_t a = cu[pc0 + 1], b = cu[pc0 + 2];
                 if (a + 1 >= m->registers || b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                R(a) = R(b);
-                R(a + 1) = R(b + 1);
+                uint64_t w = wideGet(f.r, (int)b);
+                wideSet(f.r, (int)a, w);
                 NEXT(3);
                 break;
             }

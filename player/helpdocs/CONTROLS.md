@@ -177,6 +177,18 @@ arrow, **Today** (the month title) or the next-month arrow, and **Down** returns
 to the days. **Down** from the last week lands on **Sync**; **Down** again reaches
 **Set alarm**. **A** activates the focused button, and **B** closes the card.
 
+The **Calendar** app (Start menu, Apps, Tools → Everyday apps, search
+"calendar", or the Calendar widget) shows the whole month beside the selected
+day's events, with the day's tasks under them. The D-pad moves the day,
+**L1**/**R1** (PgUp/PgDn) change the month, **Y** (T) returns to today, **X**
+syncs and **Select** (Tab) steps through a day's events. **Up** from the first
+week lands on the month header, and **Up** again on the top bar. **A** (Enter)
+or a tap on a row opens the event's details — date and time, place, calendar
+and description; **Left/Right** choose **Close** or **Set alarm** (timed
+events that have not started yet), **A** (Enter) runs it, **Y** sets the
+alarm, **Up/Down** scroll a long description and **B** (Esc) closes the card.
+**B** (Esc) again goes back to the screen you came from.
+
 All bindings below are also listed in-app. On a keyboard, **F1** opens the
 Controls card for the screen you are on, written in keyboard keys, and **F1**
 again on that card opens the full shortcut list; **Esc** closes either. On a
@@ -303,6 +315,7 @@ no footer names may have no key.
 | Calculator | X insert x (history: edit) · Y graph · L1 clear · R1 delete | type the sum · Y · Del · Backspace |
 | Pomodoro | A start / pause · X skip · Y reset | Enter · X · Y |
 | Tasks | A done · Y add · X task / list sheet · L1 / R1 list · Left / Right column. Due picker: L1 / R1 ±7 days / ±1 hour, Y save | Enter or Space · N or Y · X · PgUp / PgDn · ← / → or Tab; Del twice deletes a task |
+| Calendar | A details · Y today · X sync · Select next event · L1 / R1 month · details card: Left / Right choose, A run, Y set alarm | Enter or Space · T or Home · X · Tab · PgUp / PgDn · arrows; Esc closes the card |
 | Voice Memos | Y record · A play / pause (stop & save while recording) · X options (pause while recording) · L1 / R1 −5 s / +5 s | Y or R · Enter · X (Space pauses a recording) · ← / →; N rename, Del delete |
 | Paint | A draw · X tools · Y colours · L1 / R1 undo / redo · L2 / R2 zoom · Select file menu · left stick glide | Enter or Space · T · C · Z or Ctrl+Z / Ctrl+Y · - / + (0 fit) · M; [ ] brush, 1–8 tools, G grid, Ctrl+S save, Shift+arrows 8 px |
 | Stopwatch | A start / pause · X lap · Y reset (countdown being set: next preset) · L1 / R1 tab · countdown Left / Right field, Up / Down change | Enter · X · Y · Tab · arrows |
@@ -313,7 +326,7 @@ no footer names may have no key.
 | Ambient | Y sleep timer · X screen off | Y or S · X; N next photo |
 | Patch | Confirmation card: Left / Right chooses Confirm or Cancel, A activates (hold A on a risky step), B cancels | Left / Right chooses, Enter activates (hold on a risky step), Esc cancels |
 | Controller test | SELECT opens the footer menu; Left / Right picks Map / Reset, A acts; hold SELECT closes | Esc closes, Enter or R resets, M maps |
-| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, G pick block, N day/night, T chat, M session, P pause, Esc back |
+| JukaLand | its own footer | A / D move, Space jump, F mine, E build, 1–0 block, Z / C block, Q blocks, V brush, G pick block, N day / night, Ctrl+Z / Ctrl+Y undo / redo, T chat, M session, P pause, Esc back |
 
 
 
@@ -972,7 +985,7 @@ footer names the scene the menu was opened over.
 | Group | Holds |
 |-------|-------|
 | Screens | **All apps**, then Home, then Trophies (with how many you have earned, e.g. "12/386"), then every other screen in `jukaconfig.json` — the quickest way to switch screen |
-| Games | Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
+| Games | Emulators, Get Emulators, Games Library, Game Profiles, PS Remote Play, Xbox Remote Play, Steam, RetroAchievements, Save Manager, Windows Apps, PortMaster Ports, APK Store, Smart Pro Compatibility |
 | Tools | Downloads, Curation Hub, Audio settings, Smart Home, Screen Share, Voice command, Accessibility, Stick Calibration (when the install has one) |
 | Device | Quick Settings, Liquid background, Wi-Fi Networks, Screenshot, Sleep Screen, Ambient, Wallpapers, Edit Home, Phone Companion, About, Quit JukaHub |
 
@@ -1042,7 +1055,7 @@ it.
 
 ### Game switcher
 
-Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Each card also shows the game's recorded play time and when you last played it, and the line under the strip adds the console, play time, last play and auto-save time. Holding **A** on a card for about half a second opens that game's page in the library (details, tags, save states and options) without starting it; a short tap still resumes the game. Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
+Recent games side by side, each with a screenshot of where you left it (its save state's picture, else its box art). Each card also shows the game's recorded play time and when you last played it; a game last played today wears a small `Today` tag beside its play time, and the line under the strip adds the console, play time, last play and auto-save time. Holding **A** on a card for about half a second opens that game's page in the library (details, tags, save states and options) without starting it; a short tap still resumes the game. Open it with X on Home, Start → Games → Game switcher, search, or the in-game menu.
 
 **Settings → Controls → Hold Menu in a game → Game switcher** makes holding
 Menu for 0.7 s in a game (then letting go) quit it the way the in-game menu's
@@ -1096,7 +1109,7 @@ info widget. Three rows fit on the screen and the grid scrolls past them.
 | Battery | The charge, and whether it is charging | Quick Settings |
 | Storage | The free space on the drive JukaHub runs from | The disk-space screen, or Files |
 | Now playing | What is playing | The player (the music player when nothing plays) |
-| Calendar | Today's date; tall, the whole month | The calendar |
+| Calendar | Today's date; tall, the whole month and the next event | The Calendar app |
 | Playtime | Time played today and trophies earned | Playtime & achievements |
 
 | Pad | Keyboard | Carousel | Widgets |
@@ -1272,6 +1285,11 @@ the card closes it. It has three layouts, which **L2** switches (below):
 | L2 | Q or Home | [Edit Quick Settings](#edit-quick-settings) |
 | R2 | End | The last button |
 | B, Select | Esc | Close (**B** first stops adjusting a slider) |
+
+Holding **A** (Enter) on a row that sets more than on and off — Volume,
+Brightness and the mode rows — for 450 ms closes the panel and opens the
+matching Settings page with that row focused; a shorter press does the row's
+normal action.
 
 With a mouse, click a button to use it, or a slider's bar to set the level
 there (a click elsewhere on a slider focuses it and, on Tiles and Compact,
@@ -1634,6 +1652,15 @@ description), read once with the video's watch page; a video with none says
 **Chapters: None**, an offline card says the list is unavailable, and a live
 stream has none. The row is left out of a file on the card that is not a YouTube
 video.
+
+Under the title, the line above the votes names the channel and the view count
+once the watch page has answered ("Channel · 1.2M views"). The line is left out
+until then, so the title never carries a loading line. While the controls are
+up, the chapter playing also sits above the left end of the seek bar
+("Chapter 2 · Build"), beside the notches that mark where each chapter starts.
+
+Each row of the settings sheet now has a small icon beside its name, in the
+accent colour on the selected row, so a row is found by shape as well as text.
 
 The crowd's dislike count sits under the title while the controls are up:
 "1.2K likes · 340 dislikes", from the Return YouTube Dislike service, which keeps
@@ -2017,6 +2044,36 @@ official releases. Whatever JukaHub installed — cores, hakuX, those Windows
 emulators — is also kept current without a press by the daily **Emulator
 updates** pass (Settings → Games & emulators; Install automatically by
 default), which keeps the replaced version for the same roll back.
+
+### Get Emulators
+
+**Get Emulators** is an EmuDrop-style download center for emulators and
+RetroArch cores, reached from the Emulators page, Start → Games → **Get
+Emulators**, or Home search ("emulators", "emudrop"). It uses JukaHub's own
+trusted installers: libretro buildbot cores, each project's official GitHub
+release on Windows, and the built-in Dolphin, ARMSX2, Xbox and other handheld
+setups. It never downloads games or ROMs and adds no new download sources.
+
+The page groups emulators and cores under console headings, with an
+Install / Update / Installed / Installing… pill on each row. The top chips
+filter by platform and search, and **Update all** appears when the background
+check found updates. Progress is the install bar's, with the same cancel and
+result toast as every other install.
+
+| Input | Action |
+|-------|--------|
+| D-pad | Move between chips and rows |
+| **A** | Next platform on the platform chip · open search · update all · open the highlighted emulator's details sheet |
+| **X** | Install or update the highlighted emulator or core straight from its row · clear the search on the search chip |
+| **L1** / **R1** | Previous / next platform filter (also Page Up / Page Down) |
+| **Y** | About: trusted sources and what this screen never downloads |
+| **B** / Esc | Back |
+| Touch / mouse | Tap a chip or row; the details sheet opens on row click |
+
+In the details sheet, **A** on **Install** or **Update** starts the same install
+as the Emulators page, and **Install** / **Update** is focused first. An already
+installed emulator shows **Open Emulators** instead. On-screen keyboard targets
+include the search chip, so typing narrows the list live.
 
 ### Xbox (hakuX on the Smart Pro, xemu on Windows) and Xbox 360 (Windows)
 
@@ -2402,8 +2459,8 @@ Tapping a row activates it; tapping outside closes the panel.
 
 ## Everyday apps
 
-Notes, Tasks, Voice Memos, Paint, Stopwatch, the Calculator, Alarms and the
-Pomodoro timer are under **Tools → Everyday apps** (also on the Apps screen,
+Notes, Tasks, Calendar, Voice Memos, Paint, Stopwatch, the Calculator, Alarms
+and the Pomodoro timer are under **Tools → Everyday apps** (also on the Apps screen,
 in the Start menu and in Home search); Solitaire is under **Games**. What each
 one does is in [Everyday apps](EVERYDAY_APPS.md); these are their keys.
 
@@ -2413,6 +2470,7 @@ one does is in [Everyday apps](EVERYDAY_APPS.md); these are their keys.
 | Notes, a note | **A** type into the title or the body with the on-screen keyboard · **Up / Down** title ↔ body (and scroll the body) · **L1 / R1** move the note to another folder · **Y** or **Select** menu: Save as file, Open on phone, Delete note · **B** save and back. On the on-screen keyboard the action key is **Next** on the title and **New line** on the body; **Start** or **Y** is Done, and closing it saves | type · Enter or Tab title → body · Ctrl+Up body → title · Ctrl+S save · Ctrl+M or the Menu key: the menu · PgUp / PgDn scroll · Esc save and back |
 | Tasks | **A** done / not done (a repeating task moves to its next date) · **Y** add · **X** the task's (or list's) sheet · **L1 / R1** previous / next list · **Left / Right** lists ↔ tasks · **B** back | Enter or Space · N or Y · X · PgUp / PgDn · Tab; Del twice deletes |
 | Tasks, due picker | **Left / Right** quick pick, ±1 day or ±5 min · **L1 / R1** ±7 days or ±1 hour · **A** use · **Y** save · **B** cancel | arrows · PgUp / PgDn · Enter · Y · Esc |
+| Calendar | D-pad moves the day · **Up** on the first week reaches the month header, then the top bar · **L1 / R1** change month · **Y** today · **X** sync · **Select** next event · **A** (or a click on a row) opens the event's details · in the card **Left / Right** choose Close or Set alarm, **A** runs it, **Y** sets the alarm, **Up / Down** scroll a long description, **B** closes the card · **B** back | arrows · PgUp / PgDn · T or Home · X · Tab · Enter or Space; Esc closes the card |
 | Voice Memos | **Y** record · **A** play / pause the focused memo · **X** options (rename, send to phone, delete, microphone test) · **L1 / R1** or **Left / Right** −5 s / +5 s · **B** stop / back | Y or R · Enter · X · ← / →; N rename, Del delete |
 | Voice Memos, recording | **A** or **B** stop and save · **X** pause / resume | Enter or Esc · Space |
 | Paint | D-pad one pixel (hold to speed up) · left stick glide · **A** draw (held), or a shape's corner · **B** cancel the shape / back · **X** tools · **Y** colours · **L1 / R1** undo / redo · **L2 / R2** zoom · **Select** File (save, wallpaper, game cover) | arrows (Shift: 8 px) · Enter or Space · Esc · T · C · Z or Ctrl+Z / Ctrl+Y · - / + (0 fit) · M; [ ] brush size, 1–8 tools, G grid, Ctrl+S save. A mouse draws with the left button and zooms with the wheel |
@@ -3568,13 +3626,17 @@ The block game, shared with friends on the same Wi-Fi; see
 | D-pad | Move; Up / Down aims at the block you mean |
 | A | Jump |
 | Y | Mine the aimed block |
-| X | Build with the selected block |
+| X | Build with the selected block or brush (Line / Rectangle fill use two presses) |
 | L1 / R1 | Previous / next block |
 | Left stick | Walk (click puts the aim dial back) |
-| Right stick | Move the aim cursor |
-| R3 | Session sheet: host, join, chat |
+| Right stick | Move the aim cursor (reaches as far as building) |
+| R3 (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
+| R2 | Session sheet: host, join, chat |
 | Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave |
 | B | Leave JukaLand |
+
+**Start → Tools… → Build brush** cycles Single block, Line and Rectangle fill.
+On a keyboard **V** does the same.
 
 ## Smart Pro Compatibility
 
@@ -3630,3 +3692,7 @@ picture. A swipe anywhere else does nothing. A touchpad only moves the pointer.
 - [Dock & ambient](AMBIENT.md) — the idle clock, slideshow, sleep timer and screen-off audio
 - [Performance & compatibility](COMPATIBILITY.md) — per-game reports, boost plans and core builds
 - [Building](BUILDING.md) — running a desktop build to use the keyboard bindings
+
+## Per-system key repeat & scroll speed
+
+The D-pad repeat delay and rate can be set per screen type (list menus vs. library grids) via `a11y_repeat_delay_ms_list` / `_grid` and `a11y_repeat_rate_ms_list` / `_grid` in the config Custom map; a value of 0 falls back to the global `a11y_repeat_delay_ms` / `a11y_repeat_rate_ms`. Setting either to 0 effectively turns repeat off for that screen. `a11ySetRepeatScreen("list"|"grid")` selects which set applies.

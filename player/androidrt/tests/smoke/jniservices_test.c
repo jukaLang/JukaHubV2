@@ -53,6 +53,8 @@ enum {
     S_GetStaticFieldID = 144,
     S_GetStaticObjectField = 145,
     S_NewStringUTF = 167,
+    S_ExceptionClear = 17,
+    S_ExceptionCheck = 228,
 };
 
 typedef void *(*FnFindClass)(void *env, const char *name);
@@ -63,6 +65,8 @@ typedef void *(*FnGetStaticObjectField)(void *env, void *clazz, void *fid);
 typedef void *(*FnNewStringUTF)(void *env, const char *utf);
 typedef int32_t (*FnPushLocalFrame)(void *env, int32_t capacity);
 typedef int32_t (*FnGetVersion)(void *env);
+typedef void (*FnExceptionClear)(void *env);
+typedef uint8_t (*FnExceptionCheck)(void *env);
 
 static void *g_env;
 /* JNIEnv* points at a structure whose first member is the function table. */
@@ -331,6 +335,40 @@ static const ApakJClassDef kTestLayoutManagerDef = {
     "com/example/utility/TestLayoutManager",
     "androidx/recyclerview/widget/RecyclerView$LayoutManager",
     kTestLayoutManager, kTestLayoutManagerFields,
+};
+
+/* A minimal AttributeSet for parseBundleExtra and Intent.parseIntent. */
+static const char *t_attrKeys[8];
+static const char *t_attrVals[8];
+static int t_attrCount;
+static void t_attrSet(const char *key, const char *val) {
+    if (t_attrCount < 8) {
+        t_attrKeys[t_attrCount] = key;
+        t_attrVals[t_attrCount] = val;
+        t_attrCount++;
+    }
+}
+static void t_getAttributeValue(ApakJCall *c) {
+    const char *name = c->nargs > 1 && c->args[1].l
+                           ? apak_jniStringUtf((ApakJObject *)c->args[1].l)
+                           : NULL;
+    int i;
+    c->ret.l = NULL;
+    if (!name) return;
+    for (i = 0; i < t_attrCount; i++)
+        if (strcmp(t_attrKeys[i], name) == 0) {
+            c->ret.l = apak_jniNewString(t_attrVals[i]);
+            return;
+        }
+}
+static const ApakJMethodDef kTestAttrSet[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "getAttributeValue", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", 0,
+      t_getAttributeValue },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kTestAttrSetDef = {
+    "com/example/utility/TestAttrSet", "java/lang/Object", kTestAttrSet, NULL,
 };
 
 static int failures;
@@ -672,6 +710,7 @@ int main(int argc, char **argv) {
         cfg.externalDir = externalBuf;
         cfg.obbDir = obbBuf;
         cfg.cacheDir = cacheBuf;
+        cfg.stagedRoot = rootBuf;
     }
 
     apak_jniInit(&cfg);
@@ -687,6 +726,7 @@ int main(int argc, char **argv) {
     apak_jniDefine(&kTestMapDef);
     apak_jniDefine(&kLongListenerDef);
     apak_jniDefine(&kTestLayoutManagerDef);
+    apak_jniDefine(&kTestAttrSetDef);
     g_env = apak_jniMainEnv();
     check(g_env != NULL, "the JNI environment starts", NULL);
     if (!g_env) return 1;
@@ -4687,6 +4727,926 @@ int main(int argc, char **argv) {
         memset(&r, 0, sizeof r);
         check(ee && call(ee, "getCause", "()Ljava/lang/Throwable;", NULL, &r) == 0 && r.l == cause,
               "ExecutionException.getCause() returns the cause it was given", NULL);
+    }
+
+    /* 17b. Base64 flags and byte overloads, StandardCopyOption names, LogManager
+     *      logger sharing, Instant.now milliseconds, CertificateFactory data and
+     *      stateful MediaSession/MediaController/PlaybackState stubs. */
+    {
+        unsigned char urlIn[2] = { 0xfb, 0xff };
+        unsigned char hello[5] = { 'h', 'e', 'l', 'l', 'o' };
+        unsigned char enc[8] = { 'a', 'G', 'V', 's', 'b', 'G', '8', '=' };
+        unsigned char decExp[2] = { 0xfb, 0xff };
+        ApakJObject *a2 = apak_jniNewArray('B', 2, NULL);
+        ApakJObject *a5 = apak_jniNewArray('B', 5, NULL);
+        ApakJObject *a8 = apak_jniNewArray('B', 8, NULL);
+        int32_t alen = 0;
+        char et = 0;
+        unsigned char *p;
+        ApakJValue a[2], r;
+        p = a2 ? (unsigned char *)apak_jniArrayData(a2, &alen, &et) : NULL;
+        if (p && alen >= 2) memcpy(p, urlIn, 2);
+        p = a5 ? (unsigned char *)apak_jniArrayData(a5, &alen, &et) : NULL;
+        if (p && alen >= 5) memcpy(p, hello, 5);
+        p = a8 ? (unsigned char *)apak_jniArrayData(a8, &alen, &et) : NULL;
+        if (p && alen >= 8) memcpy(p, enc, 8);
+        memset(a, 0, sizeof a);
+        a[0].l = a2; a[1].i = 8 | 1; /* URL_SAFE | NO_PADDING */
+        memset(&r, 0, sizeof r);
+        check(a2 && apak_jniCallStaticMethod(g_env, "android/util/Base64", "encodeToString",
+                                             "([BI)Ljava/lang/String;", a, &r) == 0 && r.l &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)r.l), "-_8") == 0,
+              "Base64.encodeToString honours URL_SAFE and NO_PADDING", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = a5; a[1].i = 2; /* NO_WRAP */
+        memset(&r, 0, sizeof r);
+        check(a5 && apak_jniCallStaticMethod(g_env, "android/util/Base64", "encode",
+                                             "([BI)[B", a, &r) == 0 && r.l != NULL,
+              "Base64.encode([B, int) answers a byte array", NULL);
+        if (r.l) {
+            int32_t elen = 0;
+            char eet = 0;
+            unsigned char *ed = (unsigned char *)apak_jniArrayData((ApakJObject *)r.l, &elen, &eet);
+            check(ed && elen == 8 && memcmp(ed, "aGVsbG8=", 8) == 0,
+                  "Base64.encode encodes hello to aGVsbG8=", NULL);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = a8; a[1].i = 0;
+        memset(&r, 0, sizeof r);
+        check(a8 && apak_jniCallStaticMethod(g_env, "android/util/Base64", "decode",
+                                             "([BI)[B", a, &r) == 0 && r.l != NULL,
+              "Base64.decode([B, int) answers a byte array", NULL);
+        if (r.l) {
+            int32_t dlen = 0;
+            char det = 0;
+            unsigned char *dd = (unsigned char *)apak_jniArrayData((ApakJObject *)r.l, &dlen, &det);
+            check(dd && dlen == 5 && memcmp(dd, "hello", 5) == 0,
+                  "Base64.decode([B, int) round-trips hello", NULL);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("-_8"); a[1].i = 8;
+        memset(&r, 0, sizeof r);
+        check(apak_jniCallStaticMethod(g_env, "android/util/Base64", "decode",
+                                       "(Ljava/lang/String;I)[B", a, &r) == 0 && r.l != NULL,
+              "Base64.decode URL_SAFE text answers bytes", NULL);
+        if (r.l) {
+            int32_t dlen = 0;
+            char det = 0;
+            unsigned char *dd = (unsigned char *)apak_jniArrayData((ApakJObject *)r.l, &dlen, &det);
+            check(dd && dlen == 2 && memcmp(dd, decExp, 2) == 0,
+                  "Base64.decode accepts URL_SAFE alphabet and missing padding", NULL);
+        }
+        {
+            void *co = FN(S_FindClass, FnFindClass)(g_env, "java/nio/file/StandardCopyOption");
+            ApakJObject *re = (ApakJObject *)staticObject(co, "REPLACE_EXISTING", "Ljava/nio/file/StandardCopyOption;");
+            ApakJObject *ca = (ApakJObject *)staticObject(co, "COPY_ATTRIBUTES", "Ljava/nio/file/StandardCopyOption;");
+            memset(&r, 0, sizeof r);
+            check(re && ca && call(re, "name", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)r.l), "REPLACE_EXISTING") == 0 &&
+                      call(ca, "name", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)r.l), "COPY_ATTRIBUTES") == 0,
+                  "StandardCopyOption constants answer their enum names", NULL);
+        }
+        {
+            ApakJObject *lm1 = NULL, *lm2 = NULL, *lg1 = NULL, *lg2 = NULL, *names = NULL;
+            memset(&r, 0, sizeof r);
+            if (apak_jniCallStaticMethod(g_env, "java/util/logging/LogManager", "getLogManager",
+                                         "()Ljava/util/logging/LogManager;", NULL, &r) == 0)
+                lm1 = (ApakJObject *)r.l;
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("com.example.shared");
+            memset(&r, 0, sizeof r);
+            if (lm1 && call(lm1, "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;", a, &r) == 0)
+                lg1 = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            if (lm1 && call(lm1, "getLogger", "(Ljava/lang/String;)Ljava/util/logging/Logger;", a, &r) == 0)
+                lg2 = (ApakJObject *)r.l;
+            check(lg1 && lg1 == lg2, "LogManager.getLogger returns one Logger per name", NULL);
+            memset(&r, 0, sizeof r);
+            if (lm1 && call(lm1, "getLoggerNames", "()Ljava/util/Enumeration;", NULL, &r) == 0)
+                names = (ApakJObject *)r.l;
+            check(names != NULL, "LogManager.getLoggerNames answers an Enumeration", NULL);
+        }
+        {
+            ApakJObject *now = NULL;
+            memset(&r, 0, sizeof r);
+            if (staticCall("java/time/Instant", "now", "()Ljava/time/Instant;", NULL, &r) == 0)
+                now = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            check(now && call(now, "toEpochMilli", "()J", NULL, &r) == 0 && r.j > 1000000000000LL,
+                  "Instant.now().toEpochMilli() is a real wall-clock millisecond value", NULL);
+        }
+        {
+            unsigned char certBytes[4] = { 'C', 'E', 'R', 'T' };
+            ApakJObject *cb = apak_jniNewArray('B', 4, NULL);
+            ApakJObject *bais = apak_jniNewInstance("java/io/ByteArrayInputStream");
+            ApakJObject *cf = NULL, *cert = NULL, *prov = NULL;
+            int32_t clen = 0;
+            char cet = 0;
+            unsigned char *cd = cb ? (unsigned char *)apak_jniArrayData(cb, &clen, &cet) : NULL;
+            if (cd && clen >= 4) memcpy(cd, certBytes, 4);
+            memset(a, 0, sizeof a);
+            a[0].l = cb;
+            if (bais) call(bais, "<init>", "([B)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("X.509");
+            memset(&r, 0, sizeof r);
+            if (apak_jniCallStaticMethod(g_env, "java/security/cert/CertificateFactory", "getInstance",
+                                         "(Ljava/lang/String;)Ljava/security/cert/CertificateFactory;", a, &r) == 0)
+                cf = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            check(cf && call(cf, "getType", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)r.l), "X.509") == 0,
+                  "CertificateFactory.getInstance keeps its type", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = bais;
+            memset(&r, 0, sizeof r);
+            if (cf && bais && call(cf, "generateCertificate",
+                                   "(Ljava/io/InputStream;)Ljava/security/cert/Certificate;", a, &r) == 0)
+                cert = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            check(cert && call(cert, "getEncoded", "()[B", NULL, &r) == 0 && r.l != NULL,
+                  "CertificateFactory.generateCertificate keeps the input bytes", NULL);
+            if (r.l) {
+                int32_t elen = 0;
+                char eet = 0;
+                unsigned char *ed = (unsigned char *)apak_jniArrayData((ApakJObject *)r.l, &elen, &eet);
+                check(ed && elen == 4 && memcmp(ed, certBytes, 4) == 0,
+                      "Certificate.getEncoded returns the bytes the factory read", NULL);
+            }
+            memset(&r, 0, sizeof r);
+            if (cf && call(cf, "getProvider", "()Ljava/security/Provider;", NULL, &r) == 0)
+                prov = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            check(prov && call(prov, "getName", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                      strcmp(apak_jniStringUtf((ApakJObject *)r.l), "AndroidRT") == 0,
+                  "CertificateFactory.getProvider answers a named Provider", NULL);
+        }
+        {
+            ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+            ApakJObject *ms = apak_jniNewInstance("android/media/session/MediaSession");
+            ApakJObject *tok = NULL, *tok2 = NULL, *ctl = NULL, *ctok = NULL;
+            ApakJObject *tr = NULL, *tr2 = NULL, *sm = NULL;
+            ApakJObject *pb = apak_jniNewInstance("android/media/session/PlaybackState$Builder");
+            ApakJObject *state = NULL;
+            memset(a, 0, sizeof a);
+            a[0].l = ctx; a[1].l = newStr("test.session");
+            check(ms && call(ms, "<init>", "(Landroid/content/Context;Ljava/lang/String;)V", a, NULL) == 0,
+                  "MediaSession(Context, String) constructs", NULL);
+            memset(&r, 0, sizeof r);
+            if (ms && call(ms, "getSessionToken", "()Landroid/media/session/MediaSession$Token;", NULL, &r) == 0)
+                tok = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            if (ms && call(ms, "getSessionToken", "()Landroid/media/session/MediaSession$Token;", NULL, &r) == 0)
+                tok2 = (ApakJObject *)r.l;
+            check(tok && tok == tok2, "MediaSession.getSessionToken answers one stable token", NULL);
+            memset(a, 0, sizeof a);
+            a[0].z = 1;
+            check(ms && call(ms, "setActive", "(Z)V", a, NULL) == 0 && call(ms, "isActive", "()Z", NULL, &r) == 0 && r.z,
+                  "MediaSession.setActive/isActive keeps its active state", NULL);
+            memset(&r, 0, sizeof r);
+            if (ms && call(ms, "getController", "()Landroid/media/session/MediaController;", NULL, &r) == 0)
+                ctl = (ApakJObject *)r.l;
+            check(ctl != NULL, "MediaSession.getController answers a controller", NULL);
+            memset(&r, 0, sizeof r);
+            if (ctl && call(ctl, "getSessionToken", "()Landroid/media/session/MediaSession$Token;", NULL, &r) == 0)
+                ctok = (ApakJObject *)r.l;
+            check(ctok && ctok == tok, "MediaController carries the session's token", NULL);
+            memset(&r, 0, sizeof r);
+            if (ctl && call(ctl, "getTransportControls",
+                            "()Landroid/media/session/MediaController$TransportControls;", NULL, &r) == 0)
+                tr = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            if (ctl && call(ctl, "getTransportControls",
+                            "()Landroid/media/session/MediaController$TransportControls;", NULL, &r) == 0)
+                tr2 = (ApakJObject *)r.l;
+            check(tr && tr == tr2, "MediaController.getTransportControls is stable", NULL);
+            memset(&r, 0, sizeof r);
+            if (ctl && call(ctl, "getPlaybackState", "()Landroid/media/session/PlaybackState;", NULL, &r) == 0)
+                sm = (ApakJObject *)r.l;
+            check(sm != NULL, "MediaController.getPlaybackState answers an object", NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 3; a[1].j = 42; a[2].f = 1.5f;
+            check(pb && call(pb, "setState", "(IJF)Landroid/media/session/PlaybackState$Builder;", a, NULL) == 0,
+                  "PlaybackState.Builder.setState(int,long,float) works", NULL);
+            memset(a, 0, sizeof a);
+            a[0].j = 7;
+            check(pb && call(pb, "setActions", "(J)Landroid/media/session/PlaybackState$Builder;", a, NULL) == 0,
+                  "PlaybackState.Builder.setActions works", NULL);
+            memset(&r, 0, sizeof r);
+            if (pb && call(pb, "build", "()Landroid/media/session/PlaybackState;", NULL, &r) == 0)
+                state = (ApakJObject *)r.l;
+            check(state && call(state, "getState", "()I", NULL, &r) == 0 && r.i == 3 &&
+                      call(state, "getPosition", "()J", NULL, &r) == 0 && r.j == 42 &&
+                      call(state, "getPlaybackSpeed", "()F", NULL, &r) == 0 && r.f > 1.4f && r.f < 1.6f &&
+                      call(state, "getActions", "()J", NULL, &r) == 0 && r.j == 7,
+                  "PlaybackState returns the values its builder stored", NULL);
+        }
+    }
+
+    /* 17c. Markor's AssetManager.openFd/AssetFileDescriptor stream and
+     *      Audiobook's Charset.newDecoder/CharsetDecoder.decode path. */
+    {
+        char dir[1200], path[1300];
+        FILE *f;
+        ApakJObject *am = apak_jniNewInstance("android/content/res/AssetManager");
+        ApakJObject *afd = NULL, *ins = NULL, *rb = NULL;
+        ApakJValue a[2], r;
+#if !defined(_WIN32)
+        mkdir(root, 0777);
+#endif
+        snprintf(dir, sizeof dir, "%s/assets", root);
+#if !defined(_WIN32)
+        mkdir(dir, 0777);
+#endif
+        snprintf(path, sizeof path, "%s/probe.txt", dir);
+        f = fopen(path, "wb");
+        if (f) {
+            fwrite("asset", 1, 5, f);
+            fclose(f);
+        }
+        check(f != NULL, "a staged asset can be written for the check", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("probe.txt");
+        memset(&r, 0, sizeof r);
+        if (am && call(am, "openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", a, &r) == 0)
+            afd = (ApakJObject *)r.l;
+        check(afd && apak_jniIsInstance(afd, "android/content/res/AssetFileDescriptor"),
+              "AssetManager.openFd answers an AssetFileDescriptor", NULL);
+        memset(&r, 0, sizeof r);
+        check(afd && call(afd, "getLength", "()J", NULL, &r) == 0 && r.j == 5,
+              "AssetFileDescriptor.getLength answers the asset length", NULL);
+        memset(&r, 0, sizeof r);
+        if (afd && call(afd, "createInputStream", "()Ljava/io/FileInputStream;", NULL, &r) == 0)
+            ins = (ApakJObject *)r.l;
+        check(ins != NULL, "AssetFileDescriptor.createInputStream answers a stream", NULL);
+        rb = apak_jniNewArray('B', 5, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = rb;
+        memset(&r, 0, sizeof r);
+        if (ins && rb && call(ins, "read", "([B)I", a, &r) == 0) {
+            int32_t rlen = 0;
+            char ret = 0;
+            unsigned char *rd = (unsigned char *)apak_jniArrayData(rb, &rlen, &ret);
+            check(r.i == 5 && rd && rlen >= 5 && memcmp(rd, "asset", 5) == 0,
+                  "AssetFileDescriptor.createInputStream reads the asset bytes", NULL);
+        } else {
+            check(0, "AssetFileDescriptor.createInputStream reads the asset bytes", NULL);
+        }
+    }
+    {
+        ApakJObject *cs = NULL, *dec = NULL, *rep = NULL, *bb = NULL, *cb = NULL, *res = NULL;
+        ApakJObject *bytes = apak_jniNewArray('B', 3, NULL);
+        ApakJObject *chars = apak_jniNewArray('C', 4, NULL);
+        ApakJObject *bad = apak_jniNewArray('B', 3, NULL);
+        void *cea = FN(S_FindClass, FnFindClass)(g_env, "java/nio/charset/CodingErrorAction");
+        ApakJValue a[3], r;
+        int32_t blen = 0, xlen = 0;
+        char bty = 0, xty = 0;
+        unsigned char *bd = bytes ? (unsigned char *)apak_jniArrayData(bytes, &blen, &bty) : NULL;
+        unsigned char *xd = bad ? (unsigned char *)apak_jniArrayData(bad, &xlen, &xty) : NULL;
+        if (bd) { bd[0] = 'h'; bd[1] = 0xC3; bd[2] = 0xA9; }
+        if (xd) { xd[0] = 'a'; xd[1] = 0xFF; xd[2] = 'b'; }
+        rep = (ApakJObject *)staticObject(cea, "REPLACE", "Ljava/nio/charset/CodingErrorAction;");
+        memset(&r, 0, sizeof r);
+        check(rep && call(rep, "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)r.l), "REPLACE") == 0,
+              "CodingErrorAction.REPLACE exists and names itself", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("UTF-8");
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/nio/charset/Charset", "forName",
+                       "(Ljava/lang/String;)Ljava/nio/charset/Charset;", a, &r) == 0)
+            cs = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        if (cs && call(cs, "newDecoder", "()Ljava/nio/charset/CharsetDecoder;", NULL, &r) == 0)
+            dec = (ApakJObject *)r.l;
+        check(dec != NULL, "Charset.newDecoder answers a CharsetDecoder", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = rep;
+        memset(&r, 0, sizeof r);
+        check(dec && rep && call(dec, "onMalformedInput",
+                                 "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetDecoder;", a, &r) == 0 &&
+                  r.l == dec,
+              "CharsetDecoder.onMalformedInput returns the same decoder", NULL);
+        memset(&r, 0, sizeof r);
+        check(dec && rep && call(dec, "onUnmappableCharacter",
+                                 "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetDecoder;", a, &r) == 0 &&
+                  r.l == dec,
+              "CharsetDecoder.onUnmappableCharacter returns the same decoder", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = bytes;
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", a, &r) == 0)
+            bb = (ApakJObject *)r.l;
+        memset(a, 0, sizeof a);
+        a[0].l = chars; a[1].i = 0; a[2].i = 4;
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/nio/CharBuffer", "wrap", "([CII)Ljava/nio/CharBuffer;", a, &r) == 0)
+            cb = (ApakJObject *)r.l;
+        memset(a, 0, sizeof a);
+        a[0].l = bb; a[1].l = cb; a[2].z = 1;
+        memset(&r, 0, sizeof r);
+        if (dec && bb && cb && call(dec, "decode",
+                                    "(Ljava/nio/ByteBuffer;Ljava/nio/CharBuffer;Z)Ljava/nio/charset/CoderResult;",
+                                    a, &r) == 0)
+            res = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        {
+            int32_t clen = 0;
+            char cty = 0;
+            uint16_t *cd = chars ? (uint16_t *)apak_jniArrayData(chars, &clen, &cty) : NULL;
+            check(res && call(res, "isUnderflow", "()Z", NULL, &r) == 0 && r.z && cd && clen >= 2 &&
+                      cd[0] == 'h' && cd[1] == 0xE9,
+                  "CharsetDecoder.decode writes UTF-8 characters into the CharBuffer", NULL);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = bad;
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/nio/ByteBuffer", "wrap", "([B)Ljava/nio/ByteBuffer;", a, &r) == 0)
+            bb = (ApakJObject *)r.l;
+        memset(a, 0, sizeof a);
+        a[0].l = bb;
+        memset(&r, 0, sizeof r);
+        if (dec && bb && call(dec, "decode", "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", a, &r) == 0)
+            cb = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        check(cb && call(cb, "toString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)r.l), "a\xEF\xBF\xBD" "b") == 0,
+              "CharsetDecoder.decode replaces malformed input", NULL);
+    }
+
+    /* 17d. The remaining fresh-corpus gaps: BitSet byte decoding, the
+     *      accessibility action constants and ViewPager2 delegate, WeekFields,
+     *      Bundle int arrays, AccelerateInterpolator, Dialog features,
+     *      EmojiConsistency, View.getDisplay and logging handlers. */
+    {
+        ApakJObject *bytes = apak_jniNewArray('B', 1, NULL);
+        ApakJObject *bs = NULL, *out = NULL;
+        ApakJValue a[3], r;
+        int32_t alen = 0;
+        char aet = 0;
+        unsigned char *bd = bytes ? (unsigned char *)apak_jniArrayData(bytes, &alen, &aet) : NULL;
+        unsigned char *od;
+        if (bd && alen >= 1) bd[0] = 0x05;
+        memset(a, 0, sizeof a);
+        a[0].l = bytes;
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/util/BitSet", "valueOf", "([B)Ljava/util/BitSet;", a, &r) == 0)
+            bs = (ApakJObject *)r.l;
+        check(bs != NULL, "BitSet.valueOf(byte[]) answers a BitSet", NULL);
+        memset(&r, 0, sizeof r);
+        {
+            ApakJValue ga = {0}, gb = {0}, gc = {0};
+            int ok0 = bs && call(bs, "get", "(I)Z", &ga, &r) == 0;
+            int ok1 = 0, ok2 = 0;
+            ga.i = 0; memset(&r, 0, sizeof r); ok0 = bs && call(bs, "get", "(I)Z", &ga, &r) == 0 && r.z;
+            ga.i = 1; memset(&r, 0, sizeof r); ok1 = bs && call(bs, "get", "(I)Z", &ga, &r) == 0 && !r.z;
+            ga.i = 2; memset(&r, 0, sizeof r); ok2 = bs && call(bs, "get", "(I)Z", &ga, &r) == 0 && r.z;
+            check(ok0 && ok1 && ok2, "BitSet.get reads the bits from valueOf(byte[])", NULL);
+        }
+        memset(&r, 0, sizeof r);
+        if (bs && call(bs, "toByteArray", "()[B", NULL, &r) == 0) out = (ApakJObject *)r.l;
+        od = out ? (unsigned char *)apak_jniArrayData(out, &alen, &aet) : NULL;
+        check(od && alen == 1 && od[0] == 0x05, "BitSet.toByteArray restores the bytes", NULL);
+    }
+    {
+        void *aa = FN(S_FindClass, FnFindClass)(g_env,
+            "android/view/accessibility/AccessibilityNodeInfo$AccessibilityAction");
+        ApakJObject *show = (ApakJObject *)staticObject(aa, "ACTION_SHOW_ON_SCREEN",
+            "Landroid/view/accessibility/AccessibilityNodeInfo$AccessibilityAction;");
+        ApakJObject *act = apak_jniNewInstance(
+            "android/view/accessibility/AccessibilityNodeInfo$AccessibilityAction");
+        ApakJObject *label = newStr("Go"), *vp = apak_jniNewInstance("androidx/viewpager2/widget/ViewPager2");
+        ApakJObject *del = NULL;
+        ApakJValue a[2], r;
+        memset(&r, 0, sizeof r);
+        check(show && call(show, "getId", "()I", NULL, &r) == 0 && r.i == 16908342,
+              "AccessibilityAction.ACTION_SHOW_ON_SCREEN has its framework id", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 42; a[1].l = label;
+        memset(&r, 0, sizeof r);
+        check(act && label && call(act, "<init>", "(ILjava/lang/CharSequence;)V", a, NULL) == 0,
+              "AccessibilityAction(int, CharSequence) constructs", NULL);
+        memset(&r, 0, sizeof r);
+        check(act && call(act, "getId", "()I", NULL, &r) == 0 && r.i == 42,
+              "AccessibilityAction.getId returns the id", NULL);
+        memset(&r, 0, sizeof r);
+        if (vp && call(vp, "getAccessibilityDelegate", "()Landroid/view/View$AccessibilityDelegate;", NULL, &r) == 0)
+            del = (ApakJObject *)r.l;
+        check(del && apak_jniIsInstance(del, "android/view/View$AccessibilityDelegate"),
+              "ViewPager2.getAccessibilityDelegate answers a delegate", NULL);
+    }
+    {
+        ApakJObject *loc = apak_jniNewInstance("java/util/Locale");
+        ApakJObject *wf = NULL, *dow = NULL;
+        ApakJValue a[2], r;
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("en"); a[1].l = newStr("US");
+        if (loc) (void)call(loc, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = loc;
+        memset(&r, 0, sizeof r);
+        if (staticCall("java/time/temporal/WeekFields", "of", "(Ljava/util/Locale;)Ljava/time/temporal/WeekFields;", a, &r) == 0)
+            wf = (ApakJObject *)r.l;
+        check(wf != NULL, "WeekFields.of(Locale) answers WeekFields", NULL);
+        memset(&r, 0, sizeof r);
+        if (wf && call(wf, "getFirstDayOfWeek", "()Ljava/time/DayOfWeek;", NULL, &r) == 0)
+            dow = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        check(dow && call(dow, "getValue", "()I", NULL, &r) == 0 && r.i == 7,
+              "WeekFields.getFirstDayOfWeek answers Sunday for en_US", NULL);
+        memset(&r, 0, sizeof r);
+        check(wf && call(wf, "getMinimalDaysInFirstWeek", "()I", NULL, &r) == 0 && r.i == 1,
+              "WeekFields.getMinimalDaysInFirstWeek answers 1 for en_US", NULL);
+    }
+    {
+        ApakJObject *b = apak_jniNewInstance("android/os/Bundle");
+        ApakJObject *ints = apak_jniNewArray('I', 2, NULL);
+        ApakJObject *got = NULL;
+        ApakJValue a[2], r;
+        int32_t ilen = 0;
+        char iet = 0;
+        int32_t *id = ints ? (int32_t *)apak_jniArrayData(ints, &ilen, &iet) : NULL;
+        if (id && ilen >= 2) { id[0] = 3; id[1] = 7; }
+        if (b) (void)call(b, "<init>", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("nums"); a[1].l = ints;
+        if (b && ints) (void)call(b, "putIntArray", "(Ljava/lang/String;[I)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("nums");
+        memset(&r, 0, sizeof r);
+        if (b && call(b, "getIntArray", "(Ljava/lang/String;)[I", a, &r) == 0) got = (ApakJObject *)r.l;
+        {
+            int32_t glen = 0;
+            char get = 0;
+            int32_t *gd = got ? (int32_t *)apak_jniArrayData(got, &glen, &get) : NULL;
+            check(gd && glen == 2 && gd[0] == 3 && gd[1] == 7,
+                  "Bundle.putIntArray/getIntArray round-trips an int array", NULL);
+        }
+    }
+    {
+        ApakJObject *acc = apak_jniNewInstance("android/view/animation/AccelerateInterpolator");
+        ApakJObject *dlg = apak_jniNewInstance("android/app/AlertDialog");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].f = 1.0f;
+        if (acc) (void)call(acc, "<init>", "(F)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].f = 0.5f;
+        memset(&r, 0, sizeof r);
+        check(acc && call(acc, "getInterpolation", "(F)F", a, &r) == 0 && fabsf(r.f - 0.25f) < 0.0001f,
+              "AccelerateInterpolator(F) interpolates t squared", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        memset(&r, 0, sizeof r);
+        check(dlg && call(dlg, "requestWindowFeature", "(I)Z", a, &r) == 0 && r.z,
+              "Dialog.requestWindowFeature accepts a feature request", NULL);
+    }
+    {
+        ApakJObject *emoji = NULL, *view = apak_jniNewInstance("android/view/View"), *disp = NULL;
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        if (staticCall("android/text/EmojiConsistency", "getEmojiConsistencySet", "()Ljava/lang/Object;", NULL, &r) == 0)
+            emoji = (ApakJObject *)r.l;
+        check(emoji != NULL, "EmojiConsistency.getEmojiConsistencySet answers a set", NULL);
+        memset(&r, 0, sizeof r);
+        if (view && call(view, "getDisplay", "()Landroid/view/Display;", NULL, &r) == 0)
+            disp = (ApakJObject *)r.l;
+        check(disp && apak_jniIsInstance(disp, "android/view/Display"),
+              "View.getDisplay answers the runtime display", NULL);
+    }
+    {
+        ApakJObject *h = apak_jniNewInstance("java/util/logging/Handler");
+        ApakJObject *f = apak_jniNewInstance("java/util/logging/SimpleFormatter");
+        ApakJObject *rec = apak_jniNewInstance("java/util/logging/LogRecord");
+        ApakJObject *got = NULL, *msg = NULL;
+        ApakJValue a[2], r;
+        if (h) (void)call(h, "<init>", "()V", NULL, NULL);
+        if (f) (void)call(f, "<init>", "()V", NULL, NULL);
+        if (rec) (void)call(rec, "<init>", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = f;
+        if (h && f) (void)call(h, "setFormatter", "(Ljava/util/logging/Formatter;)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        if (h && call(h, "getFormatter", "()Ljava/util/logging/Formatter;", NULL, &r) == 0)
+            got = (ApakJObject *)r.l;
+        check(got == f && f != NULL, "Handler.setFormatter/getFormatter keeps the formatter", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("hello");
+        if (rec) (void)call(rec, "setMessage", "(Ljava/lang/String;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = rec;
+        memset(&r, 0, sizeof r);
+        if (f && rec && call(f, "formatMessage", "(Ljava/util/logging/LogRecord;)Ljava/lang/String;", a, &r) == 0)
+            msg = (ApakJObject *)r.l;
+        check(msg && strcmp(apak_jniStringUtf(msg), "hello") == 0,
+              "SimpleFormatter.formatMessage returns the record message", NULL);
+    }
+    {
+        ApakJObject *def = apak_jniNewInstance("java/util/zip/Deflater");
+        ApakJObject *baos = apak_jniNewInstance("java/io/ByteArrayOutputStream");
+        ApakJObject *dos = apak_jniNewInstance("java/util/zip/DeflaterOutputStream");
+        ApakJObject *in = apak_jniNewArray('B', 11, NULL);
+        ApakJObject *comp = NULL;
+        ApakJValue a[3], r;
+        int32_t clen = 0, backLen = 0;
+        char ct = 0, bt = 0;
+        unsigned char *id = in ? (unsigned char *)apak_jniArrayData(in, NULL, NULL) : NULL;
+        unsigned char *cd, *bd;
+        if (id) memcpy(id, "hello world", 11);
+        memset(a, 0, sizeof a);
+        a[0].i = 9;
+        if (def) (void)call(def, "<init>", "(I)V", a, NULL);
+        if (baos) (void)call(baos, "<init>", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = baos; a[1].l = def;
+        if (dos && baos && def) (void)call(dos, "<init>", "(Ljava/io/OutputStream;Ljava/util/zip/Deflater;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = in;
+        if (dos && in) (void)call(dos, "write", "([B)V", a, NULL);
+        if (dos) (void)call(dos, "finish", "()V", NULL, NULL);
+        memset(&r, 0, sizeof r);
+        if (baos && call(baos, "toByteArray", "()[B", NULL, &r) == 0) comp = (ApakJObject *)r.l;
+        cd = comp ? (unsigned char *)apak_jniArrayData(comp, &clen, &ct) : NULL;
+        check(cd && clen > 0, "DeflaterOutputStream compresses bytes through Deflater", NULL);
+        if (cd && clen > 0) {
+            ApakJObject *inf = apak_jniNewInstance("java/util/zip/Inflater");
+            ApakJObject *back = apak_jniNewArray('B', 11, NULL);
+            if (inf) (void)call(inf, "<init>", "()V", NULL, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = comp; a[1].i = 0; a[2].i = clen;
+            if (inf) (void)call(inf, "setInput", "([BII)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = back; a[1].i = 0; a[2].i = 11;
+            memset(&r, 0, sizeof r);
+            if (inf && back && call(inf, "inflate", "([BII)I", a, &r) == 0) backLen = r.i;
+            bd = back ? (unsigned char *)apak_jniArrayData(back, NULL, &bt) : NULL;
+            check(backLen == 11 && bd && memcmp(bd, "hello world", 11) == 0,
+                  "Inflater restores the DeflaterOutputStream bytes", NULL);
+            if (inf) (void)call(inf, "end", "()V", NULL, NULL);
+        }
+        if (def) (void)call(def, "end", "()V", NULL, NULL);
+    }
+    /* 17e. Follow-on corpus gaps: the panel mode, ConditionVariable, media
+     *     custom actions and the SQLite changes() scalar. */
+    {
+        ApakJObject *d = apak_jniNewInstance("android/view/Display");
+        ApakJObject *mode = NULL, *modes = NULL;
+        ApakJValue r;
+        int32_t dw = 0, dh = 0, ml = 0;
+        char mt = 0;
+        memset(&r, 0, sizeof r);
+        if (d && call(d, "getWidth", "()I", NULL, &r) == 0) dw = r.i;
+        memset(&r, 0, sizeof r);
+        if (d && call(d, "getHeight", "()I", NULL, &r) == 0) dh = r.i;
+        memset(&r, 0, sizeof r);
+        if (d && call(d, "getMode", "()Landroid/view/Display$Mode;", NULL, &r) == 0)
+            mode = (ApakJObject *)r.l;
+        check(mode != NULL, "Display.getMode answers a Mode", NULL);
+        memset(&r, 0, sizeof r);
+        check(mode && call(mode, "getPhysicalWidth", "()I", NULL, &r) == 0 && r.i == dw && dw > 0,
+              "Display.Mode.getPhysicalWidth matches the display width", NULL);
+        memset(&r, 0, sizeof r);
+        check(mode && call(mode, "getPhysicalHeight", "()I", NULL, &r) == 0 && r.i == dh && dh > 0,
+              "Display.Mode.getPhysicalHeight matches the display height", NULL);
+        memset(&r, 0, sizeof r);
+        check(mode && call(mode, "getRefreshRate", "()F", NULL, &r) == 0 && r.f > 0.0f,
+              "Display.Mode.getRefreshRate answers a positive rate", NULL);
+        memset(&r, 0, sizeof r);
+        if (d && call(d, "getSupportedModes", "()[Landroid/view/Display$Mode;", NULL, &r) == 0)
+            modes = (ApakJObject *)r.l;
+        check(modes && apak_jniArrayData(modes, &ml, &mt) != NULL && ml >= 1,
+              "Display.getSupportedModes includes the panel mode", NULL);
+        {
+            ApakJObject *built = apak_jniNewInstance("android/view/Display$Mode");
+            ApakJValue a[4];
+            memset(a, 0, sizeof a);
+            a[0].i = 7; a[1].i = 800; a[2].i = 480; a[3].f = 90.0f;
+            if (built) (void)call(built, "<init>", "(IIIF)V", a, NULL);
+            memset(&r, 0, sizeof r);
+            check(built && call(built, "getPhysicalWidth", "()I", NULL, &r) == 0 && r.i == 800,
+                  "Display.Mode(int,int,int,float) keeps its width", NULL);
+        }
+    }
+    {
+        ApakJObject *cv = apak_jniNewInstance("android/os/ConditionVariable");
+        ApakJObject *cvOpen = apak_jniNewInstance("android/os/ConditionVariable");
+        ApakJValue a[1], r;
+        if (cv) (void)call(cv, "<init>", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].z = 1;
+        if (cvOpen) (void)call(cvOpen, "<init>", "(Z)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].j = 5;
+        memset(&r, 0, sizeof r);
+        check(cv && call(cv, "block", "(J)Z", a, &r) == 0 && !r.z,
+              "ConditionVariable.block(timeout) waits while closed", NULL);
+        if (cv) (void)call(cv, "open", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].j = 5;
+        memset(&r, 0, sizeof r);
+        check(cv && call(cv, "block", "(J)Z", a, &r) == 0 && r.z,
+              "ConditionVariable.open releases block", NULL);
+        if (cv) (void)call(cv, "close", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].j = 0;
+        memset(&r, 0, sizeof r);
+        check(cv && call(cv, "block", "(J)Z", a, &r) == 0 && !r.z,
+              "ConditionVariable.close closes the gate", NULL);
+        memset(a, 0, sizeof a);
+        a[0].j = 5;
+        memset(&r, 0, sizeof r);
+        check(cvOpen && call(cvOpen, "block", "(J)Z", a, &r) == 0 && r.z,
+              "ConditionVariable(true) starts open", NULL);
+    }
+    {
+        ApakJObject *sp = apak_jniNewInstance("android/media/Spatializer");
+        ApakJObject *tm = apak_jniNewInstance("android/telephony/TelephonyManager");
+        ApakJObject *b = apak_jniNewInstance("android/media/session/PlaybackState$CustomAction$Builder");
+        ApakJObject *ca = NULL, *ret = NULL;
+        ApakJValue a[3], r;
+        memset(&r, 0, sizeof r);
+        check(sp && call(sp, "getImmersiveAudioLevel", "()I", NULL, &r) == 0 && r.i == 0,
+              "Spatializer.getImmersiveAudioLevel answers 0", NULL);
+        memset(&r, 0, sizeof r);
+        if (tm && call(tm, "getNetworkCountryIso", "()Ljava/lang/String;", NULL, &r) == 0)
+            ret = (ApakJObject *)r.l;
+        check(ret && strcmp(apak_jniStringUtf(ret), "") == 0,
+              "TelephonyManager.getNetworkCountryIso answers a string", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("act"); a[1].l = newStr("Label"); a[2].i = 42;
+        if (b) (void)call(b, "<init>", "(Ljava/lang/String;Ljava/lang/CharSequence;I)V", a, NULL);
+        memset(&r, 0, sizeof r);
+        if (b && call(b, "build", "()Landroid/media/session/PlaybackState$CustomAction;", NULL, &r) == 0)
+            ca = (ApakJObject *)r.l;
+        check(ca != NULL, "CustomAction.Builder.build answers a CustomAction", NULL);
+        memset(&r, 0, sizeof r);
+        ret = NULL;
+        if (ca && call(ca, "getAction", "()Ljava/lang/String;", NULL, &r) == 0)
+            ret = (ApakJObject *)r.l;
+        check(ret && strcmp(apak_jniStringUtf(ret), "act") == 0,
+              "CustomAction.getAction returns the action name", NULL);
+        memset(&r, 0, sizeof r);
+        check(ca && call(ca, "getIcon", "()I", NULL, &r) == 0 && r.i == 42,
+              "CustomAction.getIcon returns the icon id", NULL);
+        {
+            ApakJObject *pb = apak_jniNewInstance("android/media/session/PlaybackState$Builder");
+            memset(&r, 0, sizeof r);
+            if (pb) (void)call(pb, "<init>", "()V", NULL, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = ca;
+            memset(&r, 0, sizeof r);
+            check(pb && ca && call(pb, "addCustomAction", "(Landroid/media/session/PlaybackState$CustomAction;)Landroid/media/session/PlaybackState$Builder;", a, &r) == 0 && r.l == pb,
+                  "PlaybackState.Builder.addCustomAction returns itself", NULL);
+        }
+    }
+    {
+        ApakJObject *ctx = apak_jniNewInstance("android/content/Context");
+        ApakJObject *db = NULL, *cur = NULL, *cv = NULL;
+        ApakJValue a[4], ai, r;
+        int count = -1;
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("scalar-test.db"); a[1].i = 0; a[2].l = NULL;
+        memset(&r, 0, sizeof r);
+        if (ctx && call(ctx, "openOrCreateDatabase",
+                        "(Ljava/lang/String;ILandroid/database/sqlite/SQLiteDatabase$CursorFactory;)Landroid/database/sqlite/SQLiteDatabase;",
+                        a, &r) == 0 && r.l) {
+            db = (ApakJObject *)r.l;
+            apak_jniRetain(db);
+        }
+        if (db) {
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("CREATE TABLE IF NOT EXISTS scalar_t (x TEXT)");
+            (void)call(db, "execSQL", "(Ljava/lang/String;)V", a, NULL);
+            cv = apak_jniNewInstance("android/content/ContentValues");
+            cvPut(cv, "x", "one");
+            (void)dbInsert(db, "scalar_t", cv);
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = NULL;
+        a[1].l = newStr("SELECT changes()");
+        a[2].l = NULL;
+        a[3].l = NULL;
+        memset(&r, 0, sizeof r);
+        if (db && call(db, "rawQueryWithFactory",
+                       "(Landroid/database/sqlite/SQLiteDatabase$CursorFactory;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;",
+                       a, &r) == 0 && r.l)
+            cur = (ApakJObject *)r.l;
+        check(cur != NULL, "rawQueryWithFactory answers SELECT changes()", NULL);
+        if (cur) {
+            memset(&r, 0, sizeof r);
+            (void)call(cur, "moveToFirst", "()Z", NULL, &r);
+            memset(&ai, 0, sizeof ai);
+            memset(&r, 0, sizeof r);
+            if (call(cur, "getInt", "(I)I", &ai, &r) == 0) count = r.i;
+        }
+        check(cur && count == 1, "SELECT changes() answers the inserted row count", NULL);
+    }
+
+    /* 17f. Fresh corpus gaps: Intent.parseIntent, Resources.parseBundleExtra,
+     *      Process.myUserHandle, LauncherApps.getApplicationInfo,
+     *      Character.codePointCount and CharBuffer.allocate. */
+    {
+        ApakJObject *attr = apak_jniNewInstance("com/example/utility/TestAttrSet");
+        ApakJObject *bundle = apak_jniNewInstance("android/os/Bundle");
+        ApakJObject *res = apak_jniNewInstance("android/content/res/Resources");
+        ApakJObject *intent = NULL, *val = NULL, *uh = NULL, *la = NULL;
+        ApakJValue a[3], r;
+        if (bundle) call(bundle, "<init>", "()V", NULL, NULL);
+        t_attrCount = 0;
+        t_attrSet("name", "greeting");
+        t_attrSet("value", "hello");
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("extra"); a[1].l = attr; a[2].l = bundle;
+        if (res && attr && bundle)
+            (void)call(res, "parseBundleExtra",
+                       "(Ljava/lang/String;Landroid/util/AttributeSet;Landroid/os/Bundle;)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("greeting");
+        memset(&r, 0, sizeof r);
+        if (bundle && call(bundle, "getString", "(Ljava/lang/String;)Ljava/lang/String;", a, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(val && strcmp(apak_jniStringUtf(val), "hello") == 0,
+              "Resources.parseBundleExtra stores the extra value in the bundle", NULL);
+        t_attrCount = 0;
+        t_attrSet("action", "com.example.utility.ACTION");
+        t_attrSet("data", "content://com.example/item/3");
+        t_attrSet("mimeType", "text/plain");
+        t_attrSet("targetPackage", "com.example.other");
+        t_attrSet("targetClass", "com.example.other.Target");
+        {
+            memset(a, 0, sizeof a);
+            a[0].l = res; a[1].l = attr; a[2].l = attr;
+            memset(&r, 0, sizeof r);
+            if (attr && staticCall("android/content/Intent", "parseIntent",
+                                   "(Landroid/content/res/Resources;Lorg/xmlpull/v1/XmlPullParser;Landroid/util/AttributeSet;)Landroid/content/Intent;",
+                                   a, &r) == 0 && r.l)
+                intent = (ApakJObject *)r.l;
+        }
+        check(intent != NULL, "Intent.parseIntent answers an Intent", NULL);
+        val = NULL;
+        memset(&r, 0, sizeof r);
+        if (intent && call(intent, "getAction", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(val && strcmp(apak_jniStringUtf(val), "com.example.utility.ACTION") == 0,
+              "Intent.parseIntent reads the action attribute", NULL);
+        val = NULL;
+        memset(&r, 0, sizeof r);
+        if (intent && call(intent, "getDataString", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(val && strcmp(apak_jniStringUtf(val), "content://com.example/item/3") == 0,
+              "Intent.parseIntent reads the data attribute", NULL);
+        val = NULL;
+        memset(&r, 0, sizeof r);
+        if (intent && call(intent, "getType", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(val && strcmp(apak_jniStringUtf(val), "text/plain") == 0,
+              "Intent.parseIntent reads the mimeType attribute", NULL);
+        val = NULL;
+        memset(&r, 0, sizeof r);
+        if (intent && call(intent, "getClassName", "()Ljava/lang/String;", NULL, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(val && strcmp(apak_jniStringUtf(val), "com.example.other.Target") == 0,
+              "Intent.parseIntent reads the target component", NULL);
+        {
+            ApakJValue ba[3];
+            int cp = -1;
+            memset(ba, 0, sizeof ba);
+            ba[0].l = newStr("a\xf0\x9f\x98\x80" "b");
+            ba[1].i = 0;
+            ba[2].i = 4;
+            memset(&r, 0, sizeof r);
+            if (ba[0].l && staticCall("java/lang/Character", "codePointCount",
+                                      "(Ljava/lang/CharSequence;II)I", ba, &r) == 0)
+                cp = r.i;
+            check(cp == 3, "Character.codePointCount counts a surrogate pair as one code point", NULL);
+            memset(ba, 0, sizeof ba);
+            memset(&r, 0, sizeof r);
+            ba[0].l = newStr("a\xf0\x9f\x98\x80" "b");
+            ba[1].i = 1;
+            if (ba[0].l && staticCall("java/lang/Character", "codePointAt",
+                                      "(Ljava/lang/CharSequence;I)I", ba, &r) == 0 &&
+                r.i == 0x1F600)
+                cp = 1;
+            else
+                cp = -1;
+            check(cp == 1, "Character.codePointAt reads a surrogate pair from a CharSequence", NULL);
+        }
+        {
+            ApakJValue ca[1], cr;
+            ApakJObject *cb = NULL;
+            memset(ca, 0, sizeof ca);
+            ca[0].i = 4;
+            memset(&cr, 0, sizeof cr);
+            if (staticCall("java/nio/CharBuffer", "allocate", "(I)Ljava/nio/CharBuffer;", ca, &cr) == 0 && cr.l)
+                cb = (ApakJObject *)cr.l;
+            check(cb != NULL, "CharBuffer.allocate answers a CharBuffer", NULL);
+            memset(&cr, 0, sizeof cr);
+            check(cb && call(cb, "capacity", "()I", NULL, &cr) == 0 && cr.i == 4,
+                  "CharBuffer.allocate sets the capacity", NULL);
+            memset(&cr, 0, sizeof cr);
+            check(cb && call(cb, "remaining", "()I", NULL, &cr) == 0 && cr.i == 4,
+                  "CharBuffer.allocate starts empty and writable", NULL);
+            {
+                ApakJObject *ca2 = apak_jniNewArray('C', 3, NULL);
+                ApakJValue pa[1], pr;
+                int32_t clen = 0;
+                uint16_t *cd = ca2 ? (uint16_t *)apak_jniArrayData(ca2, &clen, NULL) : NULL;
+                if (cd && clen >= 3) { cd[0] = 'a'; cd[1] = 'b'; cd[2] = 'c'; }
+                memset(pa, 0, sizeof pa);
+                pa[0].l = ca2;
+                memset(&pr, 0, sizeof pr);
+                check(cb && ca2 && call(cb, "put", "([C)Ljava/nio/CharBuffer;", pa, &pr) == 0 &&
+                          pr.l == cb,
+                      "CharBuffer.put(char[]) writes into the buffer", NULL);
+                memset(&pr, 0, sizeof pr);
+                if (cb) (void)call(cb, "flip", "()Ljava/nio/Buffer;", NULL, &pr);
+                memset(&pr, 0, sizeof pr);
+                if (cb && call(cb, "toString", "()Ljava/lang/String;", NULL, &pr) == 0 && pr.l)
+                    val = (ApakJObject *)pr.l;
+                check(val && strcmp(apak_jniStringUtf(val), "abc") == 0,
+                      "CharBuffer.put(char[]) makes the characters readable as text", NULL);
+            }
+        }
+        memset(&r, 0, sizeof r);
+        if (staticCall("android/os/Process", "myUserHandle", "()Landroid/os/UserHandle;", NULL, &r) == 0 && r.l)
+            uh = (ApakJObject *)r.l;
+        check(uh != NULL, "Process.myUserHandle answers a UserHandle", NULL);
+        la = apak_jniNewInstance("android/content/pm/LauncherApps");
+        memset(a, 0, sizeof a);
+        a[0].l = newStr("com.example.utility"); a[1].i = 0; a[2].l = uh;
+        memset(&r, 0, sizeof r);
+        if (la && call(la, "getApplicationInfo",
+                       "(Ljava/lang/String;ILandroid/os/UserHandle;)Landroid/content/pm/ApplicationInfo;",
+                       a, &r) == 0 && r.l)
+            val = (ApakJObject *)r.l;
+        check(la && val && apak_jniIsInstance(val, "android/content/pm/ApplicationInfo"),
+              "LauncherApps.getApplicationInfo answers an ApplicationInfo", NULL);
+    }
+
+    /* 17g. A missing FileInputStream is FileNotFoundException, not an empty
+     *      stream; Audiobook's preferences reader depends on this. */
+    {
+        ApakJObject *fis = apak_jniNewInstance("java/io/FileInputStream");
+        ApakJValue fa[1], fr;
+        char missing[1300];
+        int threw;
+        snprintf(missing, sizeof missing, "%s/no-such-input-file.bin", root);
+        memset(fa, 0, sizeof fa);
+        memset(&fr, 0, sizeof fr);
+        fa[0].l = newStr(missing);
+        if (fis) (void)call(fis, "<init>", "(Ljava/lang/String;)V", fa, &fr);
+        threw = FN(S_ExceptionCheck, FnExceptionCheck)(g_env);
+        FN(S_ExceptionClear, FnExceptionClear)(g_env);
+        check(threw != 0, "FileInputStream(String) on a missing file throws FileNotFoundException", NULL);
+        {
+            ApakJObject *missingFile = apak_jniNewInstance("java/io/File");
+            ApakJObject *fisFile = apak_jniNewInstance("java/io/FileInputStream");
+            ApakJValue ma[1], mr;
+            snprintf(missing, sizeof missing, "%s/audiobookshelf/preferences.json", root);
+            memset(ma, 0, sizeof ma); memset(&mr, 0, sizeof mr);
+            ma[0].l = newStr(missing);
+            if (missingFile) (void)call(missingFile, "<init>", "(Ljava/lang/String;)V", ma, &mr);
+            memset(ma, 0, sizeof ma); memset(&mr, 0, sizeof mr);
+            ma[0].l = missingFile;
+            if (fisFile && missingFile) (void)call(fisFile, "<init>", "(Ljava/io/File;)V", ma, &mr);
+            threw = FN(S_ExceptionCheck, FnExceptionCheck)(g_env);
+            FN(S_ExceptionClear, FnExceptionClear)(g_env);
+            check(fisFile && missingFile && threw != 0,
+                  "FileInputStream(File) on a missing preferences.json throws FileNotFoundException", NULL);
+        }
+        {
+            char existing[1300];
+            ApakJObject *fisEmpty = apak_jniNewInstance("java/io/FileInputStream");
+            FILE *ef;
+            snprintf(existing, sizeof existing, "%s/empty-preferences.json", root);
+            ef = fopen(existing, "wb");
+            if (ef) fclose(ef);
+            memset(fa, 0, sizeof fa); memset(&fr, 0, sizeof fr);
+            fa[0].l = newStr(existing);
+            if (fisEmpty) (void)call(fisEmpty, "<init>", "(Ljava/lang/String;)V", fa, &fr);
+            threw = FN(S_ExceptionCheck, FnExceptionCheck)(g_env);
+            if (threw) FN(S_ExceptionClear, FnExceptionClear)(g_env);
+            check(fisEmpty && threw == 0,
+                  "FileInputStream opens an existing empty preferences file", NULL);
+            memset(&fr, 0, sizeof fr);
+            if (fisEmpty) (void)call(fisEmpty, "read", "()I", NULL, &fr);
+            check(fisEmpty && threw == 0 && (int)fr.i == -1,
+                  "an existing empty preferences file reads EOF", NULL);
+            if (fisEmpty) (void)call(fisEmpty, "close", "()V", NULL, &fr);
+            remove(existing);
+        }
+        {
+            ApakJObject *cr = apak_jniNewInstance("android/content/ContentResolver");
+            ApakJObject *list = NULL;
+            memset(&fr, 0, sizeof fr);
+            if (cr && call(cr, "getPersistedUriPermissions", "()Ljava/util/List;", NULL, &fr) == 0 && fr.l)
+                list = (ApakJObject *)fr.l;
+            memset(&fr, 0, sizeof fr);
+            check(list && call(list, "isEmpty", "()Z", NULL, &fr) == 0 && fr.z == 1,
+                  "ContentResolver.getPersistedUriPermissions answers an empty list", NULL);
+        }
     }
 
     /* 18. Nothing above may be left as a gap in the compatibility report: it

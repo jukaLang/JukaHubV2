@@ -574,7 +574,13 @@ func chatSceneArea(config *Config) sdl.Rect {
 	if config != nil && currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
 		for _, elem := range config.Scenes[currentSceneIndex].Elements {
 			if elem.Type == "chat" {
-				return sdl.Rect{X: elem.X, Y: elem.Y, W: getElementWidth(elem, 1232), H: getElementHeight(elem, 584)}
+				area := sdl.Rect{X: elem.X, Y: elem.Y, W: getElementWidth(elem, 1232), H: getElementHeight(elem, 584)}
+				// Keep the composer above the shared footer even when the
+				// configured chat rect reaches past it.
+				if area.Y+area.H > screenHeight-footerBarHeight()-8 {
+					area.H = screenHeight - footerBarHeight() - 8 - area.Y
+				}
+				return area
 			}
 		}
 	}

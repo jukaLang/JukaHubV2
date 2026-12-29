@@ -326,22 +326,40 @@ func wineTreeInstalled(spec wineTarballSpec) bool {
 	if !wineReadJSON(filepath.Join(dir, wineTreeMarkerName), &marker) || !strings.EqualFold(marker.SHA256, spec.SHA256) {
 		return false
 	}
-	return regularFile(filepath.Join(dir, "bin", "wine")) && regularFile(filepath.Join(dir, "bin", "wineserver"))
+	return wineTreeCoreProblem(dir) == ""
+}
+
+// wineTreeCoreProblem says which core file an unpacked Wine lacks, "" when it
+// has what a launch needs. The loader needs ntdll and kernel32; without them
+// Wine exits with "could not load kernel32.dll, status c0000135".
+func wineTreeCoreProblem(tree string) string {
+	for _, name := range []string{"bin/wine", "bin/wineserver"} {
+		if !regularFile(filepath.Join(tree, filepath.FromSlash(name))) {
+			return "the Wine archive has no " + name
+		}
+	}
+	if info, err := os.Stat(filepath.Join(tree, "lib", "wine")); err != nil || !info.IsDir() {
+		return "the Wine archive has no lib/wine"
+	}
+	for _, name := range []string{
+		"lib/wine/x86_64-unix/ntdll.so",
+		"lib/wine/x86_64-windows/ntdll.dll",
+		"lib/wine/x86_64-windows/kernel32.dll",
+	} {
+		if !regularFile(filepath.Join(tree, filepath.FromSlash(name))) {
+			return "the Wine archive has no " + name
+		}
+	}
+	return ""
 }
 
 // wineTreeProblem says what an unpacked Wine lacks, "" when it has what a
 // launch needs.
 func wineTreeProblem(tree string) string {
+	if problem := wineTreeCoreProblem(tree); problem != "" {
+		return problem
+	}
 	wine := filepath.Join(tree, "bin", "wine")
-	if !regularFile(wine) {
-		return "the Wine archive has no bin/wine"
-	}
-	if !regularFile(filepath.Join(tree, "bin", "wineserver")) {
-		return "the Wine archive has no bin/wineserver"
-	}
-	if info, err := os.Stat(filepath.Join(tree, "lib", "wine")); err != nil || !info.IsDir() {
-		return "the Wine archive has no lib/wine"
-	}
 	if class, machine, ok := elfArchOfFile(wine); !ok || class != elf.ELFCLASS64 || machine != elf.EM_X86_64 {
 		return "the Wine archive's bin/wine is not an x86-64 program"
 	}

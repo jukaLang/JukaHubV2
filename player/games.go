@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -101,7 +102,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 	smallFont, _ := getCachedFont(config, "small")
 
 	// Title
-	title := "[G] Games"
+	title := "Games"
 	tw, _, _ := measureUIText(titleFont, title)
 	drawText(renderer, titleFont, title, (screenWidth-int32(tw))/2, 40, getAccentColor(config), textAlignLeft)
 
@@ -161,10 +162,14 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 			strokeRoundedRect(renderer, cx, cy, cardW, cardH, 12, 2, getAccentColor(config))
 		}
 
-		// Icon
+		// Icon: the card's fallback mark, without the placeholder brackets
+		// the menu entries carry it in.
 		if titleFont != nil && !covered {
 			iconFont, _ := getCachedFont(config, "large")
-			drawText(renderer, iconFont, g.icon, cx+20, cy+20, ColorTextPrimary(), textAlignLeft)
+			icon := strings.Trim(strings.TrimSpace(g.icon), "[]")
+			if icon != "" {
+				drawText(renderer, iconFont, icon, cx+20, cy+20, ColorTextPrimary(), textAlignLeft)
+			}
 		}
 
 		// Name

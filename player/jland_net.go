@@ -279,6 +279,13 @@ func jlandInReachOf(x, y float64, tx, ty int) bool {
 	return dx*dx+dy*dy <= jlandReach*jlandReach
 }
 
+// jlandInBuildReachOf is the same test with the longer building reach.
+func jlandInBuildReachOf(x, y float64, tx, ty int) bool {
+	dx := float64(tx) + 0.5 - x
+	dy := float64(ty) + 0.5 - (y - jlandPlayerH/2)
+	return dx*dx+dy*dy <= jlandBuildReach*jlandBuildReach
+}
+
 // jlandNetTile reads a tile from the network: a real tile, not air (which is a
 // break) and never bedrock, which no one may place.
 func jlandNetTile(t int) (jlandTile, bool) {

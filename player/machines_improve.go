@@ -237,13 +237,13 @@ const (
 )
 
 type machinesWireBody struct {
-	Shape  string  `json:"shape"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	W      float64 `json:"w"`
-	H      float64 `json:"h"`
-	R      float64 `json:"r"`
-	Angle  float64 `json:"angle"`
+	Shape    string  `json:"shape"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	W        float64 `json:"w"`
+	H        float64 `json:"h"`
+	R        float64 `json:"r"`
+	Angle    float64 `json:"angle"`
 	Pinned   bool    `json:"pinned"`
 	Color    string  `json:"color"`
 	Material int     `json:"material,omitempty"`
@@ -257,27 +257,27 @@ type machinesWireJoint struct {
 }
 
 type machinesWireScene struct {
-	Version     int                `json:"version"`
-	Bodies      []machinesWireBody `json:"bodies"`
-	Joints      []machinesWireJoint `json:"joints,omitempty"`
-	Preset      string             `json:"preset,omitempty"`
-	HasSettings bool               `json:"hasSettings,omitempty"`
-	Gravity     float64            `json:"gravity"`
-	GravityDir  int                `json:"gravityDir"`
-	Bounce      float64            `json:"bounce"`
-	Friction    float64            `json:"friction"`
-	Drag        float64            `json:"drag"`
-	Wind        float64            `json:"wind"`
-	TimeScale   float64            `json:"timeScale"`
-	SpawnMode   int                `json:"spawnMode"`
-	SpawnSize   int                `json:"spawnSize"`
-	LinkMode    int                `json:"linkMode"`
-	ShowGrid      bool               `json:"showGrid"`
-	ShowVectors   bool               `json:"showVectors"`
-	ShowTrails    bool               `json:"showTrails"`
-	ShowSparks    *bool              `json:"showSparks,omitempty"`
-	FieldMode     int                `json:"fieldMode,omitempty"`
-	SpawnMaterial int                `json:"spawnMaterial,omitempty"`
+	Version       int                 `json:"version"`
+	Bodies        []machinesWireBody  `json:"bodies"`
+	Joints        []machinesWireJoint `json:"joints,omitempty"`
+	Preset        string              `json:"preset,omitempty"`
+	HasSettings   bool                `json:"hasSettings,omitempty"`
+	Gravity       float64             `json:"gravity"`
+	GravityDir    int                 `json:"gravityDir"`
+	Bounce        float64             `json:"bounce"`
+	Friction      float64             `json:"friction"`
+	Drag          float64             `json:"drag"`
+	Wind          float64             `json:"wind"`
+	TimeScale     float64             `json:"timeScale"`
+	SpawnMode     int                 `json:"spawnMode"`
+	SpawnSize     int                 `json:"spawnSize"`
+	LinkMode      int                 `json:"linkMode"`
+	ShowGrid      bool                `json:"showGrid"`
+	ShowVectors   bool                `json:"showVectors"`
+	ShowTrails    bool                `json:"showTrails"`
+	ShowSparks    *bool               `json:"showSparks,omitempty"`
+	FieldMode     int                 `json:"fieldMode,omitempty"`
+	SpawnMaterial int                 `json:"spawnMaterial,omitempty"`
 }
 
 func machinesColorHex(c sdl.Color) string {
@@ -288,20 +288,20 @@ func machinesColorHex(c sdl.Color) string {
 func machinesEncodeScene() []byte {
 	sparks := machinesShowSparks
 	wire := machinesWireScene{
-		Version:     machinesSceneVersion,
-		Preset:      machinesPresetLabel(),
-		HasSettings: true,
-		Bodies:      make([]machinesWireBody, 0, len(machinesBodies)),
-		Gravity:     machinesGravity,
-		GravityDir:  machinesGravityDir,
-		Bounce:      machinesRest,
-		Friction:    machinesFriction,
-		Drag:        machinesDrag,
-		Wind:        machinesWind,
-		TimeScale:   machinesTimeScale,
-		SpawnMode:   machinesSpawnMode,
-		SpawnSize:   machinesSpawnSize,
-		LinkMode:    machinesLinkMode,
+		Version:       machinesSceneVersion,
+		Preset:        machinesPresetLabel(),
+		HasSettings:   true,
+		Bodies:        make([]machinesWireBody, 0, len(machinesBodies)),
+		Gravity:       machinesGravity,
+		GravityDir:    machinesGravityDir,
+		Bounce:        machinesRest,
+		Friction:      machinesFriction,
+		Drag:          machinesDrag,
+		Wind:          machinesWind,
+		TimeScale:     machinesTimeScale,
+		SpawnMode:     machinesSpawnMode,
+		SpawnSize:     machinesSpawnSize,
+		LinkMode:      machinesLinkMode,
 		ShowGrid:      machinesShowGrid,
 		ShowVectors:   machinesShowVectors,
 		ShowTrails:    machinesShowTrails,
@@ -391,13 +391,13 @@ func machinesDecodeScene(data []byte) (machinesWireScene, bool) {
 	}
 	wire.Joints = joints
 	wire.Gravity = clamp(finite(wire.Gravity), 0, 1.2)
-	wire.GravityDir = ((wire.GravityDir%4) + 4) % 4
+	wire.GravityDir = ((wire.GravityDir % 4) + 4) % 4
 	wire.Bounce = clamp(finite(wire.Bounce), 0, 1)
 	wire.Friction = clamp(finite(wire.Friction), 0, 1)
 	wire.Drag = clamp(finite(wire.Drag), 0, 0.25)
 	wire.Wind = clamp(finite(wire.Wind), -0.6, 0.6)
 	wire.TimeScale = clamp(finite(wire.TimeScale), 0.25, 2)
-	wire.SpawnMode = ((wire.SpawnMode%3) + 3) % 3
+	wire.SpawnMode = ((wire.SpawnMode % 3) + 3) % 3
 	wire.SpawnSize = clampInt(wire.SpawnSize, 0, 2)
 	wire.LinkMode = clampInt(wire.LinkMode, 0, 1)
 	wire.FieldMode = machinesClampFieldMode(wire.FieldMode)

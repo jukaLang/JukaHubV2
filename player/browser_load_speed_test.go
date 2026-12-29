@@ -179,11 +179,6 @@ func TestBrowserPrefetchScriptsStopWithPass(t *testing.T) {
 	firstStarted := make(chan struct{})
 	var canceled atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = fmt.Fprint(w, `<html><body>`+strings.Repeat(`<script src="/slow.js"></script>`, 0))
-			return
-		}
 		mu.Lock()
 		started[r.URL.Path] = true
 		mu.Unlock()

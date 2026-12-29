@@ -683,6 +683,108 @@ draws 432 frames without the RecyclerView NPE; Audiobook's Application.onCreate
 completes and MainActivity draws 307 frames. `jniservices_test` has 466 PASS
 checks (section 17 adds 4 checks). No handheld run was made.
 
+Round sixty-six fills in Base64, copy options, logging, Instant, CertificateFactory
+and the MediaSession/MediaController stubs. `android.util.Base64` now has real
+`encode`/`encodeToString`/`decode` overloads with `DEFAULT`, `NO_PADDING`,
+`NO_WRAP`, `CRLF` and `URL_SAFE` handling, including byte-array decoding.
+`StandardCopyOption` and `LinkOption` constants answer their enum names.
+`Logger.getLogger` and `LogManager.getLogger` share one cached Logger per name,
+with `addLogger` and `getLoggerNames` using the same cache. `Instant.now()` uses
+the millisecond wall clock, so `toEpochMilli()` is a real value. `CertificateFactory`
+keeps its type, reads certificate bytes into `Certificate.getEncoded()`, returns
+a list for `generateCertificates`, a `CertPath` for `generateCertPath`, and a
+named `AndroidRT` provider. `MediaSession` keeps a stable token and active flag;
+its controller carries the same token, returns stable transport/playback-state
+objects, and `PlaybackState.Builder` now stores state, position, speed, actions,
+buffered position and active queue that its getters return. `jniservices_test`
+has 491 PASS checks (section 17b adds 25 checks). No handheld run was made.
+
+Round sixty-seven adds asset descriptors and charset decoding. `AssetManager.open`
+and `openFd` read `assets/<name>` from the staged root first, then from the APK
+zip; `AssetFileDescriptor` reports its length and returns a stream with the
+asset bytes, and a missing asset throws `FileNotFoundException`. This removes
+the `DeviceProfileWriter.openStreamFromAssets` null receiver in Markor.
+`Charset.newDecoder()` and `CharsetDecoder` support UTF-8, ISO-8859-1, US-ASCII
+and UTF-16 decoding with `CodingErrorAction.REPORT/IGNORE/REPLACE`, partial
+input underflow, output overflow and `CoderResult`; `ByteBuffer.wrap(byte[])`
+shares its Java array and `CharBuffer.wrap(char[],int,int)` has a working
+`slice`/`position`/`limit` view. This removes the `onMalformedInput` null
+receiver in Audiobook. `jniservices_test` has 502 PASS checks (section 17c adds
+11 checks). Markor draws 454 frames without the `DeviceProfileWriter` failure
+and reports `BitSet.valueOf` as its next gap; Audiobook draws 406 frames
+without the charset failure and reports only `ConditionVariable.block/open`.
+No handheld run.
+
+Round sixty-eight closes the largest gaps from fresh corpus logs. `BitSet`
+adds `valueOf`/`toByteArray`/`toLongArray`; `AccessibilityNodeInfo` actions
+and `ViewPager2.getAccessibilityDelegate` are implemented; `WeekFields`,
+`Bundle` int arrays, `AccelerateInterpolator(float)`, `Dialog.requestWindowFeature`,
+`EmojiConsistency` and `View.getDisplay` are covered; and `java.util.logging`
+`Handler`/`Formatter`/`SimpleFormatter`/`LogRecord` store and format records.
+`Deflater` and `DeflaterOutputStream` use the host zlib bridge for deflate
+streams and `Deflater` constants. `jniservices_test` has 521 PASS checks
+(section 17d adds 19 checks). Gallery, keyboard and Fossify Clock draw 459-467
+frames with 0 unimplemented members; Markor draws 452 frames with 0
+unimplemented members and 0 exceptions. libretorrent draws 432 frames with 0
+unimplemented members, tasks reports only `Intent.parseIntent`, and KDE Connect
+reports only `getLocalSavedStateRegistryOwner`. fr.neamar.kiss did not finish
+within 8 s, so no report is available. No handheld run.
+
+Round sixty-nine fixes the next null receivers and media gaps. `Display.getMode()`
+and `getSupportedModes()` return a real panel `Display$Mode` with its getters,
+which removes the music player's `getPhysicalWidth` null receiver.
+`android.os.ConditionVariable` implements blocking and opening across threads,
+which closes Audiobook's two called members. The media batch adds
+`Spatializer.getImmersiveAudioLevel`, `TelephonyManager.getNetworkCountryIso`,
+`PlaybackState.CustomAction` and its `Builder` plus `addCustomAction`. SQLite
+now answers `SELECT changes()`, `total_changes()` and `last_insert_rowid()` as a
+one-row cursor and tracks row counts, which removes Fossify Notes'
+`rawQueryWithFactory` failure. `jniservices_test` has 539 PASS checks (section
+17e adds 18 checks). The music player draws 447 frames with 0 unimplemented
+members, Audiobook draws 328 frames with 0 unimplemented members, and Fossify
+Notes draws 452 frames with 0 unimplemented members. No handheld run.
+
+Round seventy closes fresh Tasks and KISS gaps. `Intent.parseIntent` reads the
+intent action, data, MIME type, target component and nested extras, and `Intent`
+keeps its data and type values. `Resources.parseBundleExtra` stores parsed extra
+values in a bundle. `Process.myUserHandle` and
+`LauncherApps.getApplicationInfo` answer real objects. `Character.codePointCount`,
+`Character.codePointAt`, `CharBuffer.allocate` and `CharBuffer.put(char[])`
+cover the KISS text and buffer calls. `jniservices_test` has 554 PASS checks
+(section 17f adds 15 checks). Tasks draws 374 frames with 0 unimplemented
+members. KISS does not finish within 10 s, so no report is available; its log
+passes the new calls and shows `Character.getType(int)` as the next gap. No
+handheld run.
+
+Round seventy-one fixes Audiobook's preferences corruption errors.
+`FileInputStream` now throws `FileNotFoundException` for a missing or unreadable
+file instead of returning an empty stream, so Audiobook falls back to its
+missing-file path instead of parsing empty JSON. `ContentResolver` also answers
+an empty persisted-URI permission list instead of null. `jniservices_test` has
+556 PASS checks (section 17g adds 2 checks). Audiobook draws 340 frames with 0
+unimplemented members, no uncaught exceptions and no preferences errors. No
+handheld run.
+
+Round seventy-two fixes the DEX VM's overlapping wide moves. Joda's
+`DateTimeFormatter.printTo` does `move-wide v2, v1`, and the old copy order
+overwrote the source high word before reading it, so both halves became the low
+32 bits of the date's millisecond instant. That made Fossify Calendar fail in
+`DateTimeFormatter.parseDateTime` with `Invalid format`. All three wide-move
+opcodes now copy both halves atomically. `dexvm_test` has 315 PASS checks
+(including `overlapWide`), `jniservices_test` has 556, and Calendar draws 401
+frames with 0 unimplemented members and no `Invalid format` exception. No
+handheld run.
+
+Round seventy-three locks Audiobook's preferences startup guard with a
+smoke test. Section 17g now opens a missing `audiobookshelf/preferences.json`
+through `FileInputStream(File)` and checks `FileNotFoundException`, and checks
+that an existing empty preferences file still opens and reads EOF.
+`jniservices_test` has 559 PASS checks (was 556). A 6 s Audiobook rerun on a
+fresh data root with the rebuilt loader draws 76 frames with 0 unknown
+classes, 0 unimplemented members and no uncaught preferences or JSON error;
+a run with an existing valid preferences file also starts cleanly. No handheld
+run.
+
 The framework surface keeps filling from real APK runs. The startup batch adds
 `ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
 `gravity`, `RelativeLayout.LayoutParams.removeRule/getRule`, `OutputStream`

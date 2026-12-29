@@ -1179,9 +1179,9 @@ func launchReportSummary(rec *launchRecord, cardTitle, summary string, issues []
 // launchReportBuild is the bug report Submit sends for d. Main thread: the
 // diagnostics read the config.
 func launchReportBuild(config *Config, d *launchReportDraft) bugrepReport {
-	version := "unknown"
-	if config != nil {
-		version = versionString(config)
+	version := reportVersion(config)
+	if config == nil && version == "" {
+		version = "unknown"
 	}
 	release := installedReleaseTag()
 	if release == "" {

@@ -97,13 +97,13 @@ var (
 
 // Frame pacing, held input and the last frame's positions (render thread).
 var (
-	machinesLastTick     uint64
-	machinesAccumMS      float64
-	machinesEffectsTick  uint64
-	machinesMoving       bool
-	machinesHeldMove     bool
-	machinesHeldRotate   bool
-	machinesPrevPos      []float64
+	machinesLastTick    uint64
+	machinesAccumMS     float64
+	machinesEffectsTick uint64
+	machinesMoving      bool
+	machinesHeldMove    bool
+	machinesHeldRotate  bool
+	machinesPrevPos     []float64
 )
 
 // machinesPalette is the colour rotation for spawned and generated bodies.
@@ -303,6 +303,7 @@ func machinesClampBody(b *machinesBody, ground float64) {
 	canMove := b.movable()
 	bounce := machinesBodyBounce(b)
 	hitGround := false
+	groundImpact := 0.0
 	if !b.box {
 		// circle
 		if cx-b.r < 0 {
@@ -327,6 +328,7 @@ func machinesClampBody(b *machinesBody, ground float64) {
 			cy = ground - b.r
 			hitGround = true
 			if canMove && b.vy > 0 {
+				groundImpact = b.vy
 				b.vy = -b.vy * bounce
 				if math.Abs(b.vy) < 0.8 {
 					b.vy = 0
@@ -374,6 +376,7 @@ func machinesClampBody(b *machinesBody, ground float64) {
 			cy -= maxY - ground
 			hitGround = true
 			if canMove && b.vy > 0 {
+				groundImpact = b.vy
 				b.vy = -b.vy * bounce
 				if math.Abs(b.vy) < 0.8 {
 					b.vy = 0
@@ -387,6 +390,12 @@ func machinesClampBody(b *machinesBody, ground float64) {
 		b.vx *= math.Max(0, 1-machinesBodyFriction(b)*1.5)
 		if math.Abs(b.vx) < 0.03 {
 			b.vx = 0
+		}
+		if groundImpact >= machinesSparkThreshold {
+			machinesAddSparks(cx, ground, groundImpact, 0, -1)
+			if groundImpact >= machinesSparkHapticMin {
+				machinesQueueHaptic(math.Min(1, 0.25+groundImpact/40))
+			}
 		}
 	}
 	b.setCenter(cx, cy)
@@ -1217,6 +1226,7 @@ func machinesSpawn() {
 		ShowToast("Scene is full ("+strconv.Itoa(machinesMaxBodies)+" bodies)", ToastKindInfo)
 		return
 	}
+	machinesPushUndo()
 	n := len(machinesBodies)
 	boxSize, ballR := machinesBodyDimensions()
 	b := machinesBody{color: machinesColorAt(n), material: machinesSpawnMaterial}
@@ -1415,13 +1425,13 @@ func machinesAIGenerateAI(prompt string) ([]machinesBody, bool) {
 func machinesParseScene(content string) ([]machinesBody, bool) {
 	var scene struct {
 		Bodies []struct {
-			Shape  string  `json:"shape"`
-			X      float64 `json:"x"`
-			Y      float64 `json:"y"`
-			W      float64 `json:"w"`
-			H      float64 `json:"h"`
-			R      float64 `json:"r"`
-			Angle  float64 `json:"angle"`
+			Shape    string  `json:"shape"`
+			X        float64 `json:"x"`
+			Y        float64 `json:"y"`
+			W        float64 `json:"w"`
+			H        float64 `json:"h"`
+			R        float64 `json:"r"`
+			Angle    float64 `json:"angle"`
 			Pinned   bool    `json:"pinned"`
 			Color    string  `json:"color"`
 			Material int     `json:"material"`

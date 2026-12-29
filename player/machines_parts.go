@@ -204,7 +204,8 @@ func machinesApplyField(sub float64) {
 			continue
 		}
 		falloff := 1 - dist/machinesFieldRadius
-		a := accel * falloff * sub / math.Sqrt(machinesBodyMassScale(b))
+		// Positive accel pulls inward (against the outward radius vector).
+		a := -accel * falloff * sub / math.Sqrt(machinesBodyMassScale(b))
 		b.vx += (dx / dist) * a
 		b.vy += (dy / dist) * a
 	}
@@ -285,13 +286,17 @@ func machinesBlast(x, y float64) int {
 		cx, cy := b.center()
 		dx, dy := cx-x, cy-y
 		dist := math.Hypot(dx, dy)
-		if dist >= machinesBlastRadius || dist < 1e-6 {
+		if dist >= machinesBlastRadius {
 			continue
+		}
+		nx, ny := 0.0, -1.0
+		if dist >= 1e-6 {
+			nx, ny = dx/dist, dy/dist
 		}
 		falloff := 1 - dist/machinesBlastRadius
 		impulse := machinesBlastForce * falloff / math.Sqrt(machinesBodyMassScale(b))
-		b.vx += (dx / dist) * impulse
-		b.vy += (dy / dist) * impulse
+		b.vx += nx * impulse
+		b.vy += ny * impulse
 		affected++
 	}
 	machinesWaves = append(machinesWaves, machinesWave{x: x, y: y})

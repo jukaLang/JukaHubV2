@@ -350,9 +350,9 @@ func bugrepBuild(config *Config, form bugrepForm, now time.Time) bugrepReport {
 	if form.Category >= 0 && form.Category < len(bugrepCategories) {
 		cat = bugrepCategories[form.Category]
 	}
-	version := "unknown"
-	if config != nil {
-		version = versionString(config)
+	version := reportVersion(config)
+	if config == nil && version == "" {
+		version = "unknown"
 	}
 	release := installedReleaseTag()
 	if release == "" {

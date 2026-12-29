@@ -312,7 +312,7 @@ guard and battery toasts are chiaki-stream's.
 Native mode only, after chiaki-stream and chiaki-regist have passed their
 checks, as a CMake project of its own (`moonlight/`: `add_subdirectory` of the
 moonlight-common-c checkout with its `enet` submodule, static
-moonlight-common-c, libcrypto, FFmpeg and opus, SDL2 by soname). It is optional:
+moonlight-common-c, static Expat, libcrypto, FFmpeg and opus, SDL2 by soname). It is optional:
 a failure prints one line, keeps `moonlight-*.log` in `LOG_DIR`, notes
 `moonlight-stream: not built (...)` in `BUILDINFO.txt` and leaves no
 `bin/moonlight-stream` behind, and the packages ship without it;

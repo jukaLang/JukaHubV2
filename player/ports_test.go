@@ -698,6 +698,7 @@ func TestPortErrorFallback(t *testing.T) {
 	for _, c := range []struct{ line, want string }{
 		{"ALC: could not create context", "ALC: could not create context"},
 		{"OldBits Hub.sh: export: line 75: illegal option -f", "OldBits Hub.sh: export: line 75: illegal option -f"},
+		{"[e][input] Failed to load gamepad mappings from `gamecontrollerdb_2010`: Invalid RWops", ""},
 		{"data/level1.pak: not found", ""},
 		{"sh: setterm: not found", ""},
 		{"Starting game", ""},
@@ -788,6 +789,24 @@ func TestPortSelfEndFinding(t *testing.T) {
 	}
 	if got := gameDiagPortOwnLine(open); got != "MALI_CreateWindow:0x5585b64f40 done." {
 		t.Fatalf("own line = %q", got)
+	}
+	// JH-UZEDGW (OpenBlok): the optional gamepad mappings failed to load, the
+	// game said so and went on with its default controls. That line is not why
+	// it stopped; the last line the game printed is the renderer choice.
+	blok := []string{
+		"current_mode 1280x720",
+		"[i][video] Selected 'opengles2' renderer",
+		"[e][input] Failed to load gamepad mappings from `gamecontrollerdb_2010`: Invalid RWops",
+		"rm: can't remove '/tmp/trimui_osd/slider_cpu_preset/curpreset': No such file or directory",
+	}
+	if got := gameDiagPortErrorLine(blok); got != "" {
+		t.Fatalf("a nonfatal mapping line is the card's error: %q", got)
+	}
+	if got := gameDiagPortOwnLine(blok); got != "[i][video] Selected 'opengles2' renderer" {
+		t.Fatalf("own line after the mapping line = %q", got)
+	}
+	if is := gameDiagPortSelfEndIssue(5*time.Second, false, false, nil, blok); is == nil || is.Title != gameDiagPortSelfEndTitle {
+		t.Fatalf("a port that only logged the optional mapping failure got %+v", is)
 	}
 	if is := gameDiagPortSelfEndIssue(6*time.Second, false, false, nil, open); is == nil || is.Title != gameDiagPortSelfEndTitle {
 		t.Fatalf("a port that opened its window and closed itself got %+v", is)

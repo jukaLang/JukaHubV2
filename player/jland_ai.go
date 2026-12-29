@@ -40,17 +40,19 @@ var jlandAI struct {
 	seed   int64
 }
 
-// jlandAIIdea is one quick build row on the AI Builder sheet.
+// jlandAIIdea is one quick build row on the AI Builder sheet: a short row
+// label and detail, and the full request sent to the builder.
 type jlandAIIdea struct {
 	Label  string
+	Detail string
 	Prompt string
 }
 
 var jlandAIQuickIdeas = [...]jlandAIIdea{
-	{"Cozy wooden cabin", "Build a cozy wooden cabin with a lamp and bookshelf"},
-	{"Stone tower", "Build a tall stone tower with a torch"},
-	{"Flower garden", "Build a flower garden with a fence and carpet path"},
-	{"Sandstone pyramid", "Build a sandstone pyramid with a golden top"},
+	{"Cozy cabin", "Planks, lamp, bookshelf", "Build a cozy wooden cabin with a lamp and bookshelf"},
+	{"Stone tower", "Tall stone tower with a torch", "Build a tall stone tower with a torch"},
+	{"Flower garden", "Fence and carpet path", "Build a flower garden with a fence and carpet path"},
+	{"Sandstone pyramid", "Warm sandstone, gold top", "Build a sandstone pyramid with a golden top"},
 }
 
 // jlandAIWire is the JSON shape the provider and offline model return.
@@ -106,7 +108,7 @@ func vkOpenJLandAI() {
 	vkLayer = vkLayerLetters
 	vkLayoutSig = ""
 	keyboardPosY, keyboardPosX = 0, 0
-	vkTextSelected = false
+	vkTextSelected = strings.TrimSpace(jlandAI.prompt) != ""
 	virtualKeyboardActive = true
 	vkAnimStart = sdl.GetTicks64()
 	sdl.StartTextInput()
@@ -168,13 +170,13 @@ func jlandAISheetRows() []jlandSheetRow {
 		promptDetail = prompt
 	}
 	rows := []jlandSheetRow{
-		{label: "What to build", detail: promptDetail, action: jlandActAIPrompt},
+		{label: "Ask", detail: promptDetail, action: jlandActAIPrompt},
 		{label: "Build it", detail: jlandAIStatusLabel(), action: jlandActAIBuild},
 	}
 	for _, idea := range jlandAIQuickIdeas {
 		rows = append(rows, jlandSheetRow{
-			label:  "Idea: " + idea.Label,
-			detail: idea.Prompt,
+			label:  idea.Label,
+			detail: idea.Detail,
 			action: jlandActAIQuick,
 			invite: idea.Prompt,
 		})
@@ -929,8 +931,13 @@ func jlandAIBuildPlanNow(g *jlandGame, plan jlandAIPlan) (string, bool) {
 			b.set(x0, y, wall)
 			b.set(x0+W-1, y, wall)
 		}
-		b.set(x0+W-1, baseY-1, door)
-		b.set(x0+W-1, baseY-2, door)
+		// The door faces the side the player stands on.
+		doorX, decorX := x0+W-1, x0
+		if g.P.X < float64(x0) {
+			doorX, decorX = x0, x0+W-1
+		}
+		b.set(doorX, baseY-1, door)
+		b.set(doorX, baseY-2, door)
 		for x := x0; x < x0+W; x++ {
 			b.set(x, baseY-H-1, roof)
 		}
@@ -939,8 +946,7 @@ func jlandAIBuildPlanNow(g *jlandGame, plan jlandAIPlan) (string, bool) {
 		}
 		if decor != jlandAir && decor != door {
 			mid := baseY - H/2 - 1
-			b.set(x0, mid, decor)
-			b.set(x0+W-1, mid, decor)
+			b.set(decorX, mid, decor)
 		}
 		if light != jlandAir {
 			b.set(x0+W/2, baseY-H, light)
@@ -1029,8 +1035,14 @@ func jlandAIBuildPlanNow(g *jlandGame, plan jlandAIPlan) (string, bool) {
 			b.set(x0, y, wall)
 			b.set(x0+W-1, y, wall)
 		}
-		b.set(x0+W-1, baseY-1, door)
-		b.set(x0+W-1, baseY-2, door)
+		// The door faces the side the player stands on, and the decor sits
+		// just inside the wall opposite it.
+		doorX, decorX := x0+W-1, x0+1
+		if g.P.X < float64(x0) {
+			doorX, decorX = x0, x0+W-2
+		}
+		b.set(doorX, baseY-1, door)
+		b.set(doorX, baseY-2, door)
 		roofLayers := 2
 		if W >= 9 {
 			roofLayers = 3
@@ -1053,7 +1065,7 @@ func jlandAIBuildPlanNow(g *jlandGame, plan jlandAIPlan) (string, bool) {
 			}
 		}
 		if decor != jlandAir {
-			b.set(x0+1, baseY-1, decor)
+			b.set(decorX, baseY-1, decor)
 		}
 		if light != jlandAir {
 			b.set(x0+W/2, baseY-H, light)

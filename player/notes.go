@@ -708,13 +708,10 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 		// The search is being typed: its field carries the focus ring.
 		strokeRoundedRect(renderer, searchX, searchY, searchW, searchH, 8, 2, accentColor)
 	}
-	searchIcon := "[S]"
-	renderText(renderer, config, font, searchIcon,
-		WithAlpha(ColorTextTertiary(), 180), searchX+8, searchY+6)
-	// The text starts past the icon's real advance; a fixed +30 ran
-	// "Search notes..." through the "[S]" badge.
-	iconW, _ := measureText(font, searchIcon)
-	textX := searchX + 8 + iconW + 8
+	// The shared magnifier glyph, not a text placeholder.
+	iconBox := sdl.Rect{X: searchX + 8, Y: searchY + (searchH-18)/2, W: 18, H: 18}
+	drawHomeGlyphTinted(renderer, "search", iconBox, WithAlpha(ColorTextTertiary(), 180))
+	textX := iconBox.X + iconBox.W + 8
 	searchText := notes.search
 	if searchText == "" {
 		searchText = "Search notes..."
@@ -822,12 +819,12 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 		// Title.
 		title := truncateRunesSuffix(n.Title, 45, "...")
 		renderTextRaw(renderer, config, medFont, title,
-			WithAlpha(ColorTextPrimary(), 240), listX+16, ry+2)
+			WithAlpha(ColorTextPrimary(), 240), listX+16, ry+1)
 
 		// Preview.
 		preview := truncateRunesSuffix(strings.ReplaceAll(n.Content, "\n", " "), 60, "...")
 		renderTextRaw(renderer, config, subFont, preview,
-			WithAlpha(ColorTextTertiary(), 180), listX+16, ry+36)
+			WithAlpha(ColorTextTertiary(), 180), listX+16, ry+30)
 
 		// Metadata.
 		folderStr := n.Folder
@@ -840,7 +837,7 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 			meta += "  •  open"
 		}
 		renderText(renderer, config, subFont, meta,
-			WithAlpha(ColorTextTertiary(), 140), listX+16, ry+58)
+			WithAlpha(ColorTextTertiary(), 140), listX+16, ry+52)
 	}
 
 	// Scrollbar.

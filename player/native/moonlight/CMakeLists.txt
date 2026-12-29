@@ -10,9 +10,9 @@ cmake_minimum_required(VERSION 3.10)
 #     -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 #     -DOPENSSL_USE_STATIC_LIBS=TRUE -DCMAKE_PREFIX_PATH=DEPS_PREFIX
 #
-# Linked like chiaki-stream: moonlight-common-c (with its enet and the
-# distribution's static libcrypto), FFmpeg's avcodec, swscale and avutil and
-# libopus from static archives in DEPS_PREFIX (pkg-config --static lists each
+# Linked like chiaki-stream: moonlight-common-c (with its enet and the static
+# Expat build-helpers.sh puts in DEPS_PREFIX), FFmpeg's avcodec, swscale and avutil
+# and libopus from static archives in DEPS_PREFIX (pkg-config --static lists each
 # chain in link order), and SDL2 for its headers and soname only: the handheld
 # loads its own libSDL2-2.0.so.0.
 #
@@ -30,6 +30,8 @@ find_package(Threads REQUIRED)
 pkg_check_modules(ML_SDL2 REQUIRED sdl2 IMPORTED_TARGET)
 pkg_check_modules(ML_FFMPEG REQUIRED libavcodec libswscale libavutil)
 pkg_check_modules(ML_OPUS REQUIRED opus)
+# Expat is built static into DEPS_PREFIX, and its headers need XML_STATIC.
+set(EXPAT_USE_STATIC_LIBS ON)
 
 # The way moonlight-embedded consumes it: its own CMakeLists.txt builds the
 # static moonlight-common-c target (and enet beside it).

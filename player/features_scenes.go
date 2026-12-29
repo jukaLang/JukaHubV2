@@ -35,18 +35,20 @@ func ensureFeatureSceneEntries(config *Config) {
 		text   string
 		target string
 	}{
-		{"Save-state browser", "SaveStateBrowser"},
+		{"Save states", "SaveStateBrowser"},
 		{"Netplay lobby", "NetplayLobby"},
 		{"Offline cache", "OfflineCache"},
 		{"Accessibility pack", "AccessibilityPack"},
 		{"Parental profiles", "ParentalProfiles"},
-		{"Performance profiles", "PerfProfiles"},
+		{"Performance", "PerfProfiles"},
 		{"ROM organizer", "ROMOrganizer"},
 		{"SD-card health", "SDGuardrail"},
-		{"Thermal scheduling", "ThermalScheduler"},
+		{"Thermal", "ThermalScheduler"},
 		{"Resume anywhere", "ResumeAnywhere"},
 	}
-	y := int32(400)
+	// Directly under the page header: the old 400 left a large empty band
+	// above the buttons.
+	y := int32(180)
 	for i, b := range buttons {
 		has := false
 		for _, el := range scene.Elements {

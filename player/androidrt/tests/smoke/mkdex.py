@@ -380,6 +380,12 @@ class Asm:
     def const_wide16(self, r, lit):
         self.ops.append(("const_wide16", r, lit))
 
+    def const_wide32(self, r, lit):
+        self.ops.append(("const_wide32", r, lit))
+
+    def move_wide(self, a, b):
+        self.ops.append(("move_wide", a, b))
+
     def int_to_byte(self, dest, src):
         self.ops.append(("int_to_byte", dest, src))
 
@@ -452,7 +458,7 @@ class Asm:
             "aget_object": 2,
             "addint": 2, "add8": 2, "invoke": 3, "move_result": 1, "throw": 1,
             "return_void": 1, "return": 1, "if": 2, "goto": 2,
-            "const_wide16": 2, "int_to_byte": 1, "div_int": 2, "div2": 1, "add_long2": 1,
+            "const_wide16": 2, "const_wide32": 3, "move_wide": 1, "int_to_byte": 1, "div_int": 2, "div2": 1, "add_long2": 1,
             "move_result_wide": 1, "return_wide": 1, "filled_range": 3, "aget_wide": 2,
             "sput_wide": 2, "move_result_object": 1, "unsupported": 1,
             "check_cast": 2, "packed_switch": 3, "fill_array": 3,
@@ -580,6 +586,11 @@ class Asm:
                 units += [0xD8 | (op[1] << 8), op[2] | ((op[3] & 0xFF) << 8)]
             elif name == "const_wide16":
                 units += [0x16 | (op[1] << 8), op[2] & 0xFFFF]
+            elif name == "const_wide32":
+                lit = op[2] & 0xFFFFFFFF
+                units += [0x17 | (op[1] << 8), lit & 0xFFFF, lit >> 16]
+            elif name == "move_wide":
+                units.append(0x04 | (op[1] << 8) | (op[2] << 12))
             elif name == "int_to_byte":
                 # 0x84 is long-to-int and 0x8d is int-to-byte; the old value
                 # made the sign-extension check read a garbage wide value.
@@ -1260,6 +1271,15 @@ def build():
     a.invoke("virtual", (HELPER, "wide", "(J)J"), [6, 3, 4])
     a.move_result_wide(0)
     a.sput(0, (HELLO, "wideSum", "J"))
+
+    # An overlapping move-wide (v2, v1) must copy both halves before writing.
+    # Joda's formatter shifts a long instant pair up by one register this way;
+    # copying low then high made both words equal to the original low word.
+    a.const_wide32(1, 0x80000000)
+    a.move_wide(2, 1)
+    a.invoke("virtual", (HELPER, "wide", "(J)J"), [6, 2, 3])
+    a.move_result_wide(0)
+    a.sput_wide(0, (HELLO, "overlapWide", "J"))
 
     # int-to-byte sign-extends: 255 becomes -1.
     a.const16(1, 255)
@@ -3160,6 +3180,7 @@ def build():
         ("helper", "I", None),
         ("helper2", "I", None),
         ("wideSum", "J", None),
+        ("overlapWide", "J", None),
         ("longCount", "I", None),
         ("longSecond", "J", None),
         ("signByte", "I", None),

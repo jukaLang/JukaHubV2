@@ -399,8 +399,10 @@ func feEnterFocused(config *Config) {
 		}
 	}
 	if entry.IsDir {
-		// A folder of pictures opens as an album instead of a file list.
-		if filesDirHasViewableImages(entry.Path) {
+		// A folder of pictures opens as an album instead of a file list,
+		// unless a picker is choosing a file: then the folder opens as a
+		// list so the picture inside can be picked instead of viewed.
+		if !chatPickActive() && !bgmPickActive() && !webPickActive() && !themeImagePickActive() && filesDirHasViewableImages(entry.Path) {
 			openPhotoAlbum(config, entry.Path)
 			return
 		}

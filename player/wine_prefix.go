@@ -342,6 +342,14 @@ func wineCmdEnv(env map[string]string, headless bool) []string {
 // errWineTimedOut is a helper that did not finish in its time.
 var errWineTimedOut = errors.New("did not finish in time")
 
+// wineExitBySignal reports a process that ended by a signal rather than by an
+// exit status. Wine's helper can be killed on the way out after it did its
+// work; its files then decide whether the prefix is complete.
+func wineExitBySignal(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ProcessState != nil && !exitErr.ProcessState.Exited()
+}
+
 // wineRunBounded runs argv in its own process group with env, writing its
 // output to out (nil discards it), and stops the group when ctx ends or limit
 // passes. Output goes to a file, never a pipe: a wineserver that outlives the
@@ -772,8 +780,20 @@ func wineBootPrefix(ctx context.Context, rt wineRT, env map[string]string, updat
 		return errors.New(msg)
 	}
 	if err != nil {
-		// Wine can be killed on its way out after it finished; the files say
-		// the prefix is complete.
+		// Wine can be killed by a signal on its way out after it finished; the
+		// files say the prefix is complete. A real non-zero exit (status 53:
+		// "could not load kernel32.dll") is a failed preparation even when an
+		// older, complete prefix is still there.
+		if !wineExitBySignal(err) {
+			if cause := wineLoaderFailure(logPath, 0); cause != nil {
+				return fmt.Errorf("Windows could not be prepared: %w", cause)
+			}
+			msg := "Windows could not be prepared: wineboot failed (" + firstLine(err.Error()) + ")"
+			if tail := wineLogTail(logPath); tail != "" {
+				msg += " (" + tail + ")"
+			}
+			return errors.New(msg)
+		}
 		logInfo("windowsapps", "wineboot ended with %v, but the prefix in %s is complete", err, prefix)
 	}
 	marker := winePrefixMarker{Flavor: rt.Flavor, PreparedAt: time.Now().UTC().Format(time.RFC3339)}

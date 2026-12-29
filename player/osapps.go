@@ -36,6 +36,7 @@ const (
 	voiceMemoSceneName = "VoiceMemos"
 	solitaireSceneName = "Solitaire"
 	tasksSceneName     = "Tasks"
+	calendarSceneName  = "Calendar"
 	stopwatchSceneName = "Stopwatch"
 )
 
@@ -62,6 +63,8 @@ var osAppSpecs = [...]osAppSpec{
 		keys: "text lab textlab text tool json format pretty minify case upper lower title snake kebab camel camelcase sort lines unique duplicate reverse trim hash checksum sha256 sha-256 sha1 md5 crc32 uuid password generate random string base64 b64 encode decode url uri percent escape unescape hex html entities"},
 	{scene: tasksSceneName, mono: "K", title: "Tasks", desc: "Checklists and reminders", glyph: "checklist",
 		keys: "tasks task todo to do to-do checklist checklists list lists reminders reminder shopping errands due"},
+	{scene: calendarSceneName, mono: "C", title: "Calendar", desc: "Month view, events and details", glyph: "calendar",
+		keys: "calendar events event agenda schedule appointments meetings month today upcoming details"},
 	{scene: voiceMemoSceneName, mono: "V", title: "Voice Memos", desc: "Record, name and replay short recordings", glyph: "mic",
 		keys: "voice memos memo recorder record recording recordings dictaphone audio microphone mic test"},
 	{scene: paintSceneName, mono: "D", title: "Paint", desc: "Pixel art and screenshot markup", glyph: "brush",
@@ -280,7 +283,7 @@ var osAppsLive string
 // lifecycle (Notes and Pomodoro keep theirs in core.go).
 func osAppsIsApp(scene string) bool {
 	switch scene {
-	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName, textLabSceneName:
+	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName, textLabSceneName, calendarSceneName:
 		return true
 	}
 	return false
@@ -308,6 +311,8 @@ func osAppsSceneEnter(config *Config, scene string) {
 		solitaireEnter(config)
 	case tasksSceneName:
 		tasksEnter(config)
+	case calendarSceneName:
+		calendarAppEnter(config)
 	case stopwatchSceneName:
 		stopwatchEnter(config)
 	case textLabSceneName:
@@ -353,6 +358,8 @@ func osAppsFooterHints(scene string) ([]FooterHint, bool) {
 		return solitaireFooterHints(), true
 	case tasksSceneName:
 		return tasksFooterHints(), true
+	case calendarSceneName:
+		return calendarAppFooterHints(), true
 	case stopwatchSceneName:
 		return stopwatchFooterHints(), true
 	case textLabSceneName:
@@ -385,6 +392,8 @@ func osAppsClick(mx, my int32, config *Config) bool {
 		return solitaireClick(mx, my, config)
 	case tasksSceneName:
 		return tasksClick(mx, my, config)
+	case calendarSceneName:
+		return calendarAppClick(mx, my, config)
 	case stopwatchSceneName:
 		return stopwatchClick(mx, my, config)
 	case textLabSceneName:
@@ -404,6 +413,8 @@ func osAppsWheel(config *Config, y int32) bool {
 		return solitaireWheel(y)
 	case tasksSceneName:
 		return tasksWheel(y)
+	case calendarSceneName:
+		return calendarAppWheel(y)
 	case stopwatchSceneName:
 		return stopwatchWheel(y)
 	case textLabSceneName:

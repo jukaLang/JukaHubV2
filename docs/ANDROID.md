@@ -6766,6 +6766,290 @@ Mission: close the two app-level stops in Markor and Audiobook.
 Checks: host `jniservices_test`, the debug loader build and the Markor/Audiobook
 runs above; no handheld run.
 
+## Round sixty-six: Base64, copy options, logging, Instant, CertificateFactory and MediaSession (2026-12-29)
+
+Mission: close the remaining framework gaps seen in the fresh corpus runs.
+
+* **`android.util.Base64` in `src/jnibase.c`.** `encode` and `encodeToString`
+  now produce real Base64 text and byte arrays for `DEFAULT`, `NO_PADDING`,
+  `NO_WRAP`, `CRLF` and `URL_SAFE`. `decode` accepts the String and byte-array
+  overloads, including flags and URL-safe input without padding.
+* **`StandardCopyOption` and `LinkOption` names.** The three copy-option
+  constants and the link-option constant answer their `name()` and `toString()`
+  through the shared enum `toString` path.
+* **`LogManager` and `Logger` sharing.** `Logger.getLogger`, `getAnonymousLogger`,
+  `LogManager.getLogger`, `addLogger` and `getLoggerNames` now use one cached
+  Logger per name, so repeated lookups return the same object instead of a new
+  one each time.
+* **`Instant.now` clock.** `now()` uses the millisecond real-time clock
+  (`clock_gettime(CLOCK_REALTIME)`) instead of whole seconds multiplied by 1000,
+  so `toEpochMilli()` reports a real wall-clock millisecond value while the ISO
+  text form stays unchanged.
+* **`CertificateFactory` and `Certificate` state.** The factory keeps its
+  requested type, reads the certificate bytes from the stream into a
+  `Certificate` whose `getType`/`getEncoded`/`toString` answer real data,
+  returns an `ArrayList` for `generateCertificates`, supplies a `CertPath` for
+  `generateCertPath`, and answers a named `AndroidRT` `Provider`. The Provider
+  name/info/version getters now return their stored fields instead of falling
+  through to null.
+* **`MediaSession`, `MediaController` and `PlaybackState` stubs.** A session now
+  keeps one stable token, its active flag, and a non-null controller that carries
+  the same token and package name. `getTransportControls` and`getPlaybackState`
+  are stable objects. `PlaybackState.Builder` stores state, position, playback
+  speed, actions, buffered position and active queue, and its getters read those
+  stored values back.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 491 PASS lines (was 466), 0 FAIL.
+  New checks in section 17b cover Base64 flags and byte overloads,
+  `StandardCopyOption` names, shared `LogManager`/`Logger` lookup and logger
+  names enumeration, real `Instant.now().toEpochMilli()`, CertificateFactory
+  type/bytes/provider, and stateful MediaSession/MediaController/PlaybackState
+  behavior.
+
+Checks: host `jniservices_test` and the debug loader build; corpus runs were
+not repeated. No handheld run.
+
+## Round sixty-seven: AssetFileDescriptor assets and CharsetDecoder streams (2026-12-29)
+
+Mission: fix the null receivers that stopped Markor's profile installer and
+Audiobook's text decoder.
+
+* **Staged and APK asset loading in `src/jnibase.c`.** `AssetManager.open` and
+  `openFd` now read `assets/<name>` from the staged app root first and from the
+  APK zip otherwise. Names with `..` segments or backslashes are rejected.
+* **`AssetFileDescriptor` stream.** `AssetManager.openFd(String)` returns an
+  `android.content.res.AssetFileDescriptor` that reports the asset length and
+  zero start offset, and whose `createInputStream()` returns a stream with the
+  asset bytes. A missing asset throws `java.io.FileNotFoundException`. This
+  removes Markor's null receiver in
+  `androidx/profileinstaller/DeviceProfileWriter.openStreamFromAssets`.
+* **`CharsetDecoder` and error actions.** `Charset.newDecoder()` creates a
+  decoder with `REPORT` actions and the replacement text U+FFFD.
+  `CodingErrorAction.REPORT/IGNORE/REPLACE` exist with `toString`, `equals`
+  and `hashCode`. `CharsetDecoder.onMalformedInput` and
+  `onUnmappableCharacter` return the same decoder. The decoder implements
+  UTF-8, ISO-8859-1, US-ASCII and UTF-16 variants with `REPLACE`, `IGNORE` and
+  `REPORT` malformed handling, partial UTF-8 underflow, output overflow and
+  `CoderResult` predicates and `throwException`.
+* **Shared byte and character buffers.** `ByteBuffer.wrap(byte[])` now shares
+  the Java array, and `array()`/`arrayOffset()` report that backing array.
+  `CharBuffer.wrap(char[],int,int)` shares the Java character array, with
+  `slice`, `position`, `limit`, `remaining` and `toString` support. This removes
+  Audiobook's null receiver on `CharsetDecoder.onMalformedInput`.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 502 PASS lines (was 491), 0 FAIL.
+  New checks in section 17c cover staged `AssetManager.openFd` with
+  `getLength` and `createInputStream`, `CodingErrorAction.REPLACE`,
+  `Charset.newDecoder`, `onMalformedInput`, `onUnmappableCharacter`, UTF-8
+  decoding into a caller `CharBuffer`, and replacement of malformed input.
+* **Corpus reruns.** Markor now draws 454 frames, has no
+  `DeviceProfileWriter`/`openFd` failure and reports 25 unimplemented members
+  (4 called), including `BitSet.valueOf([B)` which leads to a later
+  `BitSet.get` null receiver in `Encoding.readUncompressedBody`. Audiobook now
+  draws 406 frames, has no `onMalformedInput`/`CharsetDecoder` failure and
+  reports only `ConditionVariable.block`/`open` as unimplemented (2 called).
+  No handheld run.
+
+Checks: host `jniservices_test`, the debug loader build and host corpus runs.
+
+## Round sixty-eight: fresh corpus gaps and Deflater streams (2026-12-29)
+
+Mission: close the largest gaps seen in fresh corpus logs after Round sixty-
+seven, including the follow-on gaps that appeared when those fixes worked.
+
+* **`BitSet` byte and long forms in `src/jnibase.c`.** `BitSet.valueOf(byte[])`,
+  `valueOf(long[])`, `toByteArray()` and `toLongArray()` now use the same
+  little-endian bit layout as Java. This removes Markor's null receiver in
+  `Encoding.readUncompressedBody`.
+* **Accessibility actions and ViewPager2.**
+  `AccessibilityNodeInfo$AccessibilityAction` has its constructor,
+  `getId()`/`getLabel()` and all 21 framework action constants with their SDK
+  ids. `ViewPager2.getAccessibilityDelegate()` returns a framework delegate.
+  This closes Markor's 25 unimplemented members (4 called).
+* **`WeekFields` and `Bundle` int arrays.** `WeekFields.of(Locale)` and
+  `of(int,int)` answer their first day and minimal days, with `en_US` Sunday
+  and 1 day; this removes Fossify Clock's null receiver.
+  `Bundle.putIntArray`/`getIntArray` round-trip integer arrays for libretorrent.
+* **Small framework gaps.** `AccelerateInterpolator(float)` uses the
+  `t^(2*factor)` curve, `Dialog.requestWindowFeature(int)` accepts a feature,
+  `EmojiConsistency.getEmojiConsistencySet()` returns a set, and
+  `View.getDisplay()` returns the runtime display. These close the gallery,
+  keyboard and Compose startup gaps.
+* **Logging handlers and formatters.** `java.util.logging.Handler` stores its
+  formatter, `Formatter` and `SimpleFormatter` implement `format` and
+  `formatMessage`, and `LogRecord` stores its level, message, logger name,
+  thrown value and parameters. This removes tasks'
+  `KermitJulHandler.setFormatter` gap.
+* **`Deflater` and `DeflaterOutputStream`.** The existing host zlib bridge
+  now loads `deflateInit2_`, `deflate`, `deflateEnd` and `deflateReset`.
+  `Deflater` implements its constructors, input, output, finish, reset and
+  counters; `DeflaterOutputStream` writes compressed bytes to its stream and
+  finishes on close. The `Deflater` constants are defined. This removes the
+  three follow-on gaps in Markor's profile installer.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 521 PASS lines (was 502), 0 FAIL.
+  Section 17d adds 19 checks for BitSet bytes, accessibility actions,
+  ViewPager2, WeekFields, Bundle int arrays, the interpolator, dialog
+  features, EmojiConsistency, View.getDisplay, logging formatters and a
+  Deflater/DeflaterOutputStream/Inflater round-trip.
+* **Corpus reruns.** Gallery draws 467 frames, keyboard draws 461 frames, and
+  Fossify Clock draws 459 frames; all report 0 unimplemented members and 0
+  exceptions. Markor draws 452 frames with 0 unimplemented members and 0
+  exceptions (was 25 unimplemented, 4 called, with a BitSet null receiver).
+  libretorrent draws 432 frames with 0 unimplemented members (was
+  `Bundle.getIntArray`); its remaining exceptions are the existing
+  `FragmentManager` and `getClass` failures. tasks draws 381 frames and reports
+  only `Intent.parseIntent` (was 2 called, including `setFormatter`). KDE
+  Connect draws 1 frame and reports only `getLocalSavedStateRegistryOwner`
+  (was 2 called, including `View.getDisplay`); its startup exceptions remain.
+  fr.neamar.kiss did not finish within 8 s, so its report is not available.
+  No handheld run.
+
+Checks: host `jniservices_test`, the debug loader build and host corpus runs.
+
+## Round sixty-nine: panel mode, condition variables and media details (2026-12-29)
+
+Mission: close the next null receivers and unimplemented members seen in fresh
+logs from the music player, Audiobook and Fossify Notes, including the gaps
+that appeared after the first fixes.
+
+* **Display mode in `src/jnibase.c`.** `Display.getMode()` now returns the
+  panel's `Display$Mode` instead of null, and `getSupportedModes()` answers a
+  one-element array with that mode. `Display$Mode` implements its constructors,
+  `getModeId`, `getPhysicalWidth`, `getPhysicalHeight`, `getRefreshRate`,
+  `getAlternativeRefreshRates`, `getSupportedHdrTypes`, `equals`, `hashCode`
+  and `toString`. This removes the music player's `getPhysicalWidth` null
+  receiver.
+* **ConditionVariable.** `android.os.ConditionVariable` uses a native mutex
+  and condition variable for `block()`, `block(timeout)`, `open()` and
+  `close()`, with both boolean and void timeout overloads. This closes
+  Audiobook's two called members.
+* **Media details.** `Spatializer.getImmersiveAudioLevel()` answers 0,
+  `TelephonyManager.getNetworkCountryIso()` answers an empty string, and
+  `PlaybackState$CustomAction` plus its `Builder` keep their action, label,
+  icon and extras. `PlaybackState$Builder.addCustomAction` returns the builder.
+  These close the music player's follow-on gaps.
+* **SQLite scalar queries.** `rawQuery` and `rawQueryWithFactory` now answer
+  `SELECT changes()`, `SELECT total_changes()` and
+  `SELECT last_insert_rowid()` as a one-row cursor. Insert, update and delete
+  paths track the row counts. This removes the `rawQueryWithFactory(...) must
+  not be null` failure in Fossify Notes.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 539 PASS lines (was 521), 0 FAIL.
+  Section 17e adds 18 checks for the display mode, ConditionVariable, media
+  custom actions and the SQLite scalar query.
+* **Corpus reruns.** The music player draws 447 frames with 0 unimplemented
+  members and no `getPhysicalWidth` failure (was a null receiver, then 6
+  unimplemented members, 4 called). Audiobook draws 328 frames with 0
+  unimplemented members (was `ConditionVariable.block/open`); its preferences
+  JSON thread exceptions remain. Fossify Notes draws 452 frames with 0
+  unimplemented members and no `rawQueryWithFactory` failure. No handheld run.
+
+Checks: host `jniservices_test`, the debug loader build and host corpus runs.
+
+## Round seventy: parsed intents, bundle extras and character buffers (2026-12-29)
+
+Mission: close the remaining gaps in the fresh Tasks and KISS logs, including
+the follow-on calls KISS made after the first fixes.
+
+* **Intent.parseIntent.** The static parser reads `action`, `data`,
+  `mimeType`, `targetPackage` and `targetClass` from the `<intent>` element,
+  builds the component when a target class is present, and reads nested
+  `<extra>` elements from the compiled XML tree. `Intent` now keeps `data`,
+  `dataString` and `type` values, with the matching late getters and setters.
+* **Resources.parseBundleExtra.** The instance method reads `name` and `value`
+  from the attribute set, resolves typed references, and stores the value in
+  the bundle.
+* **Launcher and process APIs.** `Process.myUserHandle()` answers a real
+  `UserHandle`. `LauncherApps.getApplicationInfo(String, int, UserHandle)`
+  answers an `ApplicationInfo` with the requested package name, and the class
+  also answers `isPackageEnabled` and `getActivityList`.
+* **Characters and buffers.** `Character.codePointCount(CharSequence, int,
+  int)` and `Character.codePointAt(CharSequence, int)` count UTF-16 surrogate
+  pairs as one code point. `CharBuffer.allocate(int)` creates a writable
+  buffer, and `CharBuffer.put(char[])` plus `put(char[], int, int)` write
+  characters into it.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 554 PASS lines (was 539), 0 FAIL.
+  Section 17f adds 15 checks for these APIs.
+* **Corpus reruns.** Tasks draws 374 frames and reports 0 unknown classes and 0
+  unimplemented members (was `Intent.parseIntent`). KISS does not finish within
+  10 s, so no report is available; its log passes the new parse, launcher and
+  buffer calls and shows `Character.getType(int)` as the next gap. No handheld
+  run.
+
+Checks: host `jniservices_test`, the debug loader build and host corpus runs.
+
+## Round seventy-one: missing input streams and Audiobook preferences (2026-12-29)
+
+Mission: find the cause of Audiobook's uncaught `preferences.json` corruption
+errors and close the next gap shown after the fix.
+
+* **FileInputStream failure.** The `FileInputStream(String)` and
+  `FileInputStream(File)` constructors opened a missing or unreadable file
+  without an error, so reads returned EOF from an empty stream. Audiobook's
+  preferences reader caught no `FileNotFoundException` and treated the empty
+  input as corrupt JSON. Both constructors now throw
+  `java.io.FileNotFoundException` with the path, as Java does.
+* **Persisted URI permissions.** `ContentResolver.getPersistedUriPermissions()`
+  now answers an empty list, and `takePersistableUriPermission` plus
+  `releasePersistableUriPermission` are accepted as no-ops. This removes the
+  follow-on null receiver in Audiobook after the preferences fix.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 556 PASS lines (was 554), 0 FAIL.
+  Section 17g adds 2 checks for the missing-file exception and the empty
+  persisted-URI list.
+* **Corpus rerun.** Audiobook draws 340 frames, reports 0 unknown classes and 0
+  unimplemented members, and logs no preferences corruption, JSON parse errors
+  or uncaught exceptions. No handheld run.
+
+Checks: host `jniservices_test`, the debug loader build and host corpus runs.
+
+## Round seventy-two: overlapping wide moves in the DEX VM (2026-12-29)
+
+Mission: fix the cause of Fossify Calendar's Joda
+`Invalid format: "1381575861203" is malformed at "61203"` exception.
+
+* **Overlapping `move-wide`.** Joda `DateTimeFormatter.printTo` uses
+  `move-wide v2, v1` to shift a long instant pair up by one register. The DEX
+  VM copied the low word first (`R(A) = R(B)`), then copied the high word from
+  the already overwritten register, so both halves became the low 32 bits of
+  the instant. The bad year then formatted as a 13-digit date string that
+  `DateTimeFormatter.parseDateTime` rejected. `move-wide`,
+  `move-wide/from16` and `move-wide/16` now read both halves before writing
+  them.
+* **Regression check.** The DEX fixture adds an overlapping `move-wide v2, v1`
+  with different halves. `dexvm_test` passes with 315 PASS lines, including
+  `PASS: overlapWide`. `jniservices_test` passes with 556 PASS lines, 0 FAIL.
+* **Corpus rerun.** Calendar draws 401 frames, reports 0 unknown classes and 0
+  unimplemented members, and logs no `Invalid format` or uncaught exception.
+  No handheld run.
+
+Checks: host `dexvm_test`, host `jniservices_test`, the debug loader build and a
+host Calendar run.
+
+## Round seventy-three: Audiobook preferences regression guard (2026-12-29)
+
+Mission: lock Audiobook's `preferences.json` startup fix with a test that opens
+the file the way Audiobook does and rerun the app.
+
+* **Runtime fix confirmed.** The Round seventy-one `FileInputStream` change in
+  `src/jnibase.c` makes both constructors throw `java.io.FileNotFoundException`
+  for a missing file, so Audiobook's preferences storage catches it and keeps
+  its defaults instead of parsing an empty stream as JSON.
+* **Smoke test.** Section 17g of `jniservices_test.c` now opens a missing
+  `audiobookshelf/preferences.json` through `FileInputStream(File)` and checks
+  the exception, and checks that an existing empty preferences file still opens
+  and reads EOF. `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 559 PASS lines (was 556), 0 FAIL.
+* **Corpus rerun.** On a fresh data root with the rebuilt loader and a 6 s
+  bound, Audiobook draws 76 frames, runs 476,178 interpreted calls, reports
+  0 unknown classes and 0 unimplemented members, and logs no uncaught
+  preferences/JSON exception. A run with an existing valid `preferences.json`
+  also starts and draws without an exception. No handheld run.
+
+Checks: host `jniservices_test`, the debug loader build and host Audiobook runs.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

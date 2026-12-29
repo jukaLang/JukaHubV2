@@ -439,6 +439,64 @@ func TestJlandChatWheelScrollsTheChatBox(t *testing.T) {
 	}
 }
 
+// TestJlandChatBubblePlacementAvoidsChipAndStaysInView checks the bubble math:
+// normal bubbles sit above the name chip, and a bubble near the top edge stays
+// inside the view without covering the chip.
+func TestJlandChatBubblePlacementAvoidsChipAndStaysInView(t *testing.T) {
+	view := sdl.Rect{X: 0, Y: 64, W: 1280, H: 656}
+	const bw, bh = int32(190), int32(38)
+	checkInside := func(name string, p jlandBubblePlacement) {
+		t.Helper()
+		if p.W <= 0 || p.H <= 0 || p.X < view.X+4 || p.Y < view.Y+4 ||
+			p.X+p.W > view.X+view.W-4 || p.Y+p.H > view.Y+view.H-4 {
+			t.Fatalf("%s: bubble %+v is outside the view %+v", name, p, view)
+		}
+	}
+
+	// Ordinary position: centred, above the chip, with its tail.
+	chip := sdl.Rect{X: 738, Y: 300, W: 60, H: 26}
+	top := chip.Y + chip.H + 4
+	p := jlandPlaceChatBubble(view, 768, top, chip, true, bw, bh)
+	checkInside("normal", p)
+	if jlandBubbleOverlapsChip(p.X, p.Y, p.W, p.H, chip) {
+		t.Fatalf("normal bubble %+v covers the name chip %+v", p, chip)
+	}
+	if p.X+bw/2 < 760 || p.X+bw/2 > 776 {
+		t.Fatalf("normal bubble centre is %d, want it above the speaker at 768", p.X+bw/2)
+	}
+	if !p.Tail {
+		t.Fatal("normal bubble lost its tail")
+	}
+
+	// Top edge: no room above the chip, so the bubble stays inside the view
+	// and moves beside the chip instead of covering it.
+	chip = sdl.Rect{X: 738, Y: 84, W: 60, H: 26}
+	top = chip.Y + chip.H + 4
+	p = jlandPlaceChatBubble(view, 768, top, chip, true, bw, bh)
+	checkInside("top edge", p)
+	if jlandBubbleOverlapsChip(p.X, p.Y, p.W, p.H, chip) {
+		t.Fatalf("top-edge bubble %+v covers the name chip %+v", p, chip)
+	}
+	if p.Y != view.Y+4 {
+		t.Fatalf("top-edge bubble top is %d, want the view top %d", p.Y, view.Y+4)
+	}
+
+	// Side edge: the bubble is clamped inside the view.
+	chip = sdl.Rect{X: 1240, Y: 300, W: 60, H: 26}
+	top = chip.Y + chip.H + 4
+	p = jlandPlaceChatBubble(view, 1270, top, chip, true, bw, bh)
+	checkInside("right edge", p)
+	if jlandBubbleOverlapsChip(p.X, p.Y, p.W, p.H, chip) {
+		t.Fatalf("right-edge bubble %+v covers the name chip %+v", p, chip)
+	}
+	p = jlandPlaceChatBubble(view, 10, top, sdl.Rect{X: -20, Y: 300, W: 60, H: 26}, true, bw, bh)
+	checkInside("left edge", p)
+
+	// No name chip: the bubble still stays inside the view near the top.
+	p = jlandPlaceChatBubble(view, 640, 80, sdl.Rect{}, false, bw, bh)
+	checkInside("top edge without a name", p)
+}
+
 // TestJlandBrowserGameHintsAgreeWithTheGame checks the copy of the controls the
 // Browser's offline card draws while JukaLand runs in its page area: it names
 // the same chat and session keys, and no R3.

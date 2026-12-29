@@ -398,6 +398,342 @@ func TestJlandBlockSheetPicksTheFocusedBlock(t *testing.T) {
 	}
 }
 
+// TestJlandBrushGeometry checks the cells a line, a rectangle and the single
+// block brush cover.
+func TestJlandBrushGeometry(t *testing.T) {
+	has := func(cells [][2]int, x, y int) bool {
+		for _, c := range cells {
+			if c[0] == x && c[1] == y {
+				return true
+			}
+		}
+		return false
+	}
+	line := jlandLineCells(2, 2, 6, 2)
+	if len(line) != 5 || !has(line, 2, 2) || !has(line, 6, 2) {
+		t.Fatalf("horizontal line = %v, want 5 cells from 2,2 to 6,2", line)
+	}
+	steep := jlandLineCells(3, 5, 3, 1)
+	if len(steep) != 5 || !has(steep, 3, 5) || !has(steep, 3, 1) {
+		t.Fatalf("steep line = %v, want 5 cells from 3,5 to 3,1", steep)
+	}
+	diag := jlandLineCells(1, 1, 4, 4)
+	if len(diag) != 4 || !has(diag, 1, 1) || !has(diag, 4, 4) {
+		t.Fatalf("diagonal line = %v, want 4 cells from 1,1 to 4,4", diag)
+	}
+	if back := jlandLineCells(6, 2, 2, 2); len(back) != 5 || !has(back, 2, 2) || !has(back, 6, 2) {
+		t.Fatalf("reversed line = %v, want the same 5 cells", back)
+	}
+	rect := jlandRectCells(5, 3, 2, 1)
+	if len(rect) != 12 {
+		t.Fatalf("4x3 rectangle = %d cells, want 12", len(rect))
+	}
+	seen := map[[2]int]bool{}
+	for y := 1; y <= 3; y++ {
+		for x := 2; x <= 5; x++ {
+			if !has(rect, x, y) {
+				t.Fatalf("rectangle is missing %d,%d: %v", x, y, rect)
+			}
+			seen[[2]int{x, y}] = true
+		}
+	}
+	if len(seen) != len(rect) {
+		t.Fatalf("rectangle has duplicate cells: %v", rect)
+	}
+	if one := jlandBrushCells(jlandBrushSingle, 0, 0, 9, 7); len(one) != 1 || one[0] != [2]int{9, 7} {
+		t.Fatalf("single brush = %v, want only the aimed cell", one)
+	}
+}
+
+// TestJlandLineAndRectangleBrushesBuildCells builds a line and a filled
+// rectangle with two presses each, ignores a held repeat between presses, and
+// counts every placed block.
+func TestJlandLineAndRectangleBrushesBuildCells(t *testing.T) {
+	g := flatJland(51, 40)
+	withJlandGame(t, g)
+	heard := listenForSfx(t)
+	g.Slot = 2 // stone
+	g.AimMode = jlandAimPointer
+
+	g.Brush = jlandBrushLine
+	g.PtrX, g.PtrY = 22, 38
+	jlandBuild(false)
+	if !g.BrushSet || g.World.at(22, 38) != jlandAir || g.Stats.Placed != 0 {
+		t.Fatal("the first line press did not wait for a second point")
+	}
+	jlandBuild(true)
+	if !g.BrushSet || g.Stats.Placed != 0 {
+		t.Fatal("a repeated build press completed or replaced the line's first point")
+	}
+	g.PtrX, g.PtrY = 26, 38
+	jlandBuild(false)
+	if g.BrushSet || g.Stats.Placed != 5 {
+		t.Fatalf("line brush placed %d cells and left pending=%v, want 5 and false", g.Stats.Placed, g.BrushSet)
+	}
+	for x := 22; x <= 26; x++ {
+		if g.World.at(x, 38) != jlandStone {
+			t.Fatalf("line cell %d,38 = %s, want Stone", x, jlandDef(g.World.at(x, 38)).Name)
+		}
+	}
+	if g.World.at(21, 38) != jlandAir || g.World.at(27, 38) != jlandAir || g.World.at(24, 37) != jlandAir {
+		t.Fatal("the line brush placed cells outside the line")
+	}
+
+	g.Brush = jlandBrushRect
+	g.PtrX, g.PtrY = 22, 35
+	jlandBuild(false)
+	g.PtrX, g.PtrY = 25, 37
+	jlandBuild(false)
+	if g.BrushSet || g.Stats.Placed != 17 {
+		t.Fatalf("rectangle brush total placed %d and pending=%v, want 17 and false", g.Stats.Placed, g.BrushSet)
+	}
+	for y := 35; y <= 37; y++ {
+		for x := 22; x <= 25; x++ {
+			if g.World.at(x, y) != jlandStone {
+				t.Fatalf("rectangle cell %d,%d = %s, want Stone", x, y, jlandDef(g.World.at(x, y)).Name)
+			}
+		}
+	}
+	if g.World.at(21, 36) != jlandAir || g.World.at(26, 36) != jlandAir || g.World.at(23, 34) != jlandAir {
+		t.Fatal("the rectangle brush placed cells outside its corners")
+	}
+	if len(*heard) != 2 || (*heard)[0] != bootSfxPlace || (*heard)[1] != bootSfxPlace {
+		t.Fatalf("brush builds played %v, want one place sound for each shape", *heard)
+	}
+}
+
+// TestJlandBuildReachesFartherThanMining: a block beyond the old pick reach
+// can be built but not mined from the same spot, and a cell beyond the build
+// reach is still refused.
+func TestJlandBuildReachesFartherThanMining(t *testing.T) {
+	g := flatJland(52, 40)
+	withJlandGame(t, g)
+	g.Slot = 2
+	g.AimMode = jlandAimPointer
+	g.PtrX, g.PtrY = 27, 38
+	if g.inReach(27, 38) {
+		t.Fatal("27,38 should be beyond the mining reach")
+	}
+	if !g.inBuildReach(27, 38) {
+		t.Fatal("27,38 should be within the larger building reach")
+	}
+	if g.inBuildReach(31, 38) {
+		t.Fatal("31,38 should be beyond the building reach")
+	}
+	jlandBuild(false)
+	if g.World.at(27, 38) != jlandStone || g.Stats.Placed != 1 {
+		t.Fatalf("build at long reach left %s with placed=%d", jlandDef(g.World.at(27, 38)).Name, g.Stats.Placed)
+	}
+	jlandMine(false)
+	if g.World.at(27, 38) != jlandStone || g.Stats.Mined != 0 {
+		t.Fatalf("mining at long reach changed the cell to %s with mined=%d", jlandDef(g.World.at(27, 38)).Name, g.Stats.Mined)
+	}
+	g.PtrX, g.PtrY = 31, 38
+	jlandBuild(false)
+	if g.World.at(31, 38) != jlandAir || g.Stats.Placed != 1 {
+		t.Fatal("a block was placed beyond the building reach")
+	}
+}
+
+// TestJlandBrushCycleAndToolsRow: the brush cycles in order, clears a pending
+// first point, and the Tools row names the current brush.
+func TestJlandBrushCycleAndToolsRow(t *testing.T) {
+	oldGame := jlandRT.game
+	oldSheet := jlandUI.sheet
+	t.Cleanup(func() {
+		jlandRT.game = oldGame
+		jlandUI.sheet = oldSheet
+	})
+	g := flatJland(53, 40)
+	jlandRT.game = g
+	if jlandNextBrush(jlandBrushSingle) != jlandBrushLine || jlandNextBrush(jlandBrushLine) != jlandBrushRect || jlandNextBrush(jlandBrushRect) != jlandBrushSingle {
+		t.Fatal("the brush does not cycle Single -> Line -> Rectangle -> Single")
+	}
+	g.Brush = jlandBrushLine
+	g.BrushSet = true
+	g.BrushFromX, g.BrushFromY = 22, 38
+	jlandCycleBrush()
+	if g.Brush != jlandBrushRect || g.BrushSet {
+		t.Fatalf("cycling the brush = %d with pending=%v, want Rectangle fill and no pending point", g.Brush, g.BrushSet)
+	}
+	found := false
+	for _, row := range jlandToolsRows() {
+		if row.label == "Build brush" {
+			found = true
+			if row.action != jlandActBrush || row.detail != jlandBrushDetail(jlandBrushRect) {
+				t.Fatalf("Tools Build brush row = %+v, want action %v and detail %q", row, jlandActBrush, jlandBrushDetail(jlandBrushRect))
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Tools sheet has no Build brush row")
+	}
+	g.Brush = jlandBrushRect
+	jlandCycleBrush()
+	if g.Brush != jlandBrushSingle {
+		t.Fatalf("brush after wrapping = %d, want Single block", g.Brush)
+	}
+}
+
+// TestJlandAdventureGoalNamesCabinsCaveChestsAndNightSlimes: the Adventure
+// goal text and its Tools sheet row tell players what to look for, while the
+// hint stays a one-time toast instead of a permanent HUD element.
+func TestJlandAdventureGoalNamesCabinsCaveChestsAndNightSlimes(t *testing.T) {
+	goal := strings.ToLower(jlandAdventureGoal)
+	for _, want := range []string{"cabins", "cave chests", "night slimes"} {
+		if !strings.Contains(goal, want) {
+			t.Fatalf("adventure goal %q is missing %q", jlandAdventureGoal, want)
+		}
+	}
+	found := false
+	for _, row := range jlandToolsRows() {
+		if row.label == "Adventure goal" {
+			found = true
+			if row.detail != jlandAdventureGoal {
+				t.Fatalf("Tools Adventure goal detail = %q, want %q", row.detail, jlandAdventureGoal)
+			}
+			if row.action != jlandActNone {
+				t.Fatalf("Tools Adventure goal action = %v, want an info row", row.action)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Tools sheet has no Adventure goal row")
+	}
+}
+
+// TestJlandIceSlidesFurtherThanStone: ice lets the player build speed and
+// glide after releasing the move key, while stone stops almost at once.
+func TestJlandIceSlidesFurtherThanStone(t *testing.T) {
+	slide := func(ground jlandTile) float64 {
+		g := flatJland(61, 40)
+		for x := 0; x < g.World.W; x++ {
+			g.World.set(x, 40, ground)
+		}
+		g.World.rebuildSky()
+		g.P = jlandPlayer{X: 20.5, Y: 40, Facing: 1, OnGround: true}
+		if g.standingOnSlippery() != (ground == jlandIce) {
+			t.Fatalf("standingOnSlippery on %s = %v", jlandDef(ground).Name, g.standingOnSlippery())
+		}
+		walk := jlandControls{MoveX: 1}
+		for i := 0; i < 60; i++ {
+			g.advance(jlandStep, walk)
+		}
+		x0 := g.P.X
+		for i := 0; i < 24; i++ {
+			g.advance(jlandStep, jlandControls{})
+		}
+		return g.P.X - x0
+	}
+	ice := slide(jlandIce)
+	stone := slide(jlandStone)
+	if ice < 1.2 {
+		t.Fatalf("on ice the player slid %.2f tiles after release, want at least 1.2", ice)
+	}
+	if stone > 0.45 {
+		t.Fatalf("on stone the player slid %.2f tiles after release, want quick stop", stone)
+	}
+	if ice <= stone*2 {
+		t.Fatalf("ice slide %.2f is not clearly longer than stone slide %.2f", ice, stone)
+	}
+}
+
+// TestJlandLadderClimbsWithHeldJump: a ladder catches the player, holding jump
+// climbs it, and letting go only slides down slowly instead of free-falling.
+func TestJlandLadderClimbsWithHeldJump(t *testing.T) {
+	g := flatJland(62, 40)
+	for y := 34; y < 40; y++ {
+		g.World.set(20, y, jlandLadder)
+	}
+	g.World.rebuildSky()
+	g.P = jlandPlayer{X: 20.5, Y: 38, Facing: 1}
+	if !g.World.boxTouchesClimb(g.P.X, g.P.Y) {
+		t.Fatal("the player inside a ladder column does not touch the ladder")
+	}
+	climb := jlandControls{JumpHeld: true}
+	for i := 0; i < 24; i++ {
+		g.advance(jlandStep, climb)
+	}
+	if climbed := 38 - g.P.Y; climbed < 1.5 {
+		t.Fatalf("holding jump on a ladder climbed %.2f tiles, want at least 1.5", climbed)
+	}
+	g.P = jlandPlayer{X: 20.5, Y: 38, Facing: 1}
+	for i := 0; i < 24; i++ {
+		g.advance(jlandStep, jlandControls{})
+	}
+	if drop := g.P.Y - 38; drop < 0.2 || drop > 1.0 {
+		t.Fatalf("letting go slid down %.2f tiles in 0.4s, want a slow ladder slide", drop)
+	}
+}
+
+// TestJlandLampLightsTheNight: the lamp is a solid, breakable block with a
+// larger light radius than a torch, and at night its light brightens cells near
+// it and reaches the darkness light grid.
+func TestJlandLampLightsTheNight(t *testing.T) {
+	lamp := jlandDef(jlandLamp)
+	if !lamp.Solid || !lamp.Breakable || lamp.Light <= 0 {
+		t.Fatalf("lamp definition = %+v, want solid, breakable and a light radius", lamp)
+	}
+	if torch := jlandDef(jlandTorch); lamp.Light <= torch.Light {
+		t.Fatalf("lamp light %.1f is not stronger than torch light %.1f", lamp.Light, torch.Light)
+	}
+	if !jlandDef(jlandIce).Slippery || !jlandDef(jlandLadder).Climb {
+		t.Fatal("ice or ladder lost its special movement property")
+	}
+	g := flatJland(63, 40)
+	g.World.set(24, 39, jlandLamp)
+	g.World.rebuildSky()
+	night := jlandDayLength * 0.75
+	if !jlandNightAt(night) {
+		t.Fatal("the test clock is not at night")
+	}
+	daylight := jlandDaylight(night)
+	lights := []jlandLight{{X: 24.5, Y: 39.5, Radius: lamp.Light, Power: 0.95}}
+	base := g.lightAt(23, 39, daylight, nil)
+	lit := g.lightAt(23, 39, daylight, lights)
+	if lit < 0.9 || lit <= base+0.35 {
+		t.Fatalf("lamp light at night = %.2f (baseline %.2f), want a bright cell", lit, base)
+	}
+	grid := g.lightGrid(22, 37, 26, 41, daylight, lights, nil)
+	idx := (39-37)*5 + (23 - 22)
+	if len(grid) <= idx || float64(grid[idx]) < 0.9 {
+		t.Fatalf("lamp light grid cell = %v, want at least 0.9", grid)
+	}
+}
+
+// TestJlandPickAimedBlock: the block picker copies a reachable buildable block
+// into the selected hotbar slot, and refuses loot, out-of-reach cells and air.
+func TestJlandPickAimedBlock(t *testing.T) {
+	g := flatJland(64, 40)
+	withJlandGame(t, g)
+	oldShown := jlandRT.slotShownAt
+	t.Cleanup(func() { jlandRT.slotShownAt = oldShown })
+	g.Slot = 1
+	g.World.set(21, 39, jlandLamp)
+	g.AimMode = jlandAimPointer
+	g.PtrX, g.PtrY = 21, 39
+	if !jlandPickAimedBlock() {
+		t.Fatal("picking an adjacent lamp failed")
+	}
+	if g.Hotbar[1] != jlandLamp || g.selected() != jlandLamp {
+		t.Fatalf("slot 1 holds %s, want the picked Lamp", jlandDef(g.selected()).Name)
+	}
+	g.World.set(21, 38, jlandChest)
+	g.PtrX, g.PtrY = 21, 38
+	if jlandPickAimedBlock() || g.Hotbar[1] != jlandLamp {
+		t.Fatal("the block picker copied a chest into the hotbar")
+	}
+	g.World.set(30, 39, jlandLamp)
+	g.PtrX, g.PtrY = 30, 39
+	if jlandPickAimedBlock() || g.Hotbar[1] != jlandLamp {
+		t.Fatal("the block picker copied a block beyond its reach")
+	}
+	g.PtrX, g.PtrY = 22, 35
+	if jlandPickAimedBlock() {
+		t.Fatal("the block picker copied air")
+	}
+}
+
 // TestJlandPauseKeepsMultiplayerAtItsRow: the session sheet opens from row 1
 // even after the new builder and world rows were added around it.
 func TestJlandPauseKeepsMultiplayerAtItsRow(t *testing.T) {

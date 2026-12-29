@@ -2715,7 +2715,7 @@ func gameDiagPortAddInstructions(report *gameDiagReport, script string) {
 	if r := []rune(inst); len(r) > gameDiagPortInstructionsMax {
 		inst = strings.TrimSpace(string(r[:gameDiagPortInstructionsMax])) + "…"
 	}
-	const restart = " Start the port again when the files are in place."
+	const restartPrefix = " Start the port again when "
 	for i := range report.Issues {
 		if !gameDiagIsPortDataTitle(report.Issues[i].Title) {
 			continue
@@ -2725,8 +2725,10 @@ func gameDiagPortAddInstructions(report *gameDiagReport, script string) {
 			return
 		}
 		note := " PortMaster's instructions for this port: " + inst
-		if strings.HasSuffix(detail, restart) {
-			detail = strings.TrimSuffix(detail, restart) + note + restart
+		// The finding may name the missing file in its restart sentence
+		// ("... when Celeste.exe is there."), so keep the whole sentence last.
+		if idx := strings.LastIndex(detail, restartPrefix); idx >= 0 && strings.HasSuffix(detail, ".") {
+			detail = detail[:idx] + note + detail[idx:]
 		} else {
 			detail += note
 		}
