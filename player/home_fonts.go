@@ -85,8 +85,35 @@ var homeUIFontSourceCache = struct {
 // picked face much wider or narrower than Inter opens at its scaled size
 // (uiFontScaledSize), so rows laid out for Inter still fit.
 func openHomeUIFont(path string, size int) (*ttf.Font, error) {
+	font, _, err := openHomeUIFontOpened(path, size)
+	return font, err
+}
+
+// openHomeUIFontOpened is openHomeUIFont and also returns the file actually
+// opened (the picked face, the bundled Inter, or the default fallback face
+// when Inter is missing), so character-coverage lookups use the right face.
+func openHomeUIFontOpened(path string, size int) (*ttf.Font, string, error) {
 	path = homeUIFontForRole(path)
-	return openUIFontFile(path, uiFontScaledSize(path, size))
+	opened := path
+	font, err := openUIFontFile(path, uiFontScaledSize(path, size))
+	if err != nil && path != homeUIFontFile {
+		// A missing Inter weight falls back to the bundled regular cut. There
+		// is deliberately no chain past it when that opens: borrowing a system
+		// face made every device draw a different UI.
+		if f, e2 := openUIFontFile(homeUIFontFile, size); e2 == nil {
+			font, err, opened = f, nil, homeUIFontFile
+		}
+	}
+	if err != nil {
+		// The bundled Inter itself is missing or unreadable: keep the UI
+		// readable in the best default face this machine has (fontmissing.go).
+		if fb := defaultUIFontFallbackPath(); fb != "" && fb != path && fb != opened {
+			if f, e3 := openUIFontFile(fb, size); e3 == nil {
+				font, err, opened = f, nil, fb
+			}
+		}
+	}
+	return font, opened, err
 }
 
 // openUIFontFile opens exactly the file it is given, with no role substitution.
@@ -217,11 +244,19 @@ func homeUIInterFont(size int) *ttf.Font {
 		return font
 	}
 	font, err := openUIFontFile(homeUIFontFile, size)
+	opened := homeUIFontFile
+	if err != nil {
+		if fb := defaultUIFontFallbackPath(); fb != "" {
+			if f, e2 := openUIFontFile(fb, size); e2 == nil {
+				font, err, opened = f, nil, fb
+			}
+		}
+	}
 	if err != nil {
 		logWarn("core", "Error loading the wordmark face at %d px: %v", size, err)
 		return nil
 	}
-	registerFontPath(font, homeUIFontFile)
+	registerFontPath(font, opened)
 	homeUIInterFonts[size] = font
 	return font
 }

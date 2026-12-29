@@ -942,18 +942,10 @@ func loadCachedFont(fontPath string, size int) *ttf.Font {
 		return font
 	}
 
-	opened := fontPath
-	font, err := openHomeUIFont(fontPath, size)
-	if err != nil && fontPath != homeUIFontFile {
-		// A missing Inter weight falls back to the bundled regular cut. There
-		// is deliberately no chain past it: DejaVu, Arial and Roboto are not
-		// shipped, and borrowing a system face made every device draw a
-		// different UI.
-		if f, e2 := openUIFontFile(homeUIFontFile, size); e2 == nil {
-			font, err, opened = f, nil, homeUIFontFile
-		}
-	}
+	font, opened, err := openHomeUIFontOpened(fontPath, size)
 	if err != nil {
+		// The bundled font may have gone after start: fetch it again.
+		missingUIFontEnsure()
 		logWarn("core", "Error loading font %s: %v", fontPath, err)
 		return nil
 	}

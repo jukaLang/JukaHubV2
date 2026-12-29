@@ -138,6 +138,12 @@ func handleShoulderPress(s padShoulder, config *Config) bool {
 	if modalPanelBlocksShoulders() {
 		return true
 	}
+	// The Calendar app's L2 switches its right card between the Day view and
+	// Upcoming (calendarapp.go); L1/R1 keep the month change there.
+	if calendarAppActive(config) && s == padL2 && !virtualKeyboardActive {
+		calendarAppTrigger(config)
+		return true
+	}
 	// The reader has no list element: its triggers zoom and its shoulders turn
 	// pages (pdfreader.go).
 	if pdfvSceneActive(config) && !virtualKeyboardActive {

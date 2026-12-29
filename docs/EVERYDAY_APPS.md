@@ -51,16 +51,22 @@ a `.bak`), and **Backup & restore** carries them.
 ## Calendar
 
 The month and your synced events. The left card is the month (the same layout
-as the clock's calendar); the right card lists the selected day's events with
-their time, place and calendar, and the day's tasks sit under them with a
-checkbox.
+as the clock's calendar). The right card has two views: **Day** lists the
+selected day's events with their time, place and calendar, with the day's
+tasks under them and a checkbox; **Upcoming** lists every event from today on
+in one scrollable list — time, title, date ("Today", "Tomorrow" or "Mon 9
+Nov"), place and calendar.
 
 - **Move** with the D-pad (a day at a time; Up/Down a week), **L1/R1** (or
   PgUp/PgDn) change the month, **Y** (or T on a keyboard) returns to today,
-  and **Select** (Tab) steps through a day with more than one event. **Up**
-  from the first week reaches the month arrows and title, and **Up** again
-  steps onto the top bar.
-- **A** (or a click on a row) opens the event's details: full date and time,
+  and **Select** (Tab) steps through the events. **Up** from the first week
+  reaches the month arrows and title, and **Up** again steps onto the top bar.
+- **L2** (U on a keyboard), or the **Upcoming** / **Day** pill in the card
+  header, switches between the two views. In Upcoming the mouse wheel scrolls
+  the list and **Select** (Tab) steps through every event. Picking a day on
+  the left (or **Y**) goes back to the Day view.
+- **A** (or a click on a row, in either view) opens the event's details: full
+  date and time,
   place, calendar and description. In the card, **Left/Right** pick **Close**
   or **Set alarm**, **A** runs it, **Y** sets the alarm directly, and **B**
   closes the card. The alarm rings before a timed event that has not started.

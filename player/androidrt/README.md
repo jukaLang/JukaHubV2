@@ -785,6 +785,19 @@ classes, 0 unimplemented members and no uncaught preferences or JSON error;
 a run with an existing valid preferences file also starts cleanly. No handheld
 run.
 
+Round seventy-four closes the remaining `Intent.parseIntent` gap in Tasks.
+Tasks itself already reports 0 unimplemented members because Round seventy
+implemented the method; the gap was that the parser stayed on `<intent>` and
+read extras directly instead of advancing to the matching `</intent>` end tag
+as Android does. `intent_parse` now loops through pull-parser events and stops
+on that end tag, reading nested `<extra>` elements on the way. The fixture APK
+adds `res/xml/shortcut.xml`, and section 17f of `jniservices_test.c` checks
+its action, target component, nested typed int extra and parser position;
+`jniservices_test` has 570 PASS checks (was 559). `apkres_test` and
+`layoutinflate_test` also pass. A fresh 8 s Tasks run with the rebuilt loader
+draws 401 frames with 468,345 interpreted calls, 0 unknown classes and 0
+unimplemented members, with no uncaught or parse error. No handheld run.
+
 The framework surface keeps filling from real APK runs. The startup batch adds
 `ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
 `gravity`, `RelativeLayout.LayoutParams.removeRule/getRule`, `OutputStream`

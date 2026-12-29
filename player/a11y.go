@@ -116,15 +116,15 @@ type a11ySettings struct {
 	// Timing: long-press, held-direction cadence and toast lifetime, plus a
 	// sticky one-handed chord that stays armed across several directions.
 	longPressMs   int
-	repeatDelayMs      int
-	repeatRateMs      int
+	repeatDelayMs int
+	repeatRateMs  int
 	// Per-screen-type overrides (0 = use the global value above).
 	repeatDelayMsList int
 	repeatDelayMsGrid int
 	repeatRateMsList  int
 	repeatRateMsGrid  int
-	toastPercent  int
-	stickyChords  bool
+	toastPercent      int
+	stickyChords      bool
 	// legibleFont draws the UI in the best readable face for the language
 	// (legiblefont.go), downloading Atkinson Hyperlegible or Andika when none
 	// is here (legiblefont_get.go); the bundled Inter until one is.
@@ -207,6 +207,9 @@ func a11yInit(config *Config) {
 		keys: map[uint8]uint8{}}
 	a11yLoad(config)
 	a11yRefreshFonts()
+	// A missing bundled Inter file is fetched again; the default face keeps
+	// the UI readable until it lands (fontmissing.go).
+	missingUIFontEnsure()
 	// With Legible reading font on and its face missing (a fresh card, a
 	// copied config), the face is fetched shortly after start.
 	legibleFontStartup(config)
@@ -940,7 +943,7 @@ func a11yRepeatMs(base int64) int64 {
 	return base
 }
 
-func a11yLongPressMs() uint64  { return uint64(clampInt(a11y.longPressMs, 250, 1000)) }
+func a11yLongPressMs() uint64 { return uint64(clampInt(a11y.longPressMs, 250, 1000)) }
 func a11yRepeatDelayMs() int64 {
 	ms := a11y.repeatDelayMs
 	switch a11yRepeatScreen {
@@ -958,6 +961,7 @@ func a11yRepeatDelayMs() int64 {
 	}
 	return a11yRepeatMs(int64(clampInt(ms, 100, 800)))
 }
+
 // a11ySetRepeatScreen names the kind of screen whose repeat settings apply
 // ("list" or "grid"); an empty name uses the global values.
 func a11ySetRepeatScreen(kind string) { a11yRepeatScreen = kind }

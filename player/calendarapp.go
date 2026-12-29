@@ -9,11 +9,13 @@ package main
 // Calendar widget opens it. The month card on the left works like the
 // popover's (D-pad moves the day, L1/R1 change month, Y returns to today, and
 // Up from the first week reaches the month arrows and title, then the top
-// bar). The card on the right lists every event of the selected day: time,
-// title, place and calendar, with the day's tasks under them. A (or a click
-// on a row) opens the event's details — its full date and time, place,
-// calendar and description — with a Set alarm button for a timed event that
-// has not started yet. The popover's tapped event opens the same details card.
+// bar). The card on the right has two views: the Day view lists the selected
+// day's events (time, title, place and calendar) with the day's tasks under
+// them; the Upcoming view (the header pill, L2 or U on a keyboard) lists
+// every event from today on with its date. A (or a click on a row) opens the
+// event's details — its full date and time, place, calendar and description —
+// with a Set alarm button for a timed event that has not started yet. The
+// popover's tapped event opens the same details card.
 //
 // The app shares the popover's shown month and selected day (calEvSel,
 // currentCalendarMonth), so stepping from one to the other keeps the date.
@@ -35,6 +37,12 @@ const (
 	// calAppRowH and calAppRowGap size the event rows of the day list.
 	calAppRowH   = int32(72)
 	calAppRowGap = int32(8)
+)
+
+// The right card's views: the selected day, or every event from today on.
+const (
+	calAppViewDay = iota
+	calAppViewUpcoming
 )
 
 // calAppRowHit is a drawn event row's tap target (idx = event index in the day).
@@ -80,8 +88,9 @@ type calAppDetailState struct {
 	contentH    int32
 }
 
-// calApp is the screen's state: the day list's scroll, the hit targets the
-// last frame recorded, and the open detail card. Main thread only.
+// calApp is the screen's state: the day list's scroll, the Upcoming view's
+// cache, the hit targets the last frame recorded, and the open detail card.
+// Main thread only.
 var calApp struct {
 	built       bool
 	y           int
@@ -90,6 +99,13 @@ var calApp struct {
 	scroll      int
 	visibleRows int
 	keepDetail  bool
+	view        int
+	up          []calEvent
+	upRev       uint64
+	upDay       int
+	upIdx       int
+	upScroll    int
+	upRows      int
 	cellW       int32
 	cellH       int32
 	gridRect    sdl.Rect
@@ -98,6 +114,7 @@ var calApp struct {
 	titleRect   sdl.Rect
 	todayRect   sdl.Rect
 	syncRect    sdl.Rect
+	viewRect    sdl.Rect
 	addCalRect  sdl.Rect
 	rowHits     []calAppRowHit
 	detail      calAppDetailState
@@ -118,8 +135,10 @@ func calendarOpenApp(config *Config) {
 	calEvSelect(now.Year(), now.Month(), now.Day())
 	calApp.detail = calAppDetailState{}
 	calApp.keepDetail = false
+	calApp.view = calAppViewDay
 	calApp.scroll = 0
 	calApp.visibleRows = 0
+	calApp.upIdx, calApp.upScroll, calApp.upRows = 0, 0, 0
 	calendarButtonFocus = calBtnNone
 	calAppOpenScene(config)
 }
@@ -139,6 +158,8 @@ func calendarOpenEvent(config *Config, y int, m time.Month, d, idx int) {
 	calEvSel.idx = max(idx, 0)
 	calApp.scroll = 0
 	calApp.visibleRows = 0
+	calApp.view = calAppViewDay
+	calApp.upIdx, calApp.upScroll, calApp.upRows = 0, 0, 0
 	homeCalendarOpen = false
 	calendarButtonFocus = calBtnNone
 	calApp.keepDetail = false
@@ -187,6 +208,8 @@ func calendarAppEnter(config *Config) {
 		now := time.Now()
 		calEvSelect(now.Year(), now.Month(), now.Day())
 		calApp.detail = calAppDetailState{}
+		calApp.view = calAppViewDay
+		calApp.upIdx, calApp.upScroll, calApp.upRows = 0, 0, 0
 	}
 	calApp.scroll = 0
 	calApp.visibleRows = 0
@@ -201,18 +224,9 @@ func calAppDetailAlarmOK(ev calEvent) bool {
 	return !ev.AllDay && ev.Start.After(time.Now())
 }
 
-// calAppOpenDetailAt opens event idx's details card from the selected day.
-func calAppOpenDetailAt(idx int) {
+// calAppShowDetail opens ev's details card.
+func calAppShowDetail(ev calEvent) {
 	calendarButtonFocus = calBtnNone
-	evs := calEvDayEvents()
-	if len(evs) == 0 {
-		ShowToast("No events on this day", ToastKindInfo)
-		return
-	}
-	i := min(max(idx, 0), len(evs)-1)
-	calEvSel.idx = i
-	calAppFollow(len(evs))
-	ev := evs[i]
 	calApp.detail = calAppDetailState{
 		open:        true,
 		ev:          ev,
@@ -221,8 +235,60 @@ func calAppOpenDetailAt(idx int) {
 	PlayActivateSound()
 }
 
-// calAppOpenDetail opens the picked event's details card.
-func calAppOpenDetail() { calAppOpenDetailAt(calEvSel.idx) }
+// calAppOpenDetailAt opens event idx's details card from the selected day.
+func calAppOpenDetailAt(idx int) {
+	evs := calEvDayEvents()
+	if len(evs) == 0 {
+		ShowToast("No events on this day", ToastKindInfo)
+		return
+	}
+	i := min(max(idx, 0), len(evs)-1)
+	calEvSel.idx = i
+	calAppFollow(len(evs))
+	calAppShowDetail(evs[i])
+}
+
+// calAppOpenUpcomingDetailAt opens the details card of event idx in the
+// Upcoming list.
+func calAppOpenUpcomingDetailAt(idx int) {
+	evs := calAppUpcomingList(time.Now())
+	if len(evs) == 0 {
+		ShowToast("No upcoming events", ToastKindInfo)
+		return
+	}
+	i := min(max(idx, 0), len(evs)-1)
+	calApp.upIdx = i
+	calAppFollowUpcoming(len(evs))
+	calAppShowDetail(evs[i])
+}
+
+// calAppOpenDetail opens the picked event's details card in the active view.
+func calAppOpenDetail() {
+	if calApp.view == calAppViewUpcoming {
+		calAppOpenUpcomingDetailAt(calApp.upIdx)
+		return
+	}
+	calAppOpenDetailAt(calEvSel.idx)
+}
+
+// calendarAppActive reports whether the Calendar app scene is on screen.
+func calendarAppActive(config *Config) bool {
+	if config == nil || currentSceneIndex < 0 || currentSceneIndex >= len(config.Scenes) {
+		return false
+	}
+	return config.Scenes[currentSceneIndex].Name == calendarSceneName
+}
+
+// calendarAppTrigger is the Calendar app's L2 press. The analog trigger
+// arrives as an axis, so shoulders.go sends it here instead of the button
+// handler. L2 switches the right card between the Day view and Upcoming; an
+// open details card keeps the trigger to itself.
+func calendarAppTrigger(config *Config) {
+	if !calendarAppActive(config) || calApp.detail.open {
+		return
+	}
+	calAppToggleView()
+}
 
 // calAppCloseDetail closes the details card and returns to the calendar.
 func calAppCloseDetail() {
@@ -241,21 +307,109 @@ func calAppDetailActivate() {
 	calAppCloseDetail()
 }
 
-// calAppFollow scrolls the day's event list so the picked row is shown.
-func calAppFollow(n int) {
+// calFollowRow scrolls a list so picked index idx is in view.
+func calFollowRow(idx, scroll *int, rows, n int) {
 	if n <= 0 {
-		calApp.scroll = 0
+		*scroll = 0
 		return
 	}
-	rows := max(calApp.visibleRows, 1)
-	idx := min(max(calEvSel.idx, 0), n-1)
-	if idx < calApp.scroll {
-		calApp.scroll = idx
+	rows = max(rows, 1)
+	i := min(max(*idx, 0), n-1)
+	if i < *scroll {
+		*scroll = i
 	}
-	if idx >= calApp.scroll+rows {
-		calApp.scroll = idx - rows + 1
+	if i >= *scroll+rows {
+		*scroll = i - rows + 1
 	}
-	calApp.scroll = max(0, min(calApp.scroll, max(n-rows, 0)))
+	*scroll = max(0, min(*scroll, max(n-rows, 0)))
+}
+
+// calAppFollow scrolls the day's event list so the picked row is shown.
+func calAppFollow(n int) {
+	calFollowRow(&calEvSel.idx, &calApp.scroll, calApp.visibleRows, n)
+}
+
+// calAppFollowUpcoming scrolls the Upcoming list so the picked row is shown.
+func calAppFollowUpcoming(n int) {
+	calFollowRow(&calApp.upIdx, &calApp.upScroll, calApp.upRows, n)
+}
+
+// calAppDayKey names the local date of t, so the Upcoming cache rebuilds when
+// the day turns.
+func calAppDayKey(t time.Time) int {
+	y, m, d := t.Date()
+	return y*10000 + int(m)*100 + d
+}
+
+// calAppUpcomingList is every event from today onward, in time order. The
+// sync index is sorted by start and holds the synced window (31 days back to
+// a year ahead); today's events stay even after they end, so the list reads
+// as an agenda. The list is rebuilt when the index or the day changes.
+func calAppUpcomingList(now time.Time) []calEvent {
+	rev, key := calSyncRev(), calAppDayKey(now)
+	if calApp.upRev == rev && calApp.upDay == key && calApp.up != nil {
+		return calApp.up
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	calSync.mu.Lock()
+	out := make([]calEvent, 0, 24)
+	for _, e := range calSync.index {
+		end := e.End
+		if !end.After(e.Start) {
+			if e.AllDay {
+				end = e.Start.AddDate(0, 0, 1)
+			} else {
+				end = e.Start.Add(time.Minute)
+			}
+		}
+		if !end.After(today) {
+			continue
+		}
+		out = append(out, e)
+	}
+	calSync.mu.Unlock()
+	calApp.up, calApp.upRev, calApp.upDay = out, rev, key
+	return out
+}
+
+// calAppStep picks the next (or previous) event in the active view, wrapping.
+func calAppStep(delta int) {
+	if calApp.view == calAppViewUpcoming {
+		n := len(calAppUpcomingList(time.Now()))
+		if n == 0 {
+			return
+		}
+		calApp.upIdx = ((calApp.upIdx+delta)%n + n) % n
+		calAppFollowUpcoming(n)
+		PlayNavSound()
+		return
+	}
+	calEvStep(delta)
+	calAppFollow(len(calEvDayEvents()))
+}
+
+// calAppUseDayView returns to the Day view when the Upcoming view is up: used
+// by every action that picks a day.
+func calAppUseDayView() {
+	if calApp.view != calAppViewDay {
+		calApp.view = calAppViewDay
+		calendarButtonFocus = calBtnNone
+		calApp.visibleRows = 0
+	}
+}
+
+// calAppToggleView switches between the Day view and the Upcoming view.
+func calAppToggleView() {
+	calendarButtonFocus = calBtnNone
+	if calApp.view == calAppViewUpcoming {
+		calAppUseDayView()
+		PlayNavSound()
+		return
+	}
+	calApp.view = calAppViewUpcoming
+	calApp.upRows = 0
+	calAppFollowUpcoming(len(calAppUpcomingList(time.Now())))
+	PlayActivateSound()
 }
 
 // calAppWhen is an event's full date line and time line for the details card.
@@ -447,18 +601,22 @@ func calendarAppHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 	}
 	switch e.Keysym.Sym {
 	case sdl.K_LEFT:
+		calAppUseDayView()
 		calEvMoveDays(-1)
 		calApp.scroll = 0
 	case sdl.K_RIGHT:
+		calAppUseDayView()
 		calEvMoveDays(1)
 		calApp.scroll = 0
 	case sdl.K_UP:
 		if calEvSelectedRow() == 0 {
 			return focusChromeBar()
 		}
+		calAppUseDayView()
 		calEvMoveDays(-7)
 		calApp.scroll = 0
 	case sdl.K_DOWN:
+		calAppUseDayView()
 		calEvMoveDays(7)
 		calApp.scroll = 0
 	case sdl.K_PAGEUP:
@@ -468,16 +626,20 @@ func calendarAppHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 		shiftCalendarMonth(1)
 		calApp.scroll = 0
 	case sdl.K_HOME, sdl.K_t:
+		calAppUseDayView()
 		resetCalendarView()
 		calApp.scroll = 0
 		PlayActivateSound()
 	case sdl.K_TAB:
 		if e.Keysym.Mod&sdl.KMOD_SHIFT != 0 {
-			calEvStep(-1)
+			calAppStep(-1)
 		} else {
-			calEvStep(1)
+			calAppStep(1)
 		}
-		calAppFollow(len(calEvDayEvents()))
+	case sdl.K_u:
+		if e.Repeat == 0 {
+			calAppToggleView()
+		}
 	case sdl.K_RETURN, sdl.K_SPACE:
 		calAppOpenDetail()
 	case sdl.K_x:
@@ -539,6 +701,7 @@ func calendarAppHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 			PlayNavSound()
 			return true
 		}
+		calAppUseDayView()
 		calEvMoveDays(-7)
 		calApp.scroll = 0
 		return true
@@ -553,6 +716,7 @@ func calendarAppHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 			calendarButtonFocus = calBtnNone
 			PlayNavSound()
 		} else {
+			calAppUseDayView()
 			calEvMoveDays(7)
 			calApp.scroll = 0
 		}
@@ -560,12 +724,14 @@ func calendarAppHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 		if calendarButtonFocus != calBtnNone {
 			return calEvMoveButtonFocus(-1)
 		}
+		calAppUseDayView()
 		calEvMoveDays(-1)
 		calApp.scroll = 0
 	case sdl.CONTROLLER_BUTTON_DPAD_RIGHT:
 		if calendarButtonFocus != calBtnNone {
 			return calEvMoveButtonFocus(1)
 		}
+		calAppUseDayView()
 		calEvMoveDays(1)
 		calApp.scroll = 0
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
@@ -582,9 +748,9 @@ func calendarAppHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 			calAppOpenDetail()
 		}
 	case sdl.CONTROLLER_BUTTON_BACK:
-		calEvStep(1)
-		calAppFollow(len(calEvDayEvents()))
+		calAppStep(1)
 	case sdl.CONTROLLER_BUTTON_Y:
+		calAppUseDayView()
 		resetCalendarView()
 		calApp.scroll = 0
 		PlayActivateSound()
@@ -648,15 +814,21 @@ func calendarAppClick(mx, my int32, config *Config) bool {
 		return true
 	}
 	if calApp.titleRect.W > 0 && pointInRect(mx, my, calApp.titleRect) {
+		calAppUseDayView()
 		resetCalendarView()
 		calApp.scroll = 0
 		PlayActivateSound()
 		return true
 	}
 	if calApp.todayRect.W > 0 && pointInRect(mx, my, calApp.todayRect) {
+		calAppUseDayView()
 		resetCalendarView()
 		calApp.scroll = 0
 		PlayActivateSound()
+		return true
+	}
+	if calApp.viewRect.W > 0 && pointInRect(mx, my, calApp.viewRect) {
+		calAppToggleView()
 		return true
 	}
 	if calApp.syncRect.W > 0 && pointInRect(mx, my, calApp.syncRect) {
@@ -670,7 +842,11 @@ func calendarAppClick(mx, my int32, config *Config) bool {
 	}
 	for _, hit := range calApp.rowHits {
 		if pointInRect(mx, my, hit.rect) {
-			calAppOpenDetailAt(hit.idx)
+			if calApp.view == calAppViewUpcoming {
+				calAppOpenUpcomingDetailAt(hit.idx)
+			} else {
+				calAppOpenDetailAt(hit.idx)
+			}
 			return true
 		}
 	}
@@ -681,10 +857,14 @@ func calendarAppClick(mx, my int32, config *Config) bool {
 		first := time.Date(y, m, 1, 0, 0, 0, 0, time.Local).Weekday()
 		day := row*7 + col - int(first) + 1
 		if day >= 1 && day <= icsDaysIn(y, m) {
+			wasUpcoming := calApp.view == calAppViewUpcoming
+			calAppUseDayView()
 			if day != calEvSelectedDay() {
 				calEvSelect(y, m, day)
 				calApp.scroll = 0
 				PlayNavSound()
+			} else if wasUpcoming {
+				calApp.scroll = 0
 			}
 			return true
 		}
@@ -723,23 +903,32 @@ func calendarAppWheel(y int32) bool {
 		d.scroll = min(max(d.scroll, 0), d.maxScroll)
 		return true
 	}
-	evs := len(calEvDayEvents())
-	rows := max(calApp.visibleRows, 1)
-	calApp.scroll += int(y)
-	calApp.scroll = min(max(calApp.scroll, 0), max(evs-rows, 0))
-	if evs > 0 {
-		// Keep the picked event on screen: when the wheel moves its row out
-		// of view, the pick steps to the row at the edge.
-		idx := min(max(calEvSel.idx, 0), evs-1)
-		if idx < calApp.scroll {
-			idx = calApp.scroll
-		}
-		if idx >= calApp.scroll+rows {
-			idx = calApp.scroll + rows - 1
-		}
-		calEvSel.idx = idx
+	if calApp.view == calAppViewUpcoming {
+		calWheelRow(&calApp.upIdx, &calApp.upScroll, calApp.upRows, len(calAppUpcomingList(time.Now())), y)
+		return true
 	}
+	calWheelRow(&calEvSel.idx, &calApp.scroll, calApp.visibleRows, len(calEvDayEvents()), y)
 	return true
+}
+
+// calWheelRow scrolls a list by y rows and keeps the picked row on screen:
+// when the wheel moves its row out of view, the pick steps to the row at the
+// edge.
+func calWheelRow(idx, scroll *int, rows, n int, y int32) {
+	rows = max(rows, 1)
+	*scroll += int(y)
+	*scroll = min(max(*scroll, 0), max(n-rows, 0))
+	if n <= 0 {
+		return
+	}
+	i := min(max(*idx, 0), n-1)
+	if i < *scroll {
+		i = *scroll
+	}
+	if i >= *scroll+rows {
+		i = *scroll + rows - 1
+	}
+	*idx = i
 }
 
 // calendarAppFooterHints is the footer of the Calendar app.
@@ -762,8 +951,22 @@ func calendarAppFooterHints() []FooterHint {
 		}
 		return append(hints, FooterHint{Button: "B", Label: "Close"})
 	}
+	if calApp.view == calAppViewUpcoming {
+		n := len(calAppUpcomingList(time.Now()))
+		hints := []FooterHint{{Button: "L2", Label: "Day"}}
+		if n > 1 {
+			hints = append(hints, FooterHint{Button: "Select", Label: "Next event"})
+		}
+		if n > 0 {
+			hints = append(hints, FooterHint{Button: "A", Label: "Details"})
+		}
+		return append(hints,
+			FooterHint{Button: "Y", Label: "Today"},
+			FooterHint{Button: "X", Label: "Sync"},
+			FooterHint{Button: "B", Label: "Back"})
+	}
 	n := len(calEvDayEvents())
-	hints := []FooterHint{{Button: "D-Pad", Label: "Day"}, {Button: "L1/R1", Label: "Month"}}
+	hints := []FooterHint{{Button: "D-Pad", Label: "Day"}, {Button: "L1/R1", Label: "Month"}, {Button: "L2", Label: "Upcoming"}}
 	if n > 1 {
 		hints = append(hints, FooterHint{Button: "Select", Label: "Next event"})
 	}
@@ -797,7 +1000,7 @@ func calendarAppRender(renderer *sdl.Renderer, config *Config) {
 	if tiny == nil {
 		tiny = small
 	}
-	calApp.prevRect, calApp.nextRect, calApp.titleRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
+	calApp.prevRect, calApp.nextRect, calApp.titleRect, calApp.viewRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	calApp.todayRect, calApp.syncRect, calApp.addCalRect = sdl.Rect{}, sdl.Rect{}, sdl.Rect{}
 	calApp.gridRect = sdl.Rect{}
 	calApp.rowHits = calApp.rowHits[:0]
@@ -941,6 +1144,11 @@ func calendarAppRender(renderer *sdl.Renderer, config *Config) {
 	headRowH := max(int32(34), int32(head.Height()))
 	pillH := int32(32)
 	pillY := inner.Y + (headRowH-pillH)/2
+	isUpcoming := calApp.view == calAppViewUpcoming
+	var upList []calEvent
+	if isUpcoming {
+		upList = calAppUpcomingList(now)
+	}
 	syncLabel := "Sync"
 	if calSyncBusy() {
 		syncLabel = "Syncing…"
@@ -952,19 +1160,43 @@ func calendarAppRender(renderer *sdl.Renderer, config *Config) {
 	tww, _ := measureText(small, todayLabel)
 	todayW := tww + 28
 	calApp.todayRect = sdl.Rect{X: calApp.syncRect.X - 8 - todayW, Y: pillY, W: todayW, H: pillH}
+	viewLabel := "Upcoming"
+	if isUpcoming {
+		viewLabel = "Day"
+	}
+	vw, _ := measureText(small, viewLabel)
+	viewW := vw + 28
+	calApp.viewRect = sdl.Rect{X: calApp.todayRect.X - 8 - viewW, Y: pillY, W: viewW, H: pillH}
 	calAppDrawPill(renderer, config, small, calApp.todayRect, todayLabel)
 	calAppDrawPill(renderer, config, small, calApp.syncRect, syncLabel)
+	calAppDrawPill(renderer, config, small, calApp.viewRect, viewLabel)
 
 	dayDate := time.Date(y, m, sel, 0, 0, 0, 0, time.Local)
 	evs := days[sel]
-	avail := max(calApp.todayRect.X-10-inner.X, 80)
-	dayTitle := ellipsize(head, formatDayLong(config, dayDate), avail)
-	_, dth := measureText(head, dayTitle)
-	renderText(renderer, config, head, dayTitle, ColorTextPrimary(), inner.X, inner.Y+(headRowH-dth)/2)
-	sub := pluralizeCount(len(evs), "event", "events")
-	if len(evs) == 0 {
-		sub = "No events"
+	avail := max(calApp.viewRect.X-10-inner.X, 80)
+	var cardTitle, sub string
+	if isUpcoming {
+		cardTitle = ellipsize(head, "Upcoming", avail)
+		switch {
+		case len(upList) > 0:
+			sub = pluralizeCount(len(upList), "event", "events") + " from today"
+		case !calSyncHasSources():
+			sub = "No calendars yet"
+		default:
+			sub = "No upcoming events"
+		}
+	} else {
+		cardTitle = ellipsize(head, formatDayLong(config, dayDate), avail)
+		sub = pluralizeCount(len(evs), "event", "events")
+		if len(evs) == 0 {
+			sub = "No events"
+		}
+		if n := len(tasksCalDays(y, m)[sel]); n > 0 {
+			sub += " · " + pluralizeCount(n, "task", "tasks")
+		}
 	}
+	_, dth := measureText(head, cardTitle)
+	renderText(renderer, config, head, cardTitle, ColorTextPrimary(), inner.X, inner.Y+(headRowH-dth)/2)
 	renderText(renderer, config, small, sub, ColorTextTertiary(), inner.X, inner.Y+headRowH+2)
 	divY := inner.Y + headRowH + 2 + int32(small.Height()) + 8
 	dc := glassA(24)
@@ -975,7 +1207,9 @@ func calendarAppRender(renderer *sdl.Renderer, config *Config) {
 		list.H = 20
 	}
 
-	if len(evs) == 0 {
+	if isUpcoming {
+		calAppDrawUpcomingList(renderer, config, body, small, tiny, list, right, upList, now)
+	} else if len(evs) == 0 {
 		calApp.visibleRows = 1
 		if calAppDrawTasks(renderer, config, small, tiny, dayDate, list.X, list.Y, list.W, list.H) == 0 {
 			calAppDrawEmptyDay(renderer, config, body, small, list)
@@ -1079,19 +1313,13 @@ func calAppDrawPill(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect
 	renderText(renderer, config, font, label, ColorTextAccent(), rect.X+(rect.W-tw)/2, rect.Y+(rect.H-th)/2)
 }
 
-// calAppDrawEmptyDay draws the day card's empty state: a quiet calendar glyph,
-// why the list is empty, and (with no calendar set up) a way to the settings.
-func calAppDrawEmptyDay(renderer *sdl.Renderer, config *Config, body, small *ttf.Font, list sdl.Rect) {
+// calAppDrawEmpty draws a card's empty state: a quiet calendar glyph, why the
+// list is empty, and (with no calendar set up) a way to the settings.
+func calAppDrawEmpty(renderer *sdl.Renderer, config *Config, body, small *ttf.Font, list sdl.Rect, title, sub string) {
 	cx := list.X + list.W/2
 	cy := list.Y + list.H/2 - 20
 	const isz = int32(44)
 	iconDraw(renderer, "calendar", sdl.Rect{X: cx - isz/2, Y: cy - 70, W: isz, H: isz}, ColorTextTertiary())
-	title := "No events on this day"
-	sub := "Pick another day, or press X to sync."
-	if !calSyncHasSources() {
-		title = "No calendars yet"
-		sub = "Add a calendar from your phone in Settings → Email & calendar."
-	}
 	tw, th := measureText(body, title)
 	renderText(renderer, config, body, title, ColorTextSecondary(), cx-tw/2, cy-12)
 	y := cy - 12 + th + 8
@@ -1116,7 +1344,113 @@ func calAppDrawEmptyDay(renderer *sdl.Renderer, config *Config, body, small *ttf
 	}
 }
 
-// calAppDrawDetail draws the event details card over a dimmed screen.
+// calAppDrawEmptyDay draws the Day view's empty state.
+func calAppDrawEmptyDay(renderer *sdl.Renderer, config *Config, body, small *ttf.Font, list sdl.Rect) {
+	title, sub := "No events on this day", "Pick another day, or press X to sync."
+	if !calSyncHasSources() {
+		title, sub = "No calendars yet", "Add a calendar from your phone in Settings → Email & calendar."
+	}
+	calAppDrawEmpty(renderer, config, body, small, list, title, sub)
+}
+
+// calAppUpcomingWhen names an upcoming event's day for its row: "Today",
+// "Tomorrow", or the short weekday and date ("Mon 9 Nov").
+func calAppUpcomingWhen(config *Config, day, now time.Time) string {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	if calSameDay(day, today) {
+		return "Today"
+	}
+	if calSameDay(day, today.AddDate(0, 0, 1)) {
+		return "Tomorrow"
+	}
+	return formatDateBrief(config, day)
+}
+
+// calAppEventDay is the local midnight of ev's start day.
+func calAppEventDay(ev calEvent) time.Time {
+	s := ev.Start.Local()
+	return time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.Local)
+}
+
+// calAppDrawUpcomingList draws the Upcoming view: every event from today on,
+// each row with its time, title and its date, place and calendar, scrollable
+// and pickable like the day list.
+func calAppDrawUpcomingList(renderer *sdl.Renderer, config *Config, body, small, tiny *ttf.Font, list, right sdl.Rect, evs []calEvent, now time.Time) {
+	if len(evs) == 0 {
+		calApp.upRows = 1
+		title, sub := "No upcoming events", "Pick a day on the left, or press X to sync."
+		if !calSyncHasSources() {
+			title, sub = "No calendars yet", "Add a calendar from your phone in Settings → Email & calendar."
+		}
+		calAppDrawEmpty(renderer, config, body, small, list, title, sub)
+		return
+	}
+	step := calAppRowH + calAppRowGap
+	rows := max(1, int((list.H+calAppRowGap)/step))
+	prevRows := calApp.upRows
+	calApp.upRows = rows
+	// Keep the picked event in view when the window changed or the view just
+	// opened; a wheel scroll moves the list on its own and is left alone.
+	if rows != prevRows {
+		calAppFollowUpcoming(len(evs))
+	}
+	calApp.upScroll = max(0, min(calApp.upScroll, max(len(evs)-rows, 0)))
+	picked := min(max(calApp.upIdx, 0), len(evs)-1)
+	sample := "00:00"
+	if clockHour12(config) {
+		sample = "12:00 PM"
+	}
+	timeW, _ := measureText(small, sample)
+	if aw, _ := measureText(small, "All day"); aw > timeW {
+		timeW = aw
+	}
+	timeW += 12
+	smallHf := int32(small.Height())
+	renderWithClip(renderer, list.X-4, list.Y, list.W+8, list.H, func(r *sdl.Renderer) {
+		for i := calApp.upScroll; i < len(evs) && i < calApp.upScroll+rows; i++ {
+			ry := list.Y + int32(i-calApp.upScroll)*step
+			if ry >= list.Y+list.H {
+				break
+			}
+			row := sdl.Rect{X: list.X, Y: ry, W: list.W, H: calAppRowH}
+			ev := evs[i]
+			UIListRow(r, row, glassRowRadius, i == picked, i != picked && sysToolPointIn(row))
+			if vis := tasksClipRect(row, list); vis.H > 0 {
+				calApp.rowHits = append(calApp.rowHits, calAppRowHit{rect: vis, idx: i})
+			}
+			fillRoundedRect(r, row.X+14, row.Y+14, 4, row.H-28, 2, calEvColor(ev))
+			evDay := calAppEventDay(ev)
+			tx := row.X + 14 + 4 + 10
+			when := ellipsizeRaw(small, calEvTimeLabel(config, ev, evDay), timeW-4)
+			renderTextRaw(r, config, small, when, ColorTextSecondary(), tx, row.Y+16)
+			if endT := calAppEndLabel(config, ev, evDay); endT != "" {
+				renderTextRaw(r, config, tiny, ellipsizeRaw(tiny, endT, timeW-4), ColorTextTertiary(), tx, row.Y+16+smallHf+4)
+			}
+			textX := tx + timeW
+			textW := max(row.X+row.W-14-textX, 40)
+			title := ellipsizeRaw(body, calEvTitle(ev), textW)
+			_, th2 := measureTextRaw(body, title)
+			parts := []string{calAppUpcomingWhen(config, evDay, now)}
+			if loc := calSafeText(ev.Location, 40); loc != "" {
+				parts = append(parts, loc)
+			}
+			if src := calSafeText(ev.Source, 40); src != "" {
+				parts = append(parts, src)
+			}
+			subT := ellipsizeRaw(small, strings.Join(parts, " · "), textW)
+			_, sh2 := measureTextRaw(small, subT)
+			ty := row.Y + (row.H-(th2+4+sh2))/2
+			renderTextRaw(r, config, body, title, ColorTextPrimary(), textX, ty)
+			renderTextRaw(r, config, small, subT, ColorTextSecondary(), textX, ty+th2+4)
+		}
+	})
+	if len(evs) > rows {
+		drawScrollbar(renderer, right.X+right.W-10, list.Y, 5, list.H,
+			float64(rows)/float64(len(evs)),
+			float64(calApp.upScroll)/float64(max(len(evs)-rows, 1)))
+	}
+}
+
 // calAppTaskH is the height of one task row under the day's events.
 const calAppTaskH = int32(40)
 

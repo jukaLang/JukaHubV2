@@ -60269,30 +60269,21 @@ IMPL(xmlpull_eventType) {
     ApakXmlPull *x = xmlPullOf(c->self);
     RETI(x ? x->event : APAK_XML_START_DOCUMENT);
 }
-IMPL(xmlpull_next) {
-    ApakXmlPull *x = xmlPullOf(c->self);
+static int xmlPullNextEvent(ApakXmlPull *x) {
     const ApakXmlNode *n;
-    if (!x || !x->doc) {
-        RETI(-1);
-        return;
-    }
+    if (!x || !x->doc) return -1;
     if (!x->started) {
         x->started = 1;
         x->cur = apak_xmlRoot(x->doc);
         x->event = x->cur >= 0 ? APAK_XML_START_TAG : APAK_XML_END_DOCUMENT;
         x->pendingEnd = 0;
-        RETI(x->event);
-        return;
+        return x->event;
     }
-    if (x->event == APAK_XML_END_DOCUMENT) {
-        RETI(APAK_XML_END_DOCUMENT);
-        return;
-    }
+    if (x->event == APAK_XML_END_DOCUMENT) return APAK_XML_END_DOCUMENT;
     n = xmlPullNode(x);
     if (!n) {
         x->event = APAK_XML_END_DOCUMENT;
-        RETI(x->event);
-        return;
+        return x->event;
     }
     if (x->pendingEnd) {
         if (n->nextSibling >= 0) {
@@ -60313,7 +60304,10 @@ IMPL(xmlpull_next) {
         x->event = APAK_XML_END_TAG;
         x->pendingEnd = 1;
     }
-    RETI(x->event);
+    return x->event;
+}
+IMPL(xmlpull_next) {
+    RETI(xmlPullNextEvent(xmlPullOf(c->self)));
 }
 IMPL(xmlpull_name) {
     const ApakXmlNode *n = xmlPullNode(xmlPullOf(c->self));
@@ -60598,8 +60592,8 @@ IMPL(res_parseBundleExtra) {
     }
 }
 /* Intent.parseIntent: parse the <intent> element's action, data, MIME type and
- * component attributes, plus nested <extra> elements. The parser stays on its
- * current element, as Android's Intent.parseIntent does. */
+ * component attributes, plus nested <extra> elements. The parser advances
+ * through the element to its matching </intent> end tag, as Android does. */
 IMPL(intent_parse) {
     ApakJObject *parser = ARG(1), *attrs = ARG(2);
     ApakJObject *o;
@@ -60652,18 +60646,19 @@ IMPL(intent_parse) {
             }
         }
     }
-    /* Nested <extra> elements are read directly from the compiled XML tree,
-     * when the parser has one. A method-only parser (a test) stops here. */
+    /* Walk the element's children as Android's Intent.parseIntent does: each
+     * nested <extra> is read and the parser finishes on the matching </intent>
+     * end tag. A method-only parser (a test) stops here. */
     x = xmlPullOf(parser);
     n = xmlPullNode(x);
     if (x && x->doc && n && x->cur >= 0) {
-        const ApakXmlNode *parent = apak_xmlAt(x->doc, x->cur);
-        int ch;
-        for (ch = parent ? parent->firstChild : -1; ch >= 0;) {
-            const ApakXmlNode *child = apak_xmlAt(x->doc, ch);
-            ch = child ? child->nextSibling : -1;
-            if (!child) continue;
-            if (strcmp(child->tag, "extra") == 0) xmlPutExtraAttr(o, child);
+        int outerDepth = n->depth;
+        int ev;
+        while ((ev = xmlPullNextEvent(x)) != APAK_XML_END_DOCUMENT) {
+            const ApakXmlNode *child = xmlPullNode(x);
+            if (ev == APAK_XML_END_TAG && (!child || child->depth <= outerDepth)) break;
+            if (ev == APAK_XML_START_TAG && child && strcmp(child->tag, "extra") == 0)
+                xmlPutExtraAttr(o, child);
         }
     }
     RETO(o);

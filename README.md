@@ -760,7 +760,7 @@ sheet are drawn diagrams, not captures of a device.
 
 - **NiNjaMAN1210** — for his extensive work in testing and helping develop new
   features.
-- **Max** — contributions.
+- **Masilij** — contributions.
 - **Oduna** — contributions.
 - **Navion** — contributions.
 

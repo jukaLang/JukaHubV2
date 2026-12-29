@@ -26,6 +26,8 @@
 
 #include "jni.h"
 
+#include "fixture_apk.h"
+
 /* The activity's key dispatcher lives in jnibase.c with no public header (the
  * runner calls it by name), and a dialog window's Back rule is checked here
  * too: neither needs a runner. */
@@ -678,16 +680,24 @@ int main(int argc, char **argv) {
     ApakJObject *obj, *mgr, *info, *lock;
     void *clazz, *mid;
     const char *root = getenv("JNISERVICES_ROOT");
+    char fixturePath[1300], fixtureErr[256];
     size_t i;
 
     /* Keep every line when a check crashes the process. */
     setvbuf(stdout, NULL, _IONBF, 0);
     if (!root || !*root) root = "jnisvc-data";
+#if !defined(_WIN32)
+    mkdir(root, 0777);
+#endif
+    snprintf(fixturePath, sizeof fixturePath, "%s/shortcut-fixture.apk", root);
+    memset(fixtureErr, 0, sizeof fixtureErr);
+    check(fixture_writeLayoutApk(fixturePath, fixtureErr, sizeof fixtureErr) == 0,
+          "the shortcut XML fixture APK is built", fixtureErr[0] ? fixtureErr : NULL);
 
     cfg.packageName = "com.example.utility";
     cfg.activityClass = "com.example.utility.MainActivity";
     cfg.versionName = "1.0";
-    cfg.apkPath = "game.apk";
+    cfg.apkPath = fixturePath;
     cfg.stagedRoot = ".";
     cfg.libDir = "lib/arm64-v8a";
     cfg.model = "Smart Pro";
@@ -5509,6 +5519,80 @@ int main(int argc, char **argv) {
             val = (ApakJObject *)r.l;
         check(val && strcmp(apak_jniStringUtf(val), "com.example.other.Target") == 0,
               "Intent.parseIntent reads the target component", NULL);
+        {
+            ApakJObject *parser = NULL, *attrs2 = NULL, *intent2 = NULL, *cn = NULL;
+            ApakJValue xa[1], xr, pa[3], pr, na[2], nr;
+            int ev = 0, guard = 0;
+            memset(xa, 0, sizeof xa); memset(&xr, 0, sizeof xr);
+            xa[0].i = (int32_t)FX_XML_SHORTCUT;
+            if (res && call(res, "getXml", "(I)Landroid/content/res/XmlResourceParser;", xa, &xr) == 0 && xr.l)
+                parser = (ApakJObject *)xr.l;
+            while (parser && guard++ < 64) {
+                ApakJValue mr, nm;
+                memset(&mr, 0, sizeof mr); memset(&nm, 0, sizeof nm);
+                if (call(parser, "next", "()I", NULL, &mr) != 0) { parser = NULL; break; }
+                ev = mr.i;
+                if (ev == 2 && call(parser, "getName", "()Ljava/lang/String;", NULL, &nm) == 0 && nm.l &&
+                    strcmp(apak_jniStringUtf((ApakJObject *)nm.l), "intent") == 0)
+                    break;
+            }
+            check(parser != NULL, "Resources.getXml answers the shortcut parser at <intent>", NULL);
+            memset(xa, 0, sizeof xa); xa[0].l = parser;
+            memset(&xr, 0, sizeof xr);
+            if (parser && staticCall("android/util/Xml", "asAttributeSet",
+                                     "(Lorg/xmlpull/v1/XmlPullParser;)Landroid/util/AttributeSet;",
+                                     xa, &xr) == 0 && xr.l)
+                attrs2 = (ApakJObject *)xr.l;
+            memset(pa, 0, sizeof pa); pa[0].l = res; pa[1].l = parser; pa[2].l = attrs2;
+            memset(&pr, 0, sizeof pr);
+            if (parser && attrs2 && staticCall("android/content/Intent", "parseIntent",
+                                               "(Landroid/content/res/Resources;Lorg/xmlpull/v1/XmlPullParser;Landroid/util/AttributeSet;)Landroid/content/Intent;",
+                                               pa, &pr) == 0 && pr.l)
+                intent2 = (ApakJObject *)pr.l;
+            check(intent2 != NULL, "Intent.parseIntent parses a compiled <intent> element", NULL);
+            val = NULL; memset(&xr, 0, sizeof xr);
+            if (intent2 && call(intent2, "getAction", "()Ljava/lang/String;", NULL, &xr) == 0 && xr.l)
+                val = (ApakJObject *)xr.l;
+            check(val && strcmp(apak_jniStringUtf(val), "android.intent.action.VIEW") == 0,
+                  "compiled XML: Intent.parseIntent reads the action", NULL);
+            cn = NULL; memset(&xr, 0, sizeof xr);
+            if (intent2 && call(intent2, "getComponent", "()Landroid/content/ComponentName;", NULL, &xr) == 0 && xr.l)
+                cn = (ApakJObject *)xr.l;
+            val = NULL; memset(&xr, 0, sizeof xr);
+            if (cn && call(cn, "getPackageName", "()Ljava/lang/String;", NULL, &xr) == 0 && xr.l)
+                val = (ApakJObject *)xr.l;
+            check(cn && val && strcmp(apak_jniStringUtf(val), "org.tasks") == 0,
+                  "compiled XML: Intent.parseIntent reads targetPackage", NULL);
+            val = NULL; memset(&xr, 0, sizeof xr);
+            if (intent2 && call(intent2, "getClassName", "()Ljava/lang/String;", NULL, &xr) == 0 && xr.l)
+                val = (ApakJObject *)xr.l;
+            check(val && strcmp(apak_jniStringUtf(val), "com.todoroo.astrid.activity.MainActivity") == 0,
+                  "compiled XML: Intent.parseIntent reads targetClass", NULL);
+            memset(na, 0, sizeof na); na[0].l = newStr("open_task"); na[1].i = -1;
+            memset(&nr, 0, sizeof nr);
+            check(intent2 && call(intent2, "hasExtra", "(Ljava/lang/String;)Z", na, &nr) == 0 && nr.z == 1,
+                  "compiled XML: Intent.parseIntent adds the nested <extra>", NULL);
+            memset(&nr, 0, sizeof nr);
+            if (intent2 && call(intent2, "getIntExtra", "(Ljava/lang/String;I)I", na, &nr) != 0) nr.i = -999;
+            check(intent2 && nr.i == 0,
+                  "compiled XML: the nested <extra> keeps its int value 0", NULL);
+            ev = 0; memset(&xr, 0, sizeof xr);
+            if (parser && call(parser, "getEventType", "()I", NULL, &xr) == 0) ev = xr.i;
+            check(parser && ev == 3,
+                  "Intent.parseIntent stops on the </intent> end tag", NULL);
+            val = NULL; memset(&xr, 0, sizeof xr);
+            if (parser && call(parser, "getName", "()Ljava/lang/String;", NULL, &xr) == 0 && xr.l)
+                val = (ApakJObject *)xr.l;
+            check(val && strcmp(apak_jniStringUtf(val), "intent") == 0,
+                  "the end tag it stops on is <intent>", NULL);
+            ev = 0; memset(&xr, 0, sizeof xr);
+            if (parser && call(parser, "next", "()I", NULL, &xr) == 0) ev = xr.i;
+            val = NULL; memset(&xr, 0, sizeof xr);
+            if (parser && call(parser, "getName", "()Ljava/lang/String;", NULL, &xr) == 0 && xr.l)
+                val = (ApakJObject *)xr.l;
+            check(parser && ev == 3 && val && strcmp(apak_jniStringUtf(val), "shortcut") == 0,
+                  "the next parser step is the shortcut's end tag", NULL);
+        }
         {
             ApakJValue ba[3];
             int cp = -1;

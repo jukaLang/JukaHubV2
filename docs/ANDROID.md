@@ -7050,6 +7050,40 @@ the file the way Audiobook does and rerun the app.
 
 Checks: host `jniservices_test`, the debug loader build and host Audiobook runs.
 
+## Round seventy-four: Intent.parseIntent parser advancement (2026-12-29)
+
+Mission: close the remaining `Intent.parseIntent` gap in Tasks with a smoke test
+and rerun the app.
+
+* **Tasks already clean.** A fresh Tasks run from the current source reports 0
+  unknown classes and 0 unimplemented members, and logs no
+  `Intent.parseIntent` failure; Round seventy already implemented the method.
+  The remaining gap was semantic: `intent_parse` left the XML parser on the
+  `<intent>` start tag and read nested `<extra>` elements directly from the
+  tree. Android's `Intent.parseIntent` advances the parser through the element
+  and stops on its matching `</intent>` end tag, reading each nested `<extra>`
+  through the parser as it goes.
+* **Parser fix.** `jnibase.c` now factors the pull-parser step into
+  `xmlPullNextEvent`, and `intent_parse` loops through parser events until the
+  matching `</intent>` end tag, parsing each `<extra>` start tag on the way.
+* **Smoke test.** The fixture APK now carries `res/xml/shortcut.xml` with an
+  `<intent>` shaped like Tasks' shortcut: action, `targetPackage`,
+  `targetClass` and a nested typed int `<extra name="open_task" value="0">`.
+  Section 17f of `jniservices_test.c` loads it through `Resources.getXml`,
+  calls `Intent.parseIntent`, checks the action, component package and class,
+  the nested extra's int value 0, and that the parser stops on `</intent>` and
+  advances next to the shortcut's end tag. `jniservices_test` passes on a fresh
+  test root: `SUCCESS: every service check passed` with 570 PASS lines (was
+  559), 0 FAIL. `apkres_test` and `layoutinflate_test` also pass with the
+  extended fixture.
+* **Corpus rerun.** On a fresh data root with the rebuilt loader and an 8 s
+  bound, Tasks draws 401 frames, runs 468,345 interpreted calls, reports 0
+  unknown classes and 0 unimplemented members, and logs no uncaught or parse
+  error. The saved frame is 2,764,816 bytes. No handheld run.
+
+Checks: host `jniservices_test`, `apkres_test`, `layoutinflate_test`, the debug
+loader build and a host Tasks run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

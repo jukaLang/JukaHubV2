@@ -119,14 +119,18 @@ calendar.
   events. The D-pad moves the day, **L1/R1** change the month, **Y** returns to
   today and **X** syncs; **Up** from the first week reaches the month arrows
   and title (**A** activates, **Down** returns to the days). The right card
-  lists the selected day's events with their time, place and calendar;
-  **Select** steps through them when a day has more than one. **A** (or a tap
-  on a row) opens the event's details: its full date and time, place, calendar
-  and description. In the details card, **Left/Right** choose **Close** or
-  **Set alarm** (a one-time alarm before a timed event that has not started),
-  **Y** sets the alarm from anywhere in the card, and **B** closes it. On a
-  keyboard: arrows move the day, PgUp/PgDn the month, T or Home today, Tab the
-  next event, Enter opens the details, X syncs, Esc goes back.
+  has two views: **Day** lists the selected day's events with their time,
+  place and calendar, with the day's tasks under them; **Upcoming** lists
+  every event from today on with its date. **L2** (U), or the **Upcoming** /
+  **Day** pill in the card header, switches the view; a tap on a day, **Y** or
+  moving the day goes back to Day. **Select** steps through the events of the
+  active view. **A** (or a tap on a row) opens the event's details: its full
+  date and time, place, calendar and description. In the details card,
+  **Left/Right** choose **Close** or **Set alarm** (a one-time alarm before a
+  timed event that has not started), **Y** sets the alarm from anywhere in the
+  card, and **B** closes it. On a keyboard: arrows move the day, PgUp/PgDn the
+  month, T or Home today, Tab the next event, U switches the view, Enter opens
+  the details, X syncs, Esc goes back.
 - **The clock's calendar** (press the clock) is a quick look at the month and
   the selected day's events; a tap on an event opens its details in the
   Calendar app.

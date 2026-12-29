@@ -88,12 +88,12 @@ func executeCanvasCode(code string) *sdl.Surface {
 	fill(sdl.Color{R: 255, G: 255, B: 255, A: 255})
 
 	// optional TTF font for real text rendering in fillText()
-	textFont, fontErr := openHomeUIFont(homeUIFontFile, 20)
+	textFont, fontPath, fontErr := openHomeUIFontOpened(homeUIFontFile, 20)
 	if fontErr == nil {
 		defer textFont.Close()
-		// The face actually opened (a picked font or the legible face), so
-		// the character check reads its map and not Inter's.
-		registerFontPath(textFont, homeUIFontForRole(homeUIFontFile))
+		// The face actually opened (a picked font, the legible face or the
+		// default fallback), so the character check reads its map.
+		registerFontPath(textFont, fontPath)
 	}
 
 	parseColor := func(s string) sdl.Color {

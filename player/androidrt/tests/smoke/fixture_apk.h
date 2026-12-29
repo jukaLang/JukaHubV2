@@ -40,6 +40,7 @@
 #define FX_ID_FADED       0x7f050006u /* android:alpha=".5" over alphabg */
 #define FX_ID_PHOTO       0x7f050007u /* an ImageView with android:scaleType */
 #define FX_STYLE_THEME    0x7f060000u /* a style with a color ref and a framework color ref */
+#define FX_XML_SHORTCUT   0x7f070000u /* a static-shortcut XML with an <intent> and <extra> */
 
 /* Framework attribute ids the compiled layout carries (android:* attrs). */
 #define FX_ATTR_ID            0x010100d0u
@@ -53,6 +54,11 @@
 #define FX_ATTR_LAYOUT_HEIGHT 0x010100f5u
 #define FX_ATTR_SCALE_TYPE    0x0101011du /* android:scaleType, an enum int */
 #define FX_ATTR_ALPHA         0x0101031fu /* android:alpha, a float */
+#define FX_ATTR_INTENT_ACTION 0x0101002du
+#define FX_ATTR_TARGET_PACKAGE 0x01010021u
+#define FX_ATTR_TARGET_CLASS  0x0101002fu
+#define FX_ATTR_EXTRA_NAME    0x01010003u
+#define FX_ATTR_EXTRA_VALUE   0x01010024u
 
 #define FX_NS_ANDROID "http://schemas.android.com/apk/res/android"
 
@@ -398,6 +404,110 @@ static void fx_documentXml(FxBuf *out, int asMerge) {
     }
 }
 
+/* res/xml/shortcut.xml: a static shortcut shaped like Tasks' own. Its
+ * <intent> carries action, targetPackage and targetClass plus a nested
+ * <extra android:value="0">; Intent.parseIntent must parse the subtree and
+ * stop on the </intent> end tag, as Android's parser does. */
+static void fx_xmlStart(FxBuf *out, uint32_t tag, uint32_t line, int n,
+                        const uint32_t *attrName, const uint32_t *attrRaw,
+                        const uint8_t *attrType, const uint32_t *attrData) {
+    fx_u16(out, 0x0102);
+    fx_u16(out, 16);
+    fx_u32(out, (uint32_t)(16 + 20 + 20 * n));
+    fx_u32(out, line);
+    fx_u32(out, 0xffffffffu);
+    fx_u32(out, 0xffffffffu);
+    fx_u32(out, tag);
+    fx_u16(out, 20);
+    fx_u16(out, 20);
+    fx_u16(out, (unsigned)n);
+    fx_u16(out, 0);
+    fx_u16(out, 0);
+    fx_u16(out, 0);
+    for (int i = 0; i < n; i++) {
+        fx_u32(out, 0xffffffffu);
+        fx_u32(out, attrName[i]);
+        fx_u32(out, attrRaw[i]);
+        fx_u16(out, 8);
+        fx_u8(out, 0);
+        fx_u8(out, attrType[i]);
+        fx_u32(out, attrData[i]);
+    }
+}
+static void fx_xmlEnd(FxBuf *out, uint32_t tag, uint32_t line) {
+    fx_u16(out, 0x0103);
+    fx_u16(out, 16);
+    fx_u32(out, 24);
+    fx_u32(out, line);
+    fx_u32(out, 0xffffffffu);
+    fx_u32(out, 0xffffffffu);
+    fx_u32(out, tag);
+}
+static void fx_shortcutXml(FxBuf *out) {
+    static const char *const names[] = {
+        "android", "action", "targetPackage", "targetClass", "name", "value",
+    };
+    enum { N_NS, N_ACTION, N_TP, N_TC, N_NAME, N_VALUE, N_NAMES };
+    static const uint32_t ids[] = {
+        0, FX_ATTR_INTENT_ACTION, FX_ATTR_TARGET_PACKAGE, FX_ATTR_TARGET_CLASS,
+        FX_ATTR_EXTRA_NAME, FX_ATTR_EXTRA_VALUE,
+    };
+    static const char *const vals[] = {
+        FX_NS_ANDROID, "shortcuts", "shortcut", "intent", "extra",
+        "android.intent.action.VIEW", "org.tasks", "com.todoroo.astrid.activity.MainActivity", "open_task",
+    };
+    enum { V_NS, V_SHORTCUTS, V_SHORTCUT, V_INTENT, V_EXTRA, V_ACTION, V_PKG, V_CLASS, V_NAME, V_COUNT };
+    size_t start = out->n, mapAt;
+    {
+        char *all[32];
+        int n = 0;
+        for (int i = 0; i < N_NAMES; i++) all[n++] = (char *)names[i];
+        for (int i = 0; i < V_COUNT; i++) all[n++] = (char *)vals[i];
+        fx_stringPool(out, (const char *const *)all, n, 1);
+    }
+    mapAt = out->n;
+    fx_u16(out, 0x0180);
+    fx_u16(out, 8);
+    fx_u32(out, 0);
+    for (int i = 0; i < N_NAMES; i++) fx_u32(out, ids[i]);
+    for (int i = 0; i < V_COUNT; i++) fx_u32(out, 0);
+    fx_set32(out, mapAt + 4, (uint32_t)(out->n - mapAt));
+    fx_xmlStart(out, (uint32_t)(N_NAMES + V_SHORTCUTS), 1, 0, NULL, NULL, NULL, NULL);
+    fx_xmlStart(out, (uint32_t)(N_NAMES + V_SHORTCUT), 2, 0, NULL, NULL, NULL, NULL);
+    {
+        uint32_t an[3] = {N_ACTION, N_TP, N_TC};
+        uint32_t ar[3] = {N_NAMES + V_ACTION, N_NAMES + V_PKG, N_NAMES + V_CLASS};
+        uint8_t at[3] = {0x03, 0x03, 0x03};
+        uint32_t ad[3] = {N_NAMES + V_ACTION, N_NAMES + V_PKG, N_NAMES + V_CLASS};
+        fx_xmlStart(out, (uint32_t)(N_NAMES + V_INTENT), 3, 3, an, ar, at, ad);
+    }
+    {
+        uint32_t an[2] = {N_NAME, N_VALUE};
+        uint32_t ar[2] = {N_NAMES + V_NAME, 0xffffffffu};
+        uint8_t at[2] = {0x03, 0x10};
+        uint32_t ad[2] = {N_NAMES + V_NAME, 0};
+        fx_xmlStart(out, (uint32_t)(N_NAMES + V_EXTRA), 4, 2, an, ar, at, ad);
+    }
+    fx_xmlEnd(out, (uint32_t)(N_NAMES + V_EXTRA), 4);
+    fx_xmlEnd(out, (uint32_t)(N_NAMES + V_INTENT), 5);
+    fx_xmlEnd(out, (uint32_t)(N_NAMES + V_SHORTCUT), 6);
+    fx_xmlEnd(out, (uint32_t)(N_NAMES + V_SHORTCUTS), 7);
+    {
+        FxBuf hdr;
+        memset(&hdr, 0, sizeof hdr);
+        fx_u16(&hdr, 0x0003);
+        fx_u16(&hdr, 8);
+        fx_u32(&hdr, (uint32_t)(out->n - start + 8));
+        fx_reserve(out, 8);
+        if (!out->oom && !hdr.oom) {
+            memmove(out->p + start + 8, out->p + start, out->n - start);
+            memcpy(out->p + start, hdr.p, 8);
+            out->n += 8;
+        }
+        fx_free(&hdr);
+    }
+}
+
 /* ── resources.arsc ───────────────────────────────────────────────── */
 /* One type's entries: name (key) and value, all in the default config. */
 typedef struct {
@@ -417,9 +527,10 @@ static void fx_arsc(FxBuf *out) {
         "Press me",
         "Layout Fixture",
         "res/layout/merged.xml",
+        "res/xml/shortcut.xml",
     };
-    FxType types[6];
-    static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id", "style"};
+    FxType types[7];
+    static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id", "style", "xml"};
     size_t start = out->n, pkgAt, pkgHdr, typeStrAt, keyStrAt;
     FxBuf typePool, keyPool;
     char keyNames[40][32];
@@ -517,8 +628,15 @@ static void fx_arsc(FxBuf *out) {
     types[5].ids[0] = FX_STYLE_THEME;
     types[5].count = 1;
 
-    fx_stringPool(&typePool, typeNames, 6, 0); /* UTF-16 */
-    for (int t = 0; t < 6; t++)
+    types[6].type = "xml";
+    types[6].names[0] = "shortcut";
+    types[6].ids[0] = FX_XML_SHORTCUT;
+    types[6].types[0] = 0x03;
+    types[6].data[0] = 5;
+    types[6].count = 1;
+
+    fx_stringPool(&typePool, typeNames, 7, 0); /* UTF-16 */
+    for (int t = 0; t < 7; t++)
         for (int i = 0; i < types[t].count; i++) {
             snprintf(keyNames[keyCount], sizeof keyNames[keyCount], "%s", types[t].names[i]);
             keyCount++;
@@ -587,7 +705,7 @@ static void fx_arsc(FxBuf *out) {
     /* type specs and types */
     {
         int keyBase = 0;
-        for (int t = 0; t < 6; t++) {
+        for (int t = 0; t < 7; t++) {
             /* typeSpec */
             fx_u16(out, 0x0202);
             fx_u16(out, 16);
@@ -599,7 +717,7 @@ static void fx_arsc(FxBuf *out) {
             for (int i = 0; i < types[t].count; i++) fx_u32(out, 0);
         }
         keyBase = 0;
-        for (int t = 0; t < 6; t++) {
+        for (int t = 0; t < 7; t++) {
             size_t tAt = out->n;
             size_t entriesAt, entriesStart;
             /* type: header 20 + config 44 (size 44, rest zero), then offsets */
@@ -756,21 +874,24 @@ static int fx_writeZip(const char *path, FxEntry *e, int n, char *err, size_t ca
 
 /* Build the layout APK at `path`. 0 on success, with a reason in err. */
 static int fixture_writeLayoutApk(const char *path, char *err, size_t cap) {
-    FxBuf arsc, xml, merged, dex;
+    FxBuf arsc, xml, merged, shortcut, dex;
     FxEntry e[5];
     int rc;
     memset(&arsc, 0, sizeof arsc);
     memset(&xml, 0, sizeof xml);
     memset(&merged, 0, sizeof merged);
+    memset(&shortcut, 0, sizeof shortcut);
     memset(&dex, 0, sizeof dex);
     fx_arsc(&arsc);
     fx_documentXml(&xml, 0);
     fx_documentXml(&merged, 1);
-    if (arsc.oom || xml.oom || merged.oom) {
+    fx_shortcutXml(&shortcut);
+    if (arsc.oom || xml.oom || merged.oom || shortcut.oom) {
         snprintf(err, cap, "out of memory building the fixture");
         fx_free(&arsc);
         fx_free(&xml);
         fx_free(&merged);
+        fx_free(&shortcut);
         return -1;
     }
     /* a dex is not needed to inflate; the manifest is, for the runner */
@@ -785,13 +906,17 @@ static int fixture_writeLayoutApk(const char *path, char *err, size_t cap) {
     e[2].name = "res/layout/merged.xml";
     e[2].data = merged.p;
     e[2].len = merged.n;
-    e[3].name = "classes.dex";
-    e[3].data = dex.p;
-    e[3].len = dex.n;
-    rc = fx_writeZip(path, e, 4, err, cap);
+    e[3].name = "res/xml/shortcut.xml";
+    e[3].data = shortcut.p;
+    e[3].len = shortcut.n;
+    e[4].name = "classes.dex";
+    e[4].data = dex.p;
+    e[4].len = dex.n;
+    rc = fx_writeZip(path, e, 5, err, cap);
     fx_free(&arsc);
     fx_free(&xml);
     fx_free(&merged);
+    fx_free(&shortcut);
     fx_free(&dex);
     return rc;
 }
