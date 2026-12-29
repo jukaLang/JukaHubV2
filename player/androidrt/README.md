@@ -673,6 +673,16 @@ now decodes all 48 images in the 42 s run (was 48 ok, 96 failed) and its last
 frame shows real video thumbnails. `jniservices_test` has 456 PASS checks
 (section 15 adds 2 checks). No handheld run was made.
 
+Round sixty-five closes the Markor RecyclerView and Audiobook Application.onCreate
+stops. `RecyclerView.setLayoutManager` now writes the parent into the layout
+manager's `mRecyclerView` field (and clears the old one), so `LayoutManager`'s
+`getLayoutDirection` and padding helpers have a real parent. `ExecutionException`
+now keeps its Throwable cause and inherits `Throwable.getCause()` instead of
+overriding it with null. With the debug loader Markor starts `IntroActivity` and
+draws 432 frames without the RecyclerView NPE; Audiobook's Application.onCreate
+completes and MainActivity draws 307 frames. `jniservices_test` has 466 PASS
+checks (section 17 adds 4 checks). No handheld run was made.
+
 The framework surface keeps filling from real APK runs. The startup batch adds
 `ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
 `gravity`, `RelativeLayout.LayoutParams.removeRule/getRule`, `OutputStream`

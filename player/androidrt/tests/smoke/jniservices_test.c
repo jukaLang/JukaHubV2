@@ -318,6 +318,21 @@ static const ApakJClassDef kLongListenerDef = {
     "com/example/utility/TestLongListener", "java/lang/Object", kLongListener, NULL,
 };
 
+/* A LayoutManager with the parent field the real AndroidX class has. */
+static const ApakJMethodDef kTestLayoutManager[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJFieldDef kTestLayoutManagerFields[] = {
+    { "mRecyclerView", "Landroidx/recyclerview/widget/RecyclerView;", 0 },
+    { NULL, NULL, 0 },
+};
+static const ApakJClassDef kTestLayoutManagerDef = {
+    "com/example/utility/TestLayoutManager",
+    "androidx/recyclerview/widget/RecyclerView$LayoutManager",
+    kTestLayoutManager, kTestLayoutManagerFields,
+};
+
 static int failures;
 static void check(int ok, const char *what, const char *detail) {
     if (ok) {
@@ -671,6 +686,7 @@ int main(int argc, char **argv) {
     apak_jniDefine(&kTestSetIterDef);
     apak_jniDefine(&kTestMapDef);
     apak_jniDefine(&kLongListenerDef);
+    apak_jniDefine(&kTestLayoutManagerDef);
     g_env = apak_jniMainEnv();
     check(g_env != NULL, "the JNI environment starts", NULL);
     if (!g_env) return 1;
@@ -4644,7 +4660,36 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* 17. Nothing above may be left as a gap in the compatibility report: it
+    /* 17. RecyclerView.setLayoutManager stores the RecyclerView in the layout
+     *     manager's mRecyclerView field, and ExecutionException keeps its cause. */
+    {
+        ApakJObject *rv = apak_jniNewInstance("androidx/recyclerview/widget/RecyclerView");
+        ApakJObject *lm = apak_jniNewInstance("com/example/utility/TestLayoutManager");
+        ApakJValue a[1], fv;
+        memset(a, 0, sizeof a);
+        a[0].l = lm;
+        check(rv && lm && call(rv, "setLayoutManager",
+                               "(Landroidx/recyclerview/widget/RecyclerView$LayoutManager;)V",
+                               a, NULL) == 0,
+              "RecyclerView.setLayoutManager accepts a layout manager", NULL);
+        memset(&fv, 0, sizeof fv);
+        check(lm && apak_jniFieldGet(lm, "mRecyclerView", &fv) == 0 && fv.l == rv,
+              "RecyclerView.setLayoutManager stores the RecyclerView in mRecyclerView", NULL);
+    }
+    {
+        ApakJObject *cause = apak_jniNewInstance("java/lang/RuntimeException");
+        ApakJObject *ee = apak_jniNewInstance("java/util/concurrent/ExecutionException");
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = cause;
+        check(ee && cause && call(ee, "<init>", "(Ljava/lang/Throwable;)V", a, NULL) == 0,
+              "ExecutionException(Throwable) constructs", NULL);
+        memset(&r, 0, sizeof r);
+        check(ee && call(ee, "getCause", "()Ljava/lang/Throwable;", NULL, &r) == 0 && r.l == cause,
+              "ExecutionException.getCause() returns the cause it was given", NULL);
+    }
+
+    /* 18. Nothing above may be left as a gap in the compatibility report: it
      *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();
 

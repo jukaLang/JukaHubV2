@@ -15,18 +15,23 @@ something to do while the Wi-Fi comes back.
   `jukauser.json` as `jukalandArchive`.
 - **Building is creative** — every block is always available — so the game is
   about what you make, not about grinding for it. The hotbar has ten slots;
-  **Blocks…** (R3, Q, or Start → Blocks…) shows all thirty-six placeable
+  **Blocks…** (R3, Q, or Start → Blocks…) shows all thirty-seven placeable
   blocks (grass, dirt, stone, cobblestone, mossy cobble, sand, sandstone,
   gravel, snow, ice, planks, log, tree, leaves, brick, glass, bookshelf,
   ladder, flower, cactus, stone bricks, dungeon brick, pillar, wood door,
-  fence, carpet, crate, TNT, bounce block, cloud, torch, lamp and the four
-  ores) and puts the one
+  fence, carpet, crate, TNT, spike trap, bounce block, cloud, torch, lamp and
+  the four ores) and puts the one
   you pick into the selected hotbar slot. The hotbar is saved with the world.
 - **Adventure.** Every world has a few small cabins on the surface, hidden
   chests on cave floors and up to two underground dungeons. A dungeon starts
   at a brick arch with a lamp on the grass: a ladder shaft leads down to a lit
   hall, two side rooms and three chests. Break a chest to open it, and it mends
   a heart; a dungeon chest also gives a diamond and shows a diamond burst.
+  Spike traps guard the corridors and side rooms: standing on one takes a
+  heart and knocks the player back, and mining the trap disarms it. Dungeon
+  skeletons shamble after the player with a rusty blade; landing on one
+  scatters its bones, and a skeleton fades away once the player leaves the
+  dungeon.
   The top-left corner
   shows the player's five hearts, the ores mined and the chests opened. By day
   bunnies hop over the grass; caves and dungeons have fluttering bats; at night

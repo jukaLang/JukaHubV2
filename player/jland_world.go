@@ -62,6 +62,7 @@ const (
 	jlandTNT
 	jlandBounce
 	jlandCloud
+	jlandSpikeTrap
 	jlandTileCount
 )
 
@@ -125,6 +126,7 @@ var jlandTiles = [jlandTileCount]jlandTileDef{
 	jlandTNT:          {Name: "TNT", Solid: true, Breakable: true},
 	jlandBounce:       {Name: "Bounce Block", Solid: true, Breakable: true, Bounce: true},
 	jlandCloud:        {Name: "Cloud", Breakable: true},
+	jlandSpikeTrap:    {Name: "Spike Trap", Breakable: true},
 }
 
 // jlandDef returns a tile's definition; a value no tile has (a damaged save)
@@ -158,7 +160,7 @@ var jlandPaletteTiles = [...]jlandTile{
 	jlandMossy, jlandSandstone, jlandGravel, jlandIce, jlandLamp, jlandBookshelf, jlandLadder,
 	jlandFlower, jlandCactus, jlandStoneBrick, jlandDungeonBrick, jlandPillar,
 	jlandDoor, jlandFence, jlandCarpet, jlandCrate, jlandTNT,
-	jlandBounce, jlandCloud,
+	jlandBounce, jlandCloud, jlandSpikeTrap,
 }
 
 // jlandValidBlock reports whether t is a block that can sit in a hotbar slot:
@@ -899,6 +901,12 @@ func (w *jlandWorld) buildDungeon(rng *rand.Rand, ex, s int) bool {
 	put(ex-4, y1, jlandChest)
 	put(ex-5, y1, jlandPillar)
 	put(ex+5, y1, jlandPillar)
+	// Spike traps guard the way: one in each corridor and one in each side
+	// room, in front of the chest. Jump over them or mine them to disarm.
+	put(ex-8, y1, jlandSpikeTrap)
+	put(ex+8, y1, jlandSpikeTrap)
+	put(ex-13, y1, jlandSpikeTrap)
+	put(ex+13, y1, jlandSpikeTrap)
 	return true
 }
 

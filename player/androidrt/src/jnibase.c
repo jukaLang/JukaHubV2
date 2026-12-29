@@ -47588,6 +47588,11 @@ IMPL(rv_setLayoutManager) {
     RvState *s = rvFor(c->self, 1);
     ApakJObject *m = ARG(0);
     if (!s) return;
+    if (s->lm && s->lm != m) {
+        ApakJValue cl;
+        memset(&cl, 0, sizeof cl);
+        apak_jniFieldSet(s->lm, "mRecyclerView", cl);
+    }
     if (m) apak_jniRetain(m);
     if (s->lm) apak_jniRelease(s->lm);
     s->lm = m;
@@ -47597,6 +47602,14 @@ IMPL(rv_setLayoutManager) {
         fv.l = m;
         apak_jniFieldSet(c->self, "mLayout", fv);
         apak_jniFieldSet(c->self, "mLayoutManager", fv);
+        /* RecyclerView's Java setLayoutManager calls setRecyclerView(this), which
+         * stores the parent that LayoutManager.getLayoutDirection and the padding
+         * and bounds helpers dereference. This C path stores mLayout directly, so
+         * it must set the same back-reference or those methods get a null parent. */
+        if (m) {
+            fv.l = c->self;
+            apak_jniFieldSet(m, "mRecyclerView", fv);
+        }
     }
     rvRelayout(s);
 }
@@ -51954,8 +51967,9 @@ static const ApakJMethodDef kAccountManager[] = {
     M("removeOnAccountsUpdatedListener", "(Landroid/accounts/OnAccountsUpdateListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kExecutionException[] = {
-    M("<init>", "()V", obj_noop), M("<init>", "(Ljava/lang/Throwable;)V", obj_noop),
-    M("getCause", "()Ljava/lang/Throwable;", ret_null), END,
+    M("<init>", "()V", thr_init), M("<init>", "(Ljava/lang/String;)V", thr_initMsg),
+    M("<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", thr_initMsgCause),
+    M("<init>", "(Ljava/lang/Throwable;)V", thr_initCauseOnly), END,
 };
 static const ApakJMethodDef kNotificationManagerLate[] = {
     M("getNotificationChannel", "(Ljava/lang/String;)Landroid/app/NotificationChannel;", nb_nm_getChannel),

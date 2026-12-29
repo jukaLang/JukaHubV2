@@ -110,7 +110,10 @@ type machinesSnapshot struct {
 
 const machinesMaxUndo = 16
 
-var machinesUndoStack []machinesSnapshot
+var (
+	machinesUndoStack []machinesSnapshot
+	machinesRedoStack []machinesSnapshot
+)
 
 func machinesPushUndo() {
 	snap := machinesSnapshot{
@@ -123,16 +126,28 @@ func machinesPushUndo() {
 	if len(machinesUndoStack) > machinesMaxUndo {
 		machinesUndoStack = machinesUndoStack[len(machinesUndoStack)-machinesMaxUndo:]
 	}
+	// A new edit invalidates any branch of redo history.
+	machinesRedoStack = nil
 }
 
-// machinesUndo restores the most recent snapshot. It reports whether there was
-// anything to restore.
-func machinesUndo() bool {
-	if len(machinesUndoStack) == 0 {
-		return false
+func machinesPushSnapshot(stack *[]machinesSnapshot, snap machinesSnapshot) {
+	*stack = append(*stack, snap)
+	if len(*stack) > machinesMaxUndo {
+		*stack = (*stack)[len(*stack)-machinesMaxUndo:]
 	}
-	last := machinesUndoStack[len(machinesUndoStack)-1]
-	machinesUndoStack = machinesUndoStack[:len(machinesUndoStack)-1]
+}
+
+func machinesCurrentSnapshot() machinesSnapshot {
+	snap := machinesSnapshot{
+		bodies:   make([]machinesBody, len(machinesBodies)),
+		joints:   append([]machinesJoint(nil), machinesJoints...),
+		selected: machinesSelected,
+	}
+	copy(snap.bodies, machinesBodies)
+	return snap
+}
+
+func machinesRestoreSnapshot(last machinesSnapshot) {
 	machinesBodies = make([]machinesBody, len(last.bodies))
 	copy(machinesBodies, last.bodies)
 	machinesJoints = append([]machinesJoint(nil), last.joints...)
@@ -146,6 +161,31 @@ func machinesUndo() bool {
 	machinesDragIndex = -1
 	machinesLastTick = 0
 	machinesAccumMS = 0
+	machinesEffectsTick = 0
+}
+
+// machinesUndo restores the most recent snapshot. It reports whether there was
+// anything to restore.
+func machinesUndo() bool {
+	if len(machinesUndoStack) == 0 {
+		return false
+	}
+	last := machinesUndoStack[len(machinesUndoStack)-1]
+	machinesUndoStack = machinesUndoStack[:len(machinesUndoStack)-1]
+	machinesPushSnapshot(&machinesRedoStack, machinesCurrentSnapshot())
+	machinesRestoreSnapshot(last)
+	return true
+}
+
+// machinesRedo re-applies a change undone by machinesUndo.
+func machinesRedo() bool {
+	if len(machinesRedoStack) == 0 {
+		return false
+	}
+	last := machinesRedoStack[len(machinesRedoStack)-1]
+	machinesRedoStack = machinesRedoStack[:len(machinesRedoStack)-1]
+	machinesPushSnapshot(&machinesUndoStack, machinesCurrentSnapshot())
+	machinesRestoreSnapshot(last)
 	return true
 }
 
@@ -204,8 +244,9 @@ type machinesWireBody struct {
 	H      float64 `json:"h"`
 	R      float64 `json:"r"`
 	Angle  float64 `json:"angle"`
-	Pinned bool    `json:"pinned"`
-	Color  string  `json:"color"`
+	Pinned   bool    `json:"pinned"`
+	Color    string  `json:"color"`
+	Material int     `json:"material,omitempty"`
 }
 
 type machinesWireJoint struct {
@@ -231,9 +272,12 @@ type machinesWireScene struct {
 	SpawnMode   int                `json:"spawnMode"`
 	SpawnSize   int                `json:"spawnSize"`
 	LinkMode    int                `json:"linkMode"`
-	ShowGrid    bool               `json:"showGrid"`
-	ShowVectors bool               `json:"showVectors"`
-	ShowTrails  bool               `json:"showTrails"`
+	ShowGrid      bool               `json:"showGrid"`
+	ShowVectors   bool               `json:"showVectors"`
+	ShowTrails    bool               `json:"showTrails"`
+	ShowSparks    *bool              `json:"showSparks,omitempty"`
+	FieldMode     int                `json:"fieldMode,omitempty"`
+	SpawnMaterial int                `json:"spawnMaterial,omitempty"`
 }
 
 func machinesColorHex(c sdl.Color) string {
@@ -242,6 +286,7 @@ func machinesColorHex(c sdl.Color) string {
 
 // machinesEncodeScene snapshots the board and its physics/view settings.
 func machinesEncodeScene() []byte {
+	sparks := machinesShowSparks
 	wire := machinesWireScene{
 		Version:     machinesSceneVersion,
 		Preset:      machinesPresetLabel(),
@@ -257,20 +302,24 @@ func machinesEncodeScene() []byte {
 		SpawnMode:   machinesSpawnMode,
 		SpawnSize:   machinesSpawnSize,
 		LinkMode:    machinesLinkMode,
-		ShowGrid:    machinesShowGrid,
-		ShowVectors: machinesShowVectors,
-		ShowTrails:  machinesShowTrails,
+		ShowGrid:      machinesShowGrid,
+		ShowVectors:   machinesShowVectors,
+		ShowTrails:    machinesShowTrails,
+		ShowSparks:    &sparks,
+		FieldMode:     machinesFieldMode,
+		SpawnMaterial: machinesSpawnMaterial,
 	}
 	for _, b := range machinesBodies {
 		wb := machinesWireBody{
-			X:      b.x,
-			Y:      b.y,
-			W:      b.w,
-			H:      b.h,
-			R:      b.r,
-			Angle:  b.angle,
-			Pinned: b.pinned,
-			Color:  machinesColorHex(b.color),
+			X:        b.x,
+			Y:        b.y,
+			W:        b.w,
+			H:        b.h,
+			R:        b.r,
+			Angle:    b.angle,
+			Pinned:   b.pinned,
+			Color:    machinesColorHex(b.color),
+			Material: b.material,
 		}
 		if b.box {
 			wb.Shape = "box"
@@ -326,6 +375,7 @@ func machinesDecodeScene(data []byte) (machinesWireScene, bool) {
 		b.Angle = math.Mod(finite(b.Angle), 2*math.Pi)
 		b.X = clamp(finite(b.X), 0, float64(screenWidth))
 		b.Y = clamp(finite(b.Y), 0, float64(screenHeight))
+		b.Material = machinesClampMaterial(b.Material)
 	}
 	if len(wire.Bodies) > machinesMaxBodies {
 		wire.Bodies = wire.Bodies[:machinesMaxBodies]
@@ -350,6 +400,8 @@ func machinesDecodeScene(data []byte) (machinesWireScene, bool) {
 	wire.SpawnMode = ((wire.SpawnMode%3) + 3) % 3
 	wire.SpawnSize = clampInt(wire.SpawnSize, 0, 2)
 	wire.LinkMode = clampInt(wire.LinkMode, 0, 1)
+	wire.FieldMode = machinesClampFieldMode(wire.FieldMode)
+	wire.SpawnMaterial = machinesClampMaterial(wire.SpawnMaterial)
 	return wire, true
 }
 
@@ -406,6 +458,11 @@ func machinesApplySavedScene(wire machinesWireScene, pushUndo bool) {
 		machinesShowGrid = wire.ShowGrid
 		machinesShowVectors = wire.ShowVectors
 		machinesShowTrails = wire.ShowTrails
+		if wire.ShowSparks != nil {
+			machinesShowSparks = *wire.ShowSparks
+		}
+		machinesFieldMode = machinesClampFieldMode(wire.FieldMode)
+		machinesSpawnMaterial = machinesClampMaterial(wire.SpawnMaterial)
 		if machinesGravity > 0 {
 			machinesGravityLast = machinesGravity
 		}

@@ -803,6 +803,50 @@ func jlandPaintCell(c *jlandCanvas, cell int) {
 				c.put(x, y, col)
 			}
 		}
+	case int(jlandSpikeTrap):
+		// A dark recessed plate with three bright steel spikes.
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(30, 34, 46)
+				switch {
+				case x == 0 || x == jlandArt-1 || y == 0:
+					col = jlandRGB(22, 25, 34)
+				case y >= 12:
+					col = jlandRGB(54, 58, 70)
+					if y == 12 {
+						col = jlandRGB(92, 98, 116)
+					}
+					if y == jlandArt-1 {
+						col = jlandRGB(34, 36, 46)
+					}
+					if jlandHash(x, y, 341)%100 < 14 {
+						col = jlandRGB(44, 48, 58)
+					}
+				case jlandHash(x, y, 342)%100 < 10:
+					col = jlandRGB(38, 42, 56)
+				}
+				c.put(x, y, col)
+			}
+		}
+		steel := jlandRGB(168, 178, 194)
+		darkSteel := jlandRGB(96, 106, 124)
+		tip := jlandRGB(236, 244, 252)
+		for _, cx := range [3]int{3, 8, 13} {
+			for i := 0; i <= 10; i++ {
+				y := 12 - i
+				half := i / 3
+				for x := cx - half; x <= cx+half; x++ {
+					col := steel
+					if x == cx-half {
+						col = darkSteel
+					}
+					if i >= 9 {
+						col = tip
+					}
+					c.put(x, y, col)
+				}
+			}
+		}
 	case int(jlandBedrock):
 		c.speckle(jlandRGB(66, 66, 74), jlandRGB(40, 40, 46), jlandRGB(96, 96, 106), 350, 150, 161)
 	case jlandAtlasBackDirt:

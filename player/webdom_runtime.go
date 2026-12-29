@@ -271,6 +271,7 @@ var errWebJSSuperseded = errors.New("a newer page load began")
 // a pass that registers after the loop below sees it and stops itself.
 func webJSStopRunning() {
 	webJSGeneration.Add(1)
+	webJSStopAllScriptPrefetch()
 	webJSLiveClear()
 	webJSRunning.Lock()
 	defer webJSRunning.Unlock()
@@ -285,12 +286,13 @@ func webJSStopRunning() {
 // would only hold the load's result.
 func webJSStopGeneration(gen uint64) {
 	webJSRunning.Lock()
-	defer webJSRunning.Unlock()
 	for s := range webJSRunning.sessions {
 		if s.gen == gen {
 			s.stop("time limit")
 		}
 	}
+	webJSRunning.Unlock()
+	webJSStopScriptPrefetchFor(gen, nil)
 }
 
 // stop aborts the pass from any goroutine: the running call is interrupted,
@@ -305,6 +307,9 @@ func (s *webJSSession) stop(reason string) {
 	}
 	s.mu.Unlock()
 	s.cancel()
+	if s.scripts != nil {
+		s.scripts.stopSpeculative()
+	}
 }
 
 // webJSRunPage runs a page's scripts against a DOM and returns the markup the
@@ -322,6 +327,9 @@ func webJSRunPage(source string, base *url.URL) webJSPageResult {
 // untouched.
 func webJSRunPageFor(source string, base *url.URL, gen uint64, deadline time.Time) (res webJSPageResult) {
 	res.HTML = source
+	// The pass owns the speculative script prefetch: once it returns for any
+	// reason, downloads nothing will consume must stop.
+	defer webJSStopScriptPrefetchFor(gen, base)
 	budget, short := webJSBudget, false
 	if base != nil {
 		if _, ok := siteAppForURL(base.String()); ok {
@@ -590,10 +598,209 @@ type webJSDone struct {
 }
 
 // webJSScriptFetch is one script download, shared by everyone who asks for the
-// same URL: the parser, a module graph, a prefetch hint.
+// same URL: the parser, a module graph, a prefetch hint. spec is set when a
+// speculative prefetch started it; a failed speculative fetch is retried by a
+// script pass that joined it.
 type webJSScriptFetch struct {
 	ready chan struct{}
 	resp  webJSResponse
+	spec  bool
+}
+
+// webScriptCache shares script downloads between the raw-markup prefetch and
+// the script pass of one page load. It owns the page's webJSNet, so requests
+// share its six connection slots, budgets, cookies and filters. A successful
+// download is kept; a failed one is dropped so a later asker can retry.
+type webScriptCache struct {
+	mu      sync.Mutex
+	gen     uint64
+	page    string
+	net     *webJSNet
+	entries map[string]*webJSScriptFetch
+
+	specCtx     context.Context
+	specCancel  context.CancelFunc
+	specStopped bool
+}
+
+func newWebScriptCache(page *url.URL, gen uint64) *webScriptCache {
+	n := newWebJSNet(page, time.Time{})
+	if server := webJSPageServer(gen, page); server.IsValid() {
+		n.guard = webJSNetPageGuardFor(n.page, server)
+	}
+	return newWebScriptCacheWithNet(page, gen, n)
+}
+
+func newWebScriptCacheWithNet(page *url.URL, gen uint64, n *webJSNet) *webScriptCache {
+	key := ""
+	if page != nil {
+		key = page.String()
+	}
+	return &webScriptCache{
+		gen:     gen,
+		page:    key,
+		net:     n,
+		entries: make(map[string]*webJSScriptFetch, 16),
+	}
+}
+
+// startSpeculative creates the context of the page's speculative prefetches;
+// stopSpeculative cancels it when the script pass stops. nil means the cache
+// is already stopped.
+func (c *webScriptCache) startSpeculative(parent context.Context) context.Context {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.specCtx != nil {
+		return c.specCtx
+	}
+	if c.specStopped {
+		return nil
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	c.specCtx, c.specCancel = context.WithCancel(parent)
+	return c.specCtx
+}
+
+func (c *webScriptCache) stopSpeculative() {
+	c.mu.Lock()
+	c.specStopped = true
+	cancel := c.specCancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// prefetch starts a speculative download, or joins the one already running.
+func (c *webScriptCache) prefetch(ctx context.Context, rawURL string, module bool) *webJSScriptFetch {
+	return c.start(ctx, rawURL, module, true)
+}
+
+// start starts or joins a download of rawURL. A failed download is removed
+// before its waiters wake, so no later caller reuses the failure.
+func (c *webScriptCache) start(ctx context.Context, rawURL string, module, spec bool) *webJSScriptFetch {
+	key := "c " + rawURL
+	if module {
+		key = "m " + rawURL
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.mu.Lock()
+	if f, ok := c.entries[key]; ok {
+		c.mu.Unlock()
+		return f
+	}
+	if len(c.entries) >= webJSMaxScriptFetches || (spec && (c.specStopped || ctx.Err() != nil)) {
+		c.mu.Unlock()
+		return nil
+	}
+	f := &webJSScriptFetch{ready: make(chan struct{}), spec: spec}
+	c.entries[key] = f
+	c.mu.Unlock()
+	go func() {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logWarn("browser", "script download failed: %v", r)
+					f.resp = webJSResponse{Err: "script download failed"}
+				}
+			}()
+			f.resp = c.net.fetchScript(ctx, rawURL, module)
+			// Compile the downloaded script now, beside whatever the runtime is
+			// doing, so its parse and compile cost is not on the page's critical
+			// path. A module, or a classic script the pass rewrites before it
+			// runs (async generators, import()), is compiled under the rewritten
+			// text by nRunScript instead.
+			if f.resp.Err == "" {
+				// Decode the source once here, in the download's own goroutine: the
+				// precompile below and the run both read it.
+				f.resp.Source = webJSDecodeScript(f.resp)
+			}
+			if f.resp.Err == "" && !module && len(f.resp.Body) >= webJSProgramCacheMinSource {
+				webJSProgramPrecompile(webJSOr(f.resp.URL, rawURL), f.resp.Source)
+			}
+		}()
+		c.mu.Lock()
+		if f.resp.Err != "" && c.entries[key] == f {
+			delete(c.entries, key)
+		}
+		c.mu.Unlock()
+		close(f.ready)
+	}()
+	return f
+}
+
+// webJSScriptCaches holds the script cache of the page load now running its
+// script pass. The pass of that generation adopts it (newWebJSSession).
+var webJSScriptCaches struct {
+	mu    sync.Mutex
+	gen   uint64
+	cache *webScriptCache
+}
+
+func webJSSetScriptCache(gen uint64, cache *webScriptCache) {
+	webJSScriptCaches.mu.Lock()
+	var old *webScriptCache
+	if cache == nil {
+		if webJSScriptCaches.gen == gen {
+			old = webJSScriptCaches.cache
+			webJSScriptCaches.cache = nil
+		}
+	} else {
+		if webJSScriptCaches.cache != nil && webJSScriptCaches.cache != cache {
+			old = webJSScriptCaches.cache
+		}
+		webJSScriptCaches.gen, webJSScriptCaches.cache = gen, cache
+	}
+	webJSScriptCaches.mu.Unlock()
+	if old != nil {
+		old.stopSpeculative()
+	}
+}
+
+func webJSScriptCacheFor(gen uint64, page *url.URL) *webScriptCache {
+	if page == nil {
+		return nil
+	}
+	key := page.String()
+	webJSScriptCaches.mu.Lock()
+	defer webJSScriptCaches.mu.Unlock()
+	if webJSScriptCaches.gen == gen && webJSScriptCaches.cache != nil && webJSScriptCaches.cache.page == key {
+		return webJSScriptCaches.cache
+	}
+	return nil
+}
+
+// webJSStopScriptPrefetchFor stops the speculative downloads of generation
+// gen's script cache (for page when page is not nil).
+func webJSStopScriptPrefetchFor(gen uint64, page *url.URL) {
+	key := ""
+	if page != nil {
+		key = page.String()
+	}
+	webJSScriptCaches.mu.Lock()
+	var cache *webScriptCache
+	if webJSScriptCaches.gen == gen && webJSScriptCaches.cache != nil &&
+		(key == "" || webJSScriptCaches.cache.page == key) {
+		cache = webJSScriptCaches.cache
+	}
+	webJSScriptCaches.mu.Unlock()
+	if cache != nil {
+		cache.stopSpeculative()
+	}
+}
+
+func webJSStopAllScriptPrefetch() {
+	webJSScriptCaches.mu.Lock()
+	cache := webJSScriptCaches.cache
+	webJSScriptCaches.cache = nil
+	webJSScriptCaches.mu.Unlock()
+	if cache != nil {
+		cache.stopSpeculative()
+	}
 }
 
 // webJSStats is the prelude's account of the pass (host.stats()).
@@ -652,8 +859,7 @@ type webJSSession struct {
 	fetches     map[int64]time.Time
 	scriptLoads int
 
-	scriptMu sync.Mutex
-	scripts  map[string]*webJSScriptFetch
+	scripts *webScriptCache
 
 	scriptRuns  int
 	scriptBytes int
@@ -700,7 +906,12 @@ func newWebJSSession(page *url.URL, gen uint64, budget time.Duration) *webJSSess
 		heapBase:      webLiveHeapBytes(),
 		done:          make(chan webJSDone, 64),
 		fetches:       map[int64]time.Time{},
-		scripts:       map[string]*webJSScriptFetch{},
+	}
+	if cache := webJSScriptCacheFor(gen, page); cache != nil {
+		s.scripts = cache
+		s.net = cache.net
+		s.net.setDeadline(deadline)
+		return s
 	}
 	s.net = newWebJSNet(page, deadline)
 	// A page fetched from a LAN server under a public-looking name may reach
@@ -708,6 +919,7 @@ func newWebJSSession(page *url.URL, gen uint64, budget time.Duration) *webJSSess
 	if server := webJSPageServer(gen, page); server.IsValid() {
 		s.net.guard = webJSNetPageGuardFor(s.net.page, server)
 	}
+	s.scripts = newWebScriptCacheWithNet(page, gen, s.net)
 	return s
 }
 
@@ -721,6 +933,9 @@ func (s *webJSSession) close() {
 		webJSRunning.Unlock()
 		close(s.closed)
 		s.cancel()
+		if s.scripts != nil {
+			s.scripts.stopSpeculative()
+		}
 	})
 }
 
@@ -927,7 +1142,8 @@ func (s *webJSSession) runScripts(next goja.Callable) {
 			_, _ = s.call(s.host.execScript, id, goja.Null(), goja.Null(), goja.Null())
 			continue
 		}
-		resp := s.awaitScript(s.prefetchScript(src, webJSBool(info.Get("module"))))
+		module := webJSBool(info.Get("module"))
+		resp := s.waitScript(s.prefetchScript(src, module), src, module)
 		if resp.Err != "" {
 			s.logScriptFailure(webJSOr(resp.URL, src), resp.Err)
 			_, _ = s.call(s.host.execScript, id, goja.Null(), s.rt.ToValue(webJSOr(resp.URL, src)), s.rt.ToValue(resp.Err))
@@ -1288,44 +1504,7 @@ func (s *webJSSession) configJSON() string {
 // prefetchScript starts (or joins) the download of one script. nil means the
 // page has asked for more scripts than it may load.
 func (s *webJSSession) prefetchScript(rawURL string, module bool) *webJSScriptFetch {
-	key := "c " + rawURL
-	if module {
-		key = "m " + rawURL
-	}
-	s.scriptMu.Lock()
-	defer s.scriptMu.Unlock()
-	if f, ok := s.scripts[key]; ok {
-		return f
-	}
-	if len(s.scripts) >= webJSMaxScriptFetches {
-		return nil
-	}
-	f := &webJSScriptFetch{ready: make(chan struct{})}
-	s.scripts[key] = f
-	go func() {
-		defer close(f.ready)
-		defer func() {
-			if r := recover(); r != nil {
-				logWarn("browser", "script download failed: %v", r)
-				f.resp = webJSResponse{Err: "script download failed"}
-			}
-		}()
-		f.resp = s.net.fetchScript(s.ctx, rawURL, module)
-		// Compile the downloaded script now, beside whatever the runtime is
-		// doing, so its parse and compile cost is not on the page's critical
-		// path. A module, or a classic script the pass rewrites before it
-		// runs (async generators, import()), is compiled under the rewritten
-		// text by nRunScript instead.
-		if f.resp.Err == "" {
-			// Decode the source once here, in the download's own goroutine: the
-			// precompile below and the run both read it.
-			f.resp.Source = webJSDecodeScript(f.resp)
-		}
-		if f.resp.Err == "" && !module && len(f.resp.Body) >= webJSProgramCacheMinSource {
-			webJSProgramPrecompile(webJSOr(f.resp.URL, rawURL), f.resp.Source)
-		}
-	}()
-	return f
+	return s.scripts.start(s.ctx, rawURL, module, false)
 }
 
 // awaitScript waits for a download, or for the pass to run out of time.
@@ -1339,6 +1518,16 @@ func (s *webJSSession) awaitScript(f *webJSScriptFetch) webJSResponse {
 	case <-s.ctx.Done():
 		return webJSResponse{Err: "timed out"}
 	}
+}
+
+// waitScript awaits a download and retries once when it was a speculative
+// prefetch that failed: the pass must not inherit the prefetch's failure.
+func (s *webJSSession) waitScript(f *webJSScriptFetch, rawURL string, module bool) webJSResponse {
+	resp := s.awaitScript(f)
+	if f != nil && f.spec && resp.Err != "" && s.ctx.Err() == nil {
+		resp = s.awaitScript(s.scripts.start(s.ctx, rawURL, module, false))
+	}
+	return resp
 }
 
 // netDo is one fetch/XHR request, with N's code behind a recover: it runs on
@@ -1789,19 +1978,15 @@ func (s *webJSSession) nFetchSync(call goja.FunctionCall) goja.Value {
 // inserted <script>); it arrives as host.scriptLoaded(id, code, url, err).
 func (s *webJSSession) nLoadScript(call goja.FunctionCall) goja.Value {
 	id := call.Argument(0).ToInteger()
-	f := s.prefetchScript(call.Argument(1).String(), call.Argument(2).ToBoolean())
+	rawURL := call.Argument(1).String()
+	module := call.Argument(2).ToBoolean()
+	f := s.prefetchScript(rawURL, module)
 	if f == nil {
 		return s.rt.ToValue(false)
 	}
 	s.scriptLoads++
 	go func() {
-		var resp webJSResponse
-		select {
-		case <-f.ready:
-			resp = f.resp
-		case <-s.closed:
-			return
-		}
+		resp := s.waitScript(f, rawURL, module)
 		select {
 		case s.done <- webJSDone{kind: webJSDoneScript, id: id, resp: resp}:
 		case <-s.closed:
@@ -1832,7 +2017,7 @@ func (s *webJSSession) nFetchScriptSync(call goja.FunctionCall) goja.Value {
 	src := call.Argument(0).String()
 	module := call.Argument(1).ToBoolean()
 	unblock := s.block()
-	resp := s.awaitScript(s.prefetchScript(src, module))
+	resp := s.waitScript(s.prefetchScript(src, module), src, module)
 	unblock()
 	o := s.rt.NewObject()
 	_ = o.Set("url", webJSOr(resp.URL, src))

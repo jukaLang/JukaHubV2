@@ -6733,6 +6733,39 @@ above; no handheld run.
 Checks: host `jniservices_test`, the debug loader build and the SmartTube run
 above; no handheld run.
 
+## Round sixty-five: RecyclerView layout parent and ExecutionException cause (2026-12-29)
+
+Mission: close the two app-level stops in Markor and Audiobook.
+
+* **RecyclerView layout manager back-reference in `src/jnibase.c`.** The C
+  `RecyclerView.setLayoutManager` shim stored `mLayout`/`mLayoutManager` on the
+  RecyclerView but did not set `mRecyclerView` on the LayoutManager, which
+  AndroidX's Java `setLayoutManager` does through `setRecyclerView(this)`. Markor's
+  ViewPager2 then called `LayoutManager.getLayoutDirection()`, whose Java body
+  reads `mRecyclerView.getLayoutDirection()`, and threw on the null receiver.
+  The shim now stores the parent and clears the old layout manager's reference.
+* **ExecutionException cause in `src/jnibase.c`.** `java.util.concurrent.ExecutionException`
+  replaced its constructors with no-ops and overrode `getCause()` with `null`,
+  so Audiobook's `Application.onCreate` caught an `ExecutionException` whose
+  `cause` was null and crashed on the Kotlin `cause!!` check. The constructors
+  now use Throwable's cause/message handling and the class inherits
+  `Throwable.getCause()`.
+* **Corpus check (rebuilt debug loader, 8 s per app).** Markor no longer throws
+  from `RecyclerView` layout: MainActivity starts `IntroActivity` and draws 432
+  frames (9,381 interpreted calls). Audiobook's `Application.onCreate` no longer
+  throws; MainActivity draws 307 frames (1.7M interpreted calls). Remaining
+  app-level gaps seen in those logs: Markor's `AssetManager.openFd` null receiver
+  in `DeviceProfileWriter`, and Audiobook's `CharsetDecoder.onMalformedInput`
+  null receiver from the missing `Charset.newDecoder`.
+* **Regression check.** `jniservices_test` passes on a fresh test root:
+  `SUCCESS: every service check passed` with 466 PASS lines, 0 FAIL. Section 17
+  adds 4 checks: `RecyclerView.setLayoutManager` accepts a layout manager and
+  stores the RecyclerView in `mRecyclerView`; `ExecutionException(Throwable)`
+  constructs and `getCause()` returns the cause it was given.
+
+Checks: host `jniservices_test`, the debug loader build and the Markor/Audiobook
+runs above; no handheld run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

@@ -18,6 +18,9 @@ func snapshotMachinesConfig(t *testing.T) {
 	oldSpawn, oldGrid, oldVectors := machinesSpawnMode, machinesShowGrid, machinesShowVectors
 	oldPreset, oldOpen, oldRow := machinesPreset, machinesPanelOpen, machinesPanelRow
 	oldMoving, oldAccum := machinesMoving, machinesAccumMS
+	oldSparks, oldField, oldMat := machinesShowSparks, machinesFieldMode, machinesSpawnMaterial
+	oldUndo, oldRedo := machinesUndoStack, machinesRedoStack
+	oldWaves, oldSparksList := machinesWaves, machinesSparks
 	t.Cleanup(func() {
 		machinesBodies, machinesSelected, machinesPaused = oldBodies, oldSel, oldPaused
 		machinesGravity, machinesRest, machinesFriction = oldGrav, oldRest, oldFric
@@ -26,6 +29,9 @@ func snapshotMachinesConfig(t *testing.T) {
 		machinesSpawnMode, machinesShowGrid, machinesShowVectors = oldSpawn, oldGrid, oldVectors
 		machinesPreset, machinesPanelOpen, machinesPanelRow = oldPreset, oldOpen, oldRow
 		machinesMoving, machinesAccumMS = oldMoving, oldAccum
+		machinesShowSparks, machinesFieldMode, machinesSpawnMaterial = oldSparks, oldField, oldMat
+		machinesUndoStack, machinesRedoStack = oldUndo, oldRedo
+		machinesWaves, machinesSparks = oldWaves, oldSparksList
 	})
 }
 
