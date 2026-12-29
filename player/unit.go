@@ -552,7 +552,12 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 	unitFromRect = sdl.Rect{X: fromX, Y: rowY, W: rowW, H: rowH}
 	unitToRect = sdl.Rect{X: toX, Y: rowY, W: rowW, H: rowH}
 	fillRoundedRect(renderer, inputX, rowY, inputW, rowH, 10, glassFillFocus())
-	unitBoxStrokes(inputX, unitFocusShown(unitFocusValue), glassChipEdge())
+	// The value field is wider than a unit box, so its outline takes its width.
+	if unitFocusShown(unitFocusValue) {
+		strokeRoundedRect(renderer, inputX, rowY, inputW, rowH, 10, 2, accentColor)
+	} else {
+		strokeRoundedRect(renderer, inputX, rowY, inputW, rowH, 10, 1, glassChipEdge())
+	}
 	unitInputRect = sdl.Rect{X: inputX, Y: rowY, W: inputW, H: rowH}
 	renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, 120)
 	renderer.FillRect(&sdl.Rect{X: inputX + 8, Y: rowY + rowH - 2, W: inputW - 16, H: 2})

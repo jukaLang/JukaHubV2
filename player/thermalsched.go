@@ -21,6 +21,15 @@ func thermalTempC() float64 {
 	return v / 1000.0
 }
 
+// thermalTempText is the reading as the page shows it; thermalTempC answers -1
+// when there is no sensor to read.
+func thermalTempText(c float64) string {
+	if c < 0 {
+		return "Not available"
+	}
+	return strconv.FormatFloat(c, 'f', 1, 64) + " °C"
+}
+
 // thermalSchedDecide is the pure gate: pause background work when the
 // temperature is above 80 C or the battery is below 15% and not charging.
 // Charging is deliberately checked here, so a handheld on a cable keeps its

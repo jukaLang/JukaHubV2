@@ -76,6 +76,9 @@ func TestAutoPerfWritablePolicyDirs(t *testing.T) {
 	fast := filepath.Dir(fakeCPUWithFreq(t, root, 0, "2000000", "2000000", true))
 	little := filepath.Dir(fakeCPUWithFreq(t, root, 4, "1200000", "1200000", true))
 	ceiling := filepath.Join(little, "scaling_max_freq")
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to read-only files")
+	}
 	if err := os.Chmod(ceiling, 0o444); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +234,9 @@ func TestFrequencyCeilingHonoursCapAndSkipsWhenAlreadyHigh(t *testing.T) {
 	}
 
 	// A read-only ceiling is reported, not silently ignored.
+	if os.Geteuid() == 0 {
+		return // root writes to read-only files
+	}
 	root = t.TempDir()
 	fakeCPUWithFreq(t, root, 0, "1608000", "2000000", false)
 	cpufreqRoot = root

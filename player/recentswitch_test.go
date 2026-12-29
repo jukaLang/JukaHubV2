@@ -94,7 +94,11 @@ func TestRecentStartRelease(t *testing.T) {
 	if recentStartRelease(up(0), config) {
 		t.Fatal("an unarmed release was consumed")
 	}
-	// A hold opens the sheet and consumes the release.
+	// A hold opens the sheet and consumes the release. SDL's clock starts near
+	// zero, so wait until a press that long ago can exist.
+	for sdl.GetTicks64() <= recentHoldMs+20 {
+		sdl.Delay(20)
+	}
 	recentStartHold = recentStartHoldState{armed: true, which: 0, at: sdl.GetTicks64() - recentHoldMs - 20}
 	if !recentStartRelease(up(0), config) {
 		t.Fatal("a hold was not consumed")

@@ -134,6 +134,7 @@ func TestSafetyRedrawBoundsStaleness(t *testing.T) {
 // The ledger the loop actually calls has to skip an unchanged iteration: this
 // is the wiring, not just the formula (frameDirtyDue is what main.go asks).
 func TestDirtyFrameDueSkipsAnIdleIteration(t *testing.T) {
+	clearToastsForTest()
 	framesPresented = framePresented{}
 	frameDirtyFlag.Store(false)
 	now := time.Unix(1_700_000_000, 0)

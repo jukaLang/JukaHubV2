@@ -250,7 +250,11 @@ func TestDevCheckBackLeavesWithoutAnswering(t *testing.T) {
 	oldScreen := devCheckScreen
 	oldVF := vfDirOverride
 	vfDirOverride = t.TempDir()
+	devCheckWrite.pending.Wait()
+	devCheckWrite.written = 0
 	t.Cleanup(func() {
+		// Before t.TempDir removes the folder a save may still be writing to.
+		devCheckWrite.pending.Wait()
 		devCheck = old
 		devCheckScreen = oldScreen
 		vfDirOverride = oldVF
@@ -304,6 +308,10 @@ func devCheckTestInstall(t *testing.T, run devCheckRun) {
 		reporting bool
 	}{loaded: true, file: devCheckFile{SchemaVersion: devCheckSchema, Runs: []devCheckRun{run}}, cur: 0}
 	ctrldiag = ctrldiagPanelState{}
+	// Each test starts saveGen at 0, so the written mark has to as well, or
+	// its saves are taken for stale ones.
+	devCheckWrite.pending.Wait()
+	devCheckWrite.written = 0
 	t.Cleanup(func() {
 		devCheck = old
 		devCheckScreen = oldScreen
@@ -313,9 +321,7 @@ func devCheckTestInstall(t *testing.T, run devCheckRun) {
 		virtualKeyboardActive, vkTarget, osPrompt = oldKeyboard, oldTarget, oldPrompt
 		// Wait for a save started by the test so it cannot write into the
 		// temp folder while t.TempDir's cleanup removes it.
-		devCheckWrite.mu.Lock()
-		//lint:ignore SA2001 taking the lock is the wait
-		devCheckWrite.mu.Unlock()
+		devCheckWrite.pending.Wait()
 	})
 }
 
@@ -524,7 +530,11 @@ func TestDevCheckLockedSkipCannotBecomeAPass(t *testing.T) {
 	oldScreen := devCheckScreen
 	oldVF := vfDirOverride
 	vfDirOverride = t.TempDir()
+	devCheckWrite.pending.Wait()
+	devCheckWrite.written = 0
 	t.Cleanup(func() {
+		// Before t.TempDir removes the folder a save may still be writing to.
+		devCheckWrite.pending.Wait()
 		devCheck = old
 		devCheckScreen = oldScreen
 		vfDirOverride = oldVF

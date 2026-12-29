@@ -402,6 +402,11 @@ func TestJlandJoinAgainRemembersTheSession(t *testing.T) {
 	if jlandNet.client == nil {
 		t.Fatal("Join again did not rejoin the session")
 	}
+	// Leaving tells the host in the background, so the old seat can outlive
+	// the new one for a moment.
+	for i := 0; i < 300 && len(room.Players()) != 2; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if n := len(room.Players()); n != 2 {
 		t.Fatalf("the room holds %d players after Join again, want 2", n)
 	}

@@ -1090,20 +1090,27 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		// Below the header band, which is painted over the board's top.
 		hudY := headerBarHeight() + 6
 		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, hudY)
-		aiLine := "AI: " + machinesAIPrompt + "  (I: make it, O: next prompt)"
+		aiLine := "AI: " + machinesAIPrompt
+		if !hintOnHandheld() {
+			aiLine += "  (I: make it, O: next prompt)"
+		}
 		if machinesAIBusy.Load() {
 			aiLine = "AI: generating \"" + machinesAIPrompt + "\"…"
 		}
 		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+int32(font.Height())+4)
-		// Control hints, wrapped on narrow widths.
-		hints := "Arrows/WASD: move  Mouse drag: grab  Right-click/Q/E: rotate  Space: spawn  V: duplicate  N: material  H: blast  J/U: link  Z/Y: undo/redo  K: shake  F: pin  P: pause  G: gravity  Tab: select  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  I/O/T: AI  B: back\n" +
-			"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
-		lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
-		lh := int32(font.Height()) + 2
-		baseY := int32(screenHeight) - int32(len(lines))*lh - 16
-		for i, line := range lines {
-			tw, _ := measureText(font, line)
-			renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
+		// Keyboard and mouse help, for a PC. A handheld has neither, its footer
+		// already names the buttons, and this block was printed across it.
+		if !hintOnHandheld() {
+			// Control hints, wrapped on narrow widths.
+			hints := "Arrows/WASD: move  Mouse drag: grab  Right-click/Q/E: rotate  Space: spawn  V: duplicate  N: material  H: blast  J/U: link  Z/Y: undo/redo  K: shake  F: pin  P: pause  G: gravity  Tab: select  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  I/O/T: AI  B: back\n" +
+				"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
+			lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
+			lh := int32(font.Height()) + 2
+			baseY := int32(screenHeight) - int32(len(lines))*lh - 16
+			for i, line := range lines {
+				tw, _ := measureText(font, line)
+				renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)
+			}
 		}
 	}
 	renderStatusBar(renderer, config)

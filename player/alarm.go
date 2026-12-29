@@ -670,7 +670,7 @@ func handleAlarmMouseClick(mx, my int32, config *Config) bool {
 // --- Mini Calendar (top-right of alarm scene) ---
 
 const (
-	calCellW = 28
+	calCellW = 34
 	calCellH = 22
 	calPadX  = 8
 	calPadY  = 6

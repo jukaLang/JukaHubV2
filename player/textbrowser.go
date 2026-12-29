@@ -1650,7 +1650,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	if challenge != "" {
 		scripted = challengeScriptsResult(html)
 	} else {
-		scripted, preview = browserRunScripts(ctx, browserAssetBase(parent), html, pageURL, gen, truncated, pageLimit, publishProgress)
+		scripted, preview = browserRunScripts(ctx, webCarryLoadCaches(browserAssetBase(parent), ctx), html, pageURL, gen, truncated, pageLimit, publishProgress)
 	}
 	if preview != nil && scripted.Navigate == "" && webJSLoadGeneration() == gen && browserVisibleSame(html, scripted) {
 		// The reader already has the page as its server sent it, and the

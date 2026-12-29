@@ -759,7 +759,7 @@ func vkLearnableWord(token string) string {
 // has loaded nothing English is learned, for the same reason.
 func vkLearnWord(token, lang string, weight int) {
 	word := vkLearnableWord(token)
-	if word == "" || weight <= 0 || lang == "" {
+	if word == "" || weight <= 0 || lang == "" || incognitoOn(appConfig) {
 		return
 	}
 	lower := strings.ToLower(word)

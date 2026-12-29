@@ -1,6 +1,6 @@
 package main
 
-// stopwatch_ui.go â€” the Stopwatch scene: two tabs over the clocks in
+// stopwatch_ui.go — the Stopwatch scene: two tabs over the clocks in
 // stopwatch.go.
 //
 //   - Stopwatch: the reading in large digits, the lap running now under it,
@@ -9,7 +9,7 @@ package main
 //     it runs, Y clears it once it is paused.
 //   - Countdown: a ring that empties as the time runs out, the time left in
 //     the middle. While it is being set the middle holds the hours, minutes
-//     and seconds (Left/Right choose one, Up/Down change it â€” held, they
+//     and seconds (Left/Right choose one, Up/Down change it — held, they
 //     repeat) and the presets sit under the ring (Y steps through them). A
 //     starts and pauses, Y resets.
 //
@@ -63,7 +63,7 @@ func swFastInk() sdl.Color { return TextInk(ColorSuccess) }
 
 func swSlowInk() sdl.Color { return TextInk(ColorWarning) }
 
-// â”€â”€ Entering and leaving â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Entering and leaving ──────────────────────────────────────────────────
 
 // stopwatchEnter runs when the scene opens.
 func stopwatchEnter(config *Config) {
@@ -78,7 +78,7 @@ func stopwatchLeave() {
 	swHits = nil
 }
 
-// â”€â”€ Input â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Input ─────────────────────────────────────────────────────────────────
 
 // swPressA starts or pauses the tab's clock.
 func swPressA() {
@@ -304,7 +304,7 @@ func stopwatchFooterHints() []FooterHint {
 	return []FooterHint{{Button: "A", Label: "Start"}, tab, back}
 }
 
-// â”€â”€ Drawing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Drawing ───────────────────────────────────────────────────────────────
 
 // swFonts are the scene's four sizes, each falling back to the next smaller.
 type swFonts struct {
@@ -430,7 +430,7 @@ func swCentered(renderer *sdl.Renderer, font *ttf.Font, text string, cx, y int32
 }
 
 // swDrawStopwatch draws the stopwatch tab: the reading, its state, the pills
-// and the laps â€” beside the reading on a wide screen, under it otherwise.
+// and the laps — beside the reading on a wide screen, under it otherwise.
 func swDrawStopwatch(renderer *sdl.Renderer, f swFonts, body sdl.Rect, pad int32) {
 	timeArea, lapArea := body, body
 	wide := body.W >= 900 && body.W > body.H*3/2
@@ -462,7 +462,7 @@ func swDrawStopwatch(renderer *sdl.Renderer, f swFonts, body sdl.Rect, pad int32
 		// Only the word goes through the interface language: the line changes
 		// ten times a second, and each new string would be a translation-cache
 		// miss.
-		status := uiT("Lap") + fmt.Sprintf(" %d Â· %s", len(sw.laps)+1, swClock(elapsed-lapStart))
+		status := uiT("Lap") + fmt.Sprintf(" %d · %s", len(sw.laps)+1, swClock(elapsed-lapStart))
 		drawTextRaw(renderer, f.small, status, cx, y, ColorTextSecondary(), textAlignCenter)
 	case elapsed > 0:
 		drawText(renderer, f.small, "Paused", cx, y, ColorTextSecondary(), textAlignCenter)
@@ -497,7 +497,7 @@ func swDrawLaps(renderer *sdl.Renderer, f swFonts, r sdl.Rect) {
 	inner := sdl.Rect{X: r.X + 14, Y: r.Y + 10, W: r.W - 28, H: r.H - 20}
 	title := "Laps"
 	if n := len(sw.laps); n > 0 {
-		title = fmt.Sprintf("Laps Â· %d", n)
+		title = fmt.Sprintf("Laps · %d", n)
 	}
 	drawText(renderer, font, title, inner.X, inner.Y, ColorTextSecondary(), textAlignLeft)
 	totalW, _ := measureText(font, "00:00:00.0")
@@ -510,7 +510,7 @@ func swDrawLaps(renderer *sdl.Renderer, f swFonts, r sdl.Rect) {
 	swLapRows = max(1, int((inner.Y+inner.H-y)/rowH))
 	n := len(sw.laps)
 	if n == 0 {
-		drawText(renderer, font, hintSentence("No laps yet â€” %s takes one while it runs", "X", "Lap"),
+		drawText(renderer, font, hintSentence("No laps yet — %s takes one while it runs", "X", "Lap"),
 			inner.X, y, ColorTextTertiary(), textAlignLeft)
 		return
 	}
@@ -525,10 +525,10 @@ func swDrawLaps(renderer *sdl.Renderer, f swFonts, r sdl.Rect) {
 		ink := ColorTextPrimary()
 		switch i {
 		case fast:
-			label += " Â· fastest"
+			label += " · fastest"
 			ink = swFastInk()
 		case slow:
-			label += " Â· slowest"
+			label += " · slowest"
 			ink = swSlowInk()
 		}
 		if row%2 == 1 {
@@ -605,7 +605,7 @@ func swDrawCountdown(renderer *sdl.Renderer, f swFonts, body sdl.Rect, pad int32
 		swCentered(renderer, font, text, cx, cy-th/2, ink)
 		sub := "of " + swClockShort(sw.cdSet)
 		if !sw.cdRunning {
-			sub = "Paused Â· " + sub
+			sub = "Paused · " + sub
 		}
 		drawText(renderer, f.small, sub, cx, cy+th/2+2, ColorTextSecondary(), textAlignCenter)
 	}
@@ -695,7 +695,7 @@ func swDrawPresets(renderer *sdl.Renderer, font *ttf.Font, body sdl.Rect, y, h i
 	}
 }
 
-// â”€â”€ Registration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ── Registration ──────────────────────────────────────────────────────────
 
 type stopwatchScene struct{ sceneBase }
 

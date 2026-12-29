@@ -409,6 +409,7 @@ func minigameAnimatingSources() string {
 // open: the Games screen is a page of cards, so a second of iterations must
 // cost the safety redraw at most, not a frame each.
 func TestTheGamesMenuDrawsNothingPerIteration(t *testing.T) {
+	clearToastsForTest()
 	if !stillFramesEnabled() {
 		t.Skip("Still frames is off: every iteration draws anyway")
 	}

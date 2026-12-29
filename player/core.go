@@ -3178,7 +3178,7 @@ func formatViewCount(v int64) string {
 	return fmt.Sprintf("%.1fB views", float64(v)/1_000_000_000)
 }
 
-// --- Rendering for search results (2 columns Ã— 6 rows) ---
+// --- Rendering for search results (2 columns × 6 rows) ---
 func renderSearchResults(renderer *sdl.Renderer, config *Config, element Element) {
 	// The Audio / Video / Chat pill rects are rebuilt by the list renderer
 	// every frame; clearing them here means a grid (which draws no pills), an
