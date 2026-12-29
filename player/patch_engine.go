@@ -2904,7 +2904,7 @@ func DiagnosticsText(config *Config) string {
 	var sb strings.Builder
 	sb.WriteString("JukaHub diagnostics\n")
 	sb.WriteString("===================\n\n")
-	sb.WriteString("Version      : " + versionString(config) + "\n")
+	sb.WriteString("Version      : " + reportVersion(config) + "\n")
 	if build := installedBuildTimeLabel(); build != "" {
 		sb.WriteString("Build        : " + build + "\n")
 	}

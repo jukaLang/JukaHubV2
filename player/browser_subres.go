@@ -59,6 +59,9 @@ const (
 	// browserPrefetchImagesMax bounds the pictures started from the raw
 	// markup before the parse, four at a time.
 	browserPrefetchImagesMax = 8
+	// browserPrefetchScriptsMax bounds the scripts started from the raw
+	// markup before the script pass.
+	browserPrefetchScriptsMax = 16
 )
 
 // browserMemEntry is one remembered sheet.
@@ -103,11 +106,17 @@ func browserAssetBase(ctx context.Context) context.Context {
 type webLoadCaches struct {
 	// fresh is a Reload: nothing is served from the reader's memory.
 	fresh bool
-	mu    sync.Mutex
+	// gen is the page load's script-pass generation.
+	gen uint64
+	mu  sync.Mutex
 	// images holds the pictures this load fetched; pending the ones being
 	// fetched, closed when the download ends.
 	images  map[string][]byte
 	pending map[string]chan struct{}
+	// scripts is the page's shared script cache and scriptPage the page it
+	// belongs to (a script navigation changes the page within one load).
+	scripts    *webScriptCache
+	scriptPage string
 	// final is set when the finished page's own image pass begins: the early
 	// page's pass starts no new picture after it.
 	final atomic.Bool
@@ -116,8 +125,37 @@ type webLoadCaches struct {
 // webWithLoadCaches gives a page load's context its sheet and picture caches.
 // fresh (Reload) keeps the reader's memory out of this load.
 func webWithLoadCaches(ctx context.Context, fresh bool) context.Context {
+	return webWithLoadCachesFor(ctx, fresh, webJSLoadGeneration())
+}
+
+// webWithLoadCachesFor is webWithLoadCaches for a page load of generation gen.
+func webWithLoadCachesFor(ctx context.Context, fresh bool, gen uint64) context.Context {
 	ctx = webWithSheetCache(ctx)
-	return context.WithValue(ctx, webLoadCachesKey{}, &webLoadCaches{fresh: fresh, images: make(map[string][]byte, 32)})
+	return context.WithValue(ctx, webLoadCachesKey{}, &webLoadCaches{fresh: fresh, gen: gen, images: make(map[string][]byte, 32)})
+}
+
+// webLoadScriptCacheFor returns the load's script cache for pageURL, creating
+// it (and handing it to the script pass of gen) on first use. A script
+// navigation to another page replaces the cache with one for that page.
+func webLoadScriptCacheFor(ctx context.Context, pageURL *url.URL) *webScriptCache {
+	lc := webLoadCachesFrom(ctx)
+	if lc == nil || pageURL == nil {
+		return nil
+	}
+	page := pageURL.String()
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	if lc.scripts != nil && lc.scriptPage == page {
+		return lc.scripts
+	}
+	old := lc.scripts
+	cache := newWebScriptCache(pageURL, lc.gen)
+	lc.scripts, lc.scriptPage = cache, page
+	webJSSetScriptCache(lc.gen, cache)
+	if old != nil {
+		old.stopSpeculative()
+	}
+	return cache
 }
 
 // webCarryLoadCaches returns parent carrying the load caches ctx has: the
@@ -279,6 +317,177 @@ func browserScanMarkupImages(source string, base *url.URL) []string {
 		srcs = append(srcs, address)
 	}
 	return srcs
+}
+
+// browserMarkupScript is one script the raw markup names: its resolved
+// address and whether it is an ES module.
+type browserMarkupScript struct {
+	url    string
+	module bool
+}
+
+// browserScanMarkupScripts lists the scripts the raw markup names, in document
+// order: runnable <script src> elements, modulepreload links and script
+// preload hints. Comments, non-JavaScript script types, nomodule scripts and
+// script string literals are skipped.
+func browserScanMarkupScripts(source string, base *url.URL) []browserMarkupScript {
+	if base == nil {
+		return nil
+	}
+	var scripts []browserMarkupScript
+	seen := make(map[string]bool)
+	add := func(raw string, module bool) {
+		u, ok := browserHintURL(base, raw)
+		if !ok {
+			return
+		}
+		key := "c " + u.String()
+		if module {
+			key = "m " + u.String()
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		scripts = append(scripts, browserMarkupScript{url: u.String(), module: module})
+	}
+	for pos := 0; pos < len(source); {
+		lt := strings.IndexByte(source[pos:], '<')
+		if lt < 0 {
+			break
+		}
+		start := pos + lt
+		if strings.HasPrefix(source[start:], "<!--") {
+			end := strings.Index(source[start+4:], "-->")
+			if end < 0 {
+				pos = start + 4
+				continue
+			}
+			pos = start + 4 + end + 3
+			continue
+		}
+		i := start + 1
+		for i < len(source) && webSelectorNameByte(source[i]) {
+			i++
+		}
+		name := strings.ToLower(source[start+1 : i])
+		if name == "script" {
+			end := findTextBrowserTagEnd(source, start+1)
+			if end < 0 {
+				break
+			}
+			tag := source[start+1 : end]
+			_, pos, _ = webRawElement(source, end+1, "script")
+			if htmlTagAttributeHas(tag, "nomodule") {
+				continue
+			}
+			typ := strings.ToLower(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "type"))))
+			if cut := strings.IndexByte(typ, ';'); cut >= 0 {
+				typ = strings.TrimSpace(typ[:cut])
+			}
+			if !webJSRunnableType(typ) {
+				continue
+			}
+			if src := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "src"))); src != "" {
+				add(src, typ == "module")
+			}
+			continue
+		}
+		if name != "" && (name == "title" || name == "style" || webRawTextElement(name)) {
+			end := findTextBrowserTagEnd(source, start+1)
+			if end < 0 {
+				break
+			}
+			_, pos, _ = webRawElement(source, end+1, name)
+			continue
+		}
+		if name != "link" {
+			pos = start + 1
+			continue
+		}
+		end := findTextBrowserTagEnd(source, start+1)
+		if end < 0 {
+			break
+		}
+		tag := source[start+1 : end]
+		pos = end + 1
+		href := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "href")))
+		if href == "" {
+			continue
+		}
+		rel := " " + strings.ToLower(strings.Join(strings.Fields(htmlAttrValue(htmlTagAttribute(tag, "rel"))), " ")) + " "
+		media := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "media")))
+		switch {
+		case strings.Contains(rel, " modulepreload "):
+			if media != "" && !webMediaBlockApplies(media) {
+				continue
+			}
+			add(href, true)
+		case strings.Contains(rel, " preload ") &&
+			strings.EqualFold(strings.TrimSpace(htmlAttrValue(htmlTagAttribute(tag, "as"))), "script"):
+			if media != "" && !webMediaBlockApplies(media) {
+				continue
+			}
+			add(href, false)
+		}
+	}
+	return scripts
+}
+
+// browserPrefetchScripts starts the raw markup's scripts downloading beside
+// the style sheets and script pass, through the load's shared script cache.
+// The prefetch stops as soon as the script pass stops (webScriptCache); a
+// failed prefetch is not kept, so the pass can fetch the script again.
+func browserPrefetchScripts(ctx context.Context, html string, pageURL *url.URL) {
+	if pageURL == nil || !browserJavaScriptEnabled() {
+		return
+	}
+	scripts := browserScanMarkupScripts(html, pageURL)
+	if len(scripts) == 0 {
+		return
+	}
+	if len(scripts) > browserPrefetchScriptsMax {
+		scripts = scripts[:browserPrefetchScriptsMax]
+	}
+	cache := webLoadScriptCacheFor(ctx, pageURL)
+	if cache == nil {
+		return
+	}
+	specCtx := cache.startSpeculative(ctx)
+	if specCtx == nil {
+		return
+	}
+	page := pageURL.String()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logWarn("browser", "script prefetch failed: %v", r)
+			}
+		}()
+		slots := make(chan struct{}, 6)
+		for _, script := range scripts {
+			if browserRequestBlocked(page, script.url) {
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			case <-specCtx.Done():
+				return
+			}
+			go func(script browserMarkupScript) {
+				defer func() { <-slots }()
+				defer func() {
+					if r := recover(); r != nil {
+						logWarn("browser", "script prefetch failed: %v", r)
+					}
+				}()
+				if specCtx.Err() != nil {
+					return
+				}
+				cache.prefetch(specCtx, script.url, script.module)
+			}(script)
+		}
+	}()
 }
 
 // browserPrefetchMarkupImages starts the first pictures of the raw markup

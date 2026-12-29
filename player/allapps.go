@@ -206,7 +206,9 @@ func allAppsDrawTile(r *sdl.Renderer, c *Config, fonts tbxFonts, cell sdl.Rect, 
 	renderText(r, c, fonts.small, ellipsize(fonts.small, item.entry.name, nameW),
 		nameInk, cell.X+pad, nameY)
 
-	caption := homeAppGroupNote(item.group)
+	// The group name, not its singular: in a flat grid "Screen" under every
+	// app says nothing, while "Screens" / "Tools" / "Games" groups the grid.
+	caption := item.group
 	if item.entry.badge != "" {
 		caption += " · " + item.entry.badge
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -12,26 +11,6 @@ import (
 
 	"github.com/veandco/go-sdl2/sdl"
 )
-
-func swapSiteAppFetcher(t *testing.T, fn func(browserNavigation, uint64, ...browserPageProgress) browserPage) {
-	t.Helper()
-	browserPageFetcherMu.Lock()
-	old := browserPageFetcher
-	browserPageFetcher = fn
-	browserPageFetcherMu.Unlock()
-	t.Cleanup(func() {
-		browserPageFetcherMu.Lock()
-		browserPageFetcher = old
-		browserPageFetcherMu.Unlock()
-	})
-}
-
-func swapSiteAppOnline(t *testing.T, online func() bool) {
-	t.Helper()
-	old := siteAppOnline
-	siteAppOnline = online
-	t.Cleanup(func() { siteAppOnline = old })
-}
 
 func TestSiteAppHosts(t *testing.T) {
 	for _, raw := range []string{
@@ -385,86 +364,6 @@ func TestSiteAppFacebookLoginButton(t *testing.T) {
 			t.Errorf("another site's type=button button became a submit control: %+v", ctrl)
 		}
 	}
-}
-
-func TestSiteAppPrecacheTimeoutCoversScripts(t *testing.T) {
-	want := textBrowserFetchTimeout + siteAppScriptWait
-	if siteAppPrecacheTimeout < want {
-		t.Errorf("siteAppPrecacheTimeout = %v, want at least %v (fetch timeout plus site app script wait)", siteAppPrecacheTimeout, want)
-	}
-}
-
-func TestSiteAppPrecacheOne(t *testing.T) {
-	app, _ := siteAppByID(siteAppIDInstagram)
-	address, err := normalizeTextBrowserURL(app.Home)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("caches a page on the app site", func(t *testing.T) {
-		browserForgetPage(address)
-		swapSiteAppOnline(t, func() bool { return true })
-		calls := 0
-		swapSiteAppFetcher(t, func(nav browserNavigation, gen uint64, _ ...browserPageProgress) browserPage {
-			calls++
-			return browserPage{FinalURL: nav.URL, Text: "Instagram home"}
-		})
-		if !siteAppPrecacheOne(context.Background(), app) {
-			t.Fatal("siteAppPrecacheOne = false, want true")
-		}
-		if calls != 1 {
-			t.Fatalf("fetcher calls = %d, want 1", calls)
-		}
-		if page, ok := browserCachedPage(address); !ok || page.Text != "Instagram home" {
-			t.Fatalf("cached page = %+v, %v; want Instagram home", page, ok)
-		}
-		// A second run finds the cached page and does not fetch again.
-		swapSiteAppFetcher(t, func(browserNavigation, uint64, ...browserPageProgress) browserPage {
-			t.Fatal("fetcher called for an already cached page")
-			return browserPage{}
-		})
-		if !siteAppPrecacheOne(context.Background(), app) {
-			t.Fatal("second siteAppPrecacheOne = false, want true")
-		}
-		browserForgetPage(address)
-	})
-
-	t.Run("skips offline", func(t *testing.T) {
-		browserForgetPage(address)
-		swapSiteAppOnline(t, func() bool { return false })
-		swapSiteAppFetcher(t, func(browserNavigation, uint64, ...browserPageProgress) browserPage {
-			t.Fatal("fetcher called while offline")
-			return browserPage{}
-		})
-		if siteAppPrecacheOne(context.Background(), app) {
-			t.Fatal("siteAppPrecacheOne offline = true, want false")
-		}
-	})
-
-	t.Run("rejects a redirect off the site", func(t *testing.T) {
-		browserForgetPage(address)
-		swapSiteAppOnline(t, func() bool { return true })
-		swapSiteAppFetcher(t, func(browserNavigation, uint64, ...browserPageProgress) browserPage {
-			return browserPage{FinalURL: "https://example.com/login", Text: "Login"}
-		})
-		if siteAppPrecacheOne(context.Background(), app) {
-			t.Fatal("siteAppPrecacheOne on off-site redirect = true, want false")
-		}
-		if _, ok := browserCachedPage(address); ok {
-			t.Fatal("off-site redirect was cached under the app's start address")
-		}
-	})
-
-	t.Run("rejects a failed load", func(t *testing.T) {
-		browserForgetPage(address)
-		swapSiteAppOnline(t, func() bool { return true })
-		swapSiteAppFetcher(t, func(browserNavigation, uint64, ...browserPageProgress) browserPage {
-			return browserPage{FinalURL: address, Fail: &brwFailure{Kind: brwFailOffline, URL: address, Detail: "offline"}}
-		})
-		if siteAppPrecacheOne(context.Background(), app) {
-			t.Fatal("siteAppPrecacheOne on failed load = true, want false")
-		}
-	})
 }
 
 func TestSiteAppEntriesOnHomeAndStartMenu(t *testing.T) {

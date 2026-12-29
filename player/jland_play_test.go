@@ -302,3 +302,59 @@ func TestJlandDayWrapsThroughLightDuskAndNight(t *testing.T) {
 		t.Fatal("the day does not wrap: three days in, the sky differs from the first day")
 	}
 }
+
+// A new world opens at the peak of sunrise, in day, so night mobs and labels
+// do not start with it. Night starts during sundown and ends during sunrise.
+func TestJlandNewWorldStartsInDayAndNightCrossesAtDuskAndDawn(t *testing.T) {
+	g := newJlandGame(1)
+	if got := jlandDayPhase(g.Clock); got != "Sunrise" {
+		t.Fatalf("new world phase = %q, want Sunrise", got)
+	}
+	if d := jlandDaylight(g.Clock); d < 0.5 {
+		t.Fatalf("daylight at new world's start = %.2f, want at least 0.5", d)
+	}
+	if jlandNightAt(g.Clock) {
+		t.Fatalf("new world starts at night (clock %.2f)", g.Clock/jlandDayLength)
+	}
+	// Sundown: still day at its peak (0.58), night once the dark is below the
+	// threshold (0.62), and night through the middle of the night.
+	for _, c := range []struct {
+		at   float64
+		want bool
+	}{
+		{0.50, false}, {0.58, false}, {0.62, true}, {0.75, true}, {0.86, true},
+		// Sunrise: night before the threshold is crossed, day at the 0.94 peak.
+		{0.90, true}, {0.94, false}, {0.0, false},
+	} {
+		clock := jlandDayLength * c.at
+		if got := jlandDaylight(clock); (got < 0.5) != c.want {
+			t.Fatalf("at %.2f daylight is %.3f, night = %v, want %v", c.at, got, got < 0.5, c.want)
+		}
+		if got := jlandNightAt(clock); got != c.want {
+			t.Fatalf("jlandNightAt at %.2f = %v, want %v", c.at, got, c.want)
+		}
+	}
+	// The two crossings are inside sundown and sunrise, not inside day.
+	cross := func(lo, hi float64, loNight bool) float64 {
+		for i := 0; i < 60; i++ {
+			mid := (lo + hi) / 2
+			if jlandNightAt(jlandDayLength*mid) == loNight {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return (lo + hi) / 2
+	}
+	dusk := cross(0.53, 0.62, false)
+	dawn := cross(0.90, 0.94, true)
+	if dusk < 0.50 || dusk > 0.66 {
+		t.Fatalf("sundown crossing at %.3f is outside Sundown", dusk)
+	}
+	if dawn < 0.86 || dawn > 1.0 {
+		t.Fatalf("sunrise crossing at %.3f is outside Sunrise", dawn)
+	}
+	if jlandNightAt(0) || jlandNightAt(jlandDayLength*0.5) || jlandNightAt(jlandDayLength*0.94) {
+		t.Fatal("day should not be night")
+	}
+}

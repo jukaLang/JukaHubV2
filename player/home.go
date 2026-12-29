@@ -308,7 +308,7 @@ func calendarPopoverClick(mx, my int32, config *Config) bool {
 	// The header's arrows change month and the title returns to today. These
 	// are inside the card, so they must be tested before the "click inside the
 	// card is inert" rule below.
-	if calendarPopoverNavigation(mx, my) {
+	if calendarPopoverNavigation(mx, my, config) {
 		return true
 	}
 	// Clicks on the calendar card itself stay inside the popover (viewing the

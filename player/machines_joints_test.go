@@ -12,10 +12,12 @@ func snapshotMachinesAll(t *testing.T) {
 	t.Helper()
 	snapshotMachinesConfig(t)
 	oldBodies, oldJoints, oldUndo := machinesBodies, machinesJoints, machinesUndoStack
+	oldRedo := machinesRedoStack
 	oldPrompt, oldPrompts, oldIdx := machinesAIPrompt, machinesAIPrompts, machinesAIPromptIndex
 	oldLast, oldTarget := machinesLastAIPrompt, vkTarget
 	t.Cleanup(func() {
 		machinesBodies, machinesJoints, machinesUndoStack = oldBodies, oldJoints, oldUndo
+		machinesRedoStack = oldRedo
 		machinesAIPrompt, machinesAIPrompts, machinesAIPromptIndex = oldPrompt, oldPrompts, oldIdx
 		machinesLastAIPrompt, vkTarget = oldLast, oldTarget
 	})

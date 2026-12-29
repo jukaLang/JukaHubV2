@@ -313,7 +313,7 @@ func mailcalRenderScreen(renderer *sdl.Renderer, config *Config) {
 	}
 	if len(s.Calendars) < mailcalMaxCalendars {
 		drawRow("add-cal", tbxRowSpec{icon: "calendar", title: "Add a calendar from your phone", pill: "Phone", tone: tbxToneAccent,
-			subtitle: "Paste a Google, Outlook or any .ics link, or a CalDAV address — events show in the clock's calendar"})
+			subtitle: "Paste a Google, Outlook or any .ics link, or a CalDAV address — events show in the Calendar app"})
 	}
 	y += 14
 
@@ -555,7 +555,7 @@ func mailcalOpenHelp(config *Config) {
 		"• iCloud, Yahoo, Fastmail, Zoho and Yandex bring their calendar with the account.\n" +
 		"• Google: on a computer, Google Calendar → Settings → your calendar → Secret address in iCal format. Add that link.\n" +
 		"• Outlook: Settings → Calendar → Shared calendars → Publish a calendar → ICS link.\n" +
-		"• Events show in the clock's calendar and on the Calendar widget; the handheld does not change them.\n\n" +
+		"• Events show in the Calendar app, the clock's calendar and on the Calendar widget; open an event for its details.\n\n" +
 		"## What the handheld keeps\n" +
 		"Passwords, sign-ins and calendar links are stored encrypted on this device and never shown again, to the phone either. Remove an account here and it is forgotten."
 	tbxOpenSheet(config, tbxSheetSpec{
@@ -581,14 +581,6 @@ func mailcalHubTile() toolsHubTile {
 		t.value = chatUnreadSubtitle(n)
 	}
 	return t
-}
-
-// mailcalOpenCalendar shows the clock's calendar, where synced events are
-// listed (calendarpopover.go). Main thread.
-func mailcalOpenCalendar() {
-	if !homeCalendarOpen {
-		toggleCalendarPopover()
-	}
 }
 
 // homeItemOpensMail reports whether a Home tile is the Mail app pinned from

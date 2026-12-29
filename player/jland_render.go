@@ -803,6 +803,50 @@ func jlandPaintCell(c *jlandCanvas, cell int) {
 				c.put(x, y, col)
 			}
 		}
+	case int(jlandSpikeTrap):
+		// A dark recessed plate with three bright steel spikes.
+		for y := 0; y < jlandArt; y++ {
+			for x := 0; x < jlandArt; x++ {
+				col := jlandRGB(30, 34, 46)
+				switch {
+				case x == 0 || x == jlandArt-1 || y == 0:
+					col = jlandRGB(22, 25, 34)
+				case y >= 12:
+					col = jlandRGB(54, 58, 70)
+					if y == 12 {
+						col = jlandRGB(92, 98, 116)
+					}
+					if y == jlandArt-1 {
+						col = jlandRGB(34, 36, 46)
+					}
+					if jlandHash(x, y, 341)%100 < 14 {
+						col = jlandRGB(44, 48, 58)
+					}
+				case jlandHash(x, y, 342)%100 < 10:
+					col = jlandRGB(38, 42, 56)
+				}
+				c.put(x, y, col)
+			}
+		}
+		steel := jlandRGB(168, 178, 194)
+		darkSteel := jlandRGB(96, 106, 124)
+		tip := jlandRGB(236, 244, 252)
+		for _, cx := range [3]int{3, 8, 13} {
+			for i := 0; i <= 10; i++ {
+				y := 12 - i
+				half := i / 3
+				for x := cx - half; x <= cx+half; x++ {
+					col := steel
+					if x == cx-half {
+						col = darkSteel
+					}
+					if i >= 9 {
+						col = tip
+					}
+					c.put(x, y, col)
+				}
+			}
+		}
 	case int(jlandBedrock):
 		c.speckle(jlandRGB(66, 66, 74), jlandRGB(40, 40, 46), jlandRGB(96, 96, 106), 350, 150, 161)
 	case jlandAtlasBackDirt:
@@ -1181,10 +1225,84 @@ func jlandDrawRemotePlayers(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 	}
 }
 
+// jlandBubblePlacement is where one speech bubble sits in the view.
+type jlandBubblePlacement struct {
+	X, Y, W, H int32
+	TailX      int32
+	Tail       bool
+}
+
+// jlandBubbleOverlapsChip reports whether the bubble rect comes within 4 pixels
+// of the speaker's name chip.
+func jlandBubbleOverlapsChip(x, y, w, h int32, chip sdl.Rect) bool {
+	return x < chip.X+chip.W+4 && x+w > chip.X-4 && y < chip.Y+chip.H && y+h > chip.Y
+}
+
+// jlandPlaceChatBubble chooses where a speech bubble sits for one speaker. It
+// prefers centred above the speaker's name chip. Near the top of the view it
+// stays inside the view and, if that would cover the name chip, slides beside
+// the chip instead.
+func jlandPlaceChatBubble(view sdl.Rect, cx, top int32, chip sdl.Rect, hasChip bool, bw, bh int32) jlandBubblePlacement {
+	left := view.X + 4
+	right := view.X + view.W - 4
+	topLim := view.Y + 4
+	if right-left < bw {
+		bw = max(0, right-left)
+	}
+	bx := cx - bw/2
+	if bx+bw > right {
+		bx = right - bw
+	}
+	if bx < left {
+		bx = left
+	}
+	tipY := top - 8
+	if hasChip {
+		tipY = chip.Y - 2
+	}
+	by := tipY - 6 - bh
+	if by < topLim {
+		by = topLim
+		if hasChip && jlandBubbleOverlapsChip(bx, by, bw, bh, chip) {
+			ideal := cx - bw/2
+			lx := chip.X - 6 - bw
+			rx := chip.X + chip.W + 6
+			lOK := lx >= left
+			rOK := rx+bw <= right
+			switch {
+			case lOK && rOK:
+				if absI32(lx-ideal) <= absI32(rx-ideal) {
+					bx = lx
+				} else {
+					bx = rx
+				}
+			case lOK:
+				bx = lx
+			case rOK:
+				bx = rx
+			}
+		}
+	}
+	p := jlandBubblePlacement{X: bx, Y: by, W: bw, H: bh}
+	p.Tail = by+bh+6 <= tipY
+	if bw >= 24 {
+		p.TailX = cx
+		if p.TailX < bx+12 {
+			p.TailX = bx + 12
+		}
+		if p.TailX > bx+bw-12 {
+			p.TailX = bx + bw - 12
+		}
+	} else {
+		p.TailX = bx + bw/2
+	}
+	return p
+}
+
 // jlandDrawChatBubbles draws a short speech bubble above each speaker's
 // character for a few seconds after they talk. Local lines sit above this
 // player and friends' lines above their own bodies; the bubble stays inside
-// the view and fades out at the end.
+// the view, clear of the name chip, and fades out at the end.
 func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlandViewport) {
 	if r == nil || g == nil || vp.tile <= 0 || !jlandNet.active() || len(jlandNet.bubbles) == 0 {
 		return
@@ -1209,7 +1327,7 @@ func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlan
 	}
 	type speaker struct {
 		member, name, rawName string
-		cx, top                int32
+		cx, top               int32
 	}
 	unit := float64(vp.tile) / jlandArt
 	speakers := make([]speaker, 0, len(jlandNet.players)+1)
@@ -1276,38 +1394,23 @@ func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlan
 		}
 		bw := textW + 16
 		bh := int32(len(lines))*th + int32(len(lines)-1)*2 + 12
-		tipY := sp.top - 8
-		if strings.TrimSpace(sp.rawName) != "" {
-			_, nh := measureText(font, sp.rawName)
-			tipY = sp.top - nh - 10
+		chip := sdl.Rect{}
+		hasChip := strings.TrimSpace(sp.rawName) != ""
+		if hasChip {
+			nw, nh := measureText(font, sp.rawName)
+			chip = sdl.Rect{X: sp.cx - nw/2 - 5, Y: sp.top - nh - 8, W: nw + 10, H: nh + 4}
 		}
-		bx := sp.cx - bw/2
-		if bx+bw > vp.view.X+vp.view.W-4 {
-			bx = vp.view.X + vp.view.W - 4 - bw
-		}
-		if bx < vp.view.X+4 {
-			bx = vp.view.X + 4
-		}
-		by := tipY - 6 - bh
-		if by < vp.view.Y+4 {
-			by = vp.view.Y + 4
-		}
+		pl := jlandPlaceChatBubble(vp.view, sp.cx, sp.top, chip, hasChip, bw, bh)
+		bx, by := pl.X, pl.Y
 		bg := WithAlpha(ColorBackground, uint8(220*alpha/255))
 		edge := WithAlpha(glassEdge(), uint8(235*alpha/255))
 		ink := WithAlpha(ColorTextPrimary(), uint8(alpha))
 		fillRoundedRect(r, bx, by, bw, bh, 8, bg)
 		strokeRoundedRect(r, bx, by, bw, bh, 8, 1, edge)
-		if by+bh+6 <= tipY {
-			tailX := sp.cx
-			if tailX < bx+12 {
-				tailX = bx + 12
-			}
-			if tailX > bx+bw-12 {
-				tailX = bx + bw - 12
-			}
+		if pl.Tail {
 			for i := int32(0); i < 3; i++ {
 				w := 8 - 2*i
-				jlandFill(r, tailX-w/2, by+bh+i*2, w, 2, bg)
+				jlandFill(r, pl.TailX-w/2, by+bh+i*2, w, 2, bg)
 			}
 		}
 		for i, ln := range lines {
@@ -1716,6 +1819,27 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 func jlandDrawCursor(r *sdl.Renderer, g *jlandGame, atlas *sdl.Texture, vp jlandViewport) {
 	T := vp.tile
 	tx, ty := g.target()
+	if g.Brush != jlandBrushSingle && g.BrushSet && g.World != nil && g.inBuildReach(tx, ty) {
+		cells := jlandBrushCells(g.Brush, g.BrushFromX, g.BrushFromY, tx, ty)
+		tile := g.selected()
+		if atlas != nil {
+			_ = atlas.SetAlphaMod(80)
+		}
+		for _, cell := range cells {
+			bx, by := cell[0], cell[1]
+			if g.canPlace(bx, by, tile) != jlandOK {
+				continue
+			}
+			if atlas != nil {
+				jlandCopyCell(r, atlas, int(tile), vp.cellX(int32(bx)), vp.cellY(int32(by)), T)
+			} else {
+				jlandFill(r, vp.cellX(int32(bx))+2, vp.cellY(int32(by))+2, T-4, T-4, jlandRGBA(255, 255, 255, 60))
+			}
+		}
+		if atlas != nil {
+			_ = atlas.SetAlphaMod(255)
+		}
+	}
 	x, y := vp.cellX(int32(tx)), vp.cellY(int32(ty))
 	placeable := g.canPlace(tx, ty, g.selected()) == jlandOK
 	mineable := g.canBreak(tx, ty) == jlandOK

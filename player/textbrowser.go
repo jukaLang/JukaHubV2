@@ -1613,9 +1613,12 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// The page's style sheets and pictures are fetched once for the preview
 	// and the page, and its sheets start downloading now, beside the script
 	// pass, as a browser's preload scanner starts them (browser_subres.go).
-	ctx = webWithLoadCaches(ctx, nav.Fresh)
+	ctx = webWithLoadCachesFor(ctx, nav.Fresh, gen)
 	browserPrefetchSheets(ctx, html, pageURL)
 	if challenge == "" {
+		if browserJavaScriptEnabled() {
+			browserPrefetchScripts(ctx, html, pageURL)
+		}
 		browserPrefetchMarkupImages(webCarryLoadCaches(browserAssetBase(parent), ctx), html, pageURL)
 	}
 	// The head's preconnect, dns-prefetch and preload hints start now too,
@@ -1632,6 +1635,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		return webCachedStylesheet(wait, page, address)
 	})
 	defer webJSSetSheetSource(gen, nil)
+	defer webJSSetScriptCache(gen, nil)
 	// Page scripts run first, against a real document (webdom_runtime.go), so
 	// the text, link, CSS and image passes below see the markup they built.
 	// They get the load's time less what the style sheets, the parse and the
@@ -1709,6 +1713,9 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		seen[landed] = true
 		html = stripBlockedWebScripts(string(body), pageURL)
 		browserPrefetchSheets(ctx, html, pageURL)
+		if challenge == "" && browserJavaScriptEnabled() {
+			browserPrefetchScripts(ctx, html, pageURL)
+		}
 		linkHints = browserScanLinkHints(html, pageURL)
 		browserStartLinkHints(ctx, pageURL, linkHints)
 		if challenge != "" {

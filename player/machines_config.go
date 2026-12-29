@@ -72,9 +72,14 @@ const (
 	machinesRowGrid
 	machinesRowVectors
 	machinesRowTrails
+	machinesRowSparks
+	machinesRowMaterial
+	machinesRowField
 	machinesRowLinkMode
 	machinesRowLink
 	machinesRowUndo
+	machinesRowRedo
+	machinesRowBlast
 	machinesRowShake
 	machinesRowSave
 	machinesRowLoad
@@ -98,6 +103,9 @@ func machinesConfigDefaults() {
 	machinesShowGrid = true
 	machinesShowVectors = false
 	machinesShowTrails = true
+	machinesShowSparks = true
+	machinesFieldMode = machinesFieldOff
+	machinesSpawnMaterial = machinesMatDefault
 	machinesLinkMode = machinesLinkSpring
 	machinesPreset = 0
 }
@@ -226,12 +234,22 @@ func machinesPanelLabel(row int) string {
 		return "Velocity arrows"
 	case machinesRowTrails:
 		return "Motion trails"
+	case machinesRowSparks:
+		return "Impact sparks"
+	case machinesRowMaterial:
+		return "Body material"
+	case machinesRowField:
+		return "Force field"
 	case machinesRowLinkMode:
 		return "Link type"
 	case machinesRowLink:
 		return "Connect nearest link"
 	case machinesRowUndo:
 		return "Undo last change"
+	case machinesRowRedo:
+		return "Redo last change"
+	case machinesRowBlast:
+		return "Blast at selected"
 	case machinesRowShake:
 		return "Shake the board"
 	case machinesRowSave:
@@ -269,20 +287,28 @@ func machinesPanelValue(row int) string {
 		return machinesSpawnModeName(machinesSpawnMode)
 	case machinesRowSize:
 		return machinesSpawnSizeName(machinesSpawnSize)
-	case machinesRowGrid, machinesRowVectors, machinesRowTrails:
+	case machinesRowGrid, machinesRowVectors, machinesRowTrails, machinesRowSparks:
 		on := machinesShowGrid
-		if row == machinesRowVectors {
+		switch row {
+		case machinesRowVectors:
 			on = machinesShowVectors
-		} else if row == machinesRowTrails {
+		case machinesRowTrails:
 			on = machinesShowTrails
+		case machinesRowSparks:
+			on = machinesShowSparks
 		}
 		if on {
 			return "On"
 		}
 		return "Off"
+	case machinesRowMaterial:
+		return machinesMaterialName(machinesSpawnMaterial)
+	case machinesRowField:
+		return machinesFieldName(machinesFieldMode)
 	case machinesRowLinkMode:
 		return machinesLinkModeName(machinesLinkMode)
-	case machinesRowLink, machinesRowUndo, machinesRowShake, machinesRowSave, machinesRowLoad, machinesRowReset:
+	case machinesRowLink, machinesRowUndo, machinesRowRedo, machinesRowBlast,
+		machinesRowShake, machinesRowSave, machinesRowLoad, machinesRowReset:
 		return "Enter / A"
 	}
 	return ""
@@ -381,6 +407,27 @@ func machinesPanelAdjust(row, dir int) bool {
 			}
 		}
 		return true
+	case machinesRowSparks:
+		machinesShowSparks = !machinesShowSparks
+		if !machinesShowSparks {
+			machinesSparks = nil
+		}
+		return true
+	case machinesRowMaterial:
+		n := machinesMatCount
+		machinesSpawnMaterial = (machinesSpawnMaterial + dir%n + n) % n
+		if machinesSelected >= 0 && machinesSelected < len(machinesBodies) &&
+			machinesBodies[machinesSelected].material != machinesSpawnMaterial {
+			machinesPushUndo()
+			machinesBodies[machinesSelected].material = machinesSpawnMaterial
+		}
+		playHaptic(hapticTogglePulse)
+		return true
+	case machinesRowField:
+		n := machinesFieldCount
+		machinesFieldMode = (machinesFieldMode + dir%n + n) % n
+		playHaptic(hapticTogglePulse)
+		return true
 	case machinesRowLinkMode:
 		machinesLinkMode = 1 - machinesLinkMode
 		return true
@@ -392,6 +439,15 @@ func machinesPanelAdjust(row, dir int) bool {
 		if !machinesUndo() {
 			ShowToast("Nothing to undo", ToastKindInfo)
 		}
+		return true
+	case machinesRowRedo:
+		if !machinesRedo() {
+			ShowToast("Nothing to redo", ToastKindInfo)
+		}
+		return true
+	case machinesRowBlast:
+		machinesClosePanel()
+		machinesBlastSelected()
 		return true
 	case machinesRowShake:
 		machinesClosePanel()
@@ -473,17 +529,32 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 	r.FillRect(&scrim)
 
 	rows := int(machinesRowCount)
-	titleH := int32(46)
-	hintH := int32(font.Height()) + 10
-	rowH := int32(34)
-	if fit := (int32(screenHeight) - 24 - titleH - hintH - 12) / int32(rows); fit < rowH {
-		rowH = max(int32(16), fit)
+	titleH := int32(40)
+	hintH := int32(font.Height()) + 8
+	minRowH := int32(font.Height()) + 4
+	avail := int32(screenHeight) - 16 - titleH - hintH - 8
+	// Short handheld screens scroll the list around the focused row instead
+	// of squeezing every row into an unreadable sliver.
+	maxRows := int(avail / minRowH)
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	if maxRows > rows {
+		maxRows = rows
+	}
+	rowH := min(int32(32), max(minRowH, avail/int32(maxRows)))
+	start := 0
+	if rows > maxRows {
+		start = machinesPanelRow - maxRows/2
+		if start < 0 {
+			start = 0
+		}
+		if start > rows-maxRows {
+			start = rows - maxRows
+		}
 	}
 	panelW := min(int32(560), int32(screenWidth)-24)
-	panelH := titleH + int32(rows)*rowH + hintH + 12
-	if panelH > int32(screenHeight)-16 {
-		panelH = int32(screenHeight) - 16
-	}
+	panelH := titleH + int32(maxRows)*rowH + hintH + 8
 	x := (int32(screenWidth) - panelW) / 2
 	y := (int32(screenHeight) - panelH) / 2
 	fillRoundedRect(r, x, y, panelW, panelH, 14, WithAlpha(ColorBackground, 242))
@@ -497,7 +568,8 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 
 	listTop := y + titleH
 	fontH := int32(font.Height())
-	for row := 0; row < rows; row++ {
+	for n := 0; n < maxRows; n++ {
+		row := start + n
 		ry := listTop + int32(row)*rowH
 		rx := x + 10
 		rw := panelW - 20

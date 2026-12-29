@@ -56,6 +56,7 @@ const (
 	jlandActAIBuild                       // ask the AI to build the prompt
 	jlandActAIQuick                       // ask the AI to build a quick idea
 	jlandActReconnect                     // join the current session again
+	jlandActBrush                         // cycle the building brush
 )
 
 type jlandSheetRow struct {
@@ -77,15 +78,19 @@ var jlandQuickPhrases = [...]string{
 // rows down to the minimum when the view cannot hold them at 48 px.
 const (
 	jlandSheetRowH    = int32(48)
-	jlandSheetMinRowH = int32(34)
+	jlandSheetMinRowH = int32(28)
 	jlandSheetRowGap  = int32(10)
+	// jlandSheetMaxRows caps the row sheets; the Blocks grid has its own
+	// larger hit-rect capacity so every block cell can be tapped.
+	jlandSheetMaxRows  = 24
+	jlandSheetMaxCells = 48
 )
 
 var jlandUI struct {
 	sheet int
 	focus int
 	rows  []jlandSheetRow
-	rects [24]sdl.Rect
+	rects [jlandSheetMaxCells]sdl.Rect
 	count int
 
 	// The view the sheet was last laid out in and the card it filled: the hit
@@ -259,7 +264,7 @@ func jlandWorldsRows() []jlandSheetRow {
 // accessibility text) cannot hold a long nearby list plus the action rows; the
 // list yields so every row that is drawn has room inside the card.
 func jlandSheetRowCap(config *Config, view sdl.Rect) int {
-	maxRows := len(jlandUI.rects)
+	maxRows := jlandSheetMaxRows
 	if config == nil || view.H <= 0 {
 		return maxRows
 	}
@@ -285,7 +290,7 @@ func jlandSheetRowCap(config *Config, view sdl.Rect) int {
 }
 
 func jlandSessionRows() []jlandSheetRow {
-	rows := make([]jlandSheetRow, 0, len(jlandUI.rects))
+	rows := make([]jlandSheetRow, 0, jlandSheetMaxRows)
 	switch {
 	case jlandNet.hosting:
 		rows = append(rows,
@@ -509,7 +514,10 @@ func jlandSheetSignature() string {
 		fmt.Fprintf(&b, "%d", r.Players)
 	}
 	if jlandUI.sheet == jlandSheetTools {
-		when, aimed, slot, hint := "day", "", 0, ""
+		when, aimed, slot, hint, brush := "day", "", 0, "", jlandBrushSingle
+		if g := jlandRT.game; g != nil {
+			brush = jlandBrushClamp(g.Brush)
+		}
 		if g := jlandRT.game; g != nil && g.World != nil {
 			if jlandNightAt(g.Clock) {
 				when = "night"
@@ -521,7 +529,7 @@ func jlandSheetSignature() string {
 			slot = g.Slot
 			hint = jlandNearestChestHint(g)
 		}
-		fmt.Fprintf(&b, "tools|%s|%s|%d|%s|", when, aimed, slot, hint)
+		fmt.Fprintf(&b, "tools|%s|%s|%d|%s|%d|", when, aimed, slot, hint, brush)
 	}
 	if jlandUI.sheet == jlandSheetAI {
 		fmt.Fprintf(&b, "ai|%s|%v|%s|%s|", jlandAI.prompt, jlandAI.busy, jlandAI.reply, jlandAI.source)
@@ -687,6 +695,10 @@ func jlandToolsRows() []jlandSheetRow {
 	pick := "Aim at a block to copy it"
 	when := "Bring on the night"
 	treasure := "No chest left — try a new world"
+	brush := jlandBrushDetail(jlandBrushSingle)
+	if g := jlandRT.game; g != nil {
+		brush = jlandBrushDetail(g.Brush)
+	}
 	if g := jlandRT.game; g != nil && g.World != nil {
 		tx, ty := g.target()
 		if t := g.World.at(tx, ty); jlandValidBlock(t) && g.inReach(tx, ty) {
@@ -700,6 +712,8 @@ func jlandToolsRows() []jlandSheetRow {
 	return []jlandSheetRow{
 		{label: "Pick aimed block", detail: pick, action: jlandActPick},
 		{label: "Nearest treasure", detail: treasure, action: jlandActNone},
+		{label: "Build brush", detail: brush, action: jlandActBrush},
+		{label: "Adventure goal", detail: jlandAdventureGoal, action: jlandActNone},
 		{label: "AI Builder…", detail: "Describe a build for Juka AI to add", action: jlandActAIOpen},
 		{label: "Switch day and night", detail: when, action: jlandActTime},
 		{label: "Return to spawn", detail: "Back to where you started", action: jlandActSpawn},
@@ -913,6 +927,8 @@ func jlandSheetActivate(config *Config, i int) {
 	case jlandActNone:
 		PlayNavSound()
 		return
+	case jlandActBrush:
+		jlandCycleBrush()
 	case jlandActAIOpen:
 		jlandOpenAISheet()
 		return

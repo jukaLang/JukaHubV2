@@ -35,15 +35,15 @@ func ensureFeatureSceneEntries(config *Config) {
 		text   string
 		target string
 	}{
-		{"Save-state browser", "SaveStateBrowser"},
+		{"Save states", "SaveStateBrowser"},
 		{"Netplay lobby", "NetplayLobby"},
 		{"Offline cache", "OfflineCache"},
 		{"Accessibility pack", "AccessibilityPack"},
 		{"Parental profiles", "ParentalProfiles"},
-		{"Performance profiles", "PerfProfiles"},
+		{"Performance", "PerfProfiles"},
 		{"ROM organizer", "ROMOrganizer"},
 		{"SD-card health", "SDGuardrail"},
-		{"Thermal scheduling", "ThermalScheduler"},
+		{"Thermal", "ThermalScheduler"},
 		{"Resume anywhere", "ResumeAnywhere"},
 	}
 	// Same top as the feature pages: from 400 the fifth row ran under the

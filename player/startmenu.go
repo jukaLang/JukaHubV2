@@ -192,7 +192,7 @@ func startMenuSceneEntries(config *Config) []startMenuEntry {
 		"JukaLand", "CanvasSandbox", "Favorites", "Terminal",
 		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, "Notes", textLabSceneName,
 		// The everyday apps beside Notes (osapps.go).
-		tasksSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
+		tasksSceneName, calendarSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
 		"Games", solitaireSceneName, "Browser", "TextBrowser", "Apps", "Packages", "Shorts",
 		// The handheld as a PC's game controller (ctlmode_ui.go).
 		ctlModeSceneName,
@@ -345,7 +345,7 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: "Smart Home", icon: "M", action: func(c *Config) { smartHomeOpen(c) }},
 		{name: "Screen Share", icon: "V", action: func(c *Config) { openCastPanel(c) }},
 		// Site apps (siteapps.go): Instagram and Facebook in a mobile Browser
-		// container, pre-cached after the first frame.
+		// container, loaded only when opened.
 		{name: siteAppNameInstagram, icon: "I", glyph: "instagram", action: func(c *Config) { siteAppOpen(c, siteAppIDInstagram) }},
 		{name: siteAppNameFacebook, icon: "F", glyph: "facebook", action: func(c *Config) { siteAppOpen(c, siteAppIDFacebook) }},
 		// Say what to open (voicecmd.go); the phone's keyboard microphone works
@@ -485,7 +485,7 @@ var (
 		"Wi-Fi Networks": "wifi", "Screenshot": "camera", "Sleep Screen": "moon",
 		"Ambient": "clock", "Wallpapers": "image", "Edit Home": "edit", "Quit JukaHub": "power",
 		"Check for updates": "update",
-		bugrepEntryName: "bug", phoneCompanionEntryName: "qr",
+		bugrepEntryName:     "bug", phoneCompanionEntryName: "qr",
 		// The rail's groups.
 		"Screens": "grid", "Games": "games", "Tools": "tools", "Plugins": "plugin", "Device": "devices",
 	}

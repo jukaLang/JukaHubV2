@@ -265,11 +265,10 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: xboxRemotePlayEntryName, where: "Games", icon: "gamepad", keys: "xbox x1 remote play xhome my console series one greenlight stream console", open: func(*Config) { x1TileActivate() }},
 		{title: moonlightEntryName, where: "Games", icon: "devices", keys: "moonlight sunshine apollo vibepollo artemis pc stream streaming gamestream nvidia steam big picture playnite remote play gaming pc", open: func(*Config) { openMoonlightPanel() }},
 		{title: steamEntryName, where: "Apps", icon: "gamepad", keys: "steam valve pc games library store sign in account", open: func(*Config) { openSteamPanel() }},
-		// Mail, its setup page and the clock's calendar, where synced events
-		// show (mailcal_ui.go).
+		// Mail and its setup page (mailcal_ui.go). The Calendar app is one of
+		// the everyday apps (osapps.go), listed below with its own words.
 		{title: mailcalAppEntryName, where: "Apps", icon: "mail", keys: "mail email e-mail inbox gmail outlook hotmail icloud yahoo messages imap smtp write reply compose", open: func(*Config) { mailOpenApp() }},
 		{title: mailcalSettingsEntryName, where: "Settings", icon: "calendar", keys: "email calendar accounts mail account add account app password caldav ics webcal ical google calendar outlook calendar icloud sync reminders", open: mailcalOpenSettings},
-		{title: "Calendar", where: "Clock", icon: "calendar", keys: "calendar events agenda schedule appointments meetings month today upcoming", open: func(*Config) { mailcalOpenCalendar() }},
 		// Sync: every device and cloud the saves follow (synchub.go).
 		{title: "Sync", where: "Tools", icon: "sync", keys: "sync save sync saves cloud google drive gdrive webdav nextcloud owncloud koofr infinicloud nas romm syncthing pair pairing paired devices another jukahub qr code continuity automatic backup saves across devices oauth client", open: ssyncOpenScreen},
 		{title: "Phone companion", where: "Device", icon: "phone", keys: "phone companion qr pair remote control", open: func(*Config) { openCompanionOverlay() }},

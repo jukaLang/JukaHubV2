@@ -278,7 +278,7 @@ func homeWidgetActivate(config *Config, name string) {
 			openMusicPlayerScene(config)
 		}
 	case "calendar":
-		toggleCalendarPopover()
+		calendarOpenApp(config)
 	case "playtime":
 		if idx := sceneIndexExact(config, playtimeSceneName); idx >= 0 {
 			changeSceneTo(config, idx)

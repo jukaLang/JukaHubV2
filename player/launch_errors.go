@@ -252,6 +252,12 @@ func launchFailureFixButton(st *launchFailureState) (string, int) {
 }
 
 func launchFailureSuggestion(err error) string {
+	// Wine could not load one of its own core DLLs: the runtime install is
+	// incomplete or this firmware cannot run it.
+	var loader *wineLoaderError
+	if errors.As(err, &loader) {
+		return "Reinstall the Windows runtime in Windows Apps → Setup, then start the program again. If it still fails, this firmware cannot run the runtime's files."
+	}
 	// A display that stopped on a library older than the program needs: the
 	// cause is the firmware's file, not anything the player can install from
 	// JukaHub.
@@ -379,6 +385,10 @@ func showLaunchFailureRecordRetry(rec *launchRecord, err error, logPath string, 
 // the network says which Wi-Fi switch is off (JH-2RTNEY), so its report does
 // not answer "nothing was wrong".
 func launchFailureIssues(err error) []launchIssue {
+	var loader *wineLoaderError
+	if errors.As(err, &loader) {
+		return []launchIssue{loader.issue()}
+	}
 	var old *wineOldLibraryError
 	if errors.As(err, &old) {
 		return []launchIssue{old.issue()}

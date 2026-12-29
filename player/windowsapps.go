@@ -998,6 +998,11 @@ func wineRun(l wineLaunch, settings wineLaunchSettings) {
 	}
 
 	waitErr := disp.appExit(cmd.Wait())
+	if waitErr != nil {
+		if cause := wineLoaderFailure(log.path, westonLogOffset); cause != nil {
+			waitErr = cause
+		}
+	}
 	if stuck := stopWatch(); stuck != nil {
 		waitErr = stuck
 	}

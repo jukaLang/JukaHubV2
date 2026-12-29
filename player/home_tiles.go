@@ -118,7 +118,7 @@ type homeWidgetSpec struct {
 var homeWidgetSpecs = []homeWidgetSpec{
 	{Name: "clock", Title: "Clock", Note: "The time, the date and your next alarm", Glyph: "clock", Size: homeTileSize{1, 1}},
 	{Name: "weather", Title: "Weather", Note: "Today's forecast and the days after", Glyph: "weather", Size: homeTileSize{1, 1}},
-	{Name: "calendar", Title: "Calendar", Note: "Today's date, or the whole month", Glyph: "calendar", Size: homeTileSize{2, 2}},
+	{Name: "calendar", Title: "Calendar", Note: "The whole month and your events", Glyph: "calendar", Size: homeTileSize{2, 2}},
 	{Name: "nowplaying", Title: "Now playing", Note: "What is playing, one press from the player", Glyph: "music", Size: homeTileSize{2, 1}},
 	{Name: "battery", Title: "Battery", Note: "Charge level and whether it is charging", Glyph: "battery", Size: homeTileSize{1, 1}},
 	{Name: "storage", Title: "Storage", Note: "Free space where JukaHub is installed", Glyph: "disk", Size: homeTileSize{1, 1}},

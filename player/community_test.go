@@ -102,6 +102,18 @@ func TestDiagnosticsTextRedactsConfigValues(t *testing.T) {
 	}
 }
 
+// The diagnostics show the build date instead of the fixed config version.
+func TestDiagnosticsVersionShowsBuildDate(t *testing.T) {
+	withTempPatchState(t)
+	old := buildDate
+	buildDate = "2026-12-28"
+	t.Cleanup(func() { buildDate = old })
+	text := DiagnosticsText(&Config{Version: "0.4.0"})
+	if !strings.Contains(text, "Version      : 2026-12-28") || strings.Contains(text, "Version      : v0.4.0") {
+		t.Fatalf("diagnostics version is not the build date:\n%s", text)
+	}
+}
+
 // The bug report carries the redacted diagnostics and the user's words, and
 // nothing that must stay on the device; the phone path's issue link is short
 // enough for a QR code and still names the build.

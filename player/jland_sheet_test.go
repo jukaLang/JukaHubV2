@@ -206,6 +206,108 @@ func TestJlandSessionSheetEveryRowFitsThePanel(t *testing.T) {
 	}
 }
 
+// TestJlandBlocksAndToolsSheetsFit640x480 paints both sheets on the 640x480
+// JukaLand scene view: every block cell has a hit rectangle inside the card,
+// the last block can be tapped, and the Tools sheet keeps all eight rows
+// including Close.
+func TestJlandBlocksAndToolsSheetsFit640x480(t *testing.T) {
+	legibleTestInitFonts(t)
+	if err := sdl.Init(sdl.INIT_VIDEO); err != nil {
+		t.Fatalf("initialize SDL video: %v", err)
+	}
+	oldW, oldH, oldScale := screenWidth, screenHeight, a11y.fontScale
+	oldSheet, oldFocus, oldRows, oldCount := jlandUI.sheet, jlandUI.focus, jlandUI.rows, jlandUI.count
+	oldView, oldCard, oldResume := jlandUI.view, jlandUI.card, jlandUI.resumePause
+	oldGame := jlandRT.game
+	oldConfig := appConfig
+	t.Cleanup(func() {
+		screenWidth, screenHeight, a11y.fontScale = oldW, oldH, oldScale
+		a11yRefreshFonts()
+		ClearTextCache()
+		jlandUI.sheet, jlandUI.focus, jlandUI.rows, jlandUI.count = oldSheet, oldFocus, oldRows, oldCount
+		jlandUI.view, jlandUI.card, jlandUI.resumePause = oldView, oldCard, oldResume
+		jlandRT.game, appConfig = oldGame, oldConfig
+	})
+	screenWidth, screenHeight = 640, 480
+	a11y.fontScale = 1
+	a11yRefreshFonts()
+	ClearTextCache()
+	cfg := sheetTestConfig(t)
+	appConfig = cfg
+	g := newJlandGame(41)
+	jlandRT.game = g
+	view := jlandSceneView()
+	r := menuContainmentRenderer(t, 640, 480)
+
+	if len(jlandPaletteTiles) > len(jlandUI.rects) {
+		t.Fatalf("the Blocks sheet has %d blocks but only %d hit rectangles", len(jlandPaletteTiles), len(jlandUI.rects))
+	}
+	jlandUI.sheet = jlandSheetNone
+	jlandOpenBlockSheet()
+	jlandDrawSheet(r, cfg, view)
+	if jlandUI.count != len(jlandPaletteTiles) {
+		t.Fatalf("the Blocks sheet laid out %d of %d cells", jlandUI.count, len(jlandPaletteTiles))
+	}
+	card := jlandUI.card
+	if card.X < view.X || card.Y < view.Y || card.X+card.W > view.X+view.W || card.Y+card.H > view.Y+view.H {
+		t.Fatalf("Blocks card %+v runs outside the 640x480 scene view %+v", card, view)
+	}
+	for i := 0; i < jlandUI.count; i++ {
+		rect := jlandUI.rects[i]
+		if rect.W <= 0 || rect.H <= 0 || rect.X < card.X || rect.Y < card.Y || rect.X+rect.W > card.X+card.W || rect.Y+rect.H > card.Y+card.H {
+			t.Fatalf("block %d (%s) rect %+v is outside the card %+v", i, jlandDef(jlandPaletteTiles[i]).Name, rect, card)
+		}
+		if i > 0 {
+			prev := jlandUI.rects[i-1]
+			if rect.Y < prev.Y+prev.H && rect.X < prev.X+prev.W && rect.X+rect.W > prev.X {
+				t.Fatalf("block %d rect %+v overlaps the previous cell %+v", i, rect, prev)
+			}
+		}
+	}
+	last := len(jlandPaletteTiles) - 1
+	tail := jlandUI.rects[last]
+	if !jlandSheetTap(cfg, tail.X+tail.W/2, tail.Y+tail.H/2) {
+		t.Fatal("the Blocks sheet did not take a tap on its last block")
+	}
+	if jlandUI.sheet != jlandSheetNone || g.selected() != jlandPaletteTiles[last] {
+		t.Fatalf("tapping the last block (index %d) left sheet %d and selected %s, want %s",
+			last, jlandUI.sheet, jlandDef(g.selected()).Name, jlandDef(jlandPaletteTiles[last]).Name)
+	}
+
+	jlandOpenToolsSheet()
+	jlandDrawSheet(r, cfg, view)
+	rows := jlandUI.rows
+	if len(rows) != 8 || rows[len(rows)-1].label != "Close" {
+		t.Fatalf("Tools sheet rows = %v, want all eight including Close", sheetRowLabels(rows))
+	}
+	if jlandUI.count != len(rows) {
+		t.Fatalf("the Tools sheet drew %d of %d rows at 640x480: %v", jlandUI.count, len(rows), sheetRowLabels(rows))
+	}
+	card = jlandUI.card
+	if card.X < view.X || card.Y < view.Y || card.X+card.W > view.X+view.W || card.Y+card.H > view.Y+view.H {
+		t.Fatalf("Tools card %+v runs outside the 640x480 scene view %+v", card, view)
+	}
+	for i := 0; i < jlandUI.count; i++ {
+		rect := jlandUI.rects[i]
+		if rect.W <= 0 || rect.H <= 0 || rect.X < card.X || rect.Y < card.Y || rect.X+rect.W > card.X+card.W || rect.Y+rect.H > card.Y+card.H {
+			t.Fatalf("Tools row %d (%s) rect %+v is outside the card %+v", i, rows[i].label, rect, card)
+		}
+		if i > 0 {
+			prev := jlandUI.rects[i-1]
+			if rect.Y < prev.Y+prev.H {
+				t.Fatalf("Tools row %d (%s) %+v overlaps row %d (%s) %+v", i, rows[i].label, rect, i-1, rows[i-1].label, prev)
+			}
+		}
+	}
+	closeRect := jlandUI.rects[len(rows)-1]
+	if !jlandSheetTap(cfg, closeRect.X+closeRect.W/2, closeRect.Y+closeRect.H/2) {
+		t.Fatal("the Tools sheet did not take a tap on Close")
+	}
+	if jlandUI.sheet != jlandSheetNone {
+		t.Fatalf("tapping Close left sheet %d open", jlandUI.sheet)
+	}
+}
+
 // TestJlandRememberedInviteSurvivesAColdStart joins a real loopback host, saves
 // the invite through the app's own settings writer, then reads it back the way
 // boot does and joins with the row that comes back. With nothing saved, the row

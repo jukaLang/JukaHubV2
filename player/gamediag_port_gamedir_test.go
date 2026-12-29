@@ -215,7 +215,7 @@ func TestPortMissingAssemblyNamesGameDataFolder(t *testing.T) {
 	gameDiagPortAddOutput(&report, nil,
 		[]string{"error while loading shared libraries: libfoo.so: cannot open shared object file: No such file or directory"},
 		script, portDir)
-if len(report.Issues) != 1 || report.Issues[0].Title != "A library it needs is not on this handheld" {
+	if len(report.Issues) != 1 || report.Issues[0].Title != "A library it needs is not on this handheld" {
 		t.Fatalf("missing library finding = %+v, want the missing-library finding", report.Issues)
 	}
 }
@@ -296,5 +296,52 @@ func TestPortGameDirLowercaseVariable(t *testing.T) {
 	wantRuntime := filepath.Join(card, "Data", "ports", "stardewvalley")
 	if got := gameDiagPortRuntimeGameDir(script); filepath.Clean(got) != filepath.Clean(wantRuntime) {
 		t.Fatalf("runtime gamedir = %q, want %q", got, wantRuntime)
+	}
+}
+
+// JH-SPXPAP: Celeste's finding names the missing file in its restart step.
+// The port's own instructions must come before that step, not after it.
+func TestPortMissingAssemblyKeepsRestartLast(t *testing.T) {
+	card := t.TempDir()
+	old := portMasterSDRoot
+	portMasterSDRoot = card
+	t.Cleanup(func() { portMasterSDRoot = old })
+	portMetaForget()
+	t.Cleanup(portMetaForget)
+
+	scriptDir := filepath.Join(card, "Data", "ports")
+	portDir := filepath.Join(scriptDir, "celeste")
+	dataDir := filepath.Join(portDir, "gamedata")
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "Celeste.exe.config"), []byte("<config/>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(scriptDir, "Celeste.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\nexport gamedir=\"/$directory/ports/celeste\"\ncd \"$gamedir/gamedata\"\nmono Celeste.exe\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(portDir, "port.json"), []byte(`{"version":2,"attr":{"inst":"- Install the port.\nCopy the game's data into celeste/gamedata."}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report := gameDiagReport{}
+	gameDiagPortAddOutput(&report, nil, []string{"Cannot open assembly 'Celeste.exe': No such file or directory."}, script, portDir)
+	gameDiagPortAddInstructions(&report, script)
+	var detail string
+	for _, is := range report.Issues {
+		if gameDiagIsPortDataTitle(is.Title) {
+			detail = is.Detail
+		}
+	}
+	const restart = "Start the port again when Celeste.exe is there."
+	if !strings.HasSuffix(detail, restart) {
+		t.Fatalf("card does not end with the restart step: %q", detail)
+	}
+	if strings.Count(detail, restart) != 1 {
+		t.Errorf("card repeats the restart step: %q", detail)
+	}
+	if a, b := strings.Index(detail, "PortMaster's instructions for this port:"), strings.Index(detail, restart); a < 0 || a > b {
+		t.Errorf("port instructions are not before the restart step: %q", detail)
 	}
 }

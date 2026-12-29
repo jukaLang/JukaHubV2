@@ -339,6 +339,38 @@ func TestJlandHostApplyChecksReachAndRecords(t *testing.T) {
 	}
 }
 
+// TestJlandHostApplyUsesBuildReachForPlacesOnly: the host accepts a joiner's
+// placement within the longer building reach, but still refuses to break that
+// same far cell from the same position.
+func TestJlandHostApplyUsesBuildReachForPlacesOnly(t *testing.T) {
+	game := flatJland(54, 40)
+	room, _ := newJlandRoom("Room", "Ada")
+	guest, err := room.Join("Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, ty := 27, 38
+	if jlandInReachOf(game.P.X, game.P.Y, tx, ty) {
+		t.Fatalf("%d,%d should be beyond the old reach", tx, ty)
+	}
+	if !jlandInBuildReachOf(game.P.X, game.P.Y, tx, ty) {
+		t.Fatalf("%d,%d should be within the building reach", tx, ty)
+	}
+	jlandNetHostApply(game, jlandEditReq{room: room, member: guest, x: game.P.X, y: game.P.Y,
+		edits: []jlandEdit{{X: tx, Y: ty, Tile: int(jlandBrick)}}})
+	if got := game.World.at(tx, ty); got != jlandBrick {
+		t.Fatalf("the far placed block = %s, want Brick", jlandDef(got).Name)
+	}
+	jlandNetHostApply(game, jlandEditReq{room: room, member: guest, x: game.P.X, y: game.P.Y,
+		edits: []jlandEdit{{X: tx, Y: ty, Tile: 0}}})
+	if got := game.World.at(tx, ty); got != jlandBrick {
+		t.Fatalf("a far break changed the block to %s, want Brick kept", jlandDef(got).Name)
+	}
+	if state := room.State(0, 0, guest); state.Rejected == 0 {
+		t.Fatal("the far break was not counted as rejected")
+	}
+}
+
 // jlandReachCell is a cell of the player's own body: air they can replace and
 // close enough that the reach rule allows it.
 func jlandReachCell(t *testing.T, g *jlandGame) (int, int) {

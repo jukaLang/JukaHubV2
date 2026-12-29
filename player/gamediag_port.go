@@ -720,7 +720,7 @@ func gameDiagPortLogFindings(notes, lines []string, script string) ([]launchIssu
 		case pmRuntimeApplies() && pmCodecCoversLibs(libs):
 			add(gameDiagSure, "A library it needs is not on this handheld",
 				"This firmware does not have this library. "+
-					"JukaHub installs Ubuntu's compatible copy (about 100 KB) when a port starts with Wi-Fi on; without a connection the port cannot start.",
+					"JukaHub keeps a compatible copy in its port library bundle (up to about 15 MB) when a port starts with Wi-Fi on; without a connection the port cannot start.",
 				lib, gameDiagListFiles(libs, 6))
 		case len(missing) == 0:
 			found = append(found, gameDiagPortFound{issue: launchIssue{
@@ -1183,9 +1183,10 @@ func gameDiagPortPulseSymlink(line string) bool {
 // gameDiagPortHarmless reports a line that changes nothing for the game: on
 // a card without TRIMUI_EX, under a working bash, PortMaster's TrimUI
 // control.txt cannot source ex_config and goes on; PulseAudio's refused /tmp
-// link; and commands no port needs (gameDiagPortHarmlessCmds: its splash tool,
-// setterm). Such a line is no cause, no missing file and nothing the card
-// shows.
+// link; games that log an optional mapping file they could not load and go on
+// with built-in controls; and commands no port needs (gameDiagPortHarmlessCmds:
+// its splash tool, setterm). Such a line is no cause, no missing file and
+// nothing the card shows.
 func gameDiagPortHarmless(line string) bool {
 	lower := strings.ToLower(line)
 	// The firmware's on-screen display slider (trimui_osd) is not the port's:
@@ -1194,6 +1195,11 @@ func gameDiagPortHarmless(line string) bool {
 		return true
 	}
 	if gameDiagPortPulseSymlink(line) {
+		return true
+	}
+	// OpenBlok logs this when its optional gamecontrollerdb file is missing and
+	// goes on with its default mappings (JH-UZEDGW).
+	if strings.Contains(lower, "failed to load gamepad mappings") {
 		return true
 	}
 	if gameDiagPortEngineConfigRe.MatchString(strings.TrimSpace(line)) {

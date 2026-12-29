@@ -803,6 +803,20 @@ func versionString(config *Config) string {
 	return "v" + v
 }
 
+// reportVersion is the version shown in logs and bug reports: the build date
+// when this build carries one, otherwise the version string. The version in
+// jukaconfig.json stays at 0.4.0 across builds, so the build date tells
+// support which build a report came from.
+func reportVersion(config *Config) string {
+	if d := strings.TrimSpace(installedBuildDate()); d != "" {
+		return d
+	}
+	if d := strings.TrimSpace(buildDate); d != "" {
+		return d
+	}
+	return versionString(config)
+}
+
 // --- Top status bar (brand + scene + clock/weather/battery) ---
 
 func renderStatusBar(renderer *sdl.Renderer, config *Config) {

@@ -276,9 +276,16 @@ func pmRuntimeProbe(env []string, launcher string) pmRuntimeCheck {
 
 // pmRuntimeNeeds is what still has to be downloaded for this check.
 func pmRuntimeNeeds(c pmRuntimeCheck, master bool) (python, bash, codecs bool) {
+	return pmRuntimeNeedsFor(c, master, "")
+}
+
+// pmRuntimeNeedsFor is pmRuntimeNeeds for the port script being started, so
+// the Moonlight library set is downloaded only when that launch or an
+// installed port needs it.
+func pmRuntimeNeedsFor(c pmRuntimeCheck, master bool, script string) (python, bash, codecs bool) {
 	return master && c.Done && !c.PythonOK && !pmPythonReady(),
 		c.Done && !c.BashOK && c.BashGood == "" && !privateGlibcBashReady(),
-		len(pmCodecsNeeded()) > 0
+		len(pmCodecsNeededFor(script)) > 0
 }
 
 // pmRuntimeGate runs on the main thread before a port or PortMaster starts.
@@ -287,6 +294,11 @@ func pmRuntimeNeeds(c pmRuntimeCheck, master bool) (python, bash, codecs bool) {
 // it cannot start. A retry after a download never starts another one: the
 // attempt time is set when a download ends, failed or not.
 func pmRuntimeGate(master bool, retry func()) error {
+	return pmRuntimeGateFor(master, "", retry)
+}
+
+// pmRuntimeGateFor is pmRuntimeGate with the port script being launched.
+func pmRuntimeGateFor(master bool, script string, retry func()) error {
 	if !pmRuntimeApplies() {
 		return nil
 	}
@@ -299,13 +311,13 @@ func pmRuntimeGate(master bool, retry func()) error {
 	}
 	c, attempted, pyTried := pmRuntime.check, pmRuntime.attempted, pmRuntime.pyTried
 	pmRuntime.mu.Unlock()
-	needPython, needBash, needCodecs := pmRuntimeNeeds(c, master)
+	needPython, needBash, needCodecs := pmRuntimeNeedsFor(c, master, script)
 	if c.Done && !needPython && !needBash && !needCodecs {
 		return nil
 	}
 	online := IsOnline()
 	if !c.Done || (online && (time.Since(attempted) > pmRuntimeRetryAfter || (needPython && !pyTried))) {
-		pmRuntimeStart(portFirmwareEnv(appConfig, ""), portMasterLauncher(portMasterSDRoot), master, online, retry)
+		pmRuntimeStartFor(portFirmwareEnv(appConfig, ""), portMasterLauncher(portMasterSDRoot), master, script, online, retry)
 		return errPortPreparing
 	}
 	if needPython {
@@ -365,6 +377,11 @@ func pmRuntimePythonMissing(online bool) string {
 // downloads (Python only for PortMaster itself); retry runs on the main thread
 // once all of it is over. env and launcher are read on the main thread.
 func pmRuntimeStart(env []string, launcher string, master, online bool, retry func()) {
+	pmRuntimeStartFor(env, launcher, master, "", online, retry)
+}
+
+// pmRuntimeStartFor is pmRuntimeStart with the port script that asked for it.
+func pmRuntimeStartFor(env []string, launcher string, master bool, script string, online bool, retry func()) {
 	pmRuntime.mu.Lock()
 	if pmRuntime.running {
 		if retry != nil {
@@ -401,12 +418,12 @@ func pmRuntimeStart(env []string, launcher string, master, online bool, retry fu
 		pmRuntime.mu.Unlock()
 		logInfo("portmaster", "firmware check: bash ok=%v %s; python3 ok=%v %s", c.BashOK || c.BashGood != "",
 			setOr(c.BashGood, c.BashNote), c.PythonOK, setOr(c.PythonNote, c.PythonPath))
-		needPython, needBash, needCodecs := pmRuntimeNeeds(c, master)
+		needPython, needBash, needCodecs := pmRuntimeNeedsFor(c, master, script)
 		if !online || (!needPython && !needBash && !needCodecs) {
 			return
 		}
 		handedOver = true
-		tbxPost(func() { pmRuntimeBeginDownloads(needPython, needBash, needCodecs, 0) })
+		tbxPost(func() { pmRuntimeBeginDownloadsFor(needPython, needBash, needCodecs, script, 0) })
 	}()
 }
 
@@ -414,10 +431,16 @@ func pmRuntimeStart(env []string, launcher string, master, online bool, retry fu
 // missing. Main thread. It waits while another install has the card, since a
 // new run would cancel that one.
 func pmRuntimeBeginDownloads(needPython, needBash, needCodecs bool, waited int) {
+	pmRuntimeBeginDownloadsFor(needPython, needBash, needCodecs, "", waited)
+}
+
+// pmRuntimeBeginDownloadsFor is pmRuntimeBeginDownloads with the port script
+// being launched.
+func pmRuntimeBeginDownloadsFor(needPython, needBash, needCodecs bool, script string, waited int) {
 	if installBarActive() && waited < pmBarWaitMax {
 		go func() {
 			time.Sleep(2 * time.Second)
-			tbxPost(func() { pmRuntimeBeginDownloads(needPython, needBash, needCodecs, waited+1) })
+			tbxPost(func() { pmRuntimeBeginDownloadsFor(needPython, needBash, needCodecs, script, waited+1) })
 		}()
 		return
 	}
@@ -460,7 +483,7 @@ func pmRuntimeBeginDownloads(needPython, needBash, needCodecs bool, waited int) 
 		}
 		if needCodecs && ctx.Err() == nil {
 			installBarUpdateRun(gen, installPhaseResolving, 0, 0)
-			if err := pmCodecEnsure(ctx, gen); err != nil {
+			if err := pmCodecEnsureFor(ctx, gen, script); err != nil {
 				errs = append(errs, "LÖVE audio libraries: "+err.Error())
 			}
 		}

@@ -42,6 +42,8 @@ type jlandRuntime struct {
 	// dayPhase is the part of the day and night cycle last seen, so a
 	// change to sunrise or sundown can say so once.
 	dayPhase string
+	// adventureHinted reports that this world's Adventure goal toast was shown.
+	adventureHinted bool
 
 	// A jump press waiting for the next tick, and the hold-to-repeat clocks.
 	jumpPressed bool
@@ -191,6 +193,7 @@ func jlandNewWorld(config *Config) {
 	jlandArchiveCurrent(config)
 	jlandRT.game = newJlandGame(time.Now().UnixNano())
 	trophyEvent(tkJlandWorld) // only the pause sheet's New world calls this
+	jlandRT.adventureHinted = false
 	jlandRT.camReady = false
 	jlandRT.parts = [96]jlandParticle{}
 	jlandRT.mobs = jlandRT.mobs[:0]
@@ -393,7 +396,7 @@ func jlandPointer(config *Config, g *jlandGame, view sdl.Rect, now uint64, mine,
 	if pressedL || pressedR {
 		buildPress := pressedR || rt.buildMode
 		switch {
-		case g.inReach(tx, ty) && buildPress:
+		case g.inBuildReach(tx, ty) && buildPress:
 			jlandBuild(false)
 			rt.buildNext = now + 260
 		case g.inReach(tx, ty):
@@ -460,7 +463,7 @@ func jlandTapMain(view sdl.Rect, mx, my int32) bool {
 	ty := int(jlandFloorDiv(my-view.Y+vp.camPY, vp.tile))
 	g.pointAt(tx, ty)
 	switch {
-	case g.inReach(tx, ty) && rt.buildMode:
+	case g.inBuildReach(tx, ty) && rt.buildMode:
 		jlandBuild(false)
 	case g.inReach(tx, ty):
 		jlandMine(false)
@@ -591,6 +594,10 @@ func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 	}
 
 	if !paused {
+		if !rt.adventureHinted {
+			rt.adventureHinted = true
+			ShowToast("Adventure: "+jlandAdventureGoal, ToastKindInfo)
+		}
 		g.advance(dt, c)
 		if phase := jlandDayPhase(g.Clock); phase != rt.dayPhase {
 			if rt.dayPhase != "" && (phase == "Sunrise" || phase == "Sundown") {
@@ -775,13 +782,35 @@ func jlandBlast(g *jlandGame, cx, cy int) {
 // jlandInBlast reports whether the cell dx,dy from a charge is in its hole.
 func jlandInBlast(dx, dy int) bool { return dx*dx+dy*dy <= 5 }
 
-// jlandBuild places the selected block on the aimed cell.
-func jlandBuild(repeat bool) {
-	g := jlandRT.game
+// jlandCycleBrush moves to the next building brush and clears any pending
+// first point, so the next Build press starts fresh.
+func jlandCycleBrush() {
+	g := jlandSession()
 	if g == nil {
 		return
 	}
+	g.Brush = jlandNextBrush(g.Brush)
+	g.BrushSet = false
+	PlayNavSound()
+	ShowToast("Build brush: "+jlandBrushName(g.Brush)+" — "+jlandBrushUse(g.Brush), ToastKindInfo)
+}
+
+// jlandBuild places the selected block on the aimed cell, or applies the
+// current building brush. A line or rectangle uses two non-repeat Build
+// presses: the first sets the start, the second fills the shape.
+func jlandBuild(repeat bool) {
+	g := jlandRT.game
+	if g == nil || g.World == nil {
+		return
+	}
 	tx, ty := g.target()
+	if g.Brush != jlandBrushSingle {
+		if repeat {
+			return
+		}
+		jlandBrushBuild(g, tx, ty)
+		return
+	}
 	before := g.World.at(tx, ty)
 	if g.placeAt(tx, ty) == jlandOK {
 		g.recordChange(tx, ty, before, g.selected())
@@ -793,6 +822,48 @@ func jlandBuild(repeat bool) {
 	if !repeat {
 		PlayBackSound()
 	}
+}
+
+// jlandBrushBuild handles one press of a line or rectangle brush.
+func jlandBrushBuild(g *jlandGame, tx, ty int) {
+	if g == nil || g.World == nil {
+		return
+	}
+	w := g.World
+	if !w.in(tx, ty) || !g.inBuildReach(tx, ty) {
+		jlandRT.invalidUntil = sdl.GetTicks64() + 250
+		PlayBackSound()
+		return
+	}
+	if !g.BrushSet {
+		g.BrushFromX, g.BrushFromY, g.BrushSet = tx, ty, true
+		jlandRT.invalidUntil = 0
+		PlayNavSound()
+		return
+	}
+	cells := jlandBrushCells(g.Brush, g.BrushFromX, g.BrushFromY, tx, ty)
+	tile := g.selected()
+	edits := make([]jlandEdit, 0, len(cells))
+	placed := 0
+	for _, cell := range cells {
+		bx, by := cell[0], cell[1]
+		before := w.at(bx, by)
+		if g.placeAt(bx, by) != jlandOK {
+			continue
+		}
+		g.recordChange(bx, by, before, tile)
+		edits = append(edits, jlandEdit{X: bx, Y: by, Tile: int(tile)})
+		placed++
+	}
+	g.BrushSet = false
+	if placed == 0 {
+		jlandRT.invalidUntil = sdl.GetTicks64() + 250
+		PlayBackSound()
+		return
+	}
+	jlandNetLocalEdits(edits)
+	jlandRT.invalidUntil = 0
+	jlandPlaySfx(bootSfxPlace)
 }
 
 // jlandUndo reverses this player's last block edit. Undo works alone and as
@@ -1119,6 +1190,8 @@ func jlandHandleKeyMain(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 		jlandOpenBlockSheet()
 	case sym == sdl.K_g:
 		jlandPickAimedBlock()
+	case sym == sdl.K_v:
+		jlandCycleBrush()
 	case sym == sdl.K_n:
 		jlandSwitchDayNight()
 	case sym == sdl.K_z || sym == sdl.K_LEFTBRACKET:

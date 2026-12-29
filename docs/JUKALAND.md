@@ -14,19 +14,31 @@ something to do while the Wi-Fi comes back.
   its place in the archive, so both stay. The archive is saved in
   `jukauser.json` as `jukalandArchive`.
 - **Building is creative** — every block is always available — so the game is
-  about what you make, not about grinding for it. The hotbar has ten slots;
-  **Blocks…** (R3, Q, or Start → Blocks…) shows all thirty-six placeable
+  about what you make, not about grinding for it. Building reaches farther than
+  mining, so walls and floors can be laid from a distance. **V** (or
+  **Start → Tools… → Build brush**) cycles the building brush: **Single block**
+  places one block, **Line** draws a straight line and **Rectangle fill** fills
+  a whole box. Line and rectangle use two Build presses — the first sets one
+  end or corner, the second builds — and a ghost preview shows the cells before
+  the second press. **V** also clears a pending first point when it changes the
+  brush. The hotbar has ten slots;
+  **Blocks…** (R3, Q, or Start → Blocks…) shows all thirty-seven placeable
   blocks (grass, dirt, stone, cobblestone, mossy cobble, sand, sandstone,
   gravel, snow, ice, planks, log, tree, leaves, brick, glass, bookshelf,
   ladder, flower, cactus, stone bricks, dungeon brick, pillar, wood door,
-  fence, carpet, crate, TNT, bounce block, cloud, torch, lamp and the four
-  ores) and puts the one
+  fence, carpet, crate, TNT, spike trap, bounce block, cloud, torch, lamp and
+  the four ores) and puts the one
   you pick into the selected hotbar slot. The hotbar is saved with the world.
 - **Adventure.** Every world has a few small cabins on the surface, hidden
   chests on cave floors and up to two underground dungeons. A dungeon starts
   at a brick arch with a lamp on the grass: a ladder shaft leads down to a lit
   hall, two side rooms and three chests. Break a chest to open it, and it mends
   a heart; a dungeon chest also gives a diamond and shows a diamond burst.
+  Spike traps guard the corridors and side rooms: standing on one takes a
+  heart and knocks the player back, and mining the trap disarms it. Dungeon
+  skeletons shamble after the player with a rusty blade; landing on one
+  scatters its bones, and a skeleton fades away once the player leaves the
+  dungeon.
   The top-left corner
   shows the player's five hearts, the ores mined and the chests opened. By day
   bunnies hop over the grass; caves and dungeons have fluttering bats; at night
@@ -51,15 +63,16 @@ something to do while the Wi-Fi comes back.
   see-through block that makes floating roofs and bright decorations.
 - **Juka AI Builder.** **Start → Tools… → AI Builder…** lets you describe a
   small build, such as a cozy wooden cabin, a stone tower, a flower garden, a
-  sandstone pyramid, a shrine or a wall. Tap **What to build** to type a
+  sandstone pyramid, a shrine or a wall. Tap **Ask** to type a
   request, or pick one of the four idea rows; Juka AI designs it and builds it
   on flat dry ground near the player, a few tiles away. It uses your chosen AI
   provider when a key is set and the device is online, the built-in builder
   offline, and the installed offline model for freer requests; TNT is never
-  placed. The build goes through normal edits, so it is saved and undo works
-  on the last cells. A joiner cannot use the AI Builder.
-- **Creative tools.** **Start → Tools…** offers three tools that act at once
-  and a treasure compass: **Pick aimed block** copies the block you are aiming
+  placed. The build goes through normal edits, so it is saved and undo takes
+  the whole build back too. A joiner cannot use the AI Builder.
+- **Creative tools.** **Start → Tools…** offers tools that act at once, a
+  brush switch and a treasure compass: **Build brush** cycles Single block,
+  Line and Rectangle fill; **Pick aimed block** copies the block you are aiming
   at, if it is in reach and one you can build with, into the selected hotbar
   slot (**G** or a middle mouse click does the same); **Nearest treasure**
   shows how many tiles east or west and above or below the nearest unopened
@@ -67,7 +80,7 @@ something to do while the Wi-Fi comes back.
   morning (**N** does the same); and **Return to spawn** puts you back where
   you started.
 - **Undo and redo.** Ctrl+Z takes back your last block change and Ctrl+Y (or
-  Ctrl+Shift+Z) puts it back again — up to 64 changes. **Start → Undo last
+  Ctrl+Shift+Z) puts it back again — up to 256 changes. **Start → Undo last
   change** and **Redo last change** do the same on a pad. Undo works alone and
   as host; a joiner's screen world belongs to the host, so it is refused there.
 - **Day and night.** Every world runs a ten-minute cycle of sunrise, day,
@@ -105,7 +118,7 @@ something to do while the Wi-Fi comes back.
 | D-pad | Move |
 | A | Jump |
 | Y | Mine the aimed block |
-| X | Build with the selected block |
+| X | Build with the selected block or brush |
 | L1 / R1 | Previous / next block |
 | Up / Down | Aim up and down the dial around you |
 | Left / Right | Turn around |
@@ -129,6 +142,7 @@ something to do while the Wi-Fi comes back.
 | Z / C | Previous / next block |
 | Q | Blocks sheet: all placeable blocks |
 | **G** | Pick the aimed block into the selected hotbar slot |
+| **V** | Cycle the building brush: Single block, Line, Rectangle fill |
 | **N** | Switch between day and night |
 | Ctrl+Z / Ctrl+Y | Undo / redo (Ctrl+Shift+Z also redoes) |
 | Tab | Mine / Build for the mouse's left button |
@@ -141,7 +155,9 @@ something to do while the Wi-Fi comes back.
 With a mouse or a finger: hovering aims, a left press mines (or builds while
 the **Build** switch is on), a right press builds, a middle press picks the
 aimed block, and a press out of reach walks the character there and jumps the
-steps on the way. The hotbar and the Mine / Build switch answer their own taps.
+steps on the way. A building brush builds on the same press: Line and Rectangle
+fill wait for the second press at the other end or corner. The hotbar and the
+Mine / Build switch answer their own taps.
 
 Digging, building and finding ore each have a sound of their own — an earthy
 thunk, a wooden tap and a two-note chime — rather than borrowing the menu's

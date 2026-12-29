@@ -106,8 +106,15 @@ func browserScanLinkHints(source string, base *url.URL) []browserLinkHint {
 			if u, ok := browserHintURL(base, href); ok {
 				hints = append(hints, browserLinkHint{rel: "dns-prefetch", url: u.Scheme + "://" + u.Host})
 			}
+		case strings.Contains(rel, " modulepreload "):
+			if media != "" && !webMediaBlockApplies(media) {
+				continue
+			}
+			if u, ok := browserHintURL(base, href); ok {
+				hints = append(hints, browserLinkHint{rel: "modulepreload", url: u.String(), as: "script"})
+			}
 		case strings.Contains(rel, " preload "):
-			if as != "image" && as != "style" && as != "font" {
+			if as != "image" && as != "style" && as != "font" && as != "script" {
 				continue
 			}
 			// A hint limited to print or a non-matching width spends the
@@ -209,6 +216,22 @@ func browserStartLinkHints(ctx context.Context, pageURL *url.URL, hints []browse
 		preconnect := make(map[string]bool)
 		dns := make(map[string]bool)
 		preload := make(map[string]bool)
+		warmScript := func(address string, module bool) {
+			if !browserJavaScriptEnabled() || browserRequestBlocked(page, address) {
+				return
+			}
+			run(preloadSlots, func() {
+				cache := webLoadScriptCacheFor(ctx, pageURL)
+				if cache == nil {
+					return
+				}
+				specCtx := cache.startSpeculative(ctx)
+				if specCtx == nil || specCtx.Err() != nil {
+					return
+				}
+				cache.prefetch(specCtx, address, module)
+			})
+		}
 		for _, h := range hints {
 			switch h.rel {
 			case "preconnect":
@@ -234,6 +257,12 @@ func browserStartLinkHints(ctx context.Context, pageURL *url.URL, hints []browse
 				dns[h.url] = true
 				origin := h.url
 				run(dnsSlots, func() { browserDNSPrefetch(ctx, origin) })
+			case "modulepreload":
+				if len(preload) >= browserPreloadMax || preload["script "+h.url] || h.url == "" {
+					continue
+				}
+				preload["script "+h.url] = true
+				warmScript(h.url, true)
 			case "preload":
 				if len(preload) >= browserPreloadMax || preload[h.as+" "+h.url] {
 					continue
@@ -262,6 +291,8 @@ func browserStartLinkHints(ctx context.Context, pageURL *url.URL, hints []browse
 						continue
 					}
 					run(preloadSlots, func() { webCachedStylesheet(ctx, page, address) })
+				case "script":
+					warmScript(address, false)
 				case "font":
 					if browserRequestBlocked(page, address) {
 						continue

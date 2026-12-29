@@ -13,17 +13,13 @@ package main
 // screen belongs to that site (browser.go). Sign-in cookies stay in the
 // browser's normal jar.
 //
-// So the first press is fast, the start pages are fetched into the Browser's
-// page and HTTP caches after the first frame (deferStartupTask), one site at a
-// time and only while online. Opening the app then shows the cached page at
-// once, and the page's sheets and pictures come from the HTTP cache.
+// Start pages load only when the app is opened. JukaHub does not fetch them
+// in the background on launch.
 
 import (
-	"context"
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -31,16 +27,6 @@ const (
 	siteAppNameFacebook  = "Facebook"
 	siteAppIDInstagram   = "instagram"
 	siteAppIDFacebook    = "facebook"
-
-	// siteAppPrecacheDelay lets the first screen and its deferred work settle
-	// before the background fetch starts.
-	siteAppPrecacheDelay = 4 * time.Second
-	// siteAppPrecacheTimeout bounds one site's page load (scripts included).
-	// It is the open path's own limit for a site app page: the fetch timeout
-	// plus the longer script wait (textbrowser.go siteAppScriptWait). A shorter
-	// limit cut slow pages off while their scripts were still building them,
-	// so the app opened without the warm page.
-	siteAppPrecacheTimeout = 55 * time.Second
 )
 
 // siteApp is one website shown in its own Browser container.
@@ -277,70 +263,4 @@ func siteAppOpen(config *Config, id string) bool {
 	}
 	address := siteAppStartAddress(app, textBrowserAddress(config))
 	return openBrowserAtURLAs(config, address, app.ID)
-}
-
-// ── Background pre-cache ──────────────────────────────────────────────────
-
-// siteAppOnline is the connectivity question the pre-cache asks; a variable so
-// tests can answer it without a network.
-var siteAppOnline = IsOnline
-
-var siteAppPrecache struct {
-	once sync.Once
-}
-
-func init() {
-	deferStartupTask("site-apps-precache", func() {
-		siteAppPrecache.once.Do(func() {
-			go func() {
-				time.Sleep(siteAppPrecacheDelay)
-				siteAppPrecacheAll(context.Background())
-			}()
-		})
-	})
-}
-
-// siteAppPrecacheAll warms the Browser's page cache with each site app's start
-// page, one at a time. It returns the apps whose page was cached. Any goroutine.
-func siteAppPrecacheAll(ctx context.Context) []siteApp {
-	var warmed []siteApp
-	for _, app := range siteApps {
-		if ctx.Err() != nil {
-			break
-		}
-		if siteAppPrecacheOne(ctx, app) {
-			warmed = append(warmed, app)
-		}
-	}
-	return warmed
-}
-
-// siteAppPrecacheOne fetches one site app's start page into the Browser page
-// cache. The parse and script pass run once here; opening the app then finds
-// the finished page. It reports whether a usable page is cached. Any goroutine.
-func siteAppPrecacheOne(ctx context.Context, app siteApp) bool {
-	if !siteAppOnline() {
-		return false
-	}
-	address, err := normalizeTextBrowserURL(app.Home)
-	if err != nil {
-		return false
-	}
-	if _, ok := browserCachedPage(address); ok {
-		return true // already warm (opened or cached earlier this run)
-	}
-	fetch := currentBrowserPageFetcher()
-	loadCtx, cancel := context.WithTimeout(ctx, siteAppPrecacheTimeout)
-	defer cancel()
-	page := fetch(browserNavigation{URL: address, Context: loadCtx}, webJSLoadGeneration())
-	if page.FinalURL == "" || page.Fail != nil {
-		return false
-	}
-	// Only keep a page that stayed on the app's own site: a redirect off the
-	// site (a wall or a sign-in page on another host) is not the app's page.
-	if hosted, ok := siteAppForURL(page.FinalURL); !ok || hosted.ID != app.ID {
-		return false
-	}
-	browserCachePage(address, page)
-	return true
 }

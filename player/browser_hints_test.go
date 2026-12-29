@@ -89,13 +89,15 @@ func TestBrowserLinkHintsSkipUnsupported(t *testing.T) {
 	html := `<html><head>` +
 		`<link rel="dns-prefetch" href="//cdn.example.test">` +
 		`<link rel="preload" as="script" href="/app.js">` +
+		`<link rel="modulepreload" href="/mod.js">` +
+		`<link rel="preload" as="audio" href="/sound.mp3">` +
 		`<link rel="preload" as="image" href="/print.png" media="print">` +
 		`<link rel="preload" as="style" href="/site.css">` +
 		`<link rel="preload" as="image" href="/a.png" imagesrcset="/small.png 320w, /large.png 1280w">` +
 		`<script>var s = '<link rel="preconnect" href="https://evil.test">';</script>` +
 		`</head></html>`
 	hints := browserScanLinkHints(html, base)
-	var dns, css, img string
+	var dns, css, img, script, module string
 	for _, h := range hints {
 		switch {
 		case h.rel == "dns-prefetch":
@@ -104,6 +106,12 @@ func TestBrowserLinkHintsSkipUnsupported(t *testing.T) {
 			css = h.url
 		case h.rel == "preload" && h.as == "image":
 			img = h.url
+		case h.rel == "preload" && h.as == "script":
+			script = h.url
+		case h.rel == "modulepreload":
+			module = h.url
+		case h.rel == "preload" && h.as == "audio":
+			t.Fatalf("unsupported audio preload was returned: %+v", h)
 		case h.rel == "preconnect":
 			t.Fatalf("a link inside a script string was treated as a hint: %+v", h)
 		}
@@ -116,5 +124,11 @@ func TestBrowserLinkHintsSkipUnsupported(t *testing.T) {
 	}
 	if img != "https://example.test/large.png" {
 		t.Fatalf("image preload with imagesrcset = %q", img)
+	}
+	if script != "https://example.test/app.js" {
+		t.Fatalf("script preload = %q", script)
+	}
+	if module != "https://example.test/mod.js" {
+		t.Fatalf("modulepreload = %q", module)
 	}
 }

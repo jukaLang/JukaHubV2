@@ -693,7 +693,11 @@ func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
 	rejected := 0
 	for _, e := range req.edits {
 		blasted := e.Tile <= int(jlandAir) && jlandChargeCovers(req, e.X, e.Y)
-		if !blasted && !jlandInReachOf(req.x, req.y, e.X, e.Y) {
+		reached := blasted || jlandInReachOf(req.x, req.y, e.X, e.Y)
+		if e.Tile > int(jlandAir) {
+			reached = jlandInBuildReachOf(req.x, req.y, e.X, e.Y)
+		}
+		if !reached {
 			rejected++
 			continue
 		}
@@ -898,8 +902,13 @@ func jlandNetLocalEdit(tx, ty int, tile jlandTile) {
 	jlandNetLocalEdits([]jlandEdit{{X: tx, Y: ty, Tile: int(tile)}})
 }
 
-// jlandNetLocalEdits is jlandNetLocalEdit for several cells changed at once.
+// jlandNetLocalEdits tells the session about a batch of block changes from one
+// local action, such as a brush. The order is kept, and a joiner sends the
+// batch in as few requests as the host accepts.
 func jlandNetLocalEdits(edits []jlandEdit) {
+	if len(edits) == 0 {
+		return
+	}
 	switch {
 	case jlandNet.room != nil:
 		jlandNet.room.RecordEdits(edits)

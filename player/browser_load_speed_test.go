@@ -1,4 +1,3 @@
-
 package main
 
 // browser_load_speed_test.go covers the first-paint contract of a real load:
@@ -8,9 +7,11 @@ package main
 // second time.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -133,6 +134,136 @@ func TestBrowseStartsMarkupImagesBesideSlowSheets(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if got := imageRequests.Load(); got != 1 {
 		t.Fatalf("the markup picture was fetched %d times, want 1", got)
+	}
+}
+
+// TestBrowserMarkupScriptScan proves the raw markup scanner finds runnable
+// scripts and script hints, and skips comments, non-JavaScript types,
+// nomodule scripts and script string literals.
+func TestBrowserMarkupScriptScan(t *testing.T) {
+	base, _ := url.Parse("https://example.test/page")
+	html := `<html><head>` +
+		`<link rel="modulepreload" href="/mod.js">` +
+		`<link rel="preload" as="script" href="/pre.js">` +
+		`<link rel="preload" as="audio" href="/sound.mp3">` +
+		`<!-- <script src="/comment.js"></script> -->` +
+		`<script type="application/ld+json" src="/data.js"></script>` +
+		`<script src="/nomodule.js" nomodule></script>` +
+		`<script>var s = '<script src="/inside.js"></script>';</script>` +
+		`</head><body><script src="/classic.js"></script>` +
+		`<script type="module" src="/module.js"></script></body></html>`
+	scripts := browserScanMarkupScripts(html, base)
+	want := []browserMarkupScript{
+		{url: "https://example.test/mod.js", module: true},
+		{url: "https://example.test/pre.js", module: false},
+		{url: "https://example.test/classic.js", module: false},
+		{url: "https://example.test/module.js", module: true},
+	}
+	if len(scripts) != len(want) {
+		t.Fatalf("scanned %d scripts, want %d: %+v", len(scripts), len(want), scripts)
+	}
+	for i := range want {
+		if scripts[i] != want[i] {
+			t.Fatalf("script %d = %+v, want %+v", i, scripts[i], want[i])
+		}
+	}
+}
+
+// TestBrowserPrefetchScriptsStopWithPass proves speculative script downloads
+// stop when the script pass stops: queued scripts never start, and requests
+// already on the wire are cancelled.
+func TestBrowserPrefetchScriptsStopWithPass(t *testing.T) {
+	var mu sync.Mutex
+	started := map[string]bool{}
+	var firstOnce sync.Once
+	firstStarted := make(chan struct{})
+	var canceled atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		started[r.URL.Path] = true
+		mu.Unlock()
+		firstOnce.Do(func() { close(firstStarted) })
+		select {
+		case <-r.Context().Done():
+			canceled.Add(1)
+		case <-time.After(3 * time.Second):
+		}
+	}))
+	defer srv.Close()
+
+	var body strings.Builder
+	body.WriteString(`<html><body>`)
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&body, `<script src="/s%d.js"></script>`, i)
+	}
+	body.WriteString(`</body></html>`)
+	base, _ := url.Parse(srv.URL + "/")
+	gen := webJSLoadGeneration() + 101
+	ctx := webWithLoadCachesFor(context.Background(), false, gen)
+	browserPrefetchScripts(ctx, body.String(), base)
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no script prefetch started")
+	}
+	webJSStopGeneration(gen)
+	defer webJSSetScriptCache(gen, nil)
+	time.Sleep(250 * time.Millisecond)
+	mu.Lock()
+	got := len(started)
+	mu.Unlock()
+	if got > 6 {
+		t.Fatalf("prefetch sent %d scripts, want at most the six connection slots", got)
+	}
+	if canceled.Load() == 0 {
+		t.Fatal("speculative script requests were not cancelled when the pass stopped")
+	}
+}
+
+// TestBrowserScriptPassRetriesFailedPrefetch proves a failed speculative
+// prefetch does not stop the script pass from fetching the script again.
+func TestBrowserScriptPassRetriesFailedPrefetch(t *testing.T) {
+	var requests atomic.Int32
+	firstDone := make(chan struct{})
+	var firstOnce sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app.js" {
+			http.NotFound(w, r)
+			return
+		}
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/javascript")
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte("try again"))
+			firstOnce.Do(func() { close(firstDone) })
+			return
+		}
+		_, _ = w.Write([]byte(`document.body.setAttribute("data-retried", "yes");`))
+	}))
+	defer srv.Close()
+
+	base, _ := url.Parse(srv.URL + "/")
+	html := `<html><body><h1>Retry</h1><script src="/app.js"></script></body></html>`
+	gen := webJSLoadGeneration()
+	ctx := webWithLoadCachesFor(context.Background(), false, gen)
+	browserPrefetchScripts(ctx, html, base)
+	defer webJSSetScriptCache(gen, nil)
+	select {
+	case <-firstDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("script prefetch did not reach the server")
+	}
+	res := webJSRunPageFor(html, base, gen, time.Now().Add(10*time.Second))
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("server saw %d script requests, want 2 (one failed prefetch, one successful retry)", got)
+	}
+	if !strings.Contains(res.HTML, `data-retried="yes"`) {
+		t.Fatalf("script pass did not run the retried script: %+v", res)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("server saw %d script requests after the pass, want 2", got)
 	}
 }
 

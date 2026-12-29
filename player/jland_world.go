@@ -62,6 +62,7 @@ const (
 	jlandTNT
 	jlandBounce
 	jlandCloud
+	jlandSpikeTrap
 	jlandTileCount
 )
 
@@ -85,36 +86,36 @@ type jlandTileDef struct {
 // walks through (a forest is not a maze), while a log or a plank the player
 // placed is a wall.
 var jlandTiles = [jlandTileCount]jlandTileDef{
-	jlandAir:     {Name: "Air", Replace: true},
-	jlandGrass:   {Name: "Grass", Solid: true, Breakable: true},
-	jlandDirt:    {Name: "Dirt", Solid: true, Breakable: true},
-	jlandStone:   {Name: "Stone", Solid: true, Breakable: true},
-	jlandCobble:  {Name: "Cobblestone", Solid: true, Breakable: true},
-	jlandSand:    {Name: "Sand", Solid: true, Breakable: true},
-	jlandWater:   {Name: "Water", Replace: true},
-	jlandTrunk:   {Name: "Tree", Breakable: true},
-	jlandLeaves:  {Name: "Leaves", Breakable: true},
-	jlandLog:     {Name: "Log", Solid: true, Breakable: true},
-	jlandPlanks:  {Name: "Planks", Solid: true, Breakable: true},
-	jlandBrick:   {Name: "Brick", Solid: true, Breakable: true},
-	jlandGlass:   {Name: "Glass", Solid: true, Breakable: true},
-	jlandTorch:   {Name: "Torch", Breakable: true, Light: 7},
-	jlandCoal:    {Name: "Coal", Solid: true, Breakable: true, Ore: 1},
-	jlandIron:    {Name: "Iron", Solid: true, Breakable: true, Ore: 2},
-	jlandGold:    {Name: "Gold", Solid: true, Breakable: true, Ore: 3},
-	jlandDiamond: {Name: "Diamond", Solid: true, Breakable: true, Ore: 4},
-	jlandSnow:      {Name: "Snow", Solid: true, Breakable: true},
-	jlandBedrock:   {Name: "Bedrock", Solid: true},
-	jlandMossy:     {Name: "Mossy Cobble", Solid: true, Breakable: true},
-	jlandSandstone: {Name: "Sandstone", Solid: true, Breakable: true},
-	jlandGravel:    {Name: "Gravel", Solid: true, Breakable: true},
-	jlandIce:       {Name: "Ice", Solid: true, Breakable: true, Slippery: true},
-	jlandLamp:      {Name: "Lamp", Solid: true, Breakable: true, Light: 9},
-	jlandBookshelf: {Name: "Bookshelf", Solid: true, Breakable: true},
-	jlandLadder:    {Name: "Ladder", Breakable: true, Climb: true},
-	jlandChest:     {Name: "Chest", Loot: true},
-	jlandFlower:    {Name: "Flower", Breakable: true},
-		jlandCactus:     {Name: "Cactus", Solid: true, Breakable: true},
+	jlandAir:          {Name: "Air", Replace: true},
+	jlandGrass:        {Name: "Grass", Solid: true, Breakable: true},
+	jlandDirt:         {Name: "Dirt", Solid: true, Breakable: true},
+	jlandStone:        {Name: "Stone", Solid: true, Breakable: true},
+	jlandCobble:       {Name: "Cobblestone", Solid: true, Breakable: true},
+	jlandSand:         {Name: "Sand", Solid: true, Breakable: true},
+	jlandWater:        {Name: "Water", Replace: true},
+	jlandTrunk:        {Name: "Tree", Breakable: true},
+	jlandLeaves:       {Name: "Leaves", Breakable: true},
+	jlandLog:          {Name: "Log", Solid: true, Breakable: true},
+	jlandPlanks:       {Name: "Planks", Solid: true, Breakable: true},
+	jlandBrick:        {Name: "Brick", Solid: true, Breakable: true},
+	jlandGlass:        {Name: "Glass", Solid: true, Breakable: true},
+	jlandTorch:        {Name: "Torch", Breakable: true, Light: 7},
+	jlandCoal:         {Name: "Coal", Solid: true, Breakable: true, Ore: 1},
+	jlandIron:         {Name: "Iron", Solid: true, Breakable: true, Ore: 2},
+	jlandGold:         {Name: "Gold", Solid: true, Breakable: true, Ore: 3},
+	jlandDiamond:      {Name: "Diamond", Solid: true, Breakable: true, Ore: 4},
+	jlandSnow:         {Name: "Snow", Solid: true, Breakable: true},
+	jlandBedrock:      {Name: "Bedrock", Solid: true},
+	jlandMossy:        {Name: "Mossy Cobble", Solid: true, Breakable: true},
+	jlandSandstone:    {Name: "Sandstone", Solid: true, Breakable: true},
+	jlandGravel:       {Name: "Gravel", Solid: true, Breakable: true},
+	jlandIce:          {Name: "Ice", Solid: true, Breakable: true, Slippery: true},
+	jlandLamp:         {Name: "Lamp", Solid: true, Breakable: true, Light: 9},
+	jlandBookshelf:    {Name: "Bookshelf", Solid: true, Breakable: true},
+	jlandLadder:       {Name: "Ladder", Breakable: true, Climb: true},
+	jlandChest:        {Name: "Chest", Loot: true},
+	jlandFlower:       {Name: "Flower", Breakable: true},
+	jlandCactus:       {Name: "Cactus", Solid: true, Breakable: true},
 	jlandStoneBrick:   {Name: "Stone Bricks", Solid: true, Breakable: true},
 	jlandDungeonBrick: {Name: "Dungeon Brick", Solid: true, Breakable: true},
 	jlandPillar:       {Name: "Pillar", Solid: true, Breakable: true},
@@ -125,6 +126,7 @@ var jlandTiles = [jlandTileCount]jlandTileDef{
 	jlandTNT:          {Name: "TNT", Solid: true, Breakable: true},
 	jlandBounce:       {Name: "Bounce Block", Solid: true, Breakable: true, Bounce: true},
 	jlandCloud:        {Name: "Cloud", Breakable: true},
+	jlandSpikeTrap:    {Name: "Spike Trap", Breakable: true},
 }
 
 // jlandDef returns a tile's definition; a value no tile has (a damaged save)
@@ -158,7 +160,7 @@ var jlandPaletteTiles = [...]jlandTile{
 	jlandMossy, jlandSandstone, jlandGravel, jlandIce, jlandLamp, jlandBookshelf, jlandLadder,
 	jlandFlower, jlandCactus, jlandStoneBrick, jlandDungeonBrick, jlandPillar,
 	jlandDoor, jlandFence, jlandCarpet, jlandCrate, jlandTNT,
-	jlandBounce, jlandCloud,
+	jlandBounce, jlandCloud, jlandSpikeTrap,
 }
 
 // jlandValidBlock reports whether t is a block that can sit in a hotbar slot:
@@ -194,12 +196,14 @@ const (
 	jlandJumpSpeed = 13.2
 	// jlandBounceSpeed clears about five tiles from a Bounce Block.
 	jlandBounceSpeed = 19.5
-	jlandSwimSpeed = 5.5
+	jlandSwimSpeed   = 5.5
 	// jlandClimbSpeed is how fast a player climbs a ladder while holding jump.
 	jlandClimbSpeed = 4.6
 	// jlandReach is how far (tile centre to the player's middle) a block can be
-	// broken or placed.
-	jlandReach = 4.6
+	// broken or picked. Building reaches further, so walls and floors can be
+	// laid from a distance.
+	jlandReach      = 4.6
+	jlandBuildReach = 8.5
 	// jlandStep is the fixed physics step; a frame runs as many as fit.
 	jlandStep = 1.0 / 60.0
 	jlandEps  = 1e-6
@@ -899,6 +903,12 @@ func (w *jlandWorld) buildDungeon(rng *rand.Rand, ex, s int) bool {
 	put(ex-4, y1, jlandChest)
 	put(ex-5, y1, jlandPillar)
 	put(ex+5, y1, jlandPillar)
+	// Spike traps guard the way: one in each corridor and one in each side
+	// room, in front of the chest. Jump over them or mine them to disarm.
+	put(ex-8, y1, jlandSpikeTrap)
+	put(ex+8, y1, jlandSpikeTrap)
+	put(ex-13, y1, jlandSpikeTrap)
+	put(ex+13, y1, jlandSpikeTrap)
 	return true
 }
 
@@ -1162,6 +1172,123 @@ var jlandArc = [...][2]int{{0, -2}, {1, -2}, {1, -1}, {1, 0}, {1, 1}, {0, 1}}
 
 const jlandArcDefault = 3
 
+// Building brushes: one cell, a line from two ends, or a filled rectangle
+// from two corners. Line and rectangle use two Build presses.
+const (
+	jlandBrushSingle = iota
+	jlandBrushLine
+	jlandBrushRect
+	jlandBrushCount
+)
+
+func jlandBrushClamp(mode int) int {
+	if mode < 0 || mode >= jlandBrushCount {
+		return jlandBrushSingle
+	}
+	return mode
+}
+
+// jlandNextBrush cycles Single -> Line -> Rectangle -> Single.
+func jlandNextBrush(mode int) int {
+	return (jlandBrushClamp(mode) + 1) % jlandBrushCount
+}
+
+func jlandBrushName(mode int) string {
+	switch jlandBrushClamp(mode) {
+	case jlandBrushLine:
+		return "Line"
+	case jlandBrushRect:
+		return "Rectangle fill"
+	}
+	return "Single block"
+}
+
+func jlandBrushDetail(mode int) string {
+	switch jlandBrushClamp(mode) {
+	case jlandBrushLine:
+		return "Line — press Build at two ends"
+	case jlandBrushRect:
+		return "Rectangle — press Build at two corners"
+	}
+	return "Single block"
+}
+
+func jlandBrushUse(mode int) string {
+	switch jlandBrushClamp(mode) {
+	case jlandBrushLine:
+		return "press Build at two ends"
+	case jlandBrushRect:
+		return "press Build at two corners"
+	}
+	return "places one block"
+}
+
+// jlandBrushCells returns every cell a brush affects between two points.
+// A line includes both ends; a rectangle fills its whole bounding box.
+func jlandBrushCells(mode, x0, y0, x1, y1 int) [][2]int {
+	switch jlandBrushClamp(mode) {
+	case jlandBrushLine:
+		return jlandLineCells(x0, y0, x1, y1)
+	case jlandBrushRect:
+		return jlandRectCells(x0, y0, x1, y1)
+	}
+	return [][2]int{{x1, y1}}
+}
+
+// jlandLineCells walks a straight line between two cells with Bresenham's
+// rule, so steep and shallow lines stay connected. Both ends are included.
+func jlandLineCells(x0, y0, x1, y1 int) [][2]int {
+	dx := x1 - x0
+	if dx < 0 {
+		dx = -dx
+	}
+	dy := y1 - y0
+	if dy < 0 {
+		dy = -dy
+	}
+	sx, sy := 1, 1
+	if x0 > x1 {
+		sx = -1
+	}
+	if y0 > y1 {
+		sy = -1
+	}
+	err := dx - dy
+	cells := make([][2]int, 0, max(dx, dy)+1)
+	for {
+		cells = append(cells, [2]int{x0, y0})
+		if x0 == x1 && y0 == y1 {
+			return cells
+		}
+		e2 := 2 * err
+		if e2 > -dy {
+			err -= dy
+			x0 += sx
+		}
+		if e2 < dx {
+			err += dx
+			y0 += sy
+		}
+	}
+}
+
+// jlandRectCells fills the inclusive rectangle between two cells, row by row.
+func jlandRectCells(x0, y0, x1, y1 int) [][2]int {
+	if x0 > x1 {
+		x0, x1 = x1, x0
+	}
+	if y0 > y1 {
+		y0, y1 = y1, y0
+	}
+	cells := make([][2]int, 0, (x1-x0+1)*(y1-y0+1))
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			cells = append(cells, [2]int{x, y})
+		}
+	}
+	return cells
+}
+
 // jlandChange is one block edit in the undo history: the cell, what it held
 // before and what it held after.
 type jlandChange struct {
@@ -1170,7 +1297,7 @@ type jlandChange struct {
 }
 
 // jlandHistoryMax is how many edits the undo and redo stacks keep.
-const jlandHistoryMax = 64
+const jlandHistoryMax = 256
 
 // jlandGame is one world being played.
 type jlandGame struct {
@@ -1188,10 +1315,16 @@ type jlandGame struct {
 	PtrY    int
 	Clock   float64
 	Stats   jlandStats
-	undo    []jlandChange
-	redo    []jlandChange
-	dirty   bool
-	acc     float64
+	// Brush is the current building brush; BrushFrom/BrushSet hold the first
+	// press of a line or rectangle until its second press.
+	Brush      int
+	BrushFromX int
+	BrushFromY int
+	BrushSet   bool
+	undo       []jlandChange
+	redo       []jlandChange
+	dirty      bool
+	acc        float64
 }
 
 // newJlandGame makes a fresh world from seed and stands the player on it.
@@ -1398,7 +1531,7 @@ func (g *jlandGame) nudgeRelative(dx, dy int) {
 	}
 	nx, ny := g.RelX+dx, g.RelY+dy
 	cx, feet := g.anchor()
-	if g.inReach(cx+nx, feet+ny) {
+	if g.inBuildReach(cx+nx, feet+ny) {
 		g.RelX, g.RelY = nx, ny
 	}
 }
@@ -1414,6 +1547,12 @@ func (g *jlandGame) pointAt(tx, ty int) {
 // a joiner's edits with it too.
 func (g *jlandGame) inReach(tx, ty int) bool {
 	return jlandInReachOf(g.P.X, g.P.Y, tx, ty)
+}
+
+// inBuildReach reports whether a cell can be built into. Building reaches
+// further than mining or picking, and the host checks the same rule.
+func (g *jlandGame) inBuildReach(tx, ty int) bool {
+	return jlandInBuildReachOf(g.P.X, g.P.Y, tx, ty)
 }
 
 // overlapsPlayer reports whether a cell intersects the player's box.
@@ -1443,7 +1582,7 @@ func (g *jlandGame) canPlace(tx, ty int, t jlandTile) jlandResult {
 	switch {
 	case !w.in(tx, ty):
 		return jlandOutside
-	case !g.inReach(tx, ty):
+	case !g.inBuildReach(tx, ty):
 		return jlandTooFar
 	case !jlandDef(w.at(tx, ty)).Replace:
 		return jlandOccupied
@@ -1723,8 +1862,9 @@ func jlandSmooth(t float64) float64 {
 }
 
 // jlandNightAt reports whether the sky is dark enough that the lamps do the
-// work: past the dusk threshold.
-func jlandNightAt(clock float64) bool { return jlandDaylight(clock) < 0.6 }
+// work: past the dusk threshold. Sunrise at 0.94 has daylight 0.53, so the
+// halfway mark keeps the new world's sunrise peak in day.
+func jlandNightAt(clock float64) bool { return jlandDaylight(clock) < 0.5 }
 
 // jlandShiftDayNight moves clock forward to the next night (if it is day) or
 // the next morning (if it is night). Pure.
@@ -1779,7 +1919,7 @@ func jlandSunriseAmount(clock float64) float64 {
 	case t >= 0.86 && t < 0.94:
 		return jlandSmooth((t - 0.86) / 0.08)
 	case t >= 0.94:
-		return 1 - jlandSmooth((t - 0.94) / 0.06)
+		return 1 - jlandSmooth((t-0.94)/0.06)
 	}
 	return 0
 }
@@ -1792,7 +1932,7 @@ func jlandSundownAmount(clock float64) float64 {
 	case t >= 0.50 && t < 0.58:
 		return jlandSmooth((t - 0.50) / 0.08)
 	case t >= 0.58 && t < 0.66:
-		return 1 - jlandSmooth((t - 0.58) / 0.08)
+		return 1 - jlandSmooth((t-0.58)/0.08)
 	}
 	return 0
 }
@@ -1969,17 +2109,17 @@ func jlandWeatherName(kind int) string {
 // section). Tiles and Surface are byte slices, which JSON writes as base64: a
 // 160x64 world is about 14 KB in the file.
 type JukaLandState struct {
-	Version int     `json:"v"`
-	Seed    int64   `json:"seed"`
-	W       int     `json:"w"`
-	H       int     `json:"h"`
-	Tiles   []byte  `json:"tiles"`
-	Surface []byte  `json:"surface"`
-	X       float64 `json:"x"`
-	Y       float64 `json:"y"`
-	Facing  int     `json:"facing"`
-	Slot    int     `json:"slot"`
-	Hotbar  []byte  `json:"hotbar,omitempty"`
+	Version  int     `json:"v"`
+	Seed     int64   `json:"seed"`
+	W        int     `json:"w"`
+	H        int     `json:"h"`
+	Tiles    []byte  `json:"tiles"`
+	Surface  []byte  `json:"surface"`
+	X        float64 `json:"x"`
+	Y        float64 `json:"y"`
+	Facing   int     `json:"facing"`
+	Slot     int     `json:"slot"`
+	Hotbar   []byte  `json:"hotbar,omitempty"`
 	Clock    float64 `json:"clock"`
 	Mined    int     `json:"mined"`
 	Placed   int     `json:"placed"`
@@ -1997,16 +2137,16 @@ func (g *jlandGame) snapshot() *JukaLandState {
 	}
 	w := g.World
 	s := &JukaLandState{
-		Version: jlandSaveVersion,
-		Seed:    g.Seed,
-		W:       w.W,
-		H:       w.H,
-		Tiles:   make([]byte, len(w.Tiles)),
-		Surface: make([]byte, len(w.Surface)),
-		X:       g.P.X,
-		Y:       g.P.Y,
-		Facing:  g.P.Facing,
-		Slot:    g.Slot,
+		Version:  jlandSaveVersion,
+		Seed:     g.Seed,
+		W:        w.W,
+		H:        w.H,
+		Tiles:    make([]byte, len(w.Tiles)),
+		Surface:  make([]byte, len(w.Surface)),
+		X:        g.P.X,
+		Y:        g.P.Y,
+		Facing:   g.P.Facing,
+		Slot:     g.Slot,
 		Clock:    math.Mod(g.Clock, jlandDayLength*1000),
 		Mined:    g.Stats.Mined,
 		Placed:   g.Stats.Placed,

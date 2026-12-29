@@ -1638,6 +1638,8 @@ div[style*="--x-maxHeight"] div.x1c4vz4f{width:100% !important;flex:0 0 auto !im
 div[style*="--x-maxHeight"] a{display:block !important;width:100% !important;min-width:0 !important}
 div[style*="--x-maxHeight"] a div{display:block !important;width:100% !important;flex:none !important;max-width:none !important}
 div[style*="--x-maxHeight"] a span{display:inline !important;width:auto !important;max-width:none !important;flex:none !important;white-space:nowrap !important;word-break:normal !important;overflow-wrap:normal !important;overflow:visible !important;text-overflow:clip !important}
+div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;border-radius:8px !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important}
+div[style*="transform-origin: top"] video{width:100% !important;height:100% !important;object-fit:cover !important}
 `
 
 // webInstagramHomeCleanCSS lays out the logged-out Instagram home page as a

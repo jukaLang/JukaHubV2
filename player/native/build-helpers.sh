@@ -9,14 +9,15 @@
 # their checks:
 #   moonlight-stream  the Moonlight (GameStream) streamer for Vibepollo, Apollo,
 #                     Sunshine and GeForce Experience PCs, from moonlight-common-c
-#                     (a CMake project of its own, moonlight/). A failure there is
-#                     reported and leaves the PS helpers as they are (logs:
-#                     LOG_DIR/moonlight-*.log); MOONLIGHT_REQUIRED=1 makes it
-#                     fatal. It is held to the same checks and gets its own block
-#                     in BUILDINFO.txt. MOONLIGHT_COMMON_COMMIT pins the library
-#                     (a full 40-hex id, fetched by that id and checked); empty
-#                     builds the tip of its default branch (master) and says so,
-#                     "NOT PINNED", in BUILDINFO.txt and as a warning.
+#                     (a CMake project of its own, moonlight/). Expat, which
+#                     moonlight-common-c needs, is built static beside it. A
+#                     failure there is reported and leaves the PS helpers as they
+#                     are (logs: LOG_DIR/moonlight-*.log); MOONLIGHT_REQUIRED=1
+#                     makes it fatal. It is held to the same checks and gets its
+#                     own block in BUILDINFO.txt. MOONLIGHT_COMMON_COMMIT pins the
+#                     library (a full 40-hex id, fetched by that id and checked);
+#                     empty builds the tip of its default branch (master) and says
+#                     so, "NOT PINNED", in BUILDINFO.txt and as a warning.
 #
 # They are built from the upstream chiaki-ng library sources, pinned to a commit,
 # and installed into ./bin next to this script (player/native/bin). That is
@@ -102,6 +103,13 @@ MOONLIGHT_COMMON_COMMIT="${MOONLIGHT_COMMON_COMMIT:-}"
 MOONLIGHT_COMMON_SOURCE="${MOONLIGHT_COMMON_SOURCE:-/tmp/moonlight-common-c}"
 MOONLIGHT_BUILD_DIR="${MOONLIGHT_BUILD_DIR:-/tmp/jukahub-moonlight-build}"
 MOONLIGHT_REQUIRED="${MOONLIGHT_REQUIRED:-0}"
+# Expat (MIT) is needed only by moonlight-common-c. It is built inside
+# build_moonlight so a failure skips only moonlight-stream; logs go to
+# LOG_DIR/moonlight-expat-*.log.
+EXPAT_VERSION=2.11.0
+EXPAT_SHA256=b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f
+EXPAT_TARBALL="expat-$EXPAT_VERSION.tar.gz"
+EXPAT_URL="https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-$EXPAT_VERSION.tar.gz"
 OUTPUT_BIN="${OUTPUT_BIN:-$NATIVE_DIR/bin}"
 LOG_DIR="${LOG_DIR:-/tmp/jukahub-helper-logs}"
 # Why the build stopped, for the CI summary. A part that runs beside others
@@ -863,6 +871,79 @@ ml_expect_exit() {
     echo "smoke test: '$*' -> $me_rc"
 }
 
+# build_moonlight_expat builds Expat as a static library into DEPS_PREFIX for
+# moonlight-common-c. It returns 1 (with ML_FAILED set by ml_fail) on any
+# trouble and never stops the build itself, so only moonlight-stream is skipped.
+ml_fetch_expat() {
+    ml_expat_file="$DEPS_SRC/$EXPAT_TARBALL"
+    ml_expat_fetch_log="$LOG_DIR/moonlight-expat-fetch.log"
+    : > "$ml_expat_fetch_log"
+    if [ -f "$ml_expat_file" ] && sha256_ok "$ml_expat_file" "$EXPAT_SHA256"; then
+        return 0
+    fi
+    rm -f "$ml_expat_file.part"
+    echo "fetching $EXPAT_URL" >> "$ml_expat_fetch_log"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 30 --max-time 900 \
+            -o "$ml_expat_file.part" "$EXPAT_URL" >> "$ml_expat_fetch_log" 2>&1 || return 1
+    else
+        wget -q --tries=3 --timeout=30 -O "$ml_expat_file.part" "$EXPAT_URL" \
+            >> "$ml_expat_fetch_log" 2>&1 || return 1
+    fi
+    if ! sha256_ok "$ml_expat_file.part" "$EXPAT_SHA256"; then
+        echo "checksum mismatch for $EXPAT_URL" >> "$ml_expat_fetch_log"
+        rm -f "$ml_expat_file.part"
+        return 1
+    fi
+    mv "$ml_expat_file.part" "$ml_expat_file" >> "$ml_expat_fetch_log" 2>&1 || return 1
+}
+
+build_moonlight_expat() {
+    if [ -f "$DEPS_PREFIX/lib/libexpat.a" ] && [ -f "$DEPS_PREFIX/include/expat.h" ]; then
+        return 0
+    fi
+    rm -f "$LOG_DIR/moonlight-expat-fetch.log" "$LOG_DIR/moonlight-expat-configure.log" \
+        "$LOG_DIR/moonlight-expat-build.log" "$LOG_DIR/moonlight-expat-install.log"
+    if ! ml_fetch_expat; then
+        ml_fail "fetching Expat $EXPAT_VERSION" "$LOG_DIR/moonlight-expat-fetch.log"
+        return 1
+    fi
+    rm -rf "$DEPS_SRC/expat-$EXPAT_VERSION" "$DEPS_SRC/expat-build"
+    if ! tar -xzf "$DEPS_SRC/$EXPAT_TARBALL" -C "$DEPS_SRC" \
+        > "$LOG_DIR/moonlight-expat-configure.log" 2>&1; then
+        ml_fail "unpacking Expat $EXPAT_VERSION" "$LOG_DIR/moonlight-expat-configure.log"
+        return 1
+    fi
+    if ! cmake -S "$DEPS_SRC/expat-$EXPAT_VERSION" -B "$DEPS_SRC/expat-build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS_PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+        -DEXPAT_SHARED_LIBS=OFF -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF \
+        -DEXPAT_BUILD_TESTS=OFF -DEXPAT_BUILD_FUZZERS=OFF -DEXPAT_BUILD_DOCS=OFF \
+        -DEXPAT_BUILD_PKGCONFIG=ON -DEXPAT_ENABLE_INSTALL=ON \
+        >> "$LOG_DIR/moonlight-expat-configure.log" 2>&1; then
+        ml_fail "configuring Expat $EXPAT_VERSION" "$LOG_DIR/moonlight-expat-configure.log"
+        return 1
+    fi
+    if ! cmake --build "$DEPS_SRC/expat-build" -j "$JOBS" \
+        > "$LOG_DIR/moonlight-expat-build.log" 2>&1; then
+        ml_fail "compiling Expat $EXPAT_VERSION" "$LOG_DIR/moonlight-expat-build.log"
+        return 1
+    fi
+    if ! cmake --install "$DEPS_SRC/expat-build" \
+        > "$LOG_DIR/moonlight-expat-install.log" 2>&1; then
+        ml_fail "installing Expat $EXPAT_VERSION" "$LOG_DIR/moonlight-expat-install.log"
+        return 1
+    fi
+    if [ ! -f "$DEPS_PREFIX/lib/libexpat.a" ] || [ ! -f "$DEPS_PREFIX/include/expat.h" ]; then
+        echo "Expat $EXPAT_VERSION installed no lib/libexpat.a or include/expat.h under $DEPS_PREFIX" \
+            >> "$LOG_DIR/moonlight-expat-install.log"
+        ml_fail "checking the Expat $EXPAT_VERSION install" "$LOG_DIR/moonlight-expat-install.log"
+        return 1
+    fi
+    echo "    Expat $EXPAT_VERSION: static, in $DEPS_PREFIX"
+}
+
 # build_moonlight configures moonlight/ against the fetched moonlight-common-c
 # and the static dependencies, builds moonlight-stream, holds it to the PS
 # helpers' checks (strip, no rpath, the NEEDED allowlist, GLIBC_MAX, exit 2
@@ -881,6 +962,9 @@ build_moonlight() {
         pinned) ;;
         *) echo "::warning title=Moonlight helper::moonlight-common-c is not pinned: this build used its master tip $ml_commit. Set MOONLIGHT_COMMON_COMMIT in player/native/build-helpers.sh to that id to pin it." ;;
     esac
+    if ! build_moonlight_expat; then
+        return 1
+    fi
     rm -rf "$MOONLIGHT_BUILD_DIR"
     if ! cmake -S "$NATIVE_DIR/moonlight" -B "$MOONLIGHT_BUILD_DIR" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
@@ -942,6 +1026,7 @@ build_moonlight() {
     {
         echo ""
         echo "moonlight-common-c: $MOONLIGHT_COMMON_REPO @ $ml_commit ($ml_pin), static, with its enet submodule"
+        echo "Expat:      $EXPAT_VERSION from $EXPAT_URL sha256 $EXPAT_SHA256 (static, for moonlight-common-c)"
         echo ""
         echo "moonlight-stream"
         echo "  sha256:     $(sha256sum "$OUTPUT_BIN/moonlight-stream" | cut -d' ' -f1)"

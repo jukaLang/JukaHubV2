@@ -134,17 +134,17 @@ type portEntry struct {
 	Detail  string
 	Status  emuStatus
 	Launch  string
-	Compat  portCompat     // whether the port's own manifest can run on this chip
-	Install bool           // the PortMaster install action
+	Compat  portCompat // whether the port's own manifest can run on this chip
+	Install bool       // the PortMaster install action
 	// PocketNativeRuntimeDownload is a one-tap download of the Pocket Native
 	// handheld runtime (pocketnative_download.go), offered when no runtime is
 	// present on the card.
 	PocketNativeRuntimeDownload bool
-	Master  bool           // the PortMaster app itself
-	Info    bool           // a hint row with no status label
-	Catalog mcCatalogEntry // a downloadable entry from PortMaster's live catalogue
-	Action  portAction     // a row of an installed port's options (ports_manage.go)
-	Store   bool           // the row that opens the Ports Store (ports_store.go)
+	Master                      bool           // the PortMaster app itself
+	Info                        bool           // a hint row with no status label
+	Catalog                     mcCatalogEntry // a downloadable entry from PortMaster's live catalogue
+	Action                      portAction     // a row of an installed port's options (ports_manage.go)
+	Store                       bool           // the row that opens the Ports Store (ports_store.go)
 }
 
 // scanPortLaunchers lists top-level .sh scripts in roots, excluding
@@ -220,10 +220,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		pn = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, pn...)
 		if pocketNativeDownloadOffered(roots) {
 			pn = append([]portEntry{{
-				Name:                    "Download Pocket Native runtime",
-				Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
-				Status:                  emuMissing,
-				Info:                    true,
+				Name:                        "Download Pocket Native runtime",
+				Detail:                      "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
+				Status:                      emuMissing,
+				Info:                        true,
 				PocketNativeRuntimeDownload: true,
 			}}, pn...)
 		}
@@ -285,10 +285,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 		})
 		if pocketNativeDownloadOffered(roots) {
 			entries = append(entries, portEntry{
-				Name:                    "Download Pocket Native runtime",
-				Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
-				Status:                  emuMissing,
-				Info:                    true,
+				Name:                        "Download Pocket Native runtime",
+				Detail:                      "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
+				Status:                      emuMissing,
+				Info:                        true,
 				PocketNativeRuntimeDownload: true,
 			})
 		}
@@ -298,10 +298,10 @@ func buildPortEntries(launcher string, roots []string) []portEntry {
 	ports = append([]portEntry{{Name: "Pocket Native status", Detail: pocketNativeCheckStatus(), Status: emuMissing, Info: true}}, ports...)
 	if pocketNativeDownloadOffered(roots) {
 		ports = append(ports, portEntry{
-			Name:                    "Download Pocket Native runtime",
-			Detail:                  "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
-			Status:                  emuMissing,
-			Info:                    true,
+			Name:                        "Download Pocket Native runtime",
+			Detail:                      "Pocket Native 0.7.5 app: adds, builds and starts 3DS games on this handheld",
+			Status:                      emuMissing,
+			Info:                        true,
 			PocketNativeRuntimeDownload: true,
 		})
 	}
@@ -1015,7 +1015,7 @@ func startPortScript(name, path string) error {
 	// and what PortMaster lacks is downloaded first (portmaster_runtime.go);
 	// the launch then starts again by itself.
 	if needsPM {
-		if err := pmRuntimeGate(master, func() { launchPortScript(name, path) }); err != nil {
+		if err := pmRuntimeGateFor(master, path, func() { launchPortScript(name, path) }); err != nil {
 			return err
 		}
 	}

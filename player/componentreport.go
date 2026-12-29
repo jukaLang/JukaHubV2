@@ -267,7 +267,7 @@ func componentVersions(config *Config) []componentReportRow {
 	}
 	out = append(out, componentReportRow{
 		Name:    "JukaHub",
-		Version: versionString(config),
+		Version: reportVersion(config),
 		Digest:  appDigest,
 		Note:    appNote,
 	})

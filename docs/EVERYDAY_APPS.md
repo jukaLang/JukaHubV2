@@ -1,9 +1,9 @@
 # Everyday apps
 
 JukaHub carries a handful of small apps for the things a handheld is handy
-for between games: **Notes**, **Tasks**, **Voice Memos**, **Paint**,
-**Stopwatch**, the **Calculator**, **Alarms** and the **Pomodoro** timer, plus
-**Solitaire** among the games and **Create ZIP** in Files.
+for between games: **Notes**, **Tasks**, **Calendar**, **Voice Memos**,
+**Paint**, **Stopwatch**, the **Calculator**, **Alarms** and the **Pomodoro**
+timer, plus **Solitaire** among the games and **Create ZIP** in Files.
 
 Open them from **Tools → Everyday apps**, the **Apps** screen, the **Start
 menu** or Home search ("paint", "todo", "memo", "timer", "solitaire" …).
@@ -37,8 +37,9 @@ confused with **Scheduled tasks** in Tools, which lists timed jobs.)
 - **Ring as alarm** adds a one-time alarm with the task's name to **Alarms**;
   finishing, deleting or moving the task updates or removes it.
 - **Repeating** tasks move to their next date when you tick them off.
-- **Calendar:** days with open tasks wear a small box in the clock's
-  calendar, and the day's agenda lists them with a checkbox under its events.
+- **Calendar:** days with open tasks wear a small box in the Calendar app and
+  the clock's calendar, and the day's agenda lists them with a checkbox under
+  its events.
 - **From your phone:** choose **From your phone** and scan the code, or open
   the Phone Companion and use its **Tasks** card: type a task, pick the list
   and optionally a day and time, and it is on the handheld at once; tick off
@@ -46,6 +47,33 @@ confused with **Scheduled tasks** in Tools, which lists timed jobs.)
 
 Tasks are kept in `tasks.json` in JukaHub's data folder (crash-safe writes with
 a `.bak`), and **Backup & restore** carries them.
+
+## Calendar
+
+The month and your synced events. The left card is the month (the same layout
+as the clock's calendar). The right card has two views: **Day** lists the
+selected day's events with their time, place and calendar, with the day's
+tasks under them and a checkbox; **Upcoming** lists every event from today on
+in one scrollable list — time, title, date ("Today", "Tomorrow" or "Mon 9
+Nov"), place and calendar.
+
+- **Move** with the D-pad (a day at a time; Up/Down a week), **L1/R1** (or
+  PgUp/PgDn) change the month, **Y** (or T on a keyboard) returns to today,
+  and **Select** (Tab) steps through the events. **Up** from the first week
+  reaches the month arrows and title, and **Up** again steps onto the top bar.
+- **L2** (U on a keyboard), or the **Upcoming** / **Day** pill in the card
+  header, switches between the two views. In Upcoming the mouse wheel scrolls
+  the list and **Select** (Tab) steps through every event. Picking a day on
+  the left (or **Y**) goes back to the Day view.
+- **A** (or a click on a row, in either view) opens the event's details: full
+  date and time,
+  place, calendar and description. In the card, **Left/Right** pick **Close**
+  or **Set alarm**, **A** runs it, **Y** sets the alarm directly, and **B**
+  closes the card. The alarm rings before a timed event that has not started.
+- **X** syncs now. With no calendar set up, the empty day says so and offers
+  **Open Email & calendar**.
+- Calendars are set up in **Tools → Email & calendar**; events, reminders and
+  the clock's calendar live in [EMAIL_CALENDAR.md](EMAIL_CALENDAR.md).
 
 ## Voice Memos
 

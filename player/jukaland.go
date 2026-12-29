@@ -34,6 +34,10 @@ var jlandPauseItems = [...]string{
 	"Blocks…", "Undo last change", "Redo last change", "Tools…", "Leave JukaLand",
 }
 
+// jlandAdventureGoal is the Adventure update's one-line goal: shown once as
+// a toast when a world opens, and kept in the Tools sheet for later reference.
+const jlandAdventureGoal = "Find cabins and cave chests, and watch for night slimes"
+
 // jlandSceneView is the game's rectangle on the JukaLand screen: everything
 // under the header.
 func jlandSceneView() sdl.Rect {

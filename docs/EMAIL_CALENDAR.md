@@ -1,15 +1,17 @@
 # Email and calendar
 
 JukaHub reads and sends your email and shows your calendars on the handheld:
-a **Mail** app with an unread count on its Home tile, and your events in the
-clock's calendar, on the Calendar widget and as reminders before they start.
+a **Mail** app with an unread count on its Home tile, a **Calendar** app with
+each event's details, and your events in the clock's calendar, on the Calendar
+widget and as reminders before they start.
 Nothing is typed with the D-pad: accounts and calendar links come from your
 phone through the Phone Companion.
 
 Open **Tools → Email & calendar** (also **Settings → Network → Email &
 calendar**, or search "email"). Mail itself is in the Start menu, the Apps
 list and search, and can be pinned to Home (Edit Home → Apps and tools →
-Mail).
+Mail). The **Calendar** app is in the Start menu, the Apps list, **Tools →
+Everyday apps** and search; the Calendar widget opens it.
 
 > Status: built 2026-11-17 and unverified on a device. The protocols follow
 > the RFCs and the providers' documentation; the first real runs are a [HW]
@@ -17,8 +19,8 @@ Mail).
 
 Code: `player/mailcal_store.go` (the accounts), `player/mail_*.go` (IMAP,
 SMTP, the Mail app), `player/calsync*.go` (calendar sync and reminders),
-`player/mailcal_ui.go` (the page), `player/companion_mailcal.go` (the phone
-cards).
+`player/mailcal_ui.go` (the page), `player/calendarapp.go` (the Calendar app),
+`player/companion_mailcal.go` (the phone cards).
 
 ## Adding a mail account
 
@@ -112,8 +114,26 @@ calendar.
 - **Home**: the Mail tile shows the unread count; the Calendar widget shows the
   next event (in place of the month name on a small tile, under the month on a
   tall one).
-- **The clock's calendar** (press the clock, or search "calendar") lists each
-  day's events.
+- **Calendar** (Start menu, Apps, Tools → Everyday apps, search "calendar", or
+  the Calendar widget) is the full-screen month beside the selected day's
+  events. The D-pad moves the day, **L1/R1** change the month, **Y** returns to
+  today and **X** syncs; **Up** from the first week reaches the month arrows
+  and title (**A** activates, **Down** returns to the days). The right card
+  has two views: **Day** lists the selected day's events with their time,
+  place and calendar, with the day's tasks under them; **Upcoming** lists
+  every event from today on with its date. **L2** (U), or the **Upcoming** /
+  **Day** pill in the card header, switches the view; a tap on a day, **Y** or
+  moving the day goes back to Day. **Select** steps through the events of the
+  active view. **A** (or a tap on a row) opens the event's details: its full
+  date and time, place, calendar and description. In the details card,
+  **Left/Right** choose **Close** or **Set alarm** (a one-time alarm before a
+  timed event that has not started), **Y** sets the alarm from anywhere in the
+  card, and **B** closes it. On a keyboard: arrows move the day, PgUp/PgDn the
+  month, T or Home today, Tab the next event, U switches the view, Enter opens
+  the details, X syncs, Esc goes back.
+- **The clock's calendar** (press the clock) is a quick look at the month and
+  the selected day's events; a tap on an event opens its details in the
+  Calendar app.
 - **Reminders** pop up before an event starts, also during a RetroArch game.
 - **Juka AI** can read your newest mail ("Anything new in my inbox?") and
   your agenda ("What's on this week?") with two read-only tools
