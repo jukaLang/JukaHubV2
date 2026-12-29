@@ -20,6 +20,8 @@ package main
 // callers that read the body, its size and its cache validators do not change.
 
 import (
+	"bufio"
+	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
 	"io"
@@ -67,20 +69,52 @@ func (t *browserEncodingTransport) RoundTrip(req *http.Request) (*http.Response,
 	return browserDecodeResponse(resp)
 }
 
+// browserInflater creates its gzip or deflate decoder on the first Read, so a
+// redirect or error answer that names an encoding but has no body is not a
+// failed request. "deflate" is accepted with or without its zlib header, as
+// browsers accept it.
+type browserInflater struct {
+	src  io.Reader
+	gzip bool
+	r    io.Reader
+	err  error
+}
+
+func (z *browserInflater) Read(p []byte) (int, error) {
+	if z.r == nil && z.err == nil {
+		z.r, z.err = z.open()
+	}
+	if z.err != nil {
+		return 0, z.err
+	}
+	return z.r.Read(p)
+}
+
+func (z *browserInflater) open() (io.Reader, error) {
+	br := bufio.NewReader(z.src)
+	head, err := br.Peek(2)
+	if len(head) == 0 {
+		return nil, err // io.EOF for an empty body
+	}
+	if z.gzip {
+		return gzip.NewReader(br)
+	}
+	if len(head) == 2 && head[0]&0x0f == 8 && (uint(head[0])<<8|uint(head[1]))%31 == 0 {
+		return zlib.NewReader(br)
+	}
+	return flate.NewReader(br), nil
+}
+
 // browserDecodedBody reads a decoded stream and closes the decoder and the
 // connection's body together.
 type browserDecodedBody struct {
-	r      io.Reader
-	closer io.Closer
-	body   io.ReadCloser
+	r    io.Reader
+	body io.ReadCloser
 }
 
 func (b *browserDecodedBody) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 func (b *browserDecodedBody) Close() error {
-	if b.closer != nil {
-		_ = b.closer.Close()
-	}
 	return b.body.Close()
 }
 
@@ -110,20 +144,8 @@ func browserDecodeResponse(resp *http.Response) (*http.Response, error) {
 		switch name {
 		case "", "identity":
 			continue
-		case "gzip", "x-gzip":
-			zr, err := gzip.NewReader(resp.Body)
-			if err != nil {
-				resp.Body.Close()
-				return nil, err
-			}
-			resp.Body = &browserDecodedBody{r: zr, closer: zr, body: resp.Body}
-		case "deflate":
-			zr, err := zlib.NewReader(resp.Body)
-			if err != nil {
-				resp.Body.Close()
-				return nil, err
-			}
-			resp.Body = &browserDecodedBody{r: zr, closer: zr, body: resp.Body}
+		case "gzip", "x-gzip", "deflate":
+			resp.Body = &browserDecodedBody{r: &browserInflater{src: resp.Body, gzip: name != "deflate"}, body: resp.Body}
 		case "br":
 			resp.Body = &browserDecodedBody{r: brotli.NewReader(resp.Body), body: resp.Body}
 		default:

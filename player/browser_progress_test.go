@@ -20,6 +20,8 @@ import (
 func TestBrowsePublishesPageBeforeImages(t *testing.T) {
 	var imageRequests atomic.Int32
 	picture := pngBytes(t, 2, 2)
+	published := make(chan struct{})
+	var publishOnce sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
@@ -28,6 +30,14 @@ func TestBrowsePublishesPageBeforeImages(t *testing.T) {
 				`<img src="/pic.png" alt="A picture"><p>Body copy</p></body></html>`)
 		case "/pic.png":
 			imageRequests.Add(1)
+			// The picture is only answered once the page is published, so a
+			// load that waited for its pictures would never publish. The
+			// request itself may start earlier: the markup prefetch does.
+			select {
+			case <-published:
+			case <-time.After(5 * time.Second):
+				t.Error("page was not published while its picture was still loading")
+			}
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(picture)
 		default:
@@ -39,9 +49,7 @@ func TestBrowsePublishesPageBeforeImages(t *testing.T) {
 	var partial browserPage
 	page := browseWebPageResult(browserNavigation{URL: srv.URL + "/"}, webJSLoadGeneration(), func(p browserPage) {
 		partial = p
-		if imageRequests.Load() != 0 {
-			t.Errorf("page was published after image requests had already started")
-		}
+		publishOnce.Do(func() { close(published) })
 	})
 	if partial.Doc == nil || len(partial.Doc.Blocks) == 0 {
 		t.Fatalf("partial page had no document: %+v", partial)
@@ -191,5 +199,66 @@ func TestFetchWebImagesPublishesBeforePassCompletes(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("image pass did not finish after the slow image was released")
+	}
+}
+
+// TestBrowseEarlyPageSharesItsPictures proves the page drawn while scripts run
+// and the finished page download a picture once between them.
+func TestBrowseEarlyPageSharesItsPictures(t *testing.T) {
+	picture := pngBytes(t, 2, 2)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<html><head><title>Twice</title></head><body>`+
+				`<img src="/once.png" alt="A picture"><p>Body copy</p>`+
+				`<script>var p=document.createElement("p");p.textContent="Added by script";document.body.appendChild(p)</script></body></html>`)
+		case "/once.png":
+			hits.Add(1)
+			time.Sleep(50 * time.Millisecond)
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Write(picture)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	assetCtx, assetCancel := context.WithCancel(context.Background())
+	defer assetCancel()
+	navCtx := context.WithValue(context.Background(), browserAssetContextKey{}, assetCtx)
+	var early *webDocument
+	page := browseWebPageResult(browserNavigation{URL: srv.URL + "/", Context: navCtx}, webJSLoadGeneration(), func(p browserPage) {
+		if early == nil {
+			early = p.Doc
+		}
+	})
+	if page.Doc == nil || early == nil {
+		t.Fatal("expected an early page and a finished one")
+	}
+	key := srv.URL + "/once.png"
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		idle := true
+		have := false
+		for _, doc := range []*webDocument{early, page.Doc} {
+			doc.imageMu.Lock()
+			idle = idle && doc.imagePasses == 0
+			_, ok := doc.Images[key]
+			have = have || ok
+			doc.imageMu.Unlock()
+		}
+		if idle && have {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("picture never arrived")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("picture downloaded %d times, want once", got)
 	}
 }

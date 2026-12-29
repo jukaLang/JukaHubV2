@@ -651,6 +651,37 @@ func jlandNetDrainHostEdits(g *jlandGame) {
 	}
 }
 
+// jlandCharge is TNT a joiner set off. Its hole reaches past their arm, and it
+// arrives over several requests (jlandNetMaxEditsPerRequest), so it is
+// remembered for a few seconds. Only the host's frame loop touches the list.
+type jlandCharge struct {
+	room   *jlandRoom
+	member string
+	x, y   int
+	at     time.Time
+}
+
+var jlandCharges []jlandCharge
+
+const jlandChargeTime = 10 * time.Second
+
+// jlandChargeCovers reports whether the sender's own recent blast reaches a cell,
+// and forgets the charges that have run out.
+func jlandChargeCovers(req jlandEditReq, x, y int) bool {
+	live, covered := jlandCharges[:0], false
+	for _, c := range jlandCharges {
+		if time.Since(c.at) > jlandChargeTime {
+			continue
+		}
+		live = append(live, c)
+		if c.room == req.room && c.member == req.member && jlandInBlast(x-c.x, y-c.y) {
+			covered = true
+		}
+	}
+	jlandCharges = live
+	return covered
+}
+
 // jlandNetHostApply checks one joiner's batch against the world's rules and
 // that player's last position, applies what passes, and numbers what it took.
 func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
@@ -661,12 +692,17 @@ func jlandNetHostApply(g *jlandGame, req jlandEditReq) {
 	accepted := make([]jlandEdit, 0, len(req.edits))
 	rejected := 0
 	for _, e := range req.edits {
-		if !jlandInReachOf(req.x, req.y, e.X, e.Y) {
+		blasted := e.Tile <= int(jlandAir) && jlandChargeCovers(req, e.X, e.Y)
+		if !blasted && !jlandInReachOf(req.x, req.y, e.X, e.Y) {
 			rejected++
 			continue
 		}
 		if e.Tile <= int(jlandAir) {
+			charge := !blasted && g.World != nil && g.World.at(e.X, e.Y) == jlandTNT
 			if g.applyNetBreak(e.X, e.Y) {
+				if charge {
+					jlandCharges = append(jlandCharges, jlandCharge{room, req.member, e.X, e.Y, time.Now()})
+				}
 				accepted = append(accepted, jlandEdit{X: e.X, Y: e.Y, Tile: int(jlandAir)})
 			} else {
 				rejected++
@@ -859,13 +895,17 @@ func (s *jlandNetSession) rebuildFeedNow() {
 // host the revision is handed out here, on the main thread, so the order of
 // everyone's edits is the order the world changed in.
 func jlandNetLocalEdit(tx, ty int, tile jlandTile) {
-	e := jlandEdit{X: tx, Y: ty, Tile: int(tile)}
+	jlandNetLocalEdits([]jlandEdit{{X: tx, Y: ty, Tile: int(tile)}})
+}
+
+// jlandNetLocalEdits is jlandNetLocalEdit for several cells changed at once.
+func jlandNetLocalEdits(edits []jlandEdit) {
 	switch {
 	case jlandNet.room != nil:
-		jlandNet.room.RecordEdits([]jlandEdit{e})
+		jlandNet.room.RecordEdits(edits)
 		jlandNet.lastPublish = time.Time{}
 	case jlandNet.client != nil:
-		jlandNet.client.SendEdits([]jlandEdit{e})
+		jlandNet.client.SendEdits(edits)
 	}
 }
 

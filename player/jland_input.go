@@ -679,9 +679,11 @@ func jlandMine(repeat bool) {
 	if res == jlandOK {
 		g.recordChange(tx, ty, was, jlandAir)
 		jlandBurst(tx, ty, was)
-		jlandNetLocalEdit(tx, ty, jlandAir)
 		if was == jlandTNT {
+			// The blast sends the charge and its hole as one batch.
 			jlandBlast(g, tx, ty)
+		} else {
+			jlandNetLocalEdit(tx, ty, jlandAir)
 		}
 		if was == jlandChest {
 			dungeon, sky := false, false
@@ -734,9 +736,12 @@ func jlandBlast(g *jlandGame, cx, cy int) {
 	}
 	w := g.World
 	now := sdl.GetTicks64()
+	// The charge goes first: the host allows the rest of the hole because of it.
+	// One batch, not one per block: a joiner's send queue holds only a few.
+	edits := []jlandEdit{{X: cx, Y: cy, Tile: int(jlandAir)}}
 	for dy := -2; dy <= 2; dy++ {
 		for dx := -2; dx <= 2; dx++ {
-			if dx*dx+dy*dy > 5 || (dx == 0 && dy == 0) {
+			if !jlandInBlast(dx, dy) || (dx == 0 && dy == 0) {
 				continue
 			}
 			x, y := cx+dx, cy+dy
@@ -748,7 +753,7 @@ func jlandBlast(g *jlandGame, cx, cy int) {
 			w.set(x, y, jlandAir)
 			g.recordChange(x, y, t, jlandAir)
 			jlandSupabaseSaveTile(g.Seed, x, y, jlandAir)
-			jlandNetLocalEdit(x, y, jlandAir)
+			edits = append(edits, jlandEdit{X: x, Y: y, Tile: int(jlandAir)})
 			g.Stats.Mined++
 			if def.Ore >= 1 && def.Ore <= len(g.Stats.Ores) {
 				g.Stats.Ores[def.Ore-1]++
@@ -756,6 +761,7 @@ func jlandBlast(g *jlandGame, cx, cy int) {
 			jlandBurst(x, y, t)
 		}
 	}
+	jlandNetLocalEdits(edits)
 	jlandBurst(cx, cy, jlandTNT)
 	g.dirty = true
 	px, py := g.P.X, g.P.Y-jlandPlayerH/2
@@ -765,6 +771,9 @@ func jlandBlast(g *jlandGame, cx, cy int) {
 	}
 	jlandPlaySfx(bootSfxOre)
 }
+
+// jlandInBlast reports whether the cell dx,dy from a charge is in its hole.
+func jlandInBlast(dx, dy int) bool { return dx*dx+dy*dy <= 5 }
 
 // jlandBuild places the selected block on the aimed cell.
 func jlandBuild(repeat bool) {

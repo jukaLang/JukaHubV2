@@ -196,7 +196,8 @@ func musicHistoryMeta(path, name string) (string, string) {
 // playlist's title for it) from position at. Any thread.
 func musicHistoryBegin(prevPath string, prevPos, prevDur float64, path, name string, at float64) {
 	now := time.Now()
-	logged := musicHistoryLogs(path)
+	// Incognito still closes the previous listen; it starts no new one.
+	logged := !incognitoOn(appConfig) && musicHistoryLogs(path)
 	title, artist := "", ""
 	if logged {
 		title, artist = musicHistoryMeta(path, name)

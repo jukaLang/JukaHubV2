@@ -201,10 +201,18 @@ func jlandStepMobs(g *jlandGame, dt float64, now uint64) {
 		}
 	}
 
-	alive := rt.mobs[:0]
-	for i := range rt.mobs {
-		m := rt.mobs[i]
-		if jlandStepMob(g, &m, dt, now) {
+	// Fainting empties rt.mobs from inside jlandStepMob, so walk a copy of the
+	// slice and stop when that happens.
+	mobs := rt.mobs
+	alive := mobs[:0]
+	for i := range mobs {
+		m := mobs[i]
+		keep := jlandStepMob(g, &m, dt, now)
+		if len(rt.mobs) == 0 {
+			alive = alive[:0]
+			break
+		}
+		if keep {
 			alive = append(alive, m)
 		}
 	}

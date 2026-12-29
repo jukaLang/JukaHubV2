@@ -232,4 +232,3 @@ func TestIncognitoTVFavoritesNotRecorded(t *testing.T) {
 	}
 }
 
-)
