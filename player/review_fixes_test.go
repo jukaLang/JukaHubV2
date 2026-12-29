@@ -79,3 +79,12 @@ func TestJlandHostAppliesAJoinersBlast(t *testing.T) {
 		t.Fatal("the blast's far block was refused")
 	}
 }
+
+// clearToastsForTest drops any message an earlier test left on screen, which
+// would otherwise keep frames being drawn.
+func clearToastsForTest() {
+	currentToastMu.Lock()
+	defer currentToastMu.Unlock()
+	currentToast = ToastState{}
+	toastQueue = nil
+}

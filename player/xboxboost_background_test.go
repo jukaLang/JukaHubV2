@@ -257,6 +257,9 @@ func TestBackgroundWiFiActsAndIsRecorded(t *testing.T) {
 // A radio whose power saving is already off is not recorded and nothing is
 // written to it — and the log says so rather than saying nothing.
 func TestBackgroundWiFiSaysWhenThereIsNothingToSwitch(t *testing.T) {
+	// These sessions step the test process's threads back and are never
+	// ended: give them a task list of their own, forgotten afterwards.
+	withFakeThreads(t)
 	dir := t.TempDir()
 	withMarker(t, dir)
 	r := withFakeRadio(t, false, "iw")

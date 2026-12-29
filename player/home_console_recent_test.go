@@ -20,6 +20,8 @@ func TestHomeConsoleRecentOrder(t *testing.T) {
 		homeConsoleRecents.Unlock()
 	})
 	dir := t.TempDir()
+	// The history is saved in the background: finish before dir is removed.
+	t.Cleanup(atomicWritesDrain)
 	homeConsoleRecentsFile = func() string { return filepath.Join(dir, "home-console-recents.json") }
 	homeConsoleLook.carousel, homeConsoleLook.switchHome = homeCarouselHub, false
 	homeEdit.open = false

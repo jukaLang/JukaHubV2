@@ -7,6 +7,7 @@ package main
 import (
 	"runtime"
 	"testing"
+	"time"
 )
 
 // ledWakeState is the part of the ring state these tests set and put back.
@@ -34,6 +35,8 @@ func writeWakeState(s ledWakeState) {
 	// A retake's keep-the-look flag never outlives a test: the next test's
 	// take would put another test's saved look back.
 	st.retakeKeep = false
+	// Nor does a wake's watch window, which keeps the rings "busy".
+	st.darkUntil = time.Time{}
 }
 
 // TestWakeRetakesTheRingsForJukaHub is the reported bug: after sleeping, the
