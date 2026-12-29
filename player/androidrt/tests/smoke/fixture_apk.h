@@ -754,7 +754,7 @@ static void fx_arsc(FxBuf *out) {
                     fx_u32(out, FX_COLOR_INK);
                     fx_u32(out, FX_ATTR_BACKGROUND);
                     fx_u16(out, 8); fx_u8(out, 0); fx_u8(out, 0x01);
-                    fx_u32(out, 0x0106000bu); /* framework colorControlNormal */
+                    fx_u32(out, 0x0106000bu); /* android.R.color.white */
                 } else {
                     fx_u16(out, 8 + 8);       /* entry size */
                     fx_u16(out, 0);           /* flags: not complex */

@@ -23,7 +23,6 @@ package main
 // second hint line, and still fits under the clock on 1280x720 and 1024x768.
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -290,16 +289,73 @@ func calEvSyncNow() {
 	PlayActivateSound()
 }
 
-// calEvAdd is A on a writable calendar: create an event on the selected day.
-func calEvAdd() {
-	var src *calSource
+// calFirstWritableSource is the first calendar that takes new events, or nil
+// when every calendar is read-only.
+func calFirstWritableSource() *calSource {
 	for _, s := range calSyncSources(mailcalSettingsGet()) {
 		if calsyncWritable(s) {
 			cp := s
-			src = &cp
-			break
+			return &cp
 		}
 	}
+	return nil
+}
+
+// calWritableSourceFor is the calendar that owns ev. A CalDAV event belongs
+// to the writable calendar whose address holds its resource (the longest
+// matching address wins); a Graph event belongs to a Microsoft account. An
+// event cached before write-back has no backend, so its address decides.
+// Nil when nothing owns ev: another server must never receive the event or
+// its credentials.
+func calWritableSourceFor(ev calEvent) *calSource {
+	url := strings.TrimSpace(ev.URL)
+	if url == "" {
+		return nil
+	}
+	kind := ev.SourceKind
+	if kind == "" {
+		kind = mailcalCalCalDAV
+		if strings.HasPrefix(url, graphCalendarBase+"/events/") {
+			kind = mailcalCalGraph
+		}
+	}
+	switch kind {
+	case mailcalCalCalDAV:
+		best := -1
+		var pick *calSource
+		for _, s := range calSyncSources(mailcalSettingsGet()) {
+			if s.kind != mailcalCalCalDAV || !calsyncWritable(s) {
+				continue
+			}
+			base := strings.TrimRight(strings.TrimSpace(s.url), "/")
+			if base == "" || !(url == base || strings.HasPrefix(url, base+"/")) {
+				continue
+			}
+			if len(base) > best {
+				best = len(base)
+				cp := s
+				pick = &cp
+			}
+		}
+		return pick
+	case mailcalCalGraph:
+		if !strings.HasPrefix(url, graphCalendarBase+"/events/") {
+			return nil
+		}
+		for _, s := range calSyncSources(mailcalSettingsGet()) {
+			if s.kind == mailcalCalGraph && calsyncWritable(s) {
+				cp := s
+				return &cp
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
+// calEvAdd is A on a writable calendar: create an event on the selected day.
+func calEvAdd() {
+	src := calFirstWritableSource()
 	if src == nil {
 		ShowToast("No writable calendar — add a CalDAV or Microsoft calendar", ToastKindInfo)
 		return
@@ -307,16 +363,7 @@ func calEvAdd() {
 	day := time.Date(calEvSel.y, calEvSel.m, calEvSel.d, 9, 0, 0, 0, time.Local)
 	ev := calEvent{Title: "New event", Start: day, End: day.Add(time.Hour)}
 	PlayActivateSound()
-	go func(s calSource, e calEvent) {
-		got, err := calsyncPushEvent(context.Background(), s, e)
-		if err != nil {
-			ShowToast("Could not add event: "+err.Error(), ToastKindWarning)
-			return
-		}
-		_ = got
-		calSyncNow("calendar")
-		ShowToast("Event added", ToastKindInfo)
-	}(*src, ev)
+	calSyncEventCreate(*src, ev)
 }
 
 // calEvDelete is D: remove the picked event from its calendar.
@@ -330,40 +377,13 @@ func calEvDelete() {
 		ShowToast("This event cannot be edited on the server", ToastKindInfo)
 		return
 	}
-	var src *calSource
-	// Prefer the backend that owns this event.
-	if ev.SourceKind != "" {
-		for _, s := range calSyncSources(mailcalSettingsGet()) {
-			if calsyncWritable(s) && s.kind == ev.SourceKind {
-				cp := s
-				src = &cp
-				break
-			}
-		}
-	}
-	// Fall back to the first writable source.
+	src := calWritableSourceFor(ev)
 	if src == nil {
-		for _, s := range calSyncSources(mailcalSettingsGet()) {
-			if calsyncWritable(s) {
-				cp := s
-				src = &cp
-				break
-			}
-		}
-	}
-	if src == nil {
-		ShowToast("No writable calendar", ToastKindInfo)
+		ShowToast("No writable calendar — add a CalDAV or Microsoft calendar", ToastKindInfo)
 		return
 	}
 	PlayActivateSound()
-	go func(s calSource, e calEvent) {
-		if err := calsyncDeleteEvent(context.Background(), s, e); err != nil {
-			ShowToast("Could not delete event: "+err.Error(), ToastKindWarning)
-			return
-		}
-		calSyncNow("calendar")
-		ShowToast("Event deleted", ToastKindInfo)
-	}(*src, ev)
+	calSyncEventDelete(*src, ev)
 }
 
 // calendarPopoverKey handles the popover's keys while it is open. It runs before

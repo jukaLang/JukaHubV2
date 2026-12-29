@@ -480,6 +480,63 @@ static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint
 
 int apak_resIsRef(uint32_t raw) { return ((raw >> 24) & 0xff) == TYPE_REFERENCE; }
 
+/* Framework android.R.color values (0x0106xxxx): the APK's own table never
+ * holds them. These are the platform's public color values; the Material 3
+ * system palette is included because modern themes name those colors. */
+static int frameworkColor(uint32_t id, uint32_t *out) {
+    static const struct { uint32_t id, argb; } colors[] = {
+        {0x01060000u, 0xffaaaaaau}, /* darker_gray */
+        {0x01060001u, 0xffffffffu}, /* primary_text_dark */
+        {0x01060002u, 0xffffffffu}, {0x01060003u, 0xff000000u}, /* primary_text_light */
+        {0x01060004u, 0xff000000u}, {0x01060005u, 0xb3ffffffu}, /* secondary_text_dark */
+        {0x01060006u, 0xb3ffffffu}, {0x01060007u, 0xb3000000u}, /* secondary_text_light */
+        {0x01060008u, 0xb3000000u}, {0x01060009u, 0xffffffffu}, /* tab_indicator_text */
+        {0x0106000au, 0xffffffffu}, /* widget_edittext_dark */
+        {0x0106000bu, 0xffffffffu}, /* white */
+        {0x0106000cu, 0xff000000u}, /* black */
+        {0x0106000du, 0x00000000u}, /* transparent */
+        {0x0106000eu, 0xff000000u}, /* background_dark */
+        {0x0106000fu, 0xffffffffu}, /* background_light */
+        {0x01060010u, 0x80ffffffu}, {0x01060011u, 0x80000000u}, /* tertiary text */
+        {0x01060012u, 0xff33b5e5u}, {0x01060013u, 0xff0099ccu}, /* holo blue */
+        {0x01060014u, 0xff99cc00u}, {0x01060015u, 0xff669900u}, /* holo green */
+        {0x01060016u, 0xffff4444u}, {0x01060017u, 0xffcc0000u}, /* holo red */
+        {0x01060018u, 0xffffbb33u}, {0x01060019u, 0xffff8800u}, /* holo orange */
+        {0x0106001au, 0xffaa66ccu}, {0x0106001bu, 0xff00ddffu}, /* holo purple/bright blue */
+        {0x0106001cu, 0x00000000u}, /* system_notification_accent_color */
+        /* Material 3 system palette: neutral1, neutral2, accent1, accent2, accent3. */
+        {0x0106001du, 0xffffffffu}, {0x0106001eu, 0xfffefbffu}, {0x0106001fu, 0xfff1f0f7u},
+        {0x01060020u, 0xffe2e2e9u}, {0x01060021u, 0xffc6c6cdu}, {0x01060022u, 0xffababb1u},
+        {0x01060023u, 0xff909097u}, {0x01060024u, 0xff76777du}, {0x01060025u, 0xff5d5e64u},
+        {0x01060026u, 0xff45464cu}, {0x01060027u, 0xff2f3036u}, {0x01060028u, 0xff1a1b20u},
+        {0x01060029u, 0xff000000u},
+        {0x0106002au, 0xffffffffu}, {0x0106002bu, 0xfffefbffu}, {0x0106002cu, 0xfff0f0fau},
+        {0x0106002du, 0xffe1e2ecu}, {0x0106002eu, 0xffc5c6d0u}, {0x0106002fu, 0xffa9abb4u},
+        {0x01060030u, 0xff8f9099u}, {0x01060031u, 0xff757780u}, {0x01060032u, 0xff5c5e67u},
+        {0x01060033u, 0xff44464fu}, {0x01060034u, 0xff2e3038u}, {0x01060035u, 0xff191b23u},
+        {0x01060036u, 0xff000000u},
+        {0x01060037u, 0xffffffffu}, {0x01060038u, 0xfffefbffu}, {0x01060039u, 0xffeeefffu},
+        {0x0106003au, 0xffd9e2ffu}, {0x0106003bu, 0xffb0c6ffu}, {0x0106003cu, 0xff94aae4u},
+        {0x0106003du, 0xff7a90c8u}, {0x0106003eu, 0xff6076acu}, {0x0106003fu, 0xff475d92u},
+        {0x01060040u, 0xff2f4578u}, {0x01060041u, 0xff152e60u}, {0x01060042u, 0xff001945u},
+        {0x01060043u, 0xff000000u},
+        {0x01060044u, 0xffffffffu}, {0x01060045u, 0xfffefbffu}, {0x01060046u, 0xffeef0ffu},
+        {0x01060047u, 0xffdce2f9u}, {0x01060048u, 0xffc0c6dcu}, {0x01060049u, 0xffa4abc1u},
+        {0x0106004au, 0xff8a90a5u}, {0x0106004bu, 0xff70778bu}, {0x0106004cu, 0xff575e71u},
+        {0x0106004du, 0xff404659u}, {0x0106004eu, 0xff2a3042u}, {0x0106004fu, 0xff151b2cu},
+        {0x01060050u, 0xff000000u},
+        {0x01060051u, 0xffffffffu}, {0x01060052u, 0xfffffbfu}, {0x01060053u, 0xffffebfau},
+        {0x01060054u, 0xfffdd7fau}, {0x01060055u, 0xffe0bbddu}, {0x01060056u, 0xffc3a0c1u},
+        {0x01060057u, 0xffa886a6u}, {0x01060058u, 0xff8c6d8cu}, {0x01060059u, 0xff725572u},
+        {0x0106005au, 0xff593d59u}, {0x0106005bu, 0xff412742u}, {0x0106005cu, 0xff2a122cu},
+        {0x0106005du, 0xff000000u},
+    };
+    int i;
+    for (i = 0; i < (int)(sizeof colors / sizeof colors[0]); i++)
+        if (colors[i].id == id) { *out = colors[i].argb; return 1; }
+    return 0;
+}
+
 static int decodeRaw(ApakRes *r, uint8_t type, uint32_t data, ApakResValue *out, int hops, uint32_t guard) {
     if (!r || !out) return -1;
     if (type == TYPE_REFERENCE) {
@@ -499,12 +556,18 @@ static int decodeRaw(ApakRes *r, uint8_t type, uint32_t data, ApakResValue *out,
         }
         t = typeFor(r, id >> 24, (uint8_t)((id >> 16) & 0xff), id & 0xffffu);
         if (!t) {
-            /* Frameworks resources are not in the APK table. Material's theme
-             * color selectors point at framework colors (e.g. 0x0106000b);
-             * answer a neutral color instead of making the whole theme attribute
-             * read as missing (which made TypedArray.getColorStateList return
-             * null and MaterialColors throw a NullPointerException). */
+            /* Framework resources are not in the APK table. Resolve the
+             * platform's public color values instead of turning every color
+             * (white, black, transparent, Material colors) into one gray. */
             if ((id >> 24) == 0x01 && ((id >> 16) & 0xff) == 0x06) {
+                uint32_t argb;
+                if (frameworkColor(id, &argb) || id == 0x0106000bu) {
+                    out->type = TYPE_INT_COLOR_ARGB8;
+                    out->data = argb;
+                    out->fromString = 0;
+                    out->str[0] = '\0';
+                    return 0;
+                }
                 out->type = TYPE_INT_COLOR_ARGB8;
                 out->data = 0xff8a8a8au;
                 out->fromString = 0;

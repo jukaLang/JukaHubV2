@@ -1176,6 +1176,11 @@ static int handlePending(Frame *f, void *env) {
     if (!excCheck(env)) return 0;
     ex = excOccurred(env);
     addr = findHandler(f, env, ex);
+    if (getenv("ANDROIDRT_DEXVM_LOG_CATCH"))
+        fprintf(stderr, "[dexvm][catch] %s.%s %s at %u -> handler %d (%s)\n",
+                f->m->cls ? f->m->cls : "?", f->m->name ? f->m->name : "?",
+                f->m->sig ? f->m->sig : "?", (unsigned)f->pc, addr,
+                ex ? apak_jniClassName(apak_jniClassOf((ApakJObject *)ex)) : "?");
     if (addr < 0) return -1;
     excClear(env);
     f->exception = ex;
@@ -4049,6 +4054,8 @@ void apak_dexvmActivityEvent(int event) {
         case APAK_DEX_LIFECYCLE_DESTROY: name = "onDestroy"; break;
         default: return;
     }
+    if (event == APAK_DEX_LIFECYCLE_PAUSE) apak_jniActivityLifecycle("onActivityPrePaused", 0);
+    if (event == APAK_DEX_LIFECYCLE_STOP) apak_jniActivityLifecycle("onActivityPreStopped", 0);
     if (event == APAK_DEX_LIFECYCLE_DESTROY) {
         /* Android's Activity.performDestroy() sets mDestroyed before onDestroy
          * runs, so isDestroyed() answers false while the screen is alive and
@@ -4057,12 +4064,16 @@ void apak_dexvmActivityEvent(int event) {
         fprintf(stderr, "[androidrt] lifecycle: Activity.isDestroyed() answers %s before onDestroy\n",
                 destroyedText(activityIsDestroyed(env)));
         apak_jniMarkDestroyed();
+        apak_jniActivityLifecycle("onActivityPreDestroyed", 0);
         callActivityMethod(env, clsName, name, sig);
         fprintf(stderr, "[androidrt] lifecycle: Activity.isDestroyed() answers %s after onDestroy\n",
                 destroyedText(activityIsDestroyed(env)));
         return;
     }
     callActivityMethod(env, clsName, name, sig);
+    if (event == APAK_DEX_LIFECYCLE_CREATE) apak_jniActivityLifecycle("onActivityPostCreated", 1);
+    if (event == APAK_DEX_LIFECYCLE_START) apak_jniActivityLifecycle("onActivityPostStarted", 0);
+    if (event == APAK_DEX_LIFECYCLE_RESUME) apak_jniActivityLifecycle("onActivityPostResumed", 0);
 }
 
 void apak_dexvmTraceDump(void) {
@@ -4080,6 +4091,14 @@ void apak_dexvmReport(void) {
     fprintf(stderr, DEX_TAG "ran %zu interpreted call%s, %zu bytecode op%s; %zu class%s, %zu method%s with code\n",
             g_execCalls, g_execCalls == 1 ? "" : "s", g_execOps, g_execOps == 1 ? "" : "s", (size_t)g_nclasses,
             g_nclasses == 1 ? "" : "es", g_codeMethods, g_codeMethods == 1 ? "" : "s");
+}
+
+void apak_dexvmDumpStack(void) {
+    int k;
+    for (k = g_depth - 1; k >= 0 && k >= g_depth - 8; k--)
+        if (g_stackName[k])
+            fprintf(stderr, "[dexvm][stack] %s.%s\n",
+                    g_stackName[k]->owner ? g_stackName[k]->owner->name : "?", g_stackName[k]->name);
 }
 
 void apak_dexvmCurrentMethod(char *buf, size_t cap) {

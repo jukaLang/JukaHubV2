@@ -179,15 +179,28 @@ to the days. **Down** from the last week lands on **Sync**; **Down** again reach
 
 The **Calendar** app (Start menu, Apps, Tools → Everyday apps, search
 "calendar", or the Calendar widget) shows the whole month beside the selected
-day's events, with the day's tasks under them. The D-pad moves the day,
-**L1**/**R1** (PgUp/PgDn) change the month, **Y** (T) returns to today, **X**
-syncs and **Select** (Tab) steps through a day's events. **Up** from the first
-week lands on the month header, and **Up** again on the top bar. **A** (Enter)
-or a tap on a row opens the event's details — date and time, place, calendar
-and description; **Left/Right** choose **Close** or **Set alarm** (timed
-events that have not started yet), **A** (Enter) runs it, **Y** sets the
-alarm, **Up/Down** scroll a long description and **B** (Esc) closes the card.
-**B** (Esc) again goes back to the screen you came from.
+day's events, with the day's tasks under them. The right card has two views:
+**Day** (the selected day's events and tasks) and **Upcoming** (every event
+from today on, in one scrollable list with each event's date). **L2** (U), or
+the **Upcoming** / **Day** pill in the card header, switches the view. In the
+Day view the D-pad moves the day and **Select** (Tab) steps through the day's
+events; in Upcoming **Up/Down** (the D-pad or arrows) step through every
+event, and **Left/Right** move the day and return to the Day view, as a tap on
+a day and **Y** do. **L1**/**R1** (PgUp/PgDn) change the month, **Y** (T)
+returns to today, **X** syncs (the header pill says **Sync failed** when the
+last sync could not reach a calendar), and **Up** from the first week in the
+Day view lands on the month header, then on the top bar. **A** (Enter) or a
+tap on a row opens the event's details — date and time, place, calendar and
+description; **Left/Right** choose the buttons: **Delete** (an event from a
+calendar that takes writes; press it twice — a repeating event deletes its
+whole series), **Show day** (the event's day in the Day view), **Close** and
+**Set alarm** (timed events that have not started yet). **A** (Enter) runs the focused button, **Y** sets the alarm,
+**Up/Down** scroll a long description and **B** (Esc) closes the card. With no
+calendar set up, **A** on an empty list opens **Email & calendar** settings.
+**Start** (N, or the **+** pill in the card header) adds an event: the
+on-screen keyboard asks for its title, and it goes on the chosen day at 9:00
+(in Upcoming, on the picked event's day) in the first calendar that takes
+writes. **B** (Esc) again goes back to the screen you came from.
 
 All bindings below are also listed in-app. On a keyboard, **F1** opens the
 Controls card for the screen you are on, written in keyboard keys, and **F1**
@@ -315,7 +328,7 @@ no footer names may have no key.
 | Calculator | X insert x (history: edit) · Y graph · L1 clear · R1 delete | type the sum · Y · Del · Backspace |
 | Pomodoro | A start / pause · X skip · Y reset | Enter · X · Y |
 | Tasks | A done · Y add · X task / list sheet · L1 / R1 list · Left / Right column. Due picker: L1 / R1 ±7 days / ±1 hour, Y save | Enter or Space · N or Y · X · PgUp / PgDn · ← / → or Tab; Del twice deletes a task |
-| Calendar | A details · Y today · X sync · Select next event · L1 / R1 month · details card: Left / Right choose, A run, Y set alarm | Enter or Space · T or Home · X · Tab · PgUp / PgDn · arrows; Esc closes the card |
+| Calendar | A details · Y today · X sync · Start new event · L2 Day / Upcoming · Select next event · L1 / R1 month · details card: Left / Right choose (Delete, Show day, Close, Set alarm), A run (Delete twice), Y set alarm | Enter or Space · T or Home · X · N new event · U Day / Upcoming · Tab · PgUp / PgDn · arrows (in Upcoming Up / Down pick, Left / Right back to Day); Esc closes the card |
 | Voice Memos | Y record · A play / pause (stop & save while recording) · X options (pause while recording) · L1 / R1 −5 s / +5 s | Y or R · Enter · X (Space pauses a recording) · ← / →; N rename, Del delete |
 | Paint | A draw · X tools · Y colours · L1 / R1 undo / redo · L2 / R2 zoom · Select file menu · left stick glide | Enter or Space · T · C · Z or Ctrl+Z / Ctrl+Y · - / + (0 fit) · M; [ ] brush, 1–8 tools, G grid, Ctrl+S save, Shift+arrows 8 px |
 | Stopwatch | A start / pause · X lap · Y reset (countdown being set: next preset) · L1 / R1 tab · countdown Left / Right field, Up / Down change | Enter · X · Y · Tab · arrows |
@@ -2470,7 +2483,7 @@ one does is in [Everyday apps](EVERYDAY_APPS.md); these are their keys.
 | Notes, a note | **A** type into the title or the body with the on-screen keyboard · **Up / Down** title ↔ body (and scroll the body) · **L1 / R1** move the note to another folder · **Y** or **Select** menu: Save as file, Open on phone, Delete note · **B** save and back. On the on-screen keyboard the action key is **Next** on the title and **New line** on the body; **Start** or **Y** is Done, and closing it saves | type · Enter or Tab title → body · Ctrl+Up body → title · Ctrl+S save · Ctrl+M or the Menu key: the menu · PgUp / PgDn scroll · Esc save and back |
 | Tasks | **A** done / not done (a repeating task moves to its next date) · **Y** add · **X** the task's (or list's) sheet · **L1 / R1** previous / next list · **Left / Right** lists ↔ tasks · **B** back | Enter or Space · N or Y · X · PgUp / PgDn · Tab; Del twice deletes |
 | Tasks, due picker | **Left / Right** quick pick, ±1 day or ±5 min · **L1 / R1** ±7 days or ±1 hour · **A** use · **Y** save · **B** cancel | arrows · PgUp / PgDn · Enter · Y · Esc |
-| Calendar | D-pad moves the day · **Up** on the first week reaches the month header, then the top bar · **L1 / R1** change month · **Y** today · **X** sync · **Select** next event · **A** (or a click on a row) opens the event's details · in the card **Left / Right** choose Close or Set alarm, **A** runs it, **Y** sets the alarm, **Up / Down** scroll a long description, **B** closes the card · **B** back | arrows · PgUp / PgDn · T or Home · X · Tab · Enter or Space; Esc closes the card |
+| Calendar | D-pad moves the day (in Upcoming **Up / Down** pick an event, **Left / Right** go back to Day) · **Up** on the first week reaches the month header, then the top bar · **L1 / R1** change month · **L2** (or the **Upcoming** / **Day** pill) switches the Day list and the Upcoming list of every event from today on · **Y** today · **X** sync · **Select** next event · **Start** (or the **+** pill) adds an event (the keyboard asks for its title) · **A** (or a click on a row) opens the event's details (on an empty list with no calendar set up, **A** opens Email & calendar settings) · in the card **Left / Right** choose Delete, Show day, Close or Set alarm, **A** runs it (Delete asks first), **Y** sets the alarm, **Up / Down** scroll a long description, **B** closes the card · **B** back | arrows · PgUp / PgDn · T or Home · X · U · Tab · Enter or Space; N adds an event; Esc closes the card |
 | Voice Memos | **Y** record · **A** play / pause the focused memo · **X** options (rename, send to phone, delete, microphone test) · **L1 / R1** or **Left / Right** −5 s / +5 s · **B** stop / back | Y or R · Enter · X · ← / →; N rename, Del delete |
 | Voice Memos, recording | **A** or **B** stop and save · **X** pause / resume | Enter or Esc · Space |
 | Paint | D-pad one pixel (hold to speed up) · left stick glide · **A** draw (held), or a shape's corner · **B** cancel the shape / back · **X** tools · **Y** colours · **L1 / R1** undo / redo · **L2 / R2** zoom · **Select** File (save, wallpaper, game cover) | arrows (Shift: 8 px) · Enter or Space · Esc · T · C · Z or Ctrl+Z / Ctrl+Y · - / + (0 fit) · M; [ ] brush size, 1–8 tools, G grid, Ctrl+S save. A mouse draws with the left button and zooms with the wheel |

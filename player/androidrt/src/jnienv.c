@@ -2385,6 +2385,10 @@ static uint8_t jni_IsInstanceOf(void *env, void *o, void *c) {
     if (!p) return 1; /* null is an instance of every class */
     lock();
     r = isSubclassLocked(p->cls, cls(c));
+    if (getenv("ANDROIDRT_INSTANCE_DEBUG") && p->cls && p->cls->name &&
+        (strstr(p->cls->name, "FragmentManager") || (cls(c) && cls(c)->name && strstr(cls(c)->name, "LifecycleEventObserver"))))
+        fprintf(stderr, "[inst] %s instanceof %s -> %d (ifaces=%d)\n", p->cls->name,
+                cls(c) && cls(c)->name ? cls(c)->name : "?", r, p->cls->nifaces);
     unlock();
     return (uint8_t)r;
 }

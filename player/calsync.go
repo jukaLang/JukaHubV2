@@ -59,6 +59,9 @@ type calEvent struct {
 	URL        string `json:"url,omitempty"`
 	ETag       string `json:"etag,omitempty"`
 	SourceKind string `json:"source_kind,omitempty"`
+	// Repeating marks an instance of a repeating event: its resource on the
+	// server holds the whole series, so a delete removes every occurrence.
+	Repeating bool `json:"repeating,omitempty"`
 }
 
 const (
@@ -699,6 +702,40 @@ func calSyncRev() uint64 { return calSync.rev.Load() }
 
 // calSyncBusy reports a sync in progress (the popover's "Syncing…").
 func calSyncBusy() bool { return calSync.busy.Load() }
+
+// calSyncFailed reports whether the last sync run had a network failure.
+func calSyncFailed() bool {
+	calSync.mu.Lock()
+	defer calSync.mu.Unlock()
+	return calSync.failed
+}
+
+// calSyncEventCreate adds a new event to a calendar src that takes writes and
+// syncs it back. The popover and the Calendar app share it.
+func calSyncEventCreate(src calSource, ev calEvent) {
+	go func() {
+		if _, err := calsyncPushEvent(context.Background(), src, ev); err != nil {
+			ShowToast("Could not add event: "+err.Error(), ToastKindWarning)
+			return
+		}
+		calSyncNow("calendar")
+		ShowToast("Event added", ToastKindInfo)
+	}()
+}
+
+// calSyncEventDelete removes an event from its calendar src on the server and
+// syncs it back.
+func calSyncEventDelete(src calSource, ev calEvent) {
+	ShowToast("Deleting event…", ToastKindInfo)
+	go func() {
+		if err := calsyncDeleteEvent(context.Background(), src, ev); err != nil {
+			ShowToast("Could not delete event: "+err.Error(), ToastKindWarning)
+			return
+		}
+		calSyncNow("calendar")
+		ShowToast("Event deleted", ToastKindInfo)
+	}()
+}
 
 // ── Fetching ──────────────────────────────────────────────────────────────
 

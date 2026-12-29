@@ -40,9 +40,11 @@ type graphEvent struct {
 	Location struct {
 		DisplayName string `json:"displayName"`
 	} `json:"location"`
-	IsAllDay  bool   `json:"isAllDay"`
-	ODataEtag string `json:"@odata.etag"`
-	ChangeKey string `json:"changeKey"`
+	IsAllDay       bool   `json:"isAllDay"`
+	ODataEtag      string `json:"@odata.etag"`
+	ChangeKey      string `json:"changeKey"`
+	Type           string `json:"type"`
+	SeriesMasterID string `json:"seriesMasterId"`
 }
 
 // graphConflictError reports a 412 from Graph: the server's copy changed.
@@ -64,7 +66,7 @@ func calFetchGraph(ctx context.Context, a mailcalAccount, from, to time.Time) (c
 	u := graphCalendarBase + "/events"
 	q := url.Values{}
 	q.Set("$filter", fmt.Sprintf("start/dateTime ge '%s' and end/dateTime le '%s'", from.UTC().Format("2006-01-02T15:04:05Z"), to.UTC().Format("2006-01-02T15:04:05Z")))
-	q.Set("$select", "id,subject,body,start,end,location,isAllDay,@odata.etag")
+	q.Set("$select", "id,subject,body,start,end,location,isAllDay,@odata.etag,type,seriesMasterId")
 	q.Set("$top", "250")
 	u += "?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
@@ -106,6 +108,7 @@ func graphEventToCalEvent(ge graphEvent) calEvent {
 		URL:        graphCalendarBase + "/events/" + ge.ID,
 		ETag:       ge.ODataEtag,
 		SourceKind: "graph",
+		Repeating:  ge.Type == "seriesMaster" || ge.Type == "occurrence" || ge.Type == "exception" || ge.SeriesMasterID != "",
 	}
 	if t, err := time.Parse("2006-01-02T15:04:05.0000000", ge.Start.DateTime); err == nil {
 		ev.Start = t.UTC()

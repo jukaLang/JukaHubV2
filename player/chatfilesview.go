@@ -235,12 +235,36 @@ func handleChatTrayClick(mx, my int32) bool {
 	return false
 }
 
+// chatTrayPreviewSource is the picture shown as a thumbnail in the tray, or
+// "" when the file is not a picture.
+func chatTrayPreviewSource(f ChatFile) string {
+	if chatFileKindOf(f) != chatFileImage {
+		return ""
+	}
+	return chatFileImageSource(f)
+}
+
+// chatTrayHasPicture reports whether any waiting file of tab has a picture to
+// show. The tray then grows so the user can see what will go out.
+func chatTrayHasPicture(tab chatTab) bool {
+	for _, f := range chatStagedFiles(tab) {
+		if chatTrayPreviewSource(f) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // chatTrayHeight is the room the tray takes above the composer.
-func chatTrayHeight(font *ttf.Font) int32 {
+func chatTrayHeight(font *ttf.Font, tab chatTab) int32 {
 	if font == nil {
 		return 0
 	}
-	return int32(font.Height()) + chatPx(18)
+	h := int32(font.Height()) + chatPx(18)
+	if chatTrayHasPicture(tab) && h < chatPx(64) {
+		h = chatPx(64)
+	}
+	return h
 }
 
 // chatNameLabelKey is one cut-to-fit file name.
@@ -295,17 +319,42 @@ func chatDrawTray(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 	if chatTrayFocus >= len(files) {
 		chatTrayFocus = len(files) - 1
 	}
-	h := rect.H
+	rowH := rect.H
 	gap := chatPx(8)
 	pad := chatPx(12)
 	icon := chatPx(18)
 	cross := chatPx(14)
 	maxName := chatPx(200)
+	baseH := int32(font.Height()) + chatPx(18)
+	if baseH > rowH {
+		baseH = rowH
+	}
+	thumbPad := chatPx(5)
+	// chipHeight is the height of one chip: pictures use the full tray so
+	// their thumbnail is easy to see, other files keep the small pill.
+	chipHeight := func(f ChatFile) int32 {
+		if chatTrayPreviewSource(f) != "" {
+			return rowH
+		}
+		return baseH
+	}
+	// leftWidth is the room a chip gives its icon or picture thumbnail.
+	leftWidth := func(f ChatFile, h int32) int32 {
+		if chatTrayPreviewSource(f) != "" {
+			th := h - 2*thumbPad
+			if th < 0 {
+				th = 0
+			}
+			return th * 16 / 9
+		}
+		return icon
+	}
 	widths := chatTrayWidths[:0]
 	for _, f := range files {
 		nw, _ := measureText(font, chatNameLabel(font, f.Name, maxName))
 		sw, _ := measureText(font, chatSizeText(f.Size))
-		widths = append(widths, pad+icon+chatPx(8)+nw+chatPx(8)+sw+chatPx(10)+cross+pad)
+		h := chipHeight(f)
+		widths = append(widths, pad+leftWidth(f, h)+chatPx(8)+nw+chatPx(8)+sw+chatPx(10)+cross+pad)
 	}
 	chatTrayWidths = widths
 	focus := -1
@@ -338,7 +387,8 @@ func chatDrawTray(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 			break
 		}
 		f := files[i]
-		r := sdl.Rect{X: x, Y: rect.Y, W: w, H: h}
+		h := chipHeight(f)
+		r := sdl.Rect{X: x, Y: rect.Y + (rowH-h)/2, W: w, H: h}
 		focused := i == focus
 		if focused {
 			drawGlassFocusGlow(renderer, r)
@@ -354,8 +404,31 @@ func chatDrawTray(renderer *sdl.Renderer, config *Config, font *ttf.Font, rect s
 			chatStrokeRound(renderer, r, h/2, glassA(30))
 		}
 		ix := r.X + pad
-		DrawHomeIcon(renderer, chatFileIcon(f), sdl.Rect{X: ix, Y: r.Y + (h-icon)/2, W: icon, H: icon}, false)
-		tx := ix + icon + chatPx(8)
+		lw := leftWidth(f, h)
+		src := chatTrayPreviewSource(f)
+		if src != "" {
+			box := sdl.Rect{X: ix, Y: r.Y + (h-lw*9/16)/2, W: lw, H: lw * 9 / 16}
+			chatFillRound(renderer, box, chatPx(8), glassA(18))
+			tex := getChatImageTexture(renderer, src)
+			if tex == nil {
+				iconH := box.H / 2
+				DrawHomeIcon(renderer, "image", sdl.Rect{X: box.X + (box.W-iconH)/2, Y: box.Y + (box.H-iconH)/2, W: iconH, H: iconH}, false)
+			} else {
+				dw, dh := box.W, box.H
+				if _, _, tw, th, err := tex.Query(); err == nil && tw > 0 && th > 0 {
+					dh = box.W * th / tw
+					if dh > box.H {
+						dh = box.H
+						dw = box.H * tw / th
+					}
+				}
+				chatDstRect = sdl.Rect{X: box.X + (box.W-dw)/2, Y: box.Y + (box.H-dh)/2, W: dw, H: dh}
+				_ = renderer.Copy(tex, nil, &chatDstRect)
+			}
+		} else {
+			DrawHomeIcon(renderer, chatFileIcon(f), sdl.Rect{X: ix, Y: r.Y + (h-icon)/2, W: icon, H: icon}, false)
+		}
+		tx := ix + lw + chatPx(8)
 		nw := chatTextCentered(renderer, config, font, chatNameLabel(font, f.Name, maxName), ColorTextPrimary(), tx, r)
 		chatTextCentered(renderer, config, font, chatSizeText(f.Size), ColorTextTertiary(), tx+nw+chatPx(8), r)
 		rm := sdl.Rect{X: r.X + r.W - pad - cross, Y: r.Y + (h-cross)/2, W: cross, H: cross}

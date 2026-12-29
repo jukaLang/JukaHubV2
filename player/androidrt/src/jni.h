@@ -290,6 +290,7 @@ void apak_jniFinish(void);                  /* Activity.finish(): end the run */
  * tier's onCreate/onStart/onResume reach that class. One screen runs at a time
  * (there is no back stack); 0 on success. */
 int apak_jniSetActivityClass(const char *clsName);
+void apak_jniActivityLifecycle(const char *method, int withBundle);
 /* The new screen gets its own Window, WindowManager and decor view objects (the
  * ones the previous screen set its own delegate into are dropped). */
 void apak_jniResetActivityWindow(void);

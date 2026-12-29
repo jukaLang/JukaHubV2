@@ -1398,8 +1398,8 @@ int main(int argc, char **argv) {
                 memset(&a, 0, sizeof a); a[0].i = 1; a[1].i = 0;
                 memset(&r, 0, sizeof r);
                 call(ta, "getColor", "(II)I", a, &r);
-                check(r.i == (int32_t)0xff8a8a8au,
-                      "a framework color reference resolves to the fallback color", NULL);
+                check(r.i == (int32_t)0xffffffffu,
+                      "a framework color reference resolves to android.R.color.white", NULL);
                 memset(&a, 0, sizeof a); a[0].i = 1;
                 memset(&r, 0, sizeof r);
                 call(ta, "getColorStateList", "(I)Landroid/content/res/ColorStateList;", a, &r);
