@@ -1480,8 +1480,10 @@ emulators → In-game indicators) puts JukaHub's `bin/libjukaosd.so` in
 `LD_PRELOAD` (with `JUKAHUB_OSD` naming its file in `/tmp`) for RetroArch and
 PPSSPP games the library starts, on a handheld only. The hook draws volume,
 brightness, low-battery and (with `notifWhilePlaying` `"over"`) notification
-cards over the game's frames. Without the library the switch says it comes with
-the next package.
+cards over the game's frames. Even with the switch off, the hook draws a large
+launch hint over each RetroArch or PPSSPP game for 8 seconds: **Hold Select +
+L2** opens the JukaHub menu and **Press Select + R2** opens JukaHub AI. Without
+the library the switch says it comes with the next package.
 
 ### Glass and screen vision (`glassStyle`, `jukaSeesScreen`)
 

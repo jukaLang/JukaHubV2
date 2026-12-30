@@ -619,11 +619,11 @@ could not look, a hold within a minute of JukaHub's own PPSSPP starting
 still switches PSP games to the firmware's PPSSPP for the next game;
 choosing JukaHub's PPSSPP on the PSP tile switches back.
 
-In a PSP game, **Menu** also opens PPSSPP's own pause menu, whose **Exit**
-comes back to JukaHub. JukaHub's PPSSPP 2.0 build leaves the Menu button to
-its launcher and opens its pause menu on SIGUSR2: in a game, JukaHub sends
-that when Menu goes down (the 1.20.3 builds read Menu through `controls.ini`,
-as before).
+In a PSP game, **Menu** opens JukaHub's in-game menu, not PPSSPP's own pause
+menu: PPSSPP's controls no longer map SDL's Guide button (Menu) to Pause
+(`10-4` is removed from `controls.ini` if an older JukaHub or the firmware
+wrote it), and JukaHub does not send its PPSSPP 2.0 build the SIGUSR2 pause
+signal.
 
 #### In-game menu (hold Select + L2)
 
@@ -663,8 +663,15 @@ takes the pad (an emulator hotkey on Select + L2 still fires), the game
 resumes by itself after three minutes (while a video plays in the Video overlay
 mini-window, the cap waits and counts again from when it ends, closes or is
 paused), and a ringing alarm takes over. Save
-states are the emulator's own (RetroArch's menu on Menu); quitting keeps what
-the game itself saved. Holding Select + L2 over the assistant switches to the
+states are the emulator's own; quitting keeps what the game itself saved.
+
+In RetroArch games and standalone emulators started from JukaHub, a tap of
+**Menu** in a game opens this in-game menu. For JukaHub's RetroArch launches
+the pad's Menu button is unbound from RetroArch's own menu toggle (the Home
+key's *RetroArch menu* choice still opens RetroArch's menu when the handheld
+has that key), and PPSSPP's controls no longer bind Menu to its pause menu.
+Holding **Menu** in a game still does what **Settings → Controls → Hold Menu in
+a game** says (screenshot, game switcher or nothing). Holding Select + L2 over the assistant switches to the
 menu. **Up/Down** moves through all six save slots, changing page after slot
 three. **A** saves or loads the highlighted slot; saving over an occupied slot
 asks for a second **A**.

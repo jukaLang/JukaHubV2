@@ -799,10 +799,11 @@ func pmWordEnd(s string, i int) bool {
 }
 
 // pmPatchLauncher makes PortMaster's launcher run without TRIMUI_EX: a line
-// that sources ex_config runs only when the file exists, and, with python
-// set, TRIMUI_EX's python3 path (the whole word only) becomes python. Lines
-// with quotes, command substitution, a trailing `&` or a continuation in the
-// command are left alone. Pure.
+// that sources ex_config runs only when the file exists; the autoinstall
+// folder under $directory gets the leading slash its TrimUI value lacks
+// ("mnt/SDCARD/Data"); and, with python set, TRIMUI_EX's python3 path (the
+// whole word only) becomes python. Lines with quotes, command substitution, a
+// trailing `&` or a continuation in the command are left alone. Pure.
 func pmPatchLauncher(src []byte, python string) ([]byte, bool) {
 	lines := strings.SplitAfter(string(src), "\n")
 	changed := false
@@ -829,6 +830,11 @@ func pmPatchLauncher(src []byte, python string) ([]byte, bool) {
 				continue
 			}
 			lines[i] = indent + `if [ -f "` + file + `" ]; then ` + cmd + "; fi" + ending
+			changed = true
+			continue
+		}
+		if strings.Contains(body, `"$directory/ports/autoinstall"`) {
+			lines[i] = strings.Replace(body, `"$directory/ports/autoinstall"`, `"/$directory/ports/autoinstall"`, 1) + ending
 			changed = true
 			continue
 		}

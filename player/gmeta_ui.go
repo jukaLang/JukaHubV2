@@ -520,6 +520,8 @@ func gmetaRefresh() {
 	}
 	if !IsOnline() {
 		ShowToast(offlinePlainNotice, ToastKindWarning)
+	} else {
+		gameDescriptionsRefresh()
 	}
 	for path, tex := range gmetaUI.thumbs {
 		if tex != nil {
@@ -659,7 +661,9 @@ func gmetaCycleRating() {
 	ShowToast("Rated "+strconv.Itoa(gmetaUI.rec.Rating)+" of 5", ToastKindInfo)
 }
 
-// gmetaEditText opens the keyboard for the description or the notes.
+// gmetaEditText opens the keyboard for the description or the notes. A
+// description is shared: it is saved locally and sent to Supabase
+// (game_descriptions.go), and the shared copy another user edited shows here.
 func gmetaEditText(notes bool) {
 	g := gmetaUI.game
 	gen := gmetaUI.gen
@@ -669,18 +673,30 @@ func gmetaEditText(notes bool) {
 	}
 	PlayActivateSound()
 	tbxOpenPrompt(title, placeholder, seed, func(text string) {
+		stamp := ""
+		if !notes {
+			stamp = gameDescriptionStamp()
+		}
 		stored := gmetaUpdate(g.System, g.Title, func(r *gmetaRecord) {
 			if notes {
 				r.Notes = text
 			} else {
 				r.Description = text
+				r.DescriptionAt = stamp
 			}
 		})
 		if gmetaUI.open && gmetaUI.gen == gen {
 			gmetaUI.rec = stored
 		}
+		if !notes {
+			gameDescriptionSubmit(g, stored.Description, stored.DescriptionAt)
+		}
 		if text == "" {
 			ShowToast(title+" cleared", ToastKindInfo)
+			return
+		}
+		if !notes && gameStatsSupabaseEnabled.Load() {
+			ShowToast(title+" saved · shared on Jukahub", ToastKindSuccess)
 			return
 		}
 		ShowToast(title+" saved", ToastKindSuccess)

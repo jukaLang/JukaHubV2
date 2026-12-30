@@ -13,19 +13,17 @@ import (
 
 // ppssppTrimuiButtons is the pad half of controls.ini for the TrimUI pad as
 // PPSSPP's SDL front end reports it (device 10 = the first game controller).
-// Pause is 10-4: SDL's Guide button — the handheld's Menu key — arrives as
-// NKCODE_BACK (4), so Menu opens PPSSPP's pause menu, whose Exit comes back to
-// JukaHub (--pause-menu-exit). It was 10-109 (KEYCODE_BUTTON_SELECT), a code
-// the SDL front end never sends, so nothing on the pad paused the game or left
-// it (Juka, 2026-11-15: "the screen went black and I had to restart"). The
-// 1.20.3 builds read it; JukaHub's PPSSPP 2.0 build is compiled with
-// HANDHELD_SIGNALS, leaves the Guide button to the OS and opens its pause menu
-// on SIGUSR2, which JukaHub sends when Menu goes down (ppsspp_menu_signal.go).
+// Pause is left out: SDL's Guide button — the handheld's Menu key — arrives as
+// NKCODE_BACK (4), so Pause = 10-4 made Menu open PPSSPP's own pause menu.
+// JukaHub's in-game menu owns Menu in a game now, so ppssppStripGuidePause
+// removes 10-4 from Pause on every launch (ppsspp_menu_signal.go's SIGUSR2 is
+// no longer sent either). It was 10-109 (KEYCODE_BUTTON_SELECT) in older
+// JukaHub builds, a code the SDL front end never sends; a dead mapping left
+// in a player's controls.ini is harmless.
 var ppssppTrimuiButtons = [...]struct{ key, mapping string }{
 	{"Up", "10-19"}, {"Down", "10-20"}, {"Left", "10-21"}, {"Right", "10-22"},
 	{"Circle", "10-190"}, {"Cross", "10-189"}, {"Square", "10-191"}, {"Triangle", "10-188"},
 	{"Start", "10-197"}, {"Select", "10-196"}, {"L", "10-193"}, {"R", "10-192"},
-	{"Pause", "10-4"},
 	{"An.Up", "10-4003"}, {"An.Down", "10-4002"}, {"An.Left", "10-4001"}, {"An.Right", "10-4000"},
 }
 
@@ -49,14 +47,55 @@ func ppssppHasMapping(value, mapping string) bool {
 }
 
 // ppssppNeedsPadMapping reports whether a button's value lacks its TrimUI pad
-// mapping: no pad code at all, or — for Pause — the dead 10-109 an older
-// JukaHub wrote without the Menu key beside it. A player who maps Pause to
-// another pad button in PPSSPP keeps that.
+// mapping: no pad code at all. A player who maps a button to another pad
+// button in PPSSPP keeps that.
 func ppssppNeedsPadMapping(key, value, mapping string) bool {
-	if key == "Pause" && ppssppHasMapping(value, "10-109") {
-		return !ppssppHasMapping(value, mapping)
+	if key == "Pause" {
+		return false
 	}
 	return !strings.Contains(value, "10-")
+}
+
+// ppssppStripGuidePause removes Guide/Menu (10-4) from Pause in controls.ini:
+// Menu opens JukaHub's in-game menu now, not PPSSPP's pause menu. Other keys
+// Pause has stay; an empty Pause line is removed so PPSSPP's own default is
+// left.
+func ppssppStripGuidePause(lines []string) ([]string, bool) {
+	value, ok := ppssppINIValue(lines, "ControlMapping", "Pause")
+	if !ok || !ppssppHasMapping(value, "10-4") {
+		return lines, false
+	}
+	var kept []string
+	for _, part := range strings.Split(value, ",") {
+		p := strings.TrimSpace(part)
+		if p == "" || p == "10-4" {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if len(kept) == 0 {
+		return ppssppRemoveSectionKey(lines, "ControlMapping", "Pause"), true
+	}
+	return ppssppSetSectionValue(lines, "ControlMapping", "Pause", strings.Join(kept, ",")), true
+}
+
+// ppssppRemoveSectionKey drops every key line of keyName in sectionName.
+func ppssppRemoveSectionKey(lines []string, sectionName, keyName string) []string {
+	out := make([]string, 0, len(lines))
+	section := ""
+	for _, line := range lines {
+		name, key, _, header := iniSectionKey(line)
+		if header {
+			section = name
+			out = append(out, line)
+			continue
+		}
+		if strings.EqualFold(section, sectionName) && key != "" && strings.EqualFold(key, keyName) {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // ppssppINIValue reads one key from a named section. A false result means the
@@ -233,6 +272,7 @@ func ppssppPrepareHome(sys, platform string, fork bool) {
 		return
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	lines, stripped := ppssppStripGuidePause(lines)
 	// Keep every existing mapping. Fill any PSP button that has no TrimUI pad
 	// code, including a keyboard-only or partly mapped older HOME.
 	var missing []struct{ key, mapping string }
@@ -241,10 +281,11 @@ func ppssppPrepareHome(sys, platform string, fork bool) {
 			missing = append(missing, button)
 		}
 	}
-	if len(missing) == 0 {
+	if len(missing) == 0 && !stripped {
 		return
 	}
 	if err := writePPSSPPControls(controls, func(lines []string) []string {
+		lines, _ = ppssppStripGuidePause(lines)
 		for _, button := range missing {
 			value, _ := ppssppINIValue(lines, "ControlMapping", button.key)
 			if value != "" {

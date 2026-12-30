@@ -503,7 +503,7 @@ func vkStripBaseMode() vkStripMode {
 		}
 		return vkStripTermTokens
 	case vkTargetWiFi, vkTargetPSRemote, vkTargetMemory, vkTargetUnit,
-		vkTargetRA, vkTargetMusic, vkTargetGameArgs, vkTargetToolArgs, vkTargetGroqKey, bootLockVKTarget,
+		vkTargetRA, vkTargetMusic, vkTargetGameArgs, vkTargetGameNotes, vkTargetToolArgs, vkTargetGroqKey, bootLockVKTarget,
 		feArchivePassVKTarget, homebrewKeyVKTarget, nasPassVKTarget, raachPassVKTarget, tailscaleKeyVKTarget,
 		screenScraperPassVKTarget:
 		return vkStripHidden

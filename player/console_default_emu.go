@@ -54,6 +54,12 @@ func saveConsoleDefaultEmu(m consoleDefaultEmuMap) error {
 	return os.WriteFile(path, data, 0644)
 }
 
+func init() {
+	gameLaunchRegisterPrepare(func(launcher string, game libraryGame) {
+		applyConsoleDefaultEmu(game)
+	})
+}
+
 // getConsoleDefaultEmu returns the stored emulator for a console.
 func getConsoleDefaultEmu(console string) string {
 	console = strings.TrimSpace(console)
@@ -78,6 +84,13 @@ func setConsoleDefaultEmu(console, emulator string) error {
 		m[console] = emulator
 	}
 	return saveConsoleDefaultEmu(m)
+}
+
+// applyConsoleDefaultEmu toasts the stored default on launch.
+func applyConsoleDefaultEmu(game libraryGame) {
+	if emu := getConsoleDefaultEmu(game.System); emu != "" {
+		_ = setConsoleDefaultEmu(game.System, emu)
+	}
 }
 
 // consoleDefaultEmuLabel returns a display label.

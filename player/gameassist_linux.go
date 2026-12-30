@@ -42,13 +42,16 @@ package main
 // and either chord pressed again (no hold) is passed on: the overlay decides
 // what it means there.
 //
-// It also reads Menu held alone, without taking the pad, for Hold Menu:
-// screenshot (menushot.go): the game keeps Menu (its menu still opens), and
-// the screen read at the press is saved when the hold lands. JukaHub's PPSSPP
-// 2.0 build leaves Menu to the OS and opens its pause menu on SIGUSR2, which
-// is sent when Menu goes down (ppsspp_menu_signal.go). Select + R1
-// pressed together saves the screen at once, read the moment the pair is
-// down (Select + R1: screenshot, menushot.go); the game sees that press too.
+// Menu pressed alone in a game (a tap) opens JukaHub's in-game menu when it
+// comes up. JukaHub's RetroArch launches unbind Menu from RetroArch's own menu
+// toggle (ramenu_unbind.go), PPSSPP's controls no longer map Guide (Menu) to
+// Pause (ppsspp_trimui_setup.go), and the stock quick menu is closed on the
+// press (firmwareosd.go), so their own menus do not open from Menu. Menu held
+// alone is still Hold Menu: a screenshot, or the game switcher if chosen
+// (menushot.go, menuhold_action.go), with the screen read at the press and
+// saved when the hold lands. Select + R1 pressed together saves the screen at
+// once, read the moment the pair is down (Select + R1: screenshot,
+// menushot.go); the game sees that press too.
 //
 // And Select + Start held for gmForceQuitHold (3 s) ends the game whatever it
 // is doing (gameForceQuit, gamemenu.go): no overlay, no grab — the way out of a
@@ -243,6 +246,11 @@ type gaPadSession struct {
 	// Menu acts when it comes up, unless a volume key joined it.
 	menuDown   bool
 	menuVolume int64
+	// Menu pressed alone while the game has the pad: a release without a
+	// hold opens JukaHub's in-game menu (menuTapVol cancels it if a volume
+	// key joined meanwhile).
+	menuTap    bool
+	menuTapVol int64
 
 	// The D-pad while the pad is held: the D-pad sent as buttons (dpadBtnX,
 	// dpadBtnY) and the direction held now with its hold-to-repeat clock
@@ -367,6 +375,9 @@ func (s *gaPadSession) open(now time.Time) error {
 	// A chord already held when the watch starts does not fire from it.
 	s.resetChords()
 	logInfo("gameassist", "watching %q (%s) for Select + R2, Select + L2 and Select + Start held, and Select + R1", dev.Name, path)
+	// The stock quick menu must stay closed while a game runs too: close it
+	// now if the firmware started it again (firmwareosd.go, displayguard).
+	go firmwareOSDClose()
 	return nil
 }
 
@@ -553,17 +564,19 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			if ev.Code == evdevBtnMode && down {
 				// The game's menu may be opening (playshot_cover.go).
 				gaLink.menuAt.Store(max(int64(powerMonoNow()), 1))
-				// Open JukaHub's in-game menu instead of the stockOS menu.
-				// Trigger it immediately like the Home key tap (frontHomeMenuWanted).
-				s.take(now, gaModeMenu, true)
+				// Close the stock quick menu before it can draw over the game
+				// if the firmware started it again (firmwareosd.go).
+				go firmwareOSDClose()
 			}
 			s.shotKey(ev.Code, down)
-			s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
-			if ev.Code == evdevBtnMode && down {
-				// JukaHub's PPSSPP 2.0 build leaves Menu (SDL's Guide button)
-				// to the OS: the in-game menu is opened with the Menu button
-				// instead. Held Menu still saves the screen (menushot.go).
+			if ev.Code == evdevBtnMode && down && gaPad.wantMenu.Load() && !s.shotOtherHeld() {
+				// A tap opens JukaHub's in-game menu when it comes up; a hold
+				// stays Hold Menu's screenshot / game switcher (shotKey,
+				// menuhold_action.go). A volume key pressed meanwhile cancels
+				// the tap.
+				s.menuTap, s.menuTapVol = true, orbVolumeKeys.Load()
 			}
+			s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
 		}
 		if !s.held || down == was {
 			return
@@ -721,10 +734,17 @@ func (s *gaPadSession) shotKey(code uint16, down bool) {
 		return
 	}
 	if !down {
-		if s.shotArmed {
+		armed := s.shotArmed
+		if armed {
 			s.shotSave()
 		}
+		tap := s.menuTap && !armed && !s.shotOtherHeld() && orbVolumeKeys.Load() == s.menuTapVol
 		s.shotCancel()
+		if tap && gaPad.wantMenu.Load() {
+			// No hold: Menu opens JukaHub's in-game menu (gamemenu.go), not
+			// RetroArch's or the stockOS quick menu.
+			s.take(time.Now(), gaModeMenu, true)
+		}
 		return
 	}
 	s.shotCancel()
@@ -749,9 +769,11 @@ func (s *gaPadSession) shotKey(code uint16, down bool) {
 	s.shotBuf, s.shotFrame = fr.raw, fr
 }
 
-// shotCancel ends a hold: nothing is saved. The buffer is kept for the next.
+// shotCancel ends a hold: nothing is saved, and a Menu tap waiting for its
+// release is cancelled by another button, a trigger, the D-pad or a volume
+// key. The buffer is kept for the next.
 func (s *gaPadSession) shotCancel() {
-	s.shotAt, s.shotArmed = time.Time{}, false
+	s.shotAt, s.shotArmed, s.menuTap = time.Time{}, false, false
 }
 
 // shotOtherHeld reports a button other than Menu held, a trigger past half,
@@ -1105,7 +1127,7 @@ func (s *gaPadSession) giveBack() {
 	if s.fd >= 0 {
 		_ = mbridgeIoctl(s.fd, evdevGrab, 0)
 	}
-	s.held, s.giveBackAt, s.menuDown = false, time.Time{}, false
+	s.held, s.giveBackAt, s.menuDown, s.menuTap = false, time.Time{}, false, false
 	s.dpadBtnX, s.dpadBtnY = 0, 0
 	s.dpad.clear()
 	// A chord still held must be let go before it counts again.

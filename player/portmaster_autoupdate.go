@@ -71,8 +71,7 @@ func pmAutoTarget() string { return filepath.Join(portMasterSDRoot, "Apps", "Por
 // pmAutoManaged reports a PortMaster that is the TrimUI app: launch.sh in
 // Apps/PortMaster and control.txt in its PortMaster folder.
 func pmAutoManaged() bool {
-	t := pmAutoTarget()
-	return regularFile(filepath.Join(t, "launch.sh")) && regularFile(filepath.Join(t, "PortMaster", "control.txt"))
+	return portMasterFolderComplete(pmAutoTarget())
 }
 
 // pmAutoLocalVersion is the first line of the TrimUI app's version file, or "".
@@ -90,14 +89,19 @@ func pmVersionIn(dir string) string {
 	return strings.TrimSpace(line)
 }
 
-// pmAutoWanted reports a card with installed ports and no PortMaster at all
-// (nor a half one in Apps/PortMaster, which Repair mends on a press).
+// pmAutoWanted reports a card with installed ports and no PortMaster at all,
+// or a half-installed Apps/PortMaster folder, which an install mends in place.
 func pmAutoWanted() bool {
-	if portMasterLauncher(portMasterSDRoot) != "" || portRealControlFolder() != "" {
+	if portMasterLauncher(portMasterSDRoot) != "" {
 		return false
 	}
+	targetControl := filepath.Join(pmAutoTarget(), "PortMaster")
+	if control := portRealControlFolder(); control != "" &&
+		!strings.EqualFold(filepath.Clean(control), filepath.Clean(targetControl)) {
+		return false // a PortMaster another firmware keeps elsewhere
+	}
 	if _, err := os.Lstat(pmAutoTarget()); err == nil {
-		return false
+		return true
 	}
 	dirs, _ := pnCountRoots(portRoots(portMasterSDRoot))
 	for _, n := range dirs {
@@ -257,12 +261,15 @@ func pmAutoInstallOnOpen() {
 		return
 	}
 	// A PortMaster a firmware keeps elsewhere counts too: a second copy in
-	// Apps/PortMaster would take over from it and its runtimes.
-	if portMasterLauncher(portMasterSDRoot) != "" || portRealControlFolder() != "" || portMasterInstalling() || installBarActive() {
+	// Apps/PortMaster would take over from it and its runtimes. An incomplete
+	// copy in Apps/PortMaster is mended rather than skipped.
+	if portMasterLauncher(portMasterSDRoot) != "" || portMasterInstalling() || installBarActive() {
 		return
 	}
-	if _, err := os.Lstat(pmAutoTarget()); err == nil {
-		return // a half PortMaster: Repair on its row mends it
+	targetControl := filepath.Join(pmAutoTarget(), "PortMaster")
+	if control := portRealControlFolder(); control != "" &&
+		!strings.EqualFold(filepath.Clean(control), filepath.Clean(targetControl)) {
+		return
 	}
 	pmAutoInstallTried = true
 	if err := startPortMasterInstall(); err != nil {

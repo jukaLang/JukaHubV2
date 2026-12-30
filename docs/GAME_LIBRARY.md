@@ -554,8 +554,11 @@ The numbers are counted from the files on the card, not from the download
 attempts: a cover that exists is counted whatever put it there, including one
 copied from a PC or a scraper. Deleting a cover lowers the figure again.
 The library can also look up genre, developer, release year and player count
-from libretro-database's separate DAT files. Descriptions and notes are yours to
-write; manuals and screenshots are not fetched.
+from libretro-database's separate DAT files. Descriptions are shared with other
+Jukahub users: **Description** on the game page edits the shared copy, it is
+saved in Supabase, and another person's newer edit replaces it when the page
+opens online. Notes stay on this device; manuals and screenshots are not
+fetched.
 
 ## Audit against No-Intro and Redump DATs
 

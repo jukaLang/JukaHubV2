@@ -74,6 +74,7 @@ const (
 	vkTargetVideoDomain     // Entertainment → Other Videos: remember a domain
 	vkTargetVideoSearch     // Entertainment → Other Videos: search a video site
 	vkTargetGameArgs        // game library: extra launch arguments for one game
+	vkTargetGameNotes       // game library: notes for one game
 	vkTargetGameTitle       // game library: display title for one game
 	vkTargetToolArgs        // toolbox: arguments for the highlighted tool
 	vkTargetPodcast         // podcasts panel: an RSS feed URL to subscribe to
@@ -371,7 +372,7 @@ func vkActionLabel() string {
 			return "Next"
 		}
 		return "Save"
-	case vkTargetName, vkTargetPlaylist, vkTargetRA, vkTargetRommServer, vkTargetGameArgs, vkTargetGameTitle,
+	case vkTargetName, vkTargetPlaylist, vkTargetRA, vkTargetRommServer, vkTargetGameArgs, vkTargetGameNotes, vkTargetGameTitle,
 		vkTargetPodcast, vkTargetDownloads, vkTargetOtherVideos, vkTargetFiles, vkTargetGroqKey, vkTargetBrowserURL, homeTabsNameVKTarget,
 		artworkAliasVKTarget, homebrewKeyVKTarget, nasPassVKTarget, tailscaleKeyVKTarget:
 		return "Save"
@@ -936,6 +937,8 @@ func vkCurrentText() string {
 		return downloadLinkInput
 	case vkTargetGameArgs:
 		return gameArgsBuffer
+	case vkTargetGameNotes:
+		return gameNotesBuffer
 	case vkTargetGameTitle:
 		return vkGameTitleBuffer
 	case vkTargetToolArgs:
@@ -1129,6 +1132,9 @@ func vkSetText(text string, config *Config) {
 	case vkTargetGameArgs:
 		// Edited in its own buffer; the game's options change only on submit.
 		gameArgsBuffer = text
+	case vkTargetGameNotes:
+		// Edited in its own buffer; the game's notes change only on submit.
+		gameNotesBuffer = text
 	case vkTargetGameTitle:
 		// Only the library label changes, and only when the field is submitted.
 		vkGameTitleBuffer = text
@@ -1415,6 +1421,8 @@ func vkTitle() string {
 		return "SEARCH VIDEO SITE"
 	case vkTargetGameArgs:
 		return "LAUNCH ARGUMENTS"
+	case vkTargetGameNotes:
+		return "GAME NOTES"
 	case vkTargetGameTitle:
 		return "GAME TITLE"
 	case vkTargetToolArgs:
@@ -2131,6 +2139,23 @@ func vkOpenGameArgs() {
 	vkLayoutSig = ""
 	keyboardPosY, keyboardPosX = 0, 0
 	gameArgsBuffer = gameOptsUI.opts.Args
+	virtualKeyboardActive = true
+	vkAnimStart = sdl.GetTicks64()
+	sdl.StartTextInput()
+	vkEnsureLayout()
+}
+
+// vkOpenGameNotes opens the keyboard for the notes of the game highlighted in
+// the options sheet. The saved value seeds the field so a note can be
+// corrected instead of retyped.
+func vkOpenGameNotes() {
+	chatInputActive = false
+	unitInputActive = false
+	vkTarget = vkTargetGameNotes
+	vkLayer = vkLayerLetters
+	vkLayoutSig = ""
+	keyboardPosY, keyboardPosX = 0, 0
+	gameNotesBuffer = getGameNote(gameOptsUI.game.Path)
 	virtualKeyboardActive = true
 	vkAnimStart = sdl.GetTicks64()
 	sdl.StartTextInput()
@@ -3123,6 +3148,11 @@ func vkSubmit(config *Config, askAI bool) {
 		// row and the game's record; the next launch picks it up.
 		vkCloseKeyboard()
 		applyGameArgs()
+	case vkTargetGameNotes:
+		// The sheet stays open behind the keyboard, so saving just updates the
+		// game's notes; the next launch picks them up.
+		vkCloseKeyboard()
+		applyGameNotes()
 	case vkTargetGameTitle:
 		// Rename only the library label; the ROM file and its metadata keys keep
 		// their names. Closing first clears the keyboard buffer.

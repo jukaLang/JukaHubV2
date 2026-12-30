@@ -75,10 +75,26 @@ func themeSunriseActiveTheme(config *Config, now time.Time) string {
 	return themeSunsetName(config)
 }
 
+// applyThemeSunrise toasts the scheduled theme on launch.
+func applyThemeSunrise(game libraryGame) {
+	if appConfig == nil {
+		return
+	}
+	if name := themeSunriseActiveTheme(appConfig, time.Now()); name != "" {
+		ShowToast("Theme: "+name, ToastKindInfo)
+	}
+}
+
 // themeSunriseToast returns a toast message.
 func themeSunriseToast(name string) string {
 	if name == "" {
 		return "Theme schedule: no theme set"
 	}
 	return fmt.Sprintf("Theme scheduled: %s", name)
+}
+
+func init() {
+	gameLaunchRegisterPrepare(func(launcher string, game libraryGame) {
+		applyThemeSunrise(game)
+	})
 }

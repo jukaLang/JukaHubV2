@@ -46,6 +46,7 @@ const (
 	gameOptionsRowVideo
 	gameOptionsRowSpeed
 	gameOptionsRowArgs
+	gameOptionsRowNotes
 	gameOptionsRowOpenIn
 	gameOptionsRowCheats
 	gameOptionsRowButtons // racontrols_ui.go
@@ -143,6 +144,7 @@ var gameOptsUI struct {
 // gameArgsBuffer is what the on-screen keyboard edits for the arguments row.
 // It is separate from gameOptsUI.opts so a dismissed keyboard changes nothing.
 var gameArgsBuffer string
+var gameNotesBuffer string
 
 // gameOptionsMapButtonIndex is the RetroPad button a map row edits, or -1.
 func gameOptionsMapButtonIndex(row int) int {
@@ -199,6 +201,8 @@ func gameOptionsRowName(row int) string {
 		return "Shader speed"
 	case gameOptionsRowArgs:
 		return "Extra arguments"
+	case gameOptionsRowNotes:
+		return "Notes"
 	case gameOptionsRowOpenIn:
 		return "Open in…"
 	case gameOptionsRowCheats:
@@ -317,6 +321,8 @@ func gameOptionsRowHint(row int) string {
 		return detail
 	case gameOptionsRowArgs:
 		return "Added after the ROM path, for launchers that read options"
+	case gameOptionsRowNotes:
+		return "A note shown when this game starts"
 	case gameOptionsRowOpenIn:
 		return "Hand this game to its tool: profile, compatibility or emulator"
 	case gameOptionsRowCheats:
@@ -454,6 +460,12 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 			return "None"
 		}
 		return strings.TrimSpace(opts.Args)
+	case gameOptionsRowNotes:
+		if n := strings.TrimSpace(getGameNote(gameOptsUI.game.Path)); n == "" {
+			return "None"
+		} else {
+			return n
+		}
 	case gameOptionsRowOpenIn:
 		return "→"
 	case gameOptionsRowCheats:
@@ -1056,6 +1068,8 @@ func activateGameOptionsRow() {
 		adjustGameOptions(1)
 	case gameOptionsRowArgs:
 		vkOpenGameArgs()
+	case gameOptionsRowNotes:
+		vkOpenGameNotes()
 	case gameOptionsRowSpeed:
 		label, detail := shaderSpeedLabel(gameOptsUI.game.Path, videoFilterForGame(gameOptsUI.game.Path))
 		ShowToast("Shader speed: "+label+" · "+detail, ToastKindInfo)
@@ -1150,6 +1164,22 @@ func applyGameArgs() {
 		return
 	}
 	ShowToast("Arguments saved for "+gameOptsUI.game.Title, ToastKindSuccess)
+}
+
+// applyGameNotes commits the keyboard buffer to the highlighted game's notes.
+func applyGameNotes() {
+	if !gameOptsUI.open {
+		return
+	}
+	if err := setGameNote(gameOptsUI.game.Path, gameNotesBuffer); err != nil {
+		ShowToast("Cannot save notes: "+err.Error(), ToastKindWarning)
+		return
+	}
+	if strings.TrimSpace(gameNotesBuffer) == "" {
+		ShowToast("No notes for "+gameOptsUI.game.Title, ToastKindInfo)
+		return
+	}
+	ShowToast("Notes saved for "+gameOptsUI.game.Title, ToastKindSuccess)
 }
 
 // resetGameOptions drops both overrides for the highlighted game.

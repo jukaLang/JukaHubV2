@@ -105,6 +105,13 @@ func portMasterInstalled() bool {
 	return portMasterLauncher(portMasterSDRoot) != ""
 }
 
+// portMasterFolderComplete reports whether dir is a working TrimUI PortMaster
+// app folder: both launch.sh and PortMaster/control.txt are files.
+func portMasterFolderComplete(dir string) bool {
+	return regularFile(filepath.Join(dir, "launch.sh")) &&
+		regularFile(filepath.Join(dir, "PortMaster", "control.txt"))
+}
+
 func portMasterInstalling() bool {
 	portMasterInstallState.mu.Lock()
 	defer portMasterInstallState.mu.Unlock()
@@ -203,9 +210,13 @@ func scanPortLaunchers(roots []string) []portEntry {
 func buildPortEntries(launcher string, roots []string) []portEntry {
 	entries := []portEntry{}
 	if launcher == "" {
+		detail := "Install PortMaster to browse and add ports · " + portMasterInstallSize
+		if _, err := os.Lstat(pmAutoTarget()); err == nil {
+			detail = "PortMaster's folder is incomplete — install repairs it · " + portMasterInstallSize
+		}
 		entries = append(entries, portEntry{
 			Name:    portMasterAppName,
-			Detail:  "Install PortMaster to browse and add ports · " + portMasterInstallSize,
+			Detail:  detail,
 			Status:  emuMissing,
 			Install: true,
 		})
@@ -393,6 +404,8 @@ func startPortMasterInstallThen(then func(error)) error {
 	portMasterInstallState.running = true
 	portMasterInstallState.mu.Unlock()
 
+	target := filepath.Join(portMasterSDRoot, "Apps", "PortMaster")
+	repairing := dirExists(target) && !portMasterFolderComplete(target)
 	installBarBegin(portMasterAppName)
 	if !IsOnline() {
 		setPortMasterInstalling(false)
@@ -411,8 +424,13 @@ func startPortMasterInstallThen(then func(error)) error {
 		invalidatePortsCache()
 		invalidateEmulatorCache()
 		installBarDone()
-		logDebug("portmaster", "installed into %s", filepath.Join(portMasterSDRoot, "Apps", "PortMaster"))
-		ShowToast("PortMaster installed — open Ports to add games", ToastKindSuccess)
+		if repairing {
+			logInfo("portmaster", "repaired the incomplete folder %s", target)
+			ShowToast("PortMaster repaired — open Ports to add games", ToastKindSuccess)
+		} else {
+			logDebug("portmaster", "installed into %s", target)
+			ShowToast("PortMaster installed — open Ports to add games", ToastKindSuccess)
+		}
 		noteAwayToolInstalled("PortMaster")
 		trophyEvent(tkPortMaster)
 		// What a stock TrimUI lacks for ports (a full bash) is fetched now, so
@@ -641,8 +659,28 @@ func portMasterOverlayFile(from, to string) error {
 func installPortMasterTree(inner, sdRoot string) error {
 	appsDir := filepath.Join(sdRoot, "Apps")
 	target := filepath.Join(appsDir, "PortMaster")
-	if _, err := os.Stat(target); err == nil {
-		return fmt.Errorf("Apps/PortMaster already exists")
+	if info, err := os.Stat(target); err == nil {
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a folder", target)
+		}
+		if portMasterFolderComplete(target) {
+			return fmt.Errorf("Apps/PortMaster already exists")
+		}
+		// A half-installed or empty Apps/PortMaster folder is mended in place:
+		// writing over it keeps ports, runtimes and settings that are there.
+		if err := portMasterOverlay(inner, target); err != nil {
+			return fmt.Errorf("write PortMaster's files: %w", err)
+		}
+		if err := os.Chmod(filepath.Join(target, "launch.sh"), 0o755); err != nil {
+			logWarn("portmaster", "warn: cannot make launch.sh executable: %v", err)
+		}
+		for _, note := range portMasterEnsureDataDirs(sdRoot) {
+			logInfo("portmaster", "%s", note)
+		}
+		if err := syncDisks(); err != nil {
+			logWarn("portmaster", "%v", err)
+		}
+		return nil
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("cannot check %s: %w", target, err)
 	}
@@ -657,6 +695,9 @@ func installPortMasterTree(inner, sdRoot string) error {
 	}
 	for _, note := range portMasterEnsureDataDirs(sdRoot) {
 		logInfo("portmaster", "%s", note)
+	}
+	if err := syncDisks(); err != nil {
+		logWarn("portmaster", "%v", err)
 	}
 	return nil
 }

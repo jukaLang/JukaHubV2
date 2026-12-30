@@ -21,9 +21,10 @@ func TestPPSSPPTrimuiHomeRepairsKeyboardAndGraphics(t *testing.T) {
 	if err := os.WriteFile(crashMemory, []byte("OPENGL"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Pause = 10-109 is what an older JukaHub wrote: a code PPSSPP's SDL front
-	// end never sends, so Menu (10-4) is added beside it.
-	if err := os.WriteFile(controls, []byte("[ControlMapping]\nCross = 1-44\nCircle = 1-27\nPause = 10-109\n"), 0o644); err != nil {
+	// Pause = 10-109,10-4 is what older JukaHub wrote: 10-109 is a code
+	// PPSSPP's SDL front end never sends and 10-4 is Menu (Guide). Menu now
+	// opens JukaHub's in-game menu, so 10-4 is stripped and 10-109 stays.
+	if err := os.WriteFile(controls, []byte("[ControlMapping]\nCross = 1-44\nCircle = 1-27\nPause = 10-109,10-4\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ppssppPrepareTrimuiHome(sys, "tg5040")
@@ -37,8 +38,8 @@ func TestPPSSPPTrimuiHomeRepairsKeyboardAndGraphics(t *testing.T) {
 	}
 	gotControls, _ := os.ReadFile(controls)
 	if !strings.Contains(string(gotControls), "Cross = 1-44,10-189") || !strings.Contains(string(gotControls), "An.Up = 10-4003") ||
-		!strings.Contains(string(gotControls), "Pause = 10-109,10-4") {
-		t.Fatalf("keyboard and pad were not both mapped: %s", gotControls)
+		!strings.Contains(string(gotControls), "Pause = 10-109") || strings.Contains(string(gotControls), "10-4\n") || strings.Contains(string(gotControls), "10-4,") {
+		t.Fatalf("keyboard and pad were not both mapped or Guide stayed on Pause: %s", gotControls)
 	}
 	ppssppPrepareTrimuiHome(sys, "tg5040")
 	again, _ := os.ReadFile(controls)

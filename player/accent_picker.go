@@ -51,10 +51,24 @@ func accentPickerFromConfig(config *Config) string {
 	return accentPickerDefault
 }
 
+// applyAccentPicker toasts the chosen accent on launch.
+func applyAccentPicker(game libraryGame) {
+	if appConfig == nil {
+		return
+	}
+	ShowToast("Accent: "+accentPickerFromConfig(appConfig), ToastKindInfo)
+}
+
 // accentPickerLabel returns a display label.
 func accentPickerLabel(color string) string {
 	if color == "" {
 		color = accentPickerDefault
 	}
 	return fmt.Sprintf("Accent: %s", color)
+}
+
+func init() {
+	gameLaunchRegisterPrepare(func(launcher string, game libraryGame) {
+		applyAccentPicker(game)
+	})
 }

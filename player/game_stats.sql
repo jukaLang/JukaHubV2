@@ -1,4 +1,8 @@
--- Tables for game stats (play count) and shared game reviews.
+-- Tables for game stats (play count), shared game descriptions and shared game
+-- reviews. A shared description is a game_stats row whose game is
+-- 'description:' plus the game_reviews game key, with the text in description
+-- (player/game_descriptions.go); the existing policies below already allow
+-- every user to read and edit it.
 -- Run this in the Supabase SQL editor. Every statement is safe to run again.
 
 create table if not exists public.game_stats (

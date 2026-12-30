@@ -331,8 +331,11 @@ PortMaster by itself (once a session); otherwise the first row is
 and unpacks it to `SDCARD/Apps/PortMaster/` (`launch.sh`, `config.json`,
 `icon.png`, `PortMaster/`). It is staged on the card and moved into place only
 after a complete download and unpack that contains `launch.sh` and
-`PortMaster/control.txt`. An existing `Apps/PortMaster` is never replaced by an
-install. `Data/home` and `Data/ports` are created, and on a TrimUI a full bash
+`PortMaster/control.txt`. A working `Apps/PortMaster` is never replaced by an
+install; an incomplete folder there (a half install, or one without `launch.sh`
+or `PortMaster/control.txt`) is mended in place instead, keeping its ports,
+runtimes and settings. `Data/home` and `Data/ports` are created, the files are
+synced to the card before the success toast, and on a TrimUI a full bash
 is fetched right after when the firmware lacks one (Python only when
 PortMaster's own menu is opened).
 

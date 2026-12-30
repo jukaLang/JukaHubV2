@@ -61,11 +61,14 @@ type gmetaRecord struct {
 	Title       string `json:"title"`
 	CRC         string `json:"crc,omitempty"`
 	Description string `json:"description,omitempty"`
-	Genre       string `json:"genre,omitempty"`
-	Developer   string `json:"developer,omitempty"`
-	Year        string `json:"year,omitempty"`
-	Players     string `json:"players,omitempty"`
-	Rating      int    `json:"rating,omitempty"`
+	// DescriptionAt is the RFC3339 time the description was last edited
+	// (game_descriptions.go): the shared copy in Supabase is merged by it.
+	DescriptionAt string `json:"description_at,omitempty"`
+	Genre         string `json:"genre,omitempty"`
+	Developer     string `json:"developer,omitempty"`
+	Year          string `json:"year,omitempty"`
+	Players       string `json:"players,omitempty"`
+	Rating        int    `json:"rating,omitempty"`
 	// Review is the user's text for Jukahub's shared reviews; Rating and
 	// Review are sent to Supabase when either changes (game_reviews.go).
 	Review     string            `json:"review,omitempty"`
@@ -348,7 +351,10 @@ func gmetaMerge(dst, src *gmetaRecord) {
 			*to = from
 		}
 	}
-	fill(&dst.Description, src.Description)
+	if strings.TrimSpace(dst.Description) == "" {
+		dst.Description = src.Description
+		dst.DescriptionAt = src.DescriptionAt
+	}
 	fill(&dst.Notes, src.Notes)
 	fill(&dst.Review, src.Review)
 	fill(&dst.Genre, src.Genre)

@@ -1095,6 +1095,8 @@ func setBuildSections() []setSection {
 				},
 				// A GIF wallpaper plays unless this is off (gifwall.go).
 				wallpaperAnimateRow(),
+				// Show an FPS counter overlay (fps_counter.go).
+				fpsCounterRow(),
 				// The Home clock widget's digital or analog face (home_clock_face.go).
 				homeClockFaceRow(),
 				// A theme brings the wallpaper made for it (themewallpapers.go).

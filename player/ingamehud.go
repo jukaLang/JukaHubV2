@@ -42,7 +42,6 @@ package main
 
 import (
 	"encoding/binary"
-	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -71,12 +70,17 @@ const (
 	ingameHUDMaxW    = 640
 	ingameHUDMaxH    = 160
 	ingameHUDDesignH = 720 // the canvas height a card is drawn for
+	// ingameHUDLaunchDesignH is the height the launch hint card is drawn for:
+	// the hook scales the card to the screen, so a smaller design height makes
+	// the whole card and its big letters larger (about 1.6x on a 720-high
+	// screen) while it still fits the hook's 640x160 card limit.
+	ingameHUDLaunchDesignH = 440
 	// How long each kind of card stays.
 	ingameHUDLevelMS   = 1500
 	ingameHUDBatteryMS = 4500
 	ingameHUDToastMS   = 3000
 	// ingameHUDLaunchHintMS is how long the launch hint stays over a new game.
-	ingameHUDLaunchHintMS = 5000
+	ingameHUDLaunchHintMS = 8000
 	// ingameHUDBatteryEvery is how often the battery is read under a game.
 	ingameHUDBatteryEvery = 5 * time.Second
 )
@@ -226,21 +230,10 @@ func ingameHUDEnd() {
 	ingameHUD.mu.Unlock()
 }
 
-// gameLaunchHintMessage is the short launch card: the two Select chords in
-// one line, then the CPU speed and free RAM in the second line.
+// gameLaunchHintMessage is the launch hint card: the two Select chords, one
+// per line, in words anyone can read at a glance.
 func gameLaunchHintMessage() string {
-	controls := "Hold Select+L2: JukaHub menu · Hold Select+R2: Juka AI"
-	var stats []string
-	if mhz := sysToolCPUFreqMHz(); mhz > 0 {
-		stats = append(stats, fmt.Sprintf("CPU %d MHz", mhz))
-	}
-	if mb := memAvailNowMB(); mb > 0 {
-		stats = append(stats, fmt.Sprintf("%d MB RAM free", mb))
-	}
-	if len(stats) == 0 {
-		return controls
-	}
-	return controls + "\n" + strings.Join(stats, " · ")
+	return "Hold Select + L2: JukaHub menu\nPress Select + R2: JukaHub AI"
 }
 
 // ingameHUDQueueLaunchHint queues the launch hint for this game's screen.
@@ -261,9 +254,16 @@ func init() {
 	gameLaunchRegisterStarted(func(game libraryGame, _ string, _ *exec.Cmd) {
 		ingameHUD.gamePath = game.Path
 		ingameHUDQueueLaunchHint()
-		// Show a regular toast so every player sees the chords, even without
-		// the in-game HUD hook. Use a long display time so it can be read.
-		ShowToast(gameLaunchHintMessage(), ToastKindInfo)
+		// Show a regular toast too, for a launch without the in-game hook or
+		// one seen before the game paints. Keep it up as long as the card.
+		msg := gameLaunchHintMessage()
+		ShowToast(msg, ToastKindInfo)
+		currentToastMu.Lock()
+		if currentToast.Message == strings.TrimSpace(msg) && currentToast.Duration > 0 &&
+			currentToast.Duration < uint64(ingameHUDLaunchHintMS) {
+			currentToast.Duration = uint64(ingameHUDLaunchHintMS)
+		}
+		currentToastMu.Unlock()
 	})
 	gameLaunchRegisterExited(func(libraryGame, string, time.Duration, error) {
 		tbxPost(func() {
@@ -373,15 +373,17 @@ func ingameHUDTick(config *Config) {
 	}
 	ingameHUD.mu.Unlock()
 	if note.msg != "" {
-		icon := "bell"
-		if note.kind == ToastKindError || note.kind == ToastKindWarning {
-			icon = "warning"
-		} else if note.launchHint {
-			icon = "info"
-		}
 		showMS := ingameHUDToastMS
 		if note.showMS > 0 {
 			showMS = note.showMS
+		}
+		if note.launchHint {
+			ingameHUDShowLaunch(config, note.msg, showMS, now)
+			return
+		}
+		icon := "bell"
+		if note.kind == ToastKindError || note.kind == ToastKindWarning {
+			icon = "warning"
 		}
 		ingameHUDShow(config, icon, note.msg, -1, showMS, now)
 	}
@@ -416,6 +418,92 @@ func ingameHUDShow(config *Config, icon, text string, level, showMS int, now tim
 	if ingameHUDPublish(img, uint32(showMS)) {
 		ingameHUD.busyUntil = now.Add(time.Duration(showMS) * time.Millisecond)
 	}
+}
+
+// ingameHUDShowLaunch draws the launch hint card and hands it to the hook.
+func ingameHUDShowLaunch(config *Config, text string, showMS int, now time.Time) {
+	img := ingameHUDLaunchCard(config, uiT(text))
+	if img == nil {
+		return
+	}
+	if ingameHUDPublishDesign(img, uint32(showMS), ingameHUDLaunchDesignH) {
+		ingameHUD.busyUntil = now.Add(time.Duration(showMS) * time.Millisecond)
+	}
+}
+
+// ingameHUDLaunchCard draws the launch hint: the two Select chords in large,
+// centred letters on a dark card with a bright accent border, no icon. The
+// words get the full card width, and the hook enlarges the card through
+// ingameHUDLaunchDesignH.
+func ingameHUDLaunchCard(config *Config, text string) *image.RGBA {
+	const pad, lineGap, radius = 18, 8, 24
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) > 2 {
+		lines = lines[:2]
+	}
+	maxTextW := ingameHUDMaxW - 2*pad
+	// Open the largest text size that fits both lines in the hook's card.
+	var font *ttf.Font
+	for size := 44; size >= 18; size -= 2 {
+		f := getFontSized(config, "medium", size)
+		if f == nil {
+			continue
+		}
+		h := int32(f.Height())
+		if h*int32(len(lines))+lineGap*int32(len(lines)-1) > ingameHUDMaxH-2*pad {
+			continue
+		}
+		fits := true
+		for _, line := range lines {
+			if w, _ := measureText(f, line); w > int32(maxTextW) {
+				fits = false
+				break
+			}
+		}
+		if fits {
+			font = f
+			break
+		}
+	}
+	if font == nil {
+		font, _ = getCachedFont(config, "small")
+	}
+	if font == nil {
+		return nil
+	}
+	var imgs []*image.NRGBA
+	tw, textH := 0, 0
+	for _, line := range lines {
+		ti := ingameHUDText(font, line, maxTextW)
+		if ti == nil {
+			continue
+		}
+		if len(imgs) > 0 {
+			textH += lineGap
+		}
+		imgs = append(imgs, ti)
+		if w := ti.Rect.Dx(); w > tw {
+			tw = w
+		}
+		textH += ti.Rect.Dy()
+	}
+	if len(imgs) == 0 {
+		return nil
+	}
+	w := min(max(tw+2*pad, 360), ingameHUDMaxW)
+	h := min(max(textH+2*pad, 88), ingameHUDMaxH)
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	accent := glassAccent()
+	ingameHUDFillRounded(img, image.Rect(0, 0, w, h), radius,
+		color.NRGBA{R: accent.R, G: accent.G, B: accent.B, A: 255})
+	ingameHUDFillRounded(img, image.Rect(4, 4, w-4, h-4), radius-4,
+		color.NRGBA{R: ColorSurface.R, G: ColorSurface.G, B: ColorSurface.B, A: 242})
+	ty := (h - textH) / 2
+	for _, ti := range imgs {
+		ingameHUDBlendImage(img, ti, (w-ti.Rect.Dx())/2, ty)
+		ty += ti.Rect.Dy() + lineGap
+	}
+	return img
 }
 
 // ingameHUDCard draws a card for the hook: a dark rounded plate, the glyph,
@@ -644,6 +732,12 @@ func ingameHUDSum(b []byte) uint32 {
 // sequence first, the pixels, then the header with the next even number in
 // both places and the pixels' sum.
 func ingameHUDPublish(img *image.RGBA, showMS uint32) bool {
+	return ingameHUDPublishDesign(img, showMS, ingameHUDDesignH)
+}
+
+// ingameHUDPublishDesign is ingameHUDPublish with the design height written in
+// the header: the hook scales the card from that height to the game screen's.
+func ingameHUDPublishDesign(img *image.RGBA, showMS, designH uint32) bool {
 	f := ingameHUD.file
 	if f == nil || img == nil {
 		return false
@@ -669,7 +763,7 @@ func ingameHUDPublish(img *image.RGBA, showMS uint32) bool {
 	binary.LittleEndian.PutUint32(hdr[16:], uint32(h))
 	binary.LittleEndian.PutUint32(hdr[20:], showMS)
 	binary.LittleEndian.PutUint32(hdr[24:], 0) // anchor: top centre
-	binary.LittleEndian.PutUint32(hdr[28:], ingameHUDDesignH)
+	binary.LittleEndian.PutUint32(hdr[28:], designH)
 	binary.LittleEndian.PutUint32(hdr[32:], ingameHUDSum(pix))
 	binary.LittleEndian.PutUint32(hdr[36:], done)
 	if _, err := f.WriteAt(hdr, 0); err != nil {
