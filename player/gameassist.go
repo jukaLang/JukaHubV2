@@ -351,6 +351,17 @@ func gaPush(b gaButton) {
 	frameMarkDirty()
 }
 
+// gaOverlayPressQueued reports a held-pad press waiting for the overlay that
+// is up. These do not pass through SDL, so the frame's sleep asks here too.
+func gaOverlayPressQueued() bool {
+	if !gaLink.live.Load() {
+		return false
+	}
+	gaLink.mu.Lock()
+	defer gaLink.mu.Unlock()
+	return len(gaLink.presses) > 0
+}
+
 // gaTakePresses empties the queue.
 func gaTakePresses() []gaButton {
 	gaLink.mu.Lock()
