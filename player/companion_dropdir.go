@@ -534,7 +534,7 @@ func companionDropDirLaterTrack(base string) bool {
 }
 
 // companionDropDirConsoleNamed is the console a folder named like a console's
-// folder holds ("GBA", "PS", NextUI's "Game Boy (GB)"); "" for any other name.
+// folder holds ("GBA", "PS"'s "Game Boy (GB)"); "" for any other name.
 // A "(USA)" or "(Disc 1)" is no console tag.
 func companionDropDirConsoleNamed(folder string) string {
 	folder = strings.TrimSpace(folder)

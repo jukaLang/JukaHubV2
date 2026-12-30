@@ -547,6 +547,9 @@ type jlxApp struct {
 	// Console: the program is a command-line one. It runs in a terminal
 	// window, its output on screen, instead of on its own.
 	Console bool `json:"console,omitempty"`
+	// Package names a Package Manager catalog entry: launching it opens the
+	// installed desktop program in a JukaLinux window.
+	Package string `json:"package,omitempty"`
 
 	Path         string `json:"-"`
 	Builtin      bool   `json:"-"`
@@ -607,8 +610,9 @@ func jlxValidateApp(app *jlxApp) error {
 	if len([]rune(app.Description)) > 240 {
 		return errors.New("the app description is longer than 240 characters")
 	}
-	if len(app.Version) > 24 || len(app.Icon) > 32 {
-		return errors.New("the app version or icon is too long")
+	app.Package = strings.TrimSpace(app.Package)
+	if len(app.Version) > 24 || len(app.Icon) > 32 || len(app.Package) > 48 {
+		return errors.New("the app version, icon or package is too long")
 	}
 	if app.Scene == "" && app.Exec == "" {
 		return errors.New(`the app needs "scene" or "exec"`)

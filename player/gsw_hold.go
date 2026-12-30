@@ -1,7 +1,7 @@
 package main
 
 // gsw_hold.go — holding A on a Game switcher card opens that game's page in
-// the library without starting it (ROADMAP_LOG.md, Chaos); a short A still
+// the library without starting it (ROADMAP_LOG.md); a short A still
 // resumes the game. The hold state is pure so its timing can be tested
 // without a screen; gswRender advances it each frame (gswHoldTick), and the
 // press and release reach it from the scene's input and main's release hooks.

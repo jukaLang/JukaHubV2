@@ -371,6 +371,14 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if e.Button == sdl.CONTROLLER_BUTTON_START && mailStartSends(config) {
 		return true
 	}
+	// On a stock TrimUI Smart Pro, the physical Select button opens the Quick
+	// menu from every ordinary screen (and closes it on a second press), while
+	// Start opens the Start menu. Placed after the modal overlays so their own
+	// B/Select-to-close still works, and before the scene dispatch so Select
+	// never falls through to Back or Quick Settings.
+	if trimuiSelectQuickMenu(e, padEventRaw, config) {
+		return true
+	}
 	// Start opens the menu from every ordinary screen, on its release: a tap
 	// opens the menu, a hold the recent-screens sheet (recentswitch.go). Waiting
 	// for the release keeps the menu from flashing up under a hold. Scenes that

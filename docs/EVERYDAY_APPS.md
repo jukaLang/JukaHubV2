@@ -62,16 +62,25 @@ Nov"), place and calendar.
   and **Select** (Tab) steps through the events. **Up** from the first week
   reaches the month arrows and title, and **Up** again steps onto the top bar.
 - **L2** (U on a keyboard), or the **Upcoming** / **Day** pill in the card
-  header, switches between the two views. In Upcoming the mouse wheel scrolls
-  the list and **Select** (Tab) steps through every event. Picking a day on
-  the left (or **Y**) goes back to the Day view.
+  header, switches between the two views. In Upcoming, **Up/Down** (the D-pad
+  or arrows) or **Select** (Tab) step through every event, and the mouse wheel
+  scrolls the list. **Left/Right** or picking a day on the left, and **Y**,
+  go back to the Day view.
 - **A** (or a click on a row, in either view) opens the event's details: full
-  date and time,
-  place, calendar and description. In the card, **Left/Right** pick **Close**
-  or **Set alarm**, **A** runs it, **Y** sets the alarm directly, and **B**
-  closes the card. The alarm rings before a timed event that has not started.
-- **X** syncs now. With no calendar set up, the empty day says so and offers
-  **Open Email & calendar**.
+  date and time, place, calendar and description. In the card, **Left/Right**
+  pick **Delete** (an event from a calendar that takes writes — press it twice
+  to confirm; a repeating event deletes its whole series), **Show day** (the
+  event's day in the Day view), **Close** or **Set alarm**; **A** runs the
+  focused button, **Y** sets the alarm directly,
+  and **B** closes the card. The alarm rings before a timed event that has not
+  started.
+- **Start** (or **N** on a keyboard, or the **+** pill in the card header) adds
+  an event: the on-screen keyboard asks for its title, and the event goes on
+  the chosen day at 9:00 (in Upcoming, on the picked event's day) in the first
+  calendar that takes writes.
+- **X** syncs now; the header pill says **Sync failed** when the last sync
+  could not reach a calendar. With no calendar set up, the empty list says so
+  and **A** (or **Open Email & calendar**) opens **Email & calendar** settings.
 - Calendars are set up in **Tools → Email & calendar**; events, reminders and
   the clock's calendar live in [EMAIL_CALENDAR.md](EMAIL_CALENDAR.md).
 

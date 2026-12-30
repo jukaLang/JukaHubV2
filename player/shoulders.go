@@ -161,6 +161,11 @@ func handleShoulderPress(s padShoulder, config *Config) bool {
 		synthShoulder(s)
 		return true
 	}
+	// Machines puts Pin and Gravity on L2 / R2: the original Smart Pro has no
+	// stick clicks, so L3 / R3 are only aliases there (machines_bar.go).
+	if machinesShoulder(s, config) {
+		return true
+	}
 	// R2 steps the liquid background Off → Slight → Medium → Lively
 	// (liquidbg.go) on every screen whose footer gives R2 no job of its own
 	// (Media's "R2 More", the browser's and reader's zoom, the stores keep

@@ -1,6 +1,6 @@
 package main
 
-// volumenight.go — the night volume cap (ROADMAP_LOG.md, NextUI).
+// volumenight.go — the night volume cap (ROADMAP_LOG.md).
 //
 // Settings → Sound & haptics → Night volume cap limits the speaker and
 // headphone level at night, for sleeping or a shared room. Three Custom keys

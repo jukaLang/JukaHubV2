@@ -760,7 +760,7 @@ func nextuiStartedByNextUI() bool {
 // ── minarch and the power key ─────────────────────────────────────────────
 //
 // minarch reads the power key itself (MinUI's PWR_update, kept by NextUI): a
-// press sleeps (on the tg5040, NextUI's deep sleep), a hold — or staying
+// press sleeps (on the tg5040's deep sleep), a hold — or staying
 // asleep past NextUI's timeout — powers off. Its power off writes the slot-9
 // state and auto_resume.txt, removes /tmp/nextui_exec, touches /tmp/poweroff
 // and exits (PLAT_powerOff); NextUI's own launch loop (MinUI.pak/launch.sh)

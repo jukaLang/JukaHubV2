@@ -1,7 +1,7 @@
 package main
 
 // boxartaccent.go — a focused game's box art as an accent in the Games
-// library (ROADMAP_LOG.md, ZyperOS). When the focused console has no accent
+// library (ROADMAP_LOG.md). When the focused console has no accent
 // of its own (consoleaccents.go), the library takes the dominant colour of
 // the focused game's cover, decoded off the render thread with the same cover
 // reader the library uses, and the existing accent easing blends to it. A

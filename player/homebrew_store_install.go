@@ -1235,7 +1235,7 @@ func hbConsoleDir(c int) (string, error) {
 }
 
 // hbConsoleDirFind is console c's Roms folder: one the card already has for
-// it (the firmware's own name first, NextUI's tagged folders too), else the
+// it (the firmware's own name first's tagged folders too), else the
 // firmware's name in the first Roms folder there is.
 func hbConsoleDirFind(c int) (string, error) {
 	if c < 0 || c >= len(hbConsoles) {

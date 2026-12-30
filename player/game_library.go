@@ -1053,6 +1053,12 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	if deferred, err := ps2PrepareLibraryLaunch(game, launcher); err != nil || deferred {
 		return err
 	}
+	// A start in Dolphin Rt:Core (the Knulli Scarab standalone build) whose kit
+	// is missing or incomplete sets it up again first and runs again from the
+	// main loop (dolphinrt.go).
+	if deferred, err := dolphinRTPrepareLibraryLaunch(game, launcher); err != nil || deferred {
+		return err
+	}
 	// The emulator the loader picks names a core file that is not on the card,
 	// and another emulator the same folder lists has one that is there: start
 	// that one rather than dying in RetroArch's own menu (emucore_target.go).

@@ -221,6 +221,8 @@ int apak_jniFieldGet(ApakJObject *obj, const char *name, ApakJValue *v);
 int apak_jniStaticSet(const char *className, const char *name, ApakJValue v);
 /* Read a static field by name (the VM's own statics included). 0 on success. */
 int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v);
+/* Run a class's <clinit> if needed (reflection static access). */
+void apak_dexvmEnsureInit(const char *className);
 void apak_jniSetPayload(ApakJObject *obj, void *payload, void (*freeFn)(void *));
 void *apak_jniPayload(ApakJObject *obj);
 /* A JNI NewDirectByteBuffer's address and capacity (NULL/-1 otherwise). */
@@ -290,6 +292,7 @@ void apak_jniFinish(void);                  /* Activity.finish(): end the run */
  * tier's onCreate/onStart/onResume reach that class. One screen runs at a time
  * (there is no back stack); 0 on success. */
 int apak_jniSetActivityClass(const char *clsName);
+void apak_jniActivityLifecycle(const char *method, int withBundle);
 /* The new screen gets its own Window, WindowManager and decor view objects (the
  * ones the previous screen set its own delegate into are dropped). */
 void apak_jniResetActivityWindow(void);

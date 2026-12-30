@@ -68,6 +68,11 @@ func systemLegendRows() []FooterHint {
 		{Button: "Start", Label: "Start menu"},
 		{Button: "Select + Start", Label: "Quit JukaHub"},
 	}
+	// On a stock TrimUI Smart Pro, Select opens the Quick menu instead of
+	// going Back or opening Quick Settings.
+	if stockTrimuiSelectQuickMenuDevice() {
+		rows = append(rows, FooterHint{Button: "Select", Label: "Quick menu"})
+	}
 	// Menu: the voice orb (voiceorb.go), unless Settings gave Menu back to Back.
 	voiceRow, menuIsVoice := voiceOrbLegendRow(false)
 	if menuIsVoice {

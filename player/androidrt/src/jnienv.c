@@ -2385,6 +2385,10 @@ static uint8_t jni_IsInstanceOf(void *env, void *o, void *c) {
     if (!p) return 1; /* null is an instance of every class */
     lock();
     r = isSubclassLocked(p->cls, cls(c));
+    if (getenv("ANDROIDRT_INSTANCE_DEBUG") && p->cls && p->cls->name &&
+        (strstr(p->cls->name, "FragmentManager") || (cls(c) && cls(c)->name && strstr(cls(c)->name, "LifecycleEventObserver"))))
+        fprintf(stderr, "[inst] %s instanceof %s -> %d (ifaces=%d)\n", p->cls->name,
+                cls(c) && cls(c)->name ? cls(c)->name : "?", r, p->cls->nifaces);
     unlock();
     return (uint8_t)r;
 }
@@ -3906,6 +3910,7 @@ int apak_jniFieldGet(ApakJObject *o, const char *name, ApakJValue *v) {
 int apak_jniStaticSet(const char *className, const char *name, ApakJValue v) {
     ApakJClass *c;
     ApakJField *f;
+    apak_dexvmEnsureInit(className);
     lock();
     c = findClassLocked(className, 0);
     unlock();
@@ -3920,6 +3925,7 @@ int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v) {
     ApakJClass *c;
     ApakJField *f;
     if (!v) return -1;
+    apak_dexvmEnsureInit(className);
     lock();
     c = findClassLocked(className, 0);
     unlock();
@@ -4348,7 +4354,7 @@ int apak_jniMethodSig(ApakJObject *classObj, const char *name, const char *param
         size_t i;
         for (i = 0; i < c->nmethods; i++) {
             ApakJMethod *m = c->methods[i];
-            if (strcmp(m->name, name) == 0 && strncmp(m->sig, params, plen) == 0) {
+            if (m && !m->phantom && strcmp(m->name, name) == 0 && strncmp(m->sig, params, plen) == 0) {
                 snprintf(out, cap, "%s", m->sig);
                 unlock();
                 return 1;

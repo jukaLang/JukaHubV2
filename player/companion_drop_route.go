@@ -13,7 +13,7 @@ package main
 //     one console uses, else the file's own header (the page sends the first
 //     bytes when they are needed), else a .zip's directory (the page sends the
 //     last bytes); the folder is the one the library scans for that console
-//     on this card (romFolderSystem: "GB", NextUI's "Game Boy (GB)" …), or
+//     on this card (romFolderSystem: "GB"'s "Game Boy (GB)" …), or
 //     the firmware's name for it when the card has none yet;
 //   - a container nothing can see into (.7z, .chd, a .cue without its tracks)
 //     comes back as "ask", with the consoles it could be for: the page shows a

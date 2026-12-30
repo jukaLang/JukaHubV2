@@ -196,7 +196,7 @@ func cpuBoostHeavyTarget(target string) bool {
 }
 
 // cpuBoostHeavySystem reports whether Auto boosts a console, by the library's
-// name for it ("N64", NextUI's "Nintendo 64 (N64)") or a folder's (Emus/PSP).
+// name for it ("N64"'s "Nintendo 64 (N64)") or a folder's (Emus/PSP).
 // Pure.
 func cpuBoostHeavySystem(system string) bool {
 	s := strings.TrimSpace(system)

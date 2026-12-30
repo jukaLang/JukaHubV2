@@ -1213,6 +1213,10 @@ func sceneClaimsStart(name string) bool {
 		// playing rows: visualizer, lyrics, sleep timer (music_nowplaying_rows.go)
 		// — and the iPod layout's Start plays and pauses (musicpod.go).
 		return true
+	case calendarSceneName:
+		// The Calendar app's Start asks for a new event (calendarapp.go); the
+		// keyboard's N does the same.
+		return true
 	}
 	return false
 }
@@ -1231,11 +1235,11 @@ func startMenuKeyOpen(e *sdl.KeyboardEvent, config *Config) bool {
 		return false
 	}
 	if config != nil && currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) {
-		// The Terminal's, the Synth's, Solitaire's and the music player's own
-		// Start is a key of their own (Enter, Space, M, K), so F10 still opens
-		// the menu there.
+		// The Terminal's, the Synth's, Solitaire's, the Calendar app's and the
+		// music player's own Start is a key of their own (Enter, Space, M, N, K),
+		// so F10 still opens the menu there.
 		if name := config.Scenes[currentSceneIndex].Name; name != "Terminal" && name != synthSceneName &&
-			name != solitaireSceneName && name != "MusicPlayer" && sceneClaimsStart(name) {
+			name != solitaireSceneName && name != "MusicPlayer" && name != calendarSceneName && sceneClaimsStart(name) {
 			return false
 		}
 	}

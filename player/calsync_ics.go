@@ -842,12 +842,13 @@ func icsDayNumber(y int, m time.Month, d int) int {
 // instance makes the calEvent of ev starting at t.
 func (ev *icsEvent) instance(t time.Time) calEvent {
 	out := calEvent{
-		UID:      ev.uid,
-		Title:    ev.summary,
-		Location: ev.location,
-		Notes:    ev.notes,
-		Start:    t,
-		AllDay:   ev.start.allDay,
+		UID:       ev.uid,
+		Title:     ev.summary,
+		Location:  ev.location,
+		Notes:     ev.notes,
+		Start:     t,
+		AllDay:    ev.start.allDay,
+		Repeating: ev.rrule != "" || len(ev.rdates) > 0 || ev.recurKey != "",
 	}
 	if ev.start.allDay {
 		out.End = t.AddDate(0, 0, ev.days)

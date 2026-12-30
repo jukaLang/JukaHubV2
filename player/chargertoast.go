@@ -1,7 +1,7 @@
 package main
 
 // chargertoast.go — one short toast when the charger is plugged in or taken
-// out (ROADMAP_LOG.md, TortOS): "Charging · 64%" or "Charger removed · 64%",
+// out (ROADMAP_LOG.md): "Charging · 64%" or "Charger removed · 64%",
 // so you know the cable took without opening the status bar. The first reading
 // after a start only sets the state, so booting on the charger stays quiet.
 

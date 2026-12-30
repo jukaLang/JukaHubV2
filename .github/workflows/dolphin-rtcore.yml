@@ -1,0 +1,217 @@
+name: Dolphin Rt:Core for TrimUI (Knulli Scarab build)
+
+# JukaHub's own build of the KNULLI Scarab port of Dolphin Rt:Core
+# (github.com/SilverCrow2323/dolphin-rt-core, the "k" port package
+# dolphin-rtcore-k) for the TrimUI handhelds, published as the release
+# "dolphin-rtcore-k-aarch64" of this repository: one asset,
+# Dolphin-RtCore-K_trimui-aarch64.tar.gz (the upstream kit with its launcher,
+# Config, Sys and GameSettings, plus runtime/lib, the shared libraries the
+# binary links), the matching GPL source archive, BUILDINFO.txt and SHA256SUMS.
+#
+# Upstream builds the KNULLI port on GitHub's native ARM64 runners
+# (ubuntu-24.04-arm) in its own build-ports job and publishes no binaries, so
+# this workflow runs the same commands at a pinned commit (UPSTREAM_REF, the
+# knulli-v0.2.0-c79acd1 tag) and then JukaHub's staging
+# (player/native/dolphin-rtcore-pack.sh). A press (Actions → this workflow →
+# Run) may name another upstream commit.
+#
+# The handheld side is player/dolphinrt.go: JukaHub installs that asset under
+# <data>/emulators/dolphin-rtcore, runs the binary on its private glibc 2.39
+# runtime (the build's glibc and libstdc++ are newer than any TrimUI firmware's)
+# and pins GameCube to it.
+#
+# The release is created with --latest=false, so GitHub's "latest release" —
+# which JukaHub's own updater, the README and the website download from — stays
+# the newest JukaHub build. The asset is replaced before the title changes, so
+# a device that looks in between installs nothing new rather than an old build
+# under a new version.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/dolphin-rtcore.yml
+      - player/native/dolphin-rtcore-pack.sh
+      - player/native/dolphin-egl-shim.c
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build and publish even when the release already carries this version"
+        type: boolean
+        default: false
+      ref:
+        description: "dolphin-rt-core commit (40 hex digits) to build instead of the pinned knulli-v0.2.0-c79acd1"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dolphin-rtcore
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Dolphin Rt:Core (Knulli Scarab, TrimUI)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    permissions:
+      contents: write   # create or update the dolphin-rtcore-k-aarch64 release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: dolphin-rtcore-k-aarch64
+      # knulli-v0.2.0-c79acd1: the commit upstream's KNULLI Scarab candidate was built from.
+      UPSTREAM_REF: c79acd11836df560186ced94f36a7e20b3a2e4b3
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which commit
+        id: want
+        env:
+          WANT_REF: ${{ inputs.ref }}
+        run: |
+          set -eu
+          ref="${WANT_REF:-$UPSTREAM_REF}"
+          case "$ref" in
+            *[!0-9a-f]*|"") echo "::error::unexpected dolphin-rt-core commit '$ref'"; exit 1 ;;
+          esac
+          [ "${#ref}" -eq 40 ] || { echo "::error::the commit must be all 40 hex digits"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Dolphin Rt:Core for TrimUI (Knulli Scarab build)"
+            echo "- upstream commit \`$ref\`"
+            echo "- release \`$RELEASE_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out dolphin-rt-core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SilverCrow2323/dolphin-rt-core
+          ref: ${{ steps.want.outputs.ref }}
+          path: tmp/upstream
+          persist-credentials: false
+
+      - name: Install Dolphin build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git patch pkg-config python3 \
+            ca-certificates xz-utils binutils zip unzip \
+            libevdev-dev libudev-dev libusb-1.0-0-dev libpulse-dev \
+            libasound2-dev libcurl4-openssl-dev liblzo2-dev libzstd-dev \
+            liblzma-dev libpng-dev zlib1g-dev libbz2-dev libegl-dev \
+            libgles-dev libgl-dev libdrm-dev libbluetooth-dev libhidapi-dev \
+            libxi-dev libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev
+
+      - name: Read the kit version
+        id: kit
+        run: |
+          set -eu
+          version="$(tr -d '[:space:]' < tmp/upstream/dolphin-rtcore-k/VERSION)"
+          case "$version" in
+            [0-9]*) ;;
+            *) echo "::error::unexpected dolphin-rtcore-k/VERSION '$version'"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: have
+        env:
+          FORCE: ${{ inputs.force || github.event_name == 'push' }}
+          VERSION: ${{ steps.kit.outputs.version }}
+        run: |
+          set -eu
+          title="Dolphin Rt:Core K $VERSION for TrimUI (Knulli Scarab build)"
+          current=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name 2> /dev/null || true)
+          assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2> /dev/null || true)
+          echo "our release: ${current:-none}; title wanted: $title"
+          build=true
+          if [ "${FORCE:-false}" != "true" ] && [ "$current" = "$title" ] &&
+             printf '%s\n' "$assets" | grep -qx 'Dolphin-RtCore-K_trimui-aarch64.tar.gz'; then
+            build=false
+            echo "The release already carries Dolphin Rt:Core $VERSION; nothing to do."
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+      - name: Build the KNULLI target
+        if: steps.have.outputs.build == 'true'
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          bash tmp/upstream/dolphin-build/build-dolphin.sh \
+            --target knulli \
+            --frontend nogui \
+            --out "$out" \
+            --jobs "$(nproc)" \
+            --no-deps
+
+      - name: Package the port and stage JukaHub's TrimUI copy
+        if: steps.have.outputs.build == 'true'
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/out"; dist="$RUNNER_TEMP/dist"
+          test -x "$out/dolphin"
+          bash tmp/upstream/dolphin-build/validate-aarch64-elf.sh "$out/dolphin"
+          for asset in GC/font_western.bin GC/font_japanese.bin GC/dsp_rom.bin GC/dsp_coef.bin Resources/OSD_Font.ttf; do
+            test -s "$out/Sys/$asset"
+          done
+          mkdir -p "$dist" "$RUNNER_TEMP/upstream-dist"
+          ( cd tmp/upstream && bash tools/make-port-release.sh k --binary "$out/dolphin" --sys-dir "$out/Sys" --out "$RUNNER_TEMP/upstream-dist" )
+          archive="$(find "$RUNNER_TEMP/upstream-dist" -maxdepth 1 -name '*_emulators.tar.gz' -print -quit)"
+          test -s "$archive"
+          bash player/native/dolphin-rtcore-pack.sh "$archive" "$out" "$dist"
+
+      - name: Verify the staged archive
+        if: steps.have.outputs.build == 'true'
+        run: |
+          set -eu
+          asset="$RUNNER_TEMP/dist/Dolphin-RtCore-K_trimui-aarch64.tar.gz"
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/core/dolphin'
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/bin/rtcore-k.sh'
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/core/Sys/GC/dsp_rom.bin'
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/runtime/lib/libs.txt'
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/runtime/lib/libEGL.so.1'
+          tar -tzf "$asset" | grep -q '^dolphin-rtcore-k/runtime/lib/'
+          if tar -tzf "$asset" | grep -v '^dolphin-rtcore-k/' | grep -q .; then
+            echo "::error::the archive holds entries outside dolphin-rtcore-k/"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/dist/SHA256SUMS"
+
+      - name: Publish the release
+        if: steps.have.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.kit.outputs.version }}
+          UPSTREAM_COMMIT: ${{ steps.want.outputs.ref }}
+        run: |
+          set -eu
+          title="Dolphin Rt:Core K $VERSION for TrimUI (Knulli Scarab build)"
+          dir="$RUNNER_TEMP/dist"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          # Dolphin Rt:Core for TrimUI (Knulli Scarab build)
+
+          Port package version: **$VERSION**
+          Upstream commit: \`$UPSTREAM_COMMIT\` (github.com/SilverCrow2323/dolphin-rt-core, \`dolphin-rtcore-k\`)
+
+          JukaHub's build of Dolphin Rt:Core's KNULLI Scarab port for the TrimUI A133P handhelds (Smart Pro, Brick, Brick Pro, Hammer). It is the upstream kit — the NoGUI Dolphin binary, its Sys folder, Config and GameSettings, the kit's launcher — plus \`runtime/lib\`, the shared libraries the binary links (the C and C++ runtime comes from JukaHub's private glibc 2.39, the GPU drivers from the firmware) and \`runtime/lib/libEGL.so.1\`, JukaHub's EGL shim that lets Dolphin draw through the stock firmware's SDL2 video driver and forwards calls to the firmware EGL elsewhere, staged by \`player/native/dolphin-rtcore-pack.sh\`.
+
+          JukaHub installs this asset itself (\`player/dolphinrt.go\`): no manual download is needed. \`dolphin-rtcore-source.tar.xz\` is the matching GPL source (Dolphin at the pinned revision, the port's patches and build script).
+
+          ## Qualification
+          Native ARM64 compilation, AArch64 ELF validation, the required Dolphin resource checks, archive layout and checksums passed in CI. This build has not been run on a handheld from this pipeline yet: first launch, controls, video, audio and exit still need device testing.
+          EOF
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "Dolphin Rt:Core for TrimUI (Knulli Scarab build)" \
+              --notes "Dolphin Rt:Core for the TrimUI handhelds (Knulli Scarab build)."
+          fi
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$dir/Dolphin-RtCore-K_trimui-aarch64.tar.gz" "$dir/BUILDINFO.txt" \
+            "$dir/dolphin-rtcore-source.tar.xz" "$dir/SHA256SUMS"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$title" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --prerelease=false --latest=false

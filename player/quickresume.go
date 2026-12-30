@@ -884,7 +884,7 @@ func quickPowerOnStart(config *Config) bool {
 
 // quickResumeBootPlan is main.go's step right after the boot plan: with a
 // marker to resume, the boot animation is skipped (the allotment becomes 0)
-// and the game starts on the first frames. Without one, NextUI's own
+// and the game starts on the first frames. Without one's own
 // auto-resume may name a game (quickResumeNextUIPlan). The markers are only
 // read here; quickResumeBootCommit removes them. Main thread, once.
 func quickResumeBootPlan(config *Config, allotment time.Duration) time.Duration {
@@ -917,7 +917,7 @@ func quickResumeBootPlan(config *Config, allotment time.Duration) time.Duration 
 // quickResumeNextUIPlan is the power-on resume of a NextUI card's game: the
 // one minarch saved (slot 9) and named in NextUI's auto_resume.txt when it
 // powered the device off. Only when JukaHub, not NextUI, is the first UI of
-// this power-on — started by NextUI, NextUI has already resumed it itself —
+// this power-on — started by NextUI has already resumed it itself —
 // and the state is really there. The game then starts through its pak with
 // minarch's resume armed (nextuiRequestResume), by the same tick, B and
 // startup-lock rules as JukaHub's own marker; NextUI's marker is consumed as

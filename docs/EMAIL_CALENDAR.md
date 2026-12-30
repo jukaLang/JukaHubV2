@@ -122,15 +122,25 @@ calendar.
   has two views: **Day** lists the selected day's events with their time,
   place and calendar, with the day's tasks under them; **Upcoming** lists
   every event from today on with its date. **L2** (U), or the **Upcoming** /
-  **Day** pill in the card header, switches the view; a tap on a day, **Y** or
-  moving the day goes back to Day. **Select** steps through the events of the
-  active view. **A** (or a tap on a row) opens the event's details: its full
-  date and time, place, calendar and description. In the details card,
-  **Left/Right** choose **Close** or **Set alarm** (a one-time alarm before a
-  timed event that has not started), **Y** sets the alarm from anywhere in the
-  card, and **B** closes it. On a keyboard: arrows move the day, PgUp/PgDn the
-  month, T or Home today, Tab the next event, U switches the view, Enter opens
-  the details, X syncs, Esc goes back.
+  **Day** pill in the card header, switches the view. In Upcoming, Up/Down
+  (the D-pad or arrows) and **Select** step through the events; Left/Right, a
+  tap on a day or **Y** go back to Day. **A** (or a tap on a row) opens the
+  event's details: its full date and time, place, calendar and description.
+  With no calendar set up, **A** on the empty list opens **Email & calendar**
+  settings. In the details card, **Left/Right** choose **Delete** (an event
+  from a calendar that takes writes; press it twice — a repeating event
+  deletes its whole series), **Show day** (the event's day in the Day view),
+  **Close** or **Set alarm** (a one-time alarm
+  before a timed event that has not started); **A** runs the focused button,
+  **Y** sets the alarm from anywhere in the card, and **B** closes it.
+  **Start** (N, or the **+** pill in the card header) adds an event: the
+  on-screen keyboard asks for its title and it goes on the chosen day at 9:00
+  (in Upcoming, on the picked event's day) in the first calendar that takes
+  writes. The header pill says **Sync failed** when the last sync could not
+  reach a calendar. On a keyboard: arrows move the day (in Upcoming, Up/Down
+  pick an event), PgUp/PgDn the month, T or Home today, Tab the next event, U
+  switches the view, N adds an event, Enter opens the details, X syncs, Esc
+  goes back.
 - **The clock's calendar** (press the clock) is a quick look at the month and
   the selected day's events; a tap on an event opens its details in the
   Calendar app.

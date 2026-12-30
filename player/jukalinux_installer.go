@@ -17,12 +17,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/veandco/go-sdl2/sdl"
 )
 
 type jlxInstallerItem struct {
@@ -111,7 +108,11 @@ func jlxEnsureFlatpak() {
 }
 
 func jlxOpenInstaller(config *Config) {
-	jlxWinOpenSingle(jlxWinInstaller, "installer", "App Installer", "store", 720, 460, 460, 240)
+	w := jlxWinOpenSingle(jlxWinInstaller, "installer", "Package Manager", "store", 900, 620, 480, 320)
+	if w != nil && w.pkg == nil {
+		w.pkg = &jlxPkgUI{category: jlxPkgCatAll}
+		jlxPkgRefreshStatuses()
+	}
 }
 
 func jlxInstallerRunnerAvailable(runner string) bool {
@@ -437,35 +438,3 @@ func jlxRegisterInstalledApp(item jlxInstallerItem) {
 	jlxRefreshApps(nil)
 }
 
-func jlxDrawInstaller(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, body sdl.Rect) {
-	m := jlxM()
-	header := "Install common software. Flatpak apps need flatpak; Windows programs need Wine."
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", header, body.W-2*m.pad), L.muted, body.X+m.pad, body.Y+m.pad)
-
-	top := body.Y + 2*m.pad + m.lineH[jlxRoleCaption]
-	list := sdl.Rect{X: body.X + m.pad, Y: top, W: body.W - 2*m.pad, H: body.Y + body.H - m.pad - top}
-	rowH := m.row2H + m.gap
-	first, last := jlxListWindow(w, len(jlxInstallerCatalog), int(list.H/rowH))
-
-	for i := first; i < last; i++ {
-		item := jlxInstallerCatalog[i]
-		rect := sdl.Rect{X: list.X, Y: list.Y + int32(i-first)*rowH, W: list.W - m.pad, H: m.row2H}
-		jlxPanel(r, rect, m.radius, L.raised, L.border)
-
-		tx := rect.X + 2*m.pad
-		btnW := jlxWinButtonW(config, "Install")
-		room := rect.X + rect.W - 2*m.pad - btnW - tx
-		ty := rect.Y + (rect.H-m.lineH[jlxRoleBody]-m.lineH[jlxRoleCaption])/2
-		jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", item.name, room), L.ink, tx, ty)
-		jlxTextRaw(r, config, "caption", jlxTruncateRaw(config, "caption", item.description+"  ("+item.runner+")", room), L.muted, tx, ty+m.lineH[jlxRoleBody])
-
-		btn := sdl.Rect{X: rect.X + rect.W - m.pad - btnW, Y: rect.Y + (rect.H-m.btnH)/2, W: btnW, H: m.btnH}
-		jlxWinButton(r, config, L, jlxWinID(w, "row:"+strconv.Itoa(i)), btn, "Install", true, func(*Config) {
-			jlxInstallItem(item)
-		})
-	}
-	jlxScrollMark(r, L, list, first, last-first, len(jlxInstallerCatalog))
-
-	noteY := body.Y + body.H - m.pad - m.lineH[jlxRoleCaption]
-	jlxText(r, config, "caption", jlxTruncate(config, "caption", "Wine runs Windows programs (.exe) that are already on this device.", list.W), L.muted, body.X+m.pad, noteY)
-}

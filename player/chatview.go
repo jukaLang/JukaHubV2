@@ -629,7 +629,7 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 	// takes the composer's place, and then they wait out of sight.
 	trayH := int32(0)
 	if !chatSelectionBar.open && chatStagedCount(tab) > 0 {
-		trayH = chatTrayHeight(fonts.meta)
+		trayH = chatTrayHeight(fonts.meta, tab)
 	}
 	gap := chatPx(10)
 	tabsRect := sdl.Rect{X: area.X, Y: area.Y, W: area.W, H: chatPx(42)}

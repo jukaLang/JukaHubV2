@@ -9,7 +9,7 @@ package main
 // (romLibraryRoots), the BIOS folders the BIOS doctor checks (RetroArch's
 // system_directory first, the firmware's BIOS folder, RetroArch's own
 // system folder), and the save folders the Save Manager finds (RetroArch's,
-// PPSSPP's, DraStic's, NextUI's). The first of each kind is the library's
+// PPSSPP's, DraStic's's). The first of each kind is the library's
 // folder: the one RetroArch, which runs most games, was set up to use.
 //
 // Sharing BIOS files. RetroArch and the firmware's own emulators often read

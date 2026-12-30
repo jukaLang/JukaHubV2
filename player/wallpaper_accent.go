@@ -1,7 +1,7 @@
 package main
 
 // wallpaper_accent.go — Settings → Theme & look → Match wallpaper
-// (ROADMAP_LOG.md, ZyperOS): one press takes the accent from the dominant
+// (ROADMAP_LOG.md): one press takes the accent from the dominant
 // colour of the Home wallpaper and saves it as the Menu colour override
 // (menucolour.go), so the rings, pills and highlights follow the picture.
 // A video wallpaper has no single colour to match and says so; a GIF uses its

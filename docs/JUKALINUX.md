@@ -104,7 +104,13 @@ and lays its controls out there. On the Brick (1024×768) that half is 512
 pixels:
 Settings puts each value under its setting, Files takes a second row of
 buttons, and the Terminal puts its buttons under the line. In a PC window and
-on a TV new windows float, as before.
+on a TV new windows float, **centered on the work area with a quiet margin
+around them**, so the screen looks balanced; windows no longer cascade away
+from the middle.
+
+The backdrop is drawn with a smooth top-to-bottom scrim and a soft vignette
+around the panel edges, and floating windows cast a diffuse layered shadow, so
+the desktop reads as a natural room-lit surface rather than flat bands.
 **Settings → New windows** chooses for you: Auto, Half screen, Maximized or
 Floating (Auto is half on a handheld and floating on a PC or TV). A maximized
 window still has a size of its own: **Restore size** in its menu (or **Y**)
@@ -307,7 +313,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Calculator** | Four operations, percent, sign. Types from the keyboard too. Window menu → **History** lists the last ten sums; picking one puts its answer back. |
 | **Tasks** | Every open window, every command running in a terminal and every program started from the desktop, each with a button to close or stop it. |
 | **Store** | Installs local `.jlx` apps (below). |
-| **App Installer** | Installs common software: LibreOffice through flatpak, Notepad++ and OpenOffice through Wine. Opens `.flatpak`, `.exe` and `.msi` files. |
+| **Package Manager** | Finds, installs, updates, removes and launches Linux desktop software from one searchable, categorized list (Flatpak, apt, Wine and the handheld's own apt). LibreOffice and Notepad++ are at the top; GUI apps open inside centered JukaLinux windows. Opens `.flatpak`, `.deb`, `.exe` and `.msi` files. |
 | **Settings** | Theme and Accent (JukaLinux only), Wallpaper, Wallpaper gallery, how new windows open, shelf edge, boot, account, lock. **About** shows what the desktop cost the last time it was left alone for a minute. |
 | **Themes** | The look of the desktop, its shelf and every window. Seven palettes, each with a live miniature; **A** applies one at once. JukaLinux only: Evergreen is a fixed green skin. |
 | **Wallpapers** | The shipped desktop backgrounds as a grid of live previews: Auto, Plain and the eight bundled pictures. **A** applies one at once and saves it. Also in **Settings → Wallpaper gallery**. |
@@ -707,14 +713,51 @@ a program:
   from Files.
 - The Store is local in this build; it does not download from a catalogue.
 
-## Flatpak and Windows programs
+## Package Manager, Flatpak and Windows programs
 
-JukaLinux opens a `.flatpak` file by running `flatpak install` for it. A
-`.exe` or `.msi` file runs through Wine when Wine is on the device. The
-**App Installer** app lists common software and installs it the same way:
-LibreOffice through flatpak, Notepad++ and OpenOffice by downloading their
-installers and running them with Wine, then launching them. Installs report
-their progress and result in the desktop notice.
+**Package Manager** (`Start → All apps → Package Manager`) is the desktop's
+software manager. Its catalog covers office, editor, graphics, media, internet
+and command-line programs, with search, a category filter, **Refresh** (updates
+the package lists), **Check updates**, **Update all**, **Install file**, **Log**,
+one-press **Install / Update / Launch** per row and **Remove** in the detail
+strip. The detail strip shows the active job's live output and a **Cancel**
+button; only one package job runs at a time.
+
+Every job is appended to `data/jukalinux/packages.log`, readable from the
+**Log** button even after a restart. Before an install the manager checks free
+space against the program's size (download plus unpack room), and **Remove**
+also deletes the `.jlx` shortcut so Start and All apps stay in step.
+**Check updates** looks at Flathub, apt (`apt-get -s upgrade`, no root needed)
+and the latest Notepad++ release from GitHub.
+
+For each program the manager picks the backend this device actually has:
+
+- **Flatpak (Flathub)** for desktop apps such as LibreOffice
+  (`org.libreoffice.LibreOffice`), Firefox, GIMP, VLC and Krita.
+- **apt** (non-interactive, through `sudo -n` when not root) as the fallback
+  for the same programs, and for native tools such as Python 3, git and htop.
+  A launcher script gives LibreOffice a writable `HOME` and the GTK toolkit,
+  so it does not hit a read-only profile folder on a handheld.
+- **Wine through JukaHub's own Windows runtime** (`wine_runtime.go`,
+  `wine_prefix.go`): Box64 + Wine 10.0 on an ARM64 handheld, Wine on an x86-64
+  PC, with the shared Windows folder that works on exFAT/FAT cards. For
+  **Notepad++** it resolves the current official x64 installer from GitHub,
+  installs it silently, records its version for update checks, and writes a
+  launcher carrying the runtime's exact environment (Box64, WINEPREFIX,
+  compatibility settings).
+- **Handheld apt** (`linuxpkg_*.go`) for command-line tools on a TrimUI.
+
+Installed programs appear in Start and All apps and launch in a **JukaLinux
+window**: on an X11 display the native window is reparented into the body of a
+centered, movable desktop window (the same title bar, move, resize, minimize,
+maximize and close as any other window). Start, menus, the notification center
+and the Task view hide the native window while they are up so they stay on top;
+choose **Menu** to get back to the desktop. On a display without X11 (the
+handheld's KMSDRM/mali framebuffer) JukaLinux parks itself so Windows apps can
+take the display, and **Start → Tools → JukaLinux** returns.
+
+Dropping or opening a `.flatpak`, `.deb`, `.exe` or `.msi` file installs it
+through the same Package Manager job and log.
 
 ## For developers
 
@@ -730,7 +773,9 @@ The desktop is `player/jukalinux*.go`:
 | `jukalinux_keys.go` | The on-screen keyboard |
 | `jukalinux_session.go` | Sessions and drafts, the still-frame answer, the idle meter, the battery notice |
 | `jukalinux_shelf.go` | The shelf, the tray, desktop icons, the app list |
-| `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go`, `_installer*.go` | The apps, including the App Installer |
+| `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go`, `_installer*.go` | The apps |
+| `jukalinux_pkg.go`, `_pkg_ui.go`, `_pkg_runtime.go`, `_pkg_free_*.go` | The Package Manager catalog, backends, jobs, update checks and window |
+| `jukalinux_embed.go`, `_embed_linux.go`, `_embed_other.go` | Embedding native Linux windows inside desktop windows |
 | `jukalinux_setup.go`, `_store.go` | Setup and sign-in; users, state and app files on disk |
 
 **Sizes.** No screen draws at a fixed pixel. A size is written for the

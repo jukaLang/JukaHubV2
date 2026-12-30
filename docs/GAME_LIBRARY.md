@@ -1110,6 +1110,34 @@ the image) and starts that; every later launch reuses it. RVZ, Dolphin's own
 compressed format (Dolphin on a PC converts to it), keeps a game much smaller
 than its ISO.
 
+On the A133P models (Smart Pro, Brick, Brick Pro, Hammer), GameCube games run
+in **Dolphin Rt:Core** (`dolphin-rtcore-k`), the standalone NoGUI Dolphin of
+[SilverCrow2323/dolphin-rt-core](https://github.com/SilverCrow2323/dolphin-rt-core)
+in its KNULLI Scarab build. JukaHub builds that port itself (the release
+`dolphin-rtcore-k-aarch64`, from `.github/workflows/dolphin-rtcore.yml`) and
+downloads it on the first GameCube start (once, online): the kit goes to
+`<data>/emulators/dolphin-rtcore`, GameCube is pinned to it in
+`data/game-launchers.json`, and the game starts in it. The binary runs on
+JukaHub's private glibc 2.39 runtime (the build's glibc and libstdc++ are newer
+than any TrimUI firmware's) with the kit's own runtime libraries and the
+firmware's GPU drivers. An offline first start leaves the game to the Dolphin
+core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
+core. JukaHub fits the kit's controller profile to the handheld's pad: A, B, X
+and Y by their printed letters, Z on the Menu button, L and R on either the
+shoulder buttons or the analog triggers (L2/R2), and the C-Stick on the right
+stick. On stock TrimUI firmware the kit draws through the firmware's SDL2 video
+driver (JukaHub adds a small EGL shim, `runtime/lib/libEGL.so.1`, to the kit)
+because raw EGL on the PowerVR draws black; on other firmware the shim passes
+the calls to the real EGL. The game options'
+**Emulator** row and the "Which emulator?" sheet list **Dolphin Rt:Core**
+beside the firmware's Dolphin launcher, so one game (or the console, clearing
+the pin) can still choose the RetroArch Dolphin core. Saves, memory cards and
+settings live in the kit's `core` folder on the card, and the kit's log is
+`<data>/emulators/dolphin-rtcore/dolphin-rtcore-k/logs/launch.log`. Hold
+**Select + Start** to leave the game: JukaHub's own hold ends it (the kit's
+exit watcher reads `/dev/input/js0` too when the firmware has it). Wii games
+stay in RetroArch's Dolphin core.
+
 How well a game runs is shown on the game's page (a chip in its details
 column) and in **Emulators → Smart Pro Compatibility**: on GameCube, Dolphin
 is Heavy on the A133P models and game-dependent on the Smart Pro S; on Wii it

@@ -72,7 +72,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Calculator", Icon: "calculator", Internal: "calc", Builtin: true, Description: "Quick sums"},
 		{Name: "Tasks", Icon: "cpu", Internal: "tasks", Builtin: true, Description: "What is open and running"},
 		{Name: "Store", Icon: "store", Internal: "store", Builtin: true, Description: "Install local apps"},
-		{Name: "App Installer", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install common software"},
+		{Name: "Package Manager", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install and run Linux apps (LibreOffice, Notepad++)"},
 		{Name: "Packages", Icon: "packages", Internal: "packages", Builtin: true, Description: "Install Ubuntu packages (apt)"},
 		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
@@ -464,6 +464,10 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 	if app.Internal != "" {
 		return
 	}
+	if app.Package != "" {
+		jlxPkgRunInWindow(config, app.Package)
+		return
+	}
 	if app.Scene != "" {
 		jlxOpenView(config, app.Scene)
 		return
@@ -488,6 +492,10 @@ func jlxRunPendingApp(config *Config) {
 	app := jlx.pendingApp
 	jlx.pendingApp = nil
 	if app == nil || app.Exec == "" {
+		return
+	}
+	if app.Package != "" {
+		jlxPkgRunInWindow(config, app.Package)
 		return
 	}
 	if app.Console {

@@ -104,6 +104,10 @@ type gameOptions struct {
 	AutoLoadNewest  bool `json:"auto_load_newest,omitempty"`
 	StayAwake       bool `json:"stay_awake,omitempty"`
 	HideFromRecents bool `json:"hide_from_recents,omitempty"`
+
+	// ContentClock overrides the date the game sees on launch (content_clock.go);
+	// empty follows the live clock.
+	ContentClock string `json:"content_clock,omitempty"`
 }
 
 // gameSwapValue is a face-button switch as the stored word ("on" or "off").

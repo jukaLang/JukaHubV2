@@ -1,6 +1,6 @@
 package main
 
-// wakebattery.go — the low-battery wake summary (ROADMAP_LOG.md, NextUI).
+// wakebattery.go — the low-battery wake summary (ROADMAP_LOG.md).
 //
 // A handheld that went to sleep on a low battery used to wake with nothing
 // saying how much was left: the level sat in the header and the game carried

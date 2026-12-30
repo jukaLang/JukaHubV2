@@ -103,6 +103,7 @@ void apak_dexvmTraceDump(void);
 /* Name of the interpreted method currently on top of the VM stack, or "?" when
  * none. Written into buf; buf is always NUL-terminated when cap > 0. */
 void apak_dexvmCurrentMethod(char *buf, size_t cap);
+void apak_dexvmDumpStack(void);
 
 /* Classes read and methods with bytecode, for the runner's summary line. */
 size_t apak_dexvmClassCount(void);

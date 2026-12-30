@@ -1,6 +1,6 @@
 package main
 
-// bootlogoimage.go — the user's own boot logo (ROADMAP_LOG.md, TortOS).
+// bootlogoimage.go — the user's own boot logo (ROADMAP_LOG.md).
 //
 // With an image file beside the app (boot-logo.png, .jpg, .jpeg, .webp or
 // .gif), or a path in variables.Custom.bootLogoImage, the boot animation

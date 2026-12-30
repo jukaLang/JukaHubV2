@@ -37,6 +37,11 @@ resolver and unpacking, `_runtime` wrappers, `_cli` commands, `_ui` page,
 - **Terminal**: `apt update | upgrade | install | remove | autoremove | search
   | show | list --installed | list --upgradable | clean` (see
   [Terminal](TERMINAL.md#apt-linux-packages-on-the-handheld)).
+- **JukaLinux → Package Manager**: the desktop's graphical software manager
+  uses this same handheld apt for its command-line tools (Python 3, git, curl,
+  htop, nano) alongside Flatpak, system apt and JukaHub's Windows runtime for
+  desktop programs such as LibreOffice and Notepad++ (see
+  [JukaLinux](JUKALINUX.md#package-manager-flatpak-and-windows-programs)).
 - **SSH shell on the device**: `<JukaHub>/data/linux/bin/apt …` (it runs
   `JukaHub apt …`, which needs no display), and `. <JukaHub>/data/linux/env.sh`
   puts the installed programs on that shell's `PATH`.
