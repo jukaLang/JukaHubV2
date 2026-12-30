@@ -718,7 +718,7 @@ func portMasterLaunchProblem(launcher string) string {
 	if regularFile(filepath.Join(portMasterSDRoot, filepath.FromSlash(portMasterExConfig))) {
 		return ""
 	}
-	return filepath.Base(launcher) + " reads " + portMasterExConfig + ", which only TRIMUI_EX and CrossMix have; PortMaster may close at once on this firmware"
+	return filepath.Base(launcher) + " reads " + portMasterExConfig + ", which this firmware does not have; PortMaster may close at once"
 }
 
 // portShell is bash from the child's PATH (port scripts are bash: they use

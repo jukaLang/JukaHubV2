@@ -917,7 +917,7 @@ func paintUseAsCover(g paintGame) {
 			artworkClearNoCover(rom)
 			libraryCoverChanged(rom)
 			if nextuiActive() && romLocalCoverPath(rom) != "" {
-				ShowToast("Cover saved · NextUI shows the card's own cover for "+label+" first", ToastKindInfo)
+				ShowToast("Cover saved · the card's menu shows the card's own cover for "+label+" first", ToastKindInfo)
 				return
 			}
 			ShowToast("Cover saved for "+label, ToastKindSuccess)

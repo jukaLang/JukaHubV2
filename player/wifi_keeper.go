@@ -35,6 +35,13 @@ package main
 //     grace, through this same process guard, to join sooner;
 //   - joined with a route but no internet for minutes on an old lease: ask
 //     DHCP again (the one-shot udhcpc never renews).
+//   - not joined after boot or at any other time for 60 s, or right after the
+//     wake watcher's automatic reset failed: try the Wi-Fi page's Reset once
+//     (wifiResetAndRejoin) under the same guards as the wake watcher. Once per
+//     offline spell: a working link, a user Wi-Fi action or a new wake allows
+//     it again. The radio is never touched in the first 30 s after JukaHub
+//     starts (wifiResumeBootQuiet), so a boot still bringing Wi-Fi up is left
+//     alone.
 //
 // It stands aside while a join from the Wi-Fi page is waiting or any Wi-Fi
 // page operation runs (wifiUserOpBegin; wifiOpMu makes an attempt one step
@@ -93,6 +100,10 @@ const (
 	// DHCP again: the one-shot udhcpc never renews, so the lease can run out.
 	wifiKeeperStaleNet = 3 * time.Minute
 	wifiKeeperLeaseAge = 30 * time.Minute
+	// wifiKeeperResetWait is how long the keeper watches an offline radio
+	// before it tries the Wi-Fi page's Reset once, after its normal join
+	// attempts have had their turn.
+	wifiKeeperResetWait = 60 * time.Second
 )
 
 // On a stock Smart Pro boot into JukaHub OS, the firmware has already run its
@@ -124,6 +135,9 @@ var (
 	// wifiUserOps counts the Wi-Fi page operations running now
 	// (wifiUserOpBegin); the keeper waits while one is.
 	wifiUserOps atomic.Int32
+	// wifiKeeperResetWanted is set when the wake watcher's automatic reset
+	// failed: the keeper tries the same reset once after the watcher ends.
+	wifiKeeperResetWanted atomic.Bool
 	// wifiKeeperRadioOnByUser is set when Wi-Fi was switched on in JukaHub
 	// this session: that outranks system.json's Wi-Fi-off.
 	wifiKeeperRadioOnByUser atomic.Bool
@@ -143,6 +157,9 @@ func wifiUserOpBegin() func() {
 	wifiUserOps.Add(1)
 	wifiOpMu.Unlock()
 	wifiKeeperUserAt.Store(time.Now().UnixNano())
+	// An operation now holds the radio: a pending keeper reset is dropped.
+	// The wake watcher notes its own failure after its operation returns.
+	wifiKeeperResetWanted.Store(false)
 	return func() {
 		wifiKeeperUserAt.Store(time.Now().UnixNano())
 		wifiUserOps.Add(-1)
@@ -342,6 +359,7 @@ type wifiKeeperState struct {
 	leaseAt      time.Time      // when the link last came up or DHCP last answered
 	offlineSince time.Time      // routed, but the internet probe has failed since
 	staleAsked   bool           // staleLease asked DHCP in this offline spell
+	resetTried   bool           // the keeper's one reset in this offline spell
 }
 
 // wifiKeeperRun is the keeper's loop.
@@ -407,8 +425,10 @@ func (k *wifiKeeperState) once(key string, warn bool, format string, args ...any
 // step is one look; it returns the wait before the next one.
 func (k *wifiKeeperState) step(now time.Time) time.Duration {
 	if at := wifiKeeperUserAt.Load(); at != k.userAt {
-		// The user acted: networks that failed get another chance.
+		// The user acted: networks that failed get another chance, and a
+		// new offline spell may try the reset once.
 		k.userAt, k.failed = at, nil
+		k.resetTried = false
 	}
 	if wifiKeeperYield() {
 		// A join from the Wi-Fi page, the user, or the wake watcher is
@@ -448,7 +468,7 @@ func (k *wifiKeeperState) step(now time.Time) time.Duration {
 	if k.pendingSSID != "" && (len(k.trail) == 0 || k.trail[len(k.trail)-1] != st.State) && len(k.trail) < wifiKeeperTrailMax {
 		k.trail = append(k.trail, st.State)
 	}
-	return k.idle(now, st)
+	return k.idle(now, iface, st)
 }
 
 // joined handles COMPLETED: fine when the radio has an address and the default
@@ -456,10 +476,12 @@ func (k *wifiKeeperState) step(now time.Time) time.Duration {
 func (k *wifiKeeperState) joined(now time.Time, iface string, st wifiStatus) time.Duration {
 	if k.completedAt.IsZero() {
 		// A new association: DHCP starts over, not where the last network's
-		// back-off left it.
+		// back-off left it, and a later offline spell may reset again.
 		k.completedAt = now
 		k.dhcpTries, k.nextDHCP = 0, time.Time{}
 		delete(k.told, "no-route")
+		k.resetTried = false
+		wifiKeeperResetWanted.Store(false)
 		netNudge()
 	}
 	if k.pendingSSID != "" {
@@ -560,7 +582,7 @@ func (k *wifiKeeperState) staleLease(now time.Time, iface string, st wifiStatus)
 }
 
 // idle handles every state but COMPLETED and INTERFACE_DISABLED.
-func (k *wifiKeeperState) idle(now time.Time, st wifiStatus) time.Duration {
+func (k *wifiKeeperState) idle(now time.Time, iface string, st wifiStatus) time.Duration {
 	if wifiKeeperUserOff.Load() {
 		k.once("user-off", false, "Wi-Fi was disconnected on the Wi-Fi page — not rejoining until a network is chosen there")
 		return wifiKeeperQuietPoll
@@ -593,6 +615,12 @@ func (k *wifiKeeperState) idle(now time.Time, st wifiStatus) time.Duration {
 		wifiKeeperLog(n == 1, "attempt %d: %q did not join within %.0f s (states: %s)%s",
 			k.attempts, k.pendingSSID, wifiKeeperJoinWait.Seconds(), strings.Join(k.trail, " → "), hint)
 		k.pendingSSID, k.trail = "", nil
+	}
+	if k.pendingSSID == "" && !k.resetTried &&
+		(wifiKeeperResetWanted.Load() || now.Sub(k.downSince) >= wifiKeeperResetWait) {
+		if wait, done := k.tryReset(now, iface, st); done {
+			return wait
+		}
 	}
 	if now.Sub(k.downSince) < wifiKeeperIdleGrace || !wifiResumeIdle(st.State) {
 		// Just dropped (the supplicant usually rejoins by itself), or the
@@ -632,6 +660,55 @@ func (k *wifiKeeperState) idle(now time.Time, st wifiStatus) time.Duration {
 	k.nextAttempt = now.Add(wifiKeeperBackoff(k.attempts))
 	k.attempt(now, st)
 	return wifiKeeperBusyPoll
+}
+
+// tryReset tries the Wi-Fi page's Reset once for this offline spell when the
+// keeper's gentle attempts have not joined the radio or the wake watcher's own
+// reset failed. It repeats the same guards as the wake watcher before and
+// after the slow reads, and leaves the radio to a user action, a join, another
+// operation, the hotspot, the radio switch or the firmware. It reports done
+// when it ran the reset.
+func (k *wifiKeeperState) tryReset(now time.Time, iface string, st wifiStatus) (time.Duration, bool) {
+	if k.downSince.IsZero() || now.Sub(k.downSince) < wifiKeeperIdleGrace || k.pendingSSID != "" || k.resetTried {
+		return wifiKeeperBusyPoll, false
+	}
+	if !wifiResumeIdle(st.State) && now.Sub(k.downSince) < wifiKeeperResetWait {
+		// A handshake may be finishing; wait out the full offline wait before
+		// interrupting it.
+		return wifiKeeperBusyPoll, false
+	}
+	safe := func() bool {
+		on, known := wifiRadioState()
+		return startupElapsed() >= wifiResumeBootQuiet &&
+			!wifiKeeperUserOff.Load() && !IsOnline() && !wifiKeeperYield() &&
+			wifiKeeperFirmwareAllows() && !wifiIfaceRouted(iface) && known && on
+	}
+	if !safe() {
+		return wifiKeeperBusyPoll, false
+	}
+	state, ready := wifiResetReady(iface)
+	if !ready || !safe() {
+		return wifiKeeperBusyPoll, false
+	}
+	k.resetTried = true
+	wifiKeeperResetWanted.Store(false)
+	down := now.Sub(k.downSince).Round(time.Second)
+	wifiKeeperLog(true, "not joined for %s (%s); resetting the Wi-Fi stack and joining a saved network", down, strings.ToLower(state))
+	res, joined, err := wifiResetAndRejoin()
+	// The reset's own page-operation guard bumped the user-action time. Keep
+	// it as ours, so the next look does not take it for a user action and
+	// forget the failed attempts or allow a second reset.
+	k.userAt = wifiKeeperUserAt.Load()
+	switch {
+	case err != nil:
+		wifiKeeperLog(true, "Wi-Fi reset failed: %s", firstLine(err.Error()))
+	case joined:
+		wifiKeeperLog(false, "Wi-Fi reset joined %q", res.SSID)
+	default:
+		wifiKeeperLog(false, "Wi-Fi reset found no saved network in range")
+	}
+	netNudge()
+	return wifiKeeperBusyPoll, true
 }
 
 // wifiKeeperTempDisabled reports whether the supplicant has a saved ssid in

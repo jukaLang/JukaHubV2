@@ -11,7 +11,9 @@ package main
 // all of that back, so the next start is the game as it ships.
 //
 // What stays: the ROM, battery saves (.srm — the game's own progress), the
-// playtime ledger and the game page's tags. Save states (and MAME 2003-Plus's
+// playtime ledger and the game page's tags. A GameCube memory card is a
+// battery save shared by every game on it, so it is never moved by a reset,
+// and neither is a game's exported GCI save. Save states (and MAME 2003-Plus's
 // NVRAM, an arcade board's battery save) only go with the second choice, and
 // only the states of this ROM (gmeta_states.go's naming, thumbnails and the
 // ".jukahub-prev" copy included).

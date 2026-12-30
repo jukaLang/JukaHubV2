@@ -851,6 +851,9 @@ func screensaverAutoTick(config *Config, now time.Time) {
 	// returns below: they apply whichever idle screen is chosen.
 	backlightGuard()
 	autoSleepTick(config, now)
+	// Dim the screen after the chosen idle time on JukaHub's own screens
+	// (idle_dim.go), and bring it back on input or when an idle screen opens.
+	idleDimTick(config, now)
 	if config == nil || ss.active {
 		return
 	}

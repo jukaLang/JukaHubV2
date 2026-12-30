@@ -527,7 +527,7 @@ static int sdlWindowLocked(EGLDisplay dpy, EGLConfig cfg, int major, int minor) 
         return 0;
     }
     STORE(S.window, window);
-    if (!sdlContextLocked(major > 0 ? major : 2, major > 0 ? minor : 0)) {
+    if (!sdlContextLocked(major > 0 ? major : es3 ? 3 : 2, major > 0 ? minor : 0)) {
         STORE(S.window, (ApakSdlWindow *)NULL);
         if (S.sdl.SDL_DestroyWindow) S.sdl.SDL_DestroyWindow(window);
         S.windowFailed = 1;

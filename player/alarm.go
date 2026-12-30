@@ -387,6 +387,8 @@ func alarmCheck(config *Config, now time.Time) {
 	// a game, dark panel, normal frame), so the UI-sound settings are re-read
 	// here: a switch flipped in Settings applies within a second (sound.go).
 	bootSfxBind(config)
+	// Nightly brightness schedule (brightness_schedule.go).
+	brightnessScheduleTick(config, now)
 	// Background music re-reads its settings and starts or stays away on the
 	// same tick (bgmusic.go).
 	bgmTick(config)

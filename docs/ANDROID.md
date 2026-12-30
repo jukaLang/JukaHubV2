@@ -289,8 +289,11 @@ placeholder where its screen should be.
 What it does not do, and handles deliberately rather than silently: an element
 whose class this runtime does not have becomes a real `View` with a placeholder
 background that names the class and logs that once (its children still inflate
-and draw); a font style and `clickable` are each logged once and left at their
-default; a layout id that is not a layout in the table, or a layout file that
+and draw); a font style is logged once and left at its default;
+`android:clickable` and `android:longClickable` set the view's real click state
+(and `setOnClickListener`/`setOnLongClickListener` make it clickable, as
+Android's do), and `android:hint` fills `TextView.getHint()` and draws as the
+faded hint of an empty field; a layout id that is not a layout in the table, or a layout file that
 does not parse, sets a placeholder View that says so — never an empty window.
 Only the default resource configuration is consulted, so a `layout-land/` or a
 locale-specific variant of a layout is not selected yet.
@@ -7083,6 +7086,78 @@ and rerun the app.
 
 Checks: host `jniservices_test`, `apkres_test`, `layoutinflate_test`, the debug
 loader build and a host Tasks run.
+
+## Round seventy-five: SmartTube Browse screen, queue emptiness and Future casts (2026-12-30)
+
+Mission: remove the SmartTube Browse-screen stops after the thumbnail fix.
+
+* **`ValueAnimator.ofObject` in `src/jnibase.c`.** Leanback's
+  `SearchOrbView.updateColorAnimator` builds its colour animation through
+  `ofObject(TypeEvaluator, Object[])`. The method was missing, so `ofObject`
+  returned null and `setRepeatCount` threw an NPE during `BrowseActivity`
+  startup. The animator now keeps its last object value, releases it with the
+  animator, and `getAnimatedValue()` returns it.
+* **Queue `isEmpty()` in `src/jnibase.c`.** `ArrayBlockingQueue` and
+  `ConcurrentLinkedQueue` registered `isEmpty()` with `abq_size`, which returned
+  the element count instead of the boolean. The inverted answer made RxJava's
+  `IoScheduler.CachedWorkerPool.get()` poll an "empty" queue forever at 100 %
+  CPU before the Browse screen could draw. `isEmpty()` now answers true only
+  when the queue has no elements.
+* **Scheduled future type in `src/jnibase.c`.** The scheduler's returned
+  `java/util/concurrent/ScheduledFuture` object did not implement Android's
+  `java/util/concurrent/Future` interface, so RxJava background work failed
+  with an undeliverable `ClassCastException`. The base interface table now
+  makes `ScheduledFuture` and `RunnableFuture` implement `Future` (and
+  `RunnableFuture` implement `Runnable`).
+* **Result (debug host loader, 45 s SmartTube 32.97 arm64-v8a run).** BrowseActivity
+  draws 1452 frames at 1280x720 with 0 uncaught exceptions, 0 unknown classes,
+  0 unimplemented members and 24 successful Glide image decodes; the frame
+  shows the sidebar, card rows and real video thumbnails. JsChallenge/PoToken,
+  WebView sign-in and MediaCodec video playback remain open; no handheld run.
+* **Regression check.** `jniservices_test` in the host test tree passes the
+  new section 17h checks for queue emptiness, ScheduledFuture as Future and
+  `ValueAnimator.ofObject`; its existing three `Class.getDeclaredMethod` checks
+  still fail in this tree.
+
+Checks: host `jniservices_test`, debug loader build and the SmartTube run
+above; no handheld run.
+
+## Round seventy-six: Java SurfaceView native renderer path (2026-12-30)
+
+Mission: let a Java activity hand its Surface to a native renderer (the shape
+Roblox, Unity-style shells and native engines inside Java activities use).
+
+* **No Roblox APK was available.** No `com.roblox.client` APK was found in the
+  project or the app corpus, so no real Roblox run was made. The change is
+  verified by the Java game fixture only.
+* **Native window for `SurfaceHolder.getSurface()` in `src/jnibase.c`.** A Java
+  SurfaceView game that passes its Surface to native code had no
+  `ANativeWindow` in the Java tier: `android_currentWindow()` was NULL, so
+  `ANativeWindow_fromSurface` returned NULL and `eglCreateWindowSurface` was
+  refused. Getting the Surface now issues the panel-sized native window once,
+  before the app's surface callback returns, and marks the activity as using a
+  native renderer.
+* **The software and native display paths do not fight in `src/runner.c`.**
+  The Java loop now opens its software SDL window after the first frame and
+  skips it when the app actually called `ANativeWindow_fromSurface` (tracked in
+  `src/androidshim.c`). A Java app that only holds a Surface, or draws through
+  `lockCanvas`, still gets the software window. `surfaceDestroyed` is delivered
+  at Java lifecycle teardown.
+* **Java SurfaceView / GLSurfaceView class coverage in `src/jnibase.c`.**
+  `SurfaceView` and `GLSurfaceView` accept the common Context/AttributeSet
+  constructors, and the common GLSurfaceView configuration methods
+  (`setEGLConfigChooser` overloads, preserve-context, debug flags, EGL factories)
+  and SurfaceHolder `setFormat`/`setType` are named no-ops instead of missing
+  members. Java `GLSurfaceView.Renderer` callbacks are still not driven and
+  Java `GLES20` drawing remains stubbed; native EGL rendering is the supported
+  route.
+* **Regression check.** `java_game_test` passes the new checks that
+  `getSurface` creates the `Surface`, `ANativeWindow_fromSurface` returns the
+  window and marks the native path active. SmartTube 32.97 still opens its
+  software UI window at 1280x720 on the host loader (12 s startup-limited run).
+
+Checks: host `java_game_test`, debug loader build and the SmartTube host run;
+no Roblox APK and no handheld run.
 
 ## Related
 

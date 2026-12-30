@@ -108,12 +108,14 @@ var emuSpeedExamined = map[string]string{
 	"vecx":       emuSpeedOwnLight + " vecx (libretro/libretro-vecx): `vecx_use_hw` `Software`, `vecx_res_multi` `1`, `vecx_bloom_brightness` `0`.",
 
 	// ── Not a RetroArch core the handheld's levels launch ────────────────
-	"duckstation": "Standalone PlayStation emulator (emubest.go lists it for the desktop). The speed levels write only through RetroArch's core options (emuSpeedPrepare needs retroArchLauncher), so a DuckStation launch keeps its own settings.",
-	"pcsx2":       "Standalone PlayStation 2 emulator for Windows (emuDesktopSystems). The handheld plays PS2 in ARMSX2, whose trade is ps2CoreName's table; a PCSX2 launch is not a RetroArch launch and emuSpeedPrepare returns before any write.",
-	"lrps2":       "Another PlayStation 2 core. The app's PS2 launches pick ps2CoreName (ARMSX2, ps2.go), so emuSpeedPrepare never selects this core and its own options are untouched.",
-	"play":        "Another PlayStation 2 core (the Play! core). The app launches PS2 in ARMSX2 (ps2CoreName), so emuSpeedTableFor is never asked for this core and no level reaches its options.",
-	"dolphin":     "GameCube and Wii speed is dolphin_speed.go's setting, not this page's: emuSpeedPrepare returns for dolphinLauncherPlays and the Emulation page's row shows GameCube speed instead.",
-	"wasm4":       "The WASM-4 fantasy-console core (libretro/wasm4) runs a cartridge's own fixed 60 Hz loop and registers no frameskip or filter option, so there is nothing per frame for emuSpeedTableFor to write.",
+	"duckstation":   "Standalone PlayStation emulator (emubest.go lists it for the desktop). The speed levels write only through RetroArch's core options (emuSpeedPrepare needs retroArchLauncher), so a DuckStation launch keeps its own settings.",
+	"pcsx2":         "Standalone PlayStation 2 emulator for Windows (emuDesktopSystems). The handheld plays PS2 in ARMSX2, whose trade is ps2CoreName's table; a PCSX2 launch is not a RetroArch launch and emuSpeedPrepare returns before any write.",
+	"lrps2":         "Another PlayStation 2 core. The app's PS2 launches pick ps2CoreName (ARMSX2, ps2.go), so emuSpeedPrepare never selects this core and its own options are untouched.",
+	"play":          "Another PlayStation 2 core (the Play! core). The app launches PS2 in ARMSX2 (ps2CoreName), so emuSpeedTableFor is never asked for this core and no level reaches its options.",
+	"dolphin":       "GameCube and Wii speed is dolphin_speed.go's setting, not this page's: emuSpeedPrepare returns for dolphinLauncherPlays and the Emulation page's row shows GameCube speed instead.",
+	"wasm4":         "The WASM-4 fantasy-console core (libretro/wasm4) runs a cartridge's own fixed 60 Hz loop and registers no frameskip or filter option, so there is nothing per frame for emuSpeedTableFor to write.",
+	"freej2me_plus": "J2ME games run in FreeJ2ME-Plus, a bridge to Java: the core registers no frameskip or speed option for emuSpeedTableFor to write, so JukaHub's speed levels leave it alone.",
+	"freej2me":      "The older FreeJ2ME core has the same bridge shape as FreeJ2ME-Plus (libretro/FreeJ2ME): it registers no frameskip or quality option, so emuSpeedTableFor has none to write.",
 
 	// ── Arcade cores with no frameskip key of their own ───────────────────
 	"fbalpha2012":     "FB Alpha 2012 (libretro/fbalpha2012, svn-current/trunk/src/burner/libretro/libretro.cpp) registers only the loaded game's DIP switches as variables — there is no frameskip key to write, and writing one it does not have would be a line no core reads.",

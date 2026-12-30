@@ -33,7 +33,9 @@ implements the Java methods the game uses, for the packages
 * **Audio:** FMOD is told AAudio is unavailable, so it uses OpenSL ES, which
   AndroidRT implements over ALSA (`src/openslessim.c`).
 * **Input:** the evdev reader turns the handheld's buttons into Android
-  gamepad key and motion events; Bedrock supports controllers.
+gamepad key and motion events; Bedrock supports controllers. GameActivity
+builds receive joystick sticks and triggers through `onGenericMotionEventNative`
+when the game registers it, and their surface is created before the first draw.
 
 ## What is honestly unavailable
 
@@ -57,7 +59,8 @@ and it never modifies or skips the game's own checks:
 * **The 64-bit build is required.** Triage refuses an APK that carries only
   `armeabi-v7a` libraries.
 * **OpenGL ES 3.0+** is needed by current versions; the GE8300 reports
-  OpenGL ES 3.2.
+  OpenGL ES 3.2. The SDL-hosted present backend keeps an ES3 context when the
+game's config selects ES3 and creates its surface before any context.
 * **Memory is the hard limit.** Bedrock targets phones with 2 GB or more; the
   Smart Pro has 1 GB shared with the hub. Expect to need the lowest render
   distance, and expect older versions to fare better.

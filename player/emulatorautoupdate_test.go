@@ -667,7 +667,7 @@ func TestCoreAutoUpdateRunnerLeavesArcadeAndCrossMixBuildsToAPress(t *testing.T)
 			t.Errorf("the automatic pass replaced %s (%q, %v)", name, data, err)
 		}
 	}
-	if msg := emuAutoUpdateSummary(report); !strings.Contains(msg, "CrossMix's own build of mGBA kept") {
+	if msg := emuAutoUpdateSummary(report); !strings.Contains(msg, "A custom build of mGBA kept") {
 		t.Errorf("toast = %q", msg)
 	}
 	// Named once: the record outlives a restart, and the next pass is quiet.

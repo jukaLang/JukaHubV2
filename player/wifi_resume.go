@@ -22,6 +22,14 @@ package main
 //     The firmware sometimes leaves its supplicant scanning for minutes, then
 //     drops it; waiting for the keeper's scan back-off delayed this device's
 //     return by nine minutes. A completed link is never restarted.
+//   - If it is still not connected after those gentle nudges — 12 s when the
+//     supplicant is idle or scanning, 22 s while a handshake is still running —
+//     the watcher does what the Wi-Fi page's Reset does, once for this wake:
+//     stops the supplicant, takes the link down and up, starts it again and
+//     joins the preferred saved network in range (wifiResetAndRejoin). It needs
+//     saved networks and the same ownership checks as the stuck-scan restart.
+//     A completed link is never reset; if the reset fails, the keeper
+//     (wifi_keeper.go) tries it once more after this watcher ends.
 //   - 3 s after COMPLETED with no IPv4 address or no default route on the
 //     interface: the DHCP client is asked again — SIGUSR1 to a udhcpc already
 //     serving the interface (busybox's "renew now"), else the one-shot client a
@@ -54,10 +62,15 @@ const (
 	wifiResumePoll        = time.Second
 	wifiResumeReconnectAt = 2 * time.Second
 	wifiResumeReassocAt   = 10 * time.Second
-	wifiResumeDHCPAfter   = 5 * time.Second
-	wifiResumeMissingAt   = 20 * time.Second
-	wifiResumeStuckScan   = 40 * time.Second
-	wifiResumeStopWait    = 2 * time.Second
+	// wifiResumeResetIdle is when the wake watcher gives an unjoined, idle or
+	// scanning supplicant the same full reset the Wi-Fi page's Reset button
+	// does; wifiResumeResetBusy waits longer while a handshake is still running.
+	wifiResumeResetIdle = 12 * time.Second
+	wifiResumeResetBusy = 22 * time.Second
+	wifiResumeDHCPAfter = 5 * time.Second
+	wifiResumeMissingAt = 20 * time.Second
+	wifiResumeStuckScan = 40 * time.Second
+	wifiResumeStopWait  = 2 * time.Second
 	// wifiResumeBootQuiet is how long after JukaHub starts a "wake" never
 	// touches the radio: a stall while the device boots reads like a short
 	// sleep, and the supplicant is still on its first scan then.
@@ -90,6 +103,8 @@ func wifiResumeAfterWake() {
 	// The supplicant may be a new process with a new socket, and the cached
 	// answers are from before the sleep, or from a read while it was gone.
 	resetWiFiInterfaceCache()
+	// A failure noted for the previous wake is over: a new wake starts over.
+	wifiKeeperResetWanted.Store(false)
 	// The hotspot holds the radio: there is no station link to bring back,
 	// and its own monitor notices an access point the sleep took down.
 	kicks := wifiResumeKicks() && !hotspotHoldsRadio()
@@ -170,6 +185,20 @@ func (r *wifiResumeScanRecovery) due(now time.Time, state string) bool {
 	return true
 }
 
+// wifiResumeResetDue reports whether an unjoined radio has had the wake
+// watcher's gentle nudges and is now due for the same full reset the Wi-Fi
+// page's Reset does: 12 s when idle or scanning, 22 s while a handshake is
+// still running. A completed or disabled interface is never reset. Pure.
+func wifiResumeResetDue(elapsed time.Duration, state string) bool {
+	if state == wifiCompleteState || state == wifiStateDisabled {
+		return false
+	}
+	if wifiResumeIdle(state) {
+		return elapsed >= wifiResumeResetIdle
+	}
+	return elapsed >= wifiResumeResetBusy
+}
+
 // wifiResumeWatch follows the supplicant for the minute after a wake and
 // nudges it when it is slow (see the top of the file). It stops as soon as the
 // internet answers (the wake window closes) or a newer wake takes over.
@@ -187,6 +216,7 @@ func wifiResumeWatch(gen uint64) {
 		completedAt, lastReset                                 time.Time
 		lastState                                              string
 		reconnected, reassociated, renewed, told, radioChecked bool
+		resetTried                                             bool
 		scanRecovery                                           wifiResumeScanRecovery
 	)
 	for range ticker.C {
@@ -273,6 +303,10 @@ func wifiResumeWatch(gen uint64) {
 				wifiResumeNote(gen, "reassociate sent")
 			}
 		}
+		if !resetTried && wifiResumeResetDue(elapsed, st.State) {
+			resetTried = true
+			wifiResumeAutoReset(gen, iface)
+		}
 	}
 }
 
@@ -291,10 +325,10 @@ func (c wifiResumeRecoveryConditions) safe() bool {
 		!c.hotspot && c.firmwareOn && !c.routed && c.radioKnown && c.radioOn
 }
 
-// wifiResumeMayRecoverScan checks that this is still the same wake, that the
-// radio is wanted, and that neither a user operation nor a working route owns
-// it now. The caller checks again immediately before changing the supplicant.
-func wifiResumeMayRecoverScan(gen uint64, iface string) bool {
+// wifiResumeMayRecover checks that this is still the same wake, that the radio
+// is wanted, and that neither a user operation nor a working route owns it now.
+// The caller checks again immediately before changing the supplicant.
+func wifiResumeMayRecover(gen uint64, iface string) bool {
 	on, known := wifiRadioState()
 	return (wifiResumeRecoveryConditions{
 		current:      wifiResumeCurrent(gen),
@@ -310,6 +344,40 @@ func wifiResumeMayRecoverScan(gen uint64, iface string) bool {
 	}).safe()
 }
 
+// wifiResumeAutoReset does the Wi-Fi page's Reset automatically when the wake
+// watcher's gentle nudges have not joined a saved network after a few seconds.
+// Reading the saved list and the status can each wait for a slow supplicant,
+// so the ownership checks and the state are read again before the reset. It
+// leaves a radio that joined, a user's own operation, the hotspot, and a card
+// without saved networks alone. The watcher calls it at most once per wake.
+func wifiResumeAutoReset(gen uint64, iface string) {
+	if !wifiResumeMayRecover(gen, iface) {
+		return
+	}
+	state, ready := wifiResetReady(iface)
+	if !ready {
+		return
+	}
+	if !wifiResumeMayRecover(gen, iface) {
+		return
+	}
+	logWarn("wifi", "after wake: %s did not join (%s); resetting the Wi-Fi stack and joining a saved network", iface, state)
+	res, joined, err := wifiResetAndRejoin()
+	switch {
+	case err != nil:
+		logWarn("wifi", "after wake: automatic Wi-Fi reset failed: %s", firstLine(err.Error()))
+		wifiResumeNote(gen, "auto reset failed")
+		wifiKeeperResetWanted.Store(true)
+	case joined:
+		logInfo("wifi", "after wake: automatic Wi-Fi reset joined %q", res.SSID)
+		wifiResumeNote(gen, "auto reset + joined")
+	default:
+		logInfo("wifi", "after wake: automatic Wi-Fi reset found no saved network in range")
+		wifiResumeNote(gen, "auto reset (no saved network in range)")
+	}
+	netNudge()
+}
+
 // wifiResumeRecoverStuckScan resets a supplicant that still says SCANNING after
 // the wake's gentle reconnect/reassociate. The final status and every ownership
 // check are repeated under wifiOpMu: a Wi-Fi page operation that starts at the
@@ -320,7 +388,7 @@ func wifiResumeMayRecoverScan(gen uint64, iface string) bool {
 func wifiResumeRecoverStuckScan(gen uint64, iface string) {
 	wifiOpMu.Lock()
 	defer wifiOpMu.Unlock()
-	if !wifiResumeMayRecoverScan(gen, iface) {
+	if !wifiResumeMayRecover(gen, iface) {
 		return
 	}
 	if wifiSupplicantConfigPath() == "" || !wifiToolExists("wpa_supplicant") {
@@ -340,7 +408,7 @@ func wifiResumeRecoverStuckScan(gen uint64, iface string) {
 	}
 	// STATUS and the saved-list read can each wait for a slow supplicant.
 	// A newer wake, a radio switch or a join during them must win.
-	if !wifiResumeMayRecoverScan(gen, iface) {
+	if !wifiResumeMayRecover(gen, iface) {
 		return
 	}
 	st, serving, ok = wifiResumeStatus()

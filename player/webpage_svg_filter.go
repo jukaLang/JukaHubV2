@@ -184,6 +184,23 @@ func webApplySVGFilterToBuffer(f *webSVGNode, buf []byte, w, h int32, scale floa
 	}
 }
 
+// webDocumentSVGDefs returns the parsed inline-SVG definitions of a page,
+// cached on the document. Filters and clip paths both search this list.
+func webDocumentSVGDefs(doc *webDocument) []*webSVGDoc {
+	if doc == nil {
+		return nil
+	}
+	doc.svgFilterMu.Lock()
+	defer doc.svgFilterMu.Unlock()
+	if !doc.svgFilterParsed {
+		doc.svgFilterParsed = true
+		if len(doc.SVGDefs) > 0 {
+			doc.svgFilterDocs = webSVGParseDefs(doc.SVGDefs)
+		}
+	}
+	return doc.svgFilterDocs
+}
+
 // webDocumentSVGFilter finds a local inline-SVG <filter id=...> for a CSS
 // filter: url(#id) on an HTML element. Parsed definitions are cached on the
 // document.
@@ -191,16 +208,7 @@ func webDocumentSVGFilter(doc *webDocument, id string) *webSVGNode {
 	if doc == nil || strings.TrimSpace(id) == "" {
 		return nil
 	}
-	doc.svgFilterMu.Lock()
-	if !doc.svgFilterParsed {
-		doc.svgFilterParsed = true
-		if len(doc.SVGDefs) > 0 {
-			doc.svgFilterDocs = webSVGParseDefs(doc.SVGDefs)
-		}
-	}
-	docs := doc.svgFilterDocs
-	doc.svgFilterMu.Unlock()
-	for _, d := range docs {
+	for _, d := range webDocumentSVGDefs(doc) {
 		if n := d.ids[id]; n != nil && n.name == "filter" {
 			return n
 		}

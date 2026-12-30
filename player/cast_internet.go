@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // castFunnelHTTPSPort is the public port a Tailscale Funnel can use; 443 is
@@ -39,6 +40,17 @@ var castInternet struct {
 	port     int    // the companion port the link points at
 	provider string // "tailscale" (funnel) or "cloudflare" (quick tunnel)
 	err      string
+	// gen counts the switches of the link. An attempt still opening when a
+	// newer switch happens is stale: it writes nothing and closes what it
+	// opened, so two attempts can never carry the link together (a TrimUI
+	// report, JH-CW33PZ, showed two cloudflared programs alive at once after
+	// the share was toggled mid-attempt).
+	gen int
+	// lastFail and lastBlocked remember the last failed sweep and whether it
+	// failed because this network answers for the tunnel addresses itself;
+	// castInternetRetryWait then holds the next switch-on briefly.
+	lastFail    time.Time
+	lastBlocked bool
 }
 
 // castInternetStatus copies the funnel's state for the panel and the tests.
@@ -147,11 +159,13 @@ func castTailnetDNSName(out []byte) string {
 	return name
 }
 
-// castInternetSet switches the public funnel on or off. It runs the Tailscale
-// command line, which can take seconds, so the work happens in the background
-// and the panel reads the state on its next refresh. The port is taken here,
-// on the calling (render) thread, because the companion server's is.
-func castInternetSet(on bool) {
+// castInternetSet switches the public link on or off. The work happens in the
+// background and the panel reads the state on its next refresh; the answer
+// says whether an attempt started (false when the link is already opening, or
+// when a network that answers for the tunnel addresses itself is still inside
+// its retry pause — that refusal carries its own toast). The port is taken
+// here, on the calling (render) thread, because the companion server's is.
+func castInternetSet(on bool) bool {
 	port := 0
 	if companion.srv != nil {
 		port = companion.srv.Port()
@@ -159,23 +173,71 @@ func castInternetSet(on bool) {
 	castInternet.mu.Lock()
 	if castInternet.busy {
 		castInternet.mu.Unlock()
-		return
+		return false
 	}
 	if on && port <= 0 {
 		castInternet.err = "Screen Share is not serving yet"
 		castInternet.mu.Unlock()
-		return
+		return false
+	}
+	if on {
+		if wait := castInternetRetryWait(castInternet.lastFail, castInternet.lastBlocked, time.Now()); wait > 0 {
+			castInternet.mu.Unlock()
+			ShowToast("The public link just failed here and the network looks like the cause — trying again in "+wait.Round(time.Second).String(), ToastKindWarning)
+			return false
+		}
 	}
 	castInternet.busy = true
+	castInternet.gen++
+	gen := castInternet.gen
 	castInternet.mu.Unlock()
 	if on {
-		go castInternetUp(port)
-		return
+		go castInternetUp(port, gen)
+		return true
 	}
 	castInternet.mu.Lock()
 	castInternet.on, castInternet.url, castInternet.err = false, "", ""
 	castInternet.mu.Unlock()
-	go castInternetDown()
+	go castInternetDown(gen)
+	return true
+}
+
+// castInternetClaimOn turns the public link on for base when the attempt with
+// this generation is still the newest switch. It answers false when a newer
+// switch superseded the attempt, and the caller then closes what it opened.
+func castInternetClaimOn(gen int, provider, base string, port int) bool {
+	castInternet.mu.Lock()
+	defer castInternet.mu.Unlock()
+	if castInternet.gen != gen {
+		return false
+	}
+	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
+	castInternet.provider = provider
+	return true
+}
+
+// castInternetSwitchGen hands out a generation an attempt can claim with. The
+// tests that drive one provider directly use it.
+func castInternetSwitchGen() int {
+	castInternet.mu.Lock()
+	defer castInternet.mu.Unlock()
+	castInternet.gen++
+	return castInternet.gen
+}
+
+// castInternetRetryPause is how long the next switch-on waits after a sweep in
+// which every provider failed because this network answers for the tunnel
+// addresses itself: seconds later the wall is still there, and each retry
+// spends a fresh relay address and a fresh tunnel program on it.
+const castInternetRetryPause = 45 * time.Second
+
+// castInternetRetryWait is the wait still owed before the next switch-on, or 0
+// when there is none. Pure.
+func castInternetRetryWait(lastFail time.Time, blocked bool, now time.Time) time.Duration {
+	if !blocked || lastFail.IsZero() {
+		return 0
+	}
+	return max(0, castInternetRetryPause-now.Sub(lastFail))
 }
 
 // castFunnelAllowURL is the admin-console link a "Funnel is not enabled"
@@ -194,17 +256,33 @@ func castFunnelAllowURL(msg string) string {
 	return rest
 }
 
-// castInternetUp publishes the companion server and records its address.
+// castInternetUp opens the public link with the first provider that answers.
+// gen is the switch that sent this attempt out: a newer switch (the link
+// turned off or on again meanwhile) makes this one stand down instead of
+// writing over the newer attempt's state.
 //
 // Screen Share does not use Tailscale: its command line is absent on most PCs,
 // its installer needs administrator rights and a sign-in, and Funnel needs a
 // switch in the admin console. A Cloudflare quick tunnel or the free ssh relay
 // publishes the same server with no account, so those are the two providers.
 // (Tailscale stays part of JukaLand's own internet session, jland_internet.go.)
-func castInternetUp(port int) {
+func castInternetUp(port, gen int) {
+	stale := func() bool {
+		castInternet.mu.Lock()
+		defer castInternet.mu.Unlock()
+		return castInternet.gen != gen
+	}
+	ran, blocked := 0, 0
 	finish := func(err error) {
 		castInternet.mu.Lock()
+		if castInternet.gen != gen {
+			// A newer switch owns the link; this attempt writes nothing.
+			castInternet.mu.Unlock()
+			return
+		}
 		castInternet.busy = false
+		castInternet.lastFail = time.Now()
+		castInternet.lastBlocked = ran > 0 && blocked == ran
 		if err != nil {
 			castInternet.on, castInternet.url, castInternet.provider = false, "", ""
 			castInternet.err = firstLine(err.Error())
@@ -224,74 +302,91 @@ func castInternetUp(port int) {
 	// TrimUI, so it goes first. Cloudflare and the ssh program are kept as
 	// fallbacks for devices that have them.
 	if castGoRelaySupported() {
-		if err := castGoRelayUp(port); err == nil {
+		ran++
+		if err := castGoRelayUp(port, gen); err == nil {
 			finish(nil)
 			return
 		} else {
+			if castReadyBlocked(err.Error()) {
+				blocked++
+			}
 			problems = append(problems, "relay: "+firstLine(err.Error()))
 			logWarn("cast", "built-in relay: %v", err)
 		}
+		if stale() {
+			return
+		}
 	}
 	if castTunnelSupported() {
-		if err := castTunnelUp(port); err == nil {
+		ran++
+		if err := castTunnelUp(port, gen); err == nil {
 			finish(nil)
 			return
 		} else {
+			if castReadyBlocked(err.Error()) {
+				blocked++
+			}
 			problems = append(problems, "Cloudflare: "+firstLine(err.Error()))
 			logWarn("cast", "cloudflare quick tunnel: %v", err)
 		}
+		if stale() {
+			return
+		}
 	}
 	if castLHRSupported() {
-		if err := castLHRUp(port); err == nil {
+		ran++
+		if err := castLHRUp(port, gen); err == nil {
 			finish(nil)
 			return
 		} else {
+			if castReadyBlocked(err.Error()) {
+				blocked++
+			}
 			problems = append(problems, "relay: "+firstLine(err.Error()))
 			logWarn("cast", "ssh relay: %v", err)
+		}
+		if stale() {
+			return
 		}
 	}
 	if len(problems) == 0 {
 		finish(errors.New("no public link is possible on this device: connect to the internet and try again"))
 		return
 	}
+	if blocked == ran {
+		// Every provider failed the same way: the device's own network answered
+		// for the tunnel addresses, so a fresh relay address and a fresh tunnel
+		// program would only meet the same wall. Say what is actually wrong.
+		finish(errors.New("this network answers for the tunnel addresses itself — a DNS filter or ad-blocker on this Wi-Fi is likely blocking them; the same-Wi-Fi link still works, and another network may let the public one open"))
+		return
+	}
 	finish(errors.New(strings.Join(problems, "; ")))
 }
 
 // castTunnelUp publishes the companion server with a Cloudflare quick tunnel.
-func castTunnelUp(port int) error {
-	base, err := castTunnelOpen(port)
-	if err != nil {
-		return err
-	}
-	castInternet.mu.Lock()
-	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
-	castInternet.provider = "cloudflare"
-	castInternet.mu.Unlock()
-	return nil
+// The link is claimed and the program registered inside castTunnelOpen, which
+// knows the attempt's generation.
+func castTunnelUp(port, gen int) error {
+	_, err := castTunnelOpen(port, gen)
+	return err
 }
 
-// castLHRUp publishes the companion server with the free ssh relay.
-func castLHRUp(port int) error {
-	base, err := castLHROpen(port)
-	if err != nil {
-		return err
-	}
-	castInternet.mu.Lock()
-	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
-	castInternet.provider = "localhostrun"
-	castInternet.mu.Unlock()
-	return nil
+// castLHRUp publishes the companion server with the free ssh relay. The link
+// is claimed and the program registered inside castLHROpen.
+func castLHRUp(port, gen int) error {
+	_, err := castLHROpen(port, gen)
+	return err
 }
 
-// castInternetDown closes whichever public link is up.
-func castInternetDown() {
-	var err error
+// castInternetDown closes whichever public link is up. gen is the switch that
+// sent it out: only the newest switch may clear busy, or it would free the
+// slot an in-flight attempt is still holding.
+func castInternetDown(gen int) {
 	castTunnelClose()
 	castInternet.mu.Lock()
-	castInternet.busy = false
-	castInternet.provider = ""
-	if err != nil {
-		castInternet.err = firstLine(err.Error())
+	if castInternet.gen == gen {
+		castInternet.busy = false
+		castInternet.provider = ""
 	}
 	castInternet.mu.Unlock()
 }
@@ -326,9 +421,11 @@ func castInternetShareOff() {
 	wasOn := castInternet.on || castInternet.busy
 	castInternet.on, castInternet.busy, castInternet.url, castInternet.err = false, false, "", ""
 	castInternet.provider = ""
+	castInternet.gen++
+	gen := castInternet.gen
 	castInternet.mu.Unlock()
 	if wasOn {
-		go castInternetDown()
+		go castInternetDown(gen)
 	}
 }
 

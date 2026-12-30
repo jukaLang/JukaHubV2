@@ -378,3 +378,59 @@ func TestBrowserHeadlessClipPathInset(t *testing.T) {
 		t.Fatalf("clipped corner not page background: %v", corner)
 	}
 }
+
+// TestBrowserHeadlessClipPathURLUsesInlineSVG renders a block whose CSS
+// clip-path names an inline SVG <clipPath> with objectBoundingBox units. The
+// shape cuts the lower-right half away and leaves the upper-left red.
+func TestBrowserHeadlessClipPathURLUsesInlineSVG(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>
+		body{margin:0;background:#ffffff}
+		.box{width:240px;height:120px;background:#ff0000;clip-path:url(#cut)}
+	</style>
+	<svg width="0" height="0"><clipPath id="cut" clipPathUnits="objectBoundingBox"><path d="M0,0 H1 V0.5 L0,1 Z"/></clipPath></svg>
+	<div class="box"></div>`
+	_, _ = h.load("clip-url-bbox", html)
+	img := h.rasterize("clip-url-bbox")
+	if img == nil {
+		t.Fatal("fixture rasterized no image")
+	}
+	// The clip shape reaches the top-left and both far edges of the box, so
+	// the red pixel extent gives the clipped box rectangle at any scale.
+	box := sdl.Rect{X: 1 << 30, Y: 1 << 30}
+	maxX, maxY := -1, -1
+	b := img.Bounds()
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			p := img.NRGBAAt(x, y)
+			if p.R < 180 || p.G > 90 || p.B > 90 {
+				continue
+			}
+			if x < int(box.X) {
+				box.X = int32(x)
+			}
+			if y < int(box.Y) {
+				box.Y = int32(y)
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y > maxY {
+				maxY = y
+			}
+		}
+	}
+	if maxX < 0 || maxY < 0 {
+		t.Fatal("fixture rasterized no red clipped box")
+	}
+	box.W = int32(maxX) - box.X + 1
+	box.H = int32(maxY) - box.Y + 1
+	inside := headlessPixelAt(img, box.X+box.W/5, box.Y+box.H/5)
+	if inside.R < 200 || inside.G > 80 || inside.B > 80 {
+		t.Fatalf("inside the SVG clip shape is not red at %+v: %+v", box, inside)
+	}
+	outside := headlessPixelAt(img, box.X+box.W*9/10, box.Y+box.H*85/100)
+	if outside.R < 230 || outside.G < 230 || outside.B < 230 {
+		t.Fatalf("outside the SVG clip shape is not white at %+v: %+v", box, outside)
+	}
+}

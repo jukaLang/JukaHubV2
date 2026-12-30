@@ -120,6 +120,9 @@ var emuCoreSystems = []emuCoreSystem{
 	{"puae", "Amiga", emuFamilyOther},
 	{"bluemsx", "MSX", emuFamilyOther},
 	{"fmsx", "MSX", emuFamilyOther},
+	{"freej2me_plus", "J2ME", emuFamilyOther},
+	{"freej2me", "J2ME", emuFamilyOther},
+	{"wasm4", "WASM-4", emuFamilyOther},
 }
 
 // emuCoreInfo returns the system and family a core runs, or "" for a core the
@@ -130,6 +133,14 @@ func emuCoreInfo(core string) (system, family string) {
 		return "", ""
 	}
 	for _, row := range emuCoreSystems {
+		// "play" is the Play! PlayStation 2 core, not every core whose name
+		// happens to start with those four letters.
+		if row.prefix == "play" {
+			if core == "play" {
+				return row.system, row.family
+			}
+			continue
+		}
 		if strings.HasPrefix(core, row.prefix) {
 			return row.system, row.family
 		}

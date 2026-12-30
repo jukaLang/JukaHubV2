@@ -173,6 +173,38 @@ func TestWebMultiColumnWidth(t *testing.T) {
 	}
 }
 
+// TestWebMultiColumnWidthOutOfRangeKeepsFlow covers column-width values that
+// resolve to fewer than one track: a width wider than the whole measure (as
+// on Wikipedia's desktop Vector styles on a wide screen) and a width too small
+// to round to a layout pixel. Both keep the ordinary flow instead of dividing
+// by zero.
+func TestWebMultiColumnWidthOutOfRangeKeepsFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rule string
+	}{
+		{"wider-than-measure", "column-width:5000px;column-gap:20px"},
+		{"sub-pixel", "column-width:0.01px;column-gap:20px"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHeadlessBrowser(t)
+			_, layout := h.load("columns-width-"+tc.name, columnsPage(tc.rule))
+			alpha := h.textRect(layout, "alpha")
+			bravo := h.textRect(layout, "bravo")
+			end := h.textRect(layout, "end")
+			if alpha.X != bravo.X {
+				t.Fatalf("\"%s\" split its blocks into columns: alpha X %d, bravo X %d", tc.rule, alpha.X, bravo.X)
+			}
+			if bravo.Y <= alpha.Y {
+				t.Fatalf("\"%s\" stacked the blocks wrong: alpha Y %d, bravo Y %d", tc.rule, alpha.Y, bravo.Y)
+			}
+			if end.Y <= bravo.Y {
+				t.Fatalf("the block after the flat container did not follow it: bravo Y %d, end Y %d", bravo.Y, end.Y)
+			}
+		})
+	}
+}
+
 func TestWebMultiColumnGap(t *testing.T) {
 	h := newHeadlessBrowser(t)
 	offset := func(gap string) int32 {

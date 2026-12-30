@@ -392,6 +392,7 @@ typedef struct {
     int measuredW, measuredH; int left,top,right,bottom; int needsLayout;
     int viewId;              /* android:id, 0 when the view has none */
     char text[1024];         /* TextView's text (an inflated layout's android:text) */
+    char hint[128];          /* android:hint / TextView.setHint */
     uint32_t textColor;      /* 0 = the draw pass's default white */
     int textSizePx;          /* 0 = the default 8px cell */
     uint32_t bgColor;        /* 0 = no background */
@@ -417,6 +418,8 @@ typedef struct {
     int visible;             /* 0 VISIBLE, 4 INVISIBLE, 8 GONE */
     float alpha;             /* android:alpha / View.setAlpha, 1 = opaque */
     int scaleType;           /* ImageView.ScaleType ordinal, 3 = FIT_CENTER */
+    int clickable;           /* android:clickable / View.setClickable */
+    int longClickable;       /* android:longClickable / View.setLongClickable */
     int kind;                /* APAK_KIND_* */
     char unavailableTag[96]; /* set when the layout named a view this runtime lacks */
     char onClickName[96];    /* android:onClick="method", the layout's click handler */
@@ -1702,6 +1705,7 @@ ANDROIDRT_EXPORT void androidrt_activity_clearContentView(void) {
 #define A_ATTR_SCALE_TYPE    0x0101011du
 #define A_ATTR_ALPHA         0x0101031fu
 #define A_ATTR_CLICKABLE     0x010100e5u
+#define A_ATTR_LONG_CLICKABLE 0x010100e6u
 
 static ApakZip *g_layZip;
 static int g_layZipTried;
@@ -2959,11 +2963,6 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     ApakXmlAttr tmp;
     char cls[160];
     char styleTag[160];
-    int i;
-    static const struct { uint32_t id; const char *name; } unsupported[] = {
-        {A_ATTR_HINT, "hint"},
-        {A_ATTR_CLICKABLE, "clickable"},
-    };
     memset(&src, 0, sizeof src);
     src.n = n;
     /* A library widget's tag stands for the framework widget it wraps, and
@@ -3058,6 +3057,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
      * privacy-friendly Sudoku app builds its whole menu that way. */
     if ((a = LAYOUT_ATTR(0x0101026f, "onClick"))) attrText(a, v->onClickName, sizeof v->onClickName);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXT, "text"))) attrText(a, v->text, sizeof v->text);
+    if ((a = LAYOUT_ATTR(A_ATTR_HINT, "hint"))) attrText(a, v->hint, sizeof v->hint);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTCOLOR, "textColor"))) v->textColor = attrColor(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTSIZE, "textSize"))) v->textSizePx = attrInt(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTSTYLE, "textStyle"))) v->textStyle = attrInt(a, 0);
@@ -3135,6 +3135,12 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
      * (Matrix 0 … CenterInside 7), and a value outside that set is named and
      * left at the view's own default rather than corrupting the picture. */
     if ((a = LAYOUT_ATTR(A_ATTR_ALPHA, "alpha"))) v->alpha = rtv_clampAlpha(attrFloatOf(a, v->alpha));
+    /* android:clickable and android:longClickable: a custom view can declare
+     * itself a touch target in its layout; these are also what
+     * View.isClickable()/isLongClickable() answer and what makes
+     * View.onTouchEvent() consume the DOWN in viewConsumesDown. */
+    if ((a = LAYOUT_ATTR(A_ATTR_CLICKABLE, "clickable"))) v->clickable = attrInt(a, 0) ? 1 : 0;
+    if ((a = LAYOUT_ATTR(A_ATTR_LONG_CLICKABLE, "longClickable"))) v->longClickable = attrInt(a, 0) ? 1 : 0;
     if ((a = LAYOUT_ATTR(A_ATTR_SCALE_TYPE, "scaleType"))) {
         int st = attrInt(a, v->scaleType);
         if (st < 0 || st > 7) {
@@ -3147,15 +3153,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
         }
     }
     if (attrText(LAYOUT_ATTR(0, "contentDescription"), cls, sizeof cls) && v->kind == APAK_KIND_TEXT) {
-        if (!v->text[0]) snprintf(v->text, sizeof v->text, "%s", cls);
-    }
-    for (i = 0; i < (int)(sizeof unsupported / sizeof unsupported[0]); i++) {
-        if (!apak_xmlAttr(n, unsupported[i].id, unsupported[i].name)) continue;
-        {
-            char why[96];
-            snprintf(why, sizeof why, "android:%s is not applied by this runtime", unsupported[i].name);
-            layoutNote(why);
-        }
+        if (!v->text[0] && !v->hint[0]) snprintf(v->text, sizeof v->text, "%s", cls);
     }
 }
 
@@ -3634,6 +3632,12 @@ static int g_surfaceCallbackCount = 0;
 static int g_surfaceDrawn = 0;
 static int g_surfaceAnnounced = 0;
 static int g_surfacePosts = 0;
+/* A Java activity can hand its Surface to a native renderer. The native lane
+ * only becomes real when the app asks for the Surface (getSurface), so a Java
+ * SurfaceView that paints with lockCanvas keeps the software window. */
+static int g_nativeSurfaceWanted = 0;
+static int g_nativeSurfaceIssued = 0;
+ANDROIDRT_EXPORT int androidrt_surface_wantsNative(void) { return g_nativeSurfaceWanted; }
 ANDROIDRT_EXPORT void androidrt_surface_created(void);
 ANDROIDRT_EXPORT void androidrt_surface_changed(int w, int h);
 static void dialogWindowLayout(void);
@@ -4565,7 +4569,24 @@ IMPL(canvas_drawRectRectF) {
 }
 IMPL(surface_lockCanvas) { RETO(keep_canvas()); }
 IMPL(surface_unlockCanvasAndPost) { (void)c; g_surfaceDrawn = 1; g_surfacePosts++; }
-IMPL(surfaceHolder_getSurface) { RETO(keep(&g_surface, "android/view/Surface")); }
+/* Native games get the Surface through SurfaceHolder.getSurface() and pass it
+ * to ANativeWindow_fromSurface (or EGL). Android's window exists before the
+ * surface callback runs; issue the same native window here so the first
+ * eglCreateWindowSurface has a real handle instead of NULL. */
+IMPL(surfaceHolder_getSurface) {
+    if (!g_nativeSurfaceWanted) {
+        const ApakJniConfig *jc = cfg();
+        int w = jc && jc->panelW > 0 ? jc->panelW : (g_fb_w > 0 ? g_fb_w : 1280);
+        int h = jc && jc->panelH > 0 ? jc->panelH : (g_fb_h > 0 ? g_fb_h : 720);
+        g_nativeSurfaceWanted = 1;
+        if (!g_nativeSurfaceIssued) {
+            g_nativeSurfaceIssued = 1;
+            android_windowBackend(w, h);
+            fprintf(stderr, "[androidrt] SurfaceView: native ANativeWindow issued for the Java activity (%dx%d)\n", w, h);
+        }
+    }
+    RETO(keep(&g_surface, "android/view/Surface"));
+}
 /* The smoke suite reads these: a SurfaceView game is only running if its
  * holder callbacks fired and it posted a frame. */
 ANDROIDRT_EXPORT int androidrt_surface_postCount(void) { return g_surfacePosts; }
@@ -6699,8 +6720,15 @@ static void fbDrawTextFont(TtfFace *f, const char *s, uint32_t color, int sizePx
 static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
     int il = l + v->padL, it = t + v->padT, ir = r - v->padR, ib = b - v->padB;
     uint32_t color = v->textColor ? v->textColor : 0xFFFFFFFFu;
+    const char *text = v->text;
     TtfFace *f;
     if (ir <= il || ib <= it) return;
+    /* An empty field shows its hint in a faded text colour, as Android's
+     * TextView does, while getHint() keeps answering the same words. */
+    if (!text[0] && v->hint[0]) {
+        text = v->hint;
+        color = (color & 0x00FFFFFFu) | 0x66000000u;
+    }
     f = rtvFontFor(v);
     /* A label whose view is shorter than its padding leaves no content box.
      * Some library tabs give a TextView a fixed row height and large vertical
@@ -6712,10 +6740,10 @@ static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
         ib = b;
     }
     if (f) {
-        fbDrawTextFont(f, v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+        fbDrawTextFont(f, text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
         return;
     }
-    fbDrawTextIn(v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+    fbDrawTextIn(text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
 }
 /* Toolbar's own state: the title, subtitle and navigation icon an app (or the
  * AppCompat ActionBar wrapper) sets on a Toolbar and the draw pass paints in
@@ -8576,6 +8604,7 @@ IMPL(thread_interrupted) {
     if (t) t->interrupted = 0;
     RETZ(was);
 }
+IMPL(thread_allStackTraces) { RETO(apak_jniNewInstance("java/util/HashMap")); }
 IMPL(thread_isAlive) {
     ThreadState *t = thread_of(c->self, 0);
     RETZ(t && t->alive);
@@ -10112,6 +10141,9 @@ IMPL(pm_getPackageInfo) {
         v.l = apak_jniNewStringArray(NULL, 0);
         apak_jniFieldSet(o, "requestedPermissions", v);
         memset(&v, 0, sizeof v);
+        v.l = apak_jniNewStringArray(NULL, 0);
+        apak_jniFieldSet(o, "splitNames", v);
+        memset(&v, 0, sizeof v);
         v.l = apak_jniNewArray('L', 0, "android/content/pm/Signature");
         apak_jniFieldSet(o, "signatures", v);
         memset(&v, 0, sizeof v);
@@ -10144,6 +10176,7 @@ static ApakJObject *appInfoObject(void) {
     setStr(o, "packageName", cfg()->packageName);
     setStr(o, "processName", cfg()->packageName);
     setInt(o, "uid", (int)getuid());
+    setInt(o, "enabled", 1);
     setInt(o, "targetSdkVersion", cfg()->sdkVersion);
     setInt(o, "minSdkVersion", 17);
     {
@@ -11962,14 +11995,20 @@ IMPL(view_setOnTouch) {
 IMPL(view_setOnClick) {
     RtView *v = &jview_get(c->self)->base;
     ApakJObject *l = ARG(0);
-    if (l) apak_jniRetain(l);
+    if (l) {
+        apak_jniRetain(l);
+        v->clickable = 1; /* as Android's View.setOnClickListener does */
+    }
     if (v->onClick) apak_jniRelease(v->onClick);
     v->onClick = l;
 }
 IMPL(view_setOnLongClick) {
     RtView *v = &jview_get(c->self)->base;
     ApakJObject *l = ARG(0);
-    if (l) apak_jniRetain(l);
+    if (l) {
+        apak_jniRetain(l);
+        v->longClickable = 1; /* as Android's View.setOnLongClickListener does */
+    }
     if (v->longClick) apak_jniRelease(v->longClick);
     v->longClick = l;
 }
@@ -17986,7 +18025,7 @@ static const ApakJMethodDef kSSLSockets[] = {
 /* CloseGuard / CookieManager */
 static const ApakJMethodDef kCloseGuardClass[] = {
     NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
-    NETS("open", "(Ljava/lang/String;)V", ssl_noop),
+    M("open", "(Ljava/lang/String;)V", ssl_noop),
     M("close", "()V", ssl_noop),
     M("warnIfOpen", "()V", ssl_noop), END,
 };
@@ -18978,7 +19017,7 @@ static const ApakJMethodDef kCertificate[] = { M("<init>", "()V", obj_noop), END
 static const ApakJMethodDef kSSLSockets[] = { NETS("isSupportedSocket", "(Ljavax/net/ssl/SSLSocket;)Z", disp_zero), END };
 static const ApakJMethodDef kCloseGuardClass[] = {
     NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
-    NETS("open", "(Ljava/lang/String;)V", obj_noop),
+    M("open", "(Ljava/lang/String;)V", obj_noop),
     M("close", "()V", obj_noop), M("warnIfOpen", "()V", obj_noop), END };
 static const ApakJMethodDef kCookieManagerClass[] = { NETS("getInstance", "()Landroid/webkit/CookieManager;", ret_null), END };
 static const ApakJMethodDef kProxyClass[] = { M("<init>", "()V", obj_noop), END };
@@ -19235,6 +19274,15 @@ IMPL(abq_size) {
     if (q) { pthread_mutex_lock(&q->mu); n = q->count; pthread_mutex_unlock(&q->mu); }
     RETI(n);
 }
+/* isEmpty is a boolean: true only when the queue has no elements. Using
+ * abq_size here inverted it, and RxJava's IoScheduler looped forever polling
+ * an "non-empty" queue that always returned null. */
+IMPL(abq_isEmpty) {
+    Abq *q = apak_jniPayload(c->self);
+    int empty = 1;
+    if (q) { pthread_mutex_lock(&q->mu); empty = q->count == 0; pthread_mutex_unlock(&q->mu); }
+    RETZ(empty);
+}
 IMPL(abq_remaining) {
     Abq *q = apak_jniPayload(c->self);
     int n = 0;
@@ -19279,7 +19327,7 @@ static const ApakJMethodDef kArrayBlockingQueue[] = {
     M("poll", "()Ljava/lang/Object;", abq_poll),
     M("peek", "()Ljava/lang/Object;", abq_peek),
     M("size", "()I", abq_size), M("remainingCapacity", "()I", abq_remaining),
-    M("isEmpty", "()Z", abq_size),
+    M("isEmpty", "()Z", abq_isEmpty),
     M("clear", "()V", abq_clear), M("drainTo", "(Ljava/util/Collection;)I", abq_drainTo),
     END,
 };
@@ -19303,7 +19351,7 @@ static const ApakJMethodDef kConcurrentLinkedQueue[] = {
     M("poll", "()Ljava/lang/Object;", abq_poll),
     M("remove", "()Ljava/lang/Object;", abq_poll),
     M("peek", "()Ljava/lang/Object;", abq_peek),
-    M("size", "()I", abq_size), M("isEmpty", "()Z", abq_size),
+    M("size", "()I", abq_size), M("isEmpty", "()Z", abq_isEmpty),
     M("clear", "()V", abq_clear),
     M("iterator", "()Ljava/util/Iterator;", clq_iterator), END,
 };
@@ -20772,6 +20820,12 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/lang/reflect/Field", "java/lang/reflect/AnnotatedElement" },
     { "java/util/concurrent/FutureTask", "java/util/concurrent/Future" },
     { "java/util/concurrent/FutureTask", "java/lang/Runnable" },
+    { "java/util/concurrent/ScheduledFuture", "java/util/concurrent/Future" },
+    { "java/util/concurrent/ScheduledExecutorService", "java/util/concurrent/ExecutorService" },
+    { "java/util/concurrent/ScheduledThreadPoolExecutor", "java/util/concurrent/ScheduledExecutorService" },
+    { "java/util/concurrent/ExecutorService", "java/util/concurrent/Executor" },
+    { "java/util/concurrent/RunnableFuture", "java/util/concurrent/Future" },
+    { "java/util/concurrent/RunnableFuture", "java/lang/Runnable" },
     { "kotlin/reflect/jvm/internal/ReflectionFactoryImpl", "kotlin/jvm/internal/ReflectionFactory" },
     /* the collection interfaces extend each other, as they do in Java */
     { "java/util/Set", "java/util/Collection" },
@@ -21830,6 +21884,8 @@ IMPL(hmap_putIfAbsent) {
 static const ApakJMethodDef kHashMap[] = {
     M("<init>", "()V", hmap_init), M("<init>", "(I)V", hmap_initCap),
     M("<init>", "(Ljava/lang/Class;)V", hmap_init),
+    /* EnumMap<K extends Enum<K>,V>.put erases its key to Enum, not Object. */
+    M("put", "(Ljava/lang/Enum;Ljava/lang/Object;)Ljava/lang/Object;", hmap_put),
     M("<init>", "(IF)V", hmap_initCap), M("<init>", "(IFI)V", hmap_init3),
     M("<init>", "(Ljava/util/Map;)V", hmap_initMap),
     M("put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", hmap_put),
@@ -27703,10 +27759,24 @@ static const ApakJMethodDef kNetCallback[] = {
     M("onLinkPropertiesChanged", "(Landroid/net/Network;Landroid/net/LinkProperties;)V", obj_noop), END,
 };
 static const ApakJFieldDef kThreadLocalFields[] = { F("threadLocalHashCode", "I"), FEND };
+IMPL(threadFactory_newThread) {
+    ApakJObject *r = ARG(0);
+    ApakJObject *th = apak_jniNewInstance("java/lang/Thread");
+    ThreadState *t = th ? thread_of(th, 1) : NULL;
+    if (t && r) {
+        apak_jniRetain(r);
+        if (t->target) apak_jniRelease(t->target);
+        t->target = r;
+    }
+    RETO(th);
+}
+static const ApakJMethodDef kThreadFactory[] = {
+    M("newThread", "(Ljava/lang/Runnable;)Ljava/lang/Thread;", threadFactory_newThread), END,
+};
 static const ApakJClassDef kExtras[] = {
     { "java/lang/Package", "java/lang/Object", kPackage, NULL },
     { "java/lang/ThreadLocal", "java/lang/Object", kThreadLocal, kThreadLocalFields },
-    { "java/util/concurrent/ThreadFactory", "java/lang/Object", kObject, NULL },
+    { "java/util/concurrent/ThreadFactory", "java/lang/Object", kThreadFactory, NULL },
     { "java/util/concurrent/ConcurrentMap", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/ConcurrentNavigableMap", "java/lang/Object", kObject, NULL },
     { "android/net/ConnectivityManager$NetworkCallback", "java/lang/Object", kNetCallback, NULL },
@@ -31170,6 +31240,12 @@ IMPL(math_roundF) { RETI(mathRoundF(c->args[0].f)); }
 IMPL(math_roundD) { RETJ(mathRoundD(c->args[0].d)); }
 IMPL(math_sqrt) { RETD(sqrt(c->args[0].d)); }
 IMPL(math_pow) { RETD(pow(c->args[0].d, c->args[1].d)); }
+IMPL(math_random) {
+    static uint64_t s;
+    if (!s) s = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&s;
+    s ^= s >> 12; s ^= s << 25; s ^= s >> 27;
+    RETD((double)((s * 0x2545F4914F6CDD1DULL) >> 11) / 9007199254740992.0);
+}
 IMPL(math_sin) { RETD(sin(c->args[0].d)); }
 IMPL(math_cos) { RETD(cos(c->args[0].d)); }
 IMPL(math_tan) { RETD(tan(c->args[0].d)); }
@@ -31264,7 +31340,7 @@ static const ApakJMethodDef kMath[] = {
     S("max", "(DD)D", math_maxDD), S("min", "(DD)D", math_minDD),
     S("floor", "(D)D", math_floor), S("ceil", "(D)D", math_ceil),
     S("round", "(F)I", math_roundF), S("round", "(D)J", math_roundD),
-    S("sqrt", "(D)D", math_sqrt), S("pow", "(DD)D", math_pow),
+    S("sqrt", "(D)D", math_sqrt), S("pow", "(DD)D", math_pow), S("random", "()D", math_random),
     S("exp", "(D)D", math_exp), S("cbrt", "(D)D", math_cbrt), S("hypot", "(DD)D", math_hypot),
     S("log1p", "(D)D", math_log1p), S("rint", "(D)D", math_rint), S("log", "(D)D", math_log),
     S("log10", "(D)D", math_log10), S("expm1", "(D)D", math_expm1),
@@ -31495,10 +31571,12 @@ static const ApakJMethodDef kRandom[] = {
     M("nextFloat", "()F", random_nextFloat), M("nextBoolean", "()Z", random_nextBoolean),
     END,
 };
+static void exec_defaultThreadFactory(ApakJCall *c);
 static const ApakJMethodDef kExecutors[] = {
     S("newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", obj_ret_self),
     S("newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", obj_ret_self),
     S("newCachedThreadPool", "()Ljava/util/concurrent/ExecutorService;", obj_ret_self),
+    S("defaultThreadFactory", "()Ljava/util/concurrent/ThreadFactory;", exec_defaultThreadFactory),
     END,
 };
 static void exec_executeRun(ApakJCall *c);
@@ -33468,6 +33546,7 @@ static const ApakJMethodDef kThread[] = {
     M("setPriority", "(I)V", obj_noop), M("setDaemon", "(Z)V", obj_noop),
     M("interrupt", "()V", thread_interrupt),
     M("isInterrupted", "()Z", thread_isInterrupted), S("interrupted", "()Z", thread_interrupted),
+    S("getAllStackTraces", "()Ljava/util/Map;", thread_allStackTraces),
     S("getDefaultUncaughtExceptionHandler", "()Ljava/lang/Thread$UncaughtExceptionHandler;",
       thread_defaultHandler),
     S("setDefaultUncaughtExceptionHandler", "(Ljava/lang/Thread$UncaughtExceptionHandler;)V",
@@ -35367,6 +35446,7 @@ static const ApakJFieldDef kFileDescriptorFields[] = {
 };
 static const ApakJFieldDef kPackageInfoFields[] = {
     F("packageName", "Ljava/lang/String;"), F("versionName", "Ljava/lang/String;"), F("versionCode", "I"),
+    F("splitNames", "[Ljava/lang/String;"),
     F("applicationInfo", "Landroid/content/pm/ApplicationInfo;"),
     F("requestedPermissions", "[Ljava/lang/String;"),
     F("signatures", "[Landroid/content/pm/Signature;"),
@@ -35378,6 +35458,7 @@ static const ApakJFieldDef kAppInfoFields[] = {
     F("nativeLibraryDir", "Ljava/lang/String;"), F("dataDir", "Ljava/lang/String;"),
     F("packageName", "Ljava/lang/String;"), F("processName", "Ljava/lang/String;"), F("uid", "I"),
     F("targetSdkVersion", "I"), F("minSdkVersion", "I"), F("flags", "I"),
+    F("enabled", "Z"), F("exported", "Z"),
     F("metaData", "Landroid/os/Bundle;"), FEND,
 };
 static const ApakJFieldDef kResolveInfoFields[] = {
@@ -36605,21 +36686,20 @@ IMPL(view_setDescendantFocusability) {
     if (i >= 0) g_viewExtra[i].focusability = (int)c->args[0].i;
 }
 IMPL(view_setClickable) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0) g_viewExtra[i].clickable = c->args[0].z != 0;
+    RtView *v = &jview_get(c->self)->base;
+    v->clickable = c->args[0].z != 0;
 }
 static int viewExtraClickable(ApakJObject *self) {
-    int i = viewExtraSlot(self);
-    return i >= 0 && g_viewExtra[i].clickable;
+    return self && jview_get(self)->base.clickable != 0;
 }
 IMPL(view_isClickable) { RETZ(viewExtraClickable(c->self)); }
 IMPL(view_setLongClickable) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0) g_viewExtra[i].longClickable = c->args[0].z != 0;
+    RtView *v = &jview_get(c->self)->base;
+    v->longClickable = c->args[0].z != 0;
 }
 IMPL(view_isLongClickable) {
-    int i = viewExtraSlot(c->self);
-    RETZ(i >= 0 && g_viewExtra[i].longClickable);
+    RtView *v = c->self ? &jview_get(c->self)->base : NULL;
+    RETZ(v && v->longClickable != 0);
 }
 IMPL(view_setEnabled) {
     int i = viewExtraSlot(c->self);
@@ -38397,12 +38477,17 @@ static const ApakJMethodDef kSurfaceHolder[] = {
     M("lockCanvas", "()Landroid/graphics/Canvas;", surface_lockCanvas),
     M("lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", surface_lockCanvas),
     M("unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", surface_unlockCanvasAndPost),
-    M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop), END,
+    M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop),
+    M("setFormat", "(I)V", obj_noop), M("setType", "(I)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;II)V", obj_noop),
     M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder),
-    M("setZOrderOnTop", "(Z)V", obj_noop), M("setZOrderMediaOverlay", "(Z)V", obj_noop), END,
+    M("setZOrderOnTop", "(Z)V", obj_noop), M("setZOrderMediaOverlay", "(Z)V", obj_noop),
+    M("setSecure", "(Z)V", obj_noop), END,
 };
 /* getChildAt answers the Java view at that index — the view the tree actually
  * holds. It answered the receiver itself, so app code that walks a view tree
@@ -40640,6 +40725,8 @@ typedef struct ValueAnimData {
     float value;
     int started;
     int isInt;   /* ofInt/ofArgb: getAnimatedValue answers an Integer, as Android does */
+    int isObject; /* ofObject: getAnimatedValue answers the last object value */
+    ApakJObject *objValue;
 } ValueAnimData;
 static void valueAnimFree(void *p) {
     ValueAnimData *d = p;
@@ -40647,6 +40734,7 @@ static void valueAnimFree(void *p) {
     if (!d) return;
     for (i = 0; i < d->nupdates; i++) apak_jniRelease(d->updates[i]);
     for (i = 0; i < d->nends; i++) apak_jniRelease(d->ends[i]);
+    if (d->objValue) apak_jniRelease(d->objValue);
     free(d);
 }
 IMPL(va_ofFloat) {
@@ -40667,6 +40755,23 @@ IMPL(va_ofFloat) {
 IMPL(va_addUpdateListener) {
     ValueAnimData *d = apak_jniPayload(c->self);
     if (d && ARG(0) && d->nupdates < 4) d->updates[d->nupdates++] = apak_jniRetain(ARG(0));
+}
+/* ofObject(TypeEvaluator, Object[]): Leanback's SearchOrbView builds its
+ * colour animation this way. Keep the last object value so update listeners
+ * and getAnimatedValue() see a real value instead of a null animator. */
+IMPL(va_ofObject) {
+    ApakJObject *o = apak_jniNewInstance("android/animation/ValueAnimator");
+    ValueAnimData *d = o ? (ValueAnimData *)calloc(1, sizeof *d) : NULL;
+    ApakJObject *vals = c->nargs > 1 ? ARG(1) : NULL;
+    int n = vals ? apak_jniArrayCount(vals) : 0;
+    if (!o || !d) { free(d); RETO(NULL); return; }
+    d->isObject = 1;
+    if (n > 0) {
+        ApakJObject *v = apak_jniArrayGet(vals, n - 1);
+        d->objValue = v ? apak_jniRetain(v) : NULL;
+    }
+    apak_jniSetPayload(o, d, valueAnimFree);
+    RETO(o);
 }
 IMPL(va_ofInt) {
     ApakJObject *o = apak_jniNewInstance("android/animation/ValueAnimator");
@@ -40712,6 +40817,10 @@ IMPL(va_getAnimatedValue) {
     memset(&v, 0, sizeof v);
     /* Heavier/Leanback's PlaybackSupportFragment$7 casts the animated value to
      * Integer; an ofInt or inflated animator answers Integer as Android does. */
+    if (d && d->isObject) {
+        RETO(d->objValue ? apak_jniRetain(d->objValue) : NULL);
+        return;
+    }
     if (d && d->isInt) {
         v.i = (int32_t)d->value;
         RETO(box("java/lang/Integer", v));
@@ -40741,6 +40850,7 @@ static const ApakJMethodDef kValueAnimator[] = {
     S("ofFloat", "([F)Landroid/animation/ValueAnimator;", va_ofFloat),
     S("ofInt", "([I)Landroid/animation/ValueAnimator;", va_ofInt),
     S("ofArgb", "([I)Landroid/animation/ValueAnimator;", va_ofInt),
+    S("ofObject", "(Landroid/animation/TypeEvaluator;[Ljava/lang/Object;)Landroid/animation/ValueAnimator;", va_ofObject),
     M("addUpdateListener", "(Landroid/animation/ValueAnimator$AnimatorUpdateListener;)V",
       va_addUpdateListener),
     M("removeUpdateListener", "(Landroid/animation/ValueAnimator$AnimatorUpdateListener;)V", obj_noop),
@@ -41322,7 +41432,7 @@ IMPL(ls_park) {
 }
 IMPL(ls_unpark) { (void)c; }
 static const ApakJMethodDef kLockSupport[] = {
-    S("park", "()V", ls_park), S("parkNanos", "(J)V", ls_parkNanos),
+    S("park", "()V", ls_park), S("park", "(Ljava/lang/Object;)V", ls_park), S("parkNanos", "(J)V", ls_parkNanos),
     S("parkNanos", "(Ljava/lang/Object;J)V", ls_parkNanosObj),
     S("parkUntil", "(J)V", ls_park), S("unpark", "(Ljava/lang/Thread;)V", ls_unpark), END,
 };
@@ -41341,6 +41451,32 @@ static const ApakJMethodDef kResolveInfoFlags[] = {
 static const ApakJMethodDef kPackageInfoFlags[] = {
     S("of", "(J)Landroid/content/pm/PackageManager$PackageInfoFlags;", pm_flags_of),
     S("of", "(Landroid/os/Bundle;)Landroid/content/pm/PackageManager$PackageInfoFlags;", ret_null), END,
+};
+/* CloseGuard under its newer package, java.net cookies, and the cookie policy
+ * constants. Roblox builds OkHttp with java.net.CookieManager(CookieStore,
+ * CookiePolicy) and reads CookiePolicy.ACCEPT_ALL. */
+IMPL(cookie_noop) { (void)c; }
+IMPL(net_cookie_get) { RETO(apak_jniNewInstance("java/util/HashMap")); }
+static const ApakJMethodDef kCloseGuardClassAlias[] = {
+    NETS("get", "()Landroid/util/CloseGuard;", ret_null),
+    M("open", "(Ljava/lang/String;)V", cookie_noop),
+    M("close", "()V", cookie_noop), M("warnIfOpen", "()V", cookie_noop), END,
+};
+static const ApakJMethodDef kNetCookieManager[] = {
+    M("<init>", "()V", cookie_noop),
+    M("<init>", "(Ljava/net/CookieStore;)V", cookie_noop),
+    M("<init>", "(Ljava/net/CookieStore;Ljava/net/CookiePolicy;)V", cookie_noop),
+    M("get", "(Ljava/net/URI;Ljava/util/Map;)Ljava/util/Map;", net_cookie_get),
+    M("put", "(Ljava/net/URI;Ljava/util/Map;)V", cookie_noop),
+    M("getCookieStore", "()Ljava/net/CookieStore;", ret_null),
+    M("setCookiePolicy", "(Ljava/net/CookiePolicy;)V", cookie_noop), END,
+};
+static const ApakJMethodDef kNetCookiePolicy[] = {
+    M("<init>", "()V", cookie_noop), M("shouldAccept", "(Ljava/net/URI;Ljava/net/HttpCookie;)Z", act_true), END,
+};
+static const ApakJFieldDef kNetCookiePolicyFields[] = {
+    FS("ACCEPT_ALL", "Ljava/net/CookiePolicy;"), FS("ACCEPT_NONE", "Ljava/net/CookiePolicy;"),
+    FS("ACCEPT_ORIGINAL_SERVER", "Ljava/net/CookiePolicy;"), FEND,
 };
 static const ApakJFieldDef kStructStatFields[] = {
     F("st_dev", "J"), F("st_ino", "J"), F("st_mode", "I"), F("st_nlink", "J"),
@@ -42070,13 +42206,14 @@ IMPL(tv_setTextColorState) {
     }
 }
 IMPL(tv_setHint) {
-    int i = viewExtraSlot(c->self);
+    RtView *v = &jview_get(c->self)->base;
     const char *s = ARGS(0);
-    if (i >= 0 && s) snprintf(g_viewExtra[i].hint, sizeof g_viewExtra[i].hint, "%s", s);
+    if (s) snprintf(v->hint, sizeof v->hint, "%s", s);
+    else v->hint[0] = '\0';
 }
 IMPL(tv_getHint) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0 && g_viewExtra[i].hint[0]) { RETS(g_viewExtra[i].hint); return; }
+    RtView *v = &jview_get(c->self)->base;
+    if (v->hint[0]) { RETS(v->hint); return; }
     RETO(NULL);
 }
 IMPL(tv_getFilters) { RETO(apak_jniNewArray('L', 0, "android/text/InputFilter")); }
@@ -42884,11 +43021,19 @@ static const ApakJMethodDef kToast[] = {
 static const ApakJMethodDef kGLSurfaceView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
     M("setRenderer", "(Landroid/opengl/GLSurfaceView$Renderer;)V", obj_noop),
     M("setRenderMode", "(I)V", obj_noop), M("requestRender", "()V", obj_noop),
     M("onResume", "()V", obj_noop), M("onPause", "()V", obj_noop),
     M("queueEvent", "(Ljava/lang/Runnable;)V", obj_noop),
     M("setEGLContextClientVersion", "(I)V", obj_noop),
+    M("setEGLConfigChooser", "(Z)V", obj_noop),
+    M("setEGLConfigChooser", "(IIIIII)V", obj_noop),
+    M("setEGLConfigChooser", "(IIIIIIII)V", obj_noop),
+    M("setPreserveEGLContextOnPause", "(Z)V", obj_noop),
+    M("setDebugFlags", "(I)V", obj_noop),
+    M("setEGLContextFactory", "(Landroid/opengl/GLSurfaceView$EGLContextFactory;)V", obj_noop),
+    M("setEGLWindowSurfaceFactory", "(Landroid/opengl/GLSurfaceView$EGLWindowSurfaceFactory;)V", obj_noop),
     M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder), END,
 };
 static const ApakJMethodDef kGLES20[] = {
@@ -42947,6 +43092,7 @@ static const ApakJMethodDef kWebView[] = {
     M("destroy", "()V", webview_destroy),
     S("getCurrentWebViewPackage", "()Landroid/content/pm/PackageInfo;", ret_null),
     S("clearClientCertPreferences", "(Ljava/lang/Runnable;)V", obj_noop),
+    S("setDataDirectorySuffix", "(Ljava/lang/String;)V", obj_noop),
     S("setWebContentsDebuggingEnabled", "(Z)V", obj_noop), END,
 };
 static const ApakJMethodDef kWebViewClient[] = {
@@ -43221,7 +43367,9 @@ IMPL(nb_intent_getObjExtra) { RETO(storeGetName(c->self, ARGS(0))); }
 static const ApakJMethodDef kIntent[] = {
     M("<init>", "(Ljava/lang/String;Landroid/net/Uri;Landroid/content/Context;Ljava/lang/Class;)V", nb_intent_init4),
     M("getSerializableExtra", "(Ljava/lang/String;)Ljava/io/Serializable;", nb_intent_getObjExtra),
+    M("getSerializableExtra", "(Ljava/lang/String;Ljava/lang/Class;)Ljava/io/Serializable;", nb_intent_getObjExtra),
     M("getParcelableExtra", "(Ljava/lang/String;)Landroid/os/Parcelable;", nb_intent_getObjExtra),
+    M("getParcelableExtra", "(Ljava/lang/String;Ljava/lang/Class;)Landroid/os/Parcelable;", nb_intent_getObjExtra),
     M("putExtra", "(Ljava/lang/String;Landroid/os/Parcelable;)Landroid/content/Intent;", nb_intent_putObj),
     M("getFlags", "()I", nb_intent_getFlags),
     M("setFlags", "(I)Landroid/content/Intent;", nb_intent_setFlags),
@@ -51180,6 +51328,9 @@ static const ApakJClassDef kBase[] = {
     { "java/net/Proxy", "java/lang/Object", kProxyClass, kProxyFields },
     { "java/net/Proxy$Type", "java/lang/Object", kProxyType, kProxyTypeFields },
     { "dalvik/system/CloseGuard", "java/lang/Object", kCloseGuardClass, NULL },
+    { "android/util/CloseGuard", "java/lang/Object", kCloseGuardClassAlias, NULL },
+    { "java/net/CookieManager", "java/lang/Object", kNetCookieManager, NULL },
+    { "java/net/CookiePolicy", "java/lang/Object", kNetCookiePolicy, kNetCookiePolicyFields },
     { "android/webkit/CookieManager", "java/lang/Object", kCookieManagerClass, NULL },
     { "android/net/ssl/SSLSockets", "java/lang/Object", kSSLSockets, NULL },
     { "java/util/zip/Inflater", "java/lang/Object", kInflater, NULL },
@@ -53003,6 +53154,8 @@ static void defineTimeUnits(void) {
 }
 static void defineNetConstants(void) {
     static const char *const types[3] = {"HTTP", "SOCKS", "DIRECT"};
+    static const char *const policies[3] = {"ACCEPT_ALL", "ACCEPT_NONE", "ACCEPT_ORIGINAL_SERVER"};
+    int pi;
     ApakJObject *objs[3] = {NULL, NULL, NULL};
     ApakJObject *np;
     ApakJValue v, a[1];
@@ -53022,6 +53175,11 @@ static void defineNetConstants(void) {
         memset(&v, 0, sizeof v);
         v.l = np;
         apak_jniStaticSet("java/net/Proxy", "NO_PROXY", v);
+    }
+    for (pi = 0; pi < 3; pi++) {
+        memset(&v, 0, sizeof v);
+        v.l = apak_jniNewInstance("java/net/CookiePolicy");
+        apak_jniStaticSet("java/net/CookiePolicy", policies[pi], v);
     }
 }
 static void definePrimitiveTypes(void) {
@@ -54930,6 +55088,9 @@ static const ApakJMethodDef kLooperLate[] = {
 /* Executors: the factory overloads answer a real executor object whose
  * execute()/submit() are the runtime's stubs, so a caller no longer gets
  * null back from the factory. */
+IMPL(exec_defaultThreadFactory) {
+    RETO(apak_jniNewInstance("java/util/concurrent/ThreadFactory"));
+}
 IMPL(exec_poolLate) {
     ApakJObject *o = apak_jniNewInstance("java/util/concurrent/ThreadPoolExecutor");
     if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[exec] new pool\n");
@@ -54956,6 +55117,7 @@ static int isPoolCleanupTask(ApakJObject *run) {
     }
     return 0;
 }
+IMPL(exec_unconfigurable) { RETO(ARG(0)); }
 IMPL(exec_executeRun) {
     ApakJObject *h = apak_jniNewInstance("android/os/Handler");
     ApakJObject *run = ARG(0);
@@ -55047,6 +55209,8 @@ static const ApakJMethodDef kFutureTaskLate[] = {
     END,
 };
 static const ApakJMethodDef kExecutorsLate[] = {
+    S("unconfigurableExecutorService", "(Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;", exec_unconfigurable),
+    S("defaultThreadFactory", "()Ljava/util/concurrent/ThreadFactory;", exec_defaultThreadFactory),
     S("newFixedThreadPool", "(I)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
     S("newFixedThreadPool", "(ILjava/util/concurrent/ThreadFactory;)Ljava/util/concurrent/ExecutorService;", exec_poolLate),
     S("newSingleThreadExecutor", "()Ljava/util/concurrent/ExecutorService;", exec_poolLate),
@@ -60613,8 +60777,76 @@ static const ApakJMethodDef kMbsBrowserRoot[] = {
     M("getRootId", "()Ljava/lang/String;", mbs_rootId),
     M("getExtras", "()Landroid/os/Bundle;", ret_null), END,
 };
+/* java.util.Optional: a real container, empty or holding one retained object. */
+typedef struct { ApakJObject *value; } OptionalState;
+static void optionalFree(void *p) {
+    OptionalState *s = p;
+    if (!s) return;
+    if (s->value) apak_jniRelease(s->value);
+    free(s);
+}
+static OptionalState *optionalOf(ApakJObject *o) {
+    OptionalState *s = apak_jniPayload(o);
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        if (s) apak_jniSetPayload(o, s, optionalFree);
+    }
+    return s;
+}
+static ApakJObject *optionalMake(ApakJObject *value) {
+    ApakJObject *o = apak_jniNewInstance("java/util/Optional");
+    if (o && value) optionalOf(o)->value = apak_jniRetain(value);
+    return o;
+}
+IMPL(optional_empty) { RETO(optionalMake(NULL)); }
+IMPL(optional_ofNullable) { RETO(optionalMake(ARG(0))); }
+IMPL(optional_of) {
+    if (!ARG(0)) {
+        apak_jniThrow(c->env, "java/lang/NullPointerException", "Optional.of(null)");
+        return;
+    }
+    RETO(optionalMake(ARG(0)));
+}
+IMPL(optional_isPresent) { OptionalState *s = apak_jniPayload(c->self); RETZ(s && s->value); }
+IMPL(optional_isEmpty) { OptionalState *s = apak_jniPayload(c->self); RETZ(!s || !s->value); }
+IMPL(optional_get) {
+    OptionalState *s = apak_jniPayload(c->self);
+    if (!s || !s->value) {
+        apak_jniThrow(c->env, "java/util/NoSuchElementException", "No value present");
+        return;
+    }
+    RETO(s->value);
+}
+IMPL(optional_orElse) {
+    OptionalState *s = apak_jniPayload(c->self);
+    RETO(s && s->value ? s->value : ARG(0));
+}
+IMPL(optional_equals) {
+    OptionalState *s = apak_jniPayload(c->self);
+    ApakJObject *other = ARG(0);
+    OptionalState *t = other && apak_jniObjectClassName(other) && strcmp(apak_jniObjectClassName(other), "java/util/Optional") == 0
+                            ? apak_jniPayload(other) : NULL;
+    if (s && s->value && t && t->value) {
+        ApakJValue a[1], r;
+        memset(a, 0, sizeof a);
+        a[0].l = t->value;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(c->env, s->value, "equals", "(Ljava/lang/Object;)Z", a, &r) == 0) { RETZ(r.z); return; }
+    }
+    RETZ((!s || !s->value) && (!t || !t->value));
+}
+static const ApakJMethodDef kOptional[] = {
+    M("<init>", "()V", obj_noop),
+    S("empty", "()Ljava/util/Optional;", optional_empty),
+    S("of", "(Ljava/lang/Object;)Ljava/util/Optional;", optional_of),
+    S("ofNullable", "(Ljava/lang/Object;)Ljava/util/Optional;", optional_ofNullable),
+    M("isPresent", "()Z", optional_isPresent), M("isEmpty", "()Z", optional_isEmpty),
+    M("get", "()Ljava/lang/Object;", optional_get), M("orElse", "(Ljava/lang/Object;)Ljava/lang/Object;", optional_orElse),
+    M("equals", "(Ljava/lang/Object;)Z", optional_equals), END,
+};
 static const ApakJClassDef kLate[] = {
     { "java/lang/Module", "java/lang/Object", kModule, NULL },
+    { "java/util/Optional", "java/lang/Object", kOptional, NULL },
     { "android/widget/PopupMenu", "java/lang/Object", kPopupMenu, NULL },
     { "android/view/Display$Mode", "java/lang/Object", kDisplayMode, NULL },
     { "android/os/ConditionVariable", "java/lang/Object", kConditionVariable, NULL },
@@ -60788,6 +61020,8 @@ static const ApakJClassDef kLate[] = {
     { "com/androidrt/TypeVariableImpl", "java/lang/Object", kTypeVarImpl, NULL },
 
     { "java/util/EnumMap", "java/util/AbstractMap", kHashMap, NULL },
+    { "java/util/concurrent/ScheduledExecutorService", "java/lang/Object", kExecutorService, NULL },
+    { "java/util/concurrent/RunnableFuture", "java/util/concurrent/Future", kFuture, NULL },
     { "android/os/HandlerThread", "java/lang/Thread", kHandlerThreadLate, NULL },
     { "android/app/job/JobParameters", "java/lang/Object", kJobParametersLate, NULL },
     { "android/app/job/JobWorkItem", "java/lang/Object", kJobWorkItemLate, NULL },

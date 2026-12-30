@@ -836,7 +836,7 @@ func acStartInstall(a *acApp) {
 // acWhereToGet is the sentence for an entry the App Center cannot download.
 func acWhereToGet(a *acApp) string {
 	if a.Source.Bundled != "" {
-		return "it comes with " + a.Source.Bundled
+		return "it comes with " + acShortFirmware(a.Source.Bundled)
 	}
 	return "install it by hand from " + a.Source.URL
 }

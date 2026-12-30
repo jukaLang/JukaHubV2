@@ -379,7 +379,7 @@ func sleepPowerOffDetail(c *Config) string {
 		return "Saves the game, then powers off. This kernel only has light sleep (s2idle), which drains faster"
 	case nextuiActive():
 		// NextUI games sleep in minarch, which saved them first (nextui_sleep.go).
-		return "Saves the game, then powers off; NextUI games once minarch's own auto-save is found. Never a game it cannot save"
+		return "Saves the game, then powers off; games started from the card's menu once its own auto-save is found. Never a game it cannot save"
 	}
 	return "Saves the game, then powers off; never on a charger, never a game it cannot save"
 }

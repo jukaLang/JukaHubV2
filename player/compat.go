@@ -949,6 +949,26 @@ func defaultCoreForSystem(system string) string {
 		return extraFlycastCore
 	case extraDSiSystem:
 		return extraDSiCore
+	case "Virtual Boy":
+		return "beetle_vb"
+	case "Pokemon Mini", "Pokémon Mini":
+		return "pokemini"
+	case "Vectrex":
+		return "vecx"
+	case "ZX Spectrum":
+		return "fuse"
+	case "Commodore 64":
+		return "vice"
+	case "Amiga":
+		return "puae"
+	case "MSX":
+		return "bluemsx"
+	case "Atari 8-bit":
+		return "atari800"
+	case "J2ME":
+		return j2meCoreName
+	case wasm4System:
+		return wasm4CoreName
 	// The handheld plays these only where dolphin.go says so; elsewhere
 	// emuDesktopSystemFor answers for them first.
 	case "GameCube", "Wii":

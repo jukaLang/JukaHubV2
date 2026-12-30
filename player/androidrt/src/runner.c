@@ -74,6 +74,9 @@ void apak_logInit(void);
 /* jnibase.c: the Java View framebuffer a content view draws into. */
 extern int androidrt_activity_hasContentView(void);
 extern void androidrt_activity_drawFrame(void);
+extern void androidrt_surface_destroyed(void);
+extern int androidrt_surface_wantsNative(void);
+extern int android_windowFromSurfaceUsed(void);
 extern unsigned long androidrt_activity_framesDrawn(void);
 extern int androidrt_canvas_frameDelta(int *l, int *t, int *r, int *b);
 extern void androidrt_canvas_frameMark(int l, int t, int r, int b);
@@ -645,26 +648,41 @@ static int runJavaActivity(ActivityRunner *runner) {
         if (androidrt_activity_hasContentView()) {
             int w = 0, h = 0;
             uint32_t *px;
-            if (!windowTried) {
-                char why[200];
-                windowTried = 1;
-                why[0] = '\0';
-                if (javaWindowOff()) {
-                    fprintf(stderr, "[androidrt] lifecycle: ANDROIDPAK_JAVA_WINDOW=off, the View tree draws with no window\n");
-                } else {
-                    windowUp = apak_canvasWindowOpen(jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
-                                                    jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720, why, sizeof why);
-                }
-
-                if (!windowUp && !javaWindowOff())
-                    fprintf(stderr, "[androidrt] lifecycle: the app's View tree has no window: %s\n",
-                            why[0] ? why : "SDL2 could not open one");
-            }
             {
                 long long t0 = frameNowUs(), t1, t2, spent;
                 int dl = 0, dt = 0, dr = 0, db = 0;
                 androidrt_activity_drawFrame();
                 t1 = frameNowUs();
+                /* Opening the software window waits for the first frame: a
+                 * SurfaceView callback runs there, and asking for its Surface
+                 * means a native renderer owns the display through EGL. Do not
+                 * open a second SDL window on top of that. */
+                if (!windowTried) {
+                    char why[200];
+                    int nativePresent;
+                    windowTried = 1;
+                    why[0] = '\0';
+                    /* The Surface is handed to native code on the app's own
+                     * thread; give it a moment to ask ANativeWindow_fromSurface
+                     * before deciding the display is software-drawn. A Java
+                     * app that only holds a Surface keeps its software window. */
+                    if (androidrt_surface_wantsNative() && !android_windowFromSurfaceUsed()) {
+                        for (int i = 0; i < 20 && !android_windowFromSurfaceUsed(); i++) usleep(10000);
+                    }
+                    nativePresent = android_windowFromSurfaceUsed();
+                    if (nativePresent) {
+                        fprintf(stderr, "[androidrt] lifecycle: the app handed its Surface to a native renderer, "
+                                        "so EGL present owns the display\n");
+                    } else if (javaWindowOff()) {
+                        fprintf(stderr, "[androidrt] lifecycle: ANDROIDPAK_JAVA_WINDOW=off, the View tree draws with no window\n");
+                    } else {
+                        windowUp = apak_canvasWindowOpen(jcfg && jcfg->panelW > 0 ? jcfg->panelW : 1280,
+                                                        jcfg && jcfg->panelH > 0 ? jcfg->panelH : 720, why, sizeof why);
+                    }
+                    if (!windowUp && !javaWindowOff() && !nativePresent)
+                        fprintf(stderr, "[androidrt] lifecycle: the app's View tree has no window: %s\n",
+                                why[0] ? why : "SDL2 could not open one");
+                }
                 px = androidrt_canvas_pixels(&w, &h);
                 {
                     static int dumped;
@@ -903,6 +921,7 @@ static int runJavaActivity(ActivityRunner *runner) {
                     "setContentView(View), so there is no window to keep up — stopping after %d s\n",
                     seconds);
     }
+    if (androidrt_activity_hasContentView()) androidrt_surface_destroyed();
     apak_canvasWindowClose();
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_PAUSE);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_STOP);

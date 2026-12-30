@@ -106,6 +106,9 @@ const (
 	// Controllers (padstatus.go): the pads with their player numbers and
 	// battery, opening the Bluetooth page for the details (INP-11).
 	qsLinkPads
+	// Lock screen now: the idle screen at once, without waiting for the
+	// "Lock screen after" time (the Start menu's Sleep Screen does the same).
+	qsLinkLockNow
 )
 
 type qsLink struct {
@@ -222,6 +225,8 @@ func qsInit() {
 			{Label: "Controller Mode", Icon: "[G]", Action: qsLinkControllerMode, Available: true},
 			// Frees memory when Juka's offline AI needs it (closeall.go).
 			{Label: "Close all apps & games", Icon: "[X]", Action: qsLinkCloseAll},
+			// The lock screen at once, on every host.
+			{Label: "Lock screen now", Icon: "[Z]", Action: qsLinkLockNow},
 			{Label: "Power", Icon: "[O]", Action: qsLinkPower},
 		},
 		// The app's idle timer brings up the lock screen (the clock dock or
@@ -395,7 +400,7 @@ func qsRefreshAvailability() {
 			// since leaves the row dim instead of opening an empty page.
 			l.Available = btDevicesAvailable()
 			l.Detail = "Unavailable"
-		case qsLinkCloseAll, qsLinkPower:
+		case qsLinkCloseAll, qsLinkPower, qsLinkLockNow:
 			l.Available = true
 		}
 	}
@@ -923,6 +928,12 @@ func qsOpenLink(l qsLink) {
 		// The panel stays: the toast names what would close, the second
 		// press closes it (closeall.go).
 		closeAllArmPress("qs", hintKeyFor("A", ""), false, nil)
+	case qsLinkLockNow:
+		// The lock screen at once: the clock dock or the starfield comes up
+		// without waiting for "Lock screen after". Any press wakes it again.
+		qs.open = false
+		PlayActivateSound()
+		activateScreensaver()
 	case qsLinkPower:
 		// The power key's Exit card: the main loop opens it, going Home
 		// first from another screen (powerkey.go powerKeyTick).
@@ -1321,8 +1332,10 @@ func qsStepSlider(idx, deltaPct int) {
 		// speaker follows at once. The level applied can differ from the one
 		// asked for — on the TrimUI it goes onto the firmware's 5% grid — and
 		// the slider shows (and saves) the one applied.
-		// The night volume cap holds here too (volumenight.go).
+		// The night volume cap (volumenight.go) and the permanent volume
+		// limit (volume_limiter.go) hold here too.
 		pct = volumeNightApply(appConfig, pct)
+		pct = volumeLimitApply(appConfig, pct)
 		pct = volumeApplyLevel(pct)
 		s.Value = float64(pct) / 100
 		qs.lastVolume = pct

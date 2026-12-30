@@ -205,6 +205,13 @@ func resolveGameLauncherFor(game libraryGame) string {
 		game.System == oldBitsLibrarySystem {
 		return resolveGameLauncher(game.System)
 	}
+	// On the A133P handhelds a GameCube game runs in Dolphin Rt:Core even
+	// when an older pin names another emulator (dolphinrt.go).
+	if dolphinRTOverridesPin(game) && (dolphinRTReady() || IsOnline()) {
+		if launcher := dolphinRTLauncherPath(); launcher != "" {
+			return launcher
+		}
+	}
 	opts := gameOptionsFor(game.Path)
 	if p := gameLauncherPinned(opts); p != "" {
 		return p
@@ -357,6 +364,12 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		launch(resolveGameLauncher(game.System))
 		return
 	}
+	// A GameCube game on a TrimUI A133P handheld starts in Dolphin Rt:Core
+	// (the Knulli Scarab standalone build), even when an older pin names
+	// another emulator, and sets it up first when it is not there (dolphinrt.go).
+	if dolphinRTLauncherForGame(game, launch) {
+		return
+	}
 	opts := gameOptionsFor(game.Path)
 	if p := gameLauncherPinned(opts); p != "" {
 		launch(p)
@@ -364,11 +377,6 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 	}
 	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
 		launch(configured)
-		return
-	}
-	// A GameCube game on a TrimUI handheld with no pin set up Dolphin Rt:Core
-	// (the Knulli Scarab standalone build) first and starts in it (dolphinrt.go).
-	if dolphinRTLauncherForGame(game, launch) {
 		return
 	}
 	options := pico8NativeLaunchers(game.System, findGameLaunchersFor(game.System, game.Path, emulatorEntries()))
@@ -403,11 +411,8 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		if wasm4LauncherForGame(game, launch) {
 			return
 		}
-		// A 3DS game on a TrimUI handheld installs the Azahar core first, then
-		// plays (azahar_auto.go).
-		if azaharLauncherForGame(game, launch) {
-			return
-		}
+		// A 3DS game on a TrimUI handheld runs as a Pocket Native build
+		// (pocketnative.go); JukaHub does not install an Azahar core there.
 		launch("")
 		return
 	case len(options) == 1:
@@ -492,6 +497,14 @@ func emuPickNoteRan(game libraryGame, opts gameOptions, launcher string) {
 // state it left. A game with no record of one asks as usual. Main thread.
 func chooseGameLauncherResume(game libraryGame, launch func(launcher string)) {
 	if launch == nil || emuPickUI.open {
+		return
+	}
+	// GameCube on A133P starts in Dolphin Rt:Core even when an old pin names
+	// another emulator: chooseGameLauncher sets the kit up only for a start
+	// the player made, and launches the old emulator when a resume cannot
+	// (dolphinrt.go).
+	if dolphinRTOverridesPin(game) {
+		chooseGameLauncher(game, launch)
 		return
 	}
 	opts := gameOptionsFor(game.Path)

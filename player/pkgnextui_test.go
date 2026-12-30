@@ -59,7 +59,7 @@ func TestPkgNextUIPakItemsOffersThisPlatformsTools(t *testing.T) {
 	if !strings.Contains(ssh.Extra.Changelog, "Fixes the key file") {
 		t.Errorf("changelog = %q", ssh.Extra.Changelog)
 	}
-	if id, title, _ := pkgCategoryFor(ssh); id != "x:nextui paks" || title != "NextUI Paks" {
+	if id, title, _ := pkgCategoryFor(ssh); id != "x:card paks" || title != "Card Paks" {
 		t.Errorf("shelf = %q %q", id, title)
 	}
 }

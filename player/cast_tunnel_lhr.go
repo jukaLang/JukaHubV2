@@ -108,8 +108,9 @@ func castLHRKnownHosts() string {
 }
 
 // castLHROpen starts the relay session onto port and returns its public base
-// address once the address answers.
-func castLHROpen(port int) (string, error) {
+// address once the address answers. It claims the link for the attempt's
+// generation and registers the ssh program.
+func castLHROpen(port, gen int) (string, error) {
 	ssh := castSSHCLI()
 	if ssh == "" {
 		return "", errors.New("no ssh program here")
@@ -158,15 +159,17 @@ func castLHROpen(port int) (string, error) {
 			cancel()
 			return "", errors.New("the relay printed " + u + " but the address does not answer: " + err.Error())
 		}
+		if !castInternetClaimOn(gen, "localhostrun", u, port) {
+			// A newer switch owns the link now: this relay closes instead of
+			// running on beside it.
+			cancel()
+			return "", errors.New("a newer switch superseded this one")
+		}
 		pid := 0
 		if cmd.Process != nil {
 			pid = cmd.Process.Pid
 		}
-		castTunnelProc.mu.Lock()
-		castTunnelProc.cancel = cancel
-		castTunnelProc.url = u
-		castTunnelProc.pid = pid
-		castTunnelProc.mu.Unlock()
+		castTunnelProcReplace(cancel, u, pid, gen)
 		return u, nil
 	case err := <-waited:
 		cancel()

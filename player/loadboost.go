@@ -216,8 +216,10 @@ func fastLoadPS2Prepare(launcher, romPath string) {
 // loads its own discs).
 func fastLoadReason(system string) string {
 	switch canonicalCompatSystem(system) {
-	case "GameCube", "Wii":
-		return "Dolphin fast disc speed, GameCube BIOS animation skipped, Wii discs boot the game"
+	case "GameCube":
+		return "Dolphin fast disc speed, GameCube BIOS animation skipped"
+	case "Wii":
+		return "Dolphin fast disc speed, Wii discs boot the game"
 	case "PlayStation 2":
 		return "ARMSX2 fast boot (BIOS intro skipped)"
 	}

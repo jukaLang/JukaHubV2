@@ -238,6 +238,8 @@ ANDROIDRT_EXPORT int32_t ANativeWindow_setFrameRate(ANativeWindow *window, float
     return 0;
 }
 ANDROIDRT_EXPORT void ANativeWindow_tryAllocateBuffers(ANativeWindow *window) { (void)window; }
+static int g_windowFromSurface;
+ANDROIDRT_EXPORT int android_windowFromSurfaceUsed(void) { return g_windowFromSurface; }
 ANDROIDRT_EXPORT ANativeWindow *ANativeWindow_fromSurface(void *env, void *surface) {
     ANativeWindow *w = android_currentWindow();
     /* One of the two ways a title can reach a window: the lifecycle callback
@@ -249,7 +251,10 @@ ANDROIDRT_EXPORT ANativeWindow *ANativeWindow_fromSurface(void *env, void *surfa
         fprintf(stderr, "[androidrt] ANativeWindow_fromSurface(env=%p surface=%p) -> %p\n", env, surface, (void *)w);
     (void)env;
     (void)surface;
-    if (w) ANativeWindow_acquire(w);
+    if (w) {
+        g_windowFromSurface = 1;
+        ANativeWindow_acquire(w);
+    }
     return w;
 }
 

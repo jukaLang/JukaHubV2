@@ -745,7 +745,7 @@ func artChooseApply() {
 			}
 			if nextuiActive() && romLocalCoverPath(rom) != "" {
 				// romCoverPath: on NextUI the card's own cover comes first.
-				ShowToast("Cover saved · NextUI shows the card's own cover for "+label+" first", ToastKindInfo)
+				ShowToast("Cover saved · the card's menu shows the card's own cover for "+label+" first", ToastKindInfo)
 				return
 			}
 			ShowToast("Cover saved for "+label, ToastKindSuccess)

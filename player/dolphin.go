@@ -516,9 +516,13 @@ func dolphinSettingsRow() setRow {
 		Detail:  dolphinSettingDetail,
 		Options: func(*Config) []setOption {
 			labels := map[string]string{dolphinModeAuto: "Automatic", dolphinModeOn: "On", dolphinModeOff: "Off"}
+			onNote := "GameCube and Wii games start in RetroArch's Dolphin core, set up on the first start"
+			if dolphinSoC() == socA133P {
+				onNote = "GameCube games start in Dolphin Rt:Core and Wii games in RetroArch's Dolphin core, set up on the first start"
+			}
 			notes := map[string]string{
 				dolphinModeAuto: "On: the Smart Pro S plays the lighter games; on the A133P models most run well below full speed",
-				dolphinModeOn:   "GameCube and Wii games start in RetroArch's Dolphin core, set up on the first start",
+				dolphinModeOn:   onNote,
 				dolphinModeOff:  "JukaHub does not set Dolphin up here; a Dolphin core you installed yourself still starts the games",
 			}
 			out := make([]setOption, 0, len(dolphinModes))
@@ -550,8 +554,8 @@ func dolphinSettingDetail(c *Config) string {
 	switch {
 	case mode == dolphinModeOff:
 		return "Off · JukaHub does not set Dolphin up for GameCube and Wii games"
-	case dolphinSoC() != socA523:
-		return "In RetroArch's Dolphin core · on this chip expect most games well below full speed"
+	case dolphinSoC() == socA133P:
+		return "GameCube: Dolphin Rt:Core · Wii: RetroArch's Dolphin core · expect most games well below full speed"
 	}
 	return "In RetroArch's Dolphin core · lighter games play; Wii games rarely reach full speed"
 }

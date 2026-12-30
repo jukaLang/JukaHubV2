@@ -116,7 +116,7 @@ var usbStorageSupported = sync.OnceValue(func() bool {
 func usbStorageUnavailable() string {
 	switch {
 	case strings.EqualFold(os.Getenv("JUKAHUB_HOST"), "nextui") || os.Getenv("SHARED_USERDATA_PATH") != "":
-		return "Not under NextUI, whose menu runs from the SD card — use USB file transfer"
+		return "Not under the card's menu, which runs from the SD card — use USB file transfer"
 	case os.Getenv(usbStorageEnv) != "1":
 		return "Restart JukaHub to use this (its launcher was updated)"
 	case usbPadHolds.Load():

@@ -11,6 +11,10 @@ import (
 
 var cssClipPathFuncRe = lazyRegexp(`([a-zA-Z-]+)\s*\((.*)\)`)
 
+// webClipPathBBoxPrefix marks a resolved inline SVG clipPath whose path data
+// is in the element box's 0..1 units (clipPathUnits="objectBoundingBox").
+const webClipPathBBoxPrefix = "jhbbox:"
+
 // webClipPathKind is the parsed shape of a CSS clip-path value.
 type webClipPathKind uint8
 
@@ -233,6 +237,10 @@ func webParseClipPath(value string, w, h float64) webClipPathShape {
 	case "border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box":
 		return shape
 	}
+	if strings.HasPrefix(lower, webClipPathBBoxPrefix) {
+		data := strings.TrimSpace(value[len(webClipPathBBoxPrefix):])
+		return webClipPathFromPathData(data, w, h, false, webSVGMatrix{a: w, d: h})
+	}
 	m := cssClipPathFuncRe.FindStringSubmatch(value)
 	if len(m) < 3 {
 		return shape
@@ -429,34 +437,42 @@ func webParseClipPath(value string, w, h float64) webClipPathShape {
 			}
 		}
 		args = webClipPathUnescape(args)
-		if strings.TrimSpace(args) == "" {
-			return shape
-		}
-		budget := 100000
-		sink := &webSVGPathSink{m: webSVGIdentity, budget: &budget}
-		webSVGPathData(args, sink)
-		sink.flush(false)
-		var contours [][]webClipPathPoint
-		for _, poly := range sink.polys {
-			if len(poly) < 3 {
-				continue
-			}
-			c := make([]webClipPathPoint, len(poly))
-			for i, p := range poly {
-				c[i] = webClipPathPoint(p)
-			}
-			contours = append(contours, c)
-		}
-		if len(contours) == 0 {
-			return shape
-		}
-		shape.kind = webClipPathPathShape
-		shape.contours = contours
-		shape.evenOdd = evenOdd
+		return webClipPathFromPathData(args, w, h, evenOdd, webSVGIdentity)
+	}
+	// url() references are resolved against inline SVG defs after parsing
+	// (webResolveCSSClipPathURLs), so an unresolved one draws no clip.
+	return shape
+}
+
+// webClipPathFromPathData flattens SVG path data into CSS clip-path contours,
+// transformed by m. An objectBoundingBox path passes the element's size as a
+// scale matrix from 0..1 coordinates.
+func webClipPathFromPathData(data string, w, h float64, evenOdd bool, m webSVGMatrix) webClipPathShape {
+	var shape webClipPathShape
+	if strings.TrimSpace(data) == "" {
 		return shape
 	}
-	// url() references the clip paths of inline SVG defs and is not evaluated
-	// here.
+	budget := 100000
+	sink := &webSVGPathSink{m: m, budget: &budget}
+	webSVGPathData(data, sink)
+	sink.flush(false)
+	var contours [][]webClipPathPoint
+	for _, poly := range sink.polys {
+		if len(poly) < 3 {
+			continue
+		}
+		c := make([]webClipPathPoint, len(poly))
+		for i, p := range poly {
+			c[i] = webClipPathPoint(p)
+		}
+		contours = append(contours, c)
+	}
+	if len(contours) == 0 {
+		return shape
+	}
+	shape.kind = webClipPathPathShape
+	shape.contours = contours
+	shape.evenOdd = evenOdd
 	return shape
 }
 
@@ -477,4 +493,185 @@ func webClipPathLength(s string, base float64) float64 {
 	s = strings.TrimSuffix(s, "px")
 	v, _ := strconv.ParseFloat(s, 64)
 	return v
+}
+
+// webClipPathURLRef returns the local id of a CSS clip-path url(#id) value.
+// External references and non-url values return false.
+func webClipPathURLRef(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	if len(v) < 5 || !strings.EqualFold(v[:4], "url(") {
+		return "", false
+	}
+	end := strings.IndexByte(v[4:], ')')
+	if end < 0 {
+		return "", false
+	}
+	ref := strings.TrimSpace(v[4 : 4+end])
+	if len(ref) >= 2 && (ref[0] == '"' || ref[0] == '\'') && ref[len(ref)-1] == ref[0] {
+		ref = strings.TrimSpace(ref[1 : len(ref)-1])
+	}
+	if !strings.HasPrefix(ref, "#") || len(ref) < 2 {
+		return "", false
+	}
+	return strings.TrimSpace(ref[1:]), true
+}
+
+func webClipPathNum(v float64) string {
+	return strconv.FormatFloat(v, 'f', 4, 64)
+}
+
+// webCompileCSSClipPath turns a local inline-SVG <clipPath id=...> into the
+// reader's CSS shape syntax. The SVG shapes are flattened to one path, in
+// 0..1 units for objectBoundingBox clip paths and page pixels for user-space
+// paths.
+func webCompileCSSClipPath(doc *webDocument, id string) string {
+	id = strings.TrimSpace(id)
+	if doc == nil || id == "" {
+		return ""
+	}
+	docs := webDocumentSVGDefs(doc)
+	var cp *webSVGNode
+	for _, d := range docs {
+		if n := d.ids[id]; n != nil && n.name == "clippath" {
+			cp = n
+			break
+		}
+	}
+	if cp == nil {
+		return ""
+	}
+	bbox := strings.EqualFold(strings.TrimSpace(cp.attrs["clippathunits"]), "objectBoundingBox")
+	m := webSVGIdentity
+	if t := cp.attrs["transform"]; t != "" {
+		m = m.mul(webSVGParseTransform(t))
+	}
+	st := webSVGInitialState()
+	st.visible = true
+	st.vw, st.vh = 1, 1
+	baseDoc := cp.doc
+	if baseDoc == nil {
+		baseDoc = &webSVGDoc{}
+	}
+	r := &webSVGRenderer{doc: baseDoc, defs: docs, budget: 20000}
+	var polys [][]webSVGPt
+	var walk func(nodes []*webSVGNode, st webSVGState, m webSVGMatrix, depth int)
+	walk = func(nodes []*webSVGNode, st webSVGState, m webSVGMatrix, depth int) {
+		if depth > webSVGMaxDepth || r.budget <= 0 {
+			return
+		}
+		for _, n := range nodes {
+			if n == nil {
+				continue
+			}
+			switch n.name {
+			case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "g", "use":
+			default:
+				continue
+			}
+			props := webSVGDeclared(n)
+			if strings.EqualFold(strings.TrimSpace(props["display"]), "none") {
+				continue
+			}
+			st2 := webSVGApply(st, props)
+			if !st2.visible {
+				continue
+			}
+			m2 := m
+			if t := n.attrs["transform"]; t != "" {
+				m2 = m.mul(webSVGParseTransform(t))
+			}
+			switch n.name {
+			case "g":
+				walk(n.children, st2, m2, depth+1)
+			case "use":
+				href := n.attrs["href"]
+				hash := strings.IndexByte(href, '#')
+				if hash < 0 {
+					continue
+				}
+				target := r.lookup(n.doc, href[hash+1:])
+				if target == nil || target == n {
+					continue
+				}
+				x, _ := webSVGLength(n.attrs["x"], st2.vw)
+				y, _ := webSVGLength(n.attrs["y"], st2.vh)
+				mUse := m2.mul(webSVGTranslate(x, y))
+				tp := webSVGDeclared(target)
+				if strings.EqualFold(strings.TrimSpace(tp["display"]), "none") && target.name != "symbol" {
+					continue
+				}
+				st3 := webSVGApply(st2, tp)
+				if target.name == "symbol" || target.name == "svg" {
+					walk(target.children, st3, mUse, depth+1)
+				} else {
+					walk([]*webSVGNode{target}, st3, mUse, depth+1)
+				}
+			default:
+				sink := r.shapeSink(n, st2, m2)
+				for _, poly := range sink.polys {
+					if len(poly) >= 3 {
+						polys = append(polys, poly)
+					}
+				}
+			}
+		}
+	}
+	walk(cp.children, st, m, 0)
+	if len(polys) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, poly := range polys {
+		b.WriteString("M")
+		for i, p := range poly {
+			if i > 0 {
+				b.WriteString(" L")
+			}
+			b.WriteString(webClipPathNum(p.x))
+			b.WriteString(" ")
+			b.WriteString(webClipPathNum(p.y))
+		}
+		b.WriteString(" Z ")
+	}
+	data := strings.TrimSpace(b.String())
+	if data == "" {
+		return ""
+	}
+	if bbox {
+		return webClipPathBBoxPrefix + data
+	}
+	return `path("` + data + `")`
+}
+
+// webResolveCSSClipPathURLs replaces every CSS clip-path: url(#id) style with
+// its inline SVG clipPath shape once, after the page's inline SVG definitions
+// have all been read.
+func webResolveCSSClipPathURLs(doc *webDocument) {
+	if doc == nil {
+		return
+	}
+	cache := make(map[string]string)
+	resolve := func(style *webStyle) {
+		id, ok := webClipPathURLRef(style.ClipPath)
+		if !ok {
+			return
+		}
+		if done, seen := cache[id]; seen {
+			style.ClipPath = done
+			return
+		}
+		css := webCompileCSSClipPath(doc, id)
+		cache[id] = css
+		style.ClipPath = css
+	}
+	for id, box := range doc.Boxes {
+		if _, ok := webClipPathURLRef(box.style.ClipPath); !ok {
+			continue
+		}
+		resolve(&box.style)
+		doc.Boxes[id] = box
+	}
+	for i := range doc.Layers {
+		resolve(&doc.Layers[i].style)
+	}
 }

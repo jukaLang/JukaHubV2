@@ -1288,6 +1288,11 @@ func ssyncMatchesGame(rel, stem string) bool {
 		return false
 	}
 	base := strings.ToLower(path.Base(rel))
+	// A raw memory card (.raw) is shared by every game on it: never pull,
+	// push or restore it as one game's save. Whole-folder sync carries it.
+	if strings.EqualFold(path.Ext(base), ".raw") {
+		return false
+	}
 	return base == stem || strings.HasPrefix(base, stem+".") || strings.HasPrefix(base, stem+" (from ")
 }
 

@@ -25,7 +25,7 @@ REM  Versions and digests are the same pins as .github/scripts/install-sdl-mingw
 set "SDL2_VER=2.30.11"
 set "SDL2_SHA=0590db0a47b564aab92499ed03eaa75db9aee17c371080caa3b05df9d49d9ff9"
 set "IMG_VER=2.8.2"
-set "IMG_SHA=7c0b437c54919ec3899f3edf49f8f260f5f2703451ee32e61da77eccbc04f542"
+set "IMG_SHA=9dc1348c36d94cbbd4702dd2f2e6ba151b9c835eb13d55ec6c03a9c2cb9b7748"
 set "TTF_VER=2.22.0"
 set "TTF_SHA=7e3edf46630bbfb1cb8bffd69a5456b037469ed7a20a75232caee0b1752dc65b"
 

@@ -44,8 +44,12 @@ const (
 	// oldBitsPortsDirPrefix is where OldBits' game launchers live on the card
 	// (oldbits_games.go writes them there).
 	oldBitsPortsDirPrefix = "/mnt/SDCARD/Ports/OldBits/"
-	// oldBitsRomsDir is the folder OldBits Hub installs its games into.
+	// oldBitsRomsDir is the folder OldBits Hub installs its games into by
+	// default (next to Roms/Ports).
 	oldBitsRomsDir = "/mnt/SDCARD/Roms/oldbits"
+	// oldBitsCardRootGamesDir is the other folder OldBits Hub keeps its games
+	// in on a card: the card's root (the Hub records it in data/games_root.txt).
+	oldBitsCardRootGamesDir = "/mnt/SDCARD/oldbits"
 	// portNoWrapMark is the comment a port script can carry to ask for the
 	// firmware's own launch. Nothing writes it into a script: the player adds
 	// it to the port's own file, and it survives a JukaHub update.
@@ -184,6 +188,13 @@ func portNoWrapLaunch(script string) (bool, string) {
 	if portNoWrapListed(script) {
 		return true, "the card lists it in " + portNoWrapListName + ": started with the firmware's own sh and PATH, with nothing of JukaHub's over the launch"
 	}
+	// The Hub's own menu script mentions the games folder and the Hub's
+	// variables, so the game-launcher markers below must not claim it: the
+	// menu is the one port kept on the firmware's Ports launcher (ports_env.go),
+	// and "Try it directly" runs it under JukaHub's bash, not BusyBox's sh.
+	if oldBitsIsHubScript(script) {
+		return false, ""
+	}
 	// A script that sets the Hub's wrapper mark is one of the Hub's own
 	// launchers too: OldBits Hub's menu runs a game's launcher with
 	// LBHUB_WRAP=1, and so do the scripts JukaHub writes (oldbits_games.go),
@@ -193,8 +204,10 @@ func portNoWrapLaunch(script string) (bool, string) {
 			return true, "OldBits launch script (" + marker + "): started with the firmware's own sh and PATH, as OldBits Hub's menu starts it (no JukaHub bash, no mount namespace)"
 		}
 	}
-	if dirExists(oldBitsRomsDir) && strings.Contains(text, oldBitsRomsDir) {
-		return true, "OldBits game (" + oldBitsRomsDir + "): started with the firmware's own sh and PATH, as OldBits Hub's menu starts it (no JukaHub bash, no mount namespace)"
+	for _, dir := range []string{oldBitsRomsDir, oldBitsCardRootGamesDir} {
+		if dirExists(dir) && strings.Contains(text, dir) {
+			return true, "OldBits game (" + dir + "): started with the firmware's own sh and PATH, as OldBits Hub's menu starts it (no JukaHub bash, no mount namespace)"
+		}
 	}
 	return false, ""
 }

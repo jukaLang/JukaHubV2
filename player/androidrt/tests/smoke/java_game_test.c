@@ -43,6 +43,10 @@ extern void androidrt_activity_pumpInput(void);
 extern int androidrt_activity_hasContentView(void);
 extern int androidrt_surface_postCount(void);
 extern int androidrt_surface_announced(void);
+extern int androidrt_surface_wantsNative(void);
+extern int android_windowFromSurfaceUsed(void);
+extern ANativeWindow *android_currentWindow(void);
+extern ANativeWindow *ANativeWindow_fromSurface(void *env, void *surface);
 
 static int failures;
 static void check(int ok, const char *what, const char *detail) {
@@ -153,6 +157,23 @@ int main(int argc, char **argv) {
     androidrt_activity_pumpFrameNow();
     expect_int("test/GameActivity", "frames", 2);
     check(androidrt_surface_postCount() == 2, "the second frame posted too", NULL);
+
+    /* A native SurfaceView renderer gets its Surface and then a real
+     * ANativeWindow, which is what ANativeWindow_fromSurface answers. */
+    {
+        ApakJObject *holder = apak_jniNewInstance("android/view/SurfaceHolder");
+        ApakJValue surface;
+        memset(&surface, 0, sizeof surface);
+        check(holder != NULL, "SurfaceHolder can be constructed", NULL);
+        check(holder && apak_jniCallMethod(NULL, holder, "getSurface", "()Landroid/view/Surface;", NULL, &surface) == 0 &&
+                  surface.l != NULL,
+              "getSurface returns a Surface", NULL);
+        check(androidrt_surface_wantsNative() == 1, "getSurface switches the activity to the native surface path", NULL);
+        check(android_currentWindow() != NULL, "the native ANativeWindow exists for EGL", NULL);
+        check(android_windowFromSurfaceUsed() == 0, "fromSurface is not marked before native code asks for it", NULL);
+        check(ANativeWindow_fromSurface(NULL, surface.l) != NULL, "ANativeWindow_fromSurface returns the window", NULL);
+        check(android_windowFromSurfaceUsed() == 1, "fromSurface marks the native renderer as active", NULL);
+    }
 
     apak_dexvmReport();
     apak_jniReport();

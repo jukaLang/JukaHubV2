@@ -1123,8 +1123,14 @@ downloads it on the first GameCube start (once, online): the kit goes to
 `data/game-launchers.json`, and the game starts in it. The binary runs on
 JukaHub's private glibc 2.39 runtime (the build's glibc and libstdc++ are newer
 than any TrimUI firmware's) with the kit's own runtime libraries and the
-firmware's GPU drivers. An offline first start leaves the game to the Dolphin
-core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
+firmware's GPU drivers. The installed kit is kept current by the Emulator
+updates pass, and a GameCube start online checks first: it compares the release
+asset's SHA-256 with the one recorded in the kit's `dolphin-rtcore.json`, so a
+rebuilt asset under the same version (a new EGL shim, for example) installs on
+its own while the kit's memory cards and userdata stay; the game then starts
+in the updated kit. When no update is found or the check fails, the game starts
+in the kit that is already there. An offline first start leaves the game to the
+Dolphin core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
 core. JukaHub fits the kit's controller profile to the handheld's pad: A, B, X
 and Y by their printed letters, Z on the Menu button, L and R on either the
 shoulder buttons or the analog triggers (L2/R2), and the C-Stick on the right
@@ -1133,8 +1139,10 @@ driver (JukaHub adds a small EGL shim, `runtime/lib/libEGL.so.1`, to the kit)
 because raw EGL on the PowerVR draws black; on other firmware the shim passes
 the calls to the real EGL. The game options'
 **Emulator** row and the "Which emulator?" sheet list **Dolphin Rt:Core**
-beside the firmware's Dolphin launcher, so one game (or the console, clearing
-the pin) can still choose the RetroArch Dolphin core. Saves, memory cards and
+beside the firmware's Dolphin launcher, so one game can still choose the
+RetroArch Dolphin core or the firmware's Dolphin: a game's own pin is kept,
+while an older console pin from the old flow is overridden to Dolphin Rt:Core.
+**GameCube & Wii** Off turns the Dolphin Rt:Core setup and updates off. Saves, memory cards and
 settings live in the kit's `core` folder on the card, and the kit's log is
 `<data>/emulators/dolphin-rtcore/dolphin-rtcore-k/logs/launch.log`. Hold
 **Select + Start** to leave the game: JukaHub's own hold ends it (the kit's

@@ -174,11 +174,33 @@ var castTunnelProc struct {
 	cancel context.CancelFunc
 	url    string
 	pid    int
+	// gen is the switch generation the running program belongs to, so a
+	// superseded attempt never takes the slot away from a newer one.
+	gen int
+}
+
+// castTunnelProcReplace records the running tunnel program, closing one an
+// older attempt left registered: one public link carries one program. A newer
+// attempt that registered meanwhile keeps the slot, and this one stands down.
+func castTunnelProcReplace(cancel context.CancelFunc, url string, pid, gen int) {
+	castTunnelProc.mu.Lock()
+	if castTunnelProc.gen > gen {
+		castTunnelProc.mu.Unlock()
+		cancel()
+		return
+	}
+	old := castTunnelProc.cancel
+	castTunnelProc.cancel, castTunnelProc.url, castTunnelProc.pid, castTunnelProc.gen = cancel, url, pid, gen
+	castTunnelProc.mu.Unlock()
+	if old != nil {
+		old()
+	}
 }
 
 // castTunnelOpen starts a quick tunnel onto port and returns its public base
-// address. It waits up to castTunnelWait for cloudflared to print the address.
-func castTunnelOpen(port int) (string, error) {
+// address. It waits up to castTunnelWait for cloudflared to print the address,
+// claims the link for the attempt's generation, and registers the program.
+func castTunnelOpen(port, gen int) (string, error) {
 	bin, err := castTunnelEnsure()
 	if err != nil {
 		return "", err
@@ -235,15 +257,17 @@ func castTunnelOpen(port int) (string, error) {
 			cancel()
 			return "", errors.New("Cloudflare printed " + u + " but the address does not answer: " + err.Error())
 		}
+		if !castInternetClaimOn(gen, "cloudflare", u, port) {
+			// A newer switch owns the link now: this tunnel closes instead of
+			// running on beside it.
+			cancel()
+			return "", errors.New("a newer switch superseded this one")
+		}
 		pid := 0
 		if cmd.Process != nil {
 			pid = cmd.Process.Pid
 		}
-		castTunnelProc.mu.Lock()
-		castTunnelProc.cancel = cancel
-		castTunnelProc.url = u
-		castTunnelProc.pid = pid
-		castTunnelProc.mu.Unlock()
+		castTunnelProcReplace(cancel, u, pid, gen)
 		return u, nil
 	case err := <-waited:
 		// The stderr reader may still be holding the last lines; give it a
@@ -311,6 +335,26 @@ func castTunnelReady(base string, wait time.Duration) error {
 		time.Sleep(2 * time.Second)
 	}
 	return errors.New(last)
+}
+
+// castReadyBlocked reports whether a readiness failure says the device's own
+// network answered for the tunnel address instead of the tunnel: a DNS filter,
+// a captive portal or an ad-blocker sinkholes fresh tunnel names (its own page
+// on 443, a refusal, or no name at all), while the tunnel program itself is
+// connected and healthy. Pure.
+func castReadyBlocked(last string) bool {
+	lower := strings.ToLower(last)
+	for _, s := range []string{
+		"does not look like a tls handshake", // something that is not the tunnel answered on 443
+		"no such host",                       // the name does not resolve here at all
+		"server misbehaving",                 // the resolver refused the name
+		"connection refused",                 // a sinkhole address with no listener
+	} {
+		if strings.Contains(lower, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // castTunnelClose stops the quick tunnel, if one is running.

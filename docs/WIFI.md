@@ -257,10 +257,23 @@ to 15 seconds. The community chat reconnects at once and shows the messages
 you missed.
 
 If the radio is slow, JukaHub asks the supplicant to reconnect after 2 seconds
-and rejoin after 10 seconds. Once joined, a missing address or route prompts a
-DHCP renewal. A supplicant that remains in **SCANNING** for 40 seconds despite
-those requests is restarted once, provided Wi-Fi is on, no hotspot or user
-Wi-Fi action is in progress, and there is no default route through Wi-Fi.
+and rejoin after 10 seconds. If it still has not joined a saved network after
+those nudges — 12 seconds when idle or scanning, 22 seconds while a handshake is
+still running — JukaHub does what the Wi-Fi page's **Reset** does, once for that
+wake: stops the supplicant, takes the link down and up, starts it again, scans,
+and joins the preferred saved network in range. This needs saved networks on the
+card and the same ownership checks as the stuck-scan restart below. If that
+reset fails, or the handheld is offline with no wake — including just after
+boot — the keeper tries the same reset once after its normal join attempts have
+failed. It stops at one try until a link works, the user acts on the Wi-Fi page,
+or the handheld wakes again, and it stays away from a hotspot, a user action and
+the radio switch. The radio is never touched in the first 30 seconds after
+JukaHub starts, so a boot that is still bringing Wi-Fi up is left alone.
+Once joined, a missing address or route prompts a DHCP renewal. A supplicant
+that remains in **SCANNING** for 40 seconds despite those requests is restarted
+once,
+provided Wi-Fi is on, no hotspot or user Wi-Fi action is in progress, and there
+is no default route through Wi-Fi.
 JukaHub first asks that unjoined process to exit and waits for it to go; it
 never starts a second one beside it. If Wi-Fi is still down after 20 seconds,
 you get one toast, **Wi-Fi is still reconnecting…**; open the Wi-Fi page to see

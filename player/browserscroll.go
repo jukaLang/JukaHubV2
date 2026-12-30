@@ -42,7 +42,11 @@ var browserScrollMemory = struct {
 type browserPendingScroll struct {
 	address string
 	row     int32
-	active  bool
+	// anchor is the fragment of the address being loaded ("History" for
+	// https://…/wiki/Web_browser#History): when its layout arrives the view
+	// scrolls to the element that id names instead of to row.
+	anchor string
+	active bool
 }
 
 var browserPending browserPendingScroll
@@ -86,6 +90,23 @@ func browserScrollPendingSet(address string) {
 	browserPending = browserPendingScroll{address: address, row: browserScrollMemoryGet(address), active: address != ""}
 }
 
+// browserScrollPendingSetAnchor arms an in-page fragment jump for the address
+// being loaded. A Back/Forward restore already armed for the same address
+// keeps its remembered row as the fallback for a page that no longer has the
+// id. The renderer applies it once the styled layout exists.
+func browserScrollPendingSetAnchor(address, anchor string) {
+	address = strings.TrimSpace(address)
+	anchor = strings.TrimSpace(anchor)
+	if address == "" || anchor == "" {
+		return
+	}
+	row := int32(0)
+	if browserPending.active && browserPending.address == address {
+		row = browserPending.row
+	}
+	browserPending = browserPendingScroll{address: address, row: row, anchor: anchor, active: true}
+}
+
 // browserScrollPendingClear disarms any restore, so a fresh navigation cannot
 // inherit a return that was armed for a page the reader never went back to.
 func browserScrollPendingClear() { browserPending = browserPendingScroll{} }
@@ -95,7 +116,7 @@ func browserScrollPendingClear() { browserPending = browserPendingScroll{} }
 // and disarms. It only fires for the address the restore was armed for and only
 // once the page is laid out (the caller passes the real scrollMax). A page that
 // changed length since it was left is clamped, never scrolled out of range.
-func browserScrollPendingApply(address string, scrollMax int32) {
+func browserScrollPendingApply(address string, scrollMax int32, layout *webLayout) {
 	if !browserPending.active {
 		return
 	}
@@ -106,6 +127,11 @@ func browserScrollPendingApply(address string, scrollMax int32) {
 		return
 	}
 	row := browserPending.row
+	if browserPending.anchor != "" {
+		if r, ok := webAnchorRow(layout, browserPending.anchor); ok {
+			row = r
+		}
+	}
 	if row < 0 {
 		row = 0
 	}

@@ -79,8 +79,53 @@ func oldBitsGameManifest(dir string) (oldBitsManifest, bool) {
 	return m, true
 }
 
-// oldBitsGamesRoots is where the Hub keeps its games: an "oldbits" folder next
-// to a ports folder (ports_library.go's portRoots), and the card's root.
+// oldBitsHubRecordedGamesRoot is the games folder the Hub itself last used,
+// read from its data folder: data/games_root.txt, then the "games=" line its
+// launcher writes to data/launcher.log. The Hub lets a card keep its games
+// away from the default <card>/Roms/oldbits (for example <card>/oldbits, as
+// the launcher log on such a card says); JukaHub follows that folder so the
+// console lists those games and picks the Hub copy they belong to.
+func oldBitsHubRecordedGamesRoot(hub string) string {
+	if hub == "" {
+		return ""
+	}
+	data := filepath.Join(hub, "data")
+	clean := func(line string) string {
+		p := strings.TrimSpace(line)
+		if p == "" || p == "." || p == ".." {
+			return ""
+		}
+		p = filepath.Clean(p)
+		if !dirExists(p) {
+			return ""
+		}
+		return p
+	}
+	if raw, err := os.ReadFile(filepath.Join(data, "games_root.txt")); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if p := clean(line); p != "" {
+				return p
+			}
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(data, "launcher.log"))
+	if err != nil {
+		return ""
+	}
+	root := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "games="); ok {
+			if p := clean(v); p != "" {
+				root = p
+			}
+		}
+	}
+	return root
+}
+
+// oldBitsGamesRoots is where the Hub keeps its games: the folder the installed
+// Hub records, an "oldbits" folder next to a ports folder (ports_library.go's
+// portRoots), and the card's root.
 func oldBitsGamesRoots() []string {
 	seen := map[string]bool{}
 	var roots []string
@@ -91,6 +136,9 @@ func oldBitsGamesRoots() []string {
 		}
 		seen[p] = true
 		roots = append(roots, p)
+	}
+	if hub := oldBitsHubProgramDir(oldBitsPortScript()); hub != "" {
+		add(oldBitsHubRecordedGamesRoot(hub))
 	}
 	for _, root := range portRoots(portMasterSDRoot) {
 		add(filepath.Join(filepath.Dir(root), oldBitsFolderName))

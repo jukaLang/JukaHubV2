@@ -289,9 +289,11 @@ func (p *webParser) walkSVG(source string, tagStart, bodyStart int, attrs string
 }
 
 // registerSVGDefs keeps an <svg> that defines symbols or other definitions, so
-// a <use href="#icon"> in a later <svg> finds them.
+// a <use href="#icon"> in a later <svg>, a CSS filter or a CSS clip-path finds
+// them.
 func (p *webParser) registerSVGDefs(markup string) {
-	if webIndexFold(markup, "<symbol") < 0 && webIndexFold(markup, "<defs") < 0 && webIndexFold(markup, "<filter") < 0 {
+	if webIndexFold(markup, "<symbol") < 0 && webIndexFold(markup, "<defs") < 0 &&
+		webIndexFold(markup, "<filter") < 0 && webIndexFold(markup, "<clippath") < 0 {
 		return
 	}
 	if p.doc.SVGDefBytes+len(markup) > webSVGMaxDefBytes {

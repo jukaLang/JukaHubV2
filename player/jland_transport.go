@@ -82,21 +82,38 @@ func jlandNetDiscoveryPort() int {
 }
 
 // jlandRequestURLRE is deliberately narrow: the session transport only ever
-// speaks http to a host and an /api/jland/ endpoint.
-var jlandRequestURLRE = lazyRegexp(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/jland/[A-Za-z0-9._~/?=&%+-]*$`)
+// speaks to a host under an /api/jland/ endpoint. Plain HTTP is for a host on
+// this Wi-Fi; HTTPS is for an internet relay, which may live under a path
+// prefix (https://relay.example.com/juka).
+var jlandRequestURLRE = lazyRegexp(`^https?://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*/api/jland/[A-Za-z0-9._~/?=&%+-]*$`)
 
 // jlandSafeRequestURL refuses anything that is not a plain-HTTP request to a
-// local or LAN host under /api/jland/.
+// local or LAN host, or an HTTPS request to an internet relay, under
+// /api/jland/.
 func jlandSafeRequestURL(raw string) (string, error) {
 	if !jlandRequestURLRE.MatchString(raw) {
-		return "", errors.New("the session address is not a safe local HTTP endpoint")
+		return "", errors.New("the session address is not a safe endpoint")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || !partyHostAllowed(u.Hostname()) {
-		return "", errors.New("the session address is not a safe local HTTP endpoint")
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return "", errors.New("the session address is not a safe endpoint")
 	}
-	if strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") {
-		return "", errors.New("the session address is not a safe local HTTP endpoint")
+	switch u.Scheme {
+	case "http":
+		if !partyHostAllowed(u.Hostname()) {
+			return "", errors.New("the session address is not a safe endpoint")
+		}
+	case "https":
+		// A relay is a public address; keep cloud metadata services out of
+		// reach even over TLS.
+		if ip := partyHostIP(strings.ToLower(u.Hostname())); ip != nil && partyMetadataIP(ip) {
+			return "", errors.New("the session address is not a safe endpoint")
+		}
+	default:
+		return "", errors.New("the session address is not a safe endpoint")
+	}
+	if u.Fragment != "" || strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") {
+		return "", errors.New("the session address is not a safe endpoint")
 	}
 	return raw, nil
 }

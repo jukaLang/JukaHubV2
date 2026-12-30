@@ -352,10 +352,11 @@ func gameWarmRun(ctx context.Context, cancel context.CancelFunc, game libraryGam
 }
 
 // gameWarmPlan lists the files game's launch reads, most needed first:
-// RetroArch, the core, its .info, the ROM. A launcher that is neither a core
-// nor a RetroArch script (a standalone emulator, a pak) adds only the ROM.
-// It resolves the emulator the way the launch does, so it runs off the main
-// thread.
+// RetroArch, the core, its .info, the ROM. A Dolphin Rt:Core launch adds the
+// kit binary, its Sys folder's DSP ROM and the kit's launcher; a launcher that
+// is neither a core, a RetroArch script nor Dolphin Rt:Core (a standalone
+// emulator, a pak) adds only the ROM. It resolves the emulator the way the
+// launch does, so it runs off the main thread.
 func gameWarmPlan(game libraryGame) []string {
 	return gameWarmPlanFor(game, resolveGameLauncherFor(game))
 }
@@ -364,6 +365,7 @@ func gameWarmPlan(game libraryGame) []string {
 // warm's: the one the launch started).
 func gameWarmPlanFor(game libraryGame, launcher string) []string {
 	core := ""
+	var kitFiles []string
 	switch {
 	case launcher == "":
 	case strings.EqualFold(filepath.Ext(launcher), ".so"):
@@ -373,6 +375,14 @@ func gameWarmPlanFor(game libraryGame, launcher string) []string {
 			if dirs := retroArchCoreDirs(); len(dirs) > 0 {
 				core = coreActiveBinary(name, dirs)
 			}
+		}
+	case dolphinRTIsManagedLauncher(launcher):
+		if layout, err := dolphinRTBase(); err == nil {
+			kitFiles = append(kitFiles,
+				filepath.Join(layout.core(), "rtbin", dolphinRTRealName),
+				filepath.Join(layout.core(), "rtbin", "Sys", "GC", "dsp_rom.bin"),
+				filepath.Join(layout.kit(), "bin", "rtcore-k.sh"),
+			)
 		}
 	}
 	var files []string
@@ -385,6 +395,7 @@ func gameWarmPlanFor(game libraryGame, launcher string) []string {
 			files = append(files, info)
 		}
 	}
+	files = append(files, kitFiles...)
 	return append(files, game.Path)
 }
 

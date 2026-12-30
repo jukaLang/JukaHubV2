@@ -1118,6 +1118,10 @@ These user settings came on 2026-11-20 (all in the custom map):
   (bool). Scripts in the data folder's `hooks/idle`, `hooks/extended` and
   `hooks/active` run with `/bin/sh` in name order, 10 s each, with
   `JUKAHUB_IDLE_STATE` and `JUKAHUB_IDLE_WHERE` set ([IDLE.md](IDLE.md)).
+- **Idle dim on menus** (Settings → Display → **Dim screen when idle**):
+  `idleDimAfter` is the seconds without input before the screen dims (`"0"`
+  off, the default; `"15"`, `"30"`, `"60"`, `"120"`, `"300"`). Any button
+  brings the brightness back. Shown only where JukaHub can move the backlight.
 - **Library and idle screen**: `autoCollections` is a comma list of `last`,
   `played`, `all`, `added`, `unplayed`, `multi`, `genres` (unset =
   `last,played,all,added,unplayed`; `none` turns them all off) for the

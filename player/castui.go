@@ -346,7 +346,11 @@ func castPanelToggleInternet() {
 		return
 	}
 	castInternetUserOff.Store(false)
-	castInternetSet(true)
+	if !castInternetSet(true) {
+		// The refusal (already opening, or a network that answers for the tunnel
+		// addresses itself still inside its retry pause) carried its own toast.
+		return
+	}
 	ShowToast("Opening the internet link — this can take up to a minute", ToastKindInfo)
 	PlayNavSound()
 }

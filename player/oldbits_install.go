@@ -110,19 +110,20 @@ func oldBitsHubScriptCandidates() []string {
 // one the player's installed games belong to.
 func oldBitsPortScript() string {
 	var first, withProgram, withGames string
+	bestGamesRank := 0
 	for _, p := range oldBitsHubScriptCandidates() {
 		if first == "" {
 			first = p
 		}
-		if oldBitsHubProgramDir(p) == "" {
+		hub := oldBitsHubProgramDir(p)
+		if hub == "" {
 			continue
 		}
 		if withProgram == "" {
 			withProgram = p
 		}
-		// The launcher's own rule: games live in "oldbits" next to the ports
-		// folder it sits in (<card>/Roms/PORTS -> <card>/Roms/oldbits).
-		if withGames == "" && dirExists(filepath.Join(filepath.Dir(filepath.Dir(p)), oldBitsFolderName)) {
+		if rank := oldBitsHubGamesRank(p, hub); rank > bestGamesRank {
+			bestGamesRank = rank
 			withGames = p
 		}
 	}
@@ -133,6 +134,27 @@ func oldBitsPortScript() string {
 		return withProgram
 	}
 	return first
+}
+
+// oldBitsHubGamesRank ranks how strongly a Hub copy owns the player's games:
+// 2 when the folder its own data records exists, 1 when the default "oldbits"
+// folder beside its ports folder (or at the card's root for <card>/Roms/Ports)
+// exists, 0 otherwise. The recorded folder wins so a stale copy beside the
+// card-root games folder does not shadow the Hub the player actually runs.
+func oldBitsHubGamesRank(script, hub string) int {
+	if oldBitsHubRecordedGamesRoot(hub) != "" {
+		return 2
+	}
+	ports := filepath.Dir(script)
+	if dirExists(filepath.Join(filepath.Dir(ports), oldBitsFolderName)) {
+		return 1
+	}
+	roms := filepath.Dir(ports)
+	if strings.EqualFold(filepath.Base(roms), "Roms") &&
+		dirExists(filepath.Join(filepath.Dir(roms), oldBitsFolderName)) {
+		return 1
+	}
+	return 0
 }
 
 // oldBitsConfiguredURL returns the address set by hand, or "".

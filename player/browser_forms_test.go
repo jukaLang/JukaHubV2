@@ -133,6 +133,151 @@ func TestBrowserFormPOSTKeepsFieldsOutOfURLAndFollowsCookieRedirect(t *testing.T
 	}
 }
 
+// TestBrowserRangeInputStepsAndSubmits pins the <input type=range> control:
+// its bounds and snapping, the chip it draws, stepping in place with a wrap at
+// the end, and the number it sends as the form value.
+func TestBrowserRangeInputStepsAndSubmits(t *testing.T) {
+	doc := parseWebPage(`<form action="/filter">`+
+		`<label>Price <input type="range" name="price" min="0" max="9" step="2"></label>`+
+		`<label>Rating <input type="range" name="rating" value="4" min="1" max="5"></label>`+
+		`<label>Size <input type="range" name="size" value="150"></label>`+
+		`<button type="submit">Apply</button></form>`, "", "https://example.com/")
+	if doc == nil {
+		t.Fatal("range form did not parse")
+	}
+	const variable = "browser_range_test"
+	setBrowserDocument(variable, doc)
+	defer setBrowserDocument(variable, nil)
+	byName := map[string]*webControl{}
+	for _, ctrl := range browserFormControls(Element{Variable: variable}) {
+		if ctrl.Kind == "range" {
+			byName[ctrl.Name] = ctrl
+		}
+	}
+	if len(byName) != 3 {
+		t.Fatalf("range controls = %v", byName)
+	}
+	price, rating, size := byName["price"], byName["rating"], byName["size"]
+	if price.Value != "4" || price.Display() != " 4 ▼ " || price.submitValue() != "4" {
+		t.Fatalf("price default = %q (%q) submit=%q", price.Value, price.Display(), price.submitValue())
+	}
+	if rating.Value != "4" || size.Value != "100" {
+		t.Fatalf("rating/size = %q/%q, want 4/100", rating.Value, size.Value)
+	}
+	price.StepRange()
+	if price.Value != "6" || price.submitValue() != "6" || price.Display() != " 6 ▼ " {
+		t.Fatalf("price step 1 = %q (%q)", price.Value, price.Display())
+	}
+	price.StepRange()
+	if price.Value != "8" {
+		t.Fatalf("price step 2 = %q, want 8", price.Value)
+	}
+	price.StepRange()
+	if price.Value != "0" {
+		t.Fatalf("price wrap = %q, want 0", price.Value)
+	}
+	rating.StepRange()
+	if rating.Value != "5" {
+		t.Fatalf("rating step = %q, want 5", rating.Value)
+	}
+	rating.StepRange()
+	if rating.Value != "1" {
+		t.Fatalf("rating wrap = %q, want 1", rating.Value)
+	}
+}
+
+// TestBrowserColorAndResetControls pins <input type=color> (a chip showing a
+// normalised #rrggbb value that steps through the basic palette and submits
+// its hex text) and the reset buttons (<input type=reset> and <button
+// type=reset>): they restore every control of their form to the state the
+// markup gave it and do not send the form.
+func TestBrowserColorAndResetControls(t *testing.T) {
+	doc := parseWebPage(`<form action="/filter">`+
+		`<label>Accent <input type="color" name="accent" value="#FF0000"></label>`+
+		`<label>Bad <input type="color" name="bad" value="red"></label>`+
+		`<label>Plain <input type="color" name="plain"></label>`+
+		`<label>Custom <input type="color" name="custom" value="#123456"></label>`+
+		`<label>Name <input name="q" value="start"></label>`+
+		`<label>Rating <input type="range" name="rating" min="1" max="5" value="4"></label>`+
+		`<select name="mode"><option value="a">A</option><option value="b" selected>B</option></select>`+
+		`<label>Flag <input type="checkbox" name="flag" checked></label>`+
+		`<input type="reset" value="Restore">`+
+		`<button type="reset">Also reset</button>`+
+		`</form>`, "", "https://example.com/")
+	if doc == nil {
+		t.Fatal("colour and reset form did not parse")
+	}
+	const variable = "browser_color_reset_test"
+	setBrowserDocument(variable, doc)
+	defer setBrowserDocument(variable, nil)
+	byName := map[string]*webControl{}
+	var resets []*webControl
+	for _, ctrl := range browserFormControls(Element{Variable: variable}) {
+		if ctrl.Name != "" {
+			byName[ctrl.Name] = ctrl
+		}
+		if ctrl.Kind == "reset" {
+			resets = append(resets, ctrl)
+		}
+	}
+	accent, bad, plain, custom := byName["accent"], byName["bad"], byName["plain"], byName["custom"]
+	if accent == nil || bad == nil || plain == nil || custom == nil {
+		t.Fatalf("colour controls missing: %v", byName)
+	}
+	if accent.Value != "#ff0000" || accent.Display() != " #ff0000 ▼ " || accent.submitValue() != "#ff0000" {
+		t.Fatalf("accent default = %q (%q) submit=%q, want #ff0000", accent.Value, accent.Display(), accent.submitValue())
+	}
+	if bad.Value != "#000000" || plain.Value != "#000000" || custom.Value != "#123456" {
+		t.Fatalf("colour normalising = bad %q, plain %q, custom %q", bad.Value, plain.Value, custom.Value)
+	}
+	accent.StepColor()
+	if accent.Value != "#800080" {
+		t.Fatalf("accent step = %q, want the next palette colour #800080", accent.Value)
+	}
+	plain.StepColor()
+	if plain.Value != "#c0c0c0" {
+		t.Fatalf("black step = %q, want #c0c0c0", plain.Value)
+	}
+	custom.StepColor()
+	if custom.Value != "#000000" {
+		t.Fatalf("off-palette step = %q, want the first palette colour #000000", custom.Value)
+	}
+	custom.Value = "#00ffff"
+	custom.StepColor()
+	if custom.Value != "#000000" {
+		t.Fatalf("last palette colour wrap = %q, want #000000", custom.Value)
+	}
+	if len(resets) != 2 || resets[0].Display() != " Restore " || resets[1].Display() != " Also reset " {
+		t.Fatalf("reset buttons = %d, displays %q / %q", len(resets), resets[0].Display(), resets[1].Display())
+	}
+
+	// Change every control, then press the input reset button.
+	q, rating, mode, flag := byName["q"], byName["rating"], byName["mode"], byName["flag"]
+	q.Value = "changed"
+	rating.RangeValue, rating.Value = 5, "5"
+	mode.Choice = 0
+	flag.Checked = false
+	plain.Value = "#112233"
+	elem := Element{Variable: variable}
+	browserActivatePageControl(nil, &Config{}, elem, resets[0])
+	if q.Value != "start" || rating.Value != "4" || rating.RangeValue != 4 {
+		t.Fatalf("reset left text/range at %q/%q", q.Value, rating.Value)
+	}
+	if mode.Choice != 1 || !flag.Checked {
+		t.Fatalf("reset left select/checkbox at choice %d checked %v", mode.Choice, flag.Checked)
+	}
+	if accent.Value != "#ff0000" || plain.Value != "#000000" || custom.Value != "#123456" {
+		t.Fatalf("reset left colours at %q/%q/%q", accent.Value, plain.Value, custom.Value)
+	}
+
+	// The reset button restores its own form too.
+	q.Value = "again"
+	browserActivatePageControl(nil, &Config{}, elem, resets[1])
+	if q.Value != "start" {
+		t.Fatalf("button reset left text at %q, want start", q.Value)
+	}
+}
+
 func TestBrowserMultipartFormSendsTextFields(t *testing.T) {
 	form := webForm{Method: "post", Enctype: "multipart/form-data", Action: "/upload"}
 	nav, err := browserFormNavigation(form, "https://example.com/form", url.Values{"title": {"A note"}, "tag": {"one", "two"}})

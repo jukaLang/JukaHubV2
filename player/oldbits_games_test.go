@@ -442,6 +442,50 @@ func TestOldBitsRemoveLaunchersCleansTheCard(t *testing.T) {
 	}
 }
 
+// The Hub can keep its games away from the default Roms/oldbits folder; it
+// records the folder it uses in its data folder (games_root.txt, and the
+// "games=" line of launcher.log). JukaHub follows it so the console lists
+// those games.
+func TestOldBitsHubRecordedGamesRootIsScanned(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	writeOldBitsELF(t, filepath.Join(hub, "lbhub"))
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	games := filepath.Join(card, "OldBits Games")
+	writeOldBitsELF(t, filepath.Join(games, "futurama", "futurama"))
+	if err := os.MkdirAll(filepath.Join(hub, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "data", "games_root.txt"), []byte(games+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsHubRecordedGamesRoot(hub); got != games {
+		t.Fatalf("recorded games root = %q, want %q", got, games)
+	}
+	found := oldBitsScanInstalled()
+	if len(found) != 1 || found[0].Title != "Futurama" || found[0].Dir != filepath.Join(games, "futurama") {
+		t.Fatalf("scanned games = %+v, want Futurama from the recorded folder", found)
+	}
+	// Without games_root.txt the launcher log's games= line names the same folder.
+	if err := os.Remove(filepath.Join(hub, "data", "games_root.txt")); err != nil {
+		t.Fatal(err)
+	}
+	logLine := "2026-12-30 14:50:08 script=/mnt/SDCARD/Roms/Ports/OldBits Hub.sh menu=/mnt/SDCARD/Roms/Ports hub=/mnt/SDCARD/Roms/Ports/oldbits-hub user=0 shell=\ngames=" + games + "\n"
+	if err := os.WriteFile(filepath.Join(hub, "data", "launcher.log"), []byte(logLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oldBitsHubRecordedGamesRoot(hub); got != games {
+		t.Fatalf("games root from launcher.log = %q, want %q", got, games)
+	}
+}
+
 // A game's row in Games → OldBits is its own folder, so its title, cover and
 // playtime stay that game's, and pressing it opens OldBits Hub instead of
 // starting anything of the game (ports_library.go).

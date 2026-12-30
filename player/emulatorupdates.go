@@ -1084,7 +1084,7 @@ func coreCrossMixAskedPath() string { return filepath.Join(compatDir(), "core-cr
 // returns their display names, for the toast; a build named before returns
 // nothing.
 func coreCrossMixAskOnce(held []coreHeldBuild) []string {
-	return coreHeldAskOnce(held, "CrossMix's own build")
+	return coreHeldAskOnce(held, "a custom build")
 }
 
 // coreHeldAskOnce is coreCrossMixAskOnce for any build an automatic pass holds
@@ -1138,7 +1138,7 @@ func coreHeldAskOnce(held []coreHeldBuild, what string) []string {
 // left alone.
 func coreCrossMixAskNote(names []string) string {
 	if len(names) == 1 {
-		return "CrossMix's own build of " + names[0] + " kept — update it on the Emulators page to replace it"
+		return "A custom build of " + names[0] + " kept — update it on the Emulators page to replace it"
 	}
 	list := names
 	more := ""
@@ -1146,7 +1146,7 @@ func coreCrossMixAskNote(names []string) string {
 		more = fmt.Sprintf(" +%d more", len(list)-3)
 		list = list[:3]
 	}
-	return "CrossMix's own builds of " + strings.Join(list, ", ") + more + " kept — update them on the Emulators page to replace them"
+	return "Custom builds of " + strings.Join(list, ", ") + more + " kept — update them on the Emulators page to replace them"
 }
 
 // coreKeepActivatedInPool reports whether a core run keeps a pool copy of the

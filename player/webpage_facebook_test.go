@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/veandco/go-sdl2/sdl"
 )
 
 // TestWebSelectorNotArgsAnchorAtTheirCompound covers the Facebook MComponents
@@ -93,6 +95,10 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 		"div[role=\"img\"][aria-label^=\"Cover photo\"]{height:260px !important",
 		"div[role=\"img\"][aria-label^=\"Cover photo\"]{height:260px !important;max-height:260px !important;width:100% !important",
 		"div[role=\"img\"][aria-label^=\"Cover photo\"] .wbloks_127{position:static !important",
+		"div[role=\"img\"][aria-label^=\"Profile photo\"]{position:relative !important",
+		"div[role=\"img\"][aria-label^=\"Profile photo\"] > div{position:absolute !important",
+		"div[role=\"img\"][aria-label^=\"Profile photo\"] img{display:block !important",
+		"div[style*=\"flex-basis:100%\"][style*=\"overflow:hidden\"]{overflow:visible !important}",
 		"div[style*=\"aspect-ratio: 0.8\"],div[style*=\"aspect-ratio: 1.2\"]{height:420px !important",
 		".wbloks_123{display:none !important}",
 	} {
@@ -111,6 +117,88 @@ func TestFacebookCleanCSSRepairsBothPageFamilies(t *testing.T) {
 // data-nosnippet on its <div> wrappers, while the modern Watch page marks only
 // its icon-font <span> glyphs. The hidden copies must stay hidden, the tabs
 // must stay visible, and the glyphs must stay hidden.
+// The Bloks profile page overlaps its avatar with a negative top margin and a
+// white sheet that starts over the cover's bottom edge. The reader clamps
+// negative margins, so the avatar must paint as an absolute circle over the
+// cover while keeping only its net flow height, without pushing the name down
+// or being clipped by the Bloks page frame.
+func TestWebFacebookBloksProfileAvatarOverlapsCover(t *testing.T) {
+	address := "https://m.facebook.com/@facebook/"
+	avatarColor := sdl.Color{R: 224, G: 126, B: 42, A: 255}
+	html := `<style>` + webReaderCleanCSS(address) + `
+		body{margin:0}
+	</style>
+	<div style="display:block;flex-basis:100%;flex-grow:1;flex-shrink:1;overflow:hidden">
+		<div style="--fab-content-gap:56px;pointer-events:auto" class="wbloks_122 wbloks_124 wbloks_125">
+			<div class="wbloks_1" style="pointer-events:none;width:100%;height:100%;flex-direction:column">
+				<div class="wbloks_1" style="pointer-events:none;width:100%;flex-grow:1;flex-direction:column">
+					<div class="wbloks_1" style="pointer-events:none;flex-direction:column">
+						<div role="img" aria-label="Cover photo of Facebook" class="wbloks_1" style="pointer-events:none;flex-direction:column">
+							<div class="wbloks_1" style="aspect-ratio:1.5">
+								<div class="wbloks_126 wbloks_129" style="aspect-ratio:1.5"><svg aria-hidden="true"></svg></div>
+								<div class="wbloks_127"><img alt="" src="` + headlessPhoto + `" class="wbloks_1" style="height:100%;width:100%;pointer-events:inherit;object-fit:cover;overflow:hidden"/></div>
+							</div>
+						</div>
+						<div class="wbloks_1" style="pointer-events:none;margin-top:-24px;background:rgba(255,255,255,1.0000);border-top-left-radius:24px;border-top-right-radius:24px;flex-direction:column">
+							<div class="wbloks_1" style="pointer-events:none;flex-direction:column">
+								<div class="wbloks_1" style="pointer-events:none;align-items:center;flex-direction:column;padding-bottom:8px;padding-left:12px;padding-right:12px">
+									<div role="img" aria-label="Profile photo of Facebook" class="wbloks_1" style="pointer-events:none;margin-top:-111.8px;width:172px;height:172px;flex-shrink:0;margin-right:0px;background:rgba(255,255,255,1.0000);border-radius:100%;align-items:center;justify-content:center">
+										<div class="wbloks_1" style="pointer-events:none;width:164px;height:164px;overflow:hidden;border-radius:100%">
+											<img alt="Profile photo of Facebook" src="` + headlessSwatch + `" class="wbloks_1" style="width:164px;height:164px;object-fit:cover;overflow:hidden"/>
+										</div>
+									</div>
+									<div class="wbloks_1" style="pointer-events:none;margin-top:4px;align-items:center;flex-direction:column"><div>Facebook</div><div>155M followers</div></div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>`
+	h := newHeadlessBrowser(t)
+	_, layout := h.loadAt("fb-bloks-profile-avatar", html, address)
+
+	var cover sdl.Rect
+	for _, im := range layout.Images {
+		if im.Rect.W > 500 && im.Rect.H > 300 {
+			cover = im.Rect
+			break
+		}
+	}
+	if cover.W <= 0 {
+		t.Fatal("the cover photo was not laid out")
+	}
+	var avatar sdl.Rect
+	for _, f := range layout.Floats {
+		for _, im := range f.Images {
+			if im.Rect.W >= 240 && im.Rect.W <= 260 && im.Rect.H >= 240 && im.Rect.H <= 260 {
+				avatar = sdl.Rect{X: f.X + im.Rect.X, Y: f.Y + im.Rect.Y, W: im.Rect.W, H: im.Rect.H}
+			}
+		}
+	}
+	if avatar.W <= 0 {
+		t.Fatalf("the profile photo was not drawn as a layer; floats=%d images=%d", len(layout.Floats), len(layout.Images))
+	}
+	coverBottom := cover.Y + cover.H
+	if avatar.Y >= coverBottom || avatar.Y+avatar.H <= coverBottom {
+		t.Fatalf("profile photo %+v does not straddle the cover's bottom edge y=%d", avatar, coverBottom)
+	}
+	name := h.textRect(layout, "155M")
+	if name.Y < avatar.Y+avatar.H {
+		t.Fatalf("profile details at y=%d overlap the avatar ending at y=%d", name.Y, avatar.Y+avatar.H)
+	}
+	if name.Y-coverBottom >= avatar.H {
+		t.Fatalf("profile details at y=%d are still pushed down by the avatar height (cover bottom y=%d, avatar height %d)", name.Y, coverBottom, avatar.H)
+	}
+	img := h.rasterize("fb-bloks-profile-avatar")
+	centerX := avatar.X + avatar.W/2
+	belowCover := coverBottom + avatar.H/4
+	if c := headlessPixelAt(img, centerX, belowCover); !headlessNear(c, avatarColor, 24) {
+		t.Fatalf("profile photo is missing below the cover edge at (%d,%d): got %v", centerX, belowCover, c)
+	}
+}
+
 func TestWebFacebookBloksHiddenCopiesStayHidden(t *testing.T) {
 	address := "https://m.facebook.com/@facebook/"
 	html := `<style>` + webReaderCleanCSS(address) + `

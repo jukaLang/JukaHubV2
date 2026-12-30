@@ -505,9 +505,9 @@ func gbcMovePlanFor(job gbcMoveJob) (gameRenamePlan, error) {
 					scan(filepath.Join(folder, oldDirName, f), filepath.Join(folder, newDirName, f), retroArch, shareDir)
 				}
 			}
-		case r.Name == "NextUI saves" && oldTag != "" && newTag != "":
+		case r.Name == "Card menu saves" && oldTag != "" && newTag != "":
 			scan(filepath.Join(folder, oldTag), filepath.Join(folder, newTag), wholeName, shareDir)
-		case strings.HasPrefix(r.Name, "NextUI states") && oldTag != "" && newTag != "":
+		case strings.HasPrefix(r.Name, "Card menu states") && oldTag != "" && newTag != "":
 			// .userdata/<platform>/GB-gambatte → GBC-gambatte.
 			name := filepath.Base(folder)
 			if len(name) > len(oldTag) && strings.EqualFold(name[:len(oldTag)], oldTag) && name[len(oldTag)] == '-' {

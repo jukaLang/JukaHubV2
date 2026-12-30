@@ -481,7 +481,7 @@ func iconPackLabel(c *Config) string {
 func iconPackRow() setRow {
 	return setRow{
 		ID: iconPackKey, Label: "Console icons", Kind: setKindChoice,
-		Detail:     setStatic("The pictures consoles wear on Games, Home and Emulators: JukaHub's vector glyphs, or an icon pack from the card's Icons folder (Icons/<pack>/Emus/MD.png, the CrossMix layout, or a flat folder of PNGs named after each console). A stock theme folder (Emus/_theme) is listed as a pack too, so a TrimUI icon set works where its own README installs it. A console the pack has no picture for keeps its glyph."),
+		Detail:     setStatic("The pictures consoles wear on Games, Home and Emulators: JukaHub's vector glyphs, or an icon pack from the card's Icons folder (Icons/<pack>/Emus/MD.png, or a flat folder of PNGs named after each console). A stock theme folder (Emus/_theme) is listed as a pack too, so a TrimUI icon set works where its own README installs it. A console the pack has no picture for keeps its glyph."),
 		Options:    iconPackOptions,
 		Sheet:      iconPackOptions,
 		SheetValue: iconPackValue,

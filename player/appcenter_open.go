@@ -86,7 +86,7 @@ func acOpenerFor(in acInstalled, ext string) acFileOpener {
 		op.Note = "Not tested with files"
 		if app != nil {
 			if note, ok := app.noteHere(); ok && note.State == acNeeds {
-				op.Note = "Needs CrossMix · not tested with files"
+				op.Note = "Needs custom firmware · not tested with files"
 			}
 		}
 	}

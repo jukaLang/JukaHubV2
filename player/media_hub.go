@@ -1929,6 +1929,13 @@ func mediaHubPlay(config *Config, card mediaCard, list []mediaCard, index int, f
 		}
 	}
 	if local != "" {
+		if isAudioFile(local) {
+			// A saved track (an "Audio only" download) plays in the music
+			// player, the way the Downloads panel opens its saved tracks: the
+			// picture decoder refuses a file with no video at all (JH-CW33PZ).
+			openAudioPlayer(config, local)
+			return
+		}
 		lv := VideoInfo{
 			Title:     dlFirstNonEmpty(card.title, v.Title),
 			Uploader:  dlFirstNonEmpty(v.Uploader, v.Channel),

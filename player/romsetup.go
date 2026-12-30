@@ -97,6 +97,29 @@ var romSystemAliases = map[string]romSystem{
 	"x360":                 {"Xbox 360", "Microsoft - Xbox 360"},
 	"xbox 360":             {"Xbox 360", "Microsoft - Xbox 360"},
 	"microsoft - xbox 360": {"Xbox 360", "Microsoft - Xbox 360"},
+	// The desktop consoles emuDesktopSystems names: their folders are listed
+	// in the library so a Windows PC can point them at its emulators, and a
+	// handheld says why they do not run there.
+	"3ds":                     {"Nintendo 3DS", "Nintendo - Nintendo 3DS"},
+	"n3ds":                    {"Nintendo 3DS", "Nintendo - Nintendo 3DS"},
+	"nintendo 3ds":            {"Nintendo 3DS", "Nintendo - Nintendo 3DS"},
+	"nintendo - nintendo 3ds": {"Nintendo 3DS", "Nintendo - Nintendo 3DS"},
+	"ps3":                     {"PlayStation 3", "Sony - PlayStation 3"},
+	"playstation 3":           {"PlayStation 3", "Sony - PlayStation 3"},
+	"playstation3":            {"PlayStation 3", "Sony - PlayStation 3"},
+	"sony - playstation 3":    {"PlayStation 3", "Sony - PlayStation 3"},
+	"wiiu":                    {"Wii U", "Nintendo - Wii U"},
+	"wii u":                   {"Wii U", "Nintendo - Wii U"},
+	"nintendo - wii u":        {"Wii U", "Nintendo - Wii U"},
+	"psvita":                  {"PS Vita", "Sony - PlayStation Vita"},
+	"vita":                    {"PS Vita", "Sony - PlayStation Vita"},
+	"psv":                     {"PS Vita", "Sony - PlayStation Vita"},
+	"playstation vita":        {"PS Vita", "Sony - PlayStation Vita"},
+	"sony - playstation vita": {"PS Vita", "Sony - PlayStation Vita"},
+	"switch":                  {"Switch", "Nintendo - Switch"},
+	"nsw":                     {"Switch", "Nintendo - Switch"},
+	"nintendo switch":         {"Switch", "Nintendo - Switch"},
+	"nintendo - switch":       {"Switch", "Nintendo - Switch"},
 	// The rest of the TrimUI core inventory (emusystems.go): the folder names
 	// the firmware, CrossMix and No-Intro sets use for systems the library
 	// already had a core for but no scan alias.
@@ -242,6 +265,15 @@ var romSystemExtensions = map[string]map[string]bool{
 	// A TIC-80 cart is one .tic file (the TIC-80 core also reads .png carts,
 	// which would list every picture beside the carts).
 	"TIC-80": {".tic": true},
+
+	// Desktop consoles (emusystems.go): only the formats their emulators
+	// open, so a folder does not list a .bin track, a .zip or a picture as a
+	// game.
+	"Nintendo 3DS":  {".3ds": true, ".cia": true, ".cci": true, ".cxi": true},
+	"PlayStation 3": {".iso": true, ".pkg": true},
+	"Wii U":         {".wua": true, ".wux": true, ".rpx": true, ".iso": true},
+	"PS Vita":       {".vpk": true, ".zip": true},
+	"Switch":        {".nsp": true, ".xci": true, ".nro": true},
 }
 
 // romXexDefault is the executable an extracted Xbox 360 game starts from.
