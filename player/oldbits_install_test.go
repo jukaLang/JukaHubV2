@@ -254,6 +254,31 @@ func TestOldBitsPortScriptFollowsTheGamesFolder(t *testing.T) {
 	}
 }
 
+// A card whose games live at its root (<card>/oldbits) and whose Hub records
+// that folder: the copy that records it wins over a stale copy whose sibling
+// card-root folder happens to exist.
+func TestOldBitsPortScriptFollowsARecordedGamesFolder(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	card := portMasterSDRoot
+
+	stale := filepath.Join(card, "Ports")
+	active := filepath.Join(card, "Roms", "Ports")
+	for _, dir := range []string{stale, active} {
+		writeOldBitsInstallFile(t, filepath.Join(dir, oldBitsHubScriptName), "#!/bin/bash\n", 0o755)
+		writeOldBitsInstallFile(t, filepath.Join(dir, "oldbits-hub", "lbhub"), "\x7fELF", 0o755)
+	}
+	games := filepath.Join(card, "oldbits")
+	if err := os.MkdirAll(filepath.Join(games, "gh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeOldBitsInstallFile(t, filepath.Join(active, "oldbits-hub", "data", "games_root.txt"), games+"\n", 0o644)
+	if got := oldBitsPortScript(); !sameOldBitsPath(got, filepath.Join(active, oldBitsHubScriptName)) {
+		t.Fatalf("oldBitsPortScript = %q, want the Hub that records %q", got, games)
+	}
+}
+
 // On a TrimUI a fresh install goes under Roms, where the firmware's Ports menu
 // reads launchers (the route the Hub is known to start on), even when a
 // top-level Ports exists.

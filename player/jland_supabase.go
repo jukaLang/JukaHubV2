@@ -15,6 +15,11 @@ const (
 	jlandSupabaseKey = "sb_publishable_e070JwxiNVGUt4gRCWmjuw_NqSDrTTG"
 )
 
+// jlandSupabaseBase is the REST root every request goes to. A variable so a
+// test can point the client at a local fake (castGoRelayDial does the same for
+// the relay).
+var jlandSupabaseBase = jlandSupabaseURL
+
 // jlandSupabaseEnabled is set by the connect worker and read by the post and
 // delete workers, so it is atomic (one writer, several readers).
 var jlandSupabaseEnabled atomic.Bool
@@ -31,7 +36,7 @@ func jlandSupabaseConnect() {
 		seed, w, h = g.Seed, g.World.W, g.World.H
 	}
 	go func() {
-		req, err := http.NewRequest("GET", jlandSupabaseURL+"/rest/v1/jukaland_worlds?select=id&limit=1", nil)
+		req, err := http.NewRequest("GET", jlandSupabaseBase+"/rest/v1/jukaland_worlds?select=id&limit=1", nil)
 		if err != nil {
 			return
 		}
@@ -73,7 +78,7 @@ func jlandSupabasePost(path string, body any, prefer string) {
 		if err != nil {
 			return
 		}
-		req, err := http.NewRequest("POST", jlandSupabaseURL+path, bytes.NewReader(b))
+		req, err := http.NewRequest("POST", jlandSupabaseBase+path, bytes.NewReader(b))
 		if err != nil {
 			return
 		}
@@ -102,7 +107,7 @@ func jlandSupabaseDelete(path string) {
 		if !jlandSupabaseEnabled.Load() {
 			return
 		}
-		req, err := http.NewRequest("DELETE", jlandSupabaseURL+path, nil)
+		req, err := http.NewRequest("DELETE", jlandSupabaseBase+path, nil)
 		if err != nil {
 			return
 		}
@@ -118,7 +123,10 @@ func jlandSupabaseDelete(path string) {
 }
 
 func jlandSupabaseEnsureWorld(seed int64, w, h int) {
-	jlandSupabasePost("/rest/v1/jukaland_worlds", map[string]any{
+	// on_conflict names the key merge-duplicates merges on: without it PostgREST
+	// runs a plain insert, and a world that is already there answers 409 instead
+	// of updating (JH-CW33PZ).
+	jlandSupabasePost("/rest/v1/jukaland_worlds?on_conflict=id", map[string]any{
 		"id": seed,
 		"w":  w,
 		"h":  h,
@@ -129,7 +137,9 @@ func jlandSupabaseSaveTile(seed int64, x, y int, tile jlandTile) {
 	if !jlandSupabaseEnabled.Load() {
 		return
 	}
-	jlandSupabasePost("/rest/v1/jukaland_blocks", map[string]any{
+	// The same on_conflict the world upsert needs: a tile saved twice is an
+	// update, not a conflict (JH-CW33PZ).
+	jlandSupabasePost("/rest/v1/jukaland_blocks?on_conflict=world_id,x,y", map[string]any{
 		"world_id": seed,
 		"x":        x,
 		"y":        y,
@@ -141,7 +151,12 @@ func jlandSupabaseUpsertPlayer(seed int64, name string, x, y float64, facing int
 	if !jlandSupabaseEnabled.Load() {
 		return
 	}
-	jlandSupabasePost("/rest/v1/jukaland_players", map[string]any{
+	// on_conflict names the key merge-duplicates merges on: without it PostgREST
+	// runs a plain insert, so a player the world already knows answered 409 on
+	// every presence save — one every two seconds, for as long as the session
+	// ran (JH-CW33PZ). The request below probed the live table's unique keys
+	// with an empty body: id is the one that exists.
+	jlandSupabasePost("/rest/v1/jukaland_players?on_conflict=id", map[string]any{
 		"id":         name,
 		"world_id":   seed,
 		"x":          x,

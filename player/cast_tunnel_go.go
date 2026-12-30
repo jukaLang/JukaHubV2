@@ -64,13 +64,13 @@ const (
 
 // castGoRelayOpen publishes port through localhost.run and returns the public
 // base address once it answers the companion page.
-func castGoRelayOpen(port int) (string, error) {
-	return castGoRelayOpenWith(port, castTunnelReady)
+func castGoRelayOpen(port, gen int) (string, error) {
+	return castGoRelayOpenWith(port, gen, castTunnelReady)
 }
 
 // castGoRelayOpenWith is castGoRelayOpen with the readiness gate passed in
 // (nil skips it; the tests use that to run against a local fake relay).
-func castGoRelayOpenWith(port int, ready func(base string, wait time.Duration) error) (string, error) {
+func castGoRelayOpenWith(port, gen int, ready func(base string, wait time.Duration) error) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	fail := func(err error) (string, error) {
 		cancel()
@@ -204,15 +204,18 @@ func castGoRelayOpenWith(port int, ready func(base string, wait time.Duration) e
 		}
 	}
 
-	castTunnelProc.mu.Lock()
-	castTunnelProc.cancel = func() {
+	if !castInternetClaimOn(gen, "localhostrun", u, port) {
+		// A newer switch owns the link now: this relay closes instead of
+		// running on beside it.
+		_ = client.Close()
+		_ = ln.Close()
+		return "", errors.New("a newer switch superseded this one")
+	}
+	castTunnelProcReplace(func() {
 		cancel()
 		_ = ln.Close()
 		_ = client.Close()
-	}
-	castTunnelProc.url = u
-	castTunnelProc.pid = 0
-	castTunnelProc.mu.Unlock()
+	}, u, 0, gen)
 
 	// The connection is watched while the link is up. Wait returns when the
 	// relay closes it: the link is cleared unless this side closed it (a
@@ -258,15 +261,10 @@ func castGoRelayOpenWith(port int, ready func(base string, wait time.Duration) e
 	return u, nil
 }
 
-// castGoRelayUp publishes the companion server with the built-in relay.
-func castGoRelayUp(port int) error {
-	base, err := castGoRelayOpen(port)
-	if err != nil {
-		return err
-	}
-	castInternet.mu.Lock()
-	castInternet.on, castInternet.port, castInternet.url, castInternet.err = true, port, base, ""
-	castInternet.provider = "localhostrun"
-	castInternet.mu.Unlock()
-	return nil
+// castGoRelayUp publishes the companion server with the built-in relay. The
+// link is claimed and the connection registered inside castGoRelayOpen, which
+// knows the attempt's generation.
+func castGoRelayUp(port, gen int) error {
+	_, err := castGoRelayOpen(port, gen)
+	return err
 }

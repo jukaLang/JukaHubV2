@@ -354,3 +354,100 @@ func TestPortNoWrapCardListFormat(t *testing.T) {
 		t.Fatal("a comment-only list matched a port")
 	}
 }
+
+// The Hub's own menu script mentions the games folder and the Hub's variables
+// (LBHUB_ROOT=, LBHUB_WRAP=1), but it is not a game launcher: it stays on the
+// firmware's Ports launcher, the route it starts from MainUI with. The game
+// markers captured it onto the direct BusyBox sh route when they were added.
+func TestPortOldBitsHubMenuStaysOnTheFirmwareLauncher(t *testing.T) {
+	oldRoot := portMasterSDRoot
+	card := t.TempDir()
+	portMasterSDRoot = card
+	t.Cleanup(func() { portMasterSDRoot = oldRoot })
+
+	emu := filepath.Join(card, "Emus", "PORTS")
+	roms := filepath.Join(card, "Roms", "Ports")
+	for _, dir := range []string{emu, roms} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launcher := filepath.Join(emu, "launch_balanced.sh")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(emu, "config.json"), []byte(`{"launch":"launch_balanced.sh"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(roms, oldBitsHubScriptName)
+	body := "#!/bin/bash\n" +
+		"for d in /mnt/SDCARD/Roms/oldbits; do :; done\n" +
+		"export LBHUB_ROOT=\"$ROOT\"\n" +
+		"LBHUB_WRAP=1 LB_NO_INTRO=$GAME_NOINTRO nice -n -19 bash \"$GAME_SH\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, why := portNoWrapLaunch(script); ok {
+		t.Fatalf("the Hub menu was captured as a no-wrap game launcher: %q", why)
+	}
+	plan := portBuildLaunchPlan(nil, script, false)
+	if plan.NoWrap {
+		t.Fatalf("the Hub menu plan is no-wrap: %q", plan.Notes)
+	}
+	if plan.Mode != portLaunchFirmware {
+		t.Fatalf("mode = %v, want the firmware's Ports launcher", plan.Mode)
+	}
+	if len(plan.Args) < 2 || !strings.HasSuffix(filepath.ToSlash(plan.Args[len(plan.Args)-1]), "Roms/Ports/"+oldBitsHubScriptName) {
+		t.Fatalf("args = %q, want the firmware launcher called with the Hub script", plan.Args)
+	}
+	found := false
+	for _, note := range plan.Notes {
+		if strings.Contains(note, "OldBits Hub goes through the firmware's Ports launcher") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the plan does not say which route the Hub took: %q", plan.Notes)
+	}
+}
+
+// "Try it directly" on the Hub menu runs it under JukaHub's bash, as the
+// launch card promises; before, the game markers forced the firmware's sh.
+func TestPortOldBitsHubDirectChoiceUsesJukaHubsBash(t *testing.T) {
+	prev := platform
+	dataDir := t.TempDir()
+	platform = portTestPlatform{dir: dataDir}
+	t.Cleanup(func() { platform = prev })
+
+	oldRoot := portMasterSDRoot
+	card := t.TempDir()
+	portMasterSDRoot = card
+	t.Cleanup(func() { portMasterSDRoot = oldRoot })
+
+	script := filepath.Join(card, "Roms", "Ports", oldBitsHubScriptName)
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/bash\nexport LBHUB_ROOT=\"$ROOT\"\nLBHUB_WRAP=1 bash \"$GAME_SH\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := portDirectRemember(script); err != nil {
+		t.Fatalf("remember direct choice: %v", err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "bash"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	plan := portBuildLaunchPlan(nil, script, false)
+	if plan.NoWrap {
+		t.Fatalf("the Hub menu plan is no-wrap: %q", plan.Notes)
+	}
+	if plan.Mode != portLaunchDirect {
+		t.Fatalf("mode = %v, want a direct launch for \"Try it directly\"", plan.Mode)
+	}
+	if base := strings.ToLower(filepath.Base(plan.Name)); base != "bash" && base != "bash.exe" {
+		t.Fatalf("shell = %q, want JukaHub's bash", plan.Name)
+	}
+}

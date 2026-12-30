@@ -148,6 +148,19 @@ type jlandRelayTransport struct {
 	http  *http.Client
 }
 
+// tunnelPath is the request path the host's own handler answers. A relay
+// address may carry a path prefix (https://relay.example.com/juka); the
+// prefix names the relay, not the host's handler, so it is stripped here.
+func (t *jlandRelayTransport) tunnelPath(req *http.Request) string {
+	path := req.URL.RequestURI()
+	if base, err := url.Parse(t.relay); err == nil {
+		if prefix := strings.TrimRight(base.EscapedPath(), "/"); prefix != "" && strings.HasPrefix(path, prefix+"/") {
+			path = strings.TrimPrefix(path, prefix)
+		}
+	}
+	return path
+}
+
 func (t *jlandRelayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var body []byte
 	if req.Body != nil {
@@ -163,7 +176,7 @@ func (t *jlandRelayTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	}
 	payload, err := json.Marshal(map[string]interface{}{
 		"method": req.Method,
-		"path":   req.URL.RequestURI(),
+		"path":   t.tunnelPath(req),
 		"body":   body,
 		"wait":   int64(jlandRelayCallWait / time.Millisecond),
 	})

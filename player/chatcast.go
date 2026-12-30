@@ -124,8 +124,12 @@ func chatShareScreen(config *Config) {
 	}
 	// The public link takes a moment to open. Post it when it answers; if it
 	// does not, fall back to the link that already works on this Wi-Fi.
-	castInternetSet(true)
-	showToast("Opening the internet link — the share posts when it's ready", ToastInfo())
+	if castInternetSet(true) {
+		showToast("Opening the internet link — the share posts when it's ready", ToastInfo())
+	}
+	// Whether the public link is opening or paused, the waiter posts whichever
+	// link works when its wait ends: the public one if it came up, the
+	// same-Wi-Fi one with the reason if not.
 	go chatPostWhenInternetReady(link, seq)
 }
 

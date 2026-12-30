@@ -1176,6 +1176,17 @@ var jlandRemoteShirts = [...]sdl.Color{
 	{R: 232, G: 132, B: 92, A: 255},
 }
 
+// jlandRemoteShirt picks a friend's colour from their member ID, so the same
+// player keeps the same colour for the whole session whatever slot they hold.
+func jlandRemoteShirt(id string) sdl.Color {
+	h := uint32(2166136261)
+	for i := 0; i < len(id); i++ {
+		h ^= uint32(id[i])
+		h *= 16777619
+	}
+	return jlandRemoteShirts[h%uint32(len(jlandRemoteShirts))]
+}
+
 // jlandDrawRemotePlayers draws everyone else in the session: a body in their
 // own colour, mirrored the way they face, with their name above it. Their
 // feet are where they told the host they were standing.
@@ -1190,7 +1201,7 @@ func jlandDrawRemotePlayers(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 	pants := jlandRGB(52, 64, 98)
 	shoe := jlandRGB(36, 36, 44)
 	for _, p := range players {
-		shirt := jlandRemoteShirts[jlandHash(len(p.ID), int(p.Slot), 173)%uint32(len(jlandRemoteShirts))]
+		shirt := jlandRemoteShirt(p.ID)
 		left := vp.worldX(p.X) - int32(math.Round(5.5*unit))
 		top := vp.worldY(p.Y) - int32(math.Round(27*unit))
 		px := func(ax, ay, aw, ah float64, c sdl.Color) {
@@ -1758,6 +1769,11 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 		}
 	}
 	lamps := len(rt.lights)
+	// Friends carry their own little glow, so a character in a cave or at
+	// night is never swallowed by the darkness pass.
+	for _, p := range jlandNet.otherPlayers() {
+		rt.lights = append(rt.lights, jlandLight{X: p.X, Y: p.Y - jlandPlayerH/2, Radius: 3.4, Power: 0.62})
+	}
 	rt.lights = append(rt.lights, jlandLight{X: g.P.X, Y: g.P.Y - jlandPlayerH/2, Radius: 3.4, Power: 0.62})
 
 	// Cache each visible column's first solid row once for this pass instead of

@@ -136,7 +136,7 @@ func TestCastGoRelayTunnelsThroughBuiltInSSH(t *testing.T) {
 		oldCancel()
 	})
 
-	base, err := castGoRelayOpenWith(port, nil)
+	base, err := castGoRelayOpenWith(port, castInternetSwitchGen(), nil)
 	if err != nil {
 		t.Fatalf("built-in relay: %v", err)
 	}

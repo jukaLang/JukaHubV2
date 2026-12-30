@@ -175,7 +175,7 @@ func jlandNetMergeUpdates(old, next jlandNetUpdate) jlandNetUpdate {
 		merged.worldOnly = old.worldOnly && next.worldOnly
 	case old.world != nil:
 		merged.world = old.world
-		merged.worldOnly = old.worldOnly
+		merged.worldOnly = old.worldOnly && next.worldOnly
 	}
 
 	if len(old.state.Edits) > 0 {
