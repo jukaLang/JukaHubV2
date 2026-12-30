@@ -19,7 +19,7 @@ func TestDetectDeviceBeforeInitLogging(t *testing.T) {
 	}
 	if os.Getenv("JUKAHUB_TEST_DETECT_BEFORE_LOGGING") == "1" {
 		logger = nil
-		deviceModelOnce = sync.Once{}
+		deviceModelOnce = new(sync.Once)
 		deviceIdentityLogOnce = sync.Once{}
 		appLog.Clear()
 		DetectDevice()

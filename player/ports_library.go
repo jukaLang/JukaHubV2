@@ -505,6 +505,7 @@ func libraryAddOldBitsGames(lib *gameLibraryReport, seconds map[string]int64) {
 	}
 	games := make([]libraryGame, 0, len(installed)+1)
 	if hub != "" {
+		oldBitsAdoptHubCover(hub)
 		portEnsureCover(hub)
 		g := portLibraryGame(hub)
 		g.System = oldBitsLibrarySystem

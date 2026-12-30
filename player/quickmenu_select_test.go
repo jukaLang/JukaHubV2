@@ -32,7 +32,7 @@ func stockTrimuiSmartProForTest(t *testing.T, model DeviceModel, firmware string
 		a11y.keys = prevA11y
 	})
 	platform = &trimuiLinuxPlatform{}
-	deviceModelOnce = sync.Once{}
+	deviceModelOnce = new(sync.Once)
 	deviceModelOnce.Do(func() {}) // keep the pinned cache instead of detecting the host
 	deviceModelCache = model
 	deviceSourceCache = "test"

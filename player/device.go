@@ -83,7 +83,7 @@ func deviceIdentityReport() (DeviceModel, string, deviceIdentity) {
 }
 
 var (
-	deviceModelOnce       sync.Once
+	deviceModelOnce       = new(sync.Once)
 	deviceIdentityLogOnce sync.Once
 	deviceModelCache      DeviceModel
 	deviceSourceCache     string

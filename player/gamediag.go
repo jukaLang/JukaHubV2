@@ -2370,7 +2370,14 @@ func gameDiagPortOwnLogs(dir string) []string {
 		mod  time.Time
 	}
 	var found []portLogFile
+	seenDir := map[string]bool{}
 	addDir := func(folder string) {
+		folder = filepath.Clean(folder)
+		key := strings.ToLower(folder)
+		if seenDir[key] {
+			return
+		}
+		seenDir[key] = true
 		entries, err := os.ReadDir(folder)
 		if err != nil {
 			return

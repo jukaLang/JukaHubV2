@@ -249,6 +249,40 @@ func TestOldBitsSessionsKickReadsOffThreadAndCreditsOnce(t *testing.T) {
 	}
 }
 
+// The counted-session list keeps every live session file, however many the
+// Hub has written: trimming the list would credit the oldest sessions again
+// on the next read. Names whose file is gone are dropped.
+func TestOldBitsSessionsSeenSaveKeepsLiveSessions(t *testing.T) {
+	oldBitsSessionsSeen.mu.Lock()
+	prevPath, prevNames := oldBitsSessionsSeen.path, oldBitsSessionsSeen.names
+	oldBitsSessionsSeen.mu.Unlock()
+	t.Cleanup(func() {
+		oldBitsSessionsSeen.mu.Lock()
+		oldBitsSessionsSeen.path, oldBitsSessionsSeen.names = prevPath, prevNames
+		oldBitsSessionsSeen.mu.Unlock()
+	})
+
+	path := filepath.Join(t.TempDir(), "oldbits-sessions.json")
+	names := map[string]bool{"old-removed.txt": true}
+	live := map[string]bool{}
+	for i := 0; i < 2100; i++ {
+		n := fmt.Sprintf("%d-game.txt", 100000+i)
+		names[n] = true
+		live[n] = true
+	}
+	oldBitsSessionsSeenSave(path, names, live)
+	oldBitsSessionsSeen.mu.Lock()
+	oldBitsSessionsSeen.path, oldBitsSessionsSeen.names = "", nil
+	oldBitsSessionsSeen.mu.Unlock()
+	got := oldBitsSessionsSeenLoad(path)
+	if len(got) != len(live) {
+		t.Fatalf("saved %d names, want all %d live sessions kept", len(got), len(live))
+	}
+	if got["old-removed.txt"] {
+		t.Fatal("a session file no longer on the card was kept in the counted list")
+	}
+}
+
 func TestOldBitsHubMenuIsNotRecordedAsAGameLaunch(t *testing.T) {
 	if portRecordsGameLaunch("/mnt/SDCARD/Roms/PORTS/OldBits Hub.sh", false) {
 		t.Error("OldBits Hub was recorded as a game launch")

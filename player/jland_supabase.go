@@ -259,11 +259,11 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 		if !jlandSupabaseEnabled.Load() {
 			return
 		}
-		cutoff := time.Now().Add(-jlandCloudPresenceTTL).UTC().Format(time.RFC3339)
 		q := url.Values{}
 		q.Set("world_id", "eq."+strconv.FormatInt(seed, 10))
-		q.Set("updated_at", "gte."+cutoff)
 		q.Set("select", "id,x,y,facing,updated_at")
+		q.Set("order", "updated_at.desc")
+		q.Set("limit", "100")
 		req, err := http.NewRequest(http.MethodGet, jlandSupabaseBase+"/rest/v1/jukaland_players?"+q.Encode(), nil)
 		if err != nil {
 			return
@@ -288,21 +288,26 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 		if err := json.Unmarshal(data, &rows); err != nil {
 			return
 		}
+		// Compare the row timestamps with the server's clock (the Date
+		// header) rather than this device's, so a handheld with a wrong
+		// clock still sees everyone who is really there.
 		now := time.Now()
+		if date := resp.Header.Get("Date"); date != "" {
+			if t, err := time.Parse(http.TimeFormat, date); err == nil {
+				now = t
+			}
+		}
+		fetchedAt := time.Now().UnixMilli()
 		out := make([]jlandNetPlayer, 0, len(rows))
 		for _, row := range rows {
 			name := partyCleanLabel(strings.Join(strings.Fields(row.ID), " "), jlandChatNameLimit)
 			if name == "" || (self != "" && strings.EqualFold(name, self)) {
 				continue
 			}
-			seen := now
 			if row.UpdatedAt != "" {
-				if t, err := time.Parse(time.RFC3339, row.UpdatedAt); err == nil {
-					seen = t
+				if t, err := time.Parse(time.RFC3339Nano, row.UpdatedAt); err == nil && now.Sub(t) > jlandCloudPresenceTTL {
+					continue
 				}
-			}
-			if now.Sub(seen) > jlandCloudPresenceTTL {
-				continue
 			}
 			facing := 0
 			switch {
@@ -317,7 +322,7 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 				X:      jlandNetCoord(row.X, float64(w)),
 				Y:      jlandNetCoord(row.Y, float64(h+2)),
 				Facing: facing,
-				Seen:   seen.UnixMilli(),
+				Seen:   fetchedAt,
 			})
 		}
 		jlandCloudRoster.mu.Lock()
@@ -361,7 +366,7 @@ func jlandCloudClear() {
 // display name when the user has not set one.
 func jlandPresenceName(config *Config) string {
 	if name := strings.TrimSpace(userName(config)); name != "" {
-		return name
+		return partyCleanLabel(strings.Join(strings.Fields(name), " "), jlandChatNameLimit)
 	}
 	return jlandDeviceName(config)
 }
@@ -675,12 +680,17 @@ func jlandCloudApply(g *jlandGame, config *Config) *jlandGame {
 	if needSwitch {
 		next := jlandCloudNewGame(world, blocks)
 		if next == nil {
+			jlandCloudSync.mu.Lock()
+			jlandCloudSync.blocks = append(blocks, jlandCloudSync.blocks...)
+			jlandCloudSync.mu.Unlock()
 			return g
 		}
 		if g != nil && g.World != nil {
 			jlandArchiveCurrent(config)
 		}
+		wasPaused := jlandRT.paused
 		jlandNetInstallWorld(next)
+		jlandRT.paused = wasPaused
 		jlandCloudClear()
 		jlandCloudRoster.mu.Lock()
 		jlandCloudRoster.selfSeed = world.ID
