@@ -442,6 +442,20 @@ func pkgDrawStores(renderer *sdl.Renderer, config *Config, ft *pkgType, r sdl.Re
 		}
 	}
 
+	// When the label stands in for the sub-labels, it is as wide as the
+	// widest of them, so no store's line is cut and the pills do not shift as
+	// the focus moves. Without that room the label stays as it is.
+	kickerW, subsInLabel := labelW, false
+	if showLabel && !showSubs {
+		widest := labelW
+		for i := range links {
+			widest = max(widest, subW[i])
+		}
+		if need(true, false)-labelW+widest <= r.W {
+			kickerW, subsInLabel = widest, true
+		}
+	}
+
 	midY := r.Y + r.H/2
 	x := r.X
 	ring := pkgStoresHasPad()
@@ -451,11 +465,11 @@ func pkgDrawStores(renderer *sdl.Renderer, config *Config, ft *pkgType, r sdl.Re
 		// sub takes the kicker's place: the user still learns what the
 		// highlighted store is for instead of guessing from its title.
 		kicker := pkgStoresLabel
-		if !showSubs && links[cursor].sub != "" {
-			kicker = ellipsize(ft.meta, links[cursor].sub, labelW)
+		if subsInLabel && links[cursor].sub != "" {
+			kicker = links[cursor].sub
 		}
 		renderText(renderer, config, ft.meta, kicker, ColorTextTertiary(), x, midY-labelH/2)
-		x += labelW + pkgStoreLabelGap
+		x += kickerW + pkgStoreLabelGap
 	}
 	for i, l := range links {
 		title, tw := l.title, titleW[i]

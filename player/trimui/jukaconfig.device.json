@@ -1205,7 +1205,7 @@
           "placeholder": "",
           "rows": 0,
           "style": "",
-          "text": "RetroArch writes captures into this folder. Press A to play one; start a capture from RetroArch's Quick Menu, then come back here.",
+          "text": "RetroArch writes captures here. Press A to play one.",
           "trigger": "",
           "triggerTarget": "",
           "triggerValue": "",
