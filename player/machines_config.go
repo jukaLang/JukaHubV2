@@ -624,7 +624,7 @@ func machinesDrawPanel(r *sdl.Renderer, config *Config) {
 	fontH := int32(font.Height())
 	for n := 0; n < maxRows; n++ {
 		row := start + n
-		ry := listTop + int32(row)*rowH
+		ry := listTop + int32(n)*rowH
 		rx := x + 10
 		rw := panelW - 20
 		if row == machinesPanelRow {

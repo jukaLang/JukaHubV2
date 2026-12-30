@@ -15,7 +15,6 @@ package main
 #include <stdint.h>
 #include <stdlib.h>
 
-typedef void *jlx_void_ptr;
 typedef void* (*x_open_fn)(const char*);
 typedef int (*x_close_fn)(void*);
 typedef unsigned long (*x_root_fn)(void*);
@@ -258,6 +257,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unsafe"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -281,6 +281,12 @@ func jlxX11Supported() bool {
 	return C.jlx_x11_ready() != 0 && os.Getenv("DISPLAY") != ""
 }
 
+// jlxDisplayPtr turns the stored Display handle back into a pointer for C. The
+// Display is C memory, so the garbage collector never moves it.
+func jlxDisplayPtr(dpy uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&dpy))
+}
+
 // jlxX11Parent returns the SDL window's X11 window and display.
 func jlxX11Parent() (uintptr, uintptr, bool) {
 	if mainWindow == nil || C.jlx_x11_ready() == 0 {
@@ -294,7 +300,7 @@ func jlxX11Parent() (uintptr, uintptr, bool) {
 	if x11 == nil || x11.Display == nil || x11.Window == 0 {
 		return 0, 0, false
 	}
-	C.jlx_x11_atoms(C.jlx_void_ptr(x11.Display))
+	C.jlx_x11_atoms(x11.Display)
 	return uintptr(x11.Window), uintptr(x11.Display), true
 }
 
@@ -317,7 +323,7 @@ func jlxX11Find(pid int) (uintptr, bool) {
 		arr[i] = C.uint64_t(p)
 	}
 	jlxX11Mu.Lock()
-	h := C.jlx_x11_find(C.jlx_void_ptr(dpy), &arr[0], C.int(len(arr)))
+	h := C.jlx_x11_find(jlxDisplayPtr(dpy), &arr[0], C.int(len(arr)))
 	jlxX11Mu.Unlock()
 	return uintptr(h), h != 0
 }
@@ -328,7 +334,7 @@ func jlxX11Attach(child, parent uintptr, rect sdl.Rect) bool {
 		return false
 	}
 	jlxX11Mu.Lock()
-	ok = C.jlx_x11_attach(C.jlx_void_ptr(dpy), C.ulong(child), C.ulong(parent), C.int(rect.X), C.int(rect.Y), C.uint(rect.W), C.uint(rect.H)) != 0
+	ok = C.jlx_x11_attach(jlxDisplayPtr(dpy), C.ulong(child), C.ulong(parent), C.int(rect.X), C.int(rect.Y), C.uint(rect.W), C.uint(rect.H)) != 0
 	jlxX11Mu.Unlock()
 	return ok
 }
@@ -339,7 +345,7 @@ func jlxX11Place(child, _ uintptr, rect sdl.Rect) {
 		return
 	}
 	jlxX11Mu.Lock()
-	C.jlx_x11_place(C.jlx_void_ptr(dpy), C.ulong(child), C.int(rect.X), C.int(rect.Y), C.uint(rect.W), C.uint(rect.H))
+	C.jlx_x11_place(jlxDisplayPtr(dpy), C.ulong(child), C.int(rect.X), C.int(rect.Y), C.uint(rect.W), C.uint(rect.H))
 	jlxX11Mu.Unlock()
 }
 
@@ -353,7 +359,7 @@ func jlxX11Show(child uintptr, show bool) {
 		flag = 1
 	}
 	jlxX11Mu.Lock()
-	C.jlx_x11_show(C.jlx_void_ptr(dpy), C.ulong(child), flag)
+	C.jlx_x11_show(jlxDisplayPtr(dpy), C.ulong(child), flag)
 	jlxX11Mu.Unlock()
 }
 
@@ -363,7 +369,7 @@ func jlxX11Focus(child, parent uintptr) {
 		return
 	}
 	jlxX11Mu.Lock()
-	C.jlx_x11_focus(C.jlx_void_ptr(dpy), C.ulong(child), C.ulong(parent))
+	C.jlx_x11_focus(jlxDisplayPtr(dpy), C.ulong(child), C.ulong(parent))
 	jlxX11Mu.Unlock()
 }
 
@@ -373,7 +379,7 @@ func jlxX11Close(child uintptr) {
 		return
 	}
 	jlxX11Mu.Lock()
-	C.jlx_x11_close(C.jlx_void_ptr(dpy), C.ulong(child))
+	C.jlx_x11_close(jlxDisplayPtr(dpy), C.ulong(child))
 	jlxX11Mu.Unlock()
 }
 

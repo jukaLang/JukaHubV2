@@ -684,7 +684,7 @@ func renderNotes(renderer *sdl.Renderer, config *Config) {
 		cw, _, _ := measureUIText(font, countStr)
 		renderText(renderer, config, font, countStr,
 			WithAlpha(ColorTextSecondary(), 200),
-			screenWidth-int32(cw)-16, barH+16)
+			screenWidth-int32(cw)-16, barH+8+(32-int32(font.Height()))/2)
 	}
 
 	// The shared bars last: the header, its Back pill and the footer badges are
@@ -712,14 +712,18 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 	iconBox := sdl.Rect{X: searchX + 8, Y: searchY + (searchH-18)/2, W: 18, H: 18}
 	drawHomeGlyphTinted(renderer, "search", iconBox, WithAlpha(ColorTextTertiary(), 180))
 	textX := iconBox.X + iconBox.W + 8
+	textY := searchY
+	if font != nil {
+		textY += (searchH - int32(font.Height())) / 2
+	}
 	searchText := notes.search
 	if searchText == "" {
 		searchText = "Search notes..."
 		renderText(renderer, config, font, searchText,
-			WithAlpha(ColorTextTertiary(), 150), textX, searchY+6)
+			WithAlpha(ColorTextTertiary(), 150), textX, textY)
 	} else {
 		renderTextRaw(renderer, config, font, searchText,
-			WithAlpha(ColorTextPrimary(), 220), textX, searchY+6)
+			WithAlpha(ColorTextPrimary(), 220), textX, textY)
 	}
 	if notes.tab == 3 && !virtualKeyboardActive && time.Now().UnixMilli()%1000 < 500 {
 		cx := textX
@@ -748,7 +752,7 @@ func notesRenderList(renderer *sdl.Renderer, config *Config, font, medFont *ttf.
 		if active {
 			col = sdl.Color{R: accentColor.R, G: accentColor.G, B: accentColor.B, A: 220}
 		}
-		renderText(renderer, config, font, folder, col, folderX+10, fY+6)
+		renderText(renderer, config, font, folder, col, folderX+10, textY)
 		folderX += int32(fw) + 8
 	}
 
