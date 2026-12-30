@@ -376,3 +376,56 @@ func TestCastNextCustomWidthStops(t *testing.T) {
 		t.Fatalf("no step = %d", got)
 	}
 }
+
+func TestCastFlowPresetSoftens(t *testing.T) {
+	smooth := castPreset{Name: "smooth", Width: 640, FPS: 20, Quality: 60}
+	sharp := castPreset{Name: "sharp", Width: 0, FPS: 10, Quality: 75}
+	if got := castFlowPreset(smooth, 0); got != smooth {
+		t.Fatalf("level 0 changed the preset: %+v", got)
+	}
+	if got := castFlowPreset(smooth, 1); got.Quality != 48 || got.Width != 640 {
+		t.Fatalf("level 1 = %+v", got)
+	}
+	if got := castFlowPreset(smooth, 3); got.Quality != 36 || got.Width != 640 {
+		t.Fatalf("level 3 = %+v", got)
+	}
+	if got := castFlowPreset(sharp, 3); got.Quality != 51 || got.Width != 640 {
+		t.Fatalf("sharp at level 3 = %+v, want the width clamped to 640", got)
+	}
+	if got := castFlowPreset(smooth, 9); got != smooth {
+		t.Fatalf("a level past the top changed the preset: %+v", got)
+	}
+}
+
+func TestCastFlowDecide(t *testing.T) {
+	never := time.Time{}
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	level, clean, at := castFlowDecide(0, 0, 10, 6, never, now)
+	if level != 1 || clean != 0 || !at.Equal(now) {
+		t.Fatalf("congested window: level=%d clean=%d at=%v", level, clean, at)
+	}
+	level, clean, at = castFlowDecide(1, 2, 10, 6, now, now.Add(2*time.Second))
+	if level != 1 || clean != 0 || !at.Equal(now) {
+		t.Fatalf("congested inside the hold: level=%d clean=%d at=%v", level, clean, at)
+	}
+	level, clean, at = castFlowDecide(1, 0, 10, 0, now, now.Add(castFlowHold+time.Second))
+	if level != 1 || clean != 1 {
+		t.Fatalf("first clean window: level=%d clean=%d", level, clean)
+	}
+	if level, clean, _ = castFlowDecide(1, 1, 10, 0, now, now.Add(castFlowHold+4*time.Second)); level != 1 || clean != 2 {
+		t.Fatalf("second clean window: level=%d clean=%d", level, clean)
+	}
+	later := now.Add(castFlowHold + 7*time.Second)
+	level, clean, at = castFlowDecide(1, 2, 10, 0, now, later)
+	if level != 0 || clean != 0 || !at.Equal(later) {
+		t.Fatalf("third clean window: level=%d clean=%d at=%v", level, clean, at)
+	}
+	level, clean, _ = castFlowDecide(1, 1, 3, 3, never, now)
+	if level != 1 || clean != 1 {
+		t.Fatalf("window with too few writes: level=%d clean=%d", level, clean)
+	}
+	level, clean, _ = castFlowDecide(1, 2, 10, 2, now, now.Add(castFlowHold+time.Second))
+	if level != 1 || clean != 0 {
+		t.Fatalf("minor congestion: level=%d clean=%d", level, clean)
+	}
+}

@@ -366,11 +366,13 @@ var oldBitsCatalogCache struct {
 }
 
 // oldBitsCatalogTitles names the games from the installed Hub's catalogue, by
-// the folder each one is installed in (lower-cased): its "launcher_name", else
-// its title. A game's folder is a short id ("gh"), so this is the name Games
-// shows the way the Hub's own menu does. It is nil when the Hub is not
-// installed or has no catalogue, and a game the catalogue does not name falls
-// back to oldBitsGameTitle.
+// the folder each one is installed in and its catalogue id (lower-cased):
+// its "launcher_name", else its title. A game's folder is a short id ("gh")
+// that differs from the catalogue id ("gh1") for a few games, and the Hub's
+// session files name the game by its catalogue id, so both keys map to the
+// name Games shows the way the Hub's own menu does. It is nil when the Hub is
+// not installed or has no catalogue, and a game the catalogue does not name
+// falls back to oldBitsGameTitle.
 func oldBitsCatalogTitles() map[string]string {
 	return oldBitsCatalogTitlesForHub(oldBitsHubProgramDir(oldBitsPortScript()))
 }
@@ -401,21 +403,25 @@ func oldBitsCatalogTitlesForHub(hub string) map[string]string {
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return nil
 	}
-	names := make(map[string]string, len(snapshot.Games))
+	names := make(map[string]string, len(snapshot.Games)*2)
 	for _, game := range snapshot.Games {
-		dir := strings.ToLower(strings.TrimSpace(game.Install.Dir))
-		if dir == "" {
-			dir = strings.ToLower(strings.TrimSpace(game.ID))
-		}
 		name := strings.Join(strings.Fields(game.Install.LauncherName), " ")
 		if name == "" {
 			name = strings.Join(strings.Fields(game.Title), " ")
 		}
-		if dir == "" || name == "" {
+		if name == "" {
 			continue
 		}
-		if _, ok := names[dir]; !ok {
-			names[dir] = name
+		for _, key := range []string{
+			strings.ToLower(strings.TrimSpace(game.Install.Dir)),
+			strings.ToLower(strings.TrimSpace(game.ID)),
+		} {
+			if key == "" {
+				continue
+			}
+			if _, ok := names[key]; !ok {
+				names[key] = name
+			}
 		}
 	}
 	oldBitsCatalogCache.path, oldBitsCatalogCache.mod, oldBitsCatalogCache.size = path, info.ModTime(), info.Size()
@@ -476,7 +482,12 @@ func oldBitsGameLaunchProblem(script string) string {
 	// holds one of the launchers an earlier version wrote is read too.
 	title, dir := "", ""
 	if info, err := os.Stat(script); err == nil && info.IsDir() {
-		title, dir = oldBitsGameTitle(filepath.Base(script)), script
+		dir = script
+		base := filepath.Base(script)
+		title = oldBitsGameTitle(base)
+		if name := oldBitsCatalogTitles()[strings.ToLower(base)]; name != "" {
+			title = name
+		}
 	} else if t, ok := oldBitsLauncherGame(script); ok {
 		title, dir = t, oldBitsLauncherGameDir(script)
 	}

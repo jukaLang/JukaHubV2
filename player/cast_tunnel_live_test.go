@@ -170,7 +170,7 @@ func TestLiveCastGoRelayPublishesTheWatchPage(t *testing.T) {
 	t.Cleanup(func() { castEnabled.Store(false) })
 
 	began := time.Now()
-	base, err := castGoRelayOpen(srv.Port())
+	base, err := castGoRelayOpen(srv.Port(), castInternetSwitchGen())
 	if err != nil {
 		t.Fatalf("built-in relay failed after %s: %v", time.Since(began).Round(time.Second), err)
 	}

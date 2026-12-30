@@ -182,6 +182,35 @@ func TestOldBitsSessionsCreditGamesFromHubFiles(t *testing.T) {
 	}
 }
 
+// A few Hub games are installed in a folder named differently from the
+// catalogue id the Hub writes in its sessions ("gh" vs "gh1"). The session
+// must still credit the game row's title, not a title made from the id.
+func TestOldBitsSessionsMatchCatalogueIDToInstalledFolder(t *testing.T) {
+	oldBitsSessionTestSetup(t)
+	end := time.Now().Add(-time.Minute).Truncate(time.Second)
+	start := end.Add(-20 * time.Minute)
+	hub := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(hub, "data", "sessions"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalog := `{"games":[{"id":"gh1","title":"Guitar Hero","install":{"dir":"gh","launcher_name":"Guitar Hero"}}]}`
+	if err := os.WriteFile(filepath.Join(hub, "assets", "catalog_snapshot.json"), []byte(catalog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("%d-gh1.txt", start.Unix())
+	if err := os.WriteFile(filepath.Join(hub, "data", "sessions", name),
+		[]byte(oldBitsSessionTestBody("gh1", start.Unix(), start.Unix()+1200)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sessions := oldBitsSessionsRead(hub)
+	if len(sessions) != 1 || sessions[0].Title != "Guitar Hero" {
+		t.Fatalf("sessions = %+v, want the catalogue's Guitar Hero for gh1", sessions)
+	}
+}
+
 func TestOldBitsSessionsKickReadsOffThreadAndCreditsOnce(t *testing.T) {
 	oldBitsSessionTestSetup(t)
 	start := time.Now().Add(-time.Hour).Truncate(time.Second)

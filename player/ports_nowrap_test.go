@@ -451,3 +451,38 @@ func TestPortOldBitsHubDirectChoiceUsesJukaHubsBash(t *testing.T) {
 		t.Fatalf("shell = %q, want JukaHub's bash", plan.Name)
 	}
 }
+
+// OldBits Hub's script sends its own program's output to
+// oldbits-hub/data/hub.log, so a Hub that fails before its menu opens has its
+// reason there and not in JukaHub's capture of the script.
+func TestOldBitsHubOwnLogsAreRead(t *testing.T) {
+	card := t.TempDir()
+	ports := filepath.Join(card, "Roms", "Ports")
+	data := filepath.Join(ports, "oldbits-hub", "data")
+	if err := os.MkdirAll(data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hubLog := filepath.Join(data, "hub.log")
+	if err := os.WriteFile(hubLog, []byte("lbhub: error while loading shared libraries: libSDL2-2.0.so.0: cannot open shared object file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs := gameDiagPortOwnLogs(ports)
+	if len(logs) != 1 || logs[0] != hubLog {
+		t.Fatalf("port logs = %q, want %q", logs, hubLog)
+	}
+
+	// The split CrossMix/TrimUI layout keeps the program under Data/ports.
+	splitCard := t.TempDir()
+	split := filepath.Join(splitCard, "Roms", "PORTS")
+	splitData := filepath.Join(splitCard, "Data", "ports", "oldbits-hub", "data")
+	if err := os.MkdirAll(splitData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	splitLog := filepath.Join(splitData, "hub.log")
+	if err := os.WriteFile(splitLog, []byte("hub failed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if logs := gameDiagPortOwnLogs(split); len(logs) != 1 || logs[0] != splitLog {
+		t.Fatalf("split-layout port logs = %q, want %q", logs, splitLog)
+	}
+}

@@ -165,6 +165,12 @@ func TestOldBitsCatalogNamesGames(t *testing.T) {
 	if len(found) != 1 || found[0].Title != "Guitar Hero" {
 		t.Fatalf("scanned games = %+v, want Guitar Hero from the catalogue", found)
 	}
+	// The Hub writes the catalogue id ("gh1") in its sessions while the game
+	// is installed in "gh": both names map to the same title.
+	titles := oldBitsCatalogTitlesForHub(hub)
+	if titles["gh"] != "Guitar Hero" || titles["gh1"] != "Guitar Hero" {
+		t.Fatalf("catalogue titles = %q, want gh and gh1 both named Guitar Hero", titles)
+	}
 }
 
 func TestOldBitsGameMissingDataNamesAnUnfinishedDownload(t *testing.T) {
@@ -217,6 +223,43 @@ func TestOldBitsGameLaunchProblemNamesTheMissingDisc(t *testing.T) {
 	}
 	if got := oldBitsGameLaunchProblem(dir); got != "" {
 		t.Fatalf("complete game still refused: %q", got)
+	}
+}
+
+// A game whose download stopped is named by its catalogue title, not the
+// short folder name ("gh" is Guitar Hero).
+func TestOldBitsGameLaunchProblemUsesTheCatalogueTitle(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	defer func() {
+		oldBitsCatalogCache.mu.Lock()
+		oldBitsCatalogCache.path, oldBitsCatalogCache.names = "", nil
+		oldBitsCatalogCache.mu.Unlock()
+	}()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	writeOldBitsELF(t, filepath.Join(hub, "lbhub"))
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalog := `{"games":[{"id":"gh1","title":"Guitar Hero","install":{"dir":"gh","launcher_name":"Guitar Hero"}}]}`
+	if err := os.WriteFile(filepath.Join(hub, "assets", "catalog_snapshot.json"), []byte(catalog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(card, "oldbits", "gh")
+	writeOldBitsELF(t, filepath.Join(dir, "gh"))
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"gh1","with_disc":true,"disc_file":"disc.obd","disc_size":20}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problem := oldBitsGameLaunchProblem(dir)
+	if !strings.Contains(problem, "Guitar Hero cannot start") {
+		t.Fatalf("launch problem = %q, want the catalogue title Guitar Hero", problem)
 	}
 }
 

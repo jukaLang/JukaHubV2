@@ -9,6 +9,8 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +34,10 @@ func writeOldBitsTar(t *testing.T, path, script string, gzipped bool) {
 	}
 	defer w.Close()
 	files := map[string]string{
-		"OldBits Hub.sh":    script,
-		"oldbits-hub/lbhub": "program",
-		"oldbits-hub/lib/x": "lib",
+		"OldBits Hub.sh":                   script,
+		"oldbits-hub/lbhub":                "program",
+		"oldbits-hub/lib/x":                "lib",
+		"oldbits-hub/lib/libSDL2-2.0.so.0": "sdl",
 	}
 	for name, body := range files {
 		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
@@ -276,6 +279,49 @@ func TestOldBitsPortScriptFollowsARecordedGamesFolder(t *testing.T) {
 	writeOldBitsInstallFile(t, filepath.Join(active, "oldbits-hub", "data", "games_root.txt"), games+"\n", 0o644)
 	if got := oldBitsPortScript(); !sameOldBitsPath(got, filepath.Join(active, oldBitsHubScriptName)) {
 		t.Fatalf("oldBitsPortScript = %q, want the Hub that records %q", got, games)
+	}
+}
+
+// A Hub whose program folder is there but whose bundled SDL library is
+// missing fails preflight; opening it again must reinstall it, not return the
+// broken copy with the same "reinstall it" message.
+func TestOldBitsEnsureInstalledRepairsAMissingSDL(t *testing.T) {
+	oldRoot := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = oldRoot }()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	script := filepath.Join(ports, oldBitsHubScriptName)
+	writeOldBitsInstallFile(t, script, "#!/bin/bash\n", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(ports, "oldbits-hub", "lbhub"), "\x7fELF", 0o755)
+	if oldBitsPreflight(script) == nil {
+		t.Skip("system SDL2 makes the broken Hub pass preflight on this host")
+	}
+
+	archive := filepath.Join(t.TempDir(), "hub.tar.gz")
+	writeOldBitsTar(t, archive, "#!/bin/bash\n", true)
+	raw, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{oldBitsCustomKey: srv.URL + "/hub.tar.gz"}
+
+	got, err := oldBitsEnsureInstalled(cfg)
+	if err != nil {
+		t.Fatalf("oldBitsEnsureInstalled: %v", err)
+	}
+	if !sameOldBitsPath(got, script) {
+		t.Fatalf("oldBitsEnsureInstalled = %q, want the repaired launcher %q", got, script)
+	}
+	if err := oldBitsPreflight(got); err != nil {
+		t.Fatalf("repaired Hub still fails preflight: %v", err)
 	}
 }
 
