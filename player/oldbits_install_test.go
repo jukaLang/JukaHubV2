@@ -373,6 +373,37 @@ func TestOldBitsConsoleStartsAsAPort(t *testing.T) {
 	}
 }
 
+// data/ports.env wins over the Custom setting, as it does over the other
+// launch variables, so a device test can point at another mirror.
+func TestOldBitsConfiguredURLEnvWins(t *testing.T) {
+	prev := platform
+	dir := t.TempDir()
+	platform = portTestPlatform{dir: dir}
+	t.Cleanup(func() { platform = prev })
+	if err := os.WriteFile(filepath.Join(dir, portEnvFileName), []byte(oldBitsEnvKey+"=https://env.example/hub.tar.gz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{oldBitsCustomKey: "https://custom.example/hub.tar.gz"}
+	if got := oldBitsConfiguredURL(cfg); got != "https://env.example/hub.tar.gz" {
+		t.Fatalf("oldBitsConfiguredURL = %q, want the ports.env mirror", got)
+	}
+}
+
+// OldBits Hub carries its own program and SDL library and never sources
+// PortMaster's control.txt, so it must not require PortMaster's files before
+// it starts (a card without PortMaster could not open it offline).
+func TestOldBitsHubNeedsNoPortMasterFiles(t *testing.T) {
+	for _, p := range []string{"/mnt/SDCARD/Roms/Ports/OldBits Hub.sh", "/mnt/SDCARD/Ports/OldBits Hub.SH"} {
+		if portLaunchNeedsPortMaster("OldBits Hub", p) {
+			t.Fatalf("%s was made to need PortMaster's files", p)
+		}
+	}
+	if !portLaunchNeedsPortMaster("Sonic Robo Blast 2", "/mnt/SDCARD/Ports/Sonic.sh") {
+		t.Fatal("an ordinary port no longer needs PortMaster's files")
+	}
+}
+
 // Offline, the install row's failure names the Wi-Fi switch, and the failure
 // card and its report carry that cause (JH-2RTNEY: the firmware's Wi-Fi was
 // off; the card offered the generic emulator fix, the report said nothing was

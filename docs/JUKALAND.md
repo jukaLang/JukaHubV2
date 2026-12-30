@@ -177,7 +177,7 @@ quiet for twelve seconds drops out. The shared world's day and night follows
 the clock, so everyone sees the same dusk and weather.
 
 If the service cannot be reached, JukaLand keeps playing the world on this
-device as before and tries again every few seconds. While the shared world is
+device as before and keeps trying in the background. While the shared world is
 active, **New world** and **Worlds…** stay put so this device stays in step
 with everyone else; offline they work as they always did.
 

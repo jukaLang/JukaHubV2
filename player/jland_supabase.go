@@ -659,10 +659,21 @@ func jlandCloudApply(g *jlandGame, config *Config) *jlandGame {
 	jlandCloudSync.mu.Lock()
 	world := jlandCloudSync.world
 	haveWorld := jlandCloudSync.haveWorld
+	fullLoaded := jlandCloudSync.fullLoaded
 	blocks := jlandCloudSync.blocks
 	jlandCloudSync.blocks = nil
 	jlandCloudSync.mu.Unlock()
-	if !haveWorld && len(blocks) == 0 {
+	if !haveWorld {
+		return g
+	}
+	if !fullLoaded {
+		// Wait for the first complete read of the shared world before
+		// switching to it or folding edits in.
+		if len(blocks) > 0 {
+			jlandCloudSync.mu.Lock()
+			jlandCloudSync.blocks = append(blocks, jlandCloudSync.blocks...)
+			jlandCloudSync.mu.Unlock()
+		}
 		return g
 	}
 	if jlandNet.active() {

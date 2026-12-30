@@ -157,17 +157,18 @@ func oldBitsHubGamesRank(script, hub string) int {
 	return 0
 }
 
-// oldBitsConfiguredURL returns the address set by hand, or "".
+// oldBitsConfiguredURL returns the address set by hand, or "". data/ports.env
+// wins over the Custom setting, as it does over every other launch variable.
 func oldBitsConfiguredURL(config *Config) string {
+	if v := portEnvOverrides()[oldBitsEnvKey]; v != "" {
+		return strings.TrimSpace(v)
+	}
 	if config != nil {
 		if v, ok := customString(config.Variables.Custom, oldBitsCustomKey); ok {
 			if u := strings.TrimSpace(v); u != "" {
 				return u
 			}
 		}
-	}
-	if v := portEnvOverrides()[oldBitsEnvKey]; v != "" {
-		return strings.TrimSpace(v)
 	}
 	return ""
 }
