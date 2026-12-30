@@ -403,7 +403,8 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 			strokeRoundedRect(r, 24, y, screenWidth-48, rowH, RadiusMD, thick, border)
 
 			// Risk chip (system updates stand out).
-			chipX := int32(28)
+			// Inset from the row's edge, clear of the 3px focus border.
+			chipX := int32(40)
 			chipY := y + (rowH-22)/2
 			riskColor := ColorTextSecondary()
 			if row.risk == "System Update" {

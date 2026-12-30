@@ -674,7 +674,7 @@ func mediaHubRender(renderer *sdl.Renderer, config *Config) {
 	case !online && mediaHub.tab == mediaTabMovies:
 		statusText, statusKind = "Not connected — home servers still play", 1
 	case !online:
-		statusText, statusKind = "Not connected — showing your downloads", 1
+		statusText, statusKind = "Offline · showing downloads", 1
 	case backOnline:
 		statusText = "Back online"
 	case mediaHub.tab == mediaTabLibrary && mlibScanning.Load():

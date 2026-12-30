@@ -1767,6 +1767,10 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 	steps := synthClampInt(p.Steps, 4, synthMaxSteps)
 	// A ruler names each bar of four steps, so the grid reads as music.
 	rulerH := int32(26)
+	if font != nil {
+		// The bar numbers must clear the first lane at any text size.
+		rulerH = max(rulerH, int32(font.Height())+8)
+	}
 	infoH := int32(28)
 	rowH := min32((rect.H-rulerH-infoH-8)/synthLanes, 64)
 	if rowH < 22 {
@@ -1785,7 +1789,7 @@ func synthDrawPattern(renderer *sdl.Renderer, config *Config, font *ttf.Font, re
 	if font != nil {
 		for g := int32(0); g < groups; g++ {
 			x := gx + g*4*pitch + g*groupGap
-			renderText(renderer, config, font, strconv.Itoa(int(g)+1), ColorTextTertiary(), x, rect.Y+2)
+			renderText(renderer, config, font, strconv.Itoa(int(g)+1), ColorTextTertiary(), x, rect.Y)
 		}
 	}
 	fillRoundedRect(renderer, rect.X, gridY-6, rect.W, 1, 0, glassEdge())

@@ -17,7 +17,9 @@ func renderCanvasSandbox(renderer *sdl.Renderer, config *Config, element Element
 	}
 
 	elemW := getElementWidth(element, 1160)
-	elemH := getElementHeight(element, 500)
+	// The panels start 10px down, and the code input and buttons sit where
+	// the element ends, so the panels stop short of it.
+	elemH := getElementHeight(element, 500) - 20
 
 	editorW := elemW * 55 / 100
 	previewW := elemW - editorW - 20
