@@ -233,12 +233,14 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 	}
 
 	// Session info below circle.
+	textBottom := int32(0)
 	smallFont, _ := getCachedFont(config, "small")
 	if smallFont != nil {
-		sessionStr := fmt.Sprintf("Completed: %d sessions", pom.completed)
+		sessionStr := "Completed: " + pluralizeCount(pom.completed, "session", "sessions")
 		sw, _, _ := measureUIText(smallFont, sessionStr)
 		sx := cx - int32(sw)/2
 		sy := cy + r + 18
+		lineBottom := sy + int32(smallFont.Height())
 		renderText(renderer, config, smallFont, sessionStr,
 			WithAlpha(ColorTextTertiary(), 200), sx, sy)
 
@@ -246,17 +248,19 @@ func renderPomodoro(renderer *sdl.Renderer, config *Config) {
 		if pom.phase == pomWork || (pom.phase == pomPaused && pom.resume == pomWork) {
 			nw, _, _ := measureUIText(smallFont, pom.sessionName)
 			nx := cx - int32(nw)/2
-			ny := sy + 20
+			ny := lineBottom
+			lineBottom += int32(smallFont.Height())
 			renderText(renderer, config, smallFont, pom.sessionName,
 				WithAlpha(ColorTextSecondary(), 180), nx, ny)
 		}
+		textBottom = lineBottom
 	}
 
-	// Progress dots (4 dots for 4 sessions before long break).
+	// Progress dots (4 dots for 4 sessions before long break), below the text.
 	dotR := int32(8)
 	dotGap := int32(28)
 	startDotX := cx - int32(pomodoroSessionsBeforeLong-1)*dotGap/2
-	dotY := cy + r + 52
+	dotY := max(cy+r+52, textBottom+dotR+4)
 	for i := 0; i < pomodoroSessionsBeforeLong; i++ {
 		dx := startDotX + int32(i)*dotGap
 		col := glassA(150)

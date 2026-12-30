@@ -318,7 +318,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 	// which is what made the browser feel like it would fall over on a 1 GB
 	// device. Styled pages come from webpage.go; everything else keeps using
 	// the plain-text reader.
-	lineH := int32(22)
+	lineH := max(22, int32(font.Height()))
 	// The strip under the page names the sites the saved cookies belong to, so
 	// the count on the Forget chip has a host attached. Its height is reserved
 	// for the whole session rather than only while cookies exist, so the page
@@ -670,8 +670,8 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 			} else if source != textBrowserSourceWeb && strings.Contains(ln, ":") && !strings.HasPrefix(ln, " ") {
 				parts := strings.SplitN(ln, ":", 2)
 				if len(parts) == 2 {
-					renderText(renderer, config, font, parts[0]+":", ColorTextSecondary(), element.X+10, y)
-					renderText(renderer, config, font, parts[1], ColorTextPrimary(), element.X+10+int32(len(parts[0])*12)+20, y)
+					labelW, _ := renderText(renderer, config, font, parts[0]+":", ColorTextSecondary(), element.X+10, y)
+					renderText(renderer, config, font, parts[1], ColorTextPrimary(), element.X+10+labelW+6, y)
 				} else {
 					renderTextRaw(renderer, config, font, ln, ColorTextPrimary(), element.X+10, y)
 				}

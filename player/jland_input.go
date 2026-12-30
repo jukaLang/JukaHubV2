@@ -844,9 +844,12 @@ func jlandBrushBuild(g *jlandGame, tx, ty int) {
 	cells := jlandBrushCells(g.Brush, g.BrushFromX, g.BrushFromY, tx, ty)
 	tile := g.selected()
 	edits := make([]jlandEdit, 0, len(cells))
-	placed := 0
+	placed, tooFar := 0, 0
 	for _, cell := range cells {
 		bx, by := cell[0], cell[1]
+		if w.in(bx, by) && !g.inBuildReach(bx, by) {
+			tooFar++
+		}
 		before := w.at(bx, by)
 		if g.placeAt(bx, by) != jlandOK {
 			continue
@@ -856,6 +859,9 @@ func jlandBrushBuild(g *jlandGame, tx, ty int) {
 		placed++
 	}
 	g.BrushSet = false
+	if tooFar > 0 {
+		ShowToast(pluralizeCount(tooFar, "block", "blocks")+" out of reach", ToastKindInfo)
+	}
 	if placed == 0 {
 		jlandRT.invalidUntil = sdl.GetTicks64() + 250
 		PlayBackSound()

@@ -460,7 +460,7 @@ type favoritesLayout struct {
 	list      sdl.Rect
 }
 
-func newFavoritesLayout(element Element) favoritesLayout {
+func newFavoritesLayout(element Element, titleH, subtitleH int32) favoritesLayout {
 	panelW := getElementWidth(element, 1160)
 	panelH := getElementHeight(element, 500)
 	if panelW < 320 {
@@ -471,8 +471,8 @@ func newFavoritesLayout(element Element) favoritesLayout {
 	}
 	panel := sdl.Rect{X: element.X, Y: element.Y, W: panelW, H: panelH}
 	titleY := panel.Y + favPanelPad
-	subtitleY := titleY + 30
-	tabsY := subtitleY + 28
+	subtitleY := titleY + max(30, titleH+2)
+	tabsY := subtitleY + max(28, subtitleH+6)
 	listTop := tabsY + favTabH + 12
 	list := sdl.Rect{
 		X: panel.X + favPanelPad,
@@ -1098,19 +1098,23 @@ func renderFavorites(renderer *sdl.Renderer, config *Config, element Element) {
 		favoritesCurrentTab = favTabCount - 1
 	}
 
-	layout := newFavoritesLayout(element)
+	titleFont, _ := getCachedFont(config, "medium")
+	font, _ := getCachedFont(config, "small")
+	if titleFont == nil {
+		titleFont = font
+	}
+	titleH, subtitleH := int32(0), int32(0)
+	if font != nil {
+		titleH, subtitleH = int32(titleFont.Height()), int32(font.Height())
+	}
+	layout := newFavoritesLayout(element, titleH, subtitleH)
 	favoritesListRect = layout.list
 
 	drawPanel(renderer, layout.panel.X, layout.panel.Y, layout.panel.W, layout.panel.H,
 		WithAlpha(ColorSurfacePanel, 235), WithAlpha(ColorBorder, 130))
 
-	titleFont, _ := getCachedFont(config, "medium")
-	font, _ := getCachedFont(config, "small")
 	if font == nil {
 		return
-	}
-	if titleFont == nil {
-		titleFont = font
 	}
 
 	renderText(renderer, config, titleFont, "Favorites", ColorTextPrimary(),

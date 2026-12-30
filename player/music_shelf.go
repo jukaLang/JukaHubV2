@@ -767,7 +767,7 @@ func musicShelfDraw(renderer *sdl.Renderer, config *Config) {
 			strokeRoundedRectAt(renderer, rect, rect, 10, 1, WithAlpha(accentColor, 200))
 			ink = ColorTextPrimary()
 		}
-		renderText(renderer, config, font, label, ink, rect.X+12, rect.Y+11)
+		renderText(renderer, config, font, label, ink, rect.X+12, rect.Y+(rect.H-int32(font.Height()))/2)
 	}
 	listY := chipY + 55
 	rowH := int32(70)
@@ -850,8 +850,8 @@ func musicShelfDraw(renderer *sdl.Renderer, config *Config) {
 	if now, ok := musicShelfNowFooter(); ok {
 		footer = now // the Now playing row's Play / Stop and player
 	}
-	renderText(renderer, config, font, footer, ColorTextSecondary(), x+24, screenHeight-46)
-	musicShelf.searchBtn = sdl.Rect{X: x + w - 300, Y: screenHeight - 52, W: 92, H: 34}
+	renderText(renderer, config, font, footer, ColorTextSecondary(), x+24, screenHeight-52+(34-int32(font.Height()))/2)
+	musicShelf.searchBtn = sdl.Rect{X: x + w - 308, Y: screenHeight - 52, W: 112, H: 34}
 	musicShelf.up = sdl.Rect{X: x + w - 180, Y: screenHeight - 52, W: 34, H: 34}
 	musicShelf.down = sdl.Rect{X: x + w - 140, Y: screenHeight - 52, W: 34, H: 34}
 	musicShelf.back = sdl.Rect{X: x + w - 92, Y: screenHeight - 52, W: 76, H: 34}
@@ -860,11 +860,11 @@ func musicShelfDraw(renderer *sdl.Renderer, config *Config) {
 		label string
 	}{{musicShelf.up, "↑"}, {musicShelf.down, "↓"}} {
 		fillRoundedRect(renderer, step.rect.X, step.rect.Y, step.rect.W, step.rect.H, 8, WithAlpha(ColorPanelRaised, 220))
-		renderText(renderer, config, font, step.label, ColorTextPrimary(), step.rect.X+10, step.rect.Y+8)
+		renderText(renderer, config, font, step.label, ColorTextPrimary(), step.rect.X+10, step.rect.Y+(step.rect.H-int32(font.Height()))/2)
 	}
 	fillRoundedRect(renderer, musicShelf.back.X, musicShelf.back.Y, musicShelf.back.W, musicShelf.back.H, 8, WithAlpha(ColorPanelRaised, 220))
-	renderText(renderer, config, font, "Back", ColorTextPrimary(), musicShelf.back.X+14, musicShelf.back.Y+8)
+	renderText(renderer, config, font, "Back", ColorTextPrimary(), musicShelf.back.X+14, musicShelf.back.Y+(musicShelf.back.H-int32(font.Height()))/2)
 	fillRoundedRect(renderer, musicShelf.searchBtn.X, musicShelf.searchBtn.Y, musicShelf.searchBtn.W, musicShelf.searchBtn.H, 8, WithAlpha(ColorPanelRaised, 220))
-	renderText(renderer, config, font, "Search", ColorTextPrimary(), musicShelf.searchBtn.X+14, musicShelf.searchBtn.Y+8)
+	renderText(renderer, config, font, "Search", ColorTextPrimary(), musicShelf.searchBtn.X+14, musicShelf.searchBtn.Y+(musicShelf.searchBtn.H-int32(font.Height()))/2)
 	renderStatusBar(renderer, config)
 }

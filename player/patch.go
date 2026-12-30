@@ -259,7 +259,9 @@ func renderPatchScene(renderer *sdl.Renderer, config *Config) {
 		subStr += "  ·  " + deviceDisplayName(patchSnap.Device)
 	}
 	renderText(renderer, config, medium, titleStr, ColorTextPrimary(), 24, contentTop+2)
-	renderText(renderer, config, font, subStr, ColorTextSecondary(), 24+int32(120), contentTop+8)
+	titleW, _, _ := measureUIText(medium, titleStr)
+	renderText(renderer, config, font, subStr, ColorTextSecondary(), 24+int32(titleW)+24,
+		contentTop+2+int32(medium.Ascent()-font.Ascent()))
 
 	// The second header line starts under the first, whatever the font size.
 	statusY := contentTop + 6 + max(int32(medium.Height()), int32(font.Height())+6)

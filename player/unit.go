@@ -506,7 +506,7 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 			} else {
 				tc = ColorTextTertiary()
 			}
-			renderText(renderer, config, font, label, tc, cx+(catW-int32(lw))/2, catY+8)
+			renderText(renderer, config, font, label, tc, cx+(catW-int32(lw))/2, catY+(catH-int32(font.Height()))/2)
 		}
 	}
 
@@ -563,15 +563,16 @@ func renderUnitConverter(renderer *sdl.Renderer, config *Config, element Element
 	renderer.FillRect(&sdl.Rect{X: inputX + 8, Y: rowY + rowH - 2, W: inputW - 16, H: 2})
 
 	if font != nil {
+		textY := rowY + (rowH-int32(font.Height()))/2
 		fw, _, _ := measureUIText(font, unitFrom)
-		renderText(renderer, config, font, unitFrom, ColorTextPrimary(), fromX+(rowW-int32(fw))/2, rowY+12)
+		renderText(renderer, config, font, unitFrom, ColorTextPrimary(), fromX+(rowW-int32(fw))/2, textY)
 		tw, _, _ := measureUIText(font, unitTo)
-		renderText(renderer, config, font, unitTo, ColorTextPrimary(), toX+(rowW-int32(tw))/2, rowY+12)
+		renderText(renderer, config, font, unitTo, ColorTextPrimary(), toX+(rowW-int32(tw))/2, textY)
 		display := unitInputValue
 		if display == "" {
 			display = "Enter value..."
 		}
-		renderText(renderer, config, font, display, ColorTextSecondary(), inputX+16, rowY+12)
+		renderText(renderer, config, font, display, ColorTextSecondary(), inputX+16, textY)
 	}
 
 	// swap indicator (chevron glyph in a circular button)

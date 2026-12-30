@@ -429,14 +429,16 @@ func calAppWhen(config *Config, ev calEvent) (string, string) {
 		return date, "All day"
 	}
 	date := formatDateLong(config, start)
-	if ev.End.After(ev.Start) && !calSameDay(start, end) {
+	// The last instant inside the event: ending at midnight is still this day.
+	last := calLastInstant(ev)
+	if ev.End.After(ev.Start) && !calSameDay(start, last) {
 		date += " – " + formatDateLong(config, end)
 	}
 	clock := clockDigits(config, start)
 	if !ev.End.After(ev.Start) {
 		return date, clock
 	}
-	if calSameDay(start, end) {
+	if calSameDay(start, last) {
 		if ec := clockDigits(config, end); ec != clock {
 			clock += " – " + ec
 		}
@@ -466,17 +468,23 @@ func calAppEndLabel(config *Config, ev calEvent, day time.Time) string {
 	if !end.After(start) || ev.Start.Before(day) {
 		return ""
 	}
-	if calSameDay(end, day) {
+	last := calLastInstant(ev)
+	if calSameDay(last, day) {
 		ec, sc := clockDigits(config, end), clockDigits(config, start)
 		if ec == sc {
 			return ""
 		}
 		return "– " + ec
 	}
-	if end.Sub(day) < 7*24*time.Hour {
-		return "until " + formatWeekdayShort(end)
+	if last.Sub(day) < 7*24*time.Hour {
+		return "until " + formatWeekdayShort(last)
 	}
-	return "until " + formatDateShort(config, end)
+	return "until " + formatDateShort(config, last)
+}
+
+// calLastInstant is the final moment of a timed event, in local time.
+func calLastInstant(ev calEvent) time.Time {
+	return ev.End.Add(-time.Nanosecond).Local()
 }
 
 // calAppNotes cleans a calendar description for drawing: valid UTF-8, one
@@ -609,6 +617,13 @@ func calendarAppHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 		calEvMoveDays(1)
 		calApp.scroll = 0
 	case sdl.K_UP:
+		if calApp.view == calAppViewUpcoming {
+			if calApp.upIdx > 0 {
+				calAppStep(-1)
+				return true
+			}
+			return focusChromeBar()
+		}
 		if calEvSelectedRow() == 0 {
 			return focusChromeBar()
 		}
@@ -616,6 +631,10 @@ func calendarAppHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 		calEvMoveDays(-7)
 		calApp.scroll = 0
 	case sdl.K_DOWN:
+		if calApp.view == calAppViewUpcoming {
+			calAppStep(1)
+			return true
+		}
 		calAppUseDayView()
 		calEvMoveDays(7)
 		calApp.scroll = 0
@@ -694,6 +713,21 @@ func calendarAppHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	}
 	if calApp.detail.open {
 		return calAppDetailPad(e.Button)
+	}
+	// In Upcoming, Up and Down walk the list; Up on the first row leaves it.
+	if calApp.view == calAppViewUpcoming && calendarButtonFocus == calBtnNone {
+		switch {
+		case e.Button == sdl.CONTROLLER_BUTTON_DPAD_UP && calApp.upIdx > 0:
+			calAppStep(-1)
+			return true
+		case e.Button == sdl.CONTROLLER_BUTTON_DPAD_UP:
+			calendarButtonFocus = calBtnTitle
+			PlayNavSound()
+			return true
+		case e.Button == sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			calAppStep(1)
+			return true
+		}
 	}
 	if calendarButtonFocus == calBtnNone && e.Button == sdl.CONTROLLER_BUTTON_DPAD_UP {
 		if calEvSelectedRow() == 0 {
