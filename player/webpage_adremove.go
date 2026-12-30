@@ -1598,6 +1598,14 @@ func webInstagramMoveVerified(markup string) string {
 //   - The logged-out profile puts a "Get the full experience" app-install
 //     panel (`div.xpqogu8`) over the photo grid. The grid is the useful part,
 //     so the panel is hidden.
+//   - The profile header stacked its avatar, name and stats sections
+//     vertically. The avatar and name/stats sections become one flex row:
+//     the avatar keeps a 108px frame around its 96px circle (with a gutter),
+//     the details column fills the rest with the name, display name and stats
+//     left aligned, and the other header sections wrap below at full width.
+//     The page's utility classes make the name and count spans block and
+//     centered, so they are made inline and left aligned: the verified badge
+//     follows the name on the same line and the two counts sit side by side.
 //   - Reels are a fixed full-height container of absolutely stacked slides,
 //     each offset only by its transform. The reader pinned every slide at the
 //     top of the page, so they covered each other. Making the container and
@@ -1612,15 +1620,19 @@ div[role="dialog"][aria-label="Watch this reel in the app"]{display:none !import
 div.xixxii4.x1355qak{display:none !important}
 header._ab15._awih{display:none !important}
 div.xmz0i5r > div.xpqogu8{display:none !important}
-header.xrvj5dj{display:block !important;width:100% !important;padding:8px 16px !important}
-header.xrvj5dj section{display:block !important;width:100% !important;margin-left:0 !important;margin-right:0 !important}
+header.xrvj5dj{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important;align-items:flex-start !important;width:100% !important;padding:8px 16px !important}
+header.xrvj5dj section{display:block !important;width:100% !important;flex:0 0 100% !important;margin-left:0 !important;margin-right:0 !important;padding-left:0 !important;padding-right:0 !important}
 canvas.x1upo8f9{display:none !important}
-header.xrvj5dj section.x1cq0mwf{display:block !important;width:auto !important;margin:0 0 8px 0 !important}
-header.xrvj5dj a[style*="height: 96px"][style*="width: 96px"]{display:block !important;width:96px !important;height:96px !important;border-radius:50% !important;overflow:hidden !important}
-header.xrvj5dj a[style*="height: 96px"] img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}
+header.xrvj5dj section.x1cq0mwf{display:block !important;width:108px !important;height:96px !important;flex:0 0 108px !important;margin:0 !important;padding:0 !important;overflow:visible !important}
+header.xrvj5dj section.x78zum5.xdt5ytf{display:flex !important;flex-direction:column !important;align-items:flex-start !important;width:auto !important;flex:1 1 110px !important;min-width:0 !important;margin:0 !important;text-align:left !important}
+header.xrvj5dj section.x78zum5.xdt5ytf > div > div{justify-content:flex-start !important;text-align:left !important}
+header.xrvj5dj section.x1cq0mwf a{display:block !important;width:96px !important;height:96px !important;margin:0 !important;padding:0 !important}
+header.xrvj5dj section.x1cq0mwf img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}
 div.x1pha0wt,div.x1pha0wt > div{overflow:visible !important}
 header.xrvj5dj h2{display:block !important;line-clamp:99 !important;-webkit-line-clamp:99 !important;overflow:visible !important}
+header.xrvj5dj h2 span{display:inline !important}
 header.xrvj5dj h2 svg[aria-label="Verified"]{display:inline-block !important;width:16px !important;height:16px !important;vertical-align:middle !important;margin-left:4px !important}
+header.xrvj5dj section.x78zum5.xdt5ytf a[href="#"] span{display:inline !important;text-align:left !important}
 header.xrvj5dj div[style*="--x-width: 34px"]{margin-left:auto !important}
 a[href="#"] > span.x5n08af{margin-right:4px !important}
 div.x124el2t{display:none !important}
@@ -1722,7 +1734,13 @@ img[alt="Instagram from Meta"]{width:80px !important;height:108px !important;max
 // Open app bar on top. Both are hidden. The cover photo's 3:2 box is capped so
 // it does not fill the screen, and the login overflow rule is scoped to the
 // login form so the page's own hidden measurement copies and clipped panels
-// stay hidden instead of repeating the whole page.
+// stay hidden instead of repeating the whole page. The profile photo overlaps
+// the cover and the white sheet with a negative top margin; the reader clamps
+// negative margins to zero, so the 172px avatar pushed the name down. The
+// avatar keeps only its 60px net flow height (172 - 111.8) and paints its
+// picture as an absolutely positioned circle over the cover's bottom edge. The
+// Bloks page frame's overflow:hidden would clip that circle, so the profile
+// sheet lifts it.
 const webFacebookCleanCSS = `
 #viewport{overflow:visible !important}
 #viewport > h1{display:none !important}
@@ -1765,6 +1783,10 @@ div[role="img"][aria-label^="Cover photo"]{height:260px !important;max-height:26
 div[role="img"][aria-label^="Cover photo"] .wbloks_126{display:none !important}
 div[role="img"][aria-label^="Cover photo"] .wbloks_127{position:static !important;height:260px !important;width:100% !important;overflow:hidden !important}
 div[role="img"][aria-label^="Cover photo"] img{width:100% !important;height:260px !important;object-fit:cover !important;object-position:center 20% !important;display:block !important}
+div[role="img"][aria-label^="Profile photo"]{position:relative !important;z-index:3 !important;height:60px !important;min-height:0 !important;max-height:60px !important;margin-top:0 !important;background:transparent !important;border-radius:0 !important;overflow:visible !important}
+div[role="img"][aria-label^="Profile photo"] > div{position:absolute !important;z-index:3 !important;top:-111.8px !important;left:0 !important;width:172px !important;height:172px !important;overflow:hidden !important;border-radius:50% !important;background:#ffffff !important}
+div[role="img"][aria-label^="Profile photo"] img{display:block !important;width:164px !important;height:164px !important;border-radius:50% !important}
+div[style*="flex-basis:100%"][style*="overflow:hidden"]{overflow:visible !important}
 div[style*="aspect-ratio: 0.8"],div[style*="aspect-ratio: 1.2"]{height:420px !important;max-height:420px !important;overflow:hidden !important}
 div[style*="aspect-ratio: 0.8"] img,div[style*="aspect-ratio: 1.2"] img{height:100% !important;width:100% !important;object-fit:cover !important}
 .wbloks_123{display:none !important}

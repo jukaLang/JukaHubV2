@@ -918,6 +918,9 @@ func setBuildSections() []setSection {
 			Rows: setJoinRows(
 				[]setRow{
 					setSliderRow("brightness", "Brightness", "The screen's backlight", 1),
+					// A nightly cap that restores the user's level afterwards.
+					brightnessScheduleRow(),
+					brightnessScheduleLevelRow(),
 					// Menu + volume steps it, in games too (brightkeys.go).
 					brightKeysSettingsRow(),
 					lockScreenAfterRow(),
@@ -1183,6 +1186,7 @@ func setBuildSections() []setSection {
 			Subtitle: "Volume, interface sounds and vibration",
 			Rows: []setRow{
 				setSliderRow("volume", "Volume", "The device's speaker and headphone level", 0),
+				volumeLimitRow(),
 				volumeNightCapRow(),
 				// Virtual surround for what JukaHub plays (spatial_ui.go).
 				spatialSettingsRow(),
@@ -2027,9 +2031,10 @@ func setBuildSections() []setSection {
 				// "Heavy-game boost": the whole handheld for Xbox, GameCube, Wii and
 				// PS2 games, Xbox streams, and the A133P's heavy consoles (xboxboost.go).
 				xboxBoostSettingsRow(),
-				// "GameCube & Wii": RetroArch's Dolphin core, on the Smart Pro S
-				// by default (dolphin.go), and "GameCube speed": how much of
-				// Dolphin's accuracy goes for frames (dolphin_speed.go).
+				// "GameCube & Wii": RetroArch's Dolphin core on the Smart Pro S,
+				// Dolphin Rt:Core for GameCube on the A133P models (dolphin.go),
+				// and "GameCube speed": how much of Dolphin's accuracy goes for
+				// frames (dolphin_speed.go).
 				dolphinSettingsRow(),
 				dolphinSpeedSettingsRow(),
 				// "GameCube & Wii CPU clock": Dolphin's own emulated clock

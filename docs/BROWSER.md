@@ -1050,7 +1050,12 @@ tab and in **Start → Tools**.
   (`m.facebook.com/@name`) is a Bloks page with a "Get the full experience"
   app-install dialog over it and a fixed Log in / Open app bar. The sheet
   hides both, caps the cover photo at 260px so it does not fill the screen, and
-  keeps the login overflow rule on `#login_form` alone: applying it to every
+  keeps the profile photo overlapping the cover's bottom edge: the page uses a
+  negative top margin for that overlap, so the sheet keeps only the avatar's
+  60px net flow height and paints the picture as a circle over the cover,
+  leaving the profile name where it belongs instead of pushing it down. It also
+  lets the avatar layer paint past the Bloks page frame's `overflow:hidden`.
+  The sheet keeps the login overflow rule on `#login_form` alone: applying it to every
   `#viewport` child had shown the page's hidden measurement copies, repeating
   the profile and tabs four times. It also hides the page's hidden measurement
   copies — Bloks writes them inline with no space after the colon
@@ -1124,7 +1129,12 @@ tab and in **Start → Tools**.
   (`webpage_adremove.go webInstagramMarkup`), and the sheet shows the 96px
   round picture, puts the verified mark next to the user name instead of at the
   far right, and keeps a space between a count and its label ("684M
-  followers"). Each Reel's `<video>` has no `poster` attribute: its first-frame
+  followers"). The header is one row: the avatar keeps a 108px frame on the
+  left and the name, display name and stats column fills the space beside it,
+  left aligned, while the other header sections wrap below at full width. The
+  name span and the count spans are inline, so the verified badge stays on the
+  name's line and the counts sit side by side instead of centered across the
+  header. Each Reel's `<video>` has no `poster` attribute: its first-frame
   picture is the `<img>` in the Video player group right after it. The same
   repair copies that address to the video's `poster` attribute, so the image
   pass fetches it and the play card shows the real frame instead of an empty
@@ -1644,6 +1654,25 @@ text is already wrapped, so a phrase that spans a line break is not found. A
 query that matches nothing says so instead of silently doing nothing, and an
 empty query clears the search.
 
+## Section links and anchors
+
+An in-page `#section` link (a table of contents entry, a citation's back-link)
+jumps within the page instead of navigating: the address bar and the history
+entry gain the `#section` fragment, and Back returns to the section the reader
+came from. Opening a page with a `#fragment` in its address — typed, followed
+from another page, or restored — scrolls to that section as soon as the page is
+laid out.
+
+The jump keeps the page's own header gap: the reader parses `scroll-margin-top`
+on the target and `scroll-padding-top` on the root element, and moves the
+section up by their sum (plus the `scroll-margin`/`scroll-padding` shorthand's
+first value and the `-block-start` forms). A heading on Wikipedia's desktop
+skin, for example, has a 75 px `scroll-margin-top` and the page a 50 px
+`scroll-padding-top`, so the section lands 125 px below the top edge and the
+sticky 50 px header covers none of it. A heading whose page sets no CSS gap
+lands at the top of the view, and a fragment that names no element on the page
+leaves the view where it is — only the address changes, as in a browser.
+
 ## Videos and yt-dlp playback
 
 A `<video>` element or a video-bearing embed (YouTube, Vimeo, Dailymotion,
@@ -1746,8 +1775,11 @@ what its kind says when it is activated.
 | `<select>` | one chip showing the chosen option's label, with ▼ | steps to the next option in place (wrapping), so the list needs no keyboard and no dropdown |
 | `<input type=checkbox>` / `radio` | a drawn box, □ or ■ (○ or ●), beside the label the page already had | toggles in place; a radio clears the rest of its group |
 | `<input type=submit>` / `<button type=submit>` | its label, as a button chip | sends the form; on an empty form it opens the first field instead of sending an empty search |
+| `<input type=range>` | one chip showing its current number, with ▼ | steps to the next value in place (wrapping to the minimum after the maximum), following its `min`, `max` and `step` (defaults 0, 100 and 1) |
+| `<input type=color>` | one chip showing its `#rrggbb` value, with ▼ (missing or malformed values read as `#000000`) | steps to the next of sixteen basic colours in place (wrapping), because a handheld has no native colour picker; the form sends the `#rrggbb` value |
+| `<input type=reset>` / `<button type=reset>` | its label ("Reset" by default), as a button chip | restores that form's controls to their starting values (text, select, range, colour, tick boxes and file) without sending the form |
 | `<input type=hidden>` | nothing — but it is still submitted | — |
-| `<input type=file>`, colour, range | nothing | — |
+| `<input type=file>` | a chip asking for or naming the chosen file | opens the file picker |
 
 The symbols are the ones the bundled face actually has: the ballot box and the
 circled dot (U+2610, U+25C9) are not in Inter, and the reader's font sanitiser

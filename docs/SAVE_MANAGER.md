@@ -18,6 +18,7 @@ actually exist:
 | PPSSPP | `PSP/SAVEDATA`, `PSP/PPSSPP_STATE`, plus the same under `ppsspp/`, `Apps/PPSSPP/` and `Emus/PPSSPP/` |
 | DraStic | `DraStic/backup`, `DraStic/savestates` (and the lowercase folders) |
 | Flycast | `Flycast/vmu`, `Flycast/saves` |
+| Dolphin / Dolphin Rt:Core | `GC` under Dolphin's user folders (`Dolphin/User/GC`, `Emus/Dolphin/User/GC`, `~/.local/share/dolphin-emu/GC`, …), RetroArch's Dolphin core `<system>/dolphin-emu/User/GC`, and Dolphin Rt:Core's `core/GC` and GCI folders `core/Gamecube/MemcardA` and `MemcardB` under `<data>/emulators/dolphin-rtcore/dolphin-rtcore-k/` |
 | NextUI / MinUI | `Saves` (every `Saves/<TAG>`), and each `.userdata/shared/<TAG>-<core>` state folder; only on a card with `.system` or `.userdata` |
 
 It also checks `~/.config/retroarch`, `~/.config/ppsspp` and
@@ -32,6 +33,23 @@ settings folders are deliberately left out: synced to a second handheld, they
 would make it resume the first one's game.
 
 Nothing is created in an emulator's folder until **Syncthing** is switched on.
+
+### GameCube memory cards
+
+A GameCube memory card is shared by every game on it. The raw card file (for
+example `MemoryCardA.USA.raw`) is copied, restored and synced as a whole card,
+never as one game's save:
+
+- **Snapshot now**, **Restore** and **Syncthing** / whole Save sync include the
+  whole `GC` folder and whole GCI folders (`Gamecube/MemcardA` and `MemcardB`).
+  Restoring a snapshot puts the whole card back.
+- **Time Machine**, **Save handoff** and **Automatic sync** only follow a
+  game's exported GCI file (`<disc ID>….gci`, one game's save). A shared raw
+  card is never matched to one game, so a per-game restore or sync leaves the
+  other games' saves on the card alone.
+- **Reset game** keeps battery saves, including the whole memory card and a
+  game's GCI export. It only resets settings and, with the second choice, the
+  game's save states.
 
 ## Snapshots
 

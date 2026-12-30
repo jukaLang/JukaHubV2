@@ -217,6 +217,13 @@ func retroArchHomeFor(cfgPath string) string {
 func saveRootsFor(sdRoot, configText, configPath string) []saveRoot {
 	var roots []saveRoot
 	var infos []os.FileInfo // infos[i] describes roots[i]
+	dataDir := saveManagerDataDir()
+	rtCards := map[string]bool{}
+	if dataDir != "" {
+		for _, dir := range dolphinRTMemoryCardDirs(dataDir) {
+			rtCards[filepath.Clean(dir)] = true
+		}
+	}
 	add := func(name, path string) {
 		path = filepath.Clean(strings.TrimSpace(path))
 		if path == "" || path == "." {
@@ -228,8 +235,10 @@ func saveRootsFor(sdRoot, configText, configPath string) []saveRoot {
 		}
 		// A snapshot directory inside a save root would copy itself. The data
 		// folder normally lives under Apps/JukaHub, but a portable build puts
-		// it beside the executable, which can be the SD root.
-		if isPathWithin(path, saveManagerDir()) || isPathWithin(saveManagerDir(), path) {
+		// it beside the executable, which can be the SD root. The Dolphin
+		// Rt:Core cards sit outside the save-manager folder (and a test may
+		// point the override at the whole data folder).
+		if (isPathWithin(path, saveManagerDir()) || isPathWithin(saveManagerDir(), path)) && !rtCards[path] {
 			return
 		}
 		// One folder under two spellings is one root: FAT ignores case, so
@@ -250,6 +259,13 @@ func saveRootsFor(sdRoot, configText, configPath string) []saveRoot {
 		}
 		if v, ok := retroArchConfigValue(configText, "savestate_directory"); ok {
 			add("RetroArch states", resolveRetroArchSaveDir(v, configPath))
+		}
+		// RetroArch's Dolphin core keeps the shared memory cards in
+		// <system>/dolphin-emu/User/GC (DolphinLibretro/Boot.cpp).
+		if v, ok := retroArchConfigValue(configText, "system_directory"); ok {
+			if sys := resolveRetroArchSaveDir(v, configPath); sys != "" {
+				add("Dolphin memory cards", filepath.Join(sys, "dolphin-emu", "User", "GC"))
+			}
 		}
 	}
 
@@ -278,8 +294,15 @@ func saveRootsFor(sdRoot, configText, configPath string) []saveRoot {
 			{"Flycast saves", "Flycast/saves"},
 			{"Dolphin memory cards", "Dolphin/User/GC"},
 			{"Dolphin memory cards", "dolphin-emu/GC"},
+			{"Dolphin memory cards", "dolphin-emu/User/GC"},
 			{"Dolphin memory cards", "Emus/Dolphin/User/GC"},
 			{"Dolphin memory cards", "Apps/Dolphin/User/GC"},
+			{"Dolphin memory cards", "Bios/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "BIOS/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "RetroArch/system/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "RetroArch/.retroarch/system/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "retroarch/system/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "retroarch/.retroarch/system/dolphin-emu/User/GC"},
 		} {
 			add(c.name, filepath.Join(sdRoot, filepath.FromSlash(c.rel)))
 		}
@@ -295,11 +318,23 @@ func saveRootsFor(sdRoot, configText, configPath string) []saveRoot {
 			{"RetroArch states", ".config/retroarch/states"},
 			{"Dolphin memory cards", ".local/share/dolphin-emu/GC"},
 			{"Dolphin memory cards", "Documents/Dolphin Emulator/GC"},
+			{"Dolphin memory cards", ".config/retroarch/system/dolphin-emu/User/GC"},
+			{"Dolphin memory cards", "AppData/Roaming/RetroArch/system/dolphin-emu/User/GC"},
 		} {
 			add(c.name, filepath.Join(home, filepath.FromSlash(c.rel)))
 		}
 	}
 
+	// Dolphin Rt:Core runs `dolphin -u <kit>/core`, so its cards are in the
+	// data folder's emulator tree, not beside a standalone Dolphin: raw card
+	// files in GC/ and, with the kit's GCI folder setting, one folder of GCI
+	// files per card slot under Gamecube/MemcardA or MemcardB.
+	for _, dir := range dolphinRTMemoryCardDirs(dataDir) {
+		add("Dolphin memory cards", dir)
+	}
+	if dataDir != "" {
+		add("Dolphin memory cards", filepath.Join(dataDir, "BIOS", "dolphin-emu", "User", "GC"))
+	}
 	if sdRoot != "" {
 		addPPSSPPMemstickRoots(sdRoot, roots, add)
 		// NextUI/MinUI: Saves/<TAG> and the .userdata state folders, where
@@ -388,6 +423,45 @@ func ppssppMemstickLabel(sdRoot string, memstick ppssppMemstick) string {
 func saveManagerRoots() []saveRoot {
 	cfgText, cfgPath, _ := retroArchConfig()
 	return saveRootsFor(saveManagerSDRoot(), cfgText, cfgPath)
+}
+
+// saveManagerDataDir is JukaHub's data folder for save discovery. The test
+// override may name either the data folder itself (setSaveManagerTestDirs)
+// or the save-manager folder inside it (ssync_test.go).
+func saveManagerDataDir() string {
+	if dir := strings.TrimSpace(saveManagerDirOverride); dir != "" {
+		dir = filepath.Clean(dir)
+		if strings.EqualFold(filepath.Base(dir), saveManagerDirName) {
+			return filepath.Dir(dir)
+		}
+		return dir
+	}
+	if dir, err := P().DataDir(); err == nil {
+		return strings.TrimSpace(dir)
+	}
+	return ""
+}
+
+// dolphinRTMemoryCardDirs lists Dolphin Rt:Core's memory card folders under
+// the data folder. dolphinrt.go's launcher keeps the kit under
+// emulators/dolphin-rtcore/dolphin-rtcore-k; the kit's rtcore-k.sh starts
+// `dolphin -u <kit>/core`, so Dolphin's user folder is core/. There it keeps
+// raw shared cards in GC/ (MemoryCardA.USA.raw) and, when GCI folders are
+// chosen (the kit's Dolphin.ini names them), one folder of per-game GCI files
+// per card slot under Gamecube/MemcardA and Gamecube/MemcardB.
+func dolphinRTMemoryCardDirs(dataDir string) []string {
+	dataDir = strings.TrimSpace(dataDir)
+	if dataDir == "" {
+		return nil
+	}
+	user := filepath.Join(dataDir, "emulators", "dolphin-rtcore", "dolphin-rtcore-k", "core")
+	return []string{
+		filepath.Join(user, "GC"),
+		filepath.Join(user, "Gamecube", "MemcardA"),
+		filepath.Join(user, "Gamecube", "MemcardB"),
+		filepath.Join(user, "GameCube", "MemcardA"),
+		filepath.Join(user, "GameCube", "MemcardB"),
+	}
 }
 
 // saveRootSlug is the folder name used inside a snapshot. It is stable for a

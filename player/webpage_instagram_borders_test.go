@@ -169,20 +169,110 @@ func TestWebInstagramMarkup(t *testing.T) {
 	}
 }
 
-// The Instagram sheet shows the profile picture, puts the verified mark next
-// to the name, and keeps a space between a count and its label.
+// The Instagram sheet shows the profile picture beside the name and stats,
+// puts the verified mark next to the name, and keeps a space between a count
+// and its label.
 func TestWebInstagramProfileCleanCSS(t *testing.T) {
 	css := webReaderCleanCSS("https://www.instagram.com/instagram/")
 	for _, rule := range []string{
+		`header.xrvj5dj{display:flex !important;flex-direction:row !important;flex-wrap:wrap !important;align-items:flex-start !important;width:100% !important;padding:8px 16px !important}`,
 		`canvas.x1upo8f9{display:none !important}`,
-		`header.xrvj5dj section.x1cq0mwf{display:block !important;width:auto !important;margin:0 0 8px 0 !important}`,
-		`header.xrvj5dj a[style*="height: 96px"] img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}`,
+		`header.xrvj5dj section.x1cq0mwf{display:block !important;width:108px !important;height:96px !important;flex:0 0 108px !important;margin:0 !important;padding:0 !important;overflow:visible !important}`,
+		`header.xrvj5dj section.x78zum5.xdt5ytf{display:flex !important;flex-direction:column !important;align-items:flex-start !important;width:auto !important;flex:1 1 110px !important;min-width:0 !important;margin:0 !important;text-align:left !important}`,
+		`header.xrvj5dj section.x78zum5.xdt5ytf > div > div{justify-content:flex-start !important;text-align:left !important}`,
+		`header.xrvj5dj section.x1cq0mwf a{display:block !important;width:96px !important;height:96px !important;margin:0 !important;padding:0 !important}`,
+		`header.xrvj5dj section.x1cq0mwf img{display:block !important;width:96px !important;height:96px !important;object-fit:cover !important;border-radius:50% !important}`,
+		`header.xrvj5dj h2 span{display:inline !important}`,
 		`header.xrvj5dj h2 svg[aria-label="Verified"]{display:inline-block !important;width:16px !important;height:16px !important;vertical-align:middle !important;margin-left:4px !important}`,
+		`header.xrvj5dj section.x78zum5.xdt5ytf a[href="#"] span{display:inline !important;text-align:left !important}`,
 		`a[href="#"] > span.x5n08af{margin-right:4px !important}`,
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("Instagram sheet is missing profile rule %q", rule)
 		}
+	}
+}
+
+// The Instagram profile header is one row: the avatar sits on the left and
+// the name, display name and stats column sits beside it, left aligned. The
+// verified badge follows the name on the same line, and the counts sit side
+// by side below rather than centered across the header.
+func TestWebInstagramProfileHeaderLayout(t *testing.T) {
+	address := "https://www.instagram.com/instagram/"
+	html := `<style>` + webReaderCleanCSS(address) + `
+		body{margin:0}
+		.x78zum5{display:flex}.xdt5ytf{flex-direction:column}.x1lliihq{display:block}
+		.x6s0dn4{align-items:center}.xl56j7k{justify-content:center}
+		.x1q0g3np{flex-direction:row}.x2b8uid{text-align:center}
+	</style>
+	<header class="xrvj5dj xl463y0">
+		<section class="x6s0dn4 x78zum5 xcrlgei x1cq0mwf xdx80a7 x1agbcgv xl56j7k">
+			<a href="intent://instagram.com/_u/instagram" role="link"><canvas class="x1upo8f9"></canvas>
+				<div><a href="/instagram/" style="height:96px;width:96px"><img alt="instagram's profile picture" src="` + headlessSwatch + `"></a></div>
+			</a>
+		</section>
+		<section class="x78zum5 xdt5ytf xc3tme8 x1xdureb x1agbcgv xl56j7k x1sa5p1d">
+			<div class="x7a106z x78zum5 xdt5ytf">
+				<div class="x78zum5 x6s0dn4 x1q0g3np x1oa3qoh x1nhvcw1">
+					<div class="x78zum5 x1pha0wt"><div class="x6s0dn4 x78zum5 x1q0g3np">
+					<h2 class="x1lliihq"><span class="x1lliihq">instagram</span> <svg aria-label="Verified" class="x1lliihq" fill="rgb(0,149,246)" height="12" role="img" viewBox="0 0 40 40" width="12"><title>Verified</title><path d="M19 3 14 0 5 6v6L0 14l3 6-3 6 5 3v6h6l4 6 5-3 3 3 3-6h6v-6l4-3-3-6 4-5-5-3v-6h-6L25 0l-5 3Z" fill-rule="evenodd"></path></svg></h2>
+					</div></div>
+					<div style="--x-width:34px" role="button"><div><svg aria-label="Options" class="x1lliihq" height="16" role="img" viewBox="0 0 24 24" width="16"><title>Options</title><path d="M10 10h4v4h-4Z"></path></svg></div></div>
+				</div>
+				<div class="x78zum5 x6s0dn4 xmixu3c xl56j7k"><span class="x1lliihq">Instagram</span></div>
+				<div class="x78zum5 x6s0dn4 x1nhvcw1">
+					<div><a href="#" role="link"><span class="x1lliihq x2b8uid"><span>684M</span> followers</span></a></div>
+					<span style="display:inline-block;width:3px;height:3px"></span>
+					<div><a href="#" role="link"><span class="x1lliihq x2b8uid"><span>191</span> following</span></a></div>
+				</div>
+			</div>
+		</section>
+		<section class="xc3tme8 x1xdureb"><span>Discover what's new on Instagram</span></section>
+	</header>`
+	h := newHeadlessBrowser(t)
+	_, layout := h.loadAt("ig-profile-header", html, address)
+
+	var avatar sdl.Rect
+	for _, im := range layout.Images {
+		if strings.HasPrefix(im.Key, "data:image/") {
+			avatar = im.Rect
+			break
+		}
+	}
+	if avatar.W <= 0 {
+		t.Fatalf("the avatar was not laid out: images=%+v", layout.Images)
+	}
+	name := h.textRect(layout, "instagram")
+	if name.X < avatar.X+avatar.W+10 {
+		t.Fatalf("name %+v is not beside the avatar %+v with a gutter", name, avatar)
+	}
+	if name.Y < avatar.Y || name.Y >= avatar.Y+avatar.H {
+		t.Fatalf("name %+v is not at the top beside the avatar %+v", name, avatar)
+	}
+	badge := sdl.Rect{}
+	for _, im := range layout.Images {
+		if !strings.HasPrefix(im.Key, "jhsvg:") || im.Rect.W < 16 {
+			continue
+		}
+		if im.Rect.Y < name.Y+name.H && im.Rect.Y+im.Rect.H > name.Y && im.Rect.X >= name.X && im.Rect.X < name.X+name.W+40 {
+			badge = im.Rect
+			break
+		}
+	}
+	if badge.W <= 0 {
+		t.Fatalf("the verified badge is not on the name's line; name=%+v images=%+v", name, layout.Images)
+	}
+	display := h.textRect(layout, "Instagram")
+	if display.X != name.X || display.Y <= name.Y {
+		t.Fatalf("display name %+v is not left aligned under the name %+v", display, name)
+	}
+	count := h.textRect(layout, "684M")
+	tail := h.textRect(layout, "following")
+	if count.X != name.X || count.Y <= display.Y {
+		t.Fatalf("stats %+v are not left aligned under the display name %+v", count, display)
+	}
+	if count.X < avatar.X+avatar.W || tail.Y != count.Y {
+		t.Fatalf("stats %+v/%+v are not beside the avatar %+v on one row", count, tail, avatar)
 	}
 }
 

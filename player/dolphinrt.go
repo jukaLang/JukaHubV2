@@ -43,8 +43,12 @@ package main
 // an offline first start leaves the game to the Dolphin core it went to before.
 // The emulator picker and the game options list Dolphin Rt:Core beside the
 // firmware's Dolphin launcher (emuchoices.go emuWithExtras), and a start in it
-// whose kit is missing sets it up again (dolphinRTPrepareLibraryLaunch). Wii
-// games stay in RetroArch's Dolphin core.
+// whose kit is missing sets it up again (dolphinRTPrepareLibraryLaunch).
+// An installed kit is kept current by the Emulator updates pass
+// (emuautoupdate_handheld.go): it compares the release asset's digest with the
+// installed marker's digest (dolphinRTReleaseDiffers), so a rebuilt asset
+// reaches an existing install, and keeps the kit's memory cards and userdata.
+// Wii games stay in RetroArch's Dolphin core.
 
 import (
 	"archive/tar"
@@ -136,6 +140,14 @@ func dolphinRTBase() (dolphinRTLayout, error) {
 // Dolphin core: the kit draws on /dev/fb0 through the PowerVR fbdev EGL the
 // A133P firmware has) or a 64-bit ARM Linux (the build is arm64).
 func dolphinRTSoC() string {
+	// emuSpeedTestSoC is the test seam the other chip checks use
+	// (tests run on a PC, where DetectDevice answers "dev-build").
+	if emuSpeedTestSoC != "" {
+		if emuSpeedTestSoC == socA133P {
+			return socA133P
+		}
+		return ""
+	}
 	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || IsWindows() {
 		return ""
 	}
@@ -560,6 +572,59 @@ func dolphinRTConfText(existing []byte) []byte {
 	return []byte(out)
 }
 
+// dolphinRTLoggerIniText returns the kit's default Logger.ini with its log
+// verbosity at warnings and errors (3) instead of info (4), so normal play does
+// not write so much log data to the SD card. Logger.ini.verbose stays at its
+// diagnostic level (the kit copies it for *rtverbose* profiles). Other lines
+// of the file are kept.
+func dolphinRTLoggerIniText(existing []byte) []byte {
+	const verbosityLine = "Verbosity = 3"
+	text := strings.ReplaceAll(strings.TrimPrefix(string(existing), "\ufeff"), "\r\n", "\n")
+	if strings.TrimSpace(text) == "" {
+		return []byte("[Options]\n" + verbosityLine + "\nWriteToConsole = False\nWriteToFile = False\nWriteToWindow = False\n")
+	}
+	lines := strings.Split(text, "\n")
+	inOptions := false
+	replaced := false
+	optionsAt := -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			inOptions = strings.EqualFold(trimmed, "[Options]")
+			if inOptions && optionsAt < 0 {
+				optionsAt = i
+			}
+			continue
+		}
+		if !inOptions {
+			continue
+		}
+		key, _, ok := strings.Cut(trimmed, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(key), "Verbosity") {
+			lines[i] = verbosityLine
+			replaced = true
+		}
+	}
+	if !replaced {
+		if optionsAt >= 0 {
+			i := optionsAt + 1
+			lines = append(lines, "")
+			copy(lines[i+1:], lines[i:])
+			lines[i] = verbosityLine
+		} else {
+			if strings.TrimSpace(text) != "" && !strings.HasSuffix(text, "\n") {
+				lines = append(lines, "")
+			}
+			lines = append(lines, "[Options]", verbosityLine)
+		}
+	}
+	out := strings.Join(lines, "\n")
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return []byte(out)
+}
+
 // dolphinRTWriteFile writes path with data and perm, creating its folder.
 func dolphinRTWriteFile(path, data string, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -624,6 +689,16 @@ func dolphinRTStageKit(stageKit string, final dolphinRTLayout, rt dolphinRTRunti
 			return err
 		}
 	}
+	// Normal play keeps Dolphin's default logging at warnings and errors;
+	// Logger.ini.verbose is left as the release ships it for diagnosis.
+	loggerIni := filepath.Join(core, "Config", "Logger.ini.default")
+	logger, err := os.ReadFile(loggerIni)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err := dolphinRTWriteFile(loggerIni, string(dolphinRTLoggerIniText(logger)), 0o644); err != nil {
+		return err
+	}
 	for _, dir := range []string{filepath.Join(stageKit, "userdata", "system"), filepath.Join(stageKit, "logs")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -640,6 +715,113 @@ type dolphinRTMarkerFile struct {
 	Digest    string `json:"digest"`
 	Asset     string `json:"asset"`
 	Installed string `json:"installed"`
+}
+
+// dolphinRTMarkerRead reads the marker of an installed kit. A missing or
+// unreadable marker is not a usable record; the caller then treats the kit as
+// needing the release asset again.
+func dolphinRTMarkerRead(l dolphinRTLayout) (dolphinRTMarkerFile, bool) {
+	data, err := os.ReadFile(l.marker())
+	if err != nil || len(data) > 64<<10 {
+		return dolphinRTMarkerFile{}, false
+	}
+	var m dolphinRTMarkerFile
+	if json.Unmarshal(data, &m) != nil {
+		return dolphinRTMarkerFile{}, false
+	}
+	m.Version = strings.TrimSpace(m.Version)
+	m.Digest = strings.ToLower(strings.TrimSpace(m.Digest))
+	return m, true
+}
+
+// dolphinRTReleaseDiffers reports whether rel is a different build than the
+// one the marker records. The release tag and its version title can stay the
+// same when the asset is rebuilt (a new EGL shim, for example), so the asset
+// digest, not the version, says whether the installed kit is current.
+func dolphinRTReleaseDiffers(have dolphinRTMarkerFile, rel dolphinRTRelease) bool {
+	want := strings.ToLower(strings.TrimSpace(rel.Digest))
+	got := strings.ToLower(strings.TrimSpace(have.Digest))
+	return want == "" || got == "" || got != want
+}
+
+// dolphinRTDigestShort is the first 12 hex digits of an asset digest, for logs.
+func dolphinRTDigestShort(digest string) string {
+	d := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:")
+	if len(d) > 12 {
+		d = d[:12]
+	}
+	return d
+}
+
+// dolphinRTUserDirs are the folders of an installed kit that hold the
+// player's own data: memory cards, save states and the kit's userdata options.
+// An update copies them from the old kit into the new one before the swap, so
+// replacing the kit for a new asset never drops a game save.
+var dolphinRTUserDirs = []string{
+	filepath.Join("core", "GC"),
+	filepath.Join("core", "Gamecube"),
+	filepath.Join("core", "GameCube"),
+	filepath.Join("core", "StateSaves"),
+	"userdata",
+}
+
+// dolphinRTPreserveUserData copies the user folders that exist in oldKit into
+// newKit, overwriting a same-named file there. Missing folders are skipped.
+func dolphinRTPreserveUserData(oldKit, newKit string) error {
+	for _, rel := range dolphinRTUserDirs {
+		src := filepath.Join(oldKit, rel)
+		st, err := os.Stat(src)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		if !st.IsDir() {
+			continue
+		}
+		dst := filepath.Join(newKit, rel)
+		err = filepath.WalkDir(src, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			part, err := filepath.Rel(src, path)
+			if err != nil {
+				return err
+			}
+			target := filepath.Join(dst, part)
+			if d.IsDir() {
+				return os.MkdirAll(target, 0o755)
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			in, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+			if err != nil {
+				in.Close()
+				return err
+			}
+			_, err = io.Copy(out, in)
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
+			if cerr := in.Close(); err == nil {
+				err = cerr
+			}
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("could not keep %s from the old Dolphin Rt:Core kit: %w", rel, err)
+		}
+	}
+	return nil
 }
 
 // dolphinRTInstall fetches the release, checks its SHA-256, unpacks and stages
@@ -701,6 +883,11 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 	_ = os.Remove(archive)
 	if err := dolphinRTStageKit(filepath.Join(stage, dolphinRTKit), layout, rt); err != nil {
 		return err
+	}
+	if _, statErr := os.Stat(layout.kit()); statErr == nil {
+		if err := dolphinRTPreserveUserData(layout.kit(), filepath.Join(stage, dolphinRTKit)); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -818,17 +1005,48 @@ func dolphinRTStart(game libraryGame) {
 	dolphinRTResume = ""
 }
 
+// dolphinRTPinPointsAtRT reports whether the emulator chosen for game already
+// is JukaHub's Dolphin Rt:Core launcher: the game's own pin when it has a
+// usable one, else the console's game-launchers.json pin.
+func dolphinRTPinPointsAtRT(game libraryGame) bool {
+	if p := gameLauncherPinned(gameOptionsFor(game.Path)); p != "" {
+		return dolphinRTIsManagedLauncher(p)
+	}
+	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
+		return dolphinRTIsManagedLauncher(configured)
+	}
+	return false
+}
+
+// dolphinRTOverridesPin reports whether a GameCube start on an A133P handheld
+// must use Dolphin Rt:Core whatever emulator an older pin names (for example
+// RetroArch's Dolphin core from the old flow). A pin already on Dolphin
+// Rt:Core keeps the normal launch path.
+func dolphinRTOverridesPin(game libraryGame) bool {
+	return dolphinRTIsSystem(game.System) && dolphinRTSoC() != "" && !dolphinRTPinPointsAtRT(game)
+}
+
 // dolphinRTLauncherForGame is chooseGameLauncher's first answer for a GameCube
-// game on a TrimUI handheld: with no pin for the game or the console and no
-// kit installed yet, it sets Dolphin Rt:Core up (once, online) and starts the
-// game in it. False lets the usual launchers answer: with the kit installed the
-// console pin leads there, and offline, busy or at a start nobody pressed for
-// the game keeps the Dolphin it went to before. Main thread.
+// game on a TrimUI A133P handheld: with the kit installed it starts the game in
+// Dolphin Rt:Core, and with no kit yet it sets Dolphin Rt:Core up (once,
+// online) and starts the game in it. An older pin to another emulator (for
+// example RetroArch's Dolphin core from the old flow) does not keep the game
+// out of Dolphin Rt:Core; a pin already on Dolphin Rt:Core is left to the
+// normal pinned launch. False lets the usual launchers answer: offline, busy or
+// at a start nobody pressed for the game keeps the Dolphin it went to before.
+// Main thread.
 func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bool {
 	if launch == nil || !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" {
 		return false
 	}
-	if dolphinRTReady() || hakuxUnasked || dolphinRTFailed.Load() {
+	if dolphinRTPinPointsAtRT(game) {
+		return false
+	}
+	if layout, err := dolphinRTBase(); err == nil && dolphinRTKitReady(layout) {
+		launch(layout.launcher())
+		return true
+	}
+	if hakuxUnasked || dolphinRTFailed.Load() {
 		return false
 	}
 	if dolphinRTBusy.Load() {

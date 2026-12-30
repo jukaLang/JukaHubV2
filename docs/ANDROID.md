@@ -289,8 +289,11 @@ placeholder where its screen should be.
 What it does not do, and handles deliberately rather than silently: an element
 whose class this runtime does not have becomes a real `View` with a placeholder
 background that names the class and logs that once (its children still inflate
-and draw); a font style and `clickable` are each logged once and left at their
-default; a layout id that is not a layout in the table, or a layout file that
+and draw); a font style is logged once and left at its default;
+`android:clickable` and `android:longClickable` set the view's real click state
+(and `setOnClickListener`/`setOnLongClickListener` make it clickable, as
+Android's do), and `android:hint` fills `TextView.getHint()` and draws as the
+faded hint of an empty field; a layout id that is not a layout in the table, or a layout file that
 does not parse, sets a placeholder View that says so — never an empty window.
 Only the default resource configuration is consulted, so a `layout-land/` or a
 locale-specific variant of a layout is not selected yet.
@@ -7083,6 +7086,41 @@ and rerun the app.
 
 Checks: host `jniservices_test`, `apkres_test`, `layoutinflate_test`, the debug
 loader build and a host Tasks run.
+
+## Round seventy-five: SmartTube Browse screen, queue emptiness and Future casts (2026-12-30)
+
+Mission: remove the SmartTube Browse-screen stops after the thumbnail fix.
+
+* **`ValueAnimator.ofObject` in `src/jnibase.c`.** Leanback's
+  `SearchOrbView.updateColorAnimator` builds its colour animation through
+  `ofObject(TypeEvaluator, Object[])`. The method was missing, so `ofObject`
+  returned null and `setRepeatCount` threw an NPE during `BrowseActivity`
+  startup. The animator now keeps its last object value, releases it with the
+  animator, and `getAnimatedValue()` returns it.
+* **Queue `isEmpty()` in `src/jnibase.c`.** `ArrayBlockingQueue` and
+  `ConcurrentLinkedQueue` registered `isEmpty()` with `abq_size`, which returned
+  the element count instead of the boolean. The inverted answer made RxJava's
+  `IoScheduler.CachedWorkerPool.get()` poll an "empty" queue forever at 100 %
+  CPU before the Browse screen could draw. `isEmpty()` now answers true only
+  when the queue has no elements.
+* **Scheduled future type in `src/jnibase.c`.** The scheduler's returned
+  `java/util/concurrent/ScheduledFuture` object did not implement Android's
+  `java/util/concurrent/Future` interface, so RxJava background work failed
+  with an undeliverable `ClassCastException`. The base interface table now
+  makes `ScheduledFuture` and `RunnableFuture` implement `Future` (and
+  `RunnableFuture` implement `Runnable`).
+* **Result (debug host loader, 45 s SmartTube 32.97 arm64-v8a run).** BrowseActivity
+  draws 1452 frames at 1280x720 with 0 uncaught exceptions, 0 unknown classes,
+  0 unimplemented members and 24 successful Glide image decodes; the frame
+  shows the sidebar, card rows and real video thumbnails. JsChallenge/PoToken,
+  WebView sign-in and MediaCodec video playback remain open; no handheld run.
+* **Regression check.** `jniservices_test` in the host test tree passes the
+  new section 17h checks for queue emptiness, ScheduledFuture as Future and
+  `ValueAnimator.ofObject`; its existing three `Class.getDeclaredMethod` checks
+  still fail in this tree.
+
+Checks: host `jniservices_test`, debug loader build and the SmartTube run
+above; no handheld run.
 
 ## Related
 

@@ -1123,8 +1123,12 @@ downloads it on the first GameCube start (once, online): the kit goes to
 `data/game-launchers.json`, and the game starts in it. The binary runs on
 JukaHub's private glibc 2.39 runtime (the build's glibc and libstdc++ are newer
 than any TrimUI firmware's) with the kit's own runtime libraries and the
-firmware's GPU drivers. An offline first start leaves the game to the Dolphin
-core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
+firmware's GPU drivers. The installed kit is kept current by the Emulator
+updates pass: when online it compares the release asset's SHA-256 with the one
+recorded in the kit's `dolphin-rtcore.json`, so a rebuilt asset under the same
+version (a new EGL shim, for example) installs on its own while the kit's
+memory cards and userdata stay. An offline first start leaves the game to the
+Dolphin core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
 core. JukaHub fits the kit's controller profile to the handheld's pad: A, B, X
 and Y by their printed letters, Z on the Menu button, L and R on either the
 shoulder buttons or the analog triggers (L2/R2), and the C-Stick on the right

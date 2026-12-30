@@ -422,6 +422,10 @@ IMPL(ma_fileDataBytes) {
     asset = AAssetManager_open(AAssetManager_fromJava(c->env, NULL), path, 2 /* AASSET_MODE_BUFFER */);
     if (!asset) return; /* MainActivity.getFileDataBytes answers null for a missing file */
     len = (long)AAsset_getLength(asset);
+    if (len < 0) {
+        AAsset_close(asset);
+        return;
+    }
     buf = (unsigned char *)malloc(len > 0 ? (size_t)len : 1);
     if (buf && AAsset_read(asset, buf, (size_t)len) == (int)len) RETO(apak_jniNewByteArray(buf, (size_t)len));
     free(buf);
@@ -716,7 +720,8 @@ static const ApakJMethodDef kMainActivity[] = {
     M("hasWriteExternalStoragePermission", "()Z", ma_true), M("requestStoragePermission", "(I)V", ma_requestStorage),
     M("isTablet", "()Z", ma_false), M("getPixelsPerMillimeter", "()F", ma_ppmm), M("getScreenWidth", "()I", ma_width),
     M("getScreenHeight", "()I", ma_height), M("getDisplayWidth", "()I", ma_width),
-    M("getDisplayHeight", "()I", ma_height), M("getKeyboardHeight", "()I", ma_zero),
+    M("getDisplayHeight", "()I", ma_height), M("getWindowWidth", "()I", ma_width),
+    M("getWindowHeight", "()I", ma_height), M("getKeyboardHeight", "()I", ma_zero),
     M("showKeyboard", "(Ljava/lang/String;IZZZ)V", ma_showKeyboard), M("hideKeyboard", "()V", ma_noop),
     M("updateTextboxText", "(Ljava/lang/String;)V", ma_updateText), M("getCursorPosition", "()I", ma_cursor),
     M("setClipboard", "(Ljava/lang/String;)V", ma_setClipboard),

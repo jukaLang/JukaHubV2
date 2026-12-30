@@ -391,6 +391,29 @@ func discIDForPath(path, system string) (psp, gc string) {
 	return psp, gc
 }
 
+// gcGCIExport reports whether name is a GameCube memory-card export (GCI) for
+// the game with id. Only a .gci export is one game's save: a raw card (.raw)
+// holds every game on the shared memory card, so it must never be matched to
+// one game's save even when its name carries that game's ID.
+func gcGCIExport(name, id string) bool {
+	if id == "" || !strings.EqualFold(filepath.Ext(name), ".gci") {
+		return false
+	}
+	if discIDPrefix(name, id) {
+		return true
+	}
+	// Dolphin's GCI folder names a file "<makercode>-<gamecode>-<name>.gci"
+	// (GCMemcardDirectory.cpp): the last two characters of the six-character
+	// disc ID (maker) come before its first four (game code).
+	if len(id) == 6 {
+		prefix := strings.ToLower(id[4:6] + "-" + id[0:4] + "-")
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // discIDStem is a lower-case name prefix test shared by the save matchers.
 func discIDPrefix(name, id string) bool {
 	if id == "" {

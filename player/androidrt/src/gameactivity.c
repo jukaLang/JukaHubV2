@@ -49,7 +49,11 @@ static ApakJObject *insets(void) {
     ApakJObject *o = apak_jniNewInstance("androidx/core/graphics/Insets");
     return o; /* all four edges 0: a full-screen panel without cutouts */
 }
+static ApakJObject *windowInsets(void) {
+    return apak_jniNewInstance("android/view/WindowInsets");
+}
 IMPL(ga_insets) { c->ret.l = insets(); }
+IMPL(ga_window_insets) { c->ret.l = windowInsets(); }
 IMPL(ga_noop) { (void)c; }
 IMPL(ins_of) {
     ApakJObject *o = apak_jniNewInstance("androidx/core/graphics/Insets");
@@ -65,7 +69,12 @@ IMPL(ins_of) {
 }
 
 static const ApakJMethodDef kGameActivity[] = {
+    /* Different androidx GameActivity releases declare getWindowInsets with
+     * different return types; match each so the glue never gets a null. */
+    { "getWindowInsets", "()Landroidx/core/graphics/Insets;", 0, ga_insets },
     { "getWindowInsets", "(I)Landroidx/core/graphics/Insets;", 0, ga_insets },
+    { "getWindowInsets", "()Landroid/view/WindowInsets;", 0, ga_window_insets },
+    { "getWindowInsets", "(I)Landroid/view/WindowInsets;", 0, ga_window_insets },
     { "getWaterfallInsets", "()Landroidx/core/graphics/Insets;", 0, ga_insets },
     { "setWindowFlags", "(II)V", 0, ga_noop },
     { "setImeEditorInfoFields", "(III)V", 0, ga_noop },
@@ -120,6 +129,18 @@ static void callHandle(const char *name) {
     callNative(name, sig, a, NULL);
 }
 
+static int hasNative(const char *name, const char *sig) {
+    return apak_jniHasNative(GA, name, sig);
+}
+
+/* Some GameActivity versions register onDestroyNative, older ones
+ * terminateNativeCode; call whichever the game actually provides. */
+static void callDestroy(void) {
+    if (hasNative("onDestroyNative", "(J)V")) callHandle("onDestroyNative");
+    else if (hasNative("terminateNativeCode", "(J)V")) callHandle("terminateNativeCode");
+    else fprintf(stderr, GA_TAG "the game has no GameActivity destroy native — teardown is Java-only\n");
+}
+
 static void callHandleBool(const char *name, int value) {
     static const char *const sig[] = { "(JZ)V", NULL };
     ApakJValue a[2];
@@ -169,7 +190,15 @@ static void deliverInput(AInputQueue *queue) {
             for (axis = 0; axis < 19 && axis < APAK_MOTION_AXES; axis++) m.axes[axis] = AMotionEvent_getAxisValue(ev, axis, 0);
             obj = apak_jniRetain(apak_jniNewMotionEvent(&m));
             a[1].l = obj;
-            callNative("onTouchEventNative", touchSig, a, &r);
+            /* Joystick sticks/triggers are generic motion on Android; a
+             * game that handles them (Bedrock) listens there, not on touch. */
+            if ((m.source & 0x10) || (m.source & 0x01000000) || m.source == AINPUT_SOURCE_JOYSTICK) {
+                if (hasNative("onGenericMotionEventNative", touchSig[0]))
+                    callNative("onGenericMotionEventNative", touchSig, a, &r);
+                else callNative("onTouchEventNative", touchSig, a, &r);
+            } else {
+                callNative("onTouchEventNative", touchSig, a, &r);
+            }
         }
         if (obj) apak_jniRelease(obj);
         AInputQueue_finishEvent(queue, ev, 1);
@@ -297,7 +326,7 @@ int runGameActivity(ActivityRunner *runner) {
     if (queue) android_inputQueueDestroy(queue);
     apak_jniEvent(APAK_JNI_EV_DESTROY);
     fprintf(stderr, "[androidrt] lifecycle: onDestroy\n");
-    callHandle("terminateNativeCode");
+    callDestroy();
     apak_jniRelease(surface);
     apak_jniRelease(assets);
     return runner->exitCode;

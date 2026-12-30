@@ -17,6 +17,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -29,6 +30,9 @@ const (
 	wifiResetLinkUpWait = 900 * time.Millisecond
 	// wifiResetAnswerWait is how long a restarted supplicant has to answer.
 	wifiResetAnswerWait = 6 * time.Second
+	// wifiResetScanWait is the pause before the one fresh-scan retry: the
+	// supplicant can answer STATUS before its driver is ready to scan.
+	wifiResetScanWait = 1500 * time.Millisecond
 )
 
 // wifiResetRadio restarts the Wi-Fi stack: the supplicant and the link. It runs
@@ -77,6 +81,26 @@ func wifiResetRadio() error {
 	return err
 }
 
+// wifiResetReady reports whether a reset has what it needs and a state it can
+// help: a supplicant to restart, saved networks to join, an answering
+// supplicant for iface, and a state that is neither joined nor disabled. It
+// reads the saved list and status, so the caller repeats its ownership guards
+// afterwards. state is the supplicant state it saw.
+func wifiResetReady(iface string) (state string, ok bool) {
+	if wifiSupplicantConfigPath() == "" || !wifiToolExists("wpa_supplicant") {
+		return "", false
+	}
+	saved, err := wifiReadSavedNetworks()
+	if err != nil || len(saved) == 0 {
+		return "", false
+	}
+	st, serving, ok := wifiResumeStatus()
+	if !ok || serving != iface || st.State == wifiCompleteState || st.State == wifiStateDisabled {
+		return "", false
+	}
+	return st.State, true
+}
+
 // wifiResetAndRejoin resets the radio and joins the preferred saved network in
 // range (the strongest when none is preferred). joined is false when the radio
 // is fine but nothing saved is in range.
@@ -84,14 +108,29 @@ func wifiResetAndRejoin() (res wifiJoinResult, joined bool, err error) {
 	if err := wifiResetRadio(); err != nil {
 		return wifiJoinResult{}, false, err
 	}
-	// The scan list from before the reset is about a radio that no longer
-	// exists: ask for a fresh one before picking.
-	_, _ = wifiScanNetworks()
 	saved, err := wifiReadSavedNetworks()
-	if err != nil || len(saved) == 0 {
+	if err != nil {
+		return wifiJoinResult{}, false, fmt.Errorf("could not list the saved networks after the reset: %w", err)
+	}
+	if len(saved) == 0 {
 		return wifiJoinResult{}, false, nil
 	}
-	scanned, _ := wifiReadScanResults()
+	// The scan list from before the reset is about a radio that no longer
+	// exists: ask for a fresh one before picking. A refused scan is retried
+	// once after a short wait, then the results table is used if it has a list.
+	scanned, scanErr := wifiScanNetworks()
+	if scanErr != nil {
+		time.Sleep(wifiResetScanWait)
+		scanned, scanErr = wifiScanNetworks()
+	}
+	if scanErr != nil {
+		if last, readErr := wifiReadScanResults(); readErr == nil && len(last) > 0 {
+			scanned, scanErr = last, nil
+		}
+	}
+	if scanErr != nil {
+		return wifiJoinResult{}, false, scanErr
+	}
 	pick, found, _ := wifiKeeperPick(saved, scanned, nil, preferredWifiOrder())
 	if !found {
 		return wifiJoinResult{}, false, nil

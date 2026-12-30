@@ -614,7 +614,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 	// styledLayout is nil and the scroll stays at the top, which is correct —
 	// there is nothing to place yet.
 	if styledLayout != nil {
-		browserScrollPendingApply(textBrowserAddress(config), scrollMax)
+		browserScrollPendingApply(textBrowserAddress(config), scrollMax, styledLayout)
 	}
 
 	startIdx := int(textBrowserScrollY)
@@ -1241,11 +1241,15 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 	browserFindReset()
 	// Back, Forward and Reload return to a page the reader was already on, so
 	// arm a restore to where they left it. A fresh navigation (a typed
-	// address, a link, Home) is a new place and starts at the top.
-	if recordHistory {
-		browserScrollPendingClear()
-	} else {
+	// address, a link, Home) is a new place and starts at the top. A fragment
+	// in the address (#section) sends either one to the element it names once
+	// the layout is ready (browserscroll.go).
+	browserScrollPendingClear()
+	if !recordHistory {
 		browserScrollPendingSet(address)
+	}
+	if frag := browserURLFragment(address); frag != "" && !post {
+		browserScrollPendingSetAnchor(address, frag)
 	}
 	// The toolbar's filter chip belongs to the address being opened, not to the
 	// page still on screen: a reload after turning filtering off shows the new

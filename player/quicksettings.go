@@ -1321,8 +1321,10 @@ func qsStepSlider(idx, deltaPct int) {
 		// speaker follows at once. The level applied can differ from the one
 		// asked for — on the TrimUI it goes onto the firmware's 5% grid — and
 		// the slider shows (and saves) the one applied.
-		// The night volume cap holds here too (volumenight.go).
+		// The night volume cap (volumenight.go) and the permanent volume
+		// limit (volume_limiter.go) hold here too.
 		pct = volumeNightApply(appConfig, pct)
+		pct = volumeLimitApply(appConfig, pct)
 		pct = volumeApplyLevel(pct)
 		s.Value = float64(pct) / 100
 		qs.lastVolume = pct

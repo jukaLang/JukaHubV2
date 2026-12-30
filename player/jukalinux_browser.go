@@ -1087,6 +1087,32 @@ func jlxBrowserActivateControl(config *Config, w *jlxWindow, tab *jlxBrowserTab,
 		}
 		tab.layout = nil
 		PlayActivateSound()
+	case "range":
+		if ctrl.RangeMax > ctrl.RangeMin {
+			ctrl.StepRange()
+			if doc != nil {
+				doc.invalidateFormState()
+			}
+			tab.layout = nil
+			PlayActivateSound()
+		}
+	case "color":
+		ctrl.StepColor()
+		if doc != nil {
+			doc.invalidateFormState()
+		}
+		tab.layout = nil
+		PlayActivateSound()
+	case "reset":
+		if resetWebForm(ctrl, jlxBrowserControls(doc)) {
+			if doc != nil {
+				doc.invalidateFormState()
+			}
+			tab.layout = nil
+			PlayActivateSound()
+		} else {
+			jlxNotice("This button has no form to reset", false)
+		}
 	case "details":
 		ctrl.Checked = !ctrl.Checked
 		if doc != nil {
@@ -1190,6 +1216,10 @@ func jlxBrowserSubmitForm(config *Config, w *jlxWindow, tab *jlxBrowserTab, ctrl
 				if other.Choice < len(other.OptionValues) && strings.TrimSpace(other.OptionValues[other.Choice]) != "" {
 					v = other.OptionValues[other.Choice]
 				}
+				values.Set(name, v)
+			}
+		case "range", "color":
+			if v := strings.TrimSpace(other.Value); v != "" {
 				values.Set(name, v)
 			}
 		case "check", "radio":

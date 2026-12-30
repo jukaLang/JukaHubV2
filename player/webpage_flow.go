@@ -3734,6 +3734,14 @@ func (l *webLayouter) layoutColumnBand(blocks []webBlock, spec webColumnSpec, pa
 			count = int((contentW + gap) / (track + gap))
 		}
 	}
+	if count < 1 {
+		// A column wider than the measure fits no track, and a width too
+		// narrow to round to a layout pixel yields none either: keep the
+		// ordinary flow rather than divide by zero below (Wikipedia's
+		// desktop Vector styles hit this on a wide screen).
+		l.layoutBlocksFlat(blocks, padX, contentW)
+		return
+	}
 	if count > webMaxColumns {
 		count = webMaxColumns
 	}

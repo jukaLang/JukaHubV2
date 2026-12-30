@@ -160,7 +160,7 @@ func setPlan() []setPlanSection {
 			ID: displaySettingsSection, Cluster: setClusterDevice,
 			Subtitle: "Brightness, picture, text size and TV mode",
 			Groups: []setPlanGroup{
-				{"Screen", []string{"brightness", "menuVolumeBrightness", "screensaver"}},
+				{"Screen", []string{"brightness", "brightnessSchedule", "brightnessScheduleLevel", "menuVolumeBrightness", "screensaver"}},
 				{"Picture", []string{
 					"display_contrast", "display_saturation", "display_exposure", "display_colortemp",
 					"displayTuneReset",
@@ -176,7 +176,7 @@ func setPlan() []setPlanSection {
 		{
 			ID: "sound", Cluster: setClusterDevice,
 			Groups: []setPlanGroup{
-				{"Volume", []string{"volume", "spatialAudio", "audio"}},
+				{"Volume", []string{"volume", "volumeLimit", "spatialAudio", "audio"}},
 				{"Interface sounds", []string{"uiSounds", "uiSoundLevel", "startupSound"}},
 				{"Notifications", []string{"notifSound", "notifVolume", "trophySound"}},
 				{"Background music", []string{

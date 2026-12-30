@@ -133,7 +133,7 @@ func shoApplies(game libraryGame) bool {
 // by the RetroArch cores and the standalone handheld emulators.
 var shoBatteryExts = map[string]bool{
 	"srm": true, "sav": true, "rtc": true, "eep": true, "sra": true, "fla": true, "mpk": true,
-	"mcr": true, "mcd": true, "dsv": true, "nv": true, "brm": true, "bcr": true, "hi": true,
+	"mcr": true, "mcd": true, "gci": true, "dsv": true, "nv": true, "brm": true, "bcr": true, "hi": true,
 }
 
 // shoMultiCores run more than one console, so their folder says nothing about
@@ -231,7 +231,9 @@ func shoNameKind(name string, g shoGame) (match, kept bool) {
 	if g.stem == "" {
 		return false, false
 	}
-	if discIDPrefix(name, g.gcID) {
+	// A GCI export is one game's save; a raw memory card holds every game on
+	// the shared card and is left for whole-folder backup, restore and sync.
+	if gcGCIExport(name, g.gcID) {
 		return true, false
 	}
 	for _, own := range []string{g.stem, g.romFile} {

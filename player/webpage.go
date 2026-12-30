@@ -797,6 +797,19 @@ type webStyle struct {
 	// inside it inherit it; a tap runs the page's own click handler
 	// (webclick.go).
 	ClickNode int
+	// ScrollMarginTop is CSS scroll-margin-top in CSS px: the gap a #fragment
+	// jump keeps above an element that names it. Not inherited.
+	ScrollMarginTop float64
+	// ScrollPaddingTop is CSS scroll-padding-top in CSS px. Only the root
+	// scroll container (html, else body) uses it: the parser copies it into
+	// webDocument.ScrollPaddingTop. Not inherited.
+	ScrollPaddingTop float64
+	// Anchor and AnchorGap name the element id (or <a name>) whose content
+	// this text belongs to and the CSS-px scroll-margin-top an anchor jump to
+	// it keeps. Inherited by the element's content, like Href, so the first
+	// line drawn for the element names its row; a nested id replaces both.
+	Anchor    string
+	AnchorGap float64
 	// PointerEventsNone is `pointer-events: none`: the element and the text it
 	// draws are not tap targets. It is inherited, so an overlay that switches
 	// it on hides its whole subtree from hit testing, while `auto` on a
@@ -1469,6 +1482,11 @@ type webDocument struct {
 	// the one gradient that covers the whole panel, so it is painted too.
 	PaperGradient    webGradient
 	HasPaperGradient bool
+	// ScrollPaddingTop is the viewport's scroll-padding-top in CSS px from the
+	// root element (html, or body when html sets none). Anchor jumps add it to
+	// the target's scroll-margin-top, so a sticky or fixed header does not
+	// cover the heading a #section link names.
+	ScrollPaddingTop float64
 	Text             sdl.Color
 
 	// Images holds the fetched bytes of every <img> in the document, keyed by
@@ -1657,6 +1675,10 @@ type webRunPos struct {
 	// Href is set when this run is part of a link, so the browser can outline
 	// and follow it without re-parsing the page.
 	Href string
+	// Anchor is the element id (or <a name>) this run draws inside, and
+	// AnchorGap the CSS-px scroll-margin-top the jump to it keeps.
+	Anchor    string
+	AnchorGap float64
 	// ClickNode is the script-built button this run belongs to: the DOM node
 	// id the script pass marked (data-jh-node), or 0. A tap on the run runs
 	// the page's click handler (webclick.go).
@@ -1943,6 +1965,9 @@ type webLayout struct {
 	// order. Their normal rows remain in Rows for flow and for the
 	// top-of-page rendering.
 	Stickies []webFloat
+	// Anchors is the page's fragment targets, keyed by element id (or <a
+	// name>): the row its first line sits on and the gap a jump keeps.
+	Anchors map[string]webAnchor
 	// Images are the reader's <img> boxes, in layout-local coordinates like
 	// Rects. They draw after the icon rects and before the text rows.
 	Images []webImagePos
@@ -1972,6 +1997,66 @@ type webLayout struct {
 	// painted as a box around several blocks: the container pass draws these
 	// instead of the cell's own four borders (webpage_table.go).
 	boxEdges map[int][4]webTableBorderEdge
+}
+
+// webAnchor is one in-page fragment target in the finished layout: the row its
+// first line sits on, and the gap (CSS px) an anchor jump keeps above it —
+// the element's scroll-margin-top plus the page's scroll-padding-top.
+type webAnchor struct {
+	Row int32
+	Gap float64
+}
+
+// collectWebAnchors indexes every id (or <a name>) that reached a laid-out
+// run. The first run carrying an anchor names its row; later runs of the same
+// element do not move it.
+func collectWebAnchors(d *webDocument, layout *webLayout) {
+	layout.Anchors = nil
+	if layout == nil || len(layout.Rows) == 0 {
+		return
+	}
+	pad := 0.0
+	if d != nil {
+		pad = d.ScrollPaddingTop
+	}
+	anchors := make(map[string]webAnchor, 16)
+	for ri := range layout.Rows {
+		for _, run := range layout.Rows[ri].Runs {
+			if run.Anchor == "" {
+				continue
+			}
+			if _, seen := anchors[run.Anchor]; seen {
+				continue
+			}
+			anchors[run.Anchor] = webAnchor{Row: int32(ri), Gap: run.AnchorGap + pad}
+		}
+	}
+	layout.Anchors = anchors
+}
+
+// webAnchorRow returns the row to scroll to so the element an anchor names
+// lands below the page's sticky header: its row moves up by scroll-margin-top
+// plus scroll-padding-top, converted from CSS px with the layout's text scale
+// and row height. Clamped to the page's first row; a missing anchor reports
+// false.
+func webAnchorRow(layout *webLayout, anchor string) (int32, bool) {
+	if layout == nil || layout.RowH <= 0 {
+		return 0, false
+	}
+	a, ok := layout.Anchors[anchor]
+	if !ok {
+		return 0, false
+	}
+	row := a.Row
+	if a.Gap > 0 && layout.BaseSize > 0 {
+		px := a.Gap * layout.BaseSize / 16
+		rows := int32(math.Ceil(px / float64(layout.RowH)))
+		row -= rows
+	}
+	if row < 0 {
+		row = 0
+	}
+	return row, true
 }
 
 // webFlowInsertion is the paint one flow stacking context adds at a point of
@@ -2082,7 +2167,7 @@ type webHiddenField struct {
 // the page was parsed into. Display turns that state into the text the reader
 // paints, so a re-layout is all it takes to show the change.
 type webControl struct {
-	Kind        string // "text", "textarea", "select", "check", "radio" or "submit"
+	Kind        string // "text", "textarea", "select", "range", "color", "check", "radio", "submit", "reset" or "file"
 	Name        string // the field's name, used in the submitted query
 	Label       string // <button> text; its submitted value is a separate attribute
 	Placeholder string
@@ -2095,6 +2180,23 @@ type webControl struct {
 	// ("English" shown, "en" sent). Empty entries fall back to the label.
 	OptionValues []string
 	Choice       int
+	// RangeMin, RangeMax, RangeStep and RangeValue are an <input type=range>
+	// slider's bounds and its current number. A range steps in place like a
+	// select; Value holds the same number as text, which is what the form sends.
+	RangeMin   float64
+	RangeMax   float64
+	RangeStep  float64
+	RangeValue float64
+	// RangeDefault is the value webRangeSetup snapped the markup's value to,
+	// so a form reset returns the slider where it started.
+	RangeDefault float64
+	// DefaultValue, DefaultChecked and DefaultChoice are the starting state
+	// the markup gave the control. A reset button restores them: text and
+	// colour values, the checkbox or radio tick, the chosen option, and the
+	// range's own RangeDefault.
+	DefaultValue   string
+	DefaultChecked bool
+	DefaultChoice  int
 	// Checked is a checkbox or radio button's state. It starts at the markup's
 	// own checked attribute, so a page that ships a preselected option keeps it.
 	Checked bool
@@ -2162,6 +2264,16 @@ func (c *webControl) Display() string {
 			}
 		}
 		return " Choose ▼ "
+	case "range":
+		if v := strings.TrimSpace(c.Value); v != "" {
+			return " " + v + " ▼ "
+		}
+		return " 0 ▼ "
+	case "color":
+		if v := strings.TrimSpace(c.Value); v != "" {
+			return " " + v + " ▼ "
+		}
+		return " #000000 ▼ "
 	case "check":
 		// The box glyphs are the ones Inter actually carries: the ballot box
 		// (U+2610) and the circled dot (U+25C9) are not in the font, and the
@@ -2184,7 +2296,7 @@ func (c *webControl) Display() string {
 			return " [-] "
 		}
 		return " [+] "
-	case "submit":
+	case "submit", "reset":
 		label := strings.TrimSpace(c.Label)
 		if label == "" {
 			label = strings.TrimSpace(c.Value)
@@ -2195,7 +2307,11 @@ func (c *webControl) Display() string {
 				// box is the page's own size for it.
 				return ""
 			}
-			label = "Submit"
+			if c.Kind == "reset" {
+				label = "Reset"
+			} else {
+				label = "Submit"
+			}
 		}
 		return " " + label + " "
 	}
@@ -3992,7 +4108,9 @@ var webSupportedProperties = map[string]bool{
 	"row-gap": true, "text-align": true, "text-indent": true,
 	"text-transform": true, "visibility": true, "white-space": true,
 	"pointer-events": true,
-	"width":          true, "z-index": true, "table-layout": true,
+	"scroll-margin":  true, "scroll-margin-top": true, "scroll-margin-block-start": true,
+	"scroll-padding": true, "scroll-padding-top": true, "scroll-padding-block-start": true,
+	"width": true, "z-index": true, "table-layout": true,
 	// Logical sizing is the physical size on this horizontal, left-to-right
 	// axis (see applyWebLayoutDecls), so an @supports test names it as written.
 	"inline-size": true, "block-size": true,
@@ -5367,6 +5485,7 @@ func (ctx *webCQContext) resolve(current webStyle, cw, ch float64) webStyle {
 	webResolvePercentageHeights(&st, decls, ctx.parentHeight)
 	st.Href, st.Link, st.Hidden, st.Control = current.Href, current.Link, current.Hidden, current.Control
 	st.ClickNode = current.ClickNode
+	st.Anchor, st.AnchorGap, st.ScrollPaddingTop = current.Anchor, current.AnchorGap, current.ScrollPaddingTop
 	// Facts computeStyle settled beyond the declarations (the inherited
 	// baseline shift, `inherit` on weight, slant and alignment) do not depend
 	// on the container's size.
@@ -11013,6 +11132,32 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 		*edge.val = webLength(v, st.FontPx)
 		*edge.flag = true
 	}
+	// scroll-margin and scroll-padding set the gap an in-page #fragment jump
+	// keeps (webAnchorRow). scroll-padding belongs to the scroll container, so
+	// only the root element's value reaches the document; scroll-margin stays
+	// on the target element and rides its style down to the anchor run.
+	if v, ok := decls["scroll-margin"]; ok {
+		if fields := webCSSSpaceFields(v); len(fields) > 0 {
+			st.ScrollMarginTop = webLength(fields[0], st.FontPx)
+		}
+	}
+	if v, ok := decls["scroll-margin-block-start"]; ok {
+		st.ScrollMarginTop = webLength(v, st.FontPx)
+	}
+	if v, ok := decls["scroll-margin-top"]; ok {
+		st.ScrollMarginTop = webLength(v, st.FontPx)
+	}
+	if v, ok := decls["scroll-padding"]; ok {
+		if fields := webCSSSpaceFields(v); len(fields) > 0 {
+			st.ScrollPaddingTop = webLength(fields[0], st.FontPx)
+		}
+	}
+	if v, ok := decls["scroll-padding-block-start"]; ok {
+		st.ScrollPaddingTop = webLength(v, st.FontPx)
+	}
+	if v, ok := decls["scroll-padding-top"]; ok {
+		st.ScrollPaddingTop = webLength(v, st.FontPx)
+	}
 }
 
 // webCSSSpaceFields splits a value on top-level whitespace only. A length
@@ -13529,7 +13674,7 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			// read as a submit button so the form has a button to press.
 			kind = siteAppButtonType(p.doc.URL, kind, attrs)
 		}
-		if kind == "" || kind == "submit" {
+		if kind == "" || kind == "submit" || kind == "reset" {
 			p.beginFlexLeaf(style)
 			p.startButton(attrs, style)
 			if selfClose {
@@ -14593,6 +14738,7 @@ func webResetElementStyle(st *webStyle) {
 	st.ZSet = false
 	st.Top, st.Right, st.Bottom, st.Left = 0, 0, 0, 0
 	st.HasTop, st.HasRight, st.HasBottom, st.HasLeft = false, false, false, false
+	st.ScrollMarginTop, st.ScrollPaddingTop = 0, 0
 	st.Content = ""
 	st.CounterReset, st.CounterIncrement, st.CounterSet = "", "", ""
 	// text-shadow inherits, as in CSS: a hero's shadowed heading keeps the
@@ -15267,6 +15413,23 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 			}
 			p.doc.DownloadLinks[st.Href] = htmlAttrValue(htmlTagAttribute(attrs, "download"))
 		}
+	}
+	// An element id, or an old <a name>, is a fragment target. Its content
+	// inherits the anchor and the scroll-margin-top its jump keeps, so the
+	// first line the element draws names its layout row; a nested id starts a
+	// target of its own. The root element's scroll-padding-top is the page's
+	// own gap (body stands in when html sets none).
+	if id := strings.TrimSpace(htmlstd.UnescapeString(el.id)); id != "" {
+		st.Anchor, st.AnchorGap = id, st.ScrollMarginTop
+	} else if el.tag == "a" {
+		if name := strings.TrimSpace(htmlstd.UnescapeString(htmlAttrValue(htmlTagAttribute(attrs, "name")))); name != "" {
+			st.Anchor, st.AnchorGap = name, st.ScrollMarginTop
+		}
+	}
+	if el.tag == "html" {
+		p.doc.ScrollPaddingTop = st.ScrollPaddingTop
+	} else if el.tag == "body" && p.doc.ScrollPaddingTop == 0 {
+		p.doc.ScrollPaddingTop = st.ScrollPaddingTop
 	}
 	// A script-built button (a role=button div, an element with an onclick
 	// handler or a tabindex): the script pass marked it with the DOM node id
@@ -16138,11 +16301,11 @@ func (p *webParser) addBreak() {
 
 // addControlFromInput turns an <input> into a run the reader draws and the
 // browser can fill. A text-ish field shows its value, or its placeholder as a
-// prompt, inside a field box; a tick box shows a drawn box; a submit shows its
-// label as the button it is; a file field shows the chosen file's name (or
-// asks for one). Hidden inputs and the types the reader cannot do anything
-// with (colour wells, sliders) are still skipped, the way every <input> was
-// when they were all void tags.
+// prompt, inside a field box; a tick box shows a drawn box; a submit or reset
+// shows its label as the button it is; a range or colour well shows its value
+// with ▼ and steps in place; a file field shows the chosen file's name (or asks
+// for one). Hidden inputs are not drawn but still travel with the form, and an
+// input type the reader has no control for is skipped like any other void tag.
 func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 	kind := strings.ToLower(strings.TrimSpace(htmlTagAttribute(attrs, "type")))
 	if kind == "" {
@@ -16170,6 +16333,13 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 			p.formHidden[p.form.ID] = append(p.formHidden[p.form.ID], webHiddenField{Name: name, Value: value})
 		}
 		return
+	case "reset":
+		// A reset button draws like a submit button but only restores the
+		// form's controls; it never sends the form.
+		ctrl := &webControl{Kind: "reset", Name: name, Value: value, Form: p.form}
+		p.noteControlID(id, ctrl)
+		p.emitControl(ctrl, style, true)
+		return
 	case "checkbox", "radio":
 		// The box is its own run; the label is the text beside it in the
 		// markup, which keeps drawing as normal body text.
@@ -16177,7 +16347,7 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 		if kind == "radio" {
 			ctrlKind = "radio"
 		}
-		ctrl := &webControl{Kind: ctrlKind, Name: name, Value: value, Checked: checked, Form: p.form}
+		ctrl := &webControl{Kind: ctrlKind, Name: name, Value: value, Checked: checked, DefaultChecked: checked, Form: p.form}
 		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, false)
 		return
@@ -16186,13 +16356,31 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 			p.form.Field = name
 		}
 		ctrl := &webControl{
-			Kind:        "text",
-			Name:        name,
-			Placeholder: placeholder,
-			Value:       value,
-			Secret:      kind == "password",
-			Form:        p.form,
+			Kind:         "text",
+			Name:         name,
+			Placeholder:  placeholder,
+			Value:        value,
+			DefaultValue: value,
+			Secret:       kind == "password",
+			Form:         p.form,
 		}
+		p.noteControlID(id, ctrl)
+		p.emitControl(ctrl, style, true)
+		return
+	case "range":
+		// A slider is stepped in place like a select: the handheld has no
+		// drag gesture, so each press moves one step and wraps at the end.
+		ctrl := &webControl{Kind: "range", Name: name, Form: p.form}
+		webRangeSetup(ctrl, attrs, value)
+		p.noteControlID(id, ctrl)
+		p.emitControl(ctrl, style, true)
+		return
+	case "color":
+		// A colour well is stepped in place through the reader's palette: the
+		// handheld has no native picker, so each press moves to the next basic
+		// colour and wraps at the end.
+		ctrl := &webControl{Kind: "color", Name: name, Form: p.form}
+		webColorSetup(ctrl, value)
 		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
@@ -16203,6 +16391,194 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
+	}
+}
+
+// webRangeSetup reads an <input type=range>'s min, max, step and value
+// attributes. A missing or invalid bound falls back to the HTML defaults
+// (0 to 100, step 1); the starting value defaults to the middle of the range.
+// The value is clamped to the bounds and snapped to a step from the minimum,
+// as a browser does.
+func webRangeSetup(ctrl *webControl, attrs, value string) {
+	if ctrl == nil {
+		return
+	}
+	minV, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "min")))
+	if !ok {
+		minV = 0
+	}
+	maxV, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "max")))
+	if !ok {
+		maxV = 100
+	}
+	if maxV < minV {
+		maxV = minV
+	}
+	step, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "step")))
+	if !ok || step <= 0 {
+		step = 1
+	}
+	cur := minV + (maxV-minV)/2
+	if v, ok := webRangeNumber(value); ok {
+		cur = v
+	}
+	ctrl.RangeMin, ctrl.RangeMax, ctrl.RangeStep = minV, maxV, step
+	ctrl.RangeValue = webRangeSnap(cur, minV, maxV, step)
+	ctrl.RangeDefault = ctrl.RangeValue
+	ctrl.Value = webRangeFormat(ctrl.RangeValue)
+}
+
+func webRangeNumber(raw string) (float64, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+func webRangeSnap(v, minV, maxV, step float64) float64 {
+	if maxV < minV {
+		maxV = minV
+	}
+	if step <= 0 {
+		step = 1
+	}
+	if v < minV {
+		v = minV
+	}
+	if v > maxV {
+		v = maxV
+	}
+	out := minV + math.Round((v-minV)/step)*step
+	if out > maxV {
+		out = minV + math.Floor((maxV-minV)/step)*step
+	}
+	if out < minV {
+		out = minV
+	}
+	return math.Round(out*1e6) / 1e6
+}
+
+func webRangeFormat(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// StepRange moves a range control to its next step in place, wrapping back to
+// the minimum after the maximum, the way a select wraps to its first option.
+// It updates Value, which is what the form submits.
+func (c *webControl) StepRange() {
+	if c == nil || c.Kind != "range" || c.RangeMax <= c.RangeMin {
+		return
+	}
+	step := c.RangeStep
+	if step <= 0 {
+		step = 1
+	}
+	next := webRangeSnap(c.RangeValue+step, c.RangeMin, c.RangeMax, step)
+	if next <= c.RangeValue+1e-9 {
+		// Past the last step (or a step wider than the range, which snaps to
+		// the minimum): wrap back to the minimum.
+		next = c.RangeMin
+	}
+	c.RangeValue = next
+	c.Value = webRangeFormat(next)
+}
+
+// webColorPalette is the set of colours <input type=color> steps through in
+// the reader: the sixteen basic HTML colours. A handheld has no native colour
+// picker, so the control steps through this list in place like a select.
+var webColorPalette = [...]string{
+	"#000000", "#c0c0c0", "#808080", "#ffffff",
+	"#800000", "#ff0000", "#800080", "#ff00ff",
+	"#008000", "#00ff00", "#808000", "#ffff00",
+	"#000080", "#0000ff", "#008080", "#00ffff",
+}
+
+// webColorValue normalises an <input type=color> value: a simple colour is
+// #rrggbb, and anything else falls back to black as a browser does. The hex
+// digits are lower case, which is the form the control submits.
+func webColorValue(raw string) string {
+	v := strings.TrimSpace(raw)
+	if len(v) == 7 && v[0] == '#' {
+		valid := true
+		for i := 1; i < len(v); i++ {
+			c := v[i]
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return asciiLower(v)
+		}
+	}
+	return "#000000"
+}
+
+// webColorSetup reads an <input type=color>'s value attribute and keeps it as
+// both the current and the default value.
+func webColorSetup(ctrl *webControl, value string) {
+	if ctrl == nil {
+		return
+	}
+	ctrl.Value = webColorValue(value)
+	ctrl.DefaultValue = ctrl.Value
+}
+
+// StepColor moves a colour control to the next colour of the reader's palette,
+// wrapping from the last back to the first. A value outside the palette starts
+// the walk at the first entry.
+func (c *webControl) StepColor() {
+	if c == nil || c.Kind != "color" {
+		return
+	}
+	cur := webColorValue(c.Value)
+	next := webColorPalette[0]
+	for i, col := range webColorPalette {
+		if col == cur {
+			next = webColorPalette[(i+1)%len(webColorPalette)]
+			break
+		}
+	}
+	c.Value = next
+}
+
+// resetWebForm restores every control of the same form to the state its markup
+// gave it, as a form's reset button does. The form must have an ID: a reset
+// button outside a form does nothing.
+func resetWebForm(reset *webControl, controls []*webControl) bool {
+	if reset == nil || reset.Kind != "reset" || reset.Form.ID == 0 {
+		return false
+	}
+	for _, c := range controls {
+		if c != nil && c.Form.ID == reset.Form.ID {
+			c.reset()
+		}
+	}
+	return true
+}
+
+// reset puts a control back to its markup state: typed text, the chosen
+// option, the slider number, the colour and the tick box's tick. Buttons keep
+// their state; a file field goes back to no file chosen.
+func (c *webControl) reset() {
+	if c == nil {
+		return
+	}
+	switch c.Kind {
+	case "text", "textarea", "file", "color":
+		c.Value = c.DefaultValue
+	case "select":
+		c.Choice = c.DefaultChoice
+	case "range":
+		c.RangeValue = c.RangeDefault
+		c.Value = webRangeFormat(c.RangeDefault)
+	case "check", "radio":
+		c.Checked = c.DefaultChecked
 	}
 }
 
@@ -16279,7 +16655,7 @@ func (p *webParser) emitControl(ctrl *webControl, style webStyle, boxed bool) {
 	}
 	st.Control = ctrl
 	ctrl.Width, ctrl.WidthPct, ctrl.Height = style.Width, style.WidthPct, style.Height
-	button := boxed && ctrl.Kind == "submit"
+	button := boxed && (ctrl.Kind == "submit" || ctrl.Kind == "reset")
 	if button {
 		// A submit button is an inline-block box with its padding, border and
 		// radius (webpage_inlinebox.go).
@@ -16417,8 +16793,12 @@ func (p *webParser) startButton(attrs string, style webStyle) {
 	if p.buttonCtrl != nil {
 		p.endButton()
 	}
+	kind := "submit"
+	if strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "type")), "reset") {
+		kind = "reset"
+	}
 	p.buttonCtrl = &webControl{
-		Kind: "submit", Name: htmlAttrValue(htmlTagAttribute(attrs, "name")),
+		Kind: kind, Name: htmlAttrValue(htmlTagAttribute(attrs, "name")),
 		Value: htmlAttrValue(htmlTagAttribute(attrs, "value")), Form: p.form,
 	}
 	p.noteControlID(htmlAttrValue(htmlTagAttribute(attrs, "id")), p.buttonCtrl)
@@ -16488,6 +16868,7 @@ func (p *webParser) endTextarea() {
 	if value != "" {
 		ctrl.Value = value
 	}
+	ctrl.DefaultValue = ctrl.Value
 	if ctrl.Name != "" && p.form.Field == "" {
 		p.form.Field = ctrl.Name
 	}
@@ -16564,6 +16945,7 @@ func (p *webParser) endSelect() {
 	if ctrl.Choice < 0 || ctrl.Choice >= len(ctrl.Options) {
 		ctrl.Choice = 0
 	}
+	ctrl.DefaultChoice = ctrl.Choice
 	if ctrl.Name != "" && p.form.Field == "" {
 		p.form.Field = ctrl.Name
 	}
@@ -17076,6 +17458,10 @@ func (d *webDocument) computeLayoutAt(config *Config, elem Element, width int32,
 	// Surfaces paint by z-index and then in tree order, so a section's
 	// background no longer covers the code block inside it (webpage_layers.go).
 	webSortPaintOrder(layout)
+	// Fragment targets: the first run of each id (or <a name>) names its row,
+	// and the jump's gap is its scroll-margin-top plus the root's
+	// scroll-padding-top (see webAnchorRow).
+	collectWebAnchors(d, layout)
 	// Sticky elements are copied whole from the finished page, surfaces
 	// included, into the bars the painter pins.
 	webCollectStickies(d, layout, &webLayouter{doc: d, layout: layout, rowH: rowH, baseSize: baseSize, page: true})
@@ -20272,6 +20658,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						TextClipX:           padX + indent,
 						TextClipW:           blockW,
 						Href:                run.Style.Href,
+						Anchor:              run.Style.Anchor,
+						AnchorGap:           run.Style.AnchorGap,
 						ClickNode:           run.Style.ClickNode,
 						HasBg:               run.Style.HasBg && (!block.HasBg || boxW > 0 || run.Style.Background != block.Background),
 						Bg:                  run.Style.Background,
@@ -20867,12 +21255,16 @@ func collectWebImageLinks(layout *webLayout, seen map[string]bool) []webLinkHit 
 }
 
 // webHrefFollowable reports whether an anchor target is worth a cursor stop:
-// http, https or a relative path. In-page anchors and non-web schemes
-// (javascript:, mailto:, data:, file:) are not pages the browser can open.
+// http, https, a relative path or an in-page #fragment. Non-web schemes
+// (javascript:, mailto:, data:, file:) are not pages the browser can open, and
+// a bare "#" names nothing.
 func webHrefFollowable(href string) bool {
 	trimmed := strings.TrimSpace(href)
-	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+	if trimmed == "" || trimmed == "#" {
 		return false
+	}
+	if strings.HasPrefix(trimmed, "#") {
+		return true
 	}
 	if i := strings.IndexByte(trimmed, ':'); i > 0 {
 		// A colon after a slash is part of a path, not a scheme.

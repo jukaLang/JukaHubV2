@@ -263,6 +263,13 @@ gap, not a silent promise.
   bottom inset, centred by `margin: auto`, or at their static place — and stay
   there while the page scrolls under them; their links and fields are tapped
   where they are drawn.
+- Section links: an in-page `#fragment` link, or a page loaded with a
+  `#fragment` in its address, scrolls the view to the element with that `id`
+  (or `<a name>`). The jump moves the element up by its `scroll-margin-top`
+  plus the root element's `scroll-padding-top` (with the first value of the
+  `scroll-margin`/`scroll-padding` shorthands and the `-block-start` forms,
+  lengths in px/em/rem), so a sticky or fixed header does not cover it. A
+  fragment with no matching element leaves the view where it is.
 - Stacking: the page paints as CSS stacks it — layers with a negative
   z-index, the flow's surfaces in tree order (a box's own background under the
   boxes and pictures nested in it, and around its pictures: a card's surface

@@ -897,7 +897,7 @@ func extractBrowserLinks(source string, base *url.URL) []browserLink {
 			pos = end + 1
 		}
 		href = strings.TrimSpace(htmlstd.UnescapeString(href))
-		if href == "" || strings.HasPrefix(href, "#") {
+		if href == "" || href == "#" {
 			continue
 		}
 		// Telegram app links (tg: resolve/join) stay in the list so the browser
@@ -939,10 +939,8 @@ func extractBrowserLinks(source string, base *url.URL) []browserLink {
 			}
 			parsed = unwrapped
 		}
-		// A YouTube link keeps its #t= start time (browser_youtube.go).
-		if _, video := brwYouTubeVideo(parsed.String()); !video {
-			parsed.Fragment = ""
-		}
+		// Fragments stay: an in-page #section jumps on the page it names, and
+		// a cross-page one scrolls there once its layout is ready.
 		address := parsed.String()
 		if seen[address] {
 			continue
@@ -1151,6 +1149,11 @@ func browserLinkPanelActivate(config *Config) {
 		return
 	}
 	closeBrowserLinkPanel()
+	// An in-page section link scrolls in place instead of fetching the page
+	// again (browserFollowLink does the same for a link picked on the page).
+	if browserJumpFragment(config, elem, link.URL, link.URL) {
+		return
+	}
 	// A YouTube video plays in Media (browser_youtube.go).
 	if brwOpenYouTubeLink(config, link.URL, link.Text) {
 		return
@@ -1594,7 +1597,7 @@ func browserStepPageLinkRow(config *Config, elem Element, dir int) bool {
 // javascript: or file: href in a page cannot be followed from the pad.
 func browserResolveLink(baseURL, href string) (string, bool) {
 	href = strings.TrimSpace(href)
-	if href == "" || strings.HasPrefix(href, "#") {
+	if href == "" || href == "#" {
 		return "", false
 	}
 	base, err := url.Parse(baseURL)
@@ -1626,12 +1629,99 @@ func browserResolveLink(baseURL, href string) (string, bool) {
 			target = unwrapped
 		}
 	}
-	// A YouTube link keeps its #t= start time (browser_youtube.go); any other
-	// fragment only names a place in a page the reader lays out itself.
-	if _, video := brwYouTubeVideo(target.String()); !video {
-		target.Fragment = ""
-	}
+	// Fragments are kept: a same-page #section jumps in place
+	// (browserJumpFragment), and a cross-page one scrolls to the named element
+	// once the page is laid out (browserscroll.go). A YouTube #t= start time
+	// is read by the player.
 	return target.String(), true
+}
+
+// browserURLFragment returns the decoded fragment of an address, without the
+// leading '#', or "".
+func browserURLFragment(address string) string {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil {
+		return ""
+	}
+	return u.Fragment
+}
+
+// browserJumpFragment jumps within the page on screen to the element a
+// fragment link names. It reports whether the link targeted this same page
+// (href="#history" or the page's own URL with a fragment), so the caller does
+// not navigate. The target row moves up by the element's scroll-margin-top and
+// the page's scroll-padding-top, so a sticky header does not cover it.
+func browserJumpFragment(config *Config, elem Element, href, target string) bool {
+	if config == nil {
+		return false
+	}
+	base := textBrowserAddress(config)
+	if doc := browserDocumentFor(elem.Variable); doc != nil && strings.TrimSpace(doc.URL) != "" {
+		base = doc.URL
+	}
+	bu, err := url.Parse(strings.TrimSpace(base))
+	if err != nil {
+		return false
+	}
+	href = strings.TrimSpace(href)
+	frag := ""
+	if strings.HasPrefix(href, "#") {
+		frag = strings.TrimPrefix(href, "#")
+	} else {
+		tu, err := url.Parse(strings.TrimSpace(target))
+		if err != nil || tu.Fragment == "" {
+			return false
+		}
+		if !strings.EqualFold(tu.Host, bu.Host) || tu.EscapedPath() != bu.EscapedPath() || tu.RawQuery != bu.RawQuery {
+			return false
+		}
+		frag = tu.Fragment
+	}
+	if decoded, err := url.PathUnescape(frag); err == nil {
+		frag = decoded
+	}
+	bu.Fragment, bu.RawFragment = "", ""
+	if frag == "" {
+		// A bare "#" goes back to the top of the page.
+		textBrowserScrollY = 0
+		textBrowserScrollVelocity, textBrowserScrollCooldown = 0, 0
+		browserRecordFragmentURL(config, bu, frag)
+		return true
+	}
+	layout := browserPageLayout(config, elem)
+	if row, ok := webAnchorRow(layout, frag); ok {
+		max := browserScrollMax(elem, layout)
+		if row > max {
+			row = max
+		}
+		if row < 0 {
+			row = 0
+		}
+		textBrowserScrollY = row
+		textBrowserScrollVelocity = 0
+		textBrowserScrollCooldown = 0
+	}
+	// A missing id leaves the view where it is, as a browser does, but the
+	// address still names the fragment the reader asked for.
+	browserRecordFragmentURL(config, bu, frag)
+	return true
+}
+
+// browserRecordFragmentURL writes the page's address with its new fragment to
+// the address bar and the history stack, so Back returns to the section the
+// reader came from.
+func browserRecordFragmentURL(config *Config, base *url.URL, frag string) {
+	if config == nil || base == nil {
+		return
+	}
+	u := *base
+	u.Fragment = frag
+	address := u.String()
+	if config.Variables.Custom == nil {
+		config.Variables.Custom = map[string]interface{}{}
+	}
+	config.Variables.Custom[textBrowserURLVariable] = address
+	browserRecordURL(address)
 }
 
 // browserOpenFocusedPageLink follows the link under the cursor. It reports
@@ -1675,6 +1765,12 @@ func browserOpenFocusedPageLink(config *Config, elem Element) bool {
 // before a page opens, as the tap path always did.
 func browserFollowLink(config *Config, elem Element, hit webLinkHit, target string, tap bool) {
 	browserLinkCursor = browserLinkCursorState{}
+	if browserJumpFragment(config, elem, hit.Href, target) {
+		if tap {
+			PlayActivateSound()
+		}
+		return
+	}
 	if hit.Video {
 		// A play card is activated, not navigated: the URL streams through
 		// yt-dlp inside the embedded player, exactly like a search result —
@@ -1810,6 +1906,28 @@ func browserActivatePageControl(renderer *sdl.Renderer, config *Config, elem Ele
 			ctrl.Choice = (ctrl.Choice + 1) % n
 		} else if n == 0 {
 			showToast("This list has no choices", ToastInfo())
+			return
+		}
+		browserRefreshFormState(elem)
+		PlayActivateSound()
+		return
+	case "range":
+		if ctrl.RangeMax <= ctrl.RangeMin {
+			showToast("This slider has no range", ToastInfo())
+			return
+		}
+		ctrl.StepRange()
+		browserRefreshFormState(elem)
+		PlayActivateSound()
+		return
+	case "color":
+		ctrl.StepColor()
+		browserRefreshFormState(elem)
+		PlayActivateSound()
+		return
+	case "reset":
+		if !resetWebForm(ctrl, browserFormControls(elem)) {
+			showToast("This button has no form to reset", ToastInfo())
 			return
 		}
 		browserRefreshFormState(elem)
@@ -2084,7 +2202,7 @@ func browserSubmitFormValues(config *Config, elem Element, ctrl *webControl, typ
 			} else if v := strings.TrimSpace(other.Value); v != "" {
 				values.Set(name, v)
 			}
-		case "select":
+		case "select", "range", "color":
 			values.Set(name, other.submitValue())
 		case "check", "radio":
 			if other.Checked {
@@ -2291,10 +2409,17 @@ func browserFormNavigation(form webForm, base string, values url.Values) (browse
 	return nav, nil
 }
 
-// submitValue is the value a select sends: the chosen option's own value when
-// the markup gave one, otherwise its label.
+// submitValue is the value a select, range or colour control sends: for a
+// select the chosen option's own value when the markup gave one, otherwise its
+// label; for a range the number it is set to; for a colour the #rrggbb text.
 func (c *webControl) submitValue() string {
-	if c == nil || c.Choice < 0 || c.Choice >= len(c.Options) {
+	if c == nil {
+		return ""
+	}
+	if c.Kind == "range" || c.Kind == "color" {
+		return strings.TrimSpace(c.Value)
+	}
+	if c.Choice < 0 || c.Choice >= len(c.Options) {
 		return ""
 	}
 	if c.Choice < len(c.OptionValues) {

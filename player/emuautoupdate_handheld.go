@@ -6,11 +6,13 @@ package main
 // Juka, 2026-11-26: "Make sure all emulators get auto updated....make sure all
 // emulators listed can run on Trimui Smart pro". The pass already brought the
 // libretro cores forward, and JukaHub's PPSSPP, a RetroArch JukaHub installed,
-// hakuX and PortMaster (each registered by its own file). Four emulators
+// hakuX and PortMaster (each registered by its own file). Five emulators
 // JukaHub sets up on the handheld moved only on a press: Dolphin for GameCube
 // and Wii and ARMSX2 for PlayStation 2 — the cores' pass leaves both to their
 // own setups (dolphinManagesCore, ps2ManagesCore), since the buildbot's builds
-// of them do not load here as they are — the Godot port, and FreeJ2ME-Plus,
+// of them do not load here as they are — Dolphin Rt:Core for GameCube on the
+// A133P models (its release asset's digest is checked, so a rebuilt asset
+// under the same version is installed too), the Godot port, and FreeJ2ME-Plus,
 // the J2ME core and jar pair. Each now registers an emuRuntimeUpdater that runs
 // the install its press runs, under the same Emulator updates setting and at
 // the same quiet moment as everything else:
@@ -28,6 +30,12 @@ package main
 //     folder, for a build that does not carry it). A stable release is taken
 //     as soon as it is out, a nightly a week after the release in use at the
 //     earliest (each one is a download of tens of megabytes at least).
+//   - Dolphin Rt:Core: JukaHub's own `dolphin-rtcore-k-aarch64` release
+//     (`Dolphin-RtCore-K_trimui-aarch64.tar.gz`) when the asset's SHA-256
+//     differs from the digest recorded in the installed kit's marker, so a
+//     rebuilt asset (a new EGL shim, for example) reaches existing installs
+//     without a manual reinstall. dolphinRTInstall keeps the old kit's memory
+//     cards and userdata.
 //   - The Godot port: the standalone port's repository, when its newest commit
 //     is newer than the install; godot-port.json records the commit an install
 //     came from (Commit; an install from before carries none, and its time
@@ -39,7 +47,7 @@ package main
 // Only what JukaHub set up and nobody changed since is replaced: a Dolphin or
 // ARMSX2 core copied in by hand, a Godot port put on the card some other way, a
 // FreeJ2ME pair from elsewhere keep their own way of updating (a press on their
-// tile still updates them). The Emulators page's Update (L1) runs the same four
+// tile still updates them). The Emulators page's Update (L1) runs the same five
 // after the cores, hakuX and PPSSPP, without the week's wait
 // (emuHandheldUpdateRun).
 
@@ -67,7 +75,7 @@ const (
 
 // emuHandheldKeys are the updaters this file registers, in the order the
 // Emulators page's Update runs them.
-var emuHandheldKeys = []string{"dolphin", "armsx2", "godot", "j2me"}
+var emuHandheldKeys = []string{"dolphin", "dolphinrt", "armsx2", "godot", "j2me"}
 
 // emuHandheldKey reports one of them (emuAutoUpdateCovers names them apart
 // from the runtimes).
@@ -89,6 +97,15 @@ func init() {
 		InUse:     dolphinAutoInUse,
 		Check:     dolphinAutoCheck,
 		Install:   dolphinAutoInstall,
+	})
+	registerEmuRuntimeUpdater(emuRuntimeUpdater{
+		Key:       "dolphinrt",
+		Title:     dolphinRTName,
+		Supported: dolphinRTAutoSupported,
+		Installed: func() bool { return emuHandheldQuietFirst("dolphinrt") && dolphinRTAutoInstalled() },
+		InUse:     dolphinRTAutoInUse,
+		Check:     dolphinRTAutoCheck,
+		Install:   dolphinRTAutoInstall,
 	})
 	registerEmuRuntimeUpdater(emuRuntimeUpdater{
 		Key:       "armsx2",
@@ -138,6 +155,8 @@ func emuHandheldOwnInstalled(key string) bool {
 	switch key {
 	case "dolphin":
 		return dolphinAutoInstalled()
+	case "dolphinrt":
+		return dolphinRTAutoInstalled()
 	case "armsx2":
 		return ps2AutoInstalled()
 	case "godot":
@@ -266,6 +285,83 @@ func dolphinAutoInstall(ctx context.Context, _ *http.Client, progress func(strin
 		return errEmuUpdaterCurrent
 	}
 	logInfo("emulators", "Dolphin: the Emulator updates pass installed %s", got)
+	return nil
+}
+
+// ── Dolphin Rt:Core (GameCube on the A133P models) ───────────────────────────
+
+// dolphinRTAutoSupported is the handheld where Dolphin Rt:Core runs GameCube
+// games (dolphinRTSoC).
+func dolphinRTAutoSupported() bool {
+	return dolphinRTSoC() != ""
+}
+
+// dolphinRTAutoInstalled is the updater's Installed: a complete staged kit in
+// JukaHub's data folder.
+func dolphinRTAutoInstalled() bool {
+	layout, err := dolphinRTBase()
+	return err == nil && dolphinRTKitReady(layout)
+}
+
+// dolphinRTAutoInUse holds the update while a game is on screen, a setup runs,
+// or the kit is still in use.
+func dolphinRTAutoInUse() bool {
+	if gameScreenSuspended() || dolphinRTBusy.Load() {
+		return true
+	}
+	layout, err := dolphinRTBase()
+	return err == nil && emuScreenChildUnder(layout.Base)
+}
+
+// dolphinRTAutoCheck compares the release asset's digest with the digest the
+// installed kit's marker records. A rebuilt asset under the same release tag
+// and version title differs by digest, so it is offered again (dolphinrt.go).
+func dolphinRTAutoCheck(ctx context.Context, client *http.Client) (bool, string, error) {
+	layout, err := dolphinRTBase()
+	if err != nil || !dolphinRTKitReady(layout) {
+		return false, "", nil
+	}
+	rel, err := dolphinRTFetchRelease(ctx, client, standaloneAPIBase)
+	if err != nil {
+		return false, "", err
+	}
+	have, _ := dolphinRTMarkerRead(layout)
+	if !dolphinRTReleaseDiffers(have, rel) {
+		return false, "", nil
+	}
+	label := rel.Version
+	if have.Version != "" && strings.EqualFold(have.Version, rel.Version) {
+		label += " (rebuilt asset " + dolphinRTDigestShort(rel.Digest) + ")"
+	}
+	return true, label, nil
+}
+
+// dolphinRTAutoInstall runs the same verified install the first setup runs
+// (dolphinRTInstall) on the pass's card. It keeps the old kit's memory cards
+// and userdata. A setup that left the marker on the same digest is
+// errEmuUpdaterCurrent.
+func dolphinRTAutoInstall(ctx context.Context, _ *http.Client, progress func(string)) error {
+	if !dolphinRTBusy.CompareAndSwap(false, true) {
+		return errRelPackBusy
+	}
+	defer dolphinRTBusy.Store(false)
+	layout, err := dolphinRTBase()
+	if err != nil {
+		return err
+	}
+	if !dolphinRTKitReady(layout) {
+		return errEmuUpdaterCurrent
+	}
+	before, _ := dolphinRTMarkerRead(layout)
+	phaseFn, bytesFn := emuHandheldProgress(ctx, progress)
+	if err := dolphinRTInstall(ctx, layout, bytesFn, phaseFn); err != nil {
+		return err
+	}
+	after, _ := dolphinRTMarkerRead(layout)
+	if before.Digest != "" && strings.EqualFold(before.Digest, after.Digest) {
+		return errEmuUpdaterCurrent
+	}
+	logInfo("emulators", "Dolphin Rt:Core: the Emulator updates pass installed %s (asset %s)", after.Version, dolphinRTDigestShort(after.Digest))
 	return nil
 }
 

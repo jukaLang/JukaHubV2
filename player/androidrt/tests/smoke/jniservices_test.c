@@ -5733,6 +5733,68 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* 17h. SmartTube's Browse screen: ConcurrentLinkedQueue.isEmpty must be
+     *      true only for an empty queue (RxJava's IoScheduler loops on it),
+     *      a ScheduledFuture must be a Future, and ValueAnimator.ofObject must
+     *      return a real animator holding its last object value. */
+    {
+        const char *qcls[2] = { "java/util/concurrent/ConcurrentLinkedQueue",
+                                "java/util/concurrent/ArrayBlockingQueue" };
+        int qi;
+        for (qi = 0; qi < 2; qi++) {
+            ApakJObject *q = apak_jniNewInstance(qcls[qi]);
+            ApakJObject *item = newStr("item");
+            ApakJValue a[2], r;
+            memset(a, 0, sizeof a);
+            memset(&r, 0, sizeof r);
+            if (qi == 0) {
+                if (q) (void)call(q, "<init>", "()V", NULL, NULL);
+            } else {
+                a[0].i = 2;
+                if (q) (void)call(q, "<init>", "(I)V", a, NULL);
+            }
+            memset(&r, 0, sizeof r);
+            check(q && call(q, "isEmpty", "()Z", NULL, &r) == 0 && r.z == 1,
+                  "a new queue is empty", NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = item;
+            memset(&r, 0, sizeof r);
+            check(q && call(q, "offer", "(Ljava/lang/Object;)Z", a, &r) == 0 && r.z == 1,
+                  "a queue accepts an element", NULL);
+            memset(&r, 0, sizeof r);
+            check(q && call(q, "isEmpty", "()Z", NULL, &r) == 0 && r.z == 0,
+                  "a queue with an element is not empty", NULL);
+            memset(&r, 0, sizeof r);
+            check(q && call(q, "poll", "()Ljava/lang/Object;", NULL, &r) == 0 && r.l == item,
+                  "poll returns the queued element", NULL);
+            memset(&r, 0, sizeof r);
+            check(q && call(q, "isEmpty", "()Z", NULL, &r) == 0 && r.z == 1,
+                  "a drained queue is empty again", NULL);
+        }
+        {
+            ApakJObject *sf = apak_jniNewInstance("java/util/concurrent/ScheduledFuture");
+            check(sf && apak_jniIsInstance(sf, "java/util/concurrent/Future"),
+                  "a ScheduledFuture is a Future", NULL);
+        }
+        {
+            ApakJObject *vals = apak_jniNewArray('L', 1, "java/lang/Object");
+            ApakJObject *last = newStr("animated");
+            ApakJObject *va = NULL;
+            ApakJValue a[2], r;
+            if (vals) apak_jniArraySet(vals, 0, last);
+            memset(a, 0, sizeof a);
+            a[1].l = vals;
+            memset(&r, 0, sizeof r);
+            apak_jniCallStaticMethod(apak_jniMainEnv(), "android/animation/ValueAnimator", "ofObject",
+                                     "(Landroid/animation/TypeEvaluator;[Ljava/lang/Object;)Landroid/animation/ValueAnimator;",
+                                     a, &r);
+            va = (ApakJObject *)r.l;
+            memset(&r, 0, sizeof r);
+            check(va && call(va, "getAnimatedValue", "()Ljava/lang/Object;", NULL, &r) == 0 && r.l == last,
+                  "ValueAnimator.ofObject holds its last object value", NULL);
+        }
+    }
+
     /* 18. Nothing above may be left as a gap in the compatibility report: it
      *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();

@@ -392,6 +392,7 @@ typedef struct {
     int measuredW, measuredH; int left,top,right,bottom; int needsLayout;
     int viewId;              /* android:id, 0 when the view has none */
     char text[1024];         /* TextView's text (an inflated layout's android:text) */
+    char hint[128];          /* android:hint / TextView.setHint */
     uint32_t textColor;      /* 0 = the draw pass's default white */
     int textSizePx;          /* 0 = the default 8px cell */
     uint32_t bgColor;        /* 0 = no background */
@@ -417,6 +418,8 @@ typedef struct {
     int visible;             /* 0 VISIBLE, 4 INVISIBLE, 8 GONE */
     float alpha;             /* android:alpha / View.setAlpha, 1 = opaque */
     int scaleType;           /* ImageView.ScaleType ordinal, 3 = FIT_CENTER */
+    int clickable;           /* android:clickable / View.setClickable */
+    int longClickable;       /* android:longClickable / View.setLongClickable */
     int kind;                /* APAK_KIND_* */
     char unavailableTag[96]; /* set when the layout named a view this runtime lacks */
     char onClickName[96];    /* android:onClick="method", the layout's click handler */
@@ -1702,6 +1705,7 @@ ANDROIDRT_EXPORT void androidrt_activity_clearContentView(void) {
 #define A_ATTR_SCALE_TYPE    0x0101011du
 #define A_ATTR_ALPHA         0x0101031fu
 #define A_ATTR_CLICKABLE     0x010100e5u
+#define A_ATTR_LONG_CLICKABLE 0x010100e6u
 
 static ApakZip *g_layZip;
 static int g_layZipTried;
@@ -2959,11 +2963,6 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
     ApakXmlAttr tmp;
     char cls[160];
     char styleTag[160];
-    int i;
-    static const struct { uint32_t id; const char *name; } unsupported[] = {
-        {A_ATTR_HINT, "hint"},
-        {A_ATTR_CLICKABLE, "clickable"},
-    };
     memset(&src, 0, sizeof src);
     src.n = n;
     /* A library widget's tag stands for the framework widget it wraps, and
@@ -3058,6 +3057,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
      * privacy-friendly Sudoku app builds its whole menu that way. */
     if ((a = LAYOUT_ATTR(0x0101026f, "onClick"))) attrText(a, v->onClickName, sizeof v->onClickName);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXT, "text"))) attrText(a, v->text, sizeof v->text);
+    if ((a = LAYOUT_ATTR(A_ATTR_HINT, "hint"))) attrText(a, v->hint, sizeof v->hint);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTCOLOR, "textColor"))) v->textColor = attrColor(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTSIZE, "textSize"))) v->textSizePx = attrInt(a, 0);
     if ((a = LAYOUT_ATTR(A_ATTR_TEXTSTYLE, "textStyle"))) v->textStyle = attrInt(a, 0);
@@ -3135,6 +3135,12 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
      * (Matrix 0 … CenterInside 7), and a value outside that set is named and
      * left at the view's own default rather than corrupting the picture. */
     if ((a = LAYOUT_ATTR(A_ATTR_ALPHA, "alpha"))) v->alpha = rtv_clampAlpha(attrFloatOf(a, v->alpha));
+    /* android:clickable and android:longClickable: a custom view can declare
+     * itself a touch target in its layout; these are also what
+     * View.isClickable()/isLongClickable() answer and what makes
+     * View.onTouchEvent() consume the DOWN in viewConsumesDown. */
+    if ((a = LAYOUT_ATTR(A_ATTR_CLICKABLE, "clickable"))) v->clickable = attrInt(a, 0) ? 1 : 0;
+    if ((a = LAYOUT_ATTR(A_ATTR_LONG_CLICKABLE, "longClickable"))) v->longClickable = attrInt(a, 0) ? 1 : 0;
     if ((a = LAYOUT_ATTR(A_ATTR_SCALE_TYPE, "scaleType"))) {
         int st = attrInt(a, v->scaleType);
         if (st < 0 || st > 7) {
@@ -3147,15 +3153,7 @@ static void applyLayoutAttrs(RtView *v, const ApakXmlNode *n) {
         }
     }
     if (attrText(LAYOUT_ATTR(0, "contentDescription"), cls, sizeof cls) && v->kind == APAK_KIND_TEXT) {
-        if (!v->text[0]) snprintf(v->text, sizeof v->text, "%s", cls);
-    }
-    for (i = 0; i < (int)(sizeof unsupported / sizeof unsupported[0]); i++) {
-        if (!apak_xmlAttr(n, unsupported[i].id, unsupported[i].name)) continue;
-        {
-            char why[96];
-            snprintf(why, sizeof why, "android:%s is not applied by this runtime", unsupported[i].name);
-            layoutNote(why);
-        }
+        if (!v->text[0] && !v->hint[0]) snprintf(v->text, sizeof v->text, "%s", cls);
     }
 }
 
@@ -6699,8 +6697,15 @@ static void fbDrawTextFont(TtfFace *f, const char *s, uint32_t color, int sizePx
 static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
     int il = l + v->padL, it = t + v->padT, ir = r - v->padR, ib = b - v->padB;
     uint32_t color = v->textColor ? v->textColor : 0xFFFFFFFFu;
+    const char *text = v->text;
     TtfFace *f;
     if (ir <= il || ib <= it) return;
+    /* An empty field shows its hint in a faded text colour, as Android's
+     * TextView does, while getHint() keeps answering the same words. */
+    if (!text[0] && v->hint[0]) {
+        text = v->hint;
+        color = (color & 0x00FFFFFFu) | 0x66000000u;
+    }
     f = rtvFontFor(v);
     /* A label whose view is shorter than its padding leaves no content box.
      * Some library tabs give a TextView a fixed row height and large vertical
@@ -6712,10 +6717,10 @@ static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
         ib = b;
     }
     if (f) {
-        fbDrawTextFont(f, v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+        fbDrawTextFont(f, text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
         return;
     }
-    fbDrawTextIn(v->text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
+    fbDrawTextIn(text, color, rtv_textCellH(v), v->gravity, il, it, ir, ib);
 }
 /* Toolbar's own state: the title, subtitle and navigation icon an app (or the
  * AppCompat ActionBar wrapper) sets on a Toolbar and the draw pass paints in
@@ -11962,14 +11967,20 @@ IMPL(view_setOnTouch) {
 IMPL(view_setOnClick) {
     RtView *v = &jview_get(c->self)->base;
     ApakJObject *l = ARG(0);
-    if (l) apak_jniRetain(l);
+    if (l) {
+        apak_jniRetain(l);
+        v->clickable = 1; /* as Android's View.setOnClickListener does */
+    }
     if (v->onClick) apak_jniRelease(v->onClick);
     v->onClick = l;
 }
 IMPL(view_setOnLongClick) {
     RtView *v = &jview_get(c->self)->base;
     ApakJObject *l = ARG(0);
-    if (l) apak_jniRetain(l);
+    if (l) {
+        apak_jniRetain(l);
+        v->longClickable = 1; /* as Android's View.setOnLongClickListener does */
+    }
     if (v->longClick) apak_jniRelease(v->longClick);
     v->longClick = l;
 }
@@ -19235,6 +19246,15 @@ IMPL(abq_size) {
     if (q) { pthread_mutex_lock(&q->mu); n = q->count; pthread_mutex_unlock(&q->mu); }
     RETI(n);
 }
+/* isEmpty is a boolean: true only when the queue has no elements. Using
+ * abq_size here inverted it, and RxJava's IoScheduler looped forever polling
+ * an "non-empty" queue that always returned null. */
+IMPL(abq_isEmpty) {
+    Abq *q = apak_jniPayload(c->self);
+    int empty = 1;
+    if (q) { pthread_mutex_lock(&q->mu); empty = q->count == 0; pthread_mutex_unlock(&q->mu); }
+    RETZ(empty);
+}
 IMPL(abq_remaining) {
     Abq *q = apak_jniPayload(c->self);
     int n = 0;
@@ -19279,7 +19299,7 @@ static const ApakJMethodDef kArrayBlockingQueue[] = {
     M("poll", "()Ljava/lang/Object;", abq_poll),
     M("peek", "()Ljava/lang/Object;", abq_peek),
     M("size", "()I", abq_size), M("remainingCapacity", "()I", abq_remaining),
-    M("isEmpty", "()Z", abq_size),
+    M("isEmpty", "()Z", abq_isEmpty),
     M("clear", "()V", abq_clear), M("drainTo", "(Ljava/util/Collection;)I", abq_drainTo),
     END,
 };
@@ -19303,7 +19323,7 @@ static const ApakJMethodDef kConcurrentLinkedQueue[] = {
     M("poll", "()Ljava/lang/Object;", abq_poll),
     M("remove", "()Ljava/lang/Object;", abq_poll),
     M("peek", "()Ljava/lang/Object;", abq_peek),
-    M("size", "()I", abq_size), M("isEmpty", "()Z", abq_size),
+    M("size", "()I", abq_size), M("isEmpty", "()Z", abq_isEmpty),
     M("clear", "()V", abq_clear),
     M("iterator", "()Ljava/util/Iterator;", clq_iterator), END,
 };
@@ -20772,6 +20792,9 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "java/lang/reflect/Field", "java/lang/reflect/AnnotatedElement" },
     { "java/util/concurrent/FutureTask", "java/util/concurrent/Future" },
     { "java/util/concurrent/FutureTask", "java/lang/Runnable" },
+    { "java/util/concurrent/ScheduledFuture", "java/util/concurrent/Future" },
+    { "java/util/concurrent/RunnableFuture", "java/util/concurrent/Future" },
+    { "java/util/concurrent/RunnableFuture", "java/lang/Runnable" },
     { "kotlin/reflect/jvm/internal/ReflectionFactoryImpl", "kotlin/jvm/internal/ReflectionFactory" },
     /* the collection interfaces extend each other, as they do in Java */
     { "java/util/Set", "java/util/Collection" },
@@ -36605,21 +36628,20 @@ IMPL(view_setDescendantFocusability) {
     if (i >= 0) g_viewExtra[i].focusability = (int)c->args[0].i;
 }
 IMPL(view_setClickable) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0) g_viewExtra[i].clickable = c->args[0].z != 0;
+    RtView *v = &jview_get(c->self)->base;
+    v->clickable = c->args[0].z != 0;
 }
 static int viewExtraClickable(ApakJObject *self) {
-    int i = viewExtraSlot(self);
-    return i >= 0 && g_viewExtra[i].clickable;
+    return self && jview_get(self)->base.clickable != 0;
 }
 IMPL(view_isClickable) { RETZ(viewExtraClickable(c->self)); }
 IMPL(view_setLongClickable) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0) g_viewExtra[i].longClickable = c->args[0].z != 0;
+    RtView *v = &jview_get(c->self)->base;
+    v->longClickable = c->args[0].z != 0;
 }
 IMPL(view_isLongClickable) {
-    int i = viewExtraSlot(c->self);
-    RETZ(i >= 0 && g_viewExtra[i].longClickable);
+    RtView *v = c->self ? &jview_get(c->self)->base : NULL;
+    RETZ(v && v->longClickable != 0);
 }
 IMPL(view_setEnabled) {
     int i = viewExtraSlot(c->self);
@@ -40640,6 +40662,8 @@ typedef struct ValueAnimData {
     float value;
     int started;
     int isInt;   /* ofInt/ofArgb: getAnimatedValue answers an Integer, as Android does */
+    int isObject; /* ofObject: getAnimatedValue answers the last object value */
+    ApakJObject *objValue;
 } ValueAnimData;
 static void valueAnimFree(void *p) {
     ValueAnimData *d = p;
@@ -40647,6 +40671,7 @@ static void valueAnimFree(void *p) {
     if (!d) return;
     for (i = 0; i < d->nupdates; i++) apak_jniRelease(d->updates[i]);
     for (i = 0; i < d->nends; i++) apak_jniRelease(d->ends[i]);
+    if (d->objValue) apak_jniRelease(d->objValue);
     free(d);
 }
 IMPL(va_ofFloat) {
@@ -40667,6 +40692,23 @@ IMPL(va_ofFloat) {
 IMPL(va_addUpdateListener) {
     ValueAnimData *d = apak_jniPayload(c->self);
     if (d && ARG(0) && d->nupdates < 4) d->updates[d->nupdates++] = apak_jniRetain(ARG(0));
+}
+/* ofObject(TypeEvaluator, Object[]): Leanback's SearchOrbView builds its
+ * colour animation this way. Keep the last object value so update listeners
+ * and getAnimatedValue() see a real value instead of a null animator. */
+IMPL(va_ofObject) {
+    ApakJObject *o = apak_jniNewInstance("android/animation/ValueAnimator");
+    ValueAnimData *d = o ? (ValueAnimData *)calloc(1, sizeof *d) : NULL;
+    ApakJObject *vals = c->nargs > 1 ? ARG(1) : NULL;
+    int n = vals ? apak_jniArrayCount(vals) : 0;
+    if (!o || !d) { free(d); RETO(NULL); return; }
+    d->isObject = 1;
+    if (n > 0) {
+        ApakJObject *v = apak_jniArrayGet(vals, n - 1);
+        d->objValue = v ? apak_jniRetain(v) : NULL;
+    }
+    apak_jniSetPayload(o, d, valueAnimFree);
+    RETO(o);
 }
 IMPL(va_ofInt) {
     ApakJObject *o = apak_jniNewInstance("android/animation/ValueAnimator");
@@ -40712,6 +40754,10 @@ IMPL(va_getAnimatedValue) {
     memset(&v, 0, sizeof v);
     /* Heavier/Leanback's PlaybackSupportFragment$7 casts the animated value to
      * Integer; an ofInt or inflated animator answers Integer as Android does. */
+    if (d && d->isObject) {
+        RETO(d->objValue ? apak_jniRetain(d->objValue) : NULL);
+        return;
+    }
     if (d && d->isInt) {
         v.i = (int32_t)d->value;
         RETO(box("java/lang/Integer", v));
@@ -40741,6 +40787,7 @@ static const ApakJMethodDef kValueAnimator[] = {
     S("ofFloat", "([F)Landroid/animation/ValueAnimator;", va_ofFloat),
     S("ofInt", "([I)Landroid/animation/ValueAnimator;", va_ofInt),
     S("ofArgb", "([I)Landroid/animation/ValueAnimator;", va_ofInt),
+    S("ofObject", "(Landroid/animation/TypeEvaluator;[Ljava/lang/Object;)Landroid/animation/ValueAnimator;", va_ofObject),
     M("addUpdateListener", "(Landroid/animation/ValueAnimator$AnimatorUpdateListener;)V",
       va_addUpdateListener),
     M("removeUpdateListener", "(Landroid/animation/ValueAnimator$AnimatorUpdateListener;)V", obj_noop),
@@ -42070,13 +42117,14 @@ IMPL(tv_setTextColorState) {
     }
 }
 IMPL(tv_setHint) {
-    int i = viewExtraSlot(c->self);
+    RtView *v = &jview_get(c->self)->base;
     const char *s = ARGS(0);
-    if (i >= 0 && s) snprintf(g_viewExtra[i].hint, sizeof g_viewExtra[i].hint, "%s", s);
+    if (s) snprintf(v->hint, sizeof v->hint, "%s", s);
+    else v->hint[0] = '\0';
 }
 IMPL(tv_getHint) {
-    int i = viewExtraSlot(c->self);
-    if (i >= 0 && g_viewExtra[i].hint[0]) { RETS(g_viewExtra[i].hint); return; }
+    RtView *v = &jview_get(c->self)->base;
+    if (v->hint[0]) { RETS(v->hint); return; }
     RETO(NULL);
 }
 IMPL(tv_getFilters) { RETO(apak_jniNewArray('L', 0, "android/text/InputFilter")); }
