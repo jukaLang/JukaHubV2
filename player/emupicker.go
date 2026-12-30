@@ -411,11 +411,8 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		if wasm4LauncherForGame(game, launch) {
 			return
 		}
-		// A 3DS game on a TrimUI handheld installs the Azahar core first, then
-		// plays (azahar_auto.go).
-		if azaharLauncherForGame(game, launch) {
-			return
-		}
+		// A 3DS game on a TrimUI handheld runs as a Pocket Native build
+		// (pocketnative.go); JukaHub does not install an Azahar core there.
 		launch("")
 		return
 	case len(options) == 1:

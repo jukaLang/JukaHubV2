@@ -196,6 +196,8 @@ var qsTileSpecs = [...]qsTileSpec{
 	// Controller Mode's page (ctlmode_ui.go).
 	{ID: "ctlmode", Kind: qsKindLink, Link: qsLinkControllerMode, Glyph: "gamepad"},
 	{ID: "closeall", Kind: qsKindLink, Link: qsLinkCloseAll, Glyph: "close"},
+	// Lock screen now (quicksettings.go): the idle screen at once.
+	{ID: "locknow", Kind: qsKindLink, Link: qsLinkLockNow, Glyph: "lock"},
 	{ID: "power", Kind: qsKindLink, Link: qsLinkPower, Glyph: "power"},
 }
 

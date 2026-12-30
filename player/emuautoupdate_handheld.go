@@ -256,7 +256,7 @@ func dolphinAutoCheck(ctx context.Context, client *http.Client) (bool, string, e
 			logInfo("emulators", "Dolphin: the buildbot's %s build waits until a week after the %s build in use", entry.Date, rec.CoreDate)
 			return false, "", nil
 		}
-		return true, entry.Date + " (" + src.name + ")", nil
+		return true, entry.Date + " (" + src.name + ", " + emuHandheldShortHex(entry.CRC32) + ")", nil
 	}
 	return false, "", lastErr
 }
@@ -293,9 +293,9 @@ func dolphinAutoInstall(ctx context.Context, _ *http.Client, progress func(strin
 // ── Dolphin Rt:Core (GameCube on the A133P models) ───────────────────────────
 
 // dolphinRTAutoSupported is the handheld where Dolphin Rt:Core runs GameCube
-// games (dolphinRTSoC).
+// games (dolphinRTSoC), while GameCube & Wii is not Off.
 func dolphinRTAutoSupported() bool {
-	return dolphinRTSoC() != ""
+	return dolphinRTSoC() != "" && dolphinPlaysHere()
 }
 
 // dolphinRTAutoInstalled is the updater's Installed: a complete staged kit in
@@ -640,7 +640,7 @@ func godotAutoInstall(ctx context.Context, _ *http.Client, progress func(string)
 // J2ME core games start in is its core, unchanged.
 func j2meAutoOurs() (j2meInstalled, bool) {
 	rec, ok := j2meLoadInstalled()
-	if !ok || rec.Core != j2meCoreName {
+	if !ok || rec.Core != j2meCoreName || rec.JarPath == "" {
 		return j2meInstalled{}, false
 	}
 	core, name := j2meFindCore()
@@ -648,6 +648,9 @@ func j2meAutoOurs() (j2meInstalled, bool) {
 		return j2meInstalled{}, false
 	}
 	if crc, err := emuCachedCRC32(core); err != nil || !strings.EqualFold(crc, rec.CoreCRC) {
+		return j2meInstalled{}, false
+	}
+	if sum, err := j2meFileSHA256(rec.JarPath); err != nil || !strings.EqualFold(sum, rec.JarSHA) {
 		return j2meInstalled{}, false
 	}
 	return rec, true
@@ -697,7 +700,7 @@ func j2meAutoCheck(ctx context.Context, client *http.Client) (bool, string, erro
 	if _, refused := coreBuildRefused(j2meCoreName, entry.CRC32); refused {
 		return false, "", nil
 	}
-	return true, entry.Date, nil
+	return true, entry.Date + " (" + emuHandheldShortHex(entry.CRC32) + "/" + emuHandheldShortHex(jar.SHA256) + ")", nil
 }
 
 // j2meAutoInstall installs the release's pair (j2meInstallPair) on the pass's
@@ -720,6 +723,16 @@ func j2meAutoInstall(ctx context.Context, _ *http.Client, progress func(string))
 }
 
 // ── Shared ───────────────────────────────────────────────────────────────────
+
+// emuHandheldShortHex is the first 8 hex digits of a checksum, for the labels
+// that tell a same-day rebuild of a core or pair from the one in use.
+func emuHandheldShortHex(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if len(s) > 8 {
+		s = s[:8]
+	}
+	return s
+}
 
 // emuHandheldPressKey marks the context of a press of the Emulators page's
 // Update.

@@ -12183,6 +12183,9 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 	// A <label>'s words are a tap on the control the label names, which is
 	// only known now that every control has been read.
 	p.resolveLabels()
+	// CSS clip-path: url(#id) references an inline SVG <clipPath>; resolve it
+	// to a concrete shape once, now that every inline <svg> has been read.
+	webResolveCSSClipPathURLs(doc)
 	doc.FormHidden = p.formHidden
 	doc.HasContainerUnits = p.hasContainerUnits
 	// Every block is kept. The reader used to drop everything outside <main>
@@ -14360,9 +14363,13 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 	// the absolutely positioned boxes inside it, so layout must be able to
 	// find its rectangle (webpage_layers.go). So does a floated one: a pinned
 	// sticky bar carries the floats whose box is inside it (webpage_floats.go).
+	// A static flex/grid item with a z-index starts a stacking context too, so
+	// it needs a box to be lifted in stacking order when cells overlap.
+	flexZItem := (kind == "block" || kind == "list") && style.ZSet && style.Position == webPositionStatic &&
+		len(p.flexStack) > 0 && p.flexDirectChild(&p.flexStack[len(p.flexStack)-1], depth)
 	boxID := 0
 	if (kind == "block" || kind == "list") &&
-		(webStyleHasBox(style) || webStyleHasLayoutBox(style) || webStyleIsAnchor(&style) || style.FloatSide != 0) {
+		(webStyleHasBox(style) || webStyleHasLayoutBox(style) || webStyleIsAnchor(&style) || style.FloatSide != 0 || flexZItem) {
 		p.boxSeq++
 		boxID = p.boxSeq
 		if p.doc.Boxes == nil {
@@ -14469,10 +14476,11 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 	}
 	// A relatively positioned element of the flow paints in the positioned
 	// pass, with everything in it: layout lifts it over the layers it comes
-	// after (webLiftPositioned). A sticky one has its pinned copy instead.
+	// after (webLiftPositioned). A sticky one has its pinned copy instead. A
+	// static flex/grid item with a z-index joins the same pass, as CSS says.
 	positioned := 0
 	if (kind == "block" || kind == "list") && boxID != 0 && layer == 0 && len(p.doc.Positioned) < webMaxPositioned &&
-		style.Position == webPositionRelative && !style.Sticky && p.openLayerIn(len(p.stack)) == 0 {
+		(style.Position == webPositionRelative || flexZItem) && !style.Sticky && p.openLayerIn(len(p.stack)) == 0 {
 		p.doc.Positioned = append(p.doc.Positioned, webPositionedInfo{rootBox: boxID, key: p.stackKey(style, seq)})
 		positioned = len(p.doc.Positioned)
 	}

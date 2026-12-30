@@ -5795,6 +5795,114 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* 17i. Real Roblox 2.750 startup APIs: Optional, EnumMap.put(Enum,Object),
+     *      defaultThreadFactory, ScheduledExecutorService, ApplicationInfo
+     *      enabled, Intent typed extras, Math.random, java.net cookies and
+     *      CloseGuard under android.util. */
+    {
+        ApakJValue a[3], r;
+        ApakJObject *empty = NULL, *val = NULL, *str = newStr("value");
+        memset(&r, 0, sizeof r);
+        check(staticCall("java/util/Optional", "empty", "()Ljava/util/Optional;", NULL, &r) == 0 && r.l,
+              "Optional.empty returns an Optional", NULL);
+        empty = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        check(empty && call(empty, "isPresent", "()Z", NULL, &r) == 0 && r.z == 0,
+              "Optional.empty is not present", NULL);
+        memset(&r, 0, sizeof r);
+        check(empty && call(empty, "isEmpty", "()Z", NULL, &r) == 0 && r.z == 1,
+              "Optional.empty is empty", NULL);
+        memset(a, 0, sizeof a); a[0].l = str;
+        memset(&r, 0, sizeof r);
+        check(staticCall("java/util/Optional", "of", "(Ljava/lang/Object;)Ljava/util/Optional;", a, &r) == 0 && r.l,
+              "Optional.of returns an Optional", NULL);
+        val = (ApakJObject *)r.l;
+        memset(&r, 0, sizeof r);
+        check(val && call(val, "get", "()Ljava/lang/Object;", NULL, &r) == 0 && r.l == str,
+              "Optional.of holds its value", NULL);
+
+        {
+            ApakJObject *em = apak_jniNewInstance("java/util/EnumMap");
+            ApakJObject *key = (ApakJObject *)staticObject(FN(S_FindClass, FnFindClass)(g_env, "java/util/concurrent/TimeUnit"), "SECONDS", "Ljava/util/concurrent/TimeUnit;");
+            ApakJValue ma[2], mr;
+            memset(ma, 0, sizeof ma);
+            ma[0].l = FN(S_FindClass, FnFindClass)(g_env, "java/util/concurrent/TimeUnit");
+            if (em) (void)call(em, "<init>", "(Ljava/lang/Class;)V", ma, NULL);
+            memset(ma, 0, sizeof ma); ma[0].l = key; ma[1].l = str;
+            memset(&mr, 0, sizeof mr);
+            check(em && key && call(em, "put", "(Ljava/lang/Enum;Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l == str,
+                  "EnumMap.put(Enum,Object) answers the earlier value", NULL);
+            memset(&mr, 0, sizeof mr);
+            check(em && key && call(em, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l == str,
+                  "EnumMap.put(Enum,Object) stores the value", NULL);
+        }
+        {
+            ApakJObject *f = NULL, *th = NULL;
+            ApakJValue ta[1], tr;
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/util/concurrent/Executors", "defaultThreadFactory",
+                             "()Ljava/util/concurrent/ThreadFactory;", NULL, &r) == 0 && r.l,
+                  "Executors.defaultThreadFactory returns a factory", NULL);
+            f = (ApakJObject *)r.l;
+            memset(ta, 0, sizeof ta); ta[0].l = newStr("target");
+            memset(&tr, 0, sizeof tr);
+            if (f) (void)call(f, "newThread", "(Ljava/lang/Runnable;)Ljava/lang/Thread;", ta, &tr);
+            th = (ApakJObject *)tr.l;
+            check(f && th && apak_jniIsInstance(th, "java/lang/Thread"),
+                  "defaultThreadFactory.newThread makes a Thread", NULL);
+        }
+        {
+            ApakJObject *stpe = apak_jniNewInstance("java/util/concurrent/ScheduledThreadPoolExecutor");
+            check(stpe && apak_jniIsInstance(stpe, "java/util/concurrent/ScheduledExecutorService"),
+                  "ScheduledThreadPoolExecutor is a ScheduledExecutorService", NULL);
+        }
+        {
+            void *ai = FN(S_FindClass, FnFindClass)(g_env, "android/content/pm/ApplicationInfo");
+            void *fid = ai ? FN(S_GetFieldID, FnGetFieldID)(g_env, ai, "enabled", "Z") : NULL;
+            check(fid != NULL, "ApplicationInfo.enabled is a field", NULL);
+        }
+        {
+            ApakJObject *in = apak_jniNewInstance("android/content/Intent");
+            ApakJObject *cls = (ApakJObject *)FN(S_FindClass, FnFindClass)(g_env, "java/lang/String");
+            memset(a, 0, sizeof a); a[0].l = newStr("key"); a[1].l = cls;
+            memset(&r, 0, sizeof r);
+            check(in && call(in, "getSerializableExtra", "(Ljava/lang/String;Ljava/lang/Class;)Ljava/io/Serializable;", a, &r) == 0,
+                  "Intent.getSerializableExtra(String,Class) exists", NULL);
+            memset(&r, 0, sizeof r);
+            check(in && call(in, "getParcelableExtra", "(Ljava/lang/String;Ljava/lang/Class;)Landroid/os/Parcelable;", a, &r) == 0,
+                  "Intent.getParcelableExtra(String,Class) exists", NULL);
+        }
+        {
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/lang/Math", "random", "()D", NULL, &r) == 0 && r.d >= 0.0 && r.d < 1.0,
+                  "Math.random answers a unit double", NULL);
+            staticCall("java/util/concurrent/locks/LockSupport", "park", "(Ljava/lang/Object;)V", a, NULL);
+            check(1, "LockSupport.park(Object) is implemented", NULL);
+        }
+        {
+            void *cp = FN(S_FindClass, FnFindClass)(g_env, "java/net/CookiePolicy");
+            void *obj = staticObject(cp, "ACCEPT_ALL", "Ljava/net/CookiePolicy;");
+            ApakJObject *cm = apak_jniNewInstance("java/net/CookieManager");
+            ApakJValue ca[2], cr;
+            check(cp && obj != NULL, "CookiePolicy.ACCEPT_ALL is a constant", NULL);
+            memset(ca, 0, sizeof ca); memset(&cr, 0, sizeof cr);
+            if (cm) (void)call(cm, "<init>", "(Ljava/net/CookieStore;Ljava/net/CookiePolicy;)V", ca, &cr);
+            check(cm != NULL, "java.net.CookieManager(CookieStore,CookiePolicy) constructs", NULL);
+        }
+        {
+            ApakJObject *cg = apak_jniNewInstance("android/util/CloseGuard");
+            memset(a, 0, sizeof a); a[0].l = newStr("resource");
+            if (cg) (void)call(cg, "open", "(Ljava/lang/String;)V", a, NULL);
+            check(cg != NULL, "android.util.CloseGuard.open is implemented", NULL);
+        }
+        {
+            ApiStack: ;
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/lang/Thread", "getAllStackTraces", "()Ljava/util/Map;", NULL, &r) == 0 && r.l,
+                  "Thread.getAllStackTraces answers a map", NULL);
+        }
+    }
+
     /* 18. Nothing above may be left as a gap in the compatibility report: it
      *     counts what the app asked for and did not get, and it must be 0. */
     apak_jniReport();

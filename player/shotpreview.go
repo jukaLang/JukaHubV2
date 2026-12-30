@@ -36,13 +36,14 @@ const (
 
 var shotFX struct {
 	// Main thread only.
-	flashAt uint64 // sdl ticks of the flash, 0 = none
-	tex     *sdl.Texture
-	texW    int32
-	texH    int32
-	texGen  uint64
-	shownAt uint64
-	rect    sdl.Rect // the card's hit area this frame (click → viewer)
+	flashAt  uint64 // sdl ticks of the flash, 0 = none
+	tex      *sdl.Texture
+	texW     int32
+	texH     int32
+	texGen   uint64
+	shownAt  uint64
+	rect     sdl.Rect // the card's hit area this frame (click → viewer)
+	markRect sdl.Rect // the "Mark up" button's hit area (click → Paint)
 	// The path line under the caption, fitted once per saved path.
 	pathFor   string
 	pathFont  *ttf.Font // a text-size change brings a new font: refit
@@ -154,6 +155,7 @@ func shotPreviewDrop() {
 		shotFX.tex = nil
 	}
 	shotFX.rect = sdl.Rect{}
+	shotFX.markRect = sdl.Rect{}
 }
 
 // shotFXRender draws the flash and the card. Main thread, every frame,
@@ -229,6 +231,15 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 		shotPreviewDrop()
 		return
 	}
+	// While the pointer rests on the card, keep it up: the Mark up button is
+	// then easy to reach, and the path stays readable.
+	if r := shotFX.rect; r.W > 0 && r.H > 0 {
+		px, py, _ := vcursorMouseState()
+		mx, my := physicalToLogical(px, py)
+		if pointInRect(mx, my, r) {
+			shotFX.shownAt = now
+		}
+	}
 	elapsed := now - shotFX.shownAt
 	if elapsed >= shotPreviewMs {
 		shotPreviewDrop()
@@ -257,14 +268,29 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 		pathLabel, pathW = shotFX.pathLabel, shotFX.pathW
 	}
 
-	// The card: the picture in a white frame, the caption and path under it.
+	// The card: the picture in a white frame, the caption, the path and a
+	// one-press "Mark up" button that opens the saved picture in Paint
+	// (only once the picture is saved).
 	tw, th := shotFX.texW, shotFX.texH
-	cardW := max(tw+2*shotThumbFrame, capW, pathW) + 2*shotCardPad
+	shotFX.markRect = sdl.Rect{}
+	markW, markH := int32(0), int32(0)
+	if font != nil && path != "" {
+		markW, _ = measureText(font, "Mark up")
+		markW += 32
+		if markW < 96 {
+			markW = 96
+		}
+		markH = lineH + 14
+	}
+	cardW := max(tw+2*shotThumbFrame, capW, pathW, markW) + 2*shotCardPad
 	cardH := th + 2*shotThumbFrame + 2*shotCardPad
 	if lineH > 0 {
 		cardH += lineH + 6
 		if pathLabel != "" {
 			cardH += lineH + 2
+		}
+		if markH > 0 {
+			cardH += markH + 8
 		}
 	}
 	x := screenWidth - toastMarginRight - cardW
@@ -337,6 +363,23 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 			// Raw: a path is not a catalogue string to translate.
 			renderTextRaw(renderer, config, font, pathLabel, pc, x+(cardW-pathW)/2, capY+int32(font.Height())+2)
 		}
+		if markH > 0 {
+			btnY := capY + lineH + 8
+			if pathLabel != "" {
+				btnY = capY + lineH + 2 + lineH + 8
+			}
+			mr := sdl.Rect{X: x + (cardW-markW)/2, Y: btnY, W: markW, H: markH}
+			acc := glassAccent()
+			acc.A = uint8(int(acc.A) * int(cardA) / 255)
+			fillRoundedRect(renderer, mr.X, mr.Y, mr.W, mr.H, mr.H/2, acc)
+			lc := contrastText(glassAccent())
+			lc.A = cardA
+			lw, _ := measureText(font, "Mark up")
+			renderText(renderer, config, font, "Mark up", lc, mr.X+(mr.W-lw)/2, mr.Y+(mr.H-lineH)/2)
+			if fly >= 1 && alpha >= 1 {
+				shotFX.markRect = mr
+			}
+		}
 	}
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 
@@ -345,13 +388,17 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 	}
 }
 
-// shotPreviewClick opens the saved picture when the card is clicked or
-// tapped. Main thread, from the mouse handler (main.go).
+// shotPreviewClick handles a click or tap on the card: the "Mark up" button
+// opens the saved picture in Paint at once (a marked-up copy is saved, the
+// screenshot itself is never written), anywhere else on the card opens the
+// picture in the image viewer. Main thread, from the mouse handler (main.go).
 func shotPreviewClick(config *Config, mx, my int32) bool {
 	r := shotFX.rect
 	if r.W <= 0 || r.H <= 0 || !pointInRect(mx, my, r) {
 		return false
 	}
+	mr := shotFX.markRect
+	markUp := mr.W > 0 && mr.H > 0 && pointInRect(mx, my, mr)
 	shotFX.mu.Lock()
 	path := ""
 	if shotFX.gen == shotFX.texGen {
@@ -360,6 +407,11 @@ func shotPreviewClick(config *Config, mx, my int32) bool {
 	shotFX.mu.Unlock()
 	shotPreviewDrop()
 	if path == "" {
+		return true
+	}
+	if markUp {
+		PlayActivateSound()
+		paintMarkUp(config, path)
 		return true
 	}
 	openImageViewer(config, path)

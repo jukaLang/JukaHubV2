@@ -924,6 +924,8 @@ func setBuildSections() []setSection {
 					// Menu + volume steps it, in games too (brightkeys.go).
 					brightKeysSettingsRow(),
 					lockScreenAfterRow(),
+					// Dim the backlight after idle time on JukaHub's screens (idle_dim.go).
+					idleDimSettingsRow(),
 					// The panel's own picture: the display driver's enhancement,
 					// or JukaHub's layer where the driver has none (displaytune.go).
 					displayTunePresetRow(),

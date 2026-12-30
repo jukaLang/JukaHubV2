@@ -1419,3 +1419,40 @@ func TestBrowserHeadlessRelativeSiblingsKeepZIndex(t *testing.T) {
 		t.Fatalf("the later sibling's own area below the overlap is not blue: %+v", c)
 	}
 }
+
+// TestBrowserHeadlessStaticGridItemKeepsZIndex renders two grid items in the
+// same cell. Neither is positioned, but each has a z-index, which makes a
+// flex/grid item a stacking context in CSS. The earlier z-index:2 item must
+// paint over the later z-index:1 item across their shared cell.
+func TestBrowserHeadlessStaticGridItemKeepsZIndex(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>
+		body{margin:0;font:16px/24px sans-serif}
+		.grid{display:grid;grid-template-columns:240px;grid-template-rows:120px}
+		.front{grid-area:1/1/2/2;z-index:2;background:#ff0000}
+		.back{grid-area:1/1/2/2;z-index:1;background:#0000ff;color:#fff}
+	</style>
+	<div class="grid"><div class="front">Front</div><div class="back">Back</div></div>`
+	_, layout := h.load("static-grid-item-z", html)
+	img := h.rasterize("static-grid-item-z")
+	var red, blue sdl.Rect
+	for _, bg := range layout.Backgrounds {
+		if bg.Color.R > 200 && bg.Color.B < 40 {
+			red = bg.Rect
+		} else if bg.Color.B > 200 && bg.Color.R < 40 {
+			blue = bg.Rect
+		}
+	}
+	if red.W <= 0 || blue.W <= 0 {
+		t.Fatalf("fixture laid out no red and blue grid backgrounds: red=%+v blue=%+v", red, blue)
+	}
+	left, right := max(red.X, blue.X), min(red.X+red.W, blue.X+blue.W)
+	top, bottom := max(red.Y, blue.Y), min(red.Y+red.H, blue.Y+blue.H)
+	if right-left < 40 || bottom-top < 40 {
+		t.Fatalf("fixture grid items do not share a cell: red=%+v blue=%+v", red, blue)
+	}
+	x, y := left+(right-left)/2, top+(bottom-top)/2
+	if c := headlessPixelAt(img, x, y); !headlessNear(c, sdl.Color{R: 255, A: 255}, 24) {
+		t.Fatalf("the earlier z-index:2 grid item does not paint over the later z-index:1 item at the shared cell: %+v (floats=%d)", c, len(layout.Floats))
+	}
+}

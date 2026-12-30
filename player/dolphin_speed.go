@@ -757,7 +757,17 @@ func dolphinSpeedPrepare(launcher string, game libraryGame) {
 	// (gamediag_loader.go). Reading the stub found no RetroArch in it, so the
 	// profile was never written on exactly the card this mission reports from.
 	script := scriptForLaunch(launcher, game.Path)
-	if appConfig == nil || dolphinSoC() == "" || !retroArchLauncher(script) || nextuiIsPakLauncher(script) {
+	if appConfig == nil || dolphinSoC() == "" {
+		return
+	}
+	// A GameCube game on the A133P handhelds starts in Dolphin Rt:Core, whose
+	// kit has its own configs: Faster game loading writes its options there
+	// (dolphinrt.go).
+	if dolphinRTIsManagedLauncher(script) {
+		dolphinRTFastLoadPrepare(game)
+		return
+	}
+	if !retroArchLauncher(script) || nextuiIsPakLauncher(script) {
 		return
 	}
 	if !dolphinLauncherPlays(script, game.System) {

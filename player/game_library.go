@@ -285,6 +285,7 @@ var systemLauncherAliases = map[string][]string{
 	"Game Gear":            {"gg", "gamegear"},
 	"PC Engine":            {"pce", "pcengine", "tg16", "turbografx16"},
 	"PlayStation 2":        {"ps2", "pcsx2", "aethersx2", "nethersx2", "armsx2"},
+	"J2ME":                 {"j2me", "freej2me_plus", "freej2me"},
 	"Neo Geo":              {"neogeo", "fbneo", "fbalpha"},
 	"GameCube":             {"gc", "gamecube", "ngc", "dolphin"},
 	"Wii":                  {"wii", "dolphin"},
@@ -962,7 +963,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 				buildDir := pocketNativeKitBuildDir(kitDir)
 				if err := pocketNativeKitBuildReady(buildDir); err == nil {
 					pocketNativePendingStartRom = game.Path
-				pocketNativeStartBuild([]string{game.Path})
+					pocketNativeStartBuild([]string{game.Path})
 					return launchRefusal(errors.New("Building this 3DS game for the handheld now — it will start when the build finishes → " + pocketNativeAppName))
 				} else {
 					msg := pocketNativeShortError(err)

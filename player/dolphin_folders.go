@@ -183,7 +183,11 @@ func dolphinEmusFolderFor(byName map[string]emuEntry, system string) bool {
 		if e.Folder == "" || e.Status != emuAvailable || strings.TrimSpace(e.Launch) == "" {
 			continue
 		}
-		if sys, _, ok := romFolderSystem(filepath.Base(e.Folder), nil); ok && sys.Name == system {
+		name := filepath.Base(e.Folder)
+		if strings.EqualFold(filepath.Ext(name), ".pak") {
+			name = strings.TrimSuffix(name, filepath.Ext(name))
+		}
+		if sys, _, ok := romFolderSystem(name, nil); ok && sys.Name == system {
 			return true
 		}
 	}

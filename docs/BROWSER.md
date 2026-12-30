@@ -126,7 +126,8 @@ they were, and Select still opens the menu. The choice is the
   conic gradients or picture masks, by alpha or luminance per layer, so a
   hero's fade-out edge, a soft image mask or a cut-out icon mask draws as the
   page asks. `clip-path` clips the element's surface to `inset()`, `circle()`,
-  `ellipse()`, `polygon()` or an SVG `path()` with nonzero or evenodd fill. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
+  `ellipse()`, `polygon()`, an SVG `path()` with nonzero or evenodd fill, or
+  a local inline SVG `<clipPath>` through `url(#id)`. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
   exactly what is drawn.
 * Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
   so a WebP hero picture or card photo draws even where SDL_image has no
@@ -655,9 +656,11 @@ they were, and Select still opens the menu. The choice is the
   comes before it still lifts, so a card or a menu still covers what is behind
   it. This exception is only for a layer raised over an earlier layer: an
   earlier relatively positioned sibling with a higher z-index than a later
-  one is lifted over it and its surface covers the later sibling's text. On
-  the Yahoo capture this moves one background of the raised layer and keeps
-  the layer itself, so the page still counts 4 layers, widest 980 px.
+  one is lifted over it and its surface covers the later sibling's text. A
+  static flex or grid item with a z-index paints in that same order when its
+  grid cell overlaps a later sibling's cell. On the Yahoo capture this moves
+  one background of the raised layer and keeps the layer itself, so the page
+  still counts 4 layers, widest 980 px.
 * Read the typography and box properties real sheets actually use: `font-size`,
   the `font` shorthand (`font: italic 700 18px/1.8 Georgia, serif` sets the
   size, weight, style and leading in one declaration; the family is the one part

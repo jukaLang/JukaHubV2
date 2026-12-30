@@ -1308,7 +1308,7 @@ func ps2AllCores(c *Config) bool {
 func ps2AllCoresSettingsRow() setRow {
 	return setRow{
 		ID: "ps2AllCores", Label: "PS2 uses all cores", Kind: setKindToggle,
-		Visible: func(c *Config) bool { return DetectDevice() == DeviceTrimuiSmartProS && ps2Enabled(c) },
+		Visible: func(c *Config) bool { return ps2SoC() == socA523 && ps2Enabled(c) },
 		Detail: func(*Config) string {
 			if ps2AllCores(appConfig) {
 				return "On · ARMSX2 may run on all eight A523 cores"

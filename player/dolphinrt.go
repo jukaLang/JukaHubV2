@@ -38,9 +38,12 @@ package main
 //   - <data>/emulators/dolphin-rtcore/jukahub-dolphin-rtcore.sh starts the kit
 //     with the game's ROM, and data/game-launchers.json pins GameCube to it.
 //
-// A GameCube start on a TrimUI with no per-game or console pin set up the kit
-// first (once, online) and then starts the game in it (dolphinRTLauncherForGame);
-// an offline first start leaves the game to the Dolphin core it went to before.
+// A GameCube start on a TrimUI with no per-game pin set up the kit first (once,
+// online) and then starts the game in it (dolphinRTLauncherForGame); a per-game
+// pin to another emulator is the player's choice and is kept, while an older
+// console pin (RetroArch's Dolphin core from the old flow) is overridden. An
+// offline first start leaves the game to the Dolphin core it went to before.
+// GameCube & Wii Off turns all of this off.
 // The emulator picker and the game options list Dolphin Rt:Core beside the
 // firmware's Dolphin launcher (emuchoices.go emuWithExtras), and a start in it
 // whose kit is missing sets it up again (dolphinRTPrepareLibraryLaunch).
@@ -908,6 +911,7 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 	if err := emuConsoleLauncherSet("GameCube", layout.launcher()); err != nil {
 		logWarn("library", "Dolphin Rt:Core: GameCube was not pinned to it: %v", err)
 	}
+	dolphinRTFailed.Store(false)
 	logInfo("library", "GameCube: Dolphin Rt:Core %s installed (Knulli Scarab build) in %s", rel.Version, layout.Base)
 	return nil
 }
@@ -1008,25 +1012,62 @@ func dolphinRTLauncherPath() string {
 	return layout.launcher()
 }
 
-// dolphinRTPinPointsAtRT reports whether the emulator chosen for game already
-// is JukaHub's Dolphin Rt:Core launcher: the game's own pin when it has a
-// usable one, else the console's game-launchers.json pin.
-func dolphinRTPinPointsAtRT(game libraryGame) bool {
+// dolphinRTOverridesPin reports whether a GameCube start on an A133P handheld
+// must use Dolphin Rt:Core whatever the console pin names from an older setup
+// (for example RetroArch's Dolphin core from the old flow). A per-game pin is
+// the player's own choice and is kept, as is a console pin already on Dolphin
+// Rt:Core; GameCube & Wii Off turns the override off.
+func dolphinRTOverridesPin(game libraryGame) bool {
+	if !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" || !dolphinPlaysHere() {
+		return false
+	}
+	if gameLauncherPinned(gameOptionsFor(game.Path)) != "" {
+		return false
+	}
+	return !dolphinRTIsManagedLauncher(configuredGameLauncher(game.System, gameLauncherOverrides()))
+}
+
+// dolphinRTStartsInRT reports whether a GameCube start on an A133P handheld
+// goes to Dolphin Rt:Core: the A133P override applies, or the pin (the game's
+// own first, else the console's) names JukaHub's Dolphin Rt:Core launcher.
+func dolphinRTStartsInRT(game libraryGame) bool {
+	if !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" || !dolphinPlaysHere() {
+		return false
+	}
+	if dolphinRTOverridesPin(game) {
+		return true
+	}
 	if p := gameLauncherPinned(gameOptionsFor(game.Path)); p != "" {
 		return dolphinRTIsManagedLauncher(p)
 	}
-	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
-		return dolphinRTIsManagedLauncher(configured)
-	}
-	return false
+	return dolphinRTIsManagedLauncher(configuredGameLauncher(game.System, gameLauncherOverrides()))
 }
 
-// dolphinRTOverridesPin reports whether a GameCube start on an A133P handheld
-// must use Dolphin Rt:Core whatever emulator an older pin names (for example
-// RetroArch's Dolphin core from the old flow). A pin already on Dolphin
-// Rt:Core keeps the normal launch path.
-func dolphinRTOverridesPin(game libraryGame) bool {
-	return dolphinRTIsSystem(game.System) && dolphinRTSoC() != "" && !dolphinRTPinPointsAtRT(game)
+// dolphinRTFastLoadPrepare writes Faster game loading's options into the kit's
+// Dolphin.ini for this launch: fast disc speed and no GameCube BIOS animation.
+// raScopeApplyFormat records the old values and puts them back when the game
+// exits. Off, or with a kit that has no Dolphin.ini yet, it does nothing.
+// Main thread.
+func dolphinRTFastLoadPrepare(game libraryGame) {
+	if !fastLoadEnabled(appConfig) || !dolphinRTIsSystem(game.System) || !dolphinPlaysHere() {
+		return
+	}
+	layout, err := dolphinRTBase()
+	if err != nil {
+		return
+	}
+	ini := filepath.Join(layout.core(), "Config", "Dolphin.ini")
+	if !regularFile(ini) {
+		logDebug("emulation", "Dolphin Rt:Core: no Dolphin.ini for faster loading; the kit's own load settings this launch")
+		return
+	}
+	values := []raScopeValue{
+		{Key: "FastDiscSpeed", Value: "True"},
+		{Key: "SkipIPL", Value: "True"},
+	}
+	if _, err := raScopeApplyFormat(ini, values, raFormatEquals); err != nil {
+		logWarn("emulation", "Dolphin Rt:Core: cannot set faster loading in %s: %v", ini, err)
+	}
 }
 
 // dolphinRTUpdateForStart checks online for a rebuilt Dolphin Rt:Core asset
@@ -1037,7 +1078,7 @@ func dolphinRTOverridesPin(game libraryGame) bool {
 // leaves the game to start in the kit that is there. It returns true when it
 // owns the launch. Main thread.
 func dolphinRTUpdateForStart(game libraryGame, layout dolphinRTLayout, launch func(launcher string)) bool {
-	if hakuxUnasked || dolphinRTFailed.Load() || dolphinRTBusy.Load() || installBarActive() || !IsOnline() {
+	if hakuxUnasked || dolphinRTFailed.Load() || dolphinRTBusy.Load() || installBarActive() || !dolphinPlaysHere() || !IsOnline() {
 		return false
 	}
 	have, _ := dolphinRTMarkerRead(layout)
@@ -1074,17 +1115,16 @@ func dolphinRTUpdateForStart(game libraryGame, layout dolphinRTLayout, launch fu
 }
 
 // dolphinRTLauncherForGame is chooseGameLauncher's first answer for a GameCube
-// game on a TrimUI A133P handheld: with the kit installed it checks for a
-// rebuilt asset (dolphinRTUpdateForStart) and starts the game in Dolphin
-// Rt:Core, and with no kit yet it sets Dolphin Rt:Core up (once, online) and
-// starts the game in it. An older pin to another emulator (for example
-// RetroArch's Dolphin core from the old flow) does not keep the game out of
-// Dolphin Rt:Core; a pin already on Dolphin Rt:Core keeps the normal pinned
-// launch unless the update check owns the start. False lets the usual launchers
-// answer: offline, busy or at a start nobody pressed for the game keeps the
-// Dolphin it went to before. Main thread.
+// game on a TrimUI A133P handheld that goes to Dolphin Rt:Core: with the kit
+// installed it checks for a rebuilt asset (dolphinRTUpdateForStart) and starts
+// the game in Dolphin Rt:Core, and with no kit yet it sets Dolphin Rt:Core up
+// (once, online) and starts the game in it. A per-game pin to another emulator
+// is kept, and a pin already on Dolphin Rt:Core keeps the normal pinned launch
+// unless the update check owns the start. False lets the usual launchers
+// answer: offline, busy, GameCube & Wii Off, or a start nobody pressed for the
+// game keeps the Dolphin it went to before. Main thread.
 func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bool {
-	if launch == nil || !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" {
+	if launch == nil || !dolphinRTStartsInRT(game) {
 		return false
 	}
 	if layout, err := dolphinRTBase(); err == nil && dolphinRTKitReady(layout) {
@@ -1128,7 +1168,7 @@ func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bo
 func dolphinRTPrepareLibraryLaunch(game libraryGame, launcher string) (deferred bool, err error) {
 	resumed := dolphinRTResume == game.Path
 	dolphinRTResume = ""
-	if resumed || !dolphinRTIsManagedLauncher(launcher) || !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" {
+	if resumed || !dolphinRTIsManagedLauncher(launcher) || !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" || !dolphinPlaysHere() {
 		return false, nil
 	}
 	if dolphinRTReady() {
@@ -1152,7 +1192,7 @@ func dolphinRTPrepareLibraryLaunch(game libraryGame, launcher string) (deferred 
 // when its kit is installed: a standalone emulator outside the firmware's Emus
 // folders that JukaHub manages (emuchoices.go emuWithExtras).
 func dolphinRTExtraChoice(system string) (emuEntry, bool) {
-	if !dolphinRTIsSystem(system) || dolphinRTSoC() == "" || !dolphinRTReady() {
+	if !dolphinRTIsSystem(system) || dolphinRTSoC() == "" || !dolphinPlaysHere() || !dolphinRTReady() {
 		return emuEntry{}, false
 	}
 	launcher := dolphinRTLauncherPath()
