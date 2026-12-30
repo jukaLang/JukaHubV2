@@ -653,8 +653,11 @@ they were, and Select still opens the menu. The choice is the
   own beige surface. The background now stays in the flow pass when later text
   lies in its rectangle and the text's ink meets it sideways; content that
   comes before it still lifts, so a card or a menu still covers what is behind
-  it. On the Yahoo capture this moves one background of the raised layer and
-  keeps the layer itself, so the page still counts 4 layers, widest 980 px.
+  it. This exception is only for a layer raised over an earlier layer: an
+  earlier relatively positioned sibling with a higher z-index than a later
+  one is lifted over it and its surface covers the later sibling's text. On
+  the Yahoo capture this moves one background of the raised layer and keeps
+  the layer itself, so the page still counts 4 layers, widest 980 px.
 * Read the typography and box properties real sheets actually use: `font-size`,
   the `font` shorthand (`font: italic 700 18px/1.8 Georgia, serif` sets the
   size, weight, style and leading in one declaration; the family is the one part

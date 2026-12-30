@@ -192,6 +192,7 @@ void android_activityInit(ANativeActivity *activity, ActivityRunner *runner);
 void android_activitySetWindow(ANativeActivity *activity, ANativeWindow *window);
 void android_activityClearWindow(ANativeActivity *activity, ANativeWindow *window);
 ANativeWindow *android_currentWindow(void);
+int android_windowFromSurfaceUsed(void);
 AAssetManager *android_openAssetManager(const char *stagedRoot);
 int android_pollOnce(int ms);
 void android_wakeLooper(void);

@@ -252,7 +252,7 @@ func artStyleSettingsRows() []setRow {
 					return "Game art is off"
 				}
 				if artStyleType(c) == artTypeBox {
-					return "The box cover; NextUI's .media pictures count as box art"
+					return "The box cover; pictures in the card's .media folder count as box art"
 				}
 				return "Fill gaps and the Artwork Manager fetch them; a game without one shows its box art"
 			},
@@ -324,7 +324,7 @@ func artStyleSettingsRows() []setRow {
 			ID: "consoleBackgrounds", Label: "Console backgrounds", Kind: setKindToggle,
 			Detail: func(c *Config) string {
 				if artStyleConsoleBgOn(c) {
-					return "A console's own picture behind its games: data/backgrounds or NextUI's .media/bg.png"
+					return "A console's own picture behind its games: data/backgrounds or the card's .media/bg.png"
 				}
 				return "Off: every console's games sit on the Home backdrop"
 			},

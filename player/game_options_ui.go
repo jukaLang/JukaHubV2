@@ -326,7 +326,7 @@ func gameOptionsRowHint(row int) string {
 	case gameOptionsRowOpenIn:
 		return "Hand this game to its tool: profile, compatibility or emulator"
 	case gameOptionsRowCheats:
-		return "Cheats from libretro's database (RetroArch or NextUI), on for this game only"
+		return "Cheats from libretro's database (RetroArch or the card's menu), on for this game only"
 	case gameOptionsRowButtons:
 		return gameControlsSheetHint(gameOptsUI.game, false)
 	case gameOptionsRowCtrlLayout:

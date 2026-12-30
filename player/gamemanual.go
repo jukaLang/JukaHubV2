@@ -602,7 +602,7 @@ func manDiscover(game libraryGame) []manDoc {
 			if media := s.find(root, rel); media != "" {
 				for _, sys := range s.platformDirs(media, platform) {
 					if dir := s.child(sys, "manuals"); dir != "" {
-						s.matchIn(dir, "ES-DE media", true)
+						s.matchIn(dir, "Downloaded media", true)
 					}
 				}
 			}

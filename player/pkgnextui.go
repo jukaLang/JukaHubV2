@@ -34,7 +34,7 @@ const pkgNextUIStorefrontURL = "https://raw.githubusercontent.com/LoveRetro/next
 
 // pkgNextUIShelf names the store shelf the paks are listed on. It is not one of
 // the static pkgShelves, so pkgCategoryFor makes a shelf of it.
-const pkgNextUIShelf = "NextUI paks"
+const pkgNextUIShelf = "Card paks"
 
 // pkgNextUIStorefront is the part of storefront.json the store reads.
 type pkgNextUIStorefront struct {

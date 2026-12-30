@@ -3632,6 +3632,12 @@ static int g_surfaceCallbackCount = 0;
 static int g_surfaceDrawn = 0;
 static int g_surfaceAnnounced = 0;
 static int g_surfacePosts = 0;
+/* A Java activity can hand its Surface to a native renderer. The native lane
+ * only becomes real when the app asks for the Surface (getSurface), so a Java
+ * SurfaceView that paints with lockCanvas keeps the software window. */
+static int g_nativeSurfaceWanted = 0;
+static int g_nativeSurfaceIssued = 0;
+ANDROIDRT_EXPORT int androidrt_surface_wantsNative(void) { return g_nativeSurfaceWanted; }
 ANDROIDRT_EXPORT void androidrt_surface_created(void);
 ANDROIDRT_EXPORT void androidrt_surface_changed(int w, int h);
 static void dialogWindowLayout(void);
@@ -4563,7 +4569,24 @@ IMPL(canvas_drawRectRectF) {
 }
 IMPL(surface_lockCanvas) { RETO(keep_canvas()); }
 IMPL(surface_unlockCanvasAndPost) { (void)c; g_surfaceDrawn = 1; g_surfacePosts++; }
-IMPL(surfaceHolder_getSurface) { RETO(keep(&g_surface, "android/view/Surface")); }
+/* Native games get the Surface through SurfaceHolder.getSurface() and pass it
+ * to ANativeWindow_fromSurface (or EGL). Android's window exists before the
+ * surface callback runs; issue the same native window here so the first
+ * eglCreateWindowSurface has a real handle instead of NULL. */
+IMPL(surfaceHolder_getSurface) {
+    if (!g_nativeSurfaceWanted) {
+        const ApakJniConfig *jc = cfg();
+        int w = jc && jc->panelW > 0 ? jc->panelW : (g_fb_w > 0 ? g_fb_w : 1280);
+        int h = jc && jc->panelH > 0 ? jc->panelH : (g_fb_h > 0 ? g_fb_h : 720);
+        g_nativeSurfaceWanted = 1;
+        if (!g_nativeSurfaceIssued) {
+            g_nativeSurfaceIssued = 1;
+            android_windowBackend(w, h);
+            fprintf(stderr, "[androidrt] SurfaceView: native ANativeWindow issued for the Java activity (%dx%d)\n", w, h);
+        }
+    }
+    RETO(keep(&g_surface, "android/view/Surface"));
+}
 /* The smoke suite reads these: a SurfaceView game is only running if its
  * holder callbacks fired and it posted a frame. */
 ANDROIDRT_EXPORT int androidrt_surface_postCount(void) { return g_surfacePosts; }
@@ -38419,12 +38442,17 @@ static const ApakJMethodDef kSurfaceHolder[] = {
     M("lockCanvas", "()Landroid/graphics/Canvas;", surface_lockCanvas),
     M("lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", surface_lockCanvas),
     M("unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", surface_unlockCanvasAndPost),
-    M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop), END,
+    M("setFixedSize", "(II)V", obj_noop), M("setSizeFromLayout", "()V", obj_noop),
+    M("setFormat", "(I)V", obj_noop), M("setType", "(I)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;II)V", obj_noop),
     M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder),
-    M("setZOrderOnTop", "(Z)V", obj_noop), M("setZOrderMediaOverlay", "(Z)V", obj_noop), END,
+    M("setZOrderOnTop", "(Z)V", obj_noop), M("setZOrderMediaOverlay", "(Z)V", obj_noop),
+    M("setSecure", "(Z)V", obj_noop), END,
 };
 /* getChildAt answers the Java view at that index — the view the tree actually
  * holds. It answered the receiver itself, so app code that walks a view tree
@@ -42932,11 +42960,19 @@ static const ApakJMethodDef kToast[] = {
 static const ApakJMethodDef kGLSurfaceView[] = {
     M("<init>", "(Landroid/content/Context;)V", obj_noop),
     M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
     M("setRenderer", "(Landroid/opengl/GLSurfaceView$Renderer;)V", obj_noop),
     M("setRenderMode", "(I)V", obj_noop), M("requestRender", "()V", obj_noop),
     M("onResume", "()V", obj_noop), M("onPause", "()V", obj_noop),
     M("queueEvent", "(Ljava/lang/Runnable;)V", obj_noop),
     M("setEGLContextClientVersion", "(I)V", obj_noop),
+    M("setEGLConfigChooser", "(Z)V", obj_noop),
+    M("setEGLConfigChooser", "(IIIIII)V", obj_noop),
+    M("setEGLConfigChooser", "(IIIIIIII)V", obj_noop),
+    M("setPreserveEGLContextOnPause", "(Z)V", obj_noop),
+    M("setDebugFlags", "(I)V", obj_noop),
+    M("setEGLContextFactory", "(Landroid/opengl/GLSurfaceView$EGLContextFactory;)V", obj_noop),
+    M("setEGLWindowSurfaceFactory", "(Landroid/opengl/GLSurfaceView$EGLWindowSurfaceFactory;)V", obj_noop),
     M("getHolder", "()Landroid/view/SurfaceHolder;", view_holder), END,
 };
 static const ApakJMethodDef kGLES20[] = {

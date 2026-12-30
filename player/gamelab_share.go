@@ -106,7 +106,7 @@ type gameLabShared struct {
 func gameLabFirmware() string {
 	switch {
 	case IsTrimuiDevice():
-		return jukaosFirmwareName()
+		return "TrimUI"
 	case IsWindows():
 		return "Windows"
 	}

@@ -184,9 +184,9 @@ func colNextuiOn() bool {
 // with NextUI.
 func colNextuiSettingsRow() setRow {
 	return setRow{
-		ID: colNextuiKey, Label: "Share collections with NextUI", Kind: setKindToggle,
+		ID: colNextuiKey, Label: "Share collections with the card's menu", Kind: setKindToggle,
 		Detail: func(*Config) string {
-			return "Lists in the card's Collections folder show up here, and your collections are written there for NextUI"
+			return "Lists in the card's Collections folder show up here, and your collections are written there for the card's menu"
 		},
 		Visible: func(*Config) bool { return colNextuiUsable() },
 		Get: func(c *Config) bool {
@@ -199,12 +199,12 @@ func colNextuiSettingsRow() setRow {
 				setStoreString(c, colNextuiKey, "on")
 				colNextuiMode.Store(1)
 				colNextuiKick()
-				setToast("Collections are shared with NextUI's Collections folder")
+				setToast("Collections are shared with the card's Collections folder")
 				return
 			}
 			setStoreString(c, colNextuiKey, "off")
 			colNextuiMode.Store(2)
-			setToast("NextUI's Collections folder is left alone")
+			setToast("The card's Collections folder is left alone")
 		},
 	}
 }

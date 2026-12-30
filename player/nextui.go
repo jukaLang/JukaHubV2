@@ -410,7 +410,7 @@ func nextuiMissingPakHint(romPath string) string {
 	if platform == "" || tag == "" || nextuiPakForTag(tag) != "" {
 		return ""
 	}
-	return fmt.Sprintf("no emulator for %s games — NextUI needs %s.pak in Emus/%s on the card", tag, tag, platform)
+	return fmt.Sprintf("no emulator for %s games — the card's menu needs %s.pak in Emus/%s on the card", tag, tag, platform)
 }
 
 // nextuiIsPakLauncher reports whether launcher is a NextUI pak's launch.sh.
@@ -426,9 +426,9 @@ func nextuiPakTag(launcher string) string {
 	return strings.TrimSuffix(dir, filepath.Ext(dir))
 }
 
-// nextuiPakLabel is how a pak is named on screen: "GBA.pak (NextUI)".
+// nextuiPakLabel is how a pak is named on screen: "GBA.pak (card menu)".
 func nextuiPakLabel(launcher string) string {
-	return nextuiPakTag(launcher) + ".pak (NextUI)"
+	return nextuiPakTag(launcher) + ".pak (card menu)"
 }
 
 // nextuiPakEntry is the catalog row for a pak launcher.
@@ -439,7 +439,7 @@ func nextuiPakEntry(launch string) emuEntry {
 		core = defaultCoreForSystem(s.Name)
 	}
 	return emuEntry{
-		Name:   tag + " (NextUI)",
+		Name:   tag + " (card menu)",
 		Detail: filepath.Dir(launch),
 		Status: emuAvailable,
 		Launch: launch,
@@ -887,11 +887,11 @@ func nextuiSaveRoots(sdRoot string) []saveRoot {
 	if !dirExists(filepath.Join(sdRoot, ".system")) {
 		return nil
 	}
-	roots := []saveRoot{{Name: "NextUI saves", Path: filepath.Join(sdRoot, "Saves")}}
+	roots := []saveRoot{{Name: "Card menu saves", Path: filepath.Join(sdRoot, "Saves")}}
 	if list, err := os.ReadDir(filepath.Join(userdata, "shared")); err == nil {
 		for _, de := range list {
 			if de.IsDir() && !skipScanEntryName(de.Name()) && strings.Contains(de.Name(), "-") {
-				roots = append(roots, saveRoot{Name: "NextUI states (" + de.Name() + ")", Path: filepath.Join(userdata, "shared", de.Name())})
+				roots = append(roots, saveRoot{Name: "Card menu states (" + de.Name() + ")", Path: filepath.Join(userdata, "shared", de.Name())})
 			}
 		}
 	}
@@ -906,7 +906,7 @@ func nextuiSaveRoots(sdRoot string) []saveRoot {
 			}
 			dir := filepath.Join(userdata, platform, de.Name())
 			if matches, _ := filepath.Glob(filepath.Join(dir, "*.st[0-9]")); len(matches) > 0 {
-				roots = append(roots, saveRoot{Name: "NextUI states (" + platform + " " + de.Name() + ")", Path: dir})
+				roots = append(roots, saveRoot{Name: "Card menu states (" + platform + " " + de.Name() + ")", Path: dir})
 			}
 		}
 	}

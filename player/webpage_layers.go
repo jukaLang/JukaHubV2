@@ -4265,7 +4265,7 @@ func webCollectStickies(d *webDocument, layout *webLayout, l *webLayouter) {
 
 func webLiftPositioned(d *webDocument, layout *webLayout) {
 
-	if d == nil || layout == nil || layout.RowH <= 0 || len(d.Positioned) == 0 || len(layout.Floats) == 0 {
+	if d == nil || layout == nil || layout.RowH <= 0 || len(d.Positioned) == 0 {
 
 		return
 
@@ -4275,6 +4275,8 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 		rect sdl.Rect
 
 		key webStackKey
+
+		idx int
 	}
 
 	var layers []over
@@ -4316,12 +4318,6 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 		}
 
 		layers = append(layers, over{rect: r, key: f.Key})
-
-	}
-
-	if len(layers) == 0 {
-
-		return
 
 	}
 
@@ -4564,14 +4560,28 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 	}
 
 	// Which elements are lifted: the outermost ones that come after a layer
-
-	// they overlap. liftRoot maps every element to the lifted one it is
-
-	// painted with, or -1.
-
+	// they overlap, or before a later relatively positioned sibling whose
+	// stacking key is lower (so CSS paints the earlier one over it). liftRoot
+	// maps every element to the lifted one it is painted with, or -1;
+	// liftOverSibling marks roots raised over a later sibling, whose surfaces
+	// must be allowed to cover that sibling's text.
 	liftRoot := make([]int, n)
-
+	liftOverSibling := make([]bool, n)
 	lifted := 0
+	posOver := make([]over, 0, n)
+	maxPosH := int32(1)
+	for i := range d.Positioned {
+		if !ext[i].seen {
+			continue
+		}
+		e := &ext[i]
+		r := sdl.Rect{X: e.minX, Y: e.minY, W: max(e.maxX-e.minX, 1), H: max(e.maxY-e.minY, 1)}
+		posOver = append(posOver, over{rect: r, key: d.Positioned[i].key, idx: i})
+		maxPosH = max(maxPosH, r.H)
+	}
+	sort.Slice(posOver, func(i, j int) bool {
+		return posOver[i].rect.Y < posOver[j].rect.Y
+	})
 
 	for i := 0; i < n; i++ {
 
@@ -4613,6 +4623,34 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 
 			}
 
+		}
+
+		if liftRoot[i] >= 0 {
+
+			continue
+
+		}
+
+		key := d.Positioned[i].key
+		z := key.levels[key.n-1].z
+		if z < 0 || key.levels[0].z < 0 {
+			continue
+		}
+		pstart := sort.Search(len(posOver), func(k int) bool {
+			return posOver[k].rect.Y+maxPosH > box.Y
+		})
+		for k := pstart; k < len(posOver) && posOver[k].rect.Y < box.Y+box.H; k++ {
+			cand := &posOver[k]
+			j := cand.idx
+			if j == i || j < 0 || d.Positioned[j].rootBox <= d.Positioned[i].lastBox {
+				continue
+			}
+			if cand.key.less(key) && webRectsOverlap(cand.rect, box) {
+				liftRoot[i] = i
+				liftOverSibling[i] = true
+				lifted++
+				break
+			}
 		}
 
 	}
@@ -4761,7 +4799,7 @@ func webLiftPositioned(d *webDocument, layout *webLayout) {
 		if f == nil {
 			continue
 		}
-		if shadesLater(bg.Rect, d.Positioned[o].lastBox) {
+		if shadesLater(bg.Rect, d.Positioned[o].lastBox) && (liftRoot[o] < 0 || !liftOverSibling[liftRoot[o]]) {
 			continue
 		}
 		cp := *bg

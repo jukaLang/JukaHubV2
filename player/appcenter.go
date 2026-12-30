@@ -171,20 +171,20 @@ var acCatalogue = []acApp{
 		Folders: []string{"KOReader", "koreader"},
 		Labels:  []string{"KOReader"},
 		Summary: "E-book and document reader: EPUB, PDF, DjVu, CBZ, FB2, MOBI",
-		About: "KOReader is the open-source document reader of Kindle and Kobo e-readers. CrossMix-OS CE (the community edition of CrossMix, " +
-			"v1.4.0-ce.1) ships it as an app; it has no TrimUI download of its own, so the App Center does not install it.",
+		About: "KOReader is the open-source document reader of Kindle and Kobo e-readers. A community firmware package ships it as an app; " +
+			"it has no TrimUI download of its own, so the App Center does not install it.",
 		Source: acSource{
 			Bundled: "CrossMix-OS CE v1.4.0-ce.1",
 			URL:     "https://github.com/SrScorpio/CrossMix-OS-SE/releases/tag/v1.4.0-ce.1",
 		},
 		Licence: "AGPL-3.0",
-		Stock:   acFirmwareNote{acNeeds, "Not offered for the stock firmware: it comes inside CrossMix-OS CE, whose libraries it may use"},
-		Cross:   acFirmwareNote{acNeeds, "CE edition only: CrossMix-OS CE v1.4.0-ce.1 ships it, the original CrossMix 1.3.0 does not"},
+		Stock:   acFirmwareNote{acNeeds, "Not offered for the stock firmware: it comes inside a community firmware package, whose libraries it may use"},
+		Cross:   acFirmwareNote{acNeeds, "Not offered: only one edition of the community firmware ships it"},
 		Opens:   []string{".epub", ".pdf", ".djvu", ".cbz", ".cbt", ".fb2", ".mobi", ".txt", ".html", ".rtf", ".chm", ".doc"},
 		ArgHow:  "$1",
 		Places:  []string{"books"},
 		Status:  acStatusUntested,
-		Checked: "KOReader's reader.lua opens a document given as its argument; whether CrossMix CE's launch.sh passes one on is read from the installed script.",
+		Checked: "KOReader's reader.lua opens a document given as its argument; whether the firmware's launch.sh passes one on is read from the installed script.",
 	},
 	{
 		ID:      "ritder",
@@ -201,7 +201,7 @@ var acCatalogue = []acApp{
 		},
 		Licence: "AGPL-3.0",
 		Stock:   acFirmwareNote{acUntested, "Made for the Brick Pro's stock firmware; the Smart Pro shares its TG5040 base but nobody has reported it"},
-		Cross:   acFirmwareNote{acUntested, "Not reported on CrossMix"},
+		Cross:   acFirmwareNote{acUntested, "Not reported on custom firmware"},
 		Deps: []acDep{
 			{Name: "Books folder", Kind: acDepFile, Paths: []string{"/mnt/SDCARD/Books"}, Why: "Ritder lists the card's Books folder (it creates it on first run)"},
 		},
@@ -221,7 +221,7 @@ var acCatalogue = []acApp{
 		Folders: []string{"ScreenRecorder", "ScreencapTK"},
 		Labels:  []string{"Screen Recorder", "ScreenRecorder"},
 		Summary: "Records the screen to a video; launch again or L1 + R1 to stop",
-		About: "CrossMix's Screen Recorder: starting the app starts a recording, and L1 + R1 (or starting the app again) stops it. A CrossMix " +
+		About: "Screen Recorder: starting the app starts a recording, and L1 + R1 (or starting the app again) stops it. A custom firmware " +
 			"install guide (not the app's own source) says the videos go to Apps/ScreenRecorder/output. JukaHub starts it without handing the " +
 			"screen over, so what it records is JukaHub; on the Smart Pro S, " +
 			"whose display is not a plain framebuffer, nobody has checked what it captures. JukaHub's own Record screen (Quick Settings, the " +
@@ -230,9 +230,9 @@ var acCatalogue = []acApp{
 			Bundled: "CrossMix-OS",
 			URL:     "https://github.com/cizia64/CrossMix-OS/wiki/apps",
 		},
-		Licence: "GPL-3.0 (CrossMix-OS)",
-		Stock:   acFirmwareNote{acNeeds, "Part of CrossMix: its folder alone may lean on CrossMix's tools"},
-		Cross:   acFirmwareNote{acWorks, "Ships with CrossMix-OS (Apps wiki: Screen Recorder)"},
+		Licence: "GPL-3.0",
+		Stock:   acFirmwareNote{acNeeds, "Part of a custom firmware: its folder alone may lean on that firmware's tools"},
+		Cross:   acFirmwareNote{acWorks, "Ships with a custom firmware (apps wiki: Screen Recorder)"},
 		Deps: []acDep{
 			{Name: "Output folder", Kind: acDepFile, Paths: []string{"/mnt/SDCARD/Apps/ScreenRecorder/output", "/mnt/SDCARD/Apps/ScreencapTK/output"},
 				Why: "Where the recordings land, per a third-party guide (the app makes it)"},
@@ -241,7 +241,7 @@ var acCatalogue = []acApp{
 		// The wiki is CrossMix's own; the output folder is not from it, so the
 		// entry as a whole is not "Checked".
 		Status:     acStatusUntested,
-		Checked:    "CrossMix's Apps wiki documents start-on-launch and the L1 + R1 stop; the output folder comes from a third-party CrossMix guide, not from the app's source.",
+		Checked:    "The custom firmware's apps wiki documents start-on-launch and the L1 + R1 stop; the output folder comes from a third-party guide, not from the app's source.",
 		Background: true,
 	},
 	{
@@ -257,7 +257,7 @@ var acCatalogue = []acApp{
 			URL: "https://github.com/AleWiccan/TSP-Apps/releases/tag/GamepadBT1.4",
 		},
 		Stock: acFirmwareNote{acUntested, "Made for the Smart Pro; the release was tested with an Android phone"},
-		Cross: acFirmwareNote{acUntested, "Not reported on CrossMix"},
+		Cross: acFirmwareNote{acUntested, "Not reported on custom firmware"},
 		Deps: []acDep{
 			{Name: "Bluetooth", Kind: acDepBluetooth, Why: "The handheld pairs as \"Trimui Gamepad\""},
 			{Name: "A phone or PC to pair with", Kind: acDepRemote, Why: "Paired from the other device's Bluetooth settings"},
@@ -280,7 +280,7 @@ var acCatalogue = []acApp{
 			URL: "https://github.com/AleWiccan/TSP-Apps",
 		},
 		Stock: acFirmwareNote{acUntested, "Made for the Smart Pro; how it connects is not documented"},
-		Cross: acFirmwareNote{acUntested, "Not reported on CrossMix"},
+		Cross: acFirmwareNote{acUntested, "Not reported on custom firmware"},
 		Deps: []acDep{
 			{Name: "Network", Kind: acDepWiFi, Why: "A controller for a PC that is not plugged in needs a link to it"},
 			{Name: "A program on the PC", Kind: acDepRemote, Why: "Whatever the PC side needs is not documented; JukaHub cannot check it"},
@@ -303,7 +303,7 @@ var acCatalogue = []acApp{
 			URL: "https://github.com/nhhuan90-ux/trimui-drop/releases",
 		},
 		Stock: acFirmwareNote{acWorks, "Its release notes name the Smart Pro and the Brick and install it as Apps/SendFile"},
-		Cross: acFirmwareNote{acUntested, "Not reported on CrossMix"},
+		Cross: acFirmwareNote{acUntested, "Not reported on custom firmware"},
 		Deps: []acDep{
 			{Name: "Wi-Fi (or its own hotspot)", Kind: acDepWiFi, Why: "The phone reaches the upload page over the network"},
 			{Name: "A phone or PC with a browser", Kind: acDepRemote, Why: "Scans the QR code and uploads"},
@@ -394,12 +394,8 @@ func acFirmwareName(fw acFirmware) string {
 	switch fw {
 	case acFwStock:
 		return "Stock firmware"
-	case acFwCrossMix:
-		return "CrossMix"
-	case acFwNextUI:
-		return "NextUI"
-	case acFwSpruce:
-		return "spruceOS"
+	case acFwCrossMix, acFwNextUI, acFwSpruce:
+		return "Custom firmware"
 	}
 	return "Browse only on this PC"
 }
@@ -409,11 +405,11 @@ func acFirmwareName(fw acFirmware) string {
 func acBrowseOnlyText() string {
 	switch fw := acDetectFirmware(); fw {
 	case acFwNextUI, acFwSpruce:
-		return "The App Center installs and starts apps on the TrimUI stock firmware and CrossMix; on " + acFirmwareName(fw) + " it only browses"
+		return "The App Center installs and starts apps on the TrimUI stock firmware and some custom firmware; on this firmware it only browses"
 	case acFwStock, acFwCrossMix:
 		return "This card has no Apps folder, so the App Center only browses"
 	}
-	return "Installing and starting apps works on a TrimUI with the stock firmware or CrossMix; on this PC the App Center only browses"
+	return "Installing and starting apps works on a TrimUI with the stock firmware or custom firmware; on this PC the App Center only browses"
 }
 
 // acHandheld reports whether apps can be installed and started here: a
@@ -454,7 +450,7 @@ func (a *acApp) chipHere() (string, tbxTone) {
 	note, ok := a.noteHere()
 	if !ok {
 		if fw := acDetectFirmware(); fw == acFwNextUI || fw == acFwSpruce {
-			return "Not for " + acFirmwareName(fw), tbxToneNeutral
+			return "Not for this firmware", tbxToneNeutral
 		}
 		return "TrimUI app", tbxToneNeutral
 	}
@@ -467,12 +463,12 @@ func (a *acApp) chipHere() (string, tbxTone) {
 		ce := strings.Contains(bundled, "crossmix-os ce")
 		switch {
 		case fw == acFwStock && ce:
-			return "Needs CrossMix CE", tbxToneWarn
+			return "Needs a newer custom firmware", tbxToneWarn
 		case fw == acFwStock && (a.Cross.State == acWorks || strings.Contains(bundled, "crossmix")):
-			return "Needs CrossMix", tbxToneWarn
+			return "Needs custom firmware", tbxToneWarn
 		case fw == acFwCrossMix && ce:
-			// KOReader: the community edition ships it, CrossMix 1.3.0 does not.
-			return "CrossMix CE only", tbxToneWarn
+			// KOReader: the community edition ships it, the older one does not.
+			return "One custom firmware edition only", tbxToneWarn
 		}
 		return "Needs more", tbxToneWarn
 	case acNotSupported:

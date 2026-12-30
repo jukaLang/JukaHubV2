@@ -48,6 +48,8 @@ package main
 // (emuautoupdate_handheld.go): it compares the release asset's digest with the
 // installed marker's digest (dolphinRTReleaseDiffers), so a rebuilt asset
 // reaches an existing install, and keeps the kit's memory cards and userdata.
+// A GameCube start online checks the release first (dolphinRTUpdateForStart)
+// and updates the kit before the game starts when the asset changed.
 // Wii games stay in RetroArch's Dolphin core.
 
 import (
@@ -63,6 +65,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -140,19 +143,13 @@ func dolphinRTBase() (dolphinRTLayout, error) {
 // Dolphin core: the kit draws on /dev/fb0 through the PowerVR fbdev EGL the
 // A133P firmware has) or a 64-bit ARM Linux (the build is arm64).
 func dolphinRTSoC() string {
-	// emuSpeedTestSoC is the test seam the other chip checks use
-	// (tests run on a PC, where DetectDevice answers "dev-build").
-	if emuSpeedTestSoC != "" {
-		if emuSpeedTestSoC == socA133P {
-			return socA133P
-		}
+	// dolphinSoC honors emuSpeedTestSoC, the test seam the other chip checks
+	// use (tests run on a PC, where DetectDevice answers "dev-build").
+	if emuSpeedTestSoC == "" && (runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || IsWindows()) {
 		return ""
 	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || IsWindows() {
-		return ""
-	}
-	if soc := dolphinSoC(); soc == socA133P {
-		return soc
+	if dolphinSoC() == socA133P {
+		return socA133P
 	}
 	return ""
 }
@@ -599,24 +596,16 @@ func dolphinRTLoggerIniText(existing []byte) []byte {
 		if !inOptions {
 			continue
 		}
-		key, _, ok := strings.Cut(trimmed, "=")
-		if ok && strings.EqualFold(strings.TrimSpace(key), "Verbosity") {
+		if key, _, ok := strings.Cut(trimmed, "="); ok && strings.EqualFold(strings.TrimSpace(key), "Verbosity") {
 			lines[i] = verbosityLine
 			replaced = true
 		}
 	}
 	if !replaced {
-		if optionsAt >= 0 {
-			i := optionsAt + 1
-			lines = append(lines, "")
-			copy(lines[i+1:], lines[i:])
-			lines[i] = verbosityLine
-		} else {
-			if strings.TrimSpace(text) != "" && !strings.HasSuffix(text, "\n") {
-				lines = append(lines, "")
-			}
-			lines = append(lines, "[Options]", verbosityLine)
+		if optionsAt < 0 {
+			return []byte(strings.TrimRight(text, "\n") + "\n[Options]\n" + verbosityLine + "\n")
 		}
+		lines = slices.Insert(lines, optionsAt+1, verbosityLine)
 	}
 	out := strings.Join(lines, "\n")
 	if !strings.HasSuffix(out, "\n") {
@@ -739,9 +728,7 @@ func dolphinRTMarkerRead(l dolphinRTLayout) (dolphinRTMarkerFile, bool) {
 // same when the asset is rebuilt (a new EGL shim, for example), so the asset
 // digest, not the version, says whether the installed kit is current.
 func dolphinRTReleaseDiffers(have dolphinRTMarkerFile, rel dolphinRTRelease) bool {
-	want := strings.ToLower(strings.TrimSpace(rel.Digest))
-	got := strings.ToLower(strings.TrimSpace(have.Digest))
-	return want == "" || got == "" || got != want
+	return !strings.EqualFold(strings.TrimSpace(have.Digest), strings.TrimSpace(rel.Digest))
 }
 
 // dolphinRTDigestShort is the first 12 hex digits of an asset digest, for logs.
@@ -986,13 +973,19 @@ func dolphinRTBeginSetup(label, setting string, then func()) string {
 	return ""
 }
 
+// dolphinRTStartAllowed reports whether the game can start now: nothing else
+// took the screen since the start was pressed, and the game file is there.
+func dolphinRTStartAllowed(game libraryGame) bool {
+	return !gameScreenSuspended() && !videoHoldsScreenAwake() && !emuPickOpen() && regularFile(game.Path)
+}
+
 // dolphinRTStart starts the game in JukaHub's Dolphin Rt:Core launcher after a
 // setup, when nothing else took the screen since; otherwise a toast says it is
 // ready. Main thread.
 func dolphinRTStart(game libraryGame) {
 	layout, err := dolphinRTBase()
 	ready := err == nil && dolphinRTKitReady(layout)
-	if !ready || gameScreenSuspended() || videoHoldsScreenAwake() || emuPickOpen() || !regularFile(game.Path) {
+	if !ready || !dolphinRTStartAllowed(game) {
 		ShowToast("Dolphin Rt:Core is ready — start "+game.Label()+" again to play", ToastKindSuccess)
 		return
 	}
@@ -1003,6 +996,16 @@ func dolphinRTStart(game libraryGame) {
 		gameLaunchErrorToast(game.Title, err)
 	}
 	dolphinRTResume = ""
+}
+
+// dolphinRTLauncherPath is JukaHub's Dolphin Rt:Core launcher script in the
+// data folder, or "" when there is no data folder.
+func dolphinRTLauncherPath() string {
+	layout, err := dolphinRTBase()
+	if err != nil {
+		return ""
+	}
+	return layout.launcher()
 }
 
 // dolphinRTPinPointsAtRT reports whether the emulator chosen for game already
@@ -1026,25 +1029,76 @@ func dolphinRTOverridesPin(game libraryGame) bool {
 	return dolphinRTIsSystem(game.System) && dolphinRTSoC() != "" && !dolphinRTPinPointsAtRT(game)
 }
 
+// dolphinRTUpdateForStart checks online for a rebuilt Dolphin Rt:Core asset
+// when a GameCube game starts in an installed kit. The metadata check runs off
+// the main thread: when the release asset's digest matches the installed
+// marker, the game launches at once; when it differs, the setup card updates
+// the kit and launch runs when it is in. A failed check or a busy update
+// leaves the game to start in the kit that is there. It returns true when it
+// owns the launch. Main thread.
+func dolphinRTUpdateForStart(game libraryGame, layout dolphinRTLayout, launch func(launcher string)) bool {
+	if hakuxUnasked || dolphinRTFailed.Load() || dolphinRTBusy.Load() || installBarActive() || !IsOnline() {
+		return false
+	}
+	have, _ := dolphinRTMarkerRead(layout)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		rel, err := dolphinRTFetchRelease(ctx, newEmulatorUpdateClient(), standaloneAPIBase)
+		if err != nil {
+			logDebug("library", "Dolphin Rt:Core: update check failed: %v", err)
+			tbxPost(func() { launch(layout.launcher()) })
+			return
+		}
+		if !dolphinRTReleaseDiffers(have, rel) {
+			tbxPost(func() { launch(layout.launcher()) })
+			return
+		}
+		tbxPost(func() {
+			setting := "Updating Dolphin Rt:Core — " + game.Label() + " starts when it is in"
+			why := dolphinRTBeginSetup(game.Label(), setting, func() {
+				cur, err := dolphinRTBase()
+				if err != nil || !dolphinRTKitReady(cur) || !dolphinRTStartAllowed(game) {
+					ShowToast("Dolphin Rt:Core is ready — start "+game.Label()+" again to play", ToastKindSuccess)
+					return
+				}
+				launch(cur.launcher())
+			})
+			if why != "" {
+				logDebug("library", "Dolphin Rt:Core: update did not start: %s", why)
+				launch(layout.launcher())
+			}
+		})
+	}()
+	return true
+}
+
 // dolphinRTLauncherForGame is chooseGameLauncher's first answer for a GameCube
-// game on a TrimUI A133P handheld: with the kit installed it starts the game in
-// Dolphin Rt:Core, and with no kit yet it sets Dolphin Rt:Core up (once,
-// online) and starts the game in it. An older pin to another emulator (for
-// example RetroArch's Dolphin core from the old flow) does not keep the game
-// out of Dolphin Rt:Core; a pin already on Dolphin Rt:Core is left to the
-// normal pinned launch. False lets the usual launchers answer: offline, busy or
-// at a start nobody pressed for the game keeps the Dolphin it went to before.
-// Main thread.
+// game on a TrimUI A133P handheld: with the kit installed it checks for a
+// rebuilt asset (dolphinRTUpdateForStart) and starts the game in Dolphin
+// Rt:Core, and with no kit yet it sets Dolphin Rt:Core up (once, online) and
+// starts the game in it. An older pin to another emulator (for example
+// RetroArch's Dolphin core from the old flow) does not keep the game out of
+// Dolphin Rt:Core; a pin already on Dolphin Rt:Core keeps the normal pinned
+// launch unless the update check owns the start. False lets the usual launchers
+// answer: offline, busy or at a start nobody pressed for the game keeps the
+// Dolphin it went to before. Main thread.
 func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bool {
 	if launch == nil || !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" {
 		return false
 	}
-	if dolphinRTPinPointsAtRT(game) {
+	if layout, err := dolphinRTBase(); err == nil && dolphinRTKitReady(layout) {
+		if dolphinRTUpdateForStart(game, layout, launch) {
+			return true
+		}
+		if dolphinRTOverridesPin(game) {
+			launch(layout.launcher())
+			return true
+		}
 		return false
 	}
-	if layout, err := dolphinRTBase(); err == nil && dolphinRTKitReady(layout) {
-		launch(layout.launcher())
-		return true
+	if !dolphinRTOverridesPin(game) {
+		return false
 	}
 	if hakuxUnasked || dolphinRTFailed.Load() {
 		return false
@@ -1058,7 +1112,7 @@ func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bo
 		// offline start lacks.
 		return false
 	}
-	setting := "Setting up Dolphin Rt:Core (Knulli Scarab build) for GameCube games (once) — " + game.Label() + " starts when it is in"
+	setting := "Setting up Dolphin Rt:Core for GameCube games (once) — " + game.Label() + " starts when it is in"
 	why := dolphinRTBeginSetup(game.Label(), setting, func() { dolphinRTStart(game) })
 	if why != "" {
 		ShowToast(why, ToastKindInfo)
@@ -1101,15 +1155,15 @@ func dolphinRTExtraChoice(system string) (emuEntry, bool) {
 	if !dolphinRTIsSystem(system) || dolphinRTSoC() == "" || !dolphinRTReady() {
 		return emuEntry{}, false
 	}
-	layout, err := dolphinRTBase()
-	if err != nil {
+	launcher := dolphinRTLauncherPath()
+	if launcher == "" {
 		return emuEntry{}, false
 	}
 	return emuEntry{
 		Name:   dolphinRTName,
-		Detail: "Standalone, Knulli Scarab build",
+		Detail: "Standalone",
 		Status: emuAvailable,
-		Launch: layout.launcher(),
+		Launch: launcher,
 		Extra:  emuChoiceStandalone,
 		Glyph:  "emulator",
 	}, true

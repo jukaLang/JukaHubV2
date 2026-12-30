@@ -34,8 +34,10 @@ package main
 //     (`Dolphin-RtCore-K_trimui-aarch64.tar.gz`) when the asset's SHA-256
 //     differs from the digest recorded in the installed kit's marker, so a
 //     rebuilt asset (a new EGL shim, for example) reaches existing installs
-//     without a manual reinstall. dolphinRTInstall keeps the old kit's memory
-//     cards and userdata.
+//     without a manual reinstall. A GameCube start online checks the release
+//     the same way first (dolphinRTUpdateForStart in dolphinrt.go) and updates
+//     the kit before the game starts when the asset changed. dolphinRTInstall
+//     keeps the old kit's memory cards and userdata.
 //   - The Godot port: the standalone port's repository, when its newest commit
 //     is newer than the install; godot-port.json records the commit an install
 //     came from (Commit; an install from before carries none, and its time
@@ -358,7 +360,7 @@ func dolphinRTAutoInstall(ctx context.Context, _ *http.Client, progress func(str
 		return err
 	}
 	after, _ := dolphinRTMarkerRead(layout)
-	if before.Digest != "" && strings.EqualFold(before.Digest, after.Digest) {
+	if strings.EqualFold(before.Digest, after.Digest) {
 		return errEmuUpdaterCurrent
 	}
 	logInfo("emulators", "Dolphin Rt:Core: the Emulator updates pass installed %s (asset %s)", after.Version, dolphinRTDigestShort(after.Digest))

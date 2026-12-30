@@ -295,7 +295,7 @@ func loadRecordings(config *Config) int {
 func recordingsScanMessage(config *Config, count int) string {
 	dir := recordingsDirFor(config)
 	if screenRecCrossMixOutput() != "" {
-		dir += " and CrossMix's Screen Recorder folder"
+		dir += " and the Screen Recorder folder"
 	}
 	switch count {
 	case 0:

@@ -208,8 +208,8 @@ func resolveGameLauncherFor(game libraryGame) string {
 	// On the A133P handhelds a GameCube game runs in Dolphin Rt:Core even
 	// when an older pin names another emulator (dolphinrt.go).
 	if dolphinRTOverridesPin(game) && (dolphinRTReady() || IsOnline()) {
-		if layout, err := dolphinRTBase(); err == nil {
-			return layout.launcher()
+		if launcher := dolphinRTLauncherPath(); launcher != "" {
+			return launcher
 		}
 	}
 	opts := gameOptionsFor(game.Path)
@@ -502,6 +502,10 @@ func chooseGameLauncherResume(game libraryGame, launch func(launcher string)) {
 	if launch == nil || emuPickUI.open {
 		return
 	}
+	// GameCube on A133P starts in Dolphin Rt:Core even when an old pin names
+	// another emulator: chooseGameLauncher sets the kit up only for a start
+	// the player made, and launches the old emulator when a resume cannot
+	// (dolphinrt.go).
 	if dolphinRTOverridesPin(game) {
 		chooseGameLauncher(game, launch)
 		return

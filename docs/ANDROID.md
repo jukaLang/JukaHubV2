@@ -7122,6 +7122,43 @@ Mission: remove the SmartTube Browse-screen stops after the thumbnail fix.
 Checks: host `jniservices_test`, debug loader build and the SmartTube run
 above; no handheld run.
 
+## Round seventy-six: Java SurfaceView native renderer path (2026-12-30)
+
+Mission: let a Java activity hand its Surface to a native renderer (the shape
+Roblox, Unity-style shells and native engines inside Java activities use).
+
+* **No Roblox APK was available.** No `com.roblox.client` APK was found in the
+  project or the app corpus, so no real Roblox run was made. The change is
+  verified by the Java game fixture only.
+* **Native window for `SurfaceHolder.getSurface()` in `src/jnibase.c`.** A Java
+  SurfaceView game that passes its Surface to native code had no
+  `ANativeWindow` in the Java tier: `android_currentWindow()` was NULL, so
+  `ANativeWindow_fromSurface` returned NULL and `eglCreateWindowSurface` was
+  refused. Getting the Surface now issues the panel-sized native window once,
+  before the app's surface callback returns, and marks the activity as using a
+  native renderer.
+* **The software and native display paths do not fight in `src/runner.c`.**
+  The Java loop now opens its software SDL window after the first frame and
+  skips it when the app actually called `ANativeWindow_fromSurface` (tracked in
+  `src/androidshim.c`). A Java app that only holds a Surface, or draws through
+  `lockCanvas`, still gets the software window. `surfaceDestroyed` is delivered
+  at Java lifecycle teardown.
+* **Java SurfaceView / GLSurfaceView class coverage in `src/jnibase.c`.**
+  `SurfaceView` and `GLSurfaceView` accept the common Context/AttributeSet
+  constructors, and the common GLSurfaceView configuration methods
+  (`setEGLConfigChooser` overloads, preserve-context, debug flags, EGL factories)
+  and SurfaceHolder `setFormat`/`setType` are named no-ops instead of missing
+  members. Java `GLSurfaceView.Renderer` callbacks are still not driven and
+  Java `GLES20` drawing remains stubbed; native EGL rendering is the supported
+  route.
+* **Regression check.** `java_game_test` passes the new checks that
+  `getSurface` creates the `Surface`, `ANativeWindow_fromSurface` returns the
+  window and marks the native path active. SmartTube 32.97 still opens its
+  software UI window at 1280x720 on the host loader (12 s startup-limited run).
+
+Checks: host `java_game_test`, debug loader build and the SmartTube host run;
+no Roblox APK and no handheld run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

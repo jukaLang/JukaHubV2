@@ -611,12 +611,12 @@ func gameRenamePlanFor(job gameRenameJob) (gameRenamePlan, error) {
 			for _, rel := range gameResetStateSubdirs(rom, job.cores) {
 				scan(filepath.Join(folder, rel), retroArch, job.shareAny)
 			}
-		case r.Name == "NextUI saves":
+		case r.Name == "Card menu saves":
 			// Saves/<TAG>/<file>.sav: only the game's own console's folder.
 			if job.nextuiTag != "" {
 				scan(filepath.Join(folder, job.nextuiTag), wholeName, job.shareSys)
 			}
-		case strings.HasPrefix(r.Name, "NextUI states"):
+		case strings.HasPrefix(r.Name, "Card menu states"):
 			// .userdata/…/<TAG>-<core>/<file>.st0: only the game's console.
 			if tagged(filepath.Base(folder)) {
 				scan(folder, wholeName, job.shareSys)

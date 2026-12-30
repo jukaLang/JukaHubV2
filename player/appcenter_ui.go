@@ -158,10 +158,10 @@ func acStatusPill(a *acApp, in acInstalled, installed bool) (string, tbxTone) {
 	return "Manual install", tbxToneNeutral
 }
 
-// acShortFirmware is "CrossMix" for "CrossMix-OS CE v1.4.0-ce.1".
+// acShortFirmware is "custom firmware" for a bundled custom-firmware build.
 func acShortFirmware(s string) string {
 	if strings.Contains(strings.ToLower(s), "crossmix") {
-		return "CrossMix"
+		return "custom firmware"
 	}
 	return s
 }
@@ -445,7 +445,7 @@ func acSheetBody(a *acApp, in acInstalled, installed bool, deps string) string {
 		chip, _ := a.chipHere()
 		b.WriteString(chip + " (" + acFirmwareName(acDetectFirmware()) + "): " + note.Why + ".\n")
 	} else {
-		b.WriteString(acFirmwareName(acDetectFirmware()) + ": the App Center installs and starts apps on the TrimUI's stock firmware and CrossMix.\n")
+		b.WriteString(acFirmwareName(acDetectFirmware()) + ": the App Center installs and starts apps on the TrimUI's stock firmware and some custom firmware.\n")
 	}
 	switch {
 	case installed && in.HasMarker:
@@ -474,7 +474,7 @@ func acSheetBody(a *acApp, in acInstalled, installed bool, deps string) string {
 	}
 	b.WriteString("\n## Firmware\n")
 	b.WriteString("• Stock firmware: " + acSupportLabel(a.Stock.State) + " — " + a.Stock.Why + "\n")
-	b.WriteString("• CrossMix: " + acSupportLabel(a.Cross.State) + " — " + a.Cross.Why + "\n")
+	b.WriteString("• Custom firmware: " + acSupportLabel(a.Cross.State) + " — " + a.Cross.Why + "\n")
 	b.WriteString("\n## Needs\n")
 	switch {
 	case len(a.Deps) == 0:

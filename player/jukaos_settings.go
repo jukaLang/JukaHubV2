@@ -78,7 +78,7 @@ func jukaosExitLabel(fallback string) string {
 		return "Power off"
 	}
 	if jukaosSessionActive() {
-		return "Return to " + jukaosFirmwareName()
+		return "Return to the menu"
 	}
 	return fallback
 }
@@ -122,7 +122,7 @@ func jukaosEscapeCheck() {
 	}
 	logWarn("jukaos", "Select/B held through the boot: the stock system for this boot")
 	jukaosMarkStockOnce()
-	ShowToast("Starting "+jukaosFirmwareName()+" for this boot", ToastKindInfo)
+	ShowToast("Starting the card's menu for this boot", ToastKindInfo)
 	requestAppExit()
 }
 
@@ -245,7 +245,6 @@ func jukaosSettingsRows(*Config) []setRow {
 	jukaosUI.kernel = setOr(jukaosKernel(), "unknown")
 	jukaosUI.stockOnce = jukaosStockOnce()
 	session := jukaosSessionActive()
-	fw := jukaosFirmwareName()
 
 	rows := []setRow{
 		{
@@ -255,7 +254,7 @@ func jukaosSettingsRows(*Config) []setRow {
 		},
 		{
 			ID: "jukaosMode", Label: "JukaHub OS mode", Kind: setKindToggle,
-			Detail: setStatic("JukaHub runs as the handheld's OS, with the layers below. On verified stock Smart Pro and Smart Pro S firmware, Start JukaHub at login installs reversible speed hooks. Hold Select or B through the boot animation to start " + fw + " instead, once."),
+			Detail: setStatic("JukaHub runs as the handheld's OS, with the layers below. On verified stock Smart Pro and Smart Pro S firmware, Start JukaHub at login installs reversible speed hooks. Hold Select or B through the boot animation to start the card's menu instead, once."),
 			Get:    func(*Config) bool { return jukaosUI.state.Enabled },
 			Set:    jukaosSetMode,
 		},
@@ -271,9 +270,9 @@ func jukaosSettingsRows(*Config) []setRow {
 				// Settings → General's switch of the same name holds the
 				// menu for every boot, JukaHub OS's too (autostart.go).
 				if !autoStartSkipMenuOn(c) {
-					return "Off in Settings → General → Skip the stock menu at boot, which keeps " + fw + "'s menu at every boot"
+					return "Off in Settings → General → Skip the stock menu at boot, which keeps the card's menu at every boot"
 				}
-				return "At power-on the firmware starts JukaHub OS in place of its menu, so " + fw + "'s menu never shows. Off: the menu opens for a moment and is closed (try this if Wi-Fi, brightness or volume are not set up after a boot)"
+				return "At power-on the firmware starts JukaHub OS in place of its menu, so the card's menu never shows. Off: the menu opens for a moment and is closed (try this if Wi-Fi, brightness or volume are not set up after a boot)"
 			},
 			Disabled: func(c *Config) bool {
 				return !jukaosUI.state.Enabled || !autoStartEnabled(c) || !autoStartSkipMenuOn(c)
@@ -319,8 +318,8 @@ func jukaosSettingsRows(*Config) []setRow {
 	})
 	if session {
 		rows = append(rows, setRow{
-			ID: "jukaosReturn", Label: "Return to " + fw, Kind: setKindAction,
-			Detail: setStatic("Undo the session's changes and go back to " + fw + hintSentence(" (press %s twice)", "A", "Confirm")),
+			ID: "jukaosReturn", Label: "Return to the menu", Kind: setKindAction,
+			Detail: setStatic("Undo the session's changes and go back to the card's menu" + hintSentence(" (press %s twice)", "A", "Confirm")),
 			Open:   jukaosReturnPress,
 		})
 	}
@@ -652,7 +651,6 @@ func jukaosStartNow(*Config) {
 // second within jukaosReturnArm quits to the firmware (the teardown undoes
 // the session's changes).
 func jukaosReturnPress(*Config) {
-	fw := jukaosFirmwareName()
 	jukaosLive.mu.Lock()
 	armed := !jukaosLive.escapeArm.IsZero() && time.Since(jukaosLive.escapeArm) < jukaosReturnArm
 	if armed {
@@ -662,9 +660,9 @@ func jukaosReturnPress(*Config) {
 	}
 	jukaosLive.mu.Unlock()
 	if !armed {
-		setToast(hintSentence("Press %s again to return to ", "A", "Confirm") + fw)
+		setToast(hintSentence("Press %s again to return to the card's menu", "A", "Confirm"))
 		return
 	}
-	setToast("Returning to " + fw + "…")
+	setToast("Returning to the card's menu…")
 	requestAppExit()
 }

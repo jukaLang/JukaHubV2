@@ -298,8 +298,11 @@ gap, not a silent promise.
   wrapper stays in that wrapper instead of pinning to the screen. A
   relatively positioned element of the flow is painted, with everything in
   it, in that order with the layers wherever it overlaps one, so a hero's
-  `relative z-10` heading is over its `absolute inset-0` picture. An
-  `overflow: hidden` containing block, or a box around it, clips its layers
+  `relative z-10` heading is over its `absolute inset-0` picture. Two
+  overlapping relatively positioned siblings also keep their z-index order:
+  an earlier one with a higher stacking key is lifted over a later sibling
+  with a lower key. An `overflow: hidden` containing block, or a box around
+  it, clips its layers
   (a carousel's frame clips the captions of the slides in its track). A layer
   wholly outside the page or its clip (a skip link parked above the page, an
   off-canvas drawer, a carousel's next slide), a fully transparent positioned
