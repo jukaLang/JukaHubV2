@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/ProtonMail/go-crypto v1.5.2
-	github.com/andybalholm/brotli v1.2.1
+	github.com/andybalholm/brotli v1.2.7
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/dlclark/regexp2/v2 v2.16.0
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
