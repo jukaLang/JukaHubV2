@@ -174,7 +174,7 @@ jobs:
           tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/core/dolphin'
           tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/bin/rtcore-k.sh'
           tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/core/Sys/GC/dsp_rom.bin'
-          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/runtime/lib/libs.txt'
+          tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/runtime/libs.txt'
           tar -tzf "$asset" | grep -Fx 'dolphin-rtcore-k/runtime/lib/libEGL.so.1'
           tar -tzf "$asset" | grep -q '^dolphin-rtcore-k/runtime/lib/'
           if tar -tzf "$asset" | grep -v '^dolphin-rtcore-k/' | grep -q .; then
