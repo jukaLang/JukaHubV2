@@ -28,7 +28,7 @@ package main
 //     states), the pictures beside it (Imgs, .media, .res), JukaHub's cover,
 //     gameplay picture, Remove-cover marker and video snap, RetroArch's saves
 //     and states sorted by content folder (saves/GB/… → saves/GBC/…, also
-//     under a core folder), NextUI's Saves/GB and GB-<core> states, the game
+//     under a core folder)'s Saves/GB and GB-<core> states, the game
 //     options, cheats, Buttons and Turbo (through gameRenameRecords), recents,
 //     collections, favourites, the RomM link, the resume marker, and the play
 //     time, game page and history kept by console and title. Nothing is overwritten: a name taken in the target stops that

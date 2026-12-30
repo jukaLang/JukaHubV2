@@ -1,6 +1,6 @@
 package main
 
-// wakeramp.go — gentle wake brightness ramp (ROADMAP_LOG.md, NextUI).
+// wakeramp.go — gentle wake brightness ramp (ROADMAP_LOG.md).
 //
 // When the screen wakes from the screensaver's dark panel or from sleep, the
 // TrimUI backlight is switched back on by devpower.go's backlightOn. Instead

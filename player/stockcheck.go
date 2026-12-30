@@ -3,7 +3,7 @@ package main
 // stockcheck.go — "another firmware changed the stock system": the
 // modified-stock warning.
 //
-// MinUI, NextUI and TortOS 1.x install by replacing the handheld's own
+// MinUI and TortOS 1.x install by replacing the handheld's own
 // launcher on the internal memory, /usr/trimui/bin/runtrimui.sh, with one
 // that reads the card's .tmp_update (autostart.go explains why JukaHub never
 // does). Switching to JukaHub or back to the stock menu leaves that launcher

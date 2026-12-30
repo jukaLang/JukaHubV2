@@ -4359,7 +4359,7 @@ static void cvsPutBmp(BmpState *b, int x, int y, uint32_t col) {
 }
 static void cvsTraceOp(const char *op, int l, int t, int r, int b, uint32_t col) {
     static int n;
-    if (!getenv("ANDROIDPAK_CANVAS_DEBUG") || n >= 120) return;
+    if (!getenv("ANDROIDPAK_CANVAS_DEBUG") || n >= 2000) return;
     n++;
     fprintf(stderr, "[canvas] %s rect=%d,%d..%d,%d col=%08x clip=%d,%d..%d,%d tf=%.0f,%.0f\n",
             op, l, t, r, b, (unsigned)col, g_cvs.clipL, g_cvs.clipT, g_cvs.clipR, g_cvs.clipB, g_cvs.tx, g_cvs.ty);
@@ -4368,6 +4368,146 @@ static void cvsTraceOp(const char *op, int l, int t, int r, int b, uint32_t col)
 IMPL(canvas_init0) { apak_jniSetPayload(c->self, NULL, NULL); }
 IMPL(canvas_initBitmap) { apak_jniSetPayload(c->self, ARG(0), NULL); }
 IMPL(canvas_setBitmap) { apak_jniSetPayload(c->self, ARG(0), NULL); }
+/* RenderNode: Compose on API 29+ records every graphics layer into a RenderNode
+ * through beginRecording() and later paints it with Canvas.drawRenderNode. The
+ * runtime has no hardware display list, so each node owns a software ARGB
+ * buffer: recording swaps the global framebuffer to that buffer (all Canvas
+ * primitives then draw into it) and endRecording restores the screen; drawing
+ * the node blits the buffer with the node's position/translation/scale/alpha. */
+typedef struct {
+    int l, t, r, b, w, h, hasPos;
+    uint32_t *px;
+    float alpha, tx, ty, sx, sy, pivotX, pivotY;
+    uint32_t *savedFb;
+    int savedW, savedH;
+    CanvasState savedCvs;
+    int savedTop, recording;
+} RenderNodeState;
+static void rnFree(void *p) {
+    RenderNodeState *n = (RenderNodeState *)p;
+    if (!n) return;
+    free(n->px);
+    free(n);
+}
+static RenderNodeState *rnOf(ApakJObject *o, int create) {
+    RenderNodeState *n = o ? (RenderNodeState *)apak_jniPayload(o) : NULL;
+    if (!n && create && o) {
+        n = (RenderNodeState *)calloc(1, sizeof *n);
+        if (n) {
+            n->alpha = 1.0f; n->sx = 1.0f; n->sy = 1.0f;
+            apak_jniSetPayload(o, n, rnFree);
+        }
+    }
+    return n;
+}
+IMPL(renderNode_init) { RenderNodeState *n = rnOf(c->self, 1); if (n) { n->alpha = 1.0f; n->sx = 1.0f; n->sy = 1.0f; } }
+IMPL(renderNode_setPosition) {
+    RenderNodeState *n = rnOf(c->self, 1);
+    if (!n) return;
+    n->l = (int)c->args[0].i; n->t = (int)c->args[1].i;
+    n->r = (int)c->args[2].i; n->b = (int)c->args[3].i;
+    n->hasPos = 1;
+}
+IMPL(renderNode_setAlpha) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->alpha = (float)c->args[0].f; }
+IMPL(renderNode_setTx) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->tx = (float)c->args[0].f; }
+IMPL(renderNode_setTy) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->ty = (float)c->args[0].f; }
+IMPL(renderNode_setSx) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->sx = (float)c->args[0].f; }
+IMPL(renderNode_setSy) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->sy = (float)c->args[0].f; }
+IMPL(renderNode_setPivotX) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->pivotX = (float)c->args[0].f; }
+IMPL(renderNode_setPivotY) { RenderNodeState *n = rnOf(c->self, 1); if (n) n->pivotY = (float)c->args[0].f; }
+IMPL(renderNode_beginRecording) {
+    RenderNodeState *n = rnOf(c->self, 1);
+    int w, h;
+    if (!n) { RETO(NULL); return; }
+    w = n->hasPos ? (n->r - n->l) : g_fb_w;
+    h = n->hasPos ? (n->b - n->t) : g_fb_h;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (w > 4096) w = 4096;
+    if (h > 4096) h = 4096;
+    if (!n->px || n->w != w || n->h != h) {
+        free(n->px);
+        n->px = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+        n->w = w; n->h = h;
+    } else {
+        memset(n->px, 0, (size_t)w * (size_t)h * sizeof(uint32_t));
+    }
+    n->savedFb = g_fb; n->savedW = g_fb_w; n->savedH = g_fb_h;
+    n->savedCvs = g_cvs; n->savedTop = g_cvsTop; n->recording = 1;
+    if (getenv("ANDROIDPAK_RN_DEBUG"))
+        fprintf(stderr, "[rn] begin %p w=%d h=%d hasPos=%d l=%d t=%d\n", (void *)n, w, h, n->hasPos, n->l, n->t);
+    if (n->px) { g_fb = n->px; g_fb_w = w; g_fb_h = h; }
+    g_cvs.clipL = 0; g_cvs.clipT = 0; g_cvs.clipR = w; g_cvs.clipB = h;
+    g_cvs.tx = 0; g_cvs.ty = 0; g_cvs.sx = 1; g_cvs.sy = 1; g_cvs.rot = 0;
+    g_cvsTop = 0;
+    RETO(keep_canvas());
+}
+IMPL(renderNode_endRecording) {
+    RenderNodeState *n = rnOf(c->self, 0);
+    if (!n || !n->recording) return;
+    g_fb = n->savedFb; g_fb_w = n->savedW; g_fb_h = n->savedH;
+    g_cvs = n->savedCvs; g_cvsTop = n->savedTop;
+    n->recording = 0;
+    if (getenv("ANDROIDPAK_RN_DEBUG")) {
+        int nz = 0, i;
+        if (n->px) for (i = 0; i < n->w * n->h; i++) if (n->px[i]) nz++;
+        fprintf(stderr, "[rn] end %p w=%d h=%d nonzero=%d\n", (void *)n, n->w, n->h, nz);
+    }
+}
+IMPL(renderNode_discardDisplayList) {
+    RenderNodeState *n = rnOf(c->self, 0);
+    if (n) { free(n->px); n->px = NULL; n->w = n->h = 0; }
+}
+IMPL(renderNode_hasDisplayList) {
+    RenderNodeState *n = rnOf(c->self, 0);
+    RETZ(n && n->px && n->w > 0 && n->h > 0 && !n->recording);
+}
+IMPL(renderNode_getMatrix) {
+    MatrixState *m = matrixOf(ARG(0));
+    if (m) *m = matrixIdentity();
+}
+IMPL(canvas_drawRenderNode) {
+    RenderNodeState *n = rnOf((ApakJObject *)c->args[0].l, 0);
+    int x, y;
+    if (getenv("ANDROIDPAK_RN_DEBUG"))
+        fprintf(stderr, "[rn] draw %p px=%d w=%d h=%d hasPos=%d l=%d t=%d tx=%.0f ty=%.0f cvs.tf=%.0f,%.0f clip=%d,%d..%d,%d\n",
+                (void *)n, n && n->px ? 1 : 0, n ? n->w : 0, n ? n->h : 0, n ? n->hasPos : 0,
+                n ? n->l : 0, n ? n->t : 0, n ? n->tx : 0, n ? n->ty : 0,
+                g_cvs.tx, g_cvs.ty, g_cvs.clipL, g_cvs.clipT, g_cvs.clipR, g_cvs.clipB);
+    if (!n || !n->px || n->w < 1 || n->h < 1) return;
+    for (y = 0; y < n->h; y++) {
+        for (x = 0; x < n->w; x++) {
+            uint32_t s = n->px[(size_t)y * n->w + x];
+            int sa, dx, dy, px, py;
+            float fx, fy, rx, ry, ca, sn;
+            if ((s >> 24) == 0) continue;
+            fx = (n->hasPos ? (float)n->l : 0.0f) + n->tx + n->pivotX + ((float)x - n->pivotX) * n->sx;
+            fy = (n->hasPos ? (float)n->t : 0.0f) + n->ty + n->pivotY + ((float)y - n->pivotY) * n->sy;
+            rx = fx * g_cvs.sx; ry = fy * g_cvs.sy;
+            ca = cosf(g_cvs.rot * 0.0174532925f); sn = sinf(g_cvs.rot * 0.0174532925f);
+            px = (int)(rx * ca - ry * sn + g_cvs.tx);
+            py = (int)(rx * sn + ry * ca + g_cvs.ty);
+            if (px < g_cvs.clipL || py < g_cvs.clipT || px >= g_cvs.clipR || py >= g_cvs.clipB) continue;
+            if (px < 0 || py < 0 || px >= g_fb_w || py >= g_fb_h) continue;
+            dx = px; dy = py;
+            sa = (int)((((s >> 24) & 0xff) * (int)(n->alpha * 255.0f + 0.5f)) / 255);
+            if (sa <= 0) continue;
+            if (sa >= 255) {
+                g_fb[(size_t)dy * g_fb_w + dx] = s;
+            } else {
+                uint32_t d = g_fb[(size_t)dy * g_fb_w + dx];
+                int sr = (s >> 16) & 0xff, sg = (s >> 8) & 0xff, sb = s & 0xff;
+                int dr = (d >> 16) & 0xff, dg = (d >> 8) & 0xff, db = d & 0xff;
+                int r = (sr * sa + dr * (255 - sa)) / 255;
+                int g = (sg * sa + dg * (255 - sa)) / 255;
+                int b = (sb * sa + db * (255 - sa)) / 255;
+                g_fb[(size_t)dy * g_fb_w + dx] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            }
+        }
+    }
+}
+IMPL(canvas_getWidth) { RETI(g_fb_w); }
+IMPL(canvas_getHeight) { RETI(g_fb_h); }
 IMPL(canvas_drawColor) {
     int color = (int)c->args[0].i;
     cvsTraceOp("drawColor", 0, 0, 0, 0, (uint32_t)color);
@@ -4864,22 +5004,61 @@ IMPL(canvas_drawOvalRectF) {
 IMPL(canvas_drawArcFloats) {
     int l=(int)c->args[0].f, t=(int)c->args[1].f, r=(int)c->args[2].f, b=(int)c->args[3].f;
     float start = c->args[4].f, sweep = c->args[5].f;
-    uint32_t col = (uint32_t)paint_color((ApakJObject*)c->args[6].l);
-    /* treat as filled pie slice approximated by oval pixels within angular range */
+    int useCenter = c->args[6].z ? 1 : 0;
+    ApakJObject *paint = (ApakJObject *)c->args[7].l;
+    uint32_t col = (uint32_t)paint_color(paint);
+    int stroke = g_strokeMode || paint_stroke(paint);
     float cx=(l+r)*0.5f, cy=(t+b)*0.5f, rx=(r-l)*0.5f, ry=(b-t)*0.5f;
-    if (rx<=0 || ry<=0) return;
     float endAng = start + sweep;
+    cvsTraceOp("drawArc", l, t, r, b, col);
+    if (rx<=0 || ry<=0) return;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float dx=(x-cx)/rx, dy=(y-cy)/ry;
-        if (dx*dx+dy*dy > 1.0f) continue;
-        float ang = (float)(atan2(y-cy, x-cx) * 180.0 / 3.14159265);
-        /* normalize ang to [start, start+sweep] */
-        while (ang < start) ang += 360.0f;
-        while (ang > start + 360.0f) ang -= 360.0f;
-        if (ang >= start && ang <= endAng) {
-            if (x>=0 && y>=0 && x<g_fb_w && y<g_fb_h) g_fb[y*g_fb_w+x] = col;
+        float d2 = dx*dx+dy*dy;
+        if (d2 > 1.0f) continue;
+        if (!useCenter || stroke) {
+            float inner = stroke ? 1.0f - 2.0f / (rx < ry ? rx : ry) : 1.0f;
+            if (inner < 0.0f) inner = 0.0f;
+            if (d2 < inner*inner) continue;
+            if (stroke && d2 > 1.0f) continue;
         }
+        float ang = (float)(atan2(y-cy, x-cx) * 180.0 / 3.14159265);
+        if (sweep >= 0) {
+            while (ang < start) ang += 360.0f;
+            while (ang >= start + 360.0f) ang -= 360.0f;
+            if (!(ang >= start && ang <= endAng)) continue;
+        } else {
+            while (ang > start) ang -= 360.0f;
+            while (ang <= start - 360.0f) ang += 360.0f;
+            if (!(ang <= start && ang >= endAng)) continue;
+        }
+        int px, py; cvs_transform((float)x+0.5f, (float)y+0.5f, &px, &py);
+        if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px] = col;
     }
+}
+IMPL(canvas_drawRoundRectRectF) {
+    ApakJObject *rf = ARG(0);
+    ApakJValue a[7];
+    ApakJCall tmp = *c;
+    memset(a, 0, sizeof a);
+    a[0].f = rectf_get(rf, "left", 0); a[1].f = rectf_get(rf, "top", 0);
+    a[2].f = rectf_get(rf, "right", 0); a[3].f = rectf_get(rf, "bottom", 0);
+    a[4].f = (float)c->args[1].f; a[5].f = (float)c->args[2].f;
+    a[6].l = c->args[3].l;
+    tmp.args = a;
+    canvas_drawRoundRectFloats(&tmp);
+}
+IMPL(canvas_drawArcRectF) {
+    ApakJObject *rf = ARG(0);
+    ApakJValue a[8];
+    ApakJCall tmp = *c;
+    memset(a, 0, sizeof a);
+    a[0].f = rectf_get(rf, "left", 0); a[1].f = rectf_get(rf, "top", 0);
+    a[2].f = rectf_get(rf, "right", 0); a[3].f = rectf_get(rf, "bottom", 0);
+    a[4].f = (float)c->args[1].f; a[5].f = (float)c->args[2].f;
+    a[6].z = c->args[3].z; a[7].l = c->args[4].l;
+    tmp.args = a;
+    canvas_drawArcFloats(&tmp);
 }
 IMPL(canvas_drawPoint) {
     int tx, ty; cvs_transform(c->args[0].f, c->args[1].f, &tx, &ty);
@@ -4930,7 +5109,29 @@ IMPL(canvas_clipRectRect) {
     if (g_cvs.clipL > g_cvs.clipR) g_cvs.clipL = g_cvs.clipR;
     if (g_cvs.clipT > g_cvs.clipB) g_cvs.clipT = g_cvs.clipB;
 }
+IMPL(canvas_clipRectFloatsOp) { canvas_clipRectFloats(c); c->ret.z = 1; }
+IMPL(canvas_clipRectRectOp) { canvas_clipRectRect(c); c->ret.z = 1; }
+IMPL(canvas_clipPathOp) { (void)c; RETZ(1); }
 IMPL(canvas_translate) { cvsTraceOp("translate", (int)c->args[0].f, (int)c->args[1].f, 0, 0, 0); g_cvs.tx += (float)c->args[0].f; g_cvs.ty += (float)c->args[1].f; }
+IMPL(canvas_concat) {
+    MatrixState *m = matrixOf(ARG(0));
+    if (!m) return;
+    {
+        float ntx = m->a * g_cvs.tx + m->c * g_cvs.ty + m->e;
+        float nty = m->b * g_cvs.tx + m->d * g_cvs.ty + m->f;
+        float sx = sqrtf(m->a * m->a + m->b * m->b);
+        float sy = sqrtf(m->c * m->c + m->d * m->d);
+        g_cvs.tx = ntx; g_cvs.ty = nty;
+        if (sx > 0.0001f) g_cvs.sx *= sx;
+        if (sy > 0.0001f) g_cvs.sy *= sy;
+        g_cvs.rot += atan2f(m->b, m->a) * 57.29578f;
+    }
+}
+IMPL(canvas_saveLayer) {
+    cvsTraceOp("saveLayer", 0, 0, 0, 0, 0);
+    if (g_cvsTop < CVS_STACK) g_cvsStack[g_cvsTop++] = g_cvs;
+    RETI(g_cvsTop);
+}
 IMPL(canvas_scale) { float sx = (float)c->args[0].f, sy = (float)c->args[1].f; if (sx==0) sx=1; if (sy==0) sy=1; g_cvs.sx *= sx; g_cvs.sy *= sy; }
 IMPL(canvas_rotate1) { g_cvs.rot += (float)c->args[0].f; }
 IMPL(canvas_rotate3) {
@@ -6131,6 +6332,98 @@ IMPL(canvas_drawText) {
     }
     const char *text = c->args[0].l ? apak_jniStringUtf((ApakJObject *)c->args[0].l) : NULL;
     cvsDrawText(text, c->args[1].f, c->args[2].f, (ApakJObject *)c->args[3].l);
+}
+static char *canvasUtf16Range(const uint16_t *s, int n, int start, int end) {
+    char *out; int i, j = 0;
+    if (!s || n <= 0) return NULL;
+    if (start < 0) start = 0;
+    if (end > n) end = n;
+    if (end < start) return NULL;
+    out = (char *)malloc((size_t)(end - start) * 3u + 1u);
+    if (!out) return NULL;
+    for (i = start; i < end; i++) {
+        uint32_t cp = s[i];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < end) {
+            uint32_t lo = s[i + 1];
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                i++;
+            }
+        }
+        if (cp < 0x80u) out[j++] = (char)cp;
+        else if (cp < 0x800u) {
+            out[j++] = (char)(0xC0u | (cp >> 6));
+            out[j++] = (char)(0x80u | (cp & 0x3Fu));
+        } else if (cp < 0x10000u) {
+            out[j++] = (char)(0xE0u | (cp >> 12));
+            out[j++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            out[j++] = (char)(0x80u | (cp & 0x3Fu));
+        } else {
+            out[j++] = (char)(0xF0u | (cp >> 18));
+            out[j++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+            out[j++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+            out[j++] = (char)(0x80u | (cp & 0x3Fu));
+        }
+    }
+    out[j] = 0;
+    return out;
+}
+static char *canvasCsRange(ApakJCall *c, ApakJObject *o, int start, int end) {
+    ApakJObject *so = o;
+    const char *cn;
+    if (!o) return NULL;
+    cn = apak_jniClassName(apak_jniClassOf(o));
+    if (!cn || strcmp(cn, "java/lang/String") != 0) {
+        ApakJValue r;
+        memset(&r, 0, sizeof r);
+        if (apak_jniCallMethod(c->env, o, "toString", "()Ljava/lang/String;", NULL, &r) == 0)
+            so = (ApakJObject *)r.l;
+        else
+            so = NULL;
+    }
+    if (!so) return NULL;
+    return canvasUtf16Range(apak_jniStringChars(so), apak_jniStringLength(so), start, end);
+}
+static char *canvasCharsRange(ApakJObject *arr, int start, int end) {
+    int len = 0; char et = 0;
+    uint16_t *p = arr ? (uint16_t *)apak_jniArrayData(arr, &len, &et) : NULL;
+    return canvasUtf16Range(p, len, start, end);
+}
+IMPL(canvas_drawTextCsRange) {
+    char *t = canvasCsRange(c, ARG(0), (int)c->args[1].i, (int)c->args[2].i);
+    ApakJObject *paint = (ApakJObject *)c->args[5].l;
+    if (t) {
+        cvsTraceOp("drawText", (int)c->args[3].f, (int)c->args[4].f, 0, 0, (uint32_t)paint_color(paint));
+        cvsDrawText(t, c->args[3].f, c->args[4].f, paint);
+        free(t);
+    }
+}
+IMPL(canvas_drawTextChars) {
+    char *t = canvasCharsRange(ARG(0), (int)c->args[1].i, (int)c->args[2].i);
+    ApakJObject *paint = (ApakJObject *)c->args[5].l;
+    if (t) {
+        cvsTraceOp("drawText", (int)c->args[3].f, (int)c->args[4].f, 0, 0, (uint32_t)paint_color(paint));
+        cvsDrawText(t, c->args[3].f, c->args[4].f, paint);
+        free(t);
+    }
+}
+IMPL(canvas_drawTextRunCs) {
+    char *t = canvasCsRange(c, ARG(0), (int)c->args[1].i, (int)c->args[2].i);
+    ApakJObject *paint = (ApakJObject *)c->args[8].l;
+    if (t) {
+        cvsTraceOp("drawText", (int)c->args[5].f, (int)c->args[6].f, 0, 0, (uint32_t)paint_color(paint));
+        cvsDrawText(t, c->args[5].f, c->args[6].f, paint);
+        free(t);
+    }
+}
+IMPL(canvas_drawTextRunChars) {
+    char *t = canvasCharsRange(ARG(0), (int)c->args[1].i, (int)c->args[2].i);
+    ApakJObject *paint = (ApakJObject *)c->args[8].l;
+    if (t) {
+        cvsTraceOp("drawText", (int)c->args[5].f, (int)c->args[6].f, 0, 0, (uint32_t)paint_color(paint));
+        cvsDrawText(t, c->args[5].f, c->args[6].f, paint);
+        free(t);
+    }
 }
 /* The alpha of the view being drawn: a view's own alpha multiplies down the
  * tree, as Android's does, so a faded container fades everything in it. */
@@ -8078,6 +8371,18 @@ IMPL(float_rawBits) {
     int32_t bits;
     memcpy(&bits, &c->args[0].f, sizeof bits);
     RETI(bits);
+}
+IMPL(float_hashStatic) {
+    int32_t bits;
+    memcpy(&bits, &c->args[0].f, sizeof bits);
+    RETI(bits);
+}
+IMPL(double_hashStatic) {
+    uint64_t bits;
+    int32_t h;
+    memcpy(&bits, &c->args[0].d, sizeof bits);
+    h = (int32_t)(bits ^ (bits >> 32));
+    RETI(h);
 }
 IMPL(float_intBitsToFloat) {
     int32_t bits = c->args[0].i;
@@ -20590,12 +20895,14 @@ static const ApakJIfaceDef kBaseIfaces[] = {
     { "android/text/SpannableString", "android/text/Spanned" },
     { "android/text/SpannableString", "android/text/Spannable" },
     { "java/lang/StringBuilder", "java/io/Serializable" },
-    { "java/lang/Integer", "java/lang/Comparable" },
-    { "java/lang/Long", "java/lang/Comparable" },
-    { "java/lang/Float", "java/lang/Comparable" },
-    { "java/lang/Double", "java/lang/Comparable" },
-    { "java/lang/Boolean", "java/lang/Comparable" },
-    { "java/lang/Character", "java/lang/Comparable" },
+    { "java/lang/Integer", "java/lang/Comparable" }, { "java/lang/Integer", "java/io/Serializable" },
+    { "java/lang/Long", "java/lang/Comparable" }, { "java/lang/Long", "java/io/Serializable" },
+    { "java/lang/Float", "java/lang/Comparable" }, { "java/lang/Float", "java/io/Serializable" },
+    { "java/lang/Double", "java/lang/Comparable" }, { "java/lang/Double", "java/io/Serializable" },
+    { "java/lang/Boolean", "java/lang/Comparable" }, { "java/lang/Boolean", "java/io/Serializable" },
+    { "java/lang/Character", "java/lang/Comparable" }, { "java/lang/Character", "java/io/Serializable" },
+    { "java/lang/Byte", "java/lang/Comparable" }, { "java/lang/Byte", "java/io/Serializable" },
+    { "java/lang/Short", "java/lang/Comparable" }, { "java/lang/Short", "java/io/Serializable" },
     { "android/text/SpannableString", "java/lang/CharSequence" },
     { "java/lang/Thread", "java/lang/Runnable" },
     { "java/lang/Thread", "java/lang/Comparable" },
@@ -26855,6 +27162,7 @@ static void class_getEnumConstants(ApakJCall *c);
 static void class_getConstructor(ApakJCall *c);
 static void class_getConstructors(ApakJCall *c);
 static void class_getDeclaredMethodsReal(ApakJCall *c);
+static void class_getDeclaredClasses(ApakJCall *c);
 static void class_getInterfacesReal(ApakJCall *c);
 static void class_getGenericInterfacesReal(ApakJCall *c);
 static void class_getGenericSuperclassReal(ApakJCall *c);
@@ -27464,6 +27772,7 @@ static const ApakJMethodDef kClass[] = {
     M("getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", class_getDeclaredField),
     M("getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", class_getDeclaredField),
     M("getDeclaredFields", "()[Ljava/lang/reflect/Field;", class_getDeclaredFields),
+    M("getDeclaredClasses", "()[Ljava/lang/Class;", class_getDeclaredClasses),
     M("getFields", "()[Ljava/lang/reflect/Field;", class_getDeclaredFields),
     M("getDeclaredMethods", "()[Ljava/lang/reflect/Method;", class_getDeclaredMethodsReal),
     M("getTypeParameters", "()[Ljava/lang/reflect/TypeVariable;", class_getTypeParametersReal),
@@ -27672,10 +27981,21 @@ IMPL(class_getDeclaredMethod) {
         char params[320], real[320];
         const char *close = strchr(sig, ')');
         size_t plen = close ? (size_t)(close - sig) + 1 : 0;
+        int found = 0;
         if (plen && plen < sizeof params) {
             memcpy(params, sig, plen);
             params[plen] = '\0';
-            if (apak_jniMethodSig(c->self, name, params, real, sizeof real)) snprintf(sig, sizeof sig, "%s", real);
+            if (apak_jniMethodSig(c->self, name, params, real, sizeof real)) {
+                snprintf(sig, sizeof sig, "%s", real);
+                found = 1;
+            }
+        }
+        /* Compat probes ask for methods a newer library removed (Compose's
+         * getLocalSavedStateRegistryOwner). A fabricated Method made the
+         * caller think the old API exists; answer null like Java's lookup. */
+        if (!found) {
+            RETO(NULL);
+            return;
         }
     }
     mo = apak_jniNewInstance("java/lang/reflect/Method");
@@ -32893,6 +33213,10 @@ IMPL(int_toStringRadix) {
 }
 IMPL(long_signum) { RETI((c->args[0].j > 0) - (c->args[0].j < 0)); }
 IMPL(long_compare) { RETI((c->args[0].j > c->args[1].j) - (c->args[0].j < c->args[1].j)); }
+IMPL(long_compareUnsigned) {
+    uint64_t a = (uint64_t)c->args[0].j, b = (uint64_t)c->args[1].j;
+    RETI((a > b) - (a < b));
+}
 IMPL(long_toStringRadix) {
     char b[80];
     int64_t v = c->args[0].j;
@@ -33052,6 +33376,7 @@ static const ApakJMethodDef kLong[] = {
     S("numberOfLeadingZeros", "(J)I", long_nlz), S("numberOfTrailingZeros", "(J)I", long_ntz),
     S("reverseBytes", "(J)J", nb_long_reverseBytes),
     S("signum", "(J)I", long_signum), S("compare", "(JJ)I", long_compare),
+    S("compareUnsigned", "(JJ)I", long_compareUnsigned),
     S("toString", "(JI)Ljava/lang/String;", long_toStringRadix),
     S("toString", "(J)Ljava/lang/String;", long_toString), END,
 };
@@ -33108,7 +33433,8 @@ static const ApakJMethodDef kFloat[] = {
     S("toString", "(F)Ljava/lang/String;", float_toStringF),
     S("isNaN", "(F)Z", float_isNaN), S("valueOf", "(Ljava/lang/String;)Ljava/lang/Float;", float_fromText),
     S("compare", "(FF)I", float_compare), S("floatToRawIntBits", "(F)I", float_rawBits),
-    S("floatToIntBits", "(F)I", float_rawBits), S("intBitsToFloat", "(I)F", float_intBitsToFloat), END,
+    S("floatToIntBits", "(F)I", float_rawBits), S("intBitsToFloat", "(I)F", float_intBitsToFloat),
+    S("hashCode", "(F)I", float_hashStatic), END,
 };
 static const ApakJMethodDef kDouble[] = {
     S("valueOf", "(D)Ljava/lang/Double;", double_valueOf), M("<init>", "(D)V", int_init),
@@ -33124,7 +33450,7 @@ static const ApakJMethodDef kDouble[] = {
     S("isNaN", "(D)Z", double_isNaN), S("isInfinite", "(D)Z", double_isInfinite),
     S("valueOf", "(Ljava/lang/String;)Ljava/lang/Double;", double_fromText),
     S("doubleToRawLongBits", "(D)J", double_rawBits), S("doubleToLongBits", "(D)J", double_rawBits),
-    S("longBitsToDouble", "(J)D", double_longBitsToDouble), END,
+    S("longBitsToDouble", "(J)D", double_longBitsToDouble), S("hashCode", "(D)I", double_hashStatic), END,
 };
 static const ApakJMethodDef kThread[] = {
     M("getThreadGroup", "()Ljava/lang/ThreadGroup;", nb_thread_group),
@@ -37413,7 +37739,19 @@ IMPL(view_getHandler) {
     }
     RETO(one);
 }
+IMPL(class_getDeclaredClasses) {
+    const char *owner = apak_jniClassName(apak_jniAsClass(c->self));
+    ApakJObject *arr;
+    (void)owner;
+    /* PlatformKt scans nested classes for `$serializer`; an empty Class[] is a
+     * safe lookup for classes whose serializer is found by other paths. */
+    arr = apak_jniNewArray('L', 0, "java/lang/Class");
+    RETO(arr);
+}
 static const ApakJMethodDef kView[] = {
+    M("setImportantForContentCapture", "(I)V", obj_noop),
+    M("getContentCaptureSession", "()Landroid/view/contentcapture/ContentCaptureSession;", ret_null),
+    M("setViewTranslationCallback", "(Landroid/view/translation/ViewTranslationCallback;)V", obj_noop),
     M("getHandler", "()Landroid/os/Handler;", view_getHandler),
     M("setMeasuredDimension", "(II)V", view_setMeasuredDimension),
     M("getLocationOnScreen", "([I)V", view_getLocationOnScreen),
@@ -37736,17 +38074,53 @@ static const ApakJMethodDef kCanvas[] = {
     M("drawOval", "(FFFFLandroid/graphics/Paint;)V", canvas_drawOvalFloats),
     M("drawOval", "(Landroid/graphics/RectF;Landroid/graphics/Paint;)V", canvas_drawOvalRectF),
     M("drawRoundRect", "(FFFFFFLandroid/graphics/Paint;)V", canvas_drawRoundRectFloats),
-    M("drawRoundRect", "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V", obj_noop),
+    M("drawRoundRect", "(Landroid/graphics/RectF;FFLandroid/graphics/Paint;)V", canvas_drawRoundRectRectF),
     M("drawArc", "(FFFFZZLandroid/graphics/Paint;)V", canvas_drawArcFloats),
-    M("drawArc", "(Landroid/graphics/RectF;FFZLandroid/graphics/Paint;)V", obj_noop),
+    M("drawArc", "(Landroid/graphics/RectF;FFZLandroid/graphics/Paint;)V", canvas_drawArcRectF),
+    M("drawText", "(Ljava/lang/CharSequence;IIFFLandroid/graphics/Paint;)V", canvas_drawTextCsRange),
+    M("drawText", "(Ljava/lang/String;IIFFLandroid/graphics/Paint;)V", canvas_drawTextCsRange),
+    M("drawText", "([CIIFFLandroid/graphics/Paint;)V", canvas_drawTextChars),
+    M("drawTextRun", "(Ljava/lang/CharSequence;IIIIFFZLandroid/graphics/Paint;)V", canvas_drawTextRunCs),
+    M("drawTextRun", "([CIIIIFFZLandroid/graphics/Paint;)V", canvas_drawTextRunChars),
     M("drawPath", "(Landroid/graphics/Path;Landroid/graphics/Paint;)V", canvas_drawPath),
     M("drawPoint", "(FFLandroid/graphics/Paint;)V", canvas_drawPoint),
     M("drawPoints", "([FLandroid/graphics/Paint;)V", canvas_drawPoints),
     M("clipRect", "(FFFF)V", canvas_clipRectFloats), M("clipRect", "(Landroid/graphics/Rect;)V", canvas_clipRectRect),
+    M("clipRect", "(FFFFLandroid/graphics/Region$Op;)Z", canvas_clipRectFloatsOp),
+    M("clipRect", "(Landroid/graphics/Rect;Landroid/graphics/Region$Op;)Z", canvas_clipRectRectOp),
+    M("clipPath", "(Landroid/graphics/Path;Landroid/graphics/Region$Op;)Z", canvas_clipPathOp),
+    M("clipPath", "(Landroid/graphics/Path;)Z", canvas_clipPathOp),
+    M("saveLayer", "(FFFFLandroid/graphics/Paint;I)I", canvas_saveLayer),
+    M("saveLayer", "(FFFFLandroid/graphics/Paint;)I", canvas_saveLayer),
+    M("saveLayer", "(Landroid/graphics/RectF;Landroid/graphics/Paint;I)I", canvas_saveLayer),
+    M("concat", "(Landroid/graphics/Matrix;)V", canvas_concat),
+    M("isHardwareAccelerated", "()Z", act_true),
     M("translate", "(FF)V", canvas_translate), M("scale", "(FF)V", canvas_scale),
     M("rotate", "(F)V", canvas_rotate1), M("rotate", "(FFF)V", canvas_rotate3),
-    M("getWidth", "()I", disp_zero), M("getHeight", "()I", disp_zero),
+    M("drawRenderNode", "(Landroid/graphics/RenderNode;)V", canvas_drawRenderNode),
+    M("getWidth", "()I", canvas_getWidth), M("getHeight", "()I", canvas_getHeight),
     M("save", "()I", canvas_save), M("restore", "()V", canvas_restore), END,
+};
+static const ApakJMethodDef kRenderNode[] = {
+    M("<init>", "(Ljava/lang/String;)V", renderNode_init),
+    M("setPosition", "(IIII)Z", renderNode_setPosition),
+    M("setClipToBounds", "(Z)Z", act_true),
+    M("setUseCompositingLayer", "(ZLandroid/graphics/Paint;)Z", act_true),
+    M("setHasOverlappingRendering", "(Z)Z", act_true),
+    M("setOutline", "(Landroid/graphics/Outline;)Z", act_true),
+    M("setClipToOutline", "(Z)Z", act_true),
+    M("setPivotX", "(F)Z", renderNode_setPivotX), M("setPivotY", "(F)Z", renderNode_setPivotY),
+    M("setTranslationX", "(F)Z", renderNode_setTx), M("setTranslationY", "(F)Z", renderNode_setTy),
+    M("setScaleX", "(F)Z", renderNode_setSx), M("setScaleY", "(F)Z", renderNode_setSy),
+    M("setAlpha", "(F)Z", renderNode_setAlpha), M("setElevation", "(F)Z", act_true),
+    M("setRotation", "(F)Z", act_true), M("setRotationX", "(F)Z", act_true), M("setRotationY", "(F)Z", act_true),
+    M("setCameraDistance", "(F)Z", act_true), M("setAmbientShadowColor", "(I)Z", act_true),
+    M("setSpotShadowColor", "(I)Z", act_true), M("setRenderToHardwareTexture", "(Z)Z", act_true),
+    M("beginRecording", "()Landroid/graphics/RecordingCanvas;", renderNode_beginRecording),
+    M("endRecording", "()V", renderNode_endRecording),
+    M("discardDisplayList", "()V", renderNode_discardDisplayList),
+    M("hasDisplayList", "()Z", renderNode_hasDisplayList),
+    M("getMatrix", "(Landroid/graphics/Matrix;)V", renderNode_getMatrix), END,
 };
 /* FS: an app reads Paint.Style.STROKE with the DEX's sget, which only finds
  * a static field. */
@@ -40087,7 +40461,10 @@ static const ApakJMethodDef kViewTreeObserver[] = {
     M("removeOnGlobalLayoutListener", "(Landroid/view/ViewTreeObserver$OnGlobalLayoutListener;)V", obj_noop),
     M("addOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop),
     M("addOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop),
-    M("removeOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop), END,
+    M("removeOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop),
+    M("addOnWindowFocusChangeListener", "(Landroid/view/ViewTreeObserver$OnWindowFocusChangeListener;)V", obj_noop),
+    M("addOnScrollChangedListener", "(Landroid/view/ViewTreeObserver$OnScrollChangedListener;)V", obj_noop),
+    M("addOnTouchModeChangeListener", "(Landroid/view/ViewTreeObserver$OnTouchModeChangeListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceHolderCallback[] = { END };
 static const ApakJMethodDef kGestureDetector[] = {
@@ -52242,6 +52619,8 @@ static const ApakJClassDef kBase[] = {
     { "android/graphics/Bitmap", "java/lang/Object", kBitmap, NULL },
     { "android/graphics/Bitmap$Config", "java/lang/Enum", NULL, NULL },
     { "android/graphics/Canvas", "java/lang/Object", kCanvas, NULL },
+    { "android/graphics/RecordingCanvas", "android/graphics/Canvas", NULL, NULL },
+    { "android/graphics/RenderNode", "java/lang/Object", kRenderNode, NULL },
     { "android/graphics/Paint", "java/lang/Object", kPaint, NULL },
     { "android/graphics/Paint$Style", "java/lang/Enum", kObject, kPaintStyleFields },
     { "android/graphics/Rect", "java/lang/Object", kRect, NULL },
@@ -54817,8 +55196,13 @@ IMPL(atomic_compareAndSetObjLate) {
     int ok = a && a->obj == ARG(0);
     if (getenv("ANDROIDRT_ATOMIC_DEBUG"))
         fprintf(stderr, "[atomic] cas %p old=%p cur=%p new=%p ok=%d\n", (void *)c->self,
-                a ? (void *)a->obj : NULL, (void *)ARG(0), (void *)ARG(1), ok);
-    if (ok) atomic_setObjLate(c);
+                (void *)ARG(0), a ? (void *)a->obj : NULL, (void *)ARG(1), ok);
+    if (ok) {
+        ApakJObject *nv = ARG(1);
+        if (nv) apak_jniRetain(nv);
+        apak_jniRelease(a->obj);
+        a->obj = nv;
+    }
     RETZ(ok);
 }
 static const ApakJMethodDef kAtomicIntLate[] = {

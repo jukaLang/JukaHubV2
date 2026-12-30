@@ -14,7 +14,7 @@ package main
 // page instead of Install: nothing is ever scraped out of a web build.
 //
 // Roms folder: CrossMix, spruce and Onion all call it TIC (Knulli and
-// Batocera "tic80", NextUI "TIC-80 (TIC)" with a community pak); every one of
+// Batocera "tic80" "TIC-80 (TIC)" with a community pak); every one of
 // those is a library alias (romSystemAliases), so a folder the card already
 // has is used, and a card with none gets "TIC". The ROM manager files neither
 // TIC-80 nor EasyRPG games (rommSystems has no row for them, so RomM has no

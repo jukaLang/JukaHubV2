@@ -3910,6 +3910,7 @@ int apak_jniFieldGet(ApakJObject *o, const char *name, ApakJValue *v) {
 int apak_jniStaticSet(const char *className, const char *name, ApakJValue v) {
     ApakJClass *c;
     ApakJField *f;
+    apak_dexvmEnsureInit(className);
     lock();
     c = findClassLocked(className, 0);
     unlock();
@@ -3924,6 +3925,7 @@ int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v) {
     ApakJClass *c;
     ApakJField *f;
     if (!v) return -1;
+    apak_dexvmEnsureInit(className);
     lock();
     c = findClassLocked(className, 0);
     unlock();
@@ -4352,7 +4354,7 @@ int apak_jniMethodSig(ApakJObject *classObj, const char *name, const char *param
         size_t i;
         for (i = 0; i < c->nmethods; i++) {
             ApakJMethod *m = c->methods[i];
-            if (strcmp(m->name, name) == 0 && strncmp(m->sig, params, plen) == 0) {
+            if (m && !m->phantom && strcmp(m->name, name) == 0 && strncmp(m->sig, params, plen) == 0) {
                 snprintf(out, cap, "%s", m->sig);
                 unlock();
                 return 1;

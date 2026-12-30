@@ -553,15 +553,16 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			if ev.Code == evdevBtnMode && down {
 				// The game's menu may be opening (playshot_cover.go).
 				gaLink.menuAt.Store(max(int64(powerMonoNow()), 1))
+				// Open JukaHub's in-game menu instead of the stockOS menu.
+				// Trigger it immediately like the Home key tap (frontHomeMenuWanted).
+				s.take(now, gaModeMenu, true)
 			}
 			s.shotKey(ev.Code, down)
 			s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
 			if ev.Code == evdevBtnMode && down {
 				// JukaHub's PPSSPP 2.0 build leaves Menu (SDL's Guide button)
-				// to the OS and opens its pause menu on SIGUSR2: sent after the
-				// press's screen read (shotKey), so a held Menu saves the
-				// game's picture (ppsspp_menu_signal.go).
-				ppssppPauseMenuSignal()
+				// to the OS: the in-game menu is opened with the Menu button
+				// instead. Held Menu still saves the screen (menushot.go).
 			}
 		}
 		if !s.held || down == was {

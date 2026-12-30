@@ -17,7 +17,7 @@ package main
 // minute.
 //
 // Without a network the header says "Offline · browsing", the list still
-// browses and Get says it needs one; on a PC, NextUI or spruceOS the page
+// browses and Get says it needs one; on a PC or spruceOS the page
 // browses only, and Get and Open say where they work.
 
 import (

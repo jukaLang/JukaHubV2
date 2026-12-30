@@ -15,7 +15,6 @@ package main
 // possible edge on a flat black field.
 
 import (
-	"math"
 	"strconv"
 	"strings"
 
@@ -239,7 +238,8 @@ func jlxWallpaperRelease() {
 // jlxWallpaperScrimTexture returns a 1 x h texture holding the wallpaper
 // picture's translucent scrim, one straight-alpha colour per row. The scrim
 // used to be 20 full-width blend fills every frame; now it is baked once per
-// picture size and theme brightness and copied as one blended texture.
+// picture size and theme brightness and copied as one blended texture. The
+// fade is smooth from top to bottom, like natural light falling across a room.
 func jlxWallpaperScrimTexture(r *sdl.Renderer, w, h int32, light bool) *sdl.Texture {
 	if r == nil || w <= 0 || h <= 0 {
 		return nil
@@ -256,9 +256,6 @@ func jlxWallpaperScrimTexture(r *sdl.Renderer, w, h int32, light bool) *sdl.Text
 		_ = c.scrimTex.Destroy()
 		c.scrimTex = nil
 	}
-	// A row near a band edge is covered by two overlapping bands. The direct
-	// painter stacks their alphas one over the other, so the baked row uses
-	// the combined alpha 1-(1-a0)(1-a1); blending it once looks the same.
 	surface, err := sdl.CreateRGBSurfaceWithFormat(0, 1, h, 32, sdl.PIXELFORMAT_ABGR8888)
 	if err != nil || surface == nil {
 		return nil
@@ -272,36 +269,24 @@ func jlxWallpaperScrimTexture(r *sdl.Renderer, w, h int32, light bool) *sdl.Text
 	for i := range pixels {
 		pixels[i] = 0
 	}
-	const bands = 20
-	step := h / bands
-	bandH := step + 1
 	for y := int32(0); y < h; y++ {
-		keep := 1.0
-		covered := false
-		for i := int32(0); i < bands; i++ {
-			if top := i * step; y >= top && y < top+bandH {
-				f := float64(i) / float64(bands-1)
-				a := uint8(28 + 86*f)
-				if light {
-					a = uint8(20 + 70*f)
-				}
-				keep *= 1 - float64(a)/255
-				covered = true
-			}
-		}
-		if !covered {
-			continue
+		f := float64(y) / float64(h-1)
+		// Smoothstep gives a gentle top and a deeper bottom where the dock
+		// floats, without the band seams 20 stacked rectangles left behind.
+		smooth := f * f * (3 - 2*f)
+		a := uint8(18 + 96*smooth)
+		if light {
+			a = uint8(12 + 78*smooth)
 		}
 		var red, green, blue uint8
 		if light {
 			red, green, blue = 245, 248, 252
 		}
-		alpha := uint8(math.Round(255 * (1 - keep)))
 		off := int(y) * pitch
 		pixels[off+0] = red
 		pixels[off+1] = green
 		pixels[off+2] = blue
-		pixels[off+3] = alpha
+		pixels[off+3] = a
 	}
 	surface.Unlock()
 	tex, err := r.CreateTextureFromSurface(surface)
@@ -371,29 +356,65 @@ func jlxDrawWallpaperPicture(r *sdl.Renderer, tex *sdl.Texture, L jlxPalette) bo
 	} else {
 		jlxDrawWallpaperScrimBands(r, screenWidth, screenHeight, light)
 	}
-	// A quiet top edge keeps the picture inside the panel.
-	jlxSetColor(r, sdl.Color{R: 0, G: 0, B: 0, A: 70})
-	_ = r.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: 1})
+	// A soft vignette around the panel frames the picture naturally instead
+	// of cutting it off with a hard line.
+	jlxDrawWallpaperVignette(r, screenWidth, screenHeight, light)
 	return true
 }
 
 // jlxDrawWallpaperScrimBands is the per-frame fallback for the scrim when the
-// baked texture cannot be made. It paints the same 20 bands the texture holds.
+// baked texture cannot be made. It paints the same smooth fade the texture has.
 func jlxDrawWallpaperScrimBands(r *sdl.Renderer, w, h int32, light bool) {
 	if r == nil || w <= 0 || h <= 0 {
 		return
 	}
-	const bands = 20
+	const bands = 24
+	bandH := h / bands + 1
 	for i := int32(0); i < bands; i++ {
 		f := float64(i) / float64(bands-1)
+		smooth := f * f * (3 - 2*f)
 		var c sdl.Color
 		if light {
-			c = sdl.Color{R: 245, G: 248, B: 252, A: uint8(20 + 70*f)}
+			c = sdl.Color{R: 245, G: 248, B: 252, A: uint8(12 + 78*smooth)}
 		} else {
-			c = sdl.Color{R: 0, G: 0, B: 0, A: uint8(28 + 86*f)}
+			c = sdl.Color{R: 0, G: 0, B: 0, A: uint8(18 + 96*smooth)}
 		}
 		jlxSetColor(r, c)
-		_ = r.FillRect(&sdl.Rect{X: 0, Y: i * (h / bands), W: w, H: h/bands + 1})
+		_ = r.FillRect(&sdl.Rect{X: 0, Y: i * (h / bands), W: w, H: bandH})
+	}
+}
+
+// jlxDrawWallpaperVignette shades the outer edges of a picture with a few
+// overlapping translucent bands, falling off quadratically toward the center.
+func jlxDrawWallpaperVignette(r *sdl.Renderer, w, h int32, light bool) {
+	if r == nil || w <= 0 || h <= 0 {
+		return
+	}
+	const steps = 5
+	edge := w / 6
+	if edge > h/5 {
+		edge = h / 5
+	}
+	if edge < 8 {
+		return
+	}
+	bandW := edge / steps
+	if bandW < 1 {
+		bandW = 1
+	}
+	var c sdl.Color
+	if light {
+		c = sdl.Color{R: 235, G: 242, B: 250}
+	} else {
+		c = sdl.Color{R: 0, G: 0, B: 0}
+	}
+	for i := int32(0); i < steps; i++ {
+		f := float64(steps-i) / float64(steps)
+		c.A = uint8(10 * f * f)
+		jlxSetColor(r, c)
+		off := i * bandW
+		_ = r.FillRect(&sdl.Rect{X: off, Y: 0, W: bandW, H: h})
+		_ = r.FillRect(&sdl.Rect{X: w - off - bandW, Y: 0, W: bandW, H: h})
 	}
 }
 

@@ -1,6 +1,6 @@
 package main
 
-// gamebrightness.go — per-game screen brightness (ROADMAP_LOG.md, TortOS).
+// gamebrightness.go — per-game screen brightness (ROADMAP_LOG.md).
 //
 // The game options sheet's Brightness row stores "brightness" in
 // data/game-options.json, in percent (0 = follow Settings). Before a library

@@ -7,9 +7,9 @@ package main
 // checked those buttons only as separate actions (leave the scene, open the app
 // menu), so there was no way to leave the app from the pad at all — the Exit
 // button on Home was the only route, and it needs the mouse on a smaller
-// screen. The pair arrives as BACK and START after applyButtonSwap has put the
-// stock Smart Pro's swapped Select/Start back the right way round; the chord
-// itself is symmetric, so it works either way.
+// screen. The pair arrives as BACK and START after applyButtonSwap has put a
+// swapped firmware's Select/Start back the right way round; the chord itself
+// is symmetric, so it works either way.
 //
 // The chord is edge-based: it fires when the second of the two buttons goes
 // down while the first is still held, and the two presses have to land within

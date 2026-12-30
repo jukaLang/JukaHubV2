@@ -261,6 +261,9 @@ func init() {
 	gameLaunchRegisterStarted(func(game libraryGame, _ string, _ *exec.Cmd) {
 		ingameHUD.gamePath = game.Path
 		ingameHUDQueueLaunchHint()
+		// Show a regular toast so every player sees the chords, even without
+		// the in-game HUD hook. Use a long display time so it can be read.
+		ShowToast(gameLaunchHintMessage(), ToastKindInfo)
 	})
 	gameLaunchRegisterExited(func(libraryGame, string, time.Duration, error) {
 		tbxPost(func() {

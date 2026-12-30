@@ -510,15 +510,22 @@ func machinesFooterHints(name string) ([]FooterHint, bool) {
 	if name != machinesSceneName {
 		return nil, false
 	}
+	// The original Smart Pro's sticks do not click, so Pin and Gravity sit on
+	// L2 / R2 everywhere; on a Brick, F1 / F2 stand in for L3 / R3.
+	pin, gravity := "L2", "R2"
+	if brickHasFunctionKeys() {
+		pin, gravity = padStickClickName("L3"), padStickClickName("R3")
+	}
 	return []FooterHint{
 		{Button: "D-Pad", Label: "Move"},
 		{Button: "A", Label: "Spawn"},
 		{Button: "X", Label: "Delete"},
 		{Button: "Y", Label: "Pause"},
 		{Button: "L1/R1", Label: "Rotate"},
-		{Button: "L3 / R3", Label: "Pin / Gravity"},
-		{Button: "Guide", Label: "Shake"},
-		{Button: "Select", Label: "Settings / Links"},
+		{Button: pin, Label: "Pin"},
+		{Button: gravity, Label: "Gravity"},
+		{Button: "Guide", Label: "Actions"},
+		{Button: "Select", Label: "Settings"},
 		{Button: "B", Label: "Back"},
 	}, true
 }

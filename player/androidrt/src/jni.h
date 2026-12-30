@@ -221,6 +221,8 @@ int apak_jniFieldGet(ApakJObject *obj, const char *name, ApakJValue *v);
 int apak_jniStaticSet(const char *className, const char *name, ApakJValue v);
 /* Read a static field by name (the VM's own statics included). 0 on success. */
 int apak_jniStaticGet(const char *className, const char *name, ApakJValue *v);
+/* Run a class's <clinit> if needed (reflection static access). */
+void apak_dexvmEnsureInit(const char *className);
 void apak_jniSetPayload(ApakJObject *obj, void *payload, void (*freeFn)(void *));
 void *apak_jniPayload(ApakJObject *obj);
 /* A JNI NewDirectByteBuffer's address and capacity (NULL/-1 otherwise). */

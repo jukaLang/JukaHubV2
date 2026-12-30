@@ -346,4 +346,13 @@ func machinesMenuDo(item int) {
 	}
 	cur := machinesAnaglyphEnabled(appConfig)
 	appConfig.Variables.Custom[machinesAnaglyphKey] = !cur
+	if cur {
+		// Turning off: drop the cached eye texture so it cannot be reused.
+		if machinesAnaglyphTex != nil {
+			machinesAnaglyphTex.Destroy()
+			machinesAnaglyphTex = nil
+			machinesAnaglyphW = 0
+			machinesAnaglyphH = 0
+		}
+	}
 }

@@ -66,8 +66,9 @@ import (
 
 // The kinds of extra choice an emuEntry can be (emuEntry.Extra).
 const (
-	emuChoiceAlt  = "alt"  // another launcher the folder's launchlist names
-	emuChoiceCore = "core" // an installed RetroArch core started directly
+	emuChoiceAlt        = "alt"        // another launcher the folder's launchlist names
+	emuChoiceCore       = "core"       // an installed RetroArch core started directly
+	emuChoiceStandalone = "standalone" // JukaHub's own standalone emulator (dolphinrt.go)
 )
 
 // emuFolderAlt is one launchlist entry: the name it carries ("" when none) and
@@ -483,6 +484,15 @@ func emuWithExtras(system string, list, entries []emuEntry, cores bool) []emuEnt
 		}
 		seen[key] = true
 		out = append(out, c)
+	}
+	// JukaHub's own standalone GameCube emulator, Dolphin Rt:Core (dolphinrt.go),
+	// follows the console's launchers and cores once its kit is installed.
+	if rt, ok := dolphinRTExtraChoice(system); ok {
+		key := strings.ToLower(filepath.Clean(rt.Launch))
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, rt)
+		}
 	}
 	return out
 }

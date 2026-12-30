@@ -33,6 +33,11 @@ button opens the power card (Cancel / Exit) instead.
 
 ## Ways to open it
 
+- **Select** on a stock TrimUI Smart Pro, from any ordinary screen: a tap opens
+  the Quick menu and a second tap closes it. **Start** still opens the Start
+  menu. If a Smart Pro's firmware reports Select and Start the other way round,
+  turn on Settings → Controls → **Swap Select and Start** so Select opens the
+  Quick menu there too.
 - Start → Device → **Quick menu** (and so also a Home tile from Edit Home, and
   Home search).
 - Settings → Controls → **Menu button on Home** → *Quick menu*: a tap of Menu

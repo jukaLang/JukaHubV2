@@ -11,11 +11,14 @@ package main
 //
 // On a handheld's own panel a new window opens on half of the work area, so
 // two apps can sit side by side; Y maximizes it. Windows float at their own
-// size on a PC and a TV. Any window can be given its own size from its menu:
-// Restore size, then Move and Resize with the D-pad, or the title bar and any
-// edge or corner with a pointer. Dropping a window on the top edge maximizes
-// it, on the left or right edge snaps it to that half. The shelf shows what is
-// open (jukalinux_shelf.go).
+// size on a PC and a TV, centered on the work area with a quiet margin around
+// them so the screen reads like a real desktop. Any window can be given its
+// own size from its menu: Restore size, then Move and Resize with the D-pad,
+// or the title bar and any edge or corner with a pointer. Dropping a window on
+// the top edge maximizes it, on the left or right edge snaps it to that half.
+// An external Linux program installed from the Package Manager can be embedded
+// in a JukaLinux window (jlxWinForeign, jukalinux_embed.go). The shelf shows
+// what is open (jukalinux_shelf.go).
 
 import (
 	"fmt"
@@ -57,6 +60,10 @@ const (
 	// jlxWinClockApp is the Clock window (jukalinux_clockapp.go): a live
 	// analog face with the digital time and date, plus a focus timer.
 	jlxWinClockApp
+	// jlxWinForeign is a window hosting a native Linux application (LibreOffice,
+	// Notepad++ under Wine, ...) reparented into the desktop window frame
+	// (jukalinux_embed.go).
+	jlxWinForeign
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -119,6 +126,11 @@ type jlxWindow struct {
 	// clockApp is the Clock window's timer state (jukalinux_clockapp.go);
 	// nil on every other kind.
 	clockApp *jlxClockApp
+	// foreign is the embedded native program (jukalinux_embed.go);
+	// nil on every other kind.
+	foreign *jlxForeign
+	// pkg is the Package Manager's filter and search (jukalinux_pkg_ui.go).
+	pkg *jlxPkgUI
 }
 
 // jlxDrag is a title bar, an edge or a corner being pulled.
@@ -418,10 +430,11 @@ func jlxDesktopFocus() {
 }
 
 // jlxWinOpen makes a window. Its size is given for the reference panel and
-// scaled to this one; it is a step down and right of the last window so a
-// second one never hides the first exactly. On a handheld Auto opens it on
-// exactly half of the work area, where its layout reflows if the app's own
-// smallest width is wider, and keeps that half for Restore.
+// scaled to this one; a floating window opens centered on the work area with a
+// natural margin around it, so the screen looks balanced rather than crowded
+// against an edge. On a handheld Auto opens it on exactly half of the work
+// area, where its layout reflows if the app's own smallest width is wider, and
+// keeps that half for Restore.
 func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, minH int32) *jlxWindow {
 	if len(jlx.wins) >= jlxMaxWindows {
 		jlxNotice("Too many windows are open. Close one first.", true)
@@ -431,15 +444,34 @@ func jlxWinOpen(kind jlxWinKind, app, title, icon string, width, height, minW, m
 	width, height, minW, minH = jlxS(width), jlxS(height), jlxS(minW), jlxS(minH)
 	jlx.nextWinID++
 	w := &jlxWindow{id: jlx.nextWinID, kind: kind, app: app, title: title, icon: icon, minW: minW, minH: minH, workspace: jlx.workspace}
-	if width > area.W {
-		width = area.W
+	// A floating window keeps a little air between itself and the shelf or
+	// screen edge. The margin never takes more than an eighth of the work area,
+	// so a small panel still has room for a usable window.
+	margin := jlxS(24)
+	if max := area.W / 8; margin > max {
+		margin = max
 	}
-	if height > area.H {
-		height = area.H
+	if max := area.H / 8; margin > max {
+		margin = max
 	}
-	step := int32(len(jlx.wins)%5) - 2
-	x := area.X + (area.W-width)/2 + step*jlxS(30)
-	y := area.Y + (area.H-height)/2 + step*jlxS(22)
+	if margin < 0 {
+		margin = 0
+	}
+	maxW, maxH := area.W-2*margin, area.H-2*margin
+	if maxW < area.W/2 {
+		maxW = area.W
+	}
+	if maxH < area.H/2 {
+		maxH = area.H
+	}
+	if width > maxW {
+		width = maxW
+	}
+	if height > maxH {
+		height = maxH
+	}
+	x := area.X + (area.W-width)/2
+	y := area.Y + (area.H-height)/2
 	x = jlxClamp(x, area.X, area.X+area.W-width)
 	y = jlxClamp(y, area.Y, area.Y+area.H-height)
 	w.rect = jlxWinClamp(sdl.Rect{X: x, Y: y, W: width, H: height}, w, area)
@@ -497,6 +529,10 @@ func jlxWinRemove(w *jlxWindow) {
 	if w.kind == jlxWinBrowser {
 		jlxBrowserStop(w)
 	}
+	if w.foreign != nil {
+		jlxForeignStop(w.foreign)
+		w.foreign = nil
+	}
 	if jlx.activeWin == w.id {
 		jlxWinDropKeyboard()
 		jlx.activeWin = 0
@@ -529,6 +565,11 @@ func jlxWinClose(w *jlxWindow, config *Config) {
 	}
 	if w.kind == jlxWinView {
 		jlxViewRelease()
+	}
+	if w.kind == jlxWinForeign {
+		jlxForeignClose(w)
+		PlayBackSound()
+		return
 	}
 	if jlx.quickLook.win == w.id {
 		jlxQuickLookReset()
@@ -1364,12 +1405,13 @@ func jlxDrawWindow(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow) 
 	if w.place != jlxPlaceNormal {
 		radius = 0
 	} else {
-		// A soft, layered shadow under a floating window: the desktop's
-		// macOS-like depth without a blur pass the handheld cannot afford.
-		for i := int32(3); i >= 1; i-- {
-			spread := i * jlxS(3)
-			shadow := sdl.Rect{X: frame.X - spread/2, Y: frame.Y + jlxS(5) + spread, W: frame.W + spread, H: frame.H + spread/2}
-			jlxPanel(r, shadow, radius+spread, sdl.Color{R: 0, G: 0, B: 0, A: uint8(20 + (4-i)*10)}, sdl.Color{})
+		// A soft, diffuse shadow under a floating window: more thin layers at
+		// lower alpha read like natural light and falloff without a blur pass
+		// the handheld cannot afford.
+		for i := int32(6); i >= 1; i-- {
+			spread := i * jlxS(2)
+			shadow := sdl.Rect{X: frame.X - spread/2, Y: frame.Y + jlxS(3) + spread/2, W: frame.W + spread, H: frame.H + spread}
+			jlxPanel(r, shadow, radius+spread, sdl.Color{R: 0, G: 0, B: 0, A: uint8(6 + (7-i)*4)}, sdl.Color{})
 		}
 	}
 	fill := L.surface
@@ -1584,6 +1626,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawWallpapers(r, config, L, w, body)
 	case jlxWinClockApp:
 		jlxDrawClockApp(r, config, L, w, body)
+	case jlxWinForeign:
+		jlxDrawForeign(r, config, L, w, body)
 	}
 }
 
@@ -1657,6 +1701,8 @@ func jlxWinPage(w *jlxWindow, dir int) {
 		jlxEditMove(w, 0, dir*page)
 	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
 		jlxListPage(w, dir)
+	case jlxWinForeign:
+		// The embedded program owns its own scrolling.
 	case jlxWinBrowser:
 		jlxBrowserPage(w, dir)
 	}
@@ -1678,6 +1724,8 @@ func jlxWinText(w *jlxWindow, text string) {
 		jlxFilesText(w, text)
 	case jlxWinBrowser:
 		jlxBrowserText(w, text)
+	case jlxWinInstaller:
+		jlxPkgText(w, text)
 	}
 	frameMarkDirty()
 }
@@ -1696,6 +1744,8 @@ func jlxWinBackspace(w *jlxWindow) {
 		jlxFilesBackspace(w)
 	case jlxWinBrowser:
 		jlxBrowserBackspace(w)
+	case jlxWinInstaller:
+		jlxPkgBackspace(w)
 	}
 	frameMarkDirty()
 }
@@ -1885,6 +1935,11 @@ func jlxListCount(w *jlxWindow) int {
 		return len(jlxThemeOrder)
 	case jlxWinWallpapers:
 		return len(jlxWallpaperChoices())
+	case jlxWinInstaller:
+		if w.pkg == nil {
+			return len(jlxPkgRows(jlxPkgCatAll, ""))
+		}
+		return len(jlxPkgRows(w.pkg.category, w.pkg.query))
 	}
 	return 0
 }

@@ -1,7 +1,7 @@
 package main
 
 // gsw_playmeta.go — the play time and "last played" words on the Game
-// switcher's cards (gameswitcher_ui.go, ROADMAP_LOG.md, SpruceUI).
+// switcher's cards (gameswitcher_ui.go, ROADMAP_LOG.md).
 //
 // Every card carries two short lines along its bottom edge: the game's time
 // from the playtime ledger (player/playtime.go) and when it was last started

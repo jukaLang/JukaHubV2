@@ -1,7 +1,7 @@
 package main
 
 // qs_settings_jump.go — holding A on a Quick Settings row jumps to its
-// Settings row (ROADMAP_LOG.md, Chaos).
+// Settings row (ROADMAP_LOG.md).
 //
 // A short press of A still toggles, cycles or adjusts a row. Holding A (or
 // Enter / Space on a keyboard) on a row that sets more than on and off — the

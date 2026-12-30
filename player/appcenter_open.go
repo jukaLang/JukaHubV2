@@ -15,7 +15,7 @@ package main
 //
 // (docs/APP_CENTER.md). It is Verified only when the catalogue also says how
 // the file is passed and the installed launch script passes it on. Where the
-// App Center only browses (a PC, NextUI, spruceOS) every list is empty.
+// App Center only browses (a PC, spruceOS) every list is empty.
 // Every answer comes from the cached scan of the Apps
 // folder (acInstalledNow), so a call costs no disk reads once the scan is
 // warm; the openwith sheet calls these when it opens, not per frame.
@@ -110,7 +110,7 @@ func acFileExt(path string) string {
 
 // acOpenersForFile lists the installed apps that open this file's type:
 // catalogue-verified first, then apps whose config.json declares the
-// extension. Nil where the App Center only browses (a PC, NextUI, spruceOS:
+// extension. Nil where the App Center only browses (a PC, spruceOS:
 // no TrimUI Apps folder it may start apps from).
 func acOpenersForFile(path string) []acFileOpener {
 	ext := acFileExt(path)
@@ -212,7 +212,7 @@ func acExtWords(exts []string, n int) []string {
 func acOpenerByID(id string) (acFileOpener, bool) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	if !strings.HasPrefix(id, acOpenerIDPrefix) || !acHandheld() {
-		// Where apps cannot start (a PC, NextUI), a saved default falls back
+		// Where apps cannot start (a PC), a saved default falls back
 		// to JukaHub's own choice instead of failing on every press.
 		return acFileOpener{}, false
 	}

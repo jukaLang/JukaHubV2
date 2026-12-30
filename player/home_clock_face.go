@@ -1,7 +1,7 @@
 package main
 
 // home_clock_face.go — the Home clock widget's optional analog face
-// (ROADMAP_LOG.md, ZyperOS). The digital face stays the default; Analog draws
+// (ROADMAP_LOG.md). The digital face stays the default; Analog draws
 // a round dial with the date beneath it (and the next alarm when one is
 // armed). The choice is Custom "homeClockFace": "digital" or "analog".
 

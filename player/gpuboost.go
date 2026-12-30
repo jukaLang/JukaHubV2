@@ -130,7 +130,7 @@ func gpuBoostMode(c *Config) string {
 }
 
 // gpuBoostHeavySystem reports whether Auto boosts a console, by the library's
-// name for it ("N64", "PS", NextUI's "Nintendo 64 (N64)") or a launcher's
+// name for it ("N64", "PS"'s "Nintendo 64 (N64)") or a launcher's
 // folder (Emus/PSP). Pure.
 func gpuBoostHeavySystem(system string) bool {
 	s := strings.TrimSpace(system)

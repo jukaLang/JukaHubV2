@@ -81,6 +81,13 @@ const (
 	machinesRowRedo
 	machinesRowBlast
 	machinesRowShake
+	machinesRowDuplicate
+	machinesRowUnlink
+	machinesRowNext
+	machinesRowAI
+	machinesRowAIPromptNext
+	machinesRowAIPromptEdit
+	machinesRowClear
 	machinesRowSave
 	machinesRowLoad
 	machinesRowReset
@@ -252,6 +259,20 @@ func machinesPanelLabel(row int) string {
 		return "Blast at selected"
 	case machinesRowShake:
 		return "Shake the board"
+	case machinesRowDuplicate:
+		return "Duplicate selected"
+	case machinesRowUnlink:
+		return "Unlink selected"
+	case machinesRowNext:
+		return "Select next body"
+	case machinesRowAI:
+		return "Generate AI design"
+	case machinesRowAIPromptNext:
+		return "Next AI prompt"
+	case machinesRowAIPromptEdit:
+		return "Custom AI prompt"
+	case machinesRowClear:
+		return "Clear the board"
 	case machinesRowSave:
 		return "Save scene"
 	case machinesRowLoad:
@@ -308,7 +329,9 @@ func machinesPanelValue(row int) string {
 	case machinesRowLinkMode:
 		return machinesLinkModeName(machinesLinkMode)
 	case machinesRowLink, machinesRowUndo, machinesRowRedo, machinesRowBlast,
-		machinesRowShake, machinesRowSave, machinesRowLoad, machinesRowReset:
+		machinesRowShake, machinesRowDuplicate, machinesRowUnlink, machinesRowNext,
+		machinesRowAI, machinesRowAIPromptNext, machinesRowAIPromptEdit,
+		machinesRowClear, machinesRowSave, machinesRowLoad, machinesRowReset:
 		return "Enter / A"
 	}
 	return ""
@@ -452,6 +475,37 @@ func machinesPanelAdjust(row, dir int) bool {
 	case machinesRowShake:
 		machinesClosePanel()
 		machinesShake()
+		return true
+	case machinesRowDuplicate:
+		machinesClosePanel()
+		machinesDuplicateSelected()
+		return true
+	case machinesRowUnlink:
+		machinesClosePanel()
+		machinesUnlinkSelected()
+		return true
+	case machinesRowNext:
+		machinesClosePanel()
+		if len(machinesBodies) > 0 {
+			machinesSelected = (machinesSelected + 1) % len(machinesBodies)
+		}
+		return true
+	case machinesRowAI:
+		machinesClosePanel()
+		machinesAIGenerate(machinesAIPrompt)
+		return true
+	case machinesRowAIPromptNext:
+		machinesAIPromptIndex = (machinesAIPromptIndex + 1) % len(machinesAIPrompts)
+		machinesAIPrompt = machinesAIPrompts[machinesAIPromptIndex]
+		ShowToast("AI prompt: "+machinesAIPrompt, ToastKindInfo)
+		return true
+	case machinesRowAIPromptEdit:
+		machinesClosePanel()
+		machinesOpenPromptKeyboard()
+		return true
+	case machinesRowClear:
+		machinesClosePanel()
+		machinesClear()
 		return true
 	case machinesRowSave:
 		if machinesSaveScene(appConfig) {

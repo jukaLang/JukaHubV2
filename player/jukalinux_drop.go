@@ -46,6 +46,8 @@ func jlxDropFile(config *Config, path string) bool {
 		handleFileDrop(config, path)
 	case jlxLooksLikeText(path):
 		jlxOpenEditor(config, path)
+	case ext == ".flatpak", ext == ".deb", !IsWindows() && (ext == ".exe" || ext == ".msi"):
+		jlxPkgInstallLocal(config, path)
 	default:
 		// Nothing here opens this kind of file. Show it where it is, so the
 		// drop still lands somewhere the user can see.

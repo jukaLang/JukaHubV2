@@ -1023,6 +1023,7 @@ func jlxClose(config *Config) {
 	jlxInputReset()
 	jlxCameraPauseAll()
 	jlxViewForget()
+	jlxEmbedSync()
 	// SDL text input stays on: JukaHub keeps it on for its whole session
 	// (main.go), and its fields would go deaf to a keyboard without it.
 	cursorHoverShape = cursorArrow
@@ -1085,6 +1086,7 @@ func jlxDesktopStart(config *Config) {
 	}
 	jlxRefreshApps(config)
 	jlxEnsureFlatpak()
+	jlxPkgRefreshStatuses()
 	jlxSetFocusDefault()
 }
 
@@ -2054,6 +2056,7 @@ func jlxShutdown(r *sdl.Renderer) {
 	jlxCameraReleaseAll()
 	jlxViewEnd(r)
 	jlx.active = false
+	jlxEmbedSync()
 }
 
 func jlxRender(r *sdl.Renderer, config *Config) {
@@ -2133,6 +2136,9 @@ func jlxRender(r *sdl.Renderer, config *Config) {
 			jlxCenterText(r, config, "heading", "Privacy curtain", L.ink, screenWidth/2, screenHeight/2-jlxS(18))
 			jlxCenterText(r, config, "label", "Screen sharing is on", L.muted, screenWidth/2, screenHeight/2+jlxS(12))
 		}
+		// Native windows live above SDL's picture: align them with their frames
+		// and hide them while any overlay is up.
+		jlxEmbedSync()
 	}
 	if !jlx.notifyPanel {
 		jlxDrawNotice(r, config, L)

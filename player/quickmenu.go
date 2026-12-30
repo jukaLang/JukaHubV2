@@ -32,13 +32,15 @@ package main
 // switcher or the library comes back to the Quick menu.
 // Collections is the exception — it is Home itself.
 //
-// Ways in: Start → Device → Quick menu (so also a Home tile, Home search and
-// collections, which list the Start menu's rows), the control-profile action
-// "quick_menu" (inmap_actions.go), the Brick's F1 / F2 keys and the Smart Pro
-// S's Home key (frontkeys*.go), Settings → Power & battery → Start in → Quick
-// menu (startup_target.go), and Settings → Controls → "Menu button on Home":
-// Quick menu, which makes a tap of Menu on a bare Home open it (and close it
-// again) while holding Menu still talks to Juka (voiceorb.go).
+// Ways in: Select on a stock TrimUI Smart Pro (from any ordinary screen, and
+// closing it on a second press — trimuiSelectQuickMenu below), Start → Device
+// → Quick menu (so also a Home tile, Home search and collections, which list
+// the Start menu's rows), the control-profile action "quick_menu"
+// (inmap_actions.go), the Brick's F1 / F2 keys and the Smart Pro S's Home key
+// (frontkeys*.go), Settings → Power & battery → Start in → Quick menu
+// (startup_target.go), and Settings → Controls → "Menu button on Home": Quick
+// menu, which makes a tap of Menu on a bare Home open it (and close it again)
+// while holding Menu still talks to Juka (voiceorb.go).
 //
 // Pictures: quickmenu_bg.go. Drawing: quickmenu_ui.go.
 
@@ -140,10 +142,24 @@ func quickMenuHomeButtonOptions() []setOption {
 	}
 }
 
-// quickMenuSettingsRows are Settings → Controls' two rows, under "Menu
+// quickMenuSettingsRows are Settings → Controls' rows, under "Menu
 // button: voice" (stickcal.go).
 func quickMenuSettingsRows() []setRow {
 	return []setRow{
+		{
+			ID: "swapSelectStart", Label: "Swap Select and Start", Kind: setKindToggle,
+			Detail: setStatic("On a Smart Pro whose firmware reports the two buttons the other way round"),
+			Visible: func(*Config) bool {
+				return P().IsHandheld() && stockTrimuiSelectQuickMenuDevice()
+			},
+			Get: func(c *Config) bool {
+				return c != nil && customBool(c.Variables.Custom, "swapSelectStart", false)
+			},
+			Set: func(c *Config, on bool) {
+				setStoreBool(c, "swapSelectStart", on)
+				setToast("Swap Select and Start: " + setOnOff(on))
+			},
+		},
 		{
 			ID: quickMenuHomeButtonKey, Label: "Menu button on Home", Kind: setKindChoice,
 			Detail: func(c *Config) string {
@@ -314,6 +330,53 @@ func quickMenuFromMenuTap(c *Config) bool {
 		return true
 	}
 	return false
+}
+
+// stockTrimuiSelectQuickMenuDevice reports whether this is a TrimUI Smart Pro
+// on stock TrimUI firmware, where the physical Select button opens the Quick
+// menu and Start opens the Start menu. CrossMix, spruceOS and JukaHub
+// OS keep their own bindings.
+func stockTrimuiSelectQuickMenuDevice() bool {
+	return IsTrimuiDevice() &&
+		(DetectDevice() == DeviceTrimuiSmartPro || DetectDevice() == DeviceTrimuiSmartProS) &&
+		!jukaosNativeActive() && jukaosFirmwareName() == "TrimUI"
+}
+
+// trimuiSelectQuickMenuPress reports whether a controller press is the physical
+// Select button on a stock TrimUI Smart Pro. raw is padEventRaw, the button
+// before applyButtonSwap. The pair is normalized with the same Select/Start
+// swap applyButtonSwap used, so Select is recognized whichever way this
+// unit's firmware reports the pair: normally Select is BACK and Start is
+// START, and with "Swap Select and Start" on the raw pair is exchanged first.
+// GUIDE folded into BACK (the Menu button) and synthetic BACK presses (a Menu
+// tap, key repeat, a control profile) are not the physical Select.
+func trimuiSelectQuickMenuPress(e *sdl.ControllerButtonEvent, raw uint8, config *Config) bool {
+	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN || virtualKeyboardActive ||
+		!stockTrimuiSelectQuickMenuDevice() {
+		return false
+	}
+	if e.Which == menuBackWhich || e.Which == padRepeatWhich || e.Which == inmapSynthWhich ||
+		raw == sdl.CONTROLLER_BUTTON_GUIDE {
+		return false
+	}
+	return selectStartButton(raw, selectStartSwapped(config)) == sdl.CONTROLLER_BUTTON_BACK &&
+		e.Button == sdl.CONTROLLER_BUTTON_BACK
+}
+
+// trimuiSelectQuickMenu handles a physical Select press on a stock TrimUI
+// Smart Pro: it opens the Quick menu from any ordinary screen and closes it on
+// a second press. Main thread.
+func trimuiSelectQuickMenu(e *sdl.ControllerButtonEvent, raw uint8, config *Config) bool {
+	if !trimuiSelectQuickMenuPress(e, raw, config) {
+		return false
+	}
+	if quickMenuOnScreen(config) {
+		PlayBackSound()
+	} else {
+		PlayActivateSound()
+	}
+	quickMenuToggle()
+	return true
 }
 
 // ── Entries ───────────────────────────────────────────────────────────────

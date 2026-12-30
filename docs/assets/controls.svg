@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" width="1200" height="470" role="img" aria-labelledby="ctlTitle ctlDesc">
   <title id="ctlTitle">Controls at a glance</title>
-  <desc id="ctlDesc">Button cheat sheet. D-pad moves and chooses. A opens, B goes back, X and Y are the second and third actions. L1 and R1 change section or page. Start opens the Start menu. Holding Select opens Quick Settings. Select plus Start quits to the stock menu. Menu opens the voice orb. Desktop key F1 shows the full list.</desc>
+  <desc id="ctlDesc">Button cheat sheet. D-pad moves and chooses. A opens, B goes back, X and Y are the second and third actions. L1 and R1 change section or page. Start opens the Start menu. Select opens Quick Settings on Home (on a stock TrimUI Smart Pro, Select opens the Quick menu instead). Select plus Start quits to the stock menu. Menu opens the voice orb. Desktop key F1 shows the full list.</desc>
 
   <defs>
     <style>

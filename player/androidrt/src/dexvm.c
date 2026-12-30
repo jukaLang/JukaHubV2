@@ -1254,6 +1254,17 @@ static void ensureInit(void *env, DexClass *c) {
     pthread_mutex_unlock(&g_initMu);
 }
 
+/* JNI/reflection static field access and Class.forName must run <clinit> the
+ * way Java does: WelcomeDestination.INSTANCE is set in <clinit>, so a
+ * reflective Field.get(null) before any app code touched the class returned
+ * null and broke kotlinx.serialization's object serializer lookup. */
+void apak_dexvmEnsureInit(const char *className) {
+    DexClass *c;
+    if (!className || !*className) return;
+    c = findClassModel(className);
+    if (c) ensureInit(apak_jniMainEnv(), c);
+}
+
 static void *newArrayFor(void *env, const char *desc, int32_t len) {
     char elem;
     void *arr = NULL;
@@ -2494,6 +2505,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         throwNew(env, "java/lang/StackOverflowError", "bytecode recursion");
         return -1;
     }
+    if (getenv("ANDROIDPAK_THREAD_DEBUG") && m->owner && m->owner->name && m->name &&
+        (strstr(m->name, "applyChanges") || strstr(m->name, "recordModificationsOf") ||
+         strstr(m->name, "drainPendingModifications") || strstr(m->name, "sendApplyNotifications")))
+        fprintf(stderr, "[thr] %lu d=%d %s.%s\n", (unsigned long)pthread_self(), g_depth,
+                m->owner->name, m->name);
     g_depth++;
     g_stackName[g_depth - 1] = m;
     g_execCalls++;

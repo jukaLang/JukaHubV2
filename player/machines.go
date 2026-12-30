@@ -125,13 +125,19 @@ func machinesColorAt(i int) sdl.Color {
 	return machinesPalette[i%len(machinesPalette)]
 }
 
-// machinesGround is the y of the floor line; bodies rest above it.
+// machinesGround is the y of the floor line; bodies rest above it. It leaves
+// room for the touch/pad action bar and the footer band below the floor.
 func machinesGround() float64 {
-	g := float64(screenHeight) - machinesGroundGap
+	g := float64(screenHeight) - float64(machinesBarHeight()) - float64(footerBarHeight()) - 20
 	if g < 120 {
 		g = 120
 	}
 	return g
+}
+
+func machinesSceneActive(config *Config) bool {
+	return config != nil && currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) &&
+		config.Scenes[currentSceneIndex].Name == machinesSceneName
 }
 
 func machinesClear() {
@@ -409,6 +415,7 @@ func machinesPointerUpdate() {
 	mx, my, state := sdl.GetMouseState()
 	lx, ly := physicalToLogical(mx, my)
 	machinesPointerX, machinesPointerY = lx, ly
+	machinesBarHover = machinesBarHit(lx, ly)
 	left := state&sdl.ButtonLMask() != 0
 	right := state&sdl.ButtonRMask() != 0
 	leftPress := left && !machinesMouseLeft
@@ -428,6 +435,11 @@ func machinesPointerUpdate() {
 		machinesDragIndex = -1
 	}
 	if leftPress {
+		if bar := machinesBarHit(lx, ly); bar >= 0 {
+			machinesQuickBarOpen = false
+			machinesBarActivate(bar)
+			return
+		}
 		if idx := machinesBodyAt(float64(lx), float64(ly)); idx >= 0 {
 			machinesSelected = idx
 			machinesDragIndex = idx
@@ -741,6 +753,13 @@ func machinesSanitize() {
 // keeps moving while the key or D-pad is held. While paused the same input
 // places the selected body directly, which makes pause an editing mode.
 func machinesPollHeld(config *Config) {
+	// While the action bar has pad focus, held directions navigate it, not
+	// the selected body.
+	if machinesQuickBarOpen {
+		machinesHeldMove = false
+		machinesHeldRotate = false
+		return
+	}
 	dx, dy, rot := 0.0, 0.0, 0.0
 	if !virtualKeyboardActive {
 		keys := sdl.GetKeyboardState()
@@ -1103,7 +1122,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		if !hintOnHandheld() {
 			// Control hints, wrapped on narrow widths.
 			hints := "Arrows/WASD: move  Mouse drag: grab  Right-click/Q/E: rotate  Space: spawn  V: duplicate  N: material  H: blast  J/U: link  Z/Y: undo/redo  K: shake  F: pin  P: pause  G: gravity  Tab: select  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  I/O/T: AI  B: back\n" +
-				"Pad: D-Pad move  A spawn  X delete  Y pause  L1/R1 rotate  L3 pin  R3 gravity  Guide shake  Start reset  Select settings  B back"
+				"Pad: D-Pad move/bar  A spawn  X delete  Y pause  L1/R1 rotate  L2 pin  R2 gravity  Guide action bar  Start reset  Select settings  B back"
 			lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 			lh := int32(font.Height()) + 2
 			baseY := int32(screenHeight) - int32(len(lines))*lh - 16
@@ -1114,6 +1133,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		}
 	}
 	renderStatusBar(renderer, config)
+	machinesDrawBar(renderer, config)
 	renderFooter(renderer, config)
 	if machinesPanelOpen {
 		machinesDrawPanel(renderer, config)
@@ -1246,7 +1266,7 @@ func machinesSpawn() {
 	ex, ey := b.extents()
 	// Keep new bodies below the header and HUD card, and spread them out so
 	// successive spawns never appear stacked on top of one another.
-	minY := float64(headerBarHeight()) + 40 + ey
+	minY := float64(headerBarHeight()) + 70 + ey
 	maxY := machinesGround() - ey
 	if maxY < minY {
 		maxY = minY
@@ -2032,6 +2052,24 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 		machinesPanelPad(e.Button)
 		return true
 	}
+	// The action bar has pad focus: D-pad picks a button, A activates it,
+	// B or Guide hands the D-pad back to the board.
+	if machinesQuickBarOpen {
+		switch e.Button {
+		case sdl.CONTROLLER_BUTTON_DPAD_LEFT, sdl.CONTROLLER_BUTTON_DPAD_UP:
+			machinesBarMove(-1)
+			return true
+		case sdl.CONTROLLER_BUTTON_DPAD_RIGHT, sdl.CONTROLLER_BUTTON_DPAD_DOWN:
+			machinesBarMove(1)
+			return true
+		case sdl.CONTROLLER_BUTTON_A:
+			machinesBarActivate(machinesQuickBarIndex)
+			return true
+		case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_GUIDE:
+			machinesQuickBarOpen = false
+			return true
+		}
+	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_BACK:
 		machinesOpenPanel()
@@ -2058,7 +2096,7 @@ func (machinesScene) handleController(e *sdl.ControllerButtonEvent, c *Config) b
 	case sdl.CONTROLLER_BUTTON_RIGHTSTICK:
 		machinesToggleGravity()
 	case sdl.CONTROLLER_BUTTON_GUIDE:
-		machinesShake()
+		machinesQuickBarOpen = true
 	case sdl.CONTROLLER_BUTTON_START:
 		machinesReset()
 	case sdl.CONTROLLER_BUTTON_B:

@@ -421,7 +421,7 @@ save manager, a download list…) it does nothing until B closes it.
 | L1 / R1 | Previous / next page of the focused list, or a −10/+10 s skip in the player |
 | L2 / R2 | Bigger jump: previous / next page (fetching the next page of Media results), previous / next video in the player, first / last row in a list; on Home L2 edits Home; on every screen whose footer names no R2 job (it shows **R2 Effects** instead) R2 steps the liquid background Off → Water Slight → Water Medium → Water Lively → Fire Slight → Fire Medium → Fire Lively → Fish Slight → Fish Medium → Fish Lively, in place of the old jump to the last row |
 | Start | Open the Start menu (scenes, games, tools, device) |
-| Back / Select | Back one screen, falling back to Home |
+| Back / Select | Back one screen, falling back to Home (on a stock TrimUI Smart Pro, Select opens the Quick menu instead; B still goes back) |
 | Select + Start (hold both) | Quit JukaHub and return to the launcher |
 | Right stick | Move the virtual cursor (below); L2 / R2 scroll under it |
 | Select + L1 (hold) | Mouse mode on / off: the pointer stays on and the D-pad and sticks move it (below) |
@@ -1086,9 +1086,11 @@ Game switcher** opens it when the handheld is switched on.
 ### Quick menu
 
 A full-screen menu: big Recents, Collections, Games and Tools tiles over
-round Wi-Fi, Sleep, Restart, Power off and Settings buttons. Open it from
-Start → Device → Quick menu, or set **Settings → Controls → Menu button on
-Home** to *Quick menu* so a tap of Menu on Home opens it (and closes it again).
+round Wi-Fi, Sleep, Restart, Power off and Settings buttons. On a stock TrimUI
+Smart Pro, **Select** opens it from any screen (and closes it on a second tap);
+**Start** still opens the Start menu. Otherwise open it from Start → Device →
+Quick menu, or set **Settings → Controls → Menu button on Home** to *Quick menu*
+so a tap of Menu on Home opens it (and closes it again).
 D-pad moves, A opens, B closes. Theme pictures and every way in:
 [Quick menu](QUICK_MENU.md).
 
@@ -1277,7 +1279,7 @@ popover, a panel) is open over it.
 
 ### Quick Settings
 
-**Select** on Home opens Quick Settings; so do **F2** on a Brick (unless Settings → Controls → F2 key says otherwise), **Start →
+**Select** on Home opens Quick Settings (except on a stock TrimUI Smart Pro, where Select opens the [Quick menu](#quick-menu)); so do **F2** on a Brick (unless Settings → Controls → F2 key says otherwise), **Start →
 Device → Quick Settings** and **Ctrl+Q**. **Select**, **B** or a click outside
 the card closes it. It has three layouts, which **L2** switches (below):
 

@@ -34,6 +34,12 @@ var homeStill struct {
 
 // homeStillFrameCopy presents the last quiet frame, if it still applies.
 func homeStillFrameCopy(renderer *sdl.Renderer, config *Config) bool {
+	// Anaglyph composites after the frame is drawn, so a cached (pre-composite)
+	// frame would show the flat picture and drop the 3D effect.
+	if anaglyphEnabled(config) {
+		homeStill.valid = false
+		return false
+	}
 	if renderer == nil || config == nil || !homeStill.valid || homeStillDirty.Load() || screenshotRequested ||
 		frameDirtyFlag.Load() || volumeHUDVisible() {
 		homeStill.valid = false
@@ -61,6 +67,12 @@ func homeStillFrameCopy(renderer *sdl.Renderer, config *Config) bool {
 
 // homeStillFrameCapture keeps the frame just drawn, if the screen is quiet.
 func homeStillFrameCapture(renderer *sdl.Renderer, config *Config) {
+	// Never cache a frame while anaglyph is on: the cache holds the pre-composite
+	// picture, and reusing it would skip the red/cyan pass.
+	if anaglyphEnabled(config) {
+		homeStill.valid = false
+		return
+	}
 	kind := quietScreenNone
 	if renderer != nil && config != nil {
 		kind = quietFrameScreen(config, time.Now())
@@ -150,6 +162,9 @@ func homeStillFrameTicks(config *Config) {
 // cache-invalidating checks the full copy does. The allocation probe calls it
 // in a tight loop, so it must stay allocation-free too.
 func homeStillFrameCopyQuiet(renderer *sdl.Renderer, config *Config) bool {
+	if anaglyphEnabled(config) {
+		return false
+	}
 	if renderer == nil || config == nil || !homeStill.valid || homeStillDirty.Load() ||
 		screenshotRequested || frameDirtyFlag.Load() || volumeHUDVisible() {
 		return false

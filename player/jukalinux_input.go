@@ -91,6 +91,22 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if gui {
 		jlx.guiChord = true
 	}
+	// An embedded native program owns the keyboard while its JukaLinux window
+	// has the focus. SDL's own window keeps global chords (Super+Tab, workspace
+	// switching) and Menu, but ordinary keys go to the child window instead of
+	// JukaHub's shortcuts.
+	if jlx.screen == jlxScreenDesktop && !jlxModalOpen() {
+		if w := jlxActiveWindow(); w != nil && w.kind == jlxWinForeign && w.foreign != nil {
+			if gui || (ctrl && alt) || sym == sdl.K_MENU {
+				// Desktop chord: let the shell handle it.
+			} else {
+				if _, _, ok := jlxEmbed.parent(); ok && w.foreign.handle != 0 {
+					jlxEmbed.focus(w.foreign.handle, 0)
+				}
+				return true
+			}
+		}
+	}
 	if jlx.screen == jlxScreenDesktop {
 		// A window being moved or sized takes the arrows, Enter and Esc.
 		if jlx.adjust.win != 0 {

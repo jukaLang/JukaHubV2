@@ -428,12 +428,11 @@ func jlxFilesOpenEntry(w *jlxWindow, config *Config, i int) {
 			return
 		}
 		jlxLaunchApp(config, app)
-	case strings.EqualFold(filepath.Ext(entry.name), ".flatpak"):
-		jlxInstallFlatpakFile(path)
-	case strings.EqualFold(filepath.Ext(entry.name), ".exe"):
-		jlxRunWine(path)
-	case strings.EqualFold(filepath.Ext(entry.name), ".msi"):
-		jlxRunWineMSI(path)
+	case strings.EqualFold(filepath.Ext(entry.name), ".flatpak"),
+		strings.EqualFold(filepath.Ext(entry.name), ".deb"),
+		strings.EqualFold(filepath.Ext(entry.name), ".exe"),
+		strings.EqualFold(filepath.Ext(entry.name), ".msi"):
+		jlxPkgInstallLocal(config, path)
 	case isImageExtension(filepath.Ext(entry.name)):
 		// A picture opens in JukaHub's picture viewer, not the Text Editor,
 		// so its 512 KB limit does not refuse a camera JPEG. The JukaHub

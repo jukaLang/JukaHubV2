@@ -5409,9 +5409,9 @@ func padFaceButton(config *Config, button uint8) uint8 {
 	return button
 }
 
-// selectStartButton swaps SDL's BACK and START when swapped: some firmwares
-// report the physical Select button as START and the physical Start button as
-// BACK. It is its own inverse and leaves every other button alone.
+// selectStartButton swaps SDL's BACK and START when swapped: a few handheld
+// firmwares report the physical Select button as START and the physical Start
+// button as BACK. It is its own inverse and leaves every other button alone.
 func selectStartButton(b uint8, swapped bool) uint8 {
 	if !swapped {
 		return b
@@ -5425,24 +5425,13 @@ func selectStartButton(b uint8, swapped bool) uint8 {
 	return b
 }
 
-// stockTrimuiSwapsSelectStart reports whether this system is one whose pad
-// reports Select and Start the other way round. The stock TrimUI firmware on
-// the Smart Pro does: a guided device check (JH-RNATE8) found the tester's
-// "sel and start are swapped", while the same model on CrossMix, whose own
-// input daemon names the pair, and JukaHub OS, which ships its own, do not.
-// Read once: the event loop asks on every press.
-var stockTrimuiSwapsSelectStart = sync.OnceValue(func() bool {
-	if !IsTrimuiDevice() || (DetectDevice() != DeviceTrimuiSmartPro && DetectDevice() != DeviceTrimuiSmartProS) || jukaosNativeActive() {
-		return false
-	}
-	return jukaosFirmwareName() == "TrimUI"
-})
-
 // selectStartSwapped reports whether Select and Start must be exchanged for
-// this pad. "swapSelectStart" overrides the firmware default, so a user on a
-// build that already names the pair right (or one whose unit differs) can turn
-// it off, and an Accessibility "Select button: Swapped" remap on top of it
-// would swap them a second time and is not needed.
+// this pad. The stock TrimUI Smart Pro's SDL mapping names the physical Select
+// BACK and the physical Start START, so no swap is applied by default. A unit
+// whose firmware reports the pair the other way round can turn on Settings →
+// Controls → "Swap Select and Start" ("swapSelectStart" in jukauser.json); the
+// Quick menu's Select binding follows the same switch, so the physical Select
+// still opens the Quick menu either way.
 func selectStartSwapped(config *Config) bool {
 	// If the Accessibility layer already swaps Select and Start, do not also
 	// swap them at the firmware level: that would swap them a second time and
@@ -5455,7 +5444,7 @@ func selectStartSwapped(config *Config) bool {
 			return coerceBool(v)
 		}
 	}
-	return stockTrimuiSwapsSelectStart()
+	return false
 }
 
 // applyButtonSwap normalizes face-button events against the "swapABButtons"
@@ -6630,7 +6619,7 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		cur := anaglyphEnabled(config)
 		config.Variables.Custom["anaglyph3d"] = !cur
 		config.Variables.Custom["anaglyphLabel"] = anaglyphSettingLabel(config)
-		if !cur {
+		if cur {
 			anaglyphCleanup()
 		}
 		saveConfig(config)

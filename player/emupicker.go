@@ -366,6 +366,11 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		launch(configured)
 		return
 	}
+	// A GameCube game on a TrimUI handheld with no pin set up Dolphin Rt:Core
+	// (the Knulli Scarab standalone build) first and starts in it (dolphinrt.go).
+	if dolphinRTLauncherForGame(game, launch) {
+		return
+	}
 	options := pico8NativeLaunchers(game.System, findGameLaunchersFor(game.System, game.Path, emulatorEntries()))
 	// The emulator recommended for this hardware leads the list, badged, and
 	// takes the highlight unless another was picked last (emubest.go).

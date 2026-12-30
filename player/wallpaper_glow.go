@@ -1,7 +1,7 @@
 package main
 
 // wallpaper_glow.go — tint the backdrop's second corner glow with the Home
-// wallpaper's dominant colour (ROADMAP_LOG.md, ZyperOS). When a wallpaper
+// wallpaper's dominant colour (ROADMAP_LOG.md). When a wallpaper
 // picture is set, the bottom-right bloom takes the picture's colour instead of
 // the theme's fixed second hue, so glass cards sit in the picture's palette.
 // The colour is decoded off the render thread and remembered by path; until it

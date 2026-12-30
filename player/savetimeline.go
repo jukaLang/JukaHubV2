@@ -7,7 +7,7 @@ package main
 // Moments. The save ledger (saveledger.go) reads back every save a library
 // game writes once it has settled: on the card, whole, its layout intact.
 // When it confirms one, this file copies the game's save files — its battery
-// save, RetroArch's slot and auto states, NextUI's and DraStic's own names,
+// save, RetroArch's slot and auto states's and DraStic's own names,
 // found by the save handoff's rules (shoFileKind) in every folder the Save
 // Manager knows — into a moment:
 //
