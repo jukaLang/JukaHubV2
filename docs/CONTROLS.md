@@ -622,8 +622,8 @@ choosing JukaHub's PPSSPP on the PSP tile switches back.
 In a PSP game, **Menu** opens JukaHub's in-game menu, not PPSSPP's own pause
 menu: PPSSPP's controls no longer map SDL's Guide button (Menu) to Pause
 (`10-4` is removed from `controls.ini` if an older JukaHub or the firmware
-wrote it), and JukaHub does not send its PPSSPP 2.0 build the SIGUSR2 pause
-signal.
+wrote it). The in-game menu's **PPSSPP menu** row opens PPSSPP's pause menu
+(SIGUSR2 in JukaHub's PPSSPP 2.0 build).
 
 #### In-game menu (hold Select + L2)
 
@@ -635,6 +635,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Row | What it does |
 |-----|--------------|
 | Resume game | The game carries on where it was |
+| Stock / emulator menu | Opens the running game's own menu: **RetroArch menu** in a RetroArch game started from the library, **PPSSPP menu** (PPSSPP's pause menu) while PPSSPP runs, else the **Stock menu** (TrimUI's own quick menu, kept up for 20 seconds or until **Menu** is pressed) |
 | Save state / Load state | For a RetroArch game started from the library: choose one of six slots, shown three at a time with screenshots and dates. After a load, **Undo load** appears below Load and goes back to the moment before the load |
 | Rewind | On lighter RetroArch systems, step back through recent gameplay; the launch enables RetroArch's rewind only for that game |
 | Fast forward / Normal speed | Toggle RetroArch's faster play, then return to normal speed from the same row |

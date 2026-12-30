@@ -404,8 +404,6 @@ func startPortMasterInstallThen(then func(error)) error {
 	portMasterInstallState.running = true
 	portMasterInstallState.mu.Unlock()
 
-	target := filepath.Join(portMasterSDRoot, "Apps", "PortMaster")
-	repairing := dirExists(target) && !portMasterFolderComplete(target)
 	installBarBegin(portMasterAppName)
 	if !IsOnline() {
 		setPortMasterInstalling(false)
@@ -414,29 +412,39 @@ func startPortMasterInstallThen(then func(error)) error {
 	}
 	go func() {
 		defer setPortMasterInstalling(false)
+		// Card checks and all file writes stay off the main thread, so the
+		// panel keeps redrawing and taking presses during the install.
+		target := filepath.Join(portMasterSDRoot, "Apps", "PortMaster")
+		repairing := dirExists(target) && !portMasterFolderComplete(target)
 		if err := installPortMaster(portMasterSDRoot, portMasterInstallURL); err != nil {
 			logWarn("portmaster", "install failed: %v", err)
 			installBarFail(firstLine(err.Error()))
-			ShowToast("Could not install PortMaster — "+firstLine(err.Error()), ToastKindError)
+			msg := "Could not install PortMaster — " + firstLine(err.Error())
+			tbxPost(func() { ShowToast(msg, ToastKindError) })
 			portMasterTell(then, err)
 			return
 		}
-		invalidatePortsCache()
-		invalidateEmulatorCache()
 		installBarDone()
 		if repairing {
 			logInfo("portmaster", "repaired the incomplete folder %s", target)
-			ShowToast("PortMaster repaired — open Ports to add games", ToastKindSuccess)
 		} else {
 			logDebug("portmaster", "installed into %s", target)
-			ShowToast("PortMaster installed — open Ports to add games", ToastKindSuccess)
 		}
-		noteAwayToolInstalled("PortMaster")
-		trophyEvent(tkPortMaster)
-		// What a stock TrimUI lacks for ports (a full bash) is fetched now, so
-		// the first port does not wait; Python only when PortMaster's own menu
-		// is opened (portmaster_runtime.go).
-		tbxPost(pmRuntimePrefetch)
+		tbxPost(func() {
+			invalidatePortsCache()
+			invalidateEmulatorCache()
+			if repairing {
+				ShowToast("PortMaster repaired — open Ports to add games", ToastKindSuccess)
+			} else {
+				ShowToast("PortMaster installed — open Ports to add games", ToastKindSuccess)
+			}
+			noteAwayToolInstalled("PortMaster")
+			trophyEvent(tkPortMaster)
+			// What a stock TrimUI lacks for ports (a full bash) is fetched now,
+			// so the first port does not wait; Python only when PortMaster's own
+			// menu is opened (portmaster_runtime.go).
+			pmRuntimePrefetch()
+		})
 		portMasterTell(then, nil)
 	}()
 	return nil

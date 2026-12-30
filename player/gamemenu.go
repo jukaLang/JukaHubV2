@@ -109,6 +109,10 @@ func gameMenuSettingsRow() setRow {
 // on.
 func gmItems(config *Config) []gmItem {
 	items := []gmItem{gmResume}
+	if nativeMenuShown() {
+		// RetroArch's own menu, PPSSPP's pause menu, or the stock quick menu.
+		items = append(items, gmNativeMenu)
+	}
 	if _, _, ok := musicGameMenuState(); ok {
 		// Music from JukaHub plays (or was paused for the game): its row comes
 		// right under Resume.
@@ -179,6 +183,8 @@ func gmItems(config *Config) []gmItem {
 // gmLabel is a row's words: its label and the smaller line under it.
 func gmLabel(it gmItem) (string, string) {
 	switch it {
+	case gmNativeMenu:
+		return nativeMenuLabel()
 	case gmAsk:
 		return "Ask Juka", "Say what you need help with"
 	case gmQuit:
@@ -370,6 +376,8 @@ func gmPress(config *Config, b gaButton) {
 		case gmResume:
 			PlayBackSound()
 			gaClose("the player resumed", true)
+		case gmNativeMenu:
+			nativeMenuOpen()
 		case gmAsk:
 			gmAskJuka(config)
 		case gmQuit:

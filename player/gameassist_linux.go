@@ -561,22 +561,27 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			s.shotPairFollow(now)
 		}
 		if !s.held && down != was {
-			if ev.Code == evdevBtnMode && down {
-				// The game's menu may be opening (playshot_cover.go).
-				gaLink.menuAt.Store(max(int64(powerMonoNow()), 1))
-				// Close the stock quick menu before it can draw over the game
-				// if the firmware started it again (firmwareosd.go).
-				go firmwareOSDClose()
+			// A Menu tap the native-menu row wrote into the pad is not a
+			// press for JukaHub: it is meant for the game's own menu.
+			synthetic := ev.Code == evdevBtnMode && nativeMenuInjectingNow()
+			if !synthetic {
+				if ev.Code == evdevBtnMode && down {
+					// The game's menu may be opening (playshot_cover.go).
+					gaLink.menuAt.Store(max(int64(powerMonoNow()), 1))
+					// Close the stock quick menu before it can draw over the game
+					// if the firmware started it again (firmwareosd.go).
+					go firmwareOSDCloseNow()
+				}
+				s.shotKey(ev.Code, down)
+				if ev.Code == evdevBtnMode && down && gaPad.wantMenu.Load() && !s.shotOtherHeld() {
+					// A tap opens JukaHub's in-game menu when it comes up; a hold
+					// stays Hold Menu's screenshot / game switcher (shotKey,
+					// menuhold_action.go). A volume key pressed meanwhile cancels
+					// the tap.
+					s.menuTap, s.menuTapVol = true, orbVolumeKeys.Load()
+				}
+				s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
 			}
-			s.shotKey(ev.Code, down)
-			if ev.Code == evdevBtnMode && down && gaPad.wantMenu.Load() && !s.shotOtherHeld() {
-				// A tap opens JukaHub's in-game menu when it comes up; a hold
-				// stays Hold Menu's screenshot / game switcher (shotKey,
-				// menuhold_action.go). A volume key pressed meanwhile cancels
-				// the tap.
-				s.menuTap, s.menuTapVol = true, orbVolumeKeys.Load()
-			}
-			s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)
 		}
 		if !s.held || down == was {
 			return

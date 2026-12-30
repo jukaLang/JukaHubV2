@@ -137,6 +137,11 @@ func displayGuardTick() {
 		displayGuard.wakeSeen, displayGuard.keySleepSeen = woke, keySlept
 		Cleanup = append(Cleanup, displayGuardExit)
 	}
+	// The stock quick menu stays only while a game is on screen and the
+	// in-game menu's Stock menu row asked for it (firmwareosd_linux.go).
+	if !game {
+		firmwareOSDStockUntil.Store(0)
+	}
 	// The stock quick menu, at any time and over a game too (firmwareosd.go).
 	if now.Sub(displayGuard.osdLast) >= displayGuardEvery {
 		displayGuard.osdLast = now
