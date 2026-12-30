@@ -506,7 +506,7 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			// only to move the menu's highlight (and the Music row's track)
 			// while the pad is held, and to follow the held direction for
 			// hold-to-repeat. A key repeat (ev.Value 2) is not a new press.
-			if s.held && ev.Value != 2 && !now.Before(s.quiet) {
+			if s.held && ev.Value != 2 {
 				down := 0
 				if ev.Value == 1 {
 					down = 1
@@ -609,7 +609,7 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 				s.shotCancel() // Menu + the D-pad: a hotkey
 			}
 			// Left or right while the pad is held: the Music row's track.
-			if s.held && !now.Before(s.quiet) {
+			if s.held {
 				if d := evdevHatDir(ev.Value); d != 0 && d != evdevHatDir(prev) {
 					if d < 0 {
 						gaPush(gaBtnLeft)
@@ -626,7 +626,7 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 			// The D-pad leaving the middle, up or down, while the pad is held:
 			// one press, then heldTick repeats the direction while it stays
 			// down (dpadSync, gaDpadHold).
-			if s.held && !now.Before(s.quiet) {
+			if s.held {
 				if d := evdevHatDir(ev.Value); d != 0 && d != evdevHatDir(prev) {
 					if d < 0 {
 						gaPush(gaBtnUp)
@@ -1082,12 +1082,12 @@ func (s *gaPadSession) heldTick(now time.Time) {
 		if s.menu.due(now, gaChordCloseHold) {
 			gaPush(gaBtnMenuChord)
 		}
-		// A held D-pad repeats: the in-game menu's highlight keeps moving,
-		// as the D-pad does in every other menu (navrepeat.go). The press
-		// already moved once; the repeat waits the delay first.
-		if b, ok := s.dpad.tick(uint64(now.UnixMilli())); ok {
-			gaPush(b)
-		}
+	}
+	// A held D-pad repeats, as in every other menu (navrepeat.go): the press
+	// already moved once, and the repeat waits the delay first. The D-pad is
+	// no part of a chord, so the quiet window does not hold it back.
+	if b, ok := s.dpad.tick(uint64(now.UnixMilli())); ok {
+		gaPush(b)
 	}
 	switch {
 	case gaLink.release.Load():

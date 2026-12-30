@@ -627,7 +627,7 @@ func framePressSleep(ms uint32) {
 		}
 		sdl.Delay(uint32(step))
 		sdl.PumpEvents()
-		if saverPressQueued() || videoFrameWake(sdl.GetTicks64()) {
+		if saverPressQueued() || gaOverlayPressQueued() || videoFrameWake(sdl.GetTicks64()) {
 			return
 		}
 	}
