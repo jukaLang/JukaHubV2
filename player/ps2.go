@@ -239,9 +239,12 @@ func ps2LauncherForGame(game libraryGame, launch func(launcher string)) bool {
 		ShowToast(err.Error(), ToastKindError)
 		return true
 	}
-	if need.ResDrop {
-		ps2DropResources(need.SysDir)
-	}
+	// Keep the resources folder: dropping it on a release change left cores
+	// that still need it with none, and offline there is no way to get it
+	// back. Stale resources are harmless.
+	// if need.ResDrop {
+	// 	ps2DropResources(need.SysDir)
+	// }
 	if !need.ps2NeedsAnything() && need.Core != "" {
 		// Set up already (the catalog had not listed the core yet).
 		ps2Start(game, launch, need.Core)
@@ -341,13 +344,22 @@ func ps2PrepareLibraryLaunch(game libraryGame, launcher string) (deferred bool, 
 	if err := ps2CopyBIOSNow(&need); err != nil {
 		return false, err
 	}
-	if need.ResDrop {
-		ps2DropResources(need.SysDir)
-	}
+	// Keep the resources folder: dropping it on a release change left cores
+	// that still need it with none, and offline there is no way to get it
+	// back. Stale resources are harmless.
+	// if need.ResDrop {
+	// 	ps2DropResources(need.SysDir)
+	// }
 	if !need.ps2NeedsAnything() {
 		return false, nil
 	}
 	if need.ps2NeedsDownload() && (hakuxUnasked || !IsOnline()) {
+		// Resources alone, offline: let the launch proceed with whatever is
+		// there — the core may carry its own, and refusing outright leaves
+		// the game unplayable until connectivity returns.
+		if !need.CoreMissing && need.CoreBroken == "" && !need.Vulkan {
+			return false, nil
+		}
 		return false, errors.New("ARMSX2 needs " + ps2NeedLabel(need) + " first (once) — connect to the internet and start it again")
 	}
 	staleOnly := stale && !need.CoreMissing && need.CoreBroken == "" && !need.ResMissing && !need.Vulkan

@@ -631,10 +631,7 @@ func mlEnsureHelper(done func(ok bool, msg string)) {
 		report(false, "Moonlight streams through Moonlight PC on a computer: install it from moonlight-stream.org")
 		return
 	}
-	if note, noneAt := mlHelperInstallState(); note != "" && !noneAt.IsZero() && time.Since(noneAt) < mlHelperNoneRetry && !psHelpersRunning() {
-		report(false, note)
-		return
-	}
+
 	if !psHelpersRunning() && !IsOnline() {
 		report(false, "Moonlight needs a one-time download, and "+psHelperNoInternetText())
 		return

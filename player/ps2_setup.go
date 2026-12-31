@@ -960,9 +960,10 @@ func ps2Setup(ctx context.Context, launcher, romPath string, update, stale bool,
 			return "", fmt.Errorf("copying the BIOS %s into %s: %w", need.BIOSFound, ps2BIOSDir(need.SysDir), err)
 		}
 	}
-	if need.ResDrop {
-		ps2DropResources(need.SysDir)
-	}
+	// Keep the resources folder (see ps2.go): dropping left cores without it.
+	// if need.ResDrop {
+	// 	ps2DropResources(need.SysDir)
+	// }
 	// The Vulkan loader ARMSX2 draws with where the firmware's own is too old
 	// (ps2_vulkan_stage.go). It never fails the setup: what could not be
 	// fetched is said, and the game still starts.
@@ -1040,7 +1041,12 @@ func ps2Setup(ctx context.Context, launcher, romPath string, update, stale bool,
 	if wantCore {
 		pickNeeds := script || ps2PickNeedsResources(pick, rec)
 		wantRes = pickNeeds && (wantRes || resOurs)
-		dropRes = !pickNeeds && resOurs && rec.ResRelease != pick.Release.Tag && dirExists(resDir)
+		// Keep the resources folder across upgrades: dropping it on a date guess
+	// (ps2ReleaseEmbedsResources) left a core that still needs it with none,
+	// and offline there is no way to get it back. A stale folder is harmless;
+	// the runtime detection (ps2ResourcesAfterGame) records when a core looks
+	// for it.
+	dropRes = false
 	}
 	if !wantCore && !wantRes {
 		return core, nil // already the newest

@@ -1634,9 +1634,12 @@ func mlShowNoClient() {
 func mlNoticeActivate() {
 	switch mlPanel.notice {
 	case mlNoticeHelper:
-		if mlPanel.helperBusy {
+		// A stuck busy flag (an install that finished while the panel was
+		// closed) would make "Try again" do nothing: clear it when retrying.
+		if mlPanel.helperBusy && mlPanel.helperMsg == "" {
 			return
 		}
+		mlPanel.helperBusy = false
 		PlayActivateSound()
 		mlPanel.helperBusy = true
 		mlPanel.helperMsg = ""

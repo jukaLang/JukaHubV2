@@ -864,6 +864,16 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 
 	card := sdl.Rect{X: (screenWidth - w) / 2, Y: (screenHeight - h) / 2, W: w, H: h}
+	if videoMiniVisible() {
+		// A floating video sits in the bottom-right corner over the paused
+		// game (videomini.go) and draws after this card: slide the card left
+		// of it when the centred card would run under it, so the rows and
+		// their scroll arrows stay visible.
+		clear := screenWidth - videoMiniMargin - videoMiniWidth() - videoMiniMargin
+		if card.X+card.W > clear {
+			card.X = max32(pad, clear-card.W)
+		}
+	}
 	fill := glassSheetFill()
 	fill.A = 240
 	fillRoundedRect(renderer, card.X, card.Y, card.W, card.H, orbBubbleRadius, fill)

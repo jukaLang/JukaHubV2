@@ -199,6 +199,7 @@ func wpeUpdateAsync(c *Config) {
 // shared install card, and reports back on the main loop.
 func wpeInstallAsync(c *Config, update bool) {
 	if !wpeBusy.CompareAndSwap(false, true) {
+		ShowToast("The WPE browser is already downloading — wait for it to finish", ToastKindInfo)
 		return // one install at a time
 	}
 	if !IsOnline() {
@@ -207,6 +208,15 @@ func wpeInstallAsync(c *Config, update bool) {
 		return
 	}
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logWarn("browser", "WPE install panicked: %v", r)
+				tbxPost(func() {
+					wpeBusy.Store(false)
+					ShowToast("WPE browser: install crashed — try again", ToastKindError)
+				})
+			}
+		}()
 		err := wpeInstall(c, update)
 		tbxPost(func() {
 			wpeBusy.Store(false)
@@ -222,6 +232,11 @@ func wpeInstallAsync(c *Config, update bool) {
 				ShowToast("WPE browser updated — your settings and yt-dlp stayed", ToastKindSuccess)
 			default:
 				PlaySuccessSound()
+				// Drop the stale wall-card cache so "Get the WPE browser"
+				// becomes "Open in WPE browser" after a successful install.
+				for k := range brwWallButtonSets {
+					delete(brwWallButtonSets, k)
+				}
 				ShowToast("WPE browser installed — it opens from Apps, and pages can hand off to it", ToastKindSuccess)
 			}
 		})
