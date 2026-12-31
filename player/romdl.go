@@ -453,7 +453,47 @@ func romdlEdgeSearch(ctx context.Context, client *http.Client, con *romdlConsole
 	if err != nil {
 		return nil, err
 	}
-	return romdlParseEdge(body), nil
+	res := romdlParseEdge(body)
+	if len(res) > 0 {
+		return res, nil
+	}
+	// EdgeEmu matches the whole query as one phrase, so "pokemon emerald"
+	// misses "Pokemon - Emerald Version". Retry with its longest word and
+	// keep the rows that carry every word of the query.
+	words := strings.Fields(romdlLuceneClean(query))
+	if len(words) < 2 {
+		return nil, nil
+	}
+	term := ""
+	for _, w := range words {
+		if len(w) > len(term) {
+			term = w
+		}
+	}
+	form.Set("search", term)
+	body, err = romdlPostForm(ctx, client, "https://edgeemu.net/search.php", form, romdlAnswerMax)
+	if err != nil {
+		return nil, err
+	}
+	all := romdlParseEdge(body)
+	var matched []*romdlResult
+	for _, r := range all {
+		low := strings.ToLower(r.Title + " " + r.FileName)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(low, w) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matched = append(matched, r)
+		}
+	}
+	if len(matched) > 0 {
+		return matched, nil
+	}
+	return all, nil
 }
 
 // romdlParseEdge reads EdgeEmu's browse and search pages: one <details> per

@@ -47,6 +47,7 @@ var shortcutCategories = []struct {
 			{"Ctrl+Q", "Quick Settings"},
 			{"Ctrl+Tab", "Recent screens (pad: Start → Tools → Recent screens)"},
 			{"Ctrl+K", "Media search"},
+			{"Ctrl+Shift", "Switch keyboard language (physical keyboard)"},
 			{"Ctrl+Shift+S", "Shorts feed"},
 			{"Ctrl+Shift+V", "Clipboard history"},
 			{"Ctrl+L", "Log viewer"},

@@ -1426,6 +1426,9 @@ func main() {
 				}
 				break
 			}
+			// The physical keyboard's language cycle and layout mapping see
+			// every key and text event before any panel or modal consumes it.
+			vkPhysNoteEvent(event, config)
 			applyButtonSwap(config, event)
 			startCheckInput(event) // input works, for an update's start check (startcheck.go)
 			// Asleep, and a moment after the wake: presses are dropped, so

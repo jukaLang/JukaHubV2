@@ -532,7 +532,12 @@ func netNetworkSwitching() func() {
 			netMon.switchGen++
 			netMon.mu.Unlock()
 		}
+		// The keep-alive connection the last probe left in the pool belonged
+		// to the network just left; reused, it would hold the first probe for
+		// its whole budget instead of dialling afresh.
+		netProbeClient.CloseIdleConnections()
 		netNudge()
+		dnsWake()
 		wifiRefreshConnectedSSID()
 	}
 }

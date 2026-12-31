@@ -669,6 +669,7 @@ sheet are drawn diagrams, not captures of a device.
 | [CHIP-8](docs/CHIP8.md) · [WASM-4](docs/WASM4.md) | the built-in retro consoles and their cart shelves |
 | [PortMaster](docs/PORTMASTER.md) | browsing and installing ports with their runtimes |
 | [Get Homebrew](docs/HOMEBREW.md) | games from itch.io for ten consoles, installs and updates |
+| [Get ROMs](docs/GET_ROMS.md) | search popular ROM sites, downloads land in the console's Roms folder |
 | [Game profiles](docs/GAME_PROFILES.md) | Windows games and scripts through Box64/Wine |
 | [Windows Apps](docs/WINDOWS_APPS.md) | Wine, Box64, WestonPack and the no-X11 display bridge |
 | [Android and the APK Store](docs/ANDROID.md) | APK verdicts, AndroidRT for native apps and games, the Android Translation Layer, what cannot run |

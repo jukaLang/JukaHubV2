@@ -46,6 +46,11 @@ type vkLayout struct {
 	// to hiragana and katakana) or "pinyin" (pinyin to Hanzi). Empty means
 	// keys type their characters directly. See vkime.go.
 	Compose string
+	// Physical overrides the US-key-position mapping vkphysical.go derives
+	// from Rows, for keys a physical keyboard has and the phone rows do not
+	// (Russian ъ and ё, Arabic's standard layout, German ß). Keys are US
+	// QWERTY key names ("q", "[", ";", ...), values the character they type.
+	Physical map[string]string
 }
 
 const (
@@ -83,12 +88,14 @@ var vkLayouts = []vkLayout{
 	{ID: "de", Name: "German", Native: "Deutsch", Short: "DE", Lang: "de",
 		Rows:     [3]string{"q w e r t z u i o p ü", "a s d f g h j k l ö ä", "y x c v b n m"},
 		Currency: "€",
-		Accents:  map[string]string{"s": "ß", "a": "ä", "o": "ö", "u": "ü"}},
+		Accents:  map[string]string{"s": "ß", "a": "ä", "o": "ö", "u": "ü"},
+		Physical: map[string]string{"-": "ß"}},
 	{ID: "fr", Name: "French", Native: "Français", Short: "FR", Lang: "fr",
 		Rows:     [3]string{"a z e r t y u i o p", "q s d f g h j k l m", "w x c v b n '"},
 		Currency: "€",
 		Accents: map[string]string{"e": "é è ê ë", "a": "à â æ", "c": "ç", "u": "ù û ü",
-			"i": "î ï", "o": "ô œ", "y": "ÿ"}},
+			"i": "î ï", "o": "ô œ", "y": "ÿ"},
+		Physical: map[string]string{"m": ","}},
 	{ID: "es", Name: "Spanish", Native: "Español", Short: "ES", Lang: "es",
 		Rows:     [3]string{vkRowQwerty1, "a s d f g h j k l ñ", vkRowQwerty3},
 		Currency: "€",
@@ -137,15 +144,18 @@ var vkLayouts = []vkLayout{
 		Rows:     [3]string{"й ц у к е н г ш щ з х", "ф ы в а п р о л д ж э", "я ч с м и т ь б ю"},
 		Currency: "₽",
 		Accents:  map[string]string{"е": "ё", "ь": "ъ"},
+		Physical: map[string]string{"`": "ё", "]": "ъ", "/": "."},
 		NonLatin: true},
 	{ID: "uk", Name: "Ukrainian", Native: "Українська", Short: "UA", Lang: "uk",
 		Rows:     [3]string{"й ц у к е н г ш щ з х ї", "ф і в а п р о л д ж є", "я ч с м и т ь б ю"},
 		Currency: "₴",
 		Accents:  map[string]string{"г": "ґ", "і": "ї", "ь": "'"},
+		Physical: map[string]string{"`": "'", "/": "."},
 		NonLatin: true},
 	{ID: "be", Name: "Belarusian", Native: "Беларуская", Short: "BE", Lang: "be",
 		Rows:     [3]string{"й ц у к е н г ш ў з х", "ф ы в а п р о л д ж э", "я ч с м і т ь б ю"},
 		Accents:  map[string]string{"е": "ё", "ь": "'"},
+		Physical: map[string]string{"`": "'", "/": "."},
 		NonLatin: true},
 	{ID: "el", Name: "Greek", Native: "Ελληνικά", Short: "EL", Lang: "el",
 		Rows:     [3]string{"; ς ε ρ τ υ θ ι ο π", "α σ δ φ γ η ξ κ λ", "ζ χ ψ ω β ν μ"},
@@ -172,6 +182,13 @@ var vkLayouts = []vkLayout{
 			"ه": "ة",
 			"ر": "ز",
 			"ك": "ق",
+		},
+		// The phone rows are not the Arabic 101 keyboard; these are its key
+		// positions, so a physical keyboard types Arabic too.
+		Physical: map[string]string{
+			"q": "ض", "w": "ص", "e": "ث", "r": "ق", "t": "ف", "y": "غ", "u": "ع", "i": "ه", "o": "خ", "p": "ح", "[": "ج", "]": "د",
+			"a": "ش", "s": "س", "d": "ي", "f": "ب", "g": "ل", "h": "ا", "j": "ت", "k": "ن", "l": "م", ";": "ك", "'": "ط",
+			"z": "ئ", "x": "ء", "c": "ؤ", "v": "ر", "b": "لا", "n": "ى", "m": "ة", ",": "و", ".": "ز", "/": "ظ",
 		},
 		NonLatin: true},
 }
@@ -342,11 +359,14 @@ func vkSetCustom(config *Config, key string, value interface{}) {
 }
 
 // vkLayoutState caches the parsed settings, keyed by their raw strings, so the
-// keyboard can ask for the current layout every frame for free.
+// keyboard can ask for the current layout every frame for free. The interface
+// language is part of the key too: it names the default layout the cycle keeps
+// alongside English when another language is selected.
 var vkLayoutState struct {
 	config     *Config
 	rawEnabled string
 	rawCurrent string
+	uiLang     string
 	enabled    []*vkLayout
 	current    *vkLayout
 }
@@ -377,6 +397,113 @@ func vkParseLayoutIDs(raw string) []*vkLayout {
 	return out
 }
 
+// vkLayoutForUILanguage is the keyboard layout that matches an interface
+// language, or nil when the keyboard has none for it (Korean).
+func vkLayoutForUILanguage(code string) *vkLayout {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "en":
+		return vkLayoutByID("en-US")
+	case "es":
+		return vkLayoutByID("es")
+	case "pt", "pt-br":
+		return vkLayoutByID("pt")
+	case "fr":
+		return vkLayoutByID("fr")
+	case "de":
+		return vkLayoutByID("de")
+	case "it":
+		return vkLayoutByID("it")
+	case "ru":
+		return vkLayoutByID("ru")
+	case "uk":
+		return vkLayoutByID("uk")
+	case "ja":
+		return vkLayoutByID("ja")
+	case "zh", "zh-cn":
+		return vkLayoutByID("zh")
+	case "ar":
+		return vkLayoutByID("ar")
+	}
+	return nil
+}
+
+// vkDefaultLanguageLayout is the cycle's default language: the interface
+// language's layout when the keyboard has one, English otherwise.
+func vkDefaultLanguageLayout() *vkLayout {
+	if l := vkLayoutForUILanguage(uiLanguageCode()); l != nil {
+		return l
+	}
+	return vkLayoutByID(vkDefaultLayoutID)
+}
+
+// vkNormalizeCycleLayouts deduplicates layouts and, whenever a layout other
+// than the default language is selected, keeps the default language (the
+// interface language's keyboard, or English) and English in the cycle too, so
+// a physical or on-screen keyboard can always switch back to them. A single
+// default layout stays alone.
+func vkNormalizeCycleLayouts(layouts []*vkLayout) []*vkLayout {
+	out := make([]*vkLayout, 0, len(layouts)+2)
+	seen := map[*vkLayout]bool{}
+	for _, l := range layouts {
+		if l == nil || seen[l] {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	def := vkDefaultLanguageLayout()
+	if def == nil {
+		def = vkLayoutByID(vkDefaultLayoutID)
+	}
+	if len(out) == 0 {
+		out = append(out, def)
+	}
+	other := false
+	for _, l := range out {
+		if l != def {
+			other = true
+			break
+		}
+	}
+	if other {
+		if def != nil && !seen[def] {
+			seen[def] = true
+			out = append(out, def)
+		}
+		if en := vkLayoutByID(vkDefaultLayoutID); en != nil && !seen[en] {
+			out = append(out, en)
+		}
+	}
+	return out
+}
+
+// vkLayoutStaysInCycle reports whether removing rem while keeping kept must be
+// refused because the default language or English has to stay beside another
+// selected language.
+func vkLayoutStaysInCycle(rem *vkLayout, kept []*vkLayout) bool {
+	if rem == nil {
+		return false
+	}
+	def := vkDefaultLanguageLayout()
+	if def == nil {
+		def = vkLayoutByID(vkDefaultLayoutID)
+	}
+	other := false
+	for _, l := range kept {
+		if l != nil && l != def {
+			other = true
+			break
+		}
+	}
+	if !other {
+		return false
+	}
+	if rem == def {
+		return true
+	}
+	return rem == vkLayoutByID(vkDefaultLayoutID)
+}
+
 // vkFormatLayoutIDs is the inverse of vkParseLayoutIDs.
 func vkFormatLayoutIDs(layouts []*vkLayout) string {
 	ids := make([]string, 0, len(layouts))
@@ -392,12 +519,13 @@ func vkRefreshLayoutState() {
 	config := appConfig
 	rawEnabled := vkCustomString(config, vkKeyLayouts)
 	rawCurrent := vkCustomString(config, vkKeyLayout)
+	uiLang := uiLanguageCode()
 	st := &vkLayoutState
-	if st.enabled != nil && st.config == config && st.rawEnabled == rawEnabled && st.rawCurrent == rawCurrent {
+	if st.enabled != nil && st.config == config && st.rawEnabled == rawEnabled && st.rawCurrent == rawCurrent && st.uiLang == uiLang {
 		return
 	}
-	st.config, st.rawEnabled, st.rawCurrent = config, rawEnabled, rawCurrent
-	st.enabled = vkParseLayoutIDs(rawEnabled)
+	st.config, st.rawEnabled, st.rawCurrent, st.uiLang = config, rawEnabled, rawCurrent, uiLang
+	st.enabled = vkNormalizeCycleLayouts(vkParseLayoutIDs(rawEnabled))
 	st.current = st.enabled[0]
 	if l := vkLayoutByID(rawCurrent); l != nil {
 		for _, e := range st.enabled {
@@ -422,11 +550,13 @@ func vkCurrentLayout() *vkLayout {
 }
 
 // vkSetEnabledLayouts stores the enabled list (and keeps the current layout
-// inside it).
+// inside it). The default language and English are kept in the list whenever
+// another language is selected.
 func vkSetEnabledLayouts(config *Config, layouts []*vkLayout) {
 	if config == nil || len(layouts) == 0 {
 		return
 	}
+	layouts = vkNormalizeCycleLayouts(layouts)
 	cur := vkLayoutByID(vkCustomString(config, vkKeyLayout))
 	keep := false
 	for _, l := range layouts {
@@ -457,10 +587,11 @@ func vkSetCurrentLayout(config *Config, id string) {
 	vkEnsureComposeFont(vkLayoutByID(id), true)
 }
 
-// vkEnableLayout adds a layout to the globe's cycle, as Keyboard settings
-// does, and keeps the current layout inside it. When vkMaxEnabledLayouts are
-// already on, the layout after the current one makes room, so the language the
-// person picked always ends up on: a pick never answers "the list is full".
+// vkEnableLayout adds a layout to the shared cycle (the globe key, Ctrl+Shift
+// on a physical keyboard and Keyboard settings all use it), keeping the
+// current layout inside it. When vkMaxEnabledLayouts are already on, the
+// layout after the current one makes room, so the language the person picked
+// always ends up on: a pick never answers "the list is full".
 func vkEnableLayout(config *Config, id string) bool {
 	l := vkLayoutByID(id)
 	if l == nil {

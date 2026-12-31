@@ -1179,7 +1179,7 @@ func handleNotesTextInput(e *sdl.TextInputEvent) {
 	text := e.GetText()
 	if skip := notes.skipText; skip != "" {
 		notes.skipText = ""
-		if strings.EqualFold(text, skip) {
+		if vkTextIsSkip(text, skip) {
 			return
 		}
 	}

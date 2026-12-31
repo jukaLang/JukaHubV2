@@ -239,9 +239,9 @@ func vkSettingsRows() []vkSetRow {
 		}
 		rows = append(rows, vkSetRow{kind: vkSetLanguage, title: l.Native, detail: detail, layout: l})
 	}
-	addDetail := strconv.Itoa(len(vkLayouts)-len(enabled)) + " more available · the globe key switches between them"
+	addDetail := strconv.Itoa(len(vkLayouts)-len(enabled)) + " more available · pick several; globe or Ctrl+Shift switches"
 	if len(enabled) >= vkMaxEnabledLayouts {
-		addDetail = "Up to " + strconv.Itoa(vkMaxEnabledLayouts) + " languages: remove one first"
+		addDetail = "Up to " + strconv.Itoa(vkMaxEnabledLayouts) + " languages: turn one off first"
 	}
 	rows = append(rows, vkSetRow{kind: vkSetAddLanguage, title: "Add a language", detail: addDetail})
 
@@ -335,11 +335,6 @@ func vkSetActivate(config *Config, i int) {
 		PlayActivateSound()
 		ShowToast(row.layout.Native+" is the keyboard's language now", ToastKindInfo)
 	case vkSetAddLanguage:
-		if len(vkEnabledLayouts()) >= vkMaxEnabledLayouts {
-			PlayErrorSound()
-			ShowToast("Up to "+strconv.Itoa(vkMaxEnabledLayouts)+" languages — remove one first", ToastKindInfo)
-			return
-		}
 		vkSetOpenPicker()
 		PlayActivateSound()
 	case vkSetToggle:
@@ -422,6 +417,11 @@ func vkSetRemoveLanguage(config *Config, i int) bool {
 		}
 	}
 	name := vkSet.rows[i].layout.Native
+	if vkLayoutStaysInCycle(vkSet.rows[i].layout, kept) {
+		PlayErrorSound()
+		ShowToast(name+" stays in the cycle while another language is on", ToastKindInfo)
+		return false
+	}
 	vkSetEnabledLayouts(config, kept)
 	vkSetRefresh()
 	PlayBackSound()
@@ -429,45 +429,76 @@ func vkSetRemoveLanguage(config *Config, i int) bool {
 	return true
 }
 
-// vkSetOpenPicker lists the layouts not enabled yet.
+// vkSetOpenPicker lists every layout with its on/off state, so several
+// languages can be turned on (or off) in one visit.
 func vkSetOpenPicker() {
 	vkSet.sheetItems = vkSet.sheetItems[:0]
 	vkSet.sheetDetail = vkSet.sheetDetail[:0]
-	enabled := vkEnabledLayouts()
+	cur := vkCurrentLayout()
+	vkSet.sheetFocus = 0
 	for i := range vkLayouts {
 		l := &vkLayouts[i]
-		on := false
-		for _, e := range enabled {
-			if e == l {
-				on = true
-			}
-		}
-		if !on {
-			vkSet.sheetItems = append(vkSet.sheetItems, l)
-			vkSet.sheetDetail = append(vkSet.sheetDetail, l.Name+" · "+vkLayoutPreview(l))
+		vkSet.sheetItems = append(vkSet.sheetItems, l)
+		vkSet.sheetDetail = append(vkSet.sheetDetail, l.Name+" · "+vkLayoutPreview(l))
+		if l == cur {
+			vkSet.sheetFocus = i
 		}
 	}
 	vkSet.sheet = vkSetSheetAdd
-	vkSet.sheetFocus, vkSet.sheetScroll = 0, 0
+	vkSet.sheetScroll = 0
 }
 
-// vkSetPick adds the picked layout at the end of the globe order.
+// vkSetLayoutOn reports whether l is in the shared language cycle.
+func vkSetLayoutOn(l *vkLayout) bool {
+	for _, e := range vkEnabledLayouts() {
+		if e == l {
+			return true
+		}
+	}
+	return false
+}
+
+// vkSetPick toggles the layout at row i of the picker and keeps the sheet
+// open, so multiple languages can be selected in one go. The default language
+// and English stay on while another language is selected.
 func vkSetPick(config *Config, i int) {
 	if i < 0 || i >= len(vkSet.sheetItems) {
 		return
 	}
 	l := vkSet.sheetItems[i]
-	enabled := append(append([]*vkLayout(nil), vkEnabledLayouts()...), l)
-	vkSetEnabledLayouts(config, enabled)
-	vkSet.sheet = vkSetSheetNone
-	vkSetRefresh()
-	for j, r := range vkSet.rows {
-		if r.layout == l {
-			vkSet.focus = j
+	enabled := vkEnabledLayouts()
+	if vkSetLayoutOn(l) {
+		if len(enabled) <= 1 {
+			PlayErrorSound()
+			ShowToast("The keyboard needs at least one language", ToastKindInfo)
+			return
 		}
+		kept := make([]*vkLayout, 0, len(enabled))
+		for _, e := range enabled {
+			if e != l {
+				kept = append(kept, e)
+			}
+		}
+		if vkLayoutStaysInCycle(l, kept) {
+			PlayErrorSound()
+			ShowToast(l.Native+" stays in the cycle while another language is on", ToastKindInfo)
+			return
+		}
+		vkSetEnabledLayouts(config, kept)
+		vkSetRefresh()
+		PlayToggleSound()
+		ShowToast(l.Native+" removed", ToastKindInfo)
+		return
 	}
+	if len(enabled) >= vkMaxEnabledLayouts {
+		PlayErrorSound()
+		ShowToast("Up to "+strconv.Itoa(vkMaxEnabledLayouts)+" languages — turn one off first", ToastKindInfo)
+		return
+	}
+	vkEnableLayout(config, l.ID)
+	vkSetRefresh()
 	PlayActivateSound()
-	ShowToast(l.Native+" added — the globe key switches to it", ToastKindSuccess)
+	ShowToast(l.Native+" added — globe and Ctrl+Shift switch to it", ToastKindSuccess)
 }
 
 // vkSetOpenLicence shows the SCOWL notice that travels with the word list.
@@ -767,7 +798,7 @@ func vkSettingsHintKind() int {
 func vkSettingsHints(kind int) []FooterHint {
 	switch kind {
 	case 1:
-		return []FooterHint{{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Add"}, {Button: "B", Label: "Close"}}
+		return []FooterHint{{Button: "D-Pad", Label: "Choose"}, {Button: "A", Label: "Toggle"}, {Button: "B", Label: "Done"}}
 	case 2:
 		return []FooterHint{{Button: "D-Pad", Label: "Scroll"}, {Button: "B", Label: "Close"}}
 	case 3:
@@ -1068,12 +1099,12 @@ func vkSetDrawPicker(renderer *sdl.Renderer, config *Config) {
 	vkSet.sheetCard = card
 	drawOverlayCard(renderer, card)
 	drawOverlayCardAccent(renderer, card.X, card.Y, card.W)
-	header := overlayPageHeader(card, "Add a language", "Latin, Cyrillic and Greek keyboards", "language")
+	header := overlayPageHeader(card, "Languages", "Choose the languages · globe or Ctrl+Shift switches", "language")
 	top := UIPageHeaderDraw(renderer, config, header) + 12
 	rowH, gap := int32(56), int32(6)
 	view := sdl.Rect{X: card.X + OverlayPadX, Y: top, W: card.W - 2*OverlayPadX, H: card.Y + card.H - OverlayPadX - top}
 	if len(vkSet.sheetItems) == 0 {
-		UIEmptyState(renderer, config, view, "@check", "Every language is on", "Remove one to add it back later.")
+		UIEmptyState(renderer, config, view, "@check", "No languages", "Close this sheet and open it again.")
 		vkSet.sheetRects = vkSet.sheetRects[:0]
 		return
 	}
@@ -1098,23 +1129,47 @@ func vkSetDrawPicker(renderer *sdl.Renderer, config *Config) {
 			continue
 		}
 		UIListRow(renderer, r, glassRowRadius, i == vkSet.sheetFocus, false)
+		accent := glassAccent()
 		x := r.X + 16
 		if f := vkSetFonts.badge; f != nil {
 			cw, ch := measureText(f, l.Short)
-			fillRoundedRect(renderer, x, r.Y+(r.H-28)/2, 40, 28, 8, glassA(18))
-			drawText(renderer, f, l.Short, x+(40-cw)/2, r.Y+(r.H-ch)/2, ColorTextPrimary(), textAlignLeft)
+			fill, ink := glassA(18), ColorTextPrimary()
+			if l == vkCurrentLayout() {
+				fill, ink = accent, contrastText(accent)
+			}
+			fillRoundedRect(renderer, x, r.Y+(r.H-28)/2, 40, 28, 8, fill)
+			drawText(renderer, f, l.Short, x+(40-cw)/2, r.Y+(r.H-ch)/2, ink, textAlignLeft)
 			x += 54
 		}
+		on := vkSetLayoutOn(l)
+		pillW, pillH := int32(64), int32(28)
+		pill := sdl.Rect{X: r.X + r.W - 16 - pillW, Y: r.Y + (r.H-pillH)/2, W: pillW, H: pillH}
+		label := "OFF"
+		fill, ink := ColorIconSurface, ColorTextSecondary()
+		if on {
+			label = "ON"
+			fill, ink = accent, contrastText(accent)
+		}
+		fillRoundedRect(renderer, pill.X, pill.Y, pill.W, pill.H, pillH/2, fill)
+		if f := vkSetFonts.badge; f != nil {
+			lw, lh := measureText(f, label)
+			drawText(renderer, f, label, pill.X+(pill.W-lw)/2, pill.Y+(pill.H-lh)/2, ink, textAlignLeft)
+		}
+		right := pill.X - 12
 		if f := vkSetFonts.title; f != nil {
+			avail := right - x
+			if avail < 40 {
+				avail = 40
+			}
 			th := int32(f.Height())
 			dh := int32(0)
 			if vkSetFonts.detail != nil {
 				dh = int32(vkSetFonts.detail.Height())
 			}
 			ty := r.Y + (r.H-th-dh-2)/2
-			drawText(renderer, f, ellipsize(f, l.Native, r.X+r.W-16-x), x, ty, ColorTextPrimary(), textAlignLeft)
+			drawText(renderer, f, ellipsize(f, l.Native, avail), x, ty, ColorTextPrimary(), textAlignLeft)
 			if vkSetFonts.detail != nil && i < len(vkSet.sheetDetail) {
-				drawText(renderer, vkSetFonts.detail, ellipsize(vkSetFonts.detail, vkSet.sheetDetail[i], r.X+r.W-16-x),
+				drawText(renderer, vkSetFonts.detail, ellipsize(vkSetFonts.detail, vkSet.sheetDetail[i], avail),
 					x, ty+th+2, ColorTextSecondary(), textAlignLeft)
 			}
 		}

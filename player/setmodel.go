@@ -757,6 +757,7 @@ func setBuildSections() []setSection {
 				// shown.
 				aiProviderRow(),
 				groqKeyRow(),
+				chatAIIconRow(),
 				{
 					// The release check near the top of General, where a new
 					// version is looked for; the System page keeps its own row

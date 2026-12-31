@@ -479,7 +479,7 @@ func handleGlobalSearchTextInput(text string) {
 	}
 	if skip := homeSearch.skipText; skip != "" {
 		homeSearch.skipText = ""
-		if text == skip && gsQuery == "" {
+		if (text == skip || vkTextIsSkip(text, skip)) && gsQuery == "" {
 			return
 		}
 	}

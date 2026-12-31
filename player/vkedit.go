@@ -985,6 +985,32 @@ func vkUndo(config *Config) bool {
 	return true
 }
 
+// vkCycleLanguage moves to the next language in the shared cycle and names it:
+// the keys flash the new layout when the on-screen keyboard is up, and a toast
+// names it when Ctrl+Shift switched from a physical keyboard with the sheet
+// closed. With only one language on there is nothing to switch to.
+func vkCycleLanguage(config *Config) *vkLayout {
+	if len(vkEnabledLayouts()) < 2 {
+		if virtualKeyboardActive {
+			vkOpenAllLanguages(vkGeom.tools[vkToolGlobe])
+		} else {
+			ShowToast("Only one keyboard language is on · add another in Keyboard settings", ToastKindInfo)
+		}
+		return nil
+	}
+	next := vkCycleLayout(config)
+	if next == nil {
+		return nil
+	}
+	vkLangFlashUntil = sdl.GetTicks64() + vkLangFlashMs
+	vkSuggestState.valid = false
+	vkPlay(PlayToggleSound)
+	if !virtualKeyboardActive {
+		ShowToast("Keyboard language: "+next.Native, ToastKindInfo)
+	}
+	return next
+}
+
 // vkGlobePressed switches to the next enabled layout. With fewer than two
 // enabled there is nothing to cycle through, so the chip lists every layout the
 // keyboard has instead: a press on it always changes the language, even on a
@@ -994,10 +1020,7 @@ func vkGlobePressed(config *Config) {
 		vkOpenAllLanguages(vkGeom.tools[vkToolGlobe])
 		return
 	}
-	vkCycleLayout(config)
-	vkLangFlashUntil = sdl.GetTicks64() + vkLangFlashMs
-	vkSuggestState.valid = false
-	vkPlay(PlayToggleSound)
+	vkCycleLanguage(config)
 }
 
 // ── Sounds ───────────────────────────────────────────────────────────────

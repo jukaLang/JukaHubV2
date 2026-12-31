@@ -300,7 +300,7 @@ no footer names may have no key.
 | Browser | Select menu (link mode, site info, …) · L1 / R1 scroll · L2 / R2 zoom · X links · Y search | M or the Menu key · PgUp / PgDn · - / + · X or L · Y or **/** · Tab; F find, N / P next / previous match, I site info, Backspace or Alt+← / Alt+→ back / forward, F5 reload |
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
-| On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · F4 voice typing |
+| On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · Ctrl+Shift switch language · F4 voice typing |
 | Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
@@ -313,7 +313,7 @@ no footer names may have no key.
 | Games library | Select menu (random game, tag filter, search, box art, rescan) · R1 search · L1 fill missing box art · Y rescan · Start a game's options | M · S or **/** · F · Y · O; R random game, T tag filter |
 | Games library, a console's page | L2 / R2 previous / next letter (hold to keep going) · Right next letter in a column | PgUp / PgDn · → |
 | Local play | L1 / R1 move a player · Y remove · X end game | PgUp / PgDn · Y or Del · X |
-| Keyboard languages | L1 / R1 move · X remove · Y add | [ / ] · X or Del · Y |
+| Keyboard languages | L1 / R1 move · X remove · Y add (sheet: A toggles several on / off) | [ / ] · X or Del · Y · Enter toggles |
 | Config inspector | L1 / R1 view · X reset · Y export | Tab / Shift+Tab · X or Del · Y or E |
 | Emulators | X install · Y alternative · L1 update · R1 roll back · R2 core builds | X · Y · U · R · K or C |
 | Smart Pro Compatibility | Left / Right tab · X revert · Y rescan | Left / Right or Tab · X · Y or R; U updates |
@@ -1973,6 +1973,22 @@ lists) draw kana and Hanzi when it is picked in Settings → Display → Font, o
 when the interface language is Japanese or Chinese. A physical keyboard's own
 input method (for example Microsoft IME) shows its pre-edit in a small card
 under the header.
+
+**Keyboard settings → Languages** is shared by the on-screen and physical
+keyboards: **Add a language** opens a checklist where **A** / **Enter** toggles
+several languages on or off without closing the sheet. The globe key and
+**Ctrl+Shift** on a physical keyboard both cycle the same list. Whenever another
+language is selected, the default language (the interface language's keyboard,
+or English) and English stay in the cycle too, so switching back is always one
+press away.
+
+A physical keyboard types the active language's layout by physical key
+position, whatever layout the operating system uses: with Russian active, the
+**F** key types **а**; with German active, **Y** and **Z** swap and **ü** / **ö**
+/ **ä** sit on **[** / **;** / **'**. Japanese and Chinese keep their romaji and
+pinyin composition. **Ctrl+Shift** alone cycles the language and a toast names
+it; **Ctrl+Shift** with another key (such as Ctrl+Shift+V) keeps its shortcut
+meaning.
 
 **Keyboard settings → Typing → Wrap around** carries the highlight from one end
 of a row to the other instead of stopping at the edge; **Down** on the last row

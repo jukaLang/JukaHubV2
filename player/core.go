@@ -4147,6 +4147,8 @@ func runInputModal(renderer *sdl.Renderer, config *Config) {
 
 		quit := false
 		for event := sdl.PollEvent(); event != nil; event = sdl.PollEvent() {
+			// The physical keyboard's language cycle and layout mapping.
+			vkPhysNoteEvent(event, config)
 			applyButtonSwap(config, event)
 			switch event.(type) {
 			case *sdl.KeyboardEvent, *sdl.TextInputEvent, *sdl.TextEditingEvent, *sdl.ControllerButtonEvent,

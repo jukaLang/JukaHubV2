@@ -124,7 +124,7 @@ func setPlan() []setPlanSection {
 			Subtitle: "You, language, the clock, your AI key and the weather",
 			Groups: []setPlanGroup{
 				{"About you", []string{"name", "profiles", "uiLanguage", "trophies"}},
-				{"Juka AI", []string{"aiProvider", "aiKey"}},
+				{"Juka AI", []string{"aiProvider", "aiKey", "aiIcon"}},
 				{"Date & time", []string{
 					"datetime/netTime", "datetime/clockSource", "datetime/setTime", "datetime/timezone",
 					"datetime/clock12", "datetime/dateFormat", "datetime/clockLastSet",

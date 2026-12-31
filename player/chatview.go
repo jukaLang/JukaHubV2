@@ -490,11 +490,85 @@ func chatBubbleRadius(config *Config) int32 {
 	return chatPx(18)
 }
 
+// chatAIIconKey is the Custom setting behind Settings → General → "Juka AI
+// icon": the lit sparkle disc ("new", the default) or the original flat
+// accent disc with the outline sparkle ("original").
+const chatAIIconKey = "chatAIIconStyle"
+
+// chatAIIconClassic reports the original Juka AI icon chosen in Settings.
+func chatAIIconClassic(config *Config) bool {
+	if config == nil {
+		return false
+	}
+	v, ok := customValue(config.Variables.Custom, chatAIIconKey)
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(fmt.Sprint(v)), "original")
+}
+
+// chatAIIconOptions are the two Juka AI icon designs.
+func chatAIIconOptions(*Config) []setOption {
+	return []setOption{
+		{Value: "new", Label: "New", Note: "Lit gradient disc with the bold sparkle"},
+		{Value: "original", Label: "Original", Note: "Flat accent disc with the outline sparkle"},
+	}
+}
+
+// chatAIIconValue is the stored value of the icon design now in use.
+func chatAIIconValue(config *Config) string {
+	if chatAIIconClassic(config) {
+		return "original"
+	}
+	return "new"
+}
+
+// chatAIIconRow is Settings → General → Juka AI icon: the new look unless
+// the original one is picked. A opens the list of the two designs; Left and
+// Right step between them.
+func chatAIIconRow() setRow {
+	return setRow{
+		ID: "aiIcon", Label: "Juka AI icon", Kind: setKindChoice,
+		Detail: func(c *Config) string {
+			if chatAIIconClassic(c) {
+				return "Original: the flat accent disc with the outline sparkle"
+			}
+			return "New: the lit gradient disc with the bold sparkle"
+		},
+		Options: chatAIIconOptions,
+		Current: func(c *Config) int {
+			if chatAIIconClassic(c) {
+				return 1
+			}
+			return 0
+		},
+		Sheet:      chatAIIconOptions,
+		SheetValue: chatAIIconValue,
+		SheetTitle: "Juka AI icon",
+		Choose: func(c *Config, value string) {
+			v := "new"
+			if strings.EqualFold(strings.TrimSpace(value), "original") {
+				v = "original"
+			}
+			setStoreString(c, chatAIIconKey, v)
+			label := "New"
+			if v == "original" {
+				label = "Original"
+			}
+			setToast("Juka AI icon: " + label)
+		},
+	}
+}
+
 func chatMetricsFor(config *Config, fonts chatFonts, list sdl.Rect) chatMetrics {
+	aiAvatar := chatPx(42)
+	if chatAIIconClassic(config) {
+		aiAvatar = chatPx(34)
+	}
 	m := chatMetrics{
 		side:      chatPx(6),
 		avatar:    chatPx(34),
-		aiAvatar:  chatPx(42),
+		aiAvatar:  aiAvatar,
 		avatarGap: chatPx(10),
 		padX:      chatPx(14),
 		padY:      chatPx(9),
@@ -707,10 +781,14 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 
 // ── Tabs ─────────────────────────────────────────────────────────────────
 
-// chatTabIcon is the glyph of a tab.
-func chatTabIcon(tab chatTab) string {
+// chatTabIcon is the glyph of a tab. Juka AI wears the new sparkle, or
+// the original sparkles glyph when the original icon is chosen.
+func chatTabIcon(tab chatTab, config *Config) string {
 	switch tab {
 	case chatTabAI:
+		if chatAIIconClassic(config) {
+			return "sparkles"
+		}
 		return "ai"
 	case chatTabTheme:
 		return "palette"
@@ -720,6 +798,15 @@ func chatTabIcon(tab chatTab) string {
 		return "star"
 	}
 	return "users"
+}
+
+// chatTabIconSize is the tab strip glyph size: the original 20 px with the
+// original Juka AI icon, 22 px with the new one.
+func chatTabIconSize(config *Config) int32 {
+	if chatAIIconClassic(config) {
+		return chatPx(20)
+	}
+	return chatPx(22)
 }
 
 // chatTabLabel is the title of a tab.
@@ -744,7 +831,7 @@ func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect 
 	h := rect.H - chatPx(2)
 	y := rect.Y + (rect.H-h)/2
 	pad := chatPx(14)
-	icon := chatPx(22)
+	icon := chatTabIconSize(config)
 	gap := chatPx(6)
 	x := rect.X
 	accent := glassAccent()
@@ -776,13 +863,13 @@ func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect 
 		labelX := iconRect.X + icon + chatPx(8)
 		if t == active {
 			chatFillRound(renderer, r, h/2, accent)
-			DrawHomeIcon(renderer, chatTabIcon(t), iconRect, true)
+			DrawHomeIcon(renderer, chatTabIcon(t, config), iconRect, true)
 			chatTextCentered(renderer, config, fonts.tab, label, ink, labelX, r)
 		} else {
 			if chatHover(r) {
 				chatFillRound(renderer, r, h/2, glassA(14))
 			}
-			DrawHomeIcon(renderer, chatTabIcon(t), iconRect, false)
+			DrawHomeIcon(renderer, chatTabIcon(t, config), iconRect, false)
 			chatTextCentered(renderer, config, fonts.tab, label, ColorTextSecondary(), labelX, r)
 			if badgeW > 0 {
 				bh := int32(fonts.meta.Height()) + chatPx(4)
@@ -1670,7 +1757,7 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	if !own && it.header {
 		a := sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: av, H: av}
 		if ai {
-			chatDrawAIAvatar(renderer, a)
+			chatDrawAIAvatar(renderer, a, config)
 		} else {
 			renderChatAvatar(renderer, config, fonts.meta, a.X, a.Y, a.W, msg.Sender, msg.AvatarURL, senderColorForName(msg.Sender))
 		}
@@ -1841,12 +1928,20 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	}
 }
 
-// chatDrawAIAvatar is Juka's face: the solid AI sparkle on a lit accent disc.
-// The disc ramps from a lighter top to an accent-violet bottom, with a soft
-// halo behind, a glass gloss at the top left and a thin rim; the sparkle sits
-// big and solid in whichever ink reads on both ends of the ramp.
-func chatDrawAIAvatar(renderer *sdl.Renderer, r sdl.Rect) {
+// chatDrawAIAvatar is Juka's face. The new look is the solid AI sparkle on
+// a lit accent disc: the disc ramps from a lighter top to an accent-violet
+// bottom, with a soft halo behind, a glass gloss at the top left and a thin
+// rim, and the sparkle sits big and solid in whichever ink reads on both
+// ends of the ramp. The original look is the sparkles glyph on a flat
+// accent disc.
+func chatDrawAIAvatar(renderer *sdl.Renderer, r sdl.Rect, config *Config) {
 	if renderer == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	if chatAIIconClassic(config) {
+		chatFillDisc(renderer, r.X, r.Y, r.W, glassAccent())
+		g := r.W * 3 / 5
+		DrawHomeIcon(renderer, "sparkles", sdl.Rect{X: r.X + (r.W-g)/2, Y: r.Y + (r.H-g)/2, W: g, H: g}, true)
 		return
 	}
 	size := min32(r.W, r.H)
@@ -1943,7 +2038,7 @@ func chatDrawStream(renderer *sdl.Renderer, config *Config, fonts chatFonts, m c
 	hy := it.top + (m.headerH-m.metaH)/2 - chatPx(1)
 	chatText(renderer, config, fonts.meta, chatAISender, glassAccent(), bx+chatPx(4), hy)
 	bubble := sdl.Rect{X: bx, Y: it.top + it.bubbleY, W: it.bubbleW, H: it.bubbleH}
-	chatDrawAIAvatar(renderer, sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: m.aiAvatar, H: m.aiAvatar})
+	chatDrawAIAvatar(renderer, sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: m.aiAvatar, H: m.aiAvatar}, config)
 	fill, edge := chatBubbleColors(false, true, false, false)
 	chatFillRound(renderer, bubble, m.radius, fill)
 	chatStrokeRound(renderer, bubble, m.radius, edge)
@@ -2013,15 +2108,16 @@ func chatDrawIntro(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 		return
 	}
 	badge := chatPx(44)
-	if tab == chatTabAI {
+	newAI := tab == chatTabAI && !chatAIIconClassic(config)
+	if newAI {
 		badge = chatPx(52)
 	}
 	cx := list.X + list.W/2
 	b := sdl.Rect{X: cx - badge/2, Y: top + chatPx(8), W: badge, H: badge}
-	if tab == chatTabAI {
-		chatDrawAIAvatar(renderer, b)
+	if newAI {
+		chatDrawAIAvatar(renderer, b, config)
 	} else {
-		DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+		DrawHomeIcon(renderer, chatTabIcon(tab, config), drawGlassBadge(renderer, b), false)
 	}
 	title, sub := chatIntroText(tab)
 	tw, _ := measureText(fonts.tab, title)
@@ -2073,7 +2169,8 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 		}
 	}
 	badge := chatPx(52)
-	if tab == chatTabAI {
+	newAI := tab == chatTabAI && !chatAIIconClassic(config)
+	if newAI {
 		badge = chatPx(68)
 	}
 	chipH := chatPx(40)
@@ -2091,10 +2188,10 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 	}
 	cx := list.X + list.W/2
 	b := sdl.Rect{X: cx - badge/2, Y: top, W: badge, H: badge}
-	if tab == chatTabAI {
-		chatDrawAIAvatar(renderer, b)
+	if newAI {
+		chatDrawAIAvatar(renderer, b, config)
 	} else {
-		DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+		DrawHomeIcon(renderer, chatTabIcon(tab, config), drawGlassBadge(renderer, b), false)
 	}
 	y := b.Y + badge + chatPx(14)
 	tw, _ := measureText(fonts.title, title)

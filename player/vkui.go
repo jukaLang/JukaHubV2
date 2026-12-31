@@ -215,6 +215,9 @@ func vkHintList() []FooterHint {
 		if lines {
 			keys = append([]FooterHint{{Button: "Ctrl+Enter", Label: "Done"}, {Button: "Enter", Label: "New line"}}, keys[1:]...)
 		}
+		if len(vkEnabledLayouts()) > 1 {
+			keys = append(keys, FooterHint{Button: "Ctrl+Shift", Label: "Language"})
+		}
 		if vkVoiceHintShown() {
 			keys = append(keys, vkVoiceHint()) // F4 (vkvoice_button.go)
 		}
