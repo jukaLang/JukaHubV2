@@ -1031,7 +1031,7 @@ build_moonlight() {
     fi
     {
         echo ""
-        echo "moonlight-common-c: $MOONLIGHT_COMMON_REPO @ $ml_commit ($ml_pin), static, with its enet submodule"
+        echo "moonlight-common-c: $MOONLIGHT_COMMON_REPO @ $ml_commit ($ml_pin), static, with its enet and nanors submodules"
         echo "Expat:      $EXPAT_VERSION from $EXPAT_URL sha256 $EXPAT_SHA256 (static, for moonlight-common-c)"
         echo ""
         echo "moonlight-stream"
