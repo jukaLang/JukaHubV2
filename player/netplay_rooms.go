@@ -238,6 +238,21 @@ func netplaySafeCoreName(s string) bool {
 	return true
 }
 
+// netplaySafeCoreLabel accepts a core's display name as RetroArch announces
+// it ("Genesis Plus GX", "mGBA", "Beetle NeoPop"): one short line with no
+// path parts, path separators or control characters.
+func netplaySafeCoreLabel(s string) bool {
+	if s == "" || len(s) > 64 || strings.Contains(s, "..") || strings.ContainsAny(s, "/\\") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // netplaySafeHost accepts an IP address or a DNS host name.
 func netplaySafeHost(s string) bool {
 	if net.ParseIP(s) != nil {
@@ -983,7 +998,7 @@ func netplayLobbyCoreMatches(lobby, stem string) bool {
 // "" when the room's core is unusable or the game is not in the library.
 func netplayCoreForRoom(room netplayRoom, index map[string][]libraryGame) string {
 	if room.Source == netplayRoomLAN {
-		if !netplaySafeCoreName(room.Core) {
+		if !netplaySafeCoreName(room.Core) && !netplaySafeCoreLabel(room.Core) {
 			return ""
 		}
 		return strings.TrimSuffix(room.Core, "_libretro")
@@ -1102,7 +1117,9 @@ func netplayInstalledCore(installed map[string]string, name string) (string, boo
 // players in when both run the same core.
 func netplayRoomCore(room netplayRoom, installed map[string]string) (string, error) {
 	if room.Source == netplayRoomLAN {
-		if !netplaySafeCoreName(room.Core) {
+		// A JukaHub room names its core by file stem; a plain RetroArch host
+		// announces the core's display name ("Genesis Plus GX").
+		if !netplaySafeCoreName(room.Core) && !netplaySafeCoreLabel(room.Core) {
 			return "", errors.New("the host sent an unusable core name")
 		}
 		if p, ok := netplayInstalledCore(installed, room.Core); ok {

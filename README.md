@@ -66,8 +66,12 @@ Select+Start hold away whenever you want it back.
 
 ## Put it on your handheld
 
-Five steps, about five minutes, no firmware swap. It works on the stock OS and
-on CrossMix.
+Five steps, about five minutes, no firmware swap. It works on the stock OS,
+on CrossMix and on NX Redux.
+
+Installing on a different firmware? See
+[docs/INSTALL_NX_REDUX.md](docs/INSTALL_NX_REDUX.md) for Stock OS and NX Redux
+notes (NX Redux needs the custom `launch-nx.sh` that ships in the folder).
 
 **You need:** the handheld, its SD card, a computer with an SD card reader, and
 Wi-Fi for the first start.

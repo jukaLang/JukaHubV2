@@ -335,9 +335,14 @@ func emuWinRunning(name string) bool {
 // (the pass's client answers the install's look from this one). The answer
 // also badges the tile.
 func emuWinAutoCheck(ctx context.Context, client *http.Client, spec emuWinSpec) (bool, string, error) {
-	_, manifest, ok := emuWinManaged(spec.Name)
+	dir, manifest, ok := emuWinManaged(spec.Name)
 	if !ok {
 		return false, "", nil
+	}
+	if strings.TrimSpace(manifest.Exe) == "" || !regularFile(filepath.Join(dir, manifest.Exe)) {
+		// A managed folder whose executable is gone is broken: the pass (and
+		// after-game recovery) must reinstall it, not call it current.
+		return true, manifest.Tag, nil
 	}
 	if _, newer, fresh := emuWinCachedAnswer(spec.Name); fresh && !newer {
 		return false, "", nil

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -53,11 +55,24 @@ func decodeCacheEntry(raw []byte) (value []byte, expiresAt int64, ok bool) {
 	return entry.Value, entry.ExpiresAt, true
 }
 
+var cacheExpiryField = []byte(`"ExpiresAt":`)
+
 // cacheEntryExpiry reads only the expiry stamp, for the sweep: the value (often
 // a whole thumbnail) is never decoded or copied.
 func cacheEntryExpiry(raw []byte) (int64, bool) {
 	if len(raw) >= cacheEntryHeaderLen && string(raw[:4]) == cacheEntryMagic {
 		return int64(binary.BigEndian.Uint64(raw[4:12])), true
+	}
+	// Old JSON entries put ExpiresAt last, after the base64 value. Reading it
+	// from the tail avoids scanning the whole thumbnail on every sweep.
+	if i := bytes.LastIndex(raw, cacheExpiryField); i >= 0 {
+		rest := bytes.TrimSpace(raw[i+len(cacheExpiryField):])
+		if len(rest) > 0 && rest[len(rest)-1] == '}' {
+			rest = bytes.TrimSpace(rest[:len(rest)-1])
+		}
+		if n, err := strconv.ParseInt(string(rest), 10, 64); err == nil {
+			return n, true
+		}
 	}
 	var meta struct{ ExpiresAt int64 }
 	if json.Unmarshal(raw, &meta) != nil {
@@ -102,12 +117,26 @@ var (
 	sharedCachePath string
 )
 
+// cacheAbsPath is filepath.Abs without the extra cleaning pass, which cost
+// more than the database read on the hot thumbnail path. It still resolves the
+// working directory each time so tests that chdir see a different database.
+func cacheAbsPath(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return filepath.Abs(path)
+	}
+	return filepath.Join(wd, path), nil
+}
+
 // openSharedCache returns a process-wide handle for the cache database at
 // path. Opening bbolt costs roughly 12 ms (file open plus mmap), which used to
 // dominate every thumbnail fetch; reusing one handle makes cache reads cheap.
 // A changed path (tests chdir between runs) closes the previous handle first.
 func openSharedCache(path string) (*bolt.DB, error) {
-	abs, err := filepath.Abs(path)
+	abs, err := cacheAbsPath(path)
 	if err != nil {
 		return cacheOpen(path)
 	}

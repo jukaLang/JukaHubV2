@@ -28,6 +28,9 @@ func autoEmuGate(game libraryGame, launcher string) (bool, error) {
 	if !autoEmuEnabled(appConfig) || hakuxUnasked {
 		return false, nil
 	}
+	if IsWindows() {
+		return autoEmuGateWindows(game, launcher)
+	}
 	// A desktop-only console's core is never published for these boards; the
 	// console's own setup gate (Dolphin, ARMSX2) handles the ones that play.
 	if _, desktop := emuDesktopSystemFor(game.System); desktop {
@@ -57,6 +60,12 @@ func autoEmuGate(game libraryGame, launcher string) (bool, error) {
 	installed := map[string]bool{}
 
 	core, nextLauncher := "", strings.TrimSpace(launcher)
+	if nextLauncher != "" && !regularFile(nextLauncher) {
+		// A broken emulator folder (its launcher gone) is not a dead end: the
+		// console's core is installed in its place and the game starts there.
+		logInfo("emulators", "auto-install: %s names a launcher that is gone (%s); using a core instead", filepath.Base(game.Path), nextLauncher)
+		nextLauncher = ""
+	}
 	if nextLauncher == "" {
 		core = autoEmuPlanForSystem(game.System, emuMoreCoreCandidates(game.System), env, index, installed, gpuOK, refused, surveyOK)
 	} else {
@@ -122,4 +131,141 @@ func autoEmuWatch(game libraryGame, core, launcher string) {
 // named slot right now. The launch gate uses the same guard.
 func emuInstallBusy() bool {
 	return installBarActive() || emuInstallingName() != ""
+}
+
+// autoEmuGateWindows is the launch gate's PC half: a game with no emulator at
+// all downloads the one JukaHub installs for its console, then starts in it.
+// A Windows emulator JukaHub installed whose executable is gone is reinstalled
+// by the same path (the installer lays the release over the folder).
+func autoEmuGateWindows(game libraryGame, launcher string) (bool, error) {
+	if !emulatorAutoRecoveryEnabled || !IsOnline() || emuInstallBusy() {
+		return false, nil
+	}
+	if !gameReadyApplies(game) {
+		return false, nil
+	}
+	launcher = strings.TrimSpace(launcher)
+	if launcher != "" && regularFile(launcher) {
+		return false, nil
+	}
+	e, ok := windowsAutoInstallEntry(game, launcher)
+	if !ok {
+		return false, nil
+	}
+	if !autoEmuTryOnce(game.Path, time.Now()) {
+		return false, nil
+	}
+	name := emuTileDisplayName(e.Name)
+	if e.Core != "" {
+		name = coreConfigDisplayName(e.Core)
+	}
+	if via := strings.TrimSpace(e.Via); via != "" {
+		name = emuTileDisplayName(via)
+	}
+	logInfo("emulators", "auto-install: %s has no usable emulator; downloading %s", filepath.Base(game.Path), name)
+	startEmulatorInstall(e)
+	tbxPost(func() {
+		ShowToast("Downloading "+name+" for "+game.Label()+"; the game starts when it is ready", ToastKindInfo)
+	})
+	autoEmuWatchWindows(game)
+	return true, nil
+}
+
+// windowsAutoInstallEntry picks what JukaHub can install for a PC game with
+// no usable launcher: the console's Windows emulator, its Roms/ row, or the
+// default libretro core. ok is false when nothing installable matches or the
+// launcher that failed is not JukaHub's to replace.
+func windowsAutoInstallEntry(game libraryGame, launcher string) (emuEntry, bool) {
+	if launcher != "" {
+		if spec, ok := emuWinSpecForLauncher(launcher); ok && spec.installable() {
+			return emuEntry{Name: spec.Name, Status: emuMissing}, true
+		}
+		if ext := strings.ToLower(filepath.Ext(launcher)); ext == ".dll" {
+			if core, _ := parseCoreFile(filepath.Base(launcher)); normalizeCoreName(core) != "" {
+				core = normalizeCoreName(core)
+				return emuEntry{Name: coreConfigDisplayName(core), Core: core, Status: emuMissing}, true
+			}
+		}
+		return emuEntry{}, false
+	}
+	system := strings.TrimSpace(game.System)
+	if sys, desktop := emuDesktopSystemFor(system); desktop && sys.Emulator != "" {
+		if spec, ok := emuWinSpecFor(sys.Emulator); ok && spec.installable() {
+			return emuEntry{Name: spec.Name, Status: emuMissing}, true
+		}
+	}
+	entries := emulatorEntries()
+	if idx := emulatorEntryForSystem(entries, system); idx >= 0 {
+		e := entries[idx]
+		if e.Status == emuAvailable {
+			return emuEntry{}, false
+		}
+		if e.Status == emuMissing && !e.Pinned {
+			if name := emuWinStandaloneFor(e); name != "" {
+				if spec, ok := emuWinSpecFor(name); ok && spec.installable() {
+					return e, true
+				}
+			}
+			if core := emuCoreForEntry(e); core != "" && emuCoreInstallSupported() {
+				return e, true
+			}
+		}
+	}
+	core := normalizeCoreName(defaultCoreForSystem(system))
+	if core == "" || !emuCoreInstallSupported() {
+		return emuEntry{}, false
+	}
+	if index := emuPublishedCores(); len(index) > 0 {
+		if _, ok := coreIndexEntryFor(index, core); !ok {
+			return emuEntry{}, false
+		}
+	}
+	return emuEntry{Name: coreConfigDisplayName(core), Core: core, Status: emuMissing}, true
+}
+
+// autoEmuWatchWindows waits for the launch's install to finish, then starts
+// the game again in the emulator that landed. If the install never started or
+// produced no launcher, it leaves the player where the installer left them.
+func autoEmuWatchWindows(game libraryGame) {
+	go func() {
+		start := time.Now()
+		deadline := start.Add(emuWinInstallTimeout + 2*time.Minute)
+		sawBusy := false
+		for time.Now().Before(deadline) {
+			time.Sleep(500 * time.Millisecond)
+			if exitRequested.Load() {
+				return
+			}
+			if emuInstallBusy() {
+				sawBusy = true
+				continue
+			}
+			if !sawBusy && time.Since(start) < 2*time.Second {
+				continue
+			}
+			if gameScreenSuspended() {
+				return
+			}
+			launcher := strings.TrimSpace(resolveGameLauncherFor(game))
+			if launcher == "" || !regularFile(launcher) {
+				invalidateEmulatorCache()
+				launcher = strings.TrimSpace(resolveGameLauncherFor(game))
+			}
+			if launcher == "" || !regularFile(launcher) {
+				return
+			}
+			tbxPost(func() {
+				if exitRequested.Load() || gameScreenSuspended() {
+					return
+				}
+				autoEmuResume = game.Path
+				err := launchLibraryGame(game, launcher)
+				autoEmuResume = ""
+				if err != nil {
+					gameLaunchErrorToast(game.Label(), err)
+				}
+			})
+			return
+		}
+	}()
 }

@@ -65,6 +65,6 @@ func netplayReconnectLast(config *Config) error {
 	if err := netplayLaunch(plan, config); err != nil {
 		return err
 	}
-	netplayLastAddress = plan.Session.address()
+	netplayLastAddress = plan.Session.rememberedAddress()
 	return nil
 }

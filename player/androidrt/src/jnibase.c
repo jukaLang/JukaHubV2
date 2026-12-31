@@ -58314,7 +58314,7 @@ IMPL(channels_newOutputStream) {
     RETO(o);
 }
 static const ApakJMethodDef kChannels[] = {
-    M("newOutputStream", "(Ljava/nio/channels/WritableByteChannel;)Ljava/io/OutputStream;", channels_newOutputStream), END,
+    S("newOutputStream", "(Ljava/nio/channels/WritableByteChannel;)Ljava/io/OutputStream;", channels_newOutputStream), END,
 };
 static ApakJObject *newFileChannel(ApakJObject *stream) {
     FILE *f = NULL;

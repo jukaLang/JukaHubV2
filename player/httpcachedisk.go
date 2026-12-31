@@ -32,8 +32,8 @@ var httpCacheDiskPruneAt atomic.Int64
 // the ETag and Last-Modified lengths (4 bytes each), the two headers, then the
 // raw body. Older files are JSON with the body base64-encoded; they still load.
 const (
-	httpCacheDiskMagic    = "JHD1"
-	httpCacheDiskHeadLen  = 12
+	httpCacheDiskMagic     = "JHD1"
+	httpCacheDiskHeadLen   = 12
 	httpCacheDiskMaxHeader = 64 << 10
 )
 

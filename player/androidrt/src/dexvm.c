@@ -2513,10 +2513,14 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         if (hasAttach) {
             for (k = 0; k < g_depth; k++) {
                 if (g_stackName[k] == m) {
-                    fprintf(stderr, DEX_TAG "re-entrant call during attachBaseContext: %s.%s, throwing StackOverflowError\n",
+                    /* WhatsApp's attachBaseContext recurses through getFilesDir
+                     * and a helper. Throwing aborted the whole Application
+                     * init; instead, break the cycle by returning null/0 so
+                     * initialisation can continue. */
+                    fprintf(stderr, DEX_TAG "re-entrant call during attachBaseContext: %s.%s, returning default\n",
                             m->owner ? m->owner->name : "?", m->name);
-                    throwNew(env, "java/lang/StackOverflowError", "attachBaseContext recursion");
-                    return -1;
+                    if (out) memset(out, 0, sizeof *out);
+                    return 0;
                 }
             }
         }

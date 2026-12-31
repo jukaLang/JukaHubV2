@@ -115,7 +115,7 @@ var usbStorageSupported = sync.OnceValue(func() bool {
 // usbStorageUnavailable is why the row is greyed out, "" when it is not.
 func usbStorageUnavailable() string {
 	switch {
-	case strings.EqualFold(os.Getenv("JUKAHUB_HOST"), "nextui") || os.Getenv("SHARED_USERDATA_PATH") != "":
+	case strings.EqualFold(os.Getenv("JUKAHUB_HOST"), "nextui") || strings.EqualFold(os.Getenv("JUKAHUB_HOST"), "nxredux") || os.Getenv("SHARED_USERDATA_PATH") != "":
 		return "Not under the card's menu, which runs from the SD card — use USB file transfer"
 	case os.Getenv(usbStorageEnv) != "1":
 		return "Restart JukaHub to use this (its launcher was updated)"

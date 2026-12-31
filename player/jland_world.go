@@ -194,6 +194,10 @@ const (
 	// jlandJumpSpeed clears a little over two tiles, so a two-high ledge can be
 	// climbed without building a step.
 	jlandJumpSpeed = 13.2
+	// jlandJumpCutVY caps a jump whose button was let go early: a tap becomes a
+	// short hop, a hold keeps the full arc. Chosen so the smallest hop still
+	// clears a flower bed and reaches about half a tile.
+	jlandJumpCutVY = 7.0
 	// jlandBounceSpeed clears about five tiles from a Bounce Block.
 	jlandBounceSpeed = 19.5
 	jlandSwimSpeed   = 5.5
@@ -1135,6 +1139,9 @@ type jlandPlayer struct {
 	WalkPhase float64
 	coyote    float64
 	jumpBuf   float64
+	// jumpCut is true while a jump that started with the button held may still
+	// be cut short: the player has not let go yet and is still rising fast.
+	jumpCut bool
 }
 
 // jlandControls is one frame of held input, already merged from the pad, the
@@ -1777,6 +1784,18 @@ func (g *jlandGame) stepPlayer(c jlandControls, dt float64) {
 			p.jumpBuf = 0
 			p.coyote = 0
 			p.OnGround = false
+			// A jump that launched with the button still held can be cut short
+			// by letting go; a buffered press whose button is already up is a
+			// full jump, the way the player aimed it.
+			p.jumpCut = c.JumpHeld
+		}
+		if p.jumpCut {
+			if !c.JumpHeld && p.VY < -jlandJumpCutVY {
+				p.VY = -jlandJumpCutVY
+			}
+			if p.VY >= -jlandJumpCutVY {
+				p.jumpCut = false
+			}
 		}
 		p.VY += jlandGravity * dt
 		if p.VY > jlandMaxFall {
@@ -1813,6 +1832,7 @@ func (g *jlandGame) stepPlayer(c jlandControls, dt float64) {
 		p.Y = math.Floor(ny - jlandEps)
 		p.VY = 0
 		p.OnGround = true
+		p.jumpCut = false
 		if g.standingOnBounce() {
 			p.VY = -jlandBounceSpeed
 			p.OnGround = false

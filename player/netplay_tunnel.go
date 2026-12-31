@@ -37,7 +37,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -152,7 +151,7 @@ func netTunnelHostLivePlan(gamePath string) (netplayPlan, bool) {
 	if plan.Session.Tunnel == "" || strings.TrimSpace(gamePath) == "" {
 		return netplayPlan{}, false
 	}
-	if !strings.EqualFold(filepath.Clean(plan.Session.Game.Path), filepath.Clean(gamePath)) {
+	if !sameFilePath(plan.Session.Game.Path, gamePath) {
 		return netplayPlan{}, false
 	}
 	return plan, true

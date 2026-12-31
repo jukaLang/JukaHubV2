@@ -1085,8 +1085,11 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 	waterSeen := false
 	if atlas != nil {
 		for ty := ty0; ty <= ty1; ty++ {
+			// The row slice is read directly: every index is already clamped
+			// to the world, so the per-cell bounds checks go away.
+			row := w.Tiles[int(ty)*w.W:]
 			for tx := tx0; tx <= tx1; tx++ {
-				t := w.at(int(tx), int(ty))
+				t := row[tx]
 				switch t {
 				case jlandAir, jlandWater:
 					if t == jlandWater {
@@ -1116,12 +1119,18 @@ func jlandDrawMain(r *sdl.Renderer, config *Config, view sdl.Rect, hudBottom int
 	// a possible copy for every tile on screen.
 	if atlas != nil && waterSeen {
 		for ty := ty0; ty <= ty1; ty++ {
+			row := w.Tiles[int(ty)*w.W:]
+			// The tile above decides the water top; row 0's above is open air.
+			var above []jlandTile
+			if ty > 0 {
+				above = w.Tiles[int(ty-1)*w.W:]
+			}
 			for tx := tx0; tx <= tx1; tx++ {
-				if w.at(int(tx), int(ty)) != jlandWater {
+				if row[tx] != jlandWater {
 					continue
 				}
 				cell := int(jlandWater)
-				if w.at(int(tx), int(ty)-1) != jlandWater {
+				if above == nil || above[tx] != jlandWater {
 					cell = jlandAtlasWaterTop
 				}
 				jlandCopyCell(r, atlas, cell, vp.cellX(tx), vp.cellY(ty), T)
@@ -1759,10 +1768,17 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 	rt := &jlandRT
 	w := g.World
 	T := vp.tile
+	// Lights are gathered straight off the world's rows: the window is
+	// clamped first, so no per-cell bounds checks run on the way.
 	rt.lights = rt.lights[:0]
+	sx0, sx1 := max(tx0-8, 0), min(tx1+8, int32(w.W-1))
 	for ty := ty0 - 8; ty <= ty1+8; ty++ {
-		for tx := tx0 - 8; tx <= tx1+8; tx++ {
-			if def := jlandDef(w.at(int(tx), int(ty))); def.Light > 0 && len(rt.lights) < 96 {
+		if ty < 0 || ty >= int32(w.H) {
+			continue // open sky above and bedrock below hold no lights
+		}
+		row := w.Tiles[int(ty)*w.W:]
+		for tx := sx0; tx <= sx1; tx++ {
+			if def := jlandDef(row[tx]); def.Light > 0 && len(rt.lights) < 96 {
 				rt.lights = append(rt.lights, jlandLight{X: float64(tx) + 0.5, Y: float64(ty) + 0.5,
 					Radius: def.Light, Power: 0.95})
 			}
@@ -1794,12 +1810,13 @@ func jlandDrawDarkness(r *sdl.Renderer, g *jlandGame, vp jlandViewport, daylight
 	shade := jlandRGBA(4, 6, 16, 0)
 	for ty := ty0; ty <= ty1; ty++ {
 		row := int(ty-ty0)*cols - int(tx0)
+		tiles := w.Tiles[int(ty)*w.W:]
 		runStart, runLevel := tx0, -1
 		for tx := tx0; tx <= tx1+1; tx++ {
 			level := -1
 			if tx <= tx1 {
 				level = 0
-				open := w.at(int(tx), int(ty)) == jlandAir && int(ty) < rt.skyCols[int(tx-tx0)]
+				open := tiles[tx] == jlandAir && int(ty) < rt.skyCols[int(tx-tx0)]
 				if !open {
 					light := float64(rt.lightGrid[row+int(tx)])
 					if light > 1 {

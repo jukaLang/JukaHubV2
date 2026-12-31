@@ -1279,6 +1279,17 @@ type emuWinProgress func(phase string, done, total int64)
 // emuWinInstall downloads, verifies and unpacks spec's newest Windows build
 // into its folder, or updates the folder when JukaHub installed it before.
 func emuWinInstall(ctx context.Context, client *http.Client, spec emuWinSpec, progress emuWinProgress) (emuWinInstallResult, error) {
+	return emuWinInstallMode(ctx, client, spec, progress, false)
+}
+
+// emuWinReinstall lays spec's newest release over its folder again even when
+// the manifest already names that release: a broken install or one that just
+// failed to launch gets its files back, keeping the old copy for Roll back.
+func emuWinReinstall(ctx context.Context, client *http.Client, spec emuWinSpec, progress emuWinProgress) (emuWinInstallResult, error) {
+	return emuWinInstallMode(ctx, client, spec, progress, true)
+}
+
+func emuWinInstallMode(ctx context.Context, client *http.Client, spec emuWinSpec, progress emuWinProgress, force bool) (emuWinInstallResult, error) {
 	report := func(phase string, done, total int64) {
 		if progress != nil {
 			progress(phase, done, total)
@@ -1308,7 +1319,7 @@ func emuWinInstall(ctx context.Context, client *http.Client, spec emuWinSpec, pr
 	dest := filepath.Join(root, spec.Name)
 	result.Dir = dest
 	installed, managed := emuWinReadManifest(dest)
-	if managed && !emuWinUpdateAvailable(installed, release) && regularFile(filepath.Join(dest, installed.Exe)) {
+	if !force && managed && !emuWinUpdateAvailable(installed, release) && regularFile(filepath.Join(dest, installed.Exe)) {
 		result.Current = true
 		result.Exe = filepath.Join(dest, installed.Exe)
 		return result, nil

@@ -312,6 +312,16 @@ var nextuiPlatform = sync.OnceValue(func() string {
 	}
 	switch len(found) {
 	case 0:
+		// NX Redux shares NextUI's layout on most cards, but may not carry
+		// a .system folder under the same name. When launched through
+		// launch-nx.sh (JUKAHUB_HOST=nxredux) trust the platform it names
+		// (or tg5040) so JukaHub still uses the NextUI code path.
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("JUKAHUB_HOST")), "nxredux") {
+			if p := strings.TrimSpace(os.Getenv("PLATFORM")); p != "" {
+				return p
+			}
+			return "tg5040"
+		}
 		return ""
 	case 1:
 		return found[0]
@@ -754,7 +764,8 @@ func nextuiROMSystem(romPath string) string {
 // test launch.sh uses. NextUI then was the first UI of this power-on and acts
 // on its own auto-resume marker itself.
 func nextuiStartedByNextUI() bool {
-	return os.Getenv("JUKAHUB_HOST") == "nextui" || os.Getenv("SHARED_USERDATA_PATH") != ""
+	host := strings.ToLower(strings.TrimSpace(os.Getenv("JUKAHUB_HOST")))
+	return host == "nextui" || host == "nxredux" || os.Getenv("SHARED_USERDATA_PATH") != ""
 }
 
 // ── minarch and the power key ─────────────────────────────────────────────

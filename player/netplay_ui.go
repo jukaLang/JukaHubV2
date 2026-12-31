@@ -366,6 +366,14 @@ func netplayRebuildRows(force bool) {
 // screen: the friend joins it after the host starts.
 func netplayShareRow(game libraryGame) netplayRow {
 	row := netplayRow{kind: netplayRowShare, key: "share", label: "Share an invite"}
+	if _, ok := netTunnelHostLivePlan(game.Path); ok {
+		row.detail = "Join link is live — open for the link and QR"
+		return row
+	}
+	if netplayIsPSP(game.System) {
+		row.detail = "Host with a join link first — the live link and QR show here"
+		return row
+	}
 	plan, err := netplayPlanFor(netplayHost, game, "")
 	if err != nil {
 		row.err = err.Error()
@@ -373,16 +381,16 @@ func netplayShareRow(game libraryGame) netplayRow {
 		return row
 	}
 	row.plan = plan
-	row.detail = "A link or QR a friend's JukaHub can join from"
+	if room := netplayHostedRelayFor(game.Path); room.Relay != "" {
+		row.detail = "Room is live in the online lobby — open for the link and QR"
+	} else {
+		row.detail = "A link or QR a friend's JukaHub can join from"
+	}
 	return row
 }
 
 // netplayOpenInviteSheet shows the link and QR for the highlighted game.
 func netplayOpenInviteSheet(config *Config, row netplayRow) {
-	if row.err != "" {
-		netplaySetStatus(row.err, true)
-		return
-	}
 	plan, body := row.plan, "Start the host first, then let your friend open this link from their JukaHub's phone companion "+
 		"(or scan the code), or send it to community Chat so they can press Join game on it there. "+
 		"The room is on your network; the link carries no password."
@@ -391,6 +399,12 @@ func netplayOpenInviteSheet(config *Config, row netplayRow) {
 		// Share sheet would after the game started (netplay_tunnel.go).
 		plan, body = live, "This game's join link is live now: your friend opens it from their JukaHub "+
 			"(or scans the code), or presses Join game on it in community Chat. The link carries no password."
+	} else if netplayIsPSP(netplayPanel.game.System) {
+		netplaySetStatus("Host with a join link first — the link and QR appear here once the game is up", false)
+		return
+	} else if row.err != "" {
+		netplaySetStatus(row.err, true)
+		return
 	} else if room := netplayHostedRelayFor(netplayPanel.game.Path); room.Relay != "" {
 		// The room is live in RetroArch's public lobby: the relayed link
 		// joins it from anywhere.
@@ -469,6 +483,29 @@ func netplayHostLANDetail() string {
 		return "Others on your Wi-Fi see it here, or join at " + address
 	}
 	return "Connect to Wi-Fi first"
+}
+
+// netplayTunnelHostDetail describes the join link state on the Host with a
+// join link row: opening, live, or the last failure.
+func netplayTunnelHostDetail(game libraryGame) string {
+	on, busy, _, provider, _, lastErr := netTunnelHostSnapshot()
+	if _, live := netTunnelHostLivePlan(game.Path); live && on {
+		shown := strings.TrimSpace(provider)
+		if shown == "" {
+			shown = "the tunnel"
+		}
+		return "Join link live via " + shown + " — posted in Chat, or share it from Share an invite"
+	}
+	if busy {
+		return "Opening the join link — the game starts now and the link is posted when it answers"
+	}
+	if lastErr != "" {
+		return "Last join link failed: " + lastErr
+	}
+	if netplayIsPSP(game.System) {
+		return "Host in PPSSPP Ad-Hoc — the join link is posted in Chat when it is up"
+	}
+	return "Posts the link in Chat when it is up — PSP games too (PPSSPP Ad-Hoc)"
 }
 
 // netplayRoomRow resolves one room into a row.
@@ -739,18 +776,28 @@ func netplayPlanForOnlineHost(game libraryGame) (netplayPlan, error) {
 const netplayRelayRoomWait = 3 * time.Minute
 
 // netplayHostedRelay is the room the lobby named for this host, found by
-// netplayWatchRelayRoom. Main thread reads it; the watcher writes it.
+// netplayWatchRelayRoom. Main thread reads it; the watcher writes it. gen
+// changes whenever a session ends (netplayRelayHostEnd), so a watcher from an
+// ended game stops instead of remembering a dead room.
 var netplayHostedRelay struct {
 	mu   sync.Mutex
+	gen  uint64
 	game string
 	room netplayRoom
+}
+
+// netplayHostedRelayGen is the current session generation.
+func netplayHostedRelayGen() uint64 {
+	netplayHostedRelay.mu.Lock()
+	defer netplayHostedRelay.mu.Unlock()
+	return netplayHostedRelay.gen
 }
 
 // netplayHostedRelayFor returns the lobby's room for the hosted game ("" none).
 func netplayHostedRelayFor(gamePath string) netplayRoom {
 	netplayHostedRelay.mu.Lock()
 	defer netplayHostedRelay.mu.Unlock()
-	if netplayHostedRelay.game == gamePath {
+	if netplayHostedRelay.game != "" && sameFilePath(netplayHostedRelay.game, gamePath) {
 		return netplayHostedRelay.room
 	}
 	return netplayRoom{}
@@ -765,9 +812,13 @@ func netplayWatchRelayRoom(plan netplayPlan) {
 	for _, r := range rooms {
 		before[r.key()] = true
 	}
+	gen := netplayHostedRelayGen()
 	deadline := time.Now().Add(netplayRelayRoomWait)
 	for time.Now().Before(deadline) {
 		time.Sleep(20 * time.Second)
+		if netplayHostedRelayGen() != gen {
+			return // the session ended
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		list, err := netplayFetchLobby(ctx)
 		cancel()
@@ -776,6 +827,10 @@ func netplayWatchRelayRoom(plan netplayPlan) {
 		}
 		if room, ok := netplayRelayHostRoom(list, plan, before); ok {
 			netplayHostedRelay.mu.Lock()
+			if netplayHostedRelay.gen != gen {
+				netplayHostedRelay.mu.Unlock()
+				return
+			}
 			netplayHostedRelay.game, netplayHostedRelay.room = plan.Session.Game.Path, room
 			netplayHostedRelay.mu.Unlock()
 			addr := (netplaySession{Host: room.Host, Port: room.Port, Relay: room.Relay}).rememberedAddress()
@@ -843,7 +898,7 @@ func netplayStartJoin(raw string, config *Config) {
 		return
 	}
 	netplayPanel.address = raw
-	netplayLastAddress = plan.Session.address()
+	netplayLastAddress = plan.Session.rememberedAddress()
 	if err := netplayLaunch(plan, config); err != nil {
 		netplaySetStatus(err.Error(), true)
 		return

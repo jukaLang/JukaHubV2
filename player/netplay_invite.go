@@ -86,7 +86,7 @@ func parseRetroArchAnnouncement(payload []byte, from *net.UDPAddr) (netplayRoom,
 		return netplayRoom{}, false
 	}
 	core := netplayCString(payload[netplayRetroArchCoreAt:coreEnd])
-	if !netplaySafeCoreName(core) {
+	if !netplaySafeCoreLabel(core) {
 		return netplayRoom{}, false
 	}
 	contentEnd := netplayRetroArchContentAt + 256

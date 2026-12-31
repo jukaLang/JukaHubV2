@@ -673,7 +673,7 @@ esac
 export GODEBUG
 # This launcher lends the SD card out when JukaHub asks (usb_storage_handoff):
 # not under NextUI, whose own menu runs from the card.
-if [ "${JUKAHUB_HOST:-}" = nextui ] || [ -n "${SHARED_USERDATA_PATH:-}" ]; then
+if [ "${JUKAHUB_HOST:-}" = nextui ] || [ "${JUKAHUB_HOST:-}" = nxredux ] || [ -n "${SHARED_USERDATA_PATH:-}" ]; then
     unset JUKAHUB_USB_STORAGE
 else
     JUKAHUB_USB_STORAGE=1
@@ -1688,7 +1688,7 @@ resume_paused
 # NextUI's own loop shows its menu the moment this script returns. The stock
 # MainUI is still on the device, and the watcher below would start it over
 # NextUI's menu: two UIs on one screen.
-if [ "${JUKAHUB_HOST:-}" = nextui ] || [ -n "${SHARED_USERDATA_PATH:-}" ]; then
+if [ "${JUKAHUB_HOST:-}" = nextui ] || [ "${JUKAHUB_HOST:-}" = nxredux ] || [ -n "${SHARED_USERDATA_PATH:-}" ]; then
     say "started from NextUI; its menu comes back by itself"
     exit 0
 fi
