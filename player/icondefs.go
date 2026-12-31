@@ -324,6 +324,10 @@ var iconDefs = [...]iconDef{
 	{"sparkles", `
 		D: M10 5 Q10 13 18 13 Q10 13 10 21 Q10 13 2 13 Q10 13 10 5 Z
 		F: M18.5 2 Q18.5 5.5 22 5.5 Q18.5 5.5 18.5 9 Q18.5 5.5 15 5.5 Q18.5 5.5 18.5 2 Z`},
+	{"ai", `
+		f: M10.25 3.5 Q10.25 12.5 19.25 12.5 Q10.25 12.5 10.25 21.5 Q10.25 12.5 1.25 12.5 Q10.25 12.5 10.25 3.5 Z
+		f: M19 1.5 Q19 5.5 23 5.5 Q19 5.5 19 9.5 Q19 5.5 15 5.5 Q19 5.5 19 1.5 Z
+		f: M19.25 15.75 Q19.25 18.75 22.25 18.75 Q19.25 18.75 19.25 21.75 Q19.25 18.75 16.25 18.75 Q19.25 18.75 19.25 15.75 Z`},
 	{"trophy", `
 		D: M7 3 H17 V10 Q17 15 12 15 Q7 15 7 10 Z
 		s: M7 5 H5 Q3 5 3 7.5 Q3 10.5 7.2 11
@@ -800,7 +804,6 @@ var iconAliasPairs = [...][2]string{
 	{"weather", "cloud"},
 	{"translate", "language"},
 	{"languages", "language"},
-	{"ai", "sparkles"},
 	{"magic", "sparkles"},
 	{"achievements", "trophy"},
 	{"achievement", "trophy"},

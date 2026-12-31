@@ -29,9 +29,7 @@ func autoEmuGate(game libraryGame, launcher string) (bool, error) {
 		return false, nil
 	}
 	if IsWindows() {
-		// Windows auto-install of a missing core is handled by the desktop
-		// emulator updater; nothing to gate here.
-		return false, nil
+		return autoEmuGateWindows(game, launcher)
 	}
 	// A desktop-only console's core is never published for these boards; the
 	// console's own setup gate (Dolphin, ARMSX2) handles the ones that play.

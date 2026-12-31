@@ -134,7 +134,19 @@ func jlandChatOverlayLayout(font *ttf.Font, view sdl.Rect, lines []jlandChatLine
 
 // jlandDrawChatOverlay draws the panel.
 func jlandDrawChatOverlay(r *sdl.Renderer, config *Config, font *ttf.Font, view sdl.Rect) {
-	panel, rows := jlandChatOverlayLayout(font, view, jlandChatOverlayLines(sdl.GetTicks64()))
+	lines := jlandChatOverlayLines(sdl.GetTicks64())
+	// The layout is rebuilt only when its inputs changed: the chat's lines
+	// (they change with overlayAt and overlaySig), the view it sits in and the
+	// font it is wrapped in. Between rebuilds the panel and its rows are
+	// reused whole.
+	ui := &jlandUI
+	if ui.layoutAt != ui.overlayAt || ui.layoutSig != ui.overlaySig ||
+		ui.layoutView != view || ui.layoutFont != font {
+		ui.layoutPanel, ui.layoutRows = jlandChatOverlayLayout(font, view, lines)
+		ui.layoutAt, ui.layoutSig = ui.overlayAt, ui.overlaySig
+		ui.layoutView, ui.layoutFont = view, font
+	}
+	panel, rows := ui.layoutPanel, ui.layoutRows
 	if len(rows) == 0 {
 		return
 	}

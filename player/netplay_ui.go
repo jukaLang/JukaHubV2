@@ -374,6 +374,10 @@ func netplayShareRow(game libraryGame) netplayRow {
 		row.detail = "Host with a join link first — the live link and QR show here"
 		return row
 	}
+	if room := netplayHostedRelayFor(game.Path); room.Relay != "" {
+		row.detail = "Room is live in the online lobby — open for the link and QR"
+		return row
+	}
 	plan, err := netplayPlanFor(netplayHost, game, "")
 	if err != nil {
 		row.err = err.Error()
@@ -381,11 +385,7 @@ func netplayShareRow(game libraryGame) netplayRow {
 		return row
 	}
 	row.plan = plan
-	if room := netplayHostedRelayFor(game.Path); room.Relay != "" {
-		row.detail = "Room is live in the online lobby — open for the link and QR"
-	} else {
-		row.detail = "A link or QR a friend's JukaHub can join from"
-	}
+	row.detail = "A link or QR a friend's JukaHub can join from"
 	return row
 }
 
@@ -402,15 +402,30 @@ func netplayOpenInviteSheet(config *Config, row netplayRow) {
 	} else if netplayIsPSP(netplayPanel.game.System) {
 		netplaySetStatus("Host with a join link first — the link and QR appear here once the game is up", false)
 		return
-	} else if row.err != "" {
-		netplaySetStatus(row.err, true)
-		return
 	} else if room := netplayHostedRelayFor(netplayPanel.game.Path); room.Relay != "" {
 		// The room is live in RetroArch's public lobby: the relayed link
-		// joins it from anywhere.
+		// joins it from anywhere. An online host needs no LAN address, so
+		// build its plan here rather than relying on the LAN share row.
+		online, err := netplayPlanForOnlineHost(netplayPanel.game)
+		if err != nil {
+			netplaySetStatus(err.Error(), true)
+			return
+		}
+		plan = online
 		plan.Session.Host, plan.Session.Port, plan.Session.Relay = room.Host, room.Port, room.Relay
 		plan.Session.Online = true
 		body = "This game's room is live in RetroArch's public lobby: the link below joins it from anywhere, through the relay."
+	} else if row.err != "" {
+		netplaySetStatus(row.err, true)
+		return
+	}
+	if plan.Core == "" || strings.TrimSpace(plan.Session.Game.Path) == "" {
+		p, err := netplayPlanFor(netplayHost, netplayPanel.game, "")
+		if err != nil {
+			netplaySetStatus(err.Error(), true)
+			return
+		}
+		plan = p
 	}
 	link := netplayInviteLink(plan)
 	tbxOpenSheet(config, tbxSheetSpec{

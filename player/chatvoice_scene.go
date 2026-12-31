@@ -492,7 +492,7 @@ func chatVoiceSceneHints() []FooterHint {
 // people show a live call; active paints it like the other active tabs. Its
 // hit box is chatHeaderVoiceRect (chatinput.go).
 func chatDrawVoiceTab(renderer *sdl.Renderer, config *Config, fonts chatFonts, x, y, h int32, active bool) int32 {
-	pad, icon := chatPx(14), chatPx(20)
+	pad, icon := chatPx(14), chatPx(22)
 	label := "Voice"
 	snap := chatVoiceSnapshotNow()
 	badge := ""

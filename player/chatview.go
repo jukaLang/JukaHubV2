@@ -450,6 +450,7 @@ var chatItems []chatItem
 type chatMetrics struct {
 	side      int32
 	avatar    int32
+	aiAvatar  int32
 	avatarGap int32
 	padX      int32
 	padY      int32
@@ -493,6 +494,7 @@ func chatMetricsFor(config *Config, fonts chatFonts, list sdl.Rect) chatMetrics 
 	m := chatMetrics{
 		side:      chatPx(6),
 		avatar:    chatPx(34),
+		aiAvatar:  chatPx(42),
 		avatarGap: chatPx(10),
 		padX:      chatPx(14),
 		padY:      chatPx(9),
@@ -511,7 +513,7 @@ func chatMetricsFor(config *Config, fonts chatFonts, list sdl.Rect) chatMetrics 
 	m.headerH = m.metaH + chatPx(5)
 	m.statusH = m.metaH + chatPx(4)
 	m.maxBubble = min32(list.W*68/100, chatPx(820))
-	if avail := list.W - m.side*2 - m.avatar - m.avatarGap; m.maxBubble > avail {
+	if avail := list.W - m.side*2 - max32(m.avatar, m.aiAvatar) - m.avatarGap; m.maxBubble > avail {
 		m.maxBubble = avail
 	}
 	m.textW = max32(chatPx(60), m.maxBubble-2*m.padX)
@@ -709,7 +711,7 @@ func chatRenderArea(renderer *sdl.Renderer, config *Config, area sdl.Rect) {
 func chatTabIcon(tab chatTab) string {
 	switch tab {
 	case chatTabAI:
-		return "sparkles"
+		return "ai"
 	case chatTabTheme:
 		return "palette"
 	case chatTabPlug:
@@ -742,7 +744,7 @@ func chatDrawTabs(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect 
 	h := rect.H - chatPx(2)
 	y := rect.Y + (rect.H-h)/2
 	pad := chatPx(14)
-	icon := chatPx(20)
+	icon := chatPx(22)
 	gap := chatPx(6)
 	x := rect.X
 	accent := glassAccent()
@@ -1638,7 +1640,11 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	own := chatIsOwn(*msg)
 	ai := chatIsAI(*msg)
 	l := it.lay
-	bx := list.X + m.side + m.avatar + m.avatarGap
+	av := m.avatar
+	if ai {
+		av = m.aiAvatar
+	}
+	bx := list.X + m.side + av + m.avatarGap
 	if own {
 		bx = list.X + list.W - m.side - it.bubbleW
 	}
@@ -1662,7 +1668,7 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	}
 	bubble := sdl.Rect{X: bx, Y: y, W: it.bubbleW, H: it.bubbleH}
 	if !own && it.header {
-		a := sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: m.avatar, H: m.avatar}
+		a := sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: av, H: av}
 		if ai {
 			chatDrawAIAvatar(renderer, a)
 		} else {
@@ -1835,11 +1841,69 @@ func chatDrawMessage(renderer *sdl.Renderer, config *Config, fonts chatFonts, m 
 	}
 }
 
-// chatDrawAIAvatar is Juka's avatar: the sparkles glyph on an accent disc.
+// chatDrawAIAvatar is Juka's face: the solid AI sparkle on a lit accent disc.
+// The disc ramps from a lighter top to an accent-violet bottom, with a soft
+// halo behind, a glass gloss at the top left and a thin rim; the sparkle sits
+// big and solid in whichever ink reads on both ends of the ramp.
 func chatDrawAIAvatar(renderer *sdl.Renderer, r sdl.Rect) {
-	chatFillDisc(renderer, r.X, r.Y, r.W, glassAccent())
-	g := r.W * 3 / 5
-	DrawHomeIcon(renderer, "sparkles", sdl.Rect{X: r.X + (r.W-g)/2, Y: r.Y + (r.H-g)/2, W: g, H: g}, true)
+	if renderer == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	size := min32(r.W, r.H)
+	r = sdl.Rect{X: r.X + (r.W-size)/2, Y: r.Y + (r.H-size)/2, W: size, H: size}
+	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	accent := glassAccent()
+	top := glassMix(accent, white, 0.30)
+	bottom := glassMix(accent, ColorAccentSecondary, 0.45)
+	pad := size / 3
+	homeGlowBlob(renderer, sdl.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + 2*pad, H: r.H + 2*pad}, accent, 90)
+	chatFillGradientDisc(renderer, r, top, bottom)
+	cx, cy := r.X+size/2, r.Y+size/2
+	gl := size * 11 / 20
+	homeGlowBlob(renderer, sdl.Rect{X: cx - size*14/100 - gl/2, Y: cy - size*16/100 - gl/2, W: gl, H: gl}, white, 80)
+	chatStrokeRound(renderer, r, size/2, WithAlpha(white, 60))
+	g := size * 68 / 100
+	drawHomeGlyphTinted(renderer, "ai", sdl.Rect{X: r.X + (size-g)/2, Y: r.Y + (size-g)/2, W: g, H: g}, chatAIAvatarInk(top, bottom))
+}
+
+// chatAIAvatarInk picks dark or light ink for the sparkle on the avatar's
+// ramp: whichever keeps the higher contrast at the ramp's weaker end.
+func chatAIAvatarInk(top, bottom sdl.Color) sdl.Color {
+	dark := sdl.Color{R: 18, G: 22, B: 30, A: 255}
+	light := sdl.Color{R: 245, G: 248, B: 255, A: 255}
+	weakest := func(ink sdl.Color) float64 {
+		a, b := wcagContrast(ink, top), wcagContrast(ink, bottom)
+		if a < b {
+			return a
+		}
+		return b
+	}
+	if weakest(light) > weakest(dark) {
+		return light
+	}
+	return dark
+}
+
+// chatFillGradientDisc paints a vertical colour ramp clipped to a circle, one
+// scanline at a time so the edge stays round at every size.
+func chatFillGradientDisc(renderer *sdl.Renderer, r sdl.Rect, top, bottom sdl.Color) {
+	if renderer == nil || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
+	size := min32(r.W, r.H)
+	rad := size / 2
+	for dy := int32(0); dy < size; dy++ {
+		inset := roundedRowInset(rad, size, dy)
+		x0, x1 := r.X+inset, r.X+size-inset
+		if x1 <= x0 {
+			continue
+		}
+		t := float32(dy) / float32(max32(1, size-1))
+		setDrawColor(renderer, lerpColorRGBA(top, bottom, t))
+		chatDstRect = sdl.Rect{X: x0, Y: r.Y + dy, W: x1 - x0, H: 1}
+		_ = renderer.FillRect(&chatDstRect)
+	}
 }
 
 // chatDrawImageBox draws a picture inside a fixed box: the box is reserved
@@ -1875,11 +1939,11 @@ func chatDrawImageBox(renderer *sdl.Renderer, config *Config, font *ttf.Font, bo
 // chatDrawStream draws the answer Juka is writing: three breathing dots until
 // the first words arrive, then the words themselves.
 func chatDrawStream(renderer *sdl.Renderer, config *Config, fonts chatFonts, m chatMetrics, list sdl.Rect, it *chatItem, lay *chatBubbleLayout, now uint64) {
-	bx := list.X + m.side + m.avatar + m.avatarGap
+	bx := list.X + m.side + m.aiAvatar + m.avatarGap
 	hy := it.top + (m.headerH-m.metaH)/2 - chatPx(1)
 	chatText(renderer, config, fonts.meta, chatAISender, glassAccent(), bx+chatPx(4), hy)
 	bubble := sdl.Rect{X: bx, Y: it.top + it.bubbleY, W: it.bubbleW, H: it.bubbleH}
-	chatDrawAIAvatar(renderer, sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: m.avatar, H: m.avatar})
+	chatDrawAIAvatar(renderer, sdl.Rect{X: list.X + m.side, Y: bubble.Y, W: m.aiAvatar, H: m.aiAvatar})
 	fill, edge := chatBubbleColors(false, true, false, false)
 	chatFillRound(renderer, bubble, m.radius, fill)
 	chatStrokeRound(renderer, bubble, m.radius, edge)
@@ -1949,9 +2013,16 @@ func chatDrawIntro(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 		return
 	}
 	badge := chatPx(44)
+	if tab == chatTabAI {
+		badge = chatPx(52)
+	}
 	cx := list.X + list.W/2
 	b := sdl.Rect{X: cx - badge/2, Y: top + chatPx(8), W: badge, H: badge}
-	DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+	if tab == chatTabAI {
+		chatDrawAIAvatar(renderer, b)
+	} else {
+		DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+	}
 	title, sub := chatIntroText(tab)
 	tw, _ := measureText(fonts.tab, title)
 	ty := b.Y + badge + chatPx(8)
@@ -2002,6 +2073,9 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 		}
 	}
 	badge := chatPx(52)
+	if tab == chatTabAI {
+		badge = chatPx(68)
+	}
 	chipH := chatPx(40)
 	chipGap := chatPx(8)
 	total := badge + chatPx(14) + int32(fonts.title.Height()) + chatPx(6) + int32(fonts.meta.Height())
@@ -2017,7 +2091,11 @@ func chatDrawEmpty(renderer *sdl.Renderer, config *Config, fonts chatFonts, list
 	}
 	cx := list.X + list.W/2
 	b := sdl.Rect{X: cx - badge/2, Y: top, W: badge, H: badge}
-	DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+	if tab == chatTabAI {
+		chatDrawAIAvatar(renderer, b)
+	} else {
+		DrawHomeIcon(renderer, chatTabIcon(tab), drawGlassBadge(renderer, b), false)
+	}
 	y := b.Y + badge + chatPx(14)
 	tw, _ := measureText(fonts.title, title)
 	chatText(renderer, config, fonts.title, title, ColorTextPrimary(), cx-tw/2, y)

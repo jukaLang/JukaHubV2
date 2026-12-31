@@ -243,8 +243,9 @@ func connCheckWork(ctx context.Context, seq uint64) {
 		return
 	}
 
+	dnsOK := dnsStep.state == connOK
 	connMark(seq, connStepInternet, connRunning, "Asking the internet…")
-	inetStep := connProbeInternet(ctx, dnsStep.state == connOK)
+	inetStep := connProbeInternet(ctx, dnsOK)
 	if !connPut(seq, inetStep) || stopped() {
 		return
 	}
@@ -255,7 +256,7 @@ func connCheckWork(ctx context.Context, seq uint64) {
 		connPut(seq, st)
 	} else {
 		connMark(seq, connStepSecure, connRunning, "Opening a secure connection…")
-		if !connPut(seq, connProbeSecure(ctx)) || stopped() {
+		if !connPut(seq, connProbeSecure(ctx, dnsOK)) || stopped() {
 			return
 		}
 	}
@@ -575,7 +576,7 @@ func connProbeDNS(ctx context.Context) connStep {
 	if err != nil {
 		st.facts = append(st.facts, "Error: "+firstLine(err.Error()))
 	}
-	st.fix = "Restart the router. If names still fail, set the router's DNS to 1.1.1.1 or 8.8.8.8."
+	st.fix = "Restart the router. If names still fail, pick Cloudflare or Google in Settings → Network → DNS (or set the router's DNS to 1.1.1.1)."
 	return st
 }
 
@@ -662,7 +663,7 @@ func connProbeInternet(ctx context.Context, dnsOK bool) connStep {
 // store the rest of JukaHub uses (the firmware's bundle where the system has
 // none), so a wrong clock or a network that intercepts TLS is named here
 // instead of as "offline".
-func connProbeSecure(ctx context.Context) connStep {
+func connProbeSecure(ctx context.Context, dnsOK bool) connStep {
 	st := connNewStep(connStepSecure)
 	rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -693,6 +694,9 @@ func connProbeSecure(ctx context.Context) connStep {
 	default:
 		st.summary = "Secure connections fail"
 		st.fix = "Plain web requests work but secure ones do not: something on this network interferes with them. Try another network."
+		if !dnsOK {
+			st.fix = "Name lookups fail on this network, which also breaks secure sites. Fix the DNS first, then run the check again."
+		}
 	}
 	return st
 }

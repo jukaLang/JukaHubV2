@@ -2122,13 +2122,19 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 	// the font changed — the same words every frame otherwise.
 	chip, chipText := sdl.Rect{}, ""
 	if font := FontForRole(config, TypeLabel); font != nil {
-		c := &rt.chipCacheFields()
 		changed := !rt.chipValid || rt.chipFont != font || rt.chipViewW != view.W ||
 			rt.chipHosting != jlandNet.hosting || rt.chipJoined != (jlandNet.client != nil) ||
 			rt.chipRoom != jlandNet.roomName || rt.chipCode != jlandNet.code ||
 			rt.chipPlayers != len(jlandNet.players)
 		if changed {
 			rt.chipRect, rt.chipText = jlandSessionChipRect(font, view)
+			rt.chipFont = font
+			rt.chipViewW = view.W
+			rt.chipHosting = jlandNet.hosting
+			rt.chipJoined = jlandNet.client != nil
+			rt.chipRoom = jlandNet.roomName
+			rt.chipCode = jlandNet.code
+			rt.chipPlayers = len(jlandNet.players)
 			rt.chipValid = true
 		}
 		chip, chipText = rt.chipRect, rt.chipText

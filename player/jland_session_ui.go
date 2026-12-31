@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 const (
@@ -129,6 +130,15 @@ var jlandUI struct {
 	overlayAt    uint64
 	overlaySig   string
 	overlayLines []jlandChatLine
+	// The top-left chat's last laid-out panel: wrapping and measuring the
+	// lines every frame was the feed's whole per-frame cost. Rebuilt when the
+	// lines were re-read, the view moved or the font changed.
+	layoutAt    uint64
+	layoutSig   string
+	layoutView  sdl.Rect
+	layoutFont  *ttf.Font
+	layoutPanel sdl.Rect
+	layoutRows  []jlandChatOverlayRow
 }
 
 // jlandSheetOpen reports whether a sheet owns the screen's input.
