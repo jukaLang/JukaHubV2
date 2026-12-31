@@ -534,6 +534,8 @@ func chatSceneActive(config *Config) bool {
 func chatTick(config *Config) {
 	chatEnsureLoaded()
 	chatVoiceTick(config)
+	// The live call's microphone follows every frame, the in-game menu's
+	// included: Select + L2 keeps the call live and can mute it (gamemenu.go).
 	chatVoiceChannelTick()
 	chatRefreshCreds(config, time.Now(), false)
 	// The signing name, for callers off the main thread (chat.go).

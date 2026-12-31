@@ -1,0 +1,9 @@
+androidrt-db 1
+V 0
+T scalar_t
+C x
+Y TEXT
+R
+S one
+R
+S one

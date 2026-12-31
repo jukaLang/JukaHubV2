@@ -1,0 +1,438 @@
+androidrt-db 1
+V 1
+T artists
+C _id
+Y INTEGER
+P 1
+C name
+Y TEXT
+C country
+Y TEXT
+K 0
+R
+S 1
+S Pink Floyd
+S UK
+R
+S 2
+S Radiohead
+S UK
+R
+S 3
+S Björk
+S IS
+R
+S 4
+S Sigur Rós
+N
+R
+S 5
+S Pink Floyd
+S UK
+R
+S 6
+S Radiohead
+S UK
+R
+S 7
+S Björk
+S IS
+R
+S 8
+S Sigur Rós
+N
+R
+S 9
+S Pink Floyd
+S UK
+R
+S 10
+S Radiohead
+S UK
+R
+S 11
+S Björk
+S IS
+R
+S 12
+S Sigur Rós
+N
+R
+S 13
+S Pink Floyd
+S UK
+R
+S 14
+S Radiohead
+S UK
+R
+S 15
+S Björk
+S IS
+R
+S 16
+S Sigur Rós
+N
+R
+S 17
+S Pink Floyd
+S UK
+R
+S 18
+S Radiohead
+S UK
+R
+S 19
+S Björk
+S IS
+R
+S 20
+S Sigur Rós
+N
+R
+S 21
+S Pink Floyd
+S UK
+R
+S 22
+S Radiohead
+S UK
+R
+S 23
+S Björk
+S IS
+R
+S 24
+S Sigur Rós
+N
+R
+S 25
+S Pink Floyd
+S UK
+R
+S 26
+S Radiohead
+S UK
+R
+S 27
+S Björk
+S IS
+R
+S 28
+S Sigur Rós
+N
+R
+S 29
+S Pink Floyd
+S UK
+R
+S 30
+S Radiohead
+S UK
+R
+S 31
+S Björk
+S IS
+R
+S 32
+S Sigur Rós
+N
+R
+S 33
+S Pink Floyd
+S UK
+R
+S 34
+S Radiohead
+S UK
+R
+S 35
+S Björk
+S IS
+R
+S 36
+S Sigur Rós
+N
+T albums
+C _id
+Y INTEGER
+P 1
+C artist_id
+Y INTEGER
+C title
+Y TEXT
+C year
+Y INTEGER
+C rating
+Y TEXT
+K 0
+R
+S 1
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 2
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 3
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 4
+S 2
+S Kid A
+S 2000
+N
+R
+S 5
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 6
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 7
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 8
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 9
+S 2
+S Kid A
+S 2000
+N
+R
+S 10
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 11
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 12
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 13
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 14
+S 2
+S Kid A
+S 2000
+N
+R
+S 15
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 16
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 17
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 18
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 19
+S 2
+S Kid A
+S 2000
+N
+R
+S 20
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 21
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 22
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 23
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 24
+S 2
+S Kid A
+S 2000
+N
+R
+S 25
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 26
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 27
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 28
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 29
+S 2
+S Kid A
+S 2000
+N
+R
+S 30
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 31
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 32
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 33
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 34
+S 2
+S Kid A
+S 2000
+N
+R
+S 35
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 36
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 37
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 38
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 39
+S 2
+S Kid A
+S 2000
+N
+R
+S 40
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 41
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 42
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 43
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 44
+S 2
+S Kid A
+S 2000
+N
+R
+S 45
+S 3
+S Homogenic
+S 1997
+S 4.6

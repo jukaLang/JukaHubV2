@@ -147,7 +147,14 @@ func notifPost(s notifSpec) {
 	notifFile(notification{Message: s.Message, Priority: s.Priority, Read: s.Read,
 		Source: s.Source, Action: s.Action, Key: s.Key})
 	if s.Toast {
-		showToastPrimitive(s.Message, priorityToastKind(s.Priority))
+		if s.Source == notifSrcChat {
+			// A Chat message follows the "Chat messages in game" switch
+			// under a game, not only "Notifications while playing"
+			// (chatnotify.go, core.go).
+			showToastChatPrimitive(s.Message, priorityToastKind(s.Priority))
+		} else {
+			showToastPrimitive(s.Message, priorityToastKind(s.Priority))
+		}
 	}
 }
 

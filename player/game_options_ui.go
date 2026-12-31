@@ -40,6 +40,8 @@ const (
 	gameOptionsRowCPUProfile
 	gameOptionsRowCeiling
 	gameOptionsRowBrightness  // gamebrightness.go
+	gameOptionsRowColorTemp   // game_display_profile.go
+	gameOptionsRowRumble      // game_rumble_profile.go
 	gameOptionsRowStayAwake   // idlewatch.go: Dim when idle in games skips this game
 	gameOptionsRowAutoLoad    // gmeta_autoload.go: start from the newest save state
 	gameOptionsRowHideRecents // keep the game out of Continue and the recent lists
@@ -189,6 +191,10 @@ func gameOptionsRowName(row int) string {
 		return "CPU limit"
 	case gameOptionsRowBrightness:
 		return "Brightness"
+	case gameOptionsRowColorTemp:
+		return "Colour temperature"
+	case gameOptionsRowRumble:
+		return "Vibration strength"
 	case gameOptionsRowStayAwake:
 		return "Stay awake"
 	case gameOptionsRowAutoLoad:
@@ -308,6 +314,10 @@ func gameOptionsRowHint(row int) string {
 		return "Clock ceiling for this game, over the profile's; restored on exit"
 	case gameOptionsRowBrightness:
 		return "Screen brightness while this game runs; put back on exit"
+	case gameOptionsRowColorTemp:
+		return "Screen warmth while this game runs; put back on exit"
+	case gameOptionsRowRumble:
+		return "The handheld motor's strength while this game runs; put back on exit"
 	case gameOptionsRowStayAwake:
 		return "Dim when idle in games leaves this game alone (cuts, rhythm games, streams)"
 	case gameOptionsRowAutoLoad:
@@ -435,6 +445,10 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 		return formatGameCeiling(opts.MaxFreqKHz)
 	case gameOptionsRowBrightness:
 		return gameBrightnessValue(opts.Brightness)
+	case gameOptionsRowColorTemp:
+		return gameDisplayColorTempValue(gameDisplayProfileFor(gameOptsUI.game.Path).ColorTemp)
+	case gameOptionsRowRumble:
+		return gameRumbleValue(opts.Rumble)
 	case gameOptionsRowStayAwake:
 		if opts.StayAwake {
 			return "On"
@@ -929,6 +943,21 @@ func adjustGameOptions(delta int) {
 			o.Brightness = next
 			return o
 		})
+	case gameOptionsRowColorTemp:
+		next := cycleGameDisplayColorTemp(gameDisplayProfileFor(gameOptsUI.game.Path).ColorTemp, delta)
+		if next == gameDisplayProfileFor(gameOptsUI.game.Path).ColorTemp {
+			return
+		}
+		setGameDisplayColorTemp(gameOptsUI.game.Path, next)
+	case gameOptionsRowRumble:
+		next := cycleGameRumble(gameOptsUI.opts.Rumble, delta)
+		if next == gameOptsUI.opts.Rumble {
+			return
+		}
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
+			o.Rumble = next
+			return o
+		})
 	case gameOptionsRowStayAwake:
 		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
 			o.StayAwake = !o.StayAwake
@@ -1051,7 +1080,7 @@ func activateGameOptionsRow() {
 		} else {
 			ShowToast("Hidden games concealed", ToastKindInfo)
 		}
-	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowVideo, gameOptionsRowDisc, gameOptionsRowStayAwake, gameOptionsRowAutoLoad, gameOptionsRowHideRecents:
+	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowColorTemp, gameOptionsRowRumble, gameOptionsRowVideo, gameOptionsRowDisc, gameOptionsRowStayAwake, gameOptionsRowAutoLoad, gameOptionsRowHideRecents:
 		adjustGameOptions(1)
 	case gameOptionsRowEmulator:
 		// A walks the list and wraps back to "Ask each time" at its end, so
@@ -1486,6 +1515,8 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 		}
 		if (idx == gameOptionsRowCPUProfile && gameOptsUI.opts.CPUProfile != "") ||
 			(idx == gameOptionsRowBrightness && gameOptsUI.opts.Brightness != 0) ||
+			(idx == gameOptionsRowColorTemp && gameDisplayProfileFor(gameOptsUI.game.Path).ColorTemp != 0) ||
+			(idx == gameOptionsRowRumble && gameOptsUI.opts.Rumble != "") ||
 			(idx == gameOptionsRowVideo && gameOptsUI.opts.VideoFilter != "") ||
 			(idx == gameOptionsRowEmulator && gameOptsUI.opts.Emulator != "") {
 			valueColor = focusColor
@@ -1516,7 +1547,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 		// Ladders and toggles show which way they move; a static value would
 		// leave Left/Right undiscoverable.
 		if selected && (buttonsRow || gameOptionsMapButtonIndex(idx) >= 0 || idx == gameOptionsRowCeiling || idx == gameOptionsRowCPUProfile ||
-			idx == gameOptionsRowBrightness || idx == gameOptionsRowVideo || idx == gameOptionsRowSort || idx == gameOptionsRowLayout ||
+			idx == gameOptionsRowBrightness || idx == gameOptionsRowColorTemp || idx == gameOptionsRowRumble || idx == gameOptionsRowVideo || idx == gameOptionsRowSort || idx == gameOptionsRowLayout ||
 			idx == gameOptionsRowConsoleLook || idx == gameOptionsRowShowHidden || idx == gameOptionsRowHidden ||
 			idx == gameOptionsRowConsoleHidden || idx == gameOptionsRowFinished || idx == gameOptionsRowEmulator || raSheetRow(idx) || extrasRow) {
 			value = "‹  " + value + "  ›"

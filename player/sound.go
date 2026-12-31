@@ -118,6 +118,8 @@ func bootSfxBind(config *Config) {
 		return
 	}
 	quietModeBind(config)
+	// Video over games: the live switch the launch plans read (videopip.go).
+	videoOverGameBind(config)
 	on := true
 	if v, ok := customValue(config.Variables.Custom, bootSfxEnabledKey); ok {
 		on = bootSfxParseBool(v, true)
@@ -925,6 +927,9 @@ func QueueVideoAudio(pcm []byte, volume float64) {
 	if !videoAudioOK {
 		return
 	}
+	// A shared mix under the running game (musicgame.go) keeps the media
+	// output on it, so a video started in the in-game menu plays there too.
+	audioRouteGameMixKeep(videoAudioDev)
 	if volume < 0 {
 		volume = 0
 	}

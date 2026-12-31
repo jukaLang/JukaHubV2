@@ -10,13 +10,14 @@
  *     SDL_RenderPresent    SDL's 2D renderer (RetroArch's sdl2 driver)
  *
  * and, just before the real call, draws one picture over the finished frame:
- * a card JukaHub drew (volume, brightness, low battery, a notification) and
- * wrote to the file named by JUKAHUB_OSD. Nothing else is hooked, so a game
- * whose renderer uses none of these runs exactly as it would without us.
+ * a card JukaHub drew (volume, brightness, low battery, a notification) or the
+ * picture of a video playing over the game (videopip.go), which JukaHub wrote
+ * to the file named by JUKAHUB_OSD. Nothing else is hooked, so a game whose
+ * renderer uses none of these runs exactly as it would without us.
  *
  * Per frame the hook reads two 32-bit numbers from the mapped file; only when
  * they say a new picture is complete does it copy and check the pixels (an
- * FNV-1a sum written with them), and only while a card is showing does it
+ * FNV-1a sum written with them), and only while a picture is showing does it
  * draw: one textured quad in GLES2, or one SDL_RenderCopy. Every piece of GL
  * state it touches is read first and put back after (program, buffers,
  * vertex arrays 0 and 1, texture unit 0, blending, scissor, depth, stencil,
@@ -30,12 +31,15 @@
  *     0   "JKOSD01\0"
  *     8   seq        odd while JukaHub writes, even when complete
  *     12  width      pixels, <= 640
- *     16  height     pixels, <= 160
- *     20  show_ms    how long the card stays (0: until the next one)
- *     24  anchor     0 = top centre
- *     28  design_h   the screen height the card was drawn for (720)
+ *     16  height     pixels, <= 288 (a card is at most 160 high)
+ *     20  show_ms    how long a card stays (0: until the next one)
+ *     24  anchor     0 top centre, 1 top right, 2 bottom right,
+ *                    3 top left, 4 bottom left
+ *     28  design_h   the screen height the picture was drawn for (720)
  *     32  sum        FNV-1a of the pixels
  *     36  seq2       equal to seq once complete
+ *     40  flags      bit 0: a video picture — no fade, and it goes when no new
+ *                    picture arrives for OSD_VIDEO_TTL_MS (the game runs on)
  *     64  pixels     RGBA, straight alpha, top row first
  *
  * Build: cc -shared -fPIC -O2 -fvisibility=hidden -o libjukaosd.so ingame_osd.c -ldl
@@ -57,19 +61,26 @@
 
 #define OSD_HEADER 64
 #define OSD_MAX_W 640
-#define OSD_MAX_H 160
-#define OSD_FILE_SIZE (OSD_HEADER + OSD_MAX_W * OSD_MAX_H * 4)
+#define OSD_MAX_H 288
 #define OSD_FADE_IN_MS 120u
 #define OSD_FADE_OUT_MS 250u
+#define OSD_VIDEO_TTL_MS 900u
+#define OSD_FLAG_VIDEO 1u
+
+/* The marker JukaHub's Go side looks for in the library (videopip.go): this
+ * hook knows the anchors and the video picture mode above. */
+__attribute__((used)) static const char osd_abi_marker[] = "JKOSD02";
 
 /* ── The shared file ───────────────────────────────────────────────────── */
 
 static char *osd_path;
 static int osd_off;
 static const unsigned char *osd_map;
+static size_t osd_map_bytes;
 static unsigned osd_tries;
 static uint32_t osd_seen;
 static uint32_t osd_w, osd_h, osd_show_ms, osd_design_h;
+static uint32_t osd_anchor, osd_flags;
 static uint64_t osd_shown_at;
 static int osd_have;
 static int osd_dirty_gl, osd_dirty_sdl;
@@ -111,7 +122,8 @@ static uint32_t osd_fnv1a(const unsigned char *p, size_t n)
 }
 
 /* osd_mapped maps the file the first time it is there, looking again about
- * every two seconds (at 60 frames a second) until then. */
+ * every two seconds (at 60 frames a second) until then. How much a picture
+ * may hold follows the file's size: a smaller file carries smaller pictures. */
 static int osd_mapped(void)
 {
     if (osd_map != NULL)
@@ -122,25 +134,27 @@ static int osd_mapped(void)
     if (fd < 0)
         return 0;
     struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < (off_t)OSD_FILE_SIZE) {
+    if (fstat(fd, &st) != 0 || st.st_size < (off_t)(OSD_HEADER + 4)) {
         close(fd);
         return 0;
     }
-    void *m = mmap(NULL, OSD_FILE_SIZE, PROT_READ, MAP_SHARED, fd, 0);
+    size_t len = (size_t)st.st_size;
+    void *m = mmap(NULL, len, PROT_READ, MAP_SHARED, fd, 0);
     close(fd);
     if (m == MAP_FAILED)
         return 0;
     if (memcmp(m, "JKOSD01", 8) != 0) {
-        munmap(m, OSD_FILE_SIZE);
+        munmap(m, len);
         osd_off = 1;
         return 0;
     }
     osd_map = (const unsigned char *)m;
+    osd_map_bytes = len;
     return 1;
 }
 
-/* osd_poll takes a newly completed picture and returns the card's opacity
- * now, 0..255 (0: nothing to draw). */
+/* osd_poll takes a newly completed picture and returns its opacity now,
+ * 0..255 (0: nothing to draw). */
 static int osd_poll(void)
 {
     if (!osd_mapped())
@@ -148,10 +162,11 @@ static int osd_poll(void)
     uint32_t seq = osd_rd32(osd_map + 8);
     if (seq != osd_seen && seq != 0 && (seq & 1u) == 0 && seq == osd_rd32(osd_map + 36)) {
         uint32_t w = osd_rd32(osd_map + 12), h = osd_rd32(osd_map + 16);
-        if (w == 0 || h == 0 || w > OSD_MAX_W || h > OSD_MAX_H) {
+        size_t n = (size_t)w * (size_t)h * 4u;
+        if (w == 0 || h == 0 || w > OSD_MAX_W || h > OSD_MAX_H ||
+            n > osd_map_bytes - OSD_HEADER || n > sizeof(osd_pix)) {
             osd_seen = seq;
         } else {
-            size_t n = (size_t)w * h * 4u;
             memcpy(osd_pix, osd_map + OSD_HEADER, n);
             __sync_synchronize();
             if (osd_rd32(osd_map + 8) == seq && osd_fnv1a(osd_pix, n) == osd_rd32(osd_map + 32)) {
@@ -161,6 +176,10 @@ static int osd_poll(void)
                 osd_design_h = osd_rd32(osd_map + 28);
                 if (osd_design_h < 100u)
                     osd_design_h = 720u;
+                osd_anchor = osd_rd32(osd_map + 24);
+                if (osd_anchor > 4u)
+                    osd_anchor = 0u;
+                osd_flags = osd_rd32(osd_map + 40);
                 osd_seen = seq;
                 osd_shown_at = osd_now_ms();
                 osd_have = 1;
@@ -173,6 +192,15 @@ static int osd_poll(void)
     if (!osd_have)
         return 0;
     uint64_t t = osd_now_ms() - osd_shown_at;
+    if (osd_flags & OSD_FLAG_VIDEO) {
+        /* A video picture: full strength at once, and gone when the frames
+         * stop (the video ended, or JukaHub stopped drawing it). */
+        if (t >= OSD_VIDEO_TTL_MS) {
+            osd_have = 0;
+            return 0;
+        }
+        return 255;
+    }
     if (osd_show_ms != 0 && t >= osd_show_ms) {
         osd_have = 0;
         return 0;
@@ -188,8 +216,10 @@ static int osd_poll(void)
     return a == 0 ? 1 : (int)a;
 }
 
-/* osd_rect places the card on a w×h screen: scaled from its design height,
- * kept inside 92 % of the width, near the top, centred. */
+/* osd_rect places the picture on a w×h screen: scaled from its design height,
+ * kept inside 92 % of the width, at the anchor the header names. A card sits
+ * near the top, centred; a video picture sits in its corner with a small
+ * margin. */
 static void osd_rect(int w, int h, float *x, float *y, float *dw, float *dh)
 {
     float scale = (float)h / (float)osd_design_h;
@@ -197,8 +227,34 @@ static void osd_rect(int w, int h, float *x, float *y, float *dw, float *dh)
         scale = (float)w * 0.92f / (float)osd_w;
     *dw = (float)osd_w * scale;
     *dh = (float)osd_h * scale;
-    *x = ((float)w - *dw) / 2.0f;
-    *y = (float)h * 24.0f / 720.0f;
+    float margin = (float)h * 18.0f / 720.0f;
+    float top = (float)h * 24.0f / 720.0f;
+    switch (osd_anchor) {
+    case 1: /* top right */
+        *x = (float)w - *dw - margin;
+        *y = top;
+        break;
+    case 2: /* bottom right */
+        *x = (float)w - *dw - margin;
+        *y = (float)h - *dh - margin;
+        break;
+    case 3: /* top left */
+        *x = margin;
+        *y = top;
+        break;
+    case 4: /* bottom left */
+        *x = margin;
+        *y = (float)h - *dh - margin;
+        break;
+    default: /* top centre */
+        *x = ((float)w - *dw) / 2.0f;
+        *y = top;
+        break;
+    }
+    if (*x < 0.0f)
+        *x = 0.0f;
+    if (*y < 0.0f)
+        *y = 0.0f;
 }
 
 /* ── GLES2 ────────────────────────────────────────────────────────────── */
@@ -276,6 +332,7 @@ static struct {
     void *ctx; /* the context prog and tex belong to */
     int es3;
     GLuint prog, tex;
+    GLsizei tex_w, tex_h;
     GLint u_alpha, u_tex;
     void (*GetIntegerv)(GLenum, GLint *);
     void (*GetBooleanv)(GLenum, GLboolean *);
@@ -300,6 +357,7 @@ static struct {
     void (*Uniform1f)(GLint, GLfloat);
     void (*Uniform1i)(GLint, GLint);
     void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+    void (*TexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
     void (*TexParameteri)(GLenum, GLenum, GLint);
     void (*PixelStorei)(GLenum, GLint);
     void (*GenTextures)(GLsizei, GLuint *);
@@ -356,6 +414,10 @@ static int osd_gl_load(void)
         OSD_GL(AttachShader) || OSD_GL(BindAttribLocation) || OSD_GL(LinkProgram) || OSD_GL(GetProgramiv) ||
         OSD_GL(GetUniformLocation) || OSD_GL(DeleteShader) || OSD_GL(GetString))
         return 0;
+    /* Only a video picture in the same size as the last one needs this: a new
+     * picture of the same size then replaces the pixels alone. Without it the
+     * texture is made again each time, as before. */
+    *(void **)&gl.TexSubImage2D = osd_proc("glTexSubImage2D");
     const char *v = (const char *)gl.GetString(GL_VERSION);
     gl.es3 = v != NULL && strstr(v, "OpenGL ES 3") != NULL;
     if (gl.es3) {
@@ -404,6 +466,7 @@ static int osd_gl_ready(void *ctx)
         return 1;
     gl.ctx = ctx;
     gl.prog = gl.tex = 0;
+    gl.tex_w = gl.tex_h = 0;
     GLuint vs = osd_gl_shader(GL_VERTEX_SHADER, osd_vs);
     GLuint fs = osd_gl_shader(GL_FRAGMENT_SHADER, osd_fs);
     if (vs == 0 || fs == 0) {
@@ -542,7 +605,7 @@ static void osd_gl_restore(const struct osd_gl_state *s)
     gl.ColorMask(s->mask[0], s->mask[1], s->mask[2], s->mask[3]);
 }
 
-/* osd_gl_frame draws the card over the default framebuffer, w×h pixels. */
+/* osd_gl_frame draws the picture over the default framebuffer, w×h pixels. */
 static void osd_gl_frame(void *ctx, int w, int h, int alpha)
 {
     static int loaded;
@@ -570,11 +633,19 @@ static void osd_gl_frame(void *ctx, int w, int h, int alpha)
         gl.BindTexture(GL_TEXTURE_2D, gl.tex);
         if (osd_dirty_gl) {
             gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)osd_w, (GLsizei)osd_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, osd_pix);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            if (gl.TexSubImage2D != NULL && gl.tex_w == (GLsizei)osd_w && gl.tex_h == (GLsizei)osd_h) {
+                /* The same size as the texture in hand (the next frame of a
+                 * video): replace the pixels alone. */
+                gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)osd_w, (GLsizei)osd_h, GL_RGBA, GL_UNSIGNED_BYTE, osd_pix);
+            } else {
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)osd_w, (GLsizei)osd_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, osd_pix);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                gl.tex_w = (GLsizei)osd_w;
+                gl.tex_h = (GLsizei)osd_h;
+            }
             osd_dirty_gl = 0;
         }
         float x, y, dw, dh;

@@ -20,9 +20,11 @@ package main
 // RetroArch takes the screen the player can no longer read it.
 
 import (
+	"context"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -33,6 +35,7 @@ type netplayRowKind uint8
 const (
 	netplayRowHostLAN netplayRowKind = iota
 	netplayRowHostOnline
+	netplayRowHostTunnel
 	netplayRowRoom
 	netplayRowOnlineInfo
 	netplayRowAddress
@@ -120,6 +123,14 @@ func setNetplayEnabled(config *Config, on bool) {
 // the emulator and the core are both resolved before the panel draws a red
 // line instead of failing at launch.
 func netplayReadiness(game libraryGame) (string, bool) {
+	if netplayIsPSP(game.System) {
+		// PSP multiplayer runs in JukaHub's own PPSSPP over the join link,
+		// not RetroArch (netplay_ppsspp.go).
+		if ppssppActiveIni() == "" {
+			return "PSP multiplayer needs JukaHub's PPSSPP — install it from Emulators", false
+		}
+		return "Ready to host · PPSSPP Ad-Hoc over a join link", true
+	}
 	if note := netplaySupportNote(game.System); note != "" {
 		return note, false
 	}
@@ -243,10 +254,12 @@ func netplayRebuildRows(force bool) {
 	rows := []netplayRow{
 		{kind: netplayRowHostLAN, key: "host-lan", label: "Host on this network"},
 		{kind: netplayRowHostOnline, key: "host-online", label: "Host online"},
+		{kind: netplayRowHostTunnel, key: "host-tunnel", label: "Host with a join link"},
 	}
 	rows[0].detail = netplayPlayersNote(game.System) + netplayHostLANDetail()
 	relay := netplayRelayFor(appConfig)
 	rows[1].detail = "Friends anywhere join through the " + relay.Label + " relay — no router setup"
+	rows[2].detail = "Posts the link in Chat when it is up — PSP games too (PPSSPP Ad-Hoc)"
 	// Link cable (Game Boy) or wireless adapter (GBA) rows (netplay_link_ui.go).
 	rows = append(rows, netplayLinkRows()...)
 	rows = append(rows, netplayShareRow(game))
@@ -355,18 +368,31 @@ func netplayOpenInviteSheet(config *Config, row netplayRow) {
 		netplaySetStatus(row.err, true)
 		return
 	}
-	link := netplayInviteLink(row.plan)
+	plan, body := row.plan, "Start the host first, then let your friend open this link from their JukaHub's phone companion "+
+		"(or scan the code), or send it to community Chat so they can press Join game on it there. "+
+		"The room is on your network; the link carries no password."
+	if live, ok := netTunnelHostLivePlan(netplayPanel.game.Path); ok {
+		// The join link a tunnel host opened is live: show the same one the
+		// Share sheet would after the game started (netplay_tunnel.go).
+		plan, body = live, "This game's join link is live now: your friend opens it from their JukaHub "+
+			"(or scans the code), or presses Join game on it in community Chat. The link carries no password."
+	} else if room := netplayHostedRelayFor(netplayPanel.game.Path); room.Relay != "" {
+		// The room is live in RetroArch's public lobby: the relayed link
+		// joins it from anywhere.
+		plan.Session.Host, plan.Session.Port, plan.Session.Relay = room.Host, room.Port, room.Relay
+		plan.Session.Online = true
+		body = "This game's room is live in RetroArch's public lobby: the link below joins it from anywhere, through the relay."
+	}
+	link := netplayInviteLink(plan)
 	tbxOpenSheet(config, tbxSheetSpec{
 		title:    "Share this game",
-		subtitle: row.plan.Session.Game.Label(),
+		subtitle: plan.Session.Game.Label(),
 		icon:     "chat",
-		body: "Start the host first, then let your friend open this link from their JukaHub's phone companion " +
-			"(or scan the code), or send it to community Chat so they can press Join game on it there. " +
-			"The room is on your network; the link carries no password.",
-		qr:      tbxQRModules(link),
-		qrLabel: link,
+		body:     body,
+		qr:       tbxQRModules(link),
+		qrLabel:  link,
 		buttons: []tbxSheetButton{
-			{label: "Send to chat", primary: true, run: func() { netplayShareInviteToChat(row.plan) }},
+			{label: "Send to chat", primary: true, run: func() { netplayShareInviteToChat(plan) }},
 			{label: "Done"},
 		},
 	})
@@ -610,6 +636,8 @@ func netplayActivate(config *Config) {
 		netplayStartHost(config, false)
 	case netplayRowHostOnline:
 		netplayStartHost(config, true)
+	case netplayRowHostTunnel:
+		netplayTunnelHostStart(config)
 	case netplayRowRoom:
 		netplayStartRoom(row, config)
 	case netplayRowOnlineInfo:
@@ -648,6 +676,11 @@ func netplayStartHost(config *Config, online bool) {
 		netplaySetStatus(err.Error(), true)
 		return
 	}
+	if online {
+		// RetroArch announces the room to the lobby; the watcher finds it and
+		// remembers the relayed address that joins from anywhere.
+		go netplayWatchRelayRoom(plan)
+	}
 	title := plan.Session.Game.Label()
 	closeNetplayPanel()
 	if online {
@@ -655,6 +688,24 @@ func netplayStartHost(config *Config, online bool) {
 		return
 	}
 	ShowToast("Hosting "+title+" — others on your Wi-Fi see it in Netplay, or join at "+address, ToastKindInfo)
+}
+
+// netplayCoreInstallTile is the Emulators entry the panel's Install row runs:
+// the console's first mapped RetroArch core. A console whose link play
+// RetroArch cannot carry offers nothing to install.
+func netplayCoreInstallTile(system string) (emuEntry, bool) {
+	if note := netplaySupportNote(system); note != "" {
+		return emuEntry{}, false
+	}
+	cores := netplayCoreCandidates(system)
+	if len(cores) == 0 {
+		return emuEntry{}, false
+	}
+	label := strings.TrimSpace(system)
+	if set, ok := netplayCoreSetFor(system); ok && set.label != "" {
+		label = set.label
+	}
+	return emuEntry{Name: label, Core: strings.TrimSuffix(cores[0], "_libretro")}, true
 }
 
 // netplayPlanForOnlineHost is netplayPlanFor without the LAN address check.
@@ -667,6 +718,59 @@ func netplayPlanForOnlineHost(game libraryGame) (netplayPlan, error) {
 	plan.Session.Host = ""
 	plan.Session.Port = netplayPort()
 	return plan, nil
+}
+
+// netplayRelayRoomWait is how long a host watches the lobby for its own room.
+const netplayRelayRoomWait = 3 * time.Minute
+
+// netplayHostedRelay is the room the lobby named for this host, found by
+// netplayWatchRelayRoom. Main thread reads it; the watcher writes it.
+var netplayHostedRelay struct {
+	mu   sync.Mutex
+	game string
+	room netplayRoom
+}
+
+// netplayHostedRelayFor returns the lobby's room for the hosted game ("" none).
+func netplayHostedRelayFor(gamePath string) netplayRoom {
+	netplayHostedRelay.mu.Lock()
+	defer netplayHostedRelay.mu.Unlock()
+	if netplayHostedRelay.game == gamePath {
+		return netplayHostedRelay.room
+	}
+	return netplayRoom{}
+}
+
+// netplayWatchRelayRoom watches the public lobby for the room this host just
+// started and remembers its relayed address: the relay carries the game, so
+// that address joins from anywhere. RetroArch needs a moment to announce.
+func netplayWatchRelayRoom(plan netplayPlan) {
+	rooms, _, _, _ := netplayOnlineSnapshot()
+	before := make(map[string]bool, len(rooms))
+	for _, r := range rooms {
+		before[r.key()] = true
+	}
+	deadline := time.Now().Add(netplayRelayRoomWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(20 * time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		list, err := netplayFetchLobby(ctx)
+		cancel()
+		if err != nil {
+			continue
+		}
+		if room, ok := netplayRelayHostRoom(list, plan, before); ok {
+			netplayHostedRelay.mu.Lock()
+			netplayHostedRelay.game, netplayHostedRelay.room = plan.Session.Game.Path, room
+			netplayHostedRelay.mu.Unlock()
+			addr := (netplaySession{Host: room.Host, Port: room.Port, Relay: room.Relay}).rememberedAddress()
+			tbxPost(func() {
+				ShowToast("Friends anywhere can join — your room's address is "+addr, ToastKindSuccess)
+			})
+			logInfo("netplay", "hosted room %s is live in the lobby at %s", room.Relay, room.Host)
+			return
+		}
+	}
 }
 
 func netplayStartRoom(row netplayRow, config *Config) {
@@ -693,6 +797,18 @@ func netplayStartRoom(row netplayRow, config *Config) {
 
 func netplayStartJoin(raw string, config *Config) {
 	if netplayInviteIsLink(raw) {
+		if room, err := parseNetplayInvite(raw); err == nil && room.Tunnel != "" {
+			// A join link's room goes through the tunnel's bridges first; a
+			// PSP game starts PPSSPP itself (netplay_tunnel.go).
+			plan, err := netplayTunnelJoinRoom(room, config)
+			if err != nil {
+				netplaySetStatus(err.Error(), true)
+				return
+			}
+			closeNetplayPanel()
+			ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
+			return
+		}
 		plan, err := netplayJoinInvite(raw)
 		if err != nil {
 			netplaySetStatus(err.Error(), true)
@@ -745,6 +861,8 @@ func renderNetplayPanel(renderer *sdl.Renderer, config *Config) {
 	// second so a busy LAN cannot make the panel rebuild every frame.
 	if now := time.Now(); now.Sub(netplayPanel.lastRows) > 500*time.Millisecond {
 		netplayPanel.lastRows = now
+		// The lobby list also refreshes itself while the panel stays open.
+		netplayLobbyAutoRefresh()
 		netplayRebuildRows(false)
 	}
 	font, _ := getCachedFont(config, "small")
@@ -883,6 +1001,8 @@ func renderNetplayPanel(renderer *sdl.Renderer, config *Config) {
 		switch row.kind {
 		case netplayRowHostOnline:
 			hint = hintLine(FooterHint{"Left/Right", "Relay"}, FooterHint{"A", "Host"}, FooterHint{"B", "Close"})
+		case netplayRowHostTunnel:
+			hint = hintLine(FooterHint{"A", "Host"}, FooterHint{"B", "Close"})
 		case netplayRowAddress:
 			hint = hintLine(FooterHint{"A", "Join"}, FooterHint{"X", "Edit address"}, FooterHint{"B", "Close"})
 		case netplayRowOnlineInfo:

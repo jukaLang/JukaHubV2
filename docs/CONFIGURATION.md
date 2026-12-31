@@ -1469,7 +1469,8 @@ over the video, and so do new chat messages (Discord, Juka's answers) as
 
 ### Quiet hours and notifications while playing (`notifQuietHours`, `notifWhilePlaying`)
 
-Settings → General writes both.
+Settings → General writes `notifQuietHours` and `notifWhilePlaying`; the in-game
+menu (Select + L2) turns `chatNotifyInGame` off and on.
 
 - `notifQuietHours`: `""` (off, the default) or `"<from>-<to>"` in whole hours,
   `"22-7"` for 22:00–07:00 (the window may run past midnight). Inside it, toasts
@@ -1480,6 +1481,11 @@ Settings → General writes both.
   game hands the screen back, now counting new unread rows), `"over"` (each
   toast drawn into RetroArch and PPSSPP games by In-game indicators; the
   summary still comes when they are off) or `"bell"` (nothing shown).
+- `chatNotifyInGame`: `"true"` (the default) or `"false"`; a new Chat
+  message is drawn over RetroArch and PPSSPP games as it arrives, even with
+  In-game indicators off (the launch hook is loaded either way). The in-game
+  menu (Select + L2) **Chat messages in game** row turns it off and on;
+  "Notifications while playing: Only in the bell" holds it too.
 
 The notification centre keeps its unread rows, warnings, errors and rows with an
 action in `notifications.json` in the data folder (at most 50 rows; a file over
@@ -1492,10 +1498,29 @@ emulators → In-game indicators) puts JukaHub's `bin/libjukaosd.so` in
 `LD_PRELOAD` (with `JUKAHUB_OSD` naming its file in `/tmp`) for RetroArch and
 PPSSPP games the library starts, on a handheld only. The hook draws volume,
 brightness, low-battery and (with `notifWhilePlaying` `"over"`) notification
-cards over the game's frames. Even with the switch off, the hook draws a large
-launch hint over each RetroArch or PPSSPP game for 8 seconds: **Hold Select +
+cards over the game's frames (and new Chat messages while `chatNotifyInGame` is
+on, even with the switch off). Even when In-game indicators is off, the hook
+draws a large launch hint over each RetroArch or PPSSPP game for 8 seconds: **Hold Select +
 L2** opens the JukaHub menu and **Press Select + R2** opens JukaHub AI. Without
 the library the switch says it comes with the next package.
+
+### Video over games (`videoOverGame`)
+
+`videoOverGame` (`"true"` / `"false"`; missing is on; the in-game menu's **Video over
+games** row) lets a video started from the in-game menu's **Video overlay** stay
+over RetroArch and PPSSPP games started with the hook library that draws the
+video picture (`bin/libjukaosd.so` with the `JKOSD02` marker): when the menu
+closes, the game runs on and the video keeps playing in the game's own corner,
+about 11 frames a second written to the hook's file in `/tmp` (the hook hides
+the picture by itself when JukaHub stops writing it). The same launch keeps
+the shared sound mix open (musicgame.go) and keeps the video's output on it (the
+output music plays through), so the video is heard under the game; a music
+track playing at the launch or started in the menu shares the same mix. Off,
+a video closes when the menu closes and the launch plans no shared mix for it.
+A game that does not share its sound card (a Bluetooth headset, a firmware
+that routes its own sound, the hook library missing or older) shows the picture
+without sound under the game; the video row says so when it starts. The switch
+applies from the next game the library starts.
 
 ### Glass and screen vision (`glassStyle`, `jukaSeesScreen`)
 

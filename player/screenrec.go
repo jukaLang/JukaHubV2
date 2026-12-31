@@ -20,8 +20,10 @@ package main
 // only when both were ignored. ffmpeg's -t caps a recording at
 // screenRecMaxLen even if JukaHub is gone.
 //
-// Video only: the emulators write straight to the ALSA device and the stock
-// kernels have no loopback to read the game's sound back from.
+// Video only by default: the emulators write straight to the ALSA device and
+// the stock kernels have no loopback to read the game's sound back from. The
+// optional three-second countdown and the handheld's own microphone as a
+// second track are Settings switches in screenrec_countdown.go.
 //
 // Guard rails, checked every few seconds: the card running out of room, the
 // battery about to give out (before lowbattery.go suspends), the maximum
@@ -117,6 +119,10 @@ type screenRecSession struct {
 	gamePath string
 	stopReq  chan string
 	done     chan struct{}
+	// audio is the arecord helper feeding the microphone pipe (pipe:3) and
+	// audioDone closes when it has been reaped (screenrec_countdown.go).
+	audio    *exec.Cmd
+	audioDone chan struct{}
 }
 
 // screenRec is the recorder's state. mu guards everything in it; the main
@@ -137,6 +143,11 @@ var screenRec struct {
 	gamePath  string
 	// note is the in-game menu row's second line after a stop ("Saved …").
 	note string
+	// pendingStop / pendingTitle / pendingGamePath: the countdown's wait
+	// (screenrec_countdown.go). Closing pendingStop cancels the start.
+	pendingStop     chan struct{}
+	pendingTitle    string
+	pendingGamePath string
 }
 
 // screenRecSince is when the running recording started (UnixNano), 0 when
@@ -165,14 +176,23 @@ func screenRecCurrentPath() string {
 
 // ── ffmpeg ────────────────────────────────────────────────────────────────
 
-// screenRecArgs is the recording command: the framebuffer at screenRecFPS,
+// screenRecArgsFor is the recording command: the framebuffer at screenRecFPS,
 // turned deg degrees, scaled down to screenRecWidth when it is wider, MPEG-4
-// into a fragmented MP4 at out, for at most screenRecMaxLen. There is no
+// into a fragmented MP4 at out, for at most screenRecMaxLen. With the
+// microphone on, arecord's raw PCM arrives on pipe:3 and is encoded as AAC
+// beside the video; otherwise the clip stays video only. There is no
 // -nostdin: "q" on stdin is the clean stop.
-func screenRecArgs(device, out string, deg, fbW, fbH int) []string {
+func screenRecArgsFor(device, out string, deg, fbW, fbH int, withMic bool) []string {
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostats",
-		"-f", "fbdev", "-framerate", strconv.Itoa(screenRecFPS), "-i", device,
-		"-t", strconv.Itoa(int(screenRecMaxLen / time.Second)), "-an"}
+		"-f", "fbdev", "-framerate", strconv.Itoa(screenRecFPS), "-i", device}
+	if withMic {
+		args = append(args,
+			"-f", "s16le", "-ar", strconv.Itoa(screenRecMicRate), "-ac", strconv.Itoa(screenRecMicChannels), "-i", "pipe:3")
+	}
+	args = append(args, "-t", strconv.Itoa(int(screenRecMaxLen / time.Second)))
+	if !withMic {
+		args = append(args, "-an")
+	}
 	var filters []string
 	outW := fbW
 	switch deg {
@@ -191,9 +211,13 @@ func screenRecArgs(device, out string, deg, fbW, fbH int) []string {
 	if len(filters) > 0 {
 		args = append(args, "-vf", strings.Join(filters, ","))
 	}
-	return append(args,
+	args = append(args,
 		"-c:v", "mpeg4", "-q:v", strconv.Itoa(screenRecQ), "-g", strconv.Itoa(screenRecGOP),
-		"-threads", "1", "-pix_fmt", "yuv420p",
+		"-threads", "1", "-pix_fmt", "yuv420p")
+	if withMic {
+		args = append(args, "-c:a", "aac")
+	}
+	return append(args,
 		"-movflags", "+frag_keyframe+empty_moov",
 		"-f", "mp4", "-y", out)
 }
@@ -328,10 +352,12 @@ func screenRecPreflight(config *Config) (string, string, error) {
 	return ffmpeg, dir, nil
 }
 
-// screenRecStart starts a recording. title names the file ("" until a game
-// starts); gamePath ties it to that game's launch. It returns the file.
-// Main thread.
-func screenRecStart(config *Config, title, gamePath string) (string, error) {
+// screenRecStartNow starts a recording. title names the file ("" until a game
+// starts); gamePath ties it to that game's launch. It returns the file. Any
+// countdown that was waiting yields: game recordings start at once
+// (screenrec_countdown.go). Main thread.
+func screenRecStartNow(config *Config, title, gamePath string) (string, error) {
+	screenRecCancelCountdown()
 	ffmpeg, dir, err := screenRecPreflight(config)
 	if err != nil {
 		return "", err
@@ -359,8 +385,15 @@ func screenRecStart(config *Config, title, gamePath string) (string, error) {
 		return "", fmt.Errorf("cannot write to %s — is the card read-only?", dir)
 	}
 	probe.Close()
-	cmd := hiddenCommand(ffmpeg, screenRecArgs(castFBDevice, path, deg, geom.W, geom.H)...)
+	// The microphone helper starts before ffmpeg so the pipe is readable as
+	// pipe:3 from the first frame; a failed start is a toast and the clip
+	// goes on video only (screenRecTryMic).
+	audioCmd, audioRead, audioDone, hasAudio := screenRecTryMic(config)
+	cmd := hiddenCommand(ffmpeg, screenRecArgsFor(castFBDevice, path, deg, geom.W, geom.H, hasAudio)...)
 	screenRecConfigure(cmd)
+	if hasAudio {
+		cmd.ExtraFiles = []*os.File{audioRead}
+	}
 	if lib := filepath.Join(filepath.Dir(filepath.Dir(ffmpeg)), "lib"); strings.Contains(ffmpeg, "ScreencapTK") && dirExists(lib) {
 		// CrossMix's ffmpeg, with the libraries beside it.
 		cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+lib+":"+os.Getenv("LD_LIBRARY_PATH"))
@@ -370,16 +403,23 @@ func screenRecStart(config *Config, title, gamePath string) (string, error) {
 	cmd.Stderr = tail
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		screenRecAbortAudio(audioCmd, audioRead, audioDone)
 		_ = os.Remove(path)
 		return "", err
 	}
 	if err := cmd.Start(); err != nil {
+		screenRecAbortAudio(audioCmd, audioRead, audioDone)
 		_ = os.Remove(path)
 		return "", fmt.Errorf("ffmpeg did not start: %w", err)
 	}
+	if hasAudio {
+		// Reap arecord when it ends and release stopAudio's wait.
+		go func() { _ = audioCmd.Wait(); close(audioDone) }()
+	}
 	screenRecLower(cmd)
 	s := &screenRecSession{cmd: cmd, stdin: stdin, tail: tail, dir: dir, path: path, stamp: stamp,
-		named: title, gamePath: gamePath, stopReq: make(chan string, 1), done: make(chan struct{})}
+		named: title, gamePath: gamePath, stopReq: make(chan string, 1), done: make(chan struct{}),
+		audio: audioCmd, audioDone: audioDone}
 	screenRec.mu.Lock()
 	screenRec.cur, screenRec.stopping = s, false
 	screenRec.title = title
@@ -388,14 +428,42 @@ func screenRecStart(config *Config, title, gamePath string) (string, error) {
 	// the same lock, so it can never zero this one's clock.
 	screenRecSince.Store(stamp.UnixNano())
 	screenRec.mu.Unlock()
-	logInfo("screenrec", "recording %dx%d at %d bits, turned %d°, to %s with %s", geom.W, geom.H, geom.BPP, deg, path, ffmpeg)
+	logInfo("screenrec", "recording %dx%d at %d bits, turned %d°, to %s with %s%s", geom.W, geom.H, geom.BPP, deg, path, ffmpeg, screenRecAudioLog(hasAudio))
 	go s.run()
 	return path, nil
 }
 
+// screenRecAudioLog is the log line's microphone note.
+func screenRecAudioLog(withMic bool) string {
+	if withMic {
+		return " with microphone"
+	}
+	return ""
+}
+
+// screenRecCancelCountdown cancels a waiting countdown, if one is up, so a
+// real start is never refused by one. Main thread. It reports whether a
+// countdown was cancelled.
+func screenRecCancelCountdown() bool {
+	screenRec.mu.Lock()
+	stop := screenRec.pendingStop
+	screenRec.pendingStop = nil
+	screenRec.pendingTitle, screenRec.pendingGamePath = "", ""
+	screenRec.mu.Unlock()
+	if stop == nil {
+		return false
+	}
+	close(stop)
+	screenRecPending.Store(false)
+	screenRecCountdownUntil.Store(0)
+	return true
+}
+
 // screenRecStop asks the running recording to stop; why goes in the log.
-// Any goroutine; it never waits. false: nothing was recording.
+// A countdown that is still waiting is cancelled without making a file.
+// Any goroutine; it never waits. false: nothing was recording or waiting.
 func screenRecStop(why string) bool {
+	cancelled := screenRecCancelCountdown()
 	screenRec.mu.Lock()
 	s := screenRec.cur
 	if s != nil {
@@ -403,7 +471,7 @@ func screenRecStop(why string) bool {
 	}
 	screenRec.mu.Unlock()
 	if s == nil {
-		return false
+		return cancelled
 	}
 	select {
 	case s.stopReq <- why:
@@ -439,6 +507,9 @@ func (s *screenRecSession) run() {
 			}
 		}
 	}
+	// ffmpeg has closed the pipe by now; the microphone helper stops after
+	// it, on the way out (screenrec_countdown.go).
+	s.stopAudio()
 	s.finish(why, werr)
 }
 
@@ -603,7 +674,7 @@ func screenRecGameStarted(game libraryGame) {
 	if !armed {
 		return
 	}
-	if _, err := screenRecStart(appConfig, title, game.Path); err != nil {
+	if _, err := screenRecStartNow(appConfig, title, game.Path); err != nil {
 		logWarn("screenrec", "could not record %s: %v", title, err)
 		ShowToast("Could not record "+title+": "+firstLine(err.Error()), ToastKindWarning)
 	}
@@ -639,7 +710,7 @@ func screenRecPageRow(game libraryGame) (string, string, bool) {
 	if screenRecActive() {
 		return "Stop recording", "Saves the clip to Recordings", true
 	}
-	return "Record this game", "Starts it and records the screen until it closes · video only", true
+	return "Record this game", "Starts it and records the screen until it closes · " + screenRecAudioNote(appConfig), true
 }
 
 // screenRecPageOpen arms the recording for the game's launch and starts the
@@ -683,7 +754,9 @@ func screenRecQSToggles(toggles []qsToggle) []qsToggle {
 }
 
 // screenRecQSApply is the switch: on starts recording (a game started
-// meanwhile is recorded too), off stops and saves.
+// meanwhile is recorded too), off stops and saves. With the countdown switch
+// on, JukaHub's own screens wait three seconds and the REC pill counts down;
+// a Stop in that window cancels without making a file (screenrec_countdown.go).
 func screenRecQSApply(want bool) error {
 	if !want {
 		if screenRecStop("Quick Settings") {
@@ -694,7 +767,13 @@ func screenRecQSApply(want bool) error {
 	screenRec.mu.Lock()
 	title := screenRec.gameTitle
 	screenRec.mu.Unlock()
-	path, err := screenRecStart(appConfig, title, "")
+	if screenRecCountdownEnabled(appConfig) {
+		if err := screenRecBeginCountdown(appConfig, title, ""); err != nil {
+			return err
+		}
+		return nil
+	}
+	path, err := screenRecStartNow(appConfig, title, "")
 	if err != nil {
 		return err
 	}
@@ -718,7 +797,7 @@ func screenRecMenuLabel() (string, string) {
 	if note != "" {
 		return "Record screen", note
 	}
-	return "Record screen", "Until you stop it here or the game ends · video only"
+	return "Record screen", "Until you stop it here or the game ends · " + screenRecAudioNote(appConfig)
 }
 
 // screenRecMenuPress is A on the row: a recording stops (the menu stays,
@@ -736,7 +815,7 @@ func screenRecMenuPress(config *Config) {
 	if title == "" {
 		title = gaOverlay.title
 	}
-	if _, err := screenRecStart(config, title, gamePath); err != nil {
+	if _, err := screenRecStartNow(config, title, gamePath); err != nil {
 		PlayErrorSound()
 		screenRec.mu.Lock()
 		screenRec.note = "Cannot record: " + firstLine(err.Error())
@@ -760,17 +839,20 @@ func screenRecClock(d time.Duration) string {
 
 // screenRecPillText keeps the pill's words for one second. Render thread.
 var screenRecPillText struct {
-	sec  int
-	text string
+	sec      int
+	counting bool
+	text     string
 }
 
 // screenRecDrawIndicator draws a small "REC m:ss" pill at the top of the
 // screen while a recording runs, beside Screen Share's LIVE pill when that is
-// up. It is drawn on every frame and so goes with the recording; not on a
-// frame a screenshot is about to save.
+// up; while the countdown waits it counts down instead (screenrec_countdown.go).
+// It is drawn on every frame and so goes with the recording; not on a frame a
+// screenshot is about to save.
 func screenRecDrawIndicator(renderer *sdl.Renderer) {
 	since := screenRecSince.Load()
-	if renderer == nil || since == 0 || shotModeOn() || screenshotRequested {
+	counting := screenRecCountdownActive()
+	if renderer == nil || (since == 0 && !counting) || shotModeOn() || screenshotRequested {
 		return
 	}
 	font := loadHomeFonts().Small
@@ -778,9 +860,17 @@ func screenRecDrawIndicator(renderer *sdl.Renderer) {
 		return
 	}
 	sec := int(time.Since(time.Unix(0, since)) / time.Second)
-	if screenRecPillText.text == "" || screenRecPillText.sec != sec {
+	if counting {
+		sec = screenRecCountdownRemainingSeconds()
+	}
+	if screenRecPillText.text == "" || screenRecPillText.sec != sec || screenRecPillText.counting != counting {
 		screenRecPillText.sec = sec
-		screenRecPillText.text = "REC " + screenRecClock(time.Duration(sec)*time.Second)
+		screenRecPillText.counting = counting
+		if counting {
+			screenRecPillText.text = "REC " + strconv.Itoa(sec)
+		} else {
+			screenRecPillText.text = "REC " + screenRecClock(time.Duration(sec)*time.Second)
+		}
 	}
 	label := screenRecPillText.text
 	tw, th := measureText(font, label)

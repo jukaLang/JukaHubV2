@@ -35,6 +35,9 @@ package main
 //   - Battery: at 15, 10 and 5 % and every percent under 5, while it drains.
 //   - Notifications, with Settings → General → Notifications while playing
 //     set to "Over the game" (notifications_actions.go): each toast, 3 s.
+//   - Chat messages, while "Chat messages in game" is on (the default;
+//     chatnotify.go, turned off and on in the Select + L2 menu): each new
+//     message as it arrives, 3 s, even with In-game indicators off.
 //
 // The in-game menu's Performance row (gmPerf, below) is the other half of the
 // task: the CPU profile of the game that is running, changed while it runs and
@@ -117,7 +120,7 @@ func ingameHUDSettingsRow() setRow {
 			if ingameHUDEnabled(c) {
 				return "Volume, brightness, low battery and notifications over RetroArch and PPSSPP games"
 			}
-			return "Off: only the Select + L2 / R2 launch hint is drawn"
+			return "Off: only the Select + L2 / R2 launch hint and Chat messages are drawn"
 		},
 		Visible: func(*Config) bool { return gameAssistSupported() },
 		Get:     ingameHUDEnabled,
@@ -165,11 +168,23 @@ var ingameHUD struct {
 	busyUntil time.Time
 	// gamePath is the running library game, for the Performance row.
 	gamePath string
+	// pip: the hook draws a video picture (videopip.go). pipAt/pipLast are
+	// the last published picture's time and frame, pipSeq that frame's
+	// number; pipRaw/pipImg are the scratch buffers ingameHUDPipTick uses.
+	pip     bool
+	pipAt   time.Time
+	pipLast time.Time
+	pipSeq  uint64
+	pipRaw  []byte
+	pipImg  *image.RGBA
 }
 
 // ingameHUDPrepareLaunch is launchLibraryGame's line, last before the start
 // (after the child's environment is settled): the hook and its file.
 func ingameHUDPrepareLaunch(launcher, system string, cmd *exec.Cmd) {
+	// The launch's sound plan (built before this, in screenChildGroupConfigure)
+	// has read the arm (videopip.go): it is done.
+	defer ingameHUDDisarmVideoOverGame()
 	// The hook is also loaded when In-game indicators is off, so the short
 	// launch hint (Select + L2 / Select + R2, CPU and free RAM) reaches every
 	// supported game. hudOn still decides whether the other cards are drawn.
@@ -187,7 +202,7 @@ func ingameHUDPrepareLaunch(launcher, system string, cmd *exec.Cmd) {
 		logWarn("ingamehud", "no indicators for this game: %v", err)
 		return
 	}
-	if err := f.Truncate(ingameHUDHeader + ingameHUDMaxW*ingameHUDMaxH*4); err != nil {
+	if err := f.Truncate(ingameHUDHeader + ingameHUDMaxW*ingameHUDFileMaxH*4); err != nil {
 		f.Close()
 		logWarn("ingamehud", "no indicators for this game: %v", err)
 		return
@@ -200,6 +215,8 @@ func ingameHUDPrepareLaunch(launcher, system string, cmd *exec.Cmd) {
 	}
 	ingameHUD.file, ingameHUD.path, ingameHUD.seq = f, path, 0
 	ingameHUD.pending, ingameHUD.active = true, false
+	ingameHUD.pip = ingameHUDLibPipCapable()
+	ingameHUD.pipAt, ingameHUD.pipLast, ingameHUD.pipSeq = time.Time{}, time.Time{}, 0
 	ingameHUD.hudOn = ingameHUDEnabled(appConfig)
 	ingameHUD.mu.Lock()
 	ingameHUD.toasts = nil
@@ -225,6 +242,9 @@ func ingameHUDEnd() {
 	}
 	ingameHUD.file, ingameHUD.path = nil, ""
 	ingameHUD.pending, ingameHUD.active, ingameHUD.hudOn = false, false, false
+	ingameHUD.pip = false
+	ingameHUD.pipAt, ingameHUD.pipLast, ingameHUD.pipSeq = time.Time{}, time.Time{}, 0
+	ingameHUD.pipRaw, ingameHUD.pipImg = nil, nil
 	ingameHUD.mu.Lock()
 	ingameHUD.toasts = nil
 	ingameHUD.mu.Unlock()
@@ -279,18 +299,29 @@ type ingameHUDNote struct {
 	kind       ToastKind
 	showMS     int
 	launchHint bool
+	chat       bool // a Chat message: shown while chatNotifyInGame is on
 }
 
-// ingameHUDToast queues a notification for the game's screen. Any goroutine.
-func ingameHUDToast(msg string, kind ToastKind) {
+// ingameHUDToast queues a notification for the game's screen. chat marks a
+// Chat message, which is drawn even with In-game indicators off as long as
+// "Chat messages in game" is on. Any goroutine.
+func ingameHUDToast(msg string, kind ToastKind, chat bool) {
 	if msg = strings.TrimSpace(msg); msg == "" {
 		return
 	}
 	ingameHUD.mu.Lock()
 	if len(ingameHUD.toasts) < 4 {
-		ingameHUD.toasts = append(ingameHUD.toasts, ingameHUDNote{msg: msg, kind: kind})
+		ingameHUD.toasts = append(ingameHUD.toasts, ingameHUDNote{msg: msg, kind: kind, chat: chat})
 	}
 	ingameHUD.mu.Unlock()
+}
+
+// ingameHUDNoteShown reports whether a queued note has a card when In-game
+// indicators is off: the launch hint always, and a Chat message too (the
+// caller drops it when "Chat messages in game" is off). With In-game
+// indicators on every note shows. Pure.
+func ingameHUDNoteShown(hudOn bool, n ingameHUDNote) bool {
+	return hudOn || n.launchHint || n.chat
 }
 
 // ingameHUDLevels are the volume and the brightness as last read, without
@@ -367,9 +398,20 @@ func ingameHUDTick(config *Config) {
 	}
 	ingameHUD.mu.Lock()
 	var note ingameHUDNote
-	if len(ingameHUD.toasts) > 0 && (ingameHUD.hudOn || ingameHUD.toasts[0].launchHint) {
-		note = ingameHUD.toasts[0]
+	for len(ingameHUD.toasts) > 0 {
+		head := ingameHUD.toasts[0]
 		ingameHUD.toasts = ingameHUD.toasts[1:]
+		// A Chat message turned off in the in-game menu while it waited is
+		// dropped, and so is a toast with In-game indicators off (it had no
+		// card to draw on).
+		if head.chat && !chatNotifyInGame.Load() {
+			continue
+		}
+		if !ingameHUDNoteShown(ingameHUD.hudOn, head) {
+			continue
+		}
+		note = head
+		break
 	}
 	ingameHUD.mu.Unlock()
 	if note.msg != "" {
@@ -738,12 +780,20 @@ func ingameHUDPublish(img *image.RGBA, showMS uint32) bool {
 // ingameHUDPublishDesign is ingameHUDPublish with the design height written in
 // the header: the hook scales the card from that height to the game screen's.
 func ingameHUDPublishDesign(img *image.RGBA, showMS, designH uint32) bool {
+	return ingameHUDPublishFrame(img, showMS, designH, 0, 0)
+}
+
+// ingameHUDPublishFrame writes a picture to the hook's file with the anchor
+// and flags its header carries (see ingame_osd.c): anchor 0 is the top-centre
+// card, 2 the bottom-right video picture (videopip.go); flags bit 0 marks a
+// video picture.
+func ingameHUDPublishFrame(img *image.RGBA, showMS, designH, anchor, flags uint32) bool {
 	f := ingameHUD.file
 	if f == nil || img == nil {
 		return false
 	}
 	w, h := img.Rect.Dx(), img.Rect.Dy()
-	if w <= 0 || h <= 0 || w > ingameHUDMaxW || h > ingameHUDMaxH || len(img.Pix) < w*h*4 {
+	if w <= 0 || h <= 0 || w > ingameHUDMaxW || h > ingameHUDFileMaxH || len(img.Pix) < w*h*4 {
 		return false
 	}
 	pix := img.Pix[:w*h*4]
@@ -762,10 +812,11 @@ func ingameHUDPublishDesign(img *image.RGBA, showMS, designH uint32) bool {
 	binary.LittleEndian.PutUint32(hdr[12:], uint32(w))
 	binary.LittleEndian.PutUint32(hdr[16:], uint32(h))
 	binary.LittleEndian.PutUint32(hdr[20:], showMS)
-	binary.LittleEndian.PutUint32(hdr[24:], 0) // anchor: top centre
+	binary.LittleEndian.PutUint32(hdr[24:], anchor)
 	binary.LittleEndian.PutUint32(hdr[28:], designH)
 	binary.LittleEndian.PutUint32(hdr[32:], ingameHUDSum(pix))
 	binary.LittleEndian.PutUint32(hdr[36:], done)
+	binary.LittleEndian.PutUint32(hdr[40:], flags)
 	if _, err := f.WriteAt(hdr, 0); err != nil {
 		return false
 	}

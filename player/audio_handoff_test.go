@@ -252,6 +252,49 @@ func TestGameMixKeepsVoiceAndMusicOutputs(t *testing.T) {
 	outAudio.mu.Unlock()
 }
 
+// An overlay closing over the shared mix (the game keeps playing on it and a
+// Chat call's speaker is still on it) is not the game taking the sound card:
+// the mix stays open and the call's speaker output stays on it.
+func TestOverlayCloseKeepsSharedMixAndVoice(t *testing.T) {
+	oldDev := chatVoiceSpeakerDev.Load()
+	voice := sdl.AudioDeviceID(outVirtualBase + 8)
+	chatVoiceSpeakerDev.Store(uint32(voice))
+	defer chatVoiceSpeakerDev.Store(oldDev)
+	outAudio.mu.Lock()
+	oldSuspended, oldMixDev, oldGameMix := outAudio.suspended, outAudio.mixDev, outAudio.gameMix
+	oldKeeps, oldGain := outAudio.gameKeeps, outAudio.gameGain
+	outAudio.suspended, outAudio.mixDev, outAudio.gameMix, outAudio.gameGain = true, 1, "jhgameout", 1
+	outAudio.gameKeeps = map[sdl.AudioDeviceID]bool{voice: true}
+	outAudio.mu.Unlock()
+	defer func() {
+		outAudio.mu.Lock()
+		outAudio.suspended, outAudio.mixDev, outAudio.gameMix = oldSuspended, oldMixDev, oldGameMix
+		outAudio.gameKeeps, outAudio.gameGain = oldKeeps, oldGain
+		outAudio.mu.Unlock()
+	}()
+	musicGame.mu.Lock()
+	oldPlan, oldLive := musicGame.plan, musicGame.live
+	musicGame.plan = nil
+	musicGame.mu.Unlock()
+	defer func() {
+		musicGame.mu.Lock()
+		musicGame.plan, musicGame.live = oldPlan, oldLive
+		musicGame.mu.Unlock()
+	}()
+
+	musicGameAtRelease(false)
+	if !audioRouteGameMixActive() {
+		t.Fatal("the shared mix closed when the overlay ended")
+	}
+	outAudio.mu.Lock()
+	kept := outAudio.gameKeeps[voice]
+	suspended, mix := outAudio.suspended, outAudio.gameMix
+	outAudio.mu.Unlock()
+	if !kept || !suspended || mix != "jhgameout" {
+		t.Fatalf("overlay close changed the shared mix: kept=%v suspended=%v mix=%q", kept, suspended, mix)
+	}
+}
+
 // A call's speaker output is published while its playback is open so a game
 // launch can keep it on the shared mix, and cleared when it closes.
 func TestVoiceSpeakerDevicePublished(t *testing.T) {

@@ -253,6 +253,9 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 		// A script-built button whose click handler asked for another page
 		// (webclick.go).
 		brwTakeClickNav(config, element)
+		// A page the reader cannot draw hands itself to the WPE browser
+		// (brw_auto_wpe.go), the way a YouTube landing is taken.
+		brwTakeAutoWPE(config, element)
 		brwRestoreReturn(config)
 	}
 
@@ -1407,6 +1410,23 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 			if brwQueueLanding(variable, pageURL, back, recordHistory, id, page.FinalURL) {
 				return false
 			}
+			// A page that needs a full browser queues the WPE hand-off the way
+			// a YouTube landing is queued (brw_auto_wpe.go): a wall or
+			// Telegram card hands the page over, a script-only app shell the
+			// fetch marked does the same without a card.
+			if page.ScriptShell && page.Fail == nil {
+				handoff := page.FinalURL
+				if handoff == "" {
+					handoff = pageURL
+				}
+				brwQueueAutoWPEAddress(variable, id, handoff)
+			} else if f := page.Fail; f != nil && brwAutoWPENeeded(f.Kind) {
+				handoff := f.URL
+				if handoff == "" {
+					handoff = pageURL
+				}
+				brwQueueAutoWPEAddress(variable, id, handoff)
+			}
 			// Remember the page for Back/Forward before publishing it: the next
 			// visit to the same address is then a map lookup instead of a download.
 			if !post {
@@ -1763,6 +1783,12 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// document; put them back from the server markup before reading the page.
 	source = youtubeReaderInject(source, html, pageURL)
 	title, pageText := extractTextBrowserHTML(source)
+	if challenge == "" && brwScriptShellPage(source, pageText) {
+		// A script-only app shell the script pass could not fill: the loader
+		// hands this page to the WPE browser (brw_auto_wpe.go) instead of
+		// drawing a near-empty page.
+		return browserPage{Text: "Opening this page in the WPE browser…", FinalURL: pageURL.String(), ScriptShell: true}
+	}
 	if challenge != "" {
 		// A check whose response has nothing to read (scripts only, or a body
 		// that transpires to no text) gets the card, with its ways out: the

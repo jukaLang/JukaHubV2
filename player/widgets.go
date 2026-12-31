@@ -639,6 +639,8 @@ func widgetsTick(config *Config) {
 	chargerToastTick(percent, cableIn)
 	// One toast with the time left after a low-battery wake (wakebattery.go).
 	wakeBatteryTick(percent, cableIn)
+	// One bedtime toast at the chosen hour (winddown.go).
+	bedtimeReminderTick(config)
 	// And the battery history graph (battgraph.go).
 	battGraphNote(percent, cableIn)
 	if batterySaverEnabled(config) {

@@ -48,7 +48,10 @@ package main
 // headset is not shared: BlueALSA takes one client per PCM (audioroute.go),
 // so the music pauses there, and says why.
 //
-// A launch with no music playing is untouched: no plan, no files, no env.
+// A launch with no music playing and no voice call is untouched: no plan, no
+// files, no env — except two cases: Audio channels downmixes every game
+// (audiochannels.go), and "Video over games" keeps the shared mix ready for
+// a video started in the in-game menu (videopip.go; musicGamePlan.videoReady).
 
 import (
 	"fmt"
@@ -115,6 +118,11 @@ type musicGamePlan struct {
 	// music that played stays paused for musicWhy.
 	chanOnly bool
 	musicWhy string
+	// videoReady marks a plan made for a video over the game (videopip.go):
+	// the shared mix opens even when no music or call plays, with the media
+	// output kept on it, so a video started in the in-game menu is heard
+	// under the game.
+	videoReady bool
 }
 
 var musicGame struct {
@@ -243,11 +251,14 @@ func musicGamePlanNow() *musicGamePlan {
 		playing := music.playing && !music.paused
 		music.mu.Unlock()
 		voice := chatVoiceSpeakerDevice() != 0
+		// A launch whose hook draws video pictures keeps the shared sound mix
+		// ready for a video started in the in-game menu (videopip.go).
+		video := ingameHUDVideoArmed()
 		switch {
-		case !playing && !voice:
-			// No music and no voice call: the launch stays untouched —
-			// unless Audio channels downmixes every game (audiochannels.go;
-			// nil in Stereo).
+		case !playing && !voice && !video:
+			// No music, no voice call and no video over the game: the launch
+			// stays untouched — unless Audio channels downmixes every game
+			// (audiochannels.go; nil in Stereo).
 			if p = audioChannelsPlanBuild(""); p == nil {
 				return nil
 			}
@@ -255,14 +266,30 @@ func musicGamePlanNow() *musicGamePlan {
 			// A connected voice call keeps its speaker under the game even
 			// when no music plays; music keeps its own setting.
 			p = musicGamePlanBuild(true)
+		case video && !playing:
+			// Nothing plays: the mix waits for the video, at the output's own
+			// level (the video feeds the decoder's output, as a call does).
+			p = musicGamePlanBuild(true)
+			if p.why != "" && !p.canMix {
+				// No shared mix: the downmix still applies.
+				if c := audioChannelsPlanBuild(p.why); c != nil {
+					p = c
+				}
+			}
 		default:
-			p = musicGamePlanBuild(voice)
+			// With a video over the game the mix is needed even when "Keep
+			// music playing in games" is off (the music stays paused); the
+			// music's own level still applies whenever the music stays.
+			p = musicGamePlanBuild(voice || (video && !musicGameSettingsNow().keep))
 			if p.why != "" && !p.canMix {
 				// The music cannot stay; the downmix still applies.
 				if c := audioChannelsPlanBuild(p.why); c != nil {
 					p = c
 				}
 			}
+		}
+		if video && p != nil && p.canMix {
+			p.videoReady = true
 		}
 	}
 	musicGame.mu.Lock()
@@ -512,10 +539,18 @@ func musicGameHold() bool {
 	return true
 }
 
+// musicGameVideoPrepared reports whether the launch's shared mix was kept
+// ready for a video over the game (musicGamePlan.videoReady) and can open.
+// Pure.
+func musicGameVideoPrepared(p *musicGamePlan, applied bool, now time.Time) bool {
+	return p != nil && p.videoReady && p.canMix && applied && now.Sub(p.at) <= musicGamePlanTTL
+}
+
 // musicGameAtRelease is the hand-off (audioRouteReleaseForChild, outRouteMu
 // held, every other output closed): music that played (held, paused by
-// musicGameHold) and a connected voice call's speaker move onto the shared
-// PCM and keep playing under the game; music that cannot stay pauses.
+// musicGameHold), a connected voice call's speaker and the media output a
+// video over the game uses move onto the shared PCM and keep playing under
+// the game; music that cannot stay pauses.
 func musicGameAtRelease(held bool) {
 	musicGame.mu.Lock()
 	p := musicGame.plan
@@ -523,7 +558,13 @@ func musicGameAtRelease(held bool) {
 	applied := p != nil && p.applied
 	musicGame.mu.Unlock()
 	voice := chatVoiceSpeakerDevice()
-	if !held && voice == 0 {
+	if !held && audioRouteGameMixActive() {
+		// An overlay ended over the shared mix the game still plays on:
+		// nothing was handed over, so the music and the call stay as they are.
+		return
+	}
+	videoPrepared := musicGameVideoPrepared(p, applied, time.Now())
+	if !held && voice == 0 && !videoPrepared {
 		return
 	}
 	why := ""
@@ -554,14 +595,15 @@ func musicGameAtRelease(held bool) {
 		return
 	}
 	musicStays := held && p.why == ""
+	// The media output (music, and the PCM a video feeds): one device, so it
+	// joins every shared mix and a video started in the in-game menu is heard
+	// under the game too (videopip.go).
+	videoAudioInitOnce.Do(initVideoAudioDevice)
 	var keeps []sdl.AudioDeviceID
-	if musicStays {
-		videoAudioInitOnce.Do(initVideoAudioDevice)
-		if videoAudioOK {
-			keeps = append(keeps, videoAudioDev)
-		} else {
-			musicStays = false
-		}
+	if videoAudioOK {
+		keeps = append(keeps, videoAudioDev)
+	} else {
+		musicStays = false
 	}
 	if voice != 0 {
 		keeps = append(keeps, voice)
@@ -589,6 +631,9 @@ func musicGameAtRelease(held bool) {
 	}
 	if voice != 0 {
 		logInfo("audio", "voice chat: the shared output under the game would not open; the call's speaker is off until the game ends")
+	}
+	if videoPrepared && !held && voice == 0 {
+		logInfo("audio", "video over the game: the shared output would not open; a video started in the in-game menu has no sound under the game")
 	}
 }
 

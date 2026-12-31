@@ -322,6 +322,10 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		}
 		// What the launch script itself said: "ra64.trimui: not found".
 		d.addLauncherOutput(&report)
+		// A script that throws its output away may keep its own account in
+		// its folder: read the log files it wrote during this launch when
+		// JukaHub's capture stayed empty (JH-X82E5R's placeholder).
+		d.addLauncherFolderLogs(&report, d.started)
 		// A script that throws its output away leaves the log empty: read the
 		// script for the program exit code 127 means (gamediag_script.go,
 		// JH-3H2QK9).
@@ -670,9 +674,13 @@ func gameDiagRunManual(game libraryGame) {
 			}
 		}
 		report, _ := diagnoseLibraryGame(game, launcher, logPath)
+		d := &gameDiagLaunch{game: game, launcher: launcher}
 		// A launcher script that names a missing program by path: the
 		// pre-launch check says so before the first start (gamediag_script.go).
-		(&gameDiagLaunch{game: game, launcher: launcher}).addLauncherScriptIssue(&report, -1)
+		d.addLauncherScriptIssue(&report, -1)
+		// The launcher's own folder may keep a past attempt's account: the
+		// manual check reads it whatever its age, since no launch is running.
+		d.addLauncherFolderLogs(&report, time.Time{})
 		switch {
 		case len(report.Issues) == 0:
 			report.Title = game.Label() + " looks ready"
@@ -1764,6 +1772,50 @@ func gameDiagReadTail(path string, since time.Time) []string {
 		lines = lines[1:] // a cut first line
 	}
 	return lines
+}
+
+// gameDiagLauncherOwnLogs finds the log files a library game's launch script
+// keeps in its own folder (the port reader is gameDiagPortOwnLogs): a script
+// that throws its output away still writes its own account beside itself
+// ("wii-placeholder.log" beside launch.sh, JH-X82E5R). At most four, newest
+// first. since is the launch's start: a file last written earlier belongs to
+// an older run, not this one. A zero since reads any age (the manual check).
+func gameDiagLauncherOwnLogs(dir string, since time.Time) []string {
+	if dir == "" {
+		return nil
+	}
+	type launcherLogFile struct {
+		path string
+		mod  time.Time
+	}
+	var found []launcherLogFile
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		name := strings.ToLower(e.Name())
+		if e.IsDir() || !strings.HasSuffix(name, ".log") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if !since.IsZero() && info.ModTime().Before(since.Add(-2*time.Second)) {
+			continue
+		}
+		found = append(found, launcherLogFile{filepath.Join(dir, e.Name()), info.ModTime()})
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
+	out := make([]string, 0, min(len(found), 4))
+	for _, f := range found {
+		if len(out) == 4 {
+			break
+		}
+		out = append(out, f.path)
+	}
+	return out
 }
 
 // gameDiagExcerptMarkers pick the log lines worth showing.

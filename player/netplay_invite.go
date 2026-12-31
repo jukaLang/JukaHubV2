@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -111,17 +112,26 @@ func parseRetroArchAnnouncement(payload []byte, from *net.UDPAddr) (netplayRoom,
 }
 
 // netplayInviteLink is the link a hosted game is shared as. It carries no
-// password; a locked room asks for it on the device joining.
+// password; a locked room asks for it on the device joining. A tunnel host's
+// link names the public join address and its room token instead of an address
+// to type, and omits the host's LAN address (netplay_tunnel.go).
 func netplayInviteLink(plan netplayPlan) string {
 	session := plan.Session
-	port := session.Port
-	if port <= 0 || port > 65535 {
-		port = netplayDefaultPort
+	q := url.Values{}
+	if session.Tunnel != "" {
+		q.Set("tunnel", session.Tunnel)
+		if token := strings.TrimSpace(session.TunnelToken); token != "" {
+			q.Set("token", token)
+		}
+	} else {
+		port := session.Port
+		if port <= 0 || port > 65535 {
+			port = netplayDefaultPort
+		}
+		q.Set("host", session.Host)
+		q.Set("port", strconv.Itoa(port))
 	}
 	core := strings.TrimSuffix(filepath.Base(plan.Core), filepath.Ext(plan.Core))
-	q := url.Values{}
-	q.Set("host", session.Host)
-	q.Set("port", strconv.Itoa(port))
 	q.Set("game", filepath.Base(session.Game.Path))
 	q.Set("core", core)
 	if nick := strings.TrimSpace(plan.Nick); nick != "" {
@@ -134,7 +144,9 @@ func netplayInviteLink(plan netplayPlan) string {
 }
 
 // parseNetplayInvite reads a link back into a room. Everything that reaches
-// RetroArch's argv is validated here.
+// RetroArch's argv is validated here. A tunnel link (netplay_tunnel.go) names
+// its public https base and room token instead of a host to dial, and its
+// core is optional: a PSP join matches the game by name (netplay_ppsspp.go).
 func parseNetplayInvite(raw string) (netplayRoom, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -145,12 +157,31 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 		return netplayRoom{}, errors.New("that is not a JukaHub invite link")
 	}
 	q := u.Query()
+	tunnel := strings.TrimSpace(q.Get("tunnel"))
+	token := strings.TrimSpace(q.Get("token"))
 	host := strings.TrimSpace(q.Get("host"))
-	if !netplaySafeHost(host) {
+	if tunnel != "" {
+		if t, err := url.Parse(tunnel); err != nil || t.Host == "" ||
+			(!strings.EqualFold(t.Scheme, "https") && !strings.EqualFold(t.Scheme, "http")) {
+			return netplayRoom{}, errors.New("the invite's join address is not usable")
+		}
+		if token == "" || !netplaySafeSession(token) {
+			return netplayRoom{}, errors.New("the invite's room token is not usable")
+		}
+		if host != "" && !netplaySafeHost(host) {
+			return netplayRoom{}, errors.New("the invite's address is not usable")
+		}
+	} else if !netplaySafeHost(host) {
 		return netplayRoom{}, errors.New("the invite's address is not usable")
 	}
-	port, err := strconv.Atoi(strings.TrimSpace(q.Get("port")))
-	if err != nil || port <= 0 || port > 65535 {
+	port := 0
+	if rawPort := strings.TrimSpace(q.Get("port")); rawPort != "" {
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p <= 0 || p > 65535 {
+			return netplayRoom{}, errors.New("the invite's port is not usable")
+		}
+		port = p
+	} else if tunnel == "" {
 		return netplayRoom{}, errors.New("the invite's port is not usable")
 	}
 	game := strings.TrimSpace(q.Get("game"))
@@ -158,7 +189,10 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 		return netplayRoom{}, errors.New("the invite does not name a game")
 	}
 	core := strings.TrimSpace(q.Get("core"))
-	if !netplaySafeCoreName(core) {
+	if core != "" && !netplaySafeCoreName(core) {
+		return netplayRoom{}, errors.New("the invite's core is not usable")
+	}
+	if core == "" && tunnel == "" {
 		return netplayRoom{}, errors.New("the invite's core is not usable")
 	}
 	relay := strings.TrimSpace(q.Get("relay"))
@@ -174,6 +208,8 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 		Host:   host,
 		Port:   port,
 		Relay:  relay,
+		Tunnel: tunnel,
+		Token:  token,
 	}, nil
 }
 
@@ -255,10 +291,65 @@ func chatNetplayInviteFromMessage(text string) (string, bool) {
 	return "", false
 }
 
+// netplayTunnelJoinRoom joins a join link's room over its tunnel: a PSP game
+// starts in JukaHub's PPSSPP with its two fixed bridges (pspNetJoinInvite), a
+// RetroArch game through one bridge to the host's netplay port, then
+// netplayLaunch as a normal join would. Main thread.
+func netplayTunnelJoinRoom(room netplayRoom, config *Config) (netplayPlan, error) {
+	game, ok := netplayMatchGame(room, netplayLibraryIndex())
+	if !ok {
+		return netplayPlan{}, fmt.Errorf("%s is not in your library", room.Title)
+	}
+	if netplayIsPSP(game.System) {
+		return pspNetJoinInvite(room, config)
+	}
+	if err := netTunnelPing(room.Tunnel, 10*time.Second); err != nil {
+		return netplayPlan{}, errors.New("no host answered at the join link — the host must stay in the game")
+	}
+	port, bridge, err := netTunnelBridgeStart(room.Tunnel, room.Token, netTunnelRoleRA, 0)
+	if err != nil {
+		return netplayPlan{}, errors.New("cannot open the join listener: " + firstLine(err.Error()))
+	}
+	netTunnelJoinReset(bridge)
+	plan, err := netplayPlanForRoom(room, netplayLibraryIndex(), netplayInstalledCores(netplayCoreDirs()), netplayRetroArchPath(), "")
+	if err != nil {
+		netTunnelJoinClose()
+		return netplayPlan{}, err
+	}
+	// The bridge is the host as far as RetroArch sees it.
+	plan.Session.Role = netplayJoin
+	plan.Session.Host = "127.0.0.1"
+	plan.Session.Port = port
+	plan.Session.Tunnel, plan.Session.TunnelToken = room.Tunnel, room.Token
+	plan.Session.Engine = netplayEngineRA
+	if err := netplayLaunch(plan, config); err != nil {
+		netTunnelJoinClose()
+		return netplayPlan{}, err
+	}
+	if gameLaunchWasHeld(game.Path) {
+		netTunnelJoinClose()
+		return netplayPlan{}, errors.New("the launch is waiting for another step — press Join game again in a moment")
+	}
+	if strings.TrimSpace(game.Title) == "" {
+		game.Title = gameDisplayTitle(game.Path)
+	}
+	plan.Session.Game = game
+	return plan, nil
+}
+
 // netplayJoinFromChat joins a room shared in chat. Chat has no status line, so
 // a room that cannot be joined says why in a toast: the guest may not have the
 // game, or its core. Main thread, as the panel's own Join is.
 func netplayJoinFromChat(raw string, config *Config) {
+	if room, err := parseNetplayInvite(raw); err == nil && room.Tunnel != "" {
+		plan, err := netplayTunnelJoinRoom(room, config)
+		if err != nil {
+			ShowToast("Cannot join: "+netplayInviteErrorText(err), ToastKindWarning)
+			return
+		}
+		ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
+		return
+	}
 	plan, err := netplayJoinInvite(raw)
 	if err != nil {
 		ShowToast("Cannot join: "+netplayInviteErrorText(err), ToastKindWarning)

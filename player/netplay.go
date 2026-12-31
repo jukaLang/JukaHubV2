@@ -9,11 +9,14 @@ package main
 // already on. That is the whole feature: pick a game, host or join, and both
 // sides run the same core and the same ROM with netplay switched on.
 //
-// Only RetroArch is targeted, deliberately. Standalone emulators (PPSSPP,
+// RetroArch is the engine here deliberately: standalone emulators (PPSSPP,
 // melonDS, DraStic…) each ship their own incompatible link emulation, so a
-// generic "link over Wi-Fi" button has no protocol to speak. A console whose
-// core is missing or whose link play RetroArch cannot carry is refused with a
-// reason instead of being launched into a silent single-player session.
+// generic "link over Wi-Fi" button has no protocol to speak. The one exception
+// is the PSP, whose multiplayer runs in JukaHub's own PPSSPP over a join link
+// (netplay_ppsspp.go) instead of being forced into RetroArch, which cannot
+// carry it. A console whose core is missing or whose link play RetroArch
+// cannot carry is refused with a reason instead of being launched into a
+// silent single-player session.
 
 import (
 	"errors"
@@ -58,7 +61,29 @@ type netplaySession struct {
 	// Password is a locked room's password for this launch only; it reaches
 	// RetroArch through --appendconfig and is never written to the config.
 	Password string
+
+	// Engine says which program carries the game. Zero is RetroArch; the PSP
+	// runs in JukaHub's own PPSSPP (netplay_ppsspp.go).
+	Engine netplayEngine
+
+	// Tunnel and TunnelToken are the join link a tunnel host publishes
+	// (netplay_tunnel.go): the public https base and the room code guarding
+	// its streams. They travel in Chat and the Share sheet instead of an
+	// address the other player types.
+	Tunnel      string
+	TunnelToken string
 }
+
+// netplayEngine names the program a session's game runs in.
+type netplayEngine uint8
+
+const (
+	// netplayEngineRA is a RetroArch netplay session (netplay.go).
+	netplayEngineRA netplayEngine = iota
+	// netplayEnginePSP is a PSP session in JukaHub's own PPSSPP
+	// (netplay_ppsspp.go).
+	netplayEnginePSP
+)
 
 // address is the "ip:port" string the other player types in.
 func (s netplaySession) address() string {
@@ -70,6 +95,20 @@ func (s netplaySession) address() string {
 		port = netplayDefaultPort
 	}
 	return net.JoinHostPort(s.Host, strconv.Itoa(port))
+}
+
+// rememberedAddress is the address form Join by address keeps, so a rematch
+// is one press: a relayed room's "host|port|session" (a relay carries the
+// game, so the session is part of the address), or the plain "host:port".
+func (s netplaySession) rememberedAddress() string {
+	if s.Relay == "" {
+		return s.address()
+	}
+	port := s.Port
+	if port <= 0 || port > 65535 {
+		port = netplayDefaultPort
+	}
+	return s.Host + "|" + strconv.Itoa(port) + "|" + s.Relay
 }
 
 // netplayPlan is a session with everything the launch needs resolved up front,
@@ -126,6 +165,21 @@ var netplayCoreTable = []netplayCoreSet{
 		cores: []string{"genesis_plus_gx_libretro", "picodrive_libretro"},
 	},
 	{
+		keys:  []string{"mastersystem", "segamastersystem", "sms"},
+		label: "Master System",
+		cores: []string{"genesis_plus_gx_libretro"},
+	},
+	{
+		keys:  []string{"segacd", "megacd"},
+		label: "Sega CD",
+		cores: []string{"genesis_plus_gx_libretro"},
+	},
+	{
+		keys:  []string{"32x", "mega32x", "segagenesis32x"},
+		label: "32X",
+		cores: []string{"picodrive_libretro"},
+	},
+	{
 		keys:  []string{"gg", "gamegear"},
 		label: "Game Gear",
 		cores: []string{"genesis_plus_gx_libretro"},
@@ -164,6 +218,56 @@ var netplayCoreTable = []netplayCoreSet{
 		keys:  []string{"atari2600", "a2600", "2600", "stella"},
 		label: "Atari 2600",
 		cores: []string{"stella_libretro", "stella2014_libretro"},
+	},
+	{
+		keys:  []string{"neogeo", "neo"},
+		label: "Neo Geo",
+		cores: []string{"fbneo_libretro"},
+	},
+	{
+		keys:        []string{"neogeocd", "neogeocdneogeo"},
+		label:       "Neo Geo CD",
+		unsupported: "Neo Geo CD games run in Neo Geo cores' CD mode, which RetroArch netplay cannot carry",
+	},
+	{
+		keys:  []string{"neogeopocketcolor", "neogeopocket", "ngpc"},
+		label: "Neo Geo Pocket Color",
+		cores: []string{"mednafen_ngp_libretro"},
+	},
+	{
+		keys:  []string{"wonderswancolor", "wonderswan", "wsc"},
+		label: "WonderSwan Color",
+		cores: []string{"mednafen_wswan_libretro"},
+	},
+	{
+		keys:  []string{"atari5200", "a5200"},
+		label: "Atari 5200",
+		cores: []string{"a5200_libretro"},
+	},
+	{
+		keys:  []string{"atari7800", "a7800"},
+		label: "Atari 7800",
+		cores: []string{"prosystem_libretro"},
+	},
+	{
+		keys:  []string{"atarilynx", "lynx"},
+		label: "Atari Lynx",
+		cores: []string{"handy_libretro"},
+	},
+	{
+		keys:  []string{"virtualboy", "vb"},
+		label: "Virtual Boy",
+		cores: []string{"beetle_vb_libretro"},
+	},
+	{
+		keys:  []string{"pokemini", "pokemonmini"},
+		label: "Pokemon Mini",
+		cores: []string{"pokemini_libretro"},
+	},
+	{
+		keys:  []string{"vectrex"},
+		label: "Vectrex",
+		cores: []string{"vecx_libretro"},
 	},
 	{
 		keys:        []string{"psp", "playstationportable", "ppsspp"},
@@ -289,6 +393,31 @@ func parseNetplayAddress(raw string, defPort int) (string, int, error) {
 		port = p
 	}
 	return host, port, nil
+}
+
+// parseNetplayRelayAddress accepts RetroArch's relayed-room form,
+// "relay-host|port|session", with or without the spaces a sentence puts
+// around it. Anything else (two parts, four, a bad host, port or session) is
+// refused, so it never reaches RetroArch's argv.
+func parseNetplayRelayAddress(raw string) (string, int, string, error) {
+	text := strings.TrimSpace(raw)
+	parts := strings.Split(text, "|")
+	if len(parts) != 3 {
+		return "", 0, "", errors.New("a relayed room's address is host|port|session")
+	}
+	host := strings.TrimSpace(parts[0])
+	if !netplaySafeHost(host) {
+		return "", 0, "", errors.New("the relayed room's address is not usable")
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil || port <= 0 || port > 65535 {
+		return "", 0, "", errors.New("the relayed room's port is not usable")
+	}
+	session := strings.TrimSpace(parts[2])
+	if !netplaySafeSession(session) {
+		return "", 0, "", errors.New("the relayed room's session is not usable")
+	}
+	return host, port, session, nil
 }
 
 // netplayRetroArchNames are the RetroArch binaries a RetroArch folder can
@@ -519,11 +648,19 @@ func netplayPlanFor(role netplayRole, game libraryGame, rawAddress string) (netp
 		}
 		plan.Session.Host = ip
 	case netplayJoin:
-		host, port, err := parseNetplayAddress(rawAddress, netplayPort())
-		if err != nil {
-			return netplayPlan{}, err
+		// A relayed room's "host|port|session" (RetroArch's --connect form
+		// since 1.10) joins through the relay; anything else is a host:port.
+		if host, port, session, err := parseNetplayRelayAddress(rawAddress); err == nil {
+			plan.Session.Host, plan.Session.Port, plan.Session.Relay = host, port, session
+		} else if strings.Contains(rawAddress, "|") {
+			return netplayPlan{}, errors.New("a relayed room's address is host|port|session — or join it from its link")
+		} else {
+			host, port, err := parseNetplayAddress(rawAddress, netplayPort())
+			if err != nil {
+				return netplayPlan{}, err
+			}
+			plan.Session.Host, plan.Session.Port = host, port
 		}
-		plan.Session.Host, plan.Session.Port = host, port
 	}
 	return plan, nil
 }

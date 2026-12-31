@@ -79,6 +79,26 @@ func (m *sysfsMotor) strengthLimited() bool {
 	return m.scalePct > 0
 }
 
+// strengthLimitAttached reports whether the writable max_scale node was found,
+// so a running game's strength can be limited on this motor.
+func (m *sysfsMotor) strengthLimitAttached() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.scalePath != ""
+}
+
+// hapticStrengthLimitAvailable reports whether this handheld's motor has the
+// writable strength limit node (rumblescale.go): the only way a running game's
+// own strength can be limited, because other motors cannot be throttled while
+// a game drives them. Any goroutine.
+func hapticStrengthLimitAvailable() bool {
+	hapticsMu.Lock()
+	dev := hapticDev
+	hapticsMu.Unlock()
+	m, ok := dev.(*sysfsMotor)
+	return ok && m.strengthLimitAttached()
+}
+
 // hapticsSyncStrength applies the current setting to the motor's limit.
 func hapticsSyncStrength() {
 	hapticsMu.Lock()

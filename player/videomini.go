@@ -11,7 +11,8 @@ package main
 //
 // The window floats in the bottom-right corner above the footer. Tapping the
 // picture returns to the player; its close button, Back while floating, and
-// the player's Stop control end the session.
+// the player's Stop control end the session. Over a running game the video
+// stays in the game's own corner instead (videopip.go).
 
 import (
 	"sync"
@@ -453,7 +454,8 @@ func renderVideoMini(renderer *sdl.Renderer, config *Config) {
 // videoMiniHints is the window's two lines of help: how to close it, and how
 // to bring the video back — a tap on it, or A on the top bar's Now Playing
 // chip (where X closes it too). Over the paused game a tap pauses instead of
-// leaving the overlay, so the hint says that.
+// leaving the overlay, so the hint says that. With "Video over games" the
+// video stays over the game when the menu closes, so B goes back to the game.
 func videoMiniHints() []string {
 	if videoMiniOverGame() {
 		line := hintLine(FooterHint{"B", "Close"})
@@ -461,6 +463,9 @@ func videoMiniHints() []string {
 			// B goes back to the menu or the game here; it does not close the video.
 			line = hintLine(FooterHint{"B", "Back"})
 		} else if gaOverlay.active && gaOverlay.mode == gaModeMenu {
+			if videoStaysOverGame() {
+				line = hintLine(FooterHint{"B", "Back to game"})
+			}
 			line += " · Video overlay row: change"
 		}
 		return []string{

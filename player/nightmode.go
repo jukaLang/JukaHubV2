@@ -31,20 +31,32 @@ func nightModeControl() (displayTuneControl, bool) {
 	return displayTuneControlFor("display_colortemp")
 }
 
-// nightModeEnter turns Night mode on. Main thread.
-func nightModeEnter(c *Config, say bool) {
-	if nightModeOn.Swap(true) {
-		return
-	}
+// nightModeApply lays the warm offset on while the flag is on and puts the
+// saved picture back while it is off, without touching the flag: the shared
+// body of enter and leave, and the call when another warm source — the Night
+// light (nightlight.go) — toggles the same picture beside this one.
+func nightModeApply(c *Config) {
 	ctl, ok := nightModeControl()
 	if ok && displayTuneNodeOK(ctl.node) {
 		if base, has := displayTuneBaseFor(c, ctl); has {
-			if err := displayTuneWriteFn(ctl.node, base+nightModeTemp); err != nil {
+			want := base + displayTuneOffset(c, ctl)
+			if nightModeOn.Load() {
+				want = base + nightModeTemp
+			}
+			if err := displayTuneWriteFn(ctl.node, want); err != nil {
 				logWarn("display", "night mode: could not write %s: %v", ctl.node, err)
 			}
 		}
 	}
 	displayTuneSoftSync(c)
+}
+
+// nightModeEnter turns Night mode on. Main thread.
+func nightModeEnter(c *Config, say bool) {
+	if nightModeOn.Swap(true) {
+		return
+	}
+	nightModeApply(c)
 	if say {
 		ShowToast("Night mode: warmer screen", ToastKindInfo)
 	}
@@ -55,15 +67,7 @@ func nightModeLeave(c *Config, say bool) {
 	if !nightModeOn.Swap(false) {
 		return
 	}
-	ctl, ok := nightModeControl()
-	if ok && displayTuneNodeOK(ctl.node) {
-		if base, has := displayTuneBaseFor(c, ctl); has {
-			if err := displayTuneWriteFn(ctl.node, base+displayTuneOffset(c, ctl)); err != nil {
-				logWarn("display", "night mode: could not restore %s: %v", ctl.node, err)
-			}
-		}
-	}
-	displayTuneSoftSync(c)
+	nightModeApply(c)
 	if say {
 		ShowToast("Night mode off", ToastKindInfo)
 	}

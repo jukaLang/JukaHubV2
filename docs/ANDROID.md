@@ -7280,6 +7280,27 @@ Roblox startup in Round seventy-eight.
 Checks: debug loader build; `jniservices_test` 607 PASS with the same 3
 pre-existing `Class.getDeclaredMethod` failures. No handheld run.
 
+## Round eighty: WhatsApp startup (2026-12-31)
+
+Mission: make WhatsApp 2.27.1.71 start on AndroidRT.
+
+* WhatsApp is a large Java app with Firebase/Google Play Services and a native
+  superpack loader. Host run reached Application.onCreate but failed with
+  `AppContext.set has not been invoked`, after `attachBaseContext` hit a
+  `StackOverflowError` in the app's own Context subclass: its `getFilesDir()`
+  override calls a helper that calls back into the same override through the
+  native method WhatsApp binds under that name. AndroidRT cannot break that
+  native callback recursion without removing native binding for the whole app,
+  so WhatsApp stays a known blocker for now.
+* Added `ReentrantLock.<init>(boolean)` as a no-op (WhatsApp constructs one
+  with a fairness flag during startup) and made `ContextWrapper.getBaseContext()`
+  return the base context passed to `attachBaseContext` instead of `this`, which
+  removes a self-delegation loop for apps that wrap a context.
+* `Charset.newEncoder()` is still unimplemented (returns null); it was called
+  once and the app continued.
+* Checks: debug loader build; `jniservices_test` still shows the same 3
+  pre-existing `Class.getDeclaredMethod` failures. No handheld run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

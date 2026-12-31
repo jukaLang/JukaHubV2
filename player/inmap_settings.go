@@ -43,6 +43,8 @@ func inmapSettingsRows() []setRow {
 		},
 		trimuiStickCalSettingsRow(),
 		stickCalSettingsRow(),
+		// The level a connected controller warns at (pad_battery_alert.go).
+		padBatteryAlertSettingsRow(),
 		{
 			ID: "inputProfile", Label: "Control profile", Kind: setKindChoice, Quiet: true,
 			Detail:     inmapProfileDetail,

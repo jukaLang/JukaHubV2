@@ -5721,22 +5721,33 @@ func ShowToastAlways(message string, kind ToastKind) {
 // history. ShowToast wraps it for normal callers; notifPush uses it directly
 // because it has already recorded its own message.
 func showToastPrimitive(message string, kind ToastKind) {
+	showToastPrimitiveChat(message, kind, false)
+}
+
+// showToastChatPrimitive is showToastPrimitive for a Chat message: under a
+// game it follows the "Chat messages in game" switch (chatnotify.go), not
+// only "Notifications while playing: Over the game".
+func showToastChatPrimitive(message string, kind ToastKind) {
+	showToastPrimitiveChat(message, kind, true)
+}
+
+func showToastPrimitiveChat(message string, kind ToastKind, chat bool) {
 	// Quiet hours hold what Quiet Mode holds, except errors and the answer to
 	// a press (notifications_actions.go).
-	showToastPrimitiveMode(message, kind, quietModeOn() || notifQuietHoursHold(kind))
+	showToastFeedbackMode(message, kind, quietModeOn() || notifQuietHoursHold(kind), true, chat)
 }
 
 // showToastPrimitiveMode is showToastPrimitive with the Quiet Mode answer
 // supplied by the caller, so alarm messages can deliberately bypass it.
 func showToastPrimitiveMode(message string, kind ToastKind, quiet bool) {
-	showToastFeedbackMode(message, kind, quiet, true)
+	showToastFeedbackMode(message, kind, quiet, true, false)
 }
 
 // showToastNoFeedback shows the message without the error beep and motor
 // pulse. Background retries use it: on a handheld a failed auto-install that
 // keeps coming back would otherwise buzz and rattle the shell for minutes.
 func showToastNoFeedback(message string, kind ToastKind) {
-	showToastFeedbackMode(message, kind, false, false)
+	showToastFeedbackMode(message, kind, false, false, false)
 }
 
 // showToastNoFeedbackColor is the legacy-colour form for callers that still
@@ -5755,15 +5766,34 @@ func showToastNoFeedbackColor(message string, color sdl.Color) {
 // toast looked expired on its first frame and was cleared unseen.
 func toastNow() uint64 { return sdl.GetTicks64() }
 
-func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback bool) {
+// toastOverGame reports whether a toast is queued for the running game's
+// screen: a Chat message while "Chat messages in game" is on (the switch
+// decides for chat, whatever "Notifications while playing" says, except
+// "Only in the bell" which holds every card), every other notification with
+// "Notifications while playing: Over the game". With the Select + L2 overlay
+// open the overlay draws the toast itself, so nothing is queued for the game.
+// Pure.
+func toastOverGame(chat bool, whilePlaying int32, chatInGame, overlayOpen bool) bool {
+	if overlayOpen || whilePlaying == notifPlayBell {
+		return false
+	}
+	if chat {
+		return chatInGame
+	}
+	return whilePlaying == notifPlayOver
+}
+
+func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback, chat bool) {
 	msg := strings.TrimSpace(message)
 	if quiet && msg != "" {
 		return
 	}
-	// Under a game, with "Notifications while playing: Over the game", the
-	// toast is drawn into the game too (ingamehud.go).
-	if msg != "" && kind != ToastKindSwitch && gameScreenSuspended() && notifWhilePlayingMode() == notifPlayOver {
-		ingameHUDToast(msg, kind)
+	// Under a game the toast is drawn into the game too (ingamehud.go):
+	// with "Notifications while playing: Over the game", or a Chat message
+	// with "Chat messages in game" on.
+	if msg != "" && kind != ToastKindSwitch && gameScreenSuspended() &&
+		toastOverGame(chat, notifWhilePlayingMode(), chatNotifyInGame.Load(), gameAssistOverlayActive()) {
+		ingameHUDToast(msg, kind, chat)
 	}
 	now := toastNow()
 	currentToastMu.Lock()

@@ -344,6 +344,11 @@ func gameOptionsDefaultRowHidden(row int) bool {
 	if row == gameOptionsRowDisc {
 		return !discOptionsShown()
 	}
+	if row == gameOptionsRowRumble {
+		// The per-game strength rides the motor driver's writable limit node
+		// (rumblescale.go); other motors cannot be limited for a running game.
+		return !hapticStrengthLimitAvailable()
+	}
 	return emuExtrasRowHidden(row)
 }
 

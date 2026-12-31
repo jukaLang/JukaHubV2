@@ -934,8 +934,18 @@ func setBuildSections() []setSection {
 					displayTuneRow("display_exposure"),
 					displayTuneRow("display_colortemp"),
 					displayTuneResetRow(),
+					// A warmer screen on a daily window, beside the FN Night
+					// mode's warm picture (nightlight.go).
+					nightLightScheduleRow(),
 					// Turn the picture 180° for a handheld held the other way.
 					screenFlipSettingsRow(),
+					// Each game's own brightness and colour temperature
+					// (game_display_profile.go).
+					gameDisplayProfileSettingsRow(),
+					// The screen recorder's countdown and microphone
+					// (screenrec_countdown.go).
+					screenRecCountdownSettingsRow(),
+					screenRecMicSettingsRow(),
 				},
 				// The LED lights: the Stick lights page's rows under their own ids.
 				displayLEDRows(),
@@ -2233,6 +2243,8 @@ func setBuildSections() []setSection {
 				// (stillframes.go); "Battery life check" measures it (powercheck.go).
 				stillFramesSettingsRow(),
 				powerCheckSettingsRow(),
+				// One toast at the chosen bedtime hour (winddown.go).
+				bedtimeReminderSettingsRow(),
 				// "Lock screen after" (the screensaver timeout) moved to Display
 				// (displaysettings.go).
 				{

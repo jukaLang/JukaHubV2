@@ -20,13 +20,12 @@ package main
 //     its own bluetoothctl), or for a device the user disconnected on the page
 //     during this run — until it connects again some other way.
 //
-// The same loop reads the pads' batteries once a minute and warns once when a
-// pad drops to 15 % (bt_padinfo.go), again only after it was charged.
+// The same loop reads the pads' batteries once a minute; the low-battery
+// warning itself is the controller battery alert (pad_battery_alert.go).
 
 import (
 	"context"
 	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -44,9 +43,6 @@ const (
 	btAutoRoundLimit = 2 * time.Minute
 	// btBatteryEvery is how often the pads' batteries are read.
 	btBatteryEvery = time.Minute
-	// btBatteryLow warns; btBatteryRearm (or a charge) re-arms the warning.
-	btBatteryLow   = 15
-	btBatteryRearm = 25
 )
 
 // btAutoBackoff is the wait before each round of one trigger: the first runs
@@ -59,8 +55,6 @@ var btAuto struct {
 	mu   sync.Mutex
 	// manual are the addresses the user disconnected on the page this run.
 	manual map[string]bool
-	// lowWarned are the pads already warned about a low battery.
-	lowWarned map[string]bool
 }
 
 // btAutoPageAt is when the Bluetooth page last drew a frame (Unix ns).
@@ -235,35 +229,9 @@ func btAutoRound() (pending bool) {
 	return pending
 }
 
-// btCheckPadBatteries warns once when a pad's battery runs low.
+// btCheckPadBatteries warns once when a pad's battery runs low. The level and
+// the once-per-episode bookkeeping are the controller battery alert's
+// (pad_battery_alert.go); this call keeps the Bluetooth loop's cadence.
 func btCheckPadBatteries() {
-	for _, b := range btPadBatteries() {
-		key := b.MAC
-		if key == "" {
-			key = b.Name
-		}
-		if key == "" || b.Percent < 0 {
-			continue
-		}
-		btAuto.mu.Lock()
-		if btAuto.lowWarned == nil {
-			btAuto.lowWarned = map[string]bool{}
-		}
-		warned := btAuto.lowWarned[key]
-		low := b.Percent <= btBatteryLow && !b.Charging
-		switch {
-		case low && !warned:
-			btAuto.lowWarned[key] = true
-		case warned && (b.Charging || b.Percent >= btBatteryRearm):
-			delete(btAuto.lowWarned, key)
-		}
-		btAuto.mu.Unlock()
-		if low && !warned {
-			name := b.Name
-			if name == "" {
-				name = "A controller"
-			}
-			ShowToast(name+" battery is low ("+strconv.Itoa(b.Percent)+"%) — charge it soon", ToastKindWarning)
-		}
-	}
+	padBatteryAlertScan(btPadBatteries())
 }

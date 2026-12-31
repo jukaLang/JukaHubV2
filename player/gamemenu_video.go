@@ -7,8 +7,11 @@ package main
 // with A, and B goes up one folder (or closes the card at the root). The
 // chosen video plays in the existing floating window (videomini.go), which
 // draws in the bottom-right corner over the paused game and the in-game menu.
-// B on the main menu closes the floating video first; closing the in-game
-// overlay stops it, so its sound never runs on under the live game.
+// With "Video over games" on over a game whose hook draws video pictures
+// (videopip.go), B on the main menu goes back to the game with the video
+// staying in its corner, and closing the overlay keeps it playing; otherwise
+// B closes the floating video first and closing the overlay stops it, so its
+// sound never runs on under the live game.
 //
 // Only paths inside the Files root are accepted (existingDirWithin,
 // regularFileWithin), the same rule the Files screen uses.
@@ -174,20 +177,30 @@ func gmVideoPickCancel() {
 	gmv.videoActive, gmv.controls = false, false
 }
 
-// gmVideoOverlayCleanup closes the picker and stops the overlay's video when
-// the in-game overlay goes away: JukaHub cannot draw over the live game, so
-// its sound must not keep playing there. Main thread, from gaClose.
+// gmVideoOverlayCleanup closes the picker when the in-game overlay goes away.
+// A video the overlay started stays in the floating window when the game can
+// show it over its own picture ("Video over games", videopip.go): the game
+// draws it in its corner now, and it floats again in JukaHub once the game
+// ends. Otherwise it is stopped, so its sound never runs on under the live
+// game. Main thread, from gaClose.
 func gmVideoOverlayCleanup() {
 	gmv.open = false
 	gmv.rows = nil
 	gmv.videoActive, gmv.controls = false, false
-	// Stop only the session this overlay started: a different video that
-	// happens to be playing is not ours to end. Ownership follows the
+	// Only the session this overlay started is handled: a different video
+	// that happens to be playing is not ours to end. Ownership follows the
 	// playback session's page URL, so a lost mini flag cannot leave the
 	// overlay's sound running under the live game.
 	if gmv.path != "" && playerPhase() != "idle" {
 		if sess := playbackCurrentSession(); sess != nil && sess.pageURL == gmv.path {
-			StopEmbeddedPlayback()
+			if videoPiPReady() {
+				videoMiniShow()
+				if !audioRouteGameMixActive() {
+					logInfo("audio", "video over the game: the sound card is not shared; the video plays without sound under the game")
+				}
+			} else {
+				StopEmbeddedPlayback()
+			}
 		}
 	}
 	gmv.path = ""
@@ -498,7 +511,13 @@ func gmVideoStartOverlay(config *Config, path string) bool {
 	if strings.TrimSpace(title) == "" {
 		title = "Video"
 	}
-	ShowToast("Video overlay: "+title, ToastKindInfo)
+	msg := "Video overlay: " + title
+	// The picture stays over the live game (videopip.go); without a shared
+	// sound mix the game keeps the sound card to itself once the menu closes.
+	if gaOverlay.active && videoPiPReady() && !audioRouteGameMixActive() {
+		msg += " · sound off over the game (it keeps the sound card)"
+	}
+	ShowToast(msg, ToastKindInfo)
 	return true
 }
 

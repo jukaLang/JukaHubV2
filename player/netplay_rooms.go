@@ -42,6 +42,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -204,7 +205,15 @@ type netplayRoom struct {
 	Relay   string // relay session (online relayed rooms)
 	Locked  bool   // password protected
 	Country string
-	seen    time.Time
+	// Tunnel and Token name a JukaHub join link (netplay_tunnel.go): the
+	// public https base the tunnel forwards and the room code guarding its
+	// streams. Empty for LAN and lobby rooms.
+	Tunnel string
+	Token  string
+	seen   time.Time
+	// updated is when the lobby last saw an online room; a host looking for
+	// its own room takes the newest.
+	updated time.Time
 }
 
 func (r netplayRoom) key() string {
@@ -376,6 +385,14 @@ func netplayBeaconFor(plan netplayPlan) netplayBeaconInfo {
 	}
 	return info
 }
+
+// netplayRelayHostEnd ends a hosted session's presence this device kept. A
+// RetroArch host's lobby announce expires with its process, a PSP host runs no
+// beacon of its own, and the tunnel and the joiner listeners are closed by
+// netTunnelSessionEnded (netplay_tunnel.go) — so nothing here outlives the
+// game today. The game's exit calls this hook so later hosted-room
+// bookkeeping has one place to end.
+func netplayRelayHostEnd() {}
 
 // ── LAN discovery (joiner side) ──────────────────────────────────────────
 
@@ -584,6 +601,7 @@ type netplayLobbyEntry struct {
 	MitmSession string `json:"mitm_session"`
 	HasPassword bool   `json:"has_password"`
 	Connectable *bool  `json:"connectable"`
+	Updated     string `json:"updated"`
 }
 
 // parseNetplayLobby reads the lobby list. Entries are either flat objects
@@ -615,6 +633,9 @@ func parseNetplayLobby(data []byte) ([]netplayRoom, error) {
 			Core:    netplayCleanText(e.CoreName, 48),
 			Locked:  e.HasPassword,
 			Country: netplayCleanText(e.Country, 4),
+		}
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(e.Updated)); err == nil {
+			room.updated = t
 		}
 		mitmIP := strings.TrimSpace(e.MitmIP)
 		session := strings.TrimSpace(e.MitmSession)
@@ -649,7 +670,14 @@ var netplayOnline struct {
 	busy    bool
 	err     string
 	rev     uint64
+	// tried is when the last fetch attempt ended, success or failure: the
+	// open panel's automatic refresh asks at most once a while.
+	tried time.Time
 }
+
+// netplayLobbyPlainFirst remembers that the lobby's plain-http twin answered
+// when https could not be reached at all, so the next fetch starts with it.
+var netplayLobbyPlainFirst atomic.Bool
 
 // netplayOnlineSnapshot returns the last list, whether a fetch is running and
 // the last error.
@@ -706,9 +734,25 @@ func netplayFetchLobby(ctx context.Context) ([]netplayRoom, error) {
 		data, err = netplayLobbyGetOverride(ctx)
 	} else {
 		client := netplayLobbyClient()
-		data, err = netplayLobbyGet(ctx, client, netplayLobbyURL)
-		if err != nil && artworkCertError(err) {
+		// Once https could not be reached at all, the plain twin goes first:
+		// a firmware without a working trust store should not pay the
+		// certificate wait every fetch. A plain failure still tries https.
+		if netplayLobbyPlainFirst.Load() {
 			data, err = netplayLobbyGet(ctx, client, netplayLobbyPlainURL)
+			if err != nil {
+				if retry, retryErr := netplayLobbyGet(ctx, client, netplayLobbyURL); retryErr == nil {
+					data, err = retry, nil
+					netplayLobbyPlainFirst.Store(false)
+				}
+			}
+		} else {
+			data, err = netplayLobbyGet(ctx, client, netplayLobbyURL)
+			if err != nil {
+				if retry, retryErr := netplayLobbyGet(ctx, client, netplayLobbyPlainURL); retryErr == nil {
+					data, err = retry, nil
+					netplayLobbyPlainFirst.Store(true)
+				}
+			}
 		}
 	}
 	if err != nil {
@@ -734,6 +778,9 @@ func netplayRefreshLobby() {
 		rooms, err := netplayFetchLobby(ctx)
 		netplayOnline.mu.Lock()
 		defer netplayOnline.mu.Unlock()
+		// The time is stamped at the end of the try, so a failed fetch also
+		// waits its turn before the panel asks again.
+		netplayOnline.tried = time.Now()
 		netplayOnline.busy = false
 		netplayOnline.rev++
 		if err != nil {
@@ -744,6 +791,22 @@ func netplayRefreshLobby() {
 		netplayOnline.rooms = rooms
 		netplayOnline.fetched = time.Now()
 	}()
+}
+
+// netplayLobbyAutoEvery paces the open panel's automatic lobby refresh.
+const netplayLobbyAutoEvery = time.Minute
+
+// netplayLobbyAutoRefresh asks the lobby again when the open panel's last try
+// is older than netplayLobbyAutoEvery, so a new room shows by itself. A fresh
+// try — success or failure — starts nothing.
+func netplayLobbyAutoRefresh() {
+	netplayOnline.mu.Lock()
+	busy, tried := netplayOnline.busy, netplayOnline.tried
+	netplayOnline.mu.Unlock()
+	if busy || time.Since(tried) < netplayLobbyAutoEvery {
+		return
+	}
+	netplayRefreshLobby()
 }
 
 // netplayShortError turns a network error into a few words.
@@ -876,6 +939,105 @@ func netplayCoreNorm(name string) string {
 		}
 	}
 	return out
+}
+
+// netplayCoreLobbyAliases are the lobby's display names whose folded form does
+// not spell the core stem: the core's other name.
+var netplayCoreLobbyAliases = map[string]string{
+	"finalburnneo": "fbneo",
+	"neopop":       "ngp",
+	"wonderswan":   "wswan",
+	"virtualboy":   "vb",
+}
+
+// netplayLobbyCoreMatches reports whether the lobby's core display name is the
+// core file stem (both folded): "Snes9x" and "snes9x", "Beetle NeoPop" and
+// "mednafen_ngp", "FinalBurn Neo" and "fbneo".
+func netplayLobbyCoreMatches(lobby, stem string) bool {
+	a, b := netplayCoreNorm(lobby), netplayCoreNorm(stem)
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	if alias, ok := netplayCoreLobbyAliases[a]; ok && alias == b {
+		return true
+	}
+	if alias, ok := netplayCoreLobbyAliases[b]; ok && alias == a {
+		return true
+	}
+	return false
+}
+
+// netplayCoreForRoom names the core a room needs the way the panel shows it:
+// a LAN or invite room carries the stem itself, an online room the lobby's
+// library name, resolved against the matched game's console's netplay cores.
+// "" when the room's core is unusable or the game is not in the library.
+func netplayCoreForRoom(room netplayRoom, index map[string][]libraryGame) string {
+	if room.Source == netplayRoomLAN {
+		if !netplaySafeCoreName(room.Core) {
+			return ""
+		}
+		return strings.TrimSuffix(room.Core, "_libretro")
+	}
+	game, ok := netplayMatchGame(room, index)
+	if !ok {
+		return ""
+	}
+	for _, c := range netplayCoreCandidates(game.System) {
+		if stem := strings.TrimSuffix(c, "_libretro"); netplayLobbyCoreMatches(room.Core, stem) {
+			return stem
+		}
+	}
+	return ""
+}
+
+// netplayRelayHostRoom finds this host's own relayed room in the lobby list:
+// a room in our nick on our core, that the lobby did not already list before
+// hosting started (before carries those keys). A locked room or one without
+// relay details is never ours. The lobby's game_name does not always spell the
+// ROM's file name, so a same-core room in our nick is the fallback.
+func netplayRelayHostRoom(rooms []netplayRoom, host netplayPlan, before map[string]bool) (netplayRoom, bool) {
+	nick := strings.TrimSpace(host.Nick)
+	if nick == "" {
+		return netplayRoom{}, false
+	}
+	stem := strings.TrimSuffix(filepath.Base(host.Core), filepath.Ext(host.Core))
+	own := netplayNormName(host.Session.Game.Path)
+	var best netplayRoom
+	found := false
+	for _, room := range rooms {
+		if room.Locked || room.Relay == "" {
+			continue
+		}
+		if before != nil && before[room.key()] {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(room.Nick), nick) {
+			continue
+		}
+		if !netplayLobbyCoreMatches(room.Core, stem) {
+			continue
+		}
+		if !found || netplayRelayRoomBetter(room, best, nick, own) {
+			best, found = room, true
+		}
+	}
+	return best, found
+}
+
+// netplayRelayRoomBetter ranks two candidate rooms of ours: an exact nick
+// beats a case-insensitive one, a room named for our ROM beats a same-core
+// one, and a newer announce beats an older one.
+func netplayRelayRoomBetter(a, b netplayRoom, nick, own string) bool {
+	if aExact, bExact := a.Nick == nick, b.Nick == nick; aExact != bExact {
+		return aExact
+	}
+	if aGame, bGame := netplayNormName(a.File) == own, netplayNormName(b.File) == own; aGame != bGame {
+		return aGame
+	}
+	return a.updated.After(b.updated)
 }
 
 // netplaySystemUsesCore reports whether core (a lobby name or a file stem) is

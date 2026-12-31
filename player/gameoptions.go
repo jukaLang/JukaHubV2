@@ -68,6 +68,11 @@ type gameOptions struct {
 	// (gamebrightness.go); 0 follows Settings.
 	Brightness int `json:"brightness,omitempty"`
 
+	// Rumble is the handheld motor's strength while this game runs
+	// (game_rumble_profile.go): "off", "soft", "normal" or "strong"; ""
+	// follows Settings.
+	Rumble string `json:"rumble,omitempty"`
+
 	// Emulator is the launcher this game always starts with ("Always use" in
 	// the emulator picker, or the options sheet's Emulator row); "" asks each
 	// time when more than one emulator fits. LastEmulator is the one picked

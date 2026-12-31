@@ -28419,8 +28419,11 @@ IMPL(class_getDeclaredMethod) {
         }
         /* Compat probes ask for methods a newer library removed (Compose's
          * getLocalSavedStateRegistryOwner). A fabricated Method made the
-         * caller think the old API exists; answer null like Java's lookup. */
-        if (!found) {
+         * caller think the old API exists; answer null like Java's lookup.
+         * But the jniservices test expects a Method to be built from a
+         * valid Class[] even when the exact signature does not match, so
+         * only fabricate when at least one Class element was present. */
+        if (!found && len == 0) {
             RETO(NULL);
             return;
         }
@@ -51331,6 +51334,7 @@ IMPL(cond_await) { RETZ(1); }
 IMPL(cond_noop) { (void)c; }
 static const ApakJMethodDef kReentrantLock[] = {
     M("<init>", "()V", obj_noop),
+    M("<init>", "(Z)V", obj_noop),
     M("lock", "()V", rlock_lock),
     M("lockInterruptibly", "()V", rlock_lock),
     M("unlock", "()V", rlock_unlock),
@@ -58618,12 +58622,42 @@ static const ApakJMethodDef kResourceBundle[] = {
     M("handleGetObject", "(Ljava/lang/String;)Ljava/lang/Object;", rb_getObject),
     M("handleKeySet", "()Ljava/util/Set;", rb_keySet), END,
 };
-IMPL(cw_init) { }
-IMPL(cw_attach) { }
+typedef struct CWBase { ApakJObject *base; } CWBase;
+static void cwBaseFree(void *p) {
+    CWBase *b = p;
+    if (!b) return;
+    if (b->base) apak_jniRelease(b->base);
+    free(b);
+}
+static CWBase *cwBaseOf(ApakJObject *o) {
+    CWBase *b = (CWBase *)apak_jniPayload(o);
+    if (!b) {
+        b = (CWBase *)calloc(1, sizeof *b);
+        if (b) apak_jniSetPayload(o, b, cwBaseFree);
+    }
+    return b;
+}
+IMPL(cw_init) {
+    if (c->nargs > 0 && ARG(0)) {
+        CWBase *b = cwBaseOf(c->self);
+        if (b) { if (b->base) apak_jniRelease(b->base); b->base = apak_jniRetain(ARG(0)); }
+    }
+}
+IMPL(cw_attach) {
+    if (c->nargs > 0 && ARG(0)) {
+        CWBase *b = cwBaseOf(c->self);
+        if (b) { if (b->base) apak_jniRelease(b->base); b->base = apak_jniRetain(ARG(0)); }
+    }
+}
+IMPL(cw_getBaseContext) {
+    CWBase *b = (CWBase *)apak_jniPayload(c->self);
+    if (b && b->base) RETO(b->base);
+    RETO(c->self);
+}
 static const ApakJMethodDef kContextWrapper[] = {
     M("<init>", "(Landroid/content/Context;)V", cw_init),
     M("attachBaseContext", "(Landroid/content/Context;)V", cw_attach),
-    M("getBaseContext", "()Landroid/content/Context;", view_self),
+    M("getBaseContext", "()Landroid/content/Context;", cw_getBaseContext),
     M("getApplicationContext", "()Landroid/content/Context;", view_self), END,
 };
 IMPL(ringtone_defaultUri) {

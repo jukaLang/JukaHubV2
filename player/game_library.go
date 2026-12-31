@@ -1184,6 +1184,10 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// A core starts the RetroArch that owns it: run from its folder.
 		cmd.Dir = filepath.Dir(name)
 	}
+	// Video over games: the launch's sound plan (built in the next line, from
+	// the child's environment) keeps the shared mix ready for a video when
+	// this launch gets a hook that draws one (videopip.go).
+	ingameHUDArmVideoOverGame(launcher, game.System)
 	// Own process group: a stock launch.sh that starts RetroArch and returns
 	// must not hand the framebuffer back while the game is still drawing.
 	screenChildGroupConfigure(cmd)

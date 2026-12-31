@@ -17,7 +17,7 @@ func TestToastRunsOnTheRenderClock(t *testing.T) {
 	t.Cleanup(clearQueue)
 
 	const msg = "Saved to Downloads"
-	showToastFeedbackMode(msg, ToastKindInfo, false, false)
+	showToastFeedbackMode(msg, ToastKindInfo, false, false, false)
 
 	currentToastMu.Lock()
 	got := currentToast

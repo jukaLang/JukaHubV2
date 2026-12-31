@@ -1,0 +1,11 @@
+androidrt-db 1
+V 1
+T defs
+C id
+Y INTEGER
+P 1
+C req
+Y BLOB
+U 1
+Q x''
+K 0

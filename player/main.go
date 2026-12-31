@@ -1332,6 +1332,9 @@ func main() {
 			// In-game indicators: a changed level or a notification drawn
 			// into the game by its hook (ingamehud.go).
 			ingameHUDTick(config)
+			// Video over games: the floating video's picture into the game's
+			// own frames (videopip.go).
+			ingameHUDPipTick(config)
 			if now := time.Now(); now.Sub(lastAlarmCheck) >= time.Second {
 				lastAlarmCheck = now
 				alarmCheck(config, now)
@@ -1345,8 +1348,13 @@ func main() {
 				running = false
 				continue
 			}
-			sdl.Delay(100)
-			frameCount++
+			// A video picture streaming into the game ticks faster: about 11
+			// frames a second reach the hook (videopip.go).
+			parkDelay := uint32(100)
+			if ingameHUDPipWake() {
+				parkDelay = 45
+			}
+			sdl.Delay(parkDelay)
 			// Memory pressure under a game: a Critical level clears the caches
 			// the port then swaps for (adaptive.go, JH-K7NKHB), every ten
 			// parked ticks as the drawing loop checks it.

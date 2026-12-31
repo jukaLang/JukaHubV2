@@ -1,0 +1,183 @@
+androidrt-db 1
+V 1
+T entries
+C _id
+Y INTEGER
+P 1
+C title
+Y TEXT
+C n
+Y INTEGER
+C note
+Y TEXT
+K 0
+R
+S 3
+S zeta
+S 5
+S kept
+R
+S 4
+S zeta
+S 7
+S kept
+R
+S 5
+S zeta
+S 1
+S kept
+R
+S 6
+S zeta
+S 2
+S kept
+R
+S 7
+S zeta
+S 5
+S kept
+R
+S 8
+S zeta
+S 7
+S kept
+R
+S 9
+S zeta
+S 1
+S kept
+R
+S 10
+S zeta
+S 2
+S kept
+R
+S 11
+S zeta
+S 5
+S kept
+R
+S 12
+S zeta
+S 7
+S kept
+R
+S 13
+S zeta
+S 1
+S kept
+R
+S 14
+S zeta
+S 2
+S kept
+R
+S 15
+S zeta
+S 5
+S kept
+R
+S 16
+S zeta
+S 7
+S kept
+R
+S 17
+S zeta
+S 1
+S kept
+R
+S 18
+S zeta
+S 2
+S kept
+R
+S 19
+S zeta
+S 5
+S kept
+R
+S 20
+S zeta
+S 7
+S kept
+R
+S 21
+S zeta
+S 1
+S kept
+R
+S 22
+S zeta
+S 2
+S kept
+R
+S 23
+S zeta
+S 5
+S kept
+R
+S 24
+S zeta
+S 7
+S kept
+R
+S 25
+S zeta
+S 1
+S kept
+R
+S 26
+S zeta
+S 2
+S kept
+R
+S 27
+S zeta
+S 5
+S kept
+R
+S 28
+S zeta
+S 7
+S kept
+R
+S 29
+S zeta
+S 1
+S kept
+R
+S 30
+S zeta
+S 2
+S kept
+R
+S 31
+S zeta
+S 5
+S kept
+R
+S 32
+S zeta
+S 7
+S kept
+R
+S 33
+S zeta
+S 1
+S kept
+R
+S 34
+S zeta
+S 2
+S kept
+R
+S 35
+S zeta
+S 5
+S kept
+R
+S 36
+S kept
+S 7
+N

@@ -33,6 +33,7 @@ package main
 
 import (
 	"os/exec"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -79,6 +80,7 @@ const (
 	gmCustomMusic // play your own custom music over the game (ingame_music.go)
 	gmVideo       // float the playing video over the game (videomini.go)
 	gmOverlay     // old TV, scanlines, pixel transparency over the paused game (gameoverlay.go)
+	gmVoiceChat   // mute or unmute a live Chat voice call (chatvoicechannel.go)
 )
 
 // gameMenuEnabled reports Settings → Controls → In-game menu.
@@ -159,6 +161,16 @@ func gmItems(config *Config) []gmItem {
 	}
 	if gameAssistEnabled(config) {
 		items = append(items, gmAsk)
+	}
+	// A live Chat voice call: A mutes or unmutes it (chatvoicechannel.go).
+	if snap := chatVoiceSnapshotNow(); snap.Invite != "" && !snap.Ended {
+		items = append(items, gmVoiceChat)
+	}
+	// Chat messages over the game: on unless turned off here (chatnotify.go).
+	items = append(items, gmChatNotify)
+	// Video over games: a video stays over the running game (videopip.go).
+	if videoOverGameRowShown() {
+		items = append(items, gmVideoOverGame)
 	}
 	if gameSwitcherEnabled(config) {
 		items = append(items, gmSwitch)
@@ -253,6 +265,12 @@ func gmLabel(it gmItem) (string, string) {
 		return nativeMenuLabel()
 	case gmAsk:
 		return "Ask Juka", "Say what you need help with"
+	case gmVoiceChat:
+		return gmVoiceChatLabel(chatVoiceSnapshotNow())
+	case gmChatNotify:
+		return gmChatNotifyLabel(chatNotifyInGameEnabled(appConfig), notifWhilePlayingMode() == notifPlayBell)
+	case gmVideoOverGame:
+		return gmVideoOverGameLabel(videoOverGameLive.Load(), ingameHUD.file != nil && ingameHUD.pip)
 	case gmQuit:
 		return "Quit to JukaHub", "Progress since your last save is lost"
 	case gmSave:
@@ -313,6 +331,46 @@ func gmLabel(it gmItem) (string, string) {
 	return "Resume game", ""
 }
 
+// gmVoiceChatLabel is the Voice chat row's title and line for the live call:
+// what the call is doing and what A does to it.
+func gmVoiceChatLabel(snap chatVoiceSnapshot) (string, string) {
+	const label = "Voice chat"
+	if snap.Ended {
+		return label, "The call ended"
+	}
+	if snap.Status == chatVoiceMicGone {
+		sub := "No microphone · A retries"
+		if n := len(snap.People); n > 0 {
+			sub += " · " + gmVoicePeopleCount(n)
+		}
+		return label, sub
+	}
+	if !snap.Connected {
+		return label, "Connecting…"
+	}
+	sub := "Connected"
+	if snap.Muted {
+		sub = "Muted"
+	}
+	if n := len(snap.People); n > 0 {
+		sub += " · " + gmVoicePeopleCount(n)
+	}
+	if snap.Muted {
+		sub += " · A unmutes"
+	} else {
+		sub += " · A mutes"
+	}
+	return label, sub
+}
+
+// gmVoicePeopleCount is "1 person" or "N people".
+func gmVoicePeopleCount(n int) string {
+	if n == 1 {
+		return "1 person"
+	}
+	return strconv.Itoa(n) + " people"
+}
+
 // gmShowMenu turns the overlay into the menu, from the assistant (Select +
 // L2 over it, or B after the menu opened it): the orb goes, and so does
 // whatever Juka was saying.
@@ -357,8 +415,9 @@ func gmPress(config *Config, b gaButton) {
 		gmVideoPickPress(config, b) // Video overlay file picker (gamemenu_video.go)
 		return
 	}
-	// A floating video over the menu closes on B before the menu itself does.
-	if videoMiniVisible() && b == gaBtnB {
+	// A floating video over the menu closes on B before the menu itself does —
+	// unless it stays over the live game when the menu closes (videopip.go).
+	if videoMiniVisible() && b == gaBtnB && !videoStaysOverGame() {
 		closeMiniVideo()
 		return
 	}
@@ -447,6 +506,33 @@ func gmPress(config *Config, b gaButton) {
 			nativeMenuOpen()
 		case gmAsk:
 			gmAskJuka(config)
+		case gmVoiceChat:
+			// Mute or unmute the live call without leaving the game.
+			PlayActivateSound()
+			chatVoiceToggleMute()
+		case gmChatNotify:
+			PlayActivateSound()
+			if notifWhilePlayingMode() == notifPlayBell {
+				// Only in the bell holds every card: say why nothing changes.
+				setToast("Chat messages: Notifications while playing is Only in the bell")
+				break
+			}
+			on := !chatNotifyInGameEnabled(config)
+			chatNotifyInGameSet(config, on)
+			setToast("Chat messages in game: " + setOnOff(on))
+		case gmVideoOverGame:
+			PlayActivateSound()
+			on := !videoOverGameLive.Load()
+			videoOverGameSet(config, on)
+			msg := "Video over games: " + setOnOff(on)
+			if on {
+				if ingameHUD.file == nil || !ingameHUD.pip {
+					msg += " · starts with the next game"
+				} else if !audioRouteGameMixActive() {
+					msg += " · sound starts with the next game"
+				}
+			}
+			setToast(msg)
 		case gmQuit:
 			gmQuitGame()
 		case gmSwitch:

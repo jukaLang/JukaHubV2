@@ -62,6 +62,9 @@ const (
 	qsActionMicMute
 	// Flip the picture 180° (screen_flip.go).
 	qsActionScreenFlip
+	// Night light: the warm picture, on a schedule or on demand
+	// (nightlight.go).
+	qsActionNightLight
 )
 
 type qsToggle struct {
@@ -209,6 +212,7 @@ func qsInit() {
 			{Label: "Video 3D", Icon: "[V]", Action: qsActionVideoAnaglyph3D},
 			{Label: "Microphone mute", Icon: "[M]", Action: qsActionMicMute},
 			{Label: "Flip screen", Icon: "[F]", Action: qsActionScreenFlip},
+			{Label: "Night light", Icon: "[N]", Action: qsActionNightLight},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},
@@ -589,6 +593,8 @@ func qsSyncFromConfig(config *Config) {
 				qs.toggles[i].Value = micMuteEnabled(config)
 			case qsActionScreenFlip:
 				qs.toggles[i].Value = screenFlipEnabled(config)
+			case qsActionNightLight:
+				qs.toggles[i].Value = nightLightEnabled()
 			case qsActionScreenRec:
 				qs.toggles[i].Value = screenRecActive()
 			}
@@ -1298,6 +1304,11 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 		return micMuteSet(appConfig, want)
 	case qsActionScreenFlip:
 		screenFlipSet(appConfig, want)
+		return nil
+	case qsActionNightLight:
+		// The Quick Settings switch and the schedule share one state
+		// (nightlight.go); a manual press during a window is respected.
+		nightLightSetUser(appConfig, want)
 		return nil
 	case qsActionNetplay:
 		if appConfig != nil {

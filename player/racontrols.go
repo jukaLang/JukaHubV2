@@ -341,6 +341,7 @@ func gameControlsSet(romPath string, g gameControlsGame) {
 // the file is written only when it had some. Main thread.
 func gameControlsForget(romPath string) {
 	gameControlsSetNote(romPath, "")
+	forgetGameDisplayTemp(romPath) // its colour temperature (game_display_profile.go)
 	ctrlLayoutForgetGame(romPath) // its control layout (ctrllayout_store.go)
 	raGameRecordsForget(romPath)  // its hotkeys and aspect ratio (rahotkeys_store.go)
 	emuExtrasForget(romPath)      // its PlayStation pad and widescreen (widescreen_store.go)
@@ -357,6 +358,7 @@ func gameControlsMove(oldPath, newPath string) {
 		return
 	}
 	gameControlsSetNote(oldPath, "")
+	moveGameDisplayTemp(oldPath, newPath) // its colour temperature (game_display_profile.go)
 	ctrlLayoutMoveGame(oldPath, newPath) // its control layout (ctrllayout_store.go)
 	raGameRecordsMove(oldPath, newPath)  // its hotkeys and aspect ratio (rahotkeys_store.go)
 	emuExtrasMove(oldPath, newPath)      // its PlayStation pad and widescreen (widescreen_store.go)

@@ -72,6 +72,10 @@ type browserPage struct {
 	// Fail is set when the load produced no page: the browser draws its card
 	// (brw_offline.go) instead of the text above.
 	Fail *brwFailure
+	// ScriptShell marks a script-only app shell the script pass could not
+	// fill: the loader queues its WPE hand-off (brw_auto_wpe.go) instead of
+	// drawing a near-empty page.
+	ScriptShell bool
 }
 
 var browserState = struct {

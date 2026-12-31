@@ -449,6 +449,8 @@ func notifPrefsBind(c *Config) {
 		}
 	}
 	notifPrefs.whilePlaying.Store(mode)
+	// Chat messages in game (chatnotify.go).
+	chatNotifyInGame.Store(chatNotifyInGameEnabled(c))
 }
 
 // notifInQuietHours reports whether now falls in the window from..to (which

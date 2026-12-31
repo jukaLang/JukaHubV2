@@ -258,6 +258,13 @@ var launcherBootFileRe = lazyRegexp(`^File not found:\s*(.*)$`)
 // (JH-DMFR6X, the ARCADE tile).
 var launcherNoGameRe = lazyRegexp(`(?i)libretro core requires content`)
 
+// launcherNoEmulatorRe is a launcher's own line saying no emulator is
+// installed: the placeholder a card maker ships for a system the device cannot
+// run, which writes its note beside itself and exits 0 ("No Wii emulator is
+// installed. Wii games cannot run on the Trimui Smart Pro.", JH-X82E5R). The
+// positive "… emulator is installed" must not match.
+var launcherNoEmulatorRe = lazyRegexp(`(?i)\bno [a-z0-9 ._-]{0,28}emulator (?:is|was) installed\b|\bno [a-z0-9 ._-]{0,28}emulator installed\b|\bemulator (?:is|was) not installed\b`)
+
 // launcherOutputFindings reads a launch script's output: an issue for what
 // it could not find (RetroArch when that is among them, else the first),
 // and its last lines for the card. RetroArch's own log lines ("[ERROR] …",
@@ -273,6 +280,7 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 	missing, missingLine := "", ""
 	bootFile, bootLine := "", ""
 	noGameLine := ""
+	noEmuLine := ""
 	permPath, permLine := "", ""
 	execPath, execLine := "", ""
 	for _, raw := range lines {
@@ -293,6 +301,12 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 		if launcherNoGameRe.MatchString(line) {
 			if noGameLine == "" {
 				noGameLine = line
+			}
+			continue
+		}
+		if launcherNoEmulatorRe.MatchString(line) {
+			if noEmuLine == "" {
+				noEmuLine = line
 			}
 			continue
 		}
@@ -348,6 +362,9 @@ func launcherOutputFindings(lines []string, launcher string) (issues []launchIss
 	}
 	if len(excerpt) > launcherExcerptMax {
 		excerpt = excerpt[len(excerpt)-launcherExcerptMax:]
+	}
+	if noEmuLine != "" {
+		issues = append(issues, launcherNoEmulatorIssue(noEmuLine, launcher))
 	}
 	if noGameLine != "" {
 		issues = append(issues, launcherNoGameIssue(noGameLine, launcher))
@@ -482,6 +499,22 @@ func launcherNoGameIssue(line, launcher string) launchIssue {
 	return is
 }
 
+// launcherNoEmulatorIssue is the issue for a launcher's own line saying no
+// emulator is installed (launcherNoEmulatorRe): the placeholder a card maker
+// ships for a system the device cannot run (JH-X82E5R). The launcher wrote
+// the line itself, so this stands over anything the files said.
+func launcherNoEmulatorIssue(line, launcher string) launchIssue {
+	script := filepath.Base(strings.TrimSpace(launcher))
+	is := launchIssue{
+		Level:  int(gameDiagSure),
+		Title:  "No emulator is installed — the launcher is a placeholder",
+		Where:  filepath.Dir(launcher),
+		Detail: script + " wrote: \"" + line + "\". A placeholder only writes its note and exits: no program ever starts the game, and nothing JukaHub can fix is missing. Install a working emulator for this system on the Emulators screen, or take its games off the card — a placeholder launcher does not play them.",
+	}
+	logWarn("gamediag", "%s: %s", is.Title, line)
+	return is
+}
+
 // launcherRetroArchName reports whether a path names a RetroArch binary.
 func launcherRetroArchName(p string) bool {
 	base := strings.ToLower(path.Base(filepath.ToSlash(p)))
@@ -514,6 +547,39 @@ func (d *gameDiagLaunch) addLauncherOutput(report *gameDiagReport) {
 	if len(report.LogLines) == 0 && len(excerpt) > 0 {
 		report.LogLines = excerpt
 		report.LogPath = d.outPath
+	}
+}
+
+// addLauncherFolderLogs reads what a launch script wrote into its own folder
+// when JukaHub's capture of its output came back empty: a script that throws
+// its output away often keeps its own account of why it stopped beside itself
+// ("wii-placeholder.log" beside launch.sh, JH-X82E5R). Only files written
+// since are read — the launch's start, so an older run's note is not read as
+// this one's; a zero since reads any age (the manual check, where a past
+// attempt's note is the only evidence there is). The same reader as JukaHub's
+// capture reads them, so the card gets the launcher's own words instead of
+// "nothing useful was written".
+func (d *gameDiagLaunch) addLauncherFolderLogs(report *gameDiagReport, since time.Time) {
+	if d == nil || report == nil || d.port != "" || d.stopped || len(report.LogLines) > 0 {
+		return
+	}
+	script := firmwareLoaderInspect(d.launcher, d.game.Path)
+	if script == "" || !launcherShellScript(script) {
+		return
+	}
+	for _, p := range gameDiagLauncherOwnLogs(filepath.Dir(script), since) {
+		lines := gameDiagReadTail(p, since)
+		if len(lines) == 0 {
+			continue
+		}
+		issues, excerpt := launcherOutputFindings(lines, d.launcher)
+		if len(issues) > 0 {
+			report.Issues = append(issues, report.Issues...)
+		}
+		if len(report.LogLines) == 0 && len(excerpt) > 0 {
+			report.LogLines = excerpt
+			report.LogPath = p
+		}
 	}
 }
 

@@ -388,6 +388,10 @@ func alarmCheck(config *Config, now time.Time) {
 	bootSfxBind(config)
 	// Nightly brightness schedule (brightness_schedule.go).
 	brightnessScheduleTick(config, now)
+	// The scheduled night light rides the same once-a-second tick
+	// (nightlight.go): it applies at boot, after sleep and when the window's
+	// edge passes.
+	nightLightTick(config, now)
 	// Background music re-reads its settings and starts or stays away on the
 	// same tick (bgmusic.go).
 	bgmTick(config)
