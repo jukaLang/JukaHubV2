@@ -2499,6 +2499,21 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         throwNew(env, "java/lang/AbstractMethodError", m->name);
         return -1;
     }
+    /* Guard against a method re-entering itself through a native callback:
+     * WhatsApp's attachBaseContext -> getFilesDir -> helper -> native ->
+     * getFilesDir spins forever. When a method is already on the call stack
+     * and we are inside a native callback, refuse to re-enter it. */
+    if (apak_jniNativeDepth() > 0) {
+        int k;
+        for (k = 0; k < g_depth; k++) {
+            if (g_stackName[k] == m) {
+                fprintf(stderr, DEX_TAG "re-entrant native callback: %s.%s, throwing StackOverflowError\n",
+                        m->owner ? m->owner->name : "?", m->name);
+                throwNew(env, "java/lang/StackOverflowError", "native callback recursion");
+                return -1;
+            }
+        }
+    }
     if (g_depth >= DEX_MAX_DEPTH) {
         /* Name the outer frames: the 16-entry call ring holds only the deepest
          * calls, and whether a run is 200 sequential property chains or one

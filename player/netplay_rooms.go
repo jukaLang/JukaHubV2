@@ -59,17 +59,20 @@ const (
 	netplayDiscoveryWait = 1500 * time.Millisecond
 	// netplayBeaconRepliesPerSecond caps how fast a host answers.
 	netplayBeaconRepliesPerSecond = 20
-	// netplayLobbyURL is RetroArch's public room list.
-	netplayLobbyURL = "https://lobby.libretro.com/list/"
-	// netplayLobbyPlainURL is its plain-http twin, used only when the
-	// firmware cannot verify the certificate (the list is public data).
-	netplayLobbyPlainURL = "http://lobby.libretro.com/list/"
 	// netplayLobbyMaxBody bounds the list download.
 	netplayLobbyMaxBody = 4 << 20
 	// netplayLobbyMaxRooms bounds what is kept from one list.
 	netplayLobbyMaxRooms = 1000
 	// netplayRelayKey is the Custom key holding the chosen relay server.
 	netplayRelayKey = "netplay_relay"
+)
+
+// netplayLobbyURL is RetroArch's public room list, and netplayLobbyPlainURL
+// its plain-http twin, used when https cannot be reached at all (the list is
+// public data). Variables so a test can point them at a local server.
+var (
+	netplayLobbyURL      = "https://lobby.libretro.com/list/"
+	netplayLobbyPlainURL = "http://lobby.libretro.com/list/"
 )
 
 // netplayDiscoveryPort is the UDP port hosts answer on: two above the netplay
@@ -207,9 +210,11 @@ type netplayRoom struct {
 	Country string
 	// Tunnel and Token name a JukaHub join link (netplay_tunnel.go): the
 	// public https base the tunnel forwards and the room code guarding its
-	// streams. Empty for LAN and lobby rooms.
+	// streams. Empty for LAN and lobby rooms. Engine says which program the
+	// far end runs the game in.
 	Tunnel string
 	Token  string
+	Engine netplayEngine
 	seen   time.Time
 	// updated is when the lobby last saw an online room; a host looking for
 	// its own room takes the newest.

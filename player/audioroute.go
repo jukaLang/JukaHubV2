@@ -160,6 +160,14 @@ func outPlaysLocked(id sdl.AudioDeviceID) bool {
 	return outAudio.suspended && outAudio.gameMix != "" && outAudio.gameKeeps[id]
 }
 
+// outPlays reports whether the virtual output id is heard now (outPlaysLocked
+// under the lock). Any goroutine.
+func outPlays(id sdl.AudioDeviceID) bool {
+	outAudio.mu.Lock()
+	defer outAudio.mu.Unlock()
+	return outPlaysLocked(id)
+}
+
 // audioDevEnvMu serialises every SDL open that may set AUDIODEV (SDL's ALSA
 // driver reads it during the open, and only then): the outputs here and the
 // microphone (voicemic.go). Without it one open could pick up the other's PCM.
@@ -1220,24 +1228,4 @@ func audioRouteGameMixActive() bool {
 	outAudio.mu.Lock()
 	defer outAudio.mu.Unlock()
 	return outAudio.gameMix != "" && outAudio.mixDev != 0
-}
-
-// audioRouteGameMixKeep puts output id on the shared mix under the running
-// game, when one is open, so a stream that starts after the launch plays
-// there too: a video started in the in-game menu (videopip.go). It reports
-// whether a mix is open and keeps id now. Any goroutine.
-func audioRouteGameMixKeep(id sdl.AudioDeviceID) bool {
-	if id == 0 {
-		return false
-	}
-	outAudio.mu.Lock()
-	defer outAudio.mu.Unlock()
-	if outAudio.gameMix == "" || outAudio.mixDev == 0 || outAudio.devs[id] == nil {
-		return false
-	}
-	if outAudio.gameKeeps == nil {
-		outAudio.gameKeeps = make(map[sdl.AudioDeviceID]bool, 3)
-	}
-	outAudio.gameKeeps[id] = true
-	return true
 }

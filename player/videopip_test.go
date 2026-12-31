@@ -198,7 +198,7 @@ func TestGameMenuVideoOverGameRow(t *testing.T) {
 		want     string
 	}{
 		{"off", false, true, "Off · a video closes when the game resumes · A turns on"},
-		{"on over the game", true, true, "On · the video stays over the running game · A turns off"},
+		{"on over the game", true, true, "On · a video stays over the running game, with sound · A turns off"},
 		{"on before a game", true, false, "On · starts with the next game · A turns off"},
 	}
 	for _, tc := range cases {
@@ -287,36 +287,161 @@ func TestVideoOverlayCleanupKeepsPiP(t *testing.T) {
 	}
 }
 
-// TestAudioRouteGameMixKeep checks an output that starts after the launch
-// joins an open shared mix, and nothing joins without one.
-func TestAudioRouteGameMixKeep(t *testing.T) {
+// TestIngameHUDPipTick checks the parked loop's stream of the floating video
+// into the hook's file: the bottom-right video picture reaches the header,
+// a card in the way (busyUntil) holds it back, and a paused frame is written
+// again before the hook's own time-out runs out.
+func TestIngameHUDPipTick(t *testing.T) {
+	prevFile, prevSeq, prevPath := ingameHUD.file, ingameHUD.seq, ingameHUD.path
+	prevPip, prevAt, prevLast, prevPipSeq := ingameHUD.pip, ingameHUD.pipAt, ingameHUD.pipLast, ingameHUD.pipSeq
+	prevRaw, prevImg, prevBusy := ingameHUD.pipRaw, ingameHUD.pipImg, ingameHUD.busyUntil
+	prevOn := videoOverGameLive.Load()
+	t.Cleanup(func() {
+		ingameHUD.file, ingameHUD.seq, ingameHUD.path = prevFile, prevSeq, prevPath
+		ingameHUD.pip, ingameHUD.pipAt, ingameHUD.pipLast, ingameHUD.pipSeq = prevPip, prevAt, prevLast, prevPipSeq
+		ingameHUD.pipRaw, ingameHUD.pipImg, ingameHUD.busyUntil = prevRaw, prevImg, prevBusy
+		videoOverGameLive.Store(prevOn)
+	})
+	prev := saveGmVideoGlobals()
+	t.Cleanup(prev.restore)
+
+	path := filepath.Join(t.TempDir(), "osd.bin")
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if err := f.Truncate(int64(ingameHUDHeader + ingameHUDMaxW*ingameHUDFileMaxH*4)); err != nil {
+		t.Fatal(err)
+	}
+	ingameHUD.file, ingameHUD.seq, ingameHUD.path = f, 0, path
+	ingameHUD.pip, ingameHUD.pipAt, ingameHUD.pipLast, ingameHUD.pipSeq = true, time.Time{}, time.Time{}, 0
+	ingameHUD.busyUntil = time.Time{}
+	videoOverGameLive.Store(true)
+
+	// A paused 32×18 red frame in the floating window.
+	const vw, vh = 32, 18
+	raw := make([]byte, vw*vh*3/2)
+	ySize := vw * vh
+	for i := 0; i < ySize; i++ {
+		raw[i] = 81
+	}
+	for i := ySize; i < ySize+ySize/4; i++ {
+		raw[i] = 90
+	}
+	for i := ySize + ySize/4; i < len(raw); i++ {
+		raw[i] = 240
+	}
+	embeddedPlayer.mu.Lock()
+	embeddedPlayer.phase = "paused"
+	embeddedPlayer.currentRaw = raw
+	embeddedPlayer.width, embeddedPlayer.height = vw, vh
+	embeddedPlayer.frameSeq = 7
+	embeddedPlayer.mu.Unlock()
+	videoMiniMu.Lock()
+	videoMiniOn, videoMiniScene = true, 0
+	videoMiniMu.Unlock()
+
+	readHeader := func() []byte {
+		hdr := make([]byte, ingameHUDHeader)
+		if _, err := f.ReadAt(hdr, 0); err != nil {
+			t.Fatal(err)
+		}
+		return hdr
+	}
+	ingameHUDPipTick()
+	hdr := readHeader()
+	le := func(off int) uint32 { return binary.LittleEndian.Uint32(hdr[off:]) }
+	if le(12) != ingameHUDPipW || le(16) != ingameHUDPipH || le(24) != ingameHUDPipAnchor || le(28) != ingameHUDPipDesignH || le(40) != ingameHUDPipFlagVideo {
+		t.Fatalf("pictures = %dx%d anchor=%d design=%d flags=%d, want %dx%d anchor %d design %d flags %d",
+			le(12), le(16), le(24), le(28), le(40), ingameHUDPipW, ingameHUDPipH, ingameHUDPipAnchor, ingameHUDPipDesignH, ingameHUDPipFlagVideo)
+	}
+	if le(8) != 2 {
+		t.Fatalf("first picture seq = %d, want 2", le(8))
+	}
+	pix := make([]byte, ingameHUDPipW*ingameHUDPipH*4)
+	if _, err := f.ReadAt(pix, ingameHUDHeader); err != nil {
+		t.Fatal(err)
+	}
+	if pix[0] != 255 || pix[1] != 0 || pix[2] != 0 || pix[3] != 255 {
+		t.Fatalf("first pixel = %d,%d,%d,%d, want 255,0,0,255", pix[0], pix[1], pix[2], pix[3])
+	}
+	if ingameHUD.pipSeq != 7 {
+		t.Fatalf("pipSeq = %d, want 7", ingameHUD.pipSeq)
+	}
+
+	// Within the publish gap nothing new is written.
+	ingameHUDPipTick()
+	if seq := binary.LittleEndian.Uint32(readHeader()[8:]); seq != 2 {
+		t.Fatalf("picture written inside the gap: seq = %d, want 2", seq)
+	}
+	// A card up (busyUntil) holds the picture back.
+	ingameHUD.pipAt = time.Time{}
+	ingameHUD.busyUntil = time.Now().Add(time.Second)
+	ingameHUDPipTick()
+	if seq := binary.LittleEndian.Uint32(readHeader()[8:]); seq != 2 {
+		t.Fatalf("picture written under a card: seq = %d, want 2", seq)
+	}
+	// The same paused frame is written again once the gap and the refresh
+	// time have passed, before the hook's own time-out.
+	ingameHUD.busyUntil = time.Time{}
+	ingameHUD.pipAt = time.Now().Add(-time.Second)
+	ingameHUD.pipLast = time.Now().Add(-time.Second)
+	ingameHUDPipTick()
+	if seq := binary.LittleEndian.Uint32(readHeader()[8:]); seq != 4 {
+		t.Fatalf("paused frame not refreshed: seq = %d, want 4", seq)
+	}
+	// An idle player writes nothing.
+	ingameHUD.pipAt, ingameHUD.pipLast = time.Time{}, time.Time{}
+	embeddedPlayer.mu.Lock()
+	embeddedPlayer.phase = "idle"
+	embeddedPlayer.currentRaw = nil
+	embeddedPlayer.mu.Unlock()
+	ingameHUDPipTick()
+	if seq := binary.LittleEndian.Uint32(readHeader()[8:]); seq != 4 {
+		t.Fatalf("picture written with no video: seq = %d, want 4", seq)
+	}
+}
+
+// TestQueueVideoAudioHeldPacesSilently checks the silent fallback: when a
+// game holds the sound card and no shared mix keeps the media output, video
+// sound waits out its real playing time instead of racing through the file
+// (which used to drag the picture's clock with it).
+func TestQueueVideoAudioHeldPacesSilently(t *testing.T) {
 	outAudio.mu.Lock()
-	prevMix, prevDev, prevKeeps, prevDevs := outAudio.gameMix, outAudio.mixDev, outAudio.gameKeeps, outAudio.devs
-	outAudio.gameMix, outAudio.mixDev, outAudio.gameKeeps = "jhgamemix", 1, nil
+	prevSusp, prevMix, prevKeeps, prevDevs := outAudio.suspended, outAudio.gameMix, outAudio.gameKeeps, outAudio.devs
+	outAudio.suspended, outAudio.gameMix = true, ""
+	outAudio.gameKeeps = nil
 	outAudio.devs = map[sdl.AudioDeviceID]*outDev{42: {}}
 	outAudio.mu.Unlock()
+	videoAudioMutex.Lock()
+	prevDev, prevOK, prevRate, prevFed, prevSkipped := videoAudioDev, videoAudioOK, videoAudioRate, videoAudioFed, videoAudioSkipped
+	videoAudioDev, videoAudioOK, videoAudioRate = 42, true, 48000
+	videoAudioFed, videoAudioSkipped = 0, 0
+	videoAudioMutex.Unlock()
 	t.Cleanup(func() {
 		outAudio.mu.Lock()
-		outAudio.gameMix, outAudio.mixDev, outAudio.gameKeeps, outAudio.devs = prevMix, prevDev, prevKeeps, prevDevs
+		outAudio.suspended, outAudio.gameMix, outAudio.gameKeeps, outAudio.devs = prevSusp, prevMix, prevKeeps, prevDevs
 		outAudio.mu.Unlock()
+		videoAudioMutex.Lock()
+		videoAudioDev, videoAudioOK, videoAudioRate, videoAudioFed, videoAudioSkipped = prevDev, prevOK, prevRate, prevFed, prevSkipped
+		videoAudioMutex.Unlock()
 	})
-	if !audioRouteGameMixKeep(42) {
-		t.Fatal("an open mix refused the media output")
+	// The device is already open for this test (no SDL open on a test machine).
+	videoAudioInitOnce.Do(func() {})
+
+	pcm := make([]byte, 48000*4/20) // 50 ms of stereo S16 at 48 kHz
+	start := time.Now()
+	QueueVideoAudio(pcm, 1)
+	elapsed := time.Since(start)
+	if elapsed < 40*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("held output paced %v for 50 ms of sound, want about 50 ms", elapsed)
 	}
-	outAudio.mu.Lock()
-	kept := outAudio.gameKeeps[42]
-	outAudio.mu.Unlock()
-	if !kept {
-		t.Fatal("the media output is not in the mix's keeps")
-	}
-	if audioRouteGameMixKeep(43) {
-		t.Fatal("an unknown output was kept")
-	}
-	outAudio.mu.Lock()
-	outAudio.gameMix = ""
-	outAudio.mu.Unlock()
-	if audioRouteGameMixKeep(42) {
-		t.Fatal("an output was kept with no shared mix open")
+	videoAudioMutex.Lock()
+	fed, skipped := videoAudioFed, videoAudioSkipped
+	videoAudioMutex.Unlock()
+	if fed != int64(len(pcm)) || skipped != 0 {
+		t.Fatalf("fed=%d skipped=%d, want %d and 0 (counted as played at real time)", fed, skipped, len(pcm))
 	}
 }
 

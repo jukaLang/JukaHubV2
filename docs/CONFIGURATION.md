@@ -1519,7 +1519,7 @@ track playing at the launch or started in the menu shares the same mix. Off,
 a video closes when the menu closes and the launch plans no shared mix for it.
 A game that does not share its sound card (a Bluetooth headset, a firmware
 that routes its own sound, the hook library missing or older) shows the picture
-without sound under the game; the video row says so when it starts. The switch
+without sound under the game; a message says so when the video starts. The switch
 applies from the next game the library starts.
 
 ### Glass and screen vision (`glassStyle`, `jukaSeesScreen`)

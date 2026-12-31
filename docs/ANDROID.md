@@ -7296,10 +7296,27 @@ Mission: make WhatsApp 2.27.1.71 start on AndroidRT.
   with a fairness flag during startup) and made `ContextWrapper.getBaseContext()`
   return the base context passed to `attachBaseContext` instead of `this`, which
   removes a self-delegation loop for apps that wrap a context.
-* `Charset.newEncoder()` is still unimplemented (returns null); it was called
-  once and the app continued.
-* Checks: debug loader build; `jniservices_test` still shows the same 3
-  pre-existing `Class.getDeclaredMethod` failures. No handheld run.
+* `Charset.newEncoder()` is now implemented (see Round eighty-one).
+* Checks: debug loader build; `jniservices_test` Class.getDeclaredMethod
+  checks pass after the fix. No handheld run.
+
+## Round eighty-one: CharsetEncoder and Class.getDeclaredMethod (2026-12-31)
+
+Mission: keep improving AndroidRT so real apps work better.
+
+* Implemented `java.nio.charset.CharsetEncoder`: `Charset.newEncoder()` now
+  returns an encoder with `encode`, `flush`, `reset`, `charset`,
+  `onMalformedInput`, `onUnmappableCharacter`, `malformedInputAction`,
+  `unmappableCharacterAction`, `replaceWith`, `replacement`,
+  `averageBytesPerChar`, `maxBytesPerChar`. It encodes UTF-8, ISO-8859-1,
+  US-ASCII, UTF-16, UTF-16BE and UTF-16LE, and reports malformed or unmappable
+  input the same way `CharsetDecoder` does. WhatsApp called `newEncoder()`
+  during startup; it used to return null.
+* Fixed `Class.getDeclaredMethod` / `Class.getMethod` so a `Class[]` holding
+  something that is not a class object is skipped, not read through a stale
+  class pointer. The `jniservices_test` check that covers this now passes.
+* Checks: host loader build; full `jniservices_test` passes every service
+  check. No handheld run.
 
 ## Related
 

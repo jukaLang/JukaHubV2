@@ -927,9 +927,25 @@ func QueueVideoAudio(pcm []byte, volume float64) {
 	if !videoAudioOK {
 		return
 	}
-	// A shared mix under the running game (musicgame.go) keeps the media
-	// output on it, so a video started in the in-game menu plays there too.
-	audioRouteGameMixKeep(videoAudioDev)
+	// A game holds the sound card and no shared mix keeps this output (a
+	// Bluetooth headset, a firmware that routes its own sound, or a game
+	// started without the video mix): the buffer is not heard. Wait out its
+	// playing time and count it as played, so the video plays on at its normal
+	// speed, silently, and the picture's clock stays at real time (videopip.go;
+	// avsync.go).
+	if !outPlays(videoAudioDev) {
+		rate := videoAudioRate
+		if rate <= 0 {
+			rate = 48000
+		}
+		if d := time.Duration(float64(len(pcm)) / float64(rate*4) * float64(time.Second)); d > 0 {
+			time.Sleep(d)
+		}
+		videoAudioMutex.Lock()
+		videoAudioFed += int64(len(pcm))
+		videoAudioMutex.Unlock()
+		return
+	}
 	if volume < 0 {
 		volume = 0
 	}

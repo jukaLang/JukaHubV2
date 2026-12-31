@@ -118,10 +118,26 @@ func parseRetroArchAnnouncement(payload []byte, from *net.UDPAddr) (netplayRoom,
 func netplayInviteLink(plan netplayPlan) string {
 	session := plan.Session
 	q := url.Values{}
+	core := ""
 	if session.Tunnel != "" {
+		// A tunnel link names the public join address, its room token and the
+		// engine the far end runs the game in. A RetroArch join dials its own
+		// bridge, so the room's nominal address is the loopback netplay port;
+		// a PSP join names no address (its ports are PPSSPP's own) and no
+		// core (the join matches the game by name).
 		q.Set("tunnel", session.Tunnel)
 		if token := strings.TrimSpace(session.TunnelToken); token != "" {
 			q.Set("token", token)
+		}
+		q.Set("engine", netplayEngineParam(session.Engine))
+		if session.Engine == netplayEngineRA {
+			port := session.Port
+			if port <= 0 || port > 65535 {
+				port = netplayDefaultPort
+			}
+			q.Set("host", "127.0.0.1")
+			q.Set("port", strconv.Itoa(port))
+			core = strings.TrimSuffix(filepath.Base(plan.Core), filepath.Ext(plan.Core))
 		}
 	} else {
 		port := session.Port
@@ -130,10 +146,12 @@ func netplayInviteLink(plan netplayPlan) string {
 		}
 		q.Set("host", session.Host)
 		q.Set("port", strconv.Itoa(port))
+		core = strings.TrimSuffix(filepath.Base(plan.Core), filepath.Ext(plan.Core))
 	}
-	core := strings.TrimSuffix(filepath.Base(plan.Core), filepath.Ext(plan.Core))
 	q.Set("game", filepath.Base(session.Game.Path))
-	q.Set("core", core)
+	if core != "" {
+		q.Set("core", core)
+	}
 	if nick := strings.TrimSpace(plan.Nick); nick != "" {
 		q.Set("nick", nick)
 	}
@@ -143,10 +161,19 @@ func netplayInviteLink(plan netplayPlan) string {
 	return netplayInviteScheme + "://netplay?" + q.Encode()
 }
 
+// netplayEngineParam is the engine's name in a join link.
+func netplayEngineParam(engine netplayEngine) string {
+	if engine == netplayEnginePSP {
+		return "psp"
+	}
+	return "ra"
+}
+
 // parseNetplayInvite reads a link back into a room. Everything that reaches
 // RetroArch's argv is validated here. A tunnel link (netplay_tunnel.go) names
-// its public https base and room token instead of a host to dial, and its
-// core is optional: a PSP join matches the game by name (netplay_ppsspp.go).
+// its public https base, its 32-hex room token and the engine the far end
+// runs the game in; its core is optional (a PSP join matches the game by
+// name, a RetroArch join carries the core it needs).
 func parseNetplayInvite(raw string) (netplayRoom, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -159,20 +186,32 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 	q := u.Query()
 	tunnel := strings.TrimSpace(q.Get("tunnel"))
 	token := strings.TrimSpace(q.Get("token"))
+	engineParam := strings.TrimSpace(q.Get("engine"))
 	host := strings.TrimSpace(q.Get("host"))
+	var engine netplayEngine
 	if tunnel != "" {
 		if t, err := url.Parse(tunnel); err != nil || t.Host == "" ||
-			(!strings.EqualFold(t.Scheme, "https") && !strings.EqualFold(t.Scheme, "http")) {
+			(t.Path != "" && t.Path != "/") || !strings.EqualFold(t.Scheme, "https") {
 			return netplayRoom{}, errors.New("the invite's join address is not usable")
 		}
-		if token == "" || !netplaySafeSession(token) {
+		if !netplayTunnelTokenOK(token) {
 			return netplayRoom{}, errors.New("the invite's room token is not usable")
+		}
+		switch strings.ToLower(engineParam) {
+		case "ra":
+			engine = netplayEngineRA
+		case "psp":
+			engine = netplayEnginePSP
+		default:
+			return netplayRoom{}, errors.New("the invite does not name a multiplayer engine")
 		}
 		if host != "" && !netplaySafeHost(host) {
 			return netplayRoom{}, errors.New("the invite's address is not usable")
 		}
-	} else if !netplaySafeHost(host) {
-		return netplayRoom{}, errors.New("the invite's address is not usable")
+	} else {
+		if !netplaySafeHost(host) {
+			return netplayRoom{}, errors.New("the invite's address is not usable")
+		}
 	}
 	port := 0
 	if rawPort := strings.TrimSpace(q.Get("port")); rawPort != "" {
@@ -195,6 +234,9 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 	if core == "" && tunnel == "" {
 		return netplayRoom{}, errors.New("the invite's core is not usable")
 	}
+	if core == "" && tunnel != "" && engine == netplayEngineRA {
+		return netplayRoom{}, errors.New("the invite's core is not usable")
+	}
 	relay := strings.TrimSpace(q.Get("relay"))
 	if relay != "" && !netplaySafeSession(relay) {
 		return netplayRoom{}, errors.New("the invite's relay session is not usable")
@@ -210,7 +252,22 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 		Relay:  relay,
 		Tunnel: tunnel,
 		Token:  token,
+		Engine: engine,
 	}, nil
+}
+
+// netplayTunnelTokenOK accepts the 32-hex room code a join link carries
+// (netTunnelNewToken's output); anything shorter or non-hex is refused.
+func netplayTunnelTokenOK(token string) bool {
+	if len(token) != 32 {
+		return false
+	}
+	for _, r := range token {
+		if r < '0' || r > '9' && r < 'a' || r > 'f' {
+			return false
+		}
+	}
+	return true
 }
 
 // netplayPasswordConfigText is the one-launch overlay that gives RetroArch a

@@ -1919,6 +1919,14 @@ func mediaStopForScreenChild() {
 	if playerPhase() == "idle" {
 		return
 	}
+	// Video over games (videopip.go): a floating video stays, and the running
+	// game shows it in its own corner (the launch kept the shared sound mix
+	// for it). Anything else stops, as before.
+	if videoStaysOverGame() {
+		videoMiniShow()
+		logDebug("video", "a game took the screen; the video stays over it")
+		return
+	}
 	logDebug("video", "a game or app took the screen; stopping playback")
 	StopEmbeddedPlayback()
 }

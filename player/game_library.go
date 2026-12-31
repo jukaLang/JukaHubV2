@@ -1188,6 +1188,7 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// the child's environment) keeps the shared mix ready for a video when
 	// this launch gets a hook that draws one (videopip.go).
 	ingameHUDArmVideoOverGame(launcher, game.System)
+	defer ingameHUDDisarmVideoOverGame()
 	// Own process group: a stock launch.sh that starts RetroArch and returns
 	// must not hand the framebuffer back while the game is still drawing.
 	screenChildGroupConfigure(cmd)

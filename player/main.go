@@ -1334,7 +1334,7 @@ func main() {
 			ingameHUDTick(config)
 			// Video over games: the floating video's picture into the game's
 			// own frames (videopip.go).
-			ingameHUDPipTick(config)
+			ingameHUDPipTick()
 			if now := time.Now(); now.Sub(lastAlarmCheck) >= time.Second {
 				lastAlarmCheck = now
 				alarmCheck(config, now)

@@ -41712,6 +41712,164 @@ IMPL(dec_decode_3) {
     int rc = decDecode(decOf(c->self), in, out, end);
     RETO(newCoderResult(rc));
 }
+
+/* ── java.nio.charset encoder ─────────────────────────────────────── */
+typedef struct {
+    int kind; /* 0 UTF-8, 1 ISO-8859-1, 2 US-ASCII, 3 UTF-16, 4 UTF-16BE, 5 UTF-16LE */
+    ApakJObject *charset;
+    ApakJObject *malformed;
+    ApakJObject *unmappable;
+    ApakJObject *replacement;
+} EncState;
+static void encStateFree(void *p) {
+    EncState *e = (EncState *)p;
+    if (!e) return;
+    if (e->charset) apak_jniRelease(e->charset);
+    if (e->malformed) apak_jniRelease(e->malformed);
+    if (e->unmappable) apak_jniRelease(e->unmappable);
+    if (e->replacement) apak_jniRelease(e->replacement);
+    free(e);
+}
+static EncState *encOf(ApakJObject *o) { return o ? (EncState *)apak_jniPayload(o) : NULL; }
+static int encCharsetKind(ApakJObject *cs) {
+    ApakJValue v; const char *n;
+    memset(&v, 0, sizeof v);
+    if (apak_jniFieldGet(cs, "name", &v) != 0 || !v.l) return 0;
+    n = apak_jniStringUtf((ApakJObject *)v.l);
+    if (!n) return 0;
+    if (!strcasecmp(n, "ISO-8859-1") || !strcasecmp(n, "ISO8859_1") || !strcasecmp(n, "latin1")) return 1;
+    if (!strcasecmp(n, "US-ASCII") || !strcasecmp(n, "ASCII")) return 2;
+    if (!strcasecmp(n, "UTF-16")) return 3;
+    if (!strcasecmp(n, "UTF-16BE")) return 4;
+    if (!strcasecmp(n, "UTF-16LE")) return 5;
+    return 0;
+}
+IMPL(charset_newEncoder) {
+    ApakJObject *o = apak_jniNewInstance("java/nio/charset/CharsetEncoder");
+    EncState *e = o ? (EncState *)calloc(1, sizeof *e) : NULL;
+    ApakJValue v;
+    if (!o || !e) { free(e); RETO(NULL); return; }
+    e->charset = apak_jniRetain(c->self);
+    e->malformed = newCodingAction(0);
+    e->unmappable = newCodingAction(0);
+    e->replacement = apak_jniNewString("?");
+    memset(&v, 0, sizeof v);
+    if (apak_jniFieldGet(c->self, "name", &v) == 0 && v.l) e->kind = encCharsetKind(c->self);
+    apak_jniSetPayload(o, e, encStateFree);
+    RETO(o);
+}
+static int encEncode(EncState *e, CharBufData *in, BufData *out, int endOfInput) {
+    /* returns 0 underflow, 1 overflow, 2 malformed, 3 unmappable */
+    if (!in || !out) return 1;
+    while (in->pos < in->lim) {
+        uint16_t ch = in->data[in->pos];
+        int need = 0;
+        /* determine bytes needed */
+        if (e->kind == 0) { /* UTF-8 */
+            if (ch < 0x80) need = 1;
+            else if (ch < 0x800) need = 2;
+            else need = 3;
+        } else if (e->kind == 1 || e->kind == 2) { /* ISO-8859-1 / ASCII */
+            if (e->kind == 2 && ch > 0x7F) return 3;
+            if (ch > 0xFF) return 3;
+            need = 1;
+        } else { /* UTF-16 variants */
+            need = 2;
+        }
+        if (out->pos + need > out->lim) return 1; /* overflow */
+        in->pos++;
+        if (e->kind == 0) {
+            if (ch < 0x80) { out->data[out->pos++] = (unsigned char)ch; }
+            else if (ch < 0x800) { out->data[out->pos++] = (unsigned char)(0xC0 | (ch >> 6)); out->data[out->pos++] = (unsigned char)(0x80 | (ch & 0x3F)); }
+            else { out->data[out->pos++] = (unsigned char)(0xE0 | (ch >> 12)); out->data[out->pos++] = (unsigned char)(0x80 | ((ch >> 6) & 0x3F)); out->data[out->pos++] = (unsigned char)(0x80 | (ch & 0x3F)); }
+        } else if (e->kind == 1 || e->kind == 2) {
+            out->data[out->pos++] = (unsigned char)ch;
+        } else if (e->kind == 3 || e->kind == 4) { /* UTF-16 / UTF-16BE: big-endian */
+            out->data[out->pos++] = (unsigned char)((ch >> 8) & 0xFF);
+            out->data[out->pos++] = (unsigned char)(ch & 0xFF);
+        } else { /* UTF-16LE */
+            out->data[out->pos++] = (unsigned char)(ch & 0xFF);
+            out->data[out->pos++] = (unsigned char)((ch >> 8) & 0xFF);
+        }
+    }
+    return 0;
+}
+IMPL(enc_onMalformed) {
+    EncState *e = encOf(c->self);
+    if (e && c->nargs > 0 && ARG(0)) {
+        ApakJObject *old = e->malformed;
+        e->malformed = apak_jniRetain(ARG(0));
+        if (old) apak_jniRelease(old);
+    }
+    RETO(c->self);
+}
+IMPL(enc_onUnmappable) {
+    EncState *e = encOf(c->self);
+    if (e && c->nargs > 0 && ARG(0)) {
+        ApakJObject *old = e->unmappable;
+        e->unmappable = apak_jniRetain(ARG(0));
+        if (old) apak_jniRelease(old);
+    }
+    RETO(c->self);
+}
+IMPL(enc_malformedAction) { EncState *e = encOf(c->self); RETO(e ? e->malformed : NULL); }
+IMPL(enc_unmappableAction) { EncState *e = encOf(c->self); RETO(e ? e->unmappable : NULL); }
+IMPL(enc_replaceWith) {
+    EncState *e = encOf(c->self);
+    if (e && c->nargs > 0 && ARG(0)) {
+        ApakJObject *old = e->replacement;
+        e->replacement = apak_jniRetain(ARG(0));
+        if (old) apak_jniRelease(old);
+    }
+    RETO(c->self);
+}
+IMPL(enc_replacement) { EncState *e = encOf(c->self); RETO(e ? e->replacement : NULL); }
+IMPL(enc_charset) { EncState *e = encOf(c->self); RETO(e ? e->charset : NULL); }
+IMPL(enc_reset) { RETO(c->self); }
+IMPL(enc_flush) { RETO(newCoderResult(0)); }
+IMPL(enc_avgBytes) { RETF(1.0f); }
+IMPL(enc_maxBytes) { RETF(3.0f); }
+IMPL(enc_encode_bb) {
+    CharBufData *in = charBufData(ARG(0));
+    EncState *e = encOf(c->self);
+    ApakJObject *out;
+    BufData *ob;
+    int32_t cap;
+    int rc;
+    if (!in) { RETO(NULL); return; }
+    cap = (in->lim - in->pos) * 3 + 2;
+    if (cap < 2) cap = 2;
+    out = bufNew(cap, NULL, 1);
+    ob = bufData(out);
+    rc = encEncode(e, in, ob, 1);
+    if (rc == 2) { apak_jniThrow(c->env, "java/nio/charset/MalformedInputException", "malformed input"); RETO(NULL); return; }
+    if (!out || !ob) { RETO(NULL); return; }
+    ob->lim = ob->pos;
+    ob->pos = 0;
+    RETO(out);
+}
+IMPL(enc_encode_3) {
+    CharBufData *in = charBufData(ARG(0));
+    BufData *out = bufData(ARG(1));
+    int end = c->nargs > 2 ? c->args[2].z : 0;
+    int rc = encEncode(encOf(c->self), in, out, end);
+    RETO(newCoderResult(rc));
+}
+static const ApakJMethodDef kCharsetEncoder[] = {
+    M("encode", "(Ljava/nio/CharBuffer;)Ljava/nio/ByteBuffer;", enc_encode_bb),
+    M("encode", "(Ljava/nio/CharBuffer;Ljava/nio/ByteBuffer;Z)Ljava/nio/charset/CoderResult;", enc_encode_3),
+    M("flush", "(Ljava/nio/ByteBuffer;)Ljava/nio/charset/CoderResult;", enc_flush),
+    M("reset", "()Ljava/nio/charset/CharsetEncoder;", enc_reset),
+    M("charset", "()Ljava/nio/charset/Charset;", enc_charset),
+    M("onMalformedInput", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetEncoder;", enc_onMalformed),
+    M("onUnmappableCharacter", "(Ljava/nio/charset/CodingErrorAction;)Ljava/nio/charset/CharsetEncoder;", enc_onUnmappable),
+    M("malformedInputAction", "()Ljava/nio/charset/CodingErrorAction;", enc_malformedAction),
+    M("unmappableCharacterAction", "()Ljava/nio/charset/CodingErrorAction;", enc_unmappableAction),
+    M("replaceWith", "(Ljava/lang/String;)Ljava/nio/charset/CharsetEncoder;", enc_replaceWith),
+    M("replacement", "()Ljava/lang/String;", enc_replacement),
+    M("averageBytesPerChar", "()F", enc_avgBytes),
+    M("maxBytesPerChar", "()F", enc_maxBytes), END,
+};
 static const ApakJFieldDef kCharsetFields[] = { F("name", "Ljava/lang/String;"), FEND };
 static const ApakJMethodDef kCharsetDecoder[] = {
     M("decode", "(Ljava/nio/ByteBuffer;)Ljava/nio/CharBuffer;", dec_decode_bb),
@@ -41741,7 +41899,8 @@ static const ApakJMethodDef kCharset[] = {
     M("name", "()Ljava/lang/String;", charset_name),
     M("displayName", "()Ljava/lang/String;", charset_name),
     M("toString", "()Ljava/lang/String;", charset_name),
-    M("newDecoder", "()Ljava/nio/charset/CharsetDecoder;", charset_newDecoder), END,
+    M("newDecoder", "()Ljava/nio/charset/CharsetDecoder;", charset_newDecoder),
+    M("newEncoder", "()Ljava/nio/charset/CharsetEncoder;", charset_newEncoder), END,
 };
 /* ── ServiceLoader ─────────────────────────────────────────────────────
  * ServiceLoader.load reads META-INF/services/<service> from the APK and
@@ -61666,6 +61825,7 @@ static const ApakJClassDef kLate[] = {
     { "java/util/zip/Deflater", "java/lang/Object", kDeflater, NULL },
     { "java/util/zip/DeflaterOutputStream", "java/io/FilterOutputStream", kDeflaterOutputStream, NULL },
     { "java/nio/charset/CharsetDecoder", "java/lang/Object", kCharsetDecoder, NULL },
+    { "java/nio/charset/CharsetEncoder", "java/lang/Object", kCharsetEncoder, NULL },
     { "java/nio/charset/CodingErrorAction", "java/lang/Object", kCodingErrorAction, kCodingErrorActionFields },
     { "java/nio/charset/CoderResult", "java/lang/Object", kCoderResult, NULL },
     { "java/nio/charset/CharacterCodingException", "java/io/IOException", kObject, NULL },

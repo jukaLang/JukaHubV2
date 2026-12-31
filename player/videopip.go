@@ -19,7 +19,9 @@ package main
 // kept on it (musicGamePlan.videoReady), so a video started from the in-game
 // menu is heard under the game as soon as the menu closes. Where the sound
 // card cannot be shared (a Bluetooth headset, a firmware with its own
-// routing) the picture still shows and the video is silent under the game.
+// routing) the picture still shows and the video plays silently at its
+// normal speed: QueueVideoAudio waits out each buffer the game's hold keeps
+// from being heard (sound.go).
 //
 // Turning "Video over games" off in the in-game menu brings back the old
 // behaviour: a video closes when the menu closes, and the next launch plans
@@ -121,7 +123,7 @@ func gmVideoOverGameLabel(on, attached bool) (string, string) {
 		return label, "Off · a video closes when the game resumes · A turns on"
 	}
 	if attached {
-		return label, "On · the video stays over the running game · A turns off"
+		return label, "On · a video stays over the running game, with sound · A turns off"
 	}
 	return label, "On · starts with the next game · A turns off"
 }
@@ -302,7 +304,7 @@ func ingameHUDPipFrame(raw []byte, vw, vh int, dst []byte) bool {
 // ingameHUDTick, on the main thread. It also moves the video's position on
 // and releases the player at the end of the file, as the floating window's
 // own tick does while JukaHub draws.
-func ingameHUDPipTick(config *Config) {
+func ingameHUDPipTick() {
 	if !videoPiPReady() || !videoPiPStreaming() {
 		return
 	}

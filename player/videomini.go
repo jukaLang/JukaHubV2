@@ -118,9 +118,12 @@ func videoMiniClear() {
 	videoMiniHits = videoMiniHitRects{}
 }
 
-// videoMiniOverGame reports whether the floating window is drawn over the
-// paused game (the in-game menu or the game assistant).
-func videoMiniOverGame() bool { return gameAssistOverlayActive() || gaOverlay.active }
+// videoMiniOverGame reports whether the floating window belongs to a game:
+// drawn over the paused game (the in-game menu or the game assistant), or
+// playing in the game's own corner while it runs (videopip.go).
+func videoMiniOverGame() bool {
+	return gameAssistOverlayActive() || gaOverlay.active || videoStaysOverGame()
+}
 
 // videoMiniVisible reports whether the floating window should be drawn. While
 // the scene that owns the video element is on screen that element already
