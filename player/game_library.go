@@ -1335,6 +1335,9 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		// report, with the launcher's last lines and how the process ended.
 		emulatorCrashSave(diag, waitErr)
 		abortROM()
+		// A crash or failed start checks the emulator that ran it for an
+		// update, or reinstalls it when it is broken (emurepair.go).
+		emulatorRecoverAfterGame(diag, waitErr)
 		// The game's own CPU limit, said where it can be read: the main loop
 		// presents nothing from the moment the child starts (gamesuspend.go),
 		// so a toast raised at launch expired unseen under the game. This one

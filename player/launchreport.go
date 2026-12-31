@@ -1387,6 +1387,9 @@ func launchLibraryFailed(rec *launchRecord, err error) error {
 	if errors.As(err, &refused) {
 		return err
 	}
+	// A Windows emulator JukaHub installed that could not start (its launcher
+	// or program gone) is reinstalled in the background (emurepair.go).
+	emulatorRepairAfterLaunchError(rec, err)
 	rec.Reason = err.Error()
 	logWarn("launch", "%s did not start: %v", strconv.Quote(rec.Title), err)
 	if launchFailure.open {

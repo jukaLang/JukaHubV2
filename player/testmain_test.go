@@ -49,6 +49,10 @@ func TestMain(m *testing.M) {
 	// open, and Windows installs land in the real Emulators folder: neither
 	// belongs in the suite, which swaps those URLs and folders per test.
 	emuUpdateChecksEnabled = false
+	// After-game recovery and the Windows launch auto-install download and
+	// replace emulators: the suite never lets them reach the network or the
+	// developer's real install folders.
+	emulatorAutoRecoveryEnabled = false
 	// The YouTube client table's daily check reaches a release and the shared
 	// cache; the suite calls its parsing and fetch functions directly instead.
 	ytClientTableOff = true

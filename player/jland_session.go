@@ -82,6 +82,11 @@ type jlandNetSession struct {
 
 	discordAt    time.Time
 	discordCache []jlandChatLine
+
+	// otherScratch is the slice otherPlayers builds its answer in, reused so
+	// a frame's three calls do not hand the GC three fresh slices. Callers
+	// read the answer at once and never hold it past the next call.
+	otherScratch []jlandNetPlayer
 }
 
 var jlandNet jlandNetSession
@@ -176,9 +181,9 @@ func (s *jlandNetSession) feedLines() []jlandChatLine { return s.feed }
 // else standing in the same world through the community presence table. A
 // session player wins when both know the same person.
 func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
-	var out []jlandNetPlayer
+	out := s.otherScratch[:0]
 	if len(s.players) > 0 {
-		out = make([]jlandNetPlayer, 0, len(s.players))
+		out = out[:0]
 		for _, p := range s.players {
 			if p.ID == s.memberID {
 				continue
@@ -198,6 +203,7 @@ func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 			out = append(out, p)
 		}
 	}
+	s.otherScratch = out
 	return out
 }
 

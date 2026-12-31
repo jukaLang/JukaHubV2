@@ -888,6 +888,7 @@ func netplayStartJoin(raw string, config *Config) {
 			netplaySetStatus(err.Error(), true)
 			return
 		}
+		netplayLastAddress = plan.Session.rememberedAddress()
 		closeNetplayPanel()
 		ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
 		return

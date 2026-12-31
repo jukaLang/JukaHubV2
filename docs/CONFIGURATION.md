@@ -1089,7 +1089,7 @@ user-level override in the custom key `netplay_enabled`, written by the **LAN
 Play** switch in Quick Settings. The override only exists once the switch is
 used, so an older `jukauser.json` never turns the feature off by omission.
 The relay used by **Host online** is the custom key `netplay_relay` (`nyc`,
-`madrid`, `montreal` or `saopaulo`; default `nyc`), set with ←/→ on that row.
+`madrid`, `saopaulo` or `singapore`; default `nyc`), set with ←/→ on that row.
 
 These user settings came on 2026-11-20 (all in the custom map):
 

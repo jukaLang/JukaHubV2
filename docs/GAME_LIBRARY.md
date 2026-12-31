@@ -2081,15 +2081,26 @@ the internet. Highlight a game and press **X** to open **Netplay**:
 | Row | What happens |
 |-----|--------------|
 | **Host on this network** | RetroArch starts the game as the host. Other JukaHubs on the same Wi-Fi see the room in their Netplay panel; the panel also prints this device's address (`192.168.1.5:55435`) *before* launching, for anything that cannot discover it. |
-| **Host online · <relay>** | RetroArch hosts through one of libretro's public relay servers and announces the room in RetroArch's public lobby, so a friend on another network joins without port forwarding. **←/→** picks the relay (New York, Madrid, Montreal, Sao Paulo; saved as `netplay_relay`). The room is public: anyone with the same game and core can see it. |
-| *Rooms on your network* | Every JukaHub hosting on the Wi-Fi, live. **A** joins with *your* copy of the ROM (matched by file name and size) and the host's core, whatever game the panel was opened on. |
-| *Online rooms* | Rooms from `lobby.libretro.com` whose game is in your library (matched by name), this game's rooms first, up to 30. Fetched when the panel opens (at most once a minute); **Y** refreshes. Relayed rooms join through the relay. Password-protected rooms are listed but refused with a reason — join those from RetroArch's own Netplay menu. |
-| **Join by address** | Type the host's address on the on-screen keyboard (`192.168.1.5` or `192.168.1.5:55435`). The panel remembers the last address, so a rematch is one press; **X** edits it. |
+| **Host online · <relay>** | RetroArch hosts through one of libretro's public relay servers and announces the room in RetroArch's public lobby, so a friend on another network joins without port forwarding. **←/→** picks the relay (New York, Madrid, Sao Paulo, Singapore; saved as `netplay_relay`). The room is public: anyone with the same game and core can see it. |
+| **Host with a join link** | Starts the game and opens a tunnel to it, then posts a `jukahub://netplay?...` link in community Chat and offers the same link and QR under **Share an invite**. Works for RetroArch games and for PSP games in JukaHub's PPSSPP Ad-Hoc (its fixed 27312 and 27313 ports travel over the tunnel). The link names the public https address, the 32-hex room code and the engine (`ra` or `psp`), and the tunnel closes when the game exits. |
+| *Rooms on your network* | Every JukaHub hosting on the Wi-Fi, plus plain RetroArch hosts that answer their LAN discovery query, live. **A** joins with *your* copy of the ROM (matched by file name and size) and the host's core, whatever game the panel was opened on. |
+| *Online rooms* | Rooms from `lobby.libretro.com` whose game is in your library (matched by name), this game's rooms first, up to 30. Fetched when the panel opens (at most once a minute); **Y** refreshes. Relayed rooms join through the relay. A password-protected room asks for its password on the on-screen keyboard; it reaches RetroArch through a one-launch appendconfig and the file is deleted when the game exits. |
+| **Join by address** | Type the host's address on the on-screen keyboard (`192.168.1.5` or `192.168.1.5:55435`). The panel remembers the last address, so a rematch is one press; **X** edits it. A relayed room's `host|port|session` address is remembered whole. |
+
+For a PSP game the panel opens on **Host with a join link**; the RetroArch host
+rows and **Join by address** are left out because PPSSPP's Ad-Hoc mode, not
+RetroArch, carries PSP multiplayer. A join link is also the only way to play a
+PSP game with someone on another network: the host's PPSSPP runs its built-in
+ad-hoc server and packet relay on loopback, and the joiner's JukaHub carries
+both ports through the same tunnel.
 
 LAN discovery is a UDP query (`JUKANETPLAY?1`) on port 55437 that a hosting
 JukaHub answers with the game's file name, size, core and port while RetroArch
-runs (`JUKAHUB_NETPLAY_DISCOVERY_PORT` moves it). Plain RetroArch hosts are not
-discovered: join those by address.
+runs (`JUKAHUB_NETPLAY_DISCOVERY_PORT` moves it). Plain RetroArch hosts are
+discovered too: the panel sends RetroArch's own four-byte `RANQ` query to UDP
+55435 and reads its `RANS` reply (nick, core display name, content name, port
+and password flag). A plain RetroArch host's core arrives as its display name
+("Genesis Plus GX", "Beetle NeoPop") and is matched to the installed core.
 
 How it runs: JukaHub resolves RetroArch and a netplay-capable core for the
 console, then launches `retroarch -L <core> <rom> --host` (or `--connect <ip>`)
@@ -2098,8 +2109,13 @@ with `--port` and `--nick`; a relayed online room is joined with
 `--appendconfig netplay-host.cfg` (in JukaHub's data folder) that sets
 `netplay_public_announce` and `netplay_use_mitm_server` — both **off** for a LAN
 game, so a `retroarch.cfg` with them on can never publish a living-room game,
-and both on for **Host online**. RetroArch may write those values back into
-`retroarch.cfg` when it saves its config on exit.
+and both on for **Host online** — and `config_save_on_exit = "false"`, so the
+overlay is never written back into `retroarch.cfg`.
+
+A join link's tunnel is HTTP only, so the game's TCP streams travel inside
+WebSocket connections under `/nj/s/<token>/<role>`; the host's loopback server
+refuses any other token and only forwards the roles its engine allows (`ra` on
+a RetroArch host, `psp-adhoc` and `psp-relay` on a PSP host).
 
 **Both devices need the same core and the same ROM.** Netplay compares the core
 build and the content during the handshake; a different core, a different ROM
@@ -2126,8 +2142,9 @@ What it refuses, and why it says so on the panel instead of launching:
 - **Port already in use, or nothing answering at the address.** Both are probed
   before RetroArch starts, so a typo or a second session is a one-line message,
   not a black screen and a hang.
-- **PSP and Nintendo DS.** Their link play lives inside PPSSPP's Ad-Hoc and
-  melonDS's own multiplayer; RetroArch netplay cannot carry either.
+- **Nintendo DS.** Its link play lives inside melonDS's own multiplayer;
+  RetroArch netplay cannot carry it. (PSP games use **Host with a join link**
+  and JukaHub's own PPSSPP Ad-Hoc instead.)
 
 On Windows the first host may get a firewall prompt for `retroarch.exe`; allow
 it on private networks. On a handheld, keep both devices on the same access

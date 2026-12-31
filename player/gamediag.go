@@ -140,6 +140,9 @@ type gameDiagLaunch struct {
 	// captureAny keeps the output of any launcher, not only a shell script's:
 	// an Emulators-page start of a program (emuTileWatch).
 	captureAny bool
+	// issues are the diagnosis's findings, kept for the after-game emulator
+	// recovery (emurepair.go); set by exited on the reaper before it returns.
+	issues []launchIssue
 }
 
 // gameDiagLogDir is JukaHub's own folder for emulator logs.
@@ -542,6 +545,7 @@ func (d *gameDiagLaunch) exited(waitErr error) {
 		report.Launch = d.rec
 		report.Details = launchReportDetails(d.rec, report.Summary, report.Issues)
 	}
+	d.issues = append([]launchIssue(nil), report.Issues...)
 	logInfoDiag(report)
 	gameDiagPost(report)
 }
