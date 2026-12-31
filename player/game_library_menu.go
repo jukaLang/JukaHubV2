@@ -72,11 +72,11 @@ func gameLibMenuRows() []gameLibMenuRow {
 	if tag := gmetaFilterTag(); tag != "" {
 		tags.detail = "Showing " + tag + " · pick another, or All games"
 	}
-	search := gameLibMenuRow{id: glmSearch, title: "Search", detail: "A game's title, console, file name or metadata (tags, genre, developer, year, notes…)", button: "S / R1"}
+	search := gameLibMenuRow{id: glmSearch, title: "Search", detail: "A game's title, console, file name or metadata (tags, genre, developer, year, notes…)"}
 	if gameLib.query != "" {
 		search.detail = "Searching \"" + gameLib.query + "\" · type another"
 	}
-	art := gameLibMenuRow{id: glmArt, title: "Fill missing box art", button: "L1 / F",
+	art := gameLibMenuRow{id: glmArt, title: "Fill missing box art",
 		detail: itoa(gameLib.lib.WithArt) + " of " + pluralizeCount(gameLib.lib.Total, "game has", "games have") + " box art"}
 	if artworkFetchRunning() {
 		art.title, art.detail = "Stop the box-art fetch", "It carries on where it stopped next time"

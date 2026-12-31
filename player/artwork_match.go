@@ -675,6 +675,12 @@ func fetchROMArtworkFor(ctx context.Context, client *http.Client, baseURL string
 		if data := other(siblings, []string{artworkBoxarts}, exact); data != nil {
 			return data, nil
 		}
+		if ctx.Value(artworkExactOnlyKey{}) != nil {
+			if otherErr != nil {
+				return nil, otherErr
+			}
+			return nil, os.ErrNotExist
+		}
 		name, ok = closest(idx)
 		if ok {
 			logDebug("art", "%s: no exact cover, closest is %q", stem, name)
@@ -980,6 +986,27 @@ var artworkDropWords = map[string]bool{"the": true, "and": true}
 // is "Pokemon - Emerald Version" on the server.
 var artworkLooseDropWords = map[string]bool{"a": true, "an": true, "version": true, "edition": true}
 
+// artworkExactOnlyKey, on a context, asks fetchROMArtworkFor to answer with
+// an exact title or not at all.
+type artworkExactOnlyKey struct{}
+
+// artworkSeries are the short forms of series names people use in file names.
+var artworkSeries = map[string]string{
+	"gta": "grand theft auto", "nfs": "need for speed", "mgs": "metal gear solid",
+	"cod": "call of duty", "dbz": "dragon ball z", "tmnt": "teenage mutant ninja turtles",
+	"gow": "god of war", "kh": "kingdom hearts",
+}
+
+// artworkExpandSeries writes a leading short series name out in full:
+// "GTA Chinatown Wars" → "grand theft auto Chinatown Wars".
+func artworkExpandSeries(title string) string {
+	first, rest, _ := strings.Cut(strings.TrimSpace(title), " ")
+	if full, ok := artworkSeries[strings.ToLower(strings.TrimRight(first, ":-"))]; ok {
+		return strings.TrimSpace(full + " " + rest)
+	}
+	return title
+}
+
 // artworkMatchTokens reduces a title to comparable words: no tags, no accents,
 // lower case, apostrophes dropped, other punctuation a space, the drop words
 // gone and Roman numerals II–XX (not the one-letter V and X) written as
@@ -1001,6 +1028,11 @@ func artworkMatchTokens(name string) []string {
 		}
 	}
 	words := strings.Fields(b.String())
+	if len(words) > 0 {
+		if full, ok := artworkSeries[words[0]]; ok {
+			words = append(strings.Fields(full), words[1:]...)
+		}
+	}
 	out := words[:0]
 	for _, w := range words {
 		if artworkDropWords[w] {

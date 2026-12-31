@@ -310,7 +310,7 @@ no footer names may have no key.
 | PDF reader | L1 / R1 page (or chapter) · L2 / R2 zoom or text size · X text · Y options | PgUp / PgDn (or [ / ]) · - / + · X or T · Y, O or Tab |
 | Playtime & achievements | L1 / R1 tabs · X sort · Y RetroAchievements | Tab / Shift+Tab · X · Y |
 | Game details | Start options · X favourite · Y look up again | O · X or F · Y |
-| Games library | Select menu (random game, tag filter, search, box art, rescan) · R1 search · L1 fill missing box art · Y rescan · Start a game's options | M · S or **/** · F · Y · O; R random game, T tag filter |
+| Games library | Select menu (random game, tag filter, search, box art, rescan) · L1 / R1 page up and down · Y rescan · Start a game's options | M · S or **/** · F · Y · O; R random game, T tag filter |
 | Games library, a console's page | L2 / R2 previous / next letter (hold to keep going) · Right next letter in a column | PgUp / PgDn · → |
 | Local play | L1 / R1 move a player · Y remove · X end game | PgUp / PgDn · Y or Del · X |
 | Keyboard languages | L1 / R1 move · X remove · Y add | [ / ] · X or Del · Y |

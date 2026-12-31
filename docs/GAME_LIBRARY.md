@@ -144,7 +144,7 @@ thousands of games opens at once instead of walking the whole card first:
 Box art comes from `data/game-art/<Console_Name>/<Title>.png`. JukaHub fills
 it from the libretro thumbnail set by itself, in the background
 ([Found automatically](#found-automatically)), and the library fetches the rest
-on a press: **L1** (or **F**) downloads covers for every scanned game that does
+on a press: **F** (or the Select menu) downloads covers for every scanned game that does
 not have one. A game without art shows its initials on an accent tile instead, so
 the layout stays the same while the download is missing.
 
@@ -313,7 +313,7 @@ rules (only pictures of games no longer on the card); **Rename file** and the
 Game Boy Color sort carry them; **Delete game** and **Remove cover** take them.
 
 **Fetching them.** With Art type set to Screenshot or Title screen, **Fill
-gaps** (**L1** / **F**) fetches the missing covers first, then the missing
+gaps** (**F**, or the Select menu) fetches the missing covers first, then the missing
 pictures of that type — matched like the box art (exact name, without a
 release number, the game database's name, a sister console's list, then the
 closest title). It is the same downloader: one run at a time, the same
@@ -501,7 +501,7 @@ The row lists only the store's own profiles, read from
 `data/game-profiles/local/apkstore-*.json` at every library scan (at most 300;
 no APK is opened for it), so **Remove from Games** in the store takes a game off
 the row at the next scan. A hand-written AndroidPak profile stays in Game
-Profiles. The cover fetch (**L1** / **F**) leaves Android games alone, LAN play
+Profiles. The cover fetch (**F**, or the Select menu) leaves Android games alone, LAN play
 (**X**) says it is for emulator games, **E** opens the game in Game Profiles,
 and a game started here joins Continue.
 
@@ -2205,8 +2205,9 @@ hotspot is the cable.
 | **Start** / **O** | on a console's page, open the game options sheet: rename title or file, visibility, library sort and view, launch options, covers, reset and delete |
 | **X** | Netplay for the highlighted game (host or join, on the LAN or online); on the console buttons, the next Console look |
 | **E** | open the highlighted game in its tool: a covering Game Profile, its exact Compatibility row, or the Emulators page with the console's tile highlighted. Closing that tool (**B**) comes back to the library where you left it |
-| **L1** / **F** | fill the gaps: fetch covers for scanned games without one; while a fetch runs, stop it |
-| **S** / **/** / **R1** | search the library (on-screen keyboard; the list filters as you type) |
+| **L1** / **R1** | page up and down |
+| **F** | fill the gaps: fetch covers for scanned games without one; while a fetch runs, stop it |
+| **S** / **/** | search the library (on-screen keyboard; the list filters as you type) |
 | **Select** / **M** | the library's menu: a random game from this console or the whole library, the tag filter (**T**), search, fill missing box art, rescan and, on the console buttons, the next Console look. Each row names the button that also does it; the menu opens again on the row used last |
 | **R** | (keyboard) roll a random game: a sheet asks whether from this console or the whole library |
 | **Y** | rescan the card (after copying new ROMs) |
@@ -2307,7 +2308,7 @@ active search — instead of dropping on a default screen.
 
 ## Search
 
-**S** (or **R1**) opens the on-screen keyboard on a search field. The whole
+**S** (or Search in the Select menu) opens the on-screen keyboard on a search field. The whole
 library is searched at once, not just the highlighted console:
 
 - a game matches on its title, its console, or its file name, so `zelda`,

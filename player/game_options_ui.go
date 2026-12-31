@@ -2,7 +2,7 @@ package main
 
 // game_options_ui.go — the per-game options sheet in the library.
 //
-// The library is a browser: A plays, X opens LAN play, L1 fills covers. The
+// The library is a browser: A plays, X opens LAN play, L1 / R1 page. The
 // settings that belong to one title rather than the whole card live behind
 // Start (or O on a keyboard): a CPU profile and ceiling for that game, its
 // RetroArch video filter (videofilter.go) and extra arguments for its
