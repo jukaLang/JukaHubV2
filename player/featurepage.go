@@ -78,8 +78,13 @@ func featurePageRowFrom(text string) featurePageRow {
 			return featurePageRow{label: label, value: value}
 		}
 	}
-	// A label with no value reads as "SD findings:" — drop the dangling colon.
-	return featurePageRow{label: strings.TrimSuffix(strings.TrimSpace(text), ":")}
+	// The caller trims the label, so an empty value arrives as "SD findings:".
+	// Say "None" there; a plain sentence ("No findings") keeps no value.
+	trimmed := strings.TrimSpace(text)
+	if label, empty := strings.CutSuffix(trimmed, ":"); empty {
+		return featurePageRow{label: label, value: "None"}
+	}
+	return featurePageRow{label: trimmed}
 }
 
 // renderFeaturePage draws one generated feature screen: the shared page header,

@@ -457,6 +457,7 @@ type favoritesLayout struct {
 	titleY    int32
 	subtitleY int32
 	tabsY     int32
+	tabH      int32
 	list      sdl.Rect
 }
 
@@ -472,8 +473,10 @@ func newFavoritesLayout(element Element, titleH, subtitleH int32) favoritesLayou
 	panel := sdl.Rect{X: element.X, Y: element.Y, W: panelW, H: panelH}
 	titleY := panel.Y + favPanelPad
 	subtitleY := titleY + max(30, titleH+2)
-	tabsY := subtitleY + max(28, subtitleH+6)
-	listTop := tabsY + favTabH + 12
+	tabsY := subtitleY + max(28, subtitleH+10)
+	// The tabs grow with the font, so a label never fills its chip edge to edge.
+	tabH := max(favTabH, subtitleH+12)
+	listTop := tabsY + tabH + 12
 	list := sdl.Rect{
 		X: panel.X + favPanelPad,
 		Y: listTop,
@@ -483,7 +486,7 @@ func newFavoritesLayout(element Element, titleH, subtitleH int32) favoritesLayou
 	if list.H < favRowH {
 		list.H = favRowH
 	}
-	return favoritesLayout{panel: panel, titleY: titleY, subtitleY: subtitleY, tabsY: tabsY, list: list}
+	return favoritesLayout{panel: panel, titleY: titleY, subtitleY: subtitleY, tabsY: tabsY, tabH: tabH, list: list}
 }
 
 // --- Favorites sources ---
@@ -1139,7 +1142,7 @@ func renderFavorites(renderer *sdl.Renderer, config *Config, element Element) {
 	}
 	tabX := layout.panel.X + favPanelPad
 	for i := 0; i < favTabCount; i++ {
-		rect := sdl.Rect{X: tabX, Y: layout.tabsY, W: tabW, H: favTabH}
+		rect := sdl.Rect{X: tabX, Y: layout.tabsY, W: tabW, H: layout.tabH}
 		favTabRects[i] = rect
 		drawFavoritesTab(renderer, config, font, rect, labels[i], i == favoritesCurrentTab)
 		tabX += tabW + 10
