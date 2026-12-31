@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -118,7 +117,7 @@ func alarmLoad() {
 
 func alarmSave() {
 	alarmStore.Alarms = append([]alarmEntry{}, alarmStore.Alarms...)
-	data, err := json.MarshalIndent(alarmStore, "", "  ")
+	data, err := marshalStoreJSON(alarmStore)
 	if err != nil {
 		return
 	}
@@ -543,7 +542,7 @@ func renderAlarmList(renderer *sdl.Renderer, config *Config, x, y, w int32) {
 
 	if len(alarmStore.Alarms) == 0 {
 		if smallFont != nil {
-			empty := hintSentence("No alarms set. Tap + Add Alarm or press %s.", "Y", "Add")
+			empty := hintSentence("No alarms set. Press %s to add one.", "Y", "Add")
 			ew, _, _ := measureUIText(smallFont, empty)
 			renderText(renderer, config, smallFont, empty,
 				WithAlpha(ColorTextTertiary(), 150),

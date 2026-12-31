@@ -13,7 +13,6 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -267,12 +266,12 @@ func libraryViewSaveLocked() {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	data, err := json.MarshalIndent(libraryViewStore.data, "", "  ")
+	data, err := marshalStoreJSON(libraryViewStore.data)
 	if err != nil {
 		logWarn("library", "cannot encode the library view: %v", err)
 		return
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		logWarn("library", "cannot save the library view: %v", err)
 	}
 }

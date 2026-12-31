@@ -151,6 +151,11 @@ type HomeLayout struct {
 	// dyn is the body of the Carousel and Widgets arrangements, which place
 	// the tile list instead of the built-in cards (home_dynbody.go).
 	dyn homeDyn
+
+	// itemsGen changes whenever rebuildItems resets the cards. The per-frame
+	// refresh uses it to re-apply jukaconfig.json's overrides after a rebuild
+	// without walking the whole element list every frame.
+	itemsGen uint64
 }
 
 func NewHomeLayout(width, height int32) *HomeLayout {
@@ -515,6 +520,7 @@ func (h *HomeLayout) rebuildItems() {
 	// the tile renderCompanionHeaderQR drew (companionHeaderRect).
 	card(HomeFocusQR, "Pairing code", "Show the QR code full screen", "qr", HomeActionQR,
 		sdl.Rect{X: 1148, Y: 52, W: 100, H: 100})
+	h.itemsGen++
 }
 
 // homeConfigOverlayables lists the HomeFocusID header chips whose drawn rect
@@ -573,6 +579,10 @@ func homeConfigOverlayables() map[HomeFocusID]bool {
 // the canvas or with a zero/negative size is ignored and the built-in card
 // keeps its slot instead. Header chips are excluded (homeConfigOverlayable)
 // because their rects are re-measured underneath this call every frame.
+// homeConfigOverlayableSet is built once: ApplyConfig runs from the home
+// refresh and used to allocate a fresh map of twenty entries on every frame.
+var homeConfigOverlayableSet = homeConfigOverlayables()
+
 func (h *HomeLayout) ApplyConfig(elements []Element) {
 	if h == nil {
 		return
@@ -583,7 +593,7 @@ func (h *HomeLayout) ApplyConfig(elements []Element) {
 	if normalizeHomeArrangement(h.Arrangement) != homeArrangementCustom {
 		return
 	}
-	overlayable := homeConfigOverlayables()
+	overlayable := homeConfigOverlayableSet
 	for _, el := range elements {
 		title := strings.TrimSpace(el.Text)
 		if title == "" {

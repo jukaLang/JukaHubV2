@@ -220,7 +220,7 @@ func parseCmdDeckStore(data []byte) (cmdDeckStore, error) {
 // formatCmdDeckStore encodes the store for the file.
 func formatCmdDeckStore(s cmdDeckStore) ([]byte, error) {
 	s = cmdSanitizeStore(s)
-	return json.MarshalIndent(s, "", "  ")
+	return marshalStoreJSON(s)
 }
 
 // cmdStoreLoadStart reads the store once per session, off the render thread

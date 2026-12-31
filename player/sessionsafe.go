@@ -1066,11 +1066,11 @@ func sessionSafeDecodeMarker(data []byte) (sessionSafeMarker, bool) {
 // sessionSafeWriteMarkerAt writes a record through AtomicWrite (fsync and
 // rename): a power off right after cannot leave half of it.
 func sessionSafeWriteMarkerAt(path string, m sessionSafeMarker) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWriteDurable(path, data, 0o644)
 }
 
 // sessionSafeReadMarkerAt reads a record; a missing or damaged one is none.

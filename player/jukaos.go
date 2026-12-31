@@ -296,11 +296,11 @@ func jukaosDecodeState(data []byte) (jukaosState, error) {
 // jukaosEncodeState writes os.json in the form launch.sh greps for:
 // `"enabled": true` on a line of its own.
 func jukaosEncodeState(s jukaosState) ([]byte, error) {
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := marshalStoreJSON(s)
 	if err != nil {
 		return nil, err
 	}
-	return append(data, '\n'), nil
+	return data, nil
 }
 
 // jukaosLoadState reads <app>/os/os.json (missing = App mode).
@@ -1253,7 +1253,7 @@ func jukaosEncodeJournal(j jukaosJournal) ([]byte, error) {
 	if j.Entries == nil {
 		j.Entries = []jukaosJournalEntry{}
 	}
-	return json.MarshalIndent(j, "", "  ")
+	return marshalStoreJSON(j)
 }
 
 // jukaosDecodeJournal reads a journal; entries of an unknown kind or without

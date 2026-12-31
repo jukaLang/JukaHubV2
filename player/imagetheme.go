@@ -6,7 +6,6 @@ package main
 // CLI writes a theme file that the gallery can load directly.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -338,7 +337,7 @@ func handleThemeFromImageCommand(args []string) (bool, int) {
 		fmt.Fprintln(os.Stderr, "JukaHub: theme from image:", err)
 		return true, 1
 	}
-	data, err := json.MarshalIndent(theme, "", "  ")
+	data, err := marshalStoreJSON(theme)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "JukaHub: theme from image:", err)
 		return true, 1

@@ -77,7 +77,7 @@ func linuxPkgLoadStatus(lay linuxPkgLayout) linuxPkgStatus {
 }
 
 func linuxPkgSaveStatus(lay linuxPkgLayout, st linuxPkgStatus) error {
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}

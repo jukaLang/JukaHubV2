@@ -170,7 +170,7 @@ func goReadMarker() (goMarker, bool) {
 
 func goWriteMarker(m goMarker) {
 	m.At = time.Now().UTC().Format(time.RFC3339)
-	raw, err := json.MarshalIndent(m, "", "  ")
+	raw, err := marshalStoreJSON(m)
 	if err != nil {
 		return
 	}

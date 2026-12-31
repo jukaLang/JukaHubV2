@@ -333,7 +333,7 @@ func vpnImport(name, text, source string) (string, error) {
 		return "", err
 	}
 	p := &vpnProfile{Name: vpnCleanName(name, c), Config: text + "\n", Source: source}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalStoreJSON(p)
 	if err != nil {
 		return "", err
 	}

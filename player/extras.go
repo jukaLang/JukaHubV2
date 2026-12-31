@@ -54,8 +54,32 @@ func getBatteryPercent() int {
 // safeStatusText strips characters that Inter font may not render and
 // collapses whitespace so the status bar never shows missing-glyph boxes.
 func safeStatusText(s string) string {
-	var b strings.Builder
+	// The clock, battery and weather strings are usually already plain ASCII
+	// with no runs of whitespace: return them as they are instead of building a
+	// new string on every frame.
+	plain := true
 	prevSpace := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c > 127 || (c < 32 && c != '\t') {
+			plain = false
+			break
+		}
+		if c == ' ' || c == '\t' {
+			if prevSpace || c == '\t' || i == 0 || i == len(s)-1 {
+				plain = false
+				break
+			}
+			prevSpace = true
+		} else {
+			prevSpace = false
+		}
+	}
+	if plain {
+		return s
+	}
+	var b strings.Builder
+	prevSpace = false
 	for _, r := range s {
 		if r > 127 || (!unicode.IsPrint(r) && r != '\t') {
 			continue
@@ -2078,7 +2102,7 @@ func saveUserConfigFile(dir string, user *UserConfig, sections bool) error {
 	}
 	// While someone else plays, the file stays the owner's (profiles_switch.go).
 	profilesFilterUserConfig(&userCopy, sections)
-	data, err := json.MarshalIndent(userCopy, "", "  ")
+	data, err := marshalStoreJSON(userCopy)
 	if err != nil {
 		logWarn("extras", "saveUserConfig: marshal error: %v", err)
 		return err
@@ -2266,7 +2290,7 @@ func saveConfig(config *Config) {
 	saved.Variables.PlaybackResolution = ""
 	saved.Variables.SubtitleLanguage = ""
 
-	data, err := json.MarshalIndent(saved, "", "  ")
+	data, err := marshalStoreJSON(saved)
 	if err != nil {
 		logWarn("extras", "saveConfig: marshal error: %v", err)
 		return

@@ -271,11 +271,11 @@ func wineReadJSON(p string, v any) bool {
 
 // wineWriteJSON writes v as indented JSON.
 func wineWriteJSON(p string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := marshalStoreJSON(v)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, append(data, '\n'), 0o644)
+	return os.WriteFile(p, data, 0o644)
 }
 
 // readWineTarballSpec reads and checks the pack's wine.json.

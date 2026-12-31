@@ -380,13 +380,13 @@ func saveTimelineCopyFile(src, dst string, throttle bool) (string, int64, error)
 
 // saveMomentWriteManifest writes a manifest through a temporary file.
 func saveMomentWriteManifest(dir string, m saveMomentManifest) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
 	final := filepath.Join(dir, saveMomentManifestName)
 	tmp := final + ".tmp"
-	if err := writeFileSynced(tmp, append(data, '\n'), 0o600); err != nil {
+	if err := writeFileSynced(tmp, data, 0o600); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

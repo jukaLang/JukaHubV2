@@ -370,11 +370,11 @@ func dailyPersist(path string) {
 	if c.Day == "" {
 		return
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := marshalStoreJSON(c)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		logWarn("daily", "cannot save the daily challenge: %v", err)
 	}
 }

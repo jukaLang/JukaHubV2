@@ -287,7 +287,7 @@ func pkgReadMarker(dir string) (pkgMarker, bool) {
 // marker or the new one, and the next step never runs ahead of it.
 func pkgWriteMarker(dir string, m pkgMarker) error {
 	m.Schema = 1
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}

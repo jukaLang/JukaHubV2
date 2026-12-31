@@ -810,7 +810,7 @@ func saveArtworkMisses(dest string, misses map[string]time.Time) error {
 		}
 		return nil
 	}
-	payload, err := json.MarshalIndent(artworkMissStore{Version: artworkMissVersion, Missing: kept}, "", "  ")
+	payload, err := marshalStoreJSON(artworkMissStore{Version: artworkMissVersion, Missing: kept})
 	if err != nil {
 		return err
 	}

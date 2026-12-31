@@ -169,11 +169,11 @@ func j2meSaveInstalled(rec j2meInstalled) error {
 	if path == "" {
 		return errors.New("JukaHub has no data folder")
 	}
-	data, err := json.MarshalIndent(rec, "", "  ")
+	data, err := marshalStoreJSON(rec)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // j2meSums caches a jar's SHA-256 by path, size and time.

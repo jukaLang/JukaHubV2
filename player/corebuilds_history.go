@@ -242,7 +242,7 @@ func coreHistoryRecord(path, core, oldCRC, newCRC, label string, at time.Time) {
 		list = list[len(list)-coreHistoryMaxEntries:]
 	}
 	h.Cores[core] = list
-	data, err := json.MarshalIndent(h, "", "  ")
+	data, err := marshalStoreJSON(h)
 	if err != nil {
 		return
 	}

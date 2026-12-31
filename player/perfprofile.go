@@ -50,7 +50,7 @@ func perfProfileSave(p PerfProfile) error {
 	for _, v := range perfProfiles {
 		list = append(list, v)
 	}
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return err
 	}

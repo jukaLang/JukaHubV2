@@ -7,7 +7,6 @@ package main
 // duplicates are refused, the way Play next keeps its queue (play_next.go).
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -77,12 +76,12 @@ func qsFavoritesSaveLocked() {
 	for _, id := range qsFavoritesStore.items {
 		f.Items = append(f.Items, qsFavoriteEntry{ID: id})
 	}
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		logWarn("qsfavorites", "could not encode favorites: %v", err)
 		return
 	}
-	if err := AtomicWrite(qsFavoritesFilePath(), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(qsFavoritesFilePath(), data, 0o644); err != nil {
 		logWarn("qsfavorites", "could not save favorites: %v", err)
 	}
 }

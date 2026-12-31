@@ -57,7 +57,6 @@ package main
 // folder, MinUI's .res) are not looked up at all.
 
 import (
-	"encoding/json"
 	"hash/fnv"
 	"os"
 	"path/filepath"
@@ -327,7 +326,7 @@ func saveBoxArtStamp(path string, st boxArtStamp) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	payload, err := json.MarshalIndent(st, "", "  ")
+	payload, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}

@@ -47,7 +47,6 @@ package main
 // card for that game (game-ready.json); its chip still tells.
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -814,7 +813,7 @@ func gameReadyMemorySave() {
 			delete(games, k)
 		}
 	}
-	data, err := json.MarshalIndent(gameReadyMemory.file, "", "  ")
+	data, err := marshalStoreJSON(gameReadyMemory.file)
 	if err != nil {
 		return
 	}

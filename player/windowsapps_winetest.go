@@ -203,11 +203,11 @@ func wineTestEnsure(byHand bool) error {
 		}
 		return err
 	}
-	marker, err := json.MarshalIndent(wineTestMarkerFile{Build: wineTestBuildID(), InstalledAt: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
+	marker, err := marshalStoreJSON(wineTestMarkerFile{Build: wineTestBuildID(), InstalledAt: time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(filepath.Join(dir, wineTestMarker), append(marker, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(dir, wineTestMarker), marker, 0o644); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(flag), 0o755); err == nil {

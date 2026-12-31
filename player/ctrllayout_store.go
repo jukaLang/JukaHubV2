@@ -225,9 +225,9 @@ func ctrlLayoutStoreChange(change func() bool) bool {
 	if path == "" {
 		return false
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("controls", "cannot save the control layouts: %v", err)

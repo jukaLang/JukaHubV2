@@ -565,11 +565,10 @@ func migrateSecretJSONFile(path string) (bool, error) {
 	if !changed {
 		return false, nil
 	}
-	out, err := json.MarshalIndent(next, "", "  ")
+	out, err := marshalStoreJSON(next)
 	if err != nil {
 		return false, err
 	}
-	out = append(out, '\n')
 	// The sweep now runs beside the app instead of on its frame loop, so a
 	// save can land between the read above and this write. Putting the copy
 	// read a moment ago back would lose that save: a file whose size or
@@ -914,8 +913,7 @@ func migrateConfigSecretsAt(config *Config, configPath string) {
 	if config != nil {
 		changed := migrateConfigSecrets(config)
 		if changed && !IsXMLConfig(configPath) {
-			if data, err := json.MarshalIndent(config, "", "  "); err == nil {
-				data = append(data, '\n')
+			if data, err := marshalStoreJSON(config); err == nil {
 				perm := os.FileMode(0o644)
 				if info, statErr := os.Stat(configPath); statErr == nil {
 					perm = info.Mode().Perm()

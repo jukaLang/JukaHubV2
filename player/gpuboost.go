@@ -63,6 +63,7 @@ var (
 	gpuBoostHeavyConsoles = map[string]bool{
 		"Nintendo 64": true, "PlayStation Portable": true, "Dreamcast": true, "Nintendo DS": true,
 		"Saturn": true, "PlayStation": true, "GameCube": true, "Wii": true, "PlayStation 2": true,
+		"Nintendo 3DS": true,
 	}
 	gpuBoostHeavyFolders = map[string]bool{
 		"ss": true, "ds": true, "naomi": true, "naomi2": true, "atomiswave": true, "awave": true,
@@ -424,7 +425,7 @@ func gpuBoostShutdown() {
 
 func gpuBoostOptions(*Config) []setOption {
 	return []setOption{
-		{Value: gpuBoostAuto, Label: "Auto", Note: "N64, PSP, Dreamcast, DS, Saturn, PlayStation, GameCube, Wii, PS2 and ports"},
+		{Value: gpuBoostAuto, Label: "Auto", Note: "N64, PSP, Dreamcast, DS, Saturn, PlayStation, GameCube, Wii, 3DS, PS2 and ports"},
 		{Value: gpuBoostAlways, Label: "Always", Note: "Every game and port"},
 		{Value: gpuBoostOff, Label: "Off", Note: "The GPU runs as the firmware sets it"},
 	}

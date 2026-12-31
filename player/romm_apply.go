@@ -16,7 +16,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -92,11 +91,11 @@ func rommSaveJournal(path string, j rommJournal) error {
 		return nil
 	}
 	j.Version = rommJournalVersion
-	data, err := json.MarshalIndent(j, "", "  ")
+	data, err := marshalStoreJSON(j)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // rommSaveRun stores a run in the journal, replacing an earlier save of the same

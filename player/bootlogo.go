@@ -44,7 +44,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -623,11 +622,11 @@ func bootLogoSaveState(st bootLogoState) error {
 		return err
 	}
 	st.Version = bootLogoStateVersion
-	payload, err := json.MarshalIndent(st, "", "  ")
+	payload, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, payload, 0o644)
+	return AtomicWriteDurable(path, payload, 0o644)
 }
 
 // bootLogoStateSaysOurs reports whether this card installed the JukaHub boot

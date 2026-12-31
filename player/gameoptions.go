@@ -30,7 +30,6 @@ package main
 //                   to keep RetroArch's own even when Settings picks one.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -620,11 +619,11 @@ func saveGameOptionsFile(path string, games map[string]gameOptions) error {
 	if file.Games == nil {
 		file.Games = map[string]gameOptions{}
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		return err
 	}
 	return nil

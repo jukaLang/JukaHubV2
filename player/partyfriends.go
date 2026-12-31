@@ -8,7 +8,6 @@ package main
 // other app data. This is deliberately local: no account, no server discovery.
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -64,7 +63,7 @@ func partyFriendsLoadLocked() {
 
 func partyFriendsSaveLocked() error {
 	path := partyFriendsPath()
-	data, err := json.MarshalIndent(partyFriendsStore.items, "", "  ")
+	data, err := marshalStoreJSON(partyFriendsStore.items)
 	if err != nil {
 		return err
 	}

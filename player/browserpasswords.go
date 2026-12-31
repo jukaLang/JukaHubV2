@@ -145,11 +145,10 @@ func (s *browserPasswordStore) save() {
 		SavedAt:       "",
 		Passwords:     records,
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
+	data, err := marshalStoreJSON(doc)
 	if err != nil {
 		return
 	}
-	data = append(data, '\n')
 	_ = os.WriteFile(s.path, data, browserPasswordFileMode)
 }
 

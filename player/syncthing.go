@@ -516,7 +516,7 @@ func syncthingInstall(ctx context.Context) error {
 		return err
 	}
 	rec := syncthingInstallRecord{Tag: rel.Tag, Asset: asset.Name, SHA256: got, At: time.Now().UTC().Format(time.RFC3339)}
-	if data, err := json.MarshalIndent(rec, "", "  "); err == nil {
+	if data, err := marshalStoreJSON(rec); err == nil {
 		_ = AtomicWrite(syncthingRecordPath(), data, 0o600)
 	}
 	logInfo("syncthing", "installed %s at %s (sha256 verified)", rel.Tag, target)

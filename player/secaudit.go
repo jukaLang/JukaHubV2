@@ -1057,7 +1057,7 @@ func auditRecordsSaveLocked() error {
 	if err := os.MkdirAll(auditRecords.root, PermDir); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(auditRecords.recs, "", "  ")
+	data, err := marshalStoreJSON(auditRecords.recs)
 	if err != nil {
 		return err
 	}

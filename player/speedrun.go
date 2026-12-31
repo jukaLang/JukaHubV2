@@ -125,7 +125,7 @@ func speedrunSave(store speedrunStore) error {
 	if err := os.MkdirAll(filepath.Dir(speedrunStorePath()), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(store, "", "  ")
+	data, err := marshalStoreJSON(store)
 	if err != nil {
 		return err
 	}

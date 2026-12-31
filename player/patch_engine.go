@@ -403,7 +403,7 @@ func savePatchState() error {
 	if err != nil {
 		return fmt.Errorf("patch state marshal: %w", err)
 	}
-	if err := AtomicWrite(filepath.Join(patchStateDir, "state.json"), data, 0o600); err != nil {
+	if err := AtomicWriteDurable(filepath.Join(patchStateDir, "state.json"), data, 0o600); err != nil {
 		return fmt.Errorf("patch state persist: %w", err)
 	}
 	return nil
@@ -2807,7 +2807,7 @@ func MigrateConfigFile(path string) (string, error) {
 	if err := json.Unmarshal(after, &raw); err != nil {
 		return "", fmt.Errorf("migrated config failed validation: %w", err)
 	}
-	if err := AtomicWrite(path, after, 0o644); err != nil {
+	if err := AtomicWriteDurable(path, after, 0o644); err != nil {
 		return "", err
 	}
 	return "config migrated and validated", nil

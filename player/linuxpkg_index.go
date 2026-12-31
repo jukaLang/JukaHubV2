@@ -585,7 +585,7 @@ func linuxPkgLoadMeta(lay linuxPkgLayout) linuxPkgMeta {
 }
 
 func linuxPkgSaveMeta(lay linuxPkgLayout, m linuxPkgMeta) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}

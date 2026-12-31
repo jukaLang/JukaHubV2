@@ -266,7 +266,7 @@ func jlxPkgReadVersions() map[string]string {
 }
 
 func jlxPkgSaveVersions(f jlxPkgVersionFile) {
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		return
 	}

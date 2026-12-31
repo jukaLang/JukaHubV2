@@ -19,7 +19,6 @@ package main
 // has no account, so a crash still puts them back.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,14 +106,14 @@ func profilesRASave(dir, user, pass string) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(profilesRALogin{User: user, Pass: sealed}, "", "  ")
+	data, err := marshalStoreJSON(profilesRALogin{User: user, Pass: sealed})
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := AtomicWrite(profilesRAPath(dir), append(data, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(profilesRAPath(dir), data, 0o600); err != nil {
 		return err
 	}
 	profilesRAMemo.mu.Lock()

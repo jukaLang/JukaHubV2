@@ -10,7 +10,6 @@ package main
 // helpers with it held.
 
 import (
-	"encoding/json"
 	"math/rand"
 	"path/filepath"
 	"sync"
@@ -245,14 +244,14 @@ func musicFavoritesSaveLocked() error {
 			paths[j], paths[j-1] = paths[j-1], paths[j]
 		}
 	}
-	data, err := json.MarshalIndent(musicFavoritesData{Tracks: paths}, "", "  ")
+	data, err := marshalStoreJSON(musicFavoritesData{Tracks: paths})
 	if err != nil {
 		return err
 	}
 	// Same crash-safe path as the config: a power cut mid-save must not leave
 	// half a list behind, and the previous version stays as .bak so the loader
 	// has something to fall back to.
-	if err := AtomicWrite(musicFavoritesFilePath(), append(data, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(musicFavoritesFilePath(), data, 0o600); err != nil {
 		return err
 	}
 	return nil

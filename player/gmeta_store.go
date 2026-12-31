@@ -18,7 +18,6 @@ package main
 // once and the file follows on a goroutine, newest snapshot last.
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -409,12 +408,12 @@ func gmetaPersist(file gmetaFile, seq uint64) {
 		if seq < gmetaWrites.written {
 			return
 		}
-		data, err := json.MarshalIndent(file, "", "  ")
+		data, err := marshalStoreJSON(file)
 		if err != nil {
 			logWarn("gmeta", "cannot encode the game data: %v", err)
 			return
 		}
-		if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+		if err := AtomicWrite(path, data, 0o644); err != nil {
 			logWarn("gmeta", "cannot save the game data: %v", err)
 			return
 		}

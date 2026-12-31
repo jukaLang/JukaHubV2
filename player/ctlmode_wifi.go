@@ -612,7 +612,7 @@ func (w *ctlWifi) storeJSONLocked() []byte {
 		}
 		body.PCs = append(body.PCs, e)
 	}
-	data, err := json.MarshalIndent(body, "", "  ")
+	data, err := marshalStoreJSON(body)
 	if err != nil {
 		return nil
 	}

@@ -721,7 +721,7 @@ func toolboxManifestSaveLocked() error {
 	if toolboxManifest.dir == "" {
 		return fmt.Errorf("tools directory unavailable")
 	}
-	data, err := json.MarshalIndent(toolboxManifest.recs, "", "  ")
+	data, err := marshalStoreJSON(toolboxManifest.recs)
 	if err != nil {
 		return err
 	}

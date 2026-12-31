@@ -186,11 +186,11 @@ func emuRuntimeSaveLocked() {
 	if emuRuntimeState.path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(emuRuntimeState.file, "", "  ")
+	data, err := marshalStoreJSON(emuRuntimeState.file)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(emuRuntimeState.path, append(data, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(emuRuntimeState.path, data, 0o600); err != nil {
 		logWarn("emulators", "could not save %s: %v", emuRuntimeStateName, err)
 	}
 }

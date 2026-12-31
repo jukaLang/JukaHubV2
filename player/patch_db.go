@@ -154,7 +154,7 @@ func savePatchDB() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(patchDB, "", "  ")
+	data, err := marshalStoreJSON(patchDB)
 	if err != nil {
 		return err
 	}

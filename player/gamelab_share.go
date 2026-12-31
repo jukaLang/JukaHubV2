@@ -219,12 +219,12 @@ func gameLabExport(game libraryGame, e gameLabEntry, side string) {
 		ShowToast("Cannot save the setup: "+err.Error(), ToastKindWarning)
 		return
 	}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalStoreJSON(p)
 	if err != nil {
 		return
 	}
 	name := gameLabExportName(game.System, game.Title)
-	if err := AtomicWrite(filepath.Join(dir, name), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(dir, name), data, 0o644); err != nil {
 		ShowToast("Cannot save the setup: "+err.Error(), ToastKindWarning)
 		return
 	}

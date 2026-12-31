@@ -313,13 +313,13 @@ func shaderSpeedSave(rom string, result shaderSpeedResult) {
 	defer shaderSpeedWriteMu.Unlock()
 	shaderSpeedStore.Lock()
 	shaderSpeedStore.values[rom] = result
-	b, err := json.MarshalIndent(shaderSpeedStore.values, "", "  ")
+	b, err := marshalStoreJSON(shaderSpeedStore.values)
 	shaderSpeedStore.Unlock()
 	if err != nil {
 		return
 	}
 	if path := shaderSpeedPath(); path != "" {
-		if err := AtomicWrite(path, append(b, '\n'), 0o644); err != nil {
+		if err := AtomicWrite(path, b, 0o644); err != nil {
 			logWarn("shader", "cannot save the speed check: %v", err)
 		}
 	}

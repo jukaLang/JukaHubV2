@@ -15,13 +15,13 @@ func TestConsoleSupportRecordIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("built-in console support record: %v", err)
 	}
-	if len(data.Entries) != 8 {
-		t.Fatalf("console support entries = %d, want 8 (4 consoles x 2 chips)", len(data.Entries))
+	if len(data.Entries) != 10 {
+		t.Fatalf("console support entries = %d, want 10 (5 consoles x 2 chips)", len(data.Entries))
 	}
 	if data.Updated == "" {
 		t.Fatal("console support record has no updated date")
 	}
-	for _, system := range []string{"GameCube", "Wii", "PlayStation 2", "Xbox"} {
+	for _, system := range []string{"GameCube", "Wii", "Nintendo 3DS", "PlayStation 2", "Xbox"} {
 		for _, chip := range []string{"A133P", "A523"} {
 			e, ok := consoleSupportEntryFor(system, chip)
 			if !ok {
@@ -81,7 +81,7 @@ func TestConsoleSupportSheetStatesTheLimits(t *testing.T) {
 	text := consoleSupportText()
 	for _, want := range []string{
 		"updated " + consoleSupportRecord().Updated,
-		"GameCube", "Wii", "PlayStation 2", "Xbox",
+		"GameCube", "Wii", "Nintendo 3DS", "PlayStation 2", "Xbox",
 		"Still untested:", "hardware expectations", "console-support.json",
 	} {
 		if !strings.Contains(text, want) {
@@ -96,9 +96,9 @@ func TestConsoleSupportSheetStatesTheLimits(t *testing.T) {
 }
 
 // TestConsoleSupportGameRowOnlyHeavy checks the game page row is offered for
-// the four heavy consoles only and names the record.
+// the five heavy consoles only and names the record.
 func TestConsoleSupportGameRowOnlyHeavy(t *testing.T) {
-	for _, system := range []string{"GameCube", "Wii", "PlayStation 2", "Xbox"} {
+	for _, system := range []string{"GameCube", "Wii", "Nintendo 3DS", "PlayStation 2", "Xbox"} {
 		label, detail, ok := consoleSupportGameRow(libraryGame{System: system})
 		if !ok || label != "How well it runs" {
 			t.Errorf("%s row = %q, %v; want How well it runs", system, label, ok)

@@ -388,11 +388,11 @@ func chip8SettingsUpdate(hash string, fn func(*chip8GameSettings)) {
 func chip8SaveStoreLoop() {
 	for {
 		chip8Store.mu.Lock()
-		data, err := json.MarshalIndent(chip8Store.games, "", "  ")
+		data, err := marshalStoreJSON(chip8Store.games)
 		chip8Store.pending = false
 		chip8Store.mu.Unlock()
 		if err == nil {
-			if werr := AtomicWrite(chip8SettingsPath(), append(data, '\n'), 0o644); werr != nil {
+			if werr := AtomicWrite(chip8SettingsPath(), data, 0o644); werr != nil {
 				logWarn("chip8", "saving the player's settings: %v", werr)
 			}
 		}
@@ -524,11 +524,11 @@ func chip8InstalledPut(hash string, rec chip8InstallRec) error {
 	defer chip8Installed.mu.Unlock()
 	chip8LoadInstalledLocked()
 	chip8Installed.byHash[hash] = rec
-	data, err := json.MarshalIndent(chip8Installed.byHash, "", "  ")
+	data, err := marshalStoreJSON(chip8Installed.byHash)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(chip8InstalledPath(), append(data, '\n'), 0o644)
+	return AtomicWrite(chip8InstalledPath(), data, 0o644)
 }
 
 // ── Play time ────────────────────────────────────────────────────────────────

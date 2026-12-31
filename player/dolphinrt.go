@@ -940,12 +940,12 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 	if err := dolphinRTWriteFile(filepath.Join(stage, "jukahub-dolphin-rtcore.sh"), dolphinRTLauncherText(rt, layout), 0o755); err != nil {
 		return err
 	}
-	marker, _ := json.MarshalIndent(dolphinRTMarkerFile{
+	marker, _ := marshalStoreJSON(dolphinRTMarkerFile{
 		Version:   rel.Version,
 		Digest:    rel.Digest,
 		Asset:     dolphinRTAsset,
 		Installed: time.Now().UTC().Format(time.RFC3339),
-	}, "", "  ")
+	})
 	if err := dolphinRTWriteFile(filepath.Join(stage, "dolphin-rtcore.json"), string(marker)+"\n", 0o644); err != nil {
 		return err
 	}

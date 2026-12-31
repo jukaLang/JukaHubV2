@@ -16,7 +16,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -428,11 +427,11 @@ func mlSaveDeviceCheck(c mlDeviceCheck) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := marshalStoreJSON(c)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o600)
+	return AtomicWrite(path, data, 0o600)
 }
 
 // mlRecommendedPreset is the preset the handheld check picked for a panel of

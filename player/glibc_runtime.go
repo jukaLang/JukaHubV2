@@ -683,7 +683,7 @@ func privateRuntimeSaveDates(base string, dates map[string]time.Time) error {
 	for suite, t := range dates {
 		m[suite] = t.UTC().Format(time.RFC3339)
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
@@ -917,7 +917,7 @@ func privateRuntimeInstallLatest(ctx context.Context, progress func(done, total 
 	for _, p := range privateRuntimePackages {
 		m.Packages[p] = privateRuntimePkg{Version: entries[p].Version, SHA256: entries[p].SHA256}
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}

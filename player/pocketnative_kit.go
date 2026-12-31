@@ -656,6 +656,10 @@ func pocketNativeEntry() emuEntry {
 	if kit != "" {
 		detail += " · kit on the card: " + filepath.Base(kit)
 	}
+	if run := systemRunShort(emu3DSSystem); run != "" {
+		// How well 3DS games run on this chip (compat.go's hardware tiers).
+		detail += " · " + run
+	}
 	return emuEntry{
 		Name:   pocketNativeTileName,
 		Detail: detail,

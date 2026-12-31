@@ -65,7 +65,6 @@ package main
 // the code), the wrong-try count and the consoles marked "whole console".
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -200,11 +199,11 @@ func uiModeSave(path string, f uiModeFile) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(uiModeNormalize(f), "", "  ")
+	data, err := marshalStoreJSON(uiModeNormalize(f))
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // uiModeLevelOf is a mode's level (uiModeLevel).

@@ -13,7 +13,6 @@ package main
 // the last score it saw for each (room, member) pair and adds only the growth.
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -126,7 +125,7 @@ func partyHistoryLoadLocked() {
 
 func partyHistorySaveLocked() error {
 	path := partyHistoryPath()
-	data, err := json.MarshalIndent(partyHistoryStore.data, "", "  ")
+	data, err := marshalStoreJSON(partyHistoryStore.data)
 	if err != nil {
 		return err
 	}

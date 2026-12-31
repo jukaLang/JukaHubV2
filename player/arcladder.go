@@ -118,7 +118,7 @@ func arcadeSaveBoard(board arcadeBoard) error {
 	if err := os.MkdirAll(filepath.Dir(arcadeBoardPath()), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(board, "", "  ")
+	data, err := marshalStoreJSON(board)
 	if err != nil {
 		return err
 	}

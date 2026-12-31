@@ -24,7 +24,6 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -162,11 +161,11 @@ func webdavSettingsUpdate(change func(*webdavSettings)) error {
 	if p == "" {
 		return errors.New("the settings folder is unavailable")
 	}
-	data, err := json.MarshalIndent(next, "", "  ")
+	data, err := marshalStoreJSON(next)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(p, append(data, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(p, data, 0o600); err != nil {
 		return err
 	}
 	webdavStore.value = next

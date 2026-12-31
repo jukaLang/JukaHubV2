@@ -1602,13 +1602,13 @@ func autoPerfSaveLocked(now time.Time, force bool) func() {
 		if path == "" {
 			return
 		}
-		data, err := json.MarshalIndent(autoPerfFile{SchemaVersion: 1, Apps: snap}, "", "  ")
+		data, err := marshalStoreJSON(autoPerfFile{SchemaVersion: 1, Apps: snap})
 		if err != nil {
 			return
 		}
 		autoPerfSaveMu.Lock()
 		defer autoPerfSaveMu.Unlock()
-		if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+		if err := AtomicWrite(path, data, 0o644); err != nil {
 			logWarn("power", "auto performance: could not save what it learned (%v)", err)
 		}
 	}

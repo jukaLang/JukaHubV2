@@ -674,7 +674,7 @@ func mediaHubRender(renderer *sdl.Renderer, config *Config) {
 	case !online && mediaHub.tab == mediaTabMovies:
 		statusText, statusKind = "Not connected — home servers still play", 1
 	case !online:
-		statusText, statusKind = "Offline · showing downloads", 1
+		statusText, statusKind = "Not connected — showing your downloads", 1
 	case backOnline:
 		statusText = "Back online"
 	case mediaHub.tab == mediaTabLibrary && mlibScanning.Load():
@@ -687,7 +687,8 @@ func mediaHubRender(renderer *sdl.Renderer, config *Config) {
 	}
 	if statusText != "" && statusFont != nil {
 		tw, _ := measureText(statusFont, statusText)
-		statusW = tw + 58
+		// The pill's icon side and right padding take 60.
+		statusW = tw + 60
 		if limit := screenWidth / 2; statusW > limit {
 			statusW = limit
 		}

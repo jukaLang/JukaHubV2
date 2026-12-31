@@ -158,7 +158,7 @@ func readerSaveBook(book readerBookState) {
 		}
 		books = books[:readerStateMaxBooks]
 	}
-	data, err := json.MarshalIndent(readerStateFile{Version: readerStateVersion, Books: books}, "", "  ")
+	data, err := marshalStoreJSON(readerStateFile{Version: readerStateVersion, Books: books})
 	if err != nil {
 		Log().Warn("reader state could not be encoded", "err", err)
 		return

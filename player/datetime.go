@@ -21,7 +21,6 @@ package main
 // (Linux as root); elsewhere the row reports how far off the system clock is.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -457,7 +456,7 @@ func clockRecordSave(rec clockRecord) {
 	clockState.mu.Lock()
 	clockState.record = rec
 	clockState.mu.Unlock()
-	data, err := json.MarshalIndent(rec, "", "  ")
+	data, err := marshalStoreJSON(rec)
 	if err != nil {
 		return
 	}

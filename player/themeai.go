@@ -1875,7 +1875,7 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if _, err := file.toPreset(); err != nil {
 		return "", err
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err != nil {
 		return "", err
 	}

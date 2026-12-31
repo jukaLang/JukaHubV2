@@ -285,11 +285,11 @@ func raGetWriteManifest(dir string, m raGetManifest) error {
 	if len(m.Seen) > raGetSeenMax {
 		m.Seen = m.Seen[len(m.Seen)-raGetSeenMax:]
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
-	err = linuxPkgWriteFile(filepath.Join(dir, raGetManifestName), append(data, '\n'))
+	err = linuxPkgWriteFile(filepath.Join(dir, raGetManifestName), data)
 	raGetForgetManaged()
 	return err
 }

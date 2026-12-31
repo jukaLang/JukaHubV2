@@ -129,11 +129,11 @@ func auditInterpAutoRemember(names []string) {
 		f.Had = append(f.Had, n)
 	}
 	slices.Sort(f.Had)
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(auditInterpState.path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(auditInterpState.path, data, 0o644); err != nil {
 		logWarn("audit", "could not save %s: %v", auditInterpStateName, err)
 	}
 }

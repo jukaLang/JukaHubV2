@@ -1108,7 +1108,6 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		}
 		// Below the header band, which is painted over the board's top.
 		hudY := headerBarHeight() + 6
-		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, hudY)
 		aiLine := "AI: " + machinesAIPrompt
 		if !hintOnHandheld() {
 			aiLine += "  (I: make it, O: next prompt)"
@@ -1116,7 +1115,13 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		if machinesAIBusy.Load() {
 			aiLine = "AI: generating \"" + machinesAIPrompt + "\"…"
 		}
-		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+int32(font.Height())+4)
+		// A backing plate: the grid and the bodies ran through the letters.
+		hudW, _ := measureText(font, hud)
+		aiW, _ := measureText(font, aiLine)
+		lineH := int32(font.Height())
+		fillRoundedRect(renderer, 6, hudY-2, min32(max(hudW, aiW)+12, screenWidth-12), 2*lineH+8, 8, WithAlpha(ColorBackground, 210))
+		renderText(renderer, config, font, hud, ColorTextPrimary(), 12, hudY)
+		renderText(renderer, config, font, aiLine, ColorTextSecondary(), 12, hudY+lineH+4)
 		// Keyboard and mouse help, for a PC. A handheld has neither, its footer
 		// already names the buttons, and this block was printed across it.
 		if !hintOnHandheld() {

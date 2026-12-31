@@ -4,11 +4,12 @@ package main
 //
 // The A133P and its 1 GB of RAM are the hard limits: PS1 and older systems are
 // comfortable, while N64, Dreamcast and PSP are game-dependent. GameCube, Wii,
-// PlayStation 2 and Xbox are not left as "unknown": they have tiers of their
-// own that say plainly what the handheld does with them (Heavy, Runs poorly,
-// Experimental, or Mixed for GameCube on the Smart Pro S) before any per-game
-// report is considered. Instead of pretending every ROM will run equally
-// well, this file combines three sources of truth:
+// Nintendo 3DS, PlayStation 2 and Xbox are not left as "unknown": they have
+// tiers of their own that say plainly what the handheld does with them (Heavy,
+// Runs poorly, Experimental, or Mixed for GameCube on the Smart Pro S and for
+// the 3DS and PS2 on either chip) before any per-game report is considered.
+// Instead of pretending every ROM will run equally well, this file combines
+// three sources of truth:
 //
 //   * a community catalog (data/performance/catalog.json plus import/local
 //     overrides) that records per-game reports and optional core suggestions;
@@ -121,6 +122,10 @@ var (
 		"wii":                           "Wii",
 		"nintendo wii":                  "Wii",
 		"nintendo - wii":                "Wii",
+		"3ds":                           "Nintendo 3DS",
+		"n3ds":                          "Nintendo 3DS",
+		"nintendo 3ds":                  "Nintendo 3DS",
+		"nintendo - nintendo 3ds":       "Nintendo 3DS",
 		"ps2":                           "PlayStation 2",
 		"playstation 2":                 "PlayStation 2",
 		"playstation2":                  "PlayStation 2",
@@ -190,10 +195,10 @@ type compatCatalogFile struct {
 // compatTier is the expectation set by the hardware alone, before a per-game
 // report is considered. Solid covers PS1 and lighter 2D systems; Mixed covers
 // the systems the community consistently reports as game-dependent (and
-// GameCube on the Smart Pro S, PlayStation 2 on both chips). The heavier
-// consoles get an honest tier instead of the old "unreported" answer: Heavy
-// (GameCube on the A133P, Wii on the Smart Pro S), Poor (Wii on the A133P)
-// and Experimental (Xbox through hakuX).
+// GameCube on the Smart Pro S, PlayStation 2 and Nintendo 3DS on both chips).
+// The heavier consoles get an honest tier instead of the old "unreported"
+// answer: Heavy (GameCube on the A133P, Wii on the Smart Pro S), Poor (Wii on
+// the A133P) and Experimental (Xbox through hakuX).
 type compatTier int
 
 const (
@@ -777,14 +782,14 @@ func matchCompatEntry(rom scannedROM, index map[string]compatEntry) (compatEntry
 // systemCompatTier encodes the hardware expectation. PS1 and lighter systems
 // are the "solid" tier (the same group that gets the Smart Pro badge); N64,
 // Dreamcast and PSP are explicitly game-dependent on the A133P. On the
-// handheld the four heavy consoles answer with the chip's own tier; on a PC
+// handheld the five heavy consoles answer with the chip's own tier; on a PC
 // (dolphinSoC is "") the answer is the A133P handheld's, the baseline the
 // compatibility panel describes.
 func systemCompatTier(system string) compatTier {
 	return systemCompatTierOn(system, dolphinSoC())
 }
 
-// compatConsoleFacts is the one place the four heavy consoles' expectations
+// compatConsoleFacts is the one place the five heavy consoles' expectations
 // live: the tier on each chip, the sentence the panel shows, the short text
 // of the Emulators page tile and the chip on the game's page. Adding or
 // changing a console is one entry here.
@@ -813,6 +818,12 @@ var compatHeavyConsoles = map[string]compatConsoleFacts{
 		expect:   "Dolphin on the handheld: Wii games are heavier than GameCube; the A133P does not reach playable speed, and on the Smart Pro S only a few games do.",
 		short133: "does not reach playable speed", short523: "few games playable",
 		chip133: "Runs poorly", chip523: "Runs: very few games",
+	},
+	"Nintendo 3DS": {
+		tier133: compatTierMixed, tier523: compatTierMixed,
+		expect:   "Pocket Native on the handheld: the kit recompiles your own game dump once for the chip, so the tested games (Pokémon, Mario Kart 7, Animal Crossing) run at or near full speed, heavy 3D runs below it, and a game nobody has tried may not boot. Azahar's core, which a player installs by hand, is the slower answer.",
+		short133: "light games full speed, heavy 3D slow", short523: "light games full speed, heavy 3D slow",
+		chip133: "Runs: light games", chip523: "Runs: light games",
 	},
 	"PlayStation 2": {
 		tier133: compatTierMixed, tier523: compatTierMixed,
@@ -1104,14 +1115,16 @@ func buildBoostPlan(rom scannedROM, entry compatEntry, matched bool) boostPlan {
 	}
 	// Defaults are only for games without a report, or for reports that say
 	// the game stutters. A playable report on a mixed system keeps the
-	// emulator's own defaults. The four heavy consoles have no frameskip or
+	// emulator's own defaults. The five heavy consoles have no frameskip or
 	// render-size key this compat plan could write (Dolphin and ARMSX2 take
-	// their trades from dolphinBoostOptions / ps2BoostOptions), so their
-	// plans carry core options only and do not print a 75% / low-audio trade
-	// that would never be written.
+	// their trades from dolphinBoostOptions / ps2BoostOptions; a 3DS game's
+	// speed is the Emulation speed levels' and Pocket Native's own, with no
+	// core options for the plan to write), so their plans carry core options
+	// only and do not print a 75% / low-audio trade that would never be
+	// written.
 	heavyConsole := false
 	switch canonicalCompatSystem(rom.System) {
-	case "GameCube", "Wii", "PlayStation 2", "Xbox":
+	case "GameCube", "Wii", "Nintendo 3DS", "PlayStation 2", "Xbox":
 		heavyConsole = true
 	}
 	needsSpeed := !heavyConsole && ((!matched && tier.needsBoost()) || (matched && entry.Status == compatStatusSlow))
@@ -2480,7 +2493,7 @@ func compatibilitySummary(games []gameAssessment) string {
 		parts = append(parts, fmt.Sprintf("%d unreported", unknown))
 	}
 	if heavy > 0 {
-		// The four heavy consoles counted on their own: "unreported" alone
+		// The five heavy consoles counted on their own: "unreported" alone
 		// hid that these games were never expected to run well.
 		parts = append(parts, fmt.Sprintf("%d on heavy consoles", heavy))
 	}

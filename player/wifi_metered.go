@@ -20,7 +20,6 @@ package main
 // the backup/restore path, like the other small stores.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -89,7 +88,7 @@ func meteredWifiSaveLocked() {
 		store.SSIDs = append(store.SSIDs, ssid)
 	}
 	sort.Strings(store.SSIDs)
-	payload, err := json.MarshalIndent(store, "", "  ")
+	payload, err := marshalStoreJSON(store)
 	if err != nil {
 		return
 	}

@@ -481,9 +481,9 @@ func windowsAppSetOpenGL(path string, on bool) error {
 		file.OpenGL = append(file.OpenGL, p)
 	}
 	sort.Strings(file.OpenGL)
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(windowsAppPrefsPath(), append(data, '\n'), 0o644)
+		err = AtomicWrite(windowsAppPrefsPath(), data, 0o644)
 	}
 	if err != nil {
 		if was {

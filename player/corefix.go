@@ -482,11 +482,11 @@ func coreFixScanLoadLocked() coreFixScanFile {
 }
 
 func coreFixScanSaveLocked(state coreFixScanFile) {
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := marshalStoreJSON(state)
 	if err != nil {
 		return
 	}
-	if err := writeCompatAtomic(coreFixScanPath(), append(data, '\n'), 0o644); err != nil {
+	if err := writeCompatAtomic(coreFixScanPath(), data, 0o644); err != nil {
 		logDebug("emulators", "could not save the core load check: %v", err)
 	}
 }

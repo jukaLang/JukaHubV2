@@ -30,6 +30,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -146,7 +147,7 @@ func wpeOfferDownload(c *Config) {
 		subtitle: "A full WebKit browser for this handheld",
 		icon:     "globe",
 		body: "WPE Browser (WPE WebKit 2.54) draws pages JukaHub's own Browser cannot: web apps, Google's results, WebGL, video in the page.\n\n" +
-			"It is downloaded once (about 150 MB; keep 300 MB free) from github.com/matweew/wpe-tsp and installed into Apps/WPE, " +
+			"It is downloaded once (about 150 MB; keep about 500 MB free while it installs) from github.com/matweew/wpe-tsp and installed into Apps/WPE, " +
 			"which the Apps menu lists like any other app. JukaHub's Browser stays the default; nothing changes until WPE is opened.",
 		buttons: []tbxSheetButton{
 			{label: "Not now"},
@@ -210,6 +211,8 @@ func wpeInstallAsync(c *Config, update bool) {
 		tbxPost(func() {
 			wpeBusy.Store(false)
 			switch {
+			case errors.Is(err, context.Canceled):
+				// The user cancelled the download: nothing to report.
 			case errors.Is(err, errWPEUpToDate):
 				ShowToast(wpeVersionLabel(c)+" is already the latest release", ToastKindInfo)
 			case err != nil:
@@ -231,6 +234,14 @@ func wpeInstallAsync(c *Config, update bool) {
 // never carries them.
 func wpeInstall(c *Config, update bool) (err error) {
 	appsRoot := filepath.Join(wpeSDRoot(), "Apps")
+	// What an install cut off by a power loss left behind. Only one install
+	// runs at a time (wpeBusy), so none of it is in use.
+	for _, pattern := range []string{".wpe-*.zip", ".wpe-stage-*"} {
+		stale, _ := filepath.Glob(filepath.Join(appsRoot, pattern))
+		for _, p := range stale {
+			_ = os.RemoveAll(p)
+		}
+	}
 	label := ""
 	if update {
 		label = "Updating"
@@ -369,8 +380,16 @@ func wpeStageRoot(stage string) string {
 func wpePlace(root string) (err error) {
 	dest := wpeDeviceDir()
 	old := dest + ".old"
+	// An update cut off between its two renames left the only copy of the
+	// user's settings in ".old": bring it back before clearing that name.
+	if _, serr := os.Lstat(dest); errors.Is(serr, os.ErrNotExist) {
+		_ = os.Rename(old, dest)
+	}
 	_ = os.RemoveAll(old)
-	existed := wpeBrowserInstalled()
+	// A folder that is there but incomplete is moved aside too, or the new
+	// copy could never be renamed over it.
+	_, serr := os.Lstat(dest)
+	existed := serr == nil
 	if existed {
 		if err := os.Rename(dest, old); err != nil {
 			return fmt.Errorf("move the installed copy aside: %w", err)
@@ -437,6 +456,10 @@ func wpeMoveKept(src, dst string) {
 
 // wpeConfirmRemove asks before the browser and its browsing data are deleted.
 func wpeConfirmRemove(c *Config) {
+	if wpeBusy.Load() {
+		ShowToast("Wait for the WPE download to finish, then remove it", ToastKindWarning)
+		return
+	}
 	if wpeIsRunning() {
 		ShowToast("Close the WPE browser first, then remove it", ToastKindWarning)
 		return

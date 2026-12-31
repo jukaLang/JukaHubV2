@@ -15,7 +15,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"net/url"
@@ -321,7 +320,7 @@ func savePodcastSubscriptions() error {
 	podcastStore.mu.Lock()
 	feeds := append([]string(nil), podcastStore.feeds...)
 	podcastStore.mu.Unlock()
-	data, err := json.MarshalIndent(feeds, "", "  ")
+	data, err := marshalStoreJSON(feeds)
 	if err != nil {
 		return err
 	}

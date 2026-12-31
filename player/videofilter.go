@@ -806,12 +806,12 @@ func videoFilterPendingSaveLocked(presets []string) error {
 		}
 		return nil
 	}
-	data, err := json.MarshalIndent(videoFilterPendingFile{Presets: presets}, "", "  ")
+	data, err := marshalStoreJSON(videoFilterPendingFile{Presets: presets})
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := writeFileSynced(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := writeFileSynced(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

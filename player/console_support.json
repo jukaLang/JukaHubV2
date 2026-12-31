@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-20",
-  "note": "Open record of how well GameCube, Wii, PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds, what that is based on, and what was not tested.",
+  "updated": "2026-12-30",
+  "note": "Open record of how well GameCube, Wii, Nintendo 3DS, PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds, what that is based on, and what was not tested.",
   "entries": [
     {
       "id": "gamecube-a133p",
@@ -50,6 +50,30 @@
       "evidence": "Hardware expectation for the Smart Pro S. No measured Smart Pro S frame counts are on record for Wii.",
       "testedOn": "Nothing measured on a Smart Pro S is on record",
       "limits": "The few games that may play are not listed. Frame pacing, sound and stability were not recorded."
+    },
+    {
+      "id": "3ds-a133p",
+      "console": "Nintendo 3DS",
+      "chip": "A133P",
+      "chipName": "A133P (Smart Pro, Brick, Brick Pro, Hammer)",
+      "emulator": "Pocket Native",
+      "tier": "mixed",
+      "runs": "The tested games (Pokémon Omega Ruby and Alpha Sapphire, Animal Crossing: New Leaf, Mario Kart 7) run at or near full speed; heavy 3D runs below it, and a game nobody has tried may not boot.",
+      "evidence": "Pocket Native's own compatibility work: its handhelds table names the TrimUI Brick, Brick Pro and Smart Pro as played by testers, and its game list names the tested and playable titles. JukaHub has no measured handheld frame counts on record. Azahar's libretro core, which a player installs by hand, reaches playable speed only on the lightest games.",
+      "testedOn": "Pocket Native tester reports on the TrimUI Brick, Brick Pro and Smart Pro; Pocket Native's own game list",
+      "limits": "No game-by-game speed, sound or stability record on a JukaHub handheld. Which heavy 3D games stay playable is not listed; battery drain was not recorded."
+    },
+    {
+      "id": "3ds-a523",
+      "console": "Nintendo 3DS",
+      "chip": "A523",
+      "chipName": "A523 (Smart Pro S)",
+      "emulator": "Pocket Native",
+      "tier": "mixed",
+      "runs": "The tested games run at or near full speed; heavy 3D runs below it, and a game nobody has tried may not boot.",
+      "evidence": "Hardware expectation for the Smart Pro S's faster chip and extra cores, beside Pocket Native's own compatibility work. No measured Smart Pro S frame counts are on record.",
+      "testedOn": "Nothing measured on a Smart Pro S is on record",
+      "limits": "No game-by-game speed, sound or stability record on a Smart Pro S. Which heavy 3D games stay playable is not listed."
     },
     {
       "id": "ps2-a133p",

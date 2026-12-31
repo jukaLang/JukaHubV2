@@ -178,11 +178,11 @@ func dolphinRecordUpdate(change func(*dolphinRecord)) {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(dolphinState.rec, "", "  ")
+	data, err := marshalStoreJSON(dolphinState.rec)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		logWarn("library", "GameCube: could not save %s: %v", path, err)
 	}
 }

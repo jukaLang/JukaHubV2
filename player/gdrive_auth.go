@@ -289,11 +289,11 @@ func gdriveSettingsUpdate(change func(*gdriveSettings)) error {
 	if p == "" {
 		return errors.New("the settings folder is unavailable")
 	}
-	data, err := json.MarshalIndent(next, "", "  ")
+	data, err := marshalStoreJSON(next)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(p, append(data, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(p, data, 0o600); err != nil {
 		return err
 	}
 	gdriveStore.value = next

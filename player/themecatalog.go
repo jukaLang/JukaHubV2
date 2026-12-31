@@ -300,7 +300,7 @@ func writeCommunityTheme(entry communityTheme) (string, error) {
 		// still be updated.
 		return "", fmt.Errorf("%q is a built-in theme", id)
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err != nil {
 		return "", err
 	}

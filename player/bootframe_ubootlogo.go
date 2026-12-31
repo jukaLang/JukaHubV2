@@ -36,7 +36,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -746,11 +745,11 @@ func bootFrameUbootLoad() (bootFrameUbootState, error) {
 // bootFrameUbootSave writes the record through the crash-safe save path.
 func bootFrameUbootSave(st bootFrameUbootState) error {
 	st.Version = bootFrameUbootStateVersion
-	payload, err := json.MarshalIndent(st, "", "  ")
+	payload, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(filepath.Join(jukaosNativeDataDir(), bootFrameUbootStateFile), payload, 0o644); err != nil {
+	if err := AtomicWriteDurable(filepath.Join(jukaosNativeDataDir(), bootFrameUbootStateFile), payload, 0o644); err != nil {
 		return err
 	}
 	bootFrameUboot.ours.Store(st.Installed || st.Interrupted)

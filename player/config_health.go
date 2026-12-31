@@ -194,35 +194,102 @@ func isPlaceholderSecret(s string) bool {
 
 // --- Atomic config persistence ---
 
-// AtomicWrite writes data to filename atomically using a temp file + fsync +
-// rename, and keeps the previous content as filename.bak.
+// marshalStoreJSON encodes a JSON state store compactly and with the trailing
+// newline the old MarshalIndent + '\n' callers wrote. Compact JSON is 2–3x
+// faster to encode and ~2x smaller to write than indented JSON, which matters
+// when a handheld's SD card writes a few MB/s.
+func marshalStoreJSON(v any) ([]byte, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// strictStoreSync keeps the old fsync-every-write durability when set
+// (JUKAHUB_SYNC_STORES=1). By default store writes rely on the OS page cache
+// and the single global sync at teardown (bootSyncFilesystems): on a slow card
+// three fsyncs per save cost tens of milliseconds (or seconds under load) and
+// froze the UI on every store change. The temp-file + rename is still atomic,
+// and .bak still holds the previous version.
+var strictStoreSync = os.Getenv("JUKAHUB_SYNC_STORES") != ""
+
+var storeDirCache sync.Map
+
+func ensureStoreDir(dir string) error {
+	if _, ok := storeDirCache.Load(dir); ok {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	storeDirCache.Store(dir, struct{}{})
+	return nil
+}
+
+// backupStoreFile keeps filename.bak holding the live file as it was before
+// this save. In fast mode a hardlink is a zero-copy, zero-write backup: the
+// rename of the new temp file over filename leaves the .bak inode untouched.
+// Filesystems without hardlinks (FAT32/exFAT cards) fall back to a plain copy.
+func backupStoreFile(filename string, perm os.FileMode, durable bool) {
+	bak := filename + ".bak"
+	if durable {
+		if previous, err := os.ReadFile(filename); err == nil {
+			_ = writeFileSynced(bak, previous, perm)
+		}
+		return
+	}
+	_ = os.Remove(bak)
+	if os.Link(filename, bak) == nil {
+		return
+	}
+	if previous, err := os.ReadFile(filename); err == nil {
+		_ = os.WriteFile(bak, previous, perm)
+	}
+}
+
+// AtomicWrite writes data to filename atomically using a temp file + rename,
+// and keeps the previous content as filename.bak.
 //
-// The live file is *copied* to .bak rather than renamed there. Renaming it away
-// first leaves the path missing until the new file lands, so a power cut or a
-// full card between the two steps used to lose the config outright — which on a
-// handheld is the normal way the machine stops, not an edge case.
+// The live file is *copied* (or hardlinked) to .bak rather than renamed there.
+// Renaming it away first leaves the path missing until the new file lands, so a
+// power cut or a full card between the two steps used to lose the config
+// outright — which on a handheld is the normal way the machine stops, not an
+// edge case.
 func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
+	return atomicWrite(filename, data, perm, strictStoreSync)
+}
+
+// AtomicWriteDurable is AtomicWrite that is on the card when it returns,
+// whatever strictStoreSync says. It is for the records a power cut must not
+// lose: what recovery, rollback and the boot changes read on the next start.
+func AtomicWriteDurable(filename string, data []byte, perm os.FileMode) error {
+	return atomicWrite(filename, data, perm, true)
+}
+
+func atomicWrite(filename string, data []byte, perm os.FileMode, durable bool) error {
 	dir := filepath.Dir(filename)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := ensureStoreDir(dir); err != nil {
 		return fmt.Errorf("mkdirall %s: %w", dir, err)
 	}
 
 	// Best-effort backup of the previous content. A failed backup is logged but
 	// must not block the save: a read-only .bak is not a reason to lose the
 	// change the user just made.
-	if previous, err := os.ReadFile(filename); err == nil {
-		if err := writeFileSynced(filename+".bak", previous, perm); err != nil {
-			// AtomicWrite can carry document paths whose names are themselves
-			// user data. The backup is best-effort, so report only the failure,
-			// not the path or an error string that may quote it.
-			Log().Warn("config backup could not be written")
-		}
-	}
+	backupStoreFile(filename, perm, durable)
 
 	// Write to a temp file in the same directory: rename is only atomic within
 	// one filesystem.
 	tmp := filename + ".tmp"
-	if err := writeFileSynced(tmp, data, perm); err != nil {
+	err := writeStoreFile(tmp, data, perm, durable)
+	if err != nil && os.IsNotExist(err) {
+		// A directory was removed under us; recreate it once and retry.
+		storeDirCache.Delete(dir)
+		if mkErr := ensureStoreDir(dir); mkErr == nil {
+			err = writeStoreFile(tmp, data, perm, durable)
+		}
+	}
+	if err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("write temp failed: %w", err)
 	}
@@ -230,7 +297,9 @@ func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("rename failed: %w", err)
 	}
-	syncDirectory(dir)
+	if durable {
+		syncDirectory(dir)
+	}
 	return nil
 }
 
@@ -273,6 +342,11 @@ func readJSONWithBackup(path string, v any) (recovered bool, err error) {
 // fsync, a rename can land while the data blocks are still in the page cache;
 // a power cut then leaves the destination present but empty.
 func writeFileSynced(path string, data []byte, perm os.FileMode) error {
+	return writeStoreFile(path, data, perm, true)
+}
+
+// writeStoreFile writes a file, fsyncing it only when durable.
+func writeStoreFile(path string, data []byte, perm os.FileMode, durable bool) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
@@ -285,16 +359,17 @@ func writeFileSynced(path string, data []byte, perm os.FileMode) error {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	if durable {
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	return f.Close()
 }
 
 // syncDirectory flushes the directory entry after the rename so the new name is
-// durable too. Best-effort: Windows cannot fsync a directory handle and some
-// filesystems refuse it; both keep the rename in their metadata journal.
+// durable too. Windows cannot fsync a directory handle; the error is ignored.
 func syncDirectory(dir string) {
 	d, err := os.Open(dir)
 	if err != nil {

@@ -8,7 +8,6 @@ package main
 // The rules and persistence are SDL-free so they can be tested headless.
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -142,12 +141,12 @@ func audioPrefsLoadLocked() {
 // file but left nothing to recover from when the card itself dropped a write;
 // the previous version is now kept as .bak and the loader falls back to it.
 func audioPrefsSaveLocked() error {
-	data, err := json.MarshalIndent(audioPrefsData{
+	data, err := marshalStoreJSON(audioPrefsData{
 		Speed:      audioPrefs.speed,
 		Entries:    audioPrefs.entries,
 		Books:      audioPrefs.books,
 		BookSpeeds: audioPrefs.bookSpeeds,
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}

@@ -27,7 +27,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -730,7 +729,7 @@ func dlLibraryWrite(entries []dlLibraryEntry) {
 	if entries == nil {
 		entries = []dlLibraryEntry{}
 	}
-	data, err := json.MarshalIndent(dlLibraryFile{Version: dlLibraryVersion, Entries: entries}, "", "  ")
+	data, err := marshalStoreJSON(dlLibraryFile{Version: dlLibraryVersion, Entries: entries})
 	if err != nil {
 		logWarn("downloads", "library index: %v", err)
 		return

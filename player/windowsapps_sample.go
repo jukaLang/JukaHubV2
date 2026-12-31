@@ -352,16 +352,16 @@ func installWindowsSampleBuild(ctx context.Context, b windowsSampleBuild, progre
 	if problem := windowsPEProblem(filepath.Join(root, b.Exe), b.Machine); problem != "" {
 		return fmt.Errorf("%w: %s in %s %s", errRelPackUnverified, b.Exe, b.Spec.Asset, problem)
 	}
-	marker, err := json.MarshalIndent(windowsSampleMarkerFile{
+	marker, err := marshalStoreJSON(windowsSampleMarkerFile{
 		Asset:       b.Spec.Asset,
 		Version:     b.Spec.Version,
 		SHA256:      b.Spec.SHA256,
 		InstalledAt: time.Now().UTC().Format(time.RFC3339),
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(filepath.Join(root, windowsSampleMarker), append(marker, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(root, windowsSampleMarker), marker, 0o644); err != nil {
 		return err
 	}
 	if err := windowsSampleSwap(root, dest); err != nil {

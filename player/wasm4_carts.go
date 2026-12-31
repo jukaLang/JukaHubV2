@@ -393,13 +393,13 @@ func wasm4LoadCarts() ([]wasm4Cart, string) {
 
 // wasm4SaveCarts writes the list.
 func wasm4SaveCarts(carts []wasm4Cart, source string) {
-	data, err := json.MarshalIndent(wasm4CartsFile{Version: 1, Source: source, Carts: carts}, "", " ")
+	data, err := marshalStoreJSON(wasm4CartsFile{Version: 1, Source: source, Carts: carts})
 	if err != nil {
 		return
 	}
 	wasm4Files.Lock()
 	defer wasm4Files.Unlock()
-	if err := AtomicWrite(filepath.Join(wasm4DataDir(), "carts.json"), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(wasm4DataDir(), "carts.json"), data, 0o644); err != nil {
 		logDebug("wasm4", "saving the carts list: %v", err)
 	}
 }
@@ -458,11 +458,11 @@ func wasm4StillOurs(path string, rec wasm4Installed) bool {
 }
 
 func wasm4SaveInstalledLocked(m map[string]wasm4Installed) error {
-	data, err := json.MarshalIndent(wasm4InstalledFile{Version: 1, Carts: m}, "", " ")
+	data, err := marshalStoreJSON(wasm4InstalledFile{Version: 1, Carts: m})
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(filepath.Join(wasm4DataDir(), "installed.json"), append(data, '\n'), 0o644)
+	return AtomicWrite(filepath.Join(wasm4DataDir(), "installed.json"), data, 0o644)
 }
 
 // wasm4InstalledNow is every recorded cart whose file is still the one this

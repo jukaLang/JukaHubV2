@@ -200,11 +200,11 @@ func homeTabsColSaveFile(path string, f homeTabsColFile) error {
 		return nil
 	}
 	f.Version = homeTabsColVersion
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // homeTabsColEnsureLocked loads the store once. The caller holds the lock.

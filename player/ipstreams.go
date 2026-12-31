@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -164,7 +163,7 @@ func saveIPStreams() error {
 	ipStreamsMu.Lock()
 	list := append([]IPStream(nil), ipStreams...)
 	ipStreamsMu.Unlock()
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return err
 	}

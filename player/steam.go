@@ -221,12 +221,12 @@ func steamSaveAccountLocked(a steamAccountFile) error {
 	}
 	a.Version = steamFileVersion
 	a.Updated = time.Now()
-	data, err := json.MarshalIndent(a, "", "  ")
+	data, err := marshalStoreJSON(a)
 	if err != nil {
 		return err
 	}
 	// 0600: the file can hold the Web API key (encrypted, but still).
-	return AtomicWrite(steamAccountPath(), append(data, '\n'), 0o600)
+	return AtomicWrite(steamAccountPath(), data, 0o600)
 }
 
 // steamUpdateAccount changes account.json under the lock.

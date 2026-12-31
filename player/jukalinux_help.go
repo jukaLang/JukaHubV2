@@ -165,6 +165,20 @@ func jlxHelpRows(w *jlxWindow) []jlxHelpRow {
 	return jlxHelpRowsFor(query)
 }
 
+// jlxHelpSkipHeading moves at past heading rows in the direction of dir, so
+// the ring only rests on controls. The result is out of range when no control
+// lies that way.
+func jlxHelpSkipHeading(rows []jlxHelpRow, at, dir int) int {
+	step := 1
+	if dir < 0 {
+		step = -1
+	}
+	for at >= 0 && at < len(rows) && rows[at].header {
+		at += step
+	}
+	return at
+}
+
 // jlxHelpMatches reports whether every word of the filter appears in the
 // row's keys or text, the rule Files' filter and the library's search use.
 func jlxHelpMatches(row jlxHelpRow, terms []string) bool {
@@ -257,7 +271,7 @@ func jlxDrawHelp(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		jlxCenterText(r, config, "body", uiT("Nothing matches"), L.muted, body.X+body.W/2, list.Y+m.pad)
 		note := uiT("Try another word, or clear the filter.")
 		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", note, body.W-2*m.pad), L.muted, body.X+body.W/2, list.Y+m.pad+m.lineH[jlxRoleBody]+m.gap)
-		btnLabel := "Clear the filter"
+		btnLabel := uiT("Clear the filter")
 		btnW := jlxWinButtonW(config, btnLabel)
 		if btnW > body.W-2*m.pad {
 			btnW = body.W - 2*m.pad
@@ -292,7 +306,9 @@ func jlxFitHelp(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, row
 	keysW := jlxHelpKeysW(config, rows, list)
 	bottom := list.Y + list.H
 	y := list.Y
-	drawn := 0
+	// whole counts the rows that fit entirely: paging by it keeps the focused
+	// row from landing on the clipped one at the bottom.
+	drawn, whole := 0, 0
 	for i := int(w.scroll); i < len(rows); i++ {
 		// No room for another row: stop, rather than draw one that pokes out
 		// under the window and takes the presses meant for what is below it.
@@ -312,6 +328,9 @@ func jlxFitHelp(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, row
 			// out of the D-pad's chain but keeps its place in the row count.
 			jlxAddHit(jlxWinID(w, "row:"+strconv.Itoa(i)), jlxHelpHitRect(rect, bottom), false, nil)
 			y += h
+			if y <= bottom {
+				whole++
+			}
 		} else {
 			textX := list.X + 2*m.pad + keysW + m.gap
 			textRoom := list.X + list.W - m.pad - textX
@@ -344,11 +363,14 @@ func jlxFitHelp(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, row
 			// A row is a line to read, not a button: the ring walks it so a
 			// pad can keep its place, and A on it does nothing.
 			jlxAddHit(id, jlxHelpHitRect(rect, bottom), true, nil)
+			if y+h <= bottom {
+				whole++
+			}
 			y += h + m.gap
 		}
 		drawn++
 	}
-	w.rows = drawn
+	w.rows = max(whole, 1)
 	return drawn
 }
 

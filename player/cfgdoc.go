@@ -1293,7 +1293,7 @@ func cfgdocWriteScenes(path string, scenes []cfgdocImportScene) (int, error) {
 		return 0, err
 	}
 	file["scenes"] = encoded
-	out, err := json.MarshalIndent(file, "", "  ")
+	out, err := marshalStoreJSON(file)
 	if err != nil {
 		return 0, err
 	}
@@ -1351,13 +1351,13 @@ func cfgdocSaveRecord(shipped cfgdocShipped) error {
 	if path == "" {
 		return errors.New("no data folder")
 	}
-	data, err := json.MarshalIndent(cfgdocDefaultsRecord{
+	data, err := marshalStoreJSON(cfgdocDefaultsRecord{
 		Version: shipped.Version,
 		Stamp:   shipped.Stamp,
 		Source:  shipped.Source,
 		SeenAt:  time.Now().Format(time.RFC3339),
 		Values:  shipped.Values,
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}

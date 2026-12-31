@@ -726,7 +726,7 @@ func writeCurationProfile(profile curationProfile, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	data, err := json.MarshalIndent(profile, "", "  ")
+	data, err := marshalStoreJSON(profile)
 	if err != nil {
 		return "", err
 	}
@@ -734,7 +734,7 @@ func writeCurationProfile(profile curationProfile, dir string) (string, error) {
 	// A profile the user built in the hub is theirs to keep: write it through
 	// the same temp+fsync+rename path as the config, keeping the previous
 	// version as a .bak, instead of truncating it in place.
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -845,13 +845,13 @@ func saveCurationVotes(store curationVotesFile) error {
 	}
 	store.SchemaVersion = curationVoteVer
 	store.Updated = time.Now().UTC()
-	data, err := json.MarshalIndent(store, "", "  ")
+	data, err := marshalStoreJSON(store)
 	if err != nil {
 		return err
 	}
 	// Votes are user input and cannot be regenerated: same crash-safe write as
 	// the config, so a power cut cannot truncate the file mid-save.
-	return AtomicWrite(curationVotesPath(), append(data, '\n'), 0o644)
+	return AtomicWrite(curationVotesPath(), data, 0o644)
 }
 
 func curationVoteIndex(store curationVotesFile) map[string]bool {
@@ -938,12 +938,12 @@ func exportCurationVotes(store curationVotesFile) (string, error) {
 		return "", err
 	}
 	payload := curationVotePayload(store, currentCurationDevice(), versionString(appConfig))
-	data, err := json.MarshalIndent(payload, "", "  ")
+	data, err := marshalStoreJSON(payload)
 	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(curationExportDir(), "votes-"+time.Now().Format("20060102-150405")+".json")
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
