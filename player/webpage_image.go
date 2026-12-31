@@ -104,6 +104,13 @@ func webImageFetchPlan(doc *webDocument) (eager, lazy map[string]bool) {
 			if b.ImageSrc == "" {
 				continue
 			}
+			// Inline <svg> rasters cost no fetch: they are painted from the
+			// page's own bytes, like the fetch pass that skips them. Letting
+			// them spend the first-screen budget pushed a hero banner past a
+			// nav full of icons and made it wait for a scroll it never gets.
+			if strings.HasPrefix(b.ImageSrc, webSVGInlinePrefix) {
+				continue
+			}
 			if height < webImageFirstScreenPx && len(eager) < webImageEagerMax {
 				eager[b.ImageSrc] = true
 			}

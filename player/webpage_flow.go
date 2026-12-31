@@ -2284,6 +2284,30 @@ func (l *webLayouter) boxFlowRectUncached(id int) (sdl.Rect, bool) {
 		}
 	}
 	scale := l.baseSize / 16
+	// The box's own painted border box is the geometry its background and
+	// border actually drew: the authoritative rectangle the box occupies. The
+	// ink extent further down can only guess a box's edges from where its
+	// children's text and pictures happen to sit, and inside a centred flex
+	// item's sub-layout those guesses can fall past the box's own edge — a
+	// lunarx hero whose overflow-hidden section then clipped the first words
+	// of its own tagline, and a CTA section that clipped its paragraph.
+	for _, fill := range l.layout.Rects {
+		if fill.BoxID != id || fill.Inner {
+			continue
+		}
+		if fill.Rect.W > 0 && fill.Rect.H > 0 {
+			return fill.Rect, true
+		}
+	}
+	for _, bg := range l.layout.Backgrounds {
+		if bg.BoxID != id || bg.Inner || bg.Shadow {
+			continue
+		}
+		if bg.Rect.W > 0 && bg.Rect.H > 0 {
+			return bg.Rect, true
+		}
+		break
+	}
 	left := int32(math.Round(info.style.Indent * scale))
 	top := int32(math.Round(info.style.MarginTop * scale))
 	bottom := int32(math.Round(info.style.MarginBot * scale))
