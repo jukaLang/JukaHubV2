@@ -64,6 +64,9 @@ const (
 	// Notepad++ under Wine, ...) reparented into the desktop window frame
 	// (jukalinux_embed.go).
 	jlxWinForeign
+	// jlxWinHelp is the Help window (jukalinux_help.go): the controls this
+	// device has, in one filterable list.
+	jlxWinHelp
 )
 
 // Where a window sits: where the user put it, over the whole work area, or
@@ -131,6 +134,9 @@ type jlxWindow struct {
 	foreign *jlxForeign
 	// pkg is the Package Manager's filter and search (jukalinux_pkg_ui.go).
 	pkg *jlxPkgUI
+	// help is the Help window's filter (jukalinux_help.go); nil on every
+	// other kind.
+	help *jlxHelp
 }
 
 // jlxDrag is a title bar, an edge or a corner being pulled.
@@ -545,8 +551,9 @@ func jlxWinRemove(w *jlxWindow) {
 }
 
 // jlxWinClose closes a window the way its close button does. An editor with
-// unsaved text asks once; a terminal stops its command; the JukaHub window
-// gives its picture back.
+// unsaved text asks once; a terminal with a command running asks once too,
+// because closing the window stops the command; the JukaHub window gives its
+// picture back.
 func jlxWinClose(w *jlxWindow, config *Config) {
 	if w == nil {
 		return
@@ -554,6 +561,11 @@ func jlxWinClose(w *jlxWindow, config *Config) {
 	if w.kind == jlxWinEdit && w.edit != nil && w.edit.dirty && time.Now().After(w.closeAsk) {
 		w.closeAsk = time.Now().Add(5 * time.Second)
 		jlxNotice("Unsaved changes in "+w.title+". Close again to discard them.", true)
+		return
+	}
+	if w.kind == jlxWinTerm && w.term != nil && w.term.running() && time.Now().After(w.closeAsk) {
+		w.closeAsk = time.Now().Add(5 * time.Second)
+		jlxNotice("A command is running in "+w.title+". Close again to stop it.", true)
 		return
 	}
 	if w.kind == jlxWinEdit && w.edit != nil {
@@ -1628,6 +1640,8 @@ func jlxDrawWinContent(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWind
 		jlxDrawClockApp(r, config, L, w, body)
 	case jlxWinForeign:
 		jlxDrawForeign(r, config, L, w, body)
+	case jlxWinHelp:
+		jlxDrawHelp(r, config, L, w, body)
 	}
 }
 
@@ -1650,7 +1664,7 @@ func jlxWinKey(w *jlxWindow, e *sdl.KeyboardEvent, config *Config) bool {
 		return jlxLibraryKey(w, e, config)
 	case jlxWinBrowser:
 		return jlxBrowserKey(w, e, config)
-	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes, jlxWinInstaller:
+	case jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinThemes, jlxWinInstaller, jlxWinHelp:
 		switch e.Keysym.Sym {
 		case sdl.K_UP:
 			return jlxListStep(w, -1)
@@ -1676,7 +1690,7 @@ func jlxWinPad(w *jlxWindow, button uint8, config *Config) bool {
 		return jlxTermPad(w, button)
 	case jlxWinBrowser:
 		return jlxBrowserPad(w, button, config)
-	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller, jlxWinHelp:
 		switch button {
 		case sdl.CONTROLLER_BUTTON_DPAD_UP:
 			return jlxListStep(w, -1)
@@ -1699,7 +1713,7 @@ func jlxWinPage(w *jlxWindow, dir int) {
 			page = 1
 		}
 		jlxEditMove(w, 0, dir*page)
-	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller:
+	case jlxWinFiles, jlxWinSettings, jlxWinStore, jlxWinTasks, jlxWinLibrary, jlxWinThemes, jlxWinInstaller, jlxWinHelp:
 		jlxListPage(w, dir)
 	case jlxWinForeign:
 		// The embedded program owns its own scrolling.
@@ -1726,6 +1740,8 @@ func jlxWinText(w *jlxWindow, text string) {
 		jlxBrowserText(w, text)
 	case jlxWinInstaller:
 		jlxPkgText(w, text)
+	case jlxWinHelp:
+		jlxHelpText(w, text)
 	}
 	frameMarkDirty()
 }
@@ -1746,6 +1762,8 @@ func jlxWinBackspace(w *jlxWindow) {
 		jlxBrowserBackspace(w)
 	case jlxWinInstaller:
 		jlxPkgBackspace(w)
+	case jlxWinHelp:
+		jlxHelpBackspace(w)
 	}
 	frameMarkDirty()
 }
@@ -1783,6 +1801,10 @@ func jlxWinTyping(w *jlxWindow) string {
 	case jlxWinLibrary:
 		if w.library != nil {
 			return w.library.query
+		}
+	case jlxWinHelp:
+		if w.help != nil {
+			return w.help.query
 		}
 	case jlxWinFiles:
 		if w.files != nil {
@@ -1940,6 +1962,8 @@ func jlxListCount(w *jlxWindow) int {
 			return len(jlxPkgRows(jlxPkgCatAll, ""))
 		}
 		return len(jlxPkgRows(w.pkg.category, w.pkg.query))
+	case jlxWinHelp:
+		return len(jlxHelpRows(w))
 	}
 	return 0
 }

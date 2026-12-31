@@ -69,6 +69,7 @@ func jlxOpenGlobalMenu(x, y int32) {
 		{label: "Mission Control", icon: "grid", act: func(*Config) { jlxTaskViewOpen() }},
 		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
 		{label: "Settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
+		{label: "Help", icon: "help", act: func(c *Config) { jlxOpenHelp(c) }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},
 	}
 	jlxMenuOpen(jlxName(), x, y, items)

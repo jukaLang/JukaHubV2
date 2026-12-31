@@ -59,6 +59,7 @@ available from Start → Tools even when auto-start is off.
 | Super+N | The notification center: open or close it |
 | Ctrl+Alt+Left / Right | Previous or next workspace |
 | Ctrl+Alt+T | A new terminal |
+| F1 | Help: what the buttons and keys of this device do, in one filterable list |
 | F2 | Quick switch dark/light (on a Files row: Rename) |
 | Alt+F7 / Alt+F8 | Move / Resize the focused window from the keyboard |
 | Alt+F9 / Alt+F10 | Minimize / maximize or restore the focused window |
@@ -319,6 +320,7 @@ its label and a Brick's controls are the same physical size as a Smart Pro's.
 | **Wallpapers** | The shipped desktop backgrounds as a grid of live previews: Auto, Plain and the eight bundled pictures. **A** applies one at once and saves it. Also in **Settings → Wallpaper gallery**. |
 | **Camera** | Shows a live picture from a camera on `/dev/video*`. **Next camera** switches, **Capture** saves a JPEG in `Pictures`. |
 | **All apps** | Every app the desktop knows, in one searchable list; opened from the Start menu's **All apps** entry. Each row says where the app comes from (This device, Installed, JukaHub, Built-in). **Refresh** scans again. Type a sum (`2+3*4`) and the first row is its answer; it opens Calculator. |
+| **Help** | The controls this device has, in one filterable list: the desktop, windows, workspaces, typing, the terminal and Files. A row a device cannot use — a stick's rows on a Brick, the keyboard's shortcuts with no keyboard — is left out. Opens from Start, All apps, the top-bar and desktop menus, or **F1**. |
 | **Browser**, **Notes**, **Music**, **Games**, **JukaHub** | JukaHub's own screens, in the JukaHub window. |
 
 **Camera** finds the cameras on `/dev/video*` and shows the first one's live
@@ -385,9 +387,10 @@ the desktop back with its windows as they were.
 The terminal is a line terminal: type a command, press Enter, read the output.
 `cd`, `pwd`, `clear`, `help` and `exit` are its own; everything else goes to
 the shell. A command keeps running while its window is behind another,
-minimized, or while JukaLinux itself is hidden; closing the window stops it,
-and so does quitting JukaHub. A program that needs a real tty (`vi`, `top`)
-belongs in JukaHub's own Terminal.
+minimized, or while JukaLinux itself is hidden. Closing a window with a
+command running asks once, like an editor with unsaved text — **Close again
+to stop it** — and quitting JukaHub stops it without asking. A program that
+needs a real tty (`vi`, `top`) belongs in JukaHub's own Terminal.
 
 | To do this | Pad | Keyboard |
 | --- | --- | --- |
@@ -774,6 +777,7 @@ The desktop is `player/jukalinux*.go`:
 | `jukalinux_session.go` | Sessions and drafts, the still-frame answer, the idle meter, the battery notice |
 | `jukalinux_shelf.go` | The shelf, the tray, desktop icons, the app list |
 | `jukalinux_term.go`, `_files.go`, `_apps.go`, `_view.go`, `_installer*.go` | The apps |
+| `jukalinux_help.go` | The Help window: the controls this device has, in one filterable list |
 | `jukalinux_pkg.go`, `_pkg_ui.go`, `_pkg_runtime.go`, `_pkg_free_*.go` | The Package Manager catalog, backends, jobs, update checks and window |
 | `jukalinux_embed.go`, `_embed_linux.go`, `_embed_other.go` | Embedding native Linux windows inside desktop windows |
 | `jukalinux_setup.go`, `_store.go` | Setup and sign-in; users, state and app files on disk |
