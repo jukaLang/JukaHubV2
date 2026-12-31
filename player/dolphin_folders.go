@@ -201,6 +201,14 @@ func dolphinConsoleEntries(romsRoot string, byName map[string]emuEntry) []emuEnt
 		return nil
 	}
 	core := dolphinFindCore()
+	// On the A133P handhelds Dolphin Rt:Core is the GameCube and Wii emulator
+	// (dolphinrt.go): the tile speaks of it and is ready when its kit is.
+	emuName := "Dolphin"
+	have := core != ""
+	if dolphinRTSoC() != "" {
+		emuName = dolphinRTName
+		have = dolphinRTReady()
+	}
 	folders := dolphinRomsFolders(romsRoot)
 	out := make([]emuEntry, 0, len(dolphinConsoles))
 	for _, c := range dolphinConsoles {
@@ -213,17 +221,17 @@ func dolphinConsoleEntries(romsRoot string, byName map[string]emuEntry) []emuEnt
 			Core:  dolphinCoreName,
 			Glyph: emuGlyphFor(c.System, dolphinCoreName),
 		}
-		if core == "" {
+		if !have {
 			e.Status = emuMissing
-			e.Detail = "Dolphin · A sets it up (once, a few dozen MB) · games go in " + where
+			e.Detail = emuName + " · A sets it up (once, a few dozen MB) · games go in " + where
 			out = append(out, e)
 			continue
 		}
 		e.Status = emuAvailable
 		if n := dolphinCountGames(c.System, folders[c.System]); n > 0 {
-			e.Detail = "Dolphin · " + pluralizeCount(n, "game", "games") + " in " + where
+			e.Detail = emuName + " · " + pluralizeCount(n, "game", "games") + " in " + where
 		} else {
-			e.Detail = "Dolphin · no games yet: put " + c.Formats + " files in " + where
+			e.Detail = emuName + " · no games yet: put " + c.Formats + " files in " + where
 		}
 		if run := systemRunShort(c.System); run != "" {
 			// How well the console runs on this chip, before a game is picked

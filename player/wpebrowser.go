@@ -148,7 +148,7 @@ func wpeOfferDownload(c *Config) {
 		icon:     "globe",
 		body: "WPE Browser (WPE WebKit 2.54) draws pages JukaHub's own Browser cannot: web apps, Google's results, WebGL, video in the page.\n\n" +
 			"It is downloaded once (about 150 MB; keep about 500 MB free while it installs) from github.com/matweew/wpe-tsp and installed into Apps/WPE, " +
-			"which the Apps menu lists like any other app. JukaHub's Browser stays the default; nothing changes until WPE is opened.",
+			"which the Apps menu lists like any other app. JukaHub's Browser stays the default until you switch Default browser, or press Switch to WPE browser in the Browser menu.",
 		buttons: []tbxSheetButton{
 			{label: "Not now"},
 			{label: "Download", primary: true, run: func() { wpeInstallAsync(c, false) }},
@@ -170,7 +170,7 @@ func wpeManageSheet(c *Config) {
 		subtitle: wpeVersionLabel(c) + " · Apps/WPE",
 		icon:     "globe",
 		body: "WPE WebKit for the Smart Pro, Brick and Brick Pro (github.com/matweew/wpe-tsp). " +
-			"The browser has its own settings, under SELECT in its menu. JukaHub's Browser stays the default.",
+			"The browser has its own settings, under SELECT in its menu. Switch between the official browser and WPE in Settings → Browser → Default browser, or from the Browser menu's Switch row.",
 		buttons: []tbxSheetButton{
 			{label: "Open", primary: true, run: func() { wpeLaunch(c, "") }},
 			{label: "Update", run: func() { wpeUpdateAsync(c) }},

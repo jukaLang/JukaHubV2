@@ -1357,6 +1357,18 @@ out, and what it offers depends on the device:
 
 The row is dimmed until a page is on screen.
 
+### Switching between Official and WPE
+
+On a TrimUI handheld the Browser's Select menu has **Switch to WPE browser** as
+its first list row. It opens WPE on the page on screen and makes WPE the default
+browser; while WPE is the default, the same row reads **Switch to Official
+browser** and puts the built-in browser back as the default. When WPE is not
+installed the row reads **Get the WPE browser** and opens the download question.
+
+**Settings → Browser → Default browser** holds the same choice: **Official
+(built-in)** or **WPE browser**. When WPE is the default, links and the Browser
+app open WPE; the official browser is still one switch away.
+
 ## The WPE browser
 
 The WPE browser ([wpe-tsp](https://github.com/matweew/wpe-tsp)) is WPE WebKit
@@ -1367,8 +1379,9 @@ self-contained app — and it does not open it first: JukaHub's Browser stays
 the default, and WPE is the alternative for the pages the built-in reader
 cannot draw.
 
-It is offered, never pushed. **Settings → Browser → WPE browser** names it and
-asks — *"Download the WPE browser?"*, with the size, the project it comes from
+It is offered, never pushed. **Settings → Browser → Default browser** switches
+between the official built-in browser and WPE once WPE is installed.
+**Settings → Browser → WPE browser** names it and asks — *"Download the WPE browser?"*, with the size, the project it comes from
 and what installing changes — before anything is fetched; a download starts
 only when **Download** is pressed. The same question sits on every page that
 needs a full browser (the search-wall card's **Get the WPE browser**), which

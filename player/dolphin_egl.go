@@ -93,8 +93,19 @@ func dolphinEGLPreloadEnv(env []string, shim string) []string {
 // and the optional in-game indicator preload, but before raGlibcApply wraps
 // RetroArch in its private C runtime. That wrapper changes cmd.Path/Args, not
 // cmd.Env, so the EGL shim reaches the final RetroArch process either way.
-func dolphinEGLPrepareLaunch(launcher string, cmd *exec.Cmd) error {
-	if cmd == nil || dolphinSoC() == "" || !dolphinIsCore(launcher) {
+//
+// It applies to a Dolphin core started directly and to a launcher script that
+// starts RetroArch with the Dolphin core (the firmware's Emus/GC, Emus/WII
+// scripts and their load_launcher.sh targets): on those, RetroArch is the
+// child and the core loads inside it, so the preload must go on the script's
+// environment. The probe log in testdata/dolphin-gles-probe.log is this path:
+// the core chose OpenGL ES 3.0, then failed to find glGetIntegerv through the
+// firmware EGL and stopped before the game started.
+func dolphinEGLPrepareLaunch(launcher, system string, cmd *exec.Cmd) error {
+	if cmd == nil || dolphinSoC() == "" {
+		return nil
+	}
+	if !dolphinIsCore(launcher) && !(dolphinIsSystem(system) && dolphinLauncherPlays(launcher, system)) {
 		return nil
 	}
 	shim, err := dolphinEGLInstall()

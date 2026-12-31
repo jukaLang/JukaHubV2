@@ -1201,9 +1201,15 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 	// In-game indicators: the hook library and its file, with the child's
 	// environment settled (ingamehud.go).
 	ingameHUDPrepareLaunch(launcher, game.System, cmd)
-	// The Smart Pro's EGL omits core GLES symbols from eglGetProcAddress. Only
-	// Dolphin's direct RetroArch launch gets the small fallback library.
-	if err := dolphinEGLPrepareLaunch(launcher, cmd); err != nil {
+	// The Smart Pro's EGL omits core GLES symbols from eglGetProcAddress.
+	// Dolphin's RetroArch launch gets the small fallback library, whether the
+	// core is started directly or through a firmware launcher script (the
+	// loader the script hands over to is read from its stub).
+	eglLauncher := launcher
+	if script := firmwareLoaderInspect(launcher, game.Path); script != "" {
+		eglLauncher = script
+	}
+	if err := dolphinEGLPrepareLaunch(eglLauncher, game.System, cmd); err != nil {
 		if rec != nil {
 			rec.noteCommand(cmd)
 		}

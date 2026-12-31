@@ -308,6 +308,10 @@ func openBrowserHome(config *Config) {
 	if config == nil {
 		return
 	}
+	// The default browser can be WPE (brw_browser_switch.go).
+	if brwDefaultBrowserIsWPE(config) && wpeLaunch(config, "") {
+		return
+	}
 	siteAppSetActive("")
 	home := brwHomeURL(config)
 	ensureBrowserScene(config)
@@ -356,6 +360,11 @@ func openBrowserAtURLAs(config *Config, rawURL, siteAppID string) bool {
 	// two scene changes (browser_youtube.go).
 	if link, ok := brwYouTubeVideo(address); ok {
 		brwPlayYouTube(config, link, "")
+		return true
+	}
+	// The default browser can be WPE; a site app keeps its own built-in
+	// container so Home still returns to the site's start page.
+	if siteAppID == "" && brwDefaultBrowserIsWPE(config) && wpeLaunch(config, address) {
 		return true
 	}
 	ensureBrowserScene(config)
@@ -410,6 +419,10 @@ func browserOpenURL(config *Config, rawURL string) bool {
 			return true
 		}
 		ShowToast("Watching the share · B closes it", ToastKindInfo)
+		return true
+	}
+	// The default browser can be WPE (brw_browser_switch.go).
+	if brwDefaultBrowserIsWPE(config) && wpeLaunch(config, rawURL) {
 		return true
 	}
 	elem, ok := findBrowserElement(config)

@@ -452,7 +452,21 @@ func emuCoreChoices(system string, listed, entries []emuEntry) []emuEntry {
 // installed cores that play system and no listed launcher starts. A launcher
 // already in the list is never repeated.
 func emuWithExtras(system string, list, entries []emuEntry, cores bool) []emuEntry {
-	if len(list) == 0 && !cores {
+	rtOnly := dolphinRTOnly(system)
+	if rtOnly {
+		// Dolphin Rt:Core is the one GameCube and Wii emulator on this
+		// handheld: the official Dolphin core and other Dolphin launchers
+		// are not offered beside it.
+		kept := make([]emuEntry, 0, len(list))
+		for _, e := range list {
+			if !dolphinRTIsManagedLauncher(e.Launch) && (dolphinLauncherPlays(e.Launch, system) || dolphinIsCore(e.Launch)) {
+				continue
+			}
+			kept = append(kept, e)
+		}
+		list = kept
+	}
+	if len(list) == 0 && !cores && !rtOnly {
 		return list
 	}
 	seen := map[string]bool{}
@@ -474,16 +488,21 @@ func emuWithExtras(system string, list, entries []emuEntry, cores bool) []emuEnt
 			out = append(out, alt)
 		}
 	}
-	if !cores {
+	if !cores && !rtOnly {
 		return out
 	}
-	for _, c := range emuCoreChoices(system, out, entries) {
-		key := strings.ToLower(filepath.Clean(c.Launch))
-		if seen[key] {
-			continue
+	if cores {
+		for _, c := range emuCoreChoices(system, out, entries) {
+			if rtOnly && (dolphinIsCore(c.Launch) || normalizeCoreName(c.Core) == dolphinCoreName) {
+				continue
+			}
+			key := strings.ToLower(filepath.Clean(c.Launch))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, c)
 		}
-		seen[key] = true
-		out = append(out, c)
 	}
 	// JukaHub's own standalone GameCube emulator, Dolphin Rt:Core (dolphinrt.go),
 	// follows the console's launchers and cores once its kit is installed.

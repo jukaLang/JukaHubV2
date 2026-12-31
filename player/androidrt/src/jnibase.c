@@ -439,6 +439,8 @@ typedef struct {
     void *parentView;        /* the RtViewGroup this node is a child of, or NULL */
     float translationX, translationY; /* View.setTranslationX/Y */
     int progressMax, progressValue;   /* ProgressBar setMax/setProgress */
+    int viewStubLayoutId;            /* ViewStub: the android:layout to inflate */
+    int viewStubInflatedId;          /* ViewStub: the id the inflated view takes */
 } RtView;
 /* A TrueType face parsed from the APK's own font asset (see the font
  * section further down); a paint or view that names one draws with it. */
@@ -2847,6 +2849,7 @@ static int declaredViewClass(const char *tag, char *out, size_t cap) {
         char appcompat[160];
         if (strcmp(tag, "View") == 0) { snprintf(out, cap, "android/view/View"); return 1; }
         if (strcmp(tag, "ViewGroup") == 0) { snprintf(out, cap, "android/view/ViewGroup"); return 1; }
+        if (strcmp(tag, "ViewStub") == 0) { snprintf(out, cap, "android/view/ViewStub"); return 1; }
         if (strcmp(tag, "WebView") == 0) { snprintf(out, cap, "android/webkit/WebView"); return 1; }
         if (strcmp(tag, "SurfaceView") == 0 || strcmp(tag, "TextureView") == 0) {
             snprintf(out, cap, "android/view/%.*s", (int)(cap > 14 ? cap - 14 : 0), tag);
@@ -2885,6 +2888,7 @@ static int viewClassForTag(const char *tag, char *out, size_t cap) {
     }
     if (strcmp(tag, "View") == 0) { snprintf(out, cap, "android/view/View"); return 1; }
     if (strcmp(tag, "ViewGroup") == 0) { snprintf(out, cap, "android/view/ViewGroup"); return 1; }
+    if (strcmp(tag, "ViewStub") == 0) { snprintf(out, cap, "android/view/ViewStub"); return 1; }
     if (strcmp(tag, "WebView") == 0) { snprintf(out, cap, "android/webkit/WebView"); return 1; }
     if (strcmp(tag, "SurfaceView") == 0 || strcmp(tag, "TextureView") == 0) {
         snprintf(out, cap, "android/view/%.*s", (int)(cap > 14 ? cap - 14 : 0), tag);
@@ -3391,6 +3395,13 @@ static ApakJObject *inflateElement(ApakXmlDoc *doc, int idx, int depth, const ch
         /* the placeholder still honours its size, so the layout looks right */
         rv->wSpec = attrSpec(apak_xmlAttr(n, A_ATTR_LAYOUT_WIDTH, "layout_width"));
         rv->hSpec = attrSpec(apak_xmlAttr(n, A_ATTR_LAYOUT_HEIGHT, "layout_height"));
+    }
+    if (apak_jniIsInstance(o, "android/view/ViewStub")) {
+        const ApakXmlAttr *la = apak_xmlAttr(n, 0, "layout");
+        const ApakXmlAttr *ia = apak_xmlAttr(n, 0, "inflatedId");
+        if (la && (la->type == 0x01 || la->type == 0x07)) rv->viewStubLayoutId = (int)la->data;
+        if (ia && (ia->type == 0x01 || ia->type == 0x10 || ia->type == 0x11)) rv->viewStubInflatedId = (int)ia->data;
+        rv->visible = 8; /* a stub is GONE until inflated */
     }
     /* ANDROIDPAK_LAYOUT_DEBUG=1: each element, the class it became and the id
      * it carries, in document order — the log that shows what a subtree the app
@@ -9902,7 +9913,7 @@ static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, 
     *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
     *g_vibratorManager,
     *g_battery, *g_displayManager, *g_packageManager, *g_jobScheduler, *g_storageManager,
-    *g_sensorManager, *g_clipboardManager, *g_inputMethodManager;
+    *g_sensorManager, *g_clipboardManager, *g_inputMethodManager, *g_inputManager;
 static ApakJObject *assetsObject(void) {
     ApakJObject *o = keep(&g_assets, "android/content/res/AssetManager");
     if (o && !apak_jniPayload(o)) apak_jniSetPayload(o, cfg()->assetManager, NULL);
@@ -10364,6 +10375,8 @@ IMPL(ctx_systemService) {
         RETO(keep(&g_storageManager, "android/os/storage/StorageManager"));
     } else if (strcmp(n, "sensor") == 0) {
         RETO(keep(&g_sensorManager, "android/hardware/SensorManager"));
+    } else if (strcmp(n, "input") == 0) {
+        RETO(keep(&g_inputManager, "android/hardware/input/InputManager"));
     } else if (strcmp(n, "clipboard") == 0) {
         RETO(keep(&g_clipboardManager, "android/content/ClipboardManager"));
     } else if (strcmp(n, "input_method") == 0) {
@@ -10406,6 +10419,7 @@ IMPL(ctx_systemServiceClass) {
     if (strstr(n, "AccessibilityManager")) RETO(keep(&g_accessibility, "android/view/accessibility/AccessibilityManager"));
     if (strstr(n, "StorageManager")) RETO(keep(&g_storageManager, "android/os/storage/StorageManager"));
     if (strstr(n, "SensorManager")) RETO(keep(&g_sensorManager, "android/hardware/SensorManager"));
+    if (strstr(n, "InputManager")) RETO(keep(&g_inputManager, "android/hardware/input/InputManager"));
     if (strstr(n, "ClipboardManager")) RETO(keep(&g_clipboardManager, "android/content/ClipboardManager"));
     if (strstr(n, "InputMethodManager")) RETO(keep(&g_inputMethodManager, "android/view/inputmethod/InputMethodManager"));
     if (strstr(n, "LocationManager")) RETO(keep(&g_locationManager, "android/location/LocationManager"));
@@ -10485,6 +10499,17 @@ static int pendingScreenQueued(void) {
     pthread_mutex_unlock(&g_pendingScreenLock);
     return queued;
 }
+/* A screen started from another one has had only its onCreate so far. Android
+ * then brings it to the foreground through onStart/onPostCreate/onResume
+ * before the frame loop draws it; without those callbacks the game never
+ * reaches its startup work (Roblox ActivityNativeMain starts its app shell in
+ * onResume), so the surface stays empty. */
+static void startedScreenResume(void) {
+    if (apak_jniFinished()) return;
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_START);
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_POST_CREATE);
+    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_RESUME);
+}
 ANDROIDRT_EXPORT void androidrt_activityStartPending(void) {
     char name[320];
     pthread_mutex_lock(&g_pendingScreenLock);
@@ -10495,6 +10520,7 @@ ANDROIDRT_EXPORT void androidrt_activityStartPending(void) {
     if (apak_dexvmStartActivityClass(name) == 0) {
         apak_jniUnfinish();
         fprintf(stderr, "[androidrt][lifecycle] the app started its screen %s\n", name);
+        startedScreenResume();
     } else {
         fprintf(stderr, "[androidrt][lifecycle] %s is not a screen this runtime can start\n", name);
     }
@@ -10545,6 +10571,7 @@ IMPL(ctx_startActivity) {
             if (apak_dexvmStartActivityClass(name) == 0) {
                 apak_jniUnfinish();
                 fprintf(stderr, "[androidrt][lifecycle] the app started its screen %s\n", name);
+                startedScreenResume();
                 return;
             }
             fprintf(stderr, "[androidrt][lifecycle] %s is not a screen this runtime can start\n", name);
@@ -14654,6 +14681,7 @@ IMPL(dev_get) {
     RETO(NULL);
 }
 IMPL(dev_keyMap) { RETO(apak_jniNewInstance("android/view/KeyCharacterMap")); }
+IMPL(dev_sensorManager) { RETO(keep(&g_sensorManager, "android/hardware/SensorManager")); }
 /* Oboe asks Java for the minimum output buffer even when it streams through
  * OpenSL ES, and an engine built on cpal turns those answers into a stream
  * config: it prefers the highest answering rate, stereo, float32. The board's
@@ -37447,6 +37475,7 @@ IMPL(pi_send) {
     if (apak_dexvmStartActivityClass(name) == 0) {
         apak_jniUnfinish();
         fprintf(stderr, "[androidrt][lifecycle] the app started its screen %s (from a PendingIntent)\n", name);
+        startedScreenResume();
     }
 }
 IMPL(view_setStateListAnimator) {
@@ -38487,6 +38516,7 @@ static const ApakJMethodDef kView[] = {
     M("setFocusable", "(Z)V", obj_noop), M("setFocusableInTouchMode", "(Z)V", obj_noop),
     M("setSelected", "(Z)V", obj_noop), M("isSelected", "()Z", act_false),
     M("setOnGenericMotionListener", "(Landroid/view/View$OnGenericMotionListener;)V", view_setOnGeneric),
+    M("setOnCapturedPointerListener", "(Landroid/view/View$OnCapturedPointerListener;)V", obj_noop),
     /* State the framework and androidx set on a view and read back: tags,
      * visibility, scrolling, activation, transforms, focus and scroll bars. */
     M("getTag", "()Ljava/lang/Object;", view_getTag), M("setTag", "(Ljava/lang/Object;)V", view_setTag),
@@ -41019,6 +41049,8 @@ static const ApakJMethodDef kViewTreeObserver[] = {
     M("addOnWindowFocusChangeListener", "(Landroid/view/ViewTreeObserver$OnWindowFocusChangeListener;)V", obj_noop),
     M("addOnScrollChangedListener", "(Landroid/view/ViewTreeObserver$OnScrollChangedListener;)V", obj_noop),
     M("addOnTouchModeChangeListener", "(Landroid/view/ViewTreeObserver$OnTouchModeChangeListener;)V", obj_noop),
+    M("addOnGlobalFocusChangeListener", "(Landroid/view/ViewTreeObserver$OnGlobalFocusChangeListener;)V", obj_noop),
+    M("removeOnGlobalFocusChangeListener", "(Landroid/view/ViewTreeObserver$OnGlobalFocusChangeListener;)V", obj_noop),
     M("removeOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceHolderCallback[] = { END };
@@ -44400,6 +44432,7 @@ static const ApakJMethodDef kInputDevice[] = {
     M("supportsSource", "(I)Z", dev_supports), M("getVendorId", "()I", dev_zero), M("getProductId", "()I", dev_zero),
     M("isVirtual", "()Z", dev_false), M("isExternal", "()Z", dev_false), M("getKeyboardType", "()I", dev_kbdType),
     M("getControllerNumber", "()I", dev_controller),
+    M("getSensorManager", "()Landroid/hardware/SensorManager;", dev_sensorManager),
     M("getKeyCharacterMap", "()Landroid/view/KeyCharacterMap;", dev_keyMap),
     M("getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;", dev_range),
     M("getMotionRange", "(II)Landroid/view/InputDevice$MotionRange;", dev_range), END,
@@ -51448,6 +51481,39 @@ static const ApakJMethodDef kStorageManager[] = {
     M("getUuidForPath", "(Ljava/io/File;)Ljava/util/UUID;", storagemgr_uuidForPath),
     M("getCacheQuotaBytes", "(Ljava/util/UUID;)J", storagemgr_cacheQuota), END,
 };
+/* android.hardware.input.InputManager: Roblox's input controller registers an
+ * input-device listener from its constructor, and later listens for gamepad
+ * connect events. The runtime's devices come from android_inputDeviceIds(). */
+IMPL(inputmgr_noop) { (void)c; }
+IMPL(inputmgr_getInputDevice) {
+    int32_t ids[32];
+    int n = android_inputDeviceIds(ids, 32), i;
+    for (i = 0; i < n; i++) {
+        if (ids[i] == c->args[0].i) { RETO(newDevice(ids[i])); return; }
+    }
+    RETO(NULL);
+}
+IMPL(inputmgr_getInputDeviceIds) {
+    int32_t ids[32];
+    int n = android_inputDeviceIds(ids, 32), i;
+    ApakJObject *a = apak_jniNewArray('I', n, NULL);
+    int32_t *d = (int32_t *)apak_jniArrayData(a, NULL, NULL);
+    for (i = 0; d && i < n; i++) d[i] = ids[i];
+    RETO(a);
+}
+IMPL(inputmgr_getInputDevices) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
+IMPL(inputmgr_getMousePointerIcon) { RETO(NULL); }
+static const ApakJMethodDef kInputManager[] = {
+    M("registerInputDeviceListener",
+      "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;)V", inputmgr_noop),
+    M("registerInputDeviceListener",
+      "(Landroid/hardware/input/InputManager$InputDeviceListener;Landroid/os/Handler;I)V", inputmgr_noop),
+    M("unregisterInputDeviceListener", "(Landroid/hardware/input/InputManager$InputDeviceListener;)V", inputmgr_noop),
+    M("getInputDevice", "(I)Landroid/view/InputDevice;", inputmgr_getInputDevice),
+    M("getInputDeviceIds", "()[I", inputmgr_getInputDeviceIds),
+    M("getInputDevices", "()Ljava/util/List;", inputmgr_getInputDevices),
+    END,
+};
 static const ApakJMethodDef kSensorManager[] = {
     M("getDefaultSensor", "(I)Landroid/hardware/Sensor;", ret_null),
     M("getDefaultSensor", "(ILandroid/os/Handler;)Landroid/hardware/Sensor;", ret_null),
@@ -51650,6 +51716,71 @@ static const ApakJMethodDef kReferenceQueue[] = {
 };
 static const ApakJFieldDef kHorizontalScrollViewFields[] = {
     FS("SELECTED_STATE_SET", "[I"), FEND,
+};
+/* android.view.ViewStub: a layout's <ViewStub> stays as a GONE stub until
+ * inflate() swaps it for the layout its android:layout names. The inflater
+ * stores that layout id (and the inflated id) in the view itself. Roblox's
+ * ActivityNativeMain casts its main content view to ViewStub and inflates it,
+ * which is the native game surface's container. */
+IMPL(viewstub_setLayoutResource) {
+    RtView *v = &jview_get(c->self)->base;
+    v->viewStubLayoutId = (int)c->args[0].i;
+}
+IMPL(viewstub_getLayoutResource) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->viewStubLayoutId);
+}
+IMPL(viewstub_setInflatedId) {
+    RtView *v = &jview_get(c->self)->base;
+    v->viewStubInflatedId = (int)c->args[0].i;
+}
+IMPL(viewstub_getInflatedId) {
+    RtView *v = &jview_get(c->self)->base;
+    RETI(v->viewStubInflatedId);
+}
+IMPL(viewstub_inflate) {
+    RtView *stub = &jview_get(c->self)->base;
+    RtView *parent = stub->parentView;
+    ApakJObject *parentObj = parent ? ((RtViewGroup *)parent)->owner : NULL;
+    ApakJObject *inflated;
+    RtView *iv;
+    int id = stub->viewStubLayoutId;
+    int i, placed = 0;
+    if (!id) { RETO(NULL); return; }
+    inflated = inflateLayoutId(id, NULL);
+    if (!inflated) { RETO(NULL); return; }
+    iv = &jview_get(inflated)->base;
+    if (stub->viewStubInflatedId) iv->viewId = stub->viewStubInflatedId;
+    if (parent && parentObj) {
+        RtViewGroup *pg = (RtViewGroup *)parent;
+        for (i = 0; i < pg->childCount; i++) {
+            if (pg->children[i] == stub) {
+                pg->children[i] = iv;
+                iv->parentView = &pg->base;
+                stub->parentView = NULL;
+                placed = 1;
+                break;
+            }
+        }
+        if (!placed) addChildView(parentObj, inflated);
+    }
+    stub->visible = 8;
+    stub->viewStubLayoutId = 0;
+    stub->needsLayout = 1;
+    RETO(inflated);
+}
+static const ApakJMethodDef kViewStub[] = {
+    M("<init>", "(Landroid/content/Context;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;I)V", obj_noop),
+    M("<init>", "(Landroid/content/Context;Landroid/util/AttributeSet;II)V", obj_noop),
+    M("setLayoutResource", "(I)V", viewstub_setLayoutResource),
+    M("getLayoutResource", "()I", viewstub_getLayoutResource),
+    M("setInflatedId", "(I)V", viewstub_setInflatedId),
+    M("getInflatedId", "()I", viewstub_getInflatedId),
+    M("inflate", "()Landroid/view/View;", viewstub_inflate),
+    M("setOnInflateListener", "(Landroid/view/ViewStub$OnInflateListener;)V", obj_noop),
+    END,
 };
 static const ApakJClassDef kBase[] = {
     { "android/graphics/PointF", "java/lang/Object", kPointF, kPointFFields },
@@ -52170,6 +52301,7 @@ static const ApakJClassDef kBase[] = {
     { "android/app/admin/DevicePolicyManager", "java/lang/Object", kObject, NULL },
     { "android/hardware/Sensor", "java/lang/Object", kObject, NULL },
     { "android/hardware/SensorManager", "java/lang/Object", kSensorManager, NULL },
+    { "android/hardware/input/InputManager", "java/lang/Object", kInputManager, NULL },
     { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
     { "android/hardware/camera2/CameraManager", "java/lang/Object", kCameraManager, NULL },
     { "android/hardware/camera2/CameraCharacteristics", "java/lang/Object", kCameraCharacteristics, NULL },
@@ -52228,7 +52360,7 @@ static const ApakJClassDef kBase[] = {
     { "android/view/ViewGroup", "android/view/View", kObject, NULL },
     { "android/view/SurfaceView", "android/view/View", kObject, NULL },
     { "android/view/TextureView", "android/view/View", kObject, NULL },
-    { "android/view/ViewStub", "android/view/View", kObject, NULL },
+    { "android/view/ViewStub", "android/view/View", kViewStub, NULL },
     { "android/widget/TextView", "android/view/View", kObject, NULL },
     { "android/widget/Button", "android/widget/TextView", kObject, NULL },
     { "android/widget/ImageView", "android/view/View", kObject, NULL },
@@ -52309,6 +52441,7 @@ static const ApakJClassDef kBase[] = {
     { "android/bluetooth/BluetoothAdapter", "java/lang/Object", kObject, NULL },
     { "android/nfc/NfcAdapter", "java/lang/Object", kObject, NULL },
     { "android/hardware/SensorManager", "java/lang/Object", kSensorManager, NULL },
+    { "android/hardware/input/InputManager", "java/lang/Object", kInputManager, NULL },
     { "android/hardware/Camera", "java/lang/Object", kObject, NULL },
     { "android/net/ConnectivityManager", "java/lang/Object", kObject, NULL },
     { "android/net/wifi/WifiManager", "java/lang/Object", kObject, NULL },
@@ -52895,7 +53028,7 @@ static const ApakJClassDef kBase[] = {
     { "android/view/ViewGroup", "android/view/View", kViewGroup, NULL },
     { "android/view/SurfaceView", "android/view/View", kObject, NULL },
     { "android/view/TextureView", "android/view/View", kObject, NULL },
-    { "android/view/ViewStub", "android/view/View", kObject, NULL },
+    { "android/view/ViewStub", "android/view/View", kViewStub, NULL },
     { "android/widget/TextView", "android/view/View", kObject, NULL },
     { "android/widget/Button", "android/widget/TextView", kObject, NULL },
     { "android/widget/ImageView", "android/view/View", kObject, NULL },
@@ -61779,7 +61912,7 @@ static const ApakJClassDef kLate[] = {
     { "android/appwidget/AppWidgetProvider", "android/content/BroadcastReceiver", kAppWidgetProvider, NULL },
     { "android/appwidget/AppWidgetProviderInfo", "java/lang/Object", kObject, NULL },
     { "android/location/LocationManager", "java/lang/Object", kLocationManager, NULL },
-    { "android/widget/ViewStub", "android/view/View", kObject, NULL },
+    { "android/widget/ViewStub", "android/view/View", kViewStub, NULL },
     { "android/hardware/usb/UsbManager", "java/lang/Object", kUsbManager, NULL },
     { "androidx/recyclerview/widget/RecyclerView$LayoutManager", "java/lang/Object", kObject, NULL },
     { "androidx/recyclerview/widget/LinearLayoutManager", "androidx/recyclerview/widget/RecyclerView$LayoutManager", kObject, NULL },

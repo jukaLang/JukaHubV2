@@ -1129,9 +1129,13 @@ asset's SHA-256 with the one recorded in the kit's `dolphin-rtcore.json`, so a
 rebuilt asset under the same version (a new EGL shim, for example) installs on
 its own while the kit's memory cards and userdata stay; the game then starts
 in the updated kit. When no update is found or the check fails, the game starts
-in the kit that is already there. An offline first start leaves the game to the
-Dolphin core it used before. The Smart Pro S (A523) stays on the RetroArch Dolphin
-core. JukaHub fits the kit's controller profile to the handheld's pad: A, B, X
+in the kit that is already there. An offline first start says what `Dolphin Rt:Core` needs instead of
+starting the slow official Dolphin core. On the A133P handhelds both
+GameCube and Wii games start only in `Dolphin Rt:Core`: the official Dolphin
+core and other Dolphin launchers are not offered, started or downloaded for
+them there, and a pin to another Dolphin emulator is overridden. A press on
+the GameCube or Wii tile sets up or updates `Dolphin Rt:Core`. The Smart Pro S (A523)
+stays on the RetroArch Dolphin core. JukaHub fits the kit's controller profile to the handheld's pad: A, B, X
 and Y by their printed letters, Z on the Menu button, L and R on either the
 shoulder buttons or the analog triggers (L2/R2), and the C-Stick on the right
 stick. On stock TrimUI firmware the kit draws through the firmware's SDL2 video

@@ -53,7 +53,9 @@ package main
 // reaches an existing install, and keeps the kit's memory cards and userdata.
 // A GameCube start online checks the release first (dolphinRTUpdateForStart)
 // and updates the kit before the game starts when the asset changed.
-// Wii games stay in RetroArch's Dolphin core.
+// On an A133P handheld Dolphin Rt:Core is the only GameCube and Wii emulator
+// JukaHub uses: the official RetroArch Dolphin core and other Dolphin
+// launchers are not offered or started for those consoles there (dolphinRTOnly).
 
 import (
 	"archive/tar"
@@ -157,10 +159,21 @@ func dolphinRTSoC() string {
 	return ""
 }
 
-// dolphinRTIsSystem reports whether system is the GameCube (Wii stays in
-// RetroArch's Dolphin core).
+// dolphinRTIsSystem reports whether system is one of the consoles Dolphin
+// Rt:Core plays on an A133P handheld: GameCube and Wii.
 func dolphinRTIsSystem(system string) bool {
-	return canonicalCompatSystem(system) == "GameCube"
+	switch canonicalCompatSystem(system) {
+	case "GameCube", "Wii":
+		return true
+	}
+	return false
+}
+
+// dolphinRTOnly reports whether system plays only in Dolphin Rt:Core on this
+// handheld: an A133P with GameCube & Wii on. The official Dolphin core and
+// other Dolphin launchers are then neither offered nor started for it.
+func dolphinRTOnly(system string) bool {
+	return dolphinRTIsSystem(system) && dolphinRTSoC() != "" && dolphinPlaysHere()
 }
 
 // dolphinRTIsManagedLauncher reports whether launcher is JukaHub's own
@@ -790,6 +803,7 @@ var dolphinRTUserDirs = []string{
 	filepath.Join("core", "GC"),
 	filepath.Join("core", "Gamecube"),
 	filepath.Join("core", "GameCube"),
+	filepath.Join("core", "Wii"),
 	filepath.Join("core", "StateSaves"),
 	"userdata",
 }
@@ -1034,12 +1048,34 @@ func dolphinRTBeginSetup(label, setting string, then func()) string {
 			case err != nil:
 				dolphinRTFailed.Store(true)
 				ShowToast("Dolphin Rt:Core could not be set up: "+emuFriendlyError(err), ToastKindError)
-			default:
+			case then != nil:
 				then()
 			}
 		})
 	}()
 	return ""
+}
+
+// dolphinRTStartInstall sets up or updates Dolphin Rt:Core with its install
+// card: a press on the GameCube or Wii tile, or on the Dolphin row, on an
+// A133P handheld. The official RetroArch Dolphin core is never downloaded
+// there. Main thread.
+func dolphinRTStartInstall() {
+	if !IsOnline() {
+		ShowToast("No internet connection — connect to set up Dolphin Rt:Core", ToastKindWarning)
+		return
+	}
+	setting := "Setting up Dolphin Rt:Core for GameCube and Wii games"
+	if layout, err := dolphinRTBase(); err == nil && dolphinRTKitReady(layout) {
+		setting = "Looking for a newer Dolphin Rt:Core release"
+	}
+	why := dolphinRTBeginSetup("", setting, func() {
+		PlaySuccessSound()
+		ShowToast("Dolphin Rt:Core is ready · games go in "+dolphinFoldersLabel(), ToastKindSuccess)
+	})
+	if why != "" {
+		ShowToast(why, ToastKindInfo)
+	}
 }
 
 // dolphinRTStartAllowed reports whether the game can start now: nothing else
@@ -1077,17 +1113,17 @@ func dolphinRTLauncherPath() string {
 	return layout.launcher()
 }
 
-// dolphinRTOverridesPin reports whether a GameCube start on an A133P handheld
-// must use Dolphin Rt:Core whatever the console pin names from an older setup
-// (for example RetroArch's Dolphin core from the old flow). A per-game pin is
-// the player's own choice and is kept, as is a console pin already on Dolphin
-// Rt:Core; GameCube & Wii Off turns the override off.
+// dolphinRTOverridesPin reports whether a GameCube or Wii start on an A133P
+// handheld must use Dolphin Rt:Core whatever a pin names (RetroArch's Dolphin
+// core, the firmware's Dolphin, or an older console pin): the official Dolphin
+// core is too slow there to run its games. A pin already on Dolphin Rt:Core is
+// kept, and GameCube & Wii Off turns the override off.
 func dolphinRTOverridesPin(game libraryGame) bool {
 	if !dolphinRTIsSystem(game.System) || dolphinRTSoC() == "" || !dolphinPlaysHere() {
 		return false
 	}
-	if gameLauncherPinned(gameOptionsFor(game.Path)) != "" {
-		return false
+	if p := gameLauncherPinned(gameOptionsFor(game.Path)); p != "" {
+		return !dolphinRTIsManagedLauncher(p)
 	}
 	return !dolphinRTIsManagedLauncher(configuredGameLauncher(game.System, gameLauncherOverrides()))
 }
@@ -1179,8 +1215,15 @@ func dolphinRTUpdateForStart(game libraryGame, layout dolphinRTLayout, launch fu
 	return true
 }
 
+// dolphinRTNotReadyHint says why a GameCube or Wii game cannot start now: its
+// only emulator on this handheld is Dolphin Rt:Core, which is not set up yet.
+func dolphinRTNotReadyHint(game libraryGame) string {
+	return canonicalCompatSystem(game.System) + " games run in Dolphin Rt:Core on this handheld — start " +
+		game.Label() + " from the library to set it up (once)"
+}
+
 // dolphinRTLauncherForGame is chooseGameLauncher's first answer for a GameCube
-// game on a TrimUI A133P handheld that goes to Dolphin Rt:Core: with the kit
+// or Wii game on a TrimUI A133P handheld that goes to Dolphin Rt:Core: with the kit
 // installed it checks for a rebuilt asset (dolphinRTUpdateForStart) and starts
 // the game in Dolphin Rt:Core, and with no kit yet it sets Dolphin Rt:Core up
 // (once, online) and starts the game in it. A per-game pin to another emulator
@@ -1206,18 +1249,20 @@ func dolphinRTLauncherForGame(game libraryGame, launch func(launcher string)) bo
 		return false
 	}
 	if hakuxUnasked || dolphinRTFailed.Load() {
-		return false
+		// The official Dolphin core is not started instead: it is too slow on
+		// this handheld, so the start says what Dolphin Rt:Core needs.
+		ShowToast(dolphinRTNotReadyHint(game), ToastKindInfo)
+		return true
 	}
 	if dolphinRTBusy.Load() {
 		ShowToast("Dolphin Rt:Core is still being set up — start "+game.Label()+" again when that is done", ToastKindInfo)
 		return true
 	}
 	if !IsOnline() {
-		// The libretro Dolphin still plays it; its own setup says what an
-		// offline start lacks.
-		return false
+		ShowToast("Dolphin Rt:Core needs to be downloaded first (once) — connect to the internet and start "+game.Label()+" again", ToastKindWarning)
+		return true
 	}
-	setting := "Setting up Dolphin Rt:Core for GameCube games (once) — " + game.Label() + " starts when it is in"
+	setting := "Setting up Dolphin Rt:Core for GameCube and Wii games (once) — " + game.Label() + " starts when it is in"
 	why := dolphinRTBeginSetup(game.Label(), setting, func() { dolphinRTStart(game) })
 	if why != "" {
 		ShowToast(why, ToastKindInfo)

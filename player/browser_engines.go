@@ -834,7 +834,7 @@ func brwSettingsRows() []setRow {
 func brwSettingsSectionRows() []setRow {
 	rows := append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow())
 	if IsTrimuiDevice() {
-		rows = append(rows, wpeBrowserSettingsRow())
+		rows = append(rows, brwDefaultBrowserSettingsRow(), wpeBrowserSettingsRow())
 	}
 	return rows
 }

@@ -174,7 +174,10 @@ func emuHandheldOwnInstalled(key string) bool {
 // dolphinAutoSupported is the handheld whose Dolphin core JukaHub's setup
 // picks (dolphinManagesCore), while GameCube & Wii play here.
 func dolphinAutoSupported() bool {
-	return dolphinManagesCore(dolphinCoreName) && dolphinPlaysHere()
+	// The A133P handhelds use Dolphin Rt:Core only (dolphinrt.go): their
+	// Dolphin updater is the "dolphinrt" one, and the official Dolphin core
+	// is never downloaded there.
+	return dolphinManagesCore(dolphinCoreName) && dolphinPlaysHere() && dolphinRTSoC() == ""
 }
 
 // dolphinAutoOurs is the Dolphin core games start in and the setup's record;

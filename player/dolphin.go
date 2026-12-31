@@ -207,6 +207,19 @@ func dolphinLauncherForGame(game libraryGame, launch func(launcher string)) bool
 	if launch == nil || !dolphinIsSystem(game.System) || dolphinSoC() == "" {
 		return false
 	}
+	if dolphinRTSoC() != "" {
+		// Dolphin Rt:Core owns these consoles on the A133P handhelds
+		// (dolphinrt.go): the official Dolphin core is never downloaded,
+		// installed or started for them there.
+		dolphinSyncMode(appConfig)
+		if !dolphinPlaysHere() {
+			PlayNavSound()
+			ShowToast(dolphinNotHereHint(game.System), ToastKindInfo)
+			return true
+		}
+		ShowToast(dolphinRTNotReadyHint(game), ToastKindInfo)
+		return true
+	}
 	dolphinSyncMode(appConfig)
 	if !dolphinPlaysHere() {
 		PlayNavSound()
@@ -251,6 +264,9 @@ func dolphinLauncherForGame(game libraryGame, launch func(launcher string)) bool
 // The caller toasts "Playing …" when the launch returns no error, so what this
 // says while it defers or lets an old core play is posted to show after that.
 func dolphinPrepareLibraryLaunch(game libraryGame, launcher string) (deferred bool, err error) {
+	if dolphinRTSoC() != "" && dolphinIsSystem(game.System) && !dolphinRTIsManagedLauncher(launcher) {
+		return false, errors.New("Dolphin Rt:Core is the only GameCube and Wii emulator on this handheld — start " + game.Label() + " again from the library")
+	}
 	resumed := dolphinResume == game.Path
 	dolphinResume = ""
 	if resumed || !dolphinLauncherPlays(launcher, game.System) || dolphinSoC() == "" {
@@ -453,6 +469,12 @@ func dolphinStartInstall() {
 		ShowToast("GameCube & Wii are off on this handheld · Settings → Emulation → GameCube & Wii turns them on", ToastKindInfo)
 		return
 	}
+	if dolphinRTSoC() != "" {
+		// The A133P handhelds use Dolphin Rt:Core only: a press sets it up
+		// or updates it, never the official RetroArch Dolphin core.
+		dolphinRTStartInstall()
+		return
+	}
 	if !IsOnline() {
 		ShowToast("No internet connection — connect to set up Dolphin", ToastKindWarning)
 		return
@@ -518,7 +540,7 @@ func dolphinSettingsRow() setRow {
 			labels := map[string]string{dolphinModeAuto: "Automatic", dolphinModeOn: "On", dolphinModeOff: "Off"}
 			onNote := "GameCube and Wii games start in RetroArch's Dolphin core, set up on the first start"
 			if dolphinSoC() == socA133P {
-				onNote = "GameCube games start in Dolphin Rt:Core and Wii games in RetroArch's Dolphin core, set up on the first start"
+				onNote = "GameCube and Wii games start in Dolphin Rt:Core, set up on the first start"
 			}
 			notes := map[string]string{
 				dolphinModeAuto: "On: the Smart Pro S plays the lighter games; on the A133P models most run well below full speed",

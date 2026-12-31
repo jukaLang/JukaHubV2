@@ -38,6 +38,7 @@ const (
 	brwMenuForward
 	brwMenuReload
 	brwMenuHome
+	brwMenuBrowserSwitch
 	brwMenuAddress
 	brwMenuSearch
 	brwMenuLinks
@@ -125,6 +126,8 @@ func brwMenuItems(config *Config) []brwMenuItem {
 	items[brwMenuForward] = brwMenuItem{Label: "Forward", Icon: "forward", Disabled: !browserHistoryAvailable(1)}
 	items[brwMenuReload] = brwMenuItem{Label: "Reload", Icon: "refresh"}
 	items[brwMenuHome] = brwMenuItem{Label: "Home", Icon: "home"}
+	// First list row: switch between the official browser and WPE, or get WPE.
+	items[brwMenuBrowserSwitch] = brwMenuBrowserSwitchItem(config)
 
 	items[brwMenuAddress] = brwMenuItem{Label: "Go to address", Icon: "edit"}
 	items[brwMenuSearch] = brwMenuItem{Label: "Search the web", Icon: "globe", Value: brwEngineFor(config).Name, Key: "Y / /"}
@@ -246,6 +249,8 @@ func brwMenuItems(config *Config) []brwMenuItem {
 // brwMenuDisabledNote is what A on a dimmed row says.
 func brwMenuDisabledNote(id brwMenuID) string {
 	switch id {
+	case brwMenuBrowserSwitch:
+		return "The WPE browser is for the handheld"
 	case brwMenuBack:
 		return "No previous page"
 	case brwMenuForward:
@@ -498,6 +503,8 @@ func brwMenuActivate(renderer *sdl.Renderer, config *Config, i int) {
 	case brwMenuHome:
 		PlayActivateSound()
 		browserHome(config)
+	case brwMenuBrowserSwitch:
+		brwSwitchBrowser(config)
 	case brwMenuAddress:
 		PlayActivateSound()
 		handleTextBrowserAddressInput(renderer, config, elem)

@@ -207,7 +207,7 @@ func resolveGameLauncherFor(game libraryGame) string {
 	}
 	// On the A133P handhelds a GameCube game runs in Dolphin Rt:Core even
 	// when an older pin names another emulator (dolphinrt.go).
-	if dolphinRTOverridesPin(game) && (dolphinRTReady() || IsOnline()) {
+	if (dolphinRTStartsInRT(game) || dolphinRTOnly(game.System)) && (dolphinRTReady() || IsOnline()) {
 		if launcher := dolphinRTLauncherPath(); launcher != "" {
 			return launcher
 		}
