@@ -394,6 +394,13 @@ func jlxKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if jlx.kb.active {
 		return jlxKeyboardKey(e, config)
 	}
+	if sym == sdl.K_F1 {
+		// Help is the desktop's own reference: it lists the controls the
+		// device in hand has. Setup and sign-in have no window stack, and
+		// jlxOpenHelp does nothing there.
+		jlxOpenHelp(config)
+		return true
+	}
 	if sym == sdl.K_F2 {
 		// In Files, F2 renames the focused item, the desktop's usual rename
 		// key; everywhere else it keeps the quick dark/light theme switch.

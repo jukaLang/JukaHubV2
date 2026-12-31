@@ -1372,14 +1372,14 @@ func jlxFilesMenu(w *jlxWindow, entry jlxFileEntry, x, y int32) {
 		items = append(items, jlxMenuItem{label: "Restore", icon: "refresh", act: func(*Config) { jlxFilesRestoreEntry(w, entry) }})
 	}
 	items = append(items,
-		jlxMenuItem{label: "Rename", icon: "rename", act: func(*Config) { jlxFilesBeginRename(w, entry) }},
-		jlxMenuItem{label: "Copy", icon: "copy", act: func(*Config) { jlxFilesCopyEntry(w, entry, false) }},
-		jlxMenuItem{label: "Cut", icon: "minus", act: func(*Config) { jlxFilesCopyEntry(w, entry, true) }},
+		jlxMenuItem{label: "Rename", icon: "rename", key: "F2", act: func(*Config) { jlxFilesBeginRename(w, entry) }},
+		jlxMenuItem{label: "Copy", icon: "copy", key: "Ctrl+C", act: func(*Config) { jlxFilesCopyEntry(w, entry, false) }},
+		jlxMenuItem{label: "Cut", icon: "minus", key: "Ctrl+X", act: func(*Config) { jlxFilesCopyEntry(w, entry, true) }},
 	)
 	if jlx.fileClip.path != "" {
-		items = append(items, jlxMenuItem{label: "Paste", icon: "paste", act: func(*Config) { jlxFilesPaste(w) }})
+		items = append(items, jlxMenuItem{label: "Paste", icon: "paste", key: "Ctrl+V", act: func(*Config) { jlxFilesPaste(w) }})
 	}
-	items = append(items, jlxMenuItem{label: "Delete", icon: "trash", act: func(*Config) { jlxFilesDeleteEntry(w, entry) }})
+	items = append(items, jlxMenuItem{label: "Delete", icon: "trash", key: "Delete", act: func(*Config) { jlxFilesDeleteEntry(w, entry) }})
 	jlxMenuOpen(entry.name, x, y, items)
 }
 

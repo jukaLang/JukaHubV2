@@ -292,17 +292,47 @@ func dolphinRTCleanEntry(name string) (string, error) {
 	return clean, nil
 }
 
+// dolphinRTArchiveCounter reports how far the gzip reader has read through the
+// compressed archive, so the install card moves while the kit is unpacked.
+type dolphinRTArchiveCounter struct {
+	r      io.Reader
+	n      int64
+	total  int64
+	lastAt time.Time
+	fn     func(done, total int64)
+}
+
+func (c *dolphinRTArchiveCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n += int64(n)
+		if c.fn != nil && (c.lastAt.IsZero() || time.Since(c.lastAt) >= 200*time.Millisecond) {
+			c.lastAt = time.Now()
+			c.fn(c.n, c.total)
+		}
+	}
+	return n, err
+}
+
 // dolphinRTExtract unpacks the release into dest: every entry inside the kit
 // folder, regular files and folders only (links and devices are not part of
 // the package and are skipped), no two names one file on a case-insensitive
-// FAT card, and the whole within dolphinRTMaxUnpacked.
-func dolphinRTExtract(archive, dest string) error {
+// FAT card, and the whole within dolphinRTMaxUnpacked. It checks ctx between
+// entries and during each file, reports the compressed bytes read through
+// progress (so the install card shows it is moving), and yields now and then
+// so the desktop's drawing thread keeps its time.
+func dolphinRTExtract(ctx context.Context, archive, dest string, progress func(done, total int64)) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	size := int64(0)
+	if st, err := f.Stat(); err == nil {
+		size = st.Size()
+	}
+	counted := &dolphinRTArchiveCounter{r: f, total: size, fn: progress}
+	gz, err := gzip.NewReader(counted)
 	if err != nil {
 		return fmt.Errorf("%s is not a gzip archive: %w", filepath.Base(archive), err)
 	}
@@ -315,6 +345,9 @@ func dolphinRTExtract(archive, dest string) error {
 	var total int64
 	tr := tar.NewReader(gz)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		h, err := tr.Next()
 		if err == io.EOF {
 			break
@@ -325,6 +358,9 @@ func dolphinRTExtract(archive, dest string) error {
 		entries++
 		if entries > dolphinRTMaxEntries {
 			return fmt.Errorf("%s has more than %d files", dolphinRTAsset, dolphinRTMaxEntries)
+		}
+		if entries%32 == 0 {
+			runtime.Gosched()
 		}
 		clean, err := dolphinRTCleanEntry(h.Name)
 		if err != nil {
@@ -363,7 +399,7 @@ func dolphinRTExtract(archive, dest string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(out, io.LimitReader(tr, h.Size))
+			_, err = io.Copy(out, &archiveReader{ctx: ctx, r: io.LimitReader(tr, h.Size)})
 			if cerr := out.Close(); err == nil {
 				err = cerr
 			}
@@ -374,6 +410,9 @@ func dolphinRTExtract(archive, dest string) error {
 				return err
 			}
 		}
+	}
+	if progress != nil && size > 0 {
+		progress(size, size)
 	}
 	for _, need := range []string{
 		filepath.Join(dolphinRTKit, "bin", "rtcore-k.sh"),
@@ -816,9 +855,10 @@ func dolphinRTPreserveUserData(oldKit, newKit string) error {
 
 // dolphinRTInstall fetches the release, checks its SHA-256, unpacks and stages
 // the kit under layout.Base, pins GameCube to its launcher and makes the
-// catalog see it. progress gets the download's bytes; phase says what is going
-// on for the install card. Any goroutine.
-func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func(done, total int64), phase func(phase, detail string)) error {
+// catalog see it. progress gets the download's bytes and then the compressed
+// archive bytes read while it unpacks; phase says what is going on for the
+// install card. Any goroutine.
+func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func(done, total int64), phase func(phase, detail string)) (err error) {
 	if layout.Base == "" {
 		return errors.New("JukaHub has no folder for Dolphin Rt:Core")
 	}
@@ -855,9 +895,20 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	// A failed or cancelled install cleans its half-unpacked folder in the
+	// background: deleting hundreds of small files on a slow card must not keep
+	// the install card up, nor delay the failure message. A successful one has
+	// moved "kit" out of work already, so this only removes empty folders.
+	defer func() {
+		if err != nil {
+			go os.RemoveAll(work)
+			return
+		}
+		_ = os.RemoveAll(work)
+	}()
 	archive := filepath.Join(work, dolphinRTAsset)
 	phase(installPhaseDownload, dolphinRTName+" "+rel.Version)
+	logInfo("library", "Dolphin Rt:Core: downloading %s", rel.Version)
 	sum, err := emuDownload(ctx, client, rel.URL, archive, dolphinRTMaxBytes, progress)
 	if err != nil {
 		return fmt.Errorf("Dolphin Rt:Core could not be downloaded: %w", err)
@@ -866,11 +917,15 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 		return err
 	}
 	phase(installPhaseExtract, dolphinRTName+" "+rel.Version)
+	logInfo("library", "Dolphin Rt:Core: unpacking %s", rel.Version)
 	stage := filepath.Join(work, "kit")
-	if err := dolphinRTExtract(archive, stage); err != nil {
+	if err := dolphinRTExtract(ctx, archive, stage, progress); err != nil {
 		return err
 	}
 	_ = os.Remove(archive)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := dolphinRTStageKit(filepath.Join(stage, dolphinRTKit), layout, rt); err != nil {
 		return err
 	}
@@ -894,18 +949,24 @@ func dolphinRTInstall(ctx context.Context, layout dolphinRTLayout, progress func
 	if err := dolphinRTWriteFile(filepath.Join(stage, "dolphin-rtcore.json"), string(marker)+"\n", 0o644); err != nil {
 		return err
 	}
-	// Replace the folder in one rename; an older or half-installed folder is
-	// dropped only after the new one is in place.
-	if _, err := os.Lstat(layout.Base); err == nil {
-		old := layout.Base + ".old"
-		_ = os.RemoveAll(old)
-		if err := os.Rename(layout.Base, old); err != nil {
+	// Replace the folder in one rename. An installed kit goes aside first and
+	// is deleted in the background after the new one is in place: the install
+	// is complete at the swap, not when thousands of old files are gone.
+	oldPath := ""
+	if _, statErr := os.Lstat(layout.Base); statErr == nil {
+		oldPath = fmt.Sprintf("%s.old-%d", layout.Base, time.Now().UnixNano())
+		if err := os.Rename(layout.Base, oldPath); err != nil {
 			return err
 		}
-		defer os.RemoveAll(old)
 	}
 	if err := os.Rename(stage, layout.Base); err != nil {
+		if oldPath != "" {
+			_ = os.Rename(oldPath, layout.Base)
+		}
 		return err
+	}
+	if oldPath != "" {
+		go os.RemoveAll(oldPath)
 	}
 	invalidateEmulatorCache()
 	if err := emuConsoleLauncherSet("GameCube", layout.launcher()); err != nil {
@@ -944,10 +1005,14 @@ func dolphinRTBeginSetup(label, setting string, then func()) string {
 	PlayActivateSound()
 	go func() {
 		ctx, cancel := context.WithTimeout(barCtx, dolphinRTSetupTimeout)
+		curPhase := installPhaseDownload
 		err := dolphinRTInstall(ctx, layout,
-			func(done, total int64) { installBarUpdateRun(gen, installPhaseDownload, done, total) },
+			func(done, total int64) { installBarUpdateRun(gen, curPhase, done, total) },
 			func(phase, detail string) {
-				installBarUpdateRun(gen, phase, 0, 0)
+				if phase != "" {
+					curPhase = phase
+				}
+				installBarUpdateRun(gen, curPhase, 0, 0)
 				if detail != "" && installBarGeneration() == gen {
 					installBarDetail(detail)
 				}

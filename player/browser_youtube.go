@@ -20,10 +20,13 @@ package main
 // yt-dlp would otherwise fetch the whole list into the one temp file.
 
 import (
+	"encoding/json"
+	htmlstd "html"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
 )
@@ -547,4 +550,358 @@ func brwDropHop(from string) {
 	}
 	browserState.history = append(browserState.history[:i], browserState.history[i+1:]...)
 	browserState.index = i - 1
+}
+
+// ── YouTube pages in the reader ──────────────────────────────────────────
+//
+// YouTube's home and search pages are JavaScript applications. The server
+// answer carries the video cards (title, channel, views, length and a
+// thumbnail address) inside ytInitialData JSON, while the body has almost no
+// markup and no <img> tags. The reader cannot run YouTube's own renderer, so
+// it turns that data into simple linked cards with real thumbnails. A card is
+// an ordinary <a href>, so following it still opens the video in Media
+// (browser_youtube.go above).
+
+const (
+	youtubeReaderMaxCards  = 60
+	youtubeReaderMaxShorts = 12
+)
+
+type youtubeReaderCard struct {
+	id    string
+	title string
+	meta  string
+	thumb string
+	short bool
+}
+
+type youtubeReaderVideoJSON struct {
+	VideoID            string `json:"videoId"`
+	Title              ytText `json:"title"`
+	OwnerText          ytText `json:"ownerText"`
+	LongBylineText     ytText `json:"longBylineText"`
+	ShortBylineText    ytText `json:"shortBylineText"`
+	LengthText         ytText `json:"lengthText"`
+	ViewCountText      ytText `json:"viewCountText"`
+	ShortViewCountText ytText `json:"shortViewCountText"`
+	PublishedTimeText  ytText `json:"publishedTimeText"`
+}
+
+type youtubeReaderShortsJSON struct {
+	EntityID          string `json:"entityId"`
+	AccessibilityText string `json:"accessibilityText"`
+	OnTap             struct {
+		InnertubeCommand struct {
+			ReelWatchEndpoint struct {
+				VideoID string `json:"videoId"`
+			} `json:"reelWatchEndpoint"`
+		} `json:"innertubeCommand"`
+	} `json:"onTap"`
+	OverlayMetadata struct {
+		PrimaryText struct {
+			Content string `json:"content"`
+		} `json:"primaryText"`
+		SecondRow struct {
+			MetadataParts []struct {
+				Text struct {
+					Content string `json:"content"`
+				} `json:"text"`
+			} `json:"metadataParts"`
+		} `json:"secondRow"`
+	} `json:"overlayMetadata"`
+}
+
+// youtubeJSONObjectEnd finds the closing brace of the JSON object starting at
+// start in s, respecting strings and escapes, or -1 when it never closes.
+func youtubeJSONObjectEnd(s string, start int) int {
+	if start >= len(s) || s[start] != '{' {
+		return -1
+	}
+	depth := 0
+	inString, escaped := false, false
+	for i := start; i < len(s); i++ {
+		c := s[i]
+		if inString {
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return -1
+}
+
+// youtubeInitialData returns the page's ytInitialData JSON object, or nil.
+func youtubeInitialData(source string) []byte {
+	for pos := 0; pos < len(source); {
+		rel := strings.Index(source[pos:], "ytInitialData")
+		if rel < 0 {
+			return nil
+		}
+		i := pos + rel + len("ytInitialData")
+		for i < len(source) && (source[i] == ' ' || source[i] == '\t' || source[i] == '\r' || source[i] == '\n') {
+			i++
+		}
+		if i < len(source) && (source[i] == '=' || source[i] == ':') {
+			i++
+			for i < len(source) && (source[i] == ' ' || source[i] == '\t' || source[i] == '\r' || source[i] == '\n') {
+				i++
+			}
+			if i < len(source) && source[i] == '{' {
+				if end := youtubeJSONObjectEnd(source, i); end > i {
+					return []byte(source[i:end])
+				}
+			}
+		}
+		pos = i
+	}
+	return nil
+}
+
+// youtubeReaderThumbURL builds the JPEG thumbnail address for one card.
+// YouTube's ytInitialData pairs its thumbnail URLs with signed sqp/rs query
+// parameters, and i.ytimg.com answers those queried URLs with image/avif even
+// when the request does not accept AVIF. The reader has no AVIF decoder, so
+// the canonical plain path is used instead: hqdefault.jpg is a 480x360 JPEG
+// (object-fit crops its letterbox bars) and frame0.jpg is the portrait JPEG
+// for a Short. Both are built from the validated video id, so page JSON can
+// never point the image pass at another host.
+func youtubeReaderThumbURL(id string, short bool) string {
+	if !ytVideoIDValid(id) {
+		return ""
+	}
+	name := "hqdefault.jpg"
+	if short {
+		name = "frame0.jpg"
+	}
+	return strings.TrimRight(webYouTubeThumbBase, "/") + "/" + url.PathEscape(id) + "/" + name
+}
+
+func youtubeReaderJoinMeta(parts ...string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, " · ")
+}
+
+func youtubeDurationText(seconds float64) string {
+	total := int(seconds + 0.5)
+	if total <= 0 {
+		return ""
+	}
+	h, m, s := total/3600, (total%3600)/60, total%60
+	pad2 := func(n int) string {
+		if n < 10 {
+			return "0" + strconv.Itoa(n)
+		}
+		return strconv.Itoa(n)
+	}
+	if h > 0 {
+		return strconv.Itoa(h) + ":" + pad2(m) + ":" + pad2(s)
+	}
+	return strconv.Itoa(m) + ":" + pad2(s)
+}
+
+// youtubeReaderCards reads the video, channel and Shorts cards out of
+// ytInitialData in the order the page lists them.
+func youtubeReaderCards(source string) []youtubeReaderCard {
+	data := youtubeInitialData(source)
+	if len(data) == 0 {
+		return nil
+	}
+	want := map[string]bool{
+		"videoRenderer":         true,
+		"lockupViewModel":       true,
+		"shortsLockupViewModel": true,
+	}
+	var out []youtubeReaderCard
+	seen := make(map[string]bool, youtubeReaderMaxCards)
+	shorts := 0
+	now := time.Now()
+	jsonEachKey(data, want, func(key string, value []byte) {
+		if len(out) >= youtubeReaderMaxCards {
+			return
+		}
+		var card youtubeReaderCard
+		switch key {
+		case "videoRenderer":
+			var r youtubeReaderVideoJSON
+			if json.Unmarshal(value, &r) != nil || !ytVideoIDValid(r.VideoID) {
+				return
+			}
+			title := r.Title.String()
+			if title == "" {
+				return
+			}
+			owner := r.OwnerText
+			if owner.String() == "" {
+				owner = r.LongBylineText
+			}
+			if owner.String() == "" {
+				owner = r.ShortBylineText
+			}
+			views := r.ViewCountText.String()
+			if views == "" {
+				views = r.ShortViewCountText.String()
+			}
+			card = youtubeReaderCard{
+				id:    r.VideoID,
+				title: title,
+				meta:  youtubeReaderJoinMeta(owner.String(), r.LengthText.String(), views, r.PublishedTimeText.String()),
+				thumb: youtubeReaderThumbURL(r.VideoID, false),
+			}
+		case "lockupViewModel":
+			v, ok := ytLockupVideo(value, now)
+			if !ok || v.Short {
+				return
+			}
+			card = youtubeReaderCard{
+				id:    v.ID,
+				title: v.Title,
+				meta:  youtubeReaderJoinMeta(v.Uploader, youtubeDurationText(v.Duration), ytAgeText(v.PublishedAt, now)),
+				thumb: youtubeReaderThumbURL(v.ID, false),
+			}
+		case "shortsLockupViewModel":
+			if shorts >= youtubeReaderMaxShorts {
+				return
+			}
+			var s youtubeReaderShortsJSON
+			if json.Unmarshal(value, &s) != nil {
+				return
+			}
+			id := strings.TrimSpace(s.OnTap.InnertubeCommand.ReelWatchEndpoint.VideoID)
+			if !ytVideoIDValid(id) && strings.HasPrefix(s.EntityID, "shorts-shelf-item-") {
+				id = strings.TrimPrefix(s.EntityID, "shorts-shelf-item-")
+			}
+			if !ytVideoIDValid(id) {
+				return
+			}
+			title := strings.TrimSpace(s.OverlayMetadata.PrimaryText.Content)
+			if title == "" {
+				title = strings.TrimSpace(s.AccessibilityText)
+				if i := strings.Index(title, ", "); i > 0 {
+					title = title[:i]
+				}
+			}
+			if title == "" {
+				return
+			}
+			thumb := youtubeReaderThumbURL(id, true)
+			var parts []string
+			for _, p := range s.OverlayMetadata.SecondRow.MetadataParts {
+				parts = append(parts, p.Text.Content)
+			}
+			meta := youtubeReaderJoinMeta(parts...)
+			if meta != "" {
+				meta = "Short · " + meta
+			} else {
+				meta = "Short"
+			}
+			card = youtubeReaderCard{id: id, title: title, meta: meta, thumb: thumb, short: true}
+			shorts++
+		default:
+			return
+		}
+		if !ytVideoIDValid(card.id) || card.title == "" || seen[card.id] {
+			return
+		}
+		seen[card.id] = true
+		out = append(out, card)
+	})
+	return out
+}
+
+const youtubeReaderCSS = `<style id="jh-youtube-reader">
+.jh-yt-results{display:block;width:100%;padding:8px 0;}
+.jh-yt-nudge{display:block;font-size:16px;line-height:22px;margin:6px 0 14px;color:#0f0f0f;}
+.jh-yt-heading{display:block;font-size:19px;font-weight:600;line-height:26px;margin:4px 0 10px;color:#0f0f0f;}
+.jh-yt-card{display:flex;align-items:flex-start;gap:14px;padding:10px 0;border-bottom:1px solid #e5e5e5;text-decoration:none;color:#0f0f0f;}
+.jh-yt-thumb{display:block;width:240px;height:135px;min-width:240px;object-fit:cover;border-radius:8px;background:#1a1a1a;}
+.jh-yt-short{width:135px;height:203px;min-width:135px;}
+.jh-yt-info{display:block;flex:1 1 auto;min-width:0;overflow:hidden;}
+.jh-yt-title{display:block;font-size:17px;font-weight:600;line-height:23px;color:#0f0f0f;}
+.jh-yt-meta{display:block;font-size:13px;line-height:18px;color:#606060;margin-top:6px;}
+</style>`
+
+// youtubeReaderMarkup builds the cards block added to a YouTube page. The
+// style is self-contained so the page's own sheets cannot hide the cards.
+func youtubeReaderMarkup(cards []youtubeReaderCard, nudge string, page *url.URL) string {
+	var b strings.Builder
+	b.WriteString(youtubeReaderCSS)
+	b.WriteString(`<div class="jh-yt-results">`)
+	if nudge != "" {
+		b.WriteString(`<p class="jh-yt-nudge">` + htmlstd.EscapeString(nudge) + `</p>`)
+	}
+	if len(cards) > 0 {
+		if page != nil && strings.EqualFold(strings.TrimSuffix(page.Path, "/"), "/results") {
+			if q := strings.TrimSpace(page.Query().Get("search_query")); q != "" {
+				b.WriteString(`<div class="jh-yt-heading">YouTube results for ` + htmlstd.EscapeString(q) + `</div>`)
+			}
+		}
+		for _, c := range cards {
+			href := "https://www.youtube.com/watch?v=" + url.QueryEscape(c.id)
+			if c.short {
+				href = "https://www.youtube.com/shorts/" + url.QueryEscape(c.id)
+			}
+			thumbClass := "jh-yt-thumb"
+			if c.short {
+				thumbClass += " jh-yt-short"
+			}
+			b.WriteString(`<a class="jh-yt-card" href="` + htmlstd.EscapeString(href) + `">`)
+			b.WriteString(`<img class="` + thumbClass + `" src="` + htmlstd.EscapeString(c.thumb) + `" alt="" width="240" height="135">`)
+			b.WriteString(`<span class="jh-yt-info"><span class="jh-yt-title">` + htmlstd.EscapeString(c.title) + `</span>`)
+			if c.meta != "" {
+				b.WriteString(`<span class="jh-yt-meta">` + htmlstd.EscapeString(c.meta) + `</span>`)
+			}
+			b.WriteString(`</span></a>`)
+		}
+	}
+	b.WriteString(`</div>`)
+	return b.String()
+}
+
+// youtubeReaderInject adds linked cards and real thumbnail images to a
+// YouTube page when its ytInitialData JSON has cards. It reads source first
+// and falls back to fallback (the server markup, kept beside a script-built
+// page). A page with no cards keeps its old "try searching" home nudge.
+func youtubeReaderInject(source, fallback string, page *url.URL) string {
+	if page == nil || !strings.Contains(strings.ToLower(page.Hostname()), "youtube") {
+		return source
+	}
+	if strings.Contains(source, "jh-yt-results") || strings.Contains(source, "jh-yt-nudge") {
+		return source
+	}
+	cards := youtubeReaderCards(source)
+	nudge := youtubeFeedNudgeText(source)
+	if len(cards) == 0 && nudge == "" && fallback != "" && fallback != source {
+		cards = youtubeReaderCards(fallback)
+		nudge = youtubeFeedNudgeText(fallback)
+	}
+	if len(cards) == 0 && nudge == "" {
+		return source
+	}
+	markup := youtubeReaderMarkup(cards, nudge, page)
+	lower := strings.ToLower(source)
+	if i := strings.LastIndex(lower, "</body>"); i >= 0 {
+		return source[:i] + markup + source[i:]
+	}
+	return source + markup
 }

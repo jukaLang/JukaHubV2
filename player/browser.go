@@ -8,10 +8,12 @@ package main
 // browser: an address bar, back/forward history, a link picker for anchors on
 // the page, and quick links to the JukaHub repository and issue tracker.
 //
-// It is the only browser JukaHub opens, on every device: no WebKit, no WPE and
-// no hand-off to a desktop browser. Every Browser entry (Home, chat links,
-// sign-in portals) lands here, so the same pages, controls and memory budget
-// hold on a Smart Pro and on a PC.
+// It is the default browser JukaHub opens, on every device: every Browser
+// entry (Home, chat links, sign-in portals) lands here, so the same pages,
+// controls and memory budget hold on a Smart Pro and on a PC. Pages that need
+// more than it draws have a way out in its Select menu — the desktop's
+// browser on a PC, the WPE browser once it is installed on a handheld
+// (wpebrowser.go) — but nothing opens them first.
 
 import (
 	"bytes"

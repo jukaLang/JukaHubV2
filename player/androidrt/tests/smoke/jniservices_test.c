@@ -52,9 +52,11 @@ enum {
     S_PushLocalFrame = 19,
     S_GetStaticMethodID = 113,
     S_CallStaticObjectMethod = 114,
+    S_GetFieldID = 94,
     S_GetStaticFieldID = 144,
     S_GetStaticObjectField = 145,
     S_NewStringUTF = 167,
+    S_NewObjectArray = 172,
     S_ExceptionClear = 17,
     S_ExceptionCheck = 228,
 };
@@ -62,9 +64,11 @@ enum {
 typedef void *(*FnFindClass)(void *env, const char *name);
 typedef void *(*FnGetStaticMethodID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnCallStaticObjectMethod)(void *env, void *clazz, void *mid, ...);
+typedef void *(*FnGetFieldID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnGetStaticFieldID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnGetStaticObjectField)(void *env, void *clazz, void *fid);
 typedef void *(*FnNewStringUTF)(void *env, const char *utf);
+typedef void *(*FnNewObjectArray)(void *env, int32_t len, void *elemClass, void *init);
 typedef int32_t (*FnPushLocalFrame)(void *env, int32_t capacity);
 typedef int32_t (*FnGetVersion)(void *env);
 typedef void (*FnExceptionClear)(void *env);
@@ -5830,8 +5834,8 @@ int main(int argc, char **argv) {
             if (em) (void)call(em, "<init>", "(Ljava/lang/Class;)V", ma, NULL);
             memset(ma, 0, sizeof ma); ma[0].l = key; ma[1].l = str;
             memset(&mr, 0, sizeof mr);
-            check(em && key && call(em, "put", "(Ljava/lang/Enum;Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l == str,
-                  "EnumMap.put(Enum,Object) answers the earlier value", NULL);
+            check(em && key && call(em, "put", "(Ljava/lang/Enum;Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l == NULL,
+                  "EnumMap.put(Enum,Object) answers the earlier value (null when new)", NULL);
             memset(&mr, 0, sizeof mr);
             check(em && key && call(em, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", ma, &mr) == 0 && mr.l == str,
                   "EnumMap.put(Enum,Object) stores the value", NULL);
@@ -5896,10 +5900,71 @@ int main(int argc, char **argv) {
             check(cg != NULL, "android.util.CloseGuard.open is implemented", NULL);
         }
         {
-            ApiStack: ;
             memset(&r, 0, sizeof r);
             check(staticCall("java/lang/Thread", "getAllStackTraces", "()Ljava/util/Map;", NULL, &r) == 0 && r.l,
                   "Thread.getAllStackTraces answers a map", NULL);
+        }
+        {
+            void *cp = FN(S_FindClass, FnFindClass)(g_env, "java/net/Proxy$Type");
+            ApakJObject *o = (ApakJObject *)staticObject(cp, "DIRECT", "Ljava/net/Proxy$Type;");
+            memset(&r, 0, sizeof r);
+            check(o && call(o, "ordinal", "()I", NULL, &r) == 0 && r.i == 2,
+                  "Proxy$Type.ordinal answers the enum position", NULL);
+        }
+        {
+            memset(a, 0, sizeof a); a[0].i = '7'; a[1].i = 10;
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/lang/Character", "digit", "(II)I", a, &r) == 0 && r.i == 7,
+                  "Character.digit(int,int) parses a digit", NULL);
+            memset(a, 0, sizeof a); a[0].i = 0x7f;
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/lang/Character", "isISOControl", "(I)Z", a, &r) == 0 && r.z == 1,
+                  "Character.isISOControl recognizes 0x7f", NULL);
+        }
+        {
+            memset(&r, 0, sizeof r);
+            check(staticCall("android/os/Process", "getStartElapsedRealtime", "()J", NULL, &r) == 0,
+                  "Process.getStartElapsedRealtime exists", NULL);
+            void *b = FN(S_FindClass, FnFindClass)(g_env, "android/os/Build");
+            check(b && staticString(b, "SKU") && staticString(b, "SOC_MODEL"),
+                  "Build.SKU and Build.SOC_MODEL are set", NULL);
+        }
+        {
+            memset(a, 0, sizeof a); a[0].l = newStr("a b&c"); a[1].l = newStr("UTF-8");
+            memset(&r, 0, sizeof r);
+            check(staticCall("java/net/URLEncoder", "encode",
+                             "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", a, &r) == 0 &&
+                      r.l && strcmp(apak_jniStringUtf((ApakJObject *)r.l), "a+b%26c") == 0,
+                  "URLEncoder.encode percent-encodes a query value", NULL);
+        }
+        {
+            ApakJObject *cal = apak_jniNewInstance("java/util/Calendar");
+            void *objCls = FN(S_FindClass, FnFindClass)(g_env, "java/lang/Object");
+            ApakJObject *argsArr = (ApakJObject *)FN(S_NewObjectArray, FnNewObjectArray)(g_env, 1, objCls, NULL);
+            ApakJValue ca[1], cr;
+            memset(ca, 0, sizeof ca); ca[0].j = 0;
+            if (cal) (void)call(cal, "setTimeInMillis", "(J)V", ca, NULL);
+            if (argsArr) {
+                int32_t len = 0; char et = 0;
+                ApakJObject **items = (ApakJObject **)apak_jniArrayData(argsArr, &len, &et);
+                if (items && len > 0) items[0] = cal;
+            }
+            memset(a, 0, sizeof a); a[0].l = newStr("%tFT%<tT.%<tLZ"); a[1].l = argsArr;
+            memset(&cr, 0, sizeof cr);
+            check(cal && argsArr && staticCall("java/lang/String", "format",
+                                               "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", a, &cr) == 0 &&
+                      cr.l && strcmp(apak_jniStringUtf((ApakJObject *)cr.l), "1970-01-01T00:00:00.000Z") == 0,
+                  "String.format supports %tF and %< date/time reuse", NULL);
+        }
+        {
+            ApakJValue da[1], dr;
+            memset(da, 0, sizeof da); da[0].j = 2;
+            memset(&dr, 0, sizeof dr);
+            check(staticCall("java/time/Duration", "ofHours", "(J)Ljava/time/Duration;", da, &dr) == 0 && dr.l,
+                  "Duration.ofHours returns a Duration", NULL);
+            memset(&r, 0, sizeof r);
+            check(dr.l && call((ApakJObject *)dr.l, "toMillis", "()J", NULL, &r) == 0 && r.j == 7200000,
+                  "Duration.ofHours(2).toMillis is 7200000", NULL);
         }
     }
 

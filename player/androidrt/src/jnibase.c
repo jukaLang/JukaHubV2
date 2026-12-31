@@ -8182,7 +8182,7 @@ IMPL(ac_doPrivileged) {
     ApakJValue r;
     memset(&r, 0, sizeof r);
     if (action)
-        (void)apak_jniCallMethod(apak_jniMainEnv(), action, "run", "()Ljava/lang/Object;", NULL, &r);
+        (void)apak_jniCallMethod(c->env ? c->env : apak_jniMainEnv(), action, "run", "()Ljava/lang/Object;", NULL, &r);
     RETO(r.l);
 }
 IMPL(osf_init) {
@@ -8580,7 +8580,8 @@ IMPL(thread_start) {
 }
 IMPL(thread_run) {
     ThreadState *t = thread_of(c->self, 0);
-    if (t && t->target) apak_jniCallMethod(apak_jniMainEnv(), t->target, "run", "()V", NULL, NULL);
+    if (t && t->target)
+        apak_jniCallMethod(c->env ? c->env : apak_jniMainEnv(), t->target, "run", "()V", NULL, NULL);
 }
 IMPL(thread_join) {
     ThreadState *t = thread_of(c->self, 0);
@@ -9899,6 +9900,7 @@ static void inflaterSetContext(ApakJObject *ctx) {
 }
 static ApakJObject *g_assets, *g_resources, *g_application, *g_window, *g_view, *g_wm, *g_display, *g_intent,
     *g_activityManager, *g_audioManager, *g_connectivity, *g_networkInfo, *g_power, *g_wakeLock, *g_vibrator,
+    *g_vibratorManager,
     *g_battery, *g_displayManager, *g_packageManager, *g_jobScheduler, *g_storageManager,
     *g_sensorManager, *g_clipboardManager, *g_inputMethodManager;
 static ApakJObject *assetsObject(void) {
@@ -9995,7 +9997,7 @@ IMPL(toolbar_inflateMenu) {
         ApakJValue a[2];
         a[0].i = (int)c->args[0].i;
         a[1].l = menu;
-        (void)apak_jniCallMethod(apak_jniMainEnv(), inf, "inflate", "(ILandroid/view/Menu;)V", a, NULL);
+        (void)apak_jniCallMethod(c->env ? c->env : apak_jniMainEnv(), inf, "inflate", "(ILandroid/view/Menu;)V", a, NULL);
     }
 }
 IMPL(act_getMenuInflater) { RETO(keep(&g_menuInflater, "android/view/MenuInflater")); }
@@ -10166,6 +10168,102 @@ IMPL(pm_flags_of) {
     if (o) apak_jniSetPayload(o, (void *)(intptr_t)c->args[0].j, NULL);
     RETO(o);
 }
+static void metaPutString(ApakJObject *md, const char *k, const char *val) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = apak_jniNewString(k);
+    a[1].l = apak_jniNewString(val ? val : "");
+    apak_jniCallMethod(apak_jniMainEnv(), md, "putString", "(Ljava/lang/String;Ljava/lang/String;)V", a, NULL);
+}
+static void metaPutInt(ApakJObject *md, const char *k, int32_t val) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = apak_jniNewString(k);
+    a[1].i = val;
+    apak_jniCallMethod(apak_jniMainEnv(), md, "putInt", "(Ljava/lang/String;I)V", a, NULL);
+}
+static void metaPutBoolean(ApakJObject *md, const char *k, int val) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = apak_jniNewString(k);
+    a[1].z = (uint8_t)(val ? 1 : 0);
+    apak_jniCallMethod(apak_jniMainEnv(), md, "putBoolean", "(Ljava/lang/String;Z)V", a, NULL);
+}
+static void metaPutFloat(ApakJObject *md, const char *k, float val) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].l = apak_jniNewString(k);
+    a[1].f = val;
+    apak_jniCallMethod(apak_jniMainEnv(), md, "putFloat", "(Ljava/lang/String;F)V", a, NULL);
+}
+/* ApplicationInfo.metaData: the <application> element's <meta-data> children.
+ * Google Play services, Firebase and analytics read their keys from here, so
+ * an empty Bundle is not enough: the typed values come from resources.arsc
+ * through resolveAttr (for example @integer/google_play_services_version). */
+static ApakJObject *appMetaData(void) {
+    ApakJObject *md = apak_jniNewInstance("android/os/Bundle");
+    void *bytes;
+    size_t len = 0;
+    ApakXmlDoc *doc;
+    int root, ch;
+    if (!md) return NULL;
+    bytes = layoutBytes("AndroidManifest.xml", &len);
+    if (!bytes) return md;
+    doc = apak_xmlParse(bytes, len, NULL, 0);
+    free(bytes);
+    if (!doc) return md;
+    root = apak_xmlRoot(doc);
+    if (root >= 0) {
+        const ApakXmlNode *rn = apak_xmlAt(doc, root);
+        for (ch = rn ? rn->firstChild : -1; ch >= 0;) {
+            const ApakXmlNode *app = apak_xmlAt(doc, ch);
+            int d;
+            ch = app ? app->nextSibling : -1;
+            if (!app || strcmp(app->tag, "application") != 0) continue;
+            for (d = app->firstChild; d >= 0;) {
+                const ApakXmlNode *mn = apak_xmlAt(doc, d);
+                char key[300], text[600];
+                const ApakXmlAttr *va, *ra;
+                ApakResValue v;
+                d = mn ? mn->nextSibling : -1;
+                if (!mn || strcmp(mn->tag, "meta-data") != 0) continue;
+                key[0] = '\0';
+                if (!attrText(apak_xmlAttr(mn, 0, "name"), key, sizeof key) || !key[0]) continue;
+                va = apak_xmlAttr(mn, 0, "value");
+                if (va && resolveAttr(va, &v) == 0) {
+                    if (v.type == 0x03 || v.fromString) {
+                        metaPutString(md, key, v.str);
+                    } else if (v.type == 0x10 || v.type == 0x11) {
+                        metaPutInt(md, key, (int32_t)v.data);
+                    } else if (v.type == 0x12) {
+                        metaPutBoolean(md, key, v.data != 0);
+                    } else if (v.type == 0x04) {
+                        float f;
+                        uint32_t bits = v.data;
+                        memcpy(&f, &bits, sizeof f);
+                        metaPutFloat(md, key, f);
+                    } else if (v.type == 0x01 || (v.type >= 0x1c && v.type <= 0x1f)) {
+                        metaPutInt(md, key, (int32_t)v.data);
+                    } else if (attrText(va, text, sizeof text)) {
+                        metaPutString(md, key, text);
+                    }
+                } else if (va) {
+                    if (attrText(va, text, sizeof text)) metaPutString(md, key, text);
+                    else metaPutInt(md, key, (int32_t)va->data);
+                }
+                ra = apak_xmlAttr(mn, 0, "resource");
+                if (ra) {
+                    if (resolveAttr(ra, &v) == 0 && (v.type == 0x10 || v.type == 0x11))
+                        metaPutInt(md, key, (int32_t)v.data);
+                    else metaPutInt(md, key, (int32_t)ra->data);
+                }
+            }
+            break;
+        }
+    }
+    apak_xmlClose(doc);
+    return md;
+}
 static ApakJObject *appInfoObject(void) {
     ApakJObject *o = apak_jniNewInstance("android/content/pm/ApplicationInfo");
     if (!o) return NULL;
@@ -10180,7 +10278,7 @@ static ApakJObject *appInfoObject(void) {
     setInt(o, "targetSdkVersion", cfg()->sdkVersion);
     setInt(o, "minSdkVersion", 17);
     {
-        ApakJObject *md = apak_jniNewInstance("android/os/Bundle");
+        ApakJObject *md = appMetaData();
         if (md) {
             ApakJValue v;
             memset(&v, 0, sizeof v);
@@ -10254,6 +10352,8 @@ IMPL(ctx_systemService) {
         RETO(keep(&g_power, "android/os/PowerManager"));
     } else if (strcmp(n, "vibrator") == 0) {
         RETO(keep(&g_vibrator, "android/os/Vibrator"));
+    } else if (strcmp(n, "vibrator_manager") == 0) {
+        RETO(keep(&g_vibratorManager, "android/os/VibratorManager"));
     } else if (strcmp(n, "batteryservice") == 0) {
         RETO(keep(&g_battery, "android/os/BatteryManager"));
     } else if (strcmp(n, "display") == 0) {
@@ -10299,6 +10399,7 @@ IMPL(ctx_systemServiceClass) {
     if (strstr(n, "AudioManager")) RETO(keep(&g_audioManager, "android/media/AudioManager"));
     if (strstr(n, "ConnectivityManager")) RETO(keep(&g_connectivity, "android/net/ConnectivityManager"));
     if (strstr(n, "PowerManager")) RETO(keep(&g_power, "android/os/PowerManager"));
+    if (strstr(n, "VibratorManager")) RETO(keep(&g_vibratorManager, "android/os/VibratorManager"));
     if (strstr(n, "Vibrator")) RETO(keep(&g_vibrator, "android/os/Vibrator"));
     if (strstr(n, "BatteryManager")) RETO(keep(&g_battery, "android/os/BatteryManager"));
     if (strstr(n, "DisplayManager")) RETO(keep(&g_displayManager, "android/hardware/display/DisplayManager"));
@@ -11064,7 +11165,7 @@ IMPL(mp_setDataSourceUri) {
     mpDrop(st);
     st->path[0] = '\0';
     memset(&text, 0, sizeof text);
-    if (uri && apak_jniCallMethod(apak_jniMainEnv(), uri, "toString", "()Ljava/lang/String;", NULL, &text) == 0 &&
+    if (uri && apak_jniCallMethod(c->env ? c->env : apak_jniMainEnv(), uri, "toString", "()Ljava/lang/String;", NULL, &text) == 0 &&
         text.l) {
         const char *s = apak_jniStringUtf((ApakJObject *)text.l);
         if (s) snprintf(st->path, sizeof st->path, "%s", s);
@@ -11435,8 +11536,9 @@ IMPL(vv_setVideoPath) {
     if (!mp) return;
     memset(a, 0, sizeof a);
     a[0].l = ARG(0);
-    apak_jniCallMethod(apak_jniMainEnv(), mp, "setDataSource", "(Ljava/lang/String;)V", a, NULL);
-    apak_jniCallMethod(apak_jniMainEnv(), mp, "prepare", "()V", NULL, NULL);
+    void *env = c->env ? c->env : apak_jniMainEnv();
+    apak_jniCallMethod(env, mp, "setDataSource", "(Ljava/lang/String;)V", a, NULL);
+    apak_jniCallMethod(env, mp, "prepare", "()V", NULL, NULL);
 }
 /* The Context half of setDataSource(Context, Uri) is not read: the URI's text
  * is the source either way. prepare() runs right after, as Android's
@@ -11447,8 +11549,9 @@ IMPL(vv_setVideoURI) {
     if (!mp) return;
     memset(a, 0, sizeof a);
     a[1].l = ARG(0);
-    apak_jniCallMethod(apak_jniMainEnv(), mp, "setDataSource", "(Landroid/content/Context;Landroid/net/Uri;)V", a, NULL);
-    apak_jniCallMethod(apak_jniMainEnv(), mp, "prepare", "()V", NULL, NULL);
+    void *env = c->env ? c->env : apak_jniMainEnv();
+    apak_jniCallMethod(env, mp, "setDataSource", "(Landroid/content/Context;Landroid/net/Uri;)V", a, NULL);
+    apak_jniCallMethod(env, mp, "prepare", "()V", NULL, NULL);
 }
 IMPL(vv_start) { vvCall(c->self, "start", "()V", NULL, NULL); }
 IMPL(vv_pause) { vvCall(c->self, "pause", "()V", NULL, NULL); }
@@ -17979,6 +18082,18 @@ IMPL(proxy_type_name) {
     }
     RETS("DIRECT");
 }
+IMPL(proxy_type_values) {
+    static const char *const names[3] = {"HTTP", "SOCKS", "DIRECT"};
+    ApakJObject *a = apak_jniNewArray('L', 3, "java/net/Proxy$Type");
+    int i;
+    for (i = 0; a && i < 3; i++) {
+        ApakJValue v;
+        memset(&v, 0, sizeof v);
+        if (apak_jniStaticGet("java/net/Proxy$Type", names[i], &v) == 0 && v.l)
+            apak_jniArraySet(a, i, (ApakJObject *)v.l);
+    }
+    RETO(a);
+}
 IMPL(proxy_type_valueOf) {
     static const char *const names[3] = {"HTTP", "SOCKS", "DIRECT"};
     const char *want = ARGS(0);
@@ -18010,11 +18125,15 @@ static const ApakJMethodDef kProxyClass[] = {
     M("toString", "()Ljava/lang/String;", ret_null),
     END,
 };
+static void enum_init(ApakJCall *c);
+static void enum_ordinal(ApakJCall *c);
 static const ApakJMethodDef kProxyType[] = {
-    M("<init>", "(Ljava/lang/String;I)V", obj_noop),
+    M("<init>", "(Ljava/lang/String;I)V", enum_init),
     M("name", "()Ljava/lang/String;", proxy_type_name),
     M("toString", "()Ljava/lang/String;", proxy_type_name),
-    NETS("valueOf", "(Ljava/lang/String;)Ljava/net/Proxy$Type;", proxy_type_valueOf), END
+    NETS("values", "()[Ljava/net/Proxy$Type;", proxy_type_values),
+    NETS("valueOf", "(Ljava/lang/String;)Ljava/net/Proxy$Type;", proxy_type_valueOf),
+    M("ordinal", "()I", enum_ordinal), END
 };
 /* SSLSockets helper: the platform hook is a no-op on this runner. */
 static const ApakJMethodDef kSSLSockets[] = {
@@ -31699,7 +31818,7 @@ static void fmtNumber(jsb *out, const char *digits, size_t dn, int sign, int wid
 }
 static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *args) {
     const uint16_t *f;
-    int32_t n, i, argc = 0, next = 0;
+    int32_t n, i, argc = 0, next = 0, lastArg = 0;
     ApakJObject **argv = NULL;
     jsb out;
     if (!fmt) {
@@ -31716,7 +31835,7 @@ static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *arg
     }
     memset(&out, 0, sizeof out);
     for (i = 0; i < n; i++) {
-        int left = 0, zero = 0, plus = 0, space = 0, group = 0, width = 0, prec = -1, argIndex = -1;
+        int left = 0, zero = 0, plus = 0, space = 0, group = 0, width = 0, prec = -1, argIndex = -1, usePrev = 0;
         uint16_t ch = f[i];
         uint16_t conv;
         ApakJObject *a;
@@ -31754,6 +31873,7 @@ static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *arg
             else if (f[i] == '+') plus = 1;
             else if (f[i] == ' ') space = 1;
             else if (f[i] == ',') group = 1;
+            else if (f[i] == '<') usePrev = 1;
             else break;
         }
         while (i < n && f[i] >= '0' && f[i] <= '9') width = width * 10 + (f[i] - '0'), i++;
@@ -31764,7 +31884,12 @@ static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *arg
         }
         if (i >= n) goto bad;
         conv = f[i];
-        a = (argIndex >= 0 ? argIndex : next) < argc ? argv[argIndex >= 0 ? argIndex : next] : NULL;
+        if (usePrev) argIndex = lastArg;
+        {
+            int ai = argIndex >= 0 ? argIndex : next;
+            a = ai < argc ? argv[ai] : NULL;
+            lastArg = ai;
+        }
         cn = a ? apak_jniClassName(apak_jniClassOf(a)) : NULL;
         switch (conv) {
             case 's': case 'S': {
@@ -31839,6 +31964,62 @@ static ApakJObject *formatUnits(ApakJCall *c, ApakJObject *fmt, ApakJObject *arg
                 for (k = 0; k < un; k++)
                     units[k] = (uint16_t)(conv == 'B' ? toupper((unsigned char)t[k]) : (unsigned char)t[k]);
                 fmtPad(&out, units, un, width, left, ' ');
+                if (argIndex < 0) next++;
+                continue;
+            }
+            case 't': {
+                int64_t millis = 0;
+                time_t sec;
+                struct tm tmv;
+                char tb[64];
+                uint16_t suffix;
+                ApakJValue ar, rr;
+                if (!a || !cn) goto badArg;
+                if (strcmp(cn, "java/util/Calendar") == 0 || strstr(cn, "Calendar")) {
+                    memset(&rr, 0, sizeof rr);
+                    if (apak_jniCallMethod(apak_jniMainEnv(), a, "getTimeInMillis", "()J", NULL, &rr) != 0) goto badConv;
+                    millis = rr.j;
+                } else if (strcmp(cn, "java/util/Date") == 0) {
+                    memset(&rr, 0, sizeof rr);
+                    if (apak_jniCallMethod(apak_jniMainEnv(), a, "getTime", "()J", NULL, &rr) != 0) goto badConv;
+                    millis = rr.j;
+                } else if (strcmp(cn, "java/lang/Long") == 0) {
+                    millis = unbox(a).j;
+                } else if (strcmp(cn, "java/lang/Integer") == 0) {
+                    millis = unbox(a).i;
+                } else goto badConv;
+                if (++i >= n) goto bad;
+                suffix = f[i];
+                sec = (time_t)(millis >= 0 ? millis / 1000 : (millis - 999) / 1000);
+                memset(&tmv, 0, sizeof tmv);
+                gmtime_r(&sec, &tmv);
+                switch (suffix) {
+                    case 'F': strftime(tb, sizeof tb, "%Y-%m-%d", &tmv); break;
+                    case 'T': strftime(tb, sizeof tb, "%H:%M:%S", &tmv); break;
+                    case 'R': strftime(tb, sizeof tb, "%H:%M", &tmv); break;
+                    case 'D': strftime(tb, sizeof tb, "%m/%d/%y", &tmv); break;
+                    case 'Y': strftime(tb, sizeof tb, "%Y", &tmv); break;
+                    case 'm': strftime(tb, sizeof tb, "%m", &tmv); break;
+                    case 'd': strftime(tb, sizeof tb, "%d", &tmv); break;
+                    case 'H': strftime(tb, sizeof tb, "%H", &tmv); break;
+                    case 'M': strftime(tb, sizeof tb, "%M", &tmv); break;
+                    case 'S': strftime(tb, sizeof tb, "%S", &tmv); break;
+                    case 'b': strftime(tb, sizeof tb, "%b", &tmv); break;
+                    case 'B': strftime(tb, sizeof tb, "%B", &tmv); break;
+                    case 'a': strftime(tb, sizeof tb, "%a", &tmv); break;
+                    case 'A': strftime(tb, sizeof tb, "%A", &tmv); break;
+                    case 'p': strftime(tb, sizeof tb, "%p", &tmv); break;
+                    case 'Z': strftime(tb, sizeof tb, "%Z", &tmv); break;
+                    case 'z': strftime(tb, sizeof tb, "%z", &tmv); break;
+                    case 'L': snprintf(tb, sizeof tb, "%03d", (int)(millis % 1000)); break;
+                    case 'Q': snprintf(tb, sizeof tb, "%lld", (long long)millis); break;
+                    case 's': snprintf(tb, sizeof tb, "%lld", (long long)sec); break;
+                    default: snprintf(tb, sizeof tb, "%lld", (long long)millis); break;
+                }
+                un = strlen(tb);
+                for (k = 0; k < un && k < 80; k++) units[k] = (uint16_t)(unsigned char)tb[k];
+                fmtPad(&out, units, un < 80 ? un : 80, width, left, ' ');
+                (void)ar;
                 if (argIndex < 0) next++;
                 continue;
             }
@@ -32066,6 +32247,14 @@ IMPL(chr_isUpperCase) { RETZ(chrUpper(c->args[0].c)); }
 IMPL(chr_isLowerCase) { RETZ(chrLower(c->args[0].c)); }
 IMPL(chr_toUpperCase) { c->ret.c = (uint16_t)(chrLower(c->args[0].c) ? c->args[0].c - 32 : c->args[0].c); }
 IMPL(chr_toLowerCase) { c->ret.c = (uint16_t)(chrUpper(c->args[0].c) ? c->args[0].c + 32 : c->args[0].c); }
+IMPL(chr_isISOControlI) {
+    int32_t v = c->args[0].i;
+    RETZ(v >= 0 && (v <= 0x1f || (v >= 0x7f && v <= 0x9f)));
+}
+IMPL(chr_isISOControlC) {
+    uint16_t v = c->args[0].c;
+    RETZ(v <= 0x1f || (v >= 0x7f && v <= 0x9f));
+}
 IMPL(chr_digit) {
     int32_t radix = c->args[1].i, d;
     uint16_t u = c->args[0].c;
@@ -32163,9 +32352,10 @@ static const ApakJMethodDef kCharacter[] = {
     S("isDigit", "(C)Z", chr_isDigit), S("isLetter", "(C)Z", chr_isLetter),
     S("isLetterOrDigit", "(C)Z", chr_isLetterOrDigit), S("isAlphabetic", "(C)Z", chr_isAlphabetic),
     S("isWhitespace", "(C)Z", chr_isWhitespace), S("isSpaceChar", "(C)Z", chr_isSpaceChar),
+    S("isISOControl", "(I)Z", chr_isISOControlI), S("isISOControl", "(C)Z", chr_isISOControlC),
     S("isUpperCase", "(C)Z", chr_isUpperCase), S("isLowerCase", "(C)Z", chr_isLowerCase),
     S("toUpperCase", "(C)C", chr_toUpperCase), S("toLowerCase", "(C)C", chr_toLowerCase),
-    S("digit", "(CI)I", chr_digit), S("getNumericValue", "(C)I", chr_getNumericValue),
+    S("digit", "(CI)I", chr_digit), S("digit", "(II)I", chr_digit), S("getNumericValue", "(C)I", chr_getNumericValue),
     S("toString", "(C)Ljava/lang/String;", chr_toStringC),
     S("valueOf", "(C)Ljava/lang/Character;", chr_valueOf),
     S("charCount", "(I)I", chr_charCount), S("toChars", "(I)[C", chr_toChars),
@@ -33014,6 +33204,20 @@ IMPL(nb_str_regionMatches4) {
     c->ret = t.ret;
 }
 
+static const ApakJFieldDef kStringFields[] = {
+    FS("CASE_INSENSITIVE_ORDER", "Ljava/util/Comparator;"), FEND,
+};
+IMPL(caseins_compare) {
+    const char *a = ARG(0) ? apak_jniStringUtf(ARG(0)) : "";
+    const char *b = ARG(1) ? apak_jniStringUtf(ARG(1)) : "";
+    if (!a) a = "";
+    if (!b) b = "";
+    RETI(strcasecmp(a, b));
+}
+static const ApakJMethodDef kCaseInsensitiveComparator[] = {
+    M("compare", "(Ljava/lang/Object;Ljava/lang/Object;)I", caseins_compare),
+    M("compare", "(Ljava/lang/String;Ljava/lang/String;)I", caseins_compare), END,
+};
 static const ApakJMethodDef kString[] = {
     M("getName", "()Ljava/lang/String;", nb_str_getName),
     M("get", "(Ljava/lang/String;)Ljava/lang/Object;", nb_str_get),
@@ -33695,6 +33899,7 @@ static const ApakJMethodDef kFile[] = {
     M("canRead", "()Z", file_exists), M("canWrite", "()Z", file_exists), M("length", "()J", file_length),
     M("lastModified", "()J", file_lastModified),
     M("mkdirs", "()Z", file_mkdirs), M("mkdir", "()Z", file_mkdirs), M("delete", "()Z", file_delete),
+    M("deleteOnExit", "()V", obj_noop),
     M("renameTo", "(Ljava/io/File;)Z", file_renameTo),
     M("toPath", "()Ljava/nio/file/Path;", file_toPath),
     M("createNewFile", "()Z", file_createNewFile),
@@ -34593,6 +34798,24 @@ IMPL(files_copy) {
     fclose(in); fclose(out);
     RETO(ARG(1));
 }
+IMPL(files_copyStream) {
+    ApakJObject *in = ARG(0);
+    const char *dst = pathOf(ARG(1));
+    ApakJObject *buf = apak_jniNewArray('B', 8192, NULL);
+    FILE *out = dst ? fopen(dst, "wb") : NULL;
+    long long total = 0;
+    ApakJValue ra[1], rr;
+    int n;
+    if (!out || !in || !buf) { if (out) fclose(out); RETJ(0); return; }
+    while ((n = ({ memset(ra, 0, sizeof ra); memset(&rr, 0, sizeof rr); ra[0].l = buf;
+                  (int)apak_jniCallMethod(apak_jniMainEnv(), in, "read", "([B)I", ra, &rr); })) > 0) {
+        int32_t len = 0; void *d = apak_jniArrayData(buf, &len, NULL);
+        if (d && n > 0) fwrite(d, 1, (size_t)n, out);
+        total += n;
+    }
+    fclose(out);
+    RETJ(total);
+}
 static ApakJObject *newFis(const char *path) {
     ApakJObject *o = apak_jniNewInstance("java/io/FileInputStream");
     ApakJValue a[1], r;
@@ -34792,6 +35015,7 @@ static const ApakJMethodDef kFiles[] = {
     S("deleteIfExists", "(Ljava/nio/file/Path;)Z", files_deleteIfExists),
     S("move", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", files_move),
     S("copy", "(Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)Ljava/nio/file/Path;", files_copy),
+    S("copy", "(Ljava/io/InputStream;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)J", files_copyStream),
     S("newInputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/InputStream;", files_newInputStream),
     S("newOutputStream", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/io/OutputStream;", files_newOutputStream),
     S("newByteChannel", "(Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/SeekableByteChannel;", files_newByteChannel),
@@ -34939,6 +35163,7 @@ static const ApakJMethodDef kContext[] = {
     M("getThemeResId", "()I", act_getThemeResId),
     M("getMainLooper", "()Landroid/os/Looper;", ctx_mainLooper),
     M("isDeviceProtectedStorage", "()Z", ctx_deviceProtected),
+    M("createConfigurationContext", "(Landroid/content/res/Configuration;)Landroid/content/Context;", obj_ret_self),
     M("getContentResolver", "()Landroid/content/ContentResolver;", ctx_contentResolver),
     M("getFilesDir", "()Ljava/io/File;", ctx_filesDir), M("getCacheDir", "()Ljava/io/File;", ctx_cacheDir),
     M("getFileStreamPath", "(Ljava/lang/String;)Ljava/io/File;", ctx_fileStreamPath),
@@ -35023,7 +35248,8 @@ static const ApakJFieldDef kContextFields[] = {
     { "POWER_SERVICE", "Ljava/lang/String;", 1 }, { "ALARM_SERVICE", "Ljava/lang/String;", 1 },
     { "NOTIFICATION_SERVICE", "Ljava/lang/String;", 1 }, { "KEYGUARD_SERVICE", "Ljava/lang/String;", 1 },
     { "LOCATION_SERVICE", "Ljava/lang/String;", 1 }, { "SEARCH_SERVICE", "Ljava/lang/String;", 1 },
-    { "VIBRATOR_SERVICE", "Ljava/lang/String;", 1 }, { "CONNECTIVITY_SERVICE", "Ljava/lang/String;", 1 },
+    { "VIBRATOR_SERVICE", "Ljava/lang/String;", 1 }, { "VIBRATOR_MANAGER_SERVICE", "Ljava/lang/String;", 1 },
+    { "CONNECTIVITY_SERVICE", "Ljava/lang/String;", 1 },
     { "WIFI_SERVICE", "Ljava/lang/String;", 1 }, { "TELEPHONY_SERVICE", "Ljava/lang/String;", 1 },
     { "AUDIO_SERVICE", "Ljava/lang/String;", 1 }, { "CLIPBOARD_SERVICE", "Ljava/lang/String;", 1 },
     { "BATTERY_SERVICE", "Ljava/lang/String;", 1 }, { "SENSOR_SERVICE", "Ljava/lang/String;", 1 },
@@ -35400,6 +35626,7 @@ static const ApakJMethodDef kPackageManager[] = {
     M("getReceiverInfo", "(Landroid/content/ComponentName;Landroid/content/pm/PackageManager$ComponentInfoFlags;)Landroid/content/pm/ActivityInfo;", pm_getActivityInfo),
     M("isInstantApp", "()Z", act_false), M("canRequestPackageInstalls", "()Z", act_true),
     M("resolveActivity", "(Landroid/content/Intent;I)Landroid/content/pm/ResolveInfo;", ret_null),
+    M("resolveContentProvider", "(Ljava/lang/String;I)Landroid/content/pm/ProviderInfo;", ret_null),
     M("resolveActivity", "(Landroid/content/Intent;Landroid/content/pm/PackageManager$ResolveInfoFlags;)Landroid/content/pm/ResolveInfo;", ret_null),
     M("getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", pm_getPackageInfo),
     M("getPackageInfo",
@@ -36969,7 +37196,12 @@ IMPL(executor_execute) {
     if (getenv("ANDROIDRT_EXEC_DEBUG"))
         fprintf(stderr, "[exec] executor_execute %s\n", r ? apak_jniObjectClassName(r) : "(null)");
     if (!r) return;
-    apak_jniCallMethod(apak_jniMainEnv(), r, "run", "()V", NULL, NULL);
+    void *env = c->env ? c->env : apak_jniMainEnv();
+    apak_jniCallMethod(env, r, "run", "()V", NULL, NULL);
+    /* Executor.execute does not throw the runnable's exception back to the
+     * caller; reporting and clearing it here keeps a failed task from leaving
+     * a pending exception on a thread that will run other Java code. */
+    if (apak_jniExceptionPending(env)) apak_jniExceptionReport(env, "Executor.execute");
 }
 static void piFreeIntent(void *v) {
     if (v) apak_jniRelease((ApakJObject *)v);
@@ -37267,14 +37499,40 @@ IMPL(nb_bq_drainTo) {
     }
     RETI(n);
 }
+IMPL(nb_bq_put) { list_add(c); }
+IMPL(nb_bq_take) {
+    jlist *l = jlistOf(c->self);
+    ApakJObject *v;
+    if (!l || !l->count) { struct timespec ts = {0, 1000000L}; nanosleep(&ts, NULL); RETO(NULL); return; }
+    v = jlistDetach(l, 0);
+    RETO(v);
+}
+IMPL(nb_bq_pollTimeout) { nb_bq_take(c); }
+IMPL(nb_bq_removeFirst) { nb_bq_take(c); }
+IMPL(nb_bq_removeLast) {
+    jlist *l = jlistOf(c->self);
+    if (!l || !l->count) { RETO(NULL); return; }
+    RETO(jlistDetach(l, l->count - 1));
+}
+IMPL(nb_bq_peek) { jlist *l = jlistOf(c->self); RETO(l && l->count ? l->items[0] : NULL); }
 
 static const ApakJMethodDef kLinkedBlockingQueue[] = {
     M("drainTo", "(Ljava/util/Collection;)I", nb_bq_drainTo),
     M("drainTo", "(Ljava/util/Collection;I)I", nb_bq_drainTo),
     M("<init>", "()V", list_init), M("<init>", "(I)V", list_initCap),
     M("add", "(Ljava/lang/Object;)Z", list_add), M("offer", "(Ljava/lang/Object;)Z", list_add),
+    M("put", "(Ljava/lang/Object;)V", nb_bq_put), M("addLast", "(Ljava/lang/Object;)V", nb_bq_put),
+    M("addFirst", "(Ljava/lang/Object;)V", nb_bq_put), M("offerLast", "(Ljava/lang/Object;)Z", list_add),
+    M("offerFirst", "(Ljava/lang/Object;)Z", list_add),
+    M("take", "()Ljava/lang/Object;", nb_bq_take), M("poll", "()Ljava/lang/Object;", nb_bq_take),
+    M("poll", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", nb_bq_pollTimeout),
+    M("remove", "()Ljava/lang/Object;", nb_bq_take),
+    M("removeFirst", "()Ljava/lang/Object;", nb_bq_removeFirst),
+    M("removeLast", "()Ljava/lang/Object;", nb_bq_removeLast),
+    M("peek", "()Ljava/lang/Object;", nb_bq_peek), M("element", "()Ljava/lang/Object;", nb_bq_peek),
     M("size", "()I", list_size), M("isEmpty", "()Z", list_empty),
-    M("clear", "()V", list_clear), M("iterator", "()Ljava/util/Iterator;", list_iterator), END,
+    M("clear", "()V", list_clear), M("iterator", "()Ljava/util/Iterator;", list_iterator),
+    M("descendingIterator", "()Ljava/util/Iterator;", list_iterator), END,
 };
 /* ── Round forty-five broad platform batch ─────────────────────────── */
 IMPL(nb_empty_str) { RETO(apak_jniNewString("")); }
@@ -37987,6 +38245,7 @@ static const ApakJMethodDef kView[] = {
     M("animate", "()Landroid/view/ViewPropertyAnimator;", view_animate),
     M("getAnimation", "()Landroid/view/animation/Animation;", ret_null),
     M("clearAnimation", "()V", obj_noop),
+    M("startAnimation", "(Landroid/view/animation/Animation;)V", obj_noop),
     M("findViewById", "(I)Landroid/view/View;", view_findViewById),
     S("inflate", "(Landroid/content/Context;ILandroid/view/ViewGroup;)Landroid/view/View;", view_inflate_static),
     M("setKeepScreenOn", "(Z)V", obj_noop), M("getWindowToken", "()Landroid/os/IBinder;", ret_null),
@@ -40549,7 +40808,8 @@ static const ApakJMethodDef kViewTreeObserver[] = {
     M("removeOnPreDrawListener", "(Landroid/view/ViewTreeObserver$OnPreDrawListener;)V", obj_noop),
     M("addOnWindowFocusChangeListener", "(Landroid/view/ViewTreeObserver$OnWindowFocusChangeListener;)V", obj_noop),
     M("addOnScrollChangedListener", "(Landroid/view/ViewTreeObserver$OnScrollChangedListener;)V", obj_noop),
-    M("addOnTouchModeChangeListener", "(Landroid/view/ViewTreeObserver$OnTouchModeChangeListener;)V", obj_noop), END,
+    M("addOnTouchModeChangeListener", "(Landroid/view/ViewTreeObserver$OnTouchModeChangeListener;)V", obj_noop),
+    M("removeOnDrawListener", "(Landroid/view/ViewTreeObserver$OnDrawListener;)V", obj_noop), END,
 };
 static const ApakJMethodDef kSurfaceHolderCallback[] = { END };
 static const ApakJMethodDef kGestureDetector[] = {
@@ -40646,6 +40906,9 @@ static const ApakJMethodDef kReplacementSpan[] = {
 static const ApakJMethodDef kAnimation[] = {
     M("<init>", "()V", obj_noop), M("start", "()V", obj_noop), M("cancel", "()V", obj_noop),
     M("reset", "()V", obj_noop), M("setDuration", "(J)V", obj_noop),
+    M("setStartOffset", "(J)V", obj_noop), M("setFillAfter", "(Z)V", obj_noop),
+    M("setFillBefore", "(Z)V", obj_noop), M("setRepeatCount", "(I)V", obj_noop),
+    M("setRepeatMode", "(I)V", obj_noop), M("setStartTime", "(J)V", obj_noop),
     M("setInterpolator", "(Landroid/view/animation/Interpolator;)V", obj_noop),
     M("setAnimationListener", "(Landroid/view/animation/Animation$AnimationListener;)V", obj_noop),
     M("getDuration", "()J", disp_zero), M("hasStarted", "()Z", disp_zero), M("hasEnded", "()Z", disp_zero), END,
@@ -43470,6 +43733,7 @@ static const ApakJMethodDef kUri[] = {
 static const ApakJMethodDef kProcess[] = {
     S("myPid", "()I", proc_pid), S("myTid", "()I", proc_tid), S("myUid", "()I", proc_myUid),
     S("myUserHandle", "()Landroid/os/UserHandle;", proc_myUserHandle),
+    S("getStartElapsedRealtime", "()J", clock_elapsed),
     S("setThreadPriority", "(I)V", obj_noop),
     S("setThreadPriority", "(II)V", obj_noop),
     S("isIsolated", "()Z", act_false), END,
@@ -44265,7 +44529,8 @@ static const ApakJFieldDef kBuildFields[] = {
     SF("DISPLAY", "Ljava/lang/String;"), SF("TAGS", "Ljava/lang/String;"), SF("TYPE", "Ljava/lang/String;"),
     SF("SERIAL", "Ljava/lang/String;"), SF("CPU_ABI", "Ljava/lang/String;"), SF("CPU_ABI2", "Ljava/lang/String;"),
     SF("SUPPORTED_ABIS", "[Ljava/lang/String;"), SF("SUPPORTED_64_BIT_ABIS", "[Ljava/lang/String;"),
-    SF("SUPPORTED_32_BIT_ABIS", "[Ljava/lang/String;"), FEND,
+    SF("SUPPORTED_32_BIT_ABIS", "[Ljava/lang/String;"), SF("SKU", "Ljava/lang/String;"),
+    SF("SOC_MODEL", "Ljava/lang/String;"), FEND,
 };
 static const ApakJFieldDef kBuildVersionFields[] = {
     SF("SDK_INT", "I"), SF("RELEASE", "Ljava/lang/String;"), SF("SDK", "Ljava/lang/String;"),
@@ -44319,6 +44584,21 @@ static const ApakJMethodDef kVibrator[] = {
     M("hasVibrator", "()Z", vib_has), M("hasAmplitudeControl", "()Z", act_false),
     M("vibrate", "()V", vib_vibrate), M("vibrate", "(J)V", vib_vibrate), M("vibrate", "([JI)V", vib_vibrate),
     M("vibrate", "(Landroid/os/VibrationEffect;)V", vib_vibrate), M("cancel", "()V", obj_noop), END,
+};
+/* VibratorManager (API 31): the per-app way Roblox's haptics asks for the
+ * default vibrator. It must not answer null even when the handheld has no
+ * motor: the Vibrator it returns reports hasVibrator() false honestly. */
+IMPL(vibmgr_default) { RETO(keep(&g_vibrator, "android/os/Vibrator")); }
+IMPL(vibmgr_ids) { RETO(apak_jniNewArray('I', 0, NULL)); }
+IMPL(vibmgr_noop) { (void)c; }
+static const ApakJMethodDef kVibratorManager[] = {
+    M("<init>", "()V", obj_noop),
+    M("getDefaultVibrator", "()Landroid/os/Vibrator;", vibmgr_default),
+    M("getVibrator", "(I)Landroid/os/Vibrator;", vibmgr_default),
+    M("getVibratorIds", "()[I", vibmgr_ids),
+    M("registerVibratorStateListener", "(Landroid/os/VibratorManager$VibratorStateListener;)V", vibmgr_noop),
+    M("unregisterVibratorStateListener", "(Landroid/os/VibratorManager$VibratorStateListener;)V", vibmgr_noop),
+    END,
 };
 static const ApakJMethodDef kBatteryManager[] = {
     M("getIntProperty", "(I)I", battery_intProperty), M("isCharging", "()Z", battery_isCharging), END,
@@ -51224,7 +51504,7 @@ static const ApakJClassDef kBase[] = {
     { "dalvik/system/BaseDexClassLoader", "java/lang/ClassLoader", NULL, NULL },
     { "dalvik/system/InMemoryDexClassLoader", "dalvik/system/BaseDexClassLoader", kInMemoryDexLoader, NULL },
     { "dalvik/system/DexClassLoader", "dalvik/system/BaseDexClassLoader", kDexFileClassLoader, NULL },
-    { "java/lang/String", "java/lang/Object", kString, NULL },
+    { "java/lang/String", "java/lang/Object", kString, kStringFields },
     { "java/lang/Throwable", "java/lang/Object", kThrowable, kThrowableFields },
     { "java/lang/Exception", "java/lang/Throwable", NULL, NULL },
     { "java/lang/Error", "java/lang/Throwable", NULL, NULL },
@@ -51248,6 +51528,9 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/SecurityException", "java/lang/RuntimeException", NULL, NULL },
     { "java/lang/ReflectiveOperationException", "java/lang/Exception", NULL, NULL },
     { "java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", NULL, NULL },
+    { "java/lang/InstantiationException", "java/lang/ReflectiveOperationException", NULL, NULL },
+    { "java/lang/IllegalAccessException", "java/lang/ReflectiveOperationException", NULL, NULL },
+    { "java/lang/NoSuchFieldException", "java/lang/ReflectiveOperationException", NULL, NULL },
     { "java/lang/InterruptedException", "java/lang/Exception", NULL, NULL },
     { "java/lang/LinkageError", "java/lang/Error", NULL, NULL },
     { "java/lang/VerifyError", "java/lang/LinkageError", NULL, NULL },
@@ -51870,6 +52153,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/SystemClock", "java/lang/Object", kObject, NULL },
     { "android/os/PowerManager", "java/lang/Object", kObject, NULL },
     { "android/os/Vibrator", "java/lang/Object", kObject, NULL },
+    { "android/os/VibratorManager", "java/lang/Object", kObject, NULL },
     { "android/os/StorageManager", "java/lang/Object", kStorageManager, NULL },
     { "android/os/UserManager", "java/lang/Object", kObject, NULL },
     { "android/os/WorkManager", "java/lang/Object", kObject, NULL },
@@ -51916,6 +52200,7 @@ static const ApakJClassDef kBase[] = {
     { "java/util/concurrent/ConcurrentLinkedQueue", "java/util/AbstractQueue", kConcurrentLinkedQueue, NULL },
     { "java/util/concurrent/ArrayBlockingQueue", "java/lang/Object", kArrayBlockingQueue, NULL },
     { "java/util/concurrent/LinkedBlockingQueue", "java/util/AbstractQueue", kLinkedBlockingQueue, NULL },
+    { "java/util/concurrent/LinkedBlockingDeque", "java/util/AbstractQueue", kLinkedBlockingQueue, NULL },
     { "java/util/concurrent/CopyOnWriteArrayList", "java/util/AbstractList", kObject, NULL },
     { "java/util/concurrent/CopyOnWriteArraySet", "java/util/AbstractSet", kObject, NULL },
     { "java/util/concurrent/atomic/AtomicInteger", "java/lang/Number", kObject, NULL },
@@ -52817,6 +53102,7 @@ static const ApakJClassDef kBase[] = {
     { "android/os/PowerManager$WakeLock", "java/lang/Object", kWakeLock, NULL },
     { "android/os/BatteryManager", "java/lang/Object", kBatteryManager, kBatteryFields },
     { "android/os/Vibrator", "java/lang/Object", kVibrator, NULL },
+    { "android/os/VibratorManager", "java/lang/Object", kVibratorManager, NULL },
     { "android/os/Environment", "java/lang/Object", kEnvironment, kEnvironmentFields },
     { "android/hardware/display/DisplayManager", "java/lang/Object", kDisplayManager, NULL },
     { "android/os/Build", "java/lang/Object", NULL, kBuildFields },
@@ -52863,6 +53149,8 @@ static void defineBuild(void) {
     buildString("android/os/Build", "SERIAL", "unknown");
     buildString("android/os/Build", "CPU_ABI", abis[0]);
     buildString("android/os/Build", "CPU_ABI2", "");
+    buildString("android/os/Build", "SKU", "JUKAHUB");
+    buildString("android/os/Build", "SOC_MODEL", cfg()->model && *cfg()->model ? cfg()->model : d->model);
     v.j = 0;
     v.l = apak_jniNewStringArray(abis, 1);
     apak_jniStaticSet("android/os/Build", "SUPPORTED_ABIS", v);
@@ -53019,7 +53307,8 @@ static void defineServices(void) {
         { "POWER_SERVICE", "power" }, { "ALARM_SERVICE", "alarm" },
         { "NOTIFICATION_SERVICE", "notification" }, { "KEYGUARD_SERVICE", "keyguard" },
         { "LOCATION_SERVICE", "location" }, { "SEARCH_SERVICE", "search" },
-        { "VIBRATOR_SERVICE", "vibrator" }, { "CONNECTIVITY_SERVICE", "connectivity" },
+        { "VIBRATOR_SERVICE", "vibrator" }, { "VIBRATOR_MANAGER_SERVICE", "vibrator_manager" },
+        { "CONNECTIVITY_SERVICE", "connectivity" },
         { "WIFI_SERVICE", "wifi" }, { "TELEPHONY_SERVICE", "phone" },
         { "AUDIO_SERVICE", "audio" }, { "CLIPBOARD_SERVICE", "clipboard" },
         { "BATTERY_SERVICE", "batteryservice" }, { "SENSOR_SERVICE", "sensor" },
@@ -53163,6 +53452,13 @@ static void defineNetConstants(void) {
     for (i = 0; i < 3; i++) {
         objs[i] = apak_jniNewInstance("java/net/Proxy$Type");
         if (!objs[i]) continue;
+        {
+            ApakJValue ca[2];
+            memset(ca, 0, sizeof ca);
+            ca[0].l = apak_jniNewString(types[i]);
+            ca[1].i = i;
+            apak_jniCallMethod(apak_jniMainEnv(), objs[i], "<init>", "(Ljava/lang/String;I)V", ca, NULL);
+        }
         memset(&v, 0, sizeof v);
         v.l = objs[i];
         apak_jniStaticSet("java/net/Proxy$Type", types[i], v);
@@ -53181,6 +53477,9 @@ static void defineNetConstants(void) {
         v.l = apak_jniNewInstance("java/net/CookiePolicy");
         apak_jniStaticSet("java/net/CookiePolicy", policies[pi], v);
     }
+    memset(&v, 0, sizeof v);
+    v.l = apak_jniNewInstance("androidrt/CaseInsensitiveComparator");
+    apak_jniStaticSet("java/lang/String", "CASE_INSENSITIVE_ORDER", v);
 }
 static void definePrimitiveTypes(void) {
     static const char *const prims[9] = {"boolean", "byte", "char", "short", "int",
@@ -53468,7 +53767,8 @@ static const ApakJMethodDef kConfigurationLate[] = {
     M("<init>", "(Landroid/content/res/Configuration;)V", cfg_initCopy),
     M("setLocale", "(Ljava/util/Locale;)V", cfg_setLocale),
     M("getLocales", "()Landroid/os/LocaleList;", cfg_locales),
-    M("getLocale", "()Ljava/util/Locale;", cfg_locale), END,
+    M("getLocale", "()Ljava/util/Locale;", cfg_locale),
+    M("setLayoutDirection", "(Ljava/util/Locale;)V", obj_noop), END,
 };
 /* ── the loop's messages ─────────────────────────────────────────────
  * A service runs its work from a message posted to a Handler: the call that
@@ -54086,12 +54386,13 @@ IMPL(async_isCancelled) {
     return;
 }
 IMPL(async_publish) {
+    void *env = c->env ? c->env : apak_jniMainEnv();
     if (c->nargs > 0) {
         ApakJValue a;
         memset(&a, 0, sizeof a);
         a.l = ARG(0);
-        apak_jniCallMethod(apak_jniMainEnv(), c->self, "onProgressUpdate", "([Ljava/lang/Object;)V", &a, NULL);
-        apak_jniExceptionReport(apak_jniMainEnv(), "AsyncTask.onProgressUpdate");
+        apak_jniCallMethod(env, c->self, "onProgressUpdate", "([Ljava/lang/Object;)V", &a, NULL);
+        apak_jniExceptionReport(env, "AsyncTask.onProgressUpdate");
     }
 }
 IMPL(async_getStatus) { c->ret.l = apak_jniNewInstance("android/os/AsyncTask$Status"); return; }
@@ -54402,7 +54703,8 @@ IMPL(nb_nm_getChannel) {
 }
 IMPL(netreq_build) { RETO(apak_jniNewInstance("android/net/NetworkRequest")); }
 IMPL(url_decode) {
-    const char *s = ARGS(0);
+    ApakJObject *a0 = ARG(0);
+    const char *s = a0 ? apak_jniStringUtf(a0) : NULL;
     size_t i, j = 0, n;
     char *out;
     if (!s) RETO(NULL);
@@ -54424,6 +54726,78 @@ IMPL(url_decode) {
 static const ApakJMethodDef kURLDecoder[] = {
     S("decode", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", url_decode),
     S("decode", "(Ljava/lang/String;)Ljava/lang/String;", url_decode), END,
+};
+IMPL(url_encode) {
+    ApakJObject *a0 = ARG(0);
+    const char *s = a0 ? apak_jniStringUtf(a0) : NULL;
+    size_t i, j = 0, n;
+    static const char hex[] = "0123456789ABCDEF";
+    char *out;
+    if (!s) RETO(NULL);
+    n = strlen(s);
+    out = (char *)malloc(n * 3 + 1);
+    if (!out) RETO(NULL);
+    for (i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_' || ch == '.' || ch == '*') out[j++] = (char)ch;
+        else if (ch == ' ') out[j++] = '+';
+        else { out[j++] = '%'; out[j++] = hex[ch >> 4]; out[j++] = hex[ch & 15]; }
+    }
+    out[j] = 0;
+    { ApakJObject *r = apak_jniNewString(out); free(out); RETO(r); }
+}
+static const ApakJMethodDef kURLEncoder[] = {
+    S("encode", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", url_encode),
+    S("encode", "(Ljava/lang/String;)Ljava/lang/String;", url_encode), END,
+};
+/* java.time.Duration: seconds+nanos stored as total nanoseconds. Roblox's
+ * notification scheduler calls Duration.ofHours; a null there made its
+ * periodic job scheduling throw instead of installing. */
+typedef struct { int64_t nanos; } jdur;
+static void jdurFree(void *p) { free(p); }
+static ApakJObject *durNew(int64_t nanos) {
+    ApakJObject *o = apak_jniNewInstance("java/time/Duration");
+    if (o) {
+        jdur *d = (jdur *)malloc(sizeof *d);
+        if (d) { d->nanos = nanos; apak_jniSetPayload(o, d, jdurFree); }
+    }
+    return o;
+}
+IMPL(dur_ofHours) { RETO(durNew(c->args[0].j * 3600000000000LL)); }
+IMPL(dur_ofMinutes) { RETO(durNew(c->args[0].j * 60000000000LL)); }
+IMPL(dur_ofSeconds) { RETO(durNew(c->args[0].j * 1000000000LL)); }
+IMPL(dur_ofMillis) { RETO(durNew(c->args[0].j * 1000000LL)); }
+IMPL(dur_ofNanos) { RETO(durNew(c->args[0].j)); }
+IMPL(dur_ofDays) { RETO(durNew(c->args[0].j * 86400000000000LL)); }
+IMPL(dur_toMillis) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos / 1000000LL : 0); }
+IMPL(dur_toNanos) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos : 0); }
+IMPL(dur_getSeconds) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos / 1000000000LL : 0); }
+IMPL(dur_getNano) { jdur *d = (jdur *)apak_jniPayload(c->self); RETI(d ? (int32_t)(d->nanos % 1000000000LL) : 0); }
+IMPL(dur_toMinutes) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos / 60000000000LL : 0); }
+IMPL(dur_toHours) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos / 3600000000000LL : 0); }
+IMPL(dur_toDays) { jdur *d = (jdur *)apak_jniPayload(c->self); RETJ(d ? d->nanos / 86400000000000LL : 0); }
+IMPL(dur_compareTo) {
+    jdur *a = (jdur *)apak_jniPayload(c->self), *b = (jdur *)apak_jniPayload(ARG(0));
+    int64_t x = a ? a->nanos : 0, y = b ? b->nanos : 0;
+    RETI(x < y ? -1 : x > y ? 1 : 0);
+}
+IMPL(dur_equals) {
+    jdur *a = (jdur *)apak_jniPayload(c->self), *b = ARG(0) ? (jdur *)apak_jniPayload(ARG(0)) : NULL;
+    RETZ(a && b && a->nanos == b->nanos);
+}
+static const ApakJMethodDef kDuration[] = {
+    S("ofHours", "(J)Ljava/time/Duration;", dur_ofHours),
+    S("ofMinutes", "(J)Ljava/time/Duration;", dur_ofMinutes),
+    S("ofSeconds", "(J)Ljava/time/Duration;", dur_ofSeconds),
+    S("ofMillis", "(J)Ljava/time/Duration;", dur_ofMillis),
+    S("ofNanos", "(J)Ljava/time/Duration;", dur_ofNanos),
+    S("ofDays", "(J)Ljava/time/Duration;", dur_ofDays),
+    M("toMillis", "()J", dur_toMillis), M("toNanos", "()J", dur_toNanos),
+    M("getSeconds", "()J", dur_getSeconds), M("getNano", "()I", dur_getNano),
+    M("toMinutes", "()J", dur_toMinutes), M("toHours", "()J", dur_toHours), M("toDays", "()J", dur_toDays),
+    M("compareTo", "(Ljava/time/Duration;)I", dur_compareTo),
+    M("equals", "(Ljava/lang/Object;)Z", dur_equals), END,
 };
 IMPL(resolver_emptyList) { RETO(apak_jniNewInstance("java/util/ArrayList")); }
 static const ApakJMethodDef kNetworkRequestBuilder[] = {
@@ -54491,7 +54865,7 @@ static const ApakJMethodDef kNotificationManagerLate[] = {
     M("deleteNotificationChannel", "(Ljava/lang/String;)V", obj_noop),
     M("deleteNotificationChannelGroup", "(Ljava/lang/String;)V", obj_noop),
     M("cancel", "(I)V", obj_noop), M("cancel", "(Ljava/lang/String;I)V", obj_noop),
-    M("cancelAll", "()V", obj_noop), END,
+    M("cancelAll", "()V", obj_noop), M("areNotificationsEnabled", "()Z", act_true), END,
 };
 static const ApakJMethodDef kNotificationChannelLate[] = {
     M("setAllowBubbles", "(Z)V", obj_noop), M("getAllowBubbles", "()Z", act_false),
@@ -54583,7 +54957,7 @@ IMPL(props_stringPropertyNames) {
                 continue;
             memset(&a, 0, sizeof a);
             a.l = k;
-            apak_jniCallMethod(apak_jniMainEnv(), set, "add", "(Ljava/lang/Object;)Z", &a, NULL);
+            apak_jniCallMethod(c->env ? c->env : apak_jniMainEnv(), set, "add", "(Ljava/lang/Object;)Z", &a, NULL);
         }
     }
     RETO(set);
@@ -54980,6 +55354,7 @@ static const ApakJMethodDef kDequeLate[] = {
     M("element", "()Ljava/lang/Object;", deque_getFirst),
     M("removeFirst", "()Ljava/lang/Object;", deque_removeFirst),
     M("removeLast", "()Ljava/lang/Object;", deque_removeLast),
+    M("remove", "()Ljava/lang/Object;", deque_removeFirst),
     M("remove", "(Ljava/lang/Object;)Z", list_removeObject),
     M("contains", "(Ljava/lang/Object;)Z", list_contains),
     M("toArray", "()[Ljava/lang/Object;", list_toArray),
@@ -55124,6 +55499,18 @@ IMPL(exec_executeRun) {
     if (getenv("ANDROIDRT_EXEC_DEBUG"))
         fprintf(stderr, "[exec] execute %s\n", run ? apak_jniObjectClassName(run) : "(null)");
     if (isPoolCleanupTask(run)) return;
+    if (run && getenv("ANDROIDPAK_EXEC_THREADS")) {
+        void *env = c->env ? c->env : apak_jniMainEnv();
+        ApakJObject *th = apak_jniNewInstance("java/lang/Thread");
+        ApakJValue ta[1], tr;
+        memset(ta, 0, sizeof ta); memset(&tr, 0, sizeof tr);
+        if (th) {
+            ta[0].l = run;
+            (void)apak_jniCallMethod(env, th, "<init>", "(Ljava/lang/Runnable;)V", ta, &tr);
+            (void)apak_jniCallMethod(env, th, "start", "()V", NULL, &tr);
+        }
+        return;
+    }
     if (h && run) postRunnableFlag(h, run, monoMs(), 1);
 }
 IMPL(exec_submitRun) {
@@ -55207,6 +55594,18 @@ static const ApakJMethodDef kFutureTaskLate[] = {
     M("get", "()Ljava/lang/Object;", ret_null),
     M("get", "(JLjava/util/concurrent/TimeUnit;)Ljava/lang/Object;", ret_null),
     END,
+};
+static ApakJObject *g_cookieHandler;
+IMPL(cookiehandler_setDefault) {
+    ApakJObject *h = ARG(0);
+    if (h) apak_jniRetain(h);
+    if (g_cookieHandler) apak_jniRelease(g_cookieHandler);
+    g_cookieHandler = h;
+}
+IMPL(cookiehandler_getDefault) { RETO(g_cookieHandler); }
+static const ApakJMethodDef kCookieHandler[] = {
+    S("setDefault", "(Ljava/net/CookieHandler;)V", cookiehandler_setDefault),
+    S("getDefault", "()Ljava/net/CookieHandler;", cookiehandler_getDefault), END,
 };
 static const ApakJMethodDef kExecutorsLate[] = {
     S("unconfigurableExecutorService", "(Ljava/util/concurrent/ExecutorService;)Ljava/util/concurrent/ExecutorService;", exec_unconfigurable),
@@ -60937,6 +61336,7 @@ static const ApakJClassDef kLate[] = {
     { "java/nio/file/Path", "java/lang/Object", kNioPath, NULL },
     { "java/nio/file/Paths", "java/lang/Object", kPaths, NULL },
     { "java/nio/file/Files", "java/lang/Object", kFiles, NULL },
+    { "java/nio/file/CopyOption", "java/lang/Object", kObject, NULL },
     { "androidrt/AttrView", "j$/nio/file/attribute/d", kAttrView, NULL },
     { "java/nio/file/FileSystems", "java/lang/Object", kFileSystems, NULL },
     { "java/nio/file/FileSystem", "java/lang/Object", kFileSystem, NULL },
@@ -60967,6 +61367,8 @@ static const ApakJClassDef kLate[] = {
     { "android/os/Bundle", "java/lang/Object", kBundleLate, NULL },
     { "android/os/Looper", "java/lang/Object", kLooperLate, NULL },
     { "java/util/concurrent/Executors", "java/lang/Object", kExecutorsLate, NULL },
+    { "java/net/CookieHandler", "java/lang/Object", kCookieHandler, NULL },
+    { "androidrt/CaseInsensitiveComparator", "java/lang/Object", kCaseInsensitiveComparator, NULL },
     { "java/util/concurrent/ThreadPoolExecutor", "java/util/concurrent/ExecutorService", kExecutorService, NULL },
     { "java/util/concurrent/ScheduledThreadPoolExecutor", "java/util/concurrent/ThreadPoolExecutor", kScheduledExecutorLate, NULL },
     { "java/util/concurrent/FutureTask", "java/lang/Object", kFutureTaskLate, NULL },
@@ -61043,6 +61445,8 @@ static const ApakJClassDef kLate[] = {
     { "java/util/concurrent/ExecutionException", "java/lang/Exception", kExecutionException, NULL },
     { "android/accounts/AccountManager", "java/lang/Object", kAccountManager, NULL },
     { "java/net/URLDecoder", "java/lang/Object", kURLDecoder, NULL },
+    { "java/net/URLEncoder", "java/lang/Object", kURLEncoder, NULL },
+    { "java/time/Duration", "java/lang/Object", kDuration, NULL },
     { "android/provider/MediaStore$Audio$Albums", "java/lang/Object", kObject, kMediaStoreArtistsFields },
     { "android/provider/MediaStore$Audio$Genres", "java/lang/Object", kObject, kMediaStoreArtistsFields },
     { "android/provider/MediaStore$Audio$Playlists", "java/lang/Object", kObject, kMediaStoreArtistsFields },

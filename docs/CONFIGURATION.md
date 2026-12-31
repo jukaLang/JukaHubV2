@@ -631,6 +631,14 @@ applies from the next launch or config reload. A `Browser` scene a config
 ships itself keeps the layout it was written with. See
 [Browser → Full screen and the Select menu](BROWSER.md#full-screen-and-the-select-menu).
 
+`browserWPEVersion` (string) is bookkeeping for the WPE browser on a TrimUI
+handheld: the release tag JukaHub last installed into `Apps/WPE`, written by
+the install and cleared by its removal. It is not a choice — the WPE browser
+is offered, updated and removed from Settings → Browser → **WPE browser**, and
+a copy installed by hand is used just the same — so editing the key by hand
+changes only what JukaHub believes about updates. See
+[Browser → The WPE browser](BROWSER.md#the-wpe-browser).
+
 Time-lapse recording is two custom keys, documented in
 [Time-lapse](TIMELAPSE.md): `timelapse` (bool, default true) films every game
 launch, and `timelapse_interval` is the seconds between stills (default 20,
