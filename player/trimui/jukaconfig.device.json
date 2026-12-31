@@ -1087,7 +1087,7 @@
           "video": "",
           "width": "",
           "x": 24,
-          "y": 123
+          "y": 122
         },
         {
           "autoRefresh": false,
@@ -1098,7 +1098,7 @@
           "externalAppPath": "",
           "externalAppReturn": "",
           "font": "",
-          "height": "508",
+          "height": "500",
           "icon": "",
           "image": "",
           "jsonPath": "",
@@ -1117,7 +1117,7 @@
           "video": "",
           "width": "1232",
           "x": 24,
-          "y": 148
+          "y": 156
         }
       ],
       "icon": "P",
@@ -1433,7 +1433,7 @@
           "placeholder": "",
           "rows": 0,
           "style": "",
-          "text": "Click or enter to launch. Apps come from the apps folder, your system's app folders and applets.",
+          "text": "Select an app to launch it. Apps come from the apps folder, your system's app folders and applets.",
           "trigger": "",
           "triggerTarget": "",
           "triggerValue": "",
