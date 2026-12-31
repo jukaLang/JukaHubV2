@@ -326,21 +326,50 @@ func installBarPhase(phase string) {
 // when the server did not send a Content-Length (indeterminate bar).
 func installBarProgress(done, total int64) {
 	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
-	installBar.installRun.progressLocked(done, total)
+	n := installBar.installRun.progressLocked(done, total)
+	installBar.mu.Unlock()
+	n.publish()
+}
+
+// installRunNotif is one progress report to put on the notification centre's
+// live download row. It is taken under installBar.mu and sent after that lock
+// is dropped, so the drawing thread never waits on the notification store.
+type installRunNotif struct {
+	key, label string
+	done       int64
+	total      int64
+	speed      float64
+}
+
+func (n installRunNotif) publish() {
+	if n.key != "" {
+		notifUpdateDownloadKey(n.key, n.label, n.done, n.total, n.speed)
+	}
 }
 
 // installBarUpdateRun changes one run's phase and progress together, without a
 // retired download writing on the card that replaced it.
 func installBarUpdateRun(gen uint64, phase string, done, total int64) {
 	installBar.mu.Lock()
-	defer installBar.mu.Unlock()
 	r := installBarRunLocked(gen)
 	if r == nil || !r.visible {
+		installBar.mu.Unlock()
 		return
 	}
+	if phase != r.phase && done == 0 && total == 0 {
+		// A new phase starts its own count: extraction does not inherit the
+		// download's bytes, and its speed is not read as a negative transfer.
+		r.done, r.total, r.speed, r.lastLen = 0, 0, 0, 0
+		r.lastAt = time.Now()
+	}
+	if done > 0 || total > 0 {
+		// Real progress replaces a phase's detail line with bytes and speed.
+		r.message = ""
+	}
 	r.phase = phase
-	r.progressLocked(done, total)
+	n := r.progressLocked(done, total)
+	installBar.mu.Unlock()
+	n.publish()
 }
 
 // labelText is a run's title for its notification row and strip chip.
@@ -355,11 +384,12 @@ func (r *installRun) labelText() string {
 	return "Downloading"
 }
 
-// progressLocked records a run's bytes and smooths its speed. installBar.mu
-// held.
-func (r *installRun) progressLocked(done, total int64) {
+// progressLocked records a run's bytes and smooths its speed, and returns the
+// notification update for the caller to send after it releases installBar.mu.
+// installBar.mu held.
+func (r *installRun) progressLocked(done, total int64) installRunNotif {
 	if !r.visible {
-		return
+		return installRunNotif{}
 	}
 	now := time.Now()
 	if dt := now.Sub(r.lastAt); dt >= 250*time.Millisecond {
@@ -374,7 +404,7 @@ func (r *installRun) progressLocked(done, total int64) {
 	}
 	r.done = done
 	r.total = total
-	notifUpdateDownloadKey(installRunNotifKey(r.gen), r.labelText(), done, total, r.speed)
+	return installRunNotif{key: installRunNotifKey(r.gen), label: r.labelText(), done: done, total: total, speed: r.speed}
 }
 
 // installBarResetProgress empties the bar for a second pass over the same

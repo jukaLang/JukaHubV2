@@ -88,7 +88,8 @@ still click left and right at the pointer too. A D-pad press puts the pointer
 away and goes back to moving the focus.
 
 **The hints** on screen name the controls the device has. A Brick's legend
-does not mention a stick; someone typing on a keyboard is shown keys.
+does not mention a stick; someone typing on a keyboard is shown keys. Pop-up
+menus also show the keyboard shortcut at the right of each row that has one.
 
 ## Windows
 

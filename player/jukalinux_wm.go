@@ -161,6 +161,9 @@ type jlxDrag struct {
 type jlxMenuItem struct {
 	label string
 	icon  string
+	// key is the keyboard shortcut shown at the right of the row, as written
+	// ("Ctrl+S", "Alt+F4"); empty on a row that has none. It is not translated.
+	key string
 	// raw: the label is content (a command from the history), not interface
 	// text, and is drawn as written.
 	raw bool
@@ -1216,7 +1219,7 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 			items = append(items, jlxMenuItem{label: "History", icon: "list", act: func(*Config) { jlxCalcHistoryMenu(w) }})
 		}
 	case w.kind == jlxWinEdit && w.edit != nil:
-		items = append(items, jlxMenuItem{label: "Save", icon: "check", act: func(*Config) { jlxEditSave(w) }})
+		items = append(items, jlxMenuItem{label: "Save", icon: "check", key: "Ctrl+S", act: func(*Config) { jlxEditSave(w) }})
 	case w.kind == jlxWinFiles && w.files != nil:
 		// The file manager's own actions: making things, acting on the
 		// selected row, and listing the folder again.
@@ -1226,7 +1229,7 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 			jlxMenuItem{label: "New file", icon: "edit", act: func(c *Config) { jlxOpenEditorIn(c, dir) }},
 		)
 		if entry, ok := jlxFilesFocusedEntry(w); ok {
-			items = append(items, jlxMenuItem{label: "Quick Look", icon: "search", act: func(*Config) { jlxQuickLookOpen(w, entry) }})
+			items = append(items, jlxMenuItem{label: "Quick Look", icon: "search", key: "Space", act: func(*Config) { jlxQuickLookOpen(w, entry) }})
 			items = append(items, jlxMenuItem{label: "Actions", icon: "files", act: func(*Config) {
 				jlxFilesMenu(w, entry, x, y)
 			}})
@@ -1272,22 +1275,22 @@ func jlxWinMenu(w *jlxWindow, x, y int32) {
 		}
 	}
 	if w.place == jlxPlaceNormal {
-		items = append(items, jlxMenuItem{label: "Maximize", icon: "fullscreen", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceMax) }})
+		items = append(items, jlxMenuItem{label: "Maximize", icon: "fullscreen", key: "Super+↑", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceMax) }})
 	} else {
-		items = append(items, jlxMenuItem{label: "Restore size", icon: "fullscreen-exit", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceNormal) }})
+		items = append(items, jlxMenuItem{label: "Restore size", icon: "fullscreen-exit", key: "Super+↓", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceNormal) }})
 	}
 	items = append(items,
-		jlxMenuItem{label: "Move", icon: "grid", act: func(*Config) { jlxAdjustBegin(w, false) }},
-		jlxMenuItem{label: "Resize", icon: "fullscreen", act: func(*Config) { jlxAdjustBegin(w, true) }},
-		jlxMenuItem{label: "Minimize", icon: "minus", act: func(*Config) { jlxWinMinimize(w) }},
-		jlxMenuItem{label: "Snap left", icon: "back", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceLeft) }},
-		jlxMenuItem{label: "Snap right", icon: "forward", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceRight) }},
+		jlxMenuItem{label: "Move", icon: "grid", key: "Alt+F7", act: func(*Config) { jlxAdjustBegin(w, false) }},
+		jlxMenuItem{label: "Resize", icon: "fullscreen", key: "Alt+F8", act: func(*Config) { jlxAdjustBegin(w, true) }},
+		jlxMenuItem{label: "Minimize", icon: "minus", key: "Alt+F9", act: func(*Config) { jlxWinMinimize(w) }},
+		jlxMenuItem{label: "Snap left", icon: "back", key: "Super+←", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceLeft) }},
+		jlxMenuItem{label: "Snap right", icon: "forward", key: "Super+→", act: func(*Config) { jlxWinSetPlace(w, jlxPlaceRight) }},
 		jlxMenuItem{label: "Move to next workspace", icon: "monitor", act: func(*Config) { jlxWinMoveWorkspace(w) }},
 	)
 	if w.kind == jlxWinView {
 		items = append(items, jlxMenuItem{label: "Full screen", icon: "tv", act: func(c *Config) { jlxViewFullScreen(c) }})
 	}
-	items = append(items, jlxMenuItem{label: "Close", icon: "close", act: func(c *Config) { jlxWinClose(w, c) }})
+	items = append(items, jlxMenuItem{label: "Close", icon: "close", key: "Alt+F4", act: func(c *Config) { jlxWinClose(w, c) }})
 	jlxMenuOpen(w.title, x, y, items)
 }
 
@@ -1308,7 +1311,11 @@ func jlxDrawMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 		} else {
 			tw = jlxTextWidth(config, "body", item.label)
 		}
-		if need := tw + m.icon + m.gap + 4*m.pad; need > width {
+		need := tw + m.icon + m.gap + 4*m.pad
+		if item.key != "" {
+			need += jlxTextWidthRaw(config, "caption", item.key) + 2*m.gap
+		}
+		if need > width {
 			width = need
 		}
 	}
@@ -1343,6 +1350,12 @@ func jlxDrawMenu(r *sdl.Renderer, config *Config, L jlxPalette) {
 		iconDraw(r, item.icon, sdl.Rect{X: rect.X + m.pad, Y: rect.Y + (rect.H-m.icon)/2, W: m.icon, H: m.icon}, L.muted)
 		textX := rect.X + m.pad + m.icon + m.gap
 		room := rect.X + rect.W - m.pad - textX
+		if item.key != "" {
+			kw := jlxTextWidthRaw(config, "caption", item.key)
+			kx := rect.X + rect.W - m.pad - kw
+			jlxTextRaw(r, config, "caption", item.key, L.muted, kx, jlxMidY(rect.Y, rect.H, "caption"))
+			room -= kw + 2*m.gap
+		}
 		if item.raw {
 			jlxTextRaw(r, config, "body", jlxTruncateRaw(config, "body", item.label, room), L.ink, textX, jlxMidY(rect.Y, rect.H, "body"))
 		} else {

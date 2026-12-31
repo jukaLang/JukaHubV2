@@ -73,3 +73,5 @@ logs/
 .daily_evolve_done
 ROADMAP_LOG.md
 scripts/daily-evolve.ps1
+mockups/com.whatsapp.apk
+mockups/com.discord.apk

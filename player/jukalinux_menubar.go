@@ -62,12 +62,12 @@ func jlxOpenGlobalMenu(x, y int32) {
 		return
 	}
 	items := []jlxMenuItem{
-		{label: "Control Center", icon: "settings", act: func(*Config) { jlxControlCenterOpen() }},
+		{label: "Control Center", icon: "settings", key: "Super+Shift+C", act: func(*Config) { jlxControlCenterOpen() }},
 		{label: "Wallpaper gallery", icon: "image", act: func(c *Config) { jlxOpenWallpapers(c) }},
 		{label: "Next wallpaper", icon: "image", act: func(*Config) { jlxWallpaperCycle() }},
-		{label: "Notifications", icon: "bell", act: func(*Config) { jlxNotifyPanelOpen() }},
-		{label: "Mission Control", icon: "grid", act: func(*Config) { jlxTaskViewOpen() }},
-		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
+		{label: "Notifications", icon: "bell", key: "Super+N", act: func(*Config) { jlxNotifyPanelOpen() }},
+		{label: "Mission Control", icon: "grid", key: "Super+Tab", act: func(*Config) { jlxTaskViewOpen() }},
+		{label: "Show desktop", icon: "grid", key: "Super+D", act: func(*Config) { jlxShowDesktop() }},
 		{label: "Settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
 		{label: "Help", icon: "help", act: func(c *Config) { jlxOpenHelp(c) }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},
