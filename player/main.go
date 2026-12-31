@@ -581,6 +581,8 @@ func main() {
 	// actually set are written, and it runs off the startup path because the
 	// mixer probe may need to wait on a daemon.
 	go qsApplyPersistedSystemState()
+	// Put the saved microphone mute back on the codec (mic_mute.go).
+	micMuteRestoreAtStart(config)
 	// Restore the audio-reactive LEDs if the user left them on. SetLEDSync is a
 	// no-op on a device with no addressable LED, and logs why.
 	StartLEDSyncIfEnabled(config)
@@ -1319,6 +1321,8 @@ func main() {
 			// A game with no cover gets a picture of itself 2 minutes in
 			// (playshot_cover.go).
 			playShotTick(config)
+			// The game's control chart over its first frames (game_hints_overlay.go).
+			gameHintsParkedTick(config)
 			// "Hey Juka" in a game opens the same overlay (wakeword.go).
 			hjTick(config, true)
 			// The power key's main-loop half; no Exit card over a game.
@@ -4442,6 +4446,7 @@ func main() {
 		// repaint of a scene the user had already left).
 		videoSyncPlaybackEnd()
 		// 3D anaglyph: capture this frame to a texture when enabled.
+		screenFlipBegin(renderer, config)
 		anaglyphBegin(renderer, config)
 		// Frame textures a stopped video left behind are destroyed here, on the
 		// render thread (videoplayer.go).
@@ -5087,6 +5092,7 @@ func main() {
 			continue
 		}
 		anaglyphEnd(renderer, config)
+		screenFlipEnd(renderer, config)
 		renderer.Present()
 		panelPaintEnd()
 		// Measured after Present, so the idle delay at the end of the loop is

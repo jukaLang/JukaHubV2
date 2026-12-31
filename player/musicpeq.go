@@ -13,6 +13,7 @@ package main
 // samples.
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
@@ -390,16 +391,38 @@ func musicPEQGainsEqual(a, b [musicPEQBands]float64) bool {
 	return true
 }
 
+// formatCustomValue turns one custom config value into its string form.
+// Config values are almost always a JSON string or bool; fmt.Sprintf("%v") on
+// one boxes and reflects on every call (and every frame of the menu).
+func formatCustomValue(v interface{}) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case bool:
+		return boolString(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case json.Number:
+		return x.String()
+	}
+	return fmt.Sprintf("%v", v)
+}
+
 // customStringValue is customString without the case-insensitive fallbacks a
 // player setting does not need.
 func customStringValue(m map[string]interface{}, key string) string {
 	if m == nil {
 		return ""
 	}
-	if v, ok := m[key]; ok {
-		return fmt.Sprintf("%v", v)
+	v, ok := m[key]
+	if !ok {
+		return ""
 	}
-	return ""
+	return formatCustomValue(v)
 }
 
 // customBool reads a bool that may have been stored as JSON true/false or as

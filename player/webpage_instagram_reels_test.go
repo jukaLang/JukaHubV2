@@ -9,8 +9,11 @@ import (
 func TestWebInstagramReelsCardLayout(t *testing.T) {
 	css := webReaderCleanCSS("https://www.instagram.com/reels/")
 	// Video fills the card.
-	if !strings.Contains(css, "div.xilefcg video{width:100% !important;height:100% !important;object-fit:cover !important}") {
-		t.Errorf("reels video does not fill the card: %s", css)
+	if !strings.Contains(css, "div.xilefcg video{width:100% !important;height:420px !important;object-fit:cover !important}") {
+		t.Errorf("reels video does not fill the 420px card: %s", css)
+	}
+	if !strings.Contains(css, "div[style*=\"transform-origin: top\"] video{width:100% !important;height:420px !important;object-fit:cover !important}") {
+		t.Errorf("generic Reels card video does not fill the 420px card: %s", css)
 	}
 	// The card container is transparent so no dark strip paints behind the video.
 	cardRule := "div.xilefcg div[style*=\"transform-origin: top\"]{"

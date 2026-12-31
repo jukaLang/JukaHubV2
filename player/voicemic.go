@@ -255,6 +255,9 @@ func micOpenShared() (*micStream, error) { return micOpenStream(micRate, false) 
 // micOpenStream opens a capture device at rate (the usual 16 kHz for a stream
 // opened without one); live asks for a call's short buffers.
 func micOpenStream(rate int, live bool) (*micStream, error) {
+	if micMuteEnabled(appConfig) {
+		return nil, errMicMuted
+	}
 	micPrepareMixer()
 	cands := micCandidates()
 	if rate <= 0 {
@@ -1072,6 +1075,11 @@ func init() {
 // a run (see the file comment). Linux only; quiet without amixer.
 func micPrepareMixer() {
 	if runtime.GOOS != "linux" {
+		return
+	}
+	// The player muted the microphone on purpose (mic_mute.go): do not turn
+	// its capture switches back on behind the mute.
+	if micMuteEnabled(appConfig) {
 		return
 	}
 	micMixer.mu.Lock()

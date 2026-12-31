@@ -334,10 +334,16 @@ A JSON file the app writes is a store, and a store holds work the user cannot
 get back. Both halves of the rule are in `config_health.go`:
 
 - **Write with `AtomicWrite`.** It writes a temp file in the same directory,
-  `fsync`s it, renames it into place and keeps the previous content as
-  `<file>.bak`. A `os.WriteFile` of a document truncates first, so a card pulled
-  mid-save leaves half a file — and a temp-then-rename without the `fsync` can
-  leave a zero-length file after a power cut even though the rename landed.
+  renames it into place and keeps the previous content as `<file>.bak` (a
+  hardlink in fast mode, a copy when the card has no hardlinks). A
+  `os.WriteFile` of a document truncates first, so a card pulled mid-save leaves
+  half a file. Per-save `fsync`s were removed because three of them on a slow
+  card cost tens of milliseconds to seconds per store write; `bootSyncFilesystems`
+  syncs everything once at teardown instead. Set `JUKAHUB_SYNC_STORES=1` to
+  restore per-write fsyncs.
+- **Encode with `marshalStoreJSON`.** Compact JSON with one trailing newline
+  instead of `json.MarshalIndent`: faster to encode and roughly half the bytes
+  to write on a slow card, still readable by every store loader.
 - **Read with `readJSONWithBackup`.** It tries the live file, then the `.bak`,
   logs the recovery, and logs the unrecoverable case instead of returning an
   empty store silently. A *missing* file stays a first run (`os.IsNotExist`),

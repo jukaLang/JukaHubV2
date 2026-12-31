@@ -7,9 +7,10 @@ package main
 import "syscall"
 
 // bootSyncFilesystems asks the kernel to write every dirty buffer to its
-// device. The stores the user cannot regenerate are already written with an
-// fsync (AtomicWrite), but the cache database, logs and the rest are not, and
-// the stock launcher may power the handheld off moments after JukaHub exits.
+// device. State stores are written with atomic temp-file + rename without a
+// per-save fsync (JUKAHUB_SYNC_STORES=1 restores fsync-every-write); this
+// single sync at teardown flushes them along with the cache database, logs and
+// the rest before the stock launcher powers the handheld off.
 // It reports whether there was anything to do on this platform.
 func bootSyncFilesystems() bool {
 	syscall.Sync()

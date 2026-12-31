@@ -180,6 +180,72 @@ func gmItems(config *Config) []gmItem {
 	return gmEntriesFilter(config, append(items, gmCloseBg, gmSleep, gmQuit))
 }
 
+// gmCache holds the menu's row list and its labels for a short stretch while
+// the menu is up. gmItems asks ~20 availability helpers — some read /proc,
+// files or the config map — and gmLabel reads settings, the battery and files
+// for rows like Music, Video and Stopwatch. Both ran on every draw frame (60x
+// a second) and again on every press, while the game behind them is stopped.
+// A short TTL plus an invalidate on every press keeps live rows (music,
+// recording, stopwatch, fast forward) current without repeating that work.
+const gmCacheEvery = 150 * time.Millisecond
+
+var gmCache struct {
+	openedAt time.Time
+	at       time.Time
+	items    []gmItem
+	labels   map[gmItem][2]string
+	hotkeys  string
+	hotSet   bool
+	hotAt    time.Time
+}
+
+func gmCacheInvalidate() {
+	gmCache.at = time.Time{}
+	gmCache.labels = nil
+	gmCache.hotSet = false
+	gmCache.hotkeys = ""
+}
+
+func gmCachedItems(config *Config) []gmItem {
+	now := time.Now()
+	if gmCache.items != nil && gmCache.openedAt == gaOverlay.openedAt &&
+		!gmCache.at.IsZero() && now.Sub(gmCache.at) < gmCacheEvery {
+		return gmCache.items
+	}
+	gmCache.openedAt = gaOverlay.openedAt
+	gmCache.at = now
+	gmCache.labels = nil
+	gmCache.items = gmItems(config)
+	return gmCache.items
+}
+
+// gmCachedHotkeys is the game hotkeys line (gameHotkeysMenuHint) cached for
+// the same span as the row words: the paused game does not change hotkeys
+// while the menu is up, so the per-frame config scans are skipped.
+func gmCachedHotkeys(config *Config) string {
+	if gmCache.hotSet && gmCache.openedAt == gaOverlay.openedAt &&
+		!gmCache.hotAt.IsZero() && time.Now().Sub(gmCache.hotAt) < gmCacheEvery {
+		return gmCache.hotkeys
+	}
+	gmCache.hotSet = true
+	gmCache.openedAt = gaOverlay.openedAt
+	gmCache.hotAt = time.Now()
+	gmCache.hotkeys = gameHotkeysMenuHint(config)
+	return gmCache.hotkeys
+}
+
+func gmCachedLabel(it gmItem) (string, string) {
+	if gmCache.labels == nil {
+		gmCache.labels = make(map[gmItem][2]string, 24)
+	}
+	if v, ok := gmCache.labels[it]; ok {
+		return v[0], v[1]
+	}
+	l, s := gmLabel(it)
+	gmCache.labels[it] = [2]string{l, s}
+	return l, s
+}
+
 // gmLabel is a row's words: its label and the smaller line under it.
 func gmLabel(it gmItem) (string, string) {
 	switch it {
@@ -262,6 +328,7 @@ func gmShowMenu() {
 
 // gmPress acts on one press while the menu is up.
 func gmPress(config *Config, b gaButton) {
+	gmCacheInvalidate()
 	if gmPick.open {
 		gmPickPress(b)
 		return
@@ -303,7 +370,7 @@ func gmPress(config *Config, b gaButton) {
 		}
 		return
 	}
-	items := gmItems(config)
+	items := gmCachedItems(config)
 	if gaOverlay.sel >= len(items) {
 		gaOverlay.sel = len(items) - 1
 	}
@@ -611,7 +678,7 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		gmVideoPickDraw(renderer, config, fonts)
 		return
 	}
-	items := gmItems(config)
+	items := gmCachedItems(config)
 	if gaOverlay.sel >= len(items) {
 		gaOverlay.sel = len(items) - 1
 	}
@@ -635,7 +702,7 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		}
 	}
 	// The game's one-button hotkeys, on a line of their own (gamehotkeys.go).
-	hotkeys := gameHotkeysMenuHint(config)
+	hotkeys := gmCachedHotkeys(config)
 
 	w := screenWidth * 42 / 100
 	if minW := scaleX(420, screenWidth); w < minW {
@@ -647,13 +714,13 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	inner := w - 2*pad
 	title = ellipsize(fonts.body, title, inner)
 
-	// Each row's words are read once per frame: gmLabel reads settings,
-	// files (Music, Video, Stopwatch) and the battery, and asking in both the
-	// height pass and the draw pass doubled that work on every scroll step.
+	// Each row's words are cached for gmCacheEvery (and refreshed on every
+	// press): gmLabel reads settings, files (Music, Video, Stopwatch) and the
+	// battery, which used to run for every row on every frame.
 	labels := make([]string, len(items))
 	subsText := make([]string, len(items))
 	for i, it := range items {
-		labels[i], subsText[i] = gmLabel(it)
+		labels[i], subsText[i] = gmCachedLabel(it)
 	}
 	subs := true
 	rowH := func(i int) int32 {

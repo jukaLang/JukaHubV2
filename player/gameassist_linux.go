@@ -1232,11 +1232,32 @@ func gaPausedPath() string {
 	return filepath.Join(os.TempDir(), "jukahub-gameassist-paused.json")
 }
 
+// gaPausedNoteGen guards the async crash-recovery note: a note written after
+// the overlay has closed would leave the next start a stale paused list.
+var (
+	gaPausedNoteGen atomic.Uint64
+	gaPausedNoteMu  sync.Mutex
+)
+
 // gaPausedNote writes down the processes about to be paused: each child and,
 // for one that leads its own group, every process in the group — a stock
 // launch.sh that started RetroArch and returned is gone already while
-// RetroArch, in its group, is what is paused.
+// RetroArch, in its group, is what is paused. It enumerates /proc and writes a
+// file, so it runs on a goroutine: opening the menu over a slow SD card must
+// not wait for a full /proc scan before the game is even stopped.
 func gaPausedNote(cmds []*exec.Cmd) {
+	gen := gaPausedNoteGen.Add(1)
+	snapshot := append([]*exec.Cmd(nil), cmds...)
+	go func() {
+		gaPausedNoteMu.Lock()
+		defer gaPausedNoteMu.Unlock()
+		if gaPausedNoteGen.Load() == gen {
+			gaPausedNoteNow(snapshot)
+		}
+	}()
+}
+
+func gaPausedNoteNow(cmds []*exec.Cmd) {
 	pids := map[int]bool{}
 	for _, cmd := range cmds {
 		if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 1 {
@@ -1288,6 +1309,9 @@ func gaGroupMembers(pgid int) []int {
 
 // gaPausedClear forgets them: the game runs again.
 func gaPausedClear() {
+	gaPausedNoteGen.Add(1)
+	gaPausedNoteMu.Lock()
+	defer gaPausedNoteMu.Unlock()
 	if err := os.Remove(gaPausedPath()); err != nil && !os.IsNotExist(err) {
 		logDebug("gameassist", "could not remove %s: %v", gaPausedPath(), err)
 	}

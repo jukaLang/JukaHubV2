@@ -437,7 +437,7 @@ func jlandRelaySubmit(text string) {
 
 // jlandToggleChatFeed shows or hides the always-on chat feed (hold L2).
 func jlandToggleChatFeed() {
-	if !jlandNet.active() {
+	if !jlandNet.active() && !jlandCloudSharedActive() {
 		return
 	}
 	jlandUI.chatHidden = !jlandUI.chatHidden
@@ -1196,8 +1196,12 @@ func jlandDrawSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 	chat := jlandUI.sheet == jlandSheetChat
 
 	// The chat sheet shows the conversation above its rows; the session sheet
-	// has no list.
+	// has no list. The chat sheet reads the full log, so the shared world's
+	// chat shows there too even without a session.
 	feed := jlandNet.feedLines()
+	if chat {
+		feed = jlandChatLogLines()
+	}
 	lines := 0
 	if chat {
 		lines = min(len(feed), 5)

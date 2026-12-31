@@ -45,7 +45,7 @@ func jlandOverlayClean(s string) string {
 // jlandChatOverlayLines is the newest messages, oldest first. The chat is read
 // at most every jlandOverlayRefresh, not every frame.
 func jlandChatOverlayLines(now uint64) []jlandChatLine {
-	sig := fmt.Sprint(jlandNet.active(), len(jlandNet.chat))
+	sig := fmt.Sprint(jlandNet.active(), len(jlandNet.chat), jlandCloudChatCount())
 	if jlandUI.overlayAt != 0 && sig == jlandUI.overlaySig && now-jlandUI.overlayAt < jlandOverlayRefresh {
 		return jlandUI.overlayLines
 	}

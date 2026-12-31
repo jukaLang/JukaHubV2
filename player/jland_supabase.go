@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -90,6 +91,7 @@ func jlandSupabaseConnect() {
 		jlandSupabaseEnabled.Store(true)
 		logInfo("jukaland", "supabase connected")
 		jlandSupabaseEnsureWorld(world.ID, world.W, world.H)
+		jlandCloudFlushPending()
 		jlandCloudFetchShared(world, true)
 	}()
 }
@@ -104,31 +106,44 @@ func jlandSupabasePost(path string, body any, prefer string) {
 	if !jlandSupabaseEnabled.Load() {
 		return
 	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
 	go func() {
-		if !jlandSupabaseEnabled.Load() {
+		client := &http.Client{Timeout: 6 * time.Second}
+		// Every upsert is merge-duplicates, so a retry after a network drop or
+		// a server error cannot double-apply a change.
+		for attempt := 0; attempt < 3; attempt++ {
+			if !jlandSupabaseEnabled.Load() {
+				return
+			}
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt*attempt) * 300 * time.Millisecond)
+			}
+			req, err := http.NewRequest("POST", jlandSupabaseBase+path, bytes.NewReader(b))
+			if err != nil {
+				return
+			}
+			jlandSupabaseHeaders(req)
+			if prefer != "" {
+				req.Header.Set("Prefer", prefer)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				logWarn("jukaland", "supabase post %s failed: %v", path, err)
+				continue
+			}
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode >= 500 {
+				logWarn("jukaland", "supabase post %s status %d", path, resp.StatusCode)
+				continue
+			}
+			if resp.StatusCode >= 400 {
+				logWarn("jukaland", "supabase post %s status %d", path, resp.StatusCode)
+			}
 			return
-		}
-		b, err := json.Marshal(body)
-		if err != nil {
-			return
-		}
-		req, err := http.NewRequest("POST", jlandSupabaseBase+path, bytes.NewReader(b))
-		if err != nil {
-			return
-		}
-		jlandSupabaseHeaders(req)
-		if prefer != "" {
-			req.Header.Set("Prefer", prefer)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			logWarn("jukaland", "supabase post %s failed: %v", path, err)
-			return
-		}
-		defer resp.Body.Close()
-		io.Copy(io.Discard, resp.Body)
-		if resp.StatusCode >= 400 {
-			logWarn("jukaland", "supabase post %s status %d", path, resp.StatusCode)
 		}
 	}()
 }
@@ -169,16 +184,91 @@ func jlandSupabaseEnsureWorld(seed int64, w, h int) {
 
 func jlandSupabaseSaveTile(seed int64, x, y int, tile jlandTile) {
 	if !jlandSupabaseEnabled.Load() {
+		jlandCloudQueueTile(seed, x, y, tile)
 		return
 	}
 	// The same on_conflict the world upsert needs: a tile saved twice is an
-	// update, not a conflict (JH-CW33PZ).
+	// update, not a conflict (JH-CW33PZ). updated_at goes with the row so a
+	// cell edited a second time reads as newer than the cursor other devices
+	// poll with; the server's trigger sets it from the server clock when that
+	// is installed.
 	jlandSupabasePost("/rest/v1/jukaland_blocks?on_conflict=world_id,x,y", map[string]any{
-		"world_id": seed,
-		"x":        x,
-		"y":        y,
-		"tile":     int(tile),
+		"world_id":   seed,
+		"x":          x,
+		"y":          y,
+		"tile":       int(tile),
+		"updated_at": time.Now().UTC().Format(time.RFC3339Nano),
 	}, "resolution=merge-duplicates,return=minimal")
+}
+
+// jlandPendingTile is one cell edited while the community service could not
+// be reached.
+type jlandPendingTile struct {
+	World int64
+	X, Y  int
+}
+
+// jlandCloudPendingLimit is how many offline edits are kept: the oldest are
+// dropped first, so a long offline session keeps its newest builds.
+const jlandCloudPendingLimit = 4096
+
+// jlandCloudPending holds block edits made offline in the shared world. The
+// connect worker uploads them once the service is back, so a short drop does
+// not leave this device's builds out of everyone else's world. order records
+// when each cell first went into the queue, oldest first, for eviction.
+var jlandCloudPending struct {
+	mu    sync.Mutex
+	tiles map[jlandPendingTile]jlandTile
+	order []jlandPendingTile
+}
+
+// jlandCloudQueueTile keeps an offline edit when it belongs to the shared
+// world. A local world's edits are not uploaded.
+func jlandCloudQueueTile(seed int64, x, y int, tile jlandTile) {
+	jlandCloudSync.mu.Lock()
+	shared := jlandCloudSync.haveWorld && jlandCloudSync.world.ID == seed
+	jlandCloudSync.mu.Unlock()
+	if !shared {
+		return
+	}
+	key := jlandPendingTile{World: seed, X: x, Y: y}
+	jlandCloudPending.mu.Lock()
+	if jlandCloudPending.tiles == nil {
+		jlandCloudPending.tiles = make(map[jlandPendingTile]jlandTile)
+	}
+	if _, seen := jlandCloudPending.tiles[key]; seen {
+		// The cell is already queued: keep its place and store the newer value.
+		jlandCloudPending.tiles[key] = tile
+		jlandCloudPending.mu.Unlock()
+		return
+	}
+	// Full: drop the oldest edits one by one until there is room.
+	for len(jlandCloudPending.order) >= jlandCloudPendingLimit {
+		oldest := jlandCloudPending.order[0]
+		jlandCloudPending.order = jlandCloudPending.order[1:]
+		delete(jlandCloudPending.tiles, oldest)
+	}
+	jlandCloudPending.tiles[key] = tile
+	jlandCloudPending.order = append(jlandCloudPending.order, key)
+	jlandCloudPending.mu.Unlock()
+}
+
+// jlandCloudFlushPending uploads the edits queued while offline.
+func jlandCloudFlushPending() {
+	jlandCloudPending.mu.Lock()
+	tiles := jlandCloudPending.tiles
+	jlandCloudPending.tiles = nil
+	jlandCloudPending.order = nil
+	jlandCloudPending.mu.Unlock()
+	for k, t := range tiles {
+		jlandSupabasePost("/rest/v1/jukaland_blocks?on_conflict=world_id,x,y", map[string]any{
+			"world_id":   k.World,
+			"x":          k.X,
+			"y":          k.Y,
+			"tile":       int(t),
+			"updated_at": time.Now().UTC().Format(time.RFC3339Nano),
+		}, "resolution=merge-duplicates,return=minimal")
+	}
 }
 
 func jlandSupabaseUpsertPlayer(seed int64, name string, x, y float64, facing int) {
@@ -354,11 +444,13 @@ func jlandCloudPlayers() []jlandNetPlayer {
 }
 
 // jlandCloudClear forgets the community players for the world being left, so
-// switching worlds never leaves a ghost from the old one behind.
+// switching worlds never leaves a ghost from the old one behind. The shared
+// world's chat is read again when the world is opened again.
 func jlandCloudClear() {
 	jlandCloudRoster.mu.Lock()
 	jlandCloudRoster.players = nil
 	jlandCloudRoster.mu.Unlock()
+	jlandCloudChatClear()
 }
 
 // jlandPresenceName is the name this device is known by in the community
@@ -389,6 +481,8 @@ func jlandCloudSyncSelf(config *Config, g *jlandGame) {
 	}
 	jlandSupabaseUpsertPlayer(g.Seed, name, g.P.X, g.P.Y, g.P.Facing)
 	jlandSupabaseFetchPlayers(g.Seed, name, g.World.W, g.World.H)
+	jlandCloudChatBubbleTick()
+	jlandCloudFetchChat(g.Seed)
 }
 
 // jlandCloudRemoveSelf takes this player out of the community presence table
@@ -478,7 +572,10 @@ func jlandCloudFetchShared(world jlandCloudWorld, full bool) {
 			q.Set("limit", "1000")
 			q.Set("offset", strconv.Itoa(page*1000))
 			if !filter.IsZero() {
-				q.Set("updated_at", "gt."+filter.UTC().Format(time.RFC3339Nano))
+				// gte, not gt: a row written in the same tick as the cursor
+				// would otherwise be skipped forever. Re-reading the boundary
+				// row is harmless because applying a tile twice is a no-op.
+				q.Set("updated_at", "gte."+filter.UTC().Format(time.RFC3339Nano))
 			}
 			req, err := http.NewRequest(http.MethodGet, jlandSupabaseBase+"/rest/v1/jukaland_blocks?"+q.Encode(), nil)
 			if err != nil {
@@ -737,4 +834,269 @@ func jlandCloudApply(g *jlandGame, config *Config) *jlandGame {
 		g.dirty = true
 	}
 	return g
+}
+
+// ── Shared-world chat ─────────────────────────────────────────────────────
+//
+// The shared world also has one conversation, kept in jukaland_chat under the
+// world id. Someone standing in the shared world without a session can still
+// talk to everyone else in it: their line goes to the table and every device
+// in the world reads it back with the blocks and players.
+
+const (
+	jlandCloudChatMax   = 120
+	jlandCloudChatFirst = 20
+	jlandCloudChatPoll  = 100
+)
+
+// jlandCloudChatMsg is one message in the shared world's chat. A line this
+// device just sent has ID 0 until the poll replaces it with the stored copy.
+type jlandCloudChatMsg struct {
+	ID   int64
+	Name string
+	Text string
+	At   time.Time
+}
+
+// jlandCloudChat is the shared world's chat as last read from jukaland_chat.
+// A worker fills it; the main thread reads a copy.
+var jlandCloudChat struct {
+	mu         sync.Mutex
+	world      int64
+	lines      []jlandCloudChatMsg
+	cursor     int64
+	haveCursor bool
+	fetching   bool
+	bubbled    int64
+}
+
+// jlandCloudWorldID is the id of the shared world this device is in, or 0.
+func jlandCloudWorldID() int64 {
+	jlandCloudSync.mu.Lock()
+	defer jlandCloudSync.mu.Unlock()
+	if !jlandCloudSync.haveWorld {
+		return 0
+	}
+	return jlandCloudSync.world.ID
+}
+
+// jlandCloudChatClear forgets the shared world's chat for the world being left.
+func jlandCloudChatClear() {
+	jlandCloudChat.mu.Lock()
+	jlandCloudChat.world = 0
+	jlandCloudChat.lines = nil
+	jlandCloudChat.cursor = 0
+	jlandCloudChat.haveCursor = false
+	jlandCloudChat.bubbled = 0
+	jlandCloudChat.mu.Unlock()
+}
+
+// jlandCloudChatLines is a copy of the shared world's chat, oldest first.
+func jlandCloudChatLines() []jlandCloudChatMsg {
+	jlandCloudChat.mu.Lock()
+	defer jlandCloudChat.mu.Unlock()
+	if len(jlandCloudChat.lines) == 0 {
+		return nil
+	}
+	return append([]jlandCloudChatMsg(nil), jlandCloudChat.lines...)
+}
+
+// jlandCloudChatCount is how many lines the shared world's chat holds.
+func jlandCloudChatCount() int {
+	jlandCloudChat.mu.Lock()
+	defer jlandCloudChat.mu.Unlock()
+	return len(jlandCloudChat.lines)
+}
+
+// jlandCloudFetchChat reads the shared world's chat. The first read takes the
+// newest lines so a player lands in the recent conversation; later reads take
+// only rows newer than the last id seen.
+func jlandCloudFetchChat(world int64) {
+	if !jlandSupabaseEnabled.Load() || world == 0 {
+		return
+	}
+	jlandCloudChat.mu.Lock()
+	if jlandCloudChat.fetching {
+		jlandCloudChat.mu.Unlock()
+		return
+	}
+	if jlandCloudChat.world != world {
+		jlandCloudChat.world = world
+		jlandCloudChat.lines = nil
+		jlandCloudChat.cursor = 0
+		jlandCloudChat.haveCursor = false
+		jlandCloudChat.bubbled = 0
+	}
+	first := !jlandCloudChat.haveCursor
+	cursor := jlandCloudChat.cursor
+	jlandCloudChat.fetching = true
+	jlandCloudChat.mu.Unlock()
+
+	go func() {
+		defer func() {
+			jlandCloudChat.mu.Lock()
+			jlandCloudChat.fetching = false
+			jlandCloudChat.mu.Unlock()
+		}()
+		if !jlandSupabaseEnabled.Load() {
+			return
+		}
+		q := url.Values{}
+		q.Set("world_id", "eq."+strconv.FormatInt(world, 10))
+		q.Set("select", "id,name,text,created_at")
+		if first {
+			q.Set("order", "id.desc")
+			q.Set("limit", strconv.Itoa(jlandCloudChatFirst))
+		} else {
+			q.Set("id", "gt."+strconv.FormatInt(cursor, 10))
+			q.Set("order", "id.asc")
+			q.Set("limit", strconv.Itoa(jlandCloudChatPoll))
+		}
+		req, err := http.NewRequest(http.MethodGet, jlandSupabaseBase+"/rest/v1/jukaland_chat?"+q.Encode(), nil)
+		if err != nil {
+			return
+		}
+		jlandSupabaseHeaders(req)
+		resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return
+		}
+		var rows []struct {
+			ID        int64  `json:"id"`
+			Name      string `json:"name"`
+			Text      string `json:"text"`
+			CreatedAt string `json:"created_at"`
+		}
+		if err := json.Unmarshal(data, &rows); err != nil {
+			return
+		}
+		incoming := make([]jlandCloudChatMsg, 0, len(rows))
+		for _, r := range rows {
+			name := partyCleanLabel(strings.Join(strings.Fields(r.Name), " "), jlandChatNameLimit)
+			text := partyCleanLabel(strings.Join(strings.Fields(r.Text), " "), jlandNetChatLimit)
+			if name == "" || text == "" {
+				continue
+			}
+			at := time.Now()
+			if r.CreatedAt != "" {
+				if t, err := time.Parse(time.RFC3339Nano, r.CreatedAt); err == nil {
+					at = t
+				}
+			}
+			incoming = append(incoming, jlandCloudChatMsg{ID: r.ID, Name: name, Text: text, At: at})
+		}
+		if first {
+			// The query came newest first; the feed reads oldest first.
+			for i, j := 0, len(incoming)-1; i < j; i, j = i+1, j-1 {
+				incoming[i], incoming[j] = incoming[j], incoming[i]
+			}
+		}
+		jlandCloudChat.mu.Lock()
+		if jlandCloudChat.world == world {
+			lines := jlandCloudChat.lines
+			for _, m := range incoming {
+				replaced := false
+				// A line this device just sent is already on screen; the
+				// stored copy takes its place instead of repeating it.
+				for i := len(lines) - 1; i >= 0 && i >= len(lines)-8; i-- {
+					p := lines[i]
+					if p.ID != 0 || p.Name != m.Name || p.Text != m.Text {
+						continue
+					}
+					d := p.At.Sub(m.At)
+					if d < 0 {
+						d = -d
+					}
+					if d < 20*time.Second {
+						lines[i] = m
+						replaced = true
+						break
+					}
+				}
+				if replaced || m.ID <= jlandCloudChat.cursor {
+					continue
+				}
+				lines = append(lines, m)
+			}
+			if len(lines) > jlandCloudChatMax {
+				lines = append([]jlandCloudChatMsg(nil), lines[len(lines)-jlandCloudChatMax:]...)
+			}
+			jlandCloudChat.lines = lines
+			for _, m := range incoming {
+				if m.ID > jlandCloudChat.cursor {
+					jlandCloudChat.cursor = m.ID
+				}
+			}
+			jlandCloudChat.haveCursor = true
+		}
+		jlandCloudChat.mu.Unlock()
+	}()
+}
+
+// jlandCloudSay sends a line to the shared world's chat. The line shows at
+// once and the poll folds in the stored copy, so the sender never waits on the
+// network to see what they said. Main thread.
+func jlandCloudSay(text string) error {
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if text == "" {
+		return errors.New("type a message first")
+	}
+	if !jlandSupabaseEnabled.Load() {
+		return errors.New("the shared world is not connected")
+	}
+	world := jlandCloudWorldID()
+	name := jlandPresenceName(appConfig)
+	if world == 0 || name == "" {
+		return errors.New("the shared world is not connected")
+	}
+	jlandCloudChat.mu.Lock()
+	if jlandCloudChat.world != world {
+		jlandCloudChat.world = world
+		jlandCloudChat.lines = nil
+		jlandCloudChat.cursor = 0
+		jlandCloudChat.haveCursor = false
+		jlandCloudChat.bubbled = 0
+	}
+	jlandCloudChat.lines = append(jlandCloudChat.lines, jlandCloudChatMsg{Name: name, Text: text, At: time.Now()})
+	if len(jlandCloudChat.lines) > jlandCloudChatMax {
+		jlandCloudChat.lines = append([]jlandCloudChatMsg(nil), jlandCloudChat.lines[len(jlandCloudChat.lines)-jlandCloudChatMax:]...)
+	}
+	jlandCloudChat.mu.Unlock()
+	jlandSupabasePost("/rest/v1/jukaland_chat", map[string]any{
+		"world_id": world,
+		"name":     name,
+		"text":     text,
+	}, "return=minimal")
+	return nil
+}
+
+// jlandCloudChatBubbleTick puts a bubble above each character who said
+// something new in the shared world's chat. Main thread.
+func jlandCloudChatBubbleTick() {
+	if !jlandCloudSharedActive() {
+		return
+	}
+	own := strings.ToLower(strings.TrimSpace(jlandPresenceName(appConfig)))
+	jlandCloudChat.mu.Lock()
+	var fresh []jlandCloudChatMsg
+	for _, m := range jlandCloudChat.lines {
+		if m.ID > jlandCloudChat.bubbled {
+			fresh = append(fresh, m)
+			if m.ID > jlandCloudChat.bubbled {
+				jlandCloudChat.bubbled = m.ID
+			}
+		}
+	}
+	jlandCloudChat.mu.Unlock()
+	for _, m := range fresh {
+		if m.ID == 0 || (own != "" && strings.ToLower(m.Name) == own) {
+			continue
+		}
+		jlandNetShowBubble("", m.Name, m.Text)
+	}
 }

@@ -151,6 +151,10 @@ var gmManUI struct {
 	scroll   int
 	page     int // lines the last draw fitted
 	total    int // lines of the part on screen
+	// hints: the launch chart opened by game_hints_overlay.go; any button
+	// closes the overlay and autoCloseAt ends it by itself.
+	hints       bool
+	autoCloseAt time.Time
 }
 
 // gmManualActive reports the page open over the menu of this opening of the
@@ -159,6 +163,8 @@ func gmManualActive() bool {
 	if gmManUI.open && (!gaOverlay.active || !gmManUI.openedAt.Equal(gaOverlay.openedAt)) {
 		gmManUI.open = false
 		gmManUI.parts = nil
+		gmManUI.hints = false
+		gmManUI.autoCloseAt = time.Time{}
 	}
 	return gmManUI.open
 }
@@ -260,6 +266,14 @@ func gmManPlainMarkdown(text string) string {
 // gmManualPress acts on one press while the page is up.
 func gmManualPress(b gaButton) {
 	ui := &gmManUI
+	if ui.hints {
+		// The launch control chart: any press gives the game back at once.
+		PlayBackSound()
+		ui.open, ui.parts, ui.hints = false, nil, false
+		ui.autoCloseAt = time.Time{}
+		gaClose("the player closed the control hints", true)
+		return
+	}
 	n := len(ui.parts)
 	if n == 0 {
 		ui.open = false
@@ -338,7 +352,9 @@ func gmManualDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 
 	part := &ui.parts[ui.part]
 	kicker := "MANUAL"
-	if len(ui.parts) > 1 {
+	if ui.hints {
+		kicker = "CONTROLS"
+	} else if len(ui.parts) > 1 {
 		kicker += " · " + strconv.Itoa(ui.part+1) + " OF " + strconv.Itoa(len(ui.parts))
 	}
 	title := gaOverlay.title
@@ -354,7 +370,9 @@ func gmManualDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 	y += fonts.smallH + pad
 
 	hint := "D-pad scroll · " + orbKeyName("A") + " next page · " + orbKeyName("B") + " menu"
-	if len(ui.parts) > 1 {
+	if ui.hints {
+		hint = "Press any button to close · closes in a few seconds"
+	} else if len(ui.parts) > 1 {
 		hint = "D-pad scroll · Left/Right part · " + orbKeyName("A") + " next page · " + orbKeyName("B") + " menu"
 	}
 	footY := card.Y + card.H - pad - fonts.smallH

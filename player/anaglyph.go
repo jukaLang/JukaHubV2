@@ -152,8 +152,9 @@ func anaglyphOffsetForConfig(w int32, c *Config) int32 {
 // so the frame can be composited as red-cyan later.
 func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
 	if !anaglyphEnabled(config) || screenWidth <= 0 || screenHeight <= 0 {
-		// Make sure no stale texture target survives when 3D is off.
-		if renderer != nil {
+		// Make sure no stale texture target survives when 3D is off. Keep the
+		// screen flip's capture target when that effect is drawing the frame.
+		if renderer != nil && !screenFlipEnabled(config) {
 			_ = renderer.SetRenderTarget(nil)
 		}
 		return
@@ -202,7 +203,7 @@ func anaglyphBegin(renderer *sdl.Renderer, config *Config) {
 // anaglyphEnd composites the captured frame into red/cyan anaglyph channels.
 func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
 	if !anaglyphEnabled(config) || screenWidth <= 0 || screenHeight <= 0 {
-		if renderer != nil {
+		if renderer != nil && !screenFlipEnabled(config) {
 			_ = renderer.SetRenderTarget(nil)
 		}
 		return
@@ -221,7 +222,9 @@ func anaglyphEnd(renderer *sdl.Renderer, config *Config) {
 		}
 		return
 	}
-	if err := renderer.SetRenderTarget(nil); err != nil {
+	// The composite goes straight to the screen normally, or into the screen
+	// flip's texture when that effect is also on (screen_flip.go).
+	if err := renderer.SetRenderTarget(screenFlipCompositeTarget()); err != nil {
 		logWarn("anaglyph", "reset target failed: %v", err)
 		if config != nil {
 			if config.Variables.Custom == nil {

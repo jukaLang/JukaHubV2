@@ -16960,6 +16960,219 @@ static const ApakJMethodDef kIDN[] = {
     END,
 };
 #define NETS(n, s, f) { n, s, 1, f }
+/* android.webkit.CookieManager: one in-memory cookie jar. Roblox installs its
+ * own CookieHandler (jk.o) into java.net.CookieHandler, and that handler asks
+ * android.webkit.CookieManager.getInstance().getCookie() on every request.
+ * A null instance there threw a NullPointerException at the start of each
+ * HTTP call, which the caller logged as "null url in newCall()". */
+typedef struct JCookieEntry {
+    char *host; /* lower-case host without a leading dot */
+    char *name;
+    char *value;
+    int session;
+    struct JCookieEntry *next;
+} JCookieEntry;
+static ApakJObject *g_cookieManager = NULL;
+static pthread_mutex_t g_cookieLock = PTHREAD_MUTEX_INITIALIZER;
+static JCookieEntry *g_cookies = NULL;
+static char *cookieDup(const char *s) {
+    size_t n;
+    char *o;
+    if (!s) return NULL;
+    n = strlen(s) + 1;
+    o = (char *)malloc(n);
+    if (o) memcpy(o, s, n);
+    return o;
+}
+static void cookieLower(char *s) {
+    for (; s && *s; s++)
+        if (*s >= 'A' && *s <= 'Z') *s = (char)(*s - 'A' + 'a');
+}
+static void cookieHostOf(const char *url, char *out, size_t cap) {
+    const char *p = url ? strstr(url, "://") : NULL;
+    size_t n = 0;
+    out[0] = '\0';
+    if (p) p += 3;
+    else if (url && *url) p = url;
+    else return;
+    while (p[n] && p[n] != '/' && p[n] != ':' && p[n] != '?' && p[n] != '#' && n + 1 < cap) {
+        out[n] = p[n];
+        n++;
+    }
+    out[n] = '\0';
+    cookieLower(out);
+}
+static int cookieHostMatches(const char *cookieHost, const char *reqHost) {
+    size_t a, b;
+    if (!cookieHost || !*cookieHost) return 1;
+    if (!reqHost || !*reqHost) return 0;
+    a = strlen(cookieHost);
+    b = strlen(reqHost);
+    if (a == b) return strcmp(cookieHost, reqHost) == 0;
+    if (a > b) return 0;
+    return strcmp(reqHost + (b - a), cookieHost) == 0 && reqHost[b - a - 1] == '.';
+}
+static void cookieFreeAll(void) {
+    JCookieEntry *e = g_cookies;
+    while (e) {
+        JCookieEntry *nx = e->next;
+        free(e->host);
+        free(e->name);
+        free(e->value);
+        free(e);
+        e = nx;
+    }
+    g_cookies = NULL;
+}
+static void cookieDelete(const char *host, const char *name) {
+    JCookieEntry **pp = &g_cookies;
+    while (*pp) {
+        JCookieEntry *e = *pp;
+        if (strcmp(e->host, host) == 0 && strcmp(e->name, name) == 0) {
+            *pp = e->next;
+            free(e->host);
+            free(e->name);
+            free(e->value);
+            free(e);
+            return;
+        }
+        pp = &e->next;
+    }
+}
+static void cookieSet(const char *host, const char *name, const char *value, const char *domain, int session) {
+    JCookieEntry *e;
+    if (!name || !*name) return;
+    if (value && *value) {
+        for (e = g_cookies; e; e = e->next) {
+            if (strcmp(e->host, host) == 0 && strcmp(e->name, name) == 0) break;
+        }
+        if (!e) {
+            e = (JCookieEntry *)calloc(1, sizeof *e);
+            if (!e) return;
+            e->host = cookieDup(host);
+            e->name = cookieDup(name);
+            e->next = g_cookies;
+            g_cookies = e;
+        } else {
+            free(e->value);
+        }
+        e->value = cookieDup(value);
+        e->session = session;
+        (void)domain;
+    } else {
+        cookieDelete(host, name);
+    }
+}
+static void cookieApplySetCookie(const char *url, const char *header) {
+    char *buf, *part, *save = NULL;
+    char host[256], domain[256];
+    char *name = NULL, *value = NULL;
+    int session = 1, expired = 0;
+    if (!url || !header || !*header) return;
+    cookieHostOf(url, host, sizeof host);
+    domain[0] = '\0';
+    buf = cookieDup(header);
+    if (!buf) return;
+    for (part = strtok_r(buf, ";", &save); part; part = strtok_r(NULL, ";", &save)) {
+        while (*part == ' ' || *part == '\t') part++;
+        if (!name) {
+            char *eq = strchr(part, '=');
+            if (!eq) continue;
+            *eq = '\0';
+            name = part;
+            value = eq + 1;
+        } else if (strncasecmp(part, "domain=", 7) == 0) {
+            snprintf(domain, sizeof domain, "%s", part + 7);
+            if (domain[0] == '.') memmove(domain, domain + 1, strlen(domain));
+            cookieLower(domain);
+        } else if (strcasecmp(part, "secure") == 0 || strncasecmp(part, "path=", 5) == 0) {
+            /* This jar does not separate cookies by path or scheme. */
+        } else if (strncasecmp(part, "max-age=", 8) == 0) {
+            session = 0;
+            if (atoll(part + 8) <= 0) expired = 1;
+        } else if (strncasecmp(part, "expires=", 8) == 0) {
+            session = 0;
+            if (strstr(part + 8, "2000") || strstr(part + 8, "1999") || strstr(part + 8, "1970")) expired = 1;
+        }
+    }
+    if (name && *name) {
+        if (!domain[0]) snprintf(domain, sizeof domain, "%s", host);
+        if (expired) cookieDelete(domain, name);
+        else cookieSet(domain, name, value ? value : "", NULL, session);
+    }
+    free(buf);
+}
+IMPL(cookie_getInstance) { RETO(keep(&g_cookieManager, "android/webkit/CookieManager")); }
+IMPL(cookie_setCookie) {
+    const char *url = ARGS(0), *v = ARGS(1);
+    pthread_mutex_lock(&g_cookieLock);
+    cookieApplySetCookie(url, v);
+    pthread_mutex_unlock(&g_cookieLock);
+}
+IMPL(cookie_getCookie) {
+    const char *url = ARGS(0);
+    char host[256];
+    size_t len = 0, cap = 128;
+    char *out;
+    JCookieEntry *e;
+    cookieHostOf(url, host, sizeof host);
+    out = (char *)malloc(cap);
+    if (!out) { RETO(NULL); return; }
+    out[0] = '\0';
+    pthread_mutex_lock(&g_cookieLock);
+    for (e = g_cookies; e; e = e->next) {
+        size_t nl, vl;
+        if (!cookieHostMatches(e->host, host)) continue;
+        nl = strlen(e->name);
+        vl = strlen(e->value);
+        while (len + nl + vl + 4 > cap) {
+            char *n = (char *)realloc(out, cap * 2);
+            if (!n) break;
+            out = n;
+            cap *= 2;
+        }
+        if (len + nl + vl + 4 > cap) break;
+        if (len) { out[len++] = ';'; out[len++] = ' '; }
+        memcpy(out + len, e->name, nl);
+        len += nl;
+        out[len++] = '=';
+        memcpy(out + len, e->value, vl);
+        len += vl;
+        out[len] = '\0';
+    }
+    pthread_mutex_unlock(&g_cookieLock);
+    if (!len) { free(out); RETO(NULL); return; }
+    c->ret.l = apak_jniNewString(out);
+    free(out);
+}
+IMPL(cookie_clear) {
+    pthread_mutex_lock(&g_cookieLock);
+    cookieFreeAll();
+    pthread_mutex_unlock(&g_cookieLock);
+}
+IMPL(cookie_hasCookies) {
+    int any;
+    pthread_mutex_lock(&g_cookieLock);
+    any = g_cookies != NULL;
+    pthread_mutex_unlock(&g_cookieLock);
+    RETZ(any);
+}
+static const ApakJMethodDef kCookieManagerClass[] = {
+    NETS("getInstance", "()Landroid/webkit/CookieManager;", cookie_getInstance),
+    NETS("getInstance", "(Landroid/content/Context;)Landroid/webkit/CookieManager;", cookie_getInstance),
+    M("setCookie", "(Ljava/lang/String;Ljava/lang/String;)V", cookie_setCookie),
+    M("setCookie", "(Ljava/lang/String;Ljava/lang/String;Landroid/webkit/ValueCallback;)V", cookie_setCookie),
+    M("getCookie", "(Ljava/lang/String;)Ljava/lang/String;", cookie_getCookie),
+    M("removeAllCookies", "(Landroid/webkit/ValueCallback;)V", cookie_clear),
+    M("removeAllCookies", "()V", cookie_clear),
+    M("removeAllCookie", "()V", cookie_clear),
+    M("removeSessionCookies", "(Landroid/webkit/ValueCallback;)V", cookie_clear),
+    M("flush", "()V", obj_noop), M("setAcceptCookie", "(Z)V", obj_noop),
+    M("acceptCookie", "()Z", act_true),
+    M("setAcceptThirdPartyCookies", "(Landroid/webkit/WebView;Z)V", obj_noop),
+    M("acceptThirdPartyCookies", "(Landroid/webkit/WebView;)Z", act_true),
+    M("hasCookies", "()Z", cookie_hasCookies), END,
+};
 /* ── real IP sockets and TLS for the HTTP stack ─────────────────────────── */
 #if NET_HAVE_POSIX
 typedef struct NetAddr {
@@ -18148,17 +18361,7 @@ static const ApakJMethodDef kCloseGuardClass[] = {
     M("close", "()V", ssl_noop),
     M("warnIfOpen", "()V", ssl_noop), END,
 };
-static const ApakJMethodDef kCookieManagerClass[] = {
-    NETS("getInstance", "()Landroid/webkit/CookieManager;", ret_null),
-    NETS("getInstance", "(Landroid/content/Context;)Landroid/webkit/CookieManager;", ret_null),
-    M("setCookie", "(Ljava/lang/String;Ljava/lang/String;)V", ssl_noop),
-    M("setCookie", "(Ljava/lang/String;Ljava/lang/String;Landroid/webkit/ValueCallback;)V", ssl_noop),
-    M("getCookie", "(Ljava/lang/String;)Ljava/lang/String;", ret_null),
-    M("removeAllCookies", "(Landroid/webkit/ValueCallback;)V", ssl_noop),
-    M("removeAllCookies", "()V", ssl_noop),
-    M("flush", "()V", ssl_noop), M("setAcceptCookie", "(Z)V", ssl_noop),
-    M("acceptCookie", "()Z", sock_true), END,
-};
+/* kCookieManagerClass lives with the cookie jar above. */
 /* ── zlib inflater and CRC32 ───────────────────────────────────────────── */
 typedef struct ZApi {
     void *lib;
@@ -19138,7 +19341,7 @@ static const ApakJMethodDef kCloseGuardClass[] = {
     NETS("get", "()Ldalvik/system/CloseGuard;", ret_null),
     M("open", "(Ljava/lang/String;)V", obj_noop),
     M("close", "()V", obj_noop), M("warnIfOpen", "()V", obj_noop), END };
-static const ApakJMethodDef kCookieManagerClass[] = { NETS("getInstance", "()Landroid/webkit/CookieManager;", ret_null), END };
+/* kCookieManagerClass lives with the cookie jar above. */
 static const ApakJMethodDef kProxyClass[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kProxyType[] = { M("<init>", "()V", obj_noop), END };
 static const ApakJMethodDef kInflater[] = { M("<init>", "()V", obj_noop), END };
@@ -22000,7 +22203,14 @@ IMPL(hmap_putIfAbsent) {
     RETO(r);
 }
 
+/* ConcurrentHashMap.newKeySet(): Roblox's OtaConfigHandler and OtaPollingWorker
+ * static initialisers hold these sets, and the Kotlin call checks the result is
+ * not null. The runtime's map is backed by one table, so a HashSet is a real
+ * concurrent set for this single-threaded Java side. */
+IMPL(map_newKeySet) { RETO(apak_jniNewInstance("java/util/HashSet")); }
 static const ApakJMethodDef kHashMap[] = {
+    NETS("newKeySet", "()Ljava/util/concurrent/ConcurrentHashMap$KeySetView;", map_newKeySet),
+    NETS("newKeySet", "(I)Ljava/util/concurrent/ConcurrentHashMap$KeySetView;", map_newKeySet),
     M("<init>", "()V", hmap_init), M("<init>", "(I)V", hmap_initCap),
     M("<init>", "(Ljava/lang/Class;)V", hmap_init),
     /* EnumMap<K extends Enum<K>,V>.put erases its key to Enum, not Object. */

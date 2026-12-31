@@ -934,6 +934,8 @@ func setBuildSections() []setSection {
 					displayTuneRow("display_exposure"),
 					displayTuneRow("display_colortemp"),
 					displayTuneResetRow(),
+					// Turn the picture 180° for a handheld held the other way.
+					screenFlipSettingsRow(),
 				},
 				// The LED lights: the Stick lights page's rows under their own ids.
 				displayLEDRows(),

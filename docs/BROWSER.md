@@ -1149,7 +1149,9 @@ tab and in **Start → Tools**.
   picture is the `<img>` in the Video player group right after it. The same
   repair copies that address to the video's `poster` attribute, so the image
   pass fetches it and the play card shows the real frame instead of an empty
-  dark box.
+  dark box. Reels cards give the video box the card's 420px height, so the
+  cover-cropped Reel fills its card instead of a 16:9 box, and a tap on a Reel
+  plays it in the card like A in link mode; a second tap opens the player.
 * Inside the container, requests for the site and its pictures and scripts,
   and the `navigator` identity page scripts read, are a phone's, so the site
   serves its mobile layout and its scripts take the phone path. Other pages

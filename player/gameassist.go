@@ -898,6 +898,9 @@ func gaTick(config *Config) {
 		// game back with the screen dark (a real suspend stops this clock).
 		gaClose("it was up for three minutes", true)
 		return
+	case gameHintsTick(now):
+		// The launch control chart's few seconds are up (game_hints_overlay.go).
+		return
 	}
 	// The idle screens stay away while it is up, the way they do for a
 	// ringing alarm: no input reached JukaHub for the whole game.

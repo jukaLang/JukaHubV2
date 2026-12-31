@@ -58,6 +58,10 @@ const (
 	qsActionAnaglyph3D
 	// Video 3D anaglyph: converts side-by-side / over-under videos.
 	qsActionVideoAnaglyph3D
+	// Microphone mute at the system level (mic_mute.go).
+	qsActionMicMute
+	// Flip the picture 180° (screen_flip.go).
+	qsActionScreenFlip
 )
 
 type qsToggle struct {
@@ -203,6 +207,8 @@ func qsInit() {
 			{Label: "Increase contrast", Icon: "[C]", Action: qsActionIncreaseContrast},
 			{Label: "3D Anaglyph", Icon: "[3]", Action: qsActionAnaglyph3D},
 			{Label: "Video 3D", Icon: "[V]", Action: qsActionVideoAnaglyph3D},
+			{Label: "Microphone mute", Icon: "[M]", Action: qsActionMicMute},
+			{Label: "Flip screen", Icon: "[F]", Action: qsActionScreenFlip},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},
@@ -360,6 +366,8 @@ func qsRefreshAvailability() {
 		qsActionBgMusic:            true,
 		qsActionAnaglyph3D:         true,
 		qsActionVideoAnaglyph3D:    true,
+		qsActionMicMute:            micMuteSupported(),
+		qsActionScreenFlip:         true,
 		qsActionScreenRec:          true,                                        // only added where it works (screenRecQSToggles)
 		qsActionVPN:                vpnQSAvailable() || vpnEnabledIn(appConfig), // on can always go off
 	}
@@ -368,6 +376,7 @@ func qsRefreshAvailability() {
 		qsActionBluetooth: "no bluetoothctl/rfkill",
 		qsActionAirplane:  "no rfkill",
 		qsActionLedSync:   "no addressable LED",
+		qsActionMicMute:   "no amixer",
 		qsActionVPN:       vpnQSDetail(),
 	}
 	for i := range qs.toggles {
@@ -576,6 +585,10 @@ func qsSyncFromConfig(config *Config) {
 				qs.toggles[i].Value = anaglyphEnabled(config)
 			case qsActionVideoAnaglyph3D:
 				qs.toggles[i].Value = videoAnaglyphEnabled()
+			case qsActionMicMute:
+				qs.toggles[i].Value = micMuteEnabled(config)
+			case qsActionScreenFlip:
+				qs.toggles[i].Value = screenFlipEnabled(config)
 			case qsActionScreenRec:
 				qs.toggles[i].Value = screenRecActive()
 			}
@@ -1275,6 +1288,16 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 			}
 			appConfig.Variables.Custom["videoAnaglyph3d"] = want
 		}
+		return nil
+	case qsActionMicMute:
+		// Switch the codec's capture inputs off or on at the system level
+		// (mic_mute.go).
+		if !micMuteSupported() {
+			return fmt.Errorf("no amixer on this device")
+		}
+		return micMuteSet(appConfig, want)
+	case qsActionScreenFlip:
+		screenFlipSet(appConfig, want)
 		return nil
 	case qsActionNetplay:
 		if appConfig != nil {

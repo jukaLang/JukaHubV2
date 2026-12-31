@@ -1638,10 +1638,12 @@ timeout and the app's permissions. rsync is invoked directly with `-az
 
 The config is not the only file the player writes. Everything below holds work
 the user did in the app, so every one of them is written through `AtomicWrite`
-(temp file, `fsync`, rename) and read through `readJSONWithBackup`, which falls
-back to the `.bak` the writer leaves beside it. A store that is damaged *and*
-backupless is logged as such — none of these start empty without a line in the
-log.
+(compact `marshalStoreJSON`, temp file, rename, `.bak` of the previous version)
+and read through `readJSONWithBackup`, which falls back to the `.bak` the writer
+leaves beside it. A store that is damaged *and* backupless is logged as such —
+none of these start empty without a line in the log. Per-save `fsync` is off by
+default for speed (a single `sync` at exit flushes all stores); set
+`JUKAHUB_SYNC_STORES=1` to fsync every write.
 
 | File | Holds |
 |------|-------|

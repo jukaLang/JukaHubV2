@@ -281,7 +281,7 @@ func webInstagramMarkup(markup string) string {
 		}
 		closeEnd := tagEnd + 1 + closeRel + len("</video>")
 		poster := ""
-		if imgRel := webIndexFold(markup[closeEnd:], "<img"); imgRel >= 0 && imgRel <= 512 {
+		if imgRel := webIndexFold(markup[closeEnd:], "<img"); imgRel >= 0 && imgRel <= 2048 {
 			imgStart := closeEnd + imgRel
 			afterImg := imgStart + len("<img")
 			between := markup[closeEnd:imgStart]
@@ -1640,7 +1640,7 @@ div._aagv{padding-bottom:0 !important;height:auto !important;aspect-ratio:1/1 !i
 div._aagu img{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important;object-fit:cover !important}
 div.xilefcg{position:static !important;height:auto !important;overflow:visible !important}
 div.xilefcg div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;border-radius:8px !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important}
-div.xilefcg video{width:100% !important;height:100% !important;object-fit:cover !important}
+div.xilefcg video{width:100% !important;height:420px !important;object-fit:cover !important}
 div.xilefcg div.x1winvzj{position:absolute !important;top:0 !important;left:0 !important;width:100% !important;height:100% !important}
 div.xilefcg div.x5yr21d.x10l6tqk.x13vifvy.xh8yej3{top:0 !important;height:100% !important}
 div.xpqajaz.x1o0tod.x10l6tqk{top:0 !important;bottom:auto !important;height:100% !important;max-height:none !important;align-items:flex-end !important}
@@ -1651,7 +1651,7 @@ div[style*="--x-maxHeight"] a{display:block !important;width:100% !important;min
 div[style*="--x-maxHeight"] a div{display:block !important;width:100% !important;flex:none !important;max-width:none !important}
 div[style*="--x-maxHeight"] a span{display:inline !important;width:auto !important;max-width:none !important;flex:none !important;white-space:nowrap !important;word-break:normal !important;overflow-wrap:normal !important;overflow:visible !important;text-overflow:clip !important}
 div[style*="transform-origin: top"]{position:relative !important;height:420px !important;min-height:0 !important;max-height:420px !important;top:auto !important;left:auto !important;transform:none !important;margin-bottom:16px !important;overflow:hidden !important;contain:paint !important;border-radius:8px !important;background:transparent !important;background-color:transparent !important;box-shadow:none !important}
-div[style*="transform-origin: top"] video{width:100% !important;height:100% !important;object-fit:cover !important}
+div[style*="transform-origin: top"] video{width:100% !important;height:420px !important;object-fit:cover !important}
 `
 
 // webInstagramHomeCleanCSS lays out the logged-out Instagram home page as a

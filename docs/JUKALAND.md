@@ -172,12 +172,17 @@ empty) — so every player lands in the same place and sees the same builds.
 Block changes are written to `jukaland_blocks` and folded in for everyone
 else every few seconds, and each player's position and facing are kept in
 `jukaland_players`, so other people in the world are drawn with their name
-above them even without hosting a session. A player whose device has gone
+above them even without hosting a session. The shared world also has one
+chat, in `jukaland_chat`: a line typed in the game reaches every player in the
+world, in the corner feed and in the chat box, and shows in a bubble above
+its speaker, without hosting or joining a session. A player whose device has gone
 quiet for twelve seconds drops out. The shared world's day and night follows
 the clock, so everyone sees the same dusk and weather.
 
 If the service cannot be reached, JukaLand keeps playing the world on this
-device as before and keeps trying in the background. While the shared world is
+device as before and keeps trying in the background. Block edits made while the
+service is away are kept and uploaded when it comes back, so a short drop does
+not leave a build out of everyone else's world. While the shared world is
 active, **New world** and **Worlds…** stay put so this device stays in step
 with everyone else; offline they work as they always did.
 

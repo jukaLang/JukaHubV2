@@ -182,6 +182,10 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "fullscreen", Kind: qsKindToggle, Toggle: qsActionFullscreen, Glyph: "fullscreen"},
 	{ID: "anaglyph", Kind: qsKindToggle, Toggle: qsActionAnaglyph3D, Glyph: "glasses"},
 	{ID: "videoanaglyph", Kind: qsKindToggle, Toggle: qsActionVideoAnaglyph3D, Glyph: "video"},
+	// Microphone mute at the system level (mic_mute.go).
+	{ID: "micmute", Kind: qsKindToggle, Toggle: qsActionMicMute, Glyph: "mic"},
+	// Flip the picture 180° (screen_flip.go).
+	{ID: "screenflip", Kind: qsKindToggle, Toggle: qsActionScreenFlip, Glyph: "fullscreen"},
 	{ID: "lanplay", Kind: qsKindToggle, Toggle: qsActionNetplay, Glyph: "users"},
 	{ID: "experience", Kind: qsKindCycle, Cycle: qsCycleRowXPack, Glyph: "theme", Size: homeTileSize{W: 2, H: 1}},
 	// The handheld sleep timer (qs_sleep_timer.go).

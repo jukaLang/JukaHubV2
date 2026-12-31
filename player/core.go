@@ -748,20 +748,28 @@ func finalizeConfig(config *Config) {
 }
 
 func customString(m map[string]interface{}, name string) (string, bool) {
-	if v, ok := m[name]; ok {
-		return fmt.Sprintf("%v", v), true
+	if m == nil {
+		return "", false
 	}
+	if v, ok := m[name]; ok {
+		return formatCustomValue(v), true
+	}
+	// Key missing at the exact spelling: try a case-insensitive string value
+	// first, then any value, in one pass.
+	var other interface{}
+	haveOther := false
 	for k, v := range m {
 		if strings.EqualFold(k, name) {
 			if _, isStr := v.(string); isStr {
-				return fmt.Sprintf("%v", v), true
+				return formatCustomValue(v), true
+			}
+			if !haveOther {
+				other, haveOther = v, true
 			}
 		}
 	}
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return fmt.Sprintf("%v", v), true
-		}
+	if haveOther {
+		return formatCustomValue(other), true
 	}
 	return "", false
 }

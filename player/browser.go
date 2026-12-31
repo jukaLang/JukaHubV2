@@ -2894,8 +2894,16 @@ func browserTapPageVideo(config *Config, elem Element, mx, my int32) bool {
 			ShowToast("You're offline — videos need an internet connection", ToastKindWarning)
 			return true
 		}
-		PlayActivateSound()
-		playSmartURL(config, target)
+		// A tap plays the card in place, as A in link mode does; a second tap
+		// on the playing card opens the full player.
+		if !brwInlinePlaying(v.Src) {
+			PlayActivateSound()
+		}
+		brwInlinePlay(config, v.Src, func() {
+			if !brwOpenYouTubeLink(config, target, v.Title) {
+				playSmartURLTitled(config, target, brwVideoTitle(v.Title))
+			}
+		})
 		return true
 	}
 	return false

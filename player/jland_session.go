@@ -119,7 +119,7 @@ func jlandBubbleSameSpeaker(am, an, bm, bn string) bool {
 // jlandNetShowBubble puts a line above its speaker's character for a few
 // seconds. A newer line from the same speaker replaces the old one.
 func jlandNetShowBubble(member, name, text string) {
-	if !jlandNet.active() {
+	if !jlandNet.active() && !jlandCloudSharedActive() {
 		return
 	}
 	name = jlandBubbleName(name)
@@ -1199,7 +1199,16 @@ func jlandChatSend(text string) error {
 	if jlandNet.active() {
 		return jlandNetSay(text)
 	}
-	if postChatMessageFiles(jlandChatSender(), text, nil, true) == "" {
+	// In the shared world the line goes to everyone standing in it, through
+	// jukaland_chat. The community channel still gets its copy when that works.
+	shared := false
+	if jlandCloudSharedActive() {
+		if err := jlandCloudSay(text); err == nil {
+			shared = true
+		}
+	}
+	discord := postChatMessageFiles(jlandChatSender(), text, nil, true) != ""
+	if !shared && !discord {
 		return errors.New("chat is not available right now")
 	}
 	return nil
@@ -1221,10 +1230,21 @@ func jlandChatLogLines() []jlandChatLine {
 			feed = append(feed, line)
 		}
 	}
+	// Everyone standing in the shared world shares one chat, with or without
+	// a session running.
+	cloudLines := jlandCloudChatLines()
+	for _, m := range cloudLines {
+		feed = append(feed, jlandChatLine{Name: m.Name, Text: m.Text, At: m.At.UnixMilli(), Source: "world"})
+	}
 	if !jlandNet.active() || jlandNet.bridgeDiscord {
 		msgs := chatTabMessages(chatTabCommunity)
 		for _, m := range msgs {
 			if m.Own && sent[m.ID] {
+				continue
+			}
+			// This device's own line is already in the shared world's chat;
+			// do not show it a second time under the channel's mark.
+			if m.Own && len(cloudLines) > 0 {
 				continue
 			}
 			text := partyCleanLabel(strings.Join(strings.Fields(m.Text), " "), jlandNetChatLimit)

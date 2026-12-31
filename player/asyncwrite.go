@@ -7,13 +7,12 @@ import (
 
 // asyncwrite.go — saves that must not hold the UI thread.
 //
-// AtomicWrite fsyncs, and on a slow card (1–5 MB/s in the reports of
-// 2026-12-18/19) one fsync took seconds: the stall traces show the main loop
-// inside it from playtimePersist, homeConsoleRecord and saveGameRecentsFile,
-// freezing the screen for 3–7 s as a game was opened. The bytes are made on the
-// caller's thread (they read data only that thread owns); only the write goes
-// to a goroutine, and a newer write of the same file makes an older one that
-// has not started yet unnecessary.
+// AtomicWrite is now page-cache-only by default (the fsyncs were the bottleneck
+// on slow cards — 3–7 s stalls as a game opened), but a burst of saves can
+// still saturate a 1–5 MB/s card. The bytes are made on the caller's thread
+// (they read data only that thread owns); only the write goes to a goroutine,
+// and a newer write of the same file makes an older one that has not started
+// yet unnecessary.
 
 type latestWriter struct {
 	next    atomic.Uint64

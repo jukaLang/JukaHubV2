@@ -1315,7 +1315,7 @@ func jlandPlaceChatBubble(view sdl.Rect, cx, top int32, chip sdl.Rect, hasChip b
 // player and friends' lines above their own bodies; the bubble stays inside
 // the view, clear of the name chip, and fades out at the end.
 func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlandViewport) {
-	if r == nil || g == nil || vp.tile <= 0 || !jlandNet.active() || len(jlandNet.bubbles) == 0 {
+	if r == nil || g == nil || vp.tile <= 0 || (!jlandNet.active() && !jlandCloudSharedActive()) || len(jlandNet.bubbles) == 0 {
 		return
 	}
 	now := time.Now()

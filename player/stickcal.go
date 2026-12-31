@@ -627,6 +627,8 @@ func stickCalSettingsRows() []setRow {
 	out = append(out, cursorSettingsRows()...)
 	// "In-game menu": Select + L2 over a game (gamemenu.go), a handheld's row.
 	out = append(out, gameMenuSettingsRow())
+	// "Control hints at launch": the game's chart over its first seconds.
+	out = append(out, gameHintsSettingsRow())
 	// "hakuX screen hand-off": the one emulator whose games start with
 	// JukaHub closed, so its chords need the hand-off off (hakux_handoff.go).
 	out = append(out, xboxHandoffSettingsRow())
