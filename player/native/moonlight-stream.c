@@ -2590,7 +2590,7 @@ static void configure_stream(MlApp *app, const MlConfig *config, int formats)
     app->listener.stageFailed = cl_stage_failed;
     app->listener.connectionStarted = cl_connection_started;
     app->listener.connectionTerminated = cl_connection_terminated;
-    app->listener.logMessage = cl_log;
+    LiSetLoggingCallback(cl_log);
     app->listener.rumble = cl_rumble;
     app->listener.connectionStatusUpdate = cl_status_update;
 

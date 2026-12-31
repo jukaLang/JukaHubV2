@@ -21,7 +21,7 @@ cmake_minimum_required(VERSION 3.10)
 project(jukahub-moonlight C)
 
 if(NOT MOONLIGHT_COMMON_SOURCE OR NOT EXISTS "${MOONLIGHT_COMMON_SOURCE}/CMakeLists.txt")
-  message(FATAL_ERROR "MOONLIGHT_COMMON_SOURCE must name a moonlight-common-c checkout (with its enet submodule)")
+  message(FATAL_ERROR "MOONLIGHT_COMMON_SOURCE must name a moonlight-common-c checkout (with its enet and nanors submodules)")
 endif()
 get_filename_component(JUKAHUB_NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
