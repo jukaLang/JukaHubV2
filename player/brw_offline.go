@@ -325,6 +325,11 @@ const (
 	brwActWallAlways
 	brwActWallEngines
 	brwActWallBrowser
+	// The wall card's WPE rows (wpebrowser.go): the page handed to the WPE
+	// browser on the handheld, or the download question when it isn't
+	// installed.
+	brwActWallWPE
+	brwActWallWPEGet
 	// A video, a song or a live stream plays in the player (brw_stream.go).
 	brwActStream
 	// Open Telegram on this device instead of Telegram Web (browser_telegram.go).
@@ -372,8 +377,9 @@ func brwButtonsFor(f brwFailure, offline bool) []brwCardButton {
 	case f.Kind == brwFailContent:
 		return brwContentButtons
 	case f.Kind == brwFailWall:
-		// The built-in browser's own way out: another search engine (and,
-		// on a PC, the desktop's browser). Nothing hands the page to WPE.
+		// The built-in browser's own way out: another search engine, and on
+		// the handheld the WPE browser (open it, or the download question
+		// when it isn't installed); on a PC, the desktop's browser.
 		return brwWallButtonsFor(brwSearchQueryOf(f.URL) != "", f.AltEngine)
 	case f.Kind == brwFailTelegram:
 		return brwTelegramWebButtons()
@@ -468,7 +474,7 @@ func brwCardActivate(config *Config, elem Element, f brwFailure, i int) {
 	case brwActTelegram:
 		PlayActivateSound()
 		telegramOpenScreen(config)
-	case brwActWallSearch, brwActWallAlways, brwActWallEngines, brwActWallBrowser:
+	case brwActWallSearch, brwActWallAlways, brwActWallEngines, brwActWallBrowser, brwActWallWPE, brwActWallWPEGet:
 		brwWallActivate(config, elem, f, buttons[i].action)
 	}
 }

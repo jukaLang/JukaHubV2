@@ -378,7 +378,7 @@ func acRecordingsPlace(config *Config) {
 }
 
 // acRecordingsShortCaption is the Recordings caption beside the button.
-const acRecordingsShortCaption = "A plays a capture · RetroArch records from its Quick Menu"
+const acRecordingsShortCaption = "A plays · record from RetroArch's Quick Menu"
 
 // acRecordingsCaption is the caption as the config wrote it, for the save.
 var acRecordingsCaption struct {

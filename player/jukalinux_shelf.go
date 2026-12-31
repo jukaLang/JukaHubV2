@@ -75,6 +75,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 		{Name: "Package Manager", Icon: "apps", Internal: "installer", Builtin: true, Description: "Install and run Linux apps (LibreOffice, Notepad++)"},
 		{Name: "Packages", Icon: "packages", Internal: "packages", Builtin: true, Description: "Install Ubuntu packages (apt)"},
 		{Name: "Search", Icon: "search", Internal: "search", Builtin: true, Description: "Find every app on the device"},
+		{Name: "Help", Icon: "help", Internal: "help", Builtin: true, Description: "What the buttons and keys do here"},
 		{Name: "Settings", Icon: "settings", Internal: "settings", Builtin: true, Description: "Desktop settings"},
 		{Name: "Browser", Icon: "browser", Internal: "browser", Builtin: true, Description: "Browse the web in a window"},
 		{Name: "Clock", Icon: "clock", Internal: "clock", Builtin: true, Description: "A live clock and focus timer"},
@@ -444,6 +445,8 @@ func jlxLaunchApp(config *Config, app jlxApp) {
 		linuxPkgOpenScreen(config)
 	case "search":
 		jlxOpenSearch(config, "")
+	case "help":
+		jlxOpenHelp(config)
 	case "settings":
 		jlxOpenSettings(config)
 	case "themes":
@@ -606,7 +609,7 @@ func jlxOpenDesktopMenu(x, y int32) {
 		return
 	}
 	items := []jlxMenuItem{
-		{label: "New terminal", icon: "terminal", act: func(c *Config) { jlxOpenTerminal(c, "") }},
+		{label: "New terminal", icon: "terminal", key: "Ctrl+Alt+T", act: func(c *Config) { jlxOpenTerminal(c, "") }},
 		{label: "New browser window", icon: "browser", act: func(c *Config) { jlxOpenBrowser(c) }},
 		{label: "Files", icon: "files", act: func(c *Config) { jlxOpenFiles(c, "") }},
 		{label: "Home", icon: "files", act: func(c *Config) { jlxOpenFiles(c, jlxUserHome(jlx.paths, jlxCurrentID())) }},
@@ -626,8 +629,9 @@ func jlxOpenDesktopMenu(x, y int32) {
 		}},
 		{label: "Next wallpaper", icon: "photo", act: func(*Config) { jlxWallpaperCycle() }},
 		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
-		{label: "Mission Control", icon: "grid", act: func(*Config) { jlxTaskViewOpen() }},
-		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
+		{label: "Help", icon: "help", act: func(c *Config) { jlxOpenHelp(c) }},
+		{label: "Mission Control", icon: "grid", key: "Super+Tab", act: func(*Config) { jlxTaskViewOpen() }},
+		{label: "Show desktop", icon: "grid", key: "Super+D", act: func(*Config) { jlxShowDesktop() }},
 		{label: "Cascade windows", icon: "cascade", act: func(*Config) { jlxWinCascade() }},
 		{label: "Tile windows", icon: "grid", act: func(*Config) { jlxWinTile() }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},

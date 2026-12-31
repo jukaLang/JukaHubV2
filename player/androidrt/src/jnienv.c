@@ -1286,10 +1286,25 @@ static ApakJObject *newThrowableLocked(ApakJClass *c, const char *message) {
 void apak_jniThrow(void *env, const char *className, const char *message) {
     ApakJEnv *e = E(env);
     ApakJObject *t;
+    ApakJClass *k;
     if (getenv("ANDROIDRT_EXC_DEBUG"))
         fprintf(stderr, "[exc] throw %s: %s\n", className ? className : "?", message ? message : "");
     lock();
-    t = newThrowableLocked(findClassLocked(className, 1), message);
+    k = findClassLocked(className, 1);
+    t = newThrowableLocked(k, message);
+    if (!t) {
+        /* Never drop a throw: an unset exception turns a caught Java error
+         * into a silent return that later looks like an internal VM fault. */
+        if (getenv("ANDROIDRT_EXC_DEBUG"))
+            fprintf(stderr, "[exc] throw could not make %s (class=%s, throwable=%s); using %s\n",
+                    className ? className : "?", k ? "found" : "missing",
+                    g_throwableClass ? "found" : "missing", g_objectClass ? "Object" : "none");
+        t = allocObject(g_throwableClass ? g_throwableClass : g_objectClass, K_INSTANCE);
+        if (t && message) {
+            t->payload = strdup(message);
+            t->freePayload = free;
+        }
+    }
     unlock();
     if (t) setPending(e, t);
 }

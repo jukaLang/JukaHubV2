@@ -495,17 +495,18 @@ func toolboxFetchLatestRelease(ctx context.Context, repo string) (toolboxRelease
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 			Size               int64  `json:"size"`
+			Digest             string `json:"digest"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
-		return toolboxRelease{}, err
+		return toolboxRelease{}, fmt.Errorf("github api %s: %w", repo, err)
 	}
 	out := toolboxRelease{Tag: strings.TrimSpace(rel.TagName)}
 	for _, a := range rel.Assets {
 		if !strings.HasPrefix(strings.ToLower(a.BrowserDownloadURL), "https://github.com/") {
 			continue
 		}
-		out.Assets = append(out.Assets, releaseAsset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size})
+		out.Assets = append(out.Assets, releaseAsset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size, Digest: a.Digest})
 	}
 	if len(out.Assets) == 0 {
 		return toolboxRelease{}, fmt.Errorf("no assets in %s latest release", repo)

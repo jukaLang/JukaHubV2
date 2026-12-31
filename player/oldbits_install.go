@@ -157,17 +157,18 @@ func oldBitsHubGamesRank(script, hub string) int {
 	return 0
 }
 
-// oldBitsConfiguredURL returns the address set by hand, or "".
+// oldBitsConfiguredURL returns the address set by hand, or "". data/ports.env
+// wins over the Custom setting, as it does over every other launch variable.
 func oldBitsConfiguredURL(config *Config) string {
+	if v := portEnvOverrides()[oldBitsEnvKey]; v != "" {
+		return strings.TrimSpace(v)
+	}
 	if config != nil {
 		if v, ok := customString(config.Variables.Custom, oldBitsCustomKey); ok {
 			if u := strings.TrimSpace(v); u != "" {
 				return u
 			}
 		}
-	}
-	if v := portEnvOverrides()[oldBitsEnvKey]; v != "" {
-		return strings.TrimSpace(v)
 	}
 	return ""
 }
@@ -325,10 +326,13 @@ func oldBitsEnsureInstalled(config *Config) (string, error) {
 }
 
 // oldBitsInstall is oldBitsEnsureInstalled's work: the hub already on the card
-// is returned as it is; otherwise the hub is fetched, unpacked and copied.
+// is returned as it is; otherwise the hub is fetched, unpacked and copied. A
+// Hub that fails preflight (its program folder or bundled SDL library is
+// missing) is repaired in place: the launcher's own message says to open the
+// Hub again to reinstall it.
 func oldBitsInstall(config *Config) (string, error) {
 	script := oldBitsPortScript()
-	if script != "" && oldBitsHubProgramDir(script) != "" {
+	if script != "" && oldBitsHubProgramDir(script) != "" && oldBitsPreflight(script) == nil {
 		return script, nil
 	}
 	src, err := oldBitsHubSource(config)

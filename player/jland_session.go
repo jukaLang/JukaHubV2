@@ -172,17 +172,31 @@ func jlandNetNoteErr(err string) {
 // community channel's, oldest first.
 func (s *jlandNetSession) feedLines() []jlandChatLine { return s.feed }
 
-// players is a copy of everyone in the session, the host first.
+// players is a copy of everyone in the session, the host first, plus anyone
+// else standing in the same world through the community presence table. A
+// session player wins when both know the same person.
 func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
-	if len(s.players) == 0 {
-		return nil
-	}
-	out := make([]jlandNetPlayer, 0, len(s.players))
-	for _, p := range s.players {
-		if p.ID == s.memberID {
-			continue
+	var out []jlandNetPlayer
+	if len(s.players) > 0 {
+		out = make([]jlandNetPlayer, 0, len(s.players))
+		for _, p := range s.players {
+			if p.ID == s.memberID {
+				continue
+			}
+			out = append(out, p)
 		}
-		out = append(out, p)
+	}
+	for _, p := range jlandCloudPlayers() {
+		dup := false
+		for _, q := range out {
+			if p.Name != "" && strings.EqualFold(p.Name, q.Name) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, p)
+		}
 	}
 	return out
 }
@@ -348,6 +362,9 @@ func jlandNetJoin(config *Config, invite string) error {
 		// Join again needs the relay as well as the code.
 		jlandNet.invite = relayURL + " " + code
 	}
+	jlandRT.lastPlayerSync = 0
+	jlandRT.lastCloudSync = 0
+	jlandCloudClear()
 	jlandNet.relayURL = relayURL
 	jlandNet.rev = reply.World.Rev
 	jlandNet.chatSeen = reply.State.NextChat - 1
@@ -446,6 +463,9 @@ func jlandNetReconnect(config *Config) error {
 	jlandNet.err = ""
 	jlandNet.lastPoll = time.Time{}
 	jlandNet.lastFeed = time.Time{}
+	jlandRT.lastPlayerSync = 0
+	jlandRT.lastCloudSync = 0
+	jlandCloudClear()
 	jlandNetSetDiscord(true)
 	jlandUI.rowSig = ""
 	jlandUI.rowsAt = 0
@@ -526,6 +546,7 @@ func jlandNetLeave() {
 	jlandNet.invite, jlandNet.hostAddr = "", ""
 	jlandNet.players, jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil, nil
 	jlandNet.bubbles = nil
+	jlandCloudClear()
 	jlandNet.rev, jlandNet.chatSeen = 0, 0
 	jlandNet.who, jlandNet.whoSet = nil, false
 	jlandNet.err = ""
@@ -554,9 +575,9 @@ func jlandNetLeave() {
 			jlandNetInstallWorld(g)
 		}
 	}
-	if appConfig != nil {
-		jlandSupabaseRemovePlayer(userName(appConfig))
-	}
+	jlandCloudRemoveSelf()
+	jlandRT.lastPlayerSync = 0
+	jlandRT.lastCloudSync = 0
 }
 
 // jlandNetInstallWorld puts a game on screen. The camera snaps to it and a
@@ -604,7 +625,7 @@ func jlandNetTick(g *jlandGame) *jlandGame {
 			jlandNet.lastPresence = now
 			_ = jlandNet.room.Presence(jlandNet.hostID, g.P.X, g.P.Y, g.P.Facing, g.Slot)
 		}
-		if now.Sub(jlandNet.lastList) >= 500*time.Millisecond {
+		if now.Sub(jlandNet.lastList) >= jlandPollEvery {
 			jlandNet.lastList = now
 			jlandNet.players = jlandNet.room.Players()
 			jlandNetNotePlayers(jlandNet.players)

@@ -140,6 +140,10 @@ func jlandSwitchWorld(index int, config *Config) bool {
 		ShowToast("That saved world is no longer there", ToastKindInfo)
 		return false
 	}
+	if jlandCloudSharedActive() {
+		ShowToast("The shared world stays in sync while online", ToastKindInfo)
+		return false
+	}
 	if jlandNet.active() {
 		ShowToast("Leave the session before switching worlds", ToastKindWarning)
 		return false
@@ -157,6 +161,7 @@ func jlandSwitchWorld(index int, config *Config) bool {
 	}
 	jlandArchiveStore(out, config)
 	jlandNetInstallWorld(next)
+	jlandCloudClear()
 	jlandRT.slotShownAt = 0
 	jlandRT.invalidUntil = 0
 	jlandRT.mobs = jlandRT.mobs[:0]

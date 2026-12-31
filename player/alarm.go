@@ -678,7 +678,7 @@ const (
 	calPadY  = 6
 
 	calHeaderH    = 28
-	calDayHeaderH = 18
+	calDayHeaderH = 22
 )
 
 // renderMiniCalendar draws the mini month grid in the alarm scene's corner:
@@ -725,7 +725,8 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 	// Card background.
 	drawOverlayCard(renderer, sdl.Rect{X: cx, Y: cy, W: cardW, H: cardH})
 
-	font, _ := getCachedFont(config, "small")
+	// A size that fits the grid's rows: the "small" role is taller than a row.
+	font := getFontSized(config, "small", 16)
 	if font == nil {
 		return
 	}
@@ -777,7 +778,7 @@ func renderMiniCalendarAt(renderer *sdl.Renderer, config *Config, cx, cy int32) 
 			numStr := fmt.Sprintf("%d", dayNum)
 			nw, _, _ := measureUIText(font, numStr)
 			nx := cellX + (calCellW-int32(nw))/2
-			ny := cellY + (calCellH-14)/2
+			ny := cellY + (calCellH-int32(font.Height()))/2
 			dayCol := WithAlpha(ColorTextSecondary(), 200)
 			if isToday {
 				dayCol = ColorTextPrimary()

@@ -165,6 +165,12 @@ func TestOldBitsCatalogNamesGames(t *testing.T) {
 	if len(found) != 1 || found[0].Title != "Guitar Hero" {
 		t.Fatalf("scanned games = %+v, want Guitar Hero from the catalogue", found)
 	}
+	// The Hub writes the catalogue id ("gh1") in its sessions while the game
+	// is installed in "gh": both names map to the same title.
+	titles := oldBitsCatalogTitlesForHub(hub)
+	if titles["gh"] != "Guitar Hero" || titles["gh1"] != "Guitar Hero" {
+		t.Fatalf("catalogue titles = %q, want gh and gh1 both named Guitar Hero", titles)
+	}
 }
 
 func TestOldBitsGameMissingDataNamesAnUnfinishedDownload(t *testing.T) {
@@ -220,6 +226,43 @@ func TestOldBitsGameLaunchProblemNamesTheMissingDisc(t *testing.T) {
 	}
 }
 
+// A game whose download stopped is named by its catalogue title, not the
+// short folder name ("gh" is Guitar Hero).
+func TestOldBitsGameLaunchProblemUsesTheCatalogueTitle(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	defer func() {
+		oldBitsCatalogCache.mu.Lock()
+		oldBitsCatalogCache.path, oldBitsCatalogCache.names = "", nil
+		oldBitsCatalogCache.mu.Unlock()
+	}()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	writeOldBitsELF(t, filepath.Join(hub, "lbhub"))
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalog := `{"games":[{"id":"gh1","title":"Guitar Hero","install":{"dir":"gh","launcher_name":"Guitar Hero"}}]}`
+	if err := os.WriteFile(filepath.Join(hub, "assets", "catalog_snapshot.json"), []byte(catalog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(card, "oldbits", "gh")
+	writeOldBitsELF(t, filepath.Join(dir, "gh"))
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"gh1","with_disc":true,"disc_file":"disc.obd","disc_size":20}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	problem := oldBitsGameLaunchProblem(dir)
+	if !strings.Contains(problem, "Guitar Hero cannot start") {
+		t.Fatalf("launch problem = %q, want the catalogue title Guitar Hero", problem)
+	}
+}
+
 // The game packs carry no picture; the installed Hub has the cover under the
 // game's catalogue id.
 func TestOldBitsCoverComesFromTheInstalledHub(t *testing.T) {
@@ -264,6 +307,77 @@ func TestOldBitsCoverURLUsesTheCatalogID(t *testing.T) {
 	want := "https://oldbits.net/media/covers/ninjagaidenblack_lb.jpg"
 	if got := oldBitsCoverURL(dir); got != want {
 		t.Fatalf("oldBitsCoverURL = %q, want %q", got, want)
+	}
+}
+
+// A few games' posters are not named "<id>_lb.jpg" (RE4's is re4_ps2.jpg,
+// JSRF's is a .png): the catalogue snapshot's own cover path is used.
+func TestOldBitsCoverURLUsesTheCataloguePoster(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	defer func() {
+		oldBitsCatalogCache.mu.Lock()
+		oldBitsCatalogCache.path, oldBitsCatalogCache.names, oldBitsCatalogCache.covers = "", nil, nil
+		oldBitsCatalogCache.mu.Unlock()
+	}()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	writeOldBitsELF(t, filepath.Join(hub, "lbhub"))
+	if err := os.WriteFile(filepath.Join(ports, oldBitsHubScriptName), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	catalog := `{"games":[{"id":"re4ptbr","title":"Resident Evil 4 PT-BR","cover":"/media/covers/re4_ps2.jpg?v=1","install":{"dir":"re4ptbr","launcher_name":"Resident Evil 4 PT-BR"}}]}`
+	if err := os.WriteFile(filepath.Join(hub, "assets", "catalog_snapshot.json"), []byte(catalog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(card, "oldbits", "re4ptbr")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "oldbits.json"), []byte(`{"id":"re4ptbr"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "https://oldbits.net/media/covers/re4_ps2.jpg?v=1"
+	if got := oldBitsCoverURL(dir); got != want {
+		t.Fatalf("oldBitsCoverURL = %q, want the catalogue poster %q", got, want)
+	}
+}
+
+// The Hub row gets the Hub's own logo as its cover instead of a blank tile.
+func TestOldBitsHubLogoIsTheHubRowsCover(t *testing.T) {
+	old := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = old }()
+	oldRoot := libraryArtworkRoot
+	artRoot := t.TempDir()
+	libraryArtworkRoot = func() string { return artRoot }
+	defer func() { libraryArtworkRoot = oldRoot }()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	hub := filepath.Join(ports, "oldbits-hub")
+	writeOldBitsELF(t, filepath.Join(hub, "lbhub"))
+	if err := os.MkdirAll(filepath.Join(hub, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hub, "assets", "logo.png"), []byte("\x89PNG\r\n\x1a\n0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(ports, oldBitsHubScriptName)
+	if err := os.WriteFile(script, []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldBitsAdoptHubCover(script)
+	rom := scannedROM{Path: script, System: portsLibrarySystem}
+	dst := romArtworkPath(rom, artRoot)
+	if !artworkCoverPresent(dst) {
+		t.Fatalf("the Hub row has no cover at %s", dst)
 	}
 }
 

@@ -45,6 +45,9 @@ const (
 	// oldBitsCoverBaseURL is where the catalogue's posters live. The .jpg
 	// beside each .webp is the same picture in a codec the card can draw.
 	oldBitsCoverBaseURL = "https://oldbits.net/media/covers"
+	// oldBitsSiteBaseURL is the site the catalogue snapshot's own cover paths
+	// are relative to ("/media/covers/…").
+	oldBitsSiteBaseURL = "https://oldbits.net"
 )
 
 // oldBitsInstalledGame is one game the Hub installed.
@@ -338,11 +341,13 @@ func oldBitsIsIntroHelper(dir, exe string) bool {
 }
 
 // oldBitsCatalogEntry is one game of the Hub's catalogue snapshot
-// (assets/catalog_snapshot.json): the folder it is installed in, and the name
-// its own menu shows ("install": {"dir", "binary", "launcher_name"}).
+// (assets/catalog_snapshot.json): the folder it is installed in, the name its
+// own menu shows ("install": {"dir", "binary", "launcher_name"}), and the
+// poster path its own menu downloads ("cover").
 type oldBitsCatalogEntry struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
+	Cover   string `json:"cover"`
 	Install struct {
 		Dir          string `json:"dir"`
 		LauncherName string `json:"launcher_name"`
@@ -355,22 +360,26 @@ type oldBitsCatalogSnapshot struct {
 	Games []oldBitsCatalogEntry `json:"games"`
 }
 
-// oldBitsCatalogCache keeps the names read from the catalogue snapshot with
-// the file's identity, so every scan of the games folder does not parse it.
+// oldBitsCatalogCache keeps the names and cover URLs read from the catalogue
+// snapshot with the file's identity, so every scan of the games folder does
+// not parse it.
 var oldBitsCatalogCache struct {
-	mu    sync.Mutex
-	path  string
-	mod   time.Time
-	size  int64
-	names map[string]string
+	mu     sync.Mutex
+	path   string
+	mod    time.Time
+	size   int64
+	names  map[string]string
+	covers map[string]string
 }
 
 // oldBitsCatalogTitles names the games from the installed Hub's catalogue, by
-// the folder each one is installed in (lower-cased): its "launcher_name", else
-// its title. A game's folder is a short id ("gh"), so this is the name Games
-// shows the way the Hub's own menu does. It is nil when the Hub is not
-// installed or has no catalogue, and a game the catalogue does not name falls
-// back to oldBitsGameTitle.
+// the folder each one is installed in and its catalogue id (lower-cased):
+// its "launcher_name", else its title. A game's folder is a short id ("gh")
+// that differs from the catalogue id ("gh1") for a few games, and the Hub's
+// session files name the game by its catalogue id, so both keys map to the
+// name Games shows the way the Hub's own menu does. It is nil when the Hub is
+// not installed or has no catalogue, and a game the catalogue does not name
+// falls back to oldBitsGameTitle.
 func oldBitsCatalogTitles() map[string]string {
 	return oldBitsCatalogTitlesForHub(oldBitsHubProgramDir(oldBitsPortScript()))
 }
@@ -379,48 +388,81 @@ func oldBitsCatalogTitles() map[string]string {
 // caller already found, so a worker goroutine never reads the card's layout
 // globals. The file read is safe off the render thread.
 func oldBitsCatalogTitlesForHub(hub string) map[string]string {
+	names, _ := oldBitsCatalogForHub(hub)
+	return names
+}
+
+// oldBitsCatalogCoversForHub maps each game's folder and catalogue id to the
+// poster URL the catalogue snapshot names. A few games' posters are not named
+// "<id>_lb.jpg" (RE4's is "re4_ps2.jpg", JSRF's is a .png), so the catalogue's
+// own path is the reliable one.
+func oldBitsCatalogCoversForHub(hub string) map[string]string {
+	_, covers := oldBitsCatalogForHub(hub)
+	return covers
+}
+
+// oldBitsCatalogForHub reads the catalogue snapshot's titles and cover URLs,
+// cached by the file's identity. Both maps are nil when the Hub is not
+// installed or has no usable catalogue.
+func oldBitsCatalogForHub(hub string) (names, covers map[string]string) {
 	if hub == "" {
-		return nil
+		return nil, nil
 	}
 	path := filepath.Join(hub, "assets", "catalog_snapshot.json")
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil
+		return nil, nil
 	}
 	oldBitsCatalogCache.mu.Lock()
 	defer oldBitsCatalogCache.mu.Unlock()
 	if oldBitsCatalogCache.names != nil && oldBitsCatalogCache.path == path &&
 		oldBitsCatalogCache.mod.Equal(info.ModTime()) && oldBitsCatalogCache.size == info.Size() {
-		return oldBitsCatalogCache.names
+		return oldBitsCatalogCache.names, oldBitsCatalogCache.covers
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var snapshot oldBitsCatalogSnapshot
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return nil
+		return nil, nil
 	}
-	names := make(map[string]string, len(snapshot.Games))
+	names = make(map[string]string, len(snapshot.Games)*2)
+	covers = make(map[string]string, len(snapshot.Games)*2)
 	for _, game := range snapshot.Games {
-		dir := strings.ToLower(strings.TrimSpace(game.Install.Dir))
-		if dir == "" {
-			dir = strings.ToLower(strings.TrimSpace(game.ID))
-		}
 		name := strings.Join(strings.Fields(game.Install.LauncherName), " ")
 		if name == "" {
 			name = strings.Join(strings.Fields(game.Title), " ")
 		}
-		if dir == "" || name == "" {
-			continue
+		cover := strings.TrimSpace(game.Cover)
+		if cover != "" && !strings.HasPrefix(cover, "http://") && !strings.HasPrefix(cover, "https://") {
+			if !strings.HasPrefix(cover, "/") {
+				cover = "/" + cover
+			}
+			cover = oldBitsSiteBaseURL + cover
 		}
-		if _, ok := names[dir]; !ok {
-			names[dir] = name
+		for _, key := range []string{
+			strings.ToLower(strings.TrimSpace(game.Install.Dir)),
+			strings.ToLower(strings.TrimSpace(game.ID)),
+		} {
+			if key == "" {
+				continue
+			}
+			if name != "" {
+				if _, ok := names[key]; !ok {
+					names[key] = name
+				}
+			}
+			if cover != "" {
+				if _, ok := covers[key]; !ok {
+					covers[key] = cover
+				}
+			}
 		}
 	}
 	oldBitsCatalogCache.path, oldBitsCatalogCache.mod, oldBitsCatalogCache.size = path, info.ModTime(), info.Size()
-	oldBitsCatalogCache.names = names
-	return names
+	oldBitsCatalogCache.names, oldBitsCatalogCache.covers = names, covers
+	return names, covers
 }
 
 // oldBitsHubLauncherGenerator finds the Hub's own per-game launcher generator.
@@ -476,7 +518,12 @@ func oldBitsGameLaunchProblem(script string) string {
 	// holds one of the launchers an earlier version wrote is read too.
 	title, dir := "", ""
 	if info, err := os.Stat(script); err == nil && info.IsDir() {
-		title, dir = oldBitsGameTitle(filepath.Base(script)), script
+		dir = script
+		base := filepath.Base(script)
+		title = oldBitsGameTitle(base)
+		if name := oldBitsCatalogTitles()[strings.ToLower(base)]; name != "" {
+			title = name
+		}
 	} else if t, ok := oldBitsLauncherGame(script); ok {
 		title, dir = t, oldBitsLauncherGameDir(script)
 	}
@@ -630,6 +677,34 @@ func oldBitsAdoptGameCover(dir, art string) {
 	}
 	if err := portImportCover(src, art); err != nil {
 		logDebug("oldbits", "cover for %s: %v", filepath.Base(dir), err)
+	}
+}
+
+// oldBitsAdoptHubCover imports the Hub's own logo as the library cover for the
+// Hub row, so Games → OldBits does not show a blank tile for it. Scan goroutine.
+func oldBitsAdoptHubCover(hub string) {
+	if hub == "" {
+		return
+	}
+	program := oldBitsHubProgramDir(hub)
+	if program == "" {
+		return
+	}
+	src := filepath.Join(program, "assets", "logo.png")
+	if info, err := os.Stat(src); err != nil || !info.Mode().IsRegular() || info.Size() <= 8 || info.Size() > portCoverMaxBytes {
+		return
+	}
+	root := libraryArtworkRoot()
+	if root == "" {
+		return
+	}
+	rom := scannedROM{Path: hub, System: portsLibrarySystem}
+	dst := romArtworkPath(rom, root)
+	if dst == "" || artworkCoverPresent(dst) || artworkNoCover(rom, root) {
+		return
+	}
+	if err := portImportCover(src, dst); err != nil {
+		logDebug("oldbits", "Hub cover: %v", err)
 	}
 }
 
@@ -896,7 +971,9 @@ func oldBitsCoverInDir(dir string) string {
 	return ""
 }
 
-// oldBitsCoverURL is the catalogue poster for the game in dir, or "".
+// oldBitsCoverURL is the catalogue poster for the game in dir, or "". The
+// catalogue snapshot's own path wins; the "<id>_lb.jpg" guess is the fallback
+// for a Hub without a snapshot.
 func oldBitsCoverURL(dir string) string {
 	if dir == "" {
 		return ""
@@ -908,6 +985,14 @@ func oldBitsCoverURL(dir string) string {
 	id := filepath.Base(strings.TrimSpace(m.ID))
 	if id == "" || id == "." || id == ".." {
 		return ""
+	}
+	if hub := oldBitsHubProgramDir(oldBitsPortScript()); hub != "" {
+		covers := oldBitsCatalogCoversForHub(hub)
+		for _, key := range []string{strings.ToLower(filepath.Base(dir)), strings.ToLower(id)} {
+			if u := covers[key]; u != "" {
+				return u
+			}
+		}
 	}
 	return strings.TrimRight(oldBitsCoverBaseURL, "/") + "/" + id + "_lb.jpg"
 }

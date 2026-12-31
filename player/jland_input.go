@@ -39,6 +39,8 @@ type jlandRuntime struct {
 	lastTick       uint64
 	lastSave       uint64
 	lastPlayerSync uint64
+	lastCloudSync  uint64
+	lastConnectTry uint64
 	// dayPhase is the part of the day and night cycle last seen, so a
 	// change to sunrise or sundown can say so once.
 	dayPhase string
@@ -186,12 +188,19 @@ func jlandPersist(config *Config) {
 // being replaced goes into the Worlds archive first, so nothing built is lost
 // (jland_worlds.go).
 func jlandNewWorld(config *Config) {
+	// The community shared world is where everyone else is standing; leaving
+	// it while online would put this device out of sync.
+	if jlandCloudSharedActive() {
+		ShowToast("The shared world stays in sync while online", ToastKindInfo)
+		return
+	}
 	// A new world cannot be shared: everyone else is standing in the old one.
 	if jlandNet.active() {
 		jlandNetLeave()
 	}
 	jlandArchiveCurrent(config)
 	jlandRT.game = newJlandGame(time.Now().UnixNano())
+	jlandCloudClear()
 	trophyEvent(tkJlandWorld) // only the pause sheet's New world calls this
 	jlandRT.adventureHinted = false
 	jlandRT.camReady = false
@@ -531,6 +540,9 @@ func jlandTick(config *Config, view sdl.Rect, paused bool) {
 func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 	jlandAIDrainUI()
 	g := jlandSession()
+	// The community shared world may replace the world on screen, or bring
+	// block edits from other people in it.
+	g = jlandCloudApply(g, config)
 	// The session may hand back another world (a joiner's first frame, or a
 	// resync after an edit the host refused), so the tick uses what it returns.
 	g = jlandNetTick(g)
@@ -662,8 +674,16 @@ func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 		if cfg == nil {
 			cfg = appConfig
 		}
-		jlandSupabaseUpsertPlayer(g.Seed, userName(cfg), g.P.X, g.P.Y, g.P.Facing)
+		jlandCloudSyncSelf(cfg, g)
 		rt.lastPlayerSync = now
+	}
+	if now-rt.lastCloudSync > 4000 && jlandSupabaseEnabled.Load() {
+		rt.lastCloudSync = now
+		jlandCloudSyncTick(g)
+	}
+	if !jlandSupabaseEnabled.Load() && now-rt.lastConnectTry > 15000 {
+		rt.lastConnectTry = now
+		jlandSupabaseConnect()
 	}
 }
 

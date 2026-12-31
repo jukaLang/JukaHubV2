@@ -55,9 +55,6 @@ var oldBitsSessionsSeenPath = func() string {
 	return filepath.Join(dir, "oldbits-sessions.json")
 }
 
-// oldBitsSessionsSeenKeep bounds the list of counted session files.
-const oldBitsSessionsSeenKeep = 2000
-
 var oldBitsSessionsScanning atomic.Bool
 
 var oldBitsSessionsPending struct {
@@ -196,20 +193,22 @@ func oldBitsSessionsSeenLoad(path string) map[string]bool {
 }
 
 // oldBitsSessionsSeenSave writes the counted session file names so the next
-// run does not credit them again. A failed write is logged and the in-memory
-// set still holds for this run.
-func oldBitsSessionsSeenSave(path string, names map[string]bool) {
+// run does not credit them again. Names whose session file is no longer on
+// the card are dropped; live files are always kept, however many there are,
+// because trimming them would credit those sessions again on the next read.
+// A failed write is logged and the in-memory set still holds for this run.
+func oldBitsSessionsSeenSave(path string, names, live map[string]bool) {
 	if path == "" {
 		return
 	}
 	list := make([]string, 0, len(names))
 	for name := range names {
+		if live != nil && !live[name] {
+			continue
+		}
 		list = append(list, name)
 	}
 	sort.Strings(list)
-	if len(list) > oldBitsSessionsSeenKeep {
-		list = list[len(list)-oldBitsSessionsSeenKeep:]
-	}
 	raw, err := json.Marshal(oldBitsSessionsSeenDoc{Files: list})
 	if err != nil {
 		return
@@ -275,8 +274,10 @@ func oldBitsSessionsDrain() {
 	}
 	path := oldBitsSessionsSeenPath()
 	seen := oldBitsSessionsSeenLoad(path)
+	live := make(map[string]bool, len(list))
 	added := false
 	for _, s := range list {
+		live[s.Name] = true
 		if seen[s.Name] {
 			continue
 		}
@@ -285,6 +286,6 @@ func oldBitsSessionsDrain() {
 		oldBitsSessionsCredit(s)
 	}
 	if added {
-		oldBitsSessionsSeenSave(path, seen)
+		oldBitsSessionsSeenSave(path, seen, live)
 	}
 }

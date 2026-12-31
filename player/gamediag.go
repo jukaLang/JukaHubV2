@@ -2370,7 +2370,14 @@ func gameDiagPortOwnLogs(dir string) []string {
 		mod  time.Time
 	}
 	var found []portLogFile
+	seenDir := map[string]bool{}
 	addDir := func(folder string) {
+		folder = filepath.Clean(folder)
+		key := strings.ToLower(folder)
+		if seenDir[key] {
+			return
+		}
+		seenDir[key] = true
 		entries, err := os.ReadDir(folder)
 		if err != nil {
 			return
@@ -2389,6 +2396,13 @@ func gameDiagPortOwnLogs(dir string) []string {
 	}
 	addDir(dir)
 	addDir(filepath.Join(dir, "logs"))
+	// OldBits Hub keeps its own log inside its program folder: the script runs
+	// ./lbhub >> data/hub.log, so a Hub that fails before its menu opens has
+	// its reason there and nowhere in JukaHub's capture of the script.
+	addDir(filepath.Join(dir, "oldbits-hub", "data"))
+	for _, hub := range oldBitsSplitProgramDirs(dir) {
+		addDir(filepath.Join(hub, "data"))
+	}
 	sort.Slice(found, func(i, j int) bool { return found[i].mod.After(found[j].mod) })
 	out := make([]string, 0, min(len(found), 4))
 	for _, f := range found {

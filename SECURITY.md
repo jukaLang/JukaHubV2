@@ -538,6 +538,35 @@ responses and DNS records.
 - Confirm that a scanned network belongs to the user; that acknowledgement is
   theirs to make.
 
+## The WPE browser download (handheld)
+
+The WPE browser (wpebrowser.go) is not a toolbox tool but a whole app: a
+self-contained WPE WebKit build for the TrimUI handhelds, installed into
+`Apps/WPE` when a person chooses it. It follows the toolbox's rules with two
+differences:
+
+- **One repo, one asset.** `allowedToolRepos` names `matweew/wpe-tsp`, and the
+  only asset ever picked matches the release's stable name pattern
+  (`WPE-<version>.zip`). There is no free-text repo or URL anywhere in the UI.
+- **The download is verified before it is unpacked.** The GitHub release API
+  reports a SHA-256 digest for the uploaded file; the installer recomputes the
+  file's hash and refuses a mismatch. A release without a digest falls back to
+  the toolbox's side-car/checksum rule and is recorded as unverified.
+- **Nothing runs at install time and nothing is asked twice.** The archive is
+  unpacked with the entry-checked extractor into a staging folder on the card,
+  and the app folder is swapped into place; the browser's own files
+  (`settings.conf`, its self-updated `yt-dlp`) survive an update. Launching
+  runs the app's own `launch.sh` the way the Apps launcher runs any script —
+  the script path and, when a page is handed over, its address are operands,
+  never shell code — under the same screen hand-off the game launchers use.
+- **Removing asks.** The Settings row's Remove question deletes `Apps/WPE` and
+  the browser's data on the internal storage, and refuses while the browser is
+  running.
+
+The trust boundary is the same as the toolbox's: GitHub TLS, the upstream
+project's release process, and this repo's allowlist — plus the digest check
+above, which the toolbox tools do not all have.
+
 ## Programs, scripts and downloads (no sandbox)
 
 JukaHub does not sandbox the programs it runs. Scripts (`.sh`), Java programs
@@ -587,6 +616,7 @@ accepted.
 | App and asset updates | Yes, via signature | Ed25519-signed repository index; SHA-256 per file; rollback copy kept |
 | Packages | Yes, via signature | Same signed index, transactional install, digest + signature check before anything is replaced |
 | Helper and toolbox tools | Yes, via allowlist + TLS | Curated repos in code, stable-name asset choice, size-capped staging, no shell on run; the network scanners additionally need a one-time acknowledgement before the first run |
+| The WPE browser (handheld) | Yes, via allowlist + SHA-256 | One repo in code (`matweew/wpe-tsp`), one asset name pattern, the SHA-256 the GitHub release API reports for the file checked before anything unpacks, entry-checked extraction into `Apps/WPE`, the download question answered in the UI first |
 | SD card contents | **No** | It is removable and editable from a PC: config, plugins, ROMs and saves are all data the device did not author |
 | Plugins and snippets | **No**, by design | They are programs the user asked to run; they execute with the app's own privileges and a cleared environment |
 | Scripts, Java, Windows/Wine programs and launch scripts | **No**, by design | They are programs the user asked to run; they execute with the app's own account and no sandbox — root on the handheld. Downloads get a second-press warning, not isolation |

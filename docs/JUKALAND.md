@@ -164,6 +164,23 @@ thunk, a wooden tap and a two-note chime — rather than borrowing the menu's
 clicks. They follow the app's interface-sound switch and volume, and Quiet Mode
 silences them like everything else.
 
+## The shared world online
+
+When JukaHub can reach the community service, JukaLand opens the **shared
+world** — the oldest row of `jukaland_worlds` (seed `1` when the table is
+empty) — so every player lands in the same place and sees the same builds.
+Block changes are written to `jukaland_blocks` and folded in for everyone
+else every few seconds, and each player's position and facing are kept in
+`jukaland_players`, so other people in the world are drawn with their name
+above them even without hosting a session. A player whose device has gone
+quiet for twelve seconds drops out. The shared world's day and night follows
+the clock, so everyone sees the same dusk and weather.
+
+If the service cannot be reached, JukaLand keeps playing the world on this
+device as before and keeps trying in the background. While the shared world is
+active, **New world** and **Worlds…** stay put so this device stays in step
+with everyone else; offline they work as they always did.
+
 ## Multiplayer: one world, several players
 
 *For now there is a single world per host.* Hosting shares the world you are
@@ -390,5 +407,6 @@ cell against the old formula, so the picture does not change.
 | `player/cmd/jlandrelay/` | the relay's `main`: run it anywhere both players can reach |
 | `player/jland_session.go` | the live session: polling, applying, the Discord mirror |
 | `player/jland_session_ui.go` | the session and chat sheets, and their keyboard |
+| `player/jland_supabase.go` | the shared online world: world discovery, block sync and player presence |
 | `player/jukaland.go` | the JukaLand screen and its pause sheet |
 | `player/jland_shotshare.go` | sharing a JukaLand screenshot to the community chat once it is saved |

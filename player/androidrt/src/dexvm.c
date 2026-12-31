@@ -1205,6 +1205,9 @@ static DexClass *findMethodOwner(DexClass *c, const char *name, const char *sig)
 }
 
 static void reportPending(void *env, const char *where);
+#define DEX_TRACE_RING 24
+static char g_trace[DEX_TRACE_RING][200];
+static int g_traceN;
 static pthread_mutex_t g_initMu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_initCond = PTHREAD_COND_INITIALIZER;
 static void ensureInit(void *env, DexClass *c) {
@@ -1213,6 +1216,11 @@ static void ensureInit(void *env, DexClass *c) {
     pthread_t self = pthread_self();
     int state;
     if (!c || c->bootOwned) return;
+    /* Do not start a new static initialiser while an exception is already
+     * pending on this thread: execMethod would stop before the first opcode and
+     * the failure would be wrongly pinned on this class, poisoning it with
+     * NoClassDefFoundError for the rest of the run. */
+    if (excCheck(env)) return;
     pthread_mutex_lock(&g_initMu);
     /* Another thread may be running <clinit>. Wait for it to finish; the
      * same thread may enter again (recursive class initialisation). */
@@ -1235,8 +1243,17 @@ static void ensureInit(void *env, DexClass *c) {
     if (clinit && clinit->code) {
         memset(&r, 0, sizeof r);
         if (execMethod(env, clinit, NULL, NULL, &r) != 0) {
-            fprintf(stderr, DEX_TAG "static initialiser of %s failed\n", c->name);
+            fprintf(stderr, DEX_TAG "static initialiser of %s failed%s\n", c->name,
+                    excCheck(env) ? "" : " (no exception pending)");
             apak_jniExceptionLogKeep(env, "a static initialiser");
+            if (!excCheck(env) && g_traceN > 0) {
+                int last = g_traceN;
+                int first = last > 16 ? last - 16 : 0;
+                int i;
+                fprintf(stderr, DEX_TAG "the last calls before the failed initialiser:\n");
+                for (i = first; i < last; i++)
+                    fprintf(stderr, DEX_TAG "    %s\n", g_trace[i % DEX_TRACE_RING]);
+            }
             pthread_mutex_lock(&g_initMu);
             c->initState = 3;
             c->initOwner = NULL;
@@ -1395,9 +1412,6 @@ static int arrayPut(void *env, void *arr, int32_t idx, uint64_t v) {
 /* The last framework calls the interpreter made, so a failure inside one of
  * them can be traced back: the exception's message names only the operation
  * (e.g. "array read on a null array"), not the call that handed it a null. */
-#define DEX_TRACE_RING 24
-static char g_trace[DEX_TRACE_RING][200];
-static int g_traceN;
 void apak_dexvmDumpTrace(void) {
     int i, start = g_traceN > 24 ? g_traceN - 24 : 0;
     for (i = start; i < g_traceN; i++) fprintf(stderr, "[exc]   %s\n", g_trace[i % DEX_TRACE_RING]);
@@ -3819,6 +3833,17 @@ static void normalizeName(const char *in, char *out, size_t cap) {
 static void reportPending(void *env, const char *where) {
     if (!excCheck(env)) return;
     apak_jniExceptionReport(env, where);
+    {
+        int k;
+        if (g_depth > 0) {
+            fprintf(stderr, DEX_TAG "current stack:\n");
+            for (k = g_depth - 1; k >= 0 && k >= g_depth - 16; k--)
+                if (g_stackName[k])
+                    fprintf(stderr, DEX_TAG "    %s.%s%s\n",
+                            g_stackName[k]->owner ? g_stackName[k]->owner->name : "?",
+                            g_stackName[k]->name, g_stackName[k]->sig ? g_stackName[k]->sig : "");
+        }
+    }
     if (g_traceN > 0) {
         int last = g_traceN;
         int first = last > DEX_TRACE_RING ? last - DEX_TRACE_RING : 0;

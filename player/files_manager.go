@@ -942,7 +942,7 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	}
 	sortW, _, _ := measureUIText(font, sortText)
 	sortTextW := int32(sortW)
-	chip := sdl.Rect{X: bar.X + bar.W - sortTextW - 28, Y: bar.Y + 9, W: sortTextW + 22, H: bar.H - 18}
+	chip := sdl.Rect{X: bar.X + bar.W - sortTextW - 28, Y: bar.Y + 7, W: sortTextW + 22, H: bar.H - 14}
 	feSortChipRect = chip
 	chipFill, chipEdge, chipInk := glassChipFill(), glassA(26), ColorTextSecondary()
 	if (webPickActive() || bgmPickActive()) && !filesNav.atLocations {
@@ -979,8 +979,8 @@ func renderFilesBreadcrumbBar(renderer *sdl.Renderer, config *Config, element El
 	// The crumbs get what is left, with the middle giving way first. Each one
 	// is its own chip with its own hit box, so a deep folder is one press from
 	// the top instead of five B presses.
-	chipH := bar.H - 18
-	chipY := bar.Y + 9
+	chipH := bar.H - 14
+	chipY := bar.Y + 7
 	textY := chipY + (chipH-lineH)/2
 	x := bar.X + 10
 	feCrumbHits = feCrumbHits[:0]

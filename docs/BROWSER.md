@@ -23,7 +23,8 @@ this order: **Go to address**, **Search the web** (with the engine's name),
 [Videos and yt-dlp playback](#videos-and-yt-dlp-playback)), **Find on this
 page**, **Zoom**,
 **Link mode**, **Save this page**, **Saved pages**, **Open on your phone**
-(**Open in web browser** on a PC; see
+(**Open in WPE browser** on a handheld with it, **Open in web browser** on a
+PC; see
 [Taking a page elsewhere](#taking-a-page-elsewhere)), **Site info**, **Ad &
 tracker filter**, **Signed-in sites**, **Forget sign-ins**, **Full-screen
 pages**, **Browser settings**, **JukaHub issues** and **Close browser**. The rows
@@ -87,6 +88,10 @@ they were, and Select still opens the menu. The choice is the
   config is not something this session chose. **Home** returns to the home page
   at any time, **Search** (Y) searches with the chosen engine, and **Issues**
   jumps to `jukaLang/JukaHubV2`'s issue list.
+* Hand a page the built-in reader cannot draw to a browser that can: the
+  desktop's own on a PC, the WPE browser once it is installed on a handheld
+  (see [Taking a page elsewhere](#taking-a-page-elsewhere) and
+  [The WPE browser](#the-wpe-browser)).
 * Draw the first part of a big page instead of refusing it: a page larger than
   8 MiB is cut at the cap and the top of the page says so.
 * Read GitHub issues, release notes, README files, documentation sites and
@@ -1296,7 +1301,10 @@ budget to end on the same wall — and shows a card instead:
 
 * On the handheld, **Search on DuckDuckGo** runs the same words on DuckDuckGo
   Lite, whose page is made for a simple browser; **Always use DuckDuckGo** also
-  makes it the search engine; **Change engine** opens Settings → Browser.
+  makes it the search engine; **Change engine** opens Settings → Browser. The
+  card also carries the WPE browser: **Open in WPE browser** when it is
+  installed, or **Get the WPE browser**, which asks before it downloads
+  anything (see [Taking a page elsewhere](#taking-a-page-elsewhere)).
 * On a PC, **Open in web browser** hands the search to the desktop's own
   browser, which runs Google's scripts; **Search on DuckDuckGo** and **Change
   engine** follow it.
@@ -1327,24 +1335,56 @@ the browser hands it to the Telegram screen (`browser_telegram.go`).
 ## Taking a page elsewhere
 
 Some sites only work in a full desktop-class browser: Google's robot check, web
-apps, sites built entirely in script. JukaHub does not hand them to another
-browser on the handheld — the built-in Browser is the only one it opens, and it
-never starts WPE. The Select menu's row after **Saved pages** gives the page a
-way out instead:
+apps, sites built entirely in script. JukaHub's own Browser stays the default
+everywhere — every link opens it — but it is not the only browser a page can
+end up in. The Select menu's row after **Saved pages** gives the page a way
+out, and what it offers depends on the device:
 
-* On a handheld it reads **Open on your phone**: the page's address fills the
-  screen as a QR code, at full backlight like JukaHub's other QR cards, so a
-  phone camera can open the page there. The caption names only the site (a
-  search address carries what was searched for). **A** or **B** closes the card
-  and you are back on the same page. An address too long for one QR code says
-  so instead.
 * On a PC it reads **Open in web browser** and hands the current page to the
   desktop's own browser.
+* On a handheld with the **WPE browser** installed it reads **Open in WPE
+  browser** and hands the page to WPE, a real WebKit (see
+  [The WPE browser](#the-wpe-browser)). WPE takes over the screen the way a
+  game does; when it closes, JukaHub is still on the same page.
+* On a handheld without it, the row reads **Open on your phone**: the page's
+  address fills the screen as a QR code, at full backlight like JukaHub's
+  other QR cards, so a phone camera can open the page there. The caption names
+  only the site (a search address carries what was searched for). **A** or
+  **B** closes the card and you are back on the same page. An address too long
+  for one QR code says so instead.
 
 The row is dimmed until a page is on screen.
 
-A WPE Browser already on the SD card (`Apps/WPE`) is left alone: it is a
-separate app, and JukaHub no longer opens, offers, installs or updates it.
+## The WPE browser
+
+The WPE browser ([wpe-tsp](https://github.com/matweew/wpe-tsp)) is WPE WebKit
+2.54 built for the TrimUI Smart Pro, Brick and Brick Pro: pages drawn on the
+GPU, WebGL, `<video>` and YouTube in the page, and its own gamepad-driven
+menus, address bar and keyboard. JukaHub does not bundle it — it is a whole
+self-contained app — and it does not open it first: JukaHub's Browser stays
+the default, and WPE is the alternative for the pages the built-in reader
+cannot draw.
+
+It is offered, never pushed. **Settings → Browser → WPE browser** names it and
+asks — *"Download the WPE browser?"*, with the size, the project it comes from
+and what installing changes — before anything is fetched; a download starts
+only when **Download** is pressed. The same question sits on every page that
+needs a full browser (the search-wall card's **Get the WPE browser**), which
+is the moment the browser is actually wanted. An installed browser is updated
+and removed from the same row, and both refuse while WPE itself is running.
+
+The release arrives over HTTPS from the project's own GitHub releases, is
+checked against the SHA-256 GitHub records for the file, and is unpacked into
+`Apps/WPE` — the folder the package itself requires, so the firmware's Apps
+menu lists WPE Browser like any other app, and so does JukaHub's. An update
+keeps the browser's own state: its `settings.conf`, and the `yt-dlp` it keeps
+current itself. Removing it deletes the app folder and the browsing data it
+kept on the device's internal storage; nothing else on the card is touched.
+
+A copy installed by hand — unpacked onto the card before JukaHub ever offered
+it — is a full citizen: the menu hands pages to it, and the Settings row
+opens, updates (which installs the latest release over it, settings kept) and
+removes it. JukaHub only knows the version of a release it installed itself.
 
 ## Ads and trackers
 
@@ -1710,6 +1750,15 @@ An `<audio>` card opens the music player. An element with no resolvable source
 draws nothing at all, and an `<iframe>` that is not a video (a map, a post, a
 form) is a link, **Embedded: …**, to the page it shows; tracking pixels,
 hidden frames and frames from blocked servers stay out.
+
+YouTube pages also work without YouTube's page scripts: the reader reads the
+video, channel and Shorts cards from the page's `ytInitialData` JSON and draws
+them as linked rows with real JPEG thumbnails from `i.ytimg.com`
+(`hqdefault.jpg` for videos and `frame0.jpg` for Shorts). The plain thumbnail
+paths are used because YouTube answers the signed thumbnail URLs in its JSON
+with AVIF, which the reader cannot decode. Each row is an ordinary link, so
+choosing it still plays the video in Media. YouTube's anonymous home page keeps
+its "Try searching to get started" nudge.
 
 A CAPTCHA widget is the exception, in both shapes it arrives in: a frame, or
 the container the service's script fills (`class="g-recaptcha"`,
