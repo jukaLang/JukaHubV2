@@ -511,12 +511,12 @@ func hbInstallsEncodeLocked() ([]byte, uint64, error) {
 		f.Games = append(f.Games, r)
 	}
 	sort.Slice(f.Games, func(i, j int) bool { return f.Games[i].Link < f.Games[j].Link })
-	raw, err := json.MarshalIndent(f, "", "  ")
+	raw, err := marshalStoreJSON(f)
 	if err != nil {
 		return nil, 0, err
 	}
 	hbInst.seq++
-	return append(raw, '\n'), hbInst.seq, nil
+	return raw, hbInst.seq, nil
 }
 
 // hbInstallsWrite writes installed.json from a copy hbInstallsEncodeLocked

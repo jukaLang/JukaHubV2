@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -171,7 +170,7 @@ func notesSaveLocked() {
 	if notes.storePath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(notes.store, "", "  ")
+	data, err := marshalStoreJSON(notes.store)
 	if err != nil {
 		return
 	}

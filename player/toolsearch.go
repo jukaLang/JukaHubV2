@@ -100,11 +100,11 @@ var toolsPinsSave struct {
 
 // toolsPinsPersist writes the pins off the main thread.
 func toolsPinsPersist() {
-	data, err := json.MarshalIndent(toolsPinsDoc{Pins: append([]string(nil), toolsHubFind.pins...)}, "", " ")
+	data, err := marshalStoreJSON(toolsPinsDoc{Pins: append([]string(nil), toolsHubFind.pins...)})
 	if err != nil {
 		return
 	}
-	data = append(data, '\n')
+	data = data
 	toolsPinsSave.mu.Lock()
 	toolsPinsSave.gen++
 	gen := toolsPinsSave.gen

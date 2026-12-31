@@ -133,11 +133,11 @@ func hakuxAutoNoteFailure(p hakuxPaths, cause error) {
 	if strings.TrimSpace(p.SDRoot) == "" || cause == nil || hakuxAutoMarked(p) {
 		return
 	}
-	data, err := json.MarshalIndent(hakuxAutoMarker{FailedAt: time.Now().UTC().Format(time.RFC3339), Failure: cause.Error()}, "", "  ")
+	data, err := marshalStoreJSON(hakuxAutoMarker{FailedAt: time.Now().UTC().Format(time.RFC3339), Failure: cause.Error()})
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(hakuxAutoMarkerPath(p), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(hakuxAutoMarkerPath(p), data, 0o644); err != nil {
 		logWarn("emulators", "hakuX: could not note the failed install: %v", err)
 		return
 	}
@@ -151,13 +151,13 @@ func hakuxAutoRemember(p hakuxPaths, seen string) {
 	if strings.TrimSpace(p.SDRoot) == "" || hakuxAutoMarked(p) {
 		return
 	}
-	data, err := json.MarshalIndent(hakuxAutoMarker{Seen: seen, At: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
+	data, err := marshalStoreJSON(hakuxAutoMarker{Seen: seen, At: time.Now().UTC().Format(time.RFC3339)})
 	if err != nil {
 		return
 	}
 	// Synced and renamed into place: a power cut right after an install must
 	// not lose the record on a FAT card, or a later deletion would be undone.
-	if err := AtomicWrite(hakuxAutoMarkerPath(p), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(hakuxAutoMarkerPath(p), data, 0o644); err != nil {
 		logWarn("emulators", "hakuX: could not record that an Xbox launcher is on the card: %v", err)
 		return
 	}

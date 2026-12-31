@@ -474,7 +474,7 @@ func memSwapSaveState(st memSwapState) {
 	if dir == "" {
 		return
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := marshalStoreJSON(st)
 	if err != nil {
 		return
 	}

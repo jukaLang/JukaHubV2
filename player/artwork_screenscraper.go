@@ -185,11 +185,11 @@ func screenScraperSaveAccount(a screenScraperAccount) error {
 			return err
 		}
 	} else {
-		raw, err := json.MarshalIndent(a, "", "  ")
+		raw, err := marshalStoreJSON(a)
 		if err != nil {
 			return err
 		}
-		if err := AtomicWrite(path, append(raw, '\n'), 0o600); err != nil {
+		if err := AtomicWrite(path, raw, 0o600); err != nil {
 			return err
 		}
 	}

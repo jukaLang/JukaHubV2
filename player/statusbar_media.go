@@ -302,7 +302,7 @@ func statusMediaLabel(font *ttf.Font, part string) string {
 	if font == nil {
 		return text
 	}
-	if w, _, _ := font.SizeUTF8(text); int32(w) <= statusMediaTitleWidth() { // i18n-raw-content
+	if w, _ := measureTextRaw(font, text); w <= statusMediaTitleWidth() {
 		return text
 	}
 	return ellipsizeRaw(font, text, statusMediaTitleWidth())

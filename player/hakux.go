@@ -382,13 +382,13 @@ func hakuxReadManifest(folder string) (hakuxManifest, bool) {
 // rename, without AtomicWrite's .bak: an update keeps the previous provenance
 // in the kept copy instead, and a rollback must not find a stale one beside it.
 func hakuxWriteManifest(folder string, m hakuxManifest) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
 	target := filepath.Join(folder, hakuxManifestName)
 	tmp := target + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -1012,7 +1012,7 @@ type hakuxBackupInfo struct {
 // hakuxKeepBackup writes info into the pending copy and makes it the kept one,
 // replacing the copy an earlier update kept: one version is kept, as on Windows.
 func hakuxKeepBackup(root *os.Root, p hakuxPaths, info hakuxBackupInfo) error {
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := marshalStoreJSON(info)
 	if err != nil {
 		return err
 	}
@@ -1020,7 +1020,7 @@ func hakuxKeepBackup(root *os.Root, p hakuxPaths, info hakuxBackupInfo) error {
 		return err
 	}
 	infoPath := filepath.Join(p.SDRoot, hakuxOS(p.pending()), hakuxBackupInfoName)
-	if err := os.WriteFile(infoPath, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(infoPath, data, 0o644); err != nil {
 		return err
 	}
 	_ = root.RemoveAll(hakuxOS(p.backup()))

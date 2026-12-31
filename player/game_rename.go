@@ -1147,9 +1147,9 @@ func homeConsoleRecentsRepath(oldPath, newPath string) {
 	homeConsoleRecents.items = next
 	homeConsoleRecents.gen++
 	if file := homeConsoleRecentsFile(); file != "" {
-		if data, err := json.MarshalIndent(next, "", "  "); err == nil {
+		if data, err := marshalStoreJSON(next); err == nil {
 			// The writer the launch path uses, so a background save is never later.
-			if err := atomicWriteLatest(file, append(data, '\n'), true, nil); err != nil {
+			if err := atomicWriteLatest(file, data, true, nil); err != nil {
 				logWarn("home", "could not save console app history: %v", err)
 			}
 		}

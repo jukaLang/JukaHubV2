@@ -1260,7 +1260,7 @@ func pkgReadInstalledMetaLocked() map[string]pkgInstalledMeta {
 }
 
 func pkgWriteInstalledMetaLocked(m map[string]pkgInstalledMeta) error {
-	data, err := json.MarshalIndent(pkgInstalledFile{Schema: 1, Installed: m}, "", "  ")
+	data, err := marshalStoreJSON(pkgInstalledFile{Schema: 1, Installed: m})
 	if err != nil {
 		return err
 	}

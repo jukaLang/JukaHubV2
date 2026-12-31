@@ -25,7 +25,6 @@ package main
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -216,13 +215,13 @@ func savePSHostsLocked(state psHostsFile) error {
 	sort.SliceStable(state.Hosts, func(i, j int) bool {
 		return state.Hosts[i].LastSeen.After(state.Hosts[j].LastSeen)
 	})
-	data, err := json.MarshalIndent(state, "", "  ")
+	data, err := marshalStoreJSON(state)
 	if err != nil {
 		return err
 	}
 	// 0600: this file holds the console's registration key. The atomic write
 	// applies the mode itself and keeps the previous pairing as .bak.
-	return AtomicWrite(path, append(data, '\n'), 0o600)
+	return AtomicWrite(path, data, 0o600)
 }
 
 // upsertPSConsole merges a discovered or freshly paired console into the file.

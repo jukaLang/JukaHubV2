@@ -353,11 +353,11 @@ func emuMoreCoresSaveLocked() {
 	if emuMoreCoresState.path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(emuMoreCoresState.file, "", "  ")
+	data, err := marshalStoreJSON(emuMoreCoresState.file)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(emuMoreCoresState.path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(emuMoreCoresState.path, data, 0o644); err != nil {
 		logWarn("emulators", "could not save %s: %v", emuMoreCoresStateName, err)
 	}
 }

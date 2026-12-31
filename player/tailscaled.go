@@ -600,7 +600,7 @@ func tailscaledInstall(ctx context.Context, client *http.Client) (string, error)
 		return "", err
 	}
 	rec := tailscaledInstallRecord{Version: idx.Version, Tarball: idx.Tarball, SHA256: sum}
-	if data, err := json.MarshalIndent(rec, "", "  "); err == nil {
+	if data, err := marshalStoreJSON(rec); err == nil {
 		_ = AtomicWrite(tailscaledRecordPath(), data, 0o600)
 	}
 	logInfo("tailscale", "installed %s (sha256 verified)", idx.Version)

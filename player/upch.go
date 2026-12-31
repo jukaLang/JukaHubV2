@@ -225,12 +225,12 @@ func upchDir() (string, error) {
 // upchWriteJSON writes a small JSON file through a temporary file and a rename,
 // so a power cut leaves the old file or the new one, never half of one.
 func upchWriteJSON(path string, v interface{}) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := marshalStoreJSON(v)
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := writeFileSynced(tmp, append(data, '\n'), 0o600); err != nil {
+	if err := writeFileSynced(tmp, data, 0o600); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

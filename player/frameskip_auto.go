@@ -161,14 +161,14 @@ func frameskipAutoWriteLocked(path string, m map[string]frameskipAutoState) erro
 	if path == "" {
 		return nil
 	}
-	raw, err := json.MarshalIndent(m, "", "  ")
+	raw, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(raw, '\n'), 0o644)
+	return AtomicWrite(path, raw, 0o644)
 }
 
 // frameskipAutoWantedLevel is how hard a reading at fps of target asks for:

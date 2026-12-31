@@ -19,7 +19,23 @@ var (
 	homePressedID   HomeFocusID
 	homePressedAt   uint64
 	homeTileByIndex = map[int]HomeFocusID{} // Main scene element index -> home item
-	homeTileMapSig  string                  // tile signature homeTileByIndex was built from
+
+	// Last Home config inputs the layout applied. The home refresh runs twice
+	// per frame (renderScene and renderHomeModern), so re-walking every element
+	// and re-applying unchanged config was a per-frame allocation on Home.
+	homeApplied struct {
+		layout   *HomeLayout
+		config   *Config
+		hash     uint64
+		itemsGen uint64
+		arr      string
+	}
+	homeTileMap struct {
+		config   *Config
+		hash     uint64
+		itemsGen uint64
+		arr      string
+	}
 
 	homeFontsOnce  sync.Once
 	homeFontsCache HomeFonts
@@ -72,21 +88,33 @@ func refreshHomeLayout(config *Config) {
 	// The arrangement a total-conversion preset installed, applied to the live
 	// layout as soon as it differs. Custom leaves the authored geometry in
 	// charge, which is what ApplyConfig below then applies.
-	homeLayout.SetArrangement(homeArrangement(config))
+	desired := normalizeHomeArrangement(homeArrangement(config))
+	homeLayout.SetArrangement(desired)
 
 	// Keep the cards following jukaconfig.json: position, size, title, subtitle
 	// and icon of every menu card are the Main scene's tiles (ApplyConfig),
 	// so a config edit (or hot reload) reaches the screen on the next frame.
-	homeLayout.ApplyConfig(scene.Elements)
+	// Only re-apply when an input actually changed: this runs every frame.
+	hash := homeElementsHash(scene.Elements)
+	apply := homeApplied.layout != homeLayout || homeApplied.config != config ||
+		homeApplied.hash != hash || homeApplied.itemsGen != homeLayout.itemsGen || homeApplied.arr != desired
+	if apply {
+		homeLayout.ApplyConfig(scene.Elements)
+		homeApplied.layout, homeApplied.config, homeApplied.hash = homeLayout, config, hash
+		homeApplied.itemsGen, homeApplied.arr = homeLayout.itemsGen, desired
+	}
 
 	// Map config tile elements to home items so activation reuses the triggers
 	// declared in jukaconfig.json ("Preserve the existing activation trigger").
-	// The map is rebuilt whenever the scene's tile set changes: a hot reload that
-	// adds, removes or renames tiles must re-map or the legacy press/click path
-	// would resolve tiles against the previous config's geometry.
-	if sig := homeTileSignature(scene.Elements); len(homeTileByIndex) == 0 || sig != homeTileMapSig {
+	// The map is rebuilt whenever the scene's tile set or the layout's cards
+	// change: a hot reload that adds, removes or renames tiles must re-map or
+	// the legacy press/click path would resolve tiles against the previous
+	// config's geometry.
+	if len(homeTileByIndex) == 0 || apply || homeTileMap.config != config ||
+		homeTileMap.hash != hash || homeTileMap.itemsGen != homeLayout.itemsGen || homeTileMap.arr != desired {
 		homeTileByIndex = buildHomeTileMap(scene.Elements, homeLayout)
-		homeTileMapSig = sig
+		homeTileMap.config, homeTileMap.hash = config, hash
+		homeTileMap.itemsGen, homeTileMap.arr = homeLayout.itemsGen, desired
 	}
 
 	// The Carousel and Widgets bodies follow the tile list and step their
@@ -121,19 +149,42 @@ func homeTileRect(elemIndex int) (sdl.Rect, bool) {
 	return item.Rect, true
 }
 
-// homeTileSignature fingerprints the home scene's tile set: the index and text
-// of every tile button. A hot reload that adds, removes, moves or renames
-// tiles produces a different signature, so the index -> card mapping is
-// rebuilt instead of silently pointing at the previous config's cards.
-func homeTileSignature(elements []Element) string {
-	var sb strings.Builder
-	for i, el := range elements {
-		if el.Type != "button" || !strings.EqualFold(el.Style, "tile") {
-			continue
-		}
-		fmt.Fprintf(&sb, "%d:%s;", i, strings.TrimSpace(el.Text))
+// homeElementsHash fingerprints the Main scene fields ApplyConfig and the tile
+// map read. It is a fixed-size FNV-1a hash, so the once-per-frame change check
+// makes no string and no slice allocation. A hot reload or in-place config
+// edit that adds, removes, moves or renames tiles changes the hash and makes
+// the refresh re-apply and re-map them.
+func homeElementsHash(elements []Element) uint64 {
+	const (
+		offset = uint64(14695981039346656037)
+		prime  = uint64(1099511628211)
+	)
+	h := offset
+	mix := func(v uint32) {
+		h ^= uint64(v)
+		h *= prime
 	}
-	return sb.String()
+	add := func(s string) {
+		for i := 0; i < len(s); i++ {
+			h ^= uint64(s[i])
+			h *= prime
+		}
+		h ^= 0xff
+		h *= prime
+	}
+	for i := range elements {
+		el := &elements[i]
+		add(el.Type)
+		add(el.Style)
+		add(el.Text)
+		add(el.Placeholder)
+		add(el.Icon)
+		add(string(el.Width))
+		add(string(el.Height))
+		mix(uint32(el.X))
+		mix(uint32(el.Y))
+	}
+	return h
 }
 
 // buildHomeTileMap maps Main-scene tile element indices to the home items they
@@ -895,7 +946,6 @@ func homeViewData(config *Config) HomeViewData {
 	// Subtitle stays empty: the line under the greeting is the search pill,
 	// which picks the longest placeholder that fits its width.
 	data := HomeViewData{
-		Greeting:     homeGreeting(""),
 		BuildDate:    installedBuildDate(),
 		StatusParts:  headerStatusParts(config),
 		Pressed:      homePressedID,

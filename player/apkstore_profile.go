@@ -175,14 +175,14 @@ func apkStoreAddProfile(info apkStoreInfo) (GameProfile, error) {
 	if err != nil {
 		return GameProfile{}, err
 	}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalStoreJSON(p)
 	if err != nil {
 		return GameProfile{}, err
 	}
 	if err := ensureGameProfilesLayout(); err != nil {
 		return GameProfile{}, err
 	}
-	if err := AtomicWrite(apkStoreProfilePath(p.ID), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(apkStoreProfilePath(p.ID), data, 0o644); err != nil {
 		return GameProfile{}, err
 	}
 	invalidateGameProfileCache()
@@ -230,11 +230,11 @@ func apkStoreWriteControls(path, id, expectedAPK, mode string) error {
 	if err := validateGameProfile(&p); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalStoreJSON(p)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		return err
 	}
 	invalidateGameProfileCache()

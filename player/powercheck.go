@@ -20,7 +20,6 @@ package main
 // Nothing here was run on a device from this desk.
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -145,10 +144,10 @@ func powerCheckStore(r powerCheckResult) {
 		list = list[:powerCheckKeep]
 	}
 	powerCheck.history = list
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	powerCheck.mu.Unlock()
 	if p := powerCheckPath(); p != "" && err == nil {
-		if err := AtomicWrite(p, append(data, '\n'), 0o644); err != nil {
+		if err := AtomicWrite(p, data, 0o644); err != nil {
 			logWarn("power", "battery life check: could not save the result: %v", err)
 		}
 	}

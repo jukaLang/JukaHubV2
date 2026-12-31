@@ -248,7 +248,7 @@ func themeUpdateSaveAsync() {
 		defer themeUpdateSaveMu.Unlock()
 		themeUpdateState.mu.Lock()
 		themeUpdateState.file.Version = 1
-		data, err := json.MarshalIndent(themeUpdateState.file, "", "  ")
+		data, err := marshalStoreJSON(themeUpdateState.file)
 		themeUpdateState.mu.Unlock()
 		if err != nil {
 			return

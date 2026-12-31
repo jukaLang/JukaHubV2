@@ -229,11 +229,11 @@ func gbpSaveStateLocked(st gbpState) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(p, append(data, '\n'), 0o644)
+	return AtomicWrite(p, data, 0o644)
 }
 
 // gbpUpdateState changes the record under its lock.

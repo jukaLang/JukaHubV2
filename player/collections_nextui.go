@@ -32,7 +32,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -531,11 +530,11 @@ func colNextuiSaveLocked() {
 		return
 	}
 	colNextui.meta.Version = 1
-	data, err := json.MarshalIndent(colNextui.meta, "", "  ")
+	data, err := marshalStoreJSON(colNextui.meta)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(p, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(p, data, 0o644); err != nil {
 		logWarn("collections", "could not save %s: %v", colNextuiMetaName, err)
 	}
 }

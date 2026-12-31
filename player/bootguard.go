@@ -378,11 +378,11 @@ func readBootGuardFile(dir string) (bootGuardFileState, bool) {
 
 // writeBootGuardFile durably records s for the next boot.
 func writeBootGuardFile(dir string, s bootGuardFileState) {
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := marshalStoreJSON(s)
 	if err != nil {
 		return
 	}
-	if err := bootGuardWriteDurable(filepath.Join(dir, bootGuardFile), append(data, '\n')); err != nil {
+	if err := bootGuardWriteDurable(filepath.Join(dir, bootGuardFile), data); err != nil {
 		logWarn("bootguard", "the boot record could not be written: %v", err)
 	}
 }
@@ -619,11 +619,11 @@ func writeBootGuardStart(dir string, s bootGuardFileState) {
 		writeBootGuardFile(dir, s)
 		return
 	}
-	data, err := json.MarshalIndent(s, "", "  ")
+	data, err := marshalStoreJSON(s)
 	if err != nil {
 		return
 	}
-	f, err := bootGuardWriteUnsynced(filepath.Join(dir, bootGuardFile), append(data, '\n'))
+	f, err := bootGuardWriteUnsynced(filepath.Join(dir, bootGuardFile), data)
 	if err != nil {
 		logWarn("bootguard", "the boot record could not be written: %v", err)
 		return

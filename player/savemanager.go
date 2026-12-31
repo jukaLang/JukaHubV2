@@ -694,7 +694,7 @@ func createSaveSnapshotFiltered(roots []saveRoot, label string, only func(rootPa
 		return saveSnapshot{}, errSaveManagerEmpty
 	}
 	manifest.TotalBytes = total
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	data, err := marshalStoreJSON(manifest)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return saveSnapshot{}, err
@@ -1005,7 +1005,7 @@ func prepareSaveSync(roots []saveRoot) (saveSyncManifest, error) {
 	if len(manifest.Folders) == 0 {
 		return saveSyncManifest{}, errors.New("no save folders found yet")
 	}
-	data, err := json.MarshalIndent(manifest, "", "  ")
+	data, err := marshalStoreJSON(manifest)
 	if err != nil {
 		return saveSyncManifest{}, err
 	}

@@ -23,7 +23,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	mathrand "math/rand"
 	"net"
@@ -768,9 +767,9 @@ func musicPlayItems(config *Config, items []musicItem, start int, shuffle bool) 
 
 // jsonMarshalIndent is the store's encoding with a final newline.
 func jsonMarshalIndent(v interface{}) ([]byte, error) {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := marshalStoreJSON(v)
 	if err != nil {
 		return nil, err
 	}
-	return append(data, '\n'), nil
+	return data, nil
 }

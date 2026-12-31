@@ -26,7 +26,6 @@ package main
 // their slots, labels and sponsored boxes are cut out of the markup.
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -233,14 +232,14 @@ func saveBrowserAdBlockSites(path string, disabled map[string]bool) error {
 		sites = append(sites, site)
 	}
 	sort.Strings(sites)
-	data, err := json.MarshalIndent(browserAdBlockSitesFile{
+	data, err := marshalStoreJSON(browserAdBlockSitesFile{
 		SchemaVersion: 1,
 		DisabledSites: sites,
-	}, "", "  ")
+	})
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // browserAdBlockOff reports whether filtering is disabled for the site a URL

@@ -48,7 +48,7 @@ func parentalSave() {
 	if parentalPath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(parentalProfiles, "", "  ")
+	data, err := marshalStoreJSON(parentalProfiles)
 	if err != nil {
 		return
 	}

@@ -34,7 +34,7 @@ func a11yPackSave() {
 	if a11yPackPath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(a11yPack, "", "  ")
+	data, err := marshalStoreJSON(a11yPack)
 	if err != nil {
 		return
 	}

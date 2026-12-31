@@ -276,7 +276,7 @@ func saveFavorites() {
 func saveFavoritesTo(path string) {
 	favoritesMutex.Lock()
 	defer favoritesMutex.Unlock()
-	data, err := json.MarshalIndent(favoritesStore, "", "  ")
+	data, err := marshalStoreJSON(favoritesStore)
 	if err != nil {
 		logWarn("favorites", "saveFavorites: marshal error: %v", err)
 		return

@@ -302,11 +302,11 @@ func profilesSaveLocked() {
 		logWarn("profiles", "cannot create %s: %v", root, err)
 		return
 	}
-	data, err := json.MarshalIndent(profilesState.doc, "", "  ")
+	data, err := marshalStoreJSON(profilesState.doc)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(filepath.Join(root, profilesFileName), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(root, profilesFileName), data, 0o644); err != nil {
 		logWarn("profiles", "cannot save the profile list: %v", err)
 	}
 }
@@ -506,7 +506,7 @@ func profilesWriteData(dir string, d profileData) {
 		return
 	}
 	d.Version = profilesVersion
-	data, err := json.MarshalIndent(d, "", "  ")
+	data, err := marshalStoreJSON(d)
 	if err != nil {
 		return
 	}

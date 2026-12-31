@@ -995,9 +995,9 @@ func manStoreUpdate(path string, change func(*manStoreGame)) error {
 	} else {
 		manStore.file.Games[path] = g
 	}
-	data, err := json.MarshalIndent(manStore.file, "", "  ")
+	data, err := marshalStoreJSON(manStore.file)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(file, append(data, '\n'), 0o644)
+	return AtomicWrite(file, data, 0o644)
 }

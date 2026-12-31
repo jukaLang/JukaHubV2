@@ -993,7 +993,7 @@ func vfFlush() error {
 	}
 	vfStore.dirty = false
 	vfStore.mu.Unlock()
-	data, err := json.MarshalIndent(f, "", " ")
+	data, err := marshalStoreJSON(f)
 	if err == nil {
 		err = AtomicWrite(vfPath(), data, 0o644)
 	}
@@ -1025,7 +1025,7 @@ func vfExport() (string, int, error) {
 	if len(f.Records) == 0 {
 		return "", 0, fmt.Errorf("nothing has been tested on this device yet")
 	}
-	data, err := json.MarshalIndent(f, "", " ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		return "", 0, err
 	}

@@ -78,7 +78,7 @@ func (c *offlineCache) persist() {
 	for _, e := range c.entries {
 		list = append(list, e)
 	}
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return
 	}

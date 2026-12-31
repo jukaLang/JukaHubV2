@@ -39,7 +39,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"math/big"
 	"net"
@@ -366,7 +365,7 @@ func peerLoadIdentity(dir string) (peerIdentity, error) {
 
 // peerWriteJSONFile writes a private store atomically (0600, with a .bak).
 func peerWriteJSONFile(path string, v interface{}) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+	data, err := marshalStoreJSON(v)
 	if err != nil {
 		return err
 	}

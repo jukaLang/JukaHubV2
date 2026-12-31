@@ -36,7 +36,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -746,7 +745,7 @@ func bootFrameUbootLoad() (bootFrameUbootState, error) {
 // bootFrameUbootSave writes the record through the crash-safe save path.
 func bootFrameUbootSave(st bootFrameUbootState) error {
 	st.Version = bootFrameUbootStateVersion
-	payload, err := json.MarshalIndent(st, "", "  ")
+	payload, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}

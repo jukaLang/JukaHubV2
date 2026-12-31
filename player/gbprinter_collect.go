@@ -235,11 +235,11 @@ func gbpSaveLocked() error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(gbpStore.index, "", "  ")
+	data, err := marshalStoreJSON(gbpStore.index)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(filepath.Join(root, gbpIndexName), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(root, gbpIndexName), data, 0o644); err != nil {
 		return err
 	}
 	gbpStore.rev.Add(1)

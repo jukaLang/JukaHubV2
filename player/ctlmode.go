@@ -38,7 +38,6 @@ package main
 // transport's goroutine calls when the PC asks for vibration.
 
 import (
-	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -361,7 +360,7 @@ func ctlLayoutsSave() {
 		if ctlLayoutsSaveGen.Load() != gen {
 			return
 		}
-		data, err := json.MarshalIndent(body, "", "  ")
+		data, err := marshalStoreJSON(body)
 		if err != nil {
 			return
 		}

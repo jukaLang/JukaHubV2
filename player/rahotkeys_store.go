@@ -22,7 +22,6 @@ package main
 // not apply (not saved).
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -327,9 +326,9 @@ func (s *raLevelStore) save(snap raLevels) {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(snap, "", "  ")
+	data, err := marshalStoreJSON(snap)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn(s.tag, "cannot save %s: %v", path, err)

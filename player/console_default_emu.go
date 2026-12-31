@@ -47,7 +47,7 @@ func saveConsoleDefaultEmu(m consoleDefaultEmuMap) error {
 	if path == "" {
 		return os.ErrNotExist
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}

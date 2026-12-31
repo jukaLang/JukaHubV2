@@ -305,11 +305,11 @@ func raGameCachePut(info raGameAchievements) {
 	for id, g := range games {
 		file.Games[strconv.Itoa(id)] = g
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err != nil {
 		return
 	}
-	data = append(data, '\n')
+	data = data
 	if err := raWriteFileAtomic(raGameCachePath(), data, 0o600); err != nil {
 		logDebug("achievements", "game achievements cache write failed: %v", err)
 	}

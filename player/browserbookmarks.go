@@ -19,7 +19,6 @@ package main
 // dropped behind the user's back. The only thing that removes one is a press.
 
 import (
-	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -322,11 +321,11 @@ func browserBookmarksSaveLocked() {
 	}
 	browserBookmarksSaveMu.Lock()
 	defer browserBookmarksSaveMu.Unlock()
-	data, err := json.MarshalIndent(browserBookmarkFile{
+	data, err := marshalStoreJSON(browserBookmarkFile{
 		SchemaVersion: browserBookmarkSchemaVersion,
 		SavedAt:       time.Now().UTC().Format(time.RFC3339),
 		Bookmarks:     browserBookmarks.list,
-	}, "", "  ")
+	})
 	if err != nil {
 		logWarn("browser", "cannot encode bookmarks: %v", err)
 		return

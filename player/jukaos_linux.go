@@ -327,7 +327,7 @@ func jukaosMountBind(b jukaosBind) error {
 
 // jukaosWriteSessionInfo leaves what the start did for the JukaHub it runs.
 func jukaosWriteSessionInfo(info jukaosSessionInfo) {
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := marshalStoreJSON(info)
 	if err != nil {
 		return
 	}

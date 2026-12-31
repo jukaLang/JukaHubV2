@@ -400,9 +400,9 @@ func cheatsFlush() {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("cheats", "cannot save the cheat choices: %v", err)
@@ -782,12 +782,12 @@ func cheatsPendingSaveLocked(files []cheatsPendingEntry) error {
 		}
 		return nil
 	}
-	data, err := json.MarshalIndent(cheatsPendingFile{Files: files}, "", "  ")
+	data, err := marshalStoreJSON(cheatsPendingFile{Files: files})
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := writeFileSynced(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := writeFileSynced(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

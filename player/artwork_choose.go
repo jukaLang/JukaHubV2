@@ -284,9 +284,9 @@ func artworkSaveUserAliases() {
 		snapshot[k] = v
 	}
 	artworkUserAliases.Unlock()
-	payload, err := json.MarshalIndent(artworkAliasFile{Version: artworkAliasVersion, Aliases: snapshot}, "", "  ")
+	payload, err := marshalStoreJSON(artworkAliasFile{Version: artworkAliasVersion, Aliases: snapshot})
 	if err == nil {
-		err = AtomicWrite(path, append(payload, '\n'), 0o644)
+		err = AtomicWrite(path, payload, 0o644)
 	}
 	if err != nil {
 		logWarn("art", "cannot save %s: %v", path, err)

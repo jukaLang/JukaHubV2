@@ -59,7 +59,7 @@ func saveGameNotes(notes map[string]string) error {
 	for k, v := range notes {
 		list = append(list, gameNote{GamePath: k, Notes: v})
 	}
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return err
 	}

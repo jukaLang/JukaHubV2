@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -118,7 +117,7 @@ func alarmLoad() {
 
 func alarmSave() {
 	alarmStore.Alarms = append([]alarmEntry{}, alarmStore.Alarms...)
-	data, err := json.MarshalIndent(alarmStore, "", "  ")
+	data, err := marshalStoreJSON(alarmStore)
 	if err != nil {
 		return
 	}

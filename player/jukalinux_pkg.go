@@ -17,7 +17,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -969,7 +968,7 @@ func jlxRegisterPkgApp(item jlxPkgItem, backend string) {
 		Console:     item.Console,
 		Package:     item.ID,
 	}
-	data, err := json.MarshalIndent(app, "", "  ")
+	data, err := marshalStoreJSON(app)
 	if err != nil {
 		return
 	}

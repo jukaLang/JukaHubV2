@@ -376,11 +376,11 @@ func emuWinReadManifest(dir string) (emuWinManifest, bool) {
 }
 
 func emuWinWriteManifest(dir string, m emuWinManifest) error {
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(filepath.Join(dir, emuWinManifestName), append(data, '\n'), 0o644)
+	return AtomicWrite(filepath.Join(dir, emuWinManifestName), data, 0o644)
 }
 
 // emuWinManaged finds the managed folder of name under the existing roots.
@@ -1389,7 +1389,7 @@ func emuWinInstall(ctx context.Context, client *http.Client, spec emuWinSpec, pr
 			_ = os.Rename(filepath.Join(dest, emuWinManifestName), filepath.Join(pending, emuWinManifestName))
 		}
 		kept := emuWinBackupInfo{Name: spec.Name, Tag: installed.Tag, SavedAt: time.Now().UTC().Format(time.RFC3339), Added: added}
-		if data, marshalErr := json.MarshalIndent(kept, "", "  "); marshalErr == nil {
+		if data, marshalErr := marshalStoreJSON(kept); marshalErr == nil {
 			_ = os.MkdirAll(pending, 0o755)
 			_ = os.WriteFile(filepath.Join(pending, emuWinBackupManifestName), append(data, '\n'), 0o644)
 		}

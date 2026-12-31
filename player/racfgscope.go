@@ -614,7 +614,7 @@ func raScopeSaveJournalLocked(journal raScopeJournal, durable bool) error {
 		}
 		return nil
 	}
-	data, err := json.MarshalIndent(journal, "", "  ")
+	data, err := marshalStoreJSON(journal)
 	if err != nil {
 		return err
 	}
@@ -623,7 +623,7 @@ func raScopeSaveJournalLocked(journal raScopeJournal, durable bool) error {
 	if !durable {
 		write = os.WriteFile
 	}
-	if err := write(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := write(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

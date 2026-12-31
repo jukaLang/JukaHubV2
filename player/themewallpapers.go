@@ -272,8 +272,8 @@ func themeWallpaperEnsure(want string) (string, error) {
 		}
 	}
 	if changed {
-		if data, err := json.MarshalIndent(marker, "", "  "); err == nil {
-			_ = AtomicWrite(filepath.Join(dir, themeWallpaperMarker), append(data, '\n'), 0o644)
+		if data, err := marshalStoreJSON(marker); err == nil {
+			_ = AtomicWrite(filepath.Join(dir, themeWallpaperMarker), data, 0o644)
 		}
 		logInfo("wallpaper", "theme wallpapers copied to %s (%s)", dir, shape)
 	}

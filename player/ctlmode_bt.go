@@ -1281,7 +1281,7 @@ func (s *ctlBleSession) saveStore() {
 		st.Alias = s.origAlias
 	}
 	s.mu.Unlock()
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := marshalStoreJSON(st)
 	if err != nil {
 		return
 	}

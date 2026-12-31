@@ -108,7 +108,7 @@ func gameVolumeRemember(path string, level int) {
 		return
 	}
 	all[key] = level
-	data, err := json.MarshalIndent(all, "", "  ")
+	data, err := marshalStoreJSON(all)
 	if err != nil {
 		return
 	}

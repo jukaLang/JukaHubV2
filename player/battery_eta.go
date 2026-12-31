@@ -48,7 +48,6 @@ package main
 // file on the render path.
 
 import (
-	"encoding/json"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -1268,11 +1267,11 @@ func batteryETASave(path string, l batteryLearned) error {
 		return nil
 	}
 	l.Version = 1
-	data, err := json.MarshalIndent(l, "", "  ")
+	data, err := marshalStoreJSON(l)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // batteryETAReadRich reads the optional files of one battery directory. Every

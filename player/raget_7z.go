@@ -616,9 +616,9 @@ func raGetRefuse(c *raGetCandidate, why string) {
 		}
 	}
 	all[raGetRefusedKey(c)] = raGetRefusal{At: now.UTC(), Why: firstLine(why), Runtime: ready, Dec: raGet7zDecoder}
-	data, err := json.MarshalIndent(all, "", "  ")
+	data, err := marshalStoreJSON(all)
 	if err == nil {
-		err = linuxPkgWriteFile(file, append(data, '\n'))
+		err = linuxPkgWriteFile(file, data)
 	}
 	if err != nil {
 		logDebug("emulators", "RetroArch packages: could not remember %s: %v", raGetRefusedKey(c), err)

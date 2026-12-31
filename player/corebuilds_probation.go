@@ -134,11 +134,11 @@ func coreProbationLoadLocked() *coreProbationFile {
 }
 
 func coreProbationSaveLocked() {
-	data, err := json.MarshalIndent(coreProbations.f, "", "  ")
+	data, err := marshalStoreJSON(coreProbations.f)
 	if err != nil {
 		return
 	}
-	if err := writeCompatAtomic(coreProbations.path, append(data, '\n'), 0o644); err != nil {
+	if err := writeCompatAtomic(coreProbations.path, data, 0o644); err != nil {
 		logWarn("emulators", "could not save the core probation: %v", err)
 	}
 }

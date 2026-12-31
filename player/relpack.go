@@ -298,11 +298,11 @@ func relPackRecover(dir string) {
 
 // relPackWriteInfo records info in dir.
 func relPackWriteInfo(dir string, info relPackInfo) error {
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := marshalStoreJSON(info)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, relPackInfoName), append(data, '\n'), 0o644)
+	return os.WriteFile(filepath.Join(dir, relPackInfoName), data, 0o644)
 }
 
 // ── Finding a release ────────────────────────────────────────────────────

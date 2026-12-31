@@ -50,7 +50,6 @@ package main
 // launch, since it needs the cheat file prepareCheats has just written.
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -390,9 +389,9 @@ func gameControlsSave(file gameControlsFile) {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("controls", "cannot save the game's buttons: %v", err)

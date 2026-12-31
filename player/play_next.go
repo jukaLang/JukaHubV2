@@ -15,7 +15,6 @@ package main
 // folder is touched. At most playNextMax entries are kept.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -101,12 +100,12 @@ func playNextLoadLocked() {
 
 func playNextSaveLocked() {
 	f := playNextFile{Version: playNextFileFormat, Items: append([]playNextEntry(nil), playNextStore.items...)}
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		logWarn("playnext", "could not encode the queue: %v", err)
 		return
 	}
-	if err := AtomicWrite(playNextFilePath(), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(playNextFilePath(), data, 0o644); err != nil {
 		logWarn("playnext", "could not save the queue: %v", err)
 	}
 }

@@ -12,7 +12,6 @@ package main
 // backup/restore path, like metered-wifi.json.
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -77,7 +76,7 @@ func preferredWifiSaveLocked() {
 		return
 	}
 	store := wifiPreferredStore{Version: 1, SSIDs: append([]string(nil), wifiPreferredState.ssids...)}
-	payload, err := json.MarshalIndent(store, "", "  ")
+	payload, err := marshalStoreJSON(store)
 	if err != nil {
 		return
 	}

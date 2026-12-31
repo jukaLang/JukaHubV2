@@ -141,7 +141,7 @@ func musicPlaylistsLoadLocked() {
 
 func musicPlaylistsSaveLocked() {
 	path := musicPlaylistFilePath()
-	data, err := json.MarshalIndent(musicPlaylistsFile{Playlists: musicPlaylistState.items}, "", "  ")
+	data, err := marshalStoreJSON(musicPlaylistsFile{Playlists: musicPlaylistState.items})
 	if err != nil {
 		logWarn("music", "cannot encode playlists: %v", err)
 		return

@@ -397,14 +397,14 @@ func raGlibcProbesSaveLocked() {
 	if raGlibcProbes.path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(raGlibcProbes.m, "", "  ")
+	data, err := marshalStoreJSON(raGlibcProbes.m)
 	if err != nil {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(raGlibcProbes.path), 0o755); err != nil {
 		return
 	}
-	if err := linuxPkgWriteFile(raGlibcProbes.path, append(data, '\n')); err != nil {
+	if err := linuxPkgWriteFile(raGlibcProbes.path, data); err != nil {
 		logWarn("emulators", "could not save RetroArch's C library probe: %v", err)
 	}
 }

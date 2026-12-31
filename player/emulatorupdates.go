@@ -796,10 +796,10 @@ func fetchCoreUpdate(ctx context.Context, client *http.Client, upd coreUpdate, p
 		"index_date": upd.Date,
 		"fetched_at": time.Now().UTC().Format(time.RFC3339),
 	}
-	if encoded, err := json.MarshalIndent(meta, "", "  "); err == nil {
+	if encoded, err := marshalStoreJSON(meta); err == nil {
 		if metaFile, err := root.OpenFile(filepath.Join(upd.Core, upd.Date, "source.json"),
 			os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644); err == nil {
-			_, _ = metaFile.Write(append(encoded, '\n'))
+			_, _ = metaFile.Write(encoded)
 			_ = metaFile.Close()
 		}
 	}
@@ -951,11 +951,11 @@ func coreRefusalsLoadLocked() {
 }
 
 func coreRefusalsSaveLocked() {
-	data, err := json.MarshalIndent(coreRefusals.m, "", "  ")
+	data, err := marshalStoreJSON(coreRefusals.m)
 	if err != nil {
 		return
 	}
-	if err := writeCompatAtomic(coreRefusals.path, append(data, '\n'), 0o644); err != nil {
+	if err := writeCompatAtomic(coreRefusals.path, data, 0o644); err != nil {
 		logWarn("emulators", "could not save the refused core builds: %v", err)
 	}
 }
@@ -1123,9 +1123,9 @@ func coreHeldAskOnce(held []coreHeldBuild, what string) []string {
 	if len(names) == 0 {
 		return nil
 	}
-	data, err := json.MarshalIndent(coreCrossMixAsked.m, "", "  ")
+	data, err := marshalStoreJSON(coreCrossMixAsked.m)
 	if err == nil {
-		err = writeCompatAtomic(path, append(data, '\n'), 0o644)
+		err = writeCompatAtomic(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("emulators", "could not save the CrossMix builds already named: %v", err)

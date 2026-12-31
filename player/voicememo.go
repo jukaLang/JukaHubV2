@@ -236,7 +236,7 @@ func vmLoadSaved() {
 
 // vmStore writes voicememos.json.
 func vmStore() {
-	data, err := json.MarshalIndent(vm.saved, "", "  ")
+	data, err := marshalStoreJSON(vm.saved)
 	if err != nil {
 		return
 	}

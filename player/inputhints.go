@@ -1137,6 +1137,17 @@ func hintSetMode(c *Config, value string) {
 
 // ── Pad style ───────────────────────────────────────────────────────────────
 
+// hintPadFamilySeen remembers the inputs of the last family lookup. The
+// connected pad's name was lower-cased and searched on every frame while a
+// controller was attached; the answer only changes when the pad or the style
+// setting changes.
+var hintPadFamilySeen struct {
+	name  string
+	style string
+	fam   hintPadFamily
+	ready bool
+}
+
 // hintPadFamilyPublish picks this frame's family: the setting, or in Auto the
 // connected pad's name. The handheld's own pad prints Xbox names.
 func hintPadFamilyPublish(config *Config) {
@@ -1144,7 +1155,13 @@ func hintPadFamilyPublish(config *Config) {
 	if !hintOnHandheld() && gameController != nil && gameController.Attached() {
 		name = gameController.Name()
 	}
-	fam := hintPadFamilyFor(config, name)
+	style := hintPadStyleOf(config)
+	if !hintPadFamilySeen.ready || hintPadFamilySeen.name != name || hintPadFamilySeen.style != style {
+		fam := hintPadFamilyFor(config, name)
+		hintPadFamilySeen.name, hintPadFamilySeen.style = name, style
+		hintPadFamilySeen.fam, hintPadFamilySeen.ready = fam, true
+	}
+	fam := hintPadFamilySeen.fam
 	if hintPadFamilyNow.Load() != int32(fam) {
 		hintPadFamilyNow.Store(int32(fam))
 	}

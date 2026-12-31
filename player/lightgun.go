@@ -58,7 +58,6 @@ package main
 // none is verified on a TrimUI yet (LIGHTGUN-HW-1 in MODERNIZATION.md).
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -465,9 +464,9 @@ func lightgunChange(change func() bool) bool {
 	if path == "" {
 		return false
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("lightgun", "cannot save the light gun settings: %v", err)

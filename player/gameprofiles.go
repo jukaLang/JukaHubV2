@@ -185,7 +185,7 @@ func ensureGameProfilesLayout() error {
 	catalogPath := filepath.Join(dir, "profiles.json")
 	if _, err := os.Stat(catalogPath); errors.Is(err, os.ErrNotExist) {
 		starter := gameProfileCatalogFile{SchemaVersion: gameProfileSchemaVersion, Profiles: []GameProfile{}}
-		data, _ := json.MarshalIndent(starter, "", "  ")
+		data, _ := marshalStoreJSON(starter)
 		if err := os.WriteFile(catalogPath, append(data, '\n'), 0o644); err != nil {
 			return err
 		}
@@ -1246,12 +1246,12 @@ func exportGameProfile(entry gameProfileEntry) (string, error) {
 	}
 	profile := entry.Profile
 	profile.SchemaVersion = gameProfileSchemaVersion
-	data, err := json.MarshalIndent(profile, "", "  ")
+	data, err := marshalStoreJSON(profile)
 	if err != nil {
 		return "", err
 	}
 	tmp := destDir + string(filepath.Separator) + "." + entry.Profile.ID + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return "", err
 	}
 	// Windows refuses to rename over an existing file, so remove the previous

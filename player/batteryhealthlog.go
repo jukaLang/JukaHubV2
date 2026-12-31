@@ -72,7 +72,7 @@ func batteryHealthLogRecord(percent int, charging bool, full, design, cycles int
 	if len(entries) > batteryHealthLogMax {
 		entries = entries[len(entries)-batteryHealthLogMax:]
 	}
-	data, err := json.MarshalIndent(entries, "", "  ")
+	data, err := marshalStoreJSON(entries)
 	if err != nil {
 		return false
 	}

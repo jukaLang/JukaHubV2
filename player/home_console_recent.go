@@ -5,7 +5,6 @@ package main
 // changes the order in which the two console themes draw that list.
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -181,9 +180,9 @@ func homeConsoleRecord(item homeConsoleUse) {
 	homeConsoleRecents.items = next
 	homeConsoleRecents.gen++
 	if file := homeConsoleRecentsFile(); file != "" {
-		if data, err := json.MarshalIndent(next, "", "  "); err == nil {
+		if data, err := marshalStoreJSON(next); err == nil {
 			// Off the UI thread: this runs as an app opens (asyncwrite.go).
-			_ = atomicWriteLatest(file, append(data, '\n'), false, func(err error) {
+			_ = atomicWriteLatest(file, data, false, func(err error) {
 				logWarn("home", "could not save console app history: %v", err)
 			})
 		}

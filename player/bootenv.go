@@ -51,7 +51,6 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -789,7 +788,7 @@ func bootEnvSaveState(st bootEnvState) error {
 		return err
 	}
 	st.Version = bootEnvStateVersion
-	payload, err := json.MarshalIndent(st, "", "  ")
+	payload, err := marshalStoreJSON(st)
 	if err != nil {
 		return err
 	}

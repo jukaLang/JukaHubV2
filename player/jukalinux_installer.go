@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -419,7 +418,7 @@ func jlxRegisterInstalledApp(item jlxInstallerItem) {
 		Exec:        item.launchArgs[0],
 		Args:        append([]string{}, item.launchArgs[1:]...),
 	}
-	data, err := json.MarshalIndent(app, "", "  ")
+	data, err := marshalStoreJSON(app)
 	if err != nil {
 		jlxNotice("Could not add the app to the desktop: "+err.Error(), true)
 		return

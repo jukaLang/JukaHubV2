@@ -23,7 +23,6 @@ package main
 // file can grow it without end.
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"sort"
@@ -404,7 +403,7 @@ func tasksSaveNow(wait bool) {
 		tasksMu.Unlock()
 		return
 	}
-	data, err := json.MarshalIndent(&tasksState.doc, "", "  ")
+	data, err := marshalStoreJSON(&tasksState.doc)
 	tasksState.dirty = false
 	tasksState.saveSeq++
 	seq := tasksState.saveSeq

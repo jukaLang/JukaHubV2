@@ -609,7 +609,7 @@ func acValidateApp(dir string) error {
 func acWriteMarker(dir string, m acMarker) error {
 	m.Schema = 1
 	m.InstalledBy = "JukaHub App Center"
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return err
 	}

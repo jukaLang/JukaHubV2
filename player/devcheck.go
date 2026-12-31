@@ -953,7 +953,7 @@ func devCheckResultLine(run *devCheckRun) string {
 // devCheckSave writes the store on a goroutine. Main thread: the file is
 // encoded here, so the goroutine never reads screen state.
 func devCheckSave() {
-	data, err := json.MarshalIndent(devCheck.file, "", " ")
+	data, err := marshalStoreJSON(devCheck.file)
 	if err != nil {
 		logWarn("devcheck", "could not encode the device check: %v", err)
 		return

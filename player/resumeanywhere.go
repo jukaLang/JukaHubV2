@@ -40,7 +40,7 @@ func resumeAnywhereSave(m ResumeAnywhereMarker) {
 	if resumeAnywherePath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return
 	}

@@ -18,7 +18,6 @@ package main
 // Reset game / Delete game drop it (racontrols.go gameControlsMove/Forget).
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
@@ -167,9 +166,9 @@ func emuExtrasSave(file emuExtrasFile) {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		logWarn("emulation", "cannot save the game's emulation choices: %v", err)

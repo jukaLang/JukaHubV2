@@ -122,11 +122,11 @@ func shelfStateSaveLocked() {
 	}
 	f := *shelfStateLocked()
 	f.SchemaVersion = shelfStateVersion
-	data, err := json.MarshalIndent(f, "", "  ")
+	data, err := marshalStoreJSON(f)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		logWarn("library", "cannot save %s: %v", path, err)
 	}
 }

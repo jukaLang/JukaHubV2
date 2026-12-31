@@ -368,7 +368,7 @@ func gameLabSave() {
 		return
 	}
 	file := gameLabFile{SchemaVersion: gameLabSchemaVersion, Seq: gameLabStore.seq, Games: gameLabStore.games}
-	data, err := json.MarshalIndent(file, "", "  ")
+	data, err := marshalStoreJSON(file)
 	gameLabStore.Unlock()
 	if err != nil {
 		return
@@ -377,7 +377,7 @@ func gameLabSave() {
 	if path == "" || os.MkdirAll(filepath.Dir(path), 0o755) != nil {
 		return
 	}
-	if err := AtomicWrite(path, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(path, data, 0o644); err != nil {
 		logWarn("gamelab", "cannot save the Lab results: %v", err)
 	}
 }

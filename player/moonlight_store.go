@@ -15,7 +15,6 @@ package main
 // damaged file reads as its .bak or, failing that, as no PCs at all.
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -314,11 +313,11 @@ func mlWriteHostsLocked(hosts []mlHost) error {
 		})
 		hosts = hosts[:mlHostsMax]
 	}
-	data, err := json.MarshalIndent(mlHostsFile{Version: mlHostsFileVer, Hosts: hosts}, "", "  ")
+	data, err := marshalStoreJSON(mlHostsFile{Version: mlHostsFileVer, Hosts: hosts})
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(mlHostsPath(), append(data, '\n'), 0o600)
+	return AtomicWrite(mlHostsPath(), data, 0o600)
 }
 
 // mlSortHosts orders the list for the panel: paired first, then by name.

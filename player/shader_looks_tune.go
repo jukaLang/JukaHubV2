@@ -169,7 +169,7 @@ func lookTuneSave() {
 		return
 	}
 	lookTuneStore.Lock()
-	data, err := json.MarshalIndent(lookTuneFile{Values: lookTuneStore.values}, "", "  ")
+	data, err := marshalStoreJSON(lookTuneFile{Values: lookTuneStore.values})
 	empty := len(lookTuneStore.values) == 0
 	lookTuneStore.Unlock()
 	if err != nil {

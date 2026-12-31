@@ -330,12 +330,12 @@ func raRemapPendingSaveLocked(files []raRemapPendingEntry) error {
 		}
 		return nil
 	}
-	data, err := json.MarshalIndent(raRemapPendingFile{Files: files}, "", "  ")
+	data, err := marshalStoreJSON(raRemapPendingFile{Files: files})
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := writeFileSynced(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := writeFileSynced(tmp, data, 0o644); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

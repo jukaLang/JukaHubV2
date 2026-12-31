@@ -29,7 +29,6 @@ package main
 // never ride along on an unrelated request.
 
 import (
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -592,11 +591,11 @@ func removeBrowserCookieFile(path string) error {
 // writeBrowserCookies writes the document. The caller holds
 // browserCookieSaveMu.
 func writeBrowserCookies(path string, records []browserCookieRecord) {
-	data, err := json.MarshalIndent(browserCookieFile{
+	data, err := marshalStoreJSON(browserCookieFile{
 		SchemaVersion: browserCookieSchemaVersion,
 		SavedAt:       time.Now().UTC().Format(time.RFC3339),
 		Cookies:       records,
-	}, "", "  ")
+	})
 	if err != nil {
 		logWarn("browser", "cannot encode cookies: %v", err)
 		return

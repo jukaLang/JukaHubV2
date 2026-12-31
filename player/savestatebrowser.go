@@ -88,7 +88,7 @@ func saveStatePersist() {
 	if saveStatePath == "" {
 		return
 	}
-	data, err := json.MarshalIndent(saveStateEntries, "", "  ")
+	data, err := marshalStoreJSON(saveStateEntries)
 	if err != nil {
 		return
 	}

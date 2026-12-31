@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -910,5 +909,5 @@ func vkLearnedSnapshot() ([]byte, error) {
 	sort.Slice(file.Words, func(i, j int) bool {
 		return strings.ToLower(file.Words[i].Word) < strings.ToLower(file.Words[j].Word)
 	})
-	return json.MarshalIndent(file, "", "  ")
+	return marshalStoreJSON(file)
 }

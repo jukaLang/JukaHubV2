@@ -569,11 +569,11 @@ func ppssppSaveLocked() error {
 	if path == "" {
 		return errors.New("JukaHub has no data folder for PPSSPP")
 	}
-	data, err := json.MarshalIndent(ppssppMgr.state, "", "  ")
+	data, err := marshalStoreJSON(ppssppMgr.state)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, append(data, '\n'), 0o644)
+	return AtomicWrite(path, data, 0o644)
 }
 
 // ppssppSnapshot is the current state for reading. It shares its slices and
@@ -3220,11 +3220,11 @@ func ppssppApplyDeviceAspect(sys string, device DeviceModel) {
 
 // ppssppWriteManifest records where a build came from, beside it.
 func ppssppWriteManifest(b ppssppBuild) {
-	data, err := json.MarshalIndent(b, "", "  ")
+	data, err := marshalStoreJSON(b)
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(filepath.Join(b.Dir, ppssppManifestName), append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(b.Dir, ppssppManifestName), data, 0o644); err != nil {
 		logWarn("ppsspp", "could not record the build: %v", err)
 	}
 }

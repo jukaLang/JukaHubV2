@@ -111,7 +111,7 @@ func saveWeatherCache(path string, days []WeatherDay, savedAt time.Time) error {
 		off := int(weatherLocOffset.Load())
 		doc.UTCOffset = &off
 	}
-	data, err := json.MarshalIndent(doc, "", "  ")
+	data, err := marshalStoreJSON(doc)
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func saveWeatherCache(path string, days []WeatherDay, savedAt time.Time) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

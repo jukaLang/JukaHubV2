@@ -248,11 +248,11 @@ func ps2RecordUpdate(change func(*ps2Record)) {
 	if p == "" {
 		return
 	}
-	data, err := json.MarshalIndent(ps2State.rec, "", "  ")
+	data, err := marshalStoreJSON(ps2State.rec)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(p, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(p, data, 0o644); err != nil {
 		logWarn("library", "PS2: could not save %s: %v", p, err)
 	}
 }
@@ -1237,8 +1237,8 @@ func ps2InstallCore(ctx context.Context, client *http.Client, pick ps2Pick, curr
 		"index_date": date,
 		"fetched_at": time.Now().UTC().Format(time.RFC3339),
 	}
-	if encoded, err := json.MarshalIndent(meta, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "source.json"), append(encoded, '\n'), 0o644)
+	if encoded, err := marshalStoreJSON(meta); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "source.json"), encoded, 0o644)
 	}
 	pruneCorePool(pool, ps2CoreName, date, maxCorePoolBuilds)
 	build := coreBuild{Core: ps2CoreName, Version: date, File: ps2CoreFile, Path: pooled, Pool: true, Size: info.Size()}

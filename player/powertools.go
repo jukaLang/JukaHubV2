@@ -18,7 +18,6 @@ package main
 // Tools instead of to a Power tools page the user never opened.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -754,7 +753,7 @@ func powerActivate(config *Config) {
 	case powerActionExportBenchmark:
 		list := append(append([]powerBenchEntry(nil), powerTools.bench...), powerRemoteEntries()...)
 		sortPowerBench(list)
-		data, err := json.MarshalIndent(list, "", "  ")
+		data, err := marshalStoreJSON(list)
 		if err != nil {
 			ShowToast(err.Error(), ToastKindError)
 			return

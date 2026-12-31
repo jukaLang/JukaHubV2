@@ -106,11 +106,11 @@ func rommServerSettingsSave(next rommServerSettings) error {
 	if path == "" {
 		return errors.New("settings folder is unavailable")
 	}
-	b, err := json.MarshalIndent(next, "", "  ")
+	b, err := marshalStoreJSON(next)
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(path, append(b, '\n'), 0o600); err != nil {
+	if err := AtomicWrite(path, b, 0o600); err != nil {
 		return err
 	}
 	rommServerStore.Lock()

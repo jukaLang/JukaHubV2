@@ -5,7 +5,6 @@ package main
 // screen; an unfinished launch survives a power loss as an interrupted entry.
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -128,7 +127,7 @@ func gameHistorySaveLocked() {
 	if path == "" {
 		return
 	}
-	data, err := json.MarshalIndent(gameHistoryStore.data, "", "  ")
+	data, err := marshalStoreJSON(gameHistoryStore.data)
 	if err != nil {
 		return
 	}

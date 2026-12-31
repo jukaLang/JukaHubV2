@@ -1043,11 +1043,11 @@ func looksManifestSave(m *looksManifest) {
 	if p == "" || m == nil {
 		return
 	}
-	data, err := json.MarshalIndent(m, "", "  ")
+	data, err := marshalStoreJSON(m)
 	if err != nil {
 		return
 	}
-	if err := AtomicWrite(p, append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(p, data, 0o644); err != nil {
 		logWarn("video", "cannot save the list of downloaded looks: %v", err)
 	}
 }

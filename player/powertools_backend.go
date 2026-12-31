@@ -109,7 +109,7 @@ func loadPowerScriptsFrom(path string) ([]powerScript, error) {
 }
 
 func savePowerScriptsTo(path string, list []powerScript) error {
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return err
 	}
@@ -982,7 +982,7 @@ func recordPowerBenchmarkTo(path string, entry powerBenchEntry) error {
 	if len(list) > powerBenchKeep {
 		list = list[:powerBenchKeep]
 	}
-	data, err := json.MarshalIndent(list, "", "  ")
+	data, err := marshalStoreJSON(list)
 	if err != nil {
 		return err
 	}

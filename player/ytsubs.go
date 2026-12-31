@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,7 +72,7 @@ func saveYtSubs() error {
 	ytSubsStore.mu.Lock()
 	subs := append([]ytSub(nil), ytSubsStore.subs...)
 	ytSubsStore.mu.Unlock()
-	data, err := json.MarshalIndent(subs, "", "  ")
+	data, err := marshalStoreJSON(subs)
 	if err != nil {
 		return err
 	}

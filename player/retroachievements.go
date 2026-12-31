@@ -201,11 +201,11 @@ func raWriteSettingsFile(next raSettings) error {
 		}
 		next.APIKey = sealed
 	}
-	data, err := json.MarshalIndent(next, "", "  ")
+	data, err := marshalStoreJSON(next)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	data = data
 	return raWriteFileAtomic(raSettingsPath(), data, 0o600)
 }
 
@@ -593,11 +593,11 @@ func raReadCacheFile() (raCache, error) {
 }
 
 func raSaveCache(cache raCache) error {
-	data, err := json.MarshalIndent(cache, "", "  ")
+	data, err := marshalStoreJSON(cache)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
+	data = data
 	return raWriteFileAtomic(raCachePath(), data, 0o600)
 }
 

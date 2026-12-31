@@ -12,7 +12,6 @@ package main
 // re-marshalled before they are stored, so a file is JSON and nothing else.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -187,12 +186,12 @@ func (s *companionServer) handleGameLabUpload(w http.ResponseWriter, r *http.Req
 		name = gameLabExportName(p.Game.System, p.Game.Title)
 	}
 	name = gameLabUniqueName(dir, name)
-	data, err := json.MarshalIndent(p, "", "  ")
+	data, err := marshalStoreJSON(p)
 	if err != nil {
 		http.Error(w, "The profile could not be saved.", http.StatusInternalServerError)
 		return
 	}
-	if err := AtomicWrite(filepath.Join(dir, name), append(data, '\n'), 0o644); err != nil {
+	if err := AtomicWrite(filepath.Join(dir, name), data, 0o644); err != nil {
 		http.Error(w, "The profile could not be saved.", http.StatusInternalServerError)
 		return
 	}

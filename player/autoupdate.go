@@ -155,14 +155,14 @@ func readReleaseInfoFromDir(dir string) releaseInfo {
 
 // writeReleaseInfo writes the stamp file into dir atomically.
 func writeReleaseInfo(dir string, info releaseInfo) error {
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := marshalStoreJSON(info)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return AtomicWrite(releaseInfoPath(dir), append(data, '\n'), 0o644)
+	return AtomicWrite(releaseInfoPath(dir), data, 0o644)
 }
 
 // allDigits reports whether s is non-empty and entirely ASCII digits.

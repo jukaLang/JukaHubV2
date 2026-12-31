@@ -620,9 +620,9 @@ func batteryCalWriteStateLocked() {
 	}
 	st := batteryCal.st
 	st.Version = 1
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := marshalStoreJSON(st)
 	if err == nil {
-		err = AtomicWrite(path, append(data, '\n'), 0o644)
+		err = AtomicWrite(path, data, 0o644)
 	}
 	if err != nil {
 		Log().Warn("battery calibration: saving the state failed", "err", err)
