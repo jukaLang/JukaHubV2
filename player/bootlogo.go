@@ -626,7 +626,7 @@ func bootLogoSaveState(st bootLogoState) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, payload, 0o644)
+	return AtomicWriteDurable(path, payload, 0o644)
 }
 
 // bootLogoStateSaysOurs reports whether this card installed the JukaHub boot

@@ -104,7 +104,6 @@ func toolsPinsPersist() {
 	if err != nil {
 		return
 	}
-	data = data
 	toolsPinsSave.mu.Lock()
 	toolsPinsSave.gen++
 	gen := toolsPinsSave.gen

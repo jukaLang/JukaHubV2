@@ -273,7 +273,7 @@ func TestLibraryDurCurationProfileIsWrittenAtomically(t *testing.T) {
 	if again != path {
 		t.Fatalf("the second write went to %s, want %s", again, path)
 	}
-	libraryDurRequireBackupOf(t, path, `"name": "Desk tune"`)
+	libraryDurRequireBackupOf(t, path, `"name":"Desk tune"`)
 
 	backup, err := os.ReadFile(path + ".bak")
 	if err != nil {
@@ -331,7 +331,7 @@ func TestLibraryDurCollectionsRecoverFromBackup(t *testing.T) {
 	if err := homeTabsColSaveFile(path, got); err != nil {
 		t.Fatalf("third save: %v", err)
 	}
-	libraryDurRequireBackupOf(t, path, `"name": "Couch co-op"`)
+	libraryDurRequireBackupOf(t, path, `"name":"Couch co-op"`)
 
 	libraryDurCorrupt(t, path)
 	back := homeTabsColLoadFile(path)

@@ -98,7 +98,7 @@ func TestParseCmdDeckStoreSanitizes(t *testing.T) {
 		t.Error("empty file is not an empty store")
 	}
 	out, err := formatCmdDeckStore(s)
-	if err != nil || !strings.Contains(string(out), `"version": 1`) {
+	if err != nil || !strings.Contains(string(out), `"version":1`) {
 		t.Errorf("format = %s, %v", out, err)
 	}
 }

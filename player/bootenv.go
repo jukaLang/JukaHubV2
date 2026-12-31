@@ -792,7 +792,7 @@ func bootEnvSaveState(st bootEnvState) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, payload, 0o644)
+	return AtomicWriteDurable(path, payload, 0o644)
 }
 
 // bootEnvWriteBackup copies one partition's bytes into dir as

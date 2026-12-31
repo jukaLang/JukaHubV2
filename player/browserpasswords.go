@@ -149,7 +149,6 @@ func (s *browserPasswordStore) save() {
 	if err != nil {
 		return
 	}
-	data = data
 	_ = os.WriteFile(s.path, data, browserPasswordFileMode)
 }
 

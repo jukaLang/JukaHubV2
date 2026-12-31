@@ -1070,7 +1070,7 @@ func sessionSafeWriteMarkerAt(path string, m sessionSafeMarker) error {
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(path, data, 0o644)
+	return AtomicWriteDurable(path, data, 0o644)
 }
 
 // sessionSafeReadMarkerAt reads a record; a missing or damaged one is none.
