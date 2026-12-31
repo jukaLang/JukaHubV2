@@ -392,8 +392,8 @@ func brwButtonsFor(f brwFailure, offline bool) []brwCardButton {
 var brwCard struct {
 	focus     int
 	count     int
-	rects     [3]sdl.Rect
-	rows      [3]int
+	rects     [4]sdl.Rect
+	rows      [4]int
 	failAt    time.Time
 	lastRetry uint64
 	retries   int
@@ -727,8 +727,9 @@ func brwDrawCard(r *sdl.Renderer, config *Config, page sdl.Rect, f brwFailure) {
 	textH := titleH + 6 + int32(len(lines))*lineH + 6 + smallH
 	headH := max(badgeSize, textH)
 	// The wall card stacks too: its first button carries a longer label
-	// ("Search on DuckDuckGo") than a third of the row holds.
-	stacked := (offline || f.Kind == brwFailWall) && !compact && len(buttons) == 3
+	// ("Search on DuckDuckGo") than a share of the row holds, and on a
+	// handheld with the WPE browser row it has four buttons at all.
+	stacked := (offline || f.Kind == brwFailWall) && !compact && len(buttons) >= 3
 	buttonsH := rowH
 	if stacked {
 		buttonsH = primaryH + gap + rowH
@@ -776,7 +777,8 @@ func brwDrawCard(r *sdl.Renderer, config *Config, page sdl.Rect, f brwFailure) {
 		case stacked && i == 0:
 			rect = sdl.Rect{X: card.X + padX, Y: y, W: inner, H: primaryH}
 		case stacked:
-			w := (inner - gap) / 2
+			rest := int32(len(buttons)) - 1
+			w := (inner - (rest-1)*gap) / rest
 			rect = sdl.Rect{X: card.X + padX + int32(i-1)*(w+gap), Y: y + primaryH + gap, W: w, H: rowH}
 			row = 1
 		default:
