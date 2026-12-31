@@ -146,7 +146,7 @@ func wpeOfferDownload(c *Config) {
 		subtitle: "A full WebKit browser for this handheld",
 		icon:     "globe",
 		body: "WPE Browser (WPE WebKit 2.54) draws pages JukaHub's own Browser cannot: web apps, Google's results, WebGL, video in the page.\n\n" +
-			"It is downloaded once (about 150 MB; keep 300 MB free) from github.com/matweew/wpe-tsp and installed into Apps/WPE, " +
+			"It is downloaded once (about 150 MB; keep about 500 MB free while it installs) from github.com/matweew/wpe-tsp and installed into Apps/WPE, " +
 			"which the Apps menu lists like any other app. JukaHub's Browser stays the default; nothing changes until WPE is opened.",
 		buttons: []tbxSheetButton{
 			{label: "Not now"},

@@ -257,7 +257,7 @@ func jlxDrawHelp(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindow, bo
 		jlxCenterText(r, config, "body", uiT("Nothing matches"), L.muted, body.X+body.W/2, list.Y+m.pad)
 		note := uiT("Try another word, or clear the filter.")
 		jlxCenterText(r, config, "caption", jlxTruncate(config, "caption", note, body.W-2*m.pad), L.muted, body.X+body.W/2, list.Y+m.pad+m.lineH[jlxRoleBody]+m.gap)
-		btnLabel := "Clear the filter"
+		btnLabel := uiT("Clear the filter")
 		btnW := jlxWinButtonW(config, btnLabel)
 		if btnW > body.W-2*m.pad {
 			btnW = body.W - 2*m.pad
