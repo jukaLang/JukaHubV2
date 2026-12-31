@@ -1889,8 +1889,10 @@ func wifiInHandshake(state string) bool {
 // used to be taken as the new lease and the join ended with no working network.
 func wifiObtainAddress(iface, prevSSID string) (string, error) {
 	// A join just finished: the connectivity probe looks now rather than at
-	// its next turn, so Chat and Juka see the network at once (netmon.go).
+	// its next turn, so Chat and Juka see the network at once (netmon.go),
+	// and DHCP may just have rewritten resolv.conf (dnschanger_linux.go).
 	defer netNudge()
+	defer dnsWake()
 	// Elsewhere the system's own DHCP client already serves the join, and a
 	// second one is only in its way.
 	if st, err := wifiReadStatus(); err == nil && st.IP != "" && (!IsTrimuiDevice() || (st.SSID == prevSSID && wifiIfaceRouted(iface))) {

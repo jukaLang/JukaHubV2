@@ -548,7 +548,10 @@ func connProbeDNS(ctx context.Context) connStep {
 	if len(servers) > 0 {
 		st.facts = []string{"Name servers: " + strings.Join(servers, ", ")}
 	}
-	lctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	// The handheld's resolver (with timeout:2 attempts:2 in resolv.conf) can
+	// wait out two 2 s tries when a name server ignores the AAAA query; 6 s
+	// lets a slow-but-working lookup finish and still names a dead one.
+	lctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	start := time.Now()
 	addrs, err := net.DefaultResolver.LookupHost(lctx, connDNSName)
@@ -684,6 +687,12 @@ func connProbeSecure(ctx context.Context, dnsOK bool) connStep {
 	}
 	st.state = connFail
 	st.facts = []string{"Error: " + firstLine(err.Error())}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		st.summary = "Could not look up the secure test site"
+		st.fix = "Secure sites need name lookups first: fix the name lookup problem above, then run the check again."
+		return st
+	}
 	switch bugrepClassifyError(err) {
 	case bugrepErrClock:
 		st.summary = "The device clock is wrong (it says " + time.Now().Format("2 Jan 2006") + ")"

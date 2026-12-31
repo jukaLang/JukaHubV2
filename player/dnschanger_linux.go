@@ -39,6 +39,56 @@ import (
 
 const dnsResolvMarker = "# JukaHub DNS (Settings → Network → DNS): Automatic puts the network's own servers back\n"
 
+// dnsResolvOptionsLine asks the resolver for one query at a time. The Wi-Fi
+// driver in the TrimUI handhelds (XR829) drops the second of two UDP replies
+// that arrive back to back, and a resolver sends the A and AAAA queries
+// together: the lost reply left every lookup waiting out its timeout, so DNS
+// looked dead on some networks (connection check: "The name server did not
+// answer") and HTTPS failed before it could connect. Sent one after the other,
+// both answers arrive. timeout:2 attempts:2 bounds a real miss to four seconds.
+const dnsResolvOptionsLine = "options single-request-reopen timeout:2 attempts:2"
+
+// dnsResolvOptionsWanted reports whether this device's resolver needs the
+// serial-query option: the TrimUI handhelds, whose Wi-Fi driver drops
+// back-to-back replies. A computer's own resolver is left alone.
+func dnsResolvOptionsWanted() bool { return IsTrimuiDevice() }
+
+// dnsResolvHasOptions reports whether a resolv.conf already asks for one
+// query at a time and bounds the waits.
+func dnsResolvHasOptions(b []byte) bool {
+	single, timeout, attempts := false, false, false
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "options" {
+			continue
+		}
+		for _, o := range f[1:] {
+			switch o {
+			case "single-request", "single-request-reopen":
+				single = true
+			case "timeout:2":
+				timeout = true
+			case "attempts:2":
+				attempts = true
+			}
+		}
+	}
+	return single && timeout && attempts
+}
+
+// dnsResolvWithOptions returns b with the resolver option line added when this
+// device needs it and the file does not carry it yet.
+func dnsResolvWithOptions(b []byte) []byte {
+	if !dnsResolvOptionsWanted() || dnsResolvHasOptions(b) {
+		return b
+	}
+	out := append([]byte(nil), b...)
+	if len(out) > 0 && out[len(out)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	return append(out, dnsResolvOptionsLine+"\n"...)
+}
+
 type dnsResolvSaved struct {
 	Path     string `json:"path"`
 	Original string `json:"original"`
@@ -102,6 +152,9 @@ func dnsResolvText(servers []netip.Addr, original []byte) []byte {
 		if f := strings.Fields(line); len(f) >= 2 && (f[0] == "search" || f[0] == "domain") {
 			b.WriteString(strings.Join(f, " ") + "\n")
 		}
+	}
+	if dnsResolvOptionsWanted() {
+		b.WriteString(dnsResolvOptionsLine + "\n")
 	}
 	return []byte(b.String())
 }
@@ -184,6 +237,19 @@ func dnsSystemReconcile(stateDir string, want []netip.Addr) dnsSysResult {
 		if d.holds || d.have {
 			if b, stable := vpndReadResolv(path); stable && !dnsResolvOurs(b) && !dnsResolvForeign(b) && len(dnsParseResolv(b)) > 0 {
 				dnsForget(stateDir)
+			}
+		}
+		if dnsResolvOptionsWanted() && !dnsResolvHasOptions(cur) {
+			// DHCP wrote the network's own file again (a join, a renewal):
+			// put the serial-query option back under its servers.
+			b, stable := vpndReadResolv(path)
+			if !stable || dnsResolvOurs(b) || dnsResolvForeign(b) {
+				return dnsSysResult{Pending: true, Network: dnsParseResolv(cur)}
+			}
+			if out := dnsResolvWithOptions(b); !bytes.Equal(out, b) {
+				if err := vpndWriteInPlace(path, out); err == nil {
+					cur = out
+				}
 			}
 		}
 		return dnsSysResult{Network: dnsParseResolv(cur)}
@@ -298,7 +364,8 @@ func dnsRestore(stateDir, path string) dnsSysResult {
 		}
 		orig = gw
 	}
-	if err := vpndWriteInPlace(path, orig); err != nil {
+	text := dnsResolvWithOptions(orig)
+	if err := vpndWriteInPlace(path, text); err != nil {
 		dnsSetHolds(true)
 		return dnsSysResult{Err: dnsWriteErr(err)}
 	}

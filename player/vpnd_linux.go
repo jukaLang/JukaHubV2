@@ -1217,7 +1217,8 @@ func (r *vpndDNS) apply() error {
 	if len(r.search) > 0 {
 		b.WriteString("search " + strings.Join(r.search, " ") + "\n")
 	}
-	r.path, r.original, r.written = path, orig, []byte(b.String())
+	written := dnsResolvWithOptions([]byte(b.String()))
+	r.path, r.original, r.written = path, orig, written
 	if err := r.save(); err != nil {
 		return fmt.Errorf("cannot keep the original aside: %v", err)
 	}

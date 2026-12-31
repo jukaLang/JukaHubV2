@@ -7086,7 +7086,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
              * example) may clear or transform the canvas and then call
              * super.onDraw for its text. That framework body has no native
              * body here, so draw the label after the app's own pass. */
-            if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && v->text[0])
+            if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && (v->text[0] || v->hint[0]))
                 fbDrawTextView(v, l, t, r, b);
             for (int i=0;i<jview_childrenToShow(v);i++) {
                 if (lvrtSkipsChild(v, g->children[i]) || rvrtSkipsChild(v, g->children[i])) continue;
@@ -7100,7 +7100,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
             return;
         }
     }
-    if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && v->text[0]) fbDrawTextView(v, l, t, r, b);
+    if ((v->kind == APAK_KIND_TEXT || v->kind == APAK_KIND_UNAVAILABLE) && (v->text[0] || v->hint[0])) fbDrawTextView(v, l, t, r, b);
     if (rtvIsToolbar(g->owner)) fbDrawToolbar(g->owner, v, l, t, r, b);
     if (v->srcResId || v->srcPx) {
         /* An ImageView's picture, placed and scaled by its scale type. The

@@ -3,7 +3,14 @@
 **Settings → Network → DNS** picks the servers that turn names
 (`github.com`, `thumbnails.libretro.com`) into addresses. **Automatic**, the
 default, uses your network's own — the router's, handed out with the Wi-Fi
-address — and changes nothing.
+address. On the TrimUI handhelds it also keeps one resolver option line in
+`/etc/resolv.conf`, `options single-request-reopen timeout:2 attempts:2`: the
+Wi-Fi driver there drops the second of two UDP replies that arrive back to
+back, and a resolver that sends the A and AAAA queries together then waited out
+its timeout for every name (the connection check said *The name server did not
+answer* and secure sites failed because they never resolved). Sent one after
+the other, both answers arrive. Nothing else in the file changes, and a
+computer's own resolver is never touched.
 
 | Choice | Servers | What it does |
 |---|---|---|
@@ -31,7 +38,10 @@ this network: at a friend's house the answer can differ.
 
 - **On the handheld** (TrimUI, JukaHub running as root, as the firmware starts
   it) the choice is the whole system's: games, PortMaster ports, Android apps,
-  Remote Play and JukaHub itself. The row says "for the whole device".
+  Remote Play and JukaHub itself. The row says "for the whole device". On
+  Automatic the same file also gets the resolver option line described above,
+  so names work on networks where the Wi-Fi driver's dropped reply used to
+  make DNS time out.
 - **On Windows** it covers JukaHub's own requests — box art, downloads, the
   browser, chat, updates. Windows keeps the PC's own DNS for everything else:
   set that in Windows' network settings if you want it everywhere.
@@ -68,7 +78,11 @@ connects or renews its address. JukaHub:
    choice again;
 3. puts the network's own back when you pick Automatic, in safe mode, and when
    JukaHub quits (the quit screen's "Putting the network's DNS back" row).
-   After a crash the next start does it.
+   After a crash the next start does it;
+4. keeps `options single-request-reopen timeout:2 attempts:2` in the file on
+   the TrimUI handhelds, even on Automatic and inside the VPN's file, and puts
+   it back within a few seconds whenever DHCP rewrites the file. It stays when
+   JukaHub quits, so games and the firmware keep fast name lookups too.
 
 The file is written in place, so the link and its permissions stay as the
 firmware made them. When the VPN has its own file in place (its marker line),
@@ -81,6 +95,12 @@ restored elsewhere it would name another network's servers.
 - **Nothing loads after picking a server.** The network blocks outside DNS, or
   the server is down. Pick **Automatic** — that always uses the router — or
   **Find the fastest DNS** to see which ones answer here.
+- **Names time out on some networks but not others.** On the TrimUI handhelds
+  JukaHub adds the `single-request-reopen` option line to `resolv.conf` by
+  itself (see above), which fixes the Wi-Fi driver's dropped UDP reply. If the
+  connection check still says the name server did not answer, the router's DNS
+  is not answering this device: pick a public service here, or set the
+  router's DNS to 1.1.1.1 or 8.8.8.8.
 - **Names only your router knows stopped working** (`fritz.box`, `nas.lan`,
   a printer's name). A public service cannot know them: use **Custom** with
   your router or Pi-hole first (`192.168.1.1 1.1.1.1`). On Windows a choice also

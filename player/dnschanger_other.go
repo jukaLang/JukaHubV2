@@ -15,3 +15,5 @@ func dnsSystemHolds() bool { return false }
 func dnsSystemReconcile(string, []netip.Addr) dnsSysResult { return dnsSysResult{} }
 
 func dnsSystemRelease(string) (string, error) { return "nothing to put back", nil }
+
+func dnsResolvOptionsWanted() bool { return false }

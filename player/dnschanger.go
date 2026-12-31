@@ -423,6 +423,11 @@ func dnsTick() time.Duration {
 		// Only JukaHub's own lookups follow the choice (Windows, no root):
 		// the VPN and the network are looked at less often.
 		return dnsSlowEvery
+	case dnsResolvOptionsWanted():
+		// The handheld keeps its resolver option line across DHCP rewrites
+		// (dnschanger_linux.go), so the file is looked at as often as a
+		// chosen DNS server's.
+		return dnsKeepEvery
 	}
 	return dnsIdleEvery
 }
