@@ -1899,6 +1899,9 @@ func jlxListStep(w *jlxWindow, delta int) bool {
 		return false
 	}
 	next := idx + delta
+	if w.kind == jlxWinHelp {
+		next = jlxHelpSkipHeading(jlxHelpRows(w), next, delta)
+	}
 	if next < 0 || next >= jlxListCount(w) {
 		return false
 	}
@@ -1913,6 +1916,13 @@ func jlxListFocus(w *jlxWindow, row int) {
 	}
 	if w.rows > 0 && row >= int(w.scroll)+w.rows {
 		w.scroll = int32(row - w.rows + 1)
+	}
+	// A section's first row brings its heading into view with it: the ring
+	// never rests on a heading, so nothing else would scroll back to one.
+	if w.kind == jlxWinHelp && row > 0 && int(w.scroll) == row {
+		if rows := jlxHelpRows(w); row < len(rows) && rows[row-1].header {
+			w.scroll--
+		}
 	}
 	jlx.focusID = jlxWinID(w, "row:"+strconv.Itoa(row))
 	jlx.navFocus = true
@@ -1943,6 +1953,14 @@ func jlxListPage(w *jlxWindow, dir int) bool {
 	}
 	if row >= count {
 		row = count - 1
+	}
+	if w.kind == jlxWinHelp {
+		rows := jlxHelpRows(w)
+		if at := jlxHelpSkipHeading(rows, row, dir); at >= 0 && at < len(rows) {
+			row = at
+		} else {
+			row = jlxHelpSkipHeading(rows, row, -dir)
+		}
 	}
 	jlxListFocus(w, row)
 	return true

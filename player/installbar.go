@@ -336,14 +336,25 @@ func installBarProgress(done, total int64) {
 // is dropped, so the drawing thread never waits on the notification store.
 type installRunNotif struct {
 	key, label string
+	gen        uint64
 	done       int64
 	total      int64
 	speed      float64
 }
 
 func (n installRunNotif) publish() {
-	if n.key != "" {
-		notifUpdateDownloadKey(n.key, n.label, n.done, n.total, n.speed)
+	if n.key == "" {
+		return
+	}
+	notifUpdateDownloadKey(n.key, n.label, n.done, n.total, n.speed)
+	// The run can finish or be cancelled between the report and this update,
+	// which would put its removed row back for good.
+	installBar.mu.Lock()
+	r := installBarRunLocked(n.gen)
+	over := r == nil || !r.visible || !r.endedAt.IsZero()
+	installBar.mu.Unlock()
+	if over {
+		notifFinishDownloadKey(n.key)
 	}
 }
 
@@ -404,7 +415,7 @@ func (r *installRun) progressLocked(done, total int64) installRunNotif {
 	}
 	r.done = done
 	r.total = total
-	return installRunNotif{key: installRunNotifKey(r.gen), label: r.labelText(), done: done, total: total, speed: r.speed}
+	return installRunNotif{key: installRunNotifKey(r.gen), gen: r.gen, label: r.labelText(), done: done, total: total, speed: r.speed}
 }
 
 // installBarResetProgress empties the bar for a second pass over the same
