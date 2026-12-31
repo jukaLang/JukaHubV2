@@ -71,6 +71,12 @@ var allowedToolRepos = map[string]bool{
 	// device has no Tailscale (cast_tunnel.go): one static program, fetched
 	// only when a public link is first asked for.
 	"cloudflare/cloudflared": true,
+	// The WPE browser on the TrimUI handhelds (wpebrowser.go): a whole
+	// self-contained WebKit app from its own project, installed into
+	// Apps/WPE only after the person picks it and confirms the download.
+	// Its release asset carries GitHub's own SHA-256 digest, which the
+	// install checks before anything is unpacked.
+	"matweew/wpe-tsp": true,
 }
 
 // resolveToolAsset returns the first asset of a trusted repo's latest release
@@ -114,6 +120,9 @@ type releaseAsset struct {
 	Name string
 	URL  string
 	Size int64
+	// Digest is the SHA-256 GitHub computed for the uploaded file, in the
+	// release API's "sha256:<hex>" form. Empty when the API reported none.
+	Digest string
 }
 
 // latestReleaseAssets lists a trusted repo's latest release assets. The repo
@@ -153,17 +162,18 @@ func latestReleaseAssets(ctx context.Context, repo, apiToken string) ([]releaseA
 			Name               string `json:"name"`
 			BrowserDownloadURL string `json:"browser_download_url"`
 			Size               int64  `json:"size"`
+			Digest             string `json:"digest"`
 		} `json:"assets"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("github api %s: %w", apiURL, err)
 	}
 	if len(rel.Assets) == 0 {
 		return nil, fmt.Errorf("no assets in %s latest release", repo)
 	}
 	out := make([]releaseAsset, 0, len(rel.Assets))
 	for _, a := range rel.Assets {
-		out = append(out, releaseAsset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size})
+		out = append(out, releaseAsset{Name: a.Name, URL: a.BrowserDownloadURL, Size: a.Size, Digest: a.Digest})
 	}
 	return out, nil
 }

@@ -419,6 +419,156 @@ func castLastFrameSize() (int, int) {
 	return castStats.w, castStats.h
 }
 
+// ── Keeping up with the viewer's network ──────────────────────────────
+
+// The stream writers block for exactly as long as a viewer's connection (and
+// the public relay in front of it) takes to take a frame. On a thin uplink
+// that is slower than the preset's bitrate: frames then leave seconds apart,
+// a write can outlive castWriteTimeout and drop the viewer, and the page
+// sits in a reconnect loop — a few inconsistent frames a second instead of a
+// picture. castFlow watches the writers' own timings and softens the shared
+// picture (JPEG quality first, then width) until the slower viewers keep up,
+// and sharpens it again once their networks have spare room. Every viewer is
+// encoded by the same encoder, so one level serves them all.
+
+const (
+	// castFlowWindow is how long one keep-up measurement runs.
+	castFlowWindow = 3 * time.Second
+	// castFlowSlowWrite is a frame write that took at least this long: the
+	// viewer's pipe could not take the frame as it was encoded.
+	castFlowSlowWrite = 150 * time.Millisecond
+	// castFlowMinWrites is the fewest writes a window needs before it counts
+	// (a still screen under dedupe writes almost nothing).
+	castFlowMinWrites = 8
+	// castFlowMaxLevel is the softest the picture may get.
+	castFlowMaxLevel = 3
+	// castFlowUpStreak is the run of clean windows a sharpening needs, so a
+	// network with room for one lucky burst does not see-saw.
+	castFlowUpStreak = 3
+	// castFlowHold is the least time between two level changes, so a step
+	// has time to take effect before the next judgement.
+	castFlowHold = 8 * time.Second
+)
+
+// castFlowSteps is what each level past the user's preset changes: the JPEG
+// quality taken off and the widest width still allowed (0 keeps the width).
+var castFlowSteps = [castFlowMaxLevel + 1]struct {
+	quality int
+	width   int
+}{
+	{0, 0},
+	{12, 0},
+	{24, 960},
+	{24, 640},
+}
+
+// castFlowPreset applies a flow level to p. Pure.
+func castFlowPreset(p castPreset, level int) castPreset {
+	if level <= 0 || level > castFlowMaxLevel {
+		return p
+	}
+	step := castFlowSteps[level]
+	out := p
+	out.Quality = p.Quality - step.quality
+	if out.Quality < 30 {
+		out.Quality = 30
+	}
+	if step.width > 0 && (p.Width == 0 || p.Width > step.width) {
+		out.Width = step.width
+	}
+	return out
+}
+
+// castFlow is the writers' measurements and the softening they chose. Safe
+// from any goroutine.
+var castFlow struct {
+	mu       sync.Mutex
+	writes   int
+	slow     int
+	clean    int
+	level    int
+	windowAt time.Time
+	changed  time.Time
+}
+
+// castFlowDecide is the level rule over one finished window: a window whose
+// writes mostly queued softens the picture at once, a run of clean windows
+// sharpens it again, and no change repeats inside castFlowHold. Pure.
+func castFlowDecide(level, clean, writes, slow int, changed, now time.Time) (int, int, time.Time) {
+	if writes < castFlowMinWrites {
+		return level, clean, changed
+	}
+	if slow*2 >= writes {
+		clean = 0
+		if level < castFlowMaxLevel && now.Sub(changed) >= castFlowHold {
+			return level + 1, 0, now
+		}
+		return level, 0, changed
+	}
+	if slow > 0 {
+		return level, 0, changed
+	}
+	clean++
+	if level > 0 && clean >= castFlowUpStreak && now.Sub(changed) >= castFlowHold {
+		return level - 1, 0, now
+	}
+	return level, clean, changed
+}
+
+// castFlowNote records one stream write that carried size bytes and took
+// took long, and re-decides the level when the window closes. Safe from any
+// goroutine; the stream writers call it after every frame.
+func castFlowNote(took time.Duration, size int) {
+	if size <= 0 {
+		return
+	}
+	now := time.Now()
+	castFlow.mu.Lock()
+	defer castFlow.mu.Unlock()
+	if castFlow.windowAt.IsZero() {
+		castFlow.windowAt = now
+	}
+	castFlow.writes++
+	if took >= castFlowSlowWrite {
+		castFlow.slow++
+	}
+	if now.Sub(castFlow.windowAt) < castFlowWindow {
+		return
+	}
+	old := castFlow.level
+	level, clean, changed := castFlowDecide(castFlow.level, castFlow.clean, castFlow.writes, castFlow.slow, castFlow.changed, now)
+	castFlow.level, castFlow.clean, castFlow.changed = level, clean, changed
+	castFlow.writes, castFlow.slow = 0, 0
+	castFlow.windowAt = now
+	if level > old {
+		logInfo("cast", "a viewer's network is the limit: sharing softer (level %d of %d)", level, castFlowMaxLevel)
+	} else if level < old {
+		logInfo("cast", "the viewers' networks have room again: sharing sharper (level %d of %d)", level, castFlowMaxLevel)
+	}
+}
+
+// castFlowLevel is the softening level in force right now.
+func castFlowLevel() int {
+	castFlow.mu.Lock()
+	defer castFlow.mu.Unlock()
+	return castFlow.level
+}
+
+// castFlowReset forgets the measurements and the softening, for a share
+// that starts again.
+func castFlowReset() {
+	castFlow.mu.Lock()
+	castFlow.writes, castFlow.slow, castFlow.clean, castFlow.level = 0, 0, 0, 0
+	castFlow.windowAt, castFlow.changed = time.Time{}, time.Time{}
+	castFlow.mu.Unlock()
+}
+
+// castEncodePreset is the preset the encoders run at: the user's choice
+// with the flow softening applied.
+func castEncodePreset() castPreset {
+	return castFlowPreset(castLivePreset(), castFlowLevel())
+}
+
 // ── Scaling and encoding ──────────────────────────────────────────────────
 
 // castPixLayout says where each channel sits in a 4-byte source pixel: SDL's
@@ -819,7 +969,7 @@ func castCaptureFrame(renderer *sdl.Renderer, now time.Time) {
 	}
 	castUI.busy.Store(true)
 	job := castUIJob{pix: castUI.buf, stride: stride, w: w, h: h, png: wantPNG, jpeg: wantJPEG,
-		preset: castLivePreset(), redact: redact}
+		preset: castEncodePreset(), redact: redact}
 	select {
 	case castUI.jobs <- job:
 	default:
@@ -1138,7 +1288,7 @@ func castSupervise(stop <-chan struct{}, done chan<- struct{}) {
 		}
 		watching := castWatcherCount() > 0
 		if watching && castLive.games.Load() && castGamesSupported() {
-			p := castLivePreset()
+			p := castEncodePreset()
 			rot := int(castLive.rotate.Load())
 			if src != nil && (src.preset != p || src.rotateSetting != rot) {
 				stopSource()

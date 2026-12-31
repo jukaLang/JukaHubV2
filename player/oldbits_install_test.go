@@ -9,6 +9,8 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +34,10 @@ func writeOldBitsTar(t *testing.T, path, script string, gzipped bool) {
 	}
 	defer w.Close()
 	files := map[string]string{
-		"OldBits Hub.sh":    script,
-		"oldbits-hub/lbhub": "program",
-		"oldbits-hub/lib/x": "lib",
+		"OldBits Hub.sh":                   script,
+		"oldbits-hub/lbhub":                "program",
+		"oldbits-hub/lib/x":                "lib",
+		"oldbits-hub/lib/libSDL2-2.0.so.0": "sdl",
 	}
 	for name, body := range files {
 		if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
@@ -279,6 +282,49 @@ func TestOldBitsPortScriptFollowsARecordedGamesFolder(t *testing.T) {
 	}
 }
 
+// A Hub whose program folder is there but whose bundled SDL library is
+// missing fails preflight; opening it again must reinstall it, not return the
+// broken copy with the same "reinstall it" message.
+func TestOldBitsEnsureInstalledRepairsAMissingSDL(t *testing.T) {
+	oldRoot := portMasterSDRoot
+	portMasterSDRoot = t.TempDir()
+	defer func() { portMasterSDRoot = oldRoot }()
+	card := portMasterSDRoot
+
+	ports := filepath.Join(card, "Roms", "Ports")
+	script := filepath.Join(ports, oldBitsHubScriptName)
+	writeOldBitsInstallFile(t, script, "#!/bin/bash\n", 0o755)
+	writeOldBitsInstallFile(t, filepath.Join(ports, "oldbits-hub", "lbhub"), "\x7fELF", 0o755)
+	if oldBitsPreflight(script) == nil {
+		t.Skip("system SDL2 makes the broken Hub pass preflight on this host")
+	}
+
+	archive := filepath.Join(t.TempDir(), "hub.tar.gz")
+	writeOldBitsTar(t, archive, "#!/bin/bash\n", true)
+	raw, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(raw)
+	}))
+	defer srv.Close()
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{oldBitsCustomKey: srv.URL + "/hub.tar.gz"}
+
+	got, err := oldBitsEnsureInstalled(cfg)
+	if err != nil {
+		t.Fatalf("oldBitsEnsureInstalled: %v", err)
+	}
+	if !sameOldBitsPath(got, script) {
+		t.Fatalf("oldBitsEnsureInstalled = %q, want the repaired launcher %q", got, script)
+	}
+	if err := oldBitsPreflight(got); err != nil {
+		t.Fatalf("repaired Hub still fails preflight: %v", err)
+	}
+}
+
 // On a TrimUI a fresh install goes under Roms, where the firmware's Ports menu
 // reads launchers (the route the Hub is known to start on), even when a
 // top-level Ports exists.
@@ -324,6 +370,37 @@ func TestOldBitsInstallRootKeepsTheFirstExistingFolderElsewhere(t *testing.T) {
 func TestOldBitsConsoleStartsAsAPort(t *testing.T) {
 	if got := resolveGameLauncher(oldBitsLibrarySystem); got != portsLibraryLauncher {
 		t.Fatalf("resolveGameLauncher(%q) = %q, want the port launcher %q", oldBitsLibrarySystem, got, portsLibraryLauncher)
+	}
+}
+
+// data/ports.env wins over the Custom setting, as it does over the other
+// launch variables, so a device test can point at another mirror.
+func TestOldBitsConfiguredURLEnvWins(t *testing.T) {
+	prev := platform
+	dir := t.TempDir()
+	platform = portTestPlatform{dir: dir}
+	t.Cleanup(func() { platform = prev })
+	if err := os.WriteFile(filepath.Join(dir, portEnvFileName), []byte(oldBitsEnvKey+"=https://env.example/hub.tar.gz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{}
+	cfg.Variables.Custom = map[string]interface{}{oldBitsCustomKey: "https://custom.example/hub.tar.gz"}
+	if got := oldBitsConfiguredURL(cfg); got != "https://env.example/hub.tar.gz" {
+		t.Fatalf("oldBitsConfiguredURL = %q, want the ports.env mirror", got)
+	}
+}
+
+// OldBits Hub carries its own program and SDL library and never sources
+// PortMaster's control.txt, so it must not require PortMaster's files before
+// it starts (a card without PortMaster could not open it offline).
+func TestOldBitsHubNeedsNoPortMasterFiles(t *testing.T) {
+	for _, p := range []string{"/mnt/SDCARD/Roms/Ports/OldBits Hub.sh", "/mnt/SDCARD/Ports/OldBits Hub.SH"} {
+		if portLaunchNeedsPortMaster("OldBits Hub", p) {
+			t.Fatalf("%s was made to need PortMaster's files", p)
+		}
+	}
+	if !portLaunchNeedsPortMaster("Sonic Robo Blast 2", "/mnt/SDCARD/Ports/Sonic.sh") {
+		t.Fatal("an ordinary port no longer needs PortMaster's files")
 	}
 }
 

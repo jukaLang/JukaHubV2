@@ -918,6 +918,11 @@ func portLaunchNeedsPortMaster(name, path string) bool {
 	if name == portMasterAppName {
 		return true // PortMaster's own app
 	}
+	if oldBitsIsHubScript(path) {
+		// OldBits Hub carries its own program and SDL library and sources none
+		// of PortMaster's files: a card without PortMaster can open it offline.
+		return false
+	}
 	return !pocketNativeLauncher(path)
 }
 

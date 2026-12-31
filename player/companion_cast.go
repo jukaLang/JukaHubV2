@@ -220,6 +220,7 @@ func castSetEnabled(on bool) {
 	}
 	castInternetUserOff.Store(false)
 	castEnabled.Store(false)
+	castFlowReset()
 	// The public funnel serves this share; sharing off closes it too.
 	castInternetShareOff()
 	castSupervisorStop()
@@ -1286,6 +1287,7 @@ func (s *companionServer) handleStream(w http.ResponseWriter, r *http.Request, c
 			return
 		}
 		_ = rc.SetWriteDeadline(time.Now().Add(castWriteTimeout))
+		before := time.Now()
 		if _, err := fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n",
 			castBoundary, len(frame)); err != nil {
 			return
@@ -1297,6 +1299,7 @@ func (s *companionServer) handleStream(w http.ResponseWriter, r *http.Request, c
 			return
 		}
 		flusher.Flush()
+		castFlowNote(time.Since(before), len(frame))
 		last = seq
 	}
 }
@@ -1402,6 +1405,9 @@ func castStatusNow() castStatusReport {
 		rep.Note = "A game is on screen. Its picture appears in a moment."
 	case src == castSourceGame && castLive.fbBlack.Load():
 		rep.Note = "The game's picture is black: this firmware may not let JukaHub see it."
+	}
+	if rep.Note == "" && castFlowLevel() > 0 {
+		rep.Note = "The picture is softened for now so every viewer's network keeps up; it sharpens again when there is room."
 	}
 	return rep
 }
