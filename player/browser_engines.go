@@ -564,6 +564,9 @@ func brwSearchWall(requested string, landed *url.URL, body []byte) (brwFailure, 
 func brwWallWayOut() string {
 	alt := brwWallAltEngine().Name
 	if !brwHasDesktopBrowser() {
+		if wpeBrowserInstalled() {
+			return "Open this page in the WPE browser, or try " + alt + "."
+		}
 		return "Try " + alt + " for web results."
 	}
 	return "Open this page in your web browser, or try " + alt + "."
@@ -592,17 +595,23 @@ func brwWallButtons(hasQuery bool) []brwCardButton {
 }
 
 // brwWallButtonsFor is brwWallButtons with an explicit alternate engine id
-// ("" for DuckDuckGo Lite).
+// ("" for DuckDuckGo Lite). On a handheld the card also offers the WPE
+// browser: open it when it is installed, ask to download it when it is not —
+// the one moment a person meets a page this browser cannot draw.
 func brwWallButtonsFor(hasQuery bool, altID string) []brwCardButton {
 	kind := 0
 	if brwHasDesktopBrowser() {
 		kind = 1
 	}
+	wpe := 0
+	if kind == 0 && wpeBrowserInstalled() {
+		wpe = 1
+	}
 	q := 0
 	if hasQuery {
 		q = 1
 	}
-	key := altID + "/" + string(rune('0'+kind)) + "/" + string(rune('0'+q))
+	key := altID + "/" + string(rune('0'+kind)) + string(rune('0'+wpe)) + "/" + string(rune('0'+q))
 	if brwWallButtonSets[key] != nil {
 		return brwWallButtonSets[key]
 	}
@@ -611,18 +620,25 @@ func brwWallButtonsFor(hasQuery bool, altID string) []brwCardButton {
 	if hasQuery {
 		openLabel = "Search on " + alt
 	}
-	buttons := []brwCardButton{
-		{action: brwActWallSearch, label: openLabel, icon: "search"},
-		{action: brwActWallAlways, label: "Always use " + alt, icon: "check"},
-		{action: brwActWallEngines, label: "Change engine", icon: "settings"},
-	}
 	if kind == 1 {
-		buttons = []brwCardButton{
+		buttons := []brwCardButton{
 			{action: brwActWallBrowser, label: "Open in web browser", icon: "link"},
 			{action: brwActWallSearch, label: openLabel, icon: "search"},
 			{action: brwActWallEngines, label: "Change engine", icon: "settings"},
 		}
+		brwWallButtonSets[key] = buttons
+		return buttons
 	}
+	buttons := []brwCardButton{
+		{action: brwActWallSearch, label: openLabel, icon: "search"},
+		{action: brwActWallAlways, label: "Always use " + alt, icon: "check"},
+	}
+	if wpe == 1 {
+		buttons = append(buttons, brwCardButton{action: brwActWallWPE, label: "Open in WPE browser", icon: "globe"})
+	} else {
+		buttons = append(buttons, brwCardButton{action: brwActWallWPEGet, label: "Get the WPE browser", icon: "download"})
+	}
+	buttons = append(buttons, brwCardButton{action: brwActWallEngines, label: "Change engine", icon: "settings"})
 	brwWallButtonSets[key] = buttons
 	return buttons
 }
@@ -643,6 +659,11 @@ func brwWallActivate(config *Config, elem Element, f brwFailure, action brwCardA
 	case brwActWallEngines:
 		PlayActivateSound()
 		brwOpenSettings(config)
+	case brwActWallWPE:
+		wpeLaunch(config, f.URL)
+	case brwActWallWPEGet:
+		PlayActivateSound()
+		wpeOfferDownload(config)
 	case brwActWallBrowser:
 		if err := openExternalURL(f.URL); err != nil {
 			ShowToast("Couldn't open your web browser: "+err.Error(), ToastKindWarning)
@@ -803,6 +824,19 @@ func brwSettingsRows() []setRow {
 			Choose:     brwChooseHome,
 		},
 	}
+}
+
+// brwSettingsSectionRows is Settings → Browser's whole row list: the engine
+// and the home page (browser_engines.go), the page-script switch
+// (webdom_runtime.go), the full-screen layout (brw_fullscreen.go), the ad and
+// tracker filter (brw_adblock.go) and — on a TrimUI handheld — the WPE
+// browser (wpebrowser.go).
+func brwSettingsSectionRows() []setRow {
+	rows := append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow())
+	if IsTrimuiDevice() {
+		rows = append(rows, wpeBrowserSettingsRow())
+	}
+	return rows
 }
 
 // brwEngineOptions are the carousel's stops: every engine, then the custom

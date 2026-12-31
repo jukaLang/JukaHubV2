@@ -2340,12 +2340,13 @@ func setBuildSections() []setSection {
 		{
 			// The search engine and the home page (browser_engines.go), the
 			// page-script switch (webdom_runtime.go), the full-screen layout
-			// (brw_fullscreen.go) and the ad and tracker filter (brw_adblock.go).
-			// It sits beside Privacy & data, whose first rows are the Browser's
+			// (brw_fullscreen.go), the ad and tracker filter (brw_adblock.go)
+			// and the WPE browser (wpebrowser.go, a handheld only). It sits
+			// beside Privacy & data, whose first rows are the Browser's
 			// sign-ins.
 			ID: "browser", Title: "Browser", Glyph: "browser",
-			Subtitle: "Search engine, home page, JavaScript, full screen and ads",
-			Rows:     append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow()),
+			Subtitle: "Search engine, home page, JavaScript, full screen, ads and the WPE browser",
+			Rows:     brwSettingsSectionRows(),
 		},
 		{
 			ID: "privacy", Title: "Privacy & data", Glyph: "shield",

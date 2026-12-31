@@ -181,8 +181,8 @@ func brwMenuItems(config *Config) []brwMenuItem {
 	if hist > 0 {
 		items[brwMenuHistory].Value = strconv.Itoa(hist)
 	}
-	// The page somewhere else: the desktop's own browser on a PC, a QR code
-	// for a phone on the handheld (brw_elsewhere.go). Nothing opens WPE.
+	// The page somewhere else: the desktop's own browser on a PC, the WPE
+	// browser or a QR code for a phone on the handheld (brw_elsewhere.go).
 	away := brwMenuItem{Disabled: page == ""}
 	away.Label, away.Icon, away.Value = brwElsewhereEntry()
 	items[brwMenuElsewhere] = away
