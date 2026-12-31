@@ -2,9 +2,10 @@ package main
 
 // hometabs_roms.go — the Tabs Home's ROMs tab.
 //
-// A small, off-by-default tab with a real downloader. The tab opens a picker
-// of console folders; picking one asks for a link, then downloads that ROM into
-// the chosen folder under the first ROM root, with progress and error feedback.
+// A small, off-by-default tab with a real downloader. Get ROMs opens the
+// popular-sites screen (romdl.go); Download from URL opens a picker of console
+// folders, asks for a link, then downloads that ROM into the chosen folder
+// under the first ROM root, with progress and error feedback.
 
 import (
 	"context"
@@ -52,16 +53,32 @@ func homeTabsRomsItems(c *Config) []homeTabItem {
 			sub = target + " · " + name + " · downloading"
 		}
 	}
-	return []homeTabItem{{
-		Key:      "rom:download-url",
-		Ref:      "",
-		Title:    "Download from URL",
-		Sub:      sub,
-		Glyph:    "download",
-		Badge:    badge,
-		Folder:   true,
-		Children: romDownloadConsoleItems,
-	}}
+	return []homeTabItem{
+		{
+			Key:   "rom:get",
+			Ref:   "",
+			Title: "Get ROMs",
+			Sub:   "Search popular ROM sites and download into the right console folder",
+			Glyph: "download",
+			Activate: func(c *Config) {
+				if !IsOnline() && len(romdl.results) == 0 {
+					wifiScrOpen(c)
+					return
+				}
+				romdlOpen(c)
+			},
+		},
+		{
+			Key:      "rom:download-url",
+			Ref:      "",
+			Title:    "Download from URL",
+			Sub:      sub,
+			Glyph:    "download",
+			Badge:    badge,
+			Folder:   true,
+			Children: romDownloadConsoleItems,
+		},
+	}
 }
 
 func romDownloadConsoleItems(c *Config) []homeTabItem {

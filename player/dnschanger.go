@@ -586,16 +586,18 @@ func (r *dnsRoute) failed(i uint32) {
 const dnsRouteSlowRead = 2 * time.Second
 
 // dnsResolverDial is net.DefaultResolver's Dial. Without a route it dials
-// what the resolver asked for, exactly as the net package does by itself, and
-// so it does when the resolver asks for one of ours (resolv.conf names them
-// on the handheld): its own turn through its servers does the failing over.
-// Anything else (a PC's own servers) goes to the preferred chosen server; one
-// that does not answer in time or refuses — or, over UDP, answers SERVFAIL or
-// REFUSED — moves the next try on to the next server.
+// what the resolver asked for, exactly as the net package does by itself.
+// With a route, every lookup goes to the preferred chosen server — also when
+// the resolver asks for one of ours by name (resolv.conf names them on the
+// handheld). Any other way the net resolver's own turn through its list would
+// start at the first server again on every lookup, and a server that stopped
+// answering would cost its full timeout each time instead of being skipped.
+// One that does not answer in time or refuses — or, over UDP, answers
+// SERVFAIL or REFUSED — moves the next try on to the next server.
 func dnsResolverDial(ctx context.Context, network, address string) (net.Conn, error) {
 	var d net.Dialer
 	r := dnsRouteNow.Load()
-	if r == nil || len(r.servers) == 0 || slices.Contains(r.servers, address) {
+	if r == nil || len(r.servers) == 0 {
 		return d.DialContext(ctx, network, address)
 	}
 	i := r.pick()

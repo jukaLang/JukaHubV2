@@ -276,7 +276,7 @@ func vkStripTip() string {
 func vkLiveFilterTarget() bool {
 	switch vkTarget {
 	case vkTargetTV, vkTargetGameSearch, vkTargetMusic, vkTargetIPStream, homeSearchVKTarget, tzPickerVKTarget, steamSearchVKTarget, fdroidSearchVKTarget,
-		setSearchVKTarget, homebrewSearchVKTarget, emuStoreSearchVKTarget:
+		setSearchVKTarget, homebrewSearchVKTarget, emuStoreSearchVKTarget, romdlSearchVKTarget:
 		return true
 	case notesVKTarget:
 		// The note being typed shows above the sheet (notes_keyboard.go).

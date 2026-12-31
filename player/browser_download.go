@@ -98,6 +98,7 @@ type browserDownloadItem struct {
 
 	Err  string
 	Path string
+	Dest string
 
 	added    time.Time
 	finished time.Time
@@ -153,7 +154,7 @@ func browserDownloadsSnapshot() []downloadItem {
 			ID: it.ID, URL: it.URL, Kind: downloadKindFile,
 			Title: it.Title, Source: it.Source, Status: it.Status,
 			Done: it.Done, Total: it.Total, Speed: it.Speed,
-			Err: it.Err, Path: it.Path,
+			Err: it.Err, Path: it.Path, Dest: it.Dest,
 		})
 	}
 	return out
@@ -312,6 +313,14 @@ func browserRunDownload(id int64, ctx context.Context, address, dir, hint string
 	path, name, err := browserFetchToDir(ctx, client, address, dir, hint, func(p browserDownloadProgress) {
 		browserDownloadApplyProgress(id, p)
 	})
+	dest := ""
+	if err == nil {
+		// A ROM saved from a ROM site belongs on its shelf, not in Downloads.
+		if final, folder, ok := romdlAdoptDownload(path); ok {
+			path = final
+			dest = "Roms/" + folder
+		}
+	}
 
 	browserDownloads.mu.Lock()
 	it, _ := browserDownloadFindLocked(id)
@@ -338,6 +347,7 @@ func browserRunDownload(id int64, ctx context.Context, address, dir, hint string
 	}
 	it.Status = downloadDone
 	it.Path = path
+	it.Dest = dest
 	if name != "" {
 		it.Title = name
 	}
@@ -351,6 +361,11 @@ func browserRunDownload(id int64, ctx context.Context, address, dir, hint string
 	browserDownloads.trimLocked()
 	browserDownloads.mu.Unlock()
 
+	if dest != "" {
+		showToast("Saved "+filepath.Base(path)+" in "+dest, ToastSuccess())
+		tbxPost(func() { refreshGameLibrary() })
+		return
+	}
 	showToast("Saved "+filepath.Base(path)+" in Downloads", ToastSuccess())
 }
 

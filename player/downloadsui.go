@@ -1334,6 +1334,9 @@ func downloadRowDetail(it downloadItem) string {
 		}
 		if it.Kind == downloadKindFile {
 			detail := "File · Saved in Downloads"
+			if it.Dest != "" {
+				detail = "File · Saved in " + it.Dest
+			}
 			if size != "" {
 				detail += " · " + size
 			}

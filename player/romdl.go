@@ -1789,11 +1789,11 @@ func romdlInstallFile(ctx context.Context, tmpPath string, res romdlResult, con 
 			return "", errors.New("the download is not a readable zip")
 		}
 		if entry != nil {
-			entryExt := strings.ToLower(path.Ext(entry.Name))
+			entryExt := strings.ToLower(filepath.Ext(entry.Name))
 			if entryExt == ".bin" && romdlExtIn(con.Exts, ".cue") {
 				entry = nil
 			} else {
-				if err := romdlCheckSpace(dir, int64(entry.UncompressedSize64)); err != nil {
+				if err := romdlCheckSpace(dir, int64(entry.Size)); err != nil {
 					return "", err
 				}
 				dest := rommFreeName(filepath.Join(dir, hint+entryExt), nil)
@@ -1818,7 +1818,7 @@ func romdlInstallFile(ctx context.Context, tmpPath string, res romdlResult, con 
 			return "", errors.New("the download is not a readable 7z archive")
 		}
 		if entry != nil {
-			entryExt := strings.ToLower(path.Ext(entry.Name))
+			entryExt := strings.ToLower(filepath.Ext(entry.Name))
 			if !(entryExt == ".bin" && romdlExtIn(con.Exts, ".cue")) {
 				if err := romdlCheckSpace(dir, int64(entry.Size)); err != nil {
 					return "", err
@@ -1913,7 +1913,7 @@ func romdlZipHasROM(zipPath string, con romdlConsole) bool {
 			continue
 		}
 		name := strings.ReplaceAll(f.Name, "\\", "/")
-		ext := strings.ToLower(path.Ext(name))
+		ext := strings.ToLower(filepath.Ext(name))
 		if romdlExtIn(con.Exts, ext) && !romdlArchiveJunk(name, ext) {
 			return true
 		}
@@ -1931,7 +1931,7 @@ func romdlArchiveHasROM(path string, con romdlConsole) bool {
 			continue
 		}
 		name := strings.ReplaceAll(e.Name, "\\", "/")
-		ext := strings.ToLower(path.Ext(name))
+		ext := strings.ToLower(filepath.Ext(name))
 		if romdlExtIn(con.Exts, ext) && !romdlArchiveJunk(name, ext) {
 			return true
 		}
@@ -1974,7 +1974,7 @@ func romdlAdoptDownload(filePath string) (final, folder string, ok bool) {
 				continue
 			}
 			name := strings.ReplaceAll(f.Name, "\\", "/")
-			e := strings.ToLower(path.Ext(name))
+			e := strings.ToLower(filepath.Ext(name))
 			if romdlArchiveJunk(name, e) {
 				continue
 			}
@@ -2026,7 +2026,7 @@ func romdlAdoptDownload(filePath string) (final, folder string, ok bool) {
 				continue
 			}
 			name := strings.ReplaceAll(e.Name, "\\", "/")
-			ext := strings.ToLower(path.Ext(name))
+			ext := strings.ToLower(filepath.Ext(name))
 			if romdlArchiveJunk(name, ext) {
 				continue
 			}
@@ -2067,7 +2067,7 @@ func romdlAdoptDownload(filePath string) (final, folder string, ok bool) {
 		if info, err := os.Stat(src); err != nil || !info.Mode().IsRegular() {
 			return "", "", false
 		}
-		entryExt := strings.ToLower(path.Ext(entry.Name))
+		entryExt := strings.ToLower(filepath.Ext(entry.Name))
 		dest := rommFreeName(filepath.Join(dir, romdlCleanName(strings.TrimSuffix(base, path.Ext(base)))+entryExt), nil)
 		final, err := rommMoveFile(src, dest)
 		if err != nil {

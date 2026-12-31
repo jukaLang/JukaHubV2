@@ -105,6 +105,8 @@ type downloadItem struct {
 
 	Err  string // failure detail for a failed row
 	Path string // file on the card once the row is done
+	// Dest is where a file was filed when it is not Downloads ("Roms/GBA").
+	Dest string
 
 	// libraryID is set on a row made from the Downloads library rather than
 	// the queue: a file saved in an earlier run. A plays it, X removes it.

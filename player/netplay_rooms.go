@@ -19,9 +19,9 @@ package main
 // on the public announce and the chosen relay; "Online rooms" reads the
 // lobby's JSON list and keeps the rooms whose game is in this library. A
 // relayed room is joined with RetroArch's "host|port|session" --connect form
-// (accepted since RetroArch 1.10), a direct one with --connect/--port. Rooms
-// with a password are listed but refused with a reason: the password would
-// have to be typed before launch, and RetroArch's own menu already does that.
+// (accepted since RetroArch 1.10), a direct one with --connect/--port. A room
+// with a password asks for it on the on-screen keyboard and gives it to
+// RetroArch through a one-launch appendconfig (netplay_invite.go).
 //
 // Everything that arrives from the network (beacon replies, the lobby list)
 // is validated before it can reach a file path or RetroArch's argv: core names

@@ -47,7 +47,7 @@ const (
 )
 
 // tbxSceneNames is the list tbxEnsureScenes walks, in Tools-hub order.
-var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, telegramSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, libFoldersSceneName}
+var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, telegramSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, romdlSceneName, libFoldersSceneName}
 
 // tbxEnsureScenes gives each tool screen a scene. The edit is in memory and
 // idempotent; the user's config file is never rewritten for it. The scenes have
@@ -185,6 +185,8 @@ func tbxDisplayName(name string) string {
 		return "Battery life check"
 	case addGamesSceneName:
 		return "Add games"
+	case romdlSceneName:
+		return romdlEntryName
 	case libFoldersSceneName:
 		return "Library folders"
 	case tailscaledSceneName:
@@ -1535,6 +1537,8 @@ func tbxSceneMouse(mx, my int32, config *Config) bool {
 		return powerCheckSceneClick(mx, my, config)
 	case addGamesSceneName:
 		return addGamesSceneClick(mx, my, config)
+	case romdlSceneName:
+		return romdlClick(mx, my, config)
 	case libFoldersSceneName:
 		return libFoldersSceneClick(mx, my, config)
 	case tailscaledSceneName:
@@ -1623,6 +1627,8 @@ func tbxSceneNav(name string) *tbxNav {
 		return &powerCheckScreen.nav
 	case addGamesSceneName:
 		return &addGamesScreen.nav
+	case romdlSceneName:
+		return &romdl.nav
 	case libFoldersSceneName:
 		return &libFoldersScreen.nav
 	case tailscaledSceneName:
@@ -1697,6 +1703,8 @@ func tbxFooterHints(config *Config, name string) ([]FooterHint, bool) {
 		return powerCheckSceneHints(), true
 	case addGamesSceneName:
 		return addGamesSceneHints(), true
+	case romdlSceneName:
+		return romdlHints(), true
 	case libFoldersSceneName:
 		return libFoldersSceneHints(), true
 	case tailscaledSceneName:

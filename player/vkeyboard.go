@@ -348,7 +348,7 @@ func vkActionLabel() string {
 	case setSearchVKTarget:
 		return "Search"
 	case vkTargetTV, vkTargetGameSearch, vkTargetPortsSearch, vkTargetMusic, vkTargetIPStream, homeSearchVKTarget, tzPickerVKTarget, steamSearchVKTarget, fdroidSearchVKTarget,
-		homebrewSearchVKTarget, emuStoreSearchVKTarget:
+		homebrewSearchVKTarget, emuStoreSearchVKTarget, romdlSearchVKTarget:
 		return "Search"
 	case vkTargetWiFi, vkTargetNetplay:
 		return "Join"
@@ -999,6 +999,8 @@ func vkCurrentText() string {
 		return hb.query
 	case emuStoreSearchVKTarget:
 		return emuStore.query
+	case romdlSearchVKTarget:
+		return romdl.query
 	case bootLockVKTarget:
 		return bootLockBuffer
 	case feArchivePassVKTarget:
@@ -1195,6 +1197,9 @@ func vkSetText(text string, config *Config) {
 	case emuStoreSearchVKTarget:
 		// Get Emulators' list narrows on every key.
 		emuStoreSetQuery(text)
+	case romdlSearchVKTarget:
+		// Get ROMs narrows its list as the name is typed; Search submits.
+		romdlSetQuery(text)
 	case bootLockVKTarget:
 		// The startup lock's password: checked on submit only (bootlock.go).
 		bootLockBuffer = text
@@ -1504,6 +1509,8 @@ func vkTitle() string {
 		return "SEARCH HOMEBREW"
 	case emuStoreSearchVKTarget:
 		return "SEARCH EMULATORS"
+	case romdlSearchVKTarget:
+		return "SEARCH ROM SITES"
 	case bootLockVKTarget:
 		return bootLockKeyboardTitle()
 	case feArchivePassVKTarget:
@@ -1704,6 +1711,8 @@ func vkPlaceholder() string {
 		return "Game or author: tobu"
 	case emuStoreSearchVKTarget:
 		return "Console or emulator: game boy"
+	case romdlSearchVKTarget:
+		return "Game name: pokemon emerald"
 	case bootLockVKTarget:
 		return bootLockKeyboardPlaceholder()
 	case feArchivePassVKTarget:
@@ -2942,6 +2951,10 @@ func vkSubmit(config *Config, askAI bool) {
 	case emuStoreSearchVKTarget:
 		// Get Emulators' list narrowed while typing.
 		vkCloseKeyboard()
+	case romdlSearchVKTarget:
+		// Get ROMs searches the sites when Search is pressed.
+		vkCloseKeyboard()
+		romdlSearchSubmit()
 	case homebrewKeyVKTarget:
 		// Read before closing: closing clears the buffer.
 		vkCloseKeyboard()

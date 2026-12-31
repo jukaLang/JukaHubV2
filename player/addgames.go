@@ -12,6 +12,8 @@ package main
 //     mode where the firmware allows it (usbstorage.go);
 //   - From a USB stick: USB & OTG's import of a stick's Roms and BIOS
 //     folders (usbotg_ui.go);
+//   - Download ROMs: Get ROMs searches popular ROM sites and saves into the
+//     console's Roms folder (romdl.go);
 //   - Free games: Get Homebrew's itch.io shelves (homebrew_store.go);
 //   - From your RomM server (romm_cloud_ui.go);
 //   - and a rescan, for games copied by any other means.
@@ -102,6 +104,12 @@ func addGamesRender(renderer *sdl.Renderer, config *Config) {
 
 	tbxDrawSection(renderer, config, "Over Wi-Fi", "wifi", x, top+y, w)
 	y += tbxSectionHeight
+	romdlRow := tbxRowSpec{icon: "download", title: "Download ROMs",
+		subtitle: "Search popular ROM sites: pick a console, type a game name, it lands in its folder", pill: "Search", tone: tbxToneAccent}
+	if !online {
+		romdlRow.pill, romdlRow.tone = "Wi-Fi first", tbxToneWarn
+	}
+	drawRow("romdl", romdlRow)
 	drawRow("phone", needLAN(tbxRowSpec{icon: "phone", title: "From your phone",
 		subtitle: "Scan the code, then drop games on the page: each goes to its console's folder", pill: "Code", tone: tbxToneAccent}))
 	drawRow("computer", needLAN(tbxRowSpec{icon: "devices", title: "From a computer",
@@ -206,6 +214,13 @@ func addGamesActivate(config *Config, id string) {
 			return
 		}
 		homebrewStoreOpen(config)
+	case "romdl":
+		PlayActivateSound()
+		if !IsOnline() && len(romdl.results) == 0 {
+			wifiScrOpen(config)
+			return
+		}
+		romdlOpen(config)
 	case "romm":
 		PlayActivateSound()
 		rommCloudOpen(config)
