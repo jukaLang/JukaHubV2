@@ -1467,10 +1467,11 @@ screen one line says how many came in. Errors always show. On, those toasts show
 over the video, and so do new chat messages (Discord, Juka's answers) as
 "Sender: message" toasts. Quiet Mode still holds every toast.
 
-### Quiet hours and notifications while playing (`notifQuietHours`, `notifWhilePlaying`)
+### Quiet hours, notifications while playing and chat messages in game (`notifQuietHours`, `notifWhilePlaying`, `chatNotifyInGame`)
 
-Settings → General writes `notifQuietHours` and `notifWhilePlaying`; the in-game
-menu (Select + L2) turns `chatNotifyInGame` off and on.
+Settings → General writes `notifQuietHours`, `notifWhilePlaying` and
+`chatNotifyInGame`; the in-game menu (Select + L2) also turns
+`chatNotifyInGame` off and on.
 
 - `notifQuietHours`: `""` (off, the default) or `"<from>-<to>"` in whole hours,
   `"22-7"` for 22:00–07:00 (the window may run past midnight). Inside it, toasts
@@ -1483,9 +1484,10 @@ menu (Select + L2) turns `chatNotifyInGame` off and on.
   summary still comes when they are off) or `"bell"` (nothing shown).
 - `chatNotifyInGame`: `"true"` (the default) or `"false"`; a new Chat
   message is drawn over RetroArch and PPSSPP games as it arrives, even with
-  In-game indicators off (the launch hook is loaded either way). The in-game
-  menu (Select + L2) **Chat messages in game** row turns it off and on;
-  "Notifications while playing: Only in the bell" holds it too.
+  In-game indicators off (the launch hook is loaded either way). The Settings
+  → General **Chat messages in game** row and the in-game menu (Select + L2)
+  row turn it off and on; "Notifications while playing: Only in the bell"
+  holds it too.
 
 The notification centre keeps its unread rows, warnings, errors and rows with an
 action in `notifications.json` in the data folder (at most 50 rows; a file over

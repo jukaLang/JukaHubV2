@@ -16,7 +16,8 @@ package main
 //   - Inside a game with "Chat messages in game" on (the default), the message
 //     goes to the game's own screen as it arrives, even when "Notifications
 //     while playing" is not "Over the game": the launch hook is there either
-//     way (ingamehud.go). The in-game menu (Select + L2) has the switch.
+//     way (ingamehud.go). Settings → General and the in-game menu
+//     (Select + L2) both have the switch.
 //   - It stays quiet when the user is reading the community chat right now,
 //     while the screen is asleep (the screensaver shows the message and sounds
 //     its note), and in screenshot mode (other people's names and words). While
@@ -32,7 +33,8 @@ const chatNotifyMaxRunes = 140
 
 // chatNotifyInGameKey is the Custom setting behind "Chat messages in game": a
 // new Chat message is drawn over the running game (ingamehud.go). On unless
-// stored false; the in-game menu (Select + L2) turns it off and on.
+// stored false; Settings → General and the in-game menu (Select + L2) turn it
+// off and on.
 const chatNotifyInGameKey = "chatNotifyInGame"
 
 // gmChatNotify is the in-game menu's Chat messages row, numbered past
@@ -54,14 +56,38 @@ func chatNotifyInGameEnabled(c *Config) bool {
 	return customBool(c.Variables.Custom, chatNotifyInGameKey, true)
 }
 
-// chatNotifyInGameSet stores the switch from the in-game menu, applies it at
-// once and saves the config (setStoreBool saves through syncVariableOverrides).
+// chatNotifyInGameSet stores the switch from Settings or the in-game menu,
+// applies it at once and saves the config (setStoreBool saves through
+// syncVariableOverrides).
 func chatNotifyInGameSet(c *Config, on bool) {
 	chatNotifyInGame.Store(on)
 	if c == nil {
 		return
 	}
 	setStoreBool(c, chatNotifyInGameKey, on)
+}
+
+// chatNotifyInGameRow is Settings → General → Chat messages in game, beside
+// Notifications while playing (setplan.go).
+func chatNotifyInGameRow() setRow {
+	return setRow{
+		ID: chatNotifyInGameKey, Label: "Chat messages in game", Kind: setKindToggle,
+		Detail: func(c *Config) string {
+			if notifWhilePlayingMode() == notifPlayBell {
+				return "Held by Notifications while playing: Only in the bell"
+			}
+			if chatNotifyInGameEnabled(c) {
+				return "A new Chat message is drawn over RetroArch and PPSSPP games as it arrives"
+			}
+			return "Off: Chat messages wait in the bell while a game runs"
+		},
+		Visible: func(*Config) bool { return gameAssistSupported() },
+		Get:     chatNotifyInGameEnabled,
+		Set: func(c *Config, on bool) {
+			chatNotifyInGameSet(c, on)
+			setToast("Chat messages in game: " + setOnOff(on))
+		},
+	}
 }
 
 // gmChatNotifyLabel is the in-game menu row's title and line. bell is

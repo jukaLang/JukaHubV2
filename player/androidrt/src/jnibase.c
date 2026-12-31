@@ -11694,6 +11694,18 @@ IMPL(webview_scrollTo) {
 }
 /* Activity.setContentView(View): the tree the runner draws and presents. */
 IMPL(act_setContentView) { androidrt_activity_setContentView(ARG(0)); }
+IMPL(act_addContentView) {
+    ApakJObject *v = ARG(0);
+    if (!v) return;
+    decorBuild();
+    if (g_contentParent) {
+        addChildView(g_contentParent, v);
+        if (g_contentView == NULL) {
+            g_contentView = apak_jniRetain(v);
+            contentViewLayout();
+        }
+    }
+}
 /* ── Java input dispatch ────────────────────────────────────────────────
  *
  * The Java tier has no ViewRootImpl. The runner drains the AInputQueue
@@ -16177,6 +16189,17 @@ IMPL(ctx_sharedPrefs) {
     const char *name = ARGS(0);
     prefsStore *st = prefStoreNamed(name);
     if (st) RETO(st->obj); /* the registry holds it; the caller gets its own ref */
+}
+/* Activity.getPreferences(mode): Android returns getSharedPreferences with
+ * the activity's local class name. Here we use the full dotted class name. */
+IMPL(act_getPreferences) {
+    char name[256];
+    prefsStore *st;
+    dotted(apak_jniClassName(apak_jniClassOf(c->self)), name, sizeof name);
+    (void)ARGS(0);
+    st = prefStoreNamed(name);
+    if (st) RETO(st->obj);
+    else RETO(NULL);
 }
 /* android.preference.PreferenceManager.getDefaultSharedPreferences(Context):
  * Android's default file is "<package>_preferences" in the app's
@@ -35810,6 +35833,7 @@ static const ApakJMethodDef kActivity[] = {
     M("setContentView", "(I)V", act_setContentViewId),
     M("setContentView", "(Landroid/view/View;)V", act_setContentView),
     M("setContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", act_setContentView),
+    M("addContentView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", act_addContentView),
     M("dispatchTouchEvent", "(Landroid/view/MotionEvent;)Z", act_superTouch),
     M("dispatchGenericMotionEvent", "(Landroid/view/MotionEvent;)Z", act_superGeneric),
     M("dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", act_superKey),
@@ -35842,6 +35866,7 @@ static const ApakJMethodDef kActivity[] = {
     M("getSplashScreen", "()Landroid/window/SplashScreen;", act_splashScreen),
     M("registerActivityLifecycleCallbacks",
       "(Landroid/app/Application$ActivityLifecycleCallbacks;)V", act_registerLifecycleCallbacks),
+    M("getPreferences", "(I)Landroid/content/SharedPreferences;", act_getPreferences),
     M("getBaseContext", "()Landroid/content/Context;", view_context),
     M("getApplicationContext", "()Landroid/content/Context;", ctx_appContext),
     M("getLayoutInflater", "()Landroid/view/LayoutInflater;", ctx_layoutInflater),

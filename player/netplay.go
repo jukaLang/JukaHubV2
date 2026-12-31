@@ -205,7 +205,7 @@ var netplayCoreTable = []netplayCoreSet{
 		cores: []string{"flycast_libretro"},
 	},
 	{
-		keys:  []string{"arcade", "mame", "fbneo", "fba", "neogeo"},
+		keys:  []string{"arcade", "mame", "fbneo", "fba"},
 		label: "Arcade",
 		cores: []string{"fbneo_libretro", "mame2003_plus_libretro", "mame2010_libretro"},
 	},
@@ -260,7 +260,7 @@ var netplayCoreTable = []netplayCoreSet{
 		cores: []string{"beetle_vb_libretro"},
 	},
 	{
-		keys:  []string{"pokemini", "pokemonmini"},
+		keys:  []string{"pokemini", "pokemonmini", "pokmonmini"},
 		label: "Pokemon Mini",
 		cores: []string{"pokemini_libretro"},
 	},

@@ -1046,14 +1046,13 @@ func netplayRelayRoomBetter(a, b netplayRoom, nick, own string) bool {
 }
 
 // netplaySystemUsesCore reports whether core (a lobby name or a file stem) is
-// one of the netplay cores mapped for system.
+// one of the netplay cores mapped for system, by folded name or alias.
 func netplaySystemUsesCore(system, core string) bool {
-	want := netplayCoreNorm(core)
-	if want == "" {
+	if netplayCoreNorm(core) == "" {
 		return false
 	}
 	for _, c := range netplayCoreCandidates(system) {
-		if netplayCoreNorm(c) == want {
+		if netplayLobbyCoreMatches(core, strings.TrimSuffix(c, "_libretro")) {
 			return true
 		}
 	}

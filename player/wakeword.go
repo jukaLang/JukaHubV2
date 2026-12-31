@@ -28,8 +28,8 @@ package main
 // It stands aside — microphone closed — while anything else listens or the
 // handheld is not in use: the orb or the game assistant up, voice typing, the
 // Voice command page, Chat's microphone or voice shortcuts (micOpen calls
-// hjYield), Juka speaking, an alarm, sleep, the screensaver or a dark
-// screen, a video or music playing, the keyboard open, the first-run tour,
+// hjYield), Juka speaking, an alarm, sleep, a dark screen, a video or music
+// playing, the keyboard open, the first-run tour,
 // Battery Saver (the power mode or the low-battery one), and memory under
 // sttServeStartAvail. The stick lights' Microphone mode (ledmic.go) follows
 // the wake word's own reading while it holds the microphone.
@@ -249,7 +249,7 @@ func hjBlocked(config *Config, inGame bool, now time.Time) string {
 		return "another feature has the microphone"
 	case jukaSpeaking():
 		return "Juka is speaking"
-	case alarmFiringActive(), powerSleepActive(), screensaverAsleep(), musicScreenOffActive(),
+	case alarmFiringActive(), powerSleepActive(), ambientIsScreenOff(), musicScreenOffActive(),
 		saverPausesBackground() && !inGame, windowMinimised():
 		return "the handheld is resting"
 	case !inGame && (playerPhase() == "playing" || hjMusicPlaying()):

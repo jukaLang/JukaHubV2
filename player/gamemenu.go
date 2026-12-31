@@ -790,8 +790,8 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	// The game's one-button hotkeys, on a line of their own (gamehotkeys.go).
 	hotkeys := gmCachedHotkeys(config)
 
-	w := screenWidth * 42 / 100
-	if minW := scaleX(420, screenWidth); w < minW {
+	w := screenWidth * 54 / 100
+	if minW := scaleX(520, screenWidth); w < minW {
 		w = minW
 	}
 	if w > screenWidth-4*pad {
@@ -829,7 +829,9 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 	if h > screenHeight-2*pad {
 		// Every row (save slots, Ask Juka, Close background apps) on a short
-		// screen: the rows drop their smaller lines so the card fits.
+		// screen: the rows go one line each — the smaller line rides the
+		// row's right end, the quick panel's value style — so the card fits
+		// without losing the notes.
 		subs = false
 		for _, sub := range subsText {
 			if sub != "" {
@@ -900,9 +902,26 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 			strokeRoundedRect(renderer, row.X, row.Y, row.W, row.H, orbBubbleRadius-4, themeFocusRingWidth(), accent)
 		}
 		ty := row.Y + pad
-		drawText(renderer, fonts.body, ellipsize(fonts.body, label, inner-pad), row.X+pad, ty, ColorTextPrimary(), textAlignLeft)
 		if sub != "" && subs {
+			drawText(renderer, fonts.body, ellipsize(fonts.body, label, inner-pad), row.X+pad, ty, ColorTextPrimary(), textAlignLeft)
 			drawText(renderer, fonts.small, ellipsize(fonts.small, sub, inner-pad), row.X+pad, ty+fonts.bodyH+2, ColorTextSecondary(), textAlignLeft)
+		} else if sub != "" {
+			// One-line row: the note rides the row's right end (the quick
+			// panel's value style) so a long menu keeps every row's note
+			// without spending a second line on it.
+			span := row.W - 2*pad
+			noteW, _ := measureText(fonts.small, sub)
+			if maxNote := span * 45 / 100; noteW > maxNote {
+				noteW = maxNote
+				sub = ellipsize(fonts.small, sub, noteW)
+			}
+			labelMax := span - noteW - pad
+			drawText(renderer, fonts.body, ellipsize(fonts.body, label, max32(labelMax, fonts.bodyH)), row.X+pad, ty, ColorTextPrimary(), textAlignLeft)
+			if noteW > 0 {
+				drawText(renderer, fonts.small, sub, row.X+row.W-pad, ty+(fonts.bodyH-fonts.smallH)/2, ColorTextSecondary(), textAlignRight)
+			}
+		} else {
+			drawText(renderer, fonts.body, ellipsize(fonts.body, label, inner-pad), row.X+pad, ty, ColorTextPrimary(), textAlignLeft)
 		}
 		y += rh + rowGap
 	}

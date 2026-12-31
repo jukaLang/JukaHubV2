@@ -1184,10 +1184,6 @@ void apak_jniInterpLeave(void) {
     if (e && e->interpDepth > 0) e->interpDepth--;
 }
 
-int apak_jniNativeDepth(void) {
-    ApakJEnv *e = threadEnv(0);
-    return e ? e->nativeDepth : 0;
-}
 
 /* Release every reference a zone holds, and say how many. A frame drains every
  * env this runtime created: the work of one drawn frame can leave references in

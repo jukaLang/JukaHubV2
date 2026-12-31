@@ -908,6 +908,7 @@ func setBuildSections() []setSection {
 				// happens to them while a game runs (notifications_actions.go).
 				notifQuietHoursRow(),
 				notifWhilePlayingRow(),
+				chatNotifyInGameRow(),
 			},
 		},
 		{

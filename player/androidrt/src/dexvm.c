@@ -2499,18 +2499,25 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         throwNew(env, "java/lang/AbstractMethodError", m->name);
         return -1;
     }
-    /* Guard against a method re-entering itself through a native callback:
-     * WhatsApp's attachBaseContext -> getFilesDir -> helper -> native ->
-     * getFilesDir spins forever. When a method is already on the call stack
-     * and we are inside a native callback, refuse to re-enter it. */
-    if (apak_jniNativeDepth() > 0) {
-        int k;
+    /* Guard against a method re-entering itself while attachBaseContext is on
+     * the call stack (WhatsApp's attachBaseContext -> getFilesDir -> helper ->
+     * getFilesDir spins forever). Refuse to re-enter a method that is already
+     * on the stack when an attachBaseContext frame is present. */
+    {
+        int k, hasAttach = 0;
         for (k = 0; k < g_depth; k++) {
-            if (g_stackName[k] == m) {
-                fprintf(stderr, DEX_TAG "re-entrant native callback: %s.%s, throwing StackOverflowError\n",
-                        m->owner ? m->owner->name : "?", m->name);
-                throwNew(env, "java/lang/StackOverflowError", "native callback recursion");
-                return -1;
+            if (g_stackName[k] && g_stackName[k]->name &&
+                strcmp(g_stackName[k]->name, "attachBaseContext") == 0)
+                hasAttach = 1;
+        }
+        if (hasAttach) {
+            for (k = 0; k < g_depth; k++) {
+                if (g_stackName[k] == m) {
+                    fprintf(stderr, DEX_TAG "re-entrant call during attachBaseContext: %s.%s, throwing StackOverflowError\n",
+                            m->owner ? m->owner->name : "?", m->name);
+                    throwNew(env, "java/lang/StackOverflowError", "attachBaseContext recursion");
+                    return -1;
+                }
             }
         }
     }

@@ -643,7 +643,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Cheats | For a RetroArch game started from the library with cheats switched on in its options: the whole cheat list with On/Off switches (see below) |
 | Ask Juka | The game assistant listens (only with Game assistant on); B comes back to the menu |
 | Voice chat | While a Chat voice call is live: the call state and people ("Connected · 2 people · A mutes", "Muted", "Connecting…", "No microphone · A retries"); **A** mutes or unmutes the call without leaving the game |
-| Chat messages in game | On unless turned off: a new Chat message shows in a card over RetroArch and PPSSPP games as it arrives. **A** turns it off or on (stored as `chatNotifyInGame`) |
+| Chat messages in game | On unless turned off: a new Chat message shows in a card over RetroArch and PPSSPP games as it arrives. **A** turns it off or on (stored as `chatNotifyInGame`; the same switch is in Settings → General) |
 | Video over games | On unless turned off: a video started over a paused RetroArch or PPSSPP game stays in the game's bottom-right corner as the game runs on (stored as `videoOverGame`). **A** turns it off or on; the switch and the shared sound mix for a video start with the next game the library starts |
 | Sleep | Put the handheld to sleep and resume the game on wake |
 | Quit to JukaHub | The emulator is asked to quit (the same request as quitting JukaHub mid-game: RetroArch and PPSSPP write SRAM and settings on the way out) and JukaHub's Home comes back; one that has not quit after six seconds is ended |

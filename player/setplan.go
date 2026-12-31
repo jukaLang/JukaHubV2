@@ -130,7 +130,7 @@ func setPlan() []setPlanSection {
 					"datetime/clock12", "datetime/dateFormat", "datetime/clockLastSet",
 				}},
 				{"Weather", []string{"weather", "weatherUnit", "weatherLocation"}},
-				{"Notifications", []string{"notifQuietHours", "notifWhilePlaying", "media/notifyDuringVideo"}},
+				{"Notifications", []string{"notifQuietHours", "notifWhilePlaying", "chatNotifyInGame", "media/notifyDuringVideo"}},
 				{"Startup", []string{
 					"autostart", "autostartSkipMenu", "power/startIn", "startupAnimation", "bootStyle",
 					"bootPreview", "bootLogo", "silentBoot",
