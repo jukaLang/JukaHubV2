@@ -285,9 +285,9 @@ to it:
   (`xwayland.so`, which every mode loads because westonwrap starts Weston with
   `--xwayland`, and `headless-backend.so`, which the OpenGL mode draws through)
   link `libjpeg.so.8` — libjpeg's 8 ABI — and the image carries only
-  `libjpeg.so.62`: libjpeg 8 is one WestonPack takes from the CFW, which
-  ROCKNIX and muOS have and a stock TrimUI firmware does not (the same gap that
-  keeps the buildbot's ARMSX2 core out of the PS2 setup). Weston stopped at the
+  `libjpeg.so.62`: libjpeg 8 is one WestonPack takes from the CFW; a stock
+  TrimUI firmware does not have it (the same gap that keeps the buildbot's
+  ARMSX2 core out of the PS2 setup). Weston stopped at the
   first module it could not load — `Failed to load module: libjpeg.so.8`,
   `fatal: failed to create compositor backend` in the app's log — in every
   mode, so no Windows program started at all (JH-MSD7AY, JH-JGRR6Q,

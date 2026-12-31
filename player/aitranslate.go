@@ -1,8 +1,7 @@
 package main
 
-// aitranslate.go — "Translate games": RetroArch's AI service, the feature
-// Batocera calls AI game translation, for RetroArch games the
-// library starts.
+// aitranslate.go — "Translate games": RetroArch's AI service, AI game
+// translation for the RetroArch games the library starts.
 //
 // RetroArch has carried it since 1.7.8: when the AI service is triggered (its
 // hotkey, or the AI_SERVICE network command) it POSTs the current frame to
@@ -36,7 +35,7 @@ package main
 // The target language never goes through RetroArch's numbered language list,
 // whose order has changed between versions: JukaHub's own server knows the
 // language already, and a custom address gets "target_lang=<code>" in its
-// query (what Batocera does), with RetroArch's own language left at 0.
+// query, with RetroArch's own language left at 0.
 // Text mode is RetroArch 1.17's (the AI service rework); an older RetroArch
 // only logs a hint (aiTrNoteOldRetroArch).
 //

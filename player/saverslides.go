@@ -1,7 +1,6 @@
 package main
 
-// saverslides.go — two more idle screens: "Game slideshow" and "Game videos"
-// (the "slideshow" and "random video" screensavers of Batocera).
+// saverslides.go — two more idle screens: "Game slideshow" and "Game videos".
 //
 // Settings → Power → Idle screen picks the clock dock (ambient.go), the
 // starfield (screensaver.go) or one of these two. The dock is still the

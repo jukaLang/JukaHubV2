@@ -428,8 +428,8 @@ func bluealsaEnsure(addr string) bool {
 		// A bluealsa that does not answer D-Bus would hold the ALSA open (and
 		// every other open waiting on audioDevEnvMu) for its 25 s timeout. It
 		// was also left like that for good: on these boards bluez-alsa 3.1
-		// stops answering (spruceOS saw `amixer -D bluealsa` hang there and
-		// restarts it when it does not answer within 3 s), and the headset
+		// stops answering (`amixer -D bluealsa` hangs there; it is restarted
+		// when it does not answer within 3 s), and the headset
 		// stayed silent until a reboot. It is restarted now (bluealsaWedged).
 		bluealsaWedged(pid, args, addr)
 		return false
@@ -807,7 +807,7 @@ func bluealsaNotOnBus(pid int, args []string, addr string) {
 
 // bluealsaWedgedGrace is how long a bluealsa that owns its D-Bus name may go
 // without answering it before JukaHub restarts it: two of the monitor's 2 s
-// questions in a row, about what spruceOS waits (3 s) on the same boards.
+// questions in a row, about 3 s on the same boards.
 const bluealsaWedgedGrace = 5 * time.Second
 
 // bluealsaWedgedRestartMax caps those restarts per run, so a daemon that

@@ -1,7 +1,7 @@
 package main
 
 // backlog_auto.go — new games are tagged Backlog automatically until they
-// are played for the first time (SpruceUI idea).
+// are played for the first time.
 //
 // The pass runs once per game, after a library build (libIndexSaveLibrary).
 // It records that it looked at the game (BacklogSeen) so a tag the player

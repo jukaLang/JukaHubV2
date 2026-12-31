@@ -1,7 +1,6 @@
 package main
 
-// raach_settings.go — RetroAchievements in games, set from JukaHub the way
-// Batocera's EmulationStation sets them.
+// raach_settings.go — RetroAchievements in games, set from JukaHub.
 //
 // JukaHub's RetroAchievements page (retroachievements.go) is a viewer of the
 // player's profile on the website. The achievements that unlock while a game

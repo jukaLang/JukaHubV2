@@ -5,11 +5,11 @@ package main
 //
 // A fuel gauge guesses the charge from a model of the cell. When the model is
 // off — an aged pack, a swapped cell, a gauge that never saw the cell full and
-// empty — the percentage jumps, or the handheld dies at 15%. ArkOS-style
-// firmwares offer a "battery calibration" for that, and what it really does is
-// make the gauge see one full charge and one full drain, so it can relearn the
-// cell's capacity. This file runs that cycle and also measures, from the drain
-// itself, how far the percentage was off, so JukaHub can show a corrected one.
+// empty — the percentage jumps, or the handheld dies at 15%. A battery
+// calibration makes the gauge see one full charge and one full drain, so it
+// can relearn the cell's capacity. This file runs that cycle and also measures,
+// from the drain itself, how far the percentage was off, so JukaHub can show a
+// corrected one.
 //
 // Nothing here writes to the PMIC: no register pokes, no "reset gauge" sysfs
 // files. Those differ between AXP drivers and kernels and a wrong write can

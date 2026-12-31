@@ -89,8 +89,8 @@ already waiting is replaced only after the new download has arrived.
   all of it comes back when the stream ends. Settings → Performance →
   **Heavy-game boost** (it was called Xbox boost) turns it off. See
   [Device tuning](DEVICE_TUNING.md#heavy-game-boost).
-- Its authors have tested streaming on Anbernic H700 devices (muOS, Knulli,
-  ROCKNIX), the Miyoo Flip (SpruceOS) and the R36S. The private loader and
+- Its authors have tested streaming on Anbernic H700 devices, the Miyoo Flip
+  and the R36S. The private loader and
   binary startup have been tested on a TrimUI; sign-in and a live stream still
   need a device test.
 

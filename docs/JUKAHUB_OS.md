@@ -205,7 +205,7 @@ explains every value.
 | Value | `drivers-a133` (Smart Pro, Brick, Brick Pro, Hammer; 4.9) | `drivers-a523` (Smart Pro S; 5.15) | Why |
 |---|---|---|---|
 | `usbcore` `autosuspend` | `-1` | `-1` | USB pads and USB Wi-Fi dongles plugged in during the session are never auto-suspended (default 2 s), which old BSP kernels drop them on. |
-| `bluetooth` `disable_ertm` | `Y` | `Y` | Older Xbox One pad firmware connects over Bluetooth (the setting Batocera and RetroPie use; Series pads use Bluetooth LE and do not need it). New connections only. |
+| `bluetooth` `disable_ertm` | `Y` | `Y` | Older Xbox One pad firmware connects over Bluetooth (Series pads use Bluetooth LE and do not need it). New connections only. |
 | `usbhid` `jspoll` | `2` | `2` | A USB pad that reports itself as a joystick (many DirectInput pads; not Xbox pads, which `xpad` drives) is polled every 2 ms (500 Hz) instead of its own interval. The parameter came in Linux 4.12, so on the 4.9 kernels it is normally absent and skipped. Taken when a pad is plugged in; the built-in controls are not USB HID. |
 | SD/eMMC `queue/scheduler` | `noop` | `none` | Flash has no seek to schedule around. The name differs between the kernels, which is why it moved here from the Speed layer. |
 | GPU devfreq `max_freq` | — | `600000000` | The Mali-G57 capped at 600 MHz in every mode, so the A523 runs cooler and the fan quieter; the device is matched as `/sys/class/devfreq/*gpu*`. |

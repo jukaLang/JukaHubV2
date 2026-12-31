@@ -2,7 +2,7 @@
 
 A Japanese RPG, a German adventure, a menu you cannot read: JukaHub can put a
 game's on-screen text into your language while you play. It is RetroArch's
-**AI service** (Batocera calls it *AI game translation*), set up for
+**AI service** (AI game translation), set up for
 you: you ask, the screen is read and translated, and the translation shows
 over the game like subtitles or is read aloud.
 

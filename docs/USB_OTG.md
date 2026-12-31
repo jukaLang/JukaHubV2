@@ -1,7 +1,7 @@
 # USB & OTG
 
 **Tools → USB & OTG** shows what is plugged into the handheld's USB-C port and
-does the things OTG firmwares (ArkOS and friends) do with it: switch the port,
+does the things OTG tools do with it: switch the port,
 mount a USB stick, copy games off it and eject it safely. It is meant for the
 TrimUI handhelds — the Smart Pro S does host mode on its USB-C socket. On
 Windows the screen only says that the tools are for the handheld.

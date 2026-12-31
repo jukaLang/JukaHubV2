@@ -150,7 +150,7 @@ options sheet (Start in the library → **Aspect ratio**). It is written for
 that launch only and put back when RetroArch exits.
 
 RetroArch numbers its shapes, and the numbers moved between versions. JukaHub
-uses the numbers of RetroArch 1.9 and newer (the ones Batocera writes) when retroarch.cfg shows a 1.9+ build saved it; for an older or
+uses the numbers of RetroArch 1.9 and newer when retroarch.cfg shows a 1.9+ build saved it; for an older or
 never-saved config only *4:3* and *16:9* are offered, the two numbers that
 never moved. *10:9* and *Full screen* are written as a plain ratio (the
 screen's own shape for Full screen), which every 1.9+ build reads. A core or

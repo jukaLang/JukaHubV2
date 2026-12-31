@@ -1,7 +1,6 @@
 package main
 
-// mic_mute.go — mute the microphone at the system level from Quick Settings
-// (MustardOS's microphone mute).
+// mic_mute.go — mute the microphone at the system level from Quick Settings.
 //
 // The codec's capture-side microphone switches (the same ones micPrepareMixer
 // in voicemic.go turns on for voice features) are switched off with amixer.

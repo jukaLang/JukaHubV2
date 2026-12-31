@@ -77,7 +77,7 @@ Saturn, Dreamcast, PlayStation and PSP.
 
 ### More consoles: NAOMI, Atomiswave, DSi, OpenBOR, CoCo
 
-The folders spruceOS and Batocera cards use for these consoles are
+The folders these consoles use on other cards are
 read too (`player/extra_systems.go`):
 
 | Folder | Console | Games | What plays them |
@@ -2336,8 +2336,8 @@ that there are no games yet rather than opening an empty sheet.
 
 ## Video snaps
 
-A short clip of the focused game can play in the preview box, the way the
-Batocera family does it. Nothing is downloaded: the clips are files you
+A short clip of the focused game can play in the preview box. Nothing is
+downloaded: the clips are files you
 put on the card, mirroring the box-art tree.
 
 ```

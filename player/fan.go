@@ -566,7 +566,7 @@ func fanPublish(temp float64, tempOK bool, cur int, curOK bool, owner string, wr
 }
 
 // fanDaemonNames are processes known to drive the TG5050 fan: TrimUI's
-// hardwareservice (it also lowers user_max_state) and spruceOS's scripts.
+// hardwareservice (it also lowers user_max_state) and other firmware fan scripts.
 var fanDaemonNames = []string{
 	"hardwareservice", "adaptive_fan", "thermal-watchdog", "thermal_watchdog",
 	"fancontrol", "fan_control", "fan-control", "fanctl", "thermald",

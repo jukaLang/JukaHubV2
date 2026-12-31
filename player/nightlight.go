@@ -1,7 +1,7 @@
 package main
 
 // nightlight.go — Scheduled night light: a warmer screen during a daily window,
-// with a one-press Quick Settings switch (ROADMAP_LOG.md, MustardOS).
+// with a one-press Quick Settings switch.
 //
 // Settings → Display → "Night light schedule" stores the window in the Custom
 // key nightLightSchedule ("22-7", same shape as the quiet hours), and the

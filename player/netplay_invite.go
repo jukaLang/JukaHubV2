@@ -237,6 +237,17 @@ func parseNetplayInvite(raw string) (netplayRoom, error) {
 	if core == "" && tunnel != "" && engine == netplayEngineRA {
 		return netplayRoom{}, errors.New("the invite's core is not usable")
 	}
+	if tunnel != "" && engine == netplayEngineRA {
+		// A RetroArch join dials the joiner's local bridge, so the link must
+		// name its port; the loopback host is the bridge's address when the
+		// link leaves it out.
+		if port == 0 {
+			return netplayRoom{}, errors.New("the invite's port is not usable")
+		}
+		if host == "" {
+			host = "127.0.0.1"
+		}
+	}
 	relay := strings.TrimSpace(q.Get("relay"))
 	if relay != "" && !netplaySafeSession(relay) {
 		return netplayRoom{}, errors.New("the invite's relay session is not usable")
@@ -283,12 +294,8 @@ func netplayPasswordConfigText(password string) (string, error) {
 	return "netplay_password = \"" + password + "\"\n", nil
 }
 
-// netplayWritePasswordConfig writes that overlay and returns its path.
-func netplayWritePasswordConfig(password string) (string, error) {
-	text, err := netplayPasswordConfigText(password)
-	if err != nil {
-		return "", err
-	}
+// netplayPasswordConfigPath is where the one-launch password overlay lives.
+func netplayPasswordConfigPath() string {
 	dir := netplayAppendConfigDirOverride
 	if dir == "" {
 		d, err := P().DataDir()
@@ -297,14 +304,29 @@ func netplayWritePasswordConfig(password string) (string, error) {
 		}
 		dir = d
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	return filepath.Join(dir, "netplay-join.cfg")
+}
+
+// netplayWritePasswordConfig writes that overlay and returns its path.
+func netplayWritePasswordConfig(password string) (string, error) {
+	text, err := netplayPasswordConfigText(password)
+	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "netplay-join.cfg")
+	path := netplayPasswordConfigPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// netplayRemovePasswordConfig deletes the password overlay once the session
+// that needed it is over, so the password does not stay on the card.
+func netplayRemovePasswordConfig() {
+	_ = os.Remove(netplayPasswordConfigPath())
 }
 
 // netplayJoinInvite opens a shared link on this device: the game and core are

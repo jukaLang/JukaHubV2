@@ -41,7 +41,7 @@ too.
 3. JukaHub goes to Home in the new mode.
 
 Pressing **Start** with nothing typed sets **no code**. Then the Konami code
-leaves the mode instead (below), as on Batocera. Anyone who knows the trick
+leaves the mode instead (below). Anyone who knows the trick
 can leave, so choose a code for a child who might look it up.
 
 The code is never stored: `ui-mode.json` keeps a salted, slow hash of it.

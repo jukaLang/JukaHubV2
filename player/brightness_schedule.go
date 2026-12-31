@@ -1,6 +1,6 @@
 package main
 
-// brightness_schedule.go — a nightly brightness cap (ROADMAP_LOG.md, ZyperOS).
+// brightness_schedule.go — a nightly brightness cap.
 //
 // Settings → Display → Brightness schedule lowers the screen during a chosen
 // nightly window and puts the user's own level back when the window ends. Two

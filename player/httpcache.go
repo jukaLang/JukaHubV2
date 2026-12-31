@@ -45,6 +45,10 @@ type httpCacheEntry struct {
 type httpResponseCache struct {
 	mu      sync.Mutex
 	entries *byteOrderedStore[string, httpCacheEntry]
+	// version increments on every store or drop. A disk fallback is loaded
+	// outside the lock; if anything changed the URL meanwhile, the stale disk
+	// copy is not put back over the newer decision.
+	version uint64
 }
 
 // newHTTPResponseCache builds a count-bounded cache with no byte budget, which
@@ -66,36 +70,47 @@ func newHTTPResponseCacheWithBudget(max int, maxBytes int64) *httpResponseCache 
 	)}
 }
 
-// validators returns the stored ETag and Last-Modified for a URL.
-func (c *httpResponseCache) validators(url string) (etag, lastModified string) {
+// loadEntry returns the stored entry for url, falling back to the disk cache
+// so a previous process's validated copy can still revalidate this URL. The
+// disk read happens outside c.mu: a slow card must not stall every other
+// cache read behind it.
+func (c *httpResponseCache) loadEntry(url string) (httpCacheEntry, bool) {
+	c.mu.Lock()
+	e, ok := c.entries.get(url)
+	version := c.version
+	c.mu.Unlock()
+	if ok {
+		return e, true
+	}
+	de, ok := httpCacheDiskLoad(url)
+	if !ok {
+		return httpCacheEntry{}, false
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e, ok := c.entries.get(url)
+	if c.version != version {
+		e, ok := c.entries.get(url)
+		return e, ok
+	}
+	if e, ok := c.entries.get(url); ok {
+		return e, true
+	}
+	c.entries.put(url, de)
+	return de, true
+}
+
+// validators returns the stored ETag and Last-Modified for a URL.
+func (c *httpResponseCache) validators(url string) (etag, lastModified string) {
+	e, ok := c.loadEntry(url)
 	if !ok {
-		// Fall back to the disk cache so a previous process's validated copy
-		// can still revalidate this URL.
-		if de, ok := httpCacheDiskLoad(url); ok {
-			c.entries.put(url, de)
-			e, ok = c.entries.get(url)
-		}
-		if !ok {
-			return "", ""
-		}
+		return "", ""
 	}
 	return e.etag, e.lastModified
 }
 
 // body returns the last successful body for a URL, used to answer a 304.
 func (c *httpResponseCache) body(url string) ([]byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.entries.get(url)
-	if !ok || len(e.body) == 0 {
-		if de, ok := httpCacheDiskLoad(url); ok {
-			c.entries.put(url, de)
-			e, ok = c.entries.get(url)
-		}
-	}
+	e, ok := c.loadEntry(url)
 	if !ok || len(e.body) == 0 {
 		return nil, false
 	}
@@ -110,20 +125,24 @@ func (c *httpResponseCache) body(url string) ([]byte, bool) {
 func (c *httpResponseCache) store(url, etag, lastModified string, body []byte) {
 	etag = strings.TrimSpace(etag)
 	lastModified = strings.TrimSpace(lastModified)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if etag == "" && lastModified == "" || len(body) == 0 || len(body) > httpCacheMaxBody {
 		// A body without a validator cannot be revalidated, and an oversized
 		// one is streamed rather than cached: either way the old copy belongs
 		// to a version that is gone.
+		c.mu.Lock()
+		c.version++
 		c.entries.drop(url)
+		c.mu.Unlock()
 		httpCacheDiskDrop(url)
 		return
 	}
 	copied := make([]byte, len(body))
 	copy(copied, body)
 	entry := httpCacheEntry{etag: etag, lastModified: lastModified, body: copied}
+	c.mu.Lock()
+	c.version++
 	c.entries.put(url, entry)
+	c.mu.Unlock()
 	// Persist to disk so a later process can revalidate without a full fetch.
 	go httpCacheDiskStore(url, entry)
 }
@@ -131,8 +150,9 @@ func (c *httpResponseCache) store(url, etag, lastModified string, body []byte) {
 // reset drops everything. Tests use it between cases; the app never needs it.
 func (c *httpResponseCache) reset() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.version++
 	c.entries.clear()
+	c.mu.Unlock()
 	httpCacheDiskReset()
 }
 

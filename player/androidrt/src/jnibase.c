@@ -8804,6 +8804,18 @@ IMPL(sys_loadLibrary) {
     }
     apak_jniThrow(c->env, "java/lang/UnsatisfiedLinkError", n ? n : "(null)");
 }
+IMPL(sys_setErr) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.l = (ApakJObject *)c->args[0].l;
+    apak_jniStaticSet("java/lang/System", "err", v);
+}
+IMPL(sys_setOut) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.l = (ApakJObject *)c->args[0].l;
+    apak_jniStaticSet("java/lang/System", "out", v);
+}
 /* System.mapLibraryName(name) is the documented "lib" + name + ".so" (the
  * JNI library naming rule). It was a phantom: getMethodID answered null, so
  * an app that mapped a library name loaded the literal path "null". */
@@ -9131,11 +9143,11 @@ IMPL(fis_available) {
 }
 IMPL(fis_skip) { Fis *s = apak_jniPayload(c->self); if (!s || !s->f) { RETJ(0); return; } long n = (long)c->args[0].j; fseek(s->f, n, SEEK_CUR); RETJ(n); }
 IMPL(fis_close) { Fis *s = apak_jniPayload(c->self); if (s && s->f) { fclose(s->f); s->f = NULL; } }
-typedef struct { FILE *f; } Fos;
-IMPL(fos_init_str) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
-IMPL(fos_init_str_bool) { Fos *s = calloc(1, sizeof *s); const char *p = ARGS(0); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
-IMPL(fos_init_file) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
-IMPL(fos_init_file_bool) { Fos *s = calloc(1, sizeof *s); const char *p = filePath(ARG(0)); const char *mode = c->args[1].z ? "ab" : "wb"; if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] FOS %s mode=%s\n", p ? p : "(null)", mode); if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
+typedef struct { FILE *f; int owned; } Fos;
+IMPL(fos_init_str) { Fos *s = calloc(1, sizeof *s); s->owned = 1; const char *p = ARGS(0); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_str_bool) { Fos *s = calloc(1, sizeof *s); s->owned = 1; const char *p = ARGS(0); const char *mode = c->args[1].z ? "ab" : "wb"; if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_file) { Fos *s = calloc(1, sizeof *s); s->owned = 1; const char *p = filePath(ARG(0)); if (p) s->f = fopen(p, "wb"); apak_jniSetPayload(c->self, s, free); }
+IMPL(fos_init_file_bool) { Fos *s = calloc(1, sizeof *s); s->owned = 1; const char *p = filePath(ARG(0)); const char *mode = c->args[1].z ? "ab" : "wb"; if (getenv("ANDROIDRT_IO_DEBUG")) fprintf(stderr, "[io] FOS %s mode=%s\n", p ? p : "(null)", mode); if (p) s->f = fopen(p, mode); apak_jniSetPayload(c->self, s, free); }
 IMPL(fos_write_int) { Fos *s = apak_jniPayload(c->self); if (s && s->f) fputc(c->args[0].i, s->f); }
 IMPL(fos_write_bytes) {
     Fos *s = apak_jniPayload(c->self); if (!s || !s->f) return;
@@ -9152,7 +9164,7 @@ IMPL(fos_write_bytes_all) {
     fwrite(data, 1, (size_t)total, s->f);
 }
 IMPL(fos_flush) { Fos *s = apak_jniPayload(c->self); if (s && s->f) fflush(s->f); }
-IMPL(fos_close) { Fos *s = apak_jniPayload(c->self); if (s && s->f) { fclose(s->f); s->f = NULL; } }
+IMPL(fos_close) { Fos *s = apak_jniPayload(c->self); if (s && s->f) { fflush(s->f); if (s->owned) fclose(s->f); s->f = NULL; } }
 /* InputStreamReader: a buffered UTF-8 decoder. Reading one underlying byte
  * per Java read() turned a 60 KB HTTP body into six million interpreted calls
  * on SmartTube's /tv response; the decoder now pulls the stream in blocks. */
@@ -9603,6 +9615,65 @@ IMPL(bais_reset) { Bais *s = apak_jniPayload(c->self); if (s) s->pos = s->mark; 
 IMPL(bais_mark) { Bais *s = apak_jniPayload(c->self); if (s) { s->mark = s->pos; s->marklimit = c->args[0].i; } }
 IMPL(bais_markSupported) { RETZ(1); }
 IMPL(bais_close) { (void)c; }
+
+/* java/util/zip/ZipFile + ZipEntry — enough for apps that extract their own
+ * native libraries out of the APK (WhatsAppLibLoader): open the archive,
+ * find an entry by name, read its bytes, close. */
+typedef struct { ApakZip *zip; } ZipFileState;
+typedef struct { char *name; uint64_t size; ApakZip *zip; } ZipEntryState;
+static void zipFileFree(void *p) { ZipFileState *s = p; if (s) { if (s->zip) apak_zipClose(s->zip); free(s); } }
+static void zipEntryFree(void *p) { ZipEntryState *s = p; if (s) { free(s->name); free(s); } }
+IMPL(zipFile_init_str) {
+    const char *path = ARGS(0);
+    char err[256]; err[0] = 0;
+    ApakZip *z = apak_zipOpen(path, err, sizeof err);
+    if (!z) {
+        apak_jniThrow(c->env, "java/io/IOException", err[0] ? err : "open failed");
+        return;
+    }
+    ZipFileState *s = calloc(1, sizeof *s);
+    s->zip = z;
+    apak_jniSetPayload(c->self, s, zipFileFree);
+}
+IMPL(zipFile_getEntry) {
+    ZipFileState *s = apak_jniPayload(c->self);
+    const char *name = ARGS(0);
+    if (!s || !s->zip || !name) { RETO(NULL); return; }
+    const ApakZipEntry *e = apak_zipFind(s->zip, name);
+    if (!e) { RETO(NULL); return; }
+    ApakJObject *o = apak_jniNewInstance("java/util/zip/ZipEntry");
+    if (o) {
+        ZipEntryState *zs = calloc(1, sizeof *zs);
+        zs->name = strdup(e->name ? e->name : name);
+        zs->size = e->size;
+        zs->zip = s->zip;
+        apak_jniSetPayload(o, zs, zipEntryFree);
+    }
+    RETO(o);
+}
+IMPL(zipFile_getInputStream) {
+    ApakJObject *entryObj = (ApakJObject *)c->args[0].l;
+    ZipEntryState *zs = apak_jniPayload(entryObj);
+    if (!zs || !zs->zip || !zs->name) { RETO(NULL); return; }
+    const ApakZipEntry *e = apak_zipFind(zs->zip, zs->name);
+    if (!e) { RETO(NULL); return; }
+    size_t outLen = 0;
+    char zerr[256]; zerr[0] = 0;
+    void *data = apak_zipReadAll(zs->zip, e, (size_t)1 << 30, &outLen, zerr, sizeof zerr);
+    Bais *bs = calloc(1, sizeof *bs);
+    if (data && outLen > 0) { bs->buf = data; bs->len = outLen; }
+    else { free(data); }
+    ApakJObject *o = apak_jniNewInstance("java/io/ByteArrayInputStream");
+    if (o) apak_jniSetPayload(o, bs, free);
+    RETO(o);
+}
+IMPL(zipFile_close) { ZipFileState *s = apak_jniPayload(c->self); if (s) { if (s->zip) { apak_zipClose(s->zip); s->zip = NULL; } } }
+IMPL(zipEntry_getName) { ZipEntryState *s = apak_jniPayload(c->self); if (s && s->name) RETS(s->name); }
+IMPL(zipEntry_getSize) { ZipEntryState *s = apak_jniPayload(c->self); RETJ(s ? (int64_t)s->size : 0); }
+/* kZipFile, kZipEntry, kAsyncPlayer defined after the M/END macros below */
+/* java/nio/channels/Channels — forward declarations; definition below */
+static void channels_newOutputStream(ApakJCall *c);
+static const ApakJMethodDef kChannels[];
 /* StringReader / StringWriter */
 typedef struct { char *str; size_t len, pos, mark; } Sr;
 IMPL(sr_init) {
@@ -16649,6 +16720,21 @@ IMPL(hashset_toArray) { RETO(jcollArray(c, c->self, NULL)); }
 IMPL(hashset_toArrayInto) { RETO(jcollArray(c, c->self, ARG(0))); }
 #define M(n, s, f) { n, s, 0, f }
 #define END { NULL, NULL, 0, NULL }
+/* late-defined method tables that reference IMPLs from earlier in the file */
+static const ApakJMethodDef kZipFile[] = {
+    M("<init>", "(Ljava/lang/String;)V", zipFile_init_str),
+    M("getEntry", "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;", zipFile_getEntry),
+    M("getInputStream", "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;", zipFile_getInputStream),
+    M("close", "()V", zipFile_close), END,
+};
+static const ApakJMethodDef kZipEntry[] = {
+    M("getName", "()Ljava/lang/String;", zipEntry_getName),
+    M("getSize", "()J", zipEntry_getSize), END,
+};
+IMPL(asyncPlayer_init_str) { (void)c; }
+static const ApakJMethodDef kAsyncPlayer[] = {
+    M("<init>", "(Ljava/lang/String;)V", asyncPlayer_init_str), END,
+};
 static const ApakJMethodDef kByteArrayOutputStream[] = {
     M("<init>", "()V", baos_init), M("<init>", "(I)V", baos_init_int),
     M("write", "(I)V", baos_write_int), M("write", "([B)V", baos_write_bytes_all),
@@ -32457,6 +32543,7 @@ IMPL(ps_printlnDouble) { psDouble(c); }
 IMPL(ps_printChars) { psChars(c, ARG(0)); }
 IMPL(ps_printlnChars) { psChars(c, ARG(0)); }
 IMPL(ps_noop) { (void)c; }
+IMPL(ps_init_os_bool) { (void)c; }
 IMPL(str_startsWithFrom) {
     ApakJObject *p = ARG(0);
     int32_t off = c->args[1].i, pl, sl = apak_jniStringLength(c->self);
@@ -32474,6 +32561,7 @@ IMPL(str_startsWithFrom) {
 IMPL(int_signum) { RETI((c->args[0].i > 0) - (c->args[0].i < 0)); }
 IMPL(int_compare) { RETI((c->args[0].i > c->args[1].i) - (c->args[0].i < c->args[1].i)); }
 static const ApakJMethodDef kPrintStream[] = {
+    M("<init>", "(Ljava/io/OutputStream;Z)V", ps_init_os_bool),
     M("print", "(Ljava/lang/String;)V", ps_printStr),
     M("print", "(Ljava/lang/Object;)V", ps_printObj),
     M("print", "(I)V", ps_printInt), M("print", "(J)V", ps_printLong),
@@ -34074,6 +34162,7 @@ static const ApakJMethodDef kSystem[] = {
     S("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", sys_getProperty),
     S("getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", sys_getPropertyDefault),
     S("loadLibrary", "(Ljava/lang/String;)V", sys_loadLibrary), S("load", "(Ljava/lang/String;)V", sys_loadLibrary),
+    S("setErr", "(Ljava/io/PrintStream;)V", sys_setErr), S("setOut", "(Ljava/io/PrintStream;)V", sys_setOut),
     S("mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", sys_mapLibraryName),
     S("gc", "()V", obj_noop), S("exit", "(I)V", sys_exit),
     S("identityHashCode", "(Ljava/lang/Object;)I", sys_identityHash),
@@ -52332,8 +52421,8 @@ static const ApakJClassDef kBase[] = {
     { "java/io/ObjectOutputStream", "java/io/OutputStream", kObjectOutputStream, NULL },
     { "java/io/PrintWriter", "java/io/Writer", kObject, NULL },
     { "java/io/RandomAccessFile", "java/lang/Object", kObject, NULL },
-    { "java/util/zip/ZipFile", "java/lang/Object", kObject, NULL },
-    { "java/util/zip/ZipEntry", "java/lang/Object", kObject, NULL },
+    { "java/util/zip/ZipFile", "java/lang/Object", kZipFile, NULL },
+    { "java/util/zip/ZipEntry", "java/lang/Object", kZipEntry, NULL },
     { "java/util/zip/GZIPInputStream", "java/util/zip/InflaterInputStream", kObject, NULL },
     { "java/util/zip/InflaterInputStream", "java/io/FilterInputStream", kObject, NULL },
     { "java/util/zip/DeflaterOutputStream", "java/io/FilterOutputStream", kObject, NULL },
@@ -52619,6 +52708,7 @@ static const ApakJClassDef kBase[] = {
     { "android/opengl/GLSurfaceView", "android/view/SurfaceView", kObject, NULL },
     { "android/opengl/GLES20", "java/lang/Object", kObject, NULL },
     { "android/media/MediaPlayer", "java/lang/Object", kObject, NULL },
+    { "android/media/AsyncPlayer", "java/lang/Object", kAsyncPlayer, NULL },
     { "android/media/MediaRecorder", "java/lang/Object", kObject, NULL },
     { "android/media/AudioManager", "java/lang/Object", kObject, NULL },
     { "android/media/SoundPool", "java/lang/Object", kObject, NULL },
@@ -53272,6 +53362,7 @@ static const ApakJClassDef kBase[] = {
     { "java/lang/annotation/Annotation", "java/lang/Object", kAnnotation, NULL },
     /* NIO channels */
     { "java/nio/channels/FileChannel", "java/nio/channels/AbstractInterruptibleChannel", kObject, NULL },
+    { "java/nio/channels/Channels", "java/lang/Object", kChannels, NULL },
     { "java/nio/channels/AbstractInterruptibleChannel", "java/lang/Object", kObject, NULL },
     { "java/nio/channels/SelectableChannel", "java/nio/channels/spi/AbstractSelectableChannel", kObject, NULL },
     { "java/nio/channels/spi/AbstractSelectableChannel", "java/nio/channels/SelectableChannel", kObject, NULL },
@@ -53301,6 +53392,7 @@ static const ApakJClassDef kBase[] = {
     { "android/content/UriMatcher", "java/lang/Object", kObject, NULL },
     /* Media */
     { "android/media/MediaPlayer", "java/lang/Object", kObject, NULL },
+    { "android/media/AsyncPlayer", "java/lang/Object", kAsyncPlayer, NULL },
     { "android/media/MediaRecorder", "java/lang/Object", kObject, NULL },
     { "android/media/AudioManager", "java/lang/Object", kObject, NULL },
     { "android/media/MediaMetadataRetriever", "java/lang/Object", kObject, NULL },
@@ -58207,6 +58299,23 @@ typedef struct {
 } ChanState;
 static void chanFree(void *p) { free(p); }
 static ChanState *chanOf(ApakJObject *o) { return o ? (ChanState *)apak_jniPayload(o) : NULL; }
+/* java/nio/channels/Channels — wraps a FileChannel in an OutputStream */
+IMPL(channels_newOutputStream) {
+    ApakJObject *ch = (ApakJObject *)c->args[0].l;
+    ChanState *cs = chanOf(ch);
+    if (!cs || !cs->f || !cs->isOut) { RETO(NULL); return; }
+    ApakJObject *o = apak_jniNewInstance("java/io/FileOutputStream");
+    if (o) {
+        Fos *f = calloc(1, sizeof *f);
+        f->f = cs->f;
+        f->owned = 0;
+        apak_jniSetPayload(o, f, free);
+    }
+    RETO(o);
+}
+static const ApakJMethodDef kChannels[] = {
+    M("newOutputStream", "(Ljava/nio/channels/WritableByteChannel;)Ljava/io/OutputStream;", channels_newOutputStream), END,
+};
 static ApakJObject *newFileChannel(ApakJObject *stream) {
     FILE *f = NULL;
     const char *cn = stream ? apak_jniClassName(apak_jniClassOf(stream)) : NULL;

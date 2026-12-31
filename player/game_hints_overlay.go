@@ -1,7 +1,7 @@
 package main
 
 // game_hints_overlay.go — the game's control chart shown over the picture for
-// a few seconds when a game starts (NX Redux's control hints overlay).
+// a few seconds when a game starts.
 //
 // The chart is the one the game's Controls card and the in-game Manual already
 // show (manControls): its control layout when it has one, otherwise its

@@ -1,7 +1,6 @@
 package main
 
-// resumelast.go — resume the last played game at startup (ROADMAP_LOG.md,
-// SpruceUI).
+// resumelast.go — resume the last played game at startup.
 //
 // Settings → General → Resume last game at startup (Custom key
 // "resumeLastGame", off by default) starts the newest entry of the game

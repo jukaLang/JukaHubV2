@@ -1001,7 +1001,7 @@ anyway; the badge stays visible so the decision is deliberate.
 
 **Tools → Battery calibration** is for a battery % that jumps around or a
 handheld that dies with charge still showing (the classic "dies at 15%"). It
-runs the cycle ArkOS-style firmwares call calibration — one full charge, one
+runs the calibration cycle — one full charge, one
 full drain — which is how the fuel gauge (the AXP PMIC on the Smart Pro and
 Smart Pro S) relearns the cell's real capacity:
 

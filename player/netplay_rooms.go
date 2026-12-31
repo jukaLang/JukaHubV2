@@ -153,13 +153,10 @@ func netplayAppendConfigText(online bool, relay string) string {
 		"netplay_use_mitm_server = \"" + flag + "\"\n" +
 		"netplay_mitm_server = \"" + relay + "\"\n" +
 		netplayLinkHostOverlay() // four players (netplay_link.go)
-	if online {
-		// RetroArch saves its whole config on exit, overlay included: an
-		// online session must not leave every later host from RetroArch's own
-		// menu public and relayed.
-		text += "config_save_on_exit = \"false\"\n"
-	}
-	return text
+	// RetroArch saves its whole config on exit, overlay included: neither a
+	// LAN nor an online session may leave its announce, relay or player
+	// limits behind for later hosts from RetroArch's own menu.
+	return text + "config_save_on_exit = \"false\"\n"
 }
 
 // netplayAppendConfigDirOverride is a test seam.
@@ -392,12 +389,17 @@ func netplayBeaconFor(plan netplayPlan) netplayBeaconInfo {
 }
 
 // netplayRelayHostEnd ends a hosted session's presence this device kept. A
-// RetroArch host's lobby announce expires with its process, a PSP host runs no
-// beacon of its own, and the tunnel and the joiner listeners are closed by
-// netTunnelSessionEnded (netplay_tunnel.go) — so nothing here outlives the
-// game today. The game's exit calls this hook so later hosted-room
-// bookkeeping has one place to end.
-func netplayRelayHostEnd() {}
+// RetroArch host's lobby announce expires with its process and the tunnel and
+// joiner listeners are closed by netTunnelSessionEnded (netplay_tunnel.go);
+// the relayed room the lobby watcher found (netplay_ui.go) is forgotten here
+// so a later Share sheet cannot offer a dead room, and the watcher stops.
+func netplayRelayHostEnd() {
+	netplayHostedRelay.mu.Lock()
+	netplayHostedRelay.gen++
+	netplayHostedRelay.game = ""
+	netplayHostedRelay.room = netplayRoom{}
+	netplayHostedRelay.mu.Unlock()
+}
 
 // ── LAN discovery (joiner side) ──────────────────────────────────────────
 
@@ -1082,6 +1084,20 @@ func netplayInstalledCores(dirs []string) map[string]string {
 	return out
 }
 
+// netplayInstalledCore finds an installed core by file stem or lobby display
+// name, aliases included ("FinalBurn Neo" → fbneo, "Beetle NeoPop" → ngp).
+func netplayInstalledCore(installed map[string]string, name string) (string, bool) {
+	if p, ok := installed[netplayCoreNorm(name)]; ok {
+		return p, true
+	}
+	for stem, p := range installed {
+		if netplayLobbyCoreMatches(name, stem) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
 // netplayRoomCore resolves the core a room needs: RetroArch only lets two
 // players in when both run the same core.
 func netplayRoomCore(room netplayRoom, installed map[string]string) (string, error) {
@@ -1089,13 +1105,13 @@ func netplayRoomCore(room netplayRoom, installed map[string]string) (string, err
 		if !netplaySafeCoreName(room.Core) {
 			return "", errors.New("the host sent an unusable core name")
 		}
-		if p, ok := installed[netplayCoreNorm(room.Core)]; ok {
+		if p, ok := netplayInstalledCore(installed, room.Core); ok {
 			return p, nil
 		}
 		return "", fmt.Errorf("needs the %s core the host uses — install it from Emulators",
 			strings.TrimSuffix(room.Core, "_libretro"))
 	}
-	if p, ok := installed[netplayCoreNorm(room.Core)]; ok {
+	if p, ok := netplayInstalledCore(installed, room.Core); ok {
 		return p, nil
 	}
 	return "", fmt.Errorf("needs the %s core — install it from Emulators", room.Core)

@@ -9,8 +9,8 @@ package main
 //     it with /sys/class/gpio/gpio227/value; /sys/class/motor/voltage there is
 //     only its strength. The TG5050 (Smart Pro S) has a motor class driver whose
 //     /sys/class/motor/level IS the motor: any non-zero value spins it at that
-//     strength and 0 stops it (what spruceOS's RetroArch rumble writes). A
-//     pulse is "on, wait, off", run on a timer so the UI never waits.
+//     strength and 0 stops it. A pulse is "on, wait, off", run on a timer so
+//     the UI never waits.
 //
 // The TG5050 used to be driven like the TG5040: the strength written to level
 // and GPIO 236 exported and toggled as the "switch". Level was never put back

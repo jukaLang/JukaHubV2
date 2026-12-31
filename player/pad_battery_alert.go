@@ -1,6 +1,6 @@
 package main
 
-// pad_battery_alert.go — low controller battery alert (ROADMAP_LOG.md, ZyperOS).
+// pad_battery_alert.go — low controller battery alert.
 //
 // Settings → Controls → "Controller battery alert" picks Off or the level at
 // which a connected wireless controller warns: 10%, 15%, 20% or 30% (default

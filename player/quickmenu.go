@@ -334,8 +334,8 @@ func quickMenuFromMenuTap(c *Config) bool {
 
 // stockTrimuiSelectQuickMenuDevice reports whether this is a TrimUI Smart Pro
 // on stock TrimUI firmware, where the physical Select button opens the Quick
-// menu and Start opens the Start menu. CrossMix, spruceOS and JukaHub
-// OS keep their own bindings.
+// menu and Start opens the Start menu. Other firmware and JukaHub OS keep
+// their own bindings.
 func stockTrimuiSelectQuickMenuDevice() bool {
 	return IsTrimuiDevice() &&
 		(DetectDevice() == DeviceTrimuiSmartPro || DetectDevice() == DeviceTrimuiSmartProS) &&

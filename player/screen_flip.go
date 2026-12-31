@@ -1,7 +1,7 @@
 package main
 
 // screen_flip.go — turn the whole picture 180° for a handheld held upside
-// down or with its cables at the top (MustardOS's screen flip).
+// down or with its cables at the top.
 //
 // The frame is drawn into an off-screen texture while the setting is on, the
 // same way 3D anaglyph captures it (anaglyph.go), and copied back to the

@@ -57,7 +57,7 @@ func TestFNSwitchHeldStateRoundTrip(t *testing.T) {
 	}
 }
 
-// TestFNSwitchFastAndNight covers the ZyperOS-style switch jobs: Fast forward
+// TestFNSwitchFastAndNight covers the fast and night switch jobs: Fast forward
 // in a game and Night mode's warm screen, plus their held-state bookkeeping.
 func TestFNSwitchFastAndNight(t *testing.T) {
 	fnSwitchTestHardware(t, 0)

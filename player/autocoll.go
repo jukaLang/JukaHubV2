@@ -1,8 +1,7 @@
 package main
 
-// autocoll.go — the automatic collections of the Tabs Home's Collections tab
-// (EmulationStation's "auto collections" on Batocera), the small
-// store two of them need, and the play count on the game page.
+// autocoll.go — the automatic collections of the Tabs Home's Collections tab,
+// the small store two of them need, and the play count on the game page.
 //
 // The collections are read-only folders built from the library Home already
 // holds (homeTabsLibrary, hidden games left out the way the Games library

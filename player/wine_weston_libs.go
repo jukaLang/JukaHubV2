@@ -21,8 +21,8 @@ package main
 // and every other library its modules link (libcairo, libwebp, libpng16,
 // libpixman, the X libraries): libjpeg.so.8 — the libjpeg 8 / libjpeg-turbo
 // ABI, which the modules import as the versioned symbols jpeg_*@LIBJPEG_8.0 —
-// is one WestonPack takes from the firmware. ROCKNIX, ArkOS and muOS have it; a
-// stock TrimUI firmware does not, which PS2 setup already knew from the other
+// is one WestonPack takes from the firmware. A stock TrimUI firmware does not
+// have it, which PS2 setup already knew from the other
 // side: the libretro buildbot's ARMSX2 core links libjpeg.so.8 and is refused
 // for it (ps2_setup.go).
 //

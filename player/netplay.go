@@ -747,11 +747,13 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 	// A disk sync, the player slot, gpSP's wireless adapter and the player
 	// count, for this launch only (netplay_link.go).
 	netplayLinkBeforeLaunch(&plan)
+	passwordCfg := false
 	if password := strings.TrimSpace(plan.Session.Password); password != "" {
 		cfg, err := netplayWritePasswordConfig(password)
 		if err != nil {
 			return fmt.Errorf("could not prepare the room password: %w", err)
 		}
+		passwordCfg = true
 		if plan.AppendConfig != "" {
 			plan.AppendConfig += "|" + cfg
 		} else {
@@ -778,10 +780,16 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 	// JukaHub's private one (ra_glibc.go), or a download started and a retry.
 	if err := raGlibcPrepareDirect(cmd, plan.Core, plan.RetroArch); err != nil {
 		restoreProfile()
+		if passwordCfg {
+			netplayRemovePasswordConfig()
+		}
 		return err
 	}
 	if err := screenChildStart(cmd); err != nil {
 		restoreProfile()
+		if passwordCfg {
+			netplayRemovePasswordConfig()
+		}
 		return fmt.Errorf("could not start RetroArch: %w", err)
 	}
 	noteGameChildStarted(cmd)
@@ -797,6 +805,12 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 		_ = cmd.Wait()
 		beacon.Stop()
 		screenChildReaped(cmd)
+		// The game is gone: close the join link, the joiner's bridges and the
+		// online host's room lookup with it (netplay_tunnel.go).
+		netTunnelSessionEnded()
+		if passwordCfg {
+			netplayRemovePasswordConfig()
+		}
 		restoreProfile()
 		recorder.Stop()
 	}()

@@ -1,7 +1,7 @@
 package main
 
-// bootconsolelink.go — pair a boot animation with a console (ROADMAP_LOG.md,
-// ZyperOS). Mirrors bootthemelink.go, keyed by console name instead of theme.
+// bootconsolelink.go — pair a boot animation with a console.
+// Mirrors bootthemelink.go, keyed by console name instead of theme.
 
 import (
 	"encoding/json"

@@ -16,8 +16,7 @@ package main
 // provided and Custom moved from 19…22 to 20…23, and Full (24) came later
 // still, at the end. RetroArch 1.9 and newer (1.22 included) use 0 4:3,
 // 1 16:9, 7 3:2, 15 8:7, 20 Config (video_aspect_ratio, a float), 21 Square
-// pixel, 22 Core provided, 23 Custom — the table Batocera's
-// configgen writes today (libretroConfig.py ratioIndexes). The build is not
+// pixel, 22 Core provided, 23 Custom. The build is not
 // asked (no cheap version query before a game runs); retroarch.cfg says it,
 // because RetroArch saves every setting it knows, so a key that only 1.9 and
 // newer write (global_core_options, per-core options) marks the modern table. Without one, only 4:3 (0) and 16:9 (1) are written

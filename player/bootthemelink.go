@@ -1,7 +1,6 @@
 package main
 
-// bootthemelink.go — pair a boot animation with a theme (ROADMAP_LOG.md,
-// ZyperOS).
+// bootthemelink.go — pair a boot animation with a theme.
 //
 // Settings → General → Link boot animation to theme saves the boot animation
 // the active theme uses in variables.Custom.bootStyleByTheme, a JSON object

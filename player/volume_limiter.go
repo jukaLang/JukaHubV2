@@ -1,6 +1,6 @@
 package main
 
-// volume_limiter.go — a user-set maximum volume (ROADMAP_LOG.md, TortOS).
+// volume_limiter.go — a user-set maximum volume.
 //
 // Settings → Sound & haptics → Volume limit caps the speaker and headphone
 // level at all times, unlike the night cap (volumenight.go) which only applies

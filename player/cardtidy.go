@@ -59,9 +59,8 @@ const (
 	// cardTidyStampFile, in the data folder, holds the card fingerprint and
 	// time of the last complete walk (internal/cardstamp). A start whose
 	// fingerprint matches skips the walk: litter only arrives when a computer
-	// writes to the card, and that moves the fingerprint. ZyperOS made the same
-	// change for the same reason: its per-start scan "took minutes" on a full
-	// card (rc.7 release notes).
+	// writes to the card, and that moves the fingerprint: a per-start scan
+	// "took minutes" on a full card.
 	cardTidyStampFile = "cardtidy.stamp"
 	// cardTidyFullEvery is the longest a card goes without a complete walk,
 	// for litter below the fingerprint's depth.

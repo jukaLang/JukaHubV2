@@ -1,7 +1,6 @@
 package main
 
-// per_game_volume.go — remember the volume level per game (ROADMAP_LOG.md,
-// MustardOS).
+// per_game_volume.go — remember the volume level per game.
 //
 // Before a library game starts, the level remembered for it in
 // data/game-volume.json is applied on top of the user's global volume; the

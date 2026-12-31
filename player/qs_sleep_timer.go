@@ -1,7 +1,6 @@
 package main
 
-// qs_sleep_timer.go — the Sleep timer row in Quick Settings (ROADMAP_LOG.md,
-// NextUI).
+// qs_sleep_timer.go — the Sleep timer row in Quick Settings.
 //
 // The handheld sleep timer (sleep_timer.go) powers the device off after a
 // chosen time, saving a running game first. Its row in Quick Settings makes it
