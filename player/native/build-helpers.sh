@@ -94,12 +94,13 @@ MINIUPNPC_TAG="${MINIUPNPC_TAG:-miniupnpc_2_2_8}"
 MINIUPNPC_TARBALL="miniupnp-$MINIUPNPC_TAG.tar.gz"
 MINIUPNPC_SHA256=3d0d49f761f09c1321ceb663d1b008825361d7bd242640c60ae467e82642502a
 MINIUPNPC_URL="https://github.com/miniupnp/miniupnp/archive/refs/tags/$MINIUPNPC_TAG.tar.gz"
-# moonlight-common-c (GPLv3), for moonlight-stream. No full commit id could be
-# looked up when this was written, so the default is empty: the master tip of
-# the day, recorded as NOT PINNED. Put the id BUILDINFO.txt reports here (40 hex
-# digits) to pin it; the build then fetches exactly that commit and checks it.
+# moonlight-common-c (GPLv3), for moonlight-stream, pinned to the master tip
+# that the helper builds against. The build fetches exactly this commit and
+# checks it, with every submodule it records (enet and nanors: the library's
+# CMakeLists compiles nanors/rs.c and its obl sources, so a checkout without
+# that submodule fails to configure).
 MOONLIGHT_COMMON_REPO="${MOONLIGHT_COMMON_REPO:-https://github.com/moonlight-stream/moonlight-common-c.git}"
-MOONLIGHT_COMMON_COMMIT="${MOONLIGHT_COMMON_COMMIT:-}"
+MOONLIGHT_COMMON_COMMIT="${MOONLIGHT_COMMON_COMMIT:-44e770af3c04c440bca21856785bde3e936bf163}"
 MOONLIGHT_COMMON_SOURCE="${MOONLIGHT_COMMON_SOURCE:-/tmp/moonlight-common-c}"
 MOONLIGHT_BUILD_DIR="${MOONLIGHT_BUILD_DIR:-/tmp/jukahub-moonlight-build}"
 MOONLIGHT_REQUIRED="${MOONLIGHT_REQUIRED:-0}"
@@ -779,7 +780,8 @@ fetch_sources() {
     fi
 }
 
-# fetch_moonlight puts moonlight-common-c, with its enet submodule, at
+# fetch_moonlight puts moonlight-common-c, with all its submodules (enet and
+# nanors), at
 # MOONLIGHT_COMMON_COMMIT (or the default branch's tip when that is empty) and
 # writes what it got to MOONLIGHT_STATE. It never stops the build: on any
 # trouble it returns 1 with the reason in LOG_DIR/moonlight-fetch.log, and
@@ -812,10 +814,14 @@ fetch_moonlight() {
         echo "moonlight-common-c checkout is at '$fm_have', not ${fm_want:-a commit}" >> "$fm_log"
         return 1
     fi
-    # enet at the commit the superproject records.
-    git -C "$MOONLIGHT_COMMON_SOURCE" submodule update --init --depth 1 enet >> "$fm_log" 2>&1 || return 1
-    if [ ! -f "$MOONLIGHT_COMMON_SOURCE/enet/CMakeLists.txt" ] || [ ! -f "$MOONLIGHT_COMMON_SOURCE/CMakeLists.txt" ]; then
-        echo "moonlight-common-c at $fm_have has no CMakeLists.txt or no enet/CMakeLists.txt" >> "$fm_log"
+    # Every submodule at the commit the superproject records: enet, and
+    # nanors (rs.c and its deps/obl sources), which moonlight-common-c's
+    # CMakeLists compiles into the library.
+    git -C "$MOONLIGHT_COMMON_SOURCE" submodule update --init --recursive --depth 1 >> "$fm_log" 2>&1 || return 1
+    if [ ! -f "$MOONLIGHT_COMMON_SOURCE/CMakeLists.txt" ] || [ ! -f "$MOONLIGHT_COMMON_SOURCE/enet/CMakeLists.txt" ] ||
+        [ ! -f "$MOONLIGHT_COMMON_SOURCE/nanors/rs.c" ] || [ ! -f "$MOONLIGHT_COMMON_SOURCE/nanors/deps/obl/oblas_common.c" ] ||
+        [ ! -f "$MOONLIGHT_COMMON_SOURCE/nanors/deps/obl/oblas_lite.c" ]; then
+        echo "moonlight-common-c at $fm_have is missing CMakeLists.txt, enet or nanors sources" >> "$fm_log"
         return 1
     fi
     if [ -n "$fm_want" ]; then
