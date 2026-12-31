@@ -7159,6 +7159,127 @@ Roblox, Unity-style shells and native engines inside Java activities use).
 Checks: host `java_game_test`, debug loader build and the SmartTube host run;
 no Roblox APK and no handheld run.
 
+## Round seventy-seven: Real Roblox 2.750 startup and splash rendering (2026-12-31)
+
+Mission: make the real Roblox 2.750.2046 APK start and draw its own UI on the
+host loader, and keep the unavailable parts honest.
+
+* **Real Roblox test set.** The staged `com.roblox.client-25104.apk` (version
+  2.750.2046, x86_64 host libraries) was run with a Java UI window. Round
+  seventy-six had no Roblox APK, so its note about Roblox is superseded.
+* **`String.format` date/time conversions in `src/jnibase.c`.** Roblox's
+  `qg/k` builds its User-Agent timestamp with `"%tFT%<tT.%<tLZ"` and a
+  `Calendar`. `String.format` now supports the `<` relative argument flag and
+  `%t` forms (`F`, `T`, `L`, `Q`, `Y`, `m`, `d`, `H`, `M`, `S`, and common
+  names/zone forms) for `Calendar`, `Date`, `Long` and `Integer` arguments.
+* **Other Roblox startup APIs in `src/jnibase.c`.** Added
+  `java.net.URLEncoder.encode`, `String.CASE_INSENSITIVE_ORDER` (with a real
+  case-insensitive comparator), `Proxy$Type.ordinal`, `Character.digit(II)`,
+  `Character.isISOControl`, `Process.getStartElapsedRealtime`,
+  `Build.SKU`/`Build.SOC_MODEL`, `NotificationManager.areNotificationsEnabled`,
+  `ViewTreeObserver.removeOnDrawListener`, `java.time.Duration` factories and
+  conversions, and no-op animation setters/`View.startAnimation`.
+* **Zstd extraction path in `src/runner.c`.** Roblox's zstd-jni extracts a
+  temporary `/tmp/libzstd-jni-...so` and calls `System.load` on it. When that
+  temporary file is absent, the loader now substitutes the staged
+  `libzstd-jni-*.so` that is already beside the APK libraries. Without it the
+  `hu/n` static initializer failed and `ActivitySplash` never appeared.
+* **Diagnostic stack in `src/dexvm.c`.** Exception reports now also print the
+  current interpreted thread's stack, so a failure inside a framework method
+  names its caller instead of only the last background calls.
+* **Verified host result.** A clean 80 s windowed run (`ANDROIDPAK_JAVA_WINDOW=windowed`,
+  `ANDROIDPAK_EXEC_THREADS=1`, 1280x720) ran 11,756,653 interpreted calls,
+  loaded `libroblox.so`, set `ActivitySplash`'s content view, drew 4,282
+  frames at 1280x720, and exited with status 0. The saved frame shows the
+  Roblox splash logo and loading indicator on the 1280x720 panel. The run
+  reported 0 unknown classes and 0 APK classes without implementation. Its
+  remaining unimplemented calls were `NativeGLInterface.getActiveShaders`
+  (native app method) and the animation methods added after that run.
+* **Still open.** The splash window renders, but the native SurfaceView/EGL
+  renderer and the authenticated main app screen are not reached on the host.
+  `libroblox.so` still reports 43 missing symbols from `libmediandk.so` and
+  `libOpenMAXAL.so` (MediaCodec/ImageReader/HardwareBuffer). No handheld run.
+* **Regression check.** `jniservices_test` adds section 17i checks for every
+  API above (607 PASS, the same 3 pre-existing `Class.getDeclaredMethod`
+  failures); the new String.format, URLEncoder, calendar, Proxy, Character,
+  Build/Process and Duration checks pass.
+
+Checks: host `jniservices_test` (607 PASS), debug loader build, and the clean
+Roblox host run above; no handheld run.
+
+## Round seventy-eight: Roblox manifest metadata and VibratorManager (2026-12-31)
+
+Mission: let the real Roblox 2.750.2046 startup get past Google Play
+services and haptics with honest runtime APIs.
+
+* **`ApplicationInfo.metaData` in `src/jnibase.c`.** `appInfoObject()` used to
+  hand out an empty `Bundle`. It now parses the APK's `AndroidManifest.xml`
+  `<application>` children and fills `metaData` from each `<meta-data>` entry,
+  resolving resource values (such as
+  `com.google.android.gms.version` = `@integer/google_play_services_version`)
+  through `resolveAttr`, with string, integer, boolean and float types.
+  Traced Roblox runs no longer stop on
+  `GooglePlayServicesMissingManifestValueException`; `ph/g.call` now reaches
+  `ph/k.e`, loads the native crashpad path, and in a later run logged
+  `update_setting_to_app_bridge_end` and `load_setting_end`.
+* **`VibratorManager` in `src/jnibase.c`.** API 31's `vibrator_manager`
+  service now returns an `android/os/VibratorManager` instead of null, and
+  `Context.VIBRATOR_MANAGER_SERVICE` is defined. `getDefaultVibrator()` and
+  `getVibrator(int)` answer the existing `Vibrator` object (which honestly
+  reports `hasVibrator() == false` on this handheld), `getVibratorIds()` is
+  empty, and the vibrator-state listener registration calls are no-ops.
+  `getSystemService(Class)` checks `VibratorManager` before `Vibrator`.
+* **Still open.** Fresh Roblox runs after these changes were not fully stable:
+  some runs reached splash and settings loading, while others failed early in
+  class initialisation with `NoClassDefFoundError` for unrelated classes
+  (for example `ut/i0` or `wt/l`) and were followed by `LoggingProtocol`
+  failures. The VibratorManager path was not exercised by a successful run
+  after the change: those follow-up runs either failed in class initialisation
+  before haptics or did not reach it. The native SurfaceView/EGL main app
+  screen is still not reached.
+
+Checks: debug loader build after the `jnibase.c` changes; `jniservices_test`
+607 PASS with the same 3 pre-existing `Class.getDeclaredMethod` failures. No
+handheld run.
+
+## Round seventy-nine: stop a pending exception poisoning class initialisers (2026-12-31)
+
+Mission: remove the intermittent `NoClassDefFoundError` failures that blocked
+Roblox startup in Round seventy-eight.
+
+* **Root cause.** When a thread already had a pending Java exception,
+  `ensureInit()` could still start another class's `<clinit>`. `execMethod()`
+  stopped at once because of that existing exception and `ensureInit()` marked
+  the new class as permanently failed. Every later use of that class then
+  failed with `NoClassDefFoundError`, for example `td/q`, `d9/j` or `ut/i0`,
+  even though its own code was fine. An exception thrown on a worker thread
+  using the main JNI environment made the race more likely.
+* **`src/dexvm.c`.** `ensureInit()` now returns without starting `<clinit>`
+  when the thread has a pending exception. The caller still sees that original
+  exception, and the class stays uninitialised instead of being poisoned. A
+  failed initialiser with no pending exception now prints the last calls for
+  diagnosis.
+* **`src/jnienv.c`.** `apak_jniThrow()` never drops a throw silently: if the
+  requested exception class or `Throwable` cannot be created, it falls back to
+  a plain `Throwable` object and still sets it pending.
+* **`src/jnibase.c`.** Calls made from shims running on Java worker threads no
+  longer pass the main JNI environment: `AccessController.doPrivileged`,
+  `Thread.run`, `Executor.execute`, executor thread creation, `AsyncTask`
+  progress publishing, `Properties.stringPropertyNames`, `MediaPlayer` and
+  `VideoView` data sources, and toolbar menu inflation now use the caller's
+  environment. `Executor.execute` also logs and clears a failed runnable's
+  exception, as Android's executor does not throw it back to the caller.
+* **Result.** Six fresh Roblox host runs (ui41 to ui46) all exited 0 with no
+  `static initialiser` failures and no `NoClassDefFoundError`, each running
+  950k to 1M interpreted calls in 8 seconds. Earlier full 20-second runs on
+  this build completed with about 1.95M to 2.02M interpreted calls. This replaces
+  the intermittent failures seen before the fix.
+* **Still open.** The native SurfaceView/EGL main game screen is not reached;
+  Roblox still stays on the splash flow. No handheld run.
+
+Checks: debug loader build; `jniservices_test` 607 PASS with the same 3
+pre-existing `Class.getDeclaredMethod` failures. No handheld run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

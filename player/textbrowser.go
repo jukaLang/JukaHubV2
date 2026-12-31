@@ -1614,6 +1614,10 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// reason to spend the page's script budget running them, and some ship an
 	// inline fallback that would run even with the src blocked.
 	html := stripBlockedWebScripts(string(body), pageURL)
+	// YouTube search and channel pages carry their cards and thumbnail
+	// addresses in ytInitialData JSON, not in <img> markup. Add them here so
+	// the preview, the script pass and the final page all see real cards.
+	html = youtubeReaderInject(html, "", pageURL)
 	// The page's style sheets and pictures are fetched once for the preview
 	// and the page, and its sheets start downloading now, beside the script
 	// pass, as a browser's preload scanner starts them (browser_subres.go).
@@ -1716,6 +1720,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		webJSNotePageServer(gen, pageURL, next.Server)
 		seen[landed] = true
 		html = stripBlockedWebScripts(string(body), pageURL)
+		html = youtubeReaderInject(html, "", pageURL)
 		browserPrefetchSheets(ctx, html, pageURL)
 		if challenge == "" && browserJavaScriptEnabled() {
 			browserPrefetchScripts(ctx, html, pageURL)
@@ -1754,6 +1759,9 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 			noteBrowserBlocked()
 		}
 	}
+	// A script pass may drop the injected YouTube cards when it rewrites the
+	// document; put them back from the server markup before reading the page.
+	source = youtubeReaderInject(source, html, pageURL)
 	title, pageText := extractTextBrowserHTML(source)
 	if challenge != "" {
 		// A check whose response has nothing to read (scripts only, or a body
@@ -1775,25 +1783,6 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	}
 	if pageText == "" {
 		pageText = "This page has no readable text content."
-	}
-	// YouTube's anonymous home page ships no video cards: its feed is empty
-	// and only a "try searching" nudge lives inside ytInitialData. Surface
-	// that nudge both in the readable text and in the rendered page so the
-	// page is not blank.
-	if strings.Contains(strings.ToLower(pageURL.Hostname()), "youtube") {
-		if nudge := youtubeFeedNudgeText(source); nudge != "" {
-			if !strings.Contains(pageText, nudge) {
-				pageText = strings.TrimSpace(pageText + "\n\n" + nudge)
-			}
-			if !strings.Contains(source, nudge) {
-				inject := "<p>" + htmlstd.EscapeString(nudge) + "</p>"
-				if i := strings.LastIndex(strings.ToLower(source), "</body>"); i >= 0 {
-					source = source[:i] + inject + source[i:]
-				} else {
-					source += inject
-				}
-			}
-		}
 	}
 	pageText = capTextBrowserText(pageText)
 	links := extractBrowserLinks(source, pageURL)

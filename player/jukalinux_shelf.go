@@ -609,7 +609,7 @@ func jlxOpenDesktopMenu(x, y int32) {
 		return
 	}
 	items := []jlxMenuItem{
-		{label: "New terminal", icon: "terminal", act: func(c *Config) { jlxOpenTerminal(c, "") }},
+		{label: "New terminal", icon: "terminal", key: "Ctrl+Alt+T", act: func(c *Config) { jlxOpenTerminal(c, "") }},
 		{label: "New browser window", icon: "browser", act: func(c *Config) { jlxOpenBrowser(c) }},
 		{label: "Files", icon: "files", act: func(c *Config) { jlxOpenFiles(c, "") }},
 		{label: "Home", icon: "files", act: func(c *Config) { jlxOpenFiles(c, jlxUserHome(jlx.paths, jlxCurrentID())) }},
@@ -630,8 +630,8 @@ func jlxOpenDesktopMenu(x, y int32) {
 		{label: "Next wallpaper", icon: "photo", act: func(*Config) { jlxWallpaperCycle() }},
 		{label: "Desktop settings", icon: "settings", act: func(c *Config) { jlxOpenSettings(c) }},
 		{label: "Help", icon: "help", act: func(c *Config) { jlxOpenHelp(c) }},
-		{label: "Mission Control", icon: "grid", act: func(*Config) { jlxTaskViewOpen() }},
-		{label: "Show desktop", icon: "grid", act: func(*Config) { jlxShowDesktop() }},
+		{label: "Mission Control", icon: "grid", key: "Super+Tab", act: func(*Config) { jlxTaskViewOpen() }},
+		{label: "Show desktop", icon: "grid", key: "Super+D", act: func(*Config) { jlxShowDesktop() }},
 		{label: "Cascade windows", icon: "cascade", act: func(*Config) { jlxWinCascade() }},
 		{label: "Tile windows", icon: "grid", act: func(*Config) { jlxWinTile() }},
 		{label: "Lock", icon: "lock", act: func(c *Config) { jlxLock(c) }},

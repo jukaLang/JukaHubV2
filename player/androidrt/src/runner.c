@@ -549,6 +549,26 @@ static int javaLoadLibrary(const char *name) {
     }
     if (name[0] == '/') {
         lib = apak_ldOpen(name);
+        if (!lib) {
+            const char *base = strrchr(name, '/');
+            base = base ? base + 1 : name;
+            snprintf(path, sizeof path, "%s/%s", g_javaLibDir, base);
+            lib = apak_ldOpen(path);
+            if (!lib && strncmp(base, "libzstd-jni", 6) == 0) {
+                DIR *d = opendir(g_javaLibDir);
+                struct dirent *de;
+                if (d) {
+                    while (!lib && (de = readdir(d)) != NULL) {
+                        if (strncmp(de->d_name, "libzstd-jni", 6) == 0 && strstr(de->d_name, ".so")) {
+                            snprintf(path, sizeof path, "%s/%s", g_javaLibDir, de->d_name);
+                            lib = apak_ldOpen(path);
+                        }
+                    }
+                    closedir(d);
+                }
+            }
+            if (lib) fprintf(stderr, "[androidrt] System.loadLibrary(\"%s\"): staged library %s substituted\n", name, path);
+        }
     } else {
         snprintf(path, sizeof path, "%s/lib%s.so", g_javaLibDir, name);
         lib = apak_ldOpen(path);

@@ -1748,6 +1748,15 @@ draws nothing at all, and an `<iframe>` that is not a video (a map, a post, a
 form) is a link, **Embedded: …**, to the page it shows; tracking pixels,
 hidden frames and frames from blocked servers stay out.
 
+YouTube pages also work without YouTube's page scripts: the reader reads the
+video, channel and Shorts cards from the page's `ytInitialData` JSON and draws
+them as linked rows with real JPEG thumbnails from `i.ytimg.com`
+(`hqdefault.jpg` for videos and `frame0.jpg` for Shorts). The plain thumbnail
+paths are used because YouTube answers the signed thumbnail URLs in its JSON
+with AVIF, which the reader cannot decode. Each row is an ordinary link, so
+choosing it still plays the video in Media. YouTube's anonymous home page keeps
+its "Try searching to get started" nudge.
+
 A CAPTCHA widget is the exception, in both shapes it arrives in: a frame, or
 the container the service's script fills (`class="g-recaptcha"`,
 `class="h-captcha"`, `class="cf-turnstile"`, with their `data-sitekey`; the
