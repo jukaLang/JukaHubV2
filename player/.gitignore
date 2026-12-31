@@ -1,0 +1,34 @@
+# Configs with secrets
+jukaconfig.json
+jukauser.json
+
+# Local Watch Party history
+partyhistory.json
+
+# Build output
+*.exe
+*.dll
+*.so
+*.o
+*.test
+
+# Build bootstrap temp items
+.msys2-installer.exe
+.sdl2/
+
+# Headless browser raster diagnostics (written by the render tests)
+testdata/headless-render/
+
+# Remote Play helpers (built by native/build-helpers.sh)
+native/bin/
+native/libs/
+
+# AndroidRT host smoke output (tests/smoke/run-smoke.sh)
+androidrt/tests/smoke/tmp/
+androidrt/AndroidRT/
+
+# Live builder pairing code (generated per install; never commit it) and a
+# pushed design waiting for the owner's approval on the device
+.livebuilder-code
+jukaconfig.json.pending
+jukaconfig.json.pending.tmp

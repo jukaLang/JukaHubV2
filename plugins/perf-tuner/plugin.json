@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "name": "perf-tuner",
+  "title": "Performance tuner",
+  "version": "1.0.0",
+  "description": "Apply a performance, balanced or battery CPU governor profile, and restore the original settings later.",
+  "author": "JukaHub",
+  "entry": "perf-tuner.sh",
+  "icon": "speed",
+  "enabled": true,
+  "permissions": ["files", "programs"],
+  "actions": [
+    {"id": "status", "label": "Show CPU profile"},
+    {"id": "performance", "label": "Use performance profile"},
+    {"id": "balanced", "label": "Use balanced profile"},
+    {"id": "battery", "label": "Use battery profile"},
+    {"id": "restore", "label": "Restore original profile"}
+  ],
+  "onEnable": "status",
+  "quick": ["status", "performance", "restore"]
+}

@@ -1,0 +1,21 @@
+#!/bin/sh
+# JukaHub OS on TG5050: from the first startup service on, keep the kernel
+# console quiet and expedite RCU grace periods until the next power-off.
+case "$1" in
+start)
+    begin=
+    read -r begin _ </proc/uptime 2>/dev/null
+    level=
+    read -r level _ </proc/sys/kernel/printk 2>/dev/null
+    case "$level" in
+    '' | *[!0-9]*) ;;
+    *) [ "$level" -le 1 ] || echo 1 2>/dev/null >/proc/sys/kernel/printk ;;
+    esac
+    rcu=unchanged
+    if [ -f /sys/kernel/rcu_expedited ] && echo 1 2>/dev/null >/sys/kernel/rcu_expedited; then
+        rcu=expedited
+    fi
+    printf '%s console-was %s rcu %s\n' "${begin:-?}" "${level:-?}" "$rcu" 2>/dev/null >/tmp/jukahub-quietboot.log
+    ;;
+esac
+exit 0

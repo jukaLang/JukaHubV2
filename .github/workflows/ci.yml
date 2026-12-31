@@ -1,0 +1,45 @@
+name: CI
+
+# Keep the per-push check short. The release workflow compiles the player on
+# main, and weekly.yml runs the larger test suites. Builder syntax and workflow
+# pins are checked here because neither is covered by the player build.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick:
+    name: Quick source checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check workflow pins
+        run: bash .github/scripts/check-workflows.sh
+      - name: Check builder syntax and config
+        run: |
+          for f in builder-icons.js script.js builder-device.js builder-gallery.js gallery/layouts.js; do
+            node --check "$f"
+          done
+          node -e "JSON.parse(require('fs').readFileSync('player/jukaconfig.json','utf8'))"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The version the player builds with, read from go.mod (as the
+          # release workflow does). No module cache: nothing is built here.
+          go-version-file: player/go.mod
+          cache: false
+      - name: Check the interface catalogues
+        # A malformed catalogue fails; the untranslated-string table is printed
+        # for the log (player/tools/i18n-gaps). The player's tests cover the
+        # fallback.
+        run: go run ./tools/i18n-gaps -dir i18n
+        working-directory: player

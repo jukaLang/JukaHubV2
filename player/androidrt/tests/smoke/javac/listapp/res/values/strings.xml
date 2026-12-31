@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The strings the layouts name; aapt2 compiles them into resources.arsc. -->
+<resources>
+    <string name="title">Rows from the app adapter</string>
+    <string name="press">press</string>
+</resources>

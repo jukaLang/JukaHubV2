@@ -1,0 +1,63 @@
+androidrt-db 1
+V 1
+T entries
+C _id
+Y INTEGER
+P 1
+C title
+Y TEXT
+C n
+Y INTEGER
+C note
+Y TEXT
+K 0
+R
+S 3
+S zeta
+S 5
+S kept
+R
+S 4
+S zeta
+S 7
+S kept
+R
+S 5
+S zeta
+S 1
+S kept
+R
+S 6
+S zeta
+S 2
+S kept
+R
+S 7
+S zeta
+S 5
+S kept
+R
+S 8
+S zeta
+S 7
+S kept
+R
+S 9
+S zeta
+S 1
+S kept
+R
+S 10
+S zeta
+S 2
+S kept
+R
+S 11
+S zeta
+S 5
+S kept
+R
+S 12
+S kept
+S 7
+N

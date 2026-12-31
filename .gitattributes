@@ -1,0 +1,32 @@
+# Shell scripts and CI definitions must keep LF endings: they run inside the
+# TrimUI Smart Pro (Linux) and inside the Linux build container.
+*.sh text eol=lf
+os/smartpro/stock_fastboot/* text eol=lf
+# The Smart Pro image's process 1 has no extension: a CR after #!/bin/sh would
+# make the kernel panic at boot.
+os/smartpro/init text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+# Go sources are stored as LF and `gofmt -l` reports CRLF as unformatted, so a
+# Windows checkout must not convert them: without this every contributor with
+# core.autocrlf=true sees the whole tree as unformatted.
+*.go text eol=lf
+# Batch files must keep CRLF. cmd.exe indexes labels from the start of the file
+# and stops early on an LF-only script, so player/build.bat fails with "The
+# system cannot find the batch label specified - ensure_gcc" once a label sits
+# past that point.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# The Windows icon resource is binary: JukaHub.ico is the artwork and
+# rsrc_windows_amd64.syso is the COFF object the Go linker links into the exe.
+# Converting either one produces a broken icon or a link error.
+*.ico binary
+*.syso binary
+# The Moonlight helper's self-test clip (player/native/moonlight-selftest.h264),
+# embedded into moonlight-stream with .incbin.
+*.h264 binary
+# The controller database is embedded with go:embed and pinned by SHA-256
+# (player/controllerdb.go). A Windows checkout's CRLF conversion changes the
+# hash, and JukaHub then refuses to load any of the pads' mappings at runtime.
+player/gamecontrollerdb.txt text eol=lf

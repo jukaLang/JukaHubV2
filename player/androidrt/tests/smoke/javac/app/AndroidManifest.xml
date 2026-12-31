@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's real AndroidManifest.xml: aapt2 compiles this into the APK's
+     binary manifest and resources.arsc. test.SplashActivity has no intent
+     filter and is listed first, so apkmeta.c can resolve the launcher only
+     through MAIN/LAUNCHER. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.example.app"
+    android:versionName="1.0">
+
+    <application>
+        <activity android:name="com.example.app.SplashActivity" />
+        <!-- The launched activity's own theme, which is where every widget
+             attribute the layout leaves unset comes from. -->
+        <activity android:name="com.example.app.MainActivity"
+            android:theme="@style/AppTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

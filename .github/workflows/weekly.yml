@@ -1,0 +1,379 @@
+# The slow checks, once a week rather than on every push.
+#
+# ci.yml only checks source syntax and workflow pins on each push. The larger
+# checks run here on Mondays or by hand (Actions -> Weekly checks -> Run
+# workflow): the race detector, staticcheck, Go vulnerability scan, updater
+# fuzzing, cold-boot budget, builder jsdom tests, ESLint and Chromium smoke
+# test, CI helper scripts, game-audio and AndroidRT host tests, and the player
+# built and tested on native Windows (the release pipeline cross-compiles it).
+# Nothing waits for this workflow; a red run means main broke something these
+# catch, so triage it like a failing check.
+name: Weekly checks
+
+on:
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly
+  cancel-in-progress: false
+
+jobs:
+  player-race:
+    name: Player race detector
+    # Pinned: the SDL2 dev packages differ between Ubuntu releases and the
+    # ubuntu-latest label is moving to Ubuntu 26.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+      - name: Install SDL2 headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      - name: go test -race
+        # Only the tests that run real goroutines: the conditional HTTP cache,
+        # the semaphores and bounded runners, retry cancellation, install-run
+        # contexts, the debounced config writer, the synthetic event queue and
+        # the loopback servers (peer TLS, SSH/SFTP, FTP, Companion, live
+        # builder, save sync, patch downloads, core auto-update, telemetry, the
+        # media relay). Add a prefix here when a new test exercises concurrent
+        # code. Every alternative must name a test that exists: `go test -run`
+        # reports nothing for one that does not, so a renamed test silently
+        # stops being raced instead of failing this job. RunBounded and
+        # BrwWpeDownload were dropped for that reason (the bounded install run
+        # and the WPE browser are gone; BrowserFetchToDir covers browser
+        # downloads now).
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+          RACE_TESTS: "^Test(ConditionalCache|FetchBounded|Semaphore|DecodeImageRGBAHonoursCancellation|DoWithRetry|InstallBar|DebouncedUserConfigSave|ConfigLoadSchedulesNoUserSave|Peer|SSH|ToggleSSHServer|PublishSSHState|SFTP|FTP|Companion|Synthetic|Hint|HeldKeyRepeat|LiveBuilder|Ssync|PatchDownload|Download|BrowserFetchToDir|RunInstalledCoreUpdates|Telemetry|MediaRelay|FFmpegReadableInput)"
+        run: |
+          set +e
+          go test -race . -run "$RACE_TESTS" -count=1 -timeout 20m 2>&1 | tee "$RUNNER_TEMP/race.log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Surface the cause as annotations: the raw log is hard to reach.
+            excerpt=$(grep -E -A3 'WARNING: DATA RACE|^\s*--- FAIL|^panic:|^FAIL' "$RUNNER_TEMP/race.log" | head -30 | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=go test -race failed::${excerpt}"
+            if failures=$(grep -E '^\s+\S+_test\.go:[0-9]+:' "$RUNNER_TEMP/race.log" | head -12 | sed ':a;N;$!ba;s/\n/%0A/g'); [ -n "$failures" ]; then
+              echo "::error title=Failing assertion::${failures}"
+            fi
+            { echo "### go test -race failed"; echo '```'; grep -E 'WARNING: DATA RACE|--- FAIL|^FAIL|panic:|^\s+\S+_test\.go:[0-9]+:' "$RUNNER_TEMP/race.log" | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: staticcheck
+        if: ${{ !cancelled() }}
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          "$(go env GOPATH)/bin/staticcheck" ./...
+
+  govulncheck:
+    name: Go vulnerability scan
+    # The scan builds the package to find the calls that can reach a known
+    # vulnerability, so it needs the SDL2 headers too.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+      - name: Install SDL2 headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      - name: Install govulncheck
+        # Pinned: a scanner that updates itself mid-run makes a red build
+        # unreproducible, and the vulnerability database it reads is fetched
+        # fresh on every run anyway, so the pin costs no coverage.
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Scan the player
+        # Blocking for reachable findings: the default source/call-graph scan
+        # only reports vulnerabilities code here can actually reach. Do not
+        # switch to -scan=module, which would also fail on unreachable
+        # advisories in the standard library or a transitive dependency.
+        run: govulncheck ./...
+
+  fuzz:
+    name: Fuzz the update decoders
+    # Delta patches, delta bundles and release.json arrive from the network and
+    # feed the self-updater. Every push runs these fuzz targets over their seeds
+    # (they are ordinary tests to `go test`); here the fuzzer mutates each one
+    # for a while. Pure Go, so no SDL2. A failure leaves the crashing input
+    # under testdata/fuzz/, uploaded below: commit it as a regression seed with
+    # the fix.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+      - name: go test -fuzz
+        # -fuzz accepts one target per run, hence the loop. CGO is off: the
+        # two packages are pure Go and must stay that way.
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          status=0
+          for target in \
+            ./internal/jdelta:FuzzDiffApply \
+            ./internal/jdelta:FuzzApplyOps \
+            ./internal/jdelta:FuzzApplyRaw \
+            ./internal/jdelta:FuzzReadBundleIndex \
+            ./internal/jdelta:FuzzValidName \
+            ./internal/releasesign:FuzzVerifyRawManifest \
+            ./internal/releasesign:FuzzIsSHA256Hex; do
+            pkg=${target%%:*} name=${target##*:}
+            echo "::group::$name"
+            if ! go test "$pkg" -run '^$' -fuzz "^${name}\$" -fuzztime 20s; then
+              echo "::error title=Fuzzing found a failure::$name in $pkg"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Keep the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashers
+          path: player/internal/*/testdata/fuzz/
+          if-no-files-found: ignore
+
+  fuzz-player:
+    name: Fuzz the player's parsers
+    # TEST-8: playlist, disc-sheet, PDF/EPUB, tar, package-manifest, input and
+    # XML input arrive from files, the network and /proc. Package main needs
+    # SDL to build, so this is a separate job from the pure-Go fuzzers above.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+      - name: Install SDL2 headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      - name: go test -fuzz
+        # Build the CGO test binary once, then run each target from it: a
+        # separate `go test -fuzz` invocation relinks the whole SDL package,
+        # and nine of those would not fit the job. A failure leaves the
+        # crashing input under testdata/fuzz/, uploaded below as a seed.
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+        run: |
+          go test -c -o "$RUNNER_TEMP/player.test" .
+          mkdir -p "$RUNNER_TEMP/fuzzcache"
+          status=0
+          for name in \
+            FuzzM3UStreams \
+            FuzzM3UChannels \
+            FuzzCueGdiSheets \
+            FuzzPDFText \
+            FuzzEPUBText \
+            FuzzTarMembers \
+            FuzzXpackManifest \
+            FuzzInputDevices \
+            FuzzXMLConfig; do
+            echo "::group::$name"
+            if ! "$RUNNER_TEMP/player.test" -test.run '^$' -test.fuzz "^${name}\$" -test.fuzztime 30s -test.fuzzcachedir "$RUNNER_TEMP/fuzzcache"; then
+              echo "::error title=Fuzzing found a failure::$name in package main"
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Keep the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: player-fuzz-crashers
+          path: player/testdata/fuzz/
+          if-no-files-found: ignore
+
+  player-boot:
+    name: Player cold-boot budget
+    # The same script as `make bench`: builds once, starts the player headless
+    # three times and fails on a median over the limit. The desktop limit is
+    # deliberately looser than the 2 s device target; see docs/DEVELOPMENT.md.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+      - name: Install SDL2 headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+      - name: Cold-boot median
+        env:
+          JUKAHUB_BENCH_LIMIT_MS: "5000"
+          JUKAHUB_BENCH_RUNS: "3"
+        run: bash ./startup-bench.sh
+
+  web-e2e:
+    name: Web builder tests and smoke test (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tests/e2e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tests/e2e/package-lock.json
+      - name: Browser-free builder tests and lint
+        working-directory: .
+        run: |
+          cd tests/web
+          npm ci --no-audit --no-fund
+          npm test
+          cd ../..
+          tests/web/node_modules/.bin/eslint -c tests/web/eslint.config.mjs \
+            builder-icons.js script.js builder-device.js builder-gallery.js gallery/layouts.js
+      - name: Install Playwright and Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          # --no-install: use the Playwright from package-lock.json, never a
+          # registry version resolved at run time.
+          npx --no-install playwright install --with-deps chromium
+      - name: Run the builder smoke test
+        # Loads the real page, drops a palette component on the canvas, checks
+        # undo/redo, then exports JSON and re-imports it.
+        run: npx --no-install playwright test
+      - name: Upload the failure trace
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            tests/e2e/playwright-report
+            tests/e2e/test-results
+          retention-days: 7
+
+  scripts:
+    name: CI helper scripts, the game-audio plugin and AndroidRT
+    # `make test-scripts` and `make test-spatialfx`. The SDL installer must
+    # refuse a tampered archive; the release build caches and the reused
+    # Remote Play helpers must come only from an earlier push-to-main run of
+    # the same workflow; the TrimUI build must start its container offline and
+    # refuse a binary the handhelds could not start; the C game-audio plugin
+    # must match its DSP spec; AndroidRT's runner must pass its host smoke
+    # suite (TEST-4). A stock Git Bash lacks the tools most of these need and
+    # skips them, so this is where they run.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: CI helper scripts
+        run: |
+          bash tests/scripts/install-sdl-mingw.test.sh
+          bash tests/scripts/go-build-cache.test.sh
+          bash tests/scripts/trimui-build.test.sh
+      - name: Game-audio plugin host tests (player/spatialfx)
+        # Advisory until it has been green on the runner's gcc (the test is
+        # built with -Werror).
+        continue-on-error: true
+        run: sh player/spatialfx/tests/run-tests.sh
+      - name: AndroidRT host smoke suite (player/androidrt)
+        # The runner, a fake NativeActivity game and the probes built with the
+        # host gcc and driven headlessly (about 200 assertions, seconds). The
+        # helper job runs the same suite on arm64 whenever it rebuilds
+        # AndroidRT; here it runs every week whatever changed. Advisory until it
+        # has been green on the runner's gcc, like the step above, and bounded:
+        # a hung probe ends the step, not the job.
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SMOKE_WORK: ${{ runner.temp }}/androidrt-smoke
+        run: sh player/androidrt/tests/smoke/run-smoke.sh
+
+  windows:
+    name: "Windows: native build + tests"
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: player
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache-dependency-path: player/go.sum
+
+      - name: Install SDL2 and a C toolchain
+        # The same official MinGW development tarballs the release pipeline
+        # uses, from the one script that pins them, so a version bump is a
+        # single edit.
+        shell: bash
+        run: |
+          choco install mingw --version=16.2.0 --requirechecksums -y --no-progress
+          bash "$GITHUB_WORKSPACE/.github/scripts/install-sdl-mingw.sh" /c/sdl2
+
+      - name: Point cgo at the SDL2 headers
+        # The flags reach go and gcc in the pwsh steps below, which are
+        # Windows programs: they need C:/sdl2/... paths. /c/sdl2/... (what
+        # Git Bash calls the same folder) would mean \c\sdl2 on the current
+        # drive to them.
+        shell: bash
+        run: |
+          sdl=C:/sdl2
+          echo "CGO_CFLAGS=-I$sdl/SDL2-2.30.11/x86_64-w64-mingw32/include -I$sdl/SDL2-2.30.11/x86_64-w64-mingw32/include/SDL2 -I$sdl/SDL2_image-2.8.4/x86_64-w64-mingw32/include -I$sdl/SDL2_image-2.8.4/x86_64-w64-mingw32/include/SDL2 -I$sdl/SDL2_ttf-2.22.0/x86_64-w64-mingw32/include -I$sdl/SDL2_ttf-2.22.0/x86_64-w64-mingw32/include/SDL2" >> "$GITHUB_ENV"
+          echo "CGO_LDFLAGS=-L$sdl/SDL2-2.30.11/x86_64-w64-mingw32/lib -L$sdl/SDL2_image-2.8.4/x86_64-w64-mingw32/lib -L$sdl/SDL2_ttf-2.22.0/x86_64-w64-mingw32/lib" >> "$GITHUB_ENV"
+          echo "CC=x86_64-w64-mingw32-gcc" >> "$GITHUB_ENV"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build -o JukaHub-weekly.exe .
+
+      - name: Native tests
+        run: go test ./... -count=1 -timeout 25m

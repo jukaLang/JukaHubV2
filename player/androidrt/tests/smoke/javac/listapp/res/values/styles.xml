@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppTheme inherits the framework's light theme, so the window's page is
+     white and ?android:attr/textColorPrimary is black: the row's TextView,
+     which sets no colour, takes it from here. -->
+<resources>
+    <style name="AppTheme" parent="android:Theme.Holo.Light" />
+</resources>

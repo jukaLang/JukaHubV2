@@ -1,0 +1,120 @@
+# JukaHub documentation site — `pip install -r mkdocs-requirements.txt && mkdocs serve`
+#
+# Renders docs/ as-is (nothing is copied: the pages on GitHub and the pages on
+# the site are the same files), with search, Material theme and Edit-this-page
+# links back to the source. Publishing is deliberately not CI-wired: when the
+# site is wanted, point Castanet/Netlify/Cloudflare Pages at this repo with
+# `mkdocs build` as the command — nothing here changes for GitHub rendering.
+#
+# Docs stay plain, portable Markdown files. Keep them that way: every feature
+# used by a page must render correctly on GitHub too.
+
+site_name: JukaHub
+site_description: >
+  A media hub and launcher for the TrimUI Smart Pro: video, games,
+  productivity and tools, in one controller-first app.
+repo_url: https://github.com/jukaLang/JukaHubV2
+repo_name: jukaLang/JukaHubV2
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  # The logo's mark (tile and J), rendered by branding/mklogo.py.
+  logo: assets/jukahub-mark.svg
+  favicon: assets/jukahub-mark.svg
+  features:
+    - content.action.edit
+    - navigation.tracking
+    - search.suggest
+    - search.highlight
+  palette:
+    - scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+nav:
+  - Start here:
+      - Quick start (users): QUICK_START.md
+      - The ten-minute tour: TOUR.md
+      - Controls: CONTROLS.md
+      - The Tabs Home: HOME_TABS.md
+      - Recovery: RECOVERY.md
+      - Bug reports from the device: BUG_REPORTS.md
+  - Software:
+      - Everyday apps (Tasks, Voice Memos, Paint, Stopwatch, Solitaire): EVERYDAY_APPS.md
+      - "Tools: search, pins and quick checks": TOOLS.md
+      - Toolbox: TOOLBOX.md
+      - Open with and default apps: OPEN_WITH.md
+      - Text and hex editor: TEXT_EDITOR.md
+      - Pads (sample sequencer): PADS.md
+      - App Center (TrimUI apps): APP_CENTER.md
+      - Linux packages: LINUX_PACKAGES.md
+      - Java programs: JAVA.md
+      - Video and music: MUSIC_PLAYER.md
+      - Spatial audio: SPATIAL_AUDIO.md
+      - Voice command: VOICE.md
+      - Offline AI options: LOCAL_AI.md
+      - Recordings: RECORDINGS.md
+      - Wi-Fi network picker: WIFI.md
+      - USB file transfer: USB_FILE_TRANSFER.md
+      - Browser: BROWSER.md
+      - Game library: GAME_LIBRARY.md
+      - Games on a network drive (NAS): NETWORK_DRIVE.md
+      - Game profiles: GAME_PROFILES.md
+      - Save manager: SAVE_MANAGER.md
+      - Profiles and Guest: PROFILES.md
+      - Pick up and play, every time: PICK_UP_AND_PLAY.md
+      - Never lose a session (standalone emulators): SESSION_SAFETY.md
+      - Move to a new SD card: SD_CARD_MOVE.md
+      - Emulator compatibility: COMPATIBILITY.md
+      - How well Wii, GameCube, PS2 and Xbox run: CONSOLE_SUPPORT.md
+      - PortMaster: PORTMASTER.md
+      - J2ME phone games: J2ME.md
+      - Godot games: GODOT.md
+      - LAN play (Remote Play, watch party): REMOTE_PLAY.md
+      - Party Mode (Guess the Game): PARTY_MODE.md
+      - Cloud gaming (Game Pass, GeForce NOW): CLOUD_GAMING.md
+      - PC streaming (Moonlight, Vibepollo): PC_STREAMING.md
+      - Controller Mode (the handheld as a PC or phone controller): CONTROLLER_MODE.md
+      - Email and calendar: EMAIL_CALENDAR.md
+      - Smart home: SMART_HOME.md
+      - Windows apps: WINDOWS_APPS.md
+      - Android games and the APK Store: ANDROID.md
+      - What Android apps actually run: ANDROID_APP_SUPPORT.md
+      - SmartTube dependency report (AndroidTV phase 0): dependency_report.md
+      - AndroidTV architecture (SmartTube-class apps): ANDROIDTV_ARCHITECTURE.md
+      - Minecraft on AndroidRT: ANDROID-MINECRAFT.md
+      - Game curation screens: CURATION.md
+  - Configure and extend:
+      - Configuration reference: CONFIGURATION.md
+      - Boot logo and the power-on boot: BOOT.md
+      - Packages and the Patch manager: PACKAGES.md
+      - Plugins: PLUGINS.md
+      - Engineering backlog: https://github.com/jukaLang/JukaHubV2/blob/main/player/MODERNIZATION.md
+  - Build it:
+      - Architecture: ARCHITECTURE.md
+      - Development guide: DEVELOPMENT.md
+      - Building: BUILDING.md
+      - Code style: STYLE.md
+      - External dependencies: DEPENDENCIES.md
+      - Device tuning: DEVICE_TUNING.md
+      - Controller testing: CONTROLLER_TEST.md
+      - Memory: MEMORY.md
+      - Accessibility: ACCESSIBILITY.md
+      - UX review (Nov 2026): UX_REVIEW.md
+      - Ambient mode: AMBIENT.md
+      - Timelapse: TIMELAPSE.md
+      - Checkpoints and quick switch: CHECKPOINTS.md
+      - Video hardware decode (VPU): VIDEO_VPU_OFFLOAD.md
+      - Updater and TUF (design note): UPDATER_TUF.md
+  - Decisions (ADRs):
+      - Record architecture decisions: adr/0000-record-architecture-decisions.md
+      - Physical to logical keymap: adr/0001-physical-logical-keymap.md
+      - Renderer-owned caches: adr/0002-renderer-owned-caches.md

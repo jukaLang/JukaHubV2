@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The styles and the theme the screen names: aapt2 compiles these into
+     resources.arsc, so a view's style="@style/..." and its theme's items are
+     read from the APK's table. Headline inherits Base, so its height comes
+     from the parent. AppTheme is the activity's theme (the manifest's
+     <activity android:theme="@style/AppTheme">): an attribute a layout
+     element and its style leave unset is a theme item. -->
+<resources>
+    <attr name="panelWidth" format="dimension" />
+    <attr name="accentColor" format="color" />
+    <color name="window_bg">#FF1A1A1A</color>
+
+    <style name="Base">
+        <item name="android:layout_width">120dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:background">#FF104010</item>
+    </style>
+
+    <style name="Headline" parent="Base">
+        <item name="android:textColor">#FFFFA000</item>
+        <item name="android:textSize">20sp</item>
+    </style>
+
+    <!-- ?attr/accentColor: a style item that names a theme attribute. -->
+    <style name="Accented">
+        <item name="android:layout_width">60dp</item>
+        <item name="android:layout_height">10dp</item>
+        <item name="android:textColor">?attr/accentColor</item>
+    </style>
+
+    <!-- A style that takes its colour from the framework theme. -->
+    <style name="FrameworkText">
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+    </style>
+
+    <!-- A theme with no parent at all: it says no colour, so a Button
+         there takes its class's default style (Widget.Button), what real
+         Android gives a parentless theme. -->
+    <style name="PlainTheme" parent="" />
+
+    <!-- A style can inherit a framework style too: its items are defaults
+         after the app's styles and before the theme, so android:textColor
+         is Theme.Holo.Light's primary text (the theme would say #FFFF00FF). -->
+    <style name="FrameworkParent" parent="@android:style/Theme.Holo.Light">
+        <item name="panelWidth">70dp</item>
+    </style>
+
+    <!-- AppTheme inherits from a framework style: Theme.Holo.Light is on the
+         device, not in this APK, so android:windowBackground comes from its
+         own item (#FFF3F3F3) and the framework's textColorPrimary (a view
+         that names ?android:attr/textColorPrimary) and
+         listPreferredItemHeight (64dp) are its values too. Its own items
+         below are what an app adds on top. Theme.Material.Light is the same
+         mechanism with the framework's material values (see the runtime's
+         table); this fixture links against the API-16 android.jar on this
+         machine, whose framework table has Holo and not Material. -->
+    <style name="AppTheme" parent="@android:style/Theme.Holo.Light">
+        <item name="android:textColor">#FFFF00FF</item>
+        <item name="panelWidth">90dp</item>
+        <item name="accentColor">#FF3366CC</item>
+    </style>
+</resources>

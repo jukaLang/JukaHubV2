@@ -1,0 +1,12 @@
+{
+  "name": "hello-sdk",
+  "title": "Hello SDK",
+  "version": "1.0.0",
+  "description": "Small example that uses the JukaHub plugin SDK.",
+  "author": "JukaHub",
+  "entrypoint": "main.go",
+  "sdk_version": 1,
+  "capabilities": ["network", "settings", "storage", "events"],
+  "permissions": ["network"],
+  "enabled": false
+}

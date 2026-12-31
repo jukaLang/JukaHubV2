@@ -1,0 +1,14 @@
+{
+  "id": "port-gta-vice-city",
+  "title": "GTA Vice City",
+  "system": "Ports",
+  "status": "playable",
+  "requiredFiles": [
+    {"path": "data/gta3.img", "minSize": 1024},
+    {"path": "../outside.bin"},
+    {"path": "audio", "dir": true}
+  ],
+  "badDumps": [
+    {"size": 16, "sha1": "6410c844edf25a22ac39ef76b4ec5d2afb66c50a", "reason": "truncated rip, missing the last track"}
+  ]
+}

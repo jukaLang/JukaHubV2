@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The strings the layout names: aapt2 compiles these into resources.arsc,
+     so the TextView's text is resolved from the APK's table, not from code. -->
+<resources>
+    <string name="greeting">hello from the layout XML</string>
+    <string name="tap">tap me</string>
+    <string name="styled">from a style</string>
+    <string name="overridden">own size wins</string>
+    <string name="themed">from the theme</string>
+    <string name="colors">theme colour only</string>
+    <string name="overriddenTheme">own colour wins</string>
+    <string name="accented">accented by the style</string>
+    <string name="frameworkItem">framework rows</string>
+    <string name="frameworkColor">framework colour</string>
+    <string name="frameworkOverride">own colour wins</string>
+    <string name="frameworkStyled">styled by a framework style</string>
+    <string name="plainButton">plain</string>
+    <string name="plainLabel">plain label</string>
+    <string name="plainInput">plain input</string>
+</resources>

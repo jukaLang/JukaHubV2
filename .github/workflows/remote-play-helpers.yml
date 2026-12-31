@@ -1,0 +1,540 @@
+name: Remote Play helpers and AndroidRT
+
+# Builds the native pieces every TrimUI archive carries, on one arm64 runner,
+# checks that they will start there, and hands them to the packaging jobs:
+#
+#   * the two PS Remote Play helpers in player/native (chiaki-stream and
+#     chiaki-regist) and the Moonlight helper moonlight-stream (optional: its
+#     build may fail without costing the other two anything), as the artifact
+#     "remote-play-helpers" (the binaries plus BUILDINFO.txt), which the
+#     packaging jobs put in Apps/JukaHub/bin;
+#   * AndroidRT, the Android-app runtime (player/androidrt), as the artifact
+#     "androidrt-package": JukaHub-AndroidRT-linux-arm64.zip, one androidrt/
+#     folder that every TrimUI archive carries as Apps/JukaHub/androidrt and
+#     the release also carries on its own. player/native/build-runtimes.sh
+#     builds, checks and zips it; the package holds BUILDINFO.txt and a
+#     SHA256SUMS listing every other file, which JukaHub checks before
+#     installing it.
+#
+# The Box64 pack of the Windows-app runtime is built in the same kind of root
+# by wine-runtime.yml, on a runner of its own: it is in no archive, and the ten
+# minutes a Box64 build takes used to hold up JukaHub-Trimui.zip, which waits
+# for this workflow.
+#
+# docker-image.yml (every push to main), release.yml (v* tags) and
+# build-sdcard.yml call this workflow. No release before this workflow carried
+# the helpers, so on every handheld the PS Remote Play panel said "Helper
+# missing"; none carried AndroidRT. It can also be run on its own: Actions ->
+# Remote Play helpers and AndroidRT -> Run workflow.
+#
+# Why an arm64 runner and an Ubuntu 20.04 root:
+#   * The Smart Pro has glibc 2.33 (firmware 1.0.4 and later), and a binary
+#     linked against a newer glibc does not start there at all. Ubuntu 20.04
+#     has glibc 2.31; the runner's own 24.04 has 2.39.
+#   * A native aarch64 build needs no cross toolchain or sysroot, and the
+#     binaries can be started right here, which is the smoke test each build
+#     ends with.
+#   * The 20.04 root comes from debootstrap, not from a container image. The
+#     repository pulls images by digest only (check-workflows.sh), and there is
+#     no ubuntu:20.04 digest that could be verified from here; debootstrap and
+#     apt check every package against the Ubuntu archive signing key instead,
+#     which is what the digest would have guaranteed.
+# .github/scripts/build-root.sh makes the root and runs every build in it, so
+# that what decides a build's output is in scripts and never in a workflow.
+#
+# What the helpers link is decided in player/native/build-helpers.sh (native
+# mode): OpenSSL, FFmpeg, opus, json-c, libevent and miniupnpc from pinned,
+# checksum-verified sources, all static. Those dependencies and SDL2 build side
+# by side while chiaki-ng and the miniupnpc tarball download. Each step's
+# output goes to a log in the build root and the job log shows one line per
+# step (a failed step prints the end of its log). Only SDL2 and the C library
+# are left to the handheld, and the script fails the build if anything else is
+# NEEDED, if a symbol needs a glibc newer than 2.31, or if a binary does not
+# start. build-runtimes.sh holds AndroidRT to the same rules (it needs nothing
+# but the C library).
+#
+# Remote Play and AndroidRT remain optional. Offline speech is required for
+# the release (as JukaHub-OfflineSpeech-linux-arm64.zip, which the Smart Pro
+# downloads after ffmpeg; it is not inside the app archive); a missing
+# offline-stt artifact fails the packaging job so a release cannot silently
+# ship another Groq-only Menu button. The optional offline AI (llama.cpp) is
+# built by offline-ai.yml on a runner of its own: as the last step of this job
+# it held up JukaHub-Trimui.zip for the 20-30 minutes a llama.cpp build takes.
+# The two other parts are independent after the shared build
+# root: the AndroidRT steps run whatever became of the helpers, so a failed
+# build costs the run that part and nothing else. An advisory step runs
+# AndroidRT's host smoke suite natively on arm64 (written on x86_64) and only
+# reports. Each part is uploaded (and kept for later runs) right after its
+# build, before its report and any advisory step, so a hang there cannot cost
+# the run what was built.
+#
+# Most pushes change neither part, and the TrimUI archive waits for this job.
+# So each part first looks for what an earlier run built from exactly the same
+# sources (the artifacts remote-play-helpers-<hash> and androidrt-pack-<hash>,
+# named by `build-root.sh key`, each hash covering only that part's sources and
+# build-root.sh, not the workflow files) and builds only when there is none.
+# What it takes has to pass the provenance rules of the release build cache in
+# .github/scripts/go-build-cache.sh: an earlier push-to-main run of the same
+# calling workflow, whose commit is in the history being built. A fresh build
+# on a push to main leaves its output under that name for 90 days. The callers
+# grant this job `actions: read` for the lookup; without it the run would not
+# start.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Remote Play helpers and AndroidRT (linux/arm64, glibc 2.31)
+    runs-on: ubuntu-24.04-arm
+    # Room for the worst case: the build root and both parts from scratch.
+    # Reused parts take seconds. The TrimUI archive waits for this job, so a
+    # hang must not hold it up for long.
+    timeout-minutes: 90
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read     # find and download what an earlier run built
+    env:
+      ROOTFS: /srv/jukahub-focal
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The workspace is bind-mounted into the build root, where third-party
+          # build code runs as root; nothing here pushes, so no token stays in
+          # .git/config for it to read.
+          persist-credentials: false
+          # Every commit, without old file contents (a few MB): AndroidRT is
+          # named and dated after the newest commit that changed its sources
+          # (`build-root.sh commit androidrt`), which a one-commit checkout
+          # cannot see, so that an unchanged AndroidRT rebuilds to the same zip.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Look for helpers an earlier run built from these sources
+        id: cache
+        # The key covers everything the helpers are built from (build-root.sh
+        # lists it: the native sources, build-helpers.sh with its pinned
+        # versions and checksums, the Python tool pins, build-root.sh itself,
+        # which makes the build root, and .gitattributes, which decides the
+        # bytes those files are checked out as). A miss, or any trouble here,
+        # only means the steps below build the helpers: this step must not
+        # fail, since a failed step would skip them too.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The default shell is bash -e: nothing below may end the step early.
+          set +e
+          miss() {
+            rm -f player/native/bin/chiaki-stream player/native/bin/chiaki-regist player/native/bin/moonlight-stream \
+              player/native/bin/libjukaosd.so player/native/bin/BUILDINFO.txt
+            exit 0
+          }
+          if ! name=$(sh .github/scripts/build-root.sh key helpers); then
+            echo "::warning title=Remote Play helpers::could not list the helper sources; building them"
+            miss
+          fi
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          echo "helper sources: $name"
+          # moonlight-stream and libjukaosd.so are in the set: an earlier
+          # build whose optional part failed is a miss, so this run tries it
+          # again.
+          if ! timeout 180 bash .github/scripts/go-build-cache.sh fetch "$name" player/native/bin \
+              chiaki-stream chiaki-regist moonlight-stream libjukaosd.so BUILDINFO.txt; then
+            miss
+          fi
+          # The binaries must be the ones their BUILDINFO.txt describes, which
+          # is what the step summary and the release's helper package show.
+          for bin in chiaki-stream chiaki-regist moonlight-stream libjukaosd.so; do
+            want=$(awk -v b="$bin" '$0 == b { f = 1; next } f && $1 == "sha256:" { print $2; exit }' \
+              player/native/bin/BUILDINFO.txt)
+            have=$(sha256sum "player/native/bin/$bin" | cut -d' ' -f1)
+            if [ -z "$want" ] || [ "$want" != "$have" ]; then
+              echo "::warning title=Remote Play helpers::the earlier $bin does not match its BUILDINFO.txt; building the helpers instead"
+              miss
+            fi
+          done
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+
+      - name: Look for an AndroidRT package an earlier run built from these sources
+        id: androidrt_cache
+        # The same lookup for JukaHub-AndroidRT-linux-arm64.zip. Its key covers
+        # what the package is made from: player/androidrt's sources,
+        # build-tsp.sh and launch.sh (copied into the package), the script that
+        # checks and packages it, its LICENSE (copied into the package as
+        # JukaHub-AndroidRT-LICENSE.txt), build-root.sh and .gitattributes;
+        # the smoke tests and the README stay out. A package is only taken when it still
+        # verifies (one androidrt/ folder, every file listed in its SHA256SUMS
+        # and matching). Like the step above, this one must not fail.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          zip=JukaHub-AndroidRT-linux-arm64.zip
+          miss() {
+            rm -f "player/native/bin/$zip"
+            exit 0
+          }
+          if ! name=$(sh .github/scripts/build-root.sh key androidrt); then
+            echo "::warning title=AndroidRT::could not list its sources; building it"
+            miss
+          fi
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          echo "AndroidRT sources: $name"
+          if ! timeout 180 bash .github/scripts/go-build-cache.sh fetch "$name" player/native/bin "$zip"; then
+            miss
+          fi
+          if ! sh player/native/build-runtimes.sh verify "player/native/bin/$zip"; then
+            echo "::warning title=AndroidRT::the earlier package does not verify; building AndroidRT instead"
+            miss
+          fi
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+
+      - name: Look for offline speech built from these sources
+        id: stt_cache
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          dest=player/native/bin/juka-whisper
+          miss() { rm -f "$dest/whisper-cli" "$dest/ggml-tiny-q8_0.bin" "$dest/BUILDINFO.txt" "$dest/LICENSE.txt" "$dest/vosk-cli" "$dest/libvosk.so" "$dest/vosk-model-small-en-us-0.15.zip" "$dest/VOSK_LICENSE.txt"; exit 0; }
+          if ! name=$(sh .github/scripts/build-root.sh key stt); then miss; fi
+          echo "artifact=$name" >> "$GITHUB_OUTPUT"
+          if ! timeout 240 bash .github/scripts/go-build-cache.sh fetch "$name" "$dest" \
+              whisper-cli ggml-tiny-q8_0.bin BUILDINFO.txt LICENSE.txt \
+              vosk-cli libvosk.so vosk-model-small-en-us-0.15.zip VOSK_LICENSE.txt; then miss; fi
+          want_model=$(awk '$1 == "model" && $2 == "sha256" { print $3 }' "$dest/BUILDINFO.txt")
+          want_bin=$(awk '$1 == "binary" && $2 == "sha256" { print $3 }' "$dest/BUILDINFO.txt")
+          want_vosk_bin=$(awk '$1 == "vosk" && $2 == "binary" && $3 == "sha256" { print $4 }' "$dest/BUILDINFO.txt")
+          [ -n "$want_model" ] && [ -n "$want_bin" ] && [ -n "$want_vosk_bin" ] || miss
+          [ "$(sha256sum "$dest/ggml-tiny-q8_0.bin" | cut -d' ' -f1)" = "$want_model" ] || miss
+          [ "$(sha256sum "$dest/whisper-cli" | cut -d' ' -f1)" = "$want_bin" ] || miss
+          [ "$(sha256sum "$dest/vosk-cli" | cut -d' ' -f1)" = "$want_vosk_bin" ] || miss
+          [ "$(sha256sum "$dest/libvosk.so" | cut -d' ' -f1)" = 0e9df29f060a93cf3df3263a4d3635e1b75688a5fd84e86ade1599372e3c9597 ] || miss
+          [ "$(sha256sum "$dest/vosk-model-small-en-us-0.15.zip" | cut -d' ' -f1)" = 30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498 ] || miss
+          [ "$(sha256sum "$dest/VOSK_LICENSE.txt" | cut -d' ' -f1)" = bb618af833c817ab01c1564bd3ec75ba4b4f9cf30910a4a2168e30a674ee8cc6 ] || miss
+          chmod 755 "$dest/whisper-cli" "$dest/vosk-cli"
+          echo "hit=true" >> "$GITHUB_OUTPUT"
+
+      - name: Create the Ubuntu 20.04 build root
+        id: root
+        # Needed by whichever part an earlier run did not leave behind.
+        if: steps.cache.outputs.hit != 'true' || steps.androidrt_cache.outputs.hit != 'true' || steps.stt_cache.outputs.hit != 'true'
+        run: sh .github/scripts/build-root.sh create
+
+      - name: Build the helpers
+        id: build
+        if: steps.cache.outputs.hit != 'true'
+        # A few minutes normally; the bound leaves AndroidRT its share of the
+        # job when a helper build hangs.
+        timeout-minutes: 20
+        run: sh .github/scripts/build-root.sh build helpers
+
+      - name: Upload the helpers
+        # Built or reused helpers, whatever became of AndroidRT (a build root
+        # that failed for AndroidRT must not cost reused helpers their upload),
+        # right after the build: the report below cannot hold it up.
+        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.cache.outputs.hit == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remote-play-helpers
+          # Artifacts do not keep file modes: the packaging jobs set +x again.
+          # moonlight-stream and libjukaosd.so only when they were built
+          # (if-no-files-found looks at the whole list).
+          path: |
+            player/native/bin/chiaki-stream
+            player/native/bin/chiaki-regist
+            player/native/bin/moonlight-stream
+            player/native/bin/libjukaosd.so
+            player/native/bin/BUILDINFO.txt
+          if-no-files-found: error
+          retention-days: 30
+          # A re-run of this job replaces its own earlier upload instead of
+          # failing on the name.
+          overwrite: true
+
+      - name: Keep the helpers for later runs
+        # A fresh build that passed its checks, on a push to main: the only
+        # kind the lookup above accepts. Reused helpers are kept already. A
+        # set without moonlight-stream would only ever be a miss: not kept.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.cache.outputs.artifact != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('player/native/bin/moonlight-stream') != '' && hashFiles('player/native/bin/libjukaosd.so') != '' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.cache.outputs.artifact }}
+          path: |
+            player/native/bin/chiaki-stream
+            player/native/bin/chiaki-regist
+            player/native/bin/moonlight-stream
+            player/native/bin/libjukaosd.so
+            player/native/bin/BUILDINFO.txt
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+      - name: Report what was built
+        if: always()
+        # Only a report, after the upload: its failure changes nothing.
+        continue-on-error: true
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          ROOT_OUTCOME: ${{ steps.root.outcome }}
+          REUSED_FROM: ${{ steps.cache.outputs.hit == 'true' && steps.cache.outputs.run || '' }}
+        run: |
+          info=player/native/bin/BUILDINFO.txt
+          # A build that failed its checks never reaches native/bin; what it
+          # had checked so far is still in the build root's staging folder.
+          if [ ! -f "$info" ]; then
+            info="$ROOTFS/tmp/jukahub-chiaki-build/jukahub-stage/BUILDINFO.txt"
+          fi
+          # What build-helpers.sh printed when a step failed: the end of that
+          # step's log and, for chiaki-ng's configure, the CMake lines around
+          # the error and every package the pinned commit asks for.
+          failure="$ROOTFS/tmp/jukahub-helper-logs/failure.txt"
+          {
+            echo "### Remote Play helpers"
+            echo ""
+            if [ -n "$REUSED_FROM" ]; then
+              echo "Reused from run $REUSED_FROM, which built and verified them from the same sources; the TrimUI packages of this run carry them in \`Apps/JukaHub/bin\`."
+            elif [ "$BUILD_OUTCOME" = "success" ]; then
+              echo "Built and verified; the TrimUI packages of this run carry them in \`Apps/JukaHub/bin\`."
+            else
+              echo "Not built (${BUILD_OUTCOME:-not run}): the TrimUI packages of this run ship without Remote Play streaming."
+              if [ "$ROOT_OUTCOME" = failure ]; then
+                echo "The **Create the Ubuntu 20.04 build root** step says why."
+              else
+                echo "The **Build the helpers** step says why."
+              fi
+              if [ -f "$failure" ]; then
+                # Tildes, not backticks: a log line of three backticks would
+                # end a backtick fence early. The empty echo closes the last
+                # line when head cut it short.
+                echo ""
+                echo '~~~text'
+                head -c 60000 "$failure"
+                echo ""
+                echo '~~~'
+                echo ""
+                echo "Every step's whole log is in the run's \`remote-play-helper-logs\` artifact."
+              fi
+            fi
+            # The Moonlight helper is optional: say whether it made it.
+            if [ -f player/native/bin/moonlight-stream ]; then
+              echo ""
+              echo "**Moonlight helper:** \`moonlight-stream\` built and verified; the packages carry it beside the PS helpers."
+              if [ -f "$info" ] && grep -q 'NOT PINNED' "$info"; then
+                echo "moonlight-common-c is **not pinned** (its master tip, id in BUILDINFO.txt below): set \`MOONLIGHT_COMMON_COMMIT\` in \`player/native/build-helpers.sh\` to pin it."
+              fi
+            elif [ -n "$REUSED_FROM" ] || [ "$BUILD_OUTCOME" = "success" ]; then
+              echo ""
+              echo "**Moonlight helper:** not built; the packages of this run ship without Moonlight streaming (the PS helpers are not affected). Its logs (\`moonlight-*.log\`) are in the run's \`remote-play-helper-logs\` artifact."
+            fi
+            if [ -f "$info" ]; then
+              echo ""
+              echo '```'
+              cat "$info"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$REUSED_FROM" ] && [ "$BUILD_OUTCOME" != "success" ]; then
+            echo "::warning title=Remote Play helpers::not built; this run's TrimUI packages ship without Remote Play streaming"
+          fi
+
+      - name: Keep the logs of a failed build
+        # build-helpers.sh writes one log per step inside the build root, which
+        # goes away with the runner; FFmpeg's and opus's configure explain a
+        # failure only in their own config.log, and CMake's configure log
+        # records every check. Only a help for the next fix: bounded, and its
+        # failure changes nothing.
+        # Also when the PS helpers built and only the optional moonlight-stream
+        # did not: its moonlight-*.log files are in the same folder.
+        if: ${{ always() && (steps.build.outcome == 'failure' || (steps.build.outcome == 'success' && hashFiles('player/native/bin/moonlight-stream') == '')) }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: remote-play-helper-logs
+          path: |
+            ${{ env.ROOTFS }}/tmp/jukahub-helper-logs/
+            ${{ env.ROOTFS }}/tmp/jukahub-deps-src/*/config.log
+            ${{ env.ROOTFS }}/tmp/jukahub-deps-src/*/ffbuild/config.log
+            ${{ env.ROOTFS }}/tmp/jukahub-chiaki-build/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ env.ROOTFS }}/tmp/jukahub-moonlight-build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      # ── AndroidRT ──────────────────────────────────────────────────────────
+      # Every step from here on names !cancelled() itself, so a failed helper
+      # build does not skip it, and is continue-on-error, so its own failure
+      # skips nothing else.
+
+      - name: Build AndroidRT
+        id: androidrt
+        # build-tsp.sh in the 20.04 root, then build-runtimes.sh checks what it
+        # built (AArch64, the standard loader, nothing NEEDED beyond the C
+        # library, no symbol newer than GLIBC 2.31, the TLS slot NDK code reads,
+        # `loader --version` answers "AndroidRT loader <version> (aarch64,
+        # bionic loader)") and packages it, named and dated after the newest
+        # commit that changed its sources, so unchanged sources give the same
+        # zip.
+        if: ${{ !cancelled() && steps.root.outcome == 'success' && steps.androidrt_cache.outputs.hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh .github/scripts/build-root.sh build androidrt
+
+      - name: Upload AndroidRT
+        # Right after the build, before the advisory smoke suite: a hang there
+        # must not cost the run its package.
+        if: ${{ !cancelled() && (steps.androidrt.outcome == 'success' || steps.androidrt_cache.outputs.hit == 'true') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: androidrt-package
+          # The zip keeps the file modes an artifact would lose.
+          path: player/native/bin/JukaHub-AndroidRT-linux-arm64.zip
+          if-no-files-found: error
+          # Zipped already: zipping it again would only cost time.
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+
+      - name: Keep AndroidRT for later runs
+        if: ${{ !cancelled() && steps.androidrt.outcome == 'success' && steps.androidrt_cache.outputs.artifact != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.androidrt_cache.outputs.artifact }}
+          path: player/native/bin/JukaHub-AndroidRT-linux-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: AndroidRT host smoke suite on arm64 (advisory)
+        id: androidrt_smoke
+        # tests/smoke/run-smoke.sh with the root's own gcc. It was written on
+        # x86_64, so what fails here is information for the summary, never a
+        # reason to hold back the package.
+        if: ${{ !cancelled() && steps.androidrt.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh .github/scripts/build-root.sh check androidrt
+
+      - name: Report AndroidRT
+        if: always()
+        # Only a report, after the upload: its failure changes nothing.
+        continue-on-error: true
+        env:
+          ROOT_OUTCOME: ${{ steps.root.outcome }}
+          ANDROIDRT_OUTCOME: ${{ steps.androidrt.outcome }}
+          ANDROIDRT_REUSED: ${{ steps.androidrt_cache.outputs.hit == 'true' && steps.androidrt_cache.outputs.run || '' }}
+          SMOKE_OUTCOME: ${{ steps.androidrt_smoke.outcome }}
+        run: |
+          logs="$ROOTFS/tmp/jukahub-runtime-logs/androidrt"
+          zip=JukaHub-AndroidRT-linux-arm64.zip
+          # fenced <file>: the file in a tilde fence (a log line of three
+          # backticks would end a backtick fence early), bounded.
+          fenced() {
+            echo ""
+            echo '~~~text'
+            head -c 30000 "$1"
+            echo ""
+            echo '~~~'
+          }
+          {
+            echo "### AndroidRT"
+            echo ""
+            if [ -n "$ANDROIDRT_REUSED" ]; then
+              echo "Reused \`$zip\` from run $ANDROIDRT_REUSED, which built and verified it from the same sources."
+            elif [ "$ANDROIDRT_OUTCOME" = success ]; then
+              echo "Built and verified: \`$zip\`."
+            else
+              echo "Not built (${ANDROIDRT_OUTCOME:-not run}): this run's TrimUI packages ship without \`androidrt/\` and the release without the AndroidRT package."
+              if [ "$ROOT_OUTCOME" = failure ]; then
+                echo "The **Create the Ubuntu 20.04 build root** step says why."
+              fi
+              if [ -f "$logs/failure.txt" ]; then
+                fenced "$logs/failure.txt"
+                echo ""
+                echo "Every step's whole log is in the run's \`androidrt-build-logs\` artifact."
+              fi
+            fi
+            if [ -f "player/native/bin/$zip" ] && unzip -p "player/native/bin/$zip" androidrt/BUILDINFO.txt > "$RUNNER_TEMP/buildinfo.txt" 2>/dev/null; then
+              echo ""
+              echo '```'
+              cat "$RUNNER_TEMP/buildinfo.txt"
+              echo '```'
+            fi
+            if [ -n "$SMOKE_OUTCOME" ] && [ "$SMOKE_OUTCOME" != skipped ]; then
+              echo ""
+              echo "**Host smoke suite on arm64 (advisory):** ${SMOKE_OUTCOME}"
+              if [ -f "$logs/smoke-summary.txt" ]; then
+                fenced "$logs/smoke-summary.txt"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$ANDROIDRT_REUSED" ] && [ "$ANDROIDRT_OUTCOME" != success ]; then
+            echo "::warning title=AndroidRT::not built; this run's TrimUI packages ship without androidrt/ and the release without JukaHub-AndroidRT-linux-arm64.zip"
+          fi
+
+      - name: Keep the logs of a failed AndroidRT build
+        # As for the helpers: one log per step, inside the build root, only a
+        # help for the next fix.
+        if: ${{ always() && steps.androidrt.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: androidrt-build-logs
+          path: ${{ env.ROOTFS }}/tmp/jukahub-runtime-logs/androidrt/
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+      - name: Build offline speech recognition
+        id: stt
+        if: ${{ !cancelled() && steps.root.outcome == 'success' && steps.stt_cache.outputs.hit != 'true' }}
+        timeout-minutes: 20
+        run: sh .github/scripts/build-root.sh build stt
+
+      - name: Upload offline speech recognition
+        if: ${{ !cancelled() && (steps.stt.outcome == 'success' || steps.stt_cache.outputs.hit == 'true') }}
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-stt
+          path: player/native/bin/juka-whisper/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+          overwrite: true
+
+      - name: Keep offline speech for later runs
+        if: ${{ !cancelled() && steps.stt.outcome == 'success' && steps.stt_cache.outputs.artifact != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.stt_cache.outputs.artifact }}
+          path: player/native/bin/juka-whisper/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+          overwrite: true
+
+      - name: Release the build root
+        if: always()
+        run: sh .github/scripts/build-root.sh release

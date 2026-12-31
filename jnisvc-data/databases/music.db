@@ -1,0 +1,116 @@
+androidrt-db 1
+V 1
+T artists
+C _id
+Y INTEGER
+P 1
+C name
+Y TEXT
+C country
+Y TEXT
+K 0
+R
+S 1
+S Pink Floyd
+S UK
+R
+S 2
+S Radiohead
+S UK
+R
+S 3
+S Björk
+S IS
+R
+S 4
+S Sigur Rós
+N
+R
+S 5
+S Pink Floyd
+S UK
+R
+S 6
+S Radiohead
+S UK
+R
+S 7
+S Björk
+S IS
+R
+S 8
+S Sigur Rós
+N
+T albums
+C _id
+Y INTEGER
+P 1
+C artist_id
+Y INTEGER
+C title
+Y TEXT
+C year
+Y INTEGER
+C rating
+Y TEXT
+K 0
+R
+S 1
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 2
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 3
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 4
+S 2
+S Kid A
+S 2000
+N
+R
+S 5
+S 3
+S Homogenic
+S 1997
+S 4.6
+R
+S 6
+S 1
+S The Wall
+S 1979
+S 4.8
+R
+S 7
+S 1
+S Animals
+S 1977
+S 4.2
+R
+S 8
+S 2
+S OK Computer
+S 1997
+S 4.9
+R
+S 9
+S 2
+S Kid A
+S 2000
+N
+R
+S 10
+S 3
+S Homogenic
+S 1997
+S 4.6

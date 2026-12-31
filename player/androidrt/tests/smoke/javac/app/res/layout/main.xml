@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The screen, as a real app ships it: aapt2 compiles this into binary XML
+     inside res/layout and adds R.layout.main to R. Nothing here is built in
+     code: the ids, the text (through @string), the orientation, the
+     background and every layout_width/layout_height come from this file. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF203040">
+
+    <com.example.app.CounterView
+        android:layout_width="match_parent"
+        android:layout_height="48dp" />
+
+    <TextView
+        android:id="@+id/label"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/greeting" />
+
+    <Button
+        android:id="@+id/tap"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/tap" />
+
+    <!-- style="@style/Headline" names a style in res/values/styles.xml:
+         everything this element does not set comes from the style, and from
+         the style it inherits from (Headline's parent Base). -->
+    <TextView
+        android:id="@+id/styled"
+        style="@style/Headline"
+        android:text="@string/styled" />
+
+    <!-- The same style, with its own width and height: a value on the
+         element wins over the style's. -->
+    <TextView
+        android:id="@+id/overridden"
+        style="@style/Headline"
+        android:layout_width="40dp"
+        android:layout_height="12dp"
+        android:text="@string/overridden" />
+
+    <!-- (a) only from the activity's theme: the width through
+         ?attr/panelWidth, and the colour from its android:textColor, which
+         nothing here or in a style sets. -->
+    <TextView
+        android:id="@+id/themed"
+        android:layout_width="?attr/panelWidth"
+        android:text="@string/themed" />
+
+    <!-- (b) a colour only from the theme: no android:textColor at all. -->
+    <TextView
+        android:id="@+id/colors"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/colors" />
+
+    <!-- (c) the element's own colour wins over the theme's. -->
+    <TextView
+        android:id="@+id/overriddenTheme"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="#FF00FF00"
+        android:text="@string/overriddenTheme" />
+
+    <!-- and ?attr/accentColor read out of a style's own item. -->
+    <TextView
+        android:id="@+id/accented"
+        style="@style/Accented"
+        android:text="@string/accented" />
+
+    <!-- The theme's parent is a framework style (Theme.Holo.Light), so these
+         come from the device's theme, which this APK does not carry. -->
+    <TextView
+        android:id="@+id/frameworkItem"
+        android:layout_width="wrap_content"
+        android:layout_height="?android:attr/listPreferredItemHeight"
+        android:text="@string/frameworkItem" />
+
+    <TextView
+        android:id="@+id/frameworkColor"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="?android:attr/textColorPrimary"
+        android:text="@string/frameworkColor" />
+
+    <!-- The style takes the framework's textColorPrimary, and the element's
+         own colour wins over it. -->
+    <!-- The style's parent is a framework style: its android:textColor
+         (#FF000000) is a default ahead of the theme's #FFFF00FF. -->
+    <TextView
+        android:id="@+id/frameworkStyled"
+        style="@style/FrameworkParent"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/frameworkStyled" />
+
+    <TextView
+        android:id="@+id/frameworkOverride"
+        style="@style/FrameworkText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textColor="#FF112233"
+        android:text="@string/frameworkOverride" />
+</LinearLayout>

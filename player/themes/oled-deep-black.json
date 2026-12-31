@@ -1,0 +1,22 @@
+{
+  "name": "OLED Deep Black",
+  "background": "#000000",
+  "buttonColor": "#0a0a0a",
+  "labelColor": "#f5f5f5",
+  "inputColor": "#050505",
+  "surface": "#000000",
+  "surfaceAlt": "#050505",
+  "surfaceRaised": "#0b0b0b",
+  "textPrimary": "#ffffff",
+  "textSecondary": "#c8c8c8",
+  "textTertiary": "#8a8a8a",
+  "borderSubtle": "#ffffff12",
+  "borderDefault": "#ffffff2e",
+  "borderFocus": "#ffffffcc",
+  "success": "#3ddc84",
+  "warning": "#ffd54f",
+  "danger": "#ff5252",
+  "info": "#40c4ff",
+  "overlay": "#000000cc",
+  "summary": "Pure #000000 OLED battery saver — every surface stays off the lit pixels"
+}

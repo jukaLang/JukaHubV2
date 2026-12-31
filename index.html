@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>JukaHub Generator: GUI builder for handhelds</title>
+    <meta name="application-name" content="JukaHub Generator">
+    <meta name="format-detection" content="telephone=no">
+    <link rel="canonical" href="https://generate.jukalang.com/">
+    <meta name="description" content="Design a controller-first GUI for your TrimUI handheld in the browser, then run it with the JukaHub player. No recompiling: export jukaconfig.json and go.">
+    <meta name="theme-color" content="#090E19">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="JukaHub Generator">
+    <meta property="og:url" content="https://generate.jukalang.com/">
+    <meta property="og:title" content="JukaHub Generator: drag-and-drop GUI builder for handhelds">
+    <meta property="og:description" content="Design your handheld interface visually, push it to the device over Wi-Fi, and share it as a link.">
+    <meta property="og:image" content="https://generate.jukalang.com/background.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="2560">
+    <meta property="og:image:height" content="1440">
+    <meta property="og:image:alt" content="JukaHub Generator: a controller-first interface builder for TrimUI handhelds">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="JukaHub Generator: drag-and-drop GUI builder for handhelds">
+    <meta name="twitter:description" content="Design your handheld interface visually, push it to the device over Wi-Fi, and share it as a link.">
+    <meta name="twitter:image" content="https://generate.jukalang.com/background.jpg">
+    <meta name="twitter:image:alt" content="JukaHub Generator: a controller-first interface builder for TrimUI handhelds">
+    <!-- The logo comes from branding/mklogo.py: the SVG mark for browsers that
+         take one, a 48 px PNG for those that do not, and an opaque 180 px
+         tile for a home-screen shortcut. -->
+    <link data-rh="true" rel="icon" href="/favicon.png" sizes="48x48">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <!-- Inter is the only font and it ships in fonts/; the icons are drawn as
+         inline SVG by builder-icons.js. Normalize.css is vendored too, so the
+         builder also works on a handheld's own hotspot without a network. -->
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="normalize.css">
+    <link rel="stylesheet" href="fonts/inter.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark">
+    <noscript>
+        <p class="noscript-note">JukaHub Generator is a visual editor and needs JavaScript. Turn it on for this site to design a layout, or edit <code>jukaconfig.json</code> by hand: see the <a href="https://github.com/jukaLang/JukaHubV2/wiki">wiki</a>.</p>
+    </noscript>
+    <a class="skip-link" href="#workspace">Skip to canvas</a>
+    <div id="toastContainer" class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="a11yStatus" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+    <div class="app-shell">
+        <!-- Top Application Bar -->
+        <header class="app-bar">
+            <div class="app-bar-brand">
+                <img src="favicon.svg" alt="" class="app-bar-logo" aria-hidden="true">
+                <div class="app-bar-titles">
+                    <h1>JukaHub <span>Generator</span></h1>
+                    <p class="app-bar-subtitle" id="projectTitle">TrimUI Smart Pro · 1280 × 720</p>
+                </div>
+            </div>
+            <div class="app-bar-actions">
+                <div class="tool-group tool-group--joined" role="group" aria-label="Edit history">
+                    <button id="undoBtn" class="app-bar-button icon-button" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
+                        <svg class="ico" data-icon="undo" aria-hidden="true"></svg>
+                    </button>
+                    <button id="redoBtn" class="app-bar-button icon-button" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>
+                        <svg class="ico" data-icon="redo" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <button id="validateBtn" class="app-bar-button validate-button" type="button" aria-label="Check design for problems" title="Check design (Ctrl+Shift+K)">
+                    <svg class="ico" data-icon="check-circle" aria-hidden="true"></svg> <span class="btn-label">Check</span>
+                    <span id="validateCount" class="validate-count" aria-hidden="true" hidden>0</span>
+                </button>
+                <span class="bar-divider" aria-hidden="true"></span>
+                <div class="tool-group tool-group--modes" role="group" aria-label="Build modes">
+                    <button id="deviceBtn" class="app-bar-button device-button compact" type="button" aria-label="Live builder device" aria-haspopup="dialog" title="Push this design to the handheld over Wi-Fi">
+                        <span id="deviceDot" class="device-dot" aria-hidden="true"></span>
+                        <svg class="ico" data-icon="wifi" aria-hidden="true"></svg> <span class="bar-label">Device</span>
+                    </button>
+                    <button id="galleryBtn" class="app-bar-button gallery-button compact" type="button" aria-label="Community layout gallery" aria-haspopup="dialog" title="Fork a community layout">
+                        <svg class="ico" data-icon="grid" aria-hidden="true"></svg> <span class="bar-label">Gallery</span>
+                    </button>
+                    <button id="aiToggleBtn" class="app-bar-button ai-toggle-button" type="button" aria-label="Toggle AI assistant" aria-expanded="false" aria-controls="aiPanel" title="AI assistant">
+                        <span class="ai-toggle-icon"><svg class="ico" data-icon="wand" aria-hidden="true"></svg></span> <span class="bar-label">AI</span>
+                    </button>
+                </div>
+                <span class="bar-divider" aria-hidden="true"></span>
+                <div class="tool-group tool-group--utility" role="group" aria-label="Project tools">
+                    <button id="toggleGuide" class="app-bar-button icon-button" type="button" aria-label="Getting Started Guide" title="Getting Started Guide">
+                        <svg class="ico" data-icon="help" aria-hidden="true"></svg>
+                    </button>
+                    <button id="darkModeToggle" class="app-bar-button icon-button dark-mode-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+                        <svg class="ico" data-icon="moon" aria-hidden="true"></svg>
+                    </button>
+                    <label for="loadFile" class="app-bar-button icon-button load-button" title="Load a jukaconfig.json or XML file">
+                        <svg class="ico" data-icon="upload" aria-hidden="true"></svg>
+                    </label>
+                    <input type="file" id="loadFile" accept=".json,.xml,application/json,application/xml,text/xml" class="sr-only" aria-label="Load jukaconfig.json or jukaconfig.xml">
+                    <label for="loadThemeFile" class="app-bar-button icon-button theme-import-button" title="Import a theme JSON made from an image">
+                        <svg class="ico" data-icon="palette" aria-hidden="true"></svg>
+                    </label>
+                    <input type="file" id="loadThemeFile" accept=".json,application/json" class="sr-only" aria-label="Import a theme JSON">
+                    <button id="reloadConfigBtn" class="app-bar-button icon-button reload-button" type="button" title="Restore the last loaded config" aria-label="Reload imported config" disabled>
+                        <svg class="ico" data-icon="refresh" aria-hidden="true"></svg>
+                    </button>
+                    <button id="remixSharedBtn" class="app-bar-button remix-button" type="button" title="Load a copy of the shared design" hidden>
+                        <svg class="ico" data-icon="fork" aria-hidden="true"></svg> <span class="btn-label">Remix</span>
+                    </button>
+                    <button id="shareDesignBtn" class="app-bar-button share-button" type="button" title="Share this theme and layout as a link" aria-label="Share this design">
+                        <svg class="ico" data-icon="share" aria-hidden="true"></svg> <span class="btn-label">Share</span>
+                    </button>
+                </div>
+                <!-- A phone cannot hold the wide desktop tools, so the ones the
+                     bar hides at 768px stay one tap away here. Each item clicks
+                     the real control, so its handler is the only copy. -->
+                <div class="export-dropdown-wrapper mobile-more-wrapper">
+                    <button id="mobileMoreBtn" class="app-bar-button icon-button" type="button" aria-label="More tools" aria-haspopup="true" aria-expanded="false" aria-controls="mobileMoreMenu" title="More tools">
+                        <svg class="ico" data-icon="menu" aria-hidden="true"></svg>
+                        <span id="mobileMoreBadge" class="validate-count mobile-more-badge" aria-hidden="true" hidden>0</span>
+                    </button>
+                    <div class="export-dropdown mobile-more-menu" id="mobileMoreMenu">
+                        <button type="button" data-click="mobileCheck"><svg class="ico" data-icon="check-circle" aria-hidden="true"></svg> Check design</button>
+                        <button type="button" data-click="mobileLoad"><svg class="ico" data-icon="upload" aria-hidden="true"></svg> Load config</button>
+                        <button type="button" data-click="mobileTheme"><svg class="ico" data-icon="palette" aria-hidden="true"></svg> Import theme</button>
+                        <button type="button" data-click="mobileShare"><svg class="ico" data-icon="share" aria-hidden="true"></svg> Share design</button>
+                        <button type="button" data-click="mobileDevice"><svg class="ico" data-icon="wifi" aria-hidden="true"></svg> Live builder</button>
+                        <button type="button" data-click="mobileGallery"><svg class="ico" data-icon="grid" aria-hidden="true"></svg> Community layouts</button>
+                        <button type="button" data-click="mobileHelp"><svg class="ico" data-icon="help" aria-hidden="true"></svg> Getting started</button>
+                    </div>
+                </div>
+                <div class="export-dropdown-wrapper">
+                    <button class="app-bar-button export-button" type="button" id="headerExportBtn" aria-label="Export design" title="Export as JSON or XML" aria-haspopup="true" aria-expanded="false" aria-controls="headerExportDropdown">
+                        <svg class="ico" data-icon="download" aria-hidden="true"></svg> <span class="btn-label">Export</span>
+                        <svg class="ico export-caret" data-icon="caret-down" aria-hidden="true"></svg>
+                    </button>
+                    <div class="export-dropdown" id="headerExportDropdown">
+                        <button type="button" data-click="exportConfig"><svg class="ico export-icon-json" data-icon="braces" aria-hidden="true"></svg> Export as JSON</button>
+                        <button type="button" data-click="copyConfigJson"><svg class="ico export-icon-copy" data-icon="copy" aria-hidden="true"></svg> Copy JSON</button>
+                        <button type="button" data-click="exportConfigXml"><svg class="ico export-icon-xml" data-icon="code" aria-hidden="true"></svg> Export as XML</button>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Share / Remix Modals -->
+        <div id="sharePanel" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle" hidden>
+            <div class="guide-backdrop" data-close-share></div>
+            <div class="guide-content share-content">
+                <div class="guide-header">
+                    <div>
+                        <h2 id="shareTitle"><svg class="ico" data-icon="share" aria-hidden="true"></svg> Share this design</h2>
+                        <p class="guide-subtitle">Theme, fonts and layout travel in one link.</p>
+                    </div>
+                    <button class="close-button" type="button" data-close-share aria-label="Close share dialog">
+                        <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <div class="guide-body share-body">
+                    <p class="share-note">Anyone with the link can open a copy in the builder and remix it. Your workspace is not uploaded anywhere: the whole design lives in the link itself. Account keys, tokens and recent activity are removed automatically.</p>
+                    <label class="share-label" for="shareUrl">Design link</label>
+                    <div class="share-url-row">
+                        <input id="shareUrl" class="share-url" type="text" readonly spellcheck="false" aria-label="Shared design link">
+                        <button id="copyShareLink" class="action-button primary" type="button">
+                            <svg class="ico" data-icon="copy" aria-hidden="true"></svg> Copy link
+                        </button>
+                    </div>
+                    <p id="shareSizeNote" class="share-size-note"></p>
+                    <p class="share-note share-note-muted">Very large projects can exceed what a chat app accepts in a URL. In that case use <strong>Export › Export as JSON</strong> and send the file.</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="remixPanel" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="remixTitle" hidden>
+            <div class="guide-backdrop" data-close-remix></div>
+            <div class="guide-content remix-content">
+                <div class="guide-header">
+                    <div>
+                        <h2 id="remixTitle"><svg class="ico" data-icon="fork" aria-hidden="true"></svg> A shared design is ready</h2>
+                        <p class="guide-subtitle" id="remixMeta">Open it as your own copy.</p>
+                    </div>
+                    <button class="close-button" type="button" data-close-remix aria-label="Dismiss shared design">
+                        <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <div class="guide-body remix-body">
+                    <p class="share-note">This link carries someone else's theme and layout. Remixing makes a fresh copy in your workspace; the original stays untouched. Your current design is only replaced when you choose Remix.</p>
+                    <div class="remix-actions">
+                        <button id="remixDesignBtn" class="action-button primary" type="button">
+                            <svg class="ico" data-icon="fork" aria-hidden="true"></svg> Remix this design
+                        </button>
+                        <button id="keepDesignBtn" class="action-button" type="button" data-close-remix>Keep my design</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Guide Modal -->
+        <div id="guidePanel" class="guide-modal steps-box" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
+            <div class="guide-backdrop"></div>
+            <div class="guide-content">
+                <div class="guide-header">
+                    <div class="guide-heading">
+                        <h2 id="guideTitle"><svg class="ico" data-icon="bulb" aria-hidden="true"></svg> Welcome to JukaHub</h2>
+                        <p class="guide-subtitle">A drag-and-drop GUI builder for your TrimUI handheld.</p>
+                    </div>
+                    <button id="closeGuide" class="close-button" type="button" aria-label="Close guide">
+                        <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <div class="guide-body">
+                    <h3 class="guide-section-title">Quick start</h3>
+                    <div class="welcome-quick-starts">
+                        <button type="button" class="welcome-card welcome-card-demo" data-start="demo">
+                            <span class="welcome-card-title"><svg class="ico" data-icon="gamepad" aria-hidden="true"></svg> 60-second demo</span>
+                            <span class="welcome-card-desc">See the shell running now — arrow keys act as the D-pad, no handheld needed.</span>
+                        </button>
+                        <button type="button" class="welcome-card" data-start="blank">
+                            <span class="welcome-card-title"><svg class="ico" data-icon="file" aria-hidden="true"></svg> Start blank</span>
+                            <span class="welcome-card-desc">Build a fresh interface from scratch on this device.</span>
+                        </button>
+                        <button type="button" class="welcome-card" data-start="template">
+                            <span class="welcome-card-title"><svg class="ico" data-icon="layers" aria-hidden="true"></svg> Start from template</span>
+                            <span class="welcome-card-desc">Load a ready-made multi-scene project to remix.</span>
+                        </button>
+                        <button type="button" class="welcome-card" data-start="load">
+                            <span class="welcome-card-title"><svg class="ico" data-icon="upload" aria-hidden="true"></svg> Load config</span>
+                            <span class="welcome-card-desc">Import a <code>jukaconfig.json</code> or <code>jukaconfig.xml</code> you already have.</span>
+                        </button>
+                    </div>
+                    <h3 class="guide-section-title">How it works</h3>
+                    <ol>
+                        <li>On desktop: Drag elements from the left sidebar to the canvas
+                            <ul>
+                                <li>Double-click elements to edit</li>
+                                <li>Right-click + drag to resize images</li>
+                                <li>Drag elements to reposition</li>
+                            </ul>
+                        </li>
+                        <li>On mobile: Use the + button to add elements to the canvas
+                            <ul>
+                                <li>Tap elements to select and edit properties</li>
+                                <li>Use drag handles to reposition elements</li>
+                            </ul>
+                        </li>
+                        <li>Select elements to edit properties in the right sidebar</li>
+                        <li>Use the "Export" dropdown to download as <code>JSON</code> or <code>XML</code></li>
+                        <li>Combine with the JukaHub template from <a href="https://github.com/jukaLang/JukaHubV2/releases" target="_blank" rel="noopener noreferrer">GitHub releases</a></li>
+                    </ol>
+                    <h3 class="guide-section-title">Keyboard shortcuts</h3>
+                    <ul>
+                        <li><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Shift+Z</kbd> — Undo / Redo</li>
+                        <li><kbd>Delete</kbd> — Remove selected element</li>
+                        <li><kbd>Ctrl+D</kbd> — Duplicate selected element</li>
+                        <li><kbd>Ctrl+C</kbd> / <kbd>Ctrl+V</kbd> — Copy and paste an element (paste it into another scene too)</li>
+                        <li><kbd>Ctrl+S</kbd> — Export JSON</li>
+                        <li><kbd>Ctrl+P</kbd> or <kbd>Ctrl+Shift+P</kbd> — Toggle Preview Mode; <kbd>Esc</kbd> — Exit Preview</li>
+                        <li><kbd>Ctrl+Shift+K</kbd> — Check the design for problems</li>
+                        <li><kbd>Arrow keys</kbd> — Nudge the selected element (<kbd>Shift</kbd> moves 10 px)</li>
+                        <li>Right-click elements for a context menu</li>
+                    </ul>
+                    <p>Visit <a href="https://github.com/jukaLang/JukaHubV2/wiki" target="_blank" rel="noopener noreferrer">https://github.com/jukaLang/JukaHubV2/wiki</a> for more info</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="editor-frame">
+            <!-- Mobile panel toggles -->
+            <div class="mobile-toolbar" role="tablist" aria-label="Panels">
+                <button class="mobile-tab" data-target="left" type="button" role="tab" aria-controls="leftSidebar" aria-selected="false">Library</button>
+                <button class="mobile-tab active" data-target="canvas" type="button" role="tab" aria-controls="workspace" aria-selected="true">Canvas</button>
+                <button class="mobile-tab" data-target="right" type="button" role="tab" aria-controls="rightSidebar" aria-selected="false">Inspector</button>
+            </div>
+
+            <!-- Left Sidebar - Component Library -->
+            <aside id="leftSidebar" class="sidebar left-sidebar" aria-label="Component library">
+                <div class="panel-header">
+                    <h2><svg class="ico" data-icon="shapes" aria-hidden="true"></svg> Components</h2>
+                    <button id="leftSidebarToggle" class="panel-toggle" type="button" aria-label="Collapse library" aria-expanded="true" aria-controls="leftSidebarContent">
+                        <svg class="ico" data-icon="chevron-left" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <div id="leftSidebarContent" class="sidebar-content">
+                    <div class="search-box">
+                        <svg class="ico" data-icon="search" aria-hidden="true"></svg>
+                        <input type="search" id="componentSearch" placeholder="Filter components..." aria-label="Filter components">
+                    </div>
+                    <p id="componentSearchEmpty" class="component-search-empty" role="status" hidden>No components found. Try another search.</p>
+                    <div class="component-section">
+                        <h3 class="component-section-title">Basic</h3>
+                        <div class="elements-container">
+                            <div class="element" draggable="true" data-type="button" title="Button" role="button" tabindex="0" aria-label="Add Button to canvas">
+                                <svg class="ico" data-icon="button" aria-hidden="true"></svg> <span>Button</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="label" title="Label" role="button" tabindex="0" aria-label="Add Label to canvas">
+                                <svg class="ico" data-icon="type" aria-hidden="true"></svg> <span>Label</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="image" title="Image" role="button" tabindex="0" aria-label="Add Image to canvas">
+                                <svg class="ico" data-icon="image" aria-hidden="true"></svg> <span>Image</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="input" title="Input" role="button" tabindex="0" aria-label="Add Input to canvas">
+                                <svg class="ico" data-icon="edit" aria-hidden="true"></svg> <span>Input</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="menu-element" title="Menu" role="button" tabindex="0" aria-label="Add Menu to canvas">
+                                <svg class="ico" data-icon="menu-bar" aria-hidden="true"></svg> <span>Menu</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="component-section">
+                        <h3 class="component-section-title">Data</h3>
+                        <div class="elements-container">
+                            <div class="element" draggable="true" data-type="dynamiclist" title="Dynamic List" role="button" tabindex="0" aria-label="Add Dynamic List to canvas">
+                                <svg class="ico" data-icon="list" aria-hidden="true"></svg> <span>Dynamic List</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="textlog" title="Text Log" role="button" tabindex="0" aria-label="Add Text Log to canvas">
+                                <svg class="ico" data-icon="align-left" aria-hidden="true"></svg> <span>Text Log</span>
+                            </div>
+                            <div class="element" draggable="true" data-type="textbrowser" title="Text Browser" role="button" tabindex="0" aria-label="Add Text Browser to canvas">
+                                <svg class="ico" data-icon="globe" aria-hidden="true"></svg> <span>Text Browser</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="component-section">
+                        <h3 class="component-section-title">Advanced</h3>
+                        <div class="elements-container">
+                            <div class="element" draggable="true" data-type="searchresults" title="YouTube / Search Results" role="button" tabindex="0" aria-label="Add Search Results to canvas">
+                                <svg class="ico" data-icon="grid" aria-hidden="true"></svg> <span>Search Results</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="variables-panel">
+                    <div class="panel-header variables-header">
+                        <h2><svg class="ico" data-icon="code" aria-hidden="true"></svg> Variables</h2>
+                        <button id="addVariableButton" class="action-button small" type="button" aria-label="Add variable">
+                            <svg class="ico" data-icon="plus" aria-hidden="true"></svg>
+                        </button>
+                    </div>
+                    <div id="variablesList" class="variables-list" aria-live="polite">
+                        <!-- Variables will be added here -->
+                    </div>
+                    <div class="variables-empty">No variables yet. Click + to add one.</div>
+                </div>
+            </aside>
+
+            <!-- Main Canvas Area -->
+            <main id="workspace" class="canvas-area" tabindex="-1" aria-label="Canvas">
+                <div class="canvas-header">
+                    <div class="canvas-controls">
+                        <div class="scene-controls">
+                            <button class="action-button" type="button" data-click="addScene" aria-label="Add scene">
+                                <svg class="ico" data-icon="plus" aria-hidden="true"></svg> <span>Add Scene</span>
+                            </button>
+                            <select id="sceneSelector" aria-label="Current scene" data-change="changeScene"></select>
+                            <button class="action-button" type="button" data-click="renameScene" aria-label="Rename scene">
+                                <svg class="ico" data-icon="edit" aria-hidden="true"></svg>
+                            </button>
+                            <button class="action-button danger" type="button" data-click="deleteScene" aria-label="Delete scene">
+                                <svg class="ico" data-icon="trash" aria-hidden="true"></svg>
+                            </button>
+                            <button class="action-button" type="button" data-click="duplicateScene" aria-label="Duplicate scene">
+                                <svg class="ico" data-icon="copy" aria-hidden="true"></svg>
+                            </button>
+                        </div>
+                        <div class="file-controls">
+                            <button id="clearButton" class="action-button danger" type="button" aria-label="Clear all scenes, elements and variables" title="Clear all — removes every scene, element and variable; Undo restores the previous project">
+                                <svg class="ico" data-icon="broom" aria-hidden="true"></svg> <span>Clear All</span>
+                            </button>
+                            <div class="export-dropdown-wrapper">
+                                <button class="action-button primary" type="button" id="canvasExportBtn" aria-label="Export design" aria-haspopup="true" aria-expanded="false" aria-controls="canvasExportDropdown">
+                                    <svg class="ico" data-icon="download" aria-hidden="true"></svg> <span>Export</span>
+                                    <svg class="ico canvas-export-caret" data-icon="caret-down" aria-hidden="true"></svg>
+                                </button>
+                                <div class="export-dropdown" id="canvasExportDropdown">
+                                    <button type="button" data-click="exportConfig"><svg class="ico export-icon-json" data-icon="braces" aria-hidden="true"></svg> Export as JSON</button>
+                                    <button type="button" data-click="copyConfigJson"><svg class="ico export-icon-copy" data-icon="copy" aria-hidden="true"></svg> Copy JSON</button>
+                                    <button type="button" data-click="exportConfigXml"><svg class="ico export-icon-xml" data-icon="code" aria-hidden="true"></svg> Export as XML</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="scene-readout" aria-live="polite">
+                        <span id="sceneNameBadge">Scene 1</span>
+                    </div>
+                </div>
+                <div class="canvas-container" id="canvasWrapper">
+                    <div class="canvas-scaler" id="canvasScaler">
+                        <div class="canvas" id="canvas"></div>
+                        <div id="safeAreaOverlay" class="safe-area-overlay" aria-hidden="true" hidden></div>
+                        <div id="alignmentGuides" class="alignment-guides" aria-hidden="true" hidden>
+                            <div class="alignment-guide alignment-guide--vertical" hidden></div>
+                            <div class="alignment-guide alignment-guide--horizontal" hidden></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="workspace-status">
+                    <span class="status-device"><svg class="ico" data-icon="handheld" aria-hidden="true"></svg> <span id="canvasSizeReadout">1280 × 720</span></span>
+                    <div class="workspace-guides" role="group" aria-label="Canvas guides">
+                        <button id="snapGridBtn" class="zoom-button" type="button" aria-pressed="false" title="Snap dragged elements to an 8-pixel grid">Snap to grid</button>
+                        <button id="alignmentGuidesBtn" class="zoom-button" type="button" aria-pressed="false" title="Show alignment guides while dragging">Alignment guides</button>
+                        <button id="safeAreaBtn" class="zoom-button" type="button" aria-pressed="false" title="Show an advisory 32-pixel inset on the 1280 × 720 canvas; hidden for other sizes and in preview. Not a measured device specification.">Safe area</button>
+                    </div>
+                    <div class="zoom-controls" role="group" aria-label="Canvas zoom">
+                        <button id="zoomOutBtn" class="zoom-button" type="button" aria-label="Zoom out" title="Zoom out">
+                            <svg class="ico" data-icon="minus" aria-hidden="true"></svg>
+                        </button>
+                        <button id="zoomFitBtn" class="zoom-button zoom-fit" type="button" title="Fit the device to the window">
+                            <span id="zoomReadout" class="zoom-readout">100%</span>
+                            <svg class="ico" data-icon="expand" aria-hidden="true"></svg>
+                        </button>
+                        <button id="zoomInBtn" class="zoom-button" type="button" aria-label="Zoom in" title="Zoom in">
+                            <svg class="ico" data-icon="plus" aria-hidden="true"></svg>
+                        </button>
+                    </div>
+                </div>
+            </main>
+
+            <!-- Right Sidebar - Properties -->
+            <aside id="rightSidebar" class="sidebar right-sidebar" aria-label="Inspector">
+                <div class="panel-header">
+                    <h2><svg class="ico" data-icon="sliders" aria-hidden="true"></svg> Inspector</h2>
+                    <button id="rightSidebarToggle" class="panel-toggle" type="button" aria-label="Collapse inspector" aria-expanded="true" aria-controls="rightSidebarContent">
+                        <svg class="ico" data-icon="chevron-right" aria-hidden="true"></svg>
+                    </button>
+                </div>
+                <div id="rightSidebarContent" class="sidebar-content">
+                    <div class="properties-tabs" role="tablist" aria-label="Inspector tabs">
+                        <button class="properties-tab active" data-tab="element-properties" type="button" role="tab" aria-selected="true" aria-controls="elementPropertiesPanel">Element</button>
+                        <button class="properties-tab" data-tab="focus-properties" type="button" role="tab" aria-selected="false" aria-controls="focusPropertiesPanel">D-pad order</button>
+                        <button class="properties-tab" data-tab="app-properties" type="button" role="tab" aria-selected="false" aria-controls="appInfoPanel">App Info</button>
+                    </div>
+
+                    <!-- Element Properties -->
+                    <div id="elementPropertiesPanel" class="properties-panel" role="tabpanel" aria-label="Element properties">
+                        <div id="elementProperties" class="element-properties">
+                            <div class="no-selection" id="noSelection">
+                                <svg class="ico" data-icon="pointer" aria-hidden="true"></svg>
+                                <h3>Nothing selected</h3>
+                                <p>Select an element on the canvas to edit its properties.</p>
+                                <ul class="empty-hints">
+                                    <li>Add an element from the library.</li>
+                                    <li>Select it on the canvas to customize it.</li>
+                                </ul>
+                            </div>
+
+                            <div class="position-controls">
+                                <h3 class="element-section-title">Position &amp; size</h3>
+                                <div class="control-group">
+                                    <label for="datax"><svg class="ico" data-icon="arrows-h" aria-hidden="true"></svg> X</label>
+                                    <input type="number" id="datax" class="coordinate-input">
+                                </div>
+                                <div class="control-group">
+                                    <label for="datay"><svg class="ico" data-icon="arrows-v" aria-hidden="true"></svg> Y</label>
+                                    <input type="number" id="datay" class="coordinate-input">
+                                </div>
+                                <div class="control-group">
+                                    <label for="dataWidth"><svg class="ico" data-icon="arrows-h" aria-hidden="true"></svg> Width</label>
+                                    <input type="number" id="dataWidth" class="coordinate-input">
+                                </div>
+                                <div class="control-group">
+                                    <label for="dataHeight"><svg class="ico" data-icon="arrows-v" aria-hidden="true"></svg> Height</label>
+                                    <input type="number" id="dataHeight" class="coordinate-input">
+                                </div>
+                            </div>
+
+                            <div class="style-controls">
+                                <h3 class="element-section-title">Appearance</h3>
+                                <div class="control-group">
+                                    <label for="colorPicker"><svg class="ico" data-icon="palette" aria-hidden="true"></svg> Text Color</label>
+                                    <input type="color" id="colorPicker" class="color-picker" value="#000000">
+                                </div>
+                                <div class="control-group">
+                                    <label for="bgColorPicker"><svg class="ico" data-icon="fill" aria-hidden="true"></svg> BG Color</label>
+                                    <input type="color" id="bgColorPicker" class="bg-color-picker" value="#ffffff">
+                                </div>
+                                <div class="control-group">
+                                    <label for="fontSizePicker"><svg class="ico" data-icon="text-size" aria-hidden="true"></svg> Font Size</label>
+                                    <select id="fontSizePicker" class="font-size-picker">
+                                        <option value="title">Title</option>
+                                        <option value="big">Big</option>
+                                        <option value="medium">Medium</option>
+                                        <option value="small">Small</option>
+                                    </select>
+                                </div>
+                                <div class="control-group">
+                                    <label for="opacitySlider"><svg class="ico" data-icon="contrast" aria-hidden="true"></svg> Opacity</label>
+                                    <div class="range-row">
+                                        <input type="range" id="opacitySlider" min="0" max="100" value="100" class="opacity-slider">
+                                        <span id="opacityValue">100%</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="trigger-controls">
+                                <div class="control-group">
+                                    <label for="triggerSelector"><svg class="ico" data-icon="bolt" aria-hidden="true"></svg> Trigger</label>
+                                    <select id="triggerSelector" class="trigger-selector">
+                                        <option value="">None</option>
+                                        <option value="change_scene">Change Scene</option>
+                                        <option value="exit">Exit</option>
+                                        <option value="external_app">External App</option>
+                                        <option value="set_variable">Set Variable</option>
+                                        <option value="youtube_search">YouTube Search</option>
+                                        <option value="youtube_smart">YouTube Search (smart)</option>
+                                        <option value="youtube_play">YouTube Play (focused)</option>
+                                        <option value="youtube_trending">YouTube Trending</option>
+                                        <option value="play_focused">Play Focused Video</option>
+                                        <option value="play_video">Play Video</option>
+                                        <option value="play_image">Play Image</option>
+                                        <option value="play_video_from_var">Play Video From Variable</option>
+                                        <option value="fe_list">File Explorer: List</option>
+                                        <option value="fe_up">File Explorer: Up</option>
+                                        <option value="custom_link">Custom Link</option>
+                                        <option value="ip_stream">IP Stream</option>
+                                        <option value="iptv_load">Live TV: Load</option>
+                                        <option value="podcast_load">Podcasts: Load</option>
+                                        <option value="tick">Tickers: Refresh</option>
+                                        <option value="add_ticker">Tickers: Add Symbol</option>
+                                        <option value="clear_tickers">Tickers: Clear Custom</option>
+                                        <option value="netspeed_run">Net Speed: Run</option>
+                                        <option value="benchmark_run">Benchmark: Run</option>
+                                        <option value="terminal_run">Terminal: Run</option>
+                                        <option value="cron_load">Cron: Load</option>
+                                        <option value="cron_startup">Cron: Startup Items</option>
+                                        <option value="hw_load">Hardware: Refresh</option>
+                                        <option value="log_export">Log: Export</option>
+                                        <option value="log_clear">Log: Clear</option>
+                                        <option value="save_config">Save Config</option>
+                                        <option value="textbrowser_refresh">Text Browser: Refresh</option>
+                                        <option value="textbrowser_system">Text Browser: System Info</option>
+                                        <option value="textbrowser_zeroconf">Text Browser: Zeroconf</option>
+                                        <option value="textbrowser_processes">Text Browser: Processes</option>
+                                        <option value="textbrowser_network">Text Browser: Network</option>
+                                        <option value="textbrowser_temps">Text Browser: Temperatures</option>
+                                        <option value="textbrowser_services">Text Browser: Services</option>
+                                        <option value="textbrowser_files">Text Browser: Files</option>
+                                        <option value="textbrowser_json">Text Browser: JSON</option>
+                                        <option value="textbrowser_copy">Text Browser: Copy</option>
+                                        <option value="textbrowser_clear">Text Browser: Clear</option>
+                                        <option value="cache_clear">System: Clear Cache</option>
+                                    </select>
+                                </div>
+
+                                <div id="triggerOptions">
+                                    <label class="trigger-option-label" data-trigger-field="sceneChangeSelector" for="sceneChangeSelector">Target scene</label>
+                                    <select id="sceneChangeSelector" data-trigger-field="sceneChangeSelector" class="scene-change-selector" aria-label="Target scene"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="externalAppPath" for="externalAppPath">App path</label>
+                                    <input type="text" id="externalAppPath" data-trigger-field="externalAppPath" aria-label="External app path" class="external-app-path" placeholder="App path">
+
+                                    <label class="trigger-option-label" data-trigger-field="externalAppReturnVar" for="externalAppReturnVar">Return variable</label>
+                                    <input type="text" id="externalAppReturnVar" data-trigger-field="externalAppReturnVar" aria-label="Variable that receives the return value" class="external-app-return-var" placeholder="Return variable">
+
+                                    <label class="trigger-option-label" data-trigger-field="variableChangeSelector" for="variableChangeSelector">Variable to change</label>
+                                    <select id="variableChangeSelector" data-trigger-field="variableChangeSelector" aria-label="Variable to change" class="variable-change-selector"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="variableChangeValue" for="variableChangeValue">New value</label>
+                                    <input type="text" id="variableChangeValue" data-trigger-field="variableChangeValue" aria-label="New value for the variable" class="variable-change-value" placeholder="New value">
+
+                                    <label class="trigger-option-label" data-trigger-field="mediaVariableSelector" for="mediaVariableSelector">Media variable</label>
+                                    <select id="mediaVariableSelector" data-trigger-field="mediaVariableSelector" aria-label="Variable holding the media to play" class="media-variable-selector"></select>
+
+                                    <label class="trigger-option-label" data-trigger-field="ytSearchCommand" for="ytSearchCommand">Search command</label>
+                                    <input type="text" id="ytSearchCommand" data-trigger-field="ytSearchCommand" aria-label="yt-dlp search command" class="yt-search-command" placeholder="yt-dlp command (use $search_query)">
+
+                                    <label class="trigger-option-label" data-trigger-field="ytSearchResultVar" for="ytSearchResultVar">Result variable</label>
+                                    <input type="text" id="ytSearchResultVar" data-trigger-field="ytSearchResultVar" aria-label="Variable that receives the search results" class="yt-search-result-var" placeholder="Result variable (e.g. search_results)">
+
+                                    <label class="trigger-option-label" data-trigger-field="playFromVarSelector" for="playFromVarSelector">Media variable</label>
+                                    <select id="playFromVarSelector" data-trigger-field="playFromVarSelector" aria-label="Variable to play from" class="play-from-var-selector"></select>
+                                </div>
+                            </div>
+
+                            <div class="searchresults-properties" style="display: none;">
+                                <div class="control-group">
+                                    <label for="resultsVariable"><svg class="ico" data-icon="code" aria-hidden="true"></svg> Results Variable</label>
+                                    <input type="text" id="resultsVariable" class="results-variable-input" placeholder="search_results">
+                                </div>
+                                <div class="control-group">
+                                    <label for="gridColumns"><svg class="ico" data-icon="columns" aria-hidden="true"></svg> Columns</label>
+                                    <input type="number" id="gridColumns" class="grid-columns-input" min="1" max="8" placeholder="2">
+                                </div>
+                                <div class="control-group">
+                                    <label for="gridRows"><svg class="ico" data-icon="rows" aria-hidden="true"></svg> Rows</label>
+                                    <input type="number" id="gridRows" class="grid-rows-input" min="1" max="12" placeholder="6">
+                                </div>
+                            </div>
+
+                            <div class="dynamic-list-properties" style="display: none;">
+                                <div class="control-group">
+                                    <label for="dynamicVariable"><svg class="ico" data-icon="code" aria-hidden="true"></svg> Variable</label>
+                                    <select id="dynamicVariable" class="dynamic-variable-selector"></select>
+                                </div>
+                                <div class="control-group">
+                                    <label for="dynamicCommand"><svg class="ico" data-icon="terminal" aria-hidden="true"></svg> Command Path</label>
+                                    <input type="text" id="dynamicCommand" class="dynamic-command-input" placeholder="Path to executable">
+                                </div>
+                            </div>
+
+                            <div class="textbrowser-properties" style="display: none;">
+                                <div class="control-group">
+                                    <label for="textBrowserVariable"><svg class="ico" data-icon="code" aria-hidden="true"></svg> Output Variable</label>
+                                    <select id="textBrowserVariable" class="dynamic-variable-selector"></select>
+                                    <small class="field-help">Variable that stores the loaded text so other elements can show it.</small>
+                                </div>
+                                <div class="control-group">
+                                    <label for="textBrowserSource"><svg class="ico" data-icon="globe" aria-hidden="true"></svg> Data Source</label>
+                                    <select id="textBrowserSource" class="textbrowser-source-selector">
+                                        <option value="system">System Info (gopsutil)</option>
+                                        <option value="zeroconf">Zeroconf / mDNS</option>
+                                        <option value="json">JSON (gjson)</option>
+                                        <option value="web">Web Page (readable text)</option>
+                                    </select>
+                                    <div class="source-preview">
+                                        <span class="source-badge system" id="sourceBadgeSystem">System</span>
+                                        <span class="source-badge zeroconf" id="sourceBadgeZeroconf">Zeroconf</span>
+                                        <span class="source-badge json" id="sourceBadgeJson">JSON</span>
+                                        <span class="source-badge web" id="sourceBadgeWeb">Web</span>
+                                    </div>
+                                    <small class="field-help">Where the text browser reads its content from. System and Zeroconf are local; JSON parses a path from the output; Web fetches a readable page.</small>
+                                </div>
+                                <div class="control-group" id="textBrowserJsonPathGroup" style="display: none;">
+                                    <label for="textBrowserJsonPath"><svg class="ico" data-icon="diagram" aria-hidden="true"></svg> JSON Path (gjson)</label>
+                                    <input type="text" id="textBrowserJsonPath" class="textbrowser-json-path" placeholder="e.g. .data.items or $.path">
+                                    <small class="help-text">Use gjson syntax: .key, .array[0], or $.path. Only used when the source is JSON.</small>
+                                </div>
+                                <div class="control-group">
+                                    <label class="toggle-label">
+                                        <input type="checkbox" id="textBrowserAutoRefresh" class="toggle-input">
+                                        <span class="toggle-slider"></span>
+                                        <span>Auto-refresh (5s)</span>
+                                    </label>
+                                </div>
+                                <div class="control-group">
+                                    <small class="help-text">
+                                        <svg class="ico" data-icon="keyboard" aria-hidden="true"></svg> Runtime shortcuts: ↑↓ scroll • PgUp/PgDn page • Home/End jump • Shoulders page scroll
+                                    </small>
+                                </div>
+                            </div>
+
+                            <div class="input-properties" style="display: none;">
+                                <div class="control-group">
+                                    <label for="inputVariable"><svg class="ico" data-icon="code" aria-hidden="true"></svg> Variable (config key for typed text)</label>
+                                    <input type="text" id="inputVariable" class="input-variable-input" placeholder="e.g. terminal_cmd">
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+
+                    <!-- D-pad order -->
+                    <div id="focusPropertiesPanel" class="properties-panel" role="tabpanel" aria-label="D-pad order">
+                        <section class="inspector-section" aria-labelledby="focusOrderTitle">
+                            <h3 class="inspector-section-title" id="focusOrderTitle">D-pad order</h3>
+                            <p>The order the player visits this scene's buttons in. Use Up and Down to move an element.</p>
+                            <ol id="focusOrderList" class="focus-order-list"></ol>
+                        </section>
+                    </div>
+
+                    <!-- App Properties -->
+                    <div id="appInfoPanel" class="properties-panel active" role="tabpanel" aria-label="App info">
+                        <div class="input-container">
+                            <section class="inspector-section" aria-labelledby="sectionGeneral">
+                                <h3 class="inspector-section-title" id="sectionGeneral">General</h3>
+                                <div class="input-group">
+                                    <label for="title"><svg class="ico" data-icon="heading" aria-hidden="true"></svg> Title</label>
+                                    <input type="text" id="title" placeholder="App Title">
+                                </div>
+                                <div class="input-group">
+                                    <label for="author"><svg class="ico" data-icon="user" aria-hidden="true"></svg> Author</label>
+                                    <input type="text" id="author" placeholder="Your Name">
+                                </div>
+                                <div class="input-group">
+                                    <label for="description"><svg class="ico" data-icon="align-left" aria-hidden="true"></svg> Description</label>
+                                    <input type="text" id="description" placeholder="App description">
+                                </div>
+                                <div class="input-group">
+                                    <label for="canvasSize"><svg class="ico" data-icon="handheld" aria-hidden="true"></svg> Device</label>
+                                    <select id="canvasSize">
+                                        <option value="1280x720">TSP (1280 &times; 720)</option>
+                                        <option value="1024x768">Brick (1024 &times; 768)</option>
+                                        <option value="custom">Custom</option>
+                                    </select>
+                                    <small class="field-help">The canvas resolution JukaHub exports. Device presets match common TrimUI screen sizes; custom is for other targets.</small>
+                                </div>
+                                <div id="customSizeFields" class="custom-size-fields" style="display:none">
+                                    <div class="custom-size-row">
+                                        <label for="customWidth" class="custom-size-label">Width (px)</label>
+                                        <input type="number" id="customWidth" class="custom-size-input" placeholder="1280" min="1">
+                                    </div>
+                                    <span class="custom-size-x" aria-hidden="true">&times;</span>
+                                    <div class="custom-size-row">
+                                        <label for="customHeight" class="custom-size-label">Height (px)</label>
+                                        <input type="number" id="customHeight" class="custom-size-input" placeholder="720" min="1">
+                                    </div>
+                                </div>
+                                <div class="input-group">
+                                    <label for="backgroundPathInput"><svg class="ico" data-icon="image" aria-hidden="true"></svg> Background Image Path</label>
+                                    <input type="text" id="backgroundPathInput" placeholder="background.jpg">
+                                </div>
+                                <input type="file" id="backgroundFile" accept="image/*" class="sr-only" aria-label="Background image file">
+                            </section>
+
+                            <section class="inspector-section" aria-labelledby="sectionDisplay">
+                                <h3 class="inspector-section-title" id="sectionDisplay">Display</h3>
+                                <div class="font-size-controls">
+                                    <h4 class="inspector-subtitle"><svg class="ico" data-icon="text-size" aria-hidden="true"></svg> Font sizes</h4>
+                                    <div class="size-inputs">
+                                        <div class="size-group">
+                                            <label for="titleSize">Title</label>
+                                            <input type="number" id="titleSize" value="48" min="10">
+                                            <span class="size-units">px</span>
+                                        </div>
+                                        <div class="size-group">
+                                            <label for="bigSize">Big</label>
+                                            <input type="number" id="bigSize" value="36" min="10">
+                                            <span class="size-units">px</span>
+                                        </div>
+                                        <div class="size-group">
+                                            <label for="mediumSize">Medium</label>
+                                            <input type="number" id="mediumSize" value="24" min="10">
+                                            <span class="size-units">px</span>
+                                        </div>
+                                        <div class="size-group">
+                                            <label for="smallSize">Small</label>
+                                            <input type="number" id="smallSize" value="18" min="10">
+                                            <span class="size-units">px</span>
+                                        </div>
+                                    </div>
+                                    <small class="field-help">Font roles map to the player's font system. Title is for the app name, Big for card headers, Medium for body text, Small for captions.</small>
+                                </div>
+                                <div class="theme-controls">
+                                    <h4 class="inspector-subtitle"><svg class="ico" data-icon="palette" aria-hidden="true"></svg> Theme &amp; colors</h4>
+                                    <div class="size-inputs">
+                                        <div class="size-group">
+                                            <label for="buttonColorPicker">Button Color</label>
+                                            <input type="color" id="buttonColorPicker" value="#3498db">
+                                        </div>
+                                        <div class="size-group">
+                                            <label for="labelColorPicker">Label Color</label>
+                                            <input type="color" id="labelColorPicker" value="#ffffff">
+                                        </div>
+                                    </div>
+                                    <small class="field-help">These colors are exported into the app theme. Button Color is used by pressable elements; Label Color is used by text labels on colored backgrounds.</small>
+                                </div>
+                            </section>
+
+                            <section class="inspector-section" aria-labelledby="sectionPaths">
+                                <h3 class="inspector-section-title" id="sectionPaths">Paths</h3>
+                                <div class="input-group">
+                                    <label for="toolsPath"><svg class="ico" data-icon="folder" aria-hidden="true"></svg> Tools Path</label>
+                                    <input type="text" id="toolsPath" placeholder="./required" value="./required">
+                                </div>
+                                <small class="field-help">Folder where JukaHub looks for external tools such as terminal commands and media helpers. Leave as <code>./required</code> unless you moved the tools bundle.</small>
+                                <div class="size-inputs">
+                                    <div class="size-group">
+                                        <label for="screenWidthInput">Screen W</label>
+                                        <input type="number" id="screenWidthInput" value="1280" min="1">
+                                    </div>
+                                    <div class="size-group">
+                                        <label for="screenHeightInput">Screen H</label>
+                                        <input type="number" id="screenHeightInput" value="720" min="1">
+                                    </div>
+                                </div>
+                                <div class="input-group">
+                                    <label for="fileExplorerRoot"><svg class="ico" data-icon="disk" aria-hidden="true"></svg> File Explorer Root</label>
+                                    <input type="text" id="fileExplorerRoot" placeholder="/mnt">
+                                </div>
+                                <div class="size-inputs">
+                                    <div class="size-group">
+                                        <label for="weatherUnit">Weather Units</label>
+                                        <select id="weatherUnit">
+                                            <option value="">Auto</option>
+                                            <option value="C">°C</option>
+                                            <option value="F">°F</option>
+                                        </select>
+                                    </div>
+                                    <div class="size-group">
+                                        <label class="checkbox-label"><input type="checkbox" id="fullscreenToggle"> Fullscreen</label>
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="inspector-section" aria-labelledby="sectionFonts">
+                                <h3 class="inspector-section-title" id="sectionFonts">Font files</h3>
+                                <small class="field-help">Paths relative to the app folder. Leave blank to use the device default. Used at runtime, not by the builder.</small>
+                                <div class="size-inputs">
+                                    <div class="size-group">
+                                        <label for="titleFontFile">Title</label>
+                                        <input type="text" id="titleFontFile" class="font-file-input" placeholder="Inter-Regular.ttf">
+                                    </div>
+                                    <div class="size-group">
+                                        <label for="bigFontFile">Big</label>
+                                        <input type="text" id="bigFontFile" class="font-file-input" placeholder="Inter-Regular.ttf">
+                                    </div>
+                                    <div class="size-group">
+                                        <label for="mediumFontFile">Medium</label>
+                                        <input type="text" id="mediumFontFile" class="font-file-input" placeholder="Inter-Regular.ttf">
+                                    </div>
+                                    <div class="size-group">
+                                        <label for="smallFontFile">Small</label>
+                                        <input type="text" id="smallFontFile" class="font-file-input" placeholder="Inter-Regular.ttf">
+                                    </div>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+        </div>
+
+        <footer class="app-footer">
+            <p>Need help? Join us on <a href="https://discord.gg/R9qgJjh5jG" target="_blank" rel="noopener noreferrer"><svg class="ico" data-icon="chat" aria-hidden="true"></svg> Discord</a>.
+            Want to contribute? Visit our <a href="https://github.com/jukaLang/JukaHubV2" target="_blank" rel="noopener noreferrer"><svg class="ico" data-icon="fork" aria-hidden="true"></svg> GitHub</a></p>
+        </footer>
+    </div>
+
+    <div id="aiPanel" class="ai-panel" role="dialog" aria-label="AI assistant" aria-hidden="true" hidden>
+        <div class="panel-header ai-panel-header">
+            <h2><svg class="ico" data-icon="wand" aria-hidden="true"></svg> AI Assistant</h2>
+            <button id="aiPanelToggle" class="panel-toggle" type="button" aria-label="Close AI assistant" title="Close AI assistant">
+                <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+            </button>
+        </div>
+
+        <details class="ai-settings">
+            <summary><svg class="ico" data-icon="sliders" aria-hidden="true"></svg> Settings</summary>
+            <div class="ai-settings-body">
+                <div class="ai-provider-row">
+                    <label for="aiProvider">Provider</label>
+                    <select id="aiProvider" class="ai-select">
+                        <option value="free">Offline suggestion (no key, keyword mode)</option>
+                        <option value="chrome">On-device AI (Chrome Gemini Nano, no key)</option>
+                        <option value="openrouter">OpenRouter (API key)</option>
+                        <option value="openai">OpenAI (API key)</option>
+                        <option value="anthropic">Anthropic (API key)</option>
+                    </select>
+                </div>
+
+                <div id="aiKeyRow" class="ai-key-row" style="display:none">
+                    <label for="aiApiKey">API key <span class="ai-hint">(this page only; cleared on reload)</span></label>
+                    <div class="ai-key-input-row">
+                        <input type="password" id="aiApiKey" class="ai-input" placeholder="Paste your API key" autocomplete="off" autocapitalize="off" spellcheck="false">
+                        <button id="aiKeyClearBtn" class="action-button small" type="button" title="Clear API key" aria-label="Clear API key"><svg class="ico" data-icon="close" aria-hidden="true"></svg></button>
+                    </div>
+                </div>
+
+                <div id="aiModelStatusRow" class="ai-model-status-row" style="display:none">
+                    <span id="aiModelStatus" class="ai-model-status" role="status" aria-live="polite"></span>
+                </div>
+
+                <div class="ai-voice-row">
+                    <button id="aiMicBtn" class="action-button small" type="button" title="Start voice input">
+                        <svg class="ico" data-icon="mic" aria-hidden="true"></svg> <span>Voice</span>
+                    </button>
+                    <label class="ai-toggle-label" title="Enable or disable voice input">
+                        <input type="checkbox" id="aiVoiceToggle">
+                        <span>Enable</span>
+                    </label>
+                    <label class="ai-toggle-label ai-voice-hint" title="Auto-run suggest after voice input">
+                        <input type="checkbox" id="aiVoiceAutoRun">
+                        <span>Auto-run</span>
+                    </label>
+                </div>
+            </div>
+        </details>
+
+        <div id="aiPanelContent" class="ai-content">
+            <div id="aiOutput" class="ai-transcript" role="log" aria-live="polite"></div>
+            <div class="ai-status" id="aiStatus" role="status" aria-live="polite"></div>
+            <div class="ai-composer">
+                <label class="sr-only" for="aiPrompt">Ask the assistant</label>
+                <textarea id="aiPrompt" class="ai-textarea" rows="2" placeholder="Ask the assistant… e.g. Add a Media tile and a search bar at the top"></textarea>
+                <div class="ai-actions">
+                    <button id="aiSuggestBtn" class="action-button primary" type="button">
+                        <svg class="ico" data-icon="wand" aria-hidden="true"></svg> Suggest
+                    </button>
+                    <button id="aiGenerateBtn" class="action-button primary" type="button">
+                        <svg class="ico" data-icon="file-code" aria-hidden="true"></svg> Generate
+                    </button>
+                    <button id="aiCopyBtn" class="action-button small" type="button" title="Copy the last reply" aria-label="Copy the last reply"><svg class="ico" data-icon="copy" aria-hidden="true"></svg></button>
+                    <button id="aiApplyBtn" class="action-button small primary" type="button" title="Apply the last suggestion" aria-label="Apply the last suggestion"><svg class="ico" data-icon="click" aria-hidden="true"></svg></button>
+                    <button id="aiClearBtn" class="action-button small" type="button" title="Clear the conversation" aria-label="Clear the conversation"><svg class="ico" data-icon="eraser" aria-hidden="true"></svg></button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Element Context Menu -->
+    <div id="contextMenu" class="context-menu" style="display:none">
+        <button type="button" data-action="duplicate"><svg class="ico" data-icon="copy" aria-hidden="true"></svg> Duplicate</button>
+        <button type="button" data-action="delete"><svg class="ico" data-icon="trash" aria-hidden="true"></svg> Delete</button>
+        <div class="context-menu-sep" aria-hidden="true"></div>
+        <button type="button" data-action="bring-front"><svg class="ico" data-icon="arrow-up" aria-hidden="true"></svg> Bring to Front</button>
+        <button type="button" data-action="send-back"><svg class="ico" data-icon="arrow-down" aria-hidden="true"></svg> Send to Back</button>
+        <div class="context-menu-sep" aria-hidden="true"></div>
+        <button type="button" data-action="edit-text"><svg class="ico" data-icon="pen" aria-hidden="true"></svg> Edit Text</button>
+    </div>
+
+    <!-- Live builder: push this design to a running JukaHub over Wi-Fi. -->
+    <div id="devicePanel" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="deviceTitle" hidden>
+        <div class="guide-backdrop" data-close-device></div>
+        <div class="guide-content device-content">
+            <div class="guide-header">
+                <div>
+                    <h2 id="deviceTitle"><svg class="ico" data-icon="wifi" aria-hidden="true"></svg> Live builder</h2>
+                    <p class="guide-subtitle">Push this design straight to the handheld. No SD card, no copying files.</p>
+                </div>
+                <button class="close-button" type="button" data-close-device aria-label="Close live builder">
+                    <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                </button>
+            </div>
+            <div class="guide-body device-body">
+                <div class="device-state" id="deviceState" data-state="offline" role="status" aria-live="polite">
+                    <span class="device-dot" aria-hidden="true"></span>
+                    <span id="deviceStateText">Not connected</span>
+                </div>
+
+                <div class="device-field">
+                    <label for="deviceUrl">Device address</label>
+                    <input id="deviceUrl" class="share-url" type="text" inputmode="url" spellcheck="false" autocomplete="off" placeholder="192.168.1.50:8422" aria-describedby="deviceUrlHelp">
+                    <p class="field-help" id="deviceUrlHelp">Turn on Live Builder on the handheld, in Settings under Network; the address is shown there. Default port 8422.</p>
+                </div>
+
+                <div class="device-field">
+                    <label for="deviceCode">Pairing code</label>
+                    <input id="deviceCode" class="share-url device-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" spellcheck="false" placeholder="6-digit code" aria-describedby="deviceCodeHelp">
+                    <p class="field-help" id="deviceCodeHelp">Six digits shown under Live Builder on the device, and nowhere else. Stored only in this browser.</p>
+                </div>
+
+                <label class="device-auto">
+                    <input type="checkbox" id="deviceAutoPush">
+                    <span>Push automatically after each edit</span>
+                </label>
+
+                <div class="device-actions">
+                    <button id="deviceConnectBtn" class="action-button" type="button"><svg class="ico" data-icon="plug" aria-hidden="true"></svg> Connect</button>
+                    <button id="devicePullBtn" class="action-button" type="button" disabled><svg class="ico" data-icon="cloud-down" aria-hidden="true"></svg> Pull from device</button>
+                    <button id="devicePushBtn" class="action-button primary" type="button" disabled><svg class="ico" data-icon="cloud-up" aria-hidden="true"></svg> Push to device</button>
+                </div>
+
+                <p class="device-meta" id="deviceMeta">Tip: keep this page open while you design. Pushes are validated on the device and reload in place.</p>
+                <p class="device-warning" id="deviceWarning" hidden></p>
+            </div>
+            <div class="device-footer">
+                <button id="devicePageBtn" class="action-button small" type="button" disabled><svg class="ico" data-icon="external" aria-hidden="true"></svg> Open device page</button>
+                <button class="action-button primary" type="button" data-close-device>Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Community layout gallery: fork a design or apply it to the connected device. -->
+    <div id="galleryPanel" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="galleryTitle" hidden>
+        <div class="guide-backdrop" data-close-gallery></div>
+        <div class="guide-content gallery-content">
+            <div class="guide-header">
+                <div>
+                    <h2 id="galleryTitle"><svg class="ico" data-icon="grid" aria-hidden="true"></svg> Community layouts</h2>
+                    <p class="guide-subtitle">Fork one into the editor, or apply it to the handheld in one click.</p>
+                </div>
+                <button class="close-button" type="button" data-close-gallery aria-label="Close layout gallery">
+                    <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                </button>
+            </div>
+            <div class="gallery-toolbar">
+                <div class="search-box gallery-search">
+                    <svg class="ico" data-icon="search" aria-hidden="true"></svg>
+                    <input type="search" id="gallerySearch" placeholder="Search layouts" aria-label="Search community layouts">
+                </div>
+                <div class="gallery-tags" id="galleryTags" role="group" aria-label="Filter by category"></div>
+            </div>
+            <div class="guide-body gallery-body">
+                <p id="galleryStatus" class="gallery-status" role="status" aria-live="polite">Loading layouts…</p>
+                <div id="galleryGrid" class="gallery-grid"></div>
+            </div>
+            <div class="gallery-footer">
+                <p class="gallery-note">Every layout is a normal jukaconfig.json — fork it, edit it, push it. Export yours and <a href="https://github.com/jukaLang/JukaHubV2" target="_blank" rel="noopener noreferrer">open a pull request</a> to be featured.</p>
+                <button class="action-button primary" type="button" data-close-gallery>Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Design check: config problems the player would hit on the handheld -->
+    <div id="validatePanel" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="validateTitle" hidden>
+        <div class="guide-backdrop" data-close-validate></div>
+        <div class="guide-content validate-content">
+            <div class="guide-header">
+                <div>
+                    <h2 id="validateTitle"><svg class="ico" data-icon="check-circle" aria-hidden="true"></svg> Check design</h2>
+                    <p class="guide-subtitle" id="validateSummary">Checks the same fields the player reads on the handheld.</p>
+                </div>
+                <button class="close-button" type="button" data-close-validate aria-label="Close design check">
+                    <svg class="ico" data-icon="close" aria-hidden="true"></svg>
+                </button>
+            </div>
+            <div class="guide-body validate-body">
+                <ul id="validateList" class="validate-list"></ul>
+                <p id="validateEmpty" class="validate-empty" hidden><svg class="ico" data-icon="check-circle" aria-hidden="true"></svg> No problems found — this design will load on the device.</p>
+            </div>
+            <div class="validate-actions">
+                <button id="validateRecheck" class="action-button" type="button"><svg class="ico" data-icon="refresh" aria-hidden="true"></svg> Re-check</button>
+                <button id="validateExportAnyway" class="action-button danger" type="button" hidden>Export anyway</button>
+                <button class="action-button primary" type="button" data-close-validate>Done</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ask / confirm dialog: the in-app replacement for window.prompt and
+         window.confirm (variable name and value, clear project, delete scene).
+         Same modal pattern as the panels above: labelled, focus-trapped, Escape
+         cancels, and closing returns focus to whatever opened it. -->
+    <div id="askDialog" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="askTitle" aria-describedby="askMessage" hidden>
+        <div class="guide-backdrop" data-close-ask></div>
+        <form id="askForm" class="guide-content ask-content" novalidate>
+            <div class="guide-header">
+                <div>
+                    <h2 id="askTitle">Enter a value</h2>
+                    <p class="guide-subtitle" id="askMessage" hidden></p>
+                </div>
+            </div>
+            <div class="guide-body ask-body">
+                <div class="ask-field" id="askFieldRow">
+                    <label for="askInput" id="askLabel">Value</label>
+                    <input id="askInput" class="share-url ask-input" type="text" autocomplete="off" spellcheck="false">
+                    <p class="field-help" id="askError" role="alert" hidden></p>
+                </div>
+            </div>
+            <div class="validate-actions">
+                <button type="button" class="action-button" data-close-ask id="askCancel">Cancel</button>
+                <button type="submit" class="action-button primary" id="askConfirm">Save</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Preview chrome: stays visible while the editor chrome is hidden -->
+    <div id="previewBar" class="preview-bar" role="toolbar" aria-label="Preview controls" hidden>
+        <div class="preview-bar-info">
+            <span class="preview-chip" id="previewDevice">1280 × 720</span>
+            <span class="preview-chip preview-hint" title="A · select · B · Backspace · Start/Select+Shift arrows: scene">
+                <svg class="ico" data-icon="gamepad" aria-hidden="true"></svg> D-pad: arrows · A: Enter · B: Backspace
+            </span>
+            <span id="previewSceneLabel" class="preview-scene-label" aria-live="polite">Scene 1</span>
+            <span id="previewScale" class="preview-scale">100%</span>
+        </div>
+        <div class="preview-bar-actions">
+            <button id="previewPrev" class="action-button small" type="button" aria-label="Previous scene">
+                <svg class="ico" data-icon="chevron-left" aria-hidden="true"></svg>
+            </button>
+            <button id="previewNext" class="action-button small" type="button" aria-label="Next scene">
+                <svg class="ico" data-icon="chevron-right" aria-hidden="true"></svg>
+            </button>
+            <span class="preview-hint" title="Hold Esc, or click the eye icon in the corner, to exit preview">
+                <svg class="ico" data-icon="keyboard" aria-hidden="true"></svg> Esc to leave
+            </span>
+            <button id="previewExit" class="action-button small primary" type="button">
+                <svg class="ico" data-icon="close" aria-hidden="true"></svg> Back to editor
+            </button>
+        </div>
+    </div>
+
+    <!-- Preview Mode Toggle -->
+    <button id="previewToggle" class="preview-toggle" type="button" title="Preview Mode (Ctrl+Shift+P)" aria-label="Preview" aria-pressed="false">
+        <svg class="ico" data-icon="eye" aria-hidden="true"></svg><span>Preview</span>
+    </button>
+
+    <link rel="manifest" href="manifest.webmanifest">
+    <script src="builder-icons.js"></script>
+    <script src="gallery/layouts.js"></script>
+    <script src="web/builder/main.js" type="module"></script>
+    <script src="script.js"></script>
+    <script src="web/builder/core.js" nomodule></script>
+    <script src="web/builder/history.js" nomodule></script>
+    <script src="web/builder/canvas.js" nomodule></script>
+    <script src="web/builder/events.js" nomodule></script>
+    <script src="web/builder/scenes.js" nomodule></script>
+    <script src="web/builder/elements.js" nomodule></script>
+    <script src="web/builder/inspector.js" nomodule></script>
+    <script src="web/builder/io.js" nomodule></script>
+    <script src="web/builder/validation.js" nomodule></script>
+    <script src="web/builder/exporting.js" nomodule></script>
+    <script src="web/builder/sharing.js" nomodule></script>
+    <script src="web/builder/loading.js" nomodule></script>
+    <script src="web/builder/settings.js" nomodule></script>
+    <script src="web/builder/widgets.js" nomodule></script>
+    <script src="web/builder/ai.js" nomodule></script>
+    <script src="web/builder/ai-prompts.js" nomodule></script>
+    <script src="web/builder/actions.js" nomodule></script>
+    <script src="builder-device.js" nomodule></script>
+    <script src="builder-gallery.js" nomodule></script>
+</body>
+</html>

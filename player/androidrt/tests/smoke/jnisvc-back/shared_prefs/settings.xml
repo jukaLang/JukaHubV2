@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="player">Zoë &amp; &lt;Co&gt;</string>
+    <int name="volume" value="7" />
+    <long name="plays" value="1234567890123" />
+    <float name="speed" value="1.5" />
+    <boolean name="sound" value="false" />
+    <set name="tags">
+        <string>alpha</string>
+        <string>beta</string>
+    </set>
+    <string name="applied">A</string>
+    <string name="committed">B</string>
+    <string name="persist">yes</string>
+</map>

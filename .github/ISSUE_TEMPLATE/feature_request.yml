@@ -1,0 +1,65 @@
+name: Feature request
+description: Suggest a capability JukaHub does not have yet.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [engineering backlog](https://github.com/jukaLang/JukaHubV2/blob/main/player/MODERNIZATION.md)
+        first: it lists what is planned, the ideas parking lot, and what
+        deliberately cannot work on this hardware (an in-game OSD, a generic
+        Wi-Fi link cable for standalone emulators). A request against a
+        documented gap is still welcome — say which gap you are closing.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the situation where JukaHub gets in your way, not the solution yet.
+      placeholder: "When I ..., I have to ..., which means ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should happen instead?
+      description: The behaviour you would like. Buttons, screens and defaults are useful if you have them in mind.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app does it touch?
+      description: Pick the closest scene or subsystem.
+      options:
+        - Home / Continue / navigation
+        - Media (YouTube, Shorts, video player, music)
+        - Games (library, emulators, save manager, LAN play)
+        - Apps / Tools / power tools
+        - Settings / appearance / accessibility
+        - Packages / updates / plugins
+        - Network (Wi-Fi, FTP, SSH, companion, remote play)
+        - Web builder (generate.jukalang.com)
+        - Documentation or contributor tooling
+        - Somewhere else / not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have tried
+      description: Other apps, workarounds, or an existing setting that nearly does it.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked the backlog and improvement docs for this item.
+          required: true
+        - label: I searched the existing issues for a duplicate.
+          required: true
