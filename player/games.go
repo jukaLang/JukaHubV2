@@ -55,7 +55,7 @@ var gameList = []gameEntry{
 	{name: "2048", icon: "[2]", desc: "Merge tiles, reach 2048", id: game2048},
 	{name: "Pong", icon: "[P]", desc: "Classic paddle ball", id: gamePong},
 	{name: "Minesweeper", icon: "[M]", desc: "Flag mines, clear the board", id: gameMinesweeper},
-	{name: "Flappy", icon: "[F]", desc: "Tap to fly through pipes", id: gameFlappy},
+	{name: "Flappy", icon: "[F]", desc: "Flap through the pipes", id: gameFlappy},
 	{name: "Brick Breaker", icon: "[B]", desc: "Break the wall with paddle and ball", id: gameBrickBreaker},
 	// The pocket groovebox (synth.go), also a tile in the Tools hub.
 	{name: "Synth", icon: "[S]", desc: "Make beats on the groovebox", scene: synthSceneName},
@@ -123,8 +123,12 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 	if rows > 0 {
 		cardH = min(cardH, max((screenHeight-56-startY-gap*(rows-1))/rows, 72))
 	}
-	if smallFont != nil {
-		drawText(renderer, smallFont, "Built-in games", startX, 107, ColorTextSecondary(), textAlignLeft)
+	// The line under the title describes the focused game in full; a card is
+	// too narrow for it, and the band it needed hid half of the cover.
+	if smallFont != nil && gameMenuCursor >= 0 && gameMenuCursor < len(games) {
+		desc := ellipsize(smallFont, games[gameMenuCursor].desc, screenWidth-2*startX)
+		dw, _, _ := measureUIText(smallFont, desc)
+		drawText(renderer, smallFont, desc, (screenWidth-int32(dw))/2, 102, ColorTextSecondary(), textAlignLeft)
 	}
 
 	for i, g := range games {
@@ -144,7 +148,7 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 		// Every game shows its embedded cover across the card (the arcade
 		// minigames as well as JukaLand, the Synth and Solitaire;
 		// builtin_games.go), its picture without the cover's title pill. The
-		// name sits on a dark band along the bottom, so the picture above
+		// name sits on a slim dark band along the bottom, so the picture above
 		// stays clear; the band takes the place of the "Press A" hint.
 		covered := false
 		if tex := builtInCoverTexture(renderer, builtInMenuCover(g)); tex != nil {
@@ -152,10 +156,14 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 		}
 		textY := cy + 24 // the name's top; the description sits 32 px lower
 		if covered {
-			bandH := min(74, cardH-8)
+			bandH := int32(40)
+			if bodyFont != nil {
+				bandH = int32(bodyFont.Height()) + 10
+			}
+			bandH = min(bandH, cardH-8)
 			bandY := cy + cardH - 4 - bandH
 			fillRoundedRect(renderer, cx+4, bandY, cardW-8, bandH, 0, WithAlpha(ColorBackground, 200))
-			textY = bandY + 10
+			textY = bandY + 5
 		}
 
 		if focused {
@@ -187,14 +195,10 @@ func renderGamesMenu(renderer *sdl.Renderer, config *Config) {
 			drawText(renderer, bodyFont, g.name, nameX, textY, nameCol, textAlignLeft)
 		}
 
-		// Description
-		if smallFont != nil {
-			descX, descCol := cx+80, ColorTextSecondary()
-			if covered {
-				descX, descCol = cx+20, ColorTextSecondary()
-			}
-			desc := ellipsize(smallFont, g.desc, cardW-(descX-cx)-20)
-			drawText(renderer, smallFont, desc, descX, textY+32, descCol, textAlignLeft)
+		// A card without a cover has room for its own description.
+		if smallFont != nil && !covered {
+			desc := ellipsize(smallFont, g.desc, cardW-100)
+			drawText(renderer, smallFont, desc, cx+80, textY+32, ColorTextSecondary(), textAlignLeft)
 		}
 
 		// "Press A to play" hint, on a card tall enough to keep it clear of
