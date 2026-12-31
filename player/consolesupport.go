@@ -1,15 +1,15 @@
 package main
 
-// consolesupport.go — the open record of how well GameCube, Wii, PlayStation 2
-// and Xbox games are expected to run on JukaHub's handhelds, what that is
-// based on, and what was not tested.
+// consolesupport.go — the open record of how well GameCube, Wii, Nintendo 3DS,
+// PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds,
+// what that is based on, and what was not tested.
 //
 // The compatibility panel already gives each heavy console a hardware tier
 // (compatHeavyConsoles). This file adds the other half: a dated, public record
 // in console_support.json (also published as console-support.json and
 // docs/CONSOLE_SUPPORT.md) that says what each tier means, what evidence is on
 // record, and what is still untested. The game page's More sheet shows it on a
-// "How well it runs" row for those four consoles.
+// "How well it runs" row for those five consoles.
 //
 // The tiers in the record are checked against compatHeavyConsoles by the test
 // suite, so the sheet and the panel can never disagree.
@@ -189,7 +189,7 @@ func consoleSupportEntryOnDevice(system string) (consoleSupportEntry, bool) {
 	return consoleSupportEntryFor(system, consoleSupportChipName(dolphinSoC()))
 }
 
-// consoleSupportIsHeavy reports whether a system is one of the four consoles
+// consoleSupportIsHeavy reports whether a system is one of the five consoles
 // the open record covers.
 func consoleSupportIsHeavy(system string) bool {
 	_, ok := compatHeavyConsoles[canonicalCompatSystem(system)]
@@ -216,7 +216,7 @@ func consoleSupportEntryText(e consoleSupportEntry) string {
 func consoleSupportText() string {
 	data := consoleSupportRecord()
 	var b strings.Builder
-	b.WriteString("This is the open record of how well GameCube, Wii, PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds, updated " + data.Updated + ".\n\n")
+	b.WriteString("This is the open record of how well GameCube, Wii, Nintendo 3DS, PlayStation 2 and Xbox games are expected to run on JukaHub's handhelds, updated " + data.Updated + ".\n\n")
 	b.WriteString("Tiers: SOLID = full speed; MIXED = game-dependent; HEAVY = mostly below full speed; POOR = games do not reach playable speed; EXPERIMENTAL = many games do not boot and those that do often run slowly.\n\n")
 	b.WriteString("These tiers are hardware expectations for this chip. They are not a promise for every game, and most games have no measured handheld frame count on record. A game can run better or worse than its console's tier.\n")
 	seen := map[string]bool{}
@@ -232,7 +232,7 @@ func consoleSupportText() string {
 }
 
 // consoleSupportGameRow is the game page's More sheet row: one for each of the
-// four heavy consoles.
+// five heavy consoles.
 func consoleSupportGameRow(game libraryGame) (label, detail string, ok bool) {
 	system := canonicalCompatSystem(game.System)
 	if !consoleSupportIsHeavy(system) {

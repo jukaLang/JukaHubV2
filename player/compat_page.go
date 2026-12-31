@@ -5,10 +5,10 @@ package main
 // The compatibility panel holds the full picture (hardware tier, community
 // report, boost plan). The game's page gets one chip from the same data,
 // before A is pressed: a community report's verdict when the game has one,
-// and the chip-and-console expectation otherwise. Only the four heavier
-// consoles (GameCube, Wii, PlayStation 2, Xbox) get a chip that is not a
-// report: for lighter systems "Solid on Smart Pro" says nothing the player
-// needs beside a game about to start.
+// and the chip-and-console expectation otherwise. Only the five heavier
+// consoles (GameCube, Wii, Nintendo 3DS, PlayStation 2, Xbox) get a chip that
+// is not a report: for lighter systems "Solid on Smart Pro" says nothing the
+// player needs beside a game about to start.
 //
 // The chip answers from compatCachedIndex (compat.go), kept between frames
 // and dropped with the catalog, so drawing it costs one map lookup.

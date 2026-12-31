@@ -676,7 +676,7 @@ func renderCompatGameDetail(renderer *sdl.Renderer, config *Config, games []game
 	lineY += smallH + 3
 	// What the tier means, then what the chip does with this console as a
 	// whole (compat.go): "unreported" used to say nothing at all about
-	// GameCube, Wii, PS2 and Xbox games.
+	// GameCube, Wii, 3DS, PS2 and Xbox games.
 	for i, line := range compatTextLines(font, game.Tier.detail(), w) {
 		if i >= 2 || lineY+smallH > y+h-120 {
 			break

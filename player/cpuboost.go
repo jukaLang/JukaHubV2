@@ -104,6 +104,7 @@ var (
 	cpuBoostConsoles = map[string]bool{
 		"Nintendo 64": true, "PlayStation Portable": true, "Dreamcast": true, "Nintendo DS": true,
 		"Saturn": true, "Atari Jaguar": true, "GameCube": true, "Wii": true, "PlayStation 2": true,
+		"Nintendo 3DS": true,
 	}
 	cpuBoostFolders = map[string]bool{
 		"ss": true, "ds": true, "naomi": true, "naomi2": true, "atomiswave": true, "awave": true,
@@ -299,7 +300,7 @@ func cpuBoostSessionEnd(label string, topKHz int64, cores int, heat string) {
 
 func cpuBoostOptions(*Config) []setOption {
 	return []setOption{
-		{Value: cpuBoostAuto, Label: "Auto", Note: "N64, PSP, Dreamcast, DS, Saturn, Jaguar, GameCube, Wii, PS2 and ports"},
+		{Value: cpuBoostAuto, Label: "Auto", Note: "N64, PSP, Dreamcast, DS, Saturn, Jaguar, GameCube, Wii, 3DS, PS2 and ports"},
 		{Value: cpuBoostAlways, Label: "Always", Note: "Every game and port"},
 		{Value: cpuBoostOff, Label: "Off", Note: "Games follow Automatic CPU speed and their launch scripts"},
 	}

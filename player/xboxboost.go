@@ -62,7 +62,9 @@ package main
 // performance of all emulators...especially on Trimui Smart Pro and Trimui
 // Brick") the consoles the A133P only just plays joined on that chip: PSP,
 // Dreamcast (with NAOMI and Atomiswave), Saturn, Jaguar, N64 and DS. The
-// Smart Pro S plays those without it.
+// Smart Pro S plays those without it. A 3DS game joined on 2026-12-31: the
+// Azahar core asks for twice the RAM these handhelds have (azahar_handheld.go,
+// pocketnative.go), so on the A133P its starts take the whole machine too.
 //
 // Ports joined on 2026-12-02 (JH-K7NKHB): a heavy port plays on the stock
 // system and not beside JukaHub, whose own 110–140 MB of a 1 GB handheld's RAM
@@ -215,6 +217,7 @@ var (
 	xboxBoostA133PConsoles = map[string]bool{
 		"PlayStation Portable": true, "Dreamcast": true, "Saturn": true,
 		"Nintendo 64": true, "Nintendo DS": true, "Atari Jaguar": true,
+		"Nintendo 3DS": true,
 	}
 	xboxBoostA133PFolders = map[string]bool{
 		"naomi": true, "naomi2": true, "atomiswave": true, "awave": true,
@@ -956,7 +959,7 @@ func xboxBoostWhat() string {
 		names = append(names, "PS2")
 	}
 	if xboxBoostOnA133P() {
-		names = append(names, "PSP", "Dreamcast", "Saturn", "N64", "DS")
+		names = append(names, "PSP", "Dreamcast", "Saturn", "N64", "DS", "3DS")
 	}
 	if len(names) == 1 {
 		return names[0]
