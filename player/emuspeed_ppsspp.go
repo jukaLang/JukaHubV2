@@ -204,7 +204,7 @@ func emuSpeedPPSSPPPrepare(game libraryGame) {
 	// Write-ahead: what the file held is on the card before it changes.
 	data, err := json.Marshal(emuSpeedINIJournal{Edits: edits})
 	if err == nil {
-		err = AtomicWrite(journal, data, 0o644)
+		err = AtomicWriteDurable(journal, data, 0o644)
 	}
 	if err != nil {
 		logWarn("emulation", "emulator speed: cannot record PPSSPP's settings to put back, so none change: %v", err)

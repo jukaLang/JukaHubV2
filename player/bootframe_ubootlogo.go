@@ -749,7 +749,7 @@ func bootFrameUbootSave(st bootFrameUbootState) error {
 	if err != nil {
 		return err
 	}
-	if err := AtomicWrite(filepath.Join(jukaosNativeDataDir(), bootFrameUbootStateFile), payload, 0o644); err != nil {
+	if err := AtomicWriteDurable(filepath.Join(jukaosNativeDataDir(), bootFrameUbootStateFile), payload, 0o644); err != nil {
 		return err
 	}
 	bootFrameUboot.ours.Store(st.Installed || st.Interrupted)

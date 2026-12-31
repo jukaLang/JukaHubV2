@@ -205,7 +205,6 @@ func raWriteSettingsFile(next raSettings) error {
 	if err != nil {
 		return err
 	}
-	data = data
 	return raWriteFileAtomic(raSettingsPath(), data, 0o600)
 }
 
@@ -597,7 +596,6 @@ func raSaveCache(cache raCache) error {
 	if err != nil {
 		return err
 	}
-	data = data
 	return raWriteFileAtomic(raCachePath(), data, 0o600)
 }
 

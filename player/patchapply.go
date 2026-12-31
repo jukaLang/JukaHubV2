@@ -198,7 +198,7 @@ func applyPatchFile(patchPath, romPath, outPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return kind, AtomicWrite(outPath, out, 0o644)
+	return kind, AtomicWriteDurable(outPath, out, 0o644)
 }
 
 // handlePatchApplyCommand handles `JukaHub --apply-patch <patch> <rom> <out>`.

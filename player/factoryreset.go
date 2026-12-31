@@ -1254,7 +1254,7 @@ func factoryRunUndo(config *Config, archive string) {
 			}
 		}
 		if err == nil {
-			err = AtomicWrite(filepath.Join(appDir, factoryUndoMarker),
+			err = AtomicWriteDurable(filepath.Join(appDir, factoryUndoMarker),
 				[]byte(factoryUndoToken+"\narchive: "+archive+"\n"), 0o644)
 		}
 		tbxPost(func() {

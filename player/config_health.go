@@ -231,9 +231,9 @@ func ensureStoreDir(dir string) error {
 // this save. In fast mode a hardlink is a zero-copy, zero-write backup: the
 // rename of the new temp file over filename leaves the .bak inode untouched.
 // Filesystems without hardlinks (FAT32/exFAT cards) fall back to a plain copy.
-func backupStoreFile(filename string, perm os.FileMode) {
+func backupStoreFile(filename string, perm os.FileMode, durable bool) {
 	bak := filename + ".bak"
-	if strictStoreSync {
+	if durable {
 		if previous, err := os.ReadFile(filename); err == nil {
 			_ = writeFileSynced(bak, previous, perm)
 		}
@@ -257,6 +257,17 @@ func backupStoreFile(filename string, perm os.FileMode) {
 // outright — which on a handheld is the normal way the machine stops, not an
 // edge case.
 func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
+	return atomicWrite(filename, data, perm, strictStoreSync)
+}
+
+// AtomicWriteDurable is AtomicWrite that is on the card when it returns,
+// whatever strictStoreSync says. It is for the records a power cut must not
+// lose: what recovery, rollback and the boot changes read on the next start.
+func AtomicWriteDurable(filename string, data []byte, perm os.FileMode) error {
+	return atomicWrite(filename, data, perm, true)
+}
+
+func atomicWrite(filename string, data []byte, perm os.FileMode, durable bool) error {
 	dir := filepath.Dir(filename)
 	if err := ensureStoreDir(dir); err != nil {
 		return fmt.Errorf("mkdirall %s: %w", dir, err)
@@ -265,17 +276,17 @@ func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
 	// Best-effort backup of the previous content. A failed backup is logged but
 	// must not block the save: a read-only .bak is not a reason to lose the
 	// change the user just made.
-	backupStoreFile(filename, perm)
+	backupStoreFile(filename, perm, durable)
 
 	// Write to a temp file in the same directory: rename is only atomic within
 	// one filesystem.
 	tmp := filename + ".tmp"
-	err := writeFileSynced(tmp, data, perm)
+	err := writeStoreFile(tmp, data, perm, durable)
 	if err != nil && os.IsNotExist(err) {
 		// A directory was removed under us; recreate it once and retry.
 		storeDirCache.Delete(dir)
 		if mkErr := ensureStoreDir(dir); mkErr == nil {
-			err = writeFileSynced(tmp, data, perm)
+			err = writeStoreFile(tmp, data, perm, durable)
 		}
 	}
 	if err != nil {
@@ -286,7 +297,9 @@ func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("rename failed: %w", err)
 	}
-	syncDirectory(dir)
+	if durable {
+		syncDirectory(dir)
+	}
 	return nil
 }
 
@@ -329,6 +342,11 @@ func readJSONWithBackup(path string, v any) (recovered bool, err error) {
 // fsync, a rename can land while the data blocks are still in the page cache;
 // a power cut then leaves the destination present but empty.
 func writeFileSynced(path string, data []byte, perm os.FileMode) error {
+	return writeStoreFile(path, data, perm, true)
+}
+
+// writeStoreFile writes a file, fsyncing it only when durable.
+func writeStoreFile(path string, data []byte, perm os.FileMode, durable bool) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
@@ -337,11 +355,11 @@ func writeFileSynced(path string, data []byte, perm os.FileMode) error {
 		_ = f.Close()
 		return err
 	}
-	if strictStoreSync {
-		if err := f.Chmod(perm); err != nil {
-			_ = f.Close()
-			return err
-		}
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if durable {
 		if err := f.Sync(); err != nil {
 			_ = f.Close()
 			return err
@@ -351,12 +369,8 @@ func writeFileSynced(path string, data []byte, perm os.FileMode) error {
 }
 
 // syncDirectory flushes the directory entry after the rename so the new name is
-// durable too. In fast mode it is skipped: the single global sync at teardown
-// covers it, and Windows cannot fsync a directory handle anyway.
+// durable too. Windows cannot fsync a directory handle; the error is ignored.
 func syncDirectory(dir string) {
-	if !strictStoreSync {
-		return
-	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return
