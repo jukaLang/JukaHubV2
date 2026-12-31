@@ -13,7 +13,7 @@ package main
 // X opens LAN play (netplay_ui.go), E hands the selected game to its tool
 // (handoff.go: profiles, compatibility or the emulator page), L2 / R2 (and
 // Right in a column) jump by letter (game_library_scrub.go); B goes back to
-// the consoles. L1 fetches missing covers and Y rescans on both levels; B on
+// the consoles. L1 / R1 page and Y rescans on both levels; B on
 // the grid closes. It is a modal overlay like the Emulators panel, so it
 // works on every config, including the desktop one with no Roms folder.
 
@@ -717,7 +717,7 @@ func gameLibraryStatus() string {
 			games += len(system.Games)
 		}
 		if games == 0 {
-			return "No match for \"" + query + "\" — press " + hintKeyFor("S / R1", "Search") + " to change it"
+			return "No match for \"" + query + "\" — use Search in the " + hintKeyFor("Select / M", "Menu") + " menu to change it"
 		}
 		return pluralizeCount(games, "match", "matches") + " for \"" + query + "\" in " + pluralizeCount(systems, "system", "systems")
 	}
@@ -788,6 +788,45 @@ func gameLibraryGridStep(index, n, cols, dx, dy int) int {
 		return -1
 	}
 	return next
+}
+
+// gameLibraryPage moves a screenful: through a console's games, or two rows
+// through the consoles grid. It stops at the ends, and a press at an end goes
+// round to the other.
+func gameLibraryPage(dir int) {
+	systems := currentGameSystems()
+	if len(systems) == 0 {
+		return
+	}
+	cur, n, step := gameLib.system, len(systems), max(gameLib.gridCols, 1)*2
+	if gameLib.focus == 1 {
+		system, ok := selectedLibrarySystem()
+		if !ok {
+			return
+		}
+		// The rows or covers drawn last frame are a page; the Cube and other
+		// one-cover views step by ten.
+		cur, n, step = gameLib.cursor, len(system.Games), len(gameLib.gameHits)
+		if step < 3 {
+			step = 10
+		}
+	}
+	if n < 2 {
+		return
+	}
+	next := min(max(cur+dir*step, 0), n-1)
+	if next == cur {
+		next = 0
+		if dir < 0 {
+			next = n - 1
+		}
+	}
+	if gameLib.focus == 1 {
+		gameLib.cursor = next
+	} else {
+		gameLib.system, gameLib.cursor, gameLib.scroll = next, 0, 0
+	}
+	PlayNavSound()
 }
 
 // gameLibraryMove handles D-pad navigation: across the consoles grid, or in
@@ -893,7 +932,7 @@ func fetchMissingLibraryArtwork() {
 		ShowToast("An artwork fetch is already running.", ToastKindInfo)
 		return
 	}
-	ShowToast("Fetching "+pluralizeCount(len(missing), "missing cover", "missing covers")+" — "+hintKeyFor("L1 / F", "Stop")+" stops and resumes", ToastKindInfo)
+	ShowToast("Fetching "+pluralizeCount(len(missing), "missing cover", "missing covers")+" — stop or resume from the "+hintKeyFor("Select / M", "Menu")+" menu", ToastKindInfo)
 	artStyleFillQueue(report.Games, len(missing)) // queued behind the covers (artstyle_fetch.go)
 }
 
@@ -1069,14 +1108,13 @@ func ctrlGameLibrary(e *sdl.ControllerButtonEvent, config *Config) bool {
 	case sdl.CONTROLLER_BUTTON_START:
 		openGameOptions()
 	case sdl.CONTROLLER_BUTTON_LEFTSHOULDER:
-		fetchMissingLibraryArtwork()
+		gameLibraryPage(-1)
 	case sdl.CONTROLLER_BUTTON_Y:
 		refreshGameLibrary()
 		ShowToast(gameLibraryStatus(), ToastKindInfo)
 	case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
-		// R1 searches. The shoulders are otherwise blocked while this panel is
-		// open (shoulders.go), so the trigger is free here.
-		vkOpenGameSearch()
+		// L1 / R1 page. Search and box art are in the Select menu.
+		gameLibraryPage(1)
 	case sdl.CONTROLLER_BUTTON_B:
 		gameLibraryBack()
 	default:
@@ -2028,10 +2066,6 @@ func gameLibraryFooterHints(config *Config) []FooterHint {
 	if gameLib.lib.Total == 0 && len(gameLib.recents) == 0 {
 		return []FooterHint{{"Y", "Rescan"}, {"B", "Close"}}
 	}
-	artHint := FooterHint{"L1 / F", "Fill Gaps"}
-	if artworkFetchRunning() {
-		artHint = FooterHint{"L1 / F", "Stop"}
-	}
 	if gameLib.focus == 1 {
 		// B second: the planner drops hints from the end on a narrow
 		// footer, and the way back must be the last to go.
@@ -2051,15 +2085,15 @@ func gameLibraryFooterHints(config *Config) []FooterHint {
 		if scrub, ok := gameLibraryScrubHint(); ok {
 			hints = append(hints, scrub)
 		}
-		return append(hints, FooterHint{"S / R1", "Search"}, artHint, FooterHint{"Y", "Rescan"})
+		return append(hints, FooterHint{"L1/R1", "Page"}, FooterHint{"Y", "Rescan"})
 	}
 	back := FooterHint{"B", "Close"}
 	if gameLib.query != "" || gmetaFilterTag() != "" {
 		back = FooterHint{"B", "Show All"}
 	}
 	// X steps the Console look (game_library_pixel_look.go).
-	return []FooterHint{{"A", "Open"}, back, {"Select / M", "Menu"}, {"S / R1", "Search"},
-		{"X", "Look"}, artHint, {"Y", "Rescan"}}
+	return []FooterHint{{"A", "Open"}, back, {"Select / M", "Menu"}, {"L1/R1", "Page"},
+		{"X", "Look"}, {"Y", "Rescan"}}
 }
 
 // renderGameLibraryPanel draws the library page: Home's backdrop under the top

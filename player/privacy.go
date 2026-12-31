@@ -55,7 +55,7 @@ func privacyNetworkFeatures() []privacyNetworkFeature {
 		{
 			ID: "artwork", Label: "Box art and game details",
 			Sends: "Game titles, file names and ROM header hashes, not the ROMs",
-			Where: "The configured art and metadata services (ScreenScraper, LaunchBox, SteamGridDB)",
+			Where: "The configured art and metadata services (ScreenScraper, LaunchBox, SteamGridDB, Wikipedia, GameTDB, GitHub cover collections)",
 		},
 		{
 			ID: "weather", Label: "Weather",

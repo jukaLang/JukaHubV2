@@ -308,11 +308,9 @@ func TestArtworkClosestCover(t *testing.T) {
 		"Castlevania - Aria of Sorrow (USA)",
 	})
 	for stem, want := range map[string]string{
-		"Zelda Minish Cap":       "Legend of Zelda, The - The Minish Cap (USA)",
 		"Pokemon Saphire (U)":    "Pokemon - Sapphire Version (USA)",
 		"SuperMarioWorld2":       "Super Mario World 2 - Yoshi's Island (USA)",
 		"SuperMarioWorld2 (USA)": "Super Mario World 2 - Yoshi's Island (USA)",
-		"Sonic 2":                "Sonic The Hedgehog 2 (World)",
 		"Aria of Sorrow":         "Castlevania - Aria of Sorrow (USA)",
 		"Metroid":                "", // not Super Metroid's cover
 		"Sonic":                  "", // not Sonic The Hedgehog's cover
@@ -331,6 +329,16 @@ func TestArtworkClosestCover(t *testing.T) {
 		got, ok := idx.closest(stem)
 		if got != want || ok != (want != "") {
 			t.Errorf("closest(%q) = %q, %v; want %q", stem, got, ok, want)
+		}
+	}
+
+	// Short names in the alias table match without the closest step.
+	for stem, want := range map[string]string{
+		"Zelda Minish Cap": "Legend of Zelda, The - The Minish Cap (USA)",
+		"Sonic 2":          "Sonic The Hedgehog 2 (World)",
+	} {
+		if got, ok := idx.match(stem); !ok || got != want {
+			t.Errorf("match(%q) = %q, %v; want %q", stem, got, ok, want)
 		}
 	}
 

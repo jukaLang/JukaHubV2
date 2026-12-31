@@ -664,7 +664,7 @@ func launchBoxSortRegions(imgs []launchBoxImage, romTags []string) {
 // artworkSourceMissVersion is the not-found files' layout, bumped when the
 // way a source answers changes: an old file is ignored once, so titles it
 // filed as missing get a fresh look.
-const artworkSourceMissVersion = 2
+const artworkSourceMissVersion = 3
 
 // artworkSourceMissStore is the on-disk shape of a source's not-found cache.
 type artworkSourceMissStore struct {
@@ -959,7 +959,26 @@ func fetchROMCoverAllSources(ctx context.Context, client *http.Client, baseURL s
 			sourceErr = err
 		}
 	}
-	data, err := fetchROMArtworkFor(ctx, client, baseURL, rom, stem)
+	// Then by the disc's own ID, which no file name can mislead.
+	if public {
+		data, err := fetchDiscIDCover(ctx, client, rom)
+		if err == nil {
+			return data, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			logDebug("art", "%s: disc ID source: %v", stem, err)
+		}
+	}
+	// The thumbnail server's exact titles next. Its closest guess waits until
+	// every other source has had the chance to name the game exactly.
+	first := ctx
+	if public {
+		first = context.WithValue(ctx, artworkExactOnlyKey{}, true)
+	}
+	data, err := fetchROMArtworkFor(first, client, baseURL, rom, stem)
 	if err == nil {
 		return data, nil
 	}
@@ -989,6 +1008,30 @@ func fetchROMCoverAllSources(ctx context.Context, client *http.Client, baseURL s
 			sourceErr = lbErr
 		}
 	}
+	data, wikiErr := fetchWikipediaCover(ctx, client, rom, stem)
+	if wikiErr == nil {
+		return data, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !errors.Is(wikiErr, os.ErrNotExist) {
+		logDebug("art", "%s: Wikipedia: %v", stem, wikiErr)
+		if sourceErr == nil {
+			sourceErr = wikiErr
+		}
+	}
+	// Nothing names it exactly: now the thumbnail server's closest title.
+	data, err = fetchROMArtworkFor(ctx, client, baseURL, rom, stem)
+	if err == nil {
+		return data, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !errors.Is(err, os.ErrNotExist) && sourceErr == nil {
+		sourceErr = err
+	}
 	if sourceErr != nil {
 		return nil, sourceErr
 	}
@@ -999,5 +1042,6 @@ func fetchROMCoverAllSources(ctx context.Context, client *http.Client, baseURL s
 // loop calls it when it ends.
 func artworkSourcesFlush() {
 	launchBoxMisses.flush()
+	wikipediaMisses.flush()
 	screenScraperMisses.flush()
 }

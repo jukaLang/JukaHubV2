@@ -532,6 +532,7 @@ func artMgrForgetMisses(dest, collection string) {
 		prefix := collection + "/"
 		launchBoxMisses.forgetPrefix(prefix)
 		screenScraperMisses.forgetPrefix(prefix)
+		wikipediaMisses.forgetPrefix(prefix)
 	}
 }
 

@@ -180,6 +180,56 @@ var romSystemAliases = map[string]romSystem{
 	"sega32x":        {"32X", "Sega - 32X"},
 	"sega - 32x":     {"32X", "Sega - 32X"},
 
+	// Folder names TrimUI's firmware and CrossMix use for consoles that had a
+	// core but no folder alias, so their games were never listed or given art.
+	"ss":                  {"Saturn", "Sega - Saturn"},
+	"sgb":                 {"Game Boy", "Nintendo - Game Boy"},
+	"fiftytwohundred":     {"Atari 5200", "Atari - 5200"},
+	"seventyeighthundred": {"Atari 7800", "Atari - 7800"},
+	"fds":                 {"Famicom Disk System", "Nintendo - Family Computer Disk System"},
+	"famicom disk system": {"Famicom Disk System", "Nintendo - Family Computer Disk System"},
+	"vb":                  {"Virtual Boy", "Nintendo - Virtual Boy"},
+	"virtualboy":          {"Virtual Boy", "Nintendo - Virtual Boy"},
+	"virtual boy":         {"Virtual Boy", "Nintendo - Virtual Boy"},
+	"poke":                {"Pokémon Mini", "Nintendo - Pokemon Mini"},
+	"pokemini":            {"Pokémon Mini", "Nintendo - Pokemon Mini"},
+	"pokemonmini":         {"Pokémon Mini", "Nintendo - Pokemon Mini"},
+	"pokemon mini":        {"Pokémon Mini", "Nintendo - Pokemon Mini"},
+	"supergrafx":          {"PC Engine", "NEC - PC Engine SuperGrafx"},
+	"sgfx":                {"PC Engine", "NEC - PC Engine SuperGrafx"},
+	"pcecd":               {"PC Engine CD", "NEC - PC Engine CD - TurboGrafx-CD"},
+	"pcenginecd":          {"PC Engine CD", "NEC - PC Engine CD - TurboGrafx-CD"},
+	"tgcd":                {"PC Engine CD", "NEC - PC Engine CD - TurboGrafx-CD"},
+	"tg16cd":              {"PC Engine CD", "NEC - PC Engine CD - TurboGrafx-CD"},
+	"sg1000":              {"SG-1000", "Sega - SG-1000"},
+	"sg-1000":             {"SG-1000", "Sega - SG-1000"},
+	"coleco":              {"ColecoVision", "Coleco - ColecoVision"},
+	"colecovision":        {"ColecoVision", "Coleco - ColecoVision"},
+	"intellivision":       {"Intellivision", "Mattel - Intellivision"},
+	"intv":                {"Intellivision", "Mattel - Intellivision"},
+	"vectrex":             {"Vectrex", "GCE - Vectrex"},
+	"odyssey":             {"Odyssey 2", "Magnavox - Odyssey2"},
+	"odyssey2":            {"Odyssey 2", "Magnavox - Odyssey2"},
+	"videopac":            {"Odyssey 2", "Magnavox - Odyssey2"},
+	"channelf":            {"Channel F", "Fairchild - Channel F"},
+	"supervision":         {"Supervision", "Watara - Supervision"},
+	"gw":                  {"Game & Watch", "Handheld Electronic Game"},
+	"gameandwatch":        {"Game & Watch", "Handheld Electronic Game"},
+	"game & watch":        {"Game & Watch", "Handheld Electronic Game"},
+	"megaduck":            {"Mega Duck", "Welback - Mega Duck"},
+	"c64":                 {"Commodore 64", "Commodore - 64"},
+	"commodore64":         {"Commodore 64", "Commodore - 64"},
+	"commodore 64":        {"Commodore 64", "Commodore - 64"},
+	"amiga":               {"Amiga", "Commodore - Amiga"},
+	"cpc":                 {"Amstrad CPC", "Amstrad - CPC"},
+	"amstradcpc":          {"Amstrad CPC", "Amstrad - CPC"},
+	"zxs":                 {"ZX Spectrum", "Sinclair - ZX Spectrum"},
+	"zxspectrum":          {"ZX Spectrum", "Sinclair - ZX Spectrum"},
+	"zx spectrum":         {"ZX Spectrum", "Sinclair - ZX Spectrum"},
+	"msx":                 {"MSX", "Microsoft - MSX"},
+	"msx2":                {"MSX", "Microsoft - MSX2"},
+	"3do":                 {"3DO", "The 3DO Company - 3DO"},
+
 	// Systems with no libretro core: their own program plays the folder.
 	"pico8":  {"PICO-8", "PICO-8"},
 	"pico-8": {"PICO-8", "PICO-8"},
@@ -234,8 +284,27 @@ var romFileExtensions = map[string]bool{
 // hakuX also opens a .sqfs container that holds one on a FAT32 card, as
 // hakuxGameFile counts them.
 var romSystemExtensions = map[string]map[string]bool{
-	"Xbox":     {".iso": true, ".xiso": true, ".sqfs": true},
-	"Xbox 360": {".iso": true, ".xiso": true, ".xex": true, ".zar": true},
+	"Famicom Disk System": {".fds": true, ".zip": true, ".7z": true},
+	"Virtual Boy":         {".vb": true, ".vboy": true, ".zip": true, ".7z": true},
+	"Pokémon Mini":        {".min": true, ".zip": true, ".7z": true},
+	"PC Engine CD":        {".cue": true, ".chd": true, ".m3u": true, ".ccd": true, ".zip": true},
+	"SG-1000":             {".sg": true, ".zip": true, ".7z": true},
+	"ColecoVision":        {".col": true, ".rom": true, ".zip": true, ".7z": true},
+	"Intellivision":       {".int": true, ".bin": true, ".rom": true, ".zip": true, ".7z": true},
+	"Vectrex":             {".vec": true, ".bin": true, ".zip": true, ".7z": true},
+	"Odyssey 2":           {".bin": true, ".zip": true, ".7z": true},
+	"Channel F":           {".bin": true, ".chf": true, ".rom": true, ".zip": true, ".7z": true},
+	"Supervision":         {".sv": true, ".bin": true, ".zip": true, ".7z": true},
+	"Game & Watch":        {".mgw": true, ".zip": true, ".7z": true},
+	"Mega Duck":           {".bin": true, ".zip": true, ".7z": true},
+	"Commodore 64":        {".d64": true, ".t64": true, ".crt": true, ".prg": true, ".tap": true, ".g64": true, ".m3u": true, ".zip": true, ".7z": true},
+	"Amiga":               {".adf": true, ".ipf": true, ".lha": true, ".hdf": true, ".hdz": true, ".m3u": true, ".zip": true, ".7z": true},
+	"Amstrad CPC":         {".dsk": true, ".sna": true, ".cdt": true, ".cpr": true, ".m3u": true, ".zip": true, ".7z": true},
+	"ZX Spectrum":         {".tzx": true, ".tap": true, ".z80": true, ".sna": true, ".szx": true, ".dsk": true, ".trd": true, ".scl": true, ".zip": true, ".7z": true},
+	"MSX":                 {".rom": true, ".mx1": true, ".mx2": true, ".dsk": true, ".cas": true, ".m3u": true, ".zip": true, ".7z": true},
+	"3DO":                 {".iso": true, ".cue": true, ".chd": true, ".m3u": true, ".zip": true},
+	"Xbox":                {".iso": true, ".xiso": true, ".sqfs": true},
+	"Xbox 360":            {".iso": true, ".xiso": true, ".xex": true, ".zar": true},
 
 	// Dolphin opens disc images in its own formats (RVZ, WIA, GCZ, CISO,
 	// WBFS), homebrew (.dol, .elf), WiiWare (.wad) and a multi-disc .m3u — not
@@ -720,7 +789,7 @@ const artworkMissFile = ".missing-art.json"
 // title, and a near name must not take another game in the series. 9: transient
 // source failures and bad pages are no longer filed as misses, so old misses
 // get one more look.
-const artworkMissVersion = 10
+const artworkMissVersion = 11
 
 // artworkVariantLimit caps how many names one ROM asks the thumbnail server
 // for. A library fetch walks every ROM, so a title that generates ten lookups
@@ -1155,6 +1224,29 @@ var artworkAliasTitles = map[string]string{
 	// grow one back by rewriting, which is why this needs a table at all.
 	"zelda ii": "Zelda II - The Adventure of Link",
 	"zelda 2":  "Zelda II - The Adventure of Link",
+	// The short names people give their files.
+	"smb":                      "Super Mario Bros.",
+	"smb2":                     "Super Mario Bros. 2",
+	"smb3":                     "Super Mario Bros. 3",
+	"smw":                      "Super Mario World",
+	"sonic 1":                  "Sonic The Hedgehog",
+	"sonic 2":                  "Sonic The Hedgehog 2",
+	"sonic 3":                  "Sonic The Hedgehog 3",
+	"alttp":                    "Legend of Zelda, The - A Link to the Past",
+	"zelda a link to the past": "Legend of Zelda, The - A Link to the Past",
+	"oot":                      "Legend of Zelda, The - Ocarina of Time",
+	"zelda ocarina of time":    "Legend of Zelda, The - Ocarina of Time",
+	"zelda majoras mask":       "Legend of Zelda, The - Majora's Mask",
+	"zelda links awakening":    "Legend of Zelda, The - Link's Awakening",
+	"zelda minish cap":         "Legend of Zelda, The - The Minish Cap",
+	"sotn":                     "Castlevania - Symphony of the Night",
+	"castlevania 2":            "Castlevania II - Simon's Quest",
+	"castlevania 3":            "Castlevania III - Dracula's Curse",
+	"ff7":                      "Final Fantasy VII",
+	"mmx":                      "Mega Man X",
+	"dkc":                      "Donkey Kong Country",
+	"dkc2":                     "Donkey Kong Country 2 - Diddy's Kong Quest",
+	"punch out":                "Mike Tyson's Punch-Out!!",
 }
 
 // artworkAliasFor looks a name up in the alias tables, ignoring dump tags,
