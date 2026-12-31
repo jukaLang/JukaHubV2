@@ -1665,9 +1665,12 @@ empty query clears the search.
 An in-page `#section` link (a table of contents entry, a citation's back-link)
 jumps within the page instead of navigating: the address bar and the history
 entry gain the `#section` fragment, and Back returns to the section the reader
-came from. Opening a page with a `#fragment` in its address — typed, followed
-from another page, or restored — scrolls to that section as soon as the page is
-laid out.
+came from. The Back/Forward cache keys a page without its fragment — a
+fragment names a place on the page, not a different page — so Back, Forward
+and a fresh address with another section all reuse the page already in memory
+and only move the view; nothing is fetched again. Opening a page with a
+`#fragment` in its address — typed, followed from another page, or restored —
+scrolls to that section as soon as the page is laid out.
 
 The jump keeps the page's own header gap: the reader parses `scroll-margin-top`
 on the target and `scroll-padding-top` on the root element, and moves the

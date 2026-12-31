@@ -15,6 +15,7 @@ package main
 
 import (
 	"container/list"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -188,7 +189,21 @@ func browserClearPageCache() {
 }
 
 // trimBrowserCacheAddress keeps the cache key stable across the spellings the
-// browser accepts for the same page.
+// browser accepts for the same page. The fragment (#section) names a place on
+// the page, not a different page: an address with one shares the entry with
+// the same page without it, so Back to a section link opens the cached page
+// and browserscroll.go's pending anchor moves to the section, instead of
+// refetching the whole document over handheld Wi-Fi.
 func trimBrowserCacheAddress(address string) string {
-	return strings.TrimSpace(address)
+	address = strings.TrimSpace(address)
+	if !strings.Contains(address, "#") {
+		return address
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		// Not a parseable address: keep it whole rather than guess.
+		return address
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
 }
