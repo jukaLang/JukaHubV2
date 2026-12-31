@@ -88,7 +88,7 @@ mkdir -p "$SD/Apps" "$DEST"
 cp -a "$SRC"/. "$DEST"/
 
 # Make sure the launcher and binary are executable (zip/SD cards often drop bits).
-chmod +x "$DEST/launch.sh" "$DEST/setterm" "$DEST/JukaHub" 2>/dev/null || true
+chmod +x "$DEST/launch.sh" "$DEST/launch-nx.sh" "$DEST/custom.sh" "$DEST/setterm" "$DEST/JukaHub" 2>/dev/null || true
 [ -d "$DEST/required" ] && chmod +x "$DEST"/required/* 2>/dev/null || true
 [ -d "$DEST/bin" ] && chmod +x "$DEST"/bin/* 2>/dev/null || true
 

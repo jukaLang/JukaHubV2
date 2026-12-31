@@ -177,16 +177,42 @@ static void rbPlot(RBitmap *b, int x, int y, uint32_t color) {
 static void rbBlit(RBitmap *dst, const RBitmap *src, int dx, int dy, int dw, int dh) {
     int x, y;
     if (!dst || !src || src->w < 1 || src->h < 1 || dw < 1 || dh < 1) return;
+    /* Bilinear sampling so scaled drawables (icons, backgrounds) do not look
+     * blocky. Coordinates are clamped to the source edges. */
     for (y = 0; y < dh; y++) {
-        int sy = (int)((long long)y * src->h / dh);
+        float fy = ((float)y + 0.5f) * (float)src->h / (float)dh - 0.5f;
+        int y0 = (int)floorf(fy);
+        int y1 = y0 + 1;
+        float wy = fy - (float)y0;
+        if (y0 < 0) { y0 = 0; wy = 0.0f; }
+        if (y1 >= src->h) { y1 = src->h - 1; wy = 1.0f; }
         int py = dy + y;
         if (py < 0 || py >= dst->h) continue;
         for (x = 0; x < dw; x++) {
-            int sx = (int)((long long)x * src->w / dw);
+            float fx = ((float)x + 0.5f) * (float)src->w / (float)dw - 0.5f;
+            int x0 = (int)floorf(fx);
+            int x1 = x0 + 1;
+            float wx = fx - (float)x0;
+            if (x0 < 0) { x0 = 0; wx = 0.0f; }
+            if (x1 >= src->w) { x1 = src->w - 1; wx = 1.0f; }
             int pxx = dx + x;
             if (pxx < 0 || pxx >= dst->w) continue;
+            /* Sample the four source pixels and blend in linear space. */
+            uint32_t c00 = src->px[(size_t)y0 * (size_t)src->w + x0];
+            uint32_t c10 = src->px[(size_t)y0 * (size_t)src->w + x1];
+            uint32_t c01 = src->px[(size_t)y1 * (size_t)src->w + x0];
+            uint32_t c11 = src->px[(size_t)y1 * (size_t)src->w + x1];
+            float r = ((1.0f - wx) * ((c00 >> 16) & 0xffu) + wx * ((c10 >> 16) & 0xffu)) * (1.0f - wy)
+                    + ((1.0f - wx) * ((c01 >> 16) & 0xffu) + wx * ((c11 >> 16) & 0xffu)) * wy;
+            float g = ((1.0f - wx) * ((c00 >> 8) & 0xffu) + wx * ((c10 >> 8) & 0xffu)) * (1.0f - wy)
+                    + ((1.0f - wx) * ((c01 >> 8) & 0xffu) + wx * ((c11 >> 8) & 0xffu)) * wy;
+            float b = ((1.0f - wx) * (c00 & 0xffu) + wx * (c10 & 0xffu)) * (1.0f - wy)
+                    + ((1.0f - wx) * (c01 & 0xffu) + wx * (c11 & 0xffu)) * wy;
+            float a = ((1.0f - wx) * ((c00 >> 24) & 0xffu) + wx * ((c10 >> 24) & 0xffu)) * (1.0f - wy)
+                    + ((1.0f - wx) * ((c01 >> 24) & 0xffu) + wx * ((c11 >> 24) & 0xffu)) * wy;
+            uint32_t sc = ((int)(a + 0.5f) << 24) | ((int)(r + 0.5f) << 16) | ((int)(g + 0.5f) << 8) | (int)(b + 0.5f);
             dst->px[(size_t)py * (size_t)dst->w + pxx] =
-                blendPixel(src->px[(size_t)sy * (size_t)src->w + sx], dst->px[(size_t)py * (size_t)dst->w + pxx]);
+                blendPixel(sc, dst->px[(size_t)py * (size_t)dst->w + pxx]);
         }
     }
 }

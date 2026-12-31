@@ -1150,6 +1150,9 @@ func netplayPlanForRoom(room netplayRoom, index map[string][]libraryGame, instal
 	if !ok {
 		return netplayPlan{}, fmt.Errorf("%s is not in your library", room.Title)
 	}
+	if netplayIsPSP(game.System) {
+		return netplayPlan{}, errors.New("PSP games join through a PSP join link, not a RetroArch room")
+	}
 	if room.Source == netplayRoomOnline && !netplaySystemUsesCore(game.System, room.Core) {
 		// A same-named game for another console: launching it with this
 		// core would fail inside RetroArch, or worse, load.

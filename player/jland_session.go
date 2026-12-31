@@ -183,7 +183,6 @@ func (s *jlandNetSession) feedLines() []jlandChatLine { return s.feed }
 func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 	out := s.otherScratch[:0]
 	if len(s.players) > 0 {
-		out = out[:0]
 		for _, p := range s.players {
 			if p.ID == s.memberID {
 				continue

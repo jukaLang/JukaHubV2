@@ -55,14 +55,28 @@ as `launch-nx.sh` in the `Apps/JukaHub` folder. Use it instead of `launch.sh`.
    chmod +x /mnt/SDCARD/Apps/JukaHub/launch-nx.sh
    ```
 
-6. In NX Redux's app menu, point the JukaHub entry at `launch-nx.sh`
-   (or copy `launch-nx.sh` over `launch.sh` if the menu only reads
-   `launch.sh`).
+6. In NX Redux's app menu, open the JukaHub entry's settings and set its
+   launch script to `launch-nx.sh` (full path:
+   `/mnt/SDCARD/Apps/JukaHub/launch-nx.sh`).
+   - If the menu only reads `launch.sh`, copy `launch-nx.sh` over
+     `launch.sh` (`cp launch-nx.sh launch.sh`) and make it executable.
+   - If the menu asks for a "custom sh" script, point it at `custom.sh`
+     (`/mnt/SDCARD/Apps/JukaHub/custom.sh`), which calls `launch-nx.sh`.
+7. Save the entry and reboot once so NX Redux rescans `Apps/`.
 7. Power on and open **Apps → JukaHub**.
 
 `launch-nx.sh` sets `JUKAHUB_HOST=nextui` and `SHARED_USERDATA_PATH` so
 JukaHub uses NX Redux's layout and does not try to lend out the SD card or
 start the stock firmware OSD.
+
+## Launching on NX Redux
+
+- From the NX Redux home screen open **Apps** and choose **JukaHub**.
+  Press **A** to start it.
+- If JukaHub does not show, reboot: NX Redux scans `Apps/` at boot.
+- To return to NX Redux, hold **Select + Start** in JukaHub.
+- JukaHub also adds itself to NX Redux's **Tools** list on first start, so
+  it can be opened from **Tools → JukaHub** as well.
 
 ## Notes for both setups
 

@@ -857,6 +857,7 @@ func netplayStartRoom(row netplayRow, config *Config) {
 		netplaySetStatus(err.Error(), true)
 		return
 	}
+	netplayLastAddress = plan.Session.rememberedAddress()
 	closeNetplayPanel()
 	who := row.room.Nick
 	if who == "" {

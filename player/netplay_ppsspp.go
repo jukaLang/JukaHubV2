@@ -297,6 +297,7 @@ func pspNetplayLaunchPrepare(launcher string, game libraryGame) {
 	}
 	if err := pspNetplayApplyIni(kind == pspNetHost); err != nil {
 		logWarn("netplay", "PSP multiplayer settings: %v", err)
+		ShowToast("PSP multiplayer settings: "+firstLine(err.Error()), ToastKindWarning)
 	}
 }
 

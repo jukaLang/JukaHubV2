@@ -2118,10 +2118,20 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 	// people are in it, so whether the session is still up is never a guess.
 	// A long room name ellipsizes to the chip rather than off the world, and
 	// the ore chips below move down by its height so the two never share a
-	// line.
+	// line. The text and box are rebuilt only when the session, the view or
+	// the font changed — the same words every frame otherwise.
 	chip, chipText := sdl.Rect{}, ""
 	if font := FontForRole(config, TypeLabel); font != nil {
-		chip, chipText = jlandSessionChipRect(font, view)
+		c := &rt.chipCacheFields()
+		changed := !rt.chipValid || rt.chipFont != font || rt.chipViewW != view.W ||
+			rt.chipHosting != jlandNet.hosting || rt.chipJoined != (jlandNet.client != nil) ||
+			rt.chipRoom != jlandNet.roomName || rt.chipCode != jlandNet.code ||
+			rt.chipPlayers != len(jlandNet.players)
+		if changed {
+			rt.chipRect, rt.chipText = jlandSessionChipRect(font, view)
+			rt.chipValid = true
+		}
+		chip, chipText = rt.chipRect, rt.chipText
 		if chip.W > 0 {
 			_, th := measureText(font, chipText)
 			fillRoundedRect(r, chip.X, chip.Y, chip.W, chip.H, chip.H/2, WithAlpha(ColorBackground, 178))

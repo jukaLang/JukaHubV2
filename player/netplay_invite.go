@@ -379,8 +379,14 @@ func netplayTunnelJoinRoom(room netplayRoom, config *Config) (netplayPlan, error
 	if !ok {
 		return netplayPlan{}, fmt.Errorf("%s is not in your library", room.Title)
 	}
-	if netplayIsPSP(game.System) {
+	if room.Engine == netplayEnginePSP {
+		if !netplayIsPSP(game.System) {
+			return netplayPlan{}, fmt.Errorf("the invite is for a PSP game, but your copy of %s is for %s", filepath.Base(game.Path), game.System)
+		}
 		return pspNetJoinInvite(room, config)
+	}
+	if netplayIsPSP(game.System) {
+		return netplayPlan{}, fmt.Errorf("the invite is for a RetroArch game, but your copy of %s is for PSP — ask for a PSP join link", filepath.Base(game.Path))
 	}
 	if err := netTunnelPing(room.Tunnel, 10*time.Second); err != nil {
 		return netplayPlan{}, errors.New("no host answered at the join link — the host must stay in the game")

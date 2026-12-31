@@ -425,6 +425,11 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 
 // jlandCloudPlayers is a copy of the community players still fresh in this
 // world.
+// jlandCloudPlayerScratch is the slice jlandCloudPlayers fills, reused so the
+// three read-per-frame callers do not allocate. Its contents are valid until
+// the next call; otherPlayers copies from it at once.
+var jlandCloudPlayerScratch []jlandNetPlayer
+
 func jlandCloudPlayers() []jlandNetPlayer {
 	jlandCloudRoster.mu.Lock()
 	defer jlandCloudRoster.mu.Unlock()
@@ -433,13 +438,14 @@ func jlandCloudPlayers() []jlandNetPlayer {
 	}
 	now := time.Now().UnixMilli()
 	ttl := jlandCloudPresenceTTL.Milliseconds()
-	out := make([]jlandNetPlayer, 0, len(jlandCloudRoster.players))
+	out := jlandCloudPlayerScratch[:0]
 	for _, p := range jlandCloudRoster.players {
 		if p.Seen > 0 && now-p.Seen > ttl {
 			continue
 		}
 		out = append(out, p)
 	}
+	jlandCloudPlayerScratch = out
 	return out
 }
 

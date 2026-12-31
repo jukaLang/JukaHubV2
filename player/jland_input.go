@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 // jlandRuntime is the live session: the world, the camera, input state between
@@ -115,6 +116,20 @@ type jlandRuntime struct {
 	skyCols    []int
 	toolMine   sdl.Rect
 	toolBuild  sdl.Rect
+
+	// chipCache remembers the session chip's text and box: rebuilding the
+	// text (and measuring it) every frame is wasted work while nothing about
+	// the session or the view changed. font pins the face it was laid out in.
+	chipValid   bool
+	chipFont    *ttf.Font
+	chipViewW   int32
+	chipHosting bool
+	chipJoined  bool
+	chipRoom    string
+	chipCode    string
+	chipPlayers int
+	chipRect    sdl.Rect
+	chipText    string
 }
 
 var jlandRT jlandRuntime

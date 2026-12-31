@@ -187,6 +187,8 @@ readelf -d "$PKG/$APP_NAME" | grep NEEDED || true
 say "Staging app files"
 cp -f trimui/Apps/$APP_DIR_NAME/config.json "$PKG/config.json"
 cp -f launch.sh                            "$PKG/launch.sh"
+cp -f launch-nx.sh                         "$PKG/launch-nx.sh"
+cp -f custom.sh                            "$PKG/custom.sh"
 cp -f trimui/setterm                       "$PKG/setterm"
 cp -f trimui/Apps/$APP_DIR_NAME/icon.png     "$PKG/icon.png"
 cp -f trimui/jukaconfig.device.json          "$PKG/jukaconfig.json"
@@ -199,7 +201,7 @@ if [ -f ../SECURITY.md ]; then
 fi
 # The repository license notice: JukaHub is AGPL-3.0, AndroidRT is not.
 cp -f ../NOTICE "$PKG/JukaHub-NOTICE.txt"
-chmod +x "$PKG/launch.sh" "$PKG/setterm" "$PKG/$APP_NAME"
+chmod +x "$PKG/launch.sh" "$PKG/launch-nx.sh" "$PKG/custom.sh" "$PKG/setterm" "$PKG/$APP_NAME"
 
 # ------------------------------------------------------------------ 3. tools
 if [ "$WITH_YTDLP" = "1" ]; then
