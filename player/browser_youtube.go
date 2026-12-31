@@ -899,7 +899,9 @@ func youtubeReaderInject(source, fallback string, page *url.URL) string {
 		return source
 	}
 	markup := youtubeReaderMarkup(cards, nudge, page)
-	lower := strings.ToLower(source)
+	// ASCII lower-casing keeps the offsets: full Unicode lower-casing changes
+	// some titles' byte lengths and would cut the page in the wrong place.
+	lower := asciiLower(source)
 	if i := strings.LastIndex(lower, "</body>"); i >= 0 {
 		return source[:i] + markup + source[i:]
 	}
