@@ -18,6 +18,11 @@
 #include <string.h>
 #if !defined(_WIN32)
 #include <unistd.h> /* dup/dup2: the log is fd 2 on this host */
+#else
+static int setenv(const char *name, const char *value, int overwrite) {
+    (void)overwrite;
+    return _putenv_s(name, value);
+}
 #endif
 
 #include "dexvm.h"

@@ -192,7 +192,7 @@ func startMenuSceneEntries(config *Config) []startMenuEntry {
 		"JukaLand", "CanvasSandbox", "Favorites", "Terminal",
 		"Dictionary", "PDFReader", "MusicPlayer", synthSceneName, "Notes", textLabSceneName,
 		// The everyday apps beside Notes (osapps.go).
-		tasksSceneName, calendarSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
+		antivirusSceneName, tasksSceneName, calendarSceneName, voiceMemoSceneName, paintSceneName, stopwatchSceneName,
 		"Games", solitaireSceneName, "Browser", "TextBrowser", "Apps", "Packages", "Shorts",
 		// The handheld as a PC's game controller (ctlmode_ui.go).
 		ctlModeSceneName,
@@ -332,6 +332,8 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		// The same desktop in its green Evergreen skin, with @evergreen.com
 		// accounts and green icons (jukalinux_modes.go).
 		{name: "Evergreen", icon: "E", glyph: "evergreen", action: func(c *Config) { jlxOpenMode(c, jlxModeEvergreen, false) }},
+		// The Antivirus app (antivirus_ui.go): definitions, scanning and quarantine.
+		{name: antivirusEntryName, icon: "V", glyph: "antivirus", action: func(c *Config) { antivirusOpen(c) }},
 		{name: "Network tools", icon: "N", action: func(c *Config) { netToolsOpen(c) }},
 		{name: "Downloads", icon: "D", action: func(*Config) { openDownloadsPanel() }},
 		// Mail, with its unread count, and the page that sets up mail and
@@ -484,7 +486,7 @@ var (
 		"Stick Calibration": "controller", "Quick Settings": "preferences", "Liquid background": "sparkles", "Voice command": "mic",
 		"Wi-Fi Networks": "wifi", "Screenshot": "camera", "Sleep Screen": "moon",
 		"Ambient": "clock", "Wallpapers": "image", "Edit Home": "edit", "Quit JukaHub": "power",
-		"Check for updates": "update",
+		"Check for updates": "update", antivirusEntryName: "antivirus",
 		bugrepEntryName:     "bug", phoneCompanionEntryName: "qr",
 		// The rail's groups.
 		"Screens": "grid", "Games": "games", "Tools": "tools", "Plugins": "plugin", "Device": "devices",

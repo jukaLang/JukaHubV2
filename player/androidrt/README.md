@@ -148,6 +148,48 @@ and either runs `loader <apk>` or `sh launch.sh <apk>` — with `ANDROIDPAK_APK`
 (a Java profile's library, probed for SDL before the interpreter) and `ANDROIDPAK_RT`
 in the child environment.
 
+## Device test harness (`JukaHub --androidrt-test`)
+
+`JukaHub --androidrt-test <apk>` runs an app on AndroidRT with nobody
+watching, captures the frames its window draws, and compares them with
+reference frames. It runs on the handheld (or any host where AndroidRT runs)
+before SDL starts, so a rendering change can be checked without a screen.
+The app is staged fresh, with input off and its own data folder under
+`--out`, so two runs of the same APK behave the same:
+
+```sh
+# record a known-good run as the reference frames
+JukaHub --androidrt-test foo.apk --seconds 10 --ref refs/foo --record
+# after a change: run again and compare
+JukaHub --androidrt-test foo.apk --seconds 10 --ref refs/foo --out /tmp/foo-run
+```
+
+* `--ref <dir>` — reference folder (`frame-NNNN.ppm`, `last.ppm`): each
+  reference is compared with the captured frame of the same name, and a
+  missing capture is a failure. `--record` saves this run's frames as the
+  references instead.
+* `--out <dir>` — frames (`frames/`), `last.ppm`, `run.log`, `diffs/` and
+  `report.txt` (default `<temp>/jukahub-androidrt-test/<apk name>`).
+* `--seconds N` (`ANDROIDPAK_JAVA_SECONDS`, default 8), `--every-ms N`
+  (default 1000), `--max N` (default 8), `--frames N`
+  (`ANDROIDRT_SMOKE_FRAMES` for native runs), `--timeout N` (whole-run bound,
+  default `--seconds` + 45, at least 60).
+* `--tol N` (default 2), `--max-pct F` (default 1.0), `--max-delta N` — the
+  same rules as `tests/smoke/framecmp.c`: a pixel fails when a channel differs
+  by more than `--tol`, the frame fails when more than `--max-pct` percent of
+  the pixels fail or any channel differs by more than `--max-delta`. A failing
+  frame's difference map is written as `diffs/<name>`.
+* `--env K=V` (repeatable) passes one more variable to the runtime, such as
+  `--env ANDROIDPAK_TAP_TEXT=Skip --env ANDROIDPAK_TAP_MS=2500`.
+* `--keep-data` keeps the app data folder from the previous run;
+  `--allow-exit` accepts a non-zero runtime exit status (a timeout) when the
+  frames still match.
+
+Exit status is 0 when every check passed, 1 when one failed, 2 for bad usage.
+Frames come from the runner's own capture (`ANDROIDPAK_DUMP_FRAMES`,
+`ANDROIDPAK_DUMP_LAST`): the Java activity window is captured today, and a
+native game that presents through EGL does not write frames yet.
+
 ## Smoke test (host, no device needed)
 
 `tests/smoke/run-smoke.sh` builds the runner and a fake NativeActivity

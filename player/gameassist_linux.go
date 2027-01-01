@@ -285,6 +285,10 @@ type gaPadSession struct {
 	// The game hotkeys: F1 / L3 held, F2 / R3, Menu + Select
 	// (gamehotkeys_linux.go).
 	hk gameHotkeyPad
+
+	// Turbo keys: the button auto-pressed over the running game
+	// (gamemenu_turbo_linux.go).
+	turbo turboPad
 }
 
 // gaPadRun is the goroutine: it watches for the chord while the game runs and
@@ -345,6 +349,10 @@ func gaPadRun(p mbridgeParams, stop <-chan struct{}, done chan<- struct{}) {
 		}
 		if s.held {
 			time.Sleep(gaHeldEvery)
+		} else if s.turbo.key != turboKeyOff || turboCurrentKey() != turboKeyOff {
+			// Turbo keys needs finer pacing than the chord watch: a fast pulse
+			// is 25 ms down and 25 ms up (gamemenu_turbo_linux.go).
+			time.Sleep(gaTurboEvery)
 		} else {
 			time.Sleep(mbridgeWatchEvery)
 		}
@@ -371,6 +379,7 @@ func (s *gaPadSession) open(now time.Time) error {
 		}
 	}
 	s.fd, s.name, s.dropping = fd, dev.Name, false
+	s.turbo.open(fd, dev)
 	s.resync(now)
 	// A chord already held when the watch starts does not fire from it.
 	s.resetChords()
@@ -396,6 +405,7 @@ func (s *gaPadSession) resetChords() {
 func (s *gaPadSession) resync(now time.Time) {
 	bitmap := make([]byte, evdevKeyBitmapSize)
 	if mbridgeIoctlBuf(s.fd, evdevGetKey(evdevKeyBitmapSize), bitmap) == nil {
+		s.turboMaskBitmap(bitmap)
 		s.eng.setKeys(bitmap)
 	}
 	if !s.eng.key(evdevBtnMode) {
@@ -411,7 +421,7 @@ func (s *gaPadSession) resync(now time.Time) {
 			continue
 		}
 		if v, r, ok := evdevParseAbsInfo(info); ok {
-			s.eng.setRange(axis, r, v)
+			s.eng.setRange(axis, r, s.turboMaskAxis(axis, v))
 		}
 	}
 	s.r2Axis = s.eng.ranges[evdevAbsRZ].trigger(s.eng.abs[evdevAbsRZ]) >= mbridgeTrigDown
@@ -461,6 +471,12 @@ func (s *gaPadSession) step(now time.Time) error {
 				}
 				continue
 			}
+			// A Turbo keys pulse comes back to this reader too; it is JukaHub's
+			// own write, not a press for the chords and screenshots.
+			if s.turbo.takeEcho(ev) {
+				continue
+			}
+			s.turboFollow(ev)
 			s.feed(ev, now)
 		}
 		if n < len(s.buf) {
@@ -492,6 +508,7 @@ func (s *gaPadSession) step(now time.Time) error {
 	case !s.shotAt.IsZero() && !s.shotArmed && now.Sub(s.shotAt) >= menuShotHold:
 		s.shotArm()
 	}
+	s.turboTick(now)
 	return nil
 }
 
@@ -1002,6 +1019,10 @@ func (s *gaPadSession) take(now time.Time, mode gaMode, byVoice bool) {
 		s.resetChords()
 		return
 	}
+	// A Turbo keys pulse is JukaHub's, not the game's: let go of it before
+	// the game is stopped and the pad grabbed (gamemenu_turbo_linux.go).
+	s.turboRelease()
+	s.turbo.next = time.Time{}
 	injected := false
 	if s.canWrite {
 		rel := s.eng.releaseEvents(nil)
@@ -1135,6 +1156,8 @@ func (s *gaPadSession) giveBack() {
 	s.held, s.giveBackAt, s.menuDown, s.menuTap = false, time.Time{}, false, false
 	s.dpadBtnX, s.dpadBtnY = 0, 0
 	s.dpad.clear()
+	// Turbo keys starts its next pulse at once, as the game runs on.
+	s.turbo.next = time.Time{}
 	// A chord still held must be let go before it counts again.
 	s.resetChords()
 	gaLink.held.Store(false)
@@ -1169,9 +1192,12 @@ func (s *gaPadSession) close() {
 		gaLink.lost.Store(true)
 	}
 	if s.fd >= 0 {
+		// No Turbo keys pulse is left down in the game when the watcher goes.
+		s.turboRelease()
 		_ = syscall.Close(s.fd)
 		s.fd = -1
 	}
+	s.turbo.reset()
 	s.eng = mbridgeEngine{p: s.eng.p}
 	s.ask, s.menu, s.quit = gaChord{}, gaChord{}, gaChord{}
 	s.r2Axis, s.r2, s.r2Latched = false, false, false

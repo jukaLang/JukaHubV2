@@ -1,0 +1,80 @@
+{
+  "format": "jukahub-antivirus",
+  "version": 1,
+  "updated": "2026-12-31",
+  "signatures": [
+    {
+      "id": "eicar-test-file",
+      "name": "EICAR-Test-File",
+      "severity": "medium",
+      "description": "The standard EICAR antivirus test string. It is harmless; finding it proves scanning works.",
+      "pattern": "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    },
+    {
+      "id": "eicar-test-sha256",
+      "name": "EICAR-Test-File",
+      "severity": "medium",
+      "description": "The standard EICAR test file, matched by its whole-file SHA-256.",
+      "sha256": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+    },
+    {
+      "id": "shell-reverse-bash",
+      "name": "Shell.ReverseShell.Bash",
+      "severity": "high",
+      "description": "A bash reverse-connection command that hands a shell to a remote host.",
+      "pattern": "bash -i >& /dev/tcp/"
+    },
+    {
+      "id": "shell-reverse-sh",
+      "name": "Shell.ReverseShell.Sh",
+      "severity": "high",
+      "description": "A shell reverse-connection command that hands a shell to a remote host.",
+      "pattern": "sh -i >& /dev/tcp/"
+    },
+    {
+      "id": "shell-reverse-nc-sh",
+      "name": "Shell.ReverseShell.Netcat",
+      "severity": "high",
+      "description": "Netcat running a shell for a remote connection.",
+      "pattern": "nc -e /bin/sh"
+    },
+    {
+      "id": "shell-reverse-nc-bash",
+      "name": "Shell.ReverseShell.Netcat",
+      "severity": "high",
+      "description": "Netcat running a bash shell for a remote connection.",
+      "pattern": "nc -e /bin/bash"
+    },
+    {
+      "id": "powershell-download-cradle",
+      "name": "Script.PowerShell.DownloadCradle",
+      "severity": "high",
+      "description": "PowerShell downloading and running code from the internet in one expression.",
+      "all": ["iex", "downloadstring"],
+      "extensions": ["ps1", "psm1", "psd1", "bat", "cmd", "vbs", "js", "hta", "txt", "jlx"]
+    },
+    {
+      "id": "powershell-hidden-encoded",
+      "name": "Script.PowerShell.HiddenEncoded",
+      "severity": "high",
+      "description": "PowerShell started hidden with an encoded command, a common way to hide malicious script.",
+      "all": ["powershell", "-windowstyle hidden", "-enc"],
+      "extensions": ["bat", "cmd", "ps1", "vbs", "js", "txt", "lnk", "jlx"]
+    },
+    {
+      "id": "windows-defender-tamper",
+      "name": "Script.Windows.DefenderTamper",
+      "severity": "high",
+      "description": "A command that disables Microsoft Defender's real-time protection.",
+      "all": ["set-mppreference", "-disableantispyware"],
+      "extensions": ["ps1", "bat", "cmd", "txt"]
+    },
+    {
+      "id": "coinminer-stratum-pool",
+      "name": "PUA.CoinMiner.StratumPool",
+      "severity": "medium",
+      "description": "A cryptocurrency mining pool address, found in coin miners and their configuration.",
+      "pattern": "stratum+tcp://"
+    }
+  ]
+}

@@ -567,6 +567,23 @@ func connProbeDNS(ctx context.Context) connStep {
 			st.summary += " · via " + servers[0]
 		}
 		st.facts = append(st.facts, connDNSName+" is "+addrs[0])
+		// The lookup answered through the public fallback: name resolution
+		// works for JukaHub, but the server in force did not answer.
+		if fb := dnsFallbackHost(); fb != "" {
+			viaOwn := false
+			for _, s := range servers {
+				if s == fb {
+					viaOwn = true
+					break
+				}
+			}
+			if !viaOwn {
+				st.state = connWarn
+				st.summary = "Names resolve via " + fb + " — the DNS server did not answer"
+				st.facts = append(st.facts, "JukaHub's own lookups fell back to "+fb+" for about two minutes.")
+				st.fix = "JukaHub's own downloads work again through " + fb + ", but games and other apps still use the network's DNS. Pick Cloudflare or Google in Settings → Network → DNS, then run the check again."
+			}
+		}
 		return st
 	}
 	st.state = connFail
@@ -713,9 +730,6 @@ func connProbeSecure(ctx context.Context, dnsOK bool) connStep {
 	default:
 		st.summary = "Secure connections fail"
 		st.fix = "Plain web requests work but secure ones do not: something on this network interferes with them. Try another network."
-		if !dnsOK {
-			st.fix = "Name lookups fail on this network, which also breaks secure sites. Fix the DNS first, then run the check again."
-		}
 	}
 	return st
 }

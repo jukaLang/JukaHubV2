@@ -88,6 +88,7 @@ func jlxBuiltinApps(config *Config) []jlxApp {
 	apps = append(apps,
 		jlxApp{Name: "Wallpapers", Icon: "photo", Internal: "wallpapers", Builtin: true, Description: "Pick a desktop background"},
 		jlxApp{Name: "Camera", Icon: "camera", Internal: "camera", Builtin: true, Description: "Camera devices"},
+		jlxApp{Name: "Antivirus", Icon: "antivirus", Scene: antivirusSceneName, Builtin: true, Description: "Scan for viruses and update definitions"},
 	)
 	addScene := func(name, icon, scene, desc string) {
 		if config != nil && sceneIndexExact(config, scene) >= 0 {

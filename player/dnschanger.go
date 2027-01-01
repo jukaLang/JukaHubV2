@@ -369,6 +369,10 @@ func dnsPublish(c *Config, explicit bool) {
 	}
 	ready := dnsMgr.ready
 	dnsMgr.mu.Unlock()
+	if changed {
+		// A new choice starts clean: the old fallback was for the old servers.
+		dnsFallbackClear()
+	}
 	if changed && explicit {
 		logInfo("dns", "DNS set to %s", setOr(dnsJoin(want), "the network's own"))
 	}
@@ -662,46 +666,72 @@ const (
 var dnsFallback struct {
 	mu     sync.Mutex
 	server string
+	uplink string // dnsUplinkSignature when the fallback was set
 	until  time.Time
 	warned time.Time
 }
 
 // dnsFallbackPick returns the fallback server address to use directly while
-// the network's own DNS server is known not to answer, or "".
+// the DNS server in force is known not to answer, or "". A change of network
+// (the uplink signature) ends the fallback at once, so the next network's own
+// DNS is tried first again.
 func dnsFallbackPick() string {
 	dnsFallback.mu.Lock()
 	defer dnsFallback.mu.Unlock()
-	if dnsFallback.server == "" || time.Now().After(dnsFallback.until) {
+	if dnsFallback.server == "" {
+		return ""
+	}
+	if time.Now().After(dnsFallback.until) || (dnsFallback.uplink != "" && dnsFallback.uplink != dnsUplinkSignature()) {
 		dnsFallback.server = ""
 		return ""
 	}
 	return dnsFallback.server
 }
 
+// dnsFallbackHost is the fallback server as a sentence names it (no port), or
+// "" when no fallback is in force.
+func dnsFallbackHost() string {
+	server := dnsFallbackPick()
+	if server == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(server); err == nil {
+		return host
+	}
+	return server
+}
+
 // dnsFallbackNote records a fallback answer: JukaHub's own lookups use it
 // directly for dnsFallbackHold, then try the server in force again. chosen
-// says the server that did not answer was one the user chose, so the user is
-// told (at most once every ten minutes) instead of the lookup failing
-// silently.
+// says the server that did not answer was one the user chose, which only
+// changes what the warning says.
 func dnsFallbackNote(server string, chosen bool) {
+	host := server
+	if h, _, err := net.SplitHostPort(server); err == nil {
+		host = h
+	}
 	dnsFallback.mu.Lock()
 	first := dnsFallback.server == ""
-	toast := chosen && time.Since(dnsFallback.warned) >= 10*time.Minute
+	toast := time.Since(dnsFallback.warned) >= 10*time.Minute
 	if toast {
 		dnsFallback.warned = time.Now()
 	}
 	dnsFallback.server = server
+	dnsFallback.uplink = dnsUplinkSignature()
 	dnsFallback.until = time.Now().Add(dnsFallbackHold)
 	dnsFallback.mu.Unlock()
 	if first {
 		if chosen {
-			logWarn("dns", "the chosen DNS servers did not answer on this network; JukaHub's own lookups use %s for now", server)
+			logWarn("dns", "the chosen DNS servers did not answer on this network; JukaHub's own lookups use %s for now", host)
 		} else {
-			logWarn("dns", "the network's DNS server did not answer; JukaHub's own lookups use %s for now", server)
+			logWarn("dns", "the network's DNS server did not answer; JukaHub's own lookups use %s for now", host)
 		}
 	}
 	if toast {
-		msg := "DNS: the chosen servers do not answer on this Wi-Fi; using " + server + " for now · Settings → Network → DNS changes it"
+		msg := "DNS: the network's DNS server did not answer on this Wi-Fi; using " + host + " for now · Settings → Network → DNS changes it"
+		if chosen {
+			msg = "DNS: the chosen servers do not answer on this Wi-Fi; using " + host + " for now · Settings → Network → DNS changes it"
+		}
 		tbxPost(func() { ShowToast(msg, ToastKindWarning) })
 	}
 }
@@ -1139,10 +1169,17 @@ func dnsSettingsOpen(config *Config) {
 func dnsRowDetail(*Config) string {
 	v := dnsSnapshot()
 	list := dnsJoinComma(v.want)
+	fb := dnsFallbackHost()
 	switch {
 	case v.mode == dnsModeCustom && v.customErr != "":
 		return "The network's own servers are used; the typed ones are not usable: " + v.customErr
 	case v.want == nil:
+		if fb != "" {
+			if len(v.sys.Network) > 0 {
+				return "Your network's own (" + dnsJoinComma(v.sys.Network) + ") did not answer; JukaHub's lookups use " + fb + " for now"
+			}
+			return "Your network's DNS did not answer; JukaHub's lookups use " + fb + " for now"
+		}
 		if len(v.sys.Network) > 0 {
 			return "Your network's own: " + dnsJoinComma(v.sys.Network)
 		}
@@ -1154,6 +1191,9 @@ func dnsRowDetail(*Config) string {
 	case !v.looked:
 		return "Changing to " + list + "…"
 	case v.health.checked && !v.health.ok:
+		if fb != "" {
+			return "No answer from " + list + " here; JukaHub's lookups use " + fb + " for now"
+		}
 		return "No answer from " + list + " here: this network may block outside DNS, or it is offline"
 	}
 	// The answer time joins only lines that end in a fixed phrase, so the

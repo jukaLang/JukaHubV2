@@ -70,6 +70,7 @@ var gmEntries = []gmEntry{
 	{gmSwitch, "switcher", "Game switcher", "Quit, then pick up another recent game"},
 	{gmRecord, "record", "Record screen", "Record a clip of the game"},
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
+	{gmTurbo, "turbo", "Turbo keys", "Auto-press a button over and over"},
 	{gmControls, "buttons", "Buttons", "A/B and X/Y for the port on screen"},
 	{gmQuick, "quick", "Quick settings", "Brightness, volume, Wi-Fi, lights, power off"},
 	{gmOverlay, "overlay", "Screen overlay", "Old TV, scanlines, pixel transparency and LCD grid on a RetroArch game"},
@@ -186,6 +187,8 @@ func gmEntryBusy(it gmItem) bool {
 	case gmFast:
 		_, fast := retroTransportAvailable()
 		return fast
+	case gmTurbo:
+		return turboOn()
 	}
 	return false
 }

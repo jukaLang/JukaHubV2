@@ -261,6 +261,9 @@ func gaTrackFrame(now time.Time) {
 		gaTrack.game.running = false
 		gaTrack.game.ended = now
 		gaSessionSet(gaTrack.game)
+		// Turbo keys belongs to the game that ran: the next game starts
+		// with no button being auto-pressed (gamemenu_turbo.go).
+		turboReset()
 	}
 	gaTrack.wasRunning = running
 }

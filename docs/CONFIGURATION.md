@@ -148,10 +148,11 @@ settings such as `search_query` or `stream_url`.
 | `ssh_readonly`, `ssh_full_root` | bool | the SFTP server refuses every write; or it shares the whole Linux file system instead of the SD card (like `JUKAHUB_SSH_FULL_ROOT=1`, while the **Share whole system…** switch on its panel lasts one run). A design pushed through the Live Builder that sets either waits for approval on the device |
 | `castQuality` | `"smooth"`/`"balanced"`/`"sharp"` | Screen Share's picture: Smooth (640 px, 20 fps; the handheld's default), Balanced (960 px, 15 fps; a PC's default) or Sharp (full size, 10 fps). The handheld captures its menus at most about 12 times a second (24 while a viewer plays; fewer when the GPU readback is slow) and re-sends a screen that is not changing once a second |
 | `castGames` | bool | Screen Share's **Games too** (handheld only, on by default): while a game owns the screen the picture comes from `/dev/fb0`, through the bundled ffmpeg when it is installed, else JukaHub's own reader at up to 8 fps and 640 px. Off shows viewers a pause card while you play, sends none of the game's sound and keeps a playing viewer's presses out of the game |
+| `castAutoGames` | bool | Screen Share's **Auto-share games** (handheld only, off by default): a game launched from the library while sharing is off turns Screen Share on for the game and stops it when the game exits; sharing that was already on stays on. It opens only the same-Wi-Fi link, never the public internet one |
 | `castSound` | bool | Screen Share's **Sound** (on by default): the viewer page's Sound button plays JukaHub's own sound and that of games started while sharing is on (their ALSA output is copied through `JukaHub --share-audio-tap`, once a check at the first share has proven the route; `JUKAHUB_SHARE_TAP=0` keeps games out of it) |
 | `castControl` | `"ask"`/`"off"` | Screen Share's **Controllers** (`"ask"` by default): a viewer may ask to play the handheld and plays once you allow it on the panel (a Phone Companion PIN plays without asking); `"off"` refuses every request |
 | `castRotate` | `0`/`90`/`180`/`270` | turns a shared game's picture clockwise; unset turns a portrait framebuffer under a landscape canvas a quarter anticlockwise (the guess for a panel mounted sideways) |
-| `castToken` | string | Screen Share's view-only link token (16 base32 characters), kept so a bookmarked link — a TV's, say — survives restarts; **Y** on the panel replaces it. A secret: exported configs redact it |
+| `castToken` | string | Screen Share's view-only link token (16 base32 characters), kept so a bookmarked link — a TV's, say — survives restarts; **Y** on the panel replaces it and the 6-character TV code derived from it. A secret: exported configs redact it |
 | `spatialMode` | `"off"`/`"auto"`/`"headphones"`/`"speakers"` | Settings → Sound & haptics → **Spatial audio**, also Tools → Audio (default `off`): virtual surround for everything JukaHub plays — videos, music, podcasts, audiobooks, YouTube, background music — and, with `spatialGames`, games and apps. `headphones` places four virtual loudspeakers and a small virtual room around you, `speakers` widens the stereo of a close pair of speakers, and `auto` picks between them by the output in use. Music's Bit-perfect bypasses it ([SPATIAL_AUDIO.md](SPATIAL_AUDIO.md)) |
 | `spatialStrength` | 0–100 | Tools → Audio → **Spatial strength** (default 75; the row steps 25/50/75/100): how much of the effect you get — the far-ear crossfeed, the rear loudspeakers and the room in Headphones mode, the extra width in Speakers mode |
 | `spatialRoom` | `"small"`/`"medium"`/`"large"` | Tools → Audio → **Virtual room** (default `medium`): the room the Headphones mode plays in, from close and dry to a hall |
@@ -327,9 +328,9 @@ Resume game, Ask Juka, Quit to JukaHub
 `gameMenuHidden` (Settings → Controls → **In-game menu entries**; empty by
 default) is a comma list of in-game menu rows to leave out: `music`,
 `stopwatch`, `save`, `load`, `rewind`, `fast`, `disc`, `cheats`, `manual`,
-`ask`, `switcher`, `record`, `closeapps`, `sleep`. Resume game and Quit to
+`ask`, `switcher`, `record`, `perf`, `turbo`, `closeapps`, `sleep`. Resume game and Quit to
 JukaHub always show. A hidden row still shows while it is the way to stop
-something running (Stop recording, Normal speed). Names a build does not know
+something running (Stop recording, Normal speed, Turbo keys). Names a build does not know
 are kept and ignored.
 
 `gameControls.dpadStick` (Settings → Controls → **D-pad as stick** with Game

@@ -315,16 +315,17 @@ func brwRulesSave(lists []brwRuleListData) error {
 }
 
 // brwRulesRefresh fetches every list address that needs it, merges the results
-// and writes the store. It returns the addresses fetched, the ones skipped
-// (fresh, or failed — with their error), and the store's new age.
-func brwRulesRefresh(c *Config, force bool) (fetched []string, skipped map[string]string, err error) {
+// and writes the store. refs must be read from the config on the main thread
+// before the call: this runs on a fetch goroutine, and the config's custom map
+// is not safe to read beside the main thread's writes. It returns the
+// addresses fetched, the ones skipped (fresh, or failed — with their error),
+// the update's stamp (zero when nothing changed) and the store's error.
+func brwRulesRefresh(refs []brwRuleListRef, force bool) (fetched []string, skipped map[string]string, updated time.Time, err error) {
 	skipped = map[string]string{}
-	refs := brwRuleListsFor(c)
 	if len(refs) > brwRuleMaxLists {
 		refs = refs[:brwRuleMaxLists]
 	}
 	client := &http.Client{Timeout: brwRuleFetchTimeout}
-	updated := time.Time{}
 	var lists []brwRuleListData
 	brwRuleStore.mu.RLock()
 	lists = append(lists, brwRuleStore.lists...)
@@ -366,15 +367,12 @@ func brwRulesRefresh(c *Config, force bool) (fetched []string, skipped map[strin
 	brwRuleStore.loaded = true
 	brwRuleStore.mu.Unlock()
 	if serr := brwRulesSave(kept); serr != nil {
-		return fetched, skipped, serr
+		return fetched, skipped, updated, serr
 	}
 	if updated.IsZero() && force {
 		updated = time.Now()
 	}
-	if c != nil && !updated.IsZero() {
-		setStoreString(c, brwRuleListsUpdatedKey, updated.Format(time.RFC3339))
-	}
-	return fetched, skipped, nil
+	return fetched, skipped, updated, nil
 }
 
 // brwRuleEntriesOf counts a set of lists' entries.
@@ -676,15 +674,21 @@ func brwRuleRemoveSettingsRow() setRow {
 }
 
 // brwRuleUpdateNow runs one refresh on a goroutine and toasts its result.
-// Settings runs on the main thread; the fetches must not hold it.
+// Settings runs on the main thread; the fetches must not hold it. The config
+// is read here and written back through tbxPost, never on the goroutine: the
+// custom map belongs to the main thread.
 func brwRuleUpdateNow(c *Config) {
+	if c == nil {
+		return
+	}
+	refs := brwRuleListsFor(c)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logWarn("browser", "rule list update failed: %v", r)
 			}
 		}()
-		fetched, skipped, err := brwRulesRefresh(c, true)
+		fetched, skipped, updated, err := brwRulesRefresh(refs, true)
 		msg := ""
 		kind := ToastKindInfo
 		switch {
@@ -705,7 +709,12 @@ func brwRuleUpdateNow(c *Config) {
 		default:
 			msg = pluralizeCount(len(fetched), "rule list", "rule lists") + " updated"
 		}
-		ShowToast(msg, kind)
+		tbxPost(func() {
+			if cfg := appConfig; cfg != nil && !updated.IsZero() {
+				setStoreString(cfg, brwRuleListsUpdatedKey, updated.Format(time.RFC3339))
+			}
+			ShowToast(msg, kind)
+		})
 	}()
 }
 
@@ -736,13 +745,22 @@ func brwRuleMaybeAutoUpdate(c *Config) {
 	}
 	brwRuleAutoAttempt.last = time.Now()
 	brwRuleAutoAttempt.mu.Unlock()
+	refs := brwRuleListsFor(c)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				logWarn("browser", "rule list refresh failed: %v", r)
 			}
 		}()
-		_, _, _ = brwRulesRefresh(c, false)
+		_, _, updated, err := brwRulesRefresh(refs, false)
+		if err != nil || updated.IsZero() {
+			return
+		}
+		tbxPost(func() {
+			if cfg := appConfig; cfg != nil {
+				setStoreString(cfg, brwRuleListsUpdatedKey, updated.Format(time.RFC3339))
+			}
+		})
 	}()
 }
 

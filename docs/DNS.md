@@ -12,6 +12,18 @@ answer* and secure sites failed because they never resolved). Sent one after
 the other, both answers arrive. Nothing else in the file changes, and a
 computer's own resolver is never touched.
 
+**When the DNS server in force does not answer**, JukaHub does not give up on
+the lookup: for its own lookups (downloads, updates, box art, the browser,
+chat) it sends the same query to public resolvers instead — Cloudflare
+(`1.1.1.1`, `1.0.0.1`) first, then Google (`8.8.8.8`, `8.8.4.4`) — and keeps
+using the one that answered for about two minutes, then tries the network's
+own server again. This works on Automatic as well as with a chosen service,
+so a router whose DNS is dead does not stop JukaHub. A warning toast says so,
+and the DNS row in Settings says which server is being used. The fallback
+covers JukaHub only: `/etc/resolv.conf` is not changed, so games and other
+apps keep the network's own servers until you pick a public service in
+**Settings → Network → DNS**.
+
 | Choice | Servers | What it does |
 |---|---|---|
 | Automatic | the network's own | what the router hands out |
@@ -99,8 +111,10 @@ restored elsewhere it would name another network's servers.
   JukaHub adds the `single-request-reopen` option line to `resolv.conf` by
   itself (see above), which fixes the Wi-Fi driver's dropped UDP reply. If the
   connection check still says the name server did not answer, the router's DNS
-  is not answering this device: pick a public service here, or set the
-  router's DNS to 1.1.1.1 or 8.8.8.8.
+  is not answering this device: JukaHub's own lookups already fall back to
+  Cloudflare while that lasts, and the connection check says so with a
+  warning; pick a public service here so games and other apps use it too, or
+  set the router's DNS to 1.1.1.1 or 8.8.8.8.
 - **Names only your router knows stopped working** (`fritz.box`, `nas.lan`,
   a printer's name). A public service cannot know them: use **Custom** with
   your router or Pi-hole first (`192.168.1.1 1.1.1.1`). On Windows a choice also

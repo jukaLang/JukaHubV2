@@ -346,6 +346,8 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	// only from Start → Tools.
 	add(m.app(homeTileActionPrefix+"JukaLinux", "JukaLinux", "Linux desktop", "hardware"))
 	add(m.app(homeTileActionPrefix+"Evergreen", "Evergreen", "Green Linux desktop", "evergreen"))
+	// Antivirus (antivirus_ui.go): definitions, scanning and quarantine.
+	add(m.app(homeTileActionPrefix+antivirusEntryName, "Antivirus", "Scan for viruses and update definitions", "antivirus"))
 	add(homeTabsCard(c, HomeFocusFiles, "", ""))
 	add(m.app(homeTileActionPrefix+"Bluetooth", "", "Headphones and controllers", "bluetooth"))
 	add(m.app(homeTileActionPrefix+"Wi-Fi Networks", "Wi-Fi", "Networks and hotspots", "wifi"))

@@ -167,6 +167,7 @@ type synthProject struct {
 	Master    float64                     `json:"master"`
 	Current   int                         `json:"current"`
 	RecLive   bool                        `json:"recordLive"`
+	MidiIn    bool                        `json:"midiIn"`
 	Mute      [synthLanes]bool            `json:"mute"`
 	Tones     [synthInsts]synthTone       `json:"tones"`
 	Drums     [synthDrumLanes]synthDrum   `json:"drums"`
@@ -347,6 +348,7 @@ func synthDefaultProject() synthProject {
 		DelayTime: 2,
 		DelayFB:   0.35,
 		Master:    0.8,
+		MidiIn:    true,
 	}
 	synthApplyPreset(&p, synthInstDrums, 0)
 	synthApplyPreset(&p, synthInstBass, 0)
@@ -458,6 +460,7 @@ type synthVoice struct {
 	ph2     float64
 	vel     float64
 	accent  bool
+	tag     int // 1..128 for a held MIDI note, 0 for everything else
 	age     uint64
 	ic1     float64
 	ic2     float64
@@ -534,13 +537,20 @@ type synthEngine struct {
 	scopePos int
 	flash    [synthLanes]float32
 	peak     float32
+
+	// Live MIDI controller state: mod wheel / brightness opens the filter,
+	// channel volume scales the master and pitch bend bends every voice.
+	modWheel  float64
+	liveGain  float64
+	bendSemis float64
+	bendRatio float64
 }
 
 func newSynthEngine(rate int) *synthEngine {
 	if rate < 8000 {
 		rate = 48000
 	}
-	e := &synthEngine{rate: float64(rate), noise: 0x9e3779b9}
+	e := &synthEngine{rate: float64(rate), noise: 0x9e3779b9, liveGain: 1, bendRatio: 1}
 	e.pools[synthInstBass] = make([]synthVoice, 2)
 	e.pools[synthInstLead] = make([]synthVoice, 3)
 	e.pools[synthInstChords] = make([]synthVoice, 9)
@@ -639,6 +649,8 @@ func (e *synthEngine) updateRT() {
 	if e.proj == nil {
 		return
 	}
+	e.bendRatio = math.Exp2(e.bendSemis / 12)
+	modCut := math.Pow(4, synthClamp01(e.modWheel))
 	r := e.rate
 	for inst := synthInstBass; inst < synthInsts; inst++ {
 		t := &e.proj.Tones[inst]
@@ -652,8 +664,8 @@ func (e *synthEngine) updateRT() {
 		rt.rCoef = math.Exp(-1 / (rel * r / 3))
 		rt.fCoef = math.Exp(-1 / (dec * r / 2.5))
 		rt.sus = synthClamp01(t.Sustain)
-		rt.cutHz = 40 * math.Pow(400, synthClamp01(t.Cutoff)) // 40 Hz .. 16 kHz
-		rt.k = 2 - 1.9*synthClamp01(t.Reso)                   // Q 0.5 .. 10
+		rt.cutHz = 40 * math.Pow(400, synthClamp01(t.Cutoff)) * modCut // 40 Hz .. 16 kHz, opened by the mod wheel
+		rt.k = 2 - 1.9*synthClamp01(t.Reso)                            // Q 0.5 .. 10
 		rt.envOct = 6 * synthClamp01(t.EnvAmt)
 		rt.detune = math.Pow(2, 0.35*synthClamp01(t.Detune)/12) // up to 35 cents
 		vol := synthClamp01(t.Volume)
@@ -677,14 +689,22 @@ func (e *synthEngine) updateRT() {
 
 // noteOn starts a melodic note: inst's pool gives a free voice, else its
 // oldest. Bass and lead are monophonic in feel: the note before is released,
-// and with glide the new one slides from where the last one was.
+// and with glide the new one slides from where the last one was. A non-zero
+// tag marks a held MIDI note that stays sounding until releaseTag.
 func (e *synthEngine) noteOn(inst, midi int, vel float64, accent bool, gateSamples int) {
+	e.noteOnVoice(inst, midi, vel, accent, gateSamples, 0)
+}
+
+func (e *synthEngine) noteOnVoice(inst, midi int, vel float64, accent bool, gateSamples, tag int) {
 	if inst < synthInstBass || inst >= synthInsts || e.proj == nil {
 		return
 	}
 	pool := e.pools[inst]
 	if len(pool) == 0 {
 		return
+	}
+	if tag != 0 {
+		gateSamples = 0
 	}
 	pick := -1
 	for i := range pool {
@@ -717,17 +737,69 @@ func (e *synthEngine) noteOn(inst, midi int, vel float64, accent bool, gateSampl
 	if mono && e.rt[inst].glideCoef < 1 && e.lastFreq[inst] > 0 {
 		start = e.lastFreq[inst]
 	}
-	*v = synthVoice{stage: synthEnvAttack, fenv: 1, gate: gateSamples, freq: start, target: hz, vel: vel, accent: accent, age: e.ageCtr, ph2: 0.37}
-	if gateSamples <= 0 {
+	*v = synthVoice{stage: synthEnvAttack, fenv: 1, gate: gateSamples, freq: start, target: hz, vel: vel, accent: accent, tag: tag, age: e.ageCtr, ph2: 0.37}
+	if tag == 0 && gateSamples <= 0 {
 		v.gate = 1
 	}
 	e.lastFreq[inst] = hz
 }
 
+// releaseTag lets the voices started for one held MIDI note ring out.
+func (e *synthEngine) releaseTag(inst, tag int) {
+	if inst < synthInstBass || inst >= synthInsts || tag == 0 {
+		return
+	}
+	for i := range e.pools[inst] {
+		v := &e.pools[inst][i]
+		if v.tag == tag && (v.stage == synthEnvAttack || v.stage == synthEnvDecay) {
+			v.stage = synthEnvRelease
+			v.gate = 0
+		}
+	}
+}
+
+// releaseAllHeld releases every held MIDI note (All Notes Off / a controller
+// unplugged while keys were down).
+func (e *synthEngine) releaseAllHeld() {
+	for inst := synthInstBass; inst < synthInsts; inst++ {
+		for i := range e.pools[inst] {
+			v := &e.pools[inst][i]
+			if v.tag != 0 && (v.stage == synthEnvAttack || v.stage == synthEnvDecay) {
+				v.stage = synthEnvRelease
+				v.gate = 0
+			}
+		}
+	}
+}
+
+// allNotesOff silences sounding voices and drums without stopping the
+// sequencer (All Sound Off).
+func (e *synthEngine) allNotesOff() {
+	for inst := synthInstBass; inst < synthInsts; inst++ {
+		for i := range e.pools[inst] {
+			v := &e.pools[inst][i]
+			if v.stage == synthEnvAttack || v.stage == synthEnvDecay {
+				v.stage = synthEnvRelease
+				v.gate = 0
+			}
+		}
+	}
+	for d := range e.drums {
+		e.drums[d].active = false
+	}
+	for i := range e.ratchetIn {
+		e.ratchetIn[i] = 0
+	}
+}
+
 // chordOn plays the triad on scale degree deg: deg, deg+2 and deg+4.
 func (e *synthEngine) chordOn(deg int, vel float64, accent bool, gateSamples int) {
+	e.chordOnTag(deg, vel, accent, gateSamples, 0)
+}
+
+func (e *synthEngine) chordOnTag(deg int, vel float64, accent bool, gateSamples, tag int) {
 	for _, d := range [3]int{0, 2, 4} {
-		e.noteOn(synthInstChords, synthDegreeMidi(e.proj, synthInstChords, deg+d), vel, accent, gateSamples)
+		e.noteOnVoice(synthInstChords, synthDegreeMidi(e.proj, synthInstChords, deg+d), vel, accent, gateSamples, tag)
 	}
 }
 
@@ -742,12 +814,16 @@ func (e *synthEngine) drumHit(d int, vel float64) {
 // playLane sounds lane's step st now (the sequencer, live play and the
 // page's audition all come through here).
 func (e *synthEngine) playLane(lane int, st synthStep, gateSamples int) {
-	if e.proj == nil {
-		return
-	}
 	vel := 0.78
 	if st.Accent {
 		vel = 1
+	}
+	e.playLaneVel(lane, st, gateSamples, vel, 0)
+}
+
+func (e *synthEngine) playLaneVel(lane int, st synthStep, gateSamples int, vel float64, tag int) {
+	if e.proj == nil {
+		return
 	}
 	if lane >= 0 && lane < synthLanes {
 		e.flash[lane] = 1
@@ -756,10 +832,10 @@ func (e *synthEngine) playLane(lane int, st synthStep, gateSamples int) {
 	case lane < synthDrumLanes:
 		e.drumHit(lane, vel)
 	case lane == synthLaneChord:
-		e.chordOn(st.Note, vel, st.Accent, gateSamples)
+		e.chordOnTag(st.Note, vel, st.Accent, gateSamples, tag)
 	default:
 		inst := synthLaneInst(lane)
-		e.noteOn(inst, synthDegreeMidi(e.proj, inst, st.Note), vel, st.Accent, gateSamples)
+		e.noteOnVoice(inst, synthDegreeMidi(e.proj, inst, st.Note), vel, st.Accent, gateSamples, tag)
 	}
 }
 
@@ -944,7 +1020,7 @@ func (e *synthEngine) voiceSample(v *synthVoice, rt *synthToneRT) float64 {
 	}
 	v.ctrlCnt--
 	// Oscillators.
-	dt := v.freq / e.rate
+	dt := v.freq * e.bendRatio / e.rate
 	s := synthOsc(rt.wave, v.ph1, dt)
 	v.ph1 += dt
 	if v.ph1 >= 1 {
@@ -1079,7 +1155,7 @@ func (e *synthEngine) render(out []float32, frames int) {
 	}
 	fb := math.Min(synthClamp01(p.DelayFB), 0.9)
 	master := synthClamp01(p.Master)
-	master = master * master * 1.4
+	master = master * master * 1.4 * synthClamp01(e.liveGain)
 	var peak float32
 	for i := 0; i < frames; i++ {
 		if e.playing {

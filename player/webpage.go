@@ -22330,7 +22330,7 @@ func drawWebRectPaint(r *sdl.Renderer, doc *webDocument, bg *webRect, rect sdl.R
 		}
 		if segs := webBorderPaintRects(bg.Rect, thickness, bg.BorderStyle, true); len(segs) > 0 {
 			for _, seg := range segs {
-				webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
+				webPaintFill(r, rect.X+seg.X, rect.Y+seg.Y-offset, seg.W, seg.H, 0, bg.Color)
 			}
 			return
 		}
@@ -22339,7 +22339,7 @@ func drawWebRectPaint(r *sdl.Renderer, doc *webDocument, bg *webRect, rect sdl.R
 	}
 	if segs := webBorderPaintRects(bg.Rect, bg.Thickness, bg.BorderStyle, false); len(segs) > 0 {
 		for _, seg := range segs {
-			webPaintFill(r, rect.X+seg.X, y+seg.Y, seg.W, seg.H, 0, bg.Color)
+			webPaintFill(r, rect.X+seg.X, rect.Y+seg.Y-offset, seg.W, seg.H, 0, bg.Color)
 		}
 		return
 	}

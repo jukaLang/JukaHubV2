@@ -561,6 +561,9 @@ func (s *companionServer) handler() http.Handler {
 	// take the view-only share token or this PIN; the feed and the frames
 	// refuse while sharing is off.
 	mux.HandleFunc("/watch", s.castGuard(s.handleWatch))
+	// The TV connect page: a short address and 6-character code that land on
+	// /watch in TV mode (companion_cast_tv.go).
+	mux.HandleFunc("/tv", s.handleTV)
 	mux.HandleFunc("/stream", s.castGuard(s.handleStream))
 	mux.HandleFunc("/frame.jpg", s.castGuard(s.handleFrame))
 	mux.HandleFunc("/status", s.castGuard(s.handleCastStatus))

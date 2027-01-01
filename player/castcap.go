@@ -1028,17 +1028,17 @@ func castReadFrameInto(renderer *sdl.Renderer, buf *[]byte) (w, h, stride int, s
 // castRedactBuf backs castShareRedactions' answer. The render thread fills it
 // only while the encoder is idle (castCaptureFrame), so the encoder never reads
 // it mid-update.
-var castRedactBuf [7]sdl.Rect
+var castRedactBuf [8]sdl.Rect
 
 // castShareRedactions are the parts of this frame viewers must not see, in the
 // captured buffer's pixels (sx, sy: the renderer's logical-to-output scale).
 // They are the Phone Companion's pairing code, whose link carries the PIN that
 // types on the handheld: Home shows it in its header all the time, and the
 // pairing card shows the PIN in large digits. While the Screen Share panel is
-// open its own code and link are painted over too: after Y they are the new
-// link, which a viewer just shut out must not read off the picture. The
-// Hotspot screen's password and its join code are covered too: they let a
-// viewer onto the handheld's network.
+// open its own code, TV address/code and link are painted over too: after Y
+// they are the new link, which a viewer just shut out must not read off the
+// picture. The Hotspot screen's password and its join code are covered too:
+// they let a viewer onto the handheld's network.
 // Everything else on screen is shared — the panel's privacy line says so.
 func castShareRedactions(sx, sy float32) []sdl.Rect {
 	scale := func(r sdl.Rect) sdl.Rect {
@@ -1064,6 +1064,9 @@ func castShareRedactions(sx, sy float32) []sdl.Rect {
 	}
 	if castPanel.open {
 		if r := castPanelRects[castFocusQR]; r.W > 0 && r.H > 0 {
+			out = append(out, scale(r))
+		}
+		if r := castPanelCaptionRect; r.W > 0 && r.H > 0 {
 			out = append(out, scale(r))
 		}
 		if r := castPanelInfoRect; r.W > 0 && r.H > 0 {

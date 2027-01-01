@@ -48,6 +48,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#endif
 
 #include "apkzip.h"
 #include "dexvm.h"
@@ -113,6 +116,9 @@ struct DexMethod {
     uint32_t insnsSize;
     const uint8_t *tries;   /* try_item array                                 */
     const uint8_t *handlers;/* encoded_catch_handler_list                     */
+    void *jitCode;          /* native code of the baseline JIT, NULL if interpreted */
+    uint32_t jitSize;
+    int jitState;           /* 0 not tried, 1 compiled, -1 stays interpreted  */
 };
 
 struct DexFile {
@@ -2675,7 +2681,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                                         apak_jniClassName(apak_jniClassOf((ApakJObject *)o)),
                                         n, m->cls ? m->cls : "?", m->name ? m->name : "?");
                             throwNew(env, "java/lang/ClassCastException", n);
-                            if (handlePending(&f, env) < 0) goto done;
+                            if (handlePending(f, env) < 0) goto done;
                             break;
                         }
                     }
@@ -2689,7 +2695,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 if (op == 0x1d) {
                     if (!o) {
                         throwNew(env, "java/lang/NullPointerException", "monitor-enter on a null receiver");
-                        if (handlePending(&f, env) < 0) goto done;
+                        if (handlePending(f, env) < 0) goto done;
                         break;
                     }
                     apak_jniMonitorEnter(o);
@@ -2714,7 +2720,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 char et;
                 if (!o) {
                     throwNew(env, "java/lang/NullPointerException", "array-length of a null array");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 apak_jniArrayData((ApakJObject *)o, &len, &et);
@@ -2733,7 +2739,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 }
                 ensureInit(env, findClassModel(n));
                 if (excCheck(env)) {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     continue;
                 }
@@ -2754,7 +2760,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                         char why[320];
                         snprintf(why, sizeof why, "no class %s for new-instance", n);
                         throwNew(env, "java/lang/NoClassDefFoundError", why);
-                        if (handlePending(&f, env) < 0) goto done;
+                        if (handlePending(f, env) < 0) goto done;
                         continue;
                     }
                 }
@@ -2771,7 +2777,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                             d ? d : "(no type)", len, m->cls, m->name, m->sig, a ? "a reference" : "null");
                 if (!a && !excCheck(env)) throwNew(env, "java/lang/IllegalArgumentException", "array type");
                 if (excCheck(env)) {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     continue;
                 }
@@ -2803,7 +2809,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
 					 * with a register past the frame read outside it. */
 					if (count > 5) {
 						throwNew(env, "java/lang/VerifyError", "filled-new-array count");
-						if (handlePending(&f, env) < 0) goto done;
+						if (handlePending(f, env) < 0) goto done;
 						continue;
 					}
 					for (k = 0; k < count; k++)
@@ -2819,12 +2825,12 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                  * ordinary Java array literals. */
                 if (op == 0x24 && count > 5) {
                     throwNew(env, "java/lang/VerifyError", "filled-new-array count");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 if (!d || d[0] != '[' || count < 0) {
                     throwNew(env, "java/lang/VerifyError", "filled-new-array");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 /* A long/double element takes two registers, so the count is
@@ -2832,14 +2838,14 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 wide = d[1] == 'J' || d[1] == 'D';
                 if (wide && (count & 1)) {
                     throwNew(env, "java/lang/VerifyError", "filled-new-array wide");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 elems = wide ? count / 2 : count;
                 arr = newArrayFor(env, d, elems);
                 if (!arr) {
                     if (!excCheck(env)) throwNew(env, "java/lang/VerifyError", "array type");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 for (k = 0; k < elems; k++) {
@@ -2872,13 +2878,13 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                  * near the end of its method, which is where dx puts them. */
                 if (at < 0 || at + 4 > (int64_t)m->insnsSize) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data offset");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 pay = (const uint8_t *)(cu + at);
                 if (rd16(pay) != 0x0300) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data payload");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 width = rd16(pay + 2);
@@ -2886,13 +2892,13 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 if (width == 0 || width > 8 ||
                     (uint64_t)size * width + 8u > (uint64_t)(m->insnsSize - (uint32_t)at) * 2u) {
                     throwNew(env, "java/lang/VerifyError", "fill-array-data payload size");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 data = apak_jniArrayData((ApakJObject *)arr, &len, &et);
                 if (!data || (int32_t)size > len) {
                     throwNew(env, "java/lang/ArrayIndexOutOfBoundsException", "");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 for (k = 0; k < size; k++) {
@@ -2936,7 +2942,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     }
                     JFF(env, J_Throw, FnThrow, env, o);
                 }
-                if (handlePending(&f, env) < 0) goto done;
+                if (handlePending(f, env) < 0) goto done;
                 break;
             }
             case 0x28: { /* goto */
@@ -2965,13 +2971,13 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 uint32_t k, need;
                 if (off < 0 || (uint32_t)off + 4u > m->insnsSize - pc0) {
                     throwNew(env, "java/lang/VerifyError", "switch payload offset");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 pay = (const uint8_t *)(cu + pc0 + off);
                 if (rd16(pay) != (op == 0x2b ? 0x0100 : 0x0200)) {
                     throwNew(env, "java/lang/VerifyError", "switch payload ident");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 size = rd16(pay + 2);
@@ -2982,7 +2988,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 need = op == 0x2b ? 4u + 2u * size : 2u + 4u * size;
                 if ((uint32_t)off + need > m->insnsSize - pc0) {
                     throwNew(env, "java/lang/VerifyError", "switch payload size");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 if (op == 0x2b) {
@@ -3076,7 +3082,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 uint64_t v = 0;
                 char et = 0;
                 if (arrayGet(env, OBJ(b), (int32_t)I32(c), &et, &v) != 0) {
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 if (op == 0x45) SETW(a, v);
@@ -3091,7 +3097,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 if (op == 0x4c) v = wideGet(f->r, a);
                 else v = R(a);
                 if (arrayPut(env, OBJ(b), (int32_t)I32(c), v) != 0) {
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 NEXT(2);
@@ -3114,7 +3120,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     snprintf(why, sizeof why, "read of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
                     throwNew(env, "java/lang/NullPointerException", why);
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 if (fidx >= m->file->nfields) break;
@@ -3149,7 +3155,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     snprintf(why, sizeof why, "write of field %s on null", fidx < m->file->nfields &&
                              m->file->fields[fidx].name ? m->file->fields[fidx].name : "?");
                     throwNew(env, "java/lang/NullPointerException", why);
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     break;
                 }
                 if (fidx >= m->file->nfields) break;
@@ -3178,7 +3184,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 if (!fd->owner) fd->owner = findFieldOwner(findClassModel(fd->cls), fd->name, fd->type);
                 ensureInit(env, fd->owner);
                 if (excCheck(env)) {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     continue;
                 }
@@ -3205,7 +3211,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 if (!fd->owner) fd->owner = findFieldOwner(findClassModel(fd->cls), fd->name, fd->type);
                 ensureInit(env, fd->owner);
                 if (excCheck(env)) {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     continue;
                 }
@@ -3232,7 +3238,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 uint32_t midx = cu[pc0 + 1];
                 if (count > 5) {
                     throwNew(env, "java/lang/VerifyError", "invoke 35c count");
-                    if (handlePending(&f, env) < 0) goto done;
+                    if (handlePending(f, env) < 0) goto done;
                     continue;
                 }
                 uint32_t w = cu[pc0 + 2];
@@ -3241,15 +3247,15 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 regs[2] = (w >> 8) & 0xf;
                 regs[3] = (w >> 12) & 0xf;
                 regs[4] = (u0 >> 8) & 0xf;
-                if (invokeDex(&f, env, kind, midx, regs, count) != 0) {
-                    int h = handlePending(&f, env);
+                if (invokeDex(f, env, kind, midx, regs, count) != 0) {
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                     throwNew(env, "java/lang/VerifyError", "invoke failed without an exception");
                     goto done;
                 }
                 {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                 }
@@ -3265,15 +3271,15 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                 int i2;
                 if ((uint32_t)(first + count) > m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
                 for (i2 = 0; i2 < count; i2++) regs[i2] = (uint16_t)(first + i2);
-                if (invokeDex(&f, env, kind, midx, regs, count) != 0) {
-                    int h = handlePending(&f, env);
+                if (invokeDex(f, env, kind, midx, regs, count) != 0) {
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                     throwNew(env, "java/lang/VerifyError", "invoke failed without an exception");
                     goto done;
                 }
                 {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                 }
@@ -3293,7 +3299,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     regs[4] = (uint16_t)((u0 >> 8) & 0xf);
                     if (count > 5) {
                         throwNew(env, "java/lang/VerifyError", "invoke-custom count");
-                        if (handlePending(&f, env) < 0) goto done;
+                        if (handlePending(f, env) < 0) goto done;
                         continue;
                     }
                     for (k = 0; k < count; k++)
@@ -3305,15 +3311,15 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                         { badRegister(env, m, op, pc0); goto bad_register; }
                     for (k = 0; k < count; k++) regs[k] = (uint16_t)(first + k);
                 }
-                if (invokeCustom(&f, env, csidx, regs, count) != 0) {
-                    int h = handlePending(&f, env);
+                if (invokeCustom(f, env, csidx, regs, count) != 0) {
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                     throwNew(env, "java/lang/VerifyError", "invoke-custom failed without an exception");
                     goto done;
                 }
                 {
-                    int h = handlePending(&f, env);
+                    int h = handlePending(f, env);
                     if (h < 0) goto done;
                     if (h > 0) continue;
                 }
@@ -3372,7 +3378,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0x93:
                         if (y == 0) {
                             THROW_ARITH("/ by zero");
-                            if (handlePending(&f, env) < 0) goto done;
+                            if (handlePending(f, env) < 0) goto done;
                             continue; /* pc is the handler now */
                         }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
@@ -3380,7 +3386,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0x94:
                         if (y == 0) {
                             THROW_ARITH("% by zero");
-                            if (handlePending(&f, env) < 0) goto done;
+                            if (handlePending(f, env) < 0) goto done;
                             continue;
                         }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
@@ -3406,7 +3412,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0x9e:
                         if (y == 0) {
                             THROW_ARITH("/ by zero");
-                            if (handlePending(&f, env) < 0) goto done;
+                            if (handlePending(f, env) < 0) goto done;
                             continue;
                         }
                         SETW(a, (x == (int64_t)0x8000000000000000ULL && y == -1) ? (uint64_t)x
@@ -3415,7 +3421,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0x9f:
                         if (y == 0) {
                             THROW_ARITH("% by zero");
-                            if (handlePending(&f, env) < 0) goto done;
+                            if (handlePending(f, env) < 0) goto done;
                             continue;
                         }
                         SETW(a, (x == (int64_t)0x8000000000000000ULL && y == -1) ? 0 : (uint64_t)(x % y));
@@ -3464,11 +3470,11 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0xb1: R(A) = (uint32_t)(x - y); break;
                     case 0xb2: R(A) = (uint32_t)(x * y); break;
                     case 0xb3:
-                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(A) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xb4:
-                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(A) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xb5: R(A) = (uint32_t)(x & y); break;
@@ -3489,11 +3495,11 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0xbc: SETW(A, (uint64_t)(x - y)); break;
                     case 0xbd: SETW(A, (uint64_t)(x * y)); break;
                     case 0xbe:
-                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         SETW(A, (x == (int64_t)0x8000000000000000ULL && y == -1) ? (uint64_t)x : (uint64_t)(x / y));
                         break;
                     case 0xbf:
-                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         SETW(A, (x == (int64_t)0x8000000000000000ULL && y == -1) ? 0 : (uint64_t)(x % y));
                         break;
                     case 0xc0: SETW(A, (uint64_t)(x & y)); break;
@@ -3538,11 +3544,11 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0xd1: R(a) = (uint32_t)(y - x); break;
                     case 0xd2: R(a) = (uint32_t)(x * y); break;
                     case 0xd3:
-                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xd4:
-                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xd5: R(a) = (uint32_t)(x & y); break;
@@ -3566,11 +3572,11 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                     case 0xd9: R(a) = (uint32_t)(y - x); break;
                     case 0xda: R(a) = (uint32_t)(x * y); break;
                     case 0xdb:
-                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("/ by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0x80000000u : (uint32_t)(x / y);
                         break;
                     case 0xdc:
-                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(&f, env) < 0) goto done; continue; }
+                        if (y == 0) { THROW_ARITH("% by zero"); if (handlePending(f, env) < 0) goto done; continue; }
                         R(a) = (x == (int32_t)0x80000000u && y == -1) ? 0 : (uint32_t)(x % y);
                         break;
                     case 0xdd: R(a) = (uint32_t)(x & y); break;
@@ -3589,7 +3595,7 @@ static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const ui
                                 "MethodHandle and a DEX loaded at run time are not executed either)\n",
                         m->owner ? m->owner->name : "?", m->name, m->sig, op, pc0);
                 throwNew(env, "java/lang/UnsupportedOperationException", "Dalvik opcode");
-                if (handlePending(&f, env) < 0) {
+                if (handlePending(f, env) < 0) {
                     rc = -1;
                     goto done;
                 }
@@ -3605,6 +3611,1407 @@ bad_register:
 done:
     return rc;
 }
+/* ── DEX-to-native baseline JIT ────────────────────────────────────────
+ * dexvm started as an interpreter only. This compiles a method's DEX
+ * bytecode into native machine code the first time it runs: moves, consts,
+ * integer arithmetic, branches and returns are emitted inline, and the
+ * operations that touch the Java environment (fields, arrays, invokes,
+ * object construction, exceptions, string/class constants) call the same C
+ * helpers the interpreter uses, with the frame in memory. Any instruction
+ * without a native form runs one step through the interpreter loop
+ * (execLoop with maxSteps=1) and, if it moved the pc (a switch target or a
+ * caught exception), the JIT bails and the interpreter finishes the method
+ * from there. A method that cannot be compiled stays interpreted.
+ *
+ * Two backends share the same compiler: x86-64 (Windows x64 and SysV) and
+ * AArch64 (the TrimUI Smart Pro). Executable pages are allocated W^X:
+ * written read-write, then made read-execute, with the instruction cache
+ * flushed on AArch64.
+ */
+typedef struct JitCtx {
+    void *env;
+    DexMethod *m;
+    Frame *f;
+    ApakJValue *out;
+    const uint16_t *cu;
+} JitCtx;
+
+#define JIT_CONTINUE 0
+#define JIT_BAIL 1
+#define JIT_DONE 2
+#define JIT_EXC (-1)
+
+static size_t g_jitMethods;
+static size_t g_jitCalls;
+static size_t g_jitFallbacks;
+static pthread_mutex_t g_jitMu = PTHREAD_MUTEX_INITIALIZER;
+
+static const uint8_t kDexWidth[256] = {
+    /* 0x00 */ 1,1,2,3,1,2,3,1,2,3,1,1,1,1,1,1,
+    /* 0x10 */ 1,1,1,2,3,2,2,3,5,2,2,3,2,1,1,2,
+    /* 0x20 */ 2,1,2,2,3,3,3,1,1,2,3,3,3,2,2,2,
+    /* 0x30 */ 2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,
+    /* 0x40 */ 1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,
+    /* 0x50 */ 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+    /* 0x60 */ 2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,
+    /* 0x70 */ 3,3,3,1,3,3,3,3,3,1,1,1,1,1,1,1,
+    /* 0x80 */ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0x90 */ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0xa0 */ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0xb0 */ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0xc0 */ 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0xd0 */ 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+    /* 0xe0 */ 2,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,
+    /* 0xf0 */ 1,1,1,1,1,1,1,1,1,1,4,4,3,3,2,2
+};
+
+/* ── single-step helpers ─────────────────────────────────────────────── */
+
+static int jitOpStep(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    int r;
+    f->pc = pc;
+    r = execLoop(ctx->env, ctx->m, f, ctx->out, ctx->cu, 1);
+    if (r == 0) return JIT_DONE;
+    if (r < 0) return JIT_EXC;
+    {
+        uint8_t op = (uint8_t)(ctx->cu[pc] & 0xff);
+        uint32_t w = kDexWidth[op] ? kDexWidth[op] : 1;
+        if (f->pc == pc + w) return JIT_CONTINUE;
+    }
+    return JIT_BAIL;
+}
+
+static int jitPending(Frame *f, void *env, uint32_t pc) {
+    int h;
+    f->pc = pc;
+    h = handlePending(f, env);
+    if (h < 0) return JIT_EXC;
+    if (h > 0) return JIT_BAIL;
+    return JIT_CONTINUE;
+}
+
+static int jitOpConst(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    uint32_t a = u0 >> 8;
+    if (op == 0x1a) {
+        const char *s = dexString(m->file, cu[pc + 1]);
+        f->r[a] = s ? (uint64_t)(uintptr_t)jniString(env, s) : 0;
+        f->pc = pc + 2;
+    } else if (op == 0x1b) {
+        uint32_t idx = (uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16);
+        const char *s = dexString(m->file, idx);
+        f->r[a] = s ? (uint64_t)(uintptr_t)jniString(env, s) : 0;
+        f->pc = pc + 3;
+    } else {
+        const char *d = dexType(m->file, cu[pc + 1]);
+        const char *n = d ? classNameOf(d) : NULL;
+        f->r[a] = n ? (uint64_t)(uintptr_t)jcFind(env, n) : 0;
+        f->pc = pc + 2;
+    }
+    return JIT_CONTINUE;
+}
+
+static int jitOpType(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    if (op == 0x1f) {
+        uint32_t a = u0 >> 8;
+        const char *d = dexType(m->file, cu[pc + 1]);
+        const char *n = d ? classNameOf(d) : NULL;
+        void *o = (void *)(uintptr_t)f->r[a];
+        if (o && n) {
+            void *c = jcFind(env, n);
+            if (c && !jniIsA(env, o, c)) {
+                throwNew(env, "java/lang/ClassCastException", n);
+                return jitPending(f, env, pc);
+            }
+        }
+        f->pc = pc + 2;
+    } else {
+        uint32_t a = (u0 >> 8) & 0xf, b = u0 >> 12;
+        const char *d = dexType(m->file, cu[pc + 1]);
+        const char *n = d ? classNameOf(d) : NULL;
+        void *o = (void *)(uintptr_t)f->r[b];
+        void *c = n ? jcFind(env, n) : NULL;
+        f->r[a] = (o && c && jniIsA(env, o, c)) ? 1 : 0;
+        f->pc = pc + 2;
+    }
+    return JIT_CONTINUE;
+}
+
+static int jitOpNew(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    uint32_t a = u0 >> 8;
+    const char *d = dexType(m->file, cu[pc + 1]);
+    const char *n = d ? classNameOf(d) : NULL;
+    void *c;
+    if (!n) {
+        f->r[a] = 0;
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+    ensureInit(env, findClassModel(n));
+    if (excCheck(env)) return jitPending(f, env, pc);
+    c = jcFind(env, n);
+    if (!c) {
+        ApakJObject *ph = apak_jniNewInstance(n);
+        if (ph) {
+            f->r[a] = (uint64_t)(uintptr_t)ph;
+            f->pc = pc + 2;
+            return JIT_CONTINUE;
+        }
+        {
+            char why[320];
+            snprintf(why, sizeof why, "no class %s for new-instance", n);
+            throwNew(env, "java/lang/NoClassDefFoundError", why);
+            return jitPending(f, env, pc);
+        }
+    }
+    f->r[a] = (uint64_t)(uintptr_t)JFF(env, J_AllocObject, FnAlloc, env, c);
+    f->pc = pc + 2;
+    return JIT_CONTINUE;
+}
+
+static int jitOpArray(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    if (op == 0x21) {
+        uint32_t a = (u0 >> 8) & 0xf, b = u0 >> 12;
+        void *o = (void *)(uintptr_t)f->r[b];
+        int32_t len = 0;
+        char et = 0;
+        if (!o) {
+            throwNew(env, "java/lang/NullPointerException", "array-length of a null array");
+            return jitPending(f, env, pc);
+        }
+        apak_jniArrayData((ApakJObject *)o, &len, &et);
+        f->r[a] = (uint32_t)len;
+        f->pc = pc + 1;
+        return JIT_CONTINUE;
+    }
+    if (op == 0x23) {
+        uint32_t a = (u0 >> 8) & 0xf, b = u0 >> 12;
+        const char *d = dexType(m->file, cu[pc + 1]);
+        int32_t len = (int32_t)(uint32_t)f->r[b];
+        void *arr = newArrayFor(env, d, len);
+        if (!arr && !excCheck(env)) throwNew(env, "java/lang/IllegalArgumentException", "array type");
+        if (excCheck(env)) return jitPending(f, env, pc);
+        f->r[a] = (uint64_t)(uintptr_t)arr;
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+    if (op >= 0x44 && op <= 0x4a) {
+        uint32_t a = u0 >> 8, b = cu[pc + 1] & 0xff, c = cu[pc + 1] >> 8;
+        uint64_t v = 0;
+        char et = 0;
+        if (arrayGet(env, (void *)(uintptr_t)f->r[b], (int32_t)(uint32_t)f->r[c], &et, &v) != 0)
+            return jitPending(f, env, pc);
+        if (op == 0x45) wideSet(f->r, (int)a, v);
+        else if (op == 0x46) f->r[a] = v;
+        else f->r[a] = (uint32_t)v;
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+    {
+        uint32_t a = u0 >> 8, b = cu[pc + 1] & 0xff, c = cu[pc + 1] >> 8;
+        uint64_t v = (op == 0x4c) ? wideGet(f->r, (int)a) : f->r[a];
+        if (arrayPut(env, (void *)(uintptr_t)f->r[b], (int32_t)(uint32_t)f->r[c], v) != 0)
+            return jitPending(f, env, pc);
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+}
+
+static int jitOpField(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    uint32_t fidx = cu[pc + 1];
+    DexField *fd;
+    ApakJValue v;
+    if (fidx >= m->file->nfields) {
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+    fd = &m->file->fields[fidx];
+    if (op >= 0x52 && op <= 0x5f) {
+        uint32_t a = (u0 >> 8) & 0xf, b = u0 >> 12;
+        void *o = (void *)(uintptr_t)f->r[b];
+        if (!o) {
+            char why[160];
+            snprintf(why, sizeof why, "%s of field %s on null", op <= 0x58 ? "read" : "write",
+                     fd->name ? fd->name : "?");
+            throwNew(env, "java/lang/NullPointerException", why);
+            return jitPending(f, env, pc);
+        }
+        if (op <= 0x58) {
+            fieldRead(env, o, fd, 0, &v);
+            switch (op) {
+                case 0x53: wideSet(f->r, (int)a, (uint64_t)v.j); break;
+                case 0x54: f->r[a] = (uint64_t)(uintptr_t)v.l; break;
+                case 0x55: f->r[a] = v.z ? 1 : 0; break;
+                case 0x56: f->r[a] = (uint32_t)(int32_t)v.b; break;
+                case 0x57: f->r[a] = (uint32_t)v.c; break;
+                case 0x58: f->r[a] = (uint32_t)(int32_t)v.s; break;
+                default: f->r[a] = (uint32_t)v.i; break;
+            }
+        } else {
+            memset(&v, 0, sizeof v);
+            switch (op) {
+                case 0x5a: v.j = (int64_t)wideGet(f->r, (int)a); break;
+                case 0x5b: v.l = (void *)(uintptr_t)f->r[a]; break;
+                case 0x5c: v.z = (uint8_t)f->r[a]; break;
+                case 0x5d: v.b = (int8_t)f->r[a]; break;
+                case 0x5e: v.c = (uint16_t)f->r[a]; break;
+                case 0x5f: v.s = (int16_t)f->r[a]; break;
+                default: v.i = (int32_t)f->r[a]; break;
+            }
+            fieldWrite(env, o, fd, 0, &v);
+        }
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+    {
+        uint32_t a = u0 >> 8;
+        if (!fd->owner) fd->owner = findFieldOwner(findClassModel(fd->cls), fd->name, fd->type);
+        ensureInit(env, fd->owner);
+        if (excCheck(env)) return jitPending(f, env, pc);
+        if (op <= 0x66) {
+            fieldRead(env, NULL, fd, 1, &v);
+            switch (op) {
+                case 0x61: wideSet(f->r, (int)a, (uint64_t)v.j); break;
+                case 0x62: f->r[a] = (uint64_t)(uintptr_t)v.l; break;
+                case 0x63: f->r[a] = v.z ? 1 : 0; break;
+                case 0x64: f->r[a] = (uint32_t)(int32_t)v.b; break;
+                case 0x65: f->r[a] = (uint32_t)v.c; break;
+                case 0x66: f->r[a] = (uint32_t)(int32_t)v.s; break;
+                default: f->r[a] = (uint32_t)v.i; break;
+            }
+        } else {
+            memset(&v, 0, sizeof v);
+            switch (op) {
+                case 0x68: v.j = (int64_t)wideGet(f->r, (int)a); break;
+                case 0x69: v.l = (void *)(uintptr_t)f->r[a]; break;
+                case 0x6a: v.z = (uint8_t)f->r[a]; break;
+                case 0x6b: v.b = (int8_t)f->r[a]; break;
+                case 0x6c: v.c = (uint16_t)f->r[a]; break;
+                case 0x6d: v.s = (int16_t)f->r[a]; break;
+                default: v.i = (int32_t)f->r[a]; break;
+            }
+            fieldWrite(env, NULL, fd, 1, &v);
+        }
+        f->pc = pc + 2;
+        return JIT_CONTINUE;
+    }
+}
+
+static int jitOpInvoke(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    DexMethod *m = ctx->m;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    uint16_t regs[256];
+    int kind, count, k, h;
+    uint32_t midx = cu[pc + 1];
+    if (op >= 0x6e && op <= 0x72) {
+        uint32_t w = cu[pc + 2];
+        kind = (op == 0x6e || op == 0x72) ? 0 : (op == 0x6f ? 1 : (op == 0x70 ? 1 : 2));
+        count = (int)((u0 >> 12) & 0xf);
+        if (count > 5) {
+            throwNew(env, "java/lang/VerifyError", "invoke 35c count");
+            return jitPending(f, env, pc);
+        }
+        regs[0] = w & 0xf;
+        regs[1] = (w >> 4) & 0xf;
+        regs[2] = (w >> 8) & 0xf;
+        regs[3] = (w >> 12) & 0xf;
+        regs[4] = (u0 >> 8) & 0xf;
+    } else {
+        uint16_t first = cu[pc + 2];
+        kind = (op == 0x74 || op == 0x78) ? 0 : (op == 0x75 ? 1 : (op == 0x76 ? 1 : 2));
+        count = (int)(u0 >> 8);
+        if ((uint32_t)(first + count) > m->registers) {
+            badRegister(env, m, (uint8_t)op, pc);
+            return jitPending(f, env, pc);
+        }
+        for (k = 0; k < count && k < 256; k++) regs[k] = (uint16_t)(first + k);
+        if (count > 256) count = 256;
+    }
+    if (invokeDex(f, env, kind, midx, regs, count) != 0) {
+        h = jitPending(f, env, pc);
+        if (h != JIT_CONTINUE) return h;
+        throwNew(env, "java/lang/VerifyError", "invoke failed without an exception");
+        return JIT_EXC;
+    }
+    h = jitPending(f, env, pc);
+    if (h != JIT_CONTINUE) return h;
+    f->pc = pc + 3;
+    return JIT_CONTINUE;
+}
+
+static int jitOpThrow(JitCtx *ctx, uint32_t pc) {
+    Frame *f = ctx->f;
+    void *env = ctx->env;
+    const uint16_t *cu = ctx->cu;
+    uint32_t u0 = cu[pc];
+    void *o = (void *)(uintptr_t)f->r[u0 >> 8];
+    int h;
+    if (!o) throwNew(env, "java/lang/NullPointerException", "throw of a null exception");
+    else JFF(env, J_Throw, FnThrow, env, o);
+    f->pc = pc;
+    h = handlePending(f, env);
+    if (h < 0) return JIT_EXC;
+    if (h > 0) return JIT_BAIL;
+    return JIT_CONTINUE;
+}
+
+/* ── machine-code buffer and shared emitter API ──────────────────────── */
+
+typedef struct JitFix {
+    size_t pos;          /* offset of the 4-byte/word displacement field */
+    uint32_t target;     /* DEX pc, or 0xffffffff for the epilogue */
+    int kind;            /* 0 = pc target, 1 = epilogue */
+} JitFix;
+
+typedef struct JitAsm {
+    uint8_t *buf;
+    size_t len, cap;
+    int oom;
+    uint32_t *pcOff;
+    uint32_t epilogueOff;
+    JitFix *fix;
+    int nfix, capfix;
+    uint32_t insnsSize;
+} JitAsm;
+
+static void jaGrow(JitAsm *a, size_t need) {
+    if (a->oom) return;
+    if (a->len + need <= a->cap) return;
+    {
+        size_t cap = a->cap ? a->cap * 2 : 4096;
+        uint8_t *nb;
+        while (cap < a->len + need) cap *= 2;
+        nb = (uint8_t *)realloc(a->buf, cap);
+        if (!nb) { a->oom = 1; return; }
+        a->buf = nb;
+        a->cap = cap;
+    }
+}
+static void jaByte(JitAsm *a, uint8_t b) {
+    jaGrow(a, 1);
+    if (!a->oom) a->buf[a->len++] = b;
+}
+static void jaWord(JitAsm *a, uint32_t w) {
+    jaByte(a, (uint8_t)(w & 0xff));
+    jaByte(a, (uint8_t)((w >> 8) & 0xff));
+    jaByte(a, (uint8_t)((w >> 16) & 0xff));
+    jaByte(a, (uint8_t)((w >> 24) & 0xff));
+}
+static void jaQword(JitAsm *a, uint64_t q) {
+    jaWord(a, (uint32_t)q);
+    jaWord(a, (uint32_t)(q >> 32));
+}
+static void jaAddFix(JitAsm *a, size_t pos, uint32_t target, int kind) {
+    if (a->nfix == a->capfix) {
+        int cap = a->capfix ? a->capfix * 2 : 64;
+        JitFix *nf = (JitFix *)realloc(a->fix, (size_t)cap * sizeof *nf);
+        if (!nf) { a->oom = 1; return; }
+        a->fix = nf;
+        a->capfix = cap;
+    }
+    a->fix[a->nfix].pos = pos;
+    a->fix[a->nfix].target = target;
+    a->fix[a->nfix].kind = kind;
+    a->nfix++;
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
+/* ── x86-64 backend ──────────────────────────────────────────────────── */
+enum { XRAX = 0, XRCX = 1, XRDX = 2, XRBX = 3, XRSP = 4, XRBP = 5, XRSI = 6, XRDI = 7,
+       XR8 = 8, XR9 = 9, XR10 = 10, XR11 = 11, XR12 = 12, XR13 = 13, XR14 = 14, XR15 = 15 };
+enum { XCC_E = 4, XCC_NE = 5, XCC_L = 12, XCC_GE = 13, XCC_LE = 14, XCC_G = 15 };
+#if defined(_WIN32)
+#define X64_ARG0 XRCX
+#define X64_ARG1 XRDX
+#else
+#define X64_ARG0 XRDI
+#define X64_ARG1 XRSI
+#endif
+
+static void x64Rex(JitAsm *a, int w, int r, int x, int b) {
+    uint8_t rex = (uint8_t)(0x40 | (w ? 8 : 0) | (r ? 4 : 0) | (x ? 2 : 0) | (b ? 1 : 0));
+    if (rex != 0x40) jaByte(a, rex);
+}
+static void x64OpReg(JitAsm *a, int w, uint8_t op, int reg, int rm) {
+    x64Rex(a, w, reg >= 8, 0, rm >= 8);
+    jaByte(a, op);
+    jaByte(a, (uint8_t)(0xc0 | ((reg & 7) << 3) | (rm & 7)));
+}
+static void x64OpMem(JitAsm *a, int w, uint8_t op, int reg, int base, int32_t disp) {
+    x64Rex(a, w, reg >= 8, 0, base >= 8);
+    jaByte(a, op);
+    jaByte(a, (uint8_t)(0x80 | ((reg & 7) << 3) | (base & 7)));
+    jaWord(a, (uint32_t)disp);
+}
+static void x64OpMemImm8(JitAsm *a, int w, int ext, int base, int32_t disp, uint8_t imm) {
+    x64Rex(a, w, 0, 0, base >= 8);
+    jaByte(a, 0x83);
+    jaByte(a, (uint8_t)(0x80 | ((ext & 7) << 3) | (base & 7)));
+    jaWord(a, (uint32_t)disp);
+    jaByte(a, imm);
+}
+static void x64MovImm64(JitAsm *a, int reg, uint64_t v) {
+    x64Rex(a, 1, 0, 0, reg >= 8);
+    jaByte(a, (uint8_t)(0xb8 + (reg & 7)));
+    jaQword(a, v);
+}
+static void x64MovImm32(JitAsm *a, int reg, uint32_t v) {
+    x64Rex(a, 0, 0, 0, reg >= 8);
+    jaByte(a, (uint8_t)(0xb8 + (reg & 7)));
+    jaWord(a, v);
+}
+static void x64JmpPc(JitAsm *a, uint32_t target) {
+    jaByte(a, 0xe9);
+    jaAddFix(a, a->len, target, 0);
+    jaWord(a, 0);
+}
+static void x64JccPc(JitAsm *a, int cc, uint32_t target) {
+    jaByte(a, 0x0f);
+    jaByte(a, (uint8_t)(0x80 | cc));
+    jaAddFix(a, a->len, target, 0);
+    jaWord(a, 0);
+}
+static void x64JmpEpi(JitAsm *a) {
+    jaByte(a, 0xe9);
+    jaAddFix(a, a->len, 0, 1);
+    jaWord(a, 0);
+}
+static void x64JccEpi(JitAsm *a, int cc) {
+    jaByte(a, 0x0f);
+    jaByte(a, (uint8_t)(0x80 | cc));
+    jaAddFix(a, a->len, 0, 1);
+    jaWord(a, 0);
+}
+static void x64Push(JitAsm *a, int reg) {
+    if (reg >= 8) jaByte(a, 0x41);
+    jaByte(a, (uint8_t)(0x50 + (reg & 7)));
+}
+static void x64Pop(JitAsm *a, int reg) {
+    if (reg >= 8) jaByte(a, 0x41);
+    jaByte(a, (uint8_t)(0x58 + (reg & 7)));
+}
+/* mov r32, [r15 + v*8] */
+static void x64LoadCell32(JitAsm *a, int reg, uint32_t v) {
+    x64OpMem(a, 0, 0x8b, reg, XR15, (int32_t)(v * 8));
+}
+static void x64LoadCell64(JitAsm *a, int reg, uint32_t v) {
+    x64OpMem(a, 1, 0x8b, reg, XR15, (int32_t)(v * 8));
+}
+static void x64StoreCell64(JitAsm *a, uint32_t v, int reg) {
+    x64OpMem(a, 1, 0x89, reg, XR15, (int32_t)(v * 8));
+}
+static void x64StoreCell32(JitAsm *a, uint32_t v, int reg) {
+    x64OpMem(a, 0, 0x89, reg, XR15, (int32_t)(v * 8));
+}
+
+static void jaPrologue(JitAsm *a) {
+    x64Push(a, XRBP);
+    x64Push(a, XRBX);
+    x64Push(a, XR13);
+    x64Push(a, XR15);
+    jaByte(a, 0x48); jaByte(a, 0x83); jaByte(a, 0xec); jaByte(a, 72);
+    x64OpReg(a, 1, 0x89, X64_ARG0, XRBX); /* mov rbx, arg0 */
+    x64OpMem(a, 1, 0x8b, XRBP, XRBX, (int32_t)offsetof(JitCtx, f));
+    x64OpMem(a, 1, 0x8b, XR13, XRBX, (int32_t)offsetof(JitCtx, out));
+    x64OpMem(a, 1, 0x8b, XR15, XRBP, (int32_t)offsetof(Frame, r));
+}
+static void jaEpilogue(JitAsm *a) {
+    jaByte(a, 0x48); jaByte(a, 0x83); jaByte(a, 0xc4); jaByte(a, 72);
+    x64Pop(a, XR15);
+    x64Pop(a, XR13);
+    x64Pop(a, XRBX);
+    x64Pop(a, XRBP);
+    jaByte(a, 0xc3);
+}
+static void jaMovCell(JitAsm *a, uint32_t dst, uint32_t src) {
+    x64LoadCell64(a, XRAX, src);
+    x64StoreCell64(a, dst, XRAX);
+}
+static void jaMovWide(JitAsm *a, uint32_t dst, uint32_t src) {
+    x64LoadCell32(a, XRAX, src);
+    x64LoadCell32(a, XRCX, src + 1);
+    x64StoreCell64(a, dst, XRAX);
+    x64StoreCell64(a, dst + 1, XRCX);
+}
+static void jaConst32(JitAsm *a, uint32_t dst, uint32_t v) {
+    x64MovImm32(a, XRAX, v);
+    x64StoreCell64(a, dst, XRAX);
+}
+static void jaConst64(JitAsm *a, uint32_t dst, uint64_t v) {
+    x64MovImm32(a, XRAX, (uint32_t)v);
+    x64StoreCell64(a, dst, XRAX);
+    x64MovImm32(a, XRAX, (uint32_t)(v >> 32));
+    x64StoreCell64(a, dst + 1, XRAX);
+}
+static void jaMoveResult32(JitAsm *a, uint32_t dst) {
+    x64OpMem(a, 0, 0x8b, XRAX, XRBP, (int32_t)offsetof(Frame, result));
+    x64StoreCell64(a, dst, XRAX);
+    x64OpMemImm8(a, 0, 7, XRBP, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveResult64(JitAsm *a, uint32_t dst) {
+    x64OpMem(a, 1, 0x8b, XRAX, XRBP, (int32_t)offsetof(Frame, result));
+    x64OpReg(a, 0, 0x89, XRAX, XRCX); /* mov ecx, eax (low half, zero-extended) */
+    x64StoreCell64(a, dst, XRCX);
+    x64OpReg(a, 1, 0xc1, 5, XRAX); jaByte(a, 32); /* shr rax, 32 */
+    x64StoreCell64(a, dst + 1, XRAX);
+    x64OpMemImm8(a, 0, 7, XRBP, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveResultObj(JitAsm *a, uint32_t dst) {
+    x64OpMem(a, 1, 0x8b, XRAX, XRBP, (int32_t)offsetof(Frame, result));
+    x64StoreCell64(a, dst, XRAX);
+    x64OpMemImm8(a, 0, 7, XRBP, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveException(JitAsm *a, uint32_t dst) {
+    x64OpMem(a, 1, 0x8b, XRAX, XRBP, (int32_t)offsetof(Frame, exception));
+    x64StoreCell64(a, dst, XRAX);
+    x64MovImm32(a, XRAX, 0);
+    x64OpMem(a, 1, 0x89, XRAX, XRBP, (int32_t)offsetof(Frame, exception));
+}
+static void jaReturnVoid(JitAsm *a) {
+    x64OpReg(a, 0, 0x31, XRAX, XRAX);
+    x64JmpEpi(a);
+}
+static void jaReturn32(JitAsm *a, uint32_t reg) {
+    x64LoadCell32(a, XRAX, reg);
+    x64OpMem(a, 0, 0x89, XRAX, XR13, 0);
+    x64OpReg(a, 0, 0x31, XRAX, XRAX);
+    x64JmpEpi(a);
+}
+static void jaReturn64(JitAsm *a, uint32_t reg) {
+    x64LoadCell32(a, XRAX, reg);
+    x64LoadCell32(a, XRCX, reg + 1);
+    x64OpReg(a, 1, 0xc1, 4, XRCX); jaByte(a, 32); /* shl rcx, 32 */
+    x64OpReg(a, 1, 0x09, XRCX, XRAX);              /* or rax, rcx */
+    x64OpMem(a, 1, 0x89, XRAX, XR13, 0);
+    x64OpReg(a, 0, 0x31, XRAX, XRAX);
+    x64JmpEpi(a);
+}
+static void jaReturnObj(JitAsm *a, uint32_t reg) {
+    x64LoadCell64(a, XRAX, reg);
+    x64OpMem(a, 1, 0x89, XRAX, XR13, 0);
+    x64OpReg(a, 0, 0x31, XRAX, XRAX);
+    x64JmpEpi(a);
+}
+static void jaGoto(JitAsm *a, uint32_t target) { x64JmpPc(a, target); }
+static void jaIf2(JitAsm *a, int op, uint32_t ra, uint32_t rb, uint32_t target) {
+    int cc;
+    if (op == 0x32 || op == 0x33) {
+        x64LoadCell64(a, XRAX, ra);
+        x64LoadCell64(a, XRCX, rb);
+        x64OpReg(a, 1, 0x39, XRCX, XRAX); /* cmp rax, rcx */
+        cc = op == 0x32 ? XCC_E : XCC_NE;
+    } else {
+        x64LoadCell32(a, XRAX, ra);
+        x64LoadCell32(a, XRCX, rb);
+        x64OpReg(a, 0, 0x39, XRCX, XRAX); /* cmp eax, ecx */
+        cc = op == 0x34 ? XCC_L : op == 0x35 ? XCC_GE : op == 0x36 ? XCC_G : XCC_LE;
+    }
+    x64JccPc(a, cc, target);
+}
+static void jaIfZ(JitAsm *a, int op, uint32_t ra, uint32_t target) {
+    int cc;
+    if (op == 0x38 || op == 0x39) {
+        x64OpMemImm8(a, 1, 7, XR15, (int32_t)(ra * 8), 0); /* cmp qword [r15+ra*8], 0 */
+        cc = op == 0x38 ? XCC_E : XCC_NE;
+    } else {
+        x64OpMemImm8(a, 0, 7, XR15, (int32_t)(ra * 8), 0); /* cmp dword [r15+ra*8], 0 */
+        cc = op == 0x3a ? XCC_L : op == 0x3b ? XCC_GE : op == 0x3c ? XCC_G : XCC_LE;
+    }
+    x64JccPc(a, cc, target);
+}
+enum { JOP_ADD = 1, JOP_SUB, JOP_RSUB, JOP_MUL, JOP_AND, JOP_OR, JOP_XOR, JOP_SHL, JOP_SHR, JOP_USHR };
+static void jaBinOp32(JitAsm *a, int kind, uint32_t dst, uint32_t s1, uint32_t s2, int useImm, int32_t imm) {
+    x64LoadCell32(a, XRAX, s1);
+    if (kind == JOP_RSUB) {
+        x64MovImm32(a, XRCX, (uint32_t)imm);
+        x64OpReg(a, 0, 0x29, XRAX, XRCX); /* sub ecx, eax -> ecx = imm - s1 */
+        x64StoreCell64(a, dst, XRCX);
+        return;
+    }
+    if (useImm) {
+        x64MovImm32(a, XRCX, (uint32_t)imm);
+    } else {
+        x64LoadCell32(a, XRCX, s2);
+    }
+    if (kind == JOP_MUL) {
+        jaByte(a, 0x0f);
+        jaByte(a, 0xaf);
+        jaByte(a, (uint8_t)(0xc0 | ((XRAX & 7) << 3) | (XRCX & 7))); /* imul eax, ecx */
+    }
+    if (kind == JOP_ADD) x64OpReg(a, 0, 0x01, XRCX, XRAX);
+    if (kind == JOP_SUB) x64OpReg(a, 0, 0x29, XRCX, XRAX);
+    if (kind == JOP_AND) x64OpReg(a, 0, 0x21, XRCX, XRAX);
+    else if (kind == JOP_OR) x64OpReg(a, 0, 0x09, XRCX, XRAX);
+    else if (kind == JOP_XOR) x64OpReg(a, 0, 0x31, XRCX, XRAX);
+    else if (kind == JOP_SHL || kind == JOP_SHR || kind == JOP_USHR) {
+        int ext = kind == JOP_SHL ? 4 : kind == JOP_SHR ? 7 : 5;
+        if (useImm) {
+            jaByte(a, 0xc1);
+            jaByte(a, (uint8_t)(0xc0 | (ext << 3) | 0));
+            jaByte(a, (uint8_t)(imm & 31));
+        } else {
+            x64OpReg(a, 0, 0xd3, ext, XRAX);
+        }
+    }
+    x64StoreCell64(a, dst, XRAX);
+}
+static void jaUnary32(JitAsm *a, int kind, uint32_t dst, uint32_t src) {
+    /* kinds: 0 neg, 1 not, 2 int-to-byte, 3 int-to-char, 4 int-to-short */
+    if (kind == 0) {
+        x64LoadCell32(a, XRAX, src);
+        jaByte(a, 0xf7); jaByte(a, 0xd8); /* neg eax */
+    } else if (kind == 1) {
+        x64LoadCell32(a, XRAX, src);
+        jaByte(a, 0xf7); jaByte(a, 0xd0); /* not eax */
+    } else {
+        x64Rex(a, 0, 0, 0, 1); /* REX.B for r15 base */
+        jaByte(a, 0x0f);
+        jaByte(a, (uint8_t)(kind == 2 ? 0xbe : kind == 3 ? 0xb7 : 0xbf));
+        jaByte(a, (uint8_t)(0x80 | (0 << 3) | 7));
+        jaWord(a, (uint32_t)(src * 8));
+    }
+    x64StoreCell64(a, dst, XRAX);
+}
+static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) {
+    x64MovImm64(a, XRAX, (uint64_t)(uintptr_t)fn);
+    x64OpReg(a, 1, 0x89, XRBX, X64_ARG0); /* mov arg0, rbx */
+    x64MovImm32(a, X64_ARG1, pc);
+    x64OpReg(a, 0, 0xff, 2, XRAX); /* call rax */
+    x64OpReg(a, 0, 0x85, XRAX, XRAX); /* test eax, eax */
+    jaByte(a, 0x0f); jaByte(a, 0x84); /* jz rel32 */
+    {
+        size_t jz = a->len;
+        jaWord(a, 0);
+        jaByte(a, 0x83); jaByte(a, 0xf8); jaByte(a, 0x02); /* cmp eax, 2 */
+        x64JccEpi(a, XCC_NE);
+        x64OpReg(a, 0, 0x31, XRAX, XRAX);
+        x64JmpEpi(a);
+        {
+            int32_t rel = (int32_t)(a->len - (jz + 4));
+            a->buf[jz] = (uint8_t)rel; a->buf[jz + 1] = (uint8_t)(rel >> 8);
+            a->buf[jz + 2] = (uint8_t)(rel >> 16); a->buf[jz + 3] = (uint8_t)(rel >> 24);
+        }
+    }
+}
+static int jaResolve(JitAsm *a) {
+    int i;
+    for (i = 0; i < a->nfix; i++) {
+        size_t dest = a->fix[i].kind == 0 ? (a->fix[i].target < a->insnsSize ? a->pcOff[a->fix[i].target] : 0) : a->epilogueOff;
+        int32_t rel;
+        if (!dest) return 0;
+        rel = (int32_t)((int64_t)dest - (int64_t)(a->fix[i].pos + 4));
+        memcpy(a->buf + a->fix[i].pos, &rel, 4);
+    }
+    return !a->oom;
+}
+#elif defined(__aarch64__)
+/* ── AArch64 backend ─────────────────────────────────────────────────── */
+static void a64Emit(JitAsm *a, uint32_t insn) { jaWord(a, insn); }
+static uint32_t a64MovReg(int rd, int rm) { return 0xAA0003E0u | ((uint32_t)rm << 16) | (uint32_t)rd; }
+static uint32_t a64Movz(int rd, uint32_t imm16, int hw) {
+    return 0xD2800000u | ((uint32_t)hw << 21) | ((imm16 & 0xffffu) << 5) | (uint32_t)rd;
+}
+static uint32_t a64Movk(int rd, uint32_t imm16, int hw) {
+    return 0xF2800000u | ((uint32_t)hw << 21) | ((imm16 & 0xffffu) << 5) | (uint32_t)rd;
+}
+static void a64MovImm64(JitAsm *a, int rd, uint64_t v) {
+    int hw;
+    for (hw = 0; hw < 4; hw++) {
+        uint32_t part = (uint32_t)((v >> (16 * hw)) & 0xffffu);
+        if (hw == 0) a64Emit(a, a64Movz(rd, part, 0));
+        else if (part) a64Emit(a, a64Movk(rd, part, hw));
+    }
+}
+static uint32_t a64Mem(uint32_t base, int rt, int rn, int32_t off, int is64, int store) {
+    uint32_t op = is64 ? (store ? 0xF9000000u : 0xF9400000u) : (store ? 0xB9000000u : 0xB9400000u);
+    return op | ((uint32_t)(off / (is64 ? 8 : 4)) & 0x3fffu) << 10 | ((uint32_t)rn << 5) | (uint32_t)rt;
+}
+/* Load/store [rn + off] with rn = x21 (cells) or x20/x19/x22 (frame/ctx/out). */
+static void a64Ldr(JitAsm *a, int rt, int rn, int32_t off, int is64) {
+    if (off >= 0 && off < 32760 && (off & 3) == 0) {
+        a64Emit(a, a64Mem(0, rt, rn, off, is64, 0));
+    } else {
+        a64MovImm64(a, 16, (uint64_t)(int64_t)off);
+        a64Emit(a, 0x8B100000u | (16u << 16) | ((uint32_t)rn << 5) | 16u); /* add x16, rn, x16 */
+        a64Emit(a, a64Mem(0, rt, 16, 0, is64, 0));
+    }
+}
+static void a64Str(JitAsm *a, int rt, int rn, int32_t off, int is64) {
+    if (off >= 0 && off < 32760 && (off & 3) == 0) {
+        a64Emit(a, a64Mem(0, rt, rn, off, is64, 1));
+    } else {
+        a64MovImm64(a, 16, (uint64_t)(int64_t)off);
+        a64Emit(a, 0x8B100000u | (16u << 16) | ((uint32_t)rn << 5) | 16u);
+        a64Emit(a, a64Mem(0, rt, 16, 0, is64, 1));
+    }
+}
+static void a64AddReg32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x0B000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64SubReg32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x4B000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Mul32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x1B000000u | ((uint32_t)rm << 16) | (31u << 10) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64And32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x0A000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Orr32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x2A000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Eor32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x4A000000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Lslv32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x1AC02000u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Lsrv32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x1AC02400u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64Asrv32(JitAsm *a, int rd, int rn, int rm) { a64Emit(a, 0x1AC02800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rd); }
+static void a64CmpReg32(JitAsm *a, int rn, int rm) { a64Emit(a, 0x6B00001Fu | ((uint32_t)rm << 16) | ((uint32_t)rn << 5)); }
+static void a64CmpReg64(JitAsm *a, int rn, int rm) { a64Emit(a, 0xEB00001Fu | ((uint32_t)rm << 16) | ((uint32_t)rn << 5)); }
+static void a64CmpImm32(JitAsm *a, int rn, uint32_t imm) { a64Emit(a, 0x7100001Fu | ((imm & 0xfffu) << 10) | ((uint32_t)rn << 5)); }
+static void a64CmpImm64(JitAsm *a, int rn, uint32_t imm) { a64Emit(a, 0xF100001Fu | ((imm & 0xfffu) << 10) | ((uint32_t)rn << 5)); }
+static void a64BcondFix(JitAsm *a, int cond, uint32_t target, int kind) {
+    a64Emit(a, 0x54000000u | (uint32_t)cond);
+    jaAddFix(a, a->len - 4, target, kind);
+}
+static void a64BFix(JitAsm *a, uint32_t target, int kind) {
+    a64Emit(a, 0x14000000u);
+    jaAddFix(a, a->len - 4, target, kind);
+}
+static void a64Uxtw(JitAsm *a, int rd, int rm) { a64Emit(a, 0x2A0003E0u | ((uint32_t)rm << 16) | (uint32_t)rd); }
+static void a64LsrImm64(JitAsm *a, int rd, int rn, int shift) {
+    a64Emit(a, 0xD3400000u | ((uint32_t)shift << 16) | (63u << 10) | ((uint32_t)rn << 5) | (uint32_t)rd);
+}
+static void a64Blr(JitAsm *a, int reg) { a64Emit(a, 0xD63F0000u | ((uint32_t)reg << 5)); }
+static void a64Ret(JitAsm *a) { a64Emit(a, 0xD65F03C0u); }
+
+static void jaPrologue(JitAsm *a) {
+    a64Emit(a, 0xA9BF7BFDu); /* stp x29, x30, [sp, #-16]! */
+    a64Emit(a, 0x910003FDu); /* mov x29, sp */
+    a64Emit(a, 0xA9BF53F3u); /* stp x19, x20, [sp, #-16]! */
+    a64Emit(a, 0xA9BF5BF5u); /* stp x21, x22, [sp, #-16]! */
+    a64Emit(a, a64MovReg(19, 0)); /* x19 = ctx */
+    a64Ldr(a, 20, 19, (int32_t)offsetof(JitCtx, f), 1);
+    a64Ldr(a, 21, 20, (int32_t)offsetof(Frame, r), 1);
+    a64Ldr(a, 22, 19, (int32_t)offsetof(JitCtx, out), 1);
+}
+static void jaEpilogue(JitAsm *a) {
+    a64Emit(a, 0xA8C15BF5u); /* ldp x21, x22, [sp], #16 */
+    a64Emit(a, 0xA8C153F3u); /* ldp x19, x20, [sp], #16 */
+    a64Emit(a, 0xA8C17BFDu); /* ldp x29, x30, [sp], #16 */
+    a64Ret(a);
+}
+static void jaMovCell(JitAsm *a, uint32_t dst, uint32_t src) {
+    a64Ldr(a, 9, 21, (int32_t)(src * 8), 1);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+}
+static void jaMovWide(JitAsm *a, uint32_t dst, uint32_t src) {
+    a64Ldr(a, 9, 21, (int32_t)(src * 8), 0);
+    a64Ldr(a, 10, 21, (int32_t)((src + 1) * 8), 0);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64Str(a, 10, 21, (int32_t)((dst + 1) * 8), 1);
+}
+static void jaConst32(JitAsm *a, uint32_t dst, uint32_t v) {
+    a64MovImm64(a, 9, v);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+}
+static void jaConst64(JitAsm *a, uint32_t dst, uint64_t v) {
+    a64MovImm64(a, 9, (uint32_t)v);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64MovImm64(a, 9, (uint32_t)(v >> 32));
+    a64Str(a, 9, 21, (int32_t)((dst + 1) * 8), 1);
+}
+static void jaMoveResult32(JitAsm *a, uint32_t dst) {
+    a64Ldr(a, 9, 20, (int32_t)offsetof(Frame, result), 0);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64MovImm64(a, 9, 0);
+    a64Str(a, 9, 20, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveResult64(JitAsm *a, uint32_t dst) {
+    a64Ldr(a, 9, 20, (int32_t)offsetof(Frame, result), 1);
+    a64Uxtw(a, 9, 9);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64Ldr(a, 9, 20, (int32_t)offsetof(Frame, result), 1);
+    a64LsrImm64(a, 9, 9, 32);
+    a64Str(a, 9, 21, (int32_t)((dst + 1) * 8), 1);
+    a64MovImm64(a, 9, 0);
+    a64Str(a, 9, 20, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveResultObj(JitAsm *a, uint32_t dst) {
+    a64Ldr(a, 9, 20, (int32_t)offsetof(Frame, result), 1);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64MovImm64(a, 9, 0);
+    a64Str(a, 9, 20, (int32_t)offsetof(Frame, hasResult), 0);
+}
+static void jaMoveException(JitAsm *a, uint32_t dst) {
+    a64Ldr(a, 9, 20, (int32_t)offsetof(Frame, exception), 1);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+    a64MovImm64(a, 9, 0);
+    a64Str(a, 9, 20, (int32_t)offsetof(Frame, exception), 1);
+}
+static void jaReturnVoid(JitAsm *a) {
+    a64Emit(a, 0x52800000u); /* mov w0, #0 */
+    a64BFix(a, 0, 1);
+}
+static void jaReturn32(JitAsm *a, uint32_t reg) {
+    a64Ldr(a, 9, 21, (int32_t)(reg * 8), 0);
+    a64Str(a, 9, 22, 0, 0);
+    a64Emit(a, 0x52800000u);
+    a64BFix(a, 0, 1);
+}
+static void jaReturn64(JitAsm *a, uint32_t reg) {
+    a64Ldr(a, 9, 21, (int32_t)(reg * 8), 0);
+    a64Ldr(a, 10, 21, (int32_t)((reg + 1) * 8), 0);
+    a64Emit(a, 0xAA000000u | (32u << 10) | ((uint32_t)10 << 16) | (9u << 5) | 9u); /* orr x9, x9, x10, lsl #32 */
+    a64Str(a, 9, 22, 0, 1);
+    a64Emit(a, 0x52800000u);
+    a64BFix(a, 0, 1);
+}
+static void jaReturnObj(JitAsm *a, uint32_t reg) {
+    a64Ldr(a, 9, 21, (int32_t)(reg * 8), 1);
+    a64Str(a, 9, 22, 0, 1);
+    a64Emit(a, 0x52800000u);
+    a64BFix(a, 0, 1);
+}
+static void jaGoto(JitAsm *a, uint32_t target) { a64BFix(a, target, 0); }
+static void jaIf2(JitAsm *a, int op, uint32_t ra, uint32_t rb, uint32_t target) {
+    int cond;
+    if (op == 0x32 || op == 0x33) {
+        a64Ldr(a, 9, 21, (int32_t)(ra * 8), 1);
+        a64Ldr(a, 10, 21, (int32_t)(rb * 8), 1);
+        a64CmpReg64(a, 9, 10);
+        cond = op == 0x32 ? 0 : 1;
+    } else {
+        a64Ldr(a, 9, 21, (int32_t)(ra * 8), 0);
+        a64Ldr(a, 10, 21, (int32_t)(rb * 8), 0);
+        a64CmpReg32(a, 9, 10);
+        cond = op == 0x34 ? 11 : op == 0x35 ? 10 : op == 0x36 ? 12 : 13;
+    }
+    a64BcondFix(a, cond, target, 0);
+}
+static void jaIfZ(JitAsm *a, int op, uint32_t ra, uint32_t target) {
+    int cond;
+    if (op == 0x38 || op == 0x39) {
+        a64Ldr(a, 9, 21, (int32_t)(ra * 8), 1);
+        a64CmpImm64(a, 9, 0);
+        cond = op == 0x38 ? 0 : 1;
+    } else {
+        a64Ldr(a, 9, 21, (int32_t)(ra * 8), 0);
+        a64CmpImm32(a, 9, 0);
+        cond = op == 0x3a ? 11 : op == 0x3b ? 10 : op == 0x3c ? 12 : 13;
+    }
+    a64BcondFix(a, cond, target, 0);
+}
+static void jaBinOp32(JitAsm *a, int kind, uint32_t dst, uint32_t s1, uint32_t s2, int useImm, int32_t imm) {
+    a64Ldr(a, 9, 21, (int32_t)(s1 * 8), 0);
+    if (kind == JOP_RSUB) {
+        a64MovImm64(a, 10, (uint32_t)imm);
+        a64SubReg32(a, 9, 10, 9);
+        a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+        return;
+    }
+    if (useImm) a64MovImm64(a, 10, (uint32_t)imm);
+    else a64Ldr(a, 10, 21, (int32_t)(s2 * 8), 0);
+    switch (kind) {
+        case JOP_ADD: a64AddReg32(a, 9, 9, 10); break;
+        case JOP_SUB: a64SubReg32(a, 9, 9, 10); break;
+        case JOP_MUL: a64Mul32(a, 9, 9, 10); break;
+        case JOP_AND: a64And32(a, 9, 9, 10); break;
+        case JOP_OR: a64Orr32(a, 9, 9, 10); break;
+        case JOP_XOR: a64Eor32(a, 9, 9, 10); break;
+        case JOP_SHL: a64Lslv32(a, 9, 9, 10); break;
+        case JOP_SHR: a64Asrv32(a, 9, 9, 10); break;
+        default: a64Lsrv32(a, 9, 9, 10); break;
+    }
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+}
+static void jaUnary32(JitAsm *a, int kind, uint32_t dst, uint32_t src) {
+    a64Ldr(a, 9, 21, (int32_t)(src * 8), 0);
+    if (kind == 0) a64Emit(a, 0x4B0003E0u | (9u << 16) | 9u); /* neg w9, w9 */
+    else if (kind == 1) a64Emit(a, 0x2A2003E0u | (9u << 16) | 9u); /* mvn w9, w9 */
+    else if (kind == 2) a64Emit(a, 0x13001C00u | (9u << 5) | 9u); /* sxtb w9, w9 */
+    else if (kind == 3) a64Emit(a, 0x53003C00u | (9u << 5) | 9u); /* uxth w9, w9 */
+    else a64Emit(a, 0x13003C00u | (9u << 5) | 9u); /* sxth w9, w9 */
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+}
+static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) {
+    a64MovImm64(a, 16, (uint64_t)(uintptr_t)fn);
+    a64Emit(a, a64MovReg(0, 19)); /* x0 = ctx */
+    a64MovImm64(a, 1, pc);        /* w1 = pc */
+    a64Blr(a, 16);
+    {
+        size_t cbz = a->len;
+        a64Emit(a, 0x34000000u); /* cbz w0, cont */
+        a64CmpImm32(a, 0, 2);
+        a64BcondFix(a, 1, 0, 1); /* b.ne epilogue */
+        a64Emit(a, 0x52800000u); /* mov w0, #0 */
+        a64BFix(a, 0, 1);
+        {
+            int32_t off = (int32_t)((int64_t)a->len - (int64_t)cbz) >> 2;
+            uint32_t insn = 0x34000000u | (((uint32_t)off & 0x7ffffu) << 5);
+            memcpy(a->buf + cbz, &insn, 4);
+        }
+    }
+}
+static int jaResolve(JitAsm *a) {
+    int i;
+    for (i = 0; i < a->nfix; i++) {
+        size_t dest = a->fix[i].kind == 0 ? (a->fix[i].target < a->insnsSize ? a->pcOff[a->fix[i].target] : 0) : a->epilogueOff;
+        int32_t off;
+        uint32_t insn;
+        if (!dest) return 0;
+        off = (int32_t)(((int64_t)dest - (int64_t)a->fix[i].pos) >> 2);
+        memcpy(&insn, a->buf + a->fix[i].pos, 4);
+        if ((insn & 0xFC000000u) == 0x14000000u) {
+            insn = (insn & 0xFC000000u) | ((uint32_t)off & 0x03ffffffu);
+        } else {
+            insn = (insn & 0xFF00001Fu) | (((uint32_t)off & 0x7ffffu) << 5);
+        }
+        memcpy(a->buf + a->fix[i].pos, &insn, 4);
+    }
+    return !a->oom;
+}
+#else
+static void jaPrologue(JitAsm *a) { (void)a; }
+static void jaEpilogue(JitAsm *a) { (void)a; }
+static void jaMovCell(JitAsm *a, uint32_t d, uint32_t s) { (void)a; (void)d; (void)s; }
+static void jaMovWide(JitAsm *a, uint32_t d, uint32_t s) { (void)a; (void)d; (void)s; }
+static void jaConst32(JitAsm *a, uint32_t d, uint32_t v) { (void)a; (void)d; (void)v; }
+static void jaConst64(JitAsm *a, uint32_t d, uint64_t v) { (void)a; (void)d; (void)v; }
+static void jaMoveResult32(JitAsm *a, uint32_t d) { (void)a; (void)d; }
+static void jaMoveResult64(JitAsm *a, uint32_t d) { (void)a; (void)d; }
+static void jaMoveResultObj(JitAsm *a, uint32_t d) { (void)a; (void)d; }
+static void jaMoveException(JitAsm *a, uint32_t d) { (void)a; (void)d; }
+static void jaReturnVoid(JitAsm *a) { (void)a; }
+static void jaReturn32(JitAsm *a, uint32_t r) { (void)a; (void)r; }
+static void jaReturn64(JitAsm *a, uint32_t r) { (void)a; (void)r; }
+static void jaReturnObj(JitAsm *a, uint32_t r) { (void)a; (void)r; }
+static void jaGoto(JitAsm *a, uint32_t t) { (void)a; (void)t; }
+static void jaIf2(JitAsm *a, int o, uint32_t x, uint32_t y, uint32_t t) { (void)a; (void)o; (void)x; (void)y; (void)t; }
+static void jaIfZ(JitAsm *a, int o, uint32_t x, uint32_t t) { (void)a; (void)o; (void)x; (void)t; }
+static void jaBinOp32(JitAsm *a, int k, uint32_t d, uint32_t x, uint32_t y, int u, int32_t i) { (void)a; (void)k; (void)d; (void)x; (void)y; (void)u; (void)i; }
+static void jaUnary32(JitAsm *a, int k, uint32_t d, uint32_t s) { (void)a; (void)k; (void)d; (void)s; }
+static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) { (void)a; (void)fn; (void)pc; }
+static int jaResolve(JitAsm *a) { (void)a; return 0; }
+#endif
+
+static int jitRegOk(const DexMethod *m, uint32_t r) { return r < m->registers; }
+static int jitRegsOk(const DexMethod *m, uint32_t a, uint32_t b) { return a < m->registers && b < m->registers; }
+static int jitRegPairOk(const DexMethod *m, uint32_t r) { return r + 1 < m->registers; }
+
+static void *jitHelperFor(int op) {
+    if (op >= 0x52 && op <= 0x6d) return (void *)jitOpField;
+    if (op == 0x21 || op == 0x23 || (op >= 0x44 && op <= 0x51)) return (void *)jitOpArray;
+    if ((op >= 0x6e && op <= 0x72) || (op >= 0x74 && op <= 0x78)) return (void *)jitOpInvoke;
+    if (op >= 0x1a && op <= 0x1c) return (void *)jitOpConst;
+    if (op == 0x22) return (void *)jitOpNew;
+    if (op == 0x1f || op == 0x20) return (void *)jitOpType;
+    if (op == 0x27) return (void *)jitOpThrow;
+    return (void *)jitOpStep;
+}
+
+/* Emit one instruction; returns 0 when a register operand is outside the
+ * method, which makes the whole method stay interpreted. */
+static int jitEmitInsn(JitAsm *a, DexMethod *m, const uint16_t *cu, uint32_t pc) {
+    uint32_t u0 = cu[pc];
+    int op = u0 & 0xff;
+    uint32_t A = (u0 >> 8) & 0xf, B = u0 >> 12;
+    uint32_t a8 = u0 >> 8;
+    switch (op) {
+        case 0x00:
+            return 1;
+        case 0x01: case 0x07:
+            if (!jitRegsOk(m, A, B)) return 0;
+            jaMovCell(a, A, B);
+            return 1;
+        case 0x02: case 0x08:
+            if (!jitRegsOk(m, a8, cu[pc + 1])) return 0;
+            jaMovCell(a, a8, cu[pc + 1]);
+            return 1;
+        case 0x03: case 0x09:
+            if (!jitRegsOk(m, cu[pc + 1], cu[pc + 2])) return 0;
+            jaMovCell(a, cu[pc + 1], cu[pc + 2]);
+            return 1;
+        case 0x04:
+            if (!jitRegPairOk(m, A) || !jitRegPairOk(m, B)) return 0;
+            jaMovWide(a, A, B);
+            return 1;
+        case 0x05:
+            if (!jitRegPairOk(m, a8) || !jitRegPairOk(m, cu[pc + 1])) return 0;
+            jaMovWide(a, a8, cu[pc + 1]);
+            return 1;
+        case 0x06:
+            if (!jitRegPairOk(m, cu[pc + 1]) || !jitRegPairOk(m, cu[pc + 2])) return 0;
+            jaMovWide(a, cu[pc + 1], cu[pc + 2]);
+            return 1;
+        case 0x0a:
+            if (!jitRegOk(m, a8)) return 0;
+            jaMoveResult32(a, a8);
+            return 1;
+        case 0x0b:
+            if (!jitRegPairOk(m, a8)) return 0;
+            jaMoveResult64(a, a8);
+            return 1;
+        case 0x0c:
+            if (!jitRegOk(m, a8)) return 0;
+            jaMoveResultObj(a, a8);
+            return 1;
+        case 0x0d:
+            if (!jitRegOk(m, a8)) return 0;
+            jaMoveException(a, a8);
+            return 1;
+        case 0x0e:
+            jaReturnVoid(a);
+            return 1;
+        case 0x0f:
+            if (!jitRegOk(m, a8)) return 0;
+            jaReturn32(a, a8);
+            return 1;
+        case 0x10:
+            if (!jitRegPairOk(m, a8)) return 0;
+            jaReturn64(a, a8);
+            return 1;
+        case 0x11:
+            if (!jitRegOk(m, a8)) return 0;
+            jaReturnObj(a, a8);
+            return 1;
+        case 0x12: {
+            int32_t lit = (int32_t)((u0 >> 12) & 0xf);
+            if (lit & 8) lit -= 16;
+            if (!jitRegOk(m, A)) return 0;
+            jaConst32(a, A, (uint32_t)lit);
+            return 1;
+        }
+        case 0x13:
+            if (!jitRegOk(m, a8)) return 0;
+            jaConst32(a, a8, (uint32_t)(int32_t)(int16_t)cu[pc + 1]);
+            return 1;
+        case 0x14:
+            if (!jitRegOk(m, a8)) return 0;
+            jaConst32(a, a8, (uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16));
+            return 1;
+        case 0x15:
+            if (!jitRegOk(m, a8)) return 0;
+            jaConst32(a, a8, (uint32_t)cu[pc + 1] << 16);
+            return 1;
+        case 0x16:
+            if (!jitRegPairOk(m, a8)) return 0;
+            jaConst64(a, a8, (uint64_t)(int64_t)(int16_t)cu[pc + 1]);
+            return 1;
+        case 0x17:
+            if (!jitRegPairOk(m, a8)) return 0;
+            jaConst64(a, a8, (uint64_t)(int64_t)(int32_t)((uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16)));
+            return 1;
+        case 0x18: {
+            uint64_t v;
+            if (!jitRegPairOk(m, a8)) return 0;
+            v = (uint64_t)cu[pc + 1] | ((uint64_t)cu[pc + 2] << 16) |
+                ((uint64_t)cu[pc + 3] << 32) | ((uint64_t)cu[pc + 4] << 48);
+            jaConst64(a, a8, v);
+            return 1;
+        }
+        case 0x19:
+            if (!jitRegPairOk(m, a8)) return 0;
+            jaConst64(a, a8, (uint64_t)(int64_t)(int16_t)cu[pc + 1] << 48);
+            return 1;
+        case 0x28: case 0x29: case 0x2a: {
+            int32_t off;
+            int64_t target;
+            if (op == 0x28) off = (int8_t)(u0 >> 8);
+            else if (op == 0x29) off = (int16_t)cu[pc + 1];
+            else off = (int32_t)((uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16));
+            target = (int64_t)pc + off;
+            if (target < 0 || target >= (int64_t)m->insnsSize) return 0;
+            jaGoto(a, (uint32_t)target);
+            return 1;
+        }
+        case 0x32: case 0x33: case 0x34: case 0x35: case 0x36: case 0x37: {
+            int64_t target = (int64_t)pc + (int16_t)cu[pc + 1];
+            if (!jitRegsOk(m, A, B)) return 0;
+            if (target < 0 || target >= (int64_t)m->insnsSize) return 0;
+            jaIf2(a, op, A, B, (uint32_t)target);
+            return 1;
+        }
+        case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c: case 0x3d: {
+            int64_t target = (int64_t)pc + (int16_t)cu[pc + 1];
+            if (!jitRegOk(m, a8)) return 0;
+            if (target < 0 || target >= (int64_t)m->insnsSize) return 0;
+            jaIfZ(a, op, a8, (uint32_t)target);
+            return 1;
+        }
+        case 0x7b: case 0x7c:
+            if (!jitRegsOk(m, A, B)) return 0;
+            jaUnary32(a, op == 0x7b ? 0 : 1, A, B);
+            return 1;
+        case 0x8d: case 0x8e: case 0x8f:
+            if (!jitRegsOk(m, A, B)) return 0;
+            jaUnary32(a, op == 0x8d ? 2 : op == 0x8e ? 3 : 4, A, B);
+            return 1;
+        case 0x90: case 0x91: case 0x92: case 0x95: case 0x96: case 0x97: case 0x98: case 0x99: case 0x9a: {
+            uint32_t rb = cu[pc + 1] & 0xff, rc = cu[pc + 1] >> 8;
+            int kind = op == 0x90 ? JOP_ADD : op == 0x91 ? JOP_SUB : op == 0x92 ? JOP_MUL :
+                       op == 0x95 ? JOP_AND : op == 0x96 ? JOP_OR : op == 0x97 ? JOP_XOR :
+                       op == 0x98 ? JOP_SHL : op == 0x99 ? JOP_SHR : JOP_USHR;
+            if (!jitRegsOk(m, a8, rb) || !jitRegOk(m, rc)) return 0;
+            jaBinOp32(a, kind, a8, rb, rc, 0, 0);
+            return 1;
+        }
+        case 0xb0: case 0xb1: case 0xb2: case 0xb5: case 0xb6: case 0xb7: case 0xb8: case 0xb9: case 0xba: {
+            int kind = op == 0xb0 ? JOP_ADD : op == 0xb1 ? JOP_SUB : op == 0xb2 ? JOP_MUL :
+                       op == 0xb5 ? JOP_AND : op == 0xb6 ? JOP_OR : op == 0xb7 ? JOP_XOR :
+                       op == 0xb8 ? JOP_SHL : op == 0xb9 ? JOP_SHR : JOP_USHR;
+            if (!jitRegsOk(m, A, B)) return 0;
+            jaBinOp32(a, kind, A, A, B, 0, 0);
+            return 1;
+        }
+        case 0xd0: case 0xd1: case 0xd2: case 0xd5: case 0xd6: case 0xd7: {
+            int32_t lit = (int16_t)cu[pc + 1];
+            int kind = op == 0xd0 ? JOP_ADD : op == 0xd1 ? JOP_RSUB : op == 0xd2 ? JOP_MUL :
+                       op == 0xd5 ? JOP_AND : op == 0xd6 ? JOP_OR : JOP_XOR;
+            if (!jitRegsOk(m, a8, B)) return 0;
+            jaBinOp32(a, kind, a8, B, 0, 1, lit);
+            return 1;
+        }
+        case 0xd8: case 0xd9: case 0xda: case 0xdd: case 0xde: case 0xdf: case 0xe0: case 0xe1: case 0xe2: {
+            uint32_t rb = cu[pc + 1] & 0xff;
+            int32_t lit = (int8_t)(cu[pc + 1] >> 8);
+            int kind = op == 0xd8 ? JOP_ADD : op == 0xd9 ? JOP_RSUB : op == 0xda ? JOP_MUL :
+                       op == 0xdd ? JOP_AND : op == 0xde ? JOP_OR : op == 0xdf ? JOP_XOR :
+                       op == 0xe0 ? JOP_SHL : op == 0xe1 ? JOP_SHR : JOP_USHR;
+            if (!jitRegsOk(m, a8, rb)) return 0;
+            jaBinOp32(a, kind, a8, rb, 0, 1, lit);
+            return 1;
+        }
+        default:
+            jaHelperCall(a, jitHelperFor(op), pc);
+            return 1;
+    }
+}
+
+#if defined(_WIN32)
+void *__stdcall VirtualAlloc(void *lpAddress, size_t dwSize, unsigned long flAllocationType, unsigned long flProtect);
+int __stdcall VirtualProtect(void *lpAddress, size_t dwSize, unsigned long flNewProtect, unsigned long *lpflOldProtect);
+int __stdcall VirtualFree(void *lpAddress, size_t dwSize, unsigned long dwFreeType);
+#endif
+
+static void jitFreeExec(void *p, size_t len) {
+#if defined(_WIN32)
+    (void)len;
+    if (p) VirtualFree(p, 0, 0x8000 /* MEM_RELEASE */);
+#else
+    if (p && len) munmap(p, len);
+#endif
+}
+
+static void *jitAllocExec(const uint8_t *code, size_t len) {
+#if defined(_WIN32)
+    void *p = VirtualAlloc(NULL, len, 0x3000 /* COMMIT|RESERVE */, 0x04 /* PAGE_READWRITE */);
+    unsigned long old = 0;
+    if (!p) return NULL;
+    memcpy(p, code, len);
+    if (!VirtualProtect(p, len, 0x20 /* PAGE_EXECUTE_READ */, &old)) {
+        VirtualFree(p, 0, 0x8000);
+        return NULL;
+    }
+    return p;
+#else
+    void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    memcpy(p, code, len);
+    __builtin___clear_cache((char *)p, (char *)p + len);
+    if (mprotect(p, len, PROT_READ | PROT_EXEC) != 0) {
+        munmap(p, len);
+        return NULL;
+    }
+    return p;
+#endif
+}
+
+/* Mark every reachable instruction start. Payloads (switch tables,
+ * fill-array-data) are never reached and stay unmarked. */
+static int jitReach(DexMethod *m, const uint16_t *cu, uint8_t *seen) {
+    uint32_t *stack;
+    int sp = 0;
+    uint32_t n = m->insnsSize;
+    stack = (uint32_t *)malloc(((size_t)n + 1) * sizeof *stack);
+    if (!stack) return 0;
+    seen[0] = 1;
+    stack[sp++] = 0;
+    while (sp > 0) {
+        uint32_t pc = stack[--sp];
+        uint32_t u0, w, op;
+        int64_t next;
+        if (pc >= n) goto bad;
+        u0 = cu[pc];
+        op = u0 & 0xff;
+        w = kDexWidth[op];
+        if (w == 0 || pc + w > n) goto bad;
+        next = (int64_t)pc + w;
+        if (op == 0x0e || (op >= 0x0f && op <= 0x11) || op == 0x27) {
+            /* no successors */
+        } else if (op == 0x28 || op == 0x29 || op == 0x2a) {
+            int32_t off = op == 0x28 ? (int8_t)(u0 >> 8) : op == 0x29 ? (int16_t)cu[pc + 1]
+                        : (int32_t)((uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16));
+            int64_t t = (int64_t)pc + off;
+            if (t < 0 || t >= (int64_t)n) goto bad;
+            if (!seen[t]) { seen[t] = 1; stack[sp++] = (uint32_t)t; }
+        } else if (op >= 0x32 && op <= 0x3d) {
+            int64_t t = (int64_t)pc + (int16_t)cu[pc + 1];
+            if (t < 0 || t >= (int64_t)n) goto bad;
+            if (!seen[t]) { seen[t] = 1; stack[sp++] = (uint32_t)t; }
+            if (!seen[next]) { seen[next] = 1; stack[sp++] = (uint32_t)next; }
+        } else if (op == 0x2b || op == 0x2c) {
+            int32_t off = (int32_t)((uint32_t)cu[pc + 1] | ((uint32_t)cu[pc + 2] << 16));
+            int64_t pay = (int64_t)pc + off;
+            uint32_t size, k;
+            const uint8_t *p;
+            if (pay < 0 || pay + 4 > (int64_t)n) goto bad;
+            p = (const uint8_t *)(cu + pay);
+            if (rd16(p) != (op == 0x2b ? 0x0100u : 0x0200u)) goto bad;
+            size = rd16(p + 2);
+            if (op == 0x2b) {
+                if (pay + 4 + 2 * (int64_t)size > (int64_t)n) goto bad;
+                for (k = 0; k < size; k++) {
+                    int64_t t = (int64_t)pc + (int32_t)rd32(p + 8 + 4 * k);
+                    if (t < 0 || t >= (int64_t)n) goto bad;
+                    if (!seen[t]) { seen[t] = 1; stack[sp++] = (uint32_t)t; }
+                }
+            } else {
+                if (pay + 2 + 4 * (int64_t)size > (int64_t)n) goto bad;
+                for (k = 0; k < size; k++) {
+                    const uint8_t *targets = p + 4 + 4 * size;
+                    int64_t t = (int64_t)pc + (int32_t)rd32(targets + 4 * k);
+                    if (t < 0 || t >= (int64_t)n) goto bad;
+                    if (!seen[t]) { seen[t] = 1; stack[sp++] = (uint32_t)t; }
+                }
+            }
+            if (!seen[next]) { seen[next] = 1; stack[sp++] = (uint32_t)next; }
+        } else {
+            if (next < (int64_t)n && !seen[next]) { seen[next] = 1; stack[sp++] = (uint32_t)next; }
+        }
+    }
+    /* exception handler addresses are reachable entry points too */
+    if (m->tries && m->triesSize && m->handlers && m->file) {
+        uint16_t i;
+        const uint8_t *end = m->file->data + m->file->len;
+        for (i = 0; i < m->triesSize; i++) {
+            const uint8_t *t = m->tries + 8u * i;
+            uint16_t off = rd16(t + 6);
+            const uint8_t *p = m->handlers + off;
+            int32_t size, k, cnt;
+            if (p >= end) continue;
+            size = sleb(&p, end);
+            cnt = size < 0 ? (size == INT32_MIN ? 0 : -size) : size;
+            for (k = 0; k < cnt && p < end; k++) {
+                uint32_t addr;
+                (void)uleb(&p, end);
+                addr = uleb(&p, end);
+                if (addr < n && !seen[addr]) { seen[addr] = 1; stack[sp++] = addr; }
+            }
+            if (size <= 0 && p < end) {
+                uint32_t addr = uleb(&p, end);
+                if (addr < n && !seen[addr]) { seen[addr] = 1; stack[sp++] = addr; }
+            }
+        }
+    }
+    free(stack);
+    return 1;
+bad:
+    free(stack);
+    return 0;
+}
+
+static void dexJitCompile(DexMethod *m) {
+    JitAsm a;
+    uint8_t *seen = NULL;
+    const uint16_t *cu;
+    uint32_t pc;
+    int ok = 0;
+#if !(defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__))
+    m->jitState = -1;
+    return;
+#endif
+    if (!m || !m->code || m->isNative || m->isAbstract || m->insnsSize == 0) {
+        if (m) m->jitState = -1;
+        return;
+    }
+    {
+        const char *env = getenv("ANDROIDRT_JIT");
+        if (env && env[0] == '0' && env[1] == 0) {
+            m->jitState = -1;
+            return;
+        }
+    }
+    pthread_mutex_lock(&g_jitMu);
+    if (m->jitState != 0) {
+        pthread_mutex_unlock(&g_jitMu);
+        return;
+    }
+    cu = (const uint16_t *)(m->code + 16);
+    seen = (uint8_t *)calloc((size_t)m->insnsSize + 1, 1);
+    if (!seen) {
+        m->jitState = -1;
+        pthread_mutex_unlock(&g_jitMu);
+        return;
+    }
+    memset(&a, 0, sizeof a);
+    a.pcOff = (uint32_t *)calloc((size_t)m->insnsSize + 1, sizeof *a.pcOff);
+    a.insnsSize = m->insnsSize;
+    if (a.pcOff && jitReach(m, cu, seen)) {
+        jaPrologue(&a);
+        for (pc = 0; pc < m->insnsSize; pc++) {
+            if (!seen[pc]) continue;
+            a.pcOff[pc] = (uint32_t)a.len;
+            if (!jitEmitInsn(&a, m, cu, pc)) {
+                a.oom = 1;
+                break;
+            }
+        }
+        a.epilogueOff = (uint32_t)a.len;
+        jaEpilogue(&a);
+        if (!a.oom && jaResolve(&a) && a.len > 0) {
+            void *exec = jitAllocExec(a.buf, a.len);
+            if (exec) {
+                m->jitCode = exec;
+                m->jitSize = a.len;
+                ok = 1;
+            }
+        }
+    }
+    free(seen);
+    free(a.buf);
+    free(a.pcOff);
+    free(a.fix);
+    if (ok) {
+        m->jitState = 1;
+        g_jitMethods++;
+    } else {
+        m->jitState = -1;
+    }
+    pthread_mutex_unlock(&g_jitMu);
+}
+
 static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
     Frame f;
 
@@ -3760,8 +5167,12 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         jctx.f = &f;
         jctx.out = out;
         jctx.cu = cu;
+        g_jitCalls++;
         rc = ((int (*)(JitCtx *))m->jitCode)(&jctx);
-        if (rc == 1) rc = execLoop(env, m, &f, out, cu, 0);
+        if (rc == 1) {
+            g_jitFallbacks++;
+            rc = execLoop(env, m, &f, out, cu, 0);
+        }
     } else {
         rc = execLoop(env, m, &f, out, cu, 0);
     }
@@ -4184,6 +5595,10 @@ void apak_dexvmReport(void) {
     fprintf(stderr, DEX_TAG "ran %zu interpreted call%s, %zu bytecode op%s; %zu class%s, %zu method%s with code\n",
             g_execCalls, g_execCalls == 1 ? "" : "s", g_execOps, g_execOps == 1 ? "" : "s", (size_t)g_nclasses,
             g_nclasses == 1 ? "" : "es", g_codeMethods, g_codeMethods == 1 ? "" : "s");
+    if (g_jitMethods || g_jitCalls)
+        fprintf(stderr, DEX_TAG "jit: %zu method%s compiled, %zu native call%s, %zu fallback%s to the interpreter\n",
+                g_jitMethods, g_jitMethods == 1 ? "" : "s", g_jitCalls, g_jitCalls == 1 ? "" : "s",
+                g_jitFallbacks, g_jitFallbacks == 1 ? "" : "s");
 }
 
 void apak_dexvmDumpStack(void) {

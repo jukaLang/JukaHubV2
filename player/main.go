@@ -64,6 +64,11 @@ func main() {
 	if handled, code := handleWebViewFrameCommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
+	// `JukaHub --androidrt-test <apk>` runs an Android app headlessly, captures
+	// its frames and compares them with reference frames (androidrt_harness.go).
+	if handled, code := handleAndroidRTTestCommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	// `JukaHub --scene-dump <dir>` walks every configured scene at both
 	// canvases before SDL starts; the parent starts one child per size.
 	if handled, code := handleSceneDumpCommand(os.Args[1:]); handled {

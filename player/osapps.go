@@ -73,6 +73,8 @@ var osAppSpecs = [...]osAppSpec{
 		keys: "stopwatch stop watch lap laps timer countdown count down kitchen timer speedrun time"},
 	{scene: "Pomodoro", mono: "P", title: "Pomodoro", desc: "Focus timer with breaks", glyph: "clock",
 		keys: "pomodoro focus timer tomato work break study productivity"},
+	{scene: antivirusSceneName, mono: "V", title: "Antivirus", desc: "Scan for viruses and update definitions", glyph: "antivirus",
+		keys: "antivirus anti-virus virus viruses malware scan scanner security protection defender threat threats eicar definition definitions update quarantine clean infected"},
 	{scene: solitaireSceneName, mono: "S", title: "Solitaire", desc: "Klondike with undo and resume", glyph: "cards",
 		keys: "solitaire klondike patience cards card game freecell spider"},
 	{scene: machinesSceneName, mono: "M", title: "Machines", desc: "Physics playground with hoops and fun scenes", glyph: "block",
@@ -186,6 +188,8 @@ func osAppsHubTiles(has func(string) bool) []toolsHubTile {
 			live, on = stopwatchHubValue()
 		case textLabSceneName:
 			live, _ = textLabHubValue() // a text to continue is not "on"
+		case antivirusSceneName:
+			live, on, tone = antivirusHubValue()
 		}
 		if live != "" {
 			t.value = live
@@ -283,7 +287,7 @@ var osAppsLive string
 // lifecycle (Notes and Pomodoro keep theirs in core.go).
 func osAppsIsApp(scene string) bool {
 	switch scene {
-	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName, textLabSceneName, calendarSceneName:
+	case paintSceneName, voiceMemoSceneName, solitaireSceneName, tasksSceneName, stopwatchSceneName, textLabSceneName, calendarSceneName, antivirusSceneName:
 		return true
 	}
 	return false
@@ -317,6 +321,8 @@ func osAppsSceneEnter(config *Config, scene string) {
 		stopwatchEnter(config)
 	case textLabSceneName:
 		textLabEnter(config)
+	case antivirusSceneName:
+		antivirusEnter(config)
 	}
 }
 
@@ -333,6 +339,8 @@ func osAppsLeave(scene string) {
 		tasksLeave()
 	case stopwatchSceneName:
 		stopwatchLeave()
+	case antivirusSceneName:
+		antivirusLeave()
 	}
 }
 
@@ -364,6 +372,8 @@ func osAppsFooterHints(scene string) ([]FooterHint, bool) {
 		return stopwatchFooterHints(), true
 	case textLabSceneName:
 		return textLabFooterHints(), true
+	case antivirusSceneName:
+		return antivirusHints(), true
 	}
 	return nil, false
 }
@@ -398,6 +408,8 @@ func osAppsClick(mx, my int32, config *Config) bool {
 		return stopwatchClick(mx, my, config)
 	case textLabSceneName:
 		return textLabClick(mx, my, config)
+	case antivirusSceneName:
+		return antivirusClick(mx, my, config)
 	}
 	return false
 }
@@ -419,6 +431,8 @@ func osAppsWheel(config *Config, y int32) bool {
 		return stopwatchWheel(y)
 	case textLabSceneName:
 		return textLabWheel(y)
+	case antivirusSceneName:
+		return antivirusWheel(y)
 	}
 	return false
 }

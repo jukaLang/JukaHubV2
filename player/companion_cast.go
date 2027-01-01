@@ -178,11 +178,25 @@ func castTokenMatches(got string) bool {
 }
 
 // castWatchURL is the shareable address: the token is all a viewer needs.
+// Port 80 is left out, so the short-address listener gives a link without a
+// port to type on a TV.
 func castWatchURL(ip string, port int, token string) string {
 	if ip == "" || port <= 0 || token == "" {
 		return ""
 	}
-	return fmt.Sprintf("http://%s/watch?c=%s", net.JoinHostPort(ip, strconv.Itoa(port)), url.QueryEscape(token))
+	return companionBaseURL(ip, port) + "/watch?c=" + url.QueryEscape(token)
+}
+
+// castLANPort is the port the same-Wi-Fi link uses: the port-80 listener when
+// the device has one, else the companion's configured port.
+func castLANPort() int {
+	if companion.srv == nil || !companion.srv.Running() {
+		return 0
+	}
+	if p := companion.srv.BrowserPort(); p > 0 {
+		return p
+	}
+	return companion.srv.Port()
 }
 
 // castLinkToken is the token the panel shows: the stand-in in screenshot mode.
@@ -201,6 +215,14 @@ func castLinkToken() string {
 // stops the game reader. Main thread: it publishes the settings from the
 // config first.
 func castSetEnabled(on bool) {
+	castSetEnabledWithInternet(on, true)
+}
+
+// castSetEnabledWithInternet is castSetEnabled, with a switch for opening the
+// public link by itself. Auto-share games turns sharing on for the local Wi-Fi
+// link only: a TV in the room needs no public door, and a tunnel can take a
+// minute to come up.
+func castSetEnabledWithInternet(on, internet bool) {
 	if on {
 		castSyncSettings(appConfig)
 		castEnsureToken(appConfig)
@@ -215,7 +237,9 @@ func castSetEnabled(on bool) {
 		}
 		// A share is meant for the internet, not only this Wi-Fi: open the
 		// public link by itself, so nobody has to find the Internet row first.
-		castAutoInternetOpen()
+		if internet {
+			castAutoInternetOpen()
+		}
 		return
 	}
 	castInternetUserOff.Store(false)

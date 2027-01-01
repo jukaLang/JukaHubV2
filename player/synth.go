@@ -293,6 +293,9 @@ func synthHoldsScreenAwake() bool {
 	if time.Since(time.Unix(0, synthLastSeen.Load())) > synthIdleStop {
 		return false
 	}
+	if synthMidiBusy() {
+		return true
+	}
 	synth.mu.Lock()
 	defer synth.mu.Unlock()
 	return synth.eng != nil && synth.eng.playing
@@ -336,8 +339,10 @@ func synthAudioLoop() {
 		synth.eng = nil
 		synth.running = false
 		synth.mu.Unlock()
+		synthMidiReset()
 		synthMaybeSave(true)
 	}()
+	synthMidiReset()
 	desired := sdl.AudioSpec{Freq: 48000, Format: sdl.AUDIO_S16LSB, Channels: 2, Samples: 512}
 	var obtained sdl.AudioSpec
 	dev, err := outOpen(&desired, &obtained, sdl.AUDIO_ALLOW_FREQUENCY_CHANGE)
@@ -359,6 +364,7 @@ func synthAudioLoop() {
 	synth.eng = eng
 	synth.failAt = time.Time{}
 	synth.mu.Unlock()
+	synthMidiFlush()
 
 	fbuf := make([]float32, synthBlock*2)
 	bbuf := make([]byte, synthBlock*4)

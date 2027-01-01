@@ -649,7 +649,7 @@ stays on screen, dimmed, and a small menu opens over it:
 | Quit to JukaHub | The emulator is asked to quit (the same request as quitting JukaHub mid-game: RetroArch and PPSSPP write SRAM and settings on the way out) and JukaHub's Home comes back; one that has not quit after six seconds is ended |
 | Game switcher | Quits the game as Quit to JukaHub does (RetroArch writes its auto save), then opens the [Game switcher](#game-switcher) (only with Settings → Games & emulators → Game switcher on) |
 | Stopwatch / Timer | Once the [Stopwatch](#everyday-apps) or its countdown has been started: "Stopwatch 12:34.5" or "Timer 4:59 left", live; **A** starts or pauses it, **Right** takes a lap |
-| Quick settings | Brightness, volume, mute, Wi-Fi, Bluetooth, the stick lights, rumble and Power off without leaving the game, with CPU, temperature, memory and battery at the top (see below) |
+| Turbo keys | Auto-press a button while the game runs: Off, A, B, X, Y, L1, R1, L2, R2 or a D-pad direction, at Slow (5), Normal (10) or Fast (20) presses a second. JukaHub writes the presses into the handheld's pad, so the game sees them as your own presses; they pause while the menu is open and stop when the game ends. **A** or **Left/Right** change the highlighted row, **Turn turbo off** stops it (see below) |
 | Buttons | Swap A and B and X and Y for the port on screen: over a port the pair is saved for that port alone (its next start gets it in `SDL_GAMECONTROLLERCONFIG`); over an emulator it changes JukaHub's own switches. A port that reads the pad itself keeps its current buttons until it starts again |
 | Screen overlay | For a RetroArch game started from the library: Old TV, scanlines, pixel transparency or LCD grid on the game's own picture; Left/Right or A change it, it applies when you resume, and the Select + L2 menu is never filtered |
 | Video overlay | A opens a folder browser to choose a video; the video plays in the floating mini-window in the bottom-right corner over the paused game. With a video in the window, **R2** pauses or resumes and **Left/Right** on the Video overlay row seek 10 seconds; the picker lists **Pause/Resume video**, **Back 10 seconds**, **Forward 10 seconds** and **Stop video** rows (the Pause and seek rows appear as soon as the video starts playing; a seek while paused keeps it paused). Tapping the window pauses or resumes it, and its **×** stops it. With **Video over games** on (the default) over a RetroArch or PPSSPP game started with the hook, **B** or leaving the menu goes back to the game and the video keeps playing in the game's own bottom-right corner, with sound when the game shares the sound card (it was started with the shared mix ready, or music was playing); open the menu again to pause, seek or stop it from this row or the picker. With **Video over games** off, **B** closes the floating video first, then the menu, and leaving the menu stops the video |
@@ -693,6 +693,8 @@ RetroArch's cheat menu or cheat hotkeys were used in the same game, or a
 command could not be sent, the list says that changes apply from the next
 start.
 
+**Turbo keys** opens a card over the paused game. **Turbo key** chooses the button to auto-press (Off, A, B, X, Y, L1, R1, L2, R2, D-pad up/down/left/right), **Speed** chooses Slow (5), Normal (10) or Fast (20) presses a second, and **Turn turbo off** (shown while it is on) stops it. **A** steps the highlighted row forward, **Left/Right** step it either way, **B** goes back to the menu and **Select + L2** straight back to the game. While the game runs, JukaHub writes a press and a release into the handheld's pad at the chosen pace; the game sees the button go down and up as if pressed by hand. Turbo pauses while the in-game menu or the assistant holds the pad, and the game ending turns it off. Select, Start and Menu are not offered because JukaHub's own chords use them.
+
 **Quick settings** opens a card over the paused game. At the top: CPU load
 and clock, temperature, memory used and the battery with its time left, read
 once a second (the game is paused, so the CPU figure is the handheld at rest).
@@ -714,7 +716,7 @@ to the menu, **Select + L2** straight to the game.
 shows: A on a row shows or hides it, and the list stays open for the next.
 Resume game is always first and Quit to JukaHub always last. A hidden row
 still appears while it is the only way to stop something (Stop recording,
-Normal speed).
+Normal speed, Turbo keys).
 
 #### Game hotkeys (RetroArch games)
 

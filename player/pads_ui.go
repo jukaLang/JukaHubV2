@@ -955,6 +955,7 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 		if small != nil {
 			name := padsPadName(d)
 			ink := ColorTextPrimary()
+			loading := false
 			switch {
 			case name == "":
 				name, ink = "Empty", ColorTextTertiary()
@@ -963,7 +964,7 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 				ink = ColorTextTertiary()
 			default:
 				if st := padsSampleState(d.Sample); st == "loading" {
-					name += " …"
+					loading = true
 				} else if st != "" {
 					name, ink = "Missing: "+name, ColorToastWarn
 				}
@@ -975,9 +976,24 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 			nameW := r.W - 14
 			nameLineH := synthFontH(nameFont)
 			labelY := r.Y + r.H - synthFontH(small) - 6
-			nameLines := []string{fitTextCached(nameFont, name, nameW)}
-			if synthTextW(nameFont, name) > nameW && labelY-(r.Y+8)-4 >= 2*nameLineH {
-				nameLines = wrapLabelLines(nameFont, name, nameW, 2)
+			loadingMark := ""
+			nameMaxW := nameW
+			if loading {
+				loadingMark = " …"
+				nameMaxW -= synthTextW(nameFont, loadingMark)
+				if nameMaxW < 24 {
+					nameMaxW = 24
+				}
+			}
+			var nameLines []string
+			if synthTextW(nameFont, name) > nameMaxW && labelY-(r.Y+8)-4 >= 2*nameLineH {
+				nameLines = wrapLabelLines(nameFont, name, nameMaxW, 2)
+			} else {
+				nameLines = []string{fitTextCached(nameFont, name, nameMaxW)}
+			}
+			if loading && len(nameLines) > 0 {
+				last := uiUnmarkTranslated(nameLines[len(nameLines)-1])
+				nameLines[len(nameLines)-1] = uiMarkTranslated(last + loadingMark)
 			}
 			for i, line := range nameLines {
 				renderText(renderer, config, nameFont, line, ink, r.X+8, r.Y+8+int32(i)*nameLineH)

@@ -28,6 +28,7 @@ const (
 	castFocusInternet
 	castFocusQuality
 	castFocusGames
+	castFocusAutoGames
 	castFocusSound
 	castFocusControl
 	castFocusCount
@@ -38,10 +39,12 @@ const (
 const castFocusRequest = castFocusControl
 
 type castPanelState struct {
-	open bool
-	url  string
-	qr   [][]bool
-	err  string
+	open   bool
+	url    string
+	qr     [][]bool
+	tvURL  string
+	tvCode string
+	err    string
 	// focus is the selected control. The share switch keeps the selection when
 	// the panel opens, so A means what it has always meant there.
 	focus int
@@ -66,6 +69,11 @@ var castPanelCard sdl.Rect
 // paints it over in the viewers' picture (castShareRedactions).
 var castPanelInfoRect sdl.Rect
 
+// castPanelCaptionRect is the QR captions as last drawn: they carry the TV
+// address and code, which are as good as the watch link, so the share paints
+// them over too.
+var castPanelCaptionRect sdl.Rect
+
 // castShareURL builds the address a viewer opens. It needs the companion
 // server's port, so it is empty until the server is up. Screenshot mode names
 // the stand-in address and token, like the pairing link (companionURL).
@@ -82,10 +90,19 @@ func castShareURL() string {
 	if shotModeOn() {
 		ip = shotLANAddress
 	}
-	if ip == "" {
+	port := castLANPort()
+	if ip == "" || port <= 0 {
 		return ""
 	}
-	return castWatchURL(ip, companion.srv.Port(), castLinkToken())
+	return castWatchURL(ip, port, castLinkToken())
+}
+
+// castPanelTVDetail is the TV address and code under the enlarged QR code.
+func castPanelTVDetail() string {
+	if castPanel.tvURL == "" || castPanel.tvCode == "" {
+		return ""
+	}
+	return "TV: " + castPanel.tvURL + " · code " + castPanel.tvCode
 }
 
 // castShareBlocked is why sharing cannot run right now, "" when it can: the
@@ -133,6 +150,7 @@ func closeCastPanel() {
 	castPanelRects = [castFocusCount]sdl.Rect{}
 	castPanelCard = sdl.Rect{}
 	castPanelInfoRect = sdl.Rect{}
+	castPanelCaptionRect = sdl.Rect{}
 	PlayBackSound()
 }
 
@@ -148,18 +166,24 @@ func castPanelRefresh() {
 	castPanel.refreshAt = now.Add(2 * time.Second)
 	castPanel.err = ""
 	if why := castShareBlocked(); why != "" {
-		castPanel.url = ""
-		castPanel.qr = nil
+		castPanel.url, castPanel.qr = "", nil
+		castPanel.tvURL, castPanel.tvCode = "", ""
 		castPanel.err = why
 		return
 	}
 	url := castShareURL()
 	if url == "" {
-		castPanel.url = ""
-		castPanel.qr = nil
+		castPanel.url, castPanel.qr = "", nil
+		castPanel.tvURL, castPanel.tvCode = "", ""
 		castPanel.err = "Screen Share needs Wi-Fi: connect the handheld to a network"
 		return
 	}
+	ip := localIPv4()
+	if shotModeOn() {
+		ip = shotLANAddress
+	}
+	castPanel.tvURL = castTVAddress(ip, castLANPort())
+	castPanel.tvCode = castTVCode(castLinkToken())
 	if url == castPanel.url && len(castPanel.qr) > 0 {
 		return
 	}
@@ -176,7 +200,7 @@ func castPanelRefresh() {
 // castPanelControls lists the controls this device offers, in focus order.
 func castPanelControls() []int {
 	if castGamesSupported() {
-		return []int{castFocusQR, castFocusShare, castFocusInternet, castFocusQuality, castFocusGames, castFocusSound, castFocusControl}
+		return []int{castFocusQR, castFocusShare, castFocusInternet, castFocusQuality, castFocusGames, castFocusAutoGames, castFocusSound, castFocusControl}
 	}
 	return []int{castFocusQR, castFocusShare, castFocusInternet, castFocusQuality, castFocusSound, castFocusControl}
 }
@@ -223,7 +247,7 @@ func castPanelActivate(config *Config) {
 	switch castPanel.focus {
 	case castFocusQR:
 		if len(castPanel.qr) > 0 {
-			qrZoomOpenCard(castPanel.qr, "Screen Share")
+			qrZoomOpenCardDetail(castPanel.qr, "Screen Share", castPanelTVDetail())
 		}
 	case castFocusShare:
 		castPanelToggle()
@@ -233,6 +257,8 @@ func castPanelActivate(config *Config) {
 		castPanelStepQuality(config, 1, true)
 	case castFocusGames:
 		castPanelToggleGames(config)
+	case castFocusAutoGames:
+		castPanelToggleAutoGames(config)
 	case castFocusSound:
 		castPanelToggleSound(config)
 	case castFocusControl:
@@ -412,6 +438,23 @@ func castPanelToggleGames(config *Config) {
 	PlayNavSound()
 }
 
+// castPanelToggleAutoGames flips Auto-share games: a launched game turns
+// Screen Share on for the same-Wi-Fi link and stops it when the game exits.
+func castPanelToggleAutoGames(config *Config) {
+	if !castGamesSupported() {
+		return
+	}
+	on := !castAutoGamesFor(config)
+	setStoreBool(config, castAutoGamesKey, on)
+	castSyncSettings(config)
+	if on {
+		ShowToast("Auto-share games on — starting a game shares it to the TV", ToastKindInfo)
+	} else {
+		ShowToast("Auto-share games off", ToastKindInfo)
+	}
+	PlayNavSound()
+}
+
 // castPanelNewLink retires the link everyone has and shows the new one.
 // Open streams end at their next frame; the Phone Companion's PIN is
 // untouched, so a paired phone stays paired.
@@ -571,7 +614,9 @@ func castPanelLayoutFor(w, h int32, controls []int, titleH, lineH int32) castPan
 	contentY := l.titleY + titleH + 18
 	l.footerY = card.Y + card.H - pad - lineH
 	contentBottom := l.footerY - 14
-	q := min32(contentBottom-contentY-2*lineH-10, cardW*36/100)
+	// Three caption lines under the code: where to scan, the TV address and
+	// the TV code.
+	q := min32(contentBottom-contentY-3*lineH-12, cardW*36/100)
 	if q > 300 {
 		q = 300
 	}
@@ -583,9 +628,11 @@ func castPanelLayoutFor(w, h int32, controls []int, titleH, lineH int32) castPan
 	rx := l.qr.X + q + 28
 	rw := max32(120, card.X+card.W-pad-rx)
 	rowH, gap := int32(54), int32(8)
-	if len(controls) > 6 {
-		// The internet row makes seven: the rows give the link and the
-		// note under them their room.
+	if len(controls) > 7 {
+		// The internet and Auto-share games rows make seven: the rows give
+		// the link and the note under them their room.
+		rowH, gap = 46, 6
+	} else if len(controls) > 6 {
 		rowH, gap = 50, 6
 	}
 	if cardH < 600 {
@@ -658,14 +705,24 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 	if castPanel.focus == castFocusQR {
 		drawGlassFocusRing(renderer, glassLifted(qr), 10+glassFocusLift)
 	}
-	captions := []string{"Scan with a phone, or type the", "link into a TV or laptop browser"}
+	captions := []string{"Scan with a phone or PC", ""}
+	if castPanel.tvURL != "" {
+		captions[1] = "TV: " + castPanel.tvURL
+	}
 	if castPanel.err != "" {
 		captions = []string{"No link yet", ""}
 	}
+	castPanelCaptionRect = l.caption
 	if l.caption.H > 0 {
 		renderWithClip(renderer, l.caption.X, l.caption.Y, l.caption.W, l.caption.H, func(r *sdl.Renderer) {
 			for i, caption := range captions {
+				if caption == "" {
+					continue
+				}
 				drawText(r, small, ellipsize(small, caption, l.caption.W), l.caption.X, l.caption.Y+int32(i)*line, muted, textAlignLeft)
+			}
+			if castPanel.err == "" && castPanel.tvCode != "" {
+				drawText(r, small, "TV code: "+castPanel.tvCode, l.caption.X, l.caption.Y+2*line, glassAccent(), textAlignLeft)
 			}
 		})
 	}
@@ -701,6 +758,11 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 			gamesSub = "Your games show too; uses some CPU while you play"
 		}
 		castDrawToggleRow(renderer, l.rows[castFocusGames], rowTitle, small, "Games too", gamesSub, castGamesFor(config), castPanel.focus == castFocusGames)
+		autoSub := "Off — press Share first, then start a game"
+		if castAutoGamesFor(config) {
+			autoSub = "On — a game turns sharing on; quitting turns it off"
+		}
+		castDrawToggleRow(renderer, l.rows[castFocusAutoGames], rowTitle, small, "Auto-share games", autoSub, castAutoGamesFor(config), castPanel.focus == castFocusAutoGames)
 	}
 
 	castDrawToggleRow(renderer, l.rows[castFocusSound], rowTitle, small, "Sound", castPanelSoundSub(config),
@@ -756,10 +818,10 @@ func renderCastPanel(renderer *sdl.Renderer, config *Config) {
 				drawText(r, small, live, l.info.X, y, glassAccent(), textAlignLeft)
 				y += line + 4
 			}
-			note := "Anyone with this link can watch and listen while sharing is on; playing needs your yes here. " +
-				"Everything on screen is shown except the phone pairing code. Y makes a new link."
+			note := "Anyone with this link or the TV code can watch and listen while sharing is on; playing needs your yes here. " +
+				"Everything on screen is shown except the pairing code, link and TV code. Y makes a new link."
 			if netOn {
-				note = "This link works from any network. Anyone who has it can watch and listen while sharing is on; " +
+				note = "This link works from any network. Anyone who has it or the TV code can watch and listen while sharing is on; " +
 					"playing needs your yes here. Y makes a new link."
 			}
 			drawCompanionParagraph(r, small, note, l.info.X, y, l.info.W, muted, line, bottom)

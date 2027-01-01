@@ -183,6 +183,9 @@ func gmItems(config *Config) []gmItem {
 		// The game's CPU profile, changed while it runs (ingamehud.go).
 		items = append(items, gmPerf)
 	}
+	// Turbo keys: auto-press a button over and over while the game runs
+	// (gamemenu_turbo.go).
+	items = append(items, gmTurbo)
 	// The port's own A/B and X/Y (gamemenu_controls.go).
 	items = append(items, gmControls)
 	// Brightness, volume, radios, lights, power off (gamemenu_quick.go).
@@ -319,6 +322,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmQuickLabel()
 	case gmPerf:
 		return gmPerfLabel()
+	case gmTurbo:
+		return gmTurboLabel()
 	case gmControls:
 		return gmcLabel()
 	case gmOverlay:
@@ -405,6 +410,10 @@ func gmPress(config *Config, b gaButton) {
 	}
 	if gmControlsActive() {
 		gmControlsPress(config, b) // the port's A/B and X/Y (gamemenu_controls.go)
+		return
+	}
+	if gmTurboActive() {
+		gmTurboPress(config, b) // Turbo keys (gamemenu_turbo.go)
 		return
 	}
 	if gmQuickActive() {
@@ -569,6 +578,8 @@ func gmPress(config *Config, b gaButton) {
 		case gmTranslate:
 			// Gives the game back, then asks RetroArch (aitranslate.go).
 			aiTranslateMenuPress()
+		case gmTurbo:
+			gmTurboOpen()
 		case gmControls:
 			gmControlsOpen()
 		case gmCustomMusic:
@@ -754,6 +765,10 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	}
 	if gmControlsActive() {
 		gmControlsDraw(renderer, config, fonts)
+		return
+	}
+	if gmTurboActive() {
+		gmTurboDraw(renderer, config, fonts)
 		return
 	}
 	if gmQuickActive() {

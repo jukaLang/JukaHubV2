@@ -411,6 +411,11 @@ var iconDefs = [...]iconDef{
 	{"shield", `
 		D: M12 2.5 L20 5.5 V11 Q20 17.5 12 21.5 Q4 17.5 4 11 V5.5 Z
 		s: M8.5 12 L11 14.5 L15.5 9.5`},
+	{"antivirus", `
+		D: M12 2.5 L20 5.5 V11 Q20 17.5 12 21.5 Q4 17.5 4 11 V5.5 Z
+		s: O12 11.5 2.5
+		s: M12 7.5 V9 M12 14 V15.5 M8 11.5 H9.5 M14.5 11.5 H16
+		s: M9.6 9.1 L10.9 10.4 M14.4 9.1 L13.1 10.4 M9.6 13.9 L10.9 12.6 M14.4 13.9 L13.1 12.6`},
 	{"audit", `
 		s: M10 21 H6 Q4 21 4 19 V5 Q4 3 6 3 H13.5 L18 7.5 V10
 		s: M8 8 H12 M8 12 H10
@@ -854,6 +859,9 @@ var iconAliasPairs = [...][2]string{
 	{"security", "shield"},
 	{"trust", "shield"},
 	{"privacy", "shield"},
+	{"virus", "antivirus"},
+	{"malware", "antivirus"},
+	{"defender", "antivirus"},
 	{"ftp", "server"},
 	{"sftp", "server"},
 	{"password", "key"},

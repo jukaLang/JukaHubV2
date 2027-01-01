@@ -79,6 +79,7 @@ var builtinApplets = []struct {
 	// where people look for them first.
 	{"Notes", "Notes", ""},
 	{"Text lab", textLabSceneName, ""},
+	{"Antivirus", antivirusSceneName, ""},
 	{"Tasks", tasksSceneName, ""},
 	{"Calendar", calendarSceneName, ""},
 	{"Voice Memos", voiceMemoSceneName, ""},

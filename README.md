@@ -467,6 +467,14 @@ a TV — and the handheld's screen appears live, games included, with no app to
 install.
 
 - **A / Enter** starts or stops sharing. It is off by default.
+- **TV code**: the panel shows a short TV address (`http://<handheld-address>/tv`,
+  with no port to type when port 80 is free) and a 6-character code. Open that
+  address on the TV and type the code; the TV opens in picture-only mode, so
+  the brick stays the controller. A new link (**Y**) changes the code too.
+- **Auto-share games**: switch it on in the panel and launching a game turns
+  Screen Share on by itself — on the same-Wi-Fi link, not the public one — and
+  stops it when you quit. Sharing that was already on stays on. Open the TV
+  page first, start your game, and the TV shows it while the brick plays it.
 - **Quality** (Left/Right): Smooth (640 px, 20 fps, the default), Balanced
   (960 px, 15 fps) or Sharp (full size, 10 fps).
 - **Sound** is on by default: menus, music, videos and the games started while
@@ -491,11 +499,11 @@ install.
 - Up to six browsers can watch at once, and the link keeps working across
   restarts until **Y** makes a new one (the old one stops at once).
 
-The link lets a viewer watch and listen; it cannot type or upload, and it
-presses buttons only after you allow it on the handheld. The pairing QR is
-painted over in the shared picture, but everything else on screen is shown —
-including what you type — so share the link only with people you trust and
-switch sharing off when you are done.
+The link and TV code let a viewer watch and listen; they cannot type or upload,
+and pressing buttons needs your yes on the handheld. The pairing QR, the watch
+link and the TV code are painted over in the shared picture, but everything
+else on screen is shown — including what you type — so share the link only with
+people you trust and switch sharing off when you are done.
 
 ## Updating
 

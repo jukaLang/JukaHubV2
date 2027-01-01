@@ -62,9 +62,108 @@ static char *apak_strcasestr(const char *haystack, const char *needle) {
 #define strcasestr apak_strcasestr
 #include <time.h>
 #include <utime.h>
+#if defined(_WIN32)
+static struct tm *apak_localtime_r(const time_t *t, struct tm *out) {
+    struct tm *p = localtime(t);
+    if (!p) return NULL;
+    *out = *p;
+    return out;
+}
+static struct tm *apak_gmtime_r(const time_t *t, struct tm *out) {
+    struct tm *p = gmtime(t);
+    if (!p) return NULL;
+    *out = *p;
+    return out;
+}
+static const char *apakStrptimeNum(const char *s, int maxDigits, int *out) {
+    int v = 0, n = 0;
+    while (*s >= '0' && *s <= '9' && n < maxDigits) {
+        v = v * 10 + (*s - '0');
+        s++;
+        n++;
+    }
+    if (!n) return NULL;
+    *out = v;
+    return s;
+}
+static char *apak_strptime(const char *s, const char *fmt, struct tm *tm) {
+    static const char *const kMonths[] = {"january", "february", "march", "april", "may", "june",
+                                          "july", "august", "september", "october", "november", "december"};
+    static const char *const kDays[] = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
+    while (*fmt) {
+        if (*fmt == '%') {
+            char c;
+            fmt++;
+            c = *fmt;
+            if (c == 'Y' || c == 'y') {
+                int v;
+                s = apakStrptimeNum(s, c == 'Y' ? 4 : 2, &v);
+                if (!s) return NULL;
+                if (c == 'y') v += v < 69 ? 2000 : 1900;
+                tm->tm_year = v - 1900;
+            } else if (c == 'm' || c == 'd' || c == 'H' || c == 'I' || c == 'M' || c == 'S') {
+                int v;
+                s = apakStrptimeNum(s, 2, &v);
+                if (!s) return NULL;
+                if (c == 'm') tm->tm_mon = v - 1;
+                else if (c == 'd') tm->tm_mday = v;
+                else if (c == 'H') tm->tm_hour = v;
+                else if (c == 'I') tm->tm_hour = v % 12;
+                else if (c == 'M') tm->tm_min = v;
+                else tm->tm_sec = v;
+            } else if (c == 'p') {
+                if ((s[0] == 'a' || s[0] == 'A') && (s[1] == 'm' || s[1] == 'M')) {
+                    s += 2;
+                } else if ((s[0] == 'p' || s[0] == 'P') && (s[1] == 'm' || s[1] == 'M')) {
+                    s += 2;
+                    tm->tm_hour = (tm->tm_hour % 12) + 12;
+                } else {
+                    return NULL;
+                }
+            } else if (c == 'a' || c == 'A') {
+                int i;
+                for (i = 0; i < 7; i++) {
+                    size_t n = strlen(kDays[i]);
+                    if (strncasecmp(s, kDays[i], n) == 0) { s += n; tm->tm_wday = i; break; }
+                    if (strncasecmp(s, kDays[i], 3) == 0) { s += 3; tm->tm_wday = i; break; }
+                }
+                if (i == 7) return NULL;
+            } else if (c == 'b' || c == 'B' || c == 'h') {
+                int i;
+                for (i = 0; i < 12; i++) {
+                    size_t n = strlen(kMonths[i]);
+                    if (strncasecmp(s, kMonths[i], n) == 0) { s += n; tm->tm_mon = i; break; }
+                    if (strncasecmp(s, kMonths[i], 3) == 0) { s += 3; tm->tm_mon = i; break; }
+                }
+                if (i == 12) return NULL;
+            } else if (c == 'Z') {
+                while (*s && *s != ' ' && *s != '\t' && *s != '\n' && *s != ',') s++;
+            } else if (c == '%') {
+                if (*s != '%') return NULL;
+                s++;
+            } else {
+                return NULL;
+            }
+            if (*fmt) fmt++;
+        } else if (*fmt == ' ') {
+            while (*s == ' ' || *s == '\t') s++;
+            fmt++;
+        } else {
+            if (*s != *fmt) return NULL;
+            s++;
+            fmt++;
+        }
+    }
+    return (char *)s;
+}
+#define localtime_r apak_localtime_r
+#define gmtime_r apak_gmtime_r
+#define strptime apak_strptime
+#else
 extern struct tm *localtime_r(const time_t *, struct tm *);
 extern struct tm *gmtime_r(const time_t *, struct tm *);
 extern char *strptime(const char *, const char *, struct tm *);
+#endif
 #include "jregex.h"
 #define STBI_NO_STDIO
 #define STBI_ONLY_JPEG
