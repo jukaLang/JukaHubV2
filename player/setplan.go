@@ -124,7 +124,7 @@ func setPlan() []setPlanSection {
 			Subtitle: "You, language, the clock, your AI key and the weather",
 			Groups: []setPlanGroup{
 				{"About you", []string{"name", "profiles", "uiLanguage", "trophies"}},
-				{"Juka AI", []string{"aiProvider", "aiKey", "aiIcon"}},
+				{"Juka AI", []string{"aiProvider", "aiKey", "aiModel", "aiTest", "aiIcon"}},
 				{"Date & time", []string{
 					"datetime/netTime", "datetime/clockSource", "datetime/setTime", "datetime/timezone",
 					"datetime/clock12", "datetime/dateFormat", "datetime/clockLastSet",
@@ -399,7 +399,8 @@ func setPlan() []setPlanSection {
 					"jukaVoiceTerms",
 				}},
 				{"Answers & abilities", []string{
-					"offlineAI", "ai_device_tools", "ai_device_changes", "ai_terminal", "jukaSeesScreen",
+					"offlineAI", "ai_device_tools", "ai_device_changes", "ai_terminal",
+					"aiPromptPreset", "aiPromptEdit", "aiPromptAdd", "aiPromptDelete", "jukaSeesScreen",
 				}},
 				{"Hey Juka", []string{"wakeWord", "wakeWordGames", "voiceShortcuts"}},
 				{"In games", []string{"gameAssist", "gameAssistScreen", "gameAssistSpeak"}},

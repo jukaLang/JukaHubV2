@@ -7,8 +7,6 @@ package main
 // on one page, in the order they are listed here. The Groq key for cloud
 // features stays in Settings → General ("Groq API key", groqkey_sheet.go).
 
-import "strings"
-
 // voiceAISettingsSection is the rail section's id, used by deep links and search.
 const voiceAISettingsSection = "voiceai"
 

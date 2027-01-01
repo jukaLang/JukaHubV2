@@ -709,9 +709,18 @@ func brwRuleUpdateNow(c *Config) {
 	}()
 }
 
+// brwRuleAutoAttempt guards the automatic refresh: one attempt an hour at
+// most, whether it succeeded or not, so an offline device does not start a
+// fetch on every page load and a store that never settles does not spin.
+var brwRuleAutoAttempt = struct {
+	mu   sync.Mutex
+	last time.Time
+}{}
+
 // brwRuleMaybeAutoUpdate is the Browser-open hook: when the switch is on and
 // the newest list is older than a week, refresh in the background. One check
-// per Browser open; the store's own age is the throttle.
+// per Browser open; the store's own age and the in-memory attempt stamp are
+// the throttle.
 func brwRuleMaybeAutoUpdate(c *Config) {
 	if c == nil || !brwRuleListsAutoSetting(c) {
 		return
@@ -720,6 +729,13 @@ func brwRuleMaybeAutoUpdate(c *Config) {
 	if !when.IsZero() && time.Since(when) < brwRuleRefreshInterval {
 		return
 	}
+	brwRuleAutoAttempt.mu.Lock()
+	if time.Since(brwRuleAutoAttempt.last) < time.Hour {
+		brwRuleAutoAttempt.mu.Unlock()
+		return
+	}
+	brwRuleAutoAttempt.last = time.Now()
+	brwRuleAutoAttempt.mu.Unlock()
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

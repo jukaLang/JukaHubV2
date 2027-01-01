@@ -1424,7 +1424,7 @@ static void arithDbg(DexMethod *m, uint32_t pc, const char *msg) {
     start = g_traceN > 16 ? g_traceN - 16 : 0;
     for (i = start; i < g_traceN; i++) fprintf(stderr, "[exc]   %s\n", g_trace[i % DEX_TRACE_RING]);
 }
-#define THROW_ARITH(msg) do { if (getenv("ANDROIDRT_EXC_DEBUG")) arithDbg(f.m, pc0, msg); throwNew(env, "java/lang/ArithmeticException", msg); } while (0)
+#define THROW_ARITH(msg) do { if (getenv("ANDROIDRT_EXC_DEBUG")) arithDbg(f->m, pc0, msg); throwNew(env, "java/lang/ArithmeticException", msg); } while (0)
 
 static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_t *regs, int count) {
     DexMethod *dm;
@@ -2483,166 +2483,30 @@ static void badRegister(void *env, DexMethod *m, uint8_t op, uint32_t pc0) {
              m->owner ? m->owner->name : "?", m->name, m->sig, op, pc0, (int)m->registers);
     throwNew(env, "java/lang/VerifyError", msg);
 }
-static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
-    Frame f;
-
-    const uint16_t *cu;
-    uint64_t *r;
-    void *lf = NULL;
+/* The interpreter loop, extracted so the JIT can run one instruction through
+ * the same semantics (maxSteps=1) and so execMethod can resume it at f->pc.
+ * Returns 0 when the method returned (out filled), -1 on an unhandled exception
+ * or malformed code, 1 when the step budget ran out before the next instruction. */
+static int execLoop(void *env, DexMethod *m, Frame *f, ApakJValue *out, const uint16_t *cu, int maxSteps) {
     int rc = -1;
-    int paramStart, p, i;
-    memset(out, 0, sizeof *out);
-    memset(&f, 0, sizeof f);
-    if (!m) return -1;
-    if (!m->code) {
-        fprintf(stderr, DEX_TAG "no bytecode for %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
-        throwNew(env, "java/lang/AbstractMethodError", m->name);
-        return -1;
-    }
-    /* Guard against a method re-entering itself while attachBaseContext is on
-     * the call stack (WhatsApp's attachBaseContext -> getFilesDir -> helper ->
-     * getFilesDir spins forever). Refuse to re-enter a method that is already
-     * on the stack when an attachBaseContext frame is present. */
-    {
-        int k, hasAttach = 0;
-        for (k = 0; k < g_depth; k++) {
-            if (g_stackName[k] && g_stackName[k]->name &&
-                strcmp(g_stackName[k]->name, "attachBaseContext") == 0)
-                hasAttach = 1;
+    int stepsLeft = maxSteps;
+    while (f->pc < m->insnsSize) {
+        if (maxSteps > 0) {
+            if (stepsLeft <= 0) return 1;
+            stepsLeft--;
         }
-        if (hasAttach) {
-            for (k = 0; k < g_depth; k++) {
-                if (g_stackName[k] == m) {
-                    /* WhatsApp's attachBaseContext recurses through getFilesDir
-                     * and a helper. Throwing aborted the whole Application
-                     * init; instead, break the cycle by returning null/0 so
-                     * initialisation can continue. */
-                    fprintf(stderr, DEX_TAG "re-entrant call during attachBaseContext: %s.%s, returning default\n",
-                            m->owner ? m->owner->name : "?", m->name);
-                    if (out) memset(out, 0, sizeof *out);
-                    return 0;
-                }
-            }
-        }
-    }
-    if (g_depth >= DEX_MAX_DEPTH) {
-        /* Name the outer frames: the 16-entry call ring holds only the deepest
-         * calls, and whether a run is 200 sequential property chains or one
-         * chain that re-enters itself is the difference between "nesting is
-         * deep" and "this method recurses forever". */
-        char where[1400];
-        int k, shown = 0;
-        where[0] = '\0';
-        for (k = 0; k < g_depth && shown < 24; k++) {
-            size_t len = strlen(where);
-            if (len + 60 >= sizeof where) break;
-            snprintf(where + len, sizeof where - len, " %s.%s",
-                     g_stackName[k] && g_stackName[k]->owner ? g_stackName[k]->owner->name : "?",
-                     g_stackName[k] ? g_stackName[k]->name : "?");
-            shown++;
-        }
-        fprintf(stderr, DEX_TAG "bytecode recursion at depth %d, outermost frames:%s\n", g_depth, where);
-        throwNew(env, "java/lang/StackOverflowError", "bytecode recursion");
-        return -1;
-    }
-    if (getenv("ANDROIDPAK_THREAD_DEBUG") && m->owner && m->owner->name && m->name &&
-        (strstr(m->name, "applyChanges") || strstr(m->name, "recordModificationsOf") ||
-         strstr(m->name, "drainPendingModifications") || strstr(m->name, "sendApplyNotifications")))
-        fprintf(stderr, "[thr] %lu d=%d %s.%s\n", (unsigned long)pthread_self(), g_depth,
-                m->owner->name, m->name);
-    g_depth++;
-    g_stackName[g_depth - 1] = m;
-    g_execCalls++;
-    /* ANDROIDPAK_TRACE=<substring>: every interpreted method whose class or name
-     * contains it, in call order — the one log that shows the order a real APK's
-     * start-up takes instead of only the stack at the stop. */
-    {
-        static const char *trace;
-        static int traceTried;
-        if (!traceTried) {
-            traceTried = 1;
-            trace = getenv("ANDROIDPAK_TRACE");
-        }
-        {
-            static const char *tc;
-            static int tcTried;
-            const DexMethod *caller0 = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
-            if (!tcTried) { tcTried = 1; tc = getenv("ANDROIDPAK_TRACE_CALLER"); }
-            if (tc && *tc && caller0 && caller0->owner && strstr(caller0->owner->name, tc))
-                fprintf(stderr, DEX_TAG "inner %s.%s -> %s.%s%s\n", caller0->owner->name, caller0->name,
-                        m->owner ? m->owner->name : "?", m->name, m->sig);
-        }
-        if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace))) {
-            /* The caller is what makes a trace actionable: the method that
-             * ran matters less than the frame that decided to run it. */
-            const DexMethod *caller = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
-            if (caller)
-                fprintf(stderr, DEX_TAG "call %s.%s%s (from %s.%s)\n", m->owner ? m->owner->name : "?",
-                        m->name, m->sig, caller->owner ? caller->owner->name : "?", caller->name);
-            else
-                fprintf(stderr, DEX_TAG "call %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
-        }
-    }
-    if (m->ins > m->registers || m->registers > 4096) {
-        throwNew(env, "java/lang/VerifyError", "register count");
-        g_depth--;
-        return -1;
-    }
-    ensureInit(env, m->owner);
-    if (excCheck(env)) {
-        g_depth--;
-        return -1;
-    }
-    /* Spare cells keep every 8-bit/nibble register operand, and the second
-     * word of a wide one, inside the allocation even in a malformed DEX; the
-     * 16-bit forms are checked below. */
-    r = (uint64_t *)calloc((size_t)m->registers + 512, sizeof *r);
-    if (!r) {
-        throwNew(env, "java/lang/OutOfMemoryError", "registers");
-        g_depth--;
-        return -1;
-    }
-    /* Objects this method creates are released when it returns; the return
-     * value is promoted into the caller's frame. */
-    lf = localFramePush(env);
-    f.m = m;
-    f.r = r;
-    f.pc = 0;
-    paramStart = (int)m->registers - (int)m->ins;
-    p = paramStart;
-    if (!m->isStatic && p >= 0 && p < m->registers) r[p++] = (uint64_t)(uintptr_t)self;
-    for (i = 0; args && i < m->nargs && p < m->registers; i++) {
-        char t = m->args[i];
-        if (t == 'J' || t == 'D') {
-            uint64_t w = (t == 'J') ? (uint64_t)args[i].j : f64bits(args[i].d);
-            if (p + 1 < m->registers) wideSet(r, p, w);
-            p += 2;
-        } else {
-            switch (t) {
-                case 'Z': r[p++] = args[i].z; break;
-                case 'B': r[p++] = (uint8_t)args[i].b; break;
-                case 'C': r[p++] = args[i].c; break;
-                case 'S': r[p++] = (uint16_t)args[i].s; break;
-                case 'I': r[p++] = (uint32_t)args[i].i; break;
-                case 'F': r[p++] = f32bits(args[i].f); break;
-                default: r[p++] = (uint64_t)(uintptr_t)args[i].l; break;
-            }
-        }
-    }
-    cu = (const uint16_t *)(m->code + 16);
-    while (f.pc < m->insnsSize) {
-        uint32_t u0 = cu[f.pc];
+        uint32_t u0 = cu[f->pc];
         uint8_t op = (uint8_t)(u0 & 0xff);
         uint32_t A = (u0 >> 8) & 0xf, B = u0 >> 12;
         uint32_t idx = 0;
-        uint32_t pc0 = f.pc;
+        uint32_t pc0 = f->pc;
         g_execOps++;
-#define NEXT(n) (f.pc = pc0 + (n))
-#define R(i) (f.r[(i)])
-#define I32(i) ((uint32_t)f.r[(i)])
-#define OBJ(i) ((void *)(uintptr_t)f.r[(i)])
-#define WIDE(i) wideGet(f.r, (i))
-#define SETW(i, x) wideSet(f.r, (i), (uint64_t)(x))
+#define NEXT(n) (f->pc = pc0 + (n))
+#define R(i) (f->r[(i)])
+#define I32(i) ((uint32_t)f->r[(i)])
+#define OBJ(i) ((void *)(uintptr_t)f->r[(i)])
+#define WIDE(i) wideGet(f->r, (i))
+#define SETW(i, x) wideSet(f->r, (i), (uint64_t)(x))
         switch (op) {
             case 0x00: /* nop */
                 NEXT(1);
@@ -2663,24 +2527,24 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 break;
             case 0x04: /* move-wide: read both halves before writing (the pairs can overlap) */
             {
-                uint64_t w = wideGet(f.r, B);
-                wideSet(f.r, A, w);
+                uint64_t w = wideGet(f->r, B);
+                wideSet(f->r, A, w);
                 NEXT(1);
                 break;
             }
             case 0x05: {
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1];
                 if (b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                uint64_t w = wideGet(f.r, (int)b);
-                wideSet(f.r, (int)a, w);
+                uint64_t w = wideGet(f->r, (int)b);
+                wideSet(f->r, (int)a, w);
                 NEXT(2);
                 break;
             }
             case 0x06: {
                 uint32_t a = cu[pc0 + 1], b = cu[pc0 + 2];
                 if (a + 1 >= m->registers || b + 1 >= m->registers) { badRegister(env, m, op, pc0); goto bad_register; }
-                uint64_t w = wideGet(f.r, (int)b);
-                wideSet(f.r, (int)a, w);
+                uint64_t w = wideGet(f->r, (int)b);
+                wideSet(f->r, (int)a, w);
                 NEXT(3);
                 break;
             }
@@ -2699,23 +2563,23 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 NEXT(3);
                 break;
             case 0x0a: /* move-result */
-                R(u0 >> 8) = (uint32_t)f.result.i;
-                f.hasResult = 0;
+                R(u0 >> 8) = (uint32_t)f->result.i;
+                f->hasResult = 0;
                 NEXT(1);
                 break;
             case 0x0b: /* move-result-wide */
-                SETW(u0 >> 8, f.result.j);
-                f.hasResult = 0;
+                SETW(u0 >> 8, f->result.j);
+                f->hasResult = 0;
                 NEXT(1);
                 break;
             case 0x0c: /* move-result-object */
-                R(u0 >> 8) = (uint64_t)(uintptr_t)f.result.l;
-                f.hasResult = 0;
+                R(u0 >> 8) = (uint64_t)(uintptr_t)f->result.l;
+                f->hasResult = 0;
                 NEXT(1);
                 break;
             case 0x0d: /* move-exception */
-                R(u0 >> 8) = (uint64_t)(uintptr_t)f.exception;
-                f.exception = NULL;
+                R(u0 >> 8) = (uint64_t)(uintptr_t)f->exception;
+                f->exception = NULL;
                 NEXT(1);
                 break;
             case 0x0e: /* return-void */
@@ -2982,11 +2846,11 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     int rr = (op == 0x24) ? regs[wide ? 2 * k : k] : first + (wide ? 2 * k : k);
                     char et = d[1];
                     if (et == 'L' || et == '[') arrayPut(env, arr, k, R(rr));
-                    else if (wide) arrayPut(env, arr, k, wideGet(f.r, rr));
+                    else if (wide) arrayPut(env, arr, k, wideGet(f->r, rr));
                     else arrayPut(env, arr, k, (uint32_t)R(rr));
                 }
-                f.result.l = arr;
-                f.hasResult = 1;
+                f->result.l = arr;
+                f->hasResult = 1;
                 NEXT(3);
                 break;
             }
@@ -3077,17 +2941,17 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             }
             case 0x28: { /* goto */
                 int32_t off = (int8_t)(u0 >> 8);
-                f.pc = pc0 + off;
+                f->pc = pc0 + off;
                 break;
             }
             case 0x29: { /* goto/16 */
                 int32_t off = (int16_t)cu[pc0 + 1];
-                f.pc = pc0 + off;
+                f->pc = pc0 + off;
                 break;
             }
             case 0x2a: { /* goto/32 */
                 int32_t off = (int32_t)((uint32_t)cu[pc0 + 1] | ((uint32_t)cu[pc0 + 2] << 16));
-                f.pc = pc0 + off;
+                f->pc = pc0 + off;
                 break;
             }
             case 0x2b: /* packed-switch */
@@ -3139,7 +3003,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                         }
                     }
                 }
-                f.pc = target == (uint32_t)-1 ? pc0 + 3 : (uint32_t)((int32_t)pc0 + (int32_t)target);
+                f->pc = target == (uint32_t)-1 ? pc0 + 3 : (uint32_t)((int32_t)pc0 + (int32_t)target);
                 break;
             }
             case 0x2d: { /* cmpl-float */
@@ -3155,19 +3019,19 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 break;
             }
             case 0x2f: { /* cmpl-double */
-                double x = f64(wideGet(f.r, cu[pc0 + 1] & 0xff)), y = f64(wideGet(f.r, cu[pc0 + 1] >> 8));
+                double x = f64(wideGet(f->r, cu[pc0 + 1] & 0xff)), y = f64(wideGet(f->r, cu[pc0 + 1] >> 8));
                 R(u0 >> 8) = (uint32_t)(isnan(x) || isnan(y) ? -1 : (x < y ? -1 : (x > y ? 1 : 0)));
                 NEXT(2);
                 break;
             }
             case 0x30: { /* cmpg-double */
-                double x = f64(wideGet(f.r, cu[pc0 + 1] & 0xff)), y = f64(wideGet(f.r, cu[pc0 + 1] >> 8));
+                double x = f64(wideGet(f->r, cu[pc0 + 1] & 0xff)), y = f64(wideGet(f->r, cu[pc0 + 1] >> 8));
                 R(u0 >> 8) = (uint32_t)(isnan(x) || isnan(y) ? 1 : (x < y ? -1 : (x > y ? 1 : 0)));
                 NEXT(2);
                 break;
             }
             case 0x31: { /* cmp-long */
-                int64_t x = (int64_t)wideGet(f.r, cu[pc0 + 1] & 0xff), y = (int64_t)wideGet(f.r, cu[pc0 + 1] >> 8);
+                int64_t x = (int64_t)wideGet(f->r, cu[pc0 + 1] & 0xff), y = (int64_t)wideGet(f->r, cu[pc0 + 1] >> 8);
                 R(u0 >> 8) = (uint32_t)(x < y ? -1 : (x > y ? 1 : 0));
                 NEXT(2);
                 break;
@@ -3187,7 +3051,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 4: take = x > y; break;
                     case 5: take = x <= y; break;
                 }
-                f.pc = take ? (uint32_t)((int32_t)pc0 + off) : pc0 + 2;
+                f->pc = take ? (uint32_t)((int32_t)pc0 + off) : pc0 + 2;
                 break;
             }
             case 0x38: case 0x39: case 0x3a: case 0x3b: case 0x3c: case 0x3d: { /* if-eqz .. if-lez */
@@ -3204,7 +3068,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                     case 4: take = x > 0; break;
                     case 5: take = x <= 0; break;
                 }
-                f.pc = take ? (uint32_t)((int32_t)pc0 + off) : pc0 + 2;
+                f->pc = take ? (uint32_t)((int32_t)pc0 + off) : pc0 + 2;
                 break;
             }
             case 0x44: case 0x45: case 0x46: case 0x47: case 0x48: case 0x49: case 0x4a: { /* aget* */
@@ -3224,7 +3088,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0x4b: case 0x4c: case 0x4d: case 0x4e: case 0x4f: case 0x50: case 0x51: { /* aput* */
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1] & 0xff, c = cu[pc0 + 1] >> 8;
                 uint64_t v;
-                if (op == 0x4c) v = wideGet(f.r, a);
+                if (op == 0x4c) v = wideGet(f->r, a);
                 else v = R(a);
                 if (arrayPut(env, OBJ(b), (int32_t)I32(c), v) != 0) {
                     if (handlePending(&f, env) < 0) goto done;
@@ -3292,7 +3156,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 fd = &m->file->fields[fidx];
                 memset(&v, 0, sizeof v);
                 switch (op) {
-                    case 0x5a: v.j = (int64_t)wideGet(f.r, a); break;
+                    case 0x5a: v.j = (int64_t)wideGet(f->r, a); break;
                     case 0x5b: v.l = OBJ(a); break;
                     case 0x5c: v.z = (uint8_t)R(a); break;
                     case 0x5d: v.b = (int8_t)R(a); break;
@@ -3347,7 +3211,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
                 }
                 memset(&v, 0, sizeof v);
                 switch (op) {
-                    case 0x68: v.j = (int64_t)wideGet(f.r, a); break;
+                    case 0x68: v.j = (int64_t)wideGet(f->r, a); break;
                     case 0x69: v.l = OBJ(a); break;
                     case 0x6a: v.z = (uint8_t)R(a); break;
                     case 0x6b: v.b = (int8_t)R(a); break;
@@ -3534,7 +3398,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0xa3:
             case 0xa4: case 0xa5: { /* long binop */
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1] & 0xff, c = cu[pc0 + 1] >> 8;
-                int64_t x = (int64_t)wideGet(f.r, b), y = (int64_t)wideGet(f.r, c);
+                int64_t x = (int64_t)wideGet(f->r, b), y = (int64_t)wideGet(f->r, c);
                 switch (op) {
                     case 0x9b: SETW(a, (uint64_t)(x + y)); break;
                     case 0x9c: SETW(a, (uint64_t)(x - y)); break;
@@ -3581,7 +3445,7 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
             }
             case 0xab: case 0xac: case 0xad: case 0xae: case 0xaf: { /* double binop */
                 uint32_t a = u0 >> 8, b = cu[pc0 + 1] & 0xff, c = cu[pc0 + 1] >> 8;
-                double x = f64(wideGet(f.r, b)), y = f64(wideGet(f.r, c));
+                double x = f64(wideGet(f->r, b)), y = f64(wideGet(f->r, c));
                 switch (op) {
                     case 0xab: SETW(a, f64bits(x + y)); break;
                     case 0xac: SETW(a, f64bits(x - y)); break;
@@ -3739,6 +3603,168 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
 bad_register:
     rc = -1;
 done:
+    return rc;
+}
+static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
+    Frame f;
+
+    const uint16_t *cu;
+    uint64_t *r;
+    void *lf = NULL;
+    int rc = -1;
+    int paramStart, p, i;
+    memset(out, 0, sizeof *out);
+    memset(&f, 0, sizeof f);
+    if (!m) return -1;
+    if (!m->code) {
+        fprintf(stderr, DEX_TAG "no bytecode for %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
+        throwNew(env, "java/lang/AbstractMethodError", m->name);
+        return -1;
+    }
+    /* Guard against a method re-entering itself while attachBaseContext is on
+     * the call stack (WhatsApp's attachBaseContext -> getFilesDir -> helper ->
+     * getFilesDir spins forever). Refuse to re-enter a method that is already
+     * on the stack when an attachBaseContext frame is present. */
+    {
+        int k, hasAttach = 0;
+        for (k = 0; k < g_depth; k++) {
+            if (g_stackName[k] && g_stackName[k]->name &&
+                strcmp(g_stackName[k]->name, "attachBaseContext") == 0)
+                hasAttach = 1;
+        }
+        if (hasAttach) {
+            for (k = 0; k < g_depth; k++) {
+                if (g_stackName[k] == m) {
+                    /* WhatsApp's attachBaseContext recurses through getFilesDir
+                     * and a helper. Throwing aborted the whole Application
+                     * init; instead, break the cycle by returning null/0 so
+                     * initialisation can continue. */
+                    fprintf(stderr, DEX_TAG "re-entrant call during attachBaseContext: %s.%s, returning default\n",
+                            m->owner ? m->owner->name : "?", m->name);
+                    if (out) memset(out, 0, sizeof *out);
+                    return 0;
+                }
+            }
+        }
+    }
+    if (g_depth >= DEX_MAX_DEPTH) {
+        /* Name the outer frames: the 16-entry call ring holds only the deepest
+         * calls, and whether a run is 200 sequential property chains or one
+         * chain that re-enters itself is the difference between "nesting is
+         * deep" and "this method recurses forever". */
+        char where[1400];
+        int k, shown = 0;
+        where[0] = '\0';
+        for (k = 0; k < g_depth && shown < 24; k++) {
+            size_t len = strlen(where);
+            if (len + 60 >= sizeof where) break;
+            snprintf(where + len, sizeof where - len, " %s.%s",
+                     g_stackName[k] && g_stackName[k]->owner ? g_stackName[k]->owner->name : "?",
+                     g_stackName[k] ? g_stackName[k]->name : "?");
+            shown++;
+        }
+        fprintf(stderr, DEX_TAG "bytecode recursion at depth %d, outermost frames:%s\n", g_depth, where);
+        throwNew(env, "java/lang/StackOverflowError", "bytecode recursion");
+        return -1;
+    }
+    if (getenv("ANDROIDPAK_THREAD_DEBUG") && m->owner && m->owner->name && m->name &&
+        (strstr(m->name, "applyChanges") || strstr(m->name, "recordModificationsOf") ||
+         strstr(m->name, "drainPendingModifications") || strstr(m->name, "sendApplyNotifications")))
+        fprintf(stderr, "[thr] %lu d=%d %s.%s\n", (unsigned long)pthread_self(), g_depth,
+                m->owner->name, m->name);
+    g_depth++;
+    g_stackName[g_depth - 1] = m;
+    g_execCalls++;
+    /* ANDROIDPAK_TRACE=<substring>: every interpreted method whose class or name
+     * contains it, in call order — the one log that shows the order a real APK's
+     * start-up takes instead of only the stack at the stop. */
+    {
+        static const char *trace;
+        static int traceTried;
+        if (!traceTried) {
+            traceTried = 1;
+            trace = getenv("ANDROIDPAK_TRACE");
+        }
+        {
+            static const char *tc;
+            static int tcTried;
+            const DexMethod *caller0 = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
+            if (!tcTried) { tcTried = 1; tc = getenv("ANDROIDPAK_TRACE_CALLER"); }
+            if (tc && *tc && caller0 && caller0->owner && strstr(caller0->owner->name, tc))
+                fprintf(stderr, DEX_TAG "inner %s.%s -> %s.%s%s\n", caller0->owner->name, caller0->name,
+                        m->owner ? m->owner->name : "?", m->name, m->sig);
+        }
+        if (trace && *trace && ((m->owner && strstr(m->owner->name, trace)) || strstr(m->name, trace))) {
+            /* The caller is what makes a trace actionable: the method that
+             * ran matters less than the frame that decided to run it. */
+            const DexMethod *caller = g_depth > 1 ? g_stackName[g_depth - 2] : NULL;
+            if (caller)
+                fprintf(stderr, DEX_TAG "call %s.%s%s (from %s.%s)\n", m->owner ? m->owner->name : "?",
+                        m->name, m->sig, caller->owner ? caller->owner->name : "?", caller->name);
+            else
+                fprintf(stderr, DEX_TAG "call %s.%s%s\n", m->owner ? m->owner->name : "?", m->name, m->sig);
+        }
+    }
+    if (m->ins > m->registers || m->registers > 4096) {
+        throwNew(env, "java/lang/VerifyError", "register count");
+        g_depth--;
+        return -1;
+    }
+    ensureInit(env, m->owner);
+    if (excCheck(env)) {
+        g_depth--;
+        return -1;
+    }
+    /* Spare cells keep every 8-bit/nibble register operand, and the second
+     * word of a wide one, inside the allocation even in a malformed DEX; the
+     * 16-bit forms are checked below. */
+    r = (uint64_t *)calloc((size_t)m->registers + 512, sizeof *r);
+    if (!r) {
+        throwNew(env, "java/lang/OutOfMemoryError", "registers");
+        g_depth--;
+        return -1;
+    }
+    /* Objects this method creates are released when it returns; the return
+     * value is promoted into the caller's frame. */
+    lf = localFramePush(env);
+    f.m = m;
+    f.r = r;
+    f.pc = 0;
+    paramStart = (int)m->registers - (int)m->ins;
+    p = paramStart;
+    if (!m->isStatic && p >= 0 && p < m->registers) r[p++] = (uint64_t)(uintptr_t)self;
+    for (i = 0; args && i < m->nargs && p < m->registers; i++) {
+        char t = m->args[i];
+        if (t == 'J' || t == 'D') {
+            uint64_t w = (t == 'J') ? (uint64_t)args[i].j : f64bits(args[i].d);
+            if (p + 1 < m->registers) wideSet(r, p, w);
+            p += 2;
+        } else {
+            switch (t) {
+                case 'Z': r[p++] = args[i].z; break;
+                case 'B': r[p++] = (uint8_t)args[i].b; break;
+                case 'C': r[p++] = args[i].c; break;
+                case 'S': r[p++] = (uint16_t)args[i].s; break;
+                case 'I': r[p++] = (uint32_t)args[i].i; break;
+                case 'F': r[p++] = f32bits(args[i].f); break;
+                default: r[p++] = (uint64_t)(uintptr_t)args[i].l; break;
+            }
+        }
+    }
+    cu = (const uint16_t *)(m->code + 16);
+    if (m->jitState == 0) dexJitCompile(m);
+    if (m->jitCode) {
+        JitCtx jctx;
+        jctx.env = env;
+        jctx.m = m;
+        jctx.f = &f;
+        jctx.out = out;
+        jctx.cu = cu;
+        rc = ((int (*)(JitCtx *))m->jitCode)(&jctx);
+        if (rc == 1) rc = execLoop(env, m, &f, out, cu, 0);
+    } else {
+        rc = execLoop(env, m, &f, out, cu, 0);
+    }
     /* ANDROIDPAK_DEX_TRACE_NAMES=<a,b,...>: the value each named method returned,
      * which is what a loop that never makes progress hides. */
     {
