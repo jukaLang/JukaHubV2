@@ -313,9 +313,19 @@ func gmetaShowEmulatorRow(game libraryGame) bool {
 	return true
 }
 
-// gmetaEmulatorLine is the emulator row's text: the emulator the game starts
-// in, with Automatic (best) when the game's own automatic choice is on.
-func gmetaEmulatorLine(game libraryGame, choices []emuEntry) string {
+// gmetaEmuInfo is what the page says and does for the game's emulator: the
+// launcher and the line under EMULATOR. It includes the global Ask setting
+// and failed-emulator skip, so the line matches what Play does.
+type gmetaEmuInfo struct {
+	launcher string
+	label    string
+}
+
+// gmetaEmulatorInfo resolves the game page's emulator with the same rules as
+// chooseGameLauncher: the game's Automatic (best) choice, its pin, the console
+// default, NextUI's pak, or the global Ask setting with the failed emulator
+// skipped. choices are already ordered best first (gameOrderedEmulatorChoices).
+func gmetaEmulatorInfo(game libraryGame, choices []emuEntry, recommended bool) gmetaEmuInfo {
 	opts := gameOptionsFor(game.Path)
 	nameOf := func(path string) string {
 		path = strings.TrimSpace(path)
@@ -340,38 +350,60 @@ func gmetaEmulatorLine(game libraryGame, choices []emuEntry) string {
 		}
 		return path
 	}
-	best := ""
-	if len(choices) > 0 {
-		best = strings.TrimSpace(choices[0].Name)
+	bestPrefix := "Automatic"
+	if recommended {
+		bestPrefix = "Automatic (best)"
+	}
+	if (dolphinRTStartsInRT(game) || dolphinRTOnly(game.System)) && (dolphinRTReady() || IsOnline()) {
+		if launcher := dolphinRTLauncherPath(); launcher != "" {
+			return gmetaEmuInfo{launcher: launcher, label: nameOf(launcher)}
+		}
 	}
 	if opts.AutoEmulator {
-		if launcher := resolveGameLauncherFor(game); launcher != "" {
-			return "Automatic (best) · " + nameOf(launcher)
+		if len(choices) > 0 {
+			idx := emuPickSkipFailed(opts, choices, 0)
+			launcher := choices[idx].Launch
+			prefix := bestPrefix
+			if idx != 0 {
+				prefix = "Automatic"
+			}
+			return gmetaEmuInfo{launcher: launcher, label: prefix + " · " + nameOf(launcher)}
 		}
-		if best != "" {
-			return "Automatic (best) · " + best
-		}
-		return "Automatic (best)"
+		return gmetaEmuInfo{label: bestPrefix}
 	}
 	if pinned := gameLauncherPinned(opts); pinned != "" {
-		return nameOf(pinned)
+		return gmetaEmuInfo{launcher: pinned, label: nameOf(pinned)}
 	}
 	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
-		return nameOf(configured) + " (console setting)"
+		return gmetaEmuInfo{launcher: configured, label: nameOf(configured) + " (console setting)"}
 	}
 	if pak := nextuiPakFor(game.Path); pak != "" {
-		return "Automatic · " + nameOf(pak)
+		return gmetaEmuInfo{launcher: pak, label: "Automatic · " + nameOf(pak)}
 	}
-	if last := strings.TrimSpace(opts.LastEmulator); gameLauncherStillUsable(last) {
-		return "Automatic · " + nameOf(last)
+	if len(choices) == 0 {
+		if launcher := resolveGameLauncherFor(game); launcher != "" {
+			return gmetaEmuInfo{launcher: launcher, label: nameOf(launcher)}
+		}
+		return gmetaEmuInfo{label: "No emulator found"}
 	}
-	if best != "" {
-		return "Automatic (best) · " + best
+	idx := 0
+	if len(choices) > 1 {
+		if i := emuPickLastIndex(opts, choices); i >= 0 {
+			idx = i
+		}
 	}
-	if launcher := resolveGameLauncherFor(game); launcher != "" {
-		return nameOf(launcher)
+	if len(choices) > 1 && emuPickAskModeNow() != emuAskNever {
+		idx = emuPickSkipFailed(opts, choices, idx)
+		launcher := choices[idx].Launch
+		return gmetaEmuInfo{launcher: launcher, label: "Ask when starting · " + nameOf(launcher)}
 	}
-	return "No emulator found"
+	idx = emuPickSkipFailed(opts, choices, idx)
+	launcher := choices[idx].Launch
+	prefix := "Automatic"
+	if idx == 0 && recommended {
+		prefix = "Automatic (best)"
+	}
+	return gmetaEmuInfo{launcher: launcher, label: prefix + " · " + nameOf(launcher)}
 }
 
 // gmetaRefreshEmulator reads the emulators that fit and the emulator the game
@@ -384,8 +416,9 @@ func gmetaRefreshEmulator(reloadStates bool) {
 	old := gmetaUI.emuLauncher
 	choices, recommended := gameOrderedEmulatorChoices(gmetaUI.game)
 	gmetaUI.emuChoices, gmetaUI.emuRecommended = choices, recommended
-	gmetaUI.emuLauncher = resolveGameLauncherFor(gmetaUI.game)
-	gmetaUI.emuLabel = gmetaEmulatorLine(gmetaUI.game, choices)
+	info := gmetaEmulatorInfo(gmetaUI.game, choices, recommended)
+	gmetaUI.emuLauncher = info.launcher
+	gmetaUI.emuLabel = info.label
 	if reloadStates && gmetaUI.open && old != gmetaUI.emuLauncher {
 		gmetaReload()
 	}
@@ -419,17 +452,17 @@ func gmetaCycleEmulator(delta int) bool {
 	opts := gameOptionsFor(gmetaUI.game.Path)
 	idx := 0
 	if !opts.AutoEmulator {
+		target := gmetaEmulatorInfo(gmetaUI.game, gmetaUI.emuChoices, gmetaUI.emuRecommended).launcher
 		if pinned := gameLauncherPinned(opts); pinned != "" {
-			clean := filepath.Clean(pinned)
-			idx = -1
+			target = pinned
+		}
+		if target != "" {
+			clean := filepath.Clean(target)
 			for i, e := range gmetaUI.emuChoices {
 				if strings.EqualFold(filepath.Clean(e.Launch), clean) {
 					idx = 1 + i
 					break
 				}
-			}
-			if idx < 0 {
-				idx = 0
 			}
 		}
 	}
