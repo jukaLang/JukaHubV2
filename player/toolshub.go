@@ -476,8 +476,9 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 		tiles = append(tiles, pmodeHubTile())
 	}
 	// Local play sits beside it: players joining with their own pads, and
-	// pass and play (hotseat_ui.go).
-	tiles = append(tiles, hotseatToolsTile())
+	// pass and play (hotseat_ui.go). Multiplayer Play is the network room
+	// browser (multiplayer_play_ui.go).
+	tiles = append(tiles, hotseatToolsTile(), multiplayerPlayToolsTile())
 	// Your other JukaHubs: who is playing what on this Wi-Fi, and saves kept
 	// the same across devices (peer.go, nearby.go, ssync.go).
 	tiles = append(tiles, nearbyHubTile(), ssyncHubTile())
@@ -811,6 +812,8 @@ func toolsHubActivate(config *Config, idx int) {
 		pmodeOpenScreen(config)
 	case "localplay":
 		hotseatOpen(config)
+	case "multiplayerplay":
+		multiplayerPlayOpen(config)
 	case "nearby":
 		nearbyOpenScreen(config)
 	case "ssync":

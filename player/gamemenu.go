@@ -115,6 +115,8 @@ func gmItems(config *Config) []gmItem {
 		// RetroArch's own menu, PPSSPP's pause menu, or the stock quick menu.
 		items = append(items, gmNativeMenu)
 	}
+	// Join another player's room from the menu (gamemenu_join.go).
+	items = append(items, gmJoin)
 	if _, _, ok := musicGameMenuState(); ok {
 		// Music from JukaHub plays (or was paused for the game): its row comes
 		// right under Resume.
@@ -332,6 +334,8 @@ func gmLabel(it gmItem) (string, string) {
 		return "Custom music", "Play your own track over the game"
 	case gmVideo:
 		return gmVideoMenuLabel()
+	case gmJoin:
+		return gmJoinLabel()
 	}
 	return "Resume game", ""
 }
@@ -394,6 +398,10 @@ func gmPress(config *Config, b gaButton) {
 	gmCacheInvalidate()
 	if gmPick.open {
 		gmPickPress(b)
+		return
+	}
+	if gmJoinActive() {
+		gmJoinPress(config, b) // Multiplayer Play join panel (gamemenu_join.go)
 		return
 	}
 	if gmCheatsActive() {
@@ -589,6 +597,8 @@ func gmPress(config *Config, b gaButton) {
 			}
 		case gmVideo:
 			gmVideoPickOpen(config)
+		case gmJoin:
+			gmJoinOpen(config)
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmOverlay:
@@ -749,6 +759,10 @@ func gmController(button uint8) (gaButton, bool) {
 func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	if gmPick.open {
 		gmPickDraw(renderer, fonts)
+		return
+	}
+	if gmJoinActive() {
+		gmJoinDraw(renderer, config, fonts)
 		return
 	}
 	if gmCheatsActive() {

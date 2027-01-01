@@ -416,6 +416,8 @@ func toolsSearchWords(id string) string {
 		return "party mode game show quiz guess phones"
 	case "localplay":
 		return "local play multiplayer hotseat pass and play co-op couch players"
+	case "multiplayerplay":
+		return "multiplayer play netplay room rooms join game controller controllers launch host friends online lan wifi"
 	case "nearby":
 		return "nearby other jukahubs devices lan friends"
 	case "ssync":
