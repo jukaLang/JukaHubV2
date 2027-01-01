@@ -260,7 +260,7 @@ func inmapPaused(config *Config) bool {
 		return true
 	}
 	switch inmapCurrentScene(config) {
-	case inmapProfilesScene, hotseatScene, stickCalScene:
+	case inmapProfilesScene, hotseatScene, multiplayerPlayScene, stickCalScene:
 		return true
 	}
 	return false

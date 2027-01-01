@@ -54,6 +54,7 @@ type gmEntry struct {
 // Quit to JukaHub are left out on purpose: they always show.
 var gmEntries = []gmEntry{
 	{gmNativeMenu, "nativemenu", "Stock / emulator menu", "Open the stock quick menu, RetroArch's menu or PPSSPP's pause menu"},
+	{gmJoin, "join", "Multiplayer Play", "Join a room and pick which controller you play"},
 	{gmMusic, "music", "Music", "Play, pause and skip JukaHub's music while it plays"},
 	{gmVideo, "video", "Video overlay", "Select a video to play in the bottom-right corner"},
 	{gmStopwatch, "stopwatch", "Stopwatch / Timer", "A running stopwatch or countdown"},
