@@ -7374,6 +7374,93 @@ make selectable text and keyboard input work for text fields.
   show/hide, touch cursor/drag selection, TextWatchers/`Editable`, selectable
   TextView and the clipboard. No handheld run.
 
+## Round eighty-three: Character categories and code points (2027-01-01)
+
+Mission: close the next F-Droid app gap from the KISS logs, where
+`Character.getType(int)` was the missing member that kept the launcher from
+finishing its startup.
+
+* **`src/jnibase.c`.** `java.lang.Character` now has `getType(int)` and
+  `getType(char)` with Java's Unicode general-category constants: ASCII and
+  Latin-1 are classified exactly (letters, digits, separators, punctuation,
+  symbols, controls, surrogates), the usual category ranges cover CJK, Hangul,
+  combining marks, format characters, private use and common punctuation, and
+  the remaining BMP code points fall back to the runtime's own letter/digit
+  test. Invalid code points answer `UNASSIGNED` (0), as Java does.
+* **Constants and helpers.** All 30 category constants plus `MIN_RADIX`,
+  `MAX_RADIX`, `MIN_CODE_POINT`, `MAX_CODE_POINT`, `MIN_VALUE`, `MAX_VALUE`,
+  `SIZE` and `BYTES` are registered as static fields and initialized at startup
+  (`defineCharacterConstants`). New methods: `isValidCodePoint`,
+  `isBmpCodePoint`, `isSupplementaryCodePoint`, the `(I)` overloads of
+  `isLetter`, `isDigit`, `isLetterOrDigit`, `isAlphabetic`, `isWhitespace`,
+  `isSpaceChar`, `isUpperCase`, `isLowerCase`, `toUpperCase`, `toLowerCase`,
+  `highSurrogate`, `lowSurrogate`, `toCodePoint`, `toChars(int, char[], int)`,
+  `forDigit`, `reverseBytes`, `toString(int)`, `isJavaIdentifierStart` and
+  `isJavaIdentifierPart`.
+* **Checks.** `tests/smoke/jniservices_test.c` section 17p adds 24 checks for
+  the category table, the static constants, the code-point range predicates,
+  surrogate round-trip, `toString(int)`, case conversion, `forDigit`,
+  `reverseBytes` and the identifier tests. All 24 pass. The Windows host build
+  reports the same 9 unrelated pre-existing failures before and after the
+  change (CertificateFactory, staged AssetFileDescriptor, DeflaterOutputStream
+  and `Proxy$Type.ordinal`, which need the Linux host fixtures), with PASS lines
+  rising from 671 to 695. No real KISS APK run and no handheld run: no APK is
+  present in this tree and the Java-tier host loader is Linux-only.
+
+## Round eighty-four: SmartTube controller focus and TV key navigation (2027-01-01)
+
+Mission: make a TV app such as SmartTube usable with the handheld's controller.
+Its Browse screen is a Leanback card grid and has no touch input.
+
+* **D-pad focus traversal in `src/jnibase.c`.** The framework `ViewGroup` key
+  dispatch did not route keys to a focused child, so the content root saw a
+  key and Leanback's focused cards never did. `View.dispatchKeyEvent` now hands
+  the key to the focused descendant first, as Android does. When no view
+  handles a D-pad key, the window finds the nearest focusable view in that
+  direction (cross-axis distance is weighted so a card row stays on its row)
+  and focuses it. A focused clickable view is clicked by DPAD_CENTER, ENTER or
+  a gamepad A press, with one press making one click.
+* **Focus state and drawing.** `hasFocus()` now walks up the focused view's
+  ancestors (a grid reports focus when a card is focused), `isFocusable()`
+  answers the real state, `setSelected`/`isSelected` keep their value, and a
+  newly created view state starts enabled as its comment already said. A
+  focused non-text view draws a blue focus ring, so the controller's position
+  is visible when the app draws no highlight of its own.
+* **Checks.** `tests/smoke/jniservices_test.c` section 17q adds 13 checks: a
+  card row plus a lower card, focus movement in all four D-pad directions,
+  `hasFocus()` on the root and row, the ring pixels, clicking the focused card
+  with gamepad A and Enter, focus following to the lower card, and
+  `setSelected`/`isSelected` round-trips. All 13 pass; the Windows host
+  `jniservices_test` reports 708 PASS lines (was 695) with the same 9 unrelated
+  pre-existing failures. No SmartTube APK run and no handheld run: the Java-tier
+  host loader is Linux-only and this tree has no SmartTube APK.
+* **Still open for SmartTube.** Video playback still has no decoder
+  (`MediaCodecList` answers an empty list and `MediaCodec` has no
+  implementation), the WebView bridge cannot run SmartTube's sign-in
+  JavaScript, and its J2V8 PoToken solver needs a `node` helper that the
+  handheld does not provide. This round improves browsing the grid, not video
+  playback.
+
+## Round eighty-five: AndroidRT JIT lookahead memory limits (2027-01-01)
+
+Mission: keep the JIT from filling a 1 GB handheld with executable pages.
+
+* **Compiled code size cap.** `src/dexvm.c` now tracks the total bytes of
+  executable code handed out by `dexJitCompile`. Lookahead stops compiling
+  callees once that total reaches 4 MiB (`JIT_CODE_BUDGET`), in addition to the
+  existing 1024-method and 24-per-method limits. Methods still compile on
+  their first call; only lookahead is capped. `ANDROIDRT_JIT_CODE_BUDGET` sets
+  a different byte ceiling.
+* **Low-memory cutoff.** Lookahead is off when the host has less than 256 MiB
+  of `MemAvailable` in `/proc/meminfo`, checked on each lookahead start.
+  `ANDROIDRT_JIT_LOW_MEM=1` forces that state for tests. The JIT report line
+  now includes the current KiB of compiled code.
+* **Checks.** `gcc -fsyntax-only src/dexvm.c` is clean. A temporary 60-method
+  direct-call APK on the Windows host gives 24 lookahead compiles normally,
+  0 with `ANDROIDRT_JIT_LOW_MEM=1`, and 1/7/13 with
+  `ANDROIDRT_JIT_CODE_BUDGET` set to 4096/6000/8192 bytes. The `/proc/meminfo`
+  reader itself was not run on Linux, and no handheld run was made.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

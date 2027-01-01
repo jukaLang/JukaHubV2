@@ -346,8 +346,10 @@ func homePowerIcon(icon string) string {
 }
 
 // homePowerPillSize is the pill's natural size: the glyph, a gap and the label
-// between Home's pill padding, never wider than the slot the layout (or a
-// config tile) gives it.
+// between Home's pill padding. The slot the layout (or a config tile) gives it
+// is its minimum, not its ceiling: a translated label longer than English
+// ("Beenden") grows the pill instead of being cut to "Been…", up to the room
+// the footer band has at its left end.
 func (h *HomeLayout) homePowerPillSize(fonts HomeFonts, item HomeItem) (int32, int32) {
 	slot := item.Rect
 	if fonts.Small == nil || slot.W <= 0 || slot.H <= 0 {
@@ -359,7 +361,11 @@ func (h *HomeLayout) homePowerPillSize(fonts HomeFonts, item HomeItem) (int32, i
 	if lw == 0 {
 		w = slot.H // a glyph-only round button
 	}
-	return min32(w, slot.W), slot.H
+	maxW := slot.W + scaleX(96, h.Width)
+	if room := h.Width - slot.X - scaleX(24, h.Width); room > slot.W && maxW > room {
+		maxW = room
+	}
+	return min32(w, maxW), slot.H
 }
 
 // sizePowerPill fits the power button's rect to the pill drawn in it, so a tap,

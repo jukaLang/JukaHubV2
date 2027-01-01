@@ -1014,6 +1014,22 @@ func webItemVisible(b webBlock) bool {
 // layoutBlocksFlat lays a run of blocks out as ordinary stacked content. It is
 // the fallback for a flex row that cannot fit side-by-side columns on a small
 // screen: a 20px column of wrapped text is worse than losing the row.
+// layoutFlexItemBlocks lays one flex item out inside the track width the
+// row already resolved for it. The item root's own width constraints were
+// spent there: applying a width percentage again against the track narrowed
+// Wikipedia's 73% search field to 73% of 73%.
+func (l *webLayouter) layoutFlexItemBlocks(blocks []webBlock, padX, contentW int32) {
+	if len(blocks) == 0 {
+		l.layoutBlocksFlat(blocks, padX, contentW)
+		return
+	}
+	flat := make([]webBlock, len(blocks))
+	copy(flat, blocks)
+	flat[0].Style.Width, flat[0].Style.WidthPct = 0, 0
+	flat[0].Style.MaxWidth, flat[0].Style.MaxWidthPct = 0, 0
+	l.layoutBlocksFlat(flat, padX, contentW)
+}
+
 func (l *webLayouter) layoutBlocksFlat(blocks []webBlock, padX, contentW int32) {
 	oldSkip := l.constraintSkip
 	if len(blocks) > 0 && l.doc != nil {
@@ -1025,6 +1041,7 @@ func (l *webLayouter) layoutBlocksFlat(blocks []webBlock, padX, contentW int32) 
 		if depth > l.constraintSkip {
 			l.constraintSkip = depth
 		}
+		webFlexDebugLog("LFLAT group=%d item=%d depth=%d itemDepth=%d skip=%d boxes=%d", group, item, l.doc.FlexBoxDepth[group], l.doc.FlexItemBoxDepth[group][item], l.constraintSkip, len(blocks[0].Boxes))
 	}
 	defer func() { l.constraintSkip = oldSkip }()
 	flat := make([]webBlock, len(blocks))
@@ -3836,6 +3853,24 @@ func (l *webLayouter) layoutColumnBand(blocks []webBlock, spec webColumnSpec, pa
 		// rather than leaving the tail of the list outside the band.
 		target += target/4 + l.rowH
 	}
+	// Raising the target to fit the tail can pack every block into fewer
+	// columns than the container's width allows (Wikipedia's 38-language list
+	// came out four columns wide beside a five-column list). Tighten the
+	// target again to the smallest one that still fits all blocks in the
+	// allowed columns, so the band balances across every column.
+	if len(ends) > 0 && ends[len(ends)-1] >= len(blocks) && len(ends) < count && len(blocks) > 0 {
+		lo, hi := int32(1), target
+		best := ends
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if e := webColumnSplit(heights, count, mid); len(e) > 0 && e[len(e)-1] >= len(blocks) {
+				hi, best = mid, e
+			} else {
+				lo = mid + 1
+			}
+		}
+		ends = best
+	}
 
 	baseRow := int32(len(l.layout.Rows))
 	maxRows := int32(0)
@@ -3919,6 +3954,47 @@ func webColumnRule(st webStyle, scale float64) (int32, int, sdl.Color, bool) {
 	return w, style, color, true
 }
 
+// declaredInlineWidth is the widest sized inline-block box an item's runs
+// declare (display:inline-block with width or min-width): a button whose
+// label is shorter than its box still claims that box from the row, as it
+// does on a line (webInlineBoxWidth). 0 when no run declares a size.
+func (l *webLayouter) declaredInlineWidth(blocks []webBlock, avail int32) int32 {
+	if l == nil || l.baseSize <= 0 {
+		return 0
+	}
+	widest := int32(0)
+	for bi := range blocks {
+		runs := blocks[bi].Runs
+		for ri := 0; ri < len(runs); ri++ {
+			r := &runs[ri]
+			if r.Style.Control != nil || !r.Style.DisplayInlineBlock {
+				continue
+			}
+			if r.Style.Width <= 0 && r.Style.WidthPct <= 0 && r.Style.MinWidth <= 0 && r.Style.MinWidthPct <= 0 {
+				continue
+			}
+			outer, _, span := l.inlineBlockSpan(runs[ri:], 16)
+			if span <= 0 {
+				continue
+			}
+			w, borderBox := webInlineBoxWidth(&r.Style, l.baseSize, float64(avail), outer)
+			if w <= 0 {
+				continue
+			}
+			if !borderBox {
+				chrome := math.Max(r.Style.PadLeft, 0) + math.Max(r.Style.PadRight, 0) +
+					webInlineBorderSide(&r.Style, 0) + webInlineBorderSide(&r.Style, 1)
+				w += int32(math.Round(chrome * l.baseSize / 16))
+			}
+			if w > widest {
+				widest = w
+			}
+			ri += span - 1
+		}
+	}
+	return widest
+}
+
 // layoutFlexRow lays one container's items out side by side: widths from
 // width/flex-basis, the rest shared by flex-grow, then justify-content places
 // the resulting columns.
@@ -3944,11 +4020,20 @@ func (l *webLayouter) flexInFixedHeightBox(first webBlock) bool {
 // layoutFlexRowItems is layoutFlexRow with the single-item special case made
 // explicit. A one-item flex container fills its measure, but a one-item line
 // produced by flex-wrap must keep that item's basis and min-content floor.
+var webFlexDebugf func(format string, args ...any)
+
+func webFlexDebugLog(format string, args ...any) {
+	if webFlexDebugf != nil {
+		webFlexDebugf(format, args...)
+	}
+}
+
 func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32, singleFull bool, cardCap int32) {
 	if len(items) == 0 {
 		return
 	}
 	grouped := webGroupFlexItems(items)
+	webFlexDebugLog("LFLEX items=%d grouped=%d cw=%d px=%d single=%v fg=%d r0=%d", len(items), len(grouped), contentW, padX, singleFull, items[0].FlexGroup, len(items[0].Runs))
 	if len(grouped) == 0 {
 		return
 	}
@@ -4194,6 +4279,9 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 				w = max(minCol, 110)
 			}
 		}
+		if decl := l.declaredInlineWidth(item.blocks, avail); decl > w {
+			w = decl
+		}
 		if w > 0 || b.FlexGrow > 0 || b.FlexBasis >= 0 || b.BasisPct > 0 {
 			if floor := minWidths[i]; floor > w {
 				w = floor
@@ -4206,6 +4294,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		}
 		auto = append(auto, i)
 	}
+	webFlexDebugLog("LWID widths=%v min=%v auto=%d avail=%d", widths, minWidths, len(auto), avail)
 	// Items with no width, basis or grow of their own are as wide as their
 	// content (flex-basis: auto), and justify-content places the room left
 	// over: a header's logo at one end and its menu at the other, a centred
@@ -4609,7 +4698,12 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 		subLayouter.primeItemContainerWidths(item.blocks, widths[i])
-		subLayouter.layoutBlocksFlat(item.blocks, 0, widths[i])
+		subLayouter.layoutFlexItemBlocks(item.blocks, 0, widths[i])
+		nr := 0
+		for _, r := range sub.Rows {
+			nr += len(r.Runs)
+		}
+		webFlexDebugLog("LCELL %d w=%d cx=%d rows=%d runs=%d skip=%d", i, widths[i], cellX[i], len(sub.Rows), nr, l.constraintSkip)
 		l.absorbContainerRows(subLayouter.containerRows)
 		if id := containerIDs[i]; id != 0 && l.baseSize > 0 {
 			if size := l.containerSizes[id]; size.Height <= 0 {
@@ -4713,6 +4807,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		// images: a card's gradient/background image, an embedded video and a
 		// positioned badge all live beside the rows and used to disappear when
 		// the card was a flex or grid item.
+		webFlexDebugLog("LMERGE %d baseRow=%d drop=%d lineH=%d", i, baseRow, drop, lineH)
 		l.mergeFlexSubLayoutShift(cell.sub, cellX[i], baseRow+drop/l.rowH, drop%l.rowH)
 	}
 	if tableRow && n > 0 && grouped[0].blocks[0].Style.CellLastRow {

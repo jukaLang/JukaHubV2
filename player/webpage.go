@@ -19788,6 +19788,10 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	for i := 0; i < len(blocks); i++ {
 		block := blocks[i]
 		curBlock = &blocks[i]
+		dbgBtn := len(block.Runs) == 1 && block.Runs[0].Style.Width == 56
+		if dbgBtn {
+			webFlexDebugLog("LBTN i=%d n=%d fg=%d fi=%d cw=%d padX=%d rows=%d boxes=%v floatBlocks=%d rule=%v spacer=%v img=%v raw=%q invis=%v hide=%v", i, len(blocks), block.FlexGroup, block.FlexItem, contentW, padX, len(layout.Rows), block.Boxes, len(block.FloatBlocks), block.Rule, block.Spacer, block.Image, block.Runs[0].Text, block.Runs[0].Style.Invisible, block.Runs[0].Style.HideText)
+		}
 		if len(layout.Rows) >= webMaxRows {
 			break
 		}
@@ -19939,6 +19943,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// A run of blocks tagged with one flex group is that container's
 		// items. In a row they become side-by-side columns; in a column they
 		// are ordinary blocks separated by the container's gap.
+		if block.FlexGroup != 0 {
+			webFlexDebugLog("LBLK %d fg=%d fi=%d dir=%d runs=%d layer=%d n=%d", i, block.FlexGroup, block.FlexItem, block.FlexDir, len(block.Runs), block.Layer, len(blocks))
+		}
 		if block.FlexGroup != 0 && block.FlexDir == webFlexRow {
 			j := i
 			for j < len(blocks) && blocks[j].FlexGroup == block.FlexGroup && blocks[j].FlexDir == webFlexRow {
@@ -19996,7 +20003,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				// a block formatting context does (webpage_floats.go).
 				groupPadX, rowW = besideFloats(groupPadX, rowW, 0)
 			}
+			rowBefore := len(layout.Rows)
 			l.layoutFlexRow(blocks[i:j], groupPadX, rowW)
+			webFlexDebugLog("LROW i=%d j=%d gpx=%d rowW=%d rowsBefore=%d rowsAfter=%d", i, j, groupPadX, rowW, rowBefore, len(layout.Rows))
 			l.recordContainerRows(block, blockStart, int32(len(layout.Rows)))
 			previousMarginBot = 0
 			// No group-wide relative shift: this block is the first item's,
@@ -20423,6 +20432,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			lineRight = lineStart + avail
 		}
 		fitLine()
+		if dbgBtn {
+			webFlexDebugLog("LBTN2 cw=%d bl=%d br=%d blockW=%d avail=%d lineStart=%d lineRight=%d padX=%d", contentW, bLeft, bRight, blockW, avail, lineStart, lineRight, padX)
+		}
 		x := lineStart + firstLineIndent
 		// line-clamp: once clampLines lines are set, clampRow is the last one
 		// kept. Every later line is dropped, and the first one dropped puts
@@ -20654,6 +20666,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if run.Style.Control != nil && !run.Style.HideText {
 				runText = run.Style.Control.Display()
 			}
+			if dbgBtn {
+				webFlexDebugLog("LBTRUN runIdx=%d text=%q runText=%q clip=%v cut=%v font=%v fpx=%v", runIdx, run.Text, runText, lineClipped, clampCut, fontAtStyle(run.Style) != nil, run.Style.FontPx)
+			}
 			// The edges of the inline boxes the run opens and closes take room
 			// before its first word and after its last, and a run inside a
 			// padded badge, button or <code> paints that box's chip
@@ -20826,8 +20841,14 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					if continuation[wi] && len(line) > 0 {
 						flushLine(false)
 					}
+					if dbgBtn {
+						webFlexDebugLog("LBTWORD wi=%d word=%q nwords=%d wrap=%v", wi, word, len(words), wrap)
+					}
 					font := fontAtStyle(run.Style)
 					if font == nil {
+						if dbgBtn {
+							webFlexDebugLog("LBTFONT nil")
+						}
 						continue
 					}
 					if !transformedPart[wi] {
@@ -20915,6 +20936,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						}
 					}
 					text := l.sanitizedWord(font, word)
+					if dbgBtn {
+						webFlexDebugLog("LBTSAN text=%q", text)
+					}
 					if text == "" {
 						continue
 					}
@@ -21316,6 +21340,9 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 		}
 		flushLine(true)
+		if dbgBtn {
+			webFlexDebugLog("LBTAFTER rows=%d", len(layout.Rows))
+		}
 
 		endGrid := int32(len(layout.Rows))
 		// A table cell whose only text was a no-break space is one empty line

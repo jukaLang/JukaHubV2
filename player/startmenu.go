@@ -71,6 +71,10 @@ func startMenuHeadHeight(config *Config) int32 {
 
 var startMenuLayout struct {
 	title, subtitle, firstRow, footer sdl.Rect
+	// card is the menu card's drawn rect: the rail widens with a translated
+	// group name and the card grows with it, so a click on the wider card
+	// still counts as inside it.
+	card sdl.Rect
 }
 
 // startMenuEntry is a single item in a group: a scene to open or an action.
@@ -653,6 +657,25 @@ func startMenuGroupRoom(rowW int32) int32 {
 	return overlayTextRoom(rowW, 44, 8, 0)
 }
 
+// startMenuRailWidth is the group rail's width for the interface language: the
+// default 158 px, widened to the room the longest translated group name needs
+// (the glyph column, the 8 px margin and 8 px of slack) so "Bildschirme" or
+// "Инструменты" are not ellipsized. The card grows with the rail by the same
+// amount, so the list keeps its own width. Pure.
+func startMenuRailWidth(font *ttf.Font, groups []startMenuGroup) int32 {
+	w := startMenuGroupW
+	if font == nil {
+		return w
+	}
+	for _, g := range groups {
+		lw, _ := measureText(font, g.name)
+		if need := int32(lw) + 44 + 8 + 8; need > w {
+			w = need
+		}
+	}
+	return w
+}
+
 func startMenuOrigin() (int32, int32) {
 	menuW, menuH := startMenuSize()
 	x := tb.startRect.X
@@ -761,11 +784,31 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 
 	startMenuHeadNow = startMenuHeadHeight(config)
 	menuW, menuH := startMenuSize()
-	menuX, menuY := startMenuOrigin()
 	group, groups := startMenuCurrentGroup(config)
 	if len(groups) == 0 {
 		return
 	}
+	// The rail fits the current language's widest group name, and the card
+	// grows with it so the list keeps its width (up to the screen's edges).
+	railW := startMenuRailWidth(font, groups)
+	if extra := railW - startMenuGroupW; extra > 0 {
+		if maxExtra := screenWidth - 24 - menuW; extra > maxExtra {
+			extra = maxExtra
+		}
+		if extra < 0 {
+			extra = 0
+		}
+		menuW += extra
+		railW = startMenuGroupW + extra
+	}
+	menuX, menuY := startMenuOrigin()
+	if menuX+menuW > screenWidth-12 {
+		menuX = screenWidth - 12 - menuW
+	}
+	if menuX < 12 {
+		menuX = 12
+	}
+	startMenuLayout.card = sdl.Rect{X: menuX, Y: menuY, W: menuW, H: menuH}
 	items := group.items
 	startMenuClampScroll(len(items))
 	narrateStartMenu(group, items) // spoken navigation (narrate_hooks.go)
@@ -807,15 +850,16 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 
 		// ── Group rail ──────────────────────────────────────────────────
 		railX := menuX + 10
-		railW := startMenuGroupW
+		railDrawW := railW
 		// A narrow window keeps both panes usable instead of letting the rail
 		// eat the list; the handheld canvas is wide enough to never hit this.
-		if room := menuW - 20; railW > room*2/5 {
-			railW = room * 2 / 5
+		if room := menuW - 20; railDrawW > room*2/5 {
+			railDrawW = room * 2 / 5
 		}
-		if railW < 84 {
-			railW = 84
+		if railDrawW < 84 {
+			railDrawW = 84
 		}
+		railW = railDrawW
 		startMenuGroupHits = startMenuGroupHits[:0]
 		groupRows := startMenuGroupRows()
 		for i := 0; i < len(groups) && i < groupRows; i++ {
@@ -855,7 +899,7 @@ func renderStartMenu(renderer *sdl.Renderer, config *Config) {
 
 		// ── Entries ─────────────────────────────────────────────────────
 		listX := dividerX + 13
-		listW := startMenuItemRowWidth(screenWidth)
+		listW := menuW - railW - 46
 		startMenuItemHits = startMenuItemHits[:0]
 		if len(items) == 0 {
 			if smallFont != nil {
@@ -950,9 +994,13 @@ func startMenuIsPointIn(x, y int32) bool {
 	if !tb.startOpen {
 		return false
 	}
-	menuW, menuH := startMenuSize()
-	menuX, menuY := startMenuOrigin()
-	return x >= menuX && x <= menuX+menuW && y >= menuY && y <= menuY+menuH
+	card := startMenuLayout.card
+	if card.W <= 0 || card.H <= 0 {
+		menuW, menuH := startMenuSize()
+		menuX, menuY := startMenuOrigin()
+		card = sdl.Rect{X: menuX, Y: menuY, W: menuW, H: menuH}
+	}
+	return x >= card.X && x <= card.X+card.W && y >= card.Y && y <= card.Y+card.H
 }
 
 // startMenuHandleClick selects a group or activates an entry.

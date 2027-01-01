@@ -49,6 +49,12 @@ var shotFX struct {
 	pathFont  *ttf.Font // a text-size change brings a new font: refit
 	pathLabel string
 	pathW     int32
+	// The file info line under the path (shotpreview_info.go), fitted once
+	// per saved path.
+	infoFor   string
+	infoFont  *ttf.Font
+	infoLabel string
+	infoW     int32
 
 	// Shared with the saving goroutines.
 	mu     sync.Mutex
@@ -267,10 +273,24 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 		}
 		pathLabel, pathW = shotFX.pathLabel, shotFX.pathW
 	}
+	// What the saved file says about itself: its size and when it was taken,
+	// read once per path (shotpreview_info.go).
+	infoLabel, infoW := "", int32(0)
+	if font != nil && path != "" {
+		if shotFX.infoFor != path || shotFX.infoFont != font {
+			shotFX.infoFor, shotFX.infoFont = path, font
+			shotFX.infoLabel, shotFX.infoW = "", 0
+			if size, mod, ok := shotFileInfo(path); ok {
+				shotFX.infoLabel = shotFileInfoLabel(config, size, mod)
+				shotFX.infoW, _ = measureText(font, shotFX.infoLabel)
+			}
+		}
+		infoLabel, infoW = shotFX.infoLabel, shotFX.infoW
+	}
 
-	// The card: the picture in a white frame, the caption, the path and a
-	// one-press "Mark up" button that opens the saved picture in Paint
-	// (only once the picture is saved).
+	// The card: the picture in a white frame, the caption, the path, the
+	// file's size and date, and a one-press "Mark up" button that opens the
+	// saved picture in Paint (only once the picture is saved).
 	tw, th := shotFX.texW, shotFX.texH
 	shotFX.markRect = sdl.Rect{}
 	markW, markH := int32(0), int32(0)
@@ -282,11 +302,14 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 		}
 		markH = lineH + 14
 	}
-	cardW := max(tw+2*shotThumbFrame, capW, pathW, markW) + 2*shotCardPad
+	cardW := max(tw+2*shotThumbFrame, capW, pathW, infoW, markW) + 2*shotCardPad
 	cardH := th + 2*shotThumbFrame + 2*shotCardPad
 	if lineH > 0 {
 		cardH += lineH + 6
 		if pathLabel != "" {
+			cardH += lineH + 2
+		}
+		if infoLabel != "" {
 			cardH += lineH + 2
 		}
 		if markH > 0 {
@@ -363,10 +386,18 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 			// Raw: a path is not a catalogue string to translate.
 			renderTextRaw(renderer, config, font, pathLabel, pc, x+(cardW-pathW)/2, capY+int32(font.Height())+2)
 		}
+		if infoLabel != "" {
+			ic := ColorTextSecondary()
+			ic.A = cardA
+			renderText(renderer, config, font, infoLabel, ic, x+(cardW-infoW)/2, capY+2*(int32(font.Height())+2))
+		}
 		if markH > 0 {
 			btnY := capY + lineH + 8
 			if pathLabel != "" {
 				btnY = capY + lineH + 2 + lineH + 8
+			}
+			if infoLabel != "" {
+				btnY += lineH + 2
 			}
 			mr := sdl.Rect{X: x + (cardW-markW)/2, Y: btnY, W: markW, H: markH}
 			acc := glassAccent()

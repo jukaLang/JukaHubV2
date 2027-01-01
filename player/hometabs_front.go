@@ -99,7 +99,7 @@ func homeTabsFrontItems(c *Config) []homeTabItem {
 	add(homeTabItem{
 		Key:   homeTabsSearchKey,
 		Title: "Search",
-		Sub:   "Apps, games, files and the web",
+		Sub:   "Apps, games, files, web",
 		Glyph: homeTabsGlyph("search"),
 		Badge: "Y",
 		Activate: func(c *Config) {
@@ -111,7 +111,7 @@ func homeTabsFrontItems(c *Config) []homeTabItem {
 	add(homeTabItem{
 		Key:   homeTabsPowerKey,
 		Title: "Power",
-		Sub:   "Sleep, restart or power off",
+		Sub:   "Sleep, restart, power off",
 		Glyph: homeTabsGlyph("power"),
 		Activate: func(c *Config) {
 			homePowerOpen()
@@ -208,21 +208,21 @@ func homeTabsTabShortcutItem(c *Config, id string) (homeTabItem, bool) {
 func homeTabsTabShortcutInfo(id string) (sub, glyph string) {
 	switch id {
 	case homeTabRecent:
-		return "Games and apps you used last", "continue"
+		return "Games you played last", "continue"
 	case homeTabMain:
-		return "All apps, settings and the hub", "apps"
+		return "All apps, settings and more", "apps"
 	case homeTabGames:
-		return "Consoles, games and remote play", "emulator"
+		return "Consoles and remote play", "emulator"
 	case homeTabEntertainment:
-		return "YouTube, music and podcasts", "tv"
+		return "YouTube, music, podcasts", "tv"
 	case homeTabSmartHome:
 		return "Lights, plugs and speakers", "smarthome"
 	case homeTabFavourites:
-		return "Games and apps you starred", "heart"
+		return "Starred games and apps", "heart"
 	case homeTabCollections:
-		return "Your own lists of games and apps", "folder"
+		return "Your game and app lists", "folder"
 	case homeTabTools:
-		return "Every screen and tool in one place", "tools"
+		return "Every screen and tool", "tools"
 	}
 	return "", "apps"
 }
