@@ -37,11 +37,12 @@ type jlandRuntime struct {
 	view     sdl.Rect
 	tile     int32
 
-	lastTick       uint64
-	lastSave       uint64
-	lastPlayerSync uint64
-	lastCloudSync  uint64
-	lastConnectTry uint64
+	lastTick          uint64
+	lastSave          uint64
+	lastPlayerSync    uint64
+	lastCloudSync     uint64
+	lastCloudPresence uint64
+	lastConnectTry    uint64
 	// dayPhase is the part of the day and night cycle last seen, so a
 	// change to sunrise or sundown can say so once.
 	dayPhase string
@@ -128,6 +129,7 @@ type jlandRuntime struct {
 	chipRoom    string
 	chipCode    string
 	chipPlayers int
+	chipShared  int
 	chipRect    sdl.Rect
 	chipText    string
 }
@@ -684,11 +686,13 @@ func jlandTickMain(config *Config, view sdl.Rect, paused bool) {
 	if g.dirty && now-rt.lastSave > 5000 {
 		jlandPersist(config)
 	}
+	cfg := config
+	if cfg == nil {
+		cfg = appConfig
+	}
+	jlandRealtimeTick(g, cfg, now)
+	jlandNetSmoothStep(dt)
 	if now-rt.lastPlayerSync > 2000 && jlandSupabaseEnabled.Load() {
-		cfg := config
-		if cfg == nil {
-			cfg = appConfig
-		}
 		jlandCloudSyncSelf(cfg, g)
 		rt.lastPlayerSync = now
 	}

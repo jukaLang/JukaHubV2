@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +33,11 @@ var jlandSupabaseEnabled atomic.Bool
 // jlandSupabaseTrying keeps one connect worker in flight at a time, so a
 // retry after a failed start does not stack up.
 var jlandSupabaseTrying atomic.Bool
+
+// jlandCloudChatRestBroken remembers that jukaland_chat is not there (the
+// live project answers PGRST205 for it), so chat does not post to a missing
+// table on every line; the live relay carries the conversation meanwhile.
+var jlandCloudChatRestBroken atomic.Bool
 
 // jlandSharedWorldSeed is the id the shared world is created under when the
 // community table has no world row yet. Everyone who connects lands here, so
@@ -89,6 +95,7 @@ func jlandSupabaseConnect() {
 			world = worlds[0]
 		}
 		jlandSupabaseEnabled.Store(true)
+		jlandCloudChatRestBroken.Store(false)
 		logInfo("jukaland", "supabase connected")
 		jlandSupabaseEnsureWorld(world.ID, world.W, world.H)
 		jlandCloudFlushPending()
@@ -103,6 +110,12 @@ func jlandSupabaseHeaders(req *http.Request) {
 }
 
 func jlandSupabasePost(path string, body any, prefer string) {
+	jlandSupabasePostStatus(path, body, prefer, nil)
+}
+
+// jlandSupabasePostStatus is jlandSupabasePost with a status hook: onStatus
+// sees the answer's status and reports whether it handled a 4xx quietly.
+func jlandSupabasePostStatus(path string, body any, prefer string, onStatus func(status int) bool) {
 	if !jlandSupabaseEnabled.Load() {
 		return
 	}
@@ -136,12 +149,17 @@ func jlandSupabasePost(path string, body any, prefer string) {
 			}
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
-			if resp.StatusCode >= 500 {
-				logWarn("jukaland", "supabase post %s status %d", path, resp.StatusCode)
+			status := resp.StatusCode
+			quiet := false
+			if onStatus != nil {
+				quiet = onStatus(status)
+			}
+			if status >= 500 {
+				logWarn("jukaland", "supabase post %s status %d", path, status)
 				continue
 			}
-			if resp.StatusCode >= 400 {
-				logWarn("jukaland", "supabase post %s status %d", path, resp.StatusCode)
+			if status >= 400 && !quiet {
+				logWarn("jukaland", "supabase post %s status %d", path, status)
 			}
 			return
 		}
@@ -187,6 +205,7 @@ func jlandSupabaseSaveTile(seed int64, x, y int, tile jlandTile) {
 		jlandCloudQueueTile(seed, x, y, tile)
 		return
 	}
+	jlandRealtimeSendEdit(seed, x, y, tile)
 	// The same on_conflict the world upsert needs: a tile saved twice is an
 	// update, not a conflict (JH-CW33PZ). updated_at goes with the row so a
 	// cell edited a second time reads as newer than the cursor other devices
@@ -314,6 +333,7 @@ const jlandCloudPresenceTTL = 12 * time.Second
 var jlandCloudRoster struct {
 	mu       sync.Mutex
 	seed     int64
+	ready    bool
 	fetching bool
 	players  []jlandNetPlayer
 	selfName string
@@ -331,6 +351,7 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 	jlandCloudRoster.mu.Lock()
 	if jlandCloudRoster.seed != seed {
 		jlandCloudRoster.seed = seed
+		jlandCloudRoster.ready = false
 		jlandCloudRoster.players = nil
 	}
 	if jlandCloudRoster.fetching {
@@ -418,32 +439,68 @@ func jlandSupabaseFetchPlayers(seed int64, self string, w, h int) {
 		jlandCloudRoster.mu.Lock()
 		if jlandCloudRoster.seed == seed {
 			jlandCloudRoster.players = out
+			jlandCloudRoster.ready = true
 		}
 		jlandCloudRoster.mu.Unlock()
 	}()
 }
 
-// jlandCloudPlayers is a copy of the community players still fresh in this
-// world.
 // jlandCloudPlayerScratch is the slice jlandCloudPlayers fills, reused so the
 // three read-per-frame callers do not allocate. Its contents are valid until
 // the next call; otherPlayers copies from it at once.
 var jlandCloudPlayerScratch []jlandNetPlayer
+var jlandCloudSeenScratch = make(map[string]bool, 16)
 
+// jlandCloudPlayers is a copy of the other players in this world: the live
+// channel's roster while its presence is up, and the REST table's fresh rows
+// as the fallback when the socket is still opening or reconnecting.
 func jlandCloudPlayers() []jlandNetPlayer {
-	jlandCloudRoster.mu.Lock()
-	defer jlandCloudRoster.mu.Unlock()
-	if len(jlandCloudRoster.players) == 0 {
-		return nil
-	}
 	now := time.Now().UnixMilli()
-	ttl := jlandCloudPresenceTTL.Milliseconds()
+	clear(jlandCloudSeenScratch)
+	seen := jlandCloudSeenScratch
 	out := jlandCloudPlayerScratch[:0]
-	for _, p := range jlandCloudRoster.players {
-		if p.Seen > 0 && now-p.Seen > ttl {
+	ownKey := ""
+	jlandRealtime.mu.Lock()
+	ownKey = jlandRealtime.key
+	rtReady := jlandRealtime.ready
+	for _, p := range jlandRealtime.roster {
+		if p.Key == "" || (ownKey != "" && p.Key == ownKey) {
 			continue
 		}
-		out = append(out, p)
+		key := strings.ToLower(p.Name)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, jlandNetPlayer{
+			ID:     "cloud:" + p.Name,
+			Name:   p.Name,
+			X:      p.X,
+			Y:      p.Y,
+			Facing: p.Facing,
+			Seen:   now,
+		})
+	}
+	jlandRealtime.mu.Unlock()
+	if !rtReady {
+		// The live roster is authoritative while it is up: a player who left
+		// the channel is gone at once, not kept alive by their last REST row.
+		// Without it, fall back to the REST table's fresh rows.
+		jlandCloudRoster.mu.Lock()
+		self := strings.ToLower(strings.TrimSpace(jlandCloudRoster.selfName))
+		ttl := jlandCloudPresenceTTL.Milliseconds()
+		for _, p := range jlandCloudRoster.players {
+			if p.Seen > 0 && now-p.Seen > ttl {
+				continue
+			}
+			key := strings.ToLower(p.Name)
+			if key == "" || key == self || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, p)
+		}
+		jlandCloudRoster.mu.Unlock()
 	}
 	jlandCloudPlayerScratch = out
 	return out
@@ -453,9 +510,13 @@ func jlandCloudPlayers() []jlandNetPlayer {
 // switching worlds never leaves a ghost from the old one behind. The shared
 // world's chat is read again when the world is opened again.
 func jlandCloudClear() {
+	jlandRealtimeStop()
 	jlandCloudRoster.mu.Lock()
+	jlandCloudRoster.seed = 0
+	jlandCloudRoster.ready = false
 	jlandCloudRoster.players = nil
 	jlandCloudRoster.mu.Unlock()
+	jlandCloudPresenceReset()
 	jlandCloudChatClear()
 }
 
@@ -487,7 +548,6 @@ func jlandCloudSyncSelf(config *Config, g *jlandGame) {
 	}
 	jlandSupabaseUpsertPlayer(g.Seed, name, g.P.X, g.P.Y, g.P.Facing)
 	jlandSupabaseFetchPlayers(g.Seed, name, g.World.W, g.World.H)
-	jlandCloudChatBubbleTick()
 	jlandCloudFetchChat(g.Seed)
 }
 
@@ -856,16 +916,20 @@ const (
 )
 
 // jlandCloudChatMsg is one message in the shared world's chat. A line this
-// device just sent has ID 0 until the poll replaces it with the stored copy.
+// device just sent, a line from the live channel, or a world notice has ID 0
+// until the poll replaces a stored copy with its real row.
 type jlandCloudChatMsg struct {
-	ID   int64
-	Name string
-	Text string
-	At   time.Time
+	ID      int64
+	Name    string
+	Text    string
+	At      time.Time
+	Notice  bool
+	Bubbled bool
 }
 
-// jlandCloudChat is the shared world's chat as last read from jukaland_chat.
-// A worker fills it; the main thread reads a copy.
+// jlandCloudChat is the shared world's chat as last read from jukaland_chat
+// and the live channel. A worker fills the REST side; the main thread reads a
+// copy and folds in what the live channel carried.
 var jlandCloudChat struct {
 	mu         sync.Mutex
 	world      int64
@@ -873,7 +937,17 @@ var jlandCloudChat struct {
 	cursor     int64
 	haveCursor bool
 	fetching   bool
-	bubbled    int64
+}
+
+// jlandCloudChatResetLocked clears the conversation when the world changes.
+func jlandCloudChatResetLocked(world int64) {
+	if jlandCloudChat.world == world {
+		return
+	}
+	jlandCloudChat.world = world
+	jlandCloudChat.lines = nil
+	jlandCloudChat.cursor = 0
+	jlandCloudChat.haveCursor = false
 }
 
 // jlandCloudWorldID is the id of the shared world this device is in, or 0.
@@ -893,7 +967,6 @@ func jlandCloudChatClear() {
 	jlandCloudChat.lines = nil
 	jlandCloudChat.cursor = 0
 	jlandCloudChat.haveCursor = false
-	jlandCloudChat.bubbled = 0
 	jlandCloudChat.mu.Unlock()
 }
 
@@ -926,13 +999,7 @@ func jlandCloudFetchChat(world int64) {
 		jlandCloudChat.mu.Unlock()
 		return
 	}
-	if jlandCloudChat.world != world {
-		jlandCloudChat.world = world
-		jlandCloudChat.lines = nil
-		jlandCloudChat.cursor = 0
-		jlandCloudChat.haveCursor = false
-		jlandCloudChat.bubbled = 0
-	}
+	jlandCloudChatResetLocked(world)
 	first := !jlandCloudChat.haveCursor
 	cursor := jlandCloudChat.cursor
 	jlandCloudChat.fetching = true
@@ -994,7 +1061,7 @@ func jlandCloudFetchChat(world int64) {
 					at = t
 				}
 			}
-			incoming = append(incoming, jlandCloudChatMsg{ID: r.ID, Name: name, Text: text, At: at})
+			incoming = append(incoming, jlandCloudChatMsg{ID: r.ID, Name: name, Text: text, At: at, Bubbled: first})
 		}
 		if first {
 			// The query came newest first; the feed reads oldest first.
@@ -1007,11 +1074,12 @@ func jlandCloudFetchChat(world int64) {
 			lines := jlandCloudChat.lines
 			for _, m := range incoming {
 				replaced := false
-				// A line this device just sent is already on screen; the
-				// stored copy takes its place instead of repeating it.
+				// A line this device sent or the live channel already showed
+				// is on screen; the stored copy takes its place instead of
+				// repeating it.
 				for i := len(lines) - 1; i >= 0 && i >= len(lines)-8; i-- {
 					p := lines[i]
-					if p.ID != 0 || p.Name != m.Name || p.Text != m.Text {
+					if p.Notice || p.ID != 0 || p.Name != m.Name || p.Text != m.Text {
 						continue
 					}
 					d := p.At.Sub(m.At)
@@ -1019,6 +1087,7 @@ func jlandCloudFetchChat(world int64) {
 						d = -d
 					}
 					if d < 20*time.Second {
+						m.Bubbled = p.Bubbled
 						lines[i] = m
 						replaced = true
 						break
@@ -1044,9 +1113,29 @@ func jlandCloudFetchChat(world int64) {
 	}()
 }
 
+// jlandCloudChatPost stores a chat line in jukaland_chat when the table is
+// there. The live project does not have that table yet (it answers 404), so a
+// 404 or 400 is remembered and later lines go only over the live channel
+// instead of posting to a missing table every time.
+func jlandCloudChatPost(body map[string]any) {
+	if jlandCloudChatRestBroken.Load() {
+		return
+	}
+	jlandSupabasePostStatus("/rest/v1/jukaland_chat", body, "return=minimal", func(status int) bool {
+		if status == http.StatusNotFound || status == http.StatusBadRequest {
+			if jlandCloudChatRestBroken.CompareAndSwap(false, true) {
+				logInfo("jukaland", "shared chat table is unavailable; chat uses the live relay")
+			}
+			return true
+		}
+		return false
+	})
+}
+
 // jlandCloudSay sends a line to the shared world's chat. The line shows at
-// once and the poll folds in the stored copy, so the sender never waits on the
-// network to see what they said. Main thread.
+// once and the live channel carries it to everyone else; the poll folds in a
+// stored copy when the table has one, so the sender never waits on the network
+// to see what they said. Main thread.
 func jlandCloudSay(text string) error {
 	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
 	if text == "" {
@@ -1061,24 +1150,98 @@ func jlandCloudSay(text string) error {
 		return errors.New("the shared world is not connected")
 	}
 	jlandCloudChat.mu.Lock()
-	if jlandCloudChat.world != world {
-		jlandCloudChat.world = world
-		jlandCloudChat.lines = nil
-		jlandCloudChat.cursor = 0
-		jlandCloudChat.haveCursor = false
-		jlandCloudChat.bubbled = 0
-	}
-	jlandCloudChat.lines = append(jlandCloudChat.lines, jlandCloudChatMsg{Name: name, Text: text, At: time.Now()})
+	jlandCloudChatResetLocked(world)
+	jlandCloudChat.lines = append(jlandCloudChat.lines, jlandCloudChatMsg{Name: name, Text: text, At: time.Now(), Bubbled: true})
 	if len(jlandCloudChat.lines) > jlandCloudChatMax {
 		jlandCloudChat.lines = append([]jlandCloudChatMsg(nil), jlandCloudChat.lines[len(jlandCloudChat.lines)-jlandCloudChatMax:]...)
 	}
 	jlandCloudChat.mu.Unlock()
-	jlandSupabasePost("/rest/v1/jukaland_chat", map[string]any{
+	jlandNetShowBubble("", name, text)
+	jlandRealtimeSendChat(name, text)
+	jlandCloudChatPost(map[string]any{
 		"world_id": world,
 		"name":     name,
 		"text":     text,
-	}, "return=minimal")
+	})
 	return nil
+}
+
+// jlandCloudAppendChat folds a line that arrived on the live channel into the
+// shared world's chat. Main thread.
+func jlandCloudAppendChat(name, text string) {
+	world := jlandCloudWorldID()
+	if world == 0 {
+		return
+	}
+	name = partyCleanLabel(strings.Join(strings.Fields(name), " "), jlandChatNameLimit)
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if name == "" || text == "" {
+		return
+	}
+	now := time.Now()
+	jlandCloudChat.mu.Lock()
+	jlandCloudChatResetLocked(world)
+	dup := false
+	// The REST poll may already have shown this line (with a stored row id);
+	// do not repeat it when the live copy arrives a moment later.
+	for i := len(jlandCloudChat.lines) - 1; i >= 0 && i >= len(jlandCloudChat.lines)-8; i-- {
+		p := jlandCloudChat.lines[i]
+		if p.Notice || p.ID == 0 || p.Name != name || p.Text != text {
+			continue
+		}
+		d := p.At.Sub(now)
+		if d < 0 {
+			d = -d
+		}
+		if d < 5*time.Second {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		jlandCloudChat.lines = append(jlandCloudChat.lines, jlandCloudChatMsg{Name: name, Text: text, At: now})
+		if len(jlandCloudChat.lines) > jlandCloudChatMax {
+			jlandCloudChat.lines = append([]jlandCloudChatMsg(nil), jlandCloudChat.lines[len(jlandCloudChat.lines)-jlandCloudChatMax:]...)
+		}
+	}
+	jlandCloudChat.mu.Unlock()
+}
+
+// jlandCloudNotice adds the world's own news (the player count on joining,
+// someone arriving or leaving) to the shared chat. Main thread.
+func jlandCloudNotice(text string) {
+	world := jlandCloudWorldID()
+	if world == 0 {
+		return
+	}
+	text = partyCleanLabel(strings.Join(strings.Fields(text), " "), jlandNetChatLimit)
+	if text == "" {
+		return
+	}
+	jlandCloudChat.mu.Lock()
+	jlandCloudChatResetLocked(world)
+	jlandCloudChat.lines = append(jlandCloudChat.lines, jlandCloudChatMsg{Name: "World", Text: text, At: time.Now(), Notice: true, Bubbled: true})
+	if len(jlandCloudChat.lines) > jlandCloudChatMax {
+		jlandCloudChat.lines = append([]jlandCloudChatMsg(nil), jlandCloudChat.lines[len(jlandCloudChat.lines)-jlandCloudChatMax:]...)
+	}
+	jlandCloudChat.mu.Unlock()
+}
+
+// jlandCloudChatHasOwnLine reports whether the shared chat already holds a
+// line from this device, so the chat log does not show the Discord copy too.
+func jlandCloudChatHasOwnLine(lines []jlandCloudChatMsg) bool {
+	own := strings.ToLower(strings.TrimSpace(jlandPresenceName(appConfig)))
+	sender := strings.ToLower(strings.TrimSpace(jlandChatSender()))
+	for _, m := range lines {
+		if m.Notice {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(m.Name))
+		if name != "" && (name == own || name == sender) {
+			return true
+		}
+	}
+	return false
 }
 
 // jlandCloudChatBubbleTick puts a bubble above each character who said
@@ -1090,19 +1253,163 @@ func jlandCloudChatBubbleTick() {
 	own := strings.ToLower(strings.TrimSpace(jlandPresenceName(appConfig)))
 	jlandCloudChat.mu.Lock()
 	var fresh []jlandCloudChatMsg
-	for _, m := range jlandCloudChat.lines {
-		if m.ID > jlandCloudChat.bubbled {
-			fresh = append(fresh, m)
-			if m.ID > jlandCloudChat.bubbled {
-				jlandCloudChat.bubbled = m.ID
-			}
+	for i := range jlandCloudChat.lines {
+		m := &jlandCloudChat.lines[i]
+		if m.Bubbled {
+			continue
 		}
+		m.Bubbled = true
+		if m.Notice {
+			continue
+		}
+		fresh = append(fresh, *m)
 	}
 	jlandCloudChat.mu.Unlock()
 	for _, m := range fresh {
-		if m.ID == 0 || (own != "" && strings.ToLower(m.Name) == own) {
+		if own != "" && strings.ToLower(m.Name) == own {
 			continue
 		}
 		jlandNetShowBubble("", m.Name, m.Text)
 	}
+}
+
+// ── Shared-world presence ─────────────────────────────────────────────────
+//
+// The live channel's roster says who is standing in the world right now. The
+// main thread compares it with the last roster to name arrivals and departures
+// in chat and, the first time, how many people are already there.
+
+var jlandCloudPresence struct {
+	world  int64
+	set    bool
+	rtSeen bool
+	who    map[string]string
+}
+
+func jlandCloudPresenceReset() {
+	jlandCloudPresence.world = 0
+	jlandCloudPresence.set = false
+	jlandCloudPresence.rtSeen = false
+	jlandCloudPresence.who = nil
+}
+
+func jlandCloudPresenceReady(world int64) bool {
+	if jlandRealtimeReadyFor(world) {
+		return true
+	}
+	jlandCloudRoster.mu.Lock()
+	defer jlandCloudRoster.mu.Unlock()
+	return jlandCloudRoster.seed == world && jlandCloudRoster.ready
+}
+
+func jlandCloudWhoKey(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// jlandCloudPresenceTick updates the shared world's player count and announces
+// anyone arriving or leaving in chat. It is silent until the roster is known,
+// and the first roster names the count rather than treating everyone already
+// there as having just arrived. Main thread.
+func jlandCloudPresenceTick() {
+	if !jlandCloudSharedActive() || jlandNet.active() {
+		return
+	}
+	world := jlandCloudWorldID()
+	if world == 0 || !jlandCloudPresenceReady(world) {
+		return
+	}
+	players := jlandCloudPlayers()
+	rtReady := jlandRealtimeReadyFor(world)
+	if !rtReady && (!jlandCloudPresence.set || jlandCloudPresence.world != world) && jlandRealtimePending(world) {
+		return
+	}
+	if rtReady && !jlandCloudPresence.rtSeen {
+		// The live channel's first roster is the authoritative one: fold it in
+		// without treating everyone already there as having just arrived, and
+		// name the count if the REST fallback had not done so yet (or had a
+		// different number).
+		jlandCloudPresence.rtSeen = true
+		who := make(map[string]string, len(players))
+		for _, p := range players {
+			if key := jlandCloudWhoKey(p.Name); key != "" {
+				who[key] = p.Name
+			}
+		}
+		prevSet := jlandCloudPresence.set && jlandCloudPresence.world == world
+		prevCount := len(jlandCloudPresence.who)
+		jlandCloudPresence.world, jlandCloudPresence.who, jlandCloudPresence.set = world, who, true
+		if !prevSet || prevCount != len(who) {
+			if count := jlandSessionCount(false, 1+len(who)); count != "" {
+				jlandCloudNotice(count)
+			}
+		}
+		return
+	}
+	if !jlandCloudPresence.set || jlandCloudPresence.world != world {
+		who := make(map[string]string, len(players))
+		for _, p := range players {
+			if key := jlandCloudWhoKey(p.Name); key != "" {
+				who[key] = p.Name
+			}
+		}
+		jlandCloudPresence.world, jlandCloudPresence.who, jlandCloudPresence.set = world, who, true
+		if count := jlandSessionCount(false, 1+len(who)); count != "" {
+			jlandCloudNotice(count)
+		}
+		return
+	}
+	cur := make(map[string]string, len(players))
+	var joined, left []string
+	for _, p := range players {
+		key := jlandCloudWhoKey(p.Name)
+		if key == "" {
+			continue
+		}
+		cur[key] = p.Name
+		if _, ok := jlandCloudPresence.who[key]; !ok {
+			joined = append(joined, p.Name)
+		}
+	}
+	for key, name := range jlandCloudPresence.who {
+		if _, ok := cur[key]; !ok {
+			left = append(left, name)
+		}
+	}
+	if len(joined) == 0 && len(left) == 0 {
+		return
+	}
+	jlandCloudPresence.who = cur
+	sort.Strings(joined)
+	sort.Strings(left)
+	for _, name := range joined {
+		jlandCloudNotice(name + " joined the world")
+		jlandPlaySfx(bootSfxJoin)
+	}
+	for _, name := range left {
+		jlandCloudNotice(name + " left the world")
+	}
+}
+
+// jlandCloudApplyRemoteEdit folds a block change that arrived on the live
+// channel into the world on screen. Main thread.
+func jlandCloudApplyRemoteEdit(g *jlandGame, ed jlandRealtimeEditEvent) {
+	if g == nil || g.World == nil {
+		return
+	}
+	world := jlandCloudWorldID()
+	if world == 0 || g.Seed != world {
+		return
+	}
+	if ed.X < 0 || ed.Y < 0 || ed.X >= g.World.W || ed.Y >= g.World.H {
+		return
+	}
+	t, ok := jlandCloudTile(ed.Tile)
+	if !ok {
+		return
+	}
+	if g.World.at(ed.X, ed.Y) == t {
+		return
+	}
+	g.World.set(ed.X, ed.Y, t)
+	g.dirty = true
 }

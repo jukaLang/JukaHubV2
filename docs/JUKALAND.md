@@ -169,15 +169,24 @@ silences them like everything else.
 When JukaHub can reach the community service, JukaLand opens the **shared
 world** — the oldest row of `jukaland_worlds` (seed `1` when the table is
 empty) — so every player lands in the same place and sees the same builds.
-Block changes are written to `jukaland_blocks` and folded in for everyone
-else every few seconds, and each player's position and facing are kept in
-`jukaland_players`, so other people in the world are drawn with their name
-above them even without hosting a session. The shared world also has one
-chat, in `jukaland_chat`: a line typed in the game reaches every player in the
-world, in the corner feed and in the chat box, and shows in a bubble above
-its speaker, without hosting or joining a session. A player whose device has gone
-quiet for twelve seconds drops out. The shared world's day and night follows
-the clock, so everyone sees the same dusk and weather.
+Everyone in it opens one live channel on Supabase Realtime, so players walk
+beside each other with their movement arriving as it happens (about twenty
+updates a second while moving, smoothed between frames), block changes show
+up at once, and other people are drawn with their name above them even
+without hosting a session. The top-right corner carries the shared world's
+count (`Shared world · 3 in the world`), and the chat names how many players
+are there when you join, then announces each player arriving or leaving.
+Each player's position and facing are also kept in `jukaland_players` and
+block changes in `jukaland_blocks`; those REST tables are polled as the
+fallback when the live channel cannot connect. The shared world also has one
+chat: a line typed in the game reaches every player in the world, in the
+corner feed and in the chat box, and shows in a bubble above its speaker,
+without hosting or joining a session. Chat lines are carried by the live
+channel and stored in `jukaland_chat` when that table exists (the live
+project does not have it yet, so chat is live-only there). A player whose
+device has gone quiet for twelve seconds drops out of the REST roster. The
+shared world's day and night follows the clock, so everyone sees the same
+dusk and weather.
 
 If the service cannot be reached, JukaLand keeps playing the world on this
 device as before and keeps trying in the background. Block edits made while the

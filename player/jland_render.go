@@ -1211,8 +1211,9 @@ func jlandDrawRemotePlayers(r *sdl.Renderer, g *jlandGame, vp jlandViewport) {
 	shoe := jlandRGB(36, 36, 44)
 	for _, p := range players {
 		shirt := jlandRemoteShirt(p.ID)
-		left := vp.worldX(p.X) - int32(math.Round(5.5*unit))
-		top := vp.worldY(p.Y) - int32(math.Round(27*unit))
+		dx, dy := jlandNet.smoothXY(p)
+		left := vp.worldX(dx) - int32(math.Round(5.5*unit))
+		top := vp.worldY(dy) - int32(math.Round(27*unit))
 		px := func(ax, ay, aw, ah float64, c sdl.Color) {
 			x := ax
 			if p.Facing < 0 {
@@ -1353,7 +1354,11 @@ func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlan
 	speakers := make([]speaker, 0, len(jlandNet.players)+1)
 	localName := strings.TrimSpace(jlandNet.name)
 	if localName == "" {
-		localName = chatDisplayName()
+		if jlandCloudSharedActive() {
+			localName = jlandPresenceName(config)
+		} else {
+			localName = chatDisplayName()
+		}
 	}
 	speakers = append(speakers, speaker{
 		member:  jlandNet.memberID,
@@ -1363,12 +1368,13 @@ func jlandDrawChatBubbles(r *sdl.Renderer, config *Config, g *jlandGame, vp jlan
 		top:     vp.worldY(g.P.Y+g.P.Lift) - int32(math.Round(27*unit)),
 	})
 	for _, p := range jlandNet.otherPlayers() {
+		dx, dy := jlandNet.smoothXY(p)
 		speakers = append(speakers, speaker{
 			member:  p.ID,
 			name:    jlandBubbleName(p.Name),
 			rawName: p.Name,
-			cx:      vp.worldX(p.X),
-			top:     vp.worldY(p.Y) - int32(math.Round(27*unit)),
+			cx:      vp.worldX(dx),
+			top:     vp.worldY(dy) - int32(math.Round(27*unit)),
 		})
 	}
 	used := make([]bool, len(jlandNet.bubbles))
@@ -2000,16 +2006,48 @@ func jlandSessionChipRoom(viewW int32) int32 {
 	return min(max(int32(120), viewW/2-12), max(0, viewW-40))
 }
 
-// jlandSessionChipRect is the session chip's box and the text it draws in a
-// view: right-aligned 12 px inside it and 12 px down from its top, with the
-// pill 20 px wider than the drawn text. No rect and no text while playing
-// alone (or with no font), so the HUD draws nothing rather than an empty
-// pill. One owner of the box, so the test can ask where the chip is.
+// jlandSharedChipText names the shared world and how many people are standing
+// in it, including this player. Empty when nobody is in it. Pure.
+func jlandSharedChipText(players int) string {
+	if players <= 0 {
+		return ""
+	}
+	return "Shared world · " + jlandSessionCount(false, players)
+}
+
+// jlandSharedWorldCount is how many players are in the shared world on screen,
+// this player included, or 0 when the shared world is not what is showing (a
+// session's chip owns the corner then, or this is an offline world).
+func jlandSharedWorldCount() int {
+	if jlandNet.active() || !jlandCloudSharedActive() {
+		return 0
+	}
+	g := jlandRT.game
+	if g == nil || g.World == nil {
+		return 0
+	}
+	world := jlandCloudWorldID()
+	if world == 0 || g.Seed != world {
+		return 0
+	}
+	return 1 + len(jlandCloudPlayers())
+}
+
+// jlandSessionChipRect is the chip's box and the text it draws in a view:
+// right-aligned 12 px inside it and 12 px down from its top, with the pill
+// 20 px wider than the drawn text. It names the session while one is up, the
+// shared world's player count while that world is on screen, and nothing
+// while playing alone offline (or with no font), so the HUD draws nothing
+// rather than an empty pill. One owner of the box, so the test can ask where
+// the chip is.
 func jlandSessionChipRect(font *ttf.Font, view sdl.Rect) (sdl.Rect, string) {
 	if font == nil || view.W <= 0 || view.H <= 0 {
 		return sdl.Rect{}, ""
 	}
 	text := jlandSessionChipText(jlandNet.hosting, jlandNet.client != nil, jlandNet.roomName, jlandNet.code, len(jlandNet.players))
+	if text == "" {
+		text = jlandSharedChipText(jlandSharedWorldCount())
+	}
 	if text == "" {
 		return sdl.Rect{}, ""
 	}
@@ -2116,16 +2154,19 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 	// The session chip, top right: while this device hosts or has joined it
 	// names the code friends can type or whose world this is, with how many
 	// people are in it, so whether the session is still up is never a guess.
+	// In the shared world online it names how many players are in the world.
 	// A long room name ellipsizes to the chip rather than off the world, and
 	// the ore chips below move down by its height so the two never share a
-	// line. The text and box are rebuilt only when the session, the view or
-	// the font changed — the same words every frame otherwise.
+	// line. The text and box are rebuilt only when the session, the shared
+	// world's count, the view or the font changed — the same words every frame
+	// otherwise.
 	chip, chipText := sdl.Rect{}, ""
 	if font := FontForRole(config, TypeLabel); font != nil {
+		shared := jlandSharedWorldCount()
 		changed := !rt.chipValid || rt.chipFont != font || rt.chipViewW != view.W ||
 			rt.chipHosting != jlandNet.hosting || rt.chipJoined != (jlandNet.client != nil) ||
 			rt.chipRoom != jlandNet.roomName || rt.chipCode != jlandNet.code ||
-			rt.chipPlayers != len(jlandNet.players)
+			rt.chipPlayers != len(jlandNet.players) || rt.chipShared != shared
 		if changed {
 			rt.chipRect, rt.chipText = jlandSessionChipRect(font, view)
 			rt.chipFont = font
@@ -2135,6 +2176,7 @@ func jlandDrawHUD(r *sdl.Renderer, config *Config, g *jlandGame, atlas *sdl.Text
 			rt.chipRoom = jlandNet.roomName
 			rt.chipCode = jlandNet.code
 			rt.chipPlayers = len(jlandNet.players)
+			rt.chipShared = shared
 			rt.chipValid = true
 		}
 		chip, chipText = rt.chipRect, rt.chipText

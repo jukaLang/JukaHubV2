@@ -15,6 +15,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -87,6 +88,12 @@ type jlandNetSession struct {
 	// a frame's three calls do not hand the GC three fresh slices. Callers
 	// read the answer at once and never hold it past the next call.
 	otherScratch []jlandNetPlayer
+
+	// smooth holds each other player's drawn position, eased toward where the
+	// network last said they were so a twenty-a-second update still walks
+	// smoothly at the screen's frame rate. Main thread.
+	smooth     map[string]jlandNetPlayer
+	smoothSeen map[string]bool
 }
 
 var jlandNet jlandNetSession
@@ -206,6 +213,60 @@ func (s *jlandNetSession) otherPlayers() []jlandNetPlayer {
 	return out
 }
 
+// jlandNetSmoothStep eases the drawn position of every other player toward
+// the position the network last reported. A jump of more than a few tiles
+// (a teleport, a respawn or a rejoin) snaps instead of sliding across the
+// world. Main thread, once a frame.
+func jlandNetSmoothStep(dt float64) {
+	if dt <= 0 {
+		return
+	}
+	if len(jlandNet.players) == 0 && !jlandCloudSharedActive() {
+		if len(jlandNet.smooth) > 0 {
+			jlandNet.smooth = nil
+		}
+		return
+	}
+	players := jlandNet.otherPlayers()
+	if len(players) == 0 {
+		jlandNet.smooth = nil
+		return
+	}
+	if jlandNet.smooth == nil {
+		jlandNet.smooth = make(map[string]jlandNetPlayer, len(players))
+	}
+	if jlandNet.smoothSeen == nil {
+		jlandNet.smoothSeen = make(map[string]bool, len(players))
+	}
+	clear(jlandNet.smoothSeen)
+	k := 1 - math.Exp(-dt*18)
+	for _, p := range players {
+		jlandNet.smoothSeen[p.ID] = true
+		cur, ok := jlandNet.smooth[p.ID]
+		if !ok || math.Abs(p.X-cur.X) > 6 || math.Abs(p.Y-cur.Y) > 6 {
+			cur = p
+		} else {
+			cur.X += (p.X - cur.X) * k
+			cur.Y += (p.Y - cur.Y) * k
+			cur.ID, cur.Name, cur.Facing = p.ID, p.Name, p.Facing
+		}
+		jlandNet.smooth[p.ID] = cur
+	}
+	for id := range jlandNet.smooth {
+		if !jlandNet.smoothSeen[id] {
+			delete(jlandNet.smooth, id)
+		}
+	}
+}
+
+// smoothXY is where a remote player is drawn right now.
+func (s *jlandNetSession) smoothXY(p jlandNetPlayer) (float64, float64) {
+	if cur, ok := s.smooth[p.ID]; ok {
+		return cur.X, cur.Y
+	}
+	return p.X, p.Y
+}
+
 // ── Starting and stopping ────────────────────────────────────────────────
 
 // jlandNetHost makes this device the world's host. The host's own world is the
@@ -291,11 +352,11 @@ func jlandNetHostWith(config *Config, relayOverride string) error {
 	jlandNet.err = ""
 	jlandNetSetDiscord(true)
 	jlandNet.players = room.Players()
-	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil
 	jlandNet.bubbles = nil
 	jlandNet.chatSeen = 0
 	jlandNet.lastChat = sdl.GetTicks64()
+	jlandNetNotePlayers(jlandNet.players)
 	// A new session always starts with the chat feed shown, even if it was
 	// hidden in an earlier one.
 	jlandUI.chatHidden = false
@@ -374,10 +435,10 @@ func jlandNetJoin(config *Config, invite string) error {
 	jlandNet.rev = reply.World.Rev
 	jlandNet.chatSeen = reply.State.NextChat - 1
 	jlandNet.players = reply.State.Players
-	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.chat = append([]jlandChatLine(nil), reply.State.Chat...)
 	jlandNet.pending = nil
 	jlandNet.bubbles = nil
+	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.err = ""
 	jlandNetSetDiscord(true)
 	jlandNet.lastChat = sdl.GetTicks64()
@@ -461,10 +522,10 @@ func jlandNetReconnect(config *Config) error {
 	jlandNet.rev = reply.World.Rev
 	jlandNet.chatSeen = reply.State.NextChat - 1
 	jlandNet.players = reply.State.Players
-	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.chat = append([]jlandChatLine(nil), reply.State.Chat...)
 	jlandNet.pending = nil
 	jlandNet.bubbles = nil
+	jlandNetNotePlayers(jlandNet.players)
 	jlandNet.err = ""
 	jlandNet.lastPoll = time.Time{}
 	jlandNet.lastFeed = time.Time{}
@@ -551,6 +612,7 @@ func jlandNetLeave() {
 	jlandNet.invite, jlandNet.hostAddr = "", ""
 	jlandNet.players, jlandNet.chat, jlandNet.feed, jlandNet.pending = nil, nil, nil, nil
 	jlandNet.bubbles = nil
+	jlandNet.smooth, jlandNet.smoothSeen = nil, nil
 	jlandCloudClear()
 	jlandNet.rev, jlandNet.chatSeen = 0, 0
 	jlandNet.who, jlandNet.whoSet = nil, false
@@ -1205,7 +1267,8 @@ func jlandChatSend(text string) error {
 		return jlandNetSay(text)
 	}
 	// In the shared world the line goes to everyone standing in it, through
-	// jukaland_chat. The community channel still gets its copy when that works.
+	// the live channel (and jukaland_chat when that table exists). The
+	// community channel still gets its copy when that works.
 	shared := false
 	if jlandCloudSharedActive() {
 		if err := jlandCloudSay(text); err == nil {
@@ -1249,7 +1312,7 @@ func jlandChatLogLines() []jlandChatLine {
 			}
 			// This device's own line is already in the shared world's chat;
 			// do not show it a second time under the channel's mark.
-			if m.Own && len(cloudLines) > 0 {
+			if m.Own && jlandCloudChatHasOwnLine(cloudLines) {
 				continue
 			}
 			text := partyCleanLabel(strings.Join(strings.Fields(m.Text), " "), jlandNetChatLimit)
@@ -1327,9 +1390,10 @@ func jlandNetSayLocal(name, text string) {
 // synthesized family as digging (so the interface-sounds switch, the volume and
 // Quiet Mode govern it) and a line in the feed; leaving is a quiet line and no
 // sound, because a friend closing the game is not something to cheer about.
-// The first list of a session is silent: the people already there did not just
-// arrive.
+// The first list of a session names how many people are already there instead
+// of announcing them: they did not just arrive.
 func jlandNetNotePlayers(list []jlandNetPlayer) {
+	first := !jlandNet.whoSet
 	who := make(map[string]string, len(list)+1)
 	joined := ""
 	for _, p := range list {
@@ -1357,6 +1421,11 @@ func jlandNetNotePlayers(list []jlandNetPlayer) {
 		}
 	}
 	jlandNet.who, jlandNet.whoSet = who, true
+	if first {
+		if count := jlandSessionCount(jlandNet.hosting, len(who)); count != "" {
+			jlandNetSayLocal("Session", count)
+		}
+	}
 	if joined != "" {
 		jlandPlaySfx(bootSfxJoin)
 		jlandNetSayLocal("Session", joined+" joined the world")
