@@ -119,6 +119,9 @@ func TestZZWikiProbe(t *testing.T) {
 			}
 		}
 	}
+	if os.Getenv("ZZ_DBG") != "" {
+		webFlexDebugf = func(f string, a ...any) { t.Logf(f, a...) }
+	}
 	variable := "zz_wiki_probe"
 	h.elem.Variable = variable
 	setBrowserDocument(variable, doc)
@@ -160,7 +163,7 @@ func TestZZWikiProbe(t *testing.T) {
 		t.Logf("BG %d id=%d rect=%+v", i, bg.BoxID, bg.Rect)
 	}
 	for i, f := range layout.Floats {
-		if i >= 20 {
+		if i >= 40 {
 			break
 		}
 		rootTxt := ""
@@ -178,7 +181,7 @@ func TestZZWikiProbe(t *testing.T) {
 	if os.Getenv("ZZ_DBG") != "" {
 		for i := 32; i < len(doc.Blocks) && i < 40; i++ {
 			b := doc.Blocks[i]
-			t.Logf("DBGBLK %d boxes=%v bullet=%q runs=%d float=%v pos=%d w=%.1f h=%.1f", i, b.Boxes, b.Bullet, len(b.Runs), b.Float, b.Style.Position, b.Style.Width, b.Style.Height)
+			t.Logf("DBGBLK %d boxes=%v bullet=%q runs=%d float=%v layer=%d fg=%d fi=%d fdir=%d w=%.1f h=%.1f", i, b.Boxes, b.Bullet, len(b.Runs), b.Float, b.Layer, b.FlexGroup, b.FlexItem, b.FlexDir, b.Style.Width, b.Style.Height)
 			for _, r := range b.Runs {
 				ctrlLabel := ""
 				if r.Style.Control != nil {
@@ -193,6 +196,9 @@ func TestZZWikiProbe(t *testing.T) {
 			for _, r := range row.Runs {
 				t.Logf("  R x=%d text=%q invis=%v chip=%v w=%d h=%d ctrl=%v field=%v", r.X, r.Text, r.Invisible, r.Chip != nil, r.BoxW, r.BoxH, r.Control != nil, r.Field != nil)
 			}
+		}
+		for gi, g := range webGroupFlexItems(doc.Blocks[34:39]) {
+			t.Logf("GROUP %d blocks=%d first=%q fi=%d fg=%d", gi, len(g.blocks), g.blocks[0].Runs[0].Text, g.blocks[0].FlexItem, g.blocks[0].FlexGroup)
 		}
 		for id := 24; id <= 29; id++ {
 			if info, ok := doc.Boxes[id]; ok {

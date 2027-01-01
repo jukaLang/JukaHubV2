@@ -65,7 +65,7 @@ func aiProviderRow() setRow {
 		ID: aiProviderRowID, Label: "AI provider", Kind: setKindChoice,
 		Detail: func(*Config) string {
 			p := aiProviderNow()
-			return p.Name + " answers Juka AI, voice answers and translation · its key is the row below"
+			return p.Name + " answers Juka AI, voice and translation · key below"
 		},
 		Options:    aiProviderRowOptions,
 		Current:    aiProviderIndex,
