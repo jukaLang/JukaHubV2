@@ -3382,26 +3382,41 @@ disc also answer a mouse or a tap, and the wheel scrolls.
 
 ## Watch Party
 
-Host on one handheld and join from the others on the same WiFi. The host runs a
-small HTTP room on port 8318 (or the next free port); the invite is the address
-plus a five-character code. Anyone in the room can queue a link or press
-play, pause and seek for everyone, and the panel shows presence, the shared
-queue and a watch-time leaderboard.
+Host on one handheld and join from the others on the same WiFi, or open the room
+to the internet. The host runs a small HTTP room on port 8318 (or the next free
+port); the invite is the address plus a five-character code. Anyone in the room
+can queue a link or press play, pause and seek for everyone, and the panel shows
+presence, the shared queue and a watch-time leaderboard.
 
 | Input | Action |
 |-------|--------|
 | F8, or Tools → Watch Party | Open / close the panel |
 | Up / Down | Move through the rows |
 | Enter / A | Host, join, play a queued item, copy the invite or leave |
+| Y | Paste a room invite (lobby), or turn the online link on/off on the invite card |
 | X / Delete | Remove the highlighted queue item |
 | B / Esc | Close the panel (the party keeps running) |
 
+**Host a room** offers **On this Wi-Fi** or **On the internet**. The online
+choice publishes the same room through a temporary no-account HTTPS tunnel
+(built-in localhost.run relay, Cloudflare Quick Tunnel or ssh relay), so friends
+anywhere can join with `https://<tunnel-name> <code>`. It can take up to a minute
+to open; the invite card and **Invite friends** sheet show the live state.
+Press **Y** on the invite card to switch the online link on or off. The link
+closes when the room closes or JukaHub exits; the room's code and member token
+still guard every request.
+
+**Send to chat** in the invite sheet posts the online invite to community Chat,
+where a friend presses **Join party** on the message. **Copy invite** and **Y**
+(paste an invite) also work from the clipboard, and **Join with a code** accepts
+a pasted online invite such as `https://abcd1234.app.lhr.life ABCD2`.
+
 **Join** opens the on-screen keyboard for an invite such as
-`192.168.1.5:8318 ABCD2`. **Add a link** queues any `http(s)` video URL,
-including YouTube links. **Save room to friends** keeps that invite, and saved
-friends appear as one-tap **Join** rows the next time the panel opens; **X**
-removes one. The list is stored in `partyfriends.json` next to the other app
-data (at most 12 entries).
+`192.168.1.5:8318 ABCD2` or an online invite. **Add a link** queues any
+`http(s)` video URL, including YouTube links. **Save room to friends** keeps
+that invite, and saved friends appear as one-tap **Join** rows the next time the
+panel opens; **X** removes one. The list is stored in `partyfriends.json` next
+to the other app data (at most 12 entries).
 
 **All-time & friend history** opens the durable view. It ranks everyone this
 device has watched with across every room, then lists each host with their

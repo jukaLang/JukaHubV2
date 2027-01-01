@@ -49,6 +49,7 @@ const (
 	filesLocDocuments
 	filesLocRecordings
 	filesLocScreenshots
+	filesLocRecent
 )
 
 // filesLocation is one row of the Locations list.
@@ -255,6 +256,15 @@ func filesBuildLocations(config *Config) []filesLocation {
 		seen[key] = true
 		loc.Path = abs
 		out = append(out, loc)
+	}
+
+	// Recently opened folders come first, so a deep folder is one press away.
+	for _, p := range filesRecentDirs(config) {
+		label := filepath.Base(p)
+		if label == "" || label == "." || label == string(filepath.Separator) {
+			label = p
+		}
+		add(filesLocation{Label: label, Path: p, Kind: filesLocRecent, Detail: "Recently opened"})
 	}
 
 	root := filesDefaultRoot(config)

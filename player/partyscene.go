@@ -77,6 +77,10 @@ type partyModel struct {
 	membersLabel string
 	inviteURL    string
 	unreach      bool
+	onlineOn     bool
+	onlineBusy   bool
+	onlineURL    string
+	onlineErr    string
 }
 
 // partyScreenState is the screen's own state; the room lives in partySession.
@@ -144,6 +148,7 @@ func partyBuildModel(now time.Time) partyModel {
 		m.hosting = partyIsHosting()
 		m.snap = snap
 		m.received = received
+		m.onlineOn, m.onlineBusy, m.onlineURL, m.onlineErr = partyOnlineStatus()
 		partyBuildRoom(&m, now)
 		return m
 	}
@@ -161,13 +166,12 @@ func partyBuildLobby(m *partyModel) {
 		m.header = tbxHeader("Watch Party", "Watch together on the same Wi-Fi", "party", "On Wi-Fi · "+m.lan, ColorTextTertiary())
 	}
 	m.heroTitle = "Watch together"
-	m.heroBody = "Host a room or join one nearby: everyone on the same Wi-Fi sees the same video at the same moment."
+	m.heroBody = "Host a room on Wi-Fi or online, or join one nearby: everyone sees the same video at the same moment."
 	m.joinLabel = "Join with a code"
 	m.hostLabel = "Host a room"
 	if m.lan == "" {
-		m.heroBody = "Connect to Wi-Fi to host or join a room. Rooms on your network appear below."
+		m.heroBody = "Connect to Wi-Fi for nearby rooms, or host online and share the invite."
 		m.joinLabel = "Wi-Fi settings"
-		m.hostBlocked = true
 	}
 	if partyScreen.busy {
 		m.hostBlocked = true
@@ -576,12 +580,9 @@ func partyRenderRoom(renderer *sdl.Renderer, config *Config, fonts tbxFonts, fra
 	cw, _ := measureText(codeFont, m.snap.Code)
 	renderText(renderer, config, codeFont, m.snap.Code, glassAccent(), is.X+(is.W-cw)/2, cy)
 	cy += codeH + 6
-	hint := "Listed under Nearby rooms on other handhelds"
-	if !partyDiscoverable.Load() && m.hosting {
-		hint = "Hidden from Nearby rooms — share the code"
-	}
+	hint, hint2 := partyInviteHints(m)
 	partyDrawCentred(renderer, config, fonts, hint, is, cy)
-	partyDrawCentred(renderer, config, fonts, "A: invite options", is, cy+fonts.smallH)
+	partyDrawCentred(renderer, config, fonts, hint2, is, cy+fonts.smallH)
 	ry += inviteH + 18
 
 	// Who is in the room, with their watch time.
@@ -610,6 +611,24 @@ func partyRenderRoom(renderer *sdl.Renderer, config *Config, fonts tbxFonts, fra
 		my += lineH
 	}
 	nav.extend(ry + membersH + 8)
+}
+
+// partyInviteHints are the two short lines under the invite code.
+func partyInviteHints(m *partyModel) (string, string) {
+	switch {
+	case m.onlineBusy:
+		return "Opening an online link…", "A: invite options · Y: cancel"
+	case m.onlineOn:
+		return "ONLINE · share the invite anywhere", "A: invite options · Y: online off"
+	case m.hosting && m.onlineErr != "":
+		return firstLine(m.onlineErr), "A: invite options · Y: try online"
+	case m.hosting:
+		return "Nearby on Wi-Fi · Y: host online", "A: invite options"
+	case !partyDiscoverable.Load():
+		return "Hidden from Nearby rooms — share the code", "A: invite options"
+	default:
+		return "Listed under Nearby rooms on other handhelds", "A: invite options"
+	}
 }
 
 // partyDrawCentred draws one caption line centred in card at y.
@@ -668,6 +687,14 @@ func partySceneAction(config *Config, act tbxAction) bool {
 		partyActivateX(nav.focus)
 		return true
 	case tbxActY:
+		if partyScreen.model.inRoom {
+			if partyScreen.model.hosting && nav.focus == "invite" {
+				partyOnlineToggle()
+			}
+			return true
+		}
+		PlayActivateSound()
+		partyPasteInvite()
 		return true
 	case tbxActBack:
 		return false
@@ -690,11 +717,14 @@ func partySceneClick(mx, my int32, config *Config) bool {
 func partySceneHints() []FooterHint {
 	id := partyScreen.nav.focus
 	hints := []FooterHint{{Button: "D-Pad", Label: "Navigate"}}
+	if !partyScreen.model.inRoom {
+		hints = append(hints, FooterHint{Button: "Y", Label: "Paste invite"})
+	}
 	switch {
 	case id == "host":
 		hints = append(hints, FooterHint{Button: "A", Label: "Host"})
 	case id == "join":
-		if partyScreen.model.lan == "" {
+		if partyScreen.model.lan == "" && !IsOnline() {
 			hints = append(hints, FooterHint{Button: "A", Label: "Wi-Fi"})
 		} else {
 			hints = append(hints, FooterHint{Button: "A", Label: "Join"})
@@ -715,6 +745,15 @@ func partySceneHints() []FooterHint {
 		hints = append(hints, FooterHint{Button: "A", Label: "Add"})
 	case id == "invite":
 		hints = append(hints, FooterHint{Button: "A", Label: "Invite"})
+		if partyScreen.model.hosting {
+			label := "Host online"
+			if partyScreen.model.onlineBusy {
+				label = "Cancel online"
+			} else if partyScreen.model.onlineOn {
+				label = "Online off"
+			}
+			hints = append(hints, FooterHint{Button: "Y", Label: label})
+		}
 	case id == "leave":
 		hints = append(hints, FooterHint{Button: "A", Label: "Leave"})
 	case id == "save", id == "history":
@@ -727,17 +766,16 @@ func partySceneHints() []FooterHint {
 func partyActivate(config *Config, id string) {
 	switch {
 	case id == "host":
-		partyHostFlow()
+		partyOpenHostSheet(config)
 	case id == "join":
-		if partyLANAddress() == "" {
-			PlayActivateSound()
-			wifiScrOpen(config)
-			return
-		}
 		if partyScreen.busy {
 			return
 		}
 		PlayActivateSound()
+		if partyLANAddress() == "" && !IsOnline() {
+			wifiScrOpen(config)
+			return
+		}
 		partyOpenJoinPrompt()
 	case strings.HasPrefix(id, "near:"):
 		key := strings.TrimPrefix(id, "near:")
@@ -809,12 +847,41 @@ func partyActivateX(id string) {
 
 // ── Flows ────────────────────────────────────────────────────────────────
 
-// partyHostFlow opens a room on this device.
-func partyHostFlow() {
+// partyOpenHostSheet asks whether the room should be local or on the internet.
+func partyOpenHostSheet(config *Config) {
 	if partyScreen.busy {
 		return
 	}
-	if partyLANAddress() == "" {
+	PlayActivateSound()
+	buttons := []tbxSheetButton{
+		{label: "On this Wi-Fi", primary: true, run: func() { partyHostFlow(false) }},
+	}
+	if IsOnline() {
+		buttons = append(buttons, tbxSheetButton{label: "On the internet", run: func() { partyHostFlow(true) }})
+	}
+	buttons = append(buttons, tbxSheetButton{label: "Cancel"})
+	tbxOpenSheet(config, tbxSheetSpec{
+		title:    "Host a room",
+		subtitle: "Watch together from one handheld",
+		icon:     "party",
+		body: "On this Wi-Fi: friends on the same network find the room under Nearby rooms, or type its code.\n\n" +
+			"On the internet: a public HTTPS link opens the room to anyone with the invite, through a temporary no-account tunnel. " +
+			"Close the room to close the link.",
+		buttons: buttons,
+		focus:   len(buttons) - 1,
+	})
+}
+
+// partyHostFlow opens a room on this device, optionally publishing it online.
+func partyHostFlow(online bool) {
+	if partyScreen.busy {
+		return
+	}
+	if online && !IsOnline() {
+		ShowToast("Connect to the internet to host online", ToastKindWarning)
+		return
+	}
+	if !online && partyLANAddress() == "" {
 		ShowToast("Connect to Wi-Fi to host a room", ToastKindWarning)
 		return
 	}
@@ -828,6 +895,13 @@ func partyHostFlow() {
 	partyScreen.model.builtAt = time.Time{}
 	partyScreen.nav.focus = "add"
 	PlaySuccessSound()
+	if online {
+		partySession.mu.Lock()
+		srv := partySession.server
+		partySession.mu.Unlock()
+		partyOnlineStart(srv)
+		return
+	}
 	ShowToast("Room open — friends on this Wi-Fi can join", ToastKindSuccess)
 }
 
@@ -838,8 +912,8 @@ func partyJoinFlow(text string) {
 	if text == "" || partyScreen.busy {
 		return
 	}
-	if partyLANAddress() == "" {
-		ShowToast("Connect to Wi-Fi to join a room", ToastKindWarning)
+	if !partyInviteIsOnline(text) && partyLANAddress() == "" {
+		ShowToast("Connect to Wi-Fi to join a room, or paste an online invite", ToastKindWarning)
 		return
 	}
 	partyScreen.busy = true
@@ -1018,10 +1092,24 @@ func partyOpenAddSheet(config *Config) {
 func partyOpenInviteSheet(config *Config) {
 	snap := partyScreen.model.snap
 	m := &partyScreen.model
-	body := "## Room code\n" + snap.Code + "\n\n" +
-		"On another handheld on this Wi-Fi, open Tools → Watch Party: this room is listed under Nearby rooms. " +
-		"Or choose Join with a code and enter " + snap.Code + ".\n\n" +
-		"A phone that scans the code gets the same instructions."
+	var body string
+	switch {
+	case m.onlineBusy:
+		body = "## Room code\n" + snap.Code + "\n\n" +
+			"Opening an online link for this room… Until it is ready, friends on this Wi-Fi can join with the local invite below."
+	case m.onlineOn:
+		invite := partyOnlineInvite()
+		body = "## Watch from anywhere\n" + invite + "\n\n" +
+			"Paste this invite in JukaHub Chat so friends can press Join party, or send it to them directly. " +
+			"Anyone with it can join through the internet while this room is open.\n\n" +
+			"On another handheld on this Wi-Fi, open Tools → Watch Party and join with code " + snap.Code + "."
+	default:
+		body = "## Room code\n" + snap.Code + "\n\n" +
+			"On another handheld on this Wi-Fi, open Tools → Watch Party: this room is listed under Nearby rooms. " +
+			"Or choose Join with a code and enter " + snap.Code + ".\n\n" +
+			"A phone that scans the code gets the same instructions." +
+			"\n\nPress Y on the invite card to open the room to the internet."
+	}
 	if snap.HostAddr != "" {
 		body += "\n\n## Host address\n" + snap.HostAddr + " " + snap.Code
 	}
@@ -1037,7 +1125,26 @@ func partyOpenInviteSheet(config *Config) {
 		}
 		ShowToast("Copied "+invite, ToastKindSuccess)
 	}}}
+	if m.onlineOn {
+		buttons = append(buttons, tbxSheetButton{label: "Send to chat", primary: true, run: func() {
+			partySendInviteToChat(partyOnlineInvite())
+		}})
+	}
 	if m.hosting {
+		if m.onlineOn || m.onlineBusy {
+			buttons = append(buttons, tbxSheetButton{label: "Online off", run: func() {
+				partyOnlineStop()
+				PlayBackSound()
+				ShowToast("Online link off — the Wi-Fi invite still works", ToastKindInfo)
+			}})
+		} else {
+			buttons = append(buttons, tbxSheetButton{label: "Host online", run: func() {
+				partySession.mu.Lock()
+				srv := partySession.server
+				partySession.mu.Unlock()
+				partyOnlineStart(srv)
+			}})
+		}
 		label := "Hide from nearby"
 		if !partyDiscoverable.Load() {
 			label = "List nearby"
@@ -1052,7 +1159,7 @@ func partyOpenInviteSheet(config *Config) {
 			}
 		}})
 	}
-	buttons = append(buttons, tbxSheetButton{label: "Done", primary: true})
+	buttons = append(buttons, tbxSheetButton{label: "Done", primary: !m.onlineOn})
 	tbxOpenSheet(config, tbxSheetSpec{
 		title:    "Invite friends",
 		subtitle: "Room " + snap.Code,

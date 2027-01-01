@@ -292,6 +292,21 @@ func feListDirectory(config *Config) {
 		}
 		config.Variables.Custom["files_last_loc"] = filesNav.location
 		config.Variables.Custom["files_last_path"] = path
+		// Keep the last five opened folders for the Locations list.
+		recent := []string{path}
+		seen := map[string]bool{filepath.Clean(path): true}
+		for _, d := range filesRecentDirs(config) {
+			c := filepath.Clean(d)
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			recent = append(recent, d)
+			if len(recent) >= 5 {
+				break
+			}
+		}
+		config.Variables.Custom["files_recent_dirs"] = recent
 		if changed {
 			saveConfig(config)
 		}
