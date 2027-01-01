@@ -17,9 +17,9 @@ import (
 
 const (
 	// gmOpenChat and gmOpenVoice are numbered past the rows other files added
-	// (100–165).
-	gmOpenChat  gmItem = 170
-	gmOpenVoice gmItem = 171
+	// (100–170).
+	gmOpenChat  gmItem = 175
+	gmOpenVoice gmItem = 176
 
 	// gmOpenAfterWait bounds the wait for the screen after the game quits; a
 	// game that holds on past it gets no screen opened.
