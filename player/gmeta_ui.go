@@ -49,6 +49,15 @@ const (
 	gmetaBtnCount
 )
 
+// The page's focus zones, in the order needed to move between them: the play
+// buttons at the bottom, the emulator row just above them, and the save states
+// strip above that.
+const (
+	gmetaZoneButtons = iota
+	gmetaZoneStates
+	gmetaZoneEmulator
+)
+
 // gmetaPlayGraphDays is how many days the page's playtime graph covers: two
 // weeks, which fits under the description without crowding the details.
 const gmetaPlayGraphDays = 14
@@ -98,6 +107,16 @@ type gmetaDetails struct {
 	pending   map[string]*image.NRGBA
 	wrap      tbxWrapCache
 	cancel    context.CancelFunc
+	// The emulator row: the emulators that fit, the resolved launcher (to spot
+	// a change when the game options sheet closes) and the line it shows.
+	emuChoices     []emuEntry
+	emuRecommended bool
+	emuLauncher    string
+	emuLabel       string
+	emuRect        sdl.Rect
+	// optsWasOpen lets the page notice the game options sheet closing, so a
+	// change made there shows on the row at once.
+	optsWasOpen bool
 }
 
 var gmetaUI gmetaDetails
@@ -277,10 +296,162 @@ func gmetaOpenDetails(game libraryGame) {
 	if lookup {
 		gmetaUI.lookup = "Looking up the genre and year…"
 	}
+	gmetaRefreshEmulator(false)
 	PlayActivateSound()
 	gmetaStartLoad(ctx, gen, game, rec, lookup, false)
 	// The features behind More start reading what their chips need.
 	gamePageOpened(game)
+}
+
+// gmetaShowEmulatorRow reports whether the page has an emulator row: games
+// JukaHub plays itself (browser games, Android apps, ports) do not.
+func gmetaShowEmulatorRow(game libraryGame) bool {
+	switch game.System {
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
+		return false
+	}
+	return true
+}
+
+// gmetaEmulatorLine is the emulator row's text: the emulator the game starts
+// in, with Automatic (best) when the game's own automatic choice is on.
+func gmetaEmulatorLine(game libraryGame, choices []emuEntry) string {
+	opts := gameOptionsFor(game.Path)
+	nameOf := func(path string) string {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return ""
+		}
+		clean := filepath.Clean(path)
+		for _, e := range choices {
+			if strings.EqualFold(filepath.Clean(e.Launch), clean) {
+				if name := strings.TrimSpace(e.Name); name != "" {
+					return name
+				}
+			}
+		}
+		if pak := nextuiPakFor(game.Path); pak != "" && strings.EqualFold(filepath.Clean(pak), clean) {
+			if label := nextuiPakLabel(pak); label != "" {
+				return label
+			}
+		}
+		if base := filepath.Base(path); base != "" && base != "." && base != string(filepath.Separator) {
+			return base
+		}
+		return path
+	}
+	best := ""
+	if len(choices) > 0 {
+		best = strings.TrimSpace(choices[0].Name)
+	}
+	if opts.AutoEmulator {
+		if launcher := resolveGameLauncherFor(game); launcher != "" {
+			return "Automatic (best) · " + nameOf(launcher)
+		}
+		if best != "" {
+			return "Automatic (best) · " + best
+		}
+		return "Automatic (best)"
+	}
+	if pinned := gameLauncherPinned(opts); pinned != "" {
+		return nameOf(pinned)
+	}
+	if configured := configuredGameLauncher(game.System, gameLauncherOverrides()); configured != "" {
+		return nameOf(configured) + " (console setting)"
+	}
+	if pak := nextuiPakFor(game.Path); pak != "" {
+		return "Automatic · " + nameOf(pak)
+	}
+	if last := strings.TrimSpace(opts.LastEmulator); gameLauncherStillUsable(last) {
+		return "Automatic · " + nameOf(last)
+	}
+	if best != "" {
+		return "Automatic (best) · " + best
+	}
+	if launcher := resolveGameLauncherFor(game); launcher != "" {
+		return nameOf(launcher)
+	}
+	return "No emulator found"
+}
+
+// gmetaRefreshEmulator reads the emulators that fit and the emulator the game
+// will use now. reloadStates reads the save states and achievements again when
+// the emulator changed, since those belong to the emulator.
+func gmetaRefreshEmulator(reloadStates bool) {
+	if !gmetaUI.open {
+		return
+	}
+	old := gmetaUI.emuLauncher
+	choices, recommended := gameOrderedEmulatorChoices(gmetaUI.game)
+	gmetaUI.emuChoices, gmetaUI.emuRecommended = choices, recommended
+	gmetaUI.emuLauncher = resolveGameLauncherFor(gmetaUI.game)
+	gmetaUI.emuLabel = gmetaEmulatorLine(gmetaUI.game, choices)
+	if reloadStates && gmetaUI.open && old != gmetaUI.emuLauncher {
+		gmetaReload()
+	}
+}
+
+// gmetaOpenEmulatorPicker opens the emulator chooser for the page's game. It
+// saves the choice there and does not start the game.
+func gmetaOpenEmulatorPicker() bool {
+	if !gmetaUI.open || emuPickUI.open {
+		return false
+	}
+	choices, recommended := gameOrderedEmulatorChoices(gmetaUI.game)
+	gmetaUI.emuChoices, gmetaUI.emuRecommended = choices, recommended
+	if len(choices) == 0 {
+		ShowToast("No emulator found for "+gmetaUI.game.System+" — add one on the Emulators screen", ToastKindWarning)
+		return true
+	}
+	emuPickSheetOpenPick(gmetaUI.game, choices, recommended, func(string) {
+		gmetaRefreshEmulator(true)
+	})
+	return true
+}
+
+// gmetaCycleEmulator moves the page's emulator row one step with Left/Right:
+// Automatic (best) and then the emulators that fit. The save is deferred like
+// the in-game performance row so fast presses do not stall on the card.
+func gmetaCycleEmulator(delta int) bool {
+	if !gmetaUI.open || delta == 0 || len(gmetaUI.emuChoices) == 0 {
+		return false
+	}
+	opts := gameOptionsFor(gmetaUI.game.Path)
+	idx := 0
+	if !opts.AutoEmulator {
+		if pinned := gameLauncherPinned(opts); pinned != "" {
+			clean := filepath.Clean(pinned)
+			idx = -1
+			for i, e := range gmetaUI.emuChoices {
+				if strings.EqualFold(filepath.Clean(e.Launch), clean) {
+					idx = 1 + i
+					break
+				}
+			}
+			if idx < 0 {
+				idx = 0
+			}
+		}
+	}
+	next := idx + delta
+	if next < 0 || next >= len(gmetaUI.emuChoices)+1 || next == idx {
+		return false
+	}
+	auto, launch := next == 0, ""
+	if !auto {
+		launch = gmetaUI.emuChoices[next-1].Launch
+	}
+	updateGameOptionsDeferred(gmetaUI.game.Path, func(o gameOptions) gameOptions {
+		o.AutoEmulator = auto
+		o.Emulator = launch
+		o.FailedEmulator = ""
+		if auto {
+			o.LastEmulator = ""
+		}
+		return o
+	})
+	gmetaRefreshEmulator(true)
+	return true
 }
 
 // gmetaStartLoad reads the page's data in the background: the local part (save
@@ -343,8 +514,8 @@ func gmetaLoadLocal(ctx context.Context, gen int, game libraryGame, rec gmetaRec
 		if gmetaUI.state >= len(states) {
 			gmetaUI.state = 0
 		}
-		if len(states) == 0 && gmetaUI.zone == 1 {
-			gmetaUI.zone = 0
+		if len(states) == 0 && gmetaUI.zone == gmetaZoneStates {
+			gmetaUI.zone = gmetaZoneButtons
 		}
 	})
 	// The core-build line comes after the strip is on screen: it reads the
@@ -742,13 +913,32 @@ func gmetaDetailsAction(act tbxAction) {
 	case tbxActBack:
 		gmetaCloseDetails(true)
 	case tbxActUp:
-		if gmetaUI.zone == 0 && len(gmetaUI.states) > 0 {
-			gmetaUI.zone = 1
-			PlayNavSound()
+		switch gmetaUI.zone {
+		case gmetaZoneButtons:
+			if gmetaShowEmulatorRow(gmetaUI.game) {
+				gmetaUI.zone = gmetaZoneEmulator
+				PlayNavSound()
+			} else if len(gmetaUI.states) > 0 {
+				gmetaUI.zone = gmetaZoneStates
+				PlayNavSound()
+			}
+		case gmetaZoneEmulator:
+			if len(gmetaUI.states) > 0 {
+				gmetaUI.zone = gmetaZoneStates
+				PlayNavSound()
+			}
 		}
 	case tbxActDown:
-		if gmetaUI.zone == 1 {
-			gmetaUI.zone = 0
+		switch gmetaUI.zone {
+		case gmetaZoneStates:
+			if gmetaShowEmulatorRow(gmetaUI.game) {
+				gmetaUI.zone = gmetaZoneEmulator
+			} else {
+				gmetaUI.zone = gmetaZoneButtons
+			}
+			PlayNavSound()
+		case gmetaZoneEmulator:
+			gmetaUI.zone = gmetaZoneButtons
 			PlayNavSound()
 		}
 	case tbxActLeft, tbxActRight:
@@ -756,7 +946,13 @@ func gmetaDetailsAction(act tbxAction) {
 		if act == tbxActLeft {
 			step = -1
 		}
-		if gmetaUI.zone == 1 {
+		if gmetaUI.zone == gmetaZoneEmulator {
+			if gmetaCycleEmulator(step) {
+				PlayNavSound()
+			}
+			return
+		}
+		if gmetaUI.zone == gmetaZoneStates {
 			if next := gmetaUI.state + step; next >= 0 && next < len(gmetaUI.states) {
 				gmetaUI.state = next
 				PlayNavSound()
@@ -768,7 +964,7 @@ func gmetaDetailsAction(act tbxAction) {
 			PlayNavSound()
 		}
 	case tbxActPageUp, tbxActPageDown:
-		if gmetaUI.zone == 1 && len(gmetaUI.states) > 0 {
+		if gmetaUI.zone == gmetaZoneStates && len(gmetaUI.states) > 0 {
 			if act == tbxActPageUp {
 				gmetaUI.state = 0
 			} else {
@@ -777,7 +973,11 @@ func gmetaDetailsAction(act tbxAction) {
 			PlayNavSound()
 		}
 	case tbxActConfirm:
-		if gmetaUI.zone == 1 && gmetaUI.state >= 0 && gmetaUI.state < len(gmetaUI.states) {
+		if gmetaUI.zone == gmetaZoneEmulator {
+			gmetaOpenEmulatorPicker()
+			return
+		}
+		if gmetaUI.zone == gmetaZoneStates && gmetaUI.state >= 0 && gmetaUI.state < len(gmetaUI.states) {
 			st := gmetaUI.states[gmetaUI.state]
 			gmetaPlay(&st)
 			return
@@ -1088,6 +1288,11 @@ func gmetaHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 	case sdl.K_o:
 		openGameOptions()
 		return true
+	case sdl.K_e:
+		if gmetaShowEmulatorRow(gmetaUI.game) {
+			gmetaOpenEmulatorPicker()
+		}
+		return true
 	case sdl.K_f:
 		gmetaToggleTag(gmetaTagFavorite)
 		return true
@@ -1180,16 +1385,21 @@ func gmetaHandleMouse(mx, my int32, config *Config) bool {
 		}
 		return true
 	}
+	if gmetaUI.emuRect.W > 0 && pointInRect(mx, my, gmetaUI.emuRect) {
+		gmetaUI.zone = gmetaZoneEmulator
+		gmetaOpenEmulatorPicker()
+		return true
+	}
 	for i, r := range gmetaUI.btnRects {
 		if r.W > 0 && pointInRect(mx, my, r) {
-			gmetaUI.zone, gmetaUI.button = 0, i
+			gmetaUI.zone, gmetaUI.button = gmetaZoneButtons, i
 			gmetaActivateButton(i)
 			return true
 		}
 	}
 	for _, hit := range gmetaUI.stateHits {
 		if pointInRect(mx, my, hit.rect) && hit.index < len(gmetaUI.states) {
-			gmetaUI.zone, gmetaUI.state = 1, hit.index
+			gmetaUI.zone, gmetaUI.state = gmetaZoneStates, hit.index
 			st := gmetaUI.states[hit.index]
 			gmetaPlay(&st)
 			return true
@@ -1300,6 +1510,12 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 		gmetaUI.launched = time.Time{}
 		gmetaReload()
 	}
+	if gmetaUI.optsWasOpen && !gameOptsUI.open {
+		// The game options sheet closed: its Emulator row may have changed the
+		// choice this page shows.
+		gmetaRefreshEmulator(true)
+	}
+	gmetaUI.optsWasOpen = gameOptsUI.open
 	g := gmetaUI.game
 	cardW := int32(1100)
 	if cardW > screenWidth-48 {
@@ -1326,15 +1542,27 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	btnH := int32(46)
 	btnY := hintY - 14 - btnH
 	topY := card.Y + headerH
+	showEmu := gmetaShowEmulatorRow(g)
+	emuH := int32(0)
+	if showEmu {
+		emuH = fonts.smallH + 16
+	}
+	stripBottom := btnY - 16
+	emuY := int32(0)
+	if showEmu {
+		emuY = stripBottom - emuH
+		stripBottom = emuY - 12
+	}
 	stripH := int32(0)
 	if gmetaUI.loading || gmetaUI.isRA {
 		stripH = gmetaStripHeight(fonts)
 	}
-	stripY := btnY - 16 - stripH
+	stripY := stripBottom - stripH
 	if stripH > 0 && stripY-16-topY < 140 {
 		stripH = 0 // a short canvas keeps the details and the buttons
+		stripY = stripBottom
 	}
-	topH := btnY - 16 - topY
+	topH := stripBottom - topY
 	if stripH > 0 {
 		topH = stripY - 16 - topY
 	}
@@ -1353,17 +1581,35 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	} else {
 		gmetaUI.stateHits = gmetaUI.stateHits[:0]
 	}
+	if showEmu {
+		gmetaDrawEmulator(renderer, config, fonts, innerX, emuY, innerW, emuH)
+	} else {
+		gmetaUI.emuRect = sdl.Rect{}
+	}
 	gmetaDrawButtons(renderer, config, fonts, innerX, btnY, innerW, btnH)
 
 	var hint string
-	if gmetaUI.zone == 1 && len(gmetaUI.states) > 0 {
+	if gmetaUI.zone == gmetaZoneStates && len(gmetaUI.states) > 0 {
+		down := "Buttons"
+		if showEmu {
+			down = "Emulator"
+		}
 		hint = hintLine(FooterHint{"A", "Play from this save"}, FooterHint{"Left/Right", "Choose"},
-			FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
+			FooterHint{"Down", down}, FooterHint{"B", "Back"})
+	} else if gmetaUI.zone == gmetaZoneEmulator && showEmu {
+		hints := []FooterHint{{"A", "Choose"}, {"Left/Right", "Switch"}}
+		if len(gmetaUI.states) > 0 {
+			hints = append(hints, FooterHint{"Up", "Saves"})
+		}
+		hints = append(hints, FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
+		hint = hintLine(hints...)
 	} else {
 		// "/ O": the keyboard opens the options with O (gmetaHandleKey).
 		hints := []FooterHint{{"A", gmetaButtonLabel(gmetaUI.button)}, {"X", "Favorite"}, {"Y", "Look up again"},
 			{"Start / O", "Options"}}
-		if len(gmetaUI.states) > 0 {
+		if showEmu {
+			hints = append(hints, FooterHint{"Up", "Emulator"})
+		} else if len(gmetaUI.states) > 0 {
 			hints = append(hints, FooterHint{"Up", "Saves"})
 		}
 		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
@@ -1625,7 +1871,7 @@ func gmetaDrawStates(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r s
 	for i := gmetaUI.first; i < len(states) && i < gmetaUI.first+visible; i++ {
 		st := states[i]
 		rect := sdl.Rect{X: x, Y: y, W: gmetaCardW, H: cardH}
-		focused := gmetaUI.zone == 1 && gmetaUI.state == i
+		focused := gmetaUI.zone == gmetaZoneStates && gmetaUI.state == i
 		UIListRow(renderer, rect, 12, focused, false)
 		thumb := sdl.Rect{X: rect.X + 6, Y: rect.Y + 6, W: rect.W - 12, H: gmetaCardThumbH - 6}
 		fillRoundedRect(renderer, thumb.X, thumb.Y, thumb.W, thumb.H, 8, WithAlpha(ColorBackground, 200))
@@ -1667,6 +1913,51 @@ func gmetaDrawStates(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r s
 	}
 }
 
+// gmetaDrawEmulator draws the emulator row above the buttons: its name, and
+// whether Automatic (best) picked it. The focused row shows the change hint.
+func gmetaDrawEmulator(renderer *sdl.Renderer, config *Config, fonts tbxFonts, x, y, w, h int32) {
+	if renderer == nil || fonts.small == nil {
+		return
+	}
+	rect := sdl.Rect{X: x, Y: y, W: w, H: h}
+	gmetaUI.emuRect = rect
+	focused := gmetaUI.zone == gmetaZoneEmulator && !gmetaTagUI.open
+	focusColor := installHighlight()
+	bg := WithAlpha(ColorSurfaceRow, 165)
+	if focused {
+		bg = WithAlpha(focusColor, 46)
+	}
+	fillRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, bg)
+	if focused {
+		strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, themeFocusRingWidth(), focusColor)
+	}
+	label := "EMULATOR"
+	lw, _ := measureText(fonts.tiny, label)
+	renderText(renderer, config, fonts.tiny, label, ColorTextTertiary(), rect.X+14, rect.Y+(rect.H-fonts.tinyH)/2)
+	value := strings.TrimSpace(gmetaUI.emuLabel)
+	if value == "" {
+		value = "No emulator found"
+	}
+	change := "Change ›"
+	cw, _ := measureText(fonts.small, change)
+	vx := rect.X + 14 + lw + 14
+	vw := rect.X + rect.W - 14 - cw - 14 - vx
+	if vw < 60 {
+		change = "›"
+		cw, _ = measureText(fonts.small, change)
+		vw = rect.X + rect.W - 14 - cw - 14 - vx
+	}
+	cy := rect.Y + (rect.H-fonts.smallH)/2
+	if vw > 0 {
+		renderText(renderer, config, fonts.small, ellipsize(fonts.small, value, vw), ColorTextPrimary(), vx, cy)
+	}
+	ink := ColorTextTertiary()
+	if focused {
+		ink = focusColor
+	}
+	renderText(renderer, config, fonts.small, change, ink, rect.X+rect.W-14-cw, cy)
+}
+
 // gmetaDrawButtons draws the button row; a narrow canvas gets the smaller type
 // before anything is left out.
 func gmetaDrawButtons(renderer *sdl.Renderer, config *Config, fonts tbxFonts, x, y, w, h int32) {
@@ -1692,7 +1983,7 @@ func gmetaDrawButtons(renderer *sdl.Renderer, config *Config, fonts tbxFonts, x,
 		}
 		rect := sdl.Rect{X: bx, Y: y, W: bw, H: h}
 		gmetaUI.btnRects[i] = rect
-		focused := gmetaUI.zone == 0 && gmetaUI.button == i && !gmetaTagUI.open
+		focused := gmetaUI.zone == gmetaZoneButtons && gmetaUI.button == i && !gmetaTagUI.open
 		tbxDrawButton(renderer, config, font, rect, label, i == gmetaBtnPlay, focused, false)
 		bx += bw + gap
 	}

@@ -226,7 +226,7 @@ func pocketNativeStartRuntimeDownload() {
 func pocketNativeCheckStatus() string {
 	if pocketNativeAppLauncher(pocketNativePortRoots()) != "" {
 		if n := pocketNativeGameCount(); n > 0 {
-			return fmt.Sprintf("Pocket Native 0.7.5 app installed; %d game(s) ready.", n)
+			return fmt.Sprintf("Pocket Native 0.7.5 app installed; %s ready.", pluralizeCount(n, "game", "games"))
 		}
 		return "Pocket Native 0.7.5 app installed; open it in Ports to add and build 3DS games."
 	}

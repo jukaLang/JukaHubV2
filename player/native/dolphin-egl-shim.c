@@ -85,6 +85,7 @@ typedef int (*PFN_SDL_GL_MakeCurrent)(SdlWindow *, SdlGLContext);
 typedef void (*PFN_SDL_GL_SwapWindow)(SdlWindow *);
 typedef void (*PFN_SDL_GL_DeleteContext)(SdlGLContext);
 typedef int (*PFN_SDL_GL_SetSwapInterval)(int);
+typedef SdlWindow *(*PFN_SDL_GL_GetCurrentWindow)(void);
 
 #define SDL_INIT_VIDEO 0x00000020u
 #define SDL_WINDOW_FULLSCREEN_DESKTOP 0x00001001u
@@ -173,6 +174,7 @@ static struct {
     PFN_SDL_GL_SwapWindow GL_SwapWindow;
     PFN_SDL_GL_DeleteContext GL_DeleteContext;
     PFN_SDL_GL_SetSwapInterval GL_SetSwapInterval;
+    PFN_SDL_GL_GetCurrentWindow GL_GetCurrentWindow;
 } S;
 
 static pthread_mutex_t g_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
@@ -189,7 +191,11 @@ static EGLContext g_sdl_ctx;
 static int g_sdl_ctx_given;
 static EGLContext g_shared_ctx;
 static EGLSurface g_shared_surf;
-static int g_next_surface_shared;
+/* Set on the thread that made a shared (non-SDL) context: that thread's next
+   eglCreateWindowSurface is its raw fbdev surface. Per thread, as AndroidRT's
+   SDL backend learned: a flag shared by all threads could hand the raw
+   surface (plain EGL, black on stock firmware) to another thread's window. */
+static __thread int tls_next_surface_shared;
 static void *g_gles_lib;
 static int g_gles_tried;
 static __thread int tls_sdl_current;
@@ -232,6 +238,33 @@ static int gles_beside(const char *egl, char *out, size_t cap) {
         if (n > 0 && (size_t)n < cap && readable(out)) return 1;
     }
     return 0;
+}
+
+/* SDL reads these from the environment, and older SDL2 releases only there.
+   They are set when the shim loads, before Dolphin has created any thread: a
+   setenv racing another thread's getenv is not safe (androidrt eglpresent.c).
+   Existing values win (the JukaHub launcher sets the same on the stock
+   firmware). */
+__attribute__((constructor)) static void dolphin_egl_env_defaults(void) {
+    static const char *const egls[] = {
+        "/usr/lib/libEGL.so.1", "/usr/lib/libEGL.so", "/usr/trimui/lib/libEGL.so",
+        "/usr/lib/aarch64-linux-gnu/libEGL.so.1", "/lib/aarch64-linux-gnu/libEGL.so.1",
+        "/usr/lib64/libEGL.so.1", "/lib64/libEGL.so.1", NULL,
+    };
+    char gles[320];
+    const char *egl = NULL;
+    size_t i;
+    for (i = 0; egls[i]; i++) {
+        if (readable(egls[i])) {
+            egl = egls[i];
+            break;
+        }
+    }
+    if (!egl) return;
+    setenv("SDL_VIDEO_EGL_DRIVER", egl, 0);
+    if (gles_beside(egl, gles, sizeof gles)) setenv("SDL_VIDEO_GL_DRIVER", gles, 0);
+    setenv("SDL_NO_SIGNAL_HANDLERS", "1", 0);
+    setenv("SDL_INPUT_LINUX_KEEP_KBD", "1", 0);
 }
 
 static void resolve_real_locked(void) {
@@ -327,6 +360,7 @@ static void resolve_sdl_locked(void) {
     S_RESOLVE(DestroyWindow, SDL_DestroyWindow, 0);
     S_RESOLVE(GL_DeleteContext, SDL_GL_DeleteContext, 0);
     S_RESOLVE(GL_SetSwapInterval, SDL_GL_SetSwapInterval, 0);
+    S_RESOLVE(GL_GetCurrentWindow, SDL_GL_GetCurrentWindow, 0);
 #undef S_RESOLVE
 }
 
@@ -443,6 +477,18 @@ static int sdl_window_locked(EGLDisplay dpy, EGLConfig cfg, int want_major) {
         return 0;
     }
     g_sdl_glctx = S.GL_CreateContext(g_sdl_window);
+    if (!g_sdl_glctx && major > 2) {
+        /* The firmware's SDL2 may refuse a GLES 3 context here: a GLES 2
+           context still presents through SDL, where raw EGL on the stock
+           firmware is a black panel, so it is tried before giving up. */
+        fprintf(stderr, "[jukahub-dolphin-egl] SDL_GL_CreateContext (GLES %d.0) failed: %s; trying GLES 2.0\n",
+                major, sdl_error());
+        fflush(stderr);
+        major = 2;
+        S.GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+        S.GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        g_sdl_glctx = S.GL_CreateContext(g_sdl_window);
+    }
     if (!g_sdl_glctx) {
         fprintf(stderr, "[jukahub-dolphin-egl] SDL_GL_CreateContext (GLES %d.0) failed: %s\n",
                 major, sdl_error());
@@ -457,8 +503,18 @@ static int sdl_window_locked(EGLDisplay dpy, EGLConfig cfg, int want_major) {
     g_sdl_dpy = R.GetCurrentDisplay ? R.GetCurrentDisplay() : dpy;
     g_sdl_surf = R.GetCurrentSurface(EGL_DRAW);
     g_sdl_ctx = R.GetCurrentContext();
+    if ((!g_sdl_surf || !g_sdl_ctx) && S.GL_MakeCurrent) {
+        /* Not seen as current yet: make SDL's own context current once more
+           and read its EGL objects back. */
+        g_in_sdl++;
+        S.GL_MakeCurrent(g_sdl_window, g_sdl_glctx);
+        g_in_sdl--;
+        g_sdl_dpy = R.GetCurrentDisplay ? R.GetCurrentDisplay() : dpy;
+        g_sdl_surf = R.GetCurrentSurface(EGL_DRAW);
+        g_sdl_ctx = R.GetCurrentContext();
+    }
     if (!g_sdl_surf || !g_sdl_ctx) {
-        fprintf(stderr, "[jukahub-dolphin-egl] SDL context is not current in %s\n", R.path);
+        fprintf(stderr, "[jukahub-dolphin-egl] SDL context is not current in %s (SDL drives another EGL?)\n", R.path);
         fflush(stderr);
         g_in_sdl++;
         if (S.GL_DeleteContext) S.GL_DeleteContext(g_sdl_glctx);
@@ -604,10 +660,10 @@ EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig cfg, void *win, cons
         pthread_mutex_unlock(&g_lock);
         return surf;
     }
-    if (g_next_surface_shared && g_shared_ctx) {
+    if (tls_next_surface_shared && g_shared_ctx) {
         struct fbdev_window fbw;
         int w, h;
-        g_next_surface_shared = 0;
+        tls_next_surface_shared = 0;
         panel_size(&w, &h);
         fbw.width = (uint16_t)w;
         fbw.height = (uint16_t)h;
@@ -691,7 +747,7 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig cfg, EGLContext share, con
         ctx = R.CreateContext(dpy, cfg, share, attrib);
         if (ctx != EGL_NO_CONTEXT) {
             g_shared_ctx = ctx;
-            g_next_surface_shared = 1;
+            tls_next_surface_shared = 1;
         }
         pthread_mutex_unlock(&g_lock);
         return ctx;
@@ -710,7 +766,6 @@ EGLBoolean eglDestroyContext(EGLDisplay dpy, EGLContext ctx) {
     }
     if (ctx == g_shared_ctx) {
         g_shared_ctx = EGL_NO_CONTEXT;
-        g_next_surface_shared = 0;
     }
     if (!g_real_ok) {
         pthread_mutex_unlock(&g_lock);
@@ -758,7 +813,18 @@ EGLBoolean eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLC
         }
     }
     {
-        EGLBoolean ok = R.MakeCurrent(dpy, draw, read, ctx);
+        EGLBoolean ok;
+        /* A raw context on a thread that had SDL's context: SDL's per-thread
+           record must be cleared first, or a later SDL_GL_MakeCurrent of
+           SDL's context is an "already current" no-op and SDL swaps nothing
+           (black; androidrt eglpresent.c). */
+        if (tls_sdl_current && S.GL_MakeCurrent) {
+            g_in_sdl++;
+            S.GL_MakeCurrent(NULL, NULL);
+            g_in_sdl--;
+            tls_sdl_current = 0;
+        }
+        ok = R.MakeCurrent(dpy, draw, read, ctx);
         pthread_mutex_unlock(&g_lock);
         return ok;
     }
@@ -793,11 +859,35 @@ EGLSurface eglGetCurrentSurface(EGLint type) {
 EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surf) {
     pthread_mutex_lock(&g_lock);
     if (surf == g_sdl_surf && g_sdl_surf && g_sdl_window && S.GL_SwapWindow) {
-        g_in_sdl++;
-        S.GL_SwapWindow(g_sdl_window);
-        g_in_sdl--;
-        pthread_mutex_unlock(&g_lock);
-        return EGL_TRUE;
+        int present = 1;
+        /* SDL_GL_SwapWindow silently drops the frame when SDL's context is
+           not current on the calling thread: make it current first, and only
+           fall back to the real swap when SDL still does not own the thread. */
+        if (S.GL_GetCurrentWindow && S.GL_GetCurrentWindow() != g_sdl_window) {
+            if (S.GL_MakeCurrent) {
+                g_in_sdl++;
+                S.GL_MakeCurrent(g_sdl_window, g_sdl_glctx);
+                g_in_sdl--;
+            }
+            if (S.GL_GetCurrentWindow() == g_sdl_window) {
+                tls_sdl_current = 1;
+            } else {
+                present = 0;
+            }
+        }
+        if (present) {
+            static int first_frame_logged;
+            g_in_sdl++;
+            S.GL_SwapWindow(g_sdl_window);
+            g_in_sdl--;
+            if (!first_frame_logged) {
+                first_frame_logged = 1;
+                log_why("first frame presented through SDL_GL_SwapWindow");
+            }
+            pthread_mutex_unlock(&g_lock);
+            return EGL_TRUE;
+        }
+        log_why("SDL_GL_SwapWindow cannot present on this thread; using eglSwapBuffers");
     }
     resolve_real_locked();
     if (!g_real_ok) {

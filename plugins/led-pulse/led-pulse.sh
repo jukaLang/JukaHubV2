@@ -119,6 +119,14 @@ write_color() {
     return 0
 }
 
+# plural <count> <one> <many>: print the count with the matching noun.
+plural() {
+    case "$1" in
+        1) printf '1 %s' "$2" ;;
+        *) printf '%s %s' "$1" "$3" ;;
+    esac
+}
+
 cmd_status() {
     list_leds
     battery_info
@@ -127,9 +135,9 @@ cmd_status() {
         count=$((count + 1))
     done
     if [ -n "$BATTERY_PCT" ]; then
-        echo "led-pulse: $count LED(s), battery ${BATTERY_PCT}% ($BATTERY_STATE)"
+        echo "led-pulse: $(plural "$count" "LED" "LEDs"), battery ${BATTERY_PCT}% ($BATTERY_STATE)"
     else
-        echo "led-pulse: $count LED(s), no battery"
+        echo "led-pulse: $(plural "$count" "LED" "LEDs"), no battery"
     fi
     for dir in $LED_DIRS; do
         led_summary "$dir"
@@ -233,7 +241,7 @@ cmd_lowbat() {
                 fi
             fi
         done
-        echo "led-pulse: battery ${BATTERY_PCT}% (<15%) - low-battery warning: $changed LED(s) set to red"
+        echo "led-pulse: battery ${BATTERY_PCT}% (<15%) - low-battery warning: $(plural "$changed" "LED" "LEDs") set to red"
     else
         echo "led-pulse: battery ${BATTERY_PCT}% - no low-battery warning"
     fi

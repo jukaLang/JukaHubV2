@@ -162,6 +162,11 @@ var emuPickUI struct {
 	// more counts the cores the sheet's last row would fetch for the console
 	// (emumorecores.go); 0 means no such row.
 	more int
+	// pickOnly: the sheet chooses the emulator for the open game page and does
+	// not start the game (gmeta_ui.go). showAuto adds the Automatic (best) row
+	// at the top, which sets gameOptions.AutoEmulator.
+	pickOnly bool
+	showAuto bool
 }
 
 // emuPickAsks reports whether starting a game with these choices asks which:
@@ -213,6 +218,11 @@ func resolveGameLauncherFor(game libraryGame) string {
 		}
 	}
 	opts := gameOptionsFor(game.Path)
+	if opts.AutoEmulator {
+		if best := gameAutoBestLauncher(game, opts); best != "" {
+			return best
+		}
+	}
 	if p := gameLauncherPinned(opts); p != "" {
 		return p
 	}
@@ -229,11 +239,34 @@ func resolveGameLauncherFor(game libraryGame) string {
 	// resolveGameLauncher's catalog step, for this game's own Roms folder:
 	// of several, the one recommended for this hardware (emubest.go).
 	// The user's own PICO-8 joins PICO-8's list (pico8native.go).
-	if all := pico8NativeLaunchers(game.System, findGameLaunchersFor(game.System, game.Path, emulatorEntries())); len(all) > 0 {
-		all, _ = emuBestOrder(game.System, all)
+	if all, _ := gameOrderedEmulatorChoices(game); len(all) > 0 {
 		return all[0].Launch
 	}
 	return ""
+}
+
+// gameOrderedEmulatorChoices is every emulator that can start game, with the
+// recommended one for this hardware first (emubest.go) and whether there is a
+// recommendation. It is the list the game page, the picker and the automatic
+// choice share.
+func gameOrderedEmulatorChoices(game libraryGame) ([]emuEntry, bool) {
+	switch game.System {
+	case androidLibrarySystem, html5LibrarySystem, portsLibrarySystem, oldBitsLibrarySystem:
+		return nil, false
+	}
+	options := pico8NativeLaunchers(game.System, findGameLaunchersFor(game.System, game.Path, emulatorEntries()))
+	return emuBestOrder(game.System, options)
+}
+
+// gameAutoBestLauncher is the emulator the game's Automatic (best) choice
+// starts: the recommended one, skipping an emulator whose last start of this
+// game did not get going while another fits (emuPickSkipFailed).
+func gameAutoBestLauncher(game libraryGame, opts gameOptions) string {
+	options, _ := gameOrderedEmulatorChoices(game)
+	if len(options) == 0 {
+		return ""
+	}
+	return options[emuPickSkipFailed(opts, options, 0)].Launch
 }
 
 // emuPickLastIndex is the index in options of the emulator picked last, or -1.
@@ -371,6 +404,13 @@ func chooseGameLauncher(game libraryGame, launch func(launcher string)) {
 		return
 	}
 	opts := gameOptionsFor(game.Path)
+	if opts.AutoEmulator {
+		if pick := gameAutoBestLauncher(game, opts); pick != "" {
+			emuPickNoteRan(game, opts, pick)
+			launch(pick)
+			return
+		}
+	}
 	if p := gameLauncherPinned(opts); p != "" {
 		launch(p)
 		return
@@ -471,6 +511,31 @@ func emuPickSheetOpen(game libraryGame, options []emuEntry, recommended bool, mo
 	PlayActivateSound()
 }
 
+// emuPickSheetOpenPick opens the sheet from a game's page: it chooses the
+// emulator the game will use (or Automatic, the best one) and saves it without
+// starting the game. then runs after the save, with the chosen launcher (""
+// for Automatic), so the page can show the new choice and reload its states.
+func emuPickSheetOpenPick(game libraryGame, options []emuEntry, recommended bool, then func(launcher string)) {
+	emuPickSheetOpen(game, options, recommended, emuAskAlways, then)
+	emuPickUI.pickOnly = true
+	emuPickUI.showAuto = true
+	emuPickUI.console = false
+	emuPickUI.remember = false
+	opts := gameOptionsFor(game.Path)
+	if opts.AutoEmulator {
+		emuPickUI.cursor = 0
+	} else if pinned := gameLauncherPinned(opts); pinned != "" {
+		clean := filepath.Clean(pinned)
+		emuPickUI.cursor = 0
+		for i, e := range options {
+			if strings.EqualFold(filepath.Clean(e.Launch), clean) {
+				emuPickUI.cursor = 1 + i
+				break
+			}
+		}
+	}
+}
+
 // emuPickNoteRan records launcher as the emulator game was started in without
 // a question, when the record differs: the save-state list, a resume and the
 // sheet's highlight read it back (resolveGameLauncherFor, emuPickLastIndex) as
@@ -527,6 +592,8 @@ func emuPickClose() {
 	emuPickUI.details = nil
 	emuPickUI.recommended = false
 	emuPickUI.more = 0
+	emuPickUI.pickOnly = false
+	emuPickUI.showAuto = false
 	emuPickUI.rowHits = emuPickUI.rowHits[:0]
 }
 
@@ -538,10 +605,19 @@ func emuPickCancel() {
 	PlayBackSound()
 }
 
+// emuPickAutoCount is the number of extra rows above the emulators: one for
+// Automatic (best) when the game page's chooser opened the sheet.
+func emuPickAutoCount() int {
+	if emuPickUI.showAuto {
+		return 1
+	}
+	return 0
+}
+
 // emuPickRows is how many rows the sheet has: the emulators, and the "Get
 // more cores" row when there is one.
 func emuPickRows() int {
-	n := len(emuPickUI.options)
+	n := len(emuPickUI.options) + emuPickAutoCount()
 	if emuPickUI.more > 0 {
 		n++
 	}
@@ -551,7 +627,12 @@ func emuPickRows() int {
 // emuPickOnMoreRow reports whether the highlight is on the "Get more cores"
 // row.
 func emuPickOnMoreRow() bool {
-	return emuPickUI.more > 0 && emuPickUI.cursor == len(emuPickUI.options)
+	return emuPickUI.more > 0 && emuPickUI.cursor == len(emuPickUI.options)+emuPickAutoCount()
+}
+
+// emuPickIsAutoRow reports whether the highlight is on Automatic (best).
+func emuPickIsAutoRow() bool {
+	return emuPickUI.showAuto && emuPickUI.cursor == 0
 }
 
 // emuPickGetMore is A on the last row: the sheet closes without starting the
@@ -563,7 +644,9 @@ func emuPickGetMore() {
 }
 
 // emuPickChoose starts the game with the highlighted emulator; remember pins
-// it to the game.
+// it to the game. On the game page's chooser (pickOnly) it saves the choice
+// and calls then without starting the game; Automatic (best) pins the
+// recommended emulator mode and drops the old switches.
 func emuPickChoose(remember bool) {
 	if !emuPickUI.open {
 		return
@@ -572,12 +655,51 @@ func emuPickChoose(remember bool) {
 		emuPickGetMore()
 		return
 	}
-	if emuPickUI.cursor < 0 || emuPickUI.cursor >= len(emuPickUI.options) {
+	game, then, pickOnly := emuPickUI.game, emuPickUI.then, emuPickUI.pickOnly
+	if emuPickIsAutoRow() {
+		best := ""
+		if len(emuPickUI.options) > 0 {
+			best = emuPickUI.options[0].Name
+		}
+		emuPickClose()
+		updateGameOptions(game.Path, func(o gameOptions) gameOptions {
+			o.AutoEmulator = true
+			o.Emulator = ""
+			o.LastEmulator = ""
+			o.FailedEmulator = ""
+			return o
+		})
+		if best != "" {
+			ShowToast(game.Label()+" uses the best emulator: "+best, ToastKindInfo)
+		} else {
+			ShowToast(game.Label()+" uses the automatic emulator choice", ToastKindInfo)
+		}
+		if then != nil {
+			then("")
+		}
 		return
 	}
-	choice := emuPickUI.options[emuPickUI.cursor]
-	game, then, firstMode := emuPickUI.game, emuPickUI.then, emuPickUI.remember
+	idx := emuPickUI.cursor - emuPickAutoCount()
+	if idx < 0 || idx >= len(emuPickUI.options) {
+		return
+	}
+	choice := emuPickUI.options[idx]
+	firstMode := emuPickUI.remember
 	emuPickClose()
+	if pickOnly {
+		updateGameOptions(game.Path, func(o gameOptions) gameOptions {
+			o.AutoEmulator = false
+			o.Emulator = choice.Launch
+			o.LastEmulator = choice.Launch
+			o.FailedEmulator = ""
+			return o
+		})
+		ShowToast(game.Label()+" will start in "+choice.Name, ToastKindInfo)
+		if then != nil {
+			then(choice.Launch)
+		}
+		return
+	}
 	updateGameOptions(game.Path, func(o gameOptions) gameOptions {
 		o.LastEmulator = choice.Launch
 		// The question is answered, so the picker may default to this one
@@ -585,6 +707,7 @@ func emuPickChoose(remember bool) {
 		o.FailedEmulator = ""
 		if remember {
 			o.Emulator = choice.Launch
+			o.AutoEmulator = false
 		}
 		return o
 	})
@@ -603,10 +726,14 @@ func emuPickChoose(remember bool) {
 // the console starts in (game-launchers.json, emuchoices.go), then starts this
 // game in it. A file that cannot be written keeps the sheet up.
 func emuPickChooseConsole() {
-	if !emuPickUI.open || !emuPickUI.console || emuPickUI.cursor < 0 || emuPickUI.cursor >= len(emuPickUI.options) {
+	if !emuPickUI.open || emuPickUI.pickOnly || !emuPickUI.console {
 		return
 	}
-	choice := emuPickUI.options[emuPickUI.cursor]
+	idx := emuPickUI.cursor - emuPickAutoCount()
+	if idx < 0 || idx >= len(emuPickUI.options) {
+		return
+	}
+	choice := emuPickUI.options[idx]
 	system := emuPickUI.game.System
 	if err := emuConsoleLauncherSet(system, choice.Launch); err != nil {
 		logWarn("library", "could not make %s the emulator for every %s game: %v", choice.Launch, system, err)
@@ -622,9 +749,10 @@ func emuPickChooseConsole() {
 func emuPickPlay() { emuPickChoose(emuPickUI.remember) }
 
 // emuPickAlt is Y: the other answer — once only (First time per game), or
-// always (Every launch). Nothing on the "Get more cores" row.
+// always (Every launch). Nothing on the "Get more cores" row or the game
+// page's chooser.
 func emuPickAlt() {
-	if emuPickOnMoreRow() {
+	if emuPickUI.pickOnly || emuPickOnMoreRow() {
 		return
 	}
 	emuPickChoose(!emuPickUI.remember)
@@ -672,9 +800,13 @@ func handleEmuPickKey(e *sdl.KeyboardEvent) bool {
 	case sdl.K_RETURN, sdl.K_KP_ENTER, sdl.K_SPACE:
 		emuPickPlay()
 	case sdl.K_y:
-		emuPickAlt()
+		if !emuPickUI.pickOnly {
+			emuPickAlt()
+		}
 	case sdl.K_x:
-		emuPickChooseConsole()
+		if !emuPickUI.pickOnly {
+			emuPickChooseConsole()
+		}
 	case sdl.K_ESCAPE, sdl.K_b, sdl.K_BACKSPACE:
 		emuPickCancel()
 	}
@@ -700,9 +832,13 @@ func handleEmuPickController(e *sdl.ControllerButtonEvent) bool {
 	case sdl.CONTROLLER_BUTTON_A:
 		emuPickPlay()
 	case sdl.CONTROLLER_BUTTON_Y:
-		emuPickAlt()
+		if !emuPickUI.pickOnly {
+			emuPickAlt()
+		}
 	case sdl.CONTROLLER_BUTTON_X:
-		emuPickChooseConsole()
+		if !emuPickUI.pickOnly {
+			emuPickChooseConsole()
+		}
 	case sdl.CONTROLLER_BUTTON_B, sdl.CONTROLLER_BUTTON_BACK:
 		emuPickCancel()
 	}
@@ -776,34 +912,69 @@ func gameEmulatorLabel(pinned string, choices []emuEntry) string {
 	return filepath.Base(pinned)
 }
 
-// cycleGameEmulator steps along "Ask…" and the emulators that fit, without
-// wrapping (like the sheet's other ladders). A pinned launcher no longer in
-// the list steps back to asking.
-func cycleGameEmulator(pinned string, choices []emuEntry, delta int) string {
-	ladder := make([]string, 0, len(choices)+1)
-	ladder = append(ladder, "")
-	for _, e := range choices {
-		ladder = append(ladder, e.Launch)
+// cycleGameEmulatorMode steps along Automatic (best), the global default and
+// the emulators that fit. wrap makes A walk the list and return to Automatic.
+// A pinned launcher no longer in the list steps back to the default. The
+// returned bool says whether the choice changed.
+func cycleGameEmulatorMode(opts gameOptions, choices []emuEntry, delta int, wrap bool) (gameOptions, bool) {
+	type mode struct {
+		auto   bool
+		launch string
 	}
-	pinned = strings.TrimSpace(pinned)
-	idx := -1
-	for i, v := range ladder {
-		if v == pinned || (v != "" && pinned != "" && strings.EqualFold(filepath.Clean(v), filepath.Clean(pinned))) {
-			idx = i
-			break
+	ladder := make([]mode, 0, len(choices)+2)
+	ladder = append(ladder, mode{auto: true}, mode{})
+	for _, e := range choices {
+		if strings.TrimSpace(e.Launch) != "" {
+			ladder = append(ladder, mode{launch: e.Launch})
 		}
 	}
-	if idx < 0 {
-		return ""
-	}
-	idx += delta
-	if idx < 0 {
+	idx := 1
+	if opts.AutoEmulator {
 		idx = 0
+	} else if pinned := strings.TrimSpace(opts.Emulator); pinned != "" {
+		found := false
+		for i, m := range ladder {
+			if i >= 2 && strings.EqualFold(filepath.Clean(m.launch), filepath.Clean(pinned)) {
+				idx, found = i, true
+				break
+			}
+		}
+		if !found {
+			opts.AutoEmulator = false
+			opts.Emulator = ""
+			opts.FailedEmulator = ""
+			return opts, true
+		}
 	}
-	if idx >= len(ladder) {
-		idx = len(ladder) - 1
+	next := idx + delta
+	if wrap {
+		if next < 0 {
+			next = len(ladder) - 1
+		}
+		if next >= len(ladder) {
+			next = 0
+		}
+	} else {
+		if next < 0 {
+			next = 0
+		}
+		if next >= len(ladder) {
+			next = len(ladder) - 1
+		}
 	}
-	return ladder[idx]
+	if next == idx {
+		return opts, false
+	}
+	chosen := ladder[next]
+	opts.AutoEmulator = chosen.auto
+	opts.Emulator = chosen.launch
+	if chosen.auto {
+		opts.LastEmulator = ""
+		opts.FailedEmulator = ""
+	} else if chosen.launch != "" {
+		opts.FailedEmulator = ""
+	}
+	return opts, true
 }
 
 // emuPickEatRelease reports (once) whether a left-button release belongs to
@@ -939,7 +1110,21 @@ func renderEmuPick(renderer *sdl.Renderer, config *Config) {
 		if selected {
 			strokeRoundedRect(renderer, rect.X, rect.Y, rect.W, rect.H, 10, themeFocusRingWidth(), focusColor)
 		}
-		if idx >= len(emuPickUI.options) {
+		if emuPickUI.showAuto && idx == 0 {
+			// Automatic (best) row: the recommended emulator for this hardware
+			// picks itself and clears the old switches (gameOptions.AutoEmulator).
+			line := "Picks the best emulator for this device"
+			if len(emuPickUI.options) > 0 {
+				line = "Best for this device: " + emuPickUI.options[0].Name
+			}
+			renderText(renderer, config, medium, ellipsize(medium, "Automatic (best)", rect.W-28), ColorTextPrimary(),
+				rect.X+14, rect.Y+8)
+			renderText(renderer, config, font, ellipsize(font, line, rect.W-28), ColorTextTertiary(),
+				rect.X+14, rect.Y+8+medH+2)
+			continue
+		}
+		optIdx := idx - emuPickAutoCount()
+		if optIdx >= len(emuPickUI.options) {
 			// The "Get more cores" row (emumorecores.go).
 			name, line := emuPickMoreText()
 			renderText(renderer, config, medium, ellipsize(medium, name, rect.W-28), ColorTextPrimary(),
@@ -948,9 +1133,9 @@ func renderEmuPick(renderer *sdl.Renderer, config *Config) {
 				rect.X+14, rect.Y+8+medH+2)
 			continue
 		}
-		e := emuPickUI.options[idx]
+		e := emuPickUI.options[optIdx]
 		nameRoom := rect.W - 28
-		if idx == 0 && emuPickUI.recommended {
+		if optIdx == 0 && emuPickUI.recommended {
 			// The emulator recommended for this hardware wears a badge at the
 			// row's right edge (emubest.go).
 			const badge = "Recommended"
@@ -965,30 +1150,39 @@ func renderEmuPick(renderer *sdl.Renderer, config *Config) {
 		renderText(renderer, config, medium, ellipsize(medium, e.Name, nameRoom), ColorTextPrimary(),
 			rect.X+14, rect.Y+8)
 		detail := ""
-		if idx < len(emuPickUI.details) {
-			detail = emuPickUI.details[idx]
+		if optIdx < len(emuPickUI.details) {
+			detail = emuPickUI.details[optIdx]
 		}
 		renderText(renderer, config, font, ellipsize(font, detail, rect.W-28), ColorTextTertiary(),
 			rect.X+14, rect.Y+8+medH+2)
 	}
 
-	console := FooterHint{}
-	if emuPickUI.console && !emuPickOnMoreRow() {
-		console = FooterHint{"X", "All " + emuPickUI.game.System}
-	}
-	play, alt := FooterHint{"A", "Play"}, FooterHint{"Y", "Always use"}
-	if emuPickUI.remember {
-		// First time per game: A is the choice the game keeps.
-		play, alt = FooterHint{"A", "Play, remember"}, FooterHint{"Y", "Just once"}
-	}
-	if emuPickOnMoreRow() {
-		play, alt = FooterHint{"A", "Download"}, FooterHint{}
-	}
-	hint := hintLine(FooterHint{"D-Pad", "Emulator"}, play, alt, console, FooterHint{"B", "Cancel"})
-	if tw, _ := measureText(font, hint); tw > innerW {
-		// A long console name ("PlayStation Portable"): the D-Pad hint goes
-		// first, so Cancel stays on the line.
-		hint = hintLine(play, alt, console, FooterHint{"B", "Cancel"})
+	var hint string
+	if emuPickUI.pickOnly {
+		play := FooterHint{"A", "Use"}
+		if emuPickOnMoreRow() {
+			play = FooterHint{"A", "Download"}
+		}
+		hint = hintLine(FooterHint{"D-Pad", "Emulator"}, play, FooterHint{"B", "Cancel"})
+	} else {
+		console := FooterHint{}
+		if emuPickUI.console && !emuPickOnMoreRow() {
+			console = FooterHint{"X", "All " + emuPickUI.game.System}
+		}
+		play, alt := FooterHint{"A", "Play"}, FooterHint{"Y", "Always use"}
+		if emuPickUI.remember {
+			// First time per game: A is the choice the game keeps.
+			play, alt = FooterHint{"A", "Play, remember"}, FooterHint{"Y", "Just once"}
+		}
+		if emuPickOnMoreRow() {
+			play, alt = FooterHint{"A", "Download"}, FooterHint{}
+		}
+		hint = hintLine(FooterHint{"D-Pad", "Emulator"}, play, alt, console, FooterHint{"B", "Cancel"})
+		if tw, _ := measureText(font, hint); tw > innerW {
+			// A long console name ("PlayStation Portable"): the D-Pad hint goes
+			// first, so Cancel stays on the line.
+			hint = hintLine(play, alt, console, FooterHint{"B", "Cancel"})
+		}
 	}
 	renderText(renderer, config, font, ellipsize(font, hint, innerW), ColorTextSecondary(),
 		panelX+pad, panelY+panelH-footerH+2)
