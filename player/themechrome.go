@@ -29,13 +29,13 @@ var themeChrome = themeChromeProfile{fillScale: 1, edgeScale: 1, radiusScale: 1}
 // themeChromeStyles are the named surface recipes a theme (or theme file) can
 // ask for in its "style" key.
 var themeChromeStyles = map[string]themeChromeProfile{
-	"":          {fillScale: 1, edgeScale: 1, radiusScale: 1},
-	"glass":     {fillScale: 1, edgeScale: 1, radiusScale: 1},
-	"flat":      {fillScale: 0.45, edgeScale: 1.15, ringWidth: 2, radiusScale: 0.65, tileRadius: 12},
-	"outlined":  {fillScale: 0.18, edgeScale: 1.55, ringWidth: 2, radiusScale: 0.35, tileRadius: 6},
-	"terminal":  {fillScale: 0.22, edgeScale: 1.45, ringWidth: 1, radiusScale: 0.2, tileRadius: 3},
-	"paper":     {fillScale: 0.6, edgeScale: 1.2, ringWidth: 2, radiusScale: 0.8, tileRadius: 14},
-	"elevated":  {fillScale: 1.3, edgeScale: 0.8, ringWidth: 3, radiusScale: 1.2, tileRadius: 22},
+	"":         {fillScale: 1, edgeScale: 1, radiusScale: 1},
+	"glass":    {fillScale: 1, edgeScale: 1, radiusScale: 1},
+	"flat":     {fillScale: 0.45, edgeScale: 1.15, ringWidth: 2, radiusScale: 0.65, tileRadius: 12},
+	"outlined": {fillScale: 0.18, edgeScale: 1.55, ringWidth: 2, radiusScale: 0.35, tileRadius: 6},
+	"terminal": {fillScale: 0.22, edgeScale: 1.45, ringWidth: 1, radiusScale: 0.2, tileRadius: 3},
+	"paper":    {fillScale: 0.6, edgeScale: 1.2, ringWidth: 2, radiusScale: 0.8, tileRadius: 14},
+	"elevated": {fillScale: 1.3, edgeScale: 0.8, ringWidth: 3, radiusScale: 1.2, tileRadius: 22},
 }
 
 // themeChromeValid reports whether style is a known surface recipe.
@@ -63,11 +63,18 @@ func themePatternValid(pattern string) bool {
 
 // applyThemeChrome installs the active theme's surface recipe.
 func applyThemeChrome(style string) {
+	applyThemeChromeGlass(style, nil, nil)
+}
+
+// applyThemeChromeGlass installs the active theme's surface recipe, then
+// applies the theme's own glass fill and edge strengths over it
+// (theme_glass.go). Nil overrides keep the recipe's own values.
+func applyThemeChromeGlass(style string, fill, edge *float64) {
 	p, ok := themeChromeStyles[strings.ToLower(strings.TrimSpace(style))]
 	if !ok {
 		p = themeChromeStyles["glass"]
 	}
-	themeChrome = p
+	themeChrome = themeGlassApply(p, fill, edge)
 }
 
 // themeChromeSurfaceAlpha scales a surface fill's alpha for the active style.
