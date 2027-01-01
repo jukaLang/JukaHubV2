@@ -1135,7 +1135,9 @@ These user settings came on 2026-11-20 (all in the custom map):
   `played`, `all`, `added`, `unplayed`, `multi`, `genres` (unset =
   `last,played,all,added,unplayed`; `none` turns them all off) for the
   Collections tab's automatic folders; `idleScreenKind` (`stars`, `slides` or
-  `videos`) picks the idle screen while `ambientMode` is false
+  `videos`) picks the idle screen while `ambientMode` is false and
+  `idleScreenImages` (`both`, `box` or `shots`) picks the Game slideshow's
+  pictures
   ([COLLECTIONS.md](COLLECTIONS.md), [AMBIENT.md](AMBIENT.md)).
 - **Kid & Kiosk mode** lives in `data/ui-mode.json` (`mode` full/kiosk/kid,
   the parent code's salted hash, the whole-console kid list), not in the
