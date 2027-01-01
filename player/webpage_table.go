@@ -481,7 +481,9 @@ func (l *webLayouter) prepareWebTable(plan *webTablePlan, contentW int32) {
 				cell.FlexGapX = cell.Style.TableSpacingX
 				cell.Style.CellLastRow = lastRow
 				if r > 0 {
-					cell.MarginTop = cell.Style.TableSpacingY
+					// MarginTop carries the cell's own padding too, so the row
+					// gap the flow reads (MarginTop - PadTop) is the spacing.
+					cell.MarginTop = cell.Style.PadTop + cell.Style.TableSpacingY
 				}
 				cell.Style.TableColumnCount = cols
 				cell.Style.TableWidthPx = float64(target) / scale
@@ -499,7 +501,7 @@ func (l *webLayouter) prepareWebTable(plan *webTablePlan, contentW int32) {
 			placeholder.FlexGapX = placeholder.Style.TableSpacingX
 			placeholder.Style.CellLastRow = lastRow
 			if r > 0 {
-				placeholder.MarginTop = placeholder.Style.TableSpacingY
+				placeholder.MarginTop = placeholder.Style.PadTop + placeholder.Style.TableSpacingY
 			}
 			items = append(items, placeholder)
 		}

@@ -207,13 +207,17 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 	for i := 0; i < len(runs); i++ {
 		pr := &runs[i]
 		run := &pr.run
-		if !(run.HasBg || run.Chip != nil) || run.Font == nil {
+		if !(run.HasBg || run.Chip != nil || run.Control.IsBar()) || run.Font == nil {
 			continue
 		}
 		if run.BoxW > 0 && run.BoxH > 0 {
 			// The field's frame goes where its text goes: VerticalOffset below
 			// the row (a field in a centred flex item or a grid track).
-			webPaintField(r, x0+run.X, y+run.VerticalOffset, run.BoxW, run.BoxH, run.Bg, run.Field)
+			if run.Control.IsBar() {
+				webPaintBar(r, x0+run.X, y+run.VerticalOffset, run.BoxW, run.BoxH, run.Control)
+			} else {
+				webPaintField(r, x0+run.X, y+run.VerticalOffset, run.BoxW, run.BoxH, run.Bg, run.Field)
+			}
 			continue
 		}
 		if run.Chip != nil {
@@ -253,7 +257,7 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 		restore := webClipPaint(r, rect, run.Clip, run.HasClip, clipX, clipY)
 		if run.BoxW > 0 && run.BoxH > 0 && run.Font != nil {
 			pad := run.BoxPad
-			if pad < 6 {
+			if pad < 6 && !run.Control.IsBar() {
 				pad = 6
 			}
 			x += pad
@@ -452,6 +456,30 @@ func webPaintField(r *sdl.Renderer, x, y, w, h int32, bg sdl.Color, frame *webIn
 	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	_ = r.SetDrawColor(c.R, c.G, c.B, c.A)
 	_ = r.FillRects(sides[:n])
+}
+
+// webPaintBar paints a <progress> or <meter> control: a light track with the
+// filled share over it. The value label is drawn on top by the row's text
+// pass, centred by the run's BoxPad. Render thread.
+func webPaintBar(r *sdl.Renderer, x, y, w, h int32, ctrl *webControl) {
+	if r == nil || w <= 0 || h <= 0 || ctrl == nil {
+		return
+	}
+	radius := min32(h/2, 5)
+	webPaintFill(r, x, y, w, h, radius, sdl.Color{R: 219, G: 226, B: 238, A: 255})
+	fill := sdl.Color{R: 59, G: 130, B: 246, A: 255}
+	if ctrl.Kind == "meter" {
+		fill = sdl.Color{R: 22, G: 163, B: 74, A: 255}
+	}
+	frac := ctrl.BarFraction()
+	fw := int32(float64(w) * frac)
+	if frac > 0 && fw < radius*2 {
+		fw = min32(w, radius*2)
+	}
+	if fw > 0 {
+		webPaintFill(r, x, y, fw, h, radius, fill)
+	}
+	_ = r.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 }
 
 // webPaintStroke draws a page box's border ring of the given thickness. A

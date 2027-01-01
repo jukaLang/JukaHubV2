@@ -20744,6 +20744,44 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						}
 						wordW = boxW
 					}
+					if ctrl := run.Style.Control; ctrl != nil && ctrl.IsBar() {
+						// A progress or meter bar: ten em wide and a little over
+						// one line tall by default, with its value centred in it.
+						boxW = int32(ctrl.Width * baseSize / 16)
+						if ctrl.WidthPct > 0 {
+							boxW = int32(float64(avail) * ctrl.WidthPct / 100)
+						}
+						if boxW <= 0 {
+							boxW = int32(math.Round(160 * baseSize / 16))
+						}
+						if boxW > avail {
+							boxW = avail
+						}
+						if boxW < 32 {
+							boxW = 32
+						}
+						boxH = int32(math.Round(ctrl.Height * baseSize / 16))
+						if boxH <= 0 {
+							boxH = int32(math.Round(18 * baseSize / 16))
+						}
+						if boxH < int32(font.Height())+4 {
+							boxH = int32(font.Height()) + 4
+						}
+						if boxH > rowH*2 {
+							boxH = rowH * 2
+						}
+						if wordW > boxW-12 {
+							text = ellipsize(font, text, boxW-12)
+							if tw, _, err := webTextSize(font, text); err == nil {
+								wordW = int32(tw)
+							}
+						}
+						boxPad = (boxW - wordW) / 2
+						if boxPad < 4 {
+							boxPad = 4
+						}
+						wordW = boxW
+					}
 					// The run's first word comes after the left edges of the boxes
 					// it opens, its last before the right edges of those it
 					// closes, and both count when the line decides whether the
@@ -21527,6 +21565,10 @@ func collectWebControls(layout *webLayout) []webLinkHit {
 			ctrl := row.Runs[i].Control
 			if ctrl == nil {
 				ctrl = row.Runs[i].TapControl
+			}
+			if ctrl != nil && ctrl.IsBar() {
+				// A progress bar or meter is a readout, not a tap target.
+				ctrl = nil
 			}
 			if ctrl == nil || row.Runs[i].Font == nil || row.Runs[i].PointerEventsNone {
 				i++

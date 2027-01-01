@@ -803,6 +803,17 @@ func (l *webLayouter) shrinkToFitWidth(blocks []webBlock, avail int32) int32 {
 				line += w
 				continue
 			}
+			if ctrl := run.Style.Control; ctrl != nil && ctrl.IsBar() {
+				w := int32(ctrl.Width * scale)
+				if ctrl.WidthPct > 0 {
+					w = int32(float64(avail) * ctrl.WidthPct / 100)
+				}
+				if w <= 0 {
+					w = int32(math.Round(160 * scale))
+				}
+				line += w
+				continue
+			}
 			text := run.Text
 			if ri == 0 {
 				text = strings.TrimLeft(text, " \t")

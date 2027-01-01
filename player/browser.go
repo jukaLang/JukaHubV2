@@ -1972,6 +1972,11 @@ func browserActivatePageControl(renderer *sdl.Renderer, config *Config, elem Ele
 		browserRefreshFormState(elem)
 		PlayActivateSound()
 		return
+	case "button":
+		// A plain <button type="button"> belongs to the page's script, not to
+		// its form: pressing it here sends nothing.
+		PlayActivateSound()
+		return
 	case "check", "radio":
 		ctrl.Checked = !ctrl.Checked
 		if ctrl.Kind == "radio" && ctrl.Checked {
@@ -2038,6 +2043,11 @@ func browserFormControls(elem Element) []*webControl {
 		for _, run := range block.Runs {
 			ctrl := run.Style.Control
 			if ctrl == nil || seen[ctrl] {
+				continue
+			}
+			// A bar is a readout and a plain button is the page's own script
+			// hook: neither is a field the form sends or resets.
+			if ctrl.IsBar() || ctrl.Kind == "button" {
 				continue
 			}
 			seen[ctrl] = true
