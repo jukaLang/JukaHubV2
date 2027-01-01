@@ -214,7 +214,7 @@ func romdlDrawResults(renderer *sdl.Renderer, config *Config, fonts tbxFonts, fr
 		case romdl.loadErr != "":
 			icon = "wifi"
 			title = "Could not search the ROM sites"
-			text = romdl.loadErr + " — connect to Wi-Fi and try again."
+			text = storeLoadErrorText(romdl.loadErr)
 		case strings.TrimSpace(romdl.query) != "" && !strings.EqualFold(strings.TrimSpace(romdl.query), strings.TrimSpace(romdl.loadedQuery)):
 			icon = "search"
 			title = "Press Search to look up “" + strings.TrimSpace(romdl.query) + "”"
@@ -696,4 +696,14 @@ func romdlHints() []FooterHint {
 	}
 	hints = append(hints, FooterHint{Button: "Y", Label: "Search"}, FooterHint{Button: "L1/R1", Label: "Console"})
 	return append(hints, FooterHint{Button: "B", Label: "Back"})
+}
+
+// storeLoadErrorText is a store's failed-load line. A reason that already names
+// Wi-Fi is not given the advice a second time.
+func storeLoadErrorText(reason string) string {
+	reason = strings.TrimRight(strings.TrimSpace(reason), ".")
+	if strings.Contains(reason, "Wi-Fi") {
+		return reason + "."
+	}
+	return reason + " — connect to Wi-Fi and try again."
 }
