@@ -198,7 +198,7 @@ func inmapActSearch(c *Config, _ float64) bool {
 // has one: a game's options in the library, the action sheet in Files.
 func inmapActContextMenu(c *Config, _ float64) bool {
 	switch {
-	case gameLib.open:
+	case gameLib.open && !gameLibraryTabActive():
 		return openGameOptions()
 	case feSceneActive(c):
 		inmapTapButton(c, inmapBtnY)

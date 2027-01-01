@@ -4,11 +4,16 @@ package main
 // stored in Supabase.
 //
 // Every user may edit a game's description. The edit is saved locally in
-// gmetaRecord.Description (with its timestamp in DescriptionAt) and sent to
-// Supabase. When a game page opens online the shared copy is read: whichever
-// of the local and shared copies is newer wins, and a newer local copy (an
-// edit made offline, or an older description written before sharing) is sent
-// up. So a description another person edited shows up on this device too.
+// gmetaRecord.Description (with its timestamp in DescriptionAt) and marked
+// DescriptionDirty until Supabase has the same text. A dirty local edit is
+// pushed when the user edits, when a game starts, when its page opens or is
+// refreshed, while the page stays open, and when the connection returns, so
+// an edit made offline still reaches everyone.
+//
+// When a game's shared copy is read, a device with no unsent local edit
+// adopts it; a device with an unsent edit pushes its own text instead. The
+// shared copy is therefore authoritative between edits, and any user's edit
+// replaces the previous one for everybody, whatever their clocks say.
 //
 // The row lives in the existing game_stats table (game_stats.sql), whose
 // description column and anonymous read/insert/update policies are already
@@ -20,6 +25,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -41,22 +47,6 @@ func gameDescriptionRowKey(game libraryGame) string {
 	return gameDescriptionGamePrefix + key
 }
 
-// gameDescriptionTime parses a local or Supabase RFC3339 timestamp; the zero
-// time stands for none or an unreadable one.
-func gameDescriptionTime(stamp string) time.Time {
-	stamp = strings.TrimSpace(stamp)
-	if stamp == "" {
-		return time.Time{}
-	}
-	if t, err := time.Parse(time.RFC3339, stamp); err == nil {
-		return t
-	}
-	if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
-		return t
-	}
-	return time.Time{}
-}
-
 // gameDescriptionFetch reads the shared description of key. found is false
 // when no one has shared one yet.
 func gameDescriptionFetch(ctx context.Context, key string) (gameDescriptionRow, bool, error) {
@@ -73,52 +63,106 @@ func gameDescriptionFetch(ctx context.Context, key string) (gameDescriptionRow, 
 	return rows[0], true, nil
 }
 
-// gameDescriptionSubmit saves the shared description in Supabase (upsert on
-// the game key). The shared copy is kept even when cleared, so clearing it
-// reaches every device that has the older text.
-func gameDescriptionSubmit(game libraryGame, description, at string) {
-	rowKey := gameDescriptionRowKey(game)
-	if rowKey == "" {
-		return
-	}
-	if strings.TrimSpace(at) == "" {
-		at = time.Now().UTC().Format(time.RFC3339)
-	}
-	row := map[string]any{
-		"game":        rowKey,
-		"description": gmetaCutText(description),
-		"updated_at":  at,
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
-		defer cancel()
-		if err := gameReviewsRequest(ctx, "POST", "/rest/v1/game_stats", row, nil); err != nil {
-			logWarn("gamestats", "description save failed: %v", err)
-		}
-	}()
-}
-
 // gameDescriptionStamp is the timestamp a local description edit is stored
 // with.
 func gameDescriptionStamp() string {
 	return time.Now().UTC().Format(time.RFC3339)
 }
 
-// gameDescriptionsRefresh reads the shared description of the open game page
-// on a worker and merges it with the local copy on the main thread.
-func gameDescriptionsRefresh() {
-	if !gmetaUI.open || !IsOnline() {
+// gameDescriptionWrite is one queued shared description save.
+type gameDescriptionWrite struct {
+	game        libraryGame
+	description string
+	at          string
+}
+
+// gameDescriptionWrites serialises saves per game key and keeps only the
+// newest waiting text, so rapid edits reach Supabase in order and the last
+// one wins.
+var gameDescriptionWrites = sharedWriteQueue[gameDescriptionWrite]{
+	send: gameDescriptionSend,
+	done: gameDescriptionWriteDone,
+}
+
+// gameDescriptionSubmit queues the game's description for Supabase.
+func gameDescriptionSubmit(game libraryGame, description, at string) {
+	if gameDescriptionRowKey(game) == "" {
 		return
 	}
-	game := gmetaUI.game
-	if game.System == html5LibrarySystem {
+	if strings.TrimSpace(at) == "" {
+		at = gameDescriptionStamp()
+	}
+	gameDescriptionWrites.submit(gameDescriptionRowKey(game), gameDescriptionWrite{
+		game:        game,
+		description: gmetaCutText(description),
+		at:          at,
+	})
+}
+
+// gameDescriptionSend saves one queued description in Supabase (upsert on the
+// game key). The shared copy is kept even when cleared, so clearing it
+// reaches every device that has the older text.
+func gameDescriptionSend(_ string, job gameDescriptionWrite) bool {
+	if testing.Testing() {
+		return true
+	}
+	row := map[string]any{
+		"game":        gameDescriptionRowKey(job.game),
+		"description": job.description,
+		"updated_at":  job.at,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
+	defer cancel()
+	if err := gameReviewsRequest(ctx, "POST", "/rest/v1/game_stats", row, nil); err != nil {
+		logWarn("gamestats", "description save failed: %v", err)
+		return false
+	}
+	return true
+}
+
+// gameDescriptionWriteDone clears the dirty mark once the shared copy holds
+// the text that was sent. An edit made while the request was in flight keeps
+// its mark and the newer queued save sends it.
+func gameDescriptionWriteDone(key string, job gameDescriptionWrite, ok bool) {
+	if !ok {
 		return
 	}
+	tbxPost(func() {
+		local, found := gmetaGet(job.game.System, job.game.Title)
+		if !found {
+			return
+		}
+		if local.Description == job.description && (local.DescriptionDirty || local.DescriptionAt != job.at) {
+			local = gmetaUpdate(job.game.System, job.game.Title, func(r *gmetaRecord) {
+				if r.Description == job.description {
+					r.DescriptionAt = job.at
+					r.DescriptionDirty = false
+				}
+			})
+		}
+		gameDescriptionUpdateOpenPage(key, local)
+	})
+}
+
+// gameDescriptionUpdateOpenPage shows a merged record on the open game page
+// when it is the same game. The update is posted, so callers on a worker or
+// the companion server never touch the page's state off the main thread.
+func gameDescriptionUpdateOpenPage(key string, rec gmetaRecord) {
+	tbxPost(func() {
+		if gmetaUI.open && gameReviewKey(gmetaUI.game) == key {
+			gmetaUI.rec = rec
+		}
+	})
+}
+
+// gameDescriptionsSync reads the shared description of game on a worker and
+// merges it with the local record on the main thread.
+func gameDescriptionsSync(game libraryGame) {
 	key := gameReviewKey(game)
-	if key == "" {
+	if testing.Testing() || key == "" || !IsOnline() {
 		return
 	}
-	gen := gmetaUI.gen
+	base, _ := gmetaGet(game.System, game.Title)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
 		defer cancel()
@@ -128,48 +172,65 @@ func gameDescriptionsRefresh() {
 			return
 		}
 		tbxPost(func() {
-			if !gmetaUI.open || gmetaUI.gen != gen || gameReviewKey(gmetaUI.game) != key {
-				return
-			}
-			local := gmetaUI.rec
-			localAt := gameDescriptionTime(local.DescriptionAt)
-			remoteAt := gameDescriptionTime(row.UpdatedAt)
-			if found && (local.DescriptionAt == "" || remoteAt.After(localAt)) {
-				if local.Description != row.Description || local.DescriptionAt != row.UpdatedAt {
-					stored := gmetaUpdate(game.System, game.Title, func(r *gmetaRecord) {
-						r.Description = row.Description
-						r.DescriptionAt = row.UpdatedAt
-					})
-					gmetaUI.rec = stored
-				}
-				return
-			}
-			if !found {
-				if strings.TrimSpace(local.Description) == "" {
-					return
-				}
-				if local.DescriptionAt == "" {
-					stamp := gameDescriptionStamp()
-					stored := gmetaUpdate(game.System, game.Title, func(r *gmetaRecord) {
-						r.DescriptionAt = stamp
-					})
-					gmetaUI.rec = stored
-					local = stored
-				}
-				gameDescriptionSubmit(game, local.Description, local.DescriptionAt)
-				return
-			}
-			if localAt.After(remoteAt) && local.Description != row.Description {
-				gameDescriptionSubmit(game, local.Description, local.DescriptionAt)
-			}
+			gameDescriptionsMerge(game, key, row, found, base)
 		})
 	}()
 }
 
+// gameDescriptionsMerge applies a fetched shared description on the main
+// thread: an unsent local edit is pushed, otherwise the shared copy wins so
+// any user's edit reaches this device. With no shared copy yet, a local
+// description written before sharing is pushed. base is the local record when
+// the fetch began; if the description moved meanwhile (an edit or its save
+// finished), this answer is stale and the next sync compares afresh.
+func gameDescriptionsMerge(game libraryGame, key string, row gameDescriptionRow, found bool, base gmetaRecord) {
+	local, _ := gmetaGet(game.System, game.Title)
+	if local.DescriptionDirty {
+		gameDescriptionSubmit(game, local.Description, local.DescriptionAt)
+		return
+	}
+	if local.Description != base.Description || local.DescriptionAt != base.DescriptionAt || local.DescriptionDirty != base.DescriptionDirty {
+		return
+	}
+	if found {
+		if local.Description != row.Description || local.DescriptionAt != row.UpdatedAt {
+			stored := gmetaUpdate(game.System, game.Title, func(r *gmetaRecord) {
+				r.Description = row.Description
+				r.DescriptionAt = row.UpdatedAt
+				r.DescriptionDirty = false
+			})
+			gameDescriptionUpdateOpenPage(key, stored)
+		}
+		return
+	}
+	if strings.TrimSpace(local.Description) == "" {
+		return
+	}
+	at := local.DescriptionAt
+	if strings.TrimSpace(at) == "" {
+		at = gameDescriptionStamp()
+	}
+	stored := gmetaUpdate(game.System, game.Title, func(r *gmetaRecord) {
+		r.DescriptionAt = at
+		r.DescriptionDirty = true
+	})
+	gameDescriptionUpdateOpenPage(key, stored)
+	gameDescriptionSubmit(game, stored.Description, stored.DescriptionAt)
+}
+
+// gameDescriptionsRefresh reads the shared description of the open game page
+// on a worker and merges it with the local copy on the main thread.
+func gameDescriptionsRefresh() {
+	if !gmetaUI.open || !IsOnline() {
+		return
+	}
+	gameDescriptionsSync(gmetaUI.game)
+}
+
 func init() {
 	gamePageRegisterOpened(func(game libraryGame) {
-		if game.System != html5LibrarySystem && IsOnline() {
-			gameDescriptionsRefresh()
+		if IsOnline() {
+			gameDescriptionsSync(game)
 		}
 	})
 }

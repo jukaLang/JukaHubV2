@@ -65,12 +65,19 @@ const (
 // castGoRelayOpen publishes port through localhost.run and returns the public
 // base address once it answers the companion page.
 func castGoRelayOpen(port, gen int) (string, error) {
-	return castGoRelayOpenWith(port, gen, castTunnelReady)
+	return castGoRelayOpenHooks(port, gen, publicLinkHooks{ready: castTunnelReady})
 }
 
 // castGoRelayOpenWith is castGoRelayOpen with the readiness gate passed in
 // (nil skips it; the tests use that to run against a local fake relay).
 func castGoRelayOpenWith(port, gen int, ready func(base string, wait time.Duration) error) (string, error) {
+	return castGoRelayOpenHooks(port, gen, publicLinkHooks{ready: ready})
+}
+
+// castGoRelayOpenHooks publishes port through localhost.run for whichever
+// feature owns the hooks (Screen Share by default, Watch Party when given its
+// own claim/close callbacks).
+func castGoRelayOpenHooks(port, gen int, h publicLinkHooks) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	fail := func(err error) (string, error) {
 		cancel()
@@ -195,23 +202,21 @@ func castGoRelayOpenWith(port, gen int, ready func(base string, wait time.Durati
 	}
 
 	// The relay prints the address before the route is live, so the link is
-	// only handed out once it answers the companion page.
-	if ready != nil {
-		if err := ready(u, castTunnelReadyWait); err != nil {
-			_ = client.Close()
-			_ = ln.Close()
-			return fail(errors.New("the relay printed " + u + " but the address does not answer: " + err.Error()))
-		}
+	// only handed out once it answers the served page.
+	if err := h.readyLink(u, castTunnelReadyWait); err != nil {
+		_ = client.Close()
+		_ = ln.Close()
+		return fail(errors.New("the relay printed " + u + " but the address does not answer: " + err.Error()))
 	}
 
-	if !castInternetClaimOn(gen, "localhostrun", u, port) {
+	if !h.claimLink(gen, "localhostrun", u, port) {
 		// A newer switch owns the link now: this relay closes instead of
 		// running on beside it.
 		_ = client.Close()
 		_ = ln.Close()
 		return "", errors.New("a newer switch superseded this one")
 	}
-	castTunnelProcReplace(func() {
+	h.replaceLink(func() {
 		cancel()
 		_ = ln.Close()
 		_ = client.Close()
@@ -228,7 +233,7 @@ func castGoRelayOpenWith(port, gen int, ready func(base string, wait time.Durati
 			return
 		default:
 		}
-		castInternetRelayLost(u)
+		h.lostLink(u)
 	}()
 	go func() {
 		t := time.NewTicker(castGoRelayKeepAlive)

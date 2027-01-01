@@ -117,11 +117,22 @@ func (s *companionServer) handleGamesJournalWrite(w http.ResponseWriter, r *http
 		http.Error(w, errJournalNote.Error(), http.StatusBadRequest)
 		return
 	}
+	prev, _ := gmetaGet(game.game.System, game.game.Title)
+	ratingChanged := prev.Rating != call.Rating
 	gmetaSetStatus(game.game.System, game.game.Title, call.Status)
 	rec := gmetaUpdate(game.game.System, game.game.Title, func(rec *gmetaRecord) {
 		rec.Rating = call.Rating
 		rec.Notes = strings.TrimSpace(call.Note)
+		if ratingChanged {
+			rec.ReviewDirty = true
+		}
 	})
+	// A rating set from the phone is this device's shared review stars too
+	// (game_reviews.go); the note stays local.
+	gameReviewsUpdateOpenPage(gameReviewKey(game.game), rec)
+	if ratingChanged {
+		gameReviewsSync(game.game, rec)
+	}
 	item := companionJournalReadOne(game)
 	item.Status, item.Rating, item.Note = gmetaStatus(rec), rec.Rating, rec.Notes
 	writeCompanionJSON(w, map[string]interface{}{"game": item})

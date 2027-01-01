@@ -110,6 +110,12 @@ type gameLibraryPanel struct {
 	// listRect is the games column of a console's page as last drawn: the
 	// letter-scrub bubble sits over its middle (game_library_scrub.go).
 	listRect sdl.Rect
+	// tab is the console page's open tab (game_library_tabs.go): Home or
+	// Download ROMs; romsSynced is the console the embedded downloader was
+	// last pointed at, and tabHits the pills as last drawn, for the mouse.
+	tab        int
+	romsSynced string
+	tabHits    []gameLibRowHit
 }
 
 type libraryArtDecodeResult struct {
@@ -324,15 +330,23 @@ func gameLibraryFocusFiltered() {
 	if systems := currentGameSystems(); len(systems) == 1 && len(systems[0].Games) > 0 {
 		gameLib.focus = 1
 		gameLibraryLastConsole = systems[0].Name
+		gameLibraryResetTab()
 	}
 }
 
-// gameLibraryBack is B (and Esc): one level at a time. A console's page goes
-// back to the grid; on the grid a search, then a tag filter, is dropped
-// before the library closes, since a filtered grid looks like a broken one.
+// gameLibraryBack is B (and Esc): one level at a time. A console page's
+// Download ROMs tab goes back to its Home tab first; the page goes back to the
+// grid; on the grid a search, then a tag filter, is dropped before the library
+// closes, since a filtered grid looks like a broken one.
 func gameLibraryBack() {
 	if gameLib.focus == 1 {
+		if gameLib.tab == gameLibTabRoms && gameLibraryTabActive() {
+			gameLibrarySetTab(gameLibTabHome)
+			PlayBackSound()
+			return
+		}
 		gameLib.focus = 0
+		gameLibraryResetTab()
 		PlayBackSound()
 		return
 	}
@@ -428,6 +442,10 @@ func openGameLibraryPanel() {
 	gameLib.query = ""
 	gameLib.logoSystem = ""
 	gameLib.logoAt = 0
+	gameLib.tab = gameLibTabHome
+	gameLib.romsSynced = ""
+	gameLib.tabHits = gameLib.tabHits[:0]
+	romdl.embedded = false
 	resetGameRandomPicker()
 	resetGameLibMenu()
 	resetHiddenItemsManager()
@@ -507,6 +525,7 @@ func gameLibrarySelectSystem(system string) bool {
 			gameLib.system = i
 			gameLib.cursor, gameLib.scroll = 0, 0
 			gameLib.focus = 1
+			gameLibraryResetTab()
 			return true
 		}
 	}
@@ -543,6 +562,10 @@ func closeGameLibraryPanel() {
 	// page's screenshots are textures and go with it.
 	gmetaCloseAll()
 	gameLibraryScrubReset()
+	gameLib.tab = gameLibTabHome
+	gameLib.romsSynced = ""
+	gameLib.tabHits = gameLib.tabHits[:0]
+	romdl.embedded = false
 	gameLib.open = false
 	// A scan that finishes after this must not write into a closed panel or a
 	// later visit that has already started its own scan.
@@ -968,6 +991,12 @@ func handleGameLibraryKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if e == nil || e.Type != sdl.KEYDOWN || !gameLib.open {
 		return false
 	}
+	// A tbx sheet (the downloader's result sheet, romdlOpenDetail) sits over
+	// the library like it does over its own screens.
+	if tbxSheetVisible(config) {
+		tbxSheetAction(tbxKeyAction(e))
+		return true
+	}
 	// The sheets are stacked on the library, so they read every key first.
 	if gameOptsUI.open {
 		return handleGameOptionsKey(e)
@@ -990,6 +1019,11 @@ func handleGameLibraryKey(e *sdl.KeyboardEvent, config *Config) bool {
 	// A game's page, its tag sheet and the tag filter (gmeta_ui.go).
 	if gmetaSheetOpen() {
 		return gmetaHandleKey(e, config)
+	}
+	// A console page's Download ROMs tab is Get ROMs: its keys are the
+	// downloader's (game_library_tabs.go).
+	if gameLibraryTabActive() {
+		return gameLibraryRomsKey(e, config)
 	}
 	switch e.Keysym.Sym {
 	case sdl.K_UP:
@@ -1053,6 +1087,10 @@ func ctrlGameLibrary(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if virtualKeyboardActive {
 		return false
 	}
+	if tbxSheetVisible(config) {
+		tbxSheetAction(tbxPadAction(e))
+		return true
+	}
 	if gameOptsUI.open {
 		return ctrlGameOptions(e)
 	}
@@ -1074,6 +1112,9 @@ func ctrlGameLibrary(e *sdl.ControllerButtonEvent, config *Config) bool {
 	// A game's page, its tag sheet and the tag filter (gmeta_ui.go).
 	if gmetaSheetOpen() {
 		return gmetaHandlePad(e, config)
+	}
+	if gameLibraryTabActive() {
+		return gameLibraryRomsPad(e, config)
 	}
 	switch e.Button {
 	case sdl.CONTROLLER_BUTTON_DPAD_UP:
@@ -1131,6 +1172,10 @@ func handleGameLibraryMouse(mx, my int32, config *Config) bool {
 	if !gameLib.open {
 		return false
 	}
+	if tbxSheetVisible(config) {
+		tbxSheetMouse(mx, my)
+		return true
+	}
 	if gameOptsUI.open {
 		return handleGameOptionsMouse(mx, my)
 	}
@@ -1151,6 +1196,22 @@ func handleGameLibraryMouse(mx, my int32, config *Config) bool {
 	}
 	if gmetaSheetOpen() {
 		return gmetaHandleMouse(mx, my, config)
+	}
+	// The console page's tab pills sit above its body.
+	for _, hit := range gameLib.tabHits {
+		if pointInRect(mx, my, hit.rect) {
+			if hit.index != gameLib.tab {
+				gameLibrarySetTab(hit.index)
+				PlayNavSound()
+			}
+			return true
+		}
+	}
+	// The Download ROMs tab is Get ROMs: a click on its chips, rows or
+	// buttons is the downloader's (romdlClick), then the header and top bar
+	// below still go back and close.
+	if gameLibraryTabActive() && romdlClick(mx, my, config) {
+		return true
 	}
 	// The hit lists belong to the level on screen: the grid's buttons and a
 	// page's games are never both drawn, so neither list is stale here.
@@ -2063,13 +2124,24 @@ func drawGameLibraryTileCover(renderer *sdl.Renderer, config *Config, system lib
 
 // gameLibraryFooterHints is the footer for the level on screen.
 func gameLibraryFooterHints(config *Config) []FooterHint {
+	if tbxSheetVisible(config) {
+		return tbxSheetHints()
+	}
 	if gameLib.lib.Total == 0 && len(gameLib.recents) == 0 {
 		return []FooterHint{{"Y", "Rescan"}, {"B", "Close"}}
 	}
 	if gameLib.focus == 1 {
+		// The Download ROMs tab is Get ROMs, with its own hints.
+		if gameLibraryTabActive() {
+			return gameLibraryRomsHints()
+		}
 		// B second: the planner drops hints from the end on a narrow
 		// footer, and the way back must be the last to go.
 		hints := []FooterHint{{"A", "Open"}, {"B", "Consoles"}}
+		// L2 / R2 switch between Home and Download ROMs (game_library_tabs.go).
+		if system, ok := selectedLibrarySystem(); ok && gameLibraryTabsAvailable(system) {
+			hints = append(hints, FooterHint{"L2/R2", "Tabs"})
+		}
 		// The Cube's Left/Right change console (game_library_cube.go).
 		hints = append(hints, libraryLayoutPageHints()...)
 		// Select's menu holds the random pick and the tag filter, which no
@@ -2081,7 +2153,7 @@ func gameLibraryFooterHints(config *Config) []FooterHint {
 			hints = append(hints, FooterHint{"X", "LAN Play"})
 		}
 		hints = append(hints, FooterHint{"Start / O", "Options"})
-		// L2 / R2 jump by letter (game_library_scrub.go).
+		// PgUp / PgDn still jump by letter (game_library_scrub.go).
 		if scrub, ok := gameLibraryScrubHint(); ok {
 			hints = append(hints, scrub)
 		}
@@ -2144,6 +2216,16 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	if !hasSystem {
 		gameLib.focus = 0
 	}
+	// A real console's page carries the Home / Download ROMs tabs
+	// (game_library_tabs.go). Anything else drops back to Home.
+	tabsOn := hasSystem && gameLib.focus == 1 && gameLibraryTabsAvailable(system)
+	if !tabsOn {
+		gameLib.tab = gameLibTabHome
+		gameLib.romsSynced = ""
+	}
+	if tabsOn && gameLib.tab == gameLibTabRoms {
+		gameLibraryRomsSync(false)
+	}
 	// Ease the library's highlight to the focused console's accent or, when
 	// the console has none, the focused game's box art (consoleaccents.go,
 	// boxartaccent.go).
@@ -2152,7 +2234,7 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 		consoleName = system.Name
 	}
 	artPath := ""
-	if hasSystem && gameLib.focus == 1 {
+	if hasSystem && gameLib.focus == 1 && gameLib.tab == gameLibTabHome {
 		if g, ok := selectedLibraryGame(); ok {
 			artPath = g.Art
 		}
@@ -2165,7 +2247,11 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	innerW := screenWidth - 2*margin
 	header := UIPanelHeader("Games", gameLibraryStatus(), "gamepad")
 	if gameLib.focus == 1 {
-		header = UIPanelHeader(consoleDisplayName(system.Name), gameLibrarySystemStatus(system), librarySystemRowGlyph(system))
+		status := gameLibrarySystemStatus(system)
+		if tabsOn && gameLib.tab == gameLibTabRoms {
+			status = gameLibraryRomsStatus(status)
+		}
+		header = UIPanelHeader(consoleDisplayName(system.Name), status, librarySystemRowGlyph(system))
 	}
 	header.X, header.Y, header.W = margin, top+6, innerW
 	band := uiPageHeaderMetricsFor(config, header)
@@ -2203,6 +2289,13 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 
 	footer := sceneFooterBand()
 	bodyY := header.Y + band.Height + 16
+	if tabsOn {
+		// The tab strip sits between the page header and the body; the body
+		// starts below it.
+		bodyY = drawGameLibraryTabs(renderer, config, margin, header.Y+band.Height+10, innerW) + 12
+	} else {
+		gameLib.tabHits = gameLib.tabHits[:0]
+	}
 	body := sdl.Rect{X: margin, Y: bodyY, W: innerW, H: footer.Y - 14 - bodyY}
 	if gameLib.focus == 0 {
 		// No game is in view on the grid, so no snap plays and no preview is
@@ -2211,6 +2304,20 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 		gameLib.gameHits = gameLib.gameHits[:0]
 		gameLib.artRect = sdl.Rect{}
 		renderGameLibraryGrid(renderer, config, systems, body)
+	} else if tabsOn && gameLib.tab == gameLibTabRoms {
+		// The Download ROMs tab is Get ROMs' body under the console's header
+		// (game_library_tabs.go, romdlDrawBody).
+		gameLib.systemHits = gameLib.systemHits[:0]
+		gameLib.gameHits = gameLib.gameHits[:0]
+		gameLib.artRect = sdl.Rect{}
+		gameLib.listRect = sdl.Rect{}
+		gameLib.logoSystem = ""
+		snapPreviewStop()
+		romdl.lastFrame = time.Now()
+		if fonts, ok := tbxLoadFonts(config); ok {
+			frame := tbxFrame{x: body.X, w: body.W, bodyTop: body.Y, bodyBot: body.Y + body.H}
+			romdlDrawBody(renderer, config, fonts, frame, body)
+		}
 	} else {
 		gameLib.systemHits = gameLib.systemHits[:0]
 		// Back on the grid, however it gets there, the focused console's
@@ -2220,8 +2327,10 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 		// The letter a jump landed on, over the games (game_library_scrub.go).
 		drawGameLibraryScrubBubble(renderer, config, gameLib.listRect)
 	}
-	narrateGameLibrary(systems, system, hasSystem) // spoken navigation (narrate_hooks.go)
-	gameWarmNoteLibrary()                          // the highlighted game's files warmed up (gamewarm.go)
+	if gameLib.focus == 0 || gameLib.tab == gameLibTabHome {
+		narrateGameLibrary(systems, system, hasSystem) // spoken navigation (narrate_hooks.go)
+		gameWarmNoteLibrary()                          // the highlighted game's files warmed up (gamewarm.go)
+	}
 
 	peerDrawFooter(renderer, config, gameLibraryFooterHints(config))
 	// A game's page, its tag sheet and the tag filter's chooser sit on the
@@ -2233,6 +2342,9 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	renderPlayNextManager(renderer, config)
 	renderGameRandomPicker(renderer, config)
 	renderGameOptionsPanel(renderer, config)
+	// A tbx sheet opened from the Download ROMs tab (the result's details,
+	// romdlOpenDetail) sits over the whole page like on its own screens.
+	tbxRenderSheet(renderer, config)
 }
 
 // renderGameLibraryGames draws a console's page: its games in the chosen

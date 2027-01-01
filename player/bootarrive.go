@@ -258,7 +258,7 @@ func bootArrivePlanFor(config *Config, w, h int32) bootArrivePlan {
 		return whole
 	}
 	switch homeArrangement(config) {
-	case homeArrangementCustom, homeArrangementDashboard, homeArrangementGrid:
+	case homeArrangementCustom, homeArrangementDashboard, homeArrangementGrid, homeArrangementDock:
 	default:
 		return whole
 	}

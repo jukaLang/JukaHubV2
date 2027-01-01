@@ -226,7 +226,10 @@ func webInlineSpriteBox(st *webStyle) bool {
 // (or a flex/grid/table box), not floated or positioned, not a direct item of
 // a flex or grid container, and not inside a form control's collected label.
 func (p *webParser) webImageInline(style webStyle) bool {
-	if style.DisplayBlock || style.DisplayContents || style.Display != webDisplayBlock {
+	// display:inline-flex / inline-grid is inline-level just like
+	// inline-block: only a block-level display (flex, grid, table, block)
+	// takes an image out of its line.
+	if style.DisplayBlock || style.DisplayContents {
 		return false
 	}
 	if style.FloatSide != 0 || style.Position == webPositionAbsolute || style.Position == webPositionFixed {

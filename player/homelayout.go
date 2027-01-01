@@ -233,6 +233,8 @@ func homeArrangementLabel(name string) string {
 		return "Widgets"
 	case homeArrangementTabs:
 		return "Tabs"
+	case homeArrangementDock:
+		return "Content dock"
 	}
 	return "Custom (from jukaconfig.json)"
 }
@@ -250,6 +252,8 @@ func normalizeHomeArrangement(name string) string {
 		return homeArrangementWidgets
 	case homeArrangementTabs, "tab", "jukaos", "v2":
 		return homeArrangementTabs
+	case homeArrangementDock, "content dock", "content-dock":
+		return homeArrangementDock
 	}
 	return homeArrangementCustom
 }
@@ -269,7 +273,7 @@ func homeArrangementIsDynamic(name string) bool {
 // config it is what Standard already shows, and two identical choices would
 // only confuse — a theme that installs it shows as Standard.
 var homeArrangementChoiceList = [...]string{
-	homeArrangementTabs, homeArrangementCustom, homeArrangementGrid, homeArrangementCarousel, homeArrangementWidgets,
+	homeArrangementTabs, homeArrangementCustom, homeArrangementGrid, homeArrangementCarousel, homeArrangementWidgets, homeArrangementDock,
 }
 
 // homeArrangementChoiceLabel is a choice's name in Settings and on the strip.
@@ -283,6 +287,8 @@ func homeArrangementChoiceLabel(name string) string {
 		return "Carousel"
 	case homeArrangementWidgets:
 		return "Widgets"
+	case homeArrangementDock:
+		return "Content dock"
 	}
 	return "Standard"
 }
@@ -393,6 +399,8 @@ func homeArrangementRects(name string, width, height int32) map[HomeFocusID]sdl.
 	switch normalizeHomeArrangement(name) {
 	case homeArrangementGrid:
 		return homeGridRects(width, height)
+	case homeArrangementDock:
+		return homeDockRects(width, height)
 	}
 	return nil
 }
@@ -678,7 +686,7 @@ func (h *HomeLayout) Move(direction FocusDirection) HomeFocusID {
 	if h.tabsActive() && homeTabs.on {
 		return h.tabsMove(direction)
 	}
-	if h.Arrangement == homeArrangementGrid || h.geometryEdited {
+	if h.Arrangement == homeArrangementGrid || h.Arrangement == homeArrangementDock || h.geometryEdited {
 		// The power button is not a body card, and the graph's Up from it names
 		// the dashboard's Favorites: here Up takes whichever card is drawn
 		// above it.
@@ -1067,7 +1075,11 @@ func (h *HomeLayout) Render(renderer *sdl.Renderer, fonts HomeFonts, data HomeVi
 			// (title and icon) over the header -- the now-playing entry sits on
 			// the bell's shoulder, so a stray card would cover it.
 		default:
-			h.drawActionCard(renderer, fonts, item, id == focused, data.Pressed == id, pressDepth, cardLift)
+			if h.dockArrangement() && homeDockItem(id) {
+				h.drawDockCard(renderer, fonts, item, id == focused, data.Pressed == id, pressDepth, cardLift)
+			} else {
+				h.drawActionCard(renderer, fonts, item, id == focused, data.Pressed == id, pressDepth, cardLift)
+			}
 		}
 	}
 	// Standard and the Hero grid cannot be rearranged: while editing, their

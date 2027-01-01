@@ -524,13 +524,19 @@ func emuPickSheetOpenPick(game libraryGame, options []emuEntry, recommended bool
 	opts := gameOptionsFor(game.Path)
 	if opts.AutoEmulator {
 		emuPickUI.cursor = 0
-	} else if pinned := gameLauncherPinned(opts); pinned != "" {
-		clean := filepath.Clean(pinned)
+	} else {
+		target := gameLauncherPinned(opts)
+		if target == "" {
+			target = gmetaEmulatorInfo(game, options, recommended).launcher
+		}
 		emuPickUI.cursor = 0
-		for i, e := range options {
-			if strings.EqualFold(filepath.Clean(e.Launch), clean) {
-				emuPickUI.cursor = 1 + i
-				break
+		if target != "" {
+			clean := filepath.Clean(target)
+			for i, e := range options {
+				if strings.EqualFold(filepath.Clean(e.Launch), clean) {
+					emuPickUI.cursor = 1 + i
+					break
+				}
 			}
 		}
 	}

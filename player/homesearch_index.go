@@ -238,7 +238,8 @@ func homeSearchCatalog() []homeSearchEntry {
 		{title: "Logs", where: "Tools", icon: "logs", keys: "logs log export diagnostics debug", scene: "LogExporter"},
 		{title: "Terminal", where: "Tools", icon: "terminal", keys: "terminal shell command line console bash cmd prompt", scene: "Terminal"},
 		{title: "Scheduled tasks", where: "Tools", icon: "schedule", keys: "scheduled tasks cron schedule startup timer automation", open: schedOpen},
-		{title: "Watch Party", where: "Tools", icon: "party", keys: "watch party together sync friends share room", open: partyOpenScreen},
+		{title: "Watch Party", where: "Tools", icon: "party", keys: "watch party together sync friends share room online", open: partyOpenScreen},
+		{title: "Multiplayer room", where: "Tools", icon: "gamepad", keys: "multiplayer online game room host join controller netplay together", open: multiplayerOpenScreen},
 		{title: "Party Mode", where: "Tools", icon: "sparkles", keys: "party mode game show guess the game quiz trivia box art cover friends phones buzz", open: pmodeOpenScreen},
 		{title: "Toolbox", where: "Tools", icon: "toolbox", keys: "toolbox command line tools install binaries", open: tbxOpenScreen},
 		{title: "Audit toolkit", where: "Tools", icon: "audit", keys: "audit security scan pentest nmap tls ssl ssh testssl sslscan tcpdump secrets gitleaks dependencies osv yara binwalk firmware", open: auditOpenScreen},
@@ -479,6 +480,7 @@ var homeSearchQSAliases = map[string]string{
 	"legend":     "controller legend buttons",
 	"ctlmode":    "controller mode gamepad",
 	"stopwatch":  "watch timer clock",
+	"screenshot": "capture screen shot picture camera",
 	"closeall":   "close all apps games memory",
 }
 

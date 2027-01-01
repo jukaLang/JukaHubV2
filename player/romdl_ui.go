@@ -42,6 +42,7 @@ func romdlOpen(config *Config) {
 	if config == nil {
 		return
 	}
+	romdl.embedded = false
 	tbxOpenScene(config, romdlSceneName)
 }
 
@@ -84,6 +85,7 @@ func romdlHeader() UIPageHeader {
 }
 
 func romdlRender(renderer *sdl.Renderer, config *Config) {
+	romdl.embedded = false
 	if romdl.visit.begin() {
 		romdlEnter()
 	}
@@ -93,7 +95,14 @@ func romdlRender(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 	frame := tbxBeginFrame(renderer, config, romdlHeader())
-	body := frame.bodyRect()
+	romdlDrawBody(renderer, config, fonts, frame, frame.bodyRect())
+	tbxEndFrame(renderer, config)
+}
+
+// romdlDrawBody draws the downloader's chips and list into body: the Get ROMs
+// screen's own body, and the Games library console page's Download ROMs tab
+// (game_library_tabs.go), which lends it the library's frame and header.
+func romdlDrawBody(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame tbxFrame, body sdl.Rect) {
 	nav := &romdl.nav
 	nav.begin(body.Y, body.H)
 	tbxClip(renderer, body)
@@ -111,7 +120,30 @@ func romdlRender(renderer *sdl.Renderer, config *Config) {
 		nav.reveal()
 	}
 	tbxDrawScrollbar(renderer, frame.x+frame.w+10, body.Y, body.H, nav.contentH, nav.scroll)
-	tbxEndFrame(renderer, config)
+}
+
+// romdlLeaveLibrary closes the Games library when the downloader is embedded
+// in its Download ROMs tab: the library is drawn over every scene, so a
+// browser or Wi-Fi page opened from the tab would sit underneath it.
+func romdlLeaveLibrary() {
+	if romdl.embedded {
+		romdl.embedded = false
+		closeGameLibraryPanel()
+	}
+}
+
+// romdlOpenBrowser opens a ROM site's page in the browser, leaving the Games
+// library first when the downloader is embedded in it.
+func romdlOpenBrowser(config *Config, raw string) bool {
+	romdlLeaveLibrary()
+	return openBrowserAtURL(config, raw)
+}
+
+// romdlOpenWifi opens the Wi-Fi page for an offline download, leaving the
+// Games library first when the downloader is embedded in it.
+func romdlOpenWifi(config *Config) {
+	romdlLeaveLibrary()
+	wifiScrOpen(config)
 }
 
 func romdlSearchLabel() string {
@@ -589,7 +621,7 @@ func romdlActivateSite(config *Config, id string) {
 		return
 	}
 	if !IsOnline() {
-		wifiScrOpen(config)
+		romdlOpenWifi(config)
 		return
 	}
 	var con *romdlConsole
@@ -604,7 +636,7 @@ func romdlActivateSite(config *Config, id string) {
 		}
 	}
 	PlayActivateSound()
-	if !openBrowserAtURL(config, raw) {
+	if !romdlOpenBrowser(config, raw) {
 		return
 	}
 }
@@ -622,10 +654,10 @@ func romdlOpenDetail(res *romdlResult) {
 		}},
 		{label: "Open on " + res.Source, run: func() {
 			if !IsOnline() {
-				wifiScrOpen(appConfig)
+				romdlOpenWifi(appConfig)
 				return
 			}
-			openBrowserAtURL(appConfig, res.PageURL)
+			romdlOpenBrowser(appConfig, res.PageURL)
 		}},
 		{label: "Close"},
 	}

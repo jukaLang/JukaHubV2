@@ -253,7 +253,7 @@ func xpackDescribeLines(c *Config, e xpackEntry) []string {
 	switch m.HomeLayout {
 	case homeArrangementCustom:
 		lines = append(lines, "Home: your own layout")
-	case homeArrangementDashboard, homeArrangementGrid, homeArrangementTabs:
+	case homeArrangementDashboard, homeArrangementGrid, homeArrangementTabs, homeArrangementDock:
 		lines = append(lines, "Home: "+homeArrangementLabel(m.HomeLayout))
 	case homeArrangementCarousel, homeArrangementWidgets:
 		// The tile layouts show the user's own tiles (homeTiles): a pack
@@ -1077,6 +1077,30 @@ func xpackDrawPreview(renderer *sdl.Renderer, c *Config, pv xpackPreview, r sdl.
 		tile(cell7(6, 1, 1, 1), false)
 		for col := int32(0); col < 7; col++ {
 			tile(cell7(col, 2, 1, 1), false)
+		}
+		return
+	}
+	if arrangement == homeArrangementDock {
+		// The Content dock: a hero card beside two stacked leads, a content
+		// row, then the thin system dock along the bottom.
+		inner := body.H - 3*gap
+		leadH := inner * 55 / 100
+		rowH := inner * 27 / 100
+		dockH := inner - leadH - rowH
+		heroW := (body.W - gap) * 2 / 5
+		sideW := body.W - gap - heroW
+		sideH := (leadH - gap) / 2
+		tile(sdl.Rect{X: body.X, Y: body.Y, W: heroW, H: leadH}, true)
+		tile(sdl.Rect{X: body.X + heroW + gap, Y: body.Y, W: sideW, H: sideH}, false)
+		tile(sdl.Rect{X: body.X + heroW + gap, Y: body.Y + sideH + gap, W: sideW, H: sideH}, false)
+		rowY := body.Y + leadH + gap
+		cw := (body.W - 3*gap) / 4
+		for i := int32(0); i < 4; i++ {
+			tile(sdl.Rect{X: body.X + i*(cw+gap), Y: rowY, W: cw, H: rowH}, false)
+		}
+		dockY := rowY + rowH + gap
+		for i := int32(0); i < 4; i++ {
+			tile(sdl.Rect{X: body.X + i*(cw+gap), Y: dockY, W: cw, H: dockH}, false)
 		}
 		return
 	}

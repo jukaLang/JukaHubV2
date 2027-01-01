@@ -1,21 +1,22 @@
 package main
 
 // game_library_scrub.go — letter scrubbing on a console's page of the Games
-// library: L2 / R2 jump to the previous / next letter, and a big letter shows
-// over the list for a moment so the eye knows where it landed.
+// library: a big letter shows over the list for a moment so the eye knows
+// where a jump landed.
 //
 // A console with a few hundred games was a long walk with the D-pad, even with
 // the held-direction repeat (navrepeat.go). Handheld front ends answer that
 // with alphabet jumps; here they are:
 //
-//   - L2 / R2 (PgUp / PgDn on a keyboard) in every layout of a console's page
-//     — the list, the 3D shelf and the cover column. The library swallowed the
-//     triggers until now (shoulders.go's modal blocker), so they were free.
+//   - PgUp / PgDn on a keyboard in every layout of a console's page — the
+//     list, the 3D shelf and the cover column.
 //   - Right in the list and the cover column, where it did nothing: a column
 //     has no row to the right. Left still goes back to the consoles.
-//   - A held trigger keeps jumping (after the same first delay as a held
-//     D-pad, Accessibility's repeat delay, then every libScrubRepeatMS); a
-//     held Right or PgDn repeats through the ordinary repeat paths.
+//   - A held Right or PgDn repeats through the ordinary repeat paths.
+//
+// L2 / R2 used to jump by letter too; on a console's page they now switch
+// between its Home and Download ROMs tabs (game_library_tabs.go,
+// gameLibraryTrigger).
 //
 // What a "letter" is follows the sort in force (game_library_view.go), so a
 // jump always lands at the start of a block the order really has:
@@ -60,21 +61,15 @@ const (
 	// and libScrubFadeMS how long it then takes to go.
 	libScrubHoldMS = 380
 	libScrubFadeMS = 220
-	// libScrubRepeatMS is the cadence of a held trigger after its first
-	// delay: slower than a held D-pad's rows, since every step is a block.
-	libScrubRepeatMS = 150
 	// libScrubFontSize is the bubble's letter, in design px.
 	libScrubFontSize = 64
 )
 
-// gameLibScrub is the bubble and the held trigger. Main thread.
+// gameLibScrub is the bubble. Main thread.
 var gameLibScrub struct {
 	label  string // the group the last jump showed
 	system string // on which console's page
 	at     uint64 // when, in SDL ticks
-	held   bool   // a trigger that scrubbed is still down
-	dir    int    // its direction: -1 L2, +1 R2
-	next   uint64 // when the held trigger jumps again
 }
 
 // libraryScrubGroup is the block a game belongs to under a sort mode.
@@ -163,10 +158,10 @@ func libraryScrubTarget(games []libraryGame, cursor, dir int, mode string) int {
 	return i
 }
 
-// gameLibraryScrubSystem is the console page scrubbing works on: a page with
-// at least two games that is not the Continue row.
+// gameLibraryScrubSystem is the console page scrubbing works on: the Home tab
+// of a page with at least two games that is not the Continue row.
 func gameLibraryScrubSystem() (librarySystem, bool) {
-	if !gameLib.open || gameLib.focus != 1 {
+	if !gameLib.open || gameLib.focus != 1 || gameLib.tab != gameLibTabHome {
 		return librarySystem{}, false
 	}
 	system, ok := selectedLibrarySystem()
@@ -196,19 +191,19 @@ func gameLibraryScrub(dir int) bool {
 	return true
 }
 
-// gameLibraryScrubOwnsTriggers reports whether a trigger press belongs to the
-// library's page: a console's games on screen with no sheet, keyboard or
-// other modal panel above them.
-func gameLibraryScrubOwnsTriggers() bool {
+// gameLibraryTriggerOwns reports whether a trigger press belongs to the
+// library's console page: a console on screen with no sheet, keyboard or
+// other modal panel above it.
+func gameLibraryTriggerOwns() bool {
 	if !gameLib.open || gameLib.focus != 1 || virtualKeyboardActive ||
-		gameOptsUI.open || gameRandomUI.open || gameLibMenu.open || hiddenItemsUI.open || playNextUI.open || gmetaSheetOpen() || dlPanel.open {
+		gameOptsUI.open || gameRandomUI.open || gameLibMenu.open || hiddenItemsUI.open || playNextUI.open || gmetaSheetOpen() || dlPanel.open ||
+		tbxSheetVisible(appConfig) {
 		return false
 	}
 	// Nothing drawn above the page: the overlays that swallow the triggers,
 	// the Start menu and the rest of the chrome (shoulders.go routes those
-	// before the library, but a held trigger's repeat asks again), and no
-	// modal panel besides the library, before or after it in shoulders.go's
-	// list (LAN play, the Emulators page, a popover).
+	// before the library), and no modal panel besides the library, before or
+	// after it in shoulders.go's list (LAN play, the Emulators page, a popover).
 	if triggerOwnedByOverlay() || homeEditActive() || tb.startOpen || nc.open || clipSearchOpen ||
 		globalSearchOpen || qs.open || wpOpen || imageViewerPath != "" || shortcutsOpen || fileEditor.open {
 		return false
@@ -216,75 +211,30 @@ func gameLibraryScrubOwnsTriggers() bool {
 	return modalPanelBesideLibrary() == ""
 }
 
-// gameLibraryScrubTriggerDown reports the trigger on axis still pressed on
-// any open pad: the handheld's own, or a Bluetooth pad opened beside it
-// (gamepad_hotplug.go) whose trigger started the scrub.
-func gameLibraryScrubTriggerDown(axis sdl.GameControllerAxis) bool {
-	if gameController != nil && gameController.Axis(axis) >= padTriggerUpThreshold {
-		return true
-	}
-	for _, pad := range extraGameControllers {
-		if pad != nil && pad.Axis(axis) >= padTriggerUpThreshold {
-			return true
-		}
-	}
-	return false
-}
-
-// gameLibraryTrigger is L2 / R2 on the library (handleShoulderPress). The
-// shoulders L1 / R1 arrive as buttons and keep their library jobs.
+// gameLibraryTrigger is L2 / R2 on the library (handleShoulderPress): on a
+// console's page they switch between the Home and Download ROMs tabs
+// (game_library_tabs.go). The shoulders L1 / R1 arrive as buttons and keep
+// their library jobs; elsewhere in the library the triggers are swallowed by
+// modalPanelBlocksShoulders.
 func gameLibraryTrigger(s padShoulder) bool {
 	if s != padL2 && s != padR2 {
 		return false
 	}
-	if !gameLibraryScrubOwnsTriggers() {
+	if !gameLibraryTriggerOwns() {
 		return false
 	}
 	dir := 1
 	if s == padL2 {
 		dir = -1
 	}
-	if !gameLibraryScrub(dir) {
-		return false
-	}
-	gameLibScrub.held, gameLibScrub.dir = true, dir
-	gameLibScrub.next = sdl.GetTicks64() + uint64(a11yRepeatDelayMs())
-	return true
+	return gameLibraryTabStep(dir)
 }
 
-// gameLibraryScrubTick repeats a held trigger; the main loop calls it once a
-// frame through padTickRepeat (navrepeat.go). It reads the trigger itself
-// rather than the press latch, so a release that some other handler took
-// still stops the scrub. It reports whether it jumped.
-func gameLibraryScrubTick() bool {
-	if !gameLibScrub.held {
-		return false
-	}
-	if !gameLibraryScrubOwnsTriggers() {
-		gameLibScrub.held = false
-		return false
-	}
-	axis := sdl.GameControllerAxis(sdl.CONTROLLER_AXIS_TRIGGERRIGHT)
-	if gameLibScrub.dir < 0 {
-		axis = sdl.GameControllerAxis(sdl.CONTROLLER_AXIS_TRIGGERLEFT)
-	}
-	if !gameLibraryScrubTriggerDown(axis) {
-		gameLibScrub.held = false
-		return false
-	}
-	now := sdl.GetTicks64()
-	if now < gameLibScrub.next {
-		return false
-	}
-	gameLibScrub.next = now + libScrubRepeatMS
-	return gameLibraryScrub(gameLibScrub.dir)
-}
-
-// gameLibraryScrubReset forgets the bubble and the held trigger (the library
-// closed, or the page changed).
+// gameLibraryScrubReset forgets the bubble (the library closed, the tab
+// switched or the page changed).
 func gameLibraryScrubReset() {
 	gameLibScrub.label, gameLibScrub.system = "", ""
-	gameLibScrub.at, gameLibScrub.held = 0, false
+	gameLibScrub.at = 0
 }
 
 // gameLibraryScrubAlpha is the bubble's opacity now: 255 while it holds, then
@@ -305,28 +255,25 @@ func gameLibraryScrubAlpha(now uint64) uint8 {
 	return uint8(step * 255 / 4)
 }
 
-// gameLibraryScrubAnimating reports whether the bubble is on screen or a
-// trigger is held for the next jump, for the frame pacer (uiAnimating): an
-// idle frame cadence would make a held trigger jump late.
+// gameLibraryScrubAnimating reports whether the bubble is on screen, for the
+// frame pacer (uiAnimating): an idle frame cadence would make it fade late.
 func gameLibraryScrubAnimating() bool {
-	if gameLibScrub.held {
-		return true
-	}
 	return gameLibraryScrubOnPage() && gameLibraryScrubAlpha(sdl.GetTicks64()) > 0
 }
 
 // gameLibraryScrubOnPage reports whether the page on screen is the one the
-// bubble belongs to: back on the grid, or on another console, it is gone.
+// bubble belongs to: back on the grid, on another console or on the Download
+// ROMs tab, it is gone.
 func gameLibraryScrubOnPage() bool {
-	if !gameLib.open || gameLib.focus != 1 || gameLibScrub.label == "" {
+	if !gameLib.open || gameLib.focus != 1 || gameLib.tab != gameLibTabHome || gameLibScrub.label == "" {
 		return false
 	}
 	system, ok := selectedLibrarySystem()
 	return ok && system.Name == gameLibScrub.system
 }
 
-// gameLibraryScrubHint is the footer's badge for the triggers, named after
-// what a jump steps by under the sort in force.
+// gameLibraryScrubHint is the footer's keyboard badge for the letter jumps,
+// named after what a jump steps by under the sort in force.
 func gameLibraryScrubHint() (FooterHint, bool) {
 	if _, ok := gameLibraryScrubSystem(); !ok {
 		return FooterHint{}, false
@@ -342,7 +289,7 @@ func gameLibraryScrubHint() (FooterHint, bool) {
 	case librarySortLast, librarySortAdded:
 		label = "Months"
 	}
-	return FooterHint{"L2/R2 / PgUp/PgDn", label}, true
+	return FooterHint{"PgUp/PgDn", label}, true
 }
 
 // drawGameLibraryScrubBubble draws the bubble over the middle of area (the
