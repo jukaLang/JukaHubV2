@@ -1047,6 +1047,7 @@ func synthDo(in int, config *Config) {
 	switch in {
 	case synthInBack:
 		synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
+		synthMidiReset()
 		synthMaybeSave(true)
 		goBackScene(config)
 		return
@@ -1109,6 +1110,7 @@ func synthSwitchTab(d int) {
 		// In or out of the Pads page: the Synth's device is the Pads' to take,
 		// and the project keeps what the page changed.
 		synthWithEngine(func(p *synthProject, e *synthEngine) { e.stop() })
+		synthMidiReset()
 		synthMaybeSave(true)
 	}
 	synthUI.tab = next

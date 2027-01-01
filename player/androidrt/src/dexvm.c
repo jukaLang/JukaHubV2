@@ -857,6 +857,81 @@ static void *jniField(void *env, void *cls, const char *name, const char *sig, i
                     : JFF(env, J_GetFieldID, FnField, env, cls, name, sig);
 }
 
+/* ── resolution caches ───────────────────────────────────────────────────
+ * Every interpreted invoke and field access used to repeat the same walk:
+ * find the DEX class, walk its superclass chain for the method owner, look up
+ * the class object and ask the JNI table for the method or field id. Those
+ * answers never change during one DEX load, so each thread keeps a small
+ * direct-mapped cache of them. A generation counter, bumped when the DEX
+ * model is freed, invalidates every thread's entries at once. */
+static uint32_t g_dexGen = 1;
+
+#define INV_CACHE_SIZE 256
+#define FLD_CACHE_SIZE 256
+
+typedef struct InvCacheEnt {
+    const DexMethod *caller;
+    uint32_t midx;
+    int kind;
+    void *keyCls;       /* receiver class (virtual) or NULL (direct/static) */
+    void *cls;
+    void *mid;
+    void *initOwner;    /* DexClass whose <clinit> must run, static calls   */
+    uint32_t gen;
+} InvCacheEnt;
+static __thread InvCacheEnt g_invCache[INV_CACHE_SIZE];
+
+typedef struct FldCacheEnt {
+    const DexField *fd;
+    int isStatic;
+    void *cls;
+    void *fid;
+    uint32_t gen;
+} FldCacheEnt;
+static __thread FldCacheEnt g_fldCache[FLD_CACHE_SIZE];
+
+static unsigned invSlot(const DexMethod *caller, uint32_t midx, int kind, void *keyCls) {
+    uintptr_t h = (uintptr_t)caller;
+    h = (h >> 4) ^ ((uintptr_t)midx * (uintptr_t)2654435761u) ^
+        ((uintptr_t)kind * (uintptr_t)0x9e3779b1u) ^ ((uintptr_t)keyCls >> 4);
+    return (unsigned)(h ^ (h >> 16)) & (INV_CACHE_SIZE - 1);
+}
+static InvCacheEnt *invCacheFind(const DexMethod *caller, uint32_t midx, int kind, void *keyCls) {
+    InvCacheEnt *e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
+    if (e->gen == g_dexGen && e->caller == caller && e->midx == midx && e->kind == kind && e->keyCls == keyCls)
+        return e;
+    return NULL;
+}
+static void invCachePut(const DexMethod *caller, uint32_t midx, int kind, void *keyCls,
+                        void *cls, void *mid, void *initOwner) {
+    InvCacheEnt *e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
+    e->caller = caller;
+    e->midx = midx;
+    e->kind = kind;
+    e->keyCls = keyCls;
+    e->cls = cls;
+    e->mid = mid;
+    e->initOwner = initOwner;
+    e->gen = g_dexGen;
+}
+static unsigned fldSlot(const DexField *fd, int isStatic) {
+    uintptr_t h = ((uintptr_t)fd >> 4) ^ (isStatic ? (uintptr_t)0x9e3779b1u : 0);
+    return (unsigned)(h ^ (h >> 16)) & (FLD_CACHE_SIZE - 1);
+}
+static FldCacheEnt *fldCacheFind(const DexField *fd, int isStatic) {
+    FldCacheEnt *e = &g_fldCache[fldSlot(fd, isStatic)];
+    if (e->gen == g_dexGen && e->fd == fd && e->isStatic == isStatic) return e;
+    return NULL;
+}
+static void fldCachePut(const DexField *fd, int isStatic, void *cls, void *fid) {
+    FldCacheEnt *e = &g_fldCache[fldSlot(fd, isStatic)];
+    e->fd = fd;
+    e->isStatic = isStatic;
+    e->cls = cls;
+    e->fid = fid;
+    e->gen = g_dexGen;
+}
+
 /* The interpreter's gateway into JNI: every `Call*Method` and `Get*Field` it
  * makes goes through here or fieldRead below, so both bracket the JNI call with
  * apak_jniInterpEnter/Leave. That is what tells jnienv the asker is interpreted
@@ -924,14 +999,21 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
     /* Resolve the field on the declaring class in the DEX field_id, not the
      * object's runtime class: a subclass may shadow a field with the same
      * name (R8 does this with $r8$classId), and the opcode names which one. */
-    void *cls = jcFind(env, fd->cls);
-    if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
-    void *fid;
+    void *cls, *fid;
     char ty;
+    FldCacheEnt *ce = fldCacheFind(fd, isStatic);
     memset(out, 0, sizeof *out);
-    if (!cls) return;
-    fid = jniField(env, cls, fd->name, fd->type, isStatic);
-    if (!fid) return;
+    if (ce) {
+        cls = ce->cls;
+        fid = ce->fid;
+    } else {
+        cls = jcFind(env, fd->cls);
+        if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
+        if (!cls) return;
+        fid = jniField(env, cls, fd->name, fd->type, isStatic);
+        if (!fid) return;
+        fldCachePut(fd, isStatic, cls, fid);
+    }
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
         switch (ty) {
@@ -968,13 +1050,20 @@ static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJVal
 
 static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const ApakJValue *v) {
     const void *const *t = jt(env);
-    void *cls = jcFind(env, fd->cls);
-    if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
-    void *fid;
+    void *cls, *fid;
     char ty;
-    if (!cls) return;
-    fid = jniField(env, cls, fd->name, fd->type, isStatic);
-    if (!fid) return;
+    FldCacheEnt *ce = fldCacheFind(fd, isStatic);
+    if (ce) {
+        cls = ce->cls;
+        fid = ce->fid;
+    } else {
+        cls = jcFind(env, fd->cls);
+        if (!cls) cls = isStatic ? NULL : jniClassOf(env, obj);
+        if (!cls) return;
+        fid = jniField(env, cls, fd->name, fd->type, isStatic);
+        if (!fid) return;
+        fldCachePut(fd, isStatic, cls, fid);
+    }
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
     if (isStatic) {
         switch (ty) {
@@ -1222,6 +1311,8 @@ static void ensureInit(void *env, DexClass *c) {
     pthread_t self = pthread_self();
     int state;
     if (!c || c->bootOwned) return;
+    /* Once initialised, the answer never changes: skip the lock. */
+    if (c->initState == 2) return;
     /* Do not start a new static initialiser while an exception is already
      * pending on this thread: execMethod would stop before the first opcode and
      * the failure would be wrongly pinned on this class, poisoning it with
@@ -1507,19 +1598,41 @@ static int invokeDex(Frame *f, void *env, int kind, uint32_t midx, const uint16_
          * native method has no DEX body, so execMethod never gets the chance
          * to run the target class's <clinit> (libtorrent4j loads its .so in
          * libtorrent_jni.<clinit> before its static natives are usable). */
-        DexClass *mc = findMethodOwner(findClassModel(dm->cls), dm->name, dm->sig);
-        if (mc) {
-            ensureInit(env, mc);
+        InvCacheEnt *ce = invCacheFind(f->m, midx, 2, NULL);
+        if (ce) {
+            cls = ce->cls;
+            mid = ce->mid;
+            if (ce->initOwner) ensureInit(env, (DexClass *)ce->initOwner);
             if (excCheck(env)) return -1;
+        } else {
+            DexClass *mc = findMethodOwner(findClassModel(dm->cls), dm->name, dm->sig);
+            if (mc) {
+                ensureInit(env, mc);
+                if (excCheck(env)) return -1;
+            }
+            cls = jcFind(env, dm->cls);
+            if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 1);
+            if (cls && mid) invCachePut(f->m, midx, 2, NULL, cls, mid, mc);
         }
-        cls = jcFind(env, dm->cls);
-        if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 1);
     } else if (kind == 1) {
-        cls = jcFind(env, dm->cls);
-        if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 0);
+        InvCacheEnt *ce = invCacheFind(f->m, midx, 1, NULL);
+        if (ce) {
+            cls = ce->cls;
+            mid = ce->mid;
+        } else {
+            cls = jcFind(env, dm->cls);
+            if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 0);
+            if (cls && mid) invCachePut(f->m, midx, 1, NULL, cls, mid, NULL);
+        }
     } else {
         cls = obj ? jniClassOf(env, obj) : NULL;
-        if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 0);
+        InvCacheEnt *ce = invCacheFind(f->m, midx, 0, cls);
+        if (ce) {
+            mid = ce->mid;
+        } else {
+            if (cls) mid = jniMethod(env, cls, dm->name, dm->sig, 0);
+            if (cls && mid) invCachePut(f->m, midx, 0, cls, cls, mid, NULL);
+        }
     }
     if (!mid) {
         char msg[512];
@@ -3644,6 +3757,9 @@ typedef struct JitCtx {
 static size_t g_jitMethods;
 static size_t g_jitCalls;
 static size_t g_jitFallbacks;
+static size_t g_jitAhead;
+static size_t g_jitAheadCalls;
+static __thread int g_jitLooking;
 static pthread_mutex_t g_jitMu = PTHREAD_MUTEX_INITIALIZER;
 
 static const uint8_t kDexWidth[256] = {
@@ -4305,6 +4421,19 @@ static void jaUnary32(JitAsm *a, int kind, uint32_t dst, uint32_t src) {
     }
     x64StoreCell64(a, dst, XRAX);
 }
+/* int-to-long: sign-extend the 32-bit source into the two-cell wide value. */
+static void jaIntToLong(JitAsm *a, uint32_t dst, uint32_t src) {
+    x64LoadCell32(a, XRAX, src);
+    x64OpReg(a, 0, 0x89, XRAX, XRCX);              /* mov ecx, eax */
+    x64StoreCell64(a, dst, XRCX);                  /* low half */
+    x64OpReg(a, 0, 0xc1, 7, XRCX); jaByte(a, 31);  /* sar ecx, 31 */
+    x64StoreCell64(a, dst + 1, XRCX);              /* high half */
+}
+/* long-to-int: the low 32 bits of the wide source. */
+static void jaLongToInt(JitAsm *a, uint32_t dst, uint32_t src) {
+    x64LoadCell32(a, XRAX, src);
+    x64StoreCell64(a, dst, XRAX);
+}
 static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) {
     x64MovImm64(a, XRAX, (uint64_t)(uintptr_t)fn);
     x64OpReg(a, 1, 0x89, XRBX, X64_ARG0); /* mov arg0, rbx */
@@ -4555,6 +4684,18 @@ static void jaUnary32(JitAsm *a, int kind, uint32_t dst, uint32_t src) {
     else a64Emit(a, 0x13003C00u | (9u << 5) | 9u); /* sxth w9, w9 */
     a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
 }
+/* int-to-long: sign-extend the 32-bit source into the two-cell wide value. */
+static void jaIntToLong(JitAsm *a, uint32_t dst, uint32_t src) {
+    a64Ldr(a, 9, 21, (int32_t)(src * 8), 0);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);          /* low half, upper zero */
+    a64Emit(a, 0x131F7C00u | (9u << 5) | 9u);         /* asr w9, w9, #31 */
+    a64Str(a, 9, 21, (int32_t)((dst + 1) * 8), 1);    /* high half */
+}
+/* long-to-int: the low 32 bits of the wide source. */
+static void jaLongToInt(JitAsm *a, uint32_t dst, uint32_t src) {
+    a64Ldr(a, 9, 21, (int32_t)(src * 8), 0);
+    a64Str(a, 9, 21, (int32_t)(dst * 8), 1);
+}
 static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) {
     a64MovImm64(a, 16, (uint64_t)(uintptr_t)fn);
     a64Emit(a, a64MovReg(0, 19)); /* x0 = ctx */
@@ -4612,6 +4753,8 @@ static void jaIf2(JitAsm *a, int o, uint32_t x, uint32_t y, uint32_t t) { (void)
 static void jaIfZ(JitAsm *a, int o, uint32_t x, uint32_t t) { (void)a; (void)o; (void)x; (void)t; }
 static void jaBinOp32(JitAsm *a, int k, uint32_t d, uint32_t x, uint32_t y, int u, int32_t i) { (void)a; (void)k; (void)d; (void)x; (void)y; (void)u; (void)i; }
 static void jaUnary32(JitAsm *a, int k, uint32_t d, uint32_t s) { (void)a; (void)k; (void)d; (void)s; }
+static void jaIntToLong(JitAsm *a, uint32_t d, uint32_t s) { (void)a; (void)d; (void)s; }
+static void jaLongToInt(JitAsm *a, uint32_t d, uint32_t s) { (void)a; (void)d; (void)s; }
 static void jaHelperCall(JitAsm *a, void *fn, uint32_t pc) { (void)a; (void)fn; (void)pc; }
 static int jaResolve(JitAsm *a) { (void)a; return 0; }
 #endif
@@ -4763,6 +4906,14 @@ static int jitEmitInsn(JitAsm *a, DexMethod *m, const uint16_t *cu, uint32_t pc)
         case 0x7b: case 0x7c:
             if (!jitRegsOk(m, A, B)) return 0;
             jaUnary32(a, op == 0x7b ? 0 : 1, A, B);
+            return 1;
+        case 0x81:
+            if (!jitRegsOk(m, A, B) || !jitRegPairOk(m, A)) return 0;
+            jaIntToLong(a, A, B);
+            return 1;
+        case 0x84:
+            if (!jitRegsOk(m, A, B)) return 0;
+            jaLongToInt(a, A, B);
             return 1;
         case 0x8d: case 0x8e: case 0x8f:
             if (!jitRegsOk(m, A, B)) return 0;
@@ -5012,6 +5163,56 @@ static void dexJitCompile(DexMethod *m) {
     pthread_mutex_unlock(&g_jitMu);
 }
 
+/* ── lookahead compilation ─────────────────────────────────────────────
+ * When a method is compiled, the direct calls its bytecode makes (static,
+ * direct, super and constructors) are compiled at the same time, so the
+ * first call to each of them does not pay the compile step. The pass is
+ * bounded per method and per run, and ANDROIDRT_JIT_LOOKAHEAD=0 turns it
+ * off; the callees it compiles do not start a lookahead of their own. */
+#define JIT_LOOKAHEAD_PER_METHOD 24
+#define JIT_LOOKAHEAD_BUDGET 1024
+
+static void dexJitLookahead(DexMethod *m) {
+    const uint16_t *cu;
+    uint32_t pc, n;
+    int found = 0;
+    static int offTried;
+    static int off;
+    if (!m || !m->code || m->jitState != 1 || g_jitLooking) return;
+    if (!offTried) {
+        offTried = 1;
+        off = getenv("ANDROIDRT_JIT_LOOKAHEAD") && strcmp(getenv("ANDROIDRT_JIT_LOOKAHEAD"), "0") == 0;
+    }
+    if (off || g_jitAhead >= JIT_LOOKAHEAD_BUDGET) return;
+    cu = (const uint16_t *)(m->code + 16);
+    n = m->insnsSize;
+    g_jitLooking = 1;
+    for (pc = 0; pc < n && found < JIT_LOOKAHEAD_PER_METHOD && g_jitAhead < JIT_LOOKAHEAD_BUDGET; ) {
+        uint32_t u0 = cu[pc];
+        int op = (int)(u0 & 0xff);
+        uint32_t w = kDexWidth[op] ? kDexWidth[op] : 1;
+        if (pc + w > n) break;
+        if ((op == 0x6f || op == 0x70 || op == 0x71 || op == 0x75 || op == 0x76 || op == 0x77) &&
+            pc + w <= n && m->file && cu[pc + 1] < m->file->nmethods) {
+            DexMethod *dm = &m->file->methods[cu[pc + 1]];
+            DexClass *c = dm->cls ? findClassModel(dm->cls) : NULL;
+            DexClass *owner = c ? findMethodOwner(c, dm->name, dm->sig) : NULL;
+            DexMethod *callee = owner ? findMethodIn(owner, dm->name, dm->sig) : NULL;
+            if (callee && callee != m && callee->code && !callee->isNative && !callee->isAbstract &&
+                callee->jitState == 0) {
+                dexJitCompile(callee);
+                if (callee->jitState == 1) {
+                    g_jitAhead++;
+                    g_jitAheadCalls++;
+                    found++;
+                }
+            }
+        }
+        pc += w;
+    }
+    g_jitLooking = 0;
+}
+
 static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJValue *args, ApakJValue *out) {
     Frame f;
 
@@ -5159,7 +5360,10 @@ static int execMethod(void *env, DexMethod *m, ApakJObject *self, const ApakJVal
         }
     }
     cu = (const uint16_t *)(m->code + 16);
-    if (m->jitState == 0) dexJitCompile(m);
+    if (m->jitState == 0) {
+        dexJitCompile(m);
+        if (m->jitState == 1) dexJitLookahead(m);
+    }
     if (m->jitCode) {
         JitCtx jctx;
         jctx.env = env;
@@ -5596,8 +5800,8 @@ void apak_dexvmReport(void) {
             g_execCalls, g_execCalls == 1 ? "" : "s", g_execOps, g_execOps == 1 ? "" : "s", (size_t)g_nclasses,
             g_nclasses == 1 ? "" : "es", g_codeMethods, g_codeMethods == 1 ? "" : "s");
     if (g_jitMethods || g_jitCalls)
-        fprintf(stderr, DEX_TAG "jit: %zu method%s compiled, %zu native call%s, %zu fallback%s to the interpreter\n",
-                g_jitMethods, g_jitMethods == 1 ? "" : "s", g_jitCalls, g_jitCalls == 1 ? "" : "s",
+        fprintf(stderr, DEX_TAG "jit: %zu method%s compiled (%zu by lookahead), %zu native call%s, %zu fallback%s to the interpreter\n",
+                g_jitMethods, g_jitMethods == 1 ? "" : "s", g_jitAheadCalls, g_jitCalls, g_jitCalls == 1 ? "" : "s",
                 g_jitFallbacks, g_jitFallbacks == 1 ? "" : "s");
 }
 
@@ -5725,6 +5929,7 @@ void apak_dexvmFree(void) {
     g_nfiles = 0;
     free(g_classBuckets);
     g_classBuckets = NULL;
+    g_dexGen++;
     for (i = 0; i < 1024; i++) {
         NameEnt *e = g_nameBuckets[i];
         while (e) {

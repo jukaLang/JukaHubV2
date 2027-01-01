@@ -389,6 +389,12 @@ class Asm:
     def int_to_byte(self, dest, src):
         self.ops.append(("int_to_byte", dest, src))
 
+    def int_to_long(self, dest, src):
+        self.ops.append(("int_to_long", dest, src))
+
+    def long_to_int(self, dest, src):
+        self.ops.append(("long_to_int", dest, src))
+
     def div_int(self, dest, a, b):
         self.ops.append(("div_int", dest, a, b))
 
@@ -460,6 +466,7 @@ class Asm:
             "return_void": 1, "return": 1, "if": 2, "goto": 2,
             "const_wide16": 2, "const_wide32": 3, "move_wide": 1, "int_to_byte": 1, "div_int": 2, "div2": 1, "add_long2": 1,
             "move_result_wide": 1, "return_wide": 1, "filled_range": 3, "aget_wide": 2,
+            "int_to_long": 1, "long_to_int": 1,
             "sput_wide": 2, "move_result_object": 1, "unsupported": 1,
             "check_cast": 2, "packed_switch": 3, "fill_array": 3,
             "const_string": 2, "sput_object": 2, "invoke_custom": 3,
@@ -595,6 +602,10 @@ class Asm:
                 # 0x84 is long-to-int and 0x8d is int-to-byte; the old value
                 # made the sign-extension check read a garbage wide value.
                 units.append(0x8D | (op[1] << 8) | (op[2] << 12))
+            elif name == "int_to_long":
+                units.append(0x81 | (op[1] << 8) | (op[2] << 12))
+            elif name == "long_to_int":
+                units.append(0x84 | (op[1] << 8) | (op[2] << 12))
             elif name == "div_int":
                 units += [0x93 | (op[1] << 8), op[2] | (op[3] << 8)]
             elif name == "div2":
@@ -1285,6 +1296,32 @@ def build():
     a.const16(1, 255)
     a.int_to_byte(2, 1)
     a.sput(2, (HELLO, "signByte", "I"))
+
+    conv = Asm(4, 0, 0)
+    conv.const16(0, -5)
+    conv.int_to_long(2, 0)
+    conv.long_to_int(0, 2)
+    conv.sput(0, (HELLO, "convNegLow", "I"))
+    conv.long_to_int(0, 3)
+    conv.sput(0, (HELLO, "convNegHigh", "I"))
+    conv.const16(0, 1000)
+    conv.int_to_long(2, 0)
+    conv.long_to_int(0, 2)
+    conv.sput(0, (HELLO, "convPos", "I"))
+    conv.return_void()
+
+    # int-to-long sign-extends a negative int into both wide cells, and
+    # long-to-int reads the low half back: -5 becomes 0xFFFFFFFB/0xFFFFFFFF.
+    a.const16(0, -5)
+    a.int_to_long(2, 0)
+    a.long_to_int(0, 2)
+    a.sput(0, (HELLO, "convNegLow", "I"))
+    a.long_to_int(0, 3)
+    a.sput(0, (HELLO, "convNegHigh", "I"))
+    a.const16(0, 1000)
+    a.int_to_long(2, 0)
+    a.long_to_int(0, 2)
+    a.sput(0, (HELLO, "convPos", "I"))
 
     # 1/0 (/2addr) throws; the catch handler is the only place caughtDiv is
     # set. The instruction after the division (sput wrong) must not run after
@@ -3184,6 +3221,9 @@ def build():
         ("longCount", "I", None),
         ("longSecond", "J", None),
         ("signByte", "I", None),
+        ("convNegLow", "I", None),
+        ("convNegHigh", "I", None),
+        ("convPos", "I", None),
         ("wrong", "I", None),
         ("caught", "I", None),
         ("caughtDiv", "I", None),
@@ -3464,6 +3504,7 @@ def build():
         ("<init>", "()V", 0x10001, hello_init),
         ("onCreate", "(Landroid/os/Bundle;)V", 0x1, a),
         ("add3", "(III)I", 0x9, add3),
+        ("conv", "()V", 0x9, conv),
     ])
     d.add_class(HELPER, OBJ, 1, [], [("base", "I")], [
         ("<init>", "()V", 0x10001, helper_init),

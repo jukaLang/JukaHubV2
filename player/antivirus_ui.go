@@ -146,6 +146,9 @@ func antivirusHeaderStatus(snap avSnapshotData) (string, sdl.Color) {
 		if n := avActiveThreatCount(snap.scan.threats); n > 0 {
 			return pluralizeCount(n, "threat", "threats"), ToastWarnInk()
 		}
+		if len(snap.scan.threats) > 0 {
+			return "Quarantined", ToastSuccessInk()
+		}
 		return "Clean", ToastSuccessInk()
 	}
 	return fmt.Sprintf("v%d", snap.defsVersion), ColorTextMuted()
@@ -393,6 +396,11 @@ func antivirusDrawHero(renderer *sdl.Renderer, config *Config, fonts tbxFonts, r
 		title = pluralizeCount(active, "threat", "threats") + " found"
 		titleInk = ToastWarnInk()
 		sub = fmt.Sprintf("Scanned %s in %s · review and quarantine below", pluralizeCount(int(scan.scanned), "file", "files"), avDuration(scan.finished.Sub(scan.started)))
+	case scan.done && len(scan.threats) > 0:
+		icon = "check"
+		title = "Threats quarantined"
+		titleInk = ToastSuccessInk()
+		sub = fmt.Sprintf("%s moved to the antivirus quarantine folder", pluralizeCount(len(scan.threats), "threat", "threats"))
 	case scan.done:
 		icon = "check"
 		title = "No viruses found"

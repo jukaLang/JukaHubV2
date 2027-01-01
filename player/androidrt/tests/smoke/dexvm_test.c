@@ -311,6 +311,9 @@ int main(int argc, char **argv) {
     expect_int("helper", 7);     /* new-instance, direct ctor, virtual call */
     expect_int("helper2", 8);    /* the override found through the base ref */
     expect_int("signByte", -1);   /* int-to-byte sign-extends 255 */
+    expect_int("convNegLow", -5);  /* int-to-long: low half of -5 */
+    expect_int("convNegHigh", -1); /* int-to-long: high half sign-extends */
+    expect_int("convPos", 1000);   /* long-to-int reads the low half back */
     expect_long_of("test/HelloActivity", "overlapWide", -2147483647LL); /* move-wide v2,v1 keeps both halves */
     expect_int("longCount", 2);  /* [J from four register words is two elements */
     memset(&v, 0, sizeof v);

@@ -352,6 +352,7 @@ func avCompile(doc avDefinitionFile, source string) *avCompiledDefs {
 		}
 		if s.Pattern != "" {
 			b := []byte(s.Pattern)
+			avASCIIToLower(b)
 			sig.needles = append(sig.needles, avNeedle{data: b, fold: true})
 			if len(b) > d.maxNeedle {
 				d.maxNeedle = len(b)
@@ -368,6 +369,7 @@ func avCompile(doc avDefinitionFile, source string) *avCompiledDefs {
 		}
 		for _, part := range s.All {
 			b := []byte(part)
+			avASCIIToLower(b)
 			sig.needles = append(sig.needles, avNeedle{data: b, fold: true})
 			if len(b) > d.maxNeedle {
 				d.maxNeedle = len(b)
@@ -798,7 +800,7 @@ func avScanPath(path string, info os.FileInfo, defs *avCompiledDefs) []avThreat 
 var avSkipExt = map[string]bool{
 	// Video
 	"mp4": true, "mkv": true, "avi": true, "mov": true, "wmv": true, "flv": true,
-	"webm": true, "m4v": true, "mpg": true, "mpeg": true, "m2ts": true, "ts": true,
+	"webm": true, "m4v": true, "mpg": true, "mpeg": true, "m2ts": true,
 	// Audio
 	"mp3": true, "flac": true, "ogg": true, "opus": true, "wav": true, "m4a": true,
 	"aac": true, "wma": true, "mid": true, "midi": true,
@@ -982,6 +984,12 @@ func avSkipPaths() []string {
 	add(avDataDir())
 	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
 		add(filepath.Dir(exe))
+	}
+	// A developer build run with "go run" lives in a temporary folder, so the
+	// program folder is not the source tree. A folder holding go.mod is the
+	// JukaHub checkout: skip it rather than flagging its own signature file.
+	if cwd, err := os.Getwd(); err == nil && fileExists(filepath.Join(cwd, "go.mod")) {
+		add(cwd)
 	}
 	return out
 }
@@ -1351,6 +1359,9 @@ func antivirusHubValue() (string, bool, toolsHubTone) {
 	case snap.scan.done && !snap.scan.canceled:
 		if n := avActiveThreatCount(snap.scan.threats); n > 0 {
 			return pluralizeCount(n, "threat", "threats") + " found", true, toolsHubToneWarn
+		}
+		if len(snap.scan.threats) > 0 {
+			return "Threats quarantined", true, toolsHubToneGood
 		}
 		return "Last scan: clean", true, toolsHubToneGood
 	}
