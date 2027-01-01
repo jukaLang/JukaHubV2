@@ -184,8 +184,7 @@ func ensureNetplayLobbyScene(config *Config) {
 		trigger string
 	}{
 		{"Refresh rooms", "netplay_refresh"},
-		{"Host / join", "netplay_create_room"},
-		{"Open lobby", "netplay_join_room"},
+		{"Host or join", "netplay_create_room"},
 		{"Reconnect", "netplay_reconnect"},
 	})...)
 	btnY += 110

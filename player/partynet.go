@@ -68,6 +68,48 @@ func partyMetadataIP(ip net.IP) bool {
 	return false
 }
 
+// partyLocalNets lists the subnets this device is directly on. A seam for tests.
+var partyLocalNets = func() []*net.IPNet {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []*net.IPNet
+	for _, iface := range ifaces {
+		// A VPN or mobile link is not the room the players share.
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			if ipnet, ok := addr.(*net.IPNet); ok {
+				out = append(out, ipnet)
+			}
+		}
+	}
+	return out
+}
+
+// partyOnLink reports whether ip is on one of this device's own subnets. Some
+// networks (campuses, some routers) give Wi-Fi clients public addresses, and a
+// friend on the same Wi-Fi is local whatever the numbers are. Subnets wider
+// than an IPv4 /16 are not taken as one room.
+func partyOnLink(ip net.IP) bool {
+	for _, n := range partyLocalNets() {
+		ones, bits := n.Mask.Size()
+		if bits == 32 && ones < 16 || bits == 128 && ones < 64 {
+			continue
+		}
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func partyHostAllowed(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
@@ -79,7 +121,7 @@ func partyHostAllowed(host string) bool {
 		if partyMetadataIP(ip) {
 			return false
 		}
-		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || partyOnLink(ip)
 	}
 	if !partyHostnameRE.MatchString(host) {
 		return false
