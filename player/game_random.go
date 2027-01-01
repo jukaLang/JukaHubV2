@@ -250,6 +250,7 @@ func jumpToLibraryGame(game libraryGame) bool {
 			gameLib.system = systemIndex
 			gameLib.cursor = gameIndex
 			gameLib.scroll = gameIndex
+			gameLibraryResetTab()
 			return true
 		}
 	}

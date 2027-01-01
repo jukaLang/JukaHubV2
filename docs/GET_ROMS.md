@@ -1,14 +1,30 @@
 # Get ROMs
 
 **Start → Games → Add games → Download ROMs** (also the ROMs home tab's
-**Get ROMs** row, and the Add games screen's **Over Wi-Fi** section) searches
-popular ROM sites and saves the game straight into the right console's `Roms`
-folder, where the [Games Library](GAME_LIBRARY.md) picks it up on the next
-scan. No account, no API key, no picking a folder.
+**Get ROMs** row, the Add games screen's **Over Wi-Fi** section, and a console's
+page in the [Games Library](GAME_LIBRARY.md) — its **Download ROMs** tab,
+already pointed at that console) searches popular ROM sites and saves the game
+straight into the right console's `Roms` folder, where the Games Library picks
+it up on the next scan. No account, no API key, no picking a folder.
 
 Two sites download in the app — **EdgeEmu** and **Internet Archive**. The other
 popular sites open in the built-in browser, and a ROM (or a zip with one ROM)
 downloaded there is filed into the matching `Roms` folder too.
+
+## From a console's page
+
+Open a console in the Games Library (for example **PSP**): its page has two
+tabs under the header, **Home** (its games, the default) and **Download ROMs**.
+**R2** / **L2** switch between them, as does a click on the tab. The Download
+ROMs tab is this screen inside the library with the console already selected,
+so **EdgeEmu** picks for it load at once; **Search** (**Y**), **Source**,
+**Popular sites**, **X** to download and **A** for a result's sheet work as
+below. The console chips can still switch console if wanted, and **B** goes
+back to the console's **Home** tab (or out of Popular sites first). Opening a
+popular site in the browser leaves the library for the browser; a finished
+download rescans the library, so the game is on the console's Home tab when it
+lands. The tab is offered on real consoles (not Continue, Home collections,
+Built-in games, Android, HTML5, Ports or OldBits).
 
 | Console | Chip | Saves in | Files it takes |
 |---------|------|----------|----------------|

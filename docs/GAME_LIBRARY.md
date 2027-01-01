@@ -9,12 +9,15 @@ It is a full-screen page in Home's glass style, under the top bar, in two
 levels. The first is a grid of buttons, one per console (Continue first): each
 shows the system's icon, its name, how many games it has, a cover meter and the
 first cover it has (the console's name in pixel letters until one is on the
-card). **A** — or a click — opens a console's page: its games (as a list, 3D
-shelf or cover column) beside a large preview of the highlighted game's box art
-or video snap. The console page's status line adds the total time recorded for
-that console's games (for example `Played 34h 10m`) when any game has play
-time. **B** goes back to the consoles, and **B** on the consoles
-closes the library.
+card). **A** — or a click — opens a console's page: a real console's page has
+two tabs under its header — **Home** (its games, the default) and **Download
+ROMs** ([Get ROMs](GET_ROMS.md) for that console) — switched with **L2** /
+**R2** or a click. Home shows its games (as a list, 3D shelf or cover column)
+beside a large preview of the highlighted game's box art or video snap. The
+console page's status line adds the total time recorded for that console's
+games (for example `Played 34h 10m`) when any game has play time. **B** goes
+back to the consoles (from the Download ROMs tab it goes to Home first), and
+**B** on the consoles closes the library.
 
 ### Game page
 
@@ -2200,8 +2203,9 @@ hotspot is the cable.
 | D-pad left (list, cover column) / up (3D shelf, Cover Flow) | from a console's games back to the console buttons |
 | D-pad left / right (Cube) | turn the cube to the previous / next console; up / down roll it to the previous / next game |
 | **A** | open the highlighted console's page, or a game's page; **Play** on that page launches the game |
-| **L2** / **R2** (**PgUp** / **PgDn**) | on a console's page, jump to the previous / next letter; hold to keep jumping (see [Letter scrubbing](#letter-scrubbing)) |
-| D-pad right (list, cover column) | on a console's page, jump to the next letter |
+| **L2** / **R2** | on a console's page, switch between the **Home** and **Download ROMs** tabs (see [Download ROMs tab](#download-roms-tab)) |
+| **PgUp** / **PgDn** | on a console's **Home** tab, jump to the previous / next letter (see [Letter scrubbing](#letter-scrubbing)) |
+| D-pad right (list, cover column) | on a console's **Home** tab, jump to the next letter |
 | **Start** / **O** | on a console's page, open the game options sheet: rename title or file, visibility, library sort and view, launch options, covers, reset and delete |
 | **X** | Netplay for the highlighted game (host or join, on the LAN or online); on the console buttons, the next Console look |
 | **E** | open the highlighted game in its tool: a covering Game Profile, its exact Compatibility row, or the Emulators page with the console's tile highlighted. Closing that tool (**B**) comes back to the library where you left it |
@@ -2211,7 +2215,7 @@ hotspot is the cable.
 | **Select** / **M** | the library's menu: a random game from this console or the whole library, the tag filter (**T**), search, fill missing box art, rescan and, on the console buttons, the next Console look. Each row names the button that also does it; the menu opens again on the row used last |
 | **R** | (keyboard) roll a random game: a sheet asks whether from this console or the whole library |
 | **Y** | rescan the card (after copying new ROMs) |
-| **B** (or the Menu key) | one level back: a console's page → the console buttons → clear an active search or tag filter → close the library |
+| **B** (or the Menu key) | one level back: a console page's Download ROMs tab → its Home tab → the console buttons → clear an active search or tag filter → close the library |
 | Mouse | click a console button to open it, a game to open its page, the page title to go one level back, the top bar to close |
 
 A search or tag filter shows only the consoles with hits, each button counting
@@ -2234,8 +2238,8 @@ cover is drawn large, and its video snap plays on it once you stop.
   the previous / next console (its first game), whose names are shown beside
   the cube. **B** goes back to the console buttons, as on every page.
 
-**L2** / **R2** jump by letter in both. With reduced motion or Battery Saver
-the row and the cube move without animating.
+**L2** / **R2** switch tabs in both; **PgUp** / **PgDn** jump by letter. With
+reduced motion or Battery Saver the row and the cube move without animating.
 
 **Start → Games → Play a random game** (or "random game" in Home search) skips
 the highlight step: it opens the library, waits for the card to be read, rolls
@@ -2244,13 +2248,32 @@ and starts the pick. When it ends you are back in the library on that game.
 **Settings → General → Start in → Random game** does the same each time
 the handheld is switched on.
 
+### Download ROMs tab
+
+Every real console's page carries a tab strip under its header: **Home**, the
+console's games, and **Download ROMs**, [Get ROMs](GET_ROMS.md) with that
+console already picked. Home is the default. **L2** / **R2** switch between the
+two tabs (or a click on a pill), and **B** on Download ROMs goes back to Home
+before the consoles.
+
+On PSP, for example, **R2** on its page opens Download ROMs with the PSP
+selected: EdgeEmu's PSP picks load at once, **Search** (**Y**) looks up a game
+by name, **X** downloads a result straight into `Roms/PSP`, **A** opens its
+sheet, and **Popular sites** opens Vimm's Lair, ROMSPedia, Retrostic,
+Emuparadise, CoolROM and Rom Hustler on the console's page (or EdgeEmu /
+Internet Archive directly). The console chips still switch console if wanted.
+The header's status line shows the search or download progress while the tab
+is open, a download rescans the library so the game appears on the Home tab
+when it lands, and opening a popular site in the browser leaves the library for
+the browser. The tab is not shown on Continue, Home collections, Built-in
+games, Android, HTML5, Ports or OldBits.
+
 ### Letter scrubbing
 
-On a console's page **L2** and **R2** jump to the previous and next letter of
-the list, in every view (list, 3D shelf, cover column); **Right** does the same
-forward in the list and the cover column, where it had nothing to do, and a
-keyboard uses **PgUp** / **PgDn**. Holding a trigger keeps jumping, after the
-same first pause as a held D-pad (Accessibility's repeat delay). Each jump shows
+On a console's **Home** tab **PgUp** / **PgDn** jump to the previous and next
+letter of the list, in every view (list, 3D shelf, cover column); **Right**
+does the same forward in the list and the cover column, where it had nothing to
+do. (**L2** / **R2** switch the console page's tabs, as above.) Each jump shows
 the letter big over the games for about half a second.
 
 A "letter" follows the sort chosen in the options sheet, so a jump always lands

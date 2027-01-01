@@ -11,8 +11,9 @@ package main
 // arriving on the other; the faces fade between cover and the cube's own
 // colour as they turn, so the rest pose after a turn is the same picture as
 // before it. B goes back to the consoles, as on every console page (Left no
-// longer does here: it turns the cube); L2/R2 still jump by letter, A opens
-// the game, and a click on the front face opens it too.
+// longer does here: it turns the cube); L2/R2 switch the page's tabs, PgUp /
+// PgDn jump by letter, A opens the game, and a click on the front face opens
+// it too.
 //
 // The faces are drawn with the 3D helpers of game_library_flow.go: a 4×4
 // mesh per face (a tilted face changes depth along both axes), back faces

@@ -205,10 +205,7 @@ func padDirectionButton(dx, dy int) (uint8, bool) {
 // queued a repeat press, so the caller can count it as input and keep the idle
 // frame cadence from stalling the repeat.
 func padTickRepeat() bool {
-	// A held L2 / R2 keeps jumping by letter in the Games library
-	// (game_library_scrub.go); it reads the trigger, not the D-pad.
-	scrubbed := gameLibraryScrubTick()
-	return padTickRepeatDPad() || scrubbed
+	return padTickRepeatDPad()
 }
 
 // padTickRepeatDPad is padTickRepeat for the held D-pad.

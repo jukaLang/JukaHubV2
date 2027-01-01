@@ -199,6 +199,10 @@ type romdlState struct {
 
 	dirty     bool
 	lastFrame time.Time
+	// embedded is true while the Games library's console page hosts the
+	// downloader in its Download ROMs tab (game_library_tabs.go): leaving for
+	// the browser or Wi-Fi then closes the library first.
+	embedded bool
 }
 
 var romdl = romdlState{console: -1}

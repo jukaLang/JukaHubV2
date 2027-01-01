@@ -262,6 +262,7 @@ func gmetaOpenSelected() bool {
 			gameLibraryLastConsole = s.Name
 		}
 		gameLib.focus = 1
+		gameLibraryResetTab()
 		PlayNavSound()
 		return true
 	}

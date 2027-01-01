@@ -123,8 +123,9 @@ func handleShoulderPress(s padShoulder, config *Config) bool {
 		steamPanelTrigger(s)
 		return true
 	}
-	// The Games library's triggers jump by letter through a console's games
-	// (game_library_scrub.go); elsewhere in it they are swallowed below.
+	// The Games library's triggers switch a console page between its Home and
+	// Download ROMs tabs (game_library_tabs.go); elsewhere in it they are
+	// swallowed below.
 	if gameLibraryTrigger(s) {
 		return true
 	}

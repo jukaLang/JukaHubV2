@@ -311,7 +311,8 @@ no footer names may have no key.
 | Playtime & achievements | L1 / R1 tabs · X sort · Y RetroAchievements | Tab / Shift+Tab · X · Y |
 | Game details | Start options · X favourite · Y look up again | O · X or F · Y |
 | Games library | Select menu (random game, tag filter, search, box art, rescan) · R1 search · L1 fill missing box art · Y rescan · Start a game's options | M · S or **/** · F · Y · O; R random game, T tag filter |
-| Games library, a console's page | L2 / R2 previous / next letter (hold to keep going) · Right next letter in a column | PgUp / PgDn · → |
+| Games library, a console's page | L2 / R2 Home / Download ROMs tabs · Right next letter in a column | PgUp / PgDn previous / next letter · → |
+| Games library, Download ROMs tab | A details · X download · Y search · L1 / R1 console · L2 / R2 Home / Download ROMs | Enter or A · X or Del · Y · PgUp / PgDn · Esc or B |
 | Local play | L1 / R1 move a player · Y remove · X end game | PgUp / PgDn · Y or Del · X |
 | Keyboard languages | L1 / R1 move · X remove · Y add (sheet: A toggles several on / off) | [ / ] · X or Del · Y · Enter toggles |
 | Config inspector | L1 / R1 view · X reset · Y export | Tab / Shift+Tab · X or Del · Y or E |
