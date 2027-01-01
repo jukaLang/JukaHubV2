@@ -14952,7 +14952,10 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 		}
 		p.doc.FlexBoxDepth[group] = boxDepth
 		p.doc.FlexScrollX[group] = style.ScrollX
-		if !style.ScrollX && webFlexRowInClip(p.stack) {
+		// Only a nowrap row is a clipped marquee strip. A wrapping flex row
+		// (CNN's page column) inside an overflow-hidden wrapper must still
+		// wrap its cards, not run off the page.
+		if !style.ScrollX && !style.FlexWrap && webFlexRowInClip(p.stack) {
 			p.doc.FlexClipRow[group] = true
 		}
 		if !style.ScrollX && webFlexRowInScroller(p.stack) {
