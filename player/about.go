@@ -53,7 +53,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 	headerBottom := drawAboutBrand(renderer, config, UIPageHeader{
 		X: margin, Y: top, W: screenWidth - 2*margin,
 		Title:        "JukaHub",
-		TitleRole:    "big",
+		TitleRole:    "large",
 		SubtitleRole: "medium",
 		Status:       "Your device. Your way.",
 		Centered:     true,
