@@ -39,10 +39,11 @@ you want in plain words and Juka changes it:
   "surprise me" for a random look.
 - **Shape, size and type:** corner roundness (`tileRadius` 0–32), focus ring
   colour, text size (85–145 %), including "text size 130", a typeface
-  (`font`: "pixel font", "monospace", "rounded font", "atkinson", …) and a
+  (`font`: "pixel font", "monospace", "rounded font", "atkinson", …), a
   surface recipe (`style`: "flat", "outlined", "terminal", "paper",
-  "elevated", "glass"). A font the model names is downloaded on demand the
-  same way a theme's font is.
+  "elevated", "glass") and glass strength (`glassFill`, `glassEdge`, 0–300 %).
+  A font the model names is downloaded on demand the same way a theme's font
+  is.
 - **Reset:** "reset the theme" goes back to the default look.
 
 The request is answered by the AI provider chosen in Settings (Groq or
@@ -103,6 +104,8 @@ fields accept only opaque `#RRGGBB` colors.
 | `boxArtAccents` | Optional boolean, on by default. Set `false` to keep the Games library on the theme accent instead of taking a color from the focused game's box art. A console with `consoleAccents` keeps its own color first. |
 | `font` | Optional typeface for the whole interface: a face id from Settings → Display → Font (`atkinson`, `poppins`, `kanit`, `sharetechmono`, `vt323`, `silkscreen`, `pressstart`, `comicneue`, `lato`, `firasans`, `ubuntu`, `andika`, `notosansjp`, …), a `file:<name>.ttf/.otf` already in the fonts folder, or `"inter"` / blank for the bundled Inter. A catalogue face is **downloaded on demand** the first time the theme is picked, through the same downloader as the Font setting; Inter is drawn until it lands. Nothing is downloaded if the owner picked a font of their own, if Legible reading font is on, or if the face lacks the interface language's letters. See **Theme typography** below. |
 | `style` | Optional surface recipe: `glass` (default), `flat`, `outlined`, `terminal`, `paper` or `elevated`. Changes fill and edge strengths, focus-ring weight and corner roundness across the interface — not just colours. See **Theme typography and surfaces** below. |
+| `glassFill` | Optional `0` to `300` percent strength of glass fills for this theme only, overriding the `style` recipe's fill strength; `100` is the shipped glass strength. |
+| `glassEdge` | Optional `0` to `300` percent strength of glass edges and hairlines for this theme only, overriding the `style` recipe's edge strength; `100` is the shipped glass strength. |
 
 Example:
 
@@ -201,6 +204,12 @@ Reduce Transparency, Increase Contrast, Glass opacity and the accessibility
 text-size settings always win over a theme's recipe: solid surfaces stay solid,
 the focus ring still widens for contrast, and strength tokens such as scrollbar
 thumbs and tracks keep their readable minimum.
+
+A theme file can also set the glass strength itself: `glassFill` and `glassEdge`
+take `0` to `300` percent (100 is the shipped glass) and override the chosen
+`style` recipe's fill and edge strengths for that theme alone. A theme without
+them keeps its recipe's values, and Reduce Transparency, Increase Contrast and
+Glass opacity still win over both.
 
 ## Styles and layouts
 

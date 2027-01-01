@@ -480,7 +480,7 @@ func ApplyThemeColors(p ThemePreset) {
 	// A theme's style and typeface travel with its palette, so picking a style
 	// changes surfaces and lettering as well as colour (themefont.go,
 	// themechrome.go). Presets without one keep the shipped glass and Inter.
-	applyThemeChrome(p.Style)
+	applyThemeChromeGlass(p.Style, p.GlassFill, p.GlassEdge)
 	uiFontThemeSet(p.Font)
 	// The console look (tile radius, focus ring, carousel style) travels with
 	// the palette; a preset without one puts the shipped look back.
