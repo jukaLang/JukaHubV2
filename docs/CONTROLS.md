@@ -301,7 +301,7 @@ no footer names may have no key.
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
 | On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · Ctrl+Shift switch language · F4 voice typing |
-| Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
+| Settings | L1 / R1 sections · Y search settings (matched words highlighted in results) · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
 | Wi-Fi | X details · Y scan · Select diagnostics · L1 / R1 page | X · Y or R · I · PgUp / PgDn; D disconnect, C reconnect, F forget |
