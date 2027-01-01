@@ -11,8 +11,10 @@ package main
 // stars and in the Reviews & ratings sheet from the More menu.
 //
 // The local record (gmetaRecord.Rating and .Review) stays the source for this
-// device's own review: offline the stars and a written review are kept there
-// and sent the next time they change while Supabase is connected.
+// device's own review. A change is marked ReviewDirty and queued for Supabase;
+// offline or failed saves keep the mark and are retried on game start, page
+// open, while the page is open and when the connection returns
+// (game_shared_sync.go).
 
 import (
 	"bytes"
@@ -30,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/veandco/go-sdl2/sdl"
@@ -213,13 +216,32 @@ func gameReviewsFetch(ctx context.Context, key string) (gameReviewsSnapshot, err
 	return snap, nil
 }
 
-// gameReviewSubmit saves this device's stars and review text. Both empty
-// deletes the row, so clearing them takes the review off Jukahub.
+// gameReviewWrite is one queued save or delete of this device's shared review.
+type gameReviewWrite struct {
+	game   libraryGame
+	userID string
+	rating int
+	review string
+}
+
+// gameReviewWrites serialises this device's review writes per game and keeps
+// only the newest waiting value, so fast rating presses reach Supabase in
+// order and the last one wins.
+var gameReviewWrites = sharedWriteQueue[gameReviewWrite]{
+	send: gameReviewSend,
+	done: gameReviewWriteDone,
+}
+
+// gameReviewSubmit queues this device's stars and review text for Supabase.
+// Both empty deletes the row, so clearing them takes the review off Jukahub.
 func gameReviewSubmit(game libraryGame, userID string, rating int, review string) {
-	if userID == "" || !gameStatsSupabaseEnabled.Load() {
+	if userID == "" {
 		return
 	}
 	key := gameReviewKey(game)
+	if key == "" {
+		return
+	}
 	review = gmetaCutText(review)
 	if rating < 0 {
 		rating = 0
@@ -227,49 +249,92 @@ func gameReviewSubmit(game libraryGame, userID string, rating int, review string
 	if rating > 5 {
 		rating = 5
 	}
-	if rating == 0 && review == "" {
-		path := "/rest/v1/game_reviews?game_key=eq." + url.QueryEscape(key) + "&user_id=eq." + url.QueryEscape(userID)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
-			defer cancel()
-			if err := gameReviewsRequest(ctx, "DELETE", path, nil, nil); err != nil {
-				logWarn("gamestats", "review delete failed: %v", err)
-				return
-			}
-			gameReviewsSubmitted(key)
-		}()
-		return
+	gameReviewWrites.submit(key, gameReviewWrite{
+		game:   game,
+		userID: userID,
+		rating: rating,
+		review: review,
+	})
+}
+
+// gameReviewSend writes one queued review to Supabase: a delete when both
+// stars and text are empty, otherwise an upsert on (game_key, user_id).
+func gameReviewSend(key string, job gameReviewWrite) bool {
+	if testing.Testing() {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
+	defer cancel()
+	if job.rating == 0 && job.review == "" {
+		path := "/rest/v1/game_reviews?game_key=eq." + url.QueryEscape(key) + "&user_id=eq." + url.QueryEscape(job.userID)
+		if err := gameReviewsRequest(ctx, "DELETE", path, nil, nil); err != nil {
+			logWarn("gamestats", "review delete failed: %v", err)
+			return false
+		}
+		return true
 	}
 	row := map[string]any{
 		"game_key":   key,
-		"user_id":    userID,
-		"system":     game.System,
-		"game":       game.Label(),
-		"review":     review,
+		"user_id":    job.userID,
+		"system":     job.game.System,
+		"game":       job.game.Label(),
+		"review":     job.review,
 		"updated_at": time.Now().UTC().Format(time.RFC3339),
 	}
-	if rating > 0 {
-		row["rating"] = rating
+	if job.rating > 0 {
+		row["rating"] = job.rating
 	} else {
 		row["rating"] = nil
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
-		defer cancel()
-		if err := gameReviewsRequest(ctx, "POST", "/rest/v1/game_reviews", row, nil); err != nil {
-			logWarn("gamestats", "review save failed: %v", err)
-			return
-		}
-		gameReviewsSubmitted(key)
-	}()
+	if err := gameReviewsRequest(ctx, "POST", "/rest/v1/game_reviews", row, nil); err != nil {
+		logWarn("gamestats", "review save failed: %v", err)
+		return false
+	}
+	return true
 }
 
-// gameReviewsSubmitted runs on a worker once a review write succeeded: the
-// open page for that game reads its average and list again.
+// gameReviewWriteDone clears the dirty mark when the local rating and review
+// still match what was sent, updates the open page and reads the new average.
+// A newer rating made while the request was in flight stays dirty for the
+// next queued save.
+func gameReviewWriteDone(key string, job gameReviewWrite, ok bool) {
+	if !ok {
+		return
+	}
+	tbxPost(func() {
+		local, found := gmetaGet(job.game.System, job.game.Title)
+		if !found {
+			return
+		}
+		if local.Rating == job.rating && local.Review == job.review && local.ReviewDirty {
+			local = gmetaUpdate(job.game.System, job.game.Title, func(r *gmetaRecord) {
+				if r.Rating == job.rating && r.Review == job.review {
+					r.ReviewDirty = false
+				}
+			})
+		}
+		gameReviewsUpdateOpenPage(key, local)
+		gameReviewsSubmitted(key)
+	})
+}
+
+// gameReviewsUpdateOpenPage shows a merged record on the open game page when
+// it is the same game. The update is posted, so callers on a worker or the
+// companion server never touch the page's state off the main thread.
+func gameReviewsUpdateOpenPage(key string, rec gmetaRecord) {
+	tbxPost(func() {
+		if gmetaUI.open && gameReviewKey(gmetaUI.game) == key {
+			gmetaUI.rec = rec
+		}
+	})
+}
+
+// gameReviewsSubmitted runs on the main thread once a review write succeeded:
+// the open page for that game reads its average and list again.
 func gameReviewsSubmitted(key string) {
 	tbxPost(func() {
 		ui := &gameReviewsUI
-		if ui.key == key && !ui.loading && (gmetaUI.open || ui.open) {
+		if ui.key == key && (gmetaUI.open || ui.open) {
 			gameReviewsRefresh()
 		}
 	})
@@ -286,19 +351,135 @@ var gameReviewsUI struct {
 	key     string
 	loading bool
 	loaded  bool
-	err     string
-	summary gameReviewSummary
-	reviews []gameReview
-	first   int
-	visible int
-	card    sdl.Rect
-	wrap    tbxWrapCache
+	// refreshAgain asks for another fetch when the one in flight finishes, so
+	// a rating submitted mid-load still updates the average on screen.
+	refreshAgain bool
+	err          string
+	summary      gameReviewSummary
+	reviews      []gameReview
+	first        int
+	visible      int
+	card         sdl.Rect
+	wrap         tbxWrapCache
+}
+
+// gameReviewsCache holds the last shared snapshot fetched for recent games, so
+// a prefetch at game start makes the rating show at once when the page opens.
+const gameReviewsCacheMax = 24
+
+var gameReviewsCache struct {
+	mu        sync.Mutex
+	snapshots map[string]gameReviewsSnapshot
+}
+
+func gameReviewsCachePut(key string, snap gameReviewsSnapshot) {
+	if key == "" {
+		return
+	}
+	gameReviewsCache.mu.Lock()
+	if gameReviewsCache.snapshots == nil {
+		gameReviewsCache.snapshots = map[string]gameReviewsSnapshot{}
+	}
+	if _, exists := gameReviewsCache.snapshots[key]; !exists && len(gameReviewsCache.snapshots) >= gameReviewsCacheMax {
+		for old := range gameReviewsCache.snapshots {
+			delete(gameReviewsCache.snapshots, old)
+			break
+		}
+	}
+	out := snap
+	out.Reviews = append([]gameReview(nil), snap.Reviews...)
+	gameReviewsCache.snapshots[key] = out
+	gameReviewsCache.mu.Unlock()
+}
+
+func gameReviewsCacheGet(key string) (gameReviewsSnapshot, bool) {
+	gameReviewsCache.mu.Lock()
+	defer gameReviewsCache.mu.Unlock()
+	snap, ok := gameReviewsCache.snapshots[key]
+	if !ok {
+		return gameReviewsSnapshot{}, false
+	}
+	snap.Reviews = append([]gameReview(nil), snap.Reviews...)
+	return snap, true
 }
 
 // gameReviewsSync sends the game's local stars and review text as this
-// device's shared review.
+// device's shared review, marking them dirty first so a failed request (or
+// one made offline) is retried by the next sync pass.
 func gameReviewsSync(game libraryGame, rec gmetaRecord) {
+	if gameReviewKey(game) == "" {
+		return
+	}
+	if !rec.ReviewDirty {
+		rec = gmetaUpdate(game.System, game.Title, func(r *gmetaRecord) {
+			r.ReviewDirty = true
+		})
+		gameReviewsUpdateOpenPage(gameReviewKey(game), rec)
+	}
+	if !IsOnline() {
+		return
+	}
 	gameReviewSubmit(game, gameReviewUserID(), rec.Rating, rec.Review)
+}
+
+// gameReviewsSyncFor pushes this device's local rating and review when there
+// is one to share, or when a clear still has to delete the shared row. Called
+// on game start, page open and refresh. Offline it still marks a legacy
+// rating as pending so the connection pass sends it.
+func gameReviewsSyncFor(game libraryGame) {
+	rec, ok := gmetaGet(game.System, game.Title)
+	if !ok {
+		return
+	}
+	if !rec.ReviewDirty && rec.Rating == 0 && strings.TrimSpace(rec.Review) == "" {
+		return
+	}
+	gameReviewsSync(game, rec)
+}
+
+// gameReviewsRetryPending pushes a local rating or review that is still
+// waiting for Supabase, without resending one already shared.
+func gameReviewsRetryPending(game libraryGame) {
+	if !IsOnline() {
+		return
+	}
+	rec, ok := gmetaGet(game.System, game.Title)
+	if !ok || !rec.ReviewDirty {
+		return
+	}
+	gameReviewSubmit(game, gameReviewUserID(), rec.Rating, rec.Review)
+}
+
+// gameReviewsPrefetch reads a game's shared rating and reviews ahead of its
+// page opening (on game start), so the rating shows at once when it does; the
+// page still refreshes in the background.
+func gameReviewsPrefetch(game libraryGame) {
+	if testing.Testing() || !IsOnline() {
+		return
+	}
+	key := gameReviewKey(game)
+	if key == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
+		defer cancel()
+		snap, err := gameReviewsFetch(ctx, key)
+		if err != nil {
+			logWarn("gamestats", "reviews fetch %s failed: %v", key, err)
+			return
+		}
+		gameReviewsCachePut(key, snap)
+		tbxPost(func() {
+			ui := &gameReviewsUI
+			if ui.key == key && (gmetaUI.open || ui.open) && !ui.loading {
+				ui.loaded = true
+				ui.err = ""
+				ui.summary = snap.Summary
+				ui.reviews = snap.Reviews
+			}
+		})
+	}()
 }
 
 // gameReviewsOnPageOpen resets the sheet's data for a newly opened game page
@@ -311,10 +492,17 @@ func gameReviewsOnPageOpen(game libraryGame) {
 	ui.key = gameReviewKey(game)
 	ui.loading = false
 	ui.loaded = false
+	ui.refreshAgain = false
 	ui.err = ""
 	ui.summary = gameReviewSummary{}
 	ui.reviews = nil
 	ui.first, ui.visible = 0, 0
+	if snap, ok := gameReviewsCacheGet(ui.key); ok {
+		ui.summary = snap.Summary
+		ui.reviews = snap.Reviews
+		ui.loaded = true
+	}
+	gameReviewsSyncFor(game)
 	if IsOnline() {
 		gameReviewsRefresh()
 		return
@@ -326,7 +514,11 @@ func gameReviewsOnPageOpen(game libraryGame) {
 // posts them back to the main thread.
 func gameReviewsRefresh() {
 	ui := &gameReviewsUI
-	if ui.key == "" || ui.loading {
+	if testing.Testing() || ui.key == "" {
+		return
+	}
+	if ui.loading {
+		ui.refreshAgain = true
 		return
 	}
 	key, gen := ui.key, ui.gen
@@ -335,6 +527,9 @@ func gameReviewsRefresh() {
 		ctx, cancel := context.WithTimeout(context.Background(), gameReviewRequestTimeout)
 		defer cancel()
 		snap, err := gameReviewsFetch(ctx, key)
+		if err == nil {
+			gameReviewsCachePut(key, snap)
+		}
 		tbxPost(func() {
 			ui := &gameReviewsUI
 			if ui.gen != gen || ui.key != key {
@@ -345,11 +540,15 @@ func gameReviewsRefresh() {
 			if err != nil {
 				ui.err = "Jukahub reviews could not load — check the connection"
 				logWarn("gamestats", "reviews fetch %s failed: %v", key, err)
-				return
+			} else {
+				ui.err = ""
+				ui.summary = snap.Summary
+				ui.reviews = snap.Reviews
 			}
-			ui.err = ""
-			ui.summary = snap.Summary
-			ui.reviews = snap.Reviews
+			if ui.refreshAgain {
+				ui.refreshAgain = false
+				gameReviewsRefresh()
+			}
 		})
 	}()
 }
@@ -425,18 +624,27 @@ func gameReviewsOpen(game libraryGame) {
 		ui.gen = gmetaUI.gen
 		ui.game = game
 		ui.key = gameReviewKey(game)
+		ui.loading = false
 		ui.loaded = false
+		ui.refreshAgain = false
+		ui.err = ""
 		ui.summary = gameReviewSummary{}
 		ui.reviews = nil
+		if snap, ok := gameReviewsCacheGet(ui.key); ok {
+			ui.summary = snap.Summary
+			ui.reviews = snap.Reviews
+			ui.loaded = true
+		}
 	}
 	ui.open = true
 	ui.first = 0
-	if !ui.loaded && !ui.loading {
-		if IsOnline() {
+	if IsOnline() {
+		gameReviewsSyncFor(game)
+		if (!ui.loaded && !ui.loading) || (ui.err != "" && !ui.loading) {
 			gameReviewsRefresh()
-		} else {
-			ui.err = "Offline — Jukahub reviews load when you are connected"
 		}
+	} else if !ui.loaded {
+		ui.err = "Offline — Jukahub reviews load when you are connected"
 	}
 }
 
@@ -453,6 +661,7 @@ func gameReviewsEditReview() {
 		text = gmetaCutText(text)
 		stored := gmetaUpdate(g.System, g.Title, func(r *gmetaRecord) {
 			r.Review = text
+			r.ReviewDirty = true
 		})
 		if gmetaUI.open && gmetaUI.gen == gen {
 			gmetaUI.rec = stored
@@ -462,7 +671,11 @@ func gameReviewsEditReview() {
 			ShowToast("Review cleared", ToastKindInfo)
 			return
 		}
-		ShowToast("Review saved · shared on Jukahub", ToastKindSuccess)
+		if IsOnline() {
+			ShowToast("Review saved · shared on Jukahub", ToastKindSuccess)
+			return
+		}
+		ShowToast("Review saved · will share when online", ToastKindInfo)
 	})
 }
 

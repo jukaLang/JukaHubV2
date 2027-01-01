@@ -61,20 +61,26 @@ type gmetaRecord struct {
 	CRC         string `json:"crc,omitempty"`
 	Description string `json:"description,omitempty"`
 	// DescriptionAt is the RFC3339 time the description was last edited
-	// (game_descriptions.go): the shared copy in Supabase is merged by it.
-	DescriptionAt string `json:"description_at,omitempty"`
-	Genre         string `json:"genre,omitempty"`
-	Developer     string `json:"developer,omitempty"`
-	Year          string `json:"year,omitempty"`
-	Players       string `json:"players,omitempty"`
-	Rating        int    `json:"rating,omitempty"`
+	// (game_descriptions.go). DescriptionDirty marks an edit this device has
+	// not shared with Supabase yet; it is pushed on game start, page open,
+	// refresh and when the connection returns, so offline edits are not lost.
+	DescriptionAt    string `json:"description_at,omitempty"`
+	DescriptionDirty bool   `json:"description_dirty,omitempty"`
+	Genre            string `json:"genre,omitempty"`
+	Developer        string `json:"developer,omitempty"`
+	Year             string `json:"year,omitempty"`
+	Players          string `json:"players,omitempty"`
+	Rating           int    `json:"rating,omitempty"`
 	// Review is the user's text for Jukahub's shared reviews; Rating and
 	// Review are sent to Supabase when either changes (game_reviews.go).
-	Review     string            `json:"review,omitempty"`
-	Tags       []string          `json:"tags,omitempty"`
-	Notes      string            `json:"notes,omitempty"`
-	Scraped    string            `json:"scraped,omitempty"`
-	Milestones map[string]string `json:"milestones,omitempty"`
+	// ReviewDirty marks stars or review waiting to reach Supabase, including
+	// a cleared rating that still has to be deleted there.
+	Review      string            `json:"review,omitempty"`
+	ReviewDirty bool              `json:"review_dirty,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
+	Notes       string            `json:"notes,omitempty"`
+	Scraped     string            `json:"scraped,omitempty"`
+	Milestones  map[string]string `json:"milestones,omitempty"`
 	// Seen is the game's playtime, in seconds, when its milestones were last
 	// checked: a later check celebrates only the hours crossed since.
 	Seen int64 `json:"seen,omitempty"`
@@ -285,6 +291,21 @@ func gmetaGet(system, title string) (gmetaRecord, bool) {
 	return gmetaCopy(rec), true
 }
 
+// gmetaPendingShared returns copies of the records whose shared description or
+// review still has a local edit waiting for Supabase (game_shared_sync.go).
+func gmetaPendingShared() []gmetaRecord {
+	gmetaStore.mu.Lock()
+	defer gmetaStore.mu.Unlock()
+	gmetaEnsureLocked()
+	var out []gmetaRecord
+	for _, rec := range gmetaStore.games {
+		if rec != nil && (rec.DescriptionDirty || rec.ReviewDirty) {
+			out = append(out, gmetaCopy(rec))
+		}
+	}
+	return out
+}
+
 // gmetaUpdate changes a game's record (creating it) and saves the document. It
 // returns the record as stored.
 func gmetaUpdate(system, title string, change func(rec *gmetaRecord)) gmetaRecord {
@@ -353,9 +374,14 @@ func gmetaMerge(dst, src *gmetaRecord) {
 	if strings.TrimSpace(dst.Description) == "" {
 		dst.Description = src.Description
 		dst.DescriptionAt = src.DescriptionAt
+		dst.DescriptionDirty = dst.DescriptionDirty || src.DescriptionDirty
 	}
 	fill(&dst.Notes, src.Notes)
-	fill(&dst.Review, src.Review)
+	tookReview := false
+	if strings.TrimSpace(dst.Review) == "" {
+		dst.Review = src.Review
+		tookReview = true
+	}
 	fill(&dst.Genre, src.Genre)
 	fill(&dst.Developer, src.Developer)
 	fill(&dst.Year, src.Year)
@@ -363,6 +389,10 @@ func gmetaMerge(dst, src *gmetaRecord) {
 	fill(&dst.Scraped, src.Scraped)
 	if dst.Rating == 0 {
 		dst.Rating = src.Rating
+		tookReview = true
+	}
+	if tookReview && src.ReviewDirty {
+		dst.ReviewDirty = true
 	}
 	for _, t := range src.Tags {
 		if !gmetaContains(dst.Tags, t) {
@@ -847,6 +877,9 @@ func gmetaNoteLaunch(game libraryGame) {
 		// A Backlog tag the automatic pass added goes on the first launch.
 		backlogAutoClearLocked(rec)
 	})
+	// Starting a game also brings its shared description and rating up to
+	// date (game_shared_sync.go).
+	gameSharedSyncOnStart(game)
 	if celebrate {
 		if m, ok := gmetaMilestoneByID(gmetaMilestoneFirst); ok {
 			gmetaCelebrate(m, game.Title)
