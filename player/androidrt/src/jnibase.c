@@ -19431,6 +19431,31 @@ static const ApakJMethodDef kX509Certificate[] = {
     M("toString", "()Ljava/lang/String;", x509_getSubjectDN),
     END,
 };
+/* A parsed certificate is not verified here, but it keeps the bytes and type
+ * the CertificateFactory read so getEncoded/getType and toString are real. */
+typedef struct {
+    unsigned char *data;
+    int len;
+    char type[64];
+} CertState;
+static void certFree(void *p) {
+    CertState *s = (CertState *)p;
+    if (s) {
+        free(s->data);
+        free(s);
+    }
+}
+static CertState *certOf(ApakJObject *o, int create) {
+    CertState *s = o ? (CertState *)apak_jniPayload(o) : NULL;
+    if (!s && o && create) {
+        s = (CertState *)calloc(1, sizeof *s);
+        if (s) {
+            snprintf(s->type, sizeof s->type, "X.509");
+            apak_jniSetPayload(o, s, certFree);
+        }
+    }
+    return s;
+}
 IMPL(cert_getType) {
     CertState *s = certOf(c->self, 0);
     RETS(s && s->type[0] ? s->type : "X.509");
@@ -64394,31 +64419,6 @@ static unsigned char *cfReadAll(void *env, ApakJObject *in, int *outLen) {
     }
     if (outLen) *outLen = (int)len;
     return buf;
-}
-/* A parsed certificate is not verified here, but it keeps the bytes and type
- * the CertificateFactory read so getEncoded/getType and toString are real. */
-typedef struct {
-    unsigned char *data;
-    int len;
-    char type[64];
-} CertState;
-static void certFree(void *p) {
-    CertState *s = (CertState *)p;
-    if (s) {
-        free(s->data);
-        free(s);
-    }
-}
-static CertState *certOf(ApakJObject *o, int create) {
-    CertState *s = o ? (CertState *)apak_jniPayload(o) : NULL;
-    if (!s && o && create) {
-        s = (CertState *)calloc(1, sizeof *s);
-        if (s) {
-            snprintf(s->type, sizeof s->type, "X.509");
-            apak_jniSetPayload(o, s, certFree);
-        }
-    }
-    return s;
 }
 static ApakJObject *cfCertificateFrom(ApakJObject *self, ApakJObject *in) {
     ApakJObject *cert = apak_jniNewInstance("java/security/cert/Certificate");

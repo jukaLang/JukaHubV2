@@ -304,33 +304,15 @@ func drawAppBackdrop(renderer *sdl.Renderer, config *Config, w, h int32) {
 	// through the water, and what it painted decides what is left to draw.
 	water := liquidBackdropBase(renderer, config, w, h)
 	if water != liquidDrewBackdrop {
-		base := ColorBackground
-		base.A = 255
-		if appWallpaperActive(config) {
-			if water != liquidDrewWallpaper {
-				// An animated GIF wallpaper hands over its current frame
-				// (gifwall.go).
-				if tex, src := appWallpaperTexture(renderer, config); tex != nil {
-					_ = renderer.Copy(tex, src, &sdl.Rect{X: 0, Y: 0, W: w, H: h})
-				}
+		if backdropCacheApplies(config, water) {
+			if tex := backdropCachedTexture(renderer, config, w, h); tex != nil {
+				_ = renderer.Copy(tex, nil, &sdl.Rect{X: 0, Y: 0, W: w, H: h})
+			} else {
+				drawAppBackdropStill(renderer, config, w, h, water)
 			}
-			base.A = 150
+		} else {
+			drawAppBackdropStill(renderer, config, w, h, water)
 		}
-		setDrawColor(renderer, base)
-		_ = renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: w, H: h})
-		blob := scaleX(900, w)
-		// The bloom colours come from the theme (themegallery.go): the accent
-		// and Home's violet unless a preset — a total conversion — names its
-		// own pair.
-		bloom, bloom2 := themeBackdropBlooms(config)
-		homeGlowBlob(renderer, sdl.Rect{
-			X: scaleX(60, w) - blob/2, Y: scaleY(300, h) - blob/2,
-			W: blob, H: blob,
-		}, bloom, 44)
-		homeGlowBlob(renderer, sdl.Rect{
-			X: w - blob/2 - scaleX(60, w), Y: h - blob/2,
-			W: blob, H: blob,
-		}, bloom2, 36)
 	}
 	switch {
 	case config != nil && config.Variables.DynamicBg && water != liquidDrewNothing:
@@ -364,6 +346,40 @@ func drawAppBackdrop(renderer *sdl.Renderer, config *Config, w, h int32) {
 			_ = renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: w, H: h})
 		}
 	}
+}
+
+// drawAppBackdropStill paints the backdrop's still layers live: the wallpaper
+// when one is set, else the navy base and the two bloom glows. The cached
+// path (backdrop_cache.go) stands in for the procedural case while nothing
+// changes; this is also the fallback when the cache cannot build.
+func drawAppBackdropStill(renderer *sdl.Renderer, config *Config, w, h int32, water liquidDrew) {
+	base := ColorBackground
+	base.A = 255
+	if appWallpaperActive(config) {
+		if water != liquidDrewWallpaper {
+			// An animated GIF wallpaper hands over its current frame
+			// (gifwall.go).
+			if tex, src := appWallpaperTexture(renderer, config); tex != nil {
+				_ = renderer.Copy(tex, src, &sdl.Rect{X: 0, Y: 0, W: w, H: h})
+			}
+		}
+		base.A = 150
+	}
+	setDrawColor(renderer, base)
+	_ = renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: w, H: h})
+	blob := scaleX(900, w)
+	// The bloom colours come from the theme (themegallery.go): the accent
+	// and Home's violet unless a preset — a total conversion — names its
+	// own pair.
+	bloom, bloom2 := themeBackdropBlooms(config)
+	homeGlowBlob(renderer, sdl.Rect{
+		X: scaleX(60, w) - blob/2, Y: scaleY(300, h) - blob/2,
+		W: blob, H: blob,
+	}, bloom, 44)
+	homeGlowBlob(renderer, sdl.Rect{
+		X: w - blob/2 - scaleX(60, w), Y: h - blob/2,
+		W: blob, H: blob,
+	}, bloom2, 36)
 }
 
 // drawAppBackdropBand repaints the backdrop inside one band of the screen. The

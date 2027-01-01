@@ -77,8 +77,12 @@ type gameOptions struct {
 	// the emulator picker, or the options sheet's Emulator row); "" asks each
 	// time when more than one emulator fits. LastEmulator is the one picked
 	// last, highlighted the next time the picker asks (emupicker.go).
+	// AutoEmulator picks the recommended emulator for this hardware (emubest.go)
+	// for this game, over a pin, a console default or last pick. The game page's
+	// emulator sheet sets it to recover after a wrong switch.
 	Emulator     string `json:"emulator,omitempty"`
 	LastEmulator string `json:"last_emulator,omitempty"`
+	AutoEmulator bool   `json:"auto_emulator,omitempty"`
 
 	// FailedEmulator is the emulator whose last start of this game did not
 	// get going. The picker never defaults to it while another one fits, and
@@ -158,7 +162,7 @@ func (o gameOptions) empty() bool {
 		strings.TrimSpace(o.Env) == "" &&
 		o.CPUProfile == "" && o.VideoFilter == "" && o.Brightness == 0 && o.Emulator == "" && o.LastEmulator == "" &&
 		o.FailedEmulator == "" && o.SwapAB == "" && o.SwapXY == "" && o.ArcadeRotation == "" &&
-		!o.AutoLoadNewest && !o.StayAwake && !o.HideFromRecents
+		!o.AutoEmulator && !o.AutoLoadNewest && !o.StayAwake && !o.HideFromRecents
 }
 
 // gameHiddenFromRecents reports whether the game at path is kept out of the
@@ -577,6 +581,9 @@ func normaliseGameOptions(o gameOptions) gameOptions {
 	o.VideoFilter = normaliseGameVideoFilter(o.VideoFilter)
 	o.Brightness = normaliseGameBrightness(o.Brightness)
 	o.Emulator = strings.TrimSpace(o.Emulator)
+	if o.AutoEmulator {
+		o.Emulator = ""
+	}
 	o.LastEmulator = strings.TrimSpace(o.LastEmulator)
 	o.FailedEmulator = strings.TrimSpace(o.FailedEmulator)
 	o.SwapAB = normaliseGameSwap(o.SwapAB)
