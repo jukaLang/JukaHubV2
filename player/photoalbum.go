@@ -68,8 +68,7 @@ func openPhotoAlbumViewer(config *Config, path string) { openPhotoAlbum(config, 
 func openPhotoAlbums(config *Config, path string)      { openPhotoAlbum(config, path) }
 func openPhotos(config *Config, path string)           { openPhotoAlbum(config, path) }
 // filesDirHasViewableImages reports whether path is a directory containing at
-// least one image the viewer can show. The file browser uses it to open such a
-// folder as an album instead of entering it.
+// least one image the viewer can show.
 func filesDirHasViewableImages(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {

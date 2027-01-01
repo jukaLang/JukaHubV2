@@ -2183,11 +2183,15 @@ type webHiddenField struct {
 // the page was parsed into. Display turns that state into the text the reader
 // paints, so a re-layout is all it takes to show the change.
 type webControl struct {
-	Kind        string // "text", "textarea", "select", "range", "color", "check", "radio", "submit", "reset" or "file"
+	Kind        string // "text", "textarea", "select", "range", "color", "check", "radio", "submit", "reset", "button", "details", "progress", "meter" or "file"
 	Name        string // the field's name, used in the submitted query
 	Label       string // <button> text; its submitted value is a separate attribute
 	Placeholder string
-	Value       string
+	// Hint is the browser's own format prompt for a date or time field
+	// ("yyyy-mm-dd"): it shows dimmed while the field is empty, like a
+	// placeholder, so the field reads as a date box and not as bare words.
+	Hint  string
+	Value string
 	// Options and Choice are a <select>'s items and the one showing. A select
 	// is stepped in place: it has no keyboard, and a handheld cannot open the
 	// author's dropdown.
@@ -2227,6 +2231,35 @@ type webControl struct {
 	IconOnly                bool
 	Form                    webForm
 	Width, WidthPct, Height float64
+}
+
+// IsBar reports a <progress> or <meter> control, drawn as a bar rather than
+// as a run of text.
+func (c *webControl) IsBar() bool {
+	return c != nil && (c.Kind == "progress" || c.Kind == "meter")
+}
+
+// BarFraction is how full a progress or meter bar is, from 0 to 1. A
+// <progress> with no value is indeterminate and fills a third of the track.
+func (c *webControl) BarFraction() float64 {
+	if c == nil || !c.IsBar() {
+		return 0
+	}
+	if c.Kind == "progress" && c.RangeValue < 0 {
+		return 0.35
+	}
+	span := c.RangeMax - c.RangeMin
+	if span <= 0 {
+		return 0
+	}
+	f := (c.RangeValue - c.RangeMin) / span
+	if f < 0 {
+		return 0
+	}
+	if f > 1 {
+		return 1
+	}
+	return f
 }
 
 // PlaceholderShown reports that a field is drawing its prompt rather than a
@@ -2272,6 +2305,9 @@ func (c *webControl) Display() string {
 		if ph := strings.TrimSpace(c.Placeholder); ph != "" {
 			return " " + ph + " "
 		}
+		if c.Hint != "" {
+			return " " + c.Hint + " "
+		}
 		return " Tap to type "
 	case "select":
 		if c.Choice >= 0 && c.Choice < len(c.Options) {
@@ -2312,15 +2348,22 @@ func (c *webControl) Display() string {
 			return " [-] "
 		}
 		return " [+] "
-	case "submit", "reset":
+	case "progress", "meter":
+		// The bar itself carries the state; the word in it is the value.
+		if c.Kind == "progress" && c.RangeValue < 0 {
+			return " … "
+		}
+		return " " + strconv.Itoa(int(math.Round(c.BarFraction()*100))) + "% "
+	case "submit", "reset", "button":
 		label := strings.TrimSpace(c.Label)
 		if label == "" {
 			label = strings.TrimSpace(c.Value)
 		}
 		if label == "" {
-			if c.IconOnly {
+			if c.IconOnly || c.Kind == "button" {
 				// An icon-only button draws no word and reserves no text; its
-				// box is the page's own size for it.
+				// box is the page's own size for it. A plain <button> with no
+				// label is empty, not a "Submit".
 				return ""
 			}
 			if c.Kind == "reset" {
@@ -13462,6 +13505,11 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			}
 		}
 	}
+	// A closed <dialog> is not rendered until the page (or its script) opens
+	// it; the reader laid the whole dialog body out in the flow.
+	if name == "dialog" && !htmlTagAttributeHas(attrs, "open") {
+		style.Hidden = true
+	}
 	// A screen-reader-only or fully transparent positioned block shows nothing
 	// in a browser; the reader painted it over the page (webpage_layers.go).
 	if !style.Hidden && webLayerHiddenBlock(name, &style) {
@@ -13538,12 +13586,13 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 	if name == "details" {
 		p.flush()
 		ctrl := &webControl{Kind: "details", Checked: htmlTagAttributeHas(attrs, "open")}
-		// The marker is emitted before the section is pushed, so its block is
-		// never tagged as the section's body: it has to stay visible, and the
-		// summary's own text then joins it on the same line.
-		p.emitControl(ctrl, style, false)
-		p.details = append(p.details, webDetailsFrame{ctrl: ctrl})
+		// The section is pushed before its marker is drawn, so the marker and
+		// the summary belong to the section's own box: the border and padding
+		// wrap the fold, not only the body it reveals. inSummary keeps the
+		// marker block visible while the section is closed.
+		p.details = append(p.details, webDetailsFrame{ctrl: ctrl, inSummary: true})
 		if selfClose {
+			p.emitControl(ctrl, style, false)
 			p.flush()
 			// Popped by index, not by a byte slice: the stack holds frames, not
 			// text, and the project's byte-slice rule exists to stop text edits
@@ -13554,6 +13603,10 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			return
 		}
 		p.push(el, style, "block", attrs)
+		p.emitControl(ctrl, style, false)
+		if n := len(p.details); n > 0 {
+			p.details[n-1].inSummary = false
+		}
 		return
 	}
 	if name == "summary" {
@@ -13592,6 +13645,27 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 		}
 	}
 
+	// Ruby annotations: the reader has one line, so the annotation follows its
+	// base in smaller type inside parentheses, as a browser without ruby
+	// support falls back to. <rp> holds the parentheses meant for exactly that
+	// fallback and would otherwise double them.
+	if name == "rp" {
+		if !selfClose {
+			skip := style
+			skip.Hidden = true
+			p.push(el, skip, "skip", attrs)
+		}
+		return
+	}
+	if name == "rt" {
+		if !selfClose {
+			style.FontPx = math.Max(style.FontPx*0.62, 8)
+			p.pushInline(el, style, attrs, false, name)
+			p.addTextStyled("(", style)
+		}
+		return
+	}
+
 	switch name {
 	case "br":
 		p.addBreak()
@@ -13619,6 +13693,10 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			Background:     style.Background,
 			Indent:         style.Indent,
 		}
+		// The rule sits inside the boxes around it (a section's padding, a
+		// card's border), so it takes their measure like any other block; a
+		// bare rule spanned the whole page across its section's border.
+		rule.Boxes = p.boxPath()
 		// The rule's own box: its width (a width attribute or rule) and right
 		// margin bound the bar, and visibility hides it. Nothing else of the
 		// element's style applies, so it never floats or turns into a flex box.
@@ -13639,6 +13717,22 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 		rule.Float = rule.Layer != 0
 		rule.FloatGroup = p.openFloatIn(len(p.stack))
 		p.blocks = append(p.blocks, rule)
+		return
+	case "progress", "meter":
+		// A progress bar or gauge is a drawn bar with its value; the reader
+		// skipped both tags and left only their fallback text. The element's
+		// content is fallback copy for browsers without the element, so it is
+		// skipped rather than set beside the bar.
+		if p.inHead {
+			return
+		}
+		p.beginFlexLeaf(style)
+		p.addBarFromTag(name, attrs, style)
+		if !selfClose {
+			skip := style
+			skip.Hidden = true
+			p.push(el, skip, "skip", attrs)
+		}
 		return
 	case "source":
 		// <source> is only meaningful inside <picture>. Outside one it is
@@ -13696,9 +13790,9 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 			// read as a submit button so the form has a button to press.
 			kind = siteAppButtonType(p.doc.URL, kind, attrs)
 		}
-		if kind == "" || kind == "submit" || kind == "reset" {
+		if kind == "" || kind == "submit" || kind == "reset" || kind == "button" {
 			p.beginFlexLeaf(style)
-			p.startButton(attrs, style)
+			p.startButton(attrs, style, kind)
 			if selfClose {
 				p.endButton()
 			}
@@ -14151,6 +14245,15 @@ func (p *webParser) endTag(name string) {
 	}
 	if name == "colgroup" {
 		p.endTableColGroup()
+	}
+	if name == "rt" {
+		// Close the annotation's parentheses in the annotation's own size.
+		for i := len(p.stack) - 1; i >= 0; i-- {
+			if p.stack[i].el.tag == "rt" {
+				p.addTextStyled(")", p.stack[i].style)
+				break
+			}
+		}
 	}
 	if name == "picture" {
 		if n := len(p.pictures); n > 0 {
@@ -15337,6 +15440,31 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 		valign, declared := merged["vertical-align"]
 		st.CellVAlign = webCellVAlignCascade(role, webHTMLTablePart(el.tag), parent.TableRole, parent.CellVAlign, valign, declared)
 	}
+	// An open <dialog> is a centred card sized to its content in a browser:
+	// white with a thin border and padding unless the page styles it. The
+	// defaults go in after the cascade so a page's own border, padding or
+	// width replaces them instead of adding to them.
+	if el.tag == "dialog" && !st.Hidden {
+		if st.Width <= 0 && st.WidthPct <= 0 && st.WidthFit == 0 {
+			st.WidthFit = 1
+			if !st.MarginLeftAuto && !st.MarginRightAuto && st.Indent == 0 && st.IndentRight == 0 {
+				st.MarginLeftAuto, st.MarginRightAuto = true, true
+			}
+		}
+		if !webStyleHasBox(st) {
+			st.HasBg, st.Background = true, sdl.Color{R: 255, G: 255, B: 255, A: 255}
+			st.BoxBorder, st.BorderLeft, st.BorderRight, st.BorderTop, st.BorderBottom = true, true, true, true, true
+			st.BorderWidth, st.BorderStyle = 1, webBorderSolid
+			st.HasBorderColor, st.BorderColor = true, sdl.Color{R: 136, G: 136, B: 136, A: 255}
+		}
+		if st.PadTop == 0 && st.PadBot == 0 && st.PadLeft == 0 && st.PadRight == 0 {
+			st.PadTop, st.PadBot, st.PadLeft, st.PadRight = 12, 12, 16, 16
+			st.MarginTop += 12
+			st.MarginBot += 12
+			st.Indent += 16
+			st.IndentRight += 16
+		}
+	}
 	st.CellOwn = false
 	st.CellLastRow = false
 	// rem is the root element's font size (webSubstituteRootEm).
@@ -16345,8 +16473,15 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 	id := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, "id")))
 
 	switch kind {
-	case "submit", "button":
+	case "submit":
 		ctrl := &webControl{Kind: "submit", Name: name, Value: value, Form: p.form}
+		p.noteControlID(id, ctrl)
+		p.emitControl(ctrl, style, true)
+		return
+	case "button":
+		// A plain button runs the page's script and never submits the form it
+		// sits in; it is still a button, drawn like a submit button.
+		ctrl := &webControl{Kind: "button", Name: name, Value: value, Label: value, Form: p.form}
 		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, true)
 		return
@@ -16378,9 +16513,25 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 		p.noteControlID(id, ctrl)
 		p.emitControl(ctrl, style, false)
 		return
-	case "text", "search", "email", "url", "tel", "number", "password":
+	case "text", "search", "email", "url", "tel", "number", "password",
+		"date", "time", "month", "week", "datetime-local":
 		if name != "" && p.form.Field == "" {
 			p.form.Field = name
+		}
+		// A date or time field is a text field with the browser's format as its
+		// prompt: the reader drew nothing at all for these types.
+		hint := ""
+		switch kind {
+		case "date":
+			hint = "yyyy-mm-dd"
+		case "time":
+			hint = "hh:mm"
+		case "month":
+			hint = "yyyy-mm"
+		case "week":
+			hint = "yyyy-Www"
+		case "datetime-local":
+			hint = "yyyy-mm-ddThh:mm"
 		}
 		ctrl := &webControl{
 			Kind:         "text",
@@ -16389,6 +16540,7 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 			Value:        value,
 			DefaultValue: value,
 			Secret:       kind == "password",
+			Hint:         hint,
 			Form:         p.form,
 		}
 		p.noteControlID(id, ctrl)
@@ -16419,6 +16571,38 @@ func (p *webParser) addControlFromInput(attrs string, style webStyle) {
 		p.emitControl(ctrl, style, true)
 		return
 	}
+}
+
+// addBarFromTag draws a <progress> or <meter> as a bar control: the value
+// against max (progress, default 1) or min..max (meter, default 0..1). A
+// <progress> with no value attribute is indeterminate and shows a partial bar.
+func (p *webParser) addBarFromTag(tag, attrs string, style webStyle) {
+	ctrl := &webControl{Kind: tag}
+	if tag == "progress" {
+		ctrl.RangeMax = 1
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "max"))); ok && v > 0 {
+			ctrl.RangeMax = v
+		}
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "value"))); ok {
+			ctrl.RangeValue = v
+			ctrl.Value = strconv.FormatFloat(v, 'f', -1, 64)
+		} else {
+			ctrl.RangeValue = -1
+		}
+	} else {
+		ctrl.RangeMin, ctrl.RangeMax = 0, 1
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "min"))); ok {
+			ctrl.RangeMin = v
+		}
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "max"))); ok && v > ctrl.RangeMin {
+			ctrl.RangeMax = v
+		}
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "value"))); ok {
+			ctrl.RangeValue = v
+		}
+		ctrl.Value = strconv.FormatFloat(ctrl.RangeValue, 'f', -1, 64)
+	}
+	p.emitControl(ctrl, style, true)
 }
 
 // webRangeSetup reads an <input type=range>'s min, max, step and value
@@ -16682,13 +16866,13 @@ func (p *webParser) emitControl(ctrl *webControl, style webStyle, boxed bool) {
 	}
 	st.Control = ctrl
 	ctrl.Width, ctrl.WidthPct, ctrl.Height = style.Width, style.WidthPct, style.Height
-	button := boxed && (ctrl.Kind == "submit" || ctrl.Kind == "reset")
+	button := boxed && (ctrl.Kind == "submit" || ctrl.Kind == "reset" || ctrl.Kind == "button")
 	if button {
 		// A submit button is an inline-block box with its padding, border and
 		// radius (webpage_inlinebox.go).
 		webButtonBox(&st, st.HasBg || st.HasGradient)
 	}
-	if boxed && !st.HasBg {
+	if boxed && !st.HasBg && !ctrl.IsBar() {
 		// A filled chip sized by the text it shows, so a field cannot be
 		// mistaken for body copy. An author's background (including
 		// input:disabled) wins over this default. The field's text is read
@@ -16816,13 +17000,12 @@ func (p *webParser) startTextarea(attrs string, style webStyle) {
 // startButton and endButton keep a submit button's visible label separate from
 // its value attribute. Most login forms use <button> rather than <input>, and
 // its label often differs from the value the server expects.
-func (p *webParser) startButton(attrs string, style webStyle) {
+func (p *webParser) startButton(attrs string, style webStyle, kind string) {
 	if p.buttonCtrl != nil {
 		p.endButton()
 	}
-	kind := "submit"
-	if strings.EqualFold(strings.TrimSpace(htmlTagAttribute(attrs, "type")), "reset") {
-		kind = "reset"
+	if kind != "reset" && kind != "button" {
+		kind = "submit"
 	}
 	p.buttonCtrl = &webControl{
 		Kind: kind, Name: htmlAttrValue(htmlTagAttribute(attrs, "name")),
@@ -19353,7 +19536,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			markerEmpty := d != nil && ownBoxOf(block) != 0 && webBoxEmptied(filled, ownBoxOf(block), d.Boxes[ownBoxOf(block)])
 			if h := block.Style.Height; h > 0 && l.baseSize > 0 && !markerEmpty {
 				for int32(len(layout.Rows))*rowH-rowH < start+int32(math.Round(h*l.baseSize/16)) {
-					layout.Rows = append(layout.Rows, webRow{Y: int32(len(layout.Rows)) * rowH})
+					layout.Rows = append(layout.Rows, webRow{Y: l.baseY + int32(len(layout.Rows))*rowH})
 				}
 				layout.Height = int32(len(layout.Rows)) * rowH
 			}
@@ -19462,6 +19645,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					l.columnDone = make(map[int]bool, 4)
 				}
 				l.columnDone[spec.id] = true
+				advanceExact(pendingLead)
+				pendingLead = 0
 				lead := block.MarginTop
 				if previousMarginBot > lead {
 					lead = previousMarginBot
@@ -19487,12 +19672,26 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			for j < len(blocks) && blocks[j].FlexGroup == block.FlexGroup && blocks[j].FlexDir == webFlexRow {
 				j++
 			}
-			gap := block.MarginTop
+			// The last painted box reaches past its text rows by its bottom
+			// padding and border; the row starts at that box's foot.
+			advanceExact(pendingLead)
+			pendingLead = 0
+			// The first item's own padding and border live inside its box (its
+			// sub-layout lays them out), so only its margin separates the row
+			// from the flow, and the fraction of a row the margin takes is kept
+			// exact: a table row after a padded heading or a caption used to
+			// start at the heading's last text row and paint its cells over it.
+			gap := block.MarginTop - block.Style.PadTop
 			if previousMarginBot > gap {
 				gap = previousMarginBot
 			}
+			if gap < 0 {
+				gap = 0
+			}
 			if len(layout.Rows) > 0 {
-				skipRows(marginRows(gap))
+				gapRows := marginRows(gap)
+				skipRows(gapRows)
+				advanceExact(int32(math.Round(gap*baseSize/16)) - gapRows*rowH)
 			}
 			// applyBoxConstraints already skipped the item's own box (its width
 			// and padding are applied inside the item sublayout). What remains is
@@ -19546,12 +19745,19 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 			}
 			if len(grouped) > 0 {
-				lead := grouped[0].blocks[0].MarginTop
+				advanceExact(pendingLead)
+				pendingLead = 0
+				lead := grouped[0].blocks[0].MarginTop - grouped[0].blocks[0].Style.PadTop
 				if previousMarginBot > lead {
 					lead = previousMarginBot
 				}
+				if lead < 0 {
+					lead = 0
+				}
 				if len(layout.Rows) > 0 {
-					skipRows(marginRows(lead))
+					leadRows := marginRows(lead)
+					skipRows(leadRows)
+					advanceExact(int32(math.Round(lead*baseSize/16)) - leadRows*rowH)
 				}
 				colStart := int32(len(layout.Rows))
 				// A flex column sits beside the floats around it too.

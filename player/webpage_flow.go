@@ -169,7 +169,7 @@ func (l *webLayouter) mergeFlexSubLayoutShift(sub *webLayout, x, rowOffset, shif
 	if sub == nil {
 		return
 	}
-	dy := rowOffset*l.rowH + shift
+	dy := l.baseY + rowOffset*l.rowH + shift
 	// A table inside the item keeps its last row's bottom padding row below
 	// what it measured, so the page reaches it (webpage.go, PaintBottom).
 	if bottom := sub.PaintBottom + dy; bottom > l.layout.PaintBottom {
@@ -178,7 +178,7 @@ func (l *webLayouter) mergeFlexSubLayoutShift(sub *webLayout, x, rowOffset, shif
 	ensureRows := func(last int32) {
 		for int32(len(l.layout.Rows)) <= last && len(l.layout.Rows) < webMaxRows {
 			idx := int32(len(l.layout.Rows))
-			l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+			l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + idx*l.rowH})
 		}
 	}
 	for ri, row := range sub.Rows {
@@ -431,7 +431,7 @@ func (l *webLayouter) singleItemCenterShift(blocks []webBlock, justify int, padX
 	baseRow := int32(len(l.layout.Rows))
 	need := baseRow + int32(len(sub.Rows))
 	for int32(len(l.layout.Rows)) < need && len(l.layout.Rows) < webMaxRows {
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + int32(len(l.layout.Rows))*l.rowH})
 	}
 	l.mergeFlexSubLayoutShift(sub, dx, baseRow, 0)
 	return dx, true
@@ -550,7 +550,7 @@ func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, c
 	baseRow := int32(len(l.layout.Rows))
 	need := baseRow + max(int32(len(sub.Rows)), (lineH+l.rowH-1)/l.rowH)
 	for int32(len(l.layout.Rows)) < need && len(l.layout.Rows) < webMaxRows {
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + int32(len(l.layout.Rows))*l.rowH})
 	}
 	l.mergeFlexSubLayoutShift(sub, x, baseRow+drop/l.rowH, drop%l.rowH)
 	return true
@@ -673,7 +673,7 @@ func (l *webLayouter) layoutFlexColumnAuto(grouped []webFlexItem, block webBlock
 	}
 	for int32(len(l.layout.Rows)) < baseRow+targetRows && len(l.layout.Rows) < webMaxRows {
 		idx := int32(len(l.layout.Rows))
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + idx*l.rowH})
 	}
 }
 
@@ -3551,7 +3551,7 @@ func (l *webLayouter) layoutGridItems(grouped []webFlexItem, padX, contentW int3
 	// block starts at or below the grid's exact pixel bottom, so fixed-height
 	// rows cannot make following content overlap them.
 	for int32(len(l.layout.Rows))*l.rowH < endY && len(l.layout.Rows) < webMaxRows {
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + int32(len(l.layout.Rows))*l.rowH})
 	}
 }
 
@@ -3819,7 +3819,7 @@ func (l *webLayouter) layoutColumnBand(blocks []webBlock, spec webColumnSpec, pa
 	}
 	for int32(len(l.layout.Rows)) < baseRow+maxRows && len(l.layout.Rows) < webMaxRows {
 		idx := int32(len(l.layout.Rows))
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + idx*l.rowH})
 	}
 	// column-rule draws a divider centred in every gutter *between* two
 	// columns. Chrome draws none at the band's outer edges, and none at all
@@ -4076,7 +4076,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 					gapRows = 3
 				}
 				for j := 0; j < gapRows && len(l.layout.Rows) < webMaxRows; j++ {
-					l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+					l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + int32(len(l.layout.Rows))*l.rowH})
 				}
 			}
 			l.layoutFlexRowItems(webFlattenFlexItems(grouped[start:end]), padX, contentW, false, 0)
@@ -4392,7 +4392,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 				if start > 0 {
 					gapRows := int(math.Ceil(first.FlexGapY * l.baseSize / 16 / float64(l.rowH)))
 					for j := 0; j < min(gapRows, 3) && len(l.layout.Rows) < webMaxRows; j++ {
-						l.layout.Rows = append(l.layout.Rows, webRow{Y: int32(len(l.layout.Rows)) * l.rowH})
+						l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + int32(len(l.layout.Rows))*l.rowH})
 					}
 				}
 				l.layoutFlexRowItems(webFlattenFlexItems(grouped[start:end]), padX, contentW, false, cardCap)
@@ -4599,8 +4599,28 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	lineH := int32(0)
 	for i, cell := range cells {
 		if tableRow {
-			// A table cell's surface spans whole rows (webStretchTableCell).
-			extents[i] = int32(len(cell.sub.Rows)) * l.rowH
+			// A table cell's box is its text rows plus its vertical padding and
+			// borders, and the row is as tall as the tallest cell's box: the
+			// next row starts under it instead of on top of its bottom padding
+			// (webStretchTableCell stretches the shorter cells to the row).
+			extents[i] = webFlexCellExtent(cell.sub)
+			b := grouped[i].blocks[0]
+			scale := l.baseSize / 16
+			padTop := int32(math.Round(b.Style.PadTop * scale))
+			padBot := int32(math.Round(b.Style.PadBot * scale))
+			if padTop < 0 {
+				padTop = 0
+			}
+			if padBot < 0 {
+				padBot = 0
+			}
+			bTop, _, bBot, _ := webBorderBoxSides(&b.Style, scale)
+			if b.HasCollapseEdges {
+				bTop, bBot = 0, 0
+			}
+			if boxH := int32(len(cell.sub.Rows))*l.rowH + padTop + padBot + bTop + bBot; boxH > extents[i] {
+				extents[i] = boxH
+			}
 		} else {
 			extents[i] = webFlexCellExtent(cell.sub)
 		}
@@ -4614,7 +4634,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	need := baseRow + lineRows
 	for int32(len(l.layout.Rows)) < need && len(l.layout.Rows) < webMaxRows {
 		idx := int32(len(l.layout.Rows))
-		l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+		l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + idx*l.rowH})
 	}
 
 	for i, cell := range cells {
@@ -4647,7 +4667,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 			// which the row's own height does not count: the page has to
 			// reach the surface's bottom or the last row is clipped at max
 			// scroll.
-			if bottom := baseRow*l.rowH + drop + webFlexCellExtent(cell.sub); bottom > l.layout.PaintBottom {
+			if bottom := l.baseY + baseRow*l.rowH + drop + webFlexCellExtent(cell.sub); bottom > l.layout.PaintBottom {
 				l.layout.PaintBottom = bottom
 			}
 		}
@@ -4664,8 +4684,15 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		// its padding.
 		if len(l.layout.Rows) < webMaxRows {
 			idx := int32(len(l.layout.Rows))
-			l.layout.Rows = append(l.layout.Rows, webRow{Y: idx * l.rowH})
+			l.layout.Rows = append(l.layout.Rows, webRow{Y: l.baseY + idx*l.rowH})
 		}
+	}
+	// The row's height is its tallest cell's box, which need not be a whole
+	// number of rows. The rows the flow reserves round up to the next grid
+	// line; shift the flow back by that rounding remainder so the next row (or
+	// block) starts at the row's foot instead of a blank band below it.
+	if lineH > 0 {
+		l.baseY += lineH - lineRows*l.rowH
 	}
 }
 
