@@ -132,7 +132,7 @@ func latestReleaseAssets(ctx context.Context, repo, apiToken string) ([]releaseA
 	if !allowedToolRepos[strings.ToLower(repo)] {
 		return nil, fmt.Errorf("tool repo %q is not in the approved download list", repo)
 	}
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{Timeout: 60 * time.Second, Transport: ytTransport()}
 	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {

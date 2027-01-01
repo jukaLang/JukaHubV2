@@ -477,7 +477,9 @@ func toolboxFetchLatestRelease(ctx context.Context, repo string) (toolboxRelease
 	}
 	req.Header.Set("User-Agent", "JukaHub-Toolbox/1.0")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 30 * time.Second}
+	// ytTransport adds the certificate bundles JukaHub finds: a TrimUI
+	// firmware with no (or a stale) store otherwise fails every lookup.
+	client := &http.Client{Timeout: 30 * time.Second, Transport: ytTransport()}
 	resp, err := client.Do(req)
 	if err != nil {
 		return toolboxRelease{}, err

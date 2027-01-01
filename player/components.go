@@ -903,6 +903,9 @@ func uiPageHeaderMetricsFor(config *Config, h UIPageHeader) UIPageHeaderMetrics 
 		m.TitleY = 0
 		m.SubtitleY = m.TitleY + m.TitleH + 6
 		m.StatusY = m.SubtitleY + m.LineH + 4
+		if strings.TrimSpace(h.Subtitle) == "" {
+			m.StatusY = m.SubtitleY // no blank line where a subtitle would be
+		}
 		m.Height = m.TitleY + m.TitleH
 		if strings.TrimSpace(h.Subtitle) != "" {
 			m.Height = m.SubtitleY + m.LineH
