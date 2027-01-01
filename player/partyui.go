@@ -81,7 +81,7 @@ func partyVKPlaceholder() string {
 	case partyInputQueue:
 		return "https://…"
 	}
-	return "ABCD2  or  192.168.1.5:8318 ABCD2"
+	return "ABCD2  or  192.168.1.5:8318 ABCD2  or  https://… ABCD2"
 }
 
 // partyOpenJoinPrompt asks for a room code (or a full invite).

@@ -355,6 +355,9 @@ func ambientNotifyInput() {
 	if woke {
 		backlightOn()
 		noteUserInputTime(time.Now())
+		// The dock may have slept for hours: ask for a fresh forecast so the
+		// temperature is current after a long screen-off.
+		weatherKickFetch()
 	}
 }
 
@@ -1344,7 +1347,7 @@ func ambientDrawStatus(renderer *sdl.Renderer, config *Config, right, bottom int
 	if slideshow {
 		photoTotal = len(ambientPhotos.files)
 	}
-	lines := ambientStatusLines(ambientSleepRemaining(), ambientPhotos.index, photoTotal)
+	lines := ambientStatusLines(ambientSleepRemaining(), ambientPhotos.index, photoTotal, ambientDownloadLine())
 	lineH := int32(font.Height()) + saverScaled(6, 3)
 	y := bottom - lineH*int32(len(lines))
 	for _, line := range lines {
@@ -1352,6 +1355,30 @@ func ambientDrawStatus(renderer *sdl.Renderer, config *Config, right, bottom int
 		renderText(renderer, config, font, line.text, line.color, right-lw, y)
 		y += lineH
 	}
+}
+
+// ambientDownloadLine names the active download on the clock dock, if any.
+func ambientDownloadLine() string {
+	items := append([]downloadItem(nil), downloadsSnapshot()...)
+	items = append(items, browserDownloadsSnapshot()...)
+	var active []downloadItem
+	for _, it := range items {
+		if it.Status == downloadDone {
+			continue
+		}
+		active = append(active, it)
+	}
+	if len(active) == 0 {
+		return ""
+	}
+	name := strings.TrimSpace(active[0].Title)
+	if name == "" {
+		name = strings.TrimSpace(active[0].URL)
+	}
+	if len(active) == 1 {
+		return "Downloading " + name
+	}
+	return fmt.Sprintf("Downloading %s (+%d)", name, len(active)-1)
 }
 
 // ambientStatusLine is one line of the dock's bottom-right column.
@@ -1364,7 +1391,7 @@ type ambientStatusLine struct {
 // something to say: the sleep timer while one is armed, and the slideshow's
 // position while one runs. The battery lives in its chip at the top now, next
 // to the Wi-Fi chip, so the column never repeats it.
-func ambientStatusLines(sleepLeft time.Duration, photoIndex, photoTotal int) []ambientStatusLine {
+func ambientStatusLines(sleepLeft time.Duration, photoIndex, photoTotal int, downloadLine string) []ambientStatusLine {
 	var lines []ambientStatusLine
 	if sleepLeft > 0 {
 		lines = append(lines, ambientStatusLine{"Sleep in " + ambientTimeText(sleepLeft.Round(time.Second).Seconds()),
@@ -1372,6 +1399,9 @@ func ambientStatusLines(sleepLeft time.Duration, photoIndex, photoTotal int) []a
 	}
 	if photoTotal > 0 {
 		lines = append(lines, ambientStatusLine{fmt.Sprintf("Photo %d/%d", photoIndex+1, photoTotal), saverInkSoft})
+	}
+	if downloadLine != "" {
+		lines = append(lines, ambientStatusLine{downloadLine, sdl.Color{R: 180, G: 220, B: 255, A: 235}})
 	}
 	return lines
 }

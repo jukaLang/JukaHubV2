@@ -215,16 +215,25 @@ func securityPostureRows(config *Config) []securityRow {
 		Detail: "A phone on this Wi-Fi can drive the handheld after entering the on-screen PIN",
 	})
 
-	// 8. A Watch Party room this device hosts.
+	// 8. A Watch Party room this device hosts, on Wi-Fi or over a public tunnel.
 	partyValue := "Not hosting"
 	if partyIsHosting() {
 		partyValue = fmt.Sprintf("Hosting · port %d", partyServerPort())
+		if on, busy, link, _ := partyOnlineStatus(); busy {
+			partyValue += " · opening online link"
+		} else if on && link != "" {
+			partyValue += " · online"
+		}
+	}
+	partyDetail := "A hosted room answers devices on this Wi-Fi that know its code"
+	if on, _, _, _ := partyOnlineStatus(); on {
+		partyDetail = "The room is also published on a public HTTPS tunnel; anyone with the invite can join"
 	}
 	rows = append(rows, securityRow{
 		ID:     "party",
 		Label:  "Watch Party",
 		Value:  partyValue,
-		Detail: "A hosted room answers devices on this Wi-Fi that know its code",
+		Detail: partyDetail,
 	})
 
 	// 8b. Party Mode's game server, which only runs while its screen is up
@@ -625,8 +634,12 @@ func sectrustExplain(id string) (what, why, section string) {
 			"Anyone who can see the PIN on your screen can pair. A new PIN locks out every phone that paired before.",
 			"Threat model"
 	case "party":
-		return "While you host a Watch Party, devices on this Wi-Fi that know the room code can join, add videos and control playback for the room.",
-			"The room is meant for friends on a home network; close it when you are done.",
+		text := "While you host a Watch Party, devices on this Wi-Fi that know the room code can join, add videos and control playback for the room."
+		if on, _, link, _ := partyOnlineStatus(); on && link != "" {
+			text += " An online link publishes the same room over HTTPS at " + link + " for anyone who has the invite."
+		}
+		return text,
+			"Anyone with the room code and online invite can join and control playback; close the room to close the tunnel.",
 			"Threat model"
 	case "partymode":
 		return "While the Party Mode screen is open, JukaHub serves its game page on this Wi-Fi (port 8319, or a free one). A phone that has the party code from the QR code can join, buzz and answer; it sees each cover only as far as the round has revealed it, and the scores. Leaving the screen stops the server.",
