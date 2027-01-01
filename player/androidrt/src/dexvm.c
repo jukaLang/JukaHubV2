@@ -1033,6 +1033,13 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
         fldCachePut(fd, isStatic, cls, fid);
     }
     ty = (fd->type && (fd->type[0] == 'L' || fd->type[0] == '[')) ? 'L' : (fd->type ? fd->type[0] : 'I');
+    {
+        static int fdbg = -1;
+        if (fdbg < 0) fdbg = getenv("ANDROIDPAK_FIELD_DEBUG") != NULL;
+        if (fdbg && !isStatic && fd->name && fd->name[0] == '_')
+            fprintf(stderr, "[fielddbg] read %s.%s ty=%c obj=%s\n", fd->cls ? fd->cls : "?", fd->name, ty,
+                    obj ? apak_jniObjectClassName((ApakJObject *)obj) : "null");
+    }
     if (isStatic) {
         switch (ty) {
             case 'L': out->l = ((GetObjF)t[145])(env, cls, fid); break;
@@ -1058,6 +1065,8 @@ static void fieldReadBody(void *env, void *obj, DexField *fd, int isStatic, Apak
             default: out->i = ((GetIntF)t[100])(env, obj, fid); break;
         }
     }
+    if (getenv("ANDROIDPAK_FIELD_DEBUG") && !isStatic && fd->name && fd->name[0] == '_')
+        fprintf(stderr, "[fielddbg]   value=%lld/%d\n", (long long)out->j, out->i);
 }
 
 static void fieldRead(void *env, void *obj, DexField *fd, int isStatic, ApakJValue *out) {
@@ -1108,6 +1117,9 @@ static void fieldWrite(void *env, void *obj, DexField *fd, int isStatic, const A
             default: ((SetIntF)t[109])(env, obj, fid, v->i); break;
         }
     }
+    if (getenv("ANDROIDPAK_FIELD_DEBUG") && !isStatic && fd->name && fd->name[0] == '_')
+        fprintf(stderr, "[fielddbg] write %s.%s ty=%c value=%d obj=%s\n", fd->cls ? fd->cls : "?", fd->name, ty,
+                v->i, obj ? apak_jniObjectClassName((ApakJObject *)obj) : "null");
 }
 
 /* static_values: one encoded scalar per `static final`, in the same order as

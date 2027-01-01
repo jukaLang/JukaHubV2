@@ -625,19 +625,24 @@ func dolphinRTConfText(existing []byte) []byte {
 }
 
 // dolphinRTLoggerIniText returns the kit's default Logger.ini with its log
-// verbosity at warnings and errors (3) instead of info (4), so normal play does
-// not write so much log data to the SD card. Logger.ini.verbose stays at its
-// diagnostic level (the kit copies it for *rtverbose* profiles). Other lines
-// of the file are kept.
+// verbosity at warnings and errors (3) instead of every message (1), so
+// normal play does not write so much log data to the SD card. Console output
+// is on: the kit's launcher sends Dolphin's stderr into logs/launch.log, so a
+// warning or error (a video backend that cannot start, for example) reaches
+// that log and not nowhere. Logger.ini.verbose stays at its diagnostic level
+// (the kit copies it for *rtverbose* profiles). Other lines of the file are
+// kept.
 func dolphinRTLoggerIniText(existing []byte) []byte {
 	const verbosityLine = "Verbosity = 3"
+	const consoleLine = "WriteToConsole = True"
 	text := strings.ReplaceAll(strings.TrimPrefix(string(existing), "\ufeff"), "\r\n", "\n")
 	if strings.TrimSpace(text) == "" {
-		return []byte("[Options]\n" + verbosityLine + "\nWriteToConsole = False\nWriteToFile = False\nWriteToWindow = False\n")
+		return []byte("[Options]\n" + verbosityLine + "\n" + consoleLine + "\nWriteToFile = False\nWriteToWindow = False\n")
 	}
 	lines := strings.Split(text, "\n")
 	inOptions := false
 	replaced := false
+	replacedConsole := false
 	optionsAt := -1
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -651,16 +656,30 @@ func dolphinRTLoggerIniText(existing []byte) []byte {
 		if !inOptions {
 			continue
 		}
-		if key, _, ok := strings.Cut(trimmed, "="); ok && strings.EqualFold(strings.TrimSpace(key), "Verbosity") {
-			lines[i] = verbosityLine
-			replaced = true
+		if key, _, ok := strings.Cut(trimmed, "="); ok {
+			switch {
+			case strings.EqualFold(strings.TrimSpace(key), "Verbosity"):
+				lines[i] = verbosityLine
+				replaced = true
+			case strings.EqualFold(strings.TrimSpace(key), "WriteToConsole"):
+				lines[i] = consoleLine
+				replacedConsole = true
+			}
 		}
 	}
 	if !replaced {
 		if optionsAt < 0 {
-			return []byte(strings.TrimRight(text, "\n") + "\n[Options]\n" + verbosityLine + "\n")
+			return []byte(strings.TrimRight(text, "\n") + "\n[Options]\n" + verbosityLine + "\n" + consoleLine + "\n")
 		}
 		lines = slices.Insert(lines, optionsAt+1, verbosityLine)
+		optionsAt++
+	}
+	if !replacedConsole {
+		if optionsAt < 0 {
+			lines = append(lines, "[Options]")
+			optionsAt = len(lines) - 1
+		}
+		lines = slices.Insert(lines, optionsAt+1, consoleLine)
 	}
 	out := strings.Join(lines, "\n")
 	if !strings.HasSuffix(out, "\n") {

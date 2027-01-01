@@ -164,6 +164,8 @@ type gbpGameState struct {
 	// LastBefore is the game options' "emulator it ran in last" before the
 	// printer, put back as it was by "Usual emulator".
 	LastBefore string `json:"last_before,omitempty"`
+	// AutoBefore is the game's Automatic (best) choice before the printer.
+	AutoBefore bool `json:"auto_before,omitempty"`
 	// Pinned: the printer made DoubleCherryGB this game's emulator (the
 	// fields above are the state to go back to).
 	Pinned bool `json:"pinned,omitempty"`
@@ -927,6 +929,7 @@ func gbpRemember(game libraryGame, ranBefore string) {
 		return
 	}
 	pinBefore := strings.TrimSpace(opts.Emulator)
+	autoBefore := opts.AutoEmulator
 	lastBefore := strings.TrimSpace(opts.LastEmulator)
 	if gbpIsCoreFile(lastBefore) {
 		// It ran in DoubleCherryGB last (pinned and unpinned by hand since):
@@ -939,7 +942,7 @@ func gbpRemember(game libraryGame, ranBefore string) {
 	if err := gbpUpdateState(func(st *gbpState) {
 		key := gbpStateKey(st, game.Path)
 		g := st.Games[key]
-		g.PinBefore, g.LastBefore, g.Pinned = pinBefore, lastBefore, true
+		g.PinBefore, g.LastBefore, g.AutoBefore, g.Pinned = pinBefore, lastBefore, autoBefore, true
 		if ranBefore != "" || g.RanBefore == "" {
 			g.RanBefore = ranBefore
 		}
@@ -956,7 +959,11 @@ func gbpPin(game libraryGame, core string) {
 	if strings.EqualFold(filepath.Clean(strings.TrimSpace(opts.Emulator)), filepath.Clean(core)) {
 		return
 	}
-	updateGameOptions(game.Path, func(o gameOptions) gameOptions { o.Emulator = core; return o })
+	updateGameOptions(game.Path, func(o gameOptions) gameOptions {
+		o.AutoEmulator = false
+		o.Emulator = core
+		return o
+	})
 	logInfo("gbprinter", "%s now starts in %s", filepath.Base(game.Path), core)
 }
 
@@ -1010,6 +1017,7 @@ func gbpBackToUsual(game libraryGame) {
 					continue
 				}
 				g.PinBefore, g.RanBefore, g.LastBefore, g.Pinned = "", "", "", false
+				g.AutoBefore = false
 				st.Games[k] = g
 				if len(g.Saves) == 0 {
 					delete(st.Games, k)
@@ -1021,6 +1029,7 @@ func gbpBackToUsual(game libraryGame) {
 			updateGameOptions(game.Path, func(o gameOptions) gameOptions {
 				if gbpIsCoreFile(o.Emulator) {
 					o.Emulator = pinBefore
+					o.AutoEmulator = rec.AutoBefore
 				}
 				if rec.Pinned || gbpIsCoreFile(o.LastEmulator) {
 					o.LastEmulator = lastBefore
