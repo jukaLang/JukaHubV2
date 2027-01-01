@@ -865,6 +865,16 @@ static void *jniField(void *env, void *cls, const char *name, const char *sig, i
  * direct-mapped cache of them. A generation counter, bumped when the DEX
  * model is freed, invalidates every thread's entries at once. */
 static uint32_t g_dexGen = 1;
+/* ANDROIDRT_DEX_CACHE=0 turns the resolution caches off, for measuring
+ * their effect without rebuilding the runtime. */
+static int g_dexCacheOff = -1;
+static int dexCacheOff(void) {
+    if (g_dexCacheOff < 0) {
+        const char *e = getenv("ANDROIDRT_DEX_CACHE");
+        g_dexCacheOff = e && strcmp(e, "0") == 0;
+    }
+    return g_dexCacheOff;
+}
 
 #define INV_CACHE_SIZE 256
 #define FLD_CACHE_SIZE 256
@@ -897,14 +907,18 @@ static unsigned invSlot(const DexMethod *caller, uint32_t midx, int kind, void *
     return (unsigned)(h ^ (h >> 16)) & (INV_CACHE_SIZE - 1);
 }
 static InvCacheEnt *invCacheFind(const DexMethod *caller, uint32_t midx, int kind, void *keyCls) {
-    InvCacheEnt *e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
+    InvCacheEnt *e;
+    if (dexCacheOff()) return NULL;
+    e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
     if (e->gen == g_dexGen && e->caller == caller && e->midx == midx && e->kind == kind && e->keyCls == keyCls)
         return e;
     return NULL;
 }
 static void invCachePut(const DexMethod *caller, uint32_t midx, int kind, void *keyCls,
                         void *cls, void *mid, void *initOwner) {
-    InvCacheEnt *e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
+    InvCacheEnt *e;
+    if (dexCacheOff()) return;
+    e = &g_invCache[invSlot(caller, midx, kind, keyCls)];
     e->caller = caller;
     e->midx = midx;
     e->kind = kind;
@@ -919,12 +933,16 @@ static unsigned fldSlot(const DexField *fd, int isStatic) {
     return (unsigned)(h ^ (h >> 16)) & (FLD_CACHE_SIZE - 1);
 }
 static FldCacheEnt *fldCacheFind(const DexField *fd, int isStatic) {
-    FldCacheEnt *e = &g_fldCache[fldSlot(fd, isStatic)];
+    FldCacheEnt *e;
+    if (dexCacheOff()) return NULL;
+    e = &g_fldCache[fldSlot(fd, isStatic)];
     if (e->gen == g_dexGen && e->fd == fd && e->isStatic == isStatic) return e;
     return NULL;
 }
 static void fldCachePut(const DexField *fd, int isStatic, void *cls, void *fid) {
-    FldCacheEnt *e = &g_fldCache[fldSlot(fd, isStatic)];
+    FldCacheEnt *e;
+    if (dexCacheOff()) return;
+    e = &g_fldCache[fldSlot(fd, isStatic)];
     e->fd = fd;
     e->isStatic = isStatic;
     e->cls = cls;
@@ -3759,6 +3777,7 @@ static size_t g_jitCalls;
 static size_t g_jitFallbacks;
 static size_t g_jitAhead;
 static size_t g_jitAheadCalls;
+static size_t g_jitCodeBytes;
 static __thread int g_jitLooking;
 static pthread_mutex_t g_jitMu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -5146,6 +5165,7 @@ static void dexJitCompile(DexMethod *m) {
             if (exec) {
                 m->jitCode = exec;
                 m->jitSize = a.len;
+                g_jitCodeBytes += a.len;
                 ok = 1;
             }
         }
@@ -5168,9 +5188,57 @@ static void dexJitCompile(DexMethod *m) {
  * direct, super and constructors) are compiled at the same time, so the
  * first call to each of them does not pay the compile step. The pass is
  * bounded per method and per run, and ANDROIDRT_JIT_LOOKAHEAD=0 turns it
- * off; the callees it compiles do not start a lookahead of their own. */
+ * off; the callees it compiles do not start a lookahead of their own.
+ *
+ * Executable memory is bounded too: lookahead stops once the total compiled
+ * code reaches JIT_CODE_BUDGET, and it does not run at all when the host has
+ * less than JIT_LOW_MEM_BYTES available (each method still compiles on its
+ * first call). A 1 GB handheld should not hold many MB of executable pages.
+ * ANDROIDRT_JIT_LOW_MEM=1 forces the low-memory answer for tests, and
+ * ANDROIDRT_JIT_CODE_BUDGET sets a different byte ceiling. */
 #define JIT_LOOKAHEAD_PER_METHOD 24
 #define JIT_LOOKAHEAD_BUDGET 1024
+#define JIT_CODE_BUDGET (4u * 1024u * 1024u)
+#define JIT_LOW_MEM_BYTES (256ull * 1024ull * 1024ull)
+
+static size_t jitCodeBudget(void) {
+    static int tried;
+    static size_t budget;
+    if (!tried) {
+        const char *e = getenv("ANDROIDRT_JIT_CODE_BUDGET");
+        tried = 1;
+        budget = JIT_CODE_BUDGET;
+        if (e && *e) {
+            char *end = NULL;
+            unsigned long long v = strtoull(e, &end, 10);
+            if (end && end != e && v > 0) budget = (size_t)v;
+        }
+    }
+    return budget;
+}
+
+static int jitHostLowMemory(void) {
+    const char *e = getenv("ANDROIDRT_JIT_LOW_MEM");
+    if (e && e[0] == '1' && e[1] == 0) return 1;
+#if defined(__linux__)
+    {
+        FILE *f = fopen("/proc/meminfo", "r");
+        if (f) {
+            char line[256];
+            long long kb = -1;
+            while (fgets(line, sizeof line, f)) {
+                if (strncmp(line, "MemAvailable:", 13) == 0) {
+                    kb = strtoll(line + 13, NULL, 10);
+                    break;
+                }
+            }
+            fclose(f);
+            if (kb >= 0 && (unsigned long long)kb * 1024ull < JIT_LOW_MEM_BYTES) return 1;
+        }
+    }
+#endif
+    return 0;
+}
 
 static void dexJitLookahead(DexMethod *m) {
     const uint16_t *cu;
@@ -5178,16 +5246,23 @@ static void dexJitLookahead(DexMethod *m) {
     int found = 0;
     static int offTried;
     static int off;
+    static int lowTried;
+    static int lowMem;
     if (!m || !m->code || m->jitState != 1 || g_jitLooking) return;
     if (!offTried) {
         offTried = 1;
         off = getenv("ANDROIDRT_JIT_LOOKAHEAD") && strcmp(getenv("ANDROIDRT_JIT_LOOKAHEAD"), "0") == 0;
     }
-    if (off || g_jitAhead >= JIT_LOOKAHEAD_BUDGET) return;
+    if (!lowTried) {
+        lowTried = 1;
+        lowMem = jitHostLowMemory();
+    }
+    if (off || lowMem || g_jitAhead >= JIT_LOOKAHEAD_BUDGET || g_jitCodeBytes >= jitCodeBudget()) return;
     cu = (const uint16_t *)(m->code + 16);
     n = m->insnsSize;
     g_jitLooking = 1;
-    for (pc = 0; pc < n && found < JIT_LOOKAHEAD_PER_METHOD && g_jitAhead < JIT_LOOKAHEAD_BUDGET; ) {
+    for (pc = 0; pc < n && found < JIT_LOOKAHEAD_PER_METHOD && g_jitAhead < JIT_LOOKAHEAD_BUDGET &&
+               g_jitCodeBytes < jitCodeBudget(); ) {
         uint32_t u0 = cu[pc];
         int op = (int)(u0 & 0xff);
         uint32_t w = kDexWidth[op] ? kDexWidth[op] : 1;
@@ -5800,8 +5875,9 @@ void apak_dexvmReport(void) {
             g_execCalls, g_execCalls == 1 ? "" : "s", g_execOps, g_execOps == 1 ? "" : "s", (size_t)g_nclasses,
             g_nclasses == 1 ? "" : "es", g_codeMethods, g_codeMethods == 1 ? "" : "s");
     if (g_jitMethods || g_jitCalls)
-        fprintf(stderr, DEX_TAG "jit: %zu method%s compiled (%zu by lookahead), %zu native call%s, %zu fallback%s to the interpreter\n",
-                g_jitMethods, g_jitMethods == 1 ? "" : "s", g_jitAheadCalls, g_jitCalls, g_jitCalls == 1 ? "" : "s",
+        fprintf(stderr, DEX_TAG "jit: %zu method%s compiled (%zu by lookahead, %zu KiB of code), %zu native call%s, %zu fallback%s to the interpreter\n",
+                g_jitMethods, g_jitMethods == 1 ? "" : "s", g_jitAheadCalls,
+                (g_jitCodeBytes + 1023) / 1024, g_jitCalls, g_jitCalls == 1 ? "" : "s",
                 g_jitFallbacks, g_jitFallbacks == 1 ? "" : "s");
 }
 

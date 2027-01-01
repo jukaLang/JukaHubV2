@@ -869,6 +869,8 @@ static int viewIsEditText(ApakJObject *self);
 static int viewTextTouchEvent(ApakJObject *self, RtView *rv, const ApakMotionEventData *d);
 static void viewFocusClearAll(void);
 static void viewRequestFocus(ApakJObject *self);
+static int viewFocusMoveDpad(int keyCode);
+static ApakJObject *viewFocusFind(int dir, ApakJObject *from);
 static int keyCodeToChar(int keyCode, int metaState);
 static ApakJObject *g_focusedView;
 static void rtv_measure(RtView *v, int availW, int availH) {
@@ -7786,6 +7788,20 @@ static void jview_traceDraw(const RtView *v, int depth) {
             depth * 2, "", v->kind, v->viewId, v->left, v->top, v->right, v->bottom, v->bgColor, v->bgResId,
             v->srcResId, (int)strlen(v->text));
 }
+/* A focused card or button gets a visible ring: with a controller and no
+ * touch, the focus is the cursor. Leanback apps may also draw their own. */
+static void jviewDrawFocusRing(ApakJObject *owner, const RtView *v, int l, int t, int r, int b) {
+    uint32_t ring = 0xFF3B82F6u;
+    int th = 3;
+    if (!owner || owner != g_focusedView || owner == g_contentView) return;
+    if (!v || v->visible != 0 || viewIsTextInput(owner)) return;
+    if (r - l < 8 || b - t < 8) return;
+    if (r - l > g_fb_w * 9 / 10 && b - t > g_fb_h * 9 / 10) return;
+    rtvFill(l, t, r, t + th, ring);
+    rtvFill(l, b - th, r, b, ring);
+    rtvFill(l, t, l + th, b, ring);
+    rtvFill(r - th, t, r, b, ring);
+}
 static void jview_draw_tree(RtViewGroup *g, int depth) {
     if (!g) return;
     int l=g->base.left, t=g->base.top, r=g->base.right, b=g->base.bottom;
@@ -7923,6 +7939,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
                 jview_draw_tree((RtViewGroup*)g->children[i], depth+1);
                 rtv_viewClip(l, t, r, b);
             }
+            jviewDrawFocusRing(g->owner, v, l, t, r, b);
             g_viewAlpha = savedAlpha;
             g_viewAlpha255 = savedAlpha255;
             g_cvs.clipL = savedClipL; g_cvs.clipT = savedClipT;
@@ -8022,6 +8039,7 @@ static void jview_draw_tree(RtViewGroup *g, int depth) {
         rtvFill(l, t, r, b, col);
         androidrt_canvas_drawText("View", l+4, t+14);
     }
+    jviewDrawFocusRing(g->owner, v, l, t, r, b);
     g_viewAlpha = savedAlpha;
     g_viewAlpha255 = savedAlpha255;
     g_cvs.clipL = savedClipL; g_cvs.clipT = savedClipT;
@@ -12986,6 +13004,14 @@ ANDROIDRT_EXPORT int androidrt_activity_dispatchKey(ApakJObject *ev) {
      * d-pad/Enter/Backspace edit it, as Android's focused EditText does. */
     if (!back && g_focusedView && d && editTextHandleKey(g_focusedView, d)) return 1;
     if (!back && lvrtKey(d)) return 1;
+    /* No focused view (or the focused container) took the D-pad: move focus
+     * to the nearest focusable view in that direction, as a TV app's
+     * Leanback rows and cards expect from the framework. */
+    if (!back && d && d->action == AKEY_EVENT_ACTION_DOWN &&
+        (d->keyCode == AKEYCODE_DPAD_LEFT || d->keyCode == AKEYCODE_DPAD_RIGHT ||
+         d->keyCode == AKEYCODE_DPAD_UP || d->keyCode == AKEYCODE_DPAD_DOWN) &&
+        viewFocusMoveDpad(d->keyCode))
+        return 1;
     if (back) {
         /* The DOWN is the press; its UP is part of the same press, not a
          * second Back. Both are reported handled, as the window does. */
@@ -13082,11 +13108,36 @@ IMPL(view_dispatchGeneric) {
 IMPL(view_onGeneric) { (void)c; RETZ(0); }
 IMPL(view_dispatchKey) {
     const ApakKeyEventData *d = (const ApakKeyEventData *)apak_jniPayload(ARG(0));
+    RtView *rv = &jview_get(c->self)->base;
     ApakJValue a[2];
     const char *name = d && d->action == AKEY_EVENT_ACTION_UP ? "onKeyUp" : "onKeyDown";
+    /* A ViewGroup gives a key to its focused descendant first, as Android's
+     * ViewGroup.dispatchKeyEvent does. Without this a Leanback grid's focused
+     * card never sees the D-pad, so the TV UI cannot be navigated. */
+    if (g_focusedView && g_focusedView != c->self) {
+        RtView *fp = &jview_get(g_focusedView)->base;
+        RtView *p;
+        int inside = 0;
+        for (p = fp; p; p = p->parentView) if (p == rv) { inside = 1; break; }
+        if (inside && callViewBool(g_focusedView, "dispatchKeyEvent", "(Landroid/view/KeyEvent;)Z", c->args))
+            RETZ(1);
+    }
     memset(a, 0, sizeof a);
     a[0].i = d ? d->keyCode : 0; a[1].l = ARG(0);
-    RETZ(callViewBool(c->self, name, "(ILandroid/view/KeyEvent;)Z", a));
+    if (callViewBool(c->self, name, "(ILandroid/view/KeyEvent;)Z", a)) { RETZ(1); return; }
+    /* DPAD_CENTER and ENTER click the focused clickable view; on this handheld
+     * a gamepad's A (KEYCODE_BUTTON_A) is the TV center key too. Click on the
+     * DOWN and consume its UP so one press is one click. */
+    if (d && c->self == g_focusedView && !viewIsTextInput(c->self) &&
+        (d->keyCode == 23 || d->keyCode == 66 || d->keyCode == 160 || d->keyCode == AKEYCODE_BUTTON_A)) {
+        if (d->action == AKEY_EVENT_ACTION_UP) { RETZ(1); return; }
+        if (d->action == AKEY_EVENT_ACTION_DOWN && (rv->clickable || rv->onClick || rv->onClickName[0])) {
+            runViewClick(c->self, rv);
+            RETZ(1);
+            return;
+        }
+    }
+    RETZ(0);
 }
 IMPL(view_onKey) { (void)c; RETZ(0); }
 IMPL(view_setOnTouch) {
@@ -37040,6 +37091,8 @@ static const ApakJMethodDef kAudioRecord[] = {
 };
 /* The inflation methods are defined with the widget tables below; the tables
  * that reference them (Activity, View) come first in the file. */
+static void view_setSelected(ApakJCall *c);
+static void view_isSelected(ApakJCall *c);
 static void tv_setText(ApakJCall *c);
 static void tv_setTextRes(ApakJCall *c);
 static void tv_getText(ApakJCall *c);
@@ -38214,7 +38267,7 @@ typedef struct ViewExtra {
     /* General View state the framework and the support libraries read back. */
     ApakJObject *tag;      /* setTag(Object) */
     int scrollX, scrollY;
-    int activated, pressed;
+    int activated, pressed, selected;
     float scaleX, scaleY, pivotX, pivotY;
     int clipToOutline;
     int saveEnabled, saveEnabledSet;
@@ -38276,6 +38329,7 @@ static int viewExtraSlot(ApakJObject *self) {
     g_viewExtra[slot].tvMinWidth = -1;
     g_viewExtra[slot].cursorVisible = 1;
     g_viewExtra[slot].dragAnchor = -1;
+    g_viewExtra[slot].enabled = -1;
     return slot;
 }
 static ApakJObject *viewBgDrawable(ApakJObject *self) {
@@ -39248,6 +39302,8 @@ static void viewFocusApply(ApakJObject *self, int focus) {
 }
 static void viewRequestFocus(ApakJObject *self) {
     ViewExtra *x = viewExtraPeek(self);
+    RtView *rv = self ? &jview_get(self)->base : NULL;
+    if (!rv || rv->visible == 8 || rv->visible == 4) return;
     if (x && x->focusableSet && !x->focusable) return;
     viewFocusApply(self, 1);
 }
@@ -39303,7 +39359,15 @@ IMPL(view_requestFocus) {
 }
 IMPL(view_hasFocus) {
     ViewExtra *x = viewExtraPeek(c->self);
-    RETZ(x && x->focused);
+    RtView *f, *p, *self;
+    if (x && x->focused) { RETZ(1); return; }
+    if (!c->self || !g_focusedView) { RETZ(0); return; }
+    /* ViewGroup.hasFocus() is true when any descendant holds the focus. */
+    f = &jview_get(g_focusedView)->base;
+    self = &jview_get(c->self)->base;
+    for (p = f->parentView; p; p = p->parentView)
+        if (p == self) { RETZ(1); return; }
+    RETZ(0);
 }
 IMPL(view_isFocused) {
     ViewExtra *x = viewExtraPeek(c->self);
@@ -39334,6 +39398,137 @@ IMPL(view_setOnFocusChange) {
 IMPL(view_getOnFocusChange) {
     ViewExtra *x = viewExtraPeek(c->self);
     RETO(x ? x->focusListener : NULL);
+}
+/* ── D-pad focus traversal ──────────────────────────────────────────
+ * Android TV apps (SmartTube and every Leanback app) have no touch input:
+ * the D-pad moves focus between cards and buttons, and the center key clicks
+ * the focused one. Android's window finds the next focusable view with
+ * FocusFinder; this is the same idea over the laid-out view tree: the nearest
+ * focusable view whose center lies in the pressed direction wins, with
+ * cross-axis distance weighted so a card row stays on its row. */
+enum { VFOCUS_LEFT = 1, VFOCUS_UP, VFOCUS_RIGHT, VFOCUS_DOWN };
+typedef struct { ApakJObject *owner; RtView *v; } FocusCand;
+static int viewFocusCandidate(ApakJObject *o, const RtView *rv) {
+    ViewExtra *x = viewExtraPeek(o);
+    if (!o || !rv) return 0;
+    if (rv->visible == 8 || rv->visible == 4) return 0;
+    if (rv->right <= rv->left || rv->bottom <= rv->top) return 0;
+    if (x && x->focusableSet) return x->focusable != 0;
+    if (rv->clickable || rv->onClick || rv->onClickName[0]) return 1;
+    return viewIsTextInput(o);
+}
+static int viewFocusCollect(RtViewGroup *g, FocusCand *out, int *n, int cap) {
+    RtView *v;
+    int i, kids = 0, self;
+    if (!g) return 0;
+    v = &g->base;
+    if (v->visible == 8 || v->visible == 4) return 0;
+    for (i = 0; i < g->childCount; i++)
+        if (viewFocusCollect((RtViewGroup *)g->children[i], out, n, cap)) kids = 1;
+    self = g->owner && viewFocusCandidate(g->owner, v);
+    if (self && !kids) {
+        if (*n < cap) { out[*n].owner = g->owner; out[*n].v = v; (*n)++; }
+        return 1;
+    }
+    return kids || self;
+}
+static int viewIsAncestor(RtView *a, RtView *b) {
+    RtView *p = b ? b->parentView : NULL;
+    while (p) { if (p == a) return 1; p = p->parentView; }
+    return 0;
+}
+static ApakJObject *viewFocusFind(int dir, ApakJObject *from) {
+    FocusCand cand[512];
+    int n = 0, i, curIdx = -1, bestI = -1;
+    RtViewGroup *root = g_contentView ? jview_get(g_contentView) : NULL;
+    RtView *cur;
+    long long best = 0;
+    if (!root) return NULL;
+    viewFocusCollect(root, cand, &n, 512);
+    if (n <= 0) return NULL;
+    for (i = 0; i < n; i++) if (from && cand[i].owner == from) { curIdx = i; break; }
+    if (curIdx < 0) {
+        /* No focused leaf (or focus on a container): start or end in reading
+         * order, top-to-bottom then left-to-right. */
+        int pick = 0;
+        long long bestKey = 0;
+        for (i = 0; i < n; i++) {
+            long long key = (long long)cand[i].v->top * 100000 + cand[i].v->left;
+            if (i == 0 || ((dir == VFOCUS_LEFT || dir == VFOCUS_UP) ? key > bestKey : key < bestKey)) {
+                pick = i;
+                bestKey = key;
+            }
+        }
+        return cand[pick].owner;
+    }
+    cur = cand[curIdx].v;
+    {
+        long long ux = ((long long)cur->left + cur->right) / 2;
+        long long uy = ((long long)cur->top + cur->bottom) / 2;
+        for (i = 0; i < n; i++) {
+            RtView *c = cand[i].v;
+            long long cx, cy, major, minor, score;
+            if (i == curIdx) continue;
+            if (viewIsAncestor(c, cur) || viewIsAncestor(cur, c)) continue;
+            cx = ((long long)c->left + c->right) / 2;
+            cy = ((long long)c->top + c->bottom) / 2;
+            switch (dir) {
+            case VFOCUS_RIGHT:
+                if (cx <= ux) continue;
+                major = c->left > cur->right ? c->left - cur->right : 0;
+                minor = llabs(cy - uy);
+                break;
+            case VFOCUS_LEFT:
+                if (cx >= ux) continue;
+                major = cur->left > c->right ? cur->left - c->right : 0;
+                minor = llabs(cy - uy);
+                break;
+            case VFOCUS_DOWN:
+                if (cy <= uy) continue;
+                major = c->top > cur->bottom ? c->top - cur->bottom : 0;
+                minor = llabs(cx - ux);
+                break;
+            default:
+                if (cy >= uy) continue;
+                major = cur->top > c->bottom ? cur->top - c->bottom : 0;
+                minor = llabs(cx - ux);
+                break;
+            }
+            score = major * 4 + minor * 12;
+            if (bestI < 0 || score < best) { best = score; bestI = i; }
+        }
+    }
+    return bestI >= 0 ? cand[bestI].owner : NULL;
+}
+static int viewFocusMoveDpad(int keyCode) {
+    int dir;
+    ApakJObject *to;
+    switch (keyCode) {
+    case AKEYCODE_DPAD_LEFT: dir = VFOCUS_LEFT; break;
+    case AKEYCODE_DPAD_UP: dir = VFOCUS_UP; break;
+    case AKEYCODE_DPAD_RIGHT: dir = VFOCUS_RIGHT; break;
+    case AKEYCODE_DPAD_DOWN: dir = VFOCUS_DOWN; break;
+    default: return 0;
+    }
+    to = viewFocusFind(dir, g_focusedView);
+    if (!to) return 0;
+    viewFocusApply(to, 1);
+    return g_focusedView == to;
+}
+IMPL(view_focusSearch) {
+    int d = c->args[0].i, dir = VFOCUS_RIGHT;
+    if (d == 17) dir = VFOCUS_LEFT;          /* View.FOCUS_LEFT */
+    else if (d == 33) dir = VFOCUS_UP;       /* View.FOCUS_UP */
+    else if (d == 130) dir = VFOCUS_DOWN;    /* View.FOCUS_DOWN */
+    RETO(viewFocusFind(dir, c->self));
+}
+IMPL(view_hasFocusable) {
+    FocusCand cand[512];
+    int n = 0;
+    RtViewGroup *g = c->self ? jview_get(c->self) : NULL;
+    if (!g) { RETZ(0); return; }
+    viewFocusCollect(g, cand, &n, 512);
+    RETZ(n > 0);
 }
 
 /* ── clipboard ─────────────────────────────────────────────────────── */
@@ -40092,7 +40287,9 @@ IMPL(view_removeOnAttachStateChangeListener) {
 }
 /* View.isFocusable(): the framework's View is not focusable unless the app or
  * a widget makes it so (TextView carries its own answer). */
-IMPL(view_isFocusable) { RETZ(0); }
+IMPL(view_isFocusable) {
+    RETZ(c->self && viewFocusCandidate(c->self, &jview_get(c->self)->base));
+}
 /* View.getAutofillId(): Android returns one id per view for the autofill
  * service; there is no autofill service here, so every view gets a live
  * AutofillId that answers 0 instead of a null where androidx reads its id. */
@@ -41435,7 +41632,7 @@ static const ApakJMethodDef kView[] = {
     M("removeCallbacks", "(Ljava/lang/Runnable;)Z", act_true),
     M("postDelayed", "(Ljava/lang/Runnable;J)Z", view_post),
     M("setFocusable", "(Z)V", view_setFocusableZ), M("setFocusableInTouchMode", "(Z)V", view_setFocusableInTouchMode),
-    M("setSelected", "(Z)V", obj_noop), M("isSelected", "()Z", act_false),
+    M("setSelected", "(Z)V", view_setSelected), M("isSelected", "()Z", view_isSelected),
     M("setOnGenericMotionListener", "(Landroid/view/View$OnGenericMotionListener;)V", view_setOnGeneric),
     M("setOnCapturedPointerListener", "(Landroid/view/View$OnCapturedPointerListener;)V", obj_noop),
     /* State the framework and androidx set on a view and read back: tags,
@@ -41466,6 +41663,9 @@ static const ApakJMethodDef kView[] = {
     M("isInEditMode", "()Z", view_ret_false),
     M("getLayoutTransition", "()Landroid/animation/LayoutTransition;", view_getLayoutTransition),
     M("requestApplyInsets", "()V", view_noop), M("findFocus", "()Landroid/view/View;", view_findFocus),
+    M("focusSearch", "(I)Landroid/view/View;", view_focusSearch),
+    M("requestChildFocus", "(Landroid/view/View;Landroid/view/View;)V", obj_noop),
+    M("hasFocusable", "()Z", view_hasFocusable),
     M("clearFocus", "()V", view_clearFocus), M("saveHierarchyState", "(Landroid/util/SparseArray;)V", view_noop),
     M("setPointerIcon", "(Landroid/view/PointerIcon;)V", view_noop),
     M("getPointerIcon", "()Landroid/view/PointerIcon;", ret_null),
@@ -46165,6 +46365,15 @@ IMPL(view_scrollBy) {
 IMPL(view_setActivated) {
     int i = viewExtraSlot(c->self);
     if (i >= 0) g_viewExtra[i].activated = c->args[0].i ? 1 : 0;
+}
+IMPL(view_setSelected) {
+    int i = viewExtraSlot(c->self);
+    if (i >= 0) g_viewExtra[i].selected = c->args[0].i ? 1 : 0;
+    requestWindowLayout();
+}
+IMPL(view_isSelected) {
+    int i = viewExtraSlot(c->self);
+    RETZ(i >= 0 && g_viewExtra[i].selected);
 }
 IMPL(view_isActivated) {
     int i = viewExtraSlot(c->self);
