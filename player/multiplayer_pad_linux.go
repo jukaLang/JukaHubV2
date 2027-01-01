@@ -13,7 +13,6 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"strconv"
 	"sync"
 	"syscall"
