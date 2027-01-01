@@ -31,21 +31,22 @@ const (
 	shotPreviewMs  = 3600 // on screen in all, fly-in included
 	shotLeaveMs    = 320  // the last part: slides off to the right
 	shotCardPad    = int32(8)
-	shotBtnGap     = int32(8) // between the Copy and Mark up pills
+	shotBtnGap     = int32(8) // between the card's pills
 	shotThumbFrame = int32(3) // white frame around the picture
 )
 
 var shotFX struct {
 	// Main thread only.
-	flashAt  uint64 // sdl ticks of the flash, 0 = none
-	tex      *sdl.Texture
-	texW     int32
-	texH     int32
-	texGen   uint64
-	shownAt  uint64
-	rect     sdl.Rect // the card's hit area this frame (click → viewer)
-	markRect sdl.Rect // the "Mark up" button's hit area (click → Paint)
-	copyRect sdl.Rect // the "Copy" button's hit area (click → clipboard)
+	flashAt    uint64 // sdl ticks of the flash, 0 = none
+	tex        *sdl.Texture
+	texW       int32
+	texH       int32
+	texGen     uint64
+	shownAt    uint64
+	rect       sdl.Rect // the card's hit area this frame (click → viewer)
+	markRect   sdl.Rect // the "Mark up" button's hit area (click → Paint)
+	copyRect   sdl.Rect // the "Copy" button's hit area (click → clipboard)
+	folderRect sdl.Rect // the "Open folder" button's hit area (click → Files)
 	// The path line under the caption, fitted once per saved path.
 	pathFor   string
 	pathFont  *ttf.Font // a text-size change brings a new font: refit
@@ -165,6 +166,7 @@ func shotPreviewDrop() {
 	shotFX.rect = sdl.Rect{}
 	shotFX.markRect = sdl.Rect{}
 	shotFX.copyRect = sdl.Rect{}
+	shotFX.folderRect = sdl.Rect{}
 }
 
 // shotFXRender draws the flash and the card. Main thread, every frame,
@@ -240,8 +242,8 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 		shotPreviewDrop()
 		return
 	}
-	// While the pointer rests on the card, keep it up: the Copy and Mark up
-	// buttons are then easy to reach, and the path stays readable.
+	// While the pointer rests on the card, keep it up: the Copy, Open folder
+	// and Mark up buttons are then easy to reach, and the path stays readable.
 	if r := shotFX.rect; r.W > 0 && r.H > 0 {
 		px, py, _ := vcursorMouseState()
 		mx, my := physicalToLogical(px, py)
@@ -292,23 +294,26 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 	}
 
 	// The card: the picture in a white frame, the caption, the path, the
-	// file's size and date, and a row of two buttons: Copy puts the saved
-	// picture on the clipboard and Mark up opens it in Paint (only once the
-	// picture is saved).
+	// file's size and date, and a row of three buttons: Copy puts the saved
+	// picture on the clipboard, Open folder shows it in Files and Mark up
+	// opens it in Paint (only once the picture is saved).
 	tw, th := shotFX.texW, shotFX.texH
 	shotFX.markRect = sdl.Rect{}
 	shotFX.copyRect = sdl.Rect{}
-	copyW, markW, btnH := int32(0), int32(0), int32(0)
+	shotFX.folderRect = sdl.Rect{}
+	copyW, folderW, markW, btnH := int32(0), int32(0), int32(0), int32(0)
 	if font != nil && path != "" {
 		copyW, _ = measureText(font, "Copy")
 		copyW = max(copyW+32, 96)
+		folderW, _ = measureText(font, "Open folder")
+		folderW = max(folderW+32, 96)
 		markW, _ = measureText(font, "Mark up")
 		markW = max(markW+32, 96)
 		btnH = lineH + 14
 	}
 	btnRowW := int32(0)
 	if btnH > 0 {
-		btnRowW = copyW + shotBtnGap + markW
+		btnRowW = copyW + shotBtnGap + folderW + shotBtnGap + markW
 	}
 	cardW := max(tw+2*shotThumbFrame, capW, pathW, infoW, btnRowW) + 2*shotCardPad
 	cardH := th + 2*shotThumbFrame + 2*shotCardPad
@@ -408,7 +413,8 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 				btnY += lineH + 2
 			}
 			rowX := x + (cardW-btnRowW)/2
-			// Copy is the quiet pill beside the accented Mark up button.
+			// Copy and Open folder are the quiet pills beside the accented
+			// Mark up button.
 			cr := sdl.Rect{X: rowX, Y: btnY, W: copyW, H: btnH}
 			cf := glassRaisedFill()
 			cf.A = uint8(int(cf.A) * int(cardA) / 255)
@@ -423,7 +429,21 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 			if fly >= 1 && alpha >= 1 {
 				shotFX.copyRect = cr
 			}
-			mr := sdl.Rect{X: rowX + copyW + shotBtnGap, Y: btnY, W: markW, H: btnH}
+			fr := sdl.Rect{X: rowX + copyW + shotBtnGap, Y: btnY, W: folderW, H: btnH}
+			ff := glassRaisedFill()
+			ff.A = uint8(int(ff.A) * int(cardA) / 255)
+			fillRoundedRect(renderer, fr.X, fr.Y, fr.W, fr.H, fr.H/2, ff)
+			fe := glassSheetEdge()
+			fe.A = uint8(int(fe.A) * int(cardA) / 255)
+			strokeRoundedRect(renderer, fr.X, fr.Y, fr.W, fr.H, fr.H/2, 1, fe)
+			fc := ColorTextPrimary()
+			fc.A = cardA
+			fw, _ := measureText(font, "Open folder")
+			renderText(renderer, config, font, "Open folder", fc, fr.X+(fr.W-fw)/2, fr.Y+(fr.H-lineH)/2)
+			if fly >= 1 && alpha >= 1 {
+				shotFX.folderRect = fr
+			}
+			mr := sdl.Rect{X: rowX + copyW + shotBtnGap + folderW + shotBtnGap, Y: btnY, W: markW, H: btnH}
 			acc := glassAccent()
 			acc.A = uint8(int(acc.A) * int(cardA) / 255)
 			fillRoundedRect(renderer, mr.X, mr.Y, mr.W, mr.H, mr.H/2, acc)
@@ -444,10 +464,11 @@ func shotPreviewRender(renderer *sdl.Renderer, config *Config, now uint64, calm 
 }
 
 // shotPreviewClick handles a click or tap on the card: the "Copy" button
-// puts the saved picture on the clipboard (shotpreview_copy.go), the "Mark
-// up" button opens it in Paint at once (a marked-up copy is saved, the
-// screenshot itself is never written), anywhere else on the card opens the
-// picture in the image viewer. Main thread, from the mouse handler (main.go).
+// puts the saved picture on the clipboard (shotpreview_copy.go), the "Open
+// folder" button shows it in Files (shotpreview_folder.go), the "Mark up"
+// button opens it in Paint at once (a marked-up copy is saved, the screenshot
+// itself is never written), anywhere else on the card opens the picture in the
+// image viewer. Main thread, from the mouse handler (main.go).
 func shotPreviewClick(config *Config, mx, my int32) bool {
 	r := shotFX.rect
 	if r.W <= 0 || r.H <= 0 || !pointInRect(mx, my, r) {
@@ -457,6 +478,8 @@ func shotPreviewClick(config *Config, mx, my int32) bool {
 	markUp := mr.W > 0 && mr.H > 0 && pointInRect(mx, my, mr)
 	cr := shotFX.copyRect
 	copyPic := cr.W > 0 && cr.H > 0 && pointInRect(mx, my, cr)
+	fr := shotFX.folderRect
+	openFolder := fr.W > 0 && fr.H > 0 && pointInRect(mx, my, fr)
 	shotFX.mu.Lock()
 	path := ""
 	if shotFX.gen == shotFX.texGen {
@@ -470,6 +493,10 @@ func shotPreviewClick(config *Config, mx, my int32) bool {
 	if copyPic {
 		PlayActivateSound()
 		shotCopyToClipboard(path)
+		return true
+	}
+	if openFolder {
+		shotOpenScreenshotFolder(config, path)
 		return true
 	}
 	if markUp {
