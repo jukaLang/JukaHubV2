@@ -44,6 +44,9 @@
 #include <strings.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <io.h>
+#endif
 
 /* Host builds (Cygwin) lack strcasestr; provide it. NDK builds get the
  * real one from <string.h> but this definition is identical in behaviour. */
@@ -6677,7 +6680,105 @@ static TtfFace *ttfLoadAsset(const char *assetPath) {
     if (!f) free(bytes);
     return f;
 }
+static TtfFace *g_ttfFallbacks[8];
+static int g_ttfNFallbacks;
+static void ttfAttachFallbacks(TtfFace *face) {
+    if (face) face->fallback = g_ttfNFallbacks > 0 ? g_ttfFallbacks[0] : NULL;
+}
+static void ttfAddFallback(TtfFace *face) {
+    int i;
+    if (!face || g_ttfNFallbacks >= 8) return;
+    for (i = 0; i < g_ttfNFallbacks; i++) if (g_ttfFallbacks[i] == face) return;
+    g_ttfFallbacks[g_ttfNFallbacks++] = face;
+}
+static int ttfExeDir(char *dir, size_t cap) {
+#if defined(_WIN32)
+    unsigned long __stdcall GetModuleFileNameA(void *hModule, char *lpFilename, unsigned long nSize);
+    unsigned long n = GetModuleFileNameA(NULL, dir, (unsigned long)(cap - 1));
+    char *sl, *fs;
+    if (n == 0 || n >= (unsigned long)cap) return 0;
+    dir[n] = 0;
+    sl = strrchr(dir, '\\');
+    fs = strrchr(dir, '/');
+    if (fs && (!sl || fs > sl)) sl = fs;
+    if (!sl) return 0;
+    *sl = 0;
+    return 1;
+#else
+    ssize_t n = readlink("/proc/self/exe", dir, cap - 1);
+    char *sl;
+    if (n <= 0 || (size_t)n >= cap) return 0;
+    dir[n] = 0;
+    sl = strrchr(dir, '/');
+    if (!sl) return 0;
+    *sl = 0;
+    return 1;
+#endif
+}
+/* A file shipped beside the loader: the runtime lives in its androidrt/
+ * subfolder, so try the executable's directory and four parents. */
+static TtfFace *ttfLoadBesideExe(const char *name) {
+    char dir[2048], path[2400], *sl;
+    int up;
+    if (!name || !*name || !ttfExeDir(dir, sizeof dir)) return NULL;
+    for (up = 0; up < 5; up++) {
+        TtfFace *face;
+        snprintf(path, sizeof path, "%s/%s", dir, name);
+        face = ttfLoadPath(path);
+        if (face) return face;
+        sl = strrchr(dir, '/');
+        if (!sl) break;
+        *sl = 0;
+    }
+    return NULL;
+}
+static void ttfLoadFallbacks(void) {
+    static const char *assets[] = {
+        "fonts/NotoSansCJK-Regular.ttf", "fonts/NotoSansSC-Regular.ttf", "fonts/NotoSansTC-Regular.ttf",
+        "fonts/NotoSansJP-Regular.ttf", "fonts/NotoSansKR-Regular.ttf", "fonts/DroidSansFallback.ttf",
+        "fonts/DroidSansFallbackFull.ttf", "fonts/NotoSansSymbols-Regular.ttf",
+        "fonts/NotoSansSymbols2-Regular.ttf", "fonts/NotoSansArabic-Regular.ttf",
+        "fonts/NotoSansDevanagari-Regular.ttf", "fonts/NotoSansHebrew-Regular.ttf",
+        "fonts/NotoSansThai-Regular.ttf", "fonts/NotoSansMath-Regular.ttf"
+    };
+    static const char *beside[] = {
+        "NotoSansSymbols-Regular.ttf", "DroidSansFallback.ttf", "DroidSansFallbackFull.ttf",
+        "DejaVuSans.ttf"
+    };
+    static const char *system[] = {
+        "/system/fonts/DroidSansFallbackFull.ttf", "/system/fonts/DroidSansFallback.ttf",
+        "/system/fonts/NotoSansSymbols-Regular.ttf", "/system/fonts/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf"
+    };
+    const char *env = getenv("ANDROIDPAK_FONT_FALLBACK");
+    size_t i;
+    if (env && *env) {
+        char buf[2048], *p, *save = NULL;
+        snprintf(buf, sizeof buf, "%s", env);
+        for (p = strtok_r(buf, ";", &save); p; p = strtok_r(NULL, ";", &save)) {
+            TtfFace *face;
+            while (*p == ' ' || *p == '\t') p++;
+            face = ttfLoadPath(p);
+            if (face) ttfAddFallback(face);
+        }
+    }
+    for (i = 0; i < sizeof assets / sizeof assets[0]; i++) {
+        TtfFace *face = ttfLoadAsset(assets[i]);
+        if (face) ttfAddFallback(face);
+    }
+    for (i = 0; i < sizeof beside / sizeof beside[0]; i++) {
+        TtfFace *face = ttfLoadBesideExe(beside[i]);
+        if (face) ttfAddFallback(face);
+    }
+    for (i = 0; i < sizeof system / sizeof system[0]; i++) {
+        TtfFace *face = ttfLoadPath(system[i]);
+        if (face) ttfAddFallback(face);
+    }
+}
 static void ttfLoadDefaults(void) {
+    int i;
     if (g_ttfTried) return;
     g_ttfTried = 1;
     g_ttfRegular = ttfLoadAsset("fonts/Roboto-Regular.ttf");
@@ -6692,36 +6793,21 @@ static void ttfLoadDefaults(void) {
     if (!g_ttfRegular) g_ttfRegular = ttfLoadPath("/system/fonts/DroidSans.ttf");
     /* JukaHub ships Inter-Regular.ttf beside its binary; the runtime lives in
      * its androidrt/ subfolder, so look next to the loader and up the tree. */
-    if (!g_ttfRegular) {
-        char exe[2048];
-        ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-        if (n > 0) {
-            char *sl;
-            exe[n] = 0;
-            sl = strrchr(exe, '/');
-            if (sl) {
-                static const char *rel[] = {
-                    "Inter-Regular.ttf", "../Inter-Regular.ttf", "../../Inter-Regular.ttf",
-                    "../../../Inter-Regular.ttf", "../../../../Inter-Regular.ttf"
-                };
-                size_t i;
-                *sl = 0;
-                for (i = 0; i < sizeof rel / sizeof rel[0] && !g_ttfRegular; i++) {
-                    char path[2400];
-                    snprintf(path, sizeof path, "%s/%s", exe, rel[i]);
-                    g_ttfRegular = ttfLoadPath(path);
-                }
-            }
-        }
-    }
+    if (!g_ttfRegular) g_ttfRegular = ttfLoadBesideExe("Inter-Regular.ttf");
     if (!g_ttfRegular) g_ttfRegular = ttfLoadPath("Inter-Regular.ttf");
     g_ttfBold = ttfLoadAsset("fonts/Roboto-Bold.ttf");
     if (!g_ttfBold) g_ttfBold = ttfLoadAsset("fonts/Roboto-Medium.ttf");
     if (!g_ttfBold) g_ttfBold = ttfLoadPath(getenv("ANDROIDPAK_FONT_BOLD"));
     if (!g_ttfBold) g_ttfBold = g_ttfRegular;
+    ttfLoadFallbacks();
+    for (i = 0; i < g_ttfNFallbacks; i++)
+        g_ttfFallbacks[i]->fallback = (i + 1 < g_ttfNFallbacks) ? g_ttfFallbacks[i + 1] : NULL;
+    if (g_ttfRegular) g_ttfRegular->fallback = g_ttfNFallbacks > 0 ? g_ttfFallbacks[0] : NULL;
+    if (g_ttfBold && g_ttfBold != g_ttfRegular)
+        g_ttfBold->fallback = g_ttfNFallbacks > 0 ? g_ttfFallbacks[0] : NULL;
     if (g_ttfRegular && getenv("ANDROIDPAK_DEBUG"))
-        fprintf(stderr, "[androidrt][font] TTF font loaded from APK assets (%d glyphs, %d units per em)\n",
-                g_ttfRegular->numGlyphs, g_ttfRegular->unitsPerEm);
+        fprintf(stderr, "[androidrt][font] TTF font loaded from APK assets (%d glyphs, %d units per em, %d fallback)\n",
+                g_ttfRegular->numGlyphs, g_ttfRegular->unitsPerEm, g_ttfNFallbacks);
 }
 static TtfFace *ttfDefaultFace(int bold) {
     ttfLoadDefaults();
@@ -6745,18 +6831,33 @@ static float rtvMeasureFontLine(void *ctx, const char *s, int len) {
     return ttfLineWidth(fm->f, fm->px, s, len);
 }
 static float ttfLineWidth(TtfFace *f, int px, const char *s, int len) {
-    float w = 0.0f;
+    float pen = 0.0f, scale;
     const char *p = s, *end = s + len;
-    int cp;
+    int cp, prevGid = -1;
+    TtfFace *prevFace = NULL;
+    if (!f) return 0.0f;
+    if (px < 1) px = 1;
+    if (px > 400) px = 400;
+    scale = (float)px / (float)f->unitsPerEm;
     while (p < end) {
-        int n = rtv_utf8Next(p, &cp);
+        TtfFace *used = f;
         const TtfGlyph *g;
-        if (n <= 0) break;
+        int n = rtv_utf8Next(p, &cp);
+        if (n <= 0 || p + n > end) break;
         p += n;
-        g = ttfGlyph(f, cp, px);
-        if (g) w += g->adv;
+        if (cp == '\r' || cp == '\n') continue;
+        g = ttfGlyphFor(f, cp, px, &used);
+        if (!g) continue;
+        if (ttfIsCombining(cp)) continue;
+        if (prevGid > 0 && prevFace == used && used && g->gid > 0) {
+            int k = ttfPairKernUnits(used, prevGid, g->gid);
+            if (k) pen += (float)k * scale;
+        }
+        pen += g->adv;
+        prevGid = g->gid;
+        prevFace = used;
     }
-    return w;
+    return pen;
 }
 static int rtvFontLineHeight(TtfFace *f, int px) {
     float lh = (float)(f->ascent - f->descent + f->lineGap) * (float)px / (float)f->unitsPerEm;
@@ -6850,32 +6951,27 @@ static void cvsDrawText(const char *str, float x, float y, ApakJObject *paint) {
         if (tf) {
             int px = (int)(size + 0.5f);
             int len = (int)strlen(str);
-            float w, pen;
-            const char *p = str;
-            int cp;
+            TtfShaped *shaped = NULL;
+            float w;
+            int gi, ng;
             if (px < 4) px = 4;
             if (px > 400) px = 400;
             if (len > 4096) len = 4096;
             if (((color >> 24) & 0xffu) < 255) alpha = alpha * ((color >> 24) & 0xffu) / 255u;
             if (alpha == 0) return;
             color |= 0xFF000000u;
-            w = ttfLineWidth(tf, px, str, len);
+            ng = ttfShapeAlloc(tf, px, str, len, &shaped, &w);
             if (align == 1) x -= w * 0.5f;
             else if (align == 2) x -= w;
-            pen = x;
-            while (p < str + len) {
-                const TtfGlyph *g;
-                int cn = rtv_utf8Next(p, &cp);
-                if (cn <= 0) break;
-                p += cn;
-                if (cp == '\n' || cp == '\r') continue;
-                g = ttfGlyph(tf, cp, px);
+            for (gi = 0; gi < ng; gi++) {
+                const TtfGlyph *g = shaped[gi].g;
                 if (!g) continue;
                 if (g->cov && g->w > 0 && g->h > 0)
-                    cvsBlitCoverage(g->cov, g->w, g->h, (int)(pen + 0.5f) + g->left,
-                                    (int)(y + 0.5f) + g->top, color, alpha);
-                pen += g->adv;
+                    cvsBlitCoverage(g->cov, g->w, g->h,
+                                    (int)(x + shaped[gi].x + 0.5f) + g->left,
+                                    (int)(y + shaped[gi].y + 0.5f) + g->top, color, alpha);
             }
+            free(shaped);
             return;
         }
     }
@@ -6911,12 +7007,12 @@ static void cvsDrawText(const char *str, float x, float y, ApakJObject *paint) {
     }
 }
 IMPL(canvas_drawText) {
+    const char *text = c->args[0].l ? apak_jniStringUtf((ApakJObject *)c->args[0].l) : NULL;
     {
-        const char *ts = ARG(0);
+        const char *ts = text;
         int tx = (int)c->args[1].f, ty = (int)c->args[2].f;
         cvsTraceOp(ts ? ts : "drawText", tx, ty, 0, 0, (uint32_t)paint_color((ApakJObject*)c->args[3].l));
     }
-    const char *text = c->args[0].l ? apak_jniStringUtf((ApakJObject *)c->args[0].l) : NULL;
     cvsDrawText(text, c->args[1].f, c->args[2].f, (ApakJObject *)c->args[3].l);
 }
 static char *canvasUtf16Range(const uint16_t *s, int n, int start, int end) {
@@ -7261,26 +7357,24 @@ static void fbDrawTextFont(TtfFace *f, const char *s, uint32_t color, int sizePx
         if (totalH < b - t) y0 = b - totalH;
     }
     for (i = 0; i < drawLines; i++) {
-        const char *q = lines[i].p, *end = q + lines[i].len;
-        int lw = (int)ceilf(ttfLineWidth(f, px, q, lines[i].len));
+        const char *q = lines[i].p;
+        TtfShaped *shaped = NULL;
+        float lw;
+        int ng, gi;
         int x0 = l, base = y0 + i * lineH + asc;
-        float pen;
-        if (gravity & 1) { if (lw < r - l) x0 = l + ((r - l) - lw) / 2; }
-        else if ((gravity & 0x07) == 0x05) { if (lw < r - l) x0 = r - lw; }
-        pen = (float)x0;
-        while (q < end) {
-            int cp, cn = rtv_utf8Next(q, &cp);
-            const TtfGlyph *g;
-            if (cn <= 0 || q + cn > end) break;
-            q += cn;
-            if (cp == '\r') continue;
-            g = ttfGlyph(f, cp, px);
+        ng = ttfShapeAlloc(f, px, q, lines[i].len, &shaped, &lw);
+        if (gravity & 1) { if (lw < (float)(r - l)) x0 = l + (int)(((float)(r - l) - lw) / 2.0f); }
+        else if ((gravity & 0x07) == 0x05) { if (lw < (float)(r - l)) x0 = r - (int)ceilf(lw); }
+        for (gi = 0; gi < ng; gi++) {
+            const TtfGlyph *g = shaped[gi].g;
             if (!g) continue;
             if (g->cov && g->w > 0 && g->h > 0)
-                fbBlitCoverage(g->cov, g->w, g->h, (int)lroundf(pen) + g->left, base + g->top,
+                fbBlitCoverage(g->cov, g->w, g->h,
+                               (int)lroundf((float)x0 + shaped[gi].x) + g->left,
+                               base + (int)lroundf(shaped[gi].y) + g->top,
                                color, ca, l, t, r, b);
-            pen += g->adv;
         }
+        free(shaped);
     }
 }
 static void fbDrawTextView(const RtView *v, int l, int t, int r, int b) {
@@ -10928,7 +11022,13 @@ static ApakJObject *appInfoObject(void) {
     setStr(o, "dataDir", cfg()->dataRoot);
     setStr(o, "packageName", cfg()->packageName);
     setStr(o, "processName", cfg()->packageName);
+#if defined(_WIN32)
+    /* Windows has no uid; an app uid's shape (10000+) is what appInfo.uid is
+     * compared against, so answer a fixed one the way an installed app has. */
+    setInt(o, "uid", 10000);
+#else
     setInt(o, "uid", (int)getuid());
+#endif
     setInt(o, "enabled", 1);
     setInt(o, "targetSdkVersion", cfg()->sdkVersion);
     setInt(o, "minSdkVersion", 17);
@@ -14475,6 +14575,8 @@ IMPL(typeface_from) {
 IMPL(typeface_fromAsset) {
     const char *path = c->nargs > 1 && ARG(1) ? ARGS(1) : NULL;
     TtfFace *face = path ? ttfLoadAsset(path) : NULL;
+    ttfLoadDefaults();
+    if (face) ttfAttachFallbacks(face);
     if (face && getenv("ANDROIDPAK_DEBUG"))
         fprintf(stderr, "[androidrt][font] Typeface.createFromAsset(%s)\n", path);
     RETO(typefaceMake(face, 0));
@@ -14494,6 +14596,8 @@ IMPL(typeface_fromFile) {
             fclose(fp);
         }
     }
+    ttfLoadDefaults();
+    if (face) ttfAttachFallbacks(face);
     RETO(typefaceMake(face, 0));
 }
 IMPL(typeface_fromFileObj) {
@@ -14511,6 +14615,8 @@ IMPL(typeface_fromFileObj) {
             fclose(fp);
         }
     }
+    ttfLoadDefaults();
+    if (face) ttfAttachFallbacks(face);
     RETO(typefaceMake(face, 0));
 }
 IMPL(typeface_isBold) {
@@ -19073,31 +19179,6 @@ static const ApakJMethodDef kX509Certificate[] = {
     M("toString", "()Ljava/lang/String;", x509_getSubjectDN),
     END,
 };
-/* A parsed certificate is not verified here, but it keeps the bytes and type
- * the CertificateFactory read so getEncoded/getType and toString are real. */
-typedef struct {
-    unsigned char *data;
-    int len;
-    char type[64];
-} CertState;
-static void certFree(void *p) {
-    CertState *s = (CertState *)p;
-    if (s) {
-        free(s->data);
-        free(s);
-    }
-}
-static CertState *certOf(ApakJObject *o, int create) {
-    CertState *s = o ? (CertState *)apak_jniPayload(o) : NULL;
-    if (!s && o && create) {
-        s = (CertState *)calloc(1, sizeof *s);
-        if (s) {
-            snprintf(s->type, sizeof s->type, "X.509");
-            apak_jniSetPayload(o, s, certFree);
-        }
-    }
-    return s;
-}
 IMPL(cert_getType) {
     CertState *s = certOf(c->self, 0);
     RETS(s && s->type[0] ? s->type : "X.509");
@@ -35860,7 +35941,11 @@ IMPL(path_toAbsolutePath) {
 }
 IMPL(path_toRealPath) {
     char buf[4096];
+#if defined(_WIN32)
+    if (_fullpath(buf, pathOf(c->self), sizeof buf)) RETO(newPath(buf));
+#else
     if (realpath(pathOf(c->self), buf)) RETO(newPath(buf));
+#endif
     RETO(newPath(pathOf(c->self)));
 }
 IMPL(path_relativize) {
@@ -35951,7 +36036,15 @@ static const char *attrsPath(ApakJObject *o) { return (const char *)apak_jniPayl
 static int attrsStat(ApakJObject *o, struct stat *st) { const char *p = attrsPath(o); return p && stat(p, st) == 0; }
 IMPL(attrs_isDirectory) { struct stat st; RETZ(attrsStat(c->self, &st) && S_ISDIR(st.st_mode)); }
 IMPL(attrs_isRegular) { struct stat st; RETZ(attrsStat(c->self, &st) && S_ISREG(st.st_mode)); }
-IMPL(attrs_isSymlink) { struct stat st; RETZ(attrsStat(c->self, &st) && S_ISLNK(st.st_mode)); }
+IMPL(attrs_isSymlink) {
+#if defined(_WIN32)
+    (void)c;
+    RETZ(0);
+#else
+    struct stat st;
+    RETZ(attrsStat(c->self, &st) && S_ISLNK(st.st_mode));
+#endif
+}
 IMPL(attrs_isOther) { RETZ(0); }
 IMPL(attrs_size) { struct stat st; RETJ(attrsStat(c->self, &st) ? (int64_t)st.st_size : 0); }
 static ApakJObject *fileTime(int64_t ms) {
@@ -35976,17 +36069,30 @@ static const ApakJMethodDef kAttrView[] = {
     M("a", "(Lj$/nio/file/attribute/FileTime;Lj$/nio/file/attribute/FileTime;Lj$/nio/file/attribute/FileTime;)V", attrview_a), END,
 };
 IMPL(files_readSymbolicLink) {
+#if defined(_WIN32)
+    (void)c;
+    RETO(NULL);
+#else
     char buf[4096];
     ssize_t n = readlink(pathOf(ARG(0)), buf, sizeof buf - 1);
     if (n < 0) RETO(NULL);
     buf[n] = 0;
     RETO(newPath(buf));
+#endif
 }
 IMPL(files_exists) { struct stat st; RETZ(stat(pathOf(ARG(0)), &st) == 0); }
 IMPL(files_notExists) { struct stat st; RETZ(stat(pathOf(ARG(0)), &st) != 0); }
 IMPL(files_isDirectory) { struct stat st; RETZ(stat(pathOf(ARG(0)), &st) == 0 && S_ISDIR(st.st_mode)); }
 IMPL(files_isRegular) { struct stat st; RETZ(stat(pathOf(ARG(0)), &st) == 0 && S_ISREG(st.st_mode)); }
-IMPL(files_isSymlink) { struct stat st; RETZ(lstat(pathOf(ARG(0)), &st) == 0 && S_ISLNK(st.st_mode)); }
+IMPL(files_isSymlink) {
+#if defined(_WIN32)
+    (void)c;
+    RETZ(0);
+#else
+    struct stat st;
+    RETZ(lstat(pathOf(ARG(0)), &st) == 0 && S_ISLNK(st.st_mode));
+#endif
+}
 IMPL(files_isReadable) { RETZ(access(pathOf(ARG(0)), R_OK) == 0); }
 IMPL(files_isWritable) { RETZ(access(pathOf(ARG(0)), W_OK) == 0); }
 IMPL(files_isExecutable) { RETZ(access(pathOf(ARG(0)), X_OK) == 0); }
@@ -36003,7 +36109,11 @@ IMPL(files_setLastModified) {
     RETO(ARG(0));
 }
 IMPL(files_createDirectories) { mkdirs(pathOf(ARG(0))); RETO(ARG(0)); }
+#if defined(_WIN32)
+IMPL(files_createDirectory) { mkdir(pathOf(ARG(0))); RETO(ARG(0)); }
+#else
 IMPL(files_createDirectory) { mkdir(pathOf(ARG(0)), 0777); RETO(ARG(0)); }
+#endif
 IMPL(files_delete) { remove(pathOf(ARG(0))); }
 IMPL(files_deleteIfExists) { RETZ(remove(pathOf(ARG(0))) == 0); }
 IMPL(files_move) { rename(pathOf(ARG(0)), pathOf(ARG(1))); RETO(ARG(1)); }
@@ -36112,7 +36222,11 @@ IMPL(files_createTempFile) {
 IMPL(files_createTempDirectory) {
     char buf[4096];
     snprintf(buf, sizeof buf, "%s/tmpXXXXXX", pathOf(ARG(0)));
+#if defined(_WIN32)
+    if (!_mktemp(buf) || mkdir(buf) != 0) buf[0] = 0;
+#else
     if (!mkdtemp(buf)) buf[0] = 0;
+#endif
     RETO(newPath(buf));
 }
 IMPL(files_isSameFile) {
@@ -44582,7 +44696,15 @@ IMPL(os_lstat) {
 }
 IMPL(os_setenv) {
     const char *n = ARGS(0), *v = ARGS(1);
+#if defined(_WIN32)
+    if (n && v) {
+        char e[2100];
+        snprintf(e, sizeof e, "%s=%s", n, v);
+        _putenv(e); /* replace=1 is _putenv's only behaviour */
+    }
+#else
     if (n && v) setenv(n, v, c->nargs > 2 ? c->args[2].z : 1);
+#endif
 }
 IMPL(os_getenv) {
     const char *n = ARGS(0), *v;
@@ -53389,11 +53511,11 @@ IMPL(rv_setHasFixedSize) { (void)c; }
 IMPL(rv_getChildViewHolder) {
     RvState *s = rvFor(c->self, 0);
     ApakJObject *v = ARG(0);
-    RtView *vr = v ? jview_get(v) : NULL;
+    RtView *vr = v ? &jview_get(v)->base : NULL; /* base is the group's first member */
     int i;
     if (!s || !vr) { RETO(NULL); return; }
     for (i = 0; i < s->rowN; i++) {
-        if (s->rows[i] && jview_get(s->rows[i]) == vr && s->holders) {
+        if (s->rows[i] && &jview_get(s->rows[i])->base == vr && s->holders) {
             RETO(s->holders[i]);
             return;
         }
@@ -54776,20 +54898,28 @@ static const ApakJClassDef kBase[] = {
     { "java/net/InetAddress", "java/lang/Object", kInetAddress, NULL },
     { "java/net/InetSocketAddress", "java/net/SocketAddress", kInetSocketAddress, NULL },
     { "java/net/SocketAddress", "java/lang/Object", kObject, NULL },
+#if NET_HAVE_POSIX
+    /* The implementations live in the NET_HAVE_POSIX block above; on a host
+     * without POSIX sockets these classes stay away with it. */
     { "java/net/Socket", "java/lang/Object", kSocket, NULL },
     { "java/net/SocketInputStream", "java/io/InputStream", kSocketInputStream, NULL },
     { "java/net/SocketOutputStream", "java/io/OutputStream", kSocketOutputStream, NULL },
     { "javax/net/ssl/SSLSocket", "java/net/Socket", kSSLSocket, NULL },
     { "javax/net/ssl/SSLParameters", "java/lang/Object", kSSLParameters, NULL },
     { "javax/net/ssl/SSLSession", "java/lang/Object", kSSLSession, NULL },
+#endif
     { "javax/net/ssl/SSLException", "java/io/IOException", kObject, NULL },
     { "javax/net/ssl/SSLHandshakeException", "javax/net/ssl/SSLException", kObject, NULL },
     { "javax/net/ssl/SSLPeerUnverifiedException", "javax/net/ssl/SSLException", kObject, NULL },
+#if NET_HAVE_POSIX
     { "java/security/cert/Certificate", "java/lang/Object", kCertificate, NULL },
     { "java/security/cert/X509Certificate", "java/security/cert/Certificate", kX509Certificate, NULL },
+#endif
     { "java/lang/Void", "java/lang/Object", kObject, kVoidFields },
+#if NET_HAVE_POSIX
     { "java/net/Proxy", "java/lang/Object", kProxyClass, kProxyFields },
     { "java/net/Proxy$Type", "java/lang/Object", kProxyType, kProxyTypeFields },
+#endif
     { "dalvik/system/CloseGuard", "java/lang/Object", kCloseGuardClass, NULL },
     { "android/util/CloseGuard", "java/lang/Object", kCloseGuardClassAlias, NULL },
     { "java/net/CookieManager", "java/lang/Object", kNetCookieManager, NULL },
@@ -57386,7 +57516,11 @@ static const ApakJMethodDef kPathInterpolatorLate[] = {
 };
 IMPL(sslc_getInstance) { RETO(apak_jniNewInstance("javax/net/ssl/SSLContext")); }
 IMPL(sslc_protocol) { RETS("TLS"); }
+#if NET_HAVE_POSIX
 IMPL(sslc_getSocketFactory) { RETO(sslFactoryNew()); }
+#else
+IMPL(sslc_getSocketFactory) { RETO(NULL); }
+#endif
 static const ApakJMethodDef kSSLContextLate[] = {
     S("getInstance", "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;", sslc_getInstance),
     S("getInstance", "(Ljava/lang/String;Ljava/lang/String;)Ljavax/net/ssl/SSLContext;", sslc_getInstance),
@@ -61051,11 +61185,28 @@ static ApakJObject *flNew(FILE *f, int shared) {
     ApakJObject *o;
     int i;
     if (!f) return NULL;
+#if defined(_WIN32)
+    /* Windows has no flock(); the host tests are single-process, so the lock
+     * is recorded and released without an OS advisory lock behind it. */
+    (void)shared;
+#else
     if (flock(fileno(f), (shared ? LOCK_SH : LOCK_EX) | LOCK_NB) != 0) return NULL;
+#endif
     o = apak_jniNewInstance("java/nio/channels/FileLock");
-    if (!o) { flock(fileno(f), LOCK_UN); return NULL; }
+    if (!o) {
+#if !defined(_WIN32)
+        flock(fileno(f), LOCK_UN);
+#endif
+        return NULL;
+    }
     for (i = 0; i < 64; i++) if (!g_flocks[i].obj) break;
-    if (i >= 64) { apak_jniRelease(o); flock(fileno(f), LOCK_UN); return NULL; }
+    if (i >= 64) {
+        apak_jniRelease(o);
+#if !defined(_WIN32)
+        flock(fileno(f), LOCK_UN);
+#endif
+        return NULL;
+    }
     g_flocks[i].obj = o;
     g_flocks[i].f = f;
     g_flocks[i].shared = shared;
@@ -61065,7 +61216,9 @@ static ApakJObject *flNew(FILE *f, int shared) {
 IMPL(fl_release) {
     int i = flIndex(c->self);
     if (i >= 0) {
+#if !defined(_WIN32)
         if (g_flocks[i].valid && g_flocks[i].f) flock(fileno(g_flocks[i].f), LOCK_UN);
+#endif
         g_flocks[i].valid = 0;
         g_flocks[i].obj = NULL;
     }
@@ -61093,7 +61246,17 @@ IMPL(fc_tryLock) {
     if (!ch || ch->closed || !ch->f) RETO(NULL);
     RETO(flNew(ch->f, shared));
 }
-IMPL(fc_force) { ChanState *ch = chanOf(c->self); if (ch && ch->f) { fflush(ch->f); fsync(fileno(ch->f)); } }
+IMPL(fc_force) {
+    ChanState *ch = chanOf(c->self);
+    if (ch && ch->f) {
+        fflush(ch->f);
+#if defined(_WIN32)
+        _commit(_fileno(ch->f));
+#else
+        fsync(fileno(ch->f));
+#endif
+    }
+}
 IMPL(fc_close) { ChanState *ch = chanOf(c->self); if (ch) { if (ch->f) fflush(ch->f); ch->closed = 1; } }
 IMPL(fc_isOpen) { ChanState *ch = chanOf(c->self); RETZ(ch && !ch->closed); }
 IMPL(fc_size) {
@@ -61112,7 +61275,14 @@ IMPL(fc_position_set) {
 }
 IMPL(fc_truncate) {
     ChanState *ch = chanOf(c->self);
-    if (ch && ch->f) { fflush(ch->f); if (ftruncate(fileno(ch->f), (off_t)c->args[0].j) != 0) {} }
+    if (ch && ch->f) {
+        fflush(ch->f);
+#if defined(_WIN32)
+        _chsize(_fileno(ch->f), (long)c->args[0].j);
+#else
+        ftruncate(fileno(ch->f), (off_t)c->args[0].j);
+#endif
+    }
     RETO(c->self);
 }
 IMPL(fc_writeBuf) {
@@ -63583,6 +63753,31 @@ static unsigned char *cfReadAll(void *env, ApakJObject *in, int *outLen) {
     if (outLen) *outLen = (int)len;
     return buf;
 }
+/* A parsed certificate is not verified here, but it keeps the bytes and type
+ * the CertificateFactory read so getEncoded/getType and toString are real. */
+typedef struct {
+    unsigned char *data;
+    int len;
+    char type[64];
+} CertState;
+static void certFree(void *p) {
+    CertState *s = (CertState *)p;
+    if (s) {
+        free(s->data);
+        free(s);
+    }
+}
+static CertState *certOf(ApakJObject *o, int create) {
+    CertState *s = o ? (CertState *)apak_jniPayload(o) : NULL;
+    if (!s && o && create) {
+        s = (CertState *)calloc(1, sizeof *s);
+        if (s) {
+            snprintf(s->type, sizeof s->type, "X.509");
+            apak_jniSetPayload(o, s, certFree);
+        }
+    }
+    return s;
+}
 static ApakJObject *cfCertificateFrom(ApakJObject *self, ApakJObject *in) {
     ApakJObject *cert = apak_jniNewInstance("java/security/cert/Certificate");
     CertState *cs = cert ? certOf(cert, 1) : NULL;
@@ -64781,18 +64976,22 @@ static const ApakJClassDef kLate[] = {
     { "android/os/Message", "java/lang/Object", kMessageLate, kMessageFields },
     { "android/window/SplashScreen", "java/lang/Object", kSplashScreenLate, NULL },
     { "android/window/SplashScreen$OnExitAnimationListener", "java/lang/Object", kObject, NULL },
+#if NET_HAVE_POSIX
     { "javax/net/SocketFactory", "java/lang/Object", kSocketFactoryLate, NULL },
     { "javax/net/ssl/TrustManagerFactory", "java/lang/Object", kTrustManagerFactoryLate, NULL },
     { "javax/net/ssl/SSLContext", "java/lang/Object", kSSLContextLate, NULL },
     { "javax/net/ssl/TrustManager", "java/lang/Object", kObject, NULL },
     { "javax/net/ssl/X509TrustManager", "java/lang/Object", kX509TrustManagerLate, NULL },
     { "java/net/ProxySelector", "java/lang/Object", kProxySelectorLate, NULL },
+#endif
     { "android/view/animation/PathInterpolator", "android/view/animation/BaseInterpolator", kPathInterpolatorLate, NULL },
     { "android/view/WindowInsets$Type", "java/lang/Object", kWindowInsetsType, NULL },
+#if NET_HAVE_POSIX
     { "javax/net/ssl/SSLSocketFactory", "javax/net/SocketFactory", kSSLSocketFactoryLate, kSSLSocketFactoryFields },
     { "java/net/IDN", "java/lang/Object", kIDN, NULL },
     { "com/android/org/conscrypt/SSLParametersImpl", "java/lang/Object", kSSLParamsImpl, kSSLParamsImplFields },
     { "org/apache/harmony/xnet/provider/jsse/SSLParametersImpl", "java/lang/Object", kSSLParamsImpl, kSSLParamsImplFields },
+#endif
     { "java/lang/reflect/ParameterizedType", "java/lang/Object", kObject, NULL },
     { "java/lang/reflect/Type", "java/lang/Object", kObject, NULL },
     { "java/lang/reflect/TypeVariable", "java/lang/Object", kObject, NULL },

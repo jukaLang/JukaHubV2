@@ -90,14 +90,14 @@ var aiModelPriceTable = map[string]map[string]aiPrice{
 // aiDefaultPrices is a provider's fallback rate when the model is not in the
 // table (Perchance is free).
 var aiDefaultPrices = map[string]aiPrice{
-	aiGroqID:     {0.15, 0.75},
-	"openai":     {0.15, 0.60},
-	"anthropic":  {0.80, 4.00},
-	"google":     {0.30, 2.50},
-	"qwen":       {0.40, 1.20},
-	"openrouter": {0.50, 1.50},
-	"deepseek":   {0.27, 1.10},
-	"mistral":    {0.10, 0.30},
+	aiGroqID:      {0.15, 0.75},
+	"openai":      {0.15, 0.60},
+	"anthropic":   {0.80, 4.00},
+	"google":      {0.30, 2.50},
+	"qwen":        {0.40, 1.20},
+	"openrouter":  {0.50, 1.50},
+	"deepseek":    {0.27, 1.10},
+	"mistral":     {0.10, 0.30},
 	aiPerchanceID: {0, 0},
 }
 

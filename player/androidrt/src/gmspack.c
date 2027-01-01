@@ -56,6 +56,7 @@
 #define M(n, s, f) { n, s, 0, f }
 #define S(n, s, f) { n, s, 1, f }
 #define F(n, s) { n, s, 0 }
+#define FEND { NULL, NULL, 0 }
 #define END { NULL, NULL, 0, NULL }
 
 static const ApakJniConfig *gmsCfg(void) { return apak_jniConfig(); }
@@ -921,7 +922,7 @@ IMPL(ll_toString) {
 }
 
 static const ApakJFieldDef kLatLngFields[] = {
-    F("latitude", "D"), F("longitude", "D"), END,
+    F("latitude", "D"), F("longitude", "D"), FEND,
 };
 
 static const ApakJMethodDef kGmsLatLng[] = {
@@ -1063,7 +1064,7 @@ static const ApakJMethodDef kGmsMarker[] = {
 
 static const ApakJFieldDef kCameraPosFields[] = {
     F("target", "Lcom/google/android/gms/maps/model/LatLng;"),
-    F("zoom", "F"), F("tilt", "F"), F("bearing", "F"), END,
+    F("zoom", "F"), F("tilt", "F"), F("bearing", "F"), FEND,
 };
 
 IMPL(cp_init) {

@@ -123,7 +123,7 @@ func aiModelRow() setRow {
 			p := aiProviderNow()
 			return "The model " + p.Name + " asks · A lists them all"
 		},
-		Value:  func(*Config) string { return aiModelNow() },
+		Value:   func(*Config) string { return aiModelNow() },
 		Options: aiModelOptions,
 		Current: aiModelIndex,
 		Choose:  aiModelChoose,
@@ -156,7 +156,11 @@ func aiTestStart(c *Config) {
 		err := aiProviderTest(ctx, p, key, model)
 		tbxPost(func() {
 			if err != nil {
-				ShowToast("Test failed: "+chatFriendlyAIError(err), ToastKindWarning)
+				msg := chatFriendlyAIError(err)
+				if msg == "Juka couldn't answer — try again" {
+					msg = err.Error()
+				}
+				ShowToast("Test failed: "+msg, ToastKindWarning)
 				return
 			}
 			ShowToast(p.Name+" answered — Juka AI is ready", ToastKindSuccess)

@@ -24,6 +24,7 @@ package main
 // from the answer and becomes up to three chips under it (aiagent_view.go).
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +76,7 @@ type aiRun struct {
 
 	mu        sync.Mutex
 	statuses  []string
+	answer    string // the answer text streamed so far in the current round
 	openLabel string
 	open      func(c *Config)
 	// toolCache memoises read-only tool results within one run.
@@ -100,10 +103,39 @@ func (r *aiRun) note(line string) {
 	if line != "" && (len(r.statuses) == 0 || r.statuses[len(r.statuses)-1] != line) {
 		r.statuses = append(r.statuses, line)
 	}
-	text := strings.Join(r.statuses, " · ") + " …"
+	text := r.streamTextLocked()
 	r.mu.Unlock()
 	if r.promptID != "" {
 		chatStreamUpdate(r.promptID, text)
+		chatDirty.Store(true)
+	}
+}
+
+// streamTextLocked is what the typing bubble shows: the status lines, then
+// the answer as it streams in. r.mu must be held.
+func (r *aiRun) streamTextLocked() string {
+	status := strings.Join(r.statuses, " · ")
+	answer := strings.TrimSpace(r.answer)
+	switch {
+	case answer != "" && status != "":
+		return status + "\n\n" + answer
+	case answer != "":
+		return answer
+	case status != "":
+		return status + " …"
+	}
+	return ""
+}
+
+// streamAnswer shows the answer as the model writes it, keeping the run's
+// status lines on top.
+func (r *aiRun) streamAnswer(text string) {
+	r.mu.Lock()
+	r.answer = text
+	shown := r.streamTextLocked()
+	r.mu.Unlock()
+	if r.promptID != "" {
+		chatStreamUpdate(r.promptID, shown)
 		chatDirty.Store(true)
 	}
 }
@@ -308,13 +340,17 @@ type aiToolCall struct {
 	} `json:"function"`
 }
 
+type aiChatMessage struct {
+	Content   string       `json:"content"`
+	ToolCalls []aiToolCall `json:"tool_calls"`
+}
+
+type aiChatChoice struct {
+	Message aiChatMessage `json:"message"`
+}
+
 type aiChatResp struct {
-	Choices []struct {
-		Message struct {
-			Content   string       `json:"content"`
-			ToolCalls []aiToolCall `json:"tool_calls"`
-		} `json:"message"`
-	} `json:"choices"`
+	Choices []aiChatChoice `json:"choices"`
 }
 
 // aiToolSpecs is the `tools` array for the tools allowed in this run.
@@ -339,7 +375,10 @@ func aiToolSpecs(readOnly bool) []map[string]any {
 // aiGroqRound makes one request. choice is the tool_choice sent with tools:
 // "auto" while Juka may still look things up, "none" for the final answer
 // (the tool list goes along so a history full of tool calls stays valid).
-func aiGroqRound(ctx context.Context, key, model string, messages []map[string]any, tools []map[string]any, choice string) (aiChatResp, error) {
+// With onDelta set the round is streamed so words reach the typing bubble as
+// the model writes them; tool calls arrive as streamed deltas too and are
+// assembled into whole calls before they run.
+func aiGroqRound(ctx context.Context, key, model string, messages []map[string]any, tools []map[string]any, choice string, onDelta func(string)) (aiChatResp, error) {
 	payload := map[string]any{
 		"model":                 model,
 		"messages":              messages,
@@ -353,12 +392,25 @@ func aiGroqRound(ctx context.Context, key, model string, messages []map[string]a
 	if strings.HasPrefix(model, "openai/gpt-oss") {
 		payload["reasoning_effort"] = "low"
 	}
+	provider := aiProviderNow()
+	client := &http.Client{Timeout: 90 * time.Second}
+	if onDelta != nil {
+		out, err := aiGroqStreamRound(ctx, client, provider, key, payload, onDelta)
+		if err == nil {
+			return out, nil
+		}
+		var apiErr *groqError
+		if !errors.As(err, &apiErr) || apiErr.model || (apiErr.status != http.StatusBadRequest && apiErr.status != http.StatusUnprocessableEntity && apiErr.status != http.StatusNotAcceptable) {
+			return aiChatResp{}, err
+		}
+		// Some endpoints refuse streaming beside tools: ask the same round
+		// again as one whole response, before anything has run.
+		logWarn("aiagent", "streamed round refused (%s); asking without stream", apiErr.msg)
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return aiChatResp{}, err
 	}
-	provider := aiProviderNow()
-	client := &http.Client{Timeout: 90 * time.Second}
 	resp, err := aiChatPost(ctx, client, key, provider, body)
 	if err != nil {
 		return aiChatResp{}, err
@@ -379,10 +431,178 @@ func aiGroqRound(ctx context.Context, key, model string, messages []map[string]a
 	}
 	var out aiChatResp
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return aiChatResp{}, fmt.Errorf("Groq answer unreadable: %w", err)
+		return aiChatResp{}, fmt.Errorf("%s answer unreadable: %w", provider.Name, err)
 	}
 	if len(out.Choices) == 0 {
-		return aiChatResp{}, errors.New("Groq sent no answer")
+		return aiChatResp{}, errors.New(provider.Name + " sent no answer")
+	}
+	return out, nil
+}
+
+// aiGroqStreamRound is aiGroqRound's streamed request: the same payload with
+// "stream": true, read into a whole message with any tool calls assembled.
+func aiGroqStreamRound(ctx context.Context, client *http.Client, provider aiProvider, key string, payload map[string]any, onDelta func(string)) (aiChatResp, error) {
+	streamed := make(map[string]any, len(payload)+1)
+	for k, v := range payload {
+		streamed[k] = v
+	}
+	streamed["stream"] = true
+	body, err := json.Marshal(streamed)
+	if err != nil {
+		return aiChatResp{}, err
+	}
+	resp, err := aiChatPost(ctx, client, key, provider, body)
+	if err != nil {
+		return aiChatResp{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		gerr := aiChatError(provider, resp.StatusCode, raw)
+		if resp.StatusCode == http.StatusBadRequest && bytes.Contains(raw, []byte("tool_use_failed")) {
+			gerr.model = true
+		}
+		return aiChatResp{}, gerr
+	}
+	return aiReadRoundStream(resp.Body, provider.Name, onDelta)
+}
+
+// aiRoundChunk is one event of a streamed agent round: content deltas, tool
+// call deltas (assembled by index) or one whole completion when the server
+// ignored "stream".
+type aiRoundChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				Index    int    `json:"index"`
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"delta"`
+		Message aiChatMessage `json:"message"`
+	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// aiReadRoundStream reads an OpenAI-style event stream into one assistant
+// message: the text is passed to onDelta as it arrives and any tool calls are
+// gathered by index until their arguments are whole.
+func aiReadRoundStream(r io.Reader, name string, onDelta func(string)) (aiChatResp, error) {
+	reader := bufio.NewReaderSize(r, 16<<10)
+	var content strings.Builder
+	type partialCall struct {
+		id, typ, name, args strings.Builder
+	}
+	calls := map[int]*partialCall{}
+	order := []int{}
+	addCall := func(index int, id, typ, fnName, args string) {
+		c, ok := calls[index]
+		if !ok {
+			c = &partialCall{}
+			calls[index] = c
+			order = append(order, index)
+		}
+		if id != "" && c.id.Len() == 0 {
+			c.id.WriteString(id)
+		}
+		if typ != "" && c.typ.Len() == 0 {
+			c.typ.WriteString(typ)
+		}
+		if fnName != "" && c.name.Len() == 0 {
+			c.name.WriteString(fnName)
+		}
+		c.args.WriteString(args)
+	}
+	result := func() aiChatResp {
+		sort.Ints(order)
+		msg := aiChatMessage{Content: content.String()}
+		for _, idx := range order {
+			c := calls[idx]
+			var call aiToolCall
+			call.ID = c.id.String()
+			call.Type = c.typ.String()
+			if call.Type == "" {
+				call.Type = "function"
+			}
+			call.Function.Name = c.name.String()
+			call.Function.Arguments = c.args.String()
+			msg.ToolCalls = append(msg.ToolCalls, call)
+		}
+		return aiChatResp{Choices: []aiChatChoice{{Message: msg}}}
+	}
+	var plain bytes.Buffer
+	sawEvent := false
+	for {
+		line, err := reader.ReadString('\n')
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			switch {
+			case strings.HasPrefix(trimmed, "data:"):
+				sawEvent = true
+				data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+				if data == "[DONE]" {
+					out := result()
+					if out.Choices[0].Message.Content == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
+						return aiChatResp{}, errors.New(name + " sent no answer")
+					}
+					return out, nil
+				}
+				var chunk aiRoundChunk
+				if json.Unmarshal([]byte(data), &chunk) != nil {
+					break
+				}
+				if chunk.Error != nil && chunk.Error.Message != "" {
+					return aiChatResp{}, errors.New(name + " error: " + chunk.Error.Message)
+				}
+				grew := false
+				for _, c := range chunk.Choices {
+					if piece := c.Delta.Content; piece != "" {
+						content.WriteString(piece)
+						grew = true
+					}
+					for _, tc := range c.Delta.ToolCalls {
+						addCall(tc.Index, tc.ID, tc.Type, tc.Function.Name, tc.Function.Arguments)
+					}
+				}
+				if grew && onDelta != nil {
+					onDelta(content.String())
+				}
+			case !sawEvent && !strings.HasPrefix(trimmed, ":"):
+				plain.WriteString(line)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if content.Len() > 0 || len(calls) > 0 {
+				return result(), nil
+			}
+			return aiChatResp{}, fmt.Errorf("%s stream interrupted: %w", name, err)
+		}
+	}
+	if !sawEvent && plain.Len() > 0 {
+		var out aiChatResp
+		if err := json.Unmarshal(plain.Bytes(), &out); err != nil {
+			return aiChatResp{}, fmt.Errorf("%s returned an unreadable response: %w", name, err)
+		}
+		if len(out.Choices) == 0 {
+			return aiChatResp{}, errors.New(name + " returned no response")
+		}
+		if onDelta != nil && out.Choices[0].Message.Content != "" {
+			onDelta(out.Choices[0].Message.Content)
+		}
+		return out, nil
+	}
+	out := result()
+	if out.Choices[0].Message.Content == "" && len(out.Choices[0].Message.ToolCalls) == 0 {
+		return aiChatResp{}, errors.New(name + " sent no answer")
 	}
 	return out, nil
 }
@@ -407,7 +627,6 @@ func aiSystemFor(run *aiRun) string {
 	}
 	return s
 }
-
 
 // aiCompactAgentMessages trims tool results in older messages when the total
 // content exceeds budget chars, keeping the last two rounds intact.
@@ -447,7 +666,8 @@ func aiAgentLoop(ctx context.Context, run *aiRun, key string, models []string, m
 		if modelIdx >= len(models) {
 			return "", errors.New("no " + aiProviderName() + " model could use the tools")
 		}
-		resp, err := aiGroqRound(ctx, key, models[modelIdx], messages, tools, "auto")
+		run.streamAnswer("")
+		resp, err := aiGroqRound(ctx, key, models[modelIdx], messages, tools, "auto", run.streamAnswer)
 		if err != nil {
 			var apiErr *groqError
 			if errors.As(err, &apiErr) && apiErr.model {
@@ -484,7 +704,8 @@ func aiAgentLoop(ctx context.Context, run *aiRun, key string, models []string, m
 	// Out of rounds: one last request that may not call tools.
 	run.note("Writing the answer")
 	for ; modelIdx < len(models); modelIdx++ {
-		resp, err := aiGroqRound(ctx, key, models[modelIdx], messages, tools, "none")
+		run.streamAnswer("")
+		resp, err := aiGroqRound(ctx, key, models[modelIdx], messages, tools, "none", run.streamAnswer)
 		if err == nil {
 			return resp.Choices[0].Message.Content, nil
 		}
@@ -653,9 +874,11 @@ func aiAgentAnswer(key string, models []string, promptID string, history []ChatM
 	if err != nil {
 		var apiErr *groqError
 		if errors.As(err, &apiErr) && apiErr.model || strings.Contains(err.Error(), "use the tools") {
-			// No model would take tools today: answer without them.
+			// No model would take tools today: answer without them, still
+			// streaming into the bubble.
 			logWarn("aiagent", "tools unavailable, plain answer: %v", err)
-			return chatGroqAsk(key, models, buildGroqMessagesFrom(history, question), nil)
+			run.streamAnswer("")
+			return chatGroqAskCtx(ctx, key, models, buildGroqMessagesFrom(history, question), run.streamAnswer)
 		}
 		return "", err
 	}

@@ -149,7 +149,7 @@ echo "== virtual mouse: Menu's touch controls =="
 GMINBIN="$WORK/gamemaker-input"
 [ "$PLATFORM" = windows ] && GMINBIN="$GMINBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_input_test.c" \
-    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" \
+    "$SRC/gminput.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" \
     "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$GMINBIN" $JNILIBS -pthread -lm
@@ -334,7 +334,7 @@ echo "== Window background: the theme's page colour, end to end =="
 WBBIN="$WORK/windowbg-theme"
 [ "$PLATFORM" = windows ] && WBBIN="$WBBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -Wno-unused-function -I"$SRC" -I"$HERE" "$HERE/windowbg_theme_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" \
     "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
     "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" \
@@ -396,7 +396,7 @@ echo "== XML layouts: a layout-driven APK inflates and draws =="
 LAYOUTBIN="$WORK/layoutinflate"
 [ "$PLATFORM" = windows ] && LAYOUTBIN="$LAYOUTBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/layoutinflate_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$LAYOUTBIN" $JNILIBS -pthread -lm
 run_to "$WORK/layoutinflate.log" "$LAYOUTBIN" "$WORK/layout-fixture.apk"
@@ -627,7 +627,7 @@ echo "== canvas: the frame the window is asked to present =="
 FDBIN="$WORK/framedelta"
 [ "$PLATFORM" = windows ] && FDBIN="$FDBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/framedelta_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$FDBIN" $JNILIBS -pthread -lm
@@ -650,7 +650,7 @@ echo "== canvas: the pixels a partial present puts on the window =="
 PRBIN="$WORK/present-rect"
 [ "$PLATFORM" = windows ] && PRBIN="$PRBIN.exe"
 $CC -O0 -g0 -std=gnu11 $WARN -I"$SRC" "$HERE/present_rect_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" "$SRC/surface.c" "$SRC/eglpath.c" "$SRC/canvaswindow.c" "$SRC/shotflash.c" \
     -o "$PRBIN" $JNILIBS -pthread -lm
@@ -672,7 +672,7 @@ fi
 # compiled JNI code does, with no runner, device or GPU involved.
 echo "== JNI services: what getSystemService answers =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -I"$HERE" "$HERE/jniservices_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniservices" $JNILIBS -pthread -lm
@@ -688,7 +688,7 @@ expect "every service check passed" "$WORK/jniservices.log" "SUCCESS: every serv
 # scroll), and this check drives that path with no runner and no device.
 echo "== ListView: rows from the app's adapter =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/listview_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/listview" $JNILIBS -pthread -lm
@@ -1044,7 +1044,7 @@ if grep -q '^FAIL: ' "$WORK/jniservices-flush.log"; then grep '^FAIL: ' "$WORK/j
 # and a stream page (a YouTube watch address) is a video, not a sound file.
 echo "== VideoView: the player behind the view =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/videoview_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/videoview" $JNILIBS -pthread -lm
@@ -1069,7 +1069,7 @@ if grep -q '^FAIL: ' "$WORK/videoview.log"; then grep '^FAIL: ' "$WORK/videoview
 # way. It needs no APK and no device.
 echo "== MP3: the mixer's third decoder, end to end =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/mp3_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/mp3test" $JNILIBS -pthread -lm
@@ -1096,7 +1096,7 @@ echo "== instanceof: the runtime's own classes and their interfaces =="
 TYPEBIN="$WORK/typeassign"
 [ "$PLATFORM" = windows ] && TYPEBIN="$TYPEBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/typeassign_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$TYPEBIN" $JNILIBS -pthread -lm
 run_to "$WORK/typeassign.log" "$TYPEBIN"
@@ -1145,7 +1145,7 @@ if grep -q '^FAIL: ' "$WORK/typeassign.log"; then grep '^FAIL: ' "$WORK/typeassi
 # back out.
 echo "== org.json: JSONObject / JSONArray =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/json_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/json" $JNILIBS -pthread -lm
@@ -1167,7 +1167,7 @@ if grep -q '^FAIL: ' "$WORK/json.log"; then grep '^FAIL: ' "$WORK/json.log"; fi
 # dereferences must be real, and the loader must not leave an exception.
 echo "== JNI DEX loader: a title's own Java, loaded at startup =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnidexloader_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jnidexloader" $JNILIBS -pthread -lm
@@ -1194,7 +1194,7 @@ if command -v python3 >/dev/null 2>&1; then
     python3 "$HERE/mkdex.py" "$WORK/dexvm-ctor.apk" test.CtorThrowActivity
     python3 "$HERE/mkdex.py" "$WORK/dexvm-onthrow.apk" test.OnCreateThrowActivity
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/dexvm_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/dexvmtest" $JNILIBS -pthread -lm
     run_to "$WORK/dexvm.log" env JNISERVICES_ROOT="$WORK/dexvm-roots" "$WORK/dexvmtest" "$WORK/dexvm-test.apk"
@@ -1482,7 +1482,7 @@ if command -v python3 >/dev/null 2>&1; then
     echo "== Java game tier: Choreographer, SurfaceView, Thread and input =="
     python3 "$HERE/mkdex_game.py" "$WORK/dexvm-game.apk"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/java_game_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" \
         "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
         "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
@@ -1537,7 +1537,7 @@ with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_STORED) as z:
     z.writestr("classes.dex", open(sys.argv[1], "rb").read())
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_dex_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javacdex" $JNILIBS -pthread -lm
     run_to "$WORK/javac.log" env JNISERVICES_ROOT="$WORK/javac-roots" \
@@ -1612,7 +1612,7 @@ with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as z
     zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_app_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javacapp" $JNILIBS -pthread -lm
     run_to "$WORK/javac-app.log" env JNISERVICES_ROOT="$WORK/javac-app-roots" \
@@ -1742,7 +1742,7 @@ with zipfile.ZipFile(sys.argv[1]) as zin, zipfile.ZipFile(sys.argv[3], "w") as z
     zout.write(sys.argv[2], "classes.dex", zipfile.ZIP_STORED)
 PY
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/javac_list_test.c" \
-        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+        "$SRC/dexvm.c" "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
         "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$WORK/javaclist" $JNILIBS -pthread -lm
     run_to "$WORK/javac-list.log" env JNISERVICES_ROOT="$WORK/javac-list-roots" \
@@ -1856,7 +1856,7 @@ if grep -q '^FAIL: ' "$WORK/apkzip.log"; then grep '^FAIL: ' "$WORK/apkzip.log";
 # run prints must say zero unknown classes and zero unimplemented members.
 echo "== Penguin Dash: the Java surface its APK asks for =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jniapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
     "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" \
     "$SRC/logshim.c" \
     -o "$WORK/jniapp" $JNILIBS -pthread -lm
@@ -1896,7 +1896,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     JNIGAME_BIN="$WORK/jnigame"
     [ "$PLATFORM" = windows ] && JNIGAME_BIN="$JNIGAME_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/jnigame_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$JNIGAME_BIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/jnigame-root"
@@ -1931,7 +1931,7 @@ if [ -n "$MUSICAPK" ] && [ -f "$MUSICAPK" ]; then
     OGGBIN="$WORK/oggmusic"
     [ "$PLATFORM" = windows ] && OGGBIN="$OGGBIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/oggmusic_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
         -o "$OGGBIN" $JNILIBS -pthread -lm
     rm -rf "$WORK/oggmusic-root"
@@ -1965,7 +1965,7 @@ if [ -n "$GAMEAPK" ] && [ -f "$GAMEAPK" ]; then
     GBAUDIO_BIN="$WORK/gbaudio"
     [ "$PLATFORM" = windows ] && GBAUDIO_BIN="$GBAUDIO_BIN.exe"
     $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gbaudio_test.c" \
-        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
+        "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" \
         "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/openslessim.c" \
         -o "$GBAUDIO_BIN" $JNILIBS -pthread -lm
     mkdir -p "$WORK/gbaudio-root"
@@ -2098,7 +2098,7 @@ echo "== GameMaker input: the live gamerunner loop =="
 GMLIVEBIN="$WORK/gamemaker-live"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/gamemaker_live_test.c" \
     "$SRC/gamerunner.c" "$SRC/gminput.c" "$SRC/virtualmouse.c" "$SRC/inputshim.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/androidshim.c" "$SRC/looper.c" \
     "$SRC/dlport.c" "$SRC/logshim.c" "$SRC/device.c" \
     "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" \
     -o "$GMLIVEBIN" $JNILIBS -pthread -lm
@@ -2111,7 +2111,7 @@ if grep -q '^FAIL: ' "$WORK/gamemaker-live.log"; then grep '^FAIL: ' "$WORK/game
 # ── 1. the runner ─────────────────────────────────────────────────────
 # The runtime's sources (build-tsp.sh compiles the same list for the device).
 RUNTIME_SRCS="$SRC/runner.c $SRC/activity.c $SRC/androidshim.c $SRC/inputshim.c $SRC/looper.c \
-$SRC/jnienv.c $SRC/jnibase.c $SRC/proc_v8.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c $SRC/godotrun.c \
+$SRC/jnienv.c $SRC/jnibase.c $SRC/gmspack.c $SRC/proc_v8.c $SRC/jregex.c $SRC/apkres.c $SRC/webview.c $SRC/videoplay.c $SRC/canvaswindow.c $SRC/jnipack_minecraft.c $SRC/gameactivity.c $SRC/sdlrun.c $SRC/gamerunner.c $SRC/gminput.c $SRC/godotrun.c \
 $SRC/dexvm.c $SRC/apkzip.c \
 $SRC/inflate.c $SRC/apkpng.c $SRC/apkdraw.c $SRC/apkmeta.c $SRC/launchkind.c \
 $SRC/wavmix.c $SRC/oggvorbis.c $SRC/mp3dec.c \
@@ -2345,7 +2345,7 @@ echo "== SDL2 game driver (SDLActivity's Java side, in C) =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden "$HERE/fake_sdl2app.c" \
     -o "$LIBDIR/libfake_sdl2app.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdlapp_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdlapp" $JNILIBS -pthread -lm -ldl
@@ -2378,7 +2378,7 @@ $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -fvisibility=hidden \
     "$HERE/fake_sdl1broken.c" -o "$LIBDIR/libfake_sdl1broken.so"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/sdl1app_test.c" \
-    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" \
+    "$SRC/jnienv.c" "$SRC/jnibase.c" "$SRC/gmspack.c" "$SRC/proc_v8.c" "$SRC/jregex.c" "$SRC/dexvm.c" "$SRC/apkres.c" "$SRC/webview.c" "$SRC/videoplay.c" "$SRC/sdlrun.c" "$SRC/wavmix.c" "$SRC/oggvorbis.c" "$SRC/mp3dec.c" "$SRC/apkzip.c" \
     "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/apkmeta.c" "$SRC/device.c" "$SRC/androidshim.c" "$SRC/inputshim.c" \
     "$SRC/looper.c" "$SRC/dlport.c" "$SRC/logshim.c" \
     -o "$WORK/sdl1app" $JNILIBS -pthread -lm -ldl

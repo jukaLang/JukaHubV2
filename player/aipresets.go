@@ -245,7 +245,7 @@ func aiPromptPresetRow() setRow {
 			}
 			return "Preset: " + p.Name + " · " + aiPresetPreview(p.Text)
 		},
-		Value: func(c *Config) string { return aiActivePreset(c).Name },
+		Value:   func(c *Config) string { return aiActivePreset(c).Name },
 		Options: aiPromptPresetOptions,
 		Current: func(c *Config) int {
 			active := aiActivePreset(c).ID
@@ -284,7 +284,7 @@ func aiPromptEditRow() setRow {
 			p := aiActivePreset(c)
 			id, name, seed := p.ID, p.Name, p.Text
 			osPromptOpen("Instructions · "+name, "What should Juka do for this job?", "Save", seed, 400, func(text string) {
-				aiPresetSetText(appConfig, id, text)
+				aiPresetSetText(c, id, text)
 				setToast("Instructions saved for " + name)
 			})
 		},
@@ -295,7 +295,7 @@ func aiPromptAddRow() setRow {
 	return setRow{
 		ID: "aiPromptAdd", Label: "Add instructions preset", Kind: setKindAction,
 		Detail: setStatic("Save another set of instructions for a different job"),
-		Open: func(*Config) {
+		Open: func(c *Config) {
 			osPromptOpen("New preset", "Name, e.g. Homework", "Next", "", 24, func(name string) {
 				name = strings.TrimSpace(name)
 				if name == "" {
@@ -303,7 +303,7 @@ func aiPromptAddRow() setRow {
 					return
 				}
 				osPromptOpen("Instructions · "+name, "What should Juka do for this job?", "Save", "", 400, func(text string) {
-					if aiPresetAdd(appConfig, name, text) != "" {
+					if aiPresetAdd(c, name, text) != "" {
 						setToast("Preset saved: " + name)
 					}
 				})
@@ -315,14 +315,16 @@ func aiPromptAddRow() setRow {
 func aiPromptDeleteRow() setRow {
 	return setRow{
 		ID: "aiPromptDelete", Label: "Delete preset", Kind: setKindAction,
-		Visible: func(c *Config) bool { return aiActivePreset(c).ID != aiPresetDefaultID && !aiPresetIsBuiltin(aiActivePreset(c).ID) },
-		Detail:  func(c *Config) string { return "Remove the " + aiActivePreset(c).Name + " preset and its instructions" },
+		Visible: func(c *Config) bool {
+			return aiActivePreset(c).ID != aiPresetDefaultID && !aiPresetIsBuiltin(aiActivePreset(c).ID)
+		},
+		Detail: func(c *Config) string { return "Remove the " + aiActivePreset(c).Name + " preset and its instructions" },
 		Open: func(c *Config) {
 			p := aiActivePreset(c)
 			setSheetOpen(&setHub.sheet, "Delete the "+p.Name+" preset?", "Its instructions are removed; Default becomes active",
 				[]setOption{{Value: "keep", Label: "Keep it"}, {Value: "delete", Label: "Delete"}}, "keep",
 				func(choice string) {
-					if choice == "delete" && aiPresetDelete(appConfig, p.ID) {
+					if choice == "delete" && aiPresetDelete(c, p.ID) {
 						setToast("Preset deleted: " + p.Name)
 					}
 				})

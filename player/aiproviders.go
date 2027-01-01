@@ -1460,9 +1460,23 @@ func (s *aiAnthropicStreamReader) Read(p []byte) (int, error) {
 	return s.out.Read(p)
 }
 
+// writeChunk emits one OpenAI-style "data:" delta chunk.
+func (s *aiAnthropicStreamReader) writeChunk(delta map[string]any) {
+	encoded, err := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{"delta": delta}},
+	})
+	if err != nil {
+		return
+	}
+	s.out.WriteString("data: ")
+	s.out.Write(encoded)
+	s.out.WriteString("\n\n")
+}
+
 // absorb handles one line of Claude's stream: its text deltas become OpenAI
-// chunks, a message_stop ends the stream, and an error event is passed on in
-// the shape the reader already words.
+// chunks, a tool_use block becomes tool_call deltas (the same shape an
+// OpenAI-compatible provider streams), a message_stop ends the stream, and an
+// error event is passed on in the shape the reader already words.
 func (s *aiAnthropicStreamReader) absorb(line string) {
 	line = strings.TrimSpace(line)
 	if line == "" || !strings.HasPrefix(line, "data:") {
@@ -1473,10 +1487,17 @@ func (s *aiAnthropicStreamReader) absorb(line string) {
 		return
 	}
 	var event struct {
-		Type  string `json:"type"`
-		Delta struct {
+		Type         string `json:"type"`
+		Index        int    `json:"index"`
+		ContentBlock struct {
 			Type string `json:"type"`
-			Text string `json:"text"`
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"content_block"`
+		Delta struct {
+			Type        string `json:"type"`
+			Text        string `json:"text"`
+			PartialJSON string `json:"partial_json"`
 		} `json:"delta"`
 		Error *struct {
 			Message string `json:"message"`
@@ -1486,19 +1507,30 @@ func (s *aiAnthropicStreamReader) absorb(line string) {
 		return
 	}
 	switch event.Type {
+	case "content_block_start":
+		if event.ContentBlock.Type != "tool_use" || event.ContentBlock.Name == "" {
+			return
+		}
+		s.writeChunk(map[string]any{"tool_calls": []any{map[string]any{
+			"index": event.Index, "id": event.ContentBlock.ID, "type": "function",
+			"function": map[string]any{"name": event.ContentBlock.Name, "arguments": ""},
+		}}})
 	case "content_block_delta":
-		if event.Delta.Text == "" {
-			return
+		switch event.Delta.Type {
+		case "input_json_delta":
+			if event.Delta.PartialJSON == "" {
+				return
+			}
+			s.writeChunk(map[string]any{"tool_calls": []any{map[string]any{
+				"index":    event.Index,
+				"function": map[string]any{"arguments": event.Delta.PartialJSON},
+			}}})
+		default:
+			if event.Delta.Text == "" {
+				return
+			}
+			s.writeChunk(map[string]any{"content": event.Delta.Text})
 		}
-		encoded, err := json.Marshal(map[string]any{
-			"choices": []any{map[string]any{"delta": map[string]any{"content": event.Delta.Text}}},
-		})
-		if err != nil {
-			return
-		}
-		s.out.WriteString("data: ")
-		s.out.Write(encoded)
-		s.out.WriteString("\n\n")
 	case "message_stop":
 		s.out.WriteString("data: [DONE]\n\n")
 		s.end = true

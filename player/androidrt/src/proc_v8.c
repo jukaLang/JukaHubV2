@@ -1092,7 +1092,26 @@ static int v8CallRaw(V8Rt *rt, const char *req, char **out) {
     for (;;) {
         line = NULL;
         cap = 0;
+#if defined(_WIN32)
+        { /* the V8 bridge's pipe reader: a getline for hosts without one */
+            size_t used = 0;
+            int ch;
+            while ((ch = fgetc(rt->from)) != EOF) {
+                char *grown;
+                if (used + 2 > cap) {
+                    grown = (char *)realloc(line, cap = cap ? cap * 2 : 128);
+                    if (!grown) break;
+                    line = grown;
+                }
+                if (ch == '\n') break;
+                line[used++] = (char)ch;
+            }
+            if (line) line[used] = 0;
+            n = line ? (ssize_t)used : -1;
+        }
+#else
         n = getline(&line, &cap, rt->from);
+#endif
         if (n <= 0) {
             free(line);
             pthread_mutex_unlock(&rt->mu);

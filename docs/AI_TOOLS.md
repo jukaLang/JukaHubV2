@@ -147,3 +147,46 @@ Other people's messages stay plain text as typed.
   from the orb. The in-game assistant stays read-only and has no tools.
 - Other screens can ask through `aiAgentAskFromDeck(prompt)`, which opens
   Chat on Juka AI and sends the question.
+
+## Stop, retry and ask again
+
+- While Juka is writing, the round Send button becomes a **Stop** square.
+  Press **A** on it (or click it), or press **B** / **Esc** on the Juka AI
+  tab, to cancel the reply. A plain or vision answer keeps the words that
+  already arrived; a stopped agent run leaves the question marked
+  "Stopped — Retry asks again".
+- A failed or stopped question offers **Retry** in its action bar.
+- Any Juka AI answer offers **Ask again** in its action bar: the answer is
+  dropped and its question is queued again.
+- Agent replies stream their final answer into the typing bubble too; tool
+  calls arrive as streamed deltas and run only once they are whole.
+
+## Provider, model and connection test
+
+- **Settings → General → AI provider** is one menu listing every provider
+  (Groq, OpenAI, Claude, Google Gemini, Qwen, OpenRouter, DeepSeek, Mistral,
+  Perchance); A opens the list. Each provider keeps its own key and model.
+- **AI model** (right under the key) lists the models that provider offers,
+  and stores the choice under that provider.
+- **Test AI connection** sends one tiny message through the chosen provider,
+  key and model chain and reports the result in a toast. The key sheet's
+  **Test connection** does the same beside the key it checks.
+
+## Instructions presets
+
+Settings → **Voice & AI** → **Juka instructions** picks the extra
+instructions Juka adds to its system prompt. **Default**, **Games**,
+**Coding** and **Translation** are built in; **Edit instructions** changes the
+active preset's text, **Add instructions preset** saves a new named one for
+another job, and **Delete preset** removes a custom one. Presets are stored
+in `jukauser.json` under `ai_prompt_presets`, so the active choice survives a
+restart.
+
+## Chat size and cost
+
+The Juka AI tab's status chip shows the conversation's approximate size and
+estimated cost for the answering provider/model (for example
+`~1.2k tokens · ~$0.0004`; four characters to a token, published list prices,
+not a bill). Once the conversation passes about 2000 tokens — where older
+turns start being compacted — a banner warns that the chat is long and offers
+a one-press **New chat** button.

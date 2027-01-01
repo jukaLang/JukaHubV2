@@ -711,7 +711,7 @@ func chatStopAI() bool {
 		return false
 	}
 	PlayBackSound()
-	showToast("Stopped — Retry asks again", ToastInfo())
+	showToast("Stopped", ToastInfo())
 	return true
 }
 
