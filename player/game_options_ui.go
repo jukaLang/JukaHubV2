@@ -287,6 +287,9 @@ func gameOptionsRowHint(row int) string {
 	case gameOptionsRowShowHidden:
 		return "Reveal games hidden from the library"
 	case gameOptionsRowEmulator:
+		if gameOptsUI.opts.AutoEmulator {
+			return "Uses the best emulator for this device · Left/Right switches it"
+		}
 		if gameOptsUI.opts.Emulator == "" && gameOptsUI.systemClearable {
 			// Set for the whole console (the picker's X, emuchoices.go).
 			left := "Left asks again"
@@ -418,6 +421,12 @@ func gameOptionsRowValue(row int, opts gameOptions) string {
 		}
 		return "Only visible"
 	case gameOptionsRowEmulator:
+		if opts.AutoEmulator {
+			if ordered, _ := emuBestOrder(gameOptsUI.game.System, gameOptsUI.emulators); len(ordered) > 0 && strings.TrimSpace(ordered[0].Name) != "" {
+				return "Automatic (best) · " + ordered[0].Name
+			}
+			return "Automatic (best)"
+		}
 		if opts.Emulator == "" && gameOptsUI.systemLauncher != "" {
 			// game-launchers.json pins the console: no question is asked.
 			// Named as the picker names it when it is one of the choices.
@@ -889,7 +898,7 @@ func adjustGameOptions(delta int) {
 			return
 		}
 	case gameOptionsRowEmulator:
-		if delta < 0 && gameOptsUI.opts.Emulator == "" && gameOptsUI.systemClearable {
+		if delta < 0 && !gameOptsUI.opts.AutoEmulator && gameOptsUI.opts.Emulator == "" && gameOptsUI.systemClearable {
 			// Left of the console's own choice (the picker's X) takes it back:
 			// the console's games ask again (emuchoices.go).
 			system := gameOptsUI.game.System
@@ -908,13 +917,12 @@ func adjustGameOptions(delta int) {
 			PlayNavSound()
 			return
 		}
-		next := cycleGameEmulator(gameOptsUI.opts.Emulator, gameOptsUI.emulators, delta)
-		if next == gameOptsUI.opts.Emulator {
+		next, changed := cycleGameEmulatorMode(gameOptsUI.opts, gameOptsUI.emulators, delta, false)
+		if !changed {
 			return
 		}
-		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
-			o.Emulator = next
-			return o
+		gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(gameOptions) gameOptions {
+			return next
 		})
 	case gameOptionsRowCeiling:
 		next := cycleGameCeiling(gameOptsUI.opts.MaxFreqKHz, delta)
@@ -1083,18 +1091,14 @@ func activateGameOptionsRow() {
 	case gameOptionsRowCeiling, gameOptionsRowCPUProfile, gameOptionsRowBrightness, gameOptionsRowColorTemp, gameOptionsRowRumble, gameOptionsRowVideo, gameOptionsRowDisc, gameOptionsRowStayAwake, gameOptionsRowAutoLoad, gameOptionsRowHideRecents:
 		adjustGameOptions(1)
 	case gameOptionsRowEmulator:
-		// A walks the list and wraps back to "Ask each time" at its end, so
+		// A walks the list and wraps back to Automatic (best) at its end, so
 		// one button reaches every choice.
-		if gameOptsUI.opts.Emulator != "" &&
-			cycleGameEmulator(gameOptsUI.opts.Emulator, gameOptsUI.emulators, 1) == gameOptsUI.opts.Emulator {
-			gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(o gameOptions) gameOptions {
-				o.Emulator = ""
-				return o
+		if next, changed := cycleGameEmulatorMode(gameOptsUI.opts, gameOptsUI.emulators, 1, true); changed {
+			gameOptsUI.opts = updateGameOptions(gameOptsUI.game.Path, func(gameOptions) gameOptions {
+				return next
 			})
 			PlayNavSound()
-			return
 		}
-		adjustGameOptions(1)
 	case gameOptionsRowArgs:
 		vkOpenGameArgs()
 	case gameOptionsRowNotes:
@@ -1518,7 +1522,7 @@ func renderGameOptionsPanel(renderer *sdl.Renderer, config *Config) {
 			(idx == gameOptionsRowColorTemp && gameDisplayProfileFor(gameOptsUI.game.Path).ColorTemp != 0) ||
 			(idx == gameOptionsRowRumble && gameOptsUI.opts.Rumble != "") ||
 			(idx == gameOptionsRowVideo && gameOptsUI.opts.VideoFilter != "") ||
-			(idx == gameOptionsRowEmulator && gameOptsUI.opts.Emulator != "") {
+			(idx == gameOptionsRowEmulator && (gameOptsUI.opts.Emulator != "" || gameOptsUI.opts.AutoEmulator)) {
 			valueColor = focusColor
 		}
 		if idx == gameOptionsRowArgs && strings.TrimSpace(gameOptsUI.opts.Args) != "" {

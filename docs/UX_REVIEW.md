@@ -57,7 +57,7 @@ friction or inconsistency a user notices; P3 is polish.
 | H9 | P1 | A permanent "Exit" pill sat in the footer among the controller hints: a destructive action dressed as a hint, one Down press from the bottom row. | `drawFooter`, focus graph | **Revised 2026-11-09:** the footer's power button is back at the left end and opens an "Exit JukaHub?" confirmation card with Exit focused. Select + Start and Start menu → X remain alternate quit paths (`home_power.go`). | Revised |
 | H10 | P2 | Ten equal-weight destinations; system plumbing (Packages, Apps, Tools, Settings) competes with content. | `rebuildItems` | Games promoted (H6). A content row + system dock composition is worth prototyping. | Prototype — **Content dock** arrangement (Home layout) |
 | H11 | P2 | In the "Hero grid" arrangement the D-pad followed the dashboard graph, so Down from Media went to a card on its right. | `HomeFocusController.neighbor` | Inside the body the grid arrangement steps by geometry (`homeGridStep`); leaving upwards still uses the graph. | Implemented |
-| H12 | P3 | Icon stroke weights differ (the Packages box is drawn as a solid 3D shape next to outline glyphs). | `icondraw.go` | A stroke-weight pass over the glyph set at 32 px, checked on the panel. | Follow-up task — *needs device* |
+| H12 | P3 | Icon stroke weights differ (the Packages box is drawn as a solid 3D shape next to outline glyphs). | `icondraw.go` | A stroke-weight pass over the glyph set at 32 px, checked on the panel. | Implemented |
 | H13 | P3 | The Wi-Fi glyph in the status cluster reads faint next to the clock in the rendered frame. | header status cluster | Check that a connected meter draws at full contrast and only "no signal" is dim. | Implemented |
 
 ## Shared components (fix once, every scene benefits)
@@ -68,8 +68,8 @@ friction or inconsistency a user notices; P3 is polish.
 | C2 | P2 | Empty states printed title and explanation at the same 24 px (two titles), and the explanation was one unclipped line that ran out of narrow panels. | `uiStateBlock` | The explanation is an 18 px caption wrapped to two lines inside 24 px side padding; the title is ellipsized. ~50 call sites use this block. | Implemented |
 | C3 | P2 | Header chips, the update pill and the game-library rows used 2 px rings while tiles used 3 px. | `renderStatusBar`, `drawUpdatePill`, game library rows | Every ring is `glassFocusRingWidth` (3 px). | Implemented |
 | C4 | P2 | Type-scale drift: screens pick literal pixel sizes instead of roles — the media hub alone uses 13, 14, 15, 16, 17, 18 and 19 px. Hierarchy differs from screen to screen. | `getFontSized(config, "small", N)` across `media_hub_render.go`, `pkgui.go`, `tbxui.go`, `wifiscreen.go`… | Map every literal to a five-step role scale (Caption 14, Label 16, Body 18, Heading 22, Title 28) via `FontForRole`. | Follow-up task |
-| C5 | P3 | Engineering copy: "(s)" plurals in hundreds of strings, "N/A" in ~25 readouts. | grep `(s)`, `"N/A"` | `pluralizeCount`; "Unknown" or hide the row. | Partly (Games library) |
-| C6 | P2 | The bar's title is the brand on every screen, and many screens repeat their name in a page header right under it, so the bar says "JukaHub - Settings" over a header that says "Settings". | `drawHeaderBrand`, `UIPageHeader` users | One page-title pattern: either the bar carries the screen name prominently, or the page header does and the bar shows only the brand. | Follow-up task — *needs device* |
+| C5 | P3 | Engineering copy: "(s)" plurals in hundreds of strings, "N/A" in ~25 readouts. | grep `(s)`, `"N/A"` | `pluralizeCount`; "Unknown" or hide the row. | Implemented |
+| C6 | P2 | The bar's title is the brand on every screen, and many screens repeat their name in a page header right under it, so the bar says "JukaHub - Settings" over a header that says "Settings". | `drawHeaderBrand`, `UIPageHeader` users | One page-title pattern: either the bar carries the screen name prominently, or the page header does and the bar shows only the brand. | Implemented |
 
 ## Start menu
 
@@ -97,8 +97,8 @@ friction or inconsistency a user notices; P3 is polish.
 ## Other scenes — read in code, not changed this pass
 
 - **Tools hub, Settings hub, Downloads, Files:** already on the shared page header, tile
-  and list-row components, so they inherit C1–C3. Their remaining issues are C4 (type
-  drift) and C6 (double titles).
+  and list-row components, so they inherit C1–C3. Their remaining issue is C4 (type
+  drift).
 - **Media hub, Music, Tube:** the richest screens and the worst type drift (C4). The
   queue and resume work is solid; the 13 px badge text is lifted by the floor.
 - **Splash and teardown:** the glass card is honest (each row is a real step) and short
@@ -106,8 +106,6 @@ friction or inconsistency a user notices; P3 is polish.
 
 ## What the next design pass should do
 
-The follow-up tasks with acceptance criteria are carried into
-`player/MODERNIZATION.md`: the role-based type scale (C4), one page-title pattern (C6),
-the remaining "(s)"/"N/A" copy (C5), the icon stroke pass (H12), the status-glyph
-contrast (H13), a content-row + system-dock Home prototype (H10), and an on-device
-review of everything marked *needs device*.
+The remaining follow-up tasks are the role-based type scale (C4), a
+content-row + system-dock Home prototype (H10), and an on-device review of
+everything marked *needs device*.

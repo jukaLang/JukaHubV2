@@ -870,6 +870,7 @@ func gameLabApply(game libraryGame, side string) {
 		return
 	}
 	updateGameOptions(game.Path, func(o gameOptions) gameOptions {
+		o.AutoEmulator = false
 		o.Emulator = s.Launcher
 		o.LastEmulator = s.Launcher
 		o.CPUProfile = s.Profile

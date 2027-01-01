@@ -169,11 +169,19 @@ tag_target() {
     esac
 }
 
+# plural <count> <one> <many>: print the count with the matching noun.
+plural() {
+    case "$1" in
+        1) printf '1 %s' "$2" ;;
+        *) printf '%s %s' "$1" "$3" ;;
+    esac
+}
+
 # cmd_check prints the toast on line 1 and the details on the rest.
 cmd_check() {
     nmiss=$(printf '%s' "$MISSING" | grep -c .)
     nunm=$(printf '%s' "$UNMATCHED" | grep -c .)
-    toast="art-matcher: $NBOX boxart file(s), $NTAG with tags, $nmiss missing cover(s), $nunm unmatched boxart(es)"
+    toast="art-matcher: $(plural "$NBOX" "boxart file" "boxart files"), $(plural "$NTAG" "with tag" "with tags"), $(plural "$nmiss" "missing cover" "missing covers"), $nunm unmatched boxart"
     if [ "$nmiss" -gt 0 ]; then
         misslist=$(printf '%s' "$MISSING" | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/, /g')
         toast="$toast (missing: $misslist)"
@@ -222,7 +230,7 @@ cmd_clean() {
     done <<EOF
 $TAGFILES
 EOF
-    echo "art-matcher: $renamed file(s) renamed"
+    echo "art-matcher: $(plural "$renamed" "file" "files") renamed"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         target=$(tag_target "$f")

@@ -236,7 +236,7 @@ func jukaosSessionEntry() {
 		_ = os.Setenv("LD_LIBRARY_PATH", list)
 	}
 	jukaosWriteSessionInfo(info)
-	jukaosSay("OS session: %d layer(s), %d bind(s), %d skipped", len(info.Layers), info.Binds, len(info.Skipped))
+	jukaosSay("OS session: %s, %s, %d skipped", pluralizeCount(len(info.Layers), "layer", "layers"), pluralizeCount(info.Binds, "bind", "binds"), len(info.Skipped))
 	if !needExec {
 		if homeNS != nil {
 			homeNS.Close()

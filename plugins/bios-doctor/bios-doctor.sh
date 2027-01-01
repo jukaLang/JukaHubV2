@@ -89,9 +89,17 @@ collect_check() {
     done
 }
 
+# plural <count> <one> <many>: print the count with the matching noun.
+plural() {
+    case "$1" in
+        1) printf '1 %s' "$2" ;;
+        *) printf '%s %s' "$1" "$3" ;;
+    esac
+}
+
 cmd_check() {
     collect_check
-    echo "BIOS doctor: $NFILES files, $NWRONG wrong-case, $NUNREADABLE unreadable, $NMISSDIRS missing folder(s)"
+    echo "BIOS doctor: $(plural "$NFILES" "file" "files"), $NWRONG wrong-case, $NUNREADABLE unreadable, $(plural "$NMISSDIRS" "missing folder" "missing folders")"
     printf '%s' "$DETAILS"
 }
 
@@ -116,7 +124,7 @@ collect_fix() {
 
 cmd_fix() {
     collect_fix
-    echo "BIOS doctor: $NRENAME file(s) to rename"
+    echo "BIOS doctor: $(plural "$NRENAME" "file" "files") to rename"
     for dir in $TARGETS; do
         [ -d "$dir" ] || continue
         for f in "$dir"/*; do

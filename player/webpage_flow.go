@@ -1478,9 +1478,20 @@ func (l *webLayouter) clipRowItemWidth(item webFlexItem, maxW int32) int32 {
 		return 0
 	}
 	boxID := 0
-	for _, b := range item.blocks {
-		if b.OwnsBox && b.BoxOwner != 0 {
-			boxID = b.BoxOwner
+	if b0 := item.blocks[0]; b0.FlexGroup != 0 && b0.FlexItem != 0 {
+		// The item's own wrapper box sits at its depth in the box chain. The
+		// deepest owned box would be the first label's text span, whose
+		// width is one item instead of the whole marquee group.
+		if d, ok := l.doc.FlexItemBoxDepth[b0.FlexGroup][b0.FlexItem]; ok && d > 0 && d <= len(b0.Boxes) {
+			boxID = b0.Boxes[d-1]
+		}
+	}
+	if boxID == 0 {
+		for _, b := range item.blocks {
+			if b.OwnsBox && b.BoxOwner != 0 {
+				boxID = b.BoxOwner
+				break
+			}
 		}
 	}
 	if boxID == 0 {
@@ -1529,8 +1540,11 @@ func (l *webLayouter) clipRowItemWidth(item webFlexItem, maxW int32) int32 {
 	}
 	// Room for the gaps between inline items and their icon or dot.
 	total += int32(48 * scale)
-	if maxW > 0 && total > maxW {
-		total = maxW
+	// A marquee group is wider than the viewport by design. Keep a margin
+	// past one measure so the next copy starts off screen and does not paint
+	// over the visible one, without sizing a layer to the full four copies.
+	if maxW > 0 && total > maxW*3/2 {
+		total = maxW * 3 / 2
 	}
 	return total
 }
