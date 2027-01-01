@@ -460,7 +460,7 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	party := toolsHubTile{
 		id: "party", section: "Together", sectionIcon: "users",
 		label: "Watch Party", icon: "party", need: toolsHubNeedLAN, wide: true,
-		value: "Watch the same stream together on this Wi-Fi, with a shared queue",
+		value: "Watch the same stream together on Wi-Fi or online, with a shared queue",
 	}
 	if partyActive() {
 		party.tone = toolsHubToneGood
@@ -478,6 +478,21 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 	// Local play sits beside it: players joining with their own pads, and
 	// pass and play (hotseat_ui.go).
 	tiles = append(tiles, hotseatToolsTile())
+	// Multiplayer room: online rooms that pick Netplay or shared controllers
+	// for the game and emulator (multiplayer_ui.go).
+	multi := toolsHubTile{
+		id: "multiplayer", section: "Together", sectionIcon: "users",
+		label: "Multiplayer room", icon: "gamepad",
+		value: "Host a game online; friends join with their own controller",
+	}
+	if multiplayerActive() {
+		multi.tone = toolsHubToneGood
+		multi.value = "In a multiplayer room"
+		if invite := multiplayerInviteText(); invite != "" {
+			multi.value = "In a room · invite " + invite
+		}
+	}
+	tiles = append(tiles, multi)
 	// Your other JukaHubs: who is playing what on this Wi-Fi, and saves kept
 	// the same across devices (peer.go, nearby.go, ssync.go).
 	tiles = append(tiles, nearbyHubTile(), ssyncHubTile())
@@ -811,6 +826,8 @@ func toolsHubActivate(config *Config, idx int) {
 		pmodeOpenScreen(config)
 	case "localplay":
 		hotseatOpen(config)
+	case "multiplayer":
+		multiplayerOpenScreen(config)
 	case "nearby":
 		nearbyOpenScreen(config)
 	case "ssync":

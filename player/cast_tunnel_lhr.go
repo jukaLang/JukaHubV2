@@ -111,6 +111,12 @@ func castLHRKnownHosts() string {
 // address once the address answers. It claims the link for the attempt's
 // generation and registers the ssh program.
 func castLHROpen(port, gen int) (string, error) {
+	return castLHROpenHooks(port, gen, publicLinkHooks{ready: castTunnelReady})
+}
+
+// castLHROpenHooks opens the ssh relay for whichever feature owns the hooks
+// (Screen Share by default).
+func castLHROpenHooks(port, gen int, h publicLinkHooks) (string, error) {
 	ssh := castSSHCLI()
 	if ssh == "" {
 		return "", errors.New("no ssh program here")
@@ -155,11 +161,11 @@ func castLHROpen(port, gen int) (string, error) {
 	case u := <-found:
 		// The relay prints the address before the route is live, so the link
 		// is only handed out once it answers the companion page.
-		if err := castTunnelReady(u, castTunnelReadyWait); err != nil {
+		if err := h.readyLink(u, castTunnelReadyWait); err != nil {
 			cancel()
 			return "", errors.New("the relay printed " + u + " but the address does not answer: " + err.Error())
 		}
-		if !castInternetClaimOn(gen, "localhostrun", u, port) {
+		if !h.claimLink(gen, "localhostrun", u, port) {
 			// A newer switch owns the link now: this relay closes instead of
 			// running on beside it.
 			cancel()
@@ -169,7 +175,7 @@ func castLHROpen(port, gen int) (string, error) {
 		if cmd.Process != nil {
 			pid = cmd.Process.Pid
 		}
-		castTunnelProcReplace(cancel, u, pid, gen)
+		h.replaceLink(cancel, u, pid, gen)
 		return u, nil
 	case err := <-waited:
 		cancel()

@@ -1,6 +1,7 @@
 package main
 
-// partynet.go — LAN transport and playback synchronisation for Watch Party.
+// partynet.go — LAN and online transport and playback synchronisation for
+// Watch Party.
 //
 // The host runs a small HTTP server; every device (including the host) talks to
 // it the same way. State lives in partyRoom, so a client cannot drift into its
@@ -8,7 +9,9 @@ package main
 // the watch-time delta the client measured locally.
 //
 // The listener is plain HTTP on the LAN, guarded by the five-character room
-// code plus a random member ID. It is not meant to be exposed to the internet.
+// code plus a random member ID. An online host publishes that same listener
+// through a public HTTPS tunnel (partyonline.go), so the room request goes
+// over TLS to a recognised tunnel hostname; every other public host is refused.
 
 import (
 	"bytes"
@@ -31,10 +34,12 @@ import (
 const partyMaxBody = 16 << 10
 
 // partyRequestURLRE is deliberately narrow: the party transport only ever
-// speaks http to a host and an /api/party/ endpoint. Keeping the shape here
-// makes a malformed invite fail before it can reach the HTTP client.
-var partyRequestURLRE = lazyRegexp(`^http://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/party/[A-Za-z0-9._~/?=&%+-]*$`)
+// speaks http to a LAN host or https to a recognised public tunnel, under an
+// /api/party/ endpoint. Keeping the shape here makes a malformed invite fail
+// before it can reach the HTTP client.
+var partyRequestURLRE = lazyRegexp(`^https?://(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|\[[0-9A-Fa-f:.]*(?:%25[A-Za-z0-9._-]+)?\])(?::[0-9]{1,5})?/api/party/[A-Za-z0-9._~/?=&%+-]*$`)
 var partyHostnameRE = lazyRegexp(`^[a-z0-9][a-z0-9.-]{0,252}$`)
+var partyPublicLabelRE = lazyRegexp(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 
 // partyMetadataIPs are the cloud metadata services, which are deliberately
 // not treated as LAN even when they use a link-local or private address.
@@ -63,6 +68,48 @@ func partyMetadataIP(ip net.IP) bool {
 	return false
 }
 
+// partyLocalNets lists the subnets this device is directly on. A seam for tests.
+var partyLocalNets = func() []*net.IPNet {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []*net.IPNet
+	for _, iface := range ifaces {
+		// A VPN or mobile link is not the room the players share.
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			if ipnet, ok := addr.(*net.IPNet); ok {
+				out = append(out, ipnet)
+			}
+		}
+	}
+	return out
+}
+
+// partyOnLink reports whether ip is on one of this device's own subnets. Some
+// networks (campuses, some routers) give Wi-Fi clients public addresses, and a
+// friend on the same Wi-Fi is local whatever the numbers are. Subnets wider
+// than an IPv4 /16 are not taken as one room.
+func partyOnLink(ip net.IP) bool {
+	for _, n := range partyLocalNets() {
+		ones, bits := n.Mask.Size()
+		if bits == 32 && ones < 16 || bits == 128 && ones < 64 {
+			continue
+		}
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func partyHostAllowed(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
@@ -74,7 +121,7 @@ func partyHostAllowed(host string) bool {
 		if partyMetadataIP(ip) {
 			return false
 		}
-		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+		return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || partyOnLink(ip)
 	}
 	if !partyHostnameRE.MatchString(host) {
 		return false
@@ -82,16 +129,78 @@ func partyHostAllowed(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".lan") || !strings.Contains(host, ".")
 }
 
+// partyPublicTunnelSuffixes are the free tunnel domains JukaHub itself opens
+// through partyonline.go. An online invite is only ever accepted on one of
+// these over HTTPS, so a pasted chat link cannot turn the handheld into an
+// arbitrary HTTP client.
+var partyPublicTunnelSuffixes = []string{
+	".lhr.life",          // localhost.run, including JukaHub's built-in SSH relay
+	".trycloudflare.com", // Cloudflare Quick Tunnel
+}
+
+// partyPublicHostAllowed reports whether host is one of the tunnel names an
+// online Watch Party can live on. Pure.
+func partyPublicHostAllowed(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	for _, suffix := range partyPublicTunnelSuffixes {
+		if !strings.HasSuffix(host, suffix) {
+			continue
+		}
+		labels := strings.Split(strings.TrimSuffix(host, suffix), ".")
+		if len(labels) == 0 || len(labels) > 4 {
+			return false
+		}
+		for _, label := range labels {
+			if !partyPublicLabelRE.MatchString(label) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// partyInviteIsOnline reports whether an invite host points at a public tunnel
+// rather than a LAN address. Pure.
+func partyInviteIsOnline(raw string) bool {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return false
+	}
+	host := fields[0]
+	if u, err := url.Parse(host); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	return partyPublicHostAllowed(host)
+}
+
+// partyEndpointAllowed checks a party URL's scheme and host: plain HTTP is for
+// the LAN, HTTPS is only for the tunnel domains JukaHub can publish on.
+func partyEndpointAllowed(scheme, host string) bool {
+	switch strings.ToLower(strings.TrimSpace(scheme)) {
+	case "http":
+		return partyHostAllowed(host)
+	case "https":
+		return partyPublicHostAllowed(host)
+	}
+	return false
+}
+
 func partySafeRequestURL(raw string) (string, error) {
 	if !partyRequestURLRE.MatchString(raw) {
-		return "", errors.New("the party address is not a safe local HTTP endpoint")
+		return "", errors.New("the party address is not a safe endpoint")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.User != nil || !partyHostAllowed(u.Hostname()) {
-		return "", errors.New("the party address is not a safe local HTTP endpoint")
+	if err != nil || u.User != nil || u.Fragment != "" || !partyEndpointAllowed(u.Scheme, u.Hostname()) {
+		return "", errors.New("the party address is not a safe endpoint")
+	}
+	// A public tunnel is reached on port 443 through TLS; allowing another
+	// port on the tunnel edge would only invite SSRF on arbitrary services.
+	if u.Scheme == "https" && u.Port() != "" && u.Port() != "443" {
+		return "", errors.New("the party address is not a safe endpoint")
 	}
 	if strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") {
-		return "", errors.New("the party address is not a safe local HTTP endpoint")
+		return "", errors.New("the party address is not a safe endpoint")
 	}
 	return raw, nil
 }
@@ -270,10 +379,16 @@ func (s *partyServer) handleLanding(w http.ResponseWriter, r *http.Request) {
 		body.WriteString("<p>Room <b>" + html.EscapeString(room) + "</b> hosted by <b>" +
 			html.EscapeString(partyHostName(snap)) + "</b>.</p>")
 		body.WriteString("<p class=\"code\">" + html.EscapeString(snap.Code) + "</p>")
-		body.WriteString("<p>On a JukaHub handheld on this Wi-Fi, open <b>Tools → Watch Party</b>: the room is listed under " +
+		body.WriteString("<p>On another JukaHub, open <b>Tools → Watch Party</b>: on the same Wi-Fi the room is listed under " +
 			"<b>Nearby rooms</b>, or choose <b>Join with a code</b> and enter the code above.</p>")
 		if snap.HostAddr != "" {
-			body.WriteString("<p>Host address: " + html.EscapeString(snap.HostAddr) + "</p>")
+			invite := snap.HostAddr + " " + snap.Code
+			if strings.HasPrefix(strings.ToLower(snap.HostAddr), "https://") {
+				body.WriteString("<p>Online invite (paste it in JukaHub or another Watch Party): <b>" +
+					html.EscapeString(invite) + "</b></p>")
+			} else {
+				body.WriteString("<p>Host address: " + html.EscapeString(invite) + "</p>")
+			}
 		}
 	} else {
 		body.WriteString("<p>A JukaHub Watch Party is running on this device. Ask the host for the room code.</p>")
@@ -469,34 +584,60 @@ var partyHTTPFactory = newPartyHTTP
 
 func newPartyClient(baseURL, code, memberID string) *partyClient {
 	ctx, cancel := context.WithCancel(context.Background())
+	httpClient := partyHTTPFactory()
+	if partyInviteIsOnline(baseURL) {
+		// A public relay adds latency that a LAN poll never sees.
+		httpClient.Timeout = 10 * time.Second
+	}
 	return &partyClient{
 		baseURL:  strings.TrimRight(baseURL, "/"),
 		code:     strings.ToUpper(strings.TrimSpace(code)),
 		memberID: memberID,
-		http:     partyHTTPFactory(),
+		http:     httpClient,
 		ctx:      ctx,
 		cancel:   cancel,
 	}
 }
 
-// partyNormalizeBase accepts "1.2.3.4", "1.2.3.4:8318" or a full http URL and
-// returns a URL the client can use.
+// partyNormalizeBase accepts "1.2.3.4", "1.2.3.4:8318", a full http URL, or a
+// public tunnel address ("https://abcd.app.lhr.life" or "abcd.app.lhr.life")
+// and returns a URL the client can use. A public tunnel has no port of its own:
+// the relay forwards port 443 to the host's listener.
 func partyNormalizeBase(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", errors.New("enter the host address")
 	}
 	if !strings.Contains(raw, "://") {
-		raw = "http://" + raw
+		if partyPublicHostAllowed(raw) {
+			raw = "https://" + raw
+		} else {
+			raw = "http://" + raw
+		}
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil {
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return "", errors.New("that does not look like an address")
 	}
-	if u.Scheme != "http" {
-		return "", errors.New("the party address must be http")
+	if strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") {
+		return "", errors.New("the party address must not contain a path traversal")
 	}
-	host := u.Hostname()
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if u.Scheme == "https" || partyPublicHostAllowed(host) {
+		if !partyPublicHostAllowed(host) {
+			return "", errors.New("the party host must be a local, LAN or JukaHub tunnel address")
+		}
+		if u.Path != "" && u.Path != "/" {
+			return "", errors.New("the online party address must not have a path")
+		}
+		if port := u.Port(); port != "" && port != "443" {
+			return "", errors.New("bad port in the online party address")
+		}
+		return (&url.URL{Scheme: "https", Host: host}).String(), nil
+	}
+	if u.Scheme != "http" {
+		return "", errors.New("the party address must be http or https")
+	}
 	if !partyHostAllowed(host) {
 		return "", errors.New("the party host must be a local or LAN address")
 	}
@@ -506,9 +647,6 @@ func partyNormalizeBase(raw string) (string, error) {
 	}
 	if p, err := strconv.Atoi(port); err != nil || p <= 0 || p > 65535 {
 		return "", errors.New("bad port in the address")
-	}
-	if strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") {
-		return "", errors.New("the party address must not contain a path traversal")
 	}
 	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port)}).String(), nil
 }
@@ -547,12 +685,8 @@ func (c *partyClient) post(path string, payload interface{}) (partySnapshot, err
 		return partySnapshot{}, err
 	}
 	target := c.baseURL + path
-	if !partyRequestURLRE.MatchString(target) {
-		return partySnapshot{}, errors.New("the party address is not a safe local HTTP endpoint")
-	}
-	u, err := url.Parse(target)
-	if err != nil || !partyHostAllowed(u.Hostname()) {
-		return partySnapshot{}, errors.New("the party address is not a safe local HTTP endpoint")
+	if _, err := partySafeRequestURL(target); err != nil {
+		return partySnapshot{}, err
 	}
 	req, err := partyNewRequest(c.ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
@@ -635,13 +769,8 @@ func (c *partyClient) Poll(watch float64) bool {
 		q.Set("w", strconv.FormatFloat(watch, 'f', 2, 64))
 	}
 	target := base + "/api/party/state?" + q.Encode()
-	if !partyRequestURLRE.MatchString(target) {
-		c.fail(errors.New("the party address is not a safe local HTTP endpoint"))
-		return true
-	}
-	u, parseErr := url.Parse(target)
-	if parseErr != nil || !partyHostAllowed(u.Hostname()) {
-		c.fail(errors.New("the party address is not a safe local HTTP endpoint"))
+	if _, err := partySafeRequestURL(target); err != nil {
+		c.fail(err)
 		return true
 	}
 	req, err := partyNewRequest(c.ctx, http.MethodGet, target, nil)
@@ -839,12 +968,8 @@ func partyJoin(invite, name string) error {
 	client := newPartyClient(baseURL, code, "")
 	body, _ := json.Marshal(map[string]string{"code": code, "name": name})
 	target := baseURL + "/api/party/join"
-	if !partyRequestURLRE.MatchString(target) {
-		return errors.New("the party address is not a safe local HTTP endpoint")
-	}
-	u, parseErr := url.Parse(target)
-	if parseErr != nil || !partyHostAllowed(u.Hostname()) {
-		return errors.New("the party address is not a safe local HTTP endpoint")
+	if _, err := partySafeRequestURL(target); err != nil {
+		return err
 	}
 	req, err := partyNewRequest(client.ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
@@ -893,8 +1018,10 @@ func partyJoin(invite, name string) error {
 	return nil
 }
 
-// partyLeaveSession leaves the room and stops a host listener.
+// partyLeaveSession leaves the room and stops a host listener and its online
+// tunnel, if one is up.
 func partyLeaveSession() {
+	partyOnlineStop()
 	partySession.mu.Lock()
 	client := partySession.client
 	srv := partySession.server
@@ -1373,7 +1500,12 @@ func partyInviteURL(snap partySnapshot) string {
 	if addr == "" || snap.Code == "" {
 		return ""
 	}
-	return "http://" + addr + "/party?code=" + url.QueryEscape(snap.Code)
+	scheme := "http"
+	if strings.HasPrefix(strings.ToLower(addr), "https://") {
+		addr = addr[len("https://"):]
+		scheme = "https"
+	}
+	return scheme + "://" + strings.TrimRight(addr, "/") + "/party?code=" + url.QueryEscape(snap.Code)
 }
 
 // partyHostUnreachableFor is how long the polls have failed in a row; zero

@@ -4743,6 +4743,9 @@ func main() {
 			// Watch Party polling and remote playhead correction. It never blocks:
 			// the HTTP request runs on its own goroutine.
 			partyTick(config)
+			// Multiplayer room polling and controller forwarding. Like Watch
+			// Party, every request runs off the render thread.
+			multiplayerTick()
 			// Chat: load the history, notice the scene opening and closing, start
 			// the sender for queued messages, persist what arrived (chatstate.go).
 			chatTick(config)

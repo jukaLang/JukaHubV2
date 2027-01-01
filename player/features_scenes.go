@@ -184,8 +184,7 @@ func ensureNetplayLobbyScene(config *Config) {
 		trigger string
 	}{
 		{"Refresh rooms", "netplay_refresh"},
-		{"Host / join", "netplay_create_room"},
-		{"Open lobby", "netplay_join_room"},
+		{"Host or join", "netplay_create_room"},
 		{"Reconnect", "netplay_reconnect"},
 	})...)
 	btnY += 110
@@ -247,6 +246,14 @@ func ensureAccessibilityPackScene(config *Config) {
 	upsertScene(config, "AccessibilityPack", elems)
 }
 
+// featureShortName keeps a profile's name short enough for a button.
+func featureShortName(name string) string {
+	if r := []rune(name); len(r) > 9 {
+		return string(r[:8]) + "…"
+	}
+	return name
+}
+
 func ensureParentalScene(config *Config) {
 	active := parentalActiveProfile
 	if active == "" {
@@ -263,17 +270,33 @@ func ensureParentalScene(config *Config) {
 		y += 40
 	}
 	btnY := featureGridY
-	elems = append(elems, featureButtons(btnY, []struct {
+	actions := []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "parental_refresh"},
 		{"Add profile", "parental_add_profile"},
-		{"Activate first", "parental_activate_first"},
-		{"Deactivate", "parental_deactivate"},
-		{"Remove first", "parental_remove_first"},
-		{"Verify first PIN", "parental_verify_first"},
-	})...)
+	}
+	// The profile actions work on the first profile: name it, and offer
+	// them only once there is one.
+	if len(parentalProfiles) > 0 {
+		name := featureShortName(parentalProfiles[0].Name)
+		actions = append(actions, []struct {
+			text    string
+			trigger string
+		}{
+			{"Activate " + name, "parental_activate_first"},
+			{"Remove " + name, "parental_remove_first"},
+			{"Check PIN", "parental_verify_first"},
+		}...)
+	}
+	if parentalActiveProfile != "" {
+		actions = append(actions, struct {
+			text    string
+			trigger string
+		}{"Deactivate", "parental_deactivate"})
+	}
+	elems = append(elems, featureButtons(btnY, actions)...)
 	btnY += 160
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "ParentalProfiles", elems)
@@ -291,16 +314,25 @@ func ensurePerfProfileScene(config *Config) {
 		y += 40
 	}
 	btnY := featureGridY
-	elems = append(elems, featureButtons(btnY, []struct {
+	actions := []struct {
 		text    string
 		trigger string
 	}{
 		{"Refresh", "perf_profile_refresh"},
 		{"Profile last game", "perf_profile_capture_last"},
 		{"Battery profile", "perf_profile_capture_battery"},
-		{"Cycle resolution", "perf_profile_cycle_resolution"},
-		{"Apply first", "perf_profile_apply_first"},
-	})...)
+	}
+	// Both of these change an existing profile.
+	if len(perfProfiles) > 0 {
+		actions = append(actions, []struct {
+			text    string
+			trigger string
+		}{
+			{"Cycle resolution", "perf_profile_cycle_resolution"},
+			{"Apply first profile", "perf_profile_apply_first"},
+		}...)
+	}
+	elems = append(elems, featureButtons(btnY, actions)...)
 	btnY += 160
 	elems = append(elems, Element{Type: "button", Text: "Back", X: 40, Y: btnY, Width: "120", Height: "40", Trigger: "change_scene:FeaturesHub", TriggerTarget: featuresHubSceneName, Color: "$labelColor", BgColor: "$buttonColor"})
 	upsertScene(config, "PerfProfiles", elems)
