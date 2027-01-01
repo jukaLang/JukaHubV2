@@ -86,6 +86,11 @@ type themeFile struct {
 	// its palette (themefont.go, themechrome.go). Both optional.
 	Font  string `json:"font,omitempty"`
 	Style string `json:"style,omitempty"`
+	// GlassFill and GlassEdge override the surface recipe's fill and edge
+	// strength for this theme alone, in percent (0..300; 100 is the shipped
+	// glass). Optional; absent keeps the style's own values (theme_glass.go).
+	GlassFill *float64 `json:"glassFill,omitempty"`
+	GlassEdge *float64 `json:"glassEdge,omitempty"`
 }
 
 // toPreset validates every colour and converts the file into a ThemePreset.
@@ -130,6 +135,12 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 	if !themeChromeValid(style) {
 		return ThemePreset{}, fmt.Errorf("style: %q is not a known surface style", f.Style)
 	}
+	if f.GlassFill != nil && !themeGlassValid(*f.GlassFill) {
+		return ThemePreset{}, fmt.Errorf("glassFill: %v is not 0..300 percent", *f.GlassFill)
+	}
+	if f.GlassEdge != nil && !themeGlassValid(*f.GlassEdge) {
+		return ThemePreset{}, fmt.Errorf("glassEdge: %v is not 0..300 percent", *f.GlassEdge)
+	}
 	pattern := strings.ToLower(strings.TrimSpace(f.Pattern))
 	if !themePatternValid(pattern) {
 		return ThemePreset{}, fmt.Errorf("pattern: %q is not a known backdrop pattern", f.Pattern)
@@ -171,6 +182,8 @@ func (f themeFile) toPreset() (ThemePreset, error) {
 		BoxArtAccents:  f.BoxArtAccents,
 		Font:           font,
 		Style:          style,
+		GlassFill:      themeGlassClone(f.GlassFill),
+		GlassEdge:      themeGlassClone(f.GlassEdge),
 		Pattern:        pattern,
 		Background:     f.Background,
 		ButtonColor:    f.ButtonColor,

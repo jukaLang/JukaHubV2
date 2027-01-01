@@ -327,7 +327,7 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 	// messages (telegram_ui.go). It sits after the pinned games so the fixed
 	// five and the first pin keep their places.
 	out = append(out, homeTabItem{
-		Key: "x:telegram", Title: "Telegram", Sub: "Sign in, join chats and people", Glyph: "chat",
+		Key: "x:telegram", Title: "Telegram", Sub: "Sign in and join chats", Glyph: "chat",
 		Activate: func(c *Config) { telegramOpenScreen(c) },
 	})
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
@@ -372,7 +372,7 @@ func homeTabsStoreItems(c *Config) []homeTabItem {
 	add(m.app(homeTileActionPrefix+"Downloads", "", "Queue and saved files", ""))
 	if c != nil && sceneIndexExact(c, "ThemePresets") >= 0 {
 		out = append(out, homeTabItem{
-			Key: "x:themes", Title: "Themes", Sub: "Colours, consoles and themes", Glyph: "palette",
+			Key: "x:themes", Title: "Themes", Sub: "Colours and themes", Glyph: "palette",
 			Activate: homeTabsOpenScene("ThemePresets"),
 		})
 	}

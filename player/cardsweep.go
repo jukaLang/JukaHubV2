@@ -277,7 +277,7 @@ func cardSweepBuildGroups(roots cardSweepRoots) []cardSweepGroup {
 	}
 	addPath := func(id, p string) bool {
 		p = filepath.Clean(p)
-		if p == "" || p == "." || seen[p] || !cardSweepPathSafe(p, roots) {
+		if p == "" || p == "." || seen[p] || !cardSweepPathSafe(p, roots) || cardSweepAppCoreFile(p, roots) {
 			return false
 		}
 		if inClaimedDir(p) {
@@ -365,12 +365,16 @@ func cardSweepBuildGroups(roots cardSweepRoots) []cardSweepGroup {
 		}
 	}
 
-	// 3. Error and crash logs.
+	// 3. Error and crash logs. On the handheld the log folder is the app
+	// folder (crashLogDir: launch.sh appends to errors.txt beside the
+	// binary), so only files with a log name are taken: every other file
+	// there (JukaHub, launch.sh, the configs) is the app and must stay. The
+	// folder used to be emptied whole, which deleted launch.sh and JukaHub.
 	if roots.LogDir != "" {
 		self := crashSessionPrefix + itoaInt(os.Getpid()) + crashFileExt
 		for _, e := range cardSweepReadDir(roots.LogDir) {
 			name := e.Name()
-			if !e.Type().IsRegular() || name == self {
+			if !e.Type().IsRegular() || name == self || !companionLogAppName(name) {
 				continue
 			}
 			addPath(cardSweepLogs, filepath.Join(roots.LogDir, name))
@@ -806,6 +810,27 @@ func cardSweepFolderBreakdown(cardRoot string) []cardSweepFolderUse {
 		out = out[:maxFolders]
 	}
 	return out
+}
+
+// cardSweepAppCoreFile reports whether p is one of the files JukaHub needs to
+// start, straight inside the app folder: the program, its launchers, its
+// configs and its font. The clean-up never lists or removes them, even where
+// the log folder and the app folder are the same folder. Pure.
+func cardSweepAppCoreFile(p string, roots cardSweepRoots) bool {
+	if roots.AppDir == "" {
+		return false
+	}
+	clean := filepath.Clean(p)
+	if !strings.EqualFold(filepath.Dir(clean), filepath.Clean(roots.AppDir)) {
+		return false
+	}
+	switch strings.ToLower(filepath.Base(clean)) {
+	case "jukahub", "jukahub.exe", "launch.sh", "launch-nx.sh", "custom.sh", "setterm",
+		"config.json", "jukaconfig.json", "jukauser.json", "inter-regular.ttf",
+		"release-info.json", "buildinfo.txt", "jukahub-notice.txt", "security.md":
+		return true
+	}
+	return false
 }
 
 // cardSweepPathSafe is the last guard before scanning or removing a path: it
