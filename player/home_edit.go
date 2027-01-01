@@ -1398,6 +1398,11 @@ func homeEditPointerUp(config *Config, mx, my int32) {
 // rows or the carousel's cards. Only while Home itself is in front
 // (homeOwnsPointer): over a menu, a popover or a panel the wheel is theirs.
 func homeWheel(config *Config, dy int32) bool {
+	// The Games library's Download ROMs tab scrolls the embedded downloader
+	// (or its open sheet) under the wheel (game_library_tabs.go).
+	if gameLibraryWheel(dy) {
+		return true
+	}
 	if !homeOwnsPointer() {
 		return false
 	}

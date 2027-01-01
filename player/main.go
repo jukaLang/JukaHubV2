@@ -2636,11 +2636,6 @@ func main() {
 				if notifWheel(e.Y) {
 					continue
 				}
-				// The Games library's Download ROMs tab scrolls the embedded
-				// downloader (or its open sheet) under the wheel.
-				if gameLibraryWheel(e.Y) {
-					continue
-				}
 				// Home's widget grid scrolls a row per notch and its carousel
 				// turns a card; Edit Home's add sheet takes the wheel while it is
 				// open (home_edit.go).
