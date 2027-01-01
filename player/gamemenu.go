@@ -162,6 +162,9 @@ func gmItems(config *Config) []gmItem {
 	if gameAssistEnabled(config) {
 		items = append(items, gmAsk)
 	}
+	// Open Chat or the Voice page: the game quits like Quit to JukaHub and
+	// the screen opens once JukaHub has the screen back (gamemenu_open.go).
+	items = append(items, gmOpenChat, gmOpenVoice)
 	// A live Chat voice call: A mutes or unmutes it (chatvoicechannel.go).
 	if snap := chatVoiceSnapshotNow(); snap.Invite != "" && !snap.Ended {
 		items = append(items, gmVoiceChat)
@@ -268,6 +271,10 @@ func gmLabel(it gmItem) (string, string) {
 		return nativeMenuLabel()
 	case gmAsk:
 		return "Ask Juka", "Say what you need help with"
+	case gmOpenChat:
+		return "Open chat", "Quit, then open Chat"
+	case gmOpenVoice:
+		return gmOpenVoiceLabel()
 	case gmVoiceChat:
 		return gmVoiceChatLabel(chatVoiceSnapshotNow())
 	case gmChatNotify:
@@ -515,6 +522,10 @@ func gmPress(config *Config, b gaButton) {
 			nativeMenuOpen()
 		case gmAsk:
 			gmAskJuka(config)
+		case gmOpenChat:
+			gmOpenChatFromGameMenu()
+		case gmOpenVoice:
+			gmOpenVoiceFromGameMenu()
 		case gmVoiceChat:
 			// Mute or unmute the live call without leaving the game.
 			PlayActivateSound()

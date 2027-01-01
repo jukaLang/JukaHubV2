@@ -643,6 +643,8 @@ stays on screen, dimmed, and a small menu opens over it:
 | Disc | For a multi-disc RetroArch game started from the library: "Disc 1 of 3"; Left/Right pick another disc, A puts it in and the game carries on ([Games library](GAME_LIBRARY.md#which-disc-a-game-starts-on)) |
 | Cheats | For a RetroArch game started from the library with cheats switched on in its options: the whole cheat list with On/Off switches (see below) |
 | Ask Juka | The game assistant listens (only with Game assistant on); B comes back to the menu |
+| Open chat | Quits the game the way Quit to JukaHub does, then opens the **Chat** screen on the community tab at the newest message |
+| Open voice chat | Quits the game the way Quit to JukaHub does, then opens the **Voice** page; with no call running it also joins the community voice room (a call already live is shown, not left) |
 | Voice chat | While a Chat voice call is live: the call state and people ("Connected · 2 people · A mutes", "Muted", "Connecting…", "No microphone · A retries"); **A** mutes or unmutes the call without leaving the game |
 | Chat messages in game | On unless turned off: a new Chat message shows in a card over RetroArch and PPSSPP games as it arrives. **A** turns it off or on (stored as `chatNotifyInGame`; the same switch is in Settings → General) |
 | Video over games | On unless turned off: a video started over a paused RetroArch or PPSSPP game stays in the game's bottom-right corner as the game runs on (stored as `videoOverGame`). **A** turns it off or on; the switch and the shared sound mix for a video start with the next game the library starts |
@@ -3731,7 +3733,7 @@ The block game, shared with friends on the same Wi-Fi; see
 | Right stick | Move the aim cursor (reaches as far as building) |
 | R3 (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
 | R2 | Session sheet: host, join, chat |
-| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave |
+| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Chat, Voice chat, Leave |
 | B | Leave JukaLand |
 
 **Start → Tools… → Build brush** cycles Single block, Line and Rectangle fill.

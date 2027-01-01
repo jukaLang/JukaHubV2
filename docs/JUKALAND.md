@@ -128,7 +128,7 @@ something to do while the Wi-Fi comes back.
 | **L2** (hold) | Hide or show the chat feed |
 | **R2** | The session sheet: host, join, chat |
 | **R3** (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
-| Start | Pause sheet (Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave) |
+| Start | Pause sheet (Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Chat, Voice chat, Leave) |
 | B | Leave JukaLand |
 
 | Key | Action |
@@ -342,8 +342,16 @@ the same conversation is used in game.
   with one press, and the **Discord chat** row in a session. The box shows the
   whole recent Discord community log even with no session running; in a session
   it also shows the session chat, with the sender's own Discord copies marked
-  `(sending…)` or `(not sent)`. The **Chat** row on the session sheet opens the
-  same box.
+  `(sending…)` or `(not sent)`. The **Chat** row on the session sheet and
+  **Start → Chat** on the pause sheet open the same box; closing it from the
+  pause sheet returns to the pause sheet.
+- **Voice chat** on the pause sheet (**Start → Voice chat**) joins the
+  community voice room from inside the world, without leaving JukaLand or the
+  session. While a call is live the row shows its state and people
+  ("Connected · 2 people · A mutes", "Muted", "Connecting…", "No microphone ·
+  A retries"); **A** mutes or unmutes the call. The call keeps running when
+  the game is left, and the **Chat** screen's **Voice** tab has the room's
+  controls.
 - **Discord chat: On** (the default) posts what you say to the community channel
   as well, and shows what the channel says back in the world, marked with `#`.
   Turn it off and the conversation stays between the players in the session.

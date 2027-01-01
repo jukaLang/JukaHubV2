@@ -328,7 +328,7 @@ Resume game, Ask Juka, Quit to JukaHub
 `gameMenuHidden` (Settings → Controls → **In-game menu entries**; empty by
 default) is a comma list of in-game menu rows to leave out: `music`,
 `stopwatch`, `save`, `load`, `rewind`, `fast`, `disc`, `cheats`, `manual`,
-`ask`, `switcher`, `record`, `perf`, `turbo`, `closeapps`, `sleep`. Resume game and Quit to
+`ask`, `openchat`, `openvoice`, `switcher`, `record`, `perf`, `turbo`, `closeapps`, `sleep`. Resume game and Quit to
 JukaHub always show. A hidden row still shows while it is the way to stop
 something running (Stop recording, Normal speed, Turbo keys). Names a build does not know
 are kept and ignored.
