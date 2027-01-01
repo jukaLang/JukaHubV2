@@ -236,6 +236,28 @@ func securityPostureRows(config *Config) []securityRow {
 		Detail: partyDetail,
 	})
 
+	// 8a. A Multiplayer room this device hosts. Remote controllers join over
+	// the same guarded API, or a Netplay join link is shared.
+	mpValue := "Not hosting"
+	if multiplayerIsHosting() {
+		mpValue = "Hosting"
+		if on, busy, link, _ := multiplayerOnlineStatus(); busy {
+			mpValue += " · opening online link"
+		} else if on && link != "" {
+			mpValue += " · online"
+		}
+	}
+	mpDetail := "A multiplayer room answers devices with its code; friends' controllers join their seat"
+	if on, _, _, _ := multiplayerOnlineStatus(); on {
+		mpDetail = "The room is published on a public HTTPS tunnel; anyone with the invite can join"
+	}
+	rows = append(rows, securityRow{
+		ID:     "multiplayer",
+		Label:  "Multiplayer room",
+		Value:  mpValue,
+		Detail: mpDetail,
+	})
+
 	// 8b. Party Mode's game server, which only runs while its screen is up
 	// (so it is never on while this screen is).
 	rows = append(rows, securityRow{
@@ -640,6 +662,14 @@ func sectrustExplain(id string) (what, why, section string) {
 		}
 		return text,
 			"Anyone with the room code and online invite can join and control playback; close the room to close the tunnel.",
+			"Threat model"
+	case "multiplayer":
+		text := "While you host a Multiplayer room, devices that know the room code can take a player seat and send controller input for that seat."
+		if on, _, link, _ := multiplayerOnlineStatus(); on && link != "" {
+			text += " Online, the same room is published over HTTPS at " + link + " for anyone who has the invite."
+		}
+		return text,
+			"Friends in the room control the seat they joined and can launch or join the game; close the room to end both.",
 			"Threat model"
 	case "partymode":
 		return "While the Party Mode screen is open, JukaHub serves its game page on this Wi-Fi (port 8319, or a free one). A phone that has the party code from the QR code can join, buzz and answer; it sees each cover only as far as the round has revealed it, and the scores. Leaving the screen stops the server.",

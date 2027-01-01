@@ -197,6 +197,9 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if partyChatInviteFromMessage(msg.Text) != "" {
 		actions = append(actions, chatProfileAction{label: "Join party", kind: "join_party"})
 	}
+	if multiplayerChatInviteFromMessage(msg.Text) != "" {
+		actions = append(actions, chatProfileAction{label: "Join room", kind: "join_room"})
+	}
 	if openLink != "" {
 		if openPlays {
 			label := "Play"
@@ -459,6 +462,15 @@ func activateChatSelectionAction(kind string, config *Config) {
 		PlayActivateSound()
 		partyOpenScreen(config)
 		partyJoinFlow(invite)
+	case "join_room":
+		invite := multiplayerChatInviteFromMessage(msg.Text)
+		clearChatSelection()
+		if invite == "" {
+			return
+		}
+		PlayActivateSound()
+		multiplayerOpenScreen(config)
+		multiplayerJoinFlow(invite)
 	case "image":
 		// The viewer owns the screen once it opens, so the bar is dropped
 		// first: a bar left behind would reappear over the page when the

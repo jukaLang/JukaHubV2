@@ -3429,6 +3429,34 @@ Playback drift beyond a few seconds is corrected automatically; smaller
 differences are left alone so the picture does not stutter. Only streams are
 shared — local files stay on the device.
 
+## Multiplayer room
+
+**Tools → Multiplayer room** hosts a game for friends who join with their own
+controller, over Wi-Fi or the internet. The room picks the right way to play
+from the game's console and installed emulator:
+
+- **Netplay** — the emulator has a link-play protocol (RetroArch Netplay, or
+  PSP Ad-Hoc in JukaHub's PPSSPP). Every friend runs the game on their own
+  handheld with their own controller and joins through the room's join link
+  (posted to Chat with **Send to chat**, or read with **A** on the join row).
+- **Local controllers** — no link protocol for this emulator. One Linux
+  handheld runs the game; friends press **A** on their own controller to take a
+  P2–P4 seat, and their buttons and sticks reach the host as virtual pads.
+
+| Input | Action |
+|-------|--------|
+| Up / Down | Move through rows |
+| A | Pick a game, host, join, start, or open invite options |
+| Y | Paste a room invite in the lobby; host online / turn the online link off in the room |
+| B / Esc | Back / leave screen |
+
+**Host a room** offers **On this Wi-Fi** or **On the internet**. Online uses the
+same temporary HTTPS tunnel as Watch Party (`https://<tunnel-name> <code>`).
+**Invite friends** copies the invite, shows a QR code, and posts it to JukaHub
+Chat where a friend presses **Join room**. Joining accepts any invite line on
+the LAN or a `.lhr.life` / `.trycloudflare.com` tunnel. The room's seats are
+P1–P4 with player colours; the host is P1.
+
 ## Dock & ambient
 
 Open from **Start → Ambient**; it also appears by itself after 45 seconds of
