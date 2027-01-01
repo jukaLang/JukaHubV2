@@ -19,6 +19,7 @@
 #include <time.h>
 
 #include "bioniccompat.h"
+#include "device.h"
 
 #define PROP_NAME_MAX  32
 #define PROP_VALUE_MAX 92
@@ -144,6 +145,31 @@ void apak_propsInit(void) {
         const char *file = getenv("ANDROIDPAK_PROPS");
         const char *rt = getenv("ANDROIDPAK_RT");
         for (i = 0; kDefaults[i][0]; i++) setLocked(kDefaults[i][0], kDefaults[i][1]);
+        {
+            /* The locale properties follow the language JukaHub launched the
+             * app in (ANDROIDPAK_LANG), not a fixed en-US: an app that reads
+             * ro.product.locale through __system_property_get sees the same
+             * language Locale.getDefault() and its resources use. A props file
+             * or ANDROIDPAK_PROPS still overrides them below. */
+            char loc[32], tag[32], lang[8], region[8];
+            const char *u;
+            size_t n;
+            apak_deviceLocale(loc, sizeof loc);
+            apak_deviceLocaleTag(tag, sizeof tag);
+            u = strchr(loc, '_');
+            n = u ? (size_t)(u - loc) : strlen(loc);
+            if (n >= sizeof lang) n = sizeof lang - 1;
+            memcpy(lang, loc, n);
+            lang[n] = 0;
+            if (u) snprintf(region, sizeof region, "%s", u + 1);
+            else region[0] = 0;
+            setLocked("ro.product.locale", tag);
+            setLocked("ro.product.locale.language", lang);
+            setLocked("ro.product.locale.region", region);
+            setLocked("persist.sys.locale", tag);
+            setLocked("persist.sys.language", lang);
+            setLocked("persist.sys.country", region);
+        }
         if (rt && *rt) {
             char path[1024];
             snprintf(path, sizeof path, "%s/props.txt", rt);

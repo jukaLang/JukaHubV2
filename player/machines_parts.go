@@ -308,6 +308,7 @@ func machinesBlast(x, y float64) int {
 	machinesAccumMS = 0
 	if affected > 0 {
 		machinesQueueHaptic(0.75)
+		machinesPlaySfx(bootSfxDig)
 	}
 	return affected
 }
@@ -466,6 +467,7 @@ func machinesAdvanceEffects(dtMS float64) {
 		}
 	}
 	machinesWaves = waves
+	machinesAdvanceFunEffects(dt)
 }
 
 func machinesDrawSparks(r *sdl.Renderer) {

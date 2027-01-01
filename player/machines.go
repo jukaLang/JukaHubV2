@@ -52,6 +52,7 @@ type machinesBody struct {
 	// kinematic: it pushes others but collisions cannot move it.
 	held     bool
 	material int // 0 = follow global physics, see machines_parts.go
+	age      int // physics steps since spawn/load; keeps fresh spawns from scoring
 	color    sdl.Color
 	trail    machinesTrail
 }
@@ -156,6 +157,12 @@ func machinesClear() {
 	machinesWaves = nil
 	machinesSparks = nil
 	machinesImpactHaptic = 0
+	machinesConfetti = nil
+	machinesFloats = nil
+	machinesHoopFlash = 0
+	machinesScore = 0
+	machinesCombo = 0
+	machinesLastScoreMS = 0
 }
 
 func machinesReset() {
@@ -179,7 +186,7 @@ func machinesEnsureScene(config *Config) {
 	config.Scenes = append(config.Scenes, SceneConfig{
 		Name:        machinesSceneName,
 		Icon:        "M",
-		Description: "Physics sandbox with boxes and balls",
+		Description: "Physics playground with hoops and fun scenes",
 	})
 }
 
@@ -666,6 +673,9 @@ func machinesSimulate(ground float64) {
 	if len(machinesBodies) == 0 {
 		return
 	}
+	for i := range machinesBodies {
+		machinesBodies[i].age++
+	}
 	gx, gy := machinesGravityVector()
 	ax := gx + machinesWind
 	maxDisp := 0.0
@@ -853,7 +863,8 @@ func machinesNeedsFrames() bool {
 	if machinesDragIndex >= 0 || machinesHeldMove || machinesHeldRotate || machinesAIBusy.Load() {
 		return true
 	}
-	if len(machinesWaves) > 0 || len(machinesSparks) > 0 || machinesImpactHaptic > 0 {
+	if len(machinesWaves) > 0 || len(machinesSparks) > 0 || machinesImpactHaptic > 0 ||
+		len(machinesConfetti) > 0 || len(machinesFloats) > 0 || machinesHoopFlash > 0 {
 		return true
 	}
 	if machinesPaused {
@@ -866,6 +877,10 @@ func machinesNeedsFrames() bool {
 // results and the fixed-step physics.
 func machinesUpdate(config *Config) {
 	machinesAIDrain()
+	if config != nil && config != machinesHighScoreConfig {
+		machinesHighScoreConfig = config
+		machinesLoadHighScore(config)
+	}
 	if machinesPanelOpen {
 		// The settings panel freezes the scene and owns the input.
 		machinesMoving = false
@@ -894,6 +909,7 @@ func machinesUpdate(config *Config) {
 	}
 	machinesRecordPositions()
 	machinesAdvance(now, ground)
+	machinesCheckHoopScores()
 	machinesMoving = machinesMovedSince()
 }
 
@@ -986,13 +1002,14 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 
 	if len(machinesBodies) == 0 {
 		if font, _ := getCachedFont(config, "small"); font != nil {
-			msg := "No bodies. Press Space (or pad A) to spawn one, or I for an AI design."
+			msg := "No bodies. Press Space (or pad A) to spawn, 1 for a fun scene, or drag a body into the hoop to score."
 			tw, th := measureText(font, msg)
 			renderText(renderer, config, font, msg, ColorTextSecondary(),
 				(int32(screenWidth)-int32(tw))/2, (int32(screenHeight)-int32(th))/2)
 		}
 	}
 
+	machinesDrawHoop(renderer)
 	machinesDrawField(renderer)
 	machinesDrawJoints(renderer)
 	machinesDrawTrails(renderer)
@@ -1059,6 +1076,8 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		machinesDrawMaterialMark(renderer, &b)
 	}
 	machinesDrawSparks(renderer)
+	machinesDrawConfetti(renderer)
+	machinesDrawFloatTexts(renderer, config)
 	if machinesShowVectors {
 		ink := ColorTextPrimary()
 		renderer.SetDrawColor(ink.R, ink.G, ink.B, 255)
@@ -1084,6 +1103,14 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		hud := status + "  |  " + machinesPresetLabel() + "  |  " + grav + "  |  Bodies: " + strconv.Itoa(len(machinesBodies))
 		if len(machinesJoints) > 0 {
 			hud += "  |  Links: " + strconv.Itoa(len(machinesJoints))
+		}
+		if machinesHoopEnabled {
+			hud += "  |  Score: " + strconv.Itoa(machinesScore)
+			if machinesHighScore > 0 {
+				hud += "  Best: " + strconv.Itoa(machinesHighScore)
+			}
+		} else {
+			hud += "  |  Hoop off"
 		}
 		if machinesFieldAccel(machinesFieldMode) != 0 {
 			hud += "  |  Field: " + machinesFieldName(machinesFieldMode)
@@ -1126,7 +1153,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 		// already names the buttons, and this block was printed across it.
 		if !hintOnHandheld() {
 			// Control hints, wrapped on narrow widths.
-			hints := "Arrows/WASD: move  Mouse drag: grab  Right-click/Q/E: rotate  Space: spawn  V: duplicate  N: material  H: blast  J/U: link  Z/Y: undo/redo  K: shake  F: pin  P: pause  G: gravity  Tab: select  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  I/O/T: AI  B: back\n" +
+			hints := "Arrows/WASD: move  Mouse drag: grab/throw  Right-click/Q/E: rotate  Space: spawn  V: duplicate  N: material  H: blast  J/U: link  Z/Y: undo/redo  K: shake  F: pin  P: pause  G: gravity  1: fun scene  2: hoop  Tab: select  F5/F9: save/load  M: settings  Del/X: delete  C: clear  R: reset  I/O/T: AI  B: back\n" +
 				"Pad: D-Pad move/bar  A spawn  X delete  Y pause  L1/R1 rotate  L2 pin  R2 gravity  Guide action bar  Start reset  Select settings  B back"
 			lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 			lh := int32(font.Height()) + 2
@@ -1237,6 +1264,7 @@ func machinesDeleteSelected() bool {
 	if machinesSelected < 0 {
 		machinesSelected = 0
 	}
+	machinesPlaySfx(bootSfxBack)
 	return true
 }
 
@@ -1309,6 +1337,7 @@ func machinesSpawn() {
 	b.setCenter(bestX, bestY)
 	machinesBodies = append(machinesBodies, b)
 	machinesSelected = len(machinesBodies) - 1
+	machinesPlaySfx(bootSfxPlace)
 }
 
 // machinesAIGenerate builds a scene from a short text description. It clears
@@ -1954,7 +1983,7 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 		switch e.Keysym.Sym {
 		case sdl.K_p, sdl.K_g, sdl.K_r, sdl.K_c, sdl.K_f, sdl.K_i, sdl.K_o, sdl.K_m,
 			sdl.K_z, sdl.K_y, sdl.K_k, sdl.K_j, sdl.K_u, sdl.K_v, sdl.K_n, sdl.K_h,
-			sdl.K_t, sdl.K_F5, sdl.K_F9,
+			sdl.K_t, sdl.K_F5, sdl.K_F9, sdl.K_1, sdl.K_2,
 			sdl.K_TAB, sdl.K_ESCAPE, sdl.K_BACKSPACE, sdl.K_b:
 			return true
 		}
@@ -2000,6 +2029,10 @@ func (machinesScene) handleKey(e *sdl.KeyboardEvent, c *Config) bool {
 		}
 	case sdl.K_h:
 		machinesBlastAtPointer()
+	case sdl.K_1:
+		machinesNextFunScene()
+	case sdl.K_2:
+		machinesToggleHoop()
 	case sdl.K_n:
 		dir := 1
 		if e.Keysym.Mod&sdl.KMOD_SHIFT != 0 {

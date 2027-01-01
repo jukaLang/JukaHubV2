@@ -556,7 +556,11 @@ IMPL(dir_space_left) {
 IMPL(io_cache_dir) { RETS(g_cfg->cacheDir ? g_cfg->cacheDir : ""); }
 IMPL(io_data_dir) { RETS(g_cfg->filesDir ? g_cfg->filesDir : ""); }
 IMPL(io_cutouts) { RETO(apak_jniNewIntArray(NULL, 0)); }
-IMPL(io_locale) { RETS("en_US"); }
+IMPL(io_locale) {
+    char loc[32];
+    apak_jniLocale(loc, sizeof loc);
+    RETS(loc);
+}
 IMPL(io_model) { RETS(g_cfg->model ? g_cfg->model : "TrimUI Smart Pro"); }
 IMPL(io_scaled_density) { c->ret.f = g_cfg->dpi > 0 ? g_cfg->dpi / 160.0f : 1.0f; }
 IMPL(io_screen_dpi) { RETI(g_cfg->dpi > 0 ? (int32_t)(g_cfg->dpi + 0.5f) : 160); }

@@ -39,6 +39,11 @@ void apak_resSetConfig(ApakRes *r, int sdkVersion, int dpi);
 /* The screen orientation this runtime resolves configurations for (1 portrait,
  * 2 landscape): a resource qualified for the other orientation does not apply. */
 void apak_resSetOrientation(ApakRes *r, int orientation);
+/* The locale this runtime resolves configurations for ("de_DE", "pt-BR", or
+ * NULL/"" to follow the runtime's own device locale). A locale-qualified
+ * chunk applies only when its language (and country, when it sets one)
+ * matches; otherwise the default configuration supplies the value. */
+void apak_resSetLocale(ApakRes *r, const char *locale);
 
 /* A resolved value, already chased through @reference chains. */
 typedef struct ApakResValue {

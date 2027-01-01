@@ -151,7 +151,30 @@ func wpeOfferDownload(c *Config) {
 			"which the Apps menu lists like any other app. JukaHub's Browser stays the default until you switch Default browser, or press Switch to WPE browser in the Browser menu.",
 		buttons: []tbxSheetButton{
 			{label: "Not now"},
-			{label: "Download", primary: true, run: func() { wpeInstallAsync(c, false) }},
+			{label: "Download", primary: true, run: func() { wpeInstallAsync(c, false, false) }},
+		},
+	})
+}
+
+// wpeOfferSwitch is the Browser's switch row's download question when WPE is
+// not installed yet: Download installs it, makes it the default browser and
+// opens it on the page on screen, so switching from Official to WPE is one
+// choice.
+func wpeOfferSwitch(c *Config) {
+	if wpeBrowserInstalled() {
+		wpeManageSheet(c)
+		return
+	}
+	tbxOpenSheet(c, tbxSheetSpec{
+		title:    "Download and switch to the WPE browser?",
+		subtitle: "A full WebKit browser for this handheld",
+		icon:     "globe",
+		body: "WPE Browser (WPE WebKit 2.54) draws pages JukaHub's own Browser cannot: web apps, Google's results, WebGL, video in the page.\n\n" +
+			"It is downloaded once (about 150 MB; keep about 500 MB free while it installs) from github.com/matweew/wpe-tsp and installed into Apps/WPE. " +
+			"When it is installed, WPE becomes the default browser and opens the page on screen. Select → Switch to Official browser puts the built-in browser back.",
+		buttons: []tbxSheetButton{
+			{label: "Not now"},
+			{label: "Download & switch", primary: true, run: func() { wpeInstallAsync(c, false, true) }},
 		},
 	})
 }
@@ -192,12 +215,13 @@ func wpeUpdateAsync(c *Config) {
 		ShowToast("Close the WPE browser first, then update it", ToastKindWarning)
 		return
 	}
-	wpeInstallAsync(c, true)
+	wpeInstallAsync(c, true, false)
 }
 
 // wpeInstallAsync runs one install on a background goroutine behind the
-// shared install card, and reports back on the main loop.
-func wpeInstallAsync(c *Config, update bool) {
+// shared install card, and reports back on the main loop. switchAfter makes
+// the installed WPE the default browser and opens it on the page on screen.
+func wpeInstallAsync(c *Config, update, switchAfter bool) {
 	if !wpeBusy.CompareAndSwap(false, true) {
 		ShowToast("The WPE browser is already downloading — wait for it to finish", ToastKindInfo)
 		return // one install at a time
@@ -237,7 +261,16 @@ func wpeInstallAsync(c *Config, update bool) {
 				for k := range brwWallButtonSets {
 					delete(brwWallButtonSets, k)
 				}
-				ShowToast("WPE browser installed — it opens from Apps, and pages can hand off to it", ToastKindSuccess)
+				if switchAfter {
+					brwSetDefaultBrowser(c, brwBrowserWPE)
+					if c != nil {
+						saveUserConfigDebounced(userConfigFromVariables(c))
+					}
+					wpeLaunch(c, brwInfoPageURL(c))
+					ShowToast("WPE browser installed · default browser: WPE", ToastKindSuccess)
+				} else {
+					ShowToast("WPE browser installed — it opens from Apps, and pages can hand off to it", ToastKindSuccess)
+				}
 			}
 		})
 	}()

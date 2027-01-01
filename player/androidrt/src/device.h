@@ -12,6 +12,8 @@
 #ifndef ANDROIDRT_DEVICE_H
 #define ANDROIDRT_DEVICE_H
 
+#include <stddef.h>
+
 typedef struct ApakDevice {
     const char *id;           /* JukaHub's DeviceModel string             */
     const char *manufacturer; /* "TrimUI"                                 */
@@ -34,5 +36,16 @@ void apak_deviceSetMeasuredPanel(int w, int h);
 float apak_deviceDpi(void);
 /* The logical density Android would configure (DisplayMetrics.densityDpi). */
 int apak_deviceDensity(void);
+
+/* The language apps see. JukaHub passes its own interface language as
+ * ANDROIDPAK_LANG ("en", "pt-BR", "zh-CN"); a runtime launched directly
+ * falls back to JUKAHUB_LANG, then LC_ALL/LANG, and finally en_US. The
+ * normalised form is Android's "language_REGION" ("en_US", "pt_BR");
+ * apak_deviceLocaleTag is the BCP-47 hyphen form ("en-US") LocaleList and
+ * system properties report. */
+void apak_deviceLocale(char *out, size_t cap);
+void apak_deviceLocaleTag(char *out, size_t cap);
+/* Normalise one locale tag; 1 when it named a locale, 0 for empty/C/POSIX. */
+int apak_deviceNormalizeLocale(const char *in, char *out, size_t cap);
 
 #endif /* ANDROIDRT_DEVICE_H */

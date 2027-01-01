@@ -50,6 +50,7 @@ type gameEntry struct {
 
 var gameList = []gameEntry{
 	{name: "JukaLand", icon: "[J]", desc: "Build and explore a block world", scene: "JukaLand"},
+	{name: "Machines", icon: "[M]", desc: "Physics playground: build, throw, score", scene: machinesSceneName},
 	{name: "Snake", icon: "🐍", desc: "Classic snake — eat, grow, survive", id: gameSnake},
 	{name: "Tetris", icon: "[T]", desc: "Stack blocks, clear lines", id: gameTetris},
 	{name: "2048", icon: "[2]", desc: "Merge tiles, reach 2048", id: game2048},

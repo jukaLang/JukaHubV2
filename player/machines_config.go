@@ -83,6 +83,9 @@ const (
 	machinesRowShake
 	machinesRowDuplicate
 	machinesRowUnlink
+	machinesRowScene
+	machinesRowHoop
+	machinesRowScore
 	machinesRowNext
 	machinesRowAI
 	machinesRowAIPromptNext
@@ -115,6 +118,14 @@ func machinesConfigDefaults() {
 	machinesSpawnMaterial = machinesMatDefault
 	machinesLinkMode = machinesLinkSpring
 	machinesPreset = 0
+	machinesHoopEnabled = true
+	machinesHoopFlash = 0
+	machinesScore = 0
+	machinesCombo = 0
+	machinesLastScoreMS = 0
+	machinesFunSceneIndex = -1
+	machinesConfetti = nil
+	machinesFloats = nil
 }
 
 // machinesApplyPreset loads preset index's physics. The view and spawn
@@ -263,6 +274,12 @@ func machinesPanelLabel(row int) string {
 		return "Duplicate selected"
 	case machinesRowUnlink:
 		return "Unlink selected"
+	case machinesRowScene:
+		return "Load fun scene"
+	case machinesRowHoop:
+		return "Basketball hoop"
+	case machinesRowScore:
+		return "Reset score"
 	case machinesRowNext:
 		return "Select next body"
 	case machinesRowAI:
@@ -328,6 +345,12 @@ func machinesPanelValue(row int) string {
 		return machinesFieldName(machinesFieldMode)
 	case machinesRowLinkMode:
 		return machinesLinkModeName(machinesLinkMode)
+	case machinesRowScene:
+		return machinesNextFunSceneName()
+	case machinesRowHoop:
+		return machinesOnOff(machinesHoopEnabled)
+	case machinesRowScore:
+		return machinesFunScoreText()
 	case machinesRowLink, machinesRowUndo, machinesRowRedo, machinesRowBlast,
 		machinesRowShake, machinesRowDuplicate, machinesRowUnlink, machinesRowNext,
 		machinesRowAI, machinesRowAIPromptNext, machinesRowAIPromptEdit,
@@ -483,6 +506,20 @@ func machinesPanelAdjust(row, dir int) bool {
 	case machinesRowUnlink:
 		machinesClosePanel()
 		machinesUnlinkSelected()
+		return true
+	case machinesRowScene:
+		machinesClosePanel()
+		machinesNextFunScene()
+		return true
+	case machinesRowHoop:
+		machinesToggleHoop()
+		return true
+	case machinesRowScore:
+		machinesScore = 0
+		machinesCombo = 0
+		machinesLastScoreMS = 0
+		machinesHoopFlash = 0
+		machinesFloats = nil
 		return true
 	case machinesRowNext:
 		machinesClosePanel()

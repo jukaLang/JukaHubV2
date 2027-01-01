@@ -732,6 +732,57 @@ static int runJavaActivity(ActivityRunner *runner) {
                         }
                     }
                 }
+                /* ANDROIDPAK_DUMP_FRAMES=<dir> captures the run as a frame
+                 * sequence: dir/frame-0001.ppm and on, one every
+                 * ANDROIDPAK_DUMP_EVERY_MS (default 1000 ms), at most
+                 * ANDROIDPAK_DUMP_MAX (default 32) frames, with a frames.txt
+                 * naming each capture's offset and size. This is the input a
+                 * reference-diff run compares against golden frames with
+                 * tests/smoke/framecmp.c — how a rendering change is verified
+                 * without a screen, on the host or on the device. */
+                {
+                    static int framesOn = -1; /* -1 unset, 1 capturing, 0 done */
+                    static char framesDir[1024];
+                    static long long everyMs = 1000, nextMs = 0;
+                    static int captured = 0, maxFrames = 32;
+                    if (framesOn < 0) {
+                        const char *dir = getenv("ANDROIDPAK_DUMP_FRAMES");
+                        const char *ev = getenv("ANDROIDPAK_DUMP_EVERY_MS");
+                        const char *mx = getenv("ANDROIDPAK_DUMP_MAX");
+                        framesOn = (dir && *dir && px) ? 1 : 0;
+                        if (framesOn) {
+                            snprintf(framesDir, sizeof framesDir, "%s", dir);
+                            if (ev && *ev) {
+                                long long v = atoll(ev);
+                                if (v >= 0) everyMs = v;
+                            }
+                            if (mx && *mx) {
+                                int v = atoi(mx);
+                                if (v >= 0) maxFrames = v;
+                            }
+                            nextMs = 0;
+                        }
+                    }
+                    if (framesOn && px && captured < maxFrames) {
+                        long long elapsedMs = (frameNowUs() - startUs) / 1000;
+                        if (elapsedMs >= nextMs) {
+                            char path[1200], meta[1300];
+                            FILE *mf;
+                            snprintf(path, sizeof path, "%s/frame-%04d.ppm", framesDir, captured + 1);
+                            dumpFrame(px, w, h, path, "captured frame");
+                            snprintf(meta, sizeof meta, "%s/frames.txt", framesDir);
+                            mf = fopen(meta, captured ? "a" : "w");
+                            if (mf) {
+                                fprintf(mf, "%d %lld %d %d frame-%04d.ppm\n", captured + 1, elapsedMs, w, h,
+                                        captured + 1);
+                                fclose(mf);
+                            }
+                            captured++;
+                            nextMs = elapsedMs + everyMs;
+                            if (captured >= maxFrames) framesOn = 0;
+                        }
+                    }
+                }
                 /* Present only what this frame changed. A screen the app drew
                  * the same as last time is not uploaded at all, so an idle
                  * activity costs a row compare instead of a full-frame blit. */

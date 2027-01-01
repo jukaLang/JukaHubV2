@@ -18,6 +18,7 @@
  * rather than read past the buffer.
  */
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@
 #include <string.h>
 
 #include "apkres.h"
+#include "device.h"
 
 /* The sdk version configurations are matched against until the runtime says
  * otherwise through apak_resSetConfig: the same level actbridge.h plays as. */
@@ -205,6 +207,8 @@ typedef struct {
     uint16_t sdkVersion;
     uint16_t density;
     uint8_t orientation; /* 1 portrait, 2 landscape, 0 unqualified */
+    char language[4];    /* lowercase language, "" when the chunk has none */
+    char country[4];     /* uppercase region, "" when the chunk has none */
 } TypeChunk;
 
 struct ApakRes {
@@ -213,6 +217,8 @@ struct ApakRes {
     int sdkVersion;   /* the device's, for configuration matching */
     int dpi;
     int orientation;  /* 1 portrait, 2 landscape, 0 any */
+    char language[4]; /* the device locale resources resolve for */
+    char country[4];
     StrPool global;
     Pkg pkgs[MAX_PACKAGES];
     int npkgs;
@@ -249,6 +255,29 @@ static int growTypes(ApakRes *r) {
  * offsets follow ResTable_config: mcc/mnc (4,6), language/country (8..11),
  * orientation/touchscreen/density (12,13,14), input (16..19), screen size
  * (20,22) and sdk version (24). */
+/* ResTable_config language and country fields: two ASCII characters, or a
+ * three-letter code packed into the same two bytes (high bit set), as AOSP's
+ * ResTable_config::unpackLanguageOrRegion decodes them. */
+static void unpackCode(const uint8_t *in, char base, char *out) {
+    if (in[0] & 0x80) {
+        unsigned first = in[1] & 0x1f;
+        unsigned second = ((in[1] & 0xe0) >> 5) | ((in[0] & 0x03) << 3);
+        unsigned third = (in[0] & 0x7c) >> 2;
+        out[0] = (char)(first + base);
+        out[1] = (char)(second + base);
+        out[2] = (char)(third + base);
+        out[3] = 0;
+        return;
+    }
+    if (!in[0] && !in[1]) {
+        out[0] = 0;
+        return;
+    }
+    out[0] = (char)in[0];
+    out[1] = in[1] ? (char)in[1] : 0;
+    out[2] = 0;
+}
+
 static void configSpecs(const uint8_t *cfg, size_t avail, TypeChunk *t) {
     uint32_t size;
     int spec = 0;
@@ -257,7 +286,15 @@ static void configSpecs(const uint8_t *cfg, size_t avail, TypeChunk *t) {
     if (size < 4) return;
     if (size > avail) size = (uint32_t)avail;
     if (size > 8 && (rd16(cfg + 4) || rd16(cfg + 6))) spec++;              /* mcc/mnc */
-    if (size > 12 && (cfg[8] || cfg[9] || cfg[10] || cfg[11])) spec++;      /* locale */
+    if (size >= 12) {
+        /* Locale: store language and country so typeFor only resolves a chunk
+         * whose locale applies to the device, and rank a country-qualified
+         * chunk above a language-only one (en_US over en). */
+        unpackCode(cfg + 8, 'a', t->language);
+        unpackCode(cfg + 10, '0', t->country);
+        if (t->language[0]) spec++;
+        if (t->country[0]) spec++;
+    }
     if (size > 14 && (cfg[12] || cfg[13])) {
         spec++;                                                             /* orientation */
         t->orientation = cfg[12];
@@ -274,6 +311,36 @@ static void configSpecs(const uint8_t *cfg, size_t avail, TypeChunk *t) {
         if (t->sdkVersion) spec++;                                           /* sdk version */
     }
     t->spec = spec;
+}
+
+/* Split "de_DE" / "de-DE" / "de" into the lowercase language and uppercase
+ * country typeFor matches against. A language without a region matches only
+ * language-qualified chunks; a full locale matches its region too. */
+static void setLocaleString(ApakRes *r, const char *loc) {
+    const char *u;
+    size_t i, n = 0;
+    r->language[0] = r->country[0] = 0;
+    if (!loc || !*loc) return;
+    u = strchr(loc, '_');
+    if (!u) u = strchr(loc, '-');
+    if (u) {
+        n = (size_t)(u - loc);
+        if (n > 3) n = 3;
+        for (i = 0; i < n; i++) r->language[i] = (char)tolower((unsigned char)loc[i]);
+        r->language[n] = 0;
+        {
+            const char *p = u + 1;
+            size_t k = 0;
+            while (p[k] && p[k] != '_' && p[k] != '-' && k < 3) {
+                r->country[k] = (char)toupper((unsigned char)p[k]);
+                k++;
+            }
+            r->country[k] = 0;
+        }
+    } else {
+        for (i = 0; loc[i] && i < 3; i++) r->language[i] = (char)tolower((unsigned char)loc[i]);
+        r->language[i] = 0;
+    }
 }
 
 ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
@@ -304,6 +371,11 @@ ApakRes *apak_resOpen(const void *arsc, size_t len, char *err, size_t cap) {
     r->len = total;
     r->sdkVersion = RES_DEFAULT_SDK;
     r->dpi = RES_DEFAULT_DPI;
+    {
+        char loc[32];
+        apak_deviceLocale(loc, sizeof loc);
+        setLocaleString(r, loc);
+    }
 
     off = headerSize;
     if (poolInit(&r->global, b + off, total - off, err, cap) != 0) {
@@ -410,6 +482,17 @@ void apak_resSetOrientation(ApakRes *r, int orientation) {
     r->orientation = orientation;
 }
 
+void apak_resSetLocale(ApakRes *r, const char *locale) {
+    char loc[32];
+    if (!r) return;
+    if (locale && *locale && apak_deviceNormalizeLocale(locale, loc, sizeof loc)) setLocaleString(r, loc);
+    else if (locale && *locale) setLocaleString(r, "en_US");
+    else {
+        apak_deviceLocale(loc, sizeof loc);
+        setLocaleString(r, loc);
+    }
+}
+
 static int entryValue(const ApakRes *r, const TypeChunk *t, uint32_t entry, uint8_t *type, uint32_t *data);
 
 /* The chunk that supplies one entry of a type. aapt2 emits, next to a
@@ -429,6 +512,12 @@ static const TypeChunk *typeFor(const ApakRes *r, uint32_t pkg, uint8_t typeId, 
         if (t->pkg != pkg || t->typeId != typeId) continue;
         if (t->sdkVersion > r->sdkVersion) continue;
         if (t->orientation && r->orientation && t->orientation != r->orientation) continue;
+        /* A locale-qualified chunk applies only when its language (and its
+         * country, when it names one) is the device's locale: a German
+         * string must not win on an English device merely for being more
+         * qualified than the default configuration. */
+        if (t->language[0] && strcmp(t->language, r->language) != 0) continue;
+        if (t->country[0] && strcmp(t->country, r->country) != 0) continue;
         /* Density: an exact match wins; when the APK has no chunk for the
          * device's density (a 213-dpi TV panel against mdpi/hdpi/xhdpi PNGs),
          * the nearest chunk applies instead of dropping the resource. Until

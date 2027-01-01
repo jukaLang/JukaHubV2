@@ -93,7 +93,7 @@ func brwDefaultBrowserSettingsRow() setRow {
 		Choose: func(c *Config, value string) {
 			if strings.EqualFold(value, brwBrowserWPE) && !wpeBrowserInstalled() {
 				ShowToast("Install the WPE browser first — its row is below", ToastKindInfo)
-				wpeOfferDownload(c)
+				wpeOfferSwitch(c)
 				return
 			}
 			brwSetDefaultBrowser(c, value)
@@ -121,7 +121,7 @@ func brwMenuBrowserSwitchItem(c *Config) brwMenuItem {
 func brwSwitchBrowser(config *Config) {
 	if !wpeBrowserInstalled() {
 		if IsTrimuiDevice() {
-			wpeOfferDownload(config)
+			wpeOfferSwitch(config)
 			return
 		}
 		PlayNavSound()

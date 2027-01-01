@@ -985,17 +985,26 @@ func apkxConfigOf(chunk []byte, off int) (lang string, density uint16) {
 	return lang, density
 }
 
-// apkxPickString chooses the value a label shows: the default locale first,
-// then English, then any.
+// apkxPickString chooses the value a label shows: the language JukaHub is
+// running in first, then the default locale, then English, then any.
 func apkxPickString(vals []apkxResValue) (apkxResValue, bool) {
 	best, rank := apkxResValue{}, 99
+	lang := uiLanguageCode()
+	if i := strings.IndexByte(lang, '-'); i >= 0 {
+		lang = lang[:i]
+	}
+	lang = strings.ToLower(lang)
 	for _, v := range vals {
-		r := 3
-		switch v.lang {
-		case "":
+		r := 4
+		switch {
+		case lang != "" && v.lang == lang:
 			r = 0
-		case "en":
+		case v.lang == "":
 			r = 1
+		case v.lang == "en":
+			r = 2
+		case v.lang == "?":
+			r = 3
 		}
 		if r < rank {
 			best, rank = v, r

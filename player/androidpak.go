@@ -1069,6 +1069,15 @@ func buildAndroidPakCommand(p GameProfile, apkPath, stageDir string, libs androi
 		if libs.Title.Package != "" && strings.TrimSpace(env["ANDROIDPAK_PACKAGE"]) == "" {
 			env["ANDROIDPAK_PACKAGE"] = libs.Title.Package
 		}
+		// The language the app opens in follows JukaHub's own interface
+		// language: AndroidRT's default locale, Locale.getDefault(),
+		// Configuration/AConfiguration and resources.arsc all read it from
+		// ANDROIDPAK_LANG. An explicit profile env still wins.
+		if strings.TrimSpace(env["ANDROIDPAK_LANG"]) == "" {
+			if lang := uiLanguageCode(); lang != "" {
+				env["ANDROIDPAK_LANG"] = lang
+			}
+		}
 	}
 	if libs.Title.Name != "" {
 		logInfo("androidpak", "%s: %s", libs.Title.Name, libs.Title.Note)

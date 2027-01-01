@@ -75,7 +75,7 @@ var osAppSpecs = [...]osAppSpec{
 		keys: "pomodoro focus timer tomato work break study productivity"},
 	{scene: solitaireSceneName, mono: "S", title: "Solitaire", desc: "Klondike with undo and resume", glyph: "cards",
 		keys: "solitaire klondike patience cards card game freecell spider"},
-	{scene: machinesSceneName, mono: "M", title: "Machines", desc: "Physics sandbox with boxes and balls", glyph: "block",
+	{scene: machinesSceneName, mono: "M", title: "Machines", desc: "Physics playground with hoops and fun scenes", glyph: "block",
 		keys: "machines machine physics sandbox sim simulation gravity box boxes ball balls block blocks tower stack build play toy"},
 }
 

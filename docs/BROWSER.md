@@ -1363,7 +1363,9 @@ On a TrimUI handheld the Browser's Select menu has **Switch to WPE browser** as
 its first list row. It opens WPE on the page on screen and makes WPE the default
 browser; while WPE is the default, the same row reads **Switch to Official
 browser** and puts the built-in browser back as the default. When WPE is not
-installed the row reads **Get the WPE browser** and opens the download question.
+installed the row reads **Get the WPE browser** and opens the download question:
+**Download & switch** installs WPE once, makes it the default browser and opens
+it on the page on screen.
 
 **Settings → Browser → Default browser** holds the same choice: **Official
 (built-in)** or **WPE browser**. When WPE is the default, links and the Browser

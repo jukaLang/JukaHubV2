@@ -106,3 +106,94 @@ float apak_deviceDpi(void) {
 }
 
 int apak_deviceDensity(void) { return 320; /* xhdpi: what both panels' sizes call for at handheld distance */ }
+
+/* ── locale ───────────────────────────────────────────────────────────
+ * Android apps read the device's language through Locale.getDefault(),
+ * Configuration and AConfiguration, and resources.arsc resolves a string
+ * per locale. JukaHub's interface has its own language picker (uiLanguageCode
+ * in player/i18n.go: en, es, pt-BR, fr, de, it, ru, uk, ja, ko, zh-CN, ar);
+ * the launcher passes that code as ANDROIDPAK_LANG, so an app opens in the
+ * language the person is already reading JukaHub in. Without the variable
+ * (a direct runtime test, or an older launcher) the POSIX locale is the
+ * source, and English is the default either way. */
+static const struct {
+    const char *lang;
+    const char *region;
+} kLocaleRegions[] = {
+    { "en", "US" }, { "es", "ES" }, { "pt", "BR" }, { "fr", "FR" }, { "de", "DE" },
+    { "it", "IT" }, { "ru", "RU" }, { "uk", "UA" }, { "ja", "JP" }, { "ko", "KR" },
+    { "zh", "CN" }, { "ar", "SA" }, { "nl", "NL" }, { "pl", "PL" }, { "tr", "TR" },
+    { "sv", "SE" }, { "da", "DK" }, { "fi", "FI" }, { "nb", "NO" }, { "no", "NO" },
+    { "cs", "CZ" }, { "el", "GR" }, { "he", "IL" }, { "hi", "IN" }, { "id", "ID" },
+    { "th", "TH" }, { "vi", "VN" }, { "hu", "HU" }, { "ro", "RO" }, { "sk", "SK" },
+    { "bg", "BG" }, { "hr", "HR" }, { "ca", "ES" }, { "fa", "IR" }, { "ms", "MY" },
+    { "tl", "PH" }, { "et", "EE" }, { "lv", "LV" }, { "lt", "LT" }, { "sl", "SI" },
+    { "sr", "RS" }, { "is", "IS" }, { "ga", "IE" }, { "cy", "GB" }, { "eu", "ES" },
+    { "gl", "ES" }, { "af", "ZA" }, { "sw", "KE" }, { "bn", "BD" }, { "ur", "PK" },
+    { "ta", "IN" }, { "te", "IN" }, { "ml", "IN" }, { "mr", "IN" }, { "gu", "IN" },
+    { "kn", "IN" }, { "pa", "IN" }, { "my", "MM" }, { "km", "KH" }, { "lo", "LA" },
+};
+
+int apak_deviceNormalizeLocale(const char *in, char *out, size_t cap) {
+    char lang[8], region[8];
+    size_t ln = 0, rn = 0, i = 0;
+    const char *p = in;
+    if (!out || !cap) return 0;
+    out[0] = '\0';
+    if (!p) return 0;
+    while (*p == ' ' || *p == '\t') p++;
+    if (!*p) return 0;
+    if (strcmp(p, "C") == 0 || strncmp(p, "C.", 2) == 0 || strcmp(p, "POSIX") == 0) return 0;
+    while (p[i] && p[i] != '_' && p[i] != '-' && p[i] != '.' && p[i] != '@' && ln + 1 < sizeof lang) {
+        lang[ln++] = (char)tolower((unsigned char)p[i]);
+        i++;
+    }
+    lang[ln] = '\0';
+    if (!ln) return 0;
+    if (p[i] == '_' || p[i] == '-') {
+        i++;
+        while (p[i] && p[i] != '.' && p[i] != '@' && p[i] != '_' && p[i] != '-' && rn + 1 < sizeof region) {
+            region[rn++] = (char)toupper((unsigned char)p[i]);
+            i++;
+        }
+    }
+    region[rn] = '\0';
+    if (!rn) {
+        for (i = 0; i < sizeof kLocaleRegions / sizeof kLocaleRegions[0]; i++) {
+            if (strcmp(kLocaleRegions[i].lang, lang) == 0) {
+                snprintf(region, sizeof region, "%s", kLocaleRegions[i].region);
+                break;
+            }
+        }
+    }
+    if (region[0]) snprintf(out, cap, "%s_%s", lang, region);
+    else snprintf(out, cap, "%s", lang);
+    return 1;
+}
+
+void apak_deviceLocale(char *out, size_t cap) {
+    static const char *const names[] = { "ANDROIDPAK_LANG", "JUKAHUB_LANG", "LC_ALL", "LANG" };
+    size_t i;
+    if (!out || !cap) return;
+    out[0] = '\0';
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        const char *v = getenv(names[i]);
+        if (!v || !*v) continue;
+        if (apak_deviceNormalizeLocale(v, out, cap)) return;
+        /* C/POSIX on LC_ALL/LANG is the default locale (English); it must not
+         * fall through to a lower-priority variable with another language. */
+        if (strcmp(v, "C") == 0 || strncmp(v, "C.", 2) == 0 || strcmp(v, "POSIX") == 0) {
+            snprintf(out, cap, "en_US");
+            return;
+        }
+    }
+    snprintf(out, cap, "en_US");
+}
+
+void apak_deviceLocaleTag(char *out, size_t cap) {
+    size_t i;
+    if (!out || !cap) return;
+    apak_deviceLocale(out, cap);
+    for (i = 0; out[i] && i + 1 < cap; i++)
+        if (out[i] == '_') out[i] = '-';
+}

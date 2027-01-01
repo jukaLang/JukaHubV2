@@ -832,17 +832,18 @@ typedef struct ApakConfig {
 
 static void configDefaults(ApakConfig *c) {
     int w = 1280, h = 720;
-    const char *lang = getenv("LC_ALL");
+    char loc[32];
     apak_devicePanel(&w, &h);
     memset(c, 0, sizeof *c);
     memcpy(c->language, "en", 2);
     memcpy(c->country, "US", 2);
-    if (!lang || !*lang) lang = getenv("LANG");
-    /* LANG=de_DE.UTF-8 → language "de", country "DE" (C/POSIX stay en-US) */
-    if (lang && strlen(lang) >= 5 && lang[2] == '_' && lang[0] >= 'a' && lang[0] <= 'z' && lang[1] >= 'a' &&
-        lang[1] <= 'z' && lang[3] >= 'A' && lang[3] <= 'Z' && lang[4] >= 'A' && lang[4] <= 'Z') {
-        memcpy(c->language, lang, 2);
-        memcpy(c->country, lang + 3, 2);
+    /* ANDROIDPAK_LANG (JukaHub's language) → JUKAHUB_LANG → LC_ALL/LANG →
+     * en_US, normalised to language + country. */
+    apak_deviceLocale(loc, sizeof loc);
+    if (strlen(loc) >= 2) {
+        memcpy(c->language, loc, 2);
+        if (loc[2] == '_' && strlen(loc) >= 5) memcpy(c->country, loc + 3, 2);
+        else { c->country[0] = 0; c->country[1] = 0; }
     }
     c->orientation = w >= h ? 2 : 1;  /* ACONFIGURATION_ORIENTATION_LAND/PORT */
     c->touchscreen = 1;               /* NOTOUCH: buttons and sticks only     */

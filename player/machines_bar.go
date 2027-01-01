@@ -85,6 +85,8 @@ func machinesBarDefs() []machinesBarDef {
 			}
 		}},
 		{title: "Shake", value: func() string { return "K" }, action: machinesShake},
+		{title: "Scene", value: machinesFunSceneShort, action: machinesNextFunScene},
+		{title: "Hoop", value: func() string { return machinesOnOff(machinesHoopEnabled) }, action: machinesToggleHoop},
 		{title: "More", value: func() string { return "M" }, action: func() {
 			machinesQuickBarOpen = false
 			machinesOpenPanel()
