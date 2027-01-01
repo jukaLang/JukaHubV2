@@ -448,7 +448,8 @@ func psPanelPlay(c, at psConsole) {
 	// Quality 0, Volume 0 and an empty PSN Account-ID over the user's settings.
 	psPanelSaveSettings()
 	closeChiakiPanel()
-	ShowToast(c.label()+" is starting — JukaHub closes while it runs", ToastKindInfo)
+	handoffSplashSet(launchSplashForEmulator("Remote Play", c.label(), "PlayStation", ""))
+	ShowToast(c.label()+" is starting…", ToastKindInfo)
 	requestAppExit()
 }
 

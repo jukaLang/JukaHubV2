@@ -50,6 +50,9 @@ var frameDirtyFlag atomic.Bool
 func frameMarkDirty() {
 	frameDirtyFlag.Store(true)
 	homeStillFrameInvalidate()
+	// A change raised off the main thread also wakes a sleeping still-frame
+	// gate (stillframes.go): the screen it changed may be Home or the Browser.
+	stillWake()
 }
 
 // framePresented is what the last presented frame leaves behind for the

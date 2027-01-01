@@ -581,10 +581,12 @@ func hakuxHandoffStart(game libraryGame, launcher string, menu *hakuxHandoffMenu
 	}
 	logInfo(tag, "%s gets the screen to itself: hand-off script pid %d runs %s once JukaHub has closed, and launch.sh starts JukaHub again when the game ends",
 		title, pid, strings.Join(append([]string{name}, args...), " "))
+	splash := handoffSplashForKind(kind, game, launcher, menu != nil)
+	handoffSplashSet(splash)
 	if menu != nil {
-		ShowToast(title+" is opening — JukaHub closes while it is open and comes back after", ToastKindInfo)
+		ShowToast("Opening "+splash.Emulator+"…", ToastKindInfo)
 	} else {
-		ShowToast(title+" is starting — JukaHub closes while it plays and comes back after", ToastKindInfo)
+		ShowToast("Starting "+title+" in "+splash.Emulator+"…", ToastKindInfo)
 	}
 	requestAppExit()
 	return true

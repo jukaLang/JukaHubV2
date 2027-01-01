@@ -1620,6 +1620,7 @@ func launchEmulatorEntry(e emuEntry) {
 	// What it prints, and how it ends: an emulator that cannot open gets the
 	// launch card with its bug report (launchreport.go).
 	watch := emuTileWatchBegin(emuTileLaunchKind, e.Name, path, cmd)
+	launchSplashBeforeChild(launchSplashForEmuEntry(e, path))
 	if err := screenChildStart(cmd); err != nil {
 		restoreProfile()
 		watch.failed(err)

@@ -1513,6 +1513,13 @@ type webDocument struct {
 	// rather than inside a run.
 	FormHidden map[int][]webHiddenField
 
+	// Captchas records every CAPTCHA widget mount the parse pass met: the
+	// service, its site key when the page named one, and the form the mount
+	// sits in. The captcha solver (brw_captchasolver.go) submits these to an
+	// external service the user configured and, when the service answers,
+	// adds the response field to the form's hidden inputs here.
+	Captchas []webCaptchaMount
+
 	mu     sync.Mutex
 	stamp  webLayoutStamp
 	layout *webLayout

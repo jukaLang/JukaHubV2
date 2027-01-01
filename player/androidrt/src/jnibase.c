@@ -21086,6 +21086,10 @@ static const ApakJMethodDef kSpannableStringBuilder[] = {
     M("delete", "(II)Landroid/text/Editable;", ssb_delete),
     M("replace", "(IILjava/lang/CharSequence;)Landroid/text/SpannableStringBuilder;", ssb_replace),
     M("replace", "(IILjava/lang/CharSequence;)Landroid/text/Editable;", ssb_replace),
+    M("insert", "(ILjava/lang/CharSequence;)Landroid/text/Editable;", sb_insertCsq),
+    M("append", "(Ljava/lang/CharSequence;)Landroid/text/Editable;", sb_appendCsq),
+    M("append", "(Ljava/lang/CharSequence;II)Landroid/text/Editable;", sb_appendCsqRange),
+    M("append", "(C)Landroid/text/Editable;", sb_appendChar),
     END,
 };
 /* new ArrayList(collection), and the List methods that take a Collection.

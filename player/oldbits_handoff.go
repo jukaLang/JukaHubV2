@@ -288,7 +288,8 @@ func oldBitsHandoffStart(name, script string, plan portLaunchPlan) bool {
 	go memSwapLaunch()
 	logInfo(tag, "%s gets the handheld to itself: hand-off script pid %d runs %s once JukaHub has closed (%s), and launch.sh starts JukaHub again when the game ends",
 		title, pid, strings.Join(spec.Command, " "), what)
-	ShowToast(title+" is starting — JukaHub closes while it plays and comes back after", ToastKindInfo)
+	handoffSplashSet(handoffSplashForKind(handoffKindOldBits, game, script, false))
+	ShowToast("Starting "+title+"…", ToastKindInfo)
 	requestAppExit()
 	return true
 }

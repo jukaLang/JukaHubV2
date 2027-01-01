@@ -94,6 +94,52 @@ type webCaptchaWidget struct {
 	Invisible bool
 }
 
+// webCaptchaMount is one widget mount the parse pass recorded for the captcha
+// solver (brw_captchasolver.go): the service, its site key when the page
+// carried one, and the form the mount sits in (0 when it is outside a form —
+// a token for it has no form to ride on and is not solved).
+type webCaptchaMount struct {
+	Provider string
+	Sitekey  string
+	FormID   int
+	// Invisible is a mount the page asked to draw nothing for; the solver
+	// still serves it, the way the page's own script would run it.
+	Invisible bool
+}
+
+// webCaptchaSitekeyValue reads the widget site key a mount carries: the
+// attribute the service's script looks for before it draws anything. The
+// several attribute names cover the services' own docs; ok is false when the
+// element named none.
+func webCaptchaSitekeyValue(attrs string) (string, bool) {
+	for _, name := range []string{"data-sitekey", "data-site-key", "data-hcaptcha-sitekey", "data-turnstile-sitekey"} {
+		if v := strings.TrimSpace(htmlAttrValue(htmlTagAttribute(attrs, name))); v != "" {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// webCaptchaSitekeyFromSrc reads a site key out of a widget frame's address,
+// where a script-mounted widget put it: reCAPTCHA's ?k=, hCaptcha's and
+// Turnstile's ?sitekey=. Empty when the address names none.
+func webCaptchaSitekeyFromSrc(src string) string {
+	at := strings.IndexByte(src, '?')
+	if at < 0 {
+		return ""
+	}
+	query, err := url.ParseQuery(src[at+1:])
+	if err != nil {
+		return ""
+	}
+	for _, name := range []string{"sitekey", "k", "publicKey"} {
+		if v := strings.TrimSpace(query.Get(name)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // webCaptchaHint collects the attributes a page names an embed by: its class,
 // id, title, name and accessible label. Scripts and themes put the service's
 // name in one of them when the address alone does not say it.
@@ -287,6 +333,23 @@ func webCaptchaCaptionStyle(style webStyle, surface sdl.Color) webStyle {
 	return st
 }
 
+// addCaptchaMountNote records a widget mount for the captcha solver: the
+// service, its site key from the element or its frame's address, and the form
+// it sits in. A mount outside a form is recorded too, but a token for it has
+// nothing to ride on, so the solver skips it.
+func (p *webParser) addCaptchaMountNote(provider, attrs, src string, invisible bool) {
+	sitekey, ok := webCaptchaSitekeyValue(attrs)
+	if !ok {
+		sitekey = webCaptchaSitekeyFromSrc(src)
+	}
+	if sitekey == "" {
+		return
+	}
+	p.doc.Captchas = append(p.doc.Captchas, webCaptchaMount{
+		Provider: provider, Sitekey: sitekey, FormID: p.form.ID, Invisible: invisible,
+	})
+}
+
 // addCaptchaCaption draws the provider's name, the sentence that the check
 // cannot be completed here, and the way forward, as runs of one block.
 func (p *webParser) addCaptchaCaption(st webStyle, widget webCaptchaWidget) {
@@ -307,7 +370,8 @@ func (p *webParser) addCaptchaCaption(st webStyle, widget webCaptchaWidget) {
 // addCaptchaNotice is the invisible widget's place in the page: no box, since
 // Chrome shows none, but the sentence that the check cannot be completed here
 // and the way forward, so a form whose only check is invisible is explained.
-func (p *webParser) addCaptchaNotice(style webStyle, widget webCaptchaWidget) {
+func (p *webParser) addCaptchaNotice(style webStyle, widget webCaptchaWidget, attrs string) {
+	p.addCaptchaMountNote(widget.Provider, attrs, widget.Src, true)
 	p.beginBoxBlock(webPlainStyle(style), false)
 	p.addCaptchaCaption(webCaptchaCaptionStyle(style, p.doc.Paper), widget)
 	p.flush()
@@ -458,6 +522,10 @@ func (p *webParser) addCaptchaBlock(name string, widget webCaptchaWidget, attrs 
 	if p.inHead {
 		return
 	}
+	// The solver (brw_captchasolver.go) wants to know the mount exists: the
+	// service, its site key, and the form it sits in, recorded before any
+	// drawing decision.
+	p.addCaptchaMountNote(widget.Provider, attrs, widget.Src, false)
 	style := p.computeStyle(webNewElement(name, attrs), attrs)
 	if style.Hidden || style.Invisible {
 		return
@@ -466,7 +534,7 @@ func (p *webParser) addCaptchaBlock(name string, widget webCaptchaWidget, attrs 
 		// Chrome shows nothing for an invisible widget until the page asks the
 		// service to run, so no box is reserved; the note that the check cannot
 		// be completed here still stands where the mount was.
-		p.addCaptchaNotice(style, widget)
+		p.addCaptchaNotice(style, widget, attrs)
 		return
 	}
 	// The widget's own frame, when the element declares no width of its own. A

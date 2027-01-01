@@ -121,6 +121,7 @@ func launchRetroArchMenu(e emuEntry) {
 	// What RetroArch prints, and how it ends: one that cannot open its menu
 	// gets the launch card with its bug report (launchreport.go).
 	watch := emuTileWatchBegin(raMenuLaunchKind, e.Name, bin, cmd)
+	launchSplashBeforeChild(launchSplashForEmuEntry(e, bin))
 	if err := screenChildStart(cmd); err != nil {
 		restoreProfile()
 		watch.failed(err)

@@ -152,6 +152,7 @@ func mlStartSelfTestCtx(ctx context.Context) error {
 		return err
 	}
 	logInfo("moonlight", "handed the screen to %s for the handheld check", mlHelperName)
+	handoffSplashSet(launchSplashForEmulator("Moonlight", "Handheld check", "", ""))
 	requestAppExit()
 	return nil
 }

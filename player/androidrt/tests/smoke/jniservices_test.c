@@ -27,6 +27,7 @@
 #include "jni.h"
 
 #include "fixture_apk.h"
+#include "device.h"
 
 /* The activity's key dispatcher lives in jnibase.c with no public header (the
  * runner calls it by name), and a dialog window's Back rule is checked here
@@ -38,6 +39,11 @@ void runner_requestExit(ActivityRunner *runner, int code) { (void)runner; (void)
 /* The JNI View tree's layout pass, which jnibase.c exports: the same one the
  * runner calls after a screen's content view is in. */
 void androidrt_jview_layout(void *v, int l, int t, int r, int b);
+extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
+extern void androidrt_activity_drawFrame(void);
+extern void androidrt_activity_setContentView(ApakJObject *v);
+extern void androidrt_activity_clearContentView(void);
+extern int androidrt_activity_dispatchMotion(ApakJObject *ev);
 int android_surfaceProbe(int width, int height, int *works) {
     (void)width;
     (void)height;
@@ -377,6 +383,45 @@ static const ApakJClassDef kTestAttrSetDef = {
     "com/example/utility/TestAttrSet", "java/lang/Object", kTestAttrSet, NULL,
 };
 
+/* A TextWatcher and an OnEditorActionListener written in C, so an EditText's
+ * notifications are observed the way an app's own listener would. */
+static int g_twBefore, g_twChanged, g_twAfter, g_twStart, g_twBeforeCount, g_twCount;
+static char g_twText[128];
+static void t_twBefore(ApakJCall *c) { (void)c; g_twBefore++; }
+static void t_twChanged(ApakJCall *c) {
+    const char *u = c->args[0].l ? apak_jniStringUtf((ApakJObject *)c->args[0].l) : NULL;
+    g_twChanged++;
+    g_twStart = c->nargs > 1 ? (int)c->args[1].i : -1;
+    g_twBeforeCount = c->nargs > 2 ? (int)c->args[2].i : -1;
+    g_twCount = c->nargs > 3 ? (int)c->args[3].i : -1;
+    if (u) snprintf(g_twText, sizeof g_twText, "%s", u);
+}
+static void t_twAfter(ApakJCall *c) { (void)c; g_twAfter++; }
+static const ApakJMethodDef kTestWatcher[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "beforeTextChanged", "(Ljava/lang/CharSequence;III)V", 0, t_twBefore },
+    { "onTextChanged", "(Ljava/lang/CharSequence;III)V", 0, t_twChanged },
+    { "afterTextChanged", "(Landroid/text/Editable;)V", 0, t_twAfter },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kTestWatcherDef = {
+    "com/example/utility/TestWatcher", "java/lang/Object", kTestWatcher, NULL,
+};
+static int g_editorActions, g_editorActionId;
+static void t_editorAction(ApakJCall *c) {
+    g_editorActions++;
+    g_editorActionId = c->nargs > 1 ? (int)c->args[1].i : -1;
+    c->ret.z = 1;
+}
+static const ApakJMethodDef kTestEditorAction[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "onEditorAction", "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z", 0, t_editorAction },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kTestEditorActionDef = {
+    "com/example/utility/TestEditorAction", "java/lang/Object", kTestEditorAction, NULL,
+};
+
 static int failures;
 static void check(int ok, const char *what, const char *detail) {
     if (ok) {
@@ -417,6 +462,141 @@ static const char *staticString(void *clazz, const char *name) {
 }
 
 static ApakJObject *newStr(const char *s) { return (ApakJObject *)FN(S_NewStringUTF, FnNewStringUTF)(g_env, s); }
+
+/* ── helpers for the UI, text input and locale checks ─────────────── */
+static int countColorIn(const uint32_t *px, int w, int x0, int y0, int x1, int y1, uint32_t color) {
+    int x, y, n = 0;
+    if (!px || w <= 0) return 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++)
+            if (px[y * w + x] == color) n++;
+    return n;
+}
+static uint32_t blendColor(uint32_t s, uint32_t d) {
+    unsigned sa = (s >> 24) & 0xffu, da = (d >> 24) & 0xffu, oa, r, g, b;
+    if (sa == 0) return d;
+    if (sa == 255) return s | 0xff000000u;
+    oa = sa * 255u + da * (255u - sa);
+    if (oa == 0) return 0;
+    r = (((s >> 16) & 0xffu) * sa * 255u + ((d >> 16) & 0xffu) * da * (255u - sa)) / oa;
+    g = (((s >> 8) & 0xffu) * sa * 255u + ((d >> 8) & 0xffu) * da * (255u - sa)) / oa;
+    b = ((s & 0xffu) * sa * 255u + (d & 0xffu) * da * (255u - sa)) / oa;
+    return (((oa / 255u) & 0xffu) << 24) | ((r & 0xffu) << 16) | ((g & 0xffu) << 8) | (b & 0xffu);
+}
+static int viewInt(ApakJObject *v, const char *name) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!v || call(v, name, "()I", NULL, &r) != 0) return -99999;
+    return (int)r.i;
+}
+static int viewBool(ApakJObject *v, const char *name) {
+    ApakJValue r;
+    memset(&r, 0, sizeof r);
+    if (!v || call(v, name, "()Z", NULL, &r) != 0) return -1;
+    return r.z ? 1 : 0;
+}
+static ApakJObject *newViewWithCtx(const char *cls, ApakJObject *ctx) {
+    ApakJObject *v = apak_jniNewInstance(cls);
+    ApakJValue a[1], r;
+    if (!v) return NULL;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].l = ctx;
+    (void)call(v, "<init>", "(Landroid/content/Context;)V", a, &r);
+    return v;
+}
+static void setLinearLp(ApakJObject *v, int w, int h) {
+    ApakJObject *lp = apak_jniNewInstance("android/widget/LinearLayout$LayoutParams");
+    ApakJValue a[2], r;
+    if (!v || !lp) return;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].i = w;
+    a[1].i = h;
+    (void)call(lp, "<init>", "(II)V", a, &r);
+    memset(a, 0, sizeof a);
+    a[0].l = lp;
+    (void)call(v, "setLayoutParams", "(Landroid/view/ViewGroup$LayoutParams;)V", a, NULL);
+}
+static void setViewText(ApakJObject *v, const char *s) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = newStr(s);
+    (void)call(v, "setText", "(Ljava/lang/CharSequence;)V", a, NULL);
+}
+static void setSelectionRange(ApakJObject *v, int start, int end) {
+    ApakJValue a[2];
+    memset(a, 0, sizeof a);
+    a[0].i = start;
+    a[1].i = end;
+    (void)call(v, "setSelection", "(II)V", a, NULL);
+}
+static void addChildViewJ(ApakJObject *parent, ApakJObject *child) {
+    ApakJValue a[1];
+    memset(a, 0, sizeof a);
+    a[0].l = child;
+    (void)call(parent, "addView", "(Landroid/view/View;)V", a, NULL);
+}
+static const char *textVia(ApakJObject *v, const char *getSig) {
+    ApakJValue r, s;
+    if (!v) return NULL;
+    memset(&r, 0, sizeof r);
+    if (call(v, "getText", getSig, NULL, &r) != 0 || !r.l) return NULL;
+    if (apak_jniStringUtf((ApakJObject *)r.l)) return apak_jniStringUtf((ApakJObject *)r.l);
+    memset(&s, 0, sizeof s);
+    if (call((ApakJObject *)r.l, "toString", "()Ljava/lang/String;", NULL, &s) != 0 || !s.l) return NULL;
+    return apak_jniStringUtf((ApakJObject *)s.l);
+}
+static const char *editTextUtf(ApakJObject *edit) {
+    return textVia(edit, "()Landroid/text/Editable;");
+}
+static const char *textViewUtf(ApakJObject *tv) {
+    return textVia(tv, "()Ljava/lang/CharSequence;");
+}
+static const char *localeUtf(ApakJObject *loc) {
+    ApakJValue r;
+    if (!loc) return NULL;
+    memset(&r, 0, sizeof r);
+    if (call(loc, "toString", "()Ljava/lang/String;", NULL, &r) != 0 || !r.l) return NULL;
+    return apak_jniStringUtf((ApakJObject *)r.l);
+}
+static ApakJObject *motionEv(int action, float x, float y) {
+    ApakMotionEventData m;
+    memset(&m, 0, sizeof m);
+    m.source = AINPUT_SOURCE_TOUCHSCREEN;
+    m.action = action;
+    m.axes[0] = x;
+    m.axes[1] = y;
+    m.toolType = 1;
+    return apak_jniNewMotionEvent(&m);
+}
+static ApakJObject *keyEv(int action, int keyCode, int metaState, int source) {
+    ApakKeyEventData k;
+    memset(&k, 0, sizeof k);
+    k.action = action;
+    k.keyCode = keyCode;
+    k.metaState = metaState;
+    k.source = source;
+    return apak_jniNewKeyEvent(&k);
+}
+static void sendKey(int keyCode, int metaState, int source) {
+    ApakJObject *ev = keyEv(AKEY_EVENT_ACTION_DOWN, keyCode, metaState, source);
+    if (ev) androidrt_activity_dispatchKey(ev);
+    ev = keyEv(AKEY_EVENT_ACTION_UP, keyCode, metaState, source);
+    if (ev) androidrt_activity_dispatchKey(ev);
+}
+static void tapAt(float x, float y) {
+    ApakJObject *ev = motionEv(AMOTION_EVENT_ACTION_DOWN, x, y);
+    if (ev) androidrt_activity_dispatchMotion(ev);
+    ev = motionEv(AMOTION_EVENT_ACTION_UP, x, y);
+    if (ev) androidrt_activity_dispatchMotion(ev);
+}
+enum {
+    TK_A = 29, TK_H = 36, TK_ENTER = 66, TK_DEL = 67, TK_SPACE = 62,
+    TK_HOME = 122, TK_END = 123, TK_COPY = 278, TK_CUT = 277, TK_PASTE = 279,
+};
 
 /* staticObject reads a static object field the way an app does — the shape
  * ViewOutlineProvider.BOUNDS has. */
@@ -741,6 +921,8 @@ int main(int argc, char **argv) {
     apak_jniDefine(&kLongListenerDef);
     apak_jniDefine(&kTestLayoutManagerDef);
     apak_jniDefine(&kTestAttrSetDef);
+    apak_jniDefine(&kTestWatcherDef);
+    apak_jniDefine(&kTestEditorActionDef);
     g_env = apak_jniMainEnv();
     check(g_env != NULL, "the JNI environment starts", NULL);
     if (!g_env) return 1;
@@ -5966,6 +6148,627 @@ int main(int argc, char **argv) {
             check(dr.l && call((ApakJObject *)dr.l, "toMillis", "()J", NULL, &r) == 0 && r.j == 7200000,
                   "Duration.ofHours(2).toMillis is 7200000", NULL);
         }
+    }
+
+    /* 17l. Locale: AndroidRT opens in English unless JukaHub names a language,
+     *      follows JukaHub's language code as the device locale, and normalises
+     *      codes like de/pt-BR into Android's language_REGION form. */
+    {
+        char loc[32];
+        ApakJValue lr;
+        ApakJObject *cfg;
+#if !defined(_WIN32)
+        unsetenv("ANDROIDPAK_LANG");
+        unsetenv("JUKAHUB_LANG");
+        unsetenv("LC_ALL");
+        unsetenv("LANG");
+#endif
+        apak_deviceLocale(loc, sizeof loc);
+        check(strcmp(loc, "en_US") == 0, "AndroidRT defaults to English when no language is set", loc);
+        memset(&lr, 0, sizeof lr);
+        check(staticCall("java/util/Locale", "getDefault", "()Ljava/util/Locale;", NULL, &lr) == 0 && lr.l &&
+                  strcmp(localeUtf((ApakJObject *)lr.l), "en_US") == 0,
+              "Locale.getDefault() answers en_US by default", lr.l ? localeUtf((ApakJObject *)lr.l) : "null");
+        cfg = apak_jniNewInstance("android/content/res/Configuration");
+        memset(&lr, 0, sizeof lr);
+        if (cfg) (void)call(cfg, "getLocale", "()Ljava/util/Locale;", NULL, &lr);
+        check(cfg && lr.l && strcmp(localeUtf((ApakJObject *)lr.l), "en_US") == 0,
+              "Configuration.getLocale() is en_US by default", lr.l ? localeUtf((ApakJObject *)lr.l) : "null");
+#if !defined(_WIN32)
+        setenv("ANDROIDPAK_LANG", "de", 1);
+        apak_deviceLocale(loc, sizeof loc);
+        check(strcmp(loc, "de_DE") == 0, "ANDROIDPAK_LANG=de normalises to Android's de_DE", loc);
+        memset(&lr, 0, sizeof lr);
+        check(staticCall("java/util/Locale", "getDefault", "()Ljava/util/Locale;", NULL, &lr) == 0 && lr.l &&
+                  strcmp(localeUtf((ApakJObject *)lr.l), "de_DE") == 0,
+              "Locale.getDefault() follows ANDROIDPAK_LANG", lr.l ? localeUtf((ApakJObject *)lr.l) : "null");
+        cfg = apak_jniNewInstance("android/content/res/Configuration");
+        memset(&lr, 0, sizeof lr);
+        if (cfg) (void)call(cfg, "getLocale", "()Ljava/util/Locale;", NULL, &lr);
+        check(cfg && lr.l && strcmp(localeUtf((ApakJObject *)lr.l), "de_DE") == 0,
+              "Configuration.getLocale() follows ANDROIDPAK_LANG", lr.l ? localeUtf((ApakJObject *)lr.l) : "null");
+        unsetenv("ANDROIDPAK_LANG");
+        setenv("JUKAHUB_LANG", "pt-BR", 1);
+        apak_deviceLocale(loc, sizeof loc);
+        check(strcmp(loc, "pt_BR") == 0, "JUKAHUB_LANG=pt-BR is the default locale when ANDROIDPAK_LANG is absent", loc);
+        memset(&lr, 0, sizeof lr);
+        check(staticCall("java/util/Locale", "getDefault", "()Ljava/util/Locale;", NULL, &lr) == 0 && lr.l &&
+                  strcmp(localeUtf((ApakJObject *)lr.l), "pt_BR") == 0,
+              "Locale.getDefault() follows JukaHub's pt-BR", lr.l ? localeUtf((ApakJObject *)lr.l) : "null");
+        setenv("ANDROIDPAK_LANG", "fr", 1);
+        apak_deviceLocale(loc, sizeof loc);
+        check(strcmp(loc, "fr_FR") == 0, "ANDROIDPAK_LANG wins over JUKAHUB_LANG", loc);
+        unsetenv("ANDROIDPAK_LANG");
+        unsetenv("JUKAHUB_LANG");
+        setenv("LANG", "C.UTF-8", 1);
+        apak_deviceLocale(loc, sizeof loc);
+        check(strcmp(loc, "en_US") == 0, "a C/POSIX host locale still resolves to English", loc);
+        unsetenv("LANG");
+#endif
+    }
+
+    /* 17m. A programmatic screen lays out and draws, then reflows when the app
+     *      changes text, padding or visibility: the frame updates without the
+     *      app calling a layout pass itself. */
+    {
+        ApakJObject *ctx = apak_jniActivity();
+        ApakJObject *root = newViewWithCtx("android/widget/LinearLayout", ctx);
+        ApakJObject *label = newViewWithCtx("android/widget/TextView", ctx);
+        ApakJObject *edit = newViewWithCtx("android/widget/EditText", ctx);
+        ApakJValue a[4];
+        uint32_t *px;
+        int w = 0, h = 0, labelTop, labelH0, editTop0, editH;
+        const uint32_t bg = 0xFF102030u;
+        char longText[512];
+        int i;
+        if (root) {
+            memset(a, 0, sizeof a);
+            a[0].i = 1;
+            (void)call(root, "setOrientation", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)bg;
+            (void)call(root, "setBackgroundColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 8; a[1].i = 8; a[2].i = 8; a[3].i = 8;
+            (void)call(root, "setPadding", "(IIII)V", a, NULL);
+            setLinearLp(root, -1, -1);
+        }
+        if (label) {
+            setViewText(label, "Hi");
+            memset(a, 0, sizeof a);
+            a[0].f = 20.0f;
+            (void)call(label, "setTextSize", "(F)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFFFFFFu;
+            (void)call(label, "setTextColor", "(I)V", a, NULL);
+            setLinearLp(label, -1, -2);
+            if (root) addChildViewJ(root, label);
+        }
+        if (edit) {
+            memset(a, 0, sizeof a);
+            a[0].f = 20.0f;
+            (void)call(edit, "setTextSize", "(F)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFFFFFFu;
+            (void)call(edit, "setTextColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("Type here");
+            (void)call(edit, "setHint", "(Ljava/lang/CharSequence;)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFF00FF00u;
+            (void)call(edit, "setHintTextColor", "(I)V", a, NULL);
+            setLinearLp(edit, -1, -2);
+            if (root) addChildViewJ(root, edit);
+        }
+        check(root && label && edit, "a programmatic LinearLayout, TextView and EditText exist", NULL);
+        androidrt_activity_clearContentView();
+        androidrt_activity_setContentView(root);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px != NULL && w == 1280 && h == 720, "the programmatic screen draws at the panel's size", NULL);
+        if (px && root && label && edit) {
+            labelTop = viewInt(label, "getTop");
+            labelH0 = viewInt(label, "getHeight");
+            editTop0 = viewInt(edit, "getTop");
+            editH = viewInt(edit, "getHeight");
+            check(px[1 * w + 1] == bg, "the root's background fills the window", NULL);
+            check(labelTop == 8 && labelH0 > 0 && editTop0 == labelTop + labelH0,
+                  "the label and EditText are stacked inside the root padding", NULL);
+            check(countColorIn(px, w, 0, 0, w, labelTop + labelH0, 0xFFFFFFFFu) > 10,
+                  "the label's text is painted", NULL);
+            check(countColorIn(px, w, 0, editTop0, w, editTop0 + editH, 0xFF00FF00u) > 5,
+                  "the empty EditText's hint is painted in its hint colour", NULL);
+
+            longText[0] = 0;
+            for (i = 0; i < 6; i++) strcat(longText, "The quick brown fox jumps over the lazy dog. ");
+            setViewText(label, longText);
+            androidrt_activity_drawFrame();
+            px = androidrt_canvas_pixels(&w, &h);
+            check(viewInt(label, "getHeight") > labelH0 && viewInt(edit, "getTop") > editTop0,
+                  "setText re-lays out the screen on the next frame (label grows, EditText moves down)", NULL);
+            setViewText(label, "Hi");
+            androidrt_activity_drawFrame();
+            check(viewInt(label, "getHeight") == labelH0 && viewInt(edit, "getTop") == editTop0,
+                  "setting the text back shrinks the label and moves the EditText back", NULL);
+
+            memset(a, 0, sizeof a);
+            a[0].i = 0; a[1].i = 40; a[2].i = 0; a[3].i = 0;
+            (void)call(label, "setPadding", "(IIII)V", a, NULL);
+            androidrt_activity_drawFrame();
+            check(viewInt(label, "getHeight") >= labelH0 + 40 && viewInt(edit, "getTop") >= editTop0 + 40,
+                  "setPadding grows the label and pushes the EditText down", NULL);
+            memset(a, 0, sizeof a);
+            (void)call(label, "setPadding", "(IIII)V", a, NULL);
+            androidrt_activity_drawFrame();
+
+            memset(a, 0, sizeof a);
+            a[0].i = 8;
+            (void)call(label, "setVisibility", "(I)V", a, NULL);
+            androidrt_activity_drawFrame();
+            check(viewInt(edit, "getTop") == 8, "setVisibility(GONE) removes the label and moves the EditText up", NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            (void)call(label, "setVisibility", "(I)V", a, NULL);
+            androidrt_activity_drawFrame();
+            check(viewInt(edit, "getTop") == editTop0, "setVisibility(VISIBLE) restores the label's space", NULL);
+
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFF0000u;
+            (void)call(edit, "setHintTextColor", "(I)V", a, NULL);
+            androidrt_activity_drawFrame();
+            px = androidrt_canvas_pixels(&w, &h);
+            check(px && countColorIn(px, w, 0, editTop0, w, editTop0 + editH, 0xFFFF0000u) > 5,
+                  "setHintTextColor repaints the hint in the new colour", NULL);
+            check(px && countColorIn(px, w, 0, editTop0, w, editTop0 + editH, 0xFF00FF00u) == 0,
+                  "the hint's previous colour is gone", NULL);
+        }
+    }
+
+    /* 17n. Focus, selection, caret and the on-screen keyboard: a focused
+     *      EditText shows the keyboard, the controller navigates and types on
+     *      it, physical keys still reach the field, the IME calls show/hide it,
+     *      touches press keys and place/drag the selection. */
+    {
+        ApakJObject *ctx = apak_jniActivity();
+        ApakJObject *root = newViewWithCtx("android/widget/LinearLayout", ctx);
+        ApakJObject *edit = newViewWithCtx("android/widget/EditText", ctx);
+        ApakJObject *ime, *editorListener;
+        ApakJValue a[4], r;
+        uint32_t *px;
+        int w = 0, h = 0, editLeft, editTop, editRight, editBottom, kbTop = 720 * 60 / 100;
+        const uint32_t bg = 0xFF102030u;
+        const uint32_t selBlend = blendColor(0x6633B5E5u, bg);
+        if (root) {
+            memset(a, 0, sizeof a);
+            a[0].i = 1;
+            (void)call(root, "setOrientation", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)bg;
+            (void)call(root, "setBackgroundColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 8; a[1].i = 8; a[2].i = 8; a[3].i = 8;
+            (void)call(root, "setPadding", "(IIII)V", a, NULL);
+            setLinearLp(root, -1, -1);
+        }
+        if (edit) {
+            memset(a, 0, sizeof a);
+            a[0].f = 20.0f;
+            (void)call(edit, "setTextSize", "(F)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFFFFFFu;
+            (void)call(edit, "setTextColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].l = newStr("Type here");
+            (void)call(edit, "setHint", "(Ljava/lang/CharSequence;)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFF00FF00u;
+            (void)call(edit, "setHintTextColor", "(I)V", a, NULL);
+            setLinearLp(edit, -1, -2);
+            if (root) addChildViewJ(root, edit);
+        }
+        check(root && edit, "a screen with an EditText exists", NULL);
+        androidrt_activity_clearContentView();
+        androidrt_activity_setContentView(root);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, 0, 0, w, h, 0xFF15171Au) == 0,
+              "the on-screen keyboard is hidden while no field is focused", NULL);
+
+        setViewText(edit, "Hello");
+        setSelectionRange(edit, 0, 5);
+        memset(a, 0, sizeof a);
+        check(call(edit, "requestFocus", "()Z", NULL, &r) == 0 && r.z == 1,
+              "EditText.requestFocus() answers true", NULL);
+        check(viewBool(edit, "hasFocus") == 1 && viewBool(edit, "isFocused") == 1,
+              "the focused EditText reports hasFocus()/isFocused()", NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        editLeft = viewInt(edit, "getLeft");
+        editTop = viewInt(edit, "getTop");
+        editRight = viewInt(edit, "getRight");
+        editBottom = viewInt(edit, "getBottom");
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF15171Au) > 1000,
+              "focusing an EditText draws the on-screen keyboard at the bottom", NULL);
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF3B82F6u) > 100,
+              "the keyboard paints its selected key and accent line", NULL);
+        check(px && countColorIn(px, w, editLeft, editTop, editRight, editBottom, selBlend) > 20,
+              "the selected text range is highlighted over the field", NULL);
+        check(px && countColorIn(px, w, 0, 0, w, h, 0x6633B5E5u) == 0,
+              "the selection highlight is blended, not written with a raw alpha", NULL);
+
+        setViewText(edit, "");
+        memset(a, 0, sizeof a);
+        a[0].i = (int32_t)0xFFFF0000u;
+        (void)call(edit, "setTextColor", "(I)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = (int32_t)0xFF00FF00u;
+        (void)call(edit, "setHintTextColor", "(I)V", a, NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        editTop = viewInt(edit, "getTop");
+        editBottom = viewInt(edit, "getBottom");
+        check(px && countColorIn(px, w, editLeft, editTop, editRight, editBottom, 0xFFFF0000u) > 10,
+              "a focused empty EditText draws its caret in the text colour", NULL);
+        check(px && countColorIn(px, w, editLeft, editTop, editRight, editBottom, 0xFF00FF00u) > 5,
+              "the empty EditText still shows its hint", NULL);
+
+        (void)call(edit, "clearFocus", "()V", NULL, NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(viewBool(edit, "hasFocus") == 0, "clearFocus() removes focus", NULL);
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF15171Au) == 0,
+              "clearing focus hides the on-screen keyboard", NULL);
+        check(px && countColorIn(px, w, editLeft, editTop, editRight, editBottom, 0xFFFF0000u) == 0,
+              "clearing focus removes the caret", NULL);
+
+        /* The controller drives the keyboard: d-pad moves, A presses, Select
+         * switches letters/symbols, Shift uppercases, X deletes, Y spaces and
+         * Start sends Enter. */
+        (void)call(edit, "requestFocus", "()Z", NULL, &r);
+        setViewText(edit, "");
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "q") == 0,
+              "the controller's A presses the selected keyboard key (q)", editTextUtf(edit));
+        sendKey(AKEYCODE_DPAD_RIGHT, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_DPAD_DOWN, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws") == 0,
+              "d-pad navigation types w and s from the keyboard rows", editTextUtf(edit));
+        sendKey(AKEYCODE_BUTTON_SELECT, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1") == 0,
+              "Select switches the keyboard to symbols and A types 1", editTextUtf(edit));
+        sendKey(AKEYCODE_BUTTON_SELECT, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_DPAD_DOWN, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_DPAD_DOWN, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_DPAD_RIGHT, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1Z") == 0,
+              "Shift on the keyboard types an uppercase Z", editTextUtf(edit));
+        sendKey(AKEYCODE_BUTTON_X, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1") == 0,
+              "X on the keyboard deletes the last character", editTextUtf(edit));
+        sendKey(AKEYCODE_BUTTON_Y, 0, AINPUT_SOURCE_GAMEPAD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1 ") == 0,
+              "Y on the keyboard types a space", editTextUtf(edit));
+
+        editorListener = apak_jniNewInstance("com/example/utility/TestEditorAction");
+        if (editorListener) (void)call(editorListener, "<init>", "()V", NULL, NULL);
+        memset(a, 0, sizeof a);
+        a[0].z = 1;
+        (void)call(edit, "setSingleLine", "(Z)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = editorListener;
+        (void)call(edit, "setOnEditorActionListener",
+                   "(Landroid/widget/TextView$OnEditorActionListener;)V", a, NULL);
+        g_editorActions = 0;
+        g_editorActionId = -1;
+        sendKey(AKEYCODE_BUTTON_START, 0, AINPUT_SOURCE_GAMEPAD);
+        check(g_editorActions == 1 && g_editorActionId == 6 &&
+                  editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1 ") == 0,
+              "Start sends Enter to the single-line field's OnEditorActionListener", NULL);
+
+        sendKey(AKEYCODE_BACK, 0, AINPUT_SOURCE_KEYBOARD);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF15171Au) == 0,
+              "Back hides the on-screen keyboard", NULL);
+        check(viewBool(edit, "hasFocus") == 1, "hiding the keyboard keeps the field focused", NULL);
+        sendKey(TK_H, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1 h") == 0,
+              "a physical key types into the focused field while the keyboard is hidden", editTextUtf(edit));
+
+        ime = apak_jniNewInstance("android/view/inputmethod/InputMethodManager");
+        check(ime != NULL, "InputMethodManager exists", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = edit;
+        a[1].i = 0;
+        check(ime && call(ime, "showSoftInput", "(Landroid/view/View;I)Z", a, &r) == 0 && r.z == 1,
+              "InputMethodManager.showSoftInput answers true for an EditText", NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF15171Au) > 1000,
+              "showSoftInput draws the on-screen keyboard", NULL);
+        memset(&r, 0, sizeof r);
+        check(ime && call(ime, "isActive", "()Z", NULL, &r) == 0 && r.z == 1,
+              "InputMethodManager.isActive() is true while the keyboard is shown", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = NULL;
+        a[1].i = 0;
+        check(ime && call(ime, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", a, &r) == 0 && r.z == 1,
+              "hideSoftInputFromWindow answers true", NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, 0, kbTop, w, h, 0xFF15171Au) == 0,
+              "hideSoftInputFromWindow hides the keyboard", NULL);
+        memset(&r, 0, sizeof r);
+        check(ime && call(ime, "isActive", "()Z", NULL, &r) == 0 && r.z == 0,
+              "InputMethodManager.isActive() is false after hiding", NULL);
+
+        /* Touch on the keyboard presses the key under the finger. */
+        memset(a, 0, sizeof a);
+        a[0].l = edit;
+        a[1].i = 0;
+        (void)call(ime, "showSoftInput", "(Landroid/view/View;I)Z", a, &r);
+        {
+            int pad = 8, gap = 4, uw = (w - 2 * pad - 9 * gap) / 10, kh = (h - kbTop - 2 * pad - 3 * gap) / 4;
+            float tx = (float)(pad + uw / 2);
+            float ty = (float)(kbTop + pad + kh / 2);
+            tapAt(tx, ty);
+        }
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "qws1 hq") == 0,
+              "touching the keyboard's q key types q", editTextUtf(edit));
+        memset(a, 0, sizeof a);
+        a[0].l = NULL;
+        a[1].i = 0;
+        (void)call(ime, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", a, NULL);
+
+        /* Touching inside a field places the cursor at the tapped position;
+         * dragging selects the range between the two endpoints. */
+        setViewText(edit, "Hello world");
+        (void)call(edit, "clearFocus", "()V", NULL, NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        editLeft = viewInt(edit, "getLeft");
+        editTop = viewInt(edit, "getTop");
+        editRight = viewInt(edit, "getRight");
+        editBottom = viewInt(edit, "getBottom");
+        tapAt((float)(editRight - 4), (float)(editTop + (editBottom - editTop) / 2));
+        check(viewBool(edit, "hasFocus") == 1 &&
+                  viewInt(edit, "getSelectionStart") == 11 && viewInt(edit, "getSelectionEnd") == 11,
+              "tapping the end of an EditText focuses it and places the cursor there", NULL);
+        memset(a, 0, sizeof a);
+        a[0].l = NULL;
+        a[1].i = 0;
+        (void)call(ime, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", a, NULL);
+        {
+            ApakJObject *ev = motionEv(AMOTION_EVENT_ACTION_DOWN, (float)(editLeft + 1),
+                                       (float)(editTop + (editBottom - editTop) / 2));
+            if (ev) androidrt_activity_dispatchMotion(ev);
+            ev = motionEv(AMOTION_EVENT_ACTION_MOVE, (float)(editRight - 4),
+                          (float)(editTop + (editBottom - editTop) / 2));
+            if (ev) androidrt_activity_dispatchMotion(ev);
+            ev = motionEv(AMOTION_EVENT_ACTION_UP, (float)(editRight - 4),
+                          (float)(editTop + (editBottom - editTop) / 2));
+            if (ev) androidrt_activity_dispatchMotion(ev);
+        }
+        check(viewInt(edit, "getSelectionStart") == 0 && viewInt(edit, "getSelectionEnd") == 11,
+              "dragging across an EditText selects the range under the finger", NULL);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, editLeft, editTop, editRight, editBottom, selBlend) > 20,
+              "the dragged selection is painted across the field", NULL);
+
+        /* A multiline field inserts a newline on Enter instead of an editor action. */
+        setViewText(edit, "abc");
+        memset(a, 0, sizeof a);
+        a[0].z = 0;
+        (void)call(edit, "setSingleLine", "(Z)V", a, NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 0x00020001;
+        (void)call(edit, "setInputType", "(I)V", a, NULL);
+        sendKey(TK_ENTER, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "abc\n") == 0,
+              "Enter in a multiline EditText inserts a newline", editTextUtf(edit));
+    }
+
+    /* 17o. Editable text, TextWatchers, clipboard, cursor editing keys and a
+     *      selectable TextView: an app's text callbacks and copy/cut/paste work
+     *      through the same paths as a real Android field. */
+    {
+        ApakJObject *ctx = apak_jniActivity();
+        ApakJObject *root = newViewWithCtx("android/widget/LinearLayout", ctx);
+        ApakJObject *edit = newViewWithCtx("android/widget/EditText", ctx);
+        ApakJObject *sel = newViewWithCtx("android/widget/TextView", ctx);
+        ApakJObject *watcher = apak_jniNewInstance("com/example/utility/TestWatcher");
+        ApakJObject *clipmgr = apak_jniNewInstance("android/content/ClipboardManager");
+        ApakJObject *ed = NULL;
+        ApakJValue a[4], r;
+        uint32_t *px;
+        int w = 0, h = 0, selLeft, selTop, selRight, selBottom;
+        const uint32_t bg = 0xFF102030u;
+        const uint32_t selBlend = blendColor(0x6633B5E5u, bg);
+        if (watcher) (void)call(watcher, "<init>", "()V", NULL, NULL);
+        if (root) {
+            memset(a, 0, sizeof a);
+            a[0].i = 1;
+            (void)call(root, "setOrientation", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)bg;
+            (void)call(root, "setBackgroundColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = 8; a[1].i = 8; a[2].i = 8; a[3].i = 8;
+            (void)call(root, "setPadding", "(IIII)V", a, NULL);
+            setLinearLp(root, -1, -1);
+        }
+        if (edit) {
+            memset(a, 0, sizeof a);
+            a[0].f = 20.0f;
+            (void)call(edit, "setTextSize", "(F)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFFFFFFu;
+            (void)call(edit, "setTextColor", "(I)V", a, NULL);
+            setLinearLp(edit, -1, -2);
+            if (root) addChildViewJ(root, edit);
+        }
+        if (sel) {
+            setViewText(sel, "Select me");
+            memset(a, 0, sizeof a);
+            a[0].f = 20.0f;
+            (void)call(sel, "setTextSize", "(F)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFFFFFFFFu;
+            (void)call(sel, "setTextColor", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].z = 1;
+            (void)call(sel, "setTextIsSelectable", "(Z)V", a, NULL);
+            setLinearLp(sel, -1, -2);
+            if (root) addChildViewJ(root, sel);
+        }
+        check(root && edit && sel && watcher && clipmgr,
+              "an EditText, a selectable TextView, a TextWatcher and ClipboardManager exist", NULL);
+        androidrt_activity_clearContentView();
+        androidrt_activity_setContentView(root);
+        androidrt_activity_drawFrame();
+
+        /* Watchers on setText and on the Editable the field hands out. */
+        memset(a, 0, sizeof a);
+        a[0].l = watcher;
+        (void)call(edit, "addTextChangedListener", "(Landroid/text/TextWatcher;)V", a, NULL);
+        g_twBefore = g_twChanged = g_twAfter = 0;
+        g_twText[0] = 0;
+        g_twStart = g_twBeforeCount = g_twCount = -1;
+        setViewText(edit, "abc");
+        check(g_twBefore == 1 && g_twChanged == 1 && g_twAfter == 1 && strcmp(g_twText, "abc") == 0,
+              "setText notifies an EditText's TextWatcher", g_twText);
+        check(g_twStart == 0 && g_twBeforeCount == 0 && g_twCount == 3,
+              "onTextChanged reports the changed range and count", NULL);
+        memset(&r, 0, sizeof r);
+        (void)call(edit, "getText", "()Landroid/text/Editable;", NULL, &r);
+        ed = (ApakJObject *)r.l;
+        check(ed && apak_jniIsInstance(ed, "android/text/SpannableStringBuilder"),
+              "EditText.getText() returns an Editable backed by SpannableStringBuilder", NULL);
+        if (ed) {
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            a[1].l = newStr("X");
+            (void)call(ed, "insert", "(ILjava/lang/CharSequence;)Landroid/text/Editable;", a, &r);
+            check(editTextUtf(edit) && strcmp(editTextUtf(edit), "Xabc") == 0 && g_twChanged == 2,
+                  "Editable.insert updates the field's text and notifies watchers", editTextUtf(edit));
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            a[1].i = 1;
+            (void)call(ed, "delete", "(II)Landroid/text/Editable;", a, &r);
+            check(editTextUtf(edit) && strcmp(editTextUtf(edit), "abc") == 0 && g_twChanged == 3,
+                  "Editable.delete updates the field and notifies watchers", editTextUtf(edit));
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            a[1].i = 3;
+            a[2].l = newStr("xyz");
+            (void)call(ed, "replace", "(IILjava/lang/CharSequence;)Landroid/text/Editable;", a, &r);
+            check(editTextUtf(edit) && strcmp(editTextUtf(edit), "xyz") == 0 && g_twChanged == 4,
+                  "Editable.replace updates the field and notifies watchers", editTextUtf(edit));
+        }
+        memset(a, 0, sizeof a);
+        a[0].l = watcher;
+        (void)call(edit, "removeTextChangedListener", "(Landroid/text/TextWatcher;)V", a, NULL);
+        setViewText(edit, "quiet");
+        check(g_twChanged == 4, "removeTextChangedListener stops the notifications", NULL);
+
+        /* A selectable TextView is backed by an Editable and paints a selection. */
+        setSelectionRange(sel, 0, 6);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        selLeft = viewInt(sel, "getLeft");
+        selTop = viewInt(sel, "getTop");
+        selRight = viewInt(sel, "getRight");
+        selBottom = viewInt(sel, "getBottom");
+        check(textViewUtf(sel) && strcmp(textViewUtf(sel), "Select me") == 0,
+              "a selectable TextView's getText() answers its text through an Editable", textViewUtf(sel));
+        check(px && countColorIn(px, w, selLeft, selTop, selRight, selBottom, selBlend) > 10,
+              "setTextIsSelectable draws a selection highlight on a TextView", NULL);
+
+        /* Clipboard: COPY, CUT and PASTE through the focused field and
+         * ClipboardManager, plus a ClipData round trip. */
+        (void)call(edit, "requestFocus", "()Z", NULL, &r);
+        setViewText(edit, "Hello world");
+        setSelectionRange(edit, 0, 5);
+        sendKey(TK_COPY, 0, AINPUT_SOURCE_KEYBOARD);
+        memset(&r, 0, sizeof r);
+        (void)call(clipmgr, "getText", "()Ljava/lang/CharSequence;", NULL, &r);
+        check(r.l && apak_jniStringUtf((ApakJObject *)r.l) &&
+                  strcmp(apak_jniStringUtf((ApakJObject *)r.l), "Hello") == 0,
+              "COPY puts the selected text on the clipboard", r.l ? apak_jniStringUtf((ApakJObject *)r.l) : "null");
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "Hello world") == 0,
+              "COPY leaves the field's text alone", editTextUtf(edit));
+        sendKey(TK_CUT, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), " world") == 0,
+              "CUT removes the selected text from the field", editTextUtf(edit));
+        setSelectionRange(edit, 0, 0);
+        sendKey(TK_PASTE, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "Hello world") == 0,
+              "PASTE inserts the clipboard text at the cursor", editTextUtf(edit));
+        {
+            ApakJValue ca[2], cr;
+            memset(ca, 0, sizeof ca);
+            ca[0].l = newStr("lbl");
+            ca[1].l = newStr("Clip");
+            memset(&cr, 0, sizeof cr);
+            if (staticCall("android/content/ClipData", "newPlainText",
+                           "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                           ca, &cr) == 0 && cr.l) {
+                ApakJObject *cd = (ApakJObject *)cr.l;
+                memset(a, 0, sizeof a);
+                a[0].l = cd;
+                (void)call(clipmgr, "setPrimaryClip", "(Landroid/content/ClipData;)V", a, NULL);
+                check(viewBool(clipmgr, "hasPrimaryClip") == 1 && viewBool(clipmgr, "hasText") == 1,
+                      "ClipboardManager stores a ClipData", NULL);
+                memset(&r, 0, sizeof r);
+                (void)call(clipmgr, "getPrimaryClip", "()Landroid/content/ClipData;", NULL, &r);
+                check(r.l != NULL, "ClipboardManager.getPrimaryClip() answers a ClipData", NULL);
+                if (r.l) {
+                    ApakJValue ir, tr, sr;
+                    memset(&ir, 0, sizeof ir);
+                    memset(a, 0, sizeof a);
+                    a[0].i = 0;
+                    (void)call((ApakJObject *)r.l, "getItemAt", "(I)Landroid/content/ClipData$Item;", a, &ir);
+                    memset(&tr, 0, sizeof tr);
+                    if (ir.l) (void)call((ApakJObject *)ir.l, "getText", "()Ljava/lang/CharSequence;", NULL, &tr);
+                    memset(&sr, 0, sizeof sr);
+                    if (tr.l && apak_jniStringUtf((ApakJObject *)tr.l))
+                        check(strcmp(apak_jniStringUtf((ApakJObject *)tr.l), "Clip") == 0,
+                              "ClipData.getPrimaryClip().getItemAt(0).getText() is the copied text", NULL);
+                    else
+                        check(0, "ClipData.getPrimaryClip().getItemAt(0).getText() is the copied text", NULL);
+                }
+            } else {
+                check(0, "ClipData.newPlainText builds a ClipData", NULL);
+            }
+        }
+
+        /* Cursor movement, deletion and typing at the cursor, with the
+         * keyboard hidden so d-pad keys edit the text instead of navigating it. */
+        sendKey(AKEYCODE_BACK, 0, AINPUT_SOURCE_KEYBOARD);
+        setViewText(edit, "abc");
+        sendKey(TK_DEL, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "ab") == 0,
+              "Delete removes the character before the cursor", editTextUtf(edit));
+        sendKey(TK_HOME, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewInt(edit, "getSelectionStart") == 0 && viewInt(edit, "getSelectionEnd") == 0,
+              "Home moves the cursor to the start of the field", NULL);
+        sendKey(AKEYCODE_DPAD_RIGHT, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewInt(edit, "getSelectionStart") == 1, "Right moves the cursor one character", NULL);
+        sendKey(TK_H, 0, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "ahb") == 0,
+              "a letter key inserts at the cursor position", editTextUtf(edit));
+        sendKey(TK_H, 1, AINPUT_SOURCE_KEYBOARD);
+        check(editTextUtf(edit) && strcmp(editTextUtf(edit), "ahHb") == 0,
+              "Shift+letter inserts an uppercase character", editTextUtf(edit));
+        setSelectionRange(edit, 1, 2);
+        check(viewInt(edit, "getSelectionStart") == 1 && viewInt(edit, "getSelectionEnd") == 2,
+              "getSelectionStart()/getSelectionEnd() read back setSelection(a,b)", NULL);
     }
 
     /* 18. Nothing above may be left as a gap in the compatibility report: it

@@ -453,6 +453,46 @@ func shutdownReleaseTextures() {
 	gifWallEvict()
 }
 
+// showHandoffSplash draws the emulator launch splash while the teardown runs
+// beneath it. The splash stays as JukaHub's last frame: no dissolve and no
+// black clear, so the emulator (or the hand-off script's framebuffer clear
+// just before it starts) takes over from the emulator's own card.
+func showHandoffSplash(renderer *sdl.Renderer, config *Config, info launchSplashInfo, steps []shutdownStep, track *stageTrack, start, deadline time.Time, motion bool, card sdl.Rect, radius int32) {
+	bootLiquidPrepare(renderer, card.W, card.H, radius, nil, "")
+	frameBudget := splashFrameBudget()
+	var lastFrame time.Time
+	draw := func() {
+		if gameScreenSuspended() {
+			return
+		}
+		elapsed := float64(time.Since(start).Microseconds()) / 1000
+		drawLaunchSplash(renderer, config, info, elapsed, motion, true)
+		brightnessSoftRender(renderer)
+		renderer.Present()
+	}
+	frame := func() {
+		for ev := sdl.PollEvent(); ev != nil; ev = sdl.PollEvent() {
+		}
+		draw()
+		if wait := frameBudget - time.Since(lastFrame); wait > 0 && !lastFrame.IsZero() {
+			sdl.Delay(uint32(wait.Milliseconds()))
+		}
+		lastFrame = time.Now()
+	}
+	frame()
+	runShutdownStepsUntil(steps, track, frame, deadline)
+	// Hold the splash long enough to read; the teardown's own work may
+	// already have taken longer.
+	holdEnd := start.Add(handoffSplashMinShow)
+	if holdEnd.After(deadline) {
+		holdEnd = deadline
+	}
+	for time.Now().Before(holdEnd) && time.Now().Before(deadline) {
+		frame()
+	}
+	draw()
+}
+
 // ShowShutdown runs the teardown while drawing it. A signal-initiated exit runs
 // the same steps without the card: whatever sent the signal is waiting for the
 // process, not watching it.
@@ -464,29 +504,43 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 	// A ring still up ends first, here on the main thread that owns what it
 	// paused: the game it stopped must run again before it is asked to quit.
 	alarmStopRing()
-	// The shutdown chime plays over the card on its own audio device, so the
-	// steps that stop playback and restore the speaker leave it alone; the
-	// exit waits for it to ring out (bootchime.go).
-	shutdownChimeStart(config)
-	defer shutdownChimeWait()
-	// Power-off screen: Picture starts decoding now (shutdownscreen.go).
-	shutdownScreenPrepare(config)
+	// A hand-off launch draws the emulator's launch splash instead of the
+	// shutdown card, with no shutdown chime, goodbye or power-off picture:
+	// JukaHub is handing the screen to a game, not shutting down for the day
+	// (launchsplash.go).
+	splashInfo, handoff := handoffSplashSnapshot()
+	handoff = handoff && splashInfo.Emulator != ""
+	// A self-update hands its swap to the helper and exits the app: the card
+	// stays the install card ("Installing JukaHub <version>", Restarting
+	// JukaHub running) instead of the generic teardown, and its last frame is
+	// what the panel keeps while the files are replaced (updinstall.go).
+	updateCard := updInstallActive()
+	if handoff && updateCard {
+		handoff = false
+	}
+	if !handoff {
+		// The shutdown chime plays over the card on its own audio device, so the
+		// steps that stop playback and restore the speaker leave it alone; the
+		// exit waits for it to ring out (bootchime.go).
+		shutdownChimeStart(config)
+		defer shutdownChimeWait()
+		// Power-off screen: Picture starts decoding now (shutdownscreen.go).
+		shutdownScreenPrepare(config)
+	}
 	steps := shutdownSteps(config)
 	labels := make([]string, len(steps))
 	for i, step := range steps {
 		labels[i] = step.label
 	}
 	track := newStageTrack(devPowerShutdownTitle(), labels)
-	// A self-update hands its swap to the helper and exits the app: the card
-	// stays the install card ("Installing JukaHub <version>", Restarting
-	// JukaHub running) instead of the generic teardown, and its last frame is
-	// what the panel keeps while the files are replaced (updinstall.go).
-	updateCard := updInstallActive()
 
 	if renderer == nil || exitRequestedBySignal.Load() {
 		runShutdownStepsUntil(steps, track, nil, deadline)
 		if renderer != nil {
 			shutdownReleaseTextures()
+		}
+		if handoff {
+			handoffSplashClear()
 		}
 		return
 	}
@@ -496,6 +550,13 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 	radius := stageCardRadius
 	if radius > card.W/6 {
 		radius = card.W / 6
+	}
+	if handoff {
+		showHandoffSplash(renderer, config, splashInfo, steps, track, start, deadline, motion, card, radius)
+		handoffSplashClear()
+		bootLiquidRelease()
+		shutdownReleaseTextures()
+		return
 	}
 	bootLiquidPrepare(renderer, card.W, card.H, radius, stageWordFont(config), "JukaHub")
 

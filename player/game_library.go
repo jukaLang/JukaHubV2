@@ -1267,6 +1267,10 @@ func launchLibraryGameRun(game libraryGame, launcher string) error {
 		}
 		cmd.Env = mergeGameProfileEnv(cmd.Env, gameEnv)
 	}
+	// The emulator's logo and the game's name stay on the panel while the
+	// child takes the screen, so the hand-over reads as a start and not as
+	// JukaHub freezing on its last menu frame (launchsplash.go).
+	launchSplashBeforeChild(launchSplashForLibraryGame(game, launcher, prepLauncher))
 	if err := screenChildStart(cmd); err != nil {
 		output.started(false)
 		restoreProfile()

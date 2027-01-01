@@ -688,9 +688,15 @@ func connProbeSecure(ctx context.Context, dnsOK bool) connStep {
 	st.state = connFail
 	st.facts = []string{"Error: " + firstLine(err.Error())}
 	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		st.summary = "Could not look up the secure test site"
-		st.fix = "Secure sites need name lookups first: fix the name lookup problem above, then run the check again."
+	// A failed name lookup step explains a HTTPS failure here, whatever the
+	// request error looks like: the name never resolved, so nothing about the
+	// secure connection itself was tested.
+	if !dnsOK || errors.As(err, &dnsErr) {
+		st.summary = "Name lookups fail, so the secure test site cannot be found"
+		if errors.As(err, &dnsErr) {
+			st.summary = "Could not look up the secure test site"
+		}
+		st.fix = "This failure comes from name lookup (DNS), not from TLS interception: the name lookup step failed above. Fix the name lookup problem above, then run the check again."
 		return st
 	}
 	switch bugrepClassifyError(err) {

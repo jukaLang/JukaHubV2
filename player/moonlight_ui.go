@@ -1536,7 +1536,7 @@ func mlApplyStart(gen, sgen int, h mlHost, app mlApp, err error) {
 		if here {
 			closeMoonlightPanel()
 		}
-		ShowToast(app.Title+" is starting on "+h.Label()+" · JukaHub closes while it streams", ToastKindInfo)
+		ShowToast(app.Title+" is starting on "+h.Label()+"…", ToastKindInfo)
 		requestAppExit()
 		return
 	}
@@ -1614,6 +1614,7 @@ func mlApplyCheck(gen, sgen int, err error) {
 	if here {
 		closeMoonlightPanel()
 	}
+	handoffSplashSet(launchSplashForEmulator("Moonlight", "Handheld check", "", ""))
 	ShowToast("Checking this handheld · JukaHub comes back in about 20 s", ToastKindInfo)
 	requestAppExit()
 }

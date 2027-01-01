@@ -785,6 +785,7 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 		}
 		return err
 	}
+	launchSplashBeforeChild(launchSplashForEmulator("RetroArch", plan.Session.Game.Title, plan.Session.Game.System, plan.RetroArch))
 	if err := screenChildStart(cmd); err != nil {
 		restoreProfile()
 		if passwordCfg {

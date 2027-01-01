@@ -1,7 +1,7 @@
 package main
 
-// stillframes.go — still frames: an idle Home is drawn only when something
-// on it changes.
+// stillframes.go — still frames: an idle Home (and an idle Browser page once
+// it has settled) is drawn only when something on it changes.
 //
 // Home left alone used to be redrawn 15 to 24 times a second (adaptive.go's
 // idle cadences) although nothing on it moved, and on a handheld every one of
@@ -116,12 +116,15 @@ var (
 
 func init() { stillOnSetting.Store(true) }
 
-// stillSignature is what Home shows that can change without a press.
+// stillSignature is what Home (or the Browser) shows that can change without
+// a press.
 type stillSignature struct {
 	scene  int
 	tab    string
 	minute int
 	phase  string
+	// url is the Browser page on screen, so a new page resets the linger.
+	url string
 }
 
 // stillWake asks for a frame now. Any goroutine.
@@ -216,12 +219,18 @@ func stillQuiet(config *Config, now time.Time) bool {
 	if config == nil || currentSceneIndex < 0 {
 		return false
 	}
-	// Home, or the JukaLinux desktop over any screen: the desktop covers the
-	// screen under it, so that screen does not have to be Home.
-	if currentSceneIndex != homeSceneIndex(config) && !(jlx.active && !jlxStoodDown()) {
+	// Home, the Browser once its page is on screen, or the JukaLinux desktop
+	// over any screen: the desktop covers the screen under it, so that screen
+	// does not have to be Home.
+	onBrowser := currentSceneIndex >= 0 && currentSceneIndex < len(config.Scenes) &&
+		config.Scenes[currentSceneIndex].Name == browserSceneName
+	if currentSceneIndex != homeSceneIndex(config) && !onBrowser && !(jlx.active && !jlxStoodDown()) {
 		return false
 	}
 	sig := stillSignature{scene: currentSceneIndex, tab: homeTabs.cur, minute: now.Minute(), phase: transitionPhase}
+	if onBrowser {
+		sig.url = textBrowserAddress(config)
+	}
 	if sig != still.sig {
 		still.sig, still.changedAt = sig, now
 		return false
@@ -232,6 +241,8 @@ func stillQuiet(config *Config, now time.Time) bool {
 		sdl.GetTicks64()-frameRateCtrl.LastInput() < stillAfterInputMS:
 		return false
 	case still.animating, uiAnimating(), transitionPhase != "none", html5GameActive():
+		return false
+	case onBrowser && browserQuietBlocked():
 		return false
 	case gameAssistOverlayActive():
 		// The in-game menu or the assistant over a paused game: its presses
@@ -259,10 +270,37 @@ func stillQuiet(config *Config, now time.Time) bool {
 	return modalPanelBlockReason() == ""
 }
 
+// browserQuietBlocked reports the Browser has something on screen that moves
+// or is still arriving: a page being fetched, an edit in progress, a panel or
+// menu over the page, the embedded game, or anything dirtyFrameAnimated names.
+func browserQuietBlocked() bool {
+	if dirtyFrameAnimated(false, false) {
+		return true
+	}
+	if textBrowserAddressEditing || textBrowserSearchEditing || textBrowserFindEditing ||
+		brwMenu.open || brwInfo.open || brwGame.active {
+		return true
+	}
+	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open {
+		return true
+	}
+	// A page load still on the wire publishes its result when it lands.
+	textBrowserRequestMutex.Lock()
+	loading := len(textBrowserRequestCancels) > 0
+	textBrowserRequestMutex.Unlock()
+	return loading
+}
+
 // stillWakeNow reports something that wants a frame now. Main thread; the
 // caller has pumped SDL's queue.
 func stillWakeNow() bool {
 	if stillDirty.Swap(false) || exitRequested.Load() || powerKeyCardRequested.Load() {
+		return true
+	}
+	// A background goroutine published new content (a page, a cover, a
+	// status): the loop must drain it and draw it now, not at the safety
+	// redraw.
+	if len(customCh) > 0 {
 		return true
 	}
 	if saverPressQueued() || sdl.HasEvent(sdl.TEXTINPUT) || sdl.HasEvent(sdl.WINDOWEVENT) || sdl.HasEvent(sdl.DROPFILE) {
