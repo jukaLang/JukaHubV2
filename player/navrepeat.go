@@ -39,34 +39,78 @@ type navRepeatTracker struct {
 	count  int
 }
 
-// step advances the tracker for one frame and returns the move to apply, if any.
-func (t *navRepeatTracker) step(now uint64, dx, dy int) (int, int) {
-	if dx == 0 && dy == 0 {
-		*t = navRepeatTracker{}
-		return 0, 0
-	}
-	if dx != t.dx || dy != t.dy {
-		*t = navRepeatTracker{dx: dx, dy: dy, next: now + uint64(a11yRepeatDelayMs())}
-		return 0, 0
-	}
-	if now < t.next {
-		return 0, 0
-	}
-	t.count++
-	// Hold longer, move faster: the first repeats stay at the configured
-	// rate, then the cadence shortens so a long list crosses in seconds.
+// navRepeatMaxPerTick caps how many due repeats one frame drains. The deepest
+// idle frame is about 66 ms; even at the 20 ms minimum cadence that is three,
+// so four covers a normal slow frame and drops the backlog after a long stall
+// instead of flooding the event queue.
+const navRepeatMaxPerTick = 4
+
+// navRepeatRate is the cadence after count repeats. Hold longer, move faster:
+// the first repeats stay at the configured rate, then the cadence shortens so
+// a long list crosses in seconds.
+func navRepeatRate(count int) int64 {
 	rate := a11yRepeatRateMs()
 	switch {
-	case t.count > 20:
+	case count > 20:
 		rate = rate / 3
-	case t.count > 10:
+	case count > 10:
 		rate = rate * 2 / 3
 	}
 	if rate < 20 {
 		rate = 20
 	}
-	t.next = now + uint64(rate)
+	return rate
+}
+
+// hold follows the direction held now. It reports whether the same direction
+// is still held after the delay started; a release or a new direction resets
+// the tracker and starts a fresh delay.
+func (t *navRepeatTracker) hold(now uint64, dx, dy int) bool {
+	if dx == 0 && dy == 0 {
+		*t = navRepeatTracker{}
+		return false
+	}
+	if dx != t.dx || dy != t.dy {
+		*t = navRepeatTracker{dx: dx, dy: dy, next: now + uint64(a11yRepeatDelayMs())}
+		return false
+	}
+	return true
+}
+
+// step advances the tracker for one frame and returns the move to apply, if any.
+// Callers that apply one move per frame keep this single-step timing.
+func (t *navRepeatTracker) step(now uint64, dx, dy int) (int, int) {
+	if !t.hold(now, dx, dy) || now < t.next {
+		return 0, 0
+	}
+	t.count++
+	t.next = now + uint64(navRepeatRate(t.count))
 	return dx, dy
+}
+
+// drain advances the tracker and reports how many repeats fell due, up to
+// navRepeatMaxPerTick. The next due time moves by one cadence, not to now, so
+// a slow frame drains the repeats it owes in one batch. This copies how the
+// keyboard's auto-repeat arrives queued: at 30 fps the D-pad keeps the same
+// acceleration cadence as at 60 fps instead of delivering at most one step per
+// frame and losing the faster rates. The keyboard's OS repeat is a fixed pace;
+// what is copied here is its queued delivery, not its timing.
+func (t *navRepeatTracker) drain(now uint64, dx, dy int) (int, int, int) {
+	if !t.hold(now, dx, dy) || now < t.next {
+		return 0, 0, 0
+	}
+	n := 0
+	for n < navRepeatMaxPerTick && now >= t.next {
+		t.count++
+		t.next += uint64(navRepeatRate(t.count))
+		n++
+	}
+	if now >= t.next {
+		// Later than one tick may carry (a stall): drop the backlog and start
+		// the cadence again from now.
+		t.next = now + uint64(navRepeatRate(t.count))
+	}
+	return dx, dy, n
 }
 
 var padNavRepeat navRepeatTracker
@@ -176,14 +220,16 @@ func padTickRepeatDPad() bool {
 		return false
 	}
 	dx, dy := padRepeatHeldDirection()
-	stepX, stepY := padNavRepeat.step(padRepeatNow(), dx, dy)
-	if stepX == 0 && stepY == 0 {
+	stepX, stepY, n := padNavRepeat.drain(padRepeatNow(), dx, dy)
+	if n == 0 {
 		return false
 	}
 	button, ok := padDirectionButton(stepX, stepY)
 	if !ok {
 		return false
 	}
-	padRepeatPush(button)
+	for i := 0; i < n; i++ {
+		padRepeatPush(button)
+	}
 	return true
 }

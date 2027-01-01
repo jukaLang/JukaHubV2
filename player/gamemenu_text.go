@@ -255,7 +255,7 @@ func gmTextOverlayDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 	inner := w - 2*pad
 	rowH := fonts.smallH + 2
 	head := pad + fonts.tinyH + 2 + fonts.bodyH + pad
-	foot := pad/2 + fonts.smallH + pad
+	foot := pad/2 + fonts.hintH + pad
 	h := head + int32(len(lines))*rowH + foot
 	if h > screenHeight-2*pad {
 		h = screenHeight - 2*pad
@@ -274,8 +274,8 @@ func gmTextOverlayDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 		drawText(renderer, fonts.small, ellipsize(fonts.small, l, inner), x, y, ColorTextPrimary(), textAlignLeft)
 		y += rowH
 	}
-	y = card.Y + card.H - pad - fonts.smallH
-	drawText(renderer, fonts.small, orbKeyName("B")+" close", card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	y = card.Y + card.H - pad - fonts.hintH
+	drawText(renderer, fonts.hint, orbKeyName("B")+" close", card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }
 
 // gmTextPickDraw is the picker card.
@@ -311,7 +311,7 @@ func gmTextPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	inner := w - 2*pad
 	rowH := fonts.bodyH + pad
 	head := pad + fonts.tinyH + 2 + fonts.bodyH + 2 + fonts.smallH + pad
-	foot := pad/2 + fonts.smallH + pad
+	foot := pad/2 + fonts.hintH + pad
 	if note != "" {
 		foot += 2 + fonts.smallH
 	}
@@ -381,7 +381,7 @@ func gmTextPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		drawText(renderer, fonts.small, ellipsize(fonts.small, note, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 		y += fonts.smallH + 2
 	}
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }
 
 

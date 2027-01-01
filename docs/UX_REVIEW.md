@@ -58,7 +58,7 @@ friction or inconsistency a user notices; P3 is polish.
 | H10 | P2 | Ten equal-weight destinations; system plumbing (Packages, Apps, Tools, Settings) competes with content. | `rebuildItems` | Games promoted (H6). A content row + system dock composition is worth prototyping. | Follow-up task |
 | H11 | P2 | In the "Hero grid" arrangement the D-pad followed the dashboard graph, so Down from Media went to a card on its right. | `HomeFocusController.neighbor` | Inside the body the grid arrangement steps by geometry (`homeGridStep`); leaving upwards still uses the graph. | Implemented |
 | H12 | P3 | Icon stroke weights differ (the Packages box is drawn as a solid 3D shape next to outline glyphs). | `icondraw.go` | A stroke-weight pass over the glyph set at 32 px, checked on the panel. | Follow-up task — *needs device* |
-| H13 | P3 | The Wi-Fi glyph in the status cluster reads faint next to the clock in the rendered frame. | header status cluster | Check that a connected meter draws at full contrast and only "no signal" is dim. | Follow-up task — *needs device* |
+| H13 | P3 | The Wi-Fi glyph in the status cluster reads faint next to the clock in the rendered frame. | header status cluster | Check that a connected meter draws at full contrast and only "no signal" is dim. | Implemented |
 
 ## Shared components (fix once, every scene benefits)
 

@@ -507,7 +507,7 @@ func gmPickDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 	thumbH := 2*fonts.bodyH + fonts.smallH
 	thumbW := thumbH * 16 / 9
 	rowH := thumbH + pad
-	h := pad + fonts.tinyH + 2 + fonts.bodyH + pad + gmStatePageSize*(rowH+rowGap) + pad/2 + fonts.smallH + pad
+	h := pad + fonts.tinyH + 2 + fonts.bodyH + pad + gmStatePageSize*(rowH+rowGap) + pad/2 + fonts.hintH + pad
 
 	card := sdl.Rect{X: (screenWidth - w) / 2, Y: (screenHeight - h) / 2, W: w, H: h}
 	fill := glassSheetFill()
@@ -554,5 +554,5 @@ func gmPickDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 		y += rowH + rowGap
 	}
 	y += pad / 2
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }

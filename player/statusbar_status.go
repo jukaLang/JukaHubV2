@@ -449,6 +449,18 @@ const (
 // there is no link at all — the slash is what stops the empty meter reading as a
 // weak signal. noLinkInk colours that slash.
 func drawStatusSignalBars(renderer *sdl.Renderer, x, y, w, h int32, level int, noLinkInk sdl.Color) {
+	drawStatusSignalBarsMode(renderer, x, y, w, h, level, noLinkInk, false)
+}
+
+// drawStatusSignalBarsText draws the status cluster's meter in full-contrast
+// text ink while a link is connected — the lit bars, and the outline when the
+// strength is unknown — so it reads as clearly as the clock beside it; only
+// the no-link state stays dim (docs/UX_REVIEW.md H13).
+func drawStatusSignalBarsText(renderer *sdl.Renderer, x, y, w, h int32, level int, noLinkInk sdl.Color) {
+	drawStatusSignalBarsMode(renderer, x, y, w, h, level, noLinkInk, true)
+}
+
+func drawStatusSignalBarsMode(renderer *sdl.Renderer, x, y, w, h int32, level int, noLinkInk sdl.Color, textInk bool) {
 	if renderer == nil || w <= 0 || h <= 0 {
 		return
 	}
@@ -468,10 +480,17 @@ func drawStatusSignalBars(renderer *sdl.Renderer, x, y, w, h int32, level int, n
 	}
 	col := wifiSignalColor(level)
 	empty := WithAlpha(ColorTextTertiary(), 165)
+	outline := WithAlpha(accentColor, 200)
 	baseY := y + h
 	unknown := level == statusWiFiUnknown
 	if unknown {
 		col = WithAlpha(accentColor, 210)
+	}
+	if textInk && level != statusWiFiNoLink {
+		col = ColorTextPrimary()
+		col.A = 255
+		outline = col
+		empty = WithAlpha(col, 72)
 	}
 	for i := int32(0); i < 4; i++ {
 		bh := h * (i + 1) / 4
@@ -485,10 +504,11 @@ func drawStatusSignalBars(renderer *sdl.Renderer, x, y, w, h int32, level int, n
 			c = empty
 		}
 		fillRoundedRect(renderer, bx, by, barW, bh, 1, c)
-		if unknown && int(i) < 4 {
+		if unknown || (textInk && level != statusWiFiNoLink && int(i) >= level) {
 			// Outline instead of fill: the glyph says "connected" without
-			// claiming a strength nobody measured.
-			strokeRoundedRect(renderer, bx, by, barW, bh, 1, 1, WithAlpha(accentColor, 200))
+			// claiming a strength nobody measured, and the unlit bars of a
+			// connected meter stay at full contrast instead of fading away.
+			strokeRoundedRect(renderer, bx, by, barW, bh, 1, 1, outline)
 		}
 	}
 	if level == statusWiFiNoLink {
@@ -610,7 +630,7 @@ func drawStatusWiFiChip(renderer *sdl.Renderer, font *ttf.Font, part string, x, 
 		// accent until it lands or fails (Mosaik 0.9.13's pulsing icon).
 		drawStatusSignalBarsJoining(renderer, x, iconY, iconW, iconH, statusWiFiJoinAlpha(sdl.GetTicks64()))
 	} else {
-		drawStatusSignalBars(renderer, x, iconY, iconW, iconH, level, ink)
+		drawStatusSignalBarsText(renderer, x, iconY, iconW, iconH, level, ink)
 	}
 	textX := x + iconW
 	// The VPN's lock sits right of the bars (vpn.go): the meter's ink while

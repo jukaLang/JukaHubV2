@@ -835,9 +835,9 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	for i := range items {
 		h += rowH(i) + rowGap
 	}
-	h += pad/2 + fonts.smallH + pad
+	h += pad/2 + fonts.hintH + pad
 	if hotkeys != "" {
-		h += 2 + fonts.smallH
+		h += 2 + fonts.hintH
 	}
 	if gaOverlay.system != "" {
 		h += 2 + fonts.smallH
@@ -955,8 +955,8 @@ func gmDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		fillTriangleFilled(renderer, pt{arrowX - arrowR, ay - arrowR}, pt{arrowX + arrowR, ay - arrowR}, pt{arrowX, ay + arrowR/2}, ColorTextSecondary())
 	}
 	y += pad / 2
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 	if hotkeys != "" {
-		drawText(renderer, fonts.small, ellipsize(fonts.small, hotkeys, inner), card.X+card.W/2, y+fonts.smallH+2, ColorTextSecondary(), textAlignCenter)
+		drawText(renderer, fonts.hint, ellipsize(fonts.hint, hotkeys, inner), card.X+card.W/2, y+fonts.hintH+2, ColorTextSecondary(), textAlignCenter)
 	}
 }
