@@ -20,6 +20,7 @@ import (
 	"image"
 	"image/draw"
 
+	_ "github.com/gen2brain/gav1d/avif" // AVIF for image.Decode and image.DecodeConfig
 	"github.com/veandco/go-sdl2/sdl"
 	_ "golang.org/x/image/webp" // WebP for image.Decode and image.DecodeConfig
 )

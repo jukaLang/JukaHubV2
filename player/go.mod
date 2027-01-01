@@ -8,6 +8,7 @@ require (
 	github.com/bwmarrin/discordgo v0.29.0
 	github.com/dlclark/regexp2/v2 v2.16.0
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
+	github.com/gen2brain/gav1d v0.4.1
 	github.com/gorilla/websocket v1.5.3
 	github.com/gotd/td v0.180.0
 	github.com/grandcat/zeroconf v1.0.0

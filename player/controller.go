@@ -114,6 +114,10 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if brwInfo.open {
 		return brwInfoController(e, config)
 	}
+	// And the page's Dev tools sheet (network and console).
+	if brwDev.open {
+		return brwDevController(e, config)
+	}
 	// The Phone Companion QR card is modal, and B is how a phone closes it
 	// after pairing: the phone's remote pushes a real B event.
 	if companion.open {

@@ -71,6 +71,15 @@ var uhistKeep atomic.Int32
 
 func init() { uhistKeep.Store(uhistKeepDefault) }
 
+// uhistRolledBackLabel is the release a rollback that this start committed
+// restored (uhistSwapCommitted), for the install card the new build shows
+// after the restart (updinstall.go). Set at startup before the UI runs.
+var uhistRolledBackLabel string
+
+// uhistRolledBackThisBoot returns the release restored by a rollback this
+// start committed, "" when this start was not a rollback's restart.
+func uhistRolledBackThisBoot() string { return uhistRolledBackLabel }
+
 // uhistFile is one file of a saved version: Name is its path in the
 // installation (slash form), Stored its file name in the version's folder.
 type uhistFile struct {
@@ -723,6 +732,7 @@ func uhistSwapCommitted(dir string, p uhistPending) {
 			clearAvailableUpdate()
 		}
 		label := uhistLabel(p.ToTag, p.ToDate, "")
+		uhistRolledBackLabel = upchTagLabel(p.ToTag, p.ToDate)
 		logPatch("version history: rolled back to %s", label)
 		notifPush("Rolled back to JukaHub "+label+" — the version you left is in Version history", notifInfo)
 	case uhistReasonForce:
@@ -897,12 +907,16 @@ func uhistRollbackOp(ctx context.Context, config *Config, id string) error {
 		return err
 	}
 	exeDir := filepath.Dir(exePath)
+	updInstallBegin("Rolling back to", upchTagLabel(e.Tag, e.Date),
+		updStepCheck, updStepBackup, updStepInstall, updStepRestart)
+	updInstallPhase(updStepCheck)
 	patchRowStatus(ComponentApp, StatusChecking)
 	files, err := uhistRollbackFiles(dir, e, exeDir)
 	if err != nil {
 		patchRowStatus(ComponentApp, StatusFailed)
 		return err
 	}
+	updInstallComplete(updStepCheck)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

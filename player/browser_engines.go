@@ -680,8 +680,9 @@ func brwWallActivate(config *Config, elem Element, f brwFailure, action brwCardA
 type brwPrefField int
 
 const (
-	brwPrefHome   brwPrefField = iota // the home page
-	brwPrefEngine                     // a custom search engine's results address
+	brwPrefHome      brwPrefField = iota // the home page
+	brwPrefEngine                        // a custom search engine's results address
+	brwPrefRuleList                      // a rule list's address (brw_adblock_rules.go)
 )
 
 // brwPref is that field: which address, and the text while it is typed. The
@@ -692,13 +693,16 @@ var brwPref struct {
 	buffer string
 }
 
-// brwOpenPrefKeyboard opens the on-screen keyboard on one of the two addresses.
+// brwOpenPrefKeyboard opens the on-screen keyboard on one of its addresses.
 // It holds the stored one, selected, so the first key typed replaces it — the
 // browser's address bar works the same way.
 func brwOpenPrefKeyboard(c *Config, field brwPrefField) {
 	current := brwHomeChoice(c)
 	if field == brwPrefEngine {
 		current = brwSetting(c, brwEngineCustomKey)
+	}
+	if field == brwPrefRuleList {
+		current = ""
 	}
 	chatInputActive = false
 	unitInputActive = false
@@ -716,16 +720,22 @@ func brwOpenPrefKeyboard(c *Config, field brwPrefField) {
 
 // brwPrefTitle is the keyboard's title for the field.
 func brwPrefTitle() string {
-	if brwPref.field == brwPrefEngine {
+	switch brwPref.field {
+	case brwPrefEngine:
 		return "SEARCH ADDRESS"
+	case brwPrefRuleList:
+		return "RULE LIST ADDRESS"
 	}
 	return "HOME PAGE"
 }
 
 // brwPrefPlaceholder is what the empty field shows.
 func brwPrefPlaceholder() string {
-	if brwPref.field == brwPrefEngine {
+	switch brwPref.field {
+	case brwPrefEngine:
 		return "https://searx.example/search?q=%s"
+	case brwPrefRuleList:
+		return "https://easylist.to/easylist/easylist.txt"
 	}
 	return "news.ycombinator.com"
 }
@@ -746,6 +756,33 @@ func brwPrefSubmit(c *Config, text string) {
 // search address keeps the one there was.
 func brwPrefApply(c *Config, field brwPrefField, text string) (string, bool) {
 	text = strings.TrimSpace(text)
+	if field == brwPrefRuleList {
+		if text == "" {
+			return "No address typed · no rule list added", false
+		}
+		parsed, err := url.Parse(text)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return "That isn't an https address · no rule list added", true
+		}
+		if parsed.Scheme != "https" {
+			return "A rule list must come over https · no rule list added", true
+		}
+		refs := brwRuleListsSetting(c)
+		if len(refs) == 0 {
+			refs = brwDefaultRuleLists()
+		}
+		for _, ref := range refs {
+			if strings.EqualFold(ref.URL, text) {
+				return "That list is already on the update round", false
+			}
+		}
+		if len(refs) >= brwRuleMaxLists {
+			return "Eight lists is the round's cap · remove one first", true
+		}
+		refs = append(refs, brwRuleListRef{URL: parsed.String(), Name: parsed.Hostname()})
+		brwStoreRuleListsSetting(c, refs)
+		return "Rule list added · Update rule lists fetches it", false
+	}
 	if field == brwPrefEngine {
 		if text == "" {
 			return "No address typed · the search engine is unchanged", false
@@ -832,7 +869,8 @@ func brwSettingsRows() []setRow {
 // tracker filter (brw_adblock.go) and — on a TrimUI handheld — the WPE
 // browser (wpebrowser.go).
 func brwSettingsSectionRows() []setRow {
-	rows := append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow())
+	rows := append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow(),
+		brwRuleSettingsRow(), brwRuleAutoSettingsRow(), brwRuleAddSettingsRow(), brwRuleRemoveSettingsRow())
 	if IsTrimuiDevice() {
 		rows = append(rows, brwDefaultBrowserSettingsRow(), wpeBrowserSettingsRow())
 	}

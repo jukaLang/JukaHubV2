@@ -171,7 +171,7 @@ func auditDumpLayout(layout *webLayout, doc *webDocument, width int32) auditDump
 				Index: i, Text: text, OwnsBox: b.OwnsBox, BoxOwner: b.BoxOwner, Float: b.Float, Layer: b.Layer,
 				Display: b.Style.Display, Position: b.Style.Position, Hidden: b.Style.Hidden,
 				DisplayInline: b.Style.DisplayInline, DisplayInlineBlock: b.Style.DisplayInlineBlock,
-				MarginTop: b.MarginTop, MarginBot: b.MarginBot, Width: b.Width, Height: b.Height,
+				MarginTop: b.MarginTop, MarginBot: b.MarginBot, Width: b.Width, Height: b.Style.Height,
 				FlexGroup: b.FlexGroup, FlexItem: b.FlexItem, GridCols: b.GridCols, Bg: b.HasBg || b.Style.HasBg, Border: b.BoxBorder,
 			})
 		}

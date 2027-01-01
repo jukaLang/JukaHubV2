@@ -748,7 +748,9 @@ For each program the manager picks the backend this device actually has:
   **Notepad++** it resolves the current official x64 installer from GitHub,
   installs it silently, records its version for update checks, and writes a
   launcher carrying the runtime's exact environment (Box64, WINEPREFIX,
-  compatibility settings).
+  compatibility settings, and DXVK when Windows Apps installed it and this
+  device's Vulkan can run it), rewritten at every start. The Package Manager's
+  header shows the DXVK in use.
 - **Handheld apt** (`linuxpkg_*.go`) for command-line tools on a TrimUI.
 
 Installed programs appear in Start and All apps and launch in a **JukaLinux

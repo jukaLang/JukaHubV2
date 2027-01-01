@@ -111,6 +111,9 @@ func RunPatchOp(label string, fn func(ctx context.Context) error) {
 		defer cancel()
 		err := fn(ctx)
 		if err != nil {
+			// An install that stopped marks its step on the update card
+			// before the screen behind comes back (updinstall.go).
+			updInstallFail(firstLine(err.Error()))
 			patchEventSafe(PatchEvent{Kind: PatchEventToast, Text: label + " failed: " + err.Error()})
 		} else {
 			patchEventSafe(PatchEvent{Kind: PatchEventToast, Text: label + " completed"})

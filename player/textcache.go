@@ -514,6 +514,59 @@ func sanitizeCached(font *ttf.Font, text string) string {
 	return out
 }
 
+type labelWrapKey struct {
+	font     *ttf.Font
+	text     string
+	maxW     int32
+	maxLines int
+}
+
+var (
+	labelWrapMu      sync.Mutex
+	labelWrapEntries = make(map[labelWrapKey][]string, 64)
+	labelWrapOrder   []labelWrapKey
+)
+
+const maxLabelWrapEntries = 256
+
+// wrapLabelLines is wrapTextLines for static labels drawn every frame: the
+// translated text is wrapped once, and the lines come back marked as already
+// translated so renderText/drawText draw them without a second lookup.
+func wrapLabelLines(font *ttf.Font, text string, maxW int32, maxLines int) []string {
+	translated := uiT(text)
+	if translated == "" || font == nil || maxLines <= 0 {
+		return nil
+	}
+	key := labelWrapKey{font: font, text: translated, maxW: maxW, maxLines: maxLines}
+	labelWrapMu.Lock()
+	if got, ok := labelWrapEntries[key]; ok {
+		labelWrapMu.Unlock()
+		return got
+	}
+	labelWrapMu.Unlock()
+
+	raw := wrapTextLinesRaw(font, translated, maxW, maxLines)
+	lines := make([]string, len(raw))
+	for i, line := range raw {
+		lines[i] = uiMarkTranslated(line)
+	}
+
+	labelWrapMu.Lock()
+	if _, ok := labelWrapEntries[key]; !ok {
+		if len(labelWrapEntries) >= maxLabelWrapEntries {
+			drop := labelWrapOrder[:len(labelWrapOrder)/2]
+			for _, k := range drop {
+				delete(labelWrapEntries, k)
+			}
+			labelWrapOrder = append(labelWrapOrder[:0], labelWrapOrder[len(drop):]...)
+		}
+		labelWrapEntries[key] = lines
+		labelWrapOrder = append(labelWrapOrder, key)
+	}
+	labelWrapMu.Unlock()
+	return lines
+}
+
 // ClearTextCache destroys all cached textures. Call on theme change or shutdown.
 func ClearTextCache() {
 	if globalTextCache != nil {
@@ -523,4 +576,8 @@ func ClearTextCache() {
 	// launcher's cached labels go with them.
 	clearAppLabelCache()
 	clearTextFitCache()
+	labelWrapMu.Lock()
+	labelWrapEntries = make(map[labelWrapKey][]string, 64)
+	labelWrapOrder = labelWrapOrder[:0]
+	labelWrapMu.Unlock()
 }

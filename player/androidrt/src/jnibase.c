@@ -37974,7 +37974,9 @@ static void fbDrawTextSelection(ApakJObject *owner, const RtView *v, int l, int 
             int xs = lx + (int)floorf(rtvGeomMeasure(&g, lp, offA));
             int xe = lx + (int)ceilf(rtvGeomMeasure(&g, lp, offZ));
             if (xe <= xs) xe = xs + 1;
-            if (ly < g.ib) rtvFill(xs, ly, xe, ly + g.lineH, selColor);
+            /* Blend the highlight over the text and background rather than
+             * overwriting them with a raw translucent colour. */
+            if (ly < g.ib) fbBlendPixelsA(&selColor, 1, 1, xs, ly, xe, ly + g.lineH, 255);
         }
         if (showCursor && selStart == selEnd) {
             int cur = selEnd;

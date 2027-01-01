@@ -521,6 +521,14 @@ wined3d, and **A** does not offer it again until JukaHub restarts). The Smart Pr
 driver is Vulkan 1.1, which DXVK 2 cannot use; the third row offers **DXVK
 1.10.3** as an experiment (press **A** twice).
 
+The DXVK installed here is not tied to Windows Apps: every Wine launch JukaHub
+plans uses it — Windows Apps, Wine game profiles and JukaLinux's Wine programs
+(Package Manager, `.exe`/`.msi` files opened there), whichever Wine runs them,
+JukaHub's own runtime or a system Wine. Its DLLs are copied into that launch's
+prefix (64-bit into `system32`, 32-bit into `syswow64`, or into `system32` on a
+32-bit prefix) and native overrides are added for the DLLs a profile's own
+`WINEDLLOVERRIDES` does not name.
+
 ## Install the pieces manually
 
 * **Runtime pack**: always installed by JukaHub itself (the setup row or
@@ -537,9 +545,11 @@ driver is Vulkan 1.1, which DXVK 2 cannot use; the third row offers **DXVK
   `JUKAHUB_WESTON` to an unpacked `westonwrap.sh`. JukaHub's own copy is
   preferred over PortMaster's, and unpacked copies in other folders come last.
 * **DXVK**: put a DXVK release's `x64`/`x32` folders in
-  `data/windows-runtime/dxvk/`. It is enabled only when its version can run on
-  this Vulkan (1.x needs 1.1, 2.x needs 1.3); set `JUKAHUB_DXVK` to its folder
-  to force it on. Delete the folder to go back to wined3d.
+  `data/windows-runtime/dxvk/`, or use one the system already has
+  (`~/.local/share/dxvk`, `/usr/share/dxvk`, `/usr/lib/dxvk`,
+  `/usr/lib64/dxvk`). It is enabled only when its version can run on this
+  Vulkan (1.x needs 1.1, 2.x needs 1.3); set `JUKAHUB_DXVK` to its folder to
+  force it on. Delete the folder to go back to wined3d.
 
 Environment overrides:
 
@@ -557,6 +567,9 @@ Environment overrides:
 A game profile's own `WINEDLLOVERRIDES` replaces JukaHub's default
 (`mscoree,mshtml=;winemenubuilder.exe=d`, which avoids Wine's Mono/Gecko
 download prompt); set it to re-enable a Mono or Gecko you installed yourself.
+When DXVK is on, JukaHub appends native overrides for the DXVK DLLs the profile
+does not name, so `d3d9=n,b` still gets DXVK's `d3d11` and `dxgi`; name a DLL
+with `=b` to keep Wine's builtin for it.
 The first-run setup logs to `data/windows-runtime/logs/wineboot.log`.
 
 ## Game profiles

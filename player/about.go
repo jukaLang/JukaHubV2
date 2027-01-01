@@ -167,7 +167,7 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 			creditLines++
 			continue
 		}
-		lines := wrapTextLines(font, c.role, creditsRect.W-48, 2)
+		lines := wrapLabelLines(font, c.role, creditsRect.W-48, 2)
 		creditRoles[i] = lines
 		creditLines += 1 + len(lines)
 	}

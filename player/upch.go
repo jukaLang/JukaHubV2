@@ -1099,6 +1099,9 @@ func upchInstallScheduledOp(ctx context.Context, config *Config, e upchEntry) er
 	if gameScreenSuspended() {
 		return errors.New("a game is on screen; the update waits")
 	}
+	updInstallBegin("Installing", upchTagLabel(e.Tag, e.PublishedAt),
+		updStepCheck, updStepUnpack, updStepBackup, updStepInstall, updStepRestart)
+	updInstallPhase(updStepCheck)
 	dir, err := upchDir()
 	if err != nil {
 		return err
@@ -1112,7 +1115,11 @@ func upchInstallScheduledOp(ctx context.Context, config *Config, e upchEntry) er
 		patchRowStatus(ComponentApp, StatusFailed)
 		return err
 	}
+	updInstallComplete(updStepUnpack)
 	if gameScreenSuspended() || upchMediaPlaying() {
+		// Nothing is installed yet: take the card down and let the update
+		// wait for the next quiet moment instead of showing a failure.
+		updInstallCancel()
 		return errors.New("a game, a video or music started; the update waits for the next good moment")
 	}
 	// The choice is used up once the swap begins: a swap that fails and rolls
@@ -1513,6 +1520,9 @@ func upchInstallCachedOp(ctx context.Context, config *Config) error {
 // upchInstallEntry checks a cached release again and installs it through the
 // staging, journal and helper path every update takes. No network is used.
 func upchInstallEntry(ctx context.Context, config *Config, e upchEntry) error {
+	updInstallBegin("Installing", upchTagLabel(e.Tag, e.PublishedAt),
+		updStepCheck, updStepUnpack, updStepBackup, updStepInstall, updStepRestart)
+	updInstallPhase(updStepCheck)
 	dir, err := upchDir()
 	if err != nil {
 		return err
@@ -1526,6 +1536,7 @@ func upchInstallEntry(ctx context.Context, config *Config, e upchEntry) error {
 		patchRowStatus(ComponentApp, StatusFailed)
 		return err
 	}
+	updInstallComplete(updStepUnpack)
 	upchNoteInstallSource(e.Tag, "cache")
 	return OpApplyStagedSwap(ctx, config)
 }
@@ -1557,6 +1568,8 @@ func upchStageEntry(ctx context.Context, dir string, e upchEntry) error {
 	if err := upchVerifyCached(entryDir, e); err != nil {
 		return drop(err)
 	}
+	updInstallComplete(updStepCheck)
+	updInstallPhase(updStepUnpack)
 	rel := &githubRelease{TagName: e.Tag, PublishedAt: e.PublishedAt, Body: e.Notes}
 	storeReleaseNotes(rel)
 	if e.Kind == upchKindDelta {

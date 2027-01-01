@@ -882,12 +882,12 @@ func jlxPkgLaunchCommand(item jlxPkgItem) (*exec.Cmd, bool) {
 		return jlxExecCommand(item.Launch[0], item.Launch[1:]...), true
 	case "wine":
 		script := jlxPkgWineScriptPath(item.ID)
-		if _, err := os.Stat(script); err != nil {
-			// An older install may have the .exe but no launcher script.
-			_, winPath, ok := jlxPkgWineExe(item)
-			if !ok {
-				return nil, false
-			}
+		// The launcher is rewritten at every start so the environment it
+		// carries is the one this launch needs: Box64, WINEPREFIX and DXVK
+		// when it is installed and this device can run it, so a DXVK
+		// installed or removed after the program still applies. An older
+		// install may have the .exe but no launcher script yet.
+		if _, winPath, ok := jlxPkgWineExe(item); ok {
 			if rt, err := resolveWineRT(exec.LookPath); err == nil {
 				prefix := jlxPkgSharedPrefix()
 				env := map[string]string{"WINEPREFIX": prefix}
@@ -897,6 +897,9 @@ func jlxPkgLaunchCommand(item jlxPkgItem) (*exec.Cmd, bool) {
 					return nil, false
 				}
 			}
+		}
+		if _, err := os.Stat(script); err != nil {
+			return nil, false
 		}
 		return jlxExecCommand(script), true
 	}

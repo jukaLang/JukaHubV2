@@ -23,7 +23,9 @@ package main
 // Direct3D: Wine's own wined3d is the default everywhere. DXVK is used only
 // when the installed build can run on this device's Vulkan — DXVK 2.x needs
 // Vulkan 1.3, the Smart Pro's driver is 1.1-level, so there it takes the user
-// installing DXVK 1.10.3 by hand (or JUKAHUB_DXVK).
+// installing DXVK 1.10.3 by hand (or JUKAHUB_DXVK). The same DXVK build is
+// shared by every Wine launch JukaHub plans: Windows Apps, Wine game profiles
+// and JukaLinux's Wine programs (jukalinux_pkg*.go), whichever Wine runs them.
 
 import (
 	"context"
@@ -510,12 +512,22 @@ func resolveDXVK() (string, error) {
 	candidates := []string{
 		filepath.Join(windowsRuntimeDir(), "dxvk"),
 		filepath.Join(windowsRuntimeDir(), "bin", "dxvk"),
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "share", "dxvk"))
+	}
+	candidates = append(candidates,
 		"/mnt/SDCARD/Apps/DXVK",
 		"/mnt/SDCARD/PortMaster/runtimes/dxvk",
 		"/mnt/SDCARD/PortMaster/dxvk",
 		"/mnt/SDCARD/Apps/Wine/dxvk",
 		"/mnt/SDCARD/PortMaster/wine/dxvk",
-	}
+		// A DXVK a distribution, Lutris or Steam installed on the system.
+		"/usr/share/dxvk",
+		"/usr/local/share/dxvk",
+		"/usr/lib/dxvk",
+		"/usr/lib64/dxvk",
+	)
 	for _, candidate := range candidates {
 		if dxvkBuild(candidate) {
 			return candidate, nil
@@ -696,29 +708,95 @@ func dxvkArchDir(dir, arch string) string {
 	return ""
 }
 
-// dxvkOverrideList is the WINEDLLOVERRIDES entry for the DLLs the build has
-// ("d3d9,d3d10core,d3d11,dxgi=n,b"); "" when it has none.
-func dxvkOverrideList(dir string) string {
-	src := dxvkArchDir(dir, "x64")
+// dxvkArchHas reports whether dir's arch folder carries file.
+func dxvkArchHas(dir, arch, file string) bool {
+	src := dxvkArchDir(dir, arch)
+	return src != "" && regularFile(filepath.Join(src, file))
+}
+
+// dxvkDLLNamesIn lists the DLL names of dir's arch folder that are real files
+// ("d3d9", "d3d11", ...); nil when the build has none.
+func dxvkDLLNamesIn(dir, arch string) []string {
 	var names []string
 	for _, name := range dxvkDLLNames {
-		if regularFile(filepath.Join(src, name+".dll")) {
+		if dxvkArchHas(dir, arch, name+".dll") {
 			names = append(names, name)
 		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	return strings.Join(names, ",") + "=n,b"
+	return names
 }
 
-// dxvkCopyIntoPrefix puts the build's DLLs where Wine loads native DLLs from:
-// the 64-bit ones in system32, the 32-bit ones in syswow64. A DLL already
-// there with the same size is left alone. Without the override Wine keeps
-// loading its own builtin versions, so the copies change nothing until DXVK
-// is enabled.
+// dxvkOverrideNames lists every DLL the build carries, 64-bit or 32-bit, in
+// the canonical order; nil when it carries none.
+func dxvkOverrideNames(dir string) []string {
+	var names []string
+	for _, name := range dxvkDLLNames {
+		if dxvkArchHas(dir, "x64", name+".dll") || dxvkArchHas(dir, "x32", name+".dll") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// dxvkMergeOverrides adds native overrides for the DXVK DLLs current does not
+// name already. An entry the caller set for a DLL (native, builtin or
+// disabled) stays as it is, so a profile's own WINEDLLOVERRIDES keeps working
+// and still gets DXVK's other DLLs.
+func dxvkMergeOverrides(current string, names []string) string {
+	decided := map[string]bool{}
+	for _, entry := range strings.Split(current, ";") {
+		left := strings.TrimSpace(entry)
+		if i := strings.IndexByte(left, '='); i >= 0 {
+			left = left[:i]
+		}
+		for _, name := range strings.Split(left, ",") {
+			if n := strings.ToLower(strings.TrimSpace(name)); n != "" {
+				decided[n] = true
+			}
+		}
+	}
+	var add []string
+	for _, name := range names {
+		if !decided[name] {
+			add = append(add, name)
+		}
+	}
+	if len(add) == 0 {
+		return current
+	}
+	entry := strings.Join(add, ",") + "=n,b"
+	if strings.TrimSpace(current) == "" {
+		return entry
+	}
+	return strings.TrimRight(strings.TrimSpace(current), ";") + ";" + entry
+}
+
+// dxvkPrefixArch is the DLL set a prefix loads: a win64 prefix has syswow64
+// and loads 64-bit DLLs from system32 and 32-bit ones from syswow64; a win32
+// prefix has no syswow64 and keeps its 32-bit DLLs in system32.
+func dxvkPrefixArch(prefix string) string {
+	if info, err := os.Stat(filepath.Join(prefix, "drive_c", "windows", "syswow64")); err == nil && info.IsDir() {
+		return "x64"
+	}
+	return "x32"
+}
+
+// dxvkPrefixDirs are the (build folder, prefix folder) pairs a prefix loads:
+// x64 into system32 and x32 into syswow64 on a win64 prefix, x32 into
+// system32 on a win32 one.
+func dxvkPrefixDirs(prefix string) [][2]string {
+	if dxvkPrefixArch(prefix) == "x64" {
+		return [][2]string{{"x64", "system32"}, {"x32", "syswow64"}}
+	}
+	return [][2]string{{"x32", "system32"}}
+}
+
+// dxvkCopyIntoPrefix puts the build's DLLs where Wine loads native DLLs from,
+// for the prefix's architecture (dxvkPrefixDirs). A DLL already there with the
+// same size is left alone. Without the override Wine keeps loading its own
+// builtin versions, so the copies change nothing until DXVK is enabled.
 func dxvkCopyIntoPrefix(dir, prefix string) error {
-	for _, pair := range [][2]string{{"x64", "system32"}, {"x32", "syswow64"}} {
+	for _, pair := range dxvkPrefixDirs(prefix) {
 		src := dxvkArchDir(dir, pair[0])
 		dst := filepath.Join(prefix, "drive_c", "windows", pair[1])
 		if src == "" {
@@ -745,12 +823,34 @@ func dxvkCopyIntoPrefix(dir, prefix string) error {
 	return nil
 }
 
+// dxvkPrefixHasDLLs reports whether every DXVK DLL the build has for the
+// prefix's architecture is in the prefix, so a native override can find it.
+func dxvkPrefixHasDLLs(dir, prefix string) bool {
+	any := false
+	for _, pair := range dxvkPrefixDirs(prefix) {
+		names := dxvkDLLNamesIn(dir, pair[0])
+		if len(names) == 0 {
+			continue
+		}
+		dst := filepath.Join(prefix, "drive_c", "windows", pair[1])
+		for _, name := range names {
+			if !regularFile(filepath.Join(dst, name+".dll")) {
+				return false
+			}
+		}
+		any = true
+	}
+	return any
+}
+
 // applyWineCompatibilityEnv sets the default DLL overrides (no Mono or Gecko
 // prompt, no menu entries) when the caller set none, and enables DXVK on top
-// of them only when its DLLs, a Vulkan loader and a Vulkan level the build can
-// run on are all there (the DLLs are copied into the prefix first). Overrides
-// the caller set win; silently replacing them would make a working setup stop
-// working.
+// of them when its DLLs, a Vulkan loader, a Vulkan level the build can run on
+// and a prepared prefix are all there. The DLLs are copied into the prefix
+// first, and only then are native overrides added, so a prefix that is not
+// there yet never gets an override pointing at a missing DLL. Overrides the
+// caller set for a DLL win; DXVK is added for the DLLs the caller did not
+// name, so a profile's own WINEDLLOVERRIDES keeps working beside DXVK.
 func applyWineCompatibilityEnv(env map[string]string) (dxvk string, vulkan bool) {
 	if env == nil {
 		return "", false
@@ -767,16 +867,19 @@ func applyWineCompatibilityEnv(env map[string]string) (dxvk string, vulkan bool)
 		logDebug("windowsapps", "DXVK in %s stays off: %s", dxvk, why)
 		return dxvk, vulkan
 	}
-	list := dxvkOverrideList(dxvk)
-	if list == "" || wineEnvValue(env, "WINEDLLOVERRIDES") != wineDefaultDLLOverrides {
+	names := dxvkOverrideNames(dxvk)
+	prefix := wineEnvValue(env, "WINEPREFIX")
+	if len(names) == 0 || !wineIsPrefix(prefix) {
 		return dxvk, vulkan
 	}
-	if prefix := wineEnvValue(env, "WINEPREFIX"); wineIsPrefix(prefix) {
-		if err := dxvkCopyIntoPrefix(dxvk, prefix); err != nil {
-			logWarn("windowsapps", "DXVK stays off: could not copy its DLLs into %s: %v", prefix, err)
-			return dxvk, vulkan
-		}
+	if err := dxvkCopyIntoPrefix(dxvk, prefix); err != nil {
+		logWarn("windowsapps", "DXVK stays off: could not copy its DLLs into %s: %v", prefix, err)
+		return dxvk, vulkan
 	}
-	wineSetEnv(env, "WINEDLLOVERRIDES", wineDefaultDLLOverrides+";"+list)
+	if !dxvkPrefixHasDLLs(dxvk, prefix) {
+		logWarn("windowsapps", "DXVK stays off: its DLLs for %s are not in %s", dxvkPrefixArch(prefix), prefix)
+		return dxvk, vulkan
+	}
+	wineSetEnv(env, "WINEDLLOVERRIDES", dxvkMergeOverrides(wineEnvValue(env, "WINEDLLOVERRIDES"), names))
 	return dxvk, vulkan
 }

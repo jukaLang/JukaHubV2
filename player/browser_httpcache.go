@@ -250,6 +250,7 @@ func browserHTTPGetCached(ctx context.Context, pageURL, address, kind, accept st
 		hit, cached = browserHTTPCacheRecall(address, maxBytes)
 	}
 	if cached && time.Since(hit.stored) < hit.freshFor && !hit.noCache {
+		brwDevLogCached(kind, address, int64(len(hit.body)))
 		return browserHTTPFetched{
 			Body: hit.body, Header: http.Header{}, ContentType: hit.contentType, URL: hit.finalURL,
 		}, true
@@ -281,6 +282,7 @@ func browserHTTPGetCached(ctx context.Context, pageURL, address, kind, accept st
 	browserClientHintsNote(resp.Header, resp.Request.URL)
 	if resp.StatusCode == http.StatusNotModified && cached {
 		browserHTTPCacheRefresh(address, resp.Header)
+		brwDevLogCached(kind, address, int64(len(hit.body)))
 		return browserHTTPFetched{
 			Body: hit.body, Header: resp.Header, ContentType: hit.contentType, URL: hit.finalURL,
 		}, true

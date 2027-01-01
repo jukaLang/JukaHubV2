@@ -277,6 +277,9 @@ func opApplyStagedSwap(ctx context.Context, config *Config, reason string) error
 // interrupted update. scriptDir is where the helper script is written.
 func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath, reason string) error {
 	exeDir := filepath.Dir(exePath)
+	// Every install path ends here; one that did not announce itself (the
+	// Patch scene's "Apply & Restart") still gets the install card.
+	updInstallEnsureForSwap(tag, reason)
 	// The helper only copies files: every folder it copies into must exist
 	// before it starts (ensureInstallDirs says why).
 	if err := ensureInstallDirs(files, exeDir); err != nil {
@@ -284,13 +287,26 @@ func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath,
 		return err
 	}
 	patchRowStatus(ComponentApp, StatusBackingUp)
+	updInstallPhase(updStepBackup)
 	journal := newJournal("juka-update", tag)
+	var backupTotal int64
+	for _, f := range files {
+		if info, err := os.Stat(f.Dest); err == nil && info.Mode().IsRegular() {
+			backupTotal += info.Size()
+		}
+	}
+	var backupDone int64
 	for _, f := range files {
 		if err := journal.recordReplace(f.Dest); err != nil {
 			_ = journal.rollback()
 			return err
 		}
+		if info, err := os.Stat(f.Dest); err == nil && info.Mode().IsRegular() {
+			backupDone += info.Size()
+		}
+		updInstallPhaseBytes(updStepBackup, backupDone, backupTotal)
 	}
+	updInstallComplete(updStepBackup)
 	// The journal has just copied every file this swap overwrites. If the
 	// helper commits, the next start keeps that copy as a saved version.
 	uhistNoteSwap(journal, exeDir, tag, reason)
@@ -302,6 +318,7 @@ func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath,
 	}
 
 	patchRowStatus(ComponentApp, StatusApplying)
+	updInstallPhase(updStepInstall)
 	script := swapScriptPath(scriptDir)
 	// Written before the helper starts, so it exists when the app exits and the
 	// launcher looks at what to do next.
@@ -334,6 +351,9 @@ func swapInstallFiles(tag string, files []stagedInstallFile, scriptDir, exePath,
 	}
 	// The helper released its own process in swapHelperLaunch; nothing to wait
 	// for here.
+	updInstallComplete(updStepInstall)
+	updInstallPhase(updStepRestart)
+	updInstallHandedOver()
 	patchRowStatus(ComponentApp, StatusRestartReq)
 	// Let the render loop quit so the helper can replace the executable.
 	appRestartRequested.Store(true)

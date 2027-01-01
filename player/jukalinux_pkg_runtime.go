@@ -139,6 +139,23 @@ func jlxPkgWineSession(ctx context.Context, progress func(string)) (wineRT, map[
 	return rt, env, session.close, nil
 }
 
+// jlxPkgDXVKLabel names the DXVK the Package Manager's Wine programs run
+// with ("DXVK 1.10.3"), or "" when none is installed or this device's Vulkan
+// cannot run it. The DXVK Windows Apps installs is shared with JukaLinux.
+func jlxPkgDXVKLabel() string {
+	dir, err := resolveDXVK()
+	if err != nil || dir == "" {
+		return ""
+	}
+	if ok, _ := dxvkUsableHere(dir); !ok {
+		return ""
+	}
+	if version := dxvkVersionAt(dir); version != "" {
+		return "DXVK " + version
+	}
+	return "DXVK"
+}
+
 // jlxPkgWineExeIn resolves an installed Windows program inside prefix.
 func jlxPkgWineExeIn(prefix string, item jlxPkgItem) (string, string, bool) {
 	if item.Wine == nil || prefix == "" {

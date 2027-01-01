@@ -541,11 +541,11 @@ func (p *webParser) webSrcsetPickForImage(srcset, sizes string) string {
 // webImageTypeSupported reports whether the <source type> MIME is one this
 // build can actually decode. Picture art direction must not pick an AVIF
 // source only to render the placeholder. SVG is drawn by the reader itself
-// (webpage_svg.go).
+// (webpage_svg.go); WebP and AVIF decode in process (webpbuiltin.go).
 func webImageTypeSupported(value string) bool {
 	mime := strings.ToLower(strings.TrimSpace(strings.SplitN(value, ";", 2)[0]))
 	switch mime {
-	case "image/png", "image/apng", "image/jpeg", "image/jpg", "image/gif", "image/bmp", "image/svg+xml":
+	case "image/png", "image/apng", "image/jpeg", "image/jpg", "image/gif", "image/bmp", "image/svg+xml", "image/avif", "image/avif-sequence":
 		return true
 	case "image/webp":
 		return webpDecodable()

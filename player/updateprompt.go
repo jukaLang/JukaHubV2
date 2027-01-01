@@ -217,10 +217,12 @@ func startHeaderUpdate() bool {
 			// pulled) is not a failure: forget it and say so.
 			if errors.Is(err, errAlreadyUpToDate) {
 				clearAvailableUpdate()
+				updInstallCancel()
 				installBarDone()
 				ShowToast("JukaHub is already up to date", ToastKindSuccess)
 				return
 			}
+			updInstallFail(firstLine(err.Error()))
 			installBarFail(firstLine(err.Error()))
 			// ShowToast also files it in the bell, unread. The whole error goes to
 			// errors.txt: the toast shows its first line only.

@@ -359,6 +359,13 @@ func browserRequestBlocked(pageURL, rawURL string) bool {
 	// site's files is not blocked there (brw_adblock.go).
 	if brwAdBlocks(pageURL, rawURL) {
 		noteBrowserBlocked()
+		brwDevLogBlocked("", rawURL)
+		return true
+	}
+	// brwRuleBlocks adds the downloaded rule lists (brw_adblock_rules.go).
+	if brwRuleBlocks(pageURL, rawURL) {
+		noteBrowserBlocked()
+		brwDevLogBlocked("", rawURL)
 		return true
 	}
 	return false

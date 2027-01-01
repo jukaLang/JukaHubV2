@@ -131,11 +131,14 @@ program runs directly whatever `display` says. See
 [WINDOWS_APPS.md](WINDOWS_APPS.md) for the display modes, the controls inside a
 program and the setup.
 
-When DXVK is installed in `data/windows-runtime/dxvk` (or `JUKAHUB_DXVK`) and a
-Vulkan loader is present, JukaHub adds the DXVK DLL overrides automatically. A
-profile that already sets `WINEDLLOVERRIDES` keeps its own value. Direct3D games
-also need a Vulkan 1.3-capable driver; the setup page in Windows Apps reports
-what was detected.
+When DXVK is installed in `data/windows-runtime/dxvk` (or `JUKAHUB_DXVK`, or a
+system folder such as `/usr/share/dxvk`) and a Vulkan loader is present, JukaHub
+copies its DLLs into the profile's prefix and adds the DXVK DLL overrides
+automatically. A profile that already sets `WINEDLLOVERRIDES` keeps every entry
+it names; DXVK is added for the DLLs it does not. Direct3D games also need a
+Vulkan driver new enough for the DXVK release (1.x needs 1.1, 2.x needs 1.3);
+the setup page in Windows Apps reports what was detected. The same DXVK is used
+by JukaLinux's Wine programs.
 
 ### AndroidPak runtime discovery
 

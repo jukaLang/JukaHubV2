@@ -323,7 +323,7 @@ func aiDrawConfirm(renderer *sdl.Renderer, config *Config, fonts chatFonts, rect
 		if b.key == "Y" && destructive {
 			continue
 		}
-		label := hintKeyFor(b.key, b.label) + "  " + b.label
+		label := hintKeyFor(b.key, b.label) + "  " + uiT(b.label)
 		lw, _ := measureText(fonts.meta, label)
 		w := lw + chatPx(28)
 		r := sdl.Rect{X: right - w, Y: by, W: w, H: bh}

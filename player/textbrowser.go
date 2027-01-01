@@ -1178,6 +1178,12 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 	if config == nil {
 		return
 	}
+	// Dev tools follows the page: its network and console rings start here,
+	// so the panel describes the page on screen (browser_devlog.go).
+	brwDevLogReset()
+	// The rule lists refresh in the background when they are a week old and
+	// the automatic switch is on (brw_adblock_rules.go).
+	brwRuleMaybeAutoUpdate(config)
 	outputVariable := element.Variable
 	if outputVariable == "" {
 		outputVariable = findTextBrowserVariable(config)

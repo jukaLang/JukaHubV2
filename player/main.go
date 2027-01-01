@@ -1866,6 +1866,10 @@ func main() {
 					if brwInfo.open && brwInfoKey(e, config) {
 						continue
 					}
+					// And the page's Dev tools sheet (network and console).
+					if brwDev.open && brwDevKey(e, config) {
+						continue
+					}
 					// The shared confirmation sheet over the Browser — the WPE
 					// download question from its Select menu or wall card — owns
 					// the keys while it is up (tbxui.go, wpebrowser.go).
@@ -3139,6 +3143,11 @@ func main() {
 						// And the browser's site-info sheet.
 						if brwInfo.open {
 							brwInfoMouse(mx, my, config)
+							break
+						}
+						// And the page's Dev tools sheet.
+						if brwDev.open {
+							brwDevMouse(mx, my, config)
 							break
 						}
 						// And the browser's Select menu.
@@ -4748,8 +4757,13 @@ func main() {
 
 			// The screensaver takes the whole panel: none of the overlays below
 			// may draw on top of it, or a button press looks like it targets
-			// the screen the saver hides.
+			// the screen the saver hides. The update install card is the one
+			// exception: an install that starts while the device sits idle
+			// shows its progress over the saver (updinstall.go).
 			if ss.active {
+				if updInstallVisible() {
+					renderUpdInstallCard(renderer, config)
+				}
 				goto screensaverSkipOverlays
 			}
 
@@ -4941,6 +4955,11 @@ func main() {
 			// Site info for the page on screen (connection, certificate, headers).
 			if brwInfo.open {
 				brwInfoRender(renderer, config)
+			}
+
+			// Dev tools for the page on screen (network and console).
+			if brwDev.open {
+				renderBrwDev(renderer, config)
 			}
 
 			// The browser's Select menu: every action the full-screen page keeps

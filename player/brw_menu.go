@@ -53,6 +53,7 @@ const (
 	brwMenuElsewhere
 	brwMenuInfo
 	brwMenuFilter
+	brwMenuDev
 	brwMenuSignIns
 	brwMenuDropSignIns
 	brwMenuLayout
@@ -214,6 +215,14 @@ func brwMenuItems(config *Config) []brwMenuItem {
 	}
 	items[brwMenuFilter] = filter
 
+	// Dev tools: the page's network and console (brw_devtools.go), the way
+	// a desktop browser's inspector reads its own page.
+	dev := brwMenuItem{Label: "Dev tools", Icon: "terminal", Key: "Menu · Dev", Disabled: page == ""}
+	if n := brwDevLogNetCount(); n > 0 && page != "" {
+		dev.Value = pluralizeCount(n, "request", "requests")
+	}
+	items[brwMenuDev] = dev
+
 	sites := len(browserCookieSites())
 	signIns := brwMenuItem{Label: "Signed-in sites", Icon: "key", Value: "None", Disabled: sites == 0}
 	switch {
@@ -289,7 +298,7 @@ func brwMenuCanOpen(config *Config) bool {
 	if videoPrepareActive() || (snapshotVideoState().phase != "idle" && !videoMiniVisible()) {
 		return false
 	}
-	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open {
+	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open || brwDev.open {
 		return false
 	}
 	// The shared confirmation sheet opened from the menu (the WPE download
@@ -539,6 +548,9 @@ func brwMenuActivate(renderer *sdl.Renderer, config *Config, i int) {
 		brwInfoOpenFor(config)
 	case brwMenuFilter:
 		browserToggleAdFilter(config)
+	case brwMenuDev:
+		PlayActivateSound()
+		brwDevOpen()
 	case brwMenuSignIns:
 		openBrowserCookiePanel(config)
 	case brwMenuLayout:

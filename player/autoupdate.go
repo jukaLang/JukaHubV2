@@ -937,6 +937,12 @@ func StageJukaHubUpdate(ctx context.Context, config *Config, rel *githubRelease)
 		return fmt.Errorf("download failed: %w", err)
 	}
 	patchRowStatus(ComponentApp, StatusVerified)
+	// The download kept the screen usable behind the install bar; from the
+	// unpack on, the update install card takes the screen so the steps and the
+	// restart are visible (updinstall.go).
+	updInstallBegin("Installing", upchTagLabel(rel.TagName, rel.PublishedAt),
+		updStepUnpack, updStepBackup, updStepInstall, updStepRestart)
+	updInstallPhase(updStepUnpack)
 	err = stageJukaHubArchive(ctx, rel, archivePath, target.Asset)
 	// Unpacked and checked, or not unpackable here: either way the archive
 	// only takes room now (it stayed on the card until the next update
@@ -1156,10 +1162,11 @@ func stageDownloadedRelease(ctx context.Context, rel *githubRelease, archivePath
 		}
 		installBarResetProgress()
 		installBarPhase(installPhaseExtract)
+		updInstallPhase(updStepUnpack)
 		// Keep the notification centre's live row in step with the install bar,
 		// so the install phase shows there too instead of the stale download.
 		notifUpdateDownloadKey(installRunNotifKey(installBar.gen), "JukaHub update — Installing", 0, 0, 0)
-		if err := extractSafe(ctx, archivePath, staging, patchMaxEntries, patchMaxExpandBytes); err != nil {
+		if err := extractSafeProgress(ctx, archivePath, staging, patchMaxEntries, patchMaxExpandBytes, updInstallExtractProgress); err != nil {
 			// A half-unpacked tree is never left behind to be picked up later.
 			_ = os.RemoveAll(staging)
 			return fmt.Errorf("extracting update: %w", err)

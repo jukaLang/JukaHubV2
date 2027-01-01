@@ -2179,13 +2179,17 @@ func (s *webJSSession) logScriptFailure(rawURL, reason string) {
 	logDebug("browser", "script %s failed: %s", webJSLogURL(u), reason)
 }
 
-// nLog copies a few console lines into the debug log.
+// nLog copies a few console lines into the debug log, and all of them into
+// the page's Dev tools console (browser_devlog.go).
 func (s *webJSSession) nLog(call goja.FunctionCall) goja.Value {
+	level := call.Argument(0).String()
+	text := call.Argument(1).String()
+	brwDevLogConsole(level, text)
 	if s.logLines >= webJSMaxLogLines {
 		return goja.Undefined()
 	}
 	s.logLines++
-	logDebug("browser", "js %s: %s", webJSClip(call.Argument(0).String(), 8), webJSClip(call.Argument(1).String(), 300))
+	logDebug("browser", "js %s: %s", webJSClip(level, 8), webJSClip(text, 300))
 	return goja.Undefined()
 }
 

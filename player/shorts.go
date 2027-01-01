@@ -389,7 +389,7 @@ func renderShortsGrid(renderer *sdl.Renderer, config *Config, element Element) {
 				titleX += boltSize + 5
 				titleW -= boltSize + 5
 			}
-			titleLines := wrapTextLines(font, vid.Title, titleW, 2)
+			titleLines := wrapLabelLines(font, vid.Title, titleW, 2)
 			lineH := int32(font.Height()) + 2
 			for li, line := range titleLines {
 				renderText(r, config, font, line, titleColor, titleX, yPos+thumbHeight+12+int32(li)*lineH)

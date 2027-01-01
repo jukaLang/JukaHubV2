@@ -27,6 +27,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/andybalholm/brotli"
 )
@@ -52,6 +53,7 @@ func browserCompressedTransport(base http.RoundTripper) http.RoundTripper {
 }
 
 func (t *browserEncodingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	started := time.Now()
 	negotiate := req.Header.Get("Accept-Encoding") == "" &&
 		req.Header.Get("Range") == "" && req.Method != http.MethodHead
 	send := req
@@ -61,12 +63,18 @@ func (t *browserEncodingTransport) RoundTrip(req *http.Request) (*http.Response,
 	}
 	resp, err := t.base.RoundTrip(send)
 	if err != nil {
+		// Dev tools records the failure; the wire time stands in for a status.
+		brwDevLogWire(req, nil, err, time.Since(started))
 		return nil, err
 	}
+	var out *http.Response
 	if !negotiate {
-		return resp, nil
+		out = resp
+	} else if out, err = browserDecodeResponse(resp); err != nil {
+		return nil, err
 	}
-	return browserDecodeResponse(resp)
+	brwDevLogWire(req, out, nil, time.Since(started))
+	return out, nil
 }
 
 // browserInflater creates its gzip or deflate decoder on the first Read, so a

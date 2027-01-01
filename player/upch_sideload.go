@@ -458,6 +458,14 @@ func upchInstallFileOp(ctx context.Context, config *Config, v upchFileVerdict) e
 	if v.Err != "" {
 		return errors.New(v.Err)
 	}
+	label := upchTagLabel(v.Tag, v.Date)
+	if strings.HasPrefix(v.Tag, "JukaHub-file-") {
+		// An archive with no release stamp: no date to name it by.
+		label = "from a file"
+	}
+	updInstallBegin("Installing", label,
+		updStepCheck, updStepUnpack, updStepBackup, updStepInstall, updStepRestart)
+	updInstallPhase(updStepCheck)
 	installBarPhase(installPhaseVerify)
 	patchRowStatus(ComponentApp, StatusChecking)
 	sum, err := SHA256File(v.Path)
@@ -467,11 +475,13 @@ func upchInstallFileOp(ctx context.Context, config *Config, v upchFileVerdict) e
 	if !strings.EqualFold(sum, v.SHA256) {
 		return errors.New("the file changed after it was checked — pick it again")
 	}
+	updInstallComplete(updStepCheck)
 	work, err := upchStageWorkDir("file")
 	if err != nil {
 		return err
 	}
 	installBarPhase(installPhaseExtract)
+	updInstallPhase(updStepUnpack)
 	if v.Kind == upchKindDelta {
 		exeDir, err := upchExeDir()
 		if err != nil {
@@ -480,7 +490,7 @@ func upchInstallFileOp(ctx context.Context, config *Config, v upchFileVerdict) e
 		if err := jdeltaMaterialize(ctx, v.Path, exeDir, work); err != nil {
 			return err
 		}
-	} else if err := extractSafe(ctx, v.Path, work, patchMaxEntries, patchMaxExpandBytes); err != nil {
+	} else if err := extractSafeProgress(ctx, v.Path, work, patchMaxEntries, patchMaxExpandBytes, updInstallExtractProgress); err != nil {
 		_ = os.RemoveAll(work)
 		return fmt.Errorf("unpacking the update: %w", err)
 	}
@@ -490,6 +500,7 @@ func upchInstallFileOp(ctx context.Context, config *Config, v upchFileVerdict) e
 		patchRowStatus(ComponentApp, StatusFailed)
 		return err
 	}
+	updInstallComplete(updStepUnpack)
 	upchNoteInstallSource(v.Tag, "file")
 	return OpApplyStagedSwap(ctx, config)
 }

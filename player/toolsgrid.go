@@ -901,10 +901,7 @@ func toolsHubDrawTile(renderer *sdl.Renderer, fonts toolsHubFonts, rect sdl.Rect
 	bottom := rect.Y + rect.H - pad
 	titleY := bottom - titleH
 	if strings.TrimSpace(t.value) != "" {
-		valueLines := wrapTextLines(fonts.value, t.value, textW, 2)
-		for i := range valueLines {
-			valueLines[i] = uiMarkTranslated(valueLines[i])
-		}
+		valueLines := wrapLabelLines(fonts.value, t.value, textW, 2)
 		valueBlock := int32(len(valueLines)) * valueH
 		valueY := bottom - valueBlock
 		titleY = valueY - titleH + 1

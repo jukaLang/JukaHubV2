@@ -2069,6 +2069,13 @@ func satAddBytes(a, b int64) int64 {
 // goes through an os.Root opened on destDir, so on top of the name checks a
 // link already inside the folder can never carry a file out of it.
 func extractZipSafe(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64) error {
+	return extractZipSafeProgress(ctx, archive, destDir, maxEntries, maxTotalBytes, nil)
+}
+
+// extractZipSafeProgress is extractZipSafe with an optional byte-progress
+// callback: report receives the bytes written so far and the archive's
+// declared total (0 when it cannot be known).
+func extractZipSafeProgress(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64, report func(done, total int64)) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
@@ -2082,7 +2089,15 @@ func extractZipSafe(ctx context.Context, archive, destDir string, maxEntries int
 		return err
 	}
 	defer root.Close()
-	var total int64
+	var expected int64
+	if report != nil {
+		for _, f := range zr.File {
+			if !f.FileInfo().IsDir() && f.UncompressedSize64 > 0 && f.UncompressedSize64 <= uint64(maxTotalBytes) {
+				expected = satAddBytes(expected, int64(f.UncompressedSize64))
+			}
+		}
+	}
+	var total, written int64
 	for _, f := range zr.File {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2121,19 +2136,55 @@ func extractZipSafe(ctx context.Context, archive, destDir string, maxEntries int
 			rc.Close()
 			return err
 		}
-		_, err = io.Copy(out, io.LimitReader(rc, maxTotalBytes+1))
+		var w io.Writer = out
+		if report != nil {
+			w = &extractProgressWriter{w: out, done: &written, total: expected, report: report}
+		}
+		_, err = io.Copy(w, io.LimitReader(rc, maxTotalBytes+1))
 		rc.Close()
 		out.Close()
 		if err != nil {
 			return fmt.Errorf("extract %q: %w", f.Name, err)
 		}
+		if report != nil {
+			report(written, expected)
+		}
 	}
 	return nil
+}
+
+// extractProgressWriter counts the bytes written through it and reports them
+// at most every 100 ms (and once more when a file is done), so an extraction
+// can feed a progress bar without measuring every write.
+type extractProgressWriter struct {
+	w      io.Writer
+	done   *int64
+	total  int64
+	report func(done, total int64)
+	last   time.Time
+}
+
+func (p *extractProgressWriter) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	if n > 0 {
+		*p.done += int64(n)
+		if now := time.Now(); now.Sub(p.last) >= 100*time.Millisecond {
+			p.last = now
+			p.report(*p.done, p.total)
+		}
+	}
+	return n, err
 }
 
 // extractTarGzSafe extracts a .tar.gz archive into destDir with the same
 // safety checks as extractZipSafe.
 func extractTarGzSafe(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64) error {
+	return extractTarGzSafeProgress(ctx, archive, destDir, maxEntries, maxTotalBytes, nil)
+}
+
+// extractTarGzSafeProgress is extractTarGzSafe with an optional byte-progress
+// callback; a gzip stream carries no usable total, so total is 0.
+func extractTarGzSafeProgress(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64, report func(done, total int64)) error {
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
@@ -2151,7 +2202,7 @@ func extractTarGzSafe(ctx context.Context, archive, destDir string, maxEntries i
 	defer root.Close()
 	tr := tar.NewReader(gz)
 	entries := 0
-	var total int64
+	var total, written int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2201,10 +2252,17 @@ func extractTarGzSafe(ctx context.Context, archive, destDir string, maxEntries i
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(out, io.LimitReader(tr, maxTotalBytes+1))
+			var w io.Writer = out
+			if report != nil {
+				w = &extractProgressWriter{w: out, done: &written, total: 0, report: report}
+			}
+			_, err = io.Copy(w, io.LimitReader(tr, maxTotalBytes+1))
 			out.Close()
 			if err != nil {
 				return fmt.Errorf("extract %q: %w", hdr.Name, err)
+			}
+			if report != nil {
+				report(written, 0)
 			}
 		default:
 			// Skip hardlinks/links/other types: never materialize them.
@@ -2253,12 +2311,18 @@ func extractRootMkdirAll(root *os.Root, rel string) error {
 
 // extractSafe dispatches on the archive extension.
 func extractSafe(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64) error {
+	return extractSafeProgress(ctx, archive, destDir, maxEntries, maxTotalBytes, nil)
+}
+
+// extractSafeProgress is extractSafe with an optional byte-progress callback,
+// used by the update install card while the archive unpacks (updinstall.go).
+func extractSafeProgress(ctx context.Context, archive, destDir string, maxEntries int, maxTotalBytes int64, report func(done, total int64)) error {
 	lower := strings.ToLower(archive)
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
-		return extractZipSafe(ctx, archive, destDir, maxEntries, maxTotalBytes)
+		return extractZipSafeProgress(ctx, archive, destDir, maxEntries, maxTotalBytes, report)
 	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
-		return extractTarGzSafe(ctx, archive, destDir, maxEntries, maxTotalBytes)
+		return extractTarGzSafeProgress(ctx, archive, destDir, maxEntries, maxTotalBytes, report)
 	default:
 		return fmt.Errorf("unsupported archive format: %s", archive)
 	}

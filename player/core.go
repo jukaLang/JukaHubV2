@@ -5229,9 +5229,16 @@ func renderThemeGallery(renderer *sdl.Renderer, config *Config, element Element)
 			setPillDraw(renderer, badgeFont, "Current", prevX+prevW-badgeW-8, prevY+6, badgeFill, contrastText(badgeFill))
 		}
 
-		// Theme name below the preview.
+		// Theme name below the preview. A long name ("Deuteranopia Safe") drops
+		// to the caption face instead of being cut to "Deuteranopia S…".
 		nameY := prevY + prevH + 8
-		drawText(renderer, font, ellipsize(font, p.Name, cardW-36), x+18, nameY, ColorTextPrimary(), textAlignLeft)
+		nameTextY := nameY
+		nameFont := font
+		if nw, _ := measureText(font, p.Name); nw > cardW-36 {
+			nameFont = small
+			nameTextY += (int32(font.Height()) - int32(small.Height())) / 2
+		}
+		drawText(renderer, nameFont, ellipsize(nameFont, p.Name, cardW-36), x+18, nameTextY, ColorTextPrimary(), textAlignLeft)
 
 		// Mini palette chips: Surface, Text, Focus border. A conversion shows
 		// these too — it repaints as well as rearranges — and its preview above

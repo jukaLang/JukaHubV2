@@ -175,6 +175,9 @@ func jlxDrawInstaller(r *sdl.Renderer, config *Config, L jlxPalette, w *jlxWindo
 
 	// Sources and counts line.
 	sources := strings.Join(jlxPkgSources(), " · ")
+	if dxvk := jlxPkgDXVKLabel(); dxvk != "" {
+		sources += " · " + dxvk
+	}
 	installed, updates := 0, 0
 	for i := range jlxPkgCatalog {
 		st := jlxPkgStatusOf(jlxPkgCatalog[i].ID)

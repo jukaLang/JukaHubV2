@@ -968,7 +968,16 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 					name, ink = "Missing: "+name, ColorToastWarn
 				}
 			}
-			renderText(renderer, config, small, fitTextCached(small, name, r.W-14), ink, r.X+8, r.Y+8)
+			nameW := r.W - 14
+			lineH := synthFontH(small)
+			labelY := r.Y + r.H - lineH - 6
+			nameLines := []string{fitTextCached(small, name, nameW)}
+			if synthTextW(small, name) > nameW && labelY-(r.Y+8)-4 >= 2*lineH {
+				nameLines = wrapLabelLines(small, name, nameW, 2)
+			}
+			for i, line := range nameLines {
+				renderText(renderer, config, small, line, ink, r.X+8, r.Y+8+int32(i)*lineH)
+			}
 			renderText(renderer, config, small, padsPadLabel(idx), ColorTextTertiary(), r.X+8, r.Y+r.H-synthFontH(small)-6)
 			if inPair {
 				key := padsDrumKeyNames[row%2][col]
@@ -1027,8 +1036,11 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 		if d.Reverse {
 			line += " · Reverse"
 		}
-		renderText(renderer, config, small, fitTextCached(small, line, w), ColorTextSecondary(), x, y)
-		y += synthFontH(small) + 6
+		for _, l := range wrapLabelLines(small, line, w, 2) {
+			renderText(renderer, config, small, l, ColorTextSecondary(), x, y)
+			y += synthFontH(small) + 2
+		}
+		y += 4
 	}
 	var hints []string
 	if padsUI.drum {
@@ -1043,11 +1055,13 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 	}
 	hints = append(hints, "Sticks play effects (FX page).")
 	for _, h := range hints {
-		if y+synthFontH(small) > rect.Y+rect.H {
-			break
+		for _, l := range wrapLabelLines(small, h, w, 2) {
+			if y+synthFontH(small) > rect.Y+rect.H {
+				return
+			}
+			renderText(renderer, config, small, l, ColorTextTertiary(), x, y)
+			y += synthFontH(small) + 4
 		}
-		renderText(renderer, config, small, fitTextCached(small, h, w), ColorTextTertiary(), x, y)
-		y += synthFontH(small) + 4
 	}
 }
 

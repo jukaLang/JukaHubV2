@@ -712,6 +712,7 @@ func mlDrawCard(renderer *sdl.Renderer, config *Config, font, medium *ttf.Font, 
 	}
 	smallH := int32(font.Height())
 	medH := int32(medium.Height())
+	spinnerR := smallH / 2
 	w := min32(card.W-80, 640)
 	textW := w - 48
 	var wrapped []string
@@ -719,12 +720,14 @@ func mlDrawCard(renderer *sdl.Renderer, config *Config, font, medium *ttf.Font, 
 		wrapped = append(wrapped, wrapTextLines(font, line, textW, 4)...)
 	}
 	titleLines := wrapTextLines(medium, title, textW, 2)
+	busyLines := wrapTextLines(font, busy, textW-3*spinnerR, 2)
+	warnLines := wrapTextLines(font, warn, textW, 3)
 	h := int32(24) + int32(len(titleLines))*(medH+4) + 8 + int32(len(wrapped))*(smallH+4)
 	if busy != "" {
-		h += smallH + 14
+		h += 10 + int32(len(busyLines))*(smallH+4)
 	}
 	if warn != "" {
-		h += smallH + 10
+		h += 6 + int32(len(warnLines))*(smallH+4)
 	}
 	btnH := smallH + 16
 	if primary != "" || secondary != "" {
@@ -747,15 +750,20 @@ func mlDrawCard(renderer *sdl.Renderer, config *Config, font, medium *ttf.Font, 
 	}
 	if busy != "" {
 		y += 10
-		r := smallH / 2
-		renderSpinner(renderer, box.X+24+r, y+smallH/2, r, installHighlight())
-		renderText(renderer, config, font, ellipsize(font, busy, textW-3*r), ColorTextSecondary(), box.X+24+3*r, y)
-		y += smallH + 4
+		renderSpinner(renderer, box.X+24+spinnerR, y+smallH/2, spinnerR, installHighlight())
+		for i, line := range busyLines {
+			renderText(renderer, config, font, uiMarkTranslated(line), ColorTextSecondary(),
+				box.X+24+3*spinnerR, y+int32(i)*(smallH+4))
+		}
+		y += int32(len(busyLines)) * (smallH + 4)
 	}
 	if warn != "" {
 		y += 6
-		renderText(renderer, config, font, ellipsize(font, warn, textW), WarningInk(), box.X+24, y)
-		y += smallH + 4
+		for i, line := range warnLines {
+			renderText(renderer, config, font, uiMarkTranslated(line), WarningInk(),
+				box.X+24, y+int32(i)*(smallH+4))
+		}
+		y += int32(len(warnLines)) * (smallH + 4)
 	}
 	if primary == "" && secondary == "" {
 		return
@@ -766,7 +774,7 @@ func mlDrawCard(renderer *sdl.Renderer, config *Config, font, medium *ttf.Font, 
 		if label == "" {
 			return
 		}
-		text := hintKeyFor(key, label) + "  " + label
+		text := hintKeyFor(key, label) + "  " + uiT(label)
 		tw, _ := measureText(font, text)
 		r := sdl.Rect{X: x - tw - 32, Y: y, W: tw + 32, H: btnH}
 		bg := WithAlpha(ColorSurfaceRow, 220)

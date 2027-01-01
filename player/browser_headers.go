@@ -36,18 +36,23 @@ const (
 const (
 	browserAcceptDocument = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
 	browserAcceptStyle    = "text/css,*/*;q=0.1"
-	browserAcceptImage    = "image/webp,image/apng,image/png,image/jpeg,image/gif,image/bmp,image/svg+xml"
-	browserAcceptScript   = "*/*"
-	// browserAcceptImageNoWebP is the image Accept of a build whose SDL_image
-	// cannot decode WebP. SVG is drawn by the reader itself (webpage_svg.go).
+	// browserAcceptImage names image/avif and image/webp because this build
+	// decodes both in process: WebP through golang.org/x/image/webp, AVIF
+	// through the pure-Go dav1d port (gav1d/avif), which registers itself with
+	// image.Decode. SVG is drawn by the reader itself (webpage_svg.go).
+	browserAcceptImage  = "image/avif,image/webp,image/apng,image/png,image/jpeg,image/gif,image/bmp,image/svg+xml"
+	browserAcceptScript = "*/*"
+	// browserAcceptImageNoWebP is the image Accept of a build whose image
+	// decoders are unavailable. Nothing in this tree builds that way today;
+	// it stands for the build that must not promise what it cannot draw.
 	browserAcceptImageNoWebP = "image/apng,image/png,image/jpeg,image/gif,image/bmp,image/svg+xml"
 )
 
 // browserImageAccept is the Accept header an image request sends. It names
 // only formats the reader can draw: image CDNs (Next.js, Cloudflare, Shopify,
-// WordPress optimisers) pick the format from this header, and while it said
-// image/avif — which SDL_image here cannot decode — they answered with AVIF
-// and every such picture drew as a placeholder.
+// WordPress optimisers) pick the format from this header, so it must not say
+// image/avif unless AVIF answers draw (they do — gav1d decodes in process,
+// with no library to load at run time).
 func browserImageAccept() string {
 	if webpDecodable() {
 		return browserAcceptImage

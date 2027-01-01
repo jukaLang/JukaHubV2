@@ -33,12 +33,11 @@ import (
 // The steps an install can show. Each caller names the steps its path takes;
 // the work functions activate, feed and complete them by kind.
 const (
-	updStepDownload = "download"
-	updStepCheck    = "check"
-	updStepUnpack   = "unpack"
-	updStepBackup   = "backup"
-	updStepInstall  = "install"
-	updStepRestart  = "restart"
+	updStepCheck   = "check"
+	updStepUnpack  = "unpack"
+	updStepBackup  = "backup"
+	updStepInstall = "install"
+	updStepRestart = "restart"
 )
 
 const (
@@ -86,8 +85,6 @@ var updInstallLiquidOn bool
 // updStepLabel is a step kind's wording on the card.
 func updStepLabel(kind string) string {
 	switch kind {
-	case updStepDownload:
-		return "Downloading the update"
 	case updStepCheck:
 		return "Checking the update"
 	case updStepUnpack:
@@ -156,26 +153,6 @@ func updInstallEnsure(verb, label string, kinds ...string) {
 		return
 	}
 	updInstallBegin(verb, label, kinds...)
-}
-
-// updInstallRelabel updates the release label once the release is known (the
-// download paths learn it when the lookup returns).
-func updInstallRelabel(label string) {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return
-	}
-	updInstall.mu.Lock()
-	defer updInstall.mu.Unlock()
-	if !updInstall.active || updInstall.notice {
-		return
-	}
-	updInstall.label = label
-	verb := updInstall.verb
-	if verb == "" {
-		verb = "Installing"
-	}
-	updInstall.title = verb + " JukaHub " + label
 }
 
 // updInstallStepIndexLocked finds the step of kind; updInstall.mu is held.
@@ -326,12 +303,13 @@ func updInstallCancel() {
 	updInstall.steps = nil
 }
 
-// updInstallActive reports whether an install is running (not a notice); the
-// teardown draws the install card instead of the shutdown card while it is.
+// updInstallActive reports whether an install is running (not a notice, not a
+// failed one); the teardown draws the install card instead of the shutdown
+// card while it is.
 func updInstallActive() bool {
 	updInstall.mu.Lock()
 	defer updInstall.mu.Unlock()
-	return updInstall.active && !updInstall.notice
+	return updInstall.active && !updInstall.notice && !updInstall.failed
 }
 
 // updInstallVisible reports whether the card is on screen (any phase), for
@@ -480,14 +458,20 @@ func updInstallNoticeAtBoot(config *Config) {
 			return
 		}
 		label := upchTagLabel(tag, info.Date)
-		updInstallNotice("JukaHub "+label+" installed", "Installed", label,
-			"Update installed — Version history keeps the previous version",
+		title := "JukaHub " + label + " installed"
+		if strings.HasPrefix(tag, "JukaHub-file-") {
+			// A sideloaded archive with no release stamp carries no date.
+			label = ""
+			title = "JukaHub installed from a file"
+		}
+		updInstallNotice(title, "Installed", label,
+			"Update installed — previous version kept",
 			updStepCheck, updStepUnpack, updStepBackup, updStepInstall, updStepRestart)
 		return
 	}
 	if label := uhistRolledBackThisBoot(); label != "" {
 		updInstallNotice("JukaHub "+label+" restored", "Rolled back", label,
-			"Rolled back — the version you left is in Version history",
+			"Rolled back — previous version kept",
 			updStepCheck, updStepBackup, updStepInstall, updStepRestart)
 	}
 }
