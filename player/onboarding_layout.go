@@ -28,6 +28,7 @@ var onboardingLayoutNotes = [...]string{
 	"Large Continue tile",
 	"Browse one tile at a time",
 	"Flexible tile board",
+	"Content row over a quiet system dock",
 }
 
 func onboardingLayoutStepIs() bool {
@@ -71,7 +72,7 @@ func onboardingLayoutCommit(config *Config) {
 	homeSetArrangement(config, homeArrangementChoiceList[onbLayout.cursor])
 }
 
-// onboardingRenderLayout puts all five choices on the card between top and
+// onboardingRenderLayout puts every choice on the card between top and
 // bottom: a column of rows, each with a thumbnail of the arrangement, its
 // name, and its note when the rows have room for a second line
 // (onboardingRowFit). Only a card too short for one line per row splits the
@@ -160,6 +161,28 @@ func onboardingLayoutThumbnail(renderer *sdl.Renderer, name string, r sdl.Rect, 
 				}
 				tile(x+i*(w+3)/3, y+j*(h+3)/2, (w-6)/3, (h-3)/2, color)
 			}
+		}
+	case homeArrangementDock:
+		const g = int32(2)
+		inner := h - 2*g
+		leadH := inner * 55 / 100
+		rowH := inner * 27 / 100
+		dockH := inner - leadH - rowH
+		heroW := (w - g) * 2 / 5
+		sideW := w - g - heroW
+		sideH := (leadH - g) / 2
+		tile(x, y, heroW, leadH, accent)
+		tile(x+heroW+g, y, sideW, sideH, quiet)
+		tile(x+heroW+g, y+sideH+g, sideW, sideH, quiet)
+		rowY := y + leadH + g
+		cw := (w - 3*g) / 4
+		for i := int32(0); i < 4; i++ {
+			tile(x+i*(cw+g), rowY, cw, rowH, quiet)
+		}
+		dockY := rowY + rowH + g
+		dim := WithAlpha(quiet, 120)
+		for i := int32(0); i < 4; i++ {
+			tile(x+i*(cw+g), dockY, cw, dockH, dim)
 		}
 	default: // Standard: one wide feature card, smaller cards below.
 		tile(x, y, w*2/3, h*2/3, accent)

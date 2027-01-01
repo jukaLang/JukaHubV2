@@ -1059,6 +1059,7 @@ func themeAIParseLocal(request string) (themeAISpec, bool) {
 		{[]string{"widgets", "widget"}, homeArrangementWidgets},
 		{[]string{"tabs", "tabbed"}, homeArrangementTabs},
 		{[]string{"grid", "hero grid", "mosaic"}, homeArrangementGrid},
+		{[]string{"content dock", "system dock", "dock"}, homeArrangementDock},
 		{[]string{"dashboard", "standard layout"}, homeArrangementDashboard},
 	}
 	for _, l := range layouts {

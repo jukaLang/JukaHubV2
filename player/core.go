@@ -5358,6 +5358,33 @@ func drawThemeArrangementSketch(renderer *sdl.Renderer, arrangement string, x, y
 		for col := int32(0); col < 7; col++ {
 			tile(span(col, 2, 1, 1), soft)
 		}
+	case homeArrangementDock:
+		// The Content dock: a hero card beside two stacked leads, a content
+		// row, then the thin system dock along the bottom.
+		gap := int32(4)
+		inner := h - 3*gap
+		leadH := inner * 55 / 100
+		rowH := inner * 27 / 100
+		dockH := inner - leadH - rowH
+		if dockH < 3 {
+			dockH = 3
+		}
+		heroW := (w - gap) * 2 / 5
+		sideW := w - gap - heroW
+		sideH := (leadH - gap) / 2
+		tile(sdl.Rect{X: x, Y: y, W: heroW, H: leadH}, accent)
+		tile(sdl.Rect{X: x + heroW + gap, Y: y, W: sideW, H: sideH}, soft)
+		tile(sdl.Rect{X: x + heroW + gap, Y: y + sideH + gap, W: sideW, H: sideH}, soft)
+		rowY := y + leadH + gap
+		cw := (w - 3*gap) / 4
+		for i := int32(0); i < 4; i++ {
+			tile(sdl.Rect{X: x + i*(cw+gap), Y: rowY, W: cw, H: rowH}, soft)
+		}
+		dockY := rowY + rowH + gap
+		dim := sdl.Color{R: ink.R, G: ink.G, B: ink.B, A: 60}
+		for i := int32(0); i < 4; i++ {
+			tile(sdl.Rect{X: x + i*(cw+gap), Y: dockY, W: cw, H: dockH}, dim)
+		}
 	default:
 		gap := int32(4)
 		leadW := (w - gap) * 3 / 5
