@@ -133,6 +133,10 @@ func chatSceneController(e *sdl.ControllerButtonEvent, config *Config) bool {
 		if chatTrayLeave() || chatAttachLeave() {
 			break
 		}
+		if chatActiveTabID() == chatTabAI && chatStreamSnapshot().active {
+			chatStopAI()
+			break
+		}
 		chatLeave(config)
 	case sdl.CONTROLLER_BUTTON_X:
 		chatStartAttach(config)
@@ -308,6 +312,10 @@ func chatSceneKey(e *sdl.KeyboardEvent, config *Config) bool {
 			break
 		}
 		if chatTrayLeave() || chatAttachLeave() {
+			break
+		}
+		if chatActiveTabID() == chatTabAI && chatStreamSnapshot().active {
+			chatStopAI()
 			break
 		}
 		chatLeave(config)
@@ -540,6 +548,10 @@ func chatActivate(config *Config) {
 	}
 	if chatSendFocused() {
 		chatSendFocus = false
+		if chatActiveTabID() == chatTabAI && chatStreamSnapshot().active {
+			chatStopAI()
+			return
+		}
 		chatSendDraft()
 		return
 	}
@@ -755,6 +767,12 @@ func chatBannerActivate(config *Config, action chatBannerAction) {
 	case chatBannerRetry:
 		PlayActivateSound()
 		chatDiscordRetryNow()
+	case chatBannerNewChat:
+		PlayActivateSound()
+		if chatAddMarker() {
+			clearChatSelection()
+			chatJumpToLatest()
+		}
 	}
 }
 
@@ -1159,6 +1177,10 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 		return true
 	}
 	if chatSendBtnRect.W > 0 && pointInRect(mx, my, chatSendBtnRect) {
+		if chatActiveTabID() == chatTabAI && chatStreamSnapshot().active {
+			chatStopAI()
+			return true
+		}
 		if !chatSendDraft() {
 			chatComposerClicked()
 		}
@@ -1181,6 +1203,11 @@ func handleChatComposerMouse(mx, my int32, config *Config) bool {
 // never names a binding the screen would not answer to.
 func chatFooterHints() []FooterHint {
 	back := FooterHint{Button: "B", Label: "Back"}
+	streamingAI := chatActiveTabID() == chatTabAI && chatStreamSnapshot().active
+	if streamingAI {
+		// B cancels the answer in flight instead of leaving the chat.
+		back = FooterHint{Button: "B", Label: "Stop"}
+	}
 	if hints, ok := aiFooterHints(); ok {
 		return hints
 	}
@@ -1237,8 +1264,12 @@ func chatFooterHints() []FooterHint {
 			{Button: "X", Label: "Attach"},
 		}
 	case chatSendFocused():
+		sendLabel := "Send"
+		if streamingAI {
+			sendLabel = "Stop"
+		}
 		return []FooterHint{
-			{Button: "A", Label: "Send"},
+			{Button: "A", Label: sendLabel},
 			{Button: "D-Pad", Label: "Move"},
 			{Button: "B", Label: "Done"},
 			{Button: "L1/R1", Label: "Tabs"},

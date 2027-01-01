@@ -968,15 +968,19 @@ func padsDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fon
 					name, ink = "Missing: "+name, ColorToastWarn
 				}
 			}
+			nameFont := FontForRole(config, TypeLabel)
+			if nameFont == nil {
+				nameFont = small
+			}
 			nameW := r.W - 14
-			lineH := synthFontH(small)
-			labelY := r.Y + r.H - lineH - 6
-			nameLines := []string{fitTextCached(small, name, nameW)}
-			if synthTextW(small, name) > nameW && labelY-(r.Y+8)-4 >= 2*lineH {
-				nameLines = wrapLabelLines(small, name, nameW, 2)
+			nameLineH := synthFontH(nameFont)
+			labelY := r.Y + r.H - synthFontH(small) - 6
+			nameLines := []string{fitTextCached(nameFont, name, nameW)}
+			if synthTextW(nameFont, name) > nameW && labelY-(r.Y+8)-4 >= 2*nameLineH {
+				nameLines = wrapLabelLines(nameFont, name, nameW, 2)
 			}
 			for i, line := range nameLines {
-				renderText(renderer, config, small, line, ink, r.X+8, r.Y+8+int32(i)*lineH)
+				renderText(renderer, config, nameFont, line, ink, r.X+8, r.Y+8+int32(i)*nameLineH)
 			}
 			renderText(renderer, config, small, padsPadLabel(idx), ColorTextTertiary(), r.X+8, r.Y+r.H-synthFontH(small)-6)
 			if inPair {

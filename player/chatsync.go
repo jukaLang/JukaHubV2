@@ -633,6 +633,10 @@ var chatAIRun struct {
 // errChatAIWake is the cause a wake gives the Juka request it calls off.
 var errChatAIWake = errors.New("the handheld slept while Juka was answering")
 
+// errChatAIStop is the cause the Stop button gives the Juka request it calls
+// off.
+var errChatAIStop = errors.New("the user stopped Juka's answer")
+
 // chatAIRunBegin gives a Juka request the context a wake cancels; the
 // returned func releases it.
 func chatAIRunBegin() (context.Context, func()) {
@@ -679,6 +683,36 @@ func chatAICancelForWake() {
 	if cancel != nil {
 		cancel(errChatAIWake)
 	}
+}
+
+// chatAIRunCancel calls off the Juka request in flight (the Stop button).
+func chatAIRunCancel() bool {
+	chatAIRun.mu.Lock()
+	cancel := chatAIRun.cancel
+	chatAIRun.mu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel(errChatAIStop)
+	return true
+}
+
+// chatStopAI stops Juka's answer on the Juka AI tab: a confirmation card still
+// up counts as no, and the request in flight ends with errChatAIStop so the
+// question is left ready to Retry. Main thread.
+func chatStopAI() bool {
+	if chatActiveTabID() != chatTabAI {
+		return false
+	}
+	if _, _, waiting := aiConfirmPending(); waiting {
+		aiConfirmAnswer(aiDeny)
+	}
+	if !chatAIRunCancel() {
+		return false
+	}
+	PlayBackSound()
+	showToast("Stopped — Retry asks again", ToastInfo())
+	return true
 }
 
 // chatSyncAI starts an answer for the oldest queued question.
@@ -788,6 +822,7 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 	// cutKeeps: this way returns what arrived of a cut stream as the answer,
 	// with no error (chatReadGroqStream).
 	cutKeeps := false
+	agentMode := false
 	if media, earlier := visionChatMedia(prompt, history); len(media) > 0 {
 		// Pictures, videos and recordings are seen and heard (vision_chat.go).
 		// Its context ends with this run's too, and every answer it streams
@@ -797,6 +832,7 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 	} else if aiAgentWanted() {
 		// Juka with its device tools (aiagent.go): status lines in the
 		// typing bubble, a card in the chat before any change.
+		agentMode = true
 		reply, err = aiAgentAnswer(key, models, prompt.ID, history, question)
 	} else {
 		cutKeeps = true
@@ -805,8 +841,45 @@ func chatRunAI(key string, models []string, prompt ChatMessage) {
 			chatStreamUpdate(prompt.ID, partial)
 		})
 	}
+	streamed := chatStreamSnapshot().text
 	chatStreamEnd()
 	now := time.Now()
+	if errors.Is(context.Cause(ctx), errChatAIStop) {
+		// The user pressed Stop. What already arrived of a plain or vision
+		// answer is kept as the reply; an agent run's status lines are not
+		// an answer, so the question is left ready to Retry.
+		logInfo("groq", "the user stopped Juka's answer")
+		groqStatus = aiProviderName() + ": stopped"
+		kept := ""
+		if !agentMode {
+			kept = chatStripThink(reply)
+			if kept == "" {
+				kept = chatStripThink(streamed)
+			}
+		}
+		if kept == "" {
+			chatUpdateMessage(chatTabAI, prompt.ID, func(m *ChatMessage) {
+				m.Pending = false
+				m.Error = "Stopped — Retry asks again"
+			})
+			return
+		}
+		answer := ChatMessage{ID: newChatMessageID(), Sender: chatAISender, Text: kept, Timestamp: now}
+		chatMutex.Lock()
+		chatUpdateLocked(chatTabAI, prompt.ID, func(m *ChatMessage) {
+			m.Pending = false
+			m.Error = ""
+		})
+		chatInsertAfterLocked(chatTabAI, prompt.ID, answer)
+		if chatLiveTab.Load() == int32(chatTabAI) {
+			chatMarkSeenLocked(chatTabAI)
+		} else {
+			chatTabs[chatTabAI].unread++
+		}
+		chatMutex.Unlock()
+		chatDirty.Store(true)
+		return
+	}
 	if context.Cause(ctx) == errChatAIWake && (err != nil || cutKeeps) {
 		// It went out before the handheld slept and died with the radio; what
 		// arrived of the answer is dropped. The question stays queued — no

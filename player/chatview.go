@@ -378,6 +378,7 @@ const (
 	chatBannerWiFi
 	chatBannerAddKey
 	chatBannerRetry
+	chatBannerNewChat
 )
 
 // chatBanner is the slim strip under the tabs: offline, setup, or a problem.
@@ -1065,6 +1066,11 @@ func chatStatusLine(tab chatTab) (string, sdl.Color) {
 		if chatStreamSnapshot().active {
 			return "Thinking…", WithAlpha(glassAccent(), 220)
 		}
+		// The size of the conversation and what it has cost so far
+		// (aichatusage.go).
+		if label := aiChatUsageNow().Label(); label != "" {
+			return label, sdl.Color{}
+		}
 	case chatTabTheme:
 		if chatStreamSnapshot().active {
 			return "Customizing…", WithAlpha(glassAccent(), 220)
@@ -1165,6 +1171,10 @@ func chatCurrentBanner(tab chatTab) chatBanner {
 				return "Offline — Juka will answer when you reconnect"
 			})
 			return chatBanner{show: true, icon: "wifi-off", text: text, button: "Wi-Fi", action: chatBannerWiFi}
+		}
+		if u := aiChatUsageNow(); u.OverBudget {
+			text := "Long chat (~" + aiFormatTokenCount(u.TotalTokens) + " tokens) — older turns are compacted"
+			return chatBanner{show: true, icon: "warning", text: text, button: "New chat", action: chatBannerNewChat, warn: true}
 		}
 	}
 	return chatBanner{}
@@ -2315,8 +2325,9 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 	send := sdl.Rect{X: rect.X + rect.W - btn, Y: rect.Y + (h-btn)/2, W: btn, H: btn}
 	chatSendBtnRect = send
 	sendFocused := chatSendFocused() && chatWasVisible
+	stopping := tab == chatTabAI && chatStreamSnapshot().active
 	arrowCol := ColorTextTertiary()
-	if hasText {
+	if hasText || stopping {
 		chatFillDisc(renderer, send.X, send.Y, send.W, accent)
 		arrowCol = contrastText(accent)
 	} else {
@@ -2330,8 +2341,15 @@ func chatDrawComposer(renderer *sdl.Renderer, config *Config, fonts chatFonts, r
 		drawGlassFocusGlow(renderer, send)
 		drawGlassFocusRing(renderer, send, btn/2)
 	}
-	aw, ah := measureText(fonts.title, "↑")
-	chatText(renderer, config, fonts.title, "↑", arrowCol, send.X+(send.W-aw)/2, send.Y+(send.H-ah)/2)
+	if stopping {
+		// While Juka is writing, Send is Stop: a square instead of the arrow.
+		sq := btn * 2 / 5
+		stop := sdl.Rect{X: send.X + (send.W-sq)/2, Y: send.Y + (send.H-sq)/2, W: sq, H: sq}
+		chatFillRound(renderer, stop, chatPx(4), arrowCol)
+	} else {
+		aw, ah := measureText(fonts.title, "↑")
+		chatText(renderer, config, fonts.title, "↑", arrowCol, send.X+(send.W-aw)/2, send.Y+(send.H-ah)/2)
+	}
 
 	// The paperclip: every tab takes files (Juka AI reads text files and
 	// looks at pictures and videos). Left from the text field puts the pad on

@@ -67,9 +67,12 @@ func aiProviderRow() setRow {
 			p := aiProviderNow()
 			return p.Name + " answers Juka AI, voice answers and translation · its key is the row below"
 		},
-		Options: aiProviderRowOptions,
-		Current: aiProviderIndex,
-		Choose:  aiProviderChoose,
+		Options:    aiProviderRowOptions,
+		Current:    aiProviderIndex,
+		Choose:     aiProviderChoose,
+		Sheet:      aiProviderRowOptions,
+		SheetValue: func(*Config) string { return aiProviderNow().ID },
+		SheetTitle: "AI provider",
 	}
 }
 
@@ -195,6 +198,8 @@ func groqKeyOpenSheet(c *Config) {
 		note += " · voice typing still uses the Groq key"
 	}
 	if hint := aiKeyHintFor(p); hint != "" {
+		opts = append(opts, setOption{Value: "test", Label: "Test connection",
+			Note: "Send a tiny test message to check " + p.Name + " answers"})
 		opts = append(opts, setOption{Value: "remove", Label: "Remove the key",
 			Note: p.Name + " stops answering until a new key is saved"})
 		note = "Saved · " + hint + " · a new key replaces it"
@@ -222,6 +227,8 @@ func groqKeyAction(c *Config, value string) {
 		vkOpenGroqKeyKeyboard()
 	case "groq":
 		vkOpenGroqKeyKeyboardFor(groqProvider())
+	case "test":
+		aiTestStart(c)
 	case "get":
 		if err := openExternalURL(p.KeyURL); err != nil {
 			setToast("Open " + p.KeyURL + " in a browser")

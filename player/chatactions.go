@@ -208,6 +208,9 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if own && msg.Error != "" {
 		actions = append(actions, chatProfileAction{label: "Retry", kind: "retry"})
 	}
+	if tab == chatTabAI && chatIsAI(msg) {
+		actions = append(actions, chatProfileAction{label: "Ask again", kind: "retry_answer"})
+	}
 	if tab == chatTabCommunity {
 		actions = append(actions, chatProfileAction{label: "Reply", kind: "reply"})
 	}
@@ -502,6 +505,12 @@ func activateChatSelectionAction(kind string, config *Config) {
 		clearChatSelection()
 		if chatRetryMessage(tab, msg.ID) {
 			PlayActivateSound()
+		}
+	case "retry_answer":
+		clearChatSelection()
+		if chatRetryAnswer(tab, msg.ID) {
+			PlayActivateSound()
+			chatJumpToLatest()
 		}
 	case "reply":
 		setChatReply(index)

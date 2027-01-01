@@ -2512,7 +2512,7 @@ func voiceOrbRender(renderer *sdl.Renderer, config *Config) {
 	_ = renderer.SetClipRect(nil)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_BLEND)
 	voiceOrbDrawBubble(renderer, config, fonts, g, vis)
-	voiceOrbDrawOrb(renderer, g, vis, now)
+	voiceOrbDrawOrb(renderer, config, g, vis, now)
 	_ = renderer.SetDrawBlendMode(sdl.BLENDMODE_NONE)
 }
 
@@ -2690,11 +2690,23 @@ func voiceOrbEnergy(t float64) (float64, float64) {
 	return 0.18, 0.7
 }
 
-// voiceOrbDrawOrb draws the sphere: a soft halo that swells with the voice, a
-// dark glass ball, coloured lights circling inside it (added, so where they
-// cross they burn white), a core that brightens as you speak, the glass rim,
-// sparks circling it while it thinks and the countdown before a command runs.
-func voiceOrbDrawOrb(renderer *sdl.Renderer, g orbGeom, vis float64, now uint64) {
+// voiceOrbDrawOrb draws the orb in the Juka AI look chosen in Settings →
+// General → "Juka AI icon": the new lit sparkle disc (voiceOrbDrawSparkle) or
+// the original glowing sphere (voiceOrbDrawClassic).
+func voiceOrbDrawOrb(renderer *sdl.Renderer, config *Config, g orbGeom, vis float64, now uint64) {
+	if chatAIIconClassic(config) {
+		voiceOrbDrawClassic(renderer, g, vis, now)
+		return
+	}
+	voiceOrbDrawSparkle(renderer, g, vis, now)
+}
+
+// voiceOrbDrawClassic draws the original sphere: a soft halo that swells with
+// the voice, a dark glass ball, coloured lights circling inside it (added, so
+// where they cross they burn white), a core that brightens as you speak, the
+// glass rim, sparks circling it while it thinks and the countdown before a
+// command runs.
+func voiceOrbDrawClassic(renderer *sdl.Renderer, g orbGeom, vis float64, now uint64) {
 	t := float64(now) / 1000
 	lights := orbLights
 	if voiceOrb.phase == orbAnswer && (voiceOrb.tone == tbxToneWarn || voiceOrb.tone == tbxToneBad) {
@@ -2745,19 +2757,91 @@ func voiceOrbDrawOrb(renderer *sdl.Renderer, g orbGeom, vis float64, now uint64)
 
 	strokeCircle(renderer, g.cx, g.cy, g.r, sdl.Color{R: 255, G: 255, B: 255, A: uint8(64 * vis)})
 	homeGlowBlob(renderer, orbSquare(cx-r*0.32, cy-r*0.38, r*0.62), sdl.Color{R: 255, G: 255, B: 255, A: 255}, uint8(46*vis))
+	voiceOrbDrawConfirmRing(renderer, g, vis, now)
+}
 
-	if voiceOrb.phase == orbConfirm {
-		left := float64(int64(voiceOrb.confirmAt)-int64(now)) / float64(voiceConfirmMs)
-		if left < 0 {
-			left = 0
+// voiceOrbDrawSparkle draws the new Juka AI look for the orb: the lit gradient
+// disc with the bold sparkle (chatDrawAIAvatar), alive with the voice. The
+// halo swells with the level, the disc brightens a little as you speak, the
+// gloss breathes and drifts, and three lights circle the rim (fast while it
+// thinks). The disc keeps its exact size so the sparkle glyph bakes once in
+// the icon atlas.
+func voiceOrbDrawSparkle(renderer *sdl.Renderer, g orbGeom, vis float64, now uint64) {
+	if renderer == nil || g.r <= 0 || vis <= 0 {
+		return
+	}
+	t := float64(now) / 1000
+	energy, speed := voiceOrbEnergy(t)
+	r := float64(g.r)
+	cx, cy := float64(g.cx), float64(g.cy)
+	grow := 0.72 + 0.28*vis
+	white := sdl.Color{R: 255, G: 255, B: 255, A: 255}
+	accent := glassAccent()
+	second := ColorAccentSecondary
+	lights := [3]sdl.Color{accent, glassMix(accent, white, 0.5), second}
+	if voiceOrb.phase == orbAnswer && (voiceOrb.tone == tbxToneWarn || voiceOrb.tone == tbxToneBad) {
+		accent = orbWarnLights[0]
+		second = orbWarnLights[1]
+		lights = [3]sdl.Color{orbWarnLights[0], orbWarnLights[2], orbWarnLights[1]}
+	}
+	top := glassMix(accent, white, 0.30+0.12*energy)
+	bottom := glassMix(accent, second, 0.45-0.08*energy)
+	ink := chatAIAvatarInk(top, bottom)
+	ink.A = uint8(255 * vis)
+	top.A = uint8(float64(top.A) * vis)
+	bottom.A = uint8(float64(bottom.A) * vis)
+
+	homeGlowBlob(renderer, orbSquare(cx, cy, 2*r*(1.35+0.55*energy)*grow), accent, uint8((60+95*energy)*vis))
+
+	disc := orbSquare(cx, cy, 2*r)
+	chatFillGradientDisc(renderer, disc, top, bottom)
+
+	if glossA := (42 + 26*math.Sin(t*1.7) + 30*energy) * vis; glossA > 0 {
+		gx := cx - r*0.34 + math.Sin(t*1.3)*r*0.06
+		gy := cy - r*0.38 + math.Cos(t*1.1)*r*0.05
+		homeGlowBlob(renderer, orbSquare(gx, gy, 2*r*0.62), white, uint8(glossA))
+	}
+	chatStrokeRound(renderer, disc, g.r, WithAlpha(white, uint8(76*vis)))
+	drawHomeGlyphTinted(renderer, "ai", orbSquare(cx, cy, 2*r*0.68), ink)
+
+	if glow := ambientGlowFor(renderer); glow != nil {
+		_ = glow.SetBlendMode(sdl.BLENDMODE_ADD)
+		for i, c := range lights {
+			ph := float64(i) * 2 * math.Pi / 3
+			ang := t*speed*(0.85+0.22*float64(i)) + ph
+			orbit := r * (1.02 + 0.10*math.Sin(t*0.9+ph) + 0.08*energy)
+			x := cx + math.Cos(ang)*orbit
+			y := cy + math.Sin(ang)*orbit
+			d := r * (0.42 + 0.14*energy + 0.08*math.Sin(t*2.1+ph)) * grow
+			_ = glow.SetColorMod(c.R, c.G, c.B)
+			_ = glow.SetAlphaMod(uint8((150 + 80*energy) * vis))
+			rect := orbSquare(x, y, d)
+			_ = renderer.Copy(glow, nil, &rect)
 		}
-		const dots = 28
-		lit := int(math.Ceil(left * dots))
-		ring := r + 8
-		dot := WithAlpha(glassAccent(), uint8(230*vis))
-		for i := 0; i < lit && i < dots; i++ {
-			ang := -math.Pi/2 + float64(i)/dots*2*math.Pi
-			fillCircle(renderer, int32(math.Round(cx+math.Cos(ang)*ring)), int32(math.Round(cy+math.Sin(ang)*ring)), 2, dot)
-		}
+		_ = glow.SetBlendMode(sdl.BLENDMODE_BLEND)
+		_ = glow.SetColorMod(255, 255, 255)
+		_ = glow.SetAlphaMod(255)
+	}
+	voiceOrbDrawConfirmRing(renderer, g, vis, now)
+}
+
+// voiceOrbDrawConfirmRing draws the dots counting down before a command runs.
+func voiceOrbDrawConfirmRing(renderer *sdl.Renderer, g orbGeom, vis float64, now uint64) {
+	if voiceOrb.phase != orbConfirm {
+		return
+	}
+	r := float64(g.r)
+	cx, cy := float64(g.cx), float64(g.cy)
+	left := float64(int64(voiceOrb.confirmAt)-int64(now)) / float64(voiceConfirmMs)
+	if left < 0 {
+		left = 0
+	}
+	const dots = 28
+	lit := int(math.Ceil(left * dots))
+	ring := r + 8
+	dot := WithAlpha(glassAccent(), uint8(230*vis))
+	for i := 0; i < lit && i < dots; i++ {
+		ang := -math.Pi/2 + float64(i)/dots*2*math.Pi
+		fillCircle(renderer, int32(math.Round(cx+math.Cos(ang)*ring)), int32(math.Round(cy+math.Sin(ang)*ring)), 2, dot)
 	}
 }

@@ -98,6 +98,7 @@ extern char *strptime(const char *, const char *, struct tm *);
 #include "apkzip.h"
 #include "device.h"
 #include "dexvm.h"
+#include "gmspack.h"
 #include "jni.h"
 #include "videoplay.h"
 #include "wavmix.h"
@@ -5585,13 +5586,23 @@ static const unsigned char *glyphForCp(int cp) {
  * pixel size. */
 typedef struct { float x, y; int on; } TtfPoint;
 typedef struct { float x0, y0, x1, y1; int dir; } TtfEdge;
-typedef struct { int cp, px; int left, top, w, h; float adv; unsigned char *cov; } TtfGlyph;
+typedef struct { int cp, px, gid; int left, top, w, h; float adv; unsigned char *cov; } TtfGlyph;
+#define TTF_MAX_LOOKUPS 32
 struct TtfFace {
     unsigned char *data;
     size_t len;
     int unitsPerEm, numGlyphs, locaLong, numHMetrics, ascent, descent, lineGap;
     size_t glyfLen;
     const unsigned char *cmap, *cmapEnd, *loca, *glyf, *hmtx;
+    int cmapFmt;             /* 4 or 12 */
+    const unsigned char *kern;
+    size_t kernLen;
+    const unsigned char *gpos;
+    size_t gposLen;
+    int kernLookups[TTF_MAX_LOOKUPS], nKernLookups;
+    int markLookups[TTF_MAX_LOOKUPS], nMarkLookups;
+    int mkmkLookups[TTF_MAX_LOOKUPS], nMkmkLookups;
+    struct TtfFace *fallback;
     TtfGlyph *glyphs;
     int nglyphs, glyphCap;
 };
@@ -5620,11 +5631,13 @@ static const unsigned char *ttfTable(const unsigned char *d, size_t len, const c
     }
     return NULL;
 }
+static void ttfLayoutParse(TtfFace *f);
 static TtfFace *ttfOpen(unsigned char *data, size_t len) {
     const unsigned char *head, *hhea, *maxp, *cmap, *loca, *glyf, *hmtx;
-    size_t l, cmapLen = 0, locaLen = 0, hmtxLen = 0, glyfLen = 0;
+    size_t l, cmapLen = 0, locaLen = 0, hmtxLen = 0, glyfLen = 0, kernLen = 0, gposLen = 0;
+    const unsigned char *kernTab, *gposTab;
     TtfFace *f;
-    int i, n, pick = 0, pickOff = 0, pickLen = 0;
+    int i, n, pick = 0, pickOff = 0, pickLen = 0, pickFmt = 0, best = 0;
     if (!data || len < 12) return NULL;
     if (!(data[0] == 0 && data[1] == 1 && data[2] == 0 && data[3] == 0) && memcmp(data, "true", 4) != 0)
         return NULL;
@@ -5660,20 +5673,35 @@ static TtfFace *ttfOpen(unsigned char *data, size_t len) {
     n = (int)ttfU16(cmap + 2);
     for (i = 0; i < n; i++) {
         const unsigned char *rec = cmap + 4 + 8 * i;
-        int plat, enc, off;
+        int plat, enc, off, fmt, subLen, score = 0;
         if ((size_t)(rec + 8 - cmap) > cmapLen) break;
         plat = ttfU16(rec);
         enc = ttfU16(rec + 2);
         off = (int)ttfU32(rec + 4);
         if (off < 0 || (size_t)off + 4 > cmapLen) continue;
-        if (ttfU16(cmap + off) != 4) continue;
-        if (plat == 3 && enc == 1) {
-            pick = 1; pickOff = off; pickLen = ttfU16(cmap + off + 2);
-            break;
+        fmt = ttfU16(cmap + off);
+        if (fmt == 12) {
+            if ((size_t)off + 16 > cmapLen) continue;
+            subLen = (int)ttfU32(cmap + off + 4);
+            if (plat == 3 && enc == 10) score = 5;
+            else if (plat == 0 && (enc == 4 || enc == 6)) score = 4;
+            else score = 1;
+        } else if (fmt == 4) {
+            if ((size_t)off + 4 > cmapLen) continue;
+            subLen = ttfU16(cmap + off + 2);
+            if (plat == 3 && enc == 1) score = 3;
+            else if (plat == 0) score = 2;
+            else score = 1;
+            if (subLen < 16) continue;
+        } else {
+            continue;
         }
-        if (plat == 0 && !pick) {
-            pick = 1; pickOff = off; pickLen = ttfU16(cmap + off + 2);
-            if (pickLen < 16) pick = 0;
+        if (score > best && subLen >= 4 && (size_t)off + (size_t)subLen <= cmapLen) {
+            best = score;
+            pick = 1;
+            pickOff = off;
+            pickLen = subLen;
+            pickFmt = fmt;
         }
     }
     if (!pick || pickLen < 16 || (size_t)pickOff + (size_t)pickLen > cmapLen) {
@@ -5682,12 +5710,43 @@ static TtfFace *ttfOpen(unsigned char *data, size_t len) {
     }
     f->cmap = cmap + pickOff;
     f->cmapEnd = f->cmap + pickLen;
+    f->cmapFmt = pickFmt;
+    kernTab = ttfTable(data, len, "kern", &kernLen);
+    gposTab = ttfTable(data, len, "GPOS", &gposLen);
+    f->kern = kernTab;
+    f->kernLen = kernLen;
+    f->gpos = gposTab;
+    f->gposLen = gposLen;
+    ttfLayoutParse(f);
     return f;
 }
 static int ttfGlyphIndex(const TtfFace *f, int cp) {
     const unsigned char *c;
     const unsigned char *end, *start, *delta, *range;
     int seg, lo, hi, found, gid;
+    if (f && f->cmap && f->cmapFmt == 12) {
+        unsigned nGroups;
+        int glo, ghi;
+        const unsigned char *g;
+        if (cp < 0 || cp > 0x10ffff) return 0;
+        nGroups = ttfU32(f->cmap + 12);
+        g = f->cmap + 16;
+        if (g + (size_t)nGroups * 12 > f->cmapEnd) return 0;
+        glo = 0;
+        ghi = (int)nGroups - 1;
+        while (glo <= ghi) {
+            int mid = (glo + ghi) / 2;
+            const unsigned char *e = g + (size_t)mid * 12;
+            unsigned s = ttfU32(e), en = ttfU32(e + 4), sg = ttfU32(e + 8);
+            if (cp < (int)s) ghi = mid - 1;
+            else if (cp > (int)en) glo = mid + 1;
+            else {
+                unsigned r = sg + (unsigned)(cp - (int)s);
+                return r > 0 && r < (unsigned)f->numGlyphs ? (int)r : 0;
+            }
+        }
+        return 0;
+    }
     if (!f || !f->cmap || cp < 0 || cp > 0xffff) return 0;
     c = f->cmap;
     seg = (int)ttfU16(c + 6) / 2;
@@ -6128,6 +6187,7 @@ static const TtfGlyph *ttfGlyph(TtfFace *f, int cp, int px) {
     g->px = px;
     f->nglyphs++;
     gid = ttfGlyphIndex(f, cp);
+    g->gid = gid;
     if (gid > 0) {
         adv = (float)ttfAdvanceUnits(f, gid) * (float)px / (float)f->unitsPerEm;
         ttfRasterize(f, gid, px, g);
@@ -6136,6 +6196,447 @@ static const TtfGlyph *ttfGlyph(TtfFace *f, int cp, int px) {
     }
     g->adv = adv;
     return g;
+}
+/* ── OpenType layout: kerning and combining-mark attachment ───────────
+ * The rasteriser above draws one glyph per code point, but text is not a
+ * row of independent glyphs: pairs kern (AV, To, LT), and a combining mark
+ * (U+0301 over e) belongs above its base, not after it on the baseline.
+ * These helpers read the font's GPOS features (pair adjustment for kern,
+ * mark-to-base and mark-to-mark) and the legacy kern table, and shape a
+ * run into positioned glyphs. A face also carries a fallback chain, so a
+ * character the primary face lacks (CJK, a symbol, a mark) comes from the
+ * next face that has it. */
+static int ttfCoverageIndex(const unsigned char *cov, const unsigned char *end, int gid) {
+    int fmt, i;
+    if (!cov || cov + 4 > end) return -1;
+    fmt = ttfU16(cov);
+    if (fmt == 1) {
+        int n = ttfU16(cov + 2), lo = 0, hi = n - 1;
+        if (cov + 4 + (size_t)n * 2 > end) return -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            int g = ttfU16(cov + 4 + mid * 2);
+            if (g < gid) lo = mid + 1;
+            else if (g > gid) hi = mid - 1;
+            else return mid;
+        }
+        return -1;
+    }
+    if (fmt == 2) {
+        int n = ttfU16(cov + 2), lo = 0, hi = n - 1;
+        if (cov + 4 + (size_t)n * 6 > end) return -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            const unsigned char *r = cov + 4 + mid * 6;
+            int s = ttfU16(r), e = ttfU16(r + 2);
+            if (gid < s) hi = mid - 1;
+            else if (gid > e) lo = mid + 1;
+            else return ttfU16(r + 4) + (gid - s);
+        }
+    }
+    (void)i;
+    return -1;
+}
+static int ttfClassOf(const unsigned char *cd, const unsigned char *end, int gid) {
+    int fmt;
+    if (!cd || cd + 4 > end) return 0;
+    fmt = ttfU16(cd);
+    if (fmt == 1) {
+        int start = ttfU16(cd + 2), n = ttfU16(cd + 4);
+        if (cd + 6 + (size_t)n * 2 > end) return 0;
+        if (gid < start || gid >= start + n) return 0;
+        return ttfU16(cd + 6 + (gid - start) * 2);
+    }
+    if (fmt == 2) {
+        int n = ttfU16(cd + 2), i;
+        if (cd + 4 + (size_t)n * 6 > end) return 0;
+        for (i = 0; i < n; i++) {
+            const unsigned char *r = cd + 4 + i * 6;
+            int s = ttfU16(r), e = ttfU16(r + 2);
+            if (gid >= s && gid <= e) return ttfU16(r + 4);
+        }
+    }
+    return 0;
+}
+typedef struct { int xPla, yPla, xAdv, yAdv; } TtfValue;
+static int ttfValueSize(int fmt) {
+    int bits = fmt & 0xff, n = 0;
+    while (bits) { n += bits & 1; bits >>= 1; }
+    return n * 2;
+}
+static void ttfReadValue(const unsigned char *p, int fmt, TtfValue *v) {
+    memset(v, 0, sizeof *v);
+    if (fmt & 0x0001) { v->xPla = ttfS16(p); p += 2; }
+    if (fmt & 0x0002) { v->yPla = ttfS16(p); p += 2; }
+    if (fmt & 0x0004) { v->xAdv = ttfS16(p); p += 2; }
+    if (fmt & 0x0008) { v->yAdv = ttfS16(p); p += 2; }
+}
+static const unsigned char *ttfGposLookup(const TtfFace *f, int idx, int *type, int *subCount) {
+    const unsigned char *g = f->gpos, *end, *ll;
+    int n, off;
+    if (!g || f->gposLen < 10 || ttfU16(g) != 1) return NULL;
+    end = g + f->gposLen;
+    ll = g + ttfU16(g + 8);
+    if (ll + 2 > end) return NULL;
+    n = ttfU16(ll);
+    if (idx < 0 || idx >= n || ll + 2 + (size_t)n * 2 > end) return NULL;
+    off = ttfU16(ll + 2 + idx * 2);
+    if (ll + off + 6 > end) return NULL;
+    if (type) *type = ttfU16(ll + off);
+    if (subCount) *subCount = ttfU16(ll + off + 4);
+    return ll + off;
+}
+static void ttfLayoutParse(TtfFace *f) {
+    const unsigned char *g = f->gpos, *end, *fl;
+    int nfeat, i;
+    if (!g || f->gposLen < 10 || ttfU16(g) != 1) return;
+    end = g + f->gposLen;
+    fl = g + ttfU16(g + 6);
+    if (fl + 2 > end) return;
+    nfeat = ttfU16(fl);
+    if (fl + 2 + (size_t)nfeat * 6 > end) return;
+    for (i = 0; i < nfeat; i++) {
+        const unsigned char *rec = fl + 2 + i * 6;
+        const unsigned char *ft = fl + ttfU16(rec + 4);
+        int nlook, k, *dest = NULL, *destN = NULL;
+        if (ft + 4 > end) continue;
+        if (!memcmp(rec, "kern", 4) || !memcmp(rec, "dist", 4)) {
+            dest = f->kernLookups;
+            destN = &f->nKernLookups;
+        } else if (!memcmp(rec, "mark", 4)) {
+            dest = f->markLookups;
+            destN = &f->nMarkLookups;
+        } else if (!memcmp(rec, "mkmk", 4)) {
+            dest = f->mkmkLookups;
+            destN = &f->nMkmkLookups;
+        } else {
+            continue;
+        }
+        nlook = ttfU16(ft + 2);
+        if (ft + 4 + (size_t)nlook * 2 > end) continue;
+        for (k = 0; k < nlook && *destN < TTF_MAX_LOOKUPS; k++) {
+            int idx = ttfU16(ft + 4 + k * 2), j, dup = 0;
+            for (j = 0; j < *destN; j++) if (dest[j] == idx) dup = 1;
+            if (!dup) dest[(*destN)++] = idx;
+        }
+    }
+}
+static int ttfKernTableUnits(const TtfFace *f, int left, int right) {
+    const unsigned char *k = f->kern, *end, *p;
+    unsigned key;
+    int ntab, i, total = 0;
+    if (!k || f->kernLen < 4 || ttfU16(k) != 0) return 0;
+    end = k + f->kernLen;
+    ntab = ttfU16(k + 2);
+    p = k + 4;
+    key = ((unsigned)left << 16) | (unsigned)right;
+    for (i = 0; i < ntab && p + 6 <= end; i++) {
+        int len = ttfU16(p + 2), cov = ttfU16(p + 4);
+        int fmt = cov >> 8;
+        if (len < 6 || p + len > end) break;
+        if (fmt == 0 && (cov & 1) && !(cov & 4) && len >= 14) {
+            int np = ttfU16(p + 6), lo = 0, hi = np - 1;
+            const unsigned char *pairs = p + 14;
+            if (pairs + (size_t)np * 6 > p + len) np = (int)((p + len - pairs) / 6);
+            hi = np - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                const unsigned char *r = pairs + mid * 6;
+                unsigned pk = ((unsigned)ttfU16(r) << 16) | ttfU16(r + 2);
+                if (pk < key) lo = mid + 1;
+                else if (pk > key) hi = mid - 1;
+                else { total += ttfS16(r + 4); break; }
+            }
+        }
+        p += len;
+    }
+    return total;
+}
+static int ttfGposPair(const TtfFace *f, int g1, int g2, TtfValue *v1, TtfValue *v2) {
+    int li;
+    const unsigned char *end = f->gpos + f->gposLen;
+    for (li = 0; li < f->nKernLookups; li++) {
+        int type = 0, nsub = 0, si;
+        const unsigned char *lk = ttfGposLookup(f, f->kernLookups[li], &type, &nsub);
+        if (!lk || type != 2) continue;
+        for (si = 0; si < nsub; si++) {
+            const unsigned char *st = lk + ttfU16(lk + 6 + si * 2);
+            int fmt;
+            if (st < lk || st + 2 > end) continue;
+            fmt = ttfU16(st);
+            if (fmt == 1 && st + 10 <= end) {
+                int covOff = ttfU16(st + 2), vf1 = ttfU16(st + 4), vf2 = ttfU16(st + 6);
+                int nSets = ttfU16(st + 8), ci, s1 = ttfValueSize(vf1), s2 = ttfValueSize(vf2);
+                ci = ttfCoverageIndex(st + covOff, end, g1);
+                if (ci < 0 || ci >= nSets) continue;
+                {
+                    const unsigned char *ps = st + ttfU16(st + 10 + ci * 2);
+                    int np, pi;
+                    if (ps + 2 > end) continue;
+                    np = ttfU16(ps);
+                    for (pi = 0; pi < np; pi++) {
+                        const unsigned char *r = ps + 2 + (size_t)pi * (size_t)(2 + s1 + s2);
+                        if (r + 2 + s1 + s2 > end) break;
+                        if (ttfU16(r) == g2) {
+                            ttfReadValue(r + 2, vf1, v1);
+                            ttfReadValue(r + 2 + s1, vf2, v2);
+                            return 1;
+                        }
+                    }
+                }
+            } else if (fmt == 2 && st + 16 <= end) {
+                int covOff = ttfU16(st + 2), vf1 = ttfU16(st + 4), vf2 = ttfU16(st + 6);
+                int cd1Off = ttfU16(st + 8), cd2Off = ttfU16(st + 10);
+                int n1 = ttfU16(st + 12), n2 = ttfU16(st + 14);
+                int c1, c2, s1 = ttfValueSize(vf1), s2 = ttfValueSize(vf2), recSize = s1 + s2;
+                const unsigned char *rec;
+                if (ttfCoverageIndex(st + covOff, end, g1) < 0) continue;
+                c1 = ttfClassOf(st + cd1Off, end, g1);
+                c2 = ttfClassOf(st + cd2Off, end, g2);
+                if (c1 < 0 || c1 >= n1 || c2 < 0 || c2 >= n2) continue;
+                rec = st + 16 + (size_t)(c1 * n2 + c2) * (size_t)recSize;
+                if (rec + recSize > end) continue;
+                ttfReadValue(rec, vf1, v1);
+                ttfReadValue(rec + s1, vf2, v2);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+static int ttfPairKernUnits(const TtfFace *f, int g1, int g2) {
+    TtfValue v1, v2;
+    if (!f || g1 <= 0 || g2 <= 0) return 0;
+    if (f->gpos && ttfGposPair(f, g1, g2, &v1, &v2)) {
+        int k = v1.xAdv;
+        return k;
+    }
+    return ttfKernTableUnits(f, g1, g2);
+}
+static int ttfAnchor(const unsigned char *anchor, const unsigned char *end, float *x, float *y) {
+    if (!anchor || anchor + 6 > end) return 0;
+    *x = (float)ttfS16(anchor + 2);
+    *y = (float)ttfS16(anchor + 4);
+    return 1;
+}
+/* Mark-to-base (type 4) and mark-to-mark (type 6) share a layout: the
+ * attaching mark is the mark array, the glyph it sits on is the base
+ * array. Answers the mark's origin relative to the base's origin in font
+ * units (y up), or 0 when no lookup covers the pair. */
+static int ttfGposMarkAttach(const TtfFace *f, const int *lookups, int nlookups, int wantType,
+                             int markGid, int baseGid, float *dx, float *dy) {
+    int li;
+    const unsigned char *end = f->gpos + f->gposLen;
+    for (li = 0; li < nlookups; li++) {
+        int type = 0, nsub = 0, si;
+        const unsigned char *lk = ttfGposLookup(f, lookups[li], &type, &nsub);
+        if (!lk || type != wantType) continue;
+        for (si = 0; si < nsub; si++) {
+            const unsigned char *st = lk + ttfU16(lk + 6 + si * 2);
+            int markCovOff, baseCovOff, classCount, markArrOff, baseArrOff, mi, bi, mclass;
+            const unsigned char *ma, *ba, *mrec, *brec;
+            float mx, my, bx, by;
+            if (st + 12 > end || ttfU16(st) != 1) continue;
+            markCovOff = ttfU16(st + 2);
+            baseCovOff = ttfU16(st + 4);
+            classCount = ttfU16(st + 6);
+            markArrOff = ttfU16(st + 8);
+            baseArrOff = ttfU16(st + 10);
+            mi = ttfCoverageIndex(st + markCovOff, end, markGid);
+            if (mi < 0) continue;
+            bi = ttfCoverageIndex(st + baseCovOff, end, baseGid);
+            if (bi < 0) continue;
+            ma = st + markArrOff;
+            ba = st + baseArrOff;
+            if (ma + 2 > end || ba + 2 > end) continue;
+            if (mi >= ttfU16(ma) || bi >= ttfU16(ba)) continue;
+            mrec = ma + 2 + (size_t)mi * 4;
+            if (mrec + 4 > end) continue;
+            mclass = ttfU16(mrec);
+            if (mclass >= classCount) continue;
+            brec = ba + 2 + ((size_t)bi * (size_t)classCount + (size_t)mclass) * 2;
+            if (brec + 2 > end) continue;
+            if (!ttfU16(mrec + 2) || !ttfU16(brec)) continue;
+            if (!ttfAnchor(ma + ttfU16(mrec + 2), end, &mx, &my)) continue;
+            if (!ttfAnchor(ba + ttfU16(brec), end, &bx, &by)) continue;
+            *dx = bx - mx;
+            *dy = by - my;
+            return 1;
+        }
+    }
+    return 0;
+}
+static const TtfGlyph *ttfGlyphFor(TtfFace *f, int cp, int px, TtfFace **used) {
+    TtfFace *x;
+    int depth = 0;
+    const TtfGlyph *g;
+    for (x = f; x && depth < 16; x = x->fallback, depth++) {
+        g = ttfGlyph(x, cp, px);
+        if (g && g->gid > 0) {
+            if (used) *used = x;
+            return g;
+        }
+    }
+    if (used) *used = f;
+    return f ? ttfGlyph(f, cp, px) : NULL;
+}
+static int ttfIsCombining(int cp) {
+    static const int ranges[][2] = {
+        {0x0300,0x036F},{0x0483,0x0489},{0x0591,0x05BD},{0x05BF,0x05BF},{0x05C1,0x05C2},
+        {0x05C4,0x05C5},{0x05C7,0x05C7},{0x0610,0x061A},{0x064B,0x065F},{0x0670,0x0670},
+        {0x06D6,0x06DC},{0x06DF,0x06E4},{0x06E7,0x06E8},{0x06EA,0x06ED},{0x0711,0x0711},
+        {0x0730,0x074A},{0x07A6,0x07B0},{0x07EB,0x07F3},{0x0816,0x0819},{0x081B,0x0823},
+        {0x0825,0x0827},{0x0829,0x082D},{0x0859,0x085B},{0x08D3,0x08E1},{0x08E3,0x0902},
+        {0x093A,0x093A},{0x093C,0x093C},{0x0941,0x0948},{0x094D,0x094D},{0x0951,0x0957},
+        {0x0962,0x0963},{0x0981,0x0981},{0x09BC,0x09BC},{0x09C1,0x09C4},{0x09CD,0x09CD},
+        {0x09E2,0x09E3},{0x0A01,0x0A02},{0x0A3C,0x0A3C},{0x0A41,0x0A42},{0x0A47,0x0A48},
+        {0x0A4B,0x0A4D},{0x0A51,0x0A51},{0x0A70,0x0A71},{0x0A75,0x0A75},{0x0A81,0x0A82},
+        {0x0ABC,0x0ABC},{0x0AC1,0x0AC5},{0x0AC7,0x0AC8},{0x0ACD,0x0ACD},{0x0AE2,0x0AE3},
+        {0x0B01,0x0B01},{0x0B3C,0x0B3C},{0x0B3F,0x0B3F},{0x0B41,0x0B44},{0x0B4D,0x0B4D},
+        {0x0B56,0x0B56},{0x0B62,0x0B63},{0x0B82,0x0B82},{0x0BC0,0x0BC0},{0x0BCD,0x0BCD},
+        {0x0C00,0x0C00},{0x0C3E,0x0C40},{0x0C46,0x0C48},{0x0C4A,0x0C4D},{0x0C55,0x0C56},
+        {0x0C62,0x0C63},{0x0C81,0x0C81},{0x0CBC,0x0CBC},{0x0CBF,0x0CBF},{0x0CC6,0x0CC6},
+        {0x0CCC,0x0CCD},{0x0CE2,0x0CE3},{0x0D00,0x0D01},{0x0D3B,0x0D3C},{0x0D41,0x0D44},
+        {0x0D4D,0x0D4D},{0x0D62,0x0D63},{0x0DCA,0x0DCA},{0x0DD2,0x0DD4},{0x0DD6,0x0DD6},
+        {0x0E31,0x0E31},{0x0E34,0x0E3A},{0x0E47,0x0E4E},{0x0EB1,0x0EB1},{0x0EB4,0x0EBC},
+        {0x0EC8,0x0ECD},{0x0F18,0x0F19},{0x0F35,0x0F35},{0x0F37,0x0F37},{0x0F39,0x0F39},
+        {0x0F71,0x0F7E},{0x0F80,0x0F84},{0x0F86,0x0F87},{0x0F8D,0x0F97},{0x0F99,0x0FBC},
+        {0x0FC6,0x0FC6},{0x102D,0x1030},{0x1032,0x1037},{0x1039,0x103A},{0x103D,0x103E},
+        {0x1058,0x1059},{0x105E,0x1060},{0x1071,0x1074},{0x1082,0x1082},{0x1085,0x1086},
+        {0x108D,0x108D},{0x109D,0x109D},{0x135D,0x135F},{0x1712,0x1714},{0x1732,0x1734},
+        {0x1752,0x1753},{0x1772,0x1773},{0x17B4,0x17B5},{0x17B7,0x17BD},{0x17C6,0x17C6},
+        {0x17C9,0x17D3},{0x17DD,0x17DD},{0x180B,0x180D},{0x1885,0x1886},{0x18A9,0x18A9},
+        {0x1920,0x1922},{0x1927,0x1928},{0x1932,0x1932},{0x1939,0x193B},{0x1A17,0x1A18},
+        {0x1A1B,0x1A1B},{0x1A56,0x1A56},{0x1A58,0x1A5E},{0x1A60,0x1A60},{0x1A62,0x1A62},
+        {0x1A65,0x1A6C},{0x1A73,0x1A7C},{0x1A7F,0x1A7F},{0x1AB0,0x1AFF},{0x1B00,0x1B03},
+        {0x1B34,0x1B34},{0x1B36,0x1B3A},{0x1B3C,0x1B3C},{0x1B42,0x1B42},{0x1B6B,0x1B73},
+        {0x1B80,0x1B81},{0x1BA2,0x1BA5},{0x1BA8,0x1BA9},{0x1BAB,0x1BAD},{0x1BE6,0x1BE6},
+        {0x1BE8,0x1BE9},{0x1BED,0x1BED},{0x1BEF,0x1BF1},{0x1C2C,0x1C33},{0x1C36,0x1C37},
+        {0x1CD0,0x1CD2},{0x1CD4,0x1CE0},{0x1CE2,0x1CE8},{0x1CED,0x1CED},{0x1CF4,0x1CF4},
+        {0x1CF8,0x1CF9},{0x1DC0,0x1DFF},{0x20D0,0x20F0},{0x2CEF,0x2CF1},{0x2D7F,0x2D7F},
+        {0x2DE0,0x2DFF},{0x302A,0x302D},{0x3099,0x309A},{0xA66F,0xA672},{0xA674,0xA67D},
+        {0xA69E,0xA69F},{0xA6F0,0xA6F1},{0xA802,0xA802},{0xA806,0xA806},{0xA80B,0xA80B},
+        {0xA825,0xA826},{0xA8C4,0xA8C5},{0xA8E0,0xA8F1},{0xA926,0xA92D},{0xA947,0xA951},
+        {0xA980,0xA982},{0xA9B3,0xA9B3},{0xA9B6,0xA9B9},{0xA9BC,0xA9BC},{0xA9E5,0xA9E5},
+        {0xAA29,0xAA2E},{0xAA31,0xAA32},{0xAA35,0xAA36},{0xAA43,0xAA43},{0xAA4C,0xAA4C},
+        {0xAA7C,0xAA7C},{0xAAB0,0xAAB0},{0xAAB2,0xAAB4},{0xAAB7,0xAAB8},{0xAABE,0xAABF},
+        {0xAAC1,0xAAC1},{0xAAEC,0xAAED},{0xAAF6,0xAAF6},{0xABE5,0xABE5},{0xABE8,0xABE8},
+        {0xABED,0xABED},{0xFB1E,0xFB1E},{0xFE00,0xFE0F},{0xFE20,0xFE2F},{0x101FD,0x101FD},
+        {0x102E0,0x102E0},{0x10376,0x1037A},{0x10A01,0x10A03},{0x10A05,0x10A06},{0x10A0C,0x10A0F},
+        {0x10A38,0x10A3A},{0x10A3F,0x10A3F},{0x10AE5,0x10AE6},{0x11001,0x11001},{0x11038,0x11046},
+        {0x1107F,0x11081},{0x110B3,0x110B6},{0x110B9,0x110BA},{0x11100,0x11102},{0x11127,0x1112B},
+        {0x1112D,0x11134},{0x11173,0x11173},{0x11180,0x11181},{0x111B6,0x111BE},{0x111CA,0x111CC},
+        {0x1122F,0x11231},{0x11234,0x11234},{0x11236,0x11237},{0x1123E,0x1123E},{0x112DF,0x112DF},
+        {0x112E3,0x112EA},{0x11300,0x11301},{0x1133C,0x1133C},{0x11340,0x11340},{0x11366,0x1136C},
+        {0x11370,0x11374},{0x11438,0x1143F},{0x11442,0x11444},{0x11446,0x11446},{0x114B3,0x114B8},
+        {0x114BA,0x114BA},{0x114BF,0x114C0},{0x114C2,0x114C3},{0x115B2,0x115B5},{0x115BC,0x115BD},
+        {0x115BF,0x115C0},{0x115DC,0x115DD},{0x11633,0x1163A},{0x1163D,0x1163D},{0x1163F,0x11640},
+        {0x116AB,0x116AB},{0x116AD,0x116AD},{0x116B0,0x116B5},{0x116B7,0x116B7},{0x1171D,0x1171F},
+        {0x11722,0x11725},{0x11727,0x1172B},{0x11C30,0x11C36},{0x11C38,0x11C3D},{0x11C3F,0x11C3F},
+        {0x11C92,0x11CA7},{0x11CAA,0x11CB0},{0x11CB2,0x11CB3},{0x11CB5,0x11CB6},{0x11D31,0x11D36},
+        {0x11D3A,0x11D3A},{0x11D3C,0x11D3D},{0x11D3F,0x11D45},{0x11D47,0x11D47},{0x16AF0,0x16AF4},
+        {0x16B30,0x16B36},{0x16F8F,0x16F92},{0x1BC9D,0x1BC9E},{0x1D167,0x1D169},{0x1D17B,0x1D182},
+        {0x1D185,0x1D18B},{0x1D1AA,0x1D1AD},{0x1D242,0x1D244},{0x1DA00,0x1DA36},{0x1DA3B,0x1DA6C},
+        {0x1DA75,0x1DA75},{0x1DA84,0x1DA84},{0x1DA9B,0x1DA9F},{0x1DAA1,0x1DAAF},{0x1E000,0x1E006},
+        {0x1E008,0x1E018},{0x1E01B,0x1E021},{0x1E023,0x1E024},{0x1E026,0x1E02A},{0x1E8D0,0x1E8D6},
+        {0x1E944,0x1E94A},{0xE0100,0xE01EF}
+    };
+    size_t lo = 0, hi = sizeof ranges / sizeof ranges[0];
+    if (cp < 0x300) return 0;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (cp < ranges[mid][0]) hi = mid;
+        else if (cp > ranges[mid][1]) lo = mid + 1;
+        else return 1;
+    }
+    return 0;
+}
+typedef struct {
+    const TtfGlyph *g;
+    float x, y, adv;
+    int mark, cp, gid;
+    TtfFace *face;
+} TtfShaped;
+static int ttfShapeAlloc(TtfFace *f, int px, const char *s, int len, TtfShaped **out, float *outW) {
+    TtfShaped *arr;
+    const char *p = s, *end = s + len;
+    float pen = 0.0f, scale;
+    int n = 0, cp, baseIdx = -1;
+    if (out) *out = NULL;
+    if (outW) *outW = 0.0f;
+    if (!f || px < 1 || len <= 0) return 0;
+    if (px > 400) px = 400;
+    arr = (TtfShaped *)calloc((size_t)len + 1, sizeof *arr);
+    if (!arr) return 0;
+    scale = (float)px / (float)f->unitsPerEm;
+    while (p < end) {
+        int cn = rtv_utf8Next(p, &cp);
+        TtfFace *used = f;
+        const TtfGlyph *g;
+        if (cn <= 0 || p + cn > end) break;
+        p += cn;
+        if (cp == '\r' || cp == '\n') continue;
+        g = ttfGlyphFor(f, cp, px, &used);
+        if (!g) continue;
+        arr[n].g = g;
+        arr[n].cp = cp;
+        arr[n].gid = g->gid;
+        arr[n].face = used;
+        if (ttfIsCombining(cp)) {
+            int prev = n - 1;
+            float dx = 0, dy = 0;
+            int attached = 0;
+            arr[n].mark = 1;
+            arr[n].adv = 0.0f;
+            if (prev >= 0 && used && arr[prev].face == used) {
+                if (arr[prev].mark && used->nMkmkLookups &&
+                    ttfGposMarkAttach(used, used->mkmkLookups, used->nMkmkLookups, 6, g->gid,
+                                      arr[prev].gid, &dx, &dy)) {
+                    arr[n].x = arr[prev].x + dx * scale;
+                    arr[n].y = arr[prev].y - dy * scale;
+                    attached = 1;
+                } else if (!arr[prev].mark && used->nMarkLookups &&
+                           ttfGposMarkAttach(used, used->markLookups, used->nMarkLookups, 4, g->gid,
+                                             arr[prev].gid, &dx, &dy)) {
+                    arr[n].x = arr[prev].x + dx * scale;
+                    arr[n].y = -dy * scale;
+                    attached = 1;
+                }
+            }
+            if (!attached) {
+                if (baseIdx < 0) {
+                    arr[n].x = pen;
+                    arr[n].y = 0.0f;
+                } else {
+                    float bw = arr[baseIdx].g ? arr[baseIdx].g->adv : 0.0f;
+                    float mw = g->w > 0 ? (float)g->w : 0.0f;
+                    arr[n].x = arr[baseIdx].x + bw * 0.5f - ((float)g->left + mw * 0.5f);
+                    arr[n].y = 0.0f;
+                }
+            }
+            n++;
+            continue;
+        }
+        arr[n].x = pen;
+        arr[n].y = 0.0f;
+        arr[n].adv = g->adv;
+        if (baseIdx >= 0 && arr[baseIdx].face == used && used && g->gid > 0 && arr[baseIdx].gid > 0) {
+            int k = ttfPairKernUnits(used, arr[baseIdx].gid, g->gid);
+            if (k) {
+                float kv = (float)k * scale;
+                arr[baseIdx].adv += kv;
+                pen += kv;
+                arr[n].x = pen;
+            }
+        }
+        pen += g->adv;
+        baseIdx = n;
+        n++;
+    }
+    if (out) *out = arr;
+    else free(arr);
+    if (outW) *outW = pen;
+    return n;
 }
 /* The APK's font assets, loaded once: SmartTube ships Roboto there. */
 static TtfFace *g_ttfRegular, *g_ttfBold;
@@ -17261,6 +17762,48 @@ typedef struct JCookieEntry {
 static ApakJObject *g_cookieManager = NULL;
 static pthread_mutex_t g_cookieLock = PTHREAD_MUTEX_INITIALIZER;
 static JCookieEntry *g_cookies = NULL;
+static int g_cookieLoaded;
+static char g_cookiePath[2048];
+/* The jar lives on the card in the app's data directory, one tab-separated
+ * line per cookie. A restart reads it back, so a session the app signed in
+ * to once stays signed in. Fields are %XX-escaped so a value may hold tabs
+ * or newlines. */
+static const char *cookieFilePath(void) {
+    if (!g_cookiePath[0]) {
+        const char *root = cfg()->dataRoot;
+        if (!root || !*root) root = cfg()->filesDir;
+        if (!root || !*root) root = ".";
+        snprintf(g_cookiePath, sizeof g_cookiePath, "%s/webview-cookies.tsv", root);
+    }
+    return g_cookiePath;
+}
+static void cookieWriteEsc(FILE *f, const char *s) {
+    for (; s && *s; s++) {
+        unsigned char ch = (unsigned char)*s;
+        if (ch == '%' || ch == '\t' || ch == '\n' || ch == '\r') fprintf(f, "%%%02X", ch);
+        else fputc((int)ch, f);
+    }
+}
+static char *cookieReadEsc(const char *s) {
+    size_t n = strlen(s), i = 0, j = 0;
+    char *out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    while (i < n) {
+        if (s[i] == '%' && i + 2 < n) {
+            int hi = s[i + 1], lo = s[i + 2];
+            int hv = hi >= '0' && hi <= '9' ? hi - '0' : (hi >= 'A' && hi <= 'F' ? hi - 'A' + 10 : -1);
+            int lv = lo >= '0' && lo <= '9' ? lo - '0' : (lo >= 'A' && lo <= 'F' ? lo - 'A' + 10 : -1);
+            if (hv >= 0 && lv >= 0) {
+                out[j++] = (char)((hv << 4) | lv);
+                i += 3;
+                continue;
+            }
+        }
+        out[j++] = s[i++];
+    }
+    out[j] = 0;
+    return out;
+}
 static char *cookieDup(const char *s) {
     size_t n;
     char *o;
@@ -17388,11 +17931,77 @@ static void cookieApplySetCookie(const char *url, const char *header) {
     }
     free(buf);
 }
-IMPL(cookie_getInstance) { RETO(keep(&g_cookieManager, "android/webkit/CookieManager")); }
+static void cookieSaveLocked(void) {
+    char tmp[2100];
+    const char *path = cookieFilePath();
+    JCookieEntry *e;
+    FILE *f;
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    f = fopen(tmp, "w");
+    if (!f) return;
+    for (e = g_cookies; e; e = e->next) {
+        cookieWriteEsc(f, e->host);
+        fputc('\t', f);
+        cookieWriteEsc(f, e->name);
+        fputc('\t', f);
+        cookieWriteEsc(f, e->value);
+        fputc('\t', f);
+        fprintf(f, "%d\n", e->session ? 1 : 0);
+    }
+    if (fclose(f) != 0) {
+        remove(tmp);
+        return;
+    }
+#if defined(_WIN32)
+    remove(path);
+#endif
+    if (rename(tmp, path) != 0) remove(tmp);
+}
+static void cookieEnsureLoadedLocked(void) {
+    char line[8192];
+    FILE *f;
+    if (g_cookieLoaded) return;
+    g_cookieLoaded = 1;
+    f = fopen(cookieFilePath(), "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        char *host, *name, *value, *rest, *p1, *p2;
+        size_t n = strlen(line);
+        int session = 1;
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        p1 = strchr(line, '\t');
+        if (!p1) continue;
+        *p1++ = 0;
+        p2 = strchr(p1, '\t');
+        if (!p2) continue;
+        *p2++ = 0;
+        rest = strchr(p2, '\t');
+        if (rest) {
+            *rest++ = 0;
+            session = atoi(rest) ? 1 : 0;
+        }
+        host = cookieReadEsc(line);
+        name = cookieReadEsc(p1);
+        value = cookieReadEsc(p2);
+        if (host && name && value && *name) cookieSet(host, name, value, NULL, session);
+        free(host);
+        free(name);
+        free(value);
+    }
+    fclose(f);
+}
+IMPL(cookie_getInstance) {
+    pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
+    pthread_mutex_unlock(&g_cookieLock);
+    RETO(keep(&g_cookieManager, "android/webkit/CookieManager"));
+}
 IMPL(cookie_setCookie) {
     const char *url = ARGS(0), *v = ARGS(1);
     pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
     cookieApplySetCookie(url, v);
+    cookieSaveLocked();
     pthread_mutex_unlock(&g_cookieLock);
 }
 IMPL(cookie_getCookie) {
@@ -17406,6 +18015,7 @@ IMPL(cookie_getCookie) {
     if (!out) { RETO(NULL); return; }
     out[0] = '\0';
     pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
     for (e = g_cookies; e; e = e->next) {
         size_t nl, vl;
         if (!cookieHostMatches(e->host, host)) continue;
@@ -17433,12 +18043,41 @@ IMPL(cookie_getCookie) {
 }
 IMPL(cookie_clear) {
     pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
     cookieFreeAll();
+    cookieSaveLocked();
+    pthread_mutex_unlock(&g_cookieLock);
+}
+IMPL(cookie_removeSession) {
+    JCookieEntry **pp;
+    pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
+    pp = &g_cookies;
+    while (*pp) {
+        JCookieEntry *e = *pp;
+        if (e->session) {
+            *pp = e->next;
+            free(e->host);
+            free(e->name);
+            free(e->value);
+            free(e);
+        } else {
+            pp = &e->next;
+        }
+    }
+    cookieSaveLocked();
+    pthread_mutex_unlock(&g_cookieLock);
+}
+IMPL(cookie_flush) {
+    pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
+    cookieSaveLocked();
     pthread_mutex_unlock(&g_cookieLock);
 }
 IMPL(cookie_hasCookies) {
     int any;
     pthread_mutex_lock(&g_cookieLock);
+    cookieEnsureLoadedLocked();
     any = g_cookies != NULL;
     pthread_mutex_unlock(&g_cookieLock);
     RETZ(any);
@@ -17452,8 +18091,9 @@ static const ApakJMethodDef kCookieManagerClass[] = {
     M("removeAllCookies", "(Landroid/webkit/ValueCallback;)V", cookie_clear),
     M("removeAllCookies", "()V", cookie_clear),
     M("removeAllCookie", "()V", cookie_clear),
-    M("removeSessionCookies", "(Landroid/webkit/ValueCallback;)V", cookie_clear),
-    M("flush", "()V", obj_noop), M("setAcceptCookie", "(Z)V", obj_noop),
+    M("removeSessionCookies", "(Landroid/webkit/ValueCallback;)V", cookie_removeSession),
+    M("removeSessionCookies", "()V", cookie_removeSession),
+    M("flush", "()V", cookie_flush), M("setAcceptCookie", "(Z)V", obj_noop),
     M("acceptCookie", "()Z", act_true),
     M("setAcceptThirdPartyCookies", "(Landroid/webkit/WebView;Z)V", obj_noop),
     M("acceptThirdPartyCookies", "(Landroid/webkit/WebView;)Z", act_true),
@@ -65086,6 +65726,7 @@ void apak_jniDefineBase(void) {
     /* the compiled-XML pull parser, and the AttributeSet an <include>/a
      * styleable reader takes from it */
     apak_jniDefineAll(kXmlClasses);
+    apak_gmsInstall(); /* the Google Play Services shim: sign-in, push, maps, location */
     apak_jniDefineAll(kCorpusClasses);
     apak_jniDefineBaseIfaces(kXmlIfaces);
     definePaintStyles();

@@ -5230,13 +5230,16 @@ func renderThemeGallery(renderer *sdl.Renderer, config *Config, element Element)
 		}
 
 		// Theme name below the preview. A long name ("Deuteranopia Safe") drops
-		// to the caption face instead of being cut to "Deuteranopia S…".
+		// to the label role instead of being cut to "Deuteranopia S…".
 		nameY := prevY + prevH + 8
 		nameTextY := nameY
 		nameFont := font
 		if nw, _ := measureText(font, p.Name); nw > cardW-36 {
-			nameFont = small
-			nameTextY += (int32(font.Height()) - int32(small.Height())) / 2
+			nameFont = FontForRole(config, TypeLabel)
+			if nameFont == nil {
+				nameFont = font
+			}
+			nameTextY += (int32(font.Height()) - int32(nameFont.Height())) / 2
 		}
 		drawText(renderer, nameFont, ellipsize(nameFont, p.Name, cardW-36), x+18, nameTextY, ColorTextPrimary(), textAlignLeft)
 

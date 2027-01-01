@@ -887,6 +887,59 @@ func chatRetryMessage(tab chatTab, id string) bool {
 	return ok
 }
 
+// chatRetryAnswer asks Juka again for the question a Juka AI answer replied
+// to: the answer is dropped and its question queued again, one press from the
+// answer's action bar.
+func chatRetryAnswer(tab chatTab, answerID string) bool {
+	if tab != chatTabAI {
+		return false
+	}
+	chatMutex.Lock()
+	list := chatTabSliceLocked(tab)
+	ai := -1
+	for i := len(*list) - 1; i >= 0; i-- {
+		if (*list)[i].ID == answerID {
+			ai = i
+			break
+		}
+	}
+	if ai < 0 || !chatIsAI((*list)[ai]) {
+		chatMutex.Unlock()
+		return false
+	}
+	qi := -1
+	for i := ai - 1; i >= 0; i-- {
+		m := (*list)[i]
+		if chatIsSystem(m) {
+			break
+		}
+		if chatIsOwn(m) || strings.EqualFold(m.Sender, "User") {
+			qi = i
+			break
+		}
+	}
+	if qi < 0 {
+		chatMutex.Unlock()
+		return false
+	}
+	next := make([]ChatMessage, 0, len(*list)-1)
+	for i, m := range *list {
+		if i == ai {
+			continue
+		}
+		if i == qi {
+			m.Pending = true
+			m.Error = ""
+		}
+		next = append(next, m)
+	}
+	*list = next
+	chatMutex.Unlock()
+	chatDirty.Store(true)
+	chatOutboxPoke()
+	return true
+}
+
 // chatClearTab empties one tab's history on this device (the chat_clear
 // trigger). The community channel itself is untouched: its recent messages
 // come back the next time the history is fetched.

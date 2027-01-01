@@ -745,6 +745,29 @@ func (l *webLayouter) flexColumnCross(blocks []webBlock, padX, contentW int32) (
 	return padX, w
 }
 
+// listMarkerWidth is how much room a block's outside list marker takes before
+// its text, in layout pixels: the same measure layoutBlocks gives the marker.
+// A hanging marker sits in the list's padding and takes none of the item's
+// width. Without it a flex item holding a list was measured from the text
+// alone and its list items were ellipsized to fit the missing bullet's room.
+func (l *webLayouter) listMarkerWidth(b *webBlock) int32 {
+	if b == nil || b.Bullet == "" || b.MarkerHang {
+		return 0
+	}
+	style := b.Style
+	if b.HasMarkerStyle {
+		style = b.MarkerStyle
+	}
+	font := l.styledFont(style)
+	if font == nil {
+		return 0
+	}
+	if w, _, err := webTextSize(font, b.Bullet+" "); err == nil {
+		return int32(w)
+	}
+	return 0
+}
+
 // shrinkToFitWidth is the width a flex item without one of its own takes when
 // it is not stretched: its widest line — one block's runs side by side, the
 // blocks under each other — with its padding, never wider than avail. 0 when
@@ -762,7 +785,7 @@ func (l *webLayouter) shrinkToFitWidth(blocks []webBlock, avail int32) int32 {
 			!webWhiteSpaceWraps(b.WhiteSpace) || b.Pre || b.Style.WidthPct > 0 {
 			return 0
 		}
-		pad := int32(math.Round((b.Indent + b.Style.IndentRight) * scale))
+		pad := int32(math.Round((b.Indent+b.Style.IndentRight)*scale)) + l.listMarkerWidth(b)
 		if b.Image {
 			iw := l.intrinsicImageWidth(b)
 			if iw <= 0 {
@@ -1436,7 +1459,7 @@ func (l *webLayouter) intrinsicMinContentWidth(blocks []webBlock) int32 {
 	scale := l.baseSize / 16
 	widest := int32(0)
 	for _, b := range blocks {
-		padding := int32((b.Indent + b.Style.IndentRight) * scale)
+		padding := int32((b.Indent+b.Style.IndentRight)*scale) + l.listMarkerWidth(&b)
 		if b.Image {
 			if width := l.intrinsicImageWidth(&b) + padding; width > widest {
 				widest = width

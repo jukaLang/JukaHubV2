@@ -1174,10 +1174,11 @@ These user settings came on 2026-11-20 (all in the custom map):
   bookkeeping key `lookpackBootLogo` (the boot logo a look pack staged for
   Settings → Boot logo) ([LOOK_PACKS.md](LOOK_PACKS.md)).
 - **Juka AI icon** (Settings → General → Juka AI icon): `chatAIIconStyle`
-  picks the sparkle avatar beside Juka's answers in Chat and the AI tab's
-  icon: `new` (the default: the lit gradient disc with the bold sparkle) or
-  `original` (the flat accent disc with the outline sparkle, and the original
-  sizes).
+  picks the sparkle avatar beside Juka's answers in Chat, the AI tab's icon
+  and the voice orb: `new` (the default: the lit gradient disc with the bold
+  sparkle, and the voice orb in the same lit sparkle look) or `original` (the
+  flat accent disc with the outline sparkle, and the original glowing sphere
+  orb and sizes).
 
 ### Substitution
 

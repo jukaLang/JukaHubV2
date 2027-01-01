@@ -757,6 +757,8 @@ func setBuildSections() []setSection {
 				// shown.
 				aiProviderRow(),
 				groqKeyRow(),
+				aiModelRow(),
+				aiTestRow(),
 				chatAIIconRow(),
 				{
 					// The release check near the top of General, where a new

@@ -20,7 +20,9 @@ own and, while you play, help with the game in front of you.
 ## The voice orb
 
 Press **Menu** — or **F4** on a keyboard — and a glowing orb rises in the
-bottom-right corner of whatever screen is up and says **Listening…**. Its
+bottom-right corner of whatever screen is up and says **Listening…**. It
+wears the Juka AI look picked in Settings → General → **Juka AI icon** (the
+new lit sparkle disc by default, or the original glowing sphere), and its
 lights follow your voice. Say a command or a question:
 
 * it stops listening by itself about 0.6 seconds after you stop talking, or
