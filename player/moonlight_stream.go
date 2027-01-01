@@ -540,7 +540,7 @@ func mlStartHelperStream(ctx context.Context, h mlHost, info mlServerInfo, app m
 		_ = os.Remove(mlLastSessionPath())
 		return err
 	}
-	handoffSplashSet(launchSplashForEmulator("Moonlight", app.Title, h.Label(), ""))
+	handoffSplashSet(launchSplashForStream("Moonlight", app.Title, h.Label()))
 	requestAppExit()
 	return nil
 }

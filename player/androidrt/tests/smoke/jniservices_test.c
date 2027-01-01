@@ -40,6 +40,7 @@ void runner_requestExit(ActivityRunner *runner, int code) { (void)runner; (void)
  * runner calls after a screen's content view is in. */
 void androidrt_jview_layout(void *v, int l, int t, int r, int b);
 extern uint32_t *androidrt_canvas_pixels(int *w, int *h);
+extern int androidrt_canvas_resize(int w, int h);
 extern void androidrt_activity_drawFrame(void);
 extern void androidrt_activity_setContentView(ApakJObject *v);
 extern void androidrt_activity_clearContentView(void);
@@ -6261,6 +6262,7 @@ int main(int argc, char **argv) {
             if (root) addChildViewJ(root, edit);
         }
         check(root && label && edit, "a programmatic LinearLayout, TextView and EditText exist", NULL);
+        (void)androidrt_canvas_resize(1280, 720);
         androidrt_activity_clearContentView();
         androidrt_activity_setContentView(root);
         androidrt_activity_drawFrame();

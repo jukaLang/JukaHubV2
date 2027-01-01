@@ -609,6 +609,9 @@ func dnsSetRoute(servers []netip.Addr) bool {
 		}
 	}
 	dnsRouteNow.Store(next)
+	if next != nil {
+		dnsFallbackClear()
+	}
 	net.DefaultResolver.PreferGo = next != nil
 	return true
 }
@@ -640,8 +643,208 @@ func (r *dnsRoute) failed(i uint32) {
 // server's fault.
 const dnsRouteSlowRead = 2 * time.Second
 
+// dnsFallbackServers are the public resolvers JukaHub's own lookups fall back
+// to when the server in force does not answer: Cloudflare first, then Google.
+var dnsFallbackServers = dnsAddrs("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4")
+
+const (
+	// dnsFallbackHold is how long JukaHub's own lookups go straight to the
+	// fallback after the network's own server did not answer, before trying
+	// it again.
+	dnsFallbackHold = 2 * time.Minute
+	// dnsFallbackRead is how long one fallback server gets to answer.
+	dnsFallbackRead = 2 * time.Second
+)
+
+// dnsFallback is the public fallback in force: which server answered last,
+// until when lookups go straight to it, and when a warning toast was last
+// shown for an unreachable chosen DNS.
+var dnsFallback struct {
+	mu     sync.Mutex
+	server string
+	until  time.Time
+	warned time.Time
+}
+
+// dnsFallbackPick returns the fallback server address to use directly while
+// the network's own DNS server is known not to answer, or "".
+func dnsFallbackPick() string {
+	dnsFallback.mu.Lock()
+	defer dnsFallback.mu.Unlock()
+	if dnsFallback.server == "" || time.Now().After(dnsFallback.until) {
+		dnsFallback.server = ""
+		return ""
+	}
+	return dnsFallback.server
+}
+
+// dnsFallbackNote records a fallback answer: JukaHub's own lookups use it
+// directly for dnsFallbackHold, then try the server in force again. chosen
+// says the server that did not answer was one the user chose, so the user is
+// told (at most once every ten minutes) instead of the lookup failing
+// silently.
+func dnsFallbackNote(server string, chosen bool) {
+	dnsFallback.mu.Lock()
+	first := dnsFallback.server == ""
+	toast := chosen && time.Since(dnsFallback.warned) >= 10*time.Minute
+	if toast {
+		dnsFallback.warned = time.Now()
+	}
+	dnsFallback.server = server
+	dnsFallback.until = time.Now().Add(dnsFallbackHold)
+	dnsFallback.mu.Unlock()
+	if first {
+		if chosen {
+			logWarn("dns", "the chosen DNS servers did not answer on this network; JukaHub's own lookups use %s for now", server)
+		} else {
+			logWarn("dns", "the network's DNS server did not answer; JukaHub's own lookups use %s for now", server)
+		}
+	}
+	if toast {
+		msg := "DNS: the chosen servers do not answer on this Wi-Fi; using " + server + " for now · Settings → Network → DNS changes it"
+		tbxPost(func() { ShowToast(msg, ToastKindWarning) })
+	}
+}
+
+// dnsFallbackClear forgets a fallback in force: a chosen DNS server now owns
+// JukaHub's lookups.
+func dnsFallbackClear() {
+	dnsFallback.mu.Lock()
+	dnsFallback.server = ""
+	dnsFallback.mu.Unlock()
+}
+
+// dnsAnswerFailed reports a DNS reply that did not answer the question: a
+// read error, or a response saying SERVFAIL or REFUSED.
+func dnsAnswerFailed(err error, b []byte, n int) bool {
+	if err != nil {
+		return true
+	}
+	return n >= 4 && b[2]&0x80 != 0 && (b[3]&0x0f == 2 || b[3]&0x0f == 5)
+}
+
+// dnsFallbackConn wraps a connection to the network's own DNS server. When a
+// query gets no answer (a timeout, a refused connection, or a SERVFAIL or
+// REFUSED reply), the same query is sent to the public fallback servers and
+// the first valid answer is returned, so the lookup that met the dead server
+// still succeeds.
+type dnsFallbackConn struct {
+	net.Conn
+	network string
+	server  string   // the address the connection goes to
+	query   []byte   // the last message written, to resend to a fallback
+	skip    []string // addresses never used as a public fallback (the chosen ones)
+	chosen  bool     // the server that failed was a chosen one
+}
+
+// dnsFallbackPacketConn is dnsFallbackConn around a UDP socket. The net
+// resolver tells UDP from TCP by whether the connection is a PacketConn, so a
+// UDP fallback connection must stay one.
+type dnsFallbackPacketConn struct {
+	dnsFallbackConn
+	pc net.PacketConn
+}
+
+func (c *dnsFallbackPacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	return c.pc.ReadFrom(b)
+}
+
+func (c *dnsFallbackPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
+	return c.pc.WriteTo(b, addr)
+}
+
+// dnsFallbackWrap wraps conn so a dead server's query is retried through the
+// public fallbacks. It keeps a UDP socket a PacketConn.
+func dnsFallbackWrap(conn net.Conn, network, server string, skip []string, chosen bool) net.Conn {
+	fb := dnsFallbackConn{Conn: conn, network: network, server: server, skip: skip, chosen: chosen}
+	if pc, ok := conn.(net.PacketConn); ok {
+		return &dnsFallbackPacketConn{dnsFallbackConn: fb, pc: pc}
+	}
+	return &fb
+}
+
+func (c *dnsFallbackConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if n > 0 {
+		c.query = append(c.query[:0], b[:n]...)
+	}
+	return n, err
+}
+
+func (c *dnsFallbackConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if dnsAnswerFailed(err, b, n) && len(c.query) > 0 {
+		if n2, server, ok := c.retryFallback(b); ok {
+			dnsFallbackNote(server, c.chosen)
+			return n2, nil
+		}
+	}
+	return n, err
+}
+
+// retryFallback sends the last query to each public fallback server in turn
+// and adopts the first one that answers.
+func (c *dnsFallbackConn) retryFallback(b []byte) (int, string, bool) {
+	for _, s := range dnsFallbackServers {
+		addr := netip.AddrPortFrom(s, 53).String()
+		if addr == c.server || slices.Contains(c.skip, addr) {
+			continue
+		}
+		d := &net.Dialer{Timeout: dnsFallbackRead}
+		conn, err := d.Dial(c.network, addr)
+		if err != nil {
+			continue
+		}
+		_ = conn.SetDeadline(time.Now().Add(dnsFallbackRead))
+		if _, err := conn.Write(c.query); err != nil {
+			conn.Close()
+			continue
+		}
+		n, err := conn.Read(b)
+		if err != nil || dnsAnswerFailed(nil, b, n) {
+			conn.Close()
+			continue
+		}
+		_ = conn.SetDeadline(time.Time{})
+		c.Conn.Close()
+		c.Conn, c.server = conn, addr
+		return n, addr, true
+	}
+	return 0, "", false
+}
+
+// dnsSystemResolverDial is dnsResolverDial with no chosen server: the
+// network's own DNS (the address the resolver asked for), with the public
+// fallback when it does not answer.
+func dnsSystemResolverDial(ctx context.Context, d *net.Dialer, network, address string) (net.Conn, error) {
+	if fb := dnsFallbackPick(); fb != "" && fb != address {
+		if conn, err := d.DialContext(ctx, network, fb); err == nil {
+			return dnsFallbackWrap(conn, network, fb, nil, false), nil
+		}
+	}
+	conn, err := d.DialContext(ctx, network, address)
+	if err != nil {
+		if ctx.Err() == nil {
+			for _, s := range dnsFallbackServers {
+				addr := netip.AddrPortFrom(s, 53).String()
+				if addr == address {
+					continue
+				}
+				fd := &net.Dialer{Timeout: dnsFallbackRead}
+				if fconn, ferr := fd.Dial(network, addr); ferr == nil {
+					dnsFallbackNote(addr, false)
+					return dnsFallbackWrap(fconn, network, addr, nil, false), nil
+				}
+			}
+		}
+		return nil, err
+	}
+	return dnsFallbackWrap(conn, network, address, nil, false), nil
+}
+
 // dnsResolverDial is net.DefaultResolver's Dial. Without a route it dials
-// what the resolver asked for, exactly as the net package does by itself.
+// what the resolver asked for, exactly as the net package does by itself,
+// with the public fallback when the network's own server does not answer.
 // With a route, every lookup goes to the preferred chosen server — also when
 // the resolver asks for one of ours by name (resolv.conf names them on the
 // handheld). Any other way the net resolver's own turn through its list would
@@ -653,22 +856,41 @@ func dnsResolverDial(ctx context.Context, network, address string) (net.Conn, er
 	var d net.Dialer
 	r := dnsRouteNow.Load()
 	if r == nil || len(r.servers) == 0 {
-		return d.DialContext(ctx, network, address)
+		return dnsSystemResolverDial(ctx, &d, network, address)
+	}
+	// A chosen server that did not answer a moment ago: go straight to the
+	// public fallback that answered, instead of waiting out the same timeout
+	// on every lookup.
+	if fb := dnsFallbackPick(); fb != "" && !slices.Contains(r.servers, fb) {
+		if fconn, ferr := d.DialContext(ctx, network, fb); ferr == nil {
+			return dnsFallbackWrap(fconn, network, fb, r.servers, true), nil
+		}
 	}
 	i := r.pick()
 	conn, err := d.DialContext(ctx, network, r.servers[i])
 	if err != nil {
 		if ctx.Err() == nil {
 			r.failed(i)
+			for _, s := range dnsFallbackServers {
+				addr := netip.AddrPortFrom(s, 53).String()
+				if slices.Contains(r.servers, addr) {
+					continue
+				}
+				fd := &net.Dialer{Timeout: dnsFallbackRead}
+				if fconn, ferr := fd.Dial(network, addr); ferr == nil {
+					dnsFallbackNote(addr, true)
+					return dnsFallbackWrap(fconn, network, addr, r.servers, true), nil
+				}
+			}
 		}
 		return nil, err
 	}
 	// The resolver frames a PacketConn as UDP and anything else as a
 	// stream, so a UDP socket must stay a PacketConn.
 	if u, ok := conn.(*net.UDPConn); ok {
-		return &dnsUDPConn{UDPConn: u, route: r, index: i, at: time.Now()}, nil
+		return dnsFallbackWrap(&dnsUDPConn{UDPConn: u, route: r, index: i, at: time.Now()}, network, r.servers[i], r.servers, true), nil
 	}
-	return &dnsStreamConn{Conn: conn, route: r, index: i, at: time.Now()}, nil
+	return dnsFallbackWrap(&dnsStreamConn{Conn: conn, route: r, index: i, at: time.Now()}, network, r.servers[i], r.servers, true), nil
 }
 
 // dnsReadFailed reports whether a failed read counts against the server: a
@@ -883,6 +1105,34 @@ func dnsOpenCustomPromptWith(c *Config, seed string) {
 		dnsPublish(c, true)
 		setToast("DNS: " + dnsJoinComma(addrs))
 	})
+}
+
+// dnsSettingsOpen opens Settings on Network → DNS. The connection check's
+// Change DNS button and Home search use it.
+func dnsSettingsOpen(config *Config) {
+	if config == nil {
+		return
+	}
+	section := setSectionIndex("network")
+	if section < 0 {
+		return
+	}
+	if setIsHubScene(setHubSceneName(config)) {
+		// Already in Settings: switch sections in place.
+		setHubSelectSection(config, section, false)
+		if !setHubFocusFirstOf("dns", "dnsCustom", "dnsFastest") {
+			setHubEnterPane(false)
+		}
+		return
+	}
+	if sceneIndexExact(config, "Settings") < 0 {
+		setToast("That screen is not part of this setup")
+		return
+	}
+	setHub.lastSection = section
+	setHub.deepLink = true
+	setHub.pendingRow, setHub.pendingLabel = "dns", ""
+	setOpenScene("Settings")(config)
 }
 
 // dnsRowDetail is the DNS row's second line: what is in force, and where.

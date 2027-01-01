@@ -680,9 +680,10 @@ func brwWallActivate(config *Config, elem Element, f brwFailure, action brwCardA
 type brwPrefField int
 
 const (
-	brwPrefHome      brwPrefField = iota // the home page
-	brwPrefEngine                        // a custom search engine's results address
-	brwPrefRuleList                      // a rule list's address (brw_adblock_rules.go)
+	brwPrefHome       brwPrefField = iota // the home page
+	brwPrefEngine                         // a custom search engine's results address
+	brwPrefRuleList                       // a rule list's address (brw_adblock_rules.go)
+	brwPrefCaptchaKey                     // the captcha solver's client key (brw_captchasolver.go)
 )
 
 // brwPref is that field: which address, and the text while it is typed. The
@@ -725,6 +726,8 @@ func brwPrefTitle() string {
 		return "SEARCH ADDRESS"
 	case brwPrefRuleList:
 		return "RULE LIST ADDRESS"
+	case brwPrefCaptchaKey:
+		return "CAPTCHA SOLVER KEY"
 	}
 	return "HOME PAGE"
 }
@@ -736,6 +739,8 @@ func brwPrefPlaceholder() string {
 		return "https://searx.example/search?q=%s"
 	case brwPrefRuleList:
 		return "https://easylist.to/easylist/easylist.txt"
+	case brwPrefCaptchaKey:
+		return "the service's 32-character client key"
 	}
 	return "news.ycombinator.com"
 }
@@ -756,6 +761,18 @@ func brwPrefSubmit(c *Config, text string) {
 // search address keeps the one there was.
 func brwPrefApply(c *Config, field brwPrefField, text string) (string, bool) {
 	text = strings.TrimSpace(text)
+	if field == brwPrefCaptchaKey {
+		if text == "" {
+			// An empty submit clears the key: the row says Not stored after.
+			brwCaptchaStoreKey(c, "")
+			return "Captcha solver key cleared", false
+		}
+		if len(text) < 8 {
+			return "That is shorter than any service's key · the stored one is unchanged", true
+		}
+		brwCaptchaStoreKey(c, text)
+		return "Captcha solver key stored (encrypted)", false
+	}
 	if field == brwPrefRuleList {
 		if text == "" {
 			return "No address typed · no rule list added", false
@@ -870,7 +887,8 @@ func brwSettingsRows() []setRow {
 // browser (wpebrowser.go).
 func brwSettingsSectionRows() []setRow {
 	rows := append(brwSettingsRows(), webJSSettingsRow(), brwFullScreenSettingsRow(), brwAdBlockSettingsRow(),
-		brwRuleSettingsRow(), brwRuleAutoSettingsRow(), brwRuleAddSettingsRow(), brwRuleRemoveSettingsRow())
+		brwRuleSettingsRow(), brwRuleAutoSettingsRow(), brwRuleAddSettingsRow(), brwRuleRemoveSettingsRow(),
+		brwCaptchaServiceSettingsRow(), brwCaptchaKeySettingsRow())
 	if IsTrimuiDevice() {
 		rows = append(rows, brwDefaultBrowserSettingsRow(), wpeBrowserSettingsRow())
 	}

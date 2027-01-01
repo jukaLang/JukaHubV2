@@ -79,9 +79,11 @@ type connRun struct {
 	advice  string
 	tone    connStepState
 	// wifiFix says the fix is on the Wi-Fi page (no network, the radio off, a
-	// sign-in page); clockFix that it is the date and time.
+	// sign-in page); clockFix that it is the date and time; dnsFix that the
+	// network's DNS servers need changing in Settings.
 	wifiFix  bool
 	clockFix bool
+	dnsFix   bool
 }
 
 // connCheck is the last run. The worker writes it under mu; the screen reads
@@ -283,7 +285,7 @@ func connCheckFinishLocked(seq uint64) bool {
 	run.finished = time.Now()
 	connReconcile(&run.steps)
 	run.verdict, run.advice, run.tone = connVerdict(run.steps)
-	run.wifiFix, run.clockFix = false, false
+	run.wifiFix, run.clockFix, run.dnsFix = false, false, false
 	for _, st := range run.steps {
 		if st.state != connFail && st.state != connWarn {
 			continue
@@ -295,6 +297,8 @@ func connCheckFinishLocked(seq uint64) bool {
 			run.wifiFix = true
 		case st.id == connStepSecure && strings.Contains(st.summary, "clock"):
 			run.clockFix = true
+		case st.id == connStepDNS && st.state == connFail:
+			run.dnsFix = true
 		}
 	}
 	return true
@@ -579,7 +583,7 @@ func connProbeDNS(ctx context.Context) connStep {
 	if err != nil {
 		st.facts = append(st.facts, "Error: "+firstLine(err.Error()))
 	}
-	st.fix = "Restart the router. If names still fail, pick Cloudflare or Google in Settings → Network → DNS (or set the router's DNS to 1.1.1.1)."
+	st.fix = "Restart the router. If names still fail, open Settings → Network → DNS and pick Cloudflare or Google (the Change DNS button opens it), then run the check again."
 	return st
 }
 

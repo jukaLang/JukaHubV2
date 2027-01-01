@@ -38280,7 +38280,7 @@ IMPL(clipitem_init) {
 }
 IMPL(clipitem_getText) {
     ClipDataState *s = clipDataOf(c->self, 0);
-    if (s && s->text) RETS(s->text);
+    if (s && s->text) { RETS(s->text); return; }
     RETO(NULL);
 }
 IMPL(clipitem_toString) {
@@ -38289,7 +38289,7 @@ IMPL(clipitem_toString) {
 }
 IMPL(clipdesc_getLabel) {
     ClipDataState *s = clipDataOf(c->self, 0);
-    if (s && s->label) RETS(s->label);
+    if (s && s->label) { RETS(s->label); return; }
     RETO(NULL);
 }
 IMPL(clipdesc_getMimeTypeCount) { RETI(1); }

@@ -798,6 +798,28 @@ its action, target component, nested typed int extra and parser position;
 draws 401 frames with 468,345 interpreted calls, 0 unknown classes and 0
 unimplemented members, with no uncaught or parse error. No handheld run.
 
+Round eighty-two makes AndroidRT default to English, follow JukaHub's interface
+language as its locale, reflow Java-app UI after view changes, and support
+selectable text and keyboard input. `device.c` resolves the locale from
+`ANDROIDPAK_LANG` (set by JukaHub from `uiLanguageCode()`), then
+`JUKAHUB_LANG`, then `LC_ALL`/`LANG`, then `en_US`, normalising JukaHub codes
+(`pt-BR` → `pt_BR`) for `Locale.getDefault()`, `LocaleList`,
+`Configuration`, `AConfiguration`, system properties, Godot and
+`resources.arsc` (which now ranks matching locale-qualified type chunks above
+the default and falls back when none match). View mutators request a window
+layout so `setText`/`setPadding`/`setVisibility` reflow on the next frame;
+hint colour and EditText underlines render correctly. An EditText's `getText()`
+returns a live `SpannableStringBuilder`-backed `Editable` with TextWatcher
+notifications, painted selection/caret, touch cursor and drag selection, and
+focus APIs. A focused EditText opens an on-screen keyboard driven by the
+controller (d-pad, A, B, X, Y, Start, Select, Shift) or by touch, physical keys
+type into it, single-line Enter fires `OnEditorActionListener` (multiline
+inserts a newline), and Copy/Cut/Paste use a real `ClipboardManager`/
+`ClipData`. `apkres_test` adds a German-localized string chunk;
+`layoutinflate_test`, `apkdraw_colour_test` and `jniservices_test` pass, with
+sections 17l–17o covering locale, reflow, selection/keyboard rendering, input,
+TextWatchers, selectable TextView and clipboard. No handheld run.
+
 The framework surface keeps filling from real APK runs. The startup batch adds
 `ApplicationInfo.processName`, `AbstractList.modCount`, `LinearLayout`
 `gravity`, `RelativeLayout.LayoutParams.removeRule/getRule`, `OutputStream`

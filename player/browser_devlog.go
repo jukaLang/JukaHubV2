@@ -90,6 +90,34 @@ func brwDevLogReset() {
 	brwDevLogState.console = nil
 }
 
+// brwDevKindFromDest names a request from its Sec-Fetch-Dest header, the one
+// value every browser request the reader sends carries. A destination the
+// reader does not send today is shown as the header spelled it.
+func brwDevKindFromDest(dest string) string {
+	switch dest {
+	case "document":
+		return "document"
+	case "style":
+		return "style"
+	case "script":
+		return "script"
+	case "image":
+		return "image"
+	case "font":
+		return "font"
+	case "empty":
+		return "fetch"
+	case "video", "audio":
+		return "media"
+	case "iframe", "frame":
+		return "frame"
+	case "":
+		return "other"
+	default:
+		return dest
+	}
+}
+
 // brwDevLogWire records one request that reached the shared transport: the
 // request's own headers say what it was for, the response says how it went.
 func brwDevLogWire(req *http.Request, resp *http.Response, err error, took time.Duration) {

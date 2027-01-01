@@ -1462,6 +1462,13 @@ func browserLoadNavigation(config *Config, element Element, nav browserNavigatio
 			// Fill any sign-in form the page carries from the saved store, so
 			// the reader does not have to type credentials on a D-pad.
 			browserFormAutofill(Element{Variable: variable})
+			// The captcha solver (brw_captchasolver.go): when the page carries
+			// a form's check and the service is configured, solve it in the
+			// background and drop the token into the form's hidden fields.
+			brwCaptchaPageLoaded(config, variable, page.FinalURL, page.Doc)
+			// The web app manifest (brw_manifest.go): fetch once after the
+			// page lands, so the sheet and toasts can name the app.
+			brwManifestFetch(variable, page.FinalURL, page.Doc)
 			// A failure draws its card (brw_offline.go); a page clears the last one.
 			brwSetFailure(variable, page.Fail)
 			publishCustom(variable, page.Text)

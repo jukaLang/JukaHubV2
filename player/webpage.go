@@ -1520,6 +1520,15 @@ type webDocument struct {
 	// adds the response field to the form's hidden inputs here.
 	Captchas []webCaptchaMount
 
+	// ManifestURL is the web app manifest the page declares
+	// (<link rel="manifest">), resolved against the page. brw_manifest.go
+	// fetches it after the page lands and fills Manifest.
+	ManifestURL string
+	// Manifest is what the manifest said about the app: its names, its start
+	// address, its icon and colours. Zero until fetched; a page without a
+	// manifest never fetches.
+	Manifest webAppManifest
+
 	mu     sync.Mutex
 	stamp  webLayoutStamp
 	layout *webLayout
@@ -13345,6 +13354,9 @@ func (p *webParser) walk(source string) {
 		// read, because reading them means scanning to the closing tag.
 		// The container can be any element (hCaptcha's own docs say so), so the
 		// structural shapes are checked, not just a div.
+		if name == "link" {
+			p.noteManifestLink(attrs)
+		}
 		if webCaptchaContainerElement(name) && webCaptchaContainerNamed(attrs) {
 			if !selfClose {
 				inner, next, _ := webRawElement(source, i, name)

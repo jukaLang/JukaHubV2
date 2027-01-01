@@ -124,6 +124,9 @@ func connCheckButtons(run connRun) []string {
 	if run.clockFix {
 		ids = append(ids, "clock")
 	}
+	if run.dnsFix {
+		ids = append(ids, "dns")
+	}
 	return append(ids, "run", "copy", "nettools")
 }
 
@@ -134,6 +137,8 @@ func connCheckButtonLabel(id string, run connRun) string {
 		return "Open Wi-Fi"
 	case "clock":
 		return "Date & time"
+	case "dns":
+		return "Change DNS"
 	case "run":
 		if run.running {
 			return "Start over"
@@ -350,6 +355,9 @@ func connCheckActivate(config *Config, id string) {
 	case id == "btn:clock":
 		PlayActivateSound()
 		dateTimeSettingsOpen(config)
+	case id == "btn:dns":
+		PlayActivateSound()
+		dnsSettingsOpen(config)
 	case id == "btn:nettools":
 		PlayActivateSound()
 		netToolsOpen(config)

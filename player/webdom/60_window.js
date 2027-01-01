@@ -468,6 +468,72 @@ var envStorageManager = {
   persisted: function () { return Promise.resolve(false); }
 };
 
+// ---------------------------------------------------------------- service worker
+
+// The reader runs no service workers: the page's own scripts drive its
+// content, and a worker that intercepted fetches would sit between them and
+// the network layer the reader's rules guard (webdom_net.go). A PWA boots by
+// asking for one, though, and a bare `navigator.serviceWorker.register` used
+// to end its boot with an exception. The surface answers honestly instead:
+// register resolves to a registration whose scope is the one requested and
+// whose worker slots are null (there is no worker), ready resolves the same
+// way, getRegistrations reports none, and unregister reports nothing removed.
+// A page that boots with that runs here; one that needs its worker's fetches
+// does not, and fails the way it would offline.
+var ServiceWorkerRegistration = iface('ServiceWorkerRegistration', EventTarget);
+mix(ServiceWorkerRegistration.prototype, {
+  installing: null,
+  waiting: null,
+  active: null,
+  pushManager: null,
+  sync: null,
+  periodicsync: null,
+  navigationPreload: {
+    enable: function () { return Promise.resolve(); },
+    disable: function () { return Promise.resolve(); },
+    setHeaderValue: function () { return Promise.resolve(); },
+    getHeaderValue: function () { return Promise.resolve(null); }
+  },
+  getNotifications: function () { return Promise.resolve([]); },
+  showNotification: function () {
+    return Promise.reject(domErr('NotAllowedError', 'This browser shows no notifications.'));
+  },
+  update: function () { return Promise.resolve(); },
+  unregister: function () { return Promise.resolve(false); },
+  addRoutes: function () { return Promise.resolve(); }
+});
+
+// envSWRegistration builds one registration for a scope. The scope is the
+// value the page asked for when it asked for one; the default scope, the
+// script's own directory, is derived here from the address it named.
+function envSWRegistration(scope) {
+  var r = objCreate(ServiceWorkerRegistration.prototype);
+  defineProperty(r, 'scope', { value: str(scope), enumerable: true });
+  return r;
+}
+
+function envSWDefaultScope(scriptURL) {
+  var u = str(scriptURL || '');
+  var at = u.lastIndexOf('/');
+  if (at > 0) return u.slice(0, at + 1);
+  return '/';
+}
+
+var ServiceWorkerContainer = iface('ServiceWorkerContainer', EventTarget);
+mix(ServiceWorkerContainer.prototype, {
+  get controller() { return null; },
+  get ready() { return Promise.resolve(envSWRegistration('/')); },
+  register: function (scriptURL, options) {
+    var scope = options && options.scope !== undefined ? options.scope : envSWDefaultScope(scriptURL);
+    return Promise.resolve(envSWRegistration(scope));
+  },
+  getRegistration: function () { return Promise.resolve(undefined); },
+  getRegistrations: function () { return Promise.resolve([]); },
+  startMessages: function () {}
+});
+envOnProp(ServiceWorkerContainer.prototype, 'controllerchange');
+var envServiceWorker = envTarget(ServiceWorkerContainer.prototype);
+
 mix(Navigator.prototype, {
   get userAgent() { return str(envCfg('userAgent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36')); },
   get appCodeName() { return 'Mozilla'; },
@@ -505,6 +571,7 @@ mix(Navigator.prototype, {
   get clipboard() { return envClipboard; },
   get mediaSession() { return envMediaSession; },
   get storage() { return envStorageManager; },
+  get serviceWorker() { return envServiceWorker; },
   get userActivation() { return { hasBeenActive: false, isActive: false }; },
   javaEnabled: function () { return false; },
   // Beacons are analytics: report success, send nothing.

@@ -7318,6 +7318,62 @@ Mission: keep improving AndroidRT so real apps work better.
 * Checks: host loader build; full `jniservices_test` passes every service
   check. No handheld run.
 
+## Round eighty-two: English default locale, UI reflow and text input (2026-12-31)
+
+Mission: make AndroidRT open in English by default and follow JukaHub's
+interface language, make Java-app UI render correctly after view changes, and
+make selectable text and keyboard input work for text fields.
+
+* **Locale.** `src/device.c`/`device.h` now provide one locale source for
+  every layer: `ANDROIDPAK_LANG` (set by JukaHub from `uiLanguageCode()` in
+  `player/androidpak.go`), then `JUKAHUB_LANG`, then `LC_ALL`/`LANG`, then
+  `en_US`. JukaHub's codes normalise to Android's `language_REGION` form
+  (`en` → `en_US`, `pt-BR` → `pt_BR`, `zh-CN` → `zh_CN`), and `C`/`POSIX`
+  resolves to English without falling through to a lower-priority variable.
+  `apak_jniLocale`, `Locale.getDefault()`, `LocaleList`,
+  `Configuration.getLocale()`/`getLocales()`, `AConfiguration`, system
+  properties (`ro.product.locale/language/region`,
+  `persist.sys.locale/language/country`), Godot's locale and
+  `resources.arsc` all read it. `src/apkres.c` decodes locale-qualified
+  type chunks (two-letter and packed three-letter language codes), ranks the
+  matching language/country above the default configuration, falls back to the
+  default when no chunk matches, and `apak_resSetLocale` switches a table.
+  `player/apkstore_axml.go`'s label picker prefers the JukaHub language, then
+  the default, then English, then any.
+* **UI rendering.** Wrapped text breaks before an overflowing glyph and handles
+  `\r`/`\r\n`; `android:textColorHint` and `setHintTextColor` drive the hint
+  ink; an EditText with no background draws an underline in its text or hint
+  colour. View mutations (`setText`, `setTextSize`, `setTextColor`,
+  `setHint`, `setPadding`, `setVisibility`, backgrounds, orientation,
+  `addView`, ...) request a window layout, so the next frame reflows instead of
+  keeping stale geometry. A programmatic EditText defaults to single-line text
+  input.
+* **Selectable/editable text.** An EditText's `getText()` returns a real
+  `SpannableStringBuilder`-backed `Editable` kept in sync with the view.
+  `Editable.insert/delete/replace/append` notify `TextWatcher`s, selection and
+  caret are tracked and painted (the selection highlight blends over the text
+  and background), and a touch taps or drags to place the cursor and select a
+  range. `View.requestFocus/hasFocus/isFocused/clearFocus` are real, and
+  `InputMethodManager.showSoftInput/hideSoftInputFromWindow/toggleSoftInput/isActive`
+  drive the keyboard.
+* **Keyboard input.** Focusing an EditText opens an on-screen keyboard at the
+  bottom of the framebuffer: d-pad moves, A/DPAD_CENTER presses, B/Back hides,
+  X deletes, Y types a space, Start sends Enter, Select switches between letters
+  and symbols, and Shift uppercases. Touching a key presses it. Physical keys
+  type into the focused field, d-pad/Home/End move the cursor, Backspace/Delete
+  edit, Enter fires `OnEditorActionListener` in single-line fields and inserts
+  a newline in multiline fields, and Copy/Cut/Paste use a real clipboard
+  (`ClipboardManager`, `ClipData`, `ClipData.Item`,
+  `ClipDescription`).
+* **Checks.** `apkres_test` adds a German-localized string chunk and checks
+  locale selection/fallback through `apak_resSetLocale` and
+  `ANDROIDPAK_LANG=de`. `layoutinflate_test`, `apkdraw_colour_test` and
+  `jniservices_test` pass; sections 17l–17o of `jniservices_test.c` cover the
+  English default/JukaHub locale, UI reflow, hint colour, selection/caret/
+  keyboard rendering, controller and soft-keyboard typing, physical keys, IME
+  show/hide, touch cursor/drag selection, TextWatchers/`Editable`, selectable
+  TextView and the clipboard. No handheld run.
+
 ## Related
 
 * [Windows apps](WINDOWS_APPS.md) — the same integration pattern for Wine.

@@ -257,6 +257,17 @@ func launchSplashForLibraryGame(game libraryGame, launcher, prepLauncher string)
 	return launchSplashForEmulator("", game.Title, game.System, use)
 }
 
+// launchSplashForStream builds the splash for a screen-streaming helper
+// (Moonlight), which has no emulator glyph of its own: the TV glyph stands in
+// when nothing more specific was found.
+func launchSplashForStream(name, title, system string) launchSplashInfo {
+	info := launchSplashForEmulator(name, title, system, "")
+	if info.Glyph == "" || info.Glyph == "emu-generic" {
+		info.Glyph = "tv"
+	}
+	return normalizeLaunchSplashInfo(info)
+}
+
 // launchSplashForEmuEntry builds the splash for a tile on the Emulators page.
 func launchSplashForEmuEntry(e emuEntry, launcher string) launchSplashInfo {
 	name := emuTileDisplayName(e.Name)

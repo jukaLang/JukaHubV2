@@ -1614,7 +1614,7 @@ func mlApplyCheck(gen, sgen int, err error) {
 	if here {
 		closeMoonlightPanel()
 	}
-	handoffSplashSet(launchSplashForEmulator("Moonlight", "Handheld check", "", ""))
+	handoffSplashSet(launchSplashForStream("Moonlight", "Handheld check", ""))
 	ShowToast("Checking this handheld · JukaHub comes back in about 20 s", ToastKindInfo)
 	requestAppExit()
 }

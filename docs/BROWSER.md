@@ -26,8 +26,9 @@ page**, **Zoom**,
 (**Open in WPE browser** on a handheld with it, **Open in web browser** on a
 PC; see
 [Taking a page elsewhere](#taking-a-page-elsewhere)), **Site info**, **Ad &
-tracker filter**, **Signed-in sites**, **Forget sign-ins**, **Full-screen
-pages**, **Browser settings**, **JukaHub issues** and **Close browser**. The rows
+tracker filter**, **Dev tools**, **Signed-in sites**, **Forget sign-ins**,
+**Full-screen pages**, **Browser settings**, **JukaHub issues** and **Close
+browser**. The rows
 never move: one that cannot act on the page on screen (Back with no history,
 Site info with no page) is dimmed rather than removed, so the other rows stay
 where your thumb learned them. The menu opens on Back — **Select** then **A**
@@ -134,13 +135,12 @@ they were, and Select still opens the menu. The choice is the
   `ellipse()`, `polygon()`, an SVG `path()` with nonzero or evenodd fill, or
   a local inline SVG `<clipPath>` through `url(#id)`. [CSS_SUPPORT.md](../player/CSS_SUPPORT.md) lists
   exactly what is drawn.
-* Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG and WebP —
-  so a WebP hero picture or card photo draws even where SDL_image has no
-  libwebp: a Windows `SDL2_image.dll` without `libwebpdemux-2.dll`, or stock
-  Smart Pro firmware (`player/webpbuiltin.go`). AVIF is the one format still
-  not decodable (Go ships no AVIF decoder and that SDL_image has no libavif),
-  so the reader does not choose it from a `<picture>` and falls through to the
-  page's WebP or JPEG source.
+* Decode a page's pictures in process — PNG, JPEG, GIF, BMP, SVG, WebP and
+  AVIF — so a WebP hero picture or card photo draws even where SDL_image has
+  no libwebp: a Windows `SDL2_image.dll` without `libwebpdemux-2.dll`, or
+  stock Smart Pro firmware (`player/webpbuiltin.go`). AVIF decodes through a
+  pure-Go port of dav1d (`gav1d/avif`), with no library to load at run time,
+  so picture CDNs that answer with AVIF draw like any other format.
 * Draw older and simpler pages the way a desktop browser does: table
   colours, widths, borders, padding, spacing and background pictures written
   as HTML attributes (`bgcolor`, `width`, `border`, `cellpadding`,
@@ -1518,6 +1518,66 @@ show their text promptly and draw any image that missed the budget as a plain
 placeholder. Laying out a very long article (1,500+ rows) takes a moment once,
 then scrolling reuses that layout.
 
+### Rule lists
+
+The built-in list is fixed, and ad networks move. **Settings → Browser →
+Update rule lists** fetches rule lists from the web so blocking keeps up
+without a JukaHub update: one list (EasyList) is pre-seeded, and **Add a rule
+list** types any other list's `https://` address — an Adblock Plus–style file,
+the format the filter community publishes. **Update rule lists
+automatically** (on) refreshes every list weekly when the Browser opens, in
+the background; **Update rule lists** fetches now, and **Remove a rule list**
+takes an address back off the round.
+
+The parser takes the network rules a reader can honour exactly: `||host^`
+host rules with an optional path prefix, `@@` exceptions that stop that list's
+own rules for a host, and `$third-party`. Element hiding (`##`) and rules with
+options the reader cannot mean (`$image`, `$domain=`, `$redirect=`) are
+skipped rather than applied too broadly — for a reading browser, breaking a
+page is worse than letting an ad through. Lists are fetched over HTTPS only,
+without the cookie jar, and the store (`data/browser-adblock-rules.json`) is
+capped per list and in total.
+
+## Dev tools
+
+When a page renders wrong, the question is what its requests did and what its
+scripts said. **Dev tools** (the Select menu) keeps both for the page on
+screen: a **Network** tab of every request — the document, each stylesheet,
+picture, script and `fetch()`, with the status, the size, the wire time, and
+**blocked** for what the ad filter refused or **cache** for what the reader
+answered from its disk cache — and a **Console** tab of the page's own
+`console.log`/`warn`/`error` output. The D-pad walks the entries, Left and
+Right switch tabs, and **A** copies a network entry's full address. The record
+resets at the next navigation, so the sheet always describes the page on
+screen, and nothing is kept after the launcher closes.
+
+## Captcha solving through a service
+
+Some checks a reader cannot complete by itself. **Settings → Browser →
+Captcha solver** opts a form's check into an external solving service
+(**2Captcha** or **Anti-Captcha** — both are paid services; Off, the default,
+solves nothing): when a page's form carries a CAPTCHA the reader has boxed,
+the configured service is asked to solve it, and the token it answers is put
+where the site's own handler reads it (`g-recaptcha-response` and friends), so
+the form submits the way it always does. The page's address and the widget's
+site key go to the service — that is what solving means — and the service's
+key is stored encrypted on the device. A page that *is* the check (Google's
+/sorry, Cloudflare's interstitial) is not solved here: its answer must reach
+the service's own endpoint, not a form field.
+
+## Web app manifests
+
+A page that declares a web app manifest (`<link rel="manifest">`) names
+itself: the reader fetches the manifest once after the page lands and keeps
+its names, start address, icon and colours beside the page, and says so in a
+toast. **Save this page** is how an app is kept — the offline copy (see
+[Saved pages](#saved-pages)) opens without the network. Page scripts that ask
+for a service worker get honest answers instead of a crash: `register`
+resolves to a registration whose worker slots are empty (the reader runs no
+workers), `getRegistrations` reports none, and a PWA that boots with that
+runs here; one that needs its worker's fetches fails the way it would
+offline.
+
 ## Cookies
 
 A page load is several requests: the HTML, then its stylesheets, images and
@@ -2013,10 +2073,12 @@ up to 25 seconds (30 for the Instagram and Facebook site apps); `<canvas>` 2D dr
 rasterizer (shapes, paths, gradients, text, images, transforms, clipping and
 animated frame updates; see [JavaScript](#javascript) and
 `player/CSS_SUPPORT.md`), but a heavy web app can still come out empty, and
-sites that test for a full browser stop at their test. A CAPTCHA is read, not solved: the page a
+sites that test for a full browser stop at their test. A CAPTCHA is read, not solved by the reader itself: the page a
 check arrives as is on screen with its words and its widget's frame in place,
 but the widget's challenge needs a full browser's scripting and network
-behaviour, so a form behind one cannot be submitted from here. It can fill and
+behaviour. An opt-in external solver can complete a form's check (see
+[Captcha solving through a service](#captcha-solving-through-a-service)); without it, a form behind one
+cannot be submitted from here. It can fill and
 POST ordinary text forms, but
 cannot upload a file or complete sign-ins that depend on browser features
 outside its page model (see
