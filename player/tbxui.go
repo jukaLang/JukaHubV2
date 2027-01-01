@@ -47,7 +47,7 @@ const (
 )
 
 // tbxSceneNames is the list tbxEnsureScenes walks, in Tools-hub order.
-var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, telegramSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, romdlSceneName, libFoldersSceneName}
+var tbxSceneNames = [...]string{allAppsSceneName, partySceneName, multiplayerSceneName, pmodeSceneName, tbxSceneName, auditSceneName, sectrustSceneName, bugrepSceneName, rommCloudSceneName, chatVoiceSceneName, usbOtgSceneName, usbPadSceneName, batteryCalSceneName, hotspotSceneName, mailcalSceneName, mailSceneName, telegramSceneName, linuxPkgSceneName, javaSceneName, sdMoveSceneName, nasSceneName, acSceneName, verifiedSceneName, devCheckSceneName, tailscaledSceneName, cardCheckSceneName, davShareSceneName, timeMachineSceneName, powerCheckSceneName, addGamesSceneName, romdlSceneName, libFoldersSceneName}
 
 // tbxEnsureScenes gives each tool screen a scene. The edit is in memory and
 // idempotent; the user's config file is never rewritten for it. The scenes have
@@ -1499,6 +1499,8 @@ func tbxSceneMouse(mx, my int32, config *Config) bool {
 	switch name {
 	case partySceneName:
 		return partySceneClick(mx, my, config)
+	case multiplayerSceneName:
+		return multiplayerSceneClick(mx, my, config)
 	case pmodeSceneName:
 		return pmodeSceneClick(mx, my, config)
 	case chatVoiceSceneName:
@@ -1665,6 +1667,8 @@ func tbxFooterHints(config *Config, name string) ([]FooterHint, bool) {
 	switch name {
 	case partySceneName:
 		return partySceneHints(), true
+	case multiplayerSceneName:
+		return multiplayerSceneHints(), true
 	case pmodeSceneName:
 		return pmodeSceneHints(), true
 	case chatVoiceSceneName:

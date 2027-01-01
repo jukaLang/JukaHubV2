@@ -117,6 +117,9 @@ type gmetaDetails struct {
 	// optsWasOpen lets the page notice the game options sheet closing, so a
 	// change made there shows on the row at once.
 	optsWasOpen bool
+	// sharedSyncAt is the last background refresh of the shared description
+	// and rating while the page stays open (game_shared_sync.go).
+	sharedSyncAt time.Time
 }
 
 var gmetaUI gmetaDetails
@@ -284,15 +287,16 @@ func gmetaOpenDetails(game libraryGame) {
 	ctx, cancel := context.WithCancel(context.Background())
 	lookup := game.System != html5LibrarySystem && gmetaLookupEnabled && gmetaAutoLookup(appConfig) && rec.Scraped == ""
 	gmetaUI = gmetaDetails{
-		open:    true,
-		game:    game,
-		rec:     rec,
-		gen:     gen,
-		loading: true,
-		resume:  savestateResumeEnabled(),
-		thumbs:  map[string]*sdl.Texture{},
-		pending: map[string]*image.NRGBA{},
-		cancel:  cancel,
+		open:         true,
+		game:         game,
+		rec:          rec,
+		gen:          gen,
+		loading:      true,
+		resume:       savestateResumeEnabled(),
+		thumbs:       map[string]*sdl.Texture{},
+		pending:      map[string]*image.NRGBA{},
+		cancel:       cancel,
+		sharedSyncAt: time.Now(),
 	}
 	if lookup {
 		gmetaUI.lookup = "Looking up the genre and year…"
@@ -727,6 +731,8 @@ func gmetaRefresh() {
 		ShowToast(offlinePlainNotice, ToastKindWarning)
 	} else {
 		gameDescriptionsRefresh()
+		gameReviewsSyncFor(gmetaUI.game)
+		gameReviewsRefresh()
 	}
 	for path, tex := range gmetaUI.thumbs {
 		if tex != nil {
@@ -856,6 +862,7 @@ func gmetaCycleRating() {
 	g := gmetaUI.game
 	gmetaUI.rec = gmetaUpdate(g.System, g.Title, func(r *gmetaRecord) {
 		r.Rating = (r.Rating + 1) % 6
+		r.ReviewDirty = true
 	})
 	gameReviewsSync(g, gmetaUI.rec)
 	PlayNavSound()
@@ -888,6 +895,7 @@ func gmetaEditText(notes bool) {
 			} else {
 				r.Description = text
 				r.DescriptionAt = stamp
+				r.DescriptionDirty = true
 			}
 		})
 		if gmetaUI.open && gmetaUI.gen == gen {
@@ -900,8 +908,12 @@ func gmetaEditText(notes bool) {
 			ShowToast(title+" cleared", ToastKindInfo)
 			return
 		}
-		if !notes && gameStatsSupabaseEnabled.Load() {
-			ShowToast(title+" saved · shared on Jukahub", ToastKindSuccess)
+		if !notes {
+			if IsOnline() {
+				ShowToast(title+" saved · shared on Jukahub", ToastKindSuccess)
+				return
+			}
+			ShowToast(title+" saved · will share when online", ToastKindInfo)
 			return
 		}
 		ShowToast(title+" saved", ToastKindSuccess)
@@ -2166,6 +2178,7 @@ func gmetaTick(config *Config) {
 	if gameResetStatesDone.Swap(false) && gmetaUI.open {
 		gmetaReload()
 	}
+	gmetaSharedSyncTick()
 	if !playtime.loaded || playtime.rev == gmetaTickState.rev {
 		return
 	}

@@ -559,9 +559,12 @@ copied from a PC or a scraper. Deleting a cover lowers the figure again.
 The library can also look up genre, developer, release year and player count
 from libretro-database's separate DAT files. Descriptions are shared with other
 Jukahub users: **Description** on the game page edits the shared copy, it is
-saved in Supabase, and another person's newer edit replaces it when the page
-opens online. Notes stay on this device; manuals and screenshots are not
-fetched.
+saved in Supabase, and anyone's edit replaces it for everybody. A game's shared
+description and rating sync when the game starts, when its page opens and
+while it stays open, and when the connection returns; an edit made offline is
+sent the next time you are online. **Rate** and **Reviews & ratings** share the
+same way, including a rating set from the phone companion. Notes stay on this
+device; manuals and screenshots are not fetched.
 
 ## Audit against No-Intro and Redump DATs
 

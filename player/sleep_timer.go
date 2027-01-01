@@ -243,6 +243,7 @@ func sleepTimerMusicFade(cancel <-chan struct{}, deadline time.Time) {
 			sleepTimerState.mu.Lock()
 			sleepTimerState.musicFadeActive = false
 			sleepTimerState.mu.Unlock()
+			ShowToast(fmt.Sprintf("Sleep timer cancelled · volume restored to %d%%", int(original*100+0.5)), ToastKindInfo)
 			return
 		case <-time.After(time.Second):
 		}
