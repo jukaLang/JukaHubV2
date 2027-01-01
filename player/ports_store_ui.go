@@ -221,7 +221,7 @@ func pstoreDrawNoCatalogue(renderer *sdl.Renderer, config *Config, fonts tbxFont
 		return
 	}
 	tbxDrawEmpty(renderer, config, rect, "wifi", "The catalogue could not be read",
-		pstore.loadErr+" — connect to Wi-Fi and try again.")
+		storeLoadErrorText(pstore.loadErr))
 	y += 210
 	w := tbxButtonWidth(fonts.body, "Try again", 160)
 	r := sdl.Rect{X: frame.x + (frame.w-w)/2, Y: y, W: w, H: pstoreTabH}

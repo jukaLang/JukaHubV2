@@ -1186,6 +1186,12 @@ func renderTickerBoard(renderer *sdl.Renderer, config *Config, element Element, 
 		return
 	}
 
+	if strings.TrimSpace(text) == "" {
+		UIEmptyState(renderer, config, sdl.Rect{X: element.X, Y: element.Y, W: elemW, H: elemH},
+			"@list", "No prices yet", "Add a symbol above, or choose Refresh.")
+		return
+	}
+
 	// Single status/error line (no symbol:value pairs) -> centered message.
 	if len(lines) == 1 && !strings.Contains(lines[0], ":") {
 		renderText(renderer, config, symFont, lines[0], ColorTextTertiary(), element.X+16, element.Y+elemH/2-10)

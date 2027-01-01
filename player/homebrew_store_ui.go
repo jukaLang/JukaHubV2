@@ -222,7 +222,7 @@ func hbDrawGrid(renderer *sdl.Renderer, config *Config, fonts tbxFonts, frame tb
 		empty(homebrewGlyph, "No games yet", "itch.io's lists came back empty — Options (Y) → Reload lists tries again.")
 		return
 	case len(hb.items) == 0:
-		empty("wifi", "itch.io could not be reached", hb.loadErr+" — connect to Wi-Fi and try again.")
+		empty("wifi", "itch.io could not be reached", storeLoadErrorText(hb.loadErr))
 		y += 210
 		w := tbxButtonWidth(fonts.body, "Try again", 160)
 		r := sdl.Rect{X: frame.x + (frame.w-w)/2, Y: y, W: w, H: 46}

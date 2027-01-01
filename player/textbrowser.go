@@ -282,7 +282,7 @@ func renderTextBrowser(renderer *sdl.Renderer, config *Config, element Element) 
 		} else if element.AutoRefresh {
 			text = "Auto-refreshing..."
 		} else {
-			text = "Press a trigger to load content.\nSources: system, zeroconf, json, web"
+			text = "Nothing loaded yet.\nChoose one of the buttons below."
 		}
 	}
 
