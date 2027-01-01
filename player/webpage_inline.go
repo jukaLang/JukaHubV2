@@ -197,6 +197,31 @@ func (p *webParser) addIconElement(style webStyle) {
 	}
 }
 
+// webInlineSpriteBox reports an empty inline-block element whose paint is a
+// CSS background image (a sprite icon): a definite box with an image layer.
+// The parser gives it an invisible placeholder run so line layout reserves the
+// box and the chip painter draws its sprite region.
+func webInlineSpriteBox(st *webStyle) bool {
+	if st == nil || !st.DisplayInlineBlock {
+		return false
+	}
+	if st.Width <= 0 && st.WidthPct <= 0 {
+		return false
+	}
+	if st.Height <= 0 && st.MinHeight <= 0 {
+		return false
+	}
+	if st.BackgroundImage != "" {
+		return true
+	}
+	for i := 0; i < st.BackgroundLayerCount && i < webMaxBackgroundLayers; i++ {
+		if st.BackgroundLayers[i].Image != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // webImageInline reports whether an image is inline-level: not display:block
 // (or a flex/grid/table box), not floated or positioned, not a direct item of
 // a flex or grid container, and not inside a form control's collected label.
@@ -539,6 +564,12 @@ func (p *webParser) openInlineRow(style webStyle) bool {
 	}
 	parent := p.stack[parentAt]
 	if parent.kind != "block" && parent.kind != "list" {
+		return false
+	}
+	// A multi-column container flows its inline-block children through its
+	// columns; treating them as one implicit flex row overrode column-width
+	// and scattered the language lists of wikipedia.org across centred rows.
+	if parent.style.ColumnCount > 0 || parent.style.ColumnWidth > 0 {
 		return false
 	}
 	switch parent.style.TableRole {

@@ -191,7 +191,11 @@ type webImagePos struct {
 	Rect           sdl.Rect
 	ObjectFit      int
 	ObjectPosition string
-	Invisible      bool
+	// CropX0..CropY1 select a normalized sub-rectangle of the texture (0..1)
+	// for a background tile clipped from a larger layer, such as a CSS sprite.
+	// Zero width/height means the whole texture.
+	CropX0, CropY0, CropX1, CropY1 float64
+	Invisible                      bool
 	Clip           sdl.Rect
 	HasClip        bool
 	Opacity        float64
@@ -1912,7 +1916,7 @@ func drawWebImagePicture(r *sdl.Renderer, tex *sdl.Texture, rect sdl.Rect, im we
 	if im.Radius > 0 && drawWebImageRounded(r, tex, rect, im) {
 		return nil
 	}
-	return drawWebImageTexture(r, tex, rect, im.ObjectFit, im.ObjectPosition, im.Opacity)
+	return drawWebImageTextureCrop(r, tex, rect, im.ObjectFit, im.ObjectPosition, im.Opacity, im.CropX0, im.CropY0, im.CropX1, im.CropY1)
 }
 
 // webImageGeomFailed is set the first time SDL_RenderGeometry refuses (an SDL
@@ -2019,6 +2023,10 @@ func drawWebImageRounded(r *sdl.Renderer, tex *sdl.Texture, rect sdl.Rect, im we
 // cover crops the source centre, and none/scale-down preserve the natural
 // pixel size when it fits.
 func drawWebImageTexture(r *sdl.Renderer, tex *sdl.Texture, rect sdl.Rect, fit int, position string, opacity float64) error {
+	return drawWebImageTextureCrop(r, tex, rect, fit, position, opacity, 0, 0, 0, 0)
+}
+
+func drawWebImageTextureCrop(r *sdl.Renderer, tex *sdl.Texture, rect sdl.Rect, fit int, position string, opacity, cropX0, cropY0, cropX1, cropY1 float64) error {
 	if tex == nil || rect.W <= 0 || rect.H <= 0 {
 		return nil
 	}
@@ -2032,6 +2040,35 @@ func drawWebImageTexture(r *sdl.Renderer, tex *sdl.Texture, rect sdl.Rect, fit i
 	}
 	if tw <= 0 || th <= 0 {
 		return r.Copy(tex, nil, &rect)
+	}
+	if cropX1 > cropX0 && cropY1 > cropY0 {
+		src := sdl.Rect{
+			X: int32(math.Round(cropX0 * float64(tw))),
+			Y: int32(math.Round(cropY0 * float64(th))),
+			W: int32(math.Round((cropX1 - cropX0) * float64(tw))),
+			H: int32(math.Round((cropY1 - cropY0) * float64(th))),
+		}
+		if src.W < 1 {
+			src.W = 1
+		}
+		if src.H < 1 {
+			src.H = 1
+		}
+		if src.X < 0 {
+			src.X = 0
+		}
+		if src.Y < 0 {
+			src.Y = 0
+		}
+		if src.X+src.W > tw {
+			src.W = tw - src.X
+		}
+		if src.Y+src.H > th {
+			src.H = th - src.Y
+		}
+		if src.W > 0 && src.H > 0 {
+			return r.Copy(tex, &src, &rect)
+		}
 	}
 	posX, posY := webObjectPositionFraction(position, rect.W, rect.H)
 	switch fit {

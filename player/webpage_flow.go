@@ -408,7 +408,7 @@ func (l *webLayouter) singleItemCenterShift(blocks []webBlock, justify int, padX
 	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized, boxOverride: l.boxOverride,
-		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 	sl.primeItemContainerWidths(blocks, contentW)
 	sl.layoutBlocksFlat(blocks, 0, contentW)
 	minX, maxX, ok := webLayoutInkExtent(sub)
@@ -537,7 +537,7 @@ func (l *webLayouter) layoutFlexSingle(item webFlexItem, first webBlock, padX, c
 	sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 	sl := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized, boxOverride: l.boxOverride,
-		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 	sl.primeItemContainerWidths(item.blocks, w)
 	sl.layoutBlocksFlat(item.blocks, 0, w)
 	l.absorbContainerRows(sl.containerRows)
@@ -601,7 +601,7 @@ func (l *webLayouter) layoutFlexColumnAuto(grouped []webFlexItem, block webBlock
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
-			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 		subLayouter.primeItemContainerWidths(blocks, w)
 		subLayouter.layoutBlocksFlat(blocks, 0, w)
 		l.absorbContainerRows(subLayouter.containerRows)
@@ -1193,6 +1193,7 @@ func (l *webLayouter) layoutCSSFloat(block webBlock, padX, contentW, startRow in
 		sanitized:      make(map[webSanitizeKey]string, 64),
 		containerSizes: l.containerSizes,
 		containerRows:  make(map[int]webContainerRowSpan),
+		boxTopReserved: l.boxTopReserved,
 	}
 	if picture {
 		sl.constraintSkip = len(block.Boxes)
@@ -2444,7 +2445,8 @@ func (l *webLayouter) paintWebBoxEdges(info webBoxInfo, rect sdl.Rect, edges *[4
 		doc: l.doc, layout: boxLayout, rowH: l.rowH, baseSize: l.baseSize, boxFloor: l.boxFloor,
 		fontAt: l.fontAt, fontAtStyle: l.fontAtStyle, spaceWidths: l.spaceWidths,
 		sanitized: l.sanitized, containerSizes: l.containerSizes,
-		containerRows: make(map[int]webContainerRowSpan),
+		containerRows:  make(map[int]webContainerRowSpan),
+		boxTopReserved: l.boxTopReserved,
 	}
 	sl.layoutBlocks([]webBlock{box}, 0, rect.W)
 	for _, r := range boxLayout.Rects {
@@ -3306,7 +3308,7 @@ func (l *webLayouter) layoutGridItems(grouped []webFlexItem, padX, contentW int3
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
-			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 		subLayouter.primeItemContainerWidths(item.blocks, itemW)
 		subLayouter.layoutBlocksFlat(item.blocks, 0, itemW)
 		l.absorbContainerRows(subLayouter.containerRows)
@@ -3668,9 +3670,11 @@ func (l *webLayouter) newColumnSublayout(depth int) (*webLayout, *webLayouter) {
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 		containerSizes: l.containerSizes,
 		containerRows:  make(map[int]webContainerRowSpan),
+		boxTopReserved: l.boxTopReserved,
 		boxOverride:    l.boxOverride,
 		boxFloor:       l.boxFloor,
 		constraintSkip: depth + 1,
+		columnClipSkip: depth + 1,
 		// The container this column belongs to is already being laid out by
 		// the pass that made this one; a column's blocks carry its box too,
 		// so the mark has to travel with them.
@@ -4603,7 +4607,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		sub := &webLayout{RowH: l.rowH, BaseSize: l.baseSize}
 		subLayouter := &webLayouter{doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, constraintSkip: l.constraintSkip, boxFloor: l.boxFloor, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 			spaceWidths: l.spaceWidths, sanitized: l.sanitized,
-			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan)}
+			containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan), boxTopReserved: l.boxTopReserved}
 		subLayouter.primeItemContainerWidths(item.blocks, widths[i])
 		subLayouter.layoutBlocksFlat(item.blocks, 0, widths[i])
 		l.absorbContainerRows(subLayouter.containerRows)
@@ -4956,7 +4960,7 @@ func drawWebLayer(r *sdl.Renderer, config *Config, doc *webDocument, layout *web
 		if y+3*layout.RowH <= rect.Y {
 			continue
 		}
-		drawWebPaintRowAt(r, config, f.paintRuns(i, sticky), rect.X+f.X, y, rect, rect.X+f.X, top)
+		drawWebPaintRowAt(r, config, doc, layout, f.paintRuns(i, sticky), rect.X+f.X, y, rect, rect.X+f.X, top)
 	}
 	if !sticky {
 		webPaintNestedLayersAfter(r, config, doc, layout, rect, f, top)

@@ -531,6 +531,7 @@ func (l *webLayouter) layoutFloatGroup(g webBlock, padX, contentW, row int32, re
 		doc: l.doc, layout: sub, rowH: l.rowH, baseSize: l.baseSize, fontAt: l.fontAt, fontAtStyle: l.fontAtStyle,
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan),
+		boxTopReserved: l.boxTopReserved,
 		constraintSkip: info.outerBoxes,
 	}
 	if root, ok := l.doc.Boxes[info.rootBox]; ok && info.rootBox != 0 {

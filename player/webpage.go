@@ -417,6 +417,9 @@ type webStyle struct {
 	// flow and suppresses only the paint. It inherits, and visibility:visible
 	// on a descendant clears it.
 	Invisible bool
+	// HideText paints an element's surface and background images but not its
+	// glyphs: a sprite-only button whose label is an icon.
+	HideText bool
 	// VerticalAlign is the inline alignment mode and VerticalAlignPx its
 	// explicit length. The measured run carries the resulting pixel offset.
 	VerticalAlign   int
@@ -2101,6 +2104,10 @@ type webBackgroundPaint struct {
 	Image          string
 	ObjectFit      int
 	ObjectPosition string
+	CropX0         float64
+	CropY0         float64
+	CropX1         float64
+	CropY1         float64
 	Opacity        float64
 	Radius         int32
 	Z              int
@@ -2243,7 +2250,12 @@ type webControl struct {
 	// default label at all, while <input type=submit> without a value says
 	// "Submit" — so the reader must not invent a word to put on it.
 	IconOnly                bool
-	Form                    webForm
+	// HasButtonIcon/ButtonIcon keep the box of a sprite icon that is a
+	// <button>'s whole content (Wikipedia's search button), so the button
+	// sizes to the icon and paints it inside its surface.
+	HasButtonIcon bool
+	ButtonIcon    webStyle
+	Form          webForm
 	Width, WidthPct, Height float64
 }
 
@@ -8817,12 +8829,132 @@ func webBackgroundLayerGeometry(box sdl.Rect, layer webBackgroundLayerStyle, doc
 	if h < 1 {
 		h = 1
 	}
-	posX, posY := webObjectPositionFraction(layer.Position, box.W, box.H)
+	offX, offY := webBackgroundPositionOffset(layer.Position, box.W, box.H, w, h, scale)
 	return sdl.Rect{
-		X: box.X + int32(math.Round(float64(box.W-w)*posX)),
-		Y: box.Y + int32(math.Round(float64(box.H-h)*posY)),
+		X: box.X + int32(math.Round(offX)),
+		Y: box.Y + int32(math.Round(offY)),
 		W: w, H: h,
 	}, webObjectFitFill
+}
+
+// webBackgroundPositionOffset resolves background-position for a layer of
+// layerW x layerH inside a box: keywords and percentages place the layer in
+// the free space, while a length (including a negative sprite offset such as
+// `0 -304px`) is measured from the box's top-left corner, as CSS does.
+func webBackgroundPositionOffset(value string, boxW, boxH, layerW, layerH int32, scale float64) (float64, float64) {
+	if scale <= 0 {
+		scale = 1
+	}
+	type token struct {
+		axis      int // -1 auto, 0 x, 1 y
+		fraction  float64
+		offsetPx  float64
+		isLength  bool
+		isPercent bool
+	}
+	parse := func(raw string) (token, bool) {
+		t := token{axis: -1}
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "left":
+			t.fraction, t.isPercent = 0, true
+		case "right":
+			t.fraction, t.isPercent = 1, true
+		case "center":
+			t.fraction, t.isPercent = 0.5, true
+		case "top":
+			t.axis, t.fraction, t.isPercent = 1, 0, true
+		case "bottom":
+			t.axis, t.fraction, t.isPercent = 1, 1, true
+		default:
+			if pct, ok := webPercentValue(raw); ok {
+				t.fraction, t.isPercent = pct/100, true
+			} else if px := webLength(raw, 16); px != 0 {
+				t.offsetPx, t.isLength = px*scale, true
+			}
+		}
+		if !t.isPercent && !t.isLength {
+			return t, false
+		}
+		return t, true
+	}
+	fields := strings.Fields(strings.ReplaceAll(value, ",", " "))
+	xSet, ySet := false, false
+	xVal, yVal := 0.0, 0.0
+	place := func(t token, axis int) {
+		if t.isLength {
+			// A length is a direct offset, not a fraction of the free space.
+			if axis == 0 {
+				xVal, xSet = t.offsetPx, true
+			} else {
+				yVal, ySet = t.offsetPx, true
+			}
+			return
+		}
+		if axis == 0 {
+			xVal, xSet = float64(boxW-layerW)*t.fraction, true
+		} else {
+			yVal, ySet = float64(boxH-layerH)*t.fraction, true
+		}
+	}
+	if len(fields) == 1 {
+		if t, ok := parse(fields[0]); ok {
+			if t.axis == 1 {
+				place(t, 1)
+			} else if t.axis == 0 || !strings.EqualFold(fields[0], "center") {
+				place(t, 0)
+			} else {
+				place(token{fraction: 0.5, isPercent: true}, 0)
+			}
+		}
+	} else {
+		for i := 0; i < 2 && i < len(fields); i++ {
+			t, ok := parse(fields[i])
+			if !ok {
+				continue
+			}
+			axis := t.axis
+			if axis < 0 {
+				if i == 0 && !xSet {
+					axis = 0
+				} else if !ySet {
+					axis = 1
+				} else {
+					axis = 0
+				}
+			}
+			place(t, axis)
+		}
+	}
+	if !xSet {
+		xVal = float64(boxW-layerW) * 0.5
+	}
+	if !ySet {
+		yVal = float64(boxH-layerH) * 0.5
+	}
+	return xVal, yVal
+}
+
+// webBackgroundTileCrop returns the portion of the layer's image a clipped
+// tile shows as normalized coordinates (0..1), so a large sprite sheet or an
+// offset background image paints the right part of its texture.
+func webBackgroundTileCrop(tile, layer sdl.Rect) (x0, y0, x1, y1 float64) {
+	if layer.W <= 0 || layer.H <= 0 {
+		return 0, 0, 0, 0
+	}
+	x0 = float64(tile.X-layer.X) / float64(layer.W)
+	y0 = float64(tile.Y-layer.Y) / float64(layer.H)
+	x1 = float64(tile.X+tile.W-layer.X) / float64(layer.W)
+	y1 = float64(tile.Y+tile.H-layer.Y) / float64(layer.H)
+	clamp := func(v float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if v > 1 {
+			return 1
+		}
+		return v
+	}
+	return clamp(x0), clamp(y0), clamp(x1), clamp(y1)
 }
 
 const webMaxBackgroundTiles = 512
@@ -13541,6 +13673,13 @@ func (p *webParser) startTag(name, attrs string, selfClose bool) {
 	}
 	el.target = p.target != "" && el.id == p.target
 	style := p.computeStyle(el, attrs)
+	if p.buttonCtrl != nil && name != "button" && !style.Hidden && !style.Invisible &&
+		style.Position != webPositionAbsolute && style.Position != webPositionFixed &&
+		(style.BackgroundLayerCount > 0 || style.BackgroundImage != "") &&
+		(style.Width > 0 || style.MinWidth > 0 || style.Height > 0 || style.MinHeight > 0) {
+		p.buttonCtrl.ButtonIcon = style
+		p.buttonCtrl.HasButtonIcon = true
+	}
 	// React's streaming render parks a finished chunk away from the page and
 	// a $RC("B:n","S:n") call moves it to its B:n placeholder on load. Note
 	// where each placeholder sits and which blocks the chunk's content makes,
@@ -14421,9 +14560,20 @@ func (p *webParser) endTag(name string) {
 			p.boxSpacer(i)
 		}
 		if p.stack[i].kind == "inline" {
+			f := &p.stack[i]
+			// An empty inline sprite element (an icon <i> with width, height and
+			// a background-image) has no words of its own; give it an invisible
+			// placeholder so its box is laid out and the sprite is painted.
+			noRuns := p.lineFlushes == f.inlineFlushes && (p.current == nil || len(p.current.Runs) == f.inlineRuns)
+			if noRuns && webInlineSpriteBox(&f.style) {
+				st := f.style
+				st.HasColor = true
+				st.Color = sdl.Color{R: 0, G: 0, B: 0, A: 0}
+				p.appendRun(".", st)
+			}
 			// The element's right padding, border and margin are room after its
 			// last word (webpage_inlinebox.go).
-			p.closeInlineBox(&p.stack[i])
+			p.closeInlineBox(f)
 		}
 		if name == "head" {
 			p.inHead = false
@@ -16965,10 +17115,15 @@ func (p *webParser) emitControl(ctrl *webControl, style webStyle, boxed bool) {
 	st.Control = ctrl
 	ctrl.Width, ctrl.WidthPct, ctrl.Height = style.Width, style.WidthPct, style.Height
 	button := boxed && (ctrl.Kind == "submit" || ctrl.Kind == "reset" || ctrl.Kind == "button")
+	iconButton := false
 	if button {
 		// A submit button is an inline-block box with its padding, border and
 		// radius (webpage_inlinebox.go).
 		webButtonBox(&st, st.HasBg || st.HasGradient)
+		if ctrl.HasButtonIcon && webButtonIconStyle(&st, &ctrl.ButtonIcon) {
+			iconButton = true
+			st.HideText = true
+		}
 	}
 	if boxed && !st.HasBg && !ctrl.IsBar() {
 		// A filled chip sized by the text it shows, so a field cannot be
@@ -16993,7 +17148,13 @@ func (p *webParser) emitControl(ctrl *webControl, style webStyle, boxed bool) {
 	if p.current != nil {
 		runsAt = len(p.current.Runs)
 	}
-	if label := ctrl.Display(); label != "" {
+	label := ctrl.Display()
+	if iconButton {
+		// The hidden label still gives the run a glyph box; the icon layer and
+		// the button's own declared size supply its visible face.
+		label = "."
+	}
+	if label != "" {
 		p.appendRun(label, st)
 	}
 	trail, trailChip := webInlineEdge(&st, true, false, false)
@@ -18173,6 +18334,10 @@ type webLayouter struct {
 	// constraintSkip is the ancestor box prefix already resolved by the
 	// parent flex/grid layout before this item's sublayout was measured.
 	constraintSkip int
+	// columnClipSkip is how many leading boxes belong to the multi-column
+	// container and its ancestors; a column sublayout must not compute their
+	// overflow clip from just one column's rows.
+	columnClipSkip int
 	// columnDone marks the multi-column containers this pass already laid
 	// out, so a column's own sublayout does not columnize them a second time
 	// (layoutBlockColumns). It is shared with the sublayouts that pass makes.
@@ -20398,16 +20563,26 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// slot, which is exactly what extra leading looks like. Capped so
 			// `line-height: 400px` cannot spend the screen on one paragraph.
 			slotH := lineFontH
-			if lh := block.Style.LineHeight * baseSize / 16; lh > float64(slotH) {
+			if lh := block.Style.LineHeight * baseSize / 16; lh > 0 {
 				if limit := float64(rowH * 3); lh > limit {
 					lh = limit
 				}
-				// Rows are discrete. A line-height only slightly larger
-				// than one row should keep one row when the glyphs fit;
-				// rounding it to two rows doubles ordinary article spacing.
-				if lh <= float64(rowH)*1.25 && lineFontH+4 <= rowH {
-					slotH = rowH - 4
+				if lh > float64(slotH) {
+					// Rows are discrete. A line-height only slightly larger
+					// than one row should keep one row when the glyphs fit;
+					// rounding it to two rows doubles ordinary article spacing.
+					if lh <= float64(rowH)*1.25 && lineFontH+4 <= rowH {
+						slotH = rowH - 4
+					} else {
+						slotH = int32(lh)
+					}
 				} else {
+					// The author's line-height also wins when a fallback face
+					// has taller glyph metrics than the line box: CSS keeps
+					// the line at the declared height and lets the glyphs
+					// overhang it. Letting the face win pushed a two-line
+					// language link (Wikipedia's Persian entry) onto extra
+					// rows and under the search bar.
 					slotH = int32(lh)
 				}
 			}
@@ -20476,7 +20651,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			// read back from the control, so changing one is a re-layout rather
 			// than a second copy of the run to keep in sync.
 			runText := run.Text
-			if run.Style.Control != nil {
+			if run.Style.Control != nil && !run.Style.HideText {
 				runText = run.Style.Control.Display()
 			}
 			// The edges of the inline boxes the run opens and closes take room
@@ -21061,7 +21236,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						HasAccent:           run.Style.HasAccentColor && run.Style.Control != nil,
 						BoxW:                boxW, BoxH: boxH, BoxPad: boxPad,
 						// color: transparent keeps the words' room and paints none.
-						Invisible:      run.Style.Invisible || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),
+						Invisible:      run.Style.Invisible || run.Style.HideText || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),
 						VerticalOffset: webVerticalOffset(run.Style, font, baseSize),
 					}
 					if chip != nil && boxW == 0 && (pos.HasBg || chip.hasBorder() || run.Style.DisplayInlineBlock && run.Style.Height > 0) {
@@ -21314,12 +21489,17 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				}
 				if layer.Image != "" {
 					for _, tile := range tiles {
+						cx0, cy0, cx1, cy1 := webBackgroundTileCrop(tile, layerRect)
 						layout.Backgrounds = append(layout.Backgrounds, webBackgroundPaint{
 							BoxID:          blockBoxID,
 							Rect:           tile,
 							Image:          layer.Image,
 							ObjectFit:      fit,
 							ObjectPosition: layer.Position,
+							CropX0:         cx0,
+							CropY0:         cy0,
+							CropX1:         cx1,
+							CropY1:         cy1,
 							Opacity:        webPaintOpacity(block.Style),
 							Z:              block.ZIndex,
 						})
@@ -22125,6 +22305,9 @@ func (l *webLayouter) webAncestorOverflowClip(block webBlock) (sdl.Rect, bool) {
 	ownOverflow := block.Style.OverflowX != 0 || block.Style.OverflowY != 0 || block.Style.ContainPaint
 	ownBox := ownBoxOf(block)
 	for bi, id := range block.Boxes {
+		if l.columnClipSkip > 0 && bi < l.columnClipSkip {
+			continue
+		}
 		// Caption/overlay clip ownership: one place decides which boxes around
 		// a block are allowed to clip it, so the layer skip and the own-box skip
 		// cannot drift apart between call sites.
@@ -22566,7 +22749,7 @@ func drawWebPageContent(r *sdl.Renderer, config *Config, doc *webDocument, layou
 		// The row's words joined into stretches that share their paint,
 		// measured once (webpage_paintfast.go): inline background chips
 		// first, then the text, shadows and decorations.
-		drawWebPaintRow(r, config, layout.paintRuns(i), rect.X, y, rect, offset)
+		drawWebPaintRow(r, config, doc, layout, layout.paintRuns(i), rect.X, y, rect, offset)
 	}
 	if part == webPaintAll {
 		drawWebTopLayers(r, config, doc, layout, rect, offset)

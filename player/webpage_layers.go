@@ -2745,6 +2745,7 @@ func (l *webLayouter) layoutLayer(g webLayerGroup, padX, contentW, pageH int32, 
 		spaceWidths: l.spaceWidths, sanitized: l.sanitized,
 
 		containerSizes: l.containerSizes, containerRows: make(map[int]webContainerRowSpan),
+		boxTopReserved: l.boxTopReserved,
 	}
 
 	if layered {
@@ -5873,6 +5874,7 @@ func drawWebFlowBackground(r *sdl.Renderer, config *Config, doc *webDocument, la
 		drawWebImage(r, config, doc, webImagePos{
 			Key: bg.Image, Rect: bg.Rect, ObjectFit: bg.ObjectFit,
 			ObjectPosition: bg.ObjectPosition, Opacity: bg.Opacity,
+			CropX0: bg.CropX0, CropY0: bg.CropY0, CropX1: bg.CropX1, CropY1: bg.CropY1,
 			Radius: bg.Radius,
 		}, rect.X+bg.Rect.X, y)
 		return
@@ -6293,9 +6295,11 @@ func webLayerOwnPaint(doc *webDocument, st webStyle, layout *webLayout, sub *web
 			}
 			if layer.Image != "" {
 				for _, tile := range tiles {
+					cx0, cy0, cx1, cy1 := webBackgroundTileCrop(tile, layerRect)
 					sub.Backgrounds = append(sub.Backgrounds, webBackgroundPaint{
 						BoxID: boxID, Rect: tile, Image: layer.Image,
 						ObjectFit: fit, ObjectPosition: layer.Position,
+						CropX0: cx0, CropY0: cy0, CropX1: cx1, CropY1: cy1,
 						Opacity: webPaintOpacity(st),
 					})
 				}

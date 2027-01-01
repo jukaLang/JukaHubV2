@@ -406,6 +406,40 @@ static void cvs_transform(float x, float y, int *ox, int *oy) {
     *ox = (int)(rx2 + g_cvs.tx);
     *oy = (int)(ry2 + g_cvs.ty);
 }
+/* The canvas transform flattened into one matrix, so a primitive that touches
+ * many pixels computes its cos/sin once instead of once per pixel. */
+typedef struct { float a, b, c, d, tx, ty; int identity; } CvXf;
+static CvXf cvsGetXf(void) {
+    CvXf t;
+    float ang = g_cvs.rot * 0.0174532925f;
+    float cs = cosf(ang), sn = sinf(ang);
+    t.a = g_cvs.sx * cs; t.c = -g_cvs.sy * sn;
+    t.b = g_cvs.sx * sn; t.d = g_cvs.sy * cs;
+    t.tx = g_cvs.tx; t.ty = g_cvs.ty;
+    t.identity = (g_cvs.rot == 0 && g_cvs.sx == 1 && g_cvs.sy == 1 && g_cvs.tx == 0 && g_cvs.ty == 0);
+    return t;
+}
+static void cvstPoint(const CvXf *t, float x, float y, int *ox, int *oy) {
+    if (t->identity) { *ox = (int)x; *oy = (int)y; return; }
+    *ox = (int)(t->a * x + t->c * y + t->tx);
+    *oy = (int)(t->b * x + t->d * y + t->ty);
+}
+/* Clip a rectangle to the canvas clip and the framebuffer; 0 when it is
+ * empty. */
+static int fbClipRect(int *l, int *t, int *r, int *b) {
+    if (*l < g_cvs.clipL) *l = g_cvs.clipL;
+    if (*t < g_cvs.clipT) *t = g_cvs.clipT;
+    if (*r > g_cvs.clipR) *r = g_cvs.clipR;
+    if (*b > g_cvs.clipB) *b = g_cvs.clipB;
+    if (*l < 0) *l = 0;
+    if (*t < 0) *t = 0;
+    if (*r > g_fb_w) *r = g_fb_w;
+    if (*b > g_fb_h) *b = g_fb_h;
+    return *r > *l && *b > *t;
+}
+static void fbFillSpan(uint32_t *row, int x0, int x1, uint32_t color) {
+    for (int x = x0; x < x1; x++) row[x] = color;
+}
 /* Async handler queue with background worker thread */
 typedef struct { long long dueMs; int id; ApakJObject *runnable; } HMsg;
 #define HQCAP 64
@@ -4081,11 +4115,9 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawColor(uint32_t color) {
     if (x1 > g_fb_w) x1 = g_fb_w;
     if (y1 > g_fb_h) y1 = g_fb_h;
     if (x1 <= x0 || y1 <= y0) return;
-    if (g_cvs.rot == 0 && g_cvs.sx == 1 && g_cvs.sy == 1 && g_cvs.tx == 0 && g_cvs.ty == 0) {
-        for (int y = y0; y < y1; y++) {
-            uint32_t *row = g_fb + (size_t)y * g_fb_w;
-            for (int x = x0; x < x1; x++) row[x] = color;
-        }
+    if (cvsGetXf().identity) {
+        if (!fbClipRect(&x0, &y0, &x1, &y1)) return;
+        for (int y = y0; y < y1; y++) fbFillSpan(g_fb + (size_t)y * g_fb_w, x0, x1, color);
         return;
     }
     for (int y = g_cvs.clipT; y < g_cvs.clipB; y++) for (int x = g_cvs.clipL; x < g_cvs.clipR; x++) g_fb[y*g_fb_w+x] = color;
@@ -4095,21 +4127,14 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRect(int l, int t, int r, int b, uint
      * Every glyph cell and every background goes through here, so the per-pixel
      * cvs_transform (sin/cos plus two multiplies) is hoisted out of the loop —
      * a text-heavy screen spends its whole draw pass in this call. */
-    if (g_cvs.rot == 0 && g_cvs.sx == 1 && g_cvs.sy == 1 && g_cvs.tx == 0 && g_cvs.ty == 0) {
+    CvXf xf = cvsGetXf();
+    if (xf.identity) {
         int x0 = l, y0 = t, x1 = r, y1 = b;
-        if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
-        if (y0 < g_cvs.clipT) y0 = g_cvs.clipT;
-        if (x1 > g_cvs.clipR) x1 = g_cvs.clipR;
-        if (y1 > g_cvs.clipB) y1 = g_cvs.clipB;
-        if (x0 < 0) x0 = 0;
-        if (y0 < 0) y0 = 0;
-        if (x1 > g_fb_w) x1 = g_fb_w;
-        if (y1 > g_fb_h) y1 = g_fb_h;
-        if (x1 <= x0 || y1 <= y0) return;
+        if (!fbClipRect(&x0, &y0, &x1, &y1)) return;
         for (int y = y0; y < y1; y++) {
             uint32_t *row = g_fb + (size_t)y * g_fb_w;
             if (!g_strokeMode || y == t || y == b - 1) {
-                for (int x = x0; x < x1; x++) row[x] = color;
+                fbFillSpan(row, x0, x1, color);
             } else {
                 if (l >= x0 && l < x1) row[l] = color;
                 if (r - 1 >= x0 && r - 1 < x1) row[r - 1] = color;
@@ -4120,7 +4145,7 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRect(int l, int t, int r, int b, uint
     for (int y = t; y < b; y++) for (int x = l; x < r; x++) {
         int isBorder = (x == l || x == r-1 || y == t || y == b-1);
         if (g_strokeMode && !isBorder) continue;
-        int px, py; cvs_transform((float)x + 0.5f, (float)y + 0.5f, &px, &py);
+        int px, py; cvstPoint(&xf, (float)x + 0.5f, (float)y + 0.5f, &px, &py);
         if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px] = color;
     }
 }
@@ -4165,13 +4190,14 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawCircle(int cx, int cy, int r, uint32_
 }
 ANDROIDRT_EXPORT void androidrt_canvas_drawOval(int l, int t, int r, int b, uint32_t color) {
     float cx=(l+r)*0.5f, cy=(t+b)*0.5f, rx=(r-l)*0.5f, ry=(b-t)*0.5f;
+    CvXf xf = cvsGetXf();
     if (rx<=0 || ry<=0) return;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float dx=(x-cx)/rx, dy=(y-cy)/ry;
         float d = dx*dx+dy*dy;
         int in = g_strokeMode ? (d <= 1.0f && d >= 0.75f) : (d <= 1.0f);
         if (in) {
-            int px,py; cvs_transform((float)x+0.5f,(float)y+0.5f,&px,&py);
+            int px,py; cvstPoint(&xf,(float)x+0.5f,(float)y+0.5f,&px,&py);
             if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=color;
         }
     }
@@ -4183,6 +4209,7 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRoundRect(int l, int t, int r, int b,
     if (rx < 0) rx = 0;
     if (ry < 0) ry = 0;
     int prevStroke = g_strokeMode;
+    CvXf xf = cvsGetXf();
     g_strokeMode = stroke ? 1 : 0;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float pxv = x + 0.5f, pyv = y + 0.5f;
@@ -4220,7 +4247,7 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawRoundRect(int l, int t, int r, int b,
             if (inner) draw = 0;
         }
         if (draw) {
-            int spx, spy; cvs_transform((float)x+0.5f, (float)y+0.5f, &spx, &spy);
+            int spx, spy; cvstPoint(&xf, (float)x+0.5f, (float)y+0.5f, &spx, &spy);
             if (spx>=0 && spy>=0 && spx<g_fb_w && spy<g_fb_h && cvs_inclip(spx,spy)) g_fb[spy*g_fb_w+spx] = color;
         }
     }
@@ -4274,7 +4301,8 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawPath(uint32_t color, int stroke) {
     int n = path_flatten(ps, xs, ys, 256);
     if (n < 2) return;
     int sx[256], sy[256];
-    for (int i = 0; i < n; i++) cvs_transform(xs[i]+0.5f, ys[i]+0.5f, &sx[i], &sy[i]);
+    CvXf pxf = cvsGetXf();
+    for (int i = 0; i < n; i++) cvstPoint(&pxf, xs[i]+0.5f, ys[i]+0.5f, &sx[i], &sy[i]);
     if (stroke) {
         for (int i = 0; i + 1 < n; i++) {
             int x1=sx[i], y1=sy[i], x2=sx[i+1], y2=sy[i+1];
@@ -4310,23 +4338,45 @@ ANDROIDRT_EXPORT void androidrt_canvas_drawPath(uint32_t color, int stroke) {
                     int x1 = (int)floorf(xint[k+1]);
                     if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
                     if (x1 >= g_cvs.clipR) x1 = g_cvs.clipR-1;
-                    for (int x=x0; x<=x1; x++) if (x>=0 && x<g_fb_w && cvs_inclip(x,scan)) g_fb[scan*g_fb_w+x] = color;
+                    if (x0 < 0) x0 = 0;
+                    if (x1 >= g_fb_w) x1 = g_fb_w - 1;
+                    if (scan < 0 || scan >= g_fb_h) continue;
+                    fbFillSpan(g_fb + (size_t)scan * g_fb_w, x0, x1 + 1, color);
                 }
             }
         } else {
+            /* Nonzero winding by scanline crossings, like the even-odd path:
+             * the old per-pixel edge test cost one edge loop for every pixel
+             * of a filled path, which is what made large vector paths slow. */
             for (int scan=minY; scan<=maxY; scan++) {
-                for (int x=g_cvs.clipL; x<g_cvs.clipR; x++) {
-                    if (x<0 || x>=g_fb_w) continue;
-                    int wn = 0;
-                    for (int i=0;i+1<n;i++) {
-                        int y1=sy[i], y2=sy[i+1];
-                        if ((y1 > scan) != (y2 > scan)) {
-                            float xi = sx[i] + (float)(scan - y1) * (float)(sx[i+1]-sx[i]) / (float)(y2-y1);
-                            if (y2 > scan) { if (x < xi) wn++; }
-                            else { if (x < xi) wn--; }
-                        }
+                float xint[64]; int dir[64]; int nxi=0;
+                int wind = 0;
+                if (scan < 0 || scan >= g_fb_h) continue;
+                for (int i=0;i+1<n && nxi<64;i++) {
+                    int y1=sy[i], y2=sy[i+1];
+                    if ((y1 > scan) != (y2 > scan)) {
+                        xint[nxi] = sx[i] + (float)(scan - y1) * (float)(sx[i+1]-sx[i]) / (float)(y2-y1);
+                        dir[nxi] = y2 > y1 ? 1 : -1;
+                        nxi++;
                     }
-                    if (wn != 0 && cvs_inclip(x,scan)) g_fb[scan*g_fb_w+x] = color;
+                }
+                for (int a=1;a<nxi;a++) {
+                    float xv = xint[a]; int dv = dir[a]; int b;
+                    for (b=a-1;b>=0 && xint[b]>xv;b--) { xint[b+1]=xint[b]; dir[b+1]=dir[b]; }
+                    xint[b+1]=xv; dir[b+1]=dv;
+                }
+                for (int k=0;k+1<nxi;k++) {
+                    wind += dir[k];
+                    if (!wind) continue;
+                    {
+                        int x0 = (int)ceilf(xint[k]);
+                        int x1 = (int)ceilf(xint[k+1]);
+                        if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
+                        if (x1 > g_cvs.clipR) x1 = g_cvs.clipR;
+                        if (x0 < 0) x0 = 0;
+                        if (x1 > g_fb_w) x1 = g_fb_w;
+                        if (x1 > x0) fbFillSpan(g_fb + (size_t)scan * g_fb_w, x0, x1, color);
+                    }
                 }
             }
         }
@@ -4646,22 +4696,23 @@ IMPL(canvas_drawRenderNode) {
                 n ? n->l : 0, n ? n->t : 0, n ? n->tx : 0, n ? n->ty : 0,
                 g_cvs.tx, g_cvs.ty, g_cvs.clipL, g_cvs.clipT, g_cvs.clipR, g_cvs.clipB);
     if (!n || !n->px || n->w < 1 || n->h < 1) return;
+    CvXf xf = cvsGetXf();
+    int nAlpha = (int)(n->alpha * 255.0f + 0.5f);
+    if (nAlpha <= 0) return;
     for (y = 0; y < n->h; y++) {
+        const uint32_t *srow = n->px + (size_t)y * n->w;
+        float fy = (n->hasPos ? (float)n->t : 0.0f) + n->ty + n->pivotY + ((float)y - n->pivotY) * n->sy;
         for (x = 0; x < n->w; x++) {
-            uint32_t s = n->px[(size_t)y * n->w + x];
+            uint32_t s = srow[x];
             int sa, dx, dy, px, py;
-            float fx, fy, rx, ry, ca, sn;
+            float fx;
             if ((s >> 24) == 0) continue;
             fx = (n->hasPos ? (float)n->l : 0.0f) + n->tx + n->pivotX + ((float)x - n->pivotX) * n->sx;
-            fy = (n->hasPos ? (float)n->t : 0.0f) + n->ty + n->pivotY + ((float)y - n->pivotY) * n->sy;
-            rx = fx * g_cvs.sx; ry = fy * g_cvs.sy;
-            ca = cosf(g_cvs.rot * 0.0174532925f); sn = sinf(g_cvs.rot * 0.0174532925f);
-            px = (int)(rx * ca - ry * sn + g_cvs.tx);
-            py = (int)(rx * sn + ry * ca + g_cvs.ty);
+            cvstPoint(&xf, fx, fy, &px, &py);
             if (px < g_cvs.clipL || py < g_cvs.clipT || px >= g_cvs.clipR || py >= g_cvs.clipB) continue;
             if (px < 0 || py < 0 || px >= g_fb_w || py >= g_fb_h) continue;
             dx = px; dy = py;
-            sa = (int)((((s >> 24) & 0xff) * (int)(n->alpha * 255.0f + 0.5f)) / 255);
+            sa = (int)((((s >> 24) & 0xff) * nAlpha) / 255);
             if (sa <= 0) continue;
             if (sa >= 255) {
                 g_fb[(size_t)dy * g_fb_w + dx] = s;
@@ -4684,18 +4735,45 @@ IMPL(canvas_drawColor) {
     cvsTraceOp("drawColor", 0, 0, 0, 0, (uint32_t)color);
     BmpState *tb = cvsTargetBmp(c);
     if (tb) { for (int i = 0; i < tb->w * tb->h; i++) tb->px[i] = (uint32_t)color; return; }
+    if (cvsGetXf().identity) {
+        int x0 = g_cvs.clipL, y0 = g_cvs.clipT, x1 = g_cvs.clipR, y1 = g_cvs.clipB;
+        if (!fbClipRect(&x0, &y0, &x1, &y1)) return;
+        for (int y = y0; y < y1; y++) fbFillSpan(g_fb + (size_t)y * g_fb_w, x0, x1, (uint32_t)color);
+        return;
+    }
     for (int y=g_cvs.clipT;y<g_cvs.clipB;y++) for (int x=g_cvs.clipL;x<g_cvs.clipR;x++) g_fb[y*g_fb_w+x]=(uint32_t)color;
 }
 /* One rectangle filled with a paint: the body every drawRect overload shares. */
-static void cvsFillRectPaint(int l, int t, int r, int b, ApakJObject *paint) {
-    uint32_t color = (uint32_t)paint_color(paint);
-    int stroke = g_strokeMode || paint_stroke(paint);
+static void cvsFillRectColor(int l, int t, int r, int b, uint32_t color, int stroke) {
+    CvXf xf = cvsGetXf();
+    if (xf.identity) {
+        int x0 = l, y0 = t, x1 = r, y1 = b;
+        if (!fbClipRect(&x0, &y0, &x1, &y1)) return;
+        if (!stroke) {
+            for (int y = y0; y < y1; y++) fbFillSpan(g_fb + (size_t)y * g_fb_w, x0, x1, color);
+            return;
+        }
+        for (int y = y0; y < y1; y++) {
+            uint32_t *row = g_fb + (size_t)y * g_fb_w;
+            if (y == t || y == b - 1) fbFillSpan(row, x0, x1, color);
+            else {
+                if (l >= x0 && l < x1) row[l] = color;
+                if (r - 1 >= x0 && r - 1 < x1) row[r - 1] = color;
+            }
+        }
+        return;
+    }
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         int isBorder = (x==l || x==r-1 || y==t || y==b-1);
         if (stroke && !isBorder) continue;
-        int px,py; cvs_transform((float)x+0.5f,(float)y+0.5f,&px,&py);
+        int px,py; cvstPoint(&xf, (float)x+0.5f,(float)y+0.5f,&px,&py);
         if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=color;
     }
+}
+static void cvsFillRectPaint(int l, int t, int r, int b, ApakJObject *paint) {
+    uint32_t color = (uint32_t)paint_color(paint);
+    int stroke = g_strokeMode || paint_stroke(paint);
+    cvsFillRectColor(l, t, r, b, color, stroke);
 }
 /* The edges of a Rect or a RectF the app built: `canvas.drawRect(rect, paint)`
  * is how a custom View paints its face, and the rect is the app's own object. */
@@ -4719,7 +4797,7 @@ IMPL(canvas_drawRectFloats) {
     cvsTraceOp("drawRect", l, t, r, b, (uint32_t)paint_color((ApakJObject*)c->args[4].l));
     cvsFillRectPaint(l, t, r, b, (ApakJObject*)c->args[4].l);
 }
-IMPL(canvas_drawRectFloatsColor) { int l=(int)c->args[0].f, t=(int)c->args[1].f, r=(int)c->args[2].f, b=(int)c->args[3].f; uint32_t color=(uint32_t)c->args[4].i; int stroke = g_strokeMode; for (int y=t; y<b; y++) for (int x=l; x<r; x++) { int isBorder = (x==l || x==r-1 || y==t || y==b-1); if (stroke && !isBorder) continue; int px,py; cvs_transform((float)x+0.5f,(float)y+0.5f,&px,&py); if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=color; } }
+IMPL(canvas_drawRectFloatsColor) { int l=(int)c->args[0].f, t=(int)c->args[1].f, r=(int)c->args[2].f, b=(int)c->args[3].f; uint32_t color=(uint32_t)c->args[4].i; cvsFillRectColor(l, t, r, b, color, g_strokeMode); }
 IMPL(canvas_drawRectRect) {
     int l, t, r, b;
     if (cvsRectEdges((ApakJObject *)c->args[0].l, &l, &t, &r, &b)) {
@@ -5086,7 +5164,8 @@ IMPL(canvas_drawLine) {
     }
 }
 IMPL(canvas_drawCircle) {
-    int tcx, tcy; cvs_transform(c->args[0].f, c->args[1].f, &tcx, &tcy);
+    CvXf xf = cvsGetXf();
+    int tcx, tcy; cvstPoint(&xf, c->args[0].f, c->args[1].f, &tcx, &tcy);
     float cx = (float)tcx, cy = (float)tcy, r = c->args[2].f;
     ApakJObject *paint = (ApakJObject*)c->args[3].l;
     uint32_t col = (uint32_t)paint_color(paint);
@@ -5107,13 +5186,14 @@ IMPL(canvas_drawOvalFloats) {
     uint32_t col = (uint32_t)paint_color(paint);
     int stroke = g_strokeMode || paint_stroke(paint);
     float cx=(l+r)*0.5f, cy=(t+b)*0.5f, rx=(r-l)*0.5f, ry=(b-t)*0.5f;
+    CvXf xf = cvsGetXf();
     if (rx<=0 || ry<=0) return;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float dx=(x-cx)/rx, dy=(y-cy)/ry;
         float d = dx*dx+dy*dy;
         int in = stroke ? (d <= 1.0f && d >= 0.75f) : (d <= 1.0f);
         if (in) {
-            int px,py; cvs_transform((float)x+0.5f,(float)y+0.5f,&px,&py);
+            int px,py; cvstPoint(&xf,(float)x+0.5f,(float)y+0.5f,&px,&py);
             if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px]=col;
         }
     }
@@ -5130,6 +5210,7 @@ IMPL(canvas_drawRoundRectFloats) {
     if (ry > (b-t)/2.0f) ry = (b-t)/2.0f;
     if (rx < 0) rx = 0;
     if (ry < 0) ry = 0;
+    CvXf xf = cvsGetXf();
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
         float px = x + 0.5f, py = y + 0.5f;
         /* inside outer? */
@@ -5166,7 +5247,7 @@ IMPL(canvas_drawRoundRectFloats) {
             if (inner) draw = 0;
         }
         if (draw) {
-            int spx, spy; cvs_transform((float)x+0.5f, (float)y+0.5f, &spx, &spy);
+            int spx, spy; cvstPoint(&xf, (float)x+0.5f, (float)y+0.5f, &spx, &spy);
             if (spx>=0 && spy>=0 && spx<g_fb_w && spy<g_fb_h && cvs_inclip(spx,spy)) g_fb[spy*g_fb_w+spx] = col;
         }
     }
@@ -5198,6 +5279,7 @@ IMPL(canvas_drawArcFloats) {
     int stroke = g_strokeMode || paint_stroke(paint);
     float cx=(l+r)*0.5f, cy=(t+b)*0.5f, rx=(r-l)*0.5f, ry=(b-t)*0.5f;
     float endAng = start + sweep;
+    CvXf xf = cvsGetXf();
     cvsTraceOp("drawArc", l, t, r, b, col);
     if (rx<=0 || ry<=0) return;
     for (int y=t; y<b; y++) for (int x=l; x<r; x++) {
@@ -5220,7 +5302,7 @@ IMPL(canvas_drawArcFloats) {
             while (ang <= start - 360.0f) ang += 360.0f;
             if (!(ang <= start && ang >= endAng)) continue;
         }
-        int px, py; cvs_transform((float)x+0.5f, (float)y+0.5f, &px, &py);
+        int px, py; cvstPoint(&xf, (float)x+0.5f, (float)y+0.5f, &px, &py);
         if (px>=0 && py>=0 && px<g_fb_w && py<g_fb_h && cvs_inclip(px,py)) g_fb[py*g_fb_w+px] = col;
     }
 }
@@ -5401,7 +5483,8 @@ IMPL(canvas_drawPath) {
     if (n < 2) return;
     /* transform to screen */
     int sx[256], sy[256];
-    for (int i = 0; i < n; i++) cvs_transform(xs[i]+0.5f, ys[i]+0.5f, &sx[i], &sy[i]);
+    CvXf pxf = cvsGetXf();
+    for (int i = 0; i < n; i++) cvstPoint(&pxf, xs[i]+0.5f, ys[i]+0.5f, &sx[i], &sy[i]);
     if (stroke) {
         for (int i = 0; i + 1 < n; i++) {
             /* Bresenham line between (sx[i],sy[i]) and (sx[i+1],sy[i+1]) */
@@ -5423,9 +5506,10 @@ IMPL(canvas_drawPath) {
         if (minY < g_cvs.clipT) minY = g_cvs.clipT;
         if (maxY >= g_cvs.clipB) maxY = g_cvs.clipB-1;
         if (ft == 1) {
-            /* EVEN_ODD */
+            /* EVEN_ODD: scanline crossings, filled span by span */
             for (int scan=minY; scan<=maxY; scan++) {
                 float xsint[64]; int nxi=0;
+                if (scan < 0 || scan >= g_fb_h) continue;
                 for (int i=0;i+1<n && nxi<62;i++) {
                     int y1=sy[i], y2=sy[i+1];
                     if ((y1 > scan) != (y2 > scan)) {
@@ -5439,24 +5523,42 @@ IMPL(canvas_drawPath) {
                     int x1 = (int)floorf(xsint[k+1]);
                     if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
                     if (x1 >= g_cvs.clipR) x1 = g_cvs.clipR-1;
-                    for (int x=x0; x<=x1; x++) if (x>=0 && x<g_fb_w && cvs_inclip(x,scan)) g_fb[scan*g_fb_w+x] = color;
+                    if (x0 < 0) x0 = 0;
+                    if (x1 >= g_fb_w) x1 = g_fb_w - 1;
+                    if (x1 >= x0) fbFillSpan(g_fb + (size_t)scan * g_fb_w, x0, x1 + 1, color);
                 }
             }
         } else {
-            /* WINDING (non-zero) */
+            /* WINDING (non-zero): scanline crossings, filled span by span */
             for (int scan=minY; scan<=maxY; scan++) {
-                for (int x=g_cvs.clipL; x<g_cvs.clipR; x++) {
-                    if (x<0 || x>=g_fb_w) continue;
-                    int wn = 0;
-                    for (int i=0;i+1<n;i++) {
-                        int y1=sy[i], y2=sy[i+1];
-                        if ((y1 > scan) != (y2 > scan)) {
-                            float xi = sx[i] + (float)(scan - y1) * (float)(sx[i+1]-sx[i]) / (float)(y2-y1);
-                            if (y2 > scan) { if (x < xi) wn++; }
-                            else { if (x < xi) wn--; }
-                        }
+                float xint[64]; int dir[64]; int nxi=0;
+                int wind = 0;
+                if (scan < 0 || scan >= g_fb_h) continue;
+                for (int i=0;i+1<n && nxi<64;i++) {
+                    int y1=sy[i], y2=sy[i+1];
+                    if ((y1 > scan) != (y2 > scan)) {
+                        xint[nxi] = sx[i] + (float)(scan - y1) * (float)(sx[i+1]-sx[i]) / (float)(y2-y1);
+                        dir[nxi] = y2 > y1 ? 1 : -1;
+                        nxi++;
                     }
-                    if (wn != 0 && cvs_inclip(x,scan)) g_fb[scan*g_fb_w+x] = color;
+                }
+                for (int a=1;a<nxi;a++) {
+                    float xv = xint[a]; int dv = dir[a]; int b;
+                    for (b=a-1;b>=0 && xint[b]>xv;b--) { xint[b+1]=xint[b]; dir[b+1]=dir[b]; }
+                    xint[b+1]=xv; dir[b+1]=dv;
+                }
+                for (int k=0;k+1<nxi;k++) {
+                    wind += dir[k];
+                    if (!wind) continue;
+                    {
+                        int x0 = (int)ceilf(xint[k]);
+                        int x1 = (int)ceilf(xint[k+1]);
+                        if (x0 < g_cvs.clipL) x0 = g_cvs.clipL;
+                        if (x1 > g_cvs.clipR) x1 = g_cvs.clipR;
+                        if (x0 < 0) x0 = 0;
+                        if (x1 > g_fb_w) x1 = g_fb_w;
+                        if (x1 > x0) fbFillSpan(g_fb + (size_t)scan * g_fb_w, x0, x1, color);
+                    }
                 }
             }
         }
@@ -33743,6 +33845,173 @@ IMPL(chr_codePointAtCs) {
     }
     RETI(c0);
 }
+/* Unicode general category, Java's Character.getType constants. ASCII and
+ * Latin-1 are classified exactly; other planes use the runtime's own letter /
+ * digit / whitespace test and the category ranges an app's text code branches
+ * on (KISS's search normalisation asked for getType before it would start). */
+static int32_t chrType(int32_t cp) {
+    if (cp < 0 || cp > 0x10FFFF) return 0; /* UNASSIGNED */
+    if (cp < 0x80) {
+        if (cp <= 0x1F || cp == 0x7F) return 15; /* CONTROL */
+        if (cp == ' ') return 12; /* SPACE_SEPARATOR */
+        if (cp >= '0' && cp <= '9') return 9; /* DECIMAL_DIGIT_NUMBER */
+        if (cp >= 'A' && cp <= 'Z') return 1; /* UPPERCASE_LETTER */
+        if (cp >= 'a' && cp <= 'z') return 2; /* LOWERCASE_LETTER */
+        if (cp == '_') return 23; /* CONNECTOR_PUNCTUATION */
+        switch (cp) {
+        case '!': case '"': case '#': case '%': case '&': case '\'': case '*': case ',': case '.':
+        case '/': case ':': case ';': case '?': case '@': case '\\':
+            return 24; /* OTHER_PUNCTUATION */
+        case '(': case '[': case '{': return 21; /* START_PUNCTUATION */
+        case ')': case ']': case '}': return 22; /* END_PUNCTUATION */
+        case '-': return 20; /* DASH_PUNCTUATION */
+        case '$': return 26; /* CURRENCY_SYMBOL */
+        case '+': case '<': case '=': case '>': case '|': case '~': return 25; /* MATH_SYMBOL */
+        case '^': case '`': return 27; /* MODIFIER_SYMBOL */
+        default: return 28; /* OTHER_SYMBOL */
+        }
+    }
+    if (cp <= 0x9F) return 15;            /* CONTROL */
+    if (cp == 0xA0) return 12;            /* SPACE_SEPARATOR */
+    if (cp == 0xAD) return 16;            /* FORMAT */
+    if (cp >= 0xD800 && cp <= 0xDFFF) return 19; /* SURROGATE */
+    if (cp >= 0xE000 && cp <= 0xF8FF) return 18; /* PRIVATE_USE */
+    if (cp >= 0xF0000 && cp <= 0xFFFFD) return 18;
+    if (cp >= 0x100000 && cp <= 0x10FFFD) return 18;
+    if (cp >= 0xC0 && cp <= 0xD6) return 1;   /* UPPERCASE_LETTER */
+    if (cp >= 0xD8 && cp <= 0xDE) return 1;
+    if (cp >= 0xDF && cp <= 0xF6) return 2;   /* LOWERCASE_LETTER */
+    if (cp >= 0xF8 && cp <= 0xFF) return 2;
+    if (cp == 0xD7 || cp == 0xF7) return 25;  /* MATH_SYMBOL */
+    if (cp >= 0xA1 && cp <= 0xBF) {
+        if (cp == 0xB2 || cp == 0xB3 || cp == 0xB9) return 11; /* OTHER_NUMBER */
+        if (cp == 0xB4 || cp == 0xB8) return 27; /* MODIFIER_SYMBOL */
+        if (cp == 0xA6 || cp == 0xA9 || cp == 0xAE || cp == 0xAC || cp == 0xB0) return 28; /* OTHER_SYMBOL */
+        if (cp == 0xA3 || cp == 0xA5) return 26; /* CURRENCY_SYMBOL */
+        if (cp == 0xAB || cp == 0xBB) return 29; /* initial/final quote approximation */
+        if (cp == 0xAA || cp == 0xB5 || cp == 0xBA) return 2; /* LOWERCASE_LETTER */
+        return 24; /* OTHER_PUNCTUATION */
+    }
+    if (cp == 0x2028) return 13; /* LINE_SEPARATOR */
+    if (cp == 0x2029) return 14; /* PARAGRAPH_SEPARATOR */
+    if (cp >= 0x2000 && cp <= 0x200F) return 16; /* FORMAT / spaces approximation */
+    if (cp >= 0x2000 && cp <= 0x206F) return 24; /* GENERAL_PUNCTUATION */
+    if (cp >= 0x2070 && cp <= 0x209F) return 11; /* superscripts/subscripts */
+    if (cp >= 0x2100 && cp <= 0x214F) return 28; /* letterlike symbols */
+    if (cp >= 0x2190 && cp <= 0x2BFF) return 25; /* arrows/operators/misc symbols */
+    if (cp >= 0x2E80 && cp <= 0x9FFF) return 5;  /* CJK letters */
+    if (cp >= 0xAC00 && cp <= 0xD7AF) return 5;  /* Hangul syllables */
+    if (cp >= 0x4E00 && cp <= 0x9FFF) return 5;
+    if (cp >= 0x60 && cp <= 0x7F) return 28;
+    if (cp >= 0x3000 && cp <= 0x303F) return 24; /* CJK punctuation */
+    if (cp >= 0xFF00 && cp <= 0xFFEF) return 24; /* halfwidth/fullwidth forms */
+    if (cp == 0xFEFF) return 16; /* BYTE ORDER MARK */
+    if (cp >= 0x0300 && cp <= 0x036F) return 6;  /* NON_SPACING_MARK */
+    if (cp >= 0x0660 && cp <= 0x0669) return 9;  /* ARABIC-INDIC digits */
+    if (cp >= 0x06F0 && cp <= 0x06F9) return 9;  /* EXTENDED ARABIC-INDIC digits */
+    if (cp >= 0x0966 && cp <= 0x096F) return 9;  /* DEVANAGARI digits */
+    if (chrDigit((uint16_t)cp)) return 9;
+    if (chrWhite((uint16_t)cp)) return cp == ' ' ? 12 : 15;
+    if (chrLetter((uint16_t)cp)) return 5; /* OTHER_LETTER */
+    if (cp >= 0x10000) return 5; /* supplementary planes mostly letters here */
+    return 0; /* UNASSIGNED */
+}
+IMPL(chr_getTypeI) { RETI(chrType(c->args[0].i)); }
+IMPL(chr_getTypeC) { RETI(chrType((uint16_t)c->args[0].c)); }
+IMPL(chr_isValidCodePoint) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0x10FFFF); }
+IMPL(chr_isBmpCodePoint) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF); }
+IMPL(chr_isSupplementaryCodePoint) { int32_t cp = c->args[0].i; RETZ(cp >= 0x10000 && cp <= 0x10FFFF); }
+IMPL(chr_isLetterI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && chrLetter((uint16_t)cp)); }
+IMPL(chr_isDigitI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && chrDigit((uint16_t)cp)); }
+IMPL(chr_isLetterOrDigitI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && (chrLetter((uint16_t)cp) || chrDigit((uint16_t)cp))); }
+IMPL(chr_isAlphabeticI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && (cp > 0xFFFF || chrLetter((uint16_t)cp))); }
+IMPL(chr_isWhitespaceI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && chrWhite((uint16_t)cp)); }
+IMPL(chr_isSpaceCharI) { int32_t cp = c->args[0].i; RETZ(cp == ' ' || cp == 0xA0 || cp == 0x2028 || cp == 0x2029); }
+IMPL(chr_isUpperCaseI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && chrUpper((uint16_t)cp)); }
+IMPL(chr_isLowerCaseI) { int32_t cp = c->args[0].i; RETZ(cp >= 0 && cp <= 0xFFFF && chrLower((uint16_t)cp)); }
+IMPL(chr_toUpperCaseI) {
+    int32_t cp = c->args[0].i;
+    if (cp >= 0 && cp <= 0xFFFF && chrLower((uint16_t)cp)) cp -= 32;
+    RETI(cp);
+}
+IMPL(chr_toLowerCaseI) {
+    int32_t cp = c->args[0].i;
+    if (cp >= 0 && cp <= 0xFFFF && chrUpper((uint16_t)cp)) cp += 32;
+    RETI(cp);
+}
+IMPL(chr_highSurrogate) { RETI((int32_t)0xD800 + ((c->args[0].i - 0x10000) >> 10)); }
+IMPL(chr_lowSurrogate) { RETI((int32_t)0xDC00 + ((c->args[0].i - 0x10000) & 0x3FF)); }
+IMPL(chr_toCodePoint) { RETI(0x10000 + (((int32_t)c->args[0].c - 0xD800) << 10) + ((int32_t)c->args[1].c - 0xDC00)); }
+IMPL(chr_forDigit) {
+    int32_t d = c->args[0].i, r = c->args[1].i;
+    if (r < 2 || r > 36 || d < 0 || d >= r) { c->ret.c = 0; return; }
+    c->ret.c = (uint16_t)(d < 10 ? '0' + d : 'a' + (d - 10));
+}
+IMPL(chr_reverseBytes) {
+    uint16_t v = c->args[0].c;
+    c->ret.c = (uint16_t)((v >> 8) | (v << 8));
+}
+IMPL(chr_toStringI) {
+    int32_t cp = c->args[0].i;
+    uint16_t units[2];
+    int n = 1;
+    if (cp < 0 || cp > 0x10FFFF) cp = 0xFFFD;
+    if (cp >= 0x10000) {
+        int32_t v = cp - 0x10000;
+        units[0] = (uint16_t)(0xD800 + (v >> 10));
+        units[1] = (uint16_t)(0xDC00 + (v & 0x3FF));
+        n = 2;
+    } else {
+        units[0] = (uint16_t)cp;
+    }
+    RETO(strNewUnits(units, n));
+}
+IMPL(chr_toCharsInto) {
+    int32_t cp = c->args[0].i;
+    ApakJObject *arr = ARG(1);
+    int32_t off = c->args[2].i, len = 0, n = 0;
+    uint16_t *data = (uint16_t *)apak_jniArrayData(arr, &len, NULL);
+    if (!data || off < 0 || off > len) {
+        if (c->env) apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "toChars");
+        RETI(0);
+        return;
+    }
+    if (cp < 0 || cp > 0x10FFFF) { RETI(0); return; }
+    if (cp < 0x10000) {
+        if (off >= len) { RETI(0); return; }
+        data[off] = (uint16_t)cp;
+        RETI(1);
+        return;
+    }
+    if (off + 2 > len) { RETI(0); return; }
+    {
+        int32_t v = cp - 0x10000;
+        data[off] = (uint16_t)(0xD800 + (v >> 10));
+        data[off + 1] = (uint16_t)(0xDC00 + (v & 0x3FF));
+    }
+    n = 2;
+    RETI(n);
+}
+IMPL(chr_isJavaIdStartC) {
+    int32_t cp = c->args[0].c;
+    RETZ(cp == '_' || cp == '$' || (cp >= 0 && cp <= 0xFFFF && chrLetter((uint16_t)cp)) ||
+         chrType(cp) == 26 /* CURRENCY_SYMBOL */);
+}
+IMPL(chr_isJavaIdStartI) {
+    int32_t cp = c->args[0].i;
+    RETZ(cp == '_' || cp == '$' || (cp >= 0 && cp <= 0xFFFF && chrLetter((uint16_t)cp)) ||
+         chrType(cp) == 26 /* CURRENCY_SYMBOL */);
+}
+IMPL(chr_isJavaIdPartC) {
+    int32_t cp = c->args[0].c;
+    RETZ(cp == '_' || cp == '$' || (cp >= 0 && cp <= 0xFFFF && (chrLetter((uint16_t)cp) || chrDigit((uint16_t)cp))) ||
+         chrType(cp) == 26 || chrType(cp) == 23);
+}
+IMPL(chr_isJavaIdPartI) {
+    int32_t cp = c->args[0].i;
+    RETZ(cp == '_' || cp == '$' || (cp >= 0 && cp <= 0xFFFF && (chrLetter((uint16_t)cp) || chrDigit((uint16_t)cp))) ||
+         chrType(cp) == 26 || chrType(cp) == 23);
+}
 static void chr_isHighSurrogate(ApakJCall *c), chr_isLowSurrogate(ApakJCall *c), chr_isSurrogate(ApakJCall *c),
     chr_isSurrogatePair(ApakJCall *c);
 static const ApakJMethodDef kCharacter[] = {
@@ -33759,6 +34028,23 @@ static const ApakJMethodDef kCharacter[] = {
     S("codePointCount", "(Ljava/lang/CharSequence;II)I", chr_codePointCount),
     S("codePointAt", "(Ljava/lang/CharSequence;I)I", chr_codePointAtCs),
     S("getDirectionality", "(C)B", disp_zero), S("getDirectionality", "(I)B", disp_zero),
+    S("getType", "(I)I", chr_getTypeI), S("getType", "(C)I", chr_getTypeC),
+    S("isValidCodePoint", "(I)Z", chr_isValidCodePoint),
+    S("isBmpCodePoint", "(I)Z", chr_isBmpCodePoint),
+    S("isSupplementaryCodePoint", "(I)Z", chr_isSupplementaryCodePoint),
+    S("isLetter", "(I)Z", chr_isLetterI), S("isDigit", "(I)Z", chr_isDigitI),
+    S("isLetterOrDigit", "(I)Z", chr_isLetterOrDigitI), S("isAlphabetic", "(I)Z", chr_isAlphabeticI),
+    S("isWhitespace", "(I)Z", chr_isWhitespaceI), S("isSpaceChar", "(I)Z", chr_isSpaceCharI),
+    S("isUpperCase", "(I)Z", chr_isUpperCaseI), S("isLowerCase", "(I)Z", chr_isLowerCaseI),
+    S("toUpperCase", "(I)I", chr_toUpperCaseI), S("toLowerCase", "(I)I", chr_toLowerCaseI),
+    S("highSurrogate", "(I)C", chr_highSurrogate), S("lowSurrogate", "(I)C", chr_lowSurrogate),
+    S("toCodePoint", "(CC)I", chr_toCodePoint), S("forDigit", "(II)C", chr_forDigit),
+    S("reverseBytes", "(C)C", chr_reverseBytes), S("toString", "(I)Ljava/lang/String;", chr_toStringI),
+    S("toChars", "(I[CI)I", chr_toCharsInto),
+    S("isJavaIdentifierStart", "(C)Z", chr_isJavaIdStartC),
+    S("isJavaIdentifierStart", "(I)Z", chr_isJavaIdStartI),
+    S("isJavaIdentifierPart", "(C)Z", chr_isJavaIdPartC),
+    S("isJavaIdentifierPart", "(I)Z", chr_isJavaIdPartI),
     S("isHighSurrogate", "(C)Z", chr_isHighSurrogate),
     S("isLowSurrogate", "(C)Z", chr_isLowSurrogate),
     S("isSurrogate", "(C)Z", chr_isSurrogate),
@@ -34742,7 +35028,25 @@ static const ApakJFieldDef kObjectStreamFields[] = { F("name", "Ljava/lang/Strin
 static const ApakJFieldDef kAtomicRefArrayFields[] = { F("array", "[Ljava/lang/Object;"), FEND };
 static const ApakJFieldDef kFloatFields[] = { F("value", "F"), FS("TYPE", "Ljava/lang/Class;"), FEND };
 static const ApakJFieldDef kDoubleFields[] = { F("value", "D"), FS("TYPE", "Ljava/lang/Class;"), FEND };
-static const ApakJFieldDef kCharacterFields[] = { F("value", "C"), FS("TYPE", "Ljava/lang/Class;"), FEND };
+/* Character's category constants and bounds: an app compares getType's answer
+ * with these (public static final ints in Java), and reads SIZE/BYTES. */
+static const ApakJFieldDef kCharacterFields[] = {
+    F("value", "C"), FS("TYPE", "Ljava/lang/Class;"),
+    FS("UNASSIGNED", "I"), FS("UPPERCASE_LETTER", "I"), FS("LOWERCASE_LETTER", "I"),
+    FS("TITLECASE_LETTER", "I"), FS("MODIFIER_LETTER", "I"), FS("OTHER_LETTER", "I"),
+    FS("NON_SPACING_MARK", "I"), FS("ENCLOSING_MARK", "I"), FS("COMBINING_SPACING_MARK", "I"),
+    FS("DECIMAL_DIGIT_NUMBER", "I"), FS("LETTER_NUMBER", "I"), FS("OTHER_NUMBER", "I"),
+    FS("SPACE_SEPARATOR", "I"), FS("LINE_SEPARATOR", "I"), FS("PARAGRAPH_SEPARATOR", "I"),
+    FS("CONTROL", "I"), FS("FORMAT", "I"), FS("PRIVATE_USE", "I"), FS("SURROGATE", "I"),
+    FS("DASH_PUNCTUATION", "I"), FS("START_PUNCTUATION", "I"), FS("END_PUNCTUATION", "I"),
+    FS("CONNECTOR_PUNCTUATION", "I"), FS("OTHER_PUNCTUATION", "I"), FS("MATH_SYMBOL", "I"),
+    FS("CURRENCY_SYMBOL", "I"), FS("MODIFIER_SYMBOL", "I"), FS("OTHER_SYMBOL", "I"),
+    FS("INITIAL_QUOTE_PUNCTUATION", "I"), FS("FINAL_QUOTE_PUNCTUATION", "I"),
+    FS("MIN_RADIX", "I"), FS("MAX_RADIX", "I"),
+    FS("MIN_CODE_POINT", "I"), FS("MAX_CODE_POINT", "I"),
+    FS("MIN_VALUE", "C"), FS("MAX_VALUE", "C"),
+    FS("SIZE", "I"), FS("BYTES", "I"), FEND
+};
 /* Byte and Short were not in the class table at all, so Field.get of a byte
  * or short field had nothing to box into. valueOf/byteValue/shortValue are
  * what reflection and the app's own byte parsing call. */
@@ -56614,6 +56918,36 @@ static void defineMath(void) {
     v.i = (int32_t)0x80000000;
     apak_jniStaticSet("java/lang/Integer", "MIN_VALUE", v);
 }
+/* Character's category constants and bounds, read by text code with sget. */
+static void defineCharacterConstants(void) {
+    static const struct { const char *name; int v; } cats[] = {
+        { "UNASSIGNED", 0 }, { "UPPERCASE_LETTER", 1 }, { "LOWERCASE_LETTER", 2 },
+        { "TITLECASE_LETTER", 3 }, { "MODIFIER_LETTER", 4 }, { "OTHER_LETTER", 5 },
+        { "NON_SPACING_MARK", 6 }, { "ENCLOSING_MARK", 7 }, { "COMBINING_SPACING_MARK", 8 },
+        { "DECIMAL_DIGIT_NUMBER", 9 }, { "LETTER_NUMBER", 10 }, { "OTHER_NUMBER", 11 },
+        { "SPACE_SEPARATOR", 12 }, { "LINE_SEPARATOR", 13 }, { "PARAGRAPH_SEPARATOR", 14 },
+        { "CONTROL", 15 }, { "FORMAT", 16 }, { "PRIVATE_USE", 18 }, { "SURROGATE", 19 },
+        { "DASH_PUNCTUATION", 20 }, { "START_PUNCTUATION", 21 }, { "END_PUNCTUATION", 22 },
+        { "CONNECTOR_PUNCTUATION", 23 }, { "OTHER_PUNCTUATION", 24 }, { "MATH_SYMBOL", 25 },
+        { "CURRENCY_SYMBOL", 26 }, { "MODIFIER_SYMBOL", 27 }, { "OTHER_SYMBOL", 28 },
+        { "INITIAL_QUOTE_PUNCTUATION", 29 }, { "FINAL_QUOTE_PUNCTUATION", 30 },
+    };
+    ApakJValue v;
+    size_t i;
+    for (i = 0; i < sizeof cats / sizeof cats[0]; i++)
+        staticInt("java/lang/Character", cats[i].name, cats[i].v);
+    staticInt("java/lang/Character", "MIN_RADIX", 2);
+    staticInt("java/lang/Character", "MAX_RADIX", 36);
+    staticInt("java/lang/Character", "MIN_CODE_POINT", 0);
+    staticInt("java/lang/Character", "MAX_CODE_POINT", 0x10FFFF);
+    staticInt("java/lang/Character", "SIZE", 16);
+    staticInt("java/lang/Character", "BYTES", 2);
+    memset(&v, 0, sizeof v);
+    v.c = 0;
+    apak_jniStaticSet("java/lang/Character", "MIN_VALUE", v);
+    v.c = 0xFFFF;
+    apak_jniStaticSet("java/lang/Character", "MAX_VALUE", v);
+}
 /* System.out and System.err are the two PrintStreams app code writes to; the
  * err one carries a payload that the log tag reads. */
 static void defineStandardCharsets(void) {
@@ -66053,6 +66387,7 @@ void apak_jniDefineBase(void) {
     defineTypedValue();
     defineServices();
     defineMath();
+    defineCharacterConstants();
     defineBooleanConstants();
     defineFileConstants();
     defineByteOrderConstants();

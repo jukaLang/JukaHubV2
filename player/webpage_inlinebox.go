@@ -31,6 +31,7 @@ package main
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -52,6 +53,10 @@ type webInlineChip struct {
 	// opacity is the group fade the box's fill and border paint at, so a chip
 	// inside a translucent group is translucent over what is behind it.
 	opacity float64
+	// bgLayers are the element's background-image layers (sprite icons, the
+	// Wikipedia wordmark); they paint inside the chip's box, below its text.
+	bgLayers [webMaxBackgroundLayers]webBackgroundLayerStyle
+	bgCount  int
 }
 
 // hasBorder reports a chip with at least one visible border edge.
@@ -92,7 +97,7 @@ func webInlineBorderSide(st *webStyle, side int) float64 {
 // webInlineOwnChip reports an inline element that paints a surface of its own:
 // a background, or a border.
 func webInlineOwnChip(st *webStyle) bool {
-	if st.HasBg || st.HasGradient {
+	if st.HasBg || st.HasGradient || st.BackgroundLayerCount > 0 || st.BackgroundImage != "" {
 		return true
 	}
 	for side := 0; side < 4; side++ {
@@ -217,6 +222,107 @@ func webButtonBox(st *webStyle, authorBg bool) {
 	st.InlineChip = true
 }
 
+// webShiftBackgroundPosition moves a background-position by CSS pixels on
+// each axis. Length positions (sprite sheets use `0 -747px`) shift directly;
+// keywords and percentages are left alone.
+func webShiftBackgroundPosition(pos string, dx, dy float64) string {
+	if dx == 0 && dy == 0 {
+		return pos
+	}
+	fields := strings.Fields(pos)
+	parse := func(s string) (float64, bool) {
+		s = strings.TrimSpace(strings.ToLower(s))
+		if s == "" || s == "0" {
+			return 0, true
+		}
+		s = strings.TrimSuffix(s, "px")
+		v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+		return v, err == nil
+	}
+	if len(fields) == 0 {
+		fields = []string{"0", "0"}
+	}
+	if len(fields) == 1 {
+		fields = append(fields, "0")
+	}
+	x, okX := parse(fields[0])
+	y, okY := parse(fields[1])
+	if !okX || !okY {
+		return pos
+	}
+	return strconv.FormatFloat(x+dx, 'f', -1, 64) + "px " + strconv.FormatFloat(y+dy, 'f', -1, 64) + "px"
+}
+
+// webButtonIconStyle folds a button's sprite-icon child into the button's own
+// box: the button takes the icon's content size, and the sprite layer is moved
+// into the padded content area. The returned label is blank so no hidden
+// label text shows over the icon.
+func webButtonIconStyle(st *webStyle, icon *webStyle) bool {
+	if st == nil || icon == nil || st.Width > 0 || st.WidthPct > 0 {
+		return false
+	}
+	iconW, iconH := icon.Width, icon.Height
+	if iconW <= 0 {
+		iconW = icon.MinWidth
+	}
+	if iconH <= 0 {
+		iconH = icon.MinHeight
+	}
+	if iconW <= 0 || iconH <= 0 {
+		return false
+	}
+	borderL := webInlineBorderSide(st, 0)
+	borderR := webInlineBorderSide(st, 1)
+	borderT := webInlineBorderSide(st, 2)
+	borderB := webInlineBorderSide(st, 3)
+	outerW := iconW + st.PadLeft + st.PadRight + borderL + borderR
+	outerH := iconH + st.PadTop + st.PadBot + borderT + borderB
+	if st.MinHeight > outerH {
+		outerH = st.MinHeight
+	}
+	if st.Height > outerH {
+		outerH = st.Height
+	}
+	if st.BoxSizing == 1 {
+		st.Width = outerW
+		st.Height = outerH
+	} else {
+		st.Width = iconW
+		st.Height = math.Max(iconH, st.MinHeight)
+	}
+	dx := st.PadLeft + borderL
+	dy := (outerH - iconH) / 2
+	copied := 0
+	for i := 0; i < icon.BackgroundLayerCount && i < webMaxBackgroundLayers; i++ {
+		layer := icon.BackgroundLayers[i]
+		if layer.Image == "" {
+			continue
+		}
+		if st.BackgroundLayerCount >= webMaxBackgroundLayers {
+			break
+		}
+		layer.Position = webShiftBackgroundPosition(layer.Position, dx, dy)
+		st.BackgroundLayers[st.BackgroundLayerCount] = layer
+		st.BackgroundLayerCount++
+		copied++
+	}
+	if copied == 0 && icon.BackgroundImage != "" && st.BackgroundLayerCount < webMaxBackgroundLayers {
+		layer := webBackgroundLayerStyle{
+			Image: icon.BackgroundImage, Size: icon.BackgroundSize,
+			Position: webShiftBackgroundPosition(icon.BackgroundPosition, dx, dy),
+			Repeat:   icon.BackgroundRepeat,
+		}
+		st.BackgroundLayers[st.BackgroundLayerCount] = layer
+		st.BackgroundLayerCount++
+		copied++
+	}
+	if copied == 0 {
+		return false
+	}
+	st.BackgroundImage = ""
+	return true
+}
+
 // webRunChip is the chip a run's inline box paints with, in layout pixels.
 // The border edges are the box's own; their colour defaults to the text's.
 func webRunChip(st *webStyle, baseSize float64, doc *webDocument) webInlineChip {
@@ -226,6 +332,21 @@ func webRunChip(st *webStyle, baseSize float64, doc *webDocument) webInlineChip 
 	}
 	px := func(css float64) int32 { return int32(math.Round(math.Max(0, css) * scale)) }
 	c := webInlineChip{radius: px(st.Radius), block: st.DisplayInlineBlock, opacity: webPaintOpacity(*st)}
+	for i := 0; i < st.BackgroundLayerCount && i < webMaxBackgroundLayers; i++ {
+		layer := st.BackgroundLayers[i]
+		if layer.Image == "" {
+			continue
+		}
+		c.bgLayers[c.bgCount] = layer
+		c.bgCount++
+	}
+	if c.bgCount == 0 && st.BackgroundImage != "" {
+		c.bgLayers[0] = webBackgroundLayerStyle{
+			Image: st.BackgroundImage, Size: st.BackgroundSize,
+			Position: st.BackgroundPosition, Repeat: st.BackgroundRepeat,
+		}
+		c.bgCount = 1
+	}
 	for side := 0; side < 4; side++ {
 		if w := webInlineBorderSide(st, side); w > 0 {
 			c.border[side] = max(px(w), 1)
@@ -257,7 +378,10 @@ func webChipHeight(c *webInlineChip, st *webStyle, fontH int32, baseSize float64
 	if rowH > 0 {
 		total = min(total, rowH*3)
 	}
-	if extra := (total - fontH - c.padT - c.padB) / 2; extra > 0 {
+	// A declared height smaller than the face's line box shrinks the chip
+	// symmetrically too, so an 8px sprite arrow or a 32px logo box keeps its
+	// CSS height instead of growing to the label's font metrics.
+	if extra := (total - fontH - c.padT - c.padB) / 2; extra != 0 {
 		c.padT += extra
 		c.padB += extra
 	}
@@ -294,11 +418,30 @@ func webInlineBoxWidth(st *webStyle, baseSize, contentW float64, haveOuter int32
 		return 0
 	}
 	w := length(st.Width, st.WidthPct)
-	if floor := length(st.MinWidth, st.MinWidthPct); floor > w {
-		w = floor
-	}
-	if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && w > cap {
-		w = cap
+	floor := length(st.MinWidth, st.MinWidthPct)
+	if w > 0 {
+		if floor > w {
+			w = floor
+		}
+		if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && w > cap {
+			w = cap
+		}
+	} else if floor > 0 {
+		// `min-width` is a floor for an auto-width box, not a declared width:
+		// a button whose content (an icon or a label) is wider than the floor
+		// keeps its content width, as a browser does.
+		floorPx := int32(math.Round(floor * scale))
+		if haveOuter <= 0 || floorPx > haveOuter {
+			if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && cap < floor {
+				floorPx = int32(math.Round(cap * scale))
+			}
+			if floorPx > 0 {
+				return floorPx, st.BoxSizing == 1
+			}
+		}
+		if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && haveOuter > int32(math.Round(cap*scale)) {
+			w = cap
+		}
 	}
 	if w <= 0 && haveOuter > 0 {
 		if cap := length(st.MaxWidth, st.MaxWidthPct); cap > 0 && haveOuter > int32(math.Round(cap*scale)) {
@@ -499,6 +642,35 @@ func webSizeInlineBox(line []webRunPos, box webSizedInline, x, lead int32, text 
 	return text, wordW, shift, slack
 }
 
+// webPaintChipBackgrounds paints an inline box's background-image layers
+// inside its chip rectangle: the same size, position, repeat and sprite-crop
+// geometry a block's background uses. Render thread.
+func webPaintChipBackgrounds(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, box sdl.Rect, c *webInlineChip) {
+	if r == nil || c == nil || box.W <= 0 || box.H <= 0 {
+		return
+	}
+	scale := 1.0
+	if layout != nil && layout.BaseSize > 0 {
+		scale = layout.BaseSize / 16
+	}
+	for li := c.bgCount - 1; li >= 0; li-- {
+		layer := c.bgLayers[li]
+		if layer.Image == "" {
+			continue
+		}
+		layerRect, fit := webBackgroundLayerGeometry(box, layer, doc, scale)
+		tiles := webBackgroundTiles(box, layerRect, layer.Repeat)
+		for _, tile := range tiles {
+			cx0, cy0, cx1, cy1 := webBackgroundTileCrop(tile, layerRect)
+			drawWebImage(r, config, doc, webImagePos{
+				Key: layer.Image, Rect: tile, ObjectFit: fit,
+				ObjectPosition: layer.Position, Opacity: c.opacity,
+				CropX0: cx0, CropY0: cy0, CropX1: cx1, CropY1: cy1,
+			}, tile.X, tile.Y)
+		}
+	}
+}
+
 // --- Paint ---------------------------------------------------------------------
 
 // webPaintChipSpan paints the chip of the inline box fragment that starts at
@@ -507,7 +679,7 @@ func webSizeInlineBox(line []webRunPos, box webSizedInline, x, lead int32, text 
 // line broke has no side border at the break, as with box-decoration-break:
 // slice, and a middle piece square corners. It returns the index of the last
 // stretch it covered. Render thread.
-func webPaintChipSpan(r *sdl.Renderer, runs []webPaintRun, i int, x0, y int32) int {
+func webPaintChipSpan(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, runs []webPaintRun, i int, x0, y int32) int {
 	first := &runs[i].run
 	c := first.Chip
 	last, h := i, runs[i].h
@@ -540,6 +712,9 @@ func webPaintChipSpan(r *sdl.Renderer, runs []webPaintRun, i int, x0, y int32) i
 	}
 	if first.HasBg {
 		webPaintFill(r, left, top, w, boxH, radius, webAlphaColor(first.Bg, c.opacity))
+	}
+	if c.bgCount > 0 {
+		webPaintChipBackgrounds(r, config, doc, layout, sdl.Rect{X: left, Y: top, W: w, H: boxH}, c)
 	}
 	if !c.hasBorder() {
 		return last

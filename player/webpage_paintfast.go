@@ -101,7 +101,10 @@ func webBuildPaintRuns(runs []webRunPos) []webPaintRun {
 		}
 	}
 	for _, run := range runs {
-		if run.Invisible || run.Image != nil || run.Lifted {
+		if run.Image != nil || run.Lifted {
+			continue
+		}
+		if run.Invisible && (run.Chip == nil || run.Chip.bgCount == 0) {
 			continue
 		}
 		w, h := int32(0), int32(0)
@@ -196,14 +199,14 @@ func webPaintJoinGap(prev *webPaintRun, run *webRunPos, spaceW int32) (int32, bo
 // chip across neighbouring stretches with the same colour), then each stretch
 // with its shadow, fake weight and decorations. x0/y are the page's left edge
 // and the row's top on screen; rect and offset place clips. Render thread.
-func drawWebPaintRow(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, y int32, rect sdl.Rect, offset int32) {
-	drawWebPaintRowAt(r, config, runs, x0, y, rect, rect.X, rect.Y-offset)
+func drawWebPaintRow(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, runs []webPaintRun, x0, y int32, rect sdl.Rect, offset int32) {
+	drawWebPaintRowAt(r, config, doc, layout, runs, x0, y, rect, rect.X, rect.Y-offset)
 }
 
 // drawWebPaintRowAt is drawWebPaintRow with the screen origin of the runs'
 // clips given directly: a layer's runs are clipped in its own coordinates
 // (webpage_layers.go). rect still bounds every clip.
-func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, y int32, rect sdl.Rect, clipX, clipY int32) {
+func drawWebPaintRowAt(r *sdl.Renderer, config *Config, doc *webDocument, layout *webLayout, runs []webPaintRun, x0, y int32, rect sdl.Rect, clipX, clipY int32) {
 	for i := 0; i < len(runs); i++ {
 		pr := &runs[i]
 		run := &pr.run
@@ -223,7 +226,7 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 		if run.Chip != nil {
 			// An inline box: its padding, border and radius
 			// (webpage_inlinebox.go).
-			i = webPaintChipSpan(r, runs, i, x0, y)
+			i = webPaintChipSpan(r, config, doc, layout, runs, i, x0, y)
 			continue
 		}
 		startX := x0 + run.X - 2
@@ -253,6 +256,9 @@ func drawWebPaintRowAt(r *sdl.Renderer, config *Config, runs []webPaintRun, x0, 
 	for i := range runs {
 		pr := &runs[i]
 		run := &pr.run
+		if run.Invisible {
+			continue
+		}
 		x, textY := x0+run.X, y+run.VerticalOffset
 		restore := webClipPaint(r, rect, run.Clip, run.HasClip, clipX, clipY)
 		if run.BoxW > 0 && run.BoxH > 0 && run.Font != nil {
