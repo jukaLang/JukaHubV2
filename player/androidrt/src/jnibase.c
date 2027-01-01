@@ -14541,6 +14541,23 @@ IMPL(cfg_init) { fillConfiguration(c->self); }
 IMPL(dm_init) { (void)c; }
 IMPL(dm_setToDefaults) { fillMetrics(c->self); }
 IMPL(wm_display) { RETO(keep(&g_display, "android/view/Display")); }
+/* WindowMetrics: WindowManager.getCurrentWindowMetrics() answers the window's
+ * bounds on Android 11+. Compose takes the window size from it on start; with
+ * the method missing the composition threw a NullPointerException and the app
+ * drew an empty white window. */
+IMPL(wm_metrics) { (void)c; RETO(apak_jniNewInstance("android/view/WindowMetrics")); }
+IMPL(wm_metrics_bounds) {
+    ApakJObject *r = apak_jniNewInstance("android/graphics/Rect");
+    (void)c;
+    if (r) {
+        setInt(r, "left", 0);
+        setInt(r, "top", 0);
+        setInt(r, "right", cfg()->panelW);
+        setInt(r, "bottom", cfg()->panelH);
+    }
+    RETO(r);
+}
+IMPL(wm_metrics_density) { (void)c; RETF((float)apak_deviceDensity() / 160.0f); }
 IMPL(disp_width) { RETI(cfg()->panelW); }
 IMPL(disp_height) { RETI(cfg()->panelH); }
 IMPL(disp_zero) { RETI(0); }
@@ -37897,8 +37914,14 @@ static const ApakJFieldDef kMetricsFields[] = {
     F("widthPixels", "I"), F("heightPixels", "I"), F("densityDpi", "I"), F("density", "F"),
     F("scaledDensity", "F"), F("xdpi", "F"), F("ydpi", "F"), FEND,
 };
+static const ApakJMethodDef kWindowMetrics[] = {
+    M("getBounds", "()Landroid/graphics/Rect;", wm_metrics_bounds),
+    M("getDensity", "()F", wm_metrics_density), END,
+};
 static const ApakJMethodDef kWindowManager[] = {
     M("getDefaultDisplay", "()Landroid/view/Display;", wm_display),
+    M("getCurrentWindowMetrics", "()Landroid/view/WindowMetrics;", wm_metrics),
+    M("getMaximumWindowMetrics", "()Landroid/view/WindowMetrics;", wm_metrics),
     M("addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop),
     M("removeView", "(Landroid/view/View;)V", obj_noop),
     M("updateViewLayout", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V", obj_noop), END,
@@ -56929,6 +56952,7 @@ static const ApakJClassDef kBase[] = {
     { "android/content/res/Configuration", "java/lang/Object", kConfiguration, kConfigurationFields },
     { "android/util/DisplayMetrics", "java/lang/Object", kMetrics, kMetricsFields },
     { "android/view/WindowManager", "java/lang/Object", kWindowManager, NULL },
+    { "android/view/WindowMetrics", "java/lang/Object", kWindowMetrics, NULL },
     { "android/view/Display", "java/lang/Object", kDisplay, NULL },
     { "android/graphics/Point", "java/lang/Object", kPoint, kPointFields },
     { "android/graphics/Rect", "java/lang/Object", kRect, kRectFields },

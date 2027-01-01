@@ -60,6 +60,29 @@ func TestZZCNNProbe(t *testing.T) {
 		width: int32(pw),
 	}
 	doc, layout, _, _ := h.loadBigSite("zz_cnn", "cnn")
+	for g := range doc.FlexClipRow {
+		count, wrap, dir, firstTxt := 0, false, 0, ""
+		for i := range doc.Blocks {
+			b := &doc.Blocks[i]
+			if b.FlexGroup != g {
+				continue
+			}
+			count++
+			if b.FlexWrap {
+				wrap = true
+			}
+			dir = b.FlexDir
+			if firstTxt == "" {
+				for _, r := range b.Runs {
+					if t := strings.TrimSpace(r.Text); t != "" {
+						firstTxt = t
+						break
+					}
+				}
+			}
+		}
+		t.Logf("CLIPROW g=%d count=%d wrap=%v dir=%d first=%.40q", g, count, wrap, dir, firstTxt)
+	}
 	if v := os.Getenv("ZZ_ROW"); v != "" {
 		var n int
 		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {

@@ -233,6 +233,9 @@ func qsInit() {
 			// The Stopwatch app, on every host; the button shows the running
 			// clock (stopwatch.go).
 			{Label: "Stopwatch", Icon: "[W]", Action: qsLinkStopwatch, Available: true},
+			// One press saves the screen behind the panel, on every host
+			// (qs_screenshot.go).
+			{Label: "Screenshot", Icon: "[S]", Action: qsLinkScreenshot, Available: true},
 			// The handheld as a PC's game controller, on every host
 			// (ctlmode_ui.go).
 			{Label: "Controller Mode", Icon: "[G]", Action: qsLinkControllerMode, Available: true},
@@ -417,7 +420,7 @@ func qsRefreshAvailability() {
 			// since leaves the row dim instead of opening an empty page.
 			l.Available = btDevicesAvailable()
 			l.Detail = "Unavailable"
-		case qsLinkCloseAll, qsLinkPower, qsLinkLockNow:
+		case qsLinkCloseAll, qsLinkPower, qsLinkLockNow, qsLinkScreenshot:
 			l.Available = true
 		}
 	}
@@ -959,6 +962,10 @@ func qsOpenLink(l qsLink) {
 		qs.open = false
 		PlayActivateSound()
 		activateScreensaver()
+	case qsLinkScreenshot:
+		// The panel steps out of the picture and the next frame is saved
+		// (qs_screenshot.go).
+		qsScreenshotTake()
 	case qsLinkPower:
 		// The power key's Exit card: the main loop opens it, going Home
 		// first from another screen (powerkey.go powerKeyTick).

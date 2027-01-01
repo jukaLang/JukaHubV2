@@ -1325,7 +1325,8 @@ starts adjusting it); the wheel moves between the buttons, and the pencil in
 the title's corner opens Edit. **Power** opens the power card —
 Sleep, Restart and Power off on the handheld, Exit on a desktop — from any
 screen (JukaHub goes Home first). **Stopwatch** opens the Stopwatch and, while
-a stopwatch or countdown runs, shows its time.
+a stopwatch or countdown runs, shows its time. **Screenshot** closes the panel
+and saves the screen behind it, the same shot as F12.
 
 #### Edit Quick Settings
 

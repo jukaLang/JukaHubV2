@@ -1469,6 +1469,53 @@ func (l *webLayouter) scrollWrapItemWidth(blocks []webBlock) int32 {
 // font objects and SizeUTF8 path as intrinsicContainerWidth; it only chooses
 // words instead of whole runs, so a long label keeps its word intact in a
 // shrinking row.
+// webBlockHasMedia reports a block that paints a picture, video or icon.
+func webBlockHasMedia(b *webBlock) bool {
+	return b.Image || b.Video || b.Icon != nil || b.Placeholder || b.Style.BackgroundImage != ""
+}
+
+// flexRowHasMedia reports whether any item in a nowrap clipped row holds a
+// picture or video. A clipped row of plain text is a ticker or badge strip and
+// stays on one line. A clipped row of media cards (CNN's and Yahoo's story
+// carousels) is laid out wrapped into readable columns instead, because the
+// reader scrolls only down and a row that runs sideways loses its cards past
+// the page edge.
+func (l *webLayouter) flexRowHasMedia(items []webFlexItem) bool {
+	if l == nil || l.doc == nil {
+		return false
+	}
+	for _, item := range items {
+		var ids map[int]bool
+		for i := range item.blocks {
+			b := &item.blocks[i]
+			if webBlockHasMedia(b) {
+				return true
+			}
+			for _, id := range b.Boxes {
+				if ids == nil {
+					ids = make(map[int]bool, 4)
+				}
+				ids[id] = true
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		for i := range l.doc.Blocks {
+			d := &l.doc.Blocks[i]
+			if !webBlockHasMedia(d) {
+				continue
+			}
+			for _, id := range d.Boxes {
+				if ids[id] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // clipRowItemWidth measures one item of a clipped nowrap row by the text in
 // the element's whole subtree. A wrapper that is itself a flex container has
 // no runs in its own item blocks, so the flat list's nested runs decide the
@@ -4119,7 +4166,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	n := int32(len(grouped))
 	gridMode := first.GridCols > 0 || first.GridMin > 0
 	scrollWrap := !gridMode && l.doc != nil && l.doc.FlexScrollWrap[first.FlexGroup]
-	clipRow := !gridMode && l.doc != nil && l.doc.FlexClipRow[first.FlexGroup]
+	clipRow := !gridMode && l.doc != nil && l.doc.FlexClipRow[first.FlexGroup] && !l.flexRowHasMedia(grouped)
 	keepRow := !first.FlexWrap && !scrollWrap && l.flexInFixedHeightBox(first)
 	autoCount := flexAutoCount(grouped)
 	// A one-cell table row still has to go through the row machinery: laying
