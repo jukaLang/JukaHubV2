@@ -62,6 +62,7 @@ enum {
     S_GetFieldID = 94,
     S_GetStaticFieldID = 144,
     S_GetStaticObjectField = 145,
+    S_GetStaticIntField = 150,
     S_NewStringUTF = 167,
     S_NewObjectArray = 172,
     S_ExceptionClear = 17,
@@ -74,6 +75,7 @@ typedef void *(*FnCallStaticObjectMethod)(void *env, void *clazz, void *mid, ...
 typedef void *(*FnGetFieldID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnGetStaticFieldID)(void *env, void *clazz, const char *name, const char *sig);
 typedef void *(*FnGetStaticObjectField)(void *env, void *clazz, void *fid);
+typedef int32_t (*FnGetStaticIntField)(void *env, void *clazz, void *fid);
 typedef void *(*FnNewStringUTF)(void *env, const char *utf);
 typedef void *(*FnNewObjectArray)(void *env, int32_t len, void *elemClass, void *init);
 typedef int32_t (*FnPushLocalFrame)(void *env, int32_t capacity);
@@ -422,6 +424,21 @@ static const ApakJMethodDef kTestEditorAction[] = {
 static const ApakJClassDef kTestEditorActionDef = {
     "com/example/utility/TestEditorAction", "java/lang/Object", kTestEditorAction, NULL,
 };
+/* A click listener for the D-pad focus checks: records which view was clicked. */
+static int g_focusClicks;
+static ApakJObject *g_focusClicked;
+static void t_focusClick(ApakJCall *c) {
+    g_focusClicks++;
+    g_focusClicked = (ApakJObject *)c->args[0].l;
+}
+static const ApakJMethodDef kFocusClicker[] = {
+    { "<init>", "()V", 0, t_backNoop },
+    { "onClick", "(Landroid/view/View;)V", 0, t_focusClick },
+    { NULL, NULL, 0, NULL },
+};
+static const ApakJClassDef kFocusClickerDef = {
+    "com/example/utility/FocusClicker", "java/lang/Object", kFocusClicker, NULL,
+};
 
 static int failures;
 static void check(int ok, const char *what, const char *detail) {
@@ -460,6 +477,13 @@ static const char *staticString(void *clazz, const char *name) {
     if (!fid) return NULL;
     str = FN(S_GetStaticObjectField, FnGetStaticObjectField)(g_env, clazz, fid);
     return str ? apak_jniStringUtf((ApakJObject *)str) : NULL;
+}
+
+/* staticIntField reads a static int field the way an app does (sget). */
+static int32_t staticIntField(void *clazz, const char *name) {
+    void *fid = FN(S_GetStaticFieldID, FnGetStaticFieldID)(g_env, clazz, name, "I");
+    if (!fid) return -1;
+    return FN(S_GetStaticIntField, FnGetStaticIntField)(g_env, clazz, fid);
 }
 
 static ApakJObject *newStr(const char *s) { return (ApakJObject *)FN(S_NewStringUTF, FnNewStringUTF)(g_env, s); }
@@ -924,6 +948,7 @@ int main(int argc, char **argv) {
     apak_jniDefine(&kTestAttrSetDef);
     apak_jniDefine(&kTestWatcherDef);
     apak_jniDefine(&kTestEditorActionDef);
+    apak_jniDefine(&kFocusClickerDef);
     g_env = apak_jniMainEnv();
     check(g_env != NULL, "the JNI environment starts", NULL);
     if (!g_env) return 1;
@@ -6771,6 +6796,224 @@ int main(int argc, char **argv) {
         setSelectionRange(edit, 1, 2);
         check(viewInt(edit, "getSelectionStart") == 1 && viewInt(edit, "getSelectionEnd") == 2,
               "getSelectionStart()/getSelectionEnd() read back setSelection(a,b)", NULL);
+    }
+
+    /* 17p. Character's Unicode category and code-point APIs. KISS's search
+     * normalisation asked for Character.getType(int) before it would start;
+     * the category constants and the code-point helpers are pinned here. */
+    {
+        ApakJValue ca[3], cr;
+        void *cc = FN(S_FindClass, FnFindClass)(g_env, "java/lang/Character");
+        static const struct { int cp; int type; const char *what; } cats[] = {
+            { 'A', 1, "Character.getType('A') is UPPERCASE_LETTER" },
+            { 'z', 2, "Character.getType('z') is LOWERCASE_LETTER" },
+            { '5', 9, "Character.getType('5') is DECIMAL_DIGIT_NUMBER" },
+            { ' ', 12, "Character.getType(' ') is SPACE_SEPARATOR" },
+            { '!', 24, "Character.getType('!') is OTHER_PUNCTUATION" },
+            { '_', 23, "Character.getType('_') is CONNECTOR_PUNCTUATION" },
+            { '-', 20, "Character.getType('-') is DASH_PUNCTUATION" },
+            { '$', 26, "Character.getType('$') is CURRENCY_SYMBOL" },
+            { '\n', 15, "Character.getType(newline) is CONTROL" },
+            { 0xD800, 19, "Character.getType(surrogate) is SURROGATE" },
+            { 0x4E2D, 5, "Character.getType(CJK ideograph) is OTHER_LETTER" },
+        };
+        size_t ci;
+        for (ci = 0; ci < sizeof cats / sizeof cats[0]; ci++) {
+            memset(ca, 0, sizeof ca);
+            ca[0].i = cats[ci].cp;
+            memset(&cr, 0, sizeof cr);
+            check(staticCall("java/lang/Character", "getType", "(I)I", ca, &cr) == 0 &&
+                      cr.i == cats[ci].type, cats[ci].what, NULL);
+        }
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 0x110000;
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "getType", "(I)I", ca, &cr) == 0 && cr.i == 0,
+              "Character.getType of a code point above Unicode is UNASSIGNED", NULL);
+        check(cc && staticIntField(cc, "UPPERCASE_LETTER") == 1 &&
+                  staticIntField(cc, "OTHER_LETTER") == 5 &&
+                  staticIntField(cc, "SURROGATE") == 19 &&
+                  staticIntField(cc, "MAX_RADIX") == 36 &&
+                  staticIntField(cc, "MAX_CODE_POINT") == 0x10FFFF &&
+                  staticIntField(cc, "SIZE") == 16,
+              "Character's category constants and bounds are static int fields", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 0x1F600;
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "isValidCodePoint", "(I)Z", ca, &cr) == 0 && cr.z == 1 &&
+                  staticCall("java/lang/Character", "isBmpCodePoint", "(I)Z", ca, &cr) == 0 && cr.z == 0 &&
+                  staticCall("java/lang/Character", "isSupplementaryCodePoint", "(I)Z", ca, &cr) == 0 && cr.z == 1,
+              "code point range predicates answer for a supplementary code point", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 0x1F600;
+        memset(&cr, 0, sizeof cr);
+        staticCall("java/lang/Character", "highSurrogate", "(I)C", ca, &cr);
+        {
+            uint16_t hi = cr.c;
+            memset(ca, 0, sizeof ca);
+            ca[0].i = 0x1F600;
+            memset(&cr, 0, sizeof cr);
+            staticCall("java/lang/Character", "lowSurrogate", "(I)C", ca, &cr);
+            {
+                uint16_t lo = cr.c;
+                memset(ca, 0, sizeof ca);
+                ca[0].c = hi; ca[1].c = lo;
+                memset(&cr, 0, sizeof cr);
+                check(staticCall("java/lang/Character", "toCodePoint", "(CC)I", ca, &cr) == 0 && cr.i == 0x1F600,
+                      "highSurrogate/lowSurrogate/toCodePoint round-trip a supplementary code point", NULL);
+                memset(ca, 0, sizeof ca);
+                ca[0].i = 0x1F600;
+                memset(&cr, 0, sizeof cr);
+                check(staticCall("java/lang/Character", "toString", "(I)Ljava/lang/String;", ca, &cr) == 0 &&
+                          cr.l && apak_jniStringLength((ApakJObject *)cr.l) == 2,
+                      "Character.toString(int) writes a supplementary code point as two units", NULL);
+            }
+        }
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 'a';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "toUpperCase", "(I)I", ca, &cr) == 0 && cr.i == 'A',
+              "Character.toUpperCase(int) uppercases an ASCII letter", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 'G';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "toLowerCase", "(I)I", ca, &cr) == 0 && cr.i == 'g',
+              "Character.toLowerCase(int) lowercases an ASCII letter", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 10; ca[1].i = 16;
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "forDigit", "(II)C", ca, &cr) == 0 && cr.c == 'a',
+              "Character.forDigit(10, 16) answers 'a'", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].c = 'A';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "reverseBytes", "(C)C", ca, &cr) == 0 && cr.c == 0x4100,
+              "Character.reverseBytes swaps a char's two bytes", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].c = '_';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "isJavaIdentifierStart", "(C)Z", ca, &cr) == 0 && cr.z == 1,
+              "Character.isJavaIdentifierStart accepts '_'", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].c = '5';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "isJavaIdentifierPart", "(C)Z", ca, &cr) == 0 && cr.z == 1 &&
+                  staticCall("java/lang/Character", "isJavaIdentifierStart", "(C)Z", ca, &cr) == 0 && cr.z == 0,
+              "Character.isJavaIdentifierPart accepts a digit that cannot start an identifier", NULL);
+        memset(ca, 0, sizeof ca);
+        ca[0].i = 'Q';
+        memset(&cr, 0, sizeof cr);
+        check(staticCall("java/lang/Character", "isLetter", "(I)Z", ca, &cr) == 0 && cr.z == 1,
+              "Character.isLetter(int) recognizes an ASCII letter", NULL);
+    }
+
+    /* 17q. D-pad focus traversal and center-key activation: a TV app has no
+     * touch input, so the window moves focus between focusable cards and
+     * buttons and clicks the focused one. */
+    {
+        ApakJObject *ctx = apak_jniActivity();
+        ApakJObject *root = newViewWithCtx("android/widget/LinearLayout", ctx);
+        ApakJObject *row = newViewWithCtx("android/widget/LinearLayout", ctx);
+        ApakJObject *left = newViewWithCtx("android/widget/TextView", ctx);
+        ApakJObject *right = newViewWithCtx("android/widget/TextView", ctx);
+        ApakJObject *low = newViewWithCtx("android/widget/TextView", ctx);
+        ApakJObject *clL = apak_jniNewInstance("com/example/utility/FocusClicker");
+        ApakJObject *clR = apak_jniNewInstance("com/example/utility/FocusClicker");
+        ApakJObject *clB = apak_jniNewInstance("com/example/utility/FocusClicker");
+        ApakJValue a[2];
+        uint32_t *px;
+        int w = 0, h = 0, lx, ly;
+        const uint32_t ring = 0xFF3B82F6u;
+        g_focusClicks = 0;
+        g_focusClicked = NULL;
+        if (root) {
+            memset(a, 0, sizeof a);
+            a[0].i = 1;
+            (void)call(root, "setOrientation", "(I)V", a, NULL);
+            memset(a, 0, sizeof a);
+            a[0].i = (int32_t)0xFF202020u;
+            (void)call(root, "setBackgroundColor", "(I)V", a, NULL);
+            setLinearLp(root, -1, -1);
+        }
+        if (row) {
+            memset(a, 0, sizeof a);
+            a[0].i = 0;
+            (void)call(row, "setOrientation", "(I)V", a, NULL);
+            setLinearLp(row, -1, 100);
+            if (root) addChildViewJ(root, row);
+        }
+        {
+            ApakJObject *kids[3];
+            int k;
+            kids[0] = left; kids[1] = right; kids[2] = low;
+            for (k = 0; k < 3; k++) {
+                ApakJObject *v = kids[k];
+                if (!v) continue;
+                setViewText(v, "");
+                memset(a, 0, sizeof a);
+                a[0].i = (int32_t)(k == 0 ? 0xFF404040u : k == 1 ? 0xFF505050u : 0xFF606060u);
+                (void)call(v, "setBackgroundColor", "(I)V", a, NULL);
+                memset(a, 0, sizeof a);
+                a[0].i = 1;
+                (void)call(v, "setClickable", "(Z)V", a, NULL);
+                memset(a, 0, sizeof a);
+                a[0].i = 1;
+                (void)call(v, "setFocusable", "(Z)V", a, NULL);
+                memset(a, 0, sizeof a);
+                a[0].l = k == 0 ? clL : k == 1 ? clR : clB;
+                (void)call(v, "setOnClickListener", "(Landroid/view/View$OnClickListener;)V", a, NULL);
+            }
+            if (left && row) { setLinearLp(left, 300, 100); addChildViewJ(row, left); }
+            if (right && row) { setLinearLp(right, 300, 100); addChildViewJ(row, right); }
+            if (low && root) { setLinearLp(low, -1, 100); addChildViewJ(root, low); }
+        }
+        check(root && row && left && right && low && clL && clR && clB,
+              "a TV-style screen with a card row and a lower card exists", NULL);
+        androidrt_activity_clearContentView();
+        androidrt_activity_setContentView(root);
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(viewBool(left, "isFocusable") == 1 && viewBool(low, "hasFocus") == 0,
+              "a focusable card reports isFocusable() and nothing is focused yet", NULL);
+        sendKey(AKEYCODE_DPAD_RIGHT, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewBool(left, "isFocused") == 1 && viewBool(root, "hasFocus") == 1 &&
+                  viewBool(row, "hasFocus") == 1 && viewBool(low, "hasFocus") == 0,
+              "the first D-pad press focuses the first card and hasFocus() walks up the tree", NULL);
+        lx = viewInt(left, "getLeft");
+        ly = viewInt(left, "getTop");
+        androidrt_activity_drawFrame();
+        px = androidrt_canvas_pixels(&w, &h);
+        check(px && countColorIn(px, w, lx, ly, viewInt(left, "getRight"), ly + 3, ring) > 50,
+              "the focused card draws a visible focus ring", NULL);
+        sendKey(AKEYCODE_DPAD_RIGHT, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewBool(right, "isFocused") == 1 && viewBool(left, "isFocused") == 0,
+              "D-pad right moves focus to the next card in the row", NULL);
+        sendKey(AKEYCODE_DPAD_DOWN, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewBool(low, "isFocused") == 1, "D-pad down moves focus to the lower card", NULL);
+        sendKey(AKEYCODE_DPAD_UP, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewBool(right, "isFocused") == 1, "D-pad up returns focus to the closest card above", NULL);
+        sendKey(AKEYCODE_DPAD_LEFT, 0, AINPUT_SOURCE_KEYBOARD);
+        check(viewBool(left, "isFocused") == 1, "D-pad left moves focus back along the row", NULL);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(g_focusClicks == 1 && g_focusClicked == left,
+              "a gamepad A press clicks the focused card once", NULL);
+        sendKey(TK_ENTER, 0, AINPUT_SOURCE_KEYBOARD);
+        check(g_focusClicks == 2 && g_focusClicked == left,
+              "Enter clicks the focused card", NULL);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        sendKey(AKEYCODE_DPAD_DOWN, 0, AINPUT_SOURCE_KEYBOARD);
+        sendKey(AKEYCODE_BUTTON_A, 0, AINPUT_SOURCE_GAMEPAD);
+        check(g_focusClicks == 4 && g_focusClicked == low,
+              "a click follows focus to the lower card", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 1;
+        (void)call(left, "setSelected", "(Z)V", a, NULL);
+        check(viewBool(left, "isSelected") == 1, "setSelected(true) is reported by isSelected()", NULL);
+        memset(a, 0, sizeof a);
+        a[0].i = 0;
+        (void)call(left, "setSelected", "(Z)V", a, NULL);
+        check(viewBool(left, "isSelected") == 0, "setSelected(false) clears isSelected()", NULL);
+        (void)androidrt_activity_clearContentView();
     }
 
     /* 18. Nothing above may be left as a gap in the compatibility report: it
