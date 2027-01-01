@@ -4,6 +4,9 @@
 # feature request (build help, packaging, "is this possible on my device").
 blank_issues_enabled: true
 contact_links:
+  - name: Known Limitations
+    url: https://github.com/jukaLang/JukaHubV2/blob/main/docs/KNOWN_LIMITATIONS.md
+    about: Recurring issues (GLIBCXX, emulator cores, SD card speed) and how to work around them.
   - name: Documentation
     url: https://github.com/jukaLang/JukaHubV2/tree/main/docs
     about: Config reference, controls, packages, building, recovery, troubleshooting.

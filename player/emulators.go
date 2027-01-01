@@ -1528,6 +1528,13 @@ func launchEmulatorEntry(e emuEntry) {
 		invalidateEmulatorCache()
 		return
 	}
+	if err := emulatorPreflight(path); err != nil {
+		msg := emulatorPreflightMessage(err)
+		logWarn("emulators", "preflight failed for %s: %v", e.Name, err)
+		ShowToast(msg, ToastKindWarning)
+		failed(fmt.Errorf("%s", msg))
+		return
+	}
 	// A system whose launch script runs RetroArch is written for a game: MainUI
 	// starts it with one. With none, its "$*" is one empty argument, which
 	// RetroArch takes for a content path and refuses ("Libretro core requires

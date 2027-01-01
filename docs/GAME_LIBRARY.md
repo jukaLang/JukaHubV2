@@ -2093,6 +2093,15 @@ the internet. Highlight a game and press **X** to open **Netplay**:
 | *Online rooms* | Rooms from `lobby.libretro.com` whose game is in your library (matched by name), this game's rooms first, up to 30. Fetched when the panel opens (at most once a minute); **Y** refreshes. Relayed rooms join through the relay. A password-protected room asks for its password on the on-screen keyboard; it reaches RetroArch through a one-launch appendconfig and the file is deleted when the game exits. |
 | **Join by address** | Type the host's address on the on-screen keyboard (`192.168.1.5` or `192.168.1.5:55435`). The panel remembers the last address, so a rematch is one press; **X** edits it. A relayed room's `host|port|session` address is remembered whole. |
 
+**Tools → Multiplayer Play** (in the Together section, beside Local Play) and
+the in-game menu's **Multiplayer Play** row list the same live LAN and online
+rooms without opening a game's Netplay panel. Highlight a room, pick the
+controller to join as (Auto, Controller 2, 3 or 4) and press **A** or **Join as
+Controller N** to launch the room's game and join; the in-game row quits the
+paused game first (like Game switcher) and joins once the screen comes back.
+Password-protected online rooms are listed, but join from the game's own
+Netplay panel, where the keyboard asks for the password.
+
 For a PSP game the panel opens on **Host with a join link**; the RetroArch host
 rows and **Join by address** are left out because PPSSPP's Ad-Hoc mode, not
 RetroArch, carries PSP multiplayer. A join link is also the only way to play a

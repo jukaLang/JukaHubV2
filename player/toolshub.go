@@ -476,8 +476,9 @@ func toolsHubBuildTiles(config *Config, net toolsHubNet, slow toolsHubSlowValues
 		tiles = append(tiles, pmodeHubTile())
 	}
 	// Local play sits beside it: players joining with their own pads, and
-	// pass and play (hotseat_ui.go).
-	tiles = append(tiles, hotseatToolsTile())
+	// pass and play (hotseat_ui.go). Multiplayer Play is the network room
+	// browser (multiplayer_play_ui.go).
+	tiles = append(tiles, hotseatToolsTile(), multiplayerPlayToolsTile())
 	// Multiplayer room: online rooms that pick Netplay or shared controllers
 	// for the game and emulator (multiplayer_ui.go).
 	multi := toolsHubTile{
@@ -826,6 +827,8 @@ func toolsHubActivate(config *Config, idx int) {
 		pmodeOpenScreen(config)
 	case "localplay":
 		hotseatOpen(config)
+	case "multiplayerplay":
+		multiplayerPlayOpen(config)
 	case "multiplayer":
 		multiplayerOpenScreen(config)
 	case "nearby":

@@ -10,6 +10,8 @@ body:
 
         * the [documentation](https://github.com/jukaLang/JukaHubV2/tree/main/docs)
           (controls, Wi-Fi, recovery, packages, compile errors and more),
+        * the [Known Limitations](https://github.com/jukaLang/JukaHubV2/blob/main/docs/KNOWN_LIMITATIONS.md)
+          page for recurring issues,
         * the [latest release notes](https://github.com/jukaLang/JukaHubV2/releases/latest)
           — the problem may already be fixed,
         * the [existing issues](https://github.com/jukaLang/JukaHubV2/issues) for a
@@ -34,12 +36,45 @@ body:
     validations:
       required: true
 
+  - type: dropdown
+    id: firmware_type
+    attributes:
+      label: Firmware type
+      description: Which firmware family the device runs.
+      options:
+        - Stock
+        - CrossMix
+        - NX Redux
+        - Other (describe below)
+    validations:
+      required: true
+
   - type: input
     id: firmware
     attributes:
-      label: Firmware or stock image
-      description: The stock OS version, or the custom image (CrossMix and friends) JukaHub runs on top of.
+      label: Firmware or stock image version
+      description: The stock OS version, or the custom image version JukaHub runs on top of.
       placeholder: "e.g. stock TrimUI 1.0.4, CrossMix 1.3"
+    validations:
+      required: true
+
+  - type: input
+    id: device_model
+    attributes:
+      label: Device model
+      description: Exact handheld or desktop model.
+      placeholder: "e.g. TrimUI Smart Pro"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: JukaHub build date / version
+      description: The build date shown next to JukaHub on the Home screen.
+      placeholder: "e.g. 2026-10-17"
+    validations:
+      required: true
 
   - type: input
     id: version
@@ -95,11 +130,12 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Logs (optional)
+      label: Log excerpts (required)
       description: |
-        Attach `Apps/JukaHub/errors.txt` (the launcher log) or the file written
-        by **Logs → Export** (`Apps/JukaHub/logs.txt`). Drag the file into this
-        box to attach it.
+        Paste the relevant excerpt from `Apps/JukaHub/errors.txt` or a
+        `crash-*.txt` file. Include the lines around the error.
+    validations:
+      required: true
 
   - type: checkboxes
     id: checks

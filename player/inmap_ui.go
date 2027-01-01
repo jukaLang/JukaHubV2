@@ -130,14 +130,15 @@ const inmapImportHelpText = "Someone shared a control profile? Put the .jkinput 
 
 // ── Scenes ───────────────────────────────────────────────────────────────
 
-// inmapEnsureScenes adds the Control profiles and Local play scenes in memory
-// (at startup and after every reload), like ensureAlarmScene: no shipped
-// config carries them and the user's config file is never rewritten for it.
+// inmapEnsureScenes adds the Control profiles, Local play and Multiplayer
+// Play scenes in memory (at startup and after every reload), like
+// ensureAlarmScene: no shipped config carries them and the user's config file
+// is never rewritten for it.
 func inmapEnsureScenes(config *Config) {
 	if config == nil {
 		return
 	}
-	for _, name := range []string{inmapProfilesScene, hotseatScene, stickCalScene} {
+	for _, name := range []string{inmapProfilesScene, hotseatScene, multiplayerPlayScene, stickCalScene} {
 		if sceneIndexExact(config, name) < 0 {
 			config.Scenes = append(config.Scenes, SceneConfig{Name: name})
 		}
@@ -152,6 +153,8 @@ func inmapSceneDisplayName(name string) string {
 		return "Control profiles"
 	case hotseatScene:
 		return "Local play"
+	case multiplayerPlayScene:
+		return "Multiplayer Play"
 	case stickCalScene:
 		return "Stick calibration"
 	}
@@ -179,6 +182,8 @@ func inmapScenesClick(mx, my int32, config *Config) bool {
 		return inmapUIClick(mx, my, config)
 	case hotseatScene:
 		return hotseatUIClick(mx, my, config)
+	case multiplayerPlayScene:
+		return mpUIClick(mx, my, config)
 	case stickCalScene:
 		return stickCalClick(mx, my, config)
 	}
@@ -193,6 +198,8 @@ func inmapScenesWheel(config *Config, dy int32) bool {
 		return true
 	case hotseatScene, stickCalScene:
 		return true
+	case multiplayerPlayScene:
+		return mpUIWheel(dy)
 	}
 	return false
 }
@@ -205,6 +212,8 @@ func inmapScenesFooterHints(name string) ([]FooterHint, bool) {
 		return inmapUIHints(), true
 	case hotseatScene:
 		return hotseatUIHints(), true
+	case multiplayerPlayScene:
+		return mpUIHints(), true
 	case stickCalScene:
 		return stickCalHints(), true
 	}

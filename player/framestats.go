@@ -34,6 +34,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -309,9 +310,15 @@ func (s frameTimeSnapshot) LogLine() string {
 		return fmt.Sprintf("[frame] last %s: 0 interactive, %d idle redraws (1 fps by design), max %.0fms",
 			shortDuration(s.Elapsed), s.Idle, s.MaxMS)
 	}
-	return fmt.Sprintf("[frame] last %s: %d interactive (avg %.1fms, p99 ≤%.0fms, over %dms %.1f%%), %d idle redraws",
+	line := fmt.Sprintf("[frame] last %s: %d interactive (avg %.1fms, p99 <=%.0fms, over %dms %.1f%%), %d idle redraws",
 		shortDuration(s.Elapsed), in.Frames, in.AvgMS, in.percentMS(0.99),
 		frameMissBudgetMS, (1-in.cumulativeShare(frameMissBudgetMS))*100, s.Idle)
+	if os.Getenv("JUKAHUB_FRAMESTATS") == "1" {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		line += fmt.Sprintf(" | mem alloc=%.1fMB sys=%.1fMB", float64(m.Alloc)/1024/1024, float64(m.Sys)/1024/1024)
+	}
+	return line
 }
 
 // diagnosticsLines are the report lines: the session's interactive figures, the

@@ -483,7 +483,7 @@ func machinesSaveScene(config *Config) bool {
 		config.Variables.Custom = map[string]interface{}{}
 	}
 	config.Variables.Custom[machinesSaveKey] = string(data)
-	saveConfig(config)
+	saveConfigAsync(config)
 	return true
 }
 

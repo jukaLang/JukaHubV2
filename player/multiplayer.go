@@ -67,6 +67,22 @@ const (
 // installed emulator and core. Pure apart from the installed-tool probes.
 // It returns the mode and one sentence explaining the choice.
 func multiplayerModeFor(game libraryGame) (multiplayerMode, string) {
+	return multiplayerModeForWith(game, "")
+}
+
+// multiplayerModeForWith is multiplayerModeFor with an optional manual
+// override ("" = automatic). An explicit choice is honoured even when the
+// emulator check would have picked the other mode.
+func multiplayerModeForWith(game libraryGame, override multiplayerMode) (multiplayerMode, string) {
+	if override == multiplayerModeNetplay {
+		return multiplayerModeNetplay, "Netplay (chosen): each friend runs the game on their own handheld with their own controller"
+	}
+	if override == multiplayerModeLocal {
+		return multiplayerModeLocal, "Local controllers (chosen): one handheld runs the game and friends' controllers join it"
+	}
+	if strings.TrimSpace(game.System) == "" && strings.TrimSpace(game.Path) == "" {
+		return multiplayerModeNetplay, "Pick a game and the room chooses Netplay or shared controllers for it"
+	}
 	system := strings.TrimSpace(game.System)
 	if netplayIsPSP(system) {
 		if ppssppActiveIni() == "" {

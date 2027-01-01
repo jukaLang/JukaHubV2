@@ -308,7 +308,7 @@ func feListDirectory(config *Config) {
 		}
 		config.Variables.Custom["files_recent_dirs"] = recent
 		if changed {
-			saveConfig(config)
+			saveConfigAsync(config)
 		}
 	}
 	filesNav.listedRoot = feRoot(config)

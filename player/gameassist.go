@@ -950,6 +950,7 @@ func gaClose(why string, handBack bool) {
 	gaLink.video.Store(0)
 	gaTakePresses()
 	gmPickDrop()            // the in-game menu's slot pictures (gamemenu_states.go)
+	gmJoinCleanup()         // the in-game menu's Multiplayer Play panel (gamemenu_join.go)
 	gmVideoOverlayCleanup() // the in-game menu's floating video (gamemenu_video.go)
 	jukaSpeakStop()
 	// The offline model (held in memory) and Piper go before the game runs
