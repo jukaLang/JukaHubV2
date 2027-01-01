@@ -1246,5 +1246,5 @@ func plugAIApplySpec(config *Config, spec plugAISpec) (string, error) {
 	if config != nil {
 		LoadPlugins(config)
 	}
-	return fmt.Sprintf("Created plugin \"%s\" (%s) in plugins/ with %d file(s). Find it in Settings → Plugins and the Start menu under Plugins. Use the Share chip to upload it to Supabase.", title, id, len(files)), nil
+	return fmt.Sprintf("Created plugin \"%s\" (%s) in plugins/ with %s. Find it in Settings → Plugins and the Start menu under Plugins. Use the Share chip to upload it to Supabase.", title, id, pluralizeCount(len(files), "file", "files")), nil
 }

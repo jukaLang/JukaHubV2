@@ -659,7 +659,7 @@ func portBuildLaunchPlan(config *Config, script string, master bool) portLaunchP
 	}
 	if over := portEnvOverrides(); len(over) > 0 {
 		plan.Env = mergeGameProfileEnv(plan.Env, over)
-		plan.Notes = append(plan.Notes, fmt.Sprintf("%d variable(s) from %s", len(over), portEnvFileName))
+		plan.Notes = append(plan.Notes, fmt.Sprintf("%s from %s", pluralizeCount(len(over), "variable", "variables"), portEnvFileName))
 	}
 	// LBHUB_WRAP is not taken out of an OldBits launch any more: OldBits Hub's
 	// own menu sets LBHUB_WRAP=1 on a game's launcher line (OldBits Hub.sh:142),

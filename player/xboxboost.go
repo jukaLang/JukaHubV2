@@ -493,7 +493,7 @@ func (s *xboxBoostSession) background(before uint64) {
 	xboxBoostFreeOSMemory()
 	if n := xboxBoostPrefetchState(); n > 0 {
 		xboxBoostPrefetchStop()
-		s.detail(fmt.Sprintf("video link prefetch stopped (%d link(s))", n))
+		s.detail(fmt.Sprintf("video link prefetch stopped (%s)", pluralizeCount(n, "link", "links")))
 	} else {
 		s.detail("no video link prefetch to stop")
 	}

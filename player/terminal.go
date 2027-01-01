@@ -1414,7 +1414,7 @@ func termNeofetch() {
 	hostname, _ := os.Hostname()
 	memory := termMemoryText()
 	if memory == "" {
-		memory = "n/a"
+		memory = hwUnknown
 	}
 	art := []string{
 		"     .--.    ",
