@@ -747,6 +747,7 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 	// A disk sync, the player slot, gpSP's wireless adapter and the player
 	// count, for this launch only (netplay_link.go).
 	netplayLinkBeforeLaunch(&plan)
+	joined := plan // before this launch's own settings file is added
 	passwordCfg := false
 	if password := strings.TrimSpace(plan.Session.Password); password != "" {
 		cfg, err := netplayWritePasswordConfig(password)
@@ -815,6 +816,9 @@ func netplayLaunch(plan netplayPlan, config *Config) error {
 		restoreProfile()
 		recorder.Stop()
 	}()
+	if plan.Session.Role == netplayJoin {
+		netplayNoteJoined(joined)
+	}
 	trophyEvent(tkNetplay) // hosted or joined, RetroArch started
 	recordGameLaunch(plan.Session.Game)
 	return nil
