@@ -110,6 +110,7 @@ func shutdownSteps(config *Config) []shutdownStep {
 			// own world (not the host's it was visiting) is what lands on disk.
 			jlandShutdownSave(config)
 			flushPendingUserConfig()
+			appLifecycleShutdown()
 			return "state written", nil
 		}},
 		{label: "Restoring the CPU and speaker", group: 1, timeout: 1200 * time.Millisecond, fn: shutdownRestoreHardware},

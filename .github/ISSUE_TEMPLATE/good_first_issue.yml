@@ -1,0 +1,37 @@
+name: Good first issue (documentation, translation, test case)
+description: A beginner-friendly task the maintainer can accept as an issue.
+title: "[Good first issue]: "
+labels: ["good first issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for small, self-contained tasks only:
+        documentation improvements, translations, and test-case additions.
+        Code pull requests are not accepted; proposed changes are reviewed as
+        issues.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Task kind
+      options:
+        - Documentation
+        - Translation
+        - Test case
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What needs to change and where.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How the maintainer can check the result.

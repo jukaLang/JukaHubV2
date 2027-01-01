@@ -6707,7 +6707,7 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		// Apply theme colors live. The accent stays the theme's: the button
 		// colour tints the glass buttons themselves (renderDarkButtonElement).
 		SetAccentColor(themeAccentColor())
-		saveConfig(config)
+		saveConfigAsync(config)
 		showToast("Settings saved", ToastInfo())
 	case "cycle_weather_unit":
 		cycleWeatherUnit(config)
@@ -6726,7 +6726,7 @@ func handleTrigger(renderer *sdl.Renderer, config *Config, element Element) {
 		if cur {
 			anaglyphCleanup()
 		}
-		saveConfig(config)
+		saveConfigAsync(config)
 		showToast("3D anaglyph "+anaglyphSettingLabel(config), ToastInfo())
 	case "cycle_cookie_retention":
 		// Choosing a window also drops what is already older than it, so the

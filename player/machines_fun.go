@@ -117,7 +117,7 @@ func machinesSaveHighScore(config *Config) {
 		config.Variables.Custom = map[string]interface{}{}
 	}
 	config.Variables.Custom[machinesHighScoreKey] = strconv.Itoa(machinesHighScore)
-	saveConfig(config)
+	saveConfigAsync(config)
 }
 
 // machinesFlushHighScore writes a pending best score to the config. The update

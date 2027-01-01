@@ -100,6 +100,13 @@ func InitLogging() {
 	logDetectedDeviceIdentity()
 }
 
+// RedactLogText applies the app's redaction rules to text. All log output
+// already passes through these rules via the handler; this helper is for
+// callers that build a string before logging it.
+func RedactLogText(text string) string {
+	return redactLogSecrets(text)
+}
+
 // Log returns the structured logger.
 func Log() *slog.Logger {
 	if logger == nil {

@@ -2272,6 +2272,15 @@ func mergeUserConfig(config *Config, user *UserConfig) {
 // --- Persist design-only config to jukaconfig.json ---
 
 func saveConfig(config *Config) {
+	saveConfigToDisk(config, true)
+}
+
+// saveConfigAsync marshals on the caller thread and writes in the background.
+func saveConfigAsync(config *Config) {
+	saveConfigToDisk(config, false)
+}
+
+func saveConfigToDisk(config *Config, wait bool) {
 	// The Tools page lays its buttons out as tiles in memory; put the authored
 	// geometry back before anything is marshalled and re-apply it afterwards, so
 	// a save never writes the generated layout into jukaconfig.json.
@@ -2304,13 +2313,25 @@ func saveConfig(config *Config) {
 		logWarn("extras", "saveConfig: marshal error: %v", err)
 		return
 	}
-	if err := AtomicWrite("jukaconfig.json", data, 0644); err != nil {
-		logWarn("extras", "saveConfig: write error: %v", err)
-		configHealth.RecordSave("jukaconfig.json", fmt.Errorf("write error: %w", err))
-		return
+	if wait {
+		if err := AtomicWrite("jukaconfig.json", data, 0644); err != nil {
+			logWarn("extras", "saveConfig: write error: %v", err)
+			configHealth.RecordSave("jukaconfig.json", fmt.Errorf("write error: %w", err))
+			return
+		}
+		configHealth.RecordSave("jukaconfig.json", nil)
+		configHealth.MarkSaveOK()
+	} else {
+		err := atomicWriteLatest("jukaconfig.json", data, false, func(err error) {
+			logWarn("extras", "saveConfig: write error: %v", err)
+			configHealth.RecordSave("jukaconfig.json", fmt.Errorf("write error: %w", err))
+		})
+		if err != nil {
+			logWarn("extras", "saveConfig: schedule error: %v", err)
+		}
+		configHealth.RecordSave("jukaconfig.json", nil)
+		configHealth.MarkSaveOK()
 	}
-	configHealth.RecordSave("jukaconfig.json", nil)
-	configHealth.MarkSaveOK()
 	// The watcher must not treat this write as an outside edit and reload it.
 	if globalConfigWatcher != nil {
 		globalConfigWatcher.IgnoreWrite("jukaconfig.json")

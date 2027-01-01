@@ -115,7 +115,7 @@ func companionToggleAddress() {
 	}
 	companionAddressSet(appConfig, next)
 	if appConfig != nil {
-		saveConfig(appConfig)
+		saveConfigAsync(appConfig)
 	}
 	companionRefreshURL()
 	if next == companionAddressLocal {

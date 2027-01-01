@@ -535,9 +535,9 @@ func playtimeTick(config *Config) {
 		playtime.dirty = true
 		playtimeCheckAchievements()
 	}
-	if playtime.dirty && time.Since(playtime.lastSave) >= playtimeSaveInterval {
-		playtimePersistAsync(config)
-	}
+	// Periodic playtime saves are intentionally skipped: the ledger is flushed
+	// on exit (playtimeFlush) and after explicit changes, so a slow card is
+	// not written to every tick.
 	now := time.Now()
 	if playtime.lastTick.IsZero() {
 		playtime.lastTick = now
@@ -570,9 +570,7 @@ func playtimeTick(config *Config) {
 	playtimeRecord(whole, scene)
 	playtimeLimitsTick(config)
 
-	if now.Sub(playtime.lastSave) >= playtimeTimeSaveInterval {
-		playtimePersistAsync(config)
-	}
+	// See above: no periodic disk write for playtime.
 }
 
 // ── Game sessions ─────────────────────────────────────────────────────────────
