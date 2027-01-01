@@ -835,6 +835,13 @@ func renderDynamicList(renderer *sdl.Renderer, config *Config, element Element) 
 			// sat next to Load Playlist without ever pointing at it.
 			title, body = "No channels yet", "Load Playlist below fetches public channels."
 		}
+		// Name what is missing and how to get it, not "No items".
+		switch element.Variable {
+		case "recording_entries":
+			title, body = "No recordings yet", "Record from RetroArch's Quick Menu, then choose Rescan."
+		case "podcast_entries":
+			title, body = "No episodes yet", "Choose Load to fetch the feeds."
+		}
 		UIEmptyState(renderer, config, sdl.Rect{X: element.X, Y: element.Y, W: elemW, H: elemH},
 			glyph, title, body)
 		return
