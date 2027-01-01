@@ -479,6 +479,7 @@ var homeSearchQSAliases = map[string]string{
 	"legend":     "controller legend buttons",
 	"ctlmode":    "controller mode gamepad",
 	"stopwatch":  "watch timer clock",
+	"screenshot": "capture screen shot picture camera",
 	"closeall":   "close all apps games memory",
 }
 

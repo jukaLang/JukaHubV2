@@ -201,6 +201,9 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "legend", Kind: qsKindLink, Link: qsLinkControls, Glyph: "gamepad"},
 	// The Stopwatch app, its line the running clock (stopwatch.go).
 	{ID: "stopwatch", Kind: qsKindLink, Link: qsLinkStopwatch, Glyph: "stopwatch"},
+	// Screenshot: the panel closes and the next frame is saved
+	// (qs_screenshot.go).
+	{ID: "screenshot", Kind: qsKindLink, Link: qsLinkScreenshot, Glyph: "camera"},
 	// Controller Mode's page (ctlmode_ui.go).
 	{ID: "ctlmode", Kind: qsKindLink, Link: qsLinkControllerMode, Glyph: "gamepad"},
 	{ID: "closeall", Kind: qsKindLink, Link: qsLinkCloseAll, Glyph: "close"},
