@@ -292,6 +292,11 @@ func brwMenuCanOpen(config *Config) bool {
 	if browserLinkPanel.open || browserCookiePanel.open || browserBookmarkPanel.open || browserHistoryPanel.open || brwInfo.open {
 		return false
 	}
+	// The shared confirmation sheet opened from the menu (the WPE download
+	// question) owns the Browser while it is up; the menu must not open over it.
+	if tbxSheetVisible(config) {
+		return false
+	}
 	return !brwMenuCovered() && !modalPanelBlocksShoulders() && !triggerOwnedByOverlay()
 }
 
@@ -804,7 +809,7 @@ func brwMenuStatus(config *Config) string {
 
 // brwMenuRender draws the open menu over the Browser.
 func brwMenuRender(renderer *sdl.Renderer, config *Config) {
-	if renderer == nil || config == nil || !brwMenu.open || brwMenuYield() {
+	if renderer == nil || config == nil || !brwMenu.open || tbxSheetVisible(config) || brwMenuYield() {
 		return
 	}
 	label := FontForRole(config, TypeBody)

@@ -528,6 +528,9 @@ static void fx_arsc(FxBuf *out) {
         "Layout Fixture",
         "res/layout/merged.xml",
         "res/xml/shortcut.xml",
+        "Hallo aus einem Layout",
+        "Druck mich",
+        "Layout-Beispiel",
     };
     FxType types[7];
     static const char *const typeNames[] = {"layout", "string", "color", "dimen", "id", "style", "xml"};
@@ -770,6 +773,47 @@ static void fx_arsc(FxBuf *out) {
             }
             fx_set32(out, tAt + 4, (uint32_t)(out->n - tAt));
             keyBase += types[t].count;
+        }
+        /* A localized copy of the string type: language "de", three entries
+         * whose key names are the default string type's (keys 2..4) and whose
+         * values are the German strings at global indexes 6..8. A reader that
+         * ignores locale qualifiers either never finds it or lets it outrank
+         * the default configuration on an English device. */
+        {
+            size_t tAt = out->n;
+            size_t entriesAt, entriesStart;
+            uint32_t vals[3] = {6, 7, 8};
+            fx_u16(out, 0x0201);
+            fx_u16(out, 20 + 44);
+            fx_u32(out, 0);
+            fx_u8(out, 2); /* string */
+            fx_u8(out, 0);
+            fx_u16(out, 0);
+            fx_u32(out, 3); /* entryCount */
+            fx_u32(out, 0); /* entriesStart patched */
+            fx_u32(out, 44);
+            fx_zeros(out, 4); /* size consumed: mcc/mnc */
+            fx_u8(out, 'd');
+            fx_u8(out, 'e');
+            fx_u8(out, 0);
+            fx_u8(out, 0);
+            fx_zeros(out, 44 - 12);
+            entriesAt = out->n;
+            for (int i = 0; i < 3; i++) fx_u32(out, 0xffffffffu);
+            entriesStart = entriesAt - tAt + 4u * 3u;
+            fx_set32(out, tAt + 16, (uint32_t)entriesStart);
+            for (int i = 0; i < 3; i++) {
+                size_t eAt = out->n;
+                fx_u16(out, 16);
+                fx_u16(out, 0);
+                fx_u32(out, (uint32_t)(2 + i)); /* key names: hello, press, app_name */
+                fx_u16(out, 8);
+                fx_u8(out, 0);
+                fx_u8(out, 0x03); /* TYPE_STRING */
+                fx_u32(out, vals[i]);
+                fx_set32(out, entriesAt + 4u * (size_t)i, (uint32_t)(eAt - (tAt + entriesStart)));
+            }
+            fx_set32(out, tAt + 4, (uint32_t)(out->n - tAt));
         }
     }
     fx_set32(out, pkgAt + 4, (uint32_t)(out->n - pkgAt));

@@ -515,6 +515,7 @@ func machinesPanelAdjust(row, dir int) bool {
 		machinesToggleHoop()
 		return true
 	case machinesRowScore:
+		machinesFlushHighScore(nil)
 		machinesScore = 0
 		machinesCombo = 0
 		machinesLastScoreMS = 0

@@ -385,12 +385,17 @@ func homeTipDraw(renderer *sdl.Renderer, fonts HomeFonts, footer sdl.Rect, width
 	}
 	fh := int32(fonts.Small.Height())
 	padX := scaleX(12, width)
-	maxW := footer.W / 2
+	// The tip sits above the footer band, not inside it, so it may use the
+	// band's full width: half of it cut every longer tip to "...".
+	maxW := footer.W - 2*padX
+	if maxW < 40 {
+		maxW = 40
+	}
 	// Measured once per text, width and font: a text-size change swaps
 	// fonts.Small, and the ellipsis and width follow it.
 	if homeTip.fitW != maxW || homeTip.fitFont != fonts.Small {
 		homeTip.fitW, homeTip.fitFont = maxW, fonts.Small
-		homeTip.fitted = ellipsize(fonts.Small, homeTip.text, maxW-2*padX)
+		homeTip.fitted = ellipsize(fonts.Small, homeTip.text, maxW)
 		homeTip.tw, _ = measureText(fonts.Small, homeTip.fitted)
 	}
 	pill := sdl.Rect{X: footer.X, W: homeTip.tw + 2*padX, H: fh + scaleY(8, height)}

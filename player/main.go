@@ -1228,6 +1228,9 @@ func main() {
 	recoveryCardOpenAtBoot(config)
 	// An update that did not start was undone by launch.sh: say so (updrescue.go).
 	updRescueOpenAtBoot(config)
+	// The build this start is came from an update (or a rollback): show the
+	// install card finished so the restart visibly completes it (updinstall.go).
+	updInstallNoticeAtBoot(config)
 
 	running := true
 	startupReported := false
@@ -1438,6 +1441,12 @@ func main() {
 			}
 			// The startup lock takes every press while it is up (bootlock.go).
 			if bootLockEvent(config, event) {
+				continue
+			}
+			// The update install card owns input while it is up: a press
+			// dismisses the finished card, and nothing reaches the screen
+			// behind a running install (updinstall.go).
+			if updInstallEvent(config, event) {
 				continue
 			}
 			// Controller Mode forwards the pad to a PC or phone (ctlmode.go):
@@ -1855,6 +1864,13 @@ func main() {
 					}
 					// And the browser's site-info sheet.
 					if brwInfo.open && brwInfoKey(e, config) {
+						continue
+					}
+					// The shared confirmation sheet over the Browser — the WPE
+					// download question from its Select menu or wall card — owns
+					// the keys while it is up (tbxui.go, wpebrowser.go).
+					if tbxSheetOnBrowser(config) {
+						tbxSheetAction(tbxKeyAction(e))
 						continue
 					}
 					// And the browser's Select menu, which M or the Menu key opens
@@ -2660,6 +2676,16 @@ func main() {
 				if brwInfo.open && brwInfoWheel(e.Y) {
 					continue
 				}
+				// The shared sheet over the Browser scrolls its body under the
+				// wheel before the page or its menu does (tbxui.go).
+				if tbxSheetOnBrowser(config) {
+					if e.Y > 0 {
+						tbxSheetAction(tbxActUp)
+					} else if e.Y < 0 {
+						tbxSheetAction(tbxActDown)
+					}
+					continue
+				}
 				// The browser's Select menu walks its rows under the wheel.
 				if brwMenuWheel(e.Y) {
 					continue
@@ -2828,6 +2854,12 @@ func main() {
 				// no button reaches the scene behind it. Left clicks are
 				// handled below, where the floating video's own targets are.
 				if gameAssistOverlayActive() && e.Button != sdl.BUTTON_LEFT {
+					continue
+				}
+				// The shared sheet over the Browser takes the right click too: it
+				// closes the sheet instead of opening the Select menu over it.
+				if e.Button == sdl.BUTTON_RIGHT && e.Type == sdl.MOUSEBUTTONDOWN && tbxSheetOnBrowser(config) {
+					tbxSheetAction(tbxActBack)
 					continue
 				}
 				// A right click is the mouse's Select on the Browser: it opens the
@@ -3256,6 +3288,12 @@ func main() {
 						// A tap on a trophy celebration card opens the trophy room;
 						// it stands aside while a video plays (trophy_celebrate.go).
 						if trophyCardClick(mx, my, config) {
+							break
+						}
+						// The shared confirmation sheet over the Browser takes the
+						// click before the page or its status pills do (tbxui.go).
+						if tbxSheetOnBrowser(config) {
+							tbxSheetMouse(mx, my)
 							break
 						}
 						// The full-screen Browser draws no top bar, so a click there is
@@ -3876,6 +3914,15 @@ func main() {
 					}
 					// Route overlays first (highest priority).
 					if handleControllerEvent(e, config) {
+						continue
+					}
+					// The shared confirmation sheet over the Browser takes the
+					// pad while it is up, so the WPE download question's buttons
+					// work there (tbxui.go, wpebrowser.go).
+					if tbxSheetOnBrowser(config) {
+						if e.Type == sdl.CONTROLLERBUTTONDOWN {
+							tbxSheetAction(tbxPadAction(e))
+						}
 						continue
 					}
 					// Select opens the browser's menu from anywhere on its screen,
@@ -5016,6 +5063,10 @@ func main() {
 			// linger, so JukaHub draws its own and takes it away.
 			renderFNHUD(renderer, config)
 			renderInstallBar(renderer, config)
+			// The update install card covers the screen while an update is
+			// being installed and after the restart that installs it
+			// (updinstall.go).
+			renderUpdInstallCard(renderer, config)
 			// The activity strip sits with the installer card so it is drawn over
 			// every scene the way the toasts are, and it can echo the card's own
 			// operation when the card is under it (see activity.go).

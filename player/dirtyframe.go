@@ -145,6 +145,11 @@ func dirtyFrameAnimated(base, starting bool) bool {
 	if installBarProgressing() || activityBusyActive(time.Now()) {
 		return true
 	}
+	// The update install card animates its running step and fades its
+	// finished notice on its own clock (updinstall.go).
+	if updInstallVisible() {
+		return true
+	}
 	// The volume and brightness key overlays, and the Exit card the power key
 	// asks for by a hold this loop's tick just completed (powerkey.go,
 	// volumehud.go): each is raised by time passing, not by the press that

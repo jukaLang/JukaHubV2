@@ -43,7 +43,7 @@ const (
 	pkgCardW       = int32(176)
 	pkgCardR       = int32(16)
 	pkgLift        = int32(10)
-	pkgHeroH       = int32(168)
+	pkgHeroH       = int32(200)
 	pkgShelfTitleH = int32(30)
 	pkgChipsH      = int32(36)
 	pkgListRowH    = int32(68)
@@ -956,13 +956,13 @@ type pkgWrapKey struct {
 	font  *ttf.Font
 }
 
-// pkgHeroWrap remembers the hero description's two lines.
+// pkgHeroWrap remembers the hero description's three lines.
 var pkgHeroWrap struct {
 	at    pkgWrapKey
 	lines []string
 }
 
-// pkgHeroLines wraps the hero description to two lines, remembered per item,
+// pkgHeroLines wraps the hero description to three lines, remembered per item,
 // width and font so it is not re-wrapped every frame.
 func pkgHeroLines(font *ttf.Font, it *pkgItem, width int32) []string {
 	at := pkgWrapKey{key: it.Key, width: width, gen: pkgUI.modelGen, font: font}
@@ -970,8 +970,8 @@ func pkgHeroLines(font *ttf.Font, it *pkgItem, width int32) []string {
 		return pkgHeroWrap.lines
 	}
 	lines := wrapPackageText(strings.TrimSpace(it.Pkg.Description), font, width)
-	if len(lines) > 2 {
-		lines = append(lines[:1:1], ellipsize(font, lines[1]+" "+lines[2], width))
+	if len(lines) > 3 {
+		lines = append(lines[:2:2], ellipsize(font, strings.Join(lines[2:], " "), width))
 	}
 	pkgHeroWrap.at, pkgHeroWrap.lines = at, lines
 	return lines

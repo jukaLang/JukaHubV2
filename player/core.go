@@ -3783,14 +3783,34 @@ func drawThumbnail(renderer *sdl.Renderer, config *Config, vid VideoInfo, x, y, 
 // drawDurationBadge renders the compact duration pill inside a thumbnail's
 // bottom-right corner. No row is drawn for unknown durations.
 func drawDurationBadge(renderer *sdl.Renderer, config *Config, font *ttf.Font, seconds float64, x, y, w, h int32) {
-	if seconds <= 0 || font == nil {
+	if seconds <= 0 {
+		return
+	}
+	// The pill is sized for the caption role, not the caller's body face:
+	// passing a 24px row font into a 16px pill left the digits spilling out
+	// of it. The pill also grows to fit the measured text, anchored on its
+	// bottom-right corner, so "1:10:36" stays inside.
+	badgeFont := FontForRole(config, TypeCaption)
+	if badgeFont == nil {
+		badgeFont = font
+	}
+	if badgeFont == nil {
 		return
 	}
 	dur := formatDuration(seconds)
+	dw, dh := measureText(badgeFont, dur)
+	needW, needH := dw+12, dh+4
+	if w < needW {
+		x -= needW - w
+		w = needW
+	}
+	if h < needH {
+		y -= needH - h
+		h = needH
+	}
 	fillRoundedRect(renderer, x, y, w, h, h/2, glassA(150))
-	dw, _, _ := measureUIText(font, dur)
-	renderText(renderer, config, font, dur, ColorTextPrimary(),
-		x+(w-int32(dw))/2, y+(h-int32(font.Height()))/2)
+	renderText(renderer, config, badgeFont, dur, ColorTextPrimary(),
+		x+(w-dw)/2, y+(h-dh)/2)
 }
 
 // formatDuration renders seconds as "m:ss" or "h:mm:ss".
@@ -4899,6 +4919,13 @@ func renderScene(renderer *sdl.Renderer, config *Config, scene SceneConfig) {
 		// The bottom of every menu is reserved for buttons now: the controller
 		// hint bar, plus the app menu overlay when it is open.
 		renderFooter(renderer, config)
+	}
+	// The shared confirmation sheet over the Browser (tbxOpenSheet): the WPE
+	// download question from its Select menu or search-wall card, and the
+	// installed browser's manage card. The Browser is config-driven, so no
+	// scene module draws the sheet for it; the top-bar overlays stay above it.
+	if scene.Name == browserSceneName {
+		tbxRenderSheet(renderer, config)
 	}
 	renderTopBarOverlays(renderer, config)
 

@@ -51,11 +51,19 @@ type stageSnapshot struct {
 	Failed  int
 	Current string
 	Detail  string
+	// HasProgress carries a finer fraction than whole steps (the update
+	// install card reports the bytes of the running step); Progress is used
+	// instead of Done/Total when it is set.
+	HasProgress bool
+	Progress    float64
 }
 
 // fraction is the share of steps that have finished, failed included: a failed
 // step is not a step the boot is still waiting on.
 func (s stageSnapshot) fraction() float64 {
+	if s.HasProgress {
+		return bootClamp01(s.Progress)
+	}
 	if s.Total <= 0 {
 		return 1
 	}

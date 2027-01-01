@@ -53,6 +53,11 @@ int main(int argc, char **argv) {
     uint32_t color = 0;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* The runtime defaults to English when no language is set. */
+    unsetenv("ANDROIDPAK_LANG");
+    unsetenv("JUKAHUB_LANG");
+    unsetenv("LC_ALL");
+    unsetenv("LANG");
 
     /* 1. The fixture APK itself. */
     err[0] = '\0';
@@ -97,6 +102,33 @@ int main(int argc, char **argv) {
     check(apak_resString(res, FX_STRING_PRESS, buf, sizeof buf) == 0 && strcmp(buf, "Press me") == 0,
           "@string/press is the button's label", buf);
     check(apak_resString(res, FX_COLOR_SCREEN, buf, sizeof buf) != 0, "a colour is not a string", NULL);
+
+    /* Locale-qualified strings: the German copy must not win on the default
+     * English device, must win once the locale is German, and an unqualified
+     * locale (French has no chunk) falls back to the default configuration. */
+    apak_resSetLocale(res, "de");
+    check(apak_resString(res, FX_STRING_HELLO, buf, sizeof buf) == 0 && strcmp(buf, "Hallo aus einem Layout") == 0,
+          "a German locale resolves the German string", buf);
+    check(apak_resString(res, FX_STRING_PRESS, buf, sizeof buf) == 0 && strcmp(buf, "Druck mich") == 0,
+          "a German locale resolves the German button label", buf);
+    apak_resSetLocale(res, "fr");
+    check(apak_resString(res, FX_STRING_HELLO, buf, sizeof buf) == 0 && strcmp(buf, "Hello from a layout") == 0,
+          "a locale without a chunk falls back to the default string", buf);
+    apak_resSetLocale(res, NULL);
+    check(apak_resString(res, FX_STRING_HELLO, buf, sizeof buf) == 0 && strcmp(buf, "Hello from a layout") == 0,
+          "the device's default English locale resolves the default string", buf);
+    {
+        ApakRes *de;
+        setenv("ANDROIDPAK_LANG", "de", 1);
+        de = apak_resOpen(arscBytes, arscLen, err, sizeof err);
+        check(de != NULL, "a resource table opens under ANDROIDPAK_LANG=de", err);
+        if (de) {
+            check(apak_resString(de, FX_STRING_APP, buf, sizeof buf) == 0 && strcmp(buf, "Layout-Beispiel") == 0,
+                  "ANDROIDPAK_LANG=de picks the German resource configuration", buf);
+            apak_resClose(de);
+        }
+        unsetenv("ANDROIDPAK_LANG");
+    }
 
     check(apak_resColor(res, FX_COLOR_SCREEN, &color) == 0 && color == 0xff102030u,
           "@color/screen is 0xff102030", NULL);

@@ -271,7 +271,7 @@ echo "== the APK's resources: resources.arsc and compiled layouts =="
 APKRESBIN="$WORK/apkres"
 [ "$PLATFORM" = windows ] && APKRESBIN="$APKRESBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" "$HERE/apkres_test.c" \
-    "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" \
+    "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/apkdraw.c" "$SRC/device.c" \
     -o "$APKRESBIN" -pthread -lm
 run_to "$WORK/apkres.log" "$APKRESBIN"
 expect_rc "the APK resource table" 0
@@ -310,7 +310,7 @@ echo "== Drawables: a colour state list is a drawable =="
 COLOURBIN="$WORK/apkdraw-colour"
 [ "$PLATFORM" = windows ] && COLOURBIN="$COLOURBIN.exe"
 $CC -O0 -g -std=gnu11 $WARN -Wno-unused-function -I"$SRC" -I"$HERE" "$HERE/apkdraw_colour_test.c" \
-    "$SRC/apkdraw.c" "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" \
+    "$SRC/apkdraw.c" "$SRC/apkres.c" "$SRC/apkzip.c" "$SRC/inflate.c" "$SRC/apkpng.c" "$SRC/device.c" \
     -o "$COLOURBIN" -lm
 run_to "$WORK/apkdraw-colour.log" "$COLOURBIN"
 expect_rc "the colour state list drawable" 0

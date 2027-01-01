@@ -142,6 +142,7 @@ func machinesSceneActive(config *Config) bool {
 }
 
 func machinesClear() {
+	machinesFlushHighScore(nil)
 	if len(machinesBodies) > 0 {
 		machinesPushUndo()
 	}
@@ -881,6 +882,7 @@ func machinesUpdate(config *Config) {
 		machinesHighScoreConfig = config
 		machinesLoadHighScore(config)
 	}
+	machinesFlushHighScoreThrottled(config)
 	if machinesPanelOpen {
 		// The settings panel freezes the scene and owns the input.
 		machinesMoving = false
@@ -1002,7 +1004,7 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 
 	if len(machinesBodies) == 0 {
 		if font, _ := getCachedFont(config, "small"); font != nil {
-			msg := "No bodies. Press Space (or pad A) to spawn, 1 for a fun scene, or drag a body into the hoop to score."
+			msg := "No bodies. Space/A: spawn  1: fun scene  Drag a body into the hoop to score."
 			tw, th := measureText(font, msg)
 			renderText(renderer, config, font, msg, ColorTextSecondary(),
 				(int32(screenWidth)-int32(tw))/2, (int32(screenHeight)-int32(th))/2)
@@ -1157,7 +1159,14 @@ func renderMachines(renderer *sdl.Renderer, config *Config) {
 				"Pad: D-Pad move/bar  A spawn  X delete  Y pause  L1/R1 rotate  L2 pin  R2 gravity  Guide action bar  Start reset  Select settings  B back"
 			lines := wrapTextLinesRaw(font, hints, int32(screenWidth)-24, 4)
 			lh := int32(font.Height()) + 2
-			baseY := int32(screenHeight) - int32(len(lines))*lh - 16
+			// Anchor the block above the action bar and footer: from the
+			// bottom of the screen, every wrapped line but the first was
+			// painted under the bar and could not be read.
+			bar, _, _, _, _, _ := machinesBarLayout()
+			baseY := bar.Y - int32(len(lines))*lh - 8
+			if baseY < hudY+2*lineH+12 {
+				baseY = hudY + 2*lineH + 12
+			}
 			for i, line := range lines {
 				tw, _ := measureText(font, line)
 				renderText(renderer, config, font, line, ColorTextTertiary(), int32(screenWidth)-int32(tw)-12, baseY+int32(i)*lh)

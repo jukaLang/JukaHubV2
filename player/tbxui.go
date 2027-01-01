@@ -1201,6 +1201,15 @@ func tbxSheetVisible(config *Config) bool {
 	return true
 }
 
+// tbxSheetOnBrowser reports whether the shared sheet is up on the Browser
+// screen. The Browser is a config-driven scene with its own renderer and input
+// path, so it draws the sheet itself (core.go renderScene) and routes its keys,
+// pad, clicks and wheel here (main.go) — the WPE download question opened from
+// its Select menu or search-wall card appears there like it does on Settings.
+func tbxSheetOnBrowser(config *Config) bool {
+	return tbxCurrentScene(config) == browserSceneName && tbxSheetVisible(config)
+}
+
 // tbxSheetActivate presses button i.
 func tbxSheetActivate(i int) {
 	if i < 0 || i >= len(tbxSheet.spec.buttons) {

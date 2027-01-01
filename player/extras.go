@@ -1385,6 +1385,12 @@ func footerHints(config *Config, scene SceneConfig) []FooterHint {
 		// whichever was used last (jland_input.go).
 		hints = jlandSceneHints()
 	case "Browser":
+		// The shared confirmation sheet (the WPE download question) names its
+		// own buttons while it is up (tbxui.go).
+		if tbxSheetVisible(config) {
+			hints = tbxSheetHints()
+			break
+		}
 		// The offline card and JukaLand played on it name their own keys
 		// while they own the page area (brw_offline.go).
 		if own, ok := brwFooterHints(); ok {

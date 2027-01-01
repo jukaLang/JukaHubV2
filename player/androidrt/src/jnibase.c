@@ -728,6 +728,8 @@ static void softKbForgetView(ApakJObject *view);
 static int editTextHandleKey(ApakJObject *self, const ApakKeyEventData *d);
 static void editableChanged(ApakJObject *ed);
 static int viewIsTextInput(ApakJObject *self);
+static int viewIsEditText(ApakJObject *self);
+static int viewTextTouchEvent(ApakJObject *self, RtView *rv, const ApakMotionEventData *d);
 static void viewFocusClearAll(void);
 static void viewRequestFocus(ApakJObject *self);
 static int keyCodeToChar(int keyCode, int metaState);
@@ -12245,38 +12247,9 @@ IMPL(view_onTouchEvent) {
      * where the finger landed (dragging extends the selection), UP finishes.
      * This is what lets a touchscreen or the virtual mouse select text and
      * open the keyboard on a field that has no click listener. */
-    if (d && viewIsTextInput(c->self)) {
-        ViewExtra *x = viewExtraPeek(c->self);
-        int action = d->action & 0xff;
-        if (action == AMOTION_EVENT_ACTION_DOWN) {
-            int off = rtvTextOffsetAt(c->self, rv, (int)d->axes[0], (int)d->axes[1]);
-            viewRequestFocus(c->self);
-            x = viewExtraPeek(c->self);
-            if (x) {
-                x->selectionStart = x->selectionEnd = off;
-                x->dragAnchor = off;
-            }
-            if (viewWantsKeyboard(c->self)) softKbShowFor(c->self);
-            RETZ(1);
-            return;
-        }
-        if (action == AMOTION_EVENT_ACTION_MOVE && x && x->dragAnchor >= 0) {
-            int off = rtvTextOffsetAt(c->self, rv, (int)d->axes[0], (int)d->axes[1]);
-            if (off != x->dragAnchor) {
-                int a = x->dragAnchor, b = off;
-                if (a > b) { int t = a; a = b; b = t; }
-                x->selectionStart = a;
-                x->selectionEnd = b;
-            }
-            RETZ(1);
-            return;
-        }
-        if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
-            if (x) x->dragAnchor = -1;
-            if (action == AMOTION_EVENT_ACTION_UP) runViewClick(c->self, rv);
-            RETZ(1);
-            return;
-        }
+    if (d && viewTextTouchEvent(c->self, rv, d)) {
+        RETZ(1);
+        return;
     }
     /* RETZ only stores the answer, so each branch returns: a view that says
      * "yes" to the DOWN must not fall through and report "no" afterwards. */
@@ -20325,7 +20298,7 @@ IMPL(sb_appendCsq) {
 }
 IMPL(sb_appendCsqRange) {
     jsb *s = jsbOf(c->self);
-    jsb tmp = { 0, 0, 0 };
+    jsb tmp = { 0 };
     int32_t start = c->args[1].i, end = c->args[2].i;
     jsbPutValue(c, &tmp, ARG(0));
     if (start < 0) start = 0;
@@ -20981,6 +20954,7 @@ IMPL(listiter_set) {
 #define SB_MEMBERS(T)                                                                                  \
     M("<init>", "()V", sb_init), M("<init>", "(I)V", sb_initCap),                                      \
     M("<init>", "(Ljava/lang/String;)V", sb_initString),                                               \
+    M("<init>", "(Ljava/lang/CharSequence;)V", sb_initCsq),                                            \
     M("append", "(Ljava/lang/String;)L" T ";", sb_appendString),                                      \
     M("append", "(Ljava/lang/Object;)L" T ";", sb_appendObject),                                      \
     M("append", "(Ljava/lang/CharSequence;)L" T ";", sb_appendCsq),                                \
@@ -20995,6 +20969,7 @@ IMPL(listiter_set) {
     M("append", "(F)L" T ";", sb_appendFloat), M("append", "(D)L" T ";", sb_appendDouble),          \
     M("insert", "(ILjava/lang/String;)L" T ";", sb_insertString),                                     \
     M("insert", "(ILjava/lang/Object;)L" T ";", sb_insertObject),                                     \
+    M("insert", "(ILjava/lang/CharSequence;)L" T ";", sb_insertCsq),                                  \
     M("insert", "(IC)L" T ";", sb_insertChar), M("insert", "(II)L" T ";", sb_insertInt),            \
     M("insert", "(IJ)L" T ";", sb_insertLong), M("insert", "(IZ)L" T ";", sb_insertBool),           \
     M("insert", "(IF)L" T ";", sb_insertFloat), M("insert", "(ID)L" T ";", sb_insertDouble),        \
@@ -21006,13 +20981,55 @@ IMPL(listiter_set) {
     M("replace", "(IILjava/lang/String;)L" T ";", sb_replace),                                        \
     M("substring", "(I)Ljava/lang/String;", sb_substring1),                                            \
     M("substring", "(II)Ljava/lang/String;", sb_substring2),                                           \
+    M("subSequence", "(II)Ljava/lang/CharSequence;", sb_subSequence),                                  \
+    M("getChars", "(II[CI)V", sb_getChars),                                                            \
     M("indexOf", "(Ljava/lang/String;)I", sb_indexOf),                                                 \
     M("indexOf", "(Ljava/lang/String;I)I", sb_indexOfFrom),                                            \
     M("lastIndexOf", "(Ljava/lang/String;)I", sb_lastIndexOf),                                         \
         M("lastIndexOf", "(Ljava/lang/String;I)I", sb_lastIndexOfFrom),                                               \
     M("toString", "()Ljava/lang/String;", sb_toString)
+static void sb_initCsq(ApakJCall *c);
+static void sb_insertCsq(ApakJCall *c);
+static void sb_subSequence(ApakJCall *c);
+static void sb_getChars(ApakJCall *c);
 static const ApakJMethodDef kStringBuilder[] = { SB_MEMBERS("java/lang/StringBuilder"), END };
 static const ApakJMethodDef kStringBuffer[] = { SB_MEMBERS("java/lang/StringBuffer"), END };
+IMPL(sb_initCsq) {
+    jsb *s = jsbOf(c->self);
+    if (s) jsbPutValue(c, s, ARG(0));
+}
+IMPL(sb_insertCsq) {
+    jsb *s = sbInsertAt(c);
+    if (s) {
+        jsb tmp;
+        memset(&tmp, 0, sizeof tmp);
+        jsbPutValue(c, &tmp, ARG(1));
+        jsbInsertText(s, (size_t)c->args[0].i, tmp.buf, tmp.len);
+        free(tmp.buf);
+    }
+    RETO(c->self);
+}
+IMPL(sb_subSequence) {
+    jsb *s = jsbOf(c->self);
+    int32_t from = c->args[0].i, to = c->args[1].i;
+    if (!s || from < 0 || to > (int32_t)s->len || from > to) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "subSequence");
+        RETO(NULL);
+        return;
+    }
+    RETO(apak_jniNewStringUtf16(s->buf ? s->buf + from : &kSbEmpty, to - from));
+}
+IMPL(sb_getChars) {
+    jsb *s = jsbOf(c->self);
+    int32_t start = c->args[0].i, end = c->args[1].i, off = c->args[3].i, total = 0;
+    char type = 0;
+    uint16_t *dst = (uint16_t *)apak_jniArrayData(ARG(2), &total, &type);
+    if (!s || !dst || start < 0 || end > (int32_t)s->len || start > end || off < 0 || off > total - (end - start)) {
+        apak_jniThrow(c->env, "java/lang/IndexOutOfBoundsException", "getChars");
+        return;
+    }
+    if (end > start) memcpy(dst + off, s->buf + start, (size_t)(end - start) * sizeof *dst);
+}
 IMPL(ssb_noop) { (void)c; }
 IMPL(ssb_spanStart) { RETI(-1); }
 IMPL(ssb_spanFlags) { RETI(0); }
@@ -21034,7 +21051,7 @@ IMPL(ssb_delete) {
 }
 IMPL(ssb_replace) {
     jsb *s = jsbOf(c->self);
-    jsb tmp = { 0, 0, 0 };
+    jsb tmp = { 0 };
     int32_t st = c->args[0].i, en = c->args[1].i;
     if (!s) return;
     jsbPutValue(c, &tmp, ARG(2));
@@ -35823,9 +35840,34 @@ static const ApakJFieldDef kContextFields[] = {
     { "MODE_MULTI_PROCESS", "I", 1 }, { "MODE_APPEND", "I", 1 },
     { "MODE_ENABLE_WRITE_AHEAD_LOGGING", "I", 1 }, { "MODE_NO_LOCALIZED_COLLATORS", "I", 1 }, FEND,
 };
+IMPL(ime_showSoftInput) {
+    ApakJObject *v = ARG(0);
+    if (v && viewIsEditText(v)) {
+        viewRequestFocus(v);
+        softKbShowFor(v);
+        RETZ(1);
+        return;
+    }
+    RETZ(0);
+}
+IMPL(ime_hideSoftInput) {
+    softKbHide();
+    RETZ(1);
+}
+IMPL(ime_toggleSoftInput) {
+    if (softKbVisible()) softKbHide();
+    else if (g_focusedView && viewIsEditText(g_focusedView)) softKbShowFor(g_focusedView);
+}
+IMPL(ime_isActive) { RETZ(softKbVisible()); }
 static const ApakJMethodDef kInputMethodManager[] = {
-    M("showSoftInput", "(Landroid/view/View;I)Z", act_false),
-    M("hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", act_false),
+    M("showSoftInput", "(Landroid/view/View;I)Z", ime_showSoftInput),
+    M("hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z", ime_hideSoftInput),
+    M("hideSoftInputFromWindow", "(Landroid/os/IBinder;ILandroid/os/ResultReceiver;)Z", ime_hideSoftInput),
+    M("toggleSoftInput", "(II)V", ime_toggleSoftInput),
+    M("toggleSoftInputFromWindow", "(Landroid/os/IBinder;II)V", ime_toggleSoftInput),
+    M("restartInput", "(Landroid/view/View;)V", obj_noop),
+    M("isActive", "()Z", ime_isActive), M("isActive", "(Landroid/view/View;)Z", ime_isActive),
+    M("isAcceptingText", "()Z", ime_isActive),
     M("getEnabledInputMethodList", "()Ljava/util/List;", pm_emptyList),
     M("getInputMethodList", "()Ljava/util/List;", pm_emptyList), END,
 };
@@ -37918,7 +37960,6 @@ static void fbDrawTextSelection(ApakJObject *owner, const RtView *v, int l, int 
     for (i = 0; i < g.nlines; i++) {
         const char *lp = g.lines[i].p;
         int byteStart = (int)(lp - v->text);
-        int byteEnd = byteStart + g.lines[i].len;
         int uStart = rtvByteToUtf16Len(v->text, byteStart);
         int uEnd = uStart + rtvByteToUtf16Len(lp, g.lines[i].len);
         int ly = g.y0 + i * g.lineH;
@@ -38055,6 +38096,40 @@ static void viewFocusClearAll(void) {
         g_focusedView = NULL;
     }
     softKbHide();
+}
+static int viewTextTouchEvent(ApakJObject *self, RtView *rv, const ApakMotionEventData *d) {
+    ViewExtra *x;
+    int action;
+    if (!self || !rv || !d || !viewIsTextInput(self)) return 0;
+    x = viewExtraPeek(self);
+    action = d->action & 0xff;
+    if (action == AMOTION_EVENT_ACTION_DOWN) {
+        int off = rtvTextOffsetAt(self, rv, (int)d->axes[0], (int)d->axes[1]);
+        viewRequestFocus(self);
+        x = viewExtraPeek(self);
+        if (x) {
+            x->selectionStart = x->selectionEnd = off;
+            x->dragAnchor = off;
+        }
+        if (viewWantsKeyboard(self)) softKbShowFor(self);
+        return 1;
+    }
+    if (action == AMOTION_EVENT_ACTION_MOVE && x && x->dragAnchor >= 0) {
+        int off = rtvTextOffsetAt(self, rv, (int)d->axes[0], (int)d->axes[1]);
+        if (off != x->dragAnchor) {
+            int a = x->dragAnchor, b = off;
+            if (a > b) { int t = a; a = b; b = t; }
+            x->selectionStart = a;
+            x->selectionEnd = b;
+        }
+        return 1;
+    }
+    if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+        if (x) x->dragAnchor = -1;
+        if (action == AMOTION_EVENT_ACTION_UP) runViewClick(self, rv);
+        return 1;
+    }
+    return 0;
 }
 IMPL(view_requestFocus) {
     viewRequestFocus(c->self);
@@ -39956,7 +40031,18 @@ static const ApakJMethodDef kSpatializer[] = {
 static const ApakJMethodDef kInputFilter[] = { END };
 static const ApakJMethodDef kLengthFilter[] = { M("<init>", "(I)V", obj_noop), M("filter", "(Ljava/lang/CharSequence;IILandroid/text/Spanned;II)Ljava/lang/CharSequence;", ret_null), END };
 static const ApakJMethodDef kNumberKeyListener[] = { M("<init>", "()V", obj_noop), END };
-static const ApakJMethodDef kEditableFactory[] = { M("<init>", "()V", obj_noop), M("newEditable", "(Ljava/lang/CharSequence;)Landroid/text/Editable;", ret_null), END };
+IMPL(editablefactory_new) {
+    ApakJObject *o = apak_jniNewInstance("android/text/SpannableStringBuilder");
+    if (o) {
+        jsb *s = jsbOf(o);
+        if (s) jsbPutValue(c, s, ARG(0));
+    }
+    RETO(o);
+}
+static const ApakJMethodDef kEditableFactory[] = {
+    M("<init>", "()V", obj_noop),
+    M("newEditable", "(Ljava/lang/CharSequence;)Landroid/text/Editable;", editablefactory_new), END
+};
 static const ApakJMethodDef kEmptyClass[] = { END };
 static const ApakJMethodDef kDrawableWrapper[] = {
     M("<init>", "(Landroid/graphics/drawable/Drawable;)V", obj_noop),
@@ -44591,9 +44677,9 @@ IMPL(tv_setHintTextColorState) {
 }
 IMPL(tv_getHintTextColors) {
     RtView *v = &jview_get(c->self)->base;
-    uint32_t c = v->hintTextColor ? v->hintTextColor
-                                  : (((v->textColor ? v->textColor : 0xFFFFFFFFu) & 0x00FFFFFFu) | 0x66000000u);
-    RETO(colorStateListOf((int32_t)c));
+    uint32_t col = v->hintTextColor ? v->hintTextColor
+                                    : (((v->textColor ? v->textColor : 0xFFFFFFFFu) & 0x00FFFFFFu) | 0x66000000u);
+    RETO(colorStateListOf((int32_t)col));
 }
 IMPL(tv_addTextChanged) {
     ApakJObject *w = ARG(0);
@@ -44999,14 +45085,20 @@ static void rtvApplyWidgetDefaults(ApakJObject *self, const char *tag) {
         uint32_t col = colorOfValue(&val);
         if (col) v->textColor = col;
     }
+    if (frameworkStyleItem(styleId, A_ATTR_TEXTCOLORHINT, &val, 0) == 0) {
+        uint32_t col = colorOfValue(&val);
+        if (col) v->hintTextColor = col;
+    }
     if (frameworkStyleItem(styleId, A_ATTR_GRAVITY, &val, 0) == 0)
         v->gravity = (int)val.data;
     v->kind = APAK_KIND_TEXT;
     if (strcmp(tag, "EditText") == 0) {
         float d = (float)apak_deviceDensity() / 160.0f;
+        ViewExtra *x = viewExtraPeek(self);
         v->padL = v->padR = (int)(4.0f * d + 0.5f);
         v->padT = v->padB = (int)(8.0f * d + 0.5f);
         v->minHeightPx = (int)(48.0f * d + 0.5f);
+        if (x && x->inputType == 0) x->inputType = 1; /* TYPE_CLASS_TEXT */
     }
 }
 IMPL(tv_ctor) { rtvApplyWidgetDefaults(c->self, "TextView"); }
@@ -53604,12 +53696,37 @@ static const ApakJMethodDef kSensorManager[] = {
     M("unregisterListener", "(Landroid/hardware/SensorEventListener;Landroid/hardware/Sensor;)V", obj_noop),
     M("getRotationMatrix", "([F[F[F[F)Z", act_false), END,
 };
+static const ApakJMethodDef kClipData[] = {
+    S("newPlainText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+      clipdata_newPlainText),
+    S("newHtmlText", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;Ljava/lang/String;)Landroid/content/ClipData;",
+      clipdata_newHtmlText),
+    M("<init>", "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)V", clipdata_init),
+    M("getItemCount", "()I", clipdata_getItemCount),
+    M("getItemAt", "(I)Landroid/content/ClipData$Item;", clipdata_getItemAt),
+    M("getDescription", "()Landroid/content/ClipDescription;", clipdata_getDescription),
+    M("toString", "()Ljava/lang/String;", clipdata_toString), END,
+};
+static const ApakJMethodDef kClipDataItem[] = {
+    M("<init>", "(Ljava/lang/CharSequence;)V", clipitem_init),
+    M("getText", "()Ljava/lang/CharSequence;", clipitem_getText),
+    M("coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", clipitem_getText),
+    M("toString", "()Ljava/lang/String;", clipitem_toString), END,
+};
+static const ApakJMethodDef kClipDescription[] = {
+    M("getLabel", "()Ljava/lang/CharSequence;", clipdesc_getLabel),
+    M("getMimeTypeCount", "()I", clipdesc_getMimeTypeCount),
+    M("getMimeType", "(I)Ljava/lang/String;", clipdesc_getMimeType),
+    M("hasMimeType", "(Ljava/lang/String;)Z", clipdesc_hasMimeType), END,
+};
 static const ApakJMethodDef kClipboardManager[] = {
-    M("setPrimaryClip", "(Landroid/content/ClipData;)V", obj_noop),
-    M("getPrimaryClip", "()Landroid/content/ClipData;", ret_null),
-    M("hasPrimaryClip", "()Z", act_false), M("clearPrimaryClip", "()V", obj_noop),
-    M("getText", "()Ljava/lang/CharSequence;", ret_null),
-    M("setText", "(Ljava/lang/CharSequence;)V", obj_noop), M("hasText", "()Z", act_false), END,
+    M("setPrimaryClip", "(Landroid/content/ClipData;)V", clipmgr_setPrimaryClip),
+    M("getPrimaryClip", "()Landroid/content/ClipData;", clipmgr_getPrimaryClip),
+    M("hasPrimaryClip", "()Z", clipmgr_hasPrimaryClip),
+    M("clearPrimaryClip", "()V", clipmgr_clearPrimaryClip),
+    M("getText", "()Ljava/lang/CharSequence;", clipmgr_getText),
+    M("setText", "(Ljava/lang/CharSequence;)V", clipmgr_setText),
+    M("hasText", "()Z", clipmgr_hasText), END,
 };
 /* android.window.OnBackInvokedDispatcher / BackInvokedCallback. Android 13
  * apps ask Activity/Dialog/Window for a dispatcher and register a callback on
@@ -63857,6 +63974,9 @@ static const ApakJMethodDef kOptional[] = {
     M("equals", "(Ljava/lang/Object;)Z", optional_equals), END,
 };
 static const ApakJClassDef kLate[] = {
+    { "android/content/ClipData", "java/lang/Object", kClipData, NULL },
+    { "android/content/ClipData$Item", "java/lang/Object", kClipDataItem, NULL },
+    { "android/content/ClipDescription", "java/lang/Object", kClipDescription, NULL },
     { "java/lang/Module", "java/lang/Object", kModule, NULL },
     { "java/util/Optional", "java/lang/Object", kOptional, NULL },
     { "android/widget/PopupMenu", "java/lang/Object", kPopupMenu, NULL },

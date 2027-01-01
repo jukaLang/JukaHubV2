@@ -30,6 +30,8 @@ var (
 	machinesHighScore       int
 	machinesCombo           int
 	machinesLastScoreMS     uint64
+	machinesHighScoreDirty  bool
+	machinesHighScoreSaveMS uint64
 	machinesHighScoreConfig *Config
 	machinesConfetti        []machinesConfettiPiece
 	machinesFloats          []machinesFloatText
@@ -118,6 +120,35 @@ func machinesSaveHighScore(config *Config) {
 	saveConfig(config)
 }
 
+// machinesFlushHighScore writes a pending best score to the config. The update
+// loop throttles these writes so a streak of baskets does not hit the SD card
+// on every shot; clearing the board or loading a scene flushes immediately.
+func machinesFlushHighScore(config *Config) {
+	if !machinesHighScoreDirty {
+		return
+	}
+	if config == nil {
+		config = appConfig
+	}
+	if config == nil {
+		return
+	}
+	machinesHighScoreDirty = false
+	machinesHighScoreSaveMS = sdl.GetTicks64()
+	machinesSaveHighScore(config)
+}
+
+func machinesFlushHighScoreThrottled(config *Config) {
+	if !machinesHighScoreDirty || config == nil {
+		return
+	}
+	now := sdl.GetTicks64()
+	if machinesHighScoreSaveMS != 0 && now >= machinesHighScoreSaveMS && now-machinesHighScoreSaveMS < 2000 {
+		return
+	}
+	machinesFlushHighScore(config)
+}
+
 // machinesCheckHoopScores counts bodies that crossed the rim downwards during
 // the last frame. It compares the frame's recorded centres with the current
 // ones, so a body that is carried by the pointer (held) or pinned cannot score
@@ -164,11 +195,7 @@ func machinesOnHoopScore(cx, cy float64) {
 	machinesScore += points
 	if machinesScore > machinesHighScore {
 		machinesHighScore = machinesScore
-		cfg := appConfig
-		if cfg == nil {
-			cfg = machinesHighScoreConfig
-		}
-		machinesSaveHighScore(cfg)
+		machinesHighScoreDirty = true
 	}
 	machinesHoopFlash = 1
 	hx, hy := machinesHoopPos()
@@ -466,6 +493,7 @@ func machinesLoadFunScene(index int) {
 	}
 	index = ((index % n) + n) % n
 	scene := machinesFunScenes[index]
+	machinesFlushHighScore(nil)
 	machinesPushUndo()
 	machinesFunSceneIndex = index
 	machinesBodies = nil
@@ -716,7 +744,7 @@ func machinesBuildBridge() ([]machinesBody, []machinesJoint) {
 		{x: cx + span/2 - pillarW/2, y: ground - pillarH, w: pillarW, h: pillarH, box: true, pinned: true, color: machinesColorAt(1)},
 		{x: cx - plankW/2, y: plankY, w: plankW, h: plankH, box: true, color: machinesColorAt(2)},
 	}
-	boxSize := math.Min(44, (plankY-top-4))
+	boxSize := math.Min(44, (plankY - top - 4))
 	if boxSize < 18 {
 		boxSize = 18
 	}

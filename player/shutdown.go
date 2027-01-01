@@ -383,6 +383,14 @@ func runShutdownStepsUntil(steps []shutdownStep, track *stageTrack, frame func()
 // bootgreet.go); bye runs 0 → 1 over the held card, as the steps step back
 // and the farewell comes in.
 func renderShutdownFrameAt(renderer *sdl.Renderer, config *Config, snap *stageSnapshot, elapsedMS, dissolve float64, motion bool, farewell string, bye float64) {
+	renderStageFrameAt(renderer, config, snap, elapsedMS, dissolve, motion, "Shutting down safely", farewell, bye)
+}
+
+// renderStageFrameAt draws the stage card on the app backdrop. The teardown
+// and the update install card (updinstall.go) share it; footer is the card's
+// last line, and farewell and bye are the teardown's goodbye over it ("" and 0
+// when there is none).
+func renderStageFrameAt(renderer *sdl.Renderer, config *Config, snap *stageSnapshot, elapsedMS, dissolve float64, motion bool, footer, farewell string, bye float64) {
 	if renderer == nil {
 		return
 	}
@@ -403,7 +411,7 @@ func renderShutdownFrameAt(renderer *sdl.Renderer, config *Config, snap *stageSn
 		scale:   1,
 		word:    1 - bootSmoothstep(0, 0.8, dissolve),
 		motion:  motion,
-		footer:  "Shutting down safely",
+		footer:  footer,
 	}
 	if farewell != "" {
 		// The steps, the track and the footer step back for the farewell;
@@ -469,6 +477,11 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 		labels[i] = step.label
 	}
 	track := newStageTrack(devPowerShutdownTitle(), labels)
+	// A self-update hands its swap to the helper and exits the app: the card
+	// stays the install card ("Installing JukaHub <version>", Restarting
+	// JukaHub running) instead of the generic teardown, and its last frame is
+	// what the panel keeps while the files are replaced (updinstall.go).
+	updateCard := updInstallActive()
 
 	if renderer == nil || exitRequestedBySignal.Load() {
 		runShutdownStepsUntil(steps, track, nil, deadline)
@@ -493,6 +506,9 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 	// held long enough to read (bootgreet.go).
 	name := bootGreetName(config)
 	farewell := shutdownFarewellText(name)
+	if updateCard {
+		farewell = ""
+	}
 	hold := shutdownHoldMS
 	if farewell != "" {
 		hold = shutdownFarewellHoldMS
@@ -504,8 +520,14 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 		if gameScreenSuspended() {
 			return
 		}
-		track.snapshotInto(&snap)
-		renderShutdownFrameAt(renderer, config, &snap, float64(time.Since(start).Microseconds())/1000, dissolve, motion, farewell, bye)
+		elapsed := float64(time.Since(start).Microseconds()) / 1000
+		if updateCard {
+			snap = updInstallSnapshot()
+			renderStageFrameAt(renderer, config, &snap, elapsed, dissolve, motion, updInstallFooter(), "", 0)
+		} else {
+			track.snapshotInto(&snap)
+			renderShutdownFrameAt(renderer, config, &snap, elapsed, dissolve, motion, farewell, bye)
+		}
 		// The software dimmer (a PC with no brightness control) covers the
 		// goodbye too, or it would flash at full brightness.
 		brightnessSoftRender(renderer)
@@ -527,6 +549,20 @@ func ShowShutdown(renderer *sdl.Renderer, config *Config) {
 
 	frame()
 	runShutdownStepsUntil(steps, track, frame, deadline)
+
+	if updateCard {
+		// The install card is the last frame: the panel keeps it while the
+		// swap helper replaces the files and the launcher starts the new
+		// build, so the screen says the update is being installed rather
+		// than going black. No farewell, dissolve or black clear.
+		holdEnd := time.Now().Add(180 * time.Millisecond)
+		for time.Now().Before(holdEnd) && time.Now().Before(deadline) {
+			frame()
+		}
+		bootLiquidRelease()
+		shutdownReleaseTextures()
+		return
+	}
 
 	// Juka says the farewell too, from the line made when the name was set
 	// (byevoice.go; nil: nothing to say). The card is held while it is said

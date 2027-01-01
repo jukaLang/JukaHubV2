@@ -153,14 +153,47 @@ func renderAbout(renderer *sdl.Renderer, config *Config) {
 		{"Inter Font", "Typography"},
 		{deviceCreditName(DetectDevice()), "Primary Target Device"},
 	}
-	for _, c := range credits {
+	// A role too long for the rest of its line moves under the name instead of
+	// being cut to "JukaHub Team - Ninjaman1210, Blossom, Mas...". The wrapped
+	// form is used only when every line still fits inside the card; at a large
+	// text size the inline ellipsis remains the safe fallback.
+	creditsH := creditsRect.H - 54 - 8
+	creditRoles := make([][]string, len(credits))
+	creditLines := 0
+	for i, c := range credits {
+		nameW, _, _ := measureUIText(font, c.name)
+		roleW := creditsRect.W - 48 - int32(nameW)
+		if rw, _ := measureText(font, " - "+c.role); rw <= roleW {
+			creditLines++
+			continue
+		}
+		lines := wrapTextLines(font, c.role, creditsRect.W-48, 2)
+		creditRoles[i] = lines
+		creditLines += 1 + len(lines)
+	}
+	creditWrap := int32(creditLines)*textH <= creditsH
+	creditPitch := rowPitch(creditsRect, len(credits))
+	for i, c := range credits {
 		renderText(renderer, config, font, c.name, WithAlpha(ColorAccent, 230), creditsRect.X+24, y)
 		nameW, _, _ := measureUIText(font, c.name)
-		// The role shares the line with the name; a long device name must not
-		// push it through the card border.
 		roleW := creditsRect.W - 48 - int32(nameW)
-		renderText(renderer, config, font, ellipsize(font, " - "+c.role, roleW), ColorTextSecondary(), creditsRect.X+24+int32(nameW), y)
-		y = note(y, rowPitch(creditsRect, len(credits)))
+		if !creditWrap || creditRoles[i] == nil {
+			renderText(renderer, config, font, ellipsize(font, " - "+c.role, roleW), ColorTextSecondary(), creditsRect.X+24+int32(nameW), y)
+			if creditWrap {
+				y = note(y, textH)
+			} else {
+				y = note(y, creditPitch)
+			}
+			continue
+		}
+		y = note(y, textH)
+		for _, line := range creditRoles[i] {
+			if y+textH > creditsRect.Y+creditsRect.H-8 {
+				break
+			}
+			renderText(renderer, config, font, line, ColorTextSecondary(), creditsRect.X+24, y)
+			y = note(y, textH)
+		}
 	}
 
 	// Device identification: the evidence DetectDevice used, so a handheld that

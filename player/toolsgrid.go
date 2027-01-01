@@ -664,12 +664,17 @@ func toolsHubMeasureFrame(config *Config, header UIPageHeader, fonts toolsHubFon
 	if cols > 6 {
 		cols = 6
 	}
-	tileH := screenHeight * 17 / 100
-	if tileH < 104 {
-		tileH = 104
+	// Room for the badge, the title and a two-line value: the one-line tile
+	// cut most tool descriptions to "Guess the Game — fri…". The measured
+	// height follows the text scale, so a larger accessibility size still fits.
+	titleH := toolsHubFontH(fonts.title, 24)
+	valueH := toolsHubFontH(fonts.value, 18)
+	tileH := int32(18+48+2+18) + titleH + 2*valueH
+	if minH := screenHeight * 17 / 100; tileH < minH {
+		tileH = minH
 	}
-	if tileH > 132 {
-		tileH = 132
+	if tileH > 230 {
+		tileH = 230
 	}
 	headingH := toolsHubFontH(FontForRole(config, TypeLabel), 18) + 20
 	f.spec = toolsHubGridSpec{
@@ -896,9 +901,16 @@ func toolsHubDrawTile(renderer *sdl.Renderer, fonts toolsHubFonts, rect sdl.Rect
 	bottom := rect.Y + rect.H - pad
 	titleY := bottom - titleH
 	if strings.TrimSpace(t.value) != "" {
-		valueY := bottom - valueH
+		valueLines := wrapTextLines(fonts.value, t.value, textW, 2)
+		for i := range valueLines {
+			valueLines[i] = uiMarkTranslated(valueLines[i])
+		}
+		valueBlock := int32(len(valueLines)) * valueH
+		valueY := bottom - valueBlock
 		titleY = valueY - titleH + 1
-		drawText(renderer, fonts.value, ellipsize(fonts.value, t.value, textW), rect.X+pad, valueY, valueInk, textAlignLeft)
+		for i, line := range valueLines {
+			drawText(renderer, fonts.value, line, rect.X+pad, valueY+int32(i)*valueH, valueInk, textAlignLeft)
+		}
 	}
 	if titleY < badgeRect.Y+badge+2 {
 		titleY = badgeRect.Y + badge + 2
