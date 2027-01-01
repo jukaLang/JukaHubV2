@@ -66,6 +66,25 @@ func TestWebDecorativeHeroVideoIsNotAPlayCard(t *testing.T) {
 	webTestTextPosition(t, layout, "After")
 }
 
+// A rule that only names an outline style (no width) must not draw a ring by
+// itself, and the ring colour Tailwind sets on every element must not turn it
+// into a frame around every box.
+func TestWebOutlineStyleAloneDrawsNoFrame(t *testing.T) {
+	legibleTestInitFonts(t)
+	source := `<style>*{outline-color:#eee}.x{outline-style:solid;padding:8px;background:#222;color:#fff}</style>` +
+		`<div class="x">Hello</div>`
+	layout := parseWebPage(source, "", "https://example.com/").computeLayout(&Config{}, Element{Font: "body"}, 720)
+	found := 0
+	for _, r := range layout.Rects {
+		if r.IsBorder && r.Stroke {
+			found++
+		}
+	}
+	if found != 0 {
+		t.Fatalf("outline-style alone drew %d outline frames", found)
+	}
+}
+
 // An inline entrance fade leaves opacity:0 in the server HTML until scripts
 // reveal it. Without scripts the reader must show the content, not hide it.
 func TestWebInlineFadeStartShowsContent(t *testing.T) {

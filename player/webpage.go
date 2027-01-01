@@ -10832,8 +10832,14 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	}
 	if v, ok := decls["outline-style"]; ok {
 		if s := webBorderStyleInValue(v); s >= 0 {
-			st.Outline = true
 			st.OutlineStyle = s
+			// A line style alone has no width of its own (the CSS initial is
+			// medium, but a utility rule that sets only outline-style paints
+			// nothing unless an outline shorthand or width set a ring). A
+			// stray match of such a rule must not frame every element.
+			if st.BorderWidth > 0 {
+				st.Outline = true
+			}
 		}
 	}
 	if v, ok := decls["outline-color"]; ok && webTransparentInValue(v) {
@@ -21671,7 +21677,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				})
 			}
 		}
-		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && ((borderPaint && block.BoxBorder) || block.BorderLeft || block.BorderRight || block.BorderTop || block.BorderBottom || block.Outline) {
+		boxBorderPaints := borderPaint && block.BoxBorder && block.BorderWidth > 0
+		if height > 0 && !block.Style.Invisible && !l.surfaceOwnsEdges(blockBoxID, block.Style) && (boxBorderPaints || block.BorderLeft || block.BorderRight || block.BorderTop || block.BorderBottom || (block.Outline && block.BorderWidth > 0)) {
 			// One colour for every edge the block draws: what the sheet asked
 			// for — a `border-left: 4px solid #c00` quote used to render a grey
 			// bar, which is the one thing the author definitely decided — or,
@@ -21722,7 +21729,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					BorderStyle: webBorderSideStyle(&block.Style, 1),
 				})
 			}
-			if borderPaint && block.BoxBorder {
+			if boxBorderPaints {
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        box,
 					Color:       color,
@@ -21754,7 +21761,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					})
 				}
 			}
-			if block.Outline {
+			if block.Outline && block.BorderWidth > 0 {
 				off := int32(math.Round(block.OutlineOffset * baseSize / 16))
 				layout.Rects = append(layout.Rects, webRect{
 					Rect:        sdl.Rect{X: box.X - 3 - off, Y: box.Y - off, W: box.W + 6 + off*2, H: box.H + off*2},
