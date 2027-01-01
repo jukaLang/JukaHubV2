@@ -38,6 +38,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // wpeRepo is the one release source the browser is ever downloaded from, and
@@ -282,13 +283,8 @@ func wpeInstallAsync(c *Config, update, switchAfter bool) {
 // never carries them.
 func wpeInstall(c *Config, update bool) (err error) {
 	appsRoot := filepath.Join(wpeSDRoot(), "Apps")
-	// What an install cut off by a power loss left behind. Only one install
-	// runs at a time (wpeBusy), so none of it is in use.
-	for _, pattern := range []string{".wpe-*.zip", ".wpe-stage-*"} {
-		stale, _ := filepath.Glob(filepath.Join(appsRoot, pattern))
-		for _, p := range stale {
-			_ = os.RemoveAll(p)
-		}
+	if err := os.MkdirAll(appsRoot, PermDir); err != nil {
+		return fmt.Errorf("create the Apps folder: %w", err)
 	}
 	label := ""
 	if update {
@@ -306,7 +302,13 @@ func wpeInstall(c *Config, update bool) (err error) {
 	installBarPhase(installPhaseResolving)
 	rel, err := toolboxReleaseFetch(ctx, wpeRepo)
 	if err != nil {
-		return fmt.Errorf("find the release: %w", err)
+		// GitHub's API limits anonymous requests, and a first install does
+		// not depend on it: the release JukaHub knows downloads directly.
+		if update || ctx.Err() != nil {
+			return fmt.Errorf("find the release: %w", err)
+		}
+		logWarn("browser", "wpe: release lookup failed (%v); installing %s", err, wpePinnedRelease.Tag)
+		rel, err = wpePinnedRelease, nil
 	}
 	asset, ok := pickToolAsset(rel.Assets, [][]string{{"wpe-", ".zip"}})
 	if !ok {
@@ -317,23 +319,26 @@ func wpeInstall(c *Config, update bool) (err error) {
 		return errWPEUpToDate
 	}
 
+	// The download keeps one name per release, so a try that Wi-Fi cut off
+	// carries on from the bytes already on the card. Everything else an
+	// earlier install left behind goes: only one runs at a time (wpeBusy).
+	tmpName := filepath.Join(appsRoot, ".wpe-"+wpeFileTag(rel.Tag)+".zip")
+	partName := tmpName + ".part"
+	wpeSweep(appsRoot, partName)
+
 	// The download and the unpacked folder both live on the card, so the free
 	// space has to cover both; the unpack checks again, folder by folder.
-	if free, ferr := freeBytes(appsRoot); ferr == nil && free < asset.Size+wpeExtractSlack {
-		return fmt.Errorf("the SD card needs %s free; it has %s",
-			humanBytes(asset.Size+wpeExtractSlack), humanBytes(free))
+	need := asset.Size + wpeExtractSlack
+	if st, serr := os.Stat(partName); serr == nil {
+		need -= st.Size()
 	}
-
-	tmp, err := os.CreateTemp(appsRoot, ".wpe-*.zip")
-	if err != nil {
-		return fmt.Errorf("stage the download: %w", err)
+	if free, ferr := freeBytes(appsRoot); ferr == nil && free < need {
+		return fmt.Errorf("the SD card needs %s free; it has %s", humanBytes(need), humanBytes(free))
 	}
-	tmpName := tmp.Name()
-	tmp.Close()
 	defer os.Remove(tmpName)
 
 	installBarPhase(installPhaseDownload)
-	if err := downloadFileWithProgressCtx(ctx, asset.URL, tmpName, installBarProgress); err != nil {
+	if err := wpeDownload(ctx, asset.URL, tmpName); err != nil {
 		return fmt.Errorf("download: %w", err)
 	}
 
@@ -374,6 +379,115 @@ func wpeInstall(c *Config, update bool) (err error) {
 	installBarDoneRun(gen)
 	logPatch("[TOOLS] wpe browser %s installed at %s (verified=%v, sha256=%s)", rel.Tag, wpeDeviceDir(), verified, sum)
 	return nil
+}
+
+// wpePinnedRelease is installed when GitHub's release API cannot be reached:
+// the same file, with the same SHA-256, the catalogue publishes.
+var wpePinnedRelease = toolboxRelease{
+	Tag: "v0.3.2",
+	Assets: []releaseAsset{{
+		Name:   "WPE-0.3.2.zip",
+		URL:    "https://github.com/matweew/wpe-tsp/releases/download/v0.3.2/WPE-0.3.2.zip",
+		Size:   146728642,
+		Digest: "sha256:e3b7f555e5c2f8b7c0e2f459a9f74655481006c757826b6ee8867aedc1b46b1f",
+	}},
+}
+
+// wpeDownloadTries is how often a dropped download is taken up again before
+// the install gives up; wpeRetryWait is the pause between tries.
+const wpeDownloadTries = 4
+
+var (
+	wpeRetryWait  = 3 * time.Second
+	wpeDownloader = downloadFileWithProgressCtx
+)
+
+// wpeDownload fetches the release, resuming after a dropped connection. A
+// cancel removes the partial file: the user asked for it to stop.
+func wpeDownload(ctx context.Context, url, dest string) (err error) {
+	for try := 1; ; try++ {
+		err = wpeDownloader(ctx, url, dest, installBarProgress)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			_ = os.Remove(dest + ".part")
+			return ctx.Err()
+		}
+		// The server refusing the range means the kept bytes are no use.
+		if strings.Contains(err.Error(), "status 416") {
+			_ = os.Remove(dest + ".part")
+		}
+		if try >= wpeDownloadTries {
+			return err
+		}
+		logWarn("browser", "wpe: download try %d failed: %v", try, err)
+		select {
+		case <-ctx.Done():
+			_ = os.Remove(dest + ".part")
+			return ctx.Err()
+		case <-time.After(wpeRetryWait):
+		}
+	}
+}
+
+// wpeFileTag is a release tag made safe for a file name.
+func wpeFileTag(tag string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '.' || r == '-' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return '_'
+	}, tag)
+}
+
+// wpeSweep deletes what earlier installs left on the card, keeping the
+// partial download this one resumes.
+func wpeSweep(appsRoot, keep string) {
+	for _, pattern := range []string{".wpe-*.zip", ".wpe-*.zip.part", ".wpe-stage-*"} {
+		stale, _ := filepath.Glob(filepath.Join(appsRoot, pattern))
+		for _, p := range stale {
+			if p != keep {
+				_ = os.RemoveAll(p)
+			}
+		}
+	}
+}
+
+// wpeIsStorePackage reports a Packages entry that is the WPE browser. It only
+// runs from Apps/WPE (its program names that folder's loader), so the store
+// installs it with wpeInstall instead of unpacking it under packages/.
+func wpeIsStorePackage(p Package) bool {
+	return IsTrimuiDevice() &&
+		strings.Contains(strings.ToLower(p.Download), "github.com/"+wpeRepo+"/releases/")
+}
+
+// wpeStoreInstall is the Packages queue's install of the WPE browser. It runs
+// on the queue's goroutine and reports whether the browser is now installed.
+func wpeStoreInstall(c *Config) bool {
+	if !wpeBusy.CompareAndSwap(false, true) {
+		showToast("The WPE browser is already downloading — wait for it to finish", ToastInfo())
+		return false
+	}
+	defer wpeBusy.Store(false)
+	update := wpeBrowserInstalled()
+	if update && wpeIsRunning() {
+		showToast("Close the WPE browser first, then update it", ToastWarn())
+		return false
+	}
+	err := wpeInstall(c, update)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return false
+	case errors.Is(err, errWPEUpToDate):
+		showToast("The WPE browser is already the latest release", ToastInfo())
+		return true
+	case err != nil:
+		showToast("WPE browser: "+plainNetworkError(err), ToastError())
+		return false
+	}
+	showToast("WPE browser installed in Apps · switch to it from Quick Settings or the Browser menu", ToastSuccess())
+	return true
 }
 
 // wpeExtractSlack is the room the unpacked browser needs beyond the download:
@@ -549,6 +663,9 @@ func wpeRemoveData() []error {
 
 // ── Launching, and handing a page over ───────────────────────────────────
 
+// wpeShortRun is the run too short to have been a person using the browser.
+const wpeShortRun = 3 * time.Second
+
 // wpeLaunch starts the WPE browser, on page when one is given. The screen
 // hand-off is the game launchers' (gamesuspend.go): idle servers and helpers
 // end for it, the sound device is released, the main loop stops presenting a
@@ -568,6 +685,9 @@ func wpeLaunch(c *Config, page string) bool {
 	// code, so an address with quotes or semicolons in it is just an address.
 	cmd := hiddenCommand("sh", args...)
 	cmd.Dir = filepath.Dir(launch)
+	// The firmware's HOME, PATH and library path, as for any app: JukaHub's
+	// own libraries would break the programs WPE bundles (mpv, yt-dlp).
+	cmd.Env = childEnvWithPWD(screenChildEnv(os.Environ()), cmd.Dir)
 	PlayActivateSound()
 	screenChildGroupConfigure(cmd)
 	if err := screenChildStart(cmd); err != nil {
@@ -577,9 +697,17 @@ func wpeLaunch(c *Config, page string) bool {
 	}
 	trophyEvent(tkAppLaunch)
 	noteGameChildStarted(cmd)
+	started := time.Now()
 	go func() {
 		_ = cmd.Wait() // reap the launcher, keep JukaHub responsive
 		screenChildReaped(cmd)
+		// The launcher exits 0 even when the browser crashed at once, so a
+		// very short run is what says it did not start.
+		if time.Since(started) < wpeShortRun {
+			tbxPost(func() {
+				ShowToast("WPE closed right away · details in Apps/WPE/wpe-tsp.log", ToastKindWarning)
+			})
+		}
 	}()
 	logDebug("browser", "WPE browser launched (%s)", page)
 	return true
