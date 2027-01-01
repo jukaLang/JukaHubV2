@@ -206,6 +206,12 @@ func (p *webParser) addVideoBlock(name, attrs, inner string) {
 	if videoStyle.Hidden {
 		return
 	}
+	// A silent autoplay loop with no controls is a decorative background
+	// video (a hero's full-bleed clip). The reader cannot decode it, and a
+	// play card for it would cover the very page the decoration sits behind.
+	if name == "video" && htmlTagAttributeHas(attrs, "autoplay") && htmlTagAttributeHas(attrs, "muted") && !htmlTagAttributeHas(attrs, "controls") {
+		return
+	}
 	var src string
 	switch name {
 	case "video", "audio":

@@ -862,7 +862,7 @@ func gmQuickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	if mon2 != "" {
 		head += 2 + fonts.smallH
 	}
-	foot := pad/2 + fonts.smallH + 4 + fonts.smallH + pad
+	foot := pad/2 + fonts.smallH + 4 + fonts.hintH + pad
 	visible := len(rows)
 	if maxH := screenHeight - 2*pad; head+foot+int32(visible)*per > maxH {
 		visible = max(1, int((maxH-head-foot)/per))
@@ -957,5 +957,5 @@ func gmQuickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	y += pad / 2
 	drawText(renderer, fonts.small, ellipsize(fonts.small, help, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 	y += fonts.smallH + 4
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }

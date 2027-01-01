@@ -75,9 +75,11 @@ const (
 	ingameHUDDesignH = 720 // the canvas height a card is drawn for
 	// ingameHUDLaunchDesignH is the height the launch hint card is drawn for:
 	// the hook scales the card to the screen, so a smaller design height makes
-	// the whole card and its big letters larger (about 1.6x on a 720-high
-	// screen) while it still fits the hook's 640x160 card limit.
-	ingameHUDLaunchDesignH = 440
+	// the whole card and its big letters larger (up to the 92% of the screen
+	// width the hook keeps it inside) while it still fits the hook's 640x160
+	// card limit. 380 makes a 1280-wide screen use the full 92% of its width,
+	// as the 1024-wide Brick already did at 440.
+	ingameHUDLaunchDesignH = 380
 	// How long each kind of card stays.
 	ingameHUDLevelMS   = 1500
 	ingameHUDBatteryMS = 4500
@@ -478,7 +480,7 @@ func ingameHUDShowLaunch(config *Config, text string, showMS int, now time.Time)
 // words get the full card width, and the hook enlarges the card through
 // ingameHUDLaunchDesignH.
 func ingameHUDLaunchCard(config *Config, text string) *image.RGBA {
-	const pad, lineGap, radius = 18, 8, 24
+	const pad, lineGap, radius = 12, 8, 24
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	if len(lines) > 2 {
 		lines = lines[:2]
@@ -486,7 +488,7 @@ func ingameHUDLaunchCard(config *Config, text string) *image.RGBA {
 	maxTextW := ingameHUDMaxW - 2*pad
 	// Open the largest text size that fits both lines in the hook's card.
 	var font *ttf.Font
-	for size := 44; size >= 18; size -= 2 {
+	for size := 64; size >= 18; size -= 2 {
 		f := getFontSized(config, "medium", size)
 		if f == nil {
 			continue

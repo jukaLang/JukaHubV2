@@ -145,6 +145,57 @@ func TestInlineBlockDeclaredSizeSizesTheBox(t *testing.T) {
 	}
 }
 
+// TestInlineBlockButtonInWrappingRow is the Wikipedia search row: a 73%
+// inline-block field beside a 56px nowrap icon button whose label is one
+// narrow glyph. The field takes 73% of the row (not 73% of its own width),
+// and the button keeps its declared box instead of being dropped at the
+// line's nowrap edge.
+func TestInlineBlockButtonInWrappingRow(t *testing.T) {
+	h := newHeadlessBrowser(t)
+	html := `<style>
+		body{margin:0;font-size:16px}
+		.search{width:600px;margin:0 auto;text-align:center}
+		.field{display:inline-block;width:73%;background:#c8c8c8;color:#000;text-align:left}
+		.go{display:inline-block;box-sizing:border-box;width:56px;height:44px;padding:0 16px;border:1px solid #3366cc;background:#3366cc;color:#fff;white-space:nowrap;text-align:center;font-size:16px;line-height:1}
+	</style><div class="search"><div class="field">Tap</div><button class="go">x</button></div>`
+	_, layout := h.load("inline-block-flex-button", html)
+
+	button := headlessPlacedRuns(layout, "x")
+	if len(button) == 0 {
+		t.Fatalf("the sized button in the inline-block row was not laid out")
+	}
+	if button[0].Chip == nil {
+		t.Fatalf("the sized button painted no inline box")
+	}
+	boxW, boxH := h.cssPx(56), h.cssPx(44)
+	if got := inlineChipWidth(button[0].webRunPos); got < boxW-4 || got > boxW+4 {
+		t.Fatalf("the 56px button laid out %dpx wide, want %d", got, boxW)
+	}
+
+	raster := h.rasterize("inline-block-flex-button")
+	fieldBox, ok := inlineColorBox(raster, color.NRGBA{R: 0xc8, G: 0xc8, B: 0xc8, A: 255}, 6)
+	if !ok {
+		t.Fatalf("the 73%% field's background was not painted")
+	}
+	wantField := h.cssPx(600 * 0.73)
+	if fieldBox.W < wantField-6 || fieldBox.W > wantField+6 {
+		t.Fatalf("the 73%% field painted %dpx wide, want %d (73%% of its row, not 73%% of itself)", fieldBox.W, wantField)
+	}
+	buttonBox, ok := inlineColorBox(raster, color.NRGBA{R: 0x33, G: 0x66, B: 0xcc, A: 255}, 8)
+	if !ok {
+		t.Fatalf("the button's background was not painted")
+	}
+	if buttonBox.W < boxW-4 || buttonBox.W > boxW+4 {
+		t.Fatalf("the painted button is %dpx wide, want %d", buttonBox.W, boxW)
+	}
+	if buttonBox.H < boxH-6 || buttonBox.H > boxH+6 {
+		t.Fatalf("the painted button is %dpx tall, want %d", buttonBox.H, boxH)
+	}
+	if buttonBox.X < fieldBox.X+fieldBox.W-2 {
+		t.Fatalf("the button (x=%d) overlaps the field ending at %d", buttonBox.X, fieldBox.X+fieldBox.W)
+	}
+}
+
 // TestInlineBlockSizingForms covers the other ways a page states an inline
 // box's width: box-sizing, padding, a percentage, min-width and max-width. A
 // box without any of them still hugs its label.

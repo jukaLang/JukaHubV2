@@ -1484,7 +1484,13 @@ type webDocument struct {
 	// FlexScrollWrap marks a plain flex row directly inside a block that
 	// scrolls sideways (Instagram's Explore topic and card rows). The row's
 	// items keep their own width and wrap into lines, like a flex-wrap row.
-	FlexScrollWrap    map[int]bool
+	FlexScrollWrap map[int]bool
+	// FlexClipRow marks a nowrap flex row inside an ancestor that clips both
+	// axes (overflow-hidden marquees and badge strips). Its items stay on one
+	// line and the clipping parent hides the overflow, as in a browser; they
+	// must not be stacked into a page-tall column the way an ordinary
+	// overflowing row is.
+	FlexClipRow       map[int]bool
 	HasContainerUnits bool
 	Paper             sdl.Color
 	// PaperGradient is a body/html background ramp: the page under the text is
@@ -2249,13 +2255,13 @@ type webControl struct {
 	// magnifier drawn by a background image). HTML gives an empty <button> no
 	// default label at all, while <input type=submit> without a value says
 	// "Submit" — so the reader must not invent a word to put on it.
-	IconOnly                bool
+	IconOnly bool
 	// HasButtonIcon/ButtonIcon keep the box of a sprite icon that is a
 	// <button>'s whole content (Wikipedia's search button), so the button
 	// sizes to the icon and paints it inside its surface.
-	HasButtonIcon bool
-	ButtonIcon    webStyle
-	Form          webForm
+	HasButtonIcon           bool
+	ButtonIcon              webStyle
+	Form                    webForm
 	Width, WidthPct, Height float64
 }
 
@@ -7230,6 +7236,24 @@ func webDeclsHide(decls map[string]string) bool {
 // states never hold on the reader (webSelReveal). A partial opacity is not a
 // reveal: `a:hover { opacity: .8 }` is a hover effect, and applying it as one
 // would fade every link on the page.
+// webInlineFadeStart reports an inline style that holds an entrance fade at
+// its invisible start: opacity 0 and a transition that animates opacity (or
+// all properties). The reader shows the entered state instead.
+func webInlineFadeStart(decls map[string]string) bool {
+	v, ok := decls["opacity"]
+	if !ok {
+		return false
+	}
+	if alpha, valid := webOpacityValue(v); !valid || alpha > 0 || alpha < 0 {
+		return false
+	}
+	t := strings.ToLower(decls["transition"])
+	if t == "" {
+		t = strings.ToLower(decls["transition-property"])
+	}
+	return strings.Contains(t, "opacity") || strings.Contains(t, "all")
+}
+
 func webDeclsReveal(decls map[string]string) bool {
 	if value, ok := decls["display"]; ok {
 		lower := asciiLower(strings.TrimSpace(value))
@@ -9453,7 +9477,61 @@ func webBorderVisible(value string) bool {
 	if strings.Contains(v, "none") || strings.Contains(v, "hidden") {
 		return false
 	}
+	if webBorderWidthInValue(v, 16) > 0 {
+		return true
+	}
+	// Tailwind's preflight resets every element with `border:0 solid #e5e7eb`.
+	// A shorthand with no positive width and an explicit zero length paints
+	// nothing; treating it as a border drew a 3px frame around every box.
+	var plain strings.Builder
+	depth := 0
+	for _, r := range v {
+		switch r {
+		case '(':
+			depth++
+			continue
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 {
+			plain.WriteRune(r)
+		}
+	}
+	for _, token := range strings.Fields(plain.String()) {
+		if webZeroLengthToken(strings.Trim(token, ",;\"'")) {
+			return false
+		}
+	}
 	return true
+}
+
+// webZeroLengthToken reports a CSS length token that is exactly zero, with or
+// without a unit (`0`, `0px`, `0rem`).
+func webZeroLengthToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	i := 0
+	for i < len(token) && (token[i] == '+' || token[i] == '-' || token[i] == '.' || (token[i] >= '0' && token[i] <= '9')) {
+		i++
+	}
+	if i == 0 {
+		return false
+	}
+	val, err := strconv.ParseFloat(token[:i], 64)
+	if err != nil || val != 0 {
+		return false
+	}
+	switch token[i:] {
+	case "", "px", "em", "rem", "%", "vw", "vh", "vmin", "vmax", "vi", "vb",
+		"pt", "pc", "cm", "mm", "in", "q", "ch", "ex", "cap", "ic", "lh", "rlh",
+		"dvh", "svh", "lvh", "dvw", "svw", "lvw", "dvi", "svi", "lvi", "dvb", "svb", "lvb":
+		return true
+	}
+	return false
 }
 
 // webTransparentInValue reports a border or outline value whose colour is
@@ -10729,10 +10807,18 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 	// Outline is its own box edge: keeping it separate from the border lets
 	// outline-offset move the ring without moving the card's border.
 	if v, ok := decls["outline"]; ok && webBorderPaints(v) {
-		st.Outline = true
-		st.BorderWidth = webMaxAbs(st.BorderWidth, webBorderWidthInValue(v, st.FontPx))
-		if s := webBorderStyleInValue(v); s >= 0 {
-			st.OutlineStyle = s
+		// `outline:auto` names the UA focus ring and has no width or line
+		// style of its own. A sheet rule for :-moz-focusring matches every
+		// element in this lenient matcher; treating it as a 3px outline drew
+		// a frame around every box on the page.
+		w := webBorderWidthInValue(v, st.FontPx)
+		s := webBorderStyleInValue(v)
+		if w > 0 || s >= 0 {
+			st.Outline = true
+			st.BorderWidth = webMaxAbs(st.BorderWidth, w)
+			if s >= 0 {
+				st.OutlineStyle = s
+			}
 		}
 	}
 	if v, ok := decls["outline-width"]; ok {
@@ -12379,6 +12465,7 @@ func parseWebPageWithLinkedSheets(source, extraCSS, baseURL string, sheets []web
 		FlexBoxDepth:     make(map[int]int),
 		FlexItemBoxDepth: make(map[int]map[int]int),
 		FlexScrollX:      make(map[int]bool),
+		FlexClipRow:      make(map[int]bool),
 	}
 	p := &webParser{doc: doc}
 	// React's streaming renderer parks each finished chunk in a hidden div and
@@ -14643,6 +14730,26 @@ func (p *webParser) endTag(name string) {
 // nested in a card inside the scroller is that card's own layout, not a second
 // carousel. The document's own root (html, body) is not a scroller for this
 // purpose. Pure.
+// webFlexRowInClip reports a flex row whose tree sits inside a block that
+// clips both axes (overflow-hidden). A nowrap row there overflows sideways
+// and is cut off, not stacked. Only a two-axis clip counts: the page frame's
+// overflow-x:hidden wrapper must not mark every row on the page.
+func webFlexRowInClip(stack []webFrame) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		f := stack[i]
+		if f.kind != "block" && f.kind != "list" {
+			continue
+		}
+		if f.el.tag == "html" || f.el.tag == "body" {
+			return false
+		}
+		if f.style.OverflowX != 0 && f.style.OverflowY != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func webFlexRowInScroller(stack []webFrame) bool {
 	for i := len(stack) - 1; i >= 0; i-- {
 		f := stack[i]
@@ -14839,6 +14946,9 @@ func (p *webParser) push(el webElement, style webStyle, kind string, attrs strin
 		}
 		p.doc.FlexBoxDepth[group] = boxDepth
 		p.doc.FlexScrollX[group] = style.ScrollX
+		if !style.ScrollX && webFlexRowInClip(p.stack) {
+			p.doc.FlexClipRow[group] = true
+		}
 		if !style.ScrollX && webFlexRowInScroller(p.stack) {
 			if p.doc.FlexScrollWrap == nil {
 				p.doc.FlexScrollWrap = make(map[int]bool)
@@ -15471,6 +15581,17 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	// comes later (webResolveBoxSides).
 	rank := make(map[string]int, 16+len(hints))
 	inlineDecls, inlineImportant := parseWebDeclsSplit(htmlTagAttribute(attrs, "style"))
+	// A fade-in written as an inline start state (`opacity:0` with a transition
+	// on opacity, set before scripts reveal it) shows its final state here:
+	// the reader runs no scripts, so honoring the start state would hide the
+	// content for good. Only inline declarations are treated this way; a
+	// stylesheet's opacity:0 still hides as usual.
+	if webInlineFadeStart(inlineDecls) {
+		delete(inlineDecls, "opacity")
+	}
+	if webInlineFadeStart(inlineImportant) {
+		delete(inlineImportant, "opacity")
+	}
 	// The cascade blocks in increasing priority: presentation hints, the
 	// sheet's normal declarations in cascade order, the inline style, the
 	// sheet's !important rules, then the inline !important style. Reading them
@@ -19788,10 +19909,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 	for i := 0; i < len(blocks); i++ {
 		block := blocks[i]
 		curBlock = &blocks[i]
-		dbgBtn := len(block.Runs) == 1 && block.Runs[0].Style.Width == 56
-		if dbgBtn {
-			webFlexDebugLog("LBTN i=%d n=%d fg=%d fi=%d cw=%d padX=%d rows=%d boxes=%v floatBlocks=%d rule=%v spacer=%v img=%v raw=%q invis=%v hide=%v", i, len(blocks), block.FlexGroup, block.FlexItem, contentW, padX, len(layout.Rows), block.Boxes, len(block.FloatBlocks), block.Rule, block.Spacer, block.Image, block.Runs[0].Text, block.Runs[0].Style.Invisible, block.Runs[0].Style.HideText)
-		}
 		if len(layout.Rows) >= webMaxRows {
 			break
 		}
@@ -19943,9 +20060,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 		// A run of blocks tagged with one flex group is that container's
 		// items. In a row they become side-by-side columns; in a column they
 		// are ordinary blocks separated by the container's gap.
-		if block.FlexGroup != 0 {
-			webFlexDebugLog("LBLK %d fg=%d fi=%d dir=%d runs=%d layer=%d n=%d", i, block.FlexGroup, block.FlexItem, block.FlexDir, len(block.Runs), block.Layer, len(blocks))
-		}
 		if block.FlexGroup != 0 && block.FlexDir == webFlexRow {
 			j := i
 			for j < len(blocks) && blocks[j].FlexGroup == block.FlexGroup && blocks[j].FlexDir == webFlexRow {
@@ -20003,9 +20117,7 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 				// a block formatting context does (webpage_floats.go).
 				groupPadX, rowW = besideFloats(groupPadX, rowW, 0)
 			}
-			rowBefore := len(layout.Rows)
 			l.layoutFlexRow(blocks[i:j], groupPadX, rowW)
-			webFlexDebugLog("LROW i=%d j=%d gpx=%d rowW=%d rowsBefore=%d rowsAfter=%d", i, j, groupPadX, rowW, rowBefore, len(layout.Rows))
 			l.recordContainerRows(block, blockStart, int32(len(layout.Rows)))
 			previousMarginBot = 0
 			// No group-wide relative shift: this block is the first item's,
@@ -20432,9 +20544,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			lineRight = lineStart + avail
 		}
 		fitLine()
-		if dbgBtn {
-			webFlexDebugLog("LBTN2 cw=%d bl=%d br=%d blockW=%d avail=%d lineStart=%d lineRight=%d padX=%d", contentW, bLeft, bRight, blockW, avail, lineStart, lineRight, padX)
-		}
 		x := lineStart + firstLineIndent
 		// line-clamp: once clampLines lines are set, clampRow is the last one
 		// kept. Every later line is dropped, and the first one dropped puts
@@ -20666,9 +20775,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			if run.Style.Control != nil && !run.Style.HideText {
 				runText = run.Style.Control.Display()
 			}
-			if dbgBtn {
-				webFlexDebugLog("LBTRUN runIdx=%d text=%q runText=%q clip=%v cut=%v font=%v fpx=%v", runIdx, run.Text, runText, lineClipped, clampCut, fontAtStyle(run.Style) != nil, run.Style.FontPx)
-			}
 			// The edges of the inline boxes the run opens and closes take room
 			// before its first word and after its last, and a run inside a
 			// padded badge, button or <code> paints that box's chip
@@ -20841,14 +20947,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 					if continuation[wi] && len(line) > 0 {
 						flushLine(false)
 					}
-					if dbgBtn {
-						webFlexDebugLog("LBTWORD wi=%d word=%q nwords=%d wrap=%v", wi, word, len(words), wrap)
-					}
 					font := fontAtStyle(run.Style)
 					if font == nil {
-						if dbgBtn {
-							webFlexDebugLog("LBTFONT nil")
-						}
 						continue
 					}
 					if !transformedPart[wi] {
@@ -20936,9 +21036,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						}
 					}
 					text := l.sanitizedWord(font, word)
-					if dbgBtn {
-						webFlexDebugLog("LBTSAN text=%q", text)
-					}
 					if text == "" {
 						continue
 					}
@@ -21340,9 +21437,6 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 			}
 		}
 		flushLine(true)
-		if dbgBtn {
-			webFlexDebugLog("LBTAFTER rows=%d", len(layout.Rows))
-		}
 
 		endGrid := int32(len(layout.Rows))
 		// A table cell whose only text was a no-break space is one empty line

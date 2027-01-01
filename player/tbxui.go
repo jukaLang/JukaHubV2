@@ -250,10 +250,12 @@ func tbxDrainUI() {
 // ── Fonts and frame ──────────────────────────────────────────────────────
 
 // tbxFonts are the four sizes the screens use: Home's 20px card title, a 17px
-// body, a 15px caption and a 13px tag.
+// body, a 15px caption and a 13px tag, plus the card's own hint line at the
+// footer hint size (footerHintSize, larger than the small role so the buttons
+// a card names read as clearly as the footer's).
 type tbxFonts struct {
-	title, body, small, tiny     *ttf.Font
-	titleH, bodyH, smallH, tinyH int32
+	title, body, small, tiny, hint      *ttf.Font
+	titleH, bodyH, smallH, tinyH, hintH int32
 }
 
 // tbxLoadFonts opens the sizes through the shared font cache. ok is false only
@@ -265,6 +267,7 @@ func tbxLoadFonts(config *Config) (tbxFonts, bool) {
 		body:  FontForRole(config, TypeBody),
 		small: FontForRole(config, TypeLabel),
 		tiny:  FontForRole(config, TypeCaption),
+		hint:  getFontSized(config, "small", footerHintSize),
 	}
 	if f.small == nil {
 		f.small, _ = getCachedFont(config, "small")
@@ -281,10 +284,14 @@ func tbxLoadFonts(config *Config) (tbxFonts, bool) {
 	if f.tiny == nil {
 		f.tiny = f.small
 	}
+	if f.hint == nil {
+		f.hint = f.small
+	}
 	f.titleH = int32(f.title.Height())
 	f.bodyH = int32(f.body.Height())
 	f.smallH = int32(f.small.Height())
 	f.tinyH = int32(f.tiny.Height())
+	f.hintH = int32(f.hint.Height())
 	return f, true
 }
 

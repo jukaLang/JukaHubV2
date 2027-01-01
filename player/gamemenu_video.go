@@ -561,7 +561,7 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	inner := w - 2*pad
 	rowH := fonts.bodyH + pad
 	head := pad + fonts.tinyH + 2 + fonts.bodyH + 2 + fonts.smallH + pad
-	foot := pad/2 + fonts.smallH + pad
+	foot := pad/2 + fonts.hintH + pad
 	if note != "" {
 		foot += 2 + fonts.smallH
 	}
@@ -657,5 +657,5 @@ func gmVideoPickDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 		drawText(renderer, fonts.small, ellipsize(fonts.small, note, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 		y += fonts.smallH + 2
 	}
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }

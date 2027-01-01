@@ -214,7 +214,7 @@ func gmControlsDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	hint := "D-pad move · " + orbKeyName("A") + " change · " + orbKeyName("B") + " back"
 
 	head := pad + fonts.tinyH + 2 + fonts.bodyH + 2 + fonts.smallH + pad
-	foot := pad/2 + fonts.smallH + 4 + fonts.smallH + pad
+	foot := pad/2 + fonts.smallH + 4 + fonts.hintH + pad
 	h := head + int32(len(rows))*per + foot
 
 	card := sdl.Rect{X: (screenWidth - w) / 2, Y: (screenHeight - h) / 2, W: w, H: h}
@@ -259,7 +259,7 @@ func gmControlsDraw(renderer *sdl.Renderer, config *Config, fonts tbxFonts) {
 	y += pad / 2
 	drawText(renderer, fonts.small, ellipsize(fonts.small, help, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 	y += fonts.smallH + 4
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, y, ColorTextSecondary(), textAlignCenter)
 }
 
 // gmcHelp is the line under the rows for the highlighted one.

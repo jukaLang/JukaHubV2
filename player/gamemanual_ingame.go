@@ -375,7 +375,7 @@ func gmManualDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 	} else if len(ui.parts) > 1 {
 		hint = "D-pad scroll · Left/Right part · " + orbKeyName("A") + " next page · " + orbKeyName("B") + " menu"
 	}
-	footY := card.Y + card.H - pad - fonts.smallH
+	footY := card.Y + card.H - pad - fonts.hintH
 	bodyH := footY - pad/2 - y
 	if part.pairs != nil {
 		gmManDrawPairs(renderer, fonts, part, x, y, inner, bodyH)
@@ -386,7 +386,7 @@ func gmManualDraw(renderer *sdl.Renderer, fonts tbxFonts) {
 		last := min(ui.total, ui.scroll+ui.page)
 		hint = strconv.Itoa(ui.scroll+1) + "–" + strconv.Itoa(last) + " of " + strconv.Itoa(ui.total) + " · " + hint
 	}
-	drawText(renderer, fonts.small, ellipsize(fonts.small, hint, inner), card.X+card.W/2, footY, ColorTextSecondary(), textAlignCenter)
+	drawText(renderer, fonts.hint, ellipsize(fonts.hint, hint, inner), card.X+card.W/2, footY, ColorTextSecondary(), textAlignCenter)
 }
 
 // gmManDrawPairs draws the Controls chart: button and action in two columns,

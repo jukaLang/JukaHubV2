@@ -120,7 +120,6 @@ func TestZZWikiProbe(t *testing.T) {
 		}
 	}
 	if os.Getenv("ZZ_DBG") != "" {
-		webFlexDebugf = func(f string, a ...any) { t.Logf(f, a...) }
 	}
 	variable := "zz_wiki_probe"
 	h.elem.Variable = variable
@@ -207,13 +206,17 @@ func TestZZWikiProbe(t *testing.T) {
 		}
 	}
 	if os.Getenv("ZZ_BLK") != "" {
-		for i := 0; i < len(doc.Blocks) && i < 60; i++ {
+		limit := 60
+		if os.Getenv("ZZ_BLK") == "2" {
+			limit = 300
+		}
+		for i := 0; i < len(doc.Blocks) && i < limit; i++ {
 			b := doc.Blocks[i]
 			txt := ""
 			for _, r := range b.Runs {
 				txt += r.Text
 			}
-			t.Logf("BLK %d txt=%q font=%.1f lh=%.1f mt=%.1f mb=%.1f ind=%.1f w=%.1f h=%.1f align=%d disp=%d boxes=%v img=%v color=%+v hasColor=%v bg=%v layers=%d", i, strings.TrimSpace(txt), b.Style.FontPx, b.Style.LineHeight, b.Style.MarginTop, b.Style.MarginBot, b.Style.Indent, b.Style.Width, b.Style.Height, b.Align, b.Style.Display, b.Boxes, b.Image, b.Style.Color, b.Style.HasColor, b.Style.HasBg, b.Style.BackgroundLayerCount)
+			t.Logf("BLK %d txt=%q font=%.1f lh=%.1f mt=%.1f mb=%.1f ind=%.1f w=%.1f h=%.1f align=%d disp=%d boxes=%v img=%v color=%+v hasColor=%v bg=%v layers=%d fg=%d fi=%d fd=%d fw=%v fs=%.1f mono=%v serif=%v", i, strings.TrimSpace(txt), b.Style.FontPx, b.Style.LineHeight, b.Style.MarginTop, b.Style.MarginBot, b.Style.Indent, b.Style.Width, b.Style.Height, b.Align, b.Style.Display, b.Boxes, b.Image, b.Style.Color, b.Style.HasColor, b.Style.HasBg, b.Style.BackgroundLayerCount, b.FlexGroup, b.FlexItem, b.FlexDir, b.Style.FlexWrap, b.Style.FlexShrink, b.Style.Mono, b.Style.Serif)
 		}
 		for i := 0; i < len(layout.Rows) && i < 12; i++ {
 			t.Logf("ROWMETA %d y=%d runs=%d", i, layout.Rows[i].Y, len(layout.Rows[i].Runs))
@@ -267,6 +270,20 @@ func TestZZWikiProbe(t *testing.T) {
 				if strings.Contains(strings.ToLower(run.Text), lw) {
 					t.Logf("WORD row=%d y=%d x=%d clip=%v %+v text=%q", ri, row.Y, run.X, run.HasClip, run.Clip, run.Text)
 				}
+			}
+		}
+	}
+	if os.Getenv("ZZ_RECTS") != "" {
+		for i, r := range layout.Rects {
+			if i >= 12 {
+				break
+			}
+			t.Logf("RECT %d rect=%+v stroke=%v th=%d border=%v bgfill=%v style=%d box=%d color=%+v", i, r.Rect, r.Stroke, r.Thickness, r.IsBorder, r.BackgroundFill, r.BorderStyle, r.BoxID, r.Color)
+		}
+		for id := 1; id <= 52; id++ {
+			if info, ok := doc.Boxes[id]; ok {
+				st := info.style
+				t.Logf("BOX %d outline=%v ost=%d bw=%.1f boxb=%v bs=%d hasBC=%v bcol=%+v borderL=%v borderR=%v borderT=%v borderB=%v ovx=%d ovy=%d bg=%v abs=%v parent=%d", id, st.Outline, st.OutlineStyle, st.BorderWidth, st.BoxBorder, st.BorderStyle, st.HasBorderColor, st.BorderColor, st.BorderLeft, st.BorderRight, st.BorderTop, st.BorderBottom, st.OverflowX, st.OverflowY, st.HasBg, st.Position == webPositionAbsolute, info.parent)
 			}
 		}
 	}

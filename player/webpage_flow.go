@@ -1041,7 +1041,6 @@ func (l *webLayouter) layoutBlocksFlat(blocks []webBlock, padX, contentW int32) 
 		if depth > l.constraintSkip {
 			l.constraintSkip = depth
 		}
-		webFlexDebugLog("LFLAT group=%d item=%d depth=%d itemDepth=%d skip=%d boxes=%d", group, item, l.doc.FlexBoxDepth[group], l.doc.FlexItemBoxDepth[group][item], l.constraintSkip, len(blocks[0].Boxes))
 	}
 	defer func() { l.constraintSkip = oldSkip }()
 	flat := make([]webBlock, len(blocks))
@@ -1470,6 +1469,72 @@ func (l *webLayouter) scrollWrapItemWidth(blocks []webBlock) int32 {
 // font objects and SizeUTF8 path as intrinsicContainerWidth; it only chooses
 // words instead of whole runs, so a long label keeps its word intact in a
 // shrinking row.
+// clipRowItemWidth measures one item of a clipped nowrap row by the text in
+// the element's whole subtree. A wrapper that is itself a flex container has
+// no runs in its own item blocks, so the flat list's nested runs decide the
+// width of the marquee label instead of collapsing it to a sliver.
+func (l *webLayouter) clipRowItemWidth(item webFlexItem, maxW int32) int32 {
+	if l.doc == nil || l.fontAt == nil || l.baseSize <= 0 {
+		return 0
+	}
+	boxID := 0
+	for _, b := range item.blocks {
+		if b.OwnsBox && b.BoxOwner != 0 {
+			boxID = b.BoxOwner
+		}
+	}
+	if boxID == 0 {
+		for _, b := range item.blocks {
+			if n := len(b.Boxes); n > 0 {
+				boxID = b.Boxes[n-1]
+			}
+		}
+	}
+	if boxID == 0 {
+		return 0
+	}
+	scale := l.baseSize / 16
+	total := int32(0)
+	found := false
+	for bi := range l.doc.Blocks {
+		b := &l.doc.Blocks[bi]
+		if b.BoxOwner != boxID && !webBoxesHave(b.Boxes, boxID) {
+			continue
+		}
+		for ri := range b.Runs {
+			run := &b.Runs[ri]
+			if run.Image != nil {
+				if iw := l.intrinsicImageWidth(run.Image); iw > 0 {
+					total += iw + int32(16*scale)
+					found = true
+				}
+				continue
+			}
+			text := strings.TrimSpace(run.Text)
+			if text == "" {
+				continue
+			}
+			font := l.styledFont(run.Style)
+			if font == nil {
+				continue
+			}
+			if w, _, err := webTextSize(font, text); err == nil {
+				total += int32(w) + webInlineInsets(run, l.baseSize)
+				found = true
+			}
+		}
+	}
+	if !found || total <= 0 {
+		return 0
+	}
+	// Room for the gaps between inline items and their icon or dot.
+	total += int32(48 * scale)
+	if maxW > 0 && total > maxW {
+		total = maxW
+	}
+	return total
+}
+
 func (l *webLayouter) intrinsicMinContentWidth(blocks []webBlock) int32 {
 	if l.fontAt == nil || l.baseSize <= 0 {
 		return 0
@@ -3967,7 +4032,10 @@ func (l *webLayouter) declaredInlineWidth(blocks []webBlock, avail int32) int32 
 		runs := blocks[bi].Runs
 		for ri := 0; ri < len(runs); ri++ {
 			r := &runs[ri]
-			if r.Style.Control != nil || !r.Style.DisplayInlineBlock {
+			if !r.Style.DisplayInlineBlock {
+				continue
+			}
+			if ctrl := r.Style.Control; ctrl != nil && (ctrl.Kind == "text" || ctrl.Kind == "textarea" || ctrl.Kind == "select") {
 				continue
 			}
 			if r.Style.Width <= 0 && r.Style.WidthPct <= 0 && r.Style.MinWidth <= 0 && r.Style.MinWidthPct <= 0 {
@@ -4020,20 +4088,11 @@ func (l *webLayouter) flexInFixedHeightBox(first webBlock) bool {
 // layoutFlexRowItems is layoutFlexRow with the single-item special case made
 // explicit. A one-item flex container fills its measure, but a one-item line
 // produced by flex-wrap must keep that item's basis and min-content floor.
-var webFlexDebugf func(format string, args ...any)
-
-func webFlexDebugLog(format string, args ...any) {
-	if webFlexDebugf != nil {
-		webFlexDebugf(format, args...)
-	}
-}
-
 func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32, singleFull bool, cardCap int32) {
 	if len(items) == 0 {
 		return
 	}
 	grouped := webGroupFlexItems(items)
-	webFlexDebugLog("LFLEX items=%d grouped=%d cw=%d px=%d single=%v fg=%d r0=%d", len(items), len(grouped), contentW, padX, singleFull, items[0].FlexGroup, len(items[0].Runs))
 	if len(grouped) == 0 {
 		return
 	}
@@ -4046,6 +4105,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	n := int32(len(grouped))
 	gridMode := first.GridCols > 0 || first.GridMin > 0
 	scrollWrap := !gridMode && l.doc != nil && l.doc.FlexScrollWrap[first.FlexGroup]
+	clipRow := !gridMode && l.doc != nil && l.doc.FlexClipRow[first.FlexGroup]
 	keepRow := !first.FlexWrap && !scrollWrap && l.flexInFixedHeightBox(first)
 	autoCount := flexAutoCount(grouped)
 	// A one-cell table row still has to go through the row machinery: laying
@@ -4208,7 +4268,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		return
 	}
 	avail := contentW - gap*(n-1)
-	if !tableRow && !keepRow && avail < n*minCol {
+	if !tableRow && !keepRow && !clipRow && avail < n*minCol {
 		l.layoutBlocksFlat(webFlattenFlexItems(grouped), padX, contentW)
 		return
 	}
@@ -4294,7 +4354,6 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		}
 		auto = append(auto, i)
 	}
-	webFlexDebugLog("LWID widths=%v min=%v auto=%d avail=%d", widths, minWidths, len(auto), avail)
 	// Items with no width, basis or grow of their own are as wide as their
 	// content (flex-basis: auto), and justify-content places the room left
 	// over: a header's logo at one end and its menu at the other, a centred
@@ -4331,7 +4390,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	// CNN's top row to cards 61px and 48px wide, with every headline cut to
 	// "Sebast…". The wrap below (layoutFlexRowItems) does the column flow.
 	carousel := !gridMode && !tableRow && len(grouped) > 1 && l.doc != nil && l.doc.FlexScrollX[first.FlexGroup]
-	if fixed > avail && !carousel {
+	if fixed > avail && !carousel && !clipRow {
 		// Subtract the overflow in proportion to each item's shrink factor and
 		// basis, which is the visible participation flex-shrink describes. If
 		// every item refuses to shrink (shrink: 0), the later overflow check
@@ -4431,7 +4490,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	// with one unreadably narrow item beside a wide one is stacked instead, so
 	// every card gets the page's whole measure. Uniform rows (a tag cloud, a
 	// toolbar of buttons) have no wide neighbour and keep their single line.
-	if !tableRow && !gridMode && !keepRow && !inlineRow && !first.FlexWrap && n >= 3 {
+	if !tableRow && !gridMode && !keepRow && !clipRow && !inlineRow && !first.FlexWrap && n >= 3 {
 		narrow, wide := false, false
 		for i := range widths {
 			switch {
@@ -4485,6 +4544,16 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 			}
 		}
 	}
+	// A clipped nowrap row (marquee, badge strip) keeps each item at its
+	// full single-line content width; item wrappers that are themselves flex
+	// containers carry no runs of their own, so measure their subtree.
+	if clipRow {
+		for i, item := range grouped {
+			if w := l.clipRowItemWidth(item, contentW); w > widths[i] {
+				widths[i] = w
+			}
+		}
+	}
 	totalW := gap * (n - 1)
 	for _, w := range widths {
 		totalW += w
@@ -4499,7 +4568,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 	// would be too narrow to read (CNN's top row gives five cards 212px each,
 	// and the 99px thumbnail leaves 80px for the headline). A three-card row
 	// of 491px cards fits as one line and keeps it.
-	if !tableRow && totalW > contentW && (!keepRow || carousel && narrowCards) {
+	if !tableRow && !clipRow && totalW > contentW && (!keepRow || carousel && narrowCards) {
 		// A no-shrink carousel can be wider than the reader viewport. The
 		// reader scrolls vertically, so flow its fixed-width cards into as
 		// many columns as fit instead of shrinking every headline to dots or
@@ -4703,7 +4772,7 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		for _, r := range sub.Rows {
 			nr += len(r.Runs)
 		}
-		webFlexDebugLog("LCELL %d w=%d cx=%d rows=%d runs=%d skip=%d", i, widths[i], cellX[i], len(sub.Rows), nr, l.constraintSkip)
+
 		l.absorbContainerRows(subLayouter.containerRows)
 		if id := containerIDs[i]; id != 0 && l.baseSize > 0 {
 			if size := l.containerSizes[id]; size.Height <= 0 {
@@ -4807,7 +4876,6 @@ func (l *webLayouter) layoutFlexRowItems(items []webBlock, padX, contentW int32,
 		// images: a card's gradient/background image, an embedded video and a
 		// positioned badge all live beside the rows and used to disappear when
 		// the card was a flex or grid item.
-		webFlexDebugLog("LMERGE %d baseRow=%d drop=%d lineH=%d", i, baseRow, drop, lineH)
 		l.mergeFlexSubLayoutShift(cell.sub, cellX[i], baseRow+drop/l.rowH, drop%l.rowH)
 	}
 	if tableRow && n > 0 && grouped[0].blocks[0].Style.CellLastRow {

@@ -1614,9 +1614,12 @@ func renderFooter(renderer *sdl.Renderer, config *Config) {
 }
 
 // footerHintSize is the hint row's type size in design pixels: Home's footer
-// size. The row used to start at the theme's "small" role, which is 24px on a
-// config that does not set it — half again the size of the same hints on Home.
-const footerHintSize = 17
+// size, the Start menu's caption and the hint line of every card. The row used
+// to start at the theme's "small" role, which is 24px on a config that does not
+// set it — half again the size of the same hints on Home. It was 17px, which
+// on the 0.8× compact canvas (the Brick's 1024-wide screen) drew the button
+// names at 13-14px, too small to read on the handheld.
+const footerHintSize = 20
 
 // footerPlan is one hint row laid out for a specific width: the font and
 // spacing that fit, the hints that survived, and every measured badge so

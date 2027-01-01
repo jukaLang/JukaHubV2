@@ -2188,6 +2188,11 @@ func homeFooterWidths(font *ttf.Font, hints []footerHint, width, height int32) (
 	c.vocab, c.remap, c.language = vocab, remap, language
 	c.n, c.total = len(hints), 0
 	badgeD, itemGap := scaleY(22, height), scaleX(18, width)
+	if font != nil {
+		if fh := int32(font.Height()) + 4; fh > badgeD {
+			badgeD = fh
+		}
+	}
 	for i, hint := range hints {
 		c.hints[i] = hint
 		bw, _ := measureText(font, homeHintKey(hint.button, hint.label))
@@ -2225,6 +2230,12 @@ func (h *HomeLayout) drawFooter(renderer *sdl.Renderer, fonts HomeFonts, showBac
 		return
 	}
 	homeTipDraw(renderer, fonts, footer, h.Width, h.Height) // tip of the day above the band (helpdoc.go)
+	// The hints use the footer hint size the scene footers use, not Home's
+	// 17px Small: the same button names must read the same on every screen.
+	fhFont := openHomeFont(uiLegibleFontSize(footerHintSize))
+	if fhFont == nil {
+		fhFont = fonts.Small
+	}
 
 	// The hint sets are fixed arrays: slicing one costs nothing, where building
 	// the list with append allocated on every frame Home was on screen. A copy
@@ -2266,9 +2277,12 @@ func (h *HomeLayout) drawFooter(renderer *sdl.Renderer, fonts HomeFonts, showBac
 	itemGap := scaleX(18, h.Width)
 	badgeD := scaleY(22, h.Height)
 	badgeGap := scaleX(7, h.Width)
-	fh := int32(fonts.Small.Height())
+	fh := int32(fhFont.Height())
+	if fh+4 > badgeD {
+		badgeD = fh + 4
+	}
 
-	badgeWs, groupWs, total := homeFooterWidths(fonts.Small, hints, h.Width, h.Height)
+	badgeWs, groupWs, total := homeFooterWidths(fhFont, hints, h.Width, h.Height)
 	// The hints must stay inside the band and clear of the power button at its
 	// left end: on a narrow canvas the least specific hint (the D-pad) is
 	// dropped first.
@@ -2294,9 +2308,9 @@ func (h *HomeLayout) drawFooter(renderer *sdl.Renderer, fonts HomeFonts, showBac
 		badge := sdl.Rect{X: x, Y: badgeY, W: badgeWs[i], H: badgeD}
 		fillRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, homeGlass(16))
 		strokeRoundedRect(renderer, badge.X, badge.Y, badge.W, badge.H, badge.H/2, 1, homeGlass(45))
-		drawText(renderer, fonts.Small, homeHintKey(g.button, g.label), badge.X+badge.W/2,
+		drawText(renderer, fhFont, homeHintKey(g.button, g.label), badge.X+badge.W/2,
 			badge.Y+(badge.H-fh)/2, homeGlass(210), textAlignCenter)
-		drawText(renderer, fonts.Small, g.label, badge.X+badge.W+badgeGap, textY, ColorTextMuted(), textAlignLeft)
+		drawText(renderer, fhFont, g.label, badge.X+badge.W+badgeGap, textY, ColorTextMuted(), textAlignLeft)
 		x += groupWs[i] + itemGap
 	}
 }
