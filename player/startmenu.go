@@ -487,7 +487,7 @@ var (
 		"Wi-Fi Networks": "wifi", "Screenshot": "camera", "Sleep Screen": "moon",
 		"Ambient": "clock", "Wallpapers": "image", "Edit Home": "edit", "Quit JukaHub": "power",
 		"Check for updates": "update", antivirusEntryName: "antivirus",
-		bugrepEntryName:     "bug", phoneCompanionEntryName: "qr",
+		bugrepEntryName: "bug", phoneCompanionEntryName: "qr",
 		// The rail's groups.
 		"Screens": "grid", "Games": "games", "Tools": "tools", "Plugins": "plugin", "Device": "devices",
 	}

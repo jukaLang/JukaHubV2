@@ -723,6 +723,14 @@ gap, not a silent promise.
   its HTML default label ("Submit"); a `<button>` with no content (a search
   bar's magnifier drawn by a background image, an icon-only nav toggle) shows
   no word at all, since HTML gives it none — the reader does not invent one.
+  `progress` and `meter` draw as rounded bars: their track takes the page's
+  `background` colour when it sets one, their value label sits centred in the
+  bar, and the filled share is CSS `accent-color` when the page names one —
+  else blue for a progress and, for a meter, green in the optimum region,
+  amber in a suboptimal one and red in the region opposite the optimum, from
+  the element's `min`, `max`, `low`, `high`, `optimum` and `value` attributes.
+  CSS `accent-color` (inherited) also colours the box or dot glyph of a ticked
+  checkbox or radio.
 - Table structure: `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th`,
   `caption` render rows and cells through the table grid; `caption` is a
   centred block above the rows. `colspan`/`rowspan` claim grid slots, direct
@@ -737,6 +745,11 @@ gap, not a silent promise.
   that cell's or item's width. Markup a page leaves unclosed (`<td>a<td>b`,
   `<li>` without `</li>`) is closed as HTML's parser closes it, with or
   without scripts.
+- `<details>` draws its summary and `[+]`/`[-]` marker; the body is kept out
+  of the layout until the marker or the summary's own words are activated.
+  `<dialog>` stays hidden unless it carries `open` (an open one is a centred
+  card sized to its content, white with a thin grey border and padding unless
+  the page styles it).
 - `head` metadata and `script`/`style`/`noscript`/`title` content are not
   painted. Raw-text containers (`svg`, `canvas`, `template`, `object`) are not
   interpreted as HTML.

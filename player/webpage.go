@@ -345,10 +345,16 @@ type webBackgroundLayerStyle struct {
 // webStyle is a resolved style for one element. Zero values are meaningful:
 // HasColor/HasBg distinguish "author asked for this" from "inherit".
 type webStyle struct {
-	Color      sdl.Color
-	HasColor   bool
-	Background sdl.Color
-	HasBg      bool
+	Color    sdl.Color
+	HasColor bool
+	// AccentColor is the page's CSS accent-color for form controls: the fill
+	// of a progress or meter bar and the ink of a ticked box or radio dot.
+	// It inherits, so a reset's `accent-color: auto` clears what a parent set;
+	// HasAccentColor false keeps the reader's own colours.
+	AccentColor    sdl.Color
+	HasAccentColor bool
+	Background     sdl.Color
+	HasBg          bool
 	// Backdrop is the nearest ancestor surface (or this element's own one)
 	// that text sits on. It inherits, unlike the background itself, so white
 	// copy inside a dark hero keeps its author colour instead of being
@@ -1716,6 +1722,10 @@ type webRunPos struct {
 	// BoxPad is the inset of a field's text from its box's left edge: the
 	// page's own horizontal padding when it sets one, else the old 6 px.
 	BoxPad int32
+	// Accent is the control's CSS accent-color when HasAccent is set, which
+	// tints a bar's fill (webPaintBar).
+	Accent    sdl.Color
+	HasAccent bool
 	// Field is a text field's own border and corner radius from the page's
 	// CSS (webPaintField); nil leaves the plain filled box.
 	Field *webInlineChip
@@ -2210,6 +2220,10 @@ type webControl struct {
 	// RangeDefault is the value webRangeSetup snapped the markup's value to,
 	// so a form reset returns the slider where it started.
 	RangeDefault float64
+	// MeterLow, MeterHigh and MeterOptimum are a <meter>'s low, high and
+	// optimum attributes with their HTML defaults filled in; they pick the
+	// fill colour of each value region when the page sets no accent-color.
+	MeterLow, MeterHigh, MeterOptimum float64
 	// DefaultValue, DefaultChecked and DefaultChoice are the starting state
 	// the markup gave the control. A reset button restores them: text and
 	// colour values, the checkbox or radio tick, the chosen option, and the
@@ -2260,6 +2274,48 @@ func (c *webControl) BarFraction() float64 {
 		return 1
 	}
 	return f
+}
+
+// meterRegion reports which of a <meter>'s three value regions v falls in:
+// 0 the low region, 1 the middle one and 2 the high one.
+func (c *webControl) meterRegion(v float64) int {
+	low, high := c.MeterLow, c.MeterHigh
+	if high < low {
+		low, high = high, low
+	}
+	switch {
+	case v <= low:
+		return 0
+	case v >= high:
+		return 2
+	}
+	return 1
+}
+
+// BarFillColor is the colour a progress or meter bar fills with when the page
+// sets no accent-color: blue for a progress, and for a meter the colour of
+// the optimum region (green), a suboptimal one (amber) or the region opposite
+// the optimum (red), as a browser paints it.
+func (c *webControl) BarFillColor() sdl.Color {
+	if c == nil {
+		return sdl.Color{}
+	}
+	optimumGreen := sdl.Color{R: 22, G: 163, B: 74, A: 255}
+	if c.Kind != "meter" {
+		return sdl.Color{R: 59, G: 130, B: 246, A: 255}
+	}
+	if c.RangeMax <= c.RangeMin {
+		return optimumGreen
+	}
+	region := c.meterRegion(c.RangeMin + (c.RangeMax-c.RangeMin)*c.BarFraction())
+	optimum := c.meterRegion(c.MeterOptimum)
+	switch {
+	case region == optimum:
+		return optimumGreen
+	case region != 1 && optimum != 1:
+		return sdl.Color{R: 220, G: 38, B: 38, A: 255}
+	}
+	return sdl.Color{R: 217, G: 119, B: 6, A: 255}
 }
 
 // PlaceholderShown reports that a field is drawing its prompt rather than a
@@ -9623,6 +9679,20 @@ func applyWebDecls(st *webStyle, decls map[string]string) {
 			}
 		}
 	}
+	// accent-color tints a control's active part (a progress or meter fill, a
+	// ticked box or radio dot). It inherits: auto/initial/revert clear what a
+	// parent set and inherit/unset keep it.
+	if v, ok := decls["accent-color"]; ok {
+		switch lower := strings.ToLower(strings.TrimSpace(v)); {
+		case lower == "auto", lower == "initial", lower == "revert", lower == "revert-layer":
+			st.AccentColor, st.HasAccentColor = sdl.Color{}, false
+		case webInheritKeyword(lower):
+		default:
+			if c, valid := webColorInValue(v); valid {
+				st.AccentColor, st.HasAccentColor = c, true
+			}
+		}
+	}
 	// background-color decides the surface when the element states one, the
 	// background shorthand otherwise — and a shorthand without a colour
 	// (`background: url(x)`, `none`) resets it to transparent, as a browser's
@@ -16594,11 +16664,39 @@ func (p *webParser) addBarFromTag(tag, attrs string, style webStyle) {
 		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "min"))); ok {
 			ctrl.RangeMin = v
 		}
-		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "max"))); ok && v > ctrl.RangeMin {
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "max"))); ok {
 			ctrl.RangeMax = v
+		}
+		if ctrl.RangeMax < ctrl.RangeMin {
+			ctrl.RangeMax = ctrl.RangeMin
 		}
 		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "value"))); ok {
 			ctrl.RangeValue = v
+		}
+		// The colour hints default to the ends and the midpoint, and are
+		// kept inside the range as HTML says.
+		clampMeter := func(v float64) float64 {
+			if v < ctrl.RangeMin {
+				return ctrl.RangeMin
+			}
+			if v > ctrl.RangeMax {
+				return ctrl.RangeMax
+			}
+			return v
+		}
+		ctrl.MeterLow, ctrl.MeterHigh = ctrl.RangeMin, ctrl.RangeMax
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "low"))); ok {
+			ctrl.MeterLow = clampMeter(v)
+		}
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "high"))); ok {
+			ctrl.MeterHigh = clampMeter(v)
+		}
+		if ctrl.MeterHigh < ctrl.MeterLow {
+			ctrl.MeterLow, ctrl.MeterHigh = ctrl.MeterHigh, ctrl.MeterLow
+		}
+		ctrl.MeterOptimum = ctrl.RangeMin + (ctrl.RangeMax-ctrl.RangeMin)/2
+		if v, ok := webRangeNumber(htmlAttrValue(htmlTagAttribute(attrs, "optimum"))); ok {
+			ctrl.MeterOptimum = clampMeter(v)
 		}
 		ctrl.Value = strconv.FormatFloat(ctrl.RangeValue, 'f', -1, 64)
 	}
@@ -17305,16 +17403,25 @@ func (p *webParser) appendRun(text string, style webStyle) {
 			return
 		}
 	}
+	// A <summary>'s own words open and close the section with the marker, as
+	// they do in a browser: the run carries the section as its tap target. Text
+	// that is already a link or the control's own run keeps its own action.
+	var tapCtrl *webControl
+	if style.Control == nil && style.Href == "" && style.ClickNode == 0 && len(p.details) > 0 {
+		if top := p.details[len(p.details)-1]; top.inSummary {
+			tapCtrl = top.ctrl
+		}
+	}
 	block := p.ensureBlock()
 	n := len(block.Runs)
 	// A run that closed an inline box (Trail), or text that opens one, is not
 	// merged into its neighbour: the box's edges belong to its first and last
 	// words.
 	if n > 0 && block.Runs[n-1].Style == style && block.Runs[n-1].Trail == 0 && !block.Runs[n-1].ClosesChip &&
-		p.pendingLead == 0 && !p.pendingChip && !p.pendingOpens {
+		block.Runs[n-1].TapControl == tapCtrl && p.pendingLead == 0 && !p.pendingChip && !p.pendingOpens {
 		block.Runs[n-1].Text += text
 	} else {
-		run := webRun{Text: text, Style: style}
+		run := webRun{Text: text, Style: style, TapControl: tapCtrl}
 		run.Lead, run.ChipLead, run.OpensChip = p.takeInlineLead()
 		block.Runs = append(block.Runs, run)
 	}
@@ -20903,6 +21010,19 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 							A: color.A,
 						}
 					}
+					// A ticked box or radio dot is filled with the page's accent-color
+					// when it names one, as Chrome paints it; the glyph is the box.
+					if run.Style.HasAccentColor {
+						if ctrl := run.Style.Control; ctrl != nil && ctrl.Checked && (ctrl.Kind == "check" || ctrl.Kind == "radio") {
+							bg := d.Paper
+							if run.Style.HasBackdrop {
+								bg = run.Style.Backdrop
+							} else if run.Style.HasBg {
+								bg = webColorOver(run.Style.Background, d.Paper)
+							}
+							color = webFadeColor(webColorOver(run.Style.AccentColor, bg), bg, run.Style)
+						}
+					}
 					pos := webRunPos{
 						Text:                text,
 						X:                   x,
@@ -20937,6 +21057,8 @@ func (l *webLayouter) layoutBlocks(blocks []webBlock, padX, contentW int32) {
 						Control:             run.Style.Control,
 						TapControl:          run.TapControl,
 						PointerEventsNone:   run.Style.PointerEventsNone,
+						Accent:              run.Style.AccentColor,
+						HasAccent:           run.Style.HasAccentColor && run.Style.Control != nil,
 						BoxW:                boxW, BoxH: boxH, BoxPad: boxPad,
 						// color: transparent keeps the words' room and paints none.
 						Invisible:      run.Style.Invisible || (run.Style.HasColor && run.Style.Color.A == 0 && run.Style.Control == nil),

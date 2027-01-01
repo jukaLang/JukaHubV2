@@ -3469,6 +3469,16 @@ and Back returns to these pages, Back again leaves the app.
 
 Keyboard: Space plays, Tab / Shift+Tab change the page, `[` `]` are L2 / R2,
 Enter, Y (or `=`) and X (or `-`) are A, Y and X, and 1–7 play the pads.
+A USB **MIDI controller** attached to the device plays the Synth while its page
+is on screen: Note On / Off play the selected instrument in the song's key and
+scale with velocity (channel 10 always plays the drums, and the drum notes
+35–46 map to the kit on any channel), the chords instrument sounds its triad,
+the mod wheel (CC 1) and brightness (CC 74) open the filter, CC 7 sets the live
+volume, the sustain pedal (CC 64) holds notes, pitch bend bends two semitones,
+and MIDI Start / Stop drive the transport. With Mix → Record from Play on, MIDI
+notes record into the pattern at the playhead. Mix → MIDI in turns the input
+off; the header and the Play page name the attached controller. Linux (ALSA raw
+MIDI) and Windows (winmm) are supported.
 Exports land in Downloads/music as `Synth 001.wav`… where the Music player
 lists them. The project saves itself to `synth.json` beside JukaHub (and goes
 into backups). The Synth only sounds while its page is on screen.

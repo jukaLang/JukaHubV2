@@ -559,7 +559,9 @@ func avUpdateWork() {
 	avState.updateTone = avUpdateToneGood
 	avState.mu.Unlock()
 	frameMarkDirty()
-	tbxPost(func() { ShowToast(fmt.Sprintf("Antivirus definitions updated to v%d", compiled.Version), ToastKindSuccess) })
+	tbxPost(func() {
+		ShowToast(fmt.Sprintf("Antivirus definitions updated to v%d", compiled.Version), ToastKindSuccess)
+	})
 }
 
 // ── Matching ──────────────────────────────────────────────────────────────

@@ -576,6 +576,9 @@ func main() {
 	// The chosen control profile, its switches, the D-pad modes and the
 	// user's profile files (inmap_profiles.go), before the first press.
 	inmapInit(config)
+	// USB MIDI controllers for the Synth (midi.go): the backend watches for
+	// attached devices in the background from here on.
+	midiStart()
 	// The reader's text zoom is a saved preference too, loaded before the first
 	// browser frame so a page opens at the size the reader left it.
 	browserZoomLoad(config)

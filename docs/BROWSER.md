@@ -476,6 +476,13 @@ they were, and Select still opens the menu. The choice is the
   grid item, but its cards still take one line each, every headline and
   summary under the card above it, instead of stacking onto one cell and
   printing over each other.
+* Draw the page's form widgets: `<progress>` and `<meter>` as rounded bars with
+  their value centred in them, the fill in the page's `accent-color` when it
+  sets one (else blue, or a meter's green/amber/red from `low`, `high` and
+  `optimum`), and the track in the page's own `background` colour; a `<details>`
+  summary opens and closes its section (the marker or the summary's own words,
+  with the body kept out of the layout while closed), and a closed `<dialog>`
+  stays hidden until it has `open`.
 * Show the page's words, not invented ones: a search bar's magnifier built as an
   empty `<button>` with a background icon stays a button with no label (a
   `<input type="submit">` with no value keeps its HTML default, "Submit"), so a

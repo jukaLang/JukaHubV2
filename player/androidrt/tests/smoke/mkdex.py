@@ -1297,19 +1297,6 @@ def build():
     a.int_to_byte(2, 1)
     a.sput(2, (HELLO, "signByte", "I"))
 
-    conv = Asm(4, 0, 0)
-    conv.const16(0, -5)
-    conv.int_to_long(2, 0)
-    conv.long_to_int(0, 2)
-    conv.sput(0, (HELLO, "convNegLow", "I"))
-    conv.long_to_int(0, 3)
-    conv.sput(0, (HELLO, "convNegHigh", "I"))
-    conv.const16(0, 1000)
-    conv.int_to_long(2, 0)
-    conv.long_to_int(0, 2)
-    conv.sput(0, (HELLO, "convPos", "I"))
-    conv.return_void()
-
     # int-to-long sign-extends a negative int into both wide cells, and
     # long-to-int reads the low half back: -5 becomes 0xFFFFFFFB/0xFFFFFFFF.
     a.const16(0, -5)
@@ -3504,7 +3491,6 @@ def build():
         ("<init>", "()V", 0x10001, hello_init),
         ("onCreate", "(Landroid/os/Bundle;)V", 0x1, a),
         ("add3", "(III)I", 0x9, add3),
-        ("conv", "()V", 0x9, conv),
     ])
     d.add_class(HELPER, OBJ, 1, [], [("base", "I")], [
         ("<init>", "()V", 0x10001, helper_init),

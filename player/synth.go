@@ -915,6 +915,14 @@ func synthMixRows() []synthRow {
 				}
 				return "Off"
 			}),
+		synthChoice("MIDI in",
+			func(p *synthProject, dir int) { p.MidiIn = !p.MidiIn },
+			func(p *synthProject) string {
+				if p.MidiIn {
+					return "On"
+				}
+				return "Off"
+			}),
 		synthAction("Copy pattern to next", func() {
 			var to int
 			synthEdit(func(p *synthProject, e *synthEngine) {
@@ -1661,6 +1669,10 @@ func synthFontH(font *ttf.Font) int32 {
 
 // renderSynth draws the page.
 func renderSynth(renderer *sdl.Renderer, config *Config) {
+	// Publish the page and instrument for the MIDI reader, which runs on its
+	// own goroutine (synth_midi.go).
+	synthMidiTab.Store(int32(synthUI.tab))
+	synthMidiInst.Store(int32(synthUI.inst))
 	// The Pads page draws the whole screen the Pads app drew (pads_ui.go),
 	// so the Synth's device closes on its idle timer while it is on show.
 	if synthUI.tab == synthTabPads {
@@ -1675,10 +1687,16 @@ func renderSynth(renderer *sdl.Renderer, config *Config) {
 	}
 	synthTouch()
 	p := synthSnapshot()
+	if !p.MidiIn && synthMidiHeldCount.Load() > 0 {
+		synthMidiReleaseAll(false)
+	}
 	live := synthLive()
 
 	sub := "Pattern " + strconv.Itoa(p.Current+1) + " · " + strconv.Itoa(p.BPM) + " BPM · " +
 		synthKeyNames[synthClampInt(p.Key, 0, 11)] + " " + synthScales[synthClampInt(p.Scale, 0, len(synthScales)-1)].name
+	if label := synthMidiHeaderLabel(&p); label != "" {
+		sub += " · " + label
+	}
 	status, statusInk := "Stopped", sdl.Color{}
 	switch {
 	case live.playing && p.RecLive:
@@ -1944,9 +1962,13 @@ func synthDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fo
 		lane, st := synthPadLaneStep(inst, i)
 		pc := synthLaneColors[lane]
 		fill := WithAlpha(color, 46)
+		flashAt := synthUI.padFlash[i]
+		if t := synthMidiPadFlash(i); t.After(flashAt) {
+			flashAt = t
+		}
 		switch {
-		case now.Sub(synthUI.padFlash[i]) < 250*time.Millisecond:
-			fl := 1 - now.Sub(synthUI.padFlash[i]).Seconds()/0.25
+		case now.Sub(flashAt) < 250*time.Millisecond:
+			fl := 1 - now.Sub(flashAt).Seconds()/0.25
 			fill = WithAlpha(pc, uint8(90+140*fl))
 		case focused && i == synthUI.playPad:
 			fill = WithAlpha(pc, 120)
@@ -1981,6 +2003,7 @@ func synthDrawPlay(renderer *sdl.Renderer, config *Config, small, medium *ttf.Fo
 		lines := []string{
 			synthPresetName(p, inst),
 			synthKeyNames[synthClampInt(p.Key, 0, 11)] + " " + synthScales[synthClampInt(p.Scale, 0, len(synthScales)-1)].name,
+			synthMidiPlayLine(p),
 		}
 		hints := []string{"A plays the pad", "D-pad walks them"}
 		if p.RecLive {
