@@ -806,7 +806,7 @@ const AI = (() => {
       const applied = addSuggestedElements(suggestion) || [];
       if (applied.length) {
         status('Applied ' + applied.length + ' of ' + suggestion.length +
-          ' element(s) to the current scene.', 'success');
+          (suggestion.length === 1 ? ' element' : ' elements') + ' to the current scene.', 'success');
       } else {
         status('Those elements are already in this scene \u2014 nothing new to add.', 'warning');
       }
@@ -1057,7 +1057,7 @@ const AI = (() => {
       status('Those elements are already in this scene \u2014 nothing new to add.', 'warning');
       return;
     }
-    status('Imported ' + added + ' element(s) into this scene' +
+    status('Imported ' + added + (added === 1 ? ' element' : ' elements') + ' into this scene' +
       (name ? ' (from \u201c' + name + '\u201d)' : '') + '.', 'success');
   }
 

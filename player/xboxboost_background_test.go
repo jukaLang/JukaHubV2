@@ -99,7 +99,7 @@ func TestBackgroundHalfActsOnEveryCategory(t *testing.T) {
 	}
 	details := backgroundDetails(s)
 	for _, want := range []string{
-		"video link prefetch stopped (2 link(s))",
+		"video link prefetch stopped (2 links)",
 		"media library scan stopped",
 		"speech recognizer stopped",
 		"page cache dropped",
