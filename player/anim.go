@@ -178,7 +178,7 @@ func uiAnimating() bool {
 		(homePowerConfirm.open && homePowerConfirm.enter.active) ||
 		homeLayoutAnimating() || synthAnimating() || padsAnimating() || homeFocusGlide.animating() ||
 		gameLibDimEase.animating() || gameLibraryScrubAnimating() ||
-		libraryConsoleAccentAnimating()
+		libraryConsoleAccentAnimating() || downloadSummaryVisible()
 }
 
 // ── Layer compositing ─────────────────────────────────────────────────

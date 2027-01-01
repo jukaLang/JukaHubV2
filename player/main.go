@@ -2988,6 +2988,11 @@ func main() {
 						if shotPreviewClick(config, mx, my) {
 							break
 						}
+						// A click on the download queue's finished card
+						// dismisses it (download_summary.go).
+						if downloadSummaryClick(mx, my) {
+							break
+						}
 						if toastRect.W > 0 && toastRect.H > 0 && pointInRect(mx, my, toastRect) {
 							currentToastMu.Lock()
 							toastMsg := currentToast.Message
@@ -5078,6 +5083,9 @@ func main() {
 			// shown here, where the toast state belongs.
 			timelapseDrainNotice()
 			renderHTML5GameInApp(renderer, config)
+			// The one card that sums up a download queue once it empties
+			// (download_summary.go), under the toasts and the modal overlays.
+			downloadSummaryRender(renderer, config)
 			if !gameAssistOverlayActive() {
 				// Over a paused game gameAssistRender draws the toast above the
 				// overlay itself (toasts from the in-game menu, video overlay and
