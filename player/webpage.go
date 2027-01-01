@@ -7238,7 +7238,9 @@ func webDeclsHide(decls map[string]string) bool {
 // would fade every link on the page.
 // webInlineFadeStart reports an inline style that holds an entrance fade at
 // its invisible start: opacity 0 and a transition that animates opacity (or
-// all properties). The reader shows the entered state instead.
+// all properties), or opacity 0 with a small script-driven translate/scale
+// (Framer Motion and scroll-reveal components write that start state inline
+// and animate it after hydration; the reader shows the entered state).
 func webInlineFadeStart(decls map[string]string) bool {
 	v, ok := decls["opacity"]
 	if !ok {
@@ -7251,7 +7253,60 @@ func webInlineFadeStart(decls map[string]string) bool {
 	if t == "" {
 		t = strings.ToLower(decls["transition-property"])
 	}
-	return strings.Contains(t, "opacity") || strings.Contains(t, "all")
+	if strings.Contains(t, "opacity") || strings.Contains(t, "all") {
+		return true
+	}
+	return webInlineRevealShift(decls["transform"]) || webInlineRevealShift(decls["translate"])
+}
+
+// webInlineRevealShift reports an inline transform that is an entrance slide
+// or pop (translate/scale in lengths, not a percentage centring transform).
+func webInlineRevealShift(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" || strings.Contains(v, "%") {
+		return false
+	}
+	for _, fn := range []string{"translate(", "translatex(", "translatey(", "translate3d(", "scale(", "scale3d("} {
+		if strings.Contains(v, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// webClipRectEmpty reports CSS `clip: rect(...)` with a zero-area rectangle,
+// the sr-only idiom (`clip: rect(0, 0, 0, 0)` or `rect(1px, 1px, 1px, 1px)`).
+// The reader has no separate clip rectangle, so such an element is hidden
+// instead of leaving its screen-reader label drawn over the page.
+func webClipRectEmpty(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(v, "rect(") || !strings.HasSuffix(v, ")") {
+		return false
+	}
+	inner := strings.ReplaceAll(v[len("rect("):len(v)-1], ",", " ")
+	fields := strings.Fields(inner)
+	if len(fields) != 4 {
+		return false
+	}
+	var side [4]float64
+	for i, f := range fields {
+		if f == "auto" {
+			return false
+		}
+		if webZeroLengthToken(f) {
+			continue
+		}
+		if pct, ok := webPercentValue(f); ok {
+			side[i] = pct
+			continue
+		}
+		n := webLength(f, 16)
+		if n == 0 {
+			return false
+		}
+		side[i] = n
+	}
+	return side[0] >= side[2] || side[3] >= side[1]
 }
 
 func webDeclsReveal(decls map[string]string) bool {
@@ -11415,6 +11470,14 @@ func applyWebLayoutDecls(st *webStyle, decls map[string]string) {
 			// page; it keeps its flow rows and layout records a pinned copy.
 			st.Position = webPositionStatic
 			st.Sticky = true
+		}
+	}
+	if st.Position == webPositionAbsolute || st.Position == webPositionFixed {
+		for _, key := range []string{"clip", "-webkit-clip"} {
+			if v, ok := decls[key]; ok && webClipRectEmpty(v) {
+				st.Hidden = true
+				break
+			}
 		}
 	}
 	if v, ok := decls["z-index"]; ok {
@@ -15597,9 +15660,21 @@ func (p *webParser) computeStyle(el webElement, attrs string) webStyle {
 	// stylesheet's opacity:0 still hides as usual.
 	if webInlineFadeStart(inlineDecls) {
 		delete(inlineDecls, "opacity")
+		if webInlineRevealShift(inlineDecls["transform"]) {
+			delete(inlineDecls, "transform")
+		}
+		if webInlineRevealShift(inlineDecls["translate"]) {
+			delete(inlineDecls, "translate")
+		}
 	}
 	if webInlineFadeStart(inlineImportant) {
 		delete(inlineImportant, "opacity")
+		if webInlineRevealShift(inlineImportant["transform"]) {
+			delete(inlineImportant, "transform")
+		}
+		if webInlineRevealShift(inlineImportant["translate"]) {
+			delete(inlineImportant, "translate")
+		}
 	}
 	// The cascade blocks in increasing priority: presentation hints, the
 	// sheet's normal declarations in cascade order, the inline style, the
