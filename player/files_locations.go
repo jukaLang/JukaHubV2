@@ -43,6 +43,12 @@ const (
 	filesLocDownloads
 	filesLocSystem
 	filesLocDrive
+	filesLocPictures
+	filesLocVideos
+	filesLocMusic
+	filesLocDocuments
+	filesLocRecordings
+	filesLocScreenshots
 )
 
 // filesLocation is one row of the Locations list.
@@ -256,6 +262,20 @@ func filesBuildLocations(config *Config) []filesLocation {
 	switch {
 	case IsTrimuiDevice() && filesLooksLikeCard(root):
 		add(filesLocation{Label: "SD card", Path: root, Kind: filesLocCard, Detail: "Games, music, videos and apps"})
+		for _, spec := range []struct {
+			label, rel, detail string
+			kind               filesLocationKind
+		}{
+			{"Pictures", "Pictures", "Photos and images", filesLocPictures},
+			{"Videos", "Videos", "Movies and video clips", filesLocVideos},
+			{"Movies", "Movies", "Movies and video clips", filesLocVideos},
+			{"Music", "Music", "Songs and audio", filesLocMusic},
+			{"Documents", "Documents", "Documents and files", filesLocDocuments},
+			{"Recordings", "Recordings", "Game and screen captures", filesLocRecordings},
+			{"Screenshots", "Screenshots", "Captured screenshots", filesLocScreenshots},
+		} {
+			add(filesLocation{Label: spec.label, Path: filepath.Join(root, spec.rel), Kind: spec.kind, Detail: spec.detail})
+		}
 	case filesSamePath(root, app):
 		add(filesLocation{Label: "JukaHub folder", Path: root, Kind: filesLocApp, Detail: "The app and its data"})
 	default:
@@ -269,6 +289,15 @@ func filesBuildLocations(config *Config) []filesLocation {
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		add(filesLocation{Label: "Home", Path: home, Kind: filesLocHome, Detail: "Your user folder"})
 		add(filesLocation{Label: "Downloads", Path: filepath.Join(home, "Downloads"), Kind: filesLocDownloads, Detail: "Downloaded files"})
+		add(filesLocation{Label: "Pictures", Path: filepath.Join(home, "Pictures"), Kind: filesLocPictures, Detail: "Photos and images"})
+		add(filesLocation{Label: "Videos", Path: filepath.Join(home, "Videos"), Kind: filesLocVideos, Detail: "Movies and video clips"})
+		add(filesLocation{Label: "Music", Path: filepath.Join(home, "Music"), Kind: filesLocMusic, Detail: "Songs and audio"})
+		add(filesLocation{Label: "Documents", Path: filepath.Join(home, "Documents"), Kind: filesLocDocuments, Detail: "Documents and files"})
+		add(filesLocation{Label: "Screenshots", Path: screenshotDir(), Kind: filesLocScreenshots, Detail: "Captured screenshots"})
+	}
+	add(filesLocation{Label: "Screenshots", Path: screenshotDir(), Kind: filesLocScreenshots, Detail: "Captured screenshots"})
+	if dir := strings.TrimSpace(recordingsDirFor(config)); dir != "" {
+		add(filesLocation{Label: "Recordings", Path: dir, Kind: filesLocRecordings, Detail: "Game and screen captures"})
 	}
 	for _, drive := range filesDrives() {
 		add(drive)
@@ -817,6 +846,16 @@ func filesLocationIcon(loc filesLocation) string {
 		return "home"
 	case filesLocDownloads:
 		return "download"
+	case filesLocPictures, filesLocScreenshots:
+		return "image"
+	case filesLocVideos:
+		return "video"
+	case filesLocMusic:
+		return "music"
+	case filesLocDocuments:
+		return "document"
+	case filesLocRecordings:
+		return "video"
 	case filesLocApp:
 		return "juka"
 	case filesLocSystem:

@@ -1470,8 +1470,19 @@ func (l *webLayouter) scrollWrapItemWidth(blocks []webBlock) int32 {
 // words instead of whole runs, so a long label keeps its word intact in a
 // shrinking row.
 // webBlockHasMedia reports a block that paints a picture, video or icon.
+// An inline picture lives in a run of its paragraph's block, not in a block
+// of its own, so the runs are checked too.
 func webBlockHasMedia(b *webBlock) bool {
-	return b.Image || b.Video || b.Icon != nil || b.Placeholder || b.Style.BackgroundImage != ""
+	if b.Image || b.Video || b.Icon != nil || b.Placeholder || b.Style.BackgroundImage != "" {
+		return true
+	}
+	for i := range b.Runs {
+		r := &b.Runs[i]
+		if r.Image != nil || r.Style.BackgroundImage != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // flexRowHasMedia reports whether any item in a nowrap clipped row holds a
