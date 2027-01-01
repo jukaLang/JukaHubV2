@@ -75,6 +75,8 @@ type themeAISpec struct {
 	BubbleStyle    string            `json:"bubbleStyle"`
 	Font           string            `json:"font"`
 	Style          string            `json:"style"`
+	GlassFill      *float64          `json:"glassFill"`
+	GlassEdge      *float64          `json:"glassEdge"`
 	// Relative changes to the current palette, in percent (-100..100):
 	// brighten moves the background and surfaces lighter (+) or darker (-),
 	// saturate adds or removes colour, warmth shifts warm (+) or cool (-), and
@@ -126,7 +128,7 @@ func themeAISystemPrompt() string {
 	b.WriteString(`layout ("tabs","dashboard","grid","carousel","widgets"), carousel ("hub","ps4","ps1","ps2","ps3","psp","ios","android","strip","switch","text","library"), `)
 	b.WriteString(`tileRadius (0..32), focusRing (#rrggbb), focusRing2 (#rrggbb), textScale (85..145 percent), bubbleStyle ("rounded", "square", "soft", "pill"), `)
 	b.WriteString(`font ("inter", "atkinson", "poppins", "kanit", "sharetechmono", "vt323", "silkscreen", "pressstart", "comicneue"; downloaded on demand when not installed), `)
-	b.WriteString(`style ("glass", "flat", "outlined", "terminal", "paper", "elevated" — the surface recipe, not a colour), reset (true restores the default theme). `)
+	b.WriteString(`style ("glass", "flat", "outlined", "terminal", "paper", "elevated" — the surface recipe, not a colour), glassFill, glassEdge (0..300 percent for this theme's glass fill and edge strength; 100 is the shipped strength), reset (true restores the default theme). `)
 	b.WriteString("For a mood or description such as cozy, pastel, neon, space or retro, design a whole readable palette (background, surface, text, accent and glow) instead of only picking a preset. ")
 	b.WriteString("Leave out anything the user did not ask to change; to change many things at once, set every key the user asks for in one answer. ")
 	b.WriteString("A bare theme object without the reply wrapper is also accepted. ")
@@ -320,7 +322,7 @@ var themeAIJSONObject = lazyRegexp(`(?s)\{.*\}`)
 
 // themeAISpecHasChange reports whether the spec asks to change anything.
 func themeAISpecHasChange(t themeAISpec) bool {
-	if t.Reset || t.TileRadius != nil || t.TextScale != nil ||
+	if t.Reset || t.TileRadius != nil || t.TextScale != nil || t.GlassFill != nil || t.GlassEdge != nil ||
 		t.Brighten != nil || t.Saturate != nil || t.Warmth != nil || t.Contrast != nil ||
 		len(t.ConsoleAccents) > 0 {
 		return true
@@ -1451,6 +1453,8 @@ func themeFileFromPreset(p ThemePreset, name string) themeFile {
 		BoxArtAccents:  p.BoxArtAccents,
 		Font:           p.Font,
 		Style:          p.Style,
+		GlassFill:      themeGlassClone(p.GlassFill),
+		GlassEdge:      themeGlassClone(p.GlassEdge),
 	}
 }
 
@@ -1847,6 +1851,16 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	if style := strings.ToLower(strings.TrimSpace(spec.Style)); themeChromeValid(style) {
 		file.Style = style
 	}
+	if spec.GlassFill != nil {
+		if v, ok := themeGlassClamp(*spec.GlassFill); ok {
+			file.GlassFill = &v
+		}
+	}
+	if spec.GlassEdge != nil {
+		if v, ok := themeGlassClamp(*spec.GlassEdge); ok {
+			file.GlassEdge = &v
+		}
+	}
 	accentCount := 0
 	if len(spec.ConsoleAccents) > 0 {
 		if file.ConsoleAccents == nil {
@@ -1933,6 +1947,9 @@ func themeAIApplySpec(config *Config, spec themeAISpec) (string, error) {
 	}
 	if file.Style != "" && base.Style != file.Style {
 		parts = append(parts, file.Style+" surfaces")
+	}
+	if !themeGlassEqual(file.GlassFill, base.GlassFill) || !themeGlassEqual(file.GlassEdge, base.GlassEdge) {
+		parts = append(parts, "glass strength")
 	}
 	if spec.TextScale != nil {
 		parts = append(parts, "text "+strconv.Itoa(clampInt(*spec.TextScale, 85, 145))+"%")

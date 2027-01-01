@@ -75,6 +75,13 @@ type ThemePreset struct {
 	// frosted-pane look. It changes fill/edge strength, ring weight and corner
 	// roundness, not just colour.
 	Style string
+	// GlassFill and GlassEdge, when set, override the surface recipe's glass
+	// fill and edge strength for this theme alone, in percent of the shipped
+	// glass (0..300; 100 is the shipped strength). Nil keeps the style's own
+	// values. A theme file sets them with "glassFill" and "glassEdge"
+	// (theme_glass.go).
+	GlassFill *float64
+	GlassEdge *float64
 
 	Background    string
 	ButtonColor   string
