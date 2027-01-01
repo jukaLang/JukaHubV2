@@ -207,7 +207,7 @@ function poll(){
   fails=0;apply(s);setTimeout(poll,0);
  }).catch(function(e){
   clearTimeout(timer);polling=false;pollCtl=null;
-  if(e&&e.fatal){showJoin('That party has ended. Scan the code on the handheld to join the new one.');return;}
+  if(e&&e.fatal){showJoin('You are no longer in the game. Press Join to get back in, or scan the code on the handheld if it changed.');return;}
   if((e&&e.stale)||my!==token){poll();return;}
   if(ctl&&ctl.wake){setTimeout(poll,0);return;}
   fails++;

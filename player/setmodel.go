@@ -625,6 +625,8 @@ func setHomeLayoutOptions(*Config) []setOption {
 			note = "Big cards in a row"
 		case homeArrangementWidgets:
 			note = "Move, resize, add and remove tiles"
+		case homeArrangementDock:
+			note = "Content first, with the system tools in a quiet dock"
 		}
 		out = append(out, setOption{Value: name, Label: homeArrangementChoiceLabel(name), Note: note})
 	}

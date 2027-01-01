@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -207,6 +208,18 @@ func feRoot(config *Config) string {
 	if loc := filesActiveLocation(); loc != "" {
 		return loc
 	}
+	// Reopen the folder the user was in last time: restore the location it
+	// belonged to on the first read of a session.
+	if filesNav.location == "" && config != nil {
+		if v, ok := config.Variables.Custom["files_last_loc"].(string); ok {
+			if info, err := os.Stat(v); err == nil && info.IsDir() {
+				filesNav.location = v
+			}
+		}
+	}
+	if loc := filesActiveLocation(); loc != "" {
+		return loc
+	}
 	return filesDefaultRoot(config)
 }
 
@@ -233,6 +246,13 @@ func feCurrentPath(config *Config) string {
 	}
 	if p, ok := config.Variables.Custom["fe_path"].(string); ok && strings.TrimSpace(p) != "" {
 		if dir, err := existingDirWithin(root, p); err == nil {
+			return dir
+		}
+	}
+	// Reopen the folder last open across restarts when nothing else names one.
+	if v, ok := config.Variables.Custom["files_last_path"].(string); ok && strings.TrimSpace(v) != "" {
+		if dir, err := existingDirWithin(root, v); err == nil {
+			config.Variables.Custom["fe_path"] = dir
 			return dir
 		}
 	}
@@ -265,6 +285,32 @@ func feListDirectory(config *Config) {
 	config.Variables.Custom["fe_entries"] = list
 	config.Variables.Custom["fe_path"] = path
 	filesNav.listedPath = path
+	// Remember the folder that is open so Files can reopen it next time.
+	if !filesNav.atLocations {
+		if config.Variables.Custom == nil {
+			config.Variables.Custom = map[string]interface{}{}
+		}
+		config.Variables.Custom["files_last_loc"] = filesNav.location
+		config.Variables.Custom["files_last_path"] = path
+		// Keep the last five opened folders for the Locations list.
+		recent := []string{path}
+		seen := map[string]bool{filepath.Clean(path): true}
+		for _, d := range filesRecentDirs(config) {
+			c := filepath.Clean(d)
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			recent = append(recent, d)
+			if len(recent) >= 5 {
+				break
+			}
+		}
+		config.Variables.Custom["files_recent_dirs"] = recent
+		if changed {
+			saveConfig(config)
+		}
+	}
 	filesNav.listedRoot = feRoot(config)
 	filesNav.listErr = err
 	filesNav.hiddenCount = hidden

@@ -1462,6 +1462,13 @@ func musicSetVolume(v float64) {
 	music.mu.Unlock()
 }
 
+// musicVolume reports the current playback volume.
+func musicVolume() float64 {
+	music.mu.Lock()
+	defer music.mu.Unlock()
+	return music.volume
+}
+
 func musicAdjustVolume(delta float64) {
 	music.mu.Lock()
 	v := music.volume + delta

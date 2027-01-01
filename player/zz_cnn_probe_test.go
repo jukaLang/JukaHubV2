@@ -59,12 +59,33 @@ func TestZZCNNProbe(t *testing.T) {
 		elem:  Element{Font: "body", Width: StringOrInt(strconv.Itoa(pw)), Height: StringOrInt(strconv.Itoa(ph))},
 		width: int32(pw),
 	}
-	doc, layout, _, _ := h.loadBigSite("zz_cnn", "cnn")
+	html, baseURL, sheets := loadBigSiteFixtures(t, "cnn")
+	doc := parseWebPageWithLinkedSheets(html, "", baseURL, sheets)
+	if os.Getenv("ZZ_NOCLIP") != "" {
+		doc.FlexClipRow = map[int]bool{}
+	}
+	variable := "zz_cnn"
+	h.elem.Variable = variable
+	setBrowserDocument(variable, doc)
+	defer setBrowserDocument(variable, nil)
+	layout := browserPageLayout(h.config, h.elem)
+	if layout == nil || len(layout.Rows) == 0 {
+		t.Fatal("browserPageLayout returned no rows")
+	}
+	h.paintPage(doc, layout, 0)
 	for g := range doc.FlexClipRow {
-		count, wrap, dir, firstTxt := 0, false, 0, ""
+		count, wrap, dir, firstTxt, images := 0, false, 0, "", 0
+		var boxes []int
 		for i := range doc.Blocks {
 			b := &doc.Blocks[i]
-			if b.FlexGroup != g {
+			member := b.FlexGroup == g
+			for _, tr := range b.FlexTrail {
+				if tr.group == g {
+					member = true
+					break
+				}
+			}
+			if !member {
 				continue
 			}
 			count++
@@ -72,6 +93,9 @@ func TestZZCNNProbe(t *testing.T) {
 				wrap = true
 			}
 			dir = b.FlexDir
+			if webBlockHasMedia(b) {
+				images++
+			}
 			if firstTxt == "" {
 				for _, r := range b.Runs {
 					if t := strings.TrimSpace(r.Text); t != "" {
@@ -80,9 +104,13 @@ func TestZZCNNProbe(t *testing.T) {
 					}
 				}
 			}
+			if len(boxes) < 6 && len(b.Boxes) > 0 {
+				boxes = append(boxes, b.Boxes[len(b.Boxes)-1])
+			}
 		}
-		t.Logf("CLIPROW g=%d count=%d wrap=%v dir=%d first=%.40q", g, count, wrap, dir, firstTxt)
+		t.Logf("CLIPROW g=%d count=%d wrap=%v dir=%d media=%d first=%.30q boxes=%v", g, count, wrap, dir, images, firstTxt, boxes)
 	}
+	t.Logf("CLIPMAP n=%d", len(doc.FlexClipRow))
 	if v := os.Getenv("ZZ_ROW"); v != "" {
 		var n int
 		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 {

@@ -201,6 +201,12 @@ func castTunnelProcReplace(cancel context.CancelFunc, url string, pid, gen int) 
 // address. It waits up to castTunnelWait for cloudflared to print the address,
 // claims the link for the attempt's generation, and registers the program.
 func castTunnelOpen(port, gen int) (string, error) {
+	return castTunnelOpenHooks(port, gen, publicLinkHooks{ready: castTunnelReady})
+}
+
+// castTunnelOpenHooks opens a Cloudflare quick tunnel for whichever feature
+// owns the hooks (Screen Share by default).
+func castTunnelOpenHooks(port, gen int, h publicLinkHooks) (string, error) {
 	bin, err := castTunnelEnsure()
 	if err != nil {
 		return "", err
@@ -253,11 +259,11 @@ func castTunnelOpen(port, gen int) (string, error) {
 		// record has taken minutes or never appeared at all. Ask the public
 		// address for the companion page before the link is handed out, so a
 		// dead name is an error here and not a broken link in the chat.
-		if err := castTunnelReady(u, castTunnelReadyWait); err != nil {
+		if err := h.readyLink(u, castTunnelReadyWait); err != nil {
 			cancel()
 			return "", errors.New("Cloudflare printed " + u + " but the address does not answer: " + err.Error())
 		}
-		if !castInternetClaimOn(gen, "cloudflare", u, port) {
+		if !h.claimLink(gen, "cloudflare", u, port) {
 			// A newer switch owns the link now: this tunnel closes instead of
 			// running on beside it.
 			cancel()
@@ -267,7 +273,7 @@ func castTunnelOpen(port, gen int) (string, error) {
 		if cmd.Process != nil {
 			pid = cmd.Process.Pid
 		}
-		castTunnelProcReplace(cancel, u, pid, gen)
+		h.replaceLink(cancel, u, pid, gen)
 		return u, nil
 	case err := <-waited:
 		// The stderr reader may still be holding the last lines; give it a

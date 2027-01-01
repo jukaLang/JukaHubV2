@@ -427,6 +427,11 @@ func (m *netMonitor) update() {
 	if backAfterWake || (changed && result.online) {
 		chatNetworkBack()
 	}
+	if result.online && (firstCheck || changed || backAfterWake) {
+		// Shared descriptions and ratings edited while offline go out now
+		// (game_shared_sync.go).
+		go gameSharedSyncPending()
+	}
 }
 
 // probeBudget bounds the whole probe inside a wake's reconnect window

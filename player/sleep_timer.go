@@ -31,6 +31,9 @@ var sleepTimerState struct {
 	// now and powerOff are injectable for tests.
 	now      func() time.Time
 	powerOff func()
+	// music fade state for the last 30 seconds before power off.
+	musicFadeOriginal float64
+	musicFadeActive   bool
 }
 
 func init() {
@@ -125,6 +128,7 @@ func sleepTimerArm(minutes int) bool {
 	offAt := sleepTimerState.now().Add(time.Duration(minutes) * time.Minute).Format("15:04")
 	ShowToast(fmt.Sprintf("Sleep timer: %d min \u00b7 off at %s", minutes, offAt), ToastKindInfo)
 	go sleepTimerRun(cancel)
+	go sleepTimerMusicFade(cancel, sleepTimerState.deadline)
 	return true
 }
 
@@ -206,6 +210,51 @@ func sleepTimerCheck(now time.Time) bool {
 	ShowToast("Sleep timer: powering off", ToastKindWarning)
 	sleepTimerState.powerOff()
 	return true
+}
+
+// sleepTimerMusicFade fades the background music down over the last 30 seconds
+// of the sleep timer, and restores it if the timer is cancelled.
+func sleepTimerMusicFade(cancel <-chan struct{}, deadline time.Time) {
+	fadeStart := deadline.Add(-30 * time.Second)
+	for {
+		now := sleepTimerState.now()
+		if !now.Before(fadeStart) {
+			break
+		}
+		select {
+		case <-cancel:
+			return
+		case <-time.After(time.Second):
+		}
+		if !sleepTimerActive() {
+			return
+		}
+	}
+	original := musicVolume()
+	sleepTimerState.mu.Lock()
+	sleepTimerState.musicFadeOriginal = original
+	sleepTimerState.musicFadeActive = true
+	sleepTimerState.mu.Unlock()
+	steps := 30
+	for i := 1; i <= steps; i++ {
+		select {
+		case <-cancel:
+			musicSetVolume(original)
+			sleepTimerState.mu.Lock()
+			sleepTimerState.musicFadeActive = false
+			sleepTimerState.mu.Unlock()
+			ShowToast(fmt.Sprintf("Sleep timer cancelled · volume restored to %d%%", int(original*100+0.5)), ToastKindInfo)
+			return
+		case <-time.After(time.Second):
+		}
+		if !sleepTimerActive() {
+			return
+		}
+		musicSetVolume(original * (1 - float64(i)/float64(steps)))
+	}
+	sleepTimerState.mu.Lock()
+	sleepTimerState.musicFadeActive = false
+	sleepTimerState.mu.Unlock()
 }
 
 // sleepTimerReset clears all state. Intended for tests.

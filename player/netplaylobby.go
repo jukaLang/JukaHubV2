@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // netplayAvailableRooms returns the real rooms the existing netplay system
@@ -46,25 +48,41 @@ func netplayOpenLastGamePanel() error {
 	return nil
 }
 
-// netplayReconnectLast joins the last address the netplay panel connected to.
-// It reuses the normal plan/launch path, so relay sessions and the reachability
-// check behave exactly as they do from the panel.
+// netplayLastJoin is the last room this visit joined, exactly as it was
+// launched (game, core, password, player slot), so Reconnect goes back to that
+// room and not to whatever was played since.
+var netplayLastJoin struct {
+	mu   sync.Mutex
+	plan netplayPlan
+	ok   bool
+}
+
+// netplayNoteJoined records a join that started. A join over a link is not
+// kept: its bridge closes with the game, so the invite has to be opened again.
+func netplayNoteJoined(plan netplayPlan) {
+	netplayLastJoin.mu.Lock()
+	defer netplayLastJoin.mu.Unlock()
+	if plan.Session.Tunnel != "" {
+		netplayLastJoin.plan, netplayLastJoin.ok = netplayPlan{}, false
+		return
+	}
+	netplayLastJoin.plan, netplayLastJoin.ok = plan, true
+}
+
+// netplayReconnectLast joins that room again through the normal launch path,
+// so relay sessions and the reachability check behave as they do from the panel.
 func netplayReconnectLast(config *Config) error {
-	game, ok := netplayLastGame()
+	if !netplayEnabled(config) {
+		return errors.New("netplay is off — turn LAN play on in Quick Settings")
+	}
+	netplayLastJoin.mu.Lock()
+	plan, ok := netplayLastJoin.plan, netplayLastJoin.ok
+	netplayLastJoin.mu.Unlock()
 	if !ok {
-		return errors.New("play a game first")
+		return errors.New("no room to go back to; join a room first")
 	}
-	address := strings.TrimSpace(netplayLastAddress)
-	if address == "" {
-		return errors.New("no previous netplay address; join a room first")
+	if !regularFile(plan.Session.Game.Path) {
+		return errors.New("ROM is missing: " + filepath.Base(plan.Session.Game.Path))
 	}
-	plan, err := netplayPlanFor(netplayJoin, game, address)
-	if err != nil {
-		return err
-	}
-	if err := netplayLaunch(plan, config); err != nil {
-		return err
-	}
-	netplayLastAddress = plan.Session.rememberedAddress()
-	return nil
+	return netplayLaunch(plan, config)
 }

@@ -432,10 +432,10 @@ func xpackValidate(e *xpackEntry) {
 	if layout := strings.ToLower(strings.TrimSpace(m.HomeLayout)); layout != "" {
 		switch layout {
 		case homeArrangementCustom, homeArrangementDashboard, homeArrangementGrid,
-			homeArrangementCarousel, homeArrangementWidgets, homeArrangementTabs:
+			homeArrangementCarousel, homeArrangementWidgets, homeArrangementTabs, homeArrangementDock:
 			m.HomeLayout = layout
 		default:
-			drop("Home layout %q is not custom, dashboard, grid, carousel, widgets or tabs", m.HomeLayout)
+			drop("Home layout %q is not custom, dashboard, grid, carousel, widgets, tabs or dock", m.HomeLayout)
 			m.HomeLayout = ""
 		}
 	}

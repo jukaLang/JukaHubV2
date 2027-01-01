@@ -40,6 +40,8 @@ func gameStatsSupabaseConnect() {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			gameStatsSupabaseEnabled.Store(true)
 			logInfo("gamestats", "supabase connected")
+			// Share any description or rating edited while offline.
+			go gameSharedSyncPending()
 		} else {
 			logWarn("gamestats", "supabase connect status %d", resp.StatusCode)
 		}
