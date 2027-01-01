@@ -71,7 +71,7 @@ func brwDefaultBrowserSettingsRow() setRow {
 				return "Install the WPE browser below to switch; links open the official browser now"
 			}
 			if brwDefaultBrowserIsWPE(c) {
-				return "Links and the Browser app open the WPE browser; the official browser still opens from the menu"
+				return "Links and the Browser app open the WPE browser; switch back here or with WPE browser in Quick Settings"
 			}
 			return "Links and the Browser app open the official browser; WPE opens from the Browser menu or here"
 		},

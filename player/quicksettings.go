@@ -65,6 +65,8 @@ const (
 	// Night light: the warm picture, on a schedule or on demand
 	// (nightlight.go).
 	qsActionNightLight
+	// WPE as the default browser (brw_browser_switch.go), once installed.
+	qsActionWPEBrowser
 )
 
 type qsToggle struct {
@@ -213,6 +215,7 @@ func qsInit() {
 			{Label: "Microphone mute", Icon: "[M]", Action: qsActionMicMute},
 			{Label: "Flip screen", Icon: "[F]", Action: qsActionScreenFlip},
 			{Label: "Night light", Icon: "[N]", Action: qsActionNightLight},
+			{Label: "WPE browser", Icon: "[W]", Action: qsActionWPEBrowser},
 		},
 		sliders: []qsSlider{
 			{Label: "Volume", Icon: "[V]", Action: "volume", Value: 0.8, Min: 0, Max: 1},
@@ -360,6 +363,7 @@ func qsRefreshAvailability() {
 		qsActionAirplane:           airplaneBackend(),
 		qsActionLedSync:            ledSyncAvailable(),
 		qsActionLowPower:           true,
+		qsActionWPEBrowser:         wpeBrowserInstalled(),
 		qsActionReducedMotion:      true,
 		qsActionQuiet:              true,
 		qsActionFullscreen:         !P().IsHandheld(), // the Settings row is hidden on handhelds too
@@ -557,6 +561,8 @@ func qsSyncFromConfig(config *Config) {
 		managed := currentPowerMode(config) != PowerModeDefault
 		for i := range qs.toggles {
 			switch qs.toggles[i].Action {
+			case qsActionWPEBrowser:
+				qs.toggles[i].Value = brwDefaultBrowserIsWPE(config)
 			case qsActionLowPower:
 				qs.toggles[i].Value = config.Variables.LowPower
 				if managed {
@@ -1241,6 +1247,16 @@ func qsApplyToggle(t *qsToggle, want bool) error {
 			return fmt.Errorf("add a WireGuard configuration in Settings > Network first")
 		}
 		vpnSettingSet(appConfig, want)
+		return nil
+	case qsActionWPEBrowser:
+		if appConfig != nil {
+			id := brwBrowserOfficial
+			if want {
+				id = brwBrowserWPE
+			}
+			brwSetDefaultBrowser(appConfig, id)
+			saveUserConfigDebounced(userConfigFromVariables(appConfig))
+		}
 		return nil
 	case qsActionLowPower:
 		if appConfig != nil {

@@ -552,6 +552,9 @@ differences:
   reports a SHA-256 digest for the uploaded file; the installer recomputes the
   file's hash and refuses a mismatch. A release without a digest falls back to
   the toolbox's side-car/checksum rule and is recorded as unverified.
+- **A pinned release for first installs.** When GitHub's release API cannot be
+  reached (its anonymous rate limit, for one), a first install downloads the
+  release named in code, checked against the SHA-256 written beside it.
 - **Nothing runs at install time and nothing is asked twice.** The archive is
   unpacked with the entry-checked extractor into a staging folder on the card,
   and the app folder is swapped into place; the browser's own files

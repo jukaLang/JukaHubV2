@@ -97,7 +97,9 @@ func packageDirName(name string) string {
 func pkgInstall(config *Config, p Package) bool {
 	// config stays unused: the installer card is global. The parameter is kept
 	// so the call sites keep their shape.
-	_ = config
+	if wpeIsStorePackage(p) {
+		return wpeStoreInstall(config)
+	}
 	installBarBeginLabelled(p.Name, "Installing "+p.Name)
 
 	if p.Download == "" {

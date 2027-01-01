@@ -188,6 +188,8 @@ var qsTileSpecs = [...]qsTileSpec{
 	{ID: "screenflip", Kind: qsKindToggle, Toggle: qsActionScreenFlip, Glyph: "fullscreen"},
 	// Night light: the warm picture on a schedule or on demand (nightlight.go).
 	{ID: "nightlight", Kind: qsKindToggle, Toggle: qsActionNightLight, Glyph: "moon"},
+	// WPE or the built-in browser for the Browser app and links.
+	{ID: "wpebrowser", Kind: qsKindToggle, Toggle: qsActionWPEBrowser, Glyph: "globe"},
 	{ID: "lanplay", Kind: qsKindToggle, Toggle: qsActionNetplay, Glyph: "users"},
 	{ID: "experience", Kind: qsKindCycle, Cycle: qsCycleRowXPack, Glyph: "theme", Size: homeTileSize{W: 2, H: 1}},
 	// The handheld sleep timer (qs_sleep_timer.go).
