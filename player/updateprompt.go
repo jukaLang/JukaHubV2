@@ -109,6 +109,8 @@ func openUpdatePrompt() {
 	if !updateAvailable() || uiModeLocked() {
 		return
 	}
+	// The update screen owns the display: a voice orb already up goes away.
+	voiceOrbAway()
 	updatePrompt.open = true
 	updatePrompt.focus = 0
 	updatePrompt.seen = true
@@ -125,6 +127,12 @@ func closeUpdatePrompt() {
 	updatePrompt.nextBtn = sdl.Rect{}
 	updatePrompt.chargeBtn = sdl.Rect{}
 	updatePrompt.laterBtn = sdl.Rect{}
+}
+
+// updateScreenShowing reports whether an update prompt or the update install
+// card is on screen. Voice AI stays out of both.
+func updateScreenShowing() bool {
+	return updatePrompt.open || updInstallVisible()
 }
 
 // maybeOfferUpdate opens the prompt once per launch, after the app has finished
