@@ -139,7 +139,7 @@ func dirtyFrameAnimated(base, starting bool) bool {
 	if frameRateCtrl != nil && frameRateCtrl.GameActive() {
 		return true
 	}
-	if ambientIsActive() || ss.active || alarmFiringActive() || gameAssistOverlayActive() {
+	if ambientIsActive() || ss.active || alarmFiringActive() || gameAssistOverlayActive() || inGameChatActive() {
 		return true
 	}
 	if toastOnScreen(toastNow()) || saverToastShowing() {

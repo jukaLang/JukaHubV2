@@ -8,10 +8,10 @@ package main
 // battery changed things the player could not see, and a toast waited for the
 // game to end. The firmware draws its own bars only over its own menu.
 //
-// With Settings → Games & emulators → In-game indicators on, a RetroArch or
-// PPSSPP game the library starts gets JukaHub's small hook library
-// (bin/libjukaosd.so, player/native/ingame_osd.c, built with the Remote Play
-// helpers) in LD_PRELOAD. The hook wraps the calls that put a frame on the
+// With Settings → Games & emulators → In-game indicators on, a RetroArch,
+// PPSSPP or PS Remote Play stream JukaHub starts gets JukaHub's small hook
+// library (bin/libjukaosd.so, player/native/ingame_osd.c, built with the
+// Remote Play helpers) in LD_PRELOAD. The hook wraps the calls that put a frame on the
 // screen — eglSwapBuffers, SDL_GL_SwapWindow and SDL_RenderPresent — and,
 // just before the real one, draws one picture over the frame with GLES2 or
 // SDL's renderer, restoring every piece of GL state it touched. A game whose
@@ -120,7 +120,7 @@ func ingameHUDSettingsRow() setRow {
 				return "Comes with the next JukaHub package (bin/" + ingameHUDLibName + ")"
 			}
 			if ingameHUDEnabled(c) {
-				return "Volume, brightness, low battery and notifications over RetroArch and PPSSPP games"
+				return "Volume, brightness, low battery and notifications over RetroArch, PPSSPP and Remote Play"
 			}
 			return "Off: only the Select + L2 / R2 launch hint and Chat messages are drawn"
 		},
@@ -137,16 +137,24 @@ func ingameHUDSettingsRow() setRow {
 	}
 }
 
-// ingameHUDTarget reports whether a launch gets the hook: RetroArch, and the
-// standalone PPSSPP (the managed one, a launcher named for it, a PSP game).
+// ingameHUDTarget reports whether a launch gets the hook: RetroArch, the
+// standalone PPSSPP (the managed one, a launcher named for it, a PSP game),
+// and PS Remote Play's chiaki-stream (its SDL renderer goes through the same
+// SDL_RenderPresent hook).
 func ingameHUDTarget(launcher, system string) bool {
-	if retroArchLauncher(launcher) || ppssppIsManagedLauncher(launcher) {
+	if retroArchLauncher(launcher) || ppssppIsManagedLauncher(launcher) || chiakiStreamLauncher(launcher) {
 		return true
 	}
 	if strings.Contains(strings.ToLower(filepath.ToSlash(launcher)), "ppsspp") {
 		return true
 	}
 	return strings.EqualFold(strings.TrimSpace(system), "psp")
+}
+
+// chiakiStreamLauncher reports a Remote Play helper path.
+func chiakiStreamLauncher(launcher string) bool {
+	base := strings.ToLower(filepath.Base(filepath.ToSlash(strings.TrimSpace(launcher))))
+	return base == "chiaki-stream" || base == "chiaki-stream.exe"
 }
 
 // ingameHUD is the running game's session. The toast list is filled from

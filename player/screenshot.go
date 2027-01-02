@@ -129,6 +129,9 @@ func gameScreenshotPrefix() string {
 	if title := screenRecTitleClean(screenRecGameTitleNow()); title != "" {
 		return "game-" + title
 	}
+	if title := screenRecTitleClean(psStreamTitleNow()); title != "" {
+		return "game-" + title
+	}
 	return "game"
 }
 

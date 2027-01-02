@@ -147,7 +147,7 @@ settings such as `search_query` or `stream_url`.
 | `remotePlayAutoDownload` | bool | Settings → Games & emulators → **Download Remote Play automatically** (default on; shown only where Remote Play runs): while `bin/chiaki-stream` or `bin/chiaki-regist` is missing, JukaHub downloads them in the background about a minute after it starts — online, on screen (not behind a game or the idle screen) and with a clock past the build's date — and tries again after 2 to 60 minutes when the network, GitHub or the clock failed it. Off, they download when PS Remote Play opens. See [REMOTE_PLAY.md](REMOTE_PLAY.md#installing-the-helpers). |
 | `ssh_readonly`, `ssh_full_root` | bool | the SFTP server refuses every write; or it shares the whole Linux file system instead of the SD card (like `JUKAHUB_SSH_FULL_ROOT=1`, while the **Share whole system…** switch on its panel lasts one run). A design pushed through the Live Builder that sets either waits for approval on the device |
 | `castQuality` | `"smooth"`/`"balanced"`/`"sharp"` | Screen Share's picture: Smooth (640 px, 20 fps; the handheld's default), Balanced (960 px, 15 fps; a PC's default) or Sharp (full size, 10 fps). The handheld captures its menus at most about 12 times a second (24 while a viewer plays; fewer when the GPU readback is slow) and re-sends a screen that is not changing once a second |
-| `castGames` | bool | Screen Share's **Games too** (handheld only, on by default): while a game owns the screen the picture comes from `/dev/fb0`, through the bundled ffmpeg when it is installed, else JukaHub's own reader at up to 8 fps and 640 px. Off shows viewers a pause card while you play, sends none of the game's sound and keeps a playing viewer's presses out of the game |
+| `castGames` | bool | Screen Share's **Games too** (handheld only, on by default): while a game or PS Remote Play stream owns the screen the picture comes from `/dev/fb0`, through the bundled ffmpeg when it is installed, else JukaHub's own reader at up to 8 fps and 640 px. Off shows viewers a pause card while you play, sends none of the game's sound and keeps a playing viewer's presses out of the game |
 | `castAutoGames` | bool | Screen Share's **Auto-share games** (handheld only, off by default): a game launched from the library while sharing is off turns Screen Share on for the game and stops it when the game exits; sharing that was already on stays on. It opens only the same-Wi-Fi link, never the public internet one |
 | `castSound` | bool | Screen Share's **Sound** (on by default): the viewer page's Sound button plays JukaHub's own sound and that of games started while sharing is on (their ALSA output is copied through `JukaHub --share-audio-tap`, once a check at the first share has proven the route; `JUKAHUB_SHARE_TAP=0` keeps games out of it) |
 | `castControl` | `"ask"`/`"off"` | Screen Share's **Controllers** (`"ask"` by default): a viewer may ask to play the handheld and plays once you allow it on the panel (a Phone Companion PIN plays without asking); `"off"` refuses every request |
@@ -1487,10 +1487,10 @@ Settings → General writes `notifQuietHours`, `notifWhilePlaying` and
   handheld boots before NTP).
 - `notifWhilePlaying`: `"after"` (the default: the one-line summary when the
   game hands the screen back, now counting new unread rows), `"over"` (each
-  toast drawn into RetroArch and PPSSPP games by In-game indicators; the
+  toast drawn into RetroArch, PPSSPP and Remote Play games by In-game indicators; the
   summary still comes when they are off) or `"bell"` (nothing shown).
 - `chatNotifyInGame`: `"true"` (the default) or `"false"`; a new Chat
-  message is drawn over RetroArch and PPSSPP games as it arrives, even with
+  message is drawn over RetroArch, PPSSPP and Remote Play games as it arrives, even with
   In-game indicators off (the launch hook is loaded either way). The Settings
   → General **Chat messages in game** row and the in-game menu (Select + L2)
   row turn it off and on; "Notifications while playing: Only in the bell"
@@ -1504,12 +1504,12 @@ action in `notifications.json` in the data folder (at most 50 rows; a file over
 
 `ingameHUD` (`"true"` / `"false"`; missing is off; Settings → Games &
 emulators → In-game indicators) puts JukaHub's `bin/libjukaosd.so` in
-`LD_PRELOAD` (with `JUKAHUB_OSD` naming its file in `/tmp`) for RetroArch and
-PPSSPP games the library starts, on a handheld only. The hook draws volume,
+`LD_PRELOAD` (with `JUKAHUB_OSD` naming its file in `/tmp`) for RetroArch,
+PPSSPP and PS Remote Play streams JukaHub starts, on a handheld only. The hook draws volume,
 brightness, low-battery and (with `notifWhilePlaying` `"over"`) notification
 cards over the game's frames (and new Chat messages while `chatNotifyInGame` is
 on, even with the switch off). Even when In-game indicators is off, the hook
-draws a large launch hint over each RetroArch or PPSSPP game for 8 seconds: **Hold Select +
+draws a large launch hint over each RetroArch, PPSSPP or Remote Play game for 8 seconds: **Hold Select +
 L2** opens the JukaHub menu and **Press Select + R2** opens JukaHub AI. Without
 the library the switch says it comes with the next package.
 

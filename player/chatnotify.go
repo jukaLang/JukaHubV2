@@ -77,7 +77,7 @@ func chatNotifyInGameRow() setRow {
 				return "Held by Notifications while playing: Only in the bell"
 			}
 			if chatNotifyInGameEnabled(c) {
-				return "A new Chat message is drawn over RetroArch and PPSSPP games as it arrives"
+				return "A new Chat message is drawn over RetroArch, PPSSPP and Remote Play as it arrives"
 			}
 			return "Off: Chat messages wait in the bell while a game runs"
 		},
@@ -98,7 +98,7 @@ func gmChatNotifyLabel(on, bell bool) (string, string) {
 		return label, "Off: Notifications while playing is Only in the bell"
 	}
 	if on {
-		return label, "On · over RetroArch and PPSSPP · A turns off"
+		return label, "On · over RetroArch, PPSSPP and Remote Play · A turns off"
 	}
 	return label, "Off · A turns on"
 }

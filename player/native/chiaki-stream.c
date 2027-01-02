@@ -2,10 +2,10 @@
  *
  *   chiaki-stream SESSION_FILE
  *
- * JukaHub writes the session file (keys: player/native/README.md), quits and
- * hands the screen over; this helper deletes the file, streams with chiaki-ng's
- * libchiaki (FFmpeg decode, SDL2 display and audio) and writes a status file
- * JukaHub reads when it comes back. The controller mapping is stream_input.c,
+ * JukaHub writes the session file (keys: player/native/README.md) and runs
+ * this helper as its screen child; this helper deletes the file, streams with
+ * chiaki-ng's libchiaki (FFmpeg decode, SDL2 display and audio) and writes a
+ * status file JukaHub reads when it comes back. The controller mapping is stream_input.c,
  * the on-screen display stream_osd.c, the files/battery/motor stream_sys.c.
  *
  * Exit codes: 0 ok, 2 usage, 3 invalid session, 4 chiaki init, 5 SDL init,
@@ -116,8 +116,11 @@ typedef enum {
     ROW_VOLUME,
     ROW_STATS,
     ROW_CONTROLS,
+    ROW_SCREENSHOT,
     ROW_COUNT
 } MenuRow;
+
+_Static_assert(ROW_COUNT <= OSD_MENU_MAX_ROWS, "the stream menu has room for OSD_MENU_MAX_ROWS rows");
 
 /* One open pad. A pad SDL has a mapping for is a game controller; anything
  * else is a raw joystick read with the layout the old helper assumed. Every pad
@@ -1057,6 +1060,7 @@ static const char *menu_label(MenuRow row)
 {
     switch(row) {
         case ROW_RESUME: return "Resume";
+        case ROW_SCREENSHOT: return "Screenshot";
         case ROW_QUIT: return "Quit Remote Play";
         case ROW_HOLD_PS: return "Hold PS (Home)";
         case ROW_SELECT: return "Select button";
@@ -1144,6 +1148,28 @@ static void menu_nav(StreamApp *app, SiInput input, uint32_t now)
         case SI_IN_EAST: /* TrimUI "A" */
             switch((MenuRow)app->menu_cursor) {
                 case ROW_RESUME: menu_close(app, now); return;
+                case ROW_SCREENSHOT: {
+                    /* JukaHub's screenshot watcher (launchscripts_linux.go)
+                     * reads the framebuffer on the request file and saves the
+                     * PNG, including JukaHub's own HUD card over the stream. */
+                    const char *request = getenv("JUKAHUB_SCREENSHOT_REQUEST");
+                    bool saved = false;
+                    if(request && *request) {
+                        FILE *f = fopen(request, "w");
+                        if(f) {
+                            fputs("1\n", f);
+                            saved = fclose(f) == 0;
+                        }
+                    }
+                    if(saved) {
+                        fprintf(stdout, "[native] screenshot requested from the stream menu\n");
+                        fflush(stdout);
+                    } else {
+                        toast(app, "Could not request a screenshot", OSD_TOAST_WARN, TOAST_SHORT_MS);
+                    }
+                    menu_close(app, now);
+                    return;
+                }
                 case ROW_QUIT: menu_close(app, now); request_quit(app); return;
                 case ROW_HOLD_PS:
                     /* A Menu tap is a short PS press; the long one (the PS5's

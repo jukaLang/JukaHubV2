@@ -106,8 +106,8 @@ JukaHub binary started as `JukaHub --vpn-daemon` — which, as root:
   (JukaHub puts it back as soon as it notices).
 
 The tunnel is a process of its own so that it outlives the app's process: it
-keeps running while PS Remote Play has the screen (JukaHub quits for the stream)
-and across a restart after an update. It stops when the VPN is switched off,
+keeps running while PS Remote Play has the screen and across a restart after
+an update. It stops when the VPN is switched off,
 and on its own when the JukaHub session ends — leaving JukaHub for the stock
 launcher leaves no tunnel behind. If it ever dies, its interface and routes go
 with it and the device simply falls back to its normal connection.

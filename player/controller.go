@@ -367,8 +367,13 @@ func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
 		}
 	}
 	// In Chat, Start sends what is typed; with nothing typed it falls through
-	// to the Start menu like everywhere else.
+	// to the Start menu like everywhere else. Chat opened from the in-game
+	// menu keeps Start for sending (or doing nothing) instead of leaving the
+	// paused game for the Start menu.
 	if e.Button == sdl.CONTROLLER_BUTTON_START && chatStartSendsDraft(config) {
+		return true
+	}
+	if e.Button == sdl.CONTROLLER_BUTTON_START && inGameChatActive() && !virtualKeyboardActive {
 		return true
 	}
 	// So does Mail while a message is being written (mail_compose.go).

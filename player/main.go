@@ -1297,7 +1297,7 @@ func main() {
 			launchRoomTookScreen()
 			wallpaperParkedForGame = true
 		}
-		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() && !inGameChatActive() {
 			whileAwayWasActive = true
 			for event := sdl.PollEvent(); event != nil; event = sdl.PollEvent() {
 				if _, quit := event.(*sdl.QuitEvent); quit {
@@ -1431,7 +1431,7 @@ func main() {
 		for event := sdl.PollEvent(); event != nil; event = sdl.PollEvent() {
 			// Once an input starts a game, stop routing later events to menus.
 			// Keep a quit that was already polled; the parked loop handles the rest.
-			if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+			if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() && !inGameChatActive() {
 				if _, quit := event.(*sdl.QuitEvent); quit {
 					running = false
 				}
@@ -4356,14 +4356,14 @@ func main() {
 			}
 		}
 
-		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() && !inGameChatActive() {
 			continue
 		}
 		drainCustom(config)
 		// An input handler may have started a full-screen child during this
 		// iteration. Do not draw the rest of the old UI frame over its first
 		// picture; the next iteration enters the parked game loop above.
-		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() && !inGameChatActive() {
 			continue
 		}
 		// A held right stick moves the virtual cursor every frame, and a held
@@ -5184,7 +5184,7 @@ func main() {
 
 		// A screen child may also have started from a queued/background action
 		// while this frame was being assembled. Never present it over the game.
-		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() {
+		if gameScreenSuspended() && !alarmFiringActive() && !gameAssistOverlayActive() && !inGameChatActive() {
 			// Make sure a 3D anaglyph frame cannot leave the render target
 			// set to its texture when the frame is suspended.
 			_ = renderer.SetRenderTarget(nil)

@@ -204,5 +204,6 @@ func shotRequestSave() (string, error) {
 	}
 	logInfo("screenshot", "saved the game's screen to %s (requested by a script)", path)
 	gameShotTell(path, nil)
+	psStreamNoteShotSaved()
 	return path, nil
 }

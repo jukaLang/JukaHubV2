@@ -143,7 +143,13 @@ var gaPad struct {
 	wantShotChord atomic.Bool
 	// wantQuit: Select + Start held ends the game (gameForceQuit).
 	wantQuit atomic.Bool
+	// streamMenu: a Remote Play stream owns Menu (PS button, stream menu), so
+	// a Menu tap must not open JukaHub's in-game menu over it.
+	streamMenu atomic.Bool
 }
+
+// gaPadStreamMenu tells the watcher whether a Remote Play stream owns Menu.
+func gaPadStreamMenu(on bool) { gaPad.streamMenu.Store(on) }
 
 // gameAssistSupported reports whether the assistant can come up over a game
 // here: a TrimUI handheld (its pad's evdev node, root, the framebuffer).
@@ -590,11 +596,12 @@ func (s *gaPadSession) feed(ev evdevEvent, now time.Time) {
 					go firmwareOSDCloseNow()
 				}
 				s.shotKey(ev.Code, down)
-				if ev.Code == evdevBtnMode && down && gaPad.wantMenu.Load() && !s.shotOtherHeld() {
+				if ev.Code == evdevBtnMode && down && gaPad.wantMenu.Load() && !gaPad.streamMenu.Load() && !s.shotOtherHeld() {
 					// A tap opens JukaHub's in-game menu when it comes up; a hold
 					// stays Hold Menu's screenshot / game switcher (shotKey,
 					// menuhold_action.go). A volume key pressed meanwhile cancels
-					// the tap.
+					// the tap. In Remote Play chiaki-stream owns Menu (PS button,
+					// stream menu), so JukaHub leaves it alone.
 					s.menuTap, s.menuTapVol = true, orbVolumeKeys.Load()
 				}
 				s.hotkeyKey(ev.Code, down, now) // the game hotkeys (gamehotkeys_linux.go)

@@ -68,6 +68,7 @@ var gmEntries = []gmEntry{
 	{gmManual, "manual", "Manual", "The game's controls and text guides"},
 	{gmTranslate, "translate", "Translate screen", "With Translate games on"},
 	{gmAsk, "ask", "Ask Juka", "With the game assistant on"},
+	{gmChat, "chat", "Chat", "Read and send Chat messages while the game is paused"},
 	{gmSwitch, "switcher", "Game switcher", "Quit, then pick up another recent game"},
 	{gmRecord, "record", "Record screen", "Record a clip of the game"},
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
