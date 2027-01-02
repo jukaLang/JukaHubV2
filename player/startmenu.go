@@ -346,6 +346,8 @@ func startMenuGroups(config *Config) []startMenuGroup {
 		{name: mailcalSettingsEntryName, icon: "E", glyph: "calendar", action: func(c *Config) { mailcalOpenSettings(c) }},
 		{name: "Curation Hub", icon: "H", action: func(c *Config) { openCurationPanel(c) }},
 		{name: "Audio", icon: "A", action: func(c *Config) { openMusicSettingsPanel(c) }},
+		// Spotify: search and play songs through its 30-second previews (spotify_ui.go).
+		{name: "Spotify", icon: "S", glyph: "spotify", action: func(c *Config) { spotifyOpenScreen(c) }},
 		// The Smart Home tab when the Tabs Home is up, else the panel
 		// (hometabs_smarthome.go).
 		{name: "Smart Home", icon: "M", action: func(c *Config) { smartHomeOpen(c) }},
@@ -486,7 +488,7 @@ var (
 		"PS Remote Play": "tv", "RetroAchievements": "trophy", "Save Manager": "saves",
 		"Windows Apps": "apps", "PortMaster Ports": "packages", "APK Store": "phone", "Smart Pro Compatibility": "check",
 		"Network tools": "network", "Downloads": "download", "Curation Hub": "sparkles", "Commands": "terminal",
-		"Audio": "music", "Synth": "synth", "Smart Home": "home", "Screen Share": "tv", "Accessibility": "user",
+		"Audio": "music", "Spotify": "spotify", "Synth": "synth", "Smart Home": "home", "Screen Share": "tv", "Accessibility": "user",
 		"Stick Calibration": "controller", "Quick Settings": "preferences", "Liquid background": "sparkles", "Voice command": "mic",
 		"Wi-Fi Networks": "wifi", "Screenshot": "camera", "Sleep Screen": "moon",
 		"Ambient": "clock", "Wallpapers": "image", "Edit Home": "edit", "Quit JukaHub": "power",
