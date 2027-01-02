@@ -1,4 +1,3 @@
-
 package main
 
 // html5_inapp.go runs small Canvas 2D games in JukaHub's own browser view.
@@ -279,9 +278,22 @@ func newHTML5GameView(game libraryGame) (*html5GameView, error) {
 }
 
 func (v *html5GameView) run(code string, limit time.Duration) (goja.Value, error) {
-	timer := time.AfterFunc(limit, func() { v.rt.Interrupt("game script took too long") })
-	result, err := v.rt.RunString(code)
-	timer.Stop()
+	// Compile before starting the clock: goja cannot interrupt compilation, so
+	// a slow compile on the handheld used to leave an interrupt pending and
+	// fail the first instruction as "game script took too long at <eval>:1:1(0)".
+	program, err := goja.Compile("", code, false)
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	timer := time.AfterFunc(limit, func() {
+		v.rt.Interrupt("game script took too long")
+		close(done)
+	})
+	result, err := v.rt.RunProgram(program)
+	if !timer.Stop() {
+		<-done
+	}
 	v.rt.ClearInterrupt()
 	return result, err
 }
