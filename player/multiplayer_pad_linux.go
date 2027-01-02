@@ -259,9 +259,6 @@ func multiplayerPadsStart(client *multiplayerClient, seats []multiplayerSeat) {
 		}
 		pads[seat.Port] = p
 	}
-	if len(pads) == 0 {
-		return
-	}
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	multiplayerPads.mu.Lock()
@@ -271,6 +268,7 @@ func multiplayerPadsStart(client *multiplayerClient, seats []multiplayerSeat) {
 		defer close(done)
 		t := time.NewTicker(33 * time.Millisecond)
 		defer t.Stop()
+		failed := make(map[int]bool)
 		for {
 			select {
 			case <-stop:
@@ -280,10 +278,23 @@ func multiplayerPadsStart(client *multiplayerClient, seats []multiplayerSeat) {
 				if err != nil {
 					continue
 				}
-				multiplayerPads.mu.Lock()
-				active := multiplayerPads.pads
-				multiplayerPads.mu.Unlock()
-				for port, p := range active {
+				// A friend who takes a seat after the game started gets
+				// a pad now; games that support hotplug pick it up. Only
+				// this goroutine adds to pads, and multiplayerPadsStop
+				// waits for it before releasing them.
+				for port := range remote {
+					if port <= 1 || port > multiplayerMaxSeats || pads[port] != nil || failed[port] {
+						continue
+					}
+					p, err := multiplayerOpenPad(port)
+					if err != nil {
+						failed[port] = true
+						logWarn("multiplayer", "virtual player %d pad: %v", port, err)
+						continue
+					}
+					pads[port] = p
+				}
+				for port, p := range pads {
 					_ = p.apply(remote[port])
 				}
 			}
