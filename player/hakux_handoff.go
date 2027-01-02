@@ -384,6 +384,12 @@ func hakuxHandoffKindFor(game libraryGame, launcher string) string {
 // the start (the caller returns then); false starts the game beside JukaHub as
 // before, the reason in the log. Main thread.
 func hakuxHandoffLaunch(game libraryGame, launcher string) bool {
+	// On the Trimui Smart Pro, handing PPSSPP the screen quits JukaHub, so
+	// the Juka menu and Juka AI are unreachable while a PSP runs. Keep
+	// JukaHub alive (PPSSPP runs as its child) so those stay available.
+	if DetectDevice() == DeviceTrimuiSmartPro && strings.EqualFold(strings.TrimSpace(game.System), ppssppLibrarySystem) {
+		return false
+	}
 	return hakuxHandoffStart(game, launcher, nil)
 }
 
@@ -401,6 +407,12 @@ type hakuxHandoffMenu struct {
 // than a game's. Nothing of a game's is kept for it — recents, playtime, save
 // sync, resume. Main thread.
 func hakuxHandoffMenuLaunch(tile, launcher string, args []string) bool {
+	// On the Trimui Smart Pro, handing PPSSPP the screen quits JukaHub, so
+	// the Juka menu and Juka AI are unreachable while a PSP runs. Keep
+	// JukaHub alive (PPSSPP runs as its child) so those stay available.
+	if DetectDevice() == DeviceTrimuiSmartPro {
+		return false
+	}
 	game := libraryGame{System: ppssppLibrarySystem, Title: tile}
 	return hakuxHandoffStart(game, launcher, &hakuxHandoffMenu{Tile: tile, Args: args})
 }

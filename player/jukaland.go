@@ -26,12 +26,27 @@ func initJukaLand() {
 	jukalandInited = true
 }
 
-// jlandPauseItems are the pause sheet's rows. Multiplayer stays at index 1
+// jlandPauseRow is one row of the pause sheet. Multiplayer stays at index 1
 // (the session sheet returns here when closed); the builder tools and creative
-// tools follow the world rows, before Leave.
+// tools follow the world rows, before Chat, Voice chat and Leave.
+const (
+	jlandPauseResume = iota
+	jlandPauseMultiplayer
+	jlandPauseNewWorld
+	jlandPauseWorlds
+	jlandPauseBlocks
+	jlandPauseUndo
+	jlandPauseRedo
+	jlandPauseTools
+	jlandPauseChat
+	jlandPauseVoice
+	jlandPauseLeave
+)
+
 var jlandPauseItems = [...]string{
 	"Resume", "Multiplayer", "New world", "Worlds…",
-	"Blocks…", "Undo last change", "Redo last change", "Tools…", "Leave JukaLand",
+	"Blocks…", "Undo last change", "Redo last change", "Tools…",
+	"Chat", "Voice chat", "Leave JukaLand",
 }
 
 // jlandAdventureGoal is the Adventure update's one-line goal: shown once as
@@ -68,6 +83,9 @@ func jukaSceneRender(r *sdl.Renderer, c *Config) {
 	// (2026-12-05). Paused, the world is still.
 	if !jlandRT.paused {
 		requestFrameEveryPastLowPower(1)
+	} else if jlandPauseVoiceLive() {
+		// The pause sheet's Voice chat row follows the call's state.
+		requestFrameEveryPastLowPower(250)
 	}
 	jlandTick(c, view, jlandRT.paused)
 	jlandDraw(r, c, view, band.Y-12)
@@ -227,15 +245,15 @@ func jlandSetPaused(on bool) {
 // the player's work (it now goes to the Worlds archive first).
 func jlandPauseActivate(config *Config, i int) {
 	switch i {
-	case 0:
+	case jlandPauseResume:
 		jlandSetPaused(false)
-	case 1:
+	case jlandPauseMultiplayer:
 		// The session sheet opens over the game; closing it brings the pause
 		// sheet back.
 		jlandSetPaused(false)
 		jlandOpenSessionSheet()
 		jlandUI.resumePause = true
-	case 2:
+	case jlandPauseNewWorld:
 		now := sdl.GetTicks64()
 		if jlandRT.newArmedAt == 0 || now-jlandRT.newArmedAt > 4000 {
 			jlandRT.newArmedAt = now
@@ -245,27 +263,74 @@ func jlandPauseActivate(config *Config, i int) {
 		jlandNewWorld(config)
 		jlandSetPaused(false)
 		ShowToast("A new world is ready — the old one stays in Worlds", ToastKindSuccess)
-	case 3:
+	case jlandPauseWorlds:
 		jlandSetPaused(false)
 		jlandOpenWorldsSheet()
 		jlandUI.resumePause = true
-	case 4:
+	case jlandPauseBlocks:
 		jlandSetPaused(false)
 		jlandOpenBlockSheet()
 		jlandUI.resumePause = true
-	case 5:
+	case jlandPauseUndo:
 		jlandSetPaused(false)
 		jlandUndo()
-	case 6:
+	case jlandPauseRedo:
 		jlandSetPaused(false)
 		jlandRedo()
-	case 7:
+	case jlandPauseTools:
 		jlandSetPaused(false)
 		jlandOpenToolsSheet()
 		jlandUI.resumePause = true
-	case 8:
+	case jlandPauseChat:
+		// The chat box opens over the world; closing it brings the pause sheet
+		// back, like Multiplayer's session sheet.
+		jlandSetPaused(false)
+		jlandOpenChatSheet()
+		jlandUI.resumePause = true
+	case jlandPauseVoice:
+		jlandPauseVoiceActivate(config)
+	case jlandPauseLeave:
 		jlandLeave(config)
 	}
+}
+
+// jlandPauseVoiceActivate runs the pause sheet's Voice chat row: with no call
+// it joins the community voice room and stays on the pause sheet; with a live
+// call it mutes or unmutes it, like the in-game menu's Voice chat row.
+func jlandPauseVoiceActivate(config *Config) {
+	PlayActivateSound()
+	snap := chatVoiceSnapshotNow()
+	if snap.Invite != "" && !snap.Ended {
+		chatVoiceToggleMute()
+		if snap.Muted {
+			ShowToast("Voice chat: unmuted", ToastKindInfo)
+		} else {
+			ShowToast("Voice chat: muted", ToastKindInfo)
+		}
+		return
+	}
+	chatVoiceJoinCommunity(config)
+	if snap := chatVoiceSnapshotNow(); snap.Invite != "" && !snap.Ended {
+		ShowToast("Voice chat: joining the community room", ToastKindInfo)
+	}
+}
+
+// jlandPauseVoiceLabel is the Voice chat row's words on the pause sheet: the
+// live call's state and what A does to it, or the plain row when no call runs.
+func jlandPauseVoiceLabel() string {
+	snap := chatVoiceSnapshotNow()
+	if snap.Invite == "" || snap.Ended {
+		return "Voice chat"
+	}
+	_, sub := gmVoiceChatLabel(snap)
+	return "Voice chat · " + sub
+}
+
+// jlandPauseVoiceLive reports a live call, so the pause sheet keeps redrawing
+// while its Voice chat row follows the call's state.
+func jlandPauseVoiceLive() bool {
+	snap := chatVoiceSnapshotNow()
+	return snap.Invite != "" && !snap.Ended
 }
 
 func jlandPauseMove(delta int) {
@@ -301,8 +366,8 @@ func jlandPauseKey(e *sdl.KeyboardEvent, config *Config) {
 	}
 }
 
-// jlandDrawPause draws the pause sheet: the shared overlay card with four glass
-// rows and a hint line on what the buttons do.
+// jlandDrawPause draws the pause sheet: the shared overlay card with its rows
+// and a hint line on what the buttons do.
 func jlandDrawPause(r *sdl.Renderer, config *Config) {
 	if r == nil || config == nil {
 		return
@@ -320,10 +385,15 @@ func jlandDrawPause(r *sdl.Renderer, config *Config) {
 	// instead of the card running past the bottom edge.
 	n := int32(len(jlandPauseItems))
 	rowH, gap := int32(56), int32(12)
-	if avail := screenHeight - 24 - headerH - hintH - 8; n > 0 {
+	if avail := screenHeight - 24 - headerH - hintH - 8; n > 0 && avail > 0 {
 		if fit := (avail - gap*(n-1)) / n; fit < rowH {
 			gap = 8
-			rowH = max(int32(32), (avail-gap*(n-1))/n)
+			rowH = (avail - gap*(n-1)) / n
+			if rowH < 44 {
+				gap = 6
+				rowH = (avail - gap*(n-1)) / n
+			}
+			rowH = max(int32(24), min(rowH, int32(56)))
 		}
 	}
 	cardH := headerH + n*rowH + (n-1)*gap + hintH + 8
@@ -346,9 +416,12 @@ func jlandDrawPause(r *sdl.Renderer, config *Config) {
 		rect := sdl.Rect{X: card.X + OverlayPadX, Y: y, W: card.W - 2*OverlayPadX, H: rowH}
 		text := label
 		tint := sdl.Color{}
-		if i == 2 && armed {
+		if i == jlandPauseNewWorld && armed {
 			text = "Press again to replace this world"
 			tint = glassButtonTint(ColorDanger)
+		}
+		if i == jlandPauseVoice {
+			text = jlandPauseVoiceLabel()
 		}
 		drawGlassButton(r, config, rect, text, font, tint, glassState{Focused: i == jlandRT.pauseFocus})
 		jlandRT.pauseRects[i] = rect

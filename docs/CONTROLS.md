@@ -301,7 +301,7 @@ no footer names may have no key.
 | Video player | X captions · Y settings · L1 / R1 seek · L2 / R2 previous / next | X or C · Y or S · Shift+← / → or J / L · P / N (or Shift+↑ / ↓); K play / pause, M mute, F full screen, Q end playback, 1–4 speed |
 | Chat | L1 / R1 tabs (Voice after Saved) · Start send · X attach files · Y tab action | Tab · Ctrl+Enter · X · Y; Enter types inline, 1–3 pick a tab, 4 Voice, R renames you, Del drops a waiting file |
 | On-screen keyboard | A type · Start send / submit · B close · X delete · Y space · L1 / R1 shift / layer (letters, numbers, emoji) · R2 voice typing | type on the keyboard · Esc · Backspace · Enter · Shift; Ctrl+C / Ctrl+V · Ctrl+Shift switch language · F4 voice typing |
-| Settings | L1 / R1 sections · Y search settings · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
+| Settings | L1 / R1 sections · Y search settings (matched words highlighted in results) · D-pad in an option sheet | Tab / Shift+Tab or PgUp / PgDn · Ctrl+F or type a letter on the rail to search · arrows (Left / Right page the sheet) |
 | Tools hub, Network tools | L1 / R1 section · Y search the hub · X pin a tool on the hub, copy in a result sheet | PgUp / PgDn · Y, / or Ctrl+F search · X pin (X or C copies in a sheet); R runs a tool, E edits its target |
 | Voice command | A or Menu speak / stop · X type · Y phone QR · B back (cancels while listening or during the pause) | Enter · X · Y · Esc; F4 speak / stop |
 | Wi-Fi | X details · Y scan · Select diagnostics · L1 / R1 page | X · Y or R · I · PgUp / PgDn; D disconnect, C reconnect, F forget |
@@ -573,8 +573,8 @@ closes the window (held, it ends the program). The table is under
 On a TrimUI handheld, press **Select + R1** together in any game, emulator,
 port or PS Remote Play stream JukaHub started and the screen is saved as a
 PNG: the picture as it was the moment both buttons were down, before the game
-has drawn anything for the press. There is no hold. Each press is one picture (keep Select down and press
-R1 again for the next), at most one a second. The motor gives a firm pulse
+has drawn anything for the press. There is no hold. Each press is one picture
+(keep Select down and press R1 again for the next), at most one a second. The motor gives a firm pulse
 once the file is written, and the "While you were playing" note back in
 JukaHub counts the shots. They go where **Hold Menu** game shots go
 (`game_<time>.png` in JukaHub's `screenshots` folder; see
@@ -649,6 +649,8 @@ it:
 | Cheats | For a RetroArch game started from the library with cheats switched on in its options: the whole cheat list with On/Off switches (see below) |
 | Ask Juka | The game assistant listens (only with Game assistant on); B comes back to the menu |
 | Chat | Opens Chat over the paused game to read and send messages; the game stays paused behind it and **B** goes back to it (only in a layout that has the Chat scene) |
+| Open chat | Quits the game the way Quit to JukaHub does, then opens the **Chat** screen on the community tab at the newest message |
+| Open voice chat | Quits the game the way Quit to JukaHub does, then opens the **Voice** page; with no call running it also joins the community voice room (a call already live is shown, not left) |
 | Voice chat | While a Chat voice call is live: the call state and people ("Connected · 2 people · A mutes", "Muted", "Connecting…", "No microphone · A retries"); **A** mutes or unmutes the call without leaving the game |
 | Chat messages in game | On unless turned off: a new Chat message shows in a card over RetroArch, PPSSPP and Remote Play games as it arrives. **A** turns it off or on (stored as `chatNotifyInGame`; the same switch is in Settings → General) |
 | Video over games | On unless turned off: a video started over a paused RetroArch or PPSSPP game stays in the game's bottom-right corner as the game runs on (stored as `videoOverGame`). **A** turns it off or on; the switch and the shared sound mix for a video start with the next game the library starts |
@@ -3747,7 +3749,7 @@ The block game, shared with friends on the same Wi-Fi; see
 | Right stick | Move the aim cursor (reaches as far as building) |
 | R3 (right stick click) | Blocks sheet: pick any block for the selected hotbar slot |
 | R2 | Session sheet: host, join, chat |
-| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Leave |
+| Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Chat, Voice chat, Leave |
 | B | Leave JukaLand |
 
 **Start → Tools… → Build brush** cycles Single block, Line and Rectangle fill.

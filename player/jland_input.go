@@ -88,7 +88,7 @@ type jlandRuntime struct {
 	// The JukaLand screen's pause sheet.
 	paused     bool
 	pauseFocus int
-	pauseRects [10]sdl.Rect
+	pauseRects [16]sdl.Rect
 	newArmedAt uint64
 
 	invalidUntil uint64
@@ -521,7 +521,8 @@ func jlandSceneClickMain(mx, my int32, config *Config) bool {
 		return jlandSheetTap(config, mx, my)
 	}
 	if jlandRT.paused {
-		for i, rect := range jlandRT.pauseRects {
+		for i := 0; i < len(jlandPauseItems) && i < len(jlandRT.pauseRects); i++ {
+			rect := jlandRT.pauseRects[i]
 			if rect.W > 0 && pointInRect(mx, my, rect) {
 				jlandRT.pauseFocus = i
 				jlandPauseActivate(config, i)

@@ -1226,6 +1226,10 @@ func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, foc
 	if v.disabled {
 		labelInk, detailInk = ColorTextTertiary(), ColorTextTertiary()
 	}
+	searchQuery := ""
+	if setHub.viewSearch {
+		searchQuery = setSearch.query
+	}
 	lh, dh := int32(f.label.Height()), int32(f.detail.Height())
 	label := ellipsize(f.label, row.Label, avail)
 	if label != row.Label {
@@ -1233,7 +1237,7 @@ func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, foc
 	}
 	if v.detail == "" {
 		setHubNoteClip(i, clip)
-		drawText(renderer, f.label, label, x, r.Y+(r.H-lh)/2, labelInk, textAlignLeft)
+		setSearchDrawRowText(renderer, f.label, label, searchQuery, x, r.Y+(r.H-lh)/2, labelInk)
 		return parts
 	}
 	if i == setHub.expandRow && setHub.expandLines > 1 {
@@ -1252,9 +1256,9 @@ func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, foc
 		setHubNoteClip(i, clip)
 		k := int32(len(lines))
 		ty := r.Y + (r.H-lh-2-k*dh)/2
-		drawText(renderer, f.label, label, x, ty, labelInk, textAlignLeft)
+		setSearchDrawRowText(renderer, f.label, label, searchQuery, x, ty, labelInk)
 		for j, line := range lines {
-			drawTextRaw(renderer, f.detail, line, x, ty+lh+2+int32(j)*dh, detailInk, textAlignLeft)
+			setSearchDrawRowRawText(renderer, f.detail, line, searchQuery, x, ty+lh+2+int32(j)*dh, detailInk)
 		}
 		return parts
 	}
@@ -1264,8 +1268,8 @@ func setHubDrawRow(renderer *sdl.Renderer, f setHubFonts, i int, r sdl.Rect, foc
 	}
 	setHubNoteClip(i, clip)
 	ty := r.Y + (r.H-lh-dh-2)/2
-	drawText(renderer, f.label, label, x, ty, labelInk, textAlignLeft)
-	drawText(renderer, f.detail, detail, x, ty+lh+2, detailInk, textAlignLeft)
+	setSearchDrawRowText(renderer, f.label, label, searchQuery, x, ty, labelInk)
+	setSearchDrawRowText(renderer, f.detail, detail, searchQuery, x, ty+lh+2, detailInk)
 	return parts
 }
 

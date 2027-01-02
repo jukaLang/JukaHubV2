@@ -648,6 +648,8 @@ it:
 | Cheats | For a RetroArch game started from the library with cheats switched on in its options: the whole cheat list with On/Off switches (see below) |
 | Ask Juka | The game assistant listens (only with Game assistant on); B comes back to the menu |
 | Chat | Opens Chat over the paused game to read and send messages; the game stays paused behind it and **B** goes back to it (only in a layout that has the Chat scene) |
+| Open chat | Quits the game the way Quit to JukaHub does, then opens the **Chat** screen on the community tab at the newest message |
+| Open voice chat | Quits the game the way Quit to JukaHub does, then opens the **Voice** page; with no call running it also joins the community voice room (a call already live is shown, not left) |
 | Sleep | Put the handheld to sleep and resume the game on wake |
 | Quit to JukaHub | The emulator is asked to quit (the same request as quitting JukaHub mid-game: RetroArch and PPSSPP write SRAM and settings on the way out) and JukaHub's Home comes back; one that has not quit after six seconds is ended |
 | Game switcher | Quits the game as Quit to JukaHub does (RetroArch writes its auto save), then opens the [Game switcher](#game-switcher) (only with Settings → Games & emulators → Game switcher on) |

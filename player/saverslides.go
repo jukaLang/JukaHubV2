@@ -173,28 +173,67 @@ func idleImagesDetail(c *Config) string {
 }
 
 // saverSlidePictures lists the pictures a game may show for mode: nil for
-// Both (saverSlideDecode keeps its old mix), else only existing files of the
-// chosen kind. Empty means the game has none and is left out of the pool.
+// Both (saverSlideCandidates mixes them for the pool), else only existing
+// files of the chosen kind. Empty means the game has none and is left out of
+// the pool.
 func saverSlidePictures(g libraryGame, artRoot, mode string) []string {
 	if mode == saverImagesBoth {
 		return nil
 	}
-	var out []string
 	if mode == saverImagesBox {
 		if artworkCoverPresent(g.Art) && !playShotIsCover(g.Art) {
-			out = append(out, g.Art)
+			return []string{g.Art}
 		}
-		return out
+		return nil
 	}
-	if rom, ok := gameCoverROM(g); ok && artRoot != "" {
-		if p := artStyleKindPath(rom, artRoot, artTypeSnap); artworkCoverPresent(p) {
-			out = append(out, p)
-		}
-		if p := playShotCoverPath(rom, artRoot); p != "" {
+	return saverSlideSnaps(g, artRoot)
+}
+
+// saverSlideSnaps lists a game's existing screenshot pictures: the libretro
+// snap (.snap) and the gameplay picture (.gameplay).
+func saverSlideSnaps(g libraryGame, artRoot string) []string {
+	rom, ok := gameCoverROM(g)
+	if !ok || strings.TrimSpace(artRoot) == "" {
+		return nil
+	}
+	var out []string
+	if p := artStyleKindPath(rom, artRoot, artTypeSnap); artworkCoverPresent(p) {
+		out = append(out, p)
+	}
+	if p := playShotCoverPath(rom, artRoot); p != "" {
+		out = append(out, p)
+	}
+	return out
+}
+
+// saverSlideCandidates lists every picture a game may show in mode: Both
+// mixes the cover with the game's screenshots, the narrower modes keep only
+// their own kind. Empty means the game has nothing to show and is left out of
+// the pool.
+func saverSlideCandidates(g libraryGame, artRoot, mode string) []string {
+	if mode != saverImagesBoth {
+		return saverSlidePictures(g, artRoot, mode)
+	}
+	var out []string
+	if strings.TrimSpace(g.Art) != "" && artworkCoverPresent(g.Art) {
+		out = append(out, g.Art)
+	}
+	for _, p := range saverSlideSnaps(g, artRoot) {
+		if !saverSlideHas(out, p) {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// saverSlideHas reports whether path is already in list.
+func saverSlideHas(list []string, path string) bool {
+	for _, p := range list {
+		if p == path {
+			return true
+		}
+	}
+	return false
 }
 
 // idleScreenOptions are the Settings row's stops: Game videos only when the
@@ -381,6 +420,7 @@ var saverSlides struct {
 	order          []int
 	pos            int
 	cur, prev, nxt saverSlideShown
+	lastPic        string // the picture path on screen, so the next one differs
 	loading        bool
 	askedAt        uint64
 	fails          int
@@ -480,13 +520,14 @@ func saverSlidesFill(config *Config, tick uint64) {
 	s.games = s.games[:0]
 	mode, artRoot := idleScreenImagesOf(config), libraryArtworkRoot()
 	for _, g := range games {
-		if g.HasArt && strings.TrimSpace(g.Art) != "" && !isBuiltInLibraryGame(g) {
-			pics := saverSlidePictures(g, artRoot, mode)
-			if mode != saverImagesBoth && len(pics) == 0 {
-				continue
-			}
-			s.games = append(s.games, saverSlideGame{path: g.Path, system: g.System, title: g.Label(), art: g.Art, pics: pics})
+		if isBuiltInLibraryGame(g) {
+			continue
 		}
+		pics := saverSlideCandidates(g, artRoot, mode)
+		if len(pics) == 0 {
+			continue
+		}
+		s.games = append(s.games, saverSlideGame{path: g.Path, system: g.System, title: g.Label(), art: g.Art, pics: pics})
 	}
 	s.order, s.pos = nil, 0
 	if s.want == saverKindVideos {
@@ -559,6 +600,7 @@ func saverSlidesStop() {
 	s.games, s.order, s.pos = nil, nil, 0
 	s.clips, s.clipOrder, s.clipPos = nil, nil, 0
 	s.clipNow, s.clipAt, s.clipSeen = saverSlideGame{}, 0, 0
+	s.lastPic = ""
 	s.loading, s.fails = false, 0
 	saverSlideReady.mu.Lock()
 	saverSlideReady.pic, saverSlideReady.gen = nil, s.gen
@@ -745,12 +787,19 @@ func saverSlidesAsk(tick uint64) {
 			break
 		}
 	}
+	if len(g.pics) > 0 {
+		i := rand.Intn(len(g.pics))
+		if len(g.pics) > 1 && g.pics[i] == s.lastPic {
+			i = (i + 1) % len(g.pics)
+		}
+		g.art = g.pics[i]
+		g.pics = nil
+	}
 	s.loading, s.askedAt = true, tick
 	gen := s.gen
 	area := saverSlidesArea()
-	artRoot := libraryArtworkRoot()
 	go func() {
-		pic := saverSlideDecode(g, artRoot, int(area.W), int(area.H))
+		pic := saverSlideDecode(g, int(area.W), int(area.H))
 		saverSlideReady.mu.Lock()
 		// An ended spell raised the slot's gen (saverSlidesStop): its late
 		// picture is dropped here instead of waiting in memory for the next.
@@ -786,6 +835,7 @@ func saverSlidesTake(renderer *sdl.Renderer) {
 		return
 	}
 	s.fails = 0
+	s.lastPic = pic.game.art
 	s.dir = -s.dir
 	if s.nxt.tex != nil {
 		// A decode given up as stuck answered after its replacement did.
@@ -798,7 +848,7 @@ func saverSlidesTake(renderer *sdl.Renderer) {
 
 // saverSlideDecode decodes one game's picture fitted into aw×ah (whole, not
 // cropped). Off the render thread.
-func saverSlideDecode(g saverSlideGame, artRoot string, aw, ah int) (out *saverSlideDecoded) {
+func saverSlideDecode(g saverSlideGame, aw, ah int) (out *saverSlideDecoded) {
 	out = &saverSlideDecoded{game: g}
 	defer func() {
 		if r := recover(); r != nil {
@@ -808,10 +858,6 @@ func saverSlideDecode(g saverSlideGame, artRoot string, aw, ah int) (out *saverS
 	path := g.art
 	if len(g.pics) > 0 {
 		path = g.pics[rand.Intn(len(g.pics))]
-	} else if rom, ok := gameCoverROM(libraryGame{Path: g.path, System: g.system}); ok && artRoot != "" {
-		if shot := playShotCoverPath(rom, artRoot); shot != "" && shot != path && (path == "" || rand.Intn(2) == 0) {
-			path = shot
-		}
 	}
 	if path == "" || aw <= 0 || ah <= 0 {
 		out.err = errors.New("no picture")

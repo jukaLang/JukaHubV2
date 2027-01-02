@@ -15,8 +15,9 @@ import (
 	"time"
 )
 
-// gmChat is the in-game menu's Chat row, numbered past the menu's other rows.
-const gmChat gmItem = 175
+// gmChat is the in-game menu's Chat row, numbered past the menu's other rows
+// (Open chat and Open voice chat take 175 and 176 in gamemenu_open.go).
+const gmChat gmItem = 180
 
 // inGameChatLive mirrors whether the in-game menu's Chat view is open, for
 // goroutines that raise toasts as well as the main thread.

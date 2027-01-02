@@ -43,3 +43,54 @@ jobs:
         # fallback.
         run: go run ./tools/i18n-gaps -dir i18n
         working-directory: player
+
+
+  race:
+    name: Race detector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+      - name: Run tests with the race detector
+        run: go test -race ./...
+        working-directory: player
+
+  staticcheck:
+    name: Static analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+      - name: Install staticcheck
+        run: go install honnef.co/go/tools/cmd/staticcheck@latest
+      - name: Run staticcheck
+        run: staticcheck ./...
+        working-directory: player
+
+  trimui-build:
+    name: TrimUI toolchain build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TOOLCHAIN_IMAGE: anibaldeboni/trimui-smart-pro-toolchain:latest@sha256:69c8c0cd1a0330f21d3e6d82885e67d01bd895dc007ec5d121bca8d857997c42
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: player/go.mod
+          cache: false
+      - name: Pull toolchain image
+        run: docker pull "$TOOLCHAIN_IMAGE"
+      - name: Build in the TrimUI toolchain
+        run: |
+          set -euo pipefail
+          go_bin="$(go env GOROOT)/bin"
+          docker run --rm             -v "$PWD:/src"             -v "$go_bin:/hostgo/bin:ro"             -w /src/player             -e GOROOT=/hostgo             -e PATH=/hostgo/bin:/usr/bin:/bin             "$TOOLCHAIN_IMAGE"             go build ./...

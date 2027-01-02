@@ -135,7 +135,11 @@ clock dock and the starfield. Both are new and **not yet checked on a TrimUI**.
 
 - **Game slideshow** — a random game from your library every 8 seconds: its
   gameplay picture or its cover, shown whole, drifting slowly and fading into
-  the next, with the game's name and console in a small caption.
+  the next, with the game's name and console in a small caption. **Slideshow
+  pictures** chooses **Box art and screenshots** (default), **Box art** or
+  **Screenshots**; screenshots are a game's libretro snap (`.snap`) and its
+  gameplay picture (`.gameplay`). A game without a picture of the chosen kind
+  is left out of the pool.
 - **Game videos** — a random video snap of one of your games, muted, the next
   one when it ends. It is only offered when the card has snaps (the same clips
   the Games library previews: `game-snaps/<Console>/<game file name>.mp4` or

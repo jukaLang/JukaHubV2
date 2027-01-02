@@ -40,6 +40,7 @@ const (
 	jlandActLeave                         // leave the session
 	jlandActChat                          // open the chat sheet
 	jlandActDiscord                       // switch the Discord mirror
+	jlandActChatDest                      // switch where chat is sent
 	jlandActRelay                         // set the internet relay
 	jlandActRefresh                       // scan again
 	jlandActSay                           // type a message
@@ -489,8 +490,17 @@ func jlandChatRows() []jlandSheetRow {
 	if jlandNet.active() {
 		rows = append(rows, jlandSheetRow{label: jlandDiscordLabel(), action: jlandActDiscord})
 	}
+	rows = append(rows, jlandSheetRow{label: jlandChatDestLabel(), action: jlandActChatDest})
 	rows = append(rows, jlandSheetRow{label: "Close", action: jlandActClose})
 	return rows
+}
+
+// jlandChatDestLabel names where the next message is sent.
+func jlandChatDestLabel() string {
+	if jlandChatDestDiscord {
+		return "Send to: General chat"
+	}
+	return "Send to: JukaLand only"
 }
 
 // jlandDiscordLabel names the Discord mirror's state in one row.
@@ -510,7 +520,7 @@ func jlandSheetSignature() string {
 		unsent = line.ChatID
 	}
 	fmt.Fprintf(&b, "%d|%v|%v|%d|%s|%v|%d|%s|%s|%s|%d|%d|", jlandUI.sheet, jlandNet.hosting, jlandNet.client != nil,
-		len(jlandNet.players), jlandNet.err, jlandNet.bridgeDiscord, len(rooms), unsent, jlandSavedInvite(), jlandFailedInvite,
+		len(jlandNet.players), jlandNet.err, jlandNet.bridgeDiscord, jlandChatDestDiscord, len(rooms), unsent, jlandSavedInvite(), jlandFailedInvite,
 		jlandUI.view.H, jlandUI.view.W)
 	seed, mined, placed := int64(0), 0, 0
 	if g := jlandRT.game; g != nil {
@@ -901,6 +911,8 @@ func jlandSheetActivate(config *Config, i int) {
 		return
 	case jlandActDiscord:
 		jlandNetToggleDiscord()
+	case jlandActChatDest:
+		jlandChatToggleDest()
 	case jlandActRefresh:
 		jlandStartDiscovery()
 		jlandUI.rowsAt = 0

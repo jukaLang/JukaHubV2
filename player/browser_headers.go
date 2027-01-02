@@ -132,6 +132,17 @@ func browserInstagramPage(page, target *url.URL) bool {
 	return instagramHost(page) || (page == nil && instagramHost(target))
 }
 
+func browserLunarxPage(page, target *url.URL) bool {
+	lunarxHost := func(u *url.URL) bool {
+		if u == nil {
+			return false
+		}
+		host := strings.ToLower(u.Hostname())
+		return host == "lunarx.cz" || strings.HasSuffix(host, ".lunarx.cz")
+	}
+	return lunarxHost(page) || (page == nil && lunarxHost(target))
+}
+
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 	browserChromeIdentity(h)
 	if browserFacebookPage(page, target) {
@@ -145,6 +156,15 @@ func browserChromePageIdentity(h http.Header, page, target *url.URL) {
 			h.Set("Sec-CH-UA-Mobile", "?1")
 			h.Set("Sec-CH-UA-Platform", `"Android"`)
 		}
+		return
+	}
+	// Lunarx.cz is a streaming site whose desktop layout does not fit the
+	// handheld screen; serve its mobile layout and prefer Czech.
+	if browserLunarxPage(page, target) {
+		h.Set("User-Agent", browserChromeMobileUserAgent)
+		h.Set("Accept-Language", "cs-CZ,cs;q=0.9,en;q=0.8")
+		h.Set("Sec-CH-UA-Mobile", "?1")
+		h.Set("Sec-CH-UA-Platform", `"Android"`)
 		return
 	}
 	// Wikipedia's mobile host and the site apps' sites (Instagram, Facebook)

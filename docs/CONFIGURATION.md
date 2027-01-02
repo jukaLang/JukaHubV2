@@ -322,14 +322,14 @@ is dropped ([Voice](VOICE.md#your-own-words)).
 
 `gameMenu` (Settings → Controls → **In-game menu**, on by default; TrimUI
 handhelds) makes holding **Select + L2** in a game pause it under a menu:
-Resume game, Ask Juka, Quit to JukaHub
+Resume game, Ask Juka, Chat, Open chat, Quit to JukaHub
 ([Controls](CONTROLS.md#in-game-menu-hold-select--l2)).
 
 `gameMenuHidden` (Settings → Controls → **In-game menu entries**; empty by
 default) is a comma list of in-game menu rows to leave out: `music`,
 `stopwatch`, `save`, `load`, `rewind`, `fast`, `disc`, `cheats`, `manual`,
-`ask`, `switcher`, `record`, `perf`, `turbo`, `closeapps`, `sleep`. Resume game and Quit to
-JukaHub always show. A hidden row still shows while it is the way to stop
+`ask`, `chat`, `openchat`, `openvoice`, `switcher`, `record`, `perf`, `turbo`,
+`closeapps`, `sleep`. Resume game and Quit to JukaHub always show. A hidden row still shows while it is the way to stop
 something running (Stop recording, Normal speed, Turbo keys). Names a build does not know
 are kept and ignored.
 
@@ -1135,7 +1135,9 @@ These user settings came on 2026-11-20 (all in the custom map):
   `played`, `all`, `added`, `unplayed`, `multi`, `genres` (unset =
   `last,played,all,added,unplayed`; `none` turns them all off) for the
   Collections tab's automatic folders; `idleScreenKind` (`stars`, `slides` or
-  `videos`) picks the idle screen while `ambientMode` is false
+  `videos`) picks the idle screen while `ambientMode` is false and
+  `idleScreenImages` (`both`, `box` or `shots`) picks the Game slideshow's
+  pictures
   ([COLLECTIONS.md](COLLECTIONS.md), [AMBIENT.md](AMBIENT.md)).
 - **Kid & Kiosk mode** lives in `data/ui-mode.json` (`mode` full/kiosk/kid,
   the parent code's salted hash, the whole-console kid list), not in the
@@ -1487,11 +1489,12 @@ Settings → General writes `notifQuietHours`, `notifWhilePlaying` and
   handheld boots before NTP).
 - `notifWhilePlaying`: `"after"` (the default: the one-line summary when the
   game hands the screen back, now counting new unread rows), `"over"` (each
-  toast drawn into RetroArch, PPSSPP and Remote Play games by In-game indicators; the
-  summary still comes when they are off) or `"bell"` (nothing shown).
+  toast drawn into RetroArch, PPSSPP and Remote Play games by In-game
+  indicators; the summary still comes when they are off) or `"bell"` (nothing
+  shown).
 - `chatNotifyInGame`: `"true"` (the default) or `"false"`; a new Chat
-  message is drawn over RetroArch, PPSSPP and Remote Play games as it arrives, even with
-  In-game indicators off (the launch hook is loaded either way). The Settings
+  message is drawn over RetroArch, PPSSPP and Remote Play games as it arrives,
+  even with In-game indicators off (the launch hook is loaded either way). The Settings
   → General **Chat messages in game** row and the in-game menu (Select + L2)
   row turn it off and on; "Notifications while playing: Only in the bell"
   holds it too.
@@ -1505,12 +1508,14 @@ action in `notifications.json` in the data folder (at most 50 rows; a file over
 `ingameHUD` (`"true"` / `"false"`; missing is off; Settings → Games &
 emulators → In-game indicators) puts JukaHub's `bin/libjukaosd.so` in
 `LD_PRELOAD` (with `JUKAHUB_OSD` naming its file in `/tmp`) for RetroArch,
-PPSSPP and PS Remote Play streams JukaHub starts, on a handheld only. The hook draws volume,
+PPSSPP and PS Remote Play streams JukaHub starts, on a handheld only. The hook
+draws volume,
 brightness, low-battery and (with `notifWhilePlaying` `"over"`) notification
 cards over the game's frames (and new Chat messages while `chatNotifyInGame` is
 on, even with the switch off). Even when In-game indicators is off, the hook
-draws a large launch hint over each RetroArch, PPSSPP or Remote Play game for 8 seconds: **Hold Select +
-L2** opens the JukaHub menu and **Press Select + R2** opens JukaHub AI. Without
+draws a large launch hint over each RetroArch, PPSSPP or Remote Play game for
+8 seconds: **Hold Select + L2** opens the JukaHub menu and **Press Select + R2**
+opens JukaHub AI. Without
 the library the switch says it comes with the next package.
 
 ### Video over games (`videoOverGame`)

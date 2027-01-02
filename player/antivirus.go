@@ -42,7 +42,7 @@ import (
 
 const (
 	avDefinitionsFormat    = "jukahub-antivirus"
-	avDefinitionsMaxBytes  = 1 << 20
+	avDefinitionsMaxBytes  = 12 << 20
 	avMaxFileBytes         = 64 << 20
 	avMaxArchiveBytes      = 256 << 20
 	avMaxArchiveEntryBytes = 16 << 20
@@ -73,7 +73,7 @@ const (
 // avDefinitionsURL is where "Check for updates" reads the published
 // definitions. It lives in this repository beside the app, so a newer file on
 // main reaches every device that checks.
-var avDefinitionsURL = "https://raw.githubusercontent.com/jukaLang/JukaHubV2/main/player/antivirus/definitions.json"
+var avDefinitionsURL = "https://raw.githubusercontent.com/romainmarcoux/malicious-hash/main/full-hash-sha256-aa.txt"
 
 // avHTTPClient builds the client the update check uses. It is a variable so a
 // test can point it at its own TLS server; production uses the same allowlisted
@@ -458,14 +458,62 @@ type avRemoteDefinitions struct {
 // avFetchRemoteDefinitions downloads and validates a definitions document. The
 // URL goes through the same allowlist, size cap and retry policy as every
 // other JukaHub download.
+func avParseHashList(data []byte) (avDefinitionFile, error) {
+	seen := make(map[string]bool)
+	var sigs []avSignature
+	for _, line := range strings.Split(string(data), "\n") {
+		h := strings.ToLower(strings.TrimSpace(line))
+		if h == "" || strings.HasPrefix(h, "#") {
+			continue
+		}
+		if !avIsSHA256Hex(h) {
+			continue
+		}
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		sigs = append(sigs, avSignature{
+			ID:          "hash-" + h[:12],
+			Name:        "Known malware (SHA-256)",
+			Severity:    "high",
+			Description: "Matched a hash from the open-source malicious-hash list.",
+			SHA256:      h,
+		})
+	}
+	if len(sigs) == 0 {
+		return avDefinitionFile{}, errors.New("the hash list has no valid SHA-256 entries")
+	}
+	return avDefinitionFile{
+		Format:     avDefinitionsFormat,
+		Version:    len(sigs),
+		Updated:    time.Now().UTC().Format("2006-01-02"),
+		Signatures: sigs,
+	}, nil
+}
+
 func avFetchRemoteDefinitions(ctx context.Context, client *http.Client, rawURL string) (avRemoteDefinitions, error) {
 	data, err := fetchBounded(ctx, client, rawURL, avDefinitionsMaxBytes)
 	if err != nil {
 		return avRemoteDefinitions{}, err
 	}
-	doc, err := avParseDefinitions(data)
-	if err != nil {
-		return avRemoteDefinitions{}, err
+	trimmed := bytes.TrimSpace(data)
+	var doc avDefinitionFile
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		doc, err = avParseDefinitions(data)
+		if err != nil {
+			return avRemoteDefinitions{}, err
+		}
+	} else {
+		doc, err = avParseHashList(data)
+		if err != nil {
+			return avRemoteDefinitions{}, err
+		}
+		out, merr := json.Marshal(doc)
+		if merr != nil {
+			return avRemoteDefinitions{}, merr
+		}
+		data = out
 	}
 	return avRemoteDefinitions{defs: doc, data: data}, nil
 }

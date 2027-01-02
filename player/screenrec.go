@@ -7,11 +7,12 @@ package main
 // The picture comes from the panel's framebuffer, as the time-lapse
 // (timelapse.go) and Screen Share's game source (castcap_fb.go) read it: the
 // bundled ffmpeg's fbdev input follows the double-buffer pan, so whoever
-// draws is recorded and nothing is asked of the emulator. It runs at the
-// lightest setting that still reads well on a phone — at most 640 px wide and
-// 30 frames a second, MPEG-4 Part 2 (the stock ffmpeg has no libx264), one
-// encoder thread, nice 10 so the game always wins the CPU — in its own process
-// group.
+// draws is recorded and nothing is asked of the emulator. The High quality
+// profile (the default) runs at the lightest setting that still reads well on
+// a phone — at most 640 px wide and 30 frames a second — while Higher FPS
+// trades detail for 384 px at 60 fps (screenrec_quality.go). Both use MPEG-4
+// Part 2 (the stock ffmpeg has no libx264), one encoder thread, nice 10 so
+// the game always wins the CPU, in its own process group.
 //
 // A stop always leaves a playable file. The MP4 is fragmented (a fragment
 // every keyframe, two seconds): a recording cut short by a crash, a kill or a
@@ -23,7 +24,8 @@ package main
 // Video only by default: the emulators write straight to the ALSA device and
 // the stock kernels have no loopback to read the game's sound back from. The
 // optional three-second countdown and the handheld's own microphone as a
-// second track are Settings switches in screenrec_countdown.go.
+// second track are Settings switches in screenrec_countdown.go; the quality
+// choice is in screenrec_quality.go.
 //
 // Guard rails, checked every few seconds: the card running out of room, the
 // battery about to give out (before lowbattery.go suspends), the maximum
@@ -68,8 +70,8 @@ const (
 	screenRecFPS   = 30
 	screenRecWidth = 640
 	// screenRecQ is MPEG-4's quantiser (2 best .. 31): 5 keeps text sharp at
-	// a few MB a minute. screenRecGOP is a keyframe, and so a fragment,
-	// every two seconds.
+	// a few MB a minute. Each profile puts a keyframe — and so a fragment —
+	// every two seconds (2 * fps); screenRecGOP is the High quality profile's.
 	screenRecQ   = 5
 	screenRecGOP = 2 * screenRecFPS
 	// screenRecNice is the recorder's CPU priority (screenrec_linux.go).
@@ -121,7 +123,7 @@ type screenRecSession struct {
 	done     chan struct{}
 	// audio is the arecord helper feeding the microphone pipe (pipe:3) and
 	// audioDone closes when it has been reaped (screenrec_countdown.go).
-	audio    *exec.Cmd
+	audio     *exec.Cmd
 	audioDone chan struct{}
 }
 
@@ -176,20 +178,35 @@ func screenRecCurrentPath() string {
 
 // ── ffmpeg ────────────────────────────────────────────────────────────────
 
-// screenRecArgsFor is the recording command: the framebuffer at screenRecFPS,
-// turned deg degrees, scaled down to screenRecWidth when it is wider, MPEG-4
-// into a fragmented MP4 at out, for at most screenRecMaxLen. With the
-// microphone on, arecord's raw PCM arrives on pipe:3 and is encoded as AAC
-// beside the video; otherwise the clip stays video only. There is no
-// -nostdin: "q" on stdin is the clean stop.
+// screenRecArgsFor is the default (High quality) recording command, kept for
+// callers that do not pick a profile.
 func screenRecArgsFor(device, out string, deg, fbW, fbH int, withMic bool) []string {
+	return screenRecArgsForProfile(device, out, deg, fbW, fbH, withMic, screenRecHighProfile)
+}
+
+// screenRecArgsForProfile is the recording command for one quality profile:
+// the framebuffer at the profile's frame rate, turned deg degrees, scaled
+// down to the profile's width when it is wider, MPEG-4 into a fragmented MP4
+// at out, for at most screenRecMaxLen. With the microphone on, arecord's raw
+// PCM arrives on pipe:3 and is encoded as AAC beside the video; otherwise the
+// clip stays video only. There is no -nostdin: "q" on stdin is the clean stop.
+func screenRecArgsForProfile(device, out string, deg, fbW, fbH int, withMic bool, p screenRecProfile) []string {
+	if p.fps <= 0 {
+		p.fps = screenRecFPS
+	}
+	if p.width <= 0 {
+		p.width = screenRecWidth
+	}
+	if p.q <= 0 {
+		p.q = screenRecQ
+	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-nostats",
-		"-f", "fbdev", "-framerate", strconv.Itoa(screenRecFPS), "-i", device}
+		"-f", "fbdev", "-framerate", strconv.Itoa(p.fps), "-i", device}
 	if withMic {
 		args = append(args,
 			"-f", "s16le", "-ar", strconv.Itoa(screenRecMicRate), "-ac", strconv.Itoa(screenRecMicChannels), "-i", "pipe:3")
 	}
-	args = append(args, "-t", strconv.Itoa(int(screenRecMaxLen / time.Second)))
+	args = append(args, "-t", strconv.Itoa(int(screenRecMaxLen/time.Second)))
 	if !withMic {
 		args = append(args, "-an")
 	}
@@ -205,14 +222,14 @@ func screenRecArgsFor(device, out string, deg, fbW, fbH int, withMic bool) []str
 		filters = append(filters, "transpose=2")
 		outW = fbH
 	}
-	if outW <= 0 || outW > screenRecWidth {
-		filters = append(filters, fmt.Sprintf("scale=%d:-2:flags=fast_bilinear", screenRecWidth))
+	if outW <= 0 || outW > p.width {
+		filters = append(filters, fmt.Sprintf("scale=%d:-2:flags=fast_bilinear", p.width))
 	}
 	if len(filters) > 0 {
 		args = append(args, "-vf", strings.Join(filters, ","))
 	}
 	args = append(args,
-		"-c:v", "mpeg4", "-q:v", strconv.Itoa(screenRecQ), "-g", strconv.Itoa(screenRecGOP),
+		"-c:v", "mpeg4", "-q:v", strconv.Itoa(p.q), "-g", strconv.Itoa(2*p.fps),
 		"-threads", "1", "-pix_fmt", "yuv420p")
 	if withMic {
 		args = append(args, "-c:a", "aac")
@@ -389,7 +406,8 @@ func screenRecStartNow(config *Config, title, gamePath string) (string, error) {
 	// pipe:3 from the first frame; a failed start is a toast and the clip
 	// goes on video only (screenRecTryMic).
 	audioCmd, audioRead, audioDone, hasAudio := screenRecTryMic(config)
-	cmd := hiddenCommand(ffmpeg, screenRecArgsFor(castFBDevice, path, deg, geom.W, geom.H, hasAudio)...)
+	profile := screenRecQualityProfile(config)
+	cmd := hiddenCommand(ffmpeg, screenRecArgsForProfile(castFBDevice, path, deg, geom.W, geom.H, hasAudio, profile)...)
 	screenRecConfigure(cmd)
 	if hasAudio {
 		cmd.ExtraFiles = []*os.File{audioRead}
@@ -428,7 +446,7 @@ func screenRecStartNow(config *Config, title, gamePath string) (string, error) {
 	// the same lock, so it can never zero this one's clock.
 	screenRecSince.Store(stamp.UnixNano())
 	screenRec.mu.Unlock()
-	logInfo("screenrec", "recording %dx%d at %d bits, turned %d°, to %s with %s%s", geom.W, geom.H, geom.BPP, deg, path, ffmpeg, screenRecAudioLog(hasAudio))
+	logInfo("screenrec", "recording %dx%d at %d bits, turned %d°, to %s with %s%s (%s: %d px, %d fps)", geom.W, geom.H, geom.BPP, deg, path, ffmpeg, screenRecAudioLog(hasAudio), screenRecQualityLabel(screenRecQualityChoice(config)), profile.width, profile.fps)
 	go s.run()
 	return path, nil
 }
