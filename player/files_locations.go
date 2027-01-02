@@ -78,6 +78,9 @@ type filesNavState struct {
 	// then holds one row per location, in the order of locations.
 	atLocations bool
 	locations   []filesLocation
+	// locationsCommonFirst puts the common folders ahead of Recently opened
+	// while the chat attachment picker starts on the Locations list.
+	locationsCommonFirst bool
 
 	// listedPath, listErr, hiddenCount and systemFolder describe the last
 	// listing. The renderer and the footer read them instead of stat-ing the
@@ -227,6 +230,16 @@ func filesLooksLikeCard(root string) bool {
 // once (the app folder is often the configured root on Windows) and only while
 // it exists.
 func filesBuildLocations(config *Config) []filesLocation {
+	return filesBuildLocationsOrder(config, true)
+}
+
+// filesBuildLocationsCommonFirst is filesBuildLocations with the common
+// folders ahead of Recently opened, for the chat attachment picker's start.
+func filesBuildLocationsCommonFirst(config *Config) []filesLocation {
+	return filesBuildLocationsOrder(config, false)
+}
+
+func filesBuildLocationsOrder(config *Config, recentFirst bool) []filesLocation {
 	var out []filesLocation
 	seen := map[string]bool{}
 	add := func(loc filesLocation) {
@@ -258,13 +271,20 @@ func filesBuildLocations(config *Config) []filesLocation {
 		out = append(out, loc)
 	}
 
-	// Recently opened folders come first, so a deep folder is one press away.
+	recent := make([]filesLocation, 0, 5)
 	for _, p := range filesRecentDirs(config) {
 		label := filepath.Base(p)
 		if label == "" || label == "." || label == string(filepath.Separator) {
 			label = p
 		}
-		add(filesLocation{Label: label, Path: p, Kind: filesLocRecent, Detail: "Recently opened"})
+		recent = append(recent, filesLocation{Label: label, Path: p, Kind: filesLocRecent, Detail: "Recently opened"})
+	}
+	// Recently opened folders come first in Files, so a deep folder is one
+	// press away; a picker can put the common folders first instead.
+	if recentFirst {
+		for _, loc := range recent {
+			add(loc)
+		}
 	}
 
 	root := filesDefaultRoot(config)
@@ -308,6 +328,11 @@ func filesBuildLocations(config *Config) []filesLocation {
 	add(filesLocation{Label: "Screenshots", Path: screenshotDir(), Kind: filesLocScreenshots, Detail: "Captured screenshots"})
 	if dir := strings.TrimSpace(recordingsDirFor(config)); dir != "" {
 		add(filesLocation{Label: "Recordings", Path: dir, Kind: filesLocRecordings, Detail: "Game and screen captures"})
+	}
+	if !recentFirst {
+		for _, loc := range recent {
+			add(loc)
+		}
 	}
 	for _, drive := range filesDrives() {
 		add(drive)
@@ -390,7 +415,11 @@ func filesLocationOf(entry FileEntry) (filesLocation, bool) {
 
 // filesListLocations fills fe_entries with the Locations list.
 func filesListLocations(config *Config) {
-	filesNav.locations = filesBuildLocations(config)
+	if filesNav.locationsCommonFirst {
+		filesNav.locations = filesBuildLocationsCommonFirst(config)
+	} else {
+		filesNav.locations = filesBuildLocations(config)
+	}
 	list := make([]FileEntry, 0, len(filesNav.locations))
 	for _, loc := range filesNav.locations {
 		list = append(list, FileEntry{Name: loc.Label, Path: loc.Path, IsDir: true})
@@ -403,11 +432,13 @@ func filesListLocations(config *Config) {
 	filesRefreshLocationSpace(filesNav.locations)
 	if filesNav.restore {
 		filesNav.restore = false
-		if want := filesNav.focusMemory[filesLocationsKey]; want != "" {
-			for i, entry := range list {
-				if entry.Path == want {
-					focusedFileIndex = i
-					break
+		if !filesNav.locationsCommonFirst {
+			if want := filesNav.focusMemory[filesLocationsKey]; want != "" {
+				for i, entry := range list {
+					if entry.Path == want {
+						focusedFileIndex = i
+						break
+					}
 				}
 			}
 		}
