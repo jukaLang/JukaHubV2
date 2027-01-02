@@ -7,6 +7,67 @@ import (
 	"testing"
 )
 
+// TestApkStoreRealEngineAPK checks the store path against a real Godot APK.
+// It is opt-in because the fixture is large and not part of the repository:
+// set JUKAHUB_REAL_ENGINE_APK to the APK's path (for example Astro Strike).
+func TestApkStoreRealEngineAPK(t *testing.T) {
+	apk := os.Getenv("JUKAHUB_REAL_ENGINE_APK")
+	if apk == "" {
+		t.Skip("set JUKAHUB_REAL_ENGINE_APK to a Godot APK to run the real-APK engine store check")
+	}
+	apk, err := filepath.Abs(apk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(apk); err != nil {
+		t.Fatalf("real engine APK: %v", err)
+	}
+
+	info := apkStoreAnalyze(apk, false)
+	if info.Engine != apkEngineGodot || info.Tier != apkTierNative || !info.Tier.canAdd() {
+		t.Fatalf("real Godot APK: engine=%q tier=%v addable=%v verdict=%q why=%q", info.Engine, info.Tier,
+			info.Tier.canAdd(), info.Verdict, info.Why)
+	}
+	if info.MainLib != "libgodot_android.so" || info.EntryLib != "lib/arm64-v8a/libgodot_android.so" {
+		t.Fatalf("real Godot APK library selection: main=%q entry=%q", info.MainLib, info.EntryLib)
+	}
+	if info.Screenless {
+		t.Fatalf("real Godot APK was marked screenless: %q", info.Why)
+	}
+	if title, _, gated := apkStoreLaunchNotice(info); gated {
+		t.Fatalf("real Godot APK asks before starting (sheet title %q)", title)
+	}
+	if !apkStoreCanAddDownloaded(info) {
+		t.Fatal("real Godot APK is not offered the Store install path")
+	}
+	profile, err := apkStoreBuildProfile(info, []string{filepath.Dir(apk)})
+	if err != nil {
+		t.Fatalf("real Godot profile: %v", err)
+	}
+	if profile.Runtime != gameRuntimeAndroidPak || profile.MainLib != "libgodot_android.so" || profile.JavaOnly {
+		t.Fatalf("real Godot profile: runtime=%q main=%q javaOnly=%v", profile.Runtime, profile.MainLib, profile.JavaOnly)
+	}
+	// The Store's install gate accepts the real APK against its catalogue
+	// entry, when the built-in catalogue carries the package.
+	catalog, err := parseApkStoreCatalog(apkStoreCatalogJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry apkStoreCatalogEntry
+	for _, e := range catalog.Entries {
+		if e.Package == info.Manifest.Package {
+			entry = e
+			break
+		}
+	}
+	if entry.ID == "" {
+		t.Skipf("no built-in catalogue entry for %s", info.Manifest.Package)
+	}
+	if err := apkStoreCheckInstall(entry, info); err != nil {
+		t.Fatalf("real Godot APK rejected by the install gate: %v", err)
+	}
+}
+
 // TestApkStoreRealJavaAPK checks the store path against a real, downloaded
 // Java-only APK. It is opt-in because the fixture is large and not part of the
 // repository: set JUKAHUB_REAL_APK to the APK's path to run it.

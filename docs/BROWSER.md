@@ -893,7 +893,15 @@ answered `null`, so pages like that came out empty.
   to the card; `MutationObserver`; `IntersectionObserver`, which reports every
   element as visible — that is what makes lazy images load; `ResizeObserver`;
   custom elements with shadow DOM and slots; `history.pushState`; `URL`,
-  `TextEncoder`, `crypto.getRandomValues`; and a stand-in for `Intl`, which the
+  `URLPattern`, `TextEncoder`; `ReadableStream` (including byte streams and
+  BYOB readers), `WritableStream`, `TransformStream`, `TextEncoderStream`,
+  `TextDecoderStream`, `CompressionStream` and `DecompressionStream` (the
+  framework RSC and data-loader streams); `Request`/`Response` bodies from a
+  `ReadableStream`; `crypto.getRandomValues`, `crypto.randomUUID` and
+  `crypto.subtle` (digest, HMAC, AES-CBC/CTR/GCM, ECDSA P-256/384/521,
+  ECDH, PBKDF2 and HKDF, with raw/JWK/SPKI/PKCS#8 import and export and
+  `wrapKey`/`unwrapKey`); `ClipboardItem`, `navigator.mediaDevices` and
+  permissive `trustedTypes` policies; and a stand-in for `Intl`, which the
   engine lacks, that formats numbers and dates the US-English way.
 * `<canvas>` 2D drawing: `getContext('2d')` returns a real software 2D context
   (paths, rects, arcs, solid colours and linear/radial gradients, strokes with
@@ -975,9 +983,11 @@ page scripts are kept on a short leash:
   it (CORS), and `Set-Cookie` headers never do. `document.cookie` leaves out
   `HttpOnly` cookies and cannot overwrite them, only an https page can set a
   `Secure` cookie, and an https page cannot load anything over plain http.
-* **No workers, sockets or databases.** Web Workers, service workers, IndexedDB
-  and the Cache API are absent, so pages that check for them take their
-  fallback; `WebSocket` and `EventSource` exist but never connect; `<canvas>`
+* **No workers, sockets or databases.** Web Workers, real service workers,
+  IndexedDB and the Cache API are absent (service worker registration resolves
+  to an inert registration so PWA boots do not throw), so pages that check for
+  them take their fallback; `WebSocket` and `EventSource` exist but never
+  connect; `<canvas>`
   has 2D drawing but no WebGL, `OffscreenCanvas` or pixel readback; media
   elements refuse to play (the reader's play
   card plays the video instead, see
@@ -1900,6 +1910,19 @@ their streams with DRM (Netflix, Disney+, Prime Video) cannot play on these
 handhelds, and no torrent or scraper source is wired in (see
 [Movies & TV](MOVIES_TV.md#streaming-from-the-browser)). The code is
 `player/brw_stream.go`.
+
+**Lunar episode pages** (`lunarx.cz/anime/…`) are Next.js app-router pages.
+The script pass runs them as a browser does — the DOM prelude's Web Streams
+and Web Crypto implementations give the framework bundles the streaming RSC
+reader and hashing they need — so the real episode page, its navigation,
+episode list and player embed are drawn. The embedded FlixCloud player is a
+play card: playing it, **Select → Play video on this page**, or a pasted
+episode link resolves the episode through Lunar's API to the embed's HLS
+playlists and hands them to the video player. The playlists are decrypted and
+relayed through the local media relay, which also supplies the Referer the
+segment CDN requires; the sound is a second HLS playlist, played by the sound
+decoder as with YouTube's split streams. The code is `player/brw_lunarx.go`,
+`player/lunarx_flix.go` and `player/webdom/71_streams.js`.
 
 ## Forms
 

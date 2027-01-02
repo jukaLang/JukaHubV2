@@ -4007,14 +4007,15 @@ ANDROIDRT_EXPORT void androidrt_unregister_c_surface_callback(surf_created_fn c)
 }
 static ApakJObject *keep_surfaceHolder(void) { return keep(&g_surfaceHolder, "android/view/SurfaceHolder"); }
 ANDROIDRT_EXPORT void androidrt_surface_created(void) {
+    ApakJValue a[1];
     ApakJObject *sh = keep_surfaceHolder();
+    a[0].l = sh;
     for (int i = 0; i < g_surfaceCallbackCount; i++) {
-        if (g_surfaceCallbacks[i]) apak_jniCallMethod(NULL, g_surfaceCallbacks[i], "surfaceCreated", "(Landroid/view/SurfaceHolder;)V", NULL, NULL);
+        if (g_surfaceCallbacks[i]) apak_jniCallMethod(NULL, g_surfaceCallbacks[i], "surfaceCreated", "(Landroid/view/SurfaceHolder;)V", a, NULL);
     }
     for (int i = 0; i < g_c_callback_count; i++) {
         if (g_c_created[i]) g_c_created[i]();
     }
-    (void)sh;
 }
 ANDROIDRT_EXPORT void androidrt_surface_changed(int w, int h) {
     ApakJValue args[3];
@@ -9442,8 +9443,12 @@ static void *threadBody(void *arg) {
     ApakJObject *self = (ApakJObject *)arg;
     ThreadState *t = thread_of(self, 0);
     void *env = apak_jniThreadEnv();
+    int rc;
     g_currentThreadObj = self;
-    if (env) apak_jniCallMethod(env, self, "run", "()V", NULL, NULL);
+    fprintf(stderr, "[unitydbg] threadBody enter %s\n", apak_jniObjectClassName(self) ? apak_jniObjectClassName(self) : "?");
+    rc = env ? apak_jniCallMethod(env, self, "run", "()V", NULL, NULL) : -1;
+    fprintf(stderr, "[unitydbg] threadBody run rc=%d\n", rc);
+    if (env) apak_jniExceptionReport(env, "a Thread's run");
     g_currentThreadObj = NULL;
     if (t) {
         pthread_mutex_lock(&t->lock);
@@ -9465,6 +9470,7 @@ IMPL(thread_init_r) {
 IMPL(thread_start) {
     ThreadState *t = thread_of(c->self, 1);
     pthread_t tid;
+    fprintf(stderr, "[unitydbg] thread_start %s t=%p alive=%d\n", apak_jniObjectClassName(c->self) ? apak_jniObjectClassName(c->self) : "?", (void *)t, t ? t->alive : -1);
     if (!t || t->alive) return;
     t->alive = 1;
     apak_jniRetain(c->self);
@@ -41187,26 +41193,108 @@ IMPL(nb_pointf_equals) {
     RETZ(nb_getF(c->self, "x") == nb_getF(ARG(0), "x") && nb_getF(c->self, "y") == nb_getF(ARG(0), "y"));
 }
 
-typedef struct { int permits; } NbSem;
-static void nb_sem_free(void *p) { free(p); }
+static const char *timeUnitName(ApakJObject *o);
+static long long timeUnitConvert(const char *from, long long val, const char *to);
+typedef struct {
+    int permits;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+} NbSem;
+static void nb_sem_free(void *p) {
+    NbSem *s = p;
+    if (!s) return;
+    pthread_mutex_destroy(&s->lock);
+    pthread_cond_destroy(&s->cond);
+    free(s);
+}
 static NbSem *nb_sem_of(ApakJObject *o) {
     NbSem *s = o ? (NbSem *)apak_jniPayload(o) : NULL;
-    if (!s && o) { s = (NbSem *)calloc(1, sizeof *s); if (s) apak_jniSetPayload(o, s, nb_sem_free); }
+    if (!s && o) {
+        s = (NbSem *)calloc(1, sizeof *s);
+        if (s) {
+            pthread_mutex_init(&s->lock, NULL);
+            pthread_cond_init(&s->cond, NULL);
+            apak_jniSetPayload(o, s, nb_sem_free);
+        }
+    }
     return s;
+}
+static int nb_sem_wait(NbSem *s, int n, long long timeoutMs) {
+    long long deadline = 0;
+    if (!s) return 0;
+    if (n < 1) n = 1;
+    if (timeoutMs >= 0) deadline = monoMs() + timeoutMs;
+    pthread_mutex_lock(&s->lock);
+    while (s->permits < n) {
+        if (timeoutMs >= 0) {
+            long long left = deadline - monoMs();
+            struct timespec ts;
+            if (left <= 0) {
+                pthread_mutex_unlock(&s->lock);
+                return 0;
+            }
+            if (left > 60000) left = 60000;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += (time_t)(left / 1000);
+            ts.tv_nsec += (long)((left % 1000) * 1000000LL);
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec++;
+                ts.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&s->cond, &s->lock, &ts);
+        } else {
+            pthread_cond_wait(&s->cond, &s->lock);
+        }
+    }
+    s->permits -= n;
+    pthread_mutex_unlock(&s->lock);
+    return 1;
 }
 IMPL(nb_sem_init) {
     NbSem *s = nb_sem_of(c->self);
     if (s) { int n = c->nargs > 0 ? (int)c->args[0].i : 1; s->permits = n > 0 ? n : 0; }
 }
-IMPL(nb_sem_acquire) { NbSem *s = nb_sem_of(c->self); if (s && s->permits > 0) s->permits--; }
-IMPL(nb_sem_acquireN) { NbSem *s = nb_sem_of(c->self); int n = (int)c->args[0].i; if (s) { s->permits -= n; if (s->permits < 0) s->permits = 0; } }
-IMPL(nb_sem_tryAcquire) { NbSem *s = nb_sem_of(c->self); int ok = 0; if (s && s->permits > 0) { s->permits--; ok = 1; } RETZ(ok); }
-IMPL(nb_sem_tryAcquireN) { NbSem *s = nb_sem_of(c->self); int n = (int)c->args[0].i, ok = 0; if (s && s->permits >= n && n >= 0) { s->permits -= n; ok = 1; } RETZ(ok); }
-IMPL(nb_sem_tryAcquireTimeout) { NbSem *s = nb_sem_of(c->self); int ok = 0; if (s && s->permits > 0) { s->permits--; ok = 1; } RETZ(ok); }
-IMPL(nb_sem_release) { NbSem *s = nb_sem_of(c->self); if (s) s->permits++; }
-IMPL(nb_sem_releaseN) { NbSem *s = nb_sem_of(c->self); int n = (int)c->args[0].i; if (s && n > 0) s->permits += n; }
-IMPL(nb_sem_available) { NbSem *s = nb_sem_of(c->self); RETI(s ? s->permits : 0); }
-IMPL(nb_sem_drain) { NbSem *s = nb_sem_of(c->self); int n = s ? s->permits : 0; if (s) s->permits = 0; RETI(n); }
+IMPL(nb_sem_acquire) { nb_sem_wait(nb_sem_of(c->self), 1, -1); }
+IMPL(nb_sem_acquireN) { nb_sem_wait(nb_sem_of(c->self), (int)c->args[0].i, -1); }
+IMPL(nb_sem_tryAcquire) { RETZ(nb_sem_wait(nb_sem_of(c->self), 1, 0)); }
+IMPL(nb_sem_tryAcquireN) { RETZ(nb_sem_wait(nb_sem_of(c->self), (int)c->args[0].i, 0)); }
+IMPL(nb_sem_tryAcquireTimeout) {
+    NbSem *s = nb_sem_of(c->self);
+    long long timeout = (long long)c->args[0].j;
+    const char *unit = c->nargs >= 2 ? timeUnitName((ApakJObject *)c->args[1].l) : NULL;
+    if (unit && *unit) timeout = timeUnitConvert(unit, timeout, "MILLISECONDS");
+    if (timeout < 0) timeout = 0;
+    RETZ(nb_sem_wait(s, 1, timeout));
+}
+IMPL(nb_sem_release) {
+    NbSem *s = nb_sem_of(c->self);
+    if (!s) return;
+    pthread_mutex_lock(&s->lock);
+    s->permits++;
+    pthread_cond_broadcast(&s->cond);
+    pthread_mutex_unlock(&s->lock);
+}
+IMPL(nb_sem_releaseN) {
+    NbSem *s = nb_sem_of(c->self);
+    int n = (int)c->args[0].i;
+    if (!s || n <= 0) return;
+    pthread_mutex_lock(&s->lock);
+    s->permits += n;
+    pthread_cond_broadcast(&s->cond);
+    pthread_mutex_unlock(&s->lock);
+}
+IMPL(nb_sem_available) {
+    NbSem *s = nb_sem_of(c->self);
+    int n = 0;
+    if (s) { pthread_mutex_lock(&s->lock); n = s->permits; pthread_mutex_unlock(&s->lock); }
+    RETI(n);
+}
+IMPL(nb_sem_drain) {
+    NbSem *s = nb_sem_of(c->self);
+    int n = 0;
+    if (s) { pthread_mutex_lock(&s->lock); n = s->permits; s->permits = 0; pthread_mutex_unlock(&s->lock); }
+    RETI(n);
+}
 
 IMPL(nb_queue_peek) { jlist *l = jlistOf(c->self); RETO(l && l->count ? l->items[0] : NULL); }
 IMPL(nb_queue_poll) { jlist *l = jlistOf(c->self); RETO(l && l->count ? jlistDetach(l, 0) : NULL); }
@@ -57618,6 +57706,12 @@ typedef struct {
     ApakJObject *looper;
     ApakJObject *callback;
 } HandlerState;
+typedef struct {
+    ApakJObject *thread;
+    int quit;
+    int isMain;
+} LooperState;
+static __thread ApakJObject *g_tlsLooper;
 static ApakJObject *mainThreadObj(void) {
     static ApakJObject *one;
     if (!one) {
@@ -57642,13 +57736,39 @@ static ApakJObject *workerThreadObj(void) {
     }
     return one;
 }
+static void looperStateFree(void *p) {
+    LooperState *ls = p;
+    if (!ls) return;
+    if (ls->thread) apak_jniRelease(ls->thread);
+    free(ls);
+}
+static LooperState *looperState(ApakJObject *o, int create) {
+    LooperState *ls;
+    if (!o) return NULL;
+    ls = (LooperState *)apak_jniPayload(o);
+    if (!ls && create) {
+        ls = (LooperState *)calloc(1, sizeof *ls);
+        if (ls) apak_jniSetPayload(o, ls, looperStateFree);
+    }
+    return ls;
+}
 static ApakJObject *mainLooperObj(void) {
     static ApakJObject *one;
     if (!one) {
         one = apak_jniNewInstance("android/os/Looper");
-        if (one) apak_jniRetain(one);
+        if (one) {
+            LooperState *ls = looperState(one, 1);
+            apak_jniRetain(one);
+            if (ls) {
+                ls->isMain = 1;
+                ls->thread = apak_jniRetain(mainThreadObj());
+            }
+        }
     }
     return one;
+}
+static ApakJObject *currentLooperObj(void) {
+    return g_tlsLooper ? g_tlsLooper : mainLooperObj();
 }
 static void handlerFreeLate(void *p) {
     HandlerState *h = p;
@@ -57672,10 +57792,10 @@ static void handlerPutLooperLate(ApakJObject *self, ApakJObject *looper) {
     apak_jniRelease(h->looper);
     h->looper = looper;
 }
-IMPL(handler_init) { handlerPutLooperLate(c->self, mainLooperObj()); }
+IMPL(handler_init) { handlerPutLooperLate(c->self, currentLooperObj()); }
 IMPL(handler_initCallback) {
     HandlerState *h = handlerOfLate(c->self);
-    handlerPutLooperLate(c->self, mainLooperObj());
+    handlerPutLooperLate(c->self, currentLooperObj());
     if (h) {
         ApakJObject *cb = ARG(0);
         if (cb) apak_jniRetain(cb);
@@ -57685,7 +57805,8 @@ IMPL(handler_initCallback) {
 }
 IMPL(handler_initLooper) {
     HandlerState *h = handlerOfLate(c->self);
-    handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : mainLooperObj());
+    handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : currentLooperObj());
+    fprintf(stderr, "[unitydbg] handler_initLooper nargs=%d looper=%s\n", (int)c->nargs, ARG(0) ? (apak_jniObjectClassName(ARG(0)) ? apak_jniObjectClassName(ARG(0)) : "?") : "(null)");
     if (h && c->nargs >= 2) {
         ApakJObject *cb = ARG(1);
         if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[handler] init looper+cb nargs=%d cb=%s\n", (int)c->nargs, cb ? (apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?") : "(null)");
@@ -57828,24 +57949,37 @@ static const ApakJMethodDef kConfigurationLate[] = {
 typedef struct LoopMsg {
     ApakJObject *handler;
     ApakJObject *msg;
+    ApakJObject *looper;
     long long when;
     struct LoopMsg *next;
 } LoopMsg;
 static LoopMsg *g_loopQ;
+static pthread_mutex_t g_loopLock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_loopCond = PTHREAD_COND_INITIALIZER;
+static ApakJObject *loopOfHandler(ApakJObject *handler) {
+    HandlerState *hs = handler ? handlerOfLate(handler) : NULL;
+    return hs && hs->looper ? hs->looper : mainLooperObj();
+}
 static void loopQueue(ApakJObject *handler, ApakJObject *msg, long long when) {
     LoopMsg *q, *tail;
+    ApakJObject *looper;
     if (!handler || !msg) return;
+    looper = loopOfHandler(handler);
     q = calloc(1, sizeof *q);
     if (!q) return;
     q->handler = apak_jniRetain(handler);
     q->msg = apak_jniRetain(msg);
+    q->looper = apak_jniRetain(looper);
     q->when = when;
+    pthread_mutex_lock(&g_loopLock);
     if (!g_loopQ) {
         g_loopQ = q;
     } else {
         for (tail = g_loopQ; tail->next; tail = tail->next) {}
         tail->next = q;
     }
+    pthread_cond_broadcast(&g_loopCond);
+    pthread_mutex_unlock(&g_loopLock);
 }
 static ApakJObject *msgFieldObj(ApakJObject *o, const char *n) {
     ApakJValue v;
@@ -57878,72 +58012,134 @@ static ApakJObject *msgNew(ApakJObject *target) {
     if (m && target) msgSetObj(m, "target", target);
     return m;
 }
+static void loopDispatchMsg(LoopMsg *pick, void *env) {
+    ApakJValue a;
+    ApakJObject *run;
+    if (!env) env = apak_jniThreadEnv();
+    memset(&a, 0, sizeof a);
+    run = msgFieldObj(pick->msg, "callback");
+    if (getenv("ANDROIDRT_EXEC_DEBUG"))
+        fprintf(stderr, "[loop] pick run=%s arg1=%d due=%lld now=%lld\n",
+                run ? (apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?") : "(msg)",
+                msgFieldInt(pick->msg, "arg1"), pick->when, monoMs());
+    {
+        /* Executor work is background work on Android. It is pumped on the
+         * runtime's loop, but Thread.currentThread() must not look like the
+         * main thread or Room's main-thread guard rejects every query. */
+        ApakJObject *savedThread = g_currentThreadObj;
+        if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = workerThreadObj();
+        if (run) {
+            if (msgFieldInt(pick->msg, "arg1") == 1 && getenv("ANDROIDRT_EXEC_DEBUG"))
+                fprintf(stderr, "[exec] run %s\n", apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?");
+            /* A Callable (RxJava's ScheduledDirectTask) has call(), not run(). */
+            if (apak_jniIsInstance(run, "java/util/concurrent/Callable")) {
+                apak_jniCallMethod(env, run, "call", "()Ljava/lang/Object;", NULL, NULL);
+                apak_jniExceptionReport(env, "a Callable's call");
+            } else {
+                apak_jniCallMethod(env, run, "run", "()V", NULL, NULL);
+                apak_jniExceptionReport(env, "a Runnable's run");
+            }
+        } else {
+            HandlerState *hs = handlerOfLate(pick->handler);
+            ApakJObject *cb = hs ? hs->callback : NULL;
+            int handled = 0;
+            a.l = pick->msg;
+            if (cb) {
+                ApakJValue rv;
+                memset(&rv, 0, sizeof rv);
+                if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[loop] cb=%s what=%d when=%lld now=%lld\n", apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?", msgFieldInt(pick->msg, "what"), pick->when, monoMs());
+                apak_jniCallMethod(env, cb, "handleMessage", "(Landroid/os/Message;)Z", &a, &rv);
+                apak_jniExceptionReport(env, "a Handler$Callback's handleMessage");
+                handled = rv.z != 0;
+            }
+            if (!handled) {
+                if (dbgDb()) fprintf(stderr, "[androidrt][loop] dispatching handleMessage%s", "\n");
+                apak_jniCallMethod(env, pick->handler, "handleMessage", "(Landroid/os/Message;)V", &a,
+                                   NULL);
+                apak_jniExceptionReport(env, "a Handler's handleMessage");
+            }
+        }
+        if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = savedThread;
+    }
+}
+static void loopMsgRelease(LoopMsg *pick) {
+    if (!pick) return;
+    apak_jniRelease(pick->handler);
+    apak_jniRelease(pick->msg);
+    apak_jniRelease(pick->looper);
+    free(pick);
+}
 static void loopDrain(void) {
     int budget = 256;
-    long long now = monoMs();
+    ApakJObject *mainL = mainLooperObj();
     while (budget-- > 0) {
         LoopMsg *q, *before = NULL, *pick = NULL;
-        ApakJValue a;
-        ApakJObject *run;
+        long long now = monoMs();
+        pthread_mutex_lock(&g_loopLock);
         for (q = g_loopQ; q; before = q, q = q->next)
+            if ((q->looper == mainL || q->looper == NULL) && q->when <= now) {
+                pick = q;
+                break;
+            }
+        if (pick) {
+            if (before) before->next = pick->next;
+            else g_loopQ = pick->next;
+        }
+        pthread_mutex_unlock(&g_loopLock);
+        if (!pick) break;
+        loopDispatchMsg(pick, apak_jniMainEnv());
+        loopMsgRelease(pick);
+    }
+    loopCallsDrain();
+}
+static void loopRun(ApakJObject *myLooper, void *env) {
+    LooperState *ls = looperState(myLooper, 0);
+    for (;;) {
+        LoopMsg *q, *before = NULL, *pick = NULL;
+        long long now = monoMs(), nextDue = -1;
+        pthread_mutex_lock(&g_loopLock);
+        if (ls && ls->quit) {
+            pthread_mutex_unlock(&g_loopLock);
+            break;
+        }
+        for (q = g_loopQ; q; before = q, q = q->next) {
+            if (q->looper != myLooper) continue;
             if (q->when <= now) {
                 pick = q;
                 break;
             }
-        if (!pick) break;
-        if (before) before->next = pick->next;
-        else g_loopQ = pick->next;
-        memset(&a, 0, sizeof a);
-        run = msgFieldObj(pick->msg, "callback");
-        if (getenv("ANDROIDRT_EXEC_DEBUG"))
-            fprintf(stderr, "[loop] pick run=%s arg1=%d due=%lld now=%lld\n",
-                    run ? (apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?") : "(msg)",
-                    msgFieldInt(pick->msg, "arg1"), pick->when, now);
-        {
-            /* Executor work is background work on Android. It is pumped on the
-             * runtime's loop, but Thread.currentThread() must not look like the
-             * main thread or Room's main-thread guard rejects every query. */
-            ApakJObject *savedThread = g_currentThreadObj;
-            if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = workerThreadObj();
-            if (run) {
-                if (msgFieldInt(pick->msg, "arg1") == 1 && getenv("ANDROIDRT_EXEC_DEBUG"))
-                    fprintf(stderr, "[exec] run %s\n", apak_jniObjectClassName(run) ? apak_jniObjectClassName(run) : "?");
-                /* A Callable (RxJava's ScheduledDirectTask) has call(), not run(). */
-                if (apak_jniIsInstance(run, "java/util/concurrent/Callable")) {
-                    apak_jniCallMethod(apak_jniMainEnv(), run, "call", "()Ljava/lang/Object;", NULL, NULL);
-                    apak_jniExceptionReport(apak_jniMainEnv(), "a Callable's call");
-                } else {
-                    apak_jniCallMethod(apak_jniMainEnv(), run, "run", "()V", NULL, NULL);
-                    apak_jniExceptionReport(apak_jniMainEnv(), "a Runnable's run");
-                }
-            } else {
-                HandlerState *hs = handlerOfLate(pick->handler);
-                ApakJObject *cb = hs ? hs->callback : NULL;
-                int handled = 0;
-                a.l = pick->msg;
-                if (cb) {
-                    ApakJValue rv;
-                    memset(&rv, 0, sizeof rv);
-                    if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[loop] cb=%s what=%d when=%lld now=%lld\n", apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?", msgFieldInt(pick->msg, "what"), pick->when, now);
-                    apak_jniCallMethod(apak_jniMainEnv(), cb, "handleMessage", "(Landroid/os/Message;)Z", &a, &rv);
-                    apak_jniExceptionReport(apak_jniMainEnv(), "a Handler$Callback's handleMessage");
-                    handled = rv.z != 0;
-                }
-                if (!handled) {
-                    if (dbgDb()) fprintf(stderr, "[androidrt][loop] dispatching handleMessage%s", "\n");
-                    apak_jniCallMethod(apak_jniMainEnv(), pick->handler, "handleMessage", "(Landroid/os/Message;)V", &a,
-                                       NULL);
-                    apak_jniExceptionReport(apak_jniMainEnv(), "a Handler's handleMessage");
-                }
-            }
-            if (msgFieldInt(pick->msg, "arg1") == 1) g_currentThreadObj = savedThread;
+            if (nextDue < 0 || q->when < nextDue) nextDue = q->when;
         }
-        apak_jniRelease(pick->handler);
-        apak_jniRelease(pick->msg);
-        free(pick);
-        now = monoMs();
+        if (pick) {
+            if (before) before->next = pick->next;
+            else g_loopQ = pick->next;
+            pthread_mutex_unlock(&g_loopLock);
+            loopDispatchMsg(pick, env);
+            loopMsgRelease(pick);
+            continue;
+        }
+        if (ls && ls->quit) {
+            pthread_mutex_unlock(&g_loopLock);
+            break;
+        }
+        if (nextDue < 0) {
+            pthread_cond_wait(&g_loopCond, &g_loopLock);
+        } else {
+            long long waitMs = nextDue - now;
+            struct timespec ts;
+            if (waitMs < 1) waitMs = 1;
+            if (waitMs > 60000) waitMs = 60000;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += (time_t)(waitMs / 1000);
+            ts.tv_nsec += (long)((waitMs % 1000) * 1000000LL);
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec++;
+                ts.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&g_loopCond, &g_loopLock, &ts);
+        }
+        pthread_mutex_unlock(&g_loopLock);
     }
-    loopCallsDrain();
 }
 static const ApakJFieldDef kMessageFields[] = {
     F("what", "I"), F("arg1", "I"), F("arg2", "I"), F("obj", "Ljava/lang/Object;"),
@@ -58084,7 +58280,9 @@ IMPL(handlerLate_obtainObjFull) {
     return;
 }
 static void loopRemove(ApakJObject *handler, ApakJObject *match, int byWhat, int what) {
-    LoopMsg *q = g_loopQ, *prev = NULL;
+    LoopMsg *q, *prev = NULL;
+    pthread_mutex_lock(&g_loopLock);
+    q = g_loopQ;
     while (q) {
         int drop;
         if (handler && q->handler != handler)
@@ -58099,15 +58297,14 @@ static void loopRemove(ApakJObject *handler, ApakJObject *match, int byWhat, int
             LoopMsg *nx = q->next;
             if (prev) prev->next = nx;
             else g_loopQ = nx;
-            apak_jniRelease(q->handler);
-            apak_jniRelease(q->msg);
-            free(q);
+            loopMsgRelease(q);
             q = nx;
             continue;
         }
         prev = q;
         q = q->next;
     }
+    pthread_mutex_unlock(&g_loopLock);
 }
 IMPL(handlerLate_removeCallbacks) { loopRemove(c->self, ARG(0), 0, 0); }
 IMPL(handlerLate_removeCallbacksAll) { loopRemove(c->self, NULL, 0, 0); }
@@ -58115,11 +58312,13 @@ IMPL(handlerLate_removeMessages) { loopRemove(c->self, NULL, 1, (int32_t)c->args
 IMPL(handlerLate_hasMessages) {
     LoopMsg *q;
     int what = (int32_t)c->args[0].i, found = 0;
+    pthread_mutex_lock(&g_loopLock);
     for (q = g_loopQ; q; q = q->next)
         if (msgFieldInt(q->msg, "what") == what) {
             found = 1;
             break;
         }
+    pthread_mutex_unlock(&g_loopLock);
     c->ret.z = found;
     return;
 }
@@ -58170,10 +58369,56 @@ IMPL(msg_obtainHR) {
     c->ret.l = m;
     return;
 }
+IMPL(msg_obtainHObj) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) {
+        msgSetInt(m, "what", (int32_t)c->args[1].i);
+        msgSetObj(m, "obj", ARG(2));
+    }
+    c->ret.l = m;
+    return;
+}
+IMPL(msg_obtainHI) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) msgSetInt(m, "what", (int32_t)c->args[1].i);
+    c->ret.l = m;
+    return;
+}
+IMPL(msg_obtainHII) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) {
+        msgSetInt(m, "what", (int32_t)c->args[1].i);
+        msgSetInt(m, "arg1", (int32_t)c->args[2].i);
+    }
+    c->ret.l = m;
+    return;
+}
+IMPL(msg_obtainHIII) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) {
+        msgSetInt(m, "what", (int32_t)c->args[1].i);
+        msgSetInt(m, "arg1", (int32_t)c->args[2].i);
+        msgSetInt(m, "arg2", (int32_t)c->args[3].i);
+    }
+    c->ret.l = m;
+    return;
+}
+IMPL(msg_obtainHIIIObj) {
+    ApakJObject *m = msgNew(ARG(0));
+    if (m) {
+        msgSetInt(m, "what", (int32_t)c->args[1].i);
+        msgSetInt(m, "arg1", (int32_t)c->args[2].i);
+        msgSetInt(m, "arg2", (int32_t)c->args[3].i);
+        msgSetObj(m, "obj", ARG(4));
+    }
+    c->ret.l = m;
+    return;
+}
 IMPL(msg_sendToTarget) {
     ApakJObject *t = msgFieldObj(c->self, "target");
+    long long when = monoMs();
     if (dbgDb()) fprintf(stderr, "[androidrt][loop] sendToTarget target=%s%s", t ? "yes" : "no", "\n");
-    loopQueue(t, c->self, monoMs());
+    if (t) loopQueue(t, c->self, when);
 }
 IMPL(msg_setTarget) { msgSetObj(c->self, "target", ARG(0)); }
 IMPL(msg_getTarget) { c->ret.l = msgFieldObj(c->self, "target"); return; }
@@ -58225,6 +58470,11 @@ static const ApakJMethodDef kMessageLate[] = {
     S("obtain", "()Landroid/os/Message;", msg_obtain0),
     S("obtain", "(Landroid/os/Handler;)Landroid/os/Message;", msg_obtainH),
     S("obtain", "(Landroid/os/Handler;Ljava/lang/Runnable;)Landroid/os/Message;", msg_obtainHR),
+    S("obtain", "(Landroid/os/Handler;I)Landroid/os/Message;", msg_obtainHI),
+    S("obtain", "(Landroid/os/Handler;II)Landroid/os/Message;", msg_obtainHII),
+    S("obtain", "(Landroid/os/Handler;ILjava/lang/Object;)Landroid/os/Message;", msg_obtainHObj),
+    S("obtain", "(Landroid/os/Handler;III)Landroid/os/Message;", msg_obtainHIII),
+    S("obtain", "(Landroid/os/Handler;IIILjava/lang/Object;)Landroid/os/Message;", msg_obtainHIIIObj),
     M("sendToTarget", "()V", msg_sendToTarget),
     M("setAsynchronous", "(Z)V", obj_noop),
     M("setTarget", "(Landroid/os/Handler;)V", msg_setTarget),
@@ -59497,21 +59747,63 @@ static const ApakJMethodDef kClassValue[] = {
 };
 /* Looper: getMainLooper()/myLooper() used to answer `self` for a static
  * call (null), so everything that asked for the main looper got null and
- * the next call on it faulted. This runtime runs one thread: the main
- * looper and the current looper are the same object, and its thread is the
- * run's main thread. */
+ * the next call on it faulted. A thread that calls prepare() gets its own
+ * Looper and loop() blocks on its queue until quit(); the main looper's
+ * messages are still pumped between frames by loopDrain(). */
 IMPL(looper_mainLate) { RETO(mainLooperObj()); }
-IMPL(looper_threadLate) { RETO(mainThreadObj()); }
+IMPL(looper_myLate) { RETO(currentLooperObj()); }
+IMPL(looper_prepareLate) {
+    ApakJObject *l;
+    LooperState *ls;
+    fprintf(stderr, "[unitydbg] looper_prepare tls=%p\n", (void *)g_tlsLooper);
+    if (g_tlsLooper) return;
+    l = apak_jniNewInstance("android/os/Looper");
+    if (!l) return;
+    ls = looperState(l, 1);
+    if (ls) ls->thread = apak_jniRetain(g_currentThreadObj ? g_currentThreadObj : mainThreadObj());
+    apak_jniRetain(l);
+    g_tlsLooper = l;
+}
+IMPL(looper_prepareMainLate) {
+    ApakJObject *m = mainLooperObj();
+    if (g_tlsLooper != m) {
+        if (g_tlsLooper) apak_jniRelease(g_tlsLooper);
+        g_tlsLooper = apak_jniRetain(m);
+    }
+}
+IMPL(looper_loopLate) {
+    fprintf(stderr, "[unitydbg] looper_loop enter\n");
+    loopRun(currentLooperObj(), c->env ? c->env : apak_jniThreadEnv());
+    fprintf(stderr, "[unitydbg] looper_loop exit\n");
+}
+IMPL(looper_threadLate) {
+    LooperState *ls = looperState(c->self, 0);
+    RETO(ls && ls->thread ? ls->thread : mainThreadObj());
+}
+IMPL(looper_isCurrentLate) {
+    LooperState *ls = looperState(c->self, 0);
+    ApakJObject *th = ls && ls->thread ? ls->thread : mainThreadObj();
+    ApakJObject *cur = g_currentThreadObj ? g_currentThreadObj : mainThreadObj();
+    RETZ(th == cur);
+}
+IMPL(looper_quitLate) {
+    LooperState *ls = looperState(c->self, 1);
+    if (!ls) return;
+    pthread_mutex_lock(&g_loopLock);
+    ls->quit = 1;
+    pthread_cond_broadcast(&g_loopCond);
+    pthread_mutex_unlock(&g_loopLock);
+}
 static const ApakJMethodDef kLooperLate[] = {
     M("<init>", "()V", obj_noop),
     S("getMainLooper", "()Landroid/os/Looper;", looper_mainLate),
-    S("myLooper", "()Landroid/os/Looper;", looper_mainLate),
-    S("prepare", "()V", obj_noop), S("prepareMainLooper", "()V", obj_noop),
-    M("loop", "()V", obj_noop),
+    S("myLooper", "()Landroid/os/Looper;", looper_myLate),
+    S("prepare", "()V", looper_prepareLate), S("prepareMainLooper", "()V", looper_prepareMainLate),
+    S("loop", "()V", looper_loopLate),
     M("getThread", "()Ljava/lang/Thread;", looper_threadLate),
-    M("isCurrentThread", "()Z", act_true),
+    M("isCurrentThread", "()Z", looper_isCurrentLate),
     M("getQueue", "()Landroid/os/MessageQueue;", ret_null),
-    M("quit", "()V", obj_noop), M("quitSafely", "()V", obj_noop), END,
+    M("quit", "()V", looper_quitLate), M("quitSafely", "()V", looper_quitLate), END,
 };
 /* Executors: the factory overloads answer a real executor object whose
  * execute()/submit() are the runtime's stubs, so a caller no longer gets

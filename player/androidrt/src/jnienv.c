@@ -196,6 +196,7 @@ static ApakJEnv *g_mainEnv;
 static int g_ready;
 static int g_trace;
 static int g_unknownPhantom;
+static __thread int g_nativeDepth;
 
 #define CLASS_BUCKETS 4096
 static ApakJClass *g_classes[CLASS_BUCKETS];
@@ -1598,23 +1599,27 @@ static void *findNativeLocked(ApakJClass *c, const char *name, const char *sig, 
     return NULL;
 }
 
-typedef uint64_t (*FfiInt)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
-                           double, double, double, double, double);
-typedef float (*FfiFloat)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
-                          double, double, double, double, double);
-typedef double (*FfiDouble)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double,
-                            double, double, double, double, double);
+typedef uint64_t (*FfiInt)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           double, double, double, double, double, double, double, double);
+typedef float (*FfiFloat)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                          double, double, double, double, double, double, double, double);
+typedef double (*FfiDouble)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                            double, double, double, double, double, double, double, double);
 
 /* Call fn(env, thisOrClass, args...) with each argument in the register the
  * ABI assigns it: the first 8 integer-class values in x0-x7 / rdi..r9, the
  * rest on the stack; float/double in v0-v7 / xmm0-7 (a float travels in the
- * low 32 bits). */
+ * low 32 bits). Up to 24 integer-class arguments: AGDK's long
+ * onTouchEventNative takes 15 after env and this. */
 static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, int nargs, const ApakJValue *args,
                    char ret, ApakJValue *out) {
-    uint64_t gp[16] = { 0 };
+    uint64_t gp[24] = { 0 };
     double fp[8] = { 0 };
     int ngp = 0, nfp = 0, i;
     gp[ngp++] = (uint64_t)(uintptr_t)e;
@@ -1634,7 +1639,7 @@ static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, 
             fp[nfp++] = u.d;
         } else {
             uint64_t v;
-            if (ngp >= 16) return -1;
+            if (ngp >= 24) return -1;
             switch (t) {
                 case 'Z': v = args[i].z; break;
                 case 'B': v = (uint64_t)(int64_t)args[i].b; break;
@@ -1649,17 +1654,20 @@ static int ffiCall(void *fn, ApakJEnv *e, void *thisOrClass, const char *types, 
     }
     memset(out, 0, sizeof *out);
     if (ret == 'F') {
-        out->f = ((FfiFloat)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
-                                gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
-                                fp[7]);
+        out->f = ((FfiFloat)fn)(                                gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9],
+                                gp[10], gp[11], gp[12], gp[13], gp[14], gp[15], gp[16], gp[17], gp[18], gp[19],
+                                gp[20], gp[21], gp[22], gp[23], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5],
+                                fp[6], fp[7]);
     } else if (ret == 'D') {
-        out->d = ((FfiDouble)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
-                                 gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
-                                 fp[7]);
+        out->d = ((FfiDouble)fn)(                                 gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9],
+                                 gp[10], gp[11], gp[12], gp[13], gp[14], gp[15], gp[16], gp[17], gp[18], gp[19],
+                                 gp[20], gp[21], gp[22], gp[23], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5],
+                                 fp[6], fp[7]);
     } else {
-        uint64_t r = ((FfiInt)fn)(gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9], gp[10], gp[11],
-                                  gp[12], gp[13], gp[14], gp[15], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5], fp[6],
-                                  fp[7]);
+        uint64_t r = ((FfiInt)fn)(                                  gp[0], gp[1], gp[2], gp[3], gp[4], gp[5], gp[6], gp[7], gp[8], gp[9],
+                                  gp[10], gp[11], gp[12], gp[13], gp[14], gp[15], gp[16], gp[17], gp[18], gp[19],
+                                  gp[20], gp[21], gp[22], gp[23], fp[0], fp[1], fp[2], fp[3], fp[4], fp[5],
+                                  fp[6], fp[7]);
         switch (ret) {
             case 'Z': out->z = (uint8_t)(r & 0xff) ? 1 : 0; break;
             case 'B': out->b = (int8_t)r; break;
@@ -1835,6 +1843,8 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
                         target->sig, defaultName(target->ret));
         return;
     }
+    if (g_nativeDepth > 0)
+        fprintf(stderr, "[unitydbg] fromNative %s.%s%s\n", target->cls->name, target->name, target->sig);
     if (target->impl) {
         ApakJCall call;
         memset(&call, 0, sizeof call);
@@ -1860,12 +1870,21 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         /* The native's own frame starts here: references it takes while it runs
          * are JNI locals it owns, not the runtime's, so the frame drain leaves
          * them alone. */
+        int unitydbg = target->cls && target->cls->name &&
+                       (strstr(target->cls->name, "unity3d") || strstr(target->cls->name, "androidgamesdk"));
+        if (unitydbg)
+            fprintf(stderr, "[unitydbg] native -> %s.%s%s\n", target->cls->name, target->name, target->sig);
         lock();
         e->nativeDepth++;
         startLocals = e->nlocals;
         unlock();
+        g_nativeDepth++;
         ffiCall(native, e, mode == CALL_STATIC ? (void *)(c ? c : owner) : (void *)self, target->args, target->nargs,
                 args, target->ret, ret);
+        g_nativeDepth--;
+        if (unitydbg)
+            fprintf(stderr, "[unitydbg] native <- %s.%s%s ret=%d obj=%p\n", target->cls->name, target->name,
+                    target->sig, ret->i, ret->l);
         lock();
         if (e->nativeDepth > 0) e->nativeDepth--;
         /* ANDROIDPAK_JNI_DEBUG: which native keeps its locals, and how many. */

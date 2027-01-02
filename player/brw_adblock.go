@@ -117,7 +117,7 @@ func browserAdBlockSiteAllowed(raw string) bool {
 	}
 	// Streaming sites such as lunarx.cz break when their ad/tracker hosts are
 	// filtered, so filtering is off for them by default.
-	if site == "lunarx.cz" || strings.HasSuffix(site, ".lunarx.cz") {
+	if lunarxHost(site) {
 		return true
 	}
 	browserAdBlockSites.mu.Lock()

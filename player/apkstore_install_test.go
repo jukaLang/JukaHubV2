@@ -30,6 +30,14 @@ func TestApkStoreCheckInstall(t *testing.T) {
 	if err := apkStoreCheckInstall(e, subclass); err != nil {
 		t.Fatalf("native entry behind a Java launcher rejected: %v", err)
 	}
+	engine := info
+	engine.Manifest.Launcher = "com.godot.game.GodotApp"
+	engine.Engine = apkEngineGodot
+	engine.MainLib = "libgodot_android.so"
+	engine.EntryLib = "lib/arm64-v8a/libgodot_android.so"
+	if err := apkStoreCheckInstall(e, engine); err != nil {
+		t.Fatalf("Godot engine APK rejected: %v", err)
+	}
 	tests := []struct {
 		name string
 		edit func(*apkStoreCatalogEntry, *apkStoreInfo)
@@ -41,6 +49,14 @@ func TestApkStoreCheckInstall(t *testing.T) {
 		{"Java launcher", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) { i.Manifest.Launcher = "org.example.MainActivity" }},
 		{"Java launcher without native entry", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) {
 			i.Manifest.Launcher, i.Tier, i.Entry = "org.example.MainActivity", apkTierMaybe, apkEntryNone
+		}},
+		{"engine without its main library", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) {
+			*i = engine
+			i.MainLib = ""
+		}},
+		{"unsupported engine", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) {
+			*i = engine
+			i.Engine = apkEngineUnity
 		}},
 		{"Java app", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) { i.Tier = apkTierJava }},
 		{"32-bit APK", func(_ *apkStoreCatalogEntry, i *apkStoreInfo) { i.ChosenABI = "armeabi-v7a" }},

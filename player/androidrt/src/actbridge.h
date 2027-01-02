@@ -279,7 +279,16 @@ float AMotionEvent_getY(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getPressure(const AInputEvent *event, size_t pointerIndex);
 float AMotionEvent_getSize(const AInputEvent *event, size_t pointerIndex);
 int64_t AMotionEvent_getDownTime(const AInputEvent *event);
+int64_t AMotionEvent_getEventTime(const AInputEvent *event);
 size_t AMotionEvent_getHistorySize(const AInputEvent *event);
+int32_t AMotionEvent_getFlags(const AInputEvent *event);
+int32_t AMotionEvent_getMetaState(const AInputEvent *event);
+int32_t AMotionEvent_getButtonState(const AInputEvent *event);
+int32_t AMotionEvent_getActionButton(const AInputEvent *event);
+int32_t AMotionEvent_getClassification(const AInputEvent *event);
+int32_t AMotionEvent_getEdgeFlags(const AInputEvent *event);
+float AMotionEvent_getXPrecision(const AInputEvent *event);
+float AMotionEvent_getYPrecision(const AInputEvent *event);
 
 int32_t AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent);
 int32_t AInputQueue_hasEvents(AInputQueue *queue);

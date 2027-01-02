@@ -175,7 +175,10 @@ Free and public video works this way: the Internet Archive, PeerTube, Vimeo,
 Dailymotion, many news sites, and live channels that publish an HLS address.
 Services that protect their streams with DRM (Netflix, Disney+, Prime Video
 and the like) cannot play on a Linux handheld, and the Browser has no torrent
-or scraper add-ons either.
+or scraper add-ons either. Lunar episode pages render through the browser's
+script pass and their FlixCloud embeds are resolved directly: the video player
+reads the episode's HLS playlists through the local media relay
+(`player/brw_lunarx.go`, `player/lunarx_flix.go`).
 
 ## Files
 

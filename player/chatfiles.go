@@ -656,6 +656,15 @@ func chatPickBegin(config *Config, tab chatTab) bool {
 	clearChatSelection()
 	// Rows marked on an earlier visit to Files are not this pick's.
 	feSelectionClear()
+	// Start on the common folders instead of wherever Files was left: a file
+	// to attach is usually in Downloads, Pictures or Documents.
+	filesNav.atLocations = true
+	filesNav.locationsCommonFirst = true
+	filesNav.restore = false
+	focusedFileIndex = 0
+	if currentSceneIndex == idx {
+		feListDirectory(config)
+	}
 	PlayActivateSound()
 	if currentSceneIndex != idx {
 		changeSceneTo(config, idx)
@@ -686,6 +695,7 @@ func chatPickBack(config *Config) bool {
 func chatPickCancel() {
 	chatPick.active = false
 	chatPick.seenFiles = false
+	filesNav.locationsCommonFirst = false
 }
 
 // chatPickTick ends pick mode once Files has gone (B on the Locations list,

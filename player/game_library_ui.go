@@ -37,6 +37,7 @@ import (
 
 	"github.com/veandco/go-sdl2/img"
 	"github.com/veandco/go-sdl2/sdl"
+	"github.com/veandco/go-sdl2/ttf"
 )
 
 type gameLibRowHit struct {
@@ -2347,6 +2348,25 @@ func renderGameLibraryPanel(renderer *sdl.Renderer, config *Config) {
 	tbxRenderSheet(renderer, config)
 }
 
+// drawGameLibraryRowDetail leads with the ROM file in secondary ink and puts
+// the console and status tags after it in tertiary ink. The filename is the
+// thing that tells two regional or multi-disc ROMs apart, so it gets the first
+// and brightest place on the row.
+func drawGameLibraryRowDetail(renderer *sdl.Renderer, config *Config, font *ttf.Font,
+	x, y, maxW int32, romName, tail string) {
+	if romName == "" {
+		renderText(renderer, config, font, ellipsize(font, tail, maxW), ColorTextTertiary(), x, y)
+		return
+	}
+	name := ellipsize(font, romName, maxW)
+	nw, _ := measureText(font, name)
+	renderText(renderer, config, font, name, ColorTextSecondary(), x, y)
+	if tail == "" || nw+18 >= maxW {
+		return
+	}
+	renderText(renderer, config, font, ellipsize(font, " · "+tail, maxW-nw), ColorTextTertiary(), x+nw, y)
+}
+
 // renderGameLibraryGames draws a console's page: its games in the chosen
 // layout on the left and the focused game's box art (or video snap) large on
 // the right.
@@ -2444,9 +2464,10 @@ func renderGameLibraryGames(renderer *sdl.Renderer, config *Config, system libra
 			// The focused row's long title scrolls (titlescroll.go).
 			titleScrollText(renderer, config, medium, game.Label(), ColorTextPrimary(),
 				rect.X+14, rect.Y+rows.titleY, rect.W-28, idx == gameLib.cursor && gameLib.focus == 1)
-			detail := consoleDisplayName(game.System) + " · " + filepath.Base(game.Path)
+			romName := filepath.Base(game.Path)
+			detail := consoleDisplayName(game.System)
 			if builtIn, ok := builtInLibraryGameFor(game); ok {
-				detail = builtIn.detail
+				romName, detail = "", builtIn.detail
 			}
 			if game.Hidden {
 				detail += " · Hidden"
@@ -2461,8 +2482,7 @@ func renderGameLibraryGames(renderer *sdl.Renderer, config *Config, system libra
 			}
 			// A network drive's game says where it is, or Offline (nas_index.go).
 			detail += nasLibraryRowNote(game.Path)
-			renderText(renderer, config, detailFont, ellipsize(detailFont, detail, rect.W-28),
-				ColorTextTertiary(), rect.X+14, rect.Y+rows.detailY)
+			drawGameLibraryRowDetail(renderer, config, detailFont, rect.X+14, rect.Y+rows.detailY, rect.W-28, romName, detail)
 			nasLibraryDimRow(renderer, rect, game.Path)
 		}
 		// Games above or below the rows on screen: the edge rows fade into

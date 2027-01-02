@@ -5,8 +5,8 @@
 // Every request goes out through Go (N.fetch, N.fetchSync), where webdom_net.go applies the browser's rules:
 // the ad/tracker filter, no requests from a public page into the LAN or loopback, cookies for the page's own
 // site only, and CORS for reading a cross-origin response. Responses come back as tasks (host.fetchDone).
-// Bodies are whole byte arrays — there are no streams; Response.body is a one-chunk reader for code that
-// insists on one.
+// Bodies are whole byte arrays; Response.body and Blob.stream() wrap their bytes in the ReadableStream
+// defined in 71_streams.js so framework code that reads chunks gets a real stream.
 
 var BLOB = Symbol('jukahub.blob');
 var BODY = Symbol('jukahub.body');
@@ -212,27 +212,34 @@ mix(FileReader.prototype, {
 });
 envOnProps(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
 
-// A one-chunk stand-in for ReadableStream (Response.body, Blob.stream()).
+// netStream wraps whole response/blob bytes in a ReadableStream. Reading or cancelling it disturbs the
+// owning Response/Request, exactly as a browser's body stream does.
 function netStream(bytes, owner) {
-  var done = false;
-  var stream = {
-    locked: false,
-    getReader: function () {
-      stream.locked = true;
-      return {
-        closed: Promise.resolve(undefined),
-        read: function () {
-          if (owner) owner[BODY].used = true;
-          if (done) return Promise.resolve({ value: undefined, done: true });
-          done = true;
-          return Promise.resolve({ value: new Uint8Array(bytes), done: false });
-        },
-        cancel: function () { done = true; return Promise.resolve(undefined); },
-        releaseLock: function () { stream.locked = false; }
-      };
+  var offset = 0;
+  var marked = false;
+  function markUsed() {
+    if (marked) return;
+    marked = true;
+    if (owner && owner[BODY]) owner[BODY].used = true;
+  }
+  var stream = new ReadableStream({
+    pull: function (controller) {
+      markUsed();
+      var end = Math.min(bytes.length, offset + 65536);
+      var chunk = bytes.slice(offset, end);
+      offset = end;
+      controller.enqueue(chunk);
+      if (offset >= bytes.length) controller.close();
     },
-    cancel: function () { done = true; return Promise.resolve(undefined); }
-  };
+    cancel: function () {
+      markUsed();
+      offset = bytes.length;
+    }
+  });
+  // A body consumed through text()/json() before body was read is already disturbed: its stream is done.
+  if (owner && owner[BODY] && owner[BODY].used) {
+    stream.cancel();
+  }
   return stream;
 }
 
@@ -332,7 +339,11 @@ mix(Headers.prototype, {
     for (var i = 0; i < st.list.length; i++) if (st.list[i][0] === n) vals.push(st.list[i][1]);
     return vals.length ? vals.join(', ') : null;
   },
-  getSetCookie: function () { return []; },
+  getSetCookie: function () {
+    var st = netHeadersState(this), out = [];
+    for (var i = 0; i < st.list.length; i++) if (st.list[i][0] === 'set-cookie') out.push(st.list[i][1]);
+    return out;
+  },
   has: function (name) {
     var st = netHeadersState(this);
     var n = netHeaderName(name, 'has');
@@ -386,6 +397,7 @@ function netCharsetOf(contentType) {
 function netExtractBody(body) {
   if (body === undefined || body === null) return { bytes: null, type: null };
   if (typeof body === 'string') return { bytes: netUTF8(body), type: 'text/plain;charset=UTF-8' };
+  if (typeof ReadableStream === 'function' && body instanceof ReadableStream) return { bytes: null, stream: body, type: null };
   if (body instanceof URLSearchParams) return { bytes: netUTF8(body.toString()), type: 'application/x-www-form-urlencoded;charset=UTF-8' };
   if (body instanceof FormData) return netMultipart(body);
   if (body instanceof Blob) return { bytes: new Uint8Array(body[BLOB].data), type: body[BLOB].type || null };
@@ -400,15 +412,50 @@ function netExtractBody(body) {
 function netConsume(o, what, iname) {
   var b = o[BODY];
   if (!b) return Promise.reject(new TypeError('Illegal invocation'));
-  if (b.used) return Promise.reject(new TypeError("Failed to execute '" + what + "' on '" + iname + "': body stream already read"));
+  if (b.used || (b.stream && (b.stream.locked || b.stream[ST_R].disturbed))) {
+    return Promise.reject(new TypeError("Failed to execute '" + what + "' on '" + iname + "': body stream already read"));
+  }
   b.used = true;
+  if (b.streamOwned && b.stream) {
+    var reader;
+    try { reader = b.stream.getReader(); } catch (e) { return Promise.reject(e); }
+    var chunks = [], total = 0;
+    function pump() {
+      return reader.read().then(function (res) {
+        if (res.done) return netConcat(chunks);
+        var chunk = res.value;
+        var view = netBufferBytes(chunk);
+        var bytes = view ? new Uint8Array(view) : netUTF8(chunk);
+        chunks.push(bytes);
+        total += bytes.length;
+        if (total > 64 * 1024 * 1024) {
+          try { reader.cancel(); } catch (e) { /* best effort */ }
+          throw new RangeError('The body stream is too large to read.');
+        }
+        return pump();
+      });
+    }
+    return pump();
+  }
   return Promise.resolve(b.bytes || new Uint8Array(0));
 }
 
 function netBodyMixin(iname) {
   return {
-    get body() { var b = this[BODY]; return b && b.bytes ? netStream(b.bytes, this) : null; },
-    get bodyUsed() { var b = this[BODY]; return !!(b && b.used); },
+    get body() {
+      var b = this[BODY];
+      if (!b) return null;
+      if (b.streamOwned && b.stream) return b.stream;
+      if (!b.bytes) return null;
+      if (!b.stream) b.stream = netStream(b.bytes, this);
+      return b.stream;
+    },
+    get bodyUsed() {
+      var b = this[BODY];
+      if (!b) return false;
+      if (b.used) return true;
+      return !!(b.stream && b.stream[ST_R] && b.stream[ST_R].disturbed);
+    },
     text: function () {
       var self = this;
       return netConsume(this, 'text', iname).then(function (bytes) {
@@ -465,15 +512,26 @@ var Request = iface('Request', null, function Request(input, init) {
   }
   var method = init.method !== undefined ? netMethod(init.method, 'Request') : (src ? src.method : 'GET');
   var headers = new Headers(init.headers !== undefined ? init.headers : (src ? src.headers : undefined));
-  var bytes = null;
+  var bytes = null, stream = null;
   if (init.body !== undefined && init.body !== null) {
     if (method === 'GET' || method === 'HEAD') throw new TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
     var ex = netExtractBody(init.body);
     bytes = ex.bytes;
+    if (ex.stream) stream = ex.stream;
     if (ex.type && !headers.has('content-type')) headers.append('content-type', ex.type);
   } else if (src && input[BODY]) {
-    if (input[BODY].used) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
-    bytes = input[BODY].bytes;
+    var sb = input[BODY];
+    if (sb.used || (sb.stream && sb.stream[ST_R] && sb.stream[ST_R].disturbed)) {
+      throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
+    }
+    if (sb.streamOwned && sb.stream) {
+      if (sb.stream.locked) throw new TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object whose body is locked.");
+      var teed = sb.stream.tee();
+      sb.stream = teed[0];
+      stream = teed[1];
+    } else {
+      bytes = sb.bytes;
+    }
   }
   var st = {
     url: url, method: method, headers: headers,
@@ -485,11 +543,12 @@ var Request = iface('Request', null, function Request(input, init) {
     referrerPolicy: str(init.referrerPolicy || (src ? src.referrerPolicy : '')),
     integrity: str(init.integrity || (src ? src.integrity : '')),
     keepalive: !!(init.keepalive !== undefined ? init.keepalive : (src && src.keepalive)),
+    duplex: str(init.duplex !== undefined ? init.duplex : (src ? src.duplex : 'half')),
     signal: init.signal !== undefined ? init.signal : (src ? src.signal : null)
   };
   if (!st.signal) st.signal = netNewSignal();
   defineProperty(this, REQ, { value: st });
-  defineProperty(this, BODY, { value: { bytes: bytes, used: false } });
+  defineProperty(this, BODY, { value: { bytes: bytes, used: false, stream: stream, streamOwned: !!stream } });
 });
 mix(Request.prototype, {
   get url() { return this[REQ].url; },
@@ -506,17 +565,20 @@ mix(Request.prototype, {
   get signal() { return this[REQ].signal; },
   get destination() { return ''; },
   get isHistoryNavigation() { return false; },
-  get duplex() { return 'half'; },
+  get duplex() { return this[REQ].duplex; },
   clone: function () {
-    if (this[BODY].used) throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+    var b = this[BODY];
+    if (b.used || (b.stream && b.stream[ST_R] && b.stream[ST_R].disturbed)) {
+      throw new TypeError("Failed to execute 'clone' on 'Request': Request body is already used");
+    }
     return new Request(this);
   }
 });
 mix(Request.prototype, netBodyMixin('Request'));
 
-function netInitResponse(o, st, bytes) {
+function netInitResponse(o, st, bytes, stream) {
   defineProperty(o, RES, { value: st });
-  defineProperty(o, BODY, { value: { bytes: bytes, used: false } });
+  defineProperty(o, BODY, { value: { bytes: bytes, used: false, stream: stream || null, streamOwned: !!stream } });
   return o;
 }
 
@@ -529,14 +591,14 @@ var Response = iface('Response', null, function Response(body, init) {
   }
   var headers = new Headers(init.headers);
   var ex = netExtractBody(body);
-  if (ex.bytes && (status === 101 || status === 204 || status === 205 || status === 304)) {
+  if ((ex.bytes || ex.stream) && (status === 101 || status === 204 || status === 205 || status === 304)) {
     throw new TypeError("Failed to construct 'Response': Response with null body status cannot have body");
   }
   if (ex.type && !headers.has('content-type')) headers.append('content-type', ex.type);
   netInitResponse(this, {
     type: 'default', url: '', status: status, statusText: init.statusText !== undefined ? str(init.statusText) : '',
     headers: headers, redirected: false
-  }, ex.bytes);
+  }, ex.bytes, ex.stream || null);
 });
 mix(Response.prototype, {
   get type() { return this[RES].type; },
@@ -547,13 +609,22 @@ mix(Response.prototype, {
   get statusText() { return this[RES].statusText; },
   get headers() { return this[RES].headers; },
   clone: function () {
-    if (this[BODY].used) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
+    var b = this[BODY];
+    if (b.used || (b.stream && b.stream[ST_R] && b.stream[ST_R].disturbed)) {
+      throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used");
+    }
     var st = this[RES];
     var copy = {};
     for (var k in st) copy[k] = st[k];
     copy.headers = new Headers(st.headers);
     copy.headers[HDR].guard = st.headers[HDR].guard;
-    return netInitResponse(objCreate(Response.prototype), copy, this[BODY].bytes);
+    if (b.streamOwned && b.stream) {
+      if (b.stream.locked) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is locked.");
+      var teed = b.stream.tee();
+      b.stream = teed[0];
+      return netInitResponse(objCreate(Response.prototype), copy, null, teed[1]);
+    }
+    return netInitResponse(objCreate(Response.prototype), copy, b.bytes, null);
   }
 });
 mix(Response.prototype, netBodyMixin('Response'));
@@ -673,50 +744,60 @@ defineGlobal('fetch', function fetch(input, init) {
   }
   var st = req[REQ];
   if (st.signal && st.signal.aborted) return Promise.reject(st.signal.reason);
-  return new Promise(function (resolve, reject) {
-    var u = st.url;
-    if (/^blob:/i.test(u)) {
-      var blob = netBlobURLs[envNoFragment(u)];
-      if (!blob || st.method !== 'GET') {
+  var rb = req[BODY];
+  var bodyPromise;
+  if (rb.streamOwned && rb.stream) {
+    bodyPromise = netConsume(req, 'arrayBuffer', 'Request').then(function (bytes) { return new Uint8Array(bytes); });
+  } else {
+    bodyPromise = Promise.resolve(rb.bytes || new Uint8Array(0));
+  }
+  return bodyPromise.then(function (bodyBytes) {
+    if (st.signal && st.signal.aborted) return Promise.reject(st.signal.reason);
+    return new Promise(function (resolve, reject) {
+      var u = st.url;
+      if (/^blob:/i.test(u)) {
+        var blob = netBlobURLs[envNoFragment(u)];
+        if (!blob || st.method !== 'GET') {
+          reject(new TypeError('Failed to fetch'));
+          return;
+        }
+        resolve(netInitResponse(objCreate(Response.prototype), {
+          type: 'basic', url: u, status: 200, statusText: 'OK', redirected: false,
+          headers: netImmutableHeaders([['content-type', blob[BLOB].type], ['content-length', String(blob[BLOB].data.length)]])
+        }, blob[BLOB].data));
+        return;
+      }
+      if (!/^(https?|data):/i.test(u)) {
         reject(new TypeError('Failed to fetch'));
         return;
       }
-      resolve(netInitResponse(objCreate(Response.prototype), {
-        type: 'basic', url: u, status: 200, statusText: 'OK', redirected: false,
-        headers: netImmutableHeaders([['content-type', blob[BLOB].type], ['content-length', String(blob[BLOB].data.length)]])
-      }, blob[BLOB].data));
-      return;
-    }
-    if (!/^(https?|data):/i.test(u)) {
-      reject(new TypeError('Failed to fetch'));
-      return;
-    }
-    var id = netNextId++;
-    var entry = { resolve: resolve, reject: reject, signal: st.signal, onabort: null, url: u };
-    netPending[id] = entry;
-    if (st.signal) {
-      entry.onabort = function () {
-        if (!netPending[id]) return;
+      var id = netNextId++;
+      var entry = { resolve: resolve, reject: reject, signal: st.signal, onabort: null, url: u };
+      netPending[id] = entry;
+      if (st.signal) {
+        entry.onabort = function () {
+          if (!netPending[id]) return;
+          delete netPending[id];
+          reject(st.signal.reason);
+        };
+        st.signal.addEventListener('abort', entry.onabort);
+      }
+      netStats.fetches++;
+      var ok = false;
+      try {
+        ok = N.fetch(id, {
+          method: st.method, url: u, headers: netHeaderPairs(st.headers), body: bodyBytes.length ? bodyBytes : null,
+          credentials: st.credentials, mode: st.mode === 'navigate' ? 'same-origin' : st.mode, redirect: st.redirect
+        });
+      } catch (e) {
+        ok = false;
+      }
+      if (!ok) {
         delete netPending[id];
-        reject(st.signal.reason);
-      };
-      st.signal.addEventListener('abort', entry.onabort);
-    }
-    netStats.fetches++;
-    var ok = false;
-    try {
-      ok = N.fetch(id, {
-        method: st.method, url: u, headers: netHeaderPairs(st.headers), body: req[BODY].bytes || null,
-        credentials: st.credentials, mode: st.mode === 'navigate' ? 'same-origin' : st.mode, redirect: st.redirect
-      });
-    } catch (e) {
-      ok = false;
-    }
-    if (!ok) {
-      delete netPending[id];
-      netFailed('refused', u);
-      reject(new TypeError('Failed to fetch'));
-    }
+        netFailed('refused', u);
+        reject(new TypeError('Failed to fetch'));
+      }
+    });
   });
 });
 
@@ -1433,6 +1514,206 @@ URL.createObjectURL = function (obj) {
 };
 URL.revokeObjectURL = function (url) { delete netBlobURLs[str(url)]; };
 defineGlobal('webkitURL', URL);
+
+// ---------------------------------------------------------------- URLPattern
+
+var PATTERN = Symbol('jukahub.urlPattern');
+
+function netPatternEscape(s) { return str(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+function netPatternCompile(pattern, component) {
+  var p = str(pattern);
+  if (p === '*') return { source: '^.*$', names: [], re: /^.*$/, hasGroups: false };
+  var out = '', names = [], i = 0, groupIndex = 0;
+  var seg = component === 'pathname' ? '[^/]+' : (component === 'hostname' ? '[^./]+' : '[^/]+');
+  while (i < p.length) {
+    var c = p.charAt(i);
+    if (c === '\\' && i + 1 < p.length) { out += netPatternEscape(p.charAt(i + 1)); i += 2; continue; }
+    if (c === '*') { out += '(.*)'; names.push(String(groupIndex++)); i++; continue; }
+    if (c === ':') {
+      var j = i + 1;
+      while (j < p.length && /[A-Za-z0-9_$]/.test(p.charAt(j))) j++;
+      if (j === i + 1) { out += '\\:'; i++; continue; }
+      var name = p.slice(i + 1, j);
+      var modifier = '';
+      if (j < p.length && (p.charAt(j) === '*' || p.charAt(j) === '+' || p.charAt(j) === '?')) { modifier = p.charAt(j); j++; }
+      var custom = null;
+      if (j < p.length && p.charAt(j) === '(') {
+        var depth = 1, k = j + 1, start = k;
+        while (k < p.length && depth > 0) {
+          if (p.charAt(k) === '\\') { k += 2; continue; }
+          if (p.charAt(k) === '(') depth++;
+          else if (p.charAt(k) === ')') { depth--; if (depth === 0) break; }
+          k++;
+        }
+        if (depth === 0) { custom = p.slice(start, k); j = k + 1; }
+      }
+      var body = custom !== null ? custom : seg;
+      if (modifier === '?') out += '(?:' + body + ')?';
+      else if (modifier === '*') out += '(' + body + ')*';
+      else if (modifier === '+') out += '(' + body + ')+';
+      else out += '(' + body + ')';
+      names.push(name);
+      groupIndex++;
+      i = j; continue;
+    }
+    if (c === '{') {
+      var depthB = 1, k2 = i + 1;
+      while (k2 < p.length && depthB > 0) {
+        if (p.charAt(k2) === '\\') { k2 += 2; continue; }
+        if (p.charAt(k2) === '{') depthB++;
+        else if (p.charAt(k2) === '}') { depthB--; if (depthB === 0) break; }
+        k2++;
+      }
+      if (depthB === 0) {
+        var inner = p.slice(i + 1, k2), parts = inner.split(','), alts = [];
+        for (var ai = 0; ai < parts.length; ai++) {
+          var sub = netPatternCompile(parts[ai], component);
+          var src = sub.source.replace(/^\^/, '').replace(/\$$/, '');
+          alts.push(src);
+          for (var ni = 0; ni < sub.names.length; ni++) names.push(sub.names[ni]);
+        }
+        var mod = '';
+        if (k2 + 1 < p.length && (p.charAt(k2 + 1) === '?' || p.charAt(k2 + 1) === '+' || p.charAt(k2 + 1) === '*')) { mod = p.charAt(k2 + 1); k2++; }
+        out += '(?:' + alts.join('|') + ')' + mod;
+        i = k2 + 1; continue;
+      }
+    }
+    if (c === '(') {
+      var depthR = 1, k3 = i + 1;
+      while (k3 < p.length && depthR > 0) {
+        if (p.charAt(k3) === '\\') { k3 += 2; continue; }
+        if (p.charAt(k3) === '(') depthR++;
+        else if (p.charAt(k3) === ')') { depthR--; if (depthR === 0) break; }
+        k3++;
+      }
+      if (depthR === 0) { out += '(' + p.slice(i + 1, k3) + ')'; names.push(String(groupIndex++)); i = k3 + 1; continue; }
+    }
+    out += netPatternEscape(c); i++;
+  }
+  return { source: '^' + out + '$', names: names, re: new RegExp('^' + out + '$'), hasGroups: names.length > 0 };
+}
+
+function netPatternMatch(comp, value) {
+  var m = comp.re.exec(str(value));
+  if (!m) return null;
+  var groups = {};
+  for (var i = 0; i < comp.names.length; i++) {
+    var v = m[i + 1];
+    groups[comp.names[i]] = v === undefined ? undefined : v;
+  }
+  return groups;
+}
+
+function netPatternURL(input, baseURL) {
+  if (input instanceof URLPattern) input = input.href || '';
+  if (input && typeof input === 'object' && typeof input.href === 'string') input = input.href;
+  var base = '';
+  if (baseURL !== undefined && baseURL !== null) {
+    base = baseURL && typeof baseURL === 'object' && typeof baseURL.href === 'string' ? baseURL.href : str(baseURL);
+  } else if (envLoc && envLoc.href) {
+    base = envLoc.href;
+  }
+  return netParseURL(str(input), base);
+}
+
+function netPatternExec(self, input, baseURL) {
+  var st = self[PATTERN];
+  var p = netPatternURL(input, baseURL);
+  if (!p) return null;
+  var vals = {
+    protocol: p.protocol.replace(/:$/, ''),
+    username: p.username || '',
+    password: p.password || '',
+    hostname: p.hostname || '',
+    port: p.port || '',
+    pathname: p.pathname || '/',
+    search: p.search ? p.search.slice(1) : '',
+    hash: p.hash ? p.hash.slice(1) : ''
+  };
+  var keys = ['protocol', 'username', 'password', 'hostname', 'port', 'pathname', 'search', 'hash'];
+  var result = { inputs: [input, baseURL] };
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var groups = netPatternMatch(st.compiled[k], vals[k]);
+    if (!groups) return null;
+    result[k] = { input: vals[k], groups: groups };
+  }
+  return result;
+}
+
+var URLPattern = iface('URLPattern', null, function URLPattern(input, baseURL, options) {
+  if (!(this instanceof URLPattern)) throw new TypeError("Failed to construct 'URLPattern': Please use the 'new' operator.");
+  if (arguments.length < 1) throw new TypeError("Failed to construct 'URLPattern': 1 argument required, but only 0 present.");
+  var st = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '*', search: '*', hash: '*' };
+  var base = null;
+  if (baseURL !== undefined && baseURL !== null && (typeof baseURL === 'string' || baseURL instanceof URL)) {
+    base = netParseURL(baseURL instanceof URL ? baseURL.href : str(baseURL), envLoc ? envLoc.href : '');
+  }
+  var keys = ['protocol', 'username', 'password', 'hostname', 'port', 'pathname', 'search', 'hash'];
+  if (input instanceof URLPattern) {
+    var old = input[PATTERN].components;
+    for (var oi = 0; oi < keys.length; oi++) st[keys[oi]] = old[keys[oi]];
+  } else if (typeof input === 'string' || input instanceof URL) {
+    var raw = input instanceof URL ? input.href : str(input);
+    var parsed = null;
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(raw) || base) parsed = netParseURL(raw, base ? base.href : '');
+    if (parsed) {
+      st.protocol = parsed.protocol.replace(/:$/, '');
+      st.username = parsed.username || '';
+      st.password = parsed.password || '';
+      st.hostname = parsed.hostname || '';
+      st.port = parsed.port || '';
+      st.pathname = parsed.pathname || '/';
+      st.search = parsed.search ? parsed.search.slice(1) : '';
+      st.hash = parsed.hash ? parsed.hash.slice(1) : '';
+    } else if (raw.charAt(0) === '/' || raw.indexOf(':') >= 0 || raw.indexOf('*') >= 0) {
+      st.pathname = raw;
+      if (base) {
+        st.protocol = base.protocol.replace(/:$/, '');
+        st.hostname = base.hostname || '';
+        st.port = base.port || '';
+      }
+    } else {
+      throw new TypeError("Failed to construct 'URLPattern': Invalid URL pattern.");
+    }
+  } else if (input && typeof input === 'object') {
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (input[k] !== undefined) st[k] = str(input[k]);
+    }
+    if (base) {
+      if (input.protocol === undefined) st.protocol = base.protocol.replace(/:$/, '');
+      if (input.hostname === undefined) st.hostname = base.hostname || '';
+      if (input.port === undefined) st.port = base.port || '';
+    }
+    if (st.protocol.slice(-1) === ':') st.protocol = st.protocol.slice(0, -1);
+  } else {
+    throw new TypeError("Failed to construct 'URLPattern': Invalid input.");
+  }
+  var comps = {}, hasRegExpGroups = false;
+  for (var ci = 0; ci < keys.length; ci++) {
+    var ck = keys[ci];
+    var comp = netPatternCompile(st[ck], ck);
+    comps[ck] = comp;
+    if (comp.hasGroups) hasRegExpGroups = true;
+  }
+  defineProperty(this, PATTERN, { value: { components: st, compiled: comps, hasRegExpGroups: hasRegExpGroups } });
+});
+mix(URLPattern.prototype, {
+  get protocol() { return this[PATTERN].components.protocol; },
+  get username() { return this[PATTERN].components.username; },
+  get password() { return this[PATTERN].components.password; },
+  get hostname() { return this[PATTERN].components.hostname; },
+  get port() { return this[PATTERN].components.port; },
+  get pathname() { return this[PATTERN].components.pathname; },
+  get search() { return this[PATTERN].components.search; },
+  get hash() { return this[PATTERN].components.hash; },
+  get hasRegExpGroups() { return this[PATTERN].hasRegExpGroups; },
+  exec: function (input, baseURL) { return netPatternExec(this, input, baseURL); },
+  test: function (input, baseURL) { return !!netPatternExec(this, input, baseURL); }
+});
+URLPattern.compareComponent = function (a, b) { return str(a) === str(b) ? 0 : 1; };
 
 // ---------------------------------------------------------------- TextEncoder, TextDecoder
 

@@ -321,6 +321,8 @@ func modalPanelReason(skipLibrary, skipDownloads bool) string {
 		return "Wi-Fi panel is open"
 	case updatePrompt.open:
 		return "update prompt is open"
+	case updInstallVisible():
+		return "update install card is open"
 	case browserLinkPanel.open:
 		return "browser link panel is open"
 	case brwMenu.open:

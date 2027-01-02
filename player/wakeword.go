@@ -188,6 +188,9 @@ func hjTick(config *Config, inGame bool) {
 	// sttModeNow): read here, on the main thread, every frame.
 	sttModeRemember(config)
 	now := time.Now()
+	if hj.hand != nil && updateScreenShowing() {
+		hjDropHandoff("the update screen is up")
+	}
 	if hj.hand != nil && now.Sub(hj.hand.at) > hjHandoffLife {
 		hjDropHandoff("nothing took it")
 	}
@@ -232,6 +235,8 @@ func hjBlocked(config *Config, inGame bool, now time.Time) string {
 		return "offline speech cannot stream"
 	case hjNamesKnown.Load() < 0:
 		return "the speech model knows no spelling of the name"
+	case updateScreenShowing():
+		return "the update screen is up"
 	case hj.hand != nil:
 		return "handing over"
 	case inGame && !hjGamesEnabled(config):

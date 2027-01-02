@@ -179,3 +179,116 @@ setTimeout(function(){ note('mo', moves); }, 0);
 		}
 	}
 }
+
+// Web Streams: ReadableStream controllers, pull, readers, async iteration, TransformStream/pipeThrough,
+// WritableStream/pipeTo, Response.body and Blob.stream() work as framework bundles expect.
+func TestWebDOMWebStreams(t *testing.T) {
+	base, err := url.Parse("https://streams.jukahub.test/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := `<!doctype html><html><body><div id="out"></div><script>
+var out = document.getElementById('out');
+function note(s){ out.appendChild(document.createTextNode(s+';')); }
+function readReader(r, done) {
+  var parts = [];
+  function step() {
+    return r.read().then(function (x) {
+      if (x.done) { done(parts); return; }
+      parts.push(Array.from(x.value).join(','));
+      return step();
+    });
+  }
+  return step();
+}
+function readAll(stream, done) { return readReader(stream.getReader(), done); }
+var pulls = 0;
+var rs = new ReadableStream({
+  start: function (c) { note('start-desired:' + c.desiredSize); c.enqueue(new Uint8Array([1, 2])); c.enqueue(new Uint8Array([3])); c.close(); },
+  pull: function (c) { pulls++; }
+});
+note('locked-before:' + rs.locked);
+var byobThrew = false;
+try { rs.getReader({ mode: 'byob' }); } catch (e) { byobThrew = true; }
+note('byob-throws:' + byobThrew);
+var reader = rs.getReader();
+note('locked:' + rs.locked);
+readReader(reader, function (parts) { note('chunks:' + parts.join('|')); note('pulls:' + pulls); });
+var pullCount = 0;
+var rs2 = new ReadableStream({
+  pull: function (c) {
+    pullCount++;
+    if (pullCount === 1) c.enqueue(new Uint8Array([9]));
+    else { c.enqueue(new Uint8Array([8])); c.close(); }
+  }
+});
+var r2 = rs2.getReader();
+r2.read().then(function (a) { note('r2a:' + a.value[0]); return r2.read(); })
+  .then(function (b) { note('r2b:' + b.value[0]); return r2.read(); })
+  .then(function (c) { note('r2done:' + c.done); });
+var src = new ReadableStream({ start: function (c) { c.enqueue(new Uint8Array([1, 2, 3, 4])); c.close(); } });
+var ts = new TransformStream({ transform: function (chunk, ctrl) { for (var i = 0; i < chunk.length; i += 2) ctrl.enqueue(chunk.slice(i, i + 2)); } });
+readAll(src.pipeThrough(ts), function (parts) { note('transformed:' + parts.join('|')); });
+var resp = new Response(new Uint8Array([65, 66, 67]));
+note('body-cached:' + (resp.body === resp.body));
+note('bodyused-before:' + resp.bodyUsed);
+var rr = resp.body.getReader();
+rr.read().then(function (x) {
+  note('resp-chunk:' + Array.from(x.value).join(','));
+  note('bodyused-read:' + resp.bodyUsed);
+  return rr.read();
+}).then(function (x) {
+  note('resp-done:' + x.done);
+  return resp.text().then(function () { note('text-after:ok'); }, function (e) { note('text-after:reject'); });
+});
+var blob = new Blob([new Uint8Array([68, 69])]);
+readAll(blob.stream(), function (parts) { note('blob:' + parts.join('|')); });
+var written = [];
+var ws = new WritableStream({
+  write: function (chunk) { written.push(chunk[0]); },
+  close: function () { note('written:' + written.join(',')); }
+});
+var src3 = new ReadableStream({ start: function (c) { c.enqueue(new Uint8Array([5])); c.enqueue(new Uint8Array([6])); c.close(); } });
+src3.pipeTo(ws).then(function () { note('piped:ok'); });
+var rs4 = new ReadableStream({ start: function (c) { c.enqueue(1); c.enqueue(2); c.close(); } });
+var ait = rs4[Symbol.asyncIterator]();
+var iv = [];
+ait.next().then(function (a) { iv.push(a.value); return ait.next(); })
+  .then(function (b) { iv.push(b.value); return ait.next(); })
+  .then(function (c) { note('iter:' + iv.join(',') + ':done=' + c.done); });
+var cancelled = false;
+var rs5 = new ReadableStream({ cancel: function (reason) { cancelled = (reason === 'stop'); } });
+rs5.cancel('stop').then(function () { note('cancelled:' + cancelled); });
+setTimeout(function () { note('final'); }, 20);
+</script></body></html>`
+	res := webJSRunPage(src, base)
+	if !res.Ran || !res.Serialized {
+		t.Fatalf("script pass did not run: ran=%v serialized=%v reason=%q", res.Ran, res.Serialized, res.Reason)
+	}
+	for _, want := range []string{
+		"start-desired:1;",
+		"locked-before:false;",
+		"locked:true;",
+		"byob-throws:true;",
+		"chunks:1,2|3;",
+		"pulls:0;",
+		"r2a:9;", "r2b:8;", "r2done:true;",
+		"transformed:1,2|3,4;",
+		"body-cached:true;",
+		"bodyused-before:false;",
+		"resp-chunk:65,66,67;",
+		"bodyused-read:true;",
+		"resp-done:true;",
+		"text-after:reject;",
+		"blob:68,69;",
+		"written:5,6;",
+		"piped:ok;",
+		"iter:1,2:done=true;",
+		"cancelled:true;",
+		"final;",
+	} {
+		if !strings.Contains(res.HTML, want) {
+			t.Errorf("streams check is missing %q; HTML=%s", want, res.HTML)
+		}
+	}
+}

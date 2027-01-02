@@ -512,12 +512,16 @@ Stored as `"mainColourOpacity": "10"` … `"100"`.
 ## Animations
 
 **Animations** (Settings → Theme & look → Glass & motion) is *Comfy* (the default, today's
-timings), *Snappy* (the same motions in 60 % of the time: the fade between
+timings), *Snappy* (the same motions in 60 % of the time: the transition between
 screens, menus, panels and sheets arriving, and the focus ring's glide) or
 *Off*. Off is Reduce motion itself: choosing it turns the Reduce motion switch
 (and its Quick Settings tile) on, and Comfy or Snappy turn it off again. A
 Power mode other than Default decides on its own, as it does for Reduce motion.
 Stored as `"animSpeed": "comfy" | "snappy"`.
+
+## Screen transition
+
+**Screen transition** (Settings → Theme & look → Screen transition) picks how a new screen arrives: **None** (the default, an instant switch), **Fade in**, **Swipe up**, **Swipe down** or **TV static**. Swipe up/down slides the old screen off and brings the new one in from the opposite edge; TV static fades a burst of static in and out around the switch. Reduce motion (and a Power mode that sets it) makes every style switch instantly. Stored as `"transition": "none" | "fade" | "swipe-up" | "swipe-down" | "tv-static"`.
 
 ## Liquid glass concepts
 

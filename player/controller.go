@@ -22,6 +22,11 @@ import (
 // handleControllerEvent routes all controller button events to overlays and scenes.
 // Returns true if consumed.
 func handleControllerEvent(e *sdl.ControllerButtonEvent, config *Config) bool {
+	// A Multiplayer guest playing on the host's game: the buttons are the
+	// game's, not this menu's (multiplayerTick sends them).
+	if multiplayerCapturing() {
+		return true
+	}
 	if e == nil || e.Type != sdl.CONTROLLERBUTTONDOWN {
 		return false
 	}

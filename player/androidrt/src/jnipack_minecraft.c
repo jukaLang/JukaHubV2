@@ -70,6 +70,7 @@ static const ApakJniConfig *cfg(void) { return apak_jniConfig(); }
 
 static char g_clipboard[4096];
 static char g_textbox[1024];
+static int g_caret;
 
 static void filesPath(const char *name, char *out, size_t cap) { snprintf(out, cap, "%s/%s", cfg()->filesDir, name); }
 
@@ -104,17 +105,46 @@ static const char *deviceId(void) {
     return id;
 }
 
+static void randomBytes(unsigned char *r, size_t n) {
+    FILE *u = fopen("/dev/urandom", "rb");
+    size_t i;
+    if (!u || fread(r, 1, n, u) != n)
+        for (i = 0; i < n; i++) r[i] = (unsigned char)(rand() ^ (int)time(NULL));
+    if (u) fclose(u);
+}
+
 static void uuid4(char out[37]) {
     unsigned char r[16];
-    FILE *u = fopen("/dev/urandom", "rb");
-    int i;
-    if (!u || fread(r, 1, sizeof r, u) != sizeof r)
-        for (i = 0; i < 16; i++) r[i] = (unsigned char)rand();
-    if (u) fclose(u);
+    randomBytes(r, sizeof r);
     r[6] = (unsigned char)((r[6] & 0x0f) | 0x40);
     r[8] = (unsigned char)((r[8] & 0x3f) | 0x80);
     snprintf(out, 37, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", r[0], r[1], r[2], r[3],
              r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15]);
+}
+
+/* A random id made once per install, for callers that want a UUID rather
+ * than the hex device id (notification token, PlayFab helper). */
+static const char *deviceUuid(void) {
+    static char id[40];
+    char path[2048];
+    FILE *f;
+    if (id[0]) return id;
+    filesPath("androidrt-device-uuid", path, sizeof path);
+    f = fopen(path, "r");
+    if (f) {
+        if (!fgets(id, sizeof id, f)) id[0] = '\0';
+        fclose(f);
+        id[strcspn(id, "\r\n")] = '\0';
+    }
+    if (strlen(id) != 36) {
+        uuid4(id);
+        f = fopen(path, "w");
+        if (f) {
+            fprintf(f, "%s\n", id);
+            fclose(f);
+        }
+    }
+    return id;
 }
 
 /* getSecureStorageKey/setSecureStorageKey: one key=value per line. */
@@ -353,6 +383,8 @@ static int32_t signatureHash(void) {
 
 /* ── MainActivity ──────────────────────────────────────────────────── */
 
+static void ma_diskFree(ApakJCall *c);
+
 IMPL(ma_androidVersion) { RETI(cfg()->sdkVersion); }
 IMPL(ma_deviceModel) {
     char b[160];
@@ -380,14 +412,30 @@ IMPL(ma_requestStorage) {
 IMPL(ma_showKeyboard) {
     const char *t = ARGS(0);
     snprintf(g_textbox, sizeof g_textbox, "%s", t ? t : "");
+    g_caret = (int)strlen(g_textbox);
     apak_jniLogOnce("mc-keyboard", "minecraft: the game asked for the on-screen keyboard — text input is not "
                                    "available in AndroidRT yet (follow-up: JukaHub's keyboard)");
 }
 IMPL(ma_updateText) {
     const char *t = ARGS(0);
     snprintf(g_textbox, sizeof g_textbox, "%s", t ? t : "");
+    g_caret = (int)strlen(g_textbox);
 }
-IMPL(ma_cursor) { RETI((int32_t)strlen(g_textbox)); }
+IMPL(ma_setTextBoxBackend) { ma_updateText(c); }
+IMPL(ma_getTextBoxBackend) { RETS(g_textbox); }
+IMPL(ma_cursor) {
+    int len = (int)strlen(g_textbox);
+    if (g_caret < 0) g_caret = 0;
+    if (g_caret > len) g_caret = len;
+    RETI(g_caret);
+}
+IMPL(ma_getCaret) { ma_cursor(c); }
+IMPL(ma_setCaret) {
+    int len = (int)strlen(g_textbox);
+    g_caret = c->args[0].i;
+    if (g_caret < 0) g_caret = 0;
+    if (g_caret > len) g_caret = len;
+}
 IMPL(ma_setClipboard) {
     const char *t = ARGS(0);
     snprintf(g_clipboard, sizeof g_clipboard, "%s", t ? t : "");
@@ -401,6 +449,54 @@ IMPL(ma_launchUri) {
 IMPL(ma_share) {
     (void)c;
     apak_jniLogOnce("mc-share", "minecraft: share sheet requested — no other apps here; ignored");
+}
+IMPL(ma_shareFile) { ma_share(c); }
+static void pickFileCanceled(void *arg) {
+    (void)arg;
+    apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeOnPickFileCanceled", "()V", NULL, NULL);
+}
+IMPL(ma_pickFile) {
+    apak_jniLogOnce("mc-filepick", "minecraft: file picker requested — none on the handheld, answering canceled");
+    if (apak_jniHasNative(MAIN_ACTIVITY, "nativeOnPickFileCanceled", "()V")) apak_jniPost(pickFileCanceled, NULL);
+}
+IMPL(ma_saveFile) { ma_pickFile(c); }
+IMPL(ma_getImageData) { (void)c; /* no image decoder for this call: null is what a missing image answers */ }
+IMPL(ma_getLegacyExternal) { RETS(cfg()->externalDir); }
+IMPL(ma_getHardwareInfo) { RETO(apak_jniNewInstance("com/mojang/minecraftpe/HardwareInformation")); }
+IMPL(ma_stringsEmpty) { RETO(apak_jniNewStringArray(NULL, 0)); }
+IMPL(ma_platformDpi) { RETI((int)(cfg()->dpi + 0.5f)); }
+IMPL(ma_keyFromCode) { (void)c; RETI(0); }
+IMPL(ma_supportsSize) { (void)c; RETZ(1); }
+IMPL(ma_sizeQuery) { ma_diskFree(c); }
+IMPL(ma_hwKeyboard) { (void)c; RETZ(0); }
+IMPL(ma_startPlayIntegrity) {
+    (void)c;
+    apak_jniLogOnce("mc-integrity", "minecraft: Play Integrity is unavailable on AndroidRT — no attestation is "
+                                    "reported; the game continues without it");
+}
+IMPL(ma_requestIntegrity) {
+    (void)c;
+    apak_jniLogOnce("mc-integrity", "minecraft: Play Integrity is unavailable on AndroidRT — no attestation is "
+                                    "reported; the game continues without it");
+    if (apak_jniHasNative(MAIN_ACTIVITY, "nativeSetIntegrityToken", "(Ljava/lang/String;)V")) {
+        ApakJValue a[1];
+        memset(a, 0, sizeof a);
+        a[0].l = apak_jniNewString("");
+        apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeSetIntegrityToken",
+                           "(Ljava/lang/String;)V", a, NULL);
+    }
+}
+static void runUiCallback(void *arg) {
+    ApakJValue a[1];
+    a[0].j = (int64_t)(intptr_t)arg;
+    apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeRunNativeCallbackOnUiThread",
+                       "(J)V", a, NULL);
+}
+IMPL(ma_runOnUiThread) {
+    if (apak_jniHasNative(MAIN_ACTIVITY, "nativeRunNativeCallbackOnUiThread", "(J)V"))
+        apak_jniPost(runUiCallback, (void *)(intptr_t)c->args[0].j);
+    else
+        apak_jniLogOnce("mc-uicb", "minecraft: runNativeCallbackOnUiThread — the game registered no native callback");
 }
 IMPL(ma_fileDataBytes) {
     const char *path = ARGS(0);
@@ -475,9 +571,32 @@ IMPL(ma_quit) {
 }
 IMPL(ma_empty) { RETS(""); }
 IMPL(ma_xboxInit) {
-    (void)c;
+    ApakJValue a[2];
     apak_jniLogOnce("mc-xbox", "minecraft: initializeXboxLive — Xbox Live is unavailable on AndroidRT; sign-in cannot "
                                "complete and the game stays signed out");
+    memset(a, 0, sizeof a);
+    a[0].j = c->args[0].j;
+    a[1].j = c->args[1].j;
+    if (apak_jniHasNative(MAIN_ACTIVITY, "nativeInitializeXboxLive", "(JJ)V"))
+        apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeInitializeXboxLive", "(JJ)V", a,
+                           NULL);
+}
+IMPL(ma_initLibHttp) {
+    const char *sig = "(J)J";
+    ApakJValue a[1], r;
+    memset(a, 0, sizeof a);
+    memset(&r, 0, sizeof r);
+    a[0].j = c->args[0].j;
+    if (apak_jniHasNative(MAIN_ACTIVITY, "nativeinitializeLibHttpClient", sig)) {
+        apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeinitializeLibHttpClient", sig, a, &r);
+        RETJ(r.j);
+    } else if (apak_jniHasNative(MAIN_ACTIVITY, "nativeInitializeLibHttpClient", sig)) {
+        apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeInitializeLibHttpClient", sig, a, &r);
+        RETJ(r.j);
+    } else {
+        apak_jniLogOnce("mc-libhttp", "minecraft: initializeLibHttpClient — no native initializer registered; returning 0");
+        RETJ(0);
+    }
 }
 IMPL(ma_apiVersion) { RETI(cfg()->sdkVersion); }
 IMPL(ma_diskFree) {
@@ -586,6 +705,7 @@ static void storeFree(void *p) {
 static int64_t listenerPtr(ApakJObject *listener) {
     ApakJValue v;
     if (listener && apak_jniFieldGet(listener, "mStoreListener", &v) == 0) return v.j;
+    if (listener && apak_jniFieldGet(listener, "nativePtr", &v) == 0) return v.j;
     return 0;
 }
 
@@ -672,6 +792,191 @@ IMPL(nsl_init) {
     ApakJValue v;
     v.j = c->args[0].j;
     apak_jniFieldSet(c->self, "mStoreListener", v);
+    apak_jniFieldSet(c->self, "nativePtr", v);
+}
+
+/* ── the modern Minecraft Java surface (1.21+/26.x) ───────────────────
+ * The game's native library looks these classes and members up at start-up
+ * and while it runs. Everything that would be a purchase, sign-in, licence
+ * or attestation stays unavailable; network requests report failure through
+ * the game's own callbacks instead of hanging, and the classes the game
+ * constructs exist with the constructors and fields it expects. */
+
+static void setStringField(ApakJObject *obj, const char *name, const char *value) {
+    ApakJValue v;
+    v.l = apak_jniNewString(value ? value : "");
+    apak_jniFieldSet(obj, name, v);
+}
+IMPL(store_product_init) {
+    setStringField(c->self, "mId", "");
+    setStringField(c->self, "mPrice", "");
+    setStringField(c->self, "mCurrencyCode", "");
+    setStringField(c->self, "mUnformattedPrice", "");
+}
+IMPL(store_purchase_init) {
+    ApakJValue v;
+    setStringField(c->self, "mProductId", "");
+    setStringField(c->self, "mReceipt", "");
+    v.z = 0;
+    apak_jniFieldSet(c->self, "mPurchaseActive", v);
+}
+IMPL(notif_token) {
+    apak_jniLogOnce("mc-notif", "minecraft: notification listener is not available — answering a random per-install id");
+    RETS(deviceUuid());
+}
+IMPL(pkg_source_create) {
+    apak_jniLogOnce("mc-pkgsrc", "minecraft: Google Play package source is unavailable on AndroidRT — no package downloads");
+    RETO(apak_jniNewInstance("com/mojang/minecraftpe/packagesource/PackageSource"));
+}
+
+IMPL(http_req_init) { (void)c; }
+IMPL(http_req_set) { (void)c; }
+IMPL(http_req_send) { RETO(apak_jniNewInstance("com/mojang/android/net/HTTPResponse")); }
+IMPL(http_resp_zero) { (void)c; RETI(0); }
+IMPL(http_resp_empty) { (void)c; RETS(""); }
+IMPL(http_resp_headers) { RETO(apak_jniNewArray('L', 0, "org/apache/http/Header")); }
+IMPL(header_init) { (void)c; }
+IMPL(header_empty) { (void)c; RETS(""); }
+
+IMPL(hc_isNetwork) { RETZ(apak_jniNetworkUp()); }
+IMPL(hc_create) { RETO(apak_jniNewInstance("com/xbox/httpclient/HttpClientRequest")); }
+IMPL(hc_noop) { (void)c; }
+typedef struct {
+    ApakJObject *self;
+    int64_t handle;
+} HttpFailTask;
+static void httpFailTask(void *arg) {
+    HttpFailTask *t = (HttpFailTask *)arg;
+    const char *cls = "com/xbox/httpclient/HttpClientRequest";
+    const char *sig = apak_jniNativeSig(cls, "OnRequestFailed");
+    ApakJValue a[5];
+    memset(a, 0, sizeof a);
+    a[0].j = t->handle;
+    if (strcmp(sig, "(JLjava/lang/String;)V") == 0) {
+        a[1].l = apak_jniNewString("Error");
+        apak_jniCallNative(apak_jniMainEnv(), t->self, cls, "OnRequestFailed", sig, a, NULL);
+    } else if (strcmp(sig, "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V") == 0) {
+        a[1].l = apak_jniNewString("Error");
+        a[2].l = apak_jniNewString("");
+        a[3].l = apak_jniNewString("");
+        a[4].z = 0;
+        apak_jniCallNative(apak_jniMainEnv(), t->self, cls, "OnRequestFailed", sig, a, NULL);
+    } else {
+        apak_jniLogOnce("mc-httpfail", "minecraft: HttpClientRequest has no OnRequestFailed native (%s) — request left unanswered",
+                        sig[0] ? sig : "not registered");
+    }
+    apak_jniRelease(t->self);
+    free(t);
+}
+IMPL(hc_doRequest) {
+    HttpFailTask *t = (HttpFailTask *)malloc(sizeof *t);
+    if (!t) return;
+    t->self = apak_jniRetain(c->self);
+    t->handle = c->args[0].j;
+    apak_jniLogOnce("mc-http", "minecraft: HTTP requests are not implemented in AndroidRT — reporting failure to the game");
+    apak_jniPost(httpFailTask, t);
+}
+IMPL(hcr_zero) { (void)c; RETI(0); }
+IMPL(hcr_empty) { (void)c; RETS(""); }
+IMPL(hcr_body) { (void)c; RETO(apak_jniNewByteArray(NULL, 0)); }
+IMPL(hcr_body_void) { (void)c; }
+IMPL(hcws_init) {
+    ApakJValue v;
+    v.j = c->args[0].j;
+    apak_jniFieldSet(c->self, "owner", v);
+}
+IMPL(hcws_noop) { (void)c; }
+IMPL(hcws_false) { (void)c; RETZ(0); }
+typedef struct {
+    ApakJObject *self;
+} WsFailTask;
+static void wsFailTask(void *arg) {
+    WsFailTask *t = (WsFailTask *)arg;
+    const char *cls = "com/xbox/httpclient/HttpClientWebSocket";
+    if (apak_jniHasNative(cls, "onFailure", "()V"))
+        apak_jniCallNative(apak_jniMainEnv(), t->self, cls, "onFailure", "()V", NULL, NULL);
+    apak_jniRelease(t->self);
+    free(t);
+}
+IMPL(hcws_connect) {
+    WsFailTask *t;
+    apak_jniLogOnce("mc-ws", "minecraft: WebSocket connections are not implemented in AndroidRT — reporting failure to the game");
+    if (!apak_jniHasNative("com/xbox/httpclient/HttpClientWebSocket", "onFailure", "()V")) return;
+    t = (WsFailTask *)malloc(sizeof *t);
+    if (!t) return;
+    t->self = apak_jniRetain(c->self);
+    apak_jniPost(wsFailTask, t);
+}
+
+IMPL(xbl_unavailable) {
+    (void)c;
+    apak_jniLogOnce("mc-xbl-ui", "minecraft: Xbox Live sign-in is unavailable on AndroidRT — the game stays signed out");
+}
+IMPL(xbl_noop) { (void)c; }
+IMPL(xbl_localstorage) { RETS(cfg()->filesDir); }
+IMPL(xal_random) {
+    int n = c->args[0].i;
+    unsigned char *buf;
+    if (n <= 0) RETO(apak_jniNewByteArray(NULL, 0));
+    if (n > (1 << 20)) n = 1 << 20;
+    buf = (unsigned char *)malloc((size_t)n);
+    if (!buf) return;
+    randomBytes(buf, (size_t)n);
+    RETO(apak_jniNewByteArray(buf, (size_t)n));
+    free(buf);
+}
+IMPL(playfab_uuid) {
+    char u[37];
+    uuid4(u);
+    RETS(u);
+}
+IMPL(playfab_fields) {
+    char osver[32], model[160], version[64];
+    const char *items[12];
+    snprintf(osver, sizeof osver, "%d", cfg()->sdkVersion);
+    snprintf(model, sizeof model, "TrimUI %s", cfg()->model ? cfg()->model : "");
+    snprintf(version, sizeof version, "%s", cfg()->versionName && *cfg()->versionName ? cfg()->versionName : "");
+    items[0] = "OSName"; items[1] = "Android";
+    items[2] = "OSVersion"; items[3] = osver;
+    items[4] = "DeviceMake"; items[5] = "TrimUI";
+    items[6] = "DeviceModel"; items[7] = model;
+    items[8] = "AppName"; items[9] = "Minecraft";
+    items[10] = "AppVersion"; items[11] = version;
+    RETO(apak_jniNewStringArray(items, 12));
+}
+IMPL(acct_get) { RETO(apak_jniNewInstance("android/accounts/AccountManager")); }
+IMPL(acct_list) { RETO(apak_jniNewArray('L', 0, "android/accounts/Account")); }
+IMPL(state_init) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    v.l = apak_jniRetain(ARG(0));
+    apak_jniFieldSet(c->self, "text", v);
+    apak_jniRelease(v.l);
+    v.i = c->args[1].i; apak_jniFieldSet(c->self, "selectionStart", v);
+    v.i = c->args[2].i; apak_jniFieldSet(c->self, "selectionEnd", v);
+    v.i = c->args[3].i; apak_jniFieldSet(c->self, "composingRegionStart", v);
+    v.i = c->args[4].i; apak_jniFieldSet(c->self, "composingRegionEnd", v);
+}
+IMPL(ic_setState) {
+    ApakJValue v;
+    memset(&v, 0, sizeof v);
+    if (ARG(0) && apak_jniFieldGet(ARG(0), "text", &v) == 0 && v.l) {
+        const char *t = apak_jniStringUtf((ApakJObject *)v.l);
+        snprintf(g_textbox, sizeof g_textbox, "%s", t ? t : "");
+        g_caret = (int)strlen(g_textbox);
+    }
+}
+IMPL(ic_soft) {
+    apak_jniLogOnce("mc-keyboard", "minecraft: the game asked for the on-screen keyboard — text input is not "
+                                   "available in AndroidRT yet (follow-up: JukaHub's keyboard)");
+}
+IMPL(ic_noop) { (void)c; }
+IMPL(sig_getInstance) { RETO(apak_jniNewInstance("java/security/Signature")); }
+IMPL(sig_initVerify) { (void)c; }
+IMPL(sig_verify) {
+    (void)c;
+    apak_jniLogOnce("mc-sigverify", "minecraft: certificate signature verification is unavailable on AndroidRT — reporting false");
+    RETZ(0);
 }
 
 /* ── FMOD's Java helper ───────────────────────────────────────────── */
@@ -745,13 +1050,36 @@ static const ApakJMethodDef kMainActivity[] = {
     M("getAPIVersion", "(Ljava/lang/String;)I", ma_apiVersion),
     M("calculateAvailableDiskFreeSpace", "(Ljava/lang/String;)J", ma_diskFree), M("vibrate", "(I)V", ma_noop),
     M("lockCursor", "()V", ma_noop), M("unlockCursor", "()V", ma_noop), M("isChromebook", "()Z", ma_false),
-    M("pickImage", "(J)V", ma_pickImage), END,
+    M("pickImage", "(J)V", ma_pickImage),
+    M("getLegacyExternalStoragePath", "(Ljava/lang/String;)Ljava/lang/String;", ma_getLegacyExternal),
+    M("hasReadMediaImagesPermission", "()Z", ma_true),
+    M("getHardwareInfo", "()Lcom/mojang/minecraftpe/HardwareInformation;", ma_getHardwareInfo),
+    M("getIPAddresses", "()[Ljava/lang/String;", ma_stringsEmpty),
+    M("getBroadcastAddresses", "()[Ljava/lang/String;", ma_stringsEmpty),
+    M("setTextBoxBackend", "(Ljava/lang/String;)V", ma_setTextBoxBackend),
+    M("getTextBoxBackend", "()Ljava/lang/String;", ma_getTextBoxBackend),
+    M("getCaretPosition", "()I", ma_getCaret), M("setCaretPosition", "(I)V", ma_setCaret),
+    M("getKeyFromKeyCode", "(III)I", ma_keyFromCode), M("setLastChar", "(I)V", ma_noop),
+    M("getPlatformDpi", "()I", ma_platformDpi),
+    M("startPlayIntegrityCheck", "()V", ma_startPlayIntegrity),
+    M("requestIntegrityToken", "(Ljava/lang/String;)V", ma_requestIntegrity),
+    M("shareFile", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", ma_shareFile),
+    M("openFile", "()V", ma_pickFile), M("saveFile", "(Ljava/lang/String;)V", ma_saveFile),
+    M("getImageData", "(Ljava/lang/String;)[I", ma_getImageData),
+    M("initializeXboxLive", "(JJ)J", ma_xboxInit),
+    M("initializeLibHttpClient", "(J)J", ma_initLibHttp),
+    M("hasHardwareKeyboard", "()Z", ma_hwKeyboard),
+    M("runNativeCallbackOnUiThread", "(J)V", ma_runOnUiThread),
+    M("supportsSizeQuery", "(Ljava/lang/String;)Z", ma_supportsSize),
+    M("getAllocatableBytes", "(Ljava/lang/String;)J", ma_sizeQuery),
+    M("getUsableSpace", "(Ljava/lang/String;)J", ma_sizeQuery), END,
 };
 
 /* Both forms: the game reaches these statically or through an instance. */
 #define HW(n, s, f) M(n, s, f), S(n, s, f)
 static const ApakJMethodDef kHardware[] = {
-    M("<init>", "(Landroid/content/Context;)V", ma_noop), HW("getDeviceModelName", "()Ljava/lang/String;", hw_model),
+    M("<init>", "()V", ma_noop), M("<init>", "(Landroid/content/Context;)V", ma_noop),
+    HW("getDeviceModelName", "()Ljava/lang/String;", hw_model),
     HW("getAndroidVersion", "()Ljava/lang/String;", hw_android), HW("getCPUType", "()Ljava/lang/String;", hw_cpuType),
     HW("getCPUName", "()Ljava/lang/String;", hw_cpuName), HW("getCPUFeatures", "()Ljava/lang/String;", hw_cpuFeatures),
     HW("getNumCores", "()I", hw_cores), HW("getSecureId", "()Ljava/lang/String;", ma_deviceId),
@@ -760,7 +1088,9 @@ static const ApakJMethodDef kHardware[] = {
     HW("getSignaturesHashCode", "()I", hw_signature), HW("getIsRooted", "()Z", hw_rooted), END,
 };
 static const ApakJFieldDef kNetFields[] = { { "mNativePtr", "J", 0 }, { NULL, NULL, 0 } };
-static const ApakJMethodDef kNetwork[] = { M("<init>", "(Landroid/content/Context;J)V", net_init), END };
+static const ApakJMethodDef kNetwork[] = {
+    M("<init>", "(Landroid/content/Context;J)V", net_init), M("<init>", "(Landroid/content/Context;)V", ma_noop), END,
+};
 static const ApakJMethodDef kStoreFactory[] = {
     S("createGooglePlayStore", "(Ljava/lang/String;Lcom/mojang/minecraftpe/store/StoreListener;)"
                                "Lcom/mojang/minecraftpe/store/Store;", sf_googlePlay),
@@ -782,7 +1112,9 @@ static const ApakJMethodDef kExtraLicense[] = {
     M("getValidationTime", "()J", el_zero), M("getRetryUntilTime", "()J", el_zero),
     M("getRetryAttempts", "()J", el_zero), END,
 };
-static const ApakJFieldDef kListenerFields[] = { { "mStoreListener", "J", 0 }, { NULL, NULL, 0 } };
+static const ApakJFieldDef kListenerFields[] = {
+    { "mStoreListener", "J", 0 }, { "nativePtr", "J", 0 }, { NULL, NULL, 0 },
+};
 static const ApakJMethodDef kListener[] = { M("<init>", "(J)V", nsl_init), END };
 static const ApakJMethodDef kFmod[] = {
     S("checkInit", "()Z", fmod_true), S("supportsLowLatency", "()Z", fmod_false),
@@ -795,7 +1127,166 @@ static const ApakJMethodDef kXblInterop[] = {
     S("GetLocalStoragePath", "(Landroid/content/Context;)Ljava/lang/String;", xbl_storage),
     S("getLocalStoragePath", "(Landroid/content/Context;)Ljava/lang/String;", xbl_storage),
     S("getSystemProxy", "()Ljava/lang/String;", ma_empty), S("getLocale", "()Ljava/lang/String;", xbl_locale),
-    S("ReadConfigFile", "(Landroid/content/Context;)Ljava/lang/String;", xbl_config), END,
+    S("ReadConfigFile", "(Landroid/content/Context;)Ljava/lang/String;", xbl_config),
+    S("InvokeMSA", "(Landroid/content/Context;IZLjava/lang/String;)V", xbl_unavailable),
+    S("InvokeAuthFlow", "(JLandroid/app/Activity;ZLjava/lang/String;)V", xbl_unavailable),
+    S("InitCLL", "(Landroid/content/Context;Ljava/lang/String;)V", xbl_noop),
+    S("LogCLL", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", xbl_noop), END,
+};
+static const ApakJMethodDef kXboxLocalStorage[] = {
+    S("getPath", "(Landroid/content/Context;)Ljava/lang/String;", xbl_localstorage), END,
+};
+static const ApakJMethodDef kXboxLoginCallback[] = {
+    M("onLogin", "(JZ)V", xbl_noop), M("onSuccess", "()V", xbl_noop),
+    M("onError", "(IILjava/lang/String;)V", xbl_noop), END,
+};
+static const ApakJFieldDef kStoreProductFields[] = {
+    { "mId", "Ljava/lang/String;", 0 }, { "mPrice", "Ljava/lang/String;", 0 },
+    { "mCurrencyCode", "Ljava/lang/String;", 0 }, { "mUnformattedPrice", "Ljava/lang/String;", 0 },
+    { NULL, NULL, 0 },
+};
+static const ApakJMethodDef kStoreProduct[] = { M("<init>", "()V", store_product_init), END };
+static const ApakJFieldDef kStorePurchaseFields[] = {
+    { "mProductId", "Ljava/lang/String;", 0 }, { "mReceipt", "Ljava/lang/String;", 0 },
+    { "mPurchaseActive", "Z", 0 }, { NULL, NULL, 0 },
+};
+static const ApakJMethodDef kStorePurchase[] = { M("<init>", "()V", store_purchase_init), END };
+static const ApakJMethodDef kNotification[] = {
+    S("getDeviceRegistrationToken", "()Ljava/lang/String;", notif_token), END,
+};
+static const ApakJMethodDef kEmptyClass[] = { M("<init>", "()V", ma_noop), END };
+static const ApakJMethodDef kPackageSourceFactory[] = {
+    S("createGooglePlayPackageSource",
+      "(Ljava/lang/String;Lcom/mojang/minecraftpe/packagesource/PackageSourceListener;)"
+      "Lcom/mojang/minecraftpe/packagesource/PackageSource;",
+      pkg_source_create), END,
+};
+static const ApakJMethodDef kHttpRequest[] = {
+    M("<init>", "()V", http_req_init), M("setURL", "(Ljava/lang/String;)V", http_req_set),
+    M("setRequestBody", "(Ljava/lang/String;)V", http_req_set), M("setCookieData", "(Ljava/lang/String;)V", http_req_set),
+    M("setContentType", "(Ljava/lang/String;)V", http_req_set),
+    M("send", "(Ljava/lang/String;)Lcom/mojang/android/net/HTTPResponse;", http_req_send),
+    M("abort", "()V", ma_noop), END,
+};
+static const ApakJMethodDef kHttpResponse[] = {
+    M("<init>", "()V", http_req_init), M("getStatus", "()I", http_resp_zero),
+    M("getBody", "()Ljava/lang/String;", http_resp_empty), M("getResponseCode", "()I", http_resp_zero),
+    M("getHeaders", "()[Lorg/apache/http/Header;", http_resp_headers), END,
+};
+static const ApakJMethodDef kApacheHeader[] = {
+    M("<init>", "()V", header_init), M("getName", "()Ljava/lang/String;", header_empty),
+    M("getValue", "()Ljava/lang/String;", header_empty), END,
+};
+static const ApakJMethodDef kHttpClientRequest[] = {
+    S("isNetworkAvailable", "(Landroid/content/Context;)Z", hc_isNetwork),
+    S("createClientRequest", "()Lcom/xbox/httpclient/HttpClientRequest;", hc_create),
+    M("setHttpUrl", "(Ljava/lang/String;)V", hc_noop),
+    M("setHttpMethodAndBody", "(Ljava/lang/String;Ljava/lang/String;[B)V", hc_noop),
+    M("setHttpMethodAndBody", "(Ljava/lang/String;JLjava/lang/String;J)V", hc_noop),
+    M("setHttpHeader", "(Ljava/lang/String;Ljava/lang/String;)V", hc_noop),
+    M("doRequestAsync", "(J)V", hc_doRequest), M("doRequestAsync", "(JJ)V", hc_doRequest), END,
+};
+static const ApakJMethodDef kHttpClientResponse[] = {
+    M("getNumHeaders", "()I", hcr_zero),
+    M("getHeaderNameAtIndex", "(I)Ljava/lang/String;", hcr_empty),
+    M("getHeaderValueAtIndex", "(I)Ljava/lang/String;", hcr_empty),
+    M("getResponseBodyBytes", "()[B", hcr_body), M("getResponseBodyBytes", "()V", hcr_body_void),
+    M("getResponseCode", "()I", hcr_zero), END,
+};
+static const ApakJFieldDef kHttpClientWebSocketFields[] = { { "owner", "J", 0 }, { NULL, NULL, 0 } };
+static const ApakJMethodDef kHttpClientWebSocket[] = {
+    M("<init>", "(J)V", hcws_init),
+    M("connect", "(Ljava/lang/String;Ljava/lang/String;)V", hcws_connect),
+    M("addHeader", "(Ljava/lang/String;Ljava/lang/String;)V", hcws_noop),
+    M("sendMessage", "(Ljava/lang/String;)Z", hcws_false),
+    M("sendBinaryMessage", "(Ljava/nio/ByteBuffer;)Z", hcws_false),
+    M("disconnect", "(I)V", hcws_noop), END,
+};
+static const ApakJMethodDef kXalRandom[] = {
+    S("GenerateRandomBytes", "(I)[B", xal_random), END,
+};
+static const ApakJMethodDef kPlayFabHelper[] = {
+    S("createUUID", "()Ljava/lang/String;", playfab_uuid), END,
+};
+static const ApakJMethodDef kPlayFabTracer[] = {
+    S("getPlayFabEventCommonFields", "(Ljava/lang/String;)[Ljava/lang/String;", playfab_fields), END,
+};
+static const ApakJMethodDef kAccountManager[] = {
+    S("get", "(Landroid/content/Context;)Landroid/accounts/AccountManager;", acct_get),
+    M("getAccountsByType", "(Ljava/lang/String;)[Landroid/accounts/Account;", acct_list), END,
+};
+static const ApakJFieldDef kTextInputStateFields[] = {
+    { "text", "Ljava/lang/String;", 0 }, { "selectionStart", "I", 0 }, { "selectionEnd", "I", 0 },
+    { "composingRegionStart", "I", 0 }, { "composingRegionEnd", "I", 0 }, { NULL, NULL, 0 },
+};
+static const ApakJMethodDef kTextInputState[] = {
+    M("<init>", "(Ljava/lang/String;IIII)V", state_init), END,
+};
+static const ApakJMethodDef kTextInputConnection[] = {
+    M("<init>", "()V", ma_noop),
+    M("setState", "(Lcom/google/androidgamesdk/gametextinput/State;)V", ic_setState),
+    M("setSoftKeyboardActive", "(ZI)V", ic_soft), M("restartInput", "()V", ic_noop), END,
+};
+static const ApakJMethodDef kJavaSignature[] = {
+    S("getInstance", "(Ljava/lang/String;)Ljava/security/Signature;", sig_getInstance),
+    M("initVerify", "(Ljava/security/PublicKey;)V", sig_initVerify),
+    M("verify", "([B)Z", sig_verify), END,
+};
+
+/* ── XAL browser/crypto and FMOD's newer audio device ──────────────── */
+IMPL(xal_ecdsa_generate) {
+    (void)c;
+    apak_jniLogOnce("mc-ecdsa", "minecraft: Xbox ECDSA key generation is unavailable on AndroidRT — no device key is created");
+}
+IMPL(xal_ecdsa_pub) { RETO(apak_jniNewInstance("com/microsoft/xal/crypto/EccPubKey")); }
+IMPL(xal_empty_bytes) { (void)c; RETO(apak_jniNewByteArray(NULL, 0)); }
+IMPL(xal_ecdsa_uid) { RETS(deviceUuid()); }
+IMPL(xal_ecdsa_restore) { RETO(apak_jniNewInstance("com/microsoft/xal/crypto/Ecdsa")); }
+IMPL(xal_show_url) {
+    (void)c;
+    apak_jniLogOnce("mc-xal-browser", "minecraft: Xbox Live browser sign-in is unavailable on AndroidRT");
+}
+IMPL(xal_audio_init) { (void)c; RETZ(0); }
+static const ApakJMethodDef kXalEcdsa[] = {
+    M("<init>", "()V", ma_noop),
+    M("generateKey", "(Ljava/lang/String;)V", xal_ecdsa_generate),
+    M("getPublicKey", "()Lcom/microsoft/xal/crypto/EccPubKey;", xal_ecdsa_pub),
+    M("sign", "([B)[B", xal_empty_bytes),
+    M("getUniqueId", "()Ljava/lang/String;", xal_ecdsa_uid),
+    S("restoreKeyAndId", "(Landroid/content/Context;)Lcom/microsoft/xal/crypto/Ecdsa;", xal_ecdsa_restore), END,
+};
+static const ApakJMethodDef kXalEccPubKey[] = {
+    M("<init>", "()V", ma_noop),
+    M("getBase64UrlX", "()Ljava/lang/String;", ma_empty),
+    M("getBase64UrlY", "()Ljava/lang/String;", ma_empty), END,
+};
+static const ApakJMethodDef kXalShaHasher[] = {
+    M("<init>", "()V", ma_noop),
+    M("AddBytes", "([B)V", ma_noop),
+    M("SignHash", "()[B", xal_empty_bytes), END,
+};
+static const ApakJMethodDef kXalBrowser[] = {
+    S("showUrl", "(JLandroid/content/Context;Ljava/lang/String;Ljava/lang/String;IZJ)V", xal_show_url),
+    S("showUrl", "(JLandroid/content/Context;Ljava/lang/String;Ljava/lang/String;I[Ljava/lang/String;[Ljava/lang/String;ZJ)V",
+      xal_show_url),
+    S("showUrl", "(JLandroid/content/Context;Ljava/lang/String;Ljava/lang/String;I[Ljava/lang/String;[Ljava/lang/String;Z)V",
+      xal_show_url), END,
+};
+static const ApakJMethodDef kXalWebView[] = {
+    S("showUrl", "(JLandroid/content/Context;Ljava/lang/String;Ljava/lang/String;IZJ)V", xal_show_url), END,
+};
+static const ApakJMethodDef kStrictHostname[] = {
+    M("<init>", "()V", ma_noop),
+    M("verify", "(Ljava/lang/String;Lorg/apache/http/conn/ssl/java/security/cert/X509Certificate;)V", ma_noop),
+    M("verify", "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)V", ma_noop), END,
+};
+static const ApakJMethodDef kX509Alt[] = { M("<init>", "()V", ma_noop), END };
+static const ApakJMethodDef kAudioDevice[] = {
+    M("<init>", "()V", ma_noop),
+    M("init", "(IIII)Z", xal_audio_init),
+    M("write", "([BI)V", ma_noop),
+    M("write", "([SI)V", ma_noop),
+    M("close", "()V", ma_noop), END,
 };
 
 static void define(const ApakJniConfig *k) {
@@ -809,8 +1300,51 @@ static void define(const ApakJniConfig *k) {
         { "com/mojang/minecraftpe/store/StoreListener", "java/lang/Object", NULL, NULL },
         { STORE_LISTENER, "com/mojang/minecraftpe/store/StoreListener", kListener, kListenerFields },
         { "com/mojang/minecraftpe/store/ExtraLicenseResponseData", "java/lang/Object", kExtraLicense, NULL },
+        { "com/mojang/minecraftpe/store/Product", "java/lang/Object", kStoreProduct, kStoreProductFields },
+        { "com/mojang/minecraftpe/store/Purchase", "java/lang/Object", kStorePurchase, kStorePurchaseFields },
+        { "com/mojang/minecraftpe/NotificationListenerService", "java/lang/Object", kNotification, NULL },
+        { "com/mojang/minecraftpe/PlayIntegrity", "java/lang/Object", kEmptyClass, NULL },
+        { "com/mojang/minecraftpe/input/JellyBeanDeviceManager", "java/lang/Object", kEmptyClass, NULL },
+        { "com/mojang/minecraftpe/packagesource/PackageSource", "java/lang/Object", kEmptyClass, NULL },
+        { "com/mojang/minecraftpe/packagesource/PackageSourceListener", "java/lang/Object", NULL, NULL },
+        { "com/mojang/minecraftpe/packagesource/NativePackageSourceListener",
+          "com/mojang/minecraftpe/packagesource/PackageSourceListener", kEmptyClass, NULL },
+        { "com/mojang/minecraftpe/packagesource/PackageSourceFactory", "java/lang/Object", kPackageSourceFactory, NULL },
+        { "com/mojang/android/net/HTTPRequest", "java/lang/Object", kHttpRequest, NULL },
+        { "com/mojang/android/net/HTTPResponse", "java/lang/Object", kHttpResponse, NULL },
+        { "org/apache/http/Header", "java/lang/Object", kApacheHeader, NULL },
+        { "com/xbox/httpclient/HttpClientRequest", "java/lang/Object", kHttpClientRequest, NULL },
+        { "com/xbox/httpclient/HttpClientResponse", "java/lang/Object", kHttpClientResponse, NULL },
+        { "com/xbox/httpclient/HttpClientWebSocket", "java/lang/Object", kHttpClientWebSocket,
+          kHttpClientWebSocketFields },
+        { "com/xbox/httpclient/HttpClientRequestBody$NativeInputStream", "java/lang/Object", kEmptyClass, NULL },
+        { "com/xbox/httpclient/HttpClientResponse$NativeOutputStream", "java/lang/Object", kEmptyClass, NULL },
+        { "com/xbox/httpclient/NetworkObserver", "java/lang/Object", kEmptyClass, NULL },
         { "org/fmod/FMOD", "java/lang/Object", kFmod, NULL },
         { "com/microsoft/xbox/idp/interop/Interop", "java/lang/Object", kXblInterop, NULL },
+        { "com/microsoft/xbox/idp/interop/Interop$XBLoginCallback", "java/lang/Object", kXboxLoginCallback, NULL },
+        { "com/microsoft/xboxlive/LocalStorage", "java/lang/Object", kXboxLocalStorage, NULL },
+        { "com/microsoft/xal/crypto/SecureRandom", "java/lang/Object", kXalRandom, NULL },
+        { "com/microsoft/playfab/utilities/multiplayer/AndroidJniHelperMultiplayer", "java/lang/Object",
+          kPlayFabHelper, NULL },
+        { "com/microsoft/playfab/utilities/multiplayer/EventTracerHelperMultiplayer", "java/lang/Object",
+          kPlayFabTracer, NULL },
+        { "android/accounts/AccountManager", "java/lang/Object", kAccountManager, NULL },
+        { "android/accounts/Account", "java/lang/Object", kEmptyClass, NULL },
+        { "com/google/androidgamesdk/gametextinput/State", "java/lang/Object", kTextInputState,
+          kTextInputStateFields },
+        { "com/google/androidgamesdk/gametextinput/InputConnection", "java/lang/Object", kTextInputConnection, NULL },
+        { "java/security/Signature", "java/lang/Object", kJavaSignature, NULL },
+        { "java/security/PublicKey", "java/lang/Object", kEmptyClass, NULL },
+        { "com/microsoft/xal/crypto/Ecdsa", "java/lang/Object", kXalEcdsa, NULL },
+        { "com/microsoft/xal/crypto/EccPubKey", "java/lang/Object", kXalEccPubKey, NULL },
+        { "com/microsoft/xal/crypto/ShaHasher", "java/lang/Object", kXalShaHasher, NULL },
+        { "com/microsoft/xal/browser/BrowserLaunchActivity", "java/lang/Object", kXalBrowser, NULL },
+        { "com/microsoft/xal/browser/WebView", "java/lang/Object", kXalWebView, NULL },
+        { "org/apache/http/conn/ssl/StrictHostnameVerifier", "java/lang/Object", kStrictHostname, NULL },
+        { "org/apache/http/conn/ssl/java/security/cert/X509Certificate", "java/security/cert/X509Certificate", kX509Alt,
+          NULL },
+        { "org/fmod/AudioDevice", "java/lang/Object", kAudioDevice, NULL },
         { NULL, NULL, NULL, NULL },
     };
     /* MainActivity extends whatever the APK says (NativeActivity before
@@ -831,9 +1365,14 @@ static void event(int ev) {
         apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeRegisterThis", "()V", NULL,
                            NULL);
     } else if (ev == APAK_JNI_EV_DESTROY) {
+        if (apak_jniHasNative(MAIN_ACTIVITY, "nativeStopThis", "()V"))
+            apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeStopThis", "()V", NULL, NULL);
         if (apak_jniHasNative(MAIN_ACTIVITY, "nativeUnregisterThis", "()V"))
             apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeUnregisterThis", "()V",
                                NULL, NULL);
+        if (apak_jniHasNative(MAIN_ACTIVITY, "nativeOnDestroy", "()V"))
+            apak_jniCallNative(apak_jniMainEnv(), apak_jniActivity(), MAIN_ACTIVITY, "nativeOnDestroy", "()V", NULL,
+                               NULL);
     }
 }
 

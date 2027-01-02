@@ -955,6 +955,11 @@ func streamableSource(ctx context.Context, config *Config, ytDlpPath, source str
 		rememberDirectStream(source, source, height)
 		return source, true
 	}
+	if video, audio, _, ok := lunarxResolvePlayable(ctx, source, height); ok {
+		rememberStreamAudio(source, video, audio)
+		rememberDirectStream(source, video, height)
+		return video, true
+	}
 	ctx, cancel := context.WithTimeout(ctx, streamResolveBudget)
 	defer cancel()
 	// If the card was already being prefetched, wait for that extraction
@@ -1414,7 +1419,7 @@ func resolveAndStartPlayback(prepareSeq uint64, prepareCtx context.Context, conf
 	subtitlePrefetchStart(config, url)
 	var ytDlpPath, missing string
 	var err error
-	if isDirectStreamURL(url) && !toolPathRunnable(getToolPath("yt-dlp", config)) {
+	if (isDirectStreamURL(url) || lunarxSourceURL(url)) && !toolPathRunnable(getToolPath("yt-dlp", config)) {
 		// A direct stream (a home media server, a free film through the
 		// proxy, a live channel) needs only ffmpeg: yt-dlp would only be the
 		// download fallback, and fetching it first kept a home server's film

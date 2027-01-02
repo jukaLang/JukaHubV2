@@ -618,7 +618,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     const char *v = getenv("ANDROIDPAK_JAVA_SECONDS");
     int seconds = 10;
     long ticks = 0, limit;
-    int failed, windowTried = 0, windowUp = 0, drew = 0, hasEnv = 0;
+    int failed, windowTried = 0, windowUp = 0, drew = 0, hasEnv = 0, focusSent = 0;
     int stats = 0, statFrames = 0, statTotal = 0, statSkipped = 0;
     long long accDraw = 0, accPresent = 0, statWindow = 0;
     int fps = javaFrameRate();
@@ -702,6 +702,10 @@ static int runJavaActivity(ActivityRunner *runner) {
                     if (!windowUp && !javaWindowOff() && !nativePresent)
                         fprintf(stderr, "[androidrt] lifecycle: the app's View tree has no window: %s\n",
                                 why[0] ? why : "SDL2 could not open one");
+                }
+                if (!focusSent) {
+                    focusSent = 1;
+                    apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_FOCUS_GAINED);
                 }
                 px = androidrt_canvas_pixels(&w, &h);
                 {
@@ -994,6 +998,7 @@ static int runJavaActivity(ActivityRunner *runner) {
     }
     if (androidrt_activity_hasContentView()) androidrt_surface_destroyed();
     apak_canvasWindowClose();
+    if (focusSent) apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_FOCUS_LOST);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_PAUSE);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_STOP);
     apak_dexvmActivityEvent(APAK_DEX_LIFECYCLE_DESTROY);

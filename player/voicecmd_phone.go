@@ -301,6 +301,9 @@ func voicePhoneWriteStatus(w http.ResponseWriter, status int, say string) {
 // the page shows it too; anywhere else the command just runs, and a toast on
 // the handheld says what the phone asked for.
 func voicePhoneRunOnMain(req voicePhoneRequest) voicePhoneReply {
+	if updateScreenShowing() {
+		return voicePhoneReply{OK: false, Say: "The update screen is up — voice is unavailable until it closes"}
+	}
 	config := appConfig
 	// The ROM and file index is otherwise only built when the search sheet or
 	// the voice page opens; a phone may be the first to ask. It refreshes in

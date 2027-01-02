@@ -866,7 +866,7 @@ func partyOpenHostSheet(config *Config) {
 			"On the internet: a public HTTPS link opens the room to anyone with the invite, through a temporary no-account tunnel, " +
 			"and the invite is posted to Discord chat automatically when the link is ready. Close the room to close the link.",
 		buttons: buttons,
-		focus:   len(buttons) - 1,
+		focus:   0,
 	})
 }
 
