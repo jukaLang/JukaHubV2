@@ -972,66 +972,75 @@ func gmetaActivateButton(i int) {
 // show the file behind the game, even when there is only one.
 func gmetaShowROMRow() bool { return len(gmetaUI.roms) > 0 }
 
+// gmetaZoneOrder is the page's focus zones in the order the rows sit top to
+// bottom: the save-states strip, the emulator row and the ROM row above the
+// buttons. A zone the page does not show is left out, so Up and Down step
+// between the rows that are there.
+func gmetaZoneOrder() []int {
+	var order []int
+	if gmetaUI.loading || gmetaUI.isRA || len(gmetaUI.states) > 0 {
+		order = append(order, gmetaZoneStates)
+	}
+	if gmetaShowEmulatorRow(gmetaUI.game) {
+		order = append(order, gmetaZoneEmulator)
+	}
+	if gmetaShowROMRow() {
+		order = append(order, gmetaZoneROM)
+	}
+	order = append(order, gmetaZoneButtons)
+	return order
+}
+
+// gmetaZoneName is the player-facing word for a zone in a footer hint: the
+// row it names is what the directional hints point at.
+func gmetaZoneName(z int) string {
+	switch z {
+	case gmetaZoneStates:
+		return "Saves"
+	case gmetaZoneEmulator:
+		return "Emulator"
+	case gmetaZoneROM:
+		return "ROMs"
+	}
+	return "Buttons"
+}
+
+// gmetaZoneStep moves one zone up (step -1) or down (step 1) along the zone
+// order, returning whether it moved.
+func gmetaZoneStep(step int) bool {
+	order := gmetaZoneOrder()
+	for i, z := range order {
+		if z != gmetaUI.zone {
+			continue
+		}
+		if step > 0 && i < len(order)-1 {
+			gmetaUI.zone = order[i+1]
+			PlayNavSound()
+			return true
+		}
+		if step < 0 && i > 0 {
+			gmetaUI.zone = order[i-1]
+			PlayNavSound()
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 // gmetaDetailsAction is the page's input.
 func gmetaDetailsAction(act tbxAction) {
-	showEmu := gmetaShowEmulatorRow(gmetaUI.game)
-	showROM := gmetaShowROMRow()
 	hasStates := len(gmetaUI.states) > 0
 	switch act {
 	case tbxActBack:
 		gmetaCloseDetails(true)
 	case tbxActUp:
-		switch gmetaUI.zone {
-		case gmetaZoneButtons:
-			switch {
-			case showEmu:
-				gmetaUI.zone = gmetaZoneEmulator
-			case showROM:
-				gmetaUI.zone = gmetaZoneROM
-			case hasStates:
-				gmetaUI.zone = gmetaZoneStates
-			default:
-				return
-			}
-			PlayNavSound()
-		case gmetaZoneEmulator:
-			switch {
-			case showROM:
-				gmetaUI.zone = gmetaZoneROM
-			case hasStates:
-				gmetaUI.zone = gmetaZoneStates
-			default:
-				return
-			}
-			PlayNavSound()
-		case gmetaZoneROM:
-			if hasStates {
-				gmetaUI.zone = gmetaZoneStates
-				PlayNavSound()
-			}
+		if !gmetaZoneStep(-1) {
+			return
 		}
 	case tbxActDown:
-		switch gmetaUI.zone {
-		case gmetaZoneStates:
-			switch {
-			case showROM:
-				gmetaUI.zone = gmetaZoneROM
-			case showEmu:
-				gmetaUI.zone = gmetaZoneEmulator
-			default:
-				gmetaUI.zone = gmetaZoneButtons
-			}
-			PlayNavSound()
-		case gmetaZoneROM:
-			if showEmu {
-				gmetaUI.zone = gmetaZoneEmulator
-			} else {
-				gmetaUI.zone = gmetaZoneButtons
-			}
-			PlayNavSound()
-		case gmetaZoneEmulator:
-			gmetaUI.zone = gmetaZoneButtons
-			PlayNavSound()
+		if !gmetaZoneStep(1) {
+			return
 		}
 	case tbxActLeft, tbxActRight:
 		step := 1
@@ -1737,44 +1746,55 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	gmetaDrawButtons(renderer, config, fonts, innerX, btnY, innerW, btnH)
 
 	var hint string
-	if gmetaUI.zone == gmetaZoneStates && len(gmetaUI.states) > 0 {
-		down := "Buttons"
-		switch {
-		case showROM:
-			down = "ROMs"
-		case showEmu:
-			down = "Emulator"
+	order := gmetaZoneOrder()
+	idx := -1
+	for i, z := range order {
+		if z == gmetaUI.zone {
+			idx = i
+			break
 		}
-		hint = hintLine(FooterHint{"A", "Play from this save"}, FooterHint{"Left/Right", "Choose"},
-			FooterHint{"Down", down}, FooterHint{"B", "Back"})
-	} else if gmetaUI.zone == gmetaZoneROM && showROM {
-		act, _ := gmetaROMAction(fonts)
-		hints := []FooterHint{{"A", act}, {"Left/Right", "Switch"}}
-		if len(gmetaUI.states) > 0 {
-			hints = append(hints, FooterHint{"Up", "Saves"})
-		}
-		hints = append(hints, FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
-		hint = hintLine(hints...)
-	} else if gmetaUI.zone == gmetaZoneEmulator && showEmu {
-		hints := []FooterHint{{"A", "Choose"}, {"Left/Right", "Switch"}}
-		if showROM {
-			hints = append(hints, FooterHint{"Up", "ROMs"})
-		} else if len(gmetaUI.states) > 0 {
-			hints = append(hints, FooterHint{"Up", "Saves"})
-		}
-		hints = append(hints, FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
-		hint = hintLine(hints...)
-	} else {
+	}
+	switch gmetaUI.zone {
+	case gmetaZoneButtons:
 		// "/ O": the keyboard opens the options with O (gmetaHandleKey).
 		hints := []FooterHint{{"A", gmetaButtonLabel(gmetaUI.button)}, {"X", "Favorite"}, {"Y", "Look up again"},
 			{"Start / O", "Options"}}
-		switch {
-		case showEmu:
-			hints = append(hints, FooterHint{"Up", "Emulator"})
-		case showROM:
-			hints = append(hints, FooterHint{"Up", "ROMs"})
-		case len(gmetaUI.states) > 0:
-			hints = append(hints, FooterHint{"Up", "Saves"})
+		if idx > 0 {
+			hints = append(hints, FooterHint{"Up", gmetaZoneName(order[idx-1])})
+		}
+		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
+	case gmetaZoneStates:
+		hints := []FooterHint{}
+		if len(gmetaUI.states) > 0 {
+			hints = append(hints, FooterHint{"A", "Play from this save"})
+		} else {
+			hints = append(hints, FooterHint{"A", "Choose"})
+		}
+		hints = append(hints, FooterHint{"Left/Right", "Choose"})
+		if idx > 0 {
+			hints = append(hints, FooterHint{"Up", gmetaZoneName(order[idx-1])})
+		}
+		if idx >= 0 && idx < len(order)-1 {
+			hints = append(hints, FooterHint{"Down", gmetaZoneName(order[idx+1])})
+		}
+		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
+	case gmetaZoneEmulator:
+		hints := []FooterHint{{"A", "Choose"}, {"Left/Right", "Switch"}}
+		if idx > 0 {
+			hints = append(hints, FooterHint{"Up", gmetaZoneName(order[idx-1])})
+		}
+		if idx >= 0 && idx < len(order)-1 {
+			hints = append(hints, FooterHint{"Down", gmetaZoneName(order[idx+1])})
+		}
+		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
+	case gmetaZoneROM:
+		act, _ := gmetaROMAction(fonts)
+		hints := []FooterHint{{"A", act}, {"Left/Right", "Switch"}}
+		if idx > 0 {
+			hints = append(hints, FooterHint{"Up", gmetaZoneName(order[idx-1])})
+		}
+		if idx >= 0 && idx < len(order)-1 {
+			hints = append(hints, FooterHint{"Down", gmetaZoneName(order[idx+1])})
 		}
 		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
 	}
