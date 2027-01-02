@@ -910,8 +910,165 @@ envReplaceable('performance', function () { return envPerformance; });
 
 // ---------------------------------------------------------------- crypto
 
+var CRYPTO_KEY = Symbol('jukahub.cryptoKey');
+var CryptoKey = iface('CryptoKey', null);
+mix(CryptoKey.prototype, {
+  get type() { var k = this[CRYPTO_KEY]; if (!k) throw new TypeError('Illegal invocation'); return k.type; },
+  get extractable() { var k = this[CRYPTO_KEY]; if (!k) throw new TypeError('Illegal invocation'); return k.extractable; },
+  get algorithm() { var k = this[CRYPTO_KEY]; if (!k) throw new TypeError('Illegal invocation'); return k.algorithm; },
+  get usages() { var k = this[CRYPTO_KEY]; if (!k) throw new TypeError('Illegal invocation'); return k.usages.slice(); }
+});
+
+function cryptoAlgName(alg) {
+  if (typeof alg === 'string') return str(alg);
+  if (alg && typeof alg === 'object' && alg.name !== undefined) return str(alg.name);
+  return '';
+}
+
+function cryptoBufferBytes(v, what) {
+  var b = netBufferBytes(v);
+  if (!b) throw new TypeError("Failed to execute '" + what + "' on 'SubtleCrypto': parameter is not of type 'BufferSource'.");
+  return new Uint8Array(b);
+}
+
+function cryptoBufferCopy(bytes) {
+  var ab = new ArrayBuffer(bytes.length);
+  new Uint8Array(ab).set(bytes);
+  return ab;
+}
+
+function cryptoKeyState(key, what) {
+  var st = key && key[CRYPTO_KEY];
+  if (!st) throw new TypeError("Failed to execute '" + what + "' on 'SubtleCrypto': parameter 2 is not of type 'CryptoKey'.");
+  return st;
+}
+
+function cryptoAESOp(op, algorithm, key, data) {
+  return new Promise(function (resolve, reject) {
+    try {
+      var st = cryptoKeyState(key, op);
+      var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+      var name = cryptoAlgName(alg).toUpperCase();
+      if (name !== 'AES-CBC' && name !== 'AES-CTR') {
+        throw domErr('NotSupportedError', "Unsupported AES algorithm: " + (name || 'unknown'));
+      }
+      var bytes = cryptoBufferBytes(data, op);
+      var iv = cryptoBufferBytes(name === 'AES-CBC' ? alg.iv : alg.counter, op);
+      if (iv.length !== 16) throw domErr('OperationError', 'The AES IV or counter must be 16 bytes.');
+      var out = N.aes(op, name, st.bytes, iv, bytes);
+      if (!out) throw domErr('OperationError', 'The AES operation failed.');
+      resolve(out);
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+function cryptoHMAC(hashName, keyBytes, dataBytes) {
+  var out = N.hmac(hashName, keyBytes, dataBytes);
+  if (!out) throw domErr('NotSupportedError', 'Unsupported HMAC hash: ' + hashName);
+  return new Uint8Array(out);
+}
+
+var SubtleCrypto = iface('SubtleCrypto', null);
+mix(SubtleCrypto.prototype, {
+  digest: function (algorithm, data) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var name = cryptoAlgName(algorithm).toUpperCase();
+        if (!name) throw new TypeError("Failed to execute 'digest' on 'SubtleCrypto': parameter 1 is not of type 'AlgorithmIdentifier'.");
+        var bytes = cryptoBufferBytes(data, 'digest');
+        var out = N.digest(name, bytes);
+        if (!out) throw domErr('NotSupportedError', 'Unsupported digest algorithm: ' + name);
+        resolve(out);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  importKey: function (format, keyData, algorithm, extractable, usages) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var fmt = str(format);
+        if (fmt !== 'raw') throw domErr('NotSupportedError', "Unsupported key format: " + fmt);
+        var bytes = cryptoBufferBytes(keyData, 'importKey');
+        var name = cryptoAlgName(algorithm).toUpperCase();
+        if (!name) throw new TypeError("Failed to execute 'importKey' on 'SubtleCrypto': parameter 3 is not of type 'AlgorithmIdentifier'.");
+        var alg = { name: name };
+        if (algorithm && typeof algorithm === 'object') {
+          if (algorithm.hash !== undefined) alg.hash = cryptoAlgName(algorithm.hash).toUpperCase();
+          if (algorithm.length !== undefined) alg.length = Number(algorithm.length);
+          if (algorithm.namedCurve !== undefined) alg.namedCurve = str(algorithm.namedCurve);
+        }
+        var list = [];
+        if (usages && typeof usages[Symbol.iterator] === 'function') {
+          Array.from(usages).forEach(function (u) { list.push(str(u)); });
+        }
+        var key = objCreate(CryptoKey.prototype);
+        defineProperty(key, CRYPTO_KEY, {
+          value: { type: 'secret', extractable: !!extractable, algorithm: alg, usages: list, bytes: new Uint8Array(bytes) }
+        });
+        resolve(key);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  exportKey: function (format, key) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var st = cryptoKeyState(key, 'exportKey');
+        var fmt = str(format);
+        if (fmt !== 'raw' || !st.bytes) throw domErr('NotSupportedError', "Unsupported key format: " + fmt);
+        if (!st.extractable) throw domErr('InvalidAccessError', 'The key is not extractable.');
+        resolve(cryptoBufferCopy(st.bytes));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  encrypt: function (algorithm, key, data) { return cryptoAESOp('encrypt', algorithm, key, data); },
+  decrypt: function (algorithm, key, data) { return cryptoAESOp('decrypt', algorithm, key, data); },
+  sign: function (algorithm, key, data) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var st = cryptoKeyState(key, 'sign');
+        var name = cryptoAlgName(algorithm).toUpperCase();
+        if (name !== 'HMAC') throw domErr('NotSupportedError', 'Unsupported signing algorithm: ' + (name || 'unknown'));
+        var hashName = st.algorithm && st.algorithm.hash ? st.algorithm.hash : 'SHA-256';
+        resolve(cryptoBufferCopy(cryptoHMAC(hashName, st.bytes, cryptoBufferBytes(data, 'sign'))));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  verify: function (algorithm, key, signature, data) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var st = cryptoKeyState(key, 'verify');
+        var name = cryptoAlgName(algorithm).toUpperCase();
+        if (name !== 'HMAC') throw domErr('NotSupportedError', 'Unsupported signing algorithm: ' + (name || 'unknown'));
+        var hashName = st.algorithm && st.algorithm.hash ? st.algorithm.hash : 'SHA-256';
+        var want = cryptoBufferBytes(signature, 'verify');
+        var got = cryptoHMAC(hashName, st.bytes, cryptoBufferBytes(data, 'verify'));
+        if (want.length !== got.length) { resolve(false); return; }
+        var diff = 0;
+        for (var i = 0; i < got.length; i++) diff |= want[i] ^ got[i];
+        resolve(diff === 0);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  generateKey: function () { return Promise.reject(domErr('NotSupportedError', 'generateKey is not supported for this algorithm.')); },
+  deriveBits: function () { return Promise.reject(domErr('NotSupportedError', 'deriveBits is not supported.')); },
+  deriveKey: function () { return Promise.reject(domErr('NotSupportedError', 'deriveKey is not supported.')); }
+});
+var envSubtle = objCreate(SubtleCrypto.prototype);
+
 var Crypto = iface('Crypto', null);
 mix(Crypto.prototype, {
+  get subtle() { return envSubtle; },
   getRandomValues: function (array) {
     if (!ArrayBuffer.isView(array) || array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array) {
       throw domErr('TypeMismatchError', "Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type '" +

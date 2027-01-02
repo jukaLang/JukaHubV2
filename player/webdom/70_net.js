@@ -5,8 +5,8 @@
 // Every request goes out through Go (N.fetch, N.fetchSync), where webdom_net.go applies the browser's rules:
 // the ad/tracker filter, no requests from a public page into the LAN or loopback, cookies for the page's own
 // site only, and CORS for reading a cross-origin response. Responses come back as tasks (host.fetchDone).
-// Bodies are whole byte arrays — there are no streams; Response.body is a one-chunk reader for code that
-// insists on one.
+// Bodies are whole byte arrays; Response.body and Blob.stream() wrap their bytes in the ReadableStream
+// defined in 71_streams.js so framework code that reads chunks gets a real stream.
 
 var BLOB = Symbol('jukahub.blob');
 var BODY = Symbol('jukahub.body');
@@ -212,27 +212,34 @@ mix(FileReader.prototype, {
 });
 envOnProps(FileReader.prototype, ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend']);
 
-// A one-chunk stand-in for ReadableStream (Response.body, Blob.stream()).
+// netStream wraps whole response/blob bytes in a ReadableStream. Reading or cancelling it disturbs the
+// owning Response/Request, exactly as a browser's body stream does.
 function netStream(bytes, owner) {
-  var done = false;
-  var stream = {
-    locked: false,
-    getReader: function () {
-      stream.locked = true;
-      return {
-        closed: Promise.resolve(undefined),
-        read: function () {
-          if (owner) owner[BODY].used = true;
-          if (done) return Promise.resolve({ value: undefined, done: true });
-          done = true;
-          return Promise.resolve({ value: new Uint8Array(bytes), done: false });
-        },
-        cancel: function () { done = true; return Promise.resolve(undefined); },
-        releaseLock: function () { stream.locked = false; }
-      };
+  var offset = 0;
+  var marked = false;
+  function markUsed() {
+    if (marked) return;
+    marked = true;
+    if (owner && owner[BODY]) owner[BODY].used = true;
+  }
+  var stream = new ReadableStream({
+    pull: function (controller) {
+      markUsed();
+      var end = Math.min(bytes.length, offset + 65536);
+      var chunk = bytes.slice(offset, end);
+      offset = end;
+      controller.enqueue(chunk);
+      if (offset >= bytes.length) controller.close();
     },
-    cancel: function () { done = true; return Promise.resolve(undefined); }
-  };
+    cancel: function () {
+      markUsed();
+      offset = bytes.length;
+    }
+  });
+  // A body consumed through text()/json() before body was read is already disturbed: its stream is done.
+  if (owner && owner[BODY] && owner[BODY].used) {
+    stream.cancel();
+  }
   return stream;
 }
 
@@ -400,14 +407,21 @@ function netExtractBody(body) {
 function netConsume(o, what, iname) {
   var b = o[BODY];
   if (!b) return Promise.reject(new TypeError('Illegal invocation'));
-  if (b.used) return Promise.reject(new TypeError("Failed to execute '" + what + "' on '" + iname + "': body stream already read"));
+  if (b.used || (b.stream && (b.stream.locked || b.stream[ST_R].disturbed))) {
+    return Promise.reject(new TypeError("Failed to execute '" + what + "' on '" + iname + "': body stream already read"));
+  }
   b.used = true;
   return Promise.resolve(b.bytes || new Uint8Array(0));
 }
 
 function netBodyMixin(iname) {
   return {
-    get body() { var b = this[BODY]; return b && b.bytes ? netStream(b.bytes, this) : null; },
+    get body() {
+      var b = this[BODY];
+      if (!b || !b.bytes) return null;
+      if (!b.stream) b.stream = netStream(b.bytes, this);
+      return b.stream;
+    },
     get bodyUsed() { var b = this[BODY]; return !!(b && b.used); },
     text: function () {
       var self = this;
@@ -489,7 +503,7 @@ var Request = iface('Request', null, function Request(input, init) {
   };
   if (!st.signal) st.signal = netNewSignal();
   defineProperty(this, REQ, { value: st });
-  defineProperty(this, BODY, { value: { bytes: bytes, used: false } });
+  defineProperty(this, BODY, { value: { bytes: bytes, used: false, stream: null } });
 });
 mix(Request.prototype, {
   get url() { return this[REQ].url; },
@@ -516,7 +530,7 @@ mix(Request.prototype, netBodyMixin('Request'));
 
 function netInitResponse(o, st, bytes) {
   defineProperty(o, RES, { value: st });
-  defineProperty(o, BODY, { value: { bytes: bytes, used: false } });
+  defineProperty(o, BODY, { value: { bytes: bytes, used: false, stream: null } });
   return o;
 }
 

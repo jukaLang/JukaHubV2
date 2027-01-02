@@ -202,18 +202,3 @@ func TestLunarxFlixWasmKeys(t *testing.T) {
 	}
 	_ = seed
 }
-
-func TestLunarxMetaContent(t *testing.T) {
-	html := `<html><head><title>Zombie - Episode 1 | Lunar</title>` +
-		`<meta name="description" content="Watch &amp; stream.">` +
-		`<meta property="og:image" content="https://lunarx.cz/api/og/anime?slug=1&amp;season=1"></head></html>`
-	if got := lunarxMetaContent(html, "description"); got != "Watch & stream." {
-		t.Fatalf("description = %q", got)
-	}
-	if got := lunarxMetaContent(html, "og:image"); !strings.Contains(got, "slug=1&season=1") {
-		t.Fatalf("og:image = %q", got)
-	}
-	if got := lunarxDocumentTitle(html); got != "Zombie - Episode 1 | Lunar" {
-		t.Fatalf("title = %q", got)
-	}
-}

@@ -893,8 +893,12 @@ answered `null`, so pages like that came out empty.
   to the card; `MutationObserver`; `IntersectionObserver`, which reports every
   element as visible — that is what makes lazy images load; `ResizeObserver`;
   custom elements with shadow DOM and slots; `history.pushState`; `URL`,
-  `TextEncoder`, `crypto.getRandomValues`; and a stand-in for `Intl`, which the
-  engine lacks, that formats numbers and dates the US-English way.
+  `TextEncoder`; `ReadableStream`, `WritableStream`, `TransformStream`,
+  `TextEncoderStream`, `TextDecoderStream`, `CompressionStream` and
+  `DecompressionStream` (the framework RSC and data-loader streams);
+  `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle` (digest,
+  HMAC, AES-CBC and AES-CTR); and a stand-in for `Intl`, which the engine
+  lacks, that formats numbers and dates the US-English way.
 * `<canvas>` 2D drawing: `getContext('2d')` returns a real software 2D context
   (paths, rects, arcs, solid colours and linear/radial gradients, strokes with
   caps and joins and line dashes through `setLineDash`/`lineDashOffset`,
@@ -1901,17 +1905,18 @@ handhelds, and no torrent or scraper source is wired in (see
 [Movies & TV](MOVIES_TV.md#streaming-from-the-browser)). The code is
 `player/brw_stream.go`.
 
-**Lunar episode pages** (`lunarx.cz/anime/…`) get a reader page of their own.
-The site's server HTML is only a Next.js "Loading Episode" shell, so the
-reader asks Lunar's API for the episode's title, poster, description and
-episode links and draws them with a play card. Playing the card, **Select →
-Play video on this page**, or a pasted episode link resolves the episode
-through Lunar's API to the third-party player it embeds (FlixCloud), and
-hands that player's HLS playlists to the video player. The playlists are
-decrypted and relayed through the local media relay, which also supplies the
-Referer the segment CDN requires; the sound is a second HLS playlist, played
-by the sound decoder as with YouTube's split streams. The code is
-`player/brw_lunarx.go` and `player/lunarx_flix.go`.
+**Lunar episode pages** (`lunarx.cz/anime/…`) are Next.js app-router pages.
+The script pass runs them as a browser does — the DOM prelude's Web Streams
+and Web Crypto implementations give the framework bundles the streaming RSC
+reader and hashing they need — so the real episode page, its navigation,
+episode list and player embed are drawn. The embedded FlixCloud player is a
+play card: playing it, **Select → Play video on this page**, or a pasted
+episode link resolves the episode through Lunar's API to the embed's HLS
+playlists and hands them to the video player. The playlists are decrypted and
+relayed through the local media relay, which also supplies the Referer the
+segment CDN requires; the sound is a second HLS playlist, played by the sound
+decoder as with YouTube's split streams. The code is `player/brw_lunarx.go`,
+`player/lunarx_flix.go` and `player/webdom/71_streams.js`.
 
 ## Forms
 

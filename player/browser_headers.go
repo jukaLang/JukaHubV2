@@ -133,14 +133,10 @@ func browserInstagramPage(page, target *url.URL) bool {
 }
 
 func browserLunarxPage(page, target *url.URL) bool {
-	lunarxHost := func(u *url.URL) bool {
-		if u == nil {
-			return false
-		}
-		host := strings.ToLower(u.Hostname())
-		return host == "lunarx.cz" || strings.HasSuffix(host, ".lunarx.cz")
+	isLunarx := func(u *url.URL) bool {
+		return u != nil && lunarxHost(u.Hostname())
 	}
-	return lunarxHost(page) || (page == nil && lunarxHost(target))
+	return isLunarx(page) || (page == nil && isLunarx(target))
 }
 
 func browserChromePageIdentity(h http.Header, page, target *url.URL) {

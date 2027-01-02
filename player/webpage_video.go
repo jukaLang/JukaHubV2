@@ -68,11 +68,12 @@ type webVideoPos struct {
 // webSourceRe pulls the src of the first <source> child of a raw element.
 var webSourceRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)<source[^>]*\bsrc\s*=\s*["']([^"']+)["']`) })
 
-// webVideoHosts are the embed hosts yt-dlp supports that pages use for
-// video, matched against the URL's host suffix (dot-boundary checked).
+// webVideoHosts are the embed hosts the player knows how to play (yt-dlp's
+// extractors and the FlixCloud resolver), matched against the URL's host
+// suffix (dot-boundary checked).
 var webVideoHosts = []string{
 	"youtube.com", "youtu.be", "youtube-nocookie.com", "vimeo.com",
-	"dailymotion.com", "dai.ly", "twitch.tv",
+	"dailymotion.com", "dai.ly", "twitch.tv", "flixcloud.cc",
 }
 
 // webVideoFileExts are media file extensions a raw src can end in, so an

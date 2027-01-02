@@ -28,14 +28,26 @@ package main
 // document.write-only pass (runWebPageScriptsLegacy in webscript.go).
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"hash/maphash"
+	"io"
 	"io/fs"
 	"math"
 	"net/url"
@@ -1571,6 +1583,10 @@ func (s *webJSSession) natives() *goja.Object {
 	set("atob", s.nAtob)
 	set("btoa", s.nBtoa)
 	set("randomBytes", s.nRandomBytes)
+	set("digest", s.nDigest)
+	set("hmac", s.nHMAC)
+	set("aes", s.nAES)
+	set("zlib", s.nZlib)
 	set("urlParse", s.nURLParse)
 	set("linkedSheets", s.nLinkedSheets)
 	set("canvasCreate", s.nCanvasCreate)
@@ -2274,6 +2290,151 @@ func (s *webJSSession) nRandomBytes(call goja.FunctionCall) goja.Value {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return s.rt.ToValue(s.rt.NewArrayBuffer(b))
+}
+
+// webJSHashCtor maps the Web Crypto hash names to Go hash constructors.
+func webJSHashCtor(name string) func() hash.Hash {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "SHA-1", "SHA1":
+		return sha1.New
+	case "SHA-256", "SHA256":
+		return sha256.New
+	case "SHA-384", "SHA384":
+		return sha512.New384
+	case "SHA-512", "SHA512":
+		return sha512.New
+	}
+	return nil
+}
+
+// nDigest is SubtleCrypto.digest: an ArrayBuffer of the hash, or null for an
+// algorithm this build does not carry.
+func (s *webJSSession) nDigest(call goja.FunctionCall) goja.Value {
+	ctor := webJSHashCtor(call.Argument(0).String())
+	if ctor == nil {
+		return goja.Null()
+	}
+	h := ctor()
+	_, _ = h.Write(webJSBytes(call.Argument(1)))
+	return s.rt.ToValue(s.rt.NewArrayBuffer(h.Sum(nil)))
+}
+
+// nHMAC is SubtleCrypto sign/verify with HMAC.
+func (s *webJSSession) nHMAC(call goja.FunctionCall) goja.Value {
+	ctor := webJSHashCtor(call.Argument(0).String())
+	if ctor == nil {
+		return goja.Null()
+	}
+	mac := hmac.New(ctor, webJSBytes(call.Argument(1)))
+	_, _ = mac.Write(webJSBytes(call.Argument(2)))
+	return s.rt.ToValue(s.rt.NewArrayBuffer(mac.Sum(nil)))
+}
+
+// nAES is SubtleCrypto encrypt/decrypt for AES-CBC (PKCS#7 padded) and
+// AES-CTR (128-bit counter). null means bad key, IV, mode or padding.
+func (s *webJSSession) nAES(call goja.FunctionCall) goja.Value {
+	op := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+	mode := strings.ToUpper(strings.TrimSpace(call.Argument(1).String()))
+	key := webJSBytes(call.Argument(2))
+	iv := webJSBytes(call.Argument(3))
+	data := webJSBytes(call.Argument(4))
+	block, err := aes.NewCipher(key)
+	if err != nil || len(iv) != aes.BlockSize {
+		return goja.Null()
+	}
+	var out []byte
+	switch mode {
+	case "AES-CBC":
+		if op == "encrypt" {
+			pad := aes.BlockSize - len(data)%aes.BlockSize
+			padded := make([]byte, len(data)+pad)
+			copy(padded, data)
+			for i := len(data); i < len(padded); i++ {
+				padded[i] = byte(pad)
+			}
+			out = make([]byte, len(padded))
+			cipher.NewCBCEncrypter(block, iv).CryptBlocks(out, padded)
+		} else if op == "decrypt" {
+			if len(data) == 0 || len(data)%aes.BlockSize != 0 {
+				return goja.Null()
+			}
+			out = make([]byte, len(data))
+			cipher.NewCBCDecrypter(block, iv).CryptBlocks(out, data)
+			pad := int(out[len(out)-1])
+			if pad <= 0 || pad > aes.BlockSize || pad > len(out) {
+				return goja.Null()
+			}
+			for _, b := range out[len(out)-pad:] {
+				if int(b) != pad {
+					return goja.Null()
+				}
+			}
+			out = out[:len(out)-pad]
+		} else {
+			return goja.Null()
+		}
+	case "AES-CTR":
+		if op != "encrypt" && op != "decrypt" {
+			return goja.Null()
+		}
+		out = make([]byte, len(data))
+		cipher.NewCTR(block, iv).XORKeyStream(out, data)
+	default:
+		return goja.Null()
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+}
+
+// nZlib is CompressionStream/DecompressionStream: deflate-raw, deflate (zlib) or
+// gzip bytes. null means the format is unknown or the stream is corrupt.
+func (s *webJSSession) nZlib(call goja.FunctionCall) goja.Value {
+	op := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+	format := strings.ToLower(strings.TrimSpace(call.Argument(1).String()))
+	data := webJSBytes(call.Argument(2))
+	var out []byte
+	var err error
+	switch op {
+	case "inflate":
+		var r io.ReadCloser
+		switch format {
+		case "deflate-raw":
+			r = flate.NewReader(bytes.NewReader(data))
+		case "deflate":
+			r, err = zlib.NewReader(bytes.NewReader(data))
+		case "gzip":
+			r, err = gzip.NewReader(bytes.NewReader(data))
+		default:
+			return goja.Null()
+		}
+		if err != nil || r == nil {
+			return goja.Null()
+		}
+		out, err = io.ReadAll(io.LimitReader(r, 64<<20))
+		_ = r.Close()
+	case "deflate":
+		var w io.WriteCloser
+		var buf bytes.Buffer
+		switch format {
+		case "deflate-raw":
+			w = flate.NewWriter(&buf, flate.DefaultCompression)
+		case "deflate":
+			w = zlib.NewWriter(&buf)
+		case "gzip":
+			w = gzip.NewWriter(&buf)
+		default:
+			return goja.Null()
+		}
+		if _, err = w.Write(data); err == nil {
+			err = w.Close()
+		}
+		out = buf.Bytes()
+	default:
+		return goja.Null()
+	}
+	if err != nil {
+		return goja.Null()
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
 }
 
 // nURLParse is the URL parser behind URL, <a href> and every resolved address.
