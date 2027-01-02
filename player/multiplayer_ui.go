@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -158,12 +159,12 @@ func multiplayerBuildRoom(m *multiplayerRoomModel) {
 	m.netLink = snap.JoinLink
 	switch snap.Mode {
 	case multiplayerModeNetplay:
-		m.padHint = "Each friend runs this game on their own handheld, pressing A on their own controller."
+		m.padHint = "Each friend runs this game on their own handheld, with their own controller."
 	case multiplayerModeLocal:
 		if m.hosting && !multiplayerPadsSupported() {
 			m.padHint = "This host cannot make virtual pads — use locally attached controllers, or switch to Netplay."
 		} else {
-			m.padHint = "Friends press A to take a seat; their controller drives that player on the host."
+			m.padHint = "Each friend turns on “Use my controller in the game” here; their pad drives that player on the host. Start the game after they have joined."
 		}
 	}
 }
@@ -363,6 +364,18 @@ func multiplayerRenderRoom(renderer *sdl.Renderer, config *Config, fonts tbxFont
 		nav.add("joingame", joinRect, row, false)
 		row++
 		y += rowH + 8
+	} else if m.snap.Mode == multiplayerModeLocal {
+		playRect := sdl.Rect{X: x, Y: y, W: leftW, H: rowH}
+		title, sub := "Use my controller in the game", "Your buttons and sticks play on the host's screen"
+		if multiplayerCapturing() {
+			title, sub = "Your controller is playing", "Press Select + Start together to stop"
+		}
+		tbxDrawRow(renderer, config, fonts, scr(playRect), tbxRowSpec{
+			icon: "gamepad", title: title, subtitle: sub, tone: tbxToneAccent,
+		}, nav.focused("play"))
+		nav.add("play", playRect, row, false)
+		row++
+		y += rowH + 8
 	}
 
 	inviteRect := sdl.Rect{X: x, Y: y, W: leftW, H: rowH}
@@ -514,7 +527,7 @@ func multiplayerSceneHints() []FooterHint {
 			label = "Online off"
 		}
 		hints = append(hints, FooterHint{Button: "Y", Label: label})
-	case m.inRoom && (id == "start" || id == "joingame"):
+	case m.inRoom && (id == "start" || id == "joingame" || id == "play"):
 		hints = append(hints, FooterHint{Button: "A", Label: "Play"})
 	case m.inRoom && id == "invite":
 		hints = append(hints, FooterHint{Button: "A", Label: "Invite"})
@@ -547,6 +560,13 @@ func multiplayerActivate(config *Config, id string) {
 		PlayActivateSound()
 		if link := multiplayerScreen.model.netLink; link != "" {
 			netplayJoinFromChat(link, config)
+		}
+	case "play":
+		PlayActivateSound()
+		if multiplayerCapturing() {
+			multiplayerCaptureStop()
+		} else {
+			multiplayerCaptureStart()
 		}
 	case "invite", "qr":
 		PlayActivateSound()
@@ -660,7 +680,7 @@ func multiplayerJoinFlow(text string) {
 				return
 			}
 			PlaySuccessSound()
-			ShowToast("You are in — press A on your controller to play", ToastKindSuccess)
+			ShowToast("You are in the room", ToastKindSuccess)
 		})
 	}()
 }
@@ -802,41 +822,67 @@ func multiplayerOpenLeaveSheet(config *Config) {
 	})
 }
 
-// multiplayerTick keeps the room's snapshot fresh and streams this device's
-// own controller to the host while a local-multiplayer game is running.
+// multiplayerCapture is a guest's "use my controller in the game": while it is
+// on, every button goes to the host's virtual pad and none to JukaHub's menus.
+var multiplayerCapture struct {
+	on      atomic.Bool
+	sending atomic.Bool
+}
+
+func multiplayerCapturing() bool { return multiplayerCapture.on.Load() }
+
+func multiplayerCaptureStart() {
+	if gameController == nil {
+		ShowToast("No controller found on this device", ToastKindWarning)
+		return
+	}
+	multiplayerCapture.on.Store(true)
+	ShowToast("Your controller now plays on the host — press Select + Start together to stop", ToastKindInfo)
+}
+
+func multiplayerCaptureStop() { multiplayerCapture.on.Store(false) }
+
+// multiplayerTick streams a guest's controller to the host while capture is on.
+// (The room itself is polled by multiplayerKeepAlive.)
 func multiplayerTick() {
+	if !multiplayerCapturing() {
+		return
+	}
 	multiplayerSession.mu.Lock()
 	client := multiplayerSession.client
 	hosting := multiplayerSession.hosting
 	mode := multiplayerSession.snap.Mode
 	multiplayerSession.mu.Unlock()
-	if client == nil {
+	if client == nil || hosting || mode != multiplayerModeLocal || gameController == nil {
+		multiplayerCaptureStop()
 		return
 	}
-	now := time.Now()
-	multiplayerSession.mu.Lock()
-	due := now.Sub(multiplayerSession.lastPoll) >= 750*time.Millisecond
-	padDue := now.Sub(multiplayerSession.lastPad) >= 33*time.Millisecond
-	if due {
-		multiplayerSession.lastPoll = now
+	if frameRateCtrl != nil {
+		frameRateCtrl.NotifyInput() // keep sampling at full rate
 	}
-	if padDue {
-		multiplayerSession.lastPad = now
+	pad := sdlPadState(gameController)
+	stop := pad.Buttons&(1<<uint(sdl.CONTROLLER_BUTTON_BACK)) != 0 &&
+		pad.Buttons&(1<<uint(sdl.CONTROLLER_BUTTON_START)) != 0
+	if stop {
+		multiplayerCaptureStop()
+		pad = multiplayerPadState{} // leave nothing held on the host
+		ShowToast("Your controller is back in JukaHub", ToastKindInfo)
+	} else {
+		multiplayerSession.mu.Lock()
+		due := time.Since(multiplayerSession.lastPad) >= 33*time.Millisecond
+		if due {
+			multiplayerSession.lastPad = time.Now()
+		}
+		multiplayerSession.mu.Unlock()
+		// One send at a time, so a slow link cannot deliver them out of order.
+		if !due || !multiplayerCapture.sending.CompareAndSwap(false, true) {
+			return
+		}
 	}
-	multiplayerSession.mu.Unlock()
-	if due {
-		go func() {
-			snap, err := client.Poll()
-			tbxPost(func() {
-				if err == nil && snap.Code != "" {
-					multiplayerSession.mu.Lock()
-					multiplayerSession.snap = snap
-					multiplayerSession.mu.Unlock()
-				}
-			})
-		}()
-	}
-	if padDue && !hosting && mode == multiplayerModeLocal && gameScreenSuspended() && gameController != nil {
-		go func() { _ = client.SendPad(sdlPadState(gameController)) }()
-	}
+	go func() {
+		_ = client.SendPad(pad)
+		if !stop {
+			multiplayerCapture.sending.Store(false)
+		}
+	}()
 }
