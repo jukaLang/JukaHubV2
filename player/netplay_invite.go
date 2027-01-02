@@ -346,13 +346,18 @@ func netplayJoinInvite(raw string) (netplayPlan, error) {
 const netplayInviteChatLine = "Join game in JukaHub: "
 
 // netplayChatMessageText is what the host posts to community Chat: the game,
-// then the invite link (netplayInviteLink).
+// then the invite link (netplayInviteLink). A RetroArch room can be joined as a
+// player or watched as an observer; a PSP room is players only.
 func netplayChatMessageText(plan netplayPlan) string {
 	title := gameDisplayTitle(filepath.Base(plan.Session.Game.Path))
 	if strings.TrimSpace(title) == "" {
 		title = "a game"
 	}
-	return "Netplay: " + title + "\n" + netplayInviteChatLine + netplayInviteLink(plan)
+	how := "Join as a player or join as an observer in JukaHub:"
+	if plan.Session.Engine == netplayEnginePSP {
+		how = "Join as a player in JukaHub:"
+	}
+	return "Netplay: " + title + "\n" + how + "\n" + netplayInviteChatLine + netplayInviteLink(plan)
 }
 
 // chatNetplayInviteFromMessage finds the room a chat message carries: the
@@ -370,16 +375,33 @@ func chatNetplayInviteFromMessage(text string) (string, bool) {
 	return "", false
 }
 
+// netplayInviteSupportsObserver reports whether a join link's room can be
+// watched as an observer: RetroArch netplay has spectator mode, while PSP
+// Ad-Hoc rooms are players only.
+func netplayInviteSupportsObserver(raw string) bool {
+	room, err := parseNetplayInvite(raw)
+	return err == nil && room.Engine != netplayEnginePSP
+}
+
 // netplayTunnelJoinRoom joins a join link's room over its tunnel: a PSP game
 // starts in JukaHub's PPSSPP with its two fixed bridges (pspNetJoinInvite), a
 // RetroArch game through one bridge to the host's netplay port, then
 // netplayLaunch as a normal join would. Main thread.
 func netplayTunnelJoinRoom(room netplayRoom, config *Config) (netplayPlan, error) {
+	return netplayTunnelJoinRoomRole(room, config, false)
+}
+
+// netplayTunnelJoinRoomRole is netplayTunnelJoinRoom with the choice of
+// joining as a player or watching as an observer (RetroArch only).
+func netplayTunnelJoinRoomRole(room netplayRoom, config *Config, observer bool) (netplayPlan, error) {
 	game, ok := netplayMatchGame(room, netplayLibraryIndex())
 	if !ok {
 		return netplayPlan{}, fmt.Errorf("%s is not in your library", room.Title)
 	}
 	if room.Engine == netplayEnginePSP {
+		if observer {
+			return netplayPlan{}, errors.New("PSP games don't support observers — join as a player instead")
+		}
 		if !netplayIsPSP(game.System) {
 			return netplayPlan{}, fmt.Errorf("the invite is for a PSP game, but your copy of %s is for %s", filepath.Base(game.Path), game.System)
 		}
@@ -407,6 +429,7 @@ func netplayTunnelJoinRoom(room netplayRoom, config *Config) (netplayPlan, error
 	plan.Session.Port = port
 	plan.Session.Tunnel, plan.Session.TunnelToken = room.Tunnel, room.Token
 	plan.Session.Engine = netplayEngineRA
+	plan.Session.Spectate = observer
 	if err := netplayLaunch(plan, config); err != nil {
 		netTunnelJoinClose()
 		return netplayPlan{}, err
@@ -426,13 +449,27 @@ func netplayTunnelJoinRoom(room netplayRoom, config *Config) (netplayPlan, error
 // a room that cannot be joined says why in a toast: the guest may not have the
 // game, or its core. Main thread, as the panel's own Join is.
 func netplayJoinFromChat(raw string, config *Config) {
+	netplayJoinFromChatRole(raw, config, false)
+}
+
+// netplayJoinFromChatRole joins a room shared in chat as a player or watches
+// it as an observer. A PSP room has no spectator mode and says so in a toast.
+func netplayJoinFromChatRole(raw string, config *Config, observer bool) {
+	if observer && !netplayInviteSupportsObserver(raw) {
+		ShowToast("PSP games don't support observers — join as a player instead", ToastKindWarning)
+		return
+	}
+	verb := "Joining "
+	if observer {
+		verb = "Watching "
+	}
 	if room, err := parseNetplayInvite(raw); err == nil && room.Tunnel != "" {
-		plan, err := netplayTunnelJoinRoom(room, config)
+		plan, err := netplayTunnelJoinRoomRole(room, config, observer)
 		if err != nil {
 			ShowToast("Cannot join: "+netplayInviteErrorText(err), ToastKindWarning)
 			return
 		}
-		ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
+		ShowToast(verb+plan.Session.Game.Label()+observerSuffix(observer), ToastKindInfo)
 		return
 	}
 	plan, err := netplayJoinInvite(raw)
@@ -440,11 +477,20 @@ func netplayJoinFromChat(raw string, config *Config) {
 		ShowToast("Cannot join: "+netplayInviteErrorText(err), ToastKindWarning)
 		return
 	}
+	plan.Session.Spectate = observer
 	if err := netplayLaunch(plan, config); err != nil {
 		ShowToast("Cannot join "+plan.Session.Game.Label()+": "+err.Error(), ToastKindError)
 		return
 	}
-	ShowToast("Joining "+plan.Session.Game.Label(), ToastKindInfo)
+	ShowToast(verb+plan.Session.Game.Label()+observerSuffix(observer), ToastKindInfo)
+}
+
+// observerSuffix finishes the toast for an observer join ("" for a player).
+func observerSuffix(observer bool) string {
+	if observer {
+		return " as an observer"
+	}
+	return ""
 }
 
 // netplayInviteIsLink reports whether raw is a JukaHub netplay invite, for the

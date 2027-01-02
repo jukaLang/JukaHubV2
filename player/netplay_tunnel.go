@@ -521,7 +521,7 @@ func netTunnelHostAnnounce(plan netplayPlan) {
 					return
 				}
 				postChatMessageFiles(chatDisplayName(), text, nil, true)
-				ShowToast("Join link posted in Chat via "+shown+" — a friend presses Join game on it", ToastKindSuccess)
+				ShowToast("Join link posted in Discord chat via "+shown+" — friends can join as a player or observer", ToastKindSuccess)
 			})
 			return
 		}
