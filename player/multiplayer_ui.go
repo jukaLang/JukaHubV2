@@ -623,7 +623,7 @@ func multiplayerOpenHostSheet(config *Config) {
 		title:    "Host a Multiplayer room",
 		subtitle: multiplayerScreen.pick.Label(),
 		icon:     "users",
-		body:     "On the internet opens a temporary HTTPS tunnel so friends anywhere can paste the room invite into JukaHub.",
+		body:     "On the internet opens a temporary HTTPS tunnel so friends anywhere can paste the room invite into JukaHub. The invite is posted to JukaHub Chat, which mirrors to Discord, so anyone who reads it can join.",
 		buttons:  buttons,
 		focus:    len(buttons) - 1,
 	})

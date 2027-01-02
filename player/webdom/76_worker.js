@@ -89,8 +89,8 @@ function workerRunScript(workerObj, st, source, url) {
   }
   try {
     fn.call(selfObj, selfObj, post, add, remove, dispatch, close, location, nav, envConsole,
-      global.setTimeout, global.clearTimeout, global.setInterval, global.clearInterval, queueMicrotask,
-      global.fetch, URL, URLSearchParams, Blob, File, FileReader, TextEncoder, TextDecoder,
+      selfObj.setTimeout, global.clearTimeout, selfObj.setInterval, global.clearInterval, queueMicrotask,
+      selfObj.fetch, URL, URLSearchParams, Blob, File, FileReader, TextEncoder, TextDecoder,
       envCrypto, envPerformance, undefined, undefined, undefined, undefined);
   } catch (e) {
     workerFireError(workerObj, st, e);
@@ -100,6 +100,26 @@ function workerRunScript(workerObj, st, source, url) {
 function workerClose(workerObj, st) {
   st.terminated = true;
   st.pending = [];
+  // The worker's timers are the page's timers, so they are cleared by hand.
+  var ids = st.timers;
+  st.timers = [];
+  for (var i = 0; i < ids.length; i++) global.clearTimeout(ids[i]);
+}
+
+// workerTimer starts a timer owned by the worker; a stopped worker starts none.
+function workerTimer(st, start, args) {
+  if (st.terminated) return 0;
+  var id = start.apply(global, args);
+  st.timers.push(id);
+  return id;
+}
+
+// workerFetch resolves a relative address against the worker script, not the page.
+function workerFetch(st, input, init) {
+  if (typeof input === 'string' && /^https?:/i.test(st.url)) {
+    try { input = new URL(input, st.url).href; } catch (e) { /* fetch reports it */ }
+  }
+  return global.fetch(input, init);
 }
 
 function workerNewSelf(workerObj, st) {
@@ -112,12 +132,12 @@ function workerNewSelf(workerObj, st) {
   selfObj.addEventListener = function (type, cb, options) { EventTarget.prototype.addEventListener.call(selfObj, type, cb, options); };
   selfObj.removeEventListener = function (type, cb, options) { EventTarget.prototype.removeEventListener.call(selfObj, type, cb, options); };
   selfObj.dispatchEvent = function (ev) { return EventTarget.prototype.dispatchEvent.call(selfObj, ev); };
-  selfObj.setTimeout = function () { return global.setTimeout.apply(global, arguments); };
+  selfObj.setTimeout = function () { return workerTimer(st, global.setTimeout, arguments); };
   selfObj.clearTimeout = function (id) { return global.clearTimeout(id); };
-  selfObj.setInterval = function () { return global.setInterval.apply(global, arguments); };
+  selfObj.setInterval = function () { return workerTimer(st, global.setInterval, arguments); };
   selfObj.clearInterval = function (id) { return global.clearInterval(id); };
   selfObj.queueMicrotask = queueMicrotask;
-  selfObj.fetch = global.fetch;
+  selfObj.fetch = function (input, init) { return workerFetch(st, input, init); };
   selfObj.console = envConsole;
   selfObj.navigator = {
     userAgent: envNavigator.userAgent, language: envNavigator.language, languages: envNavigator.languages,
@@ -131,7 +151,7 @@ var Worker = iface('Worker', EventTarget, function Worker(scriptURL, options) {
   if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
   var target = resolveURL(mainDoc, str(scriptURL));
   if (!target) throw new SyntaxError("Failed to construct 'Worker': Failed to parse URL from " + str(scriptURL));
-  var st = { url: target, terminated: false, ready: false, pending: [], selfObj: null };
+  var st = { url: target, terminated: false, ready: false, pending: [], timers: [], selfObj: null };
   defineProperty(this, WK, { value: st });
   st.selfObj = workerNewSelf(this, st);
   var workerObj = this;
