@@ -693,7 +693,14 @@ func spotifySceneHints() []FooterHint {
 	case p.kind == spotifyPageSearch:
 		hints = append(hints, FooterHint{Button: "A", Label: "Select"}, FooterHint{Button: "Y", Label: "Search"})
 	default:
-		hints = append(hints, FooterHint{Button: "A", Label: "Play"}, FooterHint{Button: "Y", Label: "Reload"})
+		label := "Select"
+		switch {
+		case strings.HasPrefix(spotifyUI.nav.focus, "track:"):
+			label = "Play"
+		case spotifyUI.nav.focus == "open":
+			label = "Open"
+		}
+		hints = append(hints, FooterHint{Button: "A", Label: label}, FooterHint{Button: "Y", Label: "Reload"})
 	}
 	return append(hints, FooterHint{Button: "B", Label: "Back"})
 }
