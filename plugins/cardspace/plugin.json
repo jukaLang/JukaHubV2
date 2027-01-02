@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "name": "cardspace",
+  "title": "Card space",
+  "version": "1.0.0",
+  "description": "Show the card's free and total space, from df.",
+  "author": "JukaHub",
+  "entry": "cardspace.sh",
+  "icon": "disk",
+  "enabled": true,
+  "permissions": ["programs"],
+  "actions": [
+    {"id": "free", "label": "Free space"},
+    {"id": "usage", "label": "Total and used"}
+  ],
+  "onEnable": "free",
+  "quick": ["free"]
+}
