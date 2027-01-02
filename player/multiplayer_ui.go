@@ -280,6 +280,15 @@ func multiplayerRenderLobby(renderer *sdl.Renderer, config *Config, fonts tbxFon
 	}, nav.focused("mode"))
 	nav.add("mode", modeRect, row, false)
 	row++
+	y += rowH + 10
+
+	localRect := sdl.Rect{X: x, Y: y, W: w, H: rowH}
+	tbxDrawRow(renderer, config, fonts, scr(localRect), tbxRowSpec{
+		icon: "gamepad", title: "Play on this device",
+		subtitle: "Join two to four controllers to this handheld — works for every game",
+	}, nav.focused("localplay"))
+	nav.add("localplay", localRect, row, false)
+	row++
 	y += rowH + 18
 
 	tbxDrawSection(renderer, config, "How it works", "info", x, top+y, w)
@@ -495,6 +504,8 @@ func multiplayerSceneHints() []FooterHint {
 		hints = append(hints, FooterHint{Button: "A", Label: "Host"})
 	case !m.inRoom && id == "join":
 		hints = append(hints, FooterHint{Button: "A", Label: "Join"})
+	case !m.inRoom && id == "localplay":
+		hints = append(hints, FooterHint{Button: "A", Label: "Open"})
 	case !m.inRoom && (id == "pick" || id == "mode"):
 		hints = append(hints, FooterHint{Button: "A", Label: "Choose"})
 	case m.inRoom && m.hosting && (id == "qr" || id == "invite"):
@@ -526,6 +537,9 @@ func multiplayerActivate(config *Config, id string) {
 	case "pick", "mode":
 		PlayActivateSound()
 		multiplayerOpenGameSheet(config)
+	case "localplay":
+		PlayActivateSound()
+		hotseatOpen(config)
 	case "start":
 		PlayActivateSound()
 		multiplayerStartGame(config)

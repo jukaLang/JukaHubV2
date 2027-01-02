@@ -4195,6 +4195,9 @@ static void jaAddFix(JitAsm *a, size_t pos, uint32_t target, int kind) {
     a->nfix++;
 }
 
+/* The binop kinds jitEmitInsn passes to the backend's jaBinOp32: shared
+ * by the x86-64 and aarch64 backends. */
+enum { JOP_ADD = 1, JOP_SUB, JOP_RSUB, JOP_MUL, JOP_AND, JOP_OR, JOP_XOR, JOP_SHL, JOP_SHR, JOP_USHR };
 #if defined(__x86_64__) || defined(_M_X64)
 /* ── x86-64 backend ──────────────────────────────────────────────────── */
 enum { XRAX = 0, XRCX = 1, XRDX = 2, XRBX = 3, XRSP = 4, XRBP = 5, XRSI = 6, XRDI = 7,
@@ -4399,7 +4402,6 @@ static void jaIfZ(JitAsm *a, int op, uint32_t ra, uint32_t target) {
     }
     x64JccPc(a, cc, target);
 }
-enum { JOP_ADD = 1, JOP_SUB, JOP_RSUB, JOP_MUL, JOP_AND, JOP_OR, JOP_XOR, JOP_SHL, JOP_SHR, JOP_USHR };
 static void jaBinOp32(JitAsm *a, int kind, uint32_t dst, uint32_t s1, uint32_t s2, int useImm, int32_t imm) {
     x64LoadCell32(a, XRAX, s1);
     if (kind == JOP_RSUB) {
