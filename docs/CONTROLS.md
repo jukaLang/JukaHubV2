@@ -1873,8 +1873,10 @@ mode. The paperclip is selectable: **Left** on the composer steps onto it,
 **A** there opens the picker, and **Right** or **B** goes back to the text
 field. Files' bar says which tab the files are for; its bar says which tab the files are for. **A** on a file attaches it and
 brings the chat back; mark several with **X** first to attach them together.
-Folders open as usual and **Left** climbs one, while **B** calls the pick off
-and goes straight back to the chat. **Send to chat** in Files' **Y** sheet
+The picker opens on the Locations list with the common folders first
+(Downloads, Pictures, Documents and the rest), so it starts fresh instead of
+reopening the last folder. Folders open as usual and **Left** climbs one, while
+**B** calls the pick off and goes straight back to the chat. **Send to chat** in Files' **Y** sheet
 attaches the marked rows from any visit to Files (to the community tab, unless
 Chat is picking for another one), and on a PC a file dropped on the window
 while the chat is open is attached too.
