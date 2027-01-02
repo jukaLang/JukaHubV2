@@ -36,12 +36,13 @@ type mcScreenState struct {
 	visit tbxVisit
 	nav   tbxNav
 
-	gen        int
-	scanned    bool
-	portScanAt time.Time
-	portScanOn int // the visit whose port scan is in flight, 0 for none
-	lastFrame  time.Time
-	ports      [mcPortCount]mcPortState
+	gen         int
+	scanned     bool
+	portScanAt  time.Time
+	portScanOn  int // the visit whose port scan is in flight, 0 for none
+	portScanSeq int // bumped to discard a scan that started before the card changed
+	lastFrame   time.Time
+	ports       [mcPortCount]mcPortState
 	// pmLauncher is PortMaster's launcher as of the last scan ("" when it
 	// is not installed); pmWasInstalling notices its install finishing.
 	pmLauncher      string
@@ -129,14 +130,42 @@ func mcOnScreen(config *Config) bool {
 
 // ── Work ────────────────────────────────────────────────────────────────
 
+// mcApplyPortScan stores a completed port scan on the screen.
+func mcApplyPortScan(ports [mcPortCount]mcPortState, launcher string) {
+	mcScreen.ports, mcScreen.pmLauncher, mcScreen.scanned = ports, launcher, true
+	mcScreen.portScanAt = time.Now()
+	mcScreen.copyRows = mcBuildCopyRows(mcScreen.pcs, ports[mcPortJava].Starts)
+}
+
+// mcInvalidatePortScan makes any scan still in flight stale and lets the next
+// frame read the card again at once. An install or copy that just finished
+// calls it, so a scan that began before the files landed cannot overwrite the
+// new state with "not installed" and leave the row offering a download.
+func mcInvalidatePortScan() {
+	mcScreen.portScanSeq++
+	mcScreen.portScanOn = 0
+	mcScreen.portScanAt = time.Time{}
+}
+
+// mcPortScanNow reads the card on the calling (UI) thread. The screen's cached
+// state can lag a port PortMaster installed or an install that just settled,
+// so a press on a port row checks the card before it can start another
+// download. The read is a few directories, and it also cancels any stale scan
+// already running in the background.
+func mcPortScanNow() {
+	mcInvalidatePortScan()
+	launcher := portMasterLauncher(portMasterSDRoot)
+	mcApplyPortScan(mcScanPorts(portMasterSDRoot, launcher), launcher)
+}
+
 // mcScreenEnter runs once per visit: everything is read again.
 func mcScreenEnter() {
 	mcScreen.gen++
 	mcScreen.nav.scroll = 0
 	mcScreen.nav.focus = ""
 	mcScreen.scanned = false
-	mcScreen.portScanOn, mcScreen.pcsLoading = 0, 0
-	mcScreen.portScanAt = time.Time{}
+	mcScreen.pcsLoading = 0
+	mcInvalidatePortScan()
 	mcScreen.pcs, mcScreen.copyRows = nil, nil
 	gen := mcScreen.gen
 	if !mcHandheld() {
@@ -178,19 +207,19 @@ func mcScanPortsAsync() {
 		return
 	}
 	gen := mcScreen.gen
+	mcScreen.portScanSeq++
+	seq := mcScreen.portScanSeq
 	mcScreen.portScanOn = gen
 	mcScreen.portScanAt = time.Now()
 	started := runSceneTask(func(ctx context.Context) {
 		launcher := portMasterLauncher(portMasterSDRoot)
 		ports := mcScanPorts(portMasterSDRoot, launcher)
 		tbxPost(func() {
-			if gen != mcScreen.gen {
+			if gen != mcScreen.gen || seq != mcScreen.portScanSeq {
 				return
 			}
 			mcScreen.portScanOn = 0
-			mcScreen.ports, mcScreen.pmLauncher, mcScreen.scanned = ports, launcher, true
-			mcScreen.portScanAt = time.Now()
-			mcScreen.copyRows = mcBuildCopyRows(mcScreen.pcs, ports[mcPortJava].Starts)
+			mcApplyPortScan(ports, launcher)
 		})
 	})
 	if !started {
@@ -603,6 +632,7 @@ func mcScreenAction(config *Config, act tbxAction) bool {
 	case tbxActX:
 		if mcHandheld() {
 			PlayToggleSound()
+			mcInvalidatePortScan()
 			mcScanPortsAsync()
 			mcRefreshPCs()
 			ShowToast("Looking again", ToastKindInfo)
@@ -760,12 +790,19 @@ func mcOpenWeb(link string) {
 
 // mcActivatePort does what a port row's pill says.
 func mcActivatePort(config *Config, kind mcPortKind) {
+	if !mcScreen.scanned {
+		return
+	}
+	busyKind, busy := mcPortInstallBusy()
+	if !(busy && busyKind == kind) {
+		// The row's state is a snapshot. Read the card again before acting so
+		// an installed copy always plays (or shows its files sheet) instead of
+		// starting another download.
+		mcPortScanNow()
+	}
 	st := mcScreen.ports[kind]
 	spec := mcPortSpecs[kind]
-	busyKind, busy := mcPortInstallBusy()
 	switch {
-	case !mcScreen.scanned:
-		return
 	case busy && busyKind == kind:
 		ShowToast(spec.title+" is downloading — the status strip shows how far", ToastKindInfo)
 	case st.Installed && kind == mcPortJava && (st.DataDir == "" || len(st.Versions) == 0):
@@ -798,6 +835,13 @@ func mcActivatePort(config *Config, kind mcPortKind) {
 // mcInstallPort installs PortMaster first if needed, then the port. UI thread.
 func mcInstallPort(kind mcPortKind) {
 	spec := mcPortSpecs[kind]
+	mcPortScanNow()
+	if st := mcScreen.ports[kind]; st.Installed {
+		if appConfig != nil {
+			mcActivatePort(appConfig, kind)
+		}
+		return
+	}
 	if mcScreen.pmLauncher == "" && portMasterLauncher(portMasterSDRoot) == "" {
 		if err := startPortMasterInstall(); err != nil {
 			ShowToast(err.Error(), ToastKindWarning)
@@ -806,7 +850,7 @@ func mcInstallPort(kind mcPortKind) {
 		ShowToast(hintSentence("Installing PortMaster — then press %s on ", "A", "Install")+spec.title+" again", ToastKindInfo)
 		return
 	}
-	err := mcStartPortInstall(kind, func() { mcScreen.portScanAt = time.Time{} })
+	err := mcStartPortInstall(kind, mcInvalidatePortScan)
 	if err != nil {
 		PlayErrorSound()
 		ShowToast(firstLine(err.Error()), ToastKindWarning)
@@ -853,7 +897,7 @@ func mcActivateCopy(config *Config, r mcCopyRow) {
 		body:     body.String(),
 		buttons: []tbxSheetButton{{label: "Cancel"}, {label: "Copy", primary: true, run: func() {
 			err := mcStartCopy(peerID, peerName, version, gameDir, func(missing int, err error) {
-				mcScreen.portScanAt = time.Time{}
+				mcInvalidatePortScan()
 				switch {
 				case errors.Is(err, context.Canceled):
 					ShowToast("Copy of "+version+" stopped — press Copy again to finish it", ToastKindInfo)
