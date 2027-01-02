@@ -264,6 +264,10 @@ func (v *Variables) UnmarshalJSON(data []byte) error {
 		"reducedMotion":      true,
 		"lowPower":           true,
 		"powerMode":          true,
+		"transition":         true,
+		"focusMotion":        true,
+		"idleMotion":         true,
+		"listScroll":         true,
 		"ledSync":            true,
 		"custom":             true,
 

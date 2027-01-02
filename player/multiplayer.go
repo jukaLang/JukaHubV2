@@ -9,7 +9,7 @@ package main
 //     PSP Ad-Hoc). Everyone runs the game on their own handheld with their own
 //     controller; the room carries the netplay join link.
 //   - "local": no link-play protocol for this emulator. One handheld runs the
-//     game, and each friend presses A on their own controller to take a P1–P4
+//     game, and each friend who joins takes a P2–P4
 //     seat. Their buttons and sticks are sent to the host, which creates a
 //     virtual gamepad for each remote seat so the emulator sees local pads.
 //
@@ -250,6 +250,14 @@ func (r *multiplayerRoom) Authorize(code, member string) error {
 		return errMultiplayerUnknownMember
 	}
 	return nil
+}
+
+// IsHost reports whether member is the seat that opened the room.
+func (r *multiplayerRoom) IsHost(member string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.seats[member]
+	return ok && s.Host
 }
 
 func (r *multiplayerRoom) Heartbeat(member string) error {
@@ -499,7 +507,7 @@ func (s *multiplayerServer) handleLanding(w http.ResponseWriter, r *http.Request
 			html.EscapeString(snap.HostName) + "</b>.</p>")
 		body.WriteString("<p class=\"code\">" + html.EscapeString(snap.Code) + "</p>")
 		body.WriteString("<p>On a JukaHub handheld, open <b>Tools → Multiplayer room</b> and paste " +
-			"the invite, or press <b>Join room</b> on the Chat message. Press <b>A on your own controller</b> to take a seat.</p>")
+			"the invite, or press <b>Join room</b> on the Chat message. Joining takes a seat.</p>")
 		if snap.HostAddr != "" {
 			body.WriteString("<p>Invite: " + html.EscapeString(snap.HostAddr+" "+snap.Code) + "</p>")
 		}
@@ -602,6 +610,10 @@ func (s *multiplayerServer) handleLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.room.Authorize(body.Code, body.Member); err != nil {
 		multiplayerError(w, err)
+		return
+	}
+	if !s.room.IsHost(body.Member) {
+		http.Error(w, "only the host sets the join link", http.StatusForbidden)
 		return
 	}
 	s.room.SetJoinLink(body.Link)
@@ -811,18 +823,17 @@ func (c *multiplayerClient) Leave() {
 var multiplayerSession struct {
 	mu sync.Mutex
 
-	server   *multiplayerServer
-	client   *multiplayerClient
-	room     *multiplayerRoom
-	game     libraryGame
-	snap     multiplayerSnapshot
-	has      bool
-	hosting  bool
-	invite   string
-	busy     bool
-	err      string
-	lastPoll time.Time
-	lastPad  time.Time
+	server  *multiplayerServer
+	client  *multiplayerClient
+	room    *multiplayerRoom
+	game    libraryGame
+	snap    multiplayerSnapshot
+	has     bool
+	hosting bool
+	invite  string
+	busy    bool
+	err     string
+	lastPad time.Time
 }
 
 // multiplayerHost opens a room for game, on the LAN and optionally online.
@@ -851,6 +862,7 @@ func multiplayerHost(game libraryGame, online bool) error {
 	multiplayerSession.invite = srv.Invite()
 	multiplayerSession.err = ""
 	multiplayerSession.mu.Unlock()
+	go multiplayerKeepAlive(client, true)
 	if online {
 		multiplayerOnlineStart(srv)
 	}
@@ -900,10 +912,75 @@ func multiplayerJoin(invite string) error {
 	multiplayerSession.invite = base + " " + code
 	multiplayerSession.err = ""
 	multiplayerSession.mu.Unlock()
+	go multiplayerKeepAlive(client, false)
 	return nil
 }
 
+// multiplayerKeepAlive polls the room until this device leaves it. It has its
+// own goroutine because the main loop does not run while a game owns the
+// screen, and a seat that stops polling is dropped after 20 seconds: the
+// host's controllers (and a guest's seat) would vanish mid-game.
+func multiplayerKeepAlive(client *multiplayerClient, hosting bool) {
+	tick := time.NewTicker(750 * time.Millisecond)
+	defer tick.Stop()
+	failures := 0
+	for {
+		select {
+		case <-client.ctx.Done():
+			return
+		case <-tick.C:
+		}
+		snap, err := client.Poll()
+		multiplayerSession.mu.Lock()
+		current := multiplayerSession.client == client
+		if current && err == nil && snap.Code != "" {
+			multiplayerSession.snap = snap
+		}
+		multiplayerSession.mu.Unlock()
+		if !current {
+			return
+		}
+		if err == nil {
+			failures = 0
+			if hosting && snap.JoinLink != "" {
+				multiplayerDropClosedLink()
+			}
+			continue
+		}
+		failures++
+		// A guest whose seat is gone, or whose host stopped answering for a
+		// quarter of a minute or more, is out of the room.
+		if !hosting && (failures >= 20 || strings.Contains(err.Error(), errMultiplayerUnknownMember.Error())) {
+			tbxPost(func() {
+				multiplayerSession.mu.Lock()
+				still := multiplayerSession.client == client
+				multiplayerSession.mu.Unlock()
+				if still {
+					multiplayerLeave()
+					ShowToast("The multiplayer room closed", ToastKindWarning)
+				}
+			})
+			return
+		}
+	}
+}
+
+// multiplayerDropClosedLink removes the Netplay link once its tunnel has
+// closed, so guests are not offered a game that has ended.
+func multiplayerDropClosedLink() {
+	if on, busy, _, _, _, _ := netTunnelHostSnapshot(); on || busy {
+		return
+	}
+	multiplayerSession.mu.Lock()
+	room := multiplayerSession.room
+	multiplayerSession.mu.Unlock()
+	if room != nil {
+		room.SetJoinLink("")
+	}
+}
+
 func multiplayerLeave() {
+	multiplayerCaptureStop()
 	multiplayerOnlineStop()
 	multiplayerPadsStop()
 	multiplayerSession.mu.Lock()

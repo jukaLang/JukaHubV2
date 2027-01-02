@@ -753,8 +753,9 @@ func voiceOrbMenuTick(config *Config) {
 	if !voiceOrb.menuDown {
 		return
 	}
-	if alarmFiringActive() || gameScreenSuspended() {
-		// The alarm or a game takes the pad, and with it Menu's release.
+	if alarmFiringActive() || gameScreenSuspended() || updateScreenShowing() {
+		// The alarm, a game or an update screen takes the pad, and with it
+		// Menu's release.
 		voiceOrbForgetMenu()
 		return
 	}
@@ -1075,11 +1076,11 @@ func voiceOrbWake(config *Config) bool {
 }
 
 // voiceOrbBlockingCard reports a card that owns the whole screen: the alarm, a
-// game, the first-run tour, recovery, a failed launch, an update offer, a
-// video being prepared, the controller test, the emulator picker.
+// game, the first-run tour, recovery, a failed launch, an update prompt or
+// install card, a video being prepared, the controller test, the emulator picker.
 func voiceOrbBlockingCard() bool {
 	return alarmFiringActive() || gameScreenSuspended() || onboarding.active || recoveryCard.open ||
-		launchFailure.open || updatePrompt.open || videoPrepareActive() || ctrldiag.open || emuPickOpen() ||
+		launchFailure.open || updateScreenShowing() || videoPrepareActive() || ctrldiag.open || emuPickOpen() ||
 		homeTabsItemSheetActive() || gameReadyUI.open || shelfCard.open ||
 		startupLocked() || // bootlock.go
 		uiModeOrbBlocked() // Kiosk / Kid mode (uimode.go)
@@ -2272,6 +2273,11 @@ func voiceOrbTick(config *Config) {
 	// (gameassist.go).
 	if gameScreenSuspended() && !gameAssistOverlayActive() {
 		voiceOrbHideNow()
+		return
+	}
+	// An update prompt or install card owns the screen: no orb over it.
+	if updateScreenShowing() {
+		voiceOrbAway()
 		return
 	}
 	// A conversation is going: the device's voice stays loaded (tts_local.go).

@@ -323,6 +323,7 @@ func userConfigFromVariables(config *Config) *UserConfig {
 		ReducedMotion:      config.Variables.ReducedMotion,
 		LowPower:           config.Variables.LowPower,
 		PowerMode:          config.Variables.PowerMode,
+		Transition:         config.Variables.Transition,
 		LedSync:            config.Variables.LEDSync,
 		Custom:             config.Variables.Custom,
 	}}
@@ -1862,6 +1863,7 @@ type UserVariables struct {
 	ReducedMotion      bool   `json:"reducedMotion"`
 	LowPower           bool   `json:"lowPower"`
 	PowerMode          string `json:"powerMode"`
+	Transition         string `json:"transition,omitempty"`
 	LedSync            bool   `json:"ledSync"`
 	GridColumns        int    `json:"gridColumns"`
 	SearchWidth        int    `json:"searchWidth"`
@@ -2233,6 +2235,10 @@ func mergeUserConfig(config *Config, user *UserConfig) {
 	// Power Mode was saved by Quick Settings but never read back, so every
 	// launch came up in Default (and the next save wrote that over the choice).
 	config.Variables.PowerMode = normalizePowerMode(user.Variables.PowerMode)
+	if user.Variables.Transition != "" {
+		config.Variables.Transition = user.Variables.Transition
+	}
+	normalizeMotionConfig(config)
 	config.Variables.LEDSync = user.Variables.LedSync
 	config.Variables.Clock12 = user.Variables.Clock12
 	if user.Variables.NetPlayEnabled != nil {

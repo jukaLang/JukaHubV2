@@ -147,6 +147,15 @@ type avCompiledDefs struct {
 	hashIndex  map[string]int
 	maxNeedle  int
 	hasFold    bool
+	// hashList holds a downloaded SHA-256 list beside the built-in
+	// signatures. It is a plain set because the list has over a hundred
+	// thousand entries, far too many to keep as signatures.
+	hashList map[[32]byte]struct{}
+}
+
+// count is how many signatures and listed hashes the definitions hold.
+func (d *avCompiledDefs) count() int {
+	return len(d.Signatures) + len(d.hashList)
 }
 
 // avThreat is one file that matched a signature.
@@ -403,6 +412,17 @@ func avLoadDefsLocked() *avCompiledDefs {
 	if err != nil {
 		return builtin
 	}
+	if !avIsJSONDocument(data) {
+		listed, err := avCompileHashList(data)
+		if err != nil {
+			logWarn("antivirus", "ignoring the saved hash list: %v", err)
+			return builtin
+		}
+		if info, serr := os.Stat(avDefinitionsPath()); serr == nil {
+			listed.Updated = info.ModTime().UTC().Format("2006-01-02")
+		}
+		return listed
+	}
 	local, err := avParseDefinitions(data)
 	if err != nil {
 		logWarn("antivirus", "ignoring the saved definitions: %v", err)
@@ -429,7 +449,7 @@ func avGetSnapshot() avSnapshotData {
 	defer avState.mu.Unlock()
 	snap := avSnapshotData{
 		defsVersion: defs.Version,
-		defsCount:   len(defs.Signatures),
+		defsCount:   defs.count(),
 		defsUpdated: defs.Updated,
 		defsSource:  defs.Source,
 		updating:    avState.updating,
@@ -451,71 +471,75 @@ func avSaveDefinitions(data []byte) error {
 }
 
 type avRemoteDefinitions struct {
-	defs avDefinitionFile
+	defs *avCompiledDefs
 	data []byte
 }
 
-// avFetchRemoteDefinitions downloads and validates a definitions document. The
-// URL goes through the same allowlist, size cap and retry policy as every
-// other JukaHub download.
-func avParseHashList(data []byte) (avDefinitionFile, error) {
-	seen := make(map[string]bool)
-	var sigs []avSignature
-	for _, line := range strings.Split(string(data), "\n") {
-		h := strings.ToLower(strings.TrimSpace(line))
-		if h == "" || strings.HasPrefix(h, "#") {
-			continue
-		}
-		if !avIsSHA256Hex(h) {
-			continue
-		}
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		sigs = append(sigs, avSignature{
-			ID:          "hash-" + h[:12],
-			Name:        "Known malware (SHA-256)",
-			Severity:    "high",
-			Description: "Matched a hash from the open-source malicious-hash list.",
-			SHA256:      h,
-		})
-	}
-	if len(sigs) == 0 {
-		return avDefinitionFile{}, errors.New("the hash list has no valid SHA-256 entries")
-	}
-	return avDefinitionFile{
-		Format:     avDefinitionsFormat,
-		Version:    len(sigs),
-		Updated:    time.Now().UTC().Format("2006-01-02"),
-		Signatures: sigs,
-	}, nil
+// avIsJSONDocument tells a definitions document from a plain hash list.
+func avIsJSONDocument(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
+// avCompileHashList reads a list with one SHA-256 per line and adds it to the
+// built-in signatures, so the downloaded list never takes any of them away.
+func avCompileHashList(data []byte) (*avCompiledDefs, error) {
+	hashes := make(map[[32]byte]struct{}, bytes.Count(data, []byte("\n"))+1)
+	for rest := data; len(rest) > 0; {
+		var line []byte
+		line, rest, _ = bytes.Cut(rest, []byte("\n"))
+		line = bytes.TrimSpace(line)
+		var h [32]byte
+		if len(line) != hex.EncodedLen(len(h)) {
+			continue
+		}
+		if _, err := hex.Decode(h[:], line); err != nil {
+			continue
+		}
+		hashes[h] = struct{}{}
+	}
+	if len(hashes) == 0 {
+		return nil, errors.New("the hash list has no valid SHA-256 entries")
+	}
+	d := avCompileSafe(avBuiltinDefinitionsJSON, "Downloaded")
+	d.hashList = hashes
+	return d, nil
+}
+
+// avSameHashList reports whether two definitions carry the same listed hashes.
+func avSameHashList(a, b *avCompiledDefs) bool {
+	if len(a.hashList) != len(b.hashList) {
+		return false
+	}
+	for h := range a.hashList {
+		if _, ok := b.hashList[h]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// avFetchRemoteDefinitions downloads and validates a definitions document or
+// hash list. The URL goes through the same allowlist, size cap and retry
+// policy as every other JukaHub download.
 func avFetchRemoteDefinitions(ctx context.Context, client *http.Client, rawURL string) (avRemoteDefinitions, error) {
 	data, err := fetchBounded(ctx, client, rawURL, avDefinitionsMaxBytes)
 	if err != nil {
 		return avRemoteDefinitions{}, err
 	}
-	trimmed := bytes.TrimSpace(data)
-	var doc avDefinitionFile
-	if len(trimmed) > 0 && trimmed[0] == '{' {
-		doc, err = avParseDefinitions(data)
+	if !avIsJSONDocument(data) {
+		defs, err := avCompileHashList(data)
 		if err != nil {
 			return avRemoteDefinitions{}, err
 		}
-	} else {
-		doc, err = avParseHashList(data)
-		if err != nil {
-			return avRemoteDefinitions{}, err
-		}
-		out, merr := json.Marshal(doc)
-		if merr != nil {
-			return avRemoteDefinitions{}, merr
-		}
-		data = out
+		defs.Updated = time.Now().UTC().Format("2006-01-02")
+		return avRemoteDefinitions{defs: defs, data: data}, nil
 	}
-	return avRemoteDefinitions{defs: doc, data: data}, nil
+	doc, err := avParseDefinitions(data)
+	if err != nil {
+		return avRemoteDefinitions{}, err
+	}
+	return avRemoteDefinitions{defs: avCompile(doc, "Downloaded"), data: data}, nil
 }
 
 func avFriendlyUpdateError(err error) string {
@@ -576,7 +600,11 @@ func avUpdateWork() {
 		return
 	}
 	cur := avEnsureLoaded()
-	if res.defs.Version <= cur.Version {
+	upToDate := res.defs.Version <= cur.Version
+	if res.defs.hashList != nil {
+		upToDate = avSameHashList(res.defs, cur)
+	}
+	if upToDate {
 		msg := fmt.Sprintf("Definitions are up to date (v%d)", cur.Version)
 		avState.mu.Lock()
 		avState.updating = false
@@ -598,8 +626,8 @@ func avUpdateWork() {
 		tbxPost(func() { ShowToast(msg, ToastKindError) })
 		return
 	}
-	compiled := avCompile(res.defs, "Downloaded")
-	msg := fmt.Sprintf("Updated to v%d · %d signatures", compiled.Version, len(compiled.Signatures))
+	compiled := res.defs
+	msg := fmt.Sprintf("Updated to v%d · %d signatures", compiled.Version, compiled.count())
 	avState.mu.Lock()
 	avState.defs = compiled
 	avState.updating = false
@@ -731,6 +759,15 @@ func avScanStream(r io.Reader, defs *avCompiledDefs, name string) (*avSig, strin
 	}
 	if idx, ok := defs.hashIndex[sum]; ok {
 		consider(&defs.sigs[idx])
+	}
+	var digest [32]byte
+	h.Sum(digest[:0])
+	if _, ok := defs.hashList[digest]; ok {
+		consider(&avSig{
+			id: "hash-" + sum[:12], name: "Known malware (SHA-256)", severity: "high",
+			description: "Matched a hash from the open-source malicious-hash list.",
+			sha256:      sum, index: len(defs.sigs),
+		})
 	}
 	for i := range states {
 		if states[i].left == 0 {
