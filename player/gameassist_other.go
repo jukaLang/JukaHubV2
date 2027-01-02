@@ -20,6 +20,9 @@ func gaPadSync(*Config, bool, bool, bool, bool, bool) {}
 // gaPadStop would stop the pad watcher.
 func gaPadStop() {}
 
+// gaPadStreamMenu: no pad watcher here, so no stream Menu to leave alone.
+func gaPadStreamMenu(bool) {}
+
 // gaWakeAsk: no pad watcher here, so "Hey Juka" cannot open the assistant.
 func gaWakeAsk() bool { return false }
 

@@ -171,6 +171,11 @@ func gmItems(config *Config) []gmItem {
 	if snap := chatVoiceSnapshotNow(); snap.Invite != "" && !snap.Ended {
 		items = append(items, gmVoiceChat)
 	}
+	// Chat over the paused game: read and send messages (ingamechat.go),
+	// where the mode in force lets the Chat scene open.
+	if idx := sceneIndexExact(config, chatSceneName); idx >= 0 && uiModeSceneTarget(config, idx, false) == idx {
+		items = append(items, gmChat)
+	}
 	// Chat messages over the game: on unless turned off here (chatnotify.go).
 	items = append(items, gmChatNotify)
 	// Video over games: a video stays over the running game (videopip.go).
@@ -279,6 +284,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmOpenVoiceLabel()
 	case gmVoiceChat:
 		return gmVoiceChatLabel(chatVoiceSnapshotNow())
+	case gmChat:
+		return "Chat", "Read and send messages while the game is paused"
 	case gmChatNotify:
 		return gmChatNotifyLabel(chatNotifyInGameEnabled(appConfig), notifWhilePlayingMode() == notifPlayBell)
 	case gmVideoOverGame:
@@ -538,6 +545,8 @@ func gmPress(config *Config, b gaButton) {
 			// Mute or unmute the live call without leaving the game.
 			PlayActivateSound()
 			chatVoiceToggleMute()
+		case gmChat:
+			gmChatOpen(config)
 		case gmChatNotify:
 			PlayActivateSound()
 			if notifWhilePlayingMode() == notifPlayBell {

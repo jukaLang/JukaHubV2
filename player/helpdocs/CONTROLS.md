@@ -569,15 +569,19 @@ closes the window (held, it ends the program). The table is under
 
 #### Screenshot in a game (Select + R1)
 
-On a TrimUI handheld, press **Select + R1** together in any game, emulator or
-port JukaHub started and the screen is saved as a PNG: the picture as it was
-the moment both buttons were down, before the game has drawn anything for the
-press. There is no hold. Each press is one picture (keep Select down and press
+On a TrimUI handheld, press **Select + R1** together in any game, emulator,
+port or PS Remote Play stream JukaHub started and the screen is saved as a
+PNG: the picture as it was the moment both buttons were down, before the game
+has drawn anything for the press. There is no hold. Each press is one picture (keep Select down and press
 R1 again for the next), at most one a second. The motor gives a firm pulse
 once the file is written, and the "While you were playing" note back in
 JukaHub counts the shots. They go where **Hold Menu** game shots go
 (`game_<time>.png` in JukaHub's `screenshots` folder; see
-`menuHoldScreenshot` in [Configuration](CONFIGURATION.md)).
+`menuHoldScreenshot` in [Configuration](CONFIGURATION.md)). In a PS Remote Play
+stream the stream menu's **Screenshot** row saves the same picture, and
+JukaHub's in-game indicator cards and Chat messages drawn over the game are
+part of it, so the overlay shows in the saved PNG the way it does in a
+RetroArch game.
 
 The game sees Select and R1 too, so a game or emulator that has a job for the
 pair does it as well: turn the chord off with **Settings → Controls → Select +
@@ -629,8 +633,9 @@ wrote it). The in-game menu's **PPSSPP menu** row opens PPSSPP's pause menu
 
 With **Settings → Controls → In-game menu** on (TrimUI handhelds; on by
 default), hold **Select + L2** for half a second in any game, emulator
-(RetroArch, PPSSPP, …) or port JukaHub started. The game pauses, its picture
-stays on screen, dimmed, and a small menu opens over it:
+(RetroArch, PPSSPP, …), port or PS Remote Play stream JukaHub started. The
+game pauses, its picture stays on screen, dimmed, and a small menu opens over
+it:
 
 | Row | What it does |
 |-----|--------------|
@@ -642,6 +647,9 @@ stays on screen, dimmed, and a small menu opens over it:
 | Disc | For a multi-disc RetroArch game started from the library: "Disc 1 of 3"; Left/Right pick another disc, A puts it in and the game carries on ([Games library](GAME_LIBRARY.md#which-disc-a-game-starts-on)) |
 | Cheats | For a RetroArch game started from the library with cheats switched on in its options: the whole cheat list with On/Off switches (see below) |
 | Ask Juka | The game assistant listens (only with Game assistant on); B comes back to the menu |
+| Chat | Opens Chat over the paused game to read and send messages; the game stays paused behind it and **B** goes back to it (only in a layout that has the Chat scene) |
+| Open chat | Quits the game the way Quit to JukaHub does, then opens the **Chat** screen on the community tab at the newest message |
+| Open voice chat | Quits the game the way Quit to JukaHub does, then opens the **Voice** page; with no call running it also joins the community voice room (a call already live is shown, not left) |
 | Sleep | Put the handheld to sleep and resume the game on wake |
 | Quit to JukaHub | The emulator is asked to quit (the same request as quitting JukaHub mid-game: RetroArch and PPSSPP write SRAM and settings on the way out) and JukaHub's Home comes back; one that has not quit after six seconds is ended |
 | Game switcher | Quits the game as Quit to JukaHub does (RetroArch writes its auto save), then opens the [Game switcher](#game-switcher) (only with Settings → Games & emulators → Game switcher on) |
@@ -673,7 +681,10 @@ the pad's Menu button is unbound from RetroArch's own menu toggle (the Home
 key's *RetroArch menu* choice still opens RetroArch's menu when the handheld
 has that key), and PPSSPP's controls no longer bind Menu to its pause menu.
 Holding **Menu** in a game still does what **Settings → Controls → Hold Menu in
-a game** says (screenshot, game switcher or nothing). Holding Select + L2 over the assistant switches to the
+a game** says (screenshot, game switcher or nothing). In a PS Remote Play
+stream **Menu** belongs to the console (a tap is the PS button, a hold opens
+the stream menu), so **Select + L2** opens this menu over the stream. Holding
+Select + L2 over the assistant switches to the
 menu. **Up/Down** moves through all six save slots, changing page after slot
 three. **A** saves or loads the highlighted slot; saving over an occupied slot
 asks for a second **A**.
@@ -2165,7 +2176,7 @@ clock so far off that the secure connection fails.
 
 Games go in `Roms/XBOX` as `.iso` (XISO) images and start through the
 package's own `Emus/XBOX/launch.sh`. JukaHub closes while an Xbox game
-plays, as it does for a PS Remote Play or Moonlight stream: it hands the
+plays, as it does for a Moonlight stream: it hands the
 screen to a small script and quits, the script runs the launcher exactly as
 the stock menu would, and JukaHub's `launch.sh` starts JukaHub again when the
 game ends — back in the Games Library on the game when it was started there.
@@ -2441,7 +2452,13 @@ L1 + L2 is L3 and R1 + R2 is R3 (the handheld's own pad: its sticks do not
 press in), the volume keys still move the level and put JukaHub's volume card
 on the stream, holding Menu opens the stream menu
 (its **Hold PS (Home)** row gives the long
-PS press) and holding Start + Select on one pad quits. When the console asks
+PS press) and holding Start + Select on one pad quits. **Hold Select + L2**
+opens JukaHub's in-game menu over the paused stream; its **Chat** row reads
+and sends Chat messages without leaving the stream, and **Select + R1** (or
+the stream menu's **Screenshot** row) saves a screenshot with JukaHub's
+in-game indicator card drawn into it. Screen Share, Chat messages in game and
+the in-game indicator cards keep working over the stream because JukaHub stays
+running behind it. When the console asks
 for the login passcode, Up / Down change a digit, Left / Right move, A sends it
 and B gives up. The full table is in
 [REMOTE_PLAY.md](REMOTE_PLAY.md#controls-in-a-stream).

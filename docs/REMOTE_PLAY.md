@@ -90,7 +90,7 @@ for an older one. Before anything is installed:
   list the package is passed over for an older release); the unpacked helpers
   must match the archive's `SHA256SUMS`;
 * each helper about to be installed is started once without arguments, as the
-  stream's own check does before a hand-off: one this firmware's loader refuses
+  stream's own check does before it starts: one this firmware's loader refuses
   (a newer glibc, a missing library) is not installed (the other one still
   is), the panel names the reason, and the refusal is kept in
   `bin/.remote-play-refused`: neither opening the panel nor a press downloads
@@ -297,7 +297,9 @@ printed on the TrimUI (which has Nintendo's layout):
 | Menu + right stick | A finger on the touchpad that follows the stick |
 | Menu + R3 | Touchpad click where that finger is |
 | Menu + L3 | *D-pad = left stick* on/off (on by default on the Brick and Hammer, which have no sticks) |
-| Hold Menu for a second | The stream menu: resume, quit, **Hold PS (Home)**, the Select button, the D-pad mode, rumble, the stream volume, statistics and this table |
+| Hold Menu for a second | The stream menu: resume, screenshot, quit, **Hold PS (Home)**, the Select button, the D-pad mode, rumble, the stream volume, statistics and this table |
+| Hold Select + L2 (about half a second) | JukaHub's in-game menu over the paused stream: **Chat** opens JukaHub's Chat screen to read and send messages while the stream stays paused, and the other rows work as in any game. **B** resumes the stream |
+| Select + R1 | Saves the stream's picture as a screenshot, with JukaHub's in-game indicator card drawn into it ([Screenshot in a game](CONTROLS.md#screenshot-in-a-game-select--r1)) |
 | Hold Start + Select (about 1.2 s, both on one pad) | Quit the stream (an on-screen bar fills first). Once both are down, neither reaches the console again until it is let go, so letting go of one early sends nothing |
 
 A handheld whose sticks do not press in (the original Smart Pro's do not) still
@@ -316,6 +318,14 @@ grabbing them, and takes the level from the firmware's settings file
 once the press has landed; a held key keeps stepping and keeps the card up. The
 card says only *Volume* when that file cannot be read.
 
+Menu belongs to the console in a stream, so JukaHub's in-game menu opens
+with **Select + L2** instead of a Menu tap; **Select + R1** screenshots at
+once and the stream menu's **Screenshot** row does the same from the stream
+menu. A new Chat message shows in a card over the stream while **Chat messages
+in game** is on (the default), and JukaHub's in-game indicator cards (volume,
+brightness, low battery, notifications) are drawn over the stream with
+**In-game indicators** on.
+
 **Hold PS (Home)** in the stream menu closes the menu and holds the PS button
 for about 1.2 seconds: the long press a Menu tap cannot give (the PS5's home
 screen, the PS4's quick menu). While the stream menu, the passcode screen or an
@@ -332,10 +342,11 @@ Giving up ends the stream.
 The screen also says what the stream is doing: a card while it connects
 instead of a black screen, the controls for six seconds when the picture
 starts, a short note when a mode changes or a pad arrives or leaves, battery
-warnings at 15, 10 and 5 % while the handheld is not charging (JukaHub's own
-warnings cannot show while the stream has the screen), the statistics when
-they are on, and a card that says why a stream failed or ended before the
-helper exits.
+warnings at 15, 10 and 5 % while the handheld is not charging, the statistics
+when they are on, and a card that says why a stream failed or ended before the
+helper exits. JukaHub's own in-game indicator cards (volume, brightness, low
+battery, notifications and Chat messages) are drawn over the stream when
+**In-game indicators** and **Chat messages in game** are on.
 
 The helper registers the handheld pad's controller mapping itself (the same
 X360 mapping JukaHub adds), so the layout above does not depend on what the
@@ -473,27 +484,29 @@ Discovery cannot see through either, which does not matter: a paired
 console's row is saved, so it is listed without a scan. On mobile data set
 **Quality** to `540p30 eco`: 3 Mb/s is about 1.4 GB an hour.
 
-## The screen is handed over, not shared
+## Runs inside JukaHub
 
-TrimUI firmware gives one app the display, so the stream cannot run inside
-JukaHub's window. Starting a stream writes the session file to `/tmp` (mode
-0600), starts a detached hand-off script and quits JukaHub. The script waits
-for JukaHub to release SDL and the framebuffer, makes sure no `MainUI` is
-drawing and runs `chiaki-stream SESSION`. Holding `START + SELECT`, or **Quit**
-in the stream menu, ends the stream.
+Starting a stream writes the session file to `/tmp` (mode 0600) and runs
+`chiaki-stream SESSION` as one of JukaHub's screen children: the stream has
+the display, and JukaHub stays running behind it. With Screen Share on, it
+keeps sending the stream's picture and sound to viewers (with **Games too**
+on, the default). New Chat messages show in a card over the stream while
+**Chat messages in game** is on, and wait in the bell as usual. **Select + L2**
+opens JukaHub's in-game menu over the paused stream; its **Chat** row opens
+Chat to read and send messages while the stream stays paused, and **B**
+returns to the stream. Holding `START + SELECT`, or **Quit** in the stream
+menu, ends the stream and puts JukaHub's screen back.
 
-What happens around the stream depends on the launcher that started JukaHub:
+Screenshots include JukaHub's in-game overlay: **Select + R1** in a stream, or
+the stream menu's **Screenshot** row, saves the stream's picture as a PNG in
+the Screenshots folder, with any in-game indicator or Chat card drawn into it
+the way RetroArch and PPSSPP game shots are. The stream menu still owns
+**Menu** in a stream (a tap is the PS button, a hold opens the stream menu),
+so JukaHub's Hold Menu screenshot and game switcher are not used there.
 
-* **Current `launch.sh`** exports `JUKAHUB_SCREEN_HANDOFF=1`. As JukaHub quits
-  it writes the hand-off helper's pid to `.screen-handoff` beside the binary.
-  `launch.sh` waits for that pid with `MainUI` and the firmware supervisors
-  still stopped, so nothing draws over the stream, and starts JukaHub again
-  when the stream ends: you come back to JukaHub, not to the stock menu.
-* **An older `launch.sh`** (no `JUKAHUB_SCREEN_HANDOFF`): the script stops the
-  firmware UI itself and, when the stream ends, resumes the supervisors and
-  hands the screen back to the stock menu. It starts `MainUI` only if none has
-  come back after ten seconds, so two menus never share the framebuffer. Open
-  JukaHub from the stock menu afterwards.
+Moonlight streams still use the older hand-off: JukaHub writes a detached
+script, quits, and the script runs `moonlight-stream` and brings JukaHub back
+when the stream ends.
 
 ### Sleeping during a stream
 
@@ -505,7 +518,7 @@ the same pairing as soon as Wi-Fi is back, entering a login passcode the
 console already took. A stream that loses its picture and sound for 15 seconds
 without a sleep (Wi-Fi gone) does the same. If a minute of trying does not
 bring the picture back (the console went to rest mode, or Wi-Fi did not
-return), the stream ends with *Couldn't reconnect* and JukaHub comes back.
+return), the stream ends with *Couldn't reconnect* and you are back in JukaHub.
 Hold `START + SELECT` to stop trying at any time.
 
 ## Files
@@ -520,7 +533,7 @@ use its installed name instead (for example, `Apps/JukaHub-Trimui/psremote.log`)
 | `Apps/JukaHub/bin/` | `chiaki-stream` and `chiaki-regist`: from the JukaHub package, or installed by the panel, which also writes `BUILDINFO.txt` when it installs both |
 | `Apps/JukaHub/bin/.remote-play-refused` | The release whose helpers this firmware refused, and why; Retry on the panel's row clears it |
 | `Apps/JukaHub/bin/.remote-play-install/` | A helper download under way, or one cut off and waiting to be resumed (removed once the helpers are installed or a download fails its check) |
-| `Apps/JukaHub/data/psremote-last.txt` | How the last stream ended, written by the helper; JukaHub reads and removes it on its next start |
+| `Apps/JukaHub/data/psremote-last.txt` | How the last stream ended, written by the helper; JukaHub reads and removes it when the stream ends or on its next start |
 | `/tmp/jukahub-ps-*.conf` | Session file; deleted by the helper after reading |
 
 Deleting `psremote.json` unpairs every console; the consoles can be paired
@@ -596,7 +609,7 @@ games grid, the settings and the controls are in [PC streaming](PC_STREAMING.md)
 | `… did not answer — press A to connect anyway. To wake it, turn on Enable Turning On PS5 from Network …` | The console is shut down (not in rest mode), on another network, or its rest-mode network switches are off ([Waking the console](#waking-the-console)); A again connects anyway |
 | `… did not come out of rest mode within a minute` | **Enable Turning On PS5/PS4 from Network** is off, or the console is busy, for example installing an update |
 | `… is not at 192.168.1.51 any more — looking for it on this network` | Something else answers at the console's old address: the router gave the console a new one. JukaHub scans, and the pairing moves to the new address when the console answers there. The wake signal is never sent to a device that is not this console |
-| `Could not start Remote Play — the helper won't run here: …` | The helper was built for a newer firmware (its glibc) or misses a library; the rest of the line names it. JukaHub stays open instead of quitting into a stream that cannot start; delete `bin/chiaki-stream`, and on Wi-Fi the panel installs the release's, which it starts once first |
+| `Could not start Remote Play — the helper won't run here: …` | The helper was built for a newer firmware (its glibc) or misses a library; the rest of the line names it. JukaHub stays open instead of leaving for a stream that cannot start; delete `bin/chiaki-stream`, and on Wi-Fi the panel installs the release's, which it starts once first |
 | A Bluetooth pad shows **No input**, or *did not connect: this system has no driver for that kind of device* | The firmware cannot use that pad over Bluetooth ([Bluetooth controllers](#bluetooth-controllers)); use a USB cable or a 2.4 GHz adapter |
 
 The helpers are built from chiaki-ng's library sources for aarch64 by the

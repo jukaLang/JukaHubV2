@@ -175,6 +175,7 @@ type gaMode int32
 const (
 	gaModeAsk gaMode = iota
 	gaModeMenu
+	gaModeChat
 )
 
 // ── What Juka knows ──────────────────────────────────────────────────────
@@ -250,7 +251,11 @@ func gaTrackFrame(now time.Time) {
 	case running && !gaTrack.wasRunning:
 		gaTrack.launchAt = now
 		gaTrack.game = gaGame{running: true, started: now}
-		gaIdentify()
+		if title := psStreamTitleNow(); title != "" {
+			gaTrack.game.title, gaTrack.game.system = title, "PlayStation"
+		} else {
+			gaIdentify()
+		}
 		gaSessionSet(gaTrack.game)
 	case running:
 		// A launch on a goroutine may record its entry a moment later.
@@ -396,12 +401,19 @@ var gaOverlay struct {
 	title, system string
 	// shot: "Juka can see the game screen" was on when it opened.
 	shot bool
-	// mode: the assistant or the in-game menu; sel: the menu's highlighted
-	// row; fromMenu: the assistant was opened from the menu, so B goes back
-	// to it rather than to the game.
+	// mode: the assistant, the in-game menu or the in-game Chat; sel: the
+	// menu's highlighted row; fromMenu: the assistant was opened from the
+	// menu, so B goes back to it rather than to the game.
 	mode     gaMode
 	sel      int
 	fromMenu bool
+	// chatReturnScene is the scene the in-game Chat opened over,
+	// chatHistoryLen the scene history length to restore when it closes, and
+	// chatInputMark the last input timestamp the Chat's own upkeep saw
+	// (ingamechat.go).
+	chatReturnScene int
+	chatHistoryLen  int
+	chatInputMark   int64
 	// The game's last frame (nil when the framebuffer gave none) and its
 	// texture, made on the first frame drawn.
 	frame      *image.RGBA
@@ -426,10 +438,18 @@ func gameAssistParkedTick(config *Config) {
 	// Hold Menu: screenshot and Select + R1: screenshot read the same pad
 	// (menushot.go), and so does the Select + Start hold that ends a game
 	// which shows nothing or ignores the pad (gameForceQuit) — always on, it
-	// is the way out.
+	// is the way out. In Remote Play chiaki-stream owns Menu (PS button tap,
+	// stream menu on hold), so JukaHub leaves Menu alone there: Select + L2
+	// still opens JukaHub's in-game menu, Select + R1 screenshots and Select +
+	// Start stays the way out.
+	streamMenu := psStreamRunning()
+	gaPadStreamMenu(streamMenu)
+	if streamMenu {
+		menuHoldLive.switcher.Store(false)
+	}
 	gaPadSync(config, can && gameAssistLive.on.Load(), can && gameMenuEnabled(config),
 		// Hold Menu: a screenshot or the game switcher (menuhold_action.go).
-		can && P().IsHandheld() && menuHoldGameSync(config),
+		can && P().IsHandheld() && !streamMenu && menuHoldGameSync(config),
 		// Two buttons are easy to press in a pocket: not while asleep.
 		can && P().IsHandheld() && gameShotChordEnabled(config) && !powerSleepActive(),
 		can && P().IsHandheld() && !powerSleepActive())
@@ -509,6 +529,8 @@ func gaOpen(config *Config, mode gaMode) bool {
 	}
 	gaOverlay.shot = gameAssistScreenEnabled(config)
 	gaOverlay.mode, gaOverlay.sel, gaOverlay.fromMenu = mode, 0, false
+	gaOverlay.chatReturnScene, gaOverlay.chatHistoryLen = -1, -1
+	inGameChatLive.Store(false)
 	// The game is stopped and JukaHub has not drawn yet, so the framebuffer
 	// still holds the game's last frame: it is read now, before the first
 	// frame of the overlay replaces it.
@@ -943,6 +965,8 @@ func gaClose(why string, handBack bool) {
 	}
 	gaOverlay.active = false
 	gaOverlay.closing = handBack
+	gaOverlay.chatReturnScene, gaOverlay.chatHistoryLen = -1, -1
+	inGameChatLive.Store(false)
 	// The watcher gives the pad back once nothing is held on it, so the game
 	// is never handed the end of a press it did not see begin.
 	gaLink.release.Store(true)
@@ -1026,6 +1050,7 @@ func gameAssistShutdown() {
 		gaPausedClear()
 	}
 	gaOverlay.active = false
+	inGameChatLive.Store(false)
 	gaLink.live.Store(false)
 	gaLink.video.Store(0)
 	gaPadStop()
@@ -1039,6 +1064,12 @@ func gameAssistShutdown() {
 // it runs the upkeep that does not wait for the overlay (gameAssistFrame).
 func gameAssistRender(renderer *sdl.Renderer, config *Config) {
 	gameAssistFrame(config)
+	if inGameChatActive() {
+		// Chat is the real Chat scene drawn by the main loop; the game stays
+		// paused behind it and the overlay draws nothing of its own.
+		gaChatTick(config)
+		return
+	}
 	if renderer == nil {
 		return
 	}
@@ -1054,6 +1085,11 @@ func gameAssistRender(renderer *sdl.Renderer, config *Config) {
 		return
 	}
 	gaTick(config)
+	if inGameChatActive() {
+		// The in-game menu's Chat row switched to the Chat scene this frame;
+		// do not paint the paused-game backdrop over it.
+		return
+	}
 	if !gaOverlay.active {
 		if gaOverlay.closing {
 			gaOverlay.closing = false

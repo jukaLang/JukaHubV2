@@ -417,10 +417,12 @@ func psPanelPair(host, pin string, target int) {
 	}()
 }
 
-// psPanelPlay starts the native client and releases the display: the last
+// psPanelPlay starts the native client as JukaHub's screen child: the last
 // step of Play, on the main loop, once psStreamGetReady (psremote_start.go)
 // has the helper's answer and the address off the event thread. at is c
 // narrowed to that address (psConsoleAt), so psRemoteStream waits for neither.
+// JukaHub stays running behind the stream so Screen Share, chat and the
+// in-game overlay keep working over it.
 func psPanelPlay(c, at psConsole) {
 	if !c.paired() {
 		ShowToast("Pair this console first", ToastKindWarning)
@@ -448,9 +450,7 @@ func psPanelPlay(c, at psConsole) {
 	// Quality 0, Volume 0 and an empty PSN Account-ID over the user's settings.
 	psPanelSaveSettings()
 	closeChiakiPanel()
-	handoffSplashSet(launchSplashForEmulator("Remote Play", c.label(), "PlayStation", ""))
-	ShowToast(c.label()+" is starting…", ToastKindInfo)
-	requestAppExit()
+	frameMarkDirty()
 }
 
 // psPanelConsole returns a copy of a console in the panel's list.

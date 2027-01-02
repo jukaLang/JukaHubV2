@@ -14,7 +14,7 @@ the host store) is Go in the parent folder.
 | `chiaki-regist.c` | PS5 pairing handshake (PSN Account-ID + PIN), writes a result file |
 | `moonlight-stream.c` | The Moonlight (GameStream) streamer for Vibepollo / Apollo / Sunshine / GeForce Experience PCs, on moonlight-common-c, with the same input, display and file modules (see [Moonlight helper](#moonlight-helper-moonlight-stream)) |
 | `moonlight/CMakeLists.txt` | moonlight-stream's own CMake project, apart from the chiaki-ng build |
-| `ingame_osd.c` | `libjukaosd.so`, the In-game indicators hook JukaHub puts in `LD_PRELOAD` for RetroArch and PPSSPP (`../ingamehud.go`): wraps `eglSwapBuffers`, `SDL_GL_SwapWindow` and `SDL_RenderPresent` and draws JukaHub's card over the frame; libc and libdl only. `build-helpers.sh` builds it in native mode, optional like moonlight-stream |
+| `ingame_osd.c` | `libjukaosd.so`, the In-game indicators hook JukaHub puts in `LD_PRELOAD` for RetroArch, PPSSPP and Remote Play (`../ingamehud.go`): wraps `eglSwapBuffers`, `SDL_GL_SwapWindow` and `SDL_RenderPresent` and draws JukaHub's card over the frame; libc and libdl only. `build-helpers.sh` builds it in native mode, optional like moonlight-stream |
 | `moonlight-selftest.h264` | The ten-frame 720p H.264 clip built into moonlight-stream for its [self-test](#self-test) |
 | `CMakeLists.txt` | Adds both targets to a chiaki-ng build |
 | `build-helpers.sh` | Fetches the pinned chiaki-ng commit, builds both helpers and installs them into `bin/` here (`player/native/bin`) |
@@ -110,7 +110,7 @@ below are the ones on a TrimUI.
 | Menu + right stick | a finger on the touchpad that follows the stick |
 | Menu + R3 | touchpad click |
 | Menu + L3 | D-pad moves the left stick, and back (for the stickless Brick) |
-| hold Menu | the stream menu: resume, quit, Hold PS (Home), Select button, D-pad mode, rumble, stream volume, stats, controls |
+| hold Menu | the stream menu: resume, quit, Hold PS (Home), Select button, D-pad mode, rumble, stream volume, stats, controls, screenshot |
 | hold Start + Select | quit; once both are down, neither reaches the console again until it is let go |
 
 A Menu tap is a short PS press (the PS5 control centre). The stream menu's
