@@ -72,6 +72,10 @@ type netplaySession struct {
 	// address the other player types.
 	Tunnel      string
 	TunnelToken string
+
+	// Spectate is a joiner watching the room as an observer instead of taking
+	// a player seat (RetroArch's --spectate / netplay_start_as_spectator).
+	Spectate bool
 }
 
 // netplayEngine names the program a session's game runs in.
@@ -683,6 +687,10 @@ func netplayCommand(plan netplayPlan) (string, []string) {
 		args = append(args, "--connect", session.Host+"|"+strconv.Itoa(port)+"|"+session.Relay)
 	default:
 		args = append(args, "--connect", session.Host, "--port", strconv.Itoa(port))
+	}
+	if session.Role == netplayJoin && session.Spectate {
+		// An observer watches the room without taking a player slot.
+		args = append(args, "--spectate")
 	}
 	if cfg := strings.TrimSpace(plan.AppendConfig); cfg != "" {
 		args = append(args, "--appendconfig", cfg)

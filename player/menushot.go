@@ -413,4 +413,5 @@ func gameShotSave(fr gameShotFrame, at time.Time) {
 	// the screen back.
 	shotFlashNotify(path)
 	gameShotTell(path, nil)
+	psStreamNoteShotSaved()
 }

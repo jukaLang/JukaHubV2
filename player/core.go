@@ -5858,7 +5858,7 @@ func showToastFeedbackMode(message string, kind ToastKind, quiet, feedback, chat
 	// with "Notifications while playing: Over the game", or a Chat message
 	// with "Chat messages in game" on.
 	if msg != "" && kind != ToastKindSwitch && gameScreenSuspended() &&
-		toastOverGame(chat, notifWhilePlayingMode(), chatNotifyInGame.Load(), gameAssistOverlayActive()) {
+		toastOverGame(chat, notifWhilePlayingMode(), chatNotifyInGame.Load(), gameAssistOverlayActive() || inGameChatActive()) {
 		ingameHUDToast(msg, kind, chat)
 	}
 	now := toastNow()

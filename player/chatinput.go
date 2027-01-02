@@ -501,6 +501,12 @@ func chatLeave(config *Config) {
 		return
 	}
 	chatStopInlineTyping()
+	if inGameChatActive() {
+		// Chat opened from the in-game menu: back to the paused game, not
+		// through the scene history.
+		gaChatClose(config, "the player went back to the game")
+		return
+	}
 	goBackScene(config)
 }
 

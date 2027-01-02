@@ -115,8 +115,9 @@ func gmItems(config *Config) []gmItem {
 		// RetroArch's own menu, PPSSPP's pause menu, or the stock quick menu.
 		items = append(items, gmNativeMenu)
 	}
-	// Join another player's room from the menu (gamemenu_join.go).
-	items = append(items, gmJoin)
+	// Join another player's room from the menu (gamemenu_join.go), or host
+	// the running game and post its join link to Discord chat (gamemenu_host.go).
+	items = append(items, gmJoin, gmHost)
 	if _, _, ok := musicGameMenuState(); ok {
 		// Music from JukaHub plays (or was paused for the game): its row comes
 		// right under Resume.
@@ -170,6 +171,11 @@ func gmItems(config *Config) []gmItem {
 	// A live Chat voice call: A mutes or unmutes it (chatvoicechannel.go).
 	if snap := chatVoiceSnapshotNow(); snap.Invite != "" && !snap.Ended {
 		items = append(items, gmVoiceChat)
+	}
+	// Chat over the paused game: read and send messages (ingamechat.go),
+	// where the mode in force lets the Chat scene open.
+	if idx := sceneIndexExact(config, chatSceneName); idx >= 0 && uiModeSceneTarget(config, idx, false) == idx {
+		items = append(items, gmChat)
 	}
 	// Chat messages over the game: on unless turned off here (chatnotify.go).
 	items = append(items, gmChatNotify)
@@ -279,6 +285,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmOpenVoiceLabel()
 	case gmVoiceChat:
 		return gmVoiceChatLabel(chatVoiceSnapshotNow())
+	case gmChat:
+		return "Chat", "Read and send messages while the game is paused"
 	case gmChatNotify:
 		return gmChatNotifyLabel(chatNotifyInGameEnabled(appConfig), notifWhilePlayingMode() == notifPlayBell)
 	case gmVideoOverGame:
@@ -343,6 +351,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmVideoMenuLabel()
 	case gmJoin:
 		return gmJoinLabel()
+	case gmHost:
+		return gmHostLabel()
 	}
 	return "Resume game", ""
 }
@@ -538,6 +548,8 @@ func gmPress(config *Config, b gaButton) {
 			// Mute or unmute the live call without leaving the game.
 			PlayActivateSound()
 			chatVoiceToggleMute()
+		case gmChat:
+			gmChatOpen(config)
 		case gmChatNotify:
 			PlayActivateSound()
 			if notifWhilePlayingMode() == notifPlayBell {
@@ -610,6 +622,8 @@ func gmPress(config *Config, b gaButton) {
 			gmVideoPickOpen(config)
 		case gmJoin:
 			gmJoinOpen(config)
+		case gmHost:
+			gmHostStart(config)
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmOverlay:

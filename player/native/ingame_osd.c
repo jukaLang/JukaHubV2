@@ -1,9 +1,9 @@
 /*
  * ingame_osd.c — JukaHub's In-game indicators hook (libjukaosd.so).
  *
- * JukaHub puts this library in LD_PRELOAD for a RetroArch or PPSSPP game when
- * Settings → Games & emulators → In-game indicators is on (ingamehud.go). It
- * wraps the three calls that put a frame on the screen:
+ * JukaHub puts this library in LD_PRELOAD for a RetroArch, PPSSPP or Remote
+ * Play game when Settings → Games & emulators → In-game indicators is on
+ * (ingamehud.go). It wraps the three calls that put a frame on the screen:
  *
  *     eglSwapBuffers       RetroArch's own EGL contexts
  *     SDL_GL_SwapWindow    SDL's GL contexts (PPSSPP, RetroArch's sdl_gl)

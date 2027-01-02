@@ -478,9 +478,10 @@ func psSessionDir() string {
 	return "/tmp"
 }
 
-// psRemoteStream starts the native client for a paired console. Like the old
-// install path, the screen is handed over: JukaHub releases SDL and exits, the
-// script waits for that, stops the firmware UI and runs the helper.
+// psRemoteStream starts the native client for a paired console. The stream
+// runs as JukaHub's screen child (psremote_child.go) instead of quitting
+// JukaHub, so Screen Share, chat notifications and the in-game indicator hook
+// stay alive over it; the hand-off script remains for Moonlight.
 func psRemoteStream(c psConsole, settings psRemoteSettings) error {
 	if !c.paired() {
 		return errors.New("pair this console first")
@@ -499,21 +500,13 @@ func psRemoteStream(c psConsole, settings psRemoteSettings) error {
 		return errors.New("Remote Play runs on the TrimUI Linux build")
 	}
 	// A helper this firmware's loader would refuse is reported now, while
-	// JukaHub is still on screen, not after it has quit (psremote_preflight.go).
-	// The execute bits go on first: without them the check cannot start it.
+	// JukaHub is still on screen, not after the stream has taken it
+	// (psremote_preflight.go). The execute bits go on first: without them the
+	// check cannot start it.
 	psEnsureExecutable(engine.Stream)
 	if problem := psStreamHelperProblem(engine); problem != "" {
 		return errors.New(problem)
 	}
-	// The handoff runs after JukaHub exits. A log that cannot be written is
-	// noted here, in JukaHub's own log; the stream still starts, because the
-	// hand-off script falls back to psFallbackLogPath and says so.
-	if f, err := os.OpenFile(psLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err != nil {
-		logWarn("psremote", "cannot write %s (%v); the stream logs to %s", psLogPath(), err, psFallbackLogPath)
-	} else {
-		_ = f.Close()
-	}
-
 	quality := psQualityPresets[0]
 	if settings.Quality >= 0 && settings.Quality < len(psQualityPresets) {
 		quality = psQualityPresets[settings.Quality]
@@ -527,15 +520,9 @@ func psRemoteStream(c psConsole, settings psRemoteSettings) error {
 	if err != nil {
 		return err
 	}
-	// The helper replaces this note with how the stream ended, and the next
-	// start of JukaHub reads it (psremote_lastrun.go).
-	psMarkStreamStarted(opts.StatusFile, c.Host)
-	if err := psStartHandoff(engine, path, c.label()); err != nil {
-		_ = os.Remove(path)
-		_ = os.Remove(opts.StatusFile)
-		return err
-	}
-	return nil
+	// psStreamLaunch writes the "started" note, runs chiaki-stream as JukaHub's
+	// screen child and shows the result once it ends (psremote_child.go).
+	return psStreamLaunch(engine, path, c, opts)
 }
 
 // psWriteSessionFile writes the helper's input through a 0600 temp file:
@@ -604,8 +591,8 @@ func psScreenHandoffMarkerPath() string {
 }
 
 // psHandoffSpec is what differs between the screen helpers the hand-off script
-// runs: PS Remote Play's chiaki-stream (psHandoffSpecPS) and Moonlight's
-// moonlight-stream (moonlight_stream.go). Helper names the binary in the
+// runs: PS Remote Play's chiaki-stream (psHandoffSpecPS, kept for the script
+// tests) and Moonlight's moonlight-stream (moonlight_stream.go). Helper names the binary in the
 // script's messages, Script is where the script is written (tmpfs), Log and
 // FallbackLog where the helper's output goes, Status the stream note it
 // replaces, and Banner opens each run in the log ("=== <Banner> <date> ===",
@@ -622,7 +609,9 @@ type psHandoffSpec struct {
 	Tune        bool
 }
 
-// psHandoffSpecPS is PS Remote Play's hand-off.
+// psHandoffSpecPS is PS Remote Play's old hand-off spec: production runs
+// chiaki-stream as JukaHub's screen child (psremote_child.go); the tests pin
+// this script form.
 func psHandoffSpecPS() psHandoffSpec {
 	return psHandoffSpec{
 		Helper:      "chiaki-stream",
@@ -634,7 +623,8 @@ func psHandoffSpecPS() psHandoffSpec {
 	}
 }
 
-// psStartHandoff writes and starts the detached handoff script.
+// psStartHandoff writes and starts the detached handoff script for the PS
+// spec; production Remote Play uses psStreamLaunch instead.
 func psStartHandoff(engine psEngine, sessionPath, label string) error {
 	return psStartHandoffWith(psHandoffSpecPS(), engine, sessionPath, label)
 }

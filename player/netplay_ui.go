@@ -392,13 +392,13 @@ func netplayShareRow(game libraryGame) netplayRow {
 // netplayOpenInviteSheet shows the link and QR for the highlighted game.
 func netplayOpenInviteSheet(config *Config, row netplayRow) {
 	plan, body := row.plan, "Start the host first, then let your friend open this link from their JukaHub's phone companion "+
-		"(or scan the code), or send it to community Chat so they can press Join game on it there. "+
+		"(or scan the code), or send it to community Chat so they can press Join game or Join as observer on it there. "+
 		"The room is on your network; the link carries no password."
 	if live, ok := netTunnelHostLivePlan(netplayPanel.game.Path); ok {
 		// The join link a tunnel host opened is live: show the same one the
 		// Share sheet would after the game started (netplay_tunnel.go).
 		plan, body = live, "This game's join link is live now: your friend opens it from their JukaHub "+
-			"(or scans the code), or presses Join game on it in community Chat. The link carries no password."
+			"(or scans the code), or presses Join game or Join as observer on it in community Chat. The link carries no password."
 	} else if netplayIsPSP(netplayPanel.game.System) {
 		netplaySetStatus("Host with a join link first — the link and QR appear here once the game is up", false)
 		return
@@ -447,7 +447,7 @@ func netplayOpenInviteSheet(config *Config, row netplayRow) {
 // the game and its link, the shape chatNetplayInviteFromMessage reads back.
 func netplayShareInviteToChat(plan netplayPlan) {
 	postChatMessageFiles(chatDisplayName(), netplayChatMessageText(plan), nil, true)
-	ShowToast("Invite sent to Chat — a friend presses Join game on it", ToastKindSuccess)
+	ShowToast("Invite sent to Discord chat — friends can join as a player or observer", ToastKindSuccess)
 }
 
 // netplayAskRoomPassword opens the masked keyboard for a locked room.

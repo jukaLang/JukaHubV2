@@ -363,7 +363,7 @@ func gmJoinEmptyTitleBody(config *Config) (string, string) {
 	case time.Since(gmj.openedAt) < 4*time.Second:
 		return "Looking for rooms…", "Scanning this Wi-Fi and the online lobby."
 	default:
-		return "No rooms yet", "Host a game from its library page (X → Netplay), then Refresh."
+		return "No rooms yet", "Use Host game in this menu, or X → Netplay in the library, then Refresh."
 	}
 }
 

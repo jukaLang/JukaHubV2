@@ -855,18 +855,16 @@ func partyOpenHostSheet(config *Config) {
 	PlayActivateSound()
 	buttons := []tbxSheetButton{
 		{label: "On this Wi-Fi", primary: true, run: func() { partyHostFlow(false) }},
+		{label: "On the internet", run: func() { partyHostFlow(true) }},
+		{label: "Cancel"},
 	}
-	if IsOnline() {
-		buttons = append(buttons, tbxSheetButton{label: "On the internet", run: func() { partyHostFlow(true) }})
-	}
-	buttons = append(buttons, tbxSheetButton{label: "Cancel"})
 	tbxOpenSheet(config, tbxSheetSpec{
 		title:    "Host a room",
 		subtitle: "Watch together from one handheld",
 		icon:     "party",
 		body: "On this Wi-Fi: friends on the same network find the room under Nearby rooms, or type its code.\n\n" +
-			"On the internet: a public HTTPS link opens the room to anyone with the invite, through a temporary no-account tunnel. " +
-			"Close the room to close the link.",
+			"On the internet: a public HTTPS link opens the room to anyone with the invite, through a temporary no-account tunnel, " +
+			"and the invite is posted to Discord chat automatically when the link is ready. Close the room to close the link.",
 		buttons: buttons,
 		focus:   len(buttons) - 1,
 	})
@@ -1101,6 +1099,7 @@ func partyOpenInviteSheet(config *Config) {
 		invite := partyOnlineInvite()
 		body = "## Watch from anywhere\n" + invite + "\n\n" +
 			"Paste this invite in JukaHub Chat so friends can press Join party, or send it to them directly. " +
+			"The invite is also posted to Discord chat automatically when the online link opens. " +
 			"Anyone with it can join through the internet while this room is open.\n\n" +
 			"On another handheld on this Wi-Fi, open Tools → Watch Party and join with code " + snap.Code + "."
 	default:

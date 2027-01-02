@@ -31,18 +31,17 @@ package main
 // looks running from 45 s, is the verdict. It goes into JukaHub's log with
 // everything a report needs — the counts, the framebuffer's format, the
 // display engine's own description of its layers (/sys/class/disp/disp/attr/
-// sys) and PPSSPP's last lines — and PSP games then get the panel to
-// themselves: JukaHub closes while one plays and comes back after, as for the
-// Xbox (hakux_handoff.go), the way MainUI, MinUI and NextUI start PPSSPP with
-// nothing else on the display. The game that was black is ended and started
-// again that way at once, so the press that found the problem also plays the
-// game. The PPSSPP card says why, and turns it back (ppsspp_managed_ui.go).
+// sys) and PPSSPP's last lines. PSP games stay beside JukaHub either way, so
+// its in-game menu and Juka AI remain available: a picture drawn under
+// JukaHub's last frame is revealed by clearing that frame (vulkan_picture.go),
+// and the PPSSPP card can still give a panel that stays black to PPSSPP alone
+// (ppsspp_managed_ui.go).
 //
 // A look is skipped, and the watch given up, while the handheld sleeps or
 // JukaHub draws over the paused game (the in-game menu, the assistant, an
 // alarm): the panel is not the game's then. A Select + Start force quit that
-// ends a PSP game the watch never saw a picture of chooses the panel-to-itself
-// way too, instead of blaming the PPSSPP build (ppssppNoteForceQuit).
+// ends a PSP game the watch never saw a picture of does not blame the PPSSPP
+// build and does not hand the screen off (ppssppNoteForceQuit).
 
 import (
 	"encoding/binary"
@@ -77,7 +76,11 @@ const (
 	// ppssppPictureRule numbers the rule an automatic choice was made under:
 	// a JukaHub with a better rule (a higher number) tries PSP games beside
 	// it again.
-	ppssppPictureRule = 1
+	// 2 (2027-01-01): PSP games stay beside JukaHub so its in-game menu and
+	// Juka AI remain available; a Vulkan picture under JukaHub's last frame is
+	// revealed by clearing the framebuffer (vulkan_picture.go), not by closing
+	// JukaHub.
+	ppssppPictureRule = 2
 	// ppssppPictureDumpMax bounds the display engine's description in the log.
 	ppssppPictureDumpMax = 1600
 )
@@ -312,10 +315,8 @@ type ppssppPictureRun struct {
 	done     atomic.Bool // the game's process group is gone
 	watching atomic.Bool // the framebuffer answered: looks are coming
 	mu       sync.Mutex
-	looks    int    // looks taken
-	seen     bool   // a look found the picture
-	verdict  string // the failed verdict, once judged
-	restart  bool   // the game is being ended to start again with the panel to itself
+	looks    int  // looks taken
+	seen     bool // a look found the picture
 }
 
 // ppssppPictureCur is the start being watched (one game at a time).
@@ -359,8 +360,7 @@ func ppssppPictureStarted(game libraryGame, launcher string, cmd *exec.Cmd) {
 }
 
 // ppssppPictureExited is the Exited hook (the reaper goroutine): the watch
-// stops, and a game ended for its picture starts again with the panel to
-// itself, or the verdict is told.
+// stops.
 func ppssppPictureExited(game libraryGame, launcher string, _ time.Duration, _ error) {
 	run := ppssppPictureCur.Load()
 	if run == nil || run.game.Path != game.Path || run.launcher != launcher {
@@ -368,18 +368,6 @@ func ppssppPictureExited(game libraryGame, launcher string, _ time.Duration, _ e
 	}
 	run.done.Store(true)
 	ppssppPictureCur.CompareAndSwap(run, nil)
-	run.mu.Lock()
-	verdict, restart := run.verdict, run.restart
-	run.mu.Unlock()
-	switch {
-	case restart:
-		tbxPost(func() { ppssppPictureRelaunch(run.game, run.launcher, 0) })
-	case verdict != "":
-		title := hakuxGameTitle(run.game)
-		tbxPost(func() {
-			ShowToast("PSP: "+title+"'s picture did not reach the screen beside JukaHub — PSP games now get the screen to themselves (PPSSPP card on the Emulators page)", ToastKindWarning)
-		})
-	}
 }
 
 // ppssppPictureState is what the watch of the game on screen has seen, for a
@@ -487,8 +475,10 @@ func ppssppPictureWatch(run *ppssppPictureRun) {
 }
 
 // ppssppPictureFailed records a verdict: the log says everything a report
-// needs, PSP games get the panel to themselves from now on, and the game that
-// was black is ended to start again that way, when it can be. Watch goroutine.
+// needs. PSP games stay beside JukaHub so its in-game menu and Juka AI remain
+// available; vulkan_picture.go clears JukaHub's last frame to show a picture
+// drawn under it, and the PPSSPP card still offers the screen hand-off for a
+// panel that truly stays black. Watch goroutine.
 func ppssppPictureFailed(run *ppssppPictureRun, r *ppssppPictureReader, verdict string, s ppssppPictureSample, elapsed time.Duration) {
 	title := hakuxGameTitle(run.game)
 	logWarn("ppsspp", "picture check: %s ran %s but %s (%s: %s; framebuffer %s; launcher %s)",
@@ -499,59 +489,14 @@ func ppssppPictureFailed(run *ppssppPictureRun, r *ppssppPictureReader, verdict 
 	if tail := ppssppPictureLogTail(8); tail != "" {
 		logInfo("ppsspp", "picture check: PPSSPP's last lines: %s", tail)
 	}
-	_, already := ppssppScreenAloneReason()
-	if err := ppssppSetScreenAlone(ppssppPictureReason(verdict), true); err != nil {
-		logWarn("ppsspp", "picture check: could not record that PSP games get the screen to themselves: %v", err)
-	}
-	// Only a start the hand-off takes (a shell launcher) is worth ending:
-	// RetroArch's PPSSPP core started directly would come back beside JukaHub.
-	restart := !already && launcherShellScript(run.launcher) && psLauncherWaitsForHandoff() && !run.done.Load()
-	run.mu.Lock()
-	run.verdict = verdict
-	run.restart = restart
-	run.mu.Unlock()
-	if !restart {
-		logInfo("ppsspp", "picture check: PSP games get the screen to themselves from the next start")
-		return
-	}
-	// The game is useless as it is: ended the way the in-game menu's Quit
-	// ends it, and started again with the panel to itself once its group is
-	// gone (ppssppPictureExited).
-	logInfo("ppsspp", "picture check: ending %s to start it again with the screen to itself", title)
-	gameLaunchNoteStop(run.cmd)
-	gmQuitting.Store(true)
-	gmInterruptGame(run.cmd)
-	go gmQuitWatch([]*exec.Cmd{run.cmd})
-}
-
-// ppssppPictureRelaunch starts a game the watch ended again, now with the
-// panel to itself. Main thread (posted by the Exited hook); it waits a few
-// frames while something else still holds the screen.
-func ppssppPictureRelaunch(game libraryGame, launcher string, tries int) {
-	title := hakuxGameTitle(game)
-	if exitRequested.Load() {
-		return
-	}
-	if gameScreenSuspended() || videoHoldsScreenAwake() || emuPickOpen() {
-		if tries < hakuxHandoffWaitFrames {
-			requestFrameEvery(50)
-			tbxPost(func() { ppssppPictureRelaunch(game, launcher, tries+1) })
-			return
-		}
-		ShowToast("PSP games now get the screen to themselves — start "+title+" again to play", ToastKindInfo)
-		return
-	}
-	ShowToast(title+"'s picture did not reach the screen beside JukaHub — starting it again with the screen to itself", ToastKindInfo)
-	if err := launchLibraryGame(game, launcher); err != nil {
-		gameLaunchErrorToast(title, err)
-	}
+	logInfo("ppsspp", "picture check: PSP games stay beside JukaHub so the in-game menu and Juka AI work; the PPSSPP card can give them the screen to themselves")
 }
 
 // ── The choice ──────────────────────────────────────────────────────────────
 
 // ppssppScreenAloneReason is why PSP games get the panel to themselves, and
-// whether they do. A choice the picture check made under an older rule is
-// not one any more: this JukaHub tries beside it again.
+// whether they do. A choice an older JukaHub's picture check made under an
+// older rule is not one any more: this JukaHub keeps PSP games beside it.
 func ppssppScreenAloneReason() (string, bool) {
 	st := ppssppSnapshot()
 	if strings.TrimSpace(st.ScreenAlone) == "" {
@@ -563,8 +508,9 @@ func ppssppScreenAloneReason() (string, bool) {
 	return st.ScreenAlone, true
 }
 
-// ppssppSetScreenAlone records the choice: reason "" plays PSP games beside
-// JukaHub again; auto marks one the picture check made.
+// ppssppSetScreenAlone records the player's choice: reason "" plays PSP games
+// beside JukaHub again; auto marks a choice an older JukaHub's picture check
+// made (kept for state compatibility).
 func ppssppSetScreenAlone(reason string, auto bool) error {
 	ppssppMgr.mu.Lock()
 	defer ppssppMgr.mu.Unlock()
@@ -583,8 +529,8 @@ func ppssppSetScreenAlone(reason string, auto bool) error {
 
 // ppssppHandoffWanted reports whether a start goes the screen hand-off's way
 // (hakux_handoff.go): a PSP game, by a shell launcher (JukaHub's PPSSPP
-// script or the firmware's), on a TrimUI, while PSP games get the panel to
-// themselves.
+// script or the firmware's), on a TrimUI, while the player chose the screen
+// hand-off for PSP games.
 func ppssppHandoffWanted(game libraryGame, launcher string) bool {
 	if IsWindows() || !IsTrimuiDevice() || !ppssppIsPSPGame(game, launcher) || !launcherShellScript(launcher) {
 		return false

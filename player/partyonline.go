@@ -231,13 +231,26 @@ func partyOnlineUp(srv *partyServer, port int, code string, gen int) {
 	partyOnline.mu.Unlock()
 
 	srv.room.SetHostAddr(base)
+	invite := base + " " + code
 	partySession.mu.Lock()
 	if partySession.server == srv {
-		partySession.invite = base + " " + code
+		partySession.invite = invite
 	}
 	partySession.mu.Unlock()
-	tbxPost(func() { partyScreen.model.builtAt = time.Time{} })
-	ShowToast("Online room ready — paste the invite in JukaHub Chat", ToastKindSuccess)
+	tbxPost(func() {
+		partyScreen.model.builtAt = time.Time{}
+		partyOnline.mu.Lock()
+		current := partyOnline.gen == gen && partyOnline.on && partyOnline.url == base
+		partyOnline.mu.Unlock()
+		if !current {
+			return
+		}
+		if partyPostInviteToChat(invite) {
+			ShowToast("Online room ready — invite posted to Discord chat", ToastKindSuccess)
+		} else {
+			ShowToast("Online room ready — paste the invite in JukaHub Chat", ToastKindSuccess)
+		}
+	})
 	logWarn("party", "online link %s (%s) ready for room %s", base, provider, code)
 }
 

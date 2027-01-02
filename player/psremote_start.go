@@ -3,20 +3,18 @@ package main
 // psremote_start.go — the part of Play that may wait, kept off the event
 // thread.
 //
-// Before the hand-off, Play needs two answers that can take a while: whether
-// chiaki-stream will start on this firmware (psremote_preflight.go starts it
-// once, up to two seconds) and, for a console with an internet address,
-// whether it is at home (a discovery probe of the home address, up to 700 ms).
-// Both used to be asked on the event thread right before JukaHub quit, so the
-// panel stopped for that long. Now Play is a run of the panel's wake
+// Before the stream starts, Play needs two answers that can take a while:
+// whether chiaki-stream will start on this firmware (psremote_preflight.go
+// starts it once, up to two seconds) and, for a console with an internet
+// address, whether it is at home (a discovery probe of the home address, up to
+// 700 ms). Both used to be asked on the event thread right before the hand-off,
+// so the panel stopped for that long. Now Play is a run of the panel's wake
 // machinery (psremote_wake.go): the console's row says "Starting the stream…",
 // B stops it, A on it says so, and the answers come on this goroutine. A wake
 // that ends in a stream goes on into the same step, with the address its own
-// first wake already chose. Only the hand-off itself (the session file and the
-// detached script, which waits for JukaHub to exit) starts on the main loop,
-// after the last check that the panel is still free for it — a hand-off that
-// started and was then not followed by JukaHub's exit would run the stream
-// whenever JukaHub next quits.
+// first wake already chose. Only the start itself (the session file and the
+// screen child, psremote_child.go) runs on the main loop, after the last check
+// that the panel is still free for it.
 
 import "time"
 
@@ -45,7 +43,7 @@ func psPanelStartStream(c psConsole) {
 // answer (the panel's warm-up has usually found it; a check still running is
 // joined, not repeated) and chooses the address: psChooseStreamHost probes the
 // home address only when c still has both, which a wake's c no longer does
-// (psConsoleAt). Then the hand-off goes to the main loop. listHost is the
+// (psConsoleAt). Then the start goes to the main loop. listHost is the
 // console's key in the panel's list; on says a wake has just seen the console
 // on, for the toast when the stream cannot start now.
 func psStreamGetReady(run *psWakeRun, c psConsole, listHost string, on bool) {

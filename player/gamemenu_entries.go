@@ -55,6 +55,7 @@ type gmEntry struct {
 var gmEntries = []gmEntry{
 	{gmNativeMenu, "nativemenu", "Stock / emulator menu", "Open the stock quick menu, RetroArch's menu or PPSSPP's pause menu"},
 	{gmJoin, "join", "Multiplayer Play", "Join a room and pick which controller you play"},
+	{gmHost, "host", "Host game", "Host the running game and post its join link to Discord chat"},
 	{gmMusic, "music", "Music", "Play, pause and skip JukaHub's music while it plays"},
 	{gmVideo, "video", "Video overlay", "Select a video to play in the bottom-right corner"},
 	{gmStopwatch, "stopwatch", "Stopwatch / Timer", "A running stopwatch or countdown"},
@@ -70,6 +71,7 @@ var gmEntries = []gmEntry{
 	{gmAsk, "ask", "Ask Juka", "With the game assistant on"},
 	{gmOpenChat, "openchat", "Open chat", "Quit, then open the Chat screen"},
 	{gmOpenVoice, "openvoice", "Open voice chat", "Quit, then open the Voice page"},
+	{gmChat, "chat", "Chat", "Read and send Chat messages while the game is paused"},
 	{gmSwitch, "switcher", "Game switcher", "Quit, then pick up another recent game"},
 	{gmRecord, "record", "Record screen", "Record a clip of the game"},
 	{gmPerf, "perf", "Performance", "The game's CPU profile, changed while it runs"},
