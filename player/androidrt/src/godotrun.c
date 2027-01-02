@@ -220,7 +220,26 @@ typedef struct {
 static GFile g_files[MAX_FILES];
 
 static GFile *fileAt(int id) {
-    return (id >= 0 && id < MAX_FILES && g_files[id].used) ? &g_files[id] : NULL;
+    int idx = id - 1;
+    return (idx >= 0 && idx < MAX_FILES && g_files[idx].used) ? &g_files[idx] : NULL;
+}
+
+static void ensureParentDirs(const char *path) {
+    char dir[2048];
+    char *slash, *p;
+    if (!path || strlen(path) >= sizeof dir) return;
+    strcpy(dir, path);
+    slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return;
+    *slash = '\0';
+    for (p = dir + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(dir, 0777);
+            *p = '/';
+        }
+    }
+    mkdir(dir, 0777);
 }
 
 static void fileCloseOne(GFile *f) {
@@ -252,11 +271,12 @@ IMPL(file_open) {
             f->used = 1;
             f->mem = d;
             f->len = (int64_t)len;
-            RETI(id);
+            RETI(id + 1);
             return;
         }
     }
     resolveFsPath(path, full, sizeof full);
+    if (flags & 2) ensureParentDirs(full);
     if (flags == 1) f->fp = fopen(full, "rb");
     else if (flags == 2) f->fp = fopen(full, "wb");
     else if (flags == 3) {
@@ -266,7 +286,7 @@ IMPL(file_open) {
     else f->fp = fopen(full, (flags & 2) ? "w+b" : "rb");
     if (!f->fp) { RETI(-1); return; }
     f->used = 1;
-    RETI(id);
+    RETI(id + 1);
 }
 
 IMPL(file_close) {
@@ -296,7 +316,39 @@ IMPL(file_last_modified) {
     if (!path) { RETJ(0); return; }
     if (strncmp(path, "res://", 6) == 0 || strncmp(path, "assets://", 9) == 0) { RETJ(0); return; }
     resolveFsPath(path, full, sizeof full);
-    RETJ(stat(full, &st) == 0 ? (int64_t)st.st_mtime * 1000 : 0);
+    RETJ(stat(full, &st) == 0 ? (int64_t)st.st_mtime : 0);
+}
+IMPL(file_last_accessed) {
+    char full[2048];
+    const char *path = ARGS(0);
+    struct stat st;
+    if (!path) { RETJ(0); return; }
+    if (strncmp(path, "res://", 6) == 0 || strncmp(path, "assets://", 9) == 0) { RETJ(0); return; }
+    resolveFsPath(path, full, sizeof full);
+    RETJ(stat(full, &st) == 0 ? (int64_t)st.st_atime : 0);
+}
+IMPL(file_size) {
+    char full[2048];
+    const char *path = ARGS(0);
+    struct stat st;
+    if (!path) { RETJ(-1); return; }
+    if (strncmp(path, "res://", 6) == 0 || strncmp(path, "assets://", 9) == 0) {
+        size_t len = 0;
+        unsigned char *d = assetReadAll(assetRel(path), &len);
+        if (!d) { RETJ(-1); return; }
+        free(d);
+        RETJ((int64_t)len);
+        return;
+    }
+    resolveFsPath(path, full, sizeof full);
+    RETJ(stat(full, &st) == 0 && S_ISREG(st.st_mode) ? (int64_t)st.st_size : -1);
+}
+IMPL(file_resize) {
+    GFile *f = fileAt(c->args[0].i);
+    int64_t len = c->args[1].j;
+    if (!f || !f->fp || len < 0) { RETI(1); return; }
+    fflush(f->fp);
+    RETI(ftruncate(fileno(f->fp), (off_t)len) == 0 ? 0 : 1);
 }
 IMPL(file_get_size) {
     GFile *f = fileAt(c->args[0].i);
@@ -336,21 +388,21 @@ IMPL(file_read) {
     int32_t cap = 0;
     void *addr;
     int n;
-    if (!f) { RETI(-1); return; }
+    if (!f) { RETI(0); return; }
     addr = (f->fp || f->mem) ? apak_jniDirectBuffer(ARG(1), &cap) : NULL;
     if (!addr || cap < 0) {
-        RETI(-1);
+        RETI(0);
         return;
     }
     if (cap == 0) { RETI(0); return; }
     if (f->fp) {
         n = (int)fread(addr, 1, (size_t)cap, f->fp);
-        if (n == 0 && feof(f->fp)) { f->eof = 1; RETI(-1); return; }
-        if (n < 0) { RETI(-1); return; }
+        if (n == 0 && feof(f->fp)) { f->eof = 1; RETI(0); return; }
+        if (n < 0) { RETI(0); return; }
         RETI(n);
     } else {
         int64_t left = f->len - f->pos;
-        if (left <= 0) { f->eof = 1; RETI(-1); return; }
+        if (left <= 0) { f->eof = 1; RETI(0); return; }
         n = (int)((int64_t)cap < left ? cap : left);
         memcpy(addr, f->mem + f->pos, (size_t)n);
         f->pos += n;
@@ -361,10 +413,12 @@ IMPL(file_write) {
     GFile *f = fileAt(c->args[0].i);
     int32_t cap = 0;
     void *addr;
-    if (!f || !f->fp) return;
+    if (!f || !f->fp) { RETZ(0); return; }
     addr = apak_jniDirectBuffer(ARG(1), &cap);
-    if (!addr || cap <= 0) return;
-    if (fwrite(addr, 1, (size_t)cap, f->fp) > 0) f->eof = 0;
+    if (!addr || cap < 0) { RETZ(0); return; }
+    if (cap == 0) { RETZ(1); return; }
+    if (fwrite(addr, 1, (size_t)cap, f->fp) > 0) { f->eof = 0; RETZ(1); return; }
+    RETZ(0);
 }
 IMPL(file_is_eof) {
     GFile *f = fileAt(c->args[0].i);
@@ -415,6 +469,11 @@ static void dirAdd(GDir *d, const char *name, int isdir, int *cap) {
     d->count++;
 }
 
+static int dirIsAssets(int access, const char *path) {
+    if (access == 0) return 1;
+    return path && (strncmp(path, "assets://", 9) == 0 || strncmp(path, "res://", 6) == 0);
+}
+
 IMPL(dir_open) {
     int access = c->args[0].i;
     const char *path = ARGS(1);
@@ -425,7 +484,7 @@ IMPL(dir_open) {
     if (!d) { RETI(-1); return; }
     memset(d, 0, sizeof *d);
     d->access = access;
-    if (access == 0) {
+    if (dirIsAssets(access, path)) {
         const char *rel = assetRel(path);
         char **names = NULL;
         size_t n, i;
@@ -457,27 +516,27 @@ IMPL(dir_open) {
     }
     d->used = 1;
     d->cur = 0;
-    RETI(id);
+    RETI(id + 1);
 }
 IMPL(dir_close) {
-    int id = c->args[1].i;
+    int id = c->args[0].i - 1;
     if (id >= 0 && id < MAX_DIRS && g_dirs[id].used) dirFree(&g_dirs[id]);
 }
 IMPL(dir_next) {
-    int id = c->args[1].i;
+    int id = c->args[0].i - 1;
     GDir *d = (id >= 0 && id < MAX_DIRS && g_dirs[id].used) ? &g_dirs[id] : NULL;
     if (!d || d->cur >= d->count) { RETS(""); return; }
     RETS(d->names[d->cur]);
     d->cur++;
 }
 IMPL(dir_is_dir) {
-    int id = c->args[1].i;
+    int id = c->args[0].i - 1;
     GDir *d = (id >= 0 && id < MAX_DIRS && g_dirs[id].used) ? &g_dirs[id] : NULL;
     if (!d || d->cur <= 0 || d->cur > d->count) { RETZ(0); return; }
     RETZ(d->isdir[d->cur - 1]);
 }
 IMPL(dir_current_hidden) {
-    int id = c->args[1].i;
+    int id = c->args[0].i - 1;
     GDir *d = (id >= 0 && id < MAX_DIRS && g_dirs[id].used) ? &g_dirs[id] : NULL;
     if (!d || d->cur <= 0 || d->cur > d->count) { RETZ(0); return; }
     RETZ(d->names[d->cur - 1][0] == '.');
@@ -485,7 +544,7 @@ IMPL(dir_current_hidden) {
 IMPL(dir_exists) {
     int access = c->args[0].i;
     const char *path = ARGS(1);
-    if (access == 0) {
+    if (dirIsAssets(access, path)) {
         RETZ(assetPathExists(assetRel(path), 1));
         return;
     }
@@ -501,7 +560,7 @@ IMPL(dir_file_exists) {
     const char *path = ARGS(1);
     struct stat st;
     if (!path) { RETZ(0); return; }
-    if (access == 0) {
+    if (dirIsAssets(access, path)) {
         RETZ(assetPathExists(assetRel(path), 0));
         return;
     }
@@ -520,20 +579,20 @@ IMPL(dir_fs_file_exists) {
 }
 IMPL(dir_make_dir) {
     char full[2048];
-    if (c->args[0].i == 0) { RETZ(0); return; }
+    if (dirIsAssets(c->args[0].i, ARGS(1))) { RETZ(0); return; }
     resolveFsPath(ARGS(1), full, sizeof full);
     RETZ(mkdir(full, 0777) == 0);
 }
 IMPL(dir_remove) {
     char full[2048];
-    if (c->args[0].i == 0) { RETZ(0); return; }
+    if (dirIsAssets(c->args[0].i, ARGS(1))) { RETZ(0); return; }
     resolveFsPath(ARGS(1), full, sizeof full);
     if (unlink(full) == 0) { RETZ(1); return; }
     RETZ(rmdir(full) == 0);
 }
 IMPL(dir_rename) {
     char from[2048], to[2048];
-    if (c->args[0].i == 0) { RETZ(0); return; }
+    if (dirIsAssets(c->args[0].i, ARGS(1))) { RETZ(0); return; }
     resolveFsPath(ARGS(1), from, sizeof from);
     resolveFsPath(ARGS(2), to, sizeof to);
     RETZ(rename(from, to) == 0);
@@ -555,6 +614,13 @@ IMPL(dir_space_left) {
 
 IMPL(io_cache_dir) { RETS(g_cfg->cacheDir ? g_cfg->cacheDir : ""); }
 IMPL(io_data_dir) { RETS(g_cfg->filesDir ? g_cfg->filesDir : ""); }
+IMPL(io_temp_dir) {
+    static char tmp[2048];
+    const char *cache = g_cfg && g_cfg->cacheDir ? g_cfg->cacheDir : "";
+    snprintf(tmp, sizeof tmp, "%s/tmp", cache);
+    mkdir(tmp, 0777);
+    RETS(tmp);
+}
 IMPL(io_cutouts) { RETO(apak_jniNewIntArray(NULL, 0)); }
 IMPL(io_locale) {
     char loc[32];
@@ -562,7 +628,11 @@ IMPL(io_locale) {
     RETS(loc);
 }
 IMPL(io_model) { RETS(g_cfg->model ? g_cfg->model : "TrimUI Smart Pro"); }
-IMPL(io_scaled_density) { c->ret.f = g_cfg->dpi > 0 ? g_cfg->dpi / 160.0f : 1.0f; }
+IMPL(io_scaled_density) {
+    int dpi = g_cfg->dpi > 0 ? (int32_t)(g_cfg->dpi + 0.5f) : 160;
+    c->ret.f = dpi >= 640 ? 4.0f : dpi >= 480 ? 3.0f : dpi >= 320 ? 2.0f : dpi >= 240 ? 1.5f :
+               dpi >= 160 ? 1.0f : 0.75f;
+}
 IMPL(io_screen_dpi) { RETI(g_cfg->dpi > 0 ? (int32_t)(g_cfg->dpi + 0.5f) : 160); }
 IMPL(io_orientation) { RETI(0); }
 IMPL(io_refresh_rate) { c->ret.d = 60.0; }
@@ -589,6 +659,8 @@ IMPL(io_noop) { (void)c; }
 IMPL(gt_noop) { (void)c; }
 IMPL(gt_true) { RETZ(1); }
 IMPL(gt_false) { RETZ(0); }
+IMPL(gt_zero_i) { RETI(0); }
+IMPL(gt_neg_one_i) { RETI(-1); }
 IMPL(gt_noop_str) { (void)c; }
 IMPL(gt_null) { RETO(NULL); }
 IMPL(gt_activity) { RETO(apak_jniActivity()); }
@@ -622,10 +694,12 @@ IMPL(gt_view_input_handler) { RETO(apak_jniNewInstance("org/godotengine/godot/in
 IMPL(gt_view_holder) { RETO(apak_jniNewInstance("android/view/SurfaceHolder")); }
 IMPL(tts_voices) { RETO(apak_jniNewStringArray(NULL, 0)); }
 IMPL(tts_false) { RETZ(0); }
+IMPL(tts_state) { RETI(0); }
 IMPL(tts_noop) { (void)c; }
 
 static const ApakJMethodDef kGodot[] = {
     M("<init>", "()V", gt_noop),
+    M("getActivity", "()Landroid/app/Activity;", gt_activity),
     M("getActivity", "()Landroidx/fragment/app/FragmentActivity;", gt_activity),
     M("getRenderView", "()Lorg/godotengine/godot/GodotView;", gt_render_view),
     M("getRenderView", "()Lorg/godotengine/godot/GodotRenderView;", gt_render_view),
@@ -636,6 +710,13 @@ static const ApakJMethodDef kGodot[] = {
     M("hasClipboard", "()Z", gt_false),
     M("setClipboard", "(Ljava/lang/String;)V", gt_noop),
     M("getGrantedPermissions", "()[Ljava/lang/String;", gt_permissions),
+    M("isDarkModeSupported", "()Z", gt_false),
+    M("isDarkMode", "()Z", gt_false),
+    M("getAccentColor", "()I", gt_zero_i),
+    M("getBaseColor", "()I", gt_zero_i),
+    M("showDialog", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V", gt_noop),
+    M("showInputDialog", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", gt_noop),
+    M("showFilePicker", "(Ljava/lang/String;Ljava/lang/String;I[Ljava/lang/String;)V", gt_noop),
     M("getCommandLine", "()[Ljava/lang/String;", gt_command_line),
     M("getInputFallbackMapping", "()Ljava/lang/String;", gt_input_mapping),
     M("getGLESVersionCode", "()I", gt_gles_version),
@@ -656,6 +737,24 @@ static const ApakJMethodDef kGodot[] = {
     M("setButtonPausedState", "(Z)V", gt_noop),
     M("setState", "(I)V", gt_noop),
     M("vibrate", "(I)V", gt_noop),
+    M("vibrate", "(II)V", gt_noop),
+    M("onGodotTerminating", "()V", gt_noop),
+    M("nativeBeginBenchmarkMeasure", "(Ljava/lang/String;Ljava/lang/String;)V", gt_noop),
+    M("nativeEndBenchmarkMeasure", "(Ljava/lang/String;Ljava/lang/String;)V", gt_noop),
+    M("nativeDumpBenchmark", "(Ljava/lang/String;)V", gt_noop),
+    M("getGDExtensionConfigFiles", "()[Ljava/lang/String;", gt_permissions),
+    M("checkInternalFeatureSupport", "(Ljava/lang/String;)Z", gt_false),
+    M("nativeSignApk", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", gt_zero_i),
+    M("nativeVerifyApk", "(Ljava/lang/String;)I", gt_zero_i),
+    M("nativeEnableImmersiveMode", "(Z)V", gt_noop),
+    M("isInImmersiveMode", "()Z", gt_false),
+    M("setWindowColor", "(Ljava/lang/String;)V", gt_noop),
+    M("nativeOnEditorWorkspaceSelected", "(Ljava/lang/String;)V", gt_noop),
+    M("nativeBuildEnvConnect", "(Lorg/godotengine/godot/variant/Callable;)Z", gt_false),
+    M("nativeBuildEnvDisconnect", "()V", gt_noop),
+    M("nativeBuildEnvExecute", "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lorg/godotengine/godot/variant/Callable;Lorg/godotengine/godot/variant/Callable;)I", gt_neg_one_i),
+    M("nativeBuildEnvCancel", "(I)V", gt_noop),
+    M("nativeBuildEnvCleanProject", "(Ljava/lang/String;Ljava/lang/String;Lorg/godotengine/godot/variant/Callable;)V", gt_noop),
     M("initInputDevices", "()V", gt_noop),
     M("requestPointerCapture", "()V", gt_noop),
     M("releasePointerCapture", "()V", gt_noop),
@@ -696,10 +795,15 @@ static const ApakJMethodDef kGodot[] = {
 };
 
 static const ApakJMethodDef kGodotIO[] = {
+    M("<init>", "()V", gt_noop),
     M("<init>", "(Landroid/app/Activity;)V", gt_noop),
+    M("<init>", "(Lorg/godotengine/godot/Godot;)V", gt_noop),
     M("getCacheDir", "()Ljava/lang/String;", io_cache_dir),
+    M("getTempDir", "()Ljava/lang/String;", io_temp_dir),
     M("getDataDir", "()Ljava/lang/String;", io_data_dir),
     M("getDisplayCutouts", "()[I", io_cutouts),
+    M("getDisplayRotation", "()I", gt_zero_i),
+    M("hasHardwareKeyboard", "()Z", gt_false),
     M("getLocale", "()Ljava/lang/String;", io_locale),
     M("getModel", "()Ljava/lang/String;", io_model),
     M("getScaledDensity", "()F", io_scaled_density),
@@ -719,19 +823,20 @@ static const ApakJMethodDef kGodotIO[] = {
 };
 
 static const ApakJMethodDef kDirHandler[] = {
+    M("<init>", "()V", gt_noop),
     M("<init>", "(Landroid/content/Context;)V", gt_noop),
     M("assetsFileExists", "(Ljava/lang/String;)Z", dir_assets_file_exists),
     M("filesystemFileExists", "(Ljava/lang/String;)Z", dir_fs_file_exists),
-    M("dirClose", "(II)V", dir_close),
+    M("dirClose", "(I)V", dir_close),
     M("dirExists", "(ILjava/lang/String;)Z", dir_exists),
-    M("dirIsDir", "(II)Z", dir_is_dir),
-    M("dirNext", "(II)Ljava/lang/String;", dir_next),
+    M("dirIsDir", "(I)Z", dir_is_dir),
+    M("dirNext", "(I)Ljava/lang/String;", dir_next),
     M("dirOpen", "(ILjava/lang/String;)I", dir_open),
     M("fileExists", "(ILjava/lang/String;)Z", dir_file_exists),
     M("getDrive", "(II)Ljava/lang/String;", dir_drive),
     M("getDriveCount", "(I)I", dir_drive_count),
     M("getSpaceLeft", "(I)J", dir_space_left),
-    M("isCurrentHidden", "(II)Z", dir_current_hidden),
+    M("isCurrentHidden", "(I)Z", dir_current_hidden),
     M("makeDir", "(ILjava/lang/String;)Z", dir_make_dir),
     M("remove", "(ILjava/lang/String;)Z", dir_remove),
     M("rename", "(ILjava/lang/String;Ljava/lang/String;)Z", dir_rename),
@@ -739,6 +844,7 @@ static const ApakJMethodDef kDirHandler[] = {
 };
 
 static const ApakJMethodDef kFileHandler[] = {
+    M("<init>", "()V", gt_noop),
     M("<init>", "(Landroid/content/Context;)V", gt_noop),
     M("fileClose", "(I)V", file_close),
     M("fileExists", "(Ljava/lang/String;)Z", file_exists),
@@ -746,11 +852,14 @@ static const ApakJMethodDef kFileHandler[] = {
     M("fileGetPosition", "(I)J", file_get_position),
     M("fileGetSize", "(I)J", file_get_size),
     M("fileLastModified", "(Ljava/lang/String;)J", file_last_modified),
+    M("fileLastAccessed", "(Ljava/lang/String;)J", file_last_accessed),
     M("fileOpen", "(Ljava/lang/String;I)I", file_open),
     M("fileRead", "(ILjava/nio/ByteBuffer;)I", file_read),
+    M("fileResize", "(IJ)I", file_resize),
     M("fileSeek", "(IJ)V", file_seek),
     M("fileSeekFromEnd", "(IJ)V", file_seek_from_end),
-    M("fileWrite", "(ILjava/nio/ByteBuffer;)V", file_write),
+    M("fileSize", "(Ljava/lang/String;)J", file_size),
+    M("fileWrite", "(ILjava/nio/ByteBuffer;)Z", file_write),
     M("getContext", "()Landroid/content/Context;", file_context),
     M("isFileEof", "(I)Z", file_is_eof),
     M("setFileEof", "(IZ)V", file_set_eof),
@@ -776,13 +885,18 @@ static const ApakJMethodDef kRenderView[] = {
     M("requestPointerCapture", "()V", gt_view_noop),
     M("releasePointerCapture", "()V", gt_view_noop),
     M("onPointerCaptureChange", "(Z)V", gt_view_noop),
+    M("blockingExitRenderer", "(J)Z", gt_true),
+    M("startRenderer", "()V", gt_view_noop),
     END
 };
 
 static const ApakJMethodDef kTTS[] = {
+    M("<init>", "()V", gt_noop),
     M("<init>", "(Landroid/app/Activity;)V", gt_noop),
+    M("<init>", "(Landroid/content/Context;)V", gt_noop),
     M("updateTTS", "()V", tts_noop),
     M("getVoices", "()[Ljava/lang/String;", tts_voices),
+    M("getState", "()I", tts_state),
     M("init", "()V", tts_noop),
     M("isPaused", "()Z", tts_false),
     M("isSpeaking", "()Z", tts_false),
@@ -794,12 +908,13 @@ static const ApakJMethodDef kTTS[] = {
     M("onStop", "(Ljava/lang/String;Z)V", tts_noop),
     M("pauseSpeaking", "()V", tts_noop),
     M("resumeSpeaking", "()V", tts_noop),
-    M("speak", "(Ljava/lang/String;Ljava/lang/String;IFFIZ)V", tts_noop),
+    M("speak", "(Ljava/lang/String;Ljava/lang/String;IFFJZ)V", tts_noop),
     M("stopSpeaking", "()V", tts_noop),
     END
 };
 
 static const ApakJMethodDef kNetUtils[] = {
+    M("<init>", "()V", gt_noop),
     M("<init>", "(Landroid/app/Activity;)V", gt_noop),
     M("multicastLockAcquire", "()V", gt_noop),
     M("multicastLockRelease", "()V", gt_noop),
@@ -1045,7 +1160,7 @@ static void godotMotion(AInputEvent *ev) {
         float x = AMotionEvent_getX(ev, 0), y = AMotionEvent_getY(ev, 0);
         float dx = x - g_mouseX, dy = y - g_mouseY;
         int buttons = (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_MOVE) ? 1 : 0;
-        ApakJValue a[8], r;
+        ApakJValue a[11], r;
         g_mouseX = x;
         g_mouseY = y;
         memset(&r, 0, sizeof r);
@@ -1056,9 +1171,12 @@ static void godotMotion(AInputEvent *ev) {
         a[3].f = y;
         a[4].f = dx;
         a[5].f = dy;
-        a[6].z = 0;
-        a[7].z = 0;
-        godotCall("dispatchMouseEvent", "(IIFFFFZZ)V", a, &r);
+        a[6].z = 0;      /* double_click */
+        a[7].z = 0;      /* source_mouse_relative */
+        a[8].f = 1.0f;   /* pressure */
+        a[9].f = 0.0f;   /* tilt_x */
+        a[10].f = 0.0f;  /* tilt_y */
+        godotCall("dispatchMouseEvent", "(IIFFFFZZFFF)V", a, &r);
         return;
     }
     if ((source & (AINPUT_SOURCE_JOYSTICK | AINPUT_SOURCE_GAMEPAD)) != 0) {
@@ -1275,18 +1393,17 @@ int runGodotActivity(ActivityRunner *runner, const char *libPath) {
         assets = apak_jniRetain(assets);
 
         memset(a, 0, sizeof a);
-        a[0].l = activity;
-        a[1].l = g_godot;
-        a[2].l = assets;
-        a[3].l = g_io;
-        a[4].l = net;
-        a[5].l = g_dir;
-        a[6].l = g_file;
-        a[7].z = 0; /* use_apk_expansion */
+        a[0].l = g_godot;
+        a[1].l = assets;
+        a[2].l = g_io;
+        a[3].l = net;
+        a[4].l = g_dir;
+        a[5].l = g_file;
+        a[6].z = 0; /* use_apk_expansion */
         memset(&r, 0, sizeof r);
         apak_jniEvent(APAK_JNI_EV_BEFORE_ONCREATE);
         if (godotCall("initialize",
-                      "(Landroid/app/Activity;Lorg/godotengine/godot/Godot;Landroid/content/res/AssetManager;"
+                      "(Lorg/godotengine/godot/Godot;Landroid/content/res/AssetManager;"
                       "Lorg/godotengine/godot/GodotIO;Lorg/godotengine/godot/utils/GodotNetUtils;"
                       "Lorg/godotengine/godot/io/directory/DirectoryAccessHandler;"
                       "Lorg/godotengine/godot/io/file/FileAccessHandler;Z)Z",
