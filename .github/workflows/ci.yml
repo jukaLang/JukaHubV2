@@ -49,11 +49,17 @@ jobs:
     name: Race detector
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GOPROXY: https://proxy.golang.org,direct
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: player/go.mod
+      - name: Install SDL2 development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
       - name: Run tests with the race detector
         run: go test -race ./...
         working-directory: player
@@ -62,11 +68,17 @@ jobs:
     name: Static analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GOPROXY: https://proxy.golang.org,direct
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: player/go.mod
+      - name: Install SDL2 development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
       - name: Run staticcheck
