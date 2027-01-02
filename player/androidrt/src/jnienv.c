@@ -196,6 +196,7 @@ static ApakJEnv *g_mainEnv;
 static int g_ready;
 static int g_trace;
 static int g_unknownPhantom;
+static __thread int g_nativeDepth;
 
 #define CLASS_BUCKETS 4096
 static ApakJClass *g_classes[CLASS_BUCKETS];
@@ -1842,6 +1843,8 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
                         target->sig, defaultName(target->ret));
         return;
     }
+    if (g_nativeDepth > 0)
+        fprintf(stderr, "[unitydbg] fromNative %s.%s%s\n", target->cls->name, target->name, target->sig);
     if (target->impl) {
         ApakJCall call;
         memset(&call, 0, sizeof call);
@@ -1867,12 +1870,21 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         /* The native's own frame starts here: references it takes while it runs
          * are JNI locals it owns, not the runtime's, so the frame drain leaves
          * them alone. */
+        int unitydbg = target->cls && target->cls->name &&
+                       (strstr(target->cls->name, "unity3d") || strstr(target->cls->name, "androidgamesdk"));
+        if (unitydbg)
+            fprintf(stderr, "[unitydbg] native -> %s.%s%s\n", target->cls->name, target->name, target->sig);
         lock();
         e->nativeDepth++;
         startLocals = e->nlocals;
         unlock();
+        g_nativeDepth++;
         ffiCall(native, e, mode == CALL_STATIC ? (void *)(c ? c : owner) : (void *)self, target->args, target->nargs,
                 args, target->ret, ret);
+        g_nativeDepth--;
+        if (unitydbg)
+            fprintf(stderr, "[unitydbg] native <- %s.%s%s ret=%d obj=%p\n", target->cls->name, target->name,
+                    target->sig, ret->i, ret->l);
         lock();
         if (e->nativeDepth > 0) e->nativeDepth--;
         /* ANDROIDPAK_JNI_DEBUG: which native keeps its locals, and how many. */

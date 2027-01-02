@@ -50,12 +50,13 @@ const (
 )
 
 // The page's focus zones, in the order needed to move between them: the play
-// buttons at the bottom, the emulator row just above them, and the save states
-// strip above that.
+// buttons at the bottom, the emulator and ROM rows just above them, and the
+// save states strip above that.
 const (
 	gmetaZoneButtons = iota
 	gmetaZoneStates
 	gmetaZoneEmulator
+	gmetaZoneROM
 )
 
 // gmetaPlayGraphDays is how many days the page's playtime graph covers: two
@@ -117,6 +118,12 @@ type gmetaDetails struct {
 	// optsWasOpen lets the page notice the game options sheet closing, so a
 	// change made there shows on the row at once.
 	optsWasOpen bool
+	// romPaths are the ROM files of this title (including game.Path), and roms
+	// carries their filename, folder, region and size. Both are drawn from
+	// memory; sizes are filled by the background load (gmeta_roms.go).
+	romPaths []string
+	roms     []gmetaROM
+	romRect  sdl.Rect
 	// sharedSyncAt is the last background refresh of the shared description
 	// and rating while the page stays open (game_shared_sync.go).
 	sharedSyncAt time.Time
@@ -286,6 +293,7 @@ func gmetaOpenDetails(game libraryGame) {
 	rec, _ := gmetaGet(game.System, game.Title)
 	ctx, cancel := context.WithCancel(context.Background())
 	lookup := game.System != html5LibrarySystem && gmetaLookupEnabled && gmetaAutoLookup(appConfig) && rec.Scraped == ""
+	romPaths := gmetaROMPaths(game)
 	gmetaUI = gmetaDetails{
 		open:         true,
 		game:         game,
@@ -296,6 +304,8 @@ func gmetaOpenDetails(game libraryGame) {
 		thumbs:       map[string]*sdl.Texture{},
 		pending:      map[string]*image.NRGBA{},
 		cancel:       cancel,
+		romPaths:     romPaths,
+		roms:         gmetaInitialROMs(romPaths),
 		sharedSyncAt: time.Now(),
 	}
 	if lookup {
@@ -303,7 +313,7 @@ func gmetaOpenDetails(game libraryGame) {
 	}
 	gmetaRefreshEmulator(false)
 	PlayActivateSound()
-	gmetaStartLoad(ctx, gen, game, rec, lookup, false)
+	gmetaStartLoad(ctx, gen, game, rec, romPaths, lookup, false)
 	// The features behind More start reading what their chips need.
 	gamePageOpened(game)
 }
@@ -493,23 +503,23 @@ func gmetaCycleEmulator(delta int) bool {
 }
 
 // gmetaStartLoad reads the page's data in the background: the local part (save
-// states, screenshots, CRC, RetroAchievements) and, when asked, the libretro
-// lookup, which may wait on the network.
-func gmetaStartLoad(ctx context.Context, gen int, game libraryGame, rec gmetaRecord, lookup, force bool) {
+// states, screenshots, ROM sizes, CRC, RetroAchievements) and, when asked, the
+// libretro lookup, which may wait on the network.
+func gmetaStartLoad(ctx context.Context, gen int, game libraryGame, rec gmetaRecord, romPaths []string, lookup, force bool) {
 	if !gmetaBackgroundLoads {
 		gmetaUI.loading = false
 		return
 	}
 	online := IsOnline()
-	go gmetaLoadLocal(ctx, gen, game, rec)
+	go gmetaLoadLocal(ctx, gen, game, rec, romPaths)
 	if lookup {
 		go gmetaLoadLookup(ctx, gen, game, rec, online, force)
 	}
 }
 
-// gmetaLoadLocal finds the save states and the RetroAchievements progress, then
-// decodes the state screenshots one by one.
-func gmetaLoadLocal(ctx context.Context, gen int, game libraryGame, rec gmetaRecord) {
+// gmetaLoadLocal finds the save states, the ROM files' sizes and the
+// RetroAchievements progress, then decodes the state screenshots one by one.
+func gmetaLoadLocal(ctx context.Context, gen int, game libraryGame, rec gmetaRecord, romPaths []string) {
 	if game.System == html5LibrarySystem {
 		tbxPost(func() {
 			if gmetaUI.open && gmetaUI.gen == gen {
@@ -525,6 +535,7 @@ func gmetaLoadLocal(ctx context.Context, gen int, game libraryGame, rec gmetaRec
 		states = gmetaListStates(game.Path, gmetaStateDirs(game.Path))
 	}
 	ra := gmetaRAProgress(game)
+	roms := gmetaInspectROMs(romPaths)
 	crc := rec.CRC
 	if crc == "" {
 		if crcs := gmetaROMCRCs(game.Path); len(crcs) > 0 {
@@ -547,6 +558,9 @@ func gmetaLoadLocal(ctx context.Context, gen int, game libraryGame, rec gmetaRec
 		gmetaUI.states = states
 		if len(states) == 0 {
 			gmetaUI.coreNote = ""
+		}
+		if len(roms) > 0 {
+			gmetaUI.roms = roms
 		}
 		gmetaUI.ra = ra
 		if gmetaUI.state >= len(states) {
@@ -694,6 +708,7 @@ func gmetaCloseDetails(sound bool) {
 	wasOpen := gmetaUI.open
 	gmetaUI = gmetaDetails{}
 	gmetaTagUI.open = false
+	gmetaROMUI.open = false
 	gameHistoryUI.open = false
 	gamePageCloseAll()
 	if sound && wasOpen {
@@ -719,7 +734,7 @@ func gmetaReload() {
 	ctx, cancel := context.WithCancel(context.Background())
 	gmetaUI.cancel = cancel
 	gmetaUI.loading = true
-	gmetaStartLoad(ctx, gmetaUI.gen, gmetaUI.game, gmetaUI.rec, false, false)
+	gmetaStartLoad(ctx, gmetaUI.gen, gmetaUI.game, gmetaUI.rec, gmetaUI.romPaths, false, false)
 }
 
 // gmetaRefresh is Y: look the game up again, and re-read its states.
@@ -748,7 +763,7 @@ func gmetaRefresh() {
 	gmetaUI.loading = true
 	gmetaUI.lookup = "Looking up the genre and year…"
 	PlayActivateSound()
-	gmetaStartLoad(ctx, gmetaUI.gen, gmetaUI.game, gmetaUI.rec, gmetaLookupEnabled, true)
+	gmetaStartLoad(ctx, gmetaUI.gen, gmetaUI.game, gmetaUI.rec, gmetaUI.romPaths, gmetaLookupEnabled, true)
 }
 
 // gmetaPlay starts the game: from its auto state (RetroArch resumes it), or
@@ -953,23 +968,44 @@ func gmetaActivateButton(i int) {
 	}
 }
 
+// gmetaShowROMRow reports whether the page has a ROM row: ROM consoles always
+// show the file behind the game, even when there is only one.
+func gmetaShowROMRow() bool { return len(gmetaUI.roms) > 0 }
+
 // gmetaDetailsAction is the page's input.
 func gmetaDetailsAction(act tbxAction) {
+	showEmu := gmetaShowEmulatorRow(gmetaUI.game)
+	showROM := gmetaShowROMRow()
+	hasStates := len(gmetaUI.states) > 0
 	switch act {
 	case tbxActBack:
 		gmetaCloseDetails(true)
 	case tbxActUp:
 		switch gmetaUI.zone {
 		case gmetaZoneButtons:
-			if gmetaShowEmulatorRow(gmetaUI.game) {
+			switch {
+			case showEmu:
 				gmetaUI.zone = gmetaZoneEmulator
-				PlayNavSound()
-			} else if len(gmetaUI.states) > 0 {
+			case showROM:
+				gmetaUI.zone = gmetaZoneROM
+			case hasStates:
 				gmetaUI.zone = gmetaZoneStates
-				PlayNavSound()
+			default:
+				return
 			}
+			PlayNavSound()
 		case gmetaZoneEmulator:
-			if len(gmetaUI.states) > 0 {
+			switch {
+			case showROM:
+				gmetaUI.zone = gmetaZoneROM
+			case hasStates:
+				gmetaUI.zone = gmetaZoneStates
+			default:
+				return
+			}
+			PlayNavSound()
+		case gmetaZoneROM:
+			if hasStates {
 				gmetaUI.zone = gmetaZoneStates
 				PlayNavSound()
 			}
@@ -977,7 +1013,17 @@ func gmetaDetailsAction(act tbxAction) {
 	case tbxActDown:
 		switch gmetaUI.zone {
 		case gmetaZoneStates:
-			if gmetaShowEmulatorRow(gmetaUI.game) {
+			switch {
+			case showROM:
+				gmetaUI.zone = gmetaZoneROM
+			case showEmu:
+				gmetaUI.zone = gmetaZoneEmulator
+			default:
+				gmetaUI.zone = gmetaZoneButtons
+			}
+			PlayNavSound()
+		case gmetaZoneROM:
+			if showEmu {
 				gmetaUI.zone = gmetaZoneEmulator
 			} else {
 				gmetaUI.zone = gmetaZoneButtons
@@ -991,6 +1037,14 @@ func gmetaDetailsAction(act tbxAction) {
 		step := 1
 		if act == tbxActLeft {
 			step = -1
+		}
+		if gmetaUI.zone == gmetaZoneROM {
+			if path, ok := gmetaNextROM(step); ok {
+				gmetaSelectROM(path)
+				gmetaUI.zone = gmetaZoneROM
+				PlayNavSound()
+			}
+			return
 		}
 		if gmetaUI.zone == gmetaZoneEmulator {
 			if gmetaCycleEmulator(step) {
@@ -1010,7 +1064,7 @@ func gmetaDetailsAction(act tbxAction) {
 			PlayNavSound()
 		}
 	case tbxActPageUp, tbxActPageDown:
-		if gmetaUI.zone == gmetaZoneStates && len(gmetaUI.states) > 0 {
+		if gmetaUI.zone == gmetaZoneStates && hasStates {
 			if act == tbxActPageUp {
 				gmetaUI.state = 0
 			} else {
@@ -1019,14 +1073,19 @@ func gmetaDetailsAction(act tbxAction) {
 			PlayNavSound()
 		}
 	case tbxActConfirm:
-		if gmetaUI.zone == gmetaZoneEmulator {
+		switch gmetaUI.zone {
+		case gmetaZoneROM:
+			gmetaROMSOpen()
+			return
+		case gmetaZoneEmulator:
 			gmetaOpenEmulatorPicker()
 			return
-		}
-		if gmetaUI.zone == gmetaZoneStates && gmetaUI.state >= 0 && gmetaUI.state < len(gmetaUI.states) {
-			st := gmetaUI.states[gmetaUI.state]
-			gmetaPlay(&st)
-			return
+		case gmetaZoneStates:
+			if gmetaUI.state >= 0 && gmetaUI.state < len(gmetaUI.states) {
+				st := gmetaUI.states[gmetaUI.state]
+				gmetaPlay(&st)
+				return
+			}
 		}
 		gmetaActivateButton(gmetaUI.button)
 	case tbxActX:
@@ -1311,6 +1370,10 @@ func gmetaHandleKey(e *sdl.KeyboardEvent, config *Config) bool {
 	if gamePageRouteKey(e) {
 		return true
 	}
+	if gmetaROMUI.open {
+		gmetaROMsAction(tbxKeyAction(e))
+		return true
+	}
 	if gmetaTagUI.open {
 		gmetaTagAction(tbxKeyAction(e))
 		return true
@@ -1369,6 +1432,10 @@ func gmetaHandlePad(e *sdl.ControllerButtonEvent, config *Config) bool {
 	if gamePageRoutePad(e) {
 		return true
 	}
+	if gmetaROMUI.open {
+		gmetaROMsAction(tbxPadAction(e))
+		return true
+	}
 	if gmetaTagUI.open {
 		gmetaTagAction(tbxPadAction(e))
 		return true
@@ -1417,6 +1484,9 @@ func gmetaHandleMouse(mx, my int32, config *Config) bool {
 	if gamePageRouteMouse(mx, my) {
 		return true
 	}
+	if gmetaROMsMouse(mx, my) {
+		return true
+	}
 	if gmetaTagUI.open {
 		for _, hit := range gmetaTagUI.rows {
 			if pointInRect(mx, my, hit.rect) {
@@ -1429,6 +1499,11 @@ func gmetaHandleMouse(mx, my int32, config *Config) bool {
 			gmetaTagUI.open = false
 			PlayBackSound()
 		}
+		return true
+	}
+	if gmetaUI.romRect.W > 0 && pointInRect(mx, my, gmetaUI.romRect) {
+		gmetaUI.zone = gmetaZoneROM
+		gmetaROMSOpen()
 		return true
 	}
 	if gmetaUI.emuRect.W > 0 && pointInRect(mx, my, gmetaUI.emuRect) {
@@ -1470,6 +1545,7 @@ func gmetaRender(renderer *sdl.Renderer, config *Config) {
 		if gmetaTagUI.open {
 			gmetaRenderTags(renderer, config)
 		}
+		gmetaRenderROMs(renderer, config)
 		gamePageRenderOver(renderer, config)
 	}
 	if gmetaPick.open {
@@ -1573,7 +1649,9 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	}
 	card := sdl.Rect{X: (screenWidth - cardW) / 2, Y: (screenHeight - cardH) / 2, W: cardW, H: cardH}
 	gmetaUI.card = card
-	sub := g.System + " · " + filepath.Base(g.Path)
+	// The console is the header's subline now: the ROM row below carries the
+	// filename, so the header reads as "what game" rather than a second path.
+	sub := consoleDisplayName(g.System)
 	header := UIPanelHeader(g.Label(), sub, iconEmuGlyphFor(g.System))
 	headerH := UIPanelHeaderBand(config, header, 12)
 	drawOverlayScrim(renderer)
@@ -1589,6 +1667,7 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	btnY := hintY - 14 - btnH
 	topY := card.Y + headerH
 	showEmu := gmetaShowEmulatorRow(g)
+	showROM := gmetaShowROMRow()
 	emuH := int32(0)
 	if showEmu {
 		emuH = fonts.smallH + 16
@@ -1599,6 +1678,21 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 		emuY = stripBottom - emuH
 		stripBottom = emuY - 12
 	}
+	romH := int32(0)
+	romCompact := false
+	romY := int32(0)
+	if showROM {
+		romH = gmetaROMRowHeight(fonts)
+		romY = stripBottom - romH
+		// A short canvas gives up the ROM row's second line before the row
+		// itself: the filename must stay visible on every page.
+		if romY-16-topY < 140 {
+			romH = gmetaROMCompactHeight(fonts)
+			romCompact = true
+			romY = stripBottom - romH
+		}
+		stripBottom = romY - 10
+	}
 	stripH := int32(0)
 	if gmetaUI.loading || gmetaUI.isRA {
 		stripH = gmetaStripHeight(fonts)
@@ -1607,6 +1701,9 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	if stripH > 0 && stripY-16-topY < 140 {
 		stripH = 0 // a short canvas keeps the details and the buttons
 		stripY = stripBottom
+	}
+	if stripH == 0 && gmetaUI.zone == gmetaZoneStates {
+		gmetaUI.zone = gmetaZoneButtons
 	}
 	topH := stripBottom - topY
 	if stripH > 0 {
@@ -1627,6 +1724,11 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	} else {
 		gmetaUI.stateHits = gmetaUI.stateHits[:0]
 	}
+	if showROM {
+		gmetaDrawROM(renderer, config, fonts, innerX, romY, innerW, romH, romCompact)
+	} else {
+		gmetaUI.romRect = sdl.Rect{}
+	}
 	if showEmu {
 		gmetaDrawEmulator(renderer, config, fonts, innerX, emuY, innerW, emuH)
 	} else {
@@ -1637,14 +1739,27 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 	var hint string
 	if gmetaUI.zone == gmetaZoneStates && len(gmetaUI.states) > 0 {
 		down := "Buttons"
-		if showEmu {
+		switch {
+		case showROM:
+			down = "ROMs"
+		case showEmu:
 			down = "Emulator"
 		}
 		hint = hintLine(FooterHint{"A", "Play from this save"}, FooterHint{"Left/Right", "Choose"},
 			FooterHint{"Down", down}, FooterHint{"B", "Back"})
+	} else if gmetaUI.zone == gmetaZoneROM && showROM {
+		act, _ := gmetaROMAction(fonts)
+		hints := []FooterHint{{"A", act}, {"Left/Right", "Switch"}}
+		if len(gmetaUI.states) > 0 {
+			hints = append(hints, FooterHint{"Up", "Saves"})
+		}
+		hints = append(hints, FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
+		hint = hintLine(hints...)
 	} else if gmetaUI.zone == gmetaZoneEmulator && showEmu {
 		hints := []FooterHint{{"A", "Choose"}, {"Left/Right", "Switch"}}
-		if len(gmetaUI.states) > 0 {
+		if showROM {
+			hints = append(hints, FooterHint{"Up", "ROMs"})
+		} else if len(gmetaUI.states) > 0 {
 			hints = append(hints, FooterHint{"Up", "Saves"})
 		}
 		hints = append(hints, FooterHint{"Down", "Buttons"}, FooterHint{"B", "Back"})
@@ -1653,9 +1768,12 @@ func gmetaRenderDetails(renderer *sdl.Renderer, config *Config) {
 		// "/ O": the keyboard opens the options with O (gmetaHandleKey).
 		hints := []FooterHint{{"A", gmetaButtonLabel(gmetaUI.button)}, {"X", "Favorite"}, {"Y", "Look up again"},
 			{"Start / O", "Options"}}
-		if showEmu {
+		switch {
+		case showEmu:
 			hints = append(hints, FooterHint{"Up", "Emulator"})
-		} else if len(gmetaUI.states) > 0 {
+		case showROM:
+			hints = append(hints, FooterHint{"Up", "ROMs"})
+		case len(gmetaUI.states) > 0:
 			hints = append(hints, FooterHint{"Up", "Saves"})
 		}
 		hint = hintLine(append(hints, FooterHint{"B", "Back"})...)
