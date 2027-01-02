@@ -89,6 +89,7 @@ var builtinApplets = []struct {
 	// Machines (machines.go): the physics sandbox.
 	{"Machines", machinesSceneName, ""},
 	{"Steam", "", "steam"},
+	{"Spotify", "", "spotify"},
 	{mailcalAppEntryName, "", "mail"},
 	{"PS Remote Play", "", "chiaki"},
 	// Controller Mode (ctlmode_ui.go): "use the handheld as a PC pad" is
@@ -689,6 +690,9 @@ func builtinAppActionSupported(action string) bool {
 	case "mail":
 		// Mail (mail_*.go) works wherever there is a network.
 		return true
+	case "spotify":
+		// Spotify's previews work wherever there is a network; search is optional.
+		return true
 	case "appcenter":
 		// The catalogue browses everywhere; installs and starts are the
 		// handheld's (appcenter_ui.go).
@@ -709,6 +713,8 @@ func launchBuiltinAppAction(action string) {
 		openSteamPanel()
 	case "mail":
 		mailOpenApp()
+	case "spotify":
+		spotifyOpenScreen(appConfig)
 	case "appcenter":
 		acOpenCenter(appConfig, "")
 	default:

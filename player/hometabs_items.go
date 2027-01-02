@@ -330,6 +330,12 @@ func homeTabsMainItems(c *Config) []homeTabItem {
 		Key: "x:telegram", Title: "Telegram", Sub: "Sign in and join chats", Glyph: "chat",
 		Activate: func(c *Config) { telegramOpenScreen(c) },
 	})
+	// Spotify: search and play songs through Spotify's 30-second previews
+	// (spotify_ui.go). It follows Telegram, below the fixed five and pins.
+	out = append(out, homeTabItem{
+		Key: "x:spotify", Title: "Spotify", Sub: "Play music and previews", Glyph: "spotify",
+		Activate: func(c *Config) { spotifyOpenScreen(c) },
+	})
 	add(m.app(homeTileActionPrefix+"RetroAchievements", "", "RetroArch achievements", "trophy"))
 	add(m.app(homeTileActionPrefix+mailcalAppEntryName, "", "Your inbox", "mail"))
 	add(homeTabsCard(c, HomeFocusBrowser, "", ""))
