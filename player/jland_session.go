@@ -1007,7 +1007,7 @@ func jlandNetLocalEdits(edits []jlandEdit) {
 }
 
 // jlandNetSay sends a message to the session — and, with the Discord switch
-// on, to the community channel with it.
+// on and the General chat destination chosen, to the community channel with it.
 //
 // Nothing here waits for Discord: the line is in the world's feed before this
 // returns, and the community tab queues its own copy for the sender loop
@@ -1184,14 +1184,22 @@ func jlandNetToggleDiscord() {
 }
 
 // jlandChatToggleDest flips where the next message is sent: general (Discord)
-// chat or JukaLand only.
+// chat or JukaLand only. It is one press from the chat box (Y) and the
+// "Send to" row, so switching between the two conversations stays quick.
 func jlandChatToggleDest() {
 	jlandChatDestDiscord = !jlandChatDestDiscord
-	if jlandChatDestDiscord {
+	switch {
+	case jlandChatDestDiscord && jlandNet.active() && !jlandNet.bridgeDiscord:
+		ShowToast("Discord chat is off — turn it on to post there", ToastKindInfo)
+	case jlandChatDestDiscord:
 		ShowToast("Chat will also post to the general channel", ToastKindSuccess)
-	} else {
+	case !jlandNet.active() && !jlandCloudSharedActive():
+		ShowToast("JukaLand-only chat needs a session", ToastKindInfo)
+	default:
 		ShowToast("Chat stays in JukaLand only", ToastKindInfo)
 	}
+	jlandUI.rowSig = ""
+	jlandUI.rowsAt = 0
 	PlayNavSound()
 }
 
@@ -1285,9 +1293,11 @@ func jlandChatSend(text string) error {
 	}
 	// In the shared world the line goes to everyone standing in it, through
 	// the live channel (and jukaland_chat when that table exists). The
-	// community channel still gets its copy when that works.
+	// community channel still gets its copy when that works and the chosen
+	// destination includes it.
+	sharedActive := jlandCloudSharedActive()
 	shared := false
-	if jlandCloudSharedActive() {
+	if sharedActive {
 		if err := jlandCloudSay(text); err == nil {
 			shared = true
 		}
@@ -1297,6 +1307,9 @@ func jlandChatSend(text string) error {
 		discord = postChatMessageFiles(jlandChatSender(), text, nil, true) != ""
 	}
 	if !shared && !discord {
+		if !jlandChatDestDiscord && !sharedActive {
+			return errors.New("join a JukaLand session to chat in JukaLand only")
+		}
 		return errors.New("chat is not available right now")
 	}
 	return nil

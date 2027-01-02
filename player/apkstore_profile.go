@@ -142,6 +142,11 @@ func apkStoreBuildProfile(info apkStoreInfo, roots []string) (GameProfile, error
 			"draws the views it builds at 60 fps; it runs until it calls finish(). If it stops, the launch log names the " +
 			"first exception, unsupported opcode or missing API (docs/ANDROID.md)."
 	}
+	if info.Tier != apkTierJava && apkStoreEngineRunnable(info.Engine) && info.MainLib != "" {
+		notes = "Added by the APK Store from " + filepath.Base(info.Path) + ". AndroidRT drives this " + info.Engine +
+			" game's native start (" + info.MainLib + ") directly instead of its Java shell; the engine runner is " +
+			"experimental. If it stops, the launch log names what is missing (docs/ANDROID.md)."
+	}
 	mainLib := info.MainLib
 	javaOnly := info.Tier == apkTierJava
 	if javaOnly {

@@ -26,10 +26,25 @@ implements the Java methods the game uses, for the packages
   from the APK, the clipboard, a random per-install device id (not a hardware
   identifier), a plain-text key/value store for `getSecureStorageKey` (there
   is no keystore), CPU facts, and the APK's own signing-certificate hash.
+* **The modern Java surface:** the class pack also covers the
+  mcpelauncher-derived classes recent builds ask for: store `Product` and
+  `Purchase`, `NotificationListenerService`, Play Integrity, the JellyBean
+  device manager, `PackageSource`/`PackageSourceListener`, `HTTPRequest` and
+  `HTTPResponse` (including `org.apache.http.Header`), the Xbox HTTP client
+  (`HttpClientRequest`/`Response`, `WebSocket`, native streams and network
+  observer), Xbox Interop (`initializeXboxLive`, `LocalStorage`,
+  `XBLoginCallback`), xal `SecureRandom`, PlayFab helpers, `AccountManager`
+  and `Account`, `GameTextInput` state and input connection, and
+  `java.security.Signature`/`PublicKey`.
 * **`MainActivity`'s superclass** comes from the APK's DEX index: older
   builds extend `NativeActivity`, newer ones androidx `GameActivity`, which
   AndroidRT drives through its natives (`src/gameactivity.c`, host-tested
-  with a fake GameActivity glue, never with the real game).
+  with a fake GameActivity glue, never with the real game). The bridge accepts
+  both `android.content.res.Configuration` and the older
+  `com.google.androidgamesdk.Config`, the long `onTouchEventNative`
+  signature, `onSurfaceRedrawNeededNative`, `onWindowInsetsChangedNative`,
+  `onContentRectChangedNative`, `getDlError`, `finish` and
+  `getGameActivityNativeHandle`.
 * **Audio:** FMOD is told AAudio is unavailable, so it uses OpenSL ES, which
   AndroidRT implements over ALSA (`src/openslessim.c`).
 * **Input:** the evdev reader turns the handheld's buttons into Android
@@ -50,9 +65,16 @@ and it never modifies or skips the game's own checks:
   Play build is expected to show its license error in that state; the
   launcher projects for desktop Linux require owning the game on Google Play
   for the same reason. What the game does is its own decision.
-* **Xbox Live:** sign-in cannot complete; the game stays signed out.
+* **Xbox Live:** the runtime calls the game's own Xbox initializer but
+  sign-in cannot complete; the game stays signed out.
+* **Play Integrity:** logged as unavailable and answered with an empty token;
+  no attestation is fabricated.
+* **HTTP and WebSockets:** requests are not performed by the runtime. Each
+  failure is reported through the game's own native failure callback rather
+  than leaving the game waiting on a response.
 * **On-screen keyboard, URL opening, image picker, sharing:** logged; the
-  picker answers "canceled".
+  picker answers "canceled". Text input state is kept in the class pack, but
+  no on-screen keyboard is shown yet.
 
 ## What to expect from the hardware
 
@@ -86,8 +108,13 @@ game's config selects ES3 and creates its surface before any context.
 ## Known gaps before the title screen
 
 * GameActivity builds: the bridge has only been driven by the fake glue in
-  the smoke suite.
+  the smoke suite, not by a real Minecraft APK. The modern config class,
+  long touch signature and callbacks are inferred from AGDK and the
+  mcpelauncher client, so the first real run may name more natives.
 * The Java surface is built from public knowledge of the game's JNI calls; a
   real run will name more members (the report lists them).
 * FMOD's Java side is minimal (sample rate, block size, asset manager).
 * No text input yet: `showKeyboard` should open JukaHub's on-screen keyboard.
+* Real HTTP/WebSocket transport and Play Integrity attestation are not
+  implemented; a build that requires either before the title screen will
+  stop there.

@@ -7,11 +7,12 @@ package main
 // answers itself. AndroidRT's DEX interpreter can also run a Java activity's
 // startup (Tier 2): a Java/Kotlin app's own views are drawn at 60 fps and it
 // runs until it calls finish(), so it is addable and playable like a native APK.
-// What the runtime still has no answer for is an engine's own OpenGL surface, a
-// TV app's Leanback UI, a media app's decoder and Mono apps; the store names
-// those instead of promising them, and an engine's name usually
-// says which side of that line a game is on: Unity, Godot, GameMaker, LÖVE and
-// SDL games all start in Java even though most of their code is native.
+// What the runtime still has no answer for is an engine's own OpenGL surface
+// through a Java View bridge, a TV app's Leanback UI, a media app's decoder
+// and Mono apps; the store names those instead of promising them. Godot,
+// GameMaker and SDL APKs whose engine library AndroidRT drives natively
+// (GodotLib, RunnerJNILib, SDL_main) are addable like native games; Unity,
+// LÖVE and Cocos2d-x still start in Java and need a View/GL bridge.
 //
 // So the verdict combines three readings: AndroidPak's triage (ABIs, the native
 // entry, the titles it knows — androidpak.go, androidpak_titles.go), the
@@ -322,12 +323,15 @@ func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 		return "An Unreal Engine game: Unreal's Android build runs from its own Java activity with heavy Java glue " +
 			"and a View/GL surface bridge, which AndroidRT does not have.", true
 	case apkEngineGodot:
-		return "A Godot game: Godot's Android export starts in Java and draws through the Java View layer, which " +
-			"AndroidRT does not have. Godot games usually have a PC build, and the Linux arm64 export runs on the " +
-			"handheld through PortMaster.", true
+		return "A Godot game: Godot's Android export starts in Java (GodotApp) around libgodot_android.so. The store " +
+			"found no Godot engine library with the GodotLib natives in this APK's 64-bit ARM libraries, so AndroidRT " +
+			"would only run the Java shell, which has no View/GL bridge. Godot games usually have a PC build, and the " +
+			"Linux arm64 export runs on the handheld through PortMaster.", true
 	case apkEngineGameMaker:
-		return "A GameMaker game: GameMaker's Android runner starts in Java. PortMaster's GMLoader runs a number of " +
-			"GameMaker games from their Android APK on Linux handhelds — check PortMaster for this one.", true
+		return "A GameMaker game: GameMaker's Android runner starts in Java (RunnerActivity) around libyoyo.so. The " +
+			"store found no libyoyo.so with RunnerJNILib's natives in this APK's 64-bit ARM libraries, so AndroidRT " +
+			"would only run the Java shell. PortMaster's GMLoader runs a number of GameMaker games from their Android " +
+			"APK on Linux handhelds — check PortMaster for this one.", true
 	case apkEngineLove:
 		return "A LÖVE game: LÖVE for Android is a Java app around the game's .love file. LÖVE for Linux runs .love " +
 			"games directly (PortMaster carries it).", true
@@ -343,8 +347,9 @@ func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 			"GL bindings. AndroidRT can run its Java startup and DEX bytecode, but it has no Android View/GL surface " +
 			"bridge yet, so it cannot show the game today. libGDX games usually have a desktop (Linux) build.", true
 	case apkEngineSDL:
-		return "An SDL game: SDL's Android port starts in Java (SDLActivity). The same game's Linux build is the " +
-			"better route — many SDL games are in PortMaster.", true
+		return "An SDL game: SDL's Android port starts in Java (SDLActivity). The store found no SDL library with " +
+			"SDL_main or SDLActivity's native entry in this APK's 64-bit ARM libraries, so AndroidRT would only run " +
+			"the Java shell. The same game's Linux build is the better route — many SDL games are in PortMaster.", true
 	case apkEngineFlutter:
 		return "A Flutter app: its UI runs on Android's Java View framework, which AndroidRT does not have.", true
 	case apkEngineReactNative:
@@ -360,6 +365,18 @@ func apkStoreJavaEngine(engine string) (why string, javaOnly bool) {
 	return "", false
 }
 
+// apkStoreEngineRunnable reports whether AndroidRT has a native driver for
+// the engine (Godot's GodotLib, GameMaker's libyoyo RunnerJNILib and SDL's
+// SDL_main). The engine library must also have been found in the APK
+// (EngineReady): the engine label alone can be a helper library.
+func apkStoreEngineRunnable(engine string) bool {
+	switch engine {
+	case apkEngineGodot, apkEngineGameMaker, apkEngineSDL:
+		return true
+	}
+	return false
+}
+
 // apkStoreVerdictInput is everything the verdict reads.
 type apkStoreVerdictInput struct {
 	TriageErr   string   // inspectAndroidPak's refusal, "" when it accepted the APK
@@ -368,6 +385,11 @@ type apkStoreVerdictInput struct {
 	ChosenABI   string   // the ABI triage would run ("" when it refused)
 	Minecraft   bool     // triage recognised Minecraft
 	Engine      string
+	// EngineReady marks an engine APK whose engine library (GodotLib,
+	// GameMaker's libyoyo or SDL's native entry) was found in the chosen ABI,
+	// so AndroidRT can drive the engine's native start instead of the Java
+	// shell.
+	EngineReady bool
 	HasCode     bool
 	Launcher    string
 	// Activities is every declared activity class, for the native-activity
@@ -571,7 +593,13 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 	// entry. Only when no native entry was found does the "Java-only engine"
 	// classification make the APK unloadable.
 	nativeStart := in.Launcher == "android.app.NativeActivity" || in.Launcher == "com.google.androidgamesdk.GameActivity"
-	if why, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly && !nativeStart && in.Entry != apkEntryFound {
+	engineStart := in.EngineReady && apkStoreEngineRunnable(in.Engine)
+	if engineStart && in.ChosenABI != "" && in.ChosenABI != "arm64-v8a" {
+		return apkTierWrongCPU, "32-bit build only (" + in.ChosenABI + ")", "Its native code is 32-bit ARM (" +
+			in.ChosenABI + ") only. AndroidRT loads 64-bit (arm64-v8a) libraries only, so it cannot start this build — " +
+			"look for the 64-bit (arm64-v8a) APK of the same game."
+	}
+	if why, javaOnly := apkStoreJavaEngine(in.Engine); javaOnly && !nativeStart && !engineStart && in.Entry != apkEntryFound {
 		return apkTierJava, apkJavaVerdict, why
 	}
 	// Triage falls back to 32-bit libraries when there are no 64-bit ones, but
@@ -589,6 +617,31 @@ func apkStoreVerdictFor(in apkStoreVerdictInput) (apkStoreTier, string, string) 
 		return apkTierNative, "Native APK — try it (experimental)", "Its launcher starts native code (" + in.Launcher +
 			")." + detail + " AndroidRT has rendered a native game on a Smart Pro, but each APK needs its own test; " +
 			"the launch log names what is missing."
+	}
+	if engineStart {
+		note := ""
+		if in.MinSDK > 28 {
+			note = " It asks for a newer Android (API " + strconv.Itoa(in.MinSDK) + ") than the Android 9 (API 28) " +
+				"AndroidRT reports; many native games ignore the manifest minSdk at runtime, so it may still run — " +
+				"the launch log says."
+		}
+		switch in.Engine {
+		case apkEngineGodot:
+			return apkTierNative, "Godot game — try it (experimental)", "Its launcher is Godot's Java shell, and its " +
+				"library exports GodotLib's natives, which AndroidRT drives directly instead of interpreting the Java " +
+				"shell. Godot games have started on a PC test host; each APK still needs its own test on the handheld — " +
+				"the launch log names what is missing." + note
+		case apkEngineGameMaker:
+			return apkTierNative, "GameMaker game — try it (experimental)", "Its library is GameMaker's native runner " +
+				"(libyoyo.so), which AndroidRT calls directly instead of running RunnerActivity's Java. A host harness " +
+				"has driven its native loop; no real GameMaker title has been confirmed on a handheld yet — the launch " +
+				"log names what is missing." + note
+		case apkEngineSDL:
+			return apkTierNative, "SDL game — try it (experimental)", "Its launcher is SDL's Java activity and its " +
+				"library exports SDL_main, so AndroidRT starts SDL_main through its own SDLActivity side. SDL2 games " +
+				"have started on a PC test host; each APK still needs its own test — the launch log names what is " +
+				"missing." + note
+		}
 	}
 	note := ""
 	if in.MinSDK > 28 {

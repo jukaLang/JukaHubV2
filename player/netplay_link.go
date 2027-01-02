@@ -482,8 +482,14 @@ func netplayLinkBeforeLaunch(plan *netplayPlan) {
 	}
 	var values []raScopeValue
 	if session.Role == netplayJoin {
-		values = append(values, raScopeValue{Key: "netplay_start_as_spectator", Value: "false"})
-		values = append(values, netplayLinkSlotValues(plan.Link.Slot)...)
+		spectator := "false"
+		if session.Spectate {
+			spectator = "true"
+		}
+		values = append(values, raScopeValue{Key: "netplay_start_as_spectator", Value: spectator})
+		if !session.Spectate {
+			values = append(values, netplayLinkSlotValues(plan.Link.Slot)...)
+		}
 	}
 	if plan.Link.Mode == netplayLinkGBA {
 		if v, ok := savestateSRAMFlushValue(); ok {

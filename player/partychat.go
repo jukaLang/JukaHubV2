@@ -43,14 +43,24 @@ func partyChatInviteFromMessage(text string) string {
 	return ""
 }
 
-// partySendInviteToChat posts an invite to community Chat. Main thread.
-func partySendInviteToChat(invite string) {
+// partyPostInviteToChat posts an invite to community Chat, which mirrors it
+// to the Discord channel when the community connection is up. Main thread.
+func partyPostInviteToChat(invite string) bool {
 	invite = strings.TrimSpace(invite)
 	if invite == "" {
+		return false
+	}
+	postChatMessageFiles(chatDisplayName(), partyChatMessageText(invite), nil, true)
+	return true
+}
+
+// partySendInviteToChat posts an invite to community Chat from the invite
+// sheet. Main thread.
+func partySendInviteToChat(invite string) {
+	if !partyPostInviteToChat(invite) {
 		ShowToast("No invite yet", ToastKindInfo)
 		return
 	}
-	postChatMessageFiles(chatDisplayName(), partyChatMessageText(invite), nil, true)
 	ShowToast("Invite sent to Chat — friends press Join party on it", ToastKindSuccess)
 }
 

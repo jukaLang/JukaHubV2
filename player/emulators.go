@@ -1634,6 +1634,9 @@ func launchEmulatorEntry(e emuEntry) {
 		return
 	}
 	noteGameChildStarted(cmd)
+	if ppssppMenu || (ppssppPSPName(e.Name) && launcherShellScript(path) && !retroArchLauncher(path)) {
+		vkPictureStartEmulator(e.Name)
+	}
 	watch.started()
 	recorder := startTimelapse(appConfig, e.Name)
 	go func() {

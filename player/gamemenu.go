@@ -115,8 +115,9 @@ func gmItems(config *Config) []gmItem {
 		// RetroArch's own menu, PPSSPP's pause menu, or the stock quick menu.
 		items = append(items, gmNativeMenu)
 	}
-	// Join another player's room from the menu (gamemenu_join.go).
-	items = append(items, gmJoin)
+	// Join another player's room from the menu (gamemenu_join.go), or host
+	// the running game and post its join link to Discord chat (gamemenu_host.go).
+	items = append(items, gmJoin, gmHost)
 	if _, _, ok := musicGameMenuState(); ok {
 		// Music from JukaHub plays (or was paused for the game): its row comes
 		// right under Resume.
@@ -350,6 +351,8 @@ func gmLabel(it gmItem) (string, string) {
 		return gmVideoMenuLabel()
 	case gmJoin:
 		return gmJoinLabel()
+	case gmHost:
+		return gmHostLabel()
 	}
 	return "Resume game", ""
 }
@@ -619,6 +622,8 @@ func gmPress(config *Config, b gaButton) {
 			gmVideoPickOpen(config)
 		case gmJoin:
 			gmJoinOpen(config)
+		case gmHost:
+			gmHostStart(config)
 		case gmQuick:
 			gmQuickOpenRow()
 		case gmOverlay:

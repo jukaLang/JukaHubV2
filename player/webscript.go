@@ -1,4 +1,3 @@
-
 package main
 
 // webscript.go — the original script pass of the built-in browser.
@@ -184,8 +183,28 @@ func runWebPageScriptsLegacy(source string, base *url.URL) string {
 // timeout (or what is left of the pass), or grows the heap too far. Errors are
 // ignored: a broken script must not stop the page.
 func runWebScript(rt *goja.Runtime, code string, remaining time.Duration) {
+	// Compile before starting the guard: goja cannot interrupt compilation, so
+	// a slow compile must not consume the script's run budget or leave an
+	// interrupt pending for its first instruction. Large scripts reuse the DOM
+	// pass's compiled-program cache, so a reload does not compile them again.
+	started := time.Now()
+	prog := webJSProgramCached("", code)
+	if prog == nil {
+		p, err := webJSCompileProgram("", code)
+		if err != nil {
+			return
+		}
+		webJSProgramKeep("", code, p)
+		prog = p
+	}
+	if elapsed := time.Since(started); remaining > 0 {
+		remaining -= elapsed
+		if remaining <= 0 {
+			return
+		}
+	}
 	stop := webScriptGuard(rt, remaining)
-	_, _ = rt.RunString(code)
+	_, _ = rt.RunProgram(prog)
 	stop()
 	rt.ClearInterrupt()
 }

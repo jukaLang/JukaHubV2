@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-12-19",
+  "updated": "2027-01-01",
   "note": "This is the public record of what has actually been tested for Android apps in JukaHub. It is not a promise that other APKs will run. Levels: played = used on a TrimUI Smart Pro; started = launched under AndroidRT on a test PC and presented frames to a null graphics driver (no screen, controls or sound were verified); checked = the APK or a test was inspected, not launched as an app; listed = shown in the Store for reference with no test yet; blocked = a known missing feature or hardware requirement.",
   "entries": [
     {
@@ -12,6 +12,16 @@
       "result": "Played on a TrimUI Smart Pro with AndroidRT: A enters the menus, the left stick steers, X jumps and B returns to JukaHub.",
       "testedOn": "TrimUI Smart Pro, AndroidRT build shipped with JukaHub",
       "limits": "Sound and controllers other than the built-in pad were not tested."
+    },
+    {
+      "id": "astro-strike",
+      "title": "Astro Strike",
+      "package": "com.astrostrike.game",
+      "kind": "title",
+      "status": "started",
+      "result": "Started under AndroidRT on a PC test host (qemu-aarch64) with a mock EGL/GLES driver: 5- and 30-frame runs exited 0 and delivered BUTTON_A input.",
+      "testedOn": "PC test host, cross-built AndroidRT, mock EGL/GLES",
+      "limits": "Pixels went to a mock graphics driver. A Smart Pro run, graphics, sound and real controls were not checked."
     },
     {
       "id": "supertuxkart-android",
@@ -109,7 +119,7 @@
       "status": "started",
       "result": "Host loader tests started Java activities written for AndroidRT, inflated XML layouts and drew their views at 60 fps. AndroidRT interprets the activity's own DEX bytecode.",
       "testedOn": "PC host loader test activities",
-      "limits": "No third-party Java or Kotlin app has been confirmed working on a Smart Pro. Leanback TV apps, MediaCodec video, and engines with their own OpenGL surface still stop."
+      "limits": "No third-party Java or Kotlin app has been confirmed working on a Smart Pro. Leanback TV apps, MediaCodec video, and engines without a native runner (Unity, LÖVE, Cocos and others) still stop."
     },
     {
       "id": "glory-of-rome",
@@ -137,9 +147,9 @@
       "package": "com.mojang.minecraftpe",
       "kind": "title",
       "status": "checked",
-      "result": "AndroidRT ships a class pack for Minecraft's Java side. The store and licence checks answer as unavailable, never as granted.",
+      "result": "AndroidRT ships a class pack and GameActivity support for Minecraft's Java side, covering the modern mcpelauncher-derived JNI surface. The store and licence checks answer as unavailable, never as granted.",
       "testedOn": "Class pack design and JNI tests only",
-      "limits": "Nobody has run a Minecraft APK on a handheld. It needs OpenGL ES 3.0 and most of the 1 GB of RAM, and a Google Play build may refuse to start without its licence."
+      "limits": "Nobody has run a Minecraft APK on a handheld, and no real Minecraft APK was available for the host smoke test. It needs OpenGL ES 3.0 and most of the 1 GB of RAM, and a Google Play build may refuse to start without its licence."
     },
     {
       "id": "vcmi",
@@ -156,7 +166,7 @@
       "title": "GameMaker games",
       "kind": "category",
       "status": "checked",
-      "result": "A host harness with fake SDL and EGL libraries drove the gamerunner loop and delivered pad, touch and axis events to libyoyo's registered natives.",
+      "result": "A host harness with fake SDL/EGL drove the gamerunner loop, called libyoyo's RunnerJNILib natives directly and delivered pad, touch and axis events.",
       "testedOn": "PC host harness test only",
       "limits": "No real GameMaker title was loaded or seen in game. Real response, sound and a Smart Pro test are still needed."
     },
@@ -299,13 +309,22 @@
     },
     {
       "id": "engine-games",
-      "title": "Godot and LÖVE games",
+      "title": "Godot games",
+      "kind": "category",
+      "status": "started",
+      "result": "The Godot runner started Astro Strike on a PC test host with a mock EGL/GLES driver; 5- and 30-frame runs exited 0 and delivered BUTTON_A input.",
+      "testedOn": "PC test host, cross-built AndroidRT, mock EGL/GLES",
+      "limits": "No Godot title has been run on a Smart Pro, and graphics, sound and real controls were not verified."
+    },
+    {
+      "id": "love-games",
+      "title": "LÖVE games",
       "kind": "category",
       "status": "blocked",
-      "result": "Their Android builds start in Java (GodotApp, LÖVE's activity) and draw through their own Java/GL bridge, which AndroidRT does not have.",
+      "result": "LÖVE for Android is a Java app around the .love file. AndroidRT has no LÖVE runner and no View/GL bridge for its Java shell.",
       "testedOn": "Engine structure inspection",
-      "limits": "No Godot or LÖVE title has been started under AndroidRT.",
-      "route": "Their PC builds, or a .love file with LÖVE for Linux, usually run on the handheld through PortMaster."
+      "limits": "No LÖVE title has been started under AndroidRT.",
+      "route": "Run the .love file with LÖVE for Linux (PortMaster carries it) or use a full Android firmware."
     },
     {
       "id": "f-droid-android",

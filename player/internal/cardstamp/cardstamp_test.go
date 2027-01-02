@@ -31,8 +31,9 @@ func stamp(t *testing.T, root string) string {
 
 func TestStableWhenNothingChanges(t *testing.T) {
 	root := mk(t)
-	if stamp(t, root) != stamp(t, root) {
-		t.Fatal("stamp must be deterministic")
+	before := stamp(t, root)
+	if after := stamp(t, root); after != before {
+		t.Fatalf("stamp must be deterministic: %q then %q", before, after)
 	}
 }
 

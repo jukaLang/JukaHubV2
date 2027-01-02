@@ -2295,6 +2295,16 @@ expect "global references" "$WORK/jni.log" "[jnigame] ok: a global reference is 
 expect "the store never claims a license" "$WORK/jni.log" "[jnigame] store license verified=0 received=0"
 expect "the store reports itself unavailable to the game" "$WORK/jni.log" "[jnigame] native: store initialized=0 listener=0x5eed"
 expect "a posted Java callback reaches a registered native" "$WORK/jni.log" "[jnigame] native: image pick canceled, token 77"
+expect "the modern class pack classes are found" "$WORK/jni.log" "[jnigame] ok: modern class pack: 28 classes, 0 missing"
+expect "the text backend and caret keep their state" "$WORK/jni.log" '[jnigame] ok: text backend "hello" caret=2'
+expect "Xbox initialization reaches the game's own native" "$WORK/jni.log" "[jnigame] native: nativeInitializeXboxLive(17,34)"
+expect "Play Integrity answers an empty token" "$WORK/jni.log" '[jnigame] native: nativeSetIntegrityToken("")'
+expect "a posted UI-thread callback reaches the game" "$WORK/jni.log" "[jnigame] native: nativeRunNativeCallbackOnUiThread(119)"
+expect "HTTPRequest returns an empty unavailable response" "$WORK/jni.log" "[jnigame] ok: HTTPRequest returns an empty unavailable response"
+expect "an Xbox HTTP request reports failure through its native callback" "$WORK/jni.log" \
+    "[jnigame] native: HTTP OnRequestFailed handle=153 error=Error"
+expect "GameTextInput State keeps its text and selection" "$WORK/jni.log" \
+    "[jnigame] ok: GameTextInput State keeps its text and selection"
 expect "no JNI check failed" "$WORK/jni.log" "[jnigame] onCreate done, 0 failure(s)"
 expect "android.os.Build describes the handheld" "$WORK/jni.log" "[jnigame] Build.MODEL=Smart Pro MANUFACTURER=TrimUI SDK_INT=33"
 expect "exit prints the compatibility report" "$WORK/jni.log" "[androidrt][jni] report:"
@@ -2318,8 +2328,12 @@ expect "ANDROIDPAK_JNI=off hands the game no env" "$WORK/jni-off.log" "[jnigame]
 # ── 4c. an androidx GameActivity game (no ANativeActivity_onCreate) ──
 echo "== GameActivity bridge =="
 $CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC "$HERE/fake_gameact.c" -o "$LIBDIR/libgameact.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -DFAKE_GA_CONFIG "$HERE/fake_gameact.c" \
+    -o "$LIBDIR/libgameactcfg.so"
+$CC -O0 -g -std=gnu11 $WARN -I"$SRC" -shared -fPIC -DFAKE_GA_CONFIG -DFAKE_GA_EXPORT_ONLY "$HERE/fake_gameact.c" \
+    -o "$LIBDIR/libgameactexport.so"
 run_to "$WORK/gameact.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libgameact.so ANDROIDRT_SMOKE_FRAMES=8 \
-    ANDROIDRT_SMOKE_INPUT=1 $TO "$LOADER"
+    ANDROIDRT_SMOKE_INPUT=1 ANDROIDRT_SMOKE_TOUCH=1 $TO "$LOADER"
 expect_rc "GameActivity game exits 0" 0
 expect "the glue's JNI_OnLoad registers its natives" "$WORK/gameact.log" "[gameact] JNI_OnLoad registered the GameActivity natives"
 expect "initializeNativeCode gets the internal data path" "$WORK/gameact.log" "[gameact] initializeNativeCode internal $WORK/data/files"
@@ -2329,11 +2343,33 @@ expect "onStart with the native handle" "$WORK/gameact.log" "[gameact] onStartNa
 expect "onResume" "$WORK/gameact.log" "[gameact] onResumeNative handle=ok"
 expect "surface created" "$WORK/gameact.log" "[gameact] onSurfaceCreatedNative handle=ok surface=yes"
 expect "surface sized to the panel" "$WORK/gameact.log" "[gameact] onSurfaceChangedNative 1280x720 format 1"
+expect "surface redraw callback" "$WORK/gameact.log" "[gameact] onSurfaceRedrawNeededNative handle=ok surface=yes"
+expect "window insets callback" "$WORK/gameact.log" "[gameact] onWindowInsetsChangedNative handle=ok"
+expect "content rect callback" "$WORK/gameact.log" "[gameact] onContentRectChangedNative 0,0 1280x720"
 expect "window focus" "$WORK/gameact.log" "[gameact] onWindowFocusChangedNative 1"
 expect "a button press reaches onKeyDownNative as a KeyEvent" "$WORK/gameact.log" "[gameact] onKeyDownNative keyCode=96"
 expect "and its release onKeyUpNative" "$WORK/gameact.log" "[gameact] onKeyUpNative keyCode=96"
+expect "the long touch native receives the MotionEvent and its fields" "$WORK/gameact.log" \
+    "[gameact] onTouchEventNative long handle=ok pointers=1 action=0 javaAction=0 source=4097 eventTime=ok"
+expect "the touch release arrives as ACTION_UP" "$WORK/gameact.log" \
+    "[gameact] onTouchEventNative long handle=ok pointers=1 action=1 javaAction=1"
 expect "teardown ends in terminateNativeCode" "$WORK/gameact.log" "[gameact] terminateNativeCode handle=ok"
 expect_not "every native got the handle initializeNativeCode returned" "$WORK/gameact.log" "handle=WRONG"
+run_to "$WORK/gameact-config.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libgameactcfg.so \
+    ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "GameActivity game with the older Config class exits 0" 0
+expect "initializeNativeCode selects the older Config class" "$WORK/gameact-config.log" \
+    "GameActivity.onCreate (initializeNativeCode, config com/google/androidgamesdk/Config)"
+expect "the older Config signature initializes the game" "$WORK/gameact-config.log" \
+    "[gameact] initializeNativeCode assets=yes config=yes"
+expect_not "no native failed with the older Config signature" "$WORK/gameact-config.log" "handle=WRONG"
+run_to "$WORK/gameact-export.log" env ANDROIDPAK_MAINLIB=lib/arm64-v8a/libgameactexport.so \
+    ANDROIDRT_SMOKE_FRAMES=5 $TO "$LOADER"
+expect_rc "GameActivity game with an exported Config initializer exits 0" 0
+expect "an exported initializer gets the Config class" "$WORK/gameact-export.log" \
+    "GameActivity.onCreate (initializeNativeCode, config com/google/androidgamesdk/Config)"
+expect "the exported initializer starts the game" "$WORK/gameact-export.log" \
+    "[gameact] initializeNativeCode assets=yes config=yes"
 
 # ── 4d. an SDL2 game (its SDL_main starts in Java's SDLActivity) ─────
 # SDL2's Java class is the only caller of the game's SDL_main. The runtime

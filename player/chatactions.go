@@ -188,8 +188,11 @@ func chatSelectionActions(index int) []chatProfileAction {
 	if own && msg.Pending && len(msg.Files) > 0 && tab == chatTabCommunity {
 		actions = append(actions, chatProfileAction{label: "Cancel", kind: "cancel_upload"})
 	}
-	if _, ok := chatNetplayInviteFromMessage(msg.Text); ok {
+	if invite, ok := chatNetplayInviteFromMessage(msg.Text); ok {
 		actions = append(actions, chatProfileAction{label: "Join game", kind: "join_netplay"})
+		if netplayInviteSupportsObserver(invite) {
+			actions = append(actions, chatProfileAction{label: "Join as observer", kind: "watch_netplay"})
+		}
 	}
 	if _, ok := chatVoiceInviteFromMessage(msg.Text); ok {
 		actions = append(actions, chatProfileAction{label: "Join Voice", kind: "join_voice"})
@@ -439,14 +442,14 @@ func activateChatSelectionAction(kind string, config *Config) {
 	}
 	tab := chatActiveTabID()
 	switch kind {
-	case "join_netplay":
+	case "join_netplay", "watch_netplay":
 		invite, ok := chatNetplayInviteFromMessage(msg.Text)
 		clearChatSelection()
 		if !ok {
 			return
 		}
 		PlayActivateSound()
-		netplayJoinFromChat(invite, config)
+		netplayJoinFromChatRole(invite, config, kind == "watch_netplay")
 	case "join_voice":
 		invite, ok := chatVoiceInviteFromMessage(msg.Text)
 		clearChatSelection()

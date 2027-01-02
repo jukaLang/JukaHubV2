@@ -344,8 +344,8 @@ type ppssppBinaryScan struct {
 //   - FirmwareScan: the cached firmware binary version.
 //   - ScreenAlone: why PSP games get the panel to themselves — JukaHub closes
 //     while one plays (hakux_handoff.go); "" plays them beside JukaHub.
-//     ScreenAloneAt is when, ScreenAloneAuto whether the picture check chose
-//     it (ppsspp_picture.go) rather than the player, ScreenAloneRule the
+//     ScreenAloneAt is when, ScreenAloneAuto whether an older JukaHub's
+//     picture check chose it rather than the player, ScreenAloneRule the
 //     check's rule then.
 type ppssppState struct {
 	Builds        []ppssppBuild     `json:"builds,omitempty"`
@@ -1726,23 +1726,17 @@ func ppssppAgeFrom(stat, uptime string) (time.Duration, bool) {
 // Where the picture check watches the game (ppsspp_picture.go) it knows
 // better (2026-11-23): a game whose picture it saw started fine, so the build
 // is not blamed; one it looked at and never saw a picture of had a panel
-// problem, which another PPSSPP beside JukaHub would have too (the firmware's
-// was black the same way on 2026-11-15), so PSP games get the panel to
-// themselves instead. Before its first look it says nothing either way.
+// problem, not a failing build, and PSP games stay beside JukaHub so its
+// in-game menu and Juka AI remain available (the PPSSPP card can still give
+// them the screen to themselves). Before its first look it says nothing either
+// way.
 func ppssppNoteForceQuit() {
 	if !ppssppManagedEnabled() {
 		return
 	}
 	switch looked, seen, early := ppssppPictureState(); {
 	case looked && !seen:
-		if _, on := ppssppScreenAloneReason(); !on {
-			if err := ppssppSetScreenAlone("it was ended with Select + Start while its picture had not reached the panel", true); err == nil {
-				logWarn("ppsspp", "a PSP game was ended with Select + Start before its picture reached the panel; PSP games get the screen to themselves from the next start")
-				tbxPost(func() {
-					ShowToast("No PSP picture beside JukaHub — PSP games now get the screen to themselves: start the game again", ToastKindInfo)
-				})
-			}
-		}
+		logWarn("ppsspp", "a PSP game was ended with Select + Start before its picture reached the panel; PSP games stay beside JukaHub")
 		return
 	case looked, early:
 		// A picture was seen (the build started fine), or the watch has not
