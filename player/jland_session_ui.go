@@ -6,9 +6,9 @@ package main
 // JukaLand screen and in the browser's offline page. The session sheet hosts,
 // lists the sessions heard on the Wi-Fi, joins one with a press or with a code,
 // and says who is in the world. The chat sheet is the session's chat: a quick
-// phrase for a pad, a real message through the on-screen keyboard, and the
-// Discord switch that also posts what you say to the community channel, and
-// shows what the channel says back.
+// phrase for a pad, a real message through the on-screen keyboard, the
+// destination switch (General chat or JukaLand only), and the Discord switch
+// that reads the community channel and posts there when General chat is chosen.
 
 import (
 	"fmt"
@@ -472,25 +472,30 @@ func jlandQuickChat() {
 	jlandOpenChatSheet()
 }
 
-// jlandChatRows builds the chat sheet's rows.
+// jlandChatRows builds the chat sheet's rows. The destination row sits right
+// under Say something so switching between the normal chat and JukaLand only
+// is one step from the keyboard, and Y switches it from anywhere in the box.
 func jlandChatRows() []jlandSheetRow {
 	rows := []jlandSheetRow{
 		{label: "Say something…", detail: "Opens the keyboard", action: jlandActSay},
+		{label: jlandChatDestLabel(), detail: jlandChatDestDetail(), action: jlandActChatDest},
 		{label: jlandQuickPhrases[jlandUI.quick%len(jlandQuickPhrases)], detail: "Left / Right changes it", action: jlandActQuick},
 	}
 	// A line the channel did not take is offered again here, word for word:
-	// the player does not have to type it a second time.
-	if line, ok := jlandChatUnsent(); ok {
-		rows = append(rows, jlandSheetRow{
-			label:  "Retry: " + partyCleanLabel(line.Text, 22),
-			detail: "Post it again",
-			action: jlandActRetry,
-		})
+	// the player does not have to type it a second time. Retry posts to the
+	// general channel, so it only appears while that is the destination.
+	if jlandChatDestDiscord {
+		if line, ok := jlandChatUnsent(); ok {
+			rows = append(rows, jlandSheetRow{
+				label:  "Retry: " + partyCleanLabel(line.Text, 22),
+				detail: "Post it again",
+				action: jlandActRetry,
+			})
+		}
 	}
 	if jlandNet.active() {
 		rows = append(rows, jlandSheetRow{label: jlandDiscordLabel(), action: jlandActDiscord})
 	}
-	rows = append(rows, jlandSheetRow{label: jlandChatDestLabel(), action: jlandActChatDest})
 	rows = append(rows, jlandSheetRow{label: "Close", action: jlandActClose})
 	return rows
 }
@@ -501,6 +506,28 @@ func jlandChatDestLabel() string {
 		return "Send to: General chat"
 	}
 	return "Send to: JukaLand only"
+}
+
+// jlandChatDestDetail says what the chosen destination means right now, so the
+// row is honest about a session that is not running or a Discord switch that is
+// off.
+func jlandChatDestDetail() string {
+	if !jlandChatDestDiscord {
+		if jlandNet.active() || jlandCloudSharedActive() {
+			return "Stays in JukaLand"
+		}
+		return "Needs a session"
+	}
+	if jlandNet.active() {
+		if jlandNet.bridgeDiscord {
+			return "Session and Discord"
+		}
+		return "Session only (Discord off)"
+	}
+	if jlandCloudSharedActive() {
+		return "Shared world and Discord"
+	}
+	return "Discord community"
 }
 
 // jlandDiscordLabel names the Discord mirror's state in one row.
@@ -1021,6 +1048,9 @@ func jlandSheetPad(config *Config, e *sdl.ControllerButtonEvent) jlandOutcome {
 		case sdl.CONTROLLER_BUTTON_RIGHTSHOULDER:
 			jlandChatScrollBy(-jlandChatPage())
 			return jlandHandled
+		case sdl.CONTROLLER_BUTTON_Y:
+			jlandChatToggleDest()
+			return jlandHandled
 		}
 	}
 	switch e.Button {
@@ -1070,6 +1100,9 @@ func jlandSheetKey(config *Config, e *sdl.KeyboardEvent) jlandOutcome {
 			return jlandHandled
 		case sdl.K_PAGEDOWN:
 			jlandChatScrollBy(-jlandChatPage())
+			return jlandHandled
+		case sdl.K_y:
+			jlandChatToggleDest()
 			return jlandHandled
 		}
 	}
@@ -1416,17 +1449,29 @@ func jlandDrawBlockSheet(r *sdl.Renderer, config *Config, view sdl.Rect) {
 // chips: the world underneath never shows through the chat text.
 func jlandChatBoxFill() sdl.Color { return overlayCardFill() }
 
-// jlandChatSheetInfo names the chat box's header.
+// jlandChatSheetInfo names the chat box's header, including where a message
+// said now will go.
 func jlandChatSheetInfo() (string, string) {
 	if jlandNet.active() {
 		detail := "Session chat"
-		if jlandNet.bridgeDiscord {
+		if jlandNet.bridgeDiscord && jlandChatDestDiscord {
 			detail = "Session and Discord chat"
+		} else if !jlandChatDestDiscord {
+			detail = "Session chat · JukaLand only"
 		}
 		if jlandNet.roomName != "" {
 			detail = jlandNet.roomName + " · " + detail
 		}
 		return "Chat", detail
+	}
+	if jlandCloudSharedActive() {
+		if jlandChatDestDiscord {
+			return "Chat", "Shared world and Discord"
+		}
+		return "Chat", "Shared world · JukaLand only"
+	}
+	if !jlandChatDestDiscord {
+		return "Chat", "JukaLand only · no session"
 	}
 	return "Chat", "Discord community"
 }
@@ -1598,7 +1643,7 @@ func jlandDrawChatBox(r *sdl.Renderer, config *Config, view sdl.Rect) {
 		y += rowH + gap
 	}
 
-	hint := hintLine(FooterHint{Button: "A", Label: "Select"}, FooterHint{Button: "L1/R1", Label: "Scroll"}, FooterHint{Button: "B", Label: "Close"})
+	hint := hintLine(FooterHint{Button: "A", Label: "Select"}, FooterHint{Button: "Y", Label: "Send to"}, FooterHint{Button: "L1/R1", Label: "Scroll"}, FooterHint{Button: "B", Label: "Close"})
 	hw, _ := measureText(hintFont, hint)
 	renderText(r, config, hintFont, hint, ColorTextSecondary(), card.X+(card.W-hw)/2, card.Y+card.H-hintH+4)
 }

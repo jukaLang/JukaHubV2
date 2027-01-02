@@ -331,17 +331,22 @@ A session still needs the host online — there is no server-side world.
 
 ## Chat
 
-JukaLand's chat is the session's chat, and it is also the JukaHub Discord
+JukaLand's chat is the session's chat, and it can also be the JukaHub Discord
 channel: the app already ships a Community channel for the **Chat** screen, so
-the same conversation is used in game.
+the same conversation can be used in game. A **Send to** row (and **Y**) picks
+where the next message goes: **General chat** posts to Discord as well, while
+**JukaLand only** keeps it among the players in JukaLand and never posts it to
+the normal chat.
 
 - **T** (or **L2**, a tap) opens the full chat box: an opaque window over the
   world with the recent conversation, scrolled with **L1/R1** (or Page Up/Down,
   or the mouse wheel),
-  and **Say something…** to open the keyboard, a quick phrase a pad can send
-  with one press, and the **Discord chat** row in a session. The box shows the
-  whole recent Discord community log even with no session running; in a session
-  it also shows the session chat, with the sender's own Discord copies marked
+  and **Say something…** to open the keyboard, **Send to: General chat** /
+  **Send to: JukaLand only** to choose the destination, a quick phrase a pad can
+  send with one press, and the **Discord chat** row in a session. **Y** switches
+  the destination from anywhere in the box. The box shows the whole recent
+  Discord community log even with no session running; in a session it also
+  shows the session chat, with the sender's own Discord copies marked
   `(sending…)` or `(not sent)`. The **Chat** row on the session sheet and
   **Start → Chat** on the pause sheet open the same box; closing it from the
   pause sheet returns to the pause sheet.
@@ -352,9 +357,15 @@ the same conversation is used in game.
   A retries"); **A** mutes or unmutes the call. The call keeps running when
   the game is left, and the **Chat** screen's **Voice** tab has the room's
   controls.
-- **Discord chat: On** (the default) posts what you say to the community channel
-  as well, and shows what the channel says back in the world, marked with `#`.
-  Turn it off and the conversation stays between the players in the session.
+- **Discord chat: On** (the default) reads the community channel and shows what
+  it says back in the world, marked with `#`. With **Send to: General chat**
+  it also posts what you say there; **Send to: JukaLand only** never posts to
+  Discord, even with this switch on, and the line stays in the session (or the
+  shared world). Turn **Discord chat** off to stop reading and posting there
+  altogether.
+- With no session or shared world running, **JukaLand only** has no one to send
+  to and says so; switch back to **General chat** to post to the community
+  channel alone.
 - Messages are capped at 120 characters, control characters are stripped, and
   one player may send at most one message every 0.6 seconds.
 - The last few lines stay in the corner of the world the whole time a session is

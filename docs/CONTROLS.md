@@ -3737,6 +3737,8 @@ The block game, shared with friends on the same Wi-Fi; see
 | Start | Pause sheet: Resume, Multiplayer, New world, Worlds…, Blocks…, Undo, Redo, Tools…, Chat, Voice chat, Leave |
 | B | Leave JukaLand |
 
+In the chat box (**T** or tap **L2**), **Y** switches **Send to** between **General chat** and **JukaLand only**, and **L1/R1** scroll the log.
+
 **Start → Tools… → Build brush** cycles Single block, Line and Rectangle fill.
 On a keyboard **V** does the same.
 
