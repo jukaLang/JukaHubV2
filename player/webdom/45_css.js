@@ -386,7 +386,7 @@ function computedValue(r, name) {
     var b = boxOf(r);
     return b ? (name === 'width' ? b.w : b.h) + 'px' : 'auto';
   }
-  if (name.slice(0, 2) === '--') return '';
+  if (name.slice(0, 2) === '--') return customPropValue(r, name);
   var d = COMPUTED_DEFAULTS[name];
   return d === undefined ? '' : d;
 }
@@ -410,7 +410,56 @@ function ownComputed(r, name) {
     var cv = cascadedValues(r);
     if (cv && cv.values[name] !== undefined && (inline === null || (cv.imp[name] && !inlineImp))) return cv.values[name];
   }
-  return inline;
+  if (inline !== null) return inline;
+  if (r.ns === 1) {
+    var pa = getAttrRaw(r, name);
+    if (pa !== null) return pa;
+  }
+  return null;
+}
+
+var cssCustomCache = { doc: null, ver: -1, map: null };
+function cssCustomProps(d) {
+  if (!d) return objCreate(null);
+  if (cssCustomCache.doc === d && cssCustomCache.ver === cssVersion) return cssCustomCache.map;
+  linkAskSheets(d);
+  var map = objCreate(null);
+  var scan = function (text) {
+    if (!text) return;
+    var re = /(--[A-Za-z0-9_-]+)\s*:\s*([^;}]+)/g;
+    var m;
+    while ((m = re.exec(text))) {
+      var v = stripWS(m[2]);
+      if (v !== '') map[m[1]] = v;
+    }
+  };
+  var els = d.sheetEls || [];
+  for (var i = 0; i < els.length; i++) {
+    var e = els[i];
+    if (!e.c || e.d !== d) continue;
+    if (e.ln === 'style') {
+      scan(childText(e));
+      var so = e.sheet;
+      if (so && so[SH] && so[SH].text) scan(so[SH].text);
+    } else if (e.ln === 'link' && linkIsSheet(e)) {
+      var url = linkURL(e);
+      if (url !== null && linkCSS[url]) scan(linkCSS[url]);
+    }
+  }
+  cssCustomCache = { doc: d, ver: cssVersion, map: map };
+  return map;
+}
+function customPropValue(r, name) {
+  for (var a = r; a; a = parentForStyle(a)) {
+    var st = getAttrRaw(a, 'style');
+    if (st) {
+      var list = parseDeclarations(st);
+      for (var i = list.length - 1; i >= 0; i--) if (list[i].n === name) return list[i].v;
+    }
+  }
+  var map = cssCustomProps(r.d || mainDoc);
+  var v = map[name];
+  return v === undefined ? '' : v;
 }
 // inheritedComputed: the parent's computed value (iteratively, so deep trees cannot overflow the stack).
 function inheritedComputed(r, name) {
@@ -478,8 +527,16 @@ function linkAskSheets(d) {
 var CASCADE_PROPS = { display: 1, visibility: 1, opacity: 1, position: 1, float: 1, 'overflow-x': 1, 'overflow-y': 1,
   overflow: 1, 'z-index': 1, 'pointer-events': 1, 'content-visibility': 1, 'transition-duration': 1,
   'transition-delay': 1, 'transition-property': 1, 'animation-name': 1, 'animation-duration': 1, 'box-sizing': 1,
-  'white-space': 1, 'text-align': 1, 'flex-direction': 1, 'justify-content': 1, 'align-items': 1, cursor: 1 };
-var CASCADE_INHERITED = { visibility: 1, 'white-space': 1, 'text-align': 1, 'pointer-events': 1, cursor: 1 };
+  'white-space': 1, 'text-align': 1, 'flex-direction': 1, 'justify-content': 1, 'align-items': 1, cursor: 1,
+  'font-size': 1, 'font-family': 1, 'font-weight': 1, 'font-style': 1, 'line-height': 1, 'letter-spacing': 1,
+  fill: 1, 'fill-opacity': 1, 'fill-rule': 1, stroke: 1, 'stroke-width': 1, 'stroke-opacity': 1,
+  'stroke-linecap': 1, 'stroke-linejoin': 1, 'stroke-dasharray': 1, 'stroke-dashoffset': 1,
+  'text-anchor': 1, 'dominant-baseline': 1 };
+var CASCADE_INHERITED = { visibility: 1, 'white-space': 1, 'text-align': 1, 'pointer-events': 1, cursor: 1,
+  'font-size': 1, 'font-family': 1, 'font-weight': 1, 'font-style': 1, 'line-height': 1, 'letter-spacing': 1,
+  fill: 1, 'fill-opacity': 1, 'fill-rule': 1, stroke: 1, 'stroke-width': 1, 'stroke-opacity': 1,
+  'stroke-linecap': 1, 'stroke-linejoin': 1, 'stroke-dasharray': 1, 'stroke-dashoffset': 1,
+  'text-anchor': 1, 'dominant-baseline': 1 };
 var CASCADE_MAX_RULES = 6000;
 var CASCADE_MAX_SHEET = 262144;
 var CASCADE_PSEUDO_ELEMENT = /::|:(before|after|first-line|first-letter|marker|placeholder|selection|backdrop)\b/i;

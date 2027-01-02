@@ -114,7 +114,10 @@ they were, and Select still opens the menu. The choice is the
   `filter: drop-shadow()` shading cards, icons and buttons outside their box,
   and round avatars, with every line set on one baseline. Inline SVG draws its
   `<text>` and `<tspan>` labels as real glyphs (fill or stroke, alignment,
-  baselines and letter spacing), scales data-URI and remote `<image>` sources
+  baselines and letter spacing) and measures them for scripts through
+  `SVGTextContentElement` (`getComputedTextLength`, `getSubStringLength`,
+  `getStartPositionOfChar`, `getEndPositionOfChar`, `getExtentOfChar`), scales
+  data-URI and remote `<image>` sources
   into their boxes (relative remote URLs resolve against the page, SVG file or
   sprite sheet), clips shapes with `<clipPath>` (including
   `clipPathUnits="objectBoundingBox"`), draws HTML inside `<foreignObject>`
@@ -708,7 +711,8 @@ they were, and Select still opens the menu. The choice is the
   (`:root { --brand: #0af }`, `var(--brand, #fff)`), `!important`, and `calc()`
   over `px`, `em`, `rem` and viewport units. A page whose palette lives in
   `--custom` properties keeps its colours instead of falling back to the
-  reader's paper.
+  reader's paper, and `getComputedStyle` resolves those custom properties plus
+  SVG presentation attributes and inherited typography properties.
 * Break long words and URLs when a page uses `overflow-wrap`, `word-wrap`, or
   `word-break`, and honour `text-overflow: clip` or `ellipsis` for one-line text.
   `flex-flow` and `place-content` shorthands control card wrapping and alignment.
@@ -983,11 +987,15 @@ page scripts are kept on a short leash:
   it (CORS), and `Set-Cookie` headers never do. `document.cookie` leaves out
   `HttpOnly` cookies and cannot overwrite them, only an https page can set a
   `Secure` cookie, and an https page cannot load anything over plain http.
-* **No workers, sockets or databases.** Web Workers, real service workers,
-  IndexedDB and the Cache API are absent (service worker registration resolves
-  to an inert registration so PWA boots do not throw), so pages that check for
-  them take their fallback; `WebSocket` and `EventSource` exist but never
-  connect; `<canvas>`
+* **Workers share the page's runtime; no sockets or databases.** `Worker` is a
+  same-runtime compatibility layer rather than a separate thread: a blob or URL
+  script runs in a dedicated worker global with `self`, `postMessage`, message
+  listeners, timers, `fetch`, `crypto`, `URL` and `Blob`, structured-clone
+  messages delivered through the page task queue, error events and `terminate`.
+  Real service workers, IndexedDB and the Cache API are absent (service worker
+  registration resolves to an inert registration so PWA boots do not throw), so
+  pages that check for them take their fallback; `WebSocket` and `EventSource`
+  exist but never connect; `<canvas>`
   has 2D drawing but no WebGL, `OffscreenCanvas` or pixel readback; media
   elements refuse to play (the reader's play
   card plays the video instead, see
@@ -1591,7 +1599,7 @@ toast. **Save this page** is how an app is kept — the offline copy (see
 [Saved pages](#saved-pages)) opens without the network. Page scripts that ask
 for a service worker get honest answers instead of a crash: `register`
 resolves to a registration whose worker slots are empty (the reader runs no
-workers), `getRegistrations` reports none, and a PWA that boots with that
+service workers), `getRegistrations` reports none, and a PWA that boots with that
 runs here; one that needs its worker's fetches fails the way it would
 offline.
 
@@ -2098,8 +2106,8 @@ reader where they are:
 This is a reading browser, not a full web engine. It runs a page's scripts
 against a small document model of its own (see [JavaScript](#javascript)),
 which brings most script-built content onto the page, but there is no layout
-for scripts to measure, no WebGL, workers or sockets, and the scripts get
-up to 25 seconds (30 for the Instagram and Facebook site apps); `<canvas>` 2D drawing is rendered through the reader's software
+for scripts to measure, no WebGL, separate worker threads or sockets, and the scripts get
+up to 25 seconds (30 for the Instagram and Facebook site apps); page `Worker`s run as a same-runtime compatibility layer, and `<canvas>` 2D drawing is rendered through the reader's software
 rasterizer (shapes, paths, gradients, text, images, transforms, clipping and
 animated frame updates; see [JavaScript](#javascript) and
 `player/CSS_SUPPORT.md`), but a heavy web app can still come out empty, and

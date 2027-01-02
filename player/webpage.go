@@ -9494,7 +9494,11 @@ func webAllDigits(s string) bool {
 // length in `1px solid #f00`, `solid 3px`, or a keyword. It returns 0 when the
 // shorthand names no width at all (the caller keeps the reader's default).
 func webBorderWidthInValue(value string, fontPx float64) float64 {
-	for _, token := range strings.Fields(strings.ToLower(value)) {
+	// Split on top-level spaces only: a modern colour such as
+	// `hsl(45 14.3% 11.0%)` carries spaces and percentages inside its
+	// parentheses, and reading those as width tokens turned Tailwind's
+	// `border: 0 solid hsl(...)` reset into a 2px border on every box.
+	for _, token := range webCSSSpaceFields(strings.ToLower(value)) {
 		switch token {
 		case "thin":
 			return 1
@@ -9502,6 +9506,9 @@ func webBorderWidthInValue(value string, fontPx float64) float64 {
 			return 3
 		case "thick":
 			return 5
+		}
+		if strings.Contains(token, "%") {
+			continue
 		}
 		// A colour and a border style are not lengths; webLength returns 0 for
 		// both, so only a real measurement can win here.
@@ -9538,24 +9545,7 @@ func webBorderVisible(value string) bool {
 	// Tailwind's preflight resets every element with `border:0 solid #e5e7eb`.
 	// A shorthand with no positive width and an explicit zero length paints
 	// nothing; treating it as a border drew a 3px frame around every box.
-	var plain strings.Builder
-	depth := 0
-	for _, r := range v {
-		switch r {
-		case '(':
-			depth++
-			continue
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-			continue
-		}
-		if depth == 0 {
-			plain.WriteRune(r)
-		}
-	}
-	for _, token := range strings.Fields(plain.String()) {
+	for _, token := range webCSSSpaceFields(v) {
 		if webZeroLengthToken(strings.Trim(token, ",;\"'")) {
 			return false
 		}

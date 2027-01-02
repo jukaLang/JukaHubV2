@@ -2165,6 +2165,8 @@ HTMLScriptElement.supports = function (type) { type = str(type); return type ===
 var SVGElement = iface('SVGElement', Element);
 var SVGGraphicsElement = iface('SVGGraphicsElement', SVGElement);
 var SVGGeometryElement = iface('SVGGeometryElement', SVGGraphicsElement);
+var SVGTextContentElement = iface('SVGTextContentElement', SVGGraphicsElement);
+var SVGTextPositioningElement = iface('SVGTextPositioningElement', SVGTextContentElement);
 var SVGSVGElement = iface('SVGSVGElement', SVGGraphicsElement);
 SVG_PROTOS.svg = SVGSVGElement.prototype;
 function animatedString(r, attr) {
@@ -2209,6 +2211,138 @@ mix(SVGGeometryElement.prototype, {
   isPointInFill: function () { return false; },
   isPointInStroke: function () { return false; }
 });
+
+var svgMeasureCtx = null;
+var svgMeasureTried = false;
+
+function svgTextOf(r) {
+  var out = '';
+  function walk(n) {
+    for (var k = n.f; k; k = k.n) {
+      if (k.t === 3 || k.t === 4) out += k.x;
+      else if (k.t === 1) walk(k);
+    }
+  }
+  walk(r);
+  return out;
+}
+
+function svgFontOf(r) {
+  var style = 'normal', weight = '400', size = '16px', family = 'sans-serif';
+  try {
+    var decl = getComputedStyleImpl(r);
+    var v = decl.getPropertyValue('font-style'); if (v) style = v;
+    v = decl.getPropertyValue('font-weight'); if (v) weight = v;
+    v = decl.getPropertyValue('font-size'); if (v) size = v;
+    v = decl.getPropertyValue('font-family'); if (v) family = v;
+  } catch (e) { /* styles may not be ready */ }
+  return style + ' ' + weight + ' ' + size + ' ' + family;
+}
+
+function svgMeasureContext() {
+  if (svgMeasureCtx || svgMeasureTried) return svgMeasureCtx;
+  svgMeasureTried = true;
+  try {
+    var doc = mainDoc || standaloneDoc();
+    var c = doc.createElement('canvas');
+    c.width = 8;
+    c.height = 8;
+    svgMeasureCtx = c.getContext('2d');
+  } catch (e) {
+    svgMeasureCtx = null;
+  }
+  return svgMeasureCtx;
+}
+
+function svgTextWidth(r, text) {
+  var s = str(text);
+  if (s === '') return 0;
+  var font = svgFontOf(r);
+  var ctx = svgMeasureContext();
+  if (ctx) {
+    try {
+      ctx.font = font;
+      var m = ctx.measureText(s);
+      if (m && m.width > 0) return m.width;
+    } catch (e) { /* fall through to an estimate */ }
+  }
+  var size = 16;
+  var m2 = /([0-9.]+)px/.exec(font);
+  if (m2) size = parseFloat(m2[1]) || 16;
+  return s.length * size * 0.6;
+}
+
+function svgCharPoint(r, index) {
+  var text = svgTextOf(r);
+  if (index < 0 || index > text.length) throw domErr('IndexSizeError', "Failed to execute 'getStartPositionOfChar' on 'SVGTextContentElement': The index is out of range.");
+  var x = parseFloat(getAttrRaw(r, 'x') || '0');
+  var y = parseFloat(getAttrRaw(r, 'y') || '0');
+  if (isNaN(x)) x = 0;
+  if (isNaN(y)) y = 0;
+  var before = text.slice(0, index);
+  return { x: x + svgTextWidth(r, before), y: y, text: text };
+}
+
+mix(SVGTextContentElement.prototype, {
+  getNumberOfChars: function () { return svgTextOf(elementOf(this)).length; },
+  getComputedTextLength: function () { return svgTextWidth(elementOf(this), svgTextOf(elementOf(this))); },
+  getSubStringLength: function (chars, nchars) {
+    var r = elementOf(this);
+    var text = svgTextOf(r);
+    var start = Math.max(0, Math.min(text.length, Number(chars) || 0));
+    var count = Math.max(0, Math.min(text.length - start, Number(nchars) || 0));
+    return svgTextWidth(r, text.slice(start, start + count));
+  },
+  getStartPositionOfChar: function (index) {
+    var p = svgCharPoint(elementOf(this), Number(index) || 0);
+    return new DOMPoint(p.x, p.y);
+  },
+  getEndPositionOfChar: function (index) {
+    var r = elementOf(this);
+    var i = Number(index) || 0;
+    var p = svgCharPoint(r, i);
+    var ch = p.text.charAt(i);
+    return new DOMPoint(p.x + svgTextWidth(r, ch), p.y);
+  },
+  getExtentOfChar: function (index) {
+    var r = elementOf(this);
+    var i = Number(index) || 0;
+    var p = svgCharPoint(r, i);
+    var ch = p.text.charAt(i);
+    var w = svgTextWidth(r, ch);
+    var font = svgFontOf(r);
+    var m = /([0-9.]+)px/.exec(font);
+    var size = m ? (parseFloat(m[1]) || 16) : 16;
+    return new DOMRect(p.x, p.y - size * 0.8, w, size);
+  },
+  getRotationOfChar: function () { return 0; },
+  getCharNumAtPosition: function (point) {
+    var r = elementOf(this);
+    var text = svgTextOf(r);
+    var px = point && typeof point.x === 'number' ? point.x : 0;
+    var x = parseFloat(getAttrRaw(r, 'x') || '0');
+    if (isNaN(x)) x = 0;
+    var best = -1, bestDist = Infinity;
+    for (var i = 0; i < text.length; i++) {
+      var a = svgCharPoint(r, i).x;
+      var b = a + svgTextWidth(r, text.charAt(i));
+      if (px >= a && px <= b) return i;
+      var d = Math.min(Math.abs(px - a), Math.abs(px - b));
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+  },
+  selectSubString: function () {}
+});
+mix(SVGTextPositioningElement.prototype, {
+  get x() { return animatedLength(elementOf(this), 'x'); },
+  get y() { return animatedLength(elementOf(this), 'y'); },
+  get dx() { return animatedLength(elementOf(this), 'dx'); },
+  get dy() { return animatedLength(elementOf(this), 'dy'); },
+  get rotate() { return { baseVal: [], animVal: [] }; },
+  get textLength() { return animatedLength(elementOf(this), 'textLength'); },
+  get lengthAdjust() { return animatedString(elementOf(this), 'lengthAdjust'); }
+});
 mix(SVGSVGElement.prototype, {
   get width() { return animatedLength(elementOf(this), 'width'); },
   get height() { return animatedLength(elementOf(this), 'height'); },
@@ -2248,7 +2382,10 @@ mix(SVGSVGElement.prototype, {
   });
   var graphics = { g: 'SVGGElement', use: 'SVGUseElement', text: 'SVGTextElement', tspan: 'SVGTSpanElement', image: 'SVGImageElement',
     a: 'SVGAElement', foreignObject: 'SVGForeignObjectElement', defs: 'SVGDefsElement', switch: 'SVGSwitchElement', symbol: 'SVGSymbolElement' };
-  Object.keys(graphics).forEach(function (t) { SVG_PROTOS[t] = iface(graphics[t], SVGGraphicsElement).prototype; });
+  Object.keys(graphics).forEach(function (t) {
+    var parent = t === 'text' || t === 'tspan' ? SVGTextPositioningElement : SVGGraphicsElement;
+    SVG_PROTOS[t] = iface(graphics[t], parent).prototype;
+  });
   var plain = { title: 'SVGTitleElement', desc: 'SVGDescElement', linearGradient: 'SVGLinearGradientElement', radialGradient: 'SVGRadialGradientElement',
     stop: 'SVGStopElement', clipPath: 'SVGClipPathElement', mask: 'SVGMaskElement', pattern: 'SVGPatternElement', filter: 'SVGFilterElement',
     style: 'SVGStyleElement', script: 'SVGScriptElement', metadata: 'SVGMetadataElement', marker: 'SVGMarkerElement', view: 'SVGViewElement',
