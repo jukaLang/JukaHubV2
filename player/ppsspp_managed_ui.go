@@ -264,7 +264,7 @@ func ppssppCardBody(st ppssppState, fw ppssppFirmwareInfo, haveFw bool, untested
 		}
 		b.WriteString("). In the game, PPSSPP's own menu (Menu) has Exit.")
 	} else if IsTrimuiDevice() {
-		b.WriteString(" If PPSSPP ever stays on a black screen, hold Select + L2 to open the in-game menu and choose Quit to JukaHub; JukaHub also notices a picture that never reaches the screen and gives PSP games the screen to themselves.")
+		b.WriteString(" PSP games stay beside JukaHub, so its in-game menu and Juka AI work in them; if PPSSPP draws under JukaHub's last frame, JukaHub clears that frame to show it. If the screen still stays black, the option below can give PSP games the screen to themselves.")
 	}
 	if untested {
 		b.WriteString(" This model is untested with that build: if its buttons do not work in PPSSPP, use the in-game menu to quit and choose the firmware's PPSSPP here.")
@@ -393,7 +393,7 @@ func openPPSSPPCard(e emuEntry) {
 	// (ppsspp_picture.go, hakux_handoff.go).
 	if _, alone := ppssppScreenAloneReason(); alone {
 		options = append(options, recoveryOption{icon: "restore", title: "Play PSP games beside JukaHub again",
-			detail: "JukaHub's in-game menu, sleep and hotkeys work in them · if the picture stays black, PSP games get the screen to themselves again",
+			detail: "JukaHub's in-game menu, sleep and hotkeys work in them · if the picture stays black, you can give them the screen to themselves here",
 			run:    func(*Config) { recoveryCardClose(); ppssppStartScreenMode(false) }})
 	} else if IsTrimuiDevice() {
 		options = append(options, recoveryOption{icon: "gamepad", title: "Give PSP games the screen to themselves",
