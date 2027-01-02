@@ -311,6 +311,29 @@ names JukaHub; at most 200 stations a list. Station names are cut to one line
 and only http(s) stream links are kept (a `.pls` / `.m3u` playlist link is
 dropped: ffmpeg cannot follow it).
 
+## Spotify
+
+**Spotify** is on the Main tab (and in Home search, Start → Tools and the Apps
+launcher). It plays the 30-second previews Spotify publishes on its embed
+pages through the same music player: no Spotify account or Premium subscription
+is needed, but songs are previews rather than full tracks.
+
+- **Spotify picks** opens six editorial playlists (Today's Top Hits, RapCaviar,
+  Rock Classics, Chill Hits, All Out 80s, lofi beats).
+- **Paste a Spotify link** accepts a track, album, playlist or artist link
+  (including `spotify:` URIs and `spotify.link` / `spoti.fi` shares).
+- **Search Spotify** is optional: it uses a free Spotify Web API app's Client ID
+  and Client secret (Client Credentials flow), entered on the screen and kept
+  encrypted in `spotify.json` in the data folder. Search returns tracks, albums,
+  playlists and artists; a track without an API preview is looked up on its
+  embed page.
+
+**A** plays a preview, with the collection's other playable previews queued
+after it for Next / Previous; **Y** reloads the page or search; **B** steps back
+from a collection or search to the Spotify root, then leaves the screen. Tracks
+without a preview are dimmed and say so. **Open in Spotify** at the bottom of a
+collection opens the full item in the Spotify app or browser.
+
 ## Game soundtracks
 
 Game music files play in the same player: NES (NSF, NSFE), SNES (SPC), Game
@@ -364,7 +387,7 @@ about capability, not code: nothing here is copied from it.
 | Lyrics | LRC, bilingual translation, word timing, offset, full screen | Line-level LRC in the artwork tile; lyrics inside the file | Medium — offset and a full-screen view are local; translation needs a provider |
 | EQ / DSP | 12 presets, 10/15/31-band graphic, 6 parametric filters, limiter | none | **High** — a 5-band biquad in the PCM path is contained and testable |
 | USB DAC / DSD | Bit-perfect PCM, Native DSD, DoP | USB DAC output, bit-perfect PCM for lossless stereo; DSF/DFF decode to PCM | Native DSD/DoP output |
-| Online | Spotify Premium, SoundCloud, Drive, radio, podcasts | YouTube through yt-dlp, IP radio streams, the Radio Browser directory, podcasts | Medium — one provider at a time |
+| Online | Spotify Premium, SoundCloud, Drive, radio, podcasts | YouTube through yt-dlp, IP radio streams, the Radio Browser directory, podcasts, Spotify 30-second previews | Medium — one provider at a time |
 | Personalization | 51 themes, 60 fonts, wallpaper, live editor | App-wide themes (25), player follows the theme | Low priority; the app already has a theme system |
 | Spectrum / LED | 21 palettes, 5 styles, reactive LEDs | Fixed bars, two layouts | Low — palettes are easy, LED writes are ROM-specific |
 | Profiles / stats | 16 listeners, listening time, top artists | none | Medium — a single local profile with a small history file |
@@ -393,7 +416,8 @@ Work is ordered by value per day, and each phase is independently shippable.
 6. **Spectrum palettes** — a handful of styles on the existing bar data.
 
 Deliberately out of scope: native DSD/DoP USB DAC output (DSD is decoded to PCM),
-Spotify (needs Premium plus a Web API app), and ROM-specific LED control.
+full-length Spotify streaming (the Spotify screen plays the 30-second previews
+Spotify publishes on its embed pages), and ROM-specific LED control.
 
 ## Notes on provenance
 
