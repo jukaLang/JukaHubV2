@@ -1647,6 +1647,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	// reason to spend the page's script budget running them, and some ship an
 	// inline fallback that would run even with the src blocked.
 	html := stripBlockedWebScripts(string(body), pageURL)
+	html, skipScripts := lunarxReaderHTMLForPage(ctx, pageURL, string(body), html)
 	// YouTube search and channel pages carry their cards and thumbnail
 	// addresses in ytInitialData JSON, not in <img> markup. Add them here so
 	// the preview, the script pass and the final page all see real cards.
@@ -1657,7 +1658,7 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	ctx = webWithLoadCachesFor(ctx, nav.Fresh, gen)
 	browserPrefetchSheets(ctx, html, pageURL)
 	if challenge == "" {
-		if browserJavaScriptEnabled() {
+		if browserJavaScriptEnabled() && !skipScripts {
 			browserPrefetchScripts(ctx, html, pageURL)
 		}
 		browserPrefetchMarkupImages(webCarryLoadCaches(browserAssetBase(parent), ctx), html, pageURL)
@@ -1690,6 +1691,8 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 	var preview *browserPage
 	if challenge != "" {
 		scripted = challengeScriptsResult(html)
+	} else if skipScripts {
+		scripted = webJSPageResult{HTML: html, Serialized: true, Reason: "reader page"}
 	} else {
 		scripted, preview = browserRunScripts(ctx, webCarryLoadCaches(browserAssetBase(parent), ctx), html, pageURL, gen, truncated, pageLimit, publishProgress)
 	}
@@ -1753,15 +1756,18 @@ func browseWebPageResult(nav browserNavigation, gen uint64, progress ...browserP
 		webJSNotePageServer(gen, pageURL, next.Server)
 		seen[landed] = true
 		html = stripBlockedWebScripts(string(body), pageURL)
+		html, skipScripts = lunarxReaderHTMLForPage(ctx, pageURL, string(body), html)
 		html = youtubeReaderInject(html, "", pageURL)
 		browserPrefetchSheets(ctx, html, pageURL)
-		if challenge == "" && browserJavaScriptEnabled() {
+		if challenge == "" && browserJavaScriptEnabled() && !skipScripts {
 			browserPrefetchScripts(ctx, html, pageURL)
 		}
 		linkHints = browserScanLinkHints(html, pageURL)
 		browserStartLinkHints(ctx, pageURL, linkHints)
 		if challenge != "" {
 			scripted = challengeScriptsResult(html)
+		} else if skipScripts {
+			scripted = webJSPageResult{HTML: html, Serialized: true, Reason: "reader page"}
 		} else {
 			scripted = webJSRunPageFor(html, pageURL, gen, deadline)
 		}

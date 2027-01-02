@@ -567,6 +567,8 @@ func TestMediaRelayRouteName(t *testing.T) {
 		"https://cdn.example/":                                    "media",
 		"https://cdn.example":                                     "media",
 		"https://cdn.example/a%20b/c%3Fd.ts":                      "c_d.ts",
+		"https://cdn.example/seg-0.png":                           "seg-0.ts",
+		"https://cdn.example/seg-1.webp":                          "seg-1.ts",
 		"https://cdn.example/" + strings.Repeat("x", 200) + ".ts": strings.Repeat("x", 61) + ".ts",
 	}
 	for in, want := range cases {

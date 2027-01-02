@@ -317,7 +317,20 @@ const (
 type mediaRelayRoute struct {
 	upstream string
 	name     string
+	key      string
 	lastUsed time.Time
+	// xorKey decrypts a playlist that is XOR-obfuscated with a per-video key
+	// (FlixCloud's HLS playlists). nil leaves the bytes as they are.
+	xorKey []byte
+	// referer is sent to the upstream when the decoder did not bring one; a
+	// segment CDN that refuses a bare request (FlixCloud's fernbucket) needs it.
+	referer string
+}
+
+// mediaRelayRouteOptions are the per-route behaviours urlForWithOptions adds.
+type mediaRelayRouteOptions struct {
+	xorKey  []byte
+	referer string
 }
 
 // mediaRelayServer is the relay: a loopback HTTP server and its route table.
@@ -436,6 +449,13 @@ func mediaRelayRouteName(upstream string) string {
 		}
 	}
 	name = string(cleaned)
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".webp", ".jpg", ".jpeg", ".gif", ".avif":
+		// Some HLS CDNs disguise MPEG-TS segments as images. ffmpeg's HLS
+		// demuxer refuses segment URLs outside its allowed extension list,
+		// so the relay's copy carries the real container's extension.
+		name = strings.TrimSuffix(name, path.Ext(name)) + ".ts"
+	}
 	if len(name) > mediaRelayNameMax {
 		ext := path.Ext(name)
 		if len(ext) > 16 {
@@ -456,10 +476,25 @@ func mediaRelayNewToken() string {
 
 // urlFor registers upstream (once per URL) and returns its relay address.
 func (s *mediaRelayServer) urlFor(upstream string) string {
+	return s.urlForWithOptions(upstream, mediaRelayRouteOptions{})
+}
+
+// urlForWithOptions registers upstream with optional playlist decryption and a
+// default upstream Referer. The same upstream with different options gets its
+// own route: a playlist needs decryption where a segment of the same address
+// would not.
+func (s *mediaRelayServer) urlForWithOptions(upstream string, opt mediaRelayRouteOptions) string {
+	routeKey := upstream
+	if len(opt.xorKey) > 0 {
+		routeKey += "\x00xor=" + hex.EncodeToString(opt.xorKey)
+	}
+	if opt.referer != "" {
+		routeKey += "\x00ref=" + opt.referer
+	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	token, ok := s.tokens[upstream]
+	token, ok := s.tokens[routeKey]
 	r := s.routes[token]
 	if ok && r != nil {
 		r.lastUsed = now
@@ -472,9 +507,18 @@ func (s *mediaRelayServer) urlFor(upstream string) string {
 		s.pruneToLocked(now, mediaRelayMaxRoutes-1)
 	}
 	token = mediaRelayNewToken()
-	r = &mediaRelayRoute{upstream: upstream, name: mediaRelayRouteName(upstream), lastUsed: now}
+	r = &mediaRelayRoute{
+		upstream: upstream,
+		name:     mediaRelayRouteName(upstream),
+		key:      routeKey,
+		lastUsed: now,
+		referer:  opt.referer,
+	}
+	if len(opt.xorKey) > 0 {
+		r.xorKey = append([]byte(nil), opt.xorKey...)
+	}
 	s.routes[token] = r
-	s.tokens[upstream] = token
+	s.tokens[routeKey] = token
 	return s.base + "/r/" + token + "/" + r.name
 }
 
@@ -489,7 +533,7 @@ func (s *mediaRelayServer) pruneToLocked(now time.Time, limit int) {
 	for token, r := range s.routes {
 		if now.Sub(r.lastUsed) > mediaRelayIdleTTL {
 			delete(s.routes, token)
-			delete(s.tokens, r.upstream)
+			delete(s.tokens, r.key)
 		}
 	}
 	for len(s.routes) > limit {
@@ -502,28 +546,37 @@ func (s *mediaRelayServer) pruneToLocked(now time.Time, limit int) {
 		if oldest == "" {
 			return
 		}
-		delete(s.tokens, s.routes[oldest].upstream)
+		delete(s.tokens, s.routes[oldest].key)
 		delete(s.routes, oldest)
 	}
 }
 
-// lookup resolves a request path ("/r/<token>/<name>") to its upstream URL.
-func (s *mediaRelayServer) lookup(reqPath string) (string, bool) {
+// lookupRoute resolves a request path ("/r/<token>/<name>") to its route.
+func (s *mediaRelayServer) lookupRoute(reqPath string) (mediaRelayRoute, bool) {
 	rest, ok := strings.CutPrefix(reqPath, "/r/")
 	if !ok {
-		return "", false
+		return mediaRelayRoute{}, false
 	}
 	token, name, _ := strings.Cut(rest, "/")
 	if token == "" {
-		return "", false
+		return mediaRelayRoute{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.routes[token]
 	if r == nil || name != r.name {
-		return "", false
+		return mediaRelayRoute{}, false
 	}
 	r.lastUsed = time.Now()
+	return *r, true
+}
+
+// lookup resolves a request path ("/r/<token>/<name>") to its upstream URL.
+func (s *mediaRelayServer) lookup(reqPath string) (string, bool) {
+	r, ok := s.lookupRoute(reqPath)
+	if !ok {
+		return "", false
+	}
 	return r.upstream, true
 }
 
@@ -549,17 +602,21 @@ func (s *mediaRelayServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	upstream, ok := s.lookup(r.URL.Path)
+	route, ok := s.lookupRoute(r.URL.Path)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	upstream := route.upstream
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstream, nil)
 	if err != nil {
 		http.Error(w, "bad upstream address", http.StatusBadGateway)
 		return
 	}
 	for _, name := range mediaRelayRequestHeaders {
+		if name == "Range" && len(route.xorKey) > 0 {
+			continue
+		}
 		if v := r.Header.Get(name); v != "" {
 			req.Header.Set(name, v)
 		}
@@ -568,6 +625,9 @@ func (s *mediaRelayServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The identity yt-dlp extracted the URL with; Go's own would be sent
 		// otherwise, and some CDNs refuse it.
 		req.Header.Set("User-Agent", streamUserAgent)
+	}
+	if req.Header.Get("Referer") == "" && route.referer != "" {
+		req.Header.Set("Referer", route.referer)
 	}
 	// Bytes as stored: Content-Encoding is not passed on, so a compressed
 	// answer would reach ffmpeg (and the playlist rewrite) as garbage.
@@ -586,10 +646,30 @@ func (s *mediaRelayServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	body := bufio.NewReaderSize(resp.Body, 64<<10)
+	bodyReader := io.Reader(resp.Body)
+	if len(route.xorKey) > 0 && r.Method == http.MethodGet {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, mediaRelayPlaylistMax+1))
+		if readErr != nil {
+			http.Error(w, "upstream playlist read failed", http.StatusBadGateway)
+			return
+		}
+		if int64(len(raw)) > mediaRelayPlaylistMax {
+			http.Error(w, "upstream playlist too large", http.StatusBadGateway)
+			return
+		}
+		decrypted, decErr := lunarxDecryptFlixPlaylist(raw, route.xorKey)
+		if decErr != nil {
+			http.Error(w, "upstream playlist decrypt failed", http.StatusBadGateway)
+			return
+		}
+		resp.ContentLength = int64(len(decrypted))
+		resp.Header.Set("Content-Length", strconv.Itoa(len(decrypted)))
+		bodyReader = bytes.NewReader(decrypted)
+	}
+	body := bufio.NewReaderSize(bodyReader, 64<<10)
 	if r.Method == http.MethodGet && mediaRelayWholeBody(resp) &&
-		mediaRelayLooksLikePlaylist(resp.Header.Get("Content-Type"), upstream, body) {
-		s.servePlaylist(w, resp, body)
+		(len(route.xorKey) > 0 || mediaRelayLooksLikePlaylist(resp.Header.Get("Content-Type"), upstream, body)) {
+		s.servePlaylist(w, resp, body, route.referer)
 		return
 	}
 	for _, name := range mediaRelayResponseHeaders {
@@ -707,7 +787,7 @@ const mediaRelayBOM = "\uFEFF"
 
 // servePlaylist rewrites an HLS playlist so every URI in it is a relay route,
 // and serves it whole. A playlist too large to rewrite goes through as is.
-func (s *mediaRelayServer) servePlaylist(w http.ResponseWriter, resp *http.Response, body io.Reader) {
+func (s *mediaRelayServer) servePlaylist(w http.ResponseWriter, resp *http.Response, body io.Reader, referer string) {
 	data, err := io.ReadAll(io.LimitReader(body, mediaRelayPlaylistMax+1))
 	if err != nil {
 		http.Error(w, "upstream playlist read failed", http.StatusBadGateway)
@@ -729,7 +809,13 @@ func (s *mediaRelayServer) servePlaylist(w http.ResponseWriter, resp *http.Respo
 		return
 	}
 	base := resp.Request.URL // after redirects: what relative URIs resolve against
-	data = []byte(mediaRelayRewritePlaylist(string(data), base, s.urlFor))
+	route := s.urlFor
+	if referer != "" {
+		route = func(upstream string) string {
+			return s.urlForWithOptions(upstream, mediaRelayRouteOptions{referer: referer})
+		}
+	}
+	data = []byte(mediaRelayRewritePlaylist(string(data), base, route))
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Cache-Control", "no-store")

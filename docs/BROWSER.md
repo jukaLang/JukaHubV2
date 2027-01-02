@@ -1901,6 +1901,18 @@ handhelds, and no torrent or scraper source is wired in (see
 [Movies & TV](MOVIES_TV.md#streaming-from-the-browser)). The code is
 `player/brw_stream.go`.
 
+**Lunar episode pages** (`lunarx.cz/anime/…`) get a reader page of their own.
+The site's server HTML is only a Next.js "Loading Episode" shell, so the
+reader asks Lunar's API for the episode's title, poster, description and
+episode links and draws them with a play card. Playing the card, **Select →
+Play video on this page**, or a pasted episode link resolves the episode
+through Lunar's API to the third-party player it embeds (FlixCloud), and
+hands that player's HLS playlists to the video player. The playlists are
+decrypted and relayed through the local media relay, which also supplies the
+Referer the segment CDN requires; the sound is a second HLS playlist, played
+by the sound decoder as with YouTube's split streams. The code is
+`player/brw_lunarx.go` and `player/lunarx_flix.go`.
+
 ## Forms
 
 The reader used to drop every `<input>` as a void tag, so a search page came out
