@@ -281,6 +281,9 @@ func voiceSay(msg string, tone tbxTone, fix voiceFix) {
 
 // voiceSpeakOrStop is A on the microphone: start listening, or stop and send.
 func voiceSpeakOrStop(config *Config) {
+	if updateScreenShowing() {
+		return
+	}
 	switch voicePage.phase {
 	case voicePhaseListening:
 		voiceFinishClip(config)
@@ -512,6 +515,10 @@ func voiceTranscribed(gen int, text string, err error) {
 	if gen != voicePage.gen || voicePage.phase != voicePhaseUnderstanding || !voiceOnPage(appConfig) {
 		return
 	}
+	if updateScreenShowing() {
+		voiceReset()
+		return
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return
@@ -739,6 +746,10 @@ func voiceShow(config *Config, out voiceOutcome, src voiceSource) {
 // user was before they spoke), and an action about the screen behind the page
 // (a screenshot, the screensaver) runs once the page is gone.
 func voiceRunPending(config *Config) {
+	if updateScreenShowing() {
+		voiceReset()
+		return
+	}
 	act, leave := voicePage.act, voicePage.leave
 	voicePage.act, voicePage.leave = nil, false
 	voicePage.phase = voicePhaseReady
@@ -1067,6 +1078,13 @@ func voiceFocusLabel() string {
 // to keep listening or to fire a pending command behind the screen the user
 // is looking at.
 func voiceTick(config *Config) {
+	if updateScreenShowing() {
+		switch voicePage.phase {
+		case voicePhaseListening, voicePhaseUnderstanding, voicePhaseConfirm:
+			voiceReset()
+		}
+		return
+	}
 	if transitionPhase == "fade-out" {
 		// The page is being left (the Start menu, the back pill, a search
 		// result, a phone command that navigated): the microphone closes now
