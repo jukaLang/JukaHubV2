@@ -18,10 +18,12 @@ package main
 // corner, is on top of it for as long as the game runs.
 //
 // ARMSX2 is such a program once it has a Vulkan loader it can use
-// (ps2_vulkan_stage.go): RetroArch switches to its Vulkan driver for it. So a
-// PS2 start that was given that loader, and an Xbox game started beside
-// JukaHub (the hand-off switched off), is watched while it runs, on a model
-// with a framebuffer:
+// (ps2_vulkan_stage.go): RetroArch switches to its Vulkan driver for it.
+// JukaHub's PPSSPP 2.0 build presents through Vulkan's pvrfb driver too, and
+// PSP games stay beside JukaHub so its in-game menu and Juka AI remain
+// available. So a PS2 start that was given that loader, an Xbox game started
+// beside JukaHub (the hand-off switched off), and a PSP game started beside
+// JukaHub are watched while they run, on a model with a framebuffer:
 //
 //   - twice a second the page the panel shows is looked at, sparsely
 //     (ppsspp_picture.go's reader: about 15,000 pixels);
@@ -93,8 +95,11 @@ func init() {
 }
 
 // vkPictureWanted reports whether a start is one to watch, and the log tag
-// for it: a PS2 game whose start was given the Vulkan loader, or an Xbox game
-// in hakuX started beside JukaHub, on a TrimUI with a framebuffer.
+// for it: a PS2 game whose start was given the Vulkan loader, an Xbox game in
+// hakuX started beside JukaHub, or a PSP game started beside JukaHub, on a
+// TrimUI with a framebuffer. PSP games stay beside JukaHub so its in-game menu
+// and Juka AI remain available; PPSSPP 2.0 draws through Vulkan under
+// JukaHub's last frame (pvrfb), so that frame is cleared to show the game.
 func vkPictureWanted(game libraryGame, launcher string) (string, bool) {
 	if IsWindows() || !IsTrimuiDevice() {
 		return "", false
@@ -106,6 +111,8 @@ func vkPictureWanted(game libraryGame, launcher string) (string, bool) {
 	case strings.EqualFold(strings.TrimSpace(game.System), emuXboxEntryName) && launcherShellScript(launcher) &&
 		hakuxIsXboxFolder(filepath.Base(filepath.Dir(launcher)), filepath.Dir(launcher)):
 		tag = "xbox"
+	case ppssppIsPSPGame(game, launcher) && (ppssppIsManagedLauncher(launcher) || launcherShellScript(launcher)) && vkPicturePSPWanted():
+		tag = "ppsspp"
 	default:
 		return "", false
 	}
@@ -113,6 +120,33 @@ func vkPictureWanted(game libraryGame, launcher string) (string, bool) {
 		return "", false
 	}
 	return tag, true
+}
+
+// vkPicturePSPWanted reports whether a PSP start can draw under JukaHub's
+// last frame on this device: a PowerVR framebuffer TrimUI.
+func vkPicturePSPWanted() bool {
+	if IsWindows() || !IsTrimuiDevice() {
+		return false
+	}
+	if deviceHardware(DetectDevice()).GPUStack != gpuStackPowerVRFbdev {
+		return false
+	}
+	_, err := os.Stat(castFBDevice)
+	return err == nil
+}
+
+// vkPictureStartEmulator starts the framebuffer-underlay watch for an emulator
+// tile launch that is PPSSPP's own menu (the PSP tile), which does not go
+// through gameLaunchRunStarted.
+func vkPictureStartEmulator(title string) {
+	if !vkPicturePSPWanted() {
+		return
+	}
+	run := &vkPictureRun{title: title, tag: "ppsspp"}
+	if old := vkPictureCur.Swap(run); old != nil {
+		old.done.Store(true)
+	}
+	go vkPictureWatch(run)
 }
 
 // vkPictureStarted is the start hook (gamelaunch_hooks.go). Main thread.
