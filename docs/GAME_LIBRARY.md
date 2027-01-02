@@ -26,9 +26,14 @@ game's own art, the developer's description, a graph of the last two weeks'
 play, the playtime total with the last session's length (`Played 1h 30m · Last
 session 45m`) and when it was last played, its RetroAchievements
 progress and its local milestones, and the save states with their screenshots.
-The first three actions are **Play**, **Resume** and **Options**; then **More**
-(manual, guide, controls, saves, Game Lab), **Favorite**, **Tags**, **Rate**,
-**Description**, **Notes** and **History**.
+Above the buttons it shows the **ROM** the page will launch — filename, folder
+under `Roms/`, size and region — and the **Emulator** that will run it. When a
+title has several ROMs (regional variants or multi-disc sets), **Up** reaches
+the ROM row, **Left/Right** steps between them, and **A** (or a click) opens a
+sheet listing every ROM of that title so another can be picked; the library's
+cursor follows the choice. The first three actions are **Play**, **Resume** and
+**Options**; then **More** (manual, guide, controls, saves, Game Lab),
+**Favorite**, **Tags**, **Rate**, **Description**, **Notes** and **History**.
 
 **Resume** starts from the newest save state and falls back to **Play** when the
 game has none, so the button is never dead. **X** favourites the game, **Y**

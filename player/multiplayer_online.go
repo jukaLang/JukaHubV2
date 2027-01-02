@@ -183,12 +183,22 @@ func multiplayerOnlineUp(srv *multiplayerServer, port int, code string, gen int)
 	multiplayerOnline.on, multiplayerOnline.url, multiplayerOnline.provider, multiplayerOnline.err = true, base, provider, ""
 	multiplayerOnline.mu.Unlock()
 	srv.room.SetHostAddr(base)
+	invite := base + " " + code
 	multiplayerSession.mu.Lock()
 	if multiplayerSession.server == srv {
-		multiplayerSession.invite = base + " " + code
+		multiplayerSession.invite = invite
 	}
 	multiplayerSession.mu.Unlock()
-	ShowToast("Online room ready — paste the invite in JukaHub Chat", ToastKindSuccess)
+	tbxPost(func() {
+		multiplayerOnline.mu.Lock()
+		current := multiplayerOnline.gen == gen && multiplayerOnline.on && multiplayerOnline.url == base
+		multiplayerOnline.mu.Unlock()
+		if !current {
+			return
+		}
+		postChatMessageFiles(chatDisplayName(), multiplayerChatMessageText(invite), nil, true)
+		ShowToast("Online room ready — invite posted to JukaHub Chat", ToastKindSuccess)
+	})
 }
 
 func multiplayerOnlineStop() {

@@ -5610,7 +5610,7 @@ static void reportPending(void *env, const char *where) {
     }
 }
 
-static int callActivityMethod(void *env, const char *clsName, const char *name, const char *sig) {
+static int callActivityMethod(void *env, const char *clsName, const char *name, const char *sig, int boolArg) {
     DexClass *c = findClassModel(clsName);
     DexClass *owner;
     void *cls, *mid;
@@ -5640,6 +5640,7 @@ static int callActivityMethod(void *env, const char *clsName, const char *name, 
     {
         ApakJValue r, a;
         memset(&a, 0, sizeof a);
+        a.z = boolArg ? 1 : 0;
         callJava(env, 0, apak_jniActivity(), cls, mid, 'V', &a, &r);
     }
     if (excCheck(env)) {
@@ -5724,7 +5725,7 @@ int apak_dexvmStartActivity(void) {
             }
         }
         if (failed) return -1; /* no object to run onCreate on */
-        if (callActivityMethod(env, name, "onCreate", "(Landroid/os/Bundle;)V") != 0) failed = 1;
+        if (callActivityMethod(env, name, "onCreate", "(Landroid/os/Bundle;)V", 0) != 0) failed = 1;
         return failed ? -1 : 0;
     }
 }
@@ -5846,6 +5847,8 @@ void apak_dexvmActivityEvent(int event) {
         case APAK_DEX_LIFECYCLE_START: name = "onStart"; break;
         case APAK_DEX_LIFECYCLE_POST_CREATE: name = "onPostCreate"; sig = "(Landroid/os/Bundle;)V"; break;
         case APAK_DEX_LIFECYCLE_RESUME: name = "onResume"; break;
+        case APAK_DEX_LIFECYCLE_FOCUS_GAINED:
+        case APAK_DEX_LIFECYCLE_FOCUS_LOST: name = "onWindowFocusChanged"; sig = "(Z)V"; break;
         case APAK_DEX_LIFECYCLE_PAUSE: name = "onPause"; break;
         case APAK_DEX_LIFECYCLE_STOP: name = "onStop"; break;
         case APAK_DEX_LIFECYCLE_DESTROY: name = "onDestroy"; break;
@@ -5862,12 +5865,12 @@ void apak_dexvmActivityEvent(int event) {
                 destroyedText(activityIsDestroyed(env)));
         apak_jniMarkDestroyed();
         apak_jniActivityLifecycle("onActivityPreDestroyed", 0);
-        callActivityMethod(env, clsName, name, sig);
+        callActivityMethod(env, clsName, name, sig, 0);
         fprintf(stderr, "[androidrt] lifecycle: Activity.isDestroyed() answers %s after onDestroy\n",
                 destroyedText(activityIsDestroyed(env)));
         return;
     }
-    callActivityMethod(env, clsName, name, sig);
+    callActivityMethod(env, clsName, name, sig, event == APAK_DEX_LIFECYCLE_FOCUS_GAINED ? 1 : 0);
     if (event == APAK_DEX_LIFECYCLE_CREATE) apak_jniActivityLifecycle("onActivityPostCreated", 1);
     if (event == APAK_DEX_LIFECYCLE_START) apak_jniActivityLifecycle("onActivityPostStarted", 0);
     if (event == APAK_DEX_LIFECYCLE_RESUME) apak_jniActivityLifecycle("onActivityPostResumed", 0);
