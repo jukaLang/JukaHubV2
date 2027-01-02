@@ -27,6 +27,12 @@ function stQuiet(p) {
 
 function stIsObject(v) { return v !== null && (typeof v === 'object' || typeof v === 'function'); }
 
+function stByteView(chunk) {
+  if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
+  if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  return null;
+}
+
 function stMarkDisturbed(st) {
   if (st.disturbed) return;
   st.disturbed = true;
@@ -146,6 +152,15 @@ mix(ReadableStreamDefaultController.prototype, {
     if (st.state !== 'readable' || st.closeRequested) {
       throw new TypeError("Failed to execute 'enqueue' on 'ReadableStreamDefaultController': Cannot enqueue a chunk into a stream that is closed or errored");
     }
+    if (st.bytes) {
+      var bv = stByteView(chunk);
+      if (!bv) {
+        var berr = new TypeError("Failed to execute 'enqueue' on 'ReadableByteStreamController': The chunk must be an ArrayBufferView.");
+        stReadableError(st, berr);
+        throw berr;
+      }
+      chunk = bv;
+    }
     var size = 1;
     if (st.sizeFn) {
       try {
@@ -187,6 +202,12 @@ mix(ReadableStreamDefaultController.prototype, {
   }
 });
 
+var ReadableByteStreamController = iface('ReadableByteStreamController', null);
+setProto(ReadableByteStreamController.prototype, ReadableStreamDefaultController.prototype);
+mix(ReadableByteStreamController.prototype, {
+  get byobRequest() { return null; }
+});
+
 function stNewReadable(underlyingSource, strategy, internal) {
   if (underlyingSource === undefined || underlyingSource === null) underlyingSource = {};
   if (!stIsObject(underlyingSource)) throw new TypeError("Failed to construct 'ReadableStream': The provided value is not of type 'UnderlyingSource'.");
@@ -210,6 +231,7 @@ function stNewReadable(underlyingSource, strategy, internal) {
     queueSize: 0,
     highWaterMark: highWaterMark,
     sizeFn: sizeFn,
+    bytes: type === 'bytes',
     state: 'readable',
     storedError: undefined,
     closeRequested: false,
@@ -225,7 +247,7 @@ function stNewReadable(underlyingSource, strategy, internal) {
   stQuiet(st.closed.promise);
   var stream = objCreate(ReadableStream.prototype);
   defineProperty(stream, ST_R, { value: st });
-  var ctrl = objCreate(ReadableStreamDefaultController.prototype);
+  var ctrl = objCreate(type === 'bytes' ? ReadableByteStreamController.prototype : ReadableStreamDefaultController.prototype);
   defineProperty(ctrl, ST_RC, { value: { stream: stream } });
   st.controller = ctrl;
   var startResult;
@@ -267,19 +289,20 @@ mix(ReadableStream.prototype, {
   },
   getReader: function (options) {
     var st = stReadableState(this);
+    var mode = 'default';
     if (options !== undefined && options !== null) {
       if (!stIsObject(options)) throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': The provided value is not of type 'ReadableStreamGetReaderOptions'.");
       if (options.mode !== undefined) {
         if (options.mode === 'byob') {
-          throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': BYOB readers are not supported");
-        }
-        if (options.mode !== undefined) {
+          if (!st.bytes) throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': Cannot get a BYOB reader for a stream that is not a byte stream");
+          mode = 'byob';
+        } else {
           throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': The provided value '" + String(options.mode) + "' is not a valid enum value of type ReadableStreamReaderMode.");
         }
       }
     }
     if (st.reader) throw new TypeError("Failed to execute 'getReader' on 'ReadableStream': ReadableStream is locked");
-    var reader = objCreate(ReadableStreamDefaultReader.prototype);
+    var reader = objCreate(mode === 'byob' ? ReadableStreamBYOBReader.prototype : ReadableStreamDefaultReader.prototype);
     defineProperty(reader, ST_RR, {
       value: { stream: this, pendingReads: [], closedPromise: st.closed.promise, released: false }
     });
@@ -367,6 +390,81 @@ mix(ReadableStreamDefaultReader.prototype, {
     var r = this[ST_RR];
     if (!r) throw new TypeError('Illegal invocation');
     if (r.pendingReads.length) throw new TypeError("Failed to execute 'releaseLock' on 'ReadableStreamDefaultReader': Cannot release a reader that has pending read requests");
+    if (!r.released) {
+      r.released = true;
+      if (r.stream[ST_R].reader === this) r.stream[ST_R].reader = null;
+      r.closedPromise = stQuiet(Promise.reject(new TypeError('Reader was released')));
+    }
+  }
+});
+
+function stByobDeliver(st, r, view, pair, chunk) {
+  var bytes = stByteView(chunk);
+  if (!bytes) {
+    var err = new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': The stream chunk is not an ArrayBufferView.");
+    stReadableError(st, err);
+    pair.reject(err);
+    return;
+  }
+  var take = Math.min(bytes.length, view.byteLength);
+  if (take > 0) new Uint8Array(view.buffer, view.byteOffset, view.byteLength).set(bytes.subarray(0, take));
+  if (take < bytes.length) {
+    st.queue.unshift({ value: bytes.slice(take), size: 1 });
+    st.queueSize += 1;
+  }
+  if (st.closeRequested && st.queue.length === 0) stReadableFinishClose(st);
+  else stReadableCallPull(r.stream);
+  pair.resolve({ value: new view.constructor(view.buffer, view.byteOffset, take), done: false });
+}
+
+function stByobReadNow(st, r, view, pair) {
+  if (st.state === 'closed') { pair.resolve({ value: undefined, done: true }); return; }
+  if (st.state === 'errored') { pair.reject(st.storedError); return; }
+  if (st.queue.length === 0) {
+    r.pendingReads.push({
+      resolve: function (res) {
+        if (res.done) { pair.resolve({ value: undefined, done: true }); return; }
+        stByobDeliver(st, r, view, pair, res.value);
+      },
+      reject: function (err) { pair.reject(err); }
+    });
+    stReadableCallPull(r.stream);
+    return;
+  }
+  var entry = st.queue.shift();
+  st.queueSize -= entry.size;
+  stByobDeliver(st, r, view, pair, entry.value);
+}
+
+var ReadableStreamBYOBReader = iface('ReadableStreamBYOBReader', null);
+mix(ReadableStreamBYOBReader.prototype, {
+  get closed() {
+    var r = this[ST_RR];
+    if (!r) throw new TypeError('Illegal invocation');
+    return r.closedPromise;
+  },
+  read: function (view) {
+    var r = this[ST_RR];
+    if (!r) return Promise.reject(new TypeError('Illegal invocation'));
+    if (r.released) return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': Reader has been released"));
+    if (!ArrayBuffer.isView(view)) return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': parameter 1 is not of type 'ArrayBufferView'."));
+    if (view.byteLength === 0) return Promise.reject(new TypeError("Failed to execute 'read' on 'ReadableStreamBYOBReader': The view must have a non-zero byte length."));
+    var st = r.stream[ST_R];
+    stMarkDisturbed(st);
+    var pair = stPair();
+    stByobReadNow(st, r, view, pair);
+    return pair.promise;
+  },
+  cancel: function (reason) {
+    var r = this[ST_RR];
+    if (!r) return Promise.reject(new TypeError('Illegal invocation'));
+    if (r.released) return Promise.reject(new TypeError("Failed to execute 'cancel' on 'ReadableStreamBYOBReader': Reader has been released"));
+    return stReadableCancel(r.stream, reason);
+  },
+  releaseLock: function () {
+    var r = this[ST_RR];
+    if (!r) throw new TypeError('Illegal invocation');
+    if (r.pendingReads.length) throw new TypeError("Failed to execute 'releaseLock' on 'ReadableStreamBYOBReader': Cannot release a reader that has pending read requests");
     if (!r.released) {
       r.released = true;
       if (r.stream[ST_R].reader === this) r.stream[ST_R].reader = null;

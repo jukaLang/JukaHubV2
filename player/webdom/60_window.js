@@ -3,9 +3,10 @@
 //
 // The global object IS window (goja's global, given Window.prototype). Everything a page reads to learn where
 // and on what it runs answers like a small landscape handheld browser: the viewport is the device screen,
-// colours are light, motion is reduced (sites skip animations), the pointer is fine, there is no service
-// worker, IndexedDB or Web Crypto. Navigation never happens here: N.navigate records the first real one and Go
-// ends the pass (main follows it like a meta refresh).
+// colours are light, motion is reduced (sites skip animations), the pointer is fine, service worker
+// registration is a no-op shim, IndexedDB opens fail as if site storage is off, and Web Crypto covers
+// digest, HMAC, AES-CBC/CTR/GCM, ECDSA, ECDH, PBKDF2 and HKDF. Navigation never happens here: N.navigate
+// records the first real one and Go ends the pass (main follows it like a meta refresh).
 
 var envConfig = {};
 var envWidth = 1280;
@@ -423,12 +424,75 @@ mix(Geolocation.prototype, {
 });
 var envGeolocation = objCreate(Geolocation.prototype);
 
+var MediaDevices = iface('MediaDevices', EventTarget);
+mix(MediaDevices.prototype, {
+  getUserMedia: function () { return Promise.reject(domErr('NotAllowedError', 'Permission denied.')); },
+  getDisplayMedia: function () { return Promise.reject(domErr('NotAllowedError', 'Permission denied.')); },
+  enumerateDevices: function () { return Promise.resolve([]); },
+  getSupportedConstraints: function () { return {}; }
+});
+envOnProp(MediaDevices.prototype, 'devicechange');
+var envMediaDevices = envTarget(MediaDevices.prototype);
+
+var CLIP_ITEM = Symbol('jukahub.clipboardItem');
+var ClipboardItem = iface('ClipboardItem', null, function ClipboardItem(items, options) {
+  if (!(this instanceof ClipboardItem)) throw new TypeError("Failed to construct 'ClipboardItem': Please use the 'new' operator.");
+  if (!items || typeof items !== 'object') throw new TypeError("Failed to construct 'ClipboardItem': parameter 1 is not of type 'record<DOMString, ClipboardItemData>'.");
+  var data = objCreate(null), types = [], keys = Object.keys(items);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i], v = items[k];
+    if (v && typeof v.then === 'function') data[k] = v;
+    else if (typeof v === 'string') data[k] = Promise.resolve(new Blob([v], { type: k }));
+    else if (typeof Blob === 'function' && v instanceof Blob) data[k] = Promise.resolve(v);
+    else throw new TypeError("Failed to construct 'ClipboardItem': ClipboardItemData must be a Blob or Promise<Blob>.");
+    types.push(k);
+  }
+  defineProperty(this, CLIP_ITEM, { value: { data: data, types: types, options: options || {} } });
+});
+mix(ClipboardItem.prototype, {
+  get types() { var it = this[CLIP_ITEM]; if (!it) throw new TypeError('Illegal invocation'); return it.types.slice(); },
+  get presentationStyle() { var it = this[CLIP_ITEM]; if (!it) throw new TypeError('Illegal invocation'); return str(it.options.presentationStyle || 'unspecified'); },
+  getType: function (type) {
+    var it = this[CLIP_ITEM];
+    if (!it) throw new TypeError('Illegal invocation');
+    var t = str(type), v = it.data[t];
+    if (!v) return Promise.reject(domErr('NotFoundError', 'The ClipboardItem does not contain type ' + t + '.'));
+    return Promise.resolve(v).then(function (blob) {
+      return typeof Blob === 'function' && blob instanceof Blob ? blob : new Blob([blob], { type: t });
+    });
+  }
+});
+ClipboardItem.supports = function (type) { return /^(text\/plain|text\/html|image\/png)$/i.test(str(type)); };
+
+var envClipboardText = '';
 var Clipboard = iface('Clipboard', EventTarget);
 mix(Clipboard.prototype, {
-  readText: function () { return Promise.reject(domErr('NotAllowedError', 'Read permission denied.')); },
-  read: function () { return Promise.reject(domErr('NotAllowedError', 'Read permission denied.')); },
-  writeText: function () { return Promise.resolve(); },
-  write: function () { return Promise.resolve(); }
+  readText: function () {
+    if (envClipboardText) return Promise.resolve(envClipboardText);
+    return Promise.reject(domErr('NotAllowedError', 'Read permission denied.'));
+  },
+  read: function () {
+    if (!envClipboardText) return Promise.reject(domErr('NotAllowedError', 'Read permission denied.'));
+    return Promise.resolve([new ClipboardItem({ 'text/plain': new Blob([envClipboardText], { type: 'text/plain' }) })]);
+  },
+  writeText: function (text) {
+    if (arguments.length < 1) return Promise.reject(new TypeError("Failed to execute 'writeText' on 'Clipboard': 1 argument required, but only 0 present."));
+    envClipboardText = str(text);
+    return Promise.resolve();
+  },
+  write: function (items) {
+    var list = [];
+    try { list = Array.from(items || []); } catch (e) { return Promise.reject(e); }
+    var jobs = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || typeof item.getType !== 'function') continue;
+      jobs.push(item.getType('text/plain').then(function (blob) {
+        return typeof blob.text === 'function' ? blob.text() : Promise.resolve('');
+      }).then(function (text) { envClipboardText = text; }, function () { /* type not present */ }));
+    }
+    return Promise.all(jobs).then(function () {});
+  }
 });
 var envClipboard = envTarget(Clipboard.prototype);
 
@@ -569,6 +633,7 @@ mix(Navigator.prototype, {
   get permissions() { return envPermissions; },
   get geolocation() { return envGeolocation; },
   get clipboard() { return envClipboard; },
+  get mediaDevices() { return envMediaDevices; },
   get mediaSession() { return envMediaSession; },
   get storage() { return envStorageManager; },
   get serviceWorker() { return envServiceWorker; },
@@ -925,6 +990,24 @@ function cryptoAlgName(alg) {
   return '';
 }
 
+function cryptoHashName(alg) {
+  if (alg === undefined || alg === null) return '';
+  if (typeof alg === 'string') return alg.toUpperCase();
+  if (typeof alg === 'object' && alg.name !== undefined) return str(alg.name).toUpperCase();
+  return '';
+}
+
+function cryptoCurveName(alg) {
+  var c = '';
+  if (typeof alg === 'string') c = alg;
+  else if (alg && typeof alg === 'object' && alg.namedCurve !== undefined) c = str(alg.namedCurve);
+  var u = c.toUpperCase();
+  if (u === 'P-256' || u === 'PRIME256V1' || u === 'SECP256R1') return 'P-256';
+  if (u === 'P-384' || u === 'SECP384R1') return 'P-384';
+  if (u === 'P-521' || u === 'SECP521R1') return 'P-521';
+  return c;
+}
+
 function cryptoBufferBytes(v, what) {
   var b = netBufferBytes(v);
   if (!b) throw new TypeError("Failed to execute '" + what + "' on 'SubtleCrypto': parameter is not of type 'BufferSource'.");
@@ -943,31 +1026,368 @@ function cryptoKeyState(key, what) {
   return st;
 }
 
-function cryptoAESOp(op, algorithm, key, data) {
-  return new Promise(function (resolve, reject) {
-    try {
-      var st = cryptoKeyState(key, op);
-      var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
-      var name = cryptoAlgName(alg).toUpperCase();
-      if (name !== 'AES-CBC' && name !== 'AES-CTR') {
-        throw domErr('NotSupportedError', "Unsupported AES algorithm: " + (name || 'unknown'));
-      }
-      var bytes = cryptoBufferBytes(data, op);
-      var iv = cryptoBufferBytes(name === 'AES-CBC' ? alg.iv : alg.counter, op);
-      if (iv.length !== 16) throw domErr('OperationError', 'The AES IV or counter must be 16 bytes.');
-      var out = N.aes(op, name, st.bytes, iv, bytes);
-      if (!out) throw domErr('OperationError', 'The AES operation failed.');
-      resolve(out);
-    } catch (e) {
-      reject(e);
+function cryptoUsages(usages, what) {
+  if (usages === undefined || usages === null) return [];
+  if (typeof usages[Symbol.iterator] !== 'function') {
+    throw new TypeError("Failed to execute '" + what + "' on 'SubtleCrypto': The provided value is not of type 'sequence<KeyUsage>'.");
+  }
+  var arr = Array.from(usages), out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var u = str(arr[i]);
+    if (out.indexOf(u) < 0) out.push(u);
+  }
+  return out;
+}
+
+function cryptoB64UrlEncode(bytes) {
+  var bin = '';
+  for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  var b64 = N.btoa(bin);
+  if (b64 === null || b64 === undefined) throw domErr('OperationError', 'Base64 encoding failed.');
+  return str(b64).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function cryptoB64UrlDecode(value) {
+  var t = str(value).replace(/-/g, '+').replace(/_/g, '/');
+  while (t.length % 4 !== 0) t += '=';
+  var bin = N.atob(t);
+  if (bin === null || bin === undefined) throw domErr('DataError', 'Invalid base64url data.');
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i) & 0xff;
+  return out;
+}
+
+function cryptoHashBits(name) {
+  var u = str(name).toUpperCase();
+  if (u === 'SHA-1') return 160;
+  if (u === 'SHA-256') return 256;
+  if (u === 'SHA-384') return 384;
+  if (u === 'SHA-512') return 512;
+  return 0;
+}
+
+function cryptoMakeKey(type, extractable, algorithm, usages, bytes, extra) {
+  var key = objCreate(CryptoKey.prototype);
+  var st = {
+    type: type, extractable: !!extractable, algorithm: algorithm,
+    usages: usages ? usages.slice() : [], bytes: bytes ? new Uint8Array(bytes) : null
+  };
+  if (extra) {
+    for (var k in extra) {
+      if (hasOwn.call(extra, k)) st[k] = extra[k];
     }
-  });
+  }
+  defineProperty(key, CRYPTO_KEY, { value: st });
+  return key;
+}
+
+function cryptoImportKeySync(format, keyData, algorithm, extractable, usages) {
+  var fmt = str(format);
+  var name = cryptoAlgName(algorithm).toUpperCase();
+  if (!name) throw new TypeError("Failed to execute 'importKey' on 'SubtleCrypto': parameter 3 is not of type 'AlgorithmIdentifier'.");
+  var list = cryptoUsages(usages, 'importKey');
+  var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+  if (name === 'AES-CBC' || name === 'AES-CTR' || name === 'AES-GCM' || name === 'HMAC') {
+    var bytes;
+    if (fmt === 'raw') {
+      bytes = cryptoBufferBytes(keyData, 'importKey');
+    } else if (fmt === 'jwk') {
+      if (!keyData || typeof keyData !== 'object' || str(keyData.kty).toUpperCase() !== 'OCT') {
+        throw domErr('DataError', 'The JWK key type is not oct.');
+      }
+      if (keyData.k === undefined || keyData.k === null) throw domErr('DataError', 'The JWK is missing key material.');
+      bytes = cryptoB64UrlDecode(keyData.k);
+    } else {
+      throw domErr('NotSupportedError', 'Unsupported key format: ' + fmt);
+    }
+    if (name === 'HMAC') {
+      var hash = cryptoHashName(alg.hash) || 'SHA-256';
+      if (!cryptoHashBits(hash)) throw domErr('NotSupportedError', 'Unsupported hash: ' + hash);
+      return cryptoMakeKey('secret', extractable, { name: 'HMAC', hash: hash, length: bytes.length * 8 }, list, bytes);
+    }
+    if (bytes.length !== 16 && bytes.length !== 24 && bytes.length !== 32) {
+      throw domErr('DataError', 'AES key data must be 128, 192 or 256 bits.');
+    }
+    return cryptoMakeKey('secret', extractable, { name: name, length: bytes.length * 8 }, list, bytes);
+  }
+  if (name === 'ECDSA' || name === 'ECDH') {
+    var crv = cryptoCurveName(alg);
+    if (crv !== 'P-256' && crv !== 'P-384' && crv !== 'P-521') {
+      throw domErr('NotSupportedError', 'Unsupported namedCurve: ' + (crv || ''));
+    }
+    var x, y, d = null, type;
+    if (fmt === 'jwk') {
+      if (!keyData || typeof keyData !== 'object') throw domErr('DataError', 'The JWK is not an object.');
+      if (str(keyData.kty).toUpperCase() !== 'EC') throw domErr('DataError', 'The JWK key type is not EC.');
+      var jcrv = cryptoCurveName({ namedCurve: keyData.crv });
+      if (jcrv !== crv) throw domErr('DataError', 'The JWK curve does not match the algorithm.');
+      if (keyData.x !== undefined && keyData.y !== undefined) {
+        x = cryptoB64UrlDecode(keyData.x);
+        y = cryptoB64UrlDecode(keyData.y);
+      }
+      if (keyData.d !== undefined && keyData.d !== null) {
+        d = cryptoB64UrlDecode(keyData.d);
+        if (!x || !y || !x.length || !y.length) {
+          var pubFromD = N.ecPublic(crv, d);
+          if (!pubFromD) throw domErr('DataError', 'Invalid EC private key.');
+          x = new Uint8Array(pubFromD.x);
+          y = new Uint8Array(pubFromD.y);
+        }
+        type = 'private';
+      } else {
+        if (!x || !y || !x.length || !y.length) throw domErr('DataError', 'The JWK is missing the public point.');
+        type = 'public';
+      }
+    } else if (fmt === 'raw' || fmt === 'spki' || fmt === 'pkcs8') {
+      var data = cryptoBufferBytes(keyData, 'importKey');
+      var imp = N.ecImport(fmt, crv, data);
+      if (!imp) throw domErr('DataError', 'Invalid EC key data.');
+      x = new Uint8Array(imp.x);
+      y = new Uint8Array(imp.y);
+      if (imp.d !== null && imp.d !== undefined) {
+        d = new Uint8Array(imp.d);
+        type = 'private';
+      } else {
+        type = 'public';
+      }
+      if (fmt === 'pkcs8' && type !== 'private') throw domErr('DataError', 'Invalid PKCS#8 key.');
+      if (fmt === 'spki' && type !== 'public') throw domErr('DataError', 'Invalid SPKI key.');
+      if (fmt === 'raw' && type !== 'public') throw domErr('DataError', 'Invalid raw EC public key.');
+    } else {
+      throw domErr('NotSupportedError', 'Unsupported key format: ' + fmt);
+    }
+    return cryptoMakeKey(type, extractable, { name: name, namedCurve: crv }, list, d, { x: x, y: y, curve: crv, kty: 'EC' });
+  }
+  if (name === 'PBKDF2' || name === 'HKDF') {
+    if (fmt !== 'raw') throw domErr('NotSupportedError', 'Unsupported key format: ' + fmt);
+    return cryptoMakeKey('secret', extractable, { name: name }, list, cryptoBufferBytes(keyData, 'importKey'));
+  }
+  throw domErr('NotSupportedError', 'Unsupported algorithm: ' + (name || 'unknown'));
+}
+
+function cryptoExportKeySync(format, key) {
+  var st = cryptoKeyState(key, 'exportKey');
+  var fmt = str(format);
+  if (!st.extractable) throw domErr('InvalidAccessError', 'The key is not extractable.');
+  if (st.kty === 'EC') {
+    if (fmt === 'jwk') {
+      var jwk = {
+        kty: 'EC', crv: st.curve, x: cryptoB64UrlEncode(st.x), y: cryptoB64UrlEncode(st.y),
+        ext: st.extractable, key_ops: st.usages.slice()
+      };
+      if (st.type === 'private') {
+        if (!st.bytes) throw domErr('OperationError', 'The key has no private material.');
+        jwk.d = cryptoB64UrlEncode(st.bytes);
+      }
+      return jwk;
+    }
+    if (fmt === 'raw') {
+      if (st.type !== 'public') throw domErr('InvalidAccessError', 'Raw export is only supported for public keys.');
+      var raw = N.ecExport('raw', st.curve, st.x, st.y, null);
+      if (!raw) throw domErr('OperationError', 'The key could not be exported.');
+      return raw;
+    }
+    if (fmt === 'spki') {
+      if (st.type !== 'public') throw domErr('InvalidAccessError', 'SPKI export is only supported for public keys.');
+      var spki = N.ecExport('spki', st.curve, st.x, st.y, null);
+      if (!spki) throw domErr('OperationError', 'The key could not be exported.');
+      return spki;
+    }
+    if (fmt === 'pkcs8') {
+      if (st.type !== 'private' || !st.bytes) throw domErr('InvalidAccessError', 'PKCS#8 export is only supported for private keys.');
+      var pkcs8 = N.ecExport('pkcs8', st.curve, st.x, st.y, st.bytes);
+      if (!pkcs8) throw domErr('OperationError', 'The key could not be exported.');
+      return pkcs8;
+    }
+    throw domErr('NotSupportedError', 'Unsupported key format: ' + fmt);
+  }
+  if (!st.bytes) throw domErr('InvalidAccessError', 'The key has no key material.');
+  if (fmt === 'raw') return cryptoBufferCopy(st.bytes);
+  if (fmt === 'jwk') {
+    return { kty: 'oct', k: cryptoB64UrlEncode(st.bytes), ext: st.extractable, key_ops: st.usages.slice() };
+  }
+  throw domErr('NotSupportedError', 'Unsupported key format: ' + fmt);
+}
+
+function cryptoAESOpSync(op, algorithm, key, data, usage) {
+  var st = cryptoKeyState(key, op);
+  var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+  var name = cryptoAlgName(alg).toUpperCase();
+  if (name !== 'AES-CBC' && name !== 'AES-CTR' && name !== 'AES-GCM') {
+    throw domErr('NotSupportedError', 'Unsupported AES algorithm: ' + (name || 'unknown'));
+  }
+  if (st.algorithm.name !== name) throw domErr('InvalidAccessError', 'Key algorithm does not match.');
+  if (st.type !== 'secret' || !st.bytes) throw domErr('InvalidAccessError', 'Key is not an AES secret key.');
+  var need = usage || op;
+  if (st.usages.indexOf(need) < 0) throw domErr('InvalidAccessError', 'Key usage does not include ' + need + '.');
+  var bytes = cryptoBufferBytes(data, op);
+  if (name === 'AES-GCM') {
+    var ivg = cryptoBufferBytes(alg.iv, op);
+    if (ivg.length === 0) throw domErr('OperationError', 'The AES-GCM IV must not be empty.');
+    var aad = alg.additionalData !== undefined && alg.additionalData !== null ? cryptoBufferBytes(alg.additionalData, op) : new Uint8Array(0);
+    var tagBits = alg.tagLength === undefined || alg.tagLength === null ? 128 : Number(alg.tagLength);
+    var outg = N.aesGcm(op, st.bytes, ivg, aad, bytes, tagBits);
+    if (!outg) throw domErr('OperationError', 'The AES-GCM operation failed.');
+    return outg;
+  }
+  var iv = cryptoBufferBytes(name === 'AES-CBC' ? alg.iv : alg.counter, op);
+  if (iv.length !== 16) throw domErr('OperationError', 'The AES IV or counter must be 16 bytes.');
+  var out = N.aes(op, name, st.bytes, iv, bytes);
+  if (!out) throw domErr('OperationError', 'The AES operation failed.');
+  return out;
 }
 
 function cryptoHMAC(hashName, keyBytes, dataBytes) {
   var out = N.hmac(hashName, keyBytes, dataBytes);
   if (!out) throw domErr('NotSupportedError', 'Unsupported HMAC hash: ' + hashName);
   return new Uint8Array(out);
+}
+
+function cryptoSignSync(algorithm, key, data) {
+  var st = cryptoKeyState(key, 'sign');
+  var name = cryptoAlgName(algorithm).toUpperCase();
+  if (st.usages.indexOf('sign') < 0) throw domErr('InvalidAccessError', 'Key usage does not include sign.');
+  var bytes = cryptoBufferBytes(data, 'sign');
+  if (name === 'HMAC') {
+    if (st.algorithm.name !== 'HMAC' || st.type !== 'secret' || !st.bytes) throw domErr('InvalidAccessError', 'Key is not an HMAC key.');
+    var h = cryptoHashName(algorithm && algorithm.hash) || st.algorithm.hash || 'SHA-256';
+    return cryptoBufferCopy(cryptoHMAC(h, st.bytes, bytes));
+  }
+  if (name === 'ECDSA') {
+    if (st.algorithm.name !== 'ECDSA' || st.type !== 'private' || !st.bytes) throw domErr('InvalidAccessError', 'Key is not an ECDSA private key.');
+    var eh = cryptoHashName(algorithm && algorithm.hash) || 'SHA-256';
+    var digest = N.digest(eh, bytes);
+    if (!digest) throw domErr('NotSupportedError', 'Unsupported hash: ' + eh);
+    var sig = N.ecSign(st.curve, st.bytes, new Uint8Array(digest));
+    if (!sig) throw domErr('OperationError', 'The ECDSA signing operation failed.');
+    return sig;
+  }
+  throw domErr('NotSupportedError', 'Unsupported signing algorithm: ' + (name || 'unknown'));
+}
+
+function cryptoVerifySync(algorithm, key, signature, data) {
+  var st = cryptoKeyState(key, 'verify');
+  var name = cryptoAlgName(algorithm).toUpperCase();
+  if (st.usages.indexOf('verify') < 0) throw domErr('InvalidAccessError', 'Key usage does not include verify.');
+  var bytes = cryptoBufferBytes(data, 'verify');
+  var sigBytes = cryptoBufferBytes(signature, 'verify');
+  if (name === 'HMAC') {
+    if (st.algorithm.name !== 'HMAC' || st.type !== 'secret' || !st.bytes) throw domErr('InvalidAccessError', 'Key is not an HMAC key.');
+    var h = cryptoHashName(algorithm && algorithm.hash) || st.algorithm.hash || 'SHA-256';
+    var got = cryptoHMAC(h, st.bytes, bytes);
+    if (sigBytes.length !== got.length) return false;
+    var diff = 0;
+    for (var i = 0; i < got.length; i++) diff |= sigBytes[i] ^ got[i];
+    return diff === 0;
+  }
+  if (name === 'ECDSA') {
+    if (st.algorithm.name !== 'ECDSA' || st.type !== 'public' || !st.x || !st.y) throw domErr('InvalidAccessError', 'Key is not an ECDSA public key.');
+    var eh = cryptoHashName(algorithm && algorithm.hash) || 'SHA-256';
+    var digest = N.digest(eh, bytes);
+    if (!digest) throw domErr('NotSupportedError', 'Unsupported hash: ' + eh);
+    return !!N.ecVerify(st.curve, st.x, st.y, new Uint8Array(digest), sigBytes);
+  }
+  throw domErr('NotSupportedError', 'Unsupported verification algorithm: ' + (name || 'unknown'));
+}
+
+function cryptoGenerateKeySync(algorithm, extractable, usages) {
+  var name = cryptoAlgName(algorithm).toUpperCase();
+  if (!name) throw new TypeError("Failed to execute 'generateKey' on 'SubtleCrypto': parameter 1 is not of type 'AlgorithmIdentifier'.");
+  var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+  var list = cryptoUsages(usages, 'generateKey');
+  if (name === 'AES-CBC' || name === 'AES-CTR' || name === 'AES-GCM') {
+    var len = alg.length === undefined ? 256 : Number(alg.length);
+    if (len !== 128 && len !== 192 && len !== 256) throw domErr('OperationError', 'AES key length must be 128, 192 or 256 bits.');
+    return cryptoMakeKey('secret', extractable, { name: name, length: len }, list, new Uint8Array(N.randomBytes(len / 8)));
+  }
+  if (name === 'HMAC') {
+    var hash = cryptoHashName(alg.hash) || 'SHA-256';
+    var hbits = cryptoHashBits(hash);
+    if (!hbits) throw domErr('NotSupportedError', 'Unsupported HMAC hash: ' + hash);
+    var bits = alg.length === undefined ? hbits : Number(alg.length);
+    if (!(bits > 0) || bits % 8 !== 0 || bits > 65536 * 8) throw domErr('OperationError', 'HMAC key length must be a positive multiple of 8 bits.');
+    return cryptoMakeKey('secret', extractable, { name: 'HMAC', hash: hash, length: bits }, list, new Uint8Array(N.randomBytes(bits / 8)));
+  }
+  if (name === 'ECDSA' || name === 'ECDH') {
+    var crv = cryptoCurveName(alg);
+    if (crv !== 'P-256' && crv !== 'P-384' && crv !== 'P-521') throw domErr('NotSupportedError', 'Unsupported namedCurve: ' + (crv || ''));
+    var pair = N.ecKeygen(crv);
+    if (!pair) throw domErr('OperationError', 'Key generation failed.');
+    var x = new Uint8Array(pair.x), y = new Uint8Array(pair.y), d = new Uint8Array(pair.d);
+    var pubAlg = { name: name, namedCurve: crv };
+    var pubUsages = [], privUsages = [];
+    for (var i = 0; i < list.length; i++) {
+      if (name === 'ECDSA') {
+        if (list[i] === 'verify') pubUsages.push(list[i]);
+        else if (list[i] === 'sign') privUsages.push(list[i]);
+      } else if (list[i] === 'deriveKey' || list[i] === 'deriveBits') {
+        privUsages.push(list[i]);
+      }
+    }
+    var pub = cryptoMakeKey('public', true, pubAlg, pubUsages, null, { x: x, y: y, curve: crv, kty: 'EC' });
+    var priv = cryptoMakeKey('private', extractable, pubAlg, privUsages, d, { x: x, y: y, curve: crv, kty: 'EC' });
+    return { publicKey: pub, privateKey: priv };
+  }
+  throw domErr('NotSupportedError', 'Unsupported algorithm: ' + (name || 'unknown'));
+}
+
+function cryptoBitsLength(length) {
+  if (length === undefined || length === null) throw new TypeError("Failed to execute 'deriveBits' on 'SubtleCrypto': 3 arguments required.");
+  var bits = Number(length);
+  if (!isFinite(bits) || bits < 0 || Math.floor(bits) !== bits) {
+    throw new TypeError("Failed to execute 'deriveBits' on 'SubtleCrypto': The provided length is not a valid unsigned long.");
+  }
+  return bits;
+}
+
+function cryptoSliceBits(buffer, bits) {
+  var bytes = new Uint8Array(buffer);
+  if (bits === 0) return new ArrayBuffer(0);
+  var n = Math.ceil(bits / 8);
+  if (n > bytes.length) throw domErr('OperationError', 'The requested length is too large for the derived key material.');
+  var out = new Uint8Array(n);
+  out.set(bytes.subarray(0, n));
+  if (bits % 8) out[n - 1] &= (0xff << (8 - (bits % 8))) & 0xff;
+  return out.buffer;
+}
+
+function cryptoDeriveRawSync(name, st, alg, bits) {
+  if (name === 'ECDH') {
+    if (st.algorithm.name !== 'ECDH' || st.type !== 'private' || !st.bytes) throw domErr('InvalidAccessError', 'Key is not an ECDH private key.');
+    var pub = alg.public;
+    var pst = cryptoKeyState(pub, 'deriveBits');
+    if (pst.algorithm.name !== 'ECDH' || pst.type !== 'public' || !pst.x || !pst.y) throw domErr('InvalidAccessError', 'The public key is not an ECDH public key.');
+    if (pst.curve !== st.curve) throw domErr('InvalidAccessError', 'The ECDH keys use different curves.');
+    var secret = N.ecdh(st.curve, st.bytes, pst.x, pst.y);
+    if (!secret) throw domErr('OperationError', 'The ECDH operation failed.');
+    return cryptoSliceBits(secret, bits);
+  }
+  if (name === 'PBKDF2') {
+    if (st.algorithm.name !== 'PBKDF2') throw domErr('InvalidAccessError', 'Key is not a PBKDF2 key.');
+    if (bits <= 0 || bits % 8 !== 0) throw domErr('OperationError', 'The derived length must be a positive multiple of 8 bits.');
+    var salt = cryptoBufferBytes(alg.salt, 'deriveBits');
+    var iterations = Number(alg.iterations);
+    if (!isFinite(iterations) || iterations < 1 || Math.floor(iterations) !== iterations) {
+      throw domErr('OperationError', 'PBKDF2 iterations must be a positive integer.');
+    }
+    var h = cryptoHashName(alg.hash) || 'SHA-256';
+    if (!cryptoHashBits(h)) throw domErr('NotSupportedError', 'Unsupported hash: ' + h);
+    var outP = N.pbkdf2(h, st.bytes, salt, iterations, bits / 8);
+    if (!outP) throw domErr('OperationError', 'The PBKDF2 operation failed.');
+    return outP;
+  }
+  if (name === 'HKDF') {
+    if (st.algorithm.name !== 'HKDF') throw domErr('InvalidAccessError', 'Key is not an HKDF key.');
+    if (bits <= 0 || bits % 8 !== 0) throw domErr('OperationError', 'The derived length must be a positive multiple of 8 bits.');
+    var saltH = alg.salt !== undefined && alg.salt !== null ? cryptoBufferBytes(alg.salt, 'deriveBits') : new Uint8Array(0);
+    var infoH = alg.info !== undefined && alg.info !== null ? cryptoBufferBytes(alg.info, 'deriveBits') : new Uint8Array(0);
+    var hh = cryptoHashName(alg.hash) || 'SHA-256';
+    if (!cryptoHashBits(hh)) throw domErr('NotSupportedError', 'Unsupported hash: ' + hh);
+    var outH = N.hkdf(hh, st.bytes, saltH, infoH, bits / 8);
+    if (!outH) throw domErr('OperationError', 'The HKDF operation failed.');
+    return outH;
+  }
+  throw domErr('NotSupportedError', 'Unsupported derive algorithm: ' + (name || 'unknown'));
 }
 
 var SubtleCrypto = iface('SubtleCrypto', null);
@@ -989,26 +1409,7 @@ mix(SubtleCrypto.prototype, {
   importKey: function (format, keyData, algorithm, extractable, usages) {
     return new Promise(function (resolve, reject) {
       try {
-        var fmt = str(format);
-        if (fmt !== 'raw') throw domErr('NotSupportedError', "Unsupported key format: " + fmt);
-        var bytes = cryptoBufferBytes(keyData, 'importKey');
-        var name = cryptoAlgName(algorithm).toUpperCase();
-        if (!name) throw new TypeError("Failed to execute 'importKey' on 'SubtleCrypto': parameter 3 is not of type 'AlgorithmIdentifier'.");
-        var alg = { name: name };
-        if (algorithm && typeof algorithm === 'object') {
-          if (algorithm.hash !== undefined) alg.hash = cryptoAlgName(algorithm.hash).toUpperCase();
-          if (algorithm.length !== undefined) alg.length = Number(algorithm.length);
-          if (algorithm.namedCurve !== undefined) alg.namedCurve = str(algorithm.namedCurve);
-        }
-        var list = [];
-        if (usages && typeof usages[Symbol.iterator] === 'function') {
-          Array.from(usages).forEach(function (u) { list.push(str(u)); });
-        }
-        var key = objCreate(CryptoKey.prototype);
-        defineProperty(key, CRYPTO_KEY, {
-          value: { type: 'secret', extractable: !!extractable, algorithm: alg, usages: list, bytes: new Uint8Array(bytes) }
-        });
-        resolve(key);
+        resolve(cryptoImportKeySync(format, keyData, algorithm, extractable, usages));
       } catch (e) {
         reject(e);
       }
@@ -1017,52 +1418,110 @@ mix(SubtleCrypto.prototype, {
   exportKey: function (format, key) {
     return new Promise(function (resolve, reject) {
       try {
-        var st = cryptoKeyState(key, 'exportKey');
-        var fmt = str(format);
-        if (fmt !== 'raw' || !st.bytes) throw domErr('NotSupportedError', "Unsupported key format: " + fmt);
-        if (!st.extractable) throw domErr('InvalidAccessError', 'The key is not extractable.');
-        resolve(cryptoBufferCopy(st.bytes));
+        resolve(cryptoExportKeySync(format, key));
       } catch (e) {
         reject(e);
       }
     });
   },
-  encrypt: function (algorithm, key, data) { return cryptoAESOp('encrypt', algorithm, key, data); },
-  decrypt: function (algorithm, key, data) { return cryptoAESOp('decrypt', algorithm, key, data); },
+  encrypt: function (algorithm, key, data) {
+    return new Promise(function (resolve, reject) {
+      try { resolve(cryptoAESOpSync('encrypt', algorithm, key, data)); } catch (e) { reject(e); }
+    });
+  },
+  decrypt: function (algorithm, key, data) {
+    return new Promise(function (resolve, reject) {
+      try { resolve(cryptoAESOpSync('decrypt', algorithm, key, data)); } catch (e) { reject(e); }
+    });
+  },
   sign: function (algorithm, key, data) {
     return new Promise(function (resolve, reject) {
-      try {
-        var st = cryptoKeyState(key, 'sign');
-        var name = cryptoAlgName(algorithm).toUpperCase();
-        if (name !== 'HMAC') throw domErr('NotSupportedError', 'Unsupported signing algorithm: ' + (name || 'unknown'));
-        var hashName = st.algorithm && st.algorithm.hash ? st.algorithm.hash : 'SHA-256';
-        resolve(cryptoBufferCopy(cryptoHMAC(hashName, st.bytes, cryptoBufferBytes(data, 'sign'))));
-      } catch (e) {
-        reject(e);
-      }
+      try { resolve(cryptoSignSync(algorithm, key, data)); } catch (e) { reject(e); }
     });
   },
   verify: function (algorithm, key, signature, data) {
     return new Promise(function (resolve, reject) {
+      try { resolve(cryptoVerifySync(algorithm, key, signature, data)); } catch (e) { reject(e); }
+    });
+  },
+  generateKey: function (algorithm, extractable, usages) {
+    return new Promise(function (resolve, reject) {
+      try { resolve(cryptoGenerateKeySync(algorithm, extractable, usages)); } catch (e) { reject(e); }
+    });
+  },
+  deriveBits: function (algorithm, baseKey, length) {
+    return new Promise(function (resolve, reject) {
       try {
-        var st = cryptoKeyState(key, 'verify');
-        var name = cryptoAlgName(algorithm).toUpperCase();
-        if (name !== 'HMAC') throw domErr('NotSupportedError', 'Unsupported signing algorithm: ' + (name || 'unknown'));
-        var hashName = st.algorithm && st.algorithm.hash ? st.algorithm.hash : 'SHA-256';
-        var want = cryptoBufferBytes(signature, 'verify');
-        var got = cryptoHMAC(hashName, st.bytes, cryptoBufferBytes(data, 'verify'));
-        if (want.length !== got.length) { resolve(false); return; }
-        var diff = 0;
-        for (var i = 0; i < got.length; i++) diff |= want[i] ^ got[i];
-        resolve(diff === 0);
+        var st = cryptoKeyState(baseKey, 'deriveBits');
+        var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+        var name = cryptoAlgName(alg).toUpperCase();
+        if (!name) throw new TypeError("Failed to execute 'deriveBits' on 'SubtleCrypto': parameter 1 is not of type 'AlgorithmIdentifier'.");
+        if (st.usages.indexOf('deriveBits') < 0) throw domErr('InvalidAccessError', 'Key usage does not include deriveBits.');
+        var bits = cryptoBitsLength(length);
+        resolve(cryptoDeriveRawSync(name, st, alg, bits));
       } catch (e) {
         reject(e);
       }
     });
   },
-  generateKey: function () { return Promise.reject(domErr('NotSupportedError', 'generateKey is not supported for this algorithm.')); },
-  deriveBits: function () { return Promise.reject(domErr('NotSupportedError', 'deriveBits is not supported.')); },
-  deriveKey: function () { return Promise.reject(domErr('NotSupportedError', 'deriveKey is not supported.')); }
+  wrapKey: function (format, key, wrappingKey, wrapAlgo) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var exported = cryptoExportKeySync(format, key);
+        var data;
+        if (str(format) === 'jwk') data = netUTF8(JSON.stringify(exported));
+        else data = exported;
+        resolve(cryptoAESOpSync('encrypt', wrapAlgo, wrappingKey, data, 'wrapKey'));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  unwrapKey: function (format, wrappedKey, unwrappingKey, unwrapAlgo, unwrappedKeyAlgo, extractable, keyUsages) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var bytes = cryptoBufferBytes(wrappedKey, 'unwrapKey');
+        var plain = cryptoAESOpSync('decrypt', unwrapAlgo, unwrappingKey, bytes, 'unwrapKey');
+        var keyData;
+        if (str(format) === 'jwk') keyData = JSON.parse(netDecode(new Uint8Array(plain), 'utf-8'));
+        else keyData = plain;
+        resolve(cryptoImportKeySync(format, keyData, unwrappedKeyAlgo, extractable, keyUsages));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  },
+  deriveKey: function (algorithm, baseKey, derivedKeyType, extractable, keyUsages) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var st = cryptoKeyState(baseKey, 'deriveKey');
+        var alg = algorithm && typeof algorithm === 'object' ? algorithm : {};
+        var name = cryptoAlgName(alg).toUpperCase();
+        if (!name) throw new TypeError("Failed to execute 'deriveKey' on 'SubtleCrypto': parameter 1 is not of type 'AlgorithmIdentifier'.");
+        if (st.usages.indexOf('deriveKey') < 0) throw domErr('InvalidAccessError', 'Key usage does not include deriveKey.');
+        var target = derivedKeyType && typeof derivedKeyType === 'object' ? derivedKeyType : {};
+        var tname = cryptoAlgName(target).toUpperCase();
+        if (!tname) throw new TypeError("Failed to execute 'deriveKey' on 'SubtleCrypto': parameter 3 is not of type 'AlgorithmIdentifier'.");
+        var bits;
+        if (tname === 'AES-CBC' || tname === 'AES-CTR' || tname === 'AES-GCM') {
+          bits = target.length !== undefined ? Number(target.length) : 256;
+          if (bits !== 128 && bits !== 192 && bits !== 256) throw domErr('OperationError', 'AES key length must be 128, 192 or 256 bits.');
+        } else if (tname === 'HMAC') {
+          var th = cryptoHashName(target.hash) || 'SHA-256';
+          var hbits = cryptoHashBits(th);
+          if (!hbits) throw domErr('NotSupportedError', 'Unsupported HMAC hash: ' + th);
+          bits = target.length !== undefined ? Number(target.length) : hbits;
+          if (!(bits > 0) || bits % 8 !== 0) throw domErr('OperationError', 'HMAC key length must be a positive multiple of 8 bits.');
+        } else {
+          throw domErr('NotSupportedError', 'Unsupported derived key type: ' + tname);
+        }
+        var raw = cryptoDeriveRawSync(name, st, alg, bits);
+        resolve(cryptoImportKeySync('raw', raw, target, extractable, keyUsages));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
 });
 var envSubtle = objCreate(SubtleCrypto.prototype);
 
@@ -1213,5 +1672,42 @@ Notification.requestPermission = function (callback) {
   if (typeof callback === 'function') loopQueueTask(function () { callback('denied'); });
   return Promise.resolve('denied');
 };
+
+// ---------------------------------------------------------------- Trusted Types
+
+var TrustedTypePolicy = iface('TrustedTypePolicy', null);
+var envTrustedPolicies = objCreate(null);
+var envTrustedTypes = {
+  createPolicy: function (name, rules) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': 1 argument required, but only 0 present.");
+    var n = str(name), r = rules && typeof rules === 'object' ? rules : {};
+    var policy = objCreate(TrustedTypePolicy.prototype);
+    defineProperty(policy, 'name', { value: n, enumerable: true });
+    function wrap(key) {
+      return function (input) {
+        if (typeof r[key] === 'function') return str(r[key](str(input)));
+        return str(input);
+      };
+    }
+    defineProperty(policy, 'createHTML', { value: wrap('createHTML'), writable: true, configurable: true });
+    defineProperty(policy, 'createScript', { value: wrap('createScript'), writable: true, configurable: true });
+    defineProperty(policy, 'createScriptURL', { value: wrap('createScriptURL'), writable: true, configurable: true });
+    envTrustedPolicies[n] = policy;
+    return policy;
+  },
+  isHTML: function (v) { return typeof v === 'string'; },
+  isScript: function (v) { return typeof v === 'string'; },
+  isScriptURL: function (v) { return typeof v === 'string'; },
+  getAttributeType: function () { return null; },
+  getPropertyType: function () { return null; },
+  getTypeMapping: function () { return null; },
+  emptyHTML: '',
+  emptyScript: ''
+};
+envReadonly('trustedTypes', function () { return envTrustedTypes; });
+defineGlobal('TrustedHTML', iface('TrustedHTML', null));
+defineGlobal('TrustedScript', iface('TrustedScript', null));
+defineGlobal('TrustedScriptURL', iface('TrustedScriptURL', null));
+defineGlobal('TrustedTypePolicyFactory', iface('TrustedTypePolicyFactory', null));
 
 defineGlobal('external', { AddSearchProvider: function () {}, IsSearchProviderInstalled: function () { return 0; } });

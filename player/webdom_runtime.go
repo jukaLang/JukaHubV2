@@ -35,12 +35,17 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
 	"embed"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -50,6 +55,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"math/big"
 	"net/url"
 	"os"
 	"runtime"
@@ -1586,6 +1592,16 @@ func (s *webJSSession) natives() *goja.Object {
 	set("digest", s.nDigest)
 	set("hmac", s.nHMAC)
 	set("aes", s.nAES)
+	set("aesGcm", s.nAESGCM)
+	set("ecKeygen", s.nECKeygen)
+	set("ecPublic", s.nECPublic)
+	set("ecSign", s.nECSign)
+	set("ecVerify", s.nECVerify)
+	set("ecImport", s.nECImport)
+	set("ecExport", s.nECExport)
+	set("ecdh", s.nECDH)
+	set("pbkdf2", s.nPBKDF2)
+	set("hkdf", s.nHKDF)
 	set("zlib", s.nZlib)
 	set("urlParse", s.nURLParse)
 	set("linkedSheets", s.nLinkedSheets)
@@ -2385,6 +2401,409 @@ func (s *webJSSession) nAES(call goja.FunctionCall) goja.Value {
 	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
 }
 
+// webECCurve maps Web Crypto namedCurve names to Go curves.
+func webECCurve(name string) elliptic.Curve {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "P-256", "PRIME256V1", "SECP256R1":
+		return elliptic.P256()
+	case "P-384", "SECP384R1":
+		return elliptic.P384()
+	case "P-521", "SECP521R1":
+		return elliptic.P521()
+	}
+	return nil
+}
+
+func webECSize(curve elliptic.Curve) int { return (curve.Params().BitSize + 7) / 8 }
+
+func webECPad(v *big.Int, n int) []byte {
+	b := v.Bytes()
+	if len(b) > n {
+		return nil
+	}
+	out := make([]byte, n)
+	copy(out[n-len(b):], b)
+	return out
+}
+
+func webECPrivateKey(curve elliptic.Curve, d []byte) (*ecdsa.PrivateKey, error) {
+	if len(d) == 0 {
+		return nil, errors.New("empty private key")
+	}
+	n := new(big.Int).SetBytes(d)
+	if n.Sign() <= 0 || n.Cmp(curve.Params().N) >= 0 {
+		return nil, errors.New("invalid private key")
+	}
+	x, y := curve.ScalarBaseMult(n.Bytes())
+	return &ecdsa.PrivateKey{
+		PublicKey: ecdsa.PublicKey{Curve: curve, X: x, Y: y},
+		D:         n,
+	}, nil
+}
+
+func webECKeyObject(s *webJSSession, curve elliptic.Curve, x, y, d *big.Int) *goja.Object {
+	n := webECSize(curve)
+	xb, yb := webECPad(x, n), webECPad(y, n)
+	if xb == nil || yb == nil {
+		return nil
+	}
+	o := s.rt.NewObject()
+	put := func(name string, v goja.Value) {
+		_ = o.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	put("x", s.rt.ToValue(s.rt.NewArrayBuffer(xb)))
+	put("y", s.rt.ToValue(s.rt.NewArrayBuffer(yb)))
+	if d != nil {
+		db := webECPad(d, n)
+		if db == nil {
+			return nil
+		}
+		put("d", s.rt.ToValue(s.rt.NewArrayBuffer(db)))
+	} else {
+		put("d", goja.Null())
+	}
+	return o
+}
+
+// nECKeygen generates an ECDSA/ECDH key pair on a NIST curve.
+func (s *webJSSession) nECKeygen(call goja.FunctionCall) goja.Value {
+	curve := webECCurve(call.Argument(0).String())
+	if curve == nil {
+		return goja.Null()
+	}
+	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
+	if err != nil {
+		return goja.Null()
+	}
+	return webECKeyObject(s, curve, priv.X, priv.Y, priv.D)
+}
+
+// nECPublic derives the public point of an EC private scalar.
+func (s *webJSSession) nECPublic(call goja.FunctionCall) goja.Value {
+	curve := webECCurve(call.Argument(0).String())
+	if curve == nil {
+		return goja.Null()
+	}
+	priv, err := webECPrivateKey(curve, webJSBytes(call.Argument(1)))
+	if err != nil {
+		return goja.Null()
+	}
+	return webECKeyObject(s, curve, priv.X, priv.Y, nil)
+}
+
+// nECSign is ECDSA signing over an already-hashed message; the result is the
+// raw r||s pair Web Crypto returns (not ASN.1 DER).
+func (s *webJSSession) nECSign(call goja.FunctionCall) goja.Value {
+	curve := webECCurve(call.Argument(0).String())
+	if curve == nil {
+		return goja.Null()
+	}
+	priv, err := webECPrivateKey(curve, webJSBytes(call.Argument(1)))
+	if err != nil {
+		return goja.Null()
+	}
+	hashBytes := webJSBytes(call.Argument(2))
+	if len(hashBytes) == 0 {
+		return goja.Null()
+	}
+	der, err := ecdsa.SignASN1(rand.Reader, priv, hashBytes)
+	if err != nil {
+		return goja.Null()
+	}
+	var sig struct{ R, S *big.Int }
+	if _, err := asn1.Unmarshal(der, &sig); err != nil || sig.R == nil || sig.S == nil {
+		return goja.Null()
+	}
+	n := webECSize(curve)
+	rb, sb := webECPad(sig.R, n), webECPad(sig.S, n)
+	if rb == nil || sb == nil {
+		return goja.Null()
+	}
+	out := make([]byte, 0, 2*n)
+	out = append(out, rb...)
+	out = append(out, sb...)
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+}
+
+// nECVerify checks a raw r||s ECDSA signature over an already-hashed message.
+func (s *webJSSession) nECVerify(call goja.FunctionCall) goja.Value {
+	curve := webECCurve(call.Argument(0).String())
+	if curve == nil {
+		return s.rt.ToValue(false)
+	}
+	x := new(big.Int).SetBytes(webJSBytes(call.Argument(1)))
+	y := new(big.Int).SetBytes(webJSBytes(call.Argument(2)))
+	hashBytes := webJSBytes(call.Argument(3))
+	sig := webJSBytes(call.Argument(4))
+	n := webECSize(curve)
+	if len(hashBytes) == 0 || len(sig) != 2*n || !curve.IsOnCurve(x, y) {
+		return s.rt.ToValue(false)
+	}
+	r := new(big.Int).SetBytes(sig[:n])
+	sv := new(big.Int).SetBytes(sig[n:])
+	if r.Sign() <= 0 || sv.Sign() <= 0 {
+		return s.rt.ToValue(false)
+	}
+	pub := &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
+	return s.rt.ToValue(ecdsa.Verify(pub, hashBytes, r, sv))
+}
+
+// nECImport parses raw, SPKI or PKCS#8 EC key material into x/y/d buffers.
+func (s *webJSSession) nECImport(call goja.FunctionCall) goja.Value {
+	format := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+	curve := webECCurve(call.Argument(1).String())
+	if curve == nil {
+		return goja.Null()
+	}
+	data := webJSBytes(call.Argument(2))
+	n := webECSize(curve)
+	switch format {
+	case "spki":
+		key, err := x509.ParsePKIXPublicKey(data)
+		if err != nil {
+			return goja.Null()
+		}
+		pub, ok := key.(*ecdsa.PublicKey)
+		if !ok || pub.Curve == nil || pub.Curve.Params().Name != curve.Params().Name {
+			return goja.Null()
+		}
+		return webECKeyObject(s, curve, pub.X, pub.Y, nil)
+	case "pkcs8":
+		key, err := x509.ParsePKCS8PrivateKey(data)
+		if err != nil {
+			return goja.Null()
+		}
+		priv, ok := key.(*ecdsa.PrivateKey)
+		if !ok || priv.Curve == nil || priv.Curve.Params().Name != curve.Params().Name {
+			return goja.Null()
+		}
+		return webECKeyObject(s, curve, priv.X, priv.Y, priv.D)
+	case "raw":
+		if len(data) != 1+2*n || data[0] != 4 {
+			return goja.Null()
+		}
+		x := new(big.Int).SetBytes(data[1 : 1+n])
+		y := new(big.Int).SetBytes(data[1+n:])
+		if !curve.IsOnCurve(x, y) {
+			return goja.Null()
+		}
+		return webECKeyObject(s, curve, x, y, nil)
+	}
+	return goja.Null()
+}
+
+// nECExport serialises an EC key as raw, SPKI or PKCS#8 bytes.
+func (s *webJSSession) nECExport(call goja.FunctionCall) goja.Value {
+	format := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+	curve := webECCurve(call.Argument(1).String())
+	if curve == nil {
+		return goja.Null()
+	}
+	x := new(big.Int).SetBytes(webJSBytes(call.Argument(2)))
+	y := new(big.Int).SetBytes(webJSBytes(call.Argument(3)))
+	d := webJSBytes(call.Argument(4))
+	if !curve.IsOnCurve(x, y) {
+		return goja.Null()
+	}
+	pub := &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
+	var out []byte
+	var err error
+	switch format {
+	case "spki":
+		out, err = x509.MarshalPKIXPublicKey(pub)
+	case "raw":
+		n := webECSize(curve)
+		xb, yb := webECPad(x, n), webECPad(y, n)
+		if xb == nil || yb == nil {
+			return goja.Null()
+		}
+		out = make([]byte, 1+2*n)
+		out[0] = 4
+		copy(out[1:], xb)
+		copy(out[1+n:], yb)
+	case "pkcs8":
+		priv, perr := webECPrivateKey(curve, d)
+		if perr != nil {
+			return goja.Null()
+		}
+		out, err = x509.MarshalPKCS8PrivateKey(priv)
+	default:
+		return goja.Null()
+	}
+	if err != nil {
+		return goja.Null()
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+}
+
+// nECDH computes the shared secret of an EC private key and a peer public point.
+func (s *webJSSession) nECDH(call goja.FunctionCall) goja.Value {
+	curveName := call.Argument(0).String()
+	ec := webECCurve(curveName)
+	if ec == nil {
+		return goja.Null()
+	}
+	var curve ecdh.Curve
+	switch strings.ToUpper(strings.TrimSpace(curveName)) {
+	case "P-256", "PRIME256V1", "SECP256R1":
+		curve = ecdh.P256()
+	case "P-384", "SECP384R1":
+		curve = ecdh.P384()
+	case "P-521", "SECP521R1":
+		curve = ecdh.P521()
+	default:
+		return goja.Null()
+	}
+	n := webECSize(ec)
+	d := webECPad(new(big.Int).SetBytes(webJSBytes(call.Argument(1))), n)
+	x := webECPad(new(big.Int).SetBytes(webJSBytes(call.Argument(2))), n)
+	y := webECPad(new(big.Int).SetBytes(webJSBytes(call.Argument(3))), n)
+	if d == nil || x == nil || y == nil {
+		return goja.Null()
+	}
+	priv, err := curve.NewPrivateKey(d)
+	if err != nil {
+		return goja.Null()
+	}
+	pubBytes := make([]byte, 1+2*n)
+	pubBytes[0] = 4
+	copy(pubBytes[1:], x)
+	copy(pubBytes[1+n:], y)
+	pub, err := curve.NewPublicKey(pubBytes)
+	if err != nil {
+		return goja.Null()
+	}
+	secret, err := priv.ECDH(pub)
+	if err != nil {
+		return goja.Null()
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(secret))
+}
+
+// nPBKDF2 derives key material with PBKDF2-HMAC.
+func (s *webJSSession) nPBKDF2(call goja.FunctionCall) goja.Value {
+	ctor := webJSHashCtor(call.Argument(0).String())
+	if ctor == nil {
+		return goja.Null()
+	}
+	password := webJSBytes(call.Argument(1))
+	salt := webJSBytes(call.Argument(2))
+	iterations := int(call.Argument(3).ToInteger())
+	length := int(call.Argument(4).ToInteger())
+	if iterations < 1 || iterations > 10000000 || length < 0 || length > (1<<20) {
+		return goja.Null()
+	}
+	prf := hmac.New(ctor, password)
+	hLen := prf.Size()
+	blocks := (length + hLen - 1) / hLen
+	out := make([]byte, 0, blocks*hLen)
+	buf := make([]byte, 4)
+	for block := 1; block <= blocks; block++ {
+		prf.Reset()
+		_, _ = prf.Write(salt)
+		buf[0] = byte(block >> 24)
+		buf[1] = byte(block >> 16)
+		buf[2] = byte(block >> 8)
+		buf[3] = byte(block)
+		_, _ = prf.Write(buf)
+		u := prf.Sum(nil)
+		t := append([]byte(nil), u...)
+		for i := 1; i < iterations; i++ {
+			prf.Reset()
+			_, _ = prf.Write(u)
+			u = prf.Sum(nil)
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	if len(out) > length {
+		out = out[:length]
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+}
+
+// nHKDF performs HKDF extract-then-expand.
+func (s *webJSSession) nHKDF(call goja.FunctionCall) goja.Value {
+	ctor := webJSHashCtor(call.Argument(0).String())
+	if ctor == nil {
+		return goja.Null()
+	}
+	ikm := webJSBytes(call.Argument(1))
+	salt := webJSBytes(call.Argument(2))
+	info := webJSBytes(call.Argument(3))
+	length := int(call.Argument(4).ToInteger())
+	if length < 0 || length > (1<<20) {
+		return goja.Null()
+	}
+	hLen := ctor().Size()
+	if length > 255*hLen {
+		return goja.Null()
+	}
+	if len(salt) == 0 {
+		salt = make([]byte, hLen)
+	}
+	extract := hmac.New(ctor, salt)
+	_, _ = extract.Write(ikm)
+	prk := extract.Sum(nil)
+	out := make([]byte, 0, length)
+	var t []byte
+	for i := 1; len(out) < length; i++ {
+		mac := hmac.New(ctor, prk)
+		_, _ = mac.Write(t)
+		_, _ = mac.Write(info)
+		_, _ = mac.Write([]byte{byte(i)})
+		t = mac.Sum(nil)
+		out = append(out, t...)
+	}
+	if len(out) > length {
+		out = out[:length]
+	}
+	return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+}
+
+// nAESGCM is SubtleCrypto AES-GCM encrypt/decrypt with optional additional data.
+func (s *webJSSession) nAESGCM(call goja.FunctionCall) goja.Value {
+	op := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+	key := webJSBytes(call.Argument(1))
+	iv := webJSBytes(call.Argument(2))
+	aad := webJSBytes(call.Argument(3))
+	data := webJSBytes(call.Argument(4))
+	tagBits := int(call.Argument(5).ToInteger())
+	if tagBits == 0 {
+		tagBits = 128
+	}
+	if tagBits != 128 {
+		return goja.Null()
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil || len(iv) == 0 || len(iv) > 1024 {
+		return goja.Null()
+	}
+	var aead cipher.AEAD
+	if len(iv) == 12 {
+		aead, err = cipher.NewGCM(block)
+	} else {
+		aead, err = cipher.NewGCMWithNonceSize(block, len(iv))
+	}
+	if err != nil {
+		return goja.Null()
+	}
+	switch op {
+	case "encrypt":
+		out := aead.Seal(nil, iv, data, aad)
+		return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+	case "decrypt":
+		out, err := aead.Open(nil, iv, data, aad)
+		if err != nil {
+			return goja.Null()
+		}
+		return s.rt.ToValue(s.rt.NewArrayBuffer(out))
+	}
+	return goja.Null()
+}
+
 // nZlib is CompressionStream/DecompressionStream: deflate-raw, deflate (zlib) or
 // gzip bytes. null means the format is unknown or the stream is corrupt.
 func (s *webJSSession) nZlib(call goja.FunctionCall) goja.Value {
@@ -2416,7 +2835,11 @@ func (s *webJSSession) nZlib(call goja.FunctionCall) goja.Value {
 		var buf bytes.Buffer
 		switch format {
 		case "deflate-raw":
-			w = flate.NewWriter(&buf, flate.DefaultCompression)
+			fw, ferr := flate.NewWriter(&buf, flate.DefaultCompression)
+			if ferr != nil {
+				return goja.Null()
+			}
+			w = fw
 		case "deflate":
 			w = zlib.NewWriter(&buf)
 		case "gzip":

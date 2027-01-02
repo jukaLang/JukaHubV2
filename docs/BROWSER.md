@@ -893,12 +893,16 @@ answered `null`, so pages like that came out empty.
   to the card; `MutationObserver`; `IntersectionObserver`, which reports every
   element as visible — that is what makes lazy images load; `ResizeObserver`;
   custom elements with shadow DOM and slots; `history.pushState`; `URL`,
-  `TextEncoder`; `ReadableStream`, `WritableStream`, `TransformStream`,
-  `TextEncoderStream`, `TextDecoderStream`, `CompressionStream` and
-  `DecompressionStream` (the framework RSC and data-loader streams);
-  `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle` (digest,
-  HMAC, AES-CBC and AES-CTR); and a stand-in for `Intl`, which the engine
-  lacks, that formats numbers and dates the US-English way.
+  `URLPattern`, `TextEncoder`; `ReadableStream` (including byte streams and
+  BYOB readers), `WritableStream`, `TransformStream`, `TextEncoderStream`,
+  `TextDecoderStream`, `CompressionStream` and `DecompressionStream` (the
+  framework RSC and data-loader streams); `Request`/`Response` bodies from a
+  `ReadableStream`; `crypto.getRandomValues`, `crypto.randomUUID` and
+  `crypto.subtle` (digest, HMAC, AES-CBC/CTR/GCM, ECDSA P-256/384/521,
+  ECDH, PBKDF2 and HKDF, with raw/JWK/SPKI/PKCS#8 import and export and
+  `wrapKey`/`unwrapKey`); `ClipboardItem`, `navigator.mediaDevices` and
+  permissive `trustedTypes` policies; and a stand-in for `Intl`, which the
+  engine lacks, that formats numbers and dates the US-English way.
 * `<canvas>` 2D drawing: `getContext('2d')` returns a real software 2D context
   (paths, rects, arcs, solid colours and linear/radial gradients, strokes with
   caps and joins and line dashes through `setLineDash`/`lineDashOffset`,
@@ -979,9 +983,11 @@ page scripts are kept on a short leash:
   it (CORS), and `Set-Cookie` headers never do. `document.cookie` leaves out
   `HttpOnly` cookies and cannot overwrite them, only an https page can set a
   `Secure` cookie, and an https page cannot load anything over plain http.
-* **No workers, sockets or databases.** Web Workers, service workers, IndexedDB
-  and the Cache API are absent, so pages that check for them take their
-  fallback; `WebSocket` and `EventSource` exist but never connect; `<canvas>`
+* **No workers, sockets or databases.** Web Workers, real service workers,
+  IndexedDB and the Cache API are absent (service worker registration resolves
+  to an inert registration so PWA boots do not throw), so pages that check for
+  them take their fallback; `WebSocket` and `EventSource` exist but never
+  connect; `<canvas>`
   has 2D drawing but no WebGL, `OffscreenCanvas` or pixel readback; media
   elements refuse to play (the reader's play
   card plays the video instead, see
