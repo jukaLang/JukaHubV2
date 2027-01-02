@@ -16,6 +16,7 @@
  */
 #include "inflate.h"
 
+#include "bioniccompat.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,8 +63,57 @@ struct ApakInflate {
 
     int done;
     int failed;
+    int stream;     /* zlib streaming mode: input may run dry, output size unknown */
+    int needInput;  /* the last read stopped because the input buffer was empty */
     char err[200];
 };
+
+typedef struct {
+    size_t inPos;
+    uint32_t bitBuf;
+    int bitCnt;
+    int started, blockFinal, blockType, haveTables, done, failed;
+    uint32_t storedLeft;
+    int pendLen, pendPos;
+    uint64_t produced;
+    unsigned winPos;
+} InflateSnap;
+
+static InflateSnap snapTake(const ApakInflate *inf) {
+    InflateSnap s;
+    s.inPos = inf->inPos;
+    s.bitBuf = inf->bitBuf;
+    s.bitCnt = inf->bitCnt;
+    s.started = inf->started;
+    s.blockFinal = inf->blockFinal;
+    s.blockType = inf->blockType;
+    s.haveTables = inf->haveTables;
+    s.done = inf->done;
+    s.failed = inf->failed;
+    s.storedLeft = inf->storedLeft;
+    s.pendLen = inf->pendLen;
+    s.pendPos = inf->pendPos;
+    s.produced = inf->produced;
+    s.winPos = inf->winPos;
+    return s;
+}
+
+static void snapRestore(ApakInflate *inf, const InflateSnap *s) {
+    inf->inPos = s->inPos;
+    inf->bitBuf = s->bitBuf;
+    inf->bitCnt = s->bitCnt;
+    inf->started = s->started;
+    inf->blockFinal = s->blockFinal;
+    inf->blockType = s->blockType;
+    inf->haveTables = s->haveTables;
+    inf->done = s->done;
+    inf->failed = s->failed;
+    inf->storedLeft = s->storedLeft;
+    inf->pendLen = s->pendLen;
+    inf->pendPos = s->pendPos;
+    inf->produced = s->produced;
+    inf->winPos = s->winPos;
+}
 
 static const short lengthBase[29] = { 3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
                                       31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 };
@@ -175,7 +225,10 @@ static int dynamicTables(ApakInflate *inf) {
     hlit = getBits(inf, 5);
     hdist = getBits(inf, 5);
     hclen = getBits(inf, 4);
-    if (hlit < 0 || hdist < 0 || hclen < 0) return fail(inf, "truncated dynamic block header");
+    if (hlit < 0 || hdist < 0 || hclen < 0) {
+        if (inf->stream) return 2;
+        return fail(inf, "truncated dynamic block header");
+    }
     hlit += 257;
     hdist += 1;
     hclen += 4;
@@ -184,7 +237,10 @@ static int dynamicTables(ApakInflate *inf) {
     memset(codeLens, 0, sizeof codeLens);
     for (i = 0; i < hclen; i++) {
         int v = getBits(inf, 3);
-        if (v < 0) return fail(inf, "truncated code-length table");
+        if (v < 0) {
+            if (inf->stream) return 2;
+            return fail(inf, "truncated code-length table");
+        }
         codeLens[codeOrder[i]] = (uint8_t)v;
     }
     if (huffBuild(&codes, codeLens, 19) != 0) return fail(inf, "over-subscribed code-length table");
@@ -193,6 +249,7 @@ static int dynamicTables(ApakInflate *inf) {
     n = 0;
     while (n < hlit + hdist) {
         int sym = huffDecode(inf, &codes), repeat = 0, value = 0;
+        if (sym == -1 && inf->stream) return 2;
         if (sym < 0) return fail(inf, sym == -1 ? "truncated code lengths" : "invalid code-length symbol");
         if (sym < 16) {
             lengths[n++] = (uint8_t)sym;
@@ -200,17 +257,26 @@ static int dynamicTables(ApakInflate *inf) {
         }
         if (sym == 16) {
             int extra = getBits(inf, 2);
-            if (extra < 0) return fail(inf, "truncated repeat code");
+            if (extra < 0) {
+                if (inf->stream) return 2;
+                return fail(inf, "truncated repeat code");
+            }
             if (n == 0) return fail(inf, "repeat code with no previous length");
             value = lengths[n - 1];
             repeat = 3 + extra;
         } else if (sym == 17) {
             int extra = getBits(inf, 3);
-            if (extra < 0) return fail(inf, "truncated repeat code");
+            if (extra < 0) {
+                if (inf->stream) return 2;
+                return fail(inf, "truncated repeat code");
+            }
             repeat = 3 + extra;
         } else if (sym == 18) {
             int extra = getBits(inf, 7);
-            if (extra < 0) return fail(inf, "truncated repeat code");
+            if (extra < 0) {
+                if (inf->stream) return 2;
+                return fail(inf, "truncated repeat code");
+            }
             repeat = 11 + extra;
         } else {
             return fail(inf, "invalid code-length symbol");
@@ -234,7 +300,8 @@ static void emitByte(ApakInflate *inf, uint8_t b) {
 }
 
 /* Fill pend with at least one byte of output, or report the end of the
- * stream. 1 for data, 0 for done, -1 for an error. */
+ * stream. 1 for data, 0 for done, -1 for an error, 2 for need more input
+ * (streaming mode). */
 static int fillPend(ApakInflate *inf) {
     if (inf->pendPos < inf->pendLen) return 1;
     inf->pendPos = inf->pendLen = 0;
@@ -243,13 +310,37 @@ static int fillPend(ApakInflate *inf) {
         if (inf->done) return 0;
 
         if (!inf->started) {
-            if (!needBits(inf, 3)) return fail(inf, "stream ends before the first block");
+            InflateSnap snap = snapTake(inf);
+            if (!needBits(inf, 3)) {
+                if (inf->stream) {
+                    snapRestore(inf, &snap);
+                    inf->needInput = 1;
+                    return 2;
+                }
+                return fail(inf, "stream ends before the first block");
+            }
             inf->blockFinal = getBits(inf, 1);
             inf->blockType = getBits(inf, 2);
             if (inf->blockType == 0) {
                 uint32_t len, nlen;
                 alignByte(inf);
+                if (!needBits(inf, 16)) {
+                    if (inf->stream) {
+                        snapRestore(inf, &snap);
+                        inf->needInput = 1;
+                        return 2;
+                    }
+                    return fail(inf, "truncated stored block header");
+                }
                 len = (uint32_t)getBits(inf, 16);
+                if (!needBits(inf, 16)) {
+                    if (inf->stream) {
+                        snapRestore(inf, &snap);
+                        inf->needInput = 1;
+                        return 2;
+                    }
+                    return fail(inf, "truncated stored block header");
+                }
                 nlen = (uint32_t)getBits(inf, 16);
                 if (len == 0xffffffffu || nlen == 0xffffffffu) return fail(inf, "truncated stored block header");
                 if ((len ^ 0xffffu) != nlen) return fail(inf, "stored block length does not match its complement");
@@ -257,13 +348,18 @@ static int fillPend(ApakInflate *inf) {
             } else if (inf->blockType == 1) {
                 if (fixedTables(inf) != 0) return -1;
             } else if (inf->blockType == 2) {
-                if (dynamicTables(inf) != 0) return -1;
+                int r = dynamicTables(inf);
+                if (r == 2) {
+                    snapRestore(inf, &snap);
+                    inf->needInput = 1;
+                    return 2;
+                }
+                if (r != 0) return -1;
             } else {
                 return fail(inf, "invalid block type 3");
             }
             inf->started = 1;
             if (inf->blockType == 0 && inf->storedLeft == 0) {
-                /* an empty stored block: next header */
                 inf->started = 0;
                 if (inf->blockFinal) inf->done = 1;
                 continue;
@@ -271,9 +367,6 @@ static int fillPend(ApakInflate *inf) {
         }
 
         if (inf->blockType == 0) {
-            /* Stored bytes come through the bit reader too: whole bytes may
-             * still sit in its buffer, and reading the input directly would
-             * step over them. */
             uint32_t want = inf->storedLeft < (uint32_t)MAXMATCH ? inf->storedLeft : (uint32_t)MAXMATCH;
             uint32_t take = 0, i;
             alignByte(inf);
@@ -284,7 +377,13 @@ static int fillPend(ApakInflate *inf) {
                 emitByte(inf, (uint8_t)b);
                 take++;
             }
-            if (take == 0) return fail(inf, "stream ends inside a stored block");
+            if (take == 0) {
+                if (inf->stream) {
+                    inf->needInput = 1;
+                    return 2;
+                }
+                return fail(inf, "stream ends inside a stored block");
+            }
             inf->storedLeft -= take;
             inf->pendLen = (int)take;
             inf->pendPos = 0;
@@ -292,21 +391,30 @@ static int fillPend(ApakInflate *inf) {
                 inf->started = 0;
                 if (inf->blockFinal) inf->done = 1;
             }
-            if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+            if (!inf->stream && inf->produced > inf->declared)
+                return fail(inf, "stream holds more data than the directory says");
             return 1;
         }
 
-        /* Huffman-coded block: one literal, one match, or the end of block. */
         {
+            InflateSnap snap = snapTake(inf);
             int sym = huffDecode(inf, &inf->lit);
-            if (sym == -1) return fail(inf, "stream ends inside a literal");
+            if (sym == -1) {
+                if (inf->stream) {
+                    snapRestore(inf, &snap);
+                    inf->needInput = 1;
+                    return 2;
+                }
+                return fail(inf, "stream ends inside a literal");
+            }
             if (sym == -2) return fail(inf, "invalid literal/length code");
             if (sym < 256) {
                 inf->pend[0] = (uint8_t)sym;
                 emitByte(inf, (uint8_t)sym);
                 inf->pendLen = 1;
                 inf->pendPos = 0;
-                if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+                if (!inf->stream && inf->produced > inf->declared)
+                    return fail(inf, "stream holds more data than the directory says");
                 return 1;
             }
             if (sym == 256) {
@@ -321,13 +429,34 @@ static int fillPend(ApakInflate *inf) {
                 int extra = getBits(inf, lengthExtra[sym]);
                 int dsym, dextra;
                 unsigned dist, len, i;
-                if (extra < 0) return fail(inf, "stream ends inside a length");
+                if (extra < 0) {
+                    if (inf->stream) {
+                        snapRestore(inf, &snap);
+                        inf->needInput = 1;
+                        return 2;
+                    }
+                    return fail(inf, "stream ends inside a length");
+                }
                 len = (unsigned)lengthBase[sym] + (unsigned)extra;
                 dsym = huffDecode(inf, &inf->dist);
-                if (dsym == -1) return fail(inf, "stream ends inside a distance");
+                if (dsym == -1) {
+                    if (inf->stream) {
+                        snapRestore(inf, &snap);
+                        inf->needInput = 1;
+                        return 2;
+                    }
+                    return fail(inf, "stream ends inside a distance");
+                }
                 if (dsym < 0 || dsym >= 30) return fail(inf, "invalid distance code");
                 dextra = getBits(inf, distExtra[dsym]);
-                if (dextra < 0) return fail(inf, "stream ends inside a distance");
+                if (dextra < 0) {
+                    if (inf->stream) {
+                        snapRestore(inf, &snap);
+                        inf->needInput = 1;
+                        return 2;
+                    }
+                    return fail(inf, "stream ends inside a distance");
+                }
                 dist = (unsigned)distBase[dsym] + (unsigned)dextra;
                 if (dist > inf->produced || dist > WINDOW) return fail(inf, "distance reaches before the start of the data");
                 for (i = 0; i < len; i++) {
@@ -337,7 +466,8 @@ static int fillPend(ApakInflate *inf) {
                 }
                 inf->pendLen = (int)len;
                 inf->pendPos = 0;
-                if (inf->produced > inf->declared) return fail(inf, "stream holds more data than the directory says");
+                if (!inf->stream && inf->produced > inf->declared)
+                    return fail(inf, "stream holds more data than the directory says");
                 return 1;
             }
         }
@@ -365,11 +495,12 @@ long apak_inflateRead(ApakInflate *inf, void *buf, size_t n) {
     uint8_t *out = (uint8_t *)buf;
     size_t got = 0;
     if (!inf) return -1;
+    if (n > 0) inf->needInput = 0;
     while (got < n) {
         int r = fillPend(inf);
         size_t take;
         if (r < 0) return got ? (long)got : -1;
-        if (r == 0) break;
+        if (r == 0 || r == 2) break;
         take = (size_t)(inf->pendLen - inf->pendPos);
         if (take > n - got) take = n - got;
         memcpy(out + got, inf->pend + inf->pendPos, take);
@@ -378,6 +509,24 @@ long apak_inflateRead(ApakInflate *inf, void *buf, size_t n) {
     }
     return (long)got;
 }
+
+ApakInflate *apak_inflateOpenStream(void) {
+    ApakInflate *inf = (ApakInflate *)calloc(1, sizeof *inf);
+    if (!inf) return NULL;
+    inf->stream = 1;
+    inf->declared = ~(uint64_t)0;
+    return inf;
+}
+
+void apak_inflateSetInput(ApakInflate *inf, const uint8_t *src, size_t len) {
+    if (!inf) return;
+    inf->in = src;
+    inf->inLen = len;
+    inf->inPos = 0;
+}
+
+size_t apak_inflateInputUsed(const ApakInflate *inf) { return inf ? inf->inPos : 0; }
+int apak_inflateNeedInput(const ApakInflate *inf) { return inf ? inf->needInput : 0; }
 
 uint64_t apak_inflateProduced(const ApakInflate *inf) { return inf ? inf->produced : 0; }
 int apak_inflateDone(const ApakInflate *inf) { return inf ? inf->done : 0; }
@@ -431,3 +580,167 @@ int apak_inflateAll(const uint8_t *src, size_t srcLen, void *out, size_t outLen,
     apak_inflateClose(inf);
     return 0;
 }
+
+/* ── zlib's raw inflate API, for engines that bring their own zlib ──────
+ * Unity's libunity.so calls inflateInit2_(strm, -15, ...), inflate() and
+ * inflateEnd() to read deflated APK entries. It asks for raw DEFLATE
+ * (windowBits -15) and streams input and output in chunks, so this wraps the
+ * streaming decoder above in z_stream's ABI. The layout matches zlib's
+ * z_stream on LP64 (112 bytes, which is what Unity passes as stream_size). */
+typedef struct {
+    uint8_t *next_in;
+    unsigned avail_in;
+    unsigned long total_in;
+    uint8_t *next_out;
+    unsigned avail_out;
+    unsigned long total_out;
+    char *msg;
+    void *state;
+    void *(*zalloc)(void *, unsigned, unsigned);
+    void (*zfree)(void *, void *);
+    void *opaque;
+    int data_type;
+    unsigned long adler;
+    unsigned long reserved;
+} ApakZStream;
+
+typedef struct {
+    ApakInflate *inf;
+    uint8_t *ibuf;
+    size_t ibufCap;
+    size_t ibufLen;
+    size_t base;
+    int finished;
+    int failed;
+    int wrap;       /* 0 raw, 1 zlib header pending, 2 header parsed */
+    int hdrN;
+    uint8_t hdr[2];
+} ApakZState;
+
+static int zReserve(ApakZState *st, size_t need) {
+    size_t cap;
+    uint8_t *p;
+    if (need <= st->ibufCap) return 0;
+    cap = st->ibufCap ? st->ibufCap : 4096;
+    while (cap < need) {
+        if (cap > ((size_t)1 << 30)) return -1;
+        cap *= 2;
+    }
+    p = (uint8_t *)realloc(st->ibuf, cap);
+    if (!p) return -1;
+    st->ibuf = p;
+    st->ibufCap = cap;
+    return 0;
+}
+
+static void zCompact(ApakZState *st) {
+    if (st->base == 0) return;
+    if (st->base >= st->ibufLen) {
+        st->base = 0;
+        st->ibufLen = 0;
+        return;
+    }
+    if (st->base < 65536) return;
+    memmove(st->ibuf, st->ibuf + st->base, st->ibufLen - st->base);
+    st->ibufLen -= st->base;
+    st->base = 0;
+}
+
+static int zlibInflateInit2(void *vp, int windowBits, const char *version, int stream_size) {
+    ApakZStream *s = (ApakZStream *)vp;
+    ApakZState *st;
+    (void)version;
+    if (!s) return -2;
+    if (stream_size != (int)sizeof(ApakZStream)) return -6;
+    st = (ApakZState *)calloc(1, sizeof *st);
+    if (!st) return -4;
+    st->inf = apak_inflateOpenStream();
+    if (!st->inf) {
+        free(st);
+        return -4;
+    }
+    st->wrap = (windowBits > 0 && windowBits < 16) ? 1 : 0;
+    s->state = st;
+    s->msg = NULL;
+    s->total_in = 0;
+    s->total_out = 0;
+    s->adler = 1;
+    s->data_type = 2;
+    return 0;
+}
+
+static int zlibInflate(void *vp, int flush) {
+    ApakZStream *s = (ApakZStream *)vp;
+    ApakZState *st;
+    (void)flush;
+    if (!s || !(st = (ApakZState *)s->state)) return -2;
+    if (st->failed) return -3;
+    if (st->finished) return 1;
+    if (s->avail_in > 0 && s->next_in) {
+        if (zReserve(st, st->ibufLen + s->avail_in) != 0) return -4;
+        memcpy(st->ibuf + st->ibufLen, s->next_in, s->avail_in);
+        st->ibufLen += s->avail_in;
+        s->total_in += s->avail_in;
+        s->next_in += s->avail_in;
+        s->avail_in = 0;
+    }
+    if (st->wrap == 1) {
+        while (st->hdrN < 2 && st->base < st->ibufLen) st->hdr[st->hdrN++] = st->ibuf[st->base++];
+        if (st->hdrN < 2) {
+            zCompact(st);
+            return 0;
+        }
+        if ((((unsigned)st->hdr[0] << 8) | st->hdr[1]) % 31 != 0 || (st->hdr[0] & 0x0f) != 8) {
+            st->failed = 1;
+            return -3;
+        }
+        st->wrap = 2;
+    }
+    for (;;) {
+        long r;
+        size_t used;
+        if (s->avail_out == 0) break;
+        apak_inflateSetInput(st->inf, st->ibuf + st->base, st->ibufLen - st->base);
+        r = apak_inflateRead(st->inf, s->next_out, s->avail_out);
+        used = apak_inflateInputUsed(st->inf);
+        st->base += used;
+        if (r > 0) {
+            s->next_out += r;
+            s->avail_out -= (unsigned)r;
+            s->total_out += (unsigned long)r;
+        }
+        if (apak_inflateDone(st->inf)) {
+            st->finished = 1;
+            break;
+        }
+        if (apak_inflateError(st->inf)[0]) {
+            st->failed = 1;
+            s->msg = (char *)apak_inflateError(st->inf);
+            return -3;
+        }
+        if (apak_inflateNeedInput(st->inf)) break;
+        if (r == 0 && used == 0) break;
+    }
+    zCompact(st);
+    return st->finished ? 1 : 0;
+}
+
+static int zlibInflateEnd(void *vp) {
+    ApakZStream *s = (ApakZStream *)vp;
+    ApakZState *st;
+    if (!s) return -2;
+    st = (ApakZState *)s->state;
+    if (!st) return 0;
+    if (st->inf) apak_inflateClose(st->inf);
+    free(st->ibuf);
+    free(st);
+    s->state = NULL;
+    return 0;
+}
+
+const ApakSym apak_zlibFallbacks[] = {
+    { "inflateInit2_", (void *)zlibInflateInit2 },
+    { "inflate", (void *)zlibInflate },
+    { "inflateEnd", (void *)zlibInflateEnd },
+    { NULL, NULL },
+};

@@ -214,6 +214,13 @@ ApakJClass *apak_jniLoadDexClass(const char *name);
 int32_t apak_jniGetCreatedJavaVMs(void **vms, int32_t cap, int32_t *count);
 ApakJObject *apak_jniRetain(ApakJObject *o);
 int apak_jniIsObject(const void *p);
+/* Reflection objects (java.lang.reflect.Method/Constructor/Field) carry a
+ * MethodData/FieldData payload; resolve it to the runtime's JNI member id so
+ * FromReflectedMethod/FromReflectedField answer a real jmethodID/jfieldID. */
+int apak_jniReflectedMethodInfo(ApakJObject *obj, const char **owner, const char **name, const char **sig,
+                                int *isStatic);
+int apak_jniReflectedFieldInfo(ApakJObject *obj, const char **owner, const char **name, const char **sig,
+                               int *isStatic);
 void apak_jniRelease(ApakJObject *o);
 
 int apak_jniFieldSet(ApakJObject *obj, const char *name, ApakJValue v);

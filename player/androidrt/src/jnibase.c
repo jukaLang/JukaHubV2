@@ -9443,11 +9443,8 @@ static void *threadBody(void *arg) {
     ApakJObject *self = (ApakJObject *)arg;
     ThreadState *t = thread_of(self, 0);
     void *env = apak_jniThreadEnv();
-    int rc;
     g_currentThreadObj = self;
-    fprintf(stderr, "[unitydbg] threadBody enter %s\n", apak_jniObjectClassName(self) ? apak_jniObjectClassName(self) : "?");
-    rc = env ? apak_jniCallMethod(env, self, "run", "()V", NULL, NULL) : -1;
-    fprintf(stderr, "[unitydbg] threadBody run rc=%d\n", rc);
+    if (env) apak_jniCallMethod(env, self, "run", "()V", NULL, NULL);
     if (env) apak_jniExceptionReport(env, "a Thread's run");
     g_currentThreadObj = NULL;
     if (t) {
@@ -9470,7 +9467,6 @@ IMPL(thread_init_r) {
 IMPL(thread_start) {
     ThreadState *t = thread_of(c->self, 1);
     pthread_t tid;
-    fprintf(stderr, "[unitydbg] thread_start %s t=%p alive=%d\n", apak_jniObjectClassName(c->self) ? apak_jniObjectClassName(c->self) : "?", (void *)t, t ? t->alive : -1);
     if (!t || t->alive) return;
     t->alive = 1;
     apak_jniRetain(c->self);
@@ -15388,12 +15384,31 @@ IMPL(assets_open) {
     free(data);
     RETO(o);
 }
-typedef struct { unsigned char *data; size_t len; } AfdData;
+typedef struct {
+    unsigned char *data;
+    size_t len;
+    int fd;
+} AfdData;
 static void afdFree(void *p) {
     AfdData *a = (AfdData *)p;
     if (!a) return;
+    if (a->fd >= 0) close(a->fd);
     free(a->data);
     free(a);
+}
+static int assetFdFromData(const unsigned char *data, size_t len) {
+    FILE *f = tmpfile();
+    int fd;
+    if (!f) return -1;
+    if (len && fwrite(data, 1, len, f) != len) {
+        fclose(f);
+        return -1;
+    }
+    fflush(f);
+    fd = dup(fileno(f));
+    fclose(f);
+    if (fd >= 0) (void)lseek(fd, 0, SEEK_SET);
+    return fd;
 }
 IMPL(afd_createInputStream) {
     AfdData *a = (AfdData *)apak_jniPayload(c->self);
@@ -15402,31 +15417,47 @@ IMPL(afd_createInputStream) {
 IMPL(afd_getLength) { AfdData *a = (AfdData *)apak_jniPayload(c->self); RETJ(a ? (int64_t)a->len : 0); }
 IMPL(afd_getDeclaredLength) { AfdData *a = (AfdData *)apak_jniPayload(c->self); RETJ(a ? (int64_t)a->len : 0); }
 IMPL(afd_getStartOffset) { RETJ(0); }
-IMPL(afd_getFD) { RETO(apak_jniNewInstance("java/io/FileDescriptor")); }
-IMPL(assets_openFd) {
+IMPL(afd_getFD) {
+    AfdData *a = (AfdData *)apak_jniPayload(c->self);
+    ApakJObject *fdObj = apak_jniNewInstance("java/io/FileDescriptor");
+    if (fdObj && a && a->fd >= 0) {
+        int fd = dup(a->fd);
+        if (fd >= 0) {
+            ApakJValue v;
+            memset(&v, 0, sizeof v);
+            v.i = fd;
+            apak_jniFieldSet(fdObj, "descriptor", v);
+            apak_jniFieldSet(fdObj, "fd", v);
+        }
+    }
+    RETO(fdObj);
+}
+static ApakJObject *assetOpenFdResult(ApakJCall *c, const char *name) {
     size_t len = 0;
-    const char *name = ARGS(0);
-    unsigned char *data = assetLoad(name, &len);
+    unsigned char *data;
     ApakJObject *o;
     AfdData *a;
+    if (name && strncmp(name, "assets/", 7) == 0) name += 7;
+    data = assetLoad(name, &len);
     if (!data) {
         apak_jniThrow(c->env, "java/io/FileNotFoundException", name ? name : "asset not found");
-        RETO(NULL);
-        return;
+        return NULL;
     }
     o = apak_jniNewInstance("android/content/res/AssetFileDescriptor");
     a = o ? (AfdData *)calloc(1, sizeof *a) : NULL;
     if (!o || !a) {
         free(a);
         free(data);
-        RETO(NULL);
-        return;
+        return NULL;
     }
     a->data = data;
     a->len = len;
+    a->fd = assetFdFromData(data, len);
     apak_jniSetPayload(o, a, afdFree);
-    RETO(o);
+    return o;
 }
+IMPL(assets_openFd) { RETO(assetOpenFdResult(c, ARGS(0))); }
+IMPL(assets_openNonAssetFd) { RETO(assetOpenFdResult(c, ARGS(1))); }
 /* ── android.os / android.util ────────────────────────────────────── */
 IMPL(proc_pid) {
 #if !defined(_WIN32)
@@ -31672,6 +31703,47 @@ static ApakJObject *newCtorOf(const char *owner, const char *sig) {
 }
 /* The descriptor a Constructor was asked for: "(Lfoo/Bar;I)V" from the
  * Class[] argument of getConstructor/getDeclaredConstructor. */
+int apak_jniReflectedMethodInfo(ApakJObject *obj, const char **owner, const char **name, const char **sig,
+                                int *isStatic) {
+    const char *cn;
+    if (!obj || !owner || !name || !sig || !isStatic) return -1;
+    cn = apak_jniObjectClassName(obj);
+    if (!cn) return -1;
+    if (strcmp(cn, "java/lang/reflect/Method") == 0) {
+        MethodData *m = (MethodData *)apak_jniPayload(obj);
+        if (!m) return -1;
+        *owner = m->owner;
+        *name = m->name;
+        *sig = m->sig;
+        *isStatic = (m->mods & 0x0008) != 0;
+        return 0;
+    }
+    if (strcmp(cn, "java/lang/reflect/Constructor") == 0) {
+        CtorData *cd = (CtorData *)apak_jniPayload(obj);
+        if (!cd) return -1;
+        *owner = cd->owner;
+        *name = "<init>";
+        *sig = cd->sig;
+        *isStatic = 0;
+        return 0;
+    }
+    return -1;
+}
+int apak_jniReflectedFieldInfo(ApakJObject *obj, const char **owner, const char **name, const char **sig,
+                               int *isStatic) {
+    FieldData *f;
+    const char *cn;
+    if (!obj || !owner || !name || !sig || !isStatic) return -1;
+    cn = apak_jniObjectClassName(obj);
+    if (!cn || strcmp(cn, "java/lang/reflect/Field") != 0) return -1;
+    f = (FieldData *)apak_jniPayload(obj);
+    if (!f) return -1;
+    *owner = f->owner;
+    *name = f->name;
+    *sig = f->sig;
+    *isStatic = (f->mods & 0x0008) != 0;
+    return 0;
+}
 static int sigFromParamClasses(ApakJObject *arr, char *out, size_t cap) {
     int32_t len = 0, i;
     ApakJObject **items = arr ? (ApakJObject **)apak_jniArrayData(arr, &len, NULL) : NULL;
@@ -31916,10 +31988,33 @@ static const ApakJMethodDef kModifier[] = {
     S("isInterface", "(I)Z", mod_isInterface), END,
 };
 static void class_getResourceAsStream(ApakJCall *c);
+/* ClassLoader.findLibrary: Android's System.loadLibrary asks the class loader
+ * for the absolute path of lib<name>.so. Unity's native startup calls it
+ * directly; answering null made the engine show its "Failure to initialize!"
+ * dialog instead of reaching its graphics device. */
+IMPL(loader_findLibrary) {
+    const char *n = ARGS(0);
+    const ApakJniConfig *k = cfg();
+    char path[4352];
+    if (!n || !*n) return;
+    if (n[0] == '/') {
+        if (access(n, R_OK) == 0) RETS(n);
+        return;
+    }
+    if (k && k->libDir && *k->libDir) {
+        snprintf(path, sizeof path, "%s/lib%s.so", k->libDir, n);
+        if (access(path, R_OK) == 0) { RETS(path); return; }
+        if (strstr(n, ".so")) {
+            snprintf(path, sizeof path, "%s/%s", k->libDir, n);
+            if (access(path, R_OK) == 0) { RETS(path); return; }
+        }
+    }
+}
 static const ApakJMethodDef kLoader[] = {
     M("loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", loader_loadClass),
     M("loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", loader_loadClass),
     M("findClass", "(Ljava/lang/String;)Ljava/lang/Class;", loader_loadClass),
+    M("findLibrary", "(Ljava/lang/String;)Ljava/lang/String;", loader_findLibrary),
     S("getSystemClassLoader", "()Ljava/lang/ClassLoader;", loader_system),
     M("getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", loader_getResources),
     M("getResource", "(Ljava/lang/String;)Ljava/net/URL;", loader_getResource),
@@ -37797,7 +37892,8 @@ static const ApakJMethodDef kAssets[] = {
     M("list", "(Ljava/lang/String;)[Ljava/lang/String;", assets_list), M("close", "()V", obj_noop),
     M("open", "(Ljava/lang/String;)Ljava/io/InputStream;", assets_open),
     M("open", "(Ljava/lang/String;I)Ljava/io/InputStream;", assets_open),
-    M("openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", assets_openFd), END,
+    M("openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", assets_openFd),
+    M("openNonAssetFd", "(ILjava/lang/String;)Landroid/content/res/AssetFileDescriptor;", assets_openNonAssetFd), END,
 };
 /* Resources.getValue(id, TypedValue out, boolean resolveRefs): the resource's
  * own value into the caller's TypedValue — its type, data and string — which is
@@ -57708,6 +57804,7 @@ typedef struct {
 } HandlerState;
 typedef struct {
     ApakJObject *thread;
+    ApakJObject *queue;
     int quit;
     int isMain;
 } LooperState;
@@ -57740,6 +57837,7 @@ static void looperStateFree(void *p) {
     LooperState *ls = p;
     if (!ls) return;
     if (ls->thread) apak_jniRelease(ls->thread);
+    if (ls->queue) apak_jniRelease(ls->queue);
     free(ls);
 }
 static LooperState *looperState(ApakJObject *o, int create) {
@@ -57751,6 +57849,41 @@ static LooperState *looperState(ApakJObject *o, int create) {
         if (ls) apak_jniSetPayload(o, ls, looperStateFree);
     }
     return ls;
+}
+/* A Looper's MessageQueue is a real object: Unity 2018 registers an idle
+ * handler on it (UnityPlayer$e.run) and drives nativeRender from queueIdle,
+ * so getQueue()/myQueue() must answer an object the loop knows. */
+typedef struct {
+    ApakJObject **idle;
+    int n;
+    int cap;
+} MessageQueueState;
+static void mqStateFree(void *p) {
+    MessageQueueState *mq = p;
+    int i;
+    if (!mq) return;
+    for (i = 0; i < mq->n; i++) apak_jniRelease(mq->idle[i]);
+    free(mq->idle);
+    free(mq);
+}
+static MessageQueueState *mqState(ApakJObject *o, int create) {
+    MessageQueueState *mq;
+    if (!o) return NULL;
+    mq = (MessageQueueState *)apak_jniPayload(o);
+    if (!mq && create) {
+        mq = (MessageQueueState *)calloc(1, sizeof *mq);
+        if (mq) apak_jniSetPayload(o, mq, mqStateFree);
+    }
+    return mq;
+}
+static ApakJObject *looperQueueObj(ApakJObject *looper) {
+    LooperState *ls = looperState(looper, 1);
+    if (!ls) return NULL;
+    if (!ls->queue) {
+        ls->queue = apak_jniNewInstance("android/os/MessageQueue");
+        if (ls->queue) apak_jniRetain(ls->queue);
+    }
+    return ls->queue;
 }
 static ApakJObject *mainLooperObj(void) {
     static ApakJObject *one;
@@ -57806,7 +57939,6 @@ IMPL(handler_initCallback) {
 IMPL(handler_initLooper) {
     HandlerState *h = handlerOfLate(c->self);
     handlerPutLooperLate(c->self, ARG(0) ? ARG(0) : currentLooperObj());
-    fprintf(stderr, "[unitydbg] handler_initLooper nargs=%d looper=%s\n", (int)c->nargs, ARG(0) ? (apak_jniObjectClassName(ARG(0)) ? apak_jniObjectClassName(ARG(0)) : "?") : "(null)");
     if (h && c->nargs >= 2) {
         ApakJObject *cb = ARG(1);
         if (getenv("ANDROIDRT_EXEC_DEBUG")) fprintf(stderr, "[handler] init looper+cb nargs=%d cb=%s\n", (int)c->nargs, cb ? (apak_jniObjectClassName(cb) ? apak_jniObjectClassName(cb) : "?") : "(null)");
@@ -58069,8 +58201,73 @@ static void loopMsgRelease(LoopMsg *pick) {
     apak_jniRelease(pick->looper);
     free(pick);
 }
+static void mqAddIdle(ApakJObject *queue, ApakJObject *handler) {
+    MessageQueueState *mq = queue ? mqState(queue, 1) : NULL;
+    if (!mq || !handler) return;
+    pthread_mutex_lock(&g_loopLock);
+    if (mq->n == mq->cap) {
+        int cap = mq->cap ? mq->cap * 2 : 4;
+        ApakJObject **p = (ApakJObject **)realloc(mq->idle, (size_t)cap * sizeof *p);
+        if (!p) {
+            pthread_mutex_unlock(&g_loopLock);
+            return;
+        }
+        mq->idle = p;
+        mq->cap = cap;
+    }
+    mq->idle[mq->n++] = apak_jniRetain(handler);
+    pthread_mutex_unlock(&g_loopLock);
+}
+static void mqRemoveIdle(ApakJObject *queue, ApakJObject *handler) {
+    MessageQueueState *mq = queue ? mqState(queue, 0) : NULL;
+    int i;
+    if (!mq) return;
+    pthread_mutex_lock(&g_loopLock);
+    for (i = 0; i < mq->n; i++)
+        if (mq->idle[i] == handler) {
+            apak_jniRelease(mq->idle[i]);
+            memmove(&mq->idle[i], &mq->idle[i + 1], (size_t)(mq->n - i - 1) * sizeof *mq->idle);
+            mq->n--;
+            break;
+        }
+    pthread_mutex_unlock(&g_loopLock);
+}
+/* Android calls a MessageQueue's idle handlers whenever it has no due
+ * message. Unity 2018's main thread is built on exactly that: its
+ * UnityPlayer$e.run registers an IdleHandler whose queueIdle() runs
+ * executeGLThreadJobs() and nativeRender(), then posts itself a wake-up
+ * message. Running them here is what turns that loop. */
+static int loopRunIdleHandlers(ApakJObject *looper, void *env) {
+    ApakJObject *queue = looper ? looperQueueObj(looper) : NULL;
+    MessageQueueState *mq = queue ? mqState(queue, 0) : NULL;
+    ApakJObject **snap;
+    int n = 0, i, ran = 0;
+    if (!mq) return 0;
+    if (!env) env = apak_jniThreadEnv();
+    pthread_mutex_lock(&g_loopLock);
+    snap = mq->n > 0 ? (ApakJObject **)malloc((size_t)mq->n * sizeof *snap) : NULL;
+    if (snap) {
+        for (i = 0; i < mq->n; i++) {
+            snap[i] = apak_jniRetain(mq->idle[i]);
+            n++;
+        }
+    }
+    pthread_mutex_unlock(&g_loopLock);
+    for (i = 0; i < n; i++) {
+        ApakJValue rv;
+        memset(&rv, 0, sizeof rv);
+        ran++;
+        apak_jniCallMethod(env, snap[i], "queueIdle", "()Z", NULL, &rv);
+        apak_jniExceptionReport(env, "an IdleHandler's queueIdle");
+        if (!rv.z) mqRemoveIdle(queue, snap[i]);
+        apak_jniRelease(snap[i]);
+    }
+    free(snap);
+    return ran;
+}
 static void loopDrain(void) {
     int budget = 256;
+    int ranIdle = 0;
     ApakJObject *mainL = mainLooperObj();
     while (budget-- > 0) {
         LoopMsg *q, *before = NULL, *pick = NULL;
@@ -58086,7 +58283,13 @@ static void loopDrain(void) {
             else g_loopQ = pick->next;
         }
         pthread_mutex_unlock(&g_loopLock);
-        if (!pick) break;
+        if (!pick) {
+            if (!ranIdle) {
+                ranIdle = 1;
+                if (loopRunIdleHandlers(mainL, apak_jniMainEnv()) > 0) continue;
+            }
+            break;
+        }
         loopDispatchMsg(pick, apak_jniMainEnv());
         loopMsgRelease(pick);
     }
@@ -58094,11 +58297,14 @@ static void loopDrain(void) {
 }
 static void loopRun(ApakJObject *myLooper, void *env) {
     LooperState *ls = looperState(myLooper, 0);
+    int idleRan = 0;
     for (;;) {
         LoopMsg *q, *before = NULL, *pick = NULL;
         long long now = monoMs(), nextDue = -1;
+        int quit;
         pthread_mutex_lock(&g_loopLock);
-        if (ls && ls->quit) {
+        quit = ls && ls->quit;
+        if (quit) {
             pthread_mutex_unlock(&g_loopLock);
             break;
         }
@@ -58114,13 +58320,16 @@ static void loopRun(ApakJObject *myLooper, void *env) {
             if (before) before->next = pick->next;
             else g_loopQ = pick->next;
             pthread_mutex_unlock(&g_loopLock);
+            idleRan = 0;
             loopDispatchMsg(pick, env);
             loopMsgRelease(pick);
             continue;
         }
-        if (ls && ls->quit) {
+        if (!idleRan) {
+            idleRan = 1;
             pthread_mutex_unlock(&g_loopLock);
-            break;
+            (void)loopRunIdleHandlers(myLooper, env);
+            continue;
         }
         if (nextDue < 0) {
             pthread_cond_wait(&g_loopCond, &g_loopLock);
@@ -59755,7 +59964,6 @@ IMPL(looper_myLate) { RETO(currentLooperObj()); }
 IMPL(looper_prepareLate) {
     ApakJObject *l;
     LooperState *ls;
-    fprintf(stderr, "[unitydbg] looper_prepare tls=%p\n", (void *)g_tlsLooper);
     if (g_tlsLooper) return;
     l = apak_jniNewInstance("android/os/Looper");
     if (!l) return;
@@ -59771,11 +59979,7 @@ IMPL(looper_prepareMainLate) {
         g_tlsLooper = apak_jniRetain(m);
     }
 }
-IMPL(looper_loopLate) {
-    fprintf(stderr, "[unitydbg] looper_loop enter\n");
-    loopRun(currentLooperObj(), c->env ? c->env : apak_jniThreadEnv());
-    fprintf(stderr, "[unitydbg] looper_loop exit\n");
-}
+IMPL(looper_loopLate) { loopRun(currentLooperObj(), c->env ? c->env : apak_jniThreadEnv()); }
 IMPL(looper_threadLate) {
     LooperState *ls = looperState(c->self, 0);
     RETO(ls && ls->thread ? ls->thread : mainThreadObj());
@@ -59794,16 +59998,32 @@ IMPL(looper_quitLate) {
     pthread_cond_broadcast(&g_loopCond);
     pthread_mutex_unlock(&g_loopLock);
 }
+IMPL(looper_myQueueLate) { RETO(looperQueueObj(currentLooperObj())); }
+IMPL(looper_getQueueLate) { RETO(looperQueueObj(c->self)); }
+IMPL(mq_addIdle) { mqAddIdle(c->self, ARG(0)); }
+IMPL(mq_removeIdle) { mqRemoveIdle(c->self, ARG(0)); }
+IMPL(mq_isIdle) { RETZ(1); }
 static const ApakJMethodDef kLooperLate[] = {
     M("<init>", "()V", obj_noop),
     S("getMainLooper", "()Landroid/os/Looper;", looper_mainLate),
     S("myLooper", "()Landroid/os/Looper;", looper_myLate),
+    S("myQueue", "()Landroid/os/MessageQueue;", looper_myQueueLate),
     S("prepare", "()V", looper_prepareLate), S("prepareMainLooper", "()V", looper_prepareMainLate),
     S("loop", "()V", looper_loopLate),
     M("getThread", "()Ljava/lang/Thread;", looper_threadLate),
     M("isCurrentThread", "()Z", looper_isCurrentLate),
-    M("getQueue", "()Landroid/os/MessageQueue;", ret_null),
+    M("getQueue", "()Landroid/os/MessageQueue;", looper_getQueueLate),
     M("quit", "()V", looper_quitLate), M("quitSafely", "()V", looper_quitLate), END,
+};
+static const ApakJMethodDef kHandlerCallback[] = {
+    M("handleMessage", "(Landroid/os/Message;)Z", class_false), END,
+};
+static const ApakJMethodDef kMessageQueueLate[] = {
+    M("<init>", "()V", obj_noop),
+    M("addIdleHandler", "(Landroid/os/MessageQueue$IdleHandler;)V", mq_addIdle),
+    M("removeIdleHandler", "(Landroid/os/MessageQueue$IdleHandler;)V", mq_removeIdle),
+    M("isIdle", "()Z", mq_isIdle),
+    M("quit", "(Z)V", obj_noop), END,
 };
 /* Executors: the factory overloads answer a real executor object whose
  * execute()/submit() are the runtime's stubs, so a caller no longer gets
@@ -65899,6 +66119,9 @@ static const ApakJClassDef kLate[] = {
     { "android/widget/ImageView$ScaleType", "java/lang/Enum", kScaleType, kScaleTypeFields },
     { "android/os/Bundle", "java/lang/Object", kBundleLate, NULL },
     { "android/os/Looper", "java/lang/Object", kLooperLate, NULL },
+    { "android/os/Handler$Callback", "java/lang/Object", kHandlerCallback, NULL },
+    { "android/os/MessageQueue", "java/lang/Object", kMessageQueueLate, NULL },
+    { "android/os/MessageQueue$IdleHandler", "java/lang/Object", kObject, NULL },
     { "java/util/concurrent/Executors", "java/lang/Object", kExecutorsLate, NULL },
     { "java/net/CookieHandler", "java/lang/Object", kCookieHandler, NULL },
     { "androidrt/CaseInsensitiveComparator", "java/lang/Object", kCaseInsensitiveComparator, NULL },

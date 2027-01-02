@@ -196,7 +196,6 @@ static ApakJEnv *g_mainEnv;
 static int g_ready;
 static int g_trace;
 static int g_unknownPhantom;
-static __thread int g_nativeDepth;
 
 #define CLASS_BUCKETS 4096
 static ApakJClass *g_classes[CLASS_BUCKETS];
@@ -1843,8 +1842,6 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
                         target->sig, defaultName(target->ret));
         return;
     }
-    if (g_nativeDepth > 0)
-        fprintf(stderr, "[unitydbg] fromNative %s.%s%s\n", target->cls->name, target->name, target->sig);
     if (target->impl) {
         ApakJCall call;
         memset(&call, 0, sizeof call);
@@ -1870,21 +1867,12 @@ static void invoke(ApakJEnv *e, int mode, ApakJObject *self, ApakJClass *c, Apak
         /* The native's own frame starts here: references it takes while it runs
          * are JNI locals it owns, not the runtime's, so the frame drain leaves
          * them alone. */
-        int unitydbg = target->cls && target->cls->name &&
-                       (strstr(target->cls->name, "unity3d") || strstr(target->cls->name, "androidgamesdk"));
-        if (unitydbg)
-            fprintf(stderr, "[unitydbg] native -> %s.%s%s\n", target->cls->name, target->name, target->sig);
         lock();
         e->nativeDepth++;
         startLocals = e->nlocals;
         unlock();
-        g_nativeDepth++;
         ffiCall(native, e, mode == CALL_STATIC ? (void *)(c ? c : owner) : (void *)self, target->args, target->nargs,
                 args, target->ret, ret);
-        g_nativeDepth--;
-        if (unitydbg)
-            fprintf(stderr, "[unitydbg] native <- %s.%s%s ret=%d obj=%p\n", target->cls->name, target->name,
-                    target->sig, ret->i, ret->l);
         lock();
         if (e->nativeDepth > 0) e->nativeDepth--;
         /* ANDROIDPAK_JNI_DEBUG: which native keeps its locals, and how many. */
@@ -2051,16 +2039,26 @@ static void *jni_FindClass(void *env, const char *name) {
 
 static void *jni_FromReflectedMethod(void *env, void *method) {
     ApakJObject *o = obj(method);
+    const char *owner = NULL, *name = NULL, *sig = NULL;
+    int isStatic = 0;
+    ApakJClass *k;
     (void)env;
-    return o && o->kind == K_INSTANCE && o->cls && strcmp(o->cls->name, "java/lang/reflect/Method") == 0 ? o->payload
-                                                                                                       : NULL;
+    if (!o || o->kind != K_INSTANCE || !o->cls) return NULL;
+    if (apak_jniReflectedMethodInfo(o, &owner, &name, &sig, &isStatic) != 0) return NULL;
+    k = owner ? apak_jniFindClass(owner) : NULL;
+    return k ? lookupMethod(k, name, sig, isStatic) : NULL;
 }
 
 static void *jni_FromReflectedField(void *env, void *field) {
     ApakJObject *o = obj(field);
+    const char *owner = NULL, *name = NULL, *sig = NULL;
+    int isStatic = 0;
+    ApakJClass *k;
     (void)env;
-    return o && o->kind == K_INSTANCE && o->cls && strcmp(o->cls->name, "java/lang/reflect/Field") == 0 ? o->payload
-                                                                                                      : NULL;
+    if (!o || o->kind != K_INSTANCE || !o->cls) return NULL;
+    if (apak_jniReflectedFieldInfo(o, &owner, &name, &sig, &isStatic) != 0) return NULL;
+    k = owner ? apak_jniFindClass(owner) : NULL;
+    return k ? lookupField(k, name, sig, isStatic) : NULL;
 }
 
 static void *reflected(ApakJEnv *e, const char *className, void *member) {

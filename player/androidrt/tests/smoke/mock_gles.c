@@ -669,6 +669,231 @@ NOOP(glVertexAttrib4fv)
 NOOP(glVertexAttribPointer)
 NOOP(glViewport)
 
+/* Entry points Unity 2018 resolves dynamically from libGLESv2.so. A missing
+ * export leaves Unity's function pointer null and the engine jumps to 0, so
+ * every name its GL loader looks up has a stub here. */
+static unsigned char g_mockMap[1 << 20];
+EXPORT void *glMapBufferOES(void) { return g_mockMap; }
+EXPORT void *glMapBufferRangeEXT(void) { return g_mockMap; }
+EXPORT unsigned char glUnmapBufferEXT(void) { return 1; }
+EXPORT unsigned char glUnmapBufferOES(void) { return 1; }
+EXPORT void glGetTexParameteriv(unsigned target, unsigned pname, int *params) {
+    (void)target;
+    (void)pname;
+    if (params) *params = 0;
+}
+EXPORT void glGetTextureParameteriv(unsigned texture, unsigned pname, int *params) {
+    (void)texture;
+    (void)pname;
+    if (params) *params = 0;
+}
+EXPORT void glGetActiveAttrib(unsigned program, unsigned index, int bufSize, int *length, int *size, unsigned *type,
+                              char *name) {
+    (void)program;
+    (void)index;
+    if (length) *length = 0;
+    if (size) *size = 0;
+    if (type) *type = 0;
+    if (name && bufSize > 0) name[0] = 0;
+}
+EXPORT void glGetActiveUniform(unsigned program, unsigned index, int bufSize, int *length, int *size, unsigned *type,
+                               char *name) {
+    (void)program;
+    (void)index;
+    if (length) *length = 0;
+    if (size) *size = 0;
+    if (type) *type = 0;
+    if (name && bufSize > 0) name[0] = 0;
+}
+EXPORT void glGetActiveUniformBlockName(unsigned program, unsigned index, int bufSize, int *length, char *name) {
+    (void)program;
+    (void)index;
+    if (length) *length = 0;
+    if (name && bufSize > 0) name[0] = 0;
+}
+EXPORT void glGetActiveUniformBlockiv(unsigned program, unsigned index, unsigned pname, int *params) {
+    (void)program;
+    (void)index;
+    (void)pname;
+    if (params) *params = 0;
+}
+EXPORT void glGetActiveUniformsiv(unsigned program, int count, const unsigned *indices, unsigned pname, int *params) {
+    int i;
+    (void)program;
+    (void)indices;
+    (void)pname;
+    if (params)
+        for (i = 0; i < count; i++) params[i] = 0;
+}
+EXPORT void glGetObjectLabel(unsigned identifier, unsigned name, int bufSize, int *length, char *label) {
+    (void)identifier;
+    (void)name;
+    if (length) *length = 0;
+    if (label && bufSize > 0) label[0] = 0;
+}
+EXPORT void glGetObjectLabelEXT(unsigned identifier, unsigned name, int bufSize, int *length, char *label) {
+    (void)identifier;
+    (void)name;
+    if (length) *length = 0;
+    if (label && bufSize > 0) label[0] = 0;
+}
+EXPORT void glGetObjectLabelKHR(unsigned identifier, unsigned name, int bufSize, int *length, char *label) {
+    (void)identifier;
+    (void)name;
+    if (length) *length = 0;
+    if (label && bufSize > 0) label[0] = 0;
+}
+EXPORT void glGetProgramInterfaceiv(unsigned program, unsigned pname, unsigned prop, int *params) {
+    (void)program;
+    (void)pname;
+    (void)prop;
+    if (params) *params = 0;
+}
+EXPORT void glGetProgramResourceName(unsigned program, unsigned interface, unsigned index, int bufSize, int *length,
+                                     char *name) {
+    (void)program;
+    (void)interface;
+    (void)index;
+    if (length) *length = 0;
+    if (name && bufSize > 0) name[0] = 0;
+}
+EXPORT void glGetProgramResourceiv(unsigned program, unsigned interface, unsigned index, int propCount,
+                                   const unsigned *props, int bufSize, int *length, int *params) {
+    int i;
+    (void)program;
+    (void)interface;
+    (void)index;
+    (void)props;
+    if (length) *length = 0;
+    if (params)
+        for (i = 0; i < bufSize; i++) params[i] = 0;
+}
+EXPORT void glGetQueryObjectui64vEXT(unsigned id, unsigned pname, unsigned long long *params) {
+    (void)id;
+    (void)pname;
+    if (params) *params = 0;
+}
+EXPORT void glGetQueryObjectui64vNV(unsigned id, unsigned pname, unsigned long long *params) {
+    (void)id;
+    (void)pname;
+    if (params) *params = 0;
+}
+EXPORT void glGetUniformIndices(unsigned program, int count, const char *const *names, unsigned *indices) {
+    int i;
+    (void)program;
+    (void)names;
+    if (indices)
+        for (i = 0; i < count; i++) indices[i] = 0;
+}
+EXPORT void glGetUniformiv(unsigned program, int location, int *params) {
+    (void)program;
+    (void)location;
+    if (params) *params = 0;
+}
+EXPORT void glGetVertexAttribiv(unsigned index, unsigned pname, int *params) {
+    (void)index;
+    (void)pname;
+    if (params) *params = 0;
+}
+NOOP(glBeginQueryEXT)
+NOOP(glBindImageTexture)
+NOOP(glBindVertexArrayOES)
+NOOP(glBlendBarrierKHR)
+NOOP(glBlendBarrierNV)
+NOOP(glBlitFramebufferNV)
+NOOP(glCopyImageSubData)
+NOOP(glCopyImageSubDataEXT)
+NOOP(glCopyImageSubDataOES)
+NOOP(glCopyTexImage2D)
+NOOP(glDebugMessageCallback)
+NOOP(glDebugMessageCallbackKHR)
+NOOP(glDebugMessageControl)
+NOOP(glDebugMessageControlKHR)
+NOOP(glDebugMessageInsert)
+NOOP(glDebugMessageInsertKHR)
+NOOP(glDeleteQueriesEXT)
+NOOP(glDeleteVertexArraysOES)
+NOOP(glDiscardFramebufferEXT)
+NOOP(glDispatchCompute)
+NOOP(glDispatchComputeIndirect)
+NOOP(glDrawArraysIndirect)
+NOOP(glDrawBuffersEXT)
+NOOP(glDrawBuffersNV)
+NOOP(glDrawElementsBaseVertexEXT)
+NOOP(glDrawElementsBaseVertexOES)
+NOOP(glDrawElementsIndirect)
+NOOP(glDrawElementsInstancedBaseVertexEXT)
+NOOP(glDrawElementsInstancedBaseVertexOES)
+NOOP(glEndQueryEXT)
+NOOP(glFlushMappedBufferRange)
+NOOP(glFlushMappedBufferRangeEXT)
+NOOP(glFramebufferTexture)
+NOOP(glFramebufferTexture2DMultisampleEXT)
+NOOP(glFramebufferTexture2DMultisampleIMG)
+NOOP(glFramebufferTexture3D)
+NOOP(glFramebufferTextureMultisampleMultiviewOVR)
+NOOP(glFramebufferTextureMultiviewOVR)
+NOOP(glGenQueriesEXT)
+NOOP(glGenVertexArraysOES)
+NOOP(glGetProgramBinaryOES)
+NOOP(glLabelObjectEXT)
+NOOP(glMemoryBarrier)
+NOOP(glObjectLabel)
+NOOP(glObjectLabelKHR)
+NOOP(glPatchParameteri)
+NOOP(glPatchParameteriEXT)
+NOOP(glPatchParameteriOES)
+NOOP(glPolygonOffset)
+NOOP(glPopDebugGroup)
+NOOP(glPopDebugGroupKHR)
+NOOP(glPopGroupMarkerEXT)
+NOOP(glProgramBinaryOES)
+NOOP(glProgramUniform1fv)
+NOOP(glProgramUniform1iv)
+NOOP(glProgramUniform1uiv)
+NOOP(glProgramUniform2fv)
+NOOP(glProgramUniform2iv)
+NOOP(glProgramUniform2uiv)
+NOOP(glProgramUniform3fv)
+NOOP(glProgramUniform3iv)
+NOOP(glProgramUniform3uiv)
+NOOP(glProgramUniform4fv)
+NOOP(glProgramUniform4iv)
+NOOP(glProgramUniform4uiv)
+NOOP(glProgramUniformMatrix2fv)
+NOOP(glProgramUniformMatrix2x3fv)
+NOOP(glProgramUniformMatrix2x4fv)
+NOOP(glProgramUniformMatrix3fv)
+NOOP(glProgramUniformMatrix3x2fv)
+NOOP(glProgramUniformMatrix3x4fv)
+NOOP(glProgramUniformMatrix4fv)
+NOOP(glProgramUniformMatrix4x2fv)
+NOOP(glProgramUniformMatrix4x3fv)
+NOOP(glPushDebugGroup)
+NOOP(glPushDebugGroupKHR)
+NOOP(glPushGroupMarkerEXT)
+NOOP(glReadBufferNV)
+NOOP(glRenderbufferStorageMultisampleAPPLE)
+NOOP(glRenderbufferStorageMultisampleEXT)
+NOOP(glRenderbufferStorageMultisampleIMG)
+NOOP(glRenderbufferStorageMultisampleNV)
+NOOP(glResolveMultisampleFramebufferAPPLE)
+NOOP(glTexBuffer)
+NOOP(glTexBufferEXT)
+NOOP(glTexImage2DMultisample)
+NOOP(glTexImage3DOES)
+NOOP(glTexPageCommitmentARB)
+NOOP(glTexPageCommitmentEXT)
+NOOP(glTexStorage2DEXT)
+NOOP(glTexStorage2DMultisample)
+NOOP(glTexStorage3DEXT)
+NOOP(glTexStorage3DMultisample)
+NOOP(glTexSubImage3DOES)
+NOOP(glTextureView)
+NOOP(glTextureViewEXT)
+NOOP(glTextureViewOES)
+NOOP(glValidateProgram)
+
 /* GLES 3.0/3.1 entry points Godot 3.x/4.x import. */
 EXPORT void glReadBuffer(unsigned mode) { (void)mode; }
 EXPORT void glVertexAttribI4ui(unsigned index, unsigned x, unsigned y, unsigned z, unsigned w) {

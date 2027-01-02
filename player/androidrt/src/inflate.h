@@ -30,8 +30,18 @@ typedef struct ApakInflate ApakInflate;
 ApakInflate *apak_inflateOpen(const uint8_t *src, size_t srcLen, uint64_t outLen, char *err, size_t cap);
 
 /* Read up to n bytes: > 0 count, 0 at the end of the stream, -1 on error
- * (apak_inflateError names it). */
+ * (apak_inflateError names it). In stream mode 0 can also mean the input
+ * buffer ran dry; apak_inflateNeedInput() says which. */
 long apak_inflateRead(ApakInflate *inf, void *buf, size_t n);
+
+/* A streaming inflater for zlib's inflateInit2_/inflate/inflateEnd: the
+ * compressed data arrives in chunks and the decoded size is not known in
+ * advance. apak_inflateSetInput replaces the input buffer once the previous
+ * one is consumed (apak_inflateInputUsed reports how much was taken). */
+ApakInflate *apak_inflateOpenStream(void);
+void apak_inflateSetInput(ApakInflate *inf, const uint8_t *src, size_t len);
+size_t apak_inflateInputUsed(const ApakInflate *inf);
+int apak_inflateNeedInput(const ApakInflate *inf);
 
 /* Bytes decoded so far, whether the final block has been seen, and why it
  * stopped when it did. */

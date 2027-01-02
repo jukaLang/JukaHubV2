@@ -1222,7 +1222,7 @@ static ApakSym *mergeTables(const ApakSym *const *tables, int count, size_t *out
 
 static void buildTablesLocked(void) {
     const ApakSym *over[3 + 8];
-    const ApakSym *fall[3];
+    const ApakSym *fall[4];
     int n = 0, i;
     over[n++] = apak_libcOverrides;
     over[n++] = apak_pthreadOverrides;
@@ -1231,10 +1231,11 @@ static void buildTablesLocked(void) {
     fall[0] = apak_libcFallbacks;
     fall[1] = apak_pthreadFallbacks;
     fall[2] = apak_propFallbacks;
+    fall[3] = apak_zlibFallbacks;
     free(g_over);
     free(g_fall);
     g_over = mergeTables(over, n, &g_nover);
-    g_fall = mergeTables(fall, 3, &g_nfall);
+    g_fall = mergeTables(fall, 4, &g_nfall);
 }
 
 /* ── a title's own crash handler ───────────────────────────────────────

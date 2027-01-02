@@ -40,6 +40,7 @@ extern const ApakSym apak_pthreadOverrides[]; /* bionicpthread.c */
 extern const ApakSym apak_pthreadFallbacks[]; /* bionicpthread.c */
 extern const ApakSym apak_dlOverrides[];     /* bionicld.c      */
 extern const ApakSym apak_propFallbacks[];   /* sysprops.c      */
+extern const ApakSym apak_zlibFallbacks[];   /* inflate.c       */
 
 /* Build the sorted lookup tables (idempotent). */
 void apak_compatInit(void);
