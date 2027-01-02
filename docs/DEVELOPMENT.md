@@ -322,7 +322,7 @@ body-level Back trigger all pop the same scene history, falling back to Home.
 
 ### Config, schema and compatibility
 
-The config format is versioned (`schemaVersion`, currently **1**): older files
+The config format is versioned (`schemaVersion`, currently **2**): older files
 are migrated in memory, and a file from a newer build is refused rather than
 downgraded and later overwritten. Unknown element types are logged and skipped;
 unrecognised triggers are inert. Both alone mean a config from a newer builder

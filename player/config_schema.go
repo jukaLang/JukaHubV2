@@ -11,11 +11,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // ConfigSchemaVersion is the config format this build writes. Bump it when a
 // change cannot be expressed as a default, and add the step to MigrateConfig.
-const ConfigSchemaVersion = 1
+const ConfigSchemaVersion = 2
 
 // MigrateConfig upgrades cfg to ConfigSchemaVersion in place and reports the
 // version it started from.
@@ -35,6 +36,14 @@ func MigrateConfig(cfg *Config) (int, error) {
 			// v0 is every config written before schema stamping existed. The
 			// scene/variables layout is unchanged; only the marker is missing.
 			cfg.SchemaVersion = 1
+		case 1:
+			// v1 shipped "transition": "fade" as the default. None is the
+			// default now, so an untouched v1 config switches instantly; Fade in
+			// can still be picked in Settings or written into a v2 config.
+			if strings.EqualFold(strings.TrimSpace(cfg.Variables.Transition), TransitionFade) {
+				cfg.Variables.Transition = TransitionNone
+			}
+			cfg.SchemaVersion = 2
 		default:
 			return from, fmt.Errorf("no migration from config schema %d", cfg.SchemaVersion)
 		}

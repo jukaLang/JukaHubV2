@@ -4629,7 +4629,9 @@ func main() {
 				// JukaLinux desktop, which covers it the same way (jukalinux.go);
 				// with a JukaHub window open there, this frame is that window's
 				// picture and the scene is drawn into it.
-				renderScene(renderer, config, config.Scenes[currentSceneIndex])
+				if !sceneTransitionSceneFrame(renderer, config) {
+					renderScene(renderer, config, config.Scenes[currentSceneIndex])
+				}
 			} // Full screen video covers the scene and its chrome entirely.
 			if videoFullscreen && playerPhase() != "idle" {
 				renderVideoFullscreen(renderer, config)
@@ -4645,48 +4647,9 @@ func main() {
 				renderVideoMini(renderer, config)
 			}
 
-			// Scene transition effects. Reduced motion and the transition config
-			// both snap the change instead of waiting out a fade.
-			if (effectiveReducedMotion(config) || motionInstant(config)) && (transitionPhase == "fade-out" || transitionPhase == "fade-in") {
-				if transitionPhase == "fade-out" {
-					completeSceneTransition(config)
-				} else {
-					transitionPhase = "none"
-				}
-			}
-			// Scene fade-out -> fade-in, timed by anim.go so the handheld gets a
-			// snappy transition and both phases read the same theme colour.
-			if transitionPhase == "fade-out" || transitionPhase == "fade-in" {
-				elapsed := float64(sdl.GetTicks64() - sceneFadeStart)
-				alive := !uiSceneFadeDone(config, transitionPhase, elapsed)
-				if transitionPhase == "fade-out" {
-					if !alive {
-						sceneFadeAlpha = 255
-						completeSceneTransition(config)
-					} else {
-						sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
-					}
-				} else {
-					if !alive {
-						sceneFadeAlpha = 0
-						transitionPhase = "none"
-					} else {
-						sceneFadeAlpha = uiSceneScrimAlpha(config, transitionPhase, elapsed)
-					}
-				}
-
-				// During fade-out the old scene is covered; during fade-in the new
-				// scene is revealed. sceneFadeAlpha now carries the opacity directly
-				// (255 = covered), which is 0..255 in both phases.
-				if sceneFadeAlpha > 0 {
-					scrim := uiSceneScrimColor()
-					renderer.SetDrawColor(scrim.R, scrim.G, scrim.B, sceneFadeAlpha)
-					renderer.FillRect(&sdl.Rect{X: 0, Y: 0, W: screenWidth, H: screenHeight})
-					// accent sweep along the bottom edge
-					renderer.SetDrawColor(accentColor.R, accentColor.G, accentColor.B, sceneFadeAlpha/2)
-					renderer.FillRect(&sdl.Rect{X: 0, Y: screenHeight - 4, W: screenWidth, H: 4})
-				}
-			}
+			// Scene transition effects: none snaps at once, fade and TV static
+			// draw over the scene, and swipe frames are drawn above instead.
+			renderSceneTransition(renderer, config)
 
 			// Image viewer overlay. The screensaver covers the whole panel, so
 			// neither it nor the loading card may draw over it (otherwise a
@@ -4701,7 +4664,8 @@ func main() {
 			// Media draws loading states inside its own lists. Keep those lists
 			// usable while cached results are shown and refreshed in the background.
 			// Video preparation still needs the modal card and its Cancel control.
-			if !ss.active && ((config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || transitionPhase != "none" || videoPrepareActive()) {
+			// Scene transitions draw their own animation instead of this card.
+			if !ss.active && ((config.Variables.LoadingSpinner && !mediaHubIsCurrent(config)) || videoPrepareActive()) {
 				renderLoadingCard(renderer, config)
 			}
 
