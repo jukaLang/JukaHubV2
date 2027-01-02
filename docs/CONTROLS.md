@@ -3415,19 +3415,22 @@ presence, the shared queue and a watch-time leaderboard.
 | X / Delete | Remove the highlighted queue item |
 | B / Esc | Close the panel (the party keeps running) |
 
-**Host a room** offers **On this Wi-Fi** or **On the internet**. The online
-choice publishes the same room through a temporary no-account HTTPS tunnel
-(built-in localhost.run relay, Cloudflare Quick Tunnel or ssh relay), so friends
-anywhere can join with `https://<tunnel-name> <code>`. It can take up to a minute
-to open; the invite card and **Invite friends** sheet show the live state.
-Press **Y** on the invite card to switch the online link on or off. The link
-closes when the room closes or JukaHub exits; the room's code and member token
-still guard every request.
+**Host a room** offers **On this Wi-Fi** or **On the internet** (the online
+choice stays visible offline and prompts for a connection). The online choice
+publishes the same room through a temporary no-account HTTPS tunnel (built-in
+localhost.run relay, Cloudflare Quick Tunnel or ssh relay), so friends anywhere
+can join with `https://<tunnel-name> <code>`. It can take up to a minute to open;
+the invite card and **Invite friends** sheet show the live state. When the link
+is ready, the invite is posted to Discord chat automatically. Press **Y** on the
+invite card to switch the online link on or off (turning it on posts the new
+invite too). The link closes when the room closes or JukaHub exits; the room's
+code and member token still guard every request.
 
-**Send to chat** in the invite sheet posts the online invite to community Chat,
-where a friend presses **Join party** on the message. **Copy invite** and **Y**
-(paste an invite) also work from the clipboard, and **Join with a code** accepts
-a pasted online invite such as `https://abcd1234.app.lhr.life ABCD2`.
+**Send to chat** in the invite sheet posts the online invite to community Chat
+again on demand, where a friend presses **Join party** on the message. **Copy
+invite** and **Y** (paste an invite) also work from the clipboard, and **Join
+with a code** accepts a pasted online invite such as
+`https://abcd1234.app.lhr.life ABCD2`.
 
 **Join** opens the on-screen keyboard for an invite such as
 `192.168.1.5:8318 ABCD2` or an online invite. **Add a link** queues any
