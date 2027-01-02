@@ -1031,7 +1031,7 @@ func jlandNetSay(text string) error {
 		return err
 	}
 	line := jlandChatLine{Name: jlandNet.name, Text: text, At: time.Now().UnixMilli(), Member: jlandNet.memberID}
-	if jlandNet.bridgeDiscord {
+	if jlandNet.bridgeDiscord && jlandChatDestDiscord {
 		// The community tab queues the message and its own loop posts it. A
 		// message typed while Discord is down waits in the tab and goes out
 		// when it is back, as any chat message does.
@@ -1086,6 +1086,11 @@ func jlandChatStateOf(chatID string) string {
 }
 
 // ── The switch, as the sender loop sees it ───────────────────────────────
+
+// jlandChatDestDiscord is the per-message destination chosen in the chat sheet:
+// true posts to the general (Discord) chat too, false keeps the message in
+// JukaLand only.
+var jlandChatDestDiscord = true
 
 // jlandChatMirror is the world's Discord switch and the community tab's copies
 // of the lines the world queued. The sender loop runs on its own goroutine and
@@ -1174,6 +1179,18 @@ func jlandNetToggleDiscord() {
 		ShowToast("Chat is also posted to the community channel", ToastKindSuccess)
 	} else {
 		ShowToast("Chat stays in the session", ToastKindInfo)
+	}
+	PlayNavSound()
+}
+
+// jlandChatToggleDest flips where the next message is sent: general (Discord)
+// chat or JukaLand only.
+func jlandChatToggleDest() {
+	jlandChatDestDiscord = !jlandChatDestDiscord
+	if jlandChatDestDiscord {
+		ShowToast("Chat will also post to the general channel", ToastKindSuccess)
+	} else {
+		ShowToast("Chat stays in JukaLand only", ToastKindInfo)
 	}
 	PlayNavSound()
 }
@@ -1275,7 +1292,10 @@ func jlandChatSend(text string) error {
 			shared = true
 		}
 	}
-	discord := postChatMessageFiles(jlandChatSender(), text, nil, true) != ""
+	discord := false
+	if jlandChatDestDiscord {
+		discord = postChatMessageFiles(jlandChatSender(), text, nil, true) != ""
+	}
 	if !shared && !discord {
 		return errors.New("chat is not available right now")
 	}
